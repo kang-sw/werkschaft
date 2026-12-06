@@ -310,6 +310,14 @@ async function card(page, value, label) {
     for (const [width, height] of viewports) {
       await page.setViewportSize({ width, height });
       if (width < 1100) {
+        // Persisted explicit chatCollapsed:false from earlier wide-viewport interactions overrides the <1100px default.
+        await open(page);
+        assert.equal(await page.locator('#studioApp').evaluate(n => n.classList.contains('rsa-chat-collapsed')), false, width + ' retains persisted explicit chatCollapsed:false over responsive default');
+        // Cold default with clean layout preference loads with the chat collapsed below 1100px.
+        await page.evaluate(() => {
+          localStorage.removeItem('ws.rig-studio.layout.v1');
+          window.addEventListener('pagehide', () => localStorage.removeItem('ws.rig-studio.layout.v1'));
+        });
         await open(page);
         assert.equal(await page.locator('#studioApp').evaluate(n => n.classList.contains('rsa-chat-collapsed')), true, width + ' loads with the chat collapsed');
       }

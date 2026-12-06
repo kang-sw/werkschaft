@@ -366,6 +366,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     vpW = 1440;
     vpH = 900;
     for (const fn of winListeners.resize || []) fn();
+    step();
     assert.equal(stage.debugState().vrmRailVisible, false);
     assert.equal(stage.debugState().hidden, true);
     assert.equal(stage.debugState().dock, "hidden");
@@ -380,6 +381,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     // the VRM stands in the rail slot there, and steps down again off Home.
     homeRail = true;
     for (const fn of winListeners.resize || []) fn();
+    step();
     assert.equal(stage.debugState().vrmRailVisible, true, "Home's docked rail holds the VRM below 1600px");
     assert.equal(stage.debugState().dock, "rail-slot");
     assert.equal(slotEl.hidden, false);
@@ -388,6 +390,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     step();
     homeRail = false;
     for (const fn of winListeners.resize || []) fn();
+    step();
     assert.equal(stage.debugState().vrmRailVisible, false);
     assert.equal(slotEl.hidden, true);
     assert.equal(raf, null, "leaving Home below 1600px pauses it again");
@@ -396,6 +399,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     vpW = 1680;
     vpH = 960;
     for (const fn of winListeners.resize || []) fn();
+    step();
     assert.equal(stage.debugState().vrmRailVisible, true);
     assert.equal(stage.debugState().hidden, false);
     assert.equal(stage.debugState().dock, "rail-slot");

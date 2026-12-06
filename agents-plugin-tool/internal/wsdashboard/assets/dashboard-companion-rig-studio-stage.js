@@ -77,6 +77,7 @@
     let vrmaLoadToken = 0;
     let activeVrmaLoop = true;
     let clipEditable = false;
+    let frameDriver = null;
 
     const exprAvailable = new Set();
     const exprMap = Object.create(null);
@@ -653,7 +654,9 @@
         lastFrameAt = now;
 
         cameras.tick(now);
-        if (isPlaying) {
+        if (typeof frameDriver === "function") {
+          frameDriver(now);
+        } else if (isPlaying) {
           if (playingKind === "vrma" && mixer && vrm) {
             const speed = opts.getSpeed ? opts.getSpeed() : 1;
             if (activeVrmaAction) {
@@ -714,7 +717,7 @@
       }
 
       if (!rafId && !disposed && !(typeof document !== "undefined" && document.hidden) &&
-          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || gizmoCtrl.isDragging() || cameras.busy() || renderRequested)) {
+          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || typeof frameDriver === "function" || gizmoCtrl.isDragging() || cameras.busy() || renderRequested)) {
         rafId = requestAnimationFrame(loop);
       }
     }
@@ -784,6 +787,10 @@
         syncGizmoPositions();
         markActive();
       },
+      setFrameDriver(fn) {
+        frameDriver = typeof fn === "function" ? fn : null;
+        if (frameDriver || isPlaying) requestRender();
+      },
       setPlaying(flag, kind) {
         const wasPlaying = isPlaying;
         isPlaying = !!flag;
@@ -842,6 +849,7 @@
           propsVisible: Object.fromEntries((props?.getPropObjects() || []).map(o => [o.name, o.visible])),
           renderCount,
           rafActive: !!rafId,
+          frameDriverActive: typeof frameDriver === "function",
           playing: isPlaying,
           playingKind,
           vrmaLoaded: !!activeVrmaClip,
@@ -856,6 +864,7 @@
       },
       dispose() {
         disposed = true;
+        frameDriver = null;
         stopLoop();
         resizeObserver?.disconnect?.();
         pip?.dispose?.();

@@ -8,11 +8,12 @@
 // only as enum members or as short identifier-shaped values.
 
 import {
-  API_VERSION, BRAIN_PHASES, EVENT_PAYLOAD_KEYS, HOVER_ZONES, INPUT_SOURCES, INPUT_SURFACES, LEAD_PHASES, TOOL_KINDS,
-  VOICE_STAGES,
+  ALERT_URGENCIES, API_VERSION, BRAIN_PHASES, BRAIN_STATES, EVENT_PAYLOAD_KEYS, HOVER_ZONES, INPUT_SOURCES,
+  INPUT_SURFACES, LEAD_PHASES, POINTER_ACTIONS, ROUTE_KINDS, SCENE_KINDS, TIME_PRESETS, TOOL_KINDS, VOICE_STAGES,
+  WEATHER_KINDS,
 } from "./types.ts";
 import type {
-  BrainContext, BrainPhase, HoverZone, InputActivityContext, InputSource, InputSurface, LeadPhase,
+  BrainContext, BrainPhase, HoverZone, InputActivityContext, InputSource, InputSurface, LeadPhase, RouteKind,
   StateMachineContext, StateMachineEvent, StateMachineEventKind, TimeOfDay, ToolKind, VoiceStage,
 } from "./types.ts";
 
@@ -84,6 +85,14 @@ function velocity(value: unknown): number {
 
 function clock(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function unit(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+}
+
+function seconds(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(MS_MAX, Math.max(0, value)) : 0;
 }
 
 /**
@@ -165,6 +174,27 @@ function buildInputContext(rawInput: unknown): InputActivityContext | undefined 
   };
 }
 
+function buildAlertsContext(rawAlerts: unknown): StateMachineContext["alerts"] {
+  if (!isRecord(rawAlerts)) return undefined;
+  return {
+    activeCount: count(own(rawAlerts, "activeCount")),
+    activeAlarmCount: count(own(rawAlerts, "activeAlarmCount")),
+    urgentActive: own(rawAlerts, "urgentActive") === true,
+    lastUrgency: member(own(rawAlerts, "lastUrgency"), ALERT_URGENCIES, "normal"),
+  };
+}
+
+function buildSceneryContext(rawScenery: unknown): StateMachineContext["scenery"] {
+  if (!isRecord(rawScenery)) return undefined;
+  return {
+    sceneKind: member(own(rawScenery, "sceneKind"), SCENE_KINDS, "unknown"),
+    weatherKind: member(own(rawScenery, "weatherKind"), WEATHER_KINDS, "unknown"),
+    cloudCover: unit(own(rawScenery, "cloudCover")),
+    precipitation: unit(own(rawScenery, "precipitation")),
+    timeOfDayPreset: member(own(rawScenery, "timeOfDayPreset"), TIME_PRESETS, "unknown"),
+  };
+}
+
 /**
  * Builds a fresh, structured-cloneable StateMachineContext from loosely typed
  * host inputs. Raw shape (every field optional):
@@ -185,10 +215,27 @@ export function buildContext(raw: unknown): StateMachineContext {
   const messenger = own(raw, "messenger"), catalog = own(raw, "catalog");
   const brain = buildBrainContext(own(raw, "brain"));
   const input = buildInputContext(own(raw, "input"));
+  const alerts = buildAlertsContext(own(raw, "alerts"));
+  const scenery = buildSceneryContext(own(raw, "scenery"));
+  const pendingSwap = own(raw, "pendingLaptopSwap");
   const tokens = own(raw, "relayTokens");
   const relay = tokens === undefined ? null : normalizeRelayTokens(tokens);
   const clockMs = clock(own(ui, "clockMs"));
   const seed = own(raw, "rngSeed");
+  const uiOut: StateMachineContext["ui"] = {
+    composerTyping: own(ui, "composerTyping") === true,
+    scrollVelocity: velocity(own(ui, "scrollVelocity")),
+    windowMode: pattern(own(ui, "windowMode"), WINDOW_MODE, DEFAULT_WINDOW_MODE),
+    clockMs,
+    timeOfDay: timeOfDay(localHour(clockMs)),
+    hover: member<HoverZone>(own(ui, "hover"), HOVER_ZONES, "none"),
+  };
+  if (own(ui, "routeKind") !== undefined) uiOut.routeKind = member<RouteKind>(own(ui, "routeKind"), ROUTE_KINDS, "other");
+  if (own(ui, "focused") !== undefined) uiOut.focused = own(ui, "focused") === true;
+  if (own(ui, "visible") !== undefined) uiOut.visible = own(ui, "visible") === true;
+  if (own(ui, "away") !== undefined) uiOut.away = own(ui, "away") === true;
+  const messengerOut: StateMachineContext["messenger"] = { unreadCount: count(own(messenger, "unreadCount")) };
+  if (own(messenger, "open") !== undefined) messengerOut.open = own(messenger, "open") === true;
   return {
     apiVersion: API_VERSION,
     lead: {
@@ -207,15 +254,11 @@ export function buildContext(raw: unknown): StateMachineContext {
       completions: count(own(rail, "completions")),
       activeSessions: count(own(rail, "activeSessions")),
     },
-    ui: {
-      composerTyping: own(ui, "composerTyping") === true,
-      scrollVelocity: velocity(own(ui, "scrollVelocity")),
-      windowMode: pattern(own(ui, "windowMode"), WINDOW_MODE, DEFAULT_WINDOW_MODE),
-      clockMs,
-      timeOfDay: timeOfDay(localHour(clockMs)),
-      hover: member<HoverZone>(own(ui, "hover"), HOVER_ZONES, "none"),
-    },
-    messenger: { unreadCount: count(own(messenger, "unreadCount")) },
+    ui: uiOut,
+    messenger: messengerOut,
+    ...(alerts ? { alerts } : {}),
+    ...(scenery ? { scenery } : {}),
+    ...(pendingSwap !== undefined ? { pendingLaptopSwap: pendingSwap === true } : {}),
     catalog: {
       clips: catalogList(own(catalog, "clips")),
       expressions: catalogList(own(catalog, "expressions")),
@@ -237,11 +280,15 @@ function enumField(list: readonly string[]): FieldCheck {
 }
 const countField: FieldCheck = value => typeof value === "number" && Number.isFinite(value) ? okv(count(value)) : fail;
 const msField: FieldCheck = value => typeof value === "number" && Number.isFinite(value) ? okv(millis(value)) : fail;
+const secField: FieldCheck = value => typeof value === "number" && Number.isFinite(value) ? okv(seconds(value)) : fail;
 const timestampField: FieldCheck = value => typeof value === "number" && Number.isFinite(value) ? okv(timestamp(value)) : fail;
 const boolField: FieldCheck = value => typeof value === "boolean" ? okv(value) : fail;
+const timingIdField: FieldCheck = value => timingId(value) ? okv(value) : fail;
+
+type FieldSpec = { check: FieldCheck; fallback?: unknown; optional?: boolean; required?: boolean };
 
 /** Per-field type check and normalizer, keyed by payload field name. */
-const FIELD_CHECKS: { [field: string]: { check: FieldCheck; fallback: unknown } } = {
+const FIELD_CHECKS: { [field: string]: FieldSpec } = {
   phase: { check: enumField(LEAD_PHASES), fallback: "idle" },
   prev: { check: enumField(BRAIN_PHASES), fallback: "idle" },
   next: { check: enumField(BRAIN_PHASES), fallback: "idle" },
@@ -257,6 +304,7 @@ const FIELD_CHECKS: { [field: string]: { check: FieldCheck; fallback: unknown } 
   windowMode: { check: value => typeof value === "string" && WINDOW_MODE.test(value) ? okv(value) : fail, fallback: DEFAULT_WINDOW_MODE },
   scrollVelocity: { check: value => typeof value === "number" && Number.isFinite(value) ? okv(velocity(value)) : fail, fallback: 0 },
   hover: { check: enumField(HOVER_ZONES), fallback: "none" },
+  action: { check: enumField(POINTER_ACTIONS), optional: true },
   idleMs: { check: msField, fallback: 0 },
   active: { check: boolField, fallback: false },
   stage: { check: enumField(VOICE_STAGES), fallback: "idle" },
@@ -264,6 +312,16 @@ const FIELD_CHECKS: { [field: string]: { check: FieldCheck; fallback: unknown } 
   surface: { check: enumField(INPUT_SURFACES), fallback: "none" },
   lastTypedMs: { check: timestampField, fallback: 0 },
   unreadCount: { check: countField, fallback: 0 },
+  urgency: { check: enumField(ALERT_URGENCIES), fallback: "normal" },
+  activeCount: { check: countField, fallback: 0 },
+  armedCount: { check: countField, fallback: 0 },
+  routeKind: { check: enumField(ROUTE_KINDS), fallback: "other" },
+  focused: { check: boolField, fallback: false },
+  state: { check: enumField(BRAIN_STATES), fallback: "idle" },
+  changed: { check: boolField, fallback: false },
+  clip: { check: timingIdField, required: true },
+  mark: { check: timingIdField, required: true },
+  timeSec: { check: secField, fallback: 0 },
   dtMs: { check: msField, fallback: 0 },
 };
 
@@ -275,8 +333,8 @@ export function isEventKind(kind: unknown): kind is StateMachineEventKind {
  * Sanitizes a loosely typed event against the per-kind payload allowlist.
  * Unknown kind, non-finite atMs, a non-object payload, or a listed field with
  * the wrong type rejects the event (null). Unlisted payload keys are
- * stripped; a missing listed field takes its safe default; numbers are
- * clamped to their bounds.
+ * stripped; a missing listed field takes its safe default (unless required or
+ * optional); numbers are clamped to their bounds.
  */
 export function sanitizeEvent(raw: unknown): StateMachineEvent | null {
   const kind = own(raw, "kind");
@@ -291,7 +349,8 @@ export function sanitizeEvent(raw: unknown): StateMachineEvent | null {
     if (!spec) return null;
     const value = own(payloadRaw, field);
     if (value === undefined) {
-      payload[field] = spec.fallback;
+      if (spec.required) return null;
+      if (!spec.optional) payload[field] = spec.fallback;
       continue;
     }
     const checked = spec.check(value);

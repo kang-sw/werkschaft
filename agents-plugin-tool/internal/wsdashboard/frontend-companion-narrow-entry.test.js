@@ -84,7 +84,7 @@ function loadCompanion({ document, window: winExtra = {}, ...globals }) {
 const tick = () => new Promise(r => setImmediate(r));
 const snapshot = (extra = {}) => ({ seq: 1, state: "laptop_ambient", posture: "laptop", messages: [], unreadClient: 0, unreadAgent: 0, tier1Summary: [], ...extra });
 
-test("below 1600px the avatar stage without a VRM ships the Variant A entry bottom-left that opens and closes the messenger", async () => {
+test("below 1600px the avatar stage without a VRM uses the top entry to open and close the messenger", async () => {
   const doc = fakeDoc();
   const errors = [];
   const { C, M } = loadCompanion({
@@ -120,14 +120,14 @@ test("below 1600px the avatar stage without a VRM ships the Variant A entry bott
   assert.equal(entry.tagName, "BUTTON");
   assert.equal(entry.className, "ws-companion-narrow-entry");
   assert.equal(entry.getAttribute("aria-controls"), "companion-messenger");
-  assert.equal(box.dataset.place, "float", "1100-1599px without a docked body: the bottom-left floating place");
+  assert.equal(box.dataset.place, "top", "without a docked body the entry uses the top place");
   assert.equal(entry.getAttribute("aria-label"), "Open messenger", "the body_open label (tOr fallback for an untranslated key)");
   assert.equal(entry.title, "", "no native title: the hover pill carries the label");
   const tip = entry.all().find(el => el.className === "ws-companion-fab-tip");
   assert.equal(tip.textContent, "Open messenger");
 
-  // CSS floats the entry bottom-left above #shell-bottom: emulate that layout box.
-  entry.getBoundingClientRect = () => ({ left: 12, top: 716, right: 56, bottom: 760, width: 44, height: 44 });
+  // Emulate the top-right entry below the topbar.
+  entry.getBoundingClientRect = () => ({ left: 1144, top: 48, right: 1188, bottom: 92, width: 44, height: 44 });
   assert.equal(M.isOpen(), false);
   entry.dispatchEvent({ type: "click", stopPropagation() {} });
   await tick();
@@ -137,9 +137,11 @@ test("below 1600px the avatar stage without a VRM ships the Variant A entry bott
   assert.equal(tip.textContent, "Close messenger");
   assert.equal(character.getAttribute("aria-expanded"), "true", "the body mirrors the open state");
   const popup = doc.body.children.find(el => el.id === "companion-messenger");
-  assert.ok(parseInt(popup.style.top, 10) + parseInt(popup.style.height, 10) <= 706,
-    `the popup opens above the entry without covering it (top=${popup.style.top} height=${popup.style.height})`);
-  assert.equal(popup.style.left, "16px", "left-aligned with the entry");
+  assert.equal(popup.style.top, "100px", "the popup starts eight pixels below the top entry");
+  assert.equal(popup.style.left, "12px");
+  assert.equal(popup.style.width, "1176px", "the top popup spans the viewport with twelve-pixel margins");
+  assert.equal(parseInt(popup.style.top, 10) + parseInt(popup.style.height, 10), 762,
+    "the popup stops above the bottom bar");
 
   // The same trigger's pointerdown must not close the popup before its click toggles it.
   doc.dispatch({ type: "pointerdown", target: entry });
@@ -213,7 +215,7 @@ test("avatar level without a pack: the stage docks the same Variant A entry in t
   assert.equal(slot.dataset.companionEntry, undefined, "the entry's slot marker is dropped");
 });
 
-test("entry CSS: Variant A places (rail footer, bottom-left float, top-right below 1100px), borderless tonal 44px icon", () => {
+test("entry CSS: rail footer and top-right fallback use a borderless tonal 44px icon", () => {
   const css = assets("dashboard-companion-messenger-host.css");
   const base = css.match(/\n\.ws-companion-narrow-entry \{([^}]*)\}/);
   assert.ok(base, "base rule exists");
@@ -224,16 +226,13 @@ test("entry CSS: Variant A places (rail footer, bottom-left float, top-right bel
   assert.match(base[1], /height:\s*44px/);
   assert.match(base[1], /border-radius:\s*50%/);
   assert.doesNotMatch(css, /1px solid/, "no outer 1px borders");
-  const float = css.match(/\.ws-companion-entry\[data-place="float"\] \{([^}]*)\}/);
-  assert.ok(float, "floating place rule");
-  assert.match(float[1], /left:\s*max\(12px, env\(safe-area-inset-left\)\)/);
-  assert.match(float[1], /bottom:\s*calc\(40px \+ env\(safe-area-inset-bottom\)\)/);
+  assert.doesNotMatch(css, /data-place="float"/, "the retired floating place has no CSS rule");
   const top = css.match(/\.ws-companion-entry\[data-place="top"\] \{([^}]*)\}/);
   assert.ok(top, "top-right place rule");
   assert.match(top[1], /top:\s*calc\(var\(--toph, 36px\)/);
   assert.match(top[1], /right:\s*max\(12px, env\(safe-area-inset-right\)\)/);
   assert.match(css, /\.ws-companion-entry\[data-place="hidden"\],\s*\.ws-companion-entry\[data-place="hidden"\] \.ws-companion-narrow-entry \{ display: none; \}/, "hidden (a docked VRM body is the trigger): the icon itself reports display none");
-  assert.match(css, /\.ws-companion-entry\[data-place="float"\] \.ws-companion-entry-gear,\s*\.ws-companion-entry\[data-place="top"\] \.ws-companion-entry-gear \{ display: none; \}/,
+  assert.match(css, /\.ws-companion-entry\[data-place="top"\] \.ws-companion-entry-gear \{ display: none; \}/,
     "the gear rides only the rail footer");
   const gear = css.match(/\n\.ws-companion-entry-gear \{([^}]*)\}/);
   assert.match(gear[1], /width:\s*22px/);
@@ -245,7 +244,7 @@ test("entry CSS: Variant A places (rail footer, bottom-left float, top-right bel
   assert.doesNotMatch(assets("dashboard-companion.css"), /\n\.ws-companion-narrow-entry \{/, "the old bottom-right chip rules are gone");
   const rail = assets("dashboard-rail.css");
   assert.match(rail, /@media \(max-width: 1599\.98px\) \{\s*\.rail \.rail-companion-slot \{ display: none !important; \}/,
-    "the rail slot stays hidden below 1600px (outside Home), which is why the entry floats there");
+    "the rail slot stays hidden below 1600px outside Home, so the top entry is used");
 });
 
 test("docked rail CSS: only data-body-hit hands the silhouette the pointer; the dock keeps just the gear", () => {
@@ -361,6 +360,6 @@ test("messenger Brain handshake: pending body stays empty and 404 shows unavaila
   await tick();
   assert.equal(h.popup.dataset.mode, "brain");
   assert.equal(h.fallback.hidden, true);
-  assert.deepEqual(h.fetchLog, ["/api/companion/brain", "/api/companion/brain"]);
+  assert.deepEqual(h.fetchLog, ["/api/companion/brain", "/api/companion/brain", "/agents/lan-brain-1"]);
   h.M.dispose();
 });

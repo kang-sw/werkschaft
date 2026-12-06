@@ -7,13 +7,18 @@ import type { PlayerDeps } from "./sm-stage-player.ts";
 
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 
-/** A stage stand-in: known clips, a log of starts and halts, and timers fired by hand. */
+/** A stage stand-in: known clips, a log of beat plays and halts, and timers fired by hand. */
 function rig(known: string[]) {
   const log: string[] = [];
+  const seqs: number[] = [];
   const timers: { ms: number; fn: () => void; live: boolean }[] = [];
   const deps: PlayerDeps = {
     resolve: names => names.find(name => known.includes(name)) ?? null,
-    async start(key) { log.push("start " + key); },
+    async playBeat(_beat, key, seq) {
+      log.push("start " + key);
+      seqs.push(seq);
+      return true;
+    },
     halt() { log.push("halt"); },
     after(ms, fn) {
       const timer = { ms, fn, live: true };
@@ -29,14 +34,14 @@ function rig(known: string[]) {
     next.fn();
     await settle();
   };
-  return { log, timers, player: createIntentPlayer(deps), fire };
+  return { log, seqs, timers, player: createIntentPlayer(deps), fire };
 }
 
 test("a single-beat intent resolves clip, then gesture, then pose, and falls back to the std library", () => {
-  assert.deepEqual(clipNames({ ms: 1, pose: "wave", gesture: "nod" }), [
+  assert.deepEqual(clipNames({ pose: "wave", gesture: "nod" }), [
     "nod", "std:pose/nod", "std:motion/nod", "std:hand/nod", "wave", "std:pose/wave", "std:motion/wave", "std:hand/wave"]);
-  assert.deepEqual(clipNames({ ms: 1, clip: "std:motion/wave" }), ["std:motion/wave"]);
-  assert.deepEqual(clipNames({ ms: 1, expression: "happy" }), [], "an expression alone names no clip");
+  assert.deepEqual(clipNames({ clip: "std:motion/wave" }), ["std:motion/wave"]);
+  assert.deepEqual(clipNames({}), [], "an expression alone names no clip");
 });
 
 /** The std clips the Studio can open, read from the shipped library. */
@@ -55,7 +60,7 @@ test("every intent of the reference script's smoke run resolves to a shipped std
   assert.ok(known.includes("std:pose/idle-relaxed") && known.includes("std:motion/laptop_work"), "the alias targets exist");
   const resolve = (names: readonly string[]) => names.find(name => known.includes(name)) ?? null;
   const intents: [string, string?][] = [["stand"], ["typing"], ["stand", "point"], ["stand"], ["dangle"], ["stand", "headrub"], ["stand", "wave"], ["stand", "cup_hands"]];
-  const keys = intents.map(([pose, gesture]) => resolve(clipNames({ ms: 1, pose, gesture })));
+  const keys = intents.map(([pose, gesture]) => resolve(clipNames({ pose, gesture })));
   assert.ok(keys.every(Boolean), `8/8 play: ${JSON.stringify(keys)}`);
   assert.equal(keys[0], "std:pose/idle-relaxed");
   assert.equal(keys[1], "std:motion/laptop_work");
@@ -63,7 +68,7 @@ test("every intent of the reference script's smoke run resolves to a shipped std
 });
 
 test("a name that is not an alias never reaches the table's prototype", () => {
-  assert.deepEqual(clipNames({ ms: 1, pose: "constructor" }).filter(name => !name.startsWith("std:") && name !== "constructor"), []);
+  assert.deepEqual(clipNames({ pose: "constructor" }).filter(name => !name.startsWith("std:") && name !== "constructor"), []);
 });
 
 test("an intent with nothing playable never halts the stage", async () => {
@@ -77,10 +82,10 @@ test("an intent with nothing playable never halts the stage", async () => {
 
 test("stopping while a clip is still loading cancels once and halts once", async () => {
   const log: string[] = [];
-  let loaded!: () => void;
+  let loaded!: (ok: boolean) => void;
   const deps: PlayerDeps = {
     resolve: names => names[0] ?? null,
-    start(key) { log.push("start " + key); return new Promise<void>(resolve => { loaded = resolve; }); },
+    playBeat(_beat, key) { log.push("start " + key); return new Promise<boolean>(resolve => { loaded = resolve; }); },
     halt() { log.push("halt"); },
     after: () => () => undefined,
   };
@@ -88,13 +93,13 @@ test("stopping while a clip is still loading cancels once and halts once", async
   const done = player.play({ pose: "wave" });
   await settle();
   player.stop();
-  loaded();
+  loaded(true);
   assert.deepEqual(await done, { played: 0, skipped: 0, cancelled: true });
   assert.deepEqual(log, ["start wave", "halt"]);
 });
 
 test("more keeps the stage for the next playback; a later stop still hands it back", async () => {
-  const { log, player, fire } = rig(["wave"]);
+  const { log, seqs, player, fire } = rig(["wave"]);
   const first = player.play({ pose: "wave", durationMs: 400 }, true);
   await fire();
   await first;
@@ -103,6 +108,7 @@ test("more keeps the stage for the next playback; a later stop still hands it ba
   await fire();
   await last;
   assert.deepEqual(log, ["start wave", "start wave", "halt"]);
+  assert.deepEqual(seqs, [1, 2], "monotonic seq re-triggers repeated clips cleanly");
   const again = player.play({ pose: "wave", durationMs: 400 }, true);
   await settle();
   player.stop();
@@ -145,7 +151,7 @@ test("an unknown pose is skipped and the next beat still plays", async () => {
 test("a clip that fails to start is skipped, not thrown", async () => {
   const deps: PlayerDeps = {
     resolve: names => names[0] ?? null,
-    async start() { throw new Error("load failed"); },
+    async playBeat() { throw new Error("load failed"); },
     halt() {},
     after: (_ms, fn) => { queueMicrotask(fn); return () => undefined; },
   };

@@ -1,190 +1,262 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createStageDriver, openForStage } from "./sm-stage-driver.ts";
-import type { StageSnapshot, StageSurface } from "./sm-stage-driver.ts";
+import * as clipEngine from "../../companion-clip-v2.ts";
+import type { Program } from "../companion-clip-v2/compile.ts";
+import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
+import type { StudioAsset } from "./asset.ts";
+import { createStageFrameScheduler, createStudioMixerDriver } from "./sm-stage-driver.ts";
+import type { LayeredMixerPreviewAsset, MixerFrameScheduler, StudioMixerSurface } from "./sm-stage-driver.ts";
 
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 
-/** A Studio stand-in: opens resolve when the test lets them, every call is logged. */
-function studio(owner: StageSnapshot) {
+function makeAsset(ref: string, opts: { loop?: boolean; mark?: { at: number; name: string } } = {}): StudioAsset {
+  const key = ref.startsWith("std:") ? ref.slice(ref.indexOf("/") + 1) : ref;
+  const steps: unknown[][] = [["bone", "head", 0, 0, 0]];
+  if (opts.mark) steps.push(["at", opts.mark.at], ["mark", opts.mark.name]);
+  steps.push(["at", 1], ["bone", "head", 0, 15, 0]);
+  const raw = JSON.stringify({
+    schema: "ws-companion-clip/v2",
+    key,
+    dur: 1,
+    loop: opts.loop ?? false,
+    steps,
+  });
+  const checked = clipEngine.validateClipV2(raw, key);
+  const program = clipEngine.compileClosure({
+    root: ref,
+    clips: new Map([[ref, { source: "v2", ...checked }]]),
+  });
+  const info = clipEngine.createPlayback(program).info;
+  return { engine: clipEngine, document: checked.document, program, duration: info.duration / 1000, loop: info.loop };
+}
+
+function harness(opts: { cold?: Record<string, StudioAsset>; warm?: Record<string, StudioAsset>; callFrameInPreview?: boolean } = {}) {
+  const owner = { selectedKey: "mine", playTime: 1.5, v2Total: 3, playing: true };
   const log: string[] = [];
-  const opens: { key: string; done: () => void }[] = [];
-  let selected = owner.key;
-  let manualPick: (() => void) | null = null;
-  let held = false;
+  const marks: Array<{ name: string; clipKey: string; timeSec: number }> = [];
+  const diagnostics: string[] = [];
+  const frames: Array<(nowMs: number) => void> = [];
+  const pendingLoads: Array<{ key: string; resolve: () => void }> = [];
+  let holdLoads = false;
   let busy = false;
-  const state = { ...owner };
-  const surface: StageSurface = {
-    has: name => name.startsWith("std:") || name === "mine",
-    open(key) {
-      log.push("open " + key);
-      return new Promise<void>(resolve => {
-        const finish = () => { selected = key; state.playing = false; state.playTime = 0; resolve(); manualPick?.(); };
-        opens.push({ key, done: finish });
-        if (!held) finish();
+  let nowMs = 1000;
+  let lastPreviewAsset: LayeredMixerPreviewAsset | null = null;
+  const warm = new Map<string, StudioAsset>(Object.entries(opts.warm ?? {}));
+  const cold = new Map<string, StudioAsset>(Object.entries(opts.cold ?? {}));
+
+  const scheduler: MixerFrameScheduler = {
+    now: () => nowMs,
+    requestFrame(cb) {
+      frames.push(cb);
+      return () => {
+        const idx = frames.indexOf(cb);
+        if (idx >= 0) frames.splice(idx, 1);
+      };
+    },
+  };
+
+  const surface: StudioMixerSurface = {
+    has: key => warm.has(key) || cold.has(key),
+    programOf: key => warm.get(key)?.program ?? null,
+    loadAsset(key) {
+      log.push("load " + key);
+      const asset = cold.get(key) ?? null;
+      return new Promise<StudioAsset | null>(resolve => {
+        const finish = () => resolve(asset);
+        if (holdLoads) pendingLoads.push({ key, resolve: finish });
+        else finish();
       });
     },
-    snapshot: () => ({ ...state, key: selected }),
-    selectedKey: () => selected,
-    seek(playTime, v2Total) { log.push(`seek ${playTime}/${v2Total}`); state.playTime = playTime; state.v2Total = v2Total; },
-    play(on) { log.push("play " + on); state.playing = on; },
+    engine: () => clipEngine,
     busy: () => busy,
+    applyPreview(asset, _elapsed, dt) {
+      lastPreviewAsset = asset;
+      log.push("preview " + dt.toFixed(3));
+      if (opts.callFrameInPreview !== false) asset.frame(dt, { anchor: () => undefined }, { scrub: false });
+    },
+    suspendStageTransport(on) {
+      log.push("suspend-transport " + on);
+    },
+    restorePreview() {
+      log.push("restore");
+    },
+    onMark(name, clipKey, timeSec) {
+      marks.push({ name, clipKey, timeSec });
+    },
+    onDiagnostic(message) {
+      diagnostics.push(message);
+    },
   };
-  const driver = createStageDriver(surface, (_ms, fn) => { fn(); return () => undefined; });
-  // The Studio reports every selection, the driver's own included.
-  manualPick = () => { log.push(driver.manual(selected) ? "event manual" : "event own"); };
+
+  const driver = createStudioMixerDriver(surface, (_ms, fn) => { fn(); return () => undefined; }, scheduler);
+
   return {
-    log, opens, driver, surface,
-    hold: (on: boolean) => { held = on; },
+    owner, log, marks, diagnostics, frames, pendingLoads, warm, cold, driver,
+    getLastPreview: () => lastPreviewAsset,
     setBusy: (on: boolean) => { busy = on; },
-    pick(key: string) { selected = key; state.playing = false; log.push(driver.manual(key) ? "event manual" : "event own"); },
+    setHoldLoads: (on: boolean) => { holdLoads = on; },
+    tickRaf(dtMs = 16) {
+      nowMs += dtMs;
+      const batch = frames.splice(0);
+      for (const cb of batch) cb(nowMs);
+    },
   };
 }
 
-const OWNER: StageSnapshot = { key: "mine", playTime: 1.5, v2Total: 3, playing: true };
+test("setMixerState plays through createLayeredClipMixer without mutating owner selection, playhead, or play state", () => {
+  const idle = makeAsset("idle", { loop: true });
+  const h = harness({ warm: { idle } });
+  const snapshot = { ...h.owner };
 
-test("start plays from the top, and halt restores the owner's clip, playhead, and play state", async () => {
-  const s = studio(OWNER);
-  await s.driver.deps.start("std:motion/wave");
-  assert.deepEqual(s.log, ["open std:motion/wave", "event own", "seek 0/0", "play true"]);
-  s.log.length = 0;
-  s.driver.deps.halt();
-  await settle();
-  assert.deepEqual(s.log, ["open mine", "event own", "seek 1.5/3", "play true"]);
+  h.driver.setMixerState({ base: { clip: "idle", loop: true }, expression: "happy", gaze: "camera" });
+  assert.equal(h.driver.active(), true);
+  assert.equal(h.driver.mixerState()?.layers[0]?.clip, "idle");
+
+  h.driver.step(0.05);
+  assert.equal(h.getLastPreview()?.active(), true);
+  assert.equal(h.getLastPreview()?.expression(), "happy");
+  assert.equal(h.getLastPreview()?.gaze(), "camera");
+  assert.ok(h.log.includes("suspend-transport true"), "pauses stage transport without altering state.playing");
+  assert.deepEqual(h.owner, snapshot, "owner selection, playhead, and play state are untouched");
+
+  h.driver.stop();
+  assert.equal(h.driver.active(), false);
+  assert.equal(h.getLastPreview()?.active(), false);
+  assert.equal(h.driver.mixerState(), null);
+  assert.deepEqual(h.log.slice(-2), ["restore", "suspend-transport false"], "restores preview and releases transport suspension");
+  assert.deepEqual(h.owner, snapshot, "stopping restores preview without mutating owner state");
 });
 
-test("a second start keeps the first snapshot, so the owner's state is what comes back", async () => {
-  const s = studio(OWNER);
-  await s.driver.deps.start("std:motion/wave");
-  await s.driver.deps.start("std:motion/nod");
-  s.log.length = 0;
-  s.driver.deps.halt();
+test("cold clips warm asynchronously and activate seamlessly on subsequent frames", async () => {
+  const wave = makeAsset("std:motion/wave");
+  const h = harness({ cold: { "std:motion/wave": wave } });
+  h.setHoldLoads(true);
+
+  h.driver.setMixerState({ base: { clip: "std:motion/wave" } });
+  assert.equal(h.driver.mixerState(), null, "cold clip is still loading");
+  assert.equal(h.pendingLoads.length, 1);
+
+  h.pendingLoads.shift()!.resolve();
   await settle();
-  assert.equal(s.log[0], "open mine");
-  assert.equal(s.log.at(-2), "seek 1.5/3");
+  h.driver.step(0.05);
+  assert.equal(h.driver.mixerState()?.layers[0]?.clip, "std:motion/wave", "warmed clip activates on next frame");
 });
 
-test("a clip that finishes loading after a halt never plays, and the restore runs after it", async () => {
-  const s = studio(OWNER);
-  s.hold(true);
-  const started = s.driver.deps.start("std:motion/wave");
-  await settle();
-  s.driver.deps.halt();
-  s.hold(false);
-  s.opens[0]!.done();
-  await started;
-  await settle();
-  assert.ok(!s.log.includes("play true") || s.log.lastIndexOf("play true") > s.log.indexOf("open mine"), "nothing played before the restore");
-  assert.deepEqual(s.log.filter(entry => entry.startsWith("open ")), ["open std:motion/wave", "open mine"], "the restore queues behind the late load");
-  assert.deepEqual(s.log.slice(-2), ["seek 1.5/3", "play true"]);
-  assert.equal(s.log.filter(entry => entry === "seek 0/0").length, 0, "the cancelled start never seeked");
+test("playLegacyBeat adapts through legacy-adapter and honors busy / stop / invalidatePack", async () => {
+  const wave = makeAsset("std:motion/wave");
+  const h = harness({ cold: { "std:motion/wave": wave } });
+
+  const ok = await h.driver.playLegacyBeat({ gesture: "wave", expression: "relaxed", gaze: "prop:laptop" }, "std:motion/wave", 1);
+  assert.equal(ok, true);
+  assert.equal(h.driver.mixerState()?.layers[0]?.clip, "std:motion/wave");
+  h.driver.step(0.05);
+  assert.equal(h.getLastPreview()?.expression(), "relaxed");
+  assert.equal(h.getLastPreview()?.gaze(), "prop:laptop");
+
+  // Stopping while idle is a no-op; double stop only restores once.
+  h.log.length = 0;
+  h.driver.stop();
+  h.driver.stop();
+  assert.deepEqual(h.log, ["restore", "suspend-transport false"]);
+
+  // Busy blocks resolve, playLegacyBeat, and setMixerState.
+  h.setBusy(true);
+  assert.equal(h.driver.deps.resolve(["std:motion/wave"]), null);
+  assert.equal(await h.driver.playLegacyBeat({ gesture: "wave" }, "std:motion/wave", 2), false);
+  h.driver.setMixerState({ base: { clip: "std:motion/wave" } });
+  assert.equal(h.driver.active(), false);
+
+  // invalidatePack forces a reload on next warm.
+  h.setBusy(false);
+  h.log.length = 0;
+  h.driver.invalidatePack("std:motion/wave");
+  await h.driver.playLegacyBeat({ gesture: "wave" }, "std:motion/wave", 3);
+  assert.ok(h.log.includes("load std:motion/wave"));
 });
 
-test("the owner picking a clip stands: no restore, and a start queued behind it never plays", async () => {
-  const s = studio(OWNER);
-  await s.driver.deps.start("std:motion/wave");
-  s.log.length = 0;
-  s.pick("other");
-  s.driver.deps.halt();
-  await settle();
-  assert.deepEqual(s.log, ["event manual"], "the restore is skipped");
+test("live simulator playback fires clip marks and spawn fallback diagnostic matches live mixer", () => {
+  const marked = makeAsset("std:motion/wave", { mark: { at: 0.2, name: "apex" } });
+  const h = harness({ warm: { "std:motion/wave": marked } });
 
-  const late = studio(OWNER);
-  const queued = late.driver.deps.start("std:motion/wave");
-  late.pick("other");
-  await queued;
-  assert.ok(!late.log.includes("play true"), "a start that lost the stage never plays");
+  h.driver.setMixerState({
+    base: { clip: "std:motion/wave" },
+    spawns: [{ id: "sparkle", seq: 1 }],
+  });
+  h.driver.step(0.1);
+  assert.equal(h.marks.length, 0);
+  h.driver.step(0.15);
+  assert.equal(h.marks.length, 1);
+  assert.equal(h.marks[0]!.name, "apex");
+  assert.equal(h.marks[0]!.clipKey, "wave", "std clip mark key is canonicalized to timing ID");
+  assert.ok(h.diagnostics.some(d => d.includes("sparkle")), "missing spawn renderer logs diagnostic");
 });
 
-test("an owner pick that arrives while the driver's own load is in flight is still manual", async () => {
-  const s = studio(OWNER);
-  s.hold(true);
-  const started = s.driver.deps.start("std:motion/wave");
-  await settle();
-  s.pick("other");
-  assert.equal(s.log.at(-1), "event manual", "a different key is the owner's, not the driver's");
-  s.opens[0]!.done();
-  await started;
-  assert.ok(!s.log.includes("play true"), "the pick killed the start");
-  s.log.length = 0;
-  s.driver.deps.halt();
-  await settle();
-  assert.deepEqual(s.log, [], "and nothing is restored over it");
+test("in-memory dirty Program from programOf overrides cached cold program", async () => {
+  const original = makeAsset("idle", { loop: true });
+  const edited = makeAsset("idle", { loop: false, mark: { at: 0.1, name: "edited_mark" } });
+  const h = harness({ cold: { idle: original } });
+  await h.driver.playLegacyBeat({ clip: "idle" }, "idle", 1);
+  h.driver.stop();
+
+  h.warm.set("idle", edited);
+  h.driver.setMixerState({ base: { clip: "idle", seq: 2 } });
+  h.driver.step(0.15);
+  assert.equal(h.marks.length, 1);
+  assert.equal(h.marks[0]!.name, "edited_mark", "dirty in-memory program takes precedence");
+  const state = h.driver.mixerState();
+  assert.equal(state?.layers[0]?.loop, false);
 });
 
-test("a manual pick before a queued restore runs is never overwritten by it", async () => {
-  const s = studio(OWNER);
-  s.hold(true);
-  const started = s.driver.deps.start("std:motion/wave");
-  await settle();
-  s.driver.deps.halt();
-  s.pick("other");
-  s.hold(false);
-  s.opens[0]!.done();
-  await started;
-  await settle();
-  assert.deepEqual(s.log.filter(entry => entry.startsWith("open ")), ["open std:motion/wave"], "no restore open");
-  assert.ok(!s.log.some(entry => entry.startsWith("seek")), "no transport change over the pick");
-});
+test("createStageFrameScheduler drives mixer frames through the single stage rAF hook without starting a second loop", () => {
+  const idle = makeAsset("idle", { loop: true });
+  const owner = { selectedKey: "mine", playTime: 0.75, v2Total: 1.5, playing: true };
+  let registeredDriver: ((nowMs: number) => void) | null = null;
+  let setCalls = 0;
+  let clearCalls = 0;
+  let previews = 0;
+  let transportSuspended: boolean | null = null;
+  let restored = 0;
 
-test("a manual pick while the restore's own load is in flight stands", async () => {
-  const s = studio(OWNER);
-  await s.driver.deps.start("std:motion/wave");
-  s.log.length = 0;
-  s.hold(true);
-  s.driver.deps.halt();
-  await settle();
-  assert.deepEqual(s.log, ["open mine"]);
-  s.pick("other");
-  s.opens.at(-1)!.done();
-  await settle();
-  assert.ok(!s.log.some(entry => entry.startsWith("seek") || entry.startsWith("play")), "the old restore does not seek or play");
-});
+  const fakeStage = {
+    setFrameDriver(fn: ((nowMs: number) => void) | null) {
+      registeredDriver = fn;
+      if (fn) setCalls++;
+      else clearCalls++;
+    },
+  };
 
-test("two halts in a row still restore the owner once", async () => {
-  const s = studio(OWNER);
-  await s.driver.deps.start("std:motion/wave");
-  s.log.length = 0;
-  s.driver.deps.halt();
-  s.driver.deps.halt();
-  await settle();
-  assert.deepEqual(s.log, ["open mine", "event own", "seek 1.5/3", "play true"]);
-});
+  const driver = createStudioMixerDriver({
+    has: key => key === "idle",
+    programOf: key => key === "idle" ? idle.program : null,
+    loadAsset: async () => null,
+    engine: () => clipEngine,
+    busy: () => false,
+    applyPreview(asset, _elapsed, dt) {
+      previews++;
+      asset.frame(dt, { anchor: () => undefined }, { scrub: false });
+    },
+    suspendStageTransport(on) { transportSuspended = on; },
+    restorePreview() { restored++; },
+  }, (_ms, fn) => { fn(); return () => undefined; }, createStageFrameScheduler(() => fakeStage, () => 100));
 
-test("restoring a dirty legacy v1 clip or a file-less builtin sentinel selects it in place, never as a std preview", async () => {
-  const items = new Set(["legacy_v1", "idle", "v2clip"]);
-  const calls: string[] = [];
-  const open = openForStage(key => items.has(key), async key => { calls.push("select " + key); }, async ref => { calls.push("preview " + ref); });
-  await open("legacy_v1");
-  await open("idle");
-  await open("v2clip");
-  await open("std:motion/wave");
-  assert.deepEqual(calls, ["select legacy_v1", "select idle", "select v2clip", "preview std:motion/wave"]);
-});
+  driver.setMixerState({ base: { clip: "idle", loop: true } });
+  assert.equal(typeof registeredDriver, "function", "registers frame driver on the single stage rAF");
+  assert.equal(setCalls, 1);
+  assert.equal(transportSuspended, true);
 
-test("the restore is dropped when a drag began before it ran", async () => {
-  const s = studio(OWNER);
-  await s.driver.deps.start("std:motion/wave");
-  s.log.length = 0;
-  s.setBusy(true);
-  s.driver.deps.halt();
-  await settle();
-  assert.deepEqual(s.log, [], "no clip switch under the owner's pointer");
-});
+  // Two ticks from the stage's single rAF advance the mixer and keep re-arming the same hook.
+  registeredDriver!(100);
+  assert.equal(previews, 1);
+  assert.equal(typeof registeredDriver, "function", "re-arms stage frame driver for next single-rAF tick");
+  registeredDriver!(150);
+  assert.equal(previews, 2);
+  assert.ok((driver.mixerState()?.layers[0]?.time ?? 0) > 0.05, "stage rAF ticks advance mixer clock");
 
-test("while the owner is mid-drag the stage is not ours: nothing resolves or starts", async () => {
-  const s = studio(OWNER);
-  s.setBusy(true);
-  assert.equal(s.driver.deps.resolve(["std:motion/wave"]), null);
-  await s.driver.deps.start("std:motion/wave");
-  assert.deepEqual(s.log, []);
-  s.setBusy(false);
-  assert.equal(s.driver.deps.resolve(["nope", "mine", "std:x"]), "mine", "the first playable name wins");
-});
-
-test("halt without a start restores nothing", async () => {
-  const s = studio(OWNER);
-  s.driver.deps.halt();
-  await settle();
-  assert.deepEqual(s.log, []);
+  // Stopping detaches the stage frame driver, restores owner preview, and leaves owner state untouched.
+  driver.stop();
+  assert.equal(registeredDriver, null, "stop detaches stage frame driver");
+  assert.ok(clearCalls >= 1);
+  assert.equal(restored, 1);
+  assert.equal(transportSuspended, false);
+  assert.deepEqual(owner, { selectedKey: "mine", playTime: 0.75, v2Total: 1.5, playing: true });
 });

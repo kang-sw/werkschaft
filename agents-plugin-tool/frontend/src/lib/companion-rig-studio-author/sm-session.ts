@@ -2,21 +2,23 @@
 // hot-reload path for a pack's state-machine.js.
 //
 // One sandbox host per Studio page runs the opened pack's script (or the
-// built-in engine alone when the pack has none). When the daemon reports a
-// new script revision over the Studio SSE stream (an agent's file edit plus
-// Notify, or a PUT), the session fetches that exact revision, hot-swaps the
-// host (load() with the new etag clears a remembered fallback), runs the
-// smoke sequence, posts the result to the daemon so the co-author sees it as
-// binding validation, and tells the docked stage over BroadcastChannel to
-// reload that pack's script. Everything outside the session (fetch, the
-// host, the channel, the clock, the built-in table) is injected for tests.
+// built-in engine alone when the pack has none), supporting both declarative
+// 20 Hz `update` scripts and legacy `onEvent`/`tick` scripts through the
+// shared layered clip mixer. Everything outside the session (fetch, host,
+// channel, clock, built-in table, mixer/player) is injected for pure tests.
 
+import type { LayeredMixerState } from "../companion-clip-v2/layered-mixer.ts";
 import { buildContext, sanitizeEvent } from "../companion-state-machine/dto.ts";
 import { createBuiltinEngine, mergeScenarioTable } from "../companion-state-machine/builtin.ts";
 import { scriptCatalog } from "../companion-state-machine/catalog.ts";
+import { createLiveSignals } from "../companion-state-machine/live-signals.ts";
 import type { SandboxDiagnostic, SandboxHost, SandboxResult, SandboxState } from "../companion-state-machine/host.ts";
-import type { BuiltinScenarioTable, CompanionIntent, StateMachineContext } from "../companion-state-machine/types.ts";
-import { mergeCtx, runSequence, SMOKE_CLOCK_MS, SMOKE_SEQUENCE, summarizeIntent, validationPayload } from "./sm-smoke.ts";
+import type {
+  BuiltinScenarioTable, CompanionIntent, MixerState, MixerUpdate, StateMachineContext, StateMachineContract,
+} from "../companion-state-machine/types.ts";
+import {
+  mergeCtx, runSequence, SMOKE_CLOCK_MS, SMOKE_SEQUENCE, summarizeIntent, summarizeMixerUpdate, validationPayload,
+} from "./sm-smoke.ts";
 import type { CtxPatch, SequenceReport, SequenceStep, SimEngine } from "./sm-smoke.ts";
 import { clockAtHour, parseCustomEvent, presetEvent, SIM_TICK_MS } from "./sm-presets.ts";
 import type { SimPreset, SimReason } from "./sm-presets.ts";
@@ -33,6 +35,14 @@ export const SCRIPT_FETCH_ATTEMPTS = 3;
 
 export type SimCatalog = StateMachineContext["catalog"];
 
+/** Shared layered mixer preview sink used by update-contract scripts and row replays. */
+export type SimMixer = {
+  setMixerState(state: MixerState): void;
+  stop(): void;
+  active(): boolean;
+  mixerState(): LayeredMixerState | null;
+};
+
 export type SimDeps = {
   fetch(url: string, init?: RequestInit): Promise<Response>;
   createHost(): SandboxHost;
@@ -43,14 +53,16 @@ export type SimDeps = {
   /** The built-in scenario table (window.WsCompanionBuiltins.scenarios). */
   builtins(): BuiltinScenarioTable;
   catalogOf(manifest: Rec, table: BuiltinScenarioTable): SimCatalog;
-  /** Plays intents on the 3D stage; absent, the simulator only reports them. */
+  /** Plays legacy intents on the 3D stage through the shared mixer; absent, only reports them. */
   player?: Pick<IntentPlayer, "play" | "stop">;
+  /** Applies declarative MixerStates to the shared layered mixer preview; absent, only reports them. */
+  mixer?: SimMixer;
 };
 
-/** What is playing on the stage: one intent (row set when it is a sequence row), or the sequence walk. */
+/** What is playing on the stage: one intent, a sequence walk, or a live update script. */
 export type SimSkip = { row: number | null; count: number };
 
-export type SimPlayback = { mode: "idle" | "intent" | "sequence"; row: number | null; step: number; total: number };
+export type SimPlayback = { mode: "idle" | "intent" | "sequence" | "update"; row: number | null; step: number; total: number };
 
 /**
  * liveRev reads the workspace's current pack rev (clip saves and clip-v2 SSE
@@ -65,6 +77,7 @@ export type SimLogEntry = { kind: SimLogKind; key: string; args: string[]; liter
 export type SimLast = {
   source: string;
   intent: SandboxResult["intent"];
+  mixer?: MixerUpdate | null;
   durationMs: number;
   warnings: string[];
   fallback: boolean;
@@ -77,6 +90,9 @@ export type SimView = {
   etag: string;
   /** The sandbox host's state; idle while the built-in engine answers alone (hasScript false). */
   state: SandboxState;
+  /** Active script contract ("update" | "legacy"), or null when idle / builtin / fallen back. */
+  contract: StateMachineContract | null;
+  pendingLaptopSwap: boolean;
   log: SimLogEntry[];
   last: SimLast | null;
   rejection: SimReason | null;
@@ -104,10 +120,16 @@ export type SimSession = {
    * that produced an intent on the stage (not awaited: the report resolves first).
    */
   sequence(steps?: readonly SequenceStep[]): Promise<SequenceReport | null>;
-  /** Replays one sequence row's intent on the stage; false when the row has none. */
+  /** Replays one sequence row's intent or mixer state on the stage; false when none. */
   playRow(index: number): boolean;
-  /** Cancels whatever the simulator is playing on the stage. */
+  /** Cancels whatever the simulator is playing on the stage and pauses live update ticks. */
   stopPlayback(): void;
+  /** Mode D panel visibility: enables the live 20 Hz update ticker only while active. */
+  setActive(on: boolean): void;
+  /** Forwards a clip mark fired by the simulator's layered mixer into an update script (4/frame, 16/sec bounded). */
+  clipMark(name: string, clipKey: string, timeSec: number, frameToken?: number): void;
+  /** Surfaces a layered mixer diagnostic (spawn fallback, budget, VRMA suspend) in the simulator log. */
+  mixerDiagnostic(message: string): void;
   view(): SimView;
   onChange(listener: (view: SimView) => void): () => void;
   dispose(): void;
@@ -144,6 +166,7 @@ export function builtinSimEngine(table: BuiltinScenarioTable, packId: string, et
   return {
     state: () => ({ status: "active", packId, etag, generationId: 0 }),
     onDiagnostic: () => () => undefined,
+    contract: () => "legacy",
     async onEvent(event, ctx) {
       const clean = sanitizeEvent(event);
       if (!clean) return { intent: null, durationMs: 0, warnings: ["the event was rejected by the allowlist"], fallback: false };
@@ -172,10 +195,14 @@ const freshCtx = (): Rec => ({
   rail: { pendingApprovals: 0, failures: 0, completions: 0, activeSessions: 1 },
   ui: { composerTyping: false, scrollVelocity: 0, windowMode: "docked", hover: "none" },
   messenger: { unreadCount: 0 },
+  pendingLaptopSwap: false,
 });
 
 export function createSimSession(deps: SimDeps): SimSession {
   let host: SandboxHost | null = null;
+  let stopTicker: (() => void) | null = null;
+  let unsubMixer: (() => void) | null = null;
+  let unsubSwap: (() => void) | null = null;
   /** Set instead of a loaded host while the pack has no script. */
   let builtin: SimEngine | null = null;
   let pack: SimPack | null = null;
@@ -190,6 +217,10 @@ export function createSimSession(deps: SimDeps): SimSession {
   let generation = 0;
   let sim: Rec = freshCtx();
   let clockOverride: number | null = null;
+  let pendingLaptopSwap = false;
+  let pendingSwapEpoch = 0;
+  let panelActive = false;
+  let dryRunning = false;
   let log: SimLogEntry[] = [];
   let last: SimLast | null = null;
   let rejection: SimReason | null = null;
@@ -198,26 +229,50 @@ export function createSimSession(deps: SimDeps): SimSession {
   let playGen = 0;
   let skips: SimSkip[] = [];
   let busy = 0;
+  let fallbackMarkFrame = 0;
   let work: Promise<unknown> = Promise.resolve();
   const listeners = new Set<(view: SimView) => void>();
 
+  function newMarkSignals() {
+    return createLiveSignals(event => {
+      if (!host || host.contract() !== "update") return;
+      const queued = host.queueEvent(event);
+      if (queued) {
+        const p = event.payload as { clip: string; mark: string; timeSec: number };
+        noteText("info", "clip:mark " + p.clip + ":" + p.mark + " @" + p.timeSec.toFixed(2) + "s");
+        changed();
+      }
+    }, deps.now);
+  }
+  let markSignals = newMarkSignals();
+
   function rawCtx(): Rec {
     const ui = { ...(sim["ui"] as Rec), clockMs: clockOverride ?? deps.now() };
-    return { ...sim, ui, catalog };
+    return { ...sim, ui, catalog, pendingLaptopSwap };
   }
 
   function view(): SimView {
     return {
-      pack, hasScript, etag: loadedEtag, state: host?.state() ?? { status: "idle" }, log: [...log], last, rejection,
-      sequence: sequenceReport, playback: { ...playback }, skips: skips.map(skip => ({ ...skip })), busy: busy > 0, ctx: buildContext(rawCtx()),
+      pack, hasScript, etag: loadedEtag, state: host?.state() ?? { status: "idle" },
+      contract: host?.contract() ?? null, pendingLaptopSwap,
+      log: [...log], last, rejection, sequence: sequenceReport,
+      playback: { ...playback }, skips: skips.map(skip => ({ ...skip })),
+      busy: busy > 0, ctx: buildContext(rawCtx()),
     };
   }
 
-  /** Cancels stage playback and clears the playback state; every new run starts here. */
+  function isUpdateHost(): boolean {
+    return host !== null && host.contract() === "update";
+  }
+
+  /** Cancels stage playback, pauses live update ticks, and clears playback state. */
   function cancelPlayback(handBack = true): void {
     playGen++;
-    // A new playback takes the stage over as it stands; only a plain stop hands it back.
-    if (handBack) deps.player?.stop();
+    if (handBack) {
+      host?.setPaused(true);
+      deps.player?.stop();
+      deps.mixer?.stop();
+    }
     if (playback.mode !== "idle") {
       playback = { ...IDLE_PLAYBACK };
       changed();
@@ -281,10 +336,42 @@ export function createSimSession(deps: SimDeps): SimSession {
 
   function onDiagnostic(diagnostic: SandboxDiagnostic): void {
     if (!pack || diagnostic.packId !== pack.id) return;
-    if (diagnostic.kind === "fallback") note("fallback", "js.companion.rig_studio.author.sim.log_fallback", diagnostic.message);
+    if (diagnostic.kind === "fallback") {
+      note("fallback", "js.companion.rig_studio.author.sim.log_fallback", diagnostic.message);
+      if (playback.mode === "update") {
+        deps.mixer?.stop();
+        playback = { ...IDLE_PLAYBACK };
+      }
+    }
     else if (diagnostic.kind === "strike") note("warning", "js.companion.rig_studio.author.sim.log_strike", String(diagnostic.strikes), diagnostic.message);
     else if (diagnostic.kind === "warning") noteText("warning", diagnostic.message);
     else if (diagnostic.kind === "ready") note("info", "js.companion.rig_studio.author.sim.log_ready", diagnostic.etag);
+    changed();
+  }
+
+  function onMixerUpdate(update: MixerUpdate): void {
+    if (dryRunning || !pack || !host) return;
+    const active = host.isUpdateActive();
+    if ("fallback" in update || !active) {
+      last = { source: "update", intent: null, mixer: update, durationMs: 0, warnings: [], fallback: true };
+      deps.mixer?.stop();
+      if (playback.mode === "update") playback = { ...IDLE_PLAYBACK };
+      note("fallback", "js.companion.rig_studio.author.sim.log_fallback", "reversible fallback");
+      changed();
+      return;
+    }
+    last = { source: "update", intent: null, mixer: update, durationMs: 0, warnings: [], fallback: false };
+    deps.mixer?.setMixerState(update);
+    playback = { mode: "update", row: null, step: 0, total: 0 };
+    noteText("intent", "update: " + summarizeMixerUpdate(update));
+    changed();
+  }
+
+  function onSwapLaptop(epoch: number): void {
+    if (dryRunning || !pack) return;
+    pendingLaptopSwap = false;
+    sim["pendingLaptopSwap"] = false;
+    noteText("info", "swapLaptop (epoch " + epoch + ")");
     changed();
   }
 
@@ -292,11 +379,18 @@ export function createSimSession(deps: SimDeps): SimSession {
     if (!host) {
       host = deps.createHost();
       host.onDiagnostic(onDiagnostic);
+      unsubMixer = host.onMixerState(onMixerUpdate);
+      unsubSwap = host.onSwapLaptop(onSwapLaptop);
+      host.setPaused(!panelActive || dryRunning);
+      stopTicker = host.startUpdateTicker(rawCtx, undefined, () => (pendingLaptopSwap ? pendingSwapEpoch : undefined));
     }
     return host;
   }
 
   function dropHost(): void {
+    stopTicker?.(); stopTicker = null;
+    unsubMixer?.(); unsubMixer = null;
+    unsubSwap?.(); unsubSwap = null;
     host?.dispose();
     host = null;
   }
@@ -325,9 +419,6 @@ export function createSimSession(deps: SimDeps): SimSession {
   /**
    * The script served at revision etag, with the rev and digest actually
    * served: text "" when the pack has none, null when the revision is gone.
-   * The rev is pack-wide, so a clip or pack.json save answers 409 with the
-   * current rev even though the script may be unchanged; the read follows it
-   * a few times instead of dropping the update.
    */
   async function fetchScript(id: string, etag: string): Promise<{ text: string; rev: string; digest: string } | null> {
     let want = etag;
@@ -348,26 +439,18 @@ export function createSimSession(deps: SimDeps): SimSession {
     return null;
   }
 
-  /**
-   * declared: the manifest names a script; otherwise the pack runs the
-   * built-in engine without a fetch. Resolves the served digest ("" for none),
-   * or null when nothing was loaded.
-   */
   async function load(gen: number, etag: string, declared = true): Promise<string | null> {
     if (!pack) return null;
     const id = pack.id;
     const got = declared ? await fetchScript(id, etag) : { text: "", rev: etag, digest: "" };
     if (gen !== generation || !pack || pack.id !== id) return null;
     if (got === null) {
-      // A newer revision superseded this one; its own update follows.
       note("info", "js.companion.rig_studio.author.sim.log_superseded", etag);
       return null;
     }
-    // A followed 409 serves a newer pack revision: the next PUT matches it.
     if (got.rev !== pack.rev) pack.rev = got.rev;
     hasScript = got.text !== "";
     if (!hasScript) {
-      // No script: no sandbox at all, the built-in engine answers alone.
       dropHost();
       builtin = builtinSimEngine(table, id, got.rev);
       loadedEtag = got.rev;
@@ -376,7 +459,9 @@ export function createSimSession(deps: SimDeps): SimSession {
       return "";
     }
     builtin = null;
-    const state = await ensureHost().load({ packId: id, etag: got.rev, scriptText: got.text, builtinScenarios: table, ctx: rawCtx() });
+    const h = ensureHost();
+    h.setPaused(!panelActive || dryRunning);
+    const state = await h.load({ packId: id, etag: got.rev, scriptText: got.text, builtinScenarios: table, ctx: rawCtx() });
     if (gen !== generation) return null;
     loadedEtag = got.rev;
     settledEtag = etag;
@@ -413,7 +498,6 @@ export function createSimSession(deps: SimDeps): SimSession {
     last = { source, intent: result.intent, durationMs: result.durationMs, warnings: result.warnings, fallback: result.fallback };
     if (result.intent) {
       note("intent", "js.companion.rig_studio.author.sim.log_intent", source, result.durationMs.toFixed(2), summarizeIntent(result.intent));
-      // Stop, close, tab switch, a manual pick, or a newer run since the click wins.
       if (play === playGen && gen === generation) playIntent(result.intent, null);
     }
     else if (result.fallback) note("fallback", "js.companion.rig_studio.author.sim.log_no_opinion", source);
@@ -434,6 +518,27 @@ export function createSimSession(deps: SimDeps): SimSession {
 
   function patch(extra?: CtxPatch): void {
     if (extra) sim = mergeCtx(sim, extra);
+    if (extra?.pendingLaptopSwap !== undefined) pendingLaptopSwap = extra.pendingLaptopSwap;
+  }
+
+  function applySessionSwitch(payload: Rec): void {
+    if (payload["changed"] === true) {
+      pendingLaptopSwap = true;
+      pendingSwapEpoch++;
+      sim["pendingLaptopSwap"] = true;
+    } else if (payload["changed"] === false) {
+      pendingLaptopSwap = false;
+      sim["pendingLaptopSwap"] = false;
+    }
+  }
+
+  function dispatchUpdateEvent(event: unknown): void {
+    if (!host || !isUpdateHost()) return;
+    host.queueEvent(event);
+    if (panelActive && !dryRunning) {
+      host.setPaused(false);
+      playback = { mode: "update", row: null, step: 0, total: 0 };
+    }
   }
 
   const session: SimSession = {
@@ -447,6 +552,10 @@ export function createSimSession(deps: SimDeps): SimSession {
       wantedEtag = info?.rev ?? "";
       sim = freshCtx();
       clockOverride = null;
+      pendingLaptopSwap = false;
+      pendingSwapEpoch = 0;
+      fallbackMarkFrame = 0;
+      markSignals = newMarkSignals();
       log = [];
       last = null;
       rejection = null;
@@ -479,14 +588,17 @@ export function createSimSession(deps: SimDeps): SimSession {
       return queue(async () => {
         if (gen !== generation || !pack || wantedEtag !== etag) return;
         note("info", "js.companion.rig_studio.author.sim.log_updated", etag);
+        dryRunning = true;
+        host?.setPaused(true);
         try {
           const digest = await load(gen, etag);
           if (digest === null) return;
-          // Report and announce the revision actually served (a followed 409
-          // may have moved past etag); the digest keys the report.
           await smoke(gen, loadedEtag, digest);
         } catch (error) {
           if (gen === generation) note("error", "js.companion.rig_studio.author.sim.log_load_failed", errorText(error));
+        } finally {
+          dryRunning = false;
+          host?.setPaused(!panelActive);
         }
         if (gen === generation && pack) deps.broadcast({ type: "script", packId: pack.id, etag: loadedEtag || etag });
       });
@@ -494,7 +606,6 @@ export function createSimSession(deps: SimDeps): SimSession {
 
     scriptError(message, etag) {
       if (!pack) return;
-      // The running script stays loaded; only the revision a PUT must match moves.
       if (etag) pack.rev = etag;
       note("error", "js.companion.rig_studio.author.sim.log_script_error", message);
       changed();
@@ -511,16 +622,12 @@ export function createSimSession(deps: SimDeps): SimSession {
           const text = await reference.text();
           const response = await deps.fetch(packURL(target.id) + "/state-machine", {
             method: "PUT", credentials: "same-origin", cache: "no-store",
-            // Clip saves and clip-v2 SSE move the pack rev outside this
-            // session: the live rev is the one the PUT must match.
             headers: { "If-Match": "\"" + (target.liveRev?.() || target.rev) + "\"", "Content-Type": "application/javascript" },
             body: text,
           });
           if (!response.ok) throw new Error(await responseError(response));
           const data = await response.json() as Rec;
           note("info", "js.companion.rig_studio.author.sim.log_started", String(data["etag"] ?? ""));
-          // The SSE update for this revision may land first or later; either
-          // path hot-swaps once (scriptUpdated skips a revision it holds).
           if (typeof data["etag"] === "string") queueMicrotask(() => void session.scriptUpdated(data["etag"] as string));
         } catch (error) {
           note("error", "js.companion.rig_studio.author.sim.log_start_failed", errorText(error));
@@ -529,7 +636,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     },
 
     preset(preset) {
-      cancelPlayback();
+      if (!isUpdateHost()) cancelPlayback();
       const play = playGen;
       skips = skips.filter(skip => skip.row !== null);
       return queue(async () => {
@@ -538,6 +645,10 @@ export function createSimSession(deps: SimDeps): SimSession {
         patch(preset.ctx);
         if (preset.clockHour !== undefined) {
           clockOverride = clockAtHour(deps.now(), preset.clockHour);
+          if (isUpdateHost()) {
+            dispatchUpdateEvent({ kind: "timer:tick", atMs: deps.now(), payload: { dtMs: SIM_TICK_MS } });
+            return;
+          }
           await call(preset.id, play, (h, ctx) => h.tick(SIM_TICK_MS, ctx));
           return;
         }
@@ -547,14 +658,19 @@ export function createSimSession(deps: SimDeps): SimSession {
           if (prevBrain === raw.payload["next"]) return;
           if (prevBrain) raw.payload["prev"] = prevBrain;
         }
+        if (raw.kind === "session:switch") applySessionSwitch(raw.payload);
         if (!sanitizeEvent(raw)) return;
         if (raw.kind === "user:typing_activity") patch({ input: { typing: raw.payload } });
+        if (isUpdateHost()) {
+          dispatchUpdateEvent(raw);
+          return;
+        }
         await call(preset.id, play, (h, ctx) => h.onEvent(raw, ctx));
       });
     },
 
     custom(text) {
-      cancelPlayback();
+      if (!isUpdateHost()) cancelPlayback();
       const play = playGen;
       skips = skips.filter(skip => skip.row !== null);
       return queue(async () => {
@@ -566,6 +682,11 @@ export function createSimSession(deps: SimDeps): SimSession {
         }
         rejection = null;
         if (checked.stripped.length) note("warning", "js.companion.rig_studio.author.sim.log_stripped", checked.stripped.join(", "));
+        if (checked.event.kind === "session:switch") applySessionSwitch(checked.event.payload);
+        if (isUpdateHost()) {
+          dispatchUpdateEvent(checked.event);
+          return;
+        }
         await call(checked.event.kind, play, (h, ctx) => h.onEvent(checked.event, ctx));
       });
     },
@@ -586,31 +707,76 @@ export function createSimSession(deps: SimDeps): SimSession {
       return queue(async () => {
         if (!engine() || !pack) return null;
         const gen = generation;
-        // Cooldowns live in the script's module state and the sequence stamps
-        // virtual times: a preset's real clock or an earlier run would
-        // suppress intents, so every run starts from a fresh engine.
-        await resetEngine();
-        const target = engine();
-        if (!target || gen !== generation) return null;
-        const report = await runSequence(target, steps, { catalog, ui: { clockMs: SMOKE_CLOCK_MS } });
-        if (gen !== generation) return null;
-        sequenceReport = report;
-        if (report.ok) note("info", "js.companion.rig_studio.author.sim.log_smoke_ok", String(report.rows.length));
-        else note("error", "js.companion.rig_studio.author.sim.log_smoke_failed", report.errors.join("; "));
-        // The walk starts after the queue frees; a click since this run began wins.
-        if (play === playGen) queueMicrotask(() => void playRows(report, play));
-        return report;
+        dryRunning = true;
+        host?.setPaused(true);
+        try {
+          await resetEngine();
+          const target = engine();
+          if (!target || gen !== generation) return null;
+          const report = await runSequence(target, steps, { catalog, ui: { clockMs: SMOKE_CLOCK_MS } });
+          if (gen !== generation) return null;
+          sequenceReport = report;
+          if (report.ok) note("info", "js.companion.rig_studio.author.sim.log_smoke_ok", String(report.rows.length));
+          else note("error", "js.companion.rig_studio.author.sim.log_smoke_failed", report.errors.join("; "));
+          if (play === playGen && target.contract?.() !== "update") {
+            queueMicrotask(() => void playRows(report, play));
+          }
+          return report;
+        } finally {
+          dryRunning = false;
+        }
       });
     },
 
     playRow(index) {
-      const intent = sequenceReport?.rows.find(row => row.index === index)?.intent;
-      if (!intent || !deps.player) return false;
-      playIntent(intent, index);
-      return true;
+      const row = sequenceReport?.rows.find(entry => entry.index === index);
+      if (!row) return false;
+      if (row.intent && deps.player) {
+        playIntent(row.intent, index);
+        return true;
+      }
+      if (row.mixer && !("fallback" in row.mixer) && deps.mixer) {
+        cancelPlayback(false);
+        host?.setPaused(true);
+        deps.mixer.setMixerState(row.mixer);
+        last = { source: row.kind, intent: null, mixer: row.mixer, durationMs: row.durationMs, warnings: row.warnings, fallback: row.fallback };
+        playback = { mode: "intent", row: index, step: index, total: sequenceReport?.rows.length ?? 1 };
+        changed();
+        return true;
+      }
+      return false;
     },
 
     stopPlayback: cancelPlayback,
+
+    setActive(on) {
+      panelActive = on;
+      if (!on) {
+        cancelPlayback(true);
+        return;
+      }
+      if (!dryRunning && isUpdateHost()) {
+        host?.setPaused(false);
+      }
+    },
+
+    clipMark(name, clipKey, timeSec, frameToken) {
+      if (dryRunning || !panelActive || !pack || !host || host.contract() !== "update") return;
+      const token = frameToken ?? ++fallbackMarkFrame;
+      const prevDropped = markSignals.diagnostics().droppedMarks;
+      markSignals.clipMark({ clip: clipKey, mark: name, timeSec }, token);
+      const nextDropped = markSignals.diagnostics().droppedMarks;
+      if (nextDropped > prevDropped) {
+        noteText("warning", `clip:mark dropped (${nextDropped} total; 4/frame, 16/sec limit)`);
+        changed();
+      }
+    },
+
+    mixerDiagnostic(message) {
+      if (!message) return;
+      noteText("warning", message);
+      changed();
+    },
 
     view,
 

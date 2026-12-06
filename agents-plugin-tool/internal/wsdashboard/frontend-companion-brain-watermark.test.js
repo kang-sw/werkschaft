@@ -196,6 +196,7 @@ function loadIntegratedRuntime({ fetchImpl } = {}) {
   };
   const host = {
     state: () => ({ status: "active" }),
+    contract: () => "legacy", isUpdateActive: () => false,
     async onEvent(event, smCtx) {
       smEvents.push(plain({ event, ctx: smCtx }));
       return { intent: null, fallback: false };

@@ -20,7 +20,7 @@ for (const hz of [60, 120]) {
       const S = { frame: 0, idleTimer: 0, lastVrmRenderAt: -Infinity, doc: { hidden: false },
         vrmRailVisible: true, vrmBreakoutActive: fps === 60, vrmIdleMode: fps === 6 };
       const context = vm.createContext({
-        S, performance: { now: () => now }, cancel: { signal: { aborted: false } },
+        S, C: { stateMachine: { syncVisibility() {} } }, performance: { now: () => now }, cancel: { signal: { aborted: false } },
         isVrm: () => true, VRM_BREAKOUT_FPS: 60, VRM_ACTIVE_FPS: 30, VRM_IDLE_FPS: 6,
         requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
         setTimeout(fn, delay) { timers.set(++id, { at: now + delay + 0.1, fn }); return id; },

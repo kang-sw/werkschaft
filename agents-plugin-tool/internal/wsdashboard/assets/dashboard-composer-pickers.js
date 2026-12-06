@@ -287,6 +287,17 @@
       }
     });
   }
+  function reportUserAlarmCount(count) {
+    var sm = window.WsCompanion && window.WsCompanion.stateMachine;
+    if (!sm) {
+      try {
+        if (window.parent && window.parent !== window && window.parent.WsCompanion) {
+          sm = window.parent.WsCompanion.stateMachine;
+        }
+      } catch (e) {}
+    }
+    if (sm && typeof sm.reportMetadata === "function") sm.reportMetadata({ alarms: { armedCount: count } });
+  }
   function userAlarmsEnsure() {
     if (userAlarmApi) return userAlarmApi;
     if (userAlarmLoading || !root) return null;
@@ -303,6 +314,7 @@
         translate: typeof wsT === "function" ? wsT : undefined,
         onOk: function (msg) { if (typeof noteOk === "function") noteOk(msg); },
         onWarn: function (msg) { if (typeof noteWarn === "function") noteWarn(msg); },
+        onArmedCount: reportUserAlarmCount,
         focusComposer: function () { if (ctext && typeof ctext.focus === "function") ctext.focus(); }
       });
       userAlarmsFlush(userAlarmApi);

@@ -670,6 +670,7 @@
       S.popup.classList.remove("is-closed");
       S.popup.setAttribute("aria-hidden", "false");
       S.opts?.onOpenChange?.(true);
+      global.WsCompanion?.stateMachine?.reportMetadata?.({ messenger: { open: true } });
       const handshake = ensureBrain();
       handshake.then(() => focusComposer());
       if (S.brainMode && S.brainFrame) {
@@ -696,6 +697,7 @@
       S.popup.setAttribute("aria-hidden", "true");
       if (S.brainMode && S.brainFrame) syncBrainVisibility(false);
       S.opts?.onOpenChange?.(false);
+      global.WsCompanion?.stateMachine?.reportMetadata?.({ messenger: { open: false } });
       return true;
     }
 

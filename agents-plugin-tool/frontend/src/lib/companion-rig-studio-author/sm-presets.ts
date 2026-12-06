@@ -7,6 +7,7 @@
 // sanitizeEvent allowlist the live stage uses; explainEvent re-checks a
 // rejected event field by field so the panel can name the reason.
 
+import { UPDATE_SIM_PRESETS } from "./sm-update-presets.ts";
 import { isEventKind, sanitizeEvent } from "../companion-state-machine/dto.ts";
 import { EVENT_PAYLOAD_KEYS } from "../companion-state-machine/types.ts";
 import type { BrainPhase, StateMachineEvent, StateMachineEventKind } from "../companion-state-machine/types.ts";
@@ -93,6 +94,7 @@ export const SIM_PRESETS: readonly SimPreset[] = Object.freeze([
   brainPreset("brain_waiting_subagent", "Brain Waiting Subagent", "working", "waiting_subagent", 1, 0),
   brainPreset("brain_bg_job", "Brain BG Job", "working", "bg_job", 0, 1),
   brainPreset("brain_idle", "Brain Idle", "working", "idle", 0, 0),
+  ...UPDATE_SIM_PRESETS,
   clock("morning", "js.companion.rig_studio.author.sim.preset_morning", 8),
   clock("afternoon", "js.companion.rig_studio.author.sim.preset_afternoon", 14),
   clock("evening", "js.companion.rig_studio.author.sim.preset_evening", 19),

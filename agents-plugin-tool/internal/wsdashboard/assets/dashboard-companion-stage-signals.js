@@ -259,6 +259,7 @@
       const dirY = rect?.height > 0 && Number.isFinite(fxY) ? clamp(2 * (fxY - rect.top) / rect.height - 1, -1, 1) : undefined;
       S.lastBusy = S.now;
       S.nextIdle = S.now + 45000;
+      C.stateMachine?.reportMetadata?.({ pointer: { hover: "stage", action: "poke" } });
       const res = S.rig?.triggerKnock?.({ sleepy, dirX, dirY });
       if (sleepy || res?.wokeFromSleepy) S.dozeWakeUntil = S.now + 3000;
       const label = res?.wokeFromSleepy
@@ -342,6 +343,7 @@
         if (n > prev && unreadKnown) unreadArrive();
       }
       unreadKnown = true;
+      C.stateMachine?.reportMetadata?.({ messenger: { unreadCount: n } });
       deps.syncUnreadPop?.();
     }
 
