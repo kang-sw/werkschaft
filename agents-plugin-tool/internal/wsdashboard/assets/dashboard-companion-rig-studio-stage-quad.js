@@ -9,6 +9,51 @@
     let active = single, lock = null, preset = "reset", suppress = false;
     let layer = null, savedPreset = "reset";
     const doc = canvas.ownerDocument || document;
+    const direction = new THREE.Vector3(), beforePosition = new THREE.Vector3();
+    const beforeTarget = new THREE.Vector3(), easePosition = new THREE.Vector3(), easeTarget = new THREE.Vector3();
+    let syncing = false;
+    function sync(source) {
+      if (!enabled || syncing) return;
+      syncing = true;
+      const perspective = panes[1], c = perspective.camera;
+      const factor = 2 * Math.tan(c.fov * Math.PI / 360) / (c.zoom || 1);
+      let distance = c.position.distanceTo(perspective.orbit.target);
+      let span = distance * factor;
+      try {
+        if (source !== perspective) {
+          direction.copy(c.position).sub(perspective.orbit.target).normalize();
+          span = source.span / source.camera.zoom;
+          const min = Math.max(1e-6, perspective.orbit.minDistance * factor);
+          const max = perspective.orbit.maxDistance * factor;
+          span = Number.isFinite(span) ? Math.max(min, Math.min(max, span)) : min;
+          distance = span / factor;
+          easePosition.copy(source.orbit.target).addScaledVector(direction, distance);
+          flush(perspective, easePosition, source.orbit.target);
+          perspective.active = perspective.damping = false; perspective.ease = null;
+        }
+        for (const p of panes) {
+          if (p === perspective) continue;
+          const target = perspective.orbit.target;
+          if (p !== source) {
+            // OrbitControls has no velocity reset API. A non-damped update
+            // consumes its residual deltas before installing the shared pose.
+            flush(p);
+            p.active = p.damping = false; p.ease = null;
+          }
+          p.orbit.target.copy(target);
+          p.camera.position.copy(target);
+          if (p.id === "top") p.camera.position.y += distance;
+          else if (p.id === "right") p.camera.position.x += distance;
+          else p.camera.position.z += distance;
+          p.camera.lookAt(target);
+          p.span = span; p.camera.zoom = 1;
+          p.camera.top = span / 2; p.camera.bottom = -span / 2;
+          const aspect = p.rect ? p.rect.w / p.rect.h : 1;
+          p.camera.left = -span * aspect / 2; p.camera.right = -p.camera.left;
+          p.camera.updateProjectionMatrix();
+        }
+      } finally { syncing = false; }
+    }
     const tuple = v => [v.x, v.y, v.z];
     const valid = a => Array.isArray(a) && a.length === 3 && a.every(Number.isFinite);
     function change(source) {
@@ -30,20 +75,23 @@
         opts.requestRender();
       });
       o.addEventListener("change", () => {
-        if (suppress || opts.isInLoop()) return;
+        if (suppress || syncing) return;
+        sync(p);
+        if (opts.isInLoop()) return;
         p.ease = null; p.damping = o.enableDamping;
         opts.requestRender();
       });
     }
     wire(single);
+    const singles = [single];
     function flush(p, position, target) {
       suppress = true;
       const damping = p.orbit.enableDamping;
       p.orbit.enableDamping = false;
       try {
         p.orbit.update();
-        if (position) p.camera.position.set(...position);
-        if (target) p.orbit.target.set(...target);
+        if (position) Array.isArray(position) ? p.camera.position.set(...position) : p.camera.position.copy(position);
+        if (target) Array.isArray(target) ? p.orbit.target.set(...target) : p.orbit.target.copy(target);
         if (position || target) p.orbit.update();
       } finally { p.orbit.enableDamping = damping; suppress = false; }
     }
@@ -168,6 +216,7 @@
           if (p.svg) p.svg.style.display = "";
         }
         enabled = true; layer.hidden = false;
+        sync(panes[1]);
         resize(width, height);
         bind(panes[1]);
       } else {
@@ -190,11 +239,12 @@
     function view(view) {
       if (!view || !valid(view.position) || !valid(view.target)) return;
       preset = view.preset || "custom";
-      const targets = enabled ? panes : [single];
+      const targets = enabled ? panes : singles;
       for (const p of targets) {
         p.ease = null; p.active = p.damping = false;
         if (p.id === "single" || p.id === "perspective") {
-          p.camera.fov = 26; p.camera.zoom = 1;
+          if (view.region) p.camera.fov = 26;
+          p.camera.zoom = 1;
           flush(p, view.position, view.target);
           p.camera.updateProjectionMatrix();
         } else {
@@ -206,9 +256,18 @@
           // widen each axis so the whole region stays inside the frustum.
           const extent = i => size[i] + 2 * Math.abs(center[i] - view.target[i]);
           p.span = size ? Math.max(extent(axes[1]), extent(axes[0]) / aspect, .05) * 1.18
-            : 2 * distance * Math.tan(26 * Math.PI / 360);
+            : 2 * distance * Math.tan(panes[1].camera.fov * Math.PI / 360);
           p.camera.zoom = 1; pose(p, view.target, distance);
         }
+      }
+      if (enabled) {
+        if (view.region) {
+          const span = Math.max(...panes.filter(p => p !== panes[1]).map(p => p.span));
+          const c = panes[1].camera, o = panes[1].orbit;
+          direction.copy(c.position).sub(o.target).normalize();
+          c.position.copy(o.target).addScaledVector(direction, span / (2 * Math.tan(c.fov * Math.PI / 360)));
+        }
+        sync(panes[1]);
       }
       resize(width, height); opts.requestRender();
     }
@@ -231,13 +290,13 @@
       preset = "reset";
       if (enabled && replaceSaved) savedPreset = "reset";
       if (!enabled || replaceSaved) resetOne(single, height);
-      if (enabled) for (const p of panes) resetOne(p, p.rect.h);
+      if (enabled) { resetOne(panes[1], panes[1].rect.h); sync(panes[1]); }
       resize(width, height); opts.requestRender();
     }
     function pivot(pt, source) {
       const a = Array.isArray(pt) ? pt : pt && [pt.x, pt.y, pt.z];
       if (!valid(a)) return;
-      const targets = enabled ? source === "focus" ? panes : [active] : [single];
+      const targets = enabled ? [panes[1]] : [single];
       for (const p of targets) {
         const sp = tuple(p.camera.position), st = tuple(p.orbit.target);
         flush(p, sp, st); p.active = p.damping = false;
@@ -246,25 +305,29 @@
       change(source || "pivot"); opts.requestRender();
     }
     function tick(now) {
-      for (const p of enabled ? panes : [single]) {
+      let driven = null;
+      for (const p of enabled ? panes : singles) {
+        if (p.active || p.damping || p.ease) driven = p;
         if (p.ease) {
           const e = p.ease;
           if (now < e.start) e.start = now;
           const u = Math.max(0, Math.min(1, (now - e.start) / 165)), t = 1 - Math.pow(1 - u, 3);
-          flush(p, e.sp.map((v, i) => v + (e.target[i] - e.st[i]) * t),
-            e.st.map((v, i) => v + (e.target[i] - v) * t));
-          if (u >= 1) {
-            flush(p, e.sp.map((v, i) => v + e.target[i] - e.st[i]), e.target);
-            p.ease = null;
-          }
+          easePosition.fromArray(e.sp); easeTarget.fromArray(e.st);
+          direction.fromArray(e.target).sub(easeTarget).multiplyScalar(t);
+          easePosition.add(direction); easeTarget.add(direction);
+          flush(p, easePosition, easeTarget);
+          sync(p);
+          if (u >= 1) p.ease = null;
         }
         if (p.active || p.damping) {
-          const before = tuple(p.camera.position).concat(tuple(p.orbit.target), p.camera.zoom);
+          beforePosition.copy(p.camera.position); beforeTarget.copy(p.orbit.target);
+          const zoom = p.camera.zoom;
           p.orbit.update();
-          const after = tuple(p.camera.position).concat(tuple(p.orbit.target), p.camera.zoom);
-          if (!p.active && after.reduce((s, v, i) => s + (v - before[i]) ** 2, 0) < 1e-8) p.damping = false;
+          if (!p.active && p.camera.position.distanceToSquared(beforePosition) +
+              p.orbit.target.distanceToSquared(beforeTarget) + (p.camera.zoom - zoom) ** 2 < 1e-8) p.damping = false;
         }
       }
+      if (enabled) sync(driven || panes[1]);
     }
     function render(renderer, scene) {
       renderer.setScissorTest(enabled);
@@ -288,7 +351,7 @@
       enabled: () => enabled,
       orbit: () => active.orbit,
       perspective: () => enabled ? panes[1] : single,
-      busy: () => (enabled ? panes : [single]).some(p => p.active || p.damping || p.ease),
+      busy: () => (enabled ? panes : singles).some(p => p.active || p.damping || p.ease),
       drawOverlay(theme, scratch, tethers) {
         if (enabled) for (const p of panes) p.overlay?.(p.rect.w, p.rect.h, theme, p.camera, scratch, tethers);
       },

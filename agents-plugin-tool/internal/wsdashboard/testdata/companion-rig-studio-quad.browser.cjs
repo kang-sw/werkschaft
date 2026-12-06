@@ -426,14 +426,25 @@ async function waitActivePane(page, id, pt) {
 
     // Wheel zoom on Top ortho pane + orbit on Perspective + pan on Front ortho pane.
     const beforeNav = (await stage()).quad.panes;
-    const topZoomBefore = beforeNav.find(p => p.id === 'top').zoom;
+    const topZoomBefore = beforeNav.find(p => p.id === 'top').span;
     const topDirBefore = norm(sub(beforeNav.find(p => p.id === 'top').position, beforeNav.find(p => p.id === 'top').target));
     const topSafe = await visiblePointInPane(page, 'top');
     await page.mouse.move(topSafe.x, topSafe.y);
     await page.mouse.wheel(0, -240);
     await waitIdle(page, 'ortho wheel zoom');
     const topAfterZoom = (await stage()).quad.panes.find(p => p.id === 'top');
-    assert.notEqual(topAfterZoom.zoom, topZoomBefore, 'wheel zooms orthographic pane');
+    assert.ok(topAfterZoom.span < topZoomBefore, 'wheel reduces shared span');
+    const assertSync = async () => {
+      const ps = (await stage()).quad.panes, perspective = ps[1];
+      for (const p of ps.filter(p => p.orthographic)) {
+        assert.ok(closeArr(p.target, perspective.target, 1e-6), p.id + ' shared target');
+        assert.ok(Math.abs(p.span - ps[0].span) < 1e-6, p.id + ' shared span');
+        assert.equal(p.zoom, 1);
+      }
+      return ps;
+    };
+    const zoomed = await assertSync();
+    assert.ok(dist(zoomed[1].position, zoomed[1].target) < dist(beforeNav[1].position, beforeNav[1].target), 'Top zoom moves Perspective closer');
     assert.ok(dot(norm(sub(topAfterZoom.position, topAfterZoom.target)), topDirBefore) > 0.999, 'ortho wheel does not rotate');
 
     const perspBefore = (await stage()).quad.panes.find(p => p.id === 'perspective');
@@ -444,6 +455,7 @@ async function waitActivePane(page, id, pt) {
     await page.mouse.move(perspSafe.x - 55, perspSafe.y + 35, { steps: 6 });
     await page.mouse.up();
     await waitIdle(page, 'perspective orbit');
+    await assertSync();
     const perspAfter = (await stage()).quad.panes.find(p => p.id === 'perspective');
     assert.ok(dot(norm(sub(perspAfter.position, perspAfter.target)), perspDirBefore) < 0.99, 'perspective drag orbits');
 
@@ -457,6 +469,16 @@ async function waitActivePane(page, id, pt) {
     const frontAfterPan = (await stage()).quad.panes.find(p => p.id === 'front');
     assert.ok(dist(frontAfterPan.target, frontBeforePan.target) > 0.01, 'ortho drag pans target');
     assert.ok(norm(sub(frontAfterPan.position, frontAfterPan.target))[2] > 0.99, 'ortho pan keeps +Z direction');
+
+    await assertSync();
+    const perspectivePoint = await visiblePointInPane(page, 'perspective', .8, .8);
+    await page.mouse.move(perspectivePoint.x, perspectivePoint.y);
+    await page.mouse.wheel(0, 180);
+    await waitIdle(page, 'perspective zoom'); await assertSync();
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(perspectivePoint.x - 30, perspectivePoint.y - 20, { steps: 5 });
+    await page.mouse.up({ button: 'right' });
+    await waitIdle(page, 'perspective pan'); await assertSync();
 
     // Presets, Reset, and F key focus frame all panes while leaving saved single pose untouched.
     await page.locator('#btnCamMenu').click();
