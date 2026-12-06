@@ -511,7 +511,17 @@
       "registered_at": "2026-12-06T08:18:21Z"
     },
     "261206-feat-gotto-hando-computer-use-mcp-and-session-toggle": {
-      "registered_at": "2026-12-06T05:10:35Z"
+      "registered_at": "2026-12-06T05:10:35Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T11:54:14Z",
+        "impl": {
+          "branch": "impl/develop/suds-hash-hardy"
+        }
+      }
     },
     "261206-feat-harness-cli-binary-heuristic-lookup-and-settings-picker": {
       "registered_at": "2026-12-06T11:21:20Z"
