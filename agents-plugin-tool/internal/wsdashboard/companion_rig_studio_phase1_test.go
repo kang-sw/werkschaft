@@ -19,6 +19,9 @@ func TestCompanionRigStudioPhase1LayoutAndToolbar(t *testing.T) {
 		t.Fatalf("status %d", rec.Code)
 	}
 	body := rec.Body.String()
+	if !strings.Contains(body, "js.toast.copied") || !strings.Contains(body, wsi18n.T("en", "js.toast.copied")) {
+		t.Fatal("Studio i18n payload must include the localized js.toast.copied value")
+	}
 	doc, err := html.Parse(strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)

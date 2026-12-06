@@ -4,14 +4,16 @@ import { studioText } from "./inspector.ts";
 import { canUseStudioShortcut } from "./shortcuts.ts";
 
 interface RigStudioRuntime {
-  getState(): { playTime?: unknown };
+  getState(): { selectedKey?: unknown; playTime?: unknown };
 }
 
-function mentionText(): string {
+function mentionText(): string | undefined {
   const win = (globalThis as { window?: { WsRigStudio?: RigStudioRuntime } }).window;
-  let playTime: unknown;
-  try { playTime = win?.WsRigStudio?.getState().playTime; } catch { playTime = 0; }
-  const seconds = typeof playTime === "number" && Number.isFinite(playTime) ? Math.max(0, playTime) : 0;
+  let state: { selectedKey?: unknown; playTime?: unknown };
+  try { state = win?.WsRigStudio?.getState() as typeof state; } catch { return; }
+  if (typeof state?.selectedKey !== "string" || !state.selectedKey.trim()) return;
+  if (typeof state.playTime !== "number" || !Number.isFinite(state.playTime) || state.playTime < 0) return;
+  const seconds = state.playTime;
   return `[t ${seconds.toFixed(2)}s]`;
 }
 
@@ -27,6 +29,7 @@ export function createTimelineMentionHandler(S: StudioBridge, doc: Document = do
   return (event: KeyboardEvent): void => {
     if (event.code !== "KeyC" || event.isComposing || !canUseStudioShortcut(event, doc)) return;
     const text = mentionText();
+    if (!text) return;
     event.preventDefault();
     const frame = studioChatAvailable(doc, "rig-studio");
     if (frame) {
