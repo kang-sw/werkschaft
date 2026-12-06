@@ -194,3 +194,8 @@ Apply owner decision `(2620)=a`: no session switch triggers an unbounded `/topic
   Report per-request server time and response bytes against the `PID 4056 @ 14379319a` baseline (`1.09s`, `1.11s`, `837ms`).
 - Browser E2E: opening an earlier panel version fetches only `entry=`; revealing a deferred closed topic fetches only `tail=`; explicit `target` jump, remote panel card, and Ctrl+K search still return complete results.
 - Full verification: `go test -race ./internal/wswhiteboard/... ./internal/mcp/... ./internal/wsdashboard/...`, frontend build+verify (if frontend touched), `wsi18n`, and `GOOS=windows go vet ./...` PASS.
+
+### Result (1c7061b17) - 2026-12-07
+- Landed `a6ee5869b..1c7061b17`: every `/topic` mode reads scoped topics with no full board load (dependency memo; panic-safe singleflight); `tail`/`entry` modes; automatic client flows use `tail`, one `before` page, or `entry`; the history memo stores only full answers. Review fixes: overlapping folds split by entry; full rebuilds clear derived keys (`summaryFormat` 4).
+- Verification: switch waterfall (7,200 entries, real MCP source, Chromium, cold/warm, no ▲): every automatic `/topic` bounded; 0 snapshots/full loads/full views; 8 concurrent misses → 1 build; median 30 ms, max 130 ms (baseline 0.84–1.11 s). Legacy answers byte-identical. Full suites: only baselines fail; dashboard exceeds 40m in companion tests.
+- Open: post-write index refresh takes a full board snapshot.
