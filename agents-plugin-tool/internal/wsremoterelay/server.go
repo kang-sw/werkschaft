@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	account "github.com/kang-sw/devenv/internal/wsremoteaccount"
 	"golang.org/x/net/websocket"
 )
 
@@ -36,6 +37,10 @@ type Config struct {
 type Server struct {
 	mu             sync.Mutex
 	store          Store
+	meshStore      MeshStore
+	meshPause      *account.SignedMeshPause
+	meshHosts      map[string]*peer
+	meshExpiry     time.Time
 	token          string
 	bootstrapToken string
 	account        *accountDirectory
@@ -63,6 +68,7 @@ type bucket struct {
 type peer struct {
 	ws         *websocket.Conn
 	host, slot string
+	mesh       bool
 	lastSeen   time.Time
 	out        chan any
 	stop       chan struct{}
@@ -95,7 +101,12 @@ func NewServer(c Config) (*Server, error) {
 	s := &Server{store: c.Store, token: c.HostToken, bootstrapToken: c.AccountBootstrapToken, now: c.Now, maxBytes: c.MaxEnvelopeBytes,
 		hosts: map[string]*peer{}, devices: map[deviceKey]*peer{}, peers: map[*peer]bool{}, buckets: map[string]*bucket{},
 		wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
+	s.meshStore, _ = c.Store.(MeshStore)
+	s.meshHosts = map[string]*peer{}
 	if err := s.loadAccount(); err != nil {
+		return nil, err
+	}
+	if err := s.loadMeshState(); err != nil {
 		return nil, err
 	}
 	// Recovered pairs expire within PairTTL; retain maintenance through tombstone cleanup.
@@ -144,7 +155,11 @@ func (s *Server) wakeSweep() {
 	}
 }
 func (s *Server) detach(p *peer) {
-	if p.slot == "" {
+	if p.mesh {
+		if s.meshHosts[p.host] == p {
+			delete(s.meshHosts, p.host)
+		}
+	} else if p.slot == "" {
 		if s.hosts[p.host] == p {
 			delete(s.hosts, p.host)
 		}
@@ -169,7 +184,7 @@ func (s *Server) sweepDelay() time.Duration {
 			break
 		}
 	}
-	if len(s.devices) == 0 && !hasRedeem && s.pairExpiry.IsZero() {
+	if len(s.devices) == 0 && !hasRedeem && s.pairExpiry.IsZero() && s.meshExpiry.IsZero() {
 		s.nextSweep = time.Time{}
 		return -1
 	}
@@ -215,6 +230,7 @@ func (s *Server) Sweep() {
 	}
 	now := s.now()
 	s.nextSweep = now.Add(time.Minute)
+	s.sweepMesh(now)
 	pruned := s.store.PrunePairs(now) == nil
 	if pruned && !now.Before(s.pairExpiry) {
 		s.pairExpiry = time.Time{}
@@ -496,6 +512,11 @@ func (s *Server) readLoop(p *peer) {
 		if text == "ping" {
 			p.lastSeen = s.now()
 			s.emit(p, "pong")
+			s.mu.Unlock()
+			continue
+		}
+		if p.mesh {
+			s.processMesh(p, text)
 			s.mu.Unlock()
 			continue
 		}

@@ -166,7 +166,10 @@ func (s *vectorSocket) receive(t *testing.T) (string, int) {
 	}
 }
 
-type borrowedStore struct{ Store }
+type borrowedStore struct {
+	Store
+	MeshStore
+}
 
 func (borrowedStore) Close() error { return nil }
 
@@ -199,7 +202,7 @@ func (h *vectorHarness) start() {
 	}
 	store := h.store
 	if !h.sqlite {
-		store = borrowedStore{store}
+		store = borrowedStore{store, store.(MeshStore)}
 	}
 	s, err := NewServer(h.serverConfig(store))
 	if err != nil {

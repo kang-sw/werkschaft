@@ -105,6 +105,7 @@ func (s *Server) accountEffects(before, after []account.Subject) DirectoryChange
 	return d
 }
 func (s *Server) closeAccountSockets(d DirectoryChange) {
+	s.closeMeshHosts(d.RevokeHosts)
 	for _, host := range d.RevokeHosts {
 		if p := s.hosts[host]; p != nil {
 			delete(s.hosts, host)

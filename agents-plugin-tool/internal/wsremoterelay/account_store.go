@@ -266,9 +266,11 @@ func (s *MemoryStore) CommitDirectory(d DirectoryChange) error {
 			}
 		}
 	}
+	purged := s.meshPurgeChanges(false, hosts, changes)
 	if err := s.commit(changes); err != nil {
 		return err
 	}
+	s.publishMeshPurge(purged)
 	for k, live := range remaining {
 		s.queues[k].envelopes = live
 	}

@@ -15,7 +15,7 @@ import (
 
 func accountCORS(path string) bool {
 	switch path {
-	case "/v1/account/enrollments", "/v1/account/roster", "/v1/account/certs", "/v1/account/revocations", "/v1/account/grants":
+	case "/v1/account/enrollments", "/v1/account/roster", "/v1/account/certs", "/v1/account/revocations", "/v1/account/grants", "/v1/account/mesh-pause":
 		return true
 	}
 	return false
@@ -39,7 +39,7 @@ func (s *Server) accountHTTP(w http.ResponseWriter, r *http.Request) {
 	case "enrollments", "roster":
 		method = "GET"
 	case "bootstrap", "enroll", "certs", "revocations":
-	case "grants":
+	case "grants", "mesh-pause":
 		if r.Method == "GET" {
 			method = "GET"
 		}
@@ -52,6 +52,8 @@ func (s *Server) accountHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch route {
+	case "mesh-pause":
+		s.meshPauseHTTP(w, r, body, err)
 	case "bootstrap":
 		s.bootstrap(w, r, body, err)
 	case "enroll":

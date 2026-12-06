@@ -110,6 +110,13 @@ func (h *vectorHarness) construct(v map[string]any) any {
 			}
 			return wsremoteaccount.TokenHash(text)
 		case "$record_id":
+			if r, ok := arg.(map[string]any); ok && r["type"] == "mesh_pause" {
+				id, err := wsremoteaccount.MeshPauseID(h.vectorMeshPause(arg))
+				if err != nil {
+					h.t.Fatal(err)
+				}
+				return id
+			}
 			id, err := wsremoteaccount.RecordID(h.vectorRecord(arg))
 			if err != nil {
 				h.t.Fatal(err)
@@ -123,6 +130,13 @@ func (h *vectorHarness) construct(v map[string]any) any {
 			name, ok := spec["key"].(string)
 			if !ok {
 				h.t.Fatal("$sign requires key")
+			}
+			if r, ok := spec["record"].(map[string]any); ok && r["type"] == "mesh_pause" {
+				signed, err := wsremoteaccount.SignMeshPause(h.privateKey(name), h.vectorMeshPause(r))
+				if err != nil {
+					h.t.Fatal(err)
+				}
+				return h.vectorJSON(signed)
 			}
 			signed, err := wsremoteaccount.Sign(h.privateKey(name), h.vectorRecord(spec["record"]))
 			if err != nil {
@@ -155,4 +169,17 @@ func (h *vectorHarness) construct(v map[string]any) any {
 		}
 	}
 	return v
+}
+
+func (h *vectorHarness) vectorMeshPause(v any) wsremoteaccount.MeshPause {
+	h.t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var p wsremoteaccount.MeshPause
+	if err := json.Unmarshal(b, &p); err != nil {
+		h.t.Fatal(err)
+	}
+	return p
 }

@@ -118,6 +118,8 @@ func VerifyMeshPauseSignature(pub ed25519.PublicKey, s SignedMeshPause) error {
 func (r *Roster) ValidateMeshPause(s SignedMeshPause) error { return r.verifyMeshPause(s, false) }
 
 // AcceptMeshPause verifies client authority and freshness without changing held state.
+// An Error with Code "unknown_issuer" asks the caller to sync its verified
+// roster and retry once; any refusal leaves the caller's held state unchanged.
 func (r *Roster) AcceptMeshPause(s SignedMeshPause, highestSeq uint64) error {
 	if e := r.verifyMeshPause(s, true); e != nil {
 		return e

@@ -80,6 +80,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.accountHTTP(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/mesh/ws" {
+		s.meshSocket(w, r)
+		return
+	}
 	if len(parts) < 4 || parts[0] != "v1" || parts[1] != "hosts" || !hostPattern.MatchString(parts[2]) {
 		httpError(w, 404, "not_found")
 		return
