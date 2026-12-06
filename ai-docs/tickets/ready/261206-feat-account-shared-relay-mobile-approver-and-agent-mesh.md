@@ -530,6 +530,66 @@ Verification:
   `GOOS=windows go vet` on the same packages, and `npm test` in
   `deploy/cf-remote-relay`.
 
+### Result (a59bf2a5a) - 2026-12-06
+
+Landed on `impl/develop/lingo-other-pond` (`0ac3a1b9b..a59bf2a5a`):
+- Spine: Relay Protocol v2 contract in `internal/wsremoterelay/README.md`
+  (`b2547f631`, spine-review fixes `2e21aa49c`: `since_hash`, `token_conflict`,
+  revoked-subject precedence, inactive hosts lose slots, nonce atomicity).
+- `internal/wsremoteaccount` shared pure package (canonical JSON, enrollment
+  ID/SAS, IDs, token hash, domain-prefixed Ed25519 sign/verify, signed
+  requests, hash-chained roster with revocation/affected evaluation) plus
+  `testdata/account_vectors.json` shared with TypeScript (`a60dd2cf0`).
+- Go relay v2 account directory, per-host tokens, grants, slot import, health
+  `account_claimed`/`account_id`, `protocol_vectors_v2.json`, cmd flag
+  (`585544d6f..636f884de`); CF Worker `AccountDirectoryDO` parity and harness
+  (`dc95a6009..80f57a580`).
+- Daemon `AccountManager` (bootstrap/enroll/poll/approve/revoke/affected/
+  leave/sync, additive bridge-store tables, `user_version` 1)
+  (`5b77a52ae`, `63f74b8ee`); guarded shared `ws-remote-relay` deploy and
+  account teardown plus `/api/remote/serve/account/*` routes (`d2d807ff8`,
+  `e28927655`); Serve tab account card (`d74bde601`).
+- Lite review (0 Critical, 5 Important) fixed: F1 bootstrap-secret retry via an
+  installed-token marker, F2 Leave/rejoin roster reconciliation, F3 legacy
+  mutations refused with 409 `account_member` while enrolling/member
+  (`db2891e78`); F3 UI hiding legacy controls, F4 forced local Leave after any
+  failed Leave or on `auth_lost`, F5 parent Serve refresh on activation
+  (`a59bf2a5a`).
+
+Verification:
+- `go test -race ./internal/wsremote/... ./internal/wsremoterelay/...
+  ./cmd/ws-remote-relay/... ./internal/wsremoteaccount/...`: PASS.
+- `go test -race -run 'Remote|Serve|Pair|Account' ./internal/wsdashboard/...`:
+  PASS. Full wsdashboard suite has pre-existing unrelated Node-fixture failures
+  (`syncUnheldAsks`, `ResizeObserver`, `C.vrmSentinels`, phone-grip
+  `leftUpperArm`) and a timeout in `TestPagesRenderTheThemeCookieOnTheRoot`.
+- `GOOS=windows go vet` on the same packages, `go build ./...`, `gofmt -l`:
+  clean.
+- `npm test` in `deploy/cf-remote-relay`: 152/152 (v1 12/12, v2 9/9,
+  account 89/89); existing `protocol_vectors.json` unchanged.
+- `npm run verify` in `frontend`: 1334 pass / 2 skipped / 0 fail;
+  `node build.mjs` built all bundles. No UI screenshots (no browser tooling in
+  this run).
+
+Decisions:
+- Shared package `internal/wsremoteaccount` instead of `account*.go` in the
+  relay package; certificates use generic `kind`/`subject_id`/`label` fields;
+  host certificates carry `token_hash`; issuer revocation evaluated per link.
+- Health adds `account_id` (trust on first use, bound by the SAS, re-verified
+  after activation).
+- Existing 120 s relay verify budget reused instead of 45 s.
+- A host refused with 401/503 reports `auth_lost`; it never infers its own
+  revocation without a verified roster record.
+- Leave: approver self-revokes; non-approver gets `needs_approver_revoke`;
+  `force` clears locally and names the still-active certificate.
+- Shared deploy keeps unversioned `npx wrangler`; discovery is known URL →
+  `wrangler triggers deploy` URL parse → not-found means fresh; an ambiguous
+  probe fails closed (no upload, no secret) and suggests direct-URL join.
+- Phase 3 pause rule fixed now: any valid member may pause, resume needs an
+  approver.
+- Observation: the 6-digit SAS can be ground by an active malicious relay
+  (~1e6 key generations); the QR full-fingerprint path resists this.
+
 ### Phase 2: Account-level pairing, Mobile Approver, auto-discovery, global revoke, upgrade path
 
 Depends on Phase 1 (directory, certs, per-host tokens).
