@@ -507,7 +507,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-06T16:00:54Z"
+        "touched_at": "2026-12-06T16:01:13Z",
+        "impl": {
+          "branch": "impl/develop/gush-carat-womb"
+        }
       }
     },
     "261206-feat-topbar-alarm-history-and-durable-alert-store": {
