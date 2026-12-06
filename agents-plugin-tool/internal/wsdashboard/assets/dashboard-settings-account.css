@@ -785,9 +785,7 @@
   border-radius: 50%;
   border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
   border-top-color: currentColor;
-  animation: acc-bin-sp .7s linear infinite;
 }
-@keyframes acc-bin-sp { to { transform: rotate(360deg); } }
 .acc-ab.warn[data-binary-restore-auto],
 .acc-ab.warn[data-binary-rescan] {
   background: color-mix(in srgb, var(--wb-warn) 14%, transparent);
@@ -815,10 +813,7 @@
 
 .account-panel [hidden] { display: none; }
 
-:root[data-animation-paused] .acc-bin-spin { animation-play-state: paused !important; }
-
 @media (prefers-reduced-motion: reduce) {
   .acc-pi-prog-bar.is-indeterminate { animation-play-state: paused !important; }
-  .acc-bin-spin { animation-duration: 2s; }
   .acc-bin-msg.flash { animation: none !important; }
 }

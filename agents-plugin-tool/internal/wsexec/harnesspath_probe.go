@@ -93,6 +93,23 @@ func (r *HarnessResolver) ChildEnv(env []string, res ResolveResult) []string {
 			lastPathIdx = i
 		}
 	}
+	// When a non-nil caller env omits PATH altogether (for example an empty
+	// slice from a nil-input env filter), inherit only the daemon's PATH value
+	// so prepending the binary directory never replaces OS/shell default PATH
+	// with a single directory and never copies unrelated daemon secrets.
+	// An explicit PATH= entry (lastPathIdx >= 0) is preserved as given.
+	if lastPathIdx < 0 && env != nil {
+		for _, kv := range r.environ() {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok {
+				continue
+			}
+			if isEnvKeyMatch(r.goos, k, "PATH") {
+				pathKey = k
+				existingPath = v
+			}
+		}
+	}
 
 	seen := make(map[string]struct{}, len(prepend)+8)
 	var merged []string

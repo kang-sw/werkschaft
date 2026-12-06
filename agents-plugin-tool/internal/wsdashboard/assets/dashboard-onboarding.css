@@ -122,8 +122,7 @@
 .wob-bin-pill.mono { font-family: var(--wb-mono, ui-monospace, monospace); font-weight: 600; }
 .wob-rescan-ico { font-size: 13px; line-height: 1; }
 .wob-recheck { display: inline-flex; align-items: center; gap: 6px; }
-.wob-spin { width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: wob-sp .7s linear infinite; }
-@keyframes wob-sp { to { transform: rotate(360deg); } }
+.wob-spin { width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; }
 .wob-card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .wob-card-name { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 650; }
 .wob-card-note { margin: 0; color: var(--wb-muted-fg); font-size: 12.5px; line-height: 1.5; }
@@ -294,11 +293,10 @@
    spinners and pulses. */
 :root[data-animation-paused] .wob-loading::before,
 :root[data-animation-paused] .wob-attempt-text::before,
-:root[data-animation-paused] .wob-spin,
 :root[data-animation-paused] .wob-pulse { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
   .wob, .wob-step, .wob-mini, .wob-done-mark, .wob-ht-drawer { animation: none; }
-  .wob-pulse, .wob-attempt-text::before, .wob-loading::before, .wob-spin { animation-play-state: paused; }
+  .wob-pulse, .wob-attempt-text::before, .wob-loading::before { animation-play-state: paused; }
   .wob-btn, .wob-toc-item, .wob-toc-n, .wob-seg-btn, .wob-tier, .wob-card, .wob-link-pill, .wob-ht-tab { transition: none; }
 }
 
