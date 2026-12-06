@@ -6,7 +6,7 @@ import { BACKDROP_ORDER, mountStudioBackdrop, resolveBackdrop, studioBackdrop } 
 
 const sample: StudioLayout = { version: 1, chatWidth: 420, chatCollapsed: true,
   inspectorOpen: true, drawerExpanded: true, activeTab: "sm", explorerOpen: true,
-  pipVisible: false, pipCollapsed: true, grid: false, jointDots: true, background: "mid-gray" };
+  pipVisible: false, pipCollapsed: true, grid: false, jointDots: true, quadView: false, background: "mid-gray" };
 function memory() {
   const values = new Map<string, string>();
   return { getItem: (key: string) => values.get(key) ?? null,
@@ -76,7 +76,7 @@ test("mounted controls restore chrome and stage swatch, then save live changes",
     click() { this.dispatchEvent(new Event("click")); }
   }
   const ids = ["studioApp", "studioDrawer", "studioExplorer", "studioChatToggle", "btnInspectorToggle",
-    "btnDrawerExpand", "btnGridToggle", "btnJointDots", "btnPipVisible", "btnPipToggle", "pipCard", "vp", "btnStudioBackdrop"];
+    "btnDrawerExpand", "btnGridToggle", "btnJointDots", "btnQuadView", "btnPipVisible", "btnPipToggle", "pipCard", "vp", "btnStudioBackdrop"];
   const nodes = Object.fromEntries(ids.map(id => [id, new ElementStub()]));
   const node = (id: string) => nodes[id]!;
   const view = Object.assign(new EventTarget(), {
@@ -89,8 +89,9 @@ test("mounted controls restore chrome and stage swatch, then save live changes",
   node("btnPipToggle").setAttribute("aria-expanded", "true");
   node("btnGridToggle").setAttribute("aria-checked", "true");
   node("btnJointDots").setAttribute("aria-checked", "false");
+  node("btnQuadView").setAttribute("aria-pressed", "false");
   for (const [id, attr] of [["btnInspectorToggle", "aria-expanded"], ["btnPipToggle", "aria-expanded"],
-    ["btnGridToggle", "aria-checked"], ["btnJointDots", "aria-checked"]]) {
+    ["btnGridToggle", "aria-checked"], ["btnJointDots", "aria-checked"], ["btnQuadView", "aria-pressed"]]) {
     node(id!).addEventListener("click", () => node(id!).setAttribute(attr!, String(node(id!).getAttribute(attr!) !== "true")));
   }
   node("studioChatToggle").addEventListener("click", () => node("studioApp").classList.toggle("rsa-chat-collapsed"));
@@ -211,3 +212,39 @@ for (const [suffix, bootTab, expected] of [
     assert.equal(readLayout(() => storage, 1200)?.activeTab, expected);
   });
 }
+
+test("legacy v1 layout without quadView defaults to false, and saved quadView true restores and observes aria-pressed", () => {
+  const { quadView: _omitted, ...legacy } = sample;
+  assert.equal("quadView" in legacy, false);
+  const storage = memory();
+  storage.setItem(STUDIO_LAYOUT_KEY, JSON.stringify(legacy));
+  assert.equal(readLayout(() => storage, 1400)?.quadView, false);
+  assert.equal(validateLayout({ ...legacy, quadView: "true" }, 1400), undefined);
+
+  saveLayout(() => storage, { ...sample, quadView: true });
+  const attrs = new Map<string, string>([["aria-pressed", "false"]]);
+  const observed: { node: unknown; filter?: string[] }[] = [];
+  let notify: (() => void) | undefined;
+  let clicks = 0;
+  const quadBtn = {
+    getAttribute: (name: string) => attrs.get(name) ?? null,
+    setAttribute: (name: string, value: string) => { attrs.set(name, value); if (observed.some(o => o.node === quadBtn)) notify?.(); },
+    click: () => { clicks++; quadBtn.setAttribute("aria-pressed", String(attrs.get("aria-pressed") !== "true")); },
+  };
+  const view = Object.assign(new EventTarget(), {
+    innerWidth: 1200, localStorage: storage, location: { href: "https://studio.test/companion/studio" },
+    MutationObserver: class {
+      constructor(cb: () => void) { notify = cb; }
+      observe(node: unknown, opts?: { attributeFilter?: string[] }) { observed.push({ node, filter: opts?.attributeFilter }); }
+    },
+  });
+  const doc = { defaultView: view, getElementById: (id: string) => id === "btnQuadView" ? quadBtn : null, querySelector: () => null } as unknown as Document;
+  mountStudioLayout(doc);
+  assert.equal(clicks, 1);
+  assert.equal(attrs.get("aria-pressed"), "true");
+  assert.ok(observed.some(o => o.node === quadBtn && o.filter?.includes("aria-pressed")));
+  quadBtn.click();
+  assert.equal(readLayout(() => storage, 1200)?.quadView, false);
+  quadBtn.click();
+  assert.equal(readLayout(() => storage, 1200)?.quadView, true);
+});

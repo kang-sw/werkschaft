@@ -140,6 +140,8 @@ export interface StudioBridge {
     /** Joint-dot overlay for unselected bones; default off, never affects the selected bone or captures. */
     setJointDotsVisible?(on: boolean): void;
     isJointDotsVisible?(): boolean;
+    setQuadView?(on: boolean): void;
+    isQuadView?(): boolean;
     setCameraView?(view: CameraView): void;
     getCameraState?(): CameraState;
     getHumanoidFramingPoints?(): HumanoidFramingPoints;

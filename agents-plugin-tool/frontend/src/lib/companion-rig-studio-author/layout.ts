@@ -15,6 +15,7 @@ export interface StudioLayout {
   pipCollapsed: boolean;
   grid: boolean;
   jointDots: boolean;
+  quadView?: boolean;
   background: BackgroundId;
 }
 type StoragePort = Pick<Storage, "getItem" | "setItem">;
@@ -28,12 +29,14 @@ export function validateLayout(value: unknown, viewport: number): StudioLayout |
   const booleans = ["chatCollapsed", "inspectorOpen", "drawerExpanded", "explorerOpen", "pipVisible", "pipCollapsed", "grid", "jointDots"];
   if (v.version !== 1 || typeof v.chatWidth !== "number" || !Number.isFinite(v.chatWidth)
     || booleans.some(key => typeof v[key] !== "boolean")
+    || (v.quadView !== undefined && typeof v.quadView !== "boolean")
     || typeof v.activeTab !== "string" || !["timeline", "calibration", "sm"].includes(v.activeTab)
     || !BACKDROP_ORDER.includes(v.background as BackgroundId)) return;
   return { version: 1, chatWidth: clampChatWidth(v.chatWidth, viewport),
     chatCollapsed: v.chatCollapsed, inspectorOpen: v.inspectorOpen, drawerExpanded: v.drawerExpanded,
     explorerOpen: v.explorerOpen, pipVisible: v.pipVisible, pipCollapsed: v.pipCollapsed,
-    grid: v.grid, jointDots: v.jointDots, activeTab: v.activeTab, background: v.background } as StudioLayout;
+    grid: v.grid, jointDots: v.jointDots, quadView: v.quadView ?? false,
+    activeTab: v.activeTab, background: v.background } as StudioLayout;
 }
 export function readLayout(storage: () => StoragePort, viewport: number): StudioLayout | undefined {
   try { return validateLayout(JSON.parse(storage().getItem(STUDIO_LAYOUT_KEY) ?? "null"), viewport); } catch { return; }
@@ -53,6 +56,7 @@ export function mountStudioLayout(doc: Document = document, bootTab?: string) {
   const explorer = el("studioExplorer") as HTMLDetailsElement | null;
   const backdrop = studioBackdrop(doc);
   const checked = (id: string) => el(id)?.getAttribute("aria-checked") === "true";
+  const pressed = (id: string) => el(id)?.getAttribute("aria-pressed") === "true";
   const expanded = (id: string) => el(id)?.getAttribute("aria-expanded") !== "false";
   const toggle = (id: string, current: boolean, desired: boolean) => { if (current !== desired) el(id)?.click(); };
   if (saved) {
@@ -63,6 +67,7 @@ export function mountStudioLayout(doc: Document = document, bootTab?: string) {
     if (explorer) explorer.open = saved.explorerOpen;
     toggle("btnGridToggle", checked("btnGridToggle"), saved.grid);
     toggle("btnJointDots", checked("btnJointDots"), saved.jointDots);
+    toggle("btnQuadView", pressed("btnQuadView"), !!saved.quadView);
     toggle("btnPipVisible", !el("pipCard")?.hidden, saved.pipVisible);
     toggle("btnPipToggle", expanded("btnPipToggle"), !saved.pipCollapsed);
     backdrop.set(saved.background);
@@ -85,16 +90,16 @@ export function mountStudioLayout(doc: Document = document, bootTab?: string) {
       activeTab: pendingTab ?? (mode === "sm" || mode === "calibration" ? mode : "timeline"),
       explorerOpen: !!explorer?.open, pipVisible: !el("pipCard")?.hidden,
       pipCollapsed: !expanded("btnPipToggle"), grid: checked("btnGridToggle"),
-      jointDots: checked("btnJointDots"), background: backdrop.id(),
+      jointDots: checked("btnJointDots"), quadView: pressed("btnQuadView"), background: backdrop.id(),
     };
     const json = JSON.stringify(layout);
     if (json !== last) { last = json; saveLayout(storage, layout); }
   };
   // Observe only chrome attributes, never animated stage or authoring content.
   const observer = view.MutationObserver ? new view.MutationObserver(persist) : undefined;
-  for (const id of ["studioApp", "studioDrawer", "btnInspectorToggle", "studioExplorer", "pipCard", "btnPipToggle", "btnGridToggle", "btnJointDots"]) {
+  for (const id of ["studioApp", "studioDrawer", "btnInspectorToggle", "studioExplorer", "pipCard", "btnPipToggle", "btnGridToggle", "btnJointDots", "btnQuadView"]) {
     const node = el(id);
-    if (node) observer?.observe(node, { attributes: true, attributeFilter: ["class", "style", "hidden", "open", "aria-expanded", "aria-checked", "data-drawer-mode"] });
+    if (node) observer?.observe(node, { attributes: true, attributeFilter: ["class", "style", "hidden", "open", "aria-expanded", "aria-checked", "aria-pressed", "data-drawer-mode"] });
   }
   el("drawerTabs")?.addEventListener("click", event => {
     const tab = (event.target as HTMLElement).closest?.<HTMLElement>("[data-drawer-tab]")?.dataset.drawerTab;

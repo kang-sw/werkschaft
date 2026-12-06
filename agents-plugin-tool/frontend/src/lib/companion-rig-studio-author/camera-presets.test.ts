@@ -63,3 +63,28 @@ test("full-body framing reserves toolbar space above the visible model", () => {
     assert.ok(bottom <= 1);
   }
 });
+
+test("camera fits expose ephemeral region extents for all orthographic pane axes", () => {
+  const full = cameraPresetView("full", model);
+  assert.equal(full.region!.length, 3);
+  // Bounds subtraction rounds (e.g. .9 - -.8); pin each physical extent.
+  full.region!.forEach((n, i) => assert.ok(Math.abs(n - [1.7, 2, .6][i]!) < 1e-12));
+  const face = cameraPresetView("face", model);
+  assert.deepEqual(face.region, [.38, .46, .3]);
+  assert.ok(face.region!.every(n => n > 0));
+});
+
+test("region center stays on the fitted box when the toolbar reserve shifts the target", () => {
+  for (const inset of [0, .25, .5]) {
+    const view = cameraPresetView("full", model, 4 / 3, 26, inset);
+    // The box regionCenter +- region/2 is the model bounds for the full preset.
+    for (const i of [0, 1, 2]) {
+      assert.ok(Math.abs(view.regionCenter![i]! - view.region![i]! / 2 - model.min![i]!) < 1e-12);
+      assert.ok(Math.abs(view.regionCenter![i]! + view.region![i]! / 2 - model.max![i]!) < 1e-12);
+    }
+    assert.equal(view.regionCenter![0], view.target[0]);
+    assert.equal(view.regionCenter![2], view.target[2]);
+    if (inset === 0) assert.equal(view.regionCenter![1], view.target[1]);
+    else assert.ok(view.target[1] > view.regionCenter![1]!, `inset ${inset} shifts only the target`);
+  }
+});
