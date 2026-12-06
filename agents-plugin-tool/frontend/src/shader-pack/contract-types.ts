@@ -24,7 +24,10 @@ export type PackLayer = "dev" | "installed" | "official";
 //   GET    /api/scenery/packs/dev                     -> SceneryPackDevList
 //   POST   /api/scenery/packs/dev    {path}           -> SceneryPackDevList   (TrustedWrite)
 //   DELETE /api/scenery/packs/dev    {path}           -> SceneryPackDevList   (TrustedWrite)
-//   GET    /api/scenery/packs/events                  SSE (events below)
+//   GET    /api/scenery/packs/events                  SSE (events below), or a
+//          WebSocket upgrade on the same route (the page's transport): one
+//          text frame {"event": name, "data": json} per event; the page
+//          answers {"event":"ping"} with {"event":"pong"}.
 //
 // Errors: non-2xx with {"error": "<message>"}; Dev path errors name a
 // "shader pack folder".
@@ -59,7 +62,7 @@ export interface SceneryPackCatalog {
   rev: string;
   packs: SceneryPackEntry[];
   errors: SceneryPackError[];
-  /** Number of registered Dev folders; the feed subscribes to events only when > 0. */
+  /** Number of registered Dev folders; the feed opens the event stream only when > 0. */
   devFolders: number;
 }
 
@@ -71,7 +74,8 @@ export interface SceneryPackDevFolder {
 }
 export interface SceneryPackDevList { folders: SceneryPackDevFolder[] }
 
-// SSE events on /api/scenery/packs/events (one JSON object per `data:` line):
+// Events on /api/scenery/packs/events (SSE: one JSON object per `data:` line;
+// WebSocket: the same bytes as the frame's `data`):
 export interface SceneryPackRevisionEvent {     // event: scenery-pack
   id: string; layer: PackLayer; rev: string; previousRev: string;
   /** Files whose bytes changed. */
