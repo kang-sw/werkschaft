@@ -3,7 +3,6 @@ package wsexec
 import (
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -554,7 +553,7 @@ func splitPathListForOS(goos, s string) []string {
 
 func cleanForOS(goos, p string) string {
 	if goos != "windows" {
-		return filepath.Clean(p)
+		return path.Clean(p)
 	}
 	if p == "" {
 		return "."
@@ -589,7 +588,7 @@ func cleanForOS(goos, p string) string {
 
 func joinForOS(goos, dir, elem string) string {
 	if goos != "windows" {
-		return filepath.Join(dir, elem)
+		return path.Join(dir, elem)
 	}
 	d := strings.ReplaceAll(dir, "/", `\`)
 	e := strings.ReplaceAll(elem, "/", `\`)
@@ -604,7 +603,7 @@ func joinForOS(goos, dir, elem string) string {
 
 func dirForOS(goos, p string) string {
 	if goos != "windows" {
-		return filepath.Dir(p)
+		return path.Dir(p)
 	}
 	cleaned := cleanForOS(goos, p)
 	// Preserve drive root C:\.
@@ -626,7 +625,7 @@ func dirForOS(goos, p string) string {
 
 func extForOS(goos, name string) string {
 	if goos != "windows" {
-		return filepath.Ext(name)
+		return path.Ext(name)
 	}
 	for i := len(name) - 1; i >= 0 && name[i] != '/' && name[i] != '\\'; i-- {
 		if name[i] == '.' {

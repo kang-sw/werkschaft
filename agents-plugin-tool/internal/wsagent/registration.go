@@ -328,6 +328,12 @@ func cloneBuiltinProfiles(in []BuiltinProfileRegistration) []BuiltinProfileRegis
 }
 
 func cloneBackendRegistration(reg BackendRegistration) BackendRegistration {
+	if reg.Dashboard.Tier != nil {
+		tier := *reg.Dashboard.Tier
+		tier.Aliases = slices.Clone(tier.Aliases)
+		reg.Dashboard.Tier = &tier
+	}
+
 	if reg.Binary != nil {
 		binary := *reg.Binary
 		binary.Directories = slices.Clone(binary.Directories)
@@ -402,7 +408,7 @@ func BuiltinDashboardHarnesses() wsdashboard.HarnessTraitSet {
 	values := builtinRegistrations()
 	out := make(wsdashboard.HarnessTraitSet, len(values))
 	for _, value := range values {
-		traits := value.reg.Dashboard
+		traits := cloneBackendRegistration(value.reg).Dashboard
 		traits.Binary = dashboardBinaryTraits(value.name, value.reg, wsconfig.Options{}, nil)
 		out[value.name] = traits
 	}
@@ -415,7 +421,7 @@ func BuiltinDashboardHarnesses() wsdashboard.HarnessTraitSet {
 func (r *Runner) DashboardHarnesses() wsdashboard.HarnessTraitSet {
 	out := make(wsdashboard.HarnessTraitSet, len(r.opts.Backends))
 	for name, reg := range r.opts.Backends {
-		traits := reg.Dashboard
+		traits := cloneBackendRegistration(reg).Dashboard
 		traits.Binary = dashboardBinaryTraits(name, reg, r.opts.Config, r.versions)
 		out[name] = traits
 	}

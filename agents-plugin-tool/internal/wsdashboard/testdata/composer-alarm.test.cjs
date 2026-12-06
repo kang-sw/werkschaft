@@ -120,6 +120,7 @@ function setup(opts = {}) {
     recomputeVoiceInput() { c.voiceInput = !c.voiceInputDismissed && !!c.composerVoiceInput; }
   });
   vm.createContext(c);
+  vm.runInContext(require('./composer-note-source.cjs'), c);
   vm.runInContext(
     "var userAlarmApi = null, userAlarmLoading = null, userAlarmQueue = [], userAlarmBridgeGen = 0;" +
       "var composerSleepBusy = false, composerSleepDialog = null;" +

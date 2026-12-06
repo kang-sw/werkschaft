@@ -140,7 +140,7 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 		// Live active-tool probe: testdata/pi-1.5.2-native-fs-tools.jsonl.
 		FSCutover:  &FSCutoverSupport{Since: "1.5.2", Tools: pirpcNativeFSTools},
 		Connection: ConnectionPolicy{BridgeClientName: pirpcBridgeClientName},
-		Dashboard:  wsdashboard.HarnessTraits{ReplayClientName: pirpcBridgeClientName},
+		Dashboard:  wsdashboard.HarnessTraits{ReplayClientName: pirpcBridgeClientName, Tier: &wsdashboard.HUDTierPolicy{Name: "pi", Lookup: "pi-rpc", Aliases: []string{"pi"}}},
 		Profiles: []BuiltinProfileRegistration{
 			agentWorkerBuiltinProfile(BackendPiRPC, nil),
 			leadBuiltinProfile(LeadProfilePiRPC, BackendPiRPC, ""),

@@ -84,7 +84,11 @@ func (m *Manager) Resolve(ctx context.Context, binaryPath, cacheRoot string) (Bi
 		b.Version = entry.version
 		return b, entry.err
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	probeTimeout := m.probeTimeout
+	if probeTimeout <= 0 {
+		probeTimeout = 5 * time.Second
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	out := m.execute(probeCtx, p, "", []string{"--version"})
 	err = out.err

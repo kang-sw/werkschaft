@@ -590,6 +590,7 @@ func (r pageReader) indexView() IndexView {
 }
 
 func (d *Daemon) pages() pageReader {
+	d.hudTiers.configure(d.harnesses)
 	opts := wsconfig.Options{}
 	if d.config != nil {
 		opts = d.config.Options

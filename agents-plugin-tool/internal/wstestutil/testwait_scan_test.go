@@ -80,7 +80,7 @@ var moduleTestwaitScan = sync.OnceValues(func() (testwaitScan, error) {
 		}
 		if d.IsDir() {
 			switch d.Name() {
-			case ".git", "node_modules", "vendor":
+			case ".git", "node_modules", "vendor", "testdata":
 				return filepath.SkipDir
 			}
 			return nil

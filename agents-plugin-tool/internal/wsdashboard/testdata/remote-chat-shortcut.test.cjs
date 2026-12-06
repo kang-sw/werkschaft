@@ -57,6 +57,7 @@ function functionSource(asset, name) {
   return source.slice(source.indexOf('  function ' + name + '('), source.indexOf('\n  }', source.indexOf('  function ' + name + '(')) + 4);
 }
 const escapeSource = functionSource('dashboard-remote-chat.js', 'rcEscape');
+const visibleOverlaySource = functionSource('dashboard-shell-bridge.js', 'shVisibleOverlay');
 const shellEscapeSource = functionSource('dashboard-shell-bridge.js', 'shEscape');
 test('Escape closes visible drawer regardless of focus, then rail; modal takes precedence', () => {
   const actions = [];
@@ -65,7 +66,7 @@ test('Escape closes visible drawer regardless of focus, then rail; modal takes p
     rcSetOpen(open) { actions.push('drawer'); context.rcDrawer.hidden = !open; },
     railShown: () => true, railOpen: () => actions.push('rail'),
     KeyboardEvent: function(type, options) { return { type, ...options }; } };
-  vm.createContext(context); vm.runInContext(escapeSource + shellEscapeSource, context);
+  vm.createContext(context); vm.runInContext(functionSource('dashboard-remote-chat.js', 'rcVisibleModal') + visibleOverlaySource + escapeSource + shellEscapeSource, context);
   modal = { requestClose() { actions.push('modal'); modal = null; } };
   vm.runInContext('shEscape()', context);
   assert.deepEqual(actions, ['modal']); assert.equal(context.rcDrawer.hidden, false);
@@ -91,7 +92,7 @@ test('framed Escape relay ignores composing, IME key code and consumed events', 
   const handler = source.slice(start).match(/doc\.addEventListener\("keydown", function \(e\) \{[\s\S]*?\n[ ]{2,6}\}\);/)[0];
   let listener;
   const calls = [];
-  vm.runInNewContext(functionSource('dashboard-shell-bridge.js', 'shFrameEscape') + handler, {
+  vm.runInNewContext(visibleOverlaySource + functionSource('dashboard-shell-bridge.js', 'shFrameEscape') + handler, {
     doc: { addEventListener: (_, fn) => { listener = fn; }, querySelector: () => null },
     shPost: (type, message) => calls.push([type, message.key]),
   });

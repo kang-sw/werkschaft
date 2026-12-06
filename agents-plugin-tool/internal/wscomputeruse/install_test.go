@@ -13,6 +13,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func testInstaller(client *http.Client, data []byte) *installer {
@@ -181,6 +184,9 @@ func TestEmbeddedPinsAndDefaultURL(t *testing.T) {
 func TestResolveConfiguredCachePATHPrecedence(t *testing.T) {
 	h, bin := newFake(t)
 	m := NewManager()
+	// Fresh copies of the Go test executable pay cold-start/security scanning
+	// costs on loaded CI hosts. This tests selection order, not probe latency.
+	m.probeTimeout = time.Until(wstestutil.Deadline(t, 0))
 	root := t.TempDir()
 	target := cachedPath(root)
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
+// Retained name check: these existing local HTTP route identifiers are consumed by the shipped usage page.
 const (
 	codexResetCreditsRoute        = "/rail/usage/codex-resets"
 	codexResetCreditsConsumeRoute = "/rail/usage/codex-resets/consume"
@@ -183,6 +184,7 @@ func (s *planUsageStore) codexResetSummaries() map[string]codexResetCreditSummar
 	return out
 }
 
+// Retained name check: codex is the persisted account-slot registry key and external credential provider.
 func (s *planUsageStore) resolveCodexSlotHome(slotID string) (string, string, error) {
 	id := strings.TrimSpace(slotID)
 	if id == "" || !wscred.ValidAccountSlotID(id) {
@@ -817,6 +819,7 @@ func (s *planUsageStore) postCodexResetConsumeHTTP(ctx context.Context, creds co
 	return "", statusCode, "consume_unavailable"
 }
 
+// Retained name check: codex is the persisted account-slot registry key for this provider-only endpoint.
 func (d *Daemon) handleCodexResets(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !localViewer(r) {

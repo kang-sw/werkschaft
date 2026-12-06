@@ -28,7 +28,7 @@ func TestHarnessHasNoProductionImporters(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if path == own || d.Name() == "vendor" || d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") {
+			if path == own || d.Name() == "testdata" || d.Name() == "vendor" || d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
 			return nil

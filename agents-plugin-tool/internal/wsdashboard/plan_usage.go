@@ -329,6 +329,7 @@ func (s *planUsageStore) activeSlotForHarnessLocked(h string) string {
 // invalidateSlots drops the memoized credential detection, stashes outgoing
 // active-slot snapshots, restores any cached snapshot for the incoming slot,
 // and prunes snapshots of removed slots (D13).
+// Retained name check: persisted account-slot registry keys scope the provider reset cache.
 func (s *planUsageStore) invalidateSlots() {
 	if s == nil {
 		return
@@ -1126,6 +1127,7 @@ func (d *Daemon) handlePlanUsage(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(d.buildPlanUsagePayload(includeHistory))
 }
 
+// Retained name check: codex_reset_credits is the existing response member read by the usage page.
 func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 	if d.planUsage == nil {
 		body := map[string]any{"entries": []planUsageEntry{}, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent}

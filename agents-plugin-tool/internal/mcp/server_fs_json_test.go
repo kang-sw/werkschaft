@@ -213,8 +213,14 @@ func TestFSListJSONShapeGlobAndBounds(t *testing.T) {
 	if err := os.Symlink("sub", filepath.Join(fx.root, "docs", "link")); err != nil {
 		t.Logf("symlink unavailable: %v", err)
 	} else {
+		info, err := os.Lstat(filepath.Join(fx.root, "docs", "link"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		text, failed := fx.call("fs.list", map[string]any{"path": "docs", "glob": "link", "format": "json"})
-		if failed || !strings.Contains(text, `"is_dir":false,"is_symlink":true,"size":3`) {
+		// Lstat reports zero link size on Windows and target length on Unix.
+		wantMetadata := fmt.Sprintf(`"is_dir":false,"is_symlink":true,"size":%d`, info.Size())
+		if failed || !strings.Contains(text, wantMetadata) {
 			t.Fatalf("symlink Lstat metadata: %v %s", failed, text)
 		}
 	}

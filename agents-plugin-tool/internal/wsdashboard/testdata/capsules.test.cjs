@@ -71,6 +71,7 @@ let clock = 0, timers = [], tid = 0;
 function advance(ms) { clock += ms; for (;;) { const due = timers.filter(t => t.at <= clock); if (!due.length) return; timers = timers.filter(t => t.at > clock); due.forEach(t => t.f()); } }
 const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { context.voiceInput = !context.voiceInputDismissed && !!context.composerVoiceInput; }, cancelComposerFlush() {}, pumpComposerFlush() {}, bangMode: () => false, cexecSend: () => false, console, document: doc, Event: Evt, KeyboardEvent: Evt, MutationObserver: class { observe() {} }, getComputedStyle: () => ({}), innerWidth: 1000, innerHeight: 800, wsT: k => k, setTimeout(f, ms) { const id = ++tid; timers.push({ id, at: clock + ms, f }); return id; }, clearTimeout(id) { timers = timers.filter(t => t.id !== id); } });
 context.window = context; context.getSelection = () => selection; context.addEventListener = () => {}; context.removeEventListener = () => {};
+vm.runInContext(require('./composer-note-source.cjs'), context);
 vm.runInContext(fs.readFileSync(path.join(root, 'mention.js'), 'utf8'), context);
 vm.runInContext(fs.readFileSync(path.join(root, 'capsules.js'), 'utf8'), context);
 const C = context.WsCapsules;
@@ -342,7 +343,7 @@ Object.assign(context, { ctext: f, cmdSel: null, sending: false, imgs: [], poste
 context.allNums = () => ({}); // Ordinary sends here have no image markers; image sends are guarded below.
 context.sendText = () => f.value; context.followConvo = () => {}; context.noteWarn = s => context.warns.push(s); context.clearDraft = () => {}; context.grow = () => {}; context.clearMentions = () => {};
 context.post = (route, body, done) => { context.posted.push(plain(body)); done(true, {}); };
-context.chipList = () => []; context.topicNotes = () => []; context.boardOwn = {}; context.boardFlushViewed = () => {}; context.clearTrash = () => {}; context.closeTopicNotes = () => {}; context.renderChips = () => {}; context.renderImgs = () => {};
+context.composerComputerUseIntercept = () => false; context.topicNoteEntries = () => []; context.chipList = () => []; context.topicNotes = () => []; context.boardOwn = {}; context.boardFlushViewed = () => {}; context.clearTrash = () => {}; context.closeTopicNotes = () => {}; context.renderChips = () => {}; context.renderImgs = () => {};
 context.inlineEditor = () => null;
 // A message send goes through the outbox section; this fixture has no conversation.
 Object.assign(context, { doc: { createElement: n => new El(n), querySelector: () => null }, q: () => [], dropImg: () => {}, release: () => {}, imgTrash: {}, imgSeq: 0, queueDraft: () => {}, saveDraft: () => {}, restoreHeld: () => {}, marker: n => '[Image #' + n + ']' });

@@ -393,7 +393,7 @@ func TestFSCutoverWorkerLaunchUsesBoundReplacement(t *testing.T) {
 			raw, _ := json.Marshal(Profile{Backend: BackendClaude, Tools: []string{"Read", "Edit", "Write", "Glob", "Grep"}, WSTools: tools})
 			h := newHarness(t, map[string]string{"files": string(raw)})
 			h.runner.Close()
-			h.backend.exe = filepath.Join(t.TempDir(), "fake-claude")
+			h.backend.exe = filepath.Join(t.TempDir(), "fake-claude.exe")
 			if err := os.WriteFile(h.backend.exe, []byte("fake"), 0o700); err != nil {
 				t.Fatal(err)
 			}

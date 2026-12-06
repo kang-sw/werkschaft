@@ -123,7 +123,7 @@ function world(count, viewH = 800) {
     set: v => { stageH = v; board.stageH = parseFloat(v) || 0; bcol.scrollHeight = board.stageH; if (board.stageH > 0 && bcol.scrollTop > Math.max(0, board.stageH - viewH)) bcol.scrollTop = Math.max(0, board.stageH - viewH); },
   });
   let nextTimer = 1;
-  const timers = new Map(), rafs = [], ros = [];
+  const timers = new Map(), rafs = [], microtasks = [], ros = [];
   class FakeRO { constructor(cb) { this.cb = cb; this.observed = new Set(); ros.push(this); } observe(n) { this.observed.add(n); } unobserve(n) { this.observed.delete(n); } disconnect() { this.observed.clear(); } }
   const ctx = {
     window: null, location: { pathname: '/s/x/', search: '' },
@@ -136,7 +136,7 @@ function world(count, viewH = 800) {
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     setTimeout(fn, ms) { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
-    queueMicrotask(fn) { rafs.push(fn); },
+    queueMicrotask(fn) { microtasks.push(fn); },
     requestAnimationFrame(fn) { rafs.push(fn); return rafs.length; }, cancelAnimationFrame() {},
     getComputedStyle: n => ({ overflowY: n.overflowY || 'visible', paddingTop: '0px' }),
     unmountFrames() {}, mountFrames() {}, mountFramesPaced() {}, readAnswers: () => ({}), writeAnswers() {}, frameHeights: () => ({}),
@@ -159,7 +159,7 @@ function world(count, viewH = 800) {
     assert.ok(ro, 'card observed by cardRO');
     ro.cb([{ target: node, borderBoxSize: [{ blockSize: h }] }]);
   };
-  return { ctx, bcol, board, nodes, timers, rafs, ros, fire, fireMs, fireCardResize, flushRaf() { while (rafs.length) rafs.shift()(); } };
+  return { ctx, bcol, board, nodes, timers, rafs, ros, fire, fireMs, fireCardResize, flushMicrotasks() { while (microtasks.length) microtasks.shift()(); }, flushRaf() { while (microtasks.length) microtasks.shift()(); while (rafs.length) rafs.shift()(); } };
 }
 
 // Free-canvas world landed on card i, scroller parked.
@@ -230,14 +230,17 @@ test('B: scrollend settles the gesture immediately; dispose removes listeners an
   assert.equal(Array.from(w.timers.values()).some(t => t.ms === 280), false, 'quiet timer cleared');
 });
 
-test('B: above-anchor resize compensation lands in the RO delivery, before paint, even during a live gesture (never suppressed)', () => {
+test('B: above-anchor resize compensation lands after the RO delivery, before paint, even during a live gesture (never suppressed)', () => {
   const w = landed(10, 4);
   const { ctx, bcol, nodes } = w;
   w.fire('wheel', { deltaY: 40, deltaX: 0 });
   bcol.scrollWrites.length = 0;
   const before = bcol.scrollTop;
   w.fireCardResize(nodes[2], nodes[2].offsetHeight + 60);
-  assert.equal(bcol.scrollTop, before + 60, 'prefix compensation applied inside the observer callback during a live gesture');
+  assert.equal(bcol.scrollTop, before, 'observer callback leaves scrollTop unchanged');
+  assert.equal(bcol.scrollWrites.length, 0, 'no scroll write inside observer');
+  w.flushMicrotasks();
+  assert.equal(bcol.scrollTop, before + 60, 'prefix compensation applied before paint during a live gesture');
   assert.equal(bcol.scrollWrites.length, 1, 'one scrollTop write');
   w.flushRaf();
   assert.equal(bcol.scrollTop, before + 60);
@@ -254,13 +257,15 @@ test('C: prefix-sum stage height matches exact model height (no 100k runway) and
   assert.ok(ctx.WsBoardAnchor.windowInfo().posOf(nodes[19]) >= bcol.scrollTop, 'target card visible');
 });
 
-test('D: an RO delivery compensates only cards above the center anchor, in the same callback', () => {
+test('D: an RO delivery compensates only cards above the center anchor, before paint', () => {
   const w = landed(10, 4);
   const { ctx, bcol, nodes } = w;
   bcol.scrollWrites.length = 0;
   const before = bcol.scrollTop;
   w.fireCardResize(nodes[1], nodes[1].offsetHeight + 100);
   w.fireCardResize(nodes[6], nodes[6].offsetHeight + 150);
+  assert.equal(bcol.scrollWrites.length, 0, 'observer deliveries do not write scrollTop');
+  w.flushMicrotasks();
   assert.equal(bcol.scrollWrites.length, 1, 'one write: the above-anchor growth; the growth below writes nothing');
   w.flushRaf();
   assert.equal(bcol.scrollTop, before + 100, 'only above-anchor growth compensated');

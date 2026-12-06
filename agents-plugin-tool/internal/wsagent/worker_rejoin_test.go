@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -385,11 +387,13 @@ func (h statusFailHost) Status(id string) (wsholder.AttachInfo, error) {
 
 func TestHeldWorkerReattachStatusRetryPreservesMCPEnv(t *testing.T) {
 	home := t.TempDir()
-	wantPath := "/test/reattach-bin"
+	basePath := "/test/reattach-bin"
+	// Explicit fixture commands prepend their executable directory at launch.
+	wantPath := filepath.Dir(fakeHarness(BackendClaude)) + string(os.PathListSeparator) + basePath
 
 	h, _ := workerRecoveryHarness(t, BackendClaude)
 	prevEnviron := environ
-	environ = func() []string { return []string{"PATH=" + wantPath, "HOME=" + home, "USERPROFILE=" + home} }
+	environ = func() []string { return []string{"PATH=" + basePath, "HOME=" + home, "USERPROFILE=" + home} }
 	t.Cleanup(func() { environ = prevEnviron })
 	id, _ := spawnHeldRecoveryWorker(t, h, BackendClaude, "workdir-write")
 	token := h.record(id).MCPToken

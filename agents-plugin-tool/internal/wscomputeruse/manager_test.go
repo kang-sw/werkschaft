@@ -24,9 +24,21 @@ func TestRunInjectsOwnedOptionsAndPreservesImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := h.next("run")
-	wantDir, _ := filepath.EvalSymlinks(r.WorkDir)
-	if ev.WorkDir != wantDir || ev.OutEnv != "" {
-		t.Fatalf("environment/cwd: %#v", ev)
+	// Compare directory identity: Windows Getwd can retain an 8.3 temp path,
+	// while EvalSymlinks expands it (and macOS may resolve /var to /private/var).
+	wantDir, err := os.Stat(r.WorkDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotDir, err := os.Stat(ev.WorkDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(gotDir, wantDir) {
+		t.Fatalf("cwd = %q, want directory %q", ev.WorkDir, r.WorkDir)
+	}
+	if ev.OutEnv != "" {
+		t.Fatalf("inherited GOTTO_HANDO_OUT = %q", ev.OutEnv)
 	}
 	joinedArgs := strings.Join(ev.Args, "|")
 	if !strings.Contains(joinedArgs, "--cancel-on-stdin-eof") || !strings.Contains(joinedArgs, "--timeout|") {
@@ -245,6 +257,8 @@ func TestCloseConversationDrainsAndReopenWorks(t *testing.T) {
 func TestResolveCachesVersionAndInvalidatesByStatAndConfig(t *testing.T) {
 	h, bin := newFake(t)
 	m := NewManager()
+	// The private executable copy below can cold-start under CI security scans.
+	m.probeTimeout = time.Until(wstestutil.Deadline(t, 0))
 	b, err := m.Resolve(context.Background(), bin, t.TempDir())
 	if err != nil || b.Version != "0.2.1" {
 		t.Fatalf("%+v %v", b, err)
@@ -258,7 +272,8 @@ func TestResolveCachesVersionAndInvalidatesByStatAndConfig(t *testing.T) {
 	}
 	// A second configured value pointing to the same executable invalidates
 	// the cache key without modifying a running test executable.
-	alias := filepath.Join(t.TempDir(), "fake")
+	// Windows resolves executable suffixes even for an absolute symlink.
+	alias := filepath.Join(t.TempDir(), "fake"+filepath.Ext(bin))
 	if err = os.Symlink(bin, alias); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}

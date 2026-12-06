@@ -9,6 +9,8 @@ import "strings"
 // a record, profile, config, or history file. The zero value is a harness
 // with nothing special.
 type HarnessTraits struct {
+	// Tier is runtime-only backend-owned HUD display policy.
+	Tier *HUDTierPolicy
 	// Binary is backend-owned CLI discovery; nil keeps managed/HTTP runtimes.
 	Binary *HarnessBinaryTraits
 	// PushesClaudeUsage marks a harness whose live snapshots feed the Claude

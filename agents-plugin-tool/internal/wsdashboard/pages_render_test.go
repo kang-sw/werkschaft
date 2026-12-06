@@ -234,7 +234,9 @@ func TestSessionPagesCarryScriptHooks(t *testing.T) {
 	}
 	// Both pages run the image viewer once, outside any region, and style it.
 	for name, page := range map[string]string{"live": live, "board-first": board} {
-		if n := strings.Count(page, "wbviewerclose"); n != 1 {
+		// The overlay broker also listens for wbviewerclose. Count the
+		// viewer dispatcher itself so those listeners do not look like copies.
+		if n := strings.Count(page, `function viewerClosed() { d.dispatchEvent(new Event("wbviewerclose")); }`); n != 1 {
 			t.Errorf("%s page carries the image viewer %d times, want once", name, n)
 		}
 		for _, want := range []string{`.wbv-stage`, `.thumbs img, .bub img { cursor: zoom-in; }`, `id="i-zoom-in"`} {

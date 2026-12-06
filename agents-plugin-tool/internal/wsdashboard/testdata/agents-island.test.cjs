@@ -36,6 +36,11 @@ function node(tag = 'div', cls = '', text = '') {
     removeAttribute(k) { delete this.attrs[k]; },
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : ''; },
     hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    insertAdjacentHTML(position, html) {
+      assert.equal(position, 'beforeend');
+      assert.match(html, /class="hud-tier-insignia"/);
+      this.appendChild(node('svg', 'hud-tier-insignia'));
+    },
     appendChild(x) { return this.insertBefore(x, null); },
     insertBefore(x, ref) {
       if (x.parentNode) x.remove();

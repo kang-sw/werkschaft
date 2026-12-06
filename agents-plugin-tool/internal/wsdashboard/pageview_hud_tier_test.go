@@ -16,7 +16,7 @@ import (
 )
 
 func TestHUDTierRank(t *testing.T) {
-	cfg := hudTierConfig{tiers: map[string]map[string]wsconfig.AgentTier{"codex": {
+	cfg := hudTierConfig{harnesses: hudTestHarnesses(), tiers: map[string]map[string]wsconfig.AgentTier{"codex": {
 		"small": {Model: "mini", Effort: "low"}, "medium": {Model: "shared", Effort: "medium"}, "large": {Model: "shared", Effort: "high"}, "xlarge": {Model: "max", Effort: "none"},
 	}}, routing: wsconfig.TierRouting{Bundles: map[string]wsconfig.TierBundle{
 		"z": {Model: "other"}, "a": {Slots: map[string]wsconfig.TierSlot{"large": {Model: "other"}, "small": {Model: "mini", Effort: "low"}}},
@@ -46,14 +46,14 @@ func TestHUDTierRank(t *testing.T) {
 	if r, s := resolveHUDTierRank("codex", "other", "", cfg); r != "small" || s != "bundle:0first" {
 		t.Fatalf("legacy ordering: %s %s", r, s)
 	}
-	if hudTierHarness(" Antigravity ") != "agy" {
+	if hudTierHarness(" Antigravity ", hudTestHarnesses()) != "agy" {
 		t.Fatal("alias")
 	}
 }
 
 func TestHUDTierBuiltinDefaults(t *testing.T) {
 	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
-	cfg := loadHUDTierConfig(opts)
+	cfg := loadHUDTierConfig(opts, hudTestHarnesses())
 	for _, h := range []string{"codex", "claude", "agy"} {
 		for _, size := range hudTierSizes {
 			_, m, e, _, err := wsconfig.ResolveAgentTierForHarness(opts, size, h)
@@ -71,7 +71,7 @@ func TestHUDTierBuiltinDefaults(t *testing.T) {
 func TestHUDTierCacheProjection(t *testing.T) {
 	var calls atomic.Int32
 	entered, release := make(chan struct{}, 2), make(chan struct{})
-	cfg := hudTierConfig{tiers: map[string]map[string]wsconfig.AgentTier{"codex": {"small": {Model: "mini"}}}}
+	cfg := hudTierConfig{harnesses: hudTestHarnesses(), tiers: map[string]map[string]wsconfig.AgentTier{"codex": {"small": {Model: "mini"}}}}
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(unblock)
@@ -120,7 +120,7 @@ func TestHUDTierConfiguredOverride(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(opts.ConfigHome, "config.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := loadHUDTierConfig(opts)
+	cfg := loadHUDTierConfig(opts, hudTestHarnesses())
 	if r, s := resolveHUDTierRank("codex", "custom-mini", "low", cfg); r != "small" || s != "codex.small" {
 		t.Fatalf("override: %s %s", r, s)
 	}
@@ -148,7 +148,7 @@ func TestHUDTierRegisteredRoot(t *testing.T) {
 }
 
 func TestHUDTierObservedClaudeProjection(t *testing.T) {
-	cfg := loadHUDTierConfig(wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()})
+	cfg := loadHUDTierConfig(wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}, hudTestHarnesses())
 	for _, tc := range []struct{ model, effort, rank string }{
 		{"claude-sonnet-4-6", "high", "large"},
 		{"claude-sonnet-4-6", "medium", "medium"},
@@ -185,5 +185,22 @@ func TestHUDTierObservedClaudeProjection(t *testing.T) {
 	}
 	if hudTierModelsMatch("claude", "claude-sonnet-4-5", "claude-sonnet-4-6") || hudTierModelsMatch("codex", "sonnet", "claude-sonnet-4-6") {
 		t.Fatal("concrete or harness identity collapsed")
+	}
+}
+
+// Fixtures exercise injected policy; provider-specific matching is pinned in wsagent.
+func hudTestHarnesses() HarnessTraitSet {
+	return HarnessTraitSet{
+		"codex": {}, "werk": {},
+		"agy":    {Tier: &HUDTierPolicy{Name: "agy", Aliases: []string{"antigravity"}}},
+		"pi-rpc": {Tier: &HUDTierPolicy{Name: "pi", Lookup: "pi-rpc", Aliases: []string{"pi"}}},
+		"claude": {Tier: &HUDTierPolicy{ModelsMatch: func(a, b string) bool {
+			for _, family := range []string{"haiku", "sonnet", "opus"} {
+				if (a == family && strings.HasPrefix(b, "claude-"+family+"-4-")) || (b == family && strings.HasPrefix(a, "claude-"+family+"-4-")) {
+					return true
+				}
+			}
+			return false
+		}}},
 	}
 }
