@@ -2,11 +2,13 @@ import type { AccountService, AccountStatus, PendingEnrollment } from "./account
 import type { Subject } from "./account-roster.ts";
 import type { AccountSubject } from "./adapters-account.ts";
 import { createSubjectList, formatApproverError } from "./ui-account-subjects.ts";
+import { createMeshPauseControl, formatMeshError } from "./ui-mesh-controls.ts";
 import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { countdownText, shortAccountID } from "./ui-serve-account.ts";
 import type { Translate } from "./ui-strings.ts";
 
-export type ApproverAccounts = Pick<AccountService, "accountIds" | "status" | "pendingEnrollments" | "approve" | "previewAffected" | "revoke" | "recertify" | "sync" | "lastAppendedSeq">;
+export type ApproverAccounts = Pick<AccountService, "accountIds" | "status" | "pendingEnrollments" | "approve" | "previewAffected" | "revoke" | "recertify" | "sync" | "lastAppendedSeq"
+  | "canPauseMesh" | "canResumeMesh" | "meshPauseState" | "pauseMesh" | "resumeMesh">;
 export interface AccountApproverDeps {
   doc: Document;
   t: Translate;
@@ -68,7 +70,13 @@ export function createAccountApprover(deps: AccountApproverDeps) {
       run(async () => { try { await accounts.sync(id); await refresh(); } catch (cause) { if (!destroyed) setText(panelError, format(cause)); } finally { syncBtn.disabled = false; } });
     });
     const actions = el(doc, "div", "rc-serve-actions"); actions.append(syncBtn);
-    section.append(head, readOnly, note, panelError, approvals, el(doc, "p", "rc-acct-label", t("서버와 기기")), subjects.element, actions);
+    const meshControl = createMeshPauseControl({ doc, t, run, formatError: (cause) => formatMeshError(cause, t, formatApproverError),
+      load: async () => {
+        const [canPause, canResume, record] = await Promise.all([accounts.canPauseMesh(id), accounts.canResumeMesh(id), accounts.meshPauseState(id)]);
+        return { paused: record?.record.paused === true, canPause, canResume };
+      },
+      pause: () => accounts.pauseMesh(id), resume: () => accounts.resumeMesh(id) });
+    section.append(head, readOnly, note, panelError, meshControl.element, approvals, el(doc, "p", "rc-acct-label", t("서버와 기기")), subjects.element, actions);
 
     let pending: PendingEnrollment[] = []; let approver = false;
     const expiries = new Map<string, { node: HTMLElement; iso: string }>();
@@ -124,8 +132,9 @@ export function createAccountApprover(deps: AccountApproverDeps) {
         try { pending = await accounts.pendingEnrollments(id); } catch (cause) { if (!destroyed) setText(panelError, format(cause)); }
       }
       if (!destroyed) render(status);
+      await meshControl.refresh();
     }
-    return { section, refresh, updateExpiry, ticking: () => expiries.size > 0, destroy: () => subjects.destroy() };
+    return { section, refresh, updateExpiry, ticking: () => expiries.size > 0, destroy: () => { subjects.destroy(); meshControl.destroy(); } };
   }
 
   function schedule() {

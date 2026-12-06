@@ -1,6 +1,7 @@
 import { serveCSS } from "./ui-styles-serve.ts";
 import { mobileCSS } from "./ui-styles-mobile.ts";
 import { approverCSS } from "./ui-styles-approver.ts";
+import { meshCSS } from "./ui-styles-mesh.ts";
 
 export const css = `
 .rc-root,[data-theme="dark"] .rc-root,.rc-root[data-theme="dark"] {
@@ -402,7 +403,7 @@ export const css = `
 .rc-root .rc-empty-actions .rc-primary:hover:not(:disabled) {filter:brightness(1.08);background:var(--wb-primary)}
 .rc-root .rc-empty-actions button:not(.rc-primary) {background:var(--wb-surface-2);color:var(--wb-fg);font-weight:600}
 .rc-root .rc-empty-actions button:not(.rc-primary):hover:not(:disabled) {background:var(--wb-surface-3)}
-` + serveCSS + mobileCSS + approverCSS;
+` + serveCSS + mobileCSS + approverCSS + meshCSS;
 
 export function injectRemoteChatStyles(doc: Document): void {
   if (doc.getElementById("ws-remote-chat-styles")) return;

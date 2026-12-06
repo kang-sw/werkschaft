@@ -4,6 +4,7 @@ import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts"
 import { attachHoldConfirm } from "./ui-hold.ts";
 import { formatApproverError } from "./ui-account-subjects.ts";
 import { createAccountSection, formatAccountError } from "./ui-serve-account.ts";
+import { createMeshSection } from "./ui-serve-mesh.ts";
 import { createPairingScope } from "./ui-serve-pairing-scope.ts";
 import { formatRemoteError, harnessShort, stopped } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
@@ -72,6 +73,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   }
   const accountApi = api?.account;
   const account = accountApi && api ? createAccountSection({ doc, t, api: accountApi, signal, run, cancelDeploy: () => api.cancelCFDeploy(signal), onChange: () => run(async () => { const status = await api.serveStatus(signal); if (!destroyed) { applyServeStatus(status); onStatus(status); } }) }) : undefined;
+  const mesh = api?.mesh ? createMeshSection({ doc, t, api: api.mesh, signal, run, fallbackError: formatAccountError }) : undefined;
   const primary = card(t("서버별 Cloudflare 연결 (레거시 · 서버마다 Worker)"));
   primary.append(el(doc, "p", "rc-acct-hint", t("이미 서버별 Worker를 쓰는 PC를 위한 기존 방식입니다. 새로 시작한다면 위의 계정 릴레이를 권장합니다.")));
   const legacyHint = el(doc, "p", "rc-acct-hint"); scroll.insertBefore(legacyHint, primary);
@@ -206,6 +208,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   originCard.append(originLabel, originRow, effective, originError);
   scroll.insertBefore(originCard, primary);
   if (account) scroll.insertBefore(account.element, primary);
+  if (mesh) scroll.insertBefore(mesh.element, primary);
   const devicesCard = card(t("페어링된 기기")); sidebarElement.append(devicesCard); const devices = el(doc, "div", "rc-serve-devices"); devicesCard.append(devices);
   const sessionCard = card(t("이 PC 세션 원격 노출")); sidebarElement.append(sessionCard); const sessions = el(doc, "div", "rc-serve-sessions"); sessionCard.append(sessions);
   if (!api) setText(progress, t("이 PC 연결을 사용할 수 없습니다"));
@@ -492,7 +495,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   }
   async function refresh(): Promise<void> {
     if (!api || destroyed) return;
-    const [status, paired, directory] = await Promise.all([api.serveStatus(signal), api.listDevices(signal), api.listSessions(signal), refreshDeploy(), account?.refresh().catch(() => {})]);
+    const [status, paired, directory] = await Promise.all([api.serveStatus(signal), api.listDevices(signal), api.listSessions(signal), refreshDeploy(), account?.refresh().catch(() => {}), mesh?.refresh().catch(() => {})]);
     if (destroyed) return;
     applyServeStatus(status);
     onStatus(status); if (!url.value) url.value = status.relay_url; if (!name.value) name.value = status.host_name;
@@ -501,8 +504,8 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     updateSessions();
   }
   return { element, sidebarElement, refresh, updateSessions,
-    setVisible(value: boolean) { visible = value; countdownTick(); account?.setVisible(value); if (!value) { closeTeardownModal?.(); for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); } },
-    destroy() { destroyed = true; account?.destroy(); closeTeardownModal?.(); stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
+    setVisible(value: boolean) { visible = value; countdownTick(); account?.setVisible(value); mesh?.setVisible(value); if (!value) { closeTeardownModal?.(); for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); } },
+    destroy() { destroyed = true; account?.destroy(); mesh?.destroy(); closeTeardownModal?.(); stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
   };
 }
 

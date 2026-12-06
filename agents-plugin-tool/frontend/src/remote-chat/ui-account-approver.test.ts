@@ -44,7 +44,8 @@ function fixture(t: TestContext, own: Subject) {
   const calls: { name: string; args: unknown[] }[] = [];
   const tasks: Promise<unknown>[] = [];
   const handlers: Record<string, (...a: any[]) => unknown> = {};
-  const log = (name: string, args: unknown[]) => { calls.push({ name, args }); return handlers[name]?.(...args); };
+  const mesh = { canPause: false, canResume: false, paused: false };
+  const log =(name: string, args: unknown[]) => { calls.push({ name, args }); return handlers[name]?.(...args); };
   const accounts: ApproverAccounts = {
     accountIds: async () => ["acct-1"],
     status: async (id) => ({ account_id: id, relay_url: "https://relay.example", own, subjects: [own, DESK, LAPTOP, TABLET], head: {} }) as unknown as AccountStatus,
@@ -55,6 +56,11 @@ function fixture(t: TestContext, own: Subject) {
     recertify: async (...a) => { await log("recertify", a); },
     sync: async (...a) => { log("sync", a); },
     lastAppendedSeq: async (...a) => { log("lastSeq", a); return 7; },
+    canPauseMesh: async () => mesh.canPause,
+    canResumeMesh: async () => mesh.canResume,
+    meshPauseState: async () => ({ record: { paused: mesh.paused }, sig: "s" }) as never,
+    pauseMesh: async (...a) => { await log("pauseMesh", a); mesh.paused = true; return undefined as never; },
+    resumeMesh: async (...a) => { await log("resumeMesh", a); mesh.paused = false; return undefined as never; },
   } as ApproverAccounts;
   const panel = createAccountApprover({ doc: doc as unknown as Document, t: translator({}), accounts, run: (task) => { tasks.push(task()); } });
   t.after(() => panel.destroy());
@@ -64,7 +70,7 @@ function fixture(t: TestContext, own: Subject) {
   const cls = (c: string) => root.all().filter((n) => n.className.split(" ").includes(c));
   const flush = async () => { while (tasks.length) await tasks.shift(); };
   const rowOf = (label: string) => cls("rc-acct-subject").find((n) => n.parent?.className === "rc-acct-roster" && n.children[0]?.textContent === label)!;
-  return { panel, root, btn, buttons, cls, flush, calls, handlers, rowOf, named: (name: string) => calls.filter((c) => c.name === name) };
+  return { panel, root, btn, buttons, cls, flush, calls, handlers, rowOf, mesh, named: (name: string) => calls.filter((c) => c.name === name) };
 }
 
 test("subjectView and ownIsApprover follow the verified roster", () => {
@@ -175,4 +181,52 @@ test("formatApproverError localizes known codes and labels unknown service codes
   assert.match(formatApproverError(new AccountServiceError("not_approver", 403), en), /approver/i);
   assert.equal(formatApproverError(new AccountServiceError("weird_code", 400), ko), "요청에 실패했습니다 (weird_code)");
   assert.match(formatApproverError(new RemoteRequestError(409, "account_pairing_unavailable"), en), /guest/i);
+});
+
+const shownNode = (n: Fx) => { for (let c: Fx | null = n; c; c = c.parent) if (c.hidden) return false; return true; };
+
+test("mesh pause: any active member can pause behind a confirmation; resume stays hidden for non-approvers", async (t) => {
+  const f = fixture(t, { ...ME, approver: false });
+  f.mesh.canPause = true;
+  await f.panel.refresh(); await f.flush();
+  const pause = f.btn("메시 일시정지");
+  assert.equal(shownNode(pause), true);
+  assert.equal(shownNode(f.btn("메시 재개")), false);
+  pause.click();
+  assert.equal(f.named("pauseMesh").length, 0, "the click only asks for confirmation");
+  assert.equal(f.cls("rc-acct-confirm")[0]!.hidden, false);
+  f.btn("취소").click(); assert.equal(f.cls("rc-acct-confirm")[0]!.hidden, true);
+  pause.click(); f.btn("확인").click(); await f.flush();
+  assert.deepEqual(f.named("pauseMesh").map((c) => c.args), [["acct-1"]]);
+  assert.match(f.cls("rc-mesh-pause")[0]!.text(), /일시정지됨/);
+  assert.equal(shownNode(f.btn("메시 일시정지")), false);
+  assert.equal(shownNode(f.btn("메시 재개")), false, "a non-approver cannot resume");
+  assert.match(f.cls("rc-mesh-pause")[0]!.text(), /승인 권한이 있는 서버나 기기에서만 재개/);
+});
+
+test("mesh pause: an approver resumes a paused account after confirming", async (t) => {
+  const f = fixture(t, ME);
+  f.mesh.canPause = true; f.mesh.canResume = true; f.mesh.paused = true;
+  await f.panel.refresh(); await f.flush();
+  assert.equal(shownNode(f.btn("메시 일시정지")), false);
+  f.btn("메시 재개").click();
+  assert.equal(f.named("resumeMesh").length, 0);
+  f.btn("확인").click(); await f.flush();
+  assert.deepEqual(f.named("resumeMesh").map((c) => c.args), [["acct-1"]]);
+  assert.match(f.cls("rc-mesh-pause")[0]!.text(), /작동 중/);
+  assert.equal(shownNode(f.btn("메시 일시정지")), true);
+});
+
+test("mesh pause: the control is absent for a device that can neither pause nor resume, and errors are mapped", async (t) => {
+  const none = fixture(t, ME);
+  await none.panel.refresh(); await none.flush();
+  assert.equal(none.cls("rc-mesh-pause")[0]!.hidden, true);
+
+  const f = fixture(t, ME);
+  f.mesh.canPause = true; f.mesh.paused = false;
+  f.handlers.pauseMesh = () => { throw new AccountServiceError("not_member", 403); };
+  await f.panel.refresh(); await f.flush();
+  f.btn("메시 일시정지").click(); f.btn("확인").click(); await f.flush();
+  assert.match(f.cls("rc-mesh-pause")[0]!.text(), /계정 구성원이 아니어서/);
+  assert.equal(shownNode(f.btn("메시 일시정지")), true, "state is unchanged after a failed pause");
 });

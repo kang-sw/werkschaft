@@ -1,6 +1,7 @@
 import { watchAccountDiscovery } from "./account-runtime.ts";
 import { RemoteRelayHostAdapter } from "./adapters.ts";
 import { createAccountApprover } from "./ui-account-approver.ts";
+import { createMeshNotices } from "./ui-mesh-controls.ts";
 import { createChat, createConversationList } from "./ui-chat.ts";
 import { createDirectory } from "./ui-directory.ts";
 import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
@@ -51,6 +52,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const gaps = new Map<string, number>();
   const notice = el(doc, "div", "rc-toast"); notice.hidden = true; notice.setAttribute("role", "status");
   const noticeText = el(doc, "span"); notice.append(noticeText, iconButton(doc, "close", t("닫기"), () => { notice.hidden = true; }));
+  const meshNotices = createMeshNotices({ doc, t });
   function report(cause: unknown) { if (!destroyed) { setText(noticeText, formatRemoteError(cause, t)); notice.hidden = false; } }
   function run(task: () => Promise<unknown>) { void task().catch(report); }
   function syncActive() {
@@ -231,7 +233,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const close = button(doc, "×", () => { broker.setActiveConversation(); modals.close(); serve?.setVisible(false); options.onClose?.(); }, "rc-drawer-close");
   close.title = t("닫기"); close.setAttribute("aria-label", close.title);
   shell.append(rail, middle, chat.element); if (serve) shell.append(serve.element);
-  root.append(shell, notice); if (capabilities.closeDrawer) root.append(close);
+  root.append(shell, notice, meshNotices.element); if (capabilities.closeDrawer) root.append(close);
   element.append(root); element.dataset.remoteChatMode = mode;
   root.dataset.hasClose = element.dataset.hasClose = capabilities.closeDrawer ? "true" : "false";
   function openTab(next: typeof tab, resetPane = true) {
@@ -300,6 +302,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   }
   const stop = broker.subscribe((change) => {
     if (change.type === "message") messages.set(change.message.event_id, change.message);
+    if (change.type === "mesh_notice") meshNotices.show(change.notice);
     if (change.type === "unread") options.onUnreadChange?.(change.total);
     if (change.type === "directory" && change.hostId === options.localAdapter?.hostId) options.onLocalDirectoryChange?.(change.contacts.filter((c) => c.host_id === change.hostId));
     if (change.type === "adapter" && change.event.type === "gap_detected") {
