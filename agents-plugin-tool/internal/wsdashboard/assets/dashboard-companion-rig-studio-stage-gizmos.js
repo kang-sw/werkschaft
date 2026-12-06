@@ -21,8 +21,7 @@
     let gizmoDragging = false;
     let lastHoverAxis = null;
     let authorStage = null;
-    let authorBinding = null;
-    let authorStep = null;
+    let helpersVisible = true, pickThroughPress = false, poleEffector = null;
     let boundCanvas = null;
     let boundCamera = null;
     let boundDoc = null;
@@ -40,13 +39,52 @@
     function ensureAuthorStage() {
       if (!gizmos.look || !transform) return;
       authorStage ||= C.createStudioStageAuthoring?.({
-        mesh: gizmos.look, transform, getFrame: () => opts.getClipPreview()?.authorFrame(),
+        mesh: gizmos.look, poleMesh: gizmos.authorPole, poleTether: syncPoleTether,
+        transform, getFrame: () => opts.getClipPreview()?.authorFrame(),
         asset: () => opts.getAuthorAsset(), active: opts.markActive,
         humanoid: () => opts.getVrm()?.humanoid,
         vrm0: () => String(opts.getVrm()?.meta?.metaVersion) === "0",
         hipsWorld: () => opts.boneWorld("hips") || undefined
       });
       return authorStage;
+    }
+
+    function syncPoleTether(pole, effector) {
+      if (arguments.length) poleEffector = pole ? effector : null;
+      const joint = poleEffector && /^(hand|foot)_[lr]$/.test(poleEffector) && opts.boneWorld((poleEffector.endsWith("_l") ? "left" : "right")
+        + (poleEffector.startsWith("hand") ? "LowerArm" : "LowerLeg"));
+      if (!joint || !gizmos.authorPole.visible) {
+        if (gizmos.tether) gizmos.tether.visible = false;
+        return;
+      }
+      const { THREE, disposables } = boneContext;
+      if (!gizmos.tether) {
+        const geo = new THREE.BufferGeometry();
+        const mat = new THREE.LineDashedMaterial({ color: MODE_COLORS.pole, transparent: true,
+          opacity: 0.6, depthTest: false, dashSize: 0.025, gapSize: 0.015 });
+        disposables.push(geo, mat);
+        gizmos.tether = new THREE.Line(geo, mat);
+        gizmos.tether.renderOrder = 18;
+        gizmos.group.add(gizmos.tether);
+      }
+      gizmos.tether.geometry.setFromPoints([new THREE.Vector3().fromArray(joint), gizmos.authorPole.position]);
+      gizmos.tether.computeLineDistances();
+      gizmos.tether.visible = true;
+    }
+
+    function syncHelpers() {
+      if (gizmos.group) gizmos.group.visible = helpersVisible;
+      if (tcRoot) tcRoot.visible = helpersVisible && !!transform?.object;
+      if (transform) transform.enabled = helpersVisible && altTransformPriorEnabled === null;
+    }
+
+    function focusSelection() {
+      const obj = transform?.object || boneNode();
+      if (!obj || !boneContext || !opts.onCameraPivot) return false;
+      obj.updateWorldMatrix?.(true, false);
+      const p = obj.getWorldPosition(new boneContext.THREE.Vector3());
+      opts.onCameraPivot([p.x, p.y, p.z]);
+      return true;
     }
 
     function boneNode() {
@@ -117,8 +155,6 @@
       if (name && (!opts.getBoneNames().includes(name) || !node)) return false;
       if (gizmoDragging) return false;
       syncBonePositions();
-      authorBinding = null;
-      authorStep = null;
       ensureAuthorStage()?.set(null);
       if (name !== selectedBone) transformMode = name === "hips" ? "translate" : "rotate";
       selectedBone = name || null;
@@ -152,6 +188,8 @@
       poleRight: null,
       look: null,
       prop: null,
+      authorPole: null,
+      tether: null,
       raycaster: null,
       pointer: null,
       pickables: []
@@ -305,11 +343,19 @@
         enterAltInputGuard();
       } else if (!ev.altKey) {
         restoreAltInputGuard();
+        if (helpersVisible && ev.button === 0 && !gizmoDragging && transform?.object) {
+          const hit = pickHandle(ev);
+          if (hit && hit.object !== transform.object) {
+            pickThroughPress = true;
+            enterAltInputGuard();
+          }
+        }
       }
     }
 
     function onDocPointerEnd(ev) {
       restoreAltInputGuard();
+      pickThroughPress = false;
       if (altPivotPress && (ev?.pointerId === undefined || altPivotPress.pointerId === undefined || ev.pointerId === altPivotPress.pointerId)) {
         altPivotPress = null;
       }
@@ -319,7 +365,7 @@
       if (altPivotPress && ev && (ev.pointerId === undefined || altPivotPress.pointerId === undefined || ev.pointerId === altPivotPress.pointerId)) {
         if (Math.hypot(ev.clientX - altPivotPress.x, ev.clientY - altPivotPress.y) >= 5) altPivotPress.moved = true;
       }
-      if (!ev?.altKey && !altPivotPress) restoreAltInputGuard();
+      if (!ev?.altKey && !altPivotPress && !pickThroughPress) restoreAltInputGuard();
       if (!transform || !transform.object || gizmoDragging || opts.isPlaying()) return;
       const ax = transform.axis || null;
       if (ax !== lastHoverAxis) {
@@ -335,21 +381,28 @@
       }
     }
 
-    function isAuthorIkOrPoleHit(hit) {
-      return !!(authorStage?.enabled() && hit.object === gizmos.look && Array.isArray(authorStep) && authorStep[0] === "ik");
+    function isAuthorHit(hit) {
+      return !!(authorStage?.enabled() && (hit.object === gizmos.look || hit.object === gizmos.authorPole));
     }
 
     function pickPreferredHit(hits) {
       if (!hits.length) return null;
       if (hits[0].object?.userData?.gizmo === "bone") {
-        const ikOrPole = hits.find(isAuthorIkOrPoleHit);
-        if (ikOrPole) return ikOrPole;
+        const author = hits.find(isAuthorHit);
+        if (author) return author;
       }
       return hits[0];
     }
 
+    function pickHandle(ev) {
+      if (!helpersVisible || !gizmos.raycaster || !setNdcFromClient(ev.clientX, ev.clientY)) return null;
+      const visible = gizmos.pickables.filter(m => m.visible);
+      for (const mesh of visible) mesh.updateMatrixWorld(true);
+      return pickPreferredHit(gizmos.raycaster.intersectObjects(visible, false));
+    }
+
     function onCanvasPointerDown(ev) {
-      if (!gizmos.raycaster || !boundCamera || !boundCanvas || gizmoDragging || ev.button !== 0) return;
+      if (!helpersVisible || !gizmos.raycaster || !boundCamera || !boundCanvas || gizmoDragging || ev.button !== 0) return;
       if (ev.altKey) {
         if (!ev.ctrlKey && !ev.metaKey) {
           enterAltInputGuard();
@@ -358,18 +411,14 @@
         return;
       }
       altPivotPress = null;
-      restoreAltInputGuard();
-      if (transform?.axis) return;
-      if (!setNdcFromClient(ev.clientX, ev.clientY)) return;
-      const visible = gizmos.pickables.filter(m => m.visible);
-      const hits = gizmos.raycaster.intersectObjects(visible, false);
-      const chosen = pickPreferredHit(hits);
+      if (!pickThroughPress) restoreAltInputGuard();
+      if (transform?.axis && !pickThroughPress) return;
+      const chosen = pickHandle(ev);
       if (!chosen) return;
-      if (authorStage?.enabled() && chosen.object === gizmos.look) {
+      if (isAuthorHit(chosen)) {
         selectedBone = null;
-        if (authorBinding?.mode !== "readonly") transform?.attach?.(gizmos.look);
-        else transform?.detach?.();
-        opts.onGizmoSelect?.({ kind: "cue", slot: authorBinding?.slot || "target" });
+        const slot = chosen.object === gizmos.authorPole ? "pole" : "target";
+        opts.onGizmoSelect?.({ kind: "cue", slot });
         opts.requestRender();
         return;
       }
@@ -415,7 +464,7 @@
         }
         return;
       }
-      if (authorStage?.enabled()) return;
+      if (authorStage?.enabled()) { syncPoleTether(); return; }
       C.rigStudioPreview.syncLegacyGizmoPositions({
         gizmos,
         vrm: opts.getVrm(),
@@ -432,14 +481,16 @@
         setAuthorTransform(null, transformSpace);
         if (canEditBone() && boneNode()) transform.attach(boneProxy);
         else transform.detach();
+        syncHelpers();
         if (triggerActive !== false) opts.markActive();
         return;
       }
-      if (authorStage?.enabled()) return;
+      if (authorStage?.enabled()) { syncHelpers(); return; }
       transform.setMode("translate");
       const target = resolvePropTarget() !== "none" ? gizmos.prop : null;
       if (target && target.visible) transform.attach(target);
       else transform.detach();
+      syncHelpers();
       if (triggerActive !== false) opts.markActive();
     }
 
@@ -491,6 +542,7 @@
         if (selectedBone) handleBoneDrag();
         else if (authorStage?.enabled()) opts.onGizmoDrag?.({ kind: "v2" });
         else handleTransformDrag();
+        syncPoleTether();
         opts.requestRender();
       });
       transform.addEventListener("change", () => {
@@ -513,10 +565,13 @@
       gizmos.poleRight.userData = { gizmo: "pole", side: "right" };
       gizmos.look = buildGizmoMesh(THREE, disposables, 0.024, MODE_COLORS.look, "sphere");
       gizmos.look.userData = { gizmo: "look" };
+      gizmos.authorPole = buildGizmoMesh(THREE, disposables, 0.024, MODE_COLORS.pole, "octa");
+      gizmos.authorPole.userData = { gizmo: "cue", slot: "pole" };
+      gizmos.authorPole.visible = false;
       gizmos.prop = buildGizmoMesh(THREE, disposables, 0.026, MODE_COLORS.prop, "box");
       gizmos.prop.userData = { gizmo: "prop" };
-      gizmos.group.add(gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop);
-      gizmos.pickables = [gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop];
+      gizmos.group.add(gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop, gizmos.authorPole);
+      gizmos.pickables = [gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop, gizmos.authorPole];
       boneContext = ctx;
       gizmos.raycaster = new THREE.Raycaster();
       gizmos.pointer = new THREE.Vector2();
@@ -533,16 +588,13 @@
       syncGizmoAttachment();
     }
 
-    function setAuthorGizmo(binding, target) {
+    function setAuthorGizmo(binding, target, view) {
       if (!gizmos.look || !transform) return;
       ensureAuthorStage();
-      authorBinding = binding || null;
-      authorStep = target || null;
       if (binding) selectedBone = null;
       if (!binding && selectedBone) { syncGizmoAttachment(false); return; }
-      transform.setMode("translate");
-      transform.setSpace(transformSpace);
-      authorStage?.set(binding, target);
+      authorStage?.set(binding, target, view);
+      syncHelpers();
     }
 
     function dispose() {
@@ -567,6 +619,12 @@
       syncGizmoPositions,
       syncGizmoAttachment,
       setAuthorGizmo,
+      setHelpersVisible(on) {
+        restoreAltInputGuard(); pickThroughPress = false;
+        helpersVisible = !!on; syncHelpers(); opts.requestRender();
+      },
+      isHelpersVisible: () => helpersVisible,
+      focusSelection,
       selectAuthorBone,
       getSelectedAuthorBone: () => selectedBone,
       setAuthorBoneEditable(flag) {
@@ -586,7 +644,9 @@
       getAuthorEdit: () => authorStage?.edit(),
       isDragging: () => gizmoDragging,
       isAuthoring: () => !!authorStage?.enabled(),
-      getAttachedGizmo: () => transform?.object?.userData?.gizmo || null,
+      getAttachedGizmo: () => transform?.object === gizmos.authorPole ? "pole"
+        : authorStage?.enabled() && transform?.object === gizmos.look ? "target" : transform?.object?.userData?.gizmo || null,
+      getDebugState: () => ({ helpersVisible, poleHandle: { visible: helpersVisible && !!gizmos.authorPole?.visible }, tcMode: transform?.mode || null }),
       getGroup: () => gizmos.group,
       getTcRoot: () => tcRoot,
       dispose

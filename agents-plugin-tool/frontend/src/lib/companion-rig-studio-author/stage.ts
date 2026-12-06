@@ -4,17 +4,22 @@ import { compileClip } from "../companion-clip-v2/compile.ts";
 import { sampleTrack } from "../companion-clip-v2/track.ts";
 import type { CaptureInputs } from "../companion-clip-v2/track.ts";
 import type { ValueInputs } from "../companion-clip-v2/value.ts";
-import type { Vec3 } from "../companion-clip-v2/math.ts";
+import { IDENTITY } from "../companion-clip-v2/math.ts";
+import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
+import type { AuthorGizmoView } from "./bridge.ts";
 import type { GizmoBinding, GizmoEdit, GizmoTransform } from "./gizmo.ts";
 import type { StudioAsset } from "./asset.ts";
 
 interface Mesh {
   visible: boolean;
   position: { fromArray(value: readonly number[]): void; toArray(): number[] };
+  quaternion: { fromArray(value: readonly number[]): void; toArray(): number[] };
 }
 interface StageOptions {
   mesh: Mesh;
-  transform: { attach(mesh: Mesh): void; detach(): void };
+  poleMesh: Mesh;
+  poleTether?(pole: Vec3 | undefined, effector?: string): void;
+  transform: { attach(mesh: Mesh): void; detach(): void; setMode(mode: "translate" | "rotate"): void; setSpace(space: "local" | "world"): void };
   getFrame(): { host: ValueInputs & CaptureInputs & { base?(): { hips?: Vec3; hipsHeightRatio?: number } }; total: number } | undefined;
   asset(): StudioAsset | undefined;
   active(): void;
@@ -26,30 +31,44 @@ interface StageOptions {
 export function createStudioStageAuthoring(options: StageOptions) {
   let binding: GizmoBinding | null = null, start: Vec3 = [0, 0, 0], eye: Vec3 = [0, 0, 0];
   let dragging = false, deltaScale = 1;
-  function set(next: GizmoBinding | null, step?: unknown) {
+  let activeMesh = options.mesh, orientation: Quat = IDENTITY;
+  let view: AuthorGizmoView = { transformMode: "translate", space: "local", editable: false };
+  function set(next: GizmoBinding | null, step?: unknown, nextView?: AuthorGizmoView) {
     binding = next;
     if (dragging) return;
+    view = nextView ?? { transformMode: "translate", space: "local", editable: next?.mode !== "readonly" };
+    options.transform.setMode(view.transformMode);
+    options.transform.setSpace(view.space);
+    activeMesh = next?.slot === "pole" ? options.poleMesh : options.mesh;
+    options.mesh.visible = options.poleMesh.visible = false;
+    options.poleTether?.(undefined);
+    options.transform.detach();
     const frame = options.getFrame(), asset = options.asset();
     if (!next || !frame || !asset || !Array.isArray(step)) {
-      options.mesh.visible = false; options.transform.detach(); return;
+      return;
     }
     const clip = compileClip({ ...asset.document, steps: [step] }, asset.program.closure.clips);
     const cue = [...clip.tracks.values()].flat()[0];
     if (!cue) return;
     const channel = sampleTrack({ cue, fraction: 1, totalAtCue: frame.total, blendWeight: 1, maskWeight: 1,
       frame: { inputs: frame.host, total: frame.total, scrub: true, phases: new Map() }, memory: {} }, frame.host);
-    let point: Vec3 | undefined;
+    let point: Vec3 | undefined, pole: Vec3 | undefined;
+    orientation = IDENTITY;
     deltaScale = 1;
-    if (channel?.kind === "ik") point = next.slot === "pole" ? channel.pole : channel.point;
+    if (channel?.kind === "ik") {
+      point = channel.point; pole = channel.pole;
+      orientation = channel.rotation ?? IDENTITY;
+    }
     else if (channel?.kind === "hips") {
       point = channel.position;
+      orientation = channel.rotation ?? IDENTITY;
       if (channel.relative) {
         const base = frame.host.base?.();
         deltaScale = base?.hipsHeightRatio ?? 1;
         point = point.map((value, i) => (base?.hips?.[i] ?? 0) + value * deltaScale) as unknown as Vec3;
       }
     }
-    else if (channel?.kind === "prop") point = channel.transform.position;
+    else if (channel?.kind === "prop") { point = channel.transform.position; orientation = channel.transform.rotation; }
     else if (channel?.kind === "look") {
       eye = frame.host.anchor("head")?.position ?? [0, 0, 0];
       if ("point" in channel) point = channel.point;
@@ -60,9 +79,14 @@ export function createStudioStageAuthoring(options: StageOptions) {
       }
     }
     options.mesh.visible = !!point;
-    if (point) { options.mesh.position.fromArray(point); start = [...point]; }
-    if (point && next.mode !== "readonly") options.transform.attach(options.mesh);
-    else options.transform.detach();
+    if (point) options.mesh.position.fromArray(point);
+    options.poleMesh.visible = !!pole;
+    if (pole) options.poleMesh.position.fromArray(pole);
+    options.mesh.quaternion.fromArray(orientation);
+    options.poleMesh.quaternion.fromArray(orientation);
+    options.poleTether?.(pole, channel?.kind === "ik" ? channel.effector : undefined);
+    start = activeMesh.position.toArray() as unknown as Vec3;
+    if (activeMesh.visible && view.editable) options.transform.attach(activeMesh);
     options.active();
   }
   function hipsPosition(): [number, number, number] | undefined {
@@ -92,16 +116,24 @@ export function createStudioStageAuthoring(options: StageOptions) {
       return { bone, rotation, ...(position ? { position } : {}) };
     },
     enabled: () => binding !== null,
-    drag(value: boolean) { dragging = value; if (value) start = options.mesh.position.toArray() as unknown as Vec3; },
+    drag(value: boolean) {
+      dragging = value;
+      if (value) {
+        start = activeMesh.position.toArray() as unknown as Vec3;
+        orientation = activeMesh.quaternion.toArray() as unknown as Quat;
+      }
+    },
     basis(next: GizmoBinding): GizmoTransform | undefined {
-      if (next.basis.kind === "world") return { rotation: [0, 0, 0, 1] };
+      if (next.basis.kind === "world") return { rotation: IDENTITY, orientation };
       const anchor = options.getFrame()?.host.anchor(next.basis.anchor ?? "hips");
       return anchor && { rotation: next.basis.kind === "relative" ? anchor.relativeRotation ?? anchor.rotation : anchor.rotation,
-        scale: next.basis.kind === "relative" ? anchor.relativeScale ?? 1 : 1 };
+        scale: next.basis.kind === "relative" ? anchor.relativeScale ?? 1 : 1, orientation };
     },
     edit(): GizmoEdit | undefined {
-      if (!binding || binding.mode === "readonly") return;
-      const position = options.mesh.position.toArray();
+      if (!binding || !view.editable || !activeMesh.visible) return;
+      if (view.transformMode === "rotate") return { kind: "rotation", rotation: activeMesh.quaternion.toArray() as unknown as Quat };
+      if (binding.mode === "readonly") return;
+      const position = activeMesh.position.toArray();
       if (binding.mode === "dir") {
         const dx = position[0]! - eye[0], dy = position[1]! - eye[1], dz = position[2]! - eye[2];
         const pitch = Math.asin(Math.max(-1, Math.min(1, dy / 1.6)));

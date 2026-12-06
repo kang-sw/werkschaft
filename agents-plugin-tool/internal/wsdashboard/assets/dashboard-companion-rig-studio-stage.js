@@ -839,6 +839,9 @@
           helpers: [grid, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot()].filter(Boolean) };
       },
       setAuthorGizmo: gizmoCtrl.setAuthorGizmo,
+      setHelpersVisible: gizmoCtrl.setHelpersVisible,
+      isHelpersVisible: gizmoCtrl.isHelpersVisible,
+      focusSelection: gizmoCtrl.focusSelection,
       selectAuthorBone: gizmoCtrl.selectAuthorBone,
       getSelectedAuthorBone: gizmoCtrl.getSelectedAuthorBone,
       setAuthorBoneEditable: gizmoCtrl.setAuthorBoneEditable,
@@ -927,6 +930,7 @@
       markActive,
       getDebugState() {
         return {
+          ...gizmoCtrl.getDebugState(),
           orbit: camera ? { position: [camera.position.x, camera.position.y, camera.position.z],
             target: orbit ? [orbit.target.x, orbit.target.y, orbit.target.z] : null } : null,
           camera: getCameraState(), gridVisible,

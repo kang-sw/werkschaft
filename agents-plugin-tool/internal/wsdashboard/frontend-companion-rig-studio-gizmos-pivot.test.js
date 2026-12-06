@@ -271,7 +271,7 @@ test("#1: clip-v2 IK author handle takes precedence over overlapping FK bone mar
   assert.deepEqual(JSON.parse(JSON.stringify(f.selections)), [{ kind: "cue", slot: "target" }]);
   f.ctrl.setAuthorGizmo({ stepIndex: 0, slot: "pole", mode: "offset", path: ["steps", 0, 3, "pole"], basis: { kind: "hips" } }, ["ik", "hand_r", [0.1, 0, 0]]);
   f.emitPointer("pointerdown", { clientX: 120, clientY: 140 });
-  assert.deepEqual(JSON.parse(JSON.stringify(f.selections.at(-1))), { kind: "cue", slot: "pole" });
+  assert.deepEqual(JSON.parse(JSON.stringify(f.selections.at(-1))), { kind: "cue", slot: "target" });
 
   // Lone FK bone hit still selects FK bone normally.
   nextHits = [{ object: boneJaw }];
