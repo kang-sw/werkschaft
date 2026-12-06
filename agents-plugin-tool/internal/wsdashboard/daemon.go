@@ -325,6 +325,7 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	hudTiers hudTierCache
 	// bootID is immutable after startup; package tests may supply a fixed identity.
 	bootID                         string
 	gitReads                       gitReadCache

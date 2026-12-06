@@ -226,3 +226,11 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
   .hud-node[data-state="permission"] .ws-ring-trk,
   .tt-cmp .d-now::before { animation-play-state: paused !important; }
 }
+
+/* Option D: pips and star medal; 2px overhang within the 6px sibling gap. */
+.hud-node, .node-slot { overflow: visible; }
+.hud-tier-insignia { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; z-index: 3; pointer-events: none; display: block; overflow: visible; }
+.hud-tier-halo { fill: var(--wb-card); stroke: var(--wb-card); stroke-width: 3; stroke-linejoin: round; }
+.hud-tier-body { fill: #0e0f12; }
+:root[data-theme="light"] .hud-tier-body { fill: #17181c; }
+.hud-tier-glyph { font: 800 7px/1 var(--wb-sans); text-anchor: middle; }
