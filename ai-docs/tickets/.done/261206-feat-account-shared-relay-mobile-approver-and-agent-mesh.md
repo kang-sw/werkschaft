@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 46faad7e59624532
 sage-review-design-reviewed: 46faad7e59624532
+completed: 2026-12-06
 ---
 
 # Account-shared relay, Mobile Approver account pairing, and daemon-to-daemon E2EE agent mesh
@@ -904,3 +905,8 @@ Decisions:
 - Serve Pause has no confirmation dialog; Resume is offered whenever paused.
 - Not done: UI screenshots (no browser capture tooling); QR scan of the
   enrollment fingerprint stays unimplemented (Phase 2).
+
+
+## Resolution (2026-12-06)
+
+Account-shared relay with directory and per-host tokens (Phase 1), account pairing, Mobile Approver and global revoke (Phase 2), and the daemon-to-daemon E2EE agent mesh with loop breaker and signed account pause (Phase 3) landed on impl/develop/lingo-other-pond.
