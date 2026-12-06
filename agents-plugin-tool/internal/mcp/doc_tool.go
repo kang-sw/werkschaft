@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -179,25 +180,153 @@ func docDetailPayload(detail ToolCatalogDetail) map[string]any {
 	}
 }
 
+// docResidualSchema only removes top-level facts represented exactly in prose.
+// Nested schemas and unknown keywords are deliberately copied verbatim.
+func docResidualSchema(param ToolCatalogParameterDetail) map[string]any {
+	residual := make(map[string]any, len(param.Schema))
+	for key, value := range param.Schema {
+		residual[key] = value
+	}
+	if description, ok := residual["description"].(string); ok && description == param.Description {
+		delete(residual, "description")
+	}
+	if typ, ok := residual["type"].(string); ok && typ != "integer" &&
+		catalogSchemaType(map[string]any{"type": typ}) == param.TSType && param.TSType != "unknown" {
+		delete(residual, "type")
+	}
+	if docEnumRepresented(param) {
+		delete(residual, "enum")
+		// Literal unions represent the type only when every literal satisfies it.
+		if typ, ok := residual["type"].(string); ok && docEnumHasType(param.Schema["enum"], typ) {
+			delete(residual, "type")
+		}
+	}
+	return residual
+}
+
+func docEnumHasType(raw any, typ string) bool {
+	values := docEnumValues(raw)
+	if len(values) == 0 {
+		return false
+	}
+	for _, value := range values {
+		switch typ {
+		case "string":
+			if _, ok := value.(string); !ok {
+				return false
+			}
+		case "boolean":
+			if _, ok := value.(bool); !ok {
+				return false
+			}
+		case "integer":
+			switch n := value.(type) {
+			case int:
+			case float64:
+				if math.Trunc(n) != n {
+					return false
+				}
+			default:
+				return false
+			}
+		case "number":
+			switch value.(type) {
+			case float64, int, json.Number:
+			default:
+				return false
+			}
+		case "null":
+			if value != nil {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func docEnumValues(raw any) []any {
+	switch values := raw.(type) {
+	case []any:
+		return values
+	case []string:
+		result := make([]any, len(values))
+		for i, value := range values {
+			result[i] = value
+		}
+		return result
+	}
+	return nil
+}
+
+func docEnumRepresented(param ToolCatalogParameterDetail) bool {
+	values := docEnumValues(param.Schema["enum"])
+	if len(values) == 0 {
+		return false
+	}
+	for _, value := range values {
+		switch value.(type) {
+		case nil, string, bool, float64, int, json.Number:
+		default:
+			return false
+		}
+	}
+	return catalogSchemaType(map[string]any{"enum": values}) == param.TSType
+}
+
+func docCommonParameter(param ToolCatalogParameterDetail) bool {
+	if len(docResidualSchema(param)) != 0 {
+		return false
+	}
+	switch param.Name {
+	case "session_key":
+		return param.TSType == "string" && (param.Description == "" || param.Description == sessionKeyPropertyDescription)
+	case "format":
+		values := docEnumValues(param.Schema["enum"])
+		if len(values) != 2 || !docEnumRepresented(param) {
+			return false
+		}
+		if !((values[0] == "text" && values[1] == "json") || (values[0] == "json" && values[1] == "text")) {
+			return false
+		}
+		return param.Description == "" || param.Description == "Output format." || param.Description == "Output format: text or json."
+	}
+	return false
+}
+
 func formatDocDetail(detail ToolCatalogDetail) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s T%d — %s\n\n%s\n\n%s\n", detail.Name, detail.Tier, detail.Brief, detail.Signature, detail.Description)
+	var common []string
+	parameters := false
 	for _, param := range detail.Parameters {
 		required := "optional"
 		if !param.Optional {
 			required = "required"
 		}
+		if docCommonParameter(param) {
+			common = append(common, fmt.Sprintf("%s: %s (%s)", param.Name, param.TSType, required))
+			continue
+		}
+		if !parameters {
+			b.WriteString("\nParameters:\n")
+			parameters = true
+		}
 		fmt.Fprintf(&b, "\n- %s: %s (%s)", param.Name, param.TSType, required)
-		for _, rule := range []string{"enum", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "minLength", "maxLength", "pattern", "minItems", "maxItems", "default"} {
-			if value, ok := param.Schema[rule]; ok {
-				fmt.Fprintf(&b, " %s=%s", rule, catalogLiteral(value))
-			}
+		if enum, ok := param.Schema["enum"]; ok && !docEnumRepresented(param) {
+			fmt.Fprintf(&b, " [enum=%s]", catalogLiteral(enum))
 		}
 		if param.Description != "" {
 			fmt.Fprintf(&b, " — %s", param.Description)
 		}
-		// Retain nested rules, unions and less common schema annotations too.
-		fmt.Fprintf(&b, "\n  schema: %s\n", catalogLiteral(param.Schema))
+		b.WriteByte('\n')
+		if residual := docResidualSchema(param); len(residual) != 0 {
+			fmt.Fprintf(&b, "  schema: %s\n", catalogLiteral(residual))
+		}
+	}
+	if len(common) > 0 {
+		fmt.Fprintf(&b, "\nCommon: %s\n", strings.Join(common, ", "))
 	}
 	return strings.TrimSpace(b.String())
 }

@@ -662,6 +662,7 @@
         if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoMove?.(); return; }
       }
     });
+    S.stage = stage;
     return stage;
   }
 
