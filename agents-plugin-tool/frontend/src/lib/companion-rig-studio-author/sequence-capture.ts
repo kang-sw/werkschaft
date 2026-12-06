@@ -3,10 +3,15 @@ import { createCaptureTarget, readCaptureTile, captureQuad, captureFocus, captur
 import type { QuadCaptureInputs, QuadCaptureOptions, QuadCaptureResult } from "./quad-capture.ts";
 
 export type SequenceView = "quad" | "front_side" | "current" | "front" | "side" | "top";
-export interface SequenceRequest { frames?: number; startSec?: number; endSec?: number; timesSec?: number[]; view?: SequenceView }
+export type CaptureOverlay = "none" | "skeletal_trace";
+export type TraceBones = "key" | "full";
+export interface SequenceRequest { frames?: number; startSec?: number; endSec?: number; timesSec?: number[]; view?: SequenceView;
+  overlay?: CaptureOverlay; traceSteps?: number; traceBones?: TraceBones }
 export interface SequenceTiming extends SequenceRequest { durationSec: number; loop?: boolean; loopEndSec?: number | null }
 export interface SequenceResult extends QuadCaptureResult {
   mode: "single" | "sequence"; view: SequenceView; frameCount: number; frameTimesS: number[]; note?: string;
+  /** Present only when the skeletal_trace overlay was actually rendered. */
+  overlay?: "skeletal_trace";
 }
 export interface SequenceEvaluator {
   durationSec: number; loop?: boolean; loopEndSec?: number | null;

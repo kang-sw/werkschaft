@@ -26,6 +26,9 @@ export interface CaptureCamera {
   up: CaptureVector;
   fov?: number;
   aspect?: number;
+  /** Column-major Three.js matrices, current after updateMatrixWorld/updateProjectionMatrix (skeletal_trace projection). */
+  matrixWorldInverse?: { elements: ArrayLike<number> };
+  projectionMatrix?: { elements: ArrayLike<number> };
   clone(): CaptureCamera;
   lookAt(target: CaptureVector): void;
   updateProjectionMatrix(): void;
@@ -79,6 +82,11 @@ export interface QuadCaptureInputs {
   model: CaptureObject;
   props: readonly CaptureObject[];
   helpers: readonly CaptureObject[];
+  /** The loaded VRM's humanoid (normalized bone nodes) for skeletal_trace sampling. */
+  humanoid?: CaptureHumanoid;
+}
+export interface CaptureHumanoid {
+  getNormalizedBoneNode(name: string): { getWorldPosition(out: CaptureVector): CaptureVector } | null | undefined;
 }
 export interface QuadCaptureOptions {
   background?: BackgroundSpec;
