@@ -133,22 +133,31 @@ function panePixelStats(png, canvasBox, paneBox) {
   };
 }
 
+// Idle means the on-demand loop stopped and stayed stopped for two frames.
+// Layout changes (resize, pack switch) may deliver ResizeObserver callbacks
+// over several frames, each requesting one render; a loop that never settles
+// still fails at the shared deadline.
 async function waitIdle(page, label = 'idle') {
-  await page.waitForFunction(() => {
-    const stage = window.WsCompanion?._rigStudio?.stage;
-    return stage && stage.getDebugState().rafActive === false;
-  }, { timeout: 15000 });
-  const stable = await page.evaluate(() => new Promise(resolve => {
-    const stage = window.WsCompanion._rigStudio.stage;
-    const c0 = stage.getDebugState().renderCount;
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const s = stage.getDebugState();
-      resolve({ c0, c1: s.renderCount, rafActive: s.rafActive });
+  const deadline = Date.now() + 15000;
+  for (let late = 0; ; late++) {
+    await page.waitForFunction(() => {
+      const stage = window.WsCompanion?._rigStudio?.stage;
+      return stage && stage.getDebugState().rafActive === false;
+    }, { timeout: Math.max(1, deadline - Date.now()) });
+    const stable = await page.evaluate(() => new Promise(resolve => {
+      const stage = window.WsCompanion._rigStudio.stage;
+      const c0 = stage.getDebugState().renderCount;
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        const s = stage.getDebugState();
+        resolve({ c0, c1: s.renderCount, rafActive: s.rafActive });
+      }));
     }));
-  }));
-  assert.equal(stable.rafActive, false, `${label}: rafActive must stay false`);
-  assert.equal(stable.c1, stable.c0, `${label}: renderCount must stop advancing when idle`);
-  return stable.c1;
+    if (stable.rafActive === false && stable.c1 === stable.c0) {
+      if (late) console.log(`${label}: idle after ${late} late render request(s)`);
+      return stable.c1;
+    }
+    assert.ok(Date.now() < deadline, `${label}: render loop never settled: ${JSON.stringify(stable)}`);
+  }
 }
 
 async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
@@ -167,8 +176,38 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
       x = Math.max(r.left + 24, pip.left - 24);
       y = Math.max(topGuard, Math.min(r.bottom - 24, r.top + r.height * 0.45));
     }
-    return { x, y, rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } };
+    const hit = document.elementFromPoint(x, y);
+    const occluder = hit && hit !== el && !el.contains(hit)
+      ? `${hit.tagName.toLowerCase()}${hit.id ? '#' + hit.id : ''} in ${hit.closest('[id]')?.id || '?'}`
+      : null;
+    return { x, y, occluder, rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } };
   }, { id, fx: fracX, fy: fracY });
+}
+
+// Hover and picking must start on the pane itself, never on an overlay above it.
+async function visiblePointInPane(page, id, fracX, fracY) {
+  const pt = await safePointInPane(page, id, fracX, fracY);
+  assert.ok(pt, `pane ${id} is missing`);
+  assert.equal(pt.occluder, null, `pane ${id} point ${pt.x},${pt.y} is covered by ${pt.occluder}`);
+  return pt;
+}
+
+// Waits for the hovered pane to become active; on timeout the error names the
+// pane, the hit-tested element chain, and the controller state at that point.
+async function waitActivePane(page, id, pt) {
+  try {
+    await page.waitForFunction(want => window.WsCompanion._rigStudio.stage.getDebugState().quad.active === want, id, { timeout: 5000 });
+  } catch (error) {
+    const probe = await page.evaluate(({ x, y }) => {
+      const chain = [];
+      for (let n = document.elementFromPoint(x, y); n && chain.length < 8; n = n.parentElement) {
+        chain.push(`${n.tagName.toLowerCase()}${n.id ? '#' + n.id : ''}${n.className && typeof n.className === 'string' ? '.' + n.className.trim().split(/\s+/).join('.') : ''}`);
+      }
+      const q = window.WsCompanion._rigStudio.stage.getDebugState().quad;
+      return { chain, active: q?.active, locked: q?.locked, enabled: q?.enabled };
+    }, pt);
+    throw new Error(`pane ${id} did not activate at ${JSON.stringify(pt)}: ${JSON.stringify(probe)}; ${error.message}`);
+  }
 }
 
 (async () => {
@@ -194,7 +233,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     const page = await context.newPage();
     page.on('pageerror', err => errors.push(`pageerror: ${err.message}`));
     page.on('console', msg => {
-      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()} @ ${msg.location()?.url || '?'}`);
     });
     await page.addInitScript(() => {
       const tracked = [];
@@ -316,11 +355,18 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
       `panes must render distinct projections: ${JSON.stringify(stats)}`
     );
 
+    // Below 700px the viewport row turns the Inspector into an overlay sheet
+    // over the right side of the viewport, covering most of the Right pane.
+    // Close it (visibility only) so every pane is reachable by pointer.
+    await page.locator('#btnInspectorToggle').click();
+    assert.equal(await page.locator('#studioInspectorPane').isVisible(), false);
+    assert.deepEqual(await selection(), selBefore, 'closing the Inspector keeps the selection');
+
     // Hover switches active pane & targetScreen tracks the hovered pane.
     for (const id of ['top', 'front', 'right']) {
-      const pt = await safePointInPane(page, id);
+      const pt = await visiblePointInPane(page, id);
       await page.mouse.move(pt.x, pt.y);
-      await page.waitForFunction(want => window.WsCompanion._rigStudio.stage.getDebugState().quad.active === want, id);
+      await waitActivePane(page, id, pt);
       const dbg = await stage();
       assert.equal(await page.locator(`.rs-quad-pane[data-quad-pane="${id}"]`).getAttribute('aria-current'), 'true');
       assert.ok(dbg.targetScreen, `targetScreen present in ${id}`);
@@ -334,20 +380,20 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     // Per-pane NDC picking in Right pane (pole -> target pick via projected handle).
     await page.locator('[data-strip-slot="pole"]').click();
     assert.equal((await selection()).slot, 'pole');
-    const rightHover = await safePointInPane(page, 'right');
+    const rightHover = await visiblePointInPane(page, 'right');
     await page.mouse.move(rightHover.x, rightHover.y);
-    await page.waitForFunction(() => window.WsCompanion._rigStudio.stage.getDebugState().quad.active === 'right');
+    await waitActivePane(page, 'right', rightHover);
     const rightTarget = (await stage()).targetScreen;
     await page.mouse.click(rightTarget.x, rightTarget.y);
     await page.waitForFunction(() => window.WsCompanion._rigStudio.author.getSelection().slot === 'target');
     assert.equal((await stage()).attachedGizmo, 'target');
 
     // Drag transform gizmo in Front pane and cross into Right pane: pane stays locked and gesture-rejected toggle stays synced.
-    const frontHover = await safePointInPane(page, 'front');
+    const frontHover = await visiblePointInPane(page, 'front');
     await page.mouse.move(frontHover.x, frontHover.y);
-    await page.waitForFunction(() => window.WsCompanion._rigStudio.stage.getDebugState().quad.active === 'front');
+    await waitActivePane(page, 'front', frontHover);
     await page.locator('[data-strip-mode="translate"]').click();
-    const rightDrop = await safePointInPane(page, 'right', 0.55, 0.65);
+    const rightDrop = await visiblePointInPane(page, 'right', 0.55, 0.65);
     let dragSucceeded = false;
     for (const [dx, dy] of [[0, 0], [0, -14], [14, 0], [0, -24], [24, 0], [-14, 0], [0, 14]]) {
       const origin = (await stage()).targetScreen;
@@ -382,7 +428,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     const beforeNav = (await stage()).quad.panes;
     const topZoomBefore = beforeNav.find(p => p.id === 'top').zoom;
     const topDirBefore = norm(sub(beforeNav.find(p => p.id === 'top').position, beforeNav.find(p => p.id === 'top').target));
-    const topSafe = await safePointInPane(page, 'top');
+    const topSafe = await visiblePointInPane(page, 'top');
     await page.mouse.move(topSafe.x, topSafe.y);
     await page.mouse.wheel(0, -240);
     await waitIdle(page, 'ortho wheel zoom');
@@ -392,7 +438,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
 
     const perspBefore = (await stage()).quad.panes.find(p => p.id === 'perspective');
     const perspDirBefore = norm(sub(perspBefore.position, perspBefore.target));
-    const perspSafe = await safePointInPane(page, 'perspective', 0.78, 0.6);
+    const perspSafe = await visiblePointInPane(page, 'perspective', 0.78, 0.6);
     await page.mouse.move(perspSafe.x, perspSafe.y);
     await page.mouse.down();
     await page.mouse.move(perspSafe.x - 55, perspSafe.y + 35, { steps: 6 });
@@ -402,7 +448,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     assert.ok(dot(norm(sub(perspAfter.position, perspAfter.target)), perspDirBefore) < 0.99, 'perspective drag orbits');
 
     const frontBeforePan = (await stage()).quad.panes.find(p => p.id === 'front');
-    const frontSafeBg = await safePointInPane(page, 'front', 0.85, 0.85);
+    const frontSafeBg = await visiblePointInPane(page, 'front', 0.85, 0.85);
     await page.mouse.move(frontSafeBg.x, frontSafeBg.y);
     await page.mouse.down({ button: 'right' });
     await page.mouse.move(frontSafeBg.x - 40, frontSafeBg.y - 25, { steps: 5 });
@@ -423,14 +469,21 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     await waitIdle(page, 'camera reset');
     const resetPanes = (await stage()).quad.panes;
     assert.ok(dist(resetPanes[0].target, facePanes[0].target) > 0.01 || dist(resetPanes[1].position, facePanes[1].position) > 0.01, 'reset reframes panes');
-    await page.keyboard.press('Escape');
+    // Reset closes the Camera menu itself; a stray Escape would clear the selection.
+    assert.equal(await page.locator('#popCamera').isVisible(), false, 'Reset closes the Camera menu');
 
     // F with active cue focuses all panes on selection target.
+    assert.equal((await selection()).slot, 'target', 'F-with-selection step keeps the picked target');
     await page.evaluate(() => document.activeElement?.blur?.());
     await page.keyboard.press('KeyF');
     await waitIdle(page, 'F with selection');
     const focusWithSel = (await stage()).quad.panes;
     assert.ok(dist(focusWithSel[2].target, resetPanes[2].target) > 0.01, 'F moves pane targets onto selection');
+    for (const [i, p] of focusWithSel.entries()) {
+      assert.ok(closeArr(p.target, focusWithSel[2].target, 1e-6), `F focuses ${p.id} on the shared selection target`);
+      const before = norm(sub(resetPanes[i].position, resetPanes[i].target));
+      assert.ok(dot(norm(sub(p.position, p.target)), before) > 0.9999, `F keeps ${p.id} view direction`);
+    }
 
     // F with cleared selection falls back to full framing.
     await page.keyboard.press('Escape');
@@ -465,6 +518,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     assert.ok(dist(singleSlot360.position, singleBefore.position) > 0.01 || dist(singleSlot360.target, singleBefore.target) > 0.01, 'slot change replaces saved pose');
 
     // Re-enter Quad for PiP, capture coexistence, model switch, resize, reload, idle.
+    const pipPassesSingle = (await stage()).pip?.passCount ?? 0;
     await page.locator('#btnQuadView').click();
     await page.waitForFunction(() => window.WsCompanion._rigStudio.stage.isQuadView() === true);
     await waitIdle(page, 're-enter quad');
@@ -479,13 +533,13 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
         pipVisible: !!pip && pip.width > 0 && pip.height > 0,
         pipAbove: !!pipHit && !!pipHit.closest('#pipCard'),
         btnAbove: !!btnHit && (btnHit.id === 'btnQuadView' || !!btnHit.closest('#btnQuadView')),
-        pipCount: window.WsCompanion._rigStudio.stage.getDebugState().pip?.renderCount || 0,
+        pipCount: window.WsCompanion._rigStudio.stage.getDebugState().pip?.passCount ?? 0,
       };
     });
     assert.equal(stacking.pipVisible, true);
     assert.equal(stacking.pipAbove, true, 'PiP card sits above quad hit overlay');
     assert.equal(stacking.btnAbove, true, 'toolbar toggle sits above quad hit overlay');
-    assert.ok(stacking.pipCount > 0, 'PiP renders alongside quad view');
+    assert.ok(stacking.pipCount > pipPassesSingle, `PiP passes advance in quad view: ${pipPassesSingle} -> ${stacking.pipCount}`);
 
     // Capture coexistence: trigger composer 4-View capture, then verify interactive quad remains alive.
     const chatFrame = await (await page.locator('#studioChat').elementHandle()).contentFrame();
@@ -501,7 +555,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     assert.equal((await capRes).status(), 200);
     assert.equal(await page.evaluate(() => window.WsCompanion._rigStudio.stage.isQuadView()), true, 'capture leaves quad active');
     const rendersBeforeFollowup = (await stage()).renderCount;
-    const postCapSafe = await safePointInPane(page, 'top');
+    const postCapSafe = await visiblePointInPane(page, 'top');
     await page.mouse.move(postCapSafe.x, postCapSafe.y);
     await page.mouse.wheel(0, 120);
     await waitIdle(page, 'interactive after capture');
@@ -512,7 +566,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     await page.locator(`#packMenuList [data-pack-id="${altPackId}"]`).click();
     await page.waitForFunction(want => {
       const s = window.WsCompanion?._rigStudio?.stage?.getDebugState?.();
-      return s && s.ready === true && s.isVrm0 === true && window.WsRigStudio?.getState?.().packInfo?.id === want;
+      return s && s.ready === true && s.isVrm0 === true && window.WsRigStudio?.getState?.().packId === want;
     }, altPackId, { timeout: 30000 });
     await waitIdle(page, 'model switch in quad');
     assert.equal(await page.evaluate(() => window.WsCompanion._rigStudio.stage.isQuadView()), true, 'model switch preserves quad mode');

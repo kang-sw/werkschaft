@@ -27,8 +27,17 @@ func TestCompanionRigStudioQuadBrowser(t *testing.T) {
 		c.Enabled = true
 		c.Pack = "auto"
 	})
+	// One reply per pack: the daemon refuses to rebind a reply to another pack,
+	// and the harness switches packs while quad mode is active.
 	fx.d.SetCompanionStudioSession(func(id, root string) (CompanionStudioSession, error) {
-		return CompanionStudioSession{ReplyID: "alpha05", SessionKey: "quad-" + id}, nil
+		reply := "alpha05"
+		switch id {
+		case fx.vrm1ID:
+			reply = "alpha02"
+		case fx.vrm0ID:
+			reply = "alpha04"
+		}
+		return CompanionStudioSession{ReplyID: reply, SessionKey: "quad-" + id}, nil
 	})
 	const clipJSON = `{"schema":"ws-companion-clip/v2","key":"quad","dur":2,"steps":[["at",0],["ik","hand_l",["rel","hips",0.35,0.4,0.2],{"pole":["rel","hips",0.6,0.1,0.4],"rot":[0,0,0]}],["prop","phone",["world",["rel","hips",-0.3,0.4,0.2]],{"rot":[0,0,0]}]]}`
 	for _, entry := range []struct {
