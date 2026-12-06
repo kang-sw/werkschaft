@@ -103,13 +103,14 @@
     return "file-text";
   }
 
+  var attachmentURL = /^\/s\/[a-z0-9]{1,64}\/attachment\/[0-9a-f]{16}-[1-9][0-9]?\.(png|jpg|gif|webp|txt)$/;
   function openExternal(card) {
     if (!isActive(card)) return;
     var postFn = card._global ? (card.post || hostPost) : hooks.post;
     if (!postFn) return;
     var epoch = epochOf(card);
     var d = card.data, at = d.out ? place(d.path) : { root: d.root || "", path: d.path };
-    postFn("fs/act", { path: at.path, action: "open", root: at.root }, function (ok, v) {
+    postFn(attachmentURL.test(d.path) ? "open" : "fs/act", attachmentURL.test(d.path) ? { target: d.path } : { path: at.path, action: "open", root: at.root }, function (ok, v) {
       var toastFn = card._global ? (card.toast || hooks.toast) : hooks.toast;
       if (epochOk(card, epoch) && toastFn) toastFn(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
     });
@@ -477,6 +478,15 @@
   // same shape.
   function ask(d, card) {
     var r = card ? ridFor(card) : rid();
+    if (attachmentURL.test(d.path)) {
+      return fetch(d.path, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+        if (!r.ok) return r;
+        if (!/\.txt$/.test(d.path)) return { ok: true, json: function () { return Promise.resolve({kind: "image", src: d.path}); } };
+        return r.text().then(function (text) {
+          return { ok: true, json: function () { return Promise.resolve({kind: "text", text: text}); } };
+        });
+      });
+    }
     if (!d.out) return fetch("/s/" + r + "/fs/preview" + query(d), { credentials: "same-origin", cache: "no-store" });
     return fetch("/s/" + r + "/fs/outside", {
       method: "POST", credentials: "same-origin", cache: "no-store",
