@@ -134,3 +134,46 @@ This ticket adds an agent-facing **`skeletal_trace` overlay mode** to `studio.ca
    - Frontend unit tests: dedicated `skeletal-trace.test.ts` covering interval partitioning (`frames` with `N + 1` boundaries, `times_sec` including unordered/duplicate fallback lookback, single, clamp and loop pre-wrap endpoints, `frameTimesS` = tile end times), the no-evaluator fallback note, key vs full bone selection, orthographic & perspective 3D->2D projection (including the letterboxed `current` sub-viewport mapping), jitter reversal detection (smooth arc produces 0 jitter spikes; oscillating trajectory triggers reversal highlights), single-frame trace end pose taken from the evaluator at `currentTime` inside `begin()`/restore, and pose-only sub-stepping without intermediate WebGL draws (`renderer.render` call count equals tiles × angles).
    - Headless Chromium / browser integration test (extending `companion_rig_studio_4pane_browser_test.go` or sibling browser test) verifying a real `studio.capture` with `overlay: "skeletal_trace"` produces a non-empty PNG with distinct skeleton/ribbon pixels, ghosted avatar visibility, zero console errors, and clean stage state restoration.
    - Run `go test` on affected packages (`internal/mcp`, `internal/wsdashboard`, `cmd/ws-mcp`), `GOOS=windows go vet`, and frontend `npm run verify` (typecheck + tests) + `npm run build`.
+
+### Result (504f43784) - 2026-12-06
+
+Landed on `impl/develop/sleep-sage-afoot` (`7c30dff12..504f43784`):
+
+- **Spine (`22b855c35`):** capture types gained `CaptureOverlay` / `TraceBones`, the `SequenceRequest` trace fields, `SequenceResult.overlay`, camera matrices on `CaptureCamera`, and `QuadCaptureInputs.humanoid`. The stage `getCaptureInputs()` gained only `humanoid: vrm.humanoid` (stage file 40,073 B, under the 40,960 B cap).
+- **MCP/Go/docs (`c005f01df`):** `03_studio.d.ts` and the regenerated `tools_generated.go` expose `overlay` / `trace_steps` / `trace_bones`. The `tools_golden.json` fixture changed only for `studio.capture`.
+  - **Option validation:** `companion_studio_capture_options.go` applies defaults and the 4..24 bound, and rejects trace fields without `overlay: "skeletal_trace"`.
+  - **SSE:** the `studio-capture` payload sends the effective `trace_steps` / `trace_bones` values.
+  - **Upload:** the `overlay` field is validated and copied into the result and `lastCapture`, and upload `mode` stays `single|sequence`.
+  - **Note:** a trace request whose upload lacks `overlay` gets the `skeletal_trace overlay not rendered` note, unless the upload note already contains `skeletal_trace skipped`.
+  - **Docs:** the Studio Agent prompt (`cmd/ws-mcp/companion_studio.go`) and `companion-pet-rigging.md` document the overlay, plus reading guidance: one reversal at a motion extreme is normal; a repeated zigzag is jitter.
+- **Ticket correction (`c5820117b`):** Decision 3's compatibility verdict now states that older daemons refuse the new args (closed schema / `precheckToolArguments`). Legacy calls are T0; old frontend tabs ignore the additive SSE fields, get the daemon note, and are T1.
+- **`skeletal-trace.ts` (`a13723c85`):** pure functions for interval planning (`frames` N+1 boundaries, `times_sec` with fallback lookback, single), key/full bone selection with anatomical edges, pose-only `sampleTrace`, letterbox-aware projection with view depth, and reversal detection.
+- **`skeletal-trace-render.ts` + wiring (`535621712`, `84ab9bbfa`):**
+  - **Compositing:** a ghost avatar at 0.22 alpha, side-coloured tapered ribbons, magenta reversal segments and rings, and the haloed end skeleton (sticks and joints), all painted far to near by view depth.
+  - **Labels:** each tile is labelled `#k  t0s → t1s`.
+  - **Wiring:** `sequence-capture.ts` and `quad-capture.ts` run the trace inside the evaluator `begin()`/restore transaction for every `view`, with one WebGL render per tile and angle. `capture-controller.ts` parses the SSE fields and sends `overlay=skeletal_trace` only when the trace rendered.
+- **Chromium acceptance (`0219c77bd`, `8849ea2c9`, `504f43784`):** a real `studio.capture` exercises `front_side` key, `current` full with 6 steps, and a non-zero single quad. It checks the decoded per-tile palette (side tiles require the near-side palette only), compares the faint ghost pixel by pixel against an ordinary capture, and checks state and playback restoration and zero console errors.
+
+Verification:
+- `npm --prefix agents-plugin-tool/frontend run build`: exit 0
+- `npm --prefix agents-plugin-tool/frontend run verify`: exit 0 (1298 pass, 0 fail, 2 skipped)
+- `go -C agents-plugin-tool generate ./internal/mcp/`: no diff
+- `GOOS=windows go -C agents-plugin-tool vet ./...` and native `vet` of `internal/wsdashboard`, `internal/mcp` and `cmd/ws-mcp`: exit 0
+- `go -C agents-plugin-tool test ./internal/mcp/ -count=1 -timeout 30m`: ok (795 s)
+- `go -C agents-plugin-tool test ./cmd/ws-mcp/ -count=1`: ok (226 s)
+- `go -C agents-plugin-tool test ./internal/wsdashboard/ -run 'Studio|Capture'`: ok, apart from one skipped pre-existing failure (below)
+- Playwright `TestCompanionRigStudio4PaneBrowser`: PASS (65.7 s), including the `PASS skeletal_trace capture` line
+- Hygiene: LF only, no new `time.Sleep`, `git diff --check` clean
+- `code-review-lite`: clean (no findings)
+
+Decisions:
+- **Single-capture trace end pose:** the interval end, which is the playhead. At playhead 0 the interval is a forward preview `[0, min(0.25, D, loop cap)]`, and the end pose is that interval's end.
+- **Malformed SSE trace fields:** the frontend guard degrades instead of dropping the command. An unknown overlay falls back to an ordinary capture; bad steps or bones fall back to their defaults.
+- **Missing humanoid:** a missing humanoid, or zero traceable bones, gives `skeletal_trace skipped: humanoid unavailable`.
+- **Painter order:** depth-ordered far-to-near painting was added after the Chromium side view showed the right limbs painting over the left in symmetric poses.
+- **Go test file:** the Go trace coverage lives in a new `companion_studio_capture_trace_test.go` rather than `companion_studio_capture_test.go` (cosmetic).
+- **Generated outputs:** frontend bundles and package assets were built locally and not committed.
+
+Pre-existing, out of scope:
+- Develop commit `b67d50dd3`, an ancestor of the base, replaced `phone_check`'s FK arm bones with IK. That breaks three tests whenever generated bundles and Playwright are present: `TestRigStudioClassicNodeSuites/frontend-companion-phone-grip.test.js`, `TestCompanionVrmPhase2StudioBrowser` (phone not held) and `TestCompanionRigStudioCoauthorBrowser` (`Invalid AST path` on `phone_check`).
+- This branch touches no phone, prop, clip or coauthor paths.
