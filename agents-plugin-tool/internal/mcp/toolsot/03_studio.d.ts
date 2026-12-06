@@ -143,11 +143,17 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.
+     * Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Optional skeletal_trace overlay diagnoses inter-frame motion. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.
      * @tier 2
      * @brief Capture a single-frame or multi-frame Contact Sheet PNG from the open Rig Studio tab.
      */
     function capture(args: {
+      /** Defaults to none. skeletal_trace traces each tile interval with dense pose-only sub-steps and side-colored motion ribbons into a sharp end skeleton over a ~22% ghost avatar, for jitter, IK-snap and arc-kink diagnosis. */
+      overlay?: "none" | "skeletal_trace";
+      /** Integer 4..24, default 12; requires skeletal_trace overlay. */
+      trace_steps?: number;
+      /** Default key; requires skeletal_trace overlay. */
+      trace_bones?: "key" | "full";
       /** Hide props for unobstructed pose inspection. Defaults to false. */
       hide_props?: boolean;
       /** Uniform sample count, 2..12 capped by view; excludes times_sec. */

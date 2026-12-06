@@ -1379,7 +1379,7 @@
     "name": "studio.file_rename"
   },
   {
-    "description": "Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.",
+    "description": "Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Optional skeletal_trace overlay diagnoses inter-frame motion. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.",
     "inputSchema": {
       "properties": {
         "end_sec": {
@@ -1398,6 +1398,14 @@
           "description": "Hide props for unobstructed pose inspection. Defaults to false.",
           "type": "boolean"
         },
+        "overlay": {
+          "description": "Defaults to none. skeletal_trace traces each tile interval with dense pose-only sub-steps and side-colored motion ribbons into a sharp end skeleton over a ~22% ghost avatar, for jitter, IK-snap and arc-kink diagnosis.",
+          "enum": [
+            "none",
+            "skeletal_trace"
+          ],
+          "type": "string"
+        },
         "start_sec": {
           "description": "Range start, 0..600 seconds; requires frames.",
           "type": "number"
@@ -1408,6 +1416,18 @@
             "type": "number"
           },
           "type": "array"
+        },
+        "trace_bones": {
+          "description": "Default key; requires skeletal_trace overlay.",
+          "enum": [
+            "key",
+            "full"
+          ],
+          "type": "string"
+        },
+        "trace_steps": {
+          "description": "Integer 4..24, default 12; requires skeletal_trace overlay.",
+          "type": "number"
         },
         "view": {
           "description": "Default quad for single capture, front_side for sequences.",

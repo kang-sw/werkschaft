@@ -14,12 +14,15 @@ const (
 )
 
 type CompanionStudioCaptureOptions struct {
-	HideProps bool
-	Frames    *int
-	StartSec  *float64
-	EndSec    *float64
-	TimesSec  []float64
-	View      string
+	Overlay    string
+	TraceSteps *int
+	TraceBones string
+	HideProps  bool
+	Frames     *int
+	StartSec   *float64
+	EndSec     *float64
+	TimesSec   []float64
+	View       string
 }
 
 func companionStudioCaptureViewValid(view string) bool {
@@ -47,6 +50,25 @@ func ValidateCompanionStudioCaptureOptions(opts CompanionStudioCaptureOptions) (
 	}
 	if !companionStudioCaptureViewValid(view) {
 		return fail("unknown view")
+	}
+	if opts.Overlay != "" && opts.Overlay != "none" && opts.Overlay != "skeletal_trace" {
+		return fail("unknown overlay")
+	}
+	if opts.TraceSteps != nil {
+		if opts.Overlay != "skeletal_trace" {
+			return fail("trace_steps requires skeletal_trace overlay")
+		}
+		if *opts.TraceSteps < 4 || *opts.TraceSteps > 24 {
+			return fail("trace_steps must be an integer in 4..24")
+		}
+	}
+	if opts.TraceBones != "" {
+		if opts.Overlay != "skeletal_trace" {
+			return fail("trace_bones requires skeletal_trace overlay")
+		}
+		if opts.TraceBones != "key" && opts.TraceBones != "full" {
+			return fail("unknown trace_bones")
+		}
 	}
 	frameLimit := companionStudioCaptureSingleViewFrames
 	if view == "quad" {

@@ -186,6 +186,29 @@ func parseStudioCaptureOptions(args map[string]any) (opts wsdashboard.CompanionS
 			return opts, fmt.Errorf("view must be a string")
 		}
 	}
+	for key, target := range map[string]*string{"overlay": &opts.Overlay, "trace_bones": &opts.TraceBones} {
+		if raw, ok := args[key]; ok {
+			value, valid := raw.(string)
+			if !valid {
+				return opts, fmt.Errorf("%s must be a string", key)
+			}
+			*target = value
+		}
+	}
+	if raw, ok := args["trace_steps"]; ok {
+		n, valid := raw.(float64)
+		if !valid || math.IsNaN(n) || math.IsInf(n, 0) || math.Trunc(n) != n {
+			return opts, fmt.Errorf("trace_steps must be an integer in 4..24")
+		}
+		// Bound before conversion to avoid overflowing int; validation owns the range.
+		if n < 4 || n > 24 {
+			v := 0
+			opts.TraceSteps = &v
+		} else {
+			v := int(n)
+			opts.TraceSteps = &v
+		}
+	}
 	_, _, err = wsdashboard.ValidateCompanionStudioCaptureOptions(opts)
 	return opts, err
 }

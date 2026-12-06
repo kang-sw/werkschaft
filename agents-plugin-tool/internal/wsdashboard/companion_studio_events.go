@@ -313,6 +313,16 @@ func (d *Daemon) publishCompanionStudioCapture(packID, captureID string, opts Co
 	} else if opts.View != "" {
 		payload["view"] = opts.View
 	}
+	if opts.Overlay == "skeletal_trace" {
+		steps, bones := 12, opts.TraceBones
+		if opts.TraceSteps != nil {
+			steps = *opts.TraceSteps
+		}
+		if bones == "" {
+			bones = "key"
+		}
+		payload["overlay"], payload["trace_steps"], payload["trace_bones"] = "skeletal_trace", steps, bones
+	}
 	data, _ := json.Marshal(payload)
 	return d.companionStudioHub(packID).publish(companionStudioCaptureEvent, data)
 }
