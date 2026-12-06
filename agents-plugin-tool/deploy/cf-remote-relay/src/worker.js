@@ -76,9 +76,9 @@ async function health(request, env) {
   if (request.method !== "GET") return error(405, "method_not_allowed");
   const response = await directory(env).fetch(internalRequest("health"));
   if (!response.ok) return error(500, "store_error");
-  const { account_claimed } = await response.json();
+  const { account_claimed, account_id } = await response.json();
   return json(200, { status: "ok", protocol: "ws-remote-relay/v1",
-    protocols: ["ws-remote-relay/v1", "ws-remote-relay/v2"], relay_version: 2, account_claimed });
+    protocols: ["ws-remote-relay/v1", "ws-remote-relay/v2"], relay_version: 2, account_claimed, account_id });
 }
 
 export default {

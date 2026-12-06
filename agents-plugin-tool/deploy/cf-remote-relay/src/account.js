@@ -97,7 +97,7 @@ export class AccountDirectoryDO {
     await this.ready;
     if (this.store.failed) throw new Error("store unavailable");
     if (new URL(request.url).pathname === "/__internal/health") {
-      return json(200, { account_claimed: this.roster !== null });
+      return json(200, { account_claimed: this.roster !== null, account_id: this.roster?.accountID ?? "" });
     }
     const { host, token } = JSON.parse(await request.text());
     const tokenHash = token ? await hash(token) : "";

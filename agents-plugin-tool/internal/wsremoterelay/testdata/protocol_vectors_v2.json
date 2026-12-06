@@ -29,7 +29,7 @@
 },
 "cases":[
 {"name":"bootstrap_gate_errors_single_claim_and_health","steps":[
-{"op":"http","method":"GET","path":"/v1/health","status":200,"expect":{"status":"ok","protocol":"ws-remote-relay/v1","protocols":["ws-remote-relay/v1","ws-remote-relay/v2"],"relay_version":2,"account_claimed":false}},
+{"op":"http","method":"GET","path":"/v1/health","status":200,"expect":{"status":"ok","protocol":"ws-remote-relay/v1","protocols":["ws-remote-relay/v1","ws-remote-relay/v2"],"relay_version":2,"account_claimed":false,"account_id":""}},
 {"op":"http","method":"POST","path":"/v1/account/enroll","status":409,"body":{},"expect":{"error":"unclaimed"}},
 {"op":"http","method":"POST","path":"/v1/account/certs","status":409,"body":{},"expect":{"error":"unclaimed"}},
 {"op":"http","method":"POST","path":"/v1/account/revocations","status":409,"body":{},"expect":{"error":"unclaimed"}},
@@ -40,7 +40,7 @@
 {"op":"http","method":"POST","path":"/v1/account/bootstrap","status":409,"body":{"root_pub":{"$ed25519_pub":"root"},"host_cert":{"$sign":{"key":"root","record":{"v":1,"type":"cert","account_id":{"$account_id":"other"},"kind":"host","subject_id":"host-one","label":"a","x25519_pub":{"$x25519_pub":"a"},"ed25519_pub":{"$ed25519_pub":"a"},"approver":true,"token_hash":{"$sha256":"a-token"},"issuer":"root:F4BvPyD8vGkQ1ueSxfJ9ff_qTxJSr9-lJ9dCqGjth4M"}}}},"token":"bootstrap-secret","expect":{"error":"account_mismatch"}},
 {"op":"http","method":"POST","path":"/v1/account/bootstrap","status":403,"body":{"root_pub":{"$ed25519_pub":"root"},"host_cert":{"$sign":{"key":"other","record":"${a_root}"}}},"token":"bootstrap-secret","expect":{"error":"invalid_signature"}},
 {"op":"http","method":"POST","path":"/v1/account/bootstrap","status":201,"body":{"root_pub":{"$ed25519_pub":"root"},"host_cert":{"$sign":{"key":"root","record":"${a_root}"}}},"token":"bootstrap-secret","expect":{"account_id":{"$account_id":"root"},"record_id":{"$record_id":"${a_root}"},"seq":1,"head":{"seq":1}},"capture":{"a_id":"record_id","a_hash":"head.hash"}},
-{"op":"http","method":"GET","path":"/v1/health","status":200,"expect":{"account_claimed":true}},
+{"op":"http","method":"GET","path":"/v1/health","status":200,"expect":{"account_claimed":true,"account_id":{"$account_id":"root"}}},
 {"op":"http","method":"POST","path":"/v1/account/bootstrap","status":401,"body":{},"token":"a-token","expect":{"error":"unauthorized"}},
 {"op":"http","method":"POST","path":"/v1/account/bootstrap","status":409,"body":{},"token":"bootstrap-secret","expect":{"error":"already_claimed"}},
 {"op":"repeat","start":0,"count":3,"steps":[{"op":"http","method":"POST","path":"/v1/account/bootstrap","status":401,"body":{},"token":"wrong","expect":{"error":"unauthorized"}}]},
@@ -223,7 +223,7 @@
 {"op":"http","method":"POST","path":"/v1/account/certs","status":409,"body":{"$sign":{"key":"root","record":"${h_root}"}},"expect":{"error":"revoked_subject"}}
 ]},
 {"name":"legacy_token_and_bootstrap_unconfigured","config":{"host_token":"host-secret","account_bootstrap_token":null},"steps":[
-{"op":"http","method":"GET","path":"/v1/health","status":200,"expect":{"account_claimed":false}},
+{"op":"http","method":"GET","path":"/v1/health","status":200,"expect":{"account_claimed":false,"account_id":""}},
 {"op":"http","method":"GET","path":"/v1/hosts/host-one/slots","status":200,"token":"host-secret","expect":{"slots":[]}},
 {"op":"http","method":"GET","path":"/v1/hosts/host-one/slots","status":401,"token":"a-token","expect":{"error":"unauthorized"}},
 {"op":"connect","name":"legacy","path":"/v1/hosts/host-one/ws/host","token":"host-secret","carrier":"protocol","status":101},

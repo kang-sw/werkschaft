@@ -231,12 +231,15 @@ storage and not in deployment secrets.
 `GET /v1/health` keeps `status` and `protocol` and adds:
 
 ```json
-{"status":"ok","protocol":"ws-remote-relay/v1","protocols":["ws-remote-relay/v1","ws-remote-relay/v2"],"relay_version":2,"account_claimed":false}
+{"status":"ok","protocol":"ws-remote-relay/v1","protocols":["ws-remote-relay/v1","ws-remote-relay/v2"],"relay_version":2,"account_claimed":false,"account_id":""}
 ```
 
 `relay_version` is an integer that increases with each relay code release. A
 client uses `/v1/account/*` only when `protocols` contains
 `ws-remote-relay/v2`.
+An enrolling host takes `account_id` from health on trust (TOFU); the SAS covers
+`account_id` so the approver detects a fake root, and after activation the host
+fetches the roster and checks `AccountID(root_pub) == enrolled account_id`.
 
 ## Encodings
 

@@ -64,12 +64,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		closed := s.closed
 		claimed := s.account.claimed()
+		accountID := ""
+		if claimed {
+			accountID = s.account.roster.AccountID()
+		}
 		s.mu.Unlock()
 		if closed {
 			httpError(w, 503, "closed")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"status": "ok", "protocol": "ws-remote-relay/v1", "protocols": []string{"ws-remote-relay/v1", "ws-remote-relay/v2"}, "relay_version": 2, "account_claimed": claimed})
+		writeJSON(w, 200, map[string]any{"status": "ok", "protocol": "ws-remote-relay/v1", "protocols": []string{"ws-remote-relay/v1", "ws-remote-relay/v2"}, "relay_version": 2, "account_claimed": claimed, "account_id": accountID})
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/account/") {
