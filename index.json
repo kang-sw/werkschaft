@@ -536,17 +536,7 @@
       "registered_at": "2026-12-06T03:37:15Z"
     },
     "261206-feat-whiteboard-units-first-tail-projection-and-range-history": {
-      "registered_at": "2026-12-06T07:31:48Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T09:13:25Z",
-        "impl": {
-          "branch": "impl/develop/trout-tulip-arson"
-        }
-      }
+      "registered_at": "2026-12-06T07:31:48Z"
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
       "registered_at": "2026-12-06T15:16:30Z",
