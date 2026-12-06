@@ -133,6 +133,7 @@ uniform vec4 uGroundFog;          // rgb: linear fog/haze color, w: base aerial 
 uniform vec4 uSkyTint;            // rgb: sky ambient tint, w: exposure
 uniform float uHaze;              // atmospheric haze multiplier (0.2..2.2, default 1.0)
 uniform vec3 uStyleWeights;       // x: realistic, y: dramatic, z: painterly (sum = 1)
+uniform vec3 uV5;
 uniform vec2 uV4;
 uniform vec4 uFix;
 uniform float uCloudsEnabled;     // 1.0 active, 0.0 hidden
@@ -390,17 +391,18 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
     }
     deckCol = mix(deckCol, uCloudHaze, exp(-max(d.y, 0.0) * 10.5) * 0.68);
     deckCol = mix(deckCol,aerial,uV4.x*(1.0-smoothstep(0.0087,0.131,d.y)));
-    col = mix(col, deckCol, deckAlpha);
+    if(uV5.x<0.5) col = mix(col, deckCol, deckAlpha);
     T *= (1.0 - deckAlpha * 0.85);
   }
 
   for (int i = 0; i < 4; ++i) {
+    if(uV5.x>0.5 && i==2) continue;
     vec4 s = cloudLayerSample(i, az, el);
     if (s.a <= 1e-4) continue;
     // Soften discrete cumulus lobes into the continuous stratocumulus ceiling during heavy overcast/rain/snow.
     float layerFade = mix(1.0, i == 0 ? mix(0.85, 0.25, uCloudDeckEnabled) : 0.62, ovc);
     s *= mix(layerFade,1.0,sculpt);
-    s *= mix(1.0,smoothstep(-0.012,0.115,d.y),uV4.x);
+    s *= mix(1.0,smoothstep(-0.012,0.115,d.y),(uV5.x>0.5?0.0:uV4.x));
     vec3 cs = cloudShade(s, phase, silver, CLOUD_LAYER_PHASE[i]);
     if (uWeatherEnv.w > 0.001) {
       cs += vec3(0.55, 0.68, 0.95) * (uWeatherEnv.w * (0.35 + 0.65 * s.b) * s.a);
@@ -1166,6 +1168,7 @@ uniform vec4 uField;
 uniform vec3 uSunW;
 uniform float uTheta;
 uniform float uSunScale;
+uniform vec3 uV5;
 uniform vec2 uV4;
 uniform vec4 uFix;
 uniform vec4 uTune;
@@ -1216,6 +1219,7 @@ void main() {
   vec3 vL = vec3(0.0, dir.y, ce);
   float muA = dot(dir, sunA), muB = dot(dir, sunB);
 
+  bool unified = uV5.x>0.5;
   bool overhead = uFix.y > 0.5 && uElRange.y > 1.5;
   float rStart = overhead ? 0.0 : uRings[0].x;
   float rEnd = uRings[0].y;
@@ -1247,13 +1251,23 @@ void main() {
   float rimF = 0.0;
   bool fine = uQuality.z > 0;
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uSeedOffset.xy * 91.0, vec2(0.06711056,0.00583715))));
-  float t = tIn + (uFix.z > 0.5 ? jitter * 18.0 / fs : 0.0);
+  if(unified) {rStart=0.0;rEnd=50000.0;tIn=max(0.0,tAtAltitude(uLocal.x-20.0,dir.y));tOut=min(50000.0,tAtAltitude(slabTop,dir.y));}
+  float t = tIn + (uFix.z > 0.5 && !unified ? jitter * 18.0 / fs : 0.0);
   float run = 0.0;
   vec4 lastS = vec4(0.0);
   bool inCloud = false;
   float lastWr = 0.0;
   for (int it = 0; it < MAX_STEPS; ++it) {
     if (it >= uQuality.x || t > tOut || T < 0.015) break;
+    float nextT=t;
+    if(unified) {
+      float n=float(uQuality.x);
+      float a=float(it)/n,b=float(it+1)/n;
+      float span=max(0.0,tOut-tIn);
+      float ta=tIn+span*(exp(3.0*a)-1.0)/(exp(3.0)-1.0);
+      nextT=tIn+span*(exp(3.0*b)-1.0)/(exp(3.0)-1.0);
+      t=0.5*(ta+nextT);
+    }
     float fp = max(5.0, t * uTexelRad);
     float edge = max(28.0, fp * 1.3);
     float y = altitudeAt(t, dir.y);
@@ -1266,28 +1280,29 @@ void main() {
     }
     if (rh > rEnd) break;
     float wr = smoothstep(rStart, rStart + rFadeIn, rh) * (1.0 - smoothstep(rEnd - rFadeOut, rEnd, rh));
-    vec2 pXZ = overhead ? dir.xz * t : r2 * (rh * kRad);
+    vec2 pXZ = (unified || overhead) ? dir.xz * t : r2 * (rh * kRad);
     float big = textureLod(uNoise, vec3(pXZ.x * 0.000032 + 0.37 + uSeedOffset.z, uField.w + uSeedOffset.y * 0.25, pXZ.y * 0.000032 + uSeedOffset.x), 1.0).b;
     float warpedRh = rh + (big - 0.5) * uTune.z * rFadeOut * 2.0;
     wr = smoothstep(rStart, rStart + rFadeIn, warpedRh) * (1.0 - smoothstep(rEnd - rFadeOut, rEnd, warpedRh));
     if(overhead) wr = 1.0 - smoothstep(rEnd-rFadeOut,rEnd,warpedRh);
+    if(unified) wr=1.0-smoothstep(32000.0,50000.0,t);
     float bigMask = mix(smoothstep(0.36, 0.62, big), smoothstep(0.06, 0.36, big), uMacroParams.z);
     // Keep shape continuous; the radial window belongs to optical density below.
     gLocalScale = mix(1.0, bigMask, mix(0.80, 0.38, uMacroParams.z));
     vec3 pf = vec3(pXZ.x * fs + uField.y, uLocal.x + (y - uLocal.x) * fs, pXZ.y * fs + uField.z);
-    if(overhead) { sFieldA = uSunW * fs; sFieldB = sFieldA; wB = 0.0; muA = dot(dir,uSunW); }
+    if(unified || overhead) { sFieldA = uSunW * fs; sFieldB = sFieldA; wB = 0.0; muA = dot(dir,uSunW); }
     float edgeF = edge * fs * (1.0 + uTune.w * 2.0);
     float hf;
     float d = localSDF(pf, fp * fs, fine, edgeF, hf);
     // Fade extinction directly: coalesced cells can stay dense at tiny radii.
     float dens = clamp(-d / edgeF, 0.0, 1.0) * wr * uTuneExtra.x * (1.0 - uTune.w * smoothstep(slabTop - 500.0, slabTop, y));
     if (dens > 0.003) {
-      float ds = clamp(edge * 0.7 + run * 0.2, 18.0 / fs, 420.0 / fs);
-      if (uFix.z > 0.5) ds = min(ds, max(0.0,tOut-t));
-      if ((!haveN || overhead) && dens > 0.18) {
+      float ds = unified ? 2.0*(nextT-t) : clamp(edge * 0.7 + run * 0.2, 18.0 / fs, 420.0 / fs);
+      if (uFix.z > 0.5 && !unified) ds = min(ds, max(0.0,tOut-t));
+      if ((!haveN || (overhead && !unified)) && dens > 0.18) {
         vec3 gN = localNormalF(pf, fp * fs, edgeF);
         N = normalize(vec3(dot(gN.xz, t2), gN.y, dot(gN.xz, r2) * kRad));
-        if(overhead) { N = normalize(gN); vL = dir; sLA = uSunW; }
+        if(unified || overhead) { N = normalize(gN); vL = dir; sLA = uSunW; }
         haveN = true;
         rimF = pow(1.0 - clamp(dot(N, -vL), 0.0, 1.0), 2.0);
       }
@@ -1298,20 +1313,20 @@ void main() {
       }
       float g = clamp(0.62 * smoothstep(0.0, 0.8, hf) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
       float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);
-      sunT *= mix(uSunScale, 1.0, uTune.x * smoothstep(rEnd - rFadeOut, rEnd, rh));
-      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-hazeOD(t, dir.y));
+      sunT *= mix(unified ? 1.0 : uSunScale, 1.0, (unified?0.0:uTune.x) * smoothstep(rEnd - rFadeOut, rEnd, rh));
+      vec4 S = vec4(sunT, g, rim, 1.0) * (unified ? exp(-t/18000.0) : exp(-hazeOD(t, dir.y)));
       float a = 1.0 - exp(-dens * uOptics.z * ds);
       acc += T * a * S;
       T *= 1.0 - a;
       run += ds;
-      t += ds;
+      t = unified ? nextT : t+ds;
       lastS = S;
       lastWr = wr;
       inCloud = true;
     } else {
       run = 0.0;
       inCloud = false;
-      t += max(d / fs * 0.6, max(fp * 0.5, 8.0));
+      t = unified ? nextT : t+max(d / fs * 0.6, max(fp * 0.5, 8.0));
     }
   }
   if (uFix.z < 0.5 && inCloud && T > 0.015 && t <= tOut) {
@@ -1320,10 +1335,11 @@ void main() {
     T *= 1.0 - lastWr;
   }
   acc *= uTuneExtra.y;
-  outColor = clamp(acc * (uAlphaScale * (overhead ? 1.0 : topFade())), 0.0, 1.0);
+  outColor = clamp(acc * (uAlphaScale * ((unified || overhead) ? 1.0 : topFade())), 0.0, 1.0);
 }`;
 var CIRRUS_FRAGMENT = `#version 300 es
 ${FIELD}
+uniform vec3 uV5;
 uniform vec4 uCirrus;
 
 void main() {
@@ -1336,14 +1352,25 @@ void main() {
   float r = t * cos(el);
   float X = az / uPeriod;
   float lod = clamp(log2(t * uTexelRad / 120.0), 0.0, 5.0);
-  float shear = r / 9000.0;
+  bool organic=uV5.y>0.0;
+  vec2 w=vec2(textureLod(uNoise,vec3(X*0.7,0.19,r/21000.0),2.0).b,
+              textureLod(uNoise,vec3(X*0.9,0.73,r/17000.0),2.0).b)-0.5;
+  float shear = organic ? w.x*2.0 : r/9000.0;
+  if(organic) {X+=w.y*0.38;r+=w.x*4200.0;}
   float n1 = textureLod(uNoise, vec3(X * 3.0 + shear * 0.35 + uCirrus.y + uSeedOffset.x, 0.23 + uSeedOffset.y * 0.3, r / 7000.0 + uCirrus.z + uSeedOffset.z), lod).b;
-  float n2 = textureLod(uNoise, vec3(X * 12.0 + shear * 1.4 + uSeedOffset.z, 0.57 + uSeedOffset.y * 0.2, r / 1750.0 + uSeedOffset.x), lod + 0.5).b;
-  float strands = n1 * 0.62 + n2 * 0.38;
+  float n2 = textureLod(uNoise, vec3(X * (organic?5.5:12.0) + shear * 1.4 + uSeedOffset.z, 0.57 + uSeedOffset.y * 0.2, r / (organic?3800.0:1750.0) + uSeedOffset.x), lod + 0.5).b;
+  float strands = organic ? n1*0.80+n2*0.20 : n1*0.62+n2*0.38;
   float field = textureLod(uNoise, vec3(X + 0.3 + uSeedOffset.x * 0.7, 0.41, r / 60000.0 + uSeedOffset.z * 0.7), 2.0).b;
   float cBoost = max(uMacroParams.w, 0.25);
   float a = smoothstep(mix(0.55, 0.44, clamp(cBoost - 1.0, 0.0, 1.0)), 0.82, strands)
           * smoothstep(mix(0.44, 0.30, clamp(cBoost - 1.0, 0.0, 1.0)), 0.62, field) * uCirrus.x * cBoost;
+  if(organic) {
+    float cluster=textureLod(uNoise,vec3(X*0.5+uSeedOffset.x,0.37,r/18000.0+uSeedOffset.z),1.0).b;
+    float sparse=uV5.z;
+    a=smoothstep(mix(0.48,0.70,sparse),0.88,strands)
+      *smoothstep(mix(0.40,0.64,sparse),0.82,field)
+      *smoothstep(0.30,0.64,cluster)*uCirrus.x*0.85*uV5.y;
+  }
   a = clamp(a * smoothstep(0.025, 0.16, sy), 0.0, 0.86) * uAlphaScale * topFade();
   outColor = vec4(0.30, 0.88, 0.45, 1.0) * a;
 }`;
@@ -3929,6 +3956,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     return res;
   }, params, compFor });
   function drawTiles(unit, target, first, count) {
+    if (unit.index === 2 && globalThis.skyTune.unifiedCloudFbo && !globalThis.skyTune.baseline) return;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
     gl.viewport(0, 0, unit.w, unit.h);
     gl.enable(gl.SCISSOR_TEST);
@@ -3975,6 +4003,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     unit.fadeDur = dur;
   }
   function previewUnit(unit) {
+    if (unit.index === 2 && globalThis.skyTune.unifiedCloudFbo && !globalThis.skyTune.baseline) return;
     const snap = makeSnap(unit.index, params.quality, 0);
     setupUnit(unit, snap, PREVIEW_QUALITY);
     gl.bindFramebuffer(gl.FRAMEBUFFER, unit.B.fbo);
@@ -4106,6 +4135,8 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
     const v4 = gl.getUniformLocation(program, "uV4");
     if (v4) gl.uniform2f(v4, on && t.horizonDissolve ? 1 : 0, on && t.overcastSculpt ? 1 : 0);
+    const v5 = gl.getUniformLocation(program, "uV5");
+    if (v5) gl.uniform3f(v5, on && t.unifiedCloudFbo ? 1 : 0, on && t.cirrusRefactor ? t.cirrusAmount : 0, on && t.cirrusRefactor ? t.cirrusSparsity : 0);
     const u = gl.getUniformLocation(program, "uFix");
     if (u) gl.uniform4f(u, on && t.fixZenithCap ? 1 : 0, on && t.fixOverheadVolume ? 1 : 0, on && t.fixMarchBounds ? 1 : 0, on && t.fixSunBalance ? 1 : 0);
   };
@@ -4115,7 +4146,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   globalThis.skyTuner = { debug: () => res.units.map((u) => u && [u.index, u.w, u.h]), fingerprint() {
     const saved = saveGL(gl);
     try {
-      return res.units.filter((u) => u && (u.index === 2 || u.index === 3)).map((u) => {
+      return res.units.filter((u) => u && (u.index === 0 || u.index === 2 || u.index === 3)).map((u) => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, u.B.fbo);
         const p = new Uint8Array(u.w * u.h * 4);
         gl.readPixels(0, 0, u.w, u.h, gl.RGBA, gl.UNSIGNED_BYTE, p);
@@ -4147,7 +4178,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       gl.colorMask(true, true, true, true);
       gl.bindVertexArray(res.vao);
       bindNoise();
-      for (const u of res.units) if (u) {
+      for (const u of res.units) if (u && !(globalThis.skyTune.unifiedCloudFbo && !globalThis.skyTune.baseline && u.index === 2)) {
         const snap = makeSnap(u.index, params.quality, 0);
         setupUnit(u, snap, QUALITY[params.quality] || QUALITY.balanced);
         drawTiles(u, u.B, 0, u.tiles);

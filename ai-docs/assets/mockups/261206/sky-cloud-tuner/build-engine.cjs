@@ -93,4 +93,5 @@ if(name==='sky-bake-setup.ts') {
  s=s.replace('t.balance, 0)', 't.balance, smoothstep(0.50,0.95,snap.coverage))');
  s=s.replace('gl.uniform4fv(u.uRings!, cfg.ringData!)', 'gl.uniform4fv(u.uRings!, (i===2 && globalThis.skyTune.horizonDissolve && !globalThis.skyTune.baseline) ? new Float32Array(Array.from(cfg.ringData!, (v,k)=>k%4===1?50000:k%4===3?16000:v)) : cfg.ringData!)');
 }
+s=require('./v5-transform.cjs')(s,name);
 return {contents:s,loader:'ts'};});}}]});
