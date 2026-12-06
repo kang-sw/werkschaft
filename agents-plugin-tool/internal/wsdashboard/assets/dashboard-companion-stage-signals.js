@@ -538,14 +538,20 @@
 
     function receiveSignal(signal) {
       if (signal && (signal.kind === "brain.state" || signal.kind === "brain:phase")) {
-        const brain = normalizeBrain(signal.brain || signal.payload || signal);
-        S.brain = brain;
+        const rawBrain = signal.brain || signal.payload || signal;
+        const brain = normalizeBrain(rawBrain);
         signal.handled = true;
         const sm = window.WsCompanion?.stateMachine;
         if (typeof sm?.reportBrain === "function") {
-          sm.reportBrain(brain, { S, atMs: signal.atMs });
-        } else if (typeof S.runner?.fire === "function") {
-          S.runner.fire(signal.kind, S.now, S.guards, signal);
+          const accepted = sm.reportBrain(rawBrain, { S, atMs: signal.atMs }) !== false;
+          signal.accepted = accepted;
+          if (!accepted) return;
+          S.brain = typeof sm.brain === "function" ? sm.brain() : brain;
+        } else {
+          S.brain = brain;
+          if (typeof S.runner?.fire === "function") {
+            S.runner.fire(signal.kind, S.now, S.guards, signal);
+          }
         }
         deps.markVrmActivity();
         deps.schedule();

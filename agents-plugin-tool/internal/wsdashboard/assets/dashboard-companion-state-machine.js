@@ -33,6 +33,9 @@
   const BRAIN_COUNT_MAX = 9999;
 
   let liveBrain = { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
+  let brainIdentity = "";
+  let brainEpoch = "";
+  let brainSeq = null;
   const runnerByS = new WeakMap();
   let activeRunnerEntry = null;
 
@@ -94,15 +97,72 @@
     return { S: opts?.S || current?.S || null, fireFn: null, isLive: () => false };
   }
 
+  function normalizeBrainEpoch(raw) {
+    if (typeof raw === "number") return Number.isFinite(raw) && raw !== 0 ? String(raw) : "";
+    if (typeof raw === "string") return raw.trim();
+    return "";
+  }
+
+  function parseBrainSeq(val) {
+    if (val === undefined || val === null || val === "" || typeof val === "boolean") return null;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.floor(n);
+  }
+
+  function extractBrainSeq(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const actSeq = parseBrainSeq(raw.activity_seq);
+    if (actSeq !== null) return actSeq;
+    return parseBrainSeq(raw.seq);
+  }
+
+  function resetBrainWatermark() {
+    brainIdentity = "";
+    brainEpoch = "";
+    brainSeq = null;
+  }
+
+  function admitBrainState(raw) {
+    if (!raw || typeof raw !== "object") return true;
+    const kind = typeof raw.kind === "string" ? raw.kind.trim().toLowerCase() : "";
+    const hasIdentity = Object.prototype.hasOwnProperty.call(raw, "replyId");
+    const identity = typeof raw.replyId === "string" ? raw.replyId.trim() : "";
+    const isClear = (kind === "handoff" && !identity) || (hasIdentity && !identity && !!brainIdentity);
+    const epoch = normalizeBrainEpoch(raw.epoch);
+    const seq = extractBrainSeq(raw);
+    if (epoch && epoch !== brainEpoch) {
+      brainIdentity = isClear ? "" : (identity || brainIdentity);
+      brainEpoch = epoch;
+      brainSeq = seq;
+      return true;
+    }
+    if (seq !== null && brainSeq !== null && seq <= brainSeq) {
+      return false;
+    }
+    if (isClear) {
+      brainIdentity = "";
+      if (seq !== null) brainSeq = seq;
+      return true;
+    }
+    if (identity && identity !== brainIdentity) {
+      brainIdentity = identity;
+    }
+    if (seq !== null) {
+      brainSeq = seq;
+    }
+    return true;
+  }
+
   function commitBrainState(raw, opts) {
+    if (!opts?.isReset && !admitBrainState(raw)) return false;
     const prev = liveBrain;
     const next = normalizeBrainState(raw);
     liveBrain = next;
     const target = resolveBrainTarget(opts);
     if (target.S) target.S.brain = getBrainContext();
     if (current?.S && current.S !== target.S) current.S.brain = getBrainContext();
-    if (opts?.silent === true || next.phase === prev.phase) return false;
-    if (target.fireFn && target.isLive()) {
+    if (opts?.silent !== true && next.phase !== prev.phase && target.fireFn && target.isLive()) {
       const atMs = Number.isFinite(opts?.atMs) ? opts.atMs : Date.now();
       const payload = {
         prev: prev.phase,
@@ -112,9 +172,8 @@
       };
       target.fireFn("brain:phase", atMs, target.S?.guards || {}, { kind: "brain:phase", atMs, __internal: true, payload });
       C.wakeStage?.();
-      return true;
     }
-    return false;
+    return true;
   }
 
   function reportBrain(raw, opts) {
@@ -122,7 +181,8 @@
   }
 
   function resetBrain(opts) {
-    return commitBrainState({ phase: "idle", runningSubagents: 0, runningExecJobs: 0 }, opts);
+    resetBrainWatermark();
+    return commitBrainState({ phase: "idle", runningSubagents: 0, runningExecJobs: 0 }, { ...opts, isReset: true });
   }
   let modulePromise = null;
   let host = null;

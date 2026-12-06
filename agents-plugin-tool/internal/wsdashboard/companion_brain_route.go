@@ -45,6 +45,8 @@ type CompanionBrainInfo struct {
 	Phase            string `json:"phase"`
 	RunningSubagents int    `json:"runningSubagents"`
 	RunningExecJobs  int    `json:"runningExecJobs"`
+	// ActivitySeq is the hub stream cursor for this published activity pair.
+	ActivitySeq *int64 `json:"activity_seq,omitempty"`
 }
 
 // CompanionBrainStateEvent is the additive T0 rail SSE payload published under
@@ -113,7 +115,6 @@ type companionBrainStateRecord struct {
 // level-independent phase transitions.
 type companionBrainStateHub struct {
 	mu       sync.Mutex
-	replyGen uint64 // guarded by Daemon.companionBrainReplyMu, not mu
 	seq      int64
 	ring     []companionBrainStateRecord
 	wake     chan struct{}
@@ -328,7 +329,7 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 		prev = *prevPtr
 	}
 	if rid != prev {
-		d.companionBrainStates.replyGen++
+		d.companionBrainReplyGen++
 		if fn := d.companionBrainReplyAfterStore; fn != nil {
 			fn(rid)
 		}
@@ -358,7 +359,7 @@ func (d *Daemon) ClearCompanionBrainReplyIDIf(expected string) bool {
 		return false
 	}
 	d.companionBrainReplyID.Store(nil)
-	d.companionBrainStates.replyGen++
+	d.companionBrainReplyGen++
 	if fn := d.companionBrainReplyAfterStore; fn != nil {
 		fn("")
 	}
@@ -429,24 +430,26 @@ func (d *Daemon) computeBrainActivity(replyID string, snap *wslive.Snapshot) com
 	})
 }
 
-func (d *Daemon) companionBrainIdentity() (string, uint64) {
+func (d *Daemon) companionBrainIdentity() (string, uint64, uint64) {
 	if d == nil {
-		return "", 0
+		return "", 0, 0
 	}
 	d.companionBrainReplyMu.Lock()
 	defer d.companionBrainReplyMu.Unlock()
-	return d.CompanionBrainReplyID(), d.companionBrainStates.replyGen
+	d.companionBrainActivityTicket++
+	return d.CompanionBrainReplyID(), d.companionBrainReplyGen, d.companionBrainActivityTicket
 }
 
-func (d *Daemon) publishBrainActivityIfCurrent(replyID string, gen uint64, act companionBrainActivity) {
+func (d *Daemon) publishBrainActivityIfCurrent(replyID string, gen, ticket uint64, act companionBrainActivity) {
 	if d == nil || replyID == "" {
 		return
 	}
 	d.companionBrainReplyMu.Lock()
 	defer d.companionBrainReplyMu.Unlock()
-	if d.companionBrainStates.replyGen != gen || d.CompanionBrainReplyID() != replyID {
+	if d.companionBrainReplyGen != gen || d.CompanionBrainReplyID() != replyID || ticket < d.companionBrainActivityPublished {
 		return
 	}
+	d.companionBrainActivityPublished = ticket
 	d.companionBrainStates.setActivity(d.companionEpoch(), act, d.companionMoodPayload())
 }
 
@@ -454,24 +457,24 @@ func (d *Daemon) observeBrainActivitySnapshot(replyID string, snap *wslive.Snaps
 	if d == nil || replyID == "" {
 		return
 	}
-	brainID, gen := d.companionBrainIdentity()
+	brainID, gen, ticket := d.companionBrainIdentity()
 	if brainID == "" || replyID != brainID {
 		return
 	}
 	act := d.computeBrainActivity(brainID, snap)
-	d.publishBrainActivityIfCurrent(brainID, gen, act)
+	d.publishBrainActivityIfCurrent(brainID, gen, ticket, act)
 }
 
 func (d *Daemon) refreshBrainActivity() {
 	if d == nil {
 		return
 	}
-	brainID, gen := d.companionBrainIdentity()
+	brainID, gen, ticket := d.companionBrainIdentity()
 	if brainID == "" {
 		return
 	}
 	act := d.computeBrainActivity(brainID, nil)
-	d.publishBrainActivityIfCurrent(brainID, gen, act)
+	d.publishBrainActivityIfCurrent(brainID, gen, ticket, act)
 }
 
 // CompanionBrainReplyID returns the currently registered Companion Brain
@@ -565,19 +568,36 @@ func (d *Daemon) handleCompanionBrain(w http.ResponseWriter, r *http.Request) {
 	if info.Epoch == "" {
 		info.Epoch = d.companionEpoch()
 	}
-	if err != nil || info.ReplyID == "" {
-		info.OwnWorking = false
-		info.Phase = companionBrainPhaseIdle
-		info.RunningSubagents = 0
-		info.RunningExecJobs = 0
-	} else {
+	act := normalizeBrainActivity(companionBrainActivity{})
+	if err == nil {
+		brainID, gen, ticket := d.companionBrainIdentity()
+		act = d.computeBrainActivity(info.ReplyID, nil)
+		if brainID == info.ReplyID {
+			d.publishBrainActivityIfCurrent(brainID, gen, ticket, act)
+		}
+		if brainID != "" || gen != 0 {
+			// Read the published activity and its stream cursor together. A newer
+			// observation or handoff may have superseded this computation.
+			h := &d.companionBrainStates
+			h.mu.Lock()
+			act = normalizeBrainActivity(h.activity)
+			seq := h.seq
+			info.ActivitySeq = &seq
+			h.mu.Unlock()
+			if info.ReplyID != act.replyID {
+				// A handoff superseded the callback's session metadata too.
+				info = CompanionBrainInfo{Epoch: info.Epoch, ReplyID: act.replyID, Ready: act.replyID != "", ActivitySeq: &seq}
+			}
+		} else if info.ReplyID == "" {
+			seq, _ := d.companionBrainStates.current()
+			info.ActivitySeq = &seq
+		}
 		info.Unread = d.companionBrainUnread.count(info.ReplyID)
-		act := d.computeBrainActivity(info.ReplyID, nil)
-		info.OwnWorking = act.ownWorking
-		info.Phase = act.phase
-		info.RunningSubagents = act.runningSubagents
-		info.RunningExecJobs = act.runningExecJobs
 	}
+	info.OwnWorking = act.ownWorking
+	info.Phase = act.phase
+	info.RunningSubagents = act.runningSubagents
+	info.RunningExecJobs = act.runningExecJobs
 	if !local {
 		// The messenger never reads the ws session key; a remote viewer does
 		// not receive the credential of the hosted lead.
