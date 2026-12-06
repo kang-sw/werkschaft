@@ -76,8 +76,10 @@ type codexResetCacheEntry struct {
 }
 
 type codexResetGetCall struct {
-	done chan struct{}
-	resp codexResetCreditsResponse
+	identity codexSlotIdentity
+	epoch    uint64
+	done     chan struct{}
+	resp     codexResetCreditsResponse
 }
 
 type codexRedeemKey struct {
@@ -95,6 +97,7 @@ type codexRedeemIdentityKey struct {
 // bindings, per-slot GET coalescing, and per-(slot_id, credit_id) consume locks.
 // Guarded by planUsageStore.mu; never persisted to plan-usage.json or SQLite.
 type codexResetState struct {
+	epoch           uint64
 	ttl             time.Duration
 	entries         map[string]codexResetCacheEntry
 	boundIdentities map[string]codexSlotIdentity
@@ -128,6 +131,8 @@ func (s *planUsageStore) invalidateCodexResetsLocked(validCodexSlots map[string]
 	if s == nil {
 		return
 	}
+	s.codexResets.epoch++
+	s.codexResets.getInFlight = nil
 	for slotID, entry := range s.codexResets.entries {
 		if validCodexSlots != nil && slotID != wscred.DefaultAccountSlotID && !validCodexSlots[slotID] {
 			delete(s.codexResets.entries, slotID)
@@ -228,6 +233,8 @@ func (s *planUsageStore) getCodexResetCredits(ctx context.Context, slotID string
 
 	if authErrCode != "" {
 		s.mu.Lock()
+		s.codexResets.epoch++
+		s.codexResets.getInFlight = nil
 		delete(s.codexResets.entries, id)
 		delete(s.codexResets.boundIdentities, id)
 		s.mu.Unlock()
@@ -258,7 +265,8 @@ func (s *planUsageStore) getCodexResetCredits(ctx context.Context, slotID string
 			return resp, nil
 		}
 	}
-	if call, ok := s.codexResets.getInFlight[id]; ok {
+	identity := codexSlotIdentity{configDir: configDir, accountMatch: creds.MatchToken}
+	if call, ok := s.codexResets.getInFlight[id]; ok && call.identity.configDir == identity.configDir && call.identity.accountMatch == identity.accountMatch && call.epoch == s.codexResets.epoch {
 		s.mu.Unlock()
 		select {
 		case <-call.done:
@@ -272,7 +280,7 @@ func (s *planUsageStore) getCodexResetCredits(ctx context.Context, slotID string
 			}, nil
 		}
 	}
-	call := &codexResetGetCall{done: make(chan struct{})}
+	call := &codexResetGetCall{done: make(chan struct{}), identity: identity, epoch: s.codexResets.epoch}
 	if s.codexResets.getInFlight == nil {
 		s.codexResets.getInFlight = map[string]*codexResetGetCall{}
 	}
@@ -301,7 +309,7 @@ func (s *planUsageStore) getCodexResetCredits(ctx context.Context, slotID string
 	call.resp = resp
 
 	s.mu.Lock()
-	if !s.closed {
+	if !s.closed && s.codexResets.getInFlight[id] == call && call.epoch == s.codexResets.epoch {
 		if resp.ErrorCode == "" {
 			if s.codexResets.entries == nil {
 				s.codexResets.entries = map[string]codexResetCacheEntry{}
@@ -744,6 +752,9 @@ func (s *planUsageStore) consumeCodexResetCredit(ctx context.Context, slotID, cr
 	}
 
 	s.mu.Lock()
+	// Fence pre-mutation GETs before fetching the post-redemption snapshot.
+	s.codexResets.epoch++
+	s.codexResets.getInFlight = nil
 	delete(s.codexResets.redeemReqIDs, reqKey)
 	if entry, ok := s.codexResets.entries[id]; ok {
 		entry.stale = true

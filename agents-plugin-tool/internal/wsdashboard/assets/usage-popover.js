@@ -365,7 +365,7 @@
       if (!rmUi || rmUi.backdrop.parentNode !== popover) {
         rmUi = buildResetModalDom(function () { if (!rmState.consumingCreditId) fetchCodexResets(rmState.slotId, true); }, function () { closeResetsModal(true); });
         if (rmHoldDelegate && rmHoldDelegate.destroy) rmHoldDelegate.destroy();
-        rmHoldDelegate = wireResetModal(doc, rmUi, rmState, tr, function () { renderResetModal(rmUi, rmState); }, consumeCodexReset, function () { closeResetsModal(true); });
+        rmHoldDelegate = wireResetModal(doc, rmUi, rmState, tr, renderResetModalSafe, consumeCodexReset, function () { closeResetsModal(true); });
         popover.appendChild(rmUi.backdrop);
       }
       rmState.open = true; rmState.slotId = slotId || "default"; rmState.slotLabel = slotName || "Codex";

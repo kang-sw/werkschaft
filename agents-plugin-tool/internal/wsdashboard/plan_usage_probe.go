@@ -2,9 +2,11 @@ package wsdashboard
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -316,7 +318,7 @@ func (s *planUsageStore) loadCodexAuthCredentials(configDir string) (codexAuthCr
 	return codexAuthCredentials{
 		AccessToken: auth.Tokens.Access,
 		AccountID:   auth.Tokens.Account,
-		MatchToken:  wscred.AccountMatchToken(auth.Tokens.Account),
+		MatchToken:  codexCredentialIdentity(auth.Tokens.Account, auth.Tokens.Access),
 		ConfigDir:   configDir,
 	}, ""
 }
@@ -426,4 +428,13 @@ func (s *planUsageStore) readUsageResponse(req *http.Request) (usageHTTPResponse
 		return usageHTTPResponse{}, errPlanUsage
 	}
 	return body, nil
+}
+
+// Without an upstream account ID, bind RAM-only reset state to the credential
+// bytes. This fingerprint is never serialized or used as a credential.
+func codexCredentialIdentity(account, access string) string {
+	if account != "" {
+		return wscred.AccountMatchToken(account)
+	}
+	return fmt.Sprintf("credential:%x", sha256.Sum256([]byte(access)))
 }

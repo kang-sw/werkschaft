@@ -375,30 +375,7 @@ async function pressBtn(page, locator) {
       await dlg.locator('.up-rm-msg.is-hint').waitFor({ state: 'visible' });
       assert.equal(requests.filter(r => r.path.includes('/consume')).length, 0);
 
-      // Pointerleave mid-hold cancels cleanly.
-      await pressBtn(page, btn1);
-      await page.clock.runFor(450);
-      await page.mouse.move(4, 4);
-      await page.clock.runFor(200);
-      await page.mouse.up();
-      assert.equal(requests.filter(r => r.path.includes('/consume')).length, 0);
-
-      // Window blur mid-hold cancels cleanly.
-      await pressBtn(page, btn1);
-      await page.clock.runFor(450);
-      await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-      await page.mouse.up();
-      assert.equal(requests.filter(r => r.path.includes('/consume')).length, 0);
-
-      // Escape mid-hold cancels hold WITHOUT closing modal or popover!
-      await pressBtn(page, btn1);
-      await page.clock.runFor(450);
-      await page.keyboard.press('Escape');
-      await page.mouse.up();
-      assert.equal(await dlg.isVisible(), true, 'Escape during hold keeps modal open');
-      assert.equal(await pop.isVisible(), true, 'Escape during hold keeps popover open');
-      assert.equal(requests.filter(r => r.path.includes('/consume')).length, 0);
-
+      // Direct retry after early release must complete exactly one POST.
       // Error outcome 409 reset_credits_not_loaded re-fetches GET snapshot automatically.
       const beforeGets = getCount;
       nextConsumeMode = 'not_loaded';
@@ -407,6 +384,32 @@ async function pressBtn(page, locator) {
       await page.mouse.up();
       await page.waitForFunction(() => document.querySelector('.up-rm-msg')?.textContent.includes('Account credentials changed'));
       assert.equal(getCount, beforeGets + 1, 'reset_credits_not_loaded triggers automatic re-fetch');
+      assert.equal(requests.filter(r => r.path.includes('/consume')).length, 1);
+
+      // Pointerleave mid-hold cancels cleanly.
+      await pressBtn(page, btn1);
+      await page.clock.runFor(450);
+      const headerBox = await dlg.locator('.up-rm-title').boundingBox();
+      await page.mouse.move(headerBox.x + 3, headerBox.y + 3);
+      await page.clock.runFor(200);
+      await page.mouse.up();
+      assert.equal(requests.filter(r => r.path.includes('/consume')).length, 1);
+
+      // Window blur mid-hold cancels cleanly.
+      await pressBtn(page, btn1);
+      await page.clock.runFor(450);
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      await page.mouse.up();
+      assert.equal(requests.filter(r => r.path.includes('/consume')).length, 1);
+
+      // Escape mid-hold cancels hold WITHOUT closing modal or popover!
+      await pressBtn(page, btn1);
+      await page.clock.runFor(450);
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      assert.equal(await dlg.isVisible(), true, 'Escape during hold keeps modal open');
+      assert.equal(await pop.isVisible(), true, 'Escape during hold keeps popover open');
+      assert.equal(requests.filter(r => r.path.includes('/consume')).length, 1);
 
       // Non-redeemed outcome: nothingToReset preserves credit and warns user.
       nextConsumeMode = 'nothing';
