@@ -117,3 +117,58 @@ test("mounted controls restore chrome and stage swatch, then save live changes",
   view.dispatchEvent(new Event("resize"));
   assert.equal(node("studioApp").style.getPropertyValue("--chat-w"), "256px");
 });
+
+for (const activeTab of ["calibration", "sm"] as const) for (const earlyChoice of [false, true]) {
+  test("pending " + activeTab + " tab survives early saves; early choice=" + earlyChoice, () => {
+    const storage = memory();
+    saveLayout(() => storage, { ...sample, activeTab });
+    const view = Object.assign(new EventTarget(), {
+      innerWidth: 1200, localStorage: storage,
+      location: { href: "https://studio.test/companion/studio" },
+    });
+    const drawer = { dataset: { drawerMode: "timeline-v2" }, classList: { contains: () => true } };
+    const tabs = new EventTarget();
+    const explorer = Object.assign(new EventTarget(), { open: false });
+    const widths = new Map<string, string>();
+    const app = { classList: { contains: () => true },
+      style: { setProperty: (k: string, v: string) => { widths.set(k, v); },
+        getPropertyValue: (k: string) => widths.get(k) ?? "" } };
+    const chooseTab = (tab: string) => {
+      drawer.dataset.drawerMode = tab === "timeline" ? "timeline-v2" : tab;
+      const event = new Event("click");
+      Object.defineProperty(event, "target", { value: { closest: () => ({ dataset: { drawerTab: tab } }) } });
+      tabs.dispatchEvent(event);
+    };
+    const doc = {
+      defaultView: view,
+      getElementById: (id: string) => ({ studioApp: app, studioDrawer: drawer, drawerTabs: tabs,
+        studioExplorer: explorer } as Record<string, unknown>)[id] ?? null,
+      querySelector: (selector: string) => ({ click: () => chooseTab(selector.includes("calibration") ? "calibration" : "sm") }),
+    } as unknown as Document;
+    const mounted = mountStudioLayout(doc);
+    // No pack completion: simulate pagehide, resizing, and an explorer toggle
+    // while the model is still loading (or has failed to load).
+    view.dispatchEvent(new Event("pagehide"));
+    assert.equal(readLayout(() => storage, 1200)?.activeTab, activeTab);
+    view.innerWidth = 320;
+    view.dispatchEvent(new Event("resize"));
+    explorer.open = true;
+    explorer.dispatchEvent(new Event("toggle"));
+    assert.equal(readLayout(() => storage, 320)?.activeTab, activeTab);
+    assert.equal(readLayout(() => storage, 320)?.chatWidth, 256);
+    if (earlyChoice) {
+      chooseTab("timeline");
+      mounted.restoreTab();
+      assert.equal(drawer.dataset.drawerMode, "timeline-v2");
+      assert.equal(readLayout(() => storage, 320)?.activeTab, "timeline");
+      return;
+    }
+    mounted.restoreTab();
+    assert.equal(drawer.dataset.drawerMode, activeTab);
+    chooseTab("timeline");
+    view.dispatchEvent(new Event("pagehide"));
+    assert.equal(readLayout(() => storage, 320)?.activeTab, "timeline");
+    mounted.restoreTab();
+    assert.equal(drawer.dataset.drawerMode, "timeline-v2", "hydration only applies once");
+  });
+}

@@ -66,6 +66,10 @@ export function mountStudioLayout(doc: Document = document) {
     toggle("btnPipToggle", expanded("btnPipToggle"), !saved.pipCollapsed);
     backdrop.set(saved.background);
   }
+  // Model loading may delay pack/tab hydration indefinitely. Early chrome saves
+  // and pagehide must retain the saved tab until hydration or an explicit choice.
+  let pendingTab = saved?.activeTab;
+  let tabRestored = false;
   let last = "";
   const persist = () => {
     const mode = drawer?.dataset.drawerMode;
@@ -74,7 +78,7 @@ export function mountStudioLayout(doc: Document = document) {
       chatCollapsed: !!app?.classList.contains("rsa-chat-collapsed"),
       inspectorOpen: expanded("btnInspectorToggle"),
       drawerExpanded: !!drawer?.classList.contains("rs-drawer-expanded"),
-      activeTab: mode === "sm" || mode === "calibration" ? mode : "timeline",
+      activeTab: pendingTab ?? (mode === "sm" || mode === "calibration" ? mode : "timeline"),
       explorerOpen: !!explorer?.open, pipVisible: !el("pipCard")?.hidden,
       pipCollapsed: !expanded("btnPipToggle"), grid: checked("btnGridToggle"),
       jointDots: checked("btnJointDots"), background: backdrop.id(),
@@ -88,6 +92,13 @@ export function mountStudioLayout(doc: Document = document) {
     const node = el(id);
     if (node) observer?.observe(node, { attributes: true, attributeFilter: ["class", "style", "hidden", "open", "aria-expanded", "aria-checked", "data-drawer-mode"] });
   }
+  el("drawerTabs")?.addEventListener("click", event => {
+    const tab = (event.target as HTMLElement).closest?.<HTMLElement>("[data-drawer-tab]")?.dataset.drawerTab;
+    if (tab !== "timeline" && tab !== "calibration" && tab !== "sm") return;
+    pendingTab = undefined;
+    tabRestored = true;
+    persist();
+  });
   backdrop.subscribe(persist);
   explorer?.addEventListener("toggle", persist);
   view.addEventListener?.("pagehide", persist);
@@ -95,10 +106,11 @@ export function mountStudioLayout(doc: Document = document) {
     const width = parseFloat(app?.style.getPropertyValue("--chat-w") || "344");
     app?.style.setProperty("--chat-w", clampChatWidth(width, view.innerWidth) + "px");
   });
-  let tabRestored = false;
   return { restoreTab() {
     if (tabRestored) return;
     tabRestored = true;
     if (saved && !new URL(view.location.href).searchParams.has("tab")) doc.querySelector<HTMLElement>('[data-drawer-tab="' + saved.activeTab + '"]')?.click();
+    pendingTab = undefined;
+    persist();
   } };
 }
