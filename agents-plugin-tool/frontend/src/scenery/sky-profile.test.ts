@@ -27,9 +27,9 @@ test('VRAM includes four RGBA8 targets per enabled unit and every 3D noise mip',
   const full = estimateSkyVramBytes('full'), rail = estimateSkyVramBytes('rail-compact');
   assert.equal(estimateNoise3DBytes(64), (64 ** 3 + 32 ** 3 + 16 ** 3 + 8 ** 3 + 4 ** 3 + 2 ** 3 + 1) * 4);
   assert.equal(estimateNoise3DBytes(32), (32 ** 3 + 16 ** 3 + 8 ** 3 + 4 ** 3 + 2 ** 3 + 1) * 4);
-  assert.equal(full.totalBytes, 41 * 1024 ** 2 + estimateNoise3DBytes(64));
-  assert.equal(rail.totalBytes, 41 * 1024 ** 2 / 4 + estimateNoise3DBytes(32));
-  assert.ok(full.totalMiB > 42 && full.totalMiB < 43);
+  assert.equal(full.totalBytes, 25 * 1024 ** 2 + estimateNoise3DBytes(64));
+  assert.equal(rail.totalBytes, 25 * 1024 ** 2 / 4 + estimateNoise3DBytes(32));
+  assert.ok(full.totalMiB > 26 && full.totalMiB < 27);
   assert.ok(rail.totalMiB <= 12);
   assert.ok(1 - rail.totalBytes / full.totalBytes >= 0.70);
   const cirrus = resolveSkyProfile('rail-compact', ['cirrus']);
