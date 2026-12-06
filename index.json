@@ -479,11 +479,11 @@
     "261204-research-werk-cost-efficient-multitier-memory-architecture": {
       "registered_at": "2026-12-04T07:25:08Z"
     },
-    "261205-feat-ws-insights-two-layer-and-personal-report": {
-      "registered_at": "2026-12-05T10:29:13Z"
-    },
     "261205-research-exec-resource-governor-and-remote-sys-lock": {
       "registered_at": "2026-12-05T13:44:13Z"
+    },
+    "261206-feat-rig-studio-skeletal-trace-capture": {
+      "registered_at": "2026-12-06T00:07:51Z"
     }
   }
 }
