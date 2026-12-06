@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -264,5 +265,105 @@ func TestInsightsEditorialCombinedWarningsIdempotent(t *testing.T) {
 	w := e.Sections[0].Items[0].Body.Warnings
 	if len(w) != 2 || w[0].Code != "editorial_normalized" || w[1].Code != "unverified_number" {
 		t.Fatal(w)
+	}
+}
+
+func TestInsightsEditorialIsolatedStructuralWarnings(t *testing.T) {
+	section := func(id string) insightsEditorialSection {
+		return insightsEditorialSection{ID: id, Summary: insightsPassage{Text: "Usable observation"}}
+	}
+	for _, tc := range []struct {
+		name     string
+		sections []insightsEditorialSection
+		ids      string
+	}{
+		{"reorder", []insightsEditorialSection{section("02"), section("01")}, "01,02"},
+		{"duplicate", []insightsEditorialSection{section("01"), section("01")}, "01"},
+		{"invalid", []insightsEditorialSection{section("01"), section("99")}, "01"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := insightsEditorial{Sections: tc.sections}
+			if err := normalizeInsightsEditorial(&e, insightsEvidencePack{}); err != nil {
+				t.Fatal(err)
+			}
+			ids := []string{}
+			for _, s := range e.Sections {
+				ids = append(ids, s.ID)
+			}
+			if strings.Join(ids, ",") != tc.ids {
+				t.Fatal("unexpected sections", ids)
+			}
+			assertInsightsCorrectionOnly(t, e.Sections[0].Summary)
+		})
+	}
+	t.Run("empty item", func(t *testing.T) {
+		s := section("01")
+		s.Items = []insightsEditorialItem{{}, {Body: insightsPassage{Text: "Surviving item"}}}
+		e := insightsEditorial{Sections: []insightsEditorialSection{s}}
+		if err := normalizeInsightsEditorial(&e, insightsEvidencePack{}); err != nil {
+			t.Fatal(err)
+		}
+		got := e.Sections[0]
+		if len(got.Items) != 1 || got.Items[0].Body.Text != "Surviving item" {
+			t.Fatal(got)
+		}
+		assertInsightsCorrectionOnly(t, got.Summary)
+		if len(got.Items[0].Body.Warnings) != 0 {
+			t.Fatal("unrelated warning")
+		}
+	})
+	t.Run("empty loop", func(t *testing.T) {
+		s := section("03")
+		s.Loop = []insightsPassage{{}, {Text: "Surviving loop"}}
+		e := insightsEditorial{Sections: []insightsEditorialSection{s}}
+		if err := normalizeInsightsEditorial(&e, insightsEvidencePack{}); err != nil {
+			t.Fatal(err)
+		}
+		got := e.Sections[0]
+		if len(got.Loop) != 1 || got.Loop[0].Text != "Surviving loop" {
+			t.Fatal(got)
+		}
+		assertInsightsCorrectionOnly(t, got.Summary)
+		if len(got.Loop[0].Warnings) != 0 {
+			t.Fatal("unrelated warning")
+		}
+	})
+}
+
+func TestInsightsEditorialIsolatedEvidenceWarnings(t *testing.T) {
+	valid := insightsEvidence{ID: "valid", Quote: "Authentic excerpt"}
+	excess := []insightsEvidence{}
+	for i := 0; i < 25; i++ {
+		excess = append(excess, insightsEvidence{ID: fmt.Sprintf("e%02d", i), Quote: "Authentic excerpt"})
+	}
+	for _, tc := range []struct {
+		name     string
+		evidence []insightsEvidence
+		count    int
+		last     string
+	}{
+		{"invalid", []insightsEvidence{{ID: "", Quote: "Invalid excerpt"}, valid}, 1, "valid"},
+		{"duplicate", []insightsEvidence{valid, {ID: "valid", Quote: "Duplicate excerpt"}}, 1, "valid"},
+		{"excess", excess, 24, "e23"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pack := insightsEvidencePack{Evidence: tc.evidence}
+			e := insightsEditorial{Sections: []insightsEditorialSection{{ID: "01", Summary: insightsPassage{Text: "Usable observation"}}}}
+			if err := normalizeInsightsEditorial(&e, pack); err != nil {
+				t.Fatal(err)
+			}
+			got := normalizeInsightsEvidence(pack.Evidence)
+			if len(got) != tc.count || got[len(got)-1].ID != tc.last || got[0].Quote != "Authentic excerpt" {
+				t.Fatal(got)
+			}
+			assertInsightsCorrectionOnly(t, e.Sections[0].Summary)
+		})
+	}
+}
+
+func assertInsightsCorrectionOnly(t *testing.T, p insightsPassage) {
+	t.Helper()
+	if len(p.Warnings) != 1 || p.Warnings[0].Code != "editorial_normalized" || p.Warnings[0].Token != "Unsupported editorial content omitted" {
+		t.Fatalf("expected only fixed correction marker: %+v", p.Warnings)
 	}
 }
