@@ -15,7 +15,10 @@ func (b *Bridge) initAccount() error {
 	var err error
 	cf := b.deploy.opts
 	b.account, err = NewAccountManager(AccountOptions{Store: b.opts.Store, HTTPClient: b.opts.HTTPClient,
-		VerifyBudget: cf.VerifyBudget, Now: cf.Now, Sleep: cf.Sleep, OnConnect: func(ctx context.Context, c ServeConfig) error {
+		VerifyBudget: cf.VerifyBudget, Now: cf.Now, Sleep: cf.Sleep,
+		OnRevokeDevice: func(ctx context.Context, d PairedDevice) error {
+			return b.call(ctx, func() error { return b.deletePairedDevice(d) })
+		}, OnConnect: func(ctx context.Context, c ServeConfig) error {
 			return b.call(ctx, func() error { return b.resetRemote(c) })
 		}})
 	return err

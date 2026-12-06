@@ -140,7 +140,7 @@ func (m *AccountManager) certifyPairingDevice(ctx context.Context, client PairCl
 	// Refresh synchronously when it cannot deadlock the bridge actor. A current
 	// lifecycle operation otherwise owns synchronization; Run also receives wake.
 	if m.op.TryLock() {
-		err = m.syncLocked(ctx)
+		err = m.syncRosterLocked(ctx)
 		m.publish(err)
 		m.op.Unlock()
 		if err != nil {

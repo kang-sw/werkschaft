@@ -103,6 +103,7 @@ type BridgeStore struct {
 	cfDeploy      CFDeployMetadata
 	account       accountStored
 	pairingScopes map[string]pairingChoice
+	slotGrants    map[string]slotGrantRow
 	devices       map[string]PairedDevice
 	watermarks    map[string]uint64
 	reads         atomic.Int64
@@ -177,7 +178,7 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	// This table is additive and must also be created when opening a v1 store
 	// created by an older binary. Keep user_version and bridge_serve unchanged.
 	if err = s.delta(func(tx *sql.Tx) error {
-		_, e := tx.Exec(bridgeCFDeploySchema + bridgePWASchema + bridgeAccountSchema + bridgePairingScopeSchema)
+		_, e := tx.Exec(bridgeCFDeploySchema + bridgePWASchema + bridgeAccountSchema + bridgePairingScopeSchema + bridgeSlotGrantSchema)
 		return e
 	}); err != nil {
 		return nil, err
@@ -189,6 +190,9 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 		return nil, err
 	}
 	if err = s.restorePairingScopes(); err != nil {
+		return nil, err
+	}
+	if err = s.restoreSlotGrants(); err != nil {
 		return nil, err
 	}
 	if s.host.HostID == "" {
@@ -740,16 +744,26 @@ func (s *BridgeStore) DeleteDevice(id string) error {
 	if s.closed {
 		return ErrClosed
 	}
-	if _, ok := s.devices[id]; !ok {
+	d, exists := s.devices[id]
+	slot := d.SlotID
+	if !exists {
+		slot = id
+	}
+	_, hasGrant := s.slotGrants[slot]
+	if !exists && !hasGrant {
 		return nil
 	}
 	if err := s.delta(func(tx *sql.Tx) error {
-		_, e := tx.Exec("DELETE FROM bridge_devices WHERE device_id=?", id)
-		return e
+		if _, err := tx.Exec("DELETE FROM bridge_devices WHERE device_id=?", id); err != nil {
+			return err
+		}
+		_, err := tx.Exec("DELETE FROM bridge_slot_grants WHERE slot_id=?", slot)
+		return err
 	}); err != nil {
 		return err
 	}
 	delete(s.devices, id)
+	delete(s.slotGrants, slot)
 	return nil
 }
 

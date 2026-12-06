@@ -13,12 +13,13 @@ import (
 )
 
 type AccountOptions struct {
-	Store        *BridgeStore
-	HTTPClient   *http.Client
-	VerifyBudget time.Duration
-	Now          func() time.Time
-	Sleep        func(context.Context, time.Duration) error
-	OnConnect    func(context.Context, ServeConfig) error
+	Store          *BridgeStore
+	HTTPClient     *http.Client
+	VerifyBudget   time.Duration
+	Now            func() time.Time
+	Sleep          func(context.Context, time.Duration) error
+	OnConnect      func(context.Context, ServeConfig) error
+	OnRevokeDevice func(context.Context, PairedDevice) error
 }
 type AccountSubjectView struct {
 	SubjectID  string `json:"subject_id"`
@@ -152,6 +153,12 @@ func accountPublic(key ed25519.PrivateKey) string {
 // Run belongs to the bridge lifecycle. Persisted enrollments resume on start;
 // both enrollment and roster synchronization stop and join on bridge shutdown.
 func (m *AccountManager) Run(ctx context.Context) {
+	// A persisted member reconciles even if its first network sync is unavailable.
+	m.op.Lock()
+	if m.opts.Store.accountState().State == "member" {
+		m.publish(m.reconcileSlotsLocked(ctx))
+	}
+	m.op.Unlock()
 	for ctx.Err() == nil {
 		s := m.Status()
 		if s.State != "enrolling" && s.State != "member" {

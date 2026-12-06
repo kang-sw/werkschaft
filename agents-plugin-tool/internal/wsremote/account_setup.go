@@ -246,6 +246,15 @@ func (m *AccountManager) Sync(ctx context.Context) (err error) {
 	return m.syncLocked(ctx)
 }
 func (m *AccountManager) syncLocked(ctx context.Context) error {
+	if err := m.syncRosterLocked(ctx); err != nil {
+		return err
+	}
+	return m.reconcileSlotsLocked(ctx)
+}
+
+// Pairing runs on the bridge actor and must never call back into that actor.
+// It refreshes the roster here and wakes Run for slot reconciliation.
+func (m *AccountManager) syncRosterLocked(ctx context.Context) error {
 	if m.historyErr != nil {
 		return m.historyErr
 	}

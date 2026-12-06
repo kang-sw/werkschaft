@@ -1226,32 +1226,7 @@ func (b *Bridge) RevokeDevice(ctx context.Context, deviceID string) error {
 				return err
 			}
 		}
-		if err := b.opts.Mailbox.RevokeClient(deviceID); err != nil {
-			return err
-		}
-		rows, err := b.opts.Mailbox.ListPendingOutbox(deviceID, 0)
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			if err := b.opts.Mailbox.AckOutbox(row.Seq); err != nil {
-				return err
-			}
-			delete(b.retries, row.Seq)
-			delete(b.pushed, row.Seq)
-		}
-		if err := b.opts.Store.DeleteDevice(deviceID); err != nil {
-			return err
-		}
-		b.mu.Lock()
-		delete(b.online, d.SlotID)
-		b.mu.Unlock()
-		for key, flight := range b.flights {
-			if flight.row.ClientID == deviceID {
-				delete(b.flights, key)
-			}
-		}
-		return nil
+		return b.deletePairedDevice(d)
 	})
 }
 
