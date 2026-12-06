@@ -11,10 +11,10 @@ import { recordingSkyGL } from "./testing/sky-gl.ts";
 import { recordingGL } from "./testing/recording-gl.ts";
 
 test("legacy presets select exactly the existing rail-compact layer mapping and allocation sequence", () => {
-  for (const preset of ["ocean", "cloud", "meadow", "city", "forest", "earth", "midwater"] as const) {
+  for (const preset of ["ocean", "cloud", "meadow", "city", "forest", "earth"] as const) {
     const a = recordingSkyGL(), b = recordingSkyGL();
     const legacy = createStageSky(a.gl), direct = createStageSky(b.gl);
-    const key = preset === "earth" || preset === "midwater" ? null : preset === "cloud" ? "cirrus" : "ground";
+    const key = preset === "earth" ? null : preset === "cloud" ? "cirrus" : "ground";
     assert.equal(skyProfileKey(preset), key);
     legacy.applyWeatherState({ seed: 817, weather: "snow" }); direct.applyWeatherState({ seed: 817, weather: "snow" });
     legacy.setPreset(preset);

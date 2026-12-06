@@ -9,9 +9,8 @@ import * as meadow from "./shader-meadow.ts";
 import * as city from "./shader-city.ts";
 import * as forest from "./shader-forest.ts";
 import * as earth from "./shader-earth.ts";
-import { MIDWATER_FRAG, FISH_VERT, FISH_FRAG, fishGeometry } from "./shader-midwater.ts";
 
-export type Preset = "ocean" | "midwater" | "meadow" | "city" | "cloud" | "forest" | "earth";
+export type Preset = "ocean" | "meadow" | "city" | "cloud" | "forest" | "earth";
 export interface Frame {
   w: number;
   h: number;
@@ -199,12 +198,6 @@ export function createRenderer(gl: WebGL2RenderingContext) {
     switch (preset) {
       case "ocean": return base(FRAG_OCEAN);
       case "cloud": return base(FRAG_CLOUD);
-      case "midwater": {
-        const fish = fishGeometry();
-        return layered(base(MIDWATER_FRAG), [
-          mesh(FISH_VERT, FISH_FRAG, fish.vertices, [3], fish.indices, fish.instances.length / 4, fish.instances),
-        ]);
-      }
       case "meadow": {
         const d = geometry.generateMeadowInstances();
         const grass = geometry.buildGrassBladeMesh(), flower = geometry.buildFlowerMesh();

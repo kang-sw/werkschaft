@@ -8,7 +8,7 @@ import type { Frame, Preset } from "./renderer.ts";
 
 export type SkyProfileKey = "ground" | "cirrus" | null;
 export function skyProfileKey(preset: Preset): SkyProfileKey {
-  return preset === "midwater" || preset === "earth" ? null : preset === "cloud" ? "cirrus" : "ground";
+  return preset === "earth" ? null : preset === "cloud" ? "cirrus" : "ground";
 }
 export const precipitationActive = (e: SkyEnvironmentFrame | null) =>
   !!e && e.precipEnabled && e.precipType > 0 && e.precipIntensity > 0.01;
