@@ -90,16 +90,35 @@ jobs:
       # commit has no green ws-mcp CI run publishes nothing. A branch push
       # starts no ws-mcp CI run, so the ship flow dispatches one on the
       # release branch head it tags. Every job must succeed, except the two
-      # opt-in long legs may be skipped. Ship enforces success for those too
+      # opt-in long legs and conditionally omitted desktop legs may be skipped. Ship enforces success for those too
       # when the owner requests long tests.
       - name: Require green ws-mcp CI on the tagged commit
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Keep required shard names in sync with the CI full_matrix.
+          predicate='
+            .jobs as $jobs |
+            def success($name): any($jobs[]; .name == $name and .conclusion == "success");
+            def desktop_name: . == "desktop tests" or . == ("desktop tests (" + "$" + "{{ matrix.os }}" + ")") or
+              . == "desktop tests (macos-latest)" or . == "desktop tests (windows-latest)" or . == "desktop tests (ubuntu-latest)";
+            (["select test matrix", "desktop change detection", "go test (ubuntu-latest, lite)"] +
+              (["mcp","ws-mcp","wsagent","wsdashboard-0","wsdashboard-1","rest-0","rest-1","rest-2"] | map("go test (ubuntu-latest, " + . + ")")) +
+              (["mcp-0","mcp-1","mcp-2","mcp-3","ws-mcp-0","ws-mcp-1","wsagent-0","wsagent-1","wsdashboard-0","wsdashboard-1","wsdashboard-2","wsdashboard-3","rest-0","rest-1","rest-2"] | map("go test (windows-latest, " + . + ")"))
+            ) as $required |
+            all($required[]; success(.)) and
+            ((all(["macos-latest","windows-latest","ubuntu-latest"][]; success("desktop tests (" + . + ")"))) or
+              (any($jobs[]; (.name | desktop_name) and .conclusion == "skipped") and
+               all($jobs[] | select(.name | desktop_name); .conclusion == "skipped"))) and
+            all($jobs[]; .conclusion == "success" or
+              (.conclusion == "skipped" and
+                (.name == "go test (ubuntu-latest, long)" or .name == "go test (windows-latest, long)" or
+                  ((.name | desktop_name) and success("desktop change detection")))))
+          '
           green=0
           for id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ws-mcp-ci.yml/runs?head_sha=${GITHUB_SHA}&status=success" --jq '.workflow_runs[].id'); do
-            ran=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs" --jq '.jobs | any(.name == "go test (ubuntu-latest, lite)") and any(.name == "go test (ubuntu-latest, mcp)") and all(.conclusion == "success" or (.conclusion == "skipped" and (.name == "go test (ubuntu-latest, long)" or .name == "go test (windows-latest, long)")))')
+            ran=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs?per_page=100" --jq "$predicate")
             if [ "$ran" = "true" ]; then green=1; break; fi
           done
           if [ "$green" -lt 1 ]; then
