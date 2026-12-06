@@ -24,6 +24,10 @@ func occupiedMergeSnapshot(t *testing.T, root string) map[string][]byte {
 		if err != nil || entry.IsDir() {
 			return err
 		}
+		// Cooperative flock infrastructure persists after unlock; it is not Git state.
+		if path == filepath.Join(root, ".git", "ws-repo-git-tx.lock") {
+			return nil
+		}
 		data, err := os.ReadFile(path)
 		if err == nil {
 			rel, relErr := filepath.Rel(root, path)
