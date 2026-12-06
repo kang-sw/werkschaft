@@ -302,7 +302,8 @@ func (r *Resolver) Unset(itemKey string, setOpts SetOptions) error {
 // deleteOverrideInFile removes overrides[key] from the config file at path
 // through the shared locked writer. A missing key or missing file is a no-op
 // that writes nothing; a missing file also creates no directory or lock file.
-func deleteOverrideInFile(path, itemKey string) error {
+func deleteOverrideInFile(path, itemKey string) (result error) {
+	defer func() { scalarWritten(itemKey, result) }()
 	if !configFileExists(path) {
 		return nil
 	}
@@ -336,11 +337,17 @@ func (r *Resolver) GetBool(sessionKey, itemKey string) (bool, Scope, error) {
 // setOverrideInFileRMW sets overrides[key] to transform(current value) through
 // the shared locked writer, so the new value may depend on the current one
 // (for example an integer increment). current is "" when the key is absent.
-func setOverrideInFileRMW(path, itemKey string, transform func(current string) string) error {
+func setOverrideInFileRMW(path, itemKey string, transform func(current string) string) (result error) {
+	defer func() { scalarWritten(itemKey, result) }()
 	_, err := updateConfigFile(path, func(cfg *Config) error {
 		current, exists := cfg.Overrides[itemKey]
 		value := transform(current)
 		if exists && value == current && !hasOverrideMirror(itemKey) {
+			// Revalidate even a no-op save: the external resource named by a
+			// scalar (such as an executable) may have disappeared since saving.
+			if err := checkSet(itemKey, cfg.Overrides); err != nil {
+				return err
+			}
 			return errConfigUnchanged
 		}
 		before := maps.Clone(cfg.Overrides)

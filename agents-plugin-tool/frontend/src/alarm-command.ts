@@ -27,6 +27,7 @@ export type UserAlarmMountOptions = {
   translate?: TranslateFn;
   onOk?: (msg: string) => void;
   onWarn?: (msg: string) => void;
+  onArmedCount?: (armedCount: number) => void;
   focusComposer?: () => void;
   formatTime?: (iso: string) => string;
 };
@@ -191,6 +192,7 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
   const t = opts.translate ?? defaultTranslate;
   const onOk = opts.onOk ?? (() => {});
   const onWarn = opts.onWarn ?? (() => {});
+  const onArmedCount = opts.onArmedCount;
   const formatTime = opts.formatTime ?? formatAlarmTimeDefault;
 
   const getRid = (): string => {
@@ -227,6 +229,7 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
   let sessionGen = 0;
   let getSeq = 0;
   let lastRev: number | null = null;
+  let lastReportedArmedCount: number | null = null;
   let alarms: AlarmRecord[] = [];
   let isOpen = false;
   let pendingCancelAll = false;
@@ -513,6 +516,18 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
     else openPopover(true);
   };
 
+  const reportArmedCount = (): void => {
+    if (!onArmedCount) return;
+    const count = alarms.length;
+    if (count === lastReportedArmedCount) return;
+    lastReportedArmedCount = count;
+    try {
+      onArmedCount(count);
+    } catch {
+      // Best-effort metadata observer.
+    }
+  };
+
   const applySnapshot = (nextAlarms: AlarmRecord[] | undefined, nextRev: number | undefined): void => {
     if (typeof nextRev === "number") {
       if (lastRev !== null && nextRev < lastRev) return;
@@ -522,6 +537,7 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
       alarms = nextAlarms.slice();
     }
     syncUI();
+    reportArmedCount();
   };
 
   const requestJson = async (
@@ -635,6 +651,9 @@ export function mountUserAlarms(opts: UserAlarmMountOptions = {}): UserAlarmHand
     renderRows();
     if (!destroyed) {
       syncUI();
+    }
+    if (lastReportedArmedCount !== null) {
+      reportArmedCount();
     }
   };
 

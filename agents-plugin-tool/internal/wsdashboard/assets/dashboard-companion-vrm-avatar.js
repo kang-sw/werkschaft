@@ -151,7 +151,7 @@
     const smoothedLook = { yaw: 0, pitch: 0, microYaw: 0, microPitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
     let forcedEyes, poseOwnership;
     const boneRotations = new Map();
-    let clipFollowQ, clipFollowEuler, clipFollowCur;
+    let clipFollowQ, clipFollowEuler;
     let phoneGaze = null;
     let keyboardReach = null, avatarSinkY = 0, deskArmLock = null;
     let bustAnchors = null;
@@ -177,6 +177,7 @@
         activeVrmaAction.stop();
         activeVrmaAction = null;
         activeVrmaKey = "";
+        S.clipRt?.suspend?.(false);
       }
       activeVrmaIsSentinel = false;
       activeVrmaClip = null;
@@ -297,9 +298,11 @@
       loader.register(parser => new VRMAnimationLoaderPlugin(parser));
       // Same S.scene can host overlapping parses; a counter orders them.
       const sceneAtStart = S.scene;
-      const seq = S.parseSeq = (S.parseSeq || 0) + 1;
+      let seq = S.parseSeq = (S.parseSeq || 0) + 1;
+      const isStale = () => S.disposed || S.contextLost || S.loadCancel.signal.aborted ||
+        !S.scene || S.scene !== sceneAtStart || S.parseSeq !== seq;
       const gltf = await loader.parseAsync(buffer.slice(0), "");
-      if (S.disposed || !S.scene || S.scene !== sceneAtStart || S.parseSeq !== seq) {
+      if (isStale()) {
         disposeVrmScene(gltf?.scene, VRMUtils);
         return;
       }
@@ -309,12 +312,20 @@
         throw new Error("Asset does not contain a valid VRM payload");
       }
 
-      C.vrmTextures?.downscaleVrmTextures(gltf.scene, { vrm: loaded });
+      const jank = window.WsJank?.mode?.() !== "none" ? window.WsJank : null;
+      jank?.crumb("vrm.parseDone", { generation: seq });
+      const reduceStart = jank ? performance.now() : 0;
+      const textureCount = await C.vrmTextures?.reduceVrmTextures(gltf.scene, { vrm: loaded, isStale });
+      if (isStale()) { disposeVrmScene(gltf.scene, VRMUtils); return; }
+      if (jank) jank.stage("vrm.reduceTextures", { count: textureCount, generation: seq }, reduceStart, performance.now() - reduceStart);
       VRMUtils.removeUnnecessaryVertices(gltf.scene);
       VRMUtils.combineSkeletons(gltf.scene);
       VRMUtils.rotateVRM0(loaded);
 
       deps.disposeVrmOnly();
+      // Replacing the old rig invalidates its parses, then transfers ownership
+      // to this candidate before the next asynchronous boundary.
+      seq = S.parseSeq;
       loaded.scene.traverse(obj => { obj.frustumCulled = false; });
       materialStats = C.vrmStudio.normalizeDockedVrmMaterials(THREE, loaded.scene, S.renderer);
       vrmBasePos = { x: loaded.scene.position?.x || 0, y: loaded.scene.position?.y || 0, z: loaded.scene.position?.z || 0 };
@@ -340,8 +351,34 @@
       S.badge?.attach(loaded);
       S.studio?.attachPropEnvironment(S.badge?.getPropObjects());
       S.vp.invalidateBounds();
+      // Compile while detached: the animation loop cannot upload the new VRM
+      // ahead of this yield, and stale parses never dispose a successor's rig.
+      S.scene.remove(loaded.scene);
+      S.vrm = null;
+      const discardStale = () => {
+        if (!isStale()) return false;
+        disposeVrmScene(loaded.scene, VRMUtils);
+        return true;
+      };
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (discardStale()) return;
+      const compileStart = jank ? performance.now() : 0;
+      try {
+        if (typeof S.renderer?.compileAsync === "function") {
+          await S.renderer.compileAsync(loaded.scene, S.camera, S.scene);
+          if (discardStale()) return;
+        }
+      } catch (_) {
+        if (discardStale()) return;
+        // Older drivers retain the ordinary first-draw compilation fallback.
+      }
+      if (jank) jank.stage("vrm.compileAsync", { generation: seq }, compileStart, performance.now() - compileStart);
+      S.scene.add(loaded.scene);
+      S.vrm = loaded;
       deps.setOverlay("");
+      const drawStart = jank ? performance.now() : 0;
       deps.renderTick(0.016, S.gaze, null, S.activeBeatMeta);
+      if (jank) jank.stage("vrm.firstDraw", { generation: seq }, drawStart, performance.now() - drawStart);
       S.options.onReady?.();
     }
 
@@ -416,6 +453,7 @@
           activeVrmaLoop = true;
           activeVrmaCacheKey = "";
           resetExtraVrmaBones();
+          S.clipRt?.suspend?.(false);
         }
         return;
       }
@@ -455,6 +493,7 @@
       activeVrmaClip = clip;
       activeVrmaLoop = !isOneShot;
       activeVrmaCacheKey = cacheKey;
+      S.clipRt?.suspend?.(true, wanted);
     }
 
     function isVrmaOneShotActive() {
@@ -483,25 +522,17 @@
         if (!node) continue;
         let rawTarget = targets?.[boneName] || ZERO_EULER;
         if (rotations) {
-          // Mixer output is damped as a shortest-arc quaternion: component-wise Euler damping
-          // flips the long way when the extracted XYZ angles cross a +-90deg Y gimbal boundary.
+          // Clip V2 already crossfades in the mixer; apply its authored pose without lag.
           const THREE = S.runtime.THREE;
           clipFollowQ ||= new THREE.Quaternion();
           clipFollowEuler ||= new THREE.Euler();
-          clipFollowCur ||= new THREE.Quaternion();
           const tq = clipFollowQ.fromArray(rotations.get(boneName));
           if (![tq.x, tq.y, tq.z, tq.w].every(Number.isFinite) || tq.lengthSq() < 1e-12) tq.set(0, 0, 0, 1);
           tq.normalize();
-          const prev = boneRotations.get(boneName);
-          if (prev && prev.every(Number.isFinite)) {
-            clipFollowEuler.set(prev[0], prev[1], prev[2], "XYZ");
-            clipFollowCur.setFromEuler(clipFollowEuler);
-            if (clipFollowCur.dot(tq) < 0) tq.set(-tq.x, -tq.y, -tq.z, -tq.w);
-            clipFollowCur.slerp(tq, alpha).normalize();
-          } else clipFollowCur.copy(tq);
-          clipFollowEuler.setFromQuaternion(clipFollowCur, "XYZ");
+          // Seed procedural smoothing from the actual pose when Clip V2 exits.
+          clipFollowEuler.setFromQuaternion(tq, "XYZ");
           boneRotations.set(boneName, [clipFollowEuler.x, clipFollowEuler.y, clipFollowEuler.z]);
-          node.quaternion.copy(clipFollowCur);
+          node.quaternion.copy(tq);
           continue;
         }
         const tx = sign * (Number.isFinite(rawTarget[0]) ? rawTarget[0] : 0);
@@ -546,6 +577,12 @@
       else if (S.activeExpression === "half_lid" || S.activeExpression === "oo") headPitchCue = -0.03;
       else if (S.activeExpression === "focused") headPitchCue = 0.02;
 
+      const directedBeat = extra?.playing?.entry?.priority === 62 ? extra.playing.beat : null;
+      const scriptOwnsBase = !!S.mixerState && !directedBeat && S.mixerState.base !== undefined;
+      const scriptOwnsExpr = !!(S.mixerState && !directedBeat && S.mixerState.expression);
+      const scriptOwnsGaze = !!(S.mixerState && !directedBeat && S.mixerState.gaze);
+      S.scriptOwnsGaze = scriptOwnsGaze;
+
       if (S.coLead) {
         const domHover = !!(S.container?.closest?.(".ws-companion")?.dataset?.hover === "1");
         coState = S.coLead.step({
@@ -557,16 +594,19 @@
         const br = coState?.breakout;
         if (br) S.vp.applyBreakoutTransition(br);
       }
-      activeSentinelKey = coState?.activeSentinel || "";
+      activeSentinelKey = scriptOwnsBase ? "" : (coState?.activeSentinel || "");
+      const allowLegacyVrma = !scriptOwnsBase;
       const hasAnimation = key => key && Object.hasOwn(S.pack?.animations || {}, key);
-      const poseAnimation = hasAnimation(S.activePose) ? S.activePose : "";
-      const gestureAnimation = hasAnimation(S.activeGesture) ? S.activeGesture : "";
+      const poseAnimation = allowLegacyVrma && hasAnimation(S.activePose) ? S.activePose : "";
+      const gestureAnimation = allowLegacyVrma && hasAnimation(S.activeGesture) ? S.activeGesture : "";
       const clipSync = S.clipRt?.sync(S.activeGesture, activeSentinelKey, durs => S.coLead?.setSentinelDurations?.(durs),
-        S.clipTriggerSeq, !!(poseAnimation || gestureAnimation));
+        S.clipTriggerSeq, !!(poseAnimation || gestureAnimation), directedBeat ? { directedBeat } : undefined);
       const legacyVrmaKey = clipSync?.vrmaEntry || clipSync?.clipEntry ? "" :
         gestureAnimation || poseAnimation;
       if (clipSync?.vrmaEntry) syncVrma(clipSync.vrmaEntry.key, clipSync.vrmaEntry, clipSync.isSentinel);
       else if (legacyVrmaKey || activeVrmaAction) syncVrma(legacyVrmaKey, null, false);
+      if (activeVrmaAction) S.clipRt?.suspend?.(true, activeVrmaKey || "vrma");
+      else if (!wantedVrmaKey) S.clipRt?.suspend?.(false);
 
       if (activeVrmaAction && mixer) {
         S.exprCtrl.setCoLeadOverlay(null);
@@ -576,7 +616,7 @@
       } else {
         let targets;
         if (coState) {
-          S.exprCtrl.setCoLeadOverlay(coState.exprOverlay);
+          S.exprCtrl.setCoLeadOverlay(scriptOwnsExpr ? null : coState.exprOverlay);
           targets = coState.boneTargets;
         } else {
           S.exprCtrl.setCoLeadOverlay(null);
@@ -659,14 +699,14 @@
         const headPos = S.headPosVec || (S.headPosVec = new THREE.Vector3());
         headPos.set(0, cameraFraming.headY, 0);
         if (headNode) headNode.getWorldPosition(headPos);
-        const targetYaw = clipEyeOverride?.eyeYaw ?? (coState ? coState.eyeYaw : gx * 26 * DEG);
-        const targetPitch = clipEyeOverride?.eyePitch ?? (coState ? coState.eyePitch : -gy * 16 * DEG);
+        const targetYaw = clipEyeOverride?.eyeYaw ?? (coState && !scriptOwnsGaze ? coState.eyeYaw : gx * 26 * DEG);
+        const targetPitch = clipEyeOverride?.eyePitch ?? (coState && !scriptOwnsGaze ? coState.eyePitch : -gy * 16 * DEG);
         const baseEyes = reflex => {
           if (reflex === "on") forcedEyes ||= C.vrmMotion?.createEyeBehavior(1);
           else forcedEyes = undefined;
           const forced = forcedEyes?.step(dt, { allowBlink: false });
           const [yaw, pitch] = followEyeAngles(smoothedLook, targetYaw, targetPitch, dt,
-            clipEyeOverride ? undefined : coState?.eyeState, reflex, forced);
+            clipEyeOverride || scriptOwnsGaze ? undefined : coState?.eyeState, reflex, forced);
           if (headNode) headNode.getWorldPosition(headPos);
           const dist = 1.6;
           S.lookTarget.position.set(headPos.x + Math.sin(yaw) * dist, headPos.y + Math.sin(pitch) * dist,

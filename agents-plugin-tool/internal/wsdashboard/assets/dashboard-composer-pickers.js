@@ -146,13 +146,65 @@
   // Dashboard-local commands take precedence: a host command of the same name
   // is dropped from this list (it stays available in the harness terminal).
   function commandList() {
-    var list = hostCommandList().filter(function (c) { return c.name !== "sleep" && c.name !== "alarm" && c.name !== "insights"; });
+    var list = hostCommandList().filter(function (c) { return c.name !== "sleep" && c.name !== "alarm" && c.name !== "insights" && c.name !== "computer-use"; });
+    if (composerCanComputerUse()) list.unshift({ name: "computer-use", description: wsT("js.computer_use.command"), source: "", layer: "" });
     if (rid) list.unshift({ name: "insights", description: wsT("js.insights.command.description"), source: "", layer: "" });
     if (typeof composerCanAlarm === "function" && composerCanAlarm()) {
       list.unshift({ name: "alarm", description: wsT("js.alarm.description"), source: "", layer: "" });
     }
     if (composerCanSleep()) list.unshift({ name: "sleep", description: wsT("js.sleep.description"), source: "", layer: "" });
     return list;
+  }
+  function composerCanComputerUse() {
+    return !!(rid && typeof hostedPage !== "undefined" && hostedPage &&
+      !root.hasAttribute("data-child") && !root.hasAttribute("data-handed") &&
+      root.hasAttribute("data-sysopen") && typeof lead !== "undefined" &&
+      lead.st && lead.st.id === rid && lead.st.lead && !lead.st.is_child &&
+      !lead.st.parent_id && !lead.st.parent);
+  }
+  var computerUseCommandPending = false;
+  function composerComputerUseIntercept(inline, opts) {
+    var raw = ctext.value, selected = cmdSel;
+    var match = !selected && /^\s*\/computer-use(?:\s([\s\S]*))?$/i.exec(raw);
+    var args = selected && selected.name === "computer-use"
+      ? (selected.args || "") + (selected.args && raw ? " " : "") + raw
+      : inline && inline.name === "computer-use" ? sendText().slice(inline.end) : match ? match[1] || "" : null;
+    if (args === null) return false;
+    if (!composerCanComputerUse()) { noteWarn(wsT("js.computer_use.lead_only")); return true; }
+    if (computerUseCommandPending) return true;
+    computerUseCommandPending = true;
+    var target = rid, epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
+    function current() {
+      return rid === target && ctext.value === raw && cmdSel === selected &&
+        (epoch === null || epoch === composerInputEpoch) && composerCanComputerUse();
+    }
+    import("/computer-use.mjs").then(function (mod) {
+      if (!current()) return;
+      return mod.createComputerUseCommand({
+        target: function () { return lead.st; }, current: current, tr: wsT, warn: noteWarn,
+        enable: function (id) {
+          return new Promise(function (resolve, reject) {
+            railPost("/agents/" + encodeURIComponent(id) + "/settings", { computer_use_access: true }, function (status, value, text) {
+              if (status !== 200 || !value.computer_use_access) { reject(new Error(leadErr(status, text))); return; }
+              if (rid === id) { lead.st = value; leadDraw(); }
+              resolve(value);
+            });
+          });
+        },
+        commit: function (text) {
+          if (cmdSel) clearCommand();
+          if (inline) ctext.value = "";
+          ctext.value = text; grow(); clearMentions(); saveDraft();
+          if (text) sendMessageNow(Object.assign({}, opts, { computerUsePlain: true }));
+          else {
+            if (typeof resetAutoMultiline === "function") resetAutoMultiline();
+            if (typeof voiceInput !== "undefined" && voiceInput) setVoiceInput(false);
+          }
+        }
+      })(args);
+    }).catch(function () { noteWarn(wsT("js.computer_use.failed")); })
+      .finally(function () { computerUseCommandPending = false; });
+    return true;
   }
   var composerSleepBusy = false, composerSleepDialog = null;
   function composerSleepConfirm(target) {
@@ -235,6 +287,17 @@
       }
     });
   }
+  function reportUserAlarmCount(count) {
+    var sm = window.WsCompanion && window.WsCompanion.stateMachine;
+    if (!sm) {
+      try {
+        if (window.parent && window.parent !== window && window.parent.WsCompanion) {
+          sm = window.parent.WsCompanion.stateMachine;
+        }
+      } catch (e) {}
+    }
+    if (sm && typeof sm.reportMetadata === "function") sm.reportMetadata({ alarms: { armedCount: count } });
+  }
   function userAlarmsEnsure() {
     if (userAlarmApi) return userAlarmApi;
     if (userAlarmLoading || !root) return null;
@@ -251,6 +314,7 @@
         translate: typeof wsT === "function" ? wsT : undefined,
         onOk: function (msg) { if (typeof noteOk === "function") noteOk(msg); },
         onWarn: function (msg) { if (typeof noteWarn === "function") noteWarn(msg); },
+        onArmedCount: reportUserAlarmCount,
         focusComposer: function () { if (ctext && typeof ctext.focus === "function") ctext.focus(); }
       });
       userAlarmsFlush(userAlarmApi);

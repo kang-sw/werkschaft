@@ -6,15 +6,15 @@
 // sees in the table is what the co-author reads as last_validation_error.
 // SMOKE_SEQUENCE is fixed data: every StateMachineEvent kind once, plus timer
 // ticks, at fixed atMs and with a fixed ctx clock, so two runs over the same
-// script produce the same intents.
+// script produce the same results across both legacy and update contracts.
 
-import type { SandboxHost, SandboxResult, SandboxState } from "../companion-state-machine/host.ts";
-import type { CompanionIntent, StateMachineEventKind } from "../companion-state-machine/types.ts";
+import type { SandboxHost, SandboxResult, SandboxState, SandboxUpdateStep } from "../companion-state-machine/host.ts";
+import type { CompanionIntent, MixerUpdate, StateMachineEventKind } from "../companion-state-machine/types.ts";
 
 type Rec = { [key: string]: unknown };
 
 /** Per-section ctx override; each named section is merged shallowly over the base ctx. */
-export type CtxPatch = { lead?: Rec; rail?: Rec; ui?: Rec; messenger?: Rec; brain?: Rec; input?: Rec };
+export type CtxPatch = { lead?: Rec; rail?: Rec; ui?: Rec; messenger?: Rec; brain?: Rec; input?: Rec; alerts?: Rec; scenery?: Rec; pendingLaptopSwap?: boolean };
 
 export type SequenceStep = {
   label: string;
@@ -31,6 +31,8 @@ export type StepRow = {
   /** The event kind, or "tick". */
   kind: string;
   intent: CompanionIntent | null;
+  mixer?: MixerUpdate | null;
+  swapLaptop?: boolean;
   summary: string;
   durationMs: number;
   fallback: boolean;
@@ -40,12 +42,14 @@ export type StepRow = {
 export type SequenceReport = { ok: boolean; rows: StepRow[]; errors: string[]; state: SandboxState };
 
 /** What a sequence runs against: the sandbox host, or the built-in engine for a script-less pack. */
-export type SimEngine = Pick<SandboxHost, "state" | "onDiagnostic" | "onEvent" | "tick">;
+export type SimEngine = Pick<SandboxHost, "state" | "onDiagnostic" | "onEvent" | "tick">
+  & Partial<Pick<SandboxHost, "contract" | "stepUpdate">>;
 
 /** A fixed wall clock (2026-01-15 local 10:00) so ctx.ui.timeOfDay is the same each run. */
 export const SMOKE_CLOCK_MS = new Date(2026, 0, 15, 10, 0, 0).getTime();
 export const SMOKE_AT_START_MS = 1000;
 export const SMOKE_AT_STEP_MS = 500;
+export const SMOKE_UPDATE_DT_MS = 50;
 export const SEQUENCE_ERRORS_MAX = 12;
 export const SEQUENCE_ERROR_CHARS = 200;
 export const SUMMARY_CHARS = 120;
@@ -69,16 +73,32 @@ export const SMOKE_SEQUENCE: readonly SequenceStep[] = Object.freeze([
   ev("lead:turn_done", { phase: "idle" }, { lead: { phase: "idle" } }),
   ev("rail:other_session", { pendingApprovals: 0, failures: 0, completions: 1, activeSessions: 2 }, { rail: { completions: 1, activeSessions: 2 } }),
   ev("messenger:unread", { unreadCount: 1 }, { messenger: { unreadCount: 1 } }),
+  ev("messenger:open", {}, { messenger: { open: true } }),
+  ev("messenger:read", { unreadCount: 0 }, { messenger: { unreadCount: 0 } }),
+  ev("messenger:close", {}, { messenger: { open: false } }),
+  ev("alert:fired", { urgency: "normal", activeCount: 1 }, { alerts: { activeCount: 1, activeAlarmCount: 0, urgentActive: false, lastUrgency: "normal" } }),
+  ev("alert:dismissed", { activeCount: 0 }, { alerts: { activeCount: 0, activeAlarmCount: 0, urgentActive: false, lastUrgency: "normal" } }),
+  ev("alarm:state", { armedCount: 1 }, { alerts: { activeCount: 0, activeAlarmCount: 1, urgentActive: false, lastUrgency: "alarm" } }),
   ev("ui:window_mode", { windowMode: "floating" }, { ui: { windowMode: "floating" } }),
+  ev("ui:route_change", { routeKind: "convo" }, { ui: { routeKind: "convo" } }),
+  ev("ui:focus_change", { focused: true }, { ui: { focused: true, visible: true, away: false } }),
   ev("ui:scroll", { scrollVelocity: 40 }, { ui: { scrollVelocity: 40 } }),
-  ev("ui:pointer", { hover: "stage" }, { ui: { hover: "stage" } }),
+  ev("ui:pointer", { hover: "stage", action: "hover" }, { ui: { hover: "stage" } }),
   ev("ui:idle", { idleMs: 60_000 }),
   ev("brain:phase", { prev: "idle", next: "working", runningSubagents: 0, runningExecJobs: 0 },
     { brain: { phase: "working", runningSubagents: 0, runningExecJobs: 0 } }),
+  ev("brain:state", { state: "work_start" }),
   ev("user:voice_activity", { active: true, stage: "recording", source: "browser", surface: "main-composer" },
     { input: { voice: { active: true, stage: "recording", source: "browser", surface: "main-composer" } } }),
   ev("user:typing_activity", { active: true, lastTypedMs: SMOKE_CLOCK_MS, source: "browser", surface: "main-composer" },
     { input: { typing: { active: true, lastTypedMs: SMOKE_CLOCK_MS, source: "browser", surface: "main-composer" } }, ui: { composerTyping: true } }),
+  ev("user:message_send", { surface: "main-composer" }),
+  ev("session:streaming", {}),
+  ev("session:compacted", {}),
+  ev("mail:sent", {}),
+  ev("daemon:reloaded", {}),
+  ev("session:switch", { changed: true }, { pendingLaptopSwap: true }),
+  ev("clip:mark", { clip: "idle", mark: "done", timeSec: 0.5 }),
   ev("timer:tick", { dtMs: 250 }),
   tick(250),
   tick(1000),
@@ -91,10 +111,11 @@ function isRecord(value: unknown): value is Rec {
 /** base with each patched section merged shallowly; other keys (catalog, rngSeed) pass through. */
 export function mergeCtx(base: Rec, patch?: CtxPatch): Rec {
   const out: Rec = { ...base };
-  for (const section of ["lead", "rail", "ui", "messenger", "brain", "input"] as const) {
+  for (const section of ["lead", "rail", "ui", "messenger", "brain", "input", "alerts", "scenery"] as const) {
     const extra = patch?.[section];
     if (extra) out[section] = { ...(isRecord(base[section]) ? base[section] : {}), ...extra };
   }
+  if (patch?.pendingLaptopSwap !== undefined) out["pendingLaptopSwap"] = patch.pendingLaptopSwap;
   return out;
 }
 
@@ -118,12 +139,34 @@ export function summarizeIntent(intent: CompanionIntent | null): string {
   return clip(parts.join(" ") || "{}", SUMMARY_CHARS);
 }
 
+/** One-line, bounded description of a declarative MixerUpdate for tables and logs. */
+export function summarizeMixerUpdate(update: MixerUpdate | null | undefined, swapLaptop = false): string {
+  if (!update) return swapLaptop ? "swapLaptop" : "";
+  if ("fallback" in update) return swapLaptop ? "fallback swapLaptop" : "fallback";
+  const parts: string[] = [];
+  if (update.base === null) parts.push("base=null");
+  else if (update.base) {
+    let label = "base=" + update.base.clip;
+    if (update.base.section) label += "#" + update.base.section;
+    if (update.base.seq !== undefined) label += "@" + update.base.seq;
+    parts.push(label);
+  }
+  if (update.overlays?.length) {
+    parts.push("overlays=" + update.overlays.map(o => o.id + ":" + o.clip + (o.seq !== undefined ? "@" + o.seq : "")).join(","));
+  }
+  if (update.expression) parts.push("expr=" + update.expression);
+  if (update.gaze) parts.push("gaze=" + update.gaze);
+  if (update.spawns?.length) parts.push("spawns=" + update.spawns.length);
+  if (swapLaptop) parts.push("swapLaptop");
+  return clip(parts.join(" ") || "{}", SUMMARY_CHARS);
+}
+
 /**
  * Runs steps one at a time through host and reports each result. ok is false
  * when the host is not active at the start (an init failure), when any step
  * falls back (a protocol violation, a stall, three strikes), when a handler
- * throws, or when a call itself rejects. Budget and reply-window strikes are
- * row warnings only; three in a row fall back and fail the run.
+ * throws, or when a call itself rejects. Supports both legacy (onEvent/tick)
+ * and update (stepUpdate) contracts.
  */
 export async function runSequence(host: SimEngine, steps: readonly SequenceStep[], baseCtx: Rec): Promise<SequenceReport> {
   const errors: string[] = [];
@@ -147,30 +190,74 @@ export async function runSequence(host: SimEngine, steps: readonly SequenceStep[
     }
   });
   const rows: StepRow[] = [];
+  const isUpdate = host.contract?.() === "update";
   try {
-    for (const [index, step] of steps.entries()) {
-      const ctx = mergeCtx(baseCtx, step.ctx);
-      const kind = step.event ? step.event.kind : "tick";
-      let result: SandboxResult;
-      let rejected = false;
-      try {
-        result = step.event
-          ? await host.onEvent({ kind, atMs: SMOKE_AT_START_MS + index * SMOKE_AT_STEP_MS, payload: step.event.payload }, ctx)
-          : await host.tick(step.tickMs ?? 0, ctx);
-      } catch (error) {
-        // The rejection is this step's error; the row still shows no opinion.
-        rejected = true;
-        add("step " + (index + 1) + " (" + kind + "): " + (error instanceof Error ? error.message : String(error)));
-        result = { intent: null, durationMs: 0, warnings: [], fallback: true };
+    if (isUpdate && typeof host.stepUpdate !== "function") {
+      add("update contract requires host.stepUpdate");
+    } else if (isUpdate && host.stepUpdate) {
+      let pendingSwap = false;
+      let swapEpoch = 0;
+      for (const [index, step] of steps.entries()) {
+        const ctx = mergeCtx(baseCtx, step.ctx);
+        const kind = step.event ? step.event.kind : "tick";
+        if (step.event?.kind === "session:switch") {
+          if (step.event.payload["changed"] === true) {
+            pendingSwap = true;
+            swapEpoch++;
+          } else {
+            pendingSwap = false;
+          }
+        }
+        if (pendingSwap && step.ctx?.pendingLaptopSwap === undefined) ctx["pendingLaptopSwap"] = true;
+        const dtMs = step.event ? SMOKE_UPDATE_DT_MS : (step.tickMs ?? SMOKE_UPDATE_DT_MS);
+        const events = step.event
+          ? [{ kind, atMs: SMOKE_AT_START_MS + index * SMOKE_AT_STEP_MS, payload: step.event.payload }]
+          : [];
+        let result: SandboxUpdateStep;
+        let rejected = false;
+        try {
+          result = await host.stepUpdate(dtMs, events, ctx, pendingSwap ? swapEpoch : undefined);
+        } catch (error) {
+          rejected = true;
+          add("step " + (index + 1) + " (" + kind + "): " + (error instanceof Error ? error.message : String(error)));
+          result = { state: null, durationMs: 0, warnings: [], fallback: true, swapLaptop: false };
+        }
+        if (result.swapLaptop) pendingSwap = false;
+        if (result.fallback && !fellBack && !rejected) {
+          fellBack = true;
+          add("step " + (index + 1) + " (" + kind + "): the state machine fell back");
+        }
+        rows.push({
+          index: index + 1, label: step.label, kind, intent: null, mixer: result.state,
+          swapLaptop: result.swapLaptop, summary: summarizeMixerUpdate(result.state, result.swapLaptop),
+          durationMs: result.durationMs, fallback: result.fallback, warnings: [...result.warnings],
+        });
       }
-      if (result.fallback && !fellBack && !rejected) {
-        fellBack = true;
-        add("step " + (index + 1) + " (" + kind + "): the state machine fell back");
+    } else {
+      for (const [index, step] of steps.entries()) {
+        const ctx = mergeCtx(baseCtx, step.ctx);
+        const kind = step.event ? step.event.kind : "tick";
+        let result: SandboxResult;
+        let rejected = false;
+        try {
+          result = step.event
+            ? await host.onEvent({ kind, atMs: SMOKE_AT_START_MS + index * SMOKE_AT_STEP_MS, payload: step.event.payload }, ctx)
+            : await host.tick(step.tickMs ?? 0, ctx);
+        } catch (error) {
+          // The rejection is this step's error; the row still shows no opinion.
+          rejected = true;
+          add("step " + (index + 1) + " (" + kind + "): " + (error instanceof Error ? error.message : String(error)));
+          result = { intent: null, durationMs: 0, warnings: [], fallback: true };
+        }
+        if (result.fallback && !fellBack && !rejected) {
+          fellBack = true;
+          add("step " + (index + 1) + " (" + kind + "): the state machine fell back");
+        }
+        rows.push({
+          index: index + 1, label: step.label, kind, intent: result.intent, summary: summarizeIntent(result.intent),
+          durationMs: result.durationMs, fallback: result.fallback, warnings: [...result.warnings],
+        });
       }
-      rows.push({
-        index: index + 1, label: step.label, kind, intent: result.intent, summary: summarizeIntent(result.intent),
-        durationMs: result.durationMs, fallback: result.fallback, warnings: [...result.warnings],
-      });
     }
   } finally {
     stop();

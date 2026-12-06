@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 type turnStartRecord struct {
@@ -268,7 +269,7 @@ func (a *Agent) recoverToolCalls(ctx, host context.Context, turn int, journal *t
 			panicked = a.runCall(ctx, host, turn, journal.response.ID, tools, call)
 			continue
 		}
-		if a.cfg.Approve != nil && a.store.isPendingApproval(call.CallID) && ctx.Err() == nil && !panicked {
+		if ModelToolName(call.Name) != ModelToolName("do") && a.cfg.Approve != nil && a.store.isPendingApproval(call.CallID) && ctx.Err() == nil && !panicked {
 			call.reask = true
 			panicked = a.runCall(ctx, host, turn, journal.response.ID, tools, call)
 			continue
@@ -276,6 +277,16 @@ func (a *Agent) recoverToolCalls(ctx, host context.Context, turn int, journal *t
 		output := "Error: the previous tool call's outcome is unknown. It was not run again; check the current state before repeating it."
 		if intent, ok := a.store.fileIntent(call.CallID); ok && canonicalFileTool(call.Name) != "" {
 			output = "Recovered file mutation: " + intent.Outcome() + ". The tool was not run again."
+		}
+		if ModelToolName(call.Name) == ModelToolName("do") {
+			if intents := a.store.innerFileIntents(call.CallID); len(intents) != 0 {
+				var recovered strings.Builder
+				recovered.WriteString("Recovered ws/do file mutations (the script was not run again):")
+				for _, inner := range intents {
+					fmt.Fprintf(&recovered, "\n- seq %d, path %q: %s", inner.seq, inner.intent.Target, inner.intent.Outcome())
+				}
+				output = recovered.String()
+			}
 		}
 		if job := a.store.execJob(call.CallID); job != "" && canonicalExecLaunch(call.Name) != "" && a.cfg.RecoverExec != nil {
 			if text, err := a.cfg.RecoverExec(ctx, job); err == nil {

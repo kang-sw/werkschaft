@@ -55,7 +55,7 @@ function checkRow(id) {
   s[BOX] = [box]; s["button.no-toggle"] = [x]; s["textarea.note"] = [note];
   var row = new N({ "data-id": id }, s); row.box = box; row.x = x; return row;
 }
-function board(rows) { var s = {}; s[ITEMS] = rows; s[".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]"] = [new N({"data-topic":"topic-a", "data-bpc-key":"topic:topic-a"})]; var b = new N({"data-topic":"topic-a"}, s); rows.forEach(function(r){r.section=b;}); return b; }
+function board(rows) { var s = {}; s[ITEMS] = rows; s[".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]"] = [new N({"data-topic":"topic-a", "data-bpc-key":"topic:topic-a"})]; var b = new N({"data-topic":"topic-a"}, s); rows.forEach(function(r){r.section=b;}); s[".wb-entry[data-panel]"] = [new N({"data-panel":"p1"}), new N({"data-panel":"p2"})]; s[".wb-entry[data-panel]"].forEach(function(p){p.section=b;}); return b; }
 `+block+`
 var no = checkRow("03"), ok = checkRow("04"), idle = checkRow("05");
 no.setAttribute("data-no", ""); no.x.setAttribute("aria-pressed", "true"); ok.box.checked = true;
@@ -70,12 +70,21 @@ check("an unanswered row stays", [idle2.box.checked, idle2.hasAttribute("data-no
 var cap = [{ start: 0, end: 4, kind: "topic", ref: "topic-a" }];
 window.WsBoardNotes.set("item:03", {text:"note", capsules:cap, voiceInput:true, topic:"topic-a"});
 window.WsBoardNotes.set("topic:topic-a", {text:"topic note", capsules:cap, voiceInput:true});
+window.WsBoardNotes.set("panel:topic-a:p1", {text:"panel one", capsules:cap, voiceInput:true});
+window.WsBoardNotes.set("panel:topic-a:p2", {text:"panel two"});
 var withNotes = readAnswers(board([no, ok, idle]));
 check("off-DOM item snapshot", withNotes["03"], {note:"note", capsules:cap, voiceInput:true, no:true});
 check("off-DOM topic snapshot", withNotes["t:topic-a"], {note:"topic note", capsules:cap, voiceInput:true});
 window.WsBoardNotes.clear();
 writeAnswers(board([no2, ok2, idle2]), withNotes);
 check("store round trip", readAnswers(board([no2, ok2, idle2])), withNotes);
+// No bottom composer exists in this fixture. Reload its JSON answer snapshot
+// into an empty store and fresh board controls alongside topic and item notes.
+var persisted = JSON.parse(JSON.stringify(withNotes));
+window.WsBoardNotes.clear();
+writeAnswers(board([checkRow("03"),checkRow("04"),checkRow("05")]), persisted);
+check("board-only panel reload", [window.WsBoardNotes.getText("panel:topic-a:p1"), window.WsBoardNotes.getText("panel:topic-a:p2"), window.WsBoardNotes.getText("topic:topic-a"), window.WsBoardNotes.getText("item:03")], ["panel one","panel two","topic note","note"]);
+check("panel reload metadata", [window.WsBoardNotes.get("panel:topic-a:p1").capsules,window.WsBoardNotes.getVoiceInput("panel:topic-a:p1")], [cap,true]);
 window.WsBoardNotes.clear();
 writeAnswers(board([no2]), {"03":{note:"legacy",noteOpen:true}, "t:topic-a":{note:"legacy topic"}});
 check("legacy note restores without new metadata", readAnswers(board([no2]))["03"], {note:"legacy",no:true});

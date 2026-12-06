@@ -129,8 +129,11 @@ type planUsageStore struct {
 	now            func() time.Time
 	// Request dependencies are private test seams, not configuration knobs.
 	// Production always uses the fixed HTTPS origin below.
-	usageURL string
-	client   *http.Client
+	usageURL             string
+	codexResetCreditsURL string
+	codexResetConsumeURL string
+	client               *http.Client
+	codexResets          codexResetState
 	// File-system seams for the history memo and detection reads; nil means
 	// os.Stat/os.ReadFile.
 	statFile func(string) (os.FileInfo, error)
@@ -326,6 +329,7 @@ func (s *planUsageStore) activeSlotForHarnessLocked(h string) string {
 // invalidateSlots drops the memoized credential detection, stashes outgoing
 // active-slot snapshots, restores any cached snapshot for the incoming slot,
 // and prunes snapshots of removed slots (D13).
+// Retained name check: persisted account-slot registry keys scope the provider reset cache.
 func (s *planUsageStore) invalidateSlots() {
 	if s == nil {
 		return
@@ -414,6 +418,7 @@ func (s *planUsageStore) invalidateSlots() {
 		}
 	}
 	s.pruneAgySlotsLocked(validSlots)
+	s.invalidateCodexResetsLocked(validSlots["codex"])
 	if switched {
 		s.saveLocked()
 	}
@@ -462,13 +467,15 @@ func newPlanUsageStore(dir, home string, getenv func(string) string) *planUsageS
 func newPlanUsageStoreBase(dir, home string, getenv func(string) string) *planUsageStore {
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	return &planUsageStore{
-		dir:            dir,
-		home:           home,
-		getenv:         getenv,
-		lifetimeCtx:    lifeCtx,
-		lifetimeCancel: lifeCancel,
-		usageURL:       "https://chatgpt.com/backend-api/wham/usage",
-		client:         &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		dir:                  dir,
+		home:                 home,
+		getenv:               getenv,
+		lifetimeCtx:          lifeCtx,
+		lifetimeCancel:       lifeCancel,
+		usageURL:             "https://chatgpt.com/backend-api/wham/usage",
+		codexResetCreditsURL: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+		codexResetConsumeURL: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume",
+		client:               &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
 
@@ -731,7 +738,7 @@ func (s *planUsageStore) pushClaude(snap *wslive.Snapshot) {
 
 func usageReset(raw json.RawMessage) int64 {
 	text := strings.Trim(string(raw), "\"")
-	if n, err := strconv.ParseFloat(text, 64); err == nil && n > 0 && !math.IsInf(n, 0) {
+	if n, err := strconv.ParseFloat(text, 64); err == nil && n > 0 && !math.IsNaN(n) && !math.IsInf(n, 0) {
 		if n < 1e12 {
 			n *= 1000
 		}
@@ -1111,13 +1118,23 @@ func (d *Daemon) handlePlanUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
+	includeHistory := r.URL.Query().Get("history") == "1"
+	if d.planUsage != nil {
+		// Cross-origin pages cannot set the custom header without a CORS preflight, which the daemon does not grant.
+		refresh := r.URL.Query().Get("refresh") == "1" && (r.Header.Get("Sec-Fetch-Site") == "same-origin" || sameOrigin(r) || r.Header.Get("X-WS-Usage-Refresh") == "1")
+		d.planUsage.refresh(r.Context(), refresh)
+	}
+	_ = json.NewEncoder(w).Encode(d.buildPlanUsagePayload(includeHistory))
+}
+
+// Retained name check: codex_reset_credits is the existing response member read by the usage page.
+func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 	if d.planUsage == nil {
 		body := map[string]any{"entries": []planUsageEntry{}, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent}
-		if r.URL.Query().Get("history") == "1" {
+		if includeHistory {
 			body["history"] = d.planUsage.history(time.Now().UnixMilli())
 		}
-		_ = json.NewEncoder(w).Encode(body)
-		return
+		return body
 	}
 	if d.index != nil {
 		for _, session := range d.index.Sessions() {
@@ -1126,12 +1143,12 @@ func (d *Daemon) handlePlanUsage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// Cross-origin pages cannot set the custom header without a CORS preflight, which the daemon does not grant.
-	refresh := r.URL.Query().Get("refresh") == "1" && (r.Header.Get("Sec-Fetch-Site") == "same-origin" || sameOrigin(r) || r.Header.Get("X-WS-Usage-Refresh") == "1")
-	d.planUsage.refresh(r.Context(), refresh)
 	entries := d.planUsage.entries()
 	body := map[string]any{"entries": entries, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent}
-	if r.URL.Query().Get("history") == "1" {
+	if summaries := d.planUsage.codexResetSummaries(); len(summaries) > 0 {
+		body["codex_reset_credits"] = summaries
+	}
+	if includeHistory {
 		now := d.planUsage.nowTime().UnixMilli()
 		body["history"] = d.planUsage.historyView(entries, now)
 		if codexHist, ok := d.planUsage.codexFiveHourHistoryView(entries, now); ok {
@@ -1149,5 +1166,5 @@ func (d *Daemon) handlePlanUsage(w http.ResponseWriter, r *http.Request) {
 			body["tokenMatrix"] = tm
 		}
 	}
-	_ = json.NewEncoder(w).Encode(body)
+	return body
 }

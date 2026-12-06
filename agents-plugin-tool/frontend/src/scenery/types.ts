@@ -1,4 +1,6 @@
 import type { SkyQualityProfileId, SkyLayerName } from './sky-profile.ts';
+import type { ShaderPackSource } from '../shader-pack/contract-types.ts';
+import type { ShaderPackEngineEvent, ShaderPackLoadOutcome } from '../shader-pack/engine-types.ts';
 
 export type WeatherModeId = 'clear' | 'partly_cloudy' | 'overcast' | 'fog' | 'rain' | 'thunderstorm' | 'snow';
 export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
@@ -187,6 +189,18 @@ export interface GroundCameraDefaults {
   pitch: number;
   fovYDeg: number;
 }
+export interface GroundFrameInput {
+  dt: number;
+  elapsed: number;
+  width: number;
+  height: number;
+  /** Raw target, normalized 0..1 with a bottom-left origin. */
+  pointerX: number;
+  pointerY: number;
+  pointerActive: boolean;
+  dragging: boolean;
+  reducedMotion: boolean;
+}
 export interface GroundAdapter {
   id: string;
   label?: string;
@@ -194,6 +208,7 @@ export interface GroundAdapter {
   setQuality(quality: QualityId): void;
   getGrassCount(): number;
   render(camera: SkyCameraState, skyBase: SkyBaseGroundView, layers?: GroundLayerToggles): GroundRenderStats;
+  renderFrame?(camera: SkyCameraState, skyBase: SkyBaseGroundView, input?: GroundFrameInput): GroundRenderStats;
   resize?(width: number, height: number): void;
   update?(timeSec: number, dt: number, env: EnvironmentState): void;
   onContextLost?(): void;
@@ -226,12 +241,13 @@ export interface SceneryInitStats {
 }
 export interface SceneryHostStats {
   frames: number;
-  fpsMode: 30 | 6 | 0;
+  fpsMode: number;
   idle: boolean;
   seed: number;
   archetype: string;
   width: number;
   height: number;
+  pack: { id: string; layer: ShaderPackSource['layer']; rev: string } | null;
 }
 export interface SceneryMountOptions {
   isIdle?: () => boolean;
@@ -241,6 +257,7 @@ export interface SceneryMountOptions {
   reduced?: boolean;
   onFallback?: (reason: string) => void;
   groundId?: string;
+  shaderPack?: ShaderPackSource | null;
   externalPresentation?: boolean;
   asyncInit?: boolean;
   yieldTask?: () => Promise<void>;
@@ -250,6 +267,9 @@ export interface SceneryMountOptions {
   onInitStage?: (stage: string, ms: number) => void;
 }
 export interface SceneryHostHandle {
+  setShaderPack(source: ShaderPackSource | null): Promise<ShaderPackLoadOutcome | null>;
+  onShaderPackEvent(listener: (event: ShaderPackEngineEvent) => void): () => void;
+  clearQuarantine(): void;
   setPresentation(state: SceneryPresentation): void;
   setPointer(nx: number | null, ny: number | null): void;
   getInitStats(): SceneryInitStats;

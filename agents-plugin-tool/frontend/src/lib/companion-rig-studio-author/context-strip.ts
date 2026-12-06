@@ -31,7 +31,7 @@ export function mountContextStrip(controller: SelectionController, options: Cont
   const root = doc.getElementById?.("studioContextStrip");
   if (!root) return null;
   const byId = (id: string) => doc.getElementById(id);
-  const identity = byId("stripIdentity"), slotGroup = byId("stripSlot"), xformGroup = byId("stripXform"), pill = byId("stripEditTarget");
+  const identity = byId("stripIdentity"), slotGroup = byId("stripSlot"), xformGroup = byId("stripXform"), pill = byId("stripEditTarget"), hint = byId("stripHint");
   const slotButtons = Array.from(slotGroup?.querySelectorAll<HTMLButtonElement>("[data-strip-slot]") ?? []);
   const modeButtons = Array.from(xformGroup?.querySelectorAll<HTMLButtonElement>("[data-strip-mode]") ?? []);
   const pressed = (button: HTMLElement, on: boolean) => {
@@ -59,6 +59,16 @@ export function mountContextStrip(controller: SelectionController, options: Cont
       pressed(button, mode === selection.transformMode);
       button.disabled = !selection.capability[mode];
       describe(button, button.disabled && reason ? studioText(reason) : "");
+    }
+    if (hint) {
+      const trReason = selection.capability.translateReason;
+      const exprTarget = isCue && trReason === "js.companion.rig_studio.strip.reason.target_expression";
+      const lockedBoth = isCue && !selection.capability.translate && !selection.capability.rotate &&
+        !!trReason && trReason !== "js.companion.rig_studio.strip.reason.clip_readonly";
+      const hintText = exprTarget ? studioText("js.companion.rig_studio.strip.hint.expression")
+        : lockedBoth ? studioText(trReason!) : "";
+      hint.hidden = !hintText;
+      hint.textContent = hintText;
     }
     if (pill) {
       pill.hidden = !isCue;

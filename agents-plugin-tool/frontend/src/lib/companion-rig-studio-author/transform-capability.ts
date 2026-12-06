@@ -12,9 +12,12 @@ export function cueTransformCapability(document: ClipV2Document, stepIndex: numb
   if (readOnly) return READONLY;
   const binding = bindGizmo(document, stepIndex, slot);
   const rotation = rotationCapability(document, stepIndex, slot);
+  const translateReason = binding.mode !== "readonly" ? undefined
+    : binding.reason === "Anchor look and pole targets are read-only" ? "js.companion.rig_studio.strip.reason.anchor_readonly"
+    : binding.reason === "Target is driven by an expression" ? "js.companion.rig_studio.strip.reason.target_expression"
+    : "js.companion.rig_studio.strip.reason.translate_readonly";
   return { translate: binding.mode !== "readonly", rotate: rotation.ok,
-    ...(binding.mode === "readonly" ? { translateReason: binding.reason === "Anchor look and pole targets are read-only"
-      ? "js.companion.rig_studio.strip.reason.anchor_readonly" : "js.companion.rig_studio.strip.reason.translate_readonly" } : {}),
+    ...(translateReason ? { translateReason } : {}),
     ...(!rotation.ok ? { rotateReason: rotation.reason } : {}) };
 }
 export function boneTransformCapability(bone: string, readOnly: boolean): TransformCapability {

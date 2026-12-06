@@ -346,9 +346,18 @@
   filter: drop-shadow(0 0 1px var(--wb-card));
 }
 
-/* Contextual strip: compact tonal HUD under the toolbar's top-left corner, clear of the figure. */
+/* Direct-drag status: names the dragged handle and the held axis/plane lock; never takes input. */
+.rsa-direct-chip {
+  position: absolute; left: 8px; bottom: 8px; z-index: 11; pointer-events: none; max-width: calc(100% - 16px);
+  padding: 4px 10px; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow);
+  color: var(--wb-fg); font: 500 12px/1.3 var(--wb-sans); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rsa-direct-chip[hidden] { display: none; }
+
+/* Contextual strip: compact tonal HUD under the toolbar's top-right corner, clear of the figure. */
 .rsa-strip {
-  position: absolute; top: 48px; left: 8px; z-index: 11; max-width: calc(100% - 16px);
+  position: absolute; top: 48px; right: 8px; left: auto; z-index: 11; box-sizing: border-box; max-width: calc(100% - 16px);
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 6px;
   border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow);
   color: var(--wb-fg); font: 12px/1 var(--wb-sans); font-variant-numeric: tabular-nums;
@@ -363,6 +372,8 @@
 }
 .rsa-strip-pill:hover { color: var(--wb-fg); }
 .rsa-strip-pill[aria-pressed="true"] { background: var(--wb-tint); color: var(--wb-primary); }
+.rsa-strip-hint { padding: 0 4px; color: var(--wb-muted-fg); font-size: 11px; line-height: 1.3; }
+.rsa-cue-hint { margin: 2px 0 4px; color: var(--wb-muted-fg); font-size: 11px; line-height: 1.35; }
 
 /* Explicit pose drafts and independent keyframe tools. Flat inside the Inspector card:
  * only its .rs-insp-sec sections are tonal, as in the clean-v2 mockup. */

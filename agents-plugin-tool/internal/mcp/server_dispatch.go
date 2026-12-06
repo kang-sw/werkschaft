@@ -21,6 +21,7 @@ type dispatchOptions struct {
 	doInner           bool
 	suppressPiggyback bool
 	inner             *wsdo.CallRequest
+	doCall            *doCallState
 }
 
 // preDispatchCheck never observes/registers a harness, asks for approval,
@@ -174,6 +175,16 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if isFSWriteTool(params.Name) && !s.fileWriteToolsForArgs(params.Arguments) {
 		return toolTextResponse(req.ID, "", fmt.Errorf("%s: this session has no daemon file write authority", params.Name))
 	}
+	if isFSReadTool(params.Name) {
+		entry := s.sessionEntryForArgs(params.Arguments)
+		admitted := s.fsReadDirectForRole(entry)
+		if opts.doInner {
+			admitted = s.fsReadInnerForRole(entry)
+		}
+		if !admitted {
+			return toolTextResponse(req.ID, "", fmt.Errorf("%s: %w", params.Name, errNoFSReadTools))
+		}
+	}
 	if isWebResearchTool(params.Name) && !s.webResearchTools() {
 		return toolTextResponse(req.ID, "", fmt.Errorf("%s: this session does not allow isolated web research", params.Name))
 	}
@@ -281,6 +292,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if refusal := s.companionPostureRefusal(params.Name, callerKey, caller, callerFound); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	if refusal := s.computerUseAccessRefusal(params.Name); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 	if refusal := s.extChatAccessRefusal(params.Name); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
@@ -336,6 +350,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleExtChatTool(ctx, req.ID, params.Name, params.Arguments)
 	}
 	switch params.Name {
+	case computerUseTool:
+		if opts.doInner && opts.inner != nil && opts.inner.HasBudget {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, opts.inner.RemainingBudget)
+			defer cancel()
+		}
+		return s.handleComputerUse(ctx, req.ID, params.Arguments, opts.doInner)
 	case "do":
 		return s.handleDo(ctx, req.ID, params.Arguments, params.Meta, callerKey, caller, callerFound)
 	case "doc":
@@ -421,13 +442,10 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
 		"exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
-	case "fs.read", "fs.grep", "fs.list":
-		if !s.fsReadToolsForArgs(params.Arguments) {
-			return toolTextResponse(req.ID, "", fmt.Errorf("%s: %w", params.Name, errNoFSReadTools))
-		}
+	case "fs.read", "fs.grep", "fs.list", "fs.glob":
 		return s.callFS(req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.edit", "fs.write":
-		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta)
+		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)
 	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool, studioCaptureTool, studioViewAttachmentTool:
 		return s.callStudio(ctx, req.ID, params.Name, params.Arguments)
 	case "web.fetch":
@@ -459,17 +477,17 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "git.merge_base":
 		return s.handleGitMergeBase(req.ID, params.Arguments, params.Meta)
 	case "git.merge":
-		return s.handleGitMerge(req.ID, params.Arguments, params.Meta)
+		return s.handleGitMerge(ctx, req.ID, params.Arguments, params.Meta)
 	case "worktree.acquire":
 		return s.handleWorktreeAcquire(ctx, req.ID, params.Arguments)
 	case "worktree.release":
-		return s.handleWorktreeRelease(req.ID, params.Arguments)
+		return s.handleWorktreeRelease(ctx, req.ID, params.Arguments)
 	case "worktree.remove":
 		return s.handleWorktreeRemove(req.ID, params.Arguments)
 	case "worktree.list":
 		return s.handleWorktreeList(req.ID, params.Arguments)
 	case "git.commit":
-		return s.handleGitCommit(req.ID, params.Arguments, params.Meta)
+		return s.handleGitCommit(ctx, req.ID, params.Arguments, params.Meta)
 	case "project_tree":
 		root, err := s.resolveToolRoot(params.Arguments, params.Meta)
 		if err != nil {
@@ -525,13 +543,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "tickets.query":
 		return s.handleTicketsQuery(req.ID, params.Arguments, params.Meta)
 	case "tickets.close":
-		return s.handleTicketsClose(req.ID, params.Arguments, params.Meta, callerKey)
+		return s.handleTicketsClose(ctx, req.ID, params.Arguments, params.Meta, callerKey)
 	case "review.marker":
 		return s.handleReviewMarker(req.ID, params.Arguments, params.Meta)
 	case "review.stamp":
 		return s.handleReviewStamp(req.ID, params.Arguments, params.Meta)
 	case "tickets.move":
-		return s.handleTicketsMove(req.ID, params.Arguments, params.Meta)
+		return s.handleTicketsMove(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.create_empty":
 		return s.handleTicketsCreateEmpty(req.ID, params.Arguments, params.Meta)
 	case "tickets.template":

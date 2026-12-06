@@ -45,3 +45,43 @@ test("quad retains transparent avatar sheet and composites the selected radial b
   assert.deepEqual(f.gradients[0], background.stops);
   assert.equal(result.captions?.length, 5); f.restored();
 });
+
+import { captureCameras } from "./quad-capture.ts";
+import { captureSequence } from "./sequence-capture.ts";
+for (const foreground of [false, true]) for (const frames of [1, 2]) test("live cameras bypass raycast and retain framing: " + JSON.stringify({ foreground, frames }), async () => {
+  const f = fixture();
+  const keys = ["perspective", "front", "right", "top"] as const;
+  const live = Object.fromEntries(keys.map((key, i) => [key, Object.assign(f.input.camera.clone(), {
+    position: new Vector(i + 3, i + 4, i + 5), top: 3, bottom: -1, left: -4, right: 6,
+    zoom: 1.7, near: .05, far: 60, fov: 39,
+  })])) as NonNullable<QuadCaptureInputs["quadCameras"]>;
+  f.input.quadCameras = live;
+  const original = keys.map(key => ({ ...live[key] }));
+  const seen: import("./quad-capture.ts").CaptureCamera[] = [];
+  const render = f.input.renderer.render;
+  f.input.renderer.render = (scene, camera) => { seen.push(camera); render(scene, camera); };
+  const result = await captureSequence(f.input, { ...options, document: f.doc, foreground,
+    frames, view: "quad", evaluator: { durationSec: 2, begin: () => () => {}, evaluate() {} } });
+  assert.equal(f.raycasts, 0); assert.equal(seen.length, frames * 4);
+  for (const [i, camera] of seen.entries()) {
+    const source = live[keys[i % 4]!]!;
+    assert.notEqual(camera, source); assert.deepEqual(camera.position, source.position);
+    assert.deepEqual(camera.up, source.up);
+    for (const field of ["near", "far", "zoom", "fov"] as const) assert.equal(camera[field], source[field]);
+    if (i % 4 === 0) assert.equal(camera.aspect, 512 / (frames === 1 ? 464 : 456));
+    else {
+      assert.equal(camera.top, 3); assert.equal(camera.bottom, -1);
+      assert.equal((camera.left! + camera.right!) / 2, 1);
+      assert.equal(camera.right! - camera.left!, 4 * 512 / (frames === 1 ? 464 : 456));
+    }
+  }
+  keys.forEach((key, i) => assert.deepEqual(live[key], original[i]));
+  if (foreground && frames === 1) assert.ok(result.foreground);
+  f.restored();
+});
+test("null and omitted live snapshots retain identical automatic camera framing", () => {
+  const f = fixture(), focus = captureFocus(f.input);
+  const omitted = captureCameras(f.input, focus, 512, 464);
+  f.input.quadCameras = null;
+  assert.deepEqual(captureCameras(f.input, focus, 512, 464), omitted);
+});

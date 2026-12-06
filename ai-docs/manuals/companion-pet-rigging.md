@@ -86,6 +86,57 @@ cancel, or blur. Payloads carry only source/surface/stage enums, active booleans
 and bounded timestamps. Scripts running on older daemons must tolerate
 `ctx.input === undefined`.
 
+#### Clip V2 `ik` palm options and validation
+
+The `ik` cue can bind a native four-point Arm/Palm constraint. Each point is a
+single Point, so it may use the normal Point grammar, including prop or socket
+anchors.
+
+| Constraint point | Option |
+|---|---|
+| Elbow | `pole` |
+| Wrist | `ik` target with `tip:"wrist"` |
+| Index MCP | `palm_index` |
+| Little MCP | `palm_little` |
+
+- `palm_index` and `palm_little` must appear together. When both are present,
+  the palm frame (Wrist, Index MCP, Little MCP) fully determines hand
+  orientation and overrides `rot`, `rot_of`, and `aim` in readers that support
+  palm options.
+- Authoring writes `rot` set to the solved hand orientation, so a reader that
+  ignores the palm options keeps the authored orientation and runs the cue as
+  plain wrist IK.
+- Hand-size retargeting keeps the authored MCP midpoint as contact and shifts
+  the wrist along the palm axis for differently sized hands.
+- Hard errors: only one of `palm_index`/`palm_little`; palm options with
+  `tip:"index"`, with a solver other than `two_bone`, with a `["pin"]` target,
+  or on the `head` effector; and a palm Point anchored to the cue's own IK
+  owner (for example `palm_l`, `leftHand`, or a left finger bone on `hand_l`).
+- Anchor cycles across multiple cues are rejected when the clip compiles. At
+  runtime, a cycle formed across blended clips drops only the palm anchors, so
+  the cue plays as plain wrist IK with its written `rot`.
+
+**Forward-tolerant validation.** The TypeScript and Go validators agree on
+this scope. Unknown data warns and is ignored; the raw `steps` AST and stored
+bytes stay untouched, so supported rewrites keep it.
+
+- Warn and ignore: unknown header fields; unknown opcodes; unknown operand
+  literals of known opcodes (reserved or unknown `ik` effectors such as
+  `foot_l`/`foot_r`, unknown reflex channel or state, unknown prop placement
+  kind); unknown option names; unknown literals of known enum options (the
+  option is dropped and its default applies); unknown mask members (dropped).
+  An unknown string mask becomes an empty mask.
+- An ignored step contributes no cue, duration, or loop span.
+- Still hard errors: unknown humanoid bone names in `bone` steps and `pose`
+  keys; wrong arity or value type for a known opcode or option; duplicate or
+  inherited keys; the existing mutual-exclusion rules; and the palm rules above.
+- Warnings return as an optional `warnings` list on clip PUT, unpack,
+  `studio.unpack`, `studio.inspect`, and Studio events. MCP text adds a
+  warnings line only when the list is nonempty.
+- Cost (T1 display-degraded): 0.55.0 and 0.55.1 readers still hard-reject clips
+  that use palm options. Authoring writes the palm options only when the user
+  applies a four-point palm binding.
+
 ### Runtime Playback, Isolation & Live Refresh
 
 - Runtime resolution uses the requested beat or gesture. A matching v2 entry takes precedence over the legacy entry. Legacy resolution checks sentinel overrides, actions, and binary animations. For each sentinel, selection follows pack `clips_v2.sentinels` → pack legacy v1/VRMA sentinel entry → `std:motion/<key>` → procedural motion. Every bundled sentinel default is an overlay: a pack pose/gesture VRMA animation keeps priority over it. An explicit pack sentinel entry wins. Missing, failed, or cold clip playback uses the procedural base. Laptop swap and additive breathing, sway, gaze, blink, FX and breakout layers remain procedural. Procedural arm/hand writes yield only on bones owned by the active sample; a clip prop opcode owns its prop transform until release.
@@ -232,3 +283,45 @@ reference script leaves this event to the pack. Rig Studio simulator presets
 `brain_working`, `brain_waiting_subagent`, `brain_bg_job`, and `brain_idle`
 exercise these transitions. These additive metadata fields are T0: older
 readers ignore them and existing packs continue loading.
+
+
+## Declarative conductor and shared layered mixer
+
+A pack may export update(dtMs, events, ctx) instead of legacy onEvent/tick.
+The host prefers update when both exist. Keep the legacy exports to support
+older hosts: update-only scripts fall back to built-ins on older binaries
+(T1 display degradation), while legacy scripts and existing clips keep their
+behavior (T0). The browser sandbox still exposes metadata only.
+
+At 20 Hz the host batches up to 32 events and accepts a replacement MixerState:
+{ base?, overlays?, gaze?, expression?, spawns?, nextTickMs? }. A null or
+undefined return holds the previous state without a Worker result reply;
+liveness replies occur at 1 Hz. Hidden/collapsed stages pause updates and one
+wake update carries elapsed dtMs and pending events. nextTickMs slows the tick
+to 50..1000ms; an event brings it forward to the next 50ms boundary.
+{ fallback:true } restores built-ins until the next desired state.
+
+createLayeredClipMixer is shared by the live VRM and Studio simulator. A base
+and four ordered overlays retain each clip's mask and blend mode. Identity is
+(id, clip, section/range, seq); repeated states preserve clocks, and changed
+seq replays a one-shot. Weight and speed ramp over crossfadeMs (200ms by
+default); clip/section changes crossfade, and removed overlays fade out.
+A layer may select a named section (its first mark through the next mark or
+clip end) or a numeric startSec/endSec range. loop:true wraps within that
+range; speed:0 freezes. Omitted base delegates to passive selection, while
+base:null leaves procedural neutral targets. Directed Puppeteer beats replace
+the base while overlays continue. VRMA remains exclusive and freezes desired
+layer clocks until it ends. spawns dedupe by (id,seq), logging until a renderer
+is available.
+
+Live metadata includes alerts, messenger state, route/focus/visibility, input,
+scenery, lifecycle, Brain state and session switches. New event kinds reach
+update scripts only. Every playing layer queues clip:mark {clip,mark,timeSec};
+scrub stays silent, with four marks per frame and sixteen per second maximum.
+On session:switch the visible laptop stays unchanged while
+ctx.pendingLaptopSwap is true. A pack calls the Worker-local ctx.swapLaptop()
+at its chosen mark; a clean return commits accent and variant together.
+The hidden-laptop check and 1500ms first-switch deadline provide a fallback.
+Epoch checks discard stale replies. Studio records pending state and helper
+calls without a laptop mesh. Its simulator renders the same mixer without
+changing the inspected selection, playhead or play state.

@@ -39,12 +39,16 @@
 
 import { buildContext, sanitizeEvent } from "./dto.ts";
 import { validateIntent } from "./intent.ts";
+import { createUpdateController } from "./update-host.ts";
+import type { SandboxUpdateStep } from "./update-host.ts";
+export type { SandboxUpdateStep } from "./update-host.ts";
 import {
   BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, SCRIPT_MAX_BYTES, SELF_BUDGET_MS,
   STRIKE_LIMIT, TICK_INTERVAL_MS,
 } from "./types.ts";
 import type {
-  BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostToBridge, StateMachineContext, WorkerProbe,
+  BridgeToHost, BuiltinScenarioTable, CompanionIntent, HostToBridge, MixerUpdate, StateMachineContext,
+  StateMachineContract, WorkerProbe,
 } from "./types.ts";
 
 export const SANDBOX_ROUTE = "/companion/state-machine-sandbox";
@@ -122,6 +126,26 @@ export type SandboxHost = {
   onDiagnostic(listener: (diagnostic: SandboxDiagnostic) => void): () => void;
   /** Ticks every 250 ms while the document is visible; returns stop. */
   startTicker(getCtx: () => unknown, onIntent: (intent: CompanionIntent, result: SandboxResult) => void): () => void;
+  /** Subscribe to validated MixerState and reversible { fallback: true } updates. */
+  onMixerState(listener: (state: MixerUpdate) => void): () => void;
+  /** Subscribe to epoch-matched clean ctx.swapLaptop() commit requests. */
+  onSwapLaptop(listener: (epoch: number) => void): () => void;
+  /** Runs the 20 Hz update loop when an update-contract script is active; returns stop. */
+  startUpdateTicker(
+    getCtx: () => unknown,
+    onState?: (state: MixerUpdate) => void,
+    getEpoch?: () => number | undefined,
+  ): () => void;
+  /** Pauses or resumes the 20 Hz update loop (OR'd with document visibility). */
+  setPaused(paused: boolean): void;
+  /** True when an update-contract script holds the stage (active and not in reversible fallback). */
+  isUpdateActive(): boolean;
+  /** The active script's contract ("update" | "legacy"), or null when none is active. */
+  contract(): StateMachineContract | null;
+  /** Enqueues a sanitized event for the next 20 Hz update batch (update contract only). */
+  queueEvent(event: unknown): boolean;
+  /** Deterministic single-step update (ack: true) for Studio smoke sequences; optional on fakes. */
+  stepUpdate?(dtMs: number, events: unknown[], ctx: unknown, pendingEpoch?: number): Promise<SandboxUpdateStep>;
 };
 
 export type SandboxHostOptions = { env?: SandboxEnv; src?: string };
@@ -217,6 +241,20 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   const listeners = new Set<(diagnostic: SandboxDiagnostic) => void>();
   let disposed = false;
 
+  const updates = createUpdateController({
+    env,
+    isActive: () => status === "active" && !disposed,
+    generationId: () => generationId,
+    post: message => { frame?.post(message); },
+    nextSeq: () => nextSeq++,
+    clearTimers,
+    deadline,
+    emit,
+    strike,
+    resetStrikes: () => { strikes = 0; },
+    fallBack,
+  });
+
   const unlisten = env.listen(receive);
 
   function state(): SandboxState {
@@ -301,6 +339,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
 
   function dropFrame(): void {
     clearTimers(lifecycleTimers);
+    updates.onReset();
     if (frame) {
       if (generationId && initPosted) frame.post({ type: "dispose", generationId });
       frame.remove();
@@ -476,6 +515,8 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       if (data["ok"] === true) {
         status = "active";
         strikes = 0;
+        const nextContract: StateMachineContract = data["contract"] === "update" ? "update" : "legacy";
+        updates.onReady(nextContract);
         const durationMs = data["durationMs"];
         emit("ready", "the state machine is running", typeof durationMs === "number" ? durationMs : undefined);
         settle();
@@ -485,8 +526,13 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       }
       return;
     }
+    if (status !== "active") return;
+    if (type === "update-result" || type === "alive") {
+      updates.onMessage(type, data);
+      return;
+    }
     const call = inflight;
-    if (!call || data["seq"] !== call.seq || status !== "active") return;
+    if (!call || data["seq"] !== call.seq) return;
     if (type === "result" && call.kind !== "probe") {
       onResult(call, data);
     } else if (type === "probe" && call.kind === "probe") {
@@ -603,6 +649,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
 
     dispose() {
       if (disposed) return;
+      updates.onDispose();
       dropFrame();
       drain(true, "");
       status = "idle";
@@ -620,6 +667,38 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       return () => listeners.delete(listener);
     },
 
+    onMixerState(listener) {
+      return updates.onMixerState(listener);
+    },
+
+    onSwapLaptop(listener) {
+      return updates.onSwapLaptop(listener);
+    },
+
+    startUpdateTicker(getCtx, onState, getEpoch) {
+      return updates.startUpdateTicker(getCtx, onState, getEpoch);
+    },
+
+    setPaused(paused) {
+      updates.setPaused(paused);
+    },
+
+    isUpdateActive() {
+      return updates.isUpdateActive();
+    },
+
+    contract() {
+      return updates.contract();
+    },
+
+    queueEvent(event) {
+      return updates.queueEvent(event);
+    },
+
+    stepUpdate(dtMs, events, ctx, pendingEpoch) {
+      return updates.stepUpdate(dtMs, events, ctx, pendingEpoch);
+    },
+
     startTicker(getCtx, onIntent) {
       let timer: TimerHandle | null = null;
       let last = env.now();
@@ -635,6 +714,10 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
         const at = env.now();
         const dt = Math.max(0, at - last);
         last = at;
+        if (updates.contract() === "update") {
+          arm();
+          return;
+        }
         busy = true;
         try {
           const result = await host.tick(dt, getCtx());

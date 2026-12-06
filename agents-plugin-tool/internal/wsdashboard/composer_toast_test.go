@@ -37,6 +37,7 @@ function inlineRows() { return []; }
 var cexecSend = typeof cexecSend !== "undefined" ? cexecSend : function () { return false; };
 var cancelComposerFlush = typeof cancelComposerFlush !== "undefined" ? cancelComposerFlush : function () {};
 var pumpComposerFlush = typeof pumpComposerFlush !== "undefined" ? pumpComposerFlush : function () {};
+var topicNoteEntries = typeof topicNoteEntries !== "undefined" ? topicNoteEntries : function () { return []; };
 `
 
 // composerSendSource is sendMessage with the outbox section it hands each
@@ -48,7 +49,7 @@ func composerSendSource(t *testing.T, src string) string {
 	if outbox == "" {
 		t.Fatal("dashboard.js holds no outbox section ending in outboxSync")
 	}
-	return outboxDefaults + mustAsset(t, "dashboard-animation.js") + mustAsset(t, "dashboard-cancel-journal.js") + composerFunc(t, src, "sendMessage") + composerFunc(t, src, "sendMessageNow") + composerFunc(t, src, "heldAct") + composerFunc(t, src, "outboxBubble") + outbox + `
+	return outboxDefaults + mustAsset(t, "dashboard-animation.js") + mustAsset(t, "dashboard-cancel-journal.js") + composerFunc(t, src, "wireTopicNotes") + composerFunc(t, src, "sendMessage") + composerFunc(t, src, "sendMessageNow") + composerFunc(t, src, "heldAct") + composerFunc(t, src, "outboxBubble") + outbox + `
 // Most send fixtures use a detached textarea with no composer row.
 if (!ctext.closest) ctext.closest = function () { return null; };
 persistOutbox = function (done) { done(true); };
@@ -59,6 +60,8 @@ persistOutbox = function (done) { done(true); };
 // interrupt paths read: a recording toast stack, a post whose answer each
 // case sets, and no-op composer helpers.
 const composerToastPrelude = `
+// This isolated send fixture has no Computer Use picker or local command.
+function composerComputerUseIntercept() { return false; }
 // The outbox arms real 30s wait/linger timers; unref them so a pending timer
 // never keeps node alive once the script's checks have run.
 var setTimeout = (function (real) { return function (fn, ms) { var h = real(fn, ms); if (h && typeof h.unref === "function") h.unref(); return h; }; })(globalThis.setTimeout);

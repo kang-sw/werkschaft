@@ -908,3 +908,16 @@ func TestSendMessageSteerDirectFlagAndWake(t *testing.T) {
 		t.Fatalf("page lacks steer control for non-steered sibling")
 	}
 }
+
+// Panel notes reuse the bracket-topic wire grammar without new route fields.
+func TestMessageCarriesPanelNoteWithoutProse(t *testing.T) {
+	f := startPageFixture(t)
+	code, _, raw := postJSON(t, f.base+"/s/livesession/message", f.base, `{"topics":[{"topic":"review#p255","note":"panel note"}]}`)
+	if code != http.StatusOK {
+		t.Fatalf("message = %d: %s", code, raw)
+	}
+	held := f.held(t)
+	if len(held) != 1 || inboxBody(t, held[0].Entry) != "<wb:answers>\n[review#p255]^panel note\n</wb:answers>" {
+		t.Fatalf("held = %+v", held)
+	}
+}

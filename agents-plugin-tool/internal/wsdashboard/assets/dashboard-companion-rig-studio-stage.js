@@ -9,8 +9,6 @@
   const DEG = Math.PI / 180;
   const BASE_FOV = 26;
   const SLOT_ASPECT = 240 / 280;
-  const ORBIT_DAMP_EPS_SQ = 1e-8;
-  const PIVOT_EASE_MS = 165;
   const ZERO_EULER = Object.freeze([0, 0, 0]);
   const POSE_BONES = [
     "hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw",
@@ -34,7 +32,8 @@
     let camera = null;
     let orbit = null;
     let studioLighting = null;
-    let grid = null, gridVisible = true, cameraPreset = "reset";
+    let grid = null, gridVisible = true;
+    let cameras = null, quadRequested = false;
     let props = null, badge = null;
     let vrm = null;
     let isVrm0 = false;
@@ -69,10 +68,6 @@
     let rafId = 0;
     let inLoop = false;
     let renderRequested = false;
-    let orbitActive = false;
-    let orbitDamping = false;
-    let suppressOrbitEvents = false;
-    let cameraEase = null;
     let vpWidth = 640;
     let vpHeight = 480;
     let renderCount = 0;
@@ -82,6 +77,7 @@
     let vrmaLoadToken = 0;
     let activeVrmaLoop = true;
     let clipEditable = false;
+    let frameDriver = null;
 
     const exprAvailable = new Set();
     const exprMap = Object.create(null);
@@ -135,7 +131,7 @@
       boneWorld,
       requestRender,
       markActive,
-      onCameraPivot: pt => recenterCameraPivot(pt),
+      onCameraPivot: (pt, source) => cameras?.pivot(pt, source),
       onGizmoSelect: opts.onGizmoSelect,
       onGizmoDrag: opts.onGizmoDrag,
       onGizmoDragState: opts.onGizmoDragState
@@ -207,32 +203,13 @@
       scratchVec.head = new THREE.Vector3();
 
       orbit = new OrbitControls(camera, canvas);
-      orbit.enableDamping = true;
-      orbit.dampingFactor = 0.09;
-      orbit.minDistance = 0.45;
-      orbit.maxDistance = 25;
       orbit.target.set(0, 1.36, 0);
-      orbit.addEventListener("start", () => {
-        if (suppressOrbitEvents) return;
-        cameraEase = null;
-        notifyManualCamera("orbit");
-        orbitActive = true;
-        orbitDamping = false;
-        scheduleLoop();
+      cameras = C.rigStudioQuad.createController({
+        THREE, OrbitControls, camera, orbit, canvas, viewportEl, overlaySvg,
+        gizmos: gizmoCtrl, getFraming: () => framing,
+        isInLoop: () => inLoop, requestRender, onCameraChange: opts.onCameraChange
       });
-      orbit.addEventListener("end", () => {
-        if (suppressOrbitEvents) return;
-        orbitActive = false;
-        orbitDamping = !cameraEase && !!orbit?.enableDamping;
-        if (orbitDamping) scheduleLoop();
-      });
-      orbit.addEventListener("change", () => {
-        if (suppressOrbitEvents || inLoop) return;
-        if (cameraEase) cameraEase = null;
-        if (!orbitActive && !orbitDamping && orbit?.enableDamping) orbitDamping = true;
-        requestRender();
-      });
-      canvas?.addEventListener?.("wheel", onCanvasWheel, { passive: true });
+      cameras.resize(vpWidth, vpHeight);
 
       pip?.init(THREE);
       pip?.setViewportSize(vpWidth, vpHeight);
@@ -246,8 +223,9 @@
         camera,
         canvas,
         disposables,
-        getOrbit: () => orbit
+        getOrbit: () => cameras.orbit()
       });
+      cameras.setEnabled(quadRequested);
       if (typeof ResizeObserver === "function") {
         resizeObserver = new ResizeObserver(entries => resize(entries && entries[0]));
         resizeObserver.observe(viewportEl);
@@ -278,6 +256,7 @@
       const h = Math.max(120, Math.round(src.height || 480));
       vpWidth = w; vpHeight = h;
       pip?.setViewportSize(w, h);
+      cameras?.resize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -321,16 +300,7 @@
       };
       calibFrames = 6; calibPasses = 0;
       pip?.updateFraming(framing, slotPx);
-      resetCamera();
-    }
-
-    function computeSlotGuideRect(w, h, px) {
-      const displayScale = Math.min(1.26, Math.max(0.68, (h - 152) / (360 / SLOT_ASPECT)));
-      const sw = Math.round(px * displayScale);
-      const sh = Math.round((px / SLOT_ASPECT) * displayScale);
-      const sx = Math.round((w - sw) * 0.5);
-      const sy = Math.round((h - sh) * 0.5) + 14;
-      return { sx, sy, sw, sh };
+      resetCamera(true);
     }
 
     function getHumanoidFramingPoints() {
@@ -350,72 +320,12 @@
     }
 
     function getCameraState() {
-      const tuple = v => v ? [v.x, v.y, v.z].map(n => Number(n.toFixed(4))) : [0, 0, 0];
-      return { preset: cameraPreset, position: tuple(camera?.position), target: tuple(orbit?.target) };
+      return cameras?.state() || { preset: "reset", position: [0, 0, 0], target: [0, 0, 0] };
     }
-
-    function notifyManualCamera(src) {
-      cameraPreset = "custom";
-      opts.onCameraChange?.(getCameraState(), src);
-    }
-
-    function onCanvasWheel() { cameraEase = null; }
-
-    function flushOrbit(pos, tgt) {
-      suppressOrbitEvents = true;
-      const damping = orbit.enableDamping;
-      orbit.enableDamping = false;
-      try {
-        orbit.update();
-        if (pos) camera.position.set(pos[0], pos[1], pos[2]);
-        if (tgt) orbit.target.set(tgt[0], tgt[1], tgt[2]);
-        if (pos || tgt) orbit.update();
-      } finally { orbit.enableDamping = damping; suppressOrbitEvents = false; }
-    }
-
-    function recenterCameraPivot(pt) {
-      const a = Array.isArray(pt) ? pt : pt && [pt.x, pt.y, pt.z];
-      if (!camera || !orbit || disposed || !a || a.length !== 3 || !a.every(Number.isFinite)) return;
-      orbitActive = false; orbitDamping = false;
-      const sp = [camera.position.x, camera.position.y, camera.position.z];
-      const st = [orbit.target.x, orbit.target.y, orbit.target.z];
-      flushOrbit(sp, st);
-      const dx = a[0] - st[0], dy = a[1] - st[1], dz = a[2] - st[2];
-      cameraEase = { sp, ep: [sp[0] + dx, sp[1] + dy, sp[2] + dz], st, et: [a[0], a[1], a[2]], startMs: performance.now(), dur: PIVOT_EASE_MS };
-      notifyManualCamera("pivot");
-      requestRender();
-    }
-
-    function setCameraView(view) {
-      if (!camera || !orbit || !view || ![view.position, view.target].every(p =>
-        Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return;
-      cameraEase = null;
-      cameraPreset = view.preset || "custom";
-      camera.position.set(...view.position);
-      orbit.target.set(...view.target);
-      camera.fov = BASE_FOV;
-      orbitActive = false; orbitDamping = false;
-      // Clear pending orbit deltas before restoring the exact preset position.
-      flushOrbit(view.position, view.target);
-      camera.updateProjectionMatrix();
-      requestRender();
-    }
-
-    function resetCamera() {
-      cameraEase = null; cameraPreset = "reset";
-      if (!camera || !orbit || !viewportEl) return;
-      const refGuide = computeSlotGuideRect(vpWidth, vpHeight, 280);
-      const baseDist = Math.max(0.5, framing.cameraZ - framing.headZ);
-      // Fit the 280px slot guide with IK gizmos in view.
-      const zoomOut = clamp(vpHeight / Math.max(180, refGuide.sh), 1.15, 1.85);
-      camera.fov = framing.fov ?? BASE_FOV;
-      camera.position.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ + baseDist * zoomOut);
-      orbit.target.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ);
-      orbitActive = false; orbitDamping = false;
-      flushOrbit();
-      camera.updateProjectionMatrix();
+    function setCameraView(view) { cameras?.view(view); }
+    function resetCamera(replaceSaved = false) {
+      cameras?.reset(replaceSaved);
       layoutProps();
-      requestRender();
     }
 
     function layoutProps() {
@@ -622,6 +532,7 @@
       clipPreview ||= C.rigStudioPreview?.createClip({
         vrm, THREE: runtime.THREE, scene, camera, lookTarget,
         getProps: () => props?.getPropObjects(),
+        getPropRestWorld: name => props?.getPropRestWorld?.(name),
         phoneScale: () => props?.getPhoneScale?.(),
         propPoint: rigCtx.getPropAnchorWorld,
         framing: () => framing,
@@ -742,32 +653,10 @@
         const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameAt) / 1000));
         lastFrameAt = now;
 
-        if (cameraEase && orbit) {
-          const tNow = Number.isFinite(now) ? now : performance.now();
-          if (tNow < cameraEase.startMs) cameraEase.startMs = tNow;
-          const u = clamp((tNow - cameraEase.startMs) / cameraEase.dur, 0, 1);
-          const e = 1 - Math.pow(1 - u, 3);
-          const cp = cameraEase.sp.map((v, i) => v + (cameraEase.ep[i] - v) * e);
-          const ct = cameraEase.st.map((v, i) => v + (cameraEase.et[i] - v) * e);
-          flushOrbit(cp, ct);
-          camera.updateProjectionMatrix();
-          if (u >= 1) cameraEase = null;
-        }
-        if (orbit && (orbitActive || orbitDamping)) {
-          const cp = camera.position;
-          const tp = orbit.target;
-          const px = cp.x, py = cp.y, pz = cp.z;
-          const tx = tp.x, ty = tp.y, tz = tp.z;
-          orbit.update();
-          if (!orbitActive && orbitDamping) {
-            const dx = cp.x - px, dy = cp.y - py, dz = cp.z - pz;
-            const dtx = tp.x - tx, dty = tp.y - ty, dtz = tp.z - tz;
-            if (dx * dx + dy * dy + dz * dz + dtx * dtx + dty * dty + dtz * dtz < ORBIT_DAMP_EPS_SQ) {
-              orbitDamping = false;
-            }
-          }
-        }
-        if (isPlaying) {
+        cameras.tick(now);
+        if (typeof frameDriver === "function") {
+          frameDriver(now);
+        } else if (isPlaying) {
           if (playingKind === "vrma" && mixer && vrm) {
             const speed = opts.getSpeed ? opts.getSpeed() : 1;
             if (activeVrmaAction) {
@@ -793,13 +682,16 @@
           }
         }
         renderRequested = false;
-        renderer.render(scene, camera);
+        cameras.render(renderer, scene);
         // The grid belongs to the editor, not the Live slot reference or its
         // alpha-based headroom calibration.
         if (grid) grid.visible = false;
         try { referenceRendered = !!pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0); }
         finally { if (grid) grid.visible = gridVisible; }
-        if (viewportEl) overlay?.(vpWidth, vpHeight, theme, camera, scratchVec.b, lastTethers);
+        if (viewportEl) {
+          overlay?.(vpWidth, vpHeight, theme, camera, scratchVec.b, cameras.enabled() ? [] : lastTethers);
+          cameras.drawOverlay(theme, scratchVec.b, lastTethers);
+        }
         if (referenceRendered && calibFrames > 0 && --calibFrames === 0) {
           const rect = pip.getDebugState().rect;
           const probe = rect && C.vrmStudio.measureAlphaTopRow?.(renderer.getContext?.(),
@@ -825,7 +717,7 @@
       }
 
       if (!rafId && !disposed && !(typeof document !== "undefined" && document.hidden) &&
-          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || gizmoCtrl.isDragging() || orbitActive || orbitDamping || !!cameraEase || renderRequested)) {
+          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || typeof frameDriver === "function" || gizmoCtrl.isDragging() || cameras.busy() || renderRequested)) {
         rafId = requestAnimationFrame(loop);
       }
     }
@@ -834,7 +726,7 @@
       init,
       getCaptureInputs() {
         if (!vrm || !renderer || !scene || !camera || !orbit || disposed) return;
-        return { THREE: runtime.THREE, renderer, scene, camera, orbit, model: vrm.scene, humanoid: vrm.humanoid,
+        return { quadCameras: cameras.getCaptureCameras(), THREE: runtime.THREE, renderer, scene, camera: cameras.perspective().camera, orbit: cameras.perspective().orbit, model: vrm.scene, humanoid: vrm.humanoid,
           props: [...(props?.getPropObjects() || []), ...(badge?.getPropObjects() || [])],
           helpers: [grid, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot()].filter(Boolean) };
       },
@@ -851,8 +743,7 @@
       getHumanoidPose: gizmoCtrl.getHumanoidPose,
       getAuthorHipsPosition: gizmoCtrl.getAuthorHipsPosition,
       getAuthorBoneEdit: gizmoCtrl.getAuthorBoneEdit,
-      getAuthorBasis: gizmoCtrl.getAuthorBasis,
-      getAuthorEdit: gizmoCtrl.getAuthorEdit,
+      ...gizmoCtrl.authorMethods(),
       loadVrm,
       loadVrmaBuffer,
       setVrmaLoop,
@@ -895,6 +786,10 @@
         syncGizmoPositions();
         markActive();
       },
+      setFrameDriver(fn) {
+        frameDriver = typeof fn === "function" ? fn : null;
+        if (frameDriver || isPlaying) requestRender();
+      },
       setPlaying(flag, kind) {
         const wasPlaying = isPlaying;
         isPlaying = !!flag;
@@ -923,6 +818,11 @@
       resetCamera,
       setCameraView,
       getCameraState,
+      setQuadView(on) {
+        quadRequested = cameras ? cameras.setEnabled(on) : !!on;
+        return quadRequested;
+      },
+      isQuadView() { return cameras ? cameras.enabled() : quadRequested; },
       getHumanoidFramingPoints,
       setGridVisible(on) { gridVisible = !!on; if (grid) grid.visible = gridVisible; requestRender(); },
       isGridVisible() { return gridVisible; },
@@ -933,7 +833,7 @@
           ...gizmoCtrl.getDebugState(),
           orbit: camera ? { position: [camera.position.x, camera.position.y, camera.position.z],
             target: orbit ? [orbit.target.x, orbit.target.y, orbit.target.z] : null } : null,
-          camera: getCameraState(), gridVisible,
+          camera: getCameraState(), gridVisible, quad: cameras?.debug() || null,
           ready: !!vrm,
           isVrm0,
           metaVersion: vrm ? String(vrm.meta?.metaVersion ?? "1") : "",
@@ -948,6 +848,7 @@
           propsVisible: Object.fromEntries((props?.getPropObjects() || []).map(o => [o.name, o.visible])),
           renderCount,
           rafActive: !!rafId,
+          frameDriverActive: typeof frameDriver === "function",
           playing: isPlaying,
           playingKind,
           vrmaLoaded: !!activeVrmaClip,
@@ -962,12 +863,12 @@
       },
       dispose() {
         disposed = true;
-        cameraEase = null;
+        frameDriver = null;
         stopLoop();
         resizeObserver?.disconnect?.();
         pip?.dispose?.();
         document.removeEventListener("visibilitychange", onVisibilityChange);
-        canvas?.removeEventListener?.("wheel", onCanvasWheel);
+        cameras?.dispose();
         gizmoCtrl.dispose();
         disposeVrmOnly();
         props?.dispose?.();

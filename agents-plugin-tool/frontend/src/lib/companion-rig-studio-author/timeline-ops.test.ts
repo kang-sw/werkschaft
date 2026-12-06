@@ -152,12 +152,18 @@ test("explicit seam bounds create an endpoint and replace same-channel cues only
   assertValid(matchSeam(source, 1, 4.5));
 });
 
-test("all mutation results use the strict production grammar and refuse non-v2 fields/invalid loop crossings", () => {
+test("mutations preserve unknown fields and keep malformed known syntax hard", () => {
   assert.throws(() => insertKeyframe(doc(), 2.5, [["bone", "head", 1, 2, 3, { dur: 1 }]]), /crosses loop/);
   assert.throws(() => insertKeyframe(doc(), 1, [["at", 2]]), /cannot contain at/);
   assert.throws(() => insertKeyframe(doc(), 1, [["bone", "unknown", 1, 2, 3]]), /humanoid/);
-  assert.throws(() => insertKeyframe({ ...doc(), locked: true } as ClipV2Document, 1), /unknown header/);
-  assert.throws(() => insertKeyframe(doc(), 1, [["bone", "head", 1, 2, 3, { locked: true }]]), /unknown option/);
+  const header = insertKeyframe({ ...doc(), locked: true } as ClipV2Document, 1);
+  assert.equal(Reflect.get(header, "locked"), true);
+  assert.deepEqual(validateClipV2(JSON.stringify(header)).warnings, ['unknown header field "locked"; ignored']);
+  const option = insertKeyframe(doc(), 1, [["bone", "head", 1, 2, 3, { locked: true }]]);
+  assert.equal(Reflect.get(frame(option, 1).at(-1)![5] as object, "locked"), true);
+  const index = option.steps.findIndex(step => step[0] === "bone" && step[5] && Object.hasOwn(step[5] as object, "locked"));
+  assert.deepEqual(validateClipV2(JSON.stringify(option)).warnings,
+    ['steps[' + index + ']: unknown option "locked" for bone; ignored']);
   const result = insertKeyframe(doc(), 1);
   assert.deepEqual(Object.keys(result).sort(), ["dur", "key", "loop", "schema", "steps"]);
 });

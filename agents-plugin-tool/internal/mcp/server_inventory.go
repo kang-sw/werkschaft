@@ -35,7 +35,7 @@ import (
 // read-only authority (readOnlyRefusedTool); worktree.remove and
 // worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return name == sessionCallUserTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return name == computerUseTool || name == sessionCallUserTool || sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || isExtChatTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -367,6 +367,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			// to companion-work, and (guide tools only) to companion-body.
 			continue
 		}
+		if name == computerUseTool && !s.computerUseToolsListed() {
+			continue
+		}
 		if isExtChatTool(name) && !s.extChatToolsListed() {
 			continue
 		}
@@ -434,6 +437,9 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 		if s.companionPostureRefusal(name, key, entry, found) != "" {
 			continue
 		}
+		if s.computerUseAccessRefusal(name) != "" {
+			continue
+		}
 		if s.extChatAccessRefusal(name) != "" {
 			continue
 		}
@@ -445,18 +451,12 @@ func (s *Server) callDiscoveryTools(key string, entry sessionEntry, found bool) 
 	return visible
 }
 
-// codeModeDiscoveryTools aligns ws/doc with the ChildSafeWSTools gate used
-// by ws/do. callDiscoveryTools also serves ws/call and keeps its own contract.
+// codeModeDiscoveryTools shares ws/do's inner surface, including file reads
+// absent from direct discovery. ws/call keeps its direct discovery contract.
 func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bool) []map[string]any {
-	aliases := s.connectionDescriptor().aliases
-	var visible []map[string]any
-	for _, tool := range s.callDiscoveryTools(key, entry, found) {
-		name := aliases.canonical(tool["name"].(string))
-		if s.readOnlyChildSafeRefusal(name) == "" {
-			visible = append(visible, tool)
-		}
-	}
-	return visible
+	s.ensureCodeModeAuthority(key, entry, found)
+	ck, sk := s.codeModeCapabilityKeys(key, entry, found)
+	return s.codeModeVisibleTools(key, entry, found, ck, sk)
 }
 
 // sessionToolAccess is the shared keyed capability gate for execution and

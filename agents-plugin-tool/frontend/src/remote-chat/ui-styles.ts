@@ -1,5 +1,7 @@
 import { serveCSS } from "./ui-styles-serve.ts";
 import { mobileCSS } from "./ui-styles-mobile.ts";
+import { approverCSS } from "./ui-styles-approver.ts";
+import { meshCSS } from "./ui-styles-mesh.ts";
 
 export const css = `
 .rc-root,[data-theme="dark"] .rc-root,.rc-root[data-theme="dark"] {
@@ -368,6 +370,11 @@ export const css = `
 .rc-chat-header {display:flex;flex-direction:column;align-items:stretch;gap:8px;background:var(--wb-surface-1);padding:10px 14px;flex-wrap:nowrap}
 .rc-chat-hd-row {display:flex;align-items:center;gap:8px;min-width:0}
 .rc-chat-heading {min-width:0}
+.rc-connection-dot {width:8px;height:8px;flex:none;border-radius:50%;background:var(--wb-muted-fg, #888)}
+.rc-connection-dot[data-state="connected"] {background:var(--wb-ok, #22c55e)}
+.rc-connection-dot[data-state="reconnecting"] {background:var(--wb-warn, #eab308);animation:rc-connection-pulse 1.8s ease-in-out infinite}
+@keyframes rc-connection-pulse {50% {opacity:.45}}
+@media (prefers-reduced-motion:reduce) {.rc-connection-dot[data-state="reconnecting"] {animation:none}}
 .rc-chat-hd-actions {display:flex;align-items:center;gap:2px;flex:none}
 .rc-chat-title,.rc-chat-subtitle {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rc-chat-title {font-size:13.5px;font-weight:800}
@@ -401,7 +408,7 @@ export const css = `
 .rc-root .rc-empty-actions .rc-primary:hover:not(:disabled) {filter:brightness(1.08);background:var(--wb-primary)}
 .rc-root .rc-empty-actions button:not(.rc-primary) {background:var(--wb-surface-2);color:var(--wb-fg);font-weight:600}
 .rc-root .rc-empty-actions button:not(.rc-primary):hover:not(:disabled) {background:var(--wb-surface-3)}
-` + serveCSS + mobileCSS;
+` + serveCSS + mobileCSS + approverCSS + meshCSS;
 
 export function injectRemoteChatStyles(doc: Document): void {
   if (doc.getElementById("ws-remote-chat-styles")) return;

@@ -132,6 +132,14 @@
     // The MCP card: one switch line each, the description behind its "?".
     var tcard = el.appendChild(mk("section", "lmenu-card lmenu-tog-card"));
     tcard.hidden = true;
+    var computerUseToggle = null;
+    import("/computer-use.mjs").then(function (mod) {
+      computerUseToggle = mod.mountComputerUseToggle({
+        host: tcard, state: state, busy: function () { return P.busy; },
+        post: function (enabled) { act("settings", { computer_use_access: enabled }); }, tr: wsT
+      });
+      P.draw();
+    }).catch(function () {});
     var dcsec = tcard.appendChild(mk("div", "dcsec lmenu-tog-blk"));
     dcsec.hidden = true;
     var dchead = dcsec.appendChild(mk("div", "lmenu-tog-row"));
@@ -620,6 +628,7 @@
       var text = failed || (st.error ? String(st.error) : "");
       rows.set(String(st.backend || ""), { model: String(st.model || ""), provider: String(st.provider || ""), effort: String(st.effort || ""), mode: String(st.permission_mode || ""), active: st.process ? String(st.active_mode || "") : "" });
       permDraw(st);
+      if (computerUseToggle) computerUseToggle.sync();
       rows.disable(P.busy);
       var safeStop = canClickStop(st);
       var isLead = !!st.lead && !st.is_child;

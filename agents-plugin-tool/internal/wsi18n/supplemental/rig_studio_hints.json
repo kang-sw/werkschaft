@@ -1,0 +1,68 @@
+{
+  "en": {
+    "js.companion.rig_studio.strip.reason.target_expression": "Target is driven by an expression",
+    "js.companion.rig_studio.strip.hint.expression": "Expression/osc-driven — edit numbers in Inspector",
+    "js.companion.rig_studio.hint.ik_expression": "Expression-driven IK cue · Edit numbers in Inspector · Switch to Pole if available",
+    "js.companion.rig_studio.author.expr_cue_hint": "Expression/osc-driven target — 3D gizmo drag unavailable"
+  },
+  "ko": {
+    "js.companion.rig_studio.strip.reason.target_expression": "표현식이 타깃을 제어합니다",
+    "js.companion.rig_studio.strip.hint.expression": "표현식/osc 구동 — 인스펙터에서 수치를 편집하세요",
+    "js.companion.rig_studio.hint.ik_expression": "표현식 구동 IK 큐 · 인스펙터에서 수치 편집 · 필요 시 Pole로 전환",
+    "js.companion.rig_studio.author.expr_cue_hint": "표현식/osc 구동 타깃 — 3D 기즈모 드래그를 사용할 수 없습니다"
+  },
+  "ja": {
+    "js.companion.rig_studio.strip.reason.target_expression": "ターゲットは式で制御されています",
+    "js.companion.rig_studio.strip.hint.expression": "式/osc制御 — インスペクタで数値を編集してください",
+    "js.companion.rig_studio.hint.ik_expression": "式制御のIKキュー · インスペクタで数値を編集 · 可能ならPoleへ切替",
+    "js.companion.rig_studio.author.expr_cue_hint": "式/osc制御のターゲット — 3Dギズモのドラッグは利用できません"
+  },
+  "zh-Hans": {
+    "js.companion.rig_studio.strip.reason.target_expression": "目标由表达式控制",
+    "js.companion.rig_studio.strip.hint.expression": "表达式/osc驱动 — 请在检查器中编辑数值",
+    "js.companion.rig_studio.hint.ik_expression": "表达式驱动 IK 提示 · 在检查器中编辑数值 · 如可用可切换至 Pole",
+    "js.companion.rig_studio.author.expr_cue_hint": "表达式/osc驱动目标 — 无法使用 3D 操纵杆拖动"
+  },
+  "zh-Hant": {
+    "js.companion.rig_studio.strip.reason.target_expression": "目標由運算式控制",
+    "js.companion.rig_studio.strip.hint.expression": "運算式/osc 驅動 — 請在屬性面板中編輯數值",
+    "js.companion.rig_studio.hint.ik_expression": "運算式驅動 IK 提示 · 在屬性面板中編輯數值 · 若可用可切換至 Pole",
+    "js.companion.rig_studio.author.expr_cue_hint": "運算式/osc 驅動目標 — 無法使用 3D 操縱桿拖曳"
+  },
+  "de": {
+    "js.companion.rig_studio.strip.reason.target_expression": "Das Ziel wird durch einen Ausdruck gesteuert",
+    "js.companion.rig_studio.strip.hint.expression": "Ausdrucks-/osc-gesteuert — Werte im Inspektor bearbeiten",
+    "js.companion.rig_studio.hint.ik_expression": "Ausdrucksgesteuerter IK-Cue · Werte im Inspektor bearbeiten · Falls verfügbar zu Pole wechseln",
+    "js.companion.rig_studio.author.expr_cue_hint": "Ausdrucks-/osc-gesteuertes Ziel — 3D-Gizmo-Ziehen nicht verfügbar"
+  },
+  "es": {
+    "js.companion.rig_studio.strip.reason.target_expression": "Una expresión controla el objetivo",
+    "js.companion.rig_studio.strip.hint.expression": "Controlado por expresión/osc — edita los valores en el Inspector",
+    "js.companion.rig_studio.hint.ik_expression": "Cue IK controlado por expresión · Edita valores en el Inspector · Cambia a Pole si está disponible",
+    "js.companion.rig_studio.author.expr_cue_hint": "Objetivo controlado por expresión/osc — arrastre del gizmo 3D no disponible"
+  },
+  "fr": {
+    "js.companion.rig_studio.strip.reason.target_expression": "La cible est pilotée par une expression",
+    "js.companion.rig_studio.strip.hint.expression": "Piloté par expression/osc — modifiez les valeurs dans l’Inspecteur",
+    "js.companion.rig_studio.hint.ik_expression": "Cue IK piloté par expression · Modifier dans l’Inspecteur · Basculer vers Pole si disponible",
+    "js.companion.rig_studio.author.expr_cue_hint": "Cible pilotée par expression/osc — déplacement du gizmo 3D indisponible"
+  },
+  "it": {
+    "js.companion.rig_studio.strip.reason.target_expression": "Il target è controllato da un’espressione",
+    "js.companion.rig_studio.strip.hint.expression": "Controllato da espressione/osc — modifica i valori nell’Inspector",
+    "js.companion.rig_studio.hint.ik_expression": "Cue IK controllato da espressione · Modifica nell’Inspector · Passa a Pole se disponibile",
+    "js.companion.rig_studio.author.expr_cue_hint": "Target controllato da espressione/osc — trascinamento gizmo 3D non disponibile"
+  },
+  "pt-BR": {
+    "js.companion.rig_studio.strip.reason.target_expression": "O alvo é controlado por uma expressão",
+    "js.companion.rig_studio.strip.hint.expression": "Controlado por expressão/osc — edite os números no Inspetor",
+    "js.companion.rig_studio.hint.ik_expression": "Cue IK controlado por expressão · Edite no Inspetor · Alterne para Pole se disponível",
+    "js.companion.rig_studio.author.expr_cue_hint": "Alvo controlado por expressão/osc — arrasto do gizmo 3D indisponível"
+  },
+  "ru": {
+    "js.companion.rig_studio.strip.reason.target_expression": "Цель задаётся выражением",
+    "js.companion.rig_studio.strip.hint.expression": "Управляется выражением/osc — измените числа в Инспекторе",
+    "js.companion.rig_studio.hint.ik_expression": "IK-сигнал с выражением · Измените числа в Инспекторе · Переключитесь на Pole, если доступно",
+    "js.companion.rig_studio.author.expr_cue_hint": "Цель управляется выражением/osc — перетаскивание 3D-гизмо недоступно"
+  }
+}

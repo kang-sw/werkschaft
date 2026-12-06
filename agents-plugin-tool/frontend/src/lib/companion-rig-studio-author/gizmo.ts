@@ -3,7 +3,7 @@ import { IDENTITY, add, inverse, normalize, rotate, scale } from "../companion-c
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import { compileValue } from "../companion-clip-v2/value.ts";
 import { checkValue } from "../companion-clip-v2/validate-value.ts";
-import { validateClipV2 } from "../companion-clip-v2/validate.ts";
+import { interpretClipStep, validateClipV2 } from "../companion-clip-v2/validate.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { nodeAt, replaceAt, replaceStep, stepOptions } from "./ast.ts";
 import type { ASTPath } from "./ast.ts";
@@ -88,8 +88,15 @@ export function rebindCueStep(document: ClipV2Document, identity: CueIdentity, p
   return -1;
 }
 
+const EXPRESSION_OPS = new Set([
+  "add", "sub", "mul", "lerp", "x", "y", "z", "abs", "min", "max", "clamp", "remap",
+  "osc", "pulse", "noise", "sig", "clock",
+]);
 function hasAnchor(node: unknown): boolean {
   return Array.isArray(node) && (node[0] === "pos_of" || node[0] === "uv_of" || node.some(hasAnchor));
+}
+function hasExpression(node: unknown): boolean {
+  return Array.isArray(node) && ((typeof node[0] === "string" && EXPRESSION_OPS.has(node[0])) || node.some(hasExpression));
 }
 function literalVector(node: unknown): node is number[] {
   return Array.isArray(node) && node.length === 3 && node.every(value => typeof value === "number" && Number.isFinite(value));
@@ -103,6 +110,11 @@ function literalRel(node: unknown): node is [string, string, number, number, num
 export function bindGizmo(document: ClipV2Document, stepIndex: number, slot: GizmoSlot = "target"): GizmoBinding {
   const step = document.steps[stepIndex];
   if (!step) throw new Error("Unknown cue step");
+  if (!interpretClipStep(step)) {
+    return Object.freeze({ stepIndex, slot, mode: "readonly",
+      path: Object.freeze(["steps", stepIndex]), basis: Object.freeze({ kind: "world" }),
+      reason: "Cue has no directly editable target" });
+  }
   const op = step[0];
   const options = stepOptions(step);
   let path: ASTPath = ["steps", stepIndex, op === "ik" || op === "prop" ? 2 : 1];
@@ -148,6 +160,7 @@ export function bindGizmo(document: ClipV2Document, stepIndex: number, slot: Giz
         target.slice(1).every(value => typeof value === "number" && Number.isFinite(value))) {
       mode = "dir";
     } else if (op === "hips" && slot === "target" && literalVector(target)) mode = "vector";
+    else if (hasExpression(target)) reason = "Target is driven by an expression";
   }
   if (mode === "offset") path = ["steps", stepIndex, options?.index ?? step.length, "offset"];
   return Object.freeze({ stepIndex, slot, mode, path: Object.freeze([...path]),

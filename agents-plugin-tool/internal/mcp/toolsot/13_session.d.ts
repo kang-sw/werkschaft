@@ -29,6 +29,7 @@ declare namespace ws {
   namespace session {
     /**
      * Request an owner-approved hosted peer without blocking; only owner-enabled top-level leads may hire. reason is owner-facing; recovery_context (max 16 KiB) aids compaction recovery. Optional harness, model, effort and label prefill owner controls. The peer uses your worktree. Outcomes (approved, rejected, expired after 30 minutes, withdrawn) arrive by mail with recovery_context. A hired peer cannot hire and grants no stop/close authority.
+     * @returnShape { request_id: string; status: string; notice: string }
      * @tier 2
      * @brief Request an owner-approved hosted peer without blocking. Only enabled top-level leads may hire.
      */
@@ -73,6 +74,7 @@ declare namespace ws {
   namespace session {
     /**
      * Read the sessions nested under this lead in the dashboard rail hierarchy. Owner drag-to-nest/detach changes this scope; the hierarchy grants no control or authority. Each row has exactly mailbox, harness, observed model (null when unknown/stale), label, idle/busy state, running direct-subagent count, and last tool activity (null when unknown). Any lead-scope session may read it.
+     * @returnsGo wsdashboard.SessionRosterRow[]
      * @tier 2
      * @brief List the hosted sessions nested under this lead.
      */

@@ -14,11 +14,17 @@ import (
 // if a runtime credential guard would already exclude them.
 func TestTransferPortabilityInventoryAudit(t *testing.T) {
 	expected := map[string]string{
-		"dashboard.weather_enabled":       "/excluded",
-		"dashboard.weather_location_mode": "/excluded",
-		"dashboard.weather_city":          "/excluded",
-		"dashboard.weather_coords":        "/excluded",
-		"dashboard.weather_provider":      "/excluded",
+		"dashboard.harness_binary_claude": "/excluded",
+		"dashboard.harness_binary_codex":  "/excluded",
+		"dashboard.harness_binary_agy":    "/excluded",
+
+		"computer_use.gotto_hando_path":       "/excluded",
+		"computer_use.gotto_hando_mirror_url": "/excluded",
+		"dashboard.weather_enabled":           "/excluded",
+		"dashboard.weather_location_mode":     "/excluded",
+		"dashboard.weather_city":              "/excluded",
+		"dashboard.weather_coords":            "/excluded",
+		"dashboard.weather_provider":          "/excluded",
 
 		"review.watermark_mode":                       "workflow/portable",
 		"review.watermark_merges":                     "workflow/portable",
@@ -52,6 +58,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"agent.git_search_roots":                      "/excluded",
 		"mcp.code_mode":                               "agents/portable",
 		"exec.native_tool_removal":                    "agents/portable",
+		"fs.native_tool_removal":                      "agents/portable",
 		"agent.worker_supervisor":                     "agents/portable",
 		"agent.worker_supervisor_cooldown_minutes":    "agents/portable",
 		"agent.worker_supervisor_alert_cap":           "agents/portable",

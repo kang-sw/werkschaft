@@ -16,6 +16,7 @@ export interface StudioBackdropState {
   id(): BackgroundId;
   label(): string;
   cycle(): void;
+  set(id: BackgroundId): void;
   subscribe(fn: () => void): () => void;
 }
 
@@ -413,6 +414,10 @@ export function studioBackdrop(doc: Document = document): StudioBackdropState {
     },
     label() {
       return backdropLabel(BACKDROP_ORDER[index]!);
+    },
+    set(id: BackgroundId) {
+      const next = BACKDROP_ORDER.indexOf(id);
+      if (next >= 0 && next !== index) { index = next; notify(); }
     },
     cycle() {
       index = (index + 1) % BACKDROP_ORDER.length;

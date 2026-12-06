@@ -115,8 +115,10 @@ type mcpToken struct {
 	// cutover is the backend of a process started under the exec cutover
 	// (markMCPCutover), "" otherwise.
 	cutover                string
+	nativeReadsRemoved     bool
 	extChatAccess          []string
 	convHistoryAccess      bool
+	computerUseAccess      bool
 	dashboardControlAccess bool
 	fileWrites             *wsfs.FileWriteSession
 	recordExecLaunch       func(context.Context, execjob.ModelLaunch) (bool, error)
@@ -257,8 +259,7 @@ type fileCallApprover interface {
 }
 
 // mcpFileWrites supplies the live reach shared by external and durable workers.
-// External workers keep every authority/recorder field empty: their launch
-// environment and native harness retain the existing permission contract.
+// Authority and recorder policy are installed separately for each process kind.
 func (c *conv) mcpFileWrites(t *mcpToken, rec Record) *wsfs.FileWriteSession {
 	return &wsfs.FileWriteSession{Grants: func() wsfs.CapabilityGrants {
 		select {
@@ -271,12 +272,58 @@ func (c *conv) mcpFileWrites(t *mcpToken, rec Record) *wsfs.FileWriteSession {
 }
 
 // bindMCPFileWrites runs before an external backend can publish Started.
-func (c *conv) bindMCPFileWrites(session *MCPSession, rec Record) {
+func (c *conv) bindMCPFileWrites(session *MCPSession, rec Record, level PermissionLevel) {
 	c.r.mu.Lock()
 	defer c.r.mu.Unlock()
 	if t := c.r.mcpTokens[session.Token]; t != nil && t.id == rec.ReplyID {
-		t.fileWrites = c.mcpFileWrites(t, rec)
+		files := c.mcpFileWrites(t, rec)
+		files.Root, files.Cwd, files.Authority = rec.Root, rec.workDir(), wsfs.Authority(level)
+		t.fileWrites = files
 	}
+}
+
+// bindExternalLeadMCP runs before the external lead's handshake, including rejoin.
+// Rig Studio keeps its pack-confined fallback without a file binding.
+func (c *conv) bindExternalLeadMCP(session *MCPSession, rec Record) {
+	if rec.CompanionRole == companionRoleRigStudio {
+		return
+	}
+	c.r.mu.Lock()
+	defer c.r.mu.Unlock()
+	t := c.r.mcpTokens[session.Token]
+	if t == nil || t.id != rec.ReplyID {
+		return
+	}
+	files := c.mcpFileWrites(t, rec)
+	files.Root, files.Cwd = rec.Root, rec.workDir()
+	admission := &c.r.permissionSlot(rec.ReplyID, c.dir).admission
+	files.PerCallAuthority = func(hold bool) (wsfs.Authority, func()) {
+		release := func() {}
+		if hold {
+			admission.RLock()
+			release = admission.RUnlock
+		}
+		select {
+		case <-t.void:
+			return "", release
+		default:
+		}
+		c.mu.Lock()
+		current, closed := c.rec, c.closed
+		c.mu.Unlock()
+		// The token ends with the process. c.proc is installed only after
+		// Start's MCP handshake, so it cannot gate initial discovery here.
+		if closed {
+			return "", release
+		}
+		selected, explicit, readErr := c.r.cachedPermissionSelection(current.ReplyID, c.dir)
+		level, _, err := c.r.resolveLeadPermission(current, selected, explicit, readErr)
+		if err != nil {
+			return "", release
+		}
+		return wsfs.Authority(level), release
+	}
+	t.fileWrites = files
 }
 
 // bindDurableMCP binds a just-installed daemon process before the token
@@ -695,8 +742,10 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	// The token is the binding: only this resolution names the conversation.
 	hello.Conversation = t.id
 	hello.ExecCutover = t.cutover
+	hello.NativeReadsRemoved = t.nativeReadsRemoved
 	hello.ExtChatAccess = slices.Clone(t.extChatAccess)
 	hello.ConvHistoryAccess = t.convHistoryAccess
+	hello.ComputerUseAccess = t.computerUseAccess
 	hello.DashboardControlAccess = t.dashboardControlAccess
 	hello.FileWrites = t.fileWrites
 	hello.RecordExecLaunch = t.recordExecLaunch
@@ -874,6 +923,7 @@ func mcpSessionEnv(env []string, session *MCPSession) []string {
 // forgetMCP clears the record's ws-mcp session (Record.MCPToken).
 func (rec *Record) forgetMCP() {
 	rec.MCPExtChatAccess = nil
+	rec.MCPComputerUseAccess = false
 	rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = "", "", nil, "", false, false
 	rec.MCPToolset = ""
 }

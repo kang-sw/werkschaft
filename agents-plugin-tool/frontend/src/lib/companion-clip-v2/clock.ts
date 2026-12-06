@@ -50,10 +50,13 @@ export function cueClock(total: number, duration: number, loop: Loop | null, rel
   return { total, cue: start + elapsed % length, cycle: Math.floor(elapsed / length), released: false, done: false };
 }
 
-function cueRange(marks: readonly ClipMarker[], from: number, to: number, notify: (name: string) => void, budget: number): number {
+function cueRange(marks: readonly ClipMarker[], from: number, to: number, notify: (name: string, timeSec: number) => void, budget: number): number {
   if (to <= from || budget === 0) return budget;
   const first = lowerBound(marks, from, mark => mark.tick);
-  for (let i = first; budget > 0 && i < marks.length && marks[i]!.tick < to; ++i, --budget) notify(marks[i]!.name);
+  for (let i = first; budget > 0 && i < marks.length && marks[i]!.tick < to; ++i, --budget) {
+    const mark = marks[i]!;
+    notify(mark.name, mark.tick / 1000);
+  }
   return budget;
 }
 
@@ -63,7 +66,7 @@ export function emitMarks(
   total: number,
   loop: Loop | null,
   release: number | undefined,
-  notify: (name: string) => void,
+  notify: (name: string, timeSec: number) => void,
 ): void {
   total = safeClock(total);
   previousTotal = safeClock(previousTotal);

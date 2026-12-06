@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -19,7 +20,9 @@ import (
 // memory, and the daemon's caches serve unchanged files, which only skips
 // reads; stream_cache.go, entry_files.go, file_cache.go.)
 type pageReader struct {
-	timing *ServerTiming
+	tiers       *hudTierCache
+	tierOptions wsconfig.Options
+	timing      *ServerTiming
 	// lang is the viewer's language, passed to a LangPageSource.
 	lang    string
 	dir     string
@@ -414,6 +417,16 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	// After the ring read: a lazily pinned ring seeds its accumulator on load.
 	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)))
 	view := buildSessionView(in)
+	if r.tiers != nil {
+		r.tiers.project(view.Tree.HUD.Roots, s.Registration.Project, r.tierOptions, r.clock(), func(id string) string {
+			if r.index != nil {
+				if session, ok := r.index.Session(id); ok {
+					return session.Registration.Project
+				}
+			}
+			return ""
+		})
+	}
 	r.timing.End("conv", started, "")
 	metaStart := r.timing.Start()
 	for id := range looked {
@@ -447,9 +460,15 @@ func (r pageReader) sessionStamp(replyID string, in refreshInputs) (string, bool
 	}
 	now := r.clock()
 	h := newStampHash()
+	if r.tiers != nil {
+		fmt.Fprint(h, r.tiers.revision())
+	}
 	io.WriteString(h, r.boardAgentStamp(replyID, in.boardAgents))
 	for _, id := range in.ids {
 		s, ok := r.index.Session(id)
+		if r.tiers != nil && ok {
+			r.tiers.get(s.Registration.Project, r.tierOptions, now)
+		}
 		present, evidence := r.adapterStamp(id, now)
 		fmt.Fprintf(h, "%s\x00%t\x00%d\x00%t\x00%t\x00%s\x01", id, ok, s.Rev, ok && s.Registration.Live(now), ok && present, evidence)
 	}
@@ -571,7 +590,12 @@ func (r pageReader) indexView() IndexView {
 }
 
 func (d *Daemon) pages() pageReader {
-	return pageReader{dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
+	d.hudTiers.configure(d.harnesses)
+	opts := wsconfig.Options{}
+	if d.config != nil {
+		opts = d.config.Options
+	}
+	return pageReader{tiers: &d.hudTiers, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
 }
 
 // pagesIn is pages reading in the viewer's language.

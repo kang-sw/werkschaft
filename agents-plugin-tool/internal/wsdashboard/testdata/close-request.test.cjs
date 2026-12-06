@@ -39,10 +39,12 @@ const doc = { activeElement: null, querySelector: () => null, createElement: t =
 const context = vm.createContext({ auditUI: null, cancelComposerFlush() {}, pumpComposerFlush() {}, cexecSend: () => false, console, doc, document: doc, ctext, cchips, board, pins, galEl: pins, cvPages: null, topics: {}, maxed: null, window: {}, closeRequests: [], bmentions: [], bselections: [], mpend: null, cimgs: null, wpicks: [], wconsoles: [], voiceInput: false, restoring: false, draftStore: null, draftDetached: false, cmdSel: null, imgs: [], boardOwn: {}, posted: [], warns: [], draftSaves: 0 });
 const noop = () => {};
 Object.assign(context, {
+  // Close-request fixtures isolate sends from the Computer Use picker.
+  composerComputerUseIntercept: () => false,
   wsT: (k, topic) => topic === undefined ? k : `${k}:${topic}`,
   q: (s, n) => n ? n.querySelectorAll(s) : [], dropImg: noop, release: noop, imgTrash: {},
   setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, child: (n, cls) => n.children.find(c => c.classList.contains(cls)) || null,
-  countTopics: noop, wrapTopic: noop, unwrapTopic: noop, chipList: () => [], topicNotes: () => [], inlineEditor: () => null, queueDraft: () => context.draftSaves++,
+  syncUnheldAsks: noop, countTopics: noop, wrapTopic: noop, unwrapTopic: noop, chipList: () => [], topicNotes: () => [], topicNoteEntries: () => [], wireTopicNotes: xs => xs || [], inlineEditor: () => null, queueDraft: () => context.draftSaves++,
   sendText: () => ctext.value, followConvo: noop, boardFlushViewed: noop, clearTrash: noop, clearMentions: noop,
   commitOpenMention: noop, syncVoicePin: () => false, recomputeVoiceInput: noop, noteVoiceInputCommitted: noop, grow: noop, renderImgs: noop, closeTopicNotes: noop, clearDraft: noop, saveDraft: noop,
   noteWarn: s => context.warns.push(s), post: (route, body, done) => { context.posted.push({ route, body }); context.done = done; },

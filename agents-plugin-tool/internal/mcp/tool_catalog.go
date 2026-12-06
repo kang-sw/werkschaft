@@ -65,6 +65,7 @@ type ToolCatalogDetail struct {
 	Description   string
 	Signature     string
 	ReturnType    string
+	ReturnShape   string
 	Parameters    []ToolCatalogParameterDetail
 	InputSchema   map[string]any
 }
@@ -97,7 +98,7 @@ func catalogRoot(opts BriefCatalogOptions) string {
 
 // ToolCatalogDetailForTool derives documentation from the caller's transformed
 // definition. It does no visibility checks: pass only callDiscoveryTools output.
-// Static metadata supplies only tier, brief and return type; dynamic removals,
+// Static metadata supplies tier, brief and return documentation; dynamic removals,
 // requiredness, enums and worker wording always come from the visible schema.
 func ToolCatalogDetailForTool(visibleTool map[string]any, opts BriefCatalogOptions) (ToolCatalogDetail, bool) {
 	name, _ := visibleTool["name"].(string)
@@ -118,6 +119,7 @@ func ToolCatalogDetailForTool(visibleTool map[string]any, opts BriefCatalogOptio
 		Name: display, CanonicalName: canonical, Tier: entry.Tier,
 		Brief:       catalogText(entry.Brief, opts),
 		Description: catalogText(description, opts), ReturnType: entry.ReturnType,
+		ReturnShape: entry.ReturnShape,
 		InputSchema: schema,
 	}
 	// Preserve declaration order for known parameters, then append dynamic

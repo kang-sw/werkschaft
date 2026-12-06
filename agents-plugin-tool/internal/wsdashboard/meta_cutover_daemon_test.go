@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,6 +27,7 @@ func (f *fakeSupportMetaHost) LoadFromMeta(*wsmeta.Store, *wsmeta.Snapshot) { f.
 func (f *fakeSupportMetaHost) LoadLegacy()                                  { f.loadedLegacy.Store(true) }
 
 type fakeAgentMetaHost struct {
+	mu         sync.Mutex
 	dir        string
 	metaBound  atomic.Bool
 	validator  atomic.Bool
@@ -48,10 +50,18 @@ func (f *fakeAgentMetaHost) ValidateLegacyRecord(rel, replyID string, raw []byte
 	return nil
 }
 func (f *fakeAgentMetaHost) ForgetClosed(replyID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.forgetClosedLocked(replyID)
+}
+
+func (f *fakeAgentMetaHost) forgetClosedLocked(replyID string) bool {
 	f.forgotList = append(f.forgotList, replyID)
 	return f.forgetOK.Load()
 }
 func (f *fakeAgentMetaHost) AgentRecord(replyID string) (AgentRecordSnapshot, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	rec, ok := f.records[replyID]
 	return rec, ok
 }
@@ -304,23 +314,31 @@ type fakeAgentForgetChecker struct {
 }
 
 func (f *fakeAgentForgetChecker) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
+	f.fakeAgentMetaHost.mu.Lock()
 	f.meta = store
+	f.fakeAgentMetaHost.mu.Unlock()
 	f.fakeAgentMetaHost.SetMeta(store, snap)
 }
 
 func (f *fakeAgentForgetChecker) CanForgetClosed(replyID string) bool {
+	f.fakeAgentMetaHost.mu.Lock()
 	f.canForgetList = append(f.canForgetList, replyID)
+	f.fakeAgentMetaHost.mu.Unlock()
 	return f.forgetOK.Load()
 }
 
 func (f *fakeAgentForgetChecker) ForgetClosed(replyID string) bool {
-	if !f.fakeAgentMetaHost.ForgetClosed(replyID) {
+	f.fakeAgentMetaHost.mu.Lock()
+	if !f.fakeAgentMetaHost.forgetClosedLocked(replyID) {
+		f.fakeAgentMetaHost.mu.Unlock()
 		return false
 	}
 	// Mirror wsagent.Runner.ForgetClosed: evict runner record and delete SQLite rows.
 	delete(f.records, replyID)
-	if f.meta != nil {
-		_ = f.meta.DeleteSession(context.Background(), replyID)
+	meta := f.meta
+	f.fakeAgentMetaHost.mu.Unlock()
+	if meta != nil {
+		_ = meta.DeleteSession(context.Background(), replyID)
 	}
 	return true
 }
@@ -389,13 +407,18 @@ func TestStartDaemonPruneRetainsMetaOnRemoveFailureAndRetries(t *testing.T) {
 	if n := d.pruneRegistrationsInMeta(time.Now(), RegistryRetention); n != 0 {
 		t.Fatalf("pruned %d on failed remove, want 0", n)
 	}
-	if len(checker.canForgetList) != 1 || checker.canForgetList[0] != rid {
-		t.Fatalf("CanForgetClosed calls = %v, want [%s]", checker.canForgetList, rid)
+	checker.mu.Lock()
+	canForgetList := append([]string(nil), checker.canForgetList...)
+	forgotList := append([]string(nil), checker.forgotList...)
+	_, recordPresent := checker.records[rid]
+	checker.mu.Unlock()
+	if len(canForgetList) != 1 || canForgetList[0] != rid {
+		t.Fatalf("CanForgetClosed calls = %v, want [%s]", canForgetList, rid)
 	}
-	if len(checker.forgotList) != 0 {
-		t.Fatalf("ForgetClosed must not run when RemoveAll fails; got %v", checker.forgotList)
+	if len(forgotList) != 0 {
+		t.Fatalf("ForgetClosed must not run when RemoveAll fails; got %v", forgotList)
 	}
-	if _, ok := checker.records[rid]; !ok {
+	if !recordPresent {
 		t.Fatal("runner record was evicted despite RemoveAll failure")
 	}
 	if _, err := os.Stat(SessionDir(dir, rid)); err != nil {
@@ -433,10 +456,14 @@ func TestStartDaemonPruneRetainsMetaOnRemoveFailureAndRetries(t *testing.T) {
 	if n := d.pruneRegistrationsInMeta(time.Now(), RegistryRetention); n != 1 {
 		t.Fatalf("retry pruned %d, want 1", n)
 	}
-	if len(checker.forgotList) != 1 || checker.forgotList[0] != rid {
-		t.Fatalf("ForgetClosed calls after retry = %v, want [%s]", checker.forgotList, rid)
+	checker.mu.Lock()
+	forgotList = append([]string(nil), checker.forgotList...)
+	_, recordPresent = checker.records[rid]
+	checker.mu.Unlock()
+	if len(forgotList) != 1 || forgotList[0] != rid {
+		t.Fatalf("ForgetClosed calls after retry = %v, want [%s]", forgotList, rid)
 	}
-	if _, ok := checker.records[rid]; ok {
+	if recordPresent {
 		t.Fatal("runner record survived successful retry prune")
 	}
 	if _, err := os.Stat(SessionDir(dir, rid)); !errors.Is(err, os.ErrNotExist) {

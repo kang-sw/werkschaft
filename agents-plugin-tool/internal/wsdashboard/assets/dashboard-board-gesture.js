@@ -226,11 +226,19 @@ function invalidate(flags, sync) {
   dirty |= flags || GEOMETRY;
   if (sync && !depth && !inFlush) runFrame(); else schedule();
 }
-// A ResizeObserver delivery lands after layout, before paint: the frame holds
-// the center anchor in it, and leaves mount changes to the next animation frame.
+// Leave observer callbacks before correcting geometry, but land before paint.
+// One microtask composes card and viewport deliveries without an extra frame.
+var settleQueued = null;
 function settle() {
-  if (depth || inFlush) { schedule(); return; }
-  settling = true; runFrame();
+  if (settleQueued === gen) return;
+  var g = gen;
+  settleQueued = g;
+  queueMicrotask(() => {
+    if (settleQueued === g) settleQueued = null;
+    if (g !== gen || isDead(true)) return;
+    if (depth || inFlush) { schedule(); return; }
+    settling = true; runFrame();
+  });
 }
 function recordCardSizes(entries, g) {
   if (g !== gen || isDead(true) || !entries) return;

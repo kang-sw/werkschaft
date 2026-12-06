@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -100,8 +101,12 @@ func TestCompanionClipOldValidatorKeepsFlatFiles(t *testing.T) {
 	companionTestWriteFile(t, dir, "clips/wave2.clip.json", clip)
 	companionTestWriteFile(t, dir, "clips/idle.vrma", syntheticVRMAGLB())
 	w := companionTestRequest(f.d, f.cookie, "GET", companionPacksRoute+"/studio/pack.json", "")
-	if w.Code != 200 || w.Body.String() != string(full) {
-		t.Fatalf("pack.json not served byte-identical: %d %q", w.Code, w.Body.String())
+	if w.Code != 200 {
+		t.Fatalf("pack.json: %d %s", w.Code, w.Body)
+	}
+	companionAssertLocalManifestFields(t, w.Body.Bytes(), full)
+	if !bytes.Equal(f.d.companionPacks.snapshot(f.d.companionOptions()).byID["studio"].manifest, full) {
+		t.Fatal("local manifest changed")
 	}
 	w = companionTestRequest(f.d, f.cookie, "GET", companionPacksRoute+"/studio/clips/wave2.clip.json", "")
 	if w.Code != 200 || w.Body.String() != string(clip) || !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
@@ -363,8 +368,8 @@ func TestCompanionClipRevisionStability(t *testing.T) {
 
 	store := &CompanionPackStore{}
 	snap := store.reload(opts)
-	// A VRM pack whose catalog names a missing clip keeps the clipless value.
-	legacy := companionTestLegacyRev(vrmManifest, []string{"model.vrm"}, map[string][]byte{"model.vrm": model})
+	// A missing local clip keeps the base-aware clipless revision.
+	legacy := companionPackRevision(vrmManifest, []string{"model.vrm"}, map[string][]byte{"model.vrm": model}, nil)
 	if rev := snap.byID["studio"].info.Rev; rev != legacy {
 		t.Fatalf("clipless VRM revision %s != legacy %s", rev, legacy)
 	}

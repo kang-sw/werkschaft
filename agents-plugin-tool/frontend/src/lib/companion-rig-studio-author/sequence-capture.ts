@@ -82,7 +82,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
     if (seeks) restoreWorkspace = options.evaluator!.begin();
     restoreRenderer = saveCaptureState(input, !!options.hideProps);
     if (seeks) evaluate(timing.times[0]!);
-    const focus = captureFocus(input); focusSource = focus.source;
+    const focus = input.quadCameras ? null : captureFocus(input); focusSource = focus?.source ?? "fallback";
     const cameras = captureCameras(input, focus, tile, height);
     const angles = view === "quad" ? [0, 1, 2, 3] : view === "front_side" ? [1, 2] : [view === "front" ? 1 : view === "side" ? 2 : view === "top" ? 3 : 0];
     target = createCaptureTarget(input, tile, height);
@@ -101,7 +101,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
       for (const [angle, index] of angles.entries()) {
         target.viewport.set(0, 0, tile, height); renderer.setRenderTarget(target);
         renderer.setClearColor(0, 0); renderer.clear();
-        if (index === 0) {
+        if (index === 0 && !input.quadCameras) {
           const aspect = input.camera.aspect ?? tile / height;
           const w = Math.min(tile, height * aspect), h = Math.min(height, tile / aspect);
           target.viewport.set((tile - w) / 2, (height - h) / 2, w, h); renderer.setRenderTarget(target);
@@ -113,7 +113,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
         ctx.fillStyle = background.ink; ctx.font = "500 14px system-ui";
         ctx.fillText(samples ? traceTileLabel(frame, samples.interval, options.labels[index]!)
           : "#" + String(frame + 1).padStart(2, "0") + " t=" + timing.frameTimesS[frame]!.toFixed(2) + "s · " + options.labels[index], x + 12, y + 17);
-        if (samples) drawTraceTile(ctx, { image: scratch, x, y: y + 24, width: tile, height, index, aspect: input.camera.aspect, camera: cameras[index]!, light: background.ink === "#1b1d22", samples });
+        if (samples) drawTraceTile(ctx, { image: scratch, x, y: y + 24, width: tile, height, index, aspect: input.quadCameras ? tile / height : input.camera.aspect, camera: cameras[index]!, light: background.ink === "#1b1d22", samples });
         else ctx.drawImage(scratch, x, y + 24);
       }
     }

@@ -25,7 +25,7 @@ When pointing the user at Studio UI, emit inline navigation links using these fo
 - <ws:act name="studio.clip.focus">View clip</ws:act>: required clip (pack key or bundled std: reference), optional t in seconds or frame at 30fps, optional cue index or mark name.
 - <ws:act name="studio.bone.select">Select target</ws:act>: gizmo in ik|look|pole|prop, optional bone or target.
 - <ws:act name="studio.tab.open">Open tab</ws:act>: tab in timeline|calibration|sm, optional calibration prop or simulator event.
-- <ws:act name="studio.sm.focus">Preview event</ws:act>: optional event or state label. Use only canonical simulator event IDs: lead_thinking, lead_tool, lead_replying, lead_idle, approval, error, turn_done, subagent_spawn, subagent_return, unread_mail, other_done, scroll, hover, window_mode, morning, afternoon, evening, night.
+- <ws:act name="studio.sm.focus">Preview event</ws:act>: optional event or state label. Use only canonical simulator event IDs: lead_thinking, lead_tool, lead_replying, lead_idle, approval, error, turn_done, subagent_spawn, subagent_return, unread_mail, other_done, scroll, hover, window_mode, morning, afternoon, evening, night, voice_on, voice_transcribing, voice_off, typing_on, typing_off, brain_working, brain_waiting_subagent, brain_bg_job, brain_idle, alert_fired, alert_dismissed, alarm_state, messenger_open, messenger_close, messenger_read, route_change, focus_change, session_compacted, session_streaming, mail_sent, daemon_reloaded, message_send, brain_state, session_switch, clip_mark.
 - <ws:act name="studio.export.open">Check export readiness</ws:act>: opens the checklist for user review.
 These links navigate or preview; they never silently save, convert, delete, or download.`
 

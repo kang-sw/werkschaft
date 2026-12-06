@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
@@ -23,6 +24,13 @@ import (
 )
 
 var doExecutionSeq atomic.Uint64
+
+// doCallState belongs to one serialized ws/do invocation and is never persisted.
+type doCallState struct {
+	id, script string
+	approved   bool
+	refusal    error
+}
 
 // doUnknown marks statically named properties whose values need runtime checks.
 type doUnknown struct{}
@@ -284,6 +292,27 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	if !ok {
 		return toolErrorTextResponse(id, "do: code must be a string")
 	}
+	seq := doExecutionSeq.Add(1)
+	outerID, _ := meta[mcpframe.ToolCallIDMeta].(string)
+	if strings.TrimSpace(outerID) == "" {
+		outerID = fmt.Sprintf("do-%d", seq)
+	}
+	callState := &doCallState{id: outerID, script: code}
+	var blobs map[string]string
+	if raw, present := args["blobs"]; present {
+		values, ok := raw.(map[string]any)
+		if !ok {
+			return toolErrorTextResponse(id, "do: blobs must be an object of strings")
+		}
+		blobs = make(map[string]string, len(values))
+		for key, value := range values {
+			text, ok := value.(string)
+			if !ok {
+				return toolErrorTextResponse(id, "do: blobs value must be a string: "+key)
+			}
+			blobs[key] = text
+		}
+	}
 	paths := make([]string, 0, len(toolCatalog))
 	for _, entry := range toolCatalog {
 		paths = append(paths, entry.Name)
@@ -301,10 +330,11 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	if callerFound && strings.TrimSpace(callerKey) != "" {
 		stateBridge = &doStateBridge{server: s, callerKey: callerKey, caller: caller}
 	}
-	seq := doExecutionSeq.Add(1)
 	images := &doImages{}
+	trace, _ := args["trace"].(bool)
 	result := wsdo.Run(ctx, wsdo.RunOptions{
-		Code: code, ToolPaths: paths, StateBridge: stateBridge,
+		Trace: trace,
+		Code:  code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
 		StaticCheck: func(site wsdo.ToolCallSite) []string {
 			if site.ArgShape == wsdo.ArgInvalidLiteral {
 				return []string{site.ArgError}
@@ -328,7 +358,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
 			canonical := canonicalCodeModeToolName(descriptor.aliases.canonical(req.Path))
 			inner := doArguments(canonical, req.Args, callerKey)
-			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, images)
+			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, callState, images)
 		},
 	})
 	if result.StaticRefused {
@@ -356,7 +386,7 @@ func doPreview(text string, keys ...string) string {
 	return text
 }
 
-func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest, collectors ...*doImages) wsdo.CallResult {
+func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest, state *doCallState, collectors ...*doImages) wsdo.CallResult {
 	started := time.Now()
 	callID := fmt.Sprintf("do-%d-%d", seq, req.Step)
 	innerKey, _ := args["session_key"].(string)
@@ -379,6 +409,9 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		ev, _ := wsaudit.NewEnvelope(session, harness, time.Now(), kind)
 		ev.Subkind, ev.CallID = canonical, callID
 		ev.Meta = map[string]any{"parent_tool": "do", "line": req.Line, "step": req.Step, "finally": req.Finally}
+		if isFSWriteTool(canonical) && state != nil {
+			ev.Meta["mutation_id"] = fmt.Sprintf("%s#%d", state.id, req.Step)
+		}
 		if kind == wsaudit.KindToolCall {
 			ev.In = preview
 		} else {
@@ -391,7 +424,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	audit(wsaudit.KindToolCall, "", true)
 	s.debugEvent("do.inner_call", map[string]any{"tool": canonical, "line": req.Line, "step": req.Step, "finally": req.Finally, "call_id": callID})
-	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req})
+	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req, doCall: state})
 	for _, images := range collectors {
 		images.collect(resp)
 	}
@@ -413,6 +446,25 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 	}
 	result := wsdo.CallResult{Value: text, Summary: doPreview(text, callerKey, innerKey)}
+	if !failed {
+		warning := doWarningSummary(resp, text)
+		if canonical == "mailbox.send" && args["format"] == "text" {
+			for _, line := range strings.Split(text, "\n") {
+				if strings.HasPrefix(line, "failed ") {
+					warning = strings.TrimSpace(warning + "\n" + line)
+				}
+			}
+		}
+		if canonical == "config.get" && args["keys"] != nil && args["format"] == "text" {
+			if bulkWarning := doConfigBulkTextWarnings(text); bulkWarning != "" {
+				warning = strings.TrimSpace(warning + "\n" + bulkWarning)
+			}
+		}
+		if warning != "" {
+			result.HasWarning = true
+			result.Summary = doPreview(warning, callerKey, innerKey)
+		}
+	}
 	if failed {
 		result.Err = fmt.Errorf("%s", text)
 	} else if format, _ := args["format"].(string); strings.TrimSpace(format) == "json" {
@@ -421,4 +473,106 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 	}
 	return result
+}
+
+// doWarningSummary reads diagnostic fields at the result boundary, not arbitrary
+// nested user data. Put warnings first so a long ordinary payload cannot hide
+// them behind the trace preview limit.
+func doWarningSummary(resp response, text string) string {
+	var warnings []string
+	var collect func(any)
+	collect = func(value any) {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return
+		}
+		var fields map[string]any
+		if json.Unmarshal(raw, &fields) != nil {
+			return
+		}
+		// config.get bulk rows carry their own resolution diagnostics.
+		if fields["mode"] == "resolved-v1" {
+			if rows, ok := fields["results"].([]any); ok {
+				for _, row := range rows {
+					collect(row)
+				}
+			}
+		}
+		// Tracker sync has a documented nested diagnostic envelope; do not
+		// recursively scan arbitrary user values.
+		if sync, ok := fields["sync"].(map[string]any); ok {
+			collect(map[string]any{"wikiWarnings": sync["wikiWarnings"]})
+		}
+		for _, key := range []string{"warning", "warnings", "diagnostics", "failed", "wikiWarnings"} {
+			value := fields[key]
+			present := false
+			switch v := value.(type) {
+			case string:
+				present = strings.TrimSpace(v) != ""
+			case []any:
+				present = len(v) > 0
+			case map[string]any:
+				present = len(v) > 0
+			}
+			if present {
+				encoded, _ := json.Marshal(value)
+				warnings = append(warnings, key+": "+string(encoded))
+			}
+		}
+	}
+	var decoded any
+	if json.Unmarshal([]byte(text), &decoded) == nil {
+		collect(decoded)
+	} else {
+		heading := ""
+		for _, line := range strings.Split(text, "\n") {
+			line = strings.TrimSpace(line)
+			if heading != "" && strings.HasPrefix(line, "- ") {
+				// Implement routing prints an explicit empty-section sentinel.
+				if !strings.EqualFold(line, "- none") {
+					warnings = append(warnings, heading+" "+line)
+				}
+				continue
+			}
+			heading = ""
+			lower := strings.ToLower(line)
+			for _, prefix := range []string{"warning:", "warnings:", "diagnostic:", "diagnostics:", "summary warnings:"} {
+				if strings.HasPrefix(lower, prefix) {
+					if strings.TrimSpace(line[len(prefix):]) != "" {
+						warnings = append(warnings, line)
+					} else {
+						heading = line
+					}
+					break
+				}
+			}
+		}
+	}
+	if result, ok := resp.Result.(map[string]any); ok {
+		if structured, ok := result["structuredContent"]; ok {
+			collect(structured)
+		}
+	}
+	return strings.Join(warnings, "\n")
+}
+
+// Bulk config.get flattens each row's warning onto its scope line. Restrict this
+// recognition to that tool contract; arbitrary tool payloads can contain the
+// same words as ordinary data.
+func doConfigBulkTextWarnings(text string) string {
+	var warnings []string
+	for _, line := range strings.Split(text, "\n") {
+		scope := strings.LastIndex(line, " [scope:")
+		if scope < 0 {
+			continue
+		}
+		_, suffix, ok := strings.Cut(line[scope:], "]")
+		if !ok {
+			continue
+		}
+		if warning, ok := strings.CutPrefix(strings.TrimSpace(suffix), "warning: "); ok && strings.TrimSpace(warning) != "" {
+			warnings = append(warnings, "warning: "+warning)
+		}
+	}
+	return strings.Join(warnings, "\n")
 }

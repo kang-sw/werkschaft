@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,7 +63,7 @@ func TestCompanionStudioSyncValidationRevisionAndRepair(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			oldRev := f.rev(t)
 			seq, _, _ := f.d.companionStudioHub("studio").since(0)
-			companionStudioWriteClip(t, f, key, `{"schema":"ws-companion-clip/v2","key":"`+key+`","steps":[["invalid"]]}`)
+			companionStudioWriteClip(t, f, key, `{"schema":"ws-companion-clip/v2","key":"`+key+`","steps":[["bone","head"]]}`)
 			clear(ops)
 			if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err == nil {
 				t.Fatal("invalid file accepted")
@@ -244,4 +245,157 @@ func TestCompanionStudioSSEAgentPutAndMemory(t *testing.T) {
 	}
 	t.Logf("event publish + model context: %d fsops", ops-before)
 	cancel()
+}
+
+func TestCompanionStudioSyncEvictsRenamedAndDeletedLocalClips(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	session := companionStudioBind(t, f)
+
+	// Case 1: invalid uncatalogued draft repaired by file rename drops old key & stale error.
+	companionStudioWriteClip(t, f, "bad_draft", `{"schema":"ws-companion-clip/v2","key":"wrong_key","steps":[["expr","happy",0.4]]}`)
+	if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err == nil {
+		t.Fatal("mismatched key draft accepted")
+	}
+	if err := os.Rename(
+		filepath.Join(f.dir, companionClipV2File("bad_draft")),
+		filepath.Join(f.dir, companionClipV2File("wrong_key")),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err != nil {
+		t.Fatalf("sync after repair rename: %v", err)
+	}
+	inspect, err := f.d.CompanionStudioInspect(session.ReplyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(inspect.LocalClips, []string{"wrong_key"}) || len(inspect.FileErrors) != 0 {
+		t.Fatalf("inspect retained stale clip or error after rename: %+v", inspect)
+	}
+	if ctxText := f.d.CompanionStudioContext(session.ReplyID); strings.Contains(ctxText, "bad_draft") || !strings.Contains(ctxText, "local_clips_v2: wrong_key") || !strings.Contains(ctxText, "last_validation_error: (none)") {
+		t.Fatalf("context retained stale state after rename: %s", ctxText)
+	}
+	if _, err := f.d.CompanionStudioPreview(context.Background(), session.ReplyID, CompanionStudioPreviewCommand{Action: "select", ClipKey: "bad_draft"}); err == nil {
+		t.Fatal("preview select accepted evicted source key")
+	}
+	if _, err := f.d.CompanionStudioPreview(context.Background(), session.ReplyID, CompanionStudioPreviewCommand{Action: "select", ClipKey: "wrong_key"}); err != nil {
+		t.Fatalf("preview select rejected renamed target key: %v", err)
+	}
+
+	// Case 2: deleted declared clip is evicted from local_clips_v2 immediately, and removing its
+	// pack.json catalog entry clears its missing-file validation error without stale leftovers.
+	if err := os.Remove(filepath.Join(f.dir, companionClipV2File("wrong_key"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err == nil {
+		t.Fatal("missing declared clip succeeded without manifest update")
+	}
+	inspect, err = f.d.CompanionStudioInspect(session.ReplyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inspect.LocalClips) != 0 || len(inspect.FileErrors) != 1 || !strings.Contains(inspect.FileErrors[0], "clips-v2/wrong_key.clip2.json") {
+		t.Fatalf("expected wrong_key evicted from LocalClips with missing-file error: %+v", inspect)
+	}
+	if ctxText := f.d.CompanionStudioContext(session.ReplyID); !strings.Contains(ctxText, "local_clips_v2: (none yet") {
+		t.Fatalf("local_clips_v2 retained deleted declared clip: %s", ctxText)
+	}
+	if _, err := f.d.CompanionStudioPreview(context.Background(), session.ReplyID, CompanionStudioPreviewCommand{Action: "select", ClipKey: "wrong_key"}); err == nil {
+		t.Fatal("preview select accepted deleted declared clip")
+	}
+	// Recreating the evicted key via author PUT is unblocked cleanly.
+	recreated := companionTestClipV2("wrong_key", `["expr","happy",0.6]`)
+	if w := f.author("PUT", companionTestClipV2Path("wrong_key"), f.rev(t), companionTestPutBody(recreated, companionTestClipV2Entry("wrong_key"))); w.Code != http.StatusOK {
+		t.Fatalf("PUT recreate evicted declared clip: %d %s", w.Code, w.Body)
+	}
+	if err := os.Remove(filepath.Join(f.dir, companionClipV2File("wrong_key"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err == nil {
+		t.Fatal("expected missing error after delete before manifest update")
+	}
+	// Now drop the missing declaration from pack.json: stale missing-file error must clear.
+	cleanManifest := companionTestVRMManifest(companionClipTestPack, "model.vrm", `,"animations":{"wave":"wave.vrma"}`)
+	if err := os.WriteFile(filepath.Join(f.dir, companionManifestName), cleanManifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err != nil {
+		t.Fatalf("sync after removing dropped declaration: %v", err)
+	}
+	inspect, err = f.d.CompanionStudioInspect(session.ReplyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inspect.LocalClips) != 0 || len(inspect.FileErrors) != 0 {
+		t.Fatalf("expected clean snapshot after removing dropped declaration: %+v", inspect)
+	}
+
+	// Case 3: connected preview reload sees refreshed revision and clips immediately after rename+sync.
+	companionStudioWriteClip(t, f, "alpha", companionTestClipV2("alpha", `["expr","happy",0.2]`))
+	if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	oldRev := f.rev(t)
+	if err := os.Rename(
+		filepath.Join(f.dir, companionClipV2File("alpha")),
+		filepath.Join(f.dir, companionClipV2File("beta")),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, companionClipV2File("beta")), []byte(companionTestClipV2("beta", `["expr","happy",0.5]`)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, companionManifestName), cleanManifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	seq := companionStudioSeq(f)
+	if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err != nil {
+		t.Fatalf("sync after rename + manifest cleanup: %v", err)
+	}
+	inspect, err = f.d.CompanionStudioInspect(session.ReplyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspect.PackRev == oldRev || !slices.Equal(inspect.LocalClips, []string{"beta"}) || len(inspect.FileErrors) != 0 {
+		t.Fatalf("unexpected inspect after rename + manifest cleanup: %+v", inspect)
+	}
+	hub := f.d.companionStudioHub(companionClipTestPack)
+	hub.mu.Lock()
+	hub.clients++
+	hub.mu.Unlock()
+	t.Cleanup(func() { hub.mu.Lock(); hub.clients--; hub.mu.Unlock() })
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
+	var reloadRes CompanionStudioPreviewResult
+	var reloadErr error
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		wstestutil.WaitSignal(t, "reload goroutine joined", done)
+	})
+	go func() {
+		defer close(done)
+		reloadRes, reloadErr = f.d.CompanionStudioPreview(ctx, session.ReplyID, CompanionStudioPreviewCommand{Action: "reload"})
+	}()
+	var cmdID string
+	wstestutil.Wait(t, "reload command published after rename", func() (bool, string) {
+		_, recs, _ := hub.since(seq)
+		for _, rec := range recs {
+			if rec.name == "studio-preview" {
+				var env struct{ ID, Action string }
+				_ = json.Unmarshal(rec.data, &env)
+				if env.Action == "reload" && env.ID != "" {
+					cmdID = env.ID
+					return true, string(rec.data)
+				}
+			}
+		}
+		return false, "waiting for studio-preview reload"
+	})
+	if w := f.author("POST", companionStudioRoute+"/context", "", []byte(`{"pack_id":"studio","clip_key":"beta","source_kind":"pack","preview_ack":"`+cmdID+`"}`)); w.Code != http.StatusNoContent {
+		t.Fatalf("reload ack context %d %s", w.Code, w.Body)
+	}
+	wstestutil.WaitSignal(t, "reload ack returned", done)
+	if reloadErr != nil || !reloadRes.Acked || reloadRes.Selection == nil || reloadRes.Selection.ClipKey != "beta" {
+		t.Fatalf("reload result %+v err=%v", reloadRes, reloadErr)
+	}
 }

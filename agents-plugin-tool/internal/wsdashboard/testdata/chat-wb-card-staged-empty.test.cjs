@@ -311,7 +311,7 @@ function createHarness() {
     followImgs() {},
     selectionNote() {},
     clearTopicNote() {},
-    topicNotes() { return []; },
+    topicNoteEntries() { return []; }, topicNotes() { return []; },
     topicNote() { return null; },
     setFakeInlineEditor(ed) { fakeInlineEditor = ed; ctx.window.WsCapsules = ed ? { fieldFor: () => ed } : null; },
   });

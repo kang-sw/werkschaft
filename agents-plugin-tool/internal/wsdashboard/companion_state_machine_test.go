@@ -28,7 +28,7 @@ func TestCompanionStateMachineManifestField(t *testing.T) {
 		{`"state-machine.js"`, true}, {`"brain_v2.js"`, true},
 		{`"dir/a.js"`, false}, {`"dir\\a.js"`, false}, {`"../a.js"`, false}, {`"a..b.js"`, false},
 		{`".hidden.js"`, false}, {`"a.mjs"`, false}, {`"a.js.txt"`, false}, {`"con.js"`, false},
-		{`""`, false}, {`5`, false}, {`null`, false}, {`"` + strings.Repeat("a", 129) + `.js"`, false},
+		{`""`, true}, {`5`, false}, {`null`, false}, {`"` + strings.Repeat("a", 129) + `.js"`, false},
 	}
 	for _, tc := range cases {
 		m, files, err := validateCompanionManifest(companionTestVRMManifest("one", "model.vrm", `,"stateMachine":`+tc.raw), "one")
@@ -117,7 +117,7 @@ func TestCompanionStateMachineLoadDiagnostics(t *testing.T) {
 		t.Fatalf("missing script info JSON: %s", raw)
 	}
 	plain := snapshot.byID["plain"]
-	if raw, _ := json.Marshal(plain.info); plain.info.StateMachine != nil || strings.Contains(string(raw), "stateMachine") {
+	if raw, _ := json.Marshal(plain.info); plain.info.StateMachine == nil || !plain.info.StateMachine.Inherited || !plain.info.StateMachine.usable() {
 		t.Fatalf("script-less pack info: %s", raw)
 	}
 }
@@ -132,9 +132,10 @@ func TestCompanionStateMachineRevision(t *testing.T) {
 	store := &CompanionPackStore{}
 	snapshot := store.reload(opts)
 
-	// A script-less pack keeps the pre-script revision formula.
+	// Every VRM revision covers the base as well as local bytes.
 	h := sha256.New()
 	hashCompanionPart(h, plainManifest)
+	hashCompanionPart(h, []byte(companionBase().baseDigest))
 	hashCompanionPart(h, []byte("model.vrm"))
 	hashCompanionPart(h, syntheticVRM1GLB())
 	if want := hex.EncodeToString(h.Sum(nil)[:16]); snapshot.byID["plain"].info.Rev != want {
@@ -322,7 +323,7 @@ func TestCompanionStateMachineForkCopiesScriptAndProps(t *testing.T) {
 			}
 			got, scriptErr := os.ReadFile(filepath.Join(fork.Dir, companionStateMachineFile))
 			if !tc.script {
-				if strings.Contains(string(manifest), `"props"`) || scriptErr == nil || fork.Pack.StateMachine != nil {
+				if strings.Contains(string(manifest), `"props"`) || scriptErr == nil || fork.Pack.StateMachine == nil || !fork.Pack.StateMachine.Inherited {
 					t.Fatalf("script-less fork gained script state:\n%s", manifest)
 				}
 				return

@@ -17,7 +17,7 @@ function fn(file, name, pkg = 'wsdashboard') {
 function createWorld(count = 24, options = {}) {
   let c, now = 1000, next = 0, top = 0, dirty = true, phase = '', flushes = 0;
   const OY = options.originY || 0, CT = options.clientTop || 0, BY = options.boardY || 0;
-  const frames = new Map(), timers = new Map(), observers = [], mutations = [], events = [];
+  const microtasks = [], frames = new Map(), timers = new Map(), observers = [], mutations = [], events = [];
   const log = [], writes = [], stats = { rect: 0, top: 0, height: 0, dimensions: 0, dom: 0, finalReads: 0, captures: 0, layouts: 0, hydrate: 0 };
   const read = name => { if (dirty) { flushes++; dirty = false; } if (phase === 'applyWrites') stats.finalReads++; log.push('r:' + name); };
   const write = name => { dirty = true; stats.dom++; log.push('w:' + name); };
@@ -142,7 +142,7 @@ function createWorld(count = 24, options = {}) {
       return out;
     },
   };
-  c = { console, document, doc: document, root: html, location: { pathname: '/s/x', search: '', hash: '' }, innerHeight: 800,
+  c = { queueMicrotask(fn) { microtasks.push(fn); }, console, document, doc: document, root: html, location: { pathname: '/s/x', search: '', hash: '' }, innerHeight: 800,
     Date: { now: () => now }, performance: { now: () => now }, setTimeout(f, ms = 0) { timers.set(++next, { f, at: now + ms }); return next; }, clearTimeout: id => timers.delete(id),
     requestAnimationFrame(f) { frames.set(++next, f); return next; }, cancelAnimationFrame: id => frames.delete(id),
     addEventListener: listen, removeEventListener(t, f) { listeners.get(t)?.delete(f); }, ResizeObserver: RO, MutationObserver: MO,
@@ -159,6 +159,7 @@ function createWorld(count = 24, options = {}) {
   c.window = c;
   c.sessionRaf = c.requestAnimationFrame;
   const aux = el('div', { attrs: { id: 'r-aux' } }); body.appendChild(aux);
+  c.onSessionReset = () => {};
   vm.createContext(c);
   function load(file, pkg = 'wsdashboard') { vm.runInContext(source(pkg, file), c, { filename: file }); }
   load('dashboard-layout-phase.js');
@@ -181,8 +182,8 @@ function createWorld(count = 24, options = {}) {
   const begin = c.BoardScroll.beginUpdate; c.BoardScroll.beginUpdate = (...args) => { log.push('begin:' + args[0]); return begin(...args); };
   const capture = c.boardReadingCapture; c.boardReadingCapture = (...args) => { stats.captures++; log.push('capture'); return capture(...args); };
   const hydrate = c.virtualHydrate; c.virtualHydrate = (...args) => { stats.hydrate++; return hydrate(...args); };
-  function tick() { const todo = [...frames.values()]; frames.clear(); for (const f of todo) f(now); }
-  function drain(limit = 12) { let n = 0; while (frames.size && n < limit) { tick(); n++; } assert.equal(frames.size, 0, 'finite frame settlement'); return n; }
+  function tick() { while (microtasks.length) microtasks.shift()(); const todo = [...frames.values()]; frames.clear(); for (const f of todo) f(now); }
+  function drain(limit = 12) { let n = 0; while ((frames.size || microtasks.length) && n < limit) { tick(); n++; } assert.equal(frames.size, 0, 'finite frame settlement'); return n; }
   function advance(ms) { const end = now + ms; let n = 0; for (;;) { const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0]; if (!due) break; assert.ok(n++ < 100, 'finite timers'); timers.delete(due[0]); now = due[1].at; due[1].f(); } now = end; }
   function fire(type, data = {}, target = bcol) { const e = { type, target, ...data }; for (let n = target; n; n = type === 'load' ? n.parentNode : null) for (const f of [...(n.listeners?.get(type) || [])]) f(e); for (const f of [...(listeners.get(type) || [])]) f(e); }
   function resetStats() { for (const key of Object.keys(stats)) stats[key] = 0; log.length = writes.length = 0; flushes = 0; dirty = true; }

@@ -26,7 +26,7 @@
 import WORKER_SOURCE from "worker-source:./lib/companion-state-machine/worker-main.ts";
 import type { BridgeToHost, HostToBridge } from "./lib/companion-state-machine/types.ts";
 
-const REPLY_TYPES = new Set(["booted", "ready", "result", "probe"]);
+const REPLY_TYPES = new Set(["booted", "ready", "result", "update-result", "alive", "probe"]);
 
 let worker: Worker | null = null;
 let workerUrl = "";
@@ -85,6 +85,7 @@ addEventListener("message", (event: MessageEvent) => {
       return;
     case "event":
     case "tick":
+    case "update":
     case "probe":
       if (worker && message.generationId === generationId) worker.postMessage(message);
       return;

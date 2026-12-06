@@ -27,6 +27,7 @@ type ClaudeBackend struct {
 
 func (b ClaudeBackend) registration() (string, BackendRegistration) {
 	return BackendClaude, BackendRegistration{
+		Binary:           &HarnessBinaryRegistration{ConfigKey: "dashboard.harness_binary_claude", Directories: []string{"%USERPROFILE%/.claude/local", "~/.claude/local"}},
 		WebResearch:      WebResearchPolicy{Priority: 1},
 		Backend:          b,
 		LeadProfile:      LeadProfileClaude,
@@ -40,6 +41,7 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 		WorkerHTTPMCP:    true,
 		Permission:       claudePermissionPolicy(),
 		Lifecycle: LifecyclePolicy{
+			FileWriteTools:           true,
 			AsyncResumeErrors:        true,
 			ComposedLeadInstructions: true,
 			LeadHTTPMCP:              true,
@@ -59,6 +61,8 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 		// --disallowedTools claudeNativeProcessTools, verified on 2.1.330
 		// (testdata/claude-2.1.330-native-process-tools.jsonl).
 		ExecCutover: &ExecCutoverSupport{Since: "2.1.330"},
+		// Live system/init probe: testdata/claude-2.1.337-native-fs-tools.jsonl.
+		FSCutover: &FSCutoverSupport{Since: "2.1.337", Tools: claudeNativeFSTools},
 		// One-shot probe, 2026-11-22, claude 2.1.330: `claude -p
 		// --output-format text --setting-sources "" --strict-mcp-config
 		// --tools "" --permission-mode dontAsk --no-session-persistence
@@ -247,6 +251,10 @@ var claudeNativeProcessTools = []string{"Bash", "PowerShell", "Monitor", "TaskSt
 // a hosted lead's launch removes (claudeRemovedTools).
 var claudeNativeWorktreeTools = []string{"EnterWorktree", "ExitWorktree"}
 
+// claudeNativeFSTools are removed together, including the search tools Claude
+// lists once Bash is removed. Unknown MultiEdit is accepted by the probed CLI.
+var claudeNativeFSTools = []string{"Read", "Write", "Edit", "Grep", "Glob", "MultiEdit"}
+
 // claudeRemovedTools are the built-in tools spec's launch removes with
 // --disallowedTools, over a worker's --tools and a lead's own settings.
 // The variadic option receives the list as one comma-separated value.
@@ -257,6 +265,9 @@ func claudeRemovedTools(spec StartSpec) []string {
 	}
 	if spec.ExecCutover {
 		removed = append(removed, claudeNativeProcessTools...)
+	}
+	if spec.FSCutover && (spec.Lead == nil || !spec.Lead.RigStudio) {
+		removed = append(removed, claudeNativeFSTools...)
 	}
 	if spec.Lead != nil {
 		// A hosted lead takes a separate checkout from the ws worktree pool
@@ -376,8 +387,9 @@ func claudeArgs(spec StartSpec) ([]string, error) {
 	settings, _ := json.Marshal(map[string]any{"enabledPlugins": disabled})
 	var bases []string
 	seen := map[string]bool{}
+	removed := claudeRemovedTools(spec)
 	for _, entry := range p.Tools {
-		if base := ToolBase(entry); !seen[base] {
+		if base := ToolBase(entry); !seen[base] && !(spec.FSCutover && slices.Contains(removed, base)) {
 			seen[base] = true
 			bases = append(bases, base)
 		}
@@ -427,6 +439,12 @@ func claudeArgs(spec StartSpec) ([]string, error) {
 // own MCP servers. dontAsk denies everything else.
 func claudeAllowedRules(spec StartSpec) []string {
 	rules := append([]string{}, spec.Profile.Tools...)
+	if spec.FSCutover {
+		removed := claudeRemovedTools(spec)
+		rules = slices.DeleteFunc(rules, func(entry string) bool {
+			return slices.Contains(removed, ToolBase(entry))
+		})
+	}
 	if spec.WSMCP != nil {
 		wsTools := spec.Profile.WSTools
 		if spec.PermissionLevel == PermissionReadOnly {
@@ -665,7 +683,7 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 		spec.audit = nil
 		spec.Profile = Profile{}
 	}
-	command, pre, err := harnessCommand(b.Command, "claude")
+	command, pre, resolvedBinary, err := registeredHarnessCommand(b.Command, "claude")
 	if err != nil {
 		return nil, fmt.Errorf("claude backend: %w", err)
 	}
@@ -702,6 +720,7 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 		}
 	}
 	cmd.Env = mcpSessionEnv(cmd.Env, spec.MCPSession)
+	cmd.Env = harnessBinaryEnvironment(cmd.Env, resolvedBinary)
 	p, err := startChild(spec, cmd, newClaudeMapper(spec), claudeProtocol{})
 	if err != nil {
 		return nil, err

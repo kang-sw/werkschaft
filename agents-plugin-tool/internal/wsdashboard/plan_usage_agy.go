@@ -54,15 +54,16 @@ func unstampedSampleFitsSlot(harness, wantSlot string) bool {
 // resolveAgySlotLoginCmd resolves the agy CLI program and its leading args
 // through the daemon's AgY command resolver, falling back to PATH.
 func (d *Daemon) resolveAgySlotLoginCmd() (string, []string, error) {
+	if binary := d.harnessBinary(slotHarnessAgy); binary != nil && binary.Launch != nil {
+		return binary.Launch()
+	}
 	if d.planUsage != nil {
 		d.planUsage.mu.Lock()
 		resolve := d.planUsage.resolveAgy
 		d.planUsage.mu.Unlock()
 		if resolve != nil {
 			prog, pre, err := resolve()
-			if err == nil && strings.TrimSpace(prog) != "" {
-				return prog, pre, nil
-			}
+			return prog, pre, err
 		}
 	}
 	exe, err := exec.LookPath(slotHarnessAgy)
@@ -458,7 +459,11 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 	s.mu.Unlock()
 	defer cancel()
 
-	stdout, stderr, stdoutOverflow, stderrOverflow, cmdErr := runAgyUsageCommand(probeCtx, prog, pre, agyProbeEnv(baseEnv, slotDir, envFoldDefault()), timeout)
+	probeEnv := agyProbeEnv(baseEnv, slotDir, envFoldDefault())
+	if binary := s.harnesses[slotHarnessAgy].Binary; binary != nil && binary.Environment != nil {
+		probeEnv = binary.Environment(probeEnv)
+	}
+	stdout, stderr, stdoutOverflow, stderrOverflow, cmdErr := runAgyUsageCommand(probeCtx, prog, pre, probeEnv, timeout)
 	if probeCtx.Err() != nil {
 		return
 	}

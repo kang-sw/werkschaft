@@ -3,6 +3,7 @@ declare namespace ws {
   namespace conv {
     /**
      * List dashboard sessions (metadata only, no message bodies). Defaults to the caller's workspace (companion-work: all). Rows show hosted, board/open-ask/focus flags, and, if active and hosted, a mailbox address (id:reply-id) for mailbox.send.
+     * @returnsGo wsdashboard.ConvSessionsResponse
      * @tier 2
      * @brief List dashboard sessions (metadata only, no message bodies).
      */
@@ -55,6 +56,7 @@ declare namespace ws {
   namespace conv {
     /**
      * FTS5 search of conversation display rings. Defaults to the caller's workspace (companion-work: all); workspace "all" searches every one.
+     * @returnsGo wsdashboard.ConvSearchResponse
      * @tier 2
      * @brief FTS5 search of conversation display rings.
      */
@@ -115,6 +117,7 @@ declare namespace ws {
   namespace conv {
     /**
      * Compact chronological index of one session's conversation ring entries (entry_id, timestamp, kind, preview, byte size, truncated flag) without full message bodies.
+     * @returnsGo wsdashboard.ConvHistoryResponse
      * @tier 2
      * @brief Read a chronological index of ring entries with previews and sizes; omits full message bodies.
      */
@@ -167,6 +170,7 @@ declare namespace ws {
   namespace conv {
     /**
      * Read one ring entry's display text (entry_id, paged by byte_offset/max_bytes) or a window around around_entry_id; ids accept a unique prefix. Prose is verbatim; companion-work omits tool output and mail bodies by default.
+     * @returnsGo wsdashboard.ConvReadResponse
      * @tier 2
      * @brief Read an entry's display text or surrounding window; ids accept unique prefixes. Supports byte paging.
      */
@@ -223,6 +227,7 @@ declare namespace ws {
   namespace conv {
     /**
      * Highlight a session in the dashboard rail (with an optional message entry jump badge) and optionally revive an archived or non-pruned closed top-level lead session.
+     * @returnsGo wsdashboard.ConvRevealResponse
      * @tier 2
      * @brief Highlight a session in the rail, optionally jump to a message or revive an archived top-level lead.
      */
@@ -263,6 +268,7 @@ declare namespace ws {
   namespace conv {
     /**
      * Read-only peek at a listed session's whiteboard by reply-id (session_id from conv.sessions): topics, panels, log, and open asks. Never writes or answers on it; reach the session with mailbox.send.
+     * @returnsGo wsdashboard.ConvBoardResponse
      * @tier 2
      * @brief Peek at another listed session's board and open asks; read-only. Contact it with mailbox.send.
      */
@@ -291,6 +297,7 @@ declare namespace ws {
   namespace conv {
     /**
      * Read-only peek at a listed session's workspace by reply-id (session_id from conv.sessions): ready/todo tickets plus, in a git project, branch, status, and recent commits; a plain folder reports plain.
+     * @returnsGo mcp.convWorkspacePeek
      * @tier 2
      * @brief Peek at another listed session's workspace: tickets and Git standing, or plain-folder status. Does not change its files.
      */
@@ -442,6 +449,7 @@ declare namespace ws {
     namespace chat {
       /**
        * Propose an external message for human review, default draft. This tool never sends a message.
+       * @returnShape { proposal_id: string; mode: string; status: string }
        * @tier 2
        * @brief Propose an external message for human review, default draft.
        * @additionalProperties false
@@ -508,6 +516,7 @@ declare namespace ws {
     namespace chat {
       /**
        * Propose an external reaction for human review, default draft. This tool never executes a reaction.
+       * @returnShape { proposal_id: string; mode: string; status: string }
        * @tier 2
        * @brief Propose an external reaction for human review, default draft.
        * @additionalProperties false

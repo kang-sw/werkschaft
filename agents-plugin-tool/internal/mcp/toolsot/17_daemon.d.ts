@@ -3,6 +3,7 @@ declare namespace ws {
   namespace daemon {
     /**
      * Issue an authenticated local loopback HTTP request to the dashboard daemon itself (opted-in top-level hosted leads only). GET and HEAD execute immediately; all other HTTP verbs block up to 120s behind a 1-click user confirmation banner in the active local dashboard shell tab. Credential-bearing routes, auth routes, /settings, /shutdown, /api/daemon/bridge-reply, and /api/daemon/grants* are always forbidden.
+     * @returnsGo wsdashboard.DaemonCurlResponse
      * @tier 2
      * @brief Send an authenticated loopback request to this dashboard; opted-in hosted leads only.
      */
@@ -43,6 +44,7 @@ declare namespace ws {
   namespace daemon {
     /**
      * List connected local dashboard shell tabs ordered from most recently focused visible tab first (opted-in top-level hosted leads only). Runs immediately without confirmation.
+     * @returnShape { tabs: { tab_id: string; visible: boolean; focused: boolean; last_focused_at: number; active_route?: string; active_reply_id?: string; capabilities: { native_capture: boolean; confirm_banner: boolean; }; view?: string; project?: string; }[] | null }
      * @tier 2
      * @brief List connected dashboard tabs, most recently focused first; opted-in hosted leads only.
      */
@@ -59,6 +61,7 @@ declare namespace ws {
   namespace daemon {
     /**
      * Capture a bounded semantic/accessibility DOM snapshot of the targeted local dashboard tab (most recently focused visible tab by default, or explicit tab_id). Includes active route, framed session, modal state, stable data-ws-* attributes, and ephemeral ref handles bound to snapshot generation (invalidated by the next snapshot or navigation). Hard caps: 64 KiB and 1500 nodes. Excludes confirmation banners and masks password/secret inputs and credentials.
+     * @returnsGo wsdashboard.DaemonDOMSnapshot
      * @tier 2
      * @brief Read a bounded semantic snapshot of a dashboard tab; defaults to the most recently focused visible tab.
      */
@@ -91,6 +94,7 @@ declare namespace ws {
   namespace daemon {
     /**
      * Drive strictly allowlisted semantic UI actions in the targeted local dashboard tab (zero arbitrary JS eval). Non-destructive actions (navigate, focus_session, open_settings, select_panel) run immediately; mutating actions (click_ref, fill_ref) validate snapshot generation/ref and block up to 120s behind the top-level shell 1-click user confirmation banner.
+     * @returnsGo wsdashboard.DaemonUIResponse
      * @tier 2
      * @brief Drive allowlisted UI actions in a local tab.
      */
@@ -163,6 +167,7 @@ declare namespace ws {
   namespace daemon {
     /**
      * Capture visual state of the targeted local dashboard tab (most recently focused visible tab by default, or explicit tab_id). Runs immediately without confirmation. Staged selection: Tier A native desktop WebView PNG (mode='native', live=true) written under the daemon's per-session cache directory (max 8 MiB, never inlined); else Tier B optional headless Playwright route render (mode='route_render', live=false) when configured at runtime; else Tier C honest dom_fallback (mode='dom_fallback', live=false, reason='screenshot_unavailable') with a bounded daemon.dom snapshot.
+     * @returnsGo wsdashboard.DaemonScreenshotResponse
      * @tier 2
      * @brief Capture a dashboard tab's visual state; defaults to the most recently focused visible tab.
      */
@@ -183,6 +188,7 @@ declare namespace ws {
   namespace daemon {
     /**
      * Request scoped timed auto-approval (1-30m) for multi-step dashboard control workflows in one confirmation (opted-in top-level leads and companion-work only). Fast-passes when active session grants already cover all scopes for the requested duration.
+     * @returnsGo wsdashboard.DaemonPermissionResult
      * @tier 2
      * @brief Request timed scoped dashboard auto-approval in one owner confirmation; leads or companion-work only.
      */
@@ -214,6 +220,7 @@ declare namespace ws {
   namespace daemon {
     /**
      * Draw a non-mutating guide highlight (spotlight, pulse, or ring with an optional short comment) over one element in the targeted local dashboard tab, or clear highlights. Runs immediately without confirmation; changes no product state. Target by daemon.dom ref, CSS selector, or visible text. Optional hybrid-guide fields run as 0ms client reflexes with no model wait: after_click_message (bubble after the user clicks the target), off_target_message (micro-bubble at the cursor when they click elsewhere), next_prep_message (shown while you prepare the next step), finish_label (final-step Finish button), and steps[] (a static multi-step script the client advances with a Next button; control returns to you only for a click step, a finished script, or a dismissal, via ws/daemon.monitor events guide_step and guide_finished). Default output is one compact line; pass format=json for the structured object.
+     * @returnsGo wsdashboard.DaemonHighlightResponse
      * @tier 2
      * @brief Show or clear an element highlight with an optional guide comment; does not change the target.
      */
@@ -364,6 +371,7 @@ declare namespace ws {
   namespace daemon {
     /**
      * Start, stop, or inspect an opt-in, time-limited subscription to structural local dashboard UI events (debounced, max 12 deliveries per minute, delivered as system messages). Never carries typed text. One monitor per session; start replaces it. format=json for structured output.
+     * @returnsGo wsdashboard.DaemonMonitorStatus
      * @tier 2
      * @brief Monitor structural dashboard UI events for a bounded time; excludes typed text, max 12 deliveries/min.
      */

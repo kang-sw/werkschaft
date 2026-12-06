@@ -103,6 +103,8 @@ func (s *sessionStore) subleadPlaybook(key string) (string, bool) {
 
 // subleadBoard is a marked sub-lead admitted to its top-level lead's board.
 type subleadBoard struct {
+	// callerKey retains source-read authority when dispatch targets the owner's board.
+	callerKey string
 	// author is the marker's playbook name, the attribution of every log
 	// line and panel recap the sub-lead posts.
 	author string
@@ -132,7 +134,7 @@ func (s *Server) subleadBoardFor(key string, entry sessionEntry) (subleadBoard, 
 			return subleadBoard{}, false
 		}
 		if parent.isTopLevelLead() {
-			return subleadBoard{author: author, boardKey: parentKey}, true
+			return subleadBoard{author: author, boardKey: parentKey, callerKey: key}, true
 		}
 		current = parent
 	}

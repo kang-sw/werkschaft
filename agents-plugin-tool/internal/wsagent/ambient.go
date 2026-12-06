@@ -116,6 +116,7 @@ func (c *conv) turnInput(text string, whiteboard bool) string {
 // folding in companion live context and whiteboardFirstDirective when applicable.
 func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 	ambient := ambientWithDirective(c.ambient, c.compactionAmbientBlock())
+	ambient = ambientWithDirective(ambient, c.computerUseAmbient())
 	if c.rec.CompanionRole == companionRoleRigStudio && c.r.opts.CompanionStudioContext != nil {
 		ambient = ambientWithDirective(ambient, c.r.opts.CompanionStudioContext(c.rec.ReplyID))
 	}

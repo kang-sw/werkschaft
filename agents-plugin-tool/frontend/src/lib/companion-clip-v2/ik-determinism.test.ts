@@ -21,7 +21,14 @@ async function fixture(sourceStep?: number) {
     constructor(...args: any[]) { super(...args); allocations++; }
   };
   const C: any = {};
-  const context = createContext({ window: { WsCompanion: C } });
+  const checkpointMaps: Map<unknown, unknown>[] = [];
+  class ObservedMap extends Map {
+    override set(key: unknown, value: any) {
+      if (typeof key === "number" && value?.hand_l && value?.hand_r && !checkpointMaps.includes(this)) checkpointMaps.push(this);
+      return super.set(key, value);
+    }
+  }
+  const context = createContext({ window: { WsCompanion: C }, Map: ObservedMap });
   for (const name of ["solvers", "rig"]) {
     let source = readFileSync(new URL("dashboard-companion-vrm-clip-" + name + ".js", assets), "utf8");
     if (sourceStep && name === "rig") source = source.replace("const step = 1 / 30", "const step = " + sourceStep);
@@ -85,7 +92,7 @@ async function fixture(sourceStep?: number) {
     });
   }
   return { THREE, C, rig, nodes, props, options, observed, snapshot, scrub,
-    counts: () => ({ replaySteps, expressions, presentations, afterPoses, allocations }) };
+    counts: () => ({ replaySteps, expressions, presentations, afterPoses, allocations, checkpoints: checkpointMaps.reduce((n, map) => n + map.size, 0) }) };
 }
 type Pose = ReturnType<Awaited<ReturnType<typeof fixture>>["snapshot"]>;
 function parity(a: Pose, b: Pose) {
@@ -281,7 +288,7 @@ test("solve-only replay restores props and invokes presentation and expression h
   f.rig.dispose();
 });
 
-test("canonical live peeks hand off to forward carry, while descriptor-free scrubs stay history-free", async () => {
+test("incremental live solves hand off to forward carry, while descriptor-free scrubs stay history-free", async () => {
   const f = await fixture(), { p } = await twistProgram(f, 2, false), playback = engine.createPlayback(p);
   function frame(time: number, canonical: boolean, scrub = false) {
     f.rig.frame((inputs: any) => playback.eval(time, inputs, { scrub: true }).sources, {
@@ -291,6 +298,7 @@ test("canonical live peeks hand off to forward carry, while descriptor-free scru
     });
     return f.observed.hand_r.state.twist;
   }
+  for (let t = 0; t < 1.1; t += 1 / 60) frame(t, true);
   const canonical = frame(1.1, true);
   assert.ok(canonical > Math.PI, "lift crosses principal boundary");
   const carried = frame(1.11, false);
@@ -423,4 +431,83 @@ test("pulse total-time inputs require compatible root periods too", async () => 
     const playback = engine.createPlayback(await program([["bone", "head", ["pulse", 30, hz], 0, 0]], { loop: true }));
     assert.equal(playback.periodic, hz === .25);
   }
+});
+
+test("non-periodic live loop does one solve at 300..600 seconds with changing targets and no checkpoint history", async t => {
+  const p = await program([[...wave.slice(0, 3), {
+    rot: [["osc", 300, .1], 0, 0], pole: ["rel", "shoulder_r", -.42, -.3, .14], avoid: false
+  }]], { loop: true });
+  const player = engine.createPlayer(), f = await fixture();
+  player.play(p, { immediate: true, startTime: 300 });
+  assert.equal(player.continuity()!.periodic, false);
+  const initial = f.counts();
+  // Neither cold entry nor a solver revision may manufacture hundreds of
+  // seconds of live input history.
+  for (let i = 0; i < 18_000; i++) {
+    if (i === 9000) f.C.clipSolverVersion++;
+    const config: any = { total: 300 + i / 60, dt: 1 / 60,
+      targets: { chest: [.035 * Math.sin(i / 83), .02 * Math.sin(i / 97), 0] } };
+    f.rig.frame((host: any) => {
+      const sources = player.frame(config.dt, host);
+      config.continuity = player.continuity();
+      return sources;
+    }, config);
+    assert.equal(f.counts().replaySteps, initial.replaySteps, "no live replay at frame " + i);
+    assert.equal(f.counts().checkpoints, 0, "live retains only carried solver state");
+    assert.equal(f.counts().presentations - initial.presentations, i + 1, "one displayed solve per frame");
+  }
+  assert.equal(f.counts().allocations, initial.allocations, "no Three scratch allocations in live frames");
+  const preview = await fixture(), playback = engine.createPlayback(p);
+  f.scrub(playback, 2); preview.scrub(engine.createPlayback(p), 2);
+  parity(f.snapshot(), preview.snapshot());
+  f.scrub(playback, .7); f.scrub(playback, 2); parity(f.snapshot(), preview.snapshot());
+  t.diagnostic(JSON.stringify({ liveFrames: 18000, replaySteps: 0, liveCheckpoints: 0 }));
+  f.rig.dispose(); preview.rig.dispose();
+});
+
+test("section continuity keeps its unwrapped clock while presentation wraps", async () => {
+  const p = await program([wave], { loop: true });
+  const { createSlot, slotContinuity, slotState } = await import("./player-slot.ts");
+  const section = createSlot(p, { range: [1, 3], loopOverride: true, startTime: 301.25 });
+  assert.equal(slotContinuity(section)!.time, 301.25);
+  assert.equal(slotState(section).time, 1.25);
+});
+
+test("incremental periodic winding is continuous at the live seam", async () => {
+  const author = await fixture(), { p } = await twistProgram(author, 1, true, 2 * Math.acos(.125), true);
+  const live = await fixture();
+  const player = engine.createPlayer(); player.play(p, { immediate: true });
+  let previous: any, max = 0;
+  for (let i = 0; i <= 500; i++) {
+    const config: any = { total: i / 120, dt: 1 / 120, targets: {} };
+    live.rig.frame((host: any) => {
+      const sources = player.frame(config.dt, host); config.continuity = player.continuity(); return sources;
+    }, config);
+    const q = new live.THREE.Quaternion().fromArray(live.snapshot().quats[1]);
+    if (previous) max = Math.max(max, previous.angleTo(q));
+    previous = q;
+  }
+  assert.ok(max < .03, "live winding seam: " + max);
+  for (const f of [author, live]) f.rig.dispose();
+});
+
+test("periodic winding initializes when live playback reaches a partial loop after its intro", async () => {
+  const author = await fixture(), { p } = await twistProgram(author, 2);
+  const doc = { ...p.closure.clips.get("probe")!.document, loop: [1, 3] };
+  const partial = engine.compileClosure(await engine.loadClipClosure("probe", () => JSON.stringify(doc)));
+  const f = await fixture(), player = engine.createPlayer(); player.play(partial, { immediate: true });
+  let previous: any, max = 0, initialized = false;
+  for (let i = 0; i < 390; i++) {
+    const config: any = { total: i / 120, dt: 1 / 120, targets: {} };
+    f.rig.frame((host: any) => {
+      const sources = player.frame(config.dt, host); config.continuity = player.continuity(); return sources;
+    }, config);
+    initialized ||= Math.abs(f.observed.hand_r.state.twistBias) > .1;
+    const q = new f.THREE.Quaternion().fromArray(f.snapshot().quats[1]);
+    if (previous && i > 130) max = Math.max(max, previous.angleTo(q));
+    previous = q;
+  }
+  assert.ok(initialized, "the intro does not suppress loop winding initialization");
+  assert.ok(max < .04, "partial loop live seam: " + max);
+  f.rig.dispose(); author.rig.dispose();
 });

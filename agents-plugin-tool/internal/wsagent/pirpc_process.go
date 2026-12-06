@@ -62,16 +62,29 @@ func pirpcHomeFromEnv(env []string) string {
 	return normalizePiRPCHomeKey("")
 }
 
+// pirpcNativeFSTools include the optional search tools, which --exclude-tools
+// also removes when user settings explicitly enable them.
+var pirpcNativeFSTools = []string{"read", "edit", "write", "grep", "find", "ls"}
+
 func pirpcArgs(spec StartSpec, bridgePath string) []string {
 	args := []string{"--mode", "rpc", "-ne"}
 	if !spec.Ephemeral && bridgePath != "" {
 		args = append(args, "-e", "builtin:mcp", "-e", bridgePath)
 	}
 	args = append(args, "-ns", "-np", "--no-themes", "-na", "-nc")
-	if spec.Ephemeral || spec.PermissionLevel == PermissionReadOnly {
+	if readOnlyLaunch(spec) {
 		args = append(args, "-nbt")
-	} else if spec.ExecCutover {
-		args = append(args, "--exclude-tools", "bash")
+	} else {
+		var removed []string
+		if spec.ExecCutover {
+			removed = append(removed, "bash")
+		}
+		if spec.FSCutover {
+			removed = append(removed, pirpcNativeFSTools...)
+		}
+		if len(removed) > 0 {
+			args = append(args, "--exclude-tools", strings.Join(removed, ","))
+		}
 	}
 	if model := strings.TrimSpace(spec.Model); model != "" {
 		args = append(args, "--model", model)

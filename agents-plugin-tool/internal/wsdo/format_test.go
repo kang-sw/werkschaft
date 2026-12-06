@@ -164,3 +164,33 @@ func TestFormatInvalidUTF8AndHugeTool(t *testing.T) {
 		t.Fatal("invalid or unbounded output")
 	}
 }
+
+func TestRetainTraceDiagnostics(t *testing.T) {
+	for _, result := range []Result{
+		{HasValue: true, Trace: []TraceEntry{{OK: true, Finally: true}}},
+		{HasValue: true, Trace: []TraceEntry{{OK: true, HasWarning: true}}},
+		{HasValue: true, Trace: []TraceEntry{{OK: false}}},
+		{HasValue: true, PrimaryErr: errors.New("primary")},
+		{HasValue: true, SecondaryFinallyErr: errors.New("cleanup")},
+		{HasValue: true, StaticRefused: true},
+		{HasValue: true, StaticDiagnostics: []Diagnostic{{Line: 1, Message: "diagnostic"}}},
+	} {
+		if !retainTrace(result, false) {
+			t.Fatalf("diagnostics omitted: %+v", result)
+		}
+	}
+	clean := Result{HasValue: true, Trace: []TraceEntry{{OK: true, Summary: "ordinary output"}}}
+	if retainTrace(clean, false) || !retainTrace(clean, true) {
+		t.Fatal("clean success policy")
+	}
+}
+
+func TestFormatSuccessWithoutTraceCaps(t *testing.T) {
+	for _, limits := range []Limits{{}, {MaxReturnBytes: 32}, {MaxTotalBytes: 16}, {MaxReturnBytes: -1}, {MaxTotalBytes: -1}} {
+		got := formatSuccess(strings.Repeat("界", 30000), true, nil, 0, limits, false)
+		normalized := normalizeLimits(limits)
+		if len(got) > max(0, min(normalized.MaxReturnBytes, normalized.MaxTotalBytes)) || !utf8.ValidString(got) || strings.Contains(got, "--- trace") {
+			t.Fatalf("limits=%+v bytes=%d", limits, len(got))
+		}
+	}
+}

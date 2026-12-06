@@ -36,6 +36,7 @@ func jsonObject(t *testing.T, raw string) map[string]any {
 func TestConfigTuneKeepsALegacyGroupBundleThroughUnrelatedSaves(t *testing.T) {
 	for _, tc := range []struct{ group, role, size string }{
 		{"design", "mockup-writer", "medium"},
+		{"design", "prose-writer", "medium"},
 		{"triage", "ticket-selector", "small"},
 		{"ops", "ops-runner", "small"},
 	} {

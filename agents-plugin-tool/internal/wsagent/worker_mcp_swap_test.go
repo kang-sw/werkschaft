@@ -81,9 +81,11 @@ for line in sys.stdin:
 	if err := os.WriteFile(script, []byte(claude), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	wantPath := "/test/swap-bin"
+	basePath := "/test/swap-bin"
+	// Explicit fixture commands prepend their executable directory at launch.
+	wantPath := filepath.Dir(fakeHarness(BackendClaude)) + string(os.PathListSeparator) + basePath
 	prevEnviron := environ
-	environ = func() []string { return []string{"PATH=" + wantPath, "HOME=" + home, "USERPROFILE=" + home} }
+	environ = func() []string { return []string{"PATH=" + basePath, "HOME=" + home, "USERPROFILE=" + home} }
 	t.Cleanup(func() { environ = prevEnviron })
 	h.opts.Alive = nil
 

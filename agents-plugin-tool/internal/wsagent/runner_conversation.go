@@ -24,8 +24,13 @@ func (r *Runner) Close() {
 			}
 			delete(r.parkStop, id)
 		}
+		computerUseIDs := make([]string, 0, len(r.convs))
+		for id := range r.convs {
+			computerUseIDs = append(computerUseIDs, id)
+		}
 		close(r.quit)
 		r.mu.Unlock()
+		r.stopComputerUse(computerUseIDs)
 		r.stopWebResearch("", true)
 		r.stopCollections()
 		for _, stop := range stops {

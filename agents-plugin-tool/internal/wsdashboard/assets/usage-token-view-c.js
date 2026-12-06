@@ -16,6 +16,7 @@
       return function drawHeatmap(host, payload, now, pinnedSlot) {
         var roster = tmRoster(payload);
         var days = tmLocalGrid(payload, now, 35);
+        var current = new Date(now);
         var pinnedDay = days.findIndex(function (day) { return day.date.getTime() === pinned; });
         if (pinnedDay < 0) pinnedDay = days.length - 1;
         var longDate = new Intl.DateTimeFormat(locale(), { month: "long", day: "numeric", weekday: "short" });
@@ -212,6 +213,10 @@
           levels.forEach(function (column, day) {
             column.forEach(function (value, hour) {
               var cell = cells[day][hour];
+              var isCurrent = days[day].date.toDateString() === current.toDateString() && hour === current.getHours();
+              if (isCurrent) cell.setAttribute("data-current", "true");
+              else cell.removeAttribute("data-current");
+              if (isCurrent && value === null) value = 0;
               cell.setAttribute("data-state", value === null ? "uncovered" : value === 0 ? "zero" : "used");
               var intensity = value > 0 ? Math.max(16, Math.round(Math.sqrt(value / max) * 100)) : 0;
               toggleCls(cell, "is-peak", intensity >= 95);

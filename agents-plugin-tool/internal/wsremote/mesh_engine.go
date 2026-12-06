@@ -1,0 +1,487 @@
+package wsremote
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	account "github.com/kang-sw/devenv/internal/wsremoteaccount"
+	"golang.org/x/net/websocket"
+)
+
+// MeshMailbox is optional on BridgeMailbox so browser-only adapters and old
+// fakes keep their contract. The engine owns only the mesh plane of this Store.
+type MeshMailbox interface{ MeshStore() *Store }
+
+type MeshStatus struct {
+	Available       bool                `json:"available"`
+	MeshEnabled     bool                `json:"mesh_enabled"`
+	Paused          bool                `json:"paused"`
+	PauseSeq        uint64              `json:"pause_seq"`
+	PausedBy        string              `json:"paused_by"`
+	ConnectionState ConnectionState     `json:"connection_state"`
+	Peers           []MeshStatusPeer    `json:"peers"`
+	Breakers        []MeshStatusBreaker `json:"breakers"`
+	RosterWarnings  []MeshRosterWarning `json:"roster_warnings"`
+}
+type MeshStatusPeer struct {
+	HostID    string `json:"host_id"`
+	HostLabel string `json:"host_label"`
+	Sessions  int    `json:"sessions"`
+}
+type MeshStatusBreaker struct {
+	PairID            string `json:"pair_id"`
+	LocalSessionLabel string `json:"local_session_label"`
+	PeerHostLabel     string `json:"peer_host_label"`
+	PeerSessionLabel  string `json:"peer_session_label"`
+	Until             string `json:"until"`
+}
+type MeshRosterWarning struct {
+	HostID    string `json:"host_id"`
+	HostLabel string `json:"host_label"`
+	Seq       uint64 `json:"seq"`
+	Reason    string `json:"reason"`
+}
+type meshEnginePeer struct {
+	label string
+	key   []byte
+}
+type meshGateSnapshot struct {
+	binding                    meshBinding
+	available, enabled, paused bool
+	pauseSeq                   uint64
+	sessions                   map[string]SessionDirectoryEntry
+	peers                      map[string]meshEnginePeer
+}
+type meshEngineCall struct {
+	ctx  context.Context
+	fn   func(context.Context) error
+	done chan error
+}
+type meshRead struct {
+	connection *websocket.Conn
+	frame      meshFrame
+	err        error
+}
+
+// MeshEngine serializes relay events, durability checkpoints, and dashboard
+// mutations. Store callbacks read immutable snapshots without entering the actor.
+type MeshEngine struct {
+	bridge       *Bridge
+	store        *Store
+	notice       func(string, string) error
+	gate         atomic.Pointer[meshGateSnapshot]
+	view         atomic.Pointer[MeshStatus]
+	loop         *MeshLoopDetector
+	wake         chan struct{}
+	calls        chan meshEngineCall
+	reads        chan meshRead
+	done         chan struct{}
+	started      atomic.Bool
+	readers      sync.WaitGroup
+	tripMu       sync.Mutex
+	pendingTrips []MeshTrip
+
+	// Actor-owned state.
+	binding         meshBinding
+	bound           bool
+	ready           bool
+	roster          *account.Roster
+	head            account.Head
+	peers           map[string]meshEnginePeer
+	sessions        map[string]SessionDirectoryEntry
+	directory       []SessionDirectoryEntry
+	enabled, paused bool
+	pauseSeq        uint64
+	pausedBy        string
+	warnings        map[string]MeshRosterWarning
+	ws              *websocket.Conn
+	socketCancel    context.CancelFunc
+	flushed         bool
+	flights         map[string]MeshOutboxRow
+	nextRetry       time.Time
+	nextPing        time.Time
+	nextNoticeRetry time.Time
+	backoff         time.Duration
+	state           ConnectionState
+}
+
+func (b *Bridge) initMesh() {
+	m, ok := b.opts.Mailbox.(MeshMailbox)
+	if !ok || m.MeshStore() == nil {
+		return
+	}
+	e := &MeshEngine{bridge: b, store: m.MeshStore(), notice: b.opts.MeshNotice,
+		loop: NewMeshLoopDetector(b.opts.Now), wake: make(chan struct{}, 1), calls: make(chan meshEngineCall),
+		reads: make(chan meshRead, 128), done: make(chan struct{}),
+		peers: map[string]meshEnginePeer{}, sessions: map[string]SessionDirectoryEntry{}, warnings: map[string]MeshRosterWarning{},
+		flights: map[string]MeshOutboxRow{}, state: ConnDisconnected, backoff: b.opts.RetryInitial}
+	e.gate.Store(&meshGateSnapshot{sessions: map[string]SessionDirectoryEntry{}, peers: map[string]meshEnginePeer{}})
+	e.publishStatus()
+	e.store.SetMeshContext(MeshContext{HostID: b.opts.Store.HostIdentity().HostID, SessionLabel: e.sessionLabel,
+		PauseGeneration: func() int64 { return int64(e.gate.Load().pauseSeq) }, OnTrip: e.onTrip})
+	e.store.SetMeshGate(e)
+	b.mesh = e
+	b.account.meshChanged = e.accountChanged
+}
+
+func (b *Bridge) Mesh() *MeshEngine { return b.mesh }
+
+func (e *MeshEngine) LocalAllowed(session string) error {
+	s := e.gate.Load()
+	if !s.available {
+		return refusal(PeerUnavailable, "mesh peer server is not an active member of this account")
+	}
+	if !s.enabled {
+		return refusal(MeshDisabled, "agent mesh is disabled on this server")
+	}
+	if row, ok := s.sessions[session]; !ok || row.BindingMode != RemoteBound {
+		return refusal(SessionNotBound, "only remote-bound sessions may use the agent mesh")
+	}
+	if s.paused {
+		return refusal(MeshPaused, "agent mesh is paused for this account")
+	}
+	return nil
+}
+func (e *MeshEngine) PeerAllowed(host string) error {
+	s := e.gate.Load()
+	if _, ok := s.peers[host]; !s.available || !ok {
+		return refusal(PeerUnavailable, "mesh peer server is not an active member of this account")
+	}
+	return nil
+}
+func (e *MeshEngine) LoopCheck(edge MeshEdge, text string) LoopVerdict {
+	return e.loop.Check(edge, text)
+}
+func (e *MeshEngine) LoopRecord(edge MeshEdge, text string) { e.loop.Record(edge, text) }
+func (e *MeshEngine) sessionLabel(id string) string {
+	if s, ok := e.gate.Load().sessions[id]; ok && s.SessionLabel != "" {
+		return s.SessionLabel
+	}
+	return id
+}
+func (e *MeshEngine) publishGate() {
+	available := e.bound && e.ready && e.bridge.opts.Store.meshBinding() == e.binding
+	e.gate.Store(&meshGateSnapshot{binding: e.binding, available: available, enabled: e.enabled, paused: e.paused, pauseSeq: e.pauseSeq, sessions: e.sessions, peers: e.peers})
+}
+func (e *MeshEngine) Status() MeshStatus {
+	v := *e.view.Load()
+	v.Peers = append([]MeshStatusPeer{}, v.Peers...)
+	v.Breakers = append([]MeshStatusBreaker{}, v.Breakers...)
+	v.RosterWarnings = append([]MeshRosterWarning{}, v.RosterWarnings...)
+	return v
+}
+func (e *MeshEngine) publishStatus() {
+	v := MeshStatus{Available: e.bound, MeshEnabled: e.bridge.opts.Store.MeshEnabled(), Paused: e.paused, PauseSeq: e.pauseSeq, PausedBy: e.pausedBy, ConnectionState: e.state,
+		Peers: []MeshStatusPeer{}, Breakers: []MeshStatusBreaker{}, RosterWarnings: []MeshRosterWarning{}}
+	for host, p := range e.peers {
+		d, _ := e.bridge.opts.Store.MeshPeerDirectory(host)
+		v.Peers = append(v.Peers, MeshStatusPeer{host, p.label, len(d.Entries)})
+	}
+	sort.Slice(v.Peers, func(i, j int) bool { return v.Peers[i].HostID < v.Peers[j].HostID })
+	for _, b := range e.loop.OpenBreakers() {
+		local, remote := b.Edge.Src, b.Edge.Dst
+		if local.HostID != e.bridge.opts.Store.HostIdentity().HostID {
+			local, remote = remote, local
+		}
+		p := e.peerSession(remote.HostID, remote.SessionID)
+		v.Breakers = append(v.Breakers, MeshStatusBreaker{b.PairID, e.sessionLabel(local.SessionID), p.HostLabel, p.SessionLabel, stamp(b.Until)})
+	}
+	for _, w := range e.warnings {
+		v.RosterWarnings = append(v.RosterWarnings, w)
+	}
+	sort.Slice(v.RosterWarnings, func(i, j int) bool { return v.RosterWarnings[i].HostID < v.RosterWarnings[j].HostID })
+	e.view.Store(&v)
+}
+
+func (e *MeshEngine) call(ctx context.Context, fn func(context.Context) error) error {
+	if !e.started.Load() {
+		return errors.New("wsremote: mesh engine is not started")
+	}
+	c := meshEngineCall{ctx, fn, make(chan error, 1)}
+	select {
+	case e.calls <- c:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.done:
+		return ErrClosed
+	}
+	select {
+	case err := <-c.done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-e.done:
+		return ErrClosed
+	}
+}
+func (e *MeshEngine) SetEnabled(enabled bool) (MeshStatus, error) {
+	err := e.call(context.Background(), func(context.Context) error {
+		if err := e.bridge.opts.Store.SetMeshEnabled(enabled); err != nil {
+			return err
+		}
+		e.enabled = enabled
+		e.publishGate()
+		return e.sendSnapshots()
+	})
+	return e.Status(), err
+}
+func (e *MeshEngine) ResetBreakers(pairID string) MeshStatus {
+	_ = e.call(context.Background(), func(context.Context) error {
+		if pairID == "" {
+			e.loop.ResetAll()
+		} else {
+			e.loop.Reset(pairID)
+		}
+		return nil
+	})
+	return e.Status()
+}
+
+func (e *MeshEngine) run(ctx context.Context) {
+	e.started.Store(true)
+	defer func() {
+		e.disconnect()
+		e.readers.Wait()
+		e.bound = false
+		e.ready = false
+		e.publishGate()
+		e.state = ConnDisconnected
+		e.publishStatus()
+		close(e.done)
+	}()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	outbox := e.store.SubscribeMeshOutbox()
+	e.retryNotices()
+	for ctx.Err() == nil {
+		if err := e.refresh(); err != nil {
+			e.failed()
+		}
+		if e.bound && e.ws == nil && !e.bridge.opts.Now().Before(e.nextRetry) {
+			if err := e.connect(ctx); err != nil {
+				e.failed()
+			}
+		}
+		e.publishStatus()
+		select {
+		case <-ctx.Done():
+			return
+		case c := <-e.calls:
+			err := c.ctx.Err()
+			if err == nil {
+				err = c.fn(c.ctx)
+			}
+			e.retryNotices()
+			e.publishStatus()
+			c.done <- err
+		case <-e.wake:
+		case <-outbox:
+		case r := <-e.reads:
+			if r.connection != e.ws {
+				continue
+			}
+			// Refresh the binding before consuming any frame from its socket.
+			if err := e.refresh(); err != nil {
+				e.failed()
+				continue
+			}
+			if r.connection != e.ws {
+				continue
+			}
+			if r.err != nil {
+				e.failed()
+			} else if err := e.frame(ctx, r.frame); err != nil {
+				e.failed()
+			}
+		case <-ticker.C:
+			if !time.Now().Before(e.nextNoticeRetry) {
+				e.retryNotices()
+			}
+			if e.ws != nil && !time.Now().Before(e.nextPing) {
+				if e.write(meshFrame{Type: "ping"}) != nil {
+					e.failed()
+				}
+				e.nextPing = time.Now().Add(25 * time.Second)
+			}
+		}
+		e.flushTrips()
+		if e.flushed && e.ws != nil && !e.paused {
+			if err := e.drain(); err != nil {
+				e.failed()
+			}
+		}
+	}
+}
+
+func (e *MeshEngine) refresh() error {
+	a, binding := e.bridge.opts.Store.meshAccountSnapshot()
+	member := a.State == "member" && a.AccountID != "" && a.RelayURL != ""
+	if e.binding != binding || e.bound && !member {
+		e.disconnect()
+		e.bound = false
+		e.ready = false
+		e.paused = false
+		e.pauseSeq = 0
+		e.pausedBy = ""
+		e.peers = map[string]meshEnginePeer{}
+		e.warnings = map[string]MeshRosterWarning{}
+		e.publishGate()
+		e.store.SetMeshDirectory(nil)
+		e.loop.ResetAll()
+		e.tripMu.Lock()
+		e.pendingTrips = nil
+		e.tripMu.Unlock()
+		e.binding = binding
+		e.nextRetry = time.Time{}
+		e.backoff = e.bridge.opts.RetryInitial
+	}
+	epoch, _ := e.store.meshEngineMarker()
+	if epoch != binding.Epoch {
+		_, err := e.store.discardMeshOutbox("", "account_left")
+		if err != nil {
+			return err
+		}
+		defer e.retryNotices()
+		if err = e.store.setMeshEngineMarker(binding.Epoch, 0); err != nil {
+			return err
+		}
+	}
+	if !member {
+		e.bound = false
+		e.publishGate()
+		return nil
+	}
+	r, err := verifiedAccountRoster(a)
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		return meshAccountError("not_member")
+	}
+	own, ownOK := r.HostByID(e.bridge.opts.Store.HostIdentity().HostID)
+	if !ownOK || !own.Active || own.Ed25519Pub != accountPublic(a.ApproverPrivate) {
+		e.bound = false
+		e.ready = false
+		e.disconnect()
+		e.peers = map[string]meshEnginePeer{}
+		e.store.SetMeshDirectory(nil)
+		e.publishGate()
+		return nil
+	}
+	oldPeers := e.peers
+	e.bound = true
+	e.roster = r
+	peers := map[string]meshEnginePeer{}
+	host := e.bridge.opts.Store.HostIdentity().HostID
+	for _, p := range r.Subjects() {
+		if p.Kind != "host" || !p.Active || p.SubjectID == host {
+			continue
+		}
+		key, err := base64.RawURLEncoding.Strict().DecodeString(p.X25519Pub)
+		if err == nil {
+			peers[p.SubjectID] = meshEnginePeer{p.Label, key}
+		}
+	}
+	e.peers = peers
+	for _, d := range e.bridge.opts.Store.MeshPeerDirectories() {
+		if _, ok := peers[d.HostID]; !ok {
+			if err = e.bridge.opts.Store.deleteMeshPeerDirectory(d.HostID, &e.binding); err != nil {
+				return err
+			}
+			delete(e.warnings, d.HostID)
+		}
+	}
+	e.feedDirectory()
+	e.enabled = e.bridge.opts.Store.MeshEnabled()
+	nextDir := e.bridge.ListSessions()
+	sessions := map[string]SessionDirectoryEntry{}
+	for _, s := range nextDir {
+		sessions[s.SessionReplyID] = s
+	}
+	e.sessions = sessions
+	if !e.ready {
+		e.paused, e.pauseSeq, e.pausedBy = false, 0, ""
+		if p, ok := e.bridge.opts.Store.HeldMeshPause(a.AccountID); ok {
+			if err = e.restorePause(p); err != nil {
+				return err
+			}
+		}
+		e.ready = true
+	}
+	e.publishGate()
+	if e.flushed && e.ws != nil {
+		for id := range peers {
+			if _, ok := oldPeers[id]; !ok {
+				if err = e.sendSnapshot(id); err != nil {
+					return err
+				}
+			}
+		}
+		if e.head != r.Head() {
+			if err = e.sendHeads(); err != nil {
+				return err
+			}
+		}
+		if e.enabled {
+			up, remove := DiffSessionDirectories(e.directory, FilterRemoteSessions(nextDir))
+			if len(up)+len(remove) > 0 {
+				for id := range peers {
+					if err = e.sendPayload(id, MeshPayload{Kind: "directory_delta", Upsert: up, Remove: remove}); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	e.directory = FilterRemoteSessions(nextDir)
+	e.head = r.Head()
+	return nil
+}
+
+func (e *MeshEngine) failed() {
+	e.disconnect()
+	e.ready = false
+	e.publishGate()
+	e.state = ConnError
+	e.nextRetry = e.bridge.opts.Now().Add(e.backoff)
+	e.backoff = nextRelayBackoff(e.backoff, e.bridge.opts.RetryMax)
+}
+func (e *MeshEngine) disconnect() {
+	if e.socketCancel != nil {
+		e.socketCancel()
+		e.socketCancel = nil
+	}
+	closeRelaySocket(e.ws)
+	e.ws = nil
+	e.flushed = false
+	e.flights = map[string]MeshOutboxRow{}
+	e.state = ConnDisconnected
+}
+
+var _ MeshGate = (*MeshEngine)(nil)
+
+// marshalMeshNotice keeps the PWA's known envelope kind for older clients.
+func marshalMeshNotice(now time.Time, local string, peer MeshPeerSession, until time.Time) []byte {
+	raw, _ := json.Marshal(struct {
+		DirectoryDeltaEnvelope
+		Notice struct {
+			Kind  string `json:"kind"`
+			Local string `json:"local_session"`
+			Peer  string `json:"peer"`
+			Until string `json:"until"`
+		} `json:"mesh_notice"`
+	}{DirectoryDeltaEnvelope: DirectoryDeltaEnvelope{V: 1, Type: "directory_delta", Upsert: []SessionDirectoryEntry{}, Remove: []string{}, TS: stamp(now)},
+		Notice: struct {
+			Kind  string `json:"kind"`
+			Local string `json:"local_session"`
+			Peer  string `json:"peer"`
+			Until string `json:"until"`
+		}{"loop_breaker", local, peer.HostLabel + " / " + peer.SessionLabel, stamp(until)}})
+	return raw
+}

@@ -1,0 +1,21 @@
+.shader-dev-card{background:var(--wb-card);color:var(--wb-fg);border:0;border-radius:var(--wb-radius,16px);padding:20px;margin-top:20px;box-shadow:var(--wb-shadow)}
+.shader-dev-card h3{margin:0 0 8px}.shader-dev-card .hint{color:var(--wb-muted-fg)}
+.shader-dev-list{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.shader-dev-list:empty{display:none}
+.shader-dev-folder{display:flex;align-items:center;gap:10px;padding:8px 8px 8px 12px;border-radius:10px;background:var(--wb-muted)}
+.shader-dev-info{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}
+.shader-dev-path{font:12px/1.45 var(--wb-mono);overflow-wrap:anywhere}
+.shader-dev-id{font-size:12.5px;color:var(--wb-muted-fg)}
+.shader-dev-folder-error{font-size:12.5px;color:var(--wb-fail);overflow-wrap:anywhere}
+.shader-dev-add,.shader-dev-actions{display:flex;align-items:center;gap:10px;margin:14px 0 0;flex-wrap:wrap}
+.shader-dev-card button,.shader-dev-path-input{border:0;border-radius:10px;padding:9px 13px;background:var(--wb-muted);color:var(--wb-fg);font:inherit}
+.shader-dev-path-input{flex:1 1 260px;min-width:0;max-width:520px;box-sizing:border-box;font-family:var(--wb-mono);font-size:12.5px}
+.shader-dev-folder .shader-dev-remove{flex:none;padding:5px 11px;background:var(--wb-card)}
+.shader-dev-card button{cursor:pointer}.shader-dev-card button:hover{background:color-mix(in srgb,var(--wb-primary) 12%,var(--wb-muted))}
+.shader-dev-folder .shader-dev-remove:hover{background:color-mix(in srgb,var(--wb-fail) 14%,var(--wb-card));color:var(--wb-fail)}
+.shader-dev-card :focus-visible{outline:2px solid var(--wb-primary);outline-offset:2px}
+.shader-dev-card button:disabled,.shader-dev-path-input:disabled{opacity:.5;cursor:default}
+.shader-dev-message,.shader-dev-failure{margin:10px 0 0;font-size:13px;line-height:1.6}
+.shader-dev-message{color:var(--wb-muted-fg)}.shader-dev-message:empty{margin:0}
+.shader-dev-failure{color:var(--wb-fail);padding:8px 12px;border-radius:10px;background:color-mix(in srgb,var(--wb-fail) 12%,transparent);overflow-wrap:anywhere}
+.shader-dev-failure[hidden],.shader-dev-empty[hidden]{display:none}

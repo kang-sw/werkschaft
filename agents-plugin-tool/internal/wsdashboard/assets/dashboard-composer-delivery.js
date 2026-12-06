@@ -15,8 +15,8 @@
       return s && strip && s.commentMentions && s.commentMentions.length ? Object.assign({}, s, { comment: strip(s.comment, s.commentMentions) }) : s;
     }
     var edit = inlineEditor(), rows = edit.ordered(), raw = ctext.value, notes = rows.filter(function (r) { return r.kind === "topic-note"; }).map(function (r) {
-      var entry = topicNote(r.key);
-      return { topic: r.key, value: r.payload.note, voiceInput: !!(entry && entry.voiceInput) };
+      var p = r.payload || {}, ref = p.noteKey || r.key, meta = boardNoteMeta(ref), entry = topicNote(meta.key);
+      return { key: meta.key, kind: meta.kind, topic: p.topic || meta.wireTopic || r.key, boardTopic: p.boardTopic || meta.topic, id: p.panel || meta.id || "", value: p.note, voiceInput: !!(entry && entry.voiceInput) };
     }), said = [], picks = [], consoles = [], usedSelections = {}, at = 0, text = "";
     var hasProse = false;
     rows.forEach(function (r) { if (raw.slice(at, r.start).trim()) hasProse = true; at = r.end; });
@@ -124,7 +124,9 @@
     var comp = (typeof $ === "function" ? $("composer") : (typeof doc !== "undefined" && doc && typeof doc.getElementById === "function" ? doc.getElementById("composer") : null));
     if (comp && comp.hasAttribute && comp.hasAttribute("data-voice-locked")) return;
     commitOpenMention();
+    if (!opts || !opts.computerUsePlain) {
     var sleepInline = !cmdSel && window.WsCapsules && window.WsCapsules.command(ctext);
+    if (composerComputerUseIntercept(sleepInline, opts)) return;
     if ((!cmdSel && ctext.value.trim() === "/sleep") ||
         (cmdSel && cmdSel.name === "sleep" && !(cmdSel.args || ctext.value).trim()) ||
         (sleepInline && sleepInline.name === "sleep" && !sendText().slice(sleepInline.end).trim())) {
@@ -151,7 +153,8 @@
     // A first-character `!` is a command for the daemon's composer-exec
     // route, taken before any trimming or message assembly.
     if (cexecSend()) return;
-    var inline = !cmdSel && window.WsCapsules && window.WsCapsules.command(ctext);
+    }
+    var inline = !(opts && opts.computerUsePlain) && !cmdSel && window.WsCapsules && window.WsCapsules.command(ctext);
     // A command waits until the queued messages before it are held, so the
     // inbox keeps the order typed.
     if ((cmdSel || inline) && outboxInFlight()) return;
@@ -163,7 +166,7 @@
       return s && strip && s.commentMentions && s.commentMentions.length ? Object.assign({}, s, { comment: strip(s.comment, s.commentMentions) }) : s;
     }
     var groups = bselections.slice(), inlineData = inlineEditor() ? inlineSend() : null;
-    var t = inlineData ? inlineData.text : selectionPrefix(groups.map(sendSel)) + sendText().replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), list = chipList(), notes = inlineData ? inlineData.notes : topicNotes(), said = inlineData ? inlineData.mentions : bmentions.slice();
+    var t = inlineData ? inlineData.text : selectionPrefix(groups.map(sendSel)) + sendText().replace(/^(?:[ \t]*\r?\n)+|\s+$/g, ""), list = chipList(), notes = inlineData ? inlineData.notes : topicNoteEntries(), said = inlineData ? inlineData.mentions : bmentions.slice();
     var committed = {};
     groups.forEach(function (s) { s.images.forEach(function (n) { committed[n] = true; }); });
     var pics = imgs.filter(function (p) { return !mpend || (mpend.images || []).indexOf(p.n) < 0 || committed[p.n]; });
@@ -206,7 +209,7 @@
         return;
       }
     }
-    var body = { utcOffsetMinutes: -new Date().getTimezoneOffset(), text: t, chips: list, topics: notes.map(function (n) { return { topic: n.topic, note: n.value.trim() }; }), mentions: said };
+    var body = { utcOffsetMinutes: -new Date().getTimezoneOffset(), text: t, chips: list, topics: wireTopicNotes(notes), mentions: said };
     if (typeof boardIncarnation === "string") body.boardIncarnation = boardIncarnation;
     if (typeof wbOnlyOn === "function" && wbOnlyOn()) body.whiteboard_first = true;
     if (opts && opts.steer) body.steer = true;
@@ -232,7 +235,8 @@
     }
     // A send arms only receipt matching for its topics, never a blanket
     // exemption for a concurrent external panel rewrite.
-    var ownTopics = notes.map(function (n) { return n.topic; });
+    var ownTopics = [];
+    notes.forEach(function (n) { var ot = n.boardTopic || n.topic; if (ot && ownTopics.indexOf(ot) < 0) ownTopics.push(ot); });
     list.forEach(function (c) { var item = boardItem(c.id), topic = item && item.closest("section.topic[data-topic]"); if (topic) ownTopics.push(topicKey(topic)); });
     ownTopics.forEach(function (k) { boardOwn[k] = true; });
     // Save the active draft before handing it off. Its recovery record
@@ -253,7 +257,7 @@
     });
     if (sentIds.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(sentIds, sentHints);
     bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = []; composerVoiceInput = voiceInputDismissed = voiceInput = false;
-    notes.forEach(function (n) { clearTopicNote(n.topic); });
+    notes.forEach(function (n) { clearTopicNote(n.key || n.topic); });
     closeTopicNotes();
     clearTrash();
     renderChips();
@@ -262,7 +266,11 @@
     // the daemon's OK, is the confirmation.
     outboxAdd({
       body: body, pics: pics, tfiles: sendTextFiles, own: ownTopics, user: lastUserEntry(),
-      back: { text: t, chips: list, topics: body.topics, mentions: said, closeRequests: body.closeRequests, picks: wp, consoles: wc, inline: inlineBack, voiceInput: hadVoiceInput, sentAt: Date.now() }
+      back: {
+        text: t, chips: list, topics: body.topics,
+        noteEntries: notes.map(function (n) { return { key: n.key || "", kind: n.kind || "topic", topic: n.topic, boardTopic: n.boardTopic || n.topic, id: n.id || "", note: n.value.trim(), voiceInput: !!n.voiceInput }; }),
+        mentions: said, closeRequests: body.closeRequests, picks: wp, consoles: wc, inline: inlineBack, voiceInput: hadVoiceInput, sentAt: Date.now()
+      }
     });
     if (typeof compact !== "undefined" && compact && window.parent && window.parent !== window) {
       try { window.parent.postMessage({ wsCompanionCompact: "user-send", rid: rid || "" }, location.origin); } catch (x) { /* parent gone */ }

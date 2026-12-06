@@ -48,7 +48,7 @@ function makeEl(tag, doc) {
   return el;
 }
 
-async function makeHarness({ parse }) {
+async function makeHarness({ parse, compile, onReady }) {
   const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets", "companion-vrm-runtime.mjs")).href);
   const calls = { pixelRatios: [], rendered: 0, updates: 0, dts: [], deepDispose: 0, raf: [], cancelled: [], closed: new Map() };
   const doc = { hidden: false, listeners: {}, createElement: tag => makeEl(tag, doc),
@@ -72,6 +72,7 @@ async function makeHarness({ parse }) {
     setClearColor() {} setPixelRatio(r) { calls.pixelRatios.push(r); } setSize() {} dispose() {} forceContextLoss() {}
     render() { calls.rendered++; }
   }
+  if (compile) StubRenderer.prototype.compileAsync = compile;
   const image = () => { const img = { close() { calls.closed.set(img, (calls.closed.get(img) || 0) + 1); } }; calls.closed.set(img, 0); return img; };
   const makeTex = () => { const t = new THREE.Texture(); t.image = image(); return t; };
   function makeVrmObject() {
@@ -98,7 +99,7 @@ async function makeHarness({ parse }) {
     createVRMAnimationClip: () => ({})
   });
   const errors = [];
-  const rig = C.makeVrmRig({ id: "vrm-life", rev: "r1", renderer: "vrm", modelFile: "a.vrm", manifest: {}, expressionMap: {}, animations: {} }, { onError: e => errors.push(e) });
+  const rig = C.makeVrmRig({ id: "vrm-life", rev: "r1", renderer: "vrm", modelFile: "a.vrm", manifest: {}, expressionMap: {}, animations: {} }, { onError: e => errors.push(e), onReady });
   return { rig, doc, calls, errors, makeEl: tag => makeEl(tag, doc), THREE };
 }
 
@@ -326,4 +327,70 @@ test("parseVrmBuffer invokes downscaleVrmTextures: shrinks >1024px mesh maps, cl
   assert.equal(texSmall.image, imgSmall);
   assert.equal(h.calls.closed.get(imgSmall), 0, "<=1024px texture is untouched");
   h.rig.dispose();
+});
+
+
+test("dispose during compileAsync discards the candidate without drawing", async () => {
+  let entered, release, built;
+  const compiling = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const h = await makeHarness({
+    parse: async make => { built = make(); return { scene: built.root, userData: { vrm: built.vrm } }; },
+    compile: () => { entered(); return held; }
+  });
+  const mounting = h.rig.mount(h.makeEl("div"));
+  await compiling;
+  assert.equal(h.calls.rendered, 0);
+  h.rig.dispose();
+  release();
+  await mounting;
+  assert.equal(h.calls.rendered, 0);
+  assert.equal(h.calls.deepDispose, 1);
+  closedOnce(h.calls, built.shared, built.other);
+});
+
+test("compileAsync rejection falls back to first draw", async () => {
+  let compiled = 0;
+  const h = await makeHarness({
+    parse: async make => { const b = make(); return { scene: b.root, userData: { vrm: b.vrm } }; },
+    compile: async () => { compiled++; throw new Error("driver unavailable"); }
+  });
+  await h.rig.mount(h.makeEl("div"));
+  assert.equal(compiled, 1);
+  assert.ok(h.calls.rendered > 0);
+  assert.deepEqual(h.errors, []);
+  h.rig.dispose();
+});
+
+
+test("a stale compile completion cannot dispose the restored successor", async () => {
+  let entered, release, restored;
+  const compiling = new Promise(resolve => { entered = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  const ready = new Promise(resolve => { restored = resolve; });
+  const built = [];
+  let compiles = 0;
+  const h = await makeHarness({
+    parse: async make => { const b = make(); built.push(b); return { scene: b.root, userData: { vrm: b.vrm } }; },
+    compile: () => { if (++compiles === 1) { entered(); return held; } return Promise.resolve(); },
+    onReady: restored
+  });
+  const container = h.makeEl("div");
+  const mounting = h.rig.mount(container);
+  await compiling;
+  const canvas = container.all().find(el => el.className === "ws-companion-vrm-canvas");
+  for (const fn of canvas.listeners.webglcontextlost) fn({ preventDefault() {} });
+  for (const fn of canvas.listeners.webglcontextrestored) fn();
+  await ready;
+  assert.equal(built.length, 2);
+  assert.equal(h.rig.debugState().loaded, true);
+  const draws = h.calls.rendered;
+  release();
+  await mounting;
+  assert.equal(h.rig.debugState().loaded, true);
+  assert.equal(h.calls.rendered, draws);
+  closedOnce(h.calls, built[0].shared, built[0].other);
+  assert.equal(h.calls.closed.get(built[1].shared.image), 0);
+  h.rig.dispose();
+  closedOnce(h.calls, built[1].shared, built[1].other);
 });

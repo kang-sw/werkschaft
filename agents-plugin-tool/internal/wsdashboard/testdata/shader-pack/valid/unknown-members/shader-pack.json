@@ -1,0 +1,1 @@
+{"schema":"ws-shader-pack/v1","id":"sample","name":"Sample","slots":["companionStage"],"passes":[{"id":"out","type":"composite","frag":"main.glsl","future":{"x":true},"lifecycle":{"future":[]}}],"future":{"v":[1,2]},"camera":{"future":true,"gallery":{"future":false}}}

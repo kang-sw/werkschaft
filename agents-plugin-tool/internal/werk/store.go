@@ -11,6 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/gofrs/flock"
@@ -96,6 +99,7 @@ type conversationStore interface {
 	replayCompaction(archive *compactArchive) (prior *checkpointLine, reference string, err error)
 	isPendingApproval(callID string) bool
 	fileIntent(callID string) (wsfs.FileIntent, bool)
+	innerFileIntents(callID string) []innerFileIntent
 	execJob(callID string) string
 	reset()
 }
@@ -219,12 +223,12 @@ func (s *Store) readSegment(archive *compactArchive) ([]json.RawMessage, int64, 
 		} else {
 			var l struct {
 				fileIntentLine
-				TurnID   string          `json:"turn_id"`
-				JobID    string          `json:"job_id"`
-				SteerID  string          `json:"steer_id"`
-				User     json.RawMessage `json:"user"`
-				End      *durableEnd     `json:"end"`
-				Item     json.RawMessage `json:"item"`
+				TurnID            string                     `json:"turn_id"`
+				JobID             string                     `json:"job_id"`
+				SteerID           string                     `json:"steer_id"`
+				User              json.RawMessage            `json:"user"`
+				End               *durableEnd                `json:"end"`
+				Item              json.RawMessage            `json:"item"`
 				Response          *Response                  `json:"response"`
 				Summary           string                     `json:"summary"`
 				StructuredSummary *wscompact.SummarySnapshot `json:"structured_summary"`
@@ -442,6 +446,37 @@ func (s *Store) fileIntent(callID string) (wsfs.FileIntent, bool) {
 	v, ok := s.fileIntents[callID]
 	return v, ok
 }
+
+type innerFileIntent struct {
+	seq    int
+	intent wsfs.FileIntent
+}
+
+// innerFileIntents scans the replayed memory index, never the journal file.
+func (s *Store) innerFileIntents(callID string) []innerFileIntent {
+	var intents []innerFileIntent
+	for id, intent := range s.fileIntents {
+		suffix, found := strings.CutPrefix(id, callID+"#")
+		if !found {
+			continue
+		}
+		seq, err := strconv.Atoi(suffix)
+		if err == nil && seq > 0 && strconv.Itoa(seq) == suffix {
+			intents = append(intents, innerFileIntent{seq: seq, intent: intent})
+		}
+	}
+	slices.SortFunc(intents, func(a, b innerFileIntent) int {
+		if a.seq < b.seq {
+			return -1
+		}
+		if a.seq > b.seq {
+			return 1
+		}
+		return 0
+	})
+	return intents
+}
+
 func (s *Store) execJob(callID string) string { return s.execJobs[callID] }
 
 func (s *Store) replayCompaction(archive *compactArchive) (*checkpointLine, string, error) {
@@ -530,9 +565,10 @@ func (m *memoryStore) setCheckpoint(c *checkpointLine) {
 func (m *memoryStore) replayCompaction(*compactArchive) (*checkpointLine, string, error) {
 	return nil, "", errors.New("compaction is not supported on ephemeral conversations")
 }
-func (m *memoryStore) isPendingApproval(string) bool            { return false }
+func (m *memoryStore) isPendingApproval(string) bool             { return false }
 func (m *memoryStore) fileIntent(string) (wsfs.FileIntent, bool) { return wsfs.FileIntent{}, false }
-func (m *memoryStore) execJob(string) string                    { return "" }
+func (m *memoryStore) innerFileIntents(string) []innerFileIntent { return nil }
+func (m *memoryStore) execJob(string) string                     { return "" }
 func (m *memoryStore) reset() {
 	m.mu.Lock()
 	defer m.mu.Unlock()

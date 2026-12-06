@@ -800,6 +800,16 @@
       if (note.voiceInput) saved.voiceInput = true;
       out["t:" + topic] = saved;
     });
+    q(".wb-entry[data-panel]", el).forEach(function (panel) {
+      var topic = triggerTopic(panel), key = "panel:" + topic + ":" + panel.getAttribute("data-panel");
+      var note = notes && notes.get(key);
+      if (!topic || !note || !note.text) return;
+      var saved = { note: note.text };
+      if (note.capsules && note.capsules.length) saved.capsules = note.capsules;
+      if (note.mentions && note.mentions.length) saved.mentions = note.mentions;
+      if (note.voiceInput) saved.voiceInput = true;
+      out[key] = saved;
+    });
     return out;
   }
   // setCheckNo presses or releases a check row's x, as the whiteboard form
@@ -834,6 +844,12 @@
       q(".tnote-toggle[data-bpc-key], .tnote-toggle[data-topic]", el).forEach(function (trigger) {
         var topic = triggerTopic(trigger), s = topic && saved["t:" + topic];
         if (notes && s) notes.set("topic:" + topic, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput });
+      });
+      q(".wb-entry[data-panel]", el).forEach(function (panel) {
+        var topic = triggerTopic(panel), key = "panel:" + topic + ":" + panel.getAttribute("data-panel"), s = saved[key];
+        if (notes && topic && s) notes.set(key, {
+          text: s.note || "", capsules: s.capsules || [], mentions: s.mentions || [], voiceInput: !!s.voiceInput
+        });
       });
       if (notes) notes.syncPills(el);
       if (changedIds.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(changedIds, hints);

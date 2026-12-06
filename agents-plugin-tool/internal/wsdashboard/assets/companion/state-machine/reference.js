@@ -20,6 +20,40 @@
 // dragging) are always played by the host; the script still receives those
 // events so it can keep its own state.
 //
+// Declarative update alternative (preferred when exported):
+//   export function update(dtMs, events, ctx) -> MixerState | null | undefined
+//   { base?, overlays?, gaze?, expression?, spawns?, nextTickMs? }
+// This starter keeps the legacy exports below. Add update to take authority;
+// retain onEvent/tick for older hosts, which fall back on update-only scripts.
+// update runs at 20 Hz, pauses while hidden/collapsed, and gets elapsed dtMs
+// plus queued metadata events on wake. A null/undefined return holds the last
+// state with no result reply; { fallback: true } yields to built-ins until the
+// next state. A holding script sends only a 1 Hz liveness reply.
+// A layer is { clip, section?, startSec?, endSec?, loop?, speed?, weight?,
+//   crossfadeMs?, fadeInMs?, fadeOutMs?, ease?, seq? }; overlays require id
+// and allow at most four. clip is a catalog Clip V2 key or std:motion/<key>.
+// Omitted base delegates to passive selection; base:null is procedural neutral.
+// Identity (id, clip, section/range, seq) preserves playback on repeated states.
+// Change seq to replay a one-shot. Named sections run mark-to-next-mark/end;
+// numeric ranges clamp to duration, loop:true wraps that range. speed:0 freezes.
+// Weight/speed changes ramp over crossfadeMs (default 200); ease is linear,
+// in, out or inOut. Clip masks/blend modes stay authored in the clip.
+// update has no priority cap, urgent replay, speech, fx or ctx.builtin.
+// Metadata events include alert:fired/dismissed, alarm:state, messenger:
+// open/close/read/unread, ui:pointer/scroll/window_mode/route_change/focus_change,
+// session:compacted/streaming/switch, mail:sent, daemon:reloaded,
+// user:message_send, brain:state and clip:mark. Payloads contain only bounded
+// counts, booleans and enums; clip:mark carries pack timing IDs and timeSec.
+// ctx adds alerts, messenger.open, ui route/focus/visibility/away, scenery and
+// pendingLaptopSwap. On session:switch, the host keeps the old laptop visible.
+// On your chosen clip:mark, call ctx.swapLaptop(): its Worker-local request
+// commits accent+variant together only after a clean, clonable update return,
+// including hold. A stale reply cannot commit a newer switch. Hidden laptop or
+// 1500ms from the first pending switch commits automatically. Studio logs the
+// same helper and pending flag without adding a laptop mesh.
+// spawns require id and seq and dedupe by that pair; until a spawn renderer is
+// available they produce diagnostics only.
+//
 // Editing
 //   Each SCENARIOS entry is one reaction. `on` names its trigger (see
 //   TRIGGERS below), `priority` orders reactions that share a trigger,

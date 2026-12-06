@@ -381,6 +381,20 @@ test('cirrus-only profile disables procedural low cloud deck in compositor even 
   groundSky.dispose();
 });
 
+test('rain coverage floor reaches the builtin cloud macro uniform', () => {
+  const { gl, calls } = fakeGL();
+  const sky = createSkyBase(gl, { profile: 'rail-compact' });
+  sky.applyWeatherState(evaluateRuntimeBlend(new Date(2024, 6, 15, 12), 0,
+    { weather: 'rain', precipIntensity: 0.38, coverage: 0.20 }).weatherState);
+  const floor = 0.84 + (0.98 - 0.84) * 0.38;
+  assert.ok(sky.getEnvironmentState().coverage >= floor);
+  calls.length = 0;
+  sky.bindSamplers(gl, {} as WebGLProgram, 0);
+  const macro = calls.find(c => c.name === 'uniform4f' && uniformName(c) === 'uCloudMacro');
+  assert.equal(macro?.args[1], floor);
+  sky.dispose();
+});
+
 test('unified volume preserves sampler API while allocating no Bank targets', () => {
   const {gl, calls} = fakeGL();
   const sky = createSkyBase(gl, {morphTickMode: 'fast', coverage: 0.95});

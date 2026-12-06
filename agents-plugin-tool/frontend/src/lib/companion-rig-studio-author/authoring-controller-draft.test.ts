@@ -295,3 +295,39 @@ test("Key after undo to a null overlay clears draft redo and preserves the keyed
   assert.deepEqual(json(c.getDocument()), json(keyed));
   assert.deepEqual(json(f.get().clip), json(keyed));
 });
+
+test("numeric edits preserve every ignored opcode step, unknown header and unknown option", async () => {
+  const f = await draftFixture([
+    ["at", 0], ["future_zero"], ["future_move", 1, { dur: 500 }],
+    ["future_move", 2, { future_option: true }],
+    ["hips", [0, 0, 0], { future_option: { retained: true } }],
+  ]);
+  const raw = { ...f.get().clip!, future_header: { retained: true } };
+  f.install(f.get(), raw);
+  f.controller.sync();
+  f.controller.actions.autoKey(true);
+  const chip = extractNumericLiterals(f.get().clip!).find(c => c.stepIndex === 2 && c.path.at(-1) === 1)!;
+  f.controller.number(chip, 3);
+  const next = f.controller.getDocument()!;
+  assert.equal(next.steps.length, 5);
+  assert.deepEqual(json(next.steps[1]), ["future_zero"]);
+  assert.deepEqual(json(next.steps[2]), ["future_move", 3, { dur: 500 }]);
+  assert.deepEqual(json(next.steps[3]), ["future_move", 2, { future_option: true }]);
+  assert.deepEqual(json(next.steps[4]), ["hips", [0, 0, 0], { future_option: { retained: true } }]);
+  assert.deepEqual(json(Reflect.get(next, "future_header")), { retained: true });
+  assert.equal(f.get().v2Asset!.duration, 4);
+});
+
+test("known reflex edits preserve ignored same-channel states", async () => {
+  const f = await draftFixture([
+    ["at", 0], ["reflex", "blink", "future"],
+    ["reflex", "blink", "on", { w: 0.5 }],
+  ]);
+  f.controller.actions.autoKey(true);
+  const next = structuredClone(f.get().clip!);
+  next.steps[2]![3] = { w: 0.75 };
+  assert.equal(f.controller.previewCueDocument(next, 2), true);
+  assert.deepEqual(json(f.controller.getDocument()!.steps), [
+    ["at", 0], ["reflex", "blink", "future"], ["reflex", "blink", "on", { w: 0.75 }],
+  ]);
+});

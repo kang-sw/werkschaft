@@ -46,7 +46,10 @@ func TestFsRootReasonsAndSecurity(t *testing.T) {
 		cases = append(cases, struct {
 			raw, code string
 			status    int
-		}{`C:\NUL`, "network_root", 400})
+		}{`C:\NUL`, "network_root", 400}, struct {
+			raw, code string
+			status    int
+		}{home + `\NUL\..`, "network_root", 400})
 	}
 	for _, c := range cases {
 		t.Run(c.code+fmt.Sprint(len(c.raw)), func(t *testing.T) {
@@ -62,7 +65,10 @@ func TestFsRootReasonsAndSecurity(t *testing.T) {
 			}
 		})
 	}
-	for _, raw := range []string{home, " \n" + home + "\t", "'" + home + "'", "\"" + home + "\"", fileURL(home), "~/"} {
+	// A ".." element is lexical traversal on every OS, never a Windows device.
+	sep := string(filepath.Separator)
+	traversal := []string{home + sep + "sub" + sep + "..", home + "/sub/../"}
+	for _, raw := range append([]string{home, " \n" + home + "\t", "'" + home + "'", "\"" + home + "\"", fileURL(home), "~/"}, traversal...) {
 		got, p := validateBrowseRoot(newDenySet(), raw)
 		if p != nil || got != filepath.Clean(home) {
 			t.Fatalf("%q: %q %+v", raw, got, p)

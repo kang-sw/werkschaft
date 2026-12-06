@@ -24,12 +24,8 @@ async function fixture() {
     for (const fn of listeners.get(type) || []) fn(ev);
     for (const l of docListeners) if (l.type === type && !l.capture) l.fn(ev);
   }
-  class Vector3 {
-    constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }
-    set(x, y, z) { Object.assign(this, { x, y, z }); return this; }
-    fromArray(a) { return this.set(...a); } toArray() { return [this.x, this.y, this.z]; }
-    copy(v) { return this.set(v.x, v.y, v.z); }
-  }
+  // Debug screen coordinates now use the same projection as pane-local picking.
+  const { THREE: { Vector3, PerspectiveCamera } } = await import("./assets/companion-rig-studio-runtime.mjs");
   class Quaternion {
     constructor() { this.fromArray([0, 0, 0, 1]); }
     fromArray(a) { [this.x, this.y, this.z, this.w] = a; return this; }
@@ -79,7 +75,7 @@ async function fixture() {
     boneWorld: name => bones[name]?.position.toArray(), getCalibrationPropId: () => "",
     onGizmoSelect: pick => picks.push(JSON.parse(JSON.stringify(pick))), onCameraPivot: p => pivots.push(Array.from(p)), requestRender() {}, markActive() {}
   });
-  ctrl.init({ THREE, TransformControls, camera: new Object3D(), canvas, scene: new Object3D(), disposables: [], getOrbit: () => orbit });
+  ctrl.init({ THREE, TransformControls, camera: new PerspectiveCamera(26, 4 / 3, .05, 30), canvas, scene: new Object3D(), disposables: [], getOrbit: () => orbit });
   async function select(step, slot = "target", view) {
     const raw = { schema: "ws-companion-clip/v2", key: "handles", dur: 1, steps: [["at", 0], step] };
     assert.doesNotThrow(() => engine.validateClipV2(JSON.stringify(raw)));

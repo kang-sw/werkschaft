@@ -39,7 +39,7 @@
     }) : [];
     var popup = typeof boardPopup !== "undefined" && boardPopup;
     var target = popup && popup.isOpen() && popup.currentTarget();
-    if (target && /^(item|topic):/.test(target.key)) {
+    if (target && /^(item|topic|panel):/.test(target.key)) {
       notes = notes.filter(function (entry) { return entry.key !== target.key; });
       notes.push({ key: target.key, value: popup.getValue(), el: popup.getTextarea() });
     }

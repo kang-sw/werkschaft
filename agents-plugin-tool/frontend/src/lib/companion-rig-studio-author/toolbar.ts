@@ -32,7 +32,7 @@ export function mountStudioToolbar(S: StudioBridge, callbacks: StudioToolbarCall
   const cameras = doc.querySelectorAll<HTMLButtonElement>("[data-cam-preset]");
   const modes = root.querySelectorAll<HTMLButtonElement>("[data-xform-mode]");
   const spaceButton = byId("btnXformSpace");
-  const grid = byId("btnGridToggle"), dots = byId("btnJointDots");
+  const grid = byId("btnGridToggle"), dots = byId("btnJointDots"), quad = byId("btnQuadView");
   const camLabel = byId("camMenuLabel"), camDefault = camLabel?.textContent ?? "";
   const modeTitles = new Map(Array.from(modes, button => [button, button.title]));
   const press = (button: HTMLElement, on: boolean) => {
@@ -87,6 +87,11 @@ export function mountStudioToolbar(S: StudioBridge, callbacks: StudioToolbarCall
   dots?.addEventListener("click", () => {
     const on = dots.getAttribute("aria-checked") !== "true";
     S.stage?.setJointDotsVisible?.(on); setSwitch(dots, on);
+  });
+  if (quad) press(quad, S.stage?.isQuadView?.() ?? (quad.getAttribute("aria-pressed") === "true"));
+  quad?.addEventListener("click", () => {
+    const on = !(S.stage?.isQuadView?.() ?? (quad.getAttribute("aria-pressed") === "true"));
+    S.stage?.setQuadView?.(on); press(quad, S.stage?.isQuadView?.() ?? on);
   });
   mountPipSwitch(doc, setSwitch);
   modes.forEach(button => button.addEventListener("click", () => {

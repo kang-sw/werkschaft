@@ -786,7 +786,7 @@
   if (typeof framed !== "undefined" && framed && window) {
     window.wsMarkAssetsSkewed = markAssetsSkewed;
   }
-  var mainStream = null, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
+  var mainStream = null, lastCompanionSignature, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
   // Cold loads and long disconnects (> 60s, e.g. sleep/wake) silently
   // re-baseline rail attention so stale arrivals never storm; short reconnects
   // (<= 60s, e.g. daemon swap or delta recovery) preserve seen asks so genuine
@@ -961,8 +961,16 @@
       if (!current() || !event || typeof event.rev !== "number" || !rid) return;
       if (typeof userAlarmsWake === "function") userAlarmsWake(event.rev);
     }
+    function companionSignature(value) {
+      if (Array.isArray(value)) return "[" + value.map(companionSignature).join(",") + "]";
+      if (value && typeof value === "object") return "{" + Object.keys(value).sort().map(function (key) { return JSON.stringify(key) + ":" + companionSignature(value[key]); }).join(",") + "}";
+      return JSON.stringify(value);
+    }
     function onCompanion(config) {
       if (!shell || !current() || !config) return;
+      var signature = companionSignature(config);
+      if (signature === lastCompanionSignature) return;
+      lastCompanionSignature = signature;
       window.wsCompanionConfig = config;
       doc.dispatchEvent(new CustomEvent("ws-companion-config", { detail: config }));
     }

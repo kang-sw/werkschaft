@@ -20,12 +20,12 @@ var cutoverExecTools = []string{"exec.run", "exec.shell", "exec.stop", "exec.tai
 
 // fsReadToolNames are the read-only fs.* tools offered to cutover sessions
 // whose backend supplies this read surface.
-var fsReadToolNames = []string{"fs.read", "fs.grep", "fs.list"}
+var fsReadToolNames = []string{"fs.read", "fs.grep", "fs.list", "fs.glob"}
 
 // isFSReadTool reports whether name is one of the fs.* read tools.
 func isFSReadTool(name string) bool { return slices.Contains(fsReadToolNames, name) }
 
-var errNoFSReadTools = errors.New("this read tool requires a dashboard-hosted session with daemon file tools enabled; use your harness's file tools here")
+var errNoFSReadTools = errors.New("direct file reads require a dashboard-hosted session with daemon read tools enabled; use ws/do on a code-mode connection or your harness's file tools")
 
 // execToolsListed reports whether this connection lists the exec tools: a
 // trusted binding to a conversation that launched under the cutover, on a
@@ -40,7 +40,7 @@ func (s *Server) execToolsListed() bool {
 // opt-in conv.* tools are always direct so directTools does not silently strip
 // them behind call.
 func (s *Server) isDirectTool(descriptor connectionDescriptor, canonicalName string) bool {
-	return canonicalName == "call" || canonicalName == "doc" || slices.Contains(descriptor.directTools, canonicalName) || s.cutoverListed(canonicalName) || (s.isRigStudioConnection() && rigStudioAllowsTool(canonicalName)) || (isDaemonControlTool(canonicalName) && s.daemonControlListedFor(canonicalName)) || (isConvTool(canonicalName) && s.convToolListedFor(canonicalName)) || (isExtChatTool(canonicalName) && s.extChatToolsListed())
+	return (canonicalName == computerUseTool && s.computerUseToolsListed()) || canonicalName == "call" || canonicalName == "doc" || slices.Contains(descriptor.directTools, canonicalName) || s.cutoverListed(canonicalName) || (s.isRigStudioConnection() && rigStudioAllowsTool(canonicalName)) || (isDaemonControlTool(canonicalName) && s.daemonControlListedFor(canonicalName)) || (isConvTool(canonicalName) && s.convToolListedFor(canonicalName)) || (isExtChatTool(canonicalName) && s.extChatToolsListed())
 }
 
 func rigStudioAllowsTool(name string) bool {
@@ -79,12 +79,12 @@ func (s *Server) rigStudioKeyRefusal(name string, args map[string]any) string {
 	return fmt.Sprintf("%s: session_key does not match this Rig Studio connection; omit it", name)
 }
 
-// fsReadTools requires a trusted cutover binding to a backend that declares
-// the daemon read tools, or a Rig Studio session (whose calls are confined to
-// Record.Root). A non-Rig-Studio supplied session key cannot grant this surface.
+// fsReadTools is the direct projection: a trusted daemon-read or native-tool
+// removal binding, or a Rig Studio session confined to Record.Root. A
+// non-Rig-Studio supplied session key cannot grant this surface.
 func (s *Server) fsReadTools() bool {
 	entry, _ := s.hostedSessionEntry()
-	return s.fsReadToolsForRole(entry)
+	return s.fsReadDirectForRole(entry)
 }
 
 func (s *Server) sessionEntryForArgs(args map[string]any) sessionEntry {
@@ -103,11 +103,10 @@ func (s *Server) sessionEntryForArgs(args map[string]any) sessionEntry {
 	return sessionEntry{}
 }
 
-func (s *Server) fsReadToolsForArgs(args map[string]any) bool {
-	return s.fsReadToolsForRole(s.sessionEntryForArgs(args))
-}
-
-func (s *Server) fsReadToolsForRole(entry sessionEntry) bool {
+// fsReadDirectForRole keeps direct reads tied to native-tool removal or a
+// daemon-only binding. Per-call write authority must never promote reads.
+// A future FS-cutover launch declaration joins this projection here.
+func (s *Server) fsReadDirectForRole(entry sessionEntry) bool {
 	if entry.companionRole == CompanionRoleRigStudio {
 		if s.fileWrites != nil && s.fileWrites.CurrentAuthority != nil {
 			return s.fileWrites.CurrentAuthority().Valid()
@@ -117,10 +116,19 @@ func (s *Server) fsReadToolsForRole(entry sessionEntry) bool {
 	if s.conversation == "" {
 		return false
 	}
+	if s.nativeReadsRemoved {
+		return true
+	}
 	if s.fileWrites != nil && s.fileWrites.CurrentAuthority != nil {
 		return s.fileWrites.CurrentAuthority().Valid() && s.lifecycleOf(s.agentAdmissionBackend()).ExecReadTools
 	}
 	return s.execCutover != "" && s.lifecycleOf(s.execCutover).ExecReadTools
+}
+
+// fsReadInnerForRole admits batching without duplicating native read schemas.
+// The connection, rather than a supplied session key, grants this surface.
+func (s *Server) fsReadInnerForRole(entry sessionEntry) bool {
+	return s.fsReadDirectForRole(entry) || s.conversation != "" && s.codeModeEnabled()
 }
 
 // cutoverListed reports whether a tool permanentlyHiddenTool hides is
@@ -135,7 +143,7 @@ func (s *Server) cutoverListedForRole(name string, entry sessionEntry) bool {
 	case isFSWriteTool(name):
 		return s.fileWriteToolsForRole(entry)
 	case isFSReadTool(name):
-		return s.fsReadToolsForRole(entry)
+		return s.fsReadDirectForRole(entry)
 	case isWebFetchTool(name):
 		return s.webFetchTools()
 	case isWebResearchTool(name):

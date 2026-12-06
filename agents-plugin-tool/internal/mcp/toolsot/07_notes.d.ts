@@ -3,6 +3,7 @@ declare namespace ws {
   namespace note {
     /**
      * Write notes to worktree (ephemeral), clone (project, untracked), machine, or repo (git-tracked) layer. Clone and machine require a reason. Notes persist until erased; session state belongs in agenda.set. Each key is overwritten including priority and expose_to_workers (omitted writes false); higher priority surfaces first.
+     * @returnsGo wsnote.Record[]
      * @tier 1
      * @brief Upsert durable notes by layer; clone/machine require a reason. Session context belongs in agenda.
      */
@@ -119,6 +120,7 @@ declare namespace ws {
   namespace note {
     /**
      * Query notes by key glob and written_at range, including bodies hidden by workflow_manual and each note's expose_to_workers worker-exposure flag. A single layer returns untagged records; an array or omitted layer returns layer-tagged records. Ordered by descending priority, newest written_at, then key.
+     * @returnShape ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; })[] | ({ key: string; value: string; priority: number; written_at: string; visible: boolean; expose_to_workers: boolean; layer?: string; })[]
      * @tier 1
      * @brief Query notes including muted bodies. Single-layer results are untagged; multiple layers tag each row.
      */

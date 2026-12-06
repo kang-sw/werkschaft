@@ -114,10 +114,13 @@ function setup(opts = {}) {
 
   Object.assign(c, {
     commitOpenMention() {}, boardPopup: null,
+    composerComputerUseIntercept() { return false; },
+    composerCanComputerUse() { return false; },
     composerVoiceInput: false, voiceInputDismissed: false,
     recomputeVoiceInput() { c.voiceInput = !c.voiceInputDismissed && !!c.composerVoiceInput; }
   });
   vm.createContext(c);
+  vm.runInContext(require('./composer-note-source.cjs'), c);
   vm.runInContext(
     "var userAlarmApi = null, userAlarmLoading = null, userAlarmQueue = [], userAlarmBridgeGen = 0;" +
       "var composerSleepBusy = false, composerSleepDialog = null;" +

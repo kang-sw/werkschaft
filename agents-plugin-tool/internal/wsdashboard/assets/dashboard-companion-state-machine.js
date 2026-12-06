@@ -1,24 +1,7 @@
 (function () {
   "use strict";
 
-  // Stage integration of a pack's sandboxed state-machine script.
-  //
-  // The classic scenario runner stays the arbitration authority. attach()
-  // wraps the stage runner's fire(): urgent kinds (scenarios above the script
-  // band) and passthrough kinds play classically at once; a mapped kind goes
-  // to the script, whose validated intent enters the runner through inject()
-  // (capped at 55, so urgent beats and directed Puppeteer beats at 62 always
-  // win). A null intent, a fallback, a timeout or an intent dropped by the
-  // urgent-posture guard replays the ORIGINAL fire() call, so a silent or
-  // broken script behaves exactly like the built-in engine. Puppeteer
-  // direct() and the co-lead path are never touched.
-  //
-  // A per-pack "Use built-in engine" preference (localStorage, synced over
-  // BroadcastChannel) detaches the script without a reload. Rig Studio posts
-  // { type: "script", packId, etag } on the same channel when a pack's script
-  // changes; the stage then loads that revision at once (no polling), also
-  // for a pack that had no script when it was attached.
-
+  // Update scripts conduct the layered mixer; legacy scripts keep runner arbitration.
   const C = window.WsCompanion || (window.WsCompanion = {});
   // Settings (dashboard-settings-companion-packs.js) and Rig Studio
   // (STATE_MACHINE_CHANNEL) load without this bundle and mirror these two;
@@ -33,6 +16,9 @@
   const BRAIN_COUNT_MAX = 9999;
 
   let liveBrain = { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
+  let brainIdentity = "";
+  let brainEpoch = "";
+  let brainSeq = null;
   const runnerByS = new WeakMap();
   let activeRunnerEntry = null;
 
@@ -94,15 +80,72 @@
     return { S: opts?.S || current?.S || null, fireFn: null, isLive: () => false };
   }
 
+  function normalizeBrainEpoch(raw) {
+    if (typeof raw === "number") return Number.isFinite(raw) && raw !== 0 ? String(raw) : "";
+    if (typeof raw === "string") return raw.trim();
+    return "";
+  }
+
+  function parseBrainSeq(val) {
+    if (val === undefined || val === null || val === "" || typeof val === "boolean") return null;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.floor(n);
+  }
+
+  function extractBrainSeq(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const actSeq = parseBrainSeq(raw.activity_seq);
+    if (actSeq !== null) return actSeq;
+    return parseBrainSeq(raw.seq);
+  }
+
+  function resetBrainWatermark() {
+    brainIdentity = "";
+    brainEpoch = "";
+    brainSeq = null;
+  }
+
+  function admitBrainState(raw) {
+    if (!raw || typeof raw !== "object") return true;
+    const kind = typeof raw.kind === "string" ? raw.kind.trim().toLowerCase() : "";
+    const hasIdentity = Object.prototype.hasOwnProperty.call(raw, "replyId");
+    const identity = typeof raw.replyId === "string" ? raw.replyId.trim() : "";
+    const isClear = (kind === "handoff" && !identity) || (hasIdentity && !identity && !!brainIdentity);
+    const epoch = normalizeBrainEpoch(raw.epoch);
+    const seq = extractBrainSeq(raw);
+    if (epoch && epoch !== brainEpoch) {
+      brainIdentity = isClear ? "" : (identity || brainIdentity);
+      brainEpoch = epoch;
+      brainSeq = seq;
+      return true;
+    }
+    if (seq !== null && brainSeq !== null && seq <= brainSeq) {
+      return false;
+    }
+    if (isClear) {
+      brainIdentity = "";
+      if (seq !== null) brainSeq = seq;
+      return true;
+    }
+    if (identity && identity !== brainIdentity) {
+      brainIdentity = identity;
+    }
+    if (seq !== null) {
+      brainSeq = seq;
+    }
+    return true;
+  }
+
   function commitBrainState(raw, opts) {
+    if (!opts?.isReset && !admitBrainState(raw)) return false;
     const prev = liveBrain;
     const next = normalizeBrainState(raw);
     liveBrain = next;
     const target = resolveBrainTarget(opts);
     if (target.S) target.S.brain = getBrainContext();
     if (current?.S && current.S !== target.S) current.S.brain = getBrainContext();
-    if (opts?.silent === true || next.phase === prev.phase) return false;
-    if (target.fireFn && target.isLive()) {
+    if (opts?.silent !== true && next.phase !== prev.phase && target.fireFn && target.isLive()) {
       const atMs = Number.isFinite(opts?.atMs) ? opts.atMs : Date.now();
       const payload = {
         prev: prev.phase,
@@ -112,9 +155,8 @@
       };
       target.fireFn("brain:phase", atMs, target.S?.guards || {}, { kind: "brain:phase", atMs, __internal: true, payload });
       C.wakeStage?.();
-      return true;
     }
-    return false;
+    return true;
   }
 
   function reportBrain(raw, opts) {
@@ -122,7 +164,8 @@
   }
 
   function resetBrain(opts) {
-    return commitBrainState({ phase: "idle", runningSubagents: 0, runningExecJobs: 0 }, opts);
+    resetBrainWatermark();
+    return commitBrainState({ phase: "idle", runningSubagents: 0, runningExecJobs: 0 }, { ...opts, isReset: true });
   }
   let modulePromise = null;
   let host = null;
@@ -132,6 +175,37 @@
   let dormant = null;
   let channel = null;
   let last = { packId: "", status: "none", reason: "" };
+  let liveSignals = null;
+  let queuedMetadata = {};
+  function isUpdateActive() { return !!(current?.wrap && host?.isUpdateActive()); }
+  function syncVisibility(S) {
+    if (current?.S === S) host?.setPaused(!!(S.doc?.hidden || S.characterHidden || S.vrmRailVisible === false));
+  }
+  function reportSignal(kind, payload) {
+    return !!liveSignals?.event(kind, payload);
+  }
+  function reportMetadata(patch) {
+    if (!patch || typeof patch !== "object") return;
+    for (const [topic, data] of Object.entries(patch)) {
+      if (liveSignals) liveSignals.report(topic, data);
+      else queuedMetadata[topic] = { ...queuedMetadata[topic], ...data };
+    }
+  }
+  function composeBeat(S, passive, playing) {
+    if (!isUpdateActive() || !S.mixerState) return passive;
+    const state = S.mixerState;
+    const expression = state.expression;
+    const gaze = state.gaze;
+    // Directed fields remain explicit commands; scripts still own overlays.
+    const patch = playing?.entry.priority === 62 ? playing.beat : null;
+    if (S.mixerBeatBase !== passive || S.mixerBeatState !== state || S.mixerBeatPatch !== patch) {
+      S.mixerBeatBase = passive; S.mixerBeatState = state; S.mixerBeatPatch = patch;
+      S.mixerBeat = { ...passive };
+      if (expression !== undefined && patch?.expression === undefined) S.mixerBeat.expression = expression;
+      if (gaze !== undefined && patch?.gaze === undefined) S.mixerBeat.gaze = gaze;
+    }
+    return S.mixerBeat;
+  }
   let liveInput = {
     voice: { active: false, stage: "idle", source: "none", surface: "none" },
     typing: { active: false, lastTypedMs: 0, source: "none", surface: "none" }
@@ -403,6 +477,7 @@
       const input = readInputState(S, inputTracker);
       const composerTyping = !!(input.typing.active && input.typing.surface === "main-composer") ||
         activity === "typing_user" || S.state?.activity === "typing_user";
+      const metadata = liveSignals?.context() || {};
       return {
         lead: {
           sessionId: S.activeRid || "",
@@ -412,8 +487,10 @@
           inactive: S.sessionInactive === true
         },
         rail: { pendingApprovals: counts.pendingApprovals, failures: counts.failures, completions: counts.completions },
-        ui: { windowMode: "docked", clockMs: Date.now(), composerTyping },
-        messenger: { unreadCount: counts.unreadCount },
+        ...metadata,
+        pendingLaptopSwap: S.rig?.getCoLeadState?.()?.pendingLaptopSwap === true,
+        ui: { ...metadata.ui, clockMs: Date.now(), composerTyping },
+        messenger: { ...metadata.messenger, unreadCount: counts.unreadCount },
         brain: getBrainContext(),
         input,
         catalog
@@ -499,6 +576,14 @@
       } else {
         event = translator.translate(kind, now, { idleMs: guards?.idleMs, inactive: S.sessionInactive === true, token });
       }
+      if (sandbox.contract() === "update") {
+        const updateEvent = event || lib.translateUpdateClassic(kind, cleanTimestamp(now), { typing: ctx().input.typing });
+        if (updateEvent) sandbox.queueEvent(updateEvent);
+        if (sandbox.isUpdateActive()) return;
+        // A reversible fallback restores built-ins immediately.
+        if (!isDirectBrain) orig.fire.call(runner, kind, now, guards, signal);
+        return;
+      }
       const active = sandbox.state().status === "active";
       if (!event || !active || (!isDirectInput && !isDirectBrain && urgent.has(kind))) {
         if (!isDirectBrain) orig.fire.call(runner, kind, now, guards, signal);
@@ -527,7 +612,7 @@
     runner.endReply = function () { replyEpoch++; return orig.endReply.apply(runner, arguments); };
 
     return {
-      ctx, apply, translator,
+      fire, ctx, apply, translator,
       onTick(intent) {
         if (live && S.runner === runner && !blocked()) apply(intent, S.now, null, null);
       },
@@ -573,12 +658,25 @@
   function onDiagnostic(diagnostic) {
     const att = current;
     if (!att || diagnostic.packId !== att.pack.id || diagnostic.etag !== revOf(att)) return;
-    if (diagnostic.kind === "fallback") report(att.S, att.pack.id, "fallback", diagnostic.message);
+    if (diagnostic.kind === "fallback") {
+      att.S.rig?.setUpdatePathActive?.(false);
+      att.S.rig?.setMixerState?.(null);
+      att.S.mixerState = null;
+      report(att.S, att.pack.id, "fallback", diagnostic.message);
+    }
     else if (diagnostic.kind === "ready") report(att.S, att.pack.id, "active", "");
     else if (diagnostic.message) warnOnce(diagnostic.kind + ": " + diagnostic.message);
   }
 
   function stop(att) {
+    att.S.rig?.setUpdatePathActive?.(false);
+    att.S.rig?.setMixerState?.(null);
+    att.S.rig?.setSessionSwitchCallback?.(null);
+    att.S.rig?.setClipMarkCallback?.(null);
+    att.S.mixerState = null;
+    att.stopSignals?.();
+    att.stopSignals = null;
+    att.stopMixer?.(); att.stopSwap?.();
     att.stopTicker?.();
     att.stopTicker = null;
     att.wrap?.unwrap();
@@ -639,6 +737,27 @@
       host = lib.createSandboxHost();
       host.onDiagnostic(onDiagnostic);
     }
+    liveSignals = lib.createLiveSignals(event => host.queueEvent(event), () => Date.now());
+    for (const [topic, data] of Object.entries(queuedMetadata)) liveSignals.report(topic, data);
+    queuedMetadata = {};
+    att.stopSignals = lib.bindLiveProducers(C, att.S);
+    function syncAuthority() {
+      if (current !== att) return;
+      const active = host.isUpdateActive();
+      att.S.rig?.setUpdatePathActive?.(active);
+      if (!active) { att.S.mixerState = null; att.S.rig?.setMixerState?.(null); }
+    }
+    att.stopMixer = host.onMixerState(state => {
+      if (current !== att) return;
+      att.S.mixerState = state?.fallback ? null : state;
+      syncAuthority();
+      att.S.rig?.setMixerState?.(att.S.mixerState);
+      wake(att.S);
+    });
+    att.stopSwap = host.onSwapLaptop(epoch => att.S.rig?.commitLaptopSwap?.(epoch));
+    att.S.rig?.setSessionSwitchCallback?.(changed => liveSignals.report("session:switch", { changed }));
+    att.S.rig?.setClipMarkCallback?.((name, clip, timeSec, frameToken) =>
+      liveSignals.clipMark({ mark: name, clip, timeSec }, frameToken));
     att.wrap = wrapRunner(att.S, att.runner, {
       lib, host, table, catalog, clipKeys,
       speak: (text, ms) => speak(att.S, text, ms),
@@ -646,17 +765,30 @@
     });
     // The stage clears a pack without a new attach (no pack / a 2D pack); the
     // ticker notices the stage dropped this pack and releases the sandbox.
-    att.stopTicker = host.startTicker(() => {
+    const getCtx = () => {
       if (att.S.model !== att.pack && current === att) queueMicrotask(() => {
         if (current !== att) return;
         detach();
         disposeHost();
         report(att.S, "", "none", "");
       });
+      host.setPaused(!!(att.S.doc?.hidden || att.S.characterHidden || att.S.vrmRailVisible === false));
+      syncAuthority();
       return att.wrap?.ctx() || {};
-    }, intent => att.wrap?.onTick(intent));
+    };
+    att.installTicker = () => {
+      att.stopTicker?.();
+      syncAuthority();
+      att.stopTicker = host.contract() === "update"
+        ? host.startUpdateTicker(getCtx, undefined, () => att.S.rig?.getCoLeadState?.()?.pendingLaptopSwapEpoch || 0)
+        : host.startTicker(getCtx, intent => att.wrap?.onTick(intent));
+    };
+    const loadingWrap = att.wrap;
     try {
-      reportState(att, await host.load({ packId: att.pack.id, etag: rev, scriptText, builtinScenarios: table, ctx: att.wrap.ctx() }));
+      const state = await host.load({ packId: att.pack.id, etag: rev, scriptText, builtinScenarios: table, ctx: att.wrap.ctx() });
+      if (current !== att || att.wrap !== loadingWrap || revOf(att) !== rev) return;
+      reportState(att, state);
+      att.installTicker();
     } catch (error) {
       if (current === att) report(att.S, att.pack.id, "fallback", String(error?.message || error));
     }
@@ -666,6 +798,7 @@
     const prevS = current?.S || activeRunnerEntry?.S || null;
     if (current) stop(current);
     current = null;
+    liveSignals = null;
     dormant = null;
     activeRunnerEntry = null;
     resetLiveInput();
@@ -747,7 +880,11 @@
     if (!att || att.pack.id !== packId || prefersBuiltin(packId)) return;
     if (att.wrap && host) {
       report(att.S, packId, "loading", "");
-      host.retry().then(state => reportState(att, state), () => {});
+      host.retry().then(state => {
+        if (current !== att) return;
+        reportState(att, state);
+        att.installTicker?.();
+      }, () => {});
     } else {
       stop(att);
       start(att);
@@ -772,7 +909,7 @@
 
   C.stateMachine = {
     attach, detach, wrapRunner, retry, setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput,
-    reportBrain, resetBrain,
+    reportBrain, resetBrain, reportMetadata, reportSignal, isUpdateActive, composeBeat, syncVisibility,
     brain() { return getBrainContext(); },
     status() { return { ...last }; },
     CHANNEL, PREF

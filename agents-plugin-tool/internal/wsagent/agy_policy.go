@@ -10,7 +10,7 @@ import (
 // name. Agy's client is detected through its registration, not by name alone,
 // and its usage has its own provider (plan_usage_agy.go).
 func agyDashboardTraits() wsdashboard.HarnessTraits {
-	return wsdashboard.HarnessTraits{ReplayClientName: "agy"}
+	return wsdashboard.HarnessTraits{ReplayClientName: "agy", Tier: &wsdashboard.HUDTierPolicy{Name: "agy", Aliases: []string{"antigravity"}}}
 }
 
 var (

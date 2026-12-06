@@ -631,7 +631,7 @@
       onGizmoSelect(info) {
         S.author?.gizmoSelect?.(info);
       },
-      onGizmoDragState(dragging) {
+      onGizmoDragState(dragging, commit) {
         // (1994) Mode C calibration bypasses author gizmo routing so prop calibration works regardless of selected clip.
         if (state.drawerMode === "calibration") {
           if (!isPackAuthorable(state.packInfo).ok) return;
@@ -643,7 +643,7 @@
           }
           return;
         }
-        if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoState?.(dragging); return; }
+        if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoState?.(dragging, commit); return; }
       },
       onGizmoDrag(ev) {
         if (state.drawerMode === "calibration") {
@@ -662,6 +662,7 @@
         if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoMove?.(); return; }
       }
     });
+    S.stage = stage;
     return stage;
   }
 
@@ -868,6 +869,7 @@
     const dur = getItemDuration(getSelectedItem());
     state.playTime = ratio * dur;
     state.v2Total = state.playTime;
+    S.author?.clearPreviewCue?.();
     setPlaying(false);
     evaluateCurrentPose();
     updateTimelineTimeReadout(dur);

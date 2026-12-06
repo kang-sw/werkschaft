@@ -15,8 +15,10 @@
 // script's budget and the posted intent is plain data.
 
 import { createBuiltinEngine } from "./builtin.ts";
+import { SELF_BUDGET_MS } from "./types.ts";
 import type {
-  BuiltinScenarioTable, HostToBridge, StateMachineContext, StateMachineEvent, StateMachineModule, WorkerProbe,
+  BuiltinScenarioTable, HostToBridge, StateMachineContext, StateMachineContract, StateMachineEvent,
+  StateMachineModule, StateMachineUpdate, UpdateContext, WorkerProbe,
 } from "./types.ts";
 
 type WorkerApi = {
@@ -59,7 +61,9 @@ for (const name of NEUTERED_GLOBALS) {
 
 let generationId = 0;
 let module: StateMachineModule | null = null;
+let updateFn: StateMachineUpdate | null = null;
 let builtin: StateMachineModule | null = null;
+let maxDurationSinceAck = 0;
 
 function message(err: unknown): string {
   try {
@@ -84,28 +88,93 @@ function probe(): WorkerProbe {
 
 async function init(msg: Extract<HostToBridge, { type: "init" }>): Promise<void> {
   generationId = msg.generationId;
+  maxDurationSinceAck = 0;
   // The script's init window starts now: startup up to here is the host's.
   post({ type: "booted", generationId });
   const started = now();
   const engine = createBuiltinEngine(msg.builtinScenarios ?? ({} as BuiltinScenarioTable));
   builtin = { onEvent: (event, ctx) => engine.onEvent(event, ctx), tick: (dtMs, ctx) => engine.tick(dtMs, ctx) };
   try {
+    let contract: StateMachineContract = "legacy";
     if (!msg.scriptText) {
       module = engine;
+      updateFn = null;
     } else {
       const url = createUrl(new BlobCtor([msg.scriptText], { type: "text/javascript" }));
       const exports = await load(url);
-      const onEvent = exports["onEvent"], tick = exports["tick"];
-      if (typeof onEvent !== "function" && typeof tick !== "function") throw new Error("the script exports neither onEvent nor tick");
-      module = {
-        onEvent: typeof onEvent === "function" ? onEvent as StateMachineModule["onEvent"] : () => null,
-        tick: typeof tick === "function" ? tick as StateMachineModule["tick"] : () => null,
-      };
+      const update = exports["update"], onEvent = exports["onEvent"], tick = exports["tick"];
+      if (typeof update === "function") {
+        updateFn = update as StateMachineUpdate;
+        module = null;
+        contract = "update";
+      } else if (typeof onEvent === "function" || typeof tick === "function") {
+        updateFn = null;
+        module = {
+          onEvent: typeof onEvent === "function" ? onEvent as StateMachineModule["onEvent"] : () => null,
+          tick: typeof tick === "function" ? tick as StateMachineModule["tick"] : () => null,
+        };
+      } else {
+        throw new Error("the script exports neither update, onEvent nor tick");
+      }
     }
-    post({ type: "ready", generationId, ok: true, durationMs: now() - started });
+    post({ type: "ready", generationId, ok: true, durationMs: now() - started, contract });
   } catch (err) {
     module = null;
+    updateFn = null;
     post({ type: "ready", generationId, ok: false, error: message(err), durationMs: now() - started });
+  }
+}
+
+function callUpdate(msg: Extract<HostToBridge, { type: "update" }>): void {
+  if (!updateFn) return;
+  let swapRequested = false;
+  const viewObj: { [key: string]: unknown } = { ...msg.ctx, swapLaptop: () => { swapRequested = true; } };
+  delete viewObj["builtin"];
+  const view = viewObj as unknown as UpdateContext;
+  let cloned: unknown = undefined;
+  let hasState = false;
+  let error: string | undefined;
+  let protocolError: string | undefined;
+  const started = now();
+  try {
+    const raw = updateFn(msg.dtMs, msg.events, view);
+    if (raw !== undefined && raw !== null) {
+      try {
+        cloned = clone(raw);
+        hasState = true;
+      } catch (err) {
+        protocolError = "the returned state is not structured-cloneable (" + message(err) + ")";
+      }
+    }
+  } catch (err) {
+    error = message(err);
+  }
+  const durationMs = Math.max(0, now() - started);
+  if (durationMs > maxDurationSinceAck) maxDurationSinceAck = durationMs;
+  const clean = error === undefined && protocolError === undefined;
+  const swap = clean && swapRequested;
+  const overBudget = durationMs > SELF_BUDGET_MS;
+  if (error !== undefined || protocolError !== undefined || hasState || overBudget || swap) {
+    if (msg.ack) maxDurationSinceAck = 0;
+    const reply: { [key: string]: unknown } = {
+      type: "update-result", generationId, seq: msg.seq, durationMs,
+    };
+    if (hasState && protocolError === undefined) reply["state"] = cloned;
+    if (error !== undefined) reply["error"] = error;
+    if (protocolError !== undefined) reply["protocolError"] = protocolError;
+    if (swap) {
+      reply["swapLaptop"] = true;
+      if (typeof msg.pendingEpoch === "number" && Number.isFinite(msg.pendingEpoch)) {
+        reply["pendingEpoch"] = msg.pendingEpoch;
+      }
+    }
+    post(reply);
+    return;
+  }
+  if (msg.ack) {
+    const longest = maxDurationSinceAck;
+    maxDurationSinceAck = 0;
+    post({ type: "alive", generationId, seq: msg.seq, durationMs: longest });
   }
 }
 
@@ -142,7 +211,7 @@ listen("message", (event: MessageEvent) => {
   if (!msg || typeof msg !== "object") return;
   switch (msg.type) {
     case "init":
-      if (module === null && generationId === 0) void init(msg);
+      if (module === null && updateFn === null && generationId === 0) void init(msg);
       return;
     case "event":
       if (msg.generationId === generationId) {
@@ -155,6 +224,9 @@ listen("message", (event: MessageEvent) => {
         const dt = msg.dtMs;
         call(msg.seq, (mod, ctx) => mod.tick(dt, ctx), msg.ctx);
       }
+      return;
+    case "update":
+      if (msg.generationId === generationId) callUpdate(msg);
       return;
     case "probe":
       if (msg.generationId === generationId) post({ type: "probe", generationId, seq: msg.seq, probe: probe() });

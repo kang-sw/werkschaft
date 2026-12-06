@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wscatalog"
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
@@ -324,6 +325,7 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
+	hudTiers hudTierCache
 	// bootID is immutable after startup; package tests may supply a fixed identity.
 	bootID                         string
 	gitReads                       gitReadCache
@@ -332,6 +334,7 @@ type Daemon struct {
 	companionRemoteMu              sync.Mutex
 	remoteConnID                   atomic.Uint64
 	companionPacks                 CompanionPackStore
+	sceneryPacks                   SceneryPackStore
 	companionStudio                companionStudioState
 	companionStudioStopHook        atomic.Pointer[func(replyID string)]
 	companionStudioGuardedStopHook atomic.Pointer[func(string, func(func()))]
@@ -345,6 +348,8 @@ type Daemon struct {
 	// Extension marketplace & ws-ext/v1 runtime host (extension_host.go).
 	extensions                  ExtensionStore
 	extLifecycleMu              sync.Mutex
+	catalogMu                   sync.Mutex
+	catalog                     atomic.Pointer[wscatalog.Resolver]
 	extTestBeforeLifecycleLock  func(op string)
 	extTestAfterLocalUnregister func(id string)
 	extTestBeforeEnableWait     func(id string)
@@ -472,6 +477,10 @@ type Daemon struct {
 	// ClearCompanionBrainReplyIDIf across pointer publication, director reset,
 	// and unread reset so an interleaved clear cannot clobber a newer Brain.
 	companionBrainReplyMu sync.Mutex
+	// Identity and computation fences are guarded by companionBrainReplyMu.
+	companionBrainReplyGen          uint64
+	companionBrainActivityTicket    uint64
+	companionBrainActivityPublished uint64
 	// companionBrainReplyID holds the active Brain replyID atomically for
 	// lock-free Puppeteer direct observation (companion_director.go).
 	companionBrainReplyID atomic.Pointer[string]

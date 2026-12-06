@@ -188,6 +188,8 @@ type BoardItemsSource interface {
 
 // BoardItems is a session board's item status.
 type BoardItems struct {
+	// Held is the user-side board hold set; nil when the source does not expose holds.
+	Held map[int]bool
 	// Open holds the ID of every item whose status is open; an assumed,
 	// answered, withdrawn, or superseded item, and a missing one, is absent.
 	Open map[int]bool

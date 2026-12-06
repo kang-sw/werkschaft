@@ -160,7 +160,7 @@ func (s *Server) handleTicketsQuery(id json.RawMessage, args, meta map[string]an
 	return toolTextResponse(id, text, err)
 }
 
-func (s *Server) handleTicketsClose(id json.RawMessage, args, meta map[string]any, callerKey string) response {
+func (s *Server) handleTicketsClose(ctx context.Context, id json.RawMessage, args, meta map[string]any, callerKey string) response {
 	if hasSpecStemArgument(args) {
 		return toolTextResponse(id, "", fmt.Errorf("tickets tools use ticket_stem, not spec_stem"))
 	}
@@ -168,6 +168,11 @@ func (s *Server) handleTicketsClose(id json.RawMessage, args, meta map[string]an
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	unlock, err := s.lockTicketGitMutation(ctx, root)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	defer unlock()
 	stem, _ := args["stem"].(string)
 	status, _ := args["status"].(string)
 	resolution, _ := args["resolution"].(string)
@@ -274,7 +279,7 @@ func (s *Server) handleReviewStamp(id json.RawMessage, args, meta map[string]any
 	return toolTextResponse(id, fmt.Sprintf("stamped review ledger: %s..%s: %s%s\n", base, head, verdict, reviewRefSuffix(ref)), nil)
 }
 
-func (s *Server) handleTicketsMove(id json.RawMessage, args, meta map[string]any) response {
+func (s *Server) handleTicketsMove(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	if hasSpecStemArgument(args) {
 		return toolTextResponse(id, "", fmt.Errorf("tickets tools use ticket_stem, not spec_stem"))
 	}
@@ -282,6 +287,11 @@ func (s *Server) handleTicketsMove(id json.RawMessage, args, meta map[string]any
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	unlock, err := s.lockTicketGitMutation(ctx, root)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	defer unlock()
 	sessionKey, _ := args["session_key"].(string)
 	stem, _ := args["stem"].(string)
 	to, _ := args["to"].(string)
@@ -295,7 +305,7 @@ func (s *Server) handleTicketsMove(id json.RawMessage, args, meta map[string]any
 		if plain || entry.parent != "" || entry.scope == roleDelegate {
 			return nil
 		}
-		return guardOccupiedRoot(context.Background(), s.gitRunner(), root)
+		return guardOccupiedRoot(ctx, s.gitRunner(), root)
 	}
 	// Run before ownership refresh or posture resolution can write.
 	if err := checkRoot(); err != nil {

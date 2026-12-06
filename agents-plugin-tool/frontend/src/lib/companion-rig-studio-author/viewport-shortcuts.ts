@@ -2,6 +2,7 @@ import type { StudioBridge } from "./bridge.ts";
 import type { SelectionController } from "./selection-controller.ts";
 import { canUseStudioShortcut, studioOverlayOpen } from "./shortcuts.ts";
 import { cameraPresetView } from "./camera-presets.ts";
+import { studioText } from "./inspector.ts";
 
 interface ViewportActions {
   seek(at: number): void;
@@ -20,7 +21,9 @@ export function mountViewportShortcuts(S: StudioBridge, controller: SelectionCon
       if (controller.get().kind === "none") return;
       S.stage?.selectAuthorBone?.(null);
       controller.clear(true);
+      S.author?.clearPreviewCue?.();
       actions.pose();
+      S.evaluateCurrentPose?.();
     } else {
       if (!canUseStudioShortcut(event, doc)) return;
       if (event.code === "Comma" || event.code === "Period") {
@@ -38,6 +41,12 @@ export function mountViewportShortcuts(S: StudioBridge, controller: SelectionCon
         }
       } else if (event.code === "KeyH") {
         S.stage?.setHelpersVisible?.(!S.stage.isHelpersVisible?.());
+      } else if (event.code === "KeyT") {
+        // Translate axes are replaced by direct drag; T brings the TransformControls arrows back.
+        if (!S.stage?.setTransformAxesVisible) return;
+        const on = !S.stage.isTransformAxesVisible?.();
+        S.stage.setTransformAxesVisible(on);
+        S.showToast(studioText(on ? "js.companion.rig_studio.direct.axes_shown" : "js.companion.rig_studio.direct.axes_hidden"));
       } else return;
     }
     event.preventDefault();

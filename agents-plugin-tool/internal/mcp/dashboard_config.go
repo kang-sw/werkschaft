@@ -1,6 +1,7 @@
 package mcp
 
 import (
+ "github.com/kang-sw/devenv/internal/wsagent"
 	"context"
 	"net/http"
 
@@ -98,6 +99,9 @@ var manifestGlobalOnlyKeys = map[string]struct{}{
 }
 
 func init() {
+	for _, key := range wsagent.HarnessBinaryConfigKeys() {
+		manifestGlobalOnlyKeys[key] = struct{}{}
+	}
 	for key := range manifestGlobalOnlyKeys {
 		wsconfig.RegisterGlobalOnly(key)
 	}

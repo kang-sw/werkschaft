@@ -2496,7 +2496,7 @@ Current launcher inputs:
 | `WS_MCP_BOOTSTRAP_URL` | Download a prebuilt binary when no runtime binary exists. |
 | `WS_MCP_BOOTSTRAP_SHA256` | Optional SHA-256 checksum for `WS_MCP_BOOTSTRAP_URL`. |
 | `WS_MCP_RELEASE_REPOSITORY` | Override the GitHub release repository from `runtime.json`. |
-| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.55.1`. |
+| `WS_MCP_RELEASE_TAG` | Override the release tag from `runtime.json`, for example `v0.55.3`. |
 | `WS_MCP_RELEASE_BASE_URL` | Override the full release asset base URL; useful for local file or HTTP smoke tests. |
 | `WS_MCP_LAUNCHER_DEBUG` | Print launcher diagnostics to stderr when set to `1`. |
 | `WS_CODESIGN_IDENTITY` | macOS local dev builds only: code-signing identity name or SHA-1 passed to `codesign --force -s "$WS_CODESIGN_IDENTITY" -i dev.ws.mcp <binary>` before SHA-256 metadata generation; unset leaves builds untouched, and a signing failure aborts the build. |
@@ -2555,7 +2555,7 @@ agents-plugin-tool/scripts/bump-ws-version.sh <X.Y.Z>
 
 The helper updates plugin manifests, runtime contracts, Go runtime development
 defaults, release workflow references, build script defaults, and selected
-documentation references. Development binaries such as `0.55.2-dev` satisfy the
+documentation references. Development binaries such as `0.55.4-dev` satisfy the
 plugin version the helper just set; older or newer minor releases are stale. The
 concrete range lives in `runtime.json.required_mcp` — read it there rather than
 restating a version here, which froze at `0.29.2` for seven minor releases
@@ -2610,9 +2610,13 @@ The local build script is:
 agents-plugin-tool/scripts/build-release-assets.sh [version]
 ```
 
-CI runs an Ubuntu lite job and an Ubuntu/Windows heavy matrix.
+CI runs `desktop change detection`, an Ubuntu lite job, an Ubuntu/Windows heavy
+matrix, and optional desktop shell legs (`desktop tests (*)`).
 `windows_shard` selects one heavy Windows leg for debugging. Release
-requires the full matrix and lite. Set `long_tests` to add both long jobs.
+requires the full matrix, `desktop change detection`, and lite. Set
+`long_tests` to add both long jobs, and `run_desktop_tests=true` on manual
+dispatch to force `desktop tests (*)` even when there is no desktop or
+workflow diff against `origin/main`.
 
 From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
 the default group with `-short`. Bare selectors add `-tags=heavy`.
@@ -2620,7 +2624,9 @@ the default group with `-short`. Bare selectors add `-tags=heavy`.
 separately when requested. `verify` checks both inventories.
 
 Workflow `.github/workflows/ws-mcp-release.yml` requires a successful CI run
-on the tagged commit, allowing only the two named long jobs to be skipped.
+on the tagged commit, allowing only the two named long jobs (and all three
+`desktop tests (*)` legs when `desktop change detection` succeeded with no
+desktop changes) to be skipped.
 It cross-compiles assets, uploads workflow artifacts, and publishes GitHub
 release assets for pushed `v*` tags (passing the resolved build version to
 both the native build and `windows-smoke`). Pull requests touching workflow or
@@ -2793,7 +2799,7 @@ Level 2 validates local release assets:
 
 ```bash
 cd agents-plugin-tool
-scripts/build-release-assets.sh 0.55.2-dev
+scripts/build-release-assets.sh 0.55.4-dev
 python3 ../agents-plugin-wsflow/bin/ws-mcp-launcher.py version
 cd dist
 shasum -a 256 -c SHA256SUMS

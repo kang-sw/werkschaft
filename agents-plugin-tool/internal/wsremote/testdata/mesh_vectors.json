@@ -1,0 +1,27 @@
+{
+  "format": "ws-remote-mesh-v1",
+  "host_a_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "host_b_seed_hex": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+  "host_a": "host-alpha",
+  "host_b": "host-bravo",
+  "account_id": "00112233445566778899aabbccddeeff",
+  "envelope_id": "ffeeddccbbaa99887766554433221100",
+  "nonce_hex": "404142434445464748494a4b4c4d4e4f5051525354555657",
+  "plaintext": "{\"v\":1,\"kind\":\"mail\",\"sent_at\":\"2026-12-06T00:00:00Z\",\"mail\":{\"mail_id\":\"0123456789abcdef0123456789abcdef\",\"from_session\":\"alpha\",\"from_label\":\"Café 😀\",\"to_session\":\"bravo\",\"text\":\"hello mesh\",\"hops\":0}}",
+  "directions": [
+    {
+      "src_host": "host-alpha",
+      "dst_host": "host-bravo",
+      "key_hex": "0cc78fdff9e5fae6b747a9f7be547e66e2dc15c213f983fdcc6958e8205a06d1",
+      "aad": "{\"v\":1,\"account_id\":\"00112233445566778899aabbccddeeff\",\"src_host\":\"host-alpha\",\"dst_host\":\"host-bravo\",\"envelope_id\":\"ffeeddccbbaa99887766554433221100\"}",
+      "sealed_wire": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWtPKY8o6pVCIL1AHrhr-ljWNKif-Z4ccCurGO57eJhMwGWOaiob6ejI14mzmih6GVvZBi7eCkSuRReFrY_5Y6V1DJY7uk3JlivsSyVtw3_Xt3ShyhVeISM8gPvqqMY_jXcAZTTF0qGwKWjL23jdoRESOmVCCPBHLEYZ78oFnqyKKYZzZxCF_g2TKcwGQBAIiHzP_gM_6uZ8xkdrgFGts94cjkfOrxKtMQlLU5K_gaNfsyBu8Z2Coctd9_I-5-Sd25M1nJlnsHkdEh2XPLrU3z0o4UicxcPnSkjMfWbVVUw"
+    },
+    {
+      "src_host": "host-bravo",
+      "dst_host": "host-alpha",
+      "key_hex": "5e1c341641f58a664418ea0aeb6398e33e45242741996527cb2116eacdc5b686",
+      "aad": "{\"v\":1,\"account_id\":\"00112233445566778899aabbccddeeff\",\"src_host\":\"host-bravo\",\"dst_host\":\"host-alpha\",\"envelope_id\":\"ffeeddccbbaa99887766554433221100\"}",
+      "sealed_wire": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXgBITMAlR8jcrO_-C1CMiVyd_ffG7Q5TSpYNSIhpwbk3WHttz5wOyooLi8VlB0uQMcXQIZQ5ktlpwreI1tbHU8atow1RM9xd4R21-lYB0oidUljPqkpP3ZZ_uljxzb6ErNJfT_u_wernLtkgQUgTq1pzW2OpNzc-MFdzY0zSOQaWJC_HTCREe9ONS_UIsMbT8PRDiXYBpywi5CwKY-ncE-vW5B_qtEjIaFD6X66w8m7LZEOIRDn9nIXCUpOaQN8Ihfhjcqpam0-J5jkNC9cnqBESZZQflCuCeR3okNQJdTg"
+    }
+  ]
+}

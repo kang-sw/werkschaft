@@ -191,7 +191,8 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
   // Allowlist metadata: future credential fields must never join a backup by spread.
   return {
     v: 1, exported_at: now.toISOString(),
-    hosts: hosts.map((h) => ({ host_id: h.host_id, host_name: h.host_name, relay_url: h.relay_url, is_local: h.is_local, updated_at: h.updated_at })),
+    hosts: hosts.map((h) => ({ host_id: h.host_id, host_name: h.host_name, relay_url: h.relay_url, is_local: h.is_local, updated_at: h.updated_at,
+      ...(h.account_id === undefined ? {} : { account_id: h.account_id }), ...(h.grant_id === undefined ? {} : { grant_id: h.grant_id }) })),
     contacts: contacts.map((c) => ({
       host_id: c.host_id, session_reply_id: c.session_reply_id, session_label: c.session_label, dir_name: c.dir_name,
       branch_name: c.branch_name, harness: c.harness, hosted: c.hosted, binding_mode: c.binding_mode,
@@ -221,7 +222,9 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
     if (!await store.getHost(host.host_id)) {
       // Imported records always require pairing on this device; metadata confers no trust.
       await store.putHost({ host_id: host.host_id, host_name: host.host_name, relay_url: host.relay_url,
-        is_local: false, status: "unpaired", last_seq: 0, updated_at: host.updated_at });
+        is_local: false, status: "unpaired", last_seq: 0, updated_at: host.updated_at,
+        ...(typeof host.account_id === "string" ? { account_id: host.account_id } : {}),
+        ...(typeof host.grant_id === "string" ? { grant_id: host.grant_id } : {}) });
     }
   }
   const contacts = new Map((await store.listContacts()).map((c) => [contactKey(c.host_id, c.session_reply_id), c]));

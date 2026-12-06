@@ -49,7 +49,7 @@ function syncNotes() {
 syncNotes();
 // Use the real state owners, reader, synchronization and complete renderer.
 const composer = source.slice(source.indexOf('  // --- composer:'), source.indexOf('  function selectionNote('));
-vm.runInContext(composer + func('topicNotes') + '\nfunction selectionNote() {}', context);
+vm.runInContext(composer + func('topicNotes') + func('topicNoteEntries') + '\nfunction selectionNote() {}', context);
 context.closeRequests.push({ topic: 'close-me', reason: 'keep focus' });
 context.bmentions.push({ topic: 'reference', text: 'retained reference' });
 context.syncChips();

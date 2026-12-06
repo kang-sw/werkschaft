@@ -1,9 +1,17 @@
 import {
-  buildPairingClientBlob, decodeBase64URL, deriveDirectionalKeys, encodeBase64URL,
-  encodeWsAuthProtocol, generateX25519KeyPair, normalizeWireEnvelopeId,
-  openEnvelope, openPairingHostReply, parsePairURI, sealEnvelope, validateRelayURL,
+  decodeBase64URL, deriveDirectionalKeys, encodeBase64URL,
+  encodeWsAuthProtocol, normalizeWireEnvelopeId,
+  openEnvelope, parsePairURI, sealEnvelope, validateRelayURL,
 } from "./crypto.ts";
 import type { DirectionalKeys } from "./crypto.ts";
+import { buildAccountPairingClientBlob, openAccountPairingHostReply } from "./account-grant.ts";
+import { movedHost } from "./account-relay-move.ts";
+import { AccountService } from "./account-service.ts";
+import { IndexedDBStore } from "./storage.ts";
+import { LocalAccountAPI } from "./adapters-account.ts";
+import { ServeMeshAPI } from "./serve-mesh-api.ts";
+import { parseMeshNotice } from "./mesh-notice.ts";
+import type { PairingScopeInput } from "./adapters-account.ts";
 import type {
   BindingMode, CFDeployStatus, DeviceEnvelope, HostEnvelope, HostRecord,
   PairCreateResult, PairedDeviceView, ServeConfigInput, ServeHealthResult,
@@ -107,6 +115,11 @@ function hostEnvelope(value: unknown): HostEnvelope {
   } else if (frame.type === "directory_delta") {
     directoryEntries(frame.upsert);
     if (!Array.isArray(frame.remove) || frame.remove.some((id) => typeof id !== "string")) throw new Error("Invalid directory removals");
+    if (frame.mesh_notice !== undefined) {
+      const notice = (frame.upsert as unknown[]).length === 0 && frame.remove.length === 0 ? parseMeshNotice(frame.mesh_notice) : undefined;
+      if (notice) frame.mesh_notice = notice;
+      else delete frame.mesh_notice;
+    }
   } else {
     // Global turn events deliberately carry an empty conv_id.
     stringFields(frame, ["event_id", "conv_id", "session_reply_id"]);
@@ -480,10 +493,14 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         const bytes = openEnvelope(keys.h2d, this.hostId, c.slot, "h2d", frame.envelope_id, frame.ciphertext);
         const envelope = hostEnvelope(JSON.parse(decoder.decode(bytes)));
         await this.emit({ ...envelope, fromFlush: this.flushing.has(socket), relaySeq: seq });
-        const next = { ...this.host, last_seq: seq, updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };
+        const moved = movedHost(this.host, envelope);
+        const next = { ...(moved ?? this.host), last_seq: moved ? 0 : seq, updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };
         await this.remoteOptions.persistHost?.(next);
         this.host = next;
-        if (this.socket === socket) await this.ack("", seq);
+        if (moved) {
+          if (this.socket === socket) this.write({ type: "ack", up_to_seq: seq }, socket);
+          this.reconnectNow();
+        } else if (this.socket === socket) await this.ack("", seq);
         return;
       }
       case "flush_complete":
@@ -512,9 +529,13 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
 export class LocalRemoteAPI {
   private readonly baseURL: string;
   private readonly fetcher: typeof globalThis.fetch;
+  readonly account: LocalAccountAPI;
+  readonly mesh: ServeMeshAPI;
   constructor(options: Pick<LocalAdapterOptions, "baseURL" | "fetch"> = {}) {
     this.baseURL = options.baseURL ?? globalThis.location?.origin ?? "http://127.0.0.1";
     this.fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.account = new LocalAccountAPI((path, method, body, signal) => this.request(path, method, body, signal));
+    this.mesh = new ServeMeshAPI((path, method, body, signal) => this.request(path, method, body, signal));
   }
   private async request<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
     return requestJSON<T>(this.fetcher, new URL("/api/remote/" + path, this.baseURL), {
@@ -548,7 +569,7 @@ export class LocalRemoteAPI {
   }
   cfDeployStatus(signal?: AbortSignal): Promise<CFDeployStatus> { return this.request("serve/cf-deploy/status", "GET", undefined, signal); }
   cancelCFDeploy(signal?: AbortSignal): Promise<{ cancelled: boolean }> { return this.request("serve/cf-deploy/cancel", "POST", {}, signal); }
-  createPairing(signal?: AbortSignal): Promise<PairCreateResult> { return this.request("pair/create", "POST", {}, signal); }
+  createPairing(signal?: AbortSignal, options: PairingScopeInput | Record<string, never> = {}): Promise<PairCreateResult> { return this.request("pair/create", "POST", options, signal); }
   listDevices(signal?: AbortSignal): Promise<{ devices: PairedDeviceView[] }> { return this.request("devices", "GET", undefined, signal); }
   revokeDevice(id: string, signal?: AbortSignal): Promise<{ revoked: boolean }> { return this.request(`devices/${encodeURIComponent(id)}`, "DELETE", undefined, signal); }
 }
@@ -605,6 +626,7 @@ async function requestJSON<T>(fetcher: typeof globalThis.fetch, url: URL, init: 
 
 export interface RedeemPairingOptions {
   deviceLabel: string;
+  accountService?: AccountService;
   deviceKind?: "pwa" | "desktop";
   fetch?: typeof globalThis.fetch;
   signal?: AbortSignal;
@@ -617,7 +639,10 @@ export interface RedeemPairingOptions {
 /** Browser CORS flow: redeem once, poll with the redeem ticket in Authorization. */
 export async function redeemPairingURI(uri: string, options: RedeemPairingOptions): Promise<HostRecord> {
   const pair = parsePairURI(uri);
-  const device = generateX25519KeyPair();
+  const accounts = options.accountService ?? new AccountService({ hosts: new IndexedDBStore(), fetch: options.fetch });
+  const identity = await accounts.identity();
+  const device = { privateKey: decodeBase64URL(identity.x25519_private_key, 32), publicKey: decodeBase64URL(identity.x25519_public_key, 32) };
+  const deviceEd = decodeBase64URL(identity.ed25519_public_key, 32);
   const nonce = encodeBase64URL(crypto.getRandomValues(new Uint8Array(16)));
   const timers = options.timers ?? browserTimers;
   const controller = new AbortController();
@@ -628,8 +653,8 @@ export async function redeemPairingURI(uri: string, options: RedeemPairingOption
   const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
   try {
     controller.signal.throwIfAborted();
-    const client_blob = await buildPairingClientBlob(pair.hostPublicKey, pair.hostID, pair.pairingCode, {
-      devicePublicKey: device.publicKey, deviceLabel: options.deviceLabel, deviceKind: options.deviceKind ?? "pwa", nonce,
+    const client_blob = await buildAccountPairingClientBlob(pair.hostPublicKey, pair.hostID, pair.pairingCode, {
+      deviceEd25519PublicKey: deviceEd, devicePublicKey: device.publicKey, deviceLabel: options.deviceLabel, deviceKind: options.deviceKind ?? "pwa", nonce,
     });
     controller.signal.throwIfAborted();
     const base = `/v1/hosts/${encodeURIComponent(pair.hostID)}/pair/`;
@@ -650,11 +675,17 @@ export async function redeemPairingURI(uri: string, options: RedeemPairingOption
       controller.signal.throwIfAborted();
       if (status.status === "approved") {
         if (typeof status.host_reply_blob !== "string") throw new Error("Invalid pairing approval");
-        const reply = await openPairingHostReply(device.privateKey, pair.hostPublicKey, pair.hostID, pair.pairingCode, nonce, status.host_reply_blob);
+        const reply = await openAccountPairingHostReply(device.privateKey, pair.hostPublicKey, pair.hostID, pair.pairingCode, nonce, status.host_reply_blob, deviceEd);
         if (status.slot_id !== reply.slotID) throw new Error("Pairing slot mismatch");
         controller.signal.throwIfAborted();
         const now = options.now?.() ?? new Date().toISOString();
+        let account_id: string | undefined;
+        if (reply.account) {
+          try { account_id = await accounts.acceptPairing(reply.account, controller.signal); }
+          catch { /* An unverified account must never discard host-scoped credentials. */ }
+        }
         return {
+          ...(account_id ? { account_id } : {}),
           host_id: reply.hostID, host_name: reply.hostName, relay_url: pair.relayURL,
           host_public_key: encodeBase64URL(pair.hostPublicKey), device_private_key: encodeBase64URL(device.privateKey),
           device_public_key: encodeBase64URL(device.publicKey), slot_id: reply.slotID, slot_token: reply.slotToken,

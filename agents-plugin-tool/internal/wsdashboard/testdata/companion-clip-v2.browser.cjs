@@ -57,13 +57,20 @@ function trackErrors(page, label, errors) {
 async function installRigTrace(page) {
   await page.evaluate(() => {
     const C = window.WsCompanion;
-    // Live default gates stock arm clips; assert that, then opt in so the harness can exercise them.
+    // Stock motions are selectable by default (publishers gate automatic playback);
+    // selection returns flat ref fields and never marks builtins exposed.
     const live = C.vrmVocabulary({}).gestures;
+    const emptyCatalog = C.clipV2.catalog({});
     for (const key of ['coffee', 'headrub', 'point', 'wave', 'cheer']) {
-      if (Object.hasOwn(live, key) || C.clipV2.selection({}, C.clipV2.catalog({}), key, '')) throw new Error('arm clip live by default: ' + key);
+      const sel = C.clipV2.selection({}, emptyCatalog, key, '');
+      if (!Object.hasOwn(live, key) || sel?.ref !== 'std:motion/' + key || sel.source !== 'builtins') {
+        throw new Error('stock motion missing from live default: ' + key + ' ' + JSON.stringify(sel));
+      }
     }
-    const phone = C.clipV2.selection({}, C.clipV2.catalog({}), 'phone_check', '');
-    if (!phone || phone.entry?.expose === true) throw new Error('phone_check must remain private by default');
+    const phone = C.clipV2.selection({}, emptyCatalog, 'phone_check', '');
+    if (phone?.ref !== 'std:motion/phone_check' || phone.source !== 'builtins' || phone.expose === true) {
+      throw new Error('phone_check selection invalid: ' + JSON.stringify(phone));
+    }
     const create = C.makeVrmRig;
     window.clipTrace = { marks: [], errors: [] };
     const createClipRig = C.createClipRig;
@@ -92,9 +99,9 @@ async function installRigTrace(page) {
         const clip = trace.rig?.debugState().activeClip;
         if (clip?.key === watch.key && clip.time >= watch.wrap && !clip.fadingOut) {
           watch.weights = sources.flatMap(source => source.tracks.filter(({ cue }) => (
-            // phone_check holds the Live FK arm: its only leftHand bone track has no hand_r IK.
-            watch.key === "phone_check" ? cue.kind === "bone" && cue.name === "leftHand"
-              : cue.kind === "look" || cue.kind === "expr" && cue.name === "focused"
+            // phone_check holds the left-hand finger pose across wraps; laptop_work holds look + relaxed.
+            watch.key === "phone_check" ? cue.kind === "bone" && cue.name === "leftIndexProximal"
+              : cue.kind === "look" || cue.kind === "expr" && cue.name === "relaxed"
           )).map(({ maskWeight }) => maskWeight));
         }
         return sources;

@@ -3,6 +3,7 @@ declare namespace ws {
   namespace agent {
     /**
      * Spawn a child. Read-only blocks commits and ticket changes. Turn reports arrive by mail; end your turn to receive them. Mail steers running turns where supported; wakes idle children.
+     * @returnsGo wsagent.AgentSpawnResult
      * @tier 1
      * @brief Spawn within your authority; reports arrive when turns end. Follow up by mailbox.send to its address.
      */
@@ -55,6 +56,7 @@ declare namespace ws {
   namespace agent {
     /**
      * Spawn a child with an in-memory playbook and one session key. Use playbook.render for plan-reserving or sublead playbooks.
+     * @returnsGo wsagent.AgentSpawnResult
      * @tier 1
      * @brief Spawn from an in-memory playbook; use playbook.render for plan-reserving or sublead playbooks.
      */
@@ -99,6 +101,7 @@ declare namespace ws {
   namespace agent {
     /**
      * Interrupt a direct child's running turn. The child stays; unconsumed messages return to you, and its next message starts a new turn. Refuses an address you did not spawn directly. Text by default; format=json for structured output.
+     * @returnsGo wsagent.AgentInterruptResult
      * @tier 1
      * @brief Interrupt a direct child's running turn.
      */
@@ -123,6 +126,7 @@ declare namespace ws {
   namespace agent {
     /**
      * List active direct children, up to 10 recent inactive names, and counts for the rest. Send follow-ups with mailbox.send to the child's address.
+     * @returnShape ({ address: string; label?: string; tier: string; authority?: string; state: string; last_report?: string; model?: string; effort?: string; cwd?: string; held?: number; error?: string; created_at: string; activity?: { last_active_at?: string; awaiting_report?: boolean; settled_interrupt_error?: boolean; }; grants?: ({ id: string; by: string; at: string; paths?: ({ path: string; access: string; })[]; commands?: (string)[]; authority?: string; applied?: boolean; note?: string; native?: string; })[]; subtree_grants?: ({ address: string; label?: string; grant_id: string; by: string; summary?: string; })[]; subtree_grants_more?: number; })[] | { active: ({ address: string; label?: string; tier: string; authority?: string; state: string; last_report?: string; model?: string; effort?: string; cwd?: string; held?: number; error?: string; created_at: string; activity?: { last_active_at?: string; awaiting_report?: boolean; settled_interrupt_error?: boolean; }; grants?: ({ id: string; by: string; at: string; paths?: ({ path: string; access: string; })[]; commands?: (string)[]; authority?: string; applied?: boolean; note?: string; native?: string; })[]; subtree_grants?: ({ address: string; label?: string; grant_id: string; by: string; summary?: string; })[]; subtree_grants_more?: number; })[]; recent_inactive: { address: string; label?: string }[]; omitted_by_state?: Record<string, number>; unknown_activity?: number; hint?: string }
      * @tier 1
      * @brief List active direct children, up to 10 recent inactive names, and counts for the rest.
      */
@@ -147,6 +151,7 @@ declare namespace ws {
   namespace agent {
     /**
      * Discover role tiers, bundles, aliases, bare tiers, and explicit <harness>.<size> / @lead.<size> for agent.spawn. Bare sizes may be rejected by agent.reject_bare_spawn_tier. Unavailable routes say why. Text by default; format=json for structured output.
+     * @returnsGo wsagent.AgentTiers
      * @tier 2
      * @brief Discover role tiers, bundles, bare tiers, and explicit <harness>.<size> / @lead.<size>.
      */
@@ -167,6 +172,7 @@ declare namespace ws {
   namespace agent {
     /**
      * Launch children in one call with ordered per-item results. Collect to deliver the group's mail and reports together. For interactive children use any_mail or a timeout.
+     * @returnsGo wsagent.AgentBatchResult
      * @tier 1
      * @brief Launch an ordered batch; collect holds reports. Use any_mail or a timeout for interactive children.
      */
@@ -201,6 +207,7 @@ declare namespace ws {
   namespace agent {
     /**
      * Release your active collection and deliver held messages together.
+     * @returnShape { id: string }
      * @tier 1
      * @brief Release a collection's held reports using the id returned by agent.spawn_batch.
      */
@@ -222,6 +229,7 @@ declare namespace ws {
   namespace agent {
     /**
      * Give an owned descendant an exception within your reach. Paths and commands apply to ws tools immediately; authority and native widening apply at its next idle restart. Text by default; format=json for structured output.
+     * @returnsGo wsagent.AgentGrantResult
      * @tier 2
      * @brief Grant a descendant extra paths, read-only commands or authority within your reach.
      */
@@ -247,6 +255,7 @@ declare namespace ws {
      * Revoke a grant you or a session below you made on a descendant. Ws tools narrow immediately; native narrowing restarts at its next turn boundary. Text by default; format=json for structured output.
      * @tier 2
      * @brief Revoke one grant by id, or all grants, from a descendant.
+     * @returnsGo wsagent.AgentRevokeResult
      */
     function revoke(args: {
       session_key: string;

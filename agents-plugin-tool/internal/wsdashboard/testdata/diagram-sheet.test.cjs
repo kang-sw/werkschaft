@@ -21,6 +21,7 @@ function fixture() {
     appendChild(n) { this.children.push(n); n.parentNode = this; }
     remove() { this.parentNode.children = this.parentNode.children.filter(n => n !== this); }
     addEventListener(k, fn) { this.handlers[k] = fn; }
+    closest() { return null; }
     focus() { doc.activeElement = this; }
   }
   const source = new Node('iframe');
@@ -84,7 +85,7 @@ test('inside clicks remain open; scrim, Escape and close restore focus', () => {
   m = f.open(); m.exit.handlers.click(); assert(!f.doc.body.children.includes(m.overlay));
 });
 test('sheet CSS geometry and sandbox refit use existing camera fit', () => {
-  const css = fs.readFileSync(path.join(assets, 'page-sticky.css'), 'utf8');
+  const css = fs.readFileSync(path.join(assets, 'viewer.css'), 'utf8');
   assert.match(css, /padding: 52px 16px 12px/); assert.match(css, /background: var\(--scrim\)/);
   assert.match(css, /max-width: 1280px/); assert.match(css, /wsv-fullscreen-extended \{ max-width: none/);
   assert.match(css, /@media \(max-width: 640px\).*padding: 46px 8px 8px/);

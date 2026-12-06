@@ -31,7 +31,11 @@ func studioUnpackText(r wsdashboard.CompanionStudioUnpackResult) string {
 	if r.Overwritten {
 		verb = "unpacked (overwrote existing)"
 	}
-	return fmt.Sprintf("%s %s -> %s (key %s, pack_rev %s)", verb, r.Ref, r.Path, r.Key, r.PackRev)
+	text := fmt.Sprintf("%s %s -> %s (key %s, pack_rev %s)", verb, r.Ref, r.Path, r.Key, r.PackRev)
+	if len(r.Warnings) > 0 {
+		text += "\nwarnings: " + strings.Join(r.Warnings, "; ")
+	}
+	return text
 }
 
 func studioSelectionText(s wsdashboard.CompanionStudioSelection) string {
@@ -64,6 +68,9 @@ func studioInspectText(v wsdashboard.CompanionStudioInspect) string {
 	lines = append(lines, "awareness: "+string(awareness))
 	if v.VRM != nil {
 		lines = append(lines, "vrm: use format:\"json\" for bones and expressions")
+	}
+	if len(v.Warnings) > 0 {
+		lines = append(lines, "warnings: "+strings.Join(v.Warnings, "; "))
 	}
 	if len(v.FileErrors) > 0 {
 		lines = append(lines, "file_validation_errors: "+strings.Join(v.FileErrors, "; "))

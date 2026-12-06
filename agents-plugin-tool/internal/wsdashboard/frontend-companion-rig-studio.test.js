@@ -422,7 +422,7 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
         constructor() { super(); this.material = { dispose() {} }; this.geometry = { dispose() {} }; }
       },
       PerspectiveCamera: class extends Object3D { constructor() { super(); this.fov = 26; this.aspect = 1; } updateProjectionMatrix() {} },
-      WebGLRenderer: class { constructor() { this.shadowMap = {}; } setClearColor() {} setPixelRatio() {} setSize() {} render() {} dispose() {} },
+      WebGLRenderer: class { constructor() { this.shadowMap = {}; } setClearColor() {} setPixelRatio() {} setSize() {} setScissorTest() {} setScissor() {} setViewport() {} render() {} dispose() {} },
       OctahedronGeometry: class { dispose() {} }, BoxGeometry: class { dispose() {} }, SphereGeometry: class { dispose() {} },
       MeshBasicMaterial: class { dispose() {} },
       Mesh: class extends Object3D {},
@@ -473,6 +473,7 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
     context,
     { filename: "dashboard-companion-rig-studio-stage-gizmos.js" }
   );
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
   vm.runInContext(
     fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"),
     context,

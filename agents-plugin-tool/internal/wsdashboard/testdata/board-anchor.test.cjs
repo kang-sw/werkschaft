@@ -39,9 +39,9 @@ function vars(source, names) {
   }).join('');
 }
 const shipped = anchorSrc + '\n' +
-  vars(boardSrc, ['boardSeen', 'boardOwn', 'boardChanges', 'boardPaged']) +
+  vars(boardSrc, ['boardSeen', 'boardOwn', 'boardChanges', 'boardPaged', 'boardUserCloses']) +
   funcs(boardSrc, ['topicKey', 'topicSeen', 'boardKeep', 'boardWithSnap', 'boardExposed', 'boardLivePanels', 'boardPanelNodes', 'boardPanelKey', 'boardPanelMap',
-    'boardFullscreenPanel', 'boardRenderBlockers', 'boardRecordPending', 'boardOwnerSnapshot', 'boardStageInput', 'boardGuards', 'boardStageSnap', 'boardPendingNames', 'boardPendingBadge',
+    'boardFullscreenPanel', 'boardRenderBlockers', 'boardRecordPending', 'boardOwnerSnapshot', 'boardClosePrune', 'boardAdmitUserCloses', 'boardStageInput', 'boardGuards', 'boardStageSnap', 'boardPendingNames', 'boardPendingBadge',
     'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardFlash', 'boardHome', 'boardFlushViewed']) +
   vars(framesSrc, ['frameSizes']) + funcs(framesSrc, ['queueFrameHeight', 'applyFrameHeights']);
 
@@ -148,6 +148,7 @@ function world(spec, opt = {}) {
       return out;
     },
     boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {}, shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, heldSwap: null, raf: [],
+    queueMicrotask(fn) { g.raf.push(fn); },
     requestAnimationFrame(fn) { g.raf.push(fn); return g.raf.length; },
     cancelAnimationFrame(id) { g.raf[id - 1] = () => {}; },
     getComputedStyle: n => { C.d.style++; return { overflowY: n.overflowY || 'visible', paddingTop: '0px' }; },

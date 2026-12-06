@@ -41,7 +41,7 @@ const cueForms = new Map<string, CueForm>([
   ["bone", [4, 4, ["dur", "ease"]]],
   ["pose", [1, 1, ["dur", "ease"]]],
   ["hips", [1, 2, ["dur", "ease", "arc", "via", "offset"]]],
-  ["ik", [2, 2, ["dur", "ease", "w", "rot", "rot_of", "aim", "pole", "split", "tip", "solver", "avoid", "arc", "via", "offset"]]],
+  ["ik", [2, 2, ["dur", "ease", "w", "rot", "rot_of", "aim", "pole", "palm_index", "palm_little", "split", "tip", "solver", "avoid", "arc", "via", "offset"]]],
   ["ik_off", [1, 1, ["dur", "ease"]]],
   ["prop", [2, 2, ["show", "dur", "ease", "pos", "rot", "rot_of", "aim", "offset", "w", "arc", "via"]]],
   ["look", [1, 1, ["dur", "ease", "w"]]],
@@ -114,32 +114,116 @@ function loopBounds(raw: unknown): [number, number] {
   return [start, end];
 }
 
-function checkMask(raw: unknown): void {
-  if (oneOf(raw, ...maskNames)) return;
-  if (!Array.isArray(raw)) throw new Error("invalid mask");
-  for (const item of raw) {
-    if (!isBone(item) && !oneOf(item, "hips", "ik", "prop", "look", "expr", "reflex", "face", "upper", "arms", "hands")) {
-      throw new Error("unknown mask member");
-    }
+type Warn = (message: string) => void;
+const quiet: Warn = () => {};
+
+// Interpret only supported names, leaving the raw document authoritative.
+export function clipMask(raw: unknown, warn: Warn = quiet): MaskName | string[] {
+  if (raw === undefined) return "touched";
+  if (typeof raw === "string") {
+    if (oneOf(raw, ...maskNames)) return raw;
+    warn("unknown mask " + quote(raw) + "; using an empty mask");
+    return [];
   }
+  if (!Array.isArray(raw)) throw new Error("invalid mask");
+  return raw.filter((item): item is string => {
+    if (typeof item !== "string") throw new Error("unknown mask member");
+    if (isBone(item) || oneOf(item, "hips", "ik", "prop", "look", "expr", "reflex", "face", "upper", "arms", "hands")) return true;
+    warn("unknown mask member " + quote(item) + "; ignored");
+    return false;
+  });
 }
 
-export function validateClipV2(raw: string, expectedKey?: string): { document: ClipV2Document; refs: string[] } {
+export function anchorOwner(anchor: string): string {
+  const id = anchor.split("#", 1)[0]!;
+  const alias = /^(?:palm|hand|shoulder)_([lr])$/.exec(id);
+  if (alias) return `ik:hand_${alias[1]}`;
+  const arm = isHumanoidBone(id) && /^(left|right)(?:Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/.exec(id);
+  if (arm) return arm[1] === "left" ? "ik:hand_l" : "ik:hand_r";
+  return id === "head" || id === "neck" ? "ik:head" : `prop:${id}`;
+}
+
+function unknownOperand(op: string, args: unknown[]): string | undefined {
+  const [first, second] = args;
+  if (op === "ik" || op === "ik_off") {
+    if (typeof first !== "string") throw new Error("IK effector must be a string");
+    if (oneOf(first, "foot_l", "foot_r")) return "effector " + quote(first) + " is reserved";
+    if (!oneOf(first, "hand_l", "hand_r", "head")) return "unknown IK effector " + quote(first);
+  } else if (op === "reflex") {
+    if (typeof first !== "string") throw new Error("reflex channel must be a string");
+    if (!oneOf(first, "blink", "saccade", "lipsync", "spring")) return "unknown reflex channel " + quote(first);
+    if (typeof second !== "string") throw new Error("reflex state must be a string");
+    if (!oneOf(second, "auto", "on", "off")) return "unknown reflex state " + quote(second);
+  } else if (op === "prop") {
+    if (!Array.isArray(second) || typeof second[0] !== "string") throw new Error("invalid prop placement");
+    if (!oneOf(second[0], "attach", "world", "detach")) return "unknown prop placement " + quote(second[0]);
+  }
+  return undefined;
+}
+
+// Validator, cue compiler and direct-duration accounting share this boundary.
+// Copies of operands/options are filtered; no decoded node is removed or rewritten.
+export function interpretClipStep(raw: unknown, warn: Warn = quiet): {
+  op: string; args: unknown[]; options: JSONRecord;
+} | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error("expected an opcode array");
+  const [op, ...args] = raw as unknown[];
+  if (typeof op !== "string") throw new Error("opcode must be a string");
+  const form = cueForms.get(op);
+  if (!form) {
+    warn("unknown opcode " + quote(op) + "; step ignored");
+    return undefined;
+  }
+  const [min, max, allowed] = form;
+  const tail = args.at(-1);
+  const source = allowed && args.length > min && record(tail) ? args.pop() as JSONRecord : undefined;
+  if (args.length < min || args.length > max) throw new Error("invalid arity for " + op);
+  const ignored = unknownOperand(op, args);
+  if (ignored) {
+    warn(ignored + "; step ignored");
+    return undefined;
+  }
+  const options: JSONRecord = Object.create(null);
+  for (const name of Object.keys(source ?? {}).sort()) {
+    if (!allowed?.includes(name)) {
+      warn("unknown option " + quote(name) + " for " + op + "; ignored");
+      continue;
+    }
+    const value = source![name];
+    const choices = literalOptions.get(name);
+    if (choices && typeof value === "string" && !oneOf(value, ...choices)) {
+      warn("option " + name + ": unknown literal " + quote(value) + "; using default");
+      continue;
+    }
+    options[name] = value;
+  }
+  return { op, args, options };
+}
+
+function palmReferences(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const names = raw.flatMap(palmReferences);
+  if (oneOf(raw[0], "pos_of", "uv_of", "rel", "local")) names.push(raw[1] as string);
+  return names;
+}
+
+export function validateClipV2(raw: string, expectedKey?: string): { document: ClipV2Document; refs: string[]; warnings: string[] } {
   const object = parseClipJSON(raw);
   if (!record(object)) throw new Error("clip must be a JSON object");
   const check = new ClipCheck();
   check.header(object, expectedKey);
   if (!Array.isArray(object.steps)) throw new Error("steps must be an array");
   for (const [index, step] of object.steps.entries()) {
-    withContext("steps[" + index + "]", () => check.step(step));
+    withContext("steps[" + index + "]", () => check.step(step, "steps[" + index + "]: "));
   }
   check.finish();
   // Header and step checks establish this type without replacing any decoded nodes.
-  return { document: object as unknown as ClipV2Document, refs: check.refs };
+  return { document: object as unknown as ClipV2Document, refs: check.refs, warnings: check.warnings };
 }
 
 class ClipCheck {
   readonly refs: string[] = [];
+  readonly warnings: string[] = [];
   private duration = 0;
   private loop?: [number, number];
   private additive = false;
@@ -150,13 +234,13 @@ class ClipCheck {
 
   header(object: JSONRecord, expectedKey?: string): void {
     for (const field of Object.keys(object).sort()) {
-      if (!headerFields.has(field)) throw new Error("unknown header field " + quote(field));
+      if (!headerFields.has(field)) this.warnings.push("unknown header field " + quote(field) + "; ignored");
     }
     const { schema, key, mask, blend, dur, fade, loop } = object;
     if (schema !== SCHEMA) throw new Error("schema must be " + SCHEMA);
     if (!validKey(key)) throw new Error("invalid clip key");
     if (expectedKey && key !== expectedKey) throw new Error("key must match the clip file name");
-    if (mask !== undefined) checkMask(mask);
+    if (mask !== undefined) clipMask(mask, warning => this.warnings.push(warning));
     if (blend !== undefined) {
       if (!oneOf(blend, "override", "add")) throw new Error("blend must be override or add");
       this.additive = blend === "add";
@@ -184,24 +268,16 @@ class ClipCheck {
     }
   }
 
-  step(raw: unknown): void {
-    if (!Array.isArray(raw) || raw.length === 0) throw new Error("expected an opcode array");
-    const [opcode, ...args] = raw as unknown[];
-    const op = typeof opcode === "string" ? opcode : "";
-    const form = cueForms.get(op);
-    if (!form) throw new Error("unknown opcode " + quote(op));
+  step(raw: unknown, context: string): void {
+    const step = interpretClipStep(raw, warning => this.warnings.push(context + warning));
+    if (!step) return;
+    const { op, args, options } = step;
     if (this.additive && oneOf(op, "ik", "prop", "look", "reflex")) {
       throw new Error(op + " is forbidden with blend add");
     }
-
-    const [min, max, allowed] = form;
-    const tail = args.at(-1);
-    const options = allowed && args.length > min && record(tail) ? tail : undefined;
-    if (options) args.pop();
-    if (args.length < min || args.length > max) throw new Error("invalid arity for " + op);
-
     this.operands(op, args);
-    const duration = options && allowed ? this.options(op, options, allowed) : 0;
+    const duration = this.options(options);
+    if (op === "ik") this.palm(args, options);
     const end = this.time + duration;
     if (end > MAX_TIME_SECONDS * 1000) throw new Error("cue end exceeds 600 seconds");
     if (this.loop && this.time >= this.loop[0] && this.time < this.loop[1] && end > this.loop[1]) {
@@ -243,10 +319,11 @@ class ClipCheck {
         if (args.length === 2) this.value(second, "Vec3");
         break;
       case "ik": case "ik_off":
-        if (oneOf(first, "foot_l", "foot_r")) throw new Error("effector " + quote(first) + " is reserved");
-        if (!oneOf(first, "hand_l", "hand_r", "head")) throw new Error("unknown IK effector");
-        if (op === "ik" && !(Array.isArray(second) && second.length === 1 && second[0] === "pin")) {
-          this.value(second, "Point");
+        if (op === "ik") {
+          if (Array.isArray(second) && second[0] === "pin") {
+            if (second.length > 2) throw new Error("invalid arity for pin");
+            if (second.length === 2 && !nameOf(second[1])) throw new Error("pin requires a non-empty anchor name");
+          } else this.value(second, "Point");
         }
         break;
       case "prop":
@@ -267,8 +344,6 @@ class ClipCheck {
         this.value(second, "Scalar");
         break;
       case "reflex":
-        if (!oneOf(first, "blink", "saccade", "lipsync", "spring")) throw new Error("unknown reflex channel");
-        if (!oneOf(second, "auto", "on", "off")) throw new Error("unknown reflex state");
         break;
       case "blend":
         if (typeof first !== "string" || (!validKey(first) && !stdRef.test(first))) {
@@ -312,11 +387,28 @@ class ClipCheck {
     }
   }
 
-  private options(op: string, options: JSONRecord, allowed: readonly string[]): number {
-    const names = Object.keys(options).sort();
-    for (const name of names) {
-      if (!allowed.includes(name)) throw new Error("unknown option " + quote(name) + " for " + op);
+  private palm(args: unknown[], options: JSONRecord): void {
+    const index = Object.hasOwn(options, "palm_index");
+    const little = Object.hasOwn(options, "palm_little");
+    if (index !== little) throw new Error("palm_index and palm_little must appear together");
+    if (!index) return;
+    if (args[0] === "head") throw new Error("palm options require a hand effector");
+    if (options.tip === "index") throw new Error('palm options require tip "wrist"');
+    if (options.solver !== undefined && options.solver !== "two_bone") {
+      throw new Error('palm options require solver "two_bone"');
     }
+    if (Array.isArray(args[1]) && args[1][0] === "pin") throw new Error("palm options cannot use a pin target");
+    for (const name of ["palm_index", "palm_little"]) {
+      for (const anchor of palmReferences(options[name])) {
+        if (anchorOwner(anchor) === "ik:" + args[0]) {
+          throw new Error("palm option references its own IK owner: " + quote(anchor));
+        }
+      }
+    }
+  }
+
+  private options(options: JSONRecord): number {
+    const names = Object.keys(options).sort();
     for (const [a, b] of [["arc", "via"], ["rot_of", "aim"]] as const) {
       if (Object.hasOwn(options, a) && Object.hasOwn(options, b)) throw new Error(a + " and " + b + " are mutually exclusive");
     }
@@ -338,7 +430,7 @@ class ClipCheck {
     switch (name) {
       case "w": case "split": return this.value(value, "Scalar");
       case "rot": case "arc": case "offset": case "pos": return this.value(value, "Vec3");
-      case "aim": case "pole": case "via": return this.value(value, "Point");
+      case "aim": case "pole": case "via": case "palm_index": case "palm_little": return this.value(value, "Point");
       case "loop":
         if (typeof value !== "boolean") loopBounds(value);
         return;

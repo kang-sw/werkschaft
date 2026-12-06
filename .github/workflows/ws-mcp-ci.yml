@@ -35,6 +35,10 @@ on:
         description: "Also run the long test group"
         type: boolean
         default: false
+      run_desktop_tests:
+        description: "Force desktop/Rust CI legs even when desktop/ is unchanged"
+        type: boolean
+        default: false
       windows_shard:
         description: "Single Windows shard for manual debug (default 'all' runs full matrix)"
         type: choice
@@ -247,9 +251,8 @@ jobs:
 
   # Whether the Werkschaft shell changed. A pull request runs on every
   # agents-plugin-tool/** change, so the desktop job needs its own condition.
-  # Outside pull requests (the ship flow's dispatch) it always answers true:
-  # the release gate accepts no skipped job but the two long legs, so the
-  # dispatch run on a tagged commit always runs and passes the desktop tests.
+  # Manual dispatch compares with main unless forced; unavailable comparisons
+  # run desktop tests. Reusable workflow calls keep running desktop tests.
   desktop-changes:
     name: desktop change detection
     runs-on: ubuntu-latest
@@ -258,7 +261,7 @@ jobs:
       desktop: ${{ steps.diff.outputs.desktop }}
     steps:
       - name: Check out repository
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -269,14 +272,35 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          FORCE_DESKTOP: ${{ inputs.run_desktop_tests }}
         run: |
-          if [ "$EVENT" != pull_request ]; then
-            desktop=true
-          elif git diff --name-only "$BASE" "$HEAD" |
-            grep -qE '^(agents-plugin-tool/desktop/|\.github/workflows/(ws-mcp-ci|werkschaft-tauri-build)\.yml$)'; then
-            desktop=true
-          else
-            desktop=false
+          desktop=true
+          compare=false
+          if [ "$EVENT" = pull_request ]; then
+            compare=true
+          elif [ "$EVENT" = workflow_dispatch ] && [ "$FORCE_DESKTOP" != true ]; then
+            if git fetch origin +refs/heads/main:refs/remotes/origin/main &&
+              git merge-base origin/main HEAD >/dev/null; then
+              BASE=origin/main
+              HEAD=HEAD
+              compare=true
+            fi
+          fi
+          # One filter for PR and manual comparisons. Failed fetches, missing
+          # ancestry, and diff errors keep the fail-safe default of true.
+          if [ "$compare" = true ]; then
+            diff_file=$(mktemp)
+            trap 'rm -f "$diff_file"' EXIT
+            if git -c core.quotePath=false diff --name-only -z "$BASE" "$HEAD" > "$diff_file"; then
+              desktop=false
+              desktop_re='^(agents-plugin-tool/desktop/|\.github/workflows/(ws-mcp-ci|werkschaft-tauri-build)\.yml$)'
+              while IFS= read -r -d '' path; do
+                if [[ $path =~ $desktop_re ]]; then
+                  desktop=true
+                  break
+                fi
+              done < "$diff_file"
+            fi
           fi
           echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
 

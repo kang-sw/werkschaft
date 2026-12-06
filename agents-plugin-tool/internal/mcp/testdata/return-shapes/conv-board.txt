@@ -1,0 +1,15 @@
+conv.board T2 — Peek at another listed session's board and open asks; read-only. Contact it with mailbox.send.
+
+ws.conv.board(args: { session_id: string; format?: string; payload?: Record<string, unknown>; session_key?: string }): Record<string, unknown>;
+
+Read-only peek at a listed session's whiteboard by reply-id (session_id from conv.sessions): topics, panels, log, and open asks. Never writes or answers on it; reach the session with mailbox.send.
+
+Parameters:
+
+- session_id: string (required) — Target session reply-id (required).
+
+- format: string (optional) — "json" for structured output.
+
+- payload: Record<string, unknown> (optional) — Optional whiteboard.query payload (topic, ids, status, text, depth); omit for the overview.
+
+Common: session_key: string (optional)

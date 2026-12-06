@@ -244,7 +244,13 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 			return
 		}
 	} else {
-		exe, err = exec.LookPath(defaultCmd)
+		if binary := d.harnessBinary(harness); binary != nil && binary.Launch != nil {
+			var pre []string
+			exe, pre, err = binary.Launch()
+			defaultArgs = append(pre, defaultArgs...)
+		} else {
+			exe, err = exec.LookPath(defaultCmd)
+		}
 		if err != nil {
 			accountError(w, http.StatusServiceUnavailable, "cli_unavailable")
 			return
@@ -338,6 +344,7 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	if body.CopyOnly {
 		openFn = nil
 	}
+	env = d.binaryEnvironment(harness, env)
 	go d.runSlotSignIn(ctx, attempt, harness, slotID, label, labelFromEmail, body.Activate && !body.Reauth, mode, env, slotDir, exe, args, openFn, releaseTempDeny, body.Reauth, backup)
 	writeJSON(w, http.StatusAccepted, resp)
 }

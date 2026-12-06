@@ -2,10 +2,13 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https%3A%2F%2Fgithub.com%2Fkang-sw%2Fwerkschaft%2Ftree%2Fmain%2Fagents-plugin-tool%2Fdeploy%2Fcf-remote-relay)
 
-This self-contained ESM Worker implements ws-remote-relay/v1. Each opaque host
-ID routes to its own SQLite Durable Object through RELAY_DO.idFromName(hostId).
-It retains encrypted envelopes and encrypted pairing blobs without decrypting
-them. HOST_TOKEN authorizes all host IDs on this deployment.
+This self-contained ESM Worker implements ws-remote-relay/v1 and the v2 account
+directory. Each opaque host ID routes to its own SQLite Durable Object through
+RELAY_DO.idFromName(hostId). One ACCOUNT_DIR.idFromName("account") object holds
+the signed roster, enrollment requests, sealed grants and request nonces.
+The relay retains encrypted envelopes and pairing blobs without decrypting them.
+Legacy HOST_TOKEN authorizes all host IDs; account host tokens authorize only
+their own active host ID.
 
 ## Deploy
 
@@ -24,10 +27,18 @@ npx wrangler secret put HOST_TOKEN
 curl https://ws-remote-relay.<your-subdomain>.workers.dev/v1/health
 ```
 
-The secret command prompts for the value. Until configured, host routes return
-503 unconfigured. Health returns
-`{"status":"ok","protocol":"ws-remote-relay/v1"}`.
-The Wrangler migration uses new_sqlite_classes for SQLite Durable Objects.
+The secret command prompts for the value. For an account relay, set
+ACCOUNT_BOOTSTRAP_TOKEN instead of HOST_TOKEN and claim the directory through
+POST /v1/account/bootstrap with the root public key and a signed first-host
+certificate. After the claim, credentials live in SQLite; later hosts enroll and
+an existing approver signs their certificates. Code redeploys preserve these
+credentials. The bootstrap token cannot claim an already claimed directory.
+
+Health keeps status and protocol, and adds protocols (v1 and v2), relay_version
+(2) and account_claimed. Host routes return 503 unconfigured only when no legacy
+token is configured and that host has no certificate with an unrevoked key;
+otherwise mismatched credentials return 401. Wrangler keeps migration v1 and
+adds v2 with new_sqlite_classes = ["AccountDirectoryDO"].
 No build step, custom domain, external runtime package, or account write is
 needed to run local tests. Wrangler itself is downloaded by npx for deployment.
 Usage must stay within your Cloudflare plan's limits; hibernation avoids
@@ -48,6 +59,7 @@ Every host route starts with /v1/hosts/{hostId}, where hostId matches
 | GET | /pair/status?code=... | Redeem-ticket bearer; terminal read consumes record |
 | GET | /slots | Active slot IDs |
 | DELETE | /slots/{slotId} | Purge both queues, close device with 4001 |
+| POST | /slots/import | Register slot_id + slot_token_hash without pairing; existing slots return 409 |
 
 slot_token_hash is hexadecimal SHA-256 of a device token. The host encrypts that
 token inside host_reply_blob; the relay stores only its hash. Pairing codes and
@@ -94,6 +106,35 @@ with 1001. Exactly 90 seconds stays live. The last device leaving deletes the
 alarm. Hibernation recovers identities from socket attachments and rate
 buckets, slots, pairing, envelopes and sequence watermarks from SQLite.
 
+## Account directory
+
+Account routes use canonical signed certificates and revocations, verified with
+WebCrypto Ed25519. Records pin issuer certificate IDs; compromised revocations
+invalidate later delegated certificates through those exact links. Retiring an
+issuer keeps certificates it issued before retirement. Clients verify the
+hash-chained roster against their pinned root independently of the relay.
+
+POST bootstrap requires ACCOUNT_BOOTSTRAP_TOKEN. POST enroll is public and
+creates a pending enrollment expiring after ten minutes. Each has its own
+10-token bucket refilling at 10/minute. GET enrollments and GET roster accept
+an active account host token or a device-signed request. POST certs and POST
+revocations need a valid record signature. POST grants accepts an active host
+token; GET grants accepts a device signature and returns only that device's
+opaque grants. Device requests sign method, exact path/query, body hash,
+timestamp and nonce: clock skew is at most 120 seconds and nonces are retained
+for 300 seconds. Browser-facing account routes carry CORS headers including
+the four X-WS device-signature headers.
+
+Per-host authentication reads the committed directory rather than caching a
+token authorization in a relay object. Inactive or revoked hosts lose sockets,
+slots and queues; inactive devices lose their account slot across account and
+authenticated legacy host objects. Grants are deleted with the roster append.
+Cleanup deliveries are recorded durably with that append, attempted before the
+POST response, and retried by alarm after failure. Relay sequence markers make
+cleanup idempotent; a pending-close marker recovers the commit-to-socket-close
+boundary after eviction. Internal DO paths are reachable only through bindings;
+the public Worker never forwards them.
+
 ## Storage and verification
 
 Storage is Type 3 queues and Type 2 mutable metadata in the platform-owned
@@ -114,14 +155,14 @@ Run with Node 24:
 
 ```sh
 node --test
-node --check src/worker.js
-node --check src/store.js
+npm run check
 ```
 
 In the source checkout, the generic runner reads the unchanged shared
-protocol_vectors.json directly from the Go relay package, executing every case
-against the real Worker entrypoint and DO methods. A row-based in-memory SQL
-mock implements the actual query subset and transaction rollback; each SQL
+protocol_vectors.json and protocol_vectors_v2.json directly from the Go relay
+package, executing every case against the real Worker entrypoint and DO methods.
+Pure record tests also consume the shared account_vectors.json unchanged. A
+row-based in-memory SQL mock implements the actual query subset and transaction rollback; each SQL
 statement and resulting row set is independently checked against Node's built-in
 SQLite. No npm test dependencies, network, or real-time sleeps are used.
 Tests also cover attached-socket hibernation, automatic heartbeat timestamps,

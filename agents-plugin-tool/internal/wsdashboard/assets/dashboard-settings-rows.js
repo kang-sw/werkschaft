@@ -39,6 +39,14 @@
     var adapters = ctx.adapters || ["claude", "agy", "dashboard"];
     var scopes = ctx.scopes || ["builtin", "synced", "global", "repo", "project", "session"];
 
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("ws-harness-binary-changed", function (ev) {
+        var bp = window.WsHarnessBinaryPicker, snap = getSnapshot();
+        var auths = ev && ev.detail && ev.detail.status && ev.detail.status.harness_auth;
+        if (bp && snap && bp.applyHarnessBinaryStatusToSnapshot(snap.entries, auths)) ctx.renderCounts();
+      });
+    }
+
     function tr() {
       return ctx.tr ? ctx.tr.apply(null, arguments) : window.wsT.apply(window, arguments);
     }
@@ -337,6 +345,14 @@
               refreshDependentRows(entry.key);
               ctx.renderCounts();
             }
+            var bp = window.WsHarnessBinaryPicker;
+            if (bp && typeof bp.isHarnessBinaryConfigKey === "function" && bp.isHarnessBinaryConfigKey(entry.key)) {
+              if (window.WsSettingsCombobox && typeof window.WsSettingsCombobox.invalidateChoices === "function") {
+                window.WsSettingsCombobox.invalidateChoices();
+              }
+              var acc = ctx.getAccount && ctx.getAccount();
+              if (acc && typeof acc.refreshStatus === "function") acc.refreshStatus();
+            }
             if (!companion && extension.onMutate) {
               var section = getActiveSection();
               extension.onMutate({
@@ -620,6 +636,14 @@
           }
         }
       });
+      if (entry.key === "computer_use.gotto_hando_path") {
+        import("/computer-use.mjs").then(function (mod) {
+          mod.mountComputerUseSettings({ host: meta, tr: tr, override: function () {
+            var current = getSnapshot().entries.find(function (e) { return e.key === entry.key; });
+            return current && typeof current.value === "string" ? current.value : "";
+          } });
+        }).catch(function () { meta.append(el("p", "hint", tr("js.computer_use.failed"))); });
+      }
       return row;
     }
 

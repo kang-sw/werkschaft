@@ -35,7 +35,7 @@ Object.defineProperty(El.prototype,'textContent',{get:function(){return this._te
 var doc={createElement:function(t){return new El(t);},createTextNode:function(t){var n=new El('#text');n.textContent=t;return n;},addEventListener:function(k,fn){handler=fn;}};
 var cimgs=null,closeRequests=[],bselections=[];
 var cchips=new El('div'),bmentions=[{topic:'plan',id:'07',text:'one\n two'},{topic:'계획 "<&',id:'3',entry:'e8',text:'old version'},{topic:'plan',text:'topic only'}],wpicks=[],wconsoles=[],voiceInput=false;
-function chipList(){return [];}function topicNotes(){return [];}function inBoard(){return false;}function wsT(k){return k;}
+function chipList(){return [];}function topicNotes(){return [];}function topicNoteEntries(){return [];}function inBoard(){return false;}function wsT(k){return k;}
 function inlineEditor(){return null;}
 var window={getSelection:function(){return {isCollapsed:true};}};
 function entriesBox(){return null;}function region(){return null;}

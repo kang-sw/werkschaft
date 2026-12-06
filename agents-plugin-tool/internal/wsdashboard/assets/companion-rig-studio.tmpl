@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{.Lang}}" data-mode="rig-studio" data-lang="{{.Lang}}"{{with .Theme}} data-theme="{{.}}"{{end}}>
+<html lang="{{.Lang}}" data-mode="rig-studio" data-ws-overlay-sandbox="/overlay-sandbox" data-lang="{{.Lang}}"{{with .Theme}} data-theme="{{.}}"{{end}}>
 <head>
 <meta name="ws-unified-titlebar" content="1"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -101,6 +101,7 @@
         </svg>
         <div class="rs-vp-bar" id="studioViewportToolbar" role="toolbar" aria-label="{{t "js.companion.rig_studio.toolbar.title"}}">
           <button class="rs-btn" id="btnCamMenu" type="button" title="{{t "js.companion.rig_studio.toolbar.camera"}}"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M1.5 4.5h2l1-1.5h3l1 1.5h2v6h-9z"/><circle cx="7" cy="7.5" r="2"/></svg><span class="rs-lbl" id="camMenuLabel">{{t "js.companion.rig_studio.toolbar.camera_menu"}}</span><span class="rs-chev" aria-hidden="true">▾</span></button>
+          <button class="rs-btn rs-tog" id="btnQuadView" type="button" aria-pressed="false" title="{{t "js.companion.rig_studio.quad.toggle"}}" aria-label="{{t "js.companion.rig_studio.quad.toggle"}}" data-label-top="{{t "js.companion.rig_studio.quad.top"}}" data-label-perspective="{{t "js.companion.rig_studio.quad.perspective"}}" data-label-front="{{t "js.companion.rig_studio.quad.front"}}" data-label-right="{{t "js.companion.rig_studio.quad.right"}}" data-label-active="{{t "js.companion.rig_studio.quad.active"}}"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="4.5" height="4.5" rx="1"/><rect x="8" y="1.5" width="4.5" height="4.5" rx="1"/><rect x="1.5" y="8" width="4.5" height="4.5" rx="1"/><rect x="8" y="8" width="4.5" height="4.5" rx="1"/></svg></button>
           <div class="rs-seg" id="segXformMode" role="group" aria-label="{{t "js.companion.rig_studio.toolbar.transform"}}">
             <button type="button" data-xform-mode="rotate" aria-pressed="true" title="{{t "js.companion.rig_studio.toolbar.rotate"}}">{{t "js.companion.rig_studio.toolbar.rotate_short"}}<kbd>E</kbd></button>
             <button type="button" data-xform-mode="translate" aria-pressed="false" title="{{t "js.companion.rig_studio.toolbar.translate"}}">{{t "js.companion.rig_studio.toolbar.translate_short"}}<kbd>W</kbd></button>
@@ -129,6 +130,7 @@
             <button type="button" data-strip-mode="rotate" aria-pressed="false">{{t "js.companion.rig_studio.strip.rotate"}}<kbd>E</kbd></button>
           </div>
           <button class="rsa-strip-pill" id="stripEditTarget" type="button" aria-pressed="false" hidden></button>
+          <span class="rsa-strip-hint" id="stripHint" hidden></span>
         </div>
 
         <svg class="rs-overlay" id="studioOverlay" aria-hidden="true"></svg>

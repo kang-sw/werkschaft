@@ -121,6 +121,9 @@ type StartSpec struct {
 	// (shell, background shell, monitor) removed, the ws exec tools standing
 	// in for them (exec_cutover.go). A backend without such tools ignores it.
 	ExecCutover bool
+	// FSCutover removes verified native file tools for this process start.
+	// Its direct read projection is fixed by NativeReadsRemovedHolder.
+	FSCutover bool
 	// RecoveredSteers are the unconsumed worker steers persisted before a
 	// holder reattach. A backend may use them to map replayed acknowledgements
 	// back to the runner without persisting backend request ids.
@@ -810,7 +813,8 @@ func cmdShimArgv(shim, text string, exists func(string) bool) (string, []string,
 	script := filepath.Join(dir, filepath.FromSlash(strings.ReplaceAll(m[1], `\`, "/")))
 	node := filepath.Join(dir, "node.exe")
 	if !exists(node) {
-		path, err := lookPath("node")
+		resolved, err := harnessBinaryResolver.ResolveNode(nil)
+		path := resolved.Path
 		if err != nil {
 			return "", nil, fmt.Errorf("%s runs node, which is not beside it or on PATH: %w", shim, err)
 		}

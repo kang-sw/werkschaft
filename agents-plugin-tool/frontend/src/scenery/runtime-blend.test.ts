@@ -75,6 +75,18 @@ test('weather-only overrides retain local calendar dimensions and explicit axes 
   assert.equal(evaluateRuntimeBlend(date, 0, { wmoCode: 95 }).weatherState.weather, 'thunderstorm');
 });
 
+test('rain coverage follows intensity floor while non-rain coverage stays untouched', () => {
+  for (const [coverage, precipIntensity] of [[0.20, 0.38], [0.50, 0.86], [0.50, 1.0]] as const) {
+    const state = evaluateRuntimeBlend(date, 0, { precipType: 1, precipIntensity, coverage }).weatherState;
+    const floor = 0.84 + (0.98 - 0.84) * precipIntensity;
+    assert.ok(state.coverage! >= floor);
+  }
+  assert.equal(evaluateRuntimeBlend(date, 0, { precipType: 1, precipIntensity: 0.38, coverage: 1.0 }).weatherState.coverage, 1.0);
+  assert.equal(evaluateRuntimeBlend(date, 0, { precipType: 0, precipIntensity: 0.86, coverage: 0.50 }).weatherState.coverage, 0.50);
+  assert.equal(evaluateRuntimeBlend(date, 0, { precipType: 2, precipIntensity: 0.86, coverage: 0.50 }).weatherState.coverage, 0.50);
+  assert.equal(evaluateRuntimeBlend(date, 0, { precipType: 1, precipIntensity: 0, coverage: 0.50 }).weatherState.coverage, 0.50);
+});
+
 test('applyWeatherState fully replaces previous overrides, copies input and null resets', () => {
   const controller = createRuntimeBlendController(77);
   const payload: WeatherStatePayload = { weather: 'snow', tod: 'blue', season: 'winter', seed: 99, coverage: 0.9 };

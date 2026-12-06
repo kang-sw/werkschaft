@@ -1,0 +1,92 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "annoyed_tap",
+  "mask": "touched",
+  "dur": 1.85,
+  "fade": [0.18, 0.18],
+  "loop": false,
+  "steps": [
+    ["at", 0],
+    ["mark", "enter"],
+    ["blend", "std:fx/breath-calm", {"id": "breath", "mode": "add", "w": 0.4}],
+    ["blend", "std:hand/open", {"id": "hand_r_open", "side": "right", "w": 0.85}],
+    ["blend", "std:hand/point", {"id": "point_hand", "side": "left", "dur": 0.3, "ease": "ease_in_out"}],
+    ["reflex", "blink", "auto"],
+    ["reflex", "saccade", "off"],
+    ["look", ["dir", 0, 0], {"w": 0.9, "dur": 0.3, "ease": "ease_in_out"}],
+    ["expr", "angry", 0.45, {"dur": 0.28, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0.16, {"dur": 0.28, "ease": "ease_in_out"}],
+    ["pose", {
+      "leftLowerArm": [147.23657084837998, -82.30267074426366, 127.09858269929217],
+      "rightLowerArm": [156.47633898937605, 84.23061485546029, -140.62526934124656],
+      "leftHand": [50.841896551389226, 6.37509709306891, 0.9788406826312024],
+      "rightHand": [56.71890783934396, 17.87751857828965, -3.2549546602434933]
+    }],
+    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {
+      "tip": "index",
+      "solver": "desk_reach",
+      "rot_of": "laptop#keyboard",
+      "rot": [-18, -8, 6],
+      "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]
+    }],
+    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {
+      "tip": "index",
+      "solver": "desk_reach",
+      "rot_of": "laptop#keyboard",
+      "rot": [-28.064, 3.192, 4.861],
+      "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]
+    }],
+    ["at", 0.02],
+    ["pose", {
+      "spine": [1.2, -1.2, 0.5],
+      "chest": [1, ["add", -1, ["osc", 1.1, 1.25, 0.68]], 0.5],
+      "neck": [0, -0.8, -1.4],
+      "head": [-1.2, ["add", -1.5, ["osc", 2.5, 1.25, 0.64]], ["add", -2.5, ["osc", 3.5, 1.25, 0.64]]],
+      "leftShoulder": [0, -2, ["add", 2, ["osc", 2, 1.25, 0.68]]]
+    }, {"dur": 0.46, "ease": "ease_in_out"}],
+    ["ik", "hand_l", ["rel", "shoulder_l",
+      ["add", 0.055, ["osc", 0.042, 1.25, 0.725]],
+      ["add", -0.045, ["osc", 0.01, 2.5, 0.45]],
+      ["add", 0.29, ["osc", 0.012, 1.25, 0.725]]
+    ], {
+      "rot_of": "chest",
+      "rot": [
+        ["add", -66, ["osc", 6, 2.5, 0.45]],
+        ["add", -88, ["osc", 24, 1.25, 0.635]],
+        ["add", 4, ["osc", 9, 1.25, 0.645]]
+      ],
+      "pole": ["rel", "shoulder_l", ["add", 0.02, ["osc", 0.015, 1.25, 0.685]], -0.46, -0.16],
+      "arc": [0.02, -0.015, 0.022],
+      "avoid": false,
+      "dur": 0.44,
+      "ease": "ease_in_out"
+    }],
+    ["at", 0.3],
+    ["mark", "wag"],
+    ["at", 1.44],
+    ["mark", "return"],
+    ["blend_off", "point_hand", {"dur": 0.36, "ease": "ease_in_out"}],
+    ["blend", "std:hand/open", {"id": "hand_l_open", "side": "left", "w": 0.85, "dur": 0.36, "ease": "ease_in_out"}],
+    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {
+      "tip": "index",
+      "solver": "desk_reach",
+      "rot_of": "laptop#keyboard",
+      "rot": [-28.064, 3.192, 4.861],
+      "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12],
+      "dur": 0.4,
+      "ease": "ease_in_out"
+    }],
+    ["pose", {
+      "spine": [2.2, -0.3, 0.4],
+      "chest": [1.8, 0.3, -0.4],
+      "neck": [1.8, 0, 0],
+      "head": [0.8, 0.8, 1.0],
+      "leftShoulder": [0, 0, -1.8],
+      "leftThumbDistal": [4.036330936589334, -0.0013960323473568498, 6.702279390828783]
+    }, {"dur": 0.4, "ease": "ease_in_out"}],
+    ["expr", "angry", 0, {"dur": 0.36, "ease": "ease_in_out"}],
+    ["expr", "relaxed", 0.15, {"dur": 0.36, "ease": "ease_in_out"}],
+    ["look", ["dir", 0, 0], {"w": 0, "dur": 0.36, "ease": "ease_in_out"}],
+    ["reflex", "saccade", "auto"]
+  ]
+}

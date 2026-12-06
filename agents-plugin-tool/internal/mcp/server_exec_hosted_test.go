@@ -627,7 +627,15 @@ func TestHostedExecOldFileBackedRecordsStayReadable(t *testing.T) {
 	fx := newHostedExecFixture(t, 10*time.Second)
 	unbound := NewServer(fx.root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, unbound, 900005, fx.root, nil))
-	text, _ := callExecTool(t, unbound, key, "exec.shell", map[string]any{"command": "printf 'old-1\\nold-2\\n'"})
+	// Legacy shell defaults to cmd.exe on Windows; this fixture uses POSIX quoting.
+	args := map[string]any{"command": "printf 'old-1\\nold-2\\n'"}
+	if runtime.GOOS == "windows" {
+		args["shell"] = "bash"
+	}
+	text, failed := callExecTool(t, unbound, key, "exec.shell", args)
+	if failed {
+		t.Fatal(text)
+	}
 	execKey := lineValue(t, execKeyLine, text)
 	got, isErr := fx.call("exec.raw.read", map[string]any{"exec_key": execKey, "offset": 6, "limit": 6})
 	if isErr || !strings.Contains(got, "old-2") || !strings.Contains(got, "offset: 6") || !strings.Contains(got, "next_offset: 12") {

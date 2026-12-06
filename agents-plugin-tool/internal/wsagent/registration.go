@@ -28,6 +28,8 @@ const (
 // made by a backend-wide flag. ChoiceLister is asserted on Backend itself.
 // This descriptor is runtime-only: it adds nothing to persisted profiles.
 type BackendRegistration struct {
+	// Binary declares machine-wide CLI discovery and selection. Nil is non-CLI.
+	Binary          *HarnessBinaryRegistration
 	Backend         Backend
 	ProcessKind     ProcessKind
 	LeadProfile     string
@@ -112,6 +114,8 @@ type BackendRegistration struct {
 	// ExecCutover is the backend's verified native process tool removal
 	// (exec_cutover.go); nil keeps every session's native tools.
 	ExecCutover *ExecCutoverSupport
+	// FSCutover is verified native file tool removal; nil keeps native files.
+	FSCutover *FSCutoverSupport
 	// OneShot is the backend's isolated single-prompt mode (oneshot.go);
 	// nil means the harness has none and a one-shot call is refused.
 	OneShot *OneShotSupport
@@ -324,11 +328,27 @@ func cloneBuiltinProfiles(in []BuiltinProfileRegistration) []BuiltinProfileRegis
 }
 
 func cloneBackendRegistration(reg BackendRegistration) BackendRegistration {
+	if reg.Dashboard.Tier != nil {
+		tier := *reg.Dashboard.Tier
+		tier.Aliases = slices.Clone(tier.Aliases)
+		reg.Dashboard.Tier = &tier
+	}
+
+	if reg.Binary != nil {
+		binary := *reg.Binary
+		binary.Directories = slices.Clone(binary.Directories)
+		reg.Binary = &binary
+	}
 	reg.PermissionModes = slices.Clone(reg.PermissionModes)
 	reg.PermissionLevels = slices.Clone(reg.PermissionLevels)
 	reg.DirectTools = slices.Clone(reg.DirectTools)
 	reg.Permission = clonePermissionPolicy(reg.Permission)
 	reg.Profiles = cloneBuiltinProfiles(reg.Profiles)
+	if reg.FSCutover != nil {
+		support := *reg.FSCutover
+		support.Tools = slices.Clone(support.Tools)
+		reg.FSCutover = &support
+	}
 	if reg.OneShot != nil {
 		oneShot := *reg.OneShot
 		reg.OneShot = &oneShot
@@ -388,7 +408,9 @@ func BuiltinDashboardHarnesses() wsdashboard.HarnessTraitSet {
 	values := builtinRegistrations()
 	out := make(wsdashboard.HarnessTraitSet, len(values))
 	for _, value := range values {
-		out[value.name] = value.reg.Dashboard
+		traits := cloneBackendRegistration(value.reg).Dashboard
+		traits.Binary = dashboardBinaryTraits(value.name, value.reg, wsconfig.Options{}, nil)
+		out[value.name] = traits
 	}
 	return out
 }
@@ -399,7 +421,9 @@ func BuiltinDashboardHarnesses() wsdashboard.HarnessTraitSet {
 func (r *Runner) DashboardHarnesses() wsdashboard.HarnessTraitSet {
 	out := make(wsdashboard.HarnessTraitSet, len(r.opts.Backends))
 	for name, reg := range r.opts.Backends {
-		out[name] = reg.Dashboard
+		traits := cloneBackendRegistration(reg).Dashboard
+		traits.Binary = dashboardBinaryTraits(name, reg, r.opts.Config, r.versions)
+		out[name] = traits
 	}
 	return out
 }

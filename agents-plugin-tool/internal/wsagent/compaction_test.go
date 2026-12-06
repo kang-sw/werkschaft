@@ -56,7 +56,7 @@ func TestCompactionIsNotIdleTimeoutEligible(t *testing.T) {
 	}
 }
 
-func TestCompactionAdvisoryOptOutKeepsHardThreshold(t *testing.T) {
+func TestCompactionLegacyOptOutDoesNotGateHostedClaude(t *testing.T) {
 	cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 	resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
 	if err := resolver.Set("claude.compaction_advisory_enabled", "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
@@ -65,7 +65,7 @@ func TestCompactionAdvisoryOptOutKeepsHardThreshold(t *testing.T) {
 	r := NewRunner(Options{Config: cfg, Backends: map[string]BackendRegistration{BackendClaude: {Catalog: ClaudeCatalog()}}})
 	c := &conv{r: r, rec: Record{Root: t.TempDir(), WSKey: "key", Backend: BackendClaude, Lead: true}}
 	c.loadCompaction()
-	if c.compactAdvisoryEnabled || c.compactHard.Percent != 80 {
+	if !c.compactAdvisoryEnabled || c.compactHard.Percent != 80 {
 		t.Fatalf("opt-out affected hard compaction: enabled=%v hard=%+v", c.compactAdvisoryEnabled, c.compactHard)
 	}
 }
@@ -1800,5 +1800,42 @@ func TestCompanionCompactionNudgeSuppressed(t *testing.T) {
 	}
 	if got := c.compactionStateInstruction(); got != "" {
 		t.Fatalf("companion state instruction = %q, want empty", got)
+	}
+}
+
+func TestCompactionHostedClaudeIgnoresLegacyAdvisory(t *testing.T) {
+	for _, scope := range []wsconfig.Scope{wsconfig.ScopeGlobal, wsconfig.ScopeProject} {
+		for _, enabled := range []string{"", "false", "true"} {
+			t.Run(string(scope)+"/"+enabled, func(t *testing.T) {
+				cfg := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir(), RepoRoot: t.TempDir()}
+				resolver := wsconfig.NewResolver(cfg, nil, nil, nil)
+				set := func(key, value string) {
+					t.Helper()
+					if err := resolver.Set(key, value, wsconfig.SetOptions{ExplicitScope: scope}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				set("claude.compaction_advisory_percent", "10%")
+				if enabled != "" {
+					set("claude.compaction_advisory_enabled", enabled)
+				}
+				r := NewRunner(Options{Config: cfg, Backends: map[string]BackendRegistration{BackendClaude: {Catalog: ClaudeCatalog()}}})
+				c := &conv{r: r, rec: Record{Root: cfg.RepoRoot, WSKey: "key", Backend: BackendClaude, Lead: true}}
+				for _, want := range []string{"70%|200k", "60%"} {
+					if want == "60%" {
+						set("compaction.lead_advisory", want)
+					}
+					c.loadCompaction()
+					threshold, _ := wsconfig.ParseThreshold(want)
+					if c.compactAdvisory != threshold || !c.compactAdvisoryEnabled {
+						t.Fatalf("advisory=%+v enabled=%v", c.compactAdvisory, c.compactAdvisoryEnabled)
+					}
+					m1, m2, ok := c.compactMilestones(200000)
+					if !ok || !(m1 > threshold.Point(200000) && m2 > m1 && m2 < c.compactHard.Point(200000)) {
+						t.Fatalf("milestones=%v,%v,%v", m1, m2, ok)
+					}
+				}
+			})
+		}
 	}
 }

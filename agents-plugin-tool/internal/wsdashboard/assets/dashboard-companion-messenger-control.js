@@ -371,8 +371,12 @@
     }
 
     function reportBrainState(data) {
-      if (!data || typeof data !== "object" || typeof data.phase !== "string") return;
-      window.WsCompanion?.stateMachine?.reportBrain?.(data);
+      if (!data || typeof data !== "object" || typeof data.phase !== "string") return false;
+      const sm = window.WsCompanion?.stateMachine;
+      if (typeof sm?.reportBrain === "function") {
+        return sm.reportBrain(data) !== false;
+      }
+      return true;
     }
 
     function resetBrainState() {
@@ -487,6 +491,7 @@
           if (S.openState) focusComposer();
         }, S.cancel ? { signal: S.cancel.signal } : undefined);
         S.brainWrap.replaceChildren(S.brainFrame);
+        global.WsOverlayBroker?.registerFrame(S.brainFrame);
       }
       if (S.mountedBrainRid !== replyId || S.brainFrame.getAttribute("src") !== src) {
         clearBrainControls();
@@ -545,6 +550,7 @@
       if (!f || S.brainLoading) return;
       S.brainLoading = true;
       const cancel = S.cancel, generation = S.brainGeneration;
+      const startedRid = S.mountedBrainRid || (typeof S.brainInfo?.replyId === "string" ? S.brainInfo.replyId.trim() : "");
       const current = () => S.mounted && S.cancel === cancel && S.brainGeneration === generation;
       try {
         const res = await f("/api/companion/brain", { credentials: "same-origin" });
@@ -563,6 +569,8 @@
         try { data = await res.json(); } catch (_) { data = null; }
         if (!current()) return;
         if (res.ok && data && data.ready && data.replyId) {
+          const liveRid = typeof S.brainInfo?.replyId === "string" ? S.brainInfo.replyId.trim() : "";
+          if (liveRid && liveRid !== startedRid && data.replyId !== liveRid) return;
           const changed = S.mountedBrainRid && S.mountedBrainRid !== data.replyId;
           S.brainInfo = data;
           S.brainMode = true;
@@ -575,7 +583,8 @@
         }
         // 503 ({ready:false,error}), any other failure, or a body that is not a
         // ready Brain: the retry panel, never the legacy routes.
-        resetBrainState();
+        if (data && data.activity_seq !== undefined) reportBrainState(data);
+        else resetBrainState();
         S.brainMode = false;
         S.brainError = (data && data.error) || BRAIN_UNAVAILABLE();
         applyBrainView();
@@ -588,16 +597,30 @@
         S.brainError = BRAIN_UNAVAILABLE();
         applyBrainView();
       } finally {
-        if (S.cancel === cancel) S.brainLoading = false;
+        if (S.cancel === cancel && S.brainGeneration === generation) S.brainLoading = false;
       }
     }
 
     function onBrainChanged(payload) {
       if (!payload || typeof payload !== "object") return;
       const nextRid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
+      const prevRid = S.mountedBrainRid || (typeof S.brainInfo?.replyId === "string" ? S.brainInfo.replyId.trim() : "");
       if (!nextRid) {
-        resetBrainState();
+        S.brainGeneration++;
+        brainPending = null;
+        S.brainLoading = false;
+        if (typeof payload.phase === "string" && payload.phase.trim() &&
+            (payload.seq !== undefined || payload.activity_seq !== undefined)) {
+          reportBrainState(payload);
+        } else {
+          resetBrainState();
+        }
         return;
+      }
+      if (prevRid && prevRid !== nextRid) {
+        S.brainGeneration++;
+        brainPending = null;
+        S.brainLoading = false;
       }
       if (typeof payload.phase === "string" && payload.phase.trim()) {
         reportBrainState(payload);
@@ -648,6 +671,7 @@
       S.popup.classList.remove("is-closed");
       S.popup.setAttribute("aria-hidden", "false");
       S.opts?.onOpenChange?.(true);
+      global.WsCompanion?.stateMachine?.reportMetadata?.({ messenger: { open: true } });
       const handshake = ensureBrain();
       handshake.then(() => focusComposer());
       if (S.brainMode && S.brainFrame) {
@@ -674,6 +698,7 @@
       S.popup.setAttribute("aria-hidden", "true");
       if (S.brainMode && S.brainFrame) syncBrainVisibility(false);
       S.opts?.onOpenChange?.(false);
+      global.WsCompanion?.stateMachine?.reportMetadata?.({ messenger: { open: false } });
       return true;
     }
 
@@ -764,12 +789,6 @@
         if (event.source !== S.brainFrame.contentWindow) return;
         const data = event.data;
         if (!data || typeof data !== "object") return;
-        if (data.wsImageViewer === "open") {
-          if (global.WsWhiteboardViewer?.open(data.image)) {
-            if (Number.isInteger(data.requestId)) event.source.postMessage({ wsImageViewer: "ack", requestId: data.requestId }, origin);
-          }
-          return;
-        }
         if (data.rid === S.mountedBrainRid) {
           if (data.wsCompanionCompact === "agent-state") applyBrainAgentState(data, data.rid);
           if (data.wsCompanionCompact === "interrupt-result" && S.brainActionBusy === "interrupt") {

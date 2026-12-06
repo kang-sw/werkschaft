@@ -1,0 +1,1 @@
+{"schema":"ws-shader-pack/v1","id":"indexed","name":"Sample","slots":["companionStage"],"passes":[{"id":"indexed","type":"mesh","target":"screen","vert":"main.glsl","frag":"main.glsl","topology":"indexed","geometry":"geometry.json","instanceData":"instances.json"}]}

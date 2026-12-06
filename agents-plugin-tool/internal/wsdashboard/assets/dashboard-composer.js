@@ -178,9 +178,27 @@
     if (nav) { p.wbTopic = nav.topic; p.wbNav = nav.nav; }
     return p;
   }
+  function topicNoteCapsuleKey(n) {
+    if (n.kind === "panel") return n.key;
+    if (n.boardTopic && (n.boardTopic.indexOf("panel:") === 0 || n.boardTopic.indexOf("topic:") === 0)) return n.key;
+    return n.boardTopic || n.topic;
+  }
+  function capsuleNoteRef(r) {
+    return (r && r.payload && r.payload.noteKey) || (r && r.key) || "";
+  }
   function topicNoteCapsule(n) {
-    var note = n.value.trim(), topicID = wbTopicTarget(n.topic);
-    var p = { label: "[" + n.topic + "] " + note.replace(/\s+/g, " ").slice(0, 40), anchor: "[note:" + n.topic + "]", plain: "[" + n.topic + "] " + note, topic: n.topic, note: note };
+    var note = n.value.trim(), boardTopic = n.boardTopic || n.topic, topicID = wbTopicTarget(boardTopic);
+    var p = {
+      label: "[" + n.topic + "] " + note.replace(/\s+/g, " ").slice(0, 40),
+      anchor: "[note:" + n.topic + "]",
+      plain: "[" + n.topic + "] " + note,
+      topic: n.topic,
+      boardTopic: boardTopic,
+      noteKey: n.key,
+      noteKind: n.kind || "topic",
+      note: note
+    };
+    if (n.kind === "panel" && n.id) p.panel = n.id;
     if (topicID) { p.wbTopic = topicID; p.wbNav = topicID; }
     return p;
   }
@@ -188,17 +206,18 @@
   function syncInlineTopics() {
     var edit = inlineEditor(); if (!edit) return;
     if (restoringInlineBack) return;
-    var notes = topicNotes();
+    var notes = topicNoteEntries();
     var was = syncingInline; syncingInline = true;
     try {
       inlineRows("topic-note").forEach(function (r) {
-        if (!notes.some(function (n) { return n.topic === r.key; })) edit.remove("topic-note", r.key);
+        if (!notes.some(function (n) { return topicNoteCapsuleKey(n) === r.key; })) edit.remove("topic-note", r.key);
       });
       notes.forEach(function (n) {
-        var exists = inlineRows("topic-note").some(function (r) { return r.key === n.topic; });
-        if (!n.value.trim()) { if (exists) edit.remove("topic-note", n.topic); return; }
-        if (exists) edit.upsert("topic-note", n.topic, topicNoteCapsule(n));
-        else edit.insertCapsule("topic-note", topicNoteCapsule(n), { key: n.topic, preserveCaret: true });
+        var rkey = topicNoteCapsuleKey(n);
+        var exists = inlineRows("topic-note").some(function (r) { return r.key === rkey; });
+        if (!n.value.trim()) { if (exists) edit.remove("topic-note", rkey); return; }
+        if (exists) edit.upsert("topic-note", rkey, topicNoteCapsule(n));
+        else edit.insertCapsule("topic-note", topicNoteCapsule(n), { key: rkey, preserveCaret: true });
       });
     } finally { syncingInline = was; }
   }
@@ -211,7 +230,7 @@
     try {
       (e.detail.removed || []).forEach(function (r) {
         if (r.kind === "answer") { var remItem = setItem(r.key, null); dropChip(r.key, true, false, remItem); }
-        if (r.kind === "topic-note") clearTopicNote(r.key);
+        if (r.kind === "topic-note") clearTopicNote(capsuleNoteRef(r));
         if (r.kind === "mention" && r.payload && r.payload.selectionKey) {
           var at = bselections.findIndex(function (s) { return s.key === r.payload.selectionKey; });
           if (at >= 0) dropSelection(at, true);
@@ -229,8 +248,11 @@
         }
         if (r.kind === "topic-note" && r.payload && r.payload.note) {
           if (window.WsBoardNotes) {
-            window.WsBoardNotes.set("topic:" + r.key, { note: r.payload.note });
-            syncBoardNote(null, { topic: r.key });
+            var addKey = boardNoteKey(r.payload.noteKey ? { key: r.payload.noteKey, kind: r.payload.noteKind, boardTopic: r.payload.boardTopic, id: r.payload.panel } : capsuleNoteRef(r));
+            var parsed = parseTypedNoteKey(addKey);
+            var addTopic = r.payload.boardTopic || (parsed && parsed.topic) || r.key;
+            window.WsBoardNotes.set(addKey, { note: r.payload.note });
+            syncBoardNote(null, { key: addKey, topic: addTopic });
           }
         }
         if (r.kind === "mention" && r.payload && r.payload.selection && !bselections.some(function (s) { return s.key === r.key; })) {
@@ -329,12 +351,14 @@
     // The fallback strip renders the voice badge when no inline editor is active.
     if (cchips && !!cchips.querySelector(".vox-input-chip") !== !!voiceInput) return false;
     if (edit) return true;
-    var list = chipList(), notes = topicNotes();
+    var list = chipList(), notes = topicNoteEntries();
     var answers = q("[data-unchip]", cchips), topics = q("[data-tchip]", cchips);
     if (answers.length !== list.length || topics.length !== notes.length) return false;
     if (list.some(function (c, i) {
       return answers[i].getAttribute("data-unchip") !== c.id || !!answers[i].parentNode.querySelector(".anote") !== !!c.note;
-    }) || notes.some(function (n, i) { return topics[i].getAttribute("data-tchip") !== n.topic; })) return false;
+    }) || notes.some(function (n, i) {
+      return (topics[i].getAttribute("data-bpc-key") || topics[i].getAttribute("data-tchip")) !== n.key;
+    })) return false;
     function text(node, value) { if (node.nodeValue !== value) node.nodeValue = value; }
     list.forEach(function (c, i) {
       var el = answers[i].parentNode;
@@ -381,11 +405,12 @@
     });
     // A topic note is no item's answer, but a send carries it, so it shows
     // here too: "[topic] text", read from the draft store on every render.
-    if (!inlineEditor()) topicNotes().forEach(function (n) {
+    if (!inlineEditor()) topicNoteEntries().forEach(function (n) {
       var el = doc.createElement("span"), b = doc.createElement("b"), t = doc.createElement("span"), x = doc.createElement("button");
-      var tid = wbTopicTarget(n.topic);
+      var tid = wbTopicTarget(n.boardTopic || n.topic);
       el.className = "achip tchip";
       el.setAttribute("data-tchip", n.topic);
+      el.setAttribute("data-bpc-key", n.key);
       if (tid) applyChipNav(el, { topic: tid, nav: tid }, true);
       el.title = wsT("js.chip.tnote.open");
       b.textContent = "[" + n.topic + "]";
@@ -395,6 +420,7 @@
       el.appendChild(t);
       x.className = "unchip";
       x.setAttribute("data-untchip", n.topic);
+      x.setAttribute("data-bpc-key", n.key);
       x.title = wsT("js.chip.tnote.remove");
       x.textContent = "×";
       el.appendChild(x);

@@ -1,5 +1,16 @@
+  function shVisibleOverlay(selector) {
+    if (doc.querySelectorAll) {
+      var nodes = doc.querySelectorAll(selector);
+      for (var i = 0; i < nodes.length; i++) {
+        if (!nodes[i].closest || !nodes[i].closest("[hidden]")) return nodes[i];
+      }
+      return null;
+    }
+    var node = doc.querySelector(selector);
+    return node && (!node.closest || !node.closest("[hidden]")) ? node : null;
+  }
   function shEscape() {
-    var modal = doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])');
+    var modal = shVisibleOverlay('dialog[open], [aria-modal="true"]:not([hidden])');
     if (modal) {
       if (typeof modal.requestClose === "function") modal.requestClose();
       else modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
@@ -192,12 +203,6 @@
     }
     window.addEventListener("message", function (e) {
       if (e.origin !== location.origin) return;
-      if (e.data && e.data.wsImageViewer === "open") {
-        if (shEnt(e.source) && window.WsWhiteboardViewer?.open(e.data.image)) {
-          if (Number.isInteger(e.data.requestId)) e.source.postMessage({ wsImageViewer: "ack", requestId: e.data.requestId }, location.origin);
-        }
-        return;
-      }
       var m = window.WsShell.message(e.data);
       if (!m) return;
       if (shSettingsEntry && e.source === shSettingsEntry.el.contentWindow) {
@@ -357,7 +362,7 @@
   // Escape still belongs to their messenger host.
   function shFrameEscape(e) {
     if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229 &&
-        !doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) shPost("key", { key: "esc" });
+        !shVisibleOverlay('dialog[open], [aria-modal="true"]:not([hidden])')) shPost("key", { key: "esc" });
   }
   // A queued shown/focus message from open may arrive after the host's
   // synchronous close. The same-origin host owns the current open state.

@@ -4,9 +4,12 @@ import type { HumanoidPose, BoneGizmoEdit } from "./bone-gizmo.ts";
 import type { CameraView, CameraState, HumanoidFramingPoints } from "./camera-presets.ts";
 import type { StudioSaveScope } from "./save.ts";
 import type { StudioAsset } from "./asset.ts";
+import type { LayeredMixerState } from "../companion-clip-v2/layered-mixer.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { GizmoBinding, GizmoEdit, GizmoSlot, GizmoTransform } from "./gizmo.ts";
 import type { StudioSelection, TransformMode, TransformSpace } from "./selection-controller.ts";
+import type { LimbContext } from "./limb-context.ts";
+import type { LimbTransactionController } from "./limb-transaction.ts";
 
 export type DrawerMode = "timeline-v2" | "timeline-v1" | "calibration" | "sm";
 
@@ -125,6 +128,8 @@ export interface StudioBridge {
   stage?: {
     getVrmaDuration?(): number;
     seekVrma?(time: number): void;
+    setFrameDriver?(fn: ((nowMs: number) => void) | null): void;
+    setPlaying?(flag: boolean, kind?: string): void;
     applyClipV2?(asset: StudioAsset, time: number, dt: number): void;
     applyClipSample?(sample: unknown, keyframe: unknown, editable: boolean): void;
     getCaptureInputs?(): QuadCaptureInputs | undefined;
@@ -140,6 +145,8 @@ export interface StudioBridge {
     /** Joint-dot overlay for unselected bones; default off, never affects the selected bone or captures. */
     setJointDotsVisible?(on: boolean): void;
     isJointDotsVisible?(): boolean;
+    setQuadView?(on: boolean): void;
+    isQuadView?(): boolean;
     setCameraView?(view: CameraView): void;
     getCameraState?(): CameraState;
     getHumanoidFramingPoints?(): HumanoidFramingPoints;
@@ -149,10 +156,14 @@ export interface StudioBridge {
     /** H: hides gizmo/helper rendering and picking without changing selection. */
     setHelpersVisible?(on: boolean): void;
     isHelpersVisible?(): boolean;
+    /** T: show the translate TransformControls axes that camera-plane direct drag replaces by default. */
+    setTransformAxesVisible?(on: boolean): void;
+    isTransformAxesVisible?(): boolean;
     /** F: re-centers the orbit pivot on the attached handle or selected bone; false when nothing is selected. */
     focusSelection?(): boolean;
     getAuthorBasis(binding: GizmoBinding): GizmoTransform | undefined;
     getAuthorEdit(): GizmoEdit | undefined;
+    getAuthorLimbContext?(): LimbContext | undefined;
     setCalibration?(cal: StudioCalibration): void;
     setCalibrationProp?(propId: string): void;
     getDebugState?(): { badge?: { attached?: boolean; fallback?: boolean; mode?: string }; [key: string]: unknown };
@@ -182,7 +193,11 @@ export interface StudioBridge {
 }
 
 export interface StudioWorkspace {
+  /** Stable controller for classic limb handles; state is sampled live from evaluated FK. */
+  readonly limbs?: LimbTransactionController;
   getPreviewAsset?(item: StudioItem): StudioAsset | undefined;
+  getPreviewTime?(item: StudioItem, total: number): number;
+  clearPreviewCue?(): void;
   getDraftPoseState?(): PoseDraftState;
   getLockedKeyframesSummary?(): readonly { key_id: string; at_s: number }[];
   readonly selected_bone?: string | null;
@@ -199,12 +214,14 @@ export interface StudioWorkspace {
   restore(): void;
   flush(scope?: StudioSaveScope): Promise<void>;
   release(): void;
-  gizmoState(dragging: boolean): void;
+  gizmoState(dragging: boolean, commit?: boolean): void;
   gizmoMove(): void;
   /** Classic onGizmoSelect bridge: a user pick of a cue handle or bone marker in the viewport. */
   gizmoSelect?(pick: StageGizmoPick): void;
   /** Read-only snapshot of the Selection SoT for classic readers, debug state, and browser tests. */
   getSelection?(): StudioSelection;
+  /** Read-only snapshot of the Event Simulator's shared layered clip mixer (layer weights, times, clips). */
+  getSimulatorMixerState?(): LayeredMixerState | null;
   assertIdle(): void;
   saveSettled(item: StudioItem, rev?: string): void;
   saved(key: string): void;

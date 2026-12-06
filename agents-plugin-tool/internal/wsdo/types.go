@@ -15,6 +15,10 @@ import (
 // Heap sampling is process-wide defense in depth, not a per-VM memory quota.
 // Now and ReadHeapObjects must be safe for concurrent watchdog calls.
 type Limits struct {
+	MaxBlobBytes       int
+	MaxBlobTotalBytes  int
+	MaxBlobEntries     int
+	MaxBlobKeyBytes    int
 	MaxScriptBytes     int
 	MaxCallStack       int
 	MaxMainCalls       int
@@ -38,7 +42,7 @@ type Limits struct {
 
 // DefaultLimits returns the production budgets for one script.
 func DefaultLimits() Limits {
-	return Limits{MaxScriptBytes: 32768, MaxCallStack: 256, MaxMainCalls: 32,
+	return Limits{MaxBlobBytes: 262144, MaxBlobTotalBytes: 1048576, MaxBlobEntries: 64, MaxBlobKeyBytes: StateMaxKeyBytes, MaxScriptBytes: 32768, MaxCallStack: 256, MaxMainCalls: 32,
 		MaxCleanupCalls: 8, MaxStateOps: 128, MaxCleanupStateOps: 16, SoftDeadline: 110 * time.Second, HardDeadline: 120 * time.Second,
 		CleanupGrace: 10 * time.Second, CPUSliceLimit: 2 * time.Second,
 		HeapSamplePeriod: 50 * time.Millisecond, HeapGrowthLimit: 128 << 20,
@@ -104,15 +108,18 @@ type CallRequest struct {
 	Args                    map[string]any
 	Line, Step              int
 	Finally                 bool
+	HasBudget               bool
+	RemainingBudget         time.Duration
 	PauseTimer, ResumeTimer func()
 }
 
 // CallResult provides a native JS-compatible result and a compact trace summary.
 // Err becomes a catchable JS Error at the host boundary.
 type CallResult struct {
-	Value   any
-	Summary string
-	Err     error
+	HasWarning bool // Successful host result carries diagnostics that must remain visible.
+	Value      any
+	Summary    string
+	Err        error
 }
 
 // InvokeFunc dispatches a host tool. Implementations must honor ctx cancellation;
@@ -124,6 +131,7 @@ type TraceEntry struct {
 	Step, Line  int
 	Tool        string
 	OK, Finally bool
+	HasWarning  bool
 	DurationMS  int64
 	Summary     string
 }
@@ -131,6 +139,9 @@ type TraceEntry struct {
 // RunOptions supplies script source, bindable dotted tool paths, and host hooks.
 // ToolPaths may contain aliases; StaticCheck must apply caller policy to both.
 type RunOptions struct {
+	// Trace includes the call trace even on clean success with a returned value.
+	Trace       bool
+	Blobs       map[string]string
 	StateBridge StateBridge
 	Code        string
 	ToolPaths   []string

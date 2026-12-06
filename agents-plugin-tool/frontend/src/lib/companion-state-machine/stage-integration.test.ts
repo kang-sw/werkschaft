@@ -91,6 +91,8 @@ function fakeHost(answer: (event: Any, ctx: Any) => Reply | Promise<Reply>) {
     events,
     setStatus(next: string) { status = next; },
     state: () => ({ status }),
+    contract: () => "legacy",
+    isUpdateActive: () => false,
     async onEvent(event: Any, ctx: Any) {
       events.push(JSON.parse(JSON.stringify(event)));
       const reply = await answer(event, ctx);

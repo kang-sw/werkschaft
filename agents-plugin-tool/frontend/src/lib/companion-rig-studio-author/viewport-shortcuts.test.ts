@@ -8,12 +8,13 @@ import type { StudioBridge } from "./bridge.ts";
 
 function fixture() {
   let handler: (event: KeyboardEvent) => void = () => {};
-  let previous = 0, next = 0, poses = 0, focused = false, helpers = true;
-  const views: unknown[] = [], seeks: number[] = [];
+  let previous = 0, next = 0, poses = 0, focused = false, helpers = true, axes = false;
+  const views: unknown[] = [], seeks: number[] = [], toasts: string[] = [];
   const controller = createSelectionController(); controller.selectBone("head");
   const draft = { dirty: true };
   const state = { playTime: 1, v2Total: 1, drawerMode: "timeline-v2", draft };
-  const S = { state, getSelectedItem: () => ({ v2Asset: { duration: 2 } }), stage: {
+  const S = { state, getSelectedItem: () => ({ v2Asset: { duration: 2 } }), showToast: (text: string) => toasts.push(text), stage: {
+    isTransformAxesVisible: () => axes, setTransformAxesVisible: (value: boolean) => { axes = value; },
     focusSelection: () => focused,
     setCameraView: (view: unknown) => views.push(view),
     isHelpersVisible: () => helpers, setHelpersVisible: (value: boolean) => { helpers = value; },
@@ -28,7 +29,7 @@ function fixture() {
     return prevented;
   };
   return { fire, state, draft, controller, views, seeks, focus: () => { focused = true; },
-    counts: () => ({ previous, next, poses, helpers }) };
+    counts: () => ({ previous, next, poses, helpers, axes }), toasts };
 }
 
 test("physical comma/period seek one frame, clamp, and delegate keyframe navigation", () => {
@@ -49,11 +50,21 @@ test("focus falls back to full preset; helpers preserve selection", () => {
   assert.equal(f.controller.get(), selection);
 });
 
+test("T toggles the translate axes that direct drag replaces and announces the state", () => {
+  const f = fixture(), selection = f.controller.get();
+  assert.equal(f.fire("KeyT"), true); assert.equal(f.counts().axes, true);
+  assert.equal(f.fire("KeyT"), true); assert.equal(f.counts().axes, false);
+  assert.deepEqual(f.toasts, ["js.companion.rig_studio.direct.axes_shown", "js.companion.rig_studio.direct.axes_hidden"]);
+  assert.equal(f.fire("KeyT", { ctrlKey: true }), false);
+  assert.equal(f.counts().axes, false);
+  assert.equal(f.controller.get(), selection);
+});
+
 test("Escape respects overlays and typing; deselection preserves draft and drawer", () => {
   const f = fixture();
   assert.equal(f.fire("Escape", { defaultPrevented: true }), false);
   const selection = f.controller.get();
-  for (const code of ["Comma", "Period", "KeyF", "KeyH", "Escape"]) {
+  for (const code of ["Comma", "Period", "KeyF", "KeyH", "KeyT", "Escape"]) {
     assert.equal(f.fire(code, { target: { closest: () => ({ tagName: "INPUT" }) } }), false);
   }
   assert.equal(f.controller.get(), selection);

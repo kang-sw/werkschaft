@@ -51,6 +51,11 @@
     view.button.disabled = view.cancel.disabled = view.confirm.disabled = on;
     view.pop.setAttribute("aria-busy", on ? "true" : "false");
   }
+  function admission(view, phase) {
+    d.dispatchEvent(new CustomEvent("wb-topic-close-admission", { detail: {
+      rid: view.rid, incarnation: view.incarnation, topic: view.name, phase: phase, attempt: view.closeAttempt
+    } }));
+  }
   function submit(view) {
     if (view.confirm.disabled) return;
     // A session swap or board replacement must never retarget an old dialog.
@@ -63,6 +68,8 @@
     pending[view.key] = [view];
     view.error.hidden = true;
     busy(view, true);
+    view.closeAttempt = {};
+    admission(view, "start");
     Promise.resolve().then(function () {
       return window.fetch("/s/" + encodeURIComponent(view.rid) + "/board/close", {
         method: "POST",
@@ -71,10 +78,12 @@
       });
     }).then(function (response) {
       if (!response.ok) throw new Error("close failed");
+      admission(view, "confirmed");
       // The streamed topic is authoritative. Keep its old X disabled until
       // that update replaces it, so another click cannot repeat the close.
       if (active && active.key === view.key) dismiss(false);
     }).catch(function () {
+      admission(view, "cancel");
       pending[view.key].forEach(function (waiting) { waiting.button.disabled = false; });
       if (!active || active.key !== view.key || !same(active)) return;
       busy(active, false);

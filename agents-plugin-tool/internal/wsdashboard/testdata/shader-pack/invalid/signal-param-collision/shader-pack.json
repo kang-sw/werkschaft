@@ -1,0 +1,1 @@
+{"schema":"ws-shader-pack/v1","id":"sample","name":"Sample","slots":["companionStage"],"passes":[{"id":"out","type":"composite","frag":"main.glsl"}],"params":{"s":{"type":"float","default":1}},"signals":[{"name":"s","type":"expr","expr":"time"}]}

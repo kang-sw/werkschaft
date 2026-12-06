@@ -77,7 +77,7 @@
       var at = +res.sentAt || 0;
       var names = res.images || [], nums = res.nums || [], renum = {}, offset = top;
       names.forEach(function (name, i) {
-        var n = nums[i] || i + 1, have = imgs.filter(function (p) { return p.ref === name; })[0];
+        var n = nums[i] || i + 1, have = imgs.filter(function (p) { return p.ref === name.replace(/#p[0-9]+$/, ""); })[0];
         renum[n] = have ? have.n : n + offset;
         if (!have) imgs.push({ name: name, url: attachSrc(name), data: null, ref: name, n: renum[n] });
         top = Math.max(top, renum[n]);
@@ -132,7 +132,10 @@
         got[c.id] = o;
         gotAt[c.id] = at;
       });
-      var stray = restoreTopics((res.topics || []).map(function (tn) { return { topic: tn.topic, note: rn(tn.note) }; }));
+      var topicRestore = Array.isArray(res.noteEntries) && res.noteEntries.length
+        ? res.noteEntries.map(function (tn) { return { key: tn.key, kind: tn.kind, topic: tn.topic, boardTopic: tn.boardTopic, id: tn.id, note: rn(tn.note), voiceInput: !!tn.voiceInput }; })
+        : (res.topics || []).map(function (tn) { return { topic: tn.topic, note: rn(tn.note) }; });
+      var stray = restoreTopics(topicRestore);
       if (stray.length) text += (text ? "\n\n" : "") + stray.join("\n");
       if (text) backs.push(text);
     });
@@ -198,14 +201,17 @@
   function restoreTopics(list) {
     var stray = [];
     list.forEach(function (tn) {
-      var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === tn.topic; })[0];
-      var n = topicNote(tn.topic), note = (tn.note || "").trim();
+      var meta = tn && tn.key ? (parseTypedNoteKey(tn.key) || boardNoteMeta(tn)) : boardNoteMeta(tn && tn.topic);
+      var key = meta.key;
+      var boardTopic = meta.topic || tn.boardTopic || tn.topic.replace(/#p[0-9]+$/, "");
+      var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === boardTopic; })[0];
+      var n = window.WsBoardNotes.get(key), note = (tn.note || "").trim();
       if (!note) return;
-      if (!topic) { stray.push("[" + tn.topic + "] " + note); return; }
+      if (!topic) { stray.push("[" + (tn.topic || meta.wireTopic || boardTopic) + "] " + note); return; }
       var cur = n ? n.text.trim() : "";
       if (cur === note || cur.indexOf(note) >= 0) return;
-      window.WsBoardNotes.set("topic:" + tn.topic, { note: cur ? cur + "\n" + note : note, voiceInput: !!(tn.voiceInput || n && n.voiceInput) });
-      syncBoardNote(topic);
+      window.WsBoardNotes.set(key, { note: cur ? cur + "\n" + note : note, voiceInput: !!(tn.voiceInput || n && n.voiceInput) });
+      syncBoardNote(topic, { key: key, topic: boardTopic });
     });
     return stray;
   }

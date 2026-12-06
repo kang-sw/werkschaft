@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestCompanionBrainActivityPriorityAndOwnTurnClearedWhileAggregateBusy(t *testing.T) {
@@ -684,6 +686,123 @@ func TestCompanionBrainActivityStaleUpdatesNeverResurrectAfterClearHandoffOrABA(
 			barrier.setJobs(tc.pausedJobs)
 			runWithBarrier(tc.name, tc.trigger, func() { tc.whilePaused(t) })
 			assertIdleState(tc.name, tc.wantReplyID, rail)
+		})
+	}
+}
+
+// The exec callback stalls after lastKnown has captured the working snapshot.
+func TestCompanionBrainActivitySameIdentityWatermark(t *testing.T) {
+	barrier := &brainExecJobsBarrier{}
+	f := startPageFixture(t, func(o *DaemonOptions) { o.HostedExecJobs = barrier.snapshot })
+	d := f.d
+	d.SetCompanionBrainReplyID("watermark")
+	defer d.SetCompanionBrainReplyID("")
+	slot, ok := d.OpenHostedSlot(SessionDir(d.dir, "watermark"))
+	if !ok {
+		t.Fatal("OpenHostedSlot failed")
+	}
+	defer slot.Close()
+	slot.Publish(wslive.Snapshot{SchemaVersion: 1, UpdatedAt: 1, Lead: wslive.Lead{TurnStartedAt: 1, Activity: wslive.Activity{Phase: wslive.PhaseThinking}}})
+	entered, release := barrier.arm()
+	done := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer func() { unblock(); wstestutil.WaitSignal(t, "refresh completed", done) }()
+	go func() { defer close(done); d.refreshBrainActivity() }()
+	wstestutil.WaitSignal(t, "refresh captured working", entered)
+	slot.Publish(wslive.Snapshot{SchemaVersion: 1, UpdatedAt: 2, Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}})
+	seq, _ := d.companionBrainStates.current()
+	unblock()
+	wstestutil.WaitSignal(t, "stale refresh discarded", done)
+	gotSeq, payload, _ := d.companionBrainStates.initial("", nil)
+	var ev CompanionBrainStateEvent
+	if err := json.Unmarshal(payload, &ev); err != nil {
+		t.Fatal(err)
+	}
+	if gotSeq != seq || ev.Phase != companionBrainPhaseIdle {
+		t.Fatalf("stale refresh changed hub: seq=%d want=%d event=%+v", gotSeq, seq, ev)
+	}
+	// A delayed Publish callback must re-read the stored idle snapshot rather
+	// than promote its old working argument under a new computation ticket.
+	d.directorObserveSnapshot("watermark", &wslive.Snapshot{Lead: wslive.Lead{TurnStartedAt: 1, Activity: wslive.Activity{Phase: wslive.PhaseThinking}}}, false)
+	_, events, _ := d.companionBrainStates.drainSince(seq)
+	if len(events) != 0 {
+		t.Fatalf("stale refresh emitted SSE: %s", events)
+	}
+	d.SetCompanionBrain(func() (CompanionBrainInfo, error) { return CompanionBrainInfo{ReplyID: "watermark", Ready: true}, nil })
+	defer d.SetCompanionBrain(nil)
+	// A GET which captured working must return the newer published idle pair,
+	// rather than attaching a fresh hub cursor to its stale computation.
+	slot.Publish(wslive.Snapshot{SchemaVersion: 1, UpdatedAt: 3, Lead: wslive.Lead{TurnStartedAt: 3, Activity: wslive.Activity{Phase: wslive.PhaseThinking}}})
+	getEntered, getRelease := barrier.arm()
+	getDone := make(chan struct{})
+	var getOnce sync.Once
+	getUnblock := func() { getOnce.Do(func() { close(getRelease) }) }
+	defer func() { getUnblock(); wstestutil.WaitSignal(t, "GET completed", getDone) }()
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, companionBrainRoute, nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Host = "localhost"
+	go func() { defer close(getDone); d.handleCompanionBrain(recorder, req) }()
+	wstestutil.WaitSignal(t, "GET captured working", getEntered)
+	slot.Publish(wslive.Snapshot{SchemaVersion: 1, UpdatedAt: 4, Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}})
+	seq, _ = d.companionBrainStates.current()
+	getUnblock()
+	wstestutil.WaitSignal(t, "GET reads published idle", getDone)
+	var delayed CompanionBrainInfo
+	if err := json.Unmarshal(recorder.Body.Bytes(), &delayed); err != nil {
+		t.Fatal(err)
+	}
+	if recorder.Code != http.StatusOK || delayed.ActivitySeq == nil || *delayed.ActivitySeq != seq || delayed.Phase != companionBrainPhaseIdle {
+		t.Fatalf("delayed GET returned inconsistent pair: code=%d info=%+v want seq=%d", recorder.Code, delayed, seq)
+	}
+	client := &http.Client{Transport: localhostTestHTTPTransport()}
+	resp, err := client.Get(f.base + companionBrainRoute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var info CompanionBrainInfo
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		t.Fatal(err)
+	}
+	latest, _ := d.companionBrainStates.current()
+	if resp.StatusCode != http.StatusOK || info.ActivitySeq == nil || *info.ActivitySeq != latest || latest != seq || info.Phase != ev.Phase {
+		t.Fatalf("GET/hub mismatch: status=%d info=%+v hub=%+v seq=%d", resp.StatusCode, info, ev, latest)
+	}
+}
+
+func TestCompanionBrainActivityGETCallbackHandoffWatermark(t *testing.T) {
+	f := startPageFixture(t)
+	d := f.d
+	defer d.SetCompanionBrain(nil)
+	defer d.SetCompanionBrainReplyID("")
+	for _, next := range []string{"nextbrain", "", "oldbrain"} {
+		t.Run("handoff_"+next, func(t *testing.T) {
+			d.SetCompanionBrainReplyID("oldbrain")
+			d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
+				d.ClearCompanionBrainReplyIDIf("oldbrain")
+				if next != "" {
+					d.SetCompanionBrainReplyID(next)
+				}
+				return CompanionBrainInfo{ReplyID: "oldbrain", Ready: true, WSKey: "old-secret"}, nil
+			})
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, companionBrainRoute, nil)
+			req.RemoteAddr = "127.0.0.1:1234"
+			req.Host = "localhost"
+			d.handleCompanionBrain(rec, req)
+			var info CompanionBrainInfo
+			if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+				t.Fatal(err)
+			}
+			seq, _ := d.companionBrainStates.current()
+			if rec.Code != http.StatusOK || info.ReplyID != next || info.ActivitySeq == nil || *info.ActivitySeq != seq || info.Ready != (next != "") || info.Phase != companionBrainPhaseIdle {
+				t.Fatalf("handoff GET mismatch code=%d info=%+v seq=%d", rec.Code, info, seq)
+			}
+			if next != "oldbrain" && info.WSKey != "" {
+				t.Fatal("handoff retained old credential")
+			}
 		})
 	}
 }

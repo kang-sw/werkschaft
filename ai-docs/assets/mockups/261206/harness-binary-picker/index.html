@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>하네스 CLI 바이너리 선택 — mockup</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="mk-top">
+  <div class="mk-seg" id="seg-view" role="tablist" aria-label="뷰">
+    <button data-view="settings" aria-pressed="true">Settings → Account (하네스 카드)</button>
+    <button data-view="onboarding" aria-pressed="false">Onboarding (미설치 → 다시 탐색)</button>
+  </div>
+  <span class="mk-lbl">레이아웃</span>
+  <div class="mk-seg" id="seg-layout" aria-label="레이아웃 비교">
+    <button data-layout="A" aria-pressed="true">Option A: 상시 1행 드롭다운 (Pi 카드 정렬)</button>
+    <button data-layout="B" aria-pressed="false">Option B: 요약 칩 + 펼침 편집기</button>
+  </div>
+  <span class="mk-sp"></span>
+  <div class="mk-seg" id="seg-theme" aria-label="테마">
+    <button data-theme="dark" aria-pressed="true">Dark</button>
+    <button data-theme="light" aria-pressed="false">Light</button>
+  </div>
+</header>
+<main class="mk-stage"><div class="mk-col" id="root"></div></main>
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

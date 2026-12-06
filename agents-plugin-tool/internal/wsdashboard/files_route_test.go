@@ -403,4 +403,10 @@ func TestDeviceElementRefusesWindowsReservedNames(t *testing.T) {
 			t.Errorf("deviceElement(%q) = %v, want %v", path, got, want)
 		}
 	}
+	// Before cleaning, ".." is traversal; every other element keeps its check.
+	for path, want := range map[string]bool{`C:\x\..`: false, `C:\x/../y`: false, `C:\NUL\..`: true, `C:\x\..\COM1`: true} {
+		if got := deviceElementBeforeClean(path); got != want {
+			t.Errorf("deviceElementBeforeClean(%q) = %v, want %v", path, got, want)
+		}
+	}
 }

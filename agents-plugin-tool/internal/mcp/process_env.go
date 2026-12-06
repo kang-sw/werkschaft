@@ -112,6 +112,8 @@ type ServerOptions struct {
 	// ws/daemon.* at MCP token attach (ProxyHello.DashboardControlAccess).
 	// Honored only when Conversation is set.
 	DashboardControlAccess bool
+	ComputerUseAccess      bool
+	ComputerUse            ComputerUseHost
 	// Conv is the dashboard daemon's conversation history search/read/reveal
 	// host. When nil and Live implements ConvHost, NewServerWithOptions binds
 	// Live automatically.
@@ -197,6 +199,9 @@ type ServerOptions struct {
 	// launched under the exec cutover (wsdashboard.ProxyHello.ExecCutover);
 	// empty otherwise and on every launcher connection.
 	ExecCutover string
+	// NativeReadsRemoved is a trusted process-launch discovery fact, carried
+	// only with Conversation; never inferred from live file write authority.
+	NativeReadsRemoved bool
 	// MailGroups keeps the audiences of fan-out sends for mailbox.recipients;
 	// nil is this process's shared store, which every connection a daemon
 	// hosts uses.
@@ -336,13 +341,16 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	}
 	s.ephemeralPool = opts.EphemeralPool
 	s.extChat = opts.ExtChat
+	s.computerUse = opts.ComputerUse
 	s.exec, s.conversation = opts.Exec, opts.Conversation
 	s.cron = opts.Cron
 	s.userCommands, s.userCommandsDiscovery = opts.UserCommands, opts.UserCommandsDiscovery
 	s.userAlerts = opts.UserAlerts
 	if s.conversation != "" {
 		s.execCutover = opts.ExecCutover
+		s.nativeReadsRemoved = opts.NativeReadsRemoved
 		s.dashboardControlEffective = opts.DashboardControlAccess
+		s.computerUseListed = opts.ComputerUseAccess
 		s.convHistoryListed = opts.ConvHistoryAccess
 		s.extChatListed = slices.Clone(opts.ExtChatAccess)
 		slices.Sort(s.extChatListed)

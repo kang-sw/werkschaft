@@ -16,3 +16,21 @@
 .wbv-pct { min-width: 46px; text-align: center; font: 600 12px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; opacity: .85; }
 
 .wbv-sprite { position: absolute; }
+
+/* Shared broker diagrams use the same host layer on every surface. */
+.wsv-fullscreen { position: fixed; inset: 0; z-index: 100000; display: flex; padding: 52px 16px 12px; box-sizing: border-box; background: var(--scrim); color: var(--wb-fg); }
+.wsv-fullscreen-sheet { display: flex; flex-direction: column; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; border-radius: var(--wb-radius); background: var(--wb-card); box-shadow: var(--wb-shadow-hi); }
+.wsv-fullscreen-bar { flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 2px 8px 2px 16px; background: var(--wb-card); font: 600 13px/1.4 var(--wb-sans); }
+.wsv-fullscreen-bar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wsv-fullscreen-close { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--wb-muted-fg); font: 24px/1 var(--wb-sans); cursor: pointer; }
+.wsv-fullscreen-close:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.wsv-fullscreen-close:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.wsv-fullscreen-frame { display: block; flex: 1; min-height: 0; width: 100%; height: 100%; border: 0; }
+.wsv-fullscreen-sheet { margin: 0 auto; max-width: 1280px; }
+.wsv-fullscreen-sheet.wsv-fullscreen-extended { max-width: none; }
+.wsv-fullscreen-width { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.wsv-fullscreen-width > svg { width: 16px; height: 16px; }
+.wsv-fullscreen-width[hidden] { display: none; }
+.wsv-fullscreen-width:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.wsv-fullscreen-width:focus-visible { outline: 2px solid var(--wb-primary); }
+@media (max-width: 640px) { .wsv-fullscreen { padding: 46px 8px 8px; } }

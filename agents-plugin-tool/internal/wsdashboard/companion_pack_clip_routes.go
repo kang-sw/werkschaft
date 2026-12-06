@@ -76,6 +76,7 @@ type companionClipChange struct {
 	remove   []string
 	v2       *companionClipV2Mutation
 	v1Key    string
+	warnings []string
 }
 
 type companionClipResult struct {
@@ -706,6 +707,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	if err != nil {
 		return result, err
 	}
+	result.Warnings = append(result.Warnings, change.warnings...)
 	noChange := change.manifest == nil && change.write == "" && len(change.remove) == 0
 	if noChange && change.v2 == nil {
 		result.Pack = pack.info
@@ -1053,7 +1055,7 @@ func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string]
 		}
 	}
 	if len(next.catalog.v2.declared) > 0 || len(next.catalog.v2.files) > 0 {
-		untracked := errors.New("clip is not covered by the pack revision")
+		untracked := errCompanionClipUntracked
 		failed := attachCompanionV2Clips(next, budget, companionClipV2Std(), func(file string, limit int) ([]byte, error) {
 			if data, ok := clips[file]; ok {
 				if len(data) > limit {
@@ -1077,6 +1079,7 @@ func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string]
 			}
 		}
 	}
+	prepareCompanionEffective(next)
 	return next, nil
 }
 

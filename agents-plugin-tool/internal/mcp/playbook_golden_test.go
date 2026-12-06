@@ -907,6 +907,7 @@ func TestMockupBaseContractRenders(t *testing.T) {
 			s := newTestServerWithHarness(t, harness)
 			for name, wants := range map[string][]string{
 				"lead-mockup":   {"Base: existing (<target surface / known paths>) | greenfield", "Base: greenfield", "template/component/stylesheet/token paths"},
+				"prose-writer":  {"Edit only the named prose files", "never code, tests, build, or config", "Commit only if the assignment names a branch and asks to commit", "put unverifiable claims in"},
 				"mockup-writer": {"real markup/template structure", "layout/viewport proportions", "untouched surrounding chrome", "paths are missing or incomplete", "before authoring", "ground truth", "skip existing-surface lookup", "Minimal snapshot", "256", "8 MiB", "node_modules", "verification goal"},
 			} {
 				body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), name, nil, isolatedPlaybookConfigOptions(t), "", nil)

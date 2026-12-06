@@ -90,6 +90,13 @@ test('stopped chat receives manual capture attach-ref without preview fallback',
   Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'https://studio.test' } });
   t.after(() => { if (previous) Object.defineProperty(globalThis, 'location', previous); else Reflect.deleteProperty(globalThis, 'location'); });
   const f = captureFixture();
+  const live = Object.assign(f.input.camera.clone(), { top: 2, bottom: -2, left: -3, right: 3, zoom: 2 });
+  f.input.quadCameras = { perspective: live, front: live, right: live, top: live };
+  const render = f.input.renderer.render;
+  f.input.renderer.render = (scene, camera) => {
+    assert.deepEqual(camera.position, live.position); assert.equal(camera.zoom, 2);
+    render(scene, camera);
+  };
   const posts: unknown[] = [];
   const frame = { hidden: false, src: 'https://studio.test/chat', contentWindow: { postMessage: (message: unknown) => posts.push(message) },
     getAttribute: () => frame.src, contentDocument: { getElementById: () => ({}) } };
@@ -106,7 +113,7 @@ test('stopped chat receives manual capture attach-ref without preview fallback',
   assert.deepEqual(posts, [{ wsCompanionCompact: 'attach-ref', filename: captured.filename, url: '/attachment',
     views: [CAPTURE_TEXT.current, CAPTURE_TEXT.front, CAPTURE_TEXT.side, CAPTURE_TEXT.top] }]);
   assert.equal((doc as unknown as { getElementById(id: string): Element | null }).getElementById('studioCapturePreview'), null);
-  f.restored();
+  assert.equal(f.raycasts, 0); f.restored();
 });
 
 test("sequence guard validates optional fields and view caps before claiming IDs", () => {
@@ -177,4 +184,34 @@ for (const request of [{}, { view: "front" }, { frames: 2 }, { frames: 2, view: 
   assert.equal(forms[0]!.get("overlay"), trace ? "skeletal_trace" : null);
   assert.deepEqual(f.gradients[0], resolveBackdrop("mid-gray").stops, "SSE capture uses active Studio backdrop without wire arguments");
   f.restored();
+});
+
+test("Marking passes live quad snapshots into the transparent foreground capture", async () => {
+  const f = captureFixture(), button = new EventTarget();
+  const live = Object.assign(f.input.camera.clone(), { top: 3, bottom: -1, left: -3, right: 5, zoom: 1.8 });
+  f.input.quadCameras = { perspective: live, front: live, right: live, top: live };
+  let renders = 0;
+  f.input.renderer.render = (_scene, camera) => {
+    renders++; assert.deepEqual(camera.position, live.position); assert.equal(camera.zoom, 1.8);
+    if (renders > 1) { assert.equal(camera.top, 3); assert.equal(camera.bottom, -1); }
+    assert.equal(f.input.helpers[0]!.visible, false);
+  };
+  const boundary = new Error("foreground handed to markup");
+  let complete!: (error: unknown) => void;
+  const done = new Promise<unknown>(resolve => { complete = resolve; });
+  const doc = Object.assign(new EventTarget(), f.doc, {
+    getElementById: (id: string) => id === "btnStudioMarkup" ? button : id === "vp" ? { style: {}, dataset: {} } : null,
+    createElement(tag: string) {
+      // Stop at the editor DOM boundary after the real foreground capture completes.
+      if (tag !== "canvas") throw boundary;
+      return f.doc.createElement(tag);
+    },
+  }) as unknown as Document;
+  const bridge = { state: { packInfo: { id: "p" }, playTime: .5 }, getSelectedItem: () => null,
+    stage: { getCaptureInputs: () => f.input } } as unknown as StudioBridge;
+  mountStudioCapture(bridge, { replyId: () => "r", prepare: async () => {},
+    captured() {}, error: complete }, doc);
+  button.dispatchEvent(new Event("click"));
+  assert.equal(await done, boundary);
+  assert.equal(renders, 4); assert.equal(f.raycasts, 0); f.restored();
 });

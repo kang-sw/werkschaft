@@ -312,6 +312,7 @@ function buildComposerFixture() {
 
   const ctx = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; },
     console,
+    composerComputerUseIntercept: () => false,
     document: doc,
     doc,
     root: doc.documentElement,
@@ -375,6 +376,8 @@ function buildComposerFixture() {
     mentions: [],
     chipList: () => [],
     topicNotes: () => [],
+    topicNoteEntries: () => [],
+    wireTopicNotes: xs => xs || [],
     validCloseRequests: x => Array.isArray(x) ? x : [],
     validMentions: x => Array.isArray(x) ? x : [],
     validPicks: x => Array.isArray(x) ? x : [],

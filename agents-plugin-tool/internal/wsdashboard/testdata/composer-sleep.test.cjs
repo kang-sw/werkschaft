@@ -32,6 +32,8 @@ function setup(){
  c.leadCan=()=>c.lead.st.can_control;
  Object.assign(c, {
     commitOpenMention() {}, boardPopup: null,
+    composerComputerUseIntercept() { return false; },
+    composerCanComputerUse() { return false; },
     composerVoiceInput: false, voiceInputDismissed: false,
     recomputeVoiceInput() { c.voiceInput = !c.voiceInputDismissed && !!c.composerVoiceInput; }
   });

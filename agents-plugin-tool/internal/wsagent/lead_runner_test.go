@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -82,7 +83,7 @@ func TestLeadSpawnRunsUnderAHolder(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		EnvHostedSession: "1", EnvHostedSessionKey: rec.WSKey, EnvHostedSessionRow: wsdashboard.RegistrationPath(h.dir, st.ID),
-		"PATH": "/bin", "HOME": "/h", "CLAUDE_CONFIG_DIR": "/claude",
+		"PATH": filepath.Dir(fakeHarness("claude")) + string(os.PathListSeparator) + "/bin", "HOME": "/h", "CLAUDE_CONFIG_DIR": "/claude",
 	} {
 		if got, ok := specEnv(spec, name); !ok || got != want {
 			t.Fatalf("env %s = %q (set %v), want %q", name, got, ok, want)

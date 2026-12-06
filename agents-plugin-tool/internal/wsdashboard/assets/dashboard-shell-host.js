@@ -68,6 +68,7 @@
     if (!shCompanion) return;
     if (shCompanionFrame) shSend(shCompanionFrame, "companion-gate", { active: false });
     shCompanionFrame = null;
+    if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("stage.dispose", { reason: shCompanionMuted ? "muted" : "level-change" });
     shCompanion.dispose();
     shCompanion = null;
   }
@@ -104,6 +105,7 @@
     if (level !== "avatar" || shCompanionMuted) return;
     if (shCompanion) shCompanion.apply(config);
     else {
+      if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("stage.mount", { reason: "avatar-level" });
       shCompanion = window.WsCompanion.mount(config, function () {
         shCompanionMuted = true;
         shCompanionStop();
@@ -623,6 +625,7 @@
     shWant.from = from;
     el.src = window.WsShell.src(f, window.WsShell.srcAnchor && window.WsShell.srcAnchor(f));
     $("frames").appendChild(el);
+    window.WsOverlayBroker?.registerFrame(el);
     // A frame staged behind the shown one is hidden to the isolated browser
     // until shShow reveals it, so a card restored in it opens no native child
     // over the session the user is looking at.

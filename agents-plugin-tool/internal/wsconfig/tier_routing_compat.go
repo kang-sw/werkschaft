@@ -21,7 +21,7 @@ var tierGroupsAfterBundles = map[string]bool{"orchestrate": true, "critique": tr
 
 // tierRolesAfterBundles permits legacy bundles beside newly packaged roles,
 // including ops-runner; their packaged edges still select group nodes.
-var tierRolesAfterBundles = map[string]bool{"playbook-web-research": true, "ops-runner": true}
+var tierRolesAfterBundles = map[string]bool{"playbook-web-research": true, "ops-runner": true, "prose-writer": true}
 
 func tierBuiltinCollisionKind(name string) (string, bool) {
 	switch {

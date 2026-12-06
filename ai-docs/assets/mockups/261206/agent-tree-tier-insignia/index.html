@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Tree HUD — 티어 계급장 비교</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="gx" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c9a4ff"/><stop offset="1" stop-color="#ffd36b"/></linearGradient>
+  </defs>
+</svg>
+
+<header class="bar">
+  <h1>Agent Tree HUD · 티어 계급장 (계급장) 비교</h1>
+  <div class="ctl">
+    <span class="lbl">테마</span>
+    <div class="seg" id="seg-theme">
+      <button data-v="dark" class="on">Dark</button><button data-v="light">Light</button>
+    </div>
+  </div>
+  <div class="ctl">
+    <span class="lbl">배율</span>
+    <div class="seg" id="seg-scale">
+      <button data-v="1" class="on">1× 실제 크기 (24px)</button><button data-v="1.5">1.5×</button><button data-v="2">2×</button><button data-v="3">3×</button>
+    </div>
+  </div>
+  <div class="ctl">
+    <span class="lbl">상태</span>
+    <div class="seg" id="seg-state">
+      <button data-v="mixed" class="on">혼합 (실제 스크린샷)</button><button data-v="active">전부 활성</button><button data-v="idle">전부 대기</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section>
+    <h2>1:1 실전 트리 비교 <small>타일 24×24 · 형제 간격 6px / 루트 간격 10px · 마우스를 올리면 툴팁</small></h2>
+    <div class="grid" id="trees"></div>
+  </section>
+
+  <section>
+    <h2>확대 랭크 매트릭스 <small>2.5× 검사 · 랭크 5종 × 하니스 5종</small></h2>
+    <div class="seg tabs" id="seg-opt"></div>
+    <div class="card" id="matrix"></div>
+    <p class="note" id="matrix-note"></p>
+  </section>
+</main>
+
+<div class="hud-tooltip" id="tt" hidden></div>
+<script src="./app.js"></script>
+</body>
+</html>

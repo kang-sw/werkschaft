@@ -89,6 +89,9 @@ type ProxyHello struct {
 	// launched under the exec cutover (native shell tools removed in favour
 	// of the ws exec tools); set with Conversation and never decoded.
 	ExecCutover string `json:"-"`
+	// NativeReadsRemoved is the immutable launch fact that native file reads
+	// were removed. Trusted token resolution alone sets it, never wire input.
+	NativeReadsRemoved bool `json:"-"`
 	// DashboardControlAccess snapshots whether this hosted lead opted into
 	// ws/daemon.* dashboard control when its MCP session token was attached
 	// (wsagent.Record.DashboardControlAccess). Set only by trusted in-daemon
@@ -98,6 +101,8 @@ type ProxyHello struct {
 	// tool discovery on this hosted lead process; set with Conversation and
 	// never decoded from a launcher's hello.
 	ConvHistoryAccess bool `json:"-"`
+	// ComputerUseAccess is trusted process-start desktop-control discovery state.
+	ComputerUseAccess bool `json:"-"`
 	// ExtChatAccess is the trusted process-start external-chat discovery snapshot.
 	ExtChatAccess []string `json:"-"`
 	// FileWrites comes from trusted token resolution: durable processes supply

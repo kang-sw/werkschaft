@@ -81,6 +81,8 @@ function pruneStale(entries) {
   keep.add("ws-view-classic.mjs");
   keep.add("voice-chunker-classic.mjs");
   keep.add("overview-agents-classic.mjs");
+  keep.add("ws-overlay-broker-classic.mjs");
+  keep.add("harness-binary-picker-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
       fs.rmSync(path.join(outDir, name));
@@ -138,7 +140,7 @@ const workerSource = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs"];
+const inlined = ["ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -215,6 +217,21 @@ const overviewAgentsOptions = {
   globalName: "window.WsOverviewAgents",
 };
 
+const overlayBrokerOptions = {
+  ...options,
+  entryPoints: { "ws-overlay-broker-classic": path.join(srcDir, "ws-overlay-broker.ts") },
+  format: "iife",
+};
+
+// Settings -> Account consumes the typed CLI binary picker model helpers ahead
+// of its classic account binary fragment.
+const harnessBinaryPickerOptions = {
+  ...options,
+  entryPoints: { "harness-binary-picker-classic": path.join(srcDir, "harness-binary-picker.ts") },
+  format: "iife",
+  globalName: "window.WsHarnessBinaryPicker",
+};
+
 const started = performance.now();
 if (args.has("--watch")) {
   fs.mkdirSync(outDir, { recursive: true });
@@ -227,11 +244,15 @@ if (args.has("--watch")) {
     const wsViewClassic = await esbuild.context(wsViewClassicOptions);
     const voiceChunker = await esbuild.context(voiceChunkerOptions);
     const overviewAgents = await esbuild.context(overviewAgentsOptions);
+    const harnessBinaryPicker = await esbuild.context(harnessBinaryPickerOptions);
     await classic.watch();
     await wordNav.watch();
     await wsViewClassic.watch();
     await voiceChunker.watch();
     await overviewAgents.watch();
+    const overlay = await esbuild.context(overlayBrokerOptions);
+    await overlay.watch();
+    await harnessBinaryPicker.watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
 } else {
@@ -246,10 +267,12 @@ if (args.has("--watch")) {
     await esbuild.build(wsViewClassicOptions);
     await esbuild.build(voiceChunkerOptions);
     await esbuild.build(overviewAgentsOptions);
+    await esbuild.build(overlayBrokerOptions);
+    await esbuild.build(harnessBinaryPickerOptions);
   }
   if (inlineFailed) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 5)} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 7)} bundle(s) in ${ms}ms`);
 }

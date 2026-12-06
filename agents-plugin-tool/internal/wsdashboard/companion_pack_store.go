@@ -70,7 +70,7 @@ type companionPackInfo struct {
 	// and ignored reserved fields of a VRM pack; the pack still loads.
 	ClipWarnings []string `json:"clipWarnings,omitempty"`
 	// StateMachine describes the pack's optional sandboxed script; nil when
-	// pack.json declares none.
+	// legacy packs declare none; VRM packs may inherit the embedded base.
 	StateMachine *companionStateMachineInfo `json:"stateMachine,omitempty"`
 }
 
@@ -81,11 +81,12 @@ type companionPackError struct {
 }
 
 type companionPack struct {
-	info       companionPackInfo
-	manifest   []byte
-	assets     map[string][]byte
-	vrmVersion string
-	size       int
+	info              companionPackInfo
+	manifest          []byte
+	effectiveManifest []byte
+	assets            map[string][]byte
+	vrmVersion        string
+	size              int
 	// files is the validator's flat asset order, which the revision hashes.
 	files []string
 	// catalog is the parsed actions/sentinels state of a VRM pack, and clips
@@ -234,6 +235,7 @@ func loadCompanionLocal(open companionPackOpen, root companionPackFile, id strin
 	if pack.catalog != nil {
 		loadCompanionLocalV2Clips(open, dir, pack, budget)
 	}
+	prepareCompanionEffective(pack)
 	return pack, name, nil
 }
 
@@ -356,6 +358,7 @@ func loadCompanionPackWithValidator(
 	if obj, err := parseCompanionObject(raw); err == nil {
 		pack.catalog, pack.info.ClipWarnings = parseCompanionClipCatalog(obj)
 	}
+	prepareCompanionEffective(pack)
 	return pack, "", nil
 }
 

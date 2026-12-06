@@ -84,10 +84,34 @@
     wrap.appendChild(slot);
     return wrap;
   }
+  function star4(cx, cy, r) {
+    var k = r * 0.3;
+    return "M" + cx + " " + (cy - r) + "L" + (cx + k) + " " + (cy - k) + "L" + (cx + r) + " " + cy + "L" + (cx + k) + " " + (cy + k) +
+      "L" + cx + " " + (cy + r) + "L" + (cx - k) + " " + (cy + k) + "L" + (cx - r) + " " + cy + "L" + (cx - k) + " " + (cy - k) + "Z";
+  }
+  function hudTierInsignia(rank) {
+    var r = ({small:"s",medium:"m",large:"l",xlarge:"x"})[rank] || "u";
+    var COL = {s:"#b9c0cb",m:"#6cbcf5",l:"#f2bb4a",u:"#8a8f98"}, GOLD="#ffd36b";
+    function q() { return '<text class="hud-tier-glyph" x="5" y="7.2" fill="#8a8f98">?</text>'; }
+      var c = COL[r], out = '<circle class="hud-tier-halo" cx="5" cy="5" r="4.6"/><circle class="hud-tier-body" cx="5" cy="5" r="4.6"/>';
+      if (r === "s") out += '<circle cx="5" cy="5" r="1.5" fill="' + c + '"/>';
+      if (r === "m") out += '<circle cx="3.4" cy="5" r="1.25" fill="' + c + '"/><circle cx="6.6" cy="5" r="1.25" fill="' + c + '"/>';
+      if (r === "l") out += '<circle cx="5" cy="3.1" r="1.1" fill="' + c + '"/><circle cx="3.2" cy="6.2" r="1.1" fill="' + c + '"/><circle cx="6.8" cy="6.2" r="1.1" fill="' + c + '"/>';
+      if (r === "x") out += '<circle cx="5" cy="5" r="4.2" fill="none" stroke="' + GOLD + '" stroke-width=".7" opacity=".8"/><path d="' + star4(5, 5, 3.6) + '" fill="' + GOLD + '"/>';
+      if (r === "u") out += q(5, 7.2);
+      return '<svg class="hud-tier-insignia" viewBox="0 0 10 10" aria-hidden="true">' + out + "</svg>";
+  }
   function hudUpdateNode(wrap, node, ownMeta, moved) {
     var slot = wrap.firstElementChild, btn = slot.firstElementChild;
     var ring = btn.querySelector(".hud-ring"), emb = btn.querySelector(".hud-emblem");
     var state = node.state || "idle", harness = node.harness || "", label = node.label || node.id || "";
+    var rank = node.tierRank || "unknown";
+    if (btn.wsTierRank !== rank) {
+      var insignia = btn.querySelector(".hud-tier-insignia");
+      if (insignia) insignia.remove();
+      btn.insertAdjacentHTML("beforeend", hudTierInsignia(rank));
+      btn.wsTierRank = rank;
+    }
     var oldState = btn.getAttribute("data-state");
     btn.setAttribute("data-id", node.id || "");
     if (oldState !== state) btn.setAttribute("data-state", state);
@@ -125,7 +149,7 @@
     var entry = hudRegistry[node.id] || { data: {}, el: btn };
     Object.assign(entry.data, {
         id: node.id || "", replyId: node.replyId || "", linked: !!node.linked, label: label,
-        harness: harness, state: state, model: node.model || "", effort: node.effort || "",
+        tierRank: rank, tierSource: node.tierSource || "", harness: harness, state: state, model: node.model || "", effort: node.effort || "",
         closeActive: !!node.closeActive, holdingShell: state === "holding" && !!node.holdingShell,
         elapsedMs: Number(node.elapsedMs) || 0, activeSince: Number(node.activeSince) || 0,
         chain: Array.isArray(node.chain) ? node.chain : [],
@@ -339,6 +363,9 @@
     var meta = doc.createElement("div"); meta.className = "tt-meta";
     if (d.model) { var mc = doc.createElement("code"); mc.textContent = d.model; meta.appendChild(mc); }
     if (d.effort) { var ef = doc.createElement("span"); ef.textContent = d.effort; meta.appendChild(ef); }
+    var tier = doc.createElement("span");
+    tier.textContent = (d.tierRank === "unknown" ? "?" : d.tierRank) + (d.tierSource ? " · " + d.tierSource : "");
+    meta.appendChild(tier);
     var elSpan = doc.createElement("span");
     if (meta.childNodes.length) elSpan.appendChild(doc.createTextNode("\u00b7 "));
     if (d.activeSince > 0) {

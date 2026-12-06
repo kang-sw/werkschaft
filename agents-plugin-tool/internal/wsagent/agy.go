@@ -56,6 +56,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 	// that removes its tools or MCP servers; --mode and --sandbox restrict or
 	// gate them without disabling them, so no one-shot mode is verifiable.
 	return BackendAgy, BackendRegistration{
+		Binary:          &HarnessBinaryRegistration{ConfigKey: "dashboard.harness_binary_agy", Directories: []string{"%LOCALAPPDATA%/Programs/Antigravity/bin", "%LOCALAPPDATA%/Antigravity/bin", "%LOCALAPPDATA%/Antigravity", "%LOCALAPPDATA%/agy/bin", "/Applications/Antigravity.app/Contents/Resources/app/bin", "~/Applications/Antigravity.app/Contents/Resources/app/bin", "~/.antigravity/antigravity/bin"}},
 		WebResearch:     WebResearchPolicy{Priority: 3},
 		Backend:         b,
 		LeadProfile:     LeadProfileAgy,
@@ -90,6 +91,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 		WorkerHTTPMCP:       true,
 		WorkerAutoApprove:   true,
 		Lifecycle: LifecyclePolicy{
+			FileWriteTools:           true,
 			ComposedLeadInstructions: true,
 			// No stdio fallback: an agy lead has no ws-mcp without the route.
 			LeadHTTPMCP:               true,
@@ -189,7 +191,8 @@ func (b AgyBackend) Executable() string {
 // way hosted launches do (honouring Command overrides and unwrapping Windows
 // cmd-shims) without spawning a process.
 func (b AgyBackend) ResolveCommand() (string, []string, error) {
-	return harnessCommand(b.Command, "agy")
+	prog, pre, _, err := registeredHarnessCommand(b.Command, "agy")
+	return prog, pre, err
 }
 
 // agyChoices holds the last session's model and thought-level report,
@@ -277,7 +280,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	if err := agySeedEphemeralSlotAuth(spec); err != nil {
 		return nil, err
 	}
-	command, pre, err := harnessCommand(b.Command, "agy")
+	command, pre, resolvedBinary, err := registeredHarnessCommand(b.Command, "agy")
 	if err != nil {
 		return nil, fmt.Errorf("agy backend: %w", err)
 	}
@@ -290,7 +293,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	// attaches to the running process; startChild ignores cmd.
 	cmd := exec.Command(command, args...)
 	cmd.Dir = spec.workDir()
-	cmd.Env = agyEnv(spec)
+	cmd.Env = harnessBinaryEnvironment(agyEnv(spec), resolvedBinary)
 	if spec.Holder != nil {
 		spec.Holder.ringSkip = agyRingSkip
 		spec.Holder.ringPulse = agyRingPulse

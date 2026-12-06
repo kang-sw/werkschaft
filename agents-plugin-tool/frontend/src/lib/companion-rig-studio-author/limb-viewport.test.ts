@@ -1,0 +1,237 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { rotate } from "../companion-clip-v2/math.ts";
+import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
+import { FINGERS } from "./fk-baseline.ts";
+import type { Side } from "./fk-baseline.ts";
+import { extensionHandle, worldPerPixel } from "./limb-handle-math.ts";
+import type { LimbHandle, LimbHandleId, LimbState, LimbTarget, LimbTransactionController } from "./limb-transaction.ts";
+import { createLimbViewport } from "./limb-viewport.ts";
+import type { LimbPick, LimbViewportOptions } from "./limb-viewport.ts";
+
+const near = (a: readonly number[], b: readonly number[], eps = 1e-6) =>
+  assert.ok(a.every((v, i) => Math.abs(v - b[i]!) < eps), `${JSON.stringify(a)} ≉ ${JSON.stringify(b)}`);
+
+class V3 {
+  x: number; y: number; z: number;
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z; return this; }
+  copy(v: V3) { return this.set(v.x, v.y, v.z); }
+  fromArray(a: readonly number[]) { return this.set(a[0]!, a[1]!, a[2]!); }
+  /** Fake view matrix: a camera on +Z at `tz` looking down −Z. */
+  applyMatrix4(m: { tz: number }) { this.z -= m.tz; return this; }
+}
+class Obj {
+  name = ""; visible = true; renderOrder = 0; userData: Record<string, unknown> = {};
+  parent: Obj | undefined; children: Obj[] = [];
+  position = new V3(); rotation: readonly number[] = [0, 0, 0, 1];
+  quaternion = { fromArray: (a: readonly number[]) => { this.rotation = [...a]; } };
+  scale = { x: 1, setScalar(s: number) { this.x = s; } };
+  geometry = { setFromPoints() {} };
+  constructor(..._args: unknown[]) {}
+  add(...o: Obj[]) { for (const c of o) { c.parent = this; this.children.push(c); } }
+  remove(...o: Obj[]) { this.children = this.children.filter(c => !o.includes(c)); }
+  updateMatrixWorld() {}
+  /** Rotation-free world transform; enough for identity-rotated palm frames. */
+  getWorldPosition(out: V3) {
+    let p: Vec3 = [this.position.x, this.position.y, this.position.z];
+    for (let n = this.parent; n; n = n.parent) p = [n.position.x + n.scale.x * p[0], n.position.y + n.scale.x * p[1], n.position.z + n.scale.x * p[2]];
+    return out.set(...p);
+  }
+  shownChain() { for (let n: Obj | undefined = this; n; n = n.parent) if (!n.visible) return false; return true; }
+}
+class Thing { constructor(..._args: unknown[]) {} setFromPoints() {} }
+const fakeThree = {
+  Group: Obj, Mesh: Obj, Line: Obj, BufferGeometry: Thing, SphereGeometry: Thing, OctahedronGeometry: Thing, TorusGeometry: Thing,
+  MeshBasicMaterial: Thing, LineBasicMaterial: Thing, LineDashedMaterial: Thing, Vector3: V3,
+};
+
+/** Ray picker over point-like meshes: nearest visible mesh within 2 cm of the ray. */
+function raycaster(origin: Vec3, direction: Vec3) {
+  return {
+    ray: { origin: new V3(...origin), direction: new V3(...direction) },
+    intersectObjects(objects: Obj[]) {
+      return objects.filter(o => o.shownChain()).map(object => {
+        const w = object.getWorldPosition(new V3()), rel = [w.x - origin[0], w.y - origin[1], w.z - origin[2]] as Vec3;
+        const t = rel[0] * direction[0] + rel[1] * direction[1] + rel[2] * direction[2];
+        const off = rel.map((v, i) => v - t * direction[i]!), distance = Math.hypot(...off);
+        return { object, distance, t };
+      }).filter(h => h.distance < .02).sort((a, b) => a.t - b.t);
+    },
+  };
+}
+const front = (p: Vec3) => raycaster([p[0], p[1], 5], [0, 0, -1]);
+const above = (p: Vec3) => raycaster([p[0], 5, p[2]], [0, -1, 0]);
+const side = (p: Vec3) => raycaster([5, p[1], p[2]], [-1, 0, 0]);
+const camera = (forward: Vec3) => ({ matrixWorldInverse: { tz: 5 }, fov: 50, getWorldDirection: (out: V3) => out.set(...forward) });
+
+function arm(s: Side): LimbHandle[] {
+  const k = s === "left" ? 1 : -1, x = (v: number) => k * v, base = { side: s, owner: "transient" as const, suspended: false, available: true };
+  const shoulder: Vec3 = [x(.2), 1.4, 0], elbow: Vec3 = [x(.45), 1.4, -.05], wrist: Vec3 = [x(.7), 1.4, 0];
+  return [
+    { ...base, id: `wrist:${s}`, kind: "wrist", position: wrist },
+    { ...base, id: `elbow:${s}`, kind: "elbow", position: [x(.45), 1.4, -.4], elbow, shoulder },
+    { ...base, id: `swivel:${s}`, kind: "swivel", position: elbow, elbow, shoulder },
+    { ...base, id: `palm:${s}`, kind: "palm", position: wrist, rotation: [0, 0, 0, 1], elbow: [x(.45), 1.4, 0] },
+    ...FINGERS.map((finger, i): LimbHandle => ({ ...base, id: `tip:${s}:${finger}`, kind: "fingertip", finger, position: [x(.8), 1.2 + i * .05, 0] })),
+  ];
+}
+function fakeLimbs() {
+  const calls: unknown[][] = [], listeners = new Set<() => void>();
+  let focus: Side | null = null, handFocus: Side | null = null, fingers = false;
+  const notify = () => { for (const l of listeners) l(); };
+  const limbs: LimbTransactionController = {
+    state: (): LimbState => ({ focus, handFocus, fingers, autoClavicle: false, autoClavicleApplicable: false,
+      handles: [...arm("left"), ...arm("right")], suspendedBones: new Set() }),
+    focus(s) { calls.push(["focus", s]); focus = s; notify(); },
+    handFocus(s) { calls.push(["handFocus", s]); handFocus = s; notify(); },
+    setFingers(on) { fingers = on; notify(); },
+    setAutoClavicle() {},
+    subscribe(l) { listeners.add(l); return () => listeners.delete(l); },
+    begin(id: LimbHandleId) { calls.push(["begin", id]); return true; },
+    move(id: LimbHandleId, target: LimbTarget) { calls.push(["move", id, target]); },
+    end(commit) { calls.push(["end", commit]); },
+    commitAsIKCue: () => false,
+  };
+  return { limbs, calls, set(f: Side | null, h: Side | null, on: boolean) { focus = f; handFocus = h; fingers = on; notify(); } };
+}
+function fakeHost() {
+  const attrs: Record<string, string> = {};
+  const chip = { className: "", hidden: false, title: "", textContent: "", attrs, setAttribute(k: string, v: string) { attrs[k] = v; }, remove() {} };
+  return { chip, host: { ownerDocument: { createElement: () => chip }, append() {} } };
+}
+function setup(threeOverride: Partial<typeof fakeThree> = {}) {
+  const fake = fakeLimbs(), group = new Obj(), dom = fakeHost();
+  const options = {
+    THREE: { ...fakeThree, ...threeOverride }, group, disposables: [], limbs: () => fake.limbs, visible: () => true,
+    requestRender() {}, host: () => dom.host,
+  } as unknown as LimbViewportOptions;
+  return { ...fake, view: createLimbViewport(options), dom, group };
+}
+const moves = (calls: unknown[][]) => calls.filter(c => c[0] === "move").map(c => c[2] as LimbTarget);
+const pickOf = (id: LimbHandleId, part: LimbPick["part"], s: Side): LimbPick => ({ id, part, side: s });
+
+test("a THREE build missing a handle constructor yields no limb layer", () => {
+  assert.equal(setup({ TorusGeometry: undefined as never }).view, undefined);
+  assert.ok(setup().view);
+});
+
+test("without focus both limbs are single dots; a click on a dot focuses that limb", () => {
+  const { view, calls } = setup();
+  view!.refresh();
+  assert.deepEqual(view!.debug().handles.map(h => h.id).sort(), ["wrist:left", "wrist:right"]);
+  const p = view!.pick(front([.7, 1.4, 0]));
+  assert.deepEqual(p, { id: "wrist:left", part: "dot", side: "left" });
+  view!.press(p!, front([.7, 1.4, 0]), camera([0, 0, -1]));
+  assert.equal(view!.drag(front([.701, 1.4, 0]), view!.lock(null, false), 2), true, "a sub-threshold press still owns the pointer");
+  view!.release(true);
+  assert.deepEqual(calls, [["focus", "left"]], "no transaction for a click");
+  view!.refresh();
+  const parts = view!.debug().handles.map(h => `${h.id}/${h.part}`).sort();
+  assert.deepEqual(parts, ["elbow:left/elbow", "palm:left/roll", "palm:left/roll", "palm:left/tilt", "swivel:left/swivel", "wrist:left/wrist", "wrist:right/dot"]);
+});
+
+test("fingertips appear only with hand focus on the focused arm and fingers on", () => {
+  const { view, set } = setup();
+  set("left", null, true);
+  view!.refresh();
+  assert.equal(view!.debug().handles.filter(h => h.part === "wrist").length, 1);
+  assert.equal(view!.debug().handles.filter(h => h.part === "tip").length, 0);
+  set("left", "right", true);
+  view!.refresh();
+  assert.equal(view!.debug().handles.filter(h => h.part === "tip").length, 0);
+  set("left", "left", true);
+  view!.refresh();
+  assert.deepEqual(view!.debug().handles.filter(h => h.part === "tip").map(h => h.id), FINGERS.map(f => `tip:left:${f}`));
+  assert.deepEqual(view!.pick(front([.8, 1.25, 0])), { id: "tip:left:index", part: "tip", side: "left" });
+});
+
+test("wrist drag is a camera-plane transaction honoring held axis locks, with a status chip", () => {
+  const { view, calls, set, dom } = setup();
+  set("left", null, false);
+  const p = view!.pick(front([.7, 1.4, 0]))!;
+  assert.equal(p.part, "wrist");
+  view!.press(p, front([.7, 1.4, 0]), camera([0, 0, -1]));
+  view!.drag(front([.75, 1.45, 0]), view!.lock(null, false), 8);
+  view!.drag(front([.75, 1.45, 0]), view!.lock("x", false), 9);
+  assert.equal(dom.chip.attrs["data-lock"], "axis-x");
+  assert.equal(dom.chip.attrs["data-handle"], "wrist:left");
+  assert.equal(dom.chip.hidden, false);
+  view!.release(true);
+  assert.deepEqual(calls[0], ["begin", "wrist:left"]);
+  const [free, locked] = moves(calls);
+  near(free!.position!, [.75, 1.45, 0]);
+  near(locked!.position!, [.75, 1.4, 0]);
+  assert.deepEqual(calls.at(-1), ["end", true]);
+  assert.equal(dom.chip.hidden, true);
+});
+
+test("the extension handle moves the pole by the dragged delta from its displaced anchor", () => {
+  const { view, calls, set } = setup();
+  set("left", null, false);
+  const h = extensionHandle([.45, 1.4, -.4], [.45, 1.4, -.05], [.2, 1.4, 0], [.7, 1.4, 0]);
+  const p = view!.pick(above(h))!;
+  assert.deepEqual(p, { id: "elbow:left", part: "elbow", side: "left" });
+  view!.press(p, above(h), camera([0, -1, 0]));
+  view!.drag(above([h[0] + .1, 0, h[2] - .05]), view!.lock(null, false), 10);
+  view!.release(false);
+  near(moves(calls)[0]!.position!, [.55, 1.4, -.45]);
+  assert.deepEqual(calls.at(-1), ["end", false], "cancel rolls the transaction back");
+});
+
+test("the swivel ring sends the swept angle, accumulating past ±π", () => {
+  const { view, calls, set } = setup();
+  set("left", null, false);
+  view!.refresh();
+  view!.press(pickOf("swivel:left", "swivel", "left"), side([.45, 1.4, -.15]), camera([-1, 0, 0]));
+  view!.drag(side([.45, 1.5, -.05]), view!.lock(null, false), 10);
+  view!.drag(side([.45, 1.4, .05]), view!.lock(null, false), 10);
+  view!.drag(side([.45, 1.3, -.05]), view!.lock(null, false), 10);
+  view!.release(true);
+  const angles = moves(calls).map(m => m.angle!);
+  near(angles, [Math.PI / 2, Math.PI, 3 * Math.PI / 2]);
+});
+
+test("palm handlebar: the knob tilts and the crossbar rolls the hand rotation", () => {
+  const { view, calls, set } = setup();
+  set("left", null, false);
+  view!.refresh();
+  const tilt = view!.pick(side([.7, 2.4, 0]))!;
+  assert.deepEqual(tilt, { id: "palm:left", part: "tilt", side: "left" });
+  view!.press(tilt, front([.7, 2.4, 0]), camera([0, 0, -1]));
+  view!.drag(front([1.7, 1.4, 0]), view!.lock(null, false), 10);
+  view!.release(true);
+  near(rotate([0, 1, 0], moves(calls)[0]!.rotation as Quat), [1, 0, 0]);
+
+  calls.length = 0;
+  const roll = view!.pick(side([.7, 2.4, .5]))!;
+  assert.deepEqual(roll, { id: "palm:left", part: "roll", side: "left" });
+  view!.press(roll, side([.7, 2.4, .5]), camera([-1, 0, 0]));
+  const theta = .6, c = Math.cos(theta), s = Math.sin(theta);
+  view!.drag(side([.7, 1.4 + c - .5 * s, s + .5 * c]), view!.lock(null, false), 10);
+  view!.release(true);
+  near(rotate([0, 1, 0], moves(calls)[0]!.rotation as Quat), [0, c, s]);
+  assert.deepEqual(calls[0], ["begin", "palm:left"]);
+});
+
+test("clicking the palm handlebar without travel sets hand focus", () => {
+  const { view, calls, set } = setup();
+  set("left", null, false);
+  view!.press(pickOf("palm:left", "tilt", "left"), front([.7, 2.4, 0]), camera([0, 0, -1]));
+  view!.release(true);
+  assert.deepEqual(calls, [["handFocus", "left"]]);
+});
+
+test("handles are screen-constant for the camera about to render", () => {
+  const { view, set, group } = setup();
+  set("left", null, false);
+  const cam = camera([0, 0, -1]);
+  view!.setRenderCamera(cam as never, 600);
+  const meshes = group.children[0]!.children.filter(o => o.userData.gizmo === "limb" && o.visible);
+  const at = (x: number, y: number, z: number) => meshes.find(o => o.position.x === x && o.position.y === y && o.position.z === z);
+  near([at(.7, 1.4, 0)!.scale.x], [16 * worldPerPixel(cam, 5, 600)], 1e-12);
+  near([at(-.7, 1.4, 0)!.scale.x], [11 * worldPerPixel(cam, 5, 600)], 1e-12);
+  near([at(.45, 1.4, -.05)!.scale.x], [30 * worldPerPixel(cam, 5.05, 600)], 1e-12);
+  view!.setRenderCamera(cam as never, 300);
+  near([at(.7, 1.4, 0)!.scale.x], [16 * worldPerPixel(cam, 5, 300)], 1e-12);
+});

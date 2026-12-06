@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ctrl+K 커맨드 · 미니 어시스턴트 v2 (Option A+) — mockup</title>
+<link rel="stylesheet" href="./prod-shell.css">
+<link rel="stylesheet" href="./ctrlk.css">
+</head>
+<body>
+<!-- Mockup control bar (not part of product) -->
+<div class="mk-bar">
+  <b>Mockup v2 · Option A+</b>
+  <button class="mk-btn" id="mk-open" data-mm="4" title="Ctrl/Cmd+K">열기 <kbd>Ctrl K</kbd><span class="mm-tag" style="top:auto;bottom:-10px;right:0">④ Global Trigger</span></button>
+  <span class="mk-sp"></span>
+  <button class="mk-btn" id="mk-map" aria-pressed="false" title="구현자용 결합 지점 표시">🔍 결합 가이드 / Mount Map</button>
+  <button class="mk-btn" id="mk-theme">◐ 다크/라이트</button>
+</div>
+
+<!-- Muted Werkschaft dashboard backdrop -->
+<div class="dash" id="dash">
+  <header class="d-top"><span class="d-logo">Werkschaft</span><span class="d-pill">develop</span><span class="d-sp"></span><span class="d-pill ok">데몬 정상</span><span class="d-pill">Claude · lead</span></header>
+  <aside class="rail">
+    <div class="rl">세션</div>
+    <div class="rs cur">아트 <i>리드</i></div><div class="rs">미라</div><div class="rs">노바</div><div class="rs">하루</div>
+    <div class="rl">열린 ask</div>
+    <div class="rs">(2541) Clip V2 sentinel</div><div class="rs">(2530) rig 프리뷰 FPS</div>
+  </aside>
+  <main class="board">
+    <section class="topic" data-id="rig-studio-wave1"><div class="tbar">Rig Studio Wave 1 머지 정리<i>진행</i></div><p>Wave 1 머지 <code>661cfa735</code> · Clip V2 sentinel 확정 대기</p><p class="ln"></p><p class="ln s"></p></section>
+    <section class="topic" data-id="skybox-scenery"><div class="tbar">스카이박스 · 씬 배경 팩<i>대기</i></div><p>T1 상한 · 메타데이터 필드 확정 대기</p><p class="ln"></p></section>
+    <section class="topic" data-id="ctrl-k-rework"><div class="tbar">Ctrl+K 중앙 모달 재설계<i>진행</i></div><p>Option A+ · 새 UI 변형 0개</p><p class="ln s"></p><p class="ln"></p></section>
+    <section class="topic" data-id="inbox-rail-fix"><div class="tbar">세션 레일 열린 ask 투영 수정<i class="ok">완료</i></div><p class="ln"></p><p class="ln s"></p></section>
+  </main>
+  <div class="d-hint">모달을 닫은 상태입니다 — <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd> 로 다시 여세요</div>
+</div>
+
+<!-- Ctrl+K modal (640px) -->
+<div class="cq-scrim" id="cq-scrim" hidden>
+  <div class="cq" id="cq" role="dialog" aria-modal="true" aria-label="커맨드 · 미니 어시스턴트">
+    <div class="cq-clip">
+      <!-- (1) unified single input bar: real WsCompactComposer markup -->
+      <div class="ccomp" id="ccomp" data-mm="1">
+        <span class="mm-tag">① Input Bar · WsInput.attach() + WsCompactComposer (.ccomp)</span>
+        <div class="crow cc-row">
+          <div class="cc-well" id="cc-well">
+            <span class="ck-pfx chat" id="ck-pfx"><b>💬</b><span id="ck-pfx-l">미니 어시스턴트</span></span>
+            <textarea class="cc-input" id="cc-in" rows="1" autocomplete="off" spellcheck="false" placeholder="질문하거나 ? &gt; @ : # / &quot; ! 로 검색…" aria-label="입력"></textarea>
+          </div>
+          <button class="csend cc-send" id="cc-send" type="button" title="전송 (Enter)"></button>
+        </div>
+        <div class="cc-bar">
+          <div class="cc-left">
+            <button class="cc-harness" id="cc-harness" type="button" aria-haspopup="menu" aria-expanded="false" title="하네스 선택"><span class="hud-emblem cc-emblem" id="cc-emb"></span></button>
+            <button class="cc-model" id="cc-model" type="button" aria-haspopup="menu" aria-expanded="false" title="하네스 · 모델 선택"><span class="cc-name" id="cc-name" dir="ltr"></span><span class="cc-sep" aria-hidden="true">·</span><span class="cc-effort" id="cc-effort">small</span></button>
+            <span class="cc-hint" id="cc-hint"></span>
+          </div>
+          <div class="cc-right">
+            <button class="cc-ctx" type="button" title="컨텍스트 23%" aria-label="컨텍스트 23%"><svg class="cc-ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="cc-ring-track" cx="12" cy="12" r="9.5"/><circle class="cc-ring-arc" cx="12" cy="12" r="9.5" stroke-dasharray="59.69" stroke-dashoffset="45.96"/></svg><span class="cc-pct">23%</span></button>
+          </div>
+        </div>
+      </div>
+      <div class="ck-chips" id="ck-chips"></div>
+
+      <div class="cq-body" id="cq-body">
+        <!-- search / prefix mode: real .ucmd-card rows -->
+        <div class="ck-view" id="v-search" data-mm="2" hidden>
+          <span class="mm-tag">② Search Rows · ucmd-card row renderer (.uc-row)</span>
+          <div class="ck-scroll" id="slist"></div>
+          <pre class="ck-prev" id="sprev"></pre>
+        </div>
+        <!-- hybrid / chat mode -->
+        <div class="ck-view" id="v-chat">
+          <div id="quick-wrap" hidden>
+            <div class="ucmd-list" id="quick" data-mm="2"><span class="mm-tag">② Search Rows · .uc-row</span></div>
+          </div>
+          <button class="ck-ask" id="askbar" type="button" hidden></button>
+          <div class="ck-frame" id="ck-frame" data-mm="3">
+            <span class="mm-tag" style="top:30px">③ Chat Body · compact iframe (.conv .msg .bub .d-turn)</span>
+            <div class="ck-fbar"><span class="u" id="ck-src"></span><span class="tag">hide_composer=1 · 내부 컴포저 없음</span></div>
+            <div class="ck-fbody" id="ck-fbody"><div class="conv" id="chat"></div></div>
+          </div>
+        </div>
+      </div>
+      <footer class="cq-foot" id="cq-foot"></footer>
+    </div>
+    <div class="cc-pick" id="cc-pick" role="menu" hidden></div>
+  </div>
+</div>
+
+<!-- Mount Map legend -->
+<aside class="mm-legend" id="mm-legend" aria-label="결합 가이드">
+  <h4>결합 가이드 · Mount Map — 새 변형 <span class="z">0</span>개</h4>
+  <div class="it" data-mm="1"><b>① Input Bar</b><code>WsInput.attach()</code> + <code>WsCompactComposer</code><br><code>.ccomp .cc-well .cc-input .cc-send</code> · harness/model pill<br><code>dashboard-compact-composer.js / .css</code></div>
+  <div class="it" data-mm="2"><b>② Search Rows</b>추출한 행 렌더러 <code>ucmdBuildCard</code><br><code>.uc-item.ucmd-card &gt; .uc-row &gt; .uc-body</code><br><code>dashboard-composer-ucmd-card.js / -ucmd.css</code></div>
+  <div class="it" data-mm="3"><b>③ Chat Body</b><code>&lt;iframe src="/s/&lt;mini-rid&gt;?compact=1&amp;hide_composer=1"&gt;</code><br><code>.conv .msg .bub .d-turn</code> + <code>&lt;ws:view&gt;</code> — transcript 변형 0개<br><code>dashboard-conversation.css / dashboard-conv-turns.css</code></div>
+  <div class="it" data-mm="4"><b>④ Global Trigger</b>단일 <code>Ctrl+K</code>/<code>Cmd+K</code> 소유자 — 중복 핸들러 4개 대체</div>
+</aside>
+<div class="toast" id="toast" hidden></div>
+
+<script src="./mock-data.js"></script>
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

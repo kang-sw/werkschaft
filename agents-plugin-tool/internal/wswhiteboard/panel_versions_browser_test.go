@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
+// Version anchors remain available after removal of the copy-link menu.
 // panelVersionsState is the approved mockup's "mixed" topic: implementation
 // v1 folds in place, a check ask and its answer follow, and v2 is the latest.
 func panelVersionsState(t *testing.T) *State {

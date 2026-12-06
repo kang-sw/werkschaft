@@ -729,8 +729,11 @@ func TestDocTextPreservesJSON(t *testing.T) {
 		}
 		before := catalogLiteral(docDetailPayload(detail))
 		payload := docDetailPayload(detail)
-		if len(payload) != 9 {
-			t.Fatal("JSON field set changed", payload)
+		if payload["returns"] != detail.ReturnShape {
+			t.Fatal("missing return shape", payload)
+		}
+		if len(payload) != 10 {
+			t.Fatal("JSON field set changed beyond additive returns", payload)
 		}
 		for _, key := range []string{"name", "canonical_name", "tier", "brief", "description", "signature", "return_type", "parameters", "input_schema"} {
 			if _, ok := payload[key]; !ok {

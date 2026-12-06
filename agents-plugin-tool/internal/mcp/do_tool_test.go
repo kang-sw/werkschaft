@@ -51,10 +51,7 @@ func doValue(t *testing.T, resp response) any {
 	if responseIsError(resp) {
 		t.Fatal(doResponseText(resp))
 	}
-	text, _, ok := strings.Cut(doResponseText(resp), "\n\n--- trace (")
-	if !ok {
-		t.Fatal(doResponseText(resp))
-	}
+	text, _, _ := strings.Cut(doResponseText(resp), "\n\n--- trace (")
 	var value any
 	if err := json.Unmarshal([]byte(text), &value); err != nil {
 		t.Fatal(err, text)
@@ -91,7 +88,7 @@ return [typeof a, typeof b, typeof c, typeof d, typeof e, d.canonical_name];`)
 			if got := fmt.Sprint(doValue(t, resp)); got != "[object string string object string git.status]" {
 				t.Fatal(got)
 			}
-			if text := doResponseText(resp); !strings.Contains(text, "trace (5 calls,") || !strings.Contains(text, "L2 git.status ok") {
+			if text := doResponseText(resp); strings.Contains(text, "--- trace (") {
 				t.Fatal(text)
 			}
 			if text := doResponseText(runDo(t, s, key, `ws.doc({tool:"doc"});`)); !strings.HasPrefix(text, "(ok)\n\n--- trace (1 calls,") {
@@ -469,7 +466,7 @@ func TestDoCleanupAuditAndApprovalTimerCallbacks(t *testing.T) {
 		Code: `try { ws.doc(); ws.doc(); } finally { ws.doc(); }`, ToolPaths: paths,
 		Limits: wsdo.Limits{MaxMainCalls: 1},
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
-			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 999, "doc", maps.Clone(req.Args), req)
+			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 999, "doc", maps.Clone(req.Args), req, nil)
 		},
 	})
 	if result.Err == nil || len(records) != 4 || records[2].Meta["finally"] != true || records[3].Meta["finally"] != true {
@@ -507,7 +504,7 @@ func TestDoApprovalWaitDoesNotConsumeWallDeadline(t *testing.T) {
 		ToolPaths: []string{"config.tune"}, Limits: wsdo.Limits{Now: now},
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
 			args := doArguments(req.Path, req.Args, key)
-			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 1000, req.Path, args, req)
+			return s.invokeDoTool(ctx, json.RawMessage("1"), nil, key, 1000, req.Path, args, req, nil)
 		},
 	})
 	if result.Err != nil || result.Value != float64(42) || confirm.confirmCalls != 1 {

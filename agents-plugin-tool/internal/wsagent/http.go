@@ -132,7 +132,8 @@ type settingsRequest struct {
 	PermissionMode *string `json:"permission_mode"`
 	// ExtChatAccess is the desired external-chat plugin allowlist; nil leaves it unchanged.
 	ExtChatAccess *[]string `json:"ext_chat_access"`
-	// ConvHistoryAccess toggles opt-in conv.* MCP access on a lead session.
+	// ComputerUseAccess toggles desktop control independently from permission intent.
+	ComputerUseAccess      *bool `json:"computer_use_access"`
 	ConvHistoryAccess      *bool `json:"conv_history_access"`
 	DashboardControlAccess *bool `json:"dashboard_control_access"`
 }
@@ -151,6 +152,7 @@ type leadRequest struct {
 	PermissionMode         string   `json:"permission_mode"`
 	PluginIsolation        string   `json:"plugin_isolation"`
 	ExtChatAccess          []string `json:"ext_chat_access"`
+	ComputerUseAccess      bool     `json:"computer_use_access"`
 	ConvHistoryAccess      bool     `json:"conv_history_access"`
 	DashboardControlAccess bool     `json:"dashboard_control_access"`
 	WhiteboardFirst        *bool    `json:"whiteboard_first,omitempty"`
@@ -248,10 +250,10 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body leadRequest
-		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "plugin_isolation", "conv_history_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first") {
+		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "plugin_isolation", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first") {
 			return
 		}
-		opts := LeadOptions{Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst}
+		opts := LeadOptions{Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst}
 		if action == "permission" {
 			level, ack, err := body.selection()
 			if err != nil {
@@ -333,7 +335,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case action == "settings/permission":
 		var body settingsRequest
-		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "ext_chat_access", "dashboard_control_access") {
+		if !decodePermissionRequest(w, req, &body, true, "model", "effort", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access") {
 			return
 		}
 		level, ack, err := body.selection()
@@ -345,6 +347,9 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if err == nil && r.IsChild(id) && (body.Model != nil || body.Effort != nil || body.DashboardControlAccess != nil) {
 			err = &requestError{status: http.StatusForbidden, msg: "child session model and effort are fixed at spawn"}
+		}
+		if err == nil && r.IsChild(id) && body.ComputerUseAccess != nil {
+			err = &requestError{status: http.StatusForbidden, msg: "computer_use_access applies to top-level lead sessions only"}
 		}
 		if err == nil && r.IsChild(id) && body.ConvHistoryAccess != nil {
 			err = &requestError{status: http.StatusForbidden, msg: "conv_history_access applies to lead sessions only"}
@@ -369,6 +374,11 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 				}
 				if body.Model != nil || body.Effort != nil {
 					c.setSettings(body.Model, body.Effort)
+				}
+				if body.ComputerUseAccess != nil {
+					if err := c.setComputerUseAccess(*body.ComputerUseAccess); err != nil {
+						return err
+					}
 				}
 				if body.ExtChatAccess != nil {
 					if err := c.setExtChatAccess(*body.ExtChatAccess); err != nil {
@@ -451,6 +461,9 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if err == nil && body.ExtChatAccess != nil {
 			st, err = r.SetExtChatAccess(id, *body.ExtChatAccess)
+		}
+		if err == nil && body.ComputerUseAccess != nil {
+			st, err = r.SetComputerUseAccess(id, *body.ComputerUseAccess)
 		}
 		if err == nil && body.ConvHistoryAccess != nil {
 			st, err = r.SetConvHistoryAccess(id, *body.ConvHistoryAccess)

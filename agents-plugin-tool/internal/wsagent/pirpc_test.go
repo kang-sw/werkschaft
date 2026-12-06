@@ -841,7 +841,9 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 		}
 	}
 
-	h.startAt("http://127.0.0.1:1")
+	// restart uses the harness endpoint, so keep the same route on rejoin.
+	h.endpoint = "http://127.0.0.1:1"
+	h.start()
 	st := h.lead(BackendPiRPC, LeadOptions{})
 	if st.PermissionLevel != PermissionWorkdirWrite || st.PermissionEnforcement != "advisory" {
 		t.Fatalf("default pi-rpc lead permission = (%q, %q), want (workdir-write, advisory)", st.PermissionLevel, st.PermissionEnforcement)
@@ -851,6 +853,10 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 	h.send(st.ID, "turn 1")
 	h.idle(st.ID)
 	firstHolder := h.holder(st.ID)
+	firstRecord := h.record(st.ID)
+	if hello, _, ok := h.runner.ResolveMCPToken(firstRecord.MCPToken); !ok || hello.NativeReadsRemoved || firstRecord.NativeReadsRemovedHolder != "" {
+		t.Fatal("workdir-write launch incorrectly removed native reads")
+	}
 	spawnMu.Lock()
 	if len(spawnArgs) != 1 || !slices.Contains(spawnArgs[0], "--exclude-tools") || !slices.Contains(spawnArgs[0], "bash") || slices.Contains(spawnArgs[0], "-nbt") {
 		t.Fatalf("first launch args = %v, want --exclude-tools bash", spawnArgs)
@@ -871,6 +877,10 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 	secondHolder := h.holder(st.ID)
 	if secondHolder == "" || secondHolder == firstHolder {
 		t.Fatalf("expected fresh holder after permission change: first=%q second=%q", firstHolder, secondHolder)
+	}
+	readOnlyRecord := h.record(st.ID)
+	if hello, _, ok := h.runner.ResolveMCPToken(readOnlyRecord.MCPToken); !ok || !hello.NativeReadsRemoved || readOnlyRecord.NativeReadsRemovedHolder != secondHolder {
+		t.Fatal("read-only launch did not persist and bind native read removal")
 	}
 	spawnMu.Lock()
 	if len(spawnArgs) != 2 || !slices.Contains(spawnArgs[1], "-nbt") || slices.Contains(spawnArgs[1], "--exclude-tools") {
@@ -893,6 +903,9 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 	}
 	if reattached.Error != "" || strings.Contains(h.log.String(), "permission reconciliation") {
 		t.Fatalf("unexpected permission reconciliation error on reattach: err=%q log=%s", reattached.Error, h.log.String())
+	}
+	if hello, _, ok := h.runner.ResolveMCPToken(readOnlyRecord.MCPToken); !ok || !hello.NativeReadsRemoved {
+		t.Fatal("lead rejoin lost native read removal")
 	}
 
 	// Confirm defensive clone on BuiltinBackendRegistrations includes PiRPCBackend.

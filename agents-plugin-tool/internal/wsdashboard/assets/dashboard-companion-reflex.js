@@ -50,25 +50,43 @@
     return typeof payload.phase === "string" && BRAIN_PHASES.has(payload.phase.trim().toLowerCase());
   }
 
+  function extractBrainSeq(payload) {
+    if (!payload || typeof payload !== "object") return undefined;
+    const raw = payload.activity_seq !== undefined && payload.activity_seq !== null ? payload.activity_seq : payload.seq;
+    if (raw === undefined || raw === null || raw === "" || typeof raw === "boolean") return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
+  }
+
   function normalizeBrainState(payload, kind) {
+    const hasRid = Object.prototype.hasOwnProperty.call(payload, "replyId");
     const rid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
-    if (kind === "handoff" && !rid && typeof payload.phase !== "string") {
-      return { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
-    }
-    return {
-      phase: normalizeBrainPhase(payload.phase),
-      runningSubagents: clampBrainCount(payload.runningSubagents),
-      runningExecJobs: clampBrainCount(payload.runningExecJobs)
-    };
+    const epoch = normalizeEpoch(payload.epoch);
+    const seq = extractBrainSeq(payload);
+    const out = (kind === "handoff" && !rid && typeof payload.phase !== "string")
+      ? { phase: "idle", runningSubagents: 0, runningExecJobs: 0 }
+      : {
+        phase: normalizeBrainPhase(payload.phase),
+        runningSubagents: clampBrainCount(payload.runningSubagents),
+        runningExecJobs: clampBrainCount(payload.runningExecJobs)
+      };
+    if (hasRid || kind === "handoff") out.replyId = rid;
+    if (epoch) out.epoch = epoch;
+    if (seq !== undefined) out.seq = seq;
+    if (kind) out.kind = kind;
+    return out;
   }
 
   function forwardBrainState(brain) {
     if (typeof signalHandler === "function") {
       const sig = { kind: "brain.state", source: "brain", brain };
       signalHandler(sig);
-      if (sig.handled) return;
+      if (sig.handled) return sig.accepted !== false;
     }
-    C.stateMachine?.reportBrain?.(brain);
+    if (typeof C.stateMachine?.reportBrain === "function") {
+      return C.stateMachine.reportBrain(brain) !== false;
+    }
+    return true;
   }
   let reflexActive = false;
   let reflexTimer = 0;
@@ -77,7 +95,9 @@
   let lastCommandSeq = 0;
   let lastCommandEpoch = "";
   let lastBrainSeq = 0;
+  let lastBrainHasSeq = false;
   let lastBrainEpoch = "";
+  let lastBrainIdentity = "";
   let customTrigger = null;
 
   function normalizeEpoch(raw) {
@@ -156,6 +176,11 @@
   }
 
   function onUserSend() {
+    if (C.stateMachine?.isUpdateActive()) {
+      clearReflexLease();
+      C.stateMachine.reportSignal("user:message_send", { surface: "companion-messenger" });
+      return true;
+    }
     clearPuppeteerHold();
     armReflexLease();
     C.phoneWake?.();
@@ -204,23 +229,32 @@
   // to desk.
   function onBrainState(payload) {
     if (!payload || typeof payload !== "object") return false;
+    const kind = typeof payload.kind === "string" ? payload.kind.trim().toLowerCase() : "";
+    const hasRid = Object.prototype.hasOwnProperty.call(payload, "replyId");
+    const rid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
+    const isClear = (kind === "handoff" && !rid) || (hasRid && !rid && !!lastBrainIdentity);
     const epoch = normalizeEpoch(payload.epoch);
     if (epoch && epoch !== lastBrainEpoch) {
       lastBrainEpoch = epoch;
       lastBrainSeq = 0;
+      lastBrainHasSeq = false;
     }
-    const seq = Number(payload.seq);
-    if (Number.isFinite(seq) && seq > 0) {
-      if (seq <= lastBrainSeq) return false;
+    const seq = extractBrainSeq(payload);
+    if (seq !== undefined) {
+      if (lastBrainHasSeq && seq <= lastBrainSeq) return false;
       lastBrainSeq = seq;
+      lastBrainHasSeq = true;
     }
-    const kind = typeof payload.kind === "string" ? payload.kind.trim().toLowerCase() : "";
+    if (isClear) {
+      lastBrainIdentity = "";
+    } else if (rid && rid !== lastBrainIdentity) {
+      lastBrainIdentity = rid;
+    }
     const hasBrain = hasBrainPhasePayload(payload, kind);
     if (!kind && !hasBrain) return false;
     let handled = false;
     if (hasBrain) {
-      forwardBrainState(normalizeBrainState(payload, kind));
-      handled = true;
+      if (forwardBrainState(normalizeBrainState(payload, kind))) handled = true;
     }
     const stageKind = BRAIN_SIGNAL_KINDS[kind];
     if (stageKind) {
@@ -228,12 +262,16 @@
       // is the viewed-session relay's kind:rid:key, so the stage fires once
       // even when Brain is also the session shown in the main pane.
       const key = typeof payload.key === "string" ? payload.key.trim() : "";
-      const rid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
       if (!key || !rid || typeof signalHandler !== "function") return handled;
       signalHandler({ kind: stageKind, token: stageKind + ":" + rid + ":" + key, rid, source: "brain" });
       return true;
     }
     if (BRAIN_RELEASE_KINDS.has(kind)) {
+      if (C.stateMachine?.isUpdateActive()) {
+        clearReflexLease();
+        C.stateMachine.reportSignal("brain:state", { state: kind === "brain_work_start" ? "work_start" : kind === "subagent_event" ? "subagent" : "idle" });
+        return true;
+      }
       const wasHeld = isPhoneHoldActive();
       clearReflexLease();
       clearPuppeteerHold();
@@ -259,7 +297,9 @@
     lastCommandSeq = 0;
     lastCommandEpoch = "";
     lastBrainSeq = 0;
+    lastBrainHasSeq = false;
     lastBrainEpoch = "";
+    lastBrainIdentity = "";
   }
 
   function reset() {

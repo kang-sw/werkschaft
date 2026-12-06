@@ -12,7 +12,7 @@ func TestBoardKeepsATopicByItsHash(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft")
+	src := dashboardFuncs(t, "keepTopicHead", "openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft")
 	runNode(t, "board topic hash", `
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
@@ -23,6 +23,7 @@ function El(tag, cls, attrs, html) {
 El.prototype.hasAttribute = function (k) { return k in this.attrs; };
 El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
 El.prototype.matches = function () { return false; };
+El.prototype.querySelector = function(sel) { return this.querySelectorAll(sel)[0] || null; };
 El.prototype.querySelectorAll = function () { return []; };
 function q(sel, el) { return Array.prototype.slice.call(el.querySelectorAll(sel)); }
 function frag(nodes) { return { childNodes: nodes }; }
