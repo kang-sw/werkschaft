@@ -608,6 +608,195 @@
   gap: 6px;
 }
 
+/* ===== Option A CLI binary picker (inside Level-2 .acc-kids) ===== */
+.acc-bin {
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin-left: -8px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.acc-bin.is-broken {
+  background: color-mix(in srgb, var(--wb-warn) 9%, var(--wb-card));
+}
+.acc-bin.is-missing {
+  background: color-mix(in srgb, var(--wb-fail) 6%, var(--wb-card));
+}
+.acc-bin-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.acc-bin-lbl {
+  flex: none;
+  width: 82px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--wb-muted-fg);
+}
+.acc-bin-sel {
+  position: relative;
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 520px;
+}
+.acc-bin-sel select {
+  width: 100%;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--acc-well);
+  color: var(--wb-fg);
+  padding: 0 30px 0 10px;
+  font: 12px/1.3 var(--wb-mono);
+  appearance: none;
+  -webkit-appearance: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.acc-bin-sel select:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-fg) 6%, var(--acc-well));
+}
+.acc-bin-sel select:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: 1px;
+}
+.acc-bin-sel select:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.acc-bin-sel::after {
+  content: "";
+  position: absolute;
+  right: 12px;
+  top: 11px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--wb-muted-fg);
+  border-bottom: 1.5px solid var(--wb-muted-fg);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.acc-bin-sel.is-warn select {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-warn) 55%, transparent);
+}
+.acc-bin-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  white-space: nowrap;
+}
+.acc-bin-pill.ok {
+  background: color-mix(in srgb, var(--wb-ok) 15%, transparent);
+  color: var(--wb-ok);
+}
+.acc-bin-pill.warn {
+  background: color-mix(in srgb, var(--wb-warn) 16%, transparent);
+  color: var(--wb-warn-ink);
+}
+.acc-bin-pill.fail {
+  background: color-mix(in srgb, var(--wb-fail) 15%, transparent);
+  color: var(--wb-fail);
+}
+.acc-bin-pill.pri {
+  background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
+  color: var(--wb-primary);
+}
+.acc-bin-pill.mono {
+  font-family: var(--wb-mono);
+  font-weight: 600;
+}
+.acc-bin-res {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 92px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.acc-bin-path {
+  font: 12px/1.35 var(--wb-mono);
+  color: var(--wb-fg);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acc-bin-path.dim { color: var(--wb-muted-fg); }
+.acc-bin-path.strike {
+  text-decoration: line-through;
+  text-decoration-color: var(--wb-warn);
+}
+.acc-bin-msg {
+  padding-left: 92px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--wb-muted-fg);
+}
+.acc-bin-msg.warn { color: var(--wb-warn-ink); }
+.acc-bin-msg.fail { color: var(--wb-fail); }
+.acc-bin-msg.ok { color: var(--wb-ok); }
+.acc-bin-msg.flash { animation: acc-bin-fl .25s ease-out; }
+@keyframes acc-bin-fl { from { opacity: 0; transform: translateY(-2px); } }
+.acc-bin-custom {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding-left: 92px;
+  flex-wrap: wrap;
+}
+.acc-bin-inp {
+  flex: 1 1 280px;
+  max-width: 520px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--acc-well);
+  color: var(--wb-fg);
+  padding: 0 10px;
+  font: 12px/1.3 var(--wb-mono);
+}
+.acc-bin-inp[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-fail) 60%, transparent);
+}
+.acc-bin-inp:focus-visible {
+  outline: 1.5px solid var(--wb-primary);
+  outline-offset: 0;
+}
+.acc-bin-ico {
+  font-size: 12.5px;
+  line-height: 1;
+}
+.acc-bin-spin {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  animation: acc-bin-sp .7s linear infinite;
+}
+@keyframes acc-bin-sp { to { transform: rotate(360deg); } }
+.acc-ab.warn[data-binary-restore-auto],
+.acc-ab.warn[data-binary-rescan] {
+  background: color-mix(in srgb, var(--wb-warn) 14%, transparent);
+}
+.acc-ab.warn[data-binary-restore-auto]:hover:not(:disabled),
+.acc-ab.warn[data-binary-rescan]:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--wb-warn) 24%, transparent);
+}
+
 @media (max-width: 760px) {
   .acc-grp { padding: 14px 12px 10px; }
   .acc-prov { margin-left: 0; padding-inline: 0; }
@@ -616,6 +805,7 @@
   .acc-lead { min-width: auto; }
   .acc-row-act { opacity: 1; flex-wrap: wrap; }
   .acc-subset { margin-left: 0; flex-wrap: wrap; }
+  .acc-bin-res, .acc-bin-msg, .acc-bin-custom { padding-left: 0; }
   .account-ep-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .account-slot-form-grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -625,6 +815,10 @@
 
 .account-panel [hidden] { display: none; }
 
+:root[data-animation-paused] .acc-bin-spin { animation-play-state: paused !important; }
+
 @media (prefers-reduced-motion: reduce) {
   .acc-pi-prog-bar.is-indeterminate { animation-play-state: paused !important; }
+  .acc-bin-spin { animation-duration: 2s; }
+  .acc-bin-msg.flash { animation: none !important; }
 }

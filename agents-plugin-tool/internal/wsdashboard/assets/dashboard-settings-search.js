@@ -20,7 +20,8 @@
     "agy-subagent": "js.settings.subgroup.agy_subagent",
     "dash-net": "js.settings.subgroup.dash_net",
     "dash-notify": "js.settings.subgroup.dash_notify",
-    "dash-audit": "js.settings.subgroup.dash_audit"
+    "dash-audit": "js.settings.subgroup.dash_audit",
+    "dash-harness": "js.settings.subgroup.dash_harness"
   };
 
   var panelKeywords = {
