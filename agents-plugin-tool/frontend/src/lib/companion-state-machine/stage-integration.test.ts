@@ -199,10 +199,11 @@ test("wrapper: urgent kinds fire classically at once; the script still sees them
   for (const kind of ["ask.open", "session.error", "session.celebrate", "subagent.done", "mail.recv"]) {
     S.runner.clear();
     S.runner.fire(kind, 100, GUARDS);
-    const id = playingOf(S.runner).id;
+    const id = playingOf(S.runner)?.id;
     await flush();
-    assert.equal(playingOf(S.runner).id, id, kind + " keeps the classic beat");
-    assert.ok(Number(TABLE[id]!.priority) > 55, kind + " played an urgent scenario: " + id);
+    assert.equal(playingOf(S.runner)?.id, id, kind + " keeps the classic beat");
+    if (id) assert.ok(Number(TABLE[id]!.priority) > 55, kind + " played an urgent scenario: " + id);
+    else assert.ok(["subagent.done", "mail.recv"].includes(kind), kind + " is a host cue");
   }
   assert.deepEqual(host.events.map(ev => ev.kind),
     ["lead:permission_wait", "lead:error", "lead:turn_done", "lead:tool_activity", "messenger:unread"]);

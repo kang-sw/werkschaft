@@ -169,6 +169,7 @@ test("hourRange reads the local hour of ctx.ui.clockMs, wrapping past midnight",
 test("step merging and the flat durationMs override follow the runner", () => {
   const merged = mergeScenarioTable(TABLE, {
     subagent_return: { fx: "sparkle", priority: 50 },
+    subagent_dispatch: { prop: { id: "drone" }, durationMs: 300 },
     celebrate_done: { durationMs: 900, gesture: "point" },
     gloom_fail: { durationMs: 1500, steps: [{ ms: 200, expression: "oo" }, { ms: 300 }] },
     working_tatata: { durationMs: 2500 },
@@ -177,11 +178,7 @@ test("step merging and the flat durationMs override follow the runner", () => {
   const ctx = buildContext({});
   const ret = engine.selectClassic("subagent.done", 0, ctx)!;
   assert.equal(ret.priority, 50);
-  assert.deepEqual(ret.steps, [
-    { ms: 2200, pose: "stand", gesture: "cup_hands", expression: "oo", gaze: "prop:drone", fx: "sparkle",
-      prop: { id: "drone", motion: "hand-liftoff", action: "return", from: "hud-roster", to: "hand" } },
-    { ms: 280, pose: "stand", gesture: "cup_hands", expression: "happy", fx: "sparkle", stage: "settle-sigh" },
-  ]);
+  assert.deepEqual(ret.steps, [{ ms: 1000, fx: "sparkle" }]);
   assert.deepEqual(engine.selectClassic("session.celebrate", 0, ctx)!.steps,
     [{ ms: 900, pose: "stand", gesture: "point", expression: "happy", fx: "sparkle", stage: "double-hop" }]);
   assert.deepEqual(engine.selectClassic("session.error", 0, ctx)!.steps, [
@@ -306,7 +303,9 @@ test("parity: table expectations match the classic runner's beats for every scen
     const runner = classicRunner(undefined, clock);
     const kind = Array.isArray(data.on) ? data.on[0]! : data.on!;
     const played = classicPlay(runner, kind, 1000, 0);
-    assert.deepEqual(played, { id, priority: data.priority, steps: expectedSteps(id) }, id);
+    if (!["pose", "gesture", "expression", "gaze", "stage", "prop", "fx", "steps", "durationMs"].some(k => Object.hasOwn(data, k))) {
+      assert.equal(played, null, id + " is a host cue");
+    } else assert.deepEqual(played, { id, priority: data.priority, steps: expectedSteps(id) }, id);
   }
 });
 

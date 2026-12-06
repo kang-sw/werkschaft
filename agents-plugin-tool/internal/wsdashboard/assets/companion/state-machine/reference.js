@@ -137,59 +137,39 @@ export const SCENARIOS = {
     fx: "sparkle",
   },
   subagent_dispatch: {
-    on: "subagent.spawn",
-    priority: 55,
-    cooldownMs: 500,
-    durationMs: 2400,
-    pose: "stand",
-    gesture: "cup_hands",
-    expression: "oo",
-    stage: "anticipate-launch",
-    gaze: "prop:drone",
-    prop: { id: "drone", motion: "hand-liftoff", action: "launch", from: "hand", to: "hud-roster" },
+    "on": "subagent.spawn",
+    "priority": 55,
+    "cooldownMs": 500,
+    "pop": {
+      "id": "agent_spawn",
+      "at": "laptop"
+    }
   },
   subagent_return: {
-    on: "subagent.done",
-    priority: 56,
-    cooldownMs: 500,
-    steps: [
-      {
-        ms: 2200,
-        pose: "stand",
-        gesture: "cup_hands",
-        expression: "oo",
-        gaze: "prop:drone",
-        prop: { id: "drone", motion: "hand-liftoff", action: "return", from: "hud-roster", to: "hand" },
-      },
-      {
-        ms: 280,
-        pose: "stand",
-        gesture: "cup_hands",
-        expression: "happy",
-        stage: "settle-sigh",
-      },
-    ],
+    "on": "subagent.done",
+    "priority": 56,
+    "cooldownMs": 500,
+    "pop": {
+      "id": "agent_done",
+      "at": "laptop"
+    }
   },
   // Host-only trigger: the session sent mail.
   mail_send: {
-    on: "mail.send",
-    priority: 54,
-    durationMs: 2000,
-    pose: "stand",
-    gesture: "cup_hands",
-    expression: "oo",
-    stage: "anticipate-launch",
-    gaze: "prop:mail",
-    prop: { id: "mail", motion: "hand-liftoff", from: "hand", to: "hud-roster" },
+    "on": "mail.send",
+    "priority": 54,
+    "pop": {
+      "id": "mail_sent",
+      "at": "laptop"
+    }
   },
   mailbox_bonk: {
-    on: "mail.recv",
-    priority: 57,
-    durationMs: 2000,
-    pose: "stand",
-    expression: "oo",
-    gaze: "prop:mail",
-    prop: { id: "mail", motion: "bonk-from-edge" },
+    "on": "mail.recv",
+    "priority": 57,
+    "pop": {
+      "id": "mail_new",
+      "at": "laptop"
+    }
   },
   global_session_done: {
     on: "global.session_done",
@@ -285,6 +265,8 @@ const streakLimit = new Map();
 for (const id of Object.keys(SCENARIOS)) {
   const data = SCENARIOS[id];
   if (!data || data.disabled) continue;
+  // Notification pops are rendered by the host before script routing.
+  if (data.pop && !["pose", "gesture", "expression", "gaze", "stage", "prop", "fx", "steps", "durationMs"].some(k => Object.hasOwn(data, k))) continue;
   const entry = { id, priority: data.priority ?? 0, cooldown: data.cooldownMs ?? 0, when: data.when, steps: stepsOf(data) };
   for (const trigger of Array.isArray(data.on) ? data.on : [data.on]) {
     if (!trigger) continue;

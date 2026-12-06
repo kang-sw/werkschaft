@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,9 +96,14 @@ func TestCompanionClipV2BrowserSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fx.d.PublishCompanionBrainStateKeyed("brain_mail_recv", "alpha01", "cue-mail")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer control.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/companion-clip-mark-spawn.browser.cjs", fx.base, shots, fx.vrm1ID, mockup).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/companion-clip-mark-spawn.browser.cjs", fx.base, shots, fx.vrm1ID, mockup, control.URL).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Companion clip-mark spawn browser verification: %v", err)

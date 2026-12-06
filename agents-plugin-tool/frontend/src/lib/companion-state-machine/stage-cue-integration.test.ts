@@ -1,0 +1,31 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
+import * as lib from "./index.ts";
+type Any = any;
+const assets = new URL("../../../../internal/wsdashboard/assets/",import.meta.url);
+for (const mode of ["none","legacy-null","legacy-body","update"]) {
+ test("host notification cues precede script routing: "+mode,async()=>{
+  for (const gate of ["on","off","disabled"]) {
+   const C:Any={own:(o:Any,k:string)=>o&&Object.hasOwn(o,k)?o[k]:undefined,record:(v:Any)=>!!v&&typeof v==="object"&&!Array.isArray(v),clamp:(v:number,a:number,b:number)=>Math.min(b,Math.max(a,v))};
+   const globals={window:{WsCompanion:C},Date,console,performance,AbortController};
+   for(const name of ["builtins","scenarios","state-machine","stage-signals"]) runInNewContext(readFileSync(new URL("dashboard-companion-"+name+".js",assets),"utf8"),globals);
+   const pops:Any[]=[],events:Any[]=[],batches:Any[]=[];
+   const runner=C.scenarioRunner(gate==="disabled"?{mail_send:{disabled:true}}:{});
+   const mixer={base:{clip:"wave",seq:1}};
+   const S:Any={runner,now:1,guards:{},state:{routeKind:"session"},posture:{activity:"idle"},lastBusy:0,view:{pose:"stand"},model:{manifest:{notifications:{auto_cues:gate!=="off"}}},rig:{pop:(p:Any)=>pops.push({...p})},pairs:C.signalPairs(),doc:{},mixer};
+   const host={contract:()=>mode==="update"?"update":"legacy",state:()=>({status:"active"}),isUpdateActive:()=>mode==="update",queueEvent:(e:Any)=>batches.push(e),async onEvent(e:Any){events.push(e);return {intent:mode==="legacy-body"?{pose:"stand",priority:20,durationMs:1000}:null};}};
+   const wrap=mode!=="none"?C.stateMachine.wrapRunner(S,runner,{lib,host,table:{},catalog:lib.scriptCatalog({}, {})}):null;
+   const signals=C.stageSignals.create(S,{isVrm:()=>false,markVrmActivity(){},schedule(){}});
+   for(const kind of ["mail.send","mail.recv","subagent.spawn","subagent.done"]) signals.receiveSignal({kind,source:"brain"});
+   await new Promise<void>(resolve=>setImmediate(resolve));
+   assert.equal(pops.length,gate==="off"?0:gate==="disabled"?3:4);
+   assert.equal(S.mixer,mixer);
+   assert.deepEqual(mixer,{base:{clip:"wave",seq:1}});
+   if(mode==="update"){assert.equal(batches.length,4);assert.equal(runner.tick(1),null);assert.equal(events.length,0);}
+   if(mode.startsWith("legacy")) assert.equal(events.length,3, "mail.send has no legacy translation");
+   wrap?.unwrap();
+  }
+ });
+}

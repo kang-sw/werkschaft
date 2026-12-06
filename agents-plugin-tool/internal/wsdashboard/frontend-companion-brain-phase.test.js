@@ -111,7 +111,7 @@ function loadBrainRuntime() {
     runner: null
   };
 
-  const origRunner = { hooks: {},
+  const origRunner = { hooks: {}, cue() {},
     fire(kind, now, guards, signal) {
       origFired.push({ kind, now, signal });
     },
@@ -640,7 +640,7 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
   const smScript = new vm.Script(readAsset("dashboard-companion-state-machine.js"), { importModuleDynamically });
   smScript.runInContext(ctx);
 
-  const origRunner = { hooks: {}, fire() {}, reset() {}, clear() {}, endReply() {}, inject() { return true; }, tick() { return null; } };
+  const origRunner = { hooks: {}, cue() {}, fire() {}, reset() {}, clear() {}, endReply() {}, inject() { return true; }, tick() { return null; } };
   const S = {
     doc,
     activeRid: "lead-sess-1",

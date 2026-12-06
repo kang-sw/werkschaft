@@ -276,6 +276,7 @@ function createStateMachineFixture(opts = {}) {
     guards: {},
     state: { activity: "idle" },
     runner: {
+      cue() {},
       hooks: {},
       fire(kind, now, guards, signal) { firedOriginal.push({ kind, now, signal }); },
       reset() {},
@@ -883,6 +884,7 @@ test("stage-signals forwards sanitized payload and bumps lastBusy only when acti
     pairs: { observe: () => false, clear() {} },
     railEvents: { posture: (_rid, act) => ({ activity: act, rid: "" }), pending: () => false, counts: () => null },
     runner: {
+      cue() {},
       reset() {},
       endReply() {},
       fire(kind, _now, _guards, signal) { fired.push({ kind, signal: plain(signal) }); }
@@ -974,6 +976,7 @@ test("state-machine handles in-place S.state.input mutation, protects companion-
     lastBusy: 100,
     nextIdle: 45100,
     runner: {
+      cue() {},
       fire(kind, _now, _g, sig) { f.firedOriginal.push({ kind, sig }); },
       reset() {},
       clear() {},

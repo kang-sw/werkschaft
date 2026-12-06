@@ -4,7 +4,7 @@
 // (dashboard-companion-scenarios.js scenarioRunner: table merge, disabled,
 // priority order, cooldown, `when` guards, step merging) over
 // StateMachineEvents. Arbitration against the beat already playing, the
-// frame/rail simultaneity rules and the repeated-mail counter stay with the
+// frame/rail simultaneity rules stay with the
 // classic runner, which receives the returned intent.
 //
 // Determinism: time comes from event.atMs; the hourRange guard reads the
@@ -132,6 +132,8 @@ export function createBuiltinEngine(table: BuiltinScenarioTable): BuiltinEngine 
   for (const id of Object.keys(table)) {
     const data = table[id];
     if (!data || data.disabled) continue;
+    // Body-less notification cues are host overlays, never script intents.
+    if (![...BEAT_FIELDS, "steps", "durationMs", "spawn"].some(field => Object.hasOwn(data, field))) continue;
     const entry: Entry = {
       id,
       priority: data.priority ?? 0,

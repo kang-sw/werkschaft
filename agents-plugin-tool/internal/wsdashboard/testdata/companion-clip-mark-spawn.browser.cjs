@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { captureAll } = require('./companion-clip-mark-spawn-qa.cjs');
 
-const [base, shots, packID, mockup] = process.argv.slice(2);
+const [base, shots, packID, mockup, control] = process.argv.slice(2);
 
 function trackErrors(page, errors) {
   page.on('pageerror', error => errors.push('page: ' + error.message));
@@ -30,7 +30,9 @@ async function installProbe(page) {
         l: vrm.humanoid.getNormalizedBoneNode('leftHand').getWorldPosition(v).toArray(),
         r: vrm.humanoid.getNormalizedBoneNode('rightHand').getWorldPosition(v).toArray(),
       });
-      return createClipRig(engine, options);
+      const rig = createClipRig(engine, options);
+      q.laptop = () => rig.anchor('laptop#top')?.position;
+      return rig;
     };
     const create = C.makeVrmRig;
     C.makeVrmRig = (pack, options) => (q.rig = create(pack, options));
@@ -143,6 +145,29 @@ async function checkSpawns(page) {
     await installProbe(page);
     await activate(page, packID, true);
     await checkSpawns(page);
+    // Keep a stable body pose while a real daemon-published SSE notification arrives.
+    await page.evaluate(() => window.WsCompanion.setCoLeadBeat('working'));
+    await page.waitForFunction(() => {
+      const co = window.WsCompanion.debugStage().vrm.coLead;
+      return co && co.laptopHidden === false && co.hasLaptopProp && window.qa.laptop()?.length === 3;
+    }, null, { timeout: 25_000 });
+    const snapshot = () => page.evaluate(() => {
+      const d = window.WsCompanion.debugStage();
+      return { clip: d.vrm.activeClip?.key, pose: document.querySelector('.ws-companion')?.dataset.pose,
+        layers: d.vrm.layers.map(l => l.id + ':' + l.key) };
+    });
+    const beforeCue = await snapshot();
+    assert.equal((await fetch(control)).status, 204);
+    await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.spawns.instances
+      .some(i => i.key === 'pop:mail_new' && i.visible && i.resolved), null, { timeout: 10_000 });
+    const mail = await page.evaluate(() => ({
+      instance: window.WsCompanion.debugStage().vrm.spawns.instances.find(i => i.key === 'pop:mail_new'),
+      top: window.qa.laptop()
+    }));
+    assert.equal(mail.instance.anchor, 'laptop#top');
+    assert.ok(mail.instance.position[1] >= mail.top[1], 'mail bubble sits above the lid-top anchor');
+    assert.deepEqual(await snapshot(), beforeCue, 'SSE cue preserves the body pose and clip layers');
+    console.log('SSE brain_mail_recv pops mail_new at resolved laptop#top without body changes');
     if (shots) {
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('ws-companion-config', { detail: { enabled: false } })));
       await activate(page, packID, false);
