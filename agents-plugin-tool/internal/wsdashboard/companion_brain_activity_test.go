@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -461,5 +462,228 @@ func TestCompanionBrainActivityTracksMessengerLevelWithoutPuppeteer(t *testing.T
 	}
 	if llm.Load() != 0 {
 		t.Fatalf("messenger level triggered %d LLM calls", llm.Load())
+	}
+}
+
+type brainExecJobsBarrier struct {
+	armed   atomic.Bool
+	mu      sync.Mutex
+	entered chan struct{}
+	release chan struct{}
+	jobs    map[string]int
+}
+
+func (b *brainExecJobsBarrier) setJobs(jobs map[string]int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	next := make(map[string]int, len(jobs))
+	for k, v := range jobs {
+		next[k] = v
+	}
+	b.jobs = next
+}
+
+func (b *brainExecJobsBarrier) arm() (<-chan struct{}, chan struct{}) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	b.mu.Lock()
+	b.entered = entered
+	b.release = release
+	b.mu.Unlock()
+	b.armed.Store(true)
+	return entered, release
+}
+
+func (b *brainExecJobsBarrier) snapshot() map[string]int {
+	if b.armed.CompareAndSwap(true, false) {
+		b.mu.Lock()
+		entered := b.entered
+		release := b.release
+		b.mu.Unlock()
+		close(entered)
+		<-release
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make(map[string]int, len(b.jobs))
+	for k, v := range b.jobs {
+		out[k] = v
+	}
+	return out
+}
+
+func TestCompanionBrainActivityStaleUpdatesNeverResurrectAfterClearHandoffOrABA(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+	barrier := &brainExecJobsBarrier{}
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.HostedExecJobs = barrier.snapshot
+	})
+	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	setCompanionConfig(f.d, CompanionConfig{Enabled: true, Director: "off", Pack: "default"})
+	f.d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
+		id := f.d.CompanionBrainReplyID()
+		return CompanionBrainInfo{ReplyID: id, Ready: id != ""}, nil
+	})
+	defer f.d.SetCompanionBrain(nil)
+	defer f.d.SetCompanionBrainReplyID("")
+
+	client := &http.Client{Transport: localhostTestHTTPTransport()}
+	decodeBrain := func(events []sseEvent) []CompanionBrainStateEvent {
+		t.Helper()
+		var out []CompanionBrainStateEvent
+		for _, ev := range events {
+			if ev.name != companionBrainEvent {
+				continue
+			}
+			var st CompanionBrainStateEvent
+			if err := json.Unmarshal([]byte(ev.data), &st); err != nil {
+				t.Fatalf("decode %s: %v (%s)", companionBrainEvent, err, ev.data)
+			}
+			out = append(out, st)
+		}
+		return out
+	}
+	assertIdleState := func(label, wantReplyID string, rail <-chan sseEvent) {
+		t.Helper()
+		evs, _ := collect(rail)
+		states := decodeBrain(evs)
+		if len(states) == 0 {
+			t.Fatalf("%s: expected handoff event on drained rail SSE", label)
+		}
+		last := states[len(states)-1]
+		if last.Kind != "handoff" || last.ReplyID != wantReplyID || last.OwnWorking || last.Phase != companionBrainPhaseIdle || last.RunningSubagents != 0 || last.RunningExecJobs != 0 {
+			t.Fatalf("%s: drained rail last = %+v (all=%+v)", label, last, states)
+		}
+
+		freshRail := openSSE(t, f.base+"/rail/events")
+		initEvs, _ := collect(freshRail)
+		initStates := decodeBrain(initEvs)
+		if len(initStates) != 1 {
+			t.Fatalf("%s: fresh SSE initial brain events = %+v, want 1", label, initStates)
+		}
+		init := initStates[0]
+		if init.Kind != companionBrainPhaseKind || init.ReplyID != wantReplyID || init.OwnWorking || init.Phase != companionBrainPhaseIdle || init.RunningSubagents != 0 || init.RunningExecJobs != 0 {
+			t.Fatalf("%s: fresh SSE initial = %+v", label, init)
+		}
+
+		resp, err := client.Get(f.base + companionBrainRoute)
+		if err != nil {
+			t.Fatalf("%s: GET %s: %v", label, companionBrainRoute, err)
+		}
+		raw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("%s: read %s: %v", label, companionBrainRoute, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: GET %s status = %d (%s)", label, companionBrainRoute, resp.StatusCode, raw)
+		}
+		var info CompanionBrainInfo
+		if err := json.Unmarshal(raw, &info); err != nil {
+			t.Fatalf("%s: decode CompanionBrainInfo: %v", label, err)
+		}
+		if info.ReplyID != wantReplyID || info.OwnWorking || info.Phase != companionBrainPhaseIdle || info.RunningSubagents != 0 || info.RunningExecJobs != 0 {
+			t.Fatalf("%s: GET %s = %+v", label, companionBrainRoute, info)
+		}
+	}
+	runWithBarrier := func(label string, trigger func(), whilePaused func()) {
+		t.Helper()
+		entered, release := barrier.arm()
+		var releaseOnce sync.Once
+		doRelease := func() { releaseOnce.Do(func() { close(release) }) }
+		defer doRelease()
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			trigger()
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: timed out waiting for hostedExecJobs barrier", label)
+		}
+		whilePaused()
+		doRelease()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: timed out waiting for stale updater goroutine", label)
+		}
+	}
+
+	workingSnap := wslive.Snapshot{
+		SchemaVersion: 1,
+		Adapter:       "pi",
+		UpdatedAt:     100,
+		InProcessLive: true,
+		Lead: wslive.Lead{
+			TurnStartedAt: 100,
+			Activity:      wslive.Activity{Phase: wslive.PhaseThinking},
+		},
+		Agents: []wslive.Agent{{ID: "sub-a", Status: wslive.StatusRunning}},
+	}
+
+	cases := []struct {
+		name        string
+		wantReplyID string
+		pausedJobs  map[string]int
+		trigger     func()
+		whilePaused func(t *testing.T)
+	}{
+		{
+			name:        "refresh_stale_dropped_after_clear",
+			wantReplyID: "",
+			pausedJobs:  map[string]int{"braina": 2},
+			trigger:     func() { f.d.ExecJobsChanged() },
+			whilePaused: func(t *testing.T) {
+				if !f.d.ClearCompanionBrainReplyIDIf("braina") {
+					t.Fatal("ClearCompanionBrainReplyIDIf returned false")
+				}
+			},
+		},
+		{
+			name:        "refresh_stale_dropped_after_handoff_to_B",
+			wantReplyID: "brainb",
+			pausedJobs:  map[string]int{"braina": 2},
+			trigger:     func() { f.d.ExecJobsChanged() },
+			whilePaused: func(*testing.T) { f.d.SetCompanionBrainReplyID("brainb") },
+		},
+		{
+			name:        "observe_stale_dropped_after_handoff_to_B",
+			wantReplyID: "brainb",
+			pausedJobs:  map[string]int{"braina": 1},
+			trigger:     func() { f.d.observeBrainActivitySnapshot("braina", &workingSnap) },
+			whilePaused: func(*testing.T) { f.d.SetCompanionBrainReplyID("brainb") },
+		},
+		{
+			name:        "observe_stale_dropped_after_ABA_relaunch",
+			wantReplyID: "braina",
+			pausedJobs:  map[string]int{"braina": 1},
+			trigger:     func() { f.d.observeBrainActivitySnapshot("braina", &workingSnap) },
+			whilePaused: func(t *testing.T) {
+				barrier.setJobs(nil)
+				if !f.d.ClearCompanionBrainReplyIDIf("braina") {
+					t.Fatal("ClearCompanionBrainReplyIDIf in ABA returned false")
+				}
+				f.d.SetCompanionBrainReplyID("braina")
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			barrier.setJobs(nil)
+			f.d.SetCompanionBrainReplyID("")
+			f.d.SetCompanionBrainReplyID("braina")
+			rail := openSSE(t, f.base+"/rail/events")
+			collect(rail)
+
+			barrier.setJobs(tc.pausedJobs)
+			runWithBarrier(tc.name, tc.trigger, func() { tc.whilePaused(t) })
+			assertIdleState(tc.name, tc.wantReplyID, rail)
+		})
 	}
 }

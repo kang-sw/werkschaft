@@ -113,6 +113,7 @@ type companionBrainStateRecord struct {
 // level-independent phase transitions.
 type companionBrainStateHub struct {
 	mu       sync.Mutex
+	replyGen uint64 // guarded by Daemon.companionBrainReplyMu, not mu
 	seq      int64
 	ring     []companionBrainStateRecord
 	wake     chan struct{}
@@ -315,8 +316,10 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 	}
 	rid = strings.TrimSpace(rid)
 	var nextPtr *string
+	var initialAct companionBrainActivity
 	if rid != "" {
 		nextPtr = &rid
+		initialAct = d.computeBrainActivity(rid, nil)
 	}
 	d.companionBrainReplyMu.Lock()
 	prevPtr := d.companionBrainReplyID.Swap(nextPtr)
@@ -325,16 +328,15 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 		prev = *prevPtr
 	}
 	if rid != prev {
+		d.companionBrainStates.replyGen++
 		if fn := d.companionBrainReplyAfterStore; fn != nil {
 			fn(rid)
 		}
 		d.director.resetBrainFor(rid)
 		d.companionBrainUnread.reset(d.companionEpoch(), rid)
-	}
-	if rid != prev {
 		d.notifyRemoteDirectory()
 		// Empty identity is significant to remote controls during explicit Reset.
-		d.companionBrainStates.publishHandoff(d.companionEpoch(), rid, d.computeBrainActivity(rid, nil), d.companionMoodPayload())
+		d.companionBrainStates.publishHandoff(d.companionEpoch(), rid, initialAct, d.companionMoodPayload())
 	}
 	d.companionBrainReplyMu.Unlock()
 }
@@ -356,6 +358,7 @@ func (d *Daemon) ClearCompanionBrainReplyIDIf(expected string) bool {
 		return false
 	}
 	d.companionBrainReplyID.Store(nil)
+	d.companionBrainStates.replyGen++
 	if fn := d.companionBrainReplyAfterStore; fn != nil {
 		fn("")
 	}
@@ -426,28 +429,49 @@ func (d *Daemon) computeBrainActivity(replyID string, snap *wslive.Snapshot) com
 	})
 }
 
-func (d *Daemon) observeBrainActivitySnapshot(replyID string, snap *wslive.Snapshot) {
+func (d *Daemon) companionBrainIdentity() (string, uint64) {
 	if d == nil {
+		return "", 0
+	}
+	d.companionBrainReplyMu.Lock()
+	defer d.companionBrainReplyMu.Unlock()
+	return d.CompanionBrainReplyID(), d.companionBrainStates.replyGen
+}
+
+func (d *Daemon) publishBrainActivityIfCurrent(replyID string, gen uint64, act companionBrainActivity) {
+	if d == nil || replyID == "" {
 		return
 	}
-	brainID := d.CompanionBrainReplyID()
+	d.companionBrainReplyMu.Lock()
+	defer d.companionBrainReplyMu.Unlock()
+	if d.companionBrainStates.replyGen != gen || d.CompanionBrainReplyID() != replyID {
+		return
+	}
+	d.companionBrainStates.setActivity(d.companionEpoch(), act, d.companionMoodPayload())
+}
+
+func (d *Daemon) observeBrainActivitySnapshot(replyID string, snap *wslive.Snapshot) {
+	if d == nil || replyID == "" {
+		return
+	}
+	brainID, gen := d.companionBrainIdentity()
 	if brainID == "" || replyID != brainID {
 		return
 	}
 	act := d.computeBrainActivity(brainID, snap)
-	d.companionBrainStates.setActivity(d.companionEpoch(), act, d.companionMoodPayload())
+	d.publishBrainActivityIfCurrent(brainID, gen, act)
 }
 
 func (d *Daemon) refreshBrainActivity() {
 	if d == nil {
 		return
 	}
-	brainID := d.CompanionBrainReplyID()
+	brainID, gen := d.companionBrainIdentity()
 	if brainID == "" {
 		return
 	}
 	act := d.computeBrainActivity(brainID, nil)
-	d.companionBrainStates.setActivity(d.companionEpoch(), act, d.companionMoodPayload())
+	d.publishBrainActivityIfCurrent(brainID, gen, act)
 }
 
 // CompanionBrainReplyID returns the currently registered Companion Brain
