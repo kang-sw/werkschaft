@@ -296,6 +296,84 @@
         if (shown) drawPopover();
       }, 7000);
     }
+    var rmState = { open: false, slotId: "default", slotLabel: "Codex", opener: null, loading: false, refreshing: false, fetchError: null, consumingCreditId: null, feedback: null, fetchSeq: 0 };
+    var rmUi = null, rmHoldDelegate = null;
+    function closeResetsModal(restoreFocus) {
+      if (!rmState.open) return false;
+      var hc = wsHC(); if (hc && hc.cancelAll) hc.cancelAll();
+      var sid = rmState.slotId, opener = rmState.opener;
+      rmState.open = false; rmState.opener = null; rmState.fetchError = rmState.feedback = null;
+      if (rmUi && rmUi.backdrop) rmUi.backdrop.hidden = true;
+      if (restoreFocus && popover) {
+        var btns = queryAll(popover, "up-rst-btn").filter(function (b) { return b.getAttribute("data-resets-slot-id") === sid; });
+        var target = (btns[0] && btns[0].isConnected !== false ? btns[0] : null) || opener;
+        if (target && target.focus) target.focus();
+      }
+      return true;
+    }
+    function renderResetModalSafe() {
+      if (!rmState.open) return;
+      var hc = wsHC();
+      if (hc && hc.isHolding && hc.isHolding()) { rmState.deferredRender = true; return; }
+      rmState.deferredRender = false;
+      renderResetModal(rmUi, rmState);
+    }
+    function fetchCodexResets(slotId, force) {
+      var sid = slotId || "default", seq = ++rmState.fetchSeq;
+      if (force) rmState.refreshing = true; else rmState.loading = true;
+      rmState.fetchError = null;
+      if (rmState.open && rmState.slotId === sid) renderResetModalSafe();
+      return rmJsonFetch("/rail/usage/codex-resets?slot_id=" + encodeURIComponent(sid) + (force ? "&refresh=1" : ""),
+        { headers: force ? { "X-WS-Usage-Refresh": "1" } : {} }, function (e, s) { return resetErrorText(e, s, false); }).then(function (snap) {
+        if (snap && typeof snap === "object") applyResetSnapshot(sid, snap);
+        if (seq !== rmState.fetchSeq || rmState.slotId !== sid) return;
+        rmState.loading = rmState.refreshing = false; rmState.fetchError = null;
+        renderResetModalSafe();
+      }).catch(function (err) {
+        if (seq !== rmState.fetchSeq || rmState.slotId !== sid) return;
+        rmState.loading = rmState.refreshing = false;
+        rmState.fetchError = (err && err.message && err.message !== "Failed to fetch" && !/network/i.test(err.message)) ? err.message : tr("js.usage.rst_err_unavailable");
+        renderResetModalSafe();
+      });
+    }
+    function consumeCodexReset(slotId, creditId) {
+      var sid = slotId || "default";
+      if (rmState.consumingCreditId || !creditId) return Promise.resolve();
+      rmState.consumingCreditId = creditId; rmState.feedback = rmState.fetchError = null;
+      if (rmState.open && rmState.slotId === sid) renderResetModal(rmUi, rmState);
+      return rmJsonFetch("/rail/usage/codex-resets/consume",
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot_id: sid, credit_id: creditId }) },
+        function (e, s) { return resetErrorText(e, s, true); }).then(function (res) {
+        rmState.consumingCreditId = null;
+        if (res && res.resets && typeof res.resets === "object") applyResetSnapshot(sid, res.resets);
+        if (res && res.usage && Array.isArray(res.usage.entries)) { loadError = false; data = res.usage; mergeResetSummary(data); drawFooter(); drawPopover(); }
+        else refresh(false);
+        if (rmState.open && rmState.slotId === sid) { rmState.feedback = resetOutcomeMeta(res && res.outcome); renderResetModal(rmUi, rmState); }
+      }).catch(function (err) {
+        rmState.consumingCreditId = null;
+        var reFetch = err && (err.errCode === "credential_changed" || err.errCode === "reset_credits_not_loaded");
+        if (reFetch && rmState.open && rmState.slotId === sid) fetchCodexResets(sid, true);
+        if (rmState.open && rmState.slotId === sid) {
+          var msg = (err && err.message && err.message !== "Failed to fetch" && !/network/i.test(err.message)) ? err.message : tr("js.usage.rst_consume_err_failed", tr("js.usage.unknown"));
+          rmState.feedback = { tone: reFetch ? "warn" : "err", text: msg };
+          renderResetModal(rmUi, rmState);
+        }
+      });
+    }
+    function openResetsModal(slotId, slotName, openerEl) {
+      if (!popover) return;
+      if (!rmUi || rmUi.backdrop.parentNode !== popover) {
+        rmUi = buildResetModalDom(function () { if (!rmState.consumingCreditId) fetchCodexResets(rmState.slotId, true); }, function () { closeResetsModal(true); });
+        if (rmHoldDelegate && rmHoldDelegate.destroy) rmHoldDelegate.destroy();
+        rmHoldDelegate = wireResetModal(doc, rmUi, rmState, tr, function () { renderResetModal(rmUi, rmState); }, consumeCodexReset, function () { closeResetsModal(true); });
+        popover.appendChild(rmUi.backdrop);
+      }
+      rmState.open = true; rmState.slotId = slotId || "default"; rmState.slotLabel = slotName || "Codex";
+      rmState.opener = openerEl || null; rmState.fetchError = rmState.feedback = null;
+      rmUi.backdrop.hidden = false; renderResetModal(rmUi, rmState);
+      if (rmUi.dialog && rmUi.dialog.focus) rmUi.dialog.focus();
+      fetchCodexResets(rmState.slotId, false);
+    }
     function refresh(force) {
       if (pending) {
         if (force) forceQueued = true;
@@ -313,6 +391,7 @@
       }).then(function (next) {
         loadError = false;
         data = next && Array.isArray(next.entries) ? next : { entries: [], warnPercent: 80, critPercent: 95 };
+        mergeResetSummary(data);
         refreshing = false;
         drawFooter();
         drawPopover();
@@ -730,6 +809,7 @@
           cancelWerkRaf();
           cancelHold();
           clearHoldTip();
+          closeResetsModal(false);
           clearTokenView();
           if (pinnedBox) { pinnedBox.hidden = true; pinnedBox.textContent = ""; }
           werkPendingDraw = null;
@@ -757,6 +837,11 @@
         back: function () {
           // The rail host closes on Escape unless back() consumes it; an active hold is cancelled first.
           if (cancelHold()) return true;
+          if (window.WsHoldConfirm && window.WsHoldConfirm.isHolding && window.WsHoldConfirm.isHolding()) {
+            window.WsHoldConfirm.cancelAll();
+            return true;
+          }
+          if (closeResetsModal(true)) return true;
           if (!col1.hidden && focusLocked) return unlockFocus();
           return false;
         }
