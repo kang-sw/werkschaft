@@ -1,4 +1,7 @@
 import { RelayStore } from "./store.js";
+import { directory, internalRequest } from "./account.js";
+import { hostAuth, applyEffect, recoverEffect } from "./account-relay.js";
+export { AccountDirectoryDO } from "./account.js";
 
 const PROTOCOL = "ws-remote-relay.v1";
 const MAX_FRAME = 96 * 1024;
@@ -67,20 +70,39 @@ function withCORS(response) {
   headers.set("Access-Control-Max-Age", "86400");
   return new Response(response.body, { status: response.status, headers });
 }
-function health(request) {
+async function health(request, env) {
   if (new URL(request.url).pathname !== "/v1/health") return null;
   if (request.method === "OPTIONS") return new Response(null, { status: 204 });
-  return request.method === "GET" ? json(200, { status: "ok", protocol: "ws-remote-relay/v1" })
-    : error(405, "method_not_allowed");
+  if (request.method !== "GET") return error(405, "method_not_allowed");
+  const response = await directory(env).fetch(internalRequest("health"));
+  if (!response.ok) return error(500, "store_error");
+  const { account_claimed } = await response.json();
+  return json(200, { status: "ok", protocol: "ws-remote-relay/v1",
+    protocols: ["ws-remote-relay/v1", "ws-remote-relay/v2"], relay_version: 2, account_claimed });
 }
 
 export default {
   async fetch(request, env) {
-    const response = health(request);
-    if (response) return withCORS(response);
-    const target = route(request);
-    if (!target) return error(404, "not_found");
-    return env.RELAY_DO.get(env.RELAY_DO.idFromName(target.host)).fetch(request);
+    try {
+      const response = await health(request, env);
+      if (response) return withCORS(response);
+      const pathname = new URL(request.url).pathname;
+      if (pathname.startsWith("/v1/account/") && !pathname.includes("/__internal/")) return directory(env).fetch(request);
+      const target = route(request);
+      if (!target || target.path.startsWith("__internal/")) return error(404, "not_found");
+      if (corsRoute(request) && request.method === "OPTIONS") return withCORS(json(204));
+      const registered = await directory(env).fetch(internalRequest("register-host", {
+        host: target.host, token: bearer(request), protocols: request.headers.get("Sec-WebSocket-Protocol"),
+      }));
+      if (!registered.ok) {
+        const failed = error(500, "store_error");
+        return corsRoute(request) ? withCORS(failed) : failed;
+      }
+      return env.RELAY_DO.get(env.RELAY_DO.idFromName(target.host)).fetch(request);
+    } catch {
+      const failed = error(500, "store_error");
+      return corsRoute(request) ? withCORS(failed) : failed;
+    }
   },
 };
 
@@ -100,6 +122,7 @@ export class RemoteRelayDO {
       else if (meta.role === "device") this.devices.set(meta.slot, ws);
     }
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    this.tail = recoverEffect(this);
   }
   serial(operation) {
     // Explicit ordering also covers awaits (crypto, streamed bodies, storage
@@ -175,15 +198,30 @@ export class RemoteRelayDO {
     return value;
   }
   async http(request) {
-    const response = health(request);
-    if (response) return withCORS(response);
+    if (new URL(request.url).pathname === "/__internal/account-effects" && request.method === "POST") {
+      await applyEffect(this, await request.json());
+      return json(204);
+    }
     const target = route(request);
     if (!target) return error(404, "not_found");
-    if (!this.env.HOST_TOKEN) return error(503, "unconfigured");
     const { path, url } = target;
     if (path === "ws/host" || path === "ws/device") return this.upgrade(request, path, url);
-    if (!["pair/redeem", "pair/status"].includes(path) && !equal(bearer(request), this.env.HOST_TOKEN)) {
-      return error(401, "unauthorized");
+    if (!["pair/redeem", "pair/status"].includes(path)) {
+      const auth = await hostAuth(this, target.host, bearer(request));
+      if (!auth.authorized) return error(auth.configured ? 401 : 503, auth.configured ? "unauthorized" : "unconfigured");
+    }
+    if (path === "slots/import") {
+      if (request.method !== "POST") return error(405, "method_not_allowed");
+      let body;
+      try { body = await this.body(request); } catch { return error(400, "invalid_body"); }
+      if (!ID.test(body.slot_id ?? "") || !/^[a-fA-F0-9]{64}$/.test(body.slot_token_hash ?? "")) return error(400, "invalid_body");
+      if (this.store.get("slot", body.slot_id)) return error(409, "slot_exists");
+      await this.store.commit([["slot", body.slot_id, { hash: body.slot_token_hash.toLowerCase() }]]);
+      return json(201, { status: "imported" });
+    }
+    if (["pair/redeem", "pair/status"].includes(path) && !this.env.HOST_TOKEN) {
+      const auth = await hostAuth(this, target.host, "");
+      if (!auth.configured) return error(503, "unconfigured");
     }
     const now = Date.now();
     if (path === "pair/status") {
@@ -285,8 +323,12 @@ export class RemoteRelayDO {
     const toHost = path === "ws/host";
     const slot = toHost ? "" : url.searchParams.get("slot") ?? "";
     if (toHost) {
-      if (!equal(bearer(request), this.env.HOST_TOKEN) && !(supported && equal(token, this.env.HOST_TOKEN))) return error(401, "unauthorized");
+      const host = route(request).host;
+      let auth = await hostAuth(this, host, bearer(request));
+      if (!auth.authorized && supported && token) auth = await hostAuth(this, host, token);
+      if (!auth.authorized) return error(auth.configured ? 401 : 503, auth.configured ? "unauthorized" : "unconfigured");
     } else {
+      await hostAuth(this, route(request).host, "");
       const row = this.store.get("slot", slot);
       if (!supported || !token || !row || !equal(await hash(token), row.hash)) return error(401, "unauthorized");
     }

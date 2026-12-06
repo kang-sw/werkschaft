@@ -6,7 +6,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/worker.js && node --check src/store.js",
+    "check": "node --check src/worker.js && node --check src/store.js && node --check src/account.js && node --check src/account-records.js && node --check src/account-relay.js",
     "deploy": "npx wrangler deploy"
   }
 }

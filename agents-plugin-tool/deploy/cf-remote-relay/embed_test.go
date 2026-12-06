@@ -28,7 +28,7 @@ func TestTemplateInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"package.json", "src/store.js", "src/worker.js", "wrangler.toml"}
+	want := []string{"package.json", "src/account-records.js", "src/account-relay.js", "src/account.js", "src/store.js", "src/worker.js", "wrangler.toml"}
 	if !reflect.DeepEqual(files, want) {
 		t.Fatalf("embedded inventory %v; want %v", files, want)
 	}
