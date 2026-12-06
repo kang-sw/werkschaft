@@ -571,3 +571,27 @@ test("messenger image bridge requires the mounted Brain source and same origin",
   assert.deepEqual(opened, [image]);
   host.dispose();
 });
+
+test("docked VRM anchor uses the laptop edge and preserves invalid/2D/top fallbacks", () => {
+  const source = assets("dashboard-companion-stage-layout.js");
+  const body = source.slice(source.indexOf("getAnchorRect() {") + "getAnchorRect() {".length, source.indexOf("\n          },", source.indexOf("getAnchorRect() {")));
+  const slot = { left: 12, right: 352, top: 720, bottom: 948, width: 340, height: 228 };
+  let laptop = { left: 120, right: 200, top: 800, bottom: 860, width: 80, height: 60 };
+  let docked = true, hidden = false;
+  const fallback = { left: 1500, right: 1544, top: 44, bottom: 88, width: 44, height: 44 };
+  const S = { rail: { querySelector: () => ({ hidden, getBoundingClientRect: () => slot }) },
+    laptopHit: { getBoundingClientRect: () => laptop }, hit: {} };
+  const anchor = () => vm.runInNewContext(`(function(){${body}})()`, { S, isDockedVrm: () => docked, narrowEntryRect: () => fallback });
+  assert.equal(anchor().right, 200);
+  assert.equal(anchor().bottom, slot.bottom);
+  laptop = { ...laptop, width: 0 };
+  assert.equal(anchor(), slot, "zero projected laptop keeps the slot");
+  laptop = { left: -1, right: 200, top: 800, bottom: 860, width: 201, height: 60 };
+  assert.equal(anchor(), slot, "outside slot keeps fallback");
+  laptop = null;
+  assert.equal(anchor(), slot, "missing laptop keeps fallback");
+  docked = false;
+  assert.equal(anchor(), slot, "2D keeps the slot");
+  hidden = true;
+  assert.equal(anchor(), fallback, "hidden rail keeps top entry");
+});
