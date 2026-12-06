@@ -268,56 +268,43 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     const time = at();
     if (!groupTimeline(base).some(group => group.atS === time)) return insertKeyframe(base, time, cues);
 
-    let curAt = 0, lastGroupStep = -1, hasPoseMap = false;
-    const bonesInGroup = new Set<string>();
-    for (let i = 0; i < base.steps.length; i++) {
-      const step = base.steps[i]!;
-      if (step[0] === "at" && typeof step[1] === "number") curAt = step[1];
-      if (curAt === time) {
-        lastGroupStep = i;
-        if (step[0] === "pose") hasPoseMap = true;
-        else if (step[0] === "bone" && typeof step[1] === "string") bonesInGroup.add(step[1]);
+    // Merge only authored bone keys. Keep every other pose value (including expression ASTs).
+    const next = structuredClone(base);
+    let scanAt = 0;
+    const indices: number[] = [];
+    next.steps.forEach((step, i) => {
+      if (step[0] === "at" && typeof step[1] === "number") scanAt = step[1];
+      if (scanAt === time && step[0] !== "at") indices.push(i);
+    });
+    const pending: unknown[][] = [];
+    for (const cue of cues) {
+      const bones = cue[0] === "bone" ? { [String(cue[1])]: cue.slice(2, 5) }
+        : cue[0] === "pose" ? cue[1] as Record<string, unknown> : null;
+      if (bones) {
+        const poseIndex = indices.findLast(i => next.steps[i]![0] === "pose");
+        for (const [bone, value] of Object.entries(bones)) {
+          for (const i of indices) {
+            const step = next.steps[i]!;
+            if (step[0] === "pose") delete (step[1] as Record<string, unknown>)[bone];
+            if (step[0] === "bone" && step[1] === bone) next.steps[i] = [];
+          }
+          if (poseIndex !== undefined) {
+            (next.steps[poseIndex]![1] as Record<string, unknown>)[bone] = structuredClone(value);
+          } else pending.push(["bone", bone, ...value as unknown[], { dur: 0 }]);
+        }
+      } else {
+        const matches = indices.filter(i => stepChannel(next.steps[i]!) === stepChannel(cue));
+        if (matches.length) {
+          next.steps[matches[0]!] = structuredClone([...cue]);
+          for (const i of matches.slice(1)) next.steps[i] = [];
+        } else pending.push(structuredClone([...cue]));
       }
     }
-    const needsDedupe = cues.some(step =>
-      step[0] === "pose" || (step[0] === "bone" && hasPoseMap && !bonesInGroup.has(String(step[1]))));
-
-    const replaceInGroup = (replacements: Map<string, unknown[]>, skipBonePose: boolean) => {
-      const placed = new Set<string>();
-      const rebuilt: unknown[][] = [];
-      let scanAt = 0;
-      for (let i = 0; i < base.steps.length; i++) {
-        const raw = base.steps[i]!;
-        if (raw[0] === "at" && typeof raw[1] === "number") scanAt = raw[1];
-        if (scanAt === time && raw[0] !== "at" && !(skipBonePose && ["bone", "pose"].includes(String(raw[0])))) {
-          const ch = stepChannel(raw);
-          if (replacements.has(ch)) {
-            if (!placed.has(ch)) { placed.add(ch); rebuilt.push([...replacements.get(ch)!]); }
-          } else {
-            rebuilt.push(structuredClone([...raw]));
-          }
-        } else {
-          rebuilt.push(structuredClone([...raw]));
-        }
-        if (i === lastGroupStep) {
-          for (const [ch, nextStep] of replacements) {
-            if (!placed.has(ch)) { placed.add(ch); rebuilt.push([...nextStep]); }
-          }
-        }
-      }
-      return rebuilt;
-    };
-
-    const replacements = new Map<string, unknown[]>();
-    const boneCues: (readonly unknown[])[] = [];
-    for (const step of cues) {
-      if (needsDedupe && ["bone", "pose"].includes(String(step[0]))) boneCues.push(step);
-      else replacements.set(stepChannel(step), structuredClone([...step]));
-    }
-    const rebuilt = replaceInGroup(replacements, needsDedupe);
-    if (!needsDedupe) return validateClipV2(JSON.stringify({ ...base, steps: rebuilt }), base.key).document;
-    return insertKeyframe({ ...base, steps: rebuilt }, time, boneCues);
+    next.steps.splice((indices.at(-1) ?? 0) + 1, 0, ...pending);
+    next.steps = next.steps.filter(step => step.length && (step[0] !== "pose" || Object.keys(step[1] as object).length));
+    return validateClipV2(JSON.stringify(next), base.key).document;
   }
+
   function cue(step: readonly unknown[], base = document()) {
     const lengths: Record<string, number> = { bone: 5, pose: 2, hips: 2, ik: 3, ik_off: 2, prop: 3, look: 2, expr: 3 };
     const minimum = lengths[String(step[0])];
@@ -338,11 +325,13 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     const next = action === "reset" ? resetPose(pose, selected ?? undefined)
       : action === "mirror" ? mirrorPose(pose) : clipboard ? pastePose(pose, clipboard, Object.keys(pose)) : undefined;
     if (!next) return;
-    const cues: unknown[][] = [action === "reset" && selected
-      ? ["bone", selected, ...next[selected]!, { dur: 0 }] : ["pose", next, { dur: 0 }]];
+    const affected = Object.fromEntries(Object.entries(next).filter(([bone, rotation]) =>
+      JSON.stringify(rotation) !== JSON.stringify(pose[bone])));
+    const cues: unknown[][] = Object.keys(affected).length ? [["pose", affected, { dur: 0 }]] : [];
     const nextHips = action === "reset" && (!selected || selected === "hips") ? [0, 0, 0]
       : action === "mirror" && hips ? [-hips[0], hips[1], hips[2]] : action === "paste" ? clipboardHips : undefined;
-    if (nextHips) cues.push(["hips", nextHips, { dur: 0 }]);
+    if (nextHips && JSON.stringify(nextHips) !== JSON.stringify(hips)) cues.push(["hips", nextHips, { dur: 0 }]);
+    if (!cues.length) return;
     edit(writeCues(base, cues)); panel?.sync();
   }
 
@@ -351,7 +340,8 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     if (!draft.commit()) {
       if (draft.getDraftPoseState().dirty) return;
       const base = document();
-      if (base && install(insertKeyframe(base, at(), [["pose", S.stage?.getHumanoidPose?.() ?? {}, { dur: 0 }]]))) {
+      const change = S.stage?.getSelectedAuthorBone?.() ? S.stage?.getAuthorBoneEdit?.() : undefined;
+      if (base && change && install(writeCues(base, [["bone", change.bone, ...change.rotation, { dur: 0 }]]))) {
         clearDraftHistory();
         options.refresh();
       }
