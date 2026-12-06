@@ -189,6 +189,11 @@ func TestFSProtectedDanglingLeafAliases(t *testing.T) {
 		}
 	}
 	link("d", nested)
+	link("dir-hop", "d")
+	for _, leaf := range []string{"existing", "missing"} {
+		link("target-"+leaf, "d/../.ssh/"+leaf)
+		link("multi-target-"+leaf, "dir-hop/../.ssh/"+leaf)
+	}
 	link("broken", "missing")
 	link("loop1", "loop2")
 	link("loop2", "loop1")
@@ -196,7 +201,7 @@ func TestFSProtectedDanglingLeafAliases(t *testing.T) {
 	o.d.hostFiles = host.host("linux", false)
 	for _, route := range []string{"fs/stat", "fs/outside", "fs/act"} {
 		var protectedBody string
-		for _, name := range []string{"existing", "absolute", "relative", "a", "b", "directory/missing", "indirect", "d/existing", "d/missing", "broken", "loop1"} {
+		for _, name := range []string{"existing", "absolute", "relative", "a", "b", "directory/missing", "indirect", "d/existing", "d/missing", "target-existing", "target-missing", "multi-target-existing", "multi-target-missing", "broken", "loop1"} {
 			t.Run(route+"/"+name, func(t *testing.T) {
 				method, body, target := http.MethodPost, "", "/s/livesession/"+route
 				path := filepath.Join(public, filepath.FromSlash(name))
