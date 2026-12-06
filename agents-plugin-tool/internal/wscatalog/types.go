@@ -65,8 +65,9 @@ type Entry struct {
 	Refusal         string `json:"refusal,omitempty"`
 	ImportCandidate bool   `json:"import_candidate,omitempty"`
 	// Boundary and SessionRoot are computed, private to the resolver.
-	boundary    string
-	sessionRoot string
+	boundary     string
+	packBoundary string
+	sessionRoot  string
 }
 
 type Conflict struct {

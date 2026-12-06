@@ -292,6 +292,15 @@ func readEntry(e Entry) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if e.packBoundary != "" {
+		packRel, err := filepath.Rel(e.packBoundary, e.Path)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = containedPath(e.packBoundary, filepath.ToSlash(packRel)); err != nil {
+			return nil, err
+		}
+	}
 	f, err := wsstate.Open(safe)
 	if err != nil {
 		return nil, err
@@ -468,7 +477,22 @@ func (r *Resolver) scanRoot(boundary, dir, provenance, root, identity string, in
 	for _, kind := range kinds {
 		all = append(all, r.scanDir(boundary, filepath.Join(safe, string(kind)), kind, provenance, root, identity, "", inv)...)
 	}
-	return all
+	valid := all[:0]
+	for _, e := range all {
+		packRel, err := filepath.Rel(safe, e.Path)
+		if err != nil {
+			inv.Errors = append(inv.Errors, err.Error())
+			continue
+		}
+		if _, err = containedPath(safe, filepath.ToSlash(packRel)); err != nil {
+			inv.Errors = append(inv.Errors, err.Error())
+			continue
+		}
+		e.packBoundary = safe
+		e, _ = r.resolveEntry(e)
+		valid = append(valid, e)
+	}
+	return valid
 }
 
 func (r *Resolver) scanDir(boundary, dir string, kind Kind, provenance, root, identity, bundle string, inv *Inventory) []Entry {
@@ -575,8 +599,13 @@ func (r *Resolver) entry(boundary, p string, kind Kind, provenance, root, identi
 	if scope == "repo" {
 		repo = identity
 	}
-	e := Entry{Kind: kind, ID: id, Tier: kind.Tier(), Provenance: provenance, Scope: scope, Repository: repo, Path: safe, Bundle: bundle, boundary: boundary, sessionRoot: root, ImportCandidate: scope == "repo" && !kind.SessionBound()}
-	e, _ = r.resolveEntry(e)
+	e := Entry{Kind: kind, ID: id, Tier: kind.Tier(), Provenance: provenance, Scope: scope, Repository: repo, Path: p, Bundle: bundle, boundary: boundary, sessionRoot: root, ImportCandidate: scope == "repo" && !kind.SessionBound()}
+	if kind == Extensions {
+		e.Path = filepath.Join(p, "ws-extension.json")
+	}
+	if provenance != "repo" && provenance != "user" {
+		e, _ = r.resolveEntry(e)
+	}
 	return e, nil
 }
 

@@ -420,3 +420,58 @@ func TestCatalogWarmInventoryFileOperationCount(t *testing.T) {
 	launch := wsstate.FileIOCounters()["file_io_total"] - before
 	t.Logf("instrumented file-operation attempts: cold inventory=%d, 100 warm inventories=%d, one fresh launch check=%d (EvalSymlinks counted as one attempt)", cold, warm, launch)
 }
+
+func TestCatalogPackBoundaryAndSymlinkRetarget(t *testing.T) {
+	r, root, _, _ := catalogFixture(t)
+	outside := writeBundleFile(t, root, "outside.json", `{"transport":"http","url":"https://outside.test"}`)
+	one := writeBundleFile(t, root, ".werkschaft/declarations/one.json", `{"transport":"http","url":"https://one.test"}`)
+	two := writeBundleFile(t, root, ".werkschaft/declarations/two.json", `{"transport":"http","url":"https://two.test"}`)
+	dir := makeBundleDir(t, root, ".werkschaft/mcp")
+	link := filepath.Join(dir, "server.json")
+	mustSymlink(t, one, link)
+	e := catalogEntry(t, catalogSnapshot(t, r, root), MCP, "server")
+	if err := r.Grant(root, MCP, "server", e.Hash, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, two, link)
+	if _, err := r.PrepareLaunch(root, MCP, "server"); err == nil {
+		t.Fatal("retargeted declaration kept consent")
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, outside, link)
+	status, err := r.Status(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := catalogEntry(t, status, MCP, "server"); e.Refusal == "" {
+		t.Fatal("same-repo bundle escape accepted")
+	}
+	if err := r.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	inv := catalogSnapshot(t, r, root)
+	if len(inv.Entries) != 0 || len(inv.Errors) == 0 {
+		t.Fatal(inv)
+	}
+}
+
+func TestRepoMCPNeutralDirectorySymlinkRecheck(t *testing.T) {
+	r, root, _, _ := catalogFixture(t)
+	writeBundleFile(t, root, ".werkschaft/mcp/server.json", `{"transport":"stdio","command":"host-tool"}`)
+	e := catalogEntry(t, catalogSnapshot(t, r, root), MCP, "server")
+	if err := r.Grant(root, MCP, "server", e.Hash, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(r.opts.NeutralDir); err != nil {
+		t.Fatal(err)
+	}
+	mustSymlink(t, root, r.opts.NeutralDir)
+	if _, err := r.PrepareLaunch(root, MCP, "server"); err == nil {
+		t.Fatal("neutral cwd retargeted inside root")
+	}
+}
