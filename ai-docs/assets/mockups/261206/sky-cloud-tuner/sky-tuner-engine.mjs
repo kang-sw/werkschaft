@@ -1,4 +1,4 @@
-// GENERATED from agents-plugin-tool/frontend/src/scenery with esbuild; source logic is unmodified.
+// GENERATED from agents-plugin-tool/frontend/src/scenery with esbuild; tuner camera hook is mockup-only.
 // agents-plugin-tool/frontend/src/scenery/init-tasks.ts
 var InitCancelled = class extends Error {
   constructor() {
@@ -6603,7 +6603,8 @@ function mount(options) {
     if (yaw !== targetYaw) yaw = dampAngle(yaw, targetYaw, dt);
     if (pitch !== targetPitch) pitch = dampAngle(pitch, targetPitch, dt);
     const base = ground.getCameraDefaults();
-    const camera = buildCamera({ ...base, yaw: (base.yaw ?? 0) + yaw, pitch: (base.pitch ?? 0) + pitch, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * 0.42) * 0.025), base.eye[2]], width: canvas.width, height: canvas.height, near: 0.35, far: 2e4 });
+    const tunerCamera = globalThis.skyTune ?? {};
+    const camera = buildCamera({ ...base, yaw: (base.yaw ?? 0) + yaw + Number(tunerCamera.yaw ?? 0) * DEG, pitch: (base.pitch ?? 0) + pitch + Number(tunerCamera.pitch ?? 0) * DEG, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * 0.42) * 0.025), base.eye[2]], width: canvas.width, height: canvas.height, near: 0.35, far: 2e4 });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0.05, 0.07, 0.11, 1);
