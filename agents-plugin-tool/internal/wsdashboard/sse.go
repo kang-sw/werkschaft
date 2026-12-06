@@ -368,11 +368,17 @@ func (d *Daemon) sessionPageSource(replyID, lang, theme string) pageSource {
 
 // sessionPageSourceWith is sessionPageSource; fresh reads snapshots as an
 // initial document read does (pageReader.freshSnapshots).
-func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool) pageSource {
+func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool, timings ...*ServerTiming) pageSource {
 	pages := d.pagesIn(lang)
 	pages.freshSnapshots = fresh
+	var timing *ServerTiming
+	if len(timings) > 0 {
+		timing = timings[0]
+	}
+	pages.timing = timing
 	return pageSource{
-		key: pageKey{replyID: replyID, lang: lang, theme: theme},
+		timing: timing,
+		key:    pageKey{replyID: replyID, lang: lang, theme: theme},
 		render: func(live *liveRender) pageRender {
 			var prev *sessionReads
 			ringChanged, inboxChanged := true, true
@@ -412,7 +418,7 @@ func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool) 
 			if view.Band.Repo != nil {
 				d.git.follow(view.Project, replyID, *view.Band.Repo)
 			}
-			regions, err := renderSessionRegions(view, d.entries)
+			regions, err := renderSessionRegions(view, d.entries, timing)
 			if err != nil {
 				fmt.Fprintf(d.log, "dashboard: render session %s: %v\n", replyID, err)
 				return pr

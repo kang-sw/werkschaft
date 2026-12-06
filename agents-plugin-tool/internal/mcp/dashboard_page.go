@@ -50,7 +50,14 @@ func (src *DashboardSessionSource) ReadPage(reg wsdashboard.Registration) (wsdas
 // items, the panel rows' own titles, and everything else the session wrote
 // stays as written.
 func (src *DashboardSessionSource) ReadPageLang(reg wsdashboard.Registration, lang string) (wsdashboard.PageContent, bool, error) {
+	return src.ReadPageLangTiming(reg, lang, nil)
+}
+
+// ReadPageLangTiming reports request-local board memo decisions.
+func (src *DashboardSessionSource) ReadPageLangTiming(reg wsdashboard.Registration, lang string, timing *wsdashboard.ServerTiming) (wsdashboard.PageContent, bool, error) {
+	started := timing.Start()
 	key, _, record, ok, err := src.lookupRecord(reg)
+	timing.End("meta", started, "")
 	if !ok || err != nil {
 		return wsdashboard.PageContent{}, false, err
 	}
@@ -81,7 +88,7 @@ func (src *DashboardSessionSource) ReadPageLang(reg wsdashboard.Registration, la
 			}
 		}
 	}
-	board, ok := src.renderBoard(key, record, reg.ReplyID, lang, page.Reasked)
+	board, ok := src.renderBoardTiming(key, record, reg.ReplyID, lang, page.Reasked, timing)
 	if !ok {
 		return wsdashboard.PageContent{}, false, fmt.Errorf("render session board failed")
 	}
@@ -166,7 +173,15 @@ const boardMemoMax = 64
 // assets on, the templates themselves change between renders, so nothing
 // is memoized.
 func (src *DashboardSessionSource) renderBoard(key string, record sessionRecord, replyID, lang string, reasked map[int]int64) (boardRender, bool) {
+	return src.renderBoardTiming(key, record, replyID, lang, reasked, nil)
+}
+
+func (src *DashboardSessionSource) renderBoardTiming(key string, record sessionRecord, replyID, lang string, reasked map[int]int64, timing *wsdashboard.ServerTiming) (boardRender, bool) {
+	started := timing.Start()
+	decision := "miss"
+	defer func() { timing.End("board", started, decision) }()
 	if wswhiteboard.DevAssetsOn() {
+		decision = "dev-bypass"
 		return src.renderBoardNow(key, record, replyID, lang)
 	}
 	memoKey := replyID + "\x00" + lang
@@ -181,6 +196,7 @@ func (src *DashboardSessionSource) renderBoard(key string, record sessionRecord,
 	if had {
 		stamp = boardWatchStamp(prev.board.watch)
 		if prev.base == base && prev.stampOK && stamp == prev.stamp && src.BoardAgentStamp(replyID, prev.board.agents) == prev.board.agentStamp {
+			decision = "hit"
 			return prev.board, true
 		}
 	}

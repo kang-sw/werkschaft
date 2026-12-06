@@ -113,7 +113,8 @@ type liveRender struct {
 
 // pageSource renders one page and computes its refresh stamp.
 type pageSource struct {
-	key pageKey
+	timing *ServerTiming
+	key    pageKey
 	// render renders the page; live is nil for a full render (every read
 	// afresh).
 	render func(live *liveRender) pageRender
@@ -179,8 +180,14 @@ type sharedPage struct {
 }
 
 // acquire returns the shared page for key, holding it for the caller.
-func (c *pageCache) acquire(key pageKey) *sharedPage {
+func (c *pageCache) acquire(key pageKey, timings ...*ServerTiming) *sharedPage {
+	var timing *ServerTiming
+	if len(timings) > 0 {
+		timing = timings[0]
+	}
+	started := timing.Start()
 	c.mu.Lock()
+	timing.End("lock", started, "")
 	defer c.mu.Unlock()
 	p := c.pages[key]
 	if p == nil {
@@ -220,8 +227,11 @@ func (c *pageCache) get(p *sharedPage, src pageSource, refresh bool) (pageRender
 // getSince samples the completed render generation before waiting for the
 // page lock. A caller queued behind a render joins that render, not a new one.
 func (c *pageCache) getSince(p *sharedPage, src pageSource, refresh bool, generation uint64) (pageRender, uint64) {
+	started := src.timing.Start()
 	p.mu.Lock()
+	src.timing.End("lock", started, "")
 	defer p.mu.Unlock()
+	src.timing.Add("render", 0, "hit")
 	if p.rendered && p.generation.Load() != generation {
 		c.stats.Shared.Add(1)
 		return p.r, p.at
@@ -240,12 +250,17 @@ func (c *pageCache) getSince(p *sharedPage, src pageSource, refresh bool, genera
 			interval = sseMinInterval
 		}
 		if delay := interval - c.now().Sub(p.completed); delay > 0 {
+			started := src.timing.Start()
 			c.wait(delay)
+			src.timing.End("cadence", started, "")
 		}
 	}
 	liveOnly := !current && p.rendered && p.r.err == nil && p.r.ok && p.r.reads != nil && c.broker.liveOnlySince(p.r.deps, p.at)
 	if liveOnly && !refresh {
-		return c.renderLive(p, src)
+		started := src.timing.Start()
+		r, at := c.renderLive(p, src)
+		src.timing.End("render", started, "refresh")
+		return r, at
 	}
 	// The stamp is taken before any render, a wake-driven one included,
 	// so the next refresh tick skips a page this render left current.
@@ -260,7 +275,10 @@ func (c *pageCache) getSince(p *sharedPage, src pageSource, refresh bool, genera
 			return p.r, p.at
 		}
 		if liveOnly && unchanged {
-			return c.renderLive(p, src)
+			started := src.timing.Start()
+			r, at := c.renderLive(p, src)
+			src.timing.End("render", started, "refresh")
+			return r, at
 		}
 	}
 	at := c.broker.current()
@@ -270,7 +288,9 @@ func (c *pageCache) getSince(p *sharedPage, src pageSource, refresh bool, genera
 		previous = &liveRender{prev: p.r}
 	}
 	defer p.generation.Add(1)
+	started = src.timing.Start()
 	r := src.render(previous)
+	src.timing.End("render", started, "refresh")
 	p.completed = c.now()
 	if r.err != nil && p.rendered && p.r.ok {
 		// Keep the shared last-good reads and regions for the lifetime of
@@ -302,7 +322,9 @@ const pageHandoffHold = 10 * time.Second
 // missing-session render is returned without replacing the page's render.
 // It takes the refresh stamp as get does.
 func (c *pageCache) renderFresh(p *sharedPage, src pageSource) pageRender {
+	started := src.timing.Start()
 	p.mu.Lock()
+	src.timing.End("lock", started, "")
 	defer p.mu.Unlock()
 	var stamp string
 	var stampOK bool

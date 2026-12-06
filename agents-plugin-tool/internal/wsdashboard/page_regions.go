@@ -136,7 +136,12 @@ func (p indexPageData) regionByName(name string) renderedRegion { return p.regio
 
 // renderSessionRegions renders every region of a session page, taking each
 // conversation entry from cache (nil renders every entry).
-func renderSessionRegions(view SessionView, cache *entryCache) (regionSet, error) {
+func renderSessionRegions(view SessionView, cache *entryCache, timings ...*ServerTiming) (regionSet, error) {
+	var timing *ServerTiming
+	if len(timings) > 0 {
+		timing = timings[0]
+	}
+	started := timing.Start()
 	a, err := loadDashboardAssets()
 	if err != nil {
 		return nil, err
@@ -153,18 +158,28 @@ func renderSessionRegions(view SessionView, cache *entryCache) (regionSet, error
 	if err := renderEntries(a, cache, view.ReplyID, &view.Conversation); err != nil {
 		return nil, err
 	}
+	timing.End("conv", started, "")
 	tmpl := a.templateFor(view.Lang)
 	regions := regionSet{regionMode: newRegion(view.Mode())}
 	for _, name := range sessionRegions(view.Mode()) {
 		if name == regionBoard && view.HasBoard && view.BoardUnits != nil {
+			started := timing.Start()
 			regions[name] = view.BoardUnits.rendered(view.Theme).region
+			timing.End("theme", started, "")
 			continue
 		}
+		started := timing.Start()
 		var buf bytes.Buffer
 		if err := tmpl.ExecuteTemplate(&buf, "r-"+name, view); err != nil {
 			return nil, fmt.Errorf("dashboard region %s: %w", name, err)
 		}
 		regions[name] = newRegion(buf.String())
+		if name == regionEntries {
+			timing.End("conv", started, "")
+		}
+		if name == regionBoard {
+			timing.End("theme", started, "")
+		}
 	}
 	return regions, nil
 }

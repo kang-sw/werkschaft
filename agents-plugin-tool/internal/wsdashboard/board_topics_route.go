@@ -16,6 +16,9 @@ import (
 // what the session page shows, so it takes the page's own access rule. The
 // answer is revalidated by ETag and gzip-compressed when large.
 func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, replyID string) {
+	tw, tr, finish := beginServerTiming(w, r, "lock cadence render select total")
+	w, r = tw, tr
+	defer finish()
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -31,10 +34,13 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 		return
 	}
 	lang, _ := requestLang(r)
-	src := d.sessionPageSourceWith(replyID, lang, requestTheme(r), false)
-	page := d.cache.acquire(src.key)
+	src := d.sessionPageSourceWith(replyID, lang, requestTheme(r), false, requestTiming(r))
+	page := d.cache.acquire(src.key, requestTiming(r))
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)
+	timing := requestTiming(r)
+	started := timing.Start()
+	defer func() { timing.End("select", started, "") }()
 	status, raw := boardTopicsAnswer(pr, names)
 	switch status {
 	case http.StatusOK:
