@@ -53,6 +53,50 @@
     var portal = null, surface = null, bg = null, wrap = null, localParent = null, mountOptions = {};
     var active = true, swapping = false, yielded = false, ready = false, lost = false, failed = false, dead = false;
     var pendingFocus = null;
+    var mountedGroundId = "meadow", feedUnsubscribe = null, packUnsubscribe = null, releasePack = null;
+    var packGeneration = 0, packKey, appliedPack = null;
+    function keyOf(entry) { return entry ? entry.id + ":" + entry.layer + ":" + entry.rev : null; }
+    function releaseApplied() { if (releasePack) releasePack(); releasePack = null; }
+    function stopPacks() {
+      packGeneration++; packKey = undefined;
+      if (feedUnsubscribe) feedUnsubscribe(); feedUnsubscribe = null;
+      releaseApplied();
+    }
+    function syncPacks() {
+      if (!handle || !engaged()) { if (feedUnsubscribe) stopPacks(); return; }
+      var feed = W && W.WsShaderPackFeed;
+      if (!feed) return;
+      if (!packUnsubscribe) packUnsubscribe = handle.onShaderPackEvent(function (event) {
+        if (event.type === "committed" || event.type === "error" || event.type === "quarantine") appliedPack = keyOf(handle.getStats().pack);
+        if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
+        if (!appliedPack) releaseApplied();
+      });
+      if (!feedUnsubscribe) feedUnsubscribe = feed.subscribe(function (event) {
+        if (event.type === "catalog" || event.type === "revision" && event.event.id === mountedGroundId) syncPacks();
+      });
+      if (appliedPack && !releasePack) releasePack = feed.acquire();
+      var entry = feed.resolve("gallery", mountedGroundId);
+      if (entry === undefined) return;
+      var key = keyOf(entry);
+      if (key === packKey) return;
+      packKey = key;
+      var ticket = ++packGeneration, mounted = handle;
+      function current() { return !dead && handle === mounted && ticket === packGeneration; }
+      if (!entry) {
+        appliedPack = null; releaseApplied();
+        void mounted.setShaderPack(null);
+      } else if (key !== appliedPack) {
+        // Copy the identity: the feed mutates catalog entries on revision events.
+        Promise.resolve(feed.load(Object.assign({}, entry))).then(function (source) {
+          if (current()) return mounted.setShaderPack(source);
+        }).then(function (outcome) {
+          if (!current() || !outcome || !outcome.ok) return;
+          appliedPack = keyOf(mounted.getStats().pack);
+          if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
+          if (!appliedPack) releaseApplied();
+        }).catch(function () { /* Transport failure keeps the committed revision or safe scene. */ });
+      }
+    }
     var contextCreations = 0, mountCount = 0, generation = 0, lastNotice = "", coldSpan = null, stats = null;
     function element(tag, cls) { var e = D.createElement(tag); e.className = cls; return e; }
     function attr(e, name, value) { if (value) e.setAttribute(name, ""); else e.removeAttribute(name); }
@@ -159,6 +203,7 @@
     }
     function fail(reason) {
       failed = true; ready = false; lost = false; generation++; finishSpan();
+      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null;
       slots.forEach(function (s) {s.on = false;}); selected = null;
       if (handle) handle.dispose(); handle = null; mountedPromise = null; modulePromise = null;
       sync(); removeSurface(); notify();
@@ -182,6 +227,7 @@
           var j = jank(); if (j) coldSpan = j.begin("scenery", {op:"cold mount", event:options.reason || "launcher", reason:options.reason || "launcher", contextCount:contextCreations + 1});
           mountCount++; contextCreations++;
           var mounted = mod.mount({host:bg, t:options.t, reduced:!!(W && W.matchMedia && W.matchMedia("(prefers-reduced-motion: reduce)").matches),
+            groundId:options.groundId || "meadow",
             externalPresentation:true, asyncInit:true,
             onInitStage:function (stage, ms) {
               if (epoch !== generation || dead) return;
@@ -196,6 +242,7 @@
           if (!mounted) throw new Error("scenery-mount-failed");
           if (dead || epoch !== generation) { mounted.dispose(); return null; }
           handle = mounted;
+          mountedGroundId = options.groundId || "meadow";
           if (!mounted.isReady || mounted.isReady()) ready = true;
           if (selected && Object.prototype.hasOwnProperty.call(selected, "weather")) handle.applyWeatherState(selected.weather);
           sync(); return handle;
@@ -244,6 +291,7 @@
           theme:selected.theme, dragging:!!(selected.dragging || selected.dropOver), paused:!want});
         if (want) handle.setActive(true);
       }
+      syncPacks();
       if (shellPortal) { mirror(); if (portal) portal.hidden = !live; }
       else if (bg) {
         // Reattaching a launcher clears its host while retaining this renderer.
@@ -299,6 +347,7 @@
     function visibility() { sync(); }
     function dispose() {
       if (dead) return; dead = true; generation++; ready = false; finishSpan();
+      stopPacks(); if (packUnsubscribe) packUnsubscribe(); packUnsubscribe = null; appliedPack = null;
       if (handle) handle.dispose(); handle = null; mountedPromise = modulePromise = null;
       slots.clear(); removeSurface();
       selected = null;

@@ -43,6 +43,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-time-format.js",
 	"dashboard-convo-scroll.js",
 	"dashboard-jank.js",
+	"dashboard-shader-pack-feed.js",
 	"dashboard-scenery-manager.js",
 	"dashboard-frontend-dump-zip.js",
 	"dashboard-frontend-dump-collect.js",

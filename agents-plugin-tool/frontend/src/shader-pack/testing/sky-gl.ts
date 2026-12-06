@@ -1,8 +1,9 @@
 import { recordingGL } from "./recording-gl.ts";
+import type { RecordingOptions } from './recording-gl.ts';
 
 /** The sky saves/restores more shared GL state than the pack-only recorder. */
-export function recordingSkyGL() {
-  const recording = recordingGL();
+export function recordingSkyGL(options: RecordingOptions = {}) {
+  const recording = recordingGL(options);
   const extraNames = ["DRAW_FRAMEBUFFER_BINDING", "READ_FRAMEBUFFER_BINDING", "VIEWPORT", "SCISSOR_BOX",
     "VERTEX_ARRAY_BINDING", "COLOR_WRITEMASK", "DEPTH_WRITEMASK", "DEPTH_FUNC", "DRAW_FRAMEBUFFER", "READ_FRAMEBUFFER",
     "STENCIL_TEST", "RASTERIZER_DISCARD", "POLYGON_OFFSET_FILL", "SAMPLE_ALPHA_TO_COVERAGE", "SAMPLE_COVERAGE", "DITHER"];
@@ -13,7 +14,7 @@ export function recordingSkyGL() {
     if (key === "TEXTURE1") return target.TEXTURE0 + 1;
     if (typeof key === "string" && key in constants) return constants[key];
     if (key === "isEnabled") return (cap: number) => { recording.calls.push({ name: "isEnabled", args: [cap] }); return false; };
-    if (key === "framebufferTextureLayer" || key === "uniform3i") return (...args: unknown[]) => {
+    if (key === "framebufferTextureLayer" || key === "uniform3i" || key === 'clearDepth') return (...args: unknown[]) => {
       recording.calls.push({ name: key, args });
     };
     if (key === "getParameter") return (p: number) => {
@@ -29,5 +30,10 @@ export function recordingSkyGL() {
     };
     return Reflect.get(target, key);
   } });
-  return { ...recording, gl, canvas };
+  return { ...recording, gl, canvas,
+    get parallelComplete() { return recording.parallelComplete; },
+    set parallelComplete(value: boolean) { recording.parallelComplete = value; },
+    get contextLost() { return recording.contextLost; },
+    set contextLost(value: boolean) { recording.contextLost = value; },
+  };
 }
