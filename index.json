@@ -486,7 +486,14 @@
       "registered_at": "2026-12-06T03:36:58Z"
     },
     "261206-feat-account-shared-relay-mobile-approver-and-agent-mesh": {
-      "registered_at": "2026-12-06T02:15:22Z"
+      "registered_at": "2026-12-06T02:15:22Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T04:30:28Z"
+      }
     },
     "261206-feat-code-mode-shared-fs-and-raw-blobs": {
       "registered_at": "2026-12-06T02:31:56Z"
