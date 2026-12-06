@@ -13,6 +13,7 @@ import (
 )
 
 // Captured from the exact implementation base before ReturnShape was added.
+// The do entry and brief hash include its later optional trace argument.
 // Hashes pin every byte without duplicating the complete catalog and doc output.
 type returnDocBaseline struct {
 	Brief   string            `json:"brief_sha256"`

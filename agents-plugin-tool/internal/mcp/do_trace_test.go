@@ -1,0 +1,68 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestDoTracePolicy(t *testing.T) {
+	s, key := doTestServer(t)
+	for _, value := range []string{"null", "false", "0", `""`, "[]", "{}", "42"} {
+		for _, flag := range []any{nil, false, true} {
+			args := map[string]any{"session_key": key, "code": "ws.doc({tool:'do'}); return " + value + ";"}
+			if flag != nil {
+				args["trace"] = flag
+			}
+			resp := s.callTool(context.Background(), doRequest(json.RawMessage("1"), "do", args, nil))
+			text := doResponseText(resp)
+			if responseIsError(resp) || strings.Contains(text, "--- trace (") != (flag == true) {
+				t.Fatalf("value=%s trace=%v: %s", value, flag, text)
+			}
+			got, _, _ := strings.Cut(text, "\n\n--- trace (")
+			if got != value {
+				t.Fatalf("value=%s got=%s", value, got)
+			}
+			if flag == true && !strings.Contains(text, "L1 doc ok") {
+				t.Fatal(text)
+			}
+		}
+	}
+	for _, code := range []string{
+		"ws.doc({tool:'do'});",
+		"ws.doc({tool:'do'}); return undefined;",
+		"throw new Error('failure');",
+		"ws.missing(); return 1;",
+		"try { ws.todo.check({key:'missing-trace-policy',status:'done'}); } catch(e) {} return 1;",
+	} {
+		text := doResponseText(runDo(t, s, key, code))
+		if !strings.Contains(text, "--- trace (") {
+			t.Fatalf("%s: %s", code, text)
+		}
+	}
+}
+
+func TestDoTraceSchemaAndDoc(t *testing.T) {
+	schema := toolInputSchema("do")
+	prop := catalogSchemaMap(schema["properties"].(map[string]any)["trace"])
+	if prop["type"] != "boolean" {
+		t.Fatalf("trace schema: %#v", prop)
+	}
+	for _, required := range schemaStringList(schema["required"]) {
+		if required == "trace" {
+			t.Fatal("trace must be optional")
+		}
+	}
+	for _, tool := range tools() {
+		if tool["name"] != "do" {
+			continue
+		}
+		detail, ok := ToolCatalogDetailForTool(tool, BriefCatalogOptions{})
+		if !ok || !strings.Contains(detail.Signature, "trace?: boolean") {
+			t.Fatalf("doc: %+v", detail)
+		}
+		return
+	}
+	t.Fatal("do missing from tools/list definitions")
+}

@@ -137,6 +137,8 @@ type TraceEntry struct {
 // RunOptions supplies script source, bindable dotted tool paths, and host hooks.
 // ToolPaths may contain aliases; StaticCheck must apply caller policy to both.
 type RunOptions struct {
+	// Trace includes the call trace even on clean success with a returned value.
+	Trace       bool
 	Blobs       map[string]string
 	StateBridge StateBridge
 	Code        string

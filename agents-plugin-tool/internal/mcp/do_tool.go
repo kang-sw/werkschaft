@@ -331,8 +331,10 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		stateBridge = &doStateBridge{server: s, callerKey: callerKey, caller: caller}
 	}
 	images := &doImages{}
+	trace, _ := args["trace"].(bool)
 	result := wsdo.Run(ctx, wsdo.RunOptions{
-		Code: code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
+		Trace: trace,
+		Code:  code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
 		StaticCheck: func(site wsdo.ToolCallSite) []string {
 			if site.ArgShape == wsdo.ArgInvalidLiteral {
 				return []string{site.ArgError}

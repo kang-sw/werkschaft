@@ -34,7 +34,7 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 			}
 			result.Formatted = FormatError(headerErr, result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
 		} else {
-			result.Formatted = FormatSuccess(result.Value, result.HasValue, result.Trace, result.TotalMS, l)
+			result.Formatted = formatSuccess(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, opts.Trace))
 		}
 	}()
 	total := 0

@@ -13,6 +13,10 @@ import (
 
 // FormatSuccess renders the return value followed by a bounded call trace.
 func FormatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits) string {
+	return formatSuccess(val, hasVal, trace, totalMS, limits, true)
+}
+
+func formatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool) string {
 	result := "(ok)"
 	if v, ok := val.(goja.Value); ok {
 		if goja.IsUndefined(v) {
@@ -35,7 +39,7 @@ func FormatSuccess(val any, hasVal bool, trace []TraceEntry, totalMS int64, limi
 		}
 		result = compact.String()
 	}
-	return formatResponse(result, trace, totalMS, limits)
+	return formatResponse(result, trace, totalMS, limits, includeTrace)
 }
 
 // FormatError retains the primary error, secondary cleanup failure and static
@@ -54,10 +58,10 @@ func FormatError(err error, secondary error, diagnostics []Diagnostic, trace []T
 	for _, d := range diagnostics {
 		fmt.Fprintf(&b, "\nL%d %s", d.Line, formatOneLine(d.Message))
 	}
-	return formatResponse(b.String(), trace, totalMS, limits)
+	return formatResponse(b.String(), trace, totalMS, limits, true)
 }
 
-func formatResponse(result string, trace []TraceEntry, totalMS int64, limits Limits) string {
+func formatResponse(result string, trace []TraceEntry, totalMS int64, limits Limits, includeTrace bool) string {
 	limits = normalizeLimits(limits)
 	total, ret := limits.MaxTotalBytes, limits.MaxReturnBytes
 	if total < 0 {
@@ -70,6 +74,9 @@ func formatResponse(result string, trace []TraceEntry, totalMS int64, limits Lim
 		ret = total
 	}
 	result = formatTruncate(result, ret)
+	if !includeTrace {
+		return result
+	}
 	header := fmt.Sprintf("\n\n--- trace (%d calls, %dms) ---", len(trace), totalMS)
 	remaining := total - len(result)
 	if len(header) > remaining {
@@ -147,4 +154,18 @@ func formatUTF8Prefix(s string, budget int) string {
 		budget--
 	}
 	return s[:budget]
+}
+
+// retainTrace preserves diagnostics even when a script catches a failed call
+// and returns a value. Summaries of successful calls are ordinary output.
+func retainTrace(result Result, requested bool) bool {
+	if requested || !result.HasValue || result.Err != nil || result.PrimaryErr != nil || result.SecondaryFinallyErr != nil || result.StaticRefused || len(result.StaticDiagnostics) > 0 {
+		return true
+	}
+	for _, entry := range result.Trace {
+		if !entry.OK || entry.Finally {
+			return true
+		}
+	}
+	return false
 }
