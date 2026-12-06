@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko" data-mode="rig-studio" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rig Studio Wave 2 · 뷰 전용 목업 · Werkschaft</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="rs-app" id="app" data-theme="dark">
+  <header class="rs-top">
+    <span class="rs-pack-pill"><span class="rs-live-dot rs-live-on"></span><span class="rs-pack-name">desk-companion</span><span class="rs-pack-badge">vrm</span><span class="rs-chev">▾</span></span>
+    <span class="rs-ctx"><span class="rs-focus-name">desk_reach_laptop</span><span class="rs-fmt">clip/v2</span></span>
+    <span class="rs-note">Wave 2 · 뷰/포즈 피드백 전용 — 속성 폼·CRUD 없음 (AI 에이전트가 JSON 편집)</span>
+    <div class="rs-grow"></div>
+    <button class="rs-ib" id="btnTheme" type="button" title="테마 전환 (다크/라이트)" aria-label="테마 전환">◐</button>
+  </header>
+
+  <div class="w2-loading" id="loading" role="status">클립 불러오는 중…</div>
+  <div class="w2-error" id="error" role="alert" hidden><span id="errText"></span><button class="rs-btn" id="btnRetry" type="button">다시 시도</button></div>
+
+  <main class="w2-main" id="main" hidden>
+    <div class="w2-vprow">
+      <section class="w2-viewport" id="vp" aria-label="3D 뷰포트 (시뮬레이션)">
+        <div class="rs-vp-bar" role="toolbar" aria-label="뷰포트 도구">
+          <div class="rs-seg" role="group" aria-label="변환">
+            <button type="button" aria-pressed="true">회전<kbd>E</kbd></button>
+            <button type="button" aria-pressed="false">이동<kbd>W</kbd></button>
+          </div>
+          <button class="rs-btn" type="button">로컬</button>
+          <span class="rs-grow"></span>
+          <div class="w2-onion" id="onion" role="group" aria-label="어니언스킨">
+            <button class="rs-btn rs-tog" id="onionToggle" type="button" aria-pressed="true" title="어니언스킨 켜기/끄기">
+              <svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true"><circle cx="5" cy="7" r="3.2"/><circle cx="9" cy="7" r="3.2"/></svg>
+              <span class="rs-lbl">어니언스킨</span>
+            </button>
+            <div class="rs-seg" id="onionPreset" role="group" aria-label="어니언스킨 프리셋">
+              <button type="button" data-p="off">OFF</button>
+              <button type="button" data-p="pm1">±1f</button>
+              <button type="button" data-p="pm2">±2f</button>
+              <button type="button" data-p="prev">이전만</button>
+            </div>
+            <label class="w2-range" title="불투명도"><span>투명도</span><input id="onionOpacity" type="range" min="10" max="90" value="50"><b id="onionOpVal">50%</b></label>
+            <div class="rs-seg" id="onionStep" role="group" aria-label="프레임 간격">
+              <button type="button" data-s="1">×1</button>
+              <button type="button" data-s="3">×3</button>
+              <button type="button" data-s="6">×6</button>
+            </div>
+          </div>
+        </div>
+        <svg class="w2-stage" id="stage" viewBox="0 0 480 440" preserveAspectRatio="xMidYMid meet" aria-label="포즈 미리보기"></svg>
+        <div class="w2-legend" id="legend" aria-hidden="true"><i class="past"></i>이전 포즈 <i class="next"></i>다음 포즈 <i class="hdl"></i>IK 핸들</div>
+        <div class="rs-hint" id="hint"></div>
+        <div class="rs-toast" id="toast" role="status" aria-live="polite"></div>
+      </section>
+
+      <aside class="w2-insp" id="insp" aria-label="Active Now (읽기 전용)">
+        <header class="w2-insp-h">
+          <h2>Active Now</h2><span class="w2-ro">읽기 전용</span>
+          <span class="rs-grow"></span>
+          <span class="w2-tchip" id="inspTime">@0.00s</span>
+        </header>
+        <div class="w2-insp-scroll" id="inspBody"></div>
+        <footer class="w2-insp-f">속성 값·큐 추가/삭제는 우측 에이전트 채팅에서 요청하세요. 여기서는 3D 핸들 포징만 합니다.</footer>
+      </aside>
+    </div>
+
+    <section class="w2-drawer" id="drawer" aria-label="타임라인 드로어">
+      <div class="rs-drawer-bar">
+        <div class="rs-seg" role="tablist">
+          <button type="button" role="tab" aria-selected="true" class="rs-on">타임라인</button>
+          <button type="button" role="tab" aria-selected="false" disabled>캘리브레이션</button>
+          <button type="button" role="tab" aria-selected="false" disabled>상태머신</button>
+        </div>
+        <span class="rs-grow"></span>
+        <div class="rs-transport">
+          <button class="rs-ib rs-play" id="btnPlay" type="button" title="재생/일시정지 (Space)" aria-label="재생/일시정지">▶</button>
+          <button class="rs-ib" id="btnPrev" type="button" title="이전 프레임 (←)" aria-label="이전 프레임">⏴</button>
+          <button class="rs-ib" id="btnNext" type="button" title="다음 프레임 (→)" aria-label="다음 프레임">⏵</button>
+          <span class="rs-tl-time" id="tlTime"></span>
+        </div>
+        <span class="rs-grow"></span>
+        <div class="rs-seg" id="snapSeg" role="group" aria-label="프레임 스냅">
+          <span class="rs-seg-lbl">스냅</span>
+          <button type="button" data-fps="30">30fps</button>
+          <button type="button" data-fps="60">60fps</button>
+          <button type="button" data-fps="0">자유</button>
+        </div>
+      </div>
+      <div class="w2-tl" id="tl">
+        <div class="w2-tl-labels" id="tlLabels"></div>
+        <div class="w2-grid" id="grid">
+          <div class="w2-ruler" id="ruler"></div>
+          <div class="w2-lanes" id="lanes"></div>
+          <div class="w2-playhead" id="playhead"><span class="w2-flag" id="flag"></span></div>
+        </div>
+      </div>
+      <div class="w2-key" aria-hidden="true">
+        <span><i class="k-dia"></i>시작 키프레임</span>
+        <span><i class="k-dur"></i>dur 구간 (끝 = 이징 꼬리)</span>
+        <span><i class="k-hold"></i>꺼질 때까지 유지</span>
+        <span><i class="k-osc"></i>osc 구동</span>
+        <span><i class="k-lock"></i>상위 잠금</span>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="./mock-api.js"></script>
+<script src="./stage.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
