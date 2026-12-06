@@ -226,10 +226,19 @@ function invalidate(flags, sync) {
   dirty |= flags || GEOMETRY;
   if (sync && !depth && !inFlush) runFrame(); else schedule();
 }
-// ResizeObserver records inputs only. Coalesce geometry writes in the next
-// animation frame, outside observer delivery, to avoid layout feedback loops.
+// Leave observer callbacks before correcting geometry, but land before paint.
+// One microtask composes card and viewport deliveries without an extra frame.
+var settleQueued = null;
 function settle() {
-  settling = true; schedule();
+  if (settleQueued === gen) return;
+  var g = gen;
+  settleQueued = g;
+  queueMicrotask(() => {
+    if (settleQueued === g) settleQueued = null;
+    if (g !== gen || isDead(true)) return;
+    if (depth || inFlush) { schedule(); return; }
+    settling = true; runFrame();
+  });
 }
 function recordCardSizes(entries, g) {
   if (g !== gen || isDead(true) || !entries) return;

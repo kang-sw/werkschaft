@@ -8,6 +8,8 @@ test('held badge and admitted headers stay still; resize deliveries never write 
   const f = await open({width:1440,height:900});
   const {page} = f;
   try {
+    await page.evaluate(() => { document.querySelector('#topic-2 .spacer').style.height='700px'; });
+    await frames(page,4);
     await landed(page, 2);
     await reading(page, '#read-2');
     await page.addScriptTag({path:path.join(__dirname,'../../wswhiteboard/assets/rail.js')});
@@ -31,14 +33,29 @@ test('held badge and admitted headers stay still; resize deliveries never write 
     const state = await page.evaluate(() => {
       const head=idleHead, stuck=head.classList.contains('wb-stuck'), top=head.style.getPropertyValue('--wb-rail-top');
       const fragment=__fixture.html(), next=fragment.querySelector('#topic-2');
+      next.querySelector('.spacer').style.height='700px';
       next.dataset.th='idle-update';next.querySelector('.tname').textContent='Updated title';
       __fixture.update(Array.from(fragment.childNodes).map(n=>n.outerHTML||n.textContent).join(''),'idle-update');
       return {same:document.querySelector('#topic-2 .tophead')===head,stuck,after:head.classList.contains('wb-stuck'),top,nextTop:head.style.getPropertyValue('--wb-rail-top'),title:head.querySelector('.tname').textContent};
     });
-    assert.equal(state.same,true);assert.equal(state.stuck,true);assert.equal(state.after,true);
+    assert.equal(state.same,true);assert.equal(state.stuck,true,JSON.stringify(state));assert.equal(state.after,true);
     assert.equal(state.nextTop,state.top);assert.equal(state.title,'Updated title');
     await frames(page,4);
     assert.ok(Math.abs(await position(page,'#read-2')-base)<=1);
+    const graft = await page.evaluate(() => {
+      const live = document.getElementById('topic-2'), head = live.querySelector('.tophead');
+      const title = head.querySelector('.tname');
+      const frame = __fixture.frame('#topic-2','topic:topic-2','doc');
+      const fragment = __fixture.html(), next = fragment.querySelector('#topic-2');
+      next.replaceChildren(...Array.from(live.childNodes).map(n=>n.cloneNode(true)));
+      next.dataset.th='idle-graft';
+      __fixture.update(Array.from(fragment.childNodes).map(n=>n.outerHTML||n.textContent).join(''),'idle-graft');
+      return {section:document.getElementById('topic-2')===live,head:live.querySelector('.tophead')===head,
+        title:head.querySelector('.tname')===title,stuck:head.classList.contains('wb-stuck'),
+        top:head.style.getPropertyValue('--wb-rail-top')};
+    });
+    assert.deepEqual(graft,{section:true,head:true,title:true,stuck:true,top:state.top});
+    await frames(page,4);
     await page.evaluate(async () => {
       __ro.length=0;
       for(let i=0;i<12;i++) {

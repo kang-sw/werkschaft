@@ -89,6 +89,11 @@ El.prototype = {
     for (var n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n;
     return null;
   },
+  querySelector: function (sel) {
+    var direct = sel.indexOf(":scope > ") === 0;
+    if (direct) sel = sel.slice(9);
+    return (direct ? this.childNodes : walk(this, [])).filter(function (n) { return n.matches(sel); })[0] || null;
+  },
   matches: function (sel) {
     if (SEL[sel]) return SEL[sel](this);
     if (!/^\.[\w-]+$/.test(sel)) throw new Error("selector not modelled: " + sel);
@@ -98,6 +103,8 @@ El.prototype = {
 };
 function walk(root, out) { root.childNodes.forEach(function (c) { out.push(c); walk(c, out); }); return out; }
 var SEL = {
+  ".tophead": function (n) { return n.classList.contains("tophead"); },
+  ":scope > .tophead": function (n) { return n.classList.contains("tophead"); },
   "div.doc-frame[data-srcdoc]": function (n) { return n.tagName === "DIV" && n.classList.contains("doc-frame") && n.hasAttribute("data-srcdoc"); },
   "iframe.doc-frame[data-srcdoc]": function (n) { return n.tagName === "IFRAME" && n.classList.contains("doc-frame") && n.hasAttribute("data-srcdoc"); },
   "div.doc-frame[data-srcdoc], div.doc-frame[data-mockup-src]": function (n) { return n.tagName === "DIV" && n.classList.contains("doc-frame") && (n.hasAttribute("data-srcdoc") || n.hasAttribute("data-mockup-src")); },
@@ -159,7 +166,7 @@ func TestBoardFramesMountLazily(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
+	src := dashboardFuncs(t, "keepTopicHead", "boardBands", "frameNear", "frameShown", "mountFrame", "mountFrames", "frameToggle", "isPeer", "isPanel", "openKey", "restoreOpenOne", "restoreOpen", "boardJump", "frameGraft", "frameNext")
 	runNode(t, "lazy frame mount", frameDOM+src+`
 var openState = {}, PEER_KEY = "p.";
 doc.body = { classList: { contains: function () { return false; } } };

@@ -114,7 +114,7 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     assert.equal(await page.evaluate(()=>__writes.length),0,'duplicate height/RO cannot count the delta twice');
   }));
 
-  for(const late of [false,true])test(label+(late?' long after landing':' right after landing')+' Mermaid/image growth, synchronous RO and no painted displaced reading frame',()=>board(viewport,async page=>{
+  for(const late of [false,true])test(label+(late?' long after landing':' right after landing')+' Mermaid/image growth, queued RO and stable reading',()=>board(viewport,async page=>{
     await page.evaluate(()=>{
       const pre=document.createElement('pre');pre.className='mermaid';pre.textContent='graph TD; A[Start] --> B[Late render];';
       document.querySelector('#topic-2 .before').appendChild(pre);
@@ -126,19 +126,15 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       window.__paintStop=false;
       function check(stamp){if(__paintStop)return;__paint.push({y:document.querySelector('#read-2').getBoundingClientRect().top,stamp});requestAnimationFrame(check);}
       requestAnimationFrame(check);
-      // Style-only growth bypasses the reading MutationObserver and forces
-      // the actual card ResizeObserver to settle synchronously before paint.
+      // Style-only growth bypasses the reading MutationObserver; the card
+      // ResizeObserver must queue its correction outside delivery.
       document.querySelector('#topic-2 .spacer').style.height='187px';
     });
     await frames(page,8);
     close(await position(page,'#read-2'),base,'RO-only growth preserves reading');
     const mermaid=await page.evaluate(()=>{__paintStop=true;return {ro:__ro,paint:__paint,writes:__writes.map(w=>w.frame)};});
-    // Frame 1's card RO (after layout, before paint) runs the frame itself:
-    // paint[0] samples the unpainted pre-RO layout, the single correction
-    // lands inside that RO, and every later sample stays balanced.
-    const stamps=mermaid.paint.map(p=>p.stamp);
-    assert.equal(mermaid.ro.reduce((s,r)=>s+r.writes,0),1,'the card RO corrects synchronously, once: '+JSON.stringify(mermaid.ro));
-    assert.ok(mermaid.writes.length===1&&mermaid.writes[0]===stamps[0],'correction lands in Frame 1: '+JSON.stringify({writes:mermaid.writes,stamps:stamps.slice(0,4)}));
+    assert.equal(mermaid.ro.reduce((s,r)=>s+r.writes,0),0,'observer delivery never writes scrollTop');
+    assert.equal(mermaid.writes.length,1,'one queued correction');
     mermaid.paint.slice(1).forEach(p=>close(p.y,base,'paint opportunity remains balanced'));
     await page.evaluate(()=>{__writes=[];});
     await renderMermaid(page);
