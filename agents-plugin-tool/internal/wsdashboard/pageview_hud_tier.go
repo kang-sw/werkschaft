@@ -34,6 +34,29 @@ func hudTierEffort(e string) string {
 	return e
 }
 
+// Claude accepts family aliases on launch but reports versioned response IDs.
+// Only a bare family aliases a concrete ID: two pinned versions remain distinct.
+func hudTierModelsMatch(harness, a, b string) bool {
+	a = strings.ToLower(strings.TrimSpace(a))
+	b = strings.ToLower(strings.TrimSpace(b))
+	if a == b {
+		return true
+	}
+	if harness != "claude" {
+		return false
+	}
+	aliasMatches := func(alias, concrete string) bool {
+		switch alias {
+		case "haiku", "sonnet", "opus":
+		default:
+			return false
+		}
+		suffix, ok := strings.CutPrefix(concrete, "claude-"+alias+"-")
+		return ok && len(suffix) > 0 && suffix[0] >= '0' && suffix[0] <= '9'
+	}
+	return aliasMatches(a, b) || aliasMatches(b, a)
+}
+
 func resolveHUDTierRank(harness, model, effort string, cfg hudTierConfig) (string, string) {
 	harness = hudTierHarness(harness)
 	model = strings.TrimSpace(model)
@@ -41,7 +64,7 @@ func resolveHUDTierRank(harness, model, effort string, cfg hudTierConfig) (strin
 	if model == "" {
 		return "unknown", ""
 	}
-	sameModel := func(m string) bool { return strings.EqualFold(model, strings.TrimSpace(m)) }
+	sameModel := func(m string) bool { return hudTierModelsMatch(harness, model, m) }
 	for _, size := range hudTierSizes {
 		t := cfg.tiers[harness][size]
 		if sameModel(t.Model) && effort == hudTierEffort(t.Effort) {

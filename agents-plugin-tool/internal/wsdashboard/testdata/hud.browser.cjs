@@ -142,9 +142,82 @@ async function checkKeyedRebuild(frame) {
   assert.equal(result.animationName, 'ws-ring-chase', 'restored ring runs stepped chase');
 }
 
+async function checkTierOverflow(b) {
+      const { ctx, tab, frame, errors } = await openSession(b, 'depth', { width: 420, scheme: 'dark' });
+      const narrow = await frame.evaluate(() => {
+        const roots = document.querySelector('#agcompact .hud-roots');
+        const kids = document.querySelector('#agcompact .tree-kids');
+        const ov = document.querySelector('#agcompact .hud-overflow');
+        const orect = ov.getBoundingClientRect();
+        return {
+          rootsGap: getComputedStyle(roots).gap,
+          kidsGap: getComputedStyle(kids).gap,
+          kidsTop: getComputedStyle(kids).paddingTop,
+          overflowText: ov.textContent,
+          overflowH: Math.round(orect.height),
+          nodeCount: document.querySelectorAll('#agcompact .hud-node').length
+        };
+      });
+      assert.deepEqual(narrow, { rootsGap: '7px', kidsGap: '5px', kidsTop: '9px', overflowText: '+2', overflowH: 12, nodeCount: 4 });
+      // Exercise the actual keyed HUD renderer, including the status badge,
+      // a three-digit depth count, all medals, both themes, and idle opacity.
+      for (const theme of ['dark', 'light']) {
+        await chooseTheme(tab, frame, theme);
+        const checks = await frame.evaluate(() => {
+          const tree = document.getElementById('r-tree');
+          const carrier = tree.querySelector('.ag-hud-data');
+          const data = JSON.parse(carrier.textContent);
+          let target;
+          const walk = nodes => nodes.forEach(n => { if (n.overflow) target = n; walk(n.children || []); });
+          walk(data.roots);
+          document.querySelectorAll("#agcompact .hud-node").forEach(btn => { btn.style.transition = "none"; });
+          const results = [];
+          for (const state of ['failed', 'permission', 'idle']) {
+            for (const rank of ['small', 'medium', 'large', 'xlarge', 'unknown']) {
+              target.state = state; target.tierRank = rank; target.overflow = 123;
+              carrier.textContent = JSON.stringify(data);
+              window.wsHud.project(tree, document.getElementById('agcompact'), document.getElementById('agidle'), document.getElementById('agpop'), () => {});
+              const btn = document.querySelector(`#agcompact .hud-node[data-id="${target.id}"]`);
+              const medal = btn.querySelector('.hud-tier-insignia');
+              const overflow = btn.parentElement.querySelector('.hud-overflow');
+              const rect = e => e.getBoundingClientRect();
+              const m = rect(medal), o = rect(overflow), tile = rect(btn);
+              const disjoint = (a, b, halo = 0) => a.right + halo <= b.left || b.right + halo <= a.left || a.bottom + halo <= b.top || b.bottom + halo <= a.top;
+              const badge = btn.querySelector('.hud-badge');
+              const close = btn.parentElement.querySelector('.hud-close');
+              results.push({ state, rank,
+                clear: disjoint(o, m, 3),
+                badgeClear: !badge || disjoint(o, rect(badge)),
+                closeClear: !close || disjoint(o, rect(close)),
+                corner: Math.abs(m.right - tile.right - 2) < .1 && Math.abs(m.bottom - tile.bottom - 2) < .1,
+                glyph: medal.querySelector('circle') !== null,
+                opacity: getComputedStyle(btn).opacity,
+                count: overflow.textContent
+              });
+            }
+          }
+          return results;
+        });
+        for (const c of checks) {
+          assert(c.clear && c.badgeClear && c.closeClear && c.corner && c.glyph, `${theme} overflow/medal collision: ${JSON.stringify(c)}`);
+          assert.equal(c.count, '+123');
+          if (c.state === 'idle') assert.equal(c.opacity, '0.42');
+        }
+      }
+      if (shots) await tab.screenshot({ path: `${shots}/narrow-depth4-dark.png` });
+      assert.deepEqual(errors, []);
+      await ctx.close();
+}
+
 (async () => {
   const b = await chromium.launch();
   try {
+    if (process.env.HUD_TIER_ONLY === '1') {
+      await checkTierOverflow(b);
+      console.log('HUD tier overflow browser acceptance ok: 30 theme/state/rank combinations');
+      return;
+    }
+
     // 1. Dark & Light themes + 12-agent 3-level geometry & computed-style checks
     for (const scheme of ['dark', 'light']) {
       const { ctx, tab, frame, errors } = await openSession(b, 'heavy', { width: 1280, scheme: scheme === 'dark' ? 'light' : 'dark' });
@@ -406,28 +479,7 @@ async function checkKeyedRebuild(frame) {
       await ctx.close();
     }
 
-    // 2. Depth-4 cap +2 overflow chip & narrow 420px spacing
-    {
-      const { ctx, tab, frame, errors } = await openSession(b, 'depth', { width: 420, scheme: 'dark' });
-      const narrow = await frame.evaluate(() => {
-        const roots = document.querySelector('#agcompact .hud-roots');
-        const kids = document.querySelector('#agcompact .tree-kids');
-        const ov = document.querySelector('#agcompact .hud-overflow');
-        const orect = ov.getBoundingClientRect();
-        return {
-          rootsGap: getComputedStyle(roots).gap,
-          kidsGap: getComputedStyle(kids).gap,
-          kidsTop: getComputedStyle(kids).paddingTop,
-          overflowText: ov.textContent,
-          overflowH: Math.round(orect.height),
-          nodeCount: document.querySelectorAll('#agcompact .hud-node').length
-        };
-      });
-      assert.deepEqual(narrow, { rootsGap: '7px', kidsGap: '5px', kidsTop: '9px', overflowText: '+2', overflowH: 12, nodeCount: 4 });
-      if (shots) await tab.screenshot({ path: `${shots}/narrow-depth4-dark.png` });
-      assert.deepEqual(errors, []);
-      await ctx.close();
-    }
+    await checkTierOverflow(b);
 
     // 3. Wide fan-out (14 direct) horizontal scroll inside #agisland
     {

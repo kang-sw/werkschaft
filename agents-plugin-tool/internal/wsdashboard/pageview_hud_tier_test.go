@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -143,5 +144,46 @@ func TestHUDTierRegisteredRoot(t *testing.T) {
 	})
 	if nodes[0].TierRank != "small" || nodes[0].Children[0].TierRank != "large" {
 		t.Fatalf("root isolation: %+v", nodes)
+	}
+}
+
+func TestHUDTierObservedClaudeProjection(t *testing.T) {
+	cfg := loadHUDTierConfig(wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()})
+	for _, tc := range []struct{ model, effort, rank string }{
+		{"claude-sonnet-4-6", "high", "large"},
+		{"claude-sonnet-4-6", "medium", "medium"},
+		{"claude-haiku-4-5", "high", "small"},
+		{"claude-opus-4-6", "high", "xlarge"},
+		{"claude-haiku-4-5", "", "small"},
+		{"claude-sonnet-4-6", "", "unknown"},
+		{"claude-haiku-4-5", "low", "unknown"},
+		{"claude-opus-4-6", "max", "unknown"},
+	} {
+		t.Run(tc.model+tc.effort, func(t *testing.T) {
+			snap := liveSnap(testNow, wslive.Lead{}, wslive.Agent{ID: "observed", Harness: "claude", Model: "stale-request", Effort: tc.effort, Status: wslive.StatusRunning, Observed: &wslive.ObservedModel{Current: wslive.ModelObservation{Model: tc.model}}})
+			v := buildSessionView(pageInputs{Session: liveSession("self", "/p", testNow), Snapshot: snap, Now: testNow, Lookup: lookupOf(nil, nil)})
+			c := hudTierCache{entries: map[string]*hudTierEntry{"/p": {cfg: cfg, next: testNow.Add(time.Minute)}}}
+			c.project(v.Tree.HUD.Roots, "/p", wsconfig.Options{}, testNow, nil)
+			if len(v.Tree.HUD.Roots) != 1 {
+				t.Fatalf("roots: %+v", v.Tree.HUD.Roots)
+			}
+			n := v.Tree.HUD.Roots[0]
+			if n.Model != tc.model || n.TierRank != tc.rank {
+				t.Fatalf("projected: %+v", n)
+			}
+		})
+	}
+	// Overrides retain effort distinctions and take precedence over a bundle alias.
+	cfg.tiers["claude"]["small"] = wsconfig.AgentTier{Model: "claude-opus-4-6", Effort: "max"}
+	cfg.routing = wsconfig.TierRouting{Bundles: map[string]wsconfig.TierBundle{"work": {Harness: "claude", Model: "opus", Effort: "max"}}}
+	if r, s := resolveHUDTierRank("claude", "claude-opus-4-6", "max", cfg); r != "small" || s != "claude.small" {
+		t.Fatalf("override priority: %s %s", r, s)
+	}
+	delete(cfg.tiers["claude"], "small")
+	if r, s := resolveHUDTierRank("claude", "claude-opus-4-6", "max", cfg); r != "small" || s != "bundle:work" {
+		t.Fatalf("bundle alias: %s %s", r, s)
+	}
+	if hudTierModelsMatch("claude", "claude-sonnet-4-5", "claude-sonnet-4-6") || hudTierModelsMatch("codex", "sonnet", "claude-sonnet-4-6") {
+		t.Fatal("concrete or harness identity collapsed")
 	}
 }

@@ -158,7 +158,11 @@ func TestAgentBadgePopoverBrowser(t *testing.T) {
 	}
 }
 
-func TestHUDOrgChartBrowser(t *testing.T) {
+func TestHUDOrgChartBrowser(t *testing.T) { runHUDOrgChartBrowser(t, false) }
+
+func TestHUDTierOverflowBrowser(t *testing.T) { runHUDOrgChartBrowser(t, true) }
+
+func runHUDOrgChartBrowser(t *testing.T, tierOnly bool) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -355,6 +359,9 @@ func TestHUDOrgChartBrowser(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/hud.browser.cjs")
 	cmd.Env = append(os.Environ(), "HUD_BASE="+f.base, "HUD_SWITCH="+switcher.URL, "HUD_MOCKUP="+mockupPath, "HUD_SHOTS="+os.Getenv("WS_HUD_SHOTS"))
+	if tierOnly {
+		cmd.Env = append(cmd.Env, "HUD_TIER_ONLY=1")
+	}
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
