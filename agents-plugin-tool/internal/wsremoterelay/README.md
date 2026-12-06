@@ -671,6 +671,9 @@ acceptance outcome against a verified roster. Mesh cases live in
 - mesh send and receive between two members;
 - refusal for a non-member and for a revoked host;
 - a pause that blocks sends, emits `mesh_paused` and drops queued envelopes;
+- a pause, then a resume, while the destination is disconnected: on
+  reconnect the destination first receives `mesh_resumed` with the newer
+  record, then nothing is replayed for the purged envelopes;
 - queue replay after reconnect, with per-source `after` and `gap_detected`;
 - token isolation: `/v1/mesh/ws` derives the host from the token alone, so
   host A's token reaches only A's inbox. That token gets 401 on host B's
