@@ -1,0 +1,1 @@
+{"schema":"ws-shader-pack/v1","id":"sample","name":"Sample","slots":["companionStage"],"passes":[{"id":"out","type":"mesh","frag":"main.glsl","target":"screen","vert":"main.glsl","topology":"points","topologyParams":{"count":16385}}]}

@@ -147,12 +147,16 @@ func (s *ExtensionStore) writeLocalRegistryLocked(r *localExtensionRegistry, ent
 	return nil
 }
 func normalizeLocalExtensionDir(rawPath string, paths extensionInstallPaths) (string, error) {
+	return normalizeLocalDataDir(rawPath, []string{paths.extensions, paths.staging}, "local extension path", "managed extension directories")
+}
+
+func normalizeLocalDataDir(rawPath string, excludedRoots []string, noun, managed string) (string, error) {
 	if len(rawPath) > 4096 {
-		return "", errors.New("local extension path exceeds 4096 bytes")
+		return "", fmt.Errorf("%s exceeds 4096 bytes", noun)
 	}
 	rawPath = strings.Trim(rawPath, " ")
 	bad := func() (string, error) {
-		return "", errors.New("local extension path must be an absolute local directory outside managed extension directories")
+		return "", fmt.Errorf("%s must be an absolute local directory outside %s", noun, managed)
 	}
 	if strings.TrimSpace(rawPath) == "" || !utf8.ValidString(rawPath) || len(rawPath) > 4096 || localExtensionScheme.MatchString(rawPath) || strings.Contains(rawPath, "://") || strings.HasPrefix(rawPath, `\`) || strings.HasPrefix(rawPath, "//") || !filepath.IsAbs(rawPath) {
 		return bad()
@@ -180,7 +184,7 @@ func normalizeLocalExtensionDir(rawPath string, paths extensionInstallPaths) (st
 	if info.Mode().Type() != fs.ModeDir {
 		return bad()
 	}
-	for _, root := range []string{paths.extensions, paths.staging} {
+	for _, root := range excludedRoots {
 		root, _ = filepath.Abs(root)
 		// Resolve existing ancestors too when the excluded directory is not created yet.
 		tail := []string{}

@@ -1,0 +1,1 @@
+{"schema":"ws-shader-pack/v1","id":"sample","name":"Sample","slots":["companionStage"],"passes":[{"id":"out","type":"composite","frag":"main.glsl","lifecycle":{"mode":"on-change","watch":[{"var":"time","epsilon":0}],"cooldownMs":600000}}],"signals":[{"name":"s","type":"latch","trigger":"time","durationMs":600000}]}

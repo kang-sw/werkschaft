@@ -1,0 +1,1 @@
+{"schema":"ws-shader-pack/v1","id":"sample","name":"Sample","slots":["companionStage"],"passes":[{"id":"out","type":"composite","frag":"main.glsl"}],"camera":{"companionStage":{"source":"offset","altitudeKnots":[[0,0],[1,1]]}}}

@@ -6,7 +6,9 @@ import { defaultGroundRegistry, DEFAULT_GROUND_ID } from './ground-registry.ts';
 import type { GroundRegistry } from './ground-registry.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import { resolveArchetype } from './sky-presets.ts';
-import type { SceneryMountOptions, SceneryHostHandle, SceneryHostStats, WeatherStatePayload, SceneryPresentation, SceneryInitStats } from './types.ts';
+import { createSceneryPackHost } from './pack-host.ts';
+import { canvasFrameCost } from '../shader-pack/canvas-frame-cost.ts';
+import type { GroundFrameInput, SceneryMountOptions, SceneryHostHandle, SceneryHostStats, WeatherStatePayload, SceneryPresentation, SceneryInitStats } from './types.ts';
 
 export interface HostOptions extends SceneryMountOptions {
   registry?: GroundRegistry;
@@ -37,8 +39,10 @@ export function mount(options: HostOptions): SceneryHostHandle {
   const mql = win?.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   let reduced = options.reduced ?? mql?.matches ?? false;
   let yaw = 0, pitch = 0, targetYaw = 0, targetPitch = 0;
+  const input: GroundFrameInput = { dt: 0, elapsed: 0, width: 1, height: 1,
+    pointerX: .5, pointerY: .5, pointerActive: false, dragging: false, reducedMotion: reduced };
   let pointerAttached = false;
-  const center = () => { targetYaw = 0; targetPitch = 0; };
+  const center = () => { targetYaw = 0; targetPitch = 0; input.pointerX = .5; input.pointerY = .5; input.pointerActive = false; };
   const dragging = () => external ? !!presentation.dragging : doc.documentElement.hasAttribute('data-bdrag');
   const pointerMove = (event: Event) => {
     if (reduced || !visible() || dragging()) { center(); return; }
@@ -50,6 +54,9 @@ export function mount(options: HostOptions): SceneryHostHandle {
     if (reduced || dragging() || nx === null || ny === null) { center(); return; }
     targetYaw = clamp(Number.isNaN(nx) ? 0 : nx, -1, 1) * 3 * DEG;
     targetPitch = clamp(Number.isNaN(ny) ? 0 : ny, -1, 1) * 1.8 * DEG;
+    input.pointerX = clamp(Number.isNaN(nx) ? 0 : nx, -1, 1) * .5 + .5;
+    input.pointerY = clamp(Number.isNaN(ny) ? 0 : ny, -1, 1) * .5 + .5;
+    input.pointerActive = true;
     // Mark recent pointer interaction for active 30/6fps pacing without waking a suspended loop.
     lastActivityMs = clock; idle = false; lastSlot = -1;
   }
@@ -87,6 +94,13 @@ export function mount(options: HostOptions): SceneryHostHandle {
   } catch { /* Context acquisition can throw when hardware acceleration is unavailable. */ }
   let sky: ReturnType<typeof createSkyBase> | undefined;
   let ground: ReturnType<GroundRegistry['create']> | undefined;
+  let packDirty = false;
+  const frameCostHook = canvasFrameCost(canvas);
+  const packs = createSceneryPackHost(() => {
+    packDirty = true;
+    lastSlot = -1;
+    if (visible()) schedule();
+  }, frameCostHook);
   const cleanup: (() => void)[] = [];
   function stop() {
     if (pending !== null) cancel?.(pending);
@@ -131,9 +145,10 @@ export function mount(options: HostOptions): SceneryHostHandle {
   }
   function getStats(): SceneryHostStats {
     const s = state();
-    return { frames, fpsMode: visible() && !reduced ? (idle ? 6 : 30) : 0, idle, seed: s.seed,
-      archetype: resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'), width, height };
+    return { frames, fpsMode: visible() && (!reduced || packs.pending()) ? fpsMode() : 0, idle, seed: s.seed,
+      archetype: resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'), width, height, pack: packs.pack() };
   }
+  function fpsMode() { const cadence = packs.cadence(); return Math.max(idle ? 6 : 30, cadence?.active ? cadence.fps : 0); }
   Object.defineProperty(canvas, '__wsSceneryStats', { configurable: true, get: getStats });
   let stats: SceneryInitStats = emptyStats();
   function emptyStats(): SceneryInitStats {
@@ -175,6 +190,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       sky.applyWeatherState({ ...s.weatherState, seed: s.seed, archetype: s.archetype });
       sky.setRuntimeBlend(s); appliedSeed = s.seed; weatherDirty = false;
       ready = true; current.ready = true; current.totalInitMs = performance.now() - startedAt;
+      packs.ensure(context, sky);
       attributes();
       if (restoring) options.onContextRestored?.(getInitStats());
       options.onReady?.(getInitStats());
@@ -220,6 +236,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   }
   function render(dt: number) {
     if (!gl || !sky || !ground) return;
+    packDirty = false;
     let dpr = Math.min(win?.devicePixelRatio || 1, 1.25);
     dpr *= Math.min(1, Math.sqrt(2_100_000 / (width * height * dpr * dpr)));
     const w = Math.max(1, Math.floor(width * dpr)), h = Math.max(1, Math.floor(height * dpr));
@@ -238,24 +255,35 @@ export function mount(options: HostOptions): SceneryHostHandle {
     if (dragging()) center();
     if (yaw !== targetYaw) yaw = dampAngle(yaw, targetYaw, dt);
     if (pitch !== targetPitch) pitch = dampAngle(pitch, targetPitch, dt);
-    const base = ground.getCameraDefaults();
+    const renderer = packs.ground() ?? ground;
+    const base = (packs.pack() ? renderer : ground).getCameraDefaults();
     const camera = buildCamera({ ...base, yaw: (base.yaw ?? 0) + yaw, pitch: (base.pitch ?? 0) + pitch, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * .42) * .025), base.eye[2]], width: canvas.width, height: canvas.height, near: .35, far: 20000 });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(.05, .07, .11, 1); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    ground.resize?.(canvas.width, canvas.height); ground.update?.(elapsed, dt, sky.getEnvironmentState());
-    ground.render(camera, sky); sky.drawSkyBackdrop(camera); sky.drawPrecipitation(camera, true);
+    input.dt = dt; input.elapsed = elapsed; input.width = canvas.width; input.height = canvas.height;
+    input.dragging = dragging(); input.reducedMotion = reduced;
+    renderer.resize?.(canvas.width, canvas.height); renderer.update?.(elapsed, dt, sky.getEnvironmentState());
+    if (renderer.renderFrame) {
+      renderer.renderFrame(camera, sky, input);
+      if (renderer !== ground && !packs.pack()) {
+        ground.resize?.(canvas.width, canvas.height); ground.update?.(elapsed, dt, sky.getEnvironmentState());
+        ground.render(camera, sky); sky.drawSkyBackdrop(camera); sky.drawPrecipitation(camera, true);
+      }
+    } else {
+      ground.render(camera, sky); sky.drawSkyBackdrop(camera); sky.drawPrecipitation(camera, true);
+    }
     frames++; attributes();
   }
   function tick(time: number) {
     pending = null;
-    if (!visible() || reduced) { visibleBefore = visible(); stop(); return; }
+    if (!visible() || reduced && !packs.pending() && !packDirty) { visibleBefore = visible(); stop(); return; }
     if (!started) { started = true; lastActivityMs = time; }
     clock = time;
     const env = sky?.getEnvironmentFrame();
     const held = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky?.isTransitioning() ||
       !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > .01);
     idle = !held && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5000));
-    const mode = idle ? 6 : 30, slot = Math.floor(time * mode / 1000 + 1e-7);
+    const mode = fpsMode(), slot = Math.floor(time * mode / 1000 + 1e-7);
     const wall = performance.now();
     // After a frame that stalled past 50ms wall time (e.g. software WebGL /
     // SwiftShader), yield one lightweight rAF so browser input, clicks, and DOM
@@ -268,7 +296,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     } else {
       drewLastTick = false;
     }
-    schedule();
+    if (reduced && !packs.pending()) stop(); else schedule();
   }
 
   function wake(force = false) {
@@ -276,11 +304,14 @@ export function mount(options: HostOptions): SceneryHostHandle {
     if (restorePending && initAllowed()) { restorePending = false; initialize(true); return; }
     const v = visible();
     if (!v) stop();
-    else if (reduced) { stop(); if (!visibleBefore || force || frames === 0) render(0); }
+    else if (reduced && !packs.pending() && !packDirty) { stop(); if (!visibleBefore || force || frames === 0) render(0); }
     else if (pending === null) pending = raf?.(tick) ?? null;
     visibleBefore = v;
   }
   const handle: SceneryHostHandle = {
+    setShaderPack: source => packs.setShaderPack(source),
+    onShaderPackEvent: listener => packs.subscribe(listener),
+    clearQuarantine: () => packs.clearQuarantine(),
     setPresentation(value) {
       if (disposed) return;
       const resized = value.width !== undefined && value.width !== presentation.width || value.height !== undefined && value.height !== presentation.height;
@@ -311,7 +342,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     dispose() {
       if (disposed) return; disposed = true; ready = false; initEpoch++; mounts.delete(handle); stop(); flushInitWaiters();
       for (const fn of cleanup) fn(); cleanup.length = 0;
-      clearResources();
+      packs.dispose(); clearResources();
       if (gl && !lost && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
       gl = null; if (created) canvas.remove();
     },
@@ -324,7 +355,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   listen(doc, 'visibilitychange', () => wake()); listen(doc, 'ws-page-visibility', () => wake());
   listen(canvas, 'webglcontextlost', e => {
     e.preventDefault(); lost = true; ready = false; initEpoch++; visibleBefore = false; restorePending = false; stop(); flushInitWaiters();
-    ground?.onContextLost?.(); options.onContextLost?.();
+    packs.onContextLost(); ground?.onContextLost?.(); options.onContextLost?.();
   });
   listen(canvas, 'webglcontextrestored', () => {
     if (disposed) return;
@@ -361,5 +392,6 @@ export function mount(options: HostOptions): SceneryHostHandle {
   } else if (!external && win) listen(win, 'resize', () => {
     const r = host.getBoundingClientRect(); width = Math.max(1, r.width); height = Math.max(1, r.height); activity(); wake(true);
   });
+  if (options.shaderPack) void packs.setShaderPack(options.shaderPack);
   initialize(); return handle;
 }

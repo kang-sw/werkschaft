@@ -1,0 +1,93 @@
+/* ShaderPack status overlay: GLSL error card (Dev packs) and the quarantine
+   reload banner (every pack). The dock is click-through; only the card and the
+   banner take pointer input. Host rules below keep it inside the scene slot. */
+
+.ws-sp-overlay { pointer-events: none; }
+.ws-sp-overlay[hidden] { display: none; }
+.ws-sp-overlay-frame {
+  position: absolute; inset: 0; box-sizing: border-box;
+  display: flex; flex-direction: column; justify-content: flex-start; gap: 6px;
+  padding: 8px; min-height: 0; overflow: hidden; pointer-events: none;
+}
+.ws-sp-error, .ws-sp-banner {
+  pointer-events: auto; border: 0; border-radius: 10px;
+  background: color-mix(in srgb, var(--wb-card) 94%, transparent);
+  color: var(--wb-fg); box-shadow: var(--wb-shadow-hi);
+  font: 12px/1.4 var(--wb-sans, system-ui, sans-serif);
+}
+.ws-sp-error[hidden], .ws-sp-banner[hidden] { display: none; }
+.ws-sp-error {
+  flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: inset 3px 0 0 var(--wb-fail), var(--wb-shadow-hi);
+}
+.ws-sp-error-head { display: flex; align-items: center; gap: 8px; padding: 6px 6px 4px 12px; flex: none; }
+.ws-sp-error-summary {
+  margin: 0; flex: 1 1 auto; min-width: 0; font-weight: 600; color: var(--wb-fail);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ws-sp-error-list {
+  margin: 0; padding: 0 10px 8px 12px; list-style: none; overflow: auto; min-height: 0;
+  display: flex; flex-direction: column; gap: 6px; border-radius: 0 0 10px 10px;
+}
+.ws-sp-error-list:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; }
+.ws-sp-issue { display: flex; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
+.ws-sp-issue-at {
+  font: 11.5px/1.4 var(--wb-mono); color: var(--wb-muted-fg);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ws-sp-issue-msg { min-width: 0; overflow-wrap: anywhere; }
+.ws-sp-excerpt {
+  flex: 1 0 100%; margin: 2px 0 0; padding: 4px 0; border-radius: 6px; overflow-x: auto;
+  background: color-mix(in srgb, var(--wb-muted) 70%, transparent);
+  font: 11.5px/1.45 var(--wb-mono); font-variant-numeric: tabular-nums; white-space: pre;
+}
+.ws-sp-line { display: block; padding: 0 8px 0 0; }
+.ws-sp-line.is-error { background: color-mix(in srgb, var(--wb-fail) 16%, transparent); }
+.ws-sp-gutter {
+  display: inline-block; padding: 0 8px; margin-right: 8px; text-align: right;
+  color: var(--wb-muted-fg); user-select: none;
+}
+.ws-sp-line.is-error .ws-sp-gutter { color: var(--wb-fail); font-weight: 600; }
+.ws-sp-banner {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px;
+  box-shadow: inset 3px 0 0 var(--wb-warn), var(--wb-shadow-hi);
+}
+.ws-sp-banner-text { margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ws-sp-btn {
+  flex: none; height: 24px; padding: 0 10px; border: 0; border-radius: 999px;
+  background: var(--wb-muted); color: var(--wb-fg); font: 600 11.5px/24px var(--wb-sans, system-ui, sans-serif);
+  cursor: pointer; white-space: nowrap;
+}
+.ws-sp-btn:hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-muted)); }
+.ws-sp-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.ws-sp-btn:disabled { cursor: progress; opacity: .6; }
+.ws-sp-banner-reload { background: var(--wb-primary); color: var(--wb-primary-fg, #fff); }
+.ws-sp-banner-reload:hover { background: color-mix(in srgb, var(--wb-primary) 86%, var(--wb-fg)); }
+@media (prefers-reduced-motion: no-preference) {
+  .ws-sp-btn { transition: background-color 120ms ease; }
+}
+
+/* Left rail, bottom mode: a zero-height sibling right after the bay inside
+   #rlist; the frame rises over exactly the bay's slot height. */
+.rail-companion-overlay { position: relative; flex: none; height: 0; z-index: 2; }
+.rail-companion-overlay > .ws-sp-overlay-frame { top: auto; height: var(--companion-slot, 0px); }
+/* Pinned modes hang the overlay off the session panel, over the bay and under
+   the header (25); in the menu modes it sits above the card rail (20). */
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .rail-companion-overlay {
+  position: absolute; left: 0; right: 0; bottom: 0; height: var(--companion-scene-bay, 320px); z-index: 24;
+}
+.rail[data-companion-dock="rail-slot"]:is([data-companion-window-mode="scene-front"], [data-companion-window-mode="menu-slot"], [data-companion-window-mode="menu-full"]) .rail-session-panel > .rail-companion-overlay > .ws-sp-overlay-frame {
+  top: 0; height: auto;
+}
+/* menu-full paints the scene under the whole panel; keep the overlay to the
+   companion slot the card rail leaves free at its foot. */
+.rail[data-companion-dock="rail-slot"][data-companion-window-mode="menu-full"] .rail-session-panel > .rail-companion-overlay {
+  height: max(var(--companion-slot, 0px), 120px);
+}
+
+/* Gallery: over the scenery surface, above the launcher layer, top-aligned so
+   the bottom launcher stays reachable. */
+.ws-scenery-overlay { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.ws-scenery-overlay[hidden] { display: none; }
+.ws-scenery-overlay .ws-sp-overlay-frame { padding: 12px; max-height: 62%; align-items: flex-end; }
+.ws-scenery-overlay .ws-sp-error, .ws-scenery-overlay .ws-sp-banner { width: min(440px, 100%); box-sizing: border-box; }

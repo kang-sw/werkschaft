@@ -1,0 +1,127 @@
+{
+  "schema": "ws-shader-pack/v1",
+  "id": "midwater",
+  "name": "Midwater",
+  "slots": [
+    "companionStage"
+  ],
+  "camera": {
+    "companionStage": {
+      "source": "screens",
+      "clampMax": 1,
+      "altitudeKnots": [
+        [
+          0,
+          -1.6
+        ],
+        [
+          0.08,
+          -0.5
+        ],
+        [
+          0.28,
+          0.5
+        ],
+        [
+          0.45,
+          1.5
+        ],
+        [
+          1,
+          5.0
+        ]
+      ]
+    }
+  },
+  "targets": {
+    "scene": {
+      "size": "full",
+      "format": "rgba8",
+      "depth": true,
+      "mipmap": "lensWet"
+    }
+  },
+  "cadence": {
+    "activeWhen": "breachActive || lensWet || skyBusy || precipActive",
+    "activeFps": 30,
+    "idleFps": 6
+  },
+  "passes": [
+    {
+      "id": "sky",
+      "type": "ws-sky",
+      "profile": "rail-compact",
+      "layers": "ground",
+      "draw": false
+    },
+    {
+      "id": "water",
+      "type": "sim",
+      "preset": "lens-water-v3"
+    },
+    {
+      "id": "world",
+      "type": "buffer",
+      "target": "scene",
+      "frag": "world.frag.glsl",
+      "clear": {
+        "depth": true
+      },
+      "depth": "always"
+    },
+    {
+      "id": "fish",
+      "type": "mesh",
+      "target": "scene",
+      "topology": "indexed",
+      "geometry": "fish-geometry.json",
+      "instanceData": "fish-instances.json",
+      "vert": "fish.vert.glsl",
+      "frag": "fish.frag.glsl",
+      "depth": "lequal",
+      "lifecycle": {
+        "when": "uAltitude < 0.9"
+      }
+    },
+    {
+      "id": "occluder",
+      "type": "buffer",
+      "target": "scene",
+      "frag": "occluder.frag.glsl",
+      "colorWrite": false,
+      "depth": "always",
+      "lifecycle": {
+        "when": "precipActive && uAltitude > -0.75 && uAltitude < 0.9"
+      }
+    },
+    {
+      "id": "precip",
+      "type": "ws-precip",
+      "target": "scene",
+      "depth": true,
+      "camera": [
+        0,
+        "max(0.4, uAltitude)",
+        0
+      ],
+      "lens": [
+        "camTilt",
+        0.15,
+        90
+      ],
+      "lifecycle": {
+        "when": "uAltitude > -0.75"
+      }
+    },
+    {
+      "id": "lens",
+      "type": "composite",
+      "frag": "lens.frag.glsl",
+      "inputs": {
+        "uScene": "target:scene",
+        "uField": "sim:field",
+        "uTrail": "sim:trail"
+      }
+    }
+  ]
+}
