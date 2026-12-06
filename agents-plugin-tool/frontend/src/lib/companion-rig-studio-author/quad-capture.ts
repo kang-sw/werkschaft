@@ -1,6 +1,8 @@
 import { paintBackdrop, resolveBackdrop } from "./backdrop.ts";
 import type { BackgroundSpec } from "./backdrop.ts";
 import { readSrgbForeground } from "./srgb-composite.ts";
+import { drawTraceTile, traceIntervalText } from "./skeletal-trace-render.ts";
+import type { TraceRun } from "./skeletal-trace-render.ts";
 
 /** Structural Three.js boundary: the stage supplies its already-loaded runtime. */
 export interface CaptureVector {
@@ -153,7 +155,7 @@ export function captureFocus(input: QuadCaptureInputs) {
 }
 
 /** Synchronous offscreen work completes and restores the live stage before PNG encoding yields. */
-export async function captureQuad(input: QuadCaptureInputs, options: QuadCaptureOptions): Promise<QuadCaptureResult> {
+export async function captureQuad(input: QuadCaptureInputs, options: QuadCaptureOptions, trace?: TraceRun): Promise<QuadCaptureResult> {
   const { THREE, renderer, scene, camera } = input;
   const doc = options.document ?? document;
   const size = 1024, header = 48, tile = 512, imageHeight = 464;
@@ -173,15 +175,19 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
   };
   // Only avatar pixels go into the transparent foreground.
   const content = front ?? context;
-  const restoreCapture = saveCaptureState(input, !!options.hideProps);
+  // A trace seeks the committed clip, so its begin()/restore wraps the renderer save/restore.
+  const restoreWorkspace = trace?.begin();
+  let restoreCapture: (() => void) | undefined;
   let target: Target | undefined;
   let focusSource: QuadCaptureResult["focusSource"] = "fallback";
   try {
+    restoreCapture = saveCaptureState(input, !!options.hideProps);
+    const samples = trace?.sample(0);
     const focus = captureFocus(input); focusSource = focus.source;
     const [perspective, ...orthographic] = captureCameras(input, focus, tile, imageHeight);
     paintBackdrop(context, size, size, background);
-    caption((options.clipKey || "—") + " · " + (options.playheadS ?? 0).toFixed(2) + "s" +
-      (options.hideProps ? " · " + options.labels[4] : ""), 16, 29, "600 18px system-ui", size - 32);
+    caption((options.clipKey || "—") + " · " + (samples ? traceIntervalText(samples.interval) + " · skeletal_trace · " + trace!.steps + " steps"
+      : (options.playheadS ?? 0).toFixed(2) + "s") + (options.hideProps ? " · " + options.labels[4] : ""), 16, 29, "600 18px system-ui", size - 32);
     target = createCaptureTarget(input, tile, imageHeight);
     const pixels = new Uint8Array(tile * imageHeight * 4);
     const image = pixels2d.createImageData(tile, imageHeight);
@@ -201,11 +207,11 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
       readCaptureTile(renderer, target, tile, imageHeight, pixels, image, pixels2d);
       const x = index % 2 * tile, y = header + Math.floor(index / 2) * 488;
       caption(options.labels[index]!, x + 12, y + 17, "500 14px system-ui");
-      content.drawImage(scratch, x, y + 24);
+      if (samples) drawTraceTile(content, { image: scratch, x, y: y + 24, width: tile, height: imageHeight, index, aspect: camera.aspect, camera: view, samples });
+      else content.drawImage(scratch, x, y + 24);
     }
   } finally {
-    restoreCapture();
-    target?.dispose();
+    try { restoreCapture?.(); target?.dispose(); } finally { restoreWorkspace?.(); }
   }
   if (foreground) context.drawImage(foreground, 0, 0);
   paintCaptureCaptions(context, captions, background.ink);

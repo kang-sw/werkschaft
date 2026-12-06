@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { CaptureObject, CaptureThree, QuadCaptureInputs, CaptureRenderer } from './quad-capture.ts';
+import type { CaptureHumanoid, CaptureObject, CaptureThree, QuadCaptureInputs, CaptureRenderer } from './quad-capture.ts';
 
 class Vector {
   x: number; y: number; z: number;
@@ -13,11 +13,34 @@ export function object(flags: Partial<CaptureObject> = {}, children: CaptureObje
   children.forEach(child => { child.parent = node; });
   return node;
 }
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+export interface DrawOp { op: "image" | "stroke" | "fill" | "clip"; color?: string; alpha: number; width?: number; points: [number, number][]; radius?: number }
+/** Canvas 2D stand-in that records image, stroke and fill operations with their paint state. */
+export function recordingContext<T extends object>(extra: T) {
+  const ops: DrawOp[] = [];
+  let path: [number, number][] = [], radius: number | undefined;
+  const ctx = { globalAlpha: 1, strokeStyle: "" as unknown, fillStyle: "" as unknown, lineWidth: 1, lineCap: "butt", lineJoin: "miter", font: "",
+    save() {}, restore() {},
+    beginPath() { path = []; radius = undefined; }, moveTo(x: number, y: number) { path.push([x, y]); }, lineTo(x: number, y: number) { path.push([x, y]); },
+    arc(x: number, y: number, r: number) { path.push([x, y]); radius = r; }, rect() {},
+    clip() { ops.push({ op: "clip", alpha: ctx.globalAlpha, points: [] }); },
+    drawImage(_image: unknown, x = 0, y = 0) { ops.push({ op: "image", alpha: ctx.globalAlpha, points: [[x, y]] }); },
+    stroke() { ops.push({ op: "stroke", color: String(ctx.strokeStyle), alpha: ctx.globalAlpha, width: ctx.lineWidth, points: path, radius }); },
+    fill() { ops.push({ op: "fill", color: String(ctx.fillStyle), alpha: ctx.globalAlpha, points: path, radius }); },
+    ops, ...extra };
+  return ctx;
+}
+/** Humanoid stand-in: present bones report positions from the caller's pose function. */
+export function traceHumanoid(bones: readonly string[], position: (name: string) => [number, number, number]): CaptureHumanoid {
+  return { getNormalizedBoneNode: name => bones.includes(name) ? { getWorldPosition: out => out.set(...position(name)) } : null };
+}
 export function captureFixture() {
   const skin = object({ isSkinnedMesh: true });
   const prop = object({ isMesh: true }), hiddenProp = object({ isMesh: true, visible: false });
   const helper = object();
+  // Identity matrices: the live/perspective camera maps world x/y in [-1, 1] across its viewport.
   const camera = { position: new Vector(1, 2, 3), up: new Vector(0, 1, 0), fov: 60, aspect: 2,
+    matrixWorldInverse: { elements: IDENTITY }, projectionMatrix: { elements: IDENTITY },
     clone() { return { ...this, position: this.position.clone(), up: this.up.clone() }; },
     lookAt() {}, updateProjectionMatrix() {}, updateMatrixWorld() {} };
   let hits = [{ distance: 1, point: new Vector(4, 5, 6) }];
@@ -57,7 +80,9 @@ export function captureFixture() {
     Box3: class { setFromObject() { return { isEmpty: () => false, getSize: (out: Vector) => out.set(2, 4, 2), getCenter: (out: Vector) => out.set(0, 2, 0) }; } },
     Raycaster: class { setFromCamera(center: Vector, live: unknown) { assert.deepEqual([center.x, center.y], [0, 0]); assert.equal(live, camera); }
       intersectObjects(subjects: CaptureObject[], recursive: boolean) { assert.equal(recursive, false); raycasts++; raySubjects = subjects; return hits; } },
-    OrthographicCamera: class { position = new Vector(); up = new Vector(); lookAt() {} updateProjectionMatrix() {} updateMatrixWorld() {} },
+    OrthographicCamera: class { position = new Vector(); up = new Vector(); matrixWorldInverse = { elements: IDENTITY }; projectionMatrix: { elements: number[] };
+      constructor(l: number, r: number, t: number, b: number) { this.projectionMatrix = { elements: [2 / (r - l), 0, 0, 0, 0, 2 / (t - b), 0, 0, 0, 0, -.1, 0, 0, 0, 0, 1] }; }
+      lookAt() {} updateProjectionMatrix() {} updateMatrixWorld() {} },
     WebGLRenderTarget: class { texture = { colorSpace: "" }; constructor(_w: number, _h: number, options: { samples: number }) { assert.equal(options.samples, 4); allocated++; } viewport = { x: 0, y: 0, z: 0, w: 0, set() {} }; dispose() { disposed++; } },
     MathUtils: { degToRad: (v: number) => v * Math.PI / 180 },
   } as unknown as CaptureThree;
@@ -69,14 +94,14 @@ export function captureFixture() {
     assert.deepEqual(camera.position, new Vector(1, 2, 3)); assert.deepEqual(input.orbit.target, new Vector(9, 8, 7));
   };
   const gradients: [number, string][][] = [];
-  const context = { save() {}, restore() {}, translate() {}, scale() {},
+  const context = recordingContext({ translate() {}, scale() {},
     createRadialGradient() { const stops: [number, string][] = []; gradients.push(stops); return { addColorStop(at: number, color: string) { stops.push([at,color]); } }; },
-    fillRect() {}, fillText(text: string) { labels.push(text); }, drawImage() {},
+    fillRect() {}, fillText(text: string) { labels.push(text); },
     createImageData(w: number, h: number) { return { data: new Uint8ClampedArray(w * h * 4) }; },
-    putImageData(image: { data: Uint8ClampedArray }) { rows.push([image.data[0]!, image.data[463 * 512 * 4]!]); } };
+    putImageData(image: { data: Uint8ClampedArray }) { rows.push([image.data[0]!, image.data[463 * 512 * 4]!]); } });
   const doc = { createElement() { return { width: 0, height: 0, getContext: () => context,
     toBlob(cb: (blob: Blob) => void, mime: string) { restored(); assert.equal(disposed, 1); assert.equal(mime, 'image/png'); encoded = true; cb(new Blob(['png'], { type: mime })); } }; } } as unknown as Pick<Document, 'createElement'>;
-  return { input, prop, skin, doc, gradients, restored, labels, rows, setHits(v: typeof hits) { hits = v; }, fail(at = 1) { throwAt = at; }, get raycasts() { return raycasts; }, get subjects() { return raySubjects; }, get allocated() { return allocated; }, get disposed() { return disposed; }, get encoded() { return encoded; }, get renders() { return renders; } };
+  return { input, prop, skin, doc, gradients, restored, labels, rows, ops: context.ops, setHits(v: typeof hits) { hits = v; }, fail(at = 1) { throwAt = at; }, get raycasts() { return raycasts; }, get subjects() { return raySubjects; }, get allocated() { return allocated; }, get disposed() { return disposed; }, get encoded() { return encoded; }, get renders() { return renders; } };
 }
 
 export { Vector as CaptureVector, object as captureObject };

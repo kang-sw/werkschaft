@@ -3,6 +3,7 @@ import type { StudioBridge } from "./bridge.ts";
 import { captureSequence } from "./sequence-capture.ts";
 import type { SequenceRequest, SequenceEvaluator, SequenceResult, SequenceView } from "./sequence-capture.ts";
 import type { QuadCaptureResult } from "./quad-capture.ts";
+import { traceStepCount } from "./skeletal-trace-render.ts";
 import type { StudioCaptureMetadata } from "./studio-context-chip.ts";
 import { studioText } from "./inspector.ts";
 import { STUDIO_PREVIEW_MAX_AGE_MS } from "./preview.ts";
@@ -49,7 +50,10 @@ export function createCaptureCommandGuard() {
     for (const [id, issued] of seen) if (Math.abs(now - issued) > STUDIO_PREVIEW_MAX_AGE_MS) seen.delete(id);
     if (seen.has(data.capture_id)) return;
     seen.set(data.capture_id, data.issued_ms);
+    // Trace fields degrade instead of dropping: an unknown overlay or bad trace value still captures.
+    const trace = data.overlay === "skeletal_trace";
     return { captureId: data.capture_id, hideProps: data.hide_props === true,
+      ...(trace ? { overlay: "skeletal_trace" as const, traceSteps: traceStepCount(data.trace_steps), traceBones: data.trace_bones === "full" ? "full" as const : "key" as const } : {}),
       ...(data.view !== undefined ? { view } : {}),
       ...(data.frames !== undefined ? { frames: Number(data.frames) } : {}),
       ...(data.times_sec !== undefined ? { timesSec: data.times_sec as number[] } : {}),
@@ -81,6 +85,7 @@ export async function uploadStudioCapture(result: QuadCaptureResult & Partial<Se
   form.set("frame_count", String(result.frameCount ?? 1));
   form.set("frame_times_s", JSON.stringify(result.frameTimesS ?? []));
   if (result.note) form.set("note", result.note);
+  if (result.overlay === "skeletal_trace") form.set("overlay", "skeletal_trace");
   const response = await fetch("/api/companion/studio/capture?" + query, {
     method: "POST", credentials: "same-origin", body: form,
   });
