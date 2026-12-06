@@ -43,7 +43,7 @@ export function planTraceRun(input: QuadCaptureInputs, options: SequenceRequest 
     sample: index => sampleTrace({ THREE: input.THREE, humanoid, evaluate, interval: plan.intervals[index]!, steps, selection }) };
 }
 
-type Point = { x: number; y: number; visible: boolean };
+type Point = ReturnType<typeof projectTracePoint>;
 const lerp = (range: readonly [number, number], u: number) => range[0] + (range[1] - range[0]) * u;
 function line(ctx: CanvasRenderingContext2D, a: Point, b: Point, color: string, width: number, alpha: number) {
   ctx.globalAlpha = alpha; ctx.strokeStyle = color; ctx.lineWidth = width;
@@ -99,13 +99,21 @@ export function drawTraceTile(ctx: CanvasRenderingContext2D, tile: TraceTile): {
   try {
     ctx.beginPath(); ctx.rect(x, y, width, height); ctx.clip();
     ctx.lineCap = "round"; ctx.lineJoin = "round";
-    for (const name of selection.ribbons) reversals += drawRibbon(ctx, projected[name]!, TRACE_COLORS[traceBoneSide(name)]);
-    const sticks = selection.edges.filter(([child, parent]) => end(child).visible && end(parent).visible);
-    const joints = selection.bones.filter(name => !NON_BODY.test(name) && end(name).visible);
-    for (const [child, parent] of sticks) line(ctx, end(child), end(parent), TRACE_HALO, STICK_WIDTH + 2 * HALO_PAD, 1);
-    for (const name of joints) disc(ctx, end(name), JOINT_RADIUS + HALO_PAD, TRACE_HALO);
-    for (const [child, parent] of sticks) line(ctx, end(child), end(parent), TRACE_COLORS[traceBoneSide(child)], STICK_WIDTH, 1);
-    for (const name of joints) disc(ctx, end(name), JOINT_RADIUS, TRACE_COLORS[traceBoneSide(name)]);
+    // Painter order far -> near (stable sort keeps selection order on ties): in side views of
+    // symmetric poses, left/right limbs project onto the same pixels and the near side must win.
+    const farFirst = <T extends { depth: number }>(items: T[]) => items.sort((a, b) => b.depth - a.depth);
+    for (const { name } of farFirst(selection.ribbons.map(name => ({ name, depth: end(name).depth }))))
+      reversals += drawRibbon(ctx, projected[name]!, TRACE_COLORS[traceBoneSide(name)]);
+    const sticks = selection.edges.filter(([child, parent]) => end(child).visible && end(parent).visible).map(([child, parent]) => ({
+      depth: (end(child).depth + end(parent).depth) / 2,
+      draw(color?: string) { line(ctx, end(child), end(parent), color ?? TRACE_HALO, color ? STICK_WIDTH : STICK_WIDTH + 2 * HALO_PAD, 1); },
+      color: TRACE_COLORS[traceBoneSide(child)] as string }));
+    const joints = selection.bones.filter(name => !NON_BODY.test(name) && end(name).visible).map(name => ({
+      depth: end(name).depth,
+      draw(color?: string) { disc(ctx, end(name), color ? JOINT_RADIUS : JOINT_RADIUS + HALO_PAD, color ?? TRACE_HALO); },
+      color: TRACE_COLORS[traceBoneSide(name)] as string }));
+    // Each item's halo is immediately followed by its colour, so a nearer stick and halo occlude a farther one.
+    for (const item of farFirst([...sticks, ...joints])) { item.draw(); item.draw(item.color); }
   } finally {
     ctx.globalAlpha = 1; ctx.restore();
   }

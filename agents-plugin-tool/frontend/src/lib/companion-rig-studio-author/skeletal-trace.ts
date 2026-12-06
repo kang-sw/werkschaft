@@ -96,15 +96,17 @@ export function traceViewportRect(index: number, tile: number, height: number, a
   const w = Math.min(tile, height * ratio), h = Math.min(height, tile / ratio);
   return { x: (tile - w) / 2, y: (height - h) / 2, width: w, height: h };
 }
-export function projectTracePoint(camera: TraceCamera, p: TraceVec, rect: TraceRect): { x: number; y: number; visible: boolean } {
-  if (!camera.matrixWorldInverse || !camera.projectionMatrix) return { x: 0, y: 0, visible: false };
+/** depth is the distance along the view direction (-viewZ; larger = farther) for far-to-near painting. */
+export function projectTracePoint(camera: TraceCamera, p: TraceVec, rect: TraceRect): { x: number; y: number; visible: boolean; depth: number } {
+  if (!camera.matrixWorldInverse || !camera.projectionMatrix) return { x: 0, y: 0, visible: false, depth: 0 };
   const multiply = (m: ArrayLike<number>, v: number[]) => [0, 1, 2, 3].map(row =>
     m[row]! * v[0]! + m[row + 4]! * v[1]! + m[row + 8]! * v[2]! + m[row + 12]! * v[3]!);
-  const clip = multiply(camera.projectionMatrix.elements, multiply(camera.matrixWorldInverse.elements, [p.x, p.y, p.z, 1]));
+  const view = multiply(camera.matrixWorldInverse.elements, [p.x, p.y, p.z, 1]), depth = -view[2]! || 0; // no -0
+  const clip = multiply(camera.projectionMatrix.elements, view);
   const w = clip[3]!;
-  if (w <= 0) return { x: 0, y: 0, visible: false };
+  if (w <= 0) return { x: 0, y: 0, visible: false, depth };
   const x = rect.x + (clip[0]! / w + 1) / 2 * rect.width, y = rect.y + (1 - clip[1]! / w) / 2 * rect.height;
-  return { x, y, visible: Number.isFinite(x) && Number.isFinite(y) };
+  return { x, y, visible: Number.isFinite(x) && Number.isFinite(y), depth };
 }
 export function detectTraceReversals(points: readonly { x: number; y: number }[], floorPx = 1.5, dotLimit = -.25): number[] {
   const reversals: number[] = [];

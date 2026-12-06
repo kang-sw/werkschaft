@@ -73,12 +73,16 @@ test("column-major ortho and translated perspective agree with top-left letterbo
   assert.deepEqual(traceViewportRect(0, 512, 456, undefined), { x: 0, y: 0, width: 512, height: 456 });
   const ortho = { matrixWorldInverse: { elements: identity },
     projectionMatrix: { elements: [.5,0,0,0, 0,1,0,0, 0,0,-.2,0, 0,0,0,1] } };
-  assert.deepEqual(projectTracePoint(ortho, { x: 2, y: 1, z: 0 }, rect), { x: 512, y: 100, visible: true });
-  assert.deepEqual(projectTracePoint(ortho, { x: -2, y: -1, z: 0 }, rect), { x: 0, y: 356, visible: true });
+  assert.deepEqual(projectTracePoint(ortho, { x: 2, y: 1, z: 0 }, rect), { x: 512, y: 100, visible: true, depth: 0 });
+  assert.deepEqual(projectTracePoint(ortho, { x: -2, y: -1, z: 0 }, rect), { x: 0, y: 356, visible: true, depth: 0 });
+  // Ortho depth: the camera looks down -Z, so a more negative z is farther.
+  assert.ok(projectTracePoint(ortho, { x: 0, y: 0, z: .5 }, rect).depth < projectTracePoint(ortho, { x: 0, y: 0, z: -.5 }, rect).depth);
   const perspective = { matrixWorldInverse: { elements: [...identity.slice(0,12), 0,0,-5,1] },
     projectionMatrix: { elements: [.5,0,0,0, 0,1,0,0, 0,0,-11/9,-1, 0,0,-20/9,0] } };
-  assert.deepEqual(projectTracePoint(perspective, { x: 0, y: 0, z: 0 }, rect), { x: 256, y: 228, visible: true });
-  assert.deepEqual(projectTracePoint(perspective, { x: 5, y: 2.5, z: 0 }, rect), { x: 384, y: 164, visible: true });
+  assert.deepEqual(projectTracePoint(perspective, { x: 0, y: 0, z: 0 }, rect), { x: 256, y: 228, visible: true, depth: 5 });
+  assert.deepEqual(projectTracePoint(perspective, { x: 5, y: 2.5, z: 0 }, rect), { x: 384, y: 164, visible: true, depth: 5 });
+  assert.equal(projectTracePoint(perspective, { x: 0, y: 0, z: 1 }, rect).depth, 4, "near");
+  assert.equal(projectTracePoint(perspective, { x: 0, y: 0, z: -2 }, rect).depth, 7, "far");
   assert.equal(projectTracePoint(perspective, { x: 0, y: 0, z: 6 }, rect).visible, false);
   assert.equal(projectTracePoint({}, { x: 0, y: 0, z: 0 }, rect).visible, false);
 });
