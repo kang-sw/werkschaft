@@ -277,7 +277,11 @@
         restCross.crossVectors(lowerAxis, lowerBend))).invert();
       arms[side === "left" ? "hand_l" : "hand_r"] = {
         clavicle, upper, lower, hand, upperAxis, lowerAxis, upperRest, lowerRest,
-        distal: node(side + "IndexDistal"), intermediate: node(side + "IndexIntermediate")
+        distal: node(side + "IndexDistal"), intermediate: node(side + "IndexIntermediate"),
+        blendBones: [clavicle, upper, lower, hand].filter(Boolean).map(bone => ({
+          bone, baseline: q(), outgoing: q()
+        })),
+        blendState: createArmState()
       };
     }
 
@@ -378,7 +382,7 @@
       return true;
     }
 
-    function arm(target, weight, phoneFrame, state) {
+    function solveArm(target, weight, phoneFrame, state) {
       const bound = arms[target.effector];
       if (!bound) return;
       const { clavicle, upper, lower, hand } = bound;
@@ -420,8 +424,9 @@
       if (distance < 1e-5) return;
       dir.multiplyScalar(1 / distance);
       const soft = armLength * 0.94, span = armLength * 0.055;
-      const d = Math.max(Math.abs(l1 - l2) + 1e-5,
-        distance <= soft ? distance : soft + span * -Math.expm1(-(distance - soft) / span));
+      const d = Math.max(Math.abs(l1 - l2) + 1e-5, target.pinned
+        ? Math.min(distance, armLength - 1e-7)
+        : distance <= soft ? distance : soft + span * -Math.expm1(-(distance - soft) / span));
 
       chest.getWorldQuaternion(qChest).multiply(boneBasis);
       chest.getWorldPosition(center);
@@ -454,6 +459,43 @@
       setWorld(hand, qHand, weight);
     }
 
+    function restoreBaseline(bound, state) {
+      for (const saved of bound.blendBones) saved.bone.quaternion.copy(saved.baseline);
+      if (state) copyArmState(state, bound.blendState);
+      (bound.clavicle || bound.upper).parent.updateWorldMatrix(true, true);
+    }
+
+    // The outgoing chain is linear, even for interrupted transitions. Reuse
+    // one baseline and accumulator per bone at every depth; no frame scratch
+    // objects or solver state escape into the next endpoint solve.
+    function blendSolved(bound, target, weight, phoneFrame, state) {
+      if (target.blendFrom && target.blendAlpha < 1) {
+        blendSolved(bound, target.blendFrom, weight, phoneFrame, state);
+        for (const saved of bound.blendBones) saved.outgoing.copy(saved.bone.quaternion);
+        restoreBaseline(bound, state);
+        solveArm(target, weight, phoneFrame, state);
+        for (const saved of bound.blendBones) {
+          saved.outgoing.slerp(saved.bone.quaternion, clamp(target.blendAlpha, 0, 1));
+          saved.bone.quaternion.copy(saved.outgoing);
+        }
+      } else {
+        restoreBaseline(bound, state);
+        solveArm(target, weight, phoneFrame, state);
+      }
+    }
+
+    function arm(target, weight, phoneFrame, state) {
+      const bound = arms[target.effector];
+      if (!bound || !target.blendFrom || !(target.blendAlpha < 1)) {
+        solveArm(target, weight, phoneFrame, state);
+        return;
+      }
+      for (const saved of bound.blendBones) saved.baseline.copy(saved.bone.quaternion);
+      if (state) copyArmState(bound.blendState, state);
+      blendSolved(bound, target, weight, phoneFrame, state);
+      (bound.clavicle || bound.upper).parent.updateWorldMatrix(true, true);
+    }
+
     function head(target, weight) {
       if (!headBone?.parent) return;
       headBone.getWorldPosition(center);
@@ -476,5 +518,5 @@
 
   C.vrmDeskMotion = { createKeyboardReach, createDeskArmLock };
   C.createClipWorldSolvers = createWorldSolvers;
-  C.clipSolverVersion = 2;
+  C.clipSolverVersion = 3;
 })(window.WsCompanion);

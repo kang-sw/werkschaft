@@ -16,7 +16,13 @@ export type Reflex = "blink" | "saccade" | "lipsync" | "spring";
 export type ReflexState = "auto" | "on" | "off";
 export type Tip = "wrist" | "index";
 
+export type PinTarget = "pin" | { kind: "pin"; anchor: string };
+export function isPin(target: ValueProgram | PinTarget): target is PinTarget {
+  return target === "pin" || "kind" in target;
+}
+
 interface CueOptions {
+  prior?: Cue;
   tick: number;
   duration: number;
   ease?: string;
@@ -40,7 +46,7 @@ export type Look = "camera" | { yaw: ValueProgram; pitch: ValueProgram } | Value
 export type Cue = CueOptions & (
   | { kind: "bone"; name: string; angles: ValueProgram }
   | { kind: "hips"; position: ValueProgram; relative: boolean }
-  | { kind: "ik"; effector: Effector; target: ValueProgram | "pin"; pole?: ValueProgram; split?: ValueProgram; tip: Tip; solver: Solver; avoid: boolean }
+  | { kind: "ik"; effector: Effector; target: ValueProgram | PinTarget; pole?: ValueProgram; split?: ValueProgram; tip: Tip; solver: Solver; avoid: boolean }
   | { kind: "ik_off"; effector: Effector }
   | { kind: "prop"; name: string; placement: Placement; authoredTransform?: boolean; show?: boolean }
   | { kind: "look"; target: Look }
@@ -96,7 +102,7 @@ function reactiveCue(cue: Cue): boolean {
     case "bone": values.push(cue.angles); break;
     case "hips": values.push(cue.position); break;
     case "ik":
-      values.push(cue.target === "pin" ? undefined : cue.target, cue.pole, cue.split);
+      values.push(isPin(cue.target) ? undefined : cue.target, cue.pole, cue.split);
       break;
     case "prop":
       if (cue.placement.kind === "attach") values.push(cue.placement.position);
@@ -172,6 +178,7 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
   function insert(name: string, cue: Cue): void {
     let track = tracks.get(name);
     if (!track) tracks.set(name, track = []);
+    cue.prior = track.at(-1);
     track.push(cue);
   }
 
@@ -218,11 +225,12 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
       }
       case "ik": {
         const effector = name as Effector;
-        const target = (args[1] as unknown[])[0] === "pin" ? "pin" : compileValue(args[1]);
+        const raw = args[1] as unknown[];
+        const target = raw[0] === "pin" ? (raw.length === 1 ? "pin" : { kind: "pin" as const, anchor: raw[1] as string }) : compileValue(raw);
         const pole = optionValue(options, "pole");
         const split = optionValue(options, "split");
         insert(`ik:${name}`, {
-          ...uses(cue, target === "pin" ? undefined : target, pole, split), kind: "ik", effector, target, pole,
+          ...uses(cue, isPin(target) ? (target === "pin" ? undefined : target.anchor) : target, pole, split), kind: "ik", effector, target, pole,
           split, tip: (options.tip as Tip | undefined) ?? "wrist",
           solver: (options.solver as Solver | undefined) ?? "two_bone", avoid: options.avoid !== false,
         });

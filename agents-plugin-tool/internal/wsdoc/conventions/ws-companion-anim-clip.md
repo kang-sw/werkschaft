@@ -43,7 +43,7 @@ object is accepted only with the exact keys in that row.
 | `bone` | boneName, x:S, y:S, z:S | `dur ease` |
 | `pose` | {boneName:[x:S,y:S,z:S], ...} | `dur ease` |
 | `hips` | position:P or V, optional rotation:V | `dur ease arc via offset` |
-| `ik` | effector, target:P or ["pin"] | `dur ease w rot rot_of aim pole split tip solver avoid arc via offset` |
+| `ik` | effector, target:P, ["pin"], or ["pin",anchorName] | `dur ease w rot rot_of aim pole split tip solver avoid arc via offset` |
 | `ik_off` | effector | `dur ease` |
 | `prop` | propId, placement | `show dur ease pos rot rot_of aim offset w arc via` |
 | `look` | "camera", P, or ["dir",yaw:S,pitch:S] | `dur ease w` |
@@ -59,7 +59,13 @@ is invalid. A later cue on the same track replaces the earlier target.
 P is an absolute world position. Its optional second operand is rotation.
 
 Effectors are `hand_l`, `hand_r`, `head`; `foot_l` and `foot_r` are reserved.
-`["pin"]` captures the effector relative to hips at cue entry.
+`["pin"]` captures the effector relative to hips at cue entry; `["pin",anchorName]`
+captures the solved effector's position and rotation in `anchorName`'s local
+frame at cue entry, accounting for that anchor's uniform scale, and follows
+that anchor. Hand captures use `tip`: `wrist` by default, or `index`.
+Changing `solver` or `tip` on an active arm crossfades the solved bone rotations
+over `dur` with `ease`. A zero duration switches immediately; the same solver
+and tip retain numeric target interpolation.
 Placement is `["attach",socket]`, `["world",P]`, or `["detach"]`.
 Attach tracks the socket, world uses a world target, and detach retains
 the previous/captured transform. `show` is an authored visibility state
@@ -88,7 +94,8 @@ Reflex channels are `blink saccade lipsync spring`; states are `auto on off`.
 `side` cannot accompany `mirror: true`. Rotation composes onto the
 anchor/aim basis. `pos` offsets an attached prop in socket space.
 `offset` is separate from the target expression: IK uses the first target
-anchor's rotation (or pin basis), props use placement rotation, hips use hips
+anchor's rotation (or pin basis; for `["pin",anchorName]`, `offset` and `rot`
+nudge in the captured grip basis), props use placement rotation, hips use hips
 anchor rotation. Without a basis IK uses world axes. Preserve those
 expressions when changing an offset. `look` has no offset option, and
 `pole` is a Point value with no dedicated offset option.

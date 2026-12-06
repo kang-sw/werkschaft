@@ -245,8 +245,11 @@ class ClipCheck {
       case "ik": case "ik_off":
         if (oneOf(first, "foot_l", "foot_r")) throw new Error("effector " + quote(first) + " is reserved");
         if (!oneOf(first, "hand_l", "hand_r", "head")) throw new Error("unknown IK effector");
-        if (op === "ik" && !(Array.isArray(second) && second.length === 1 && second[0] === "pin")) {
-          this.value(second, "Point");
+        if (op === "ik") {
+          if (Array.isArray(second) && second[0] === "pin") {
+            if (second.length > 2) throw new Error("invalid arity for pin");
+            if (second.length === 2 && !nameOf(second[1])) throw new Error("pin requires a non-empty anchor name");
+          } else this.value(second, "Point");
         }
         break;
       case "prop":
