@@ -106,6 +106,15 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 				snap = cached.input.Snapshot // retain last-good presentation
 			}
 			in := railInput{Snapshot: snap, Repo: railRepoRoot(reg)}
+			if s.OpenAskIDs != "" {
+				if src, ok := r.source.(BoardItemsSource); ok {
+					if items, found := src.BoardItems(reg); found {
+						in.AskContext.reasked, in.AskContext.held = items.Reasked, items.Held
+					}
+				}
+				ring, _ := r.entries.readRing(reg.ReplyID, wslive.RingDir(SessionDir(r.dir, reg.ReplyID)))
+				in.AskContext.settled = settledTurnStart(ring)
+			}
 			if in.Repo != "" {
 				in.Linked = worktreeMain(reg.Project) != ""
 			}
@@ -138,6 +147,10 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 			in.Snapshot = &snap
 		}
 		in.Session, in.CanRevive = s, d.agents != nil
+		projected, complete := r.entries.railOpenAsksComplete(s, sessionInbox(r.dir, reg.ReplyID), in.AskContext)
+		in.Session = projected
+		cached.inboxRetry = !complete
+		d.railInputs.sessions[reg.ReplyID] = cached
 		in.AgentMeta = agentMeta
 		in.Harnesses = d.harnesses
 		in.ExecJobs = railExecJobs(jobs, reg.Project)
@@ -203,16 +216,17 @@ type railInputCache struct {
 }
 
 type cachedRailInput struct {
-	version railInputVersion
-	input   railInput
-	retry   bool
+	version    railInputVersion
+	input      railInput
+	retry      bool
+	inboxRetry bool
 }
 
 func (c *railInputCache) retryPending() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, in := range c.sessions {
-		if in.retry {
+		if in.retry || in.inboxRetry {
 			return true
 		}
 	}

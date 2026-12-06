@@ -15,8 +15,10 @@ import (
 // The daemon drops a session's entries when it leaves the index (Daemon.sessionChanged).
 // Held inbox entries and the snapshot change, and are read on every render.
 type entryFiles struct {
-	mu       sync.Mutex
-	sessions map[string]*sessionFiles
+	railMu      sync.Mutex
+	railAnswers map[string]railInboxAnswers
+	mu          sync.Mutex
+	sessions    map[string]*sessionFiles
 	// parsed counts the drained entry files read from disk; ringLists,
 	// drainedLists, and heldReads count the ring reads, drained
 	// listings, and held-entry reads (test seams).
@@ -45,15 +47,22 @@ func (c *entryFiles) readRing(replyID, dir string) ([]wslive.RingRecord, error) 
 // with every record already read taken from the cache. A nil cache reads
 // every record.
 func (c *entryFiles) readDrained(replyID, dir string) ([]wsinbox.Record, error) {
+	records, _, err := c.readDrainedComplete(replyID, dir)
+	return records, err
+}
+
+// readDrainedComplete retains successfully parsed files but leaves partial
+// fills retryable by the rail's generation cache.
+func (c *entryFiles) readDrainedComplete(replyID, dir string) ([]wsinbox.Record, bool, error) {
 	if c == nil {
-		return wsinbox.Drained(dir)
+		return wsinbox.DrainedComplete(dir)
 	}
 	c.mu.Lock()
 	c.drainedLists++
 	c.mu.Unlock()
 	names, err := wsinbox.DrainedNames(dir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	c.mu.Lock()
 	var known map[string]wsinbox.Record
@@ -64,12 +73,14 @@ func (c *entryFiles) readDrained(replyID, dir string) ([]wsinbox.Record, error) 
 	next := make(map[string]wsinbox.Record, len(names))
 	out := make([]wsinbox.Record, 0, len(names))
 	read := 0
+	complete := true
 	for _, name := range names {
 		rec, ok := known[name]
 		if !ok {
 			read++
 			r, err := wsinbox.ReadDrained(dir, name)
 			if err != nil {
+				complete = false
 				continue
 			}
 			rec = r
@@ -81,19 +92,24 @@ func (c *entryFiles) readDrained(replyID, dir string) ([]wsinbox.Record, error) 
 	c.parsed += read
 	c.session(replyID).drained = next
 	c.mu.Unlock()
-	return out, nil
+	return out, complete, nil
 }
 
 // readHeld is wsinbox.Held of the inbox at dir. Held entries change in
 // place (a merge, a steer), so they are read whole every time; the cache
 // only counts the reads.
 func (c *entryFiles) readHeld(dir string) ([]wsinbox.Record, error) {
+	records, _, err := c.readHeldComplete(dir)
+	return records, err
+}
+
+func (c *entryFiles) readHeldComplete(dir string) ([]wsinbox.Record, bool, error) {
 	if c != nil {
 		c.mu.Lock()
 		c.heldReads++
 		c.mu.Unlock()
 	}
-	return wsinbox.Held(dir)
+	return wsinbox.HeldComplete(dir)
 }
 
 // readClaimed reads staged runner claims (runner-claims/) whose delivery is
@@ -120,6 +136,9 @@ func (c *entryFiles) drop(replyID string) {
 	if c == nil {
 		return
 	}
+	c.railMu.Lock()
+	delete(c.railAnswers, replyID)
+	c.railMu.Unlock()
 	c.mu.Lock()
 	delete(c.sessions, replyID)
 	c.mu.Unlock()

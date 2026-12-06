@@ -441,7 +441,10 @@ func (src *DashboardSessionSource) BoardItems(reg wsdashboard.Registration) (wsd
 	if record.Whiteboard == nil {
 		return wsdashboard.BoardItems{}, true
 	}
-	items := wsdashboard.BoardItems{Open: map[int]bool{}, Reasked: record.Whiteboard.ReaskTimes()}
+	items := wsdashboard.BoardItems{Open: map[int]bool{}, Reasked: record.Whiteboard.ReaskTimes(), Held: map[int]bool{}}
+	for _, id := range record.boardHeld {
+		items.Held[id] = true
+	}
 	for _, item := range record.Whiteboard.Items {
 		if item.Status == wswhiteboard.StatusOpen {
 			items.Open[item.ID] = true
