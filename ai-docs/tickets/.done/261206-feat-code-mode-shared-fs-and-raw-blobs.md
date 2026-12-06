@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1a9f2de5c460a1f0
 sage-review-completeness-reviewed: 1a9f2de5c460a1f0
+completed: 2026-12-06
 ---
 
 # Code Mode Shared Filesystem Parity, Asymmetric Cross-Harness Exposure, Call-Scoped Raw Blobs, and Opt-In Native FS Cutover
