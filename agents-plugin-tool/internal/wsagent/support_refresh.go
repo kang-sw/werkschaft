@@ -2,7 +2,6 @@ package wsagent
 
 import (
 	"context"
-	"time"
 )
 
 type choiceRefresh struct {
@@ -69,44 +68,12 @@ func (s *Support) refreshHarnessChoices(harness string) {
 		delete(s.warming, harness)
 		s.choicesMu.Unlock()
 	}()
-	// Reports and failed probes belong to the previous credentials or binary.
-	// Other account homes keep their independent session reports.
-	switch b := reg.Backend.(type) {
-	case AgyBackend:
-		clearAgyChoicesForHome(b.choicesSlotHome())
-	case CodexBackend:
-		clearCodexSessionChoices(b.resolvedCodexHome())
-	case PiRPCBackend:
-		ClearPiRPCChoices(b.resolvedPiHome())
-	}
 	available, _ := supportBackendAvailability(harness, reg.Backend)
 	cl, lists := reg.Backend.(ChoiceLister)
 	if !available || !lists {
 		return
 	}
-	slotContext := s.choiceContext(harness, reg.Backend)
-	generation := binaryGeneration.Load()
 	ctx, cancel := context.WithTimeout(context.Background(), choicesTimeout)
 	defer cancel()
-	var models []ModelChoice
-	var efforts []string
-	var observed time.Time
-	var err error
-	if source, ok := cl.(observedChoiceLister); ok {
-		models, efforts, observed, err = source.choicesObserved(ctx, s.opts.Now)
-	} else {
-		models, efforts, err = cl.Choices(ctx)
-	}
-	entry := cachedChoices{slotContext: slotContext, at: s.opts.Now(), models: models, efforts: efforts}
-	if !observed.IsZero() {
-		entry.at = observed
-	}
-	if err != nil {
-		entry.err = err.Error()
-	}
-	s.choicesMu.Lock()
-	if binaryGeneration.Load() == generation && s.choiceContext(harness, reg.Backend) == slotContext {
-		s.cache[harness] = entry
-	}
-	s.choicesMu.Unlock()
+	s.harnessChoices(ctx, harness, reg.Backend, cl, true)
 }
