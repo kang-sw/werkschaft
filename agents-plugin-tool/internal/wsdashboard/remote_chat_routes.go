@@ -365,6 +365,10 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, remoteChatPrefix)
+	if path == "serve/mesh" || strings.HasPrefix(path, "serve/mesh/") {
+		d.handleRemoteMesh(w, r, b, strings.TrimPrefix(path, "serve/mesh"))
+		return
+	}
 	if strings.HasPrefix(path, "serve/account/") {
 		d.handleRemoteAccount(w, r, b, strings.TrimPrefix(path, "serve/account/"))
 		return
