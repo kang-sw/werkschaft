@@ -17,10 +17,14 @@ func TestEphemeralPoolActiveAccountSlot(t *testing.T) {
 		t.Run(harness, func(t *testing.T) {
 			var active atomic.Value
 			active.Store("a")
+			// Slot directories are native absolute paths; the launch env carries
+			// them filepath.Clean-ed ("/slots/a" would become `\slots\a` on Windows).
+			slots := t.TempDir()
+			slotDir := func(slot string) string { return filepath.Join(slots, slot) }
 			backend := &fakeEphemeralBackend{}
 			pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{harness: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1,
 				ActiveAccountSlotID: func(string) string { return active.Load().(string) },
-				ResolveAccountSlot:  func(_, slot string) (string, error) { return "/slots/" + slot, nil }})
+				ResolveAccountSlot:  func(_, slot string) (string, error) { return slotDir(slot), nil }})
 			defer pool.Close()
 			call := func(slot string) {
 				t.Helper()
@@ -53,7 +57,7 @@ func TestEphemeralPoolActiveAccountSlot(t *testing.T) {
 			backend.mu.Unlock()
 			for i, slot := range []string{"a", "override"} {
 				spec := specs[i]
-				if spec.AccountSlotID != slot || spec.AccountConfigDir != "/slots/"+slot {
+				if spec.AccountSlotID != slot || spec.AccountConfigDir != slotDir(slot) {
 					t.Fatalf("wrong slot: %+v", spec)
 				}
 				var env []string
@@ -75,12 +79,12 @@ func TestEphemeralPoolActiveAccountSlot(t *testing.T) {
 					}
 					continue
 				}
-				name := "CLAUDE_CONFIG_DIR="
+				name := "CLAUDE_CONFIG_DIR"
 				if harness == BackendCodex {
-					name = "CODEX_HOME="
+					name = "CODEX_HOME"
 				}
-				if !strings.Contains(strings.Join(env, "\n"), name+"/slots/"+slot) {
-					t.Fatalf("slot environment missing: %v", env)
+				if got := envValues(env, name, false); !slices.Equal(got, []string{slotDir(slot)}) {
+					t.Fatalf("slot environment %s = %v, want %q", name, got, slotDir(slot))
 				}
 			}
 			active.Store("b")
@@ -120,6 +124,19 @@ func TestEphemeralPoolActiveAccountSlot(t *testing.T) {
 				t.Fatal(last.AccountSlotID)
 			}
 		})
+	}
+}
+
+// A slot directory reaches the harness env trimmed and filepath.Clean-ed, so
+// the value is the native spelling on every OS.
+func TestAccountConfigDirEnvIsNativeClean(t *testing.T) {
+	raw := filepath.Join(t.TempDir(), "slots") + "/./a/"
+	want := []string{filepath.Clean(raw)}
+	if got := envValues(claudeApplyAccountConfigDir(nil, " "+raw+" "), "CLAUDE_CONFIG_DIR", false); !slices.Equal(got, want) {
+		t.Fatalf("CLAUDE_CONFIG_DIR = %v, want %v", got, want)
+	}
+	if got := envValues(codexEnv(StartSpec{AccountConfigDir: " " + raw + " "}), "CODEX_HOME", false); !slices.Equal(got, want) {
+		t.Fatalf("CODEX_HOME = %v, want %v", got, want)
 	}
 }
 

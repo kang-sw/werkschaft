@@ -75,7 +75,7 @@ func validateBrowseRoot(deny *denySet, raw string) (string, *rootProblem) {
 	if problem != nil {
 		return "", problem
 	}
-	if networkPath(raw) || deviceElement(raw) {
+	if networkPath(raw) || deviceElementBeforeClean(raw) {
 		return "", networkRootFailure()
 	}
 	native := filepath.FromSlash(raw)
