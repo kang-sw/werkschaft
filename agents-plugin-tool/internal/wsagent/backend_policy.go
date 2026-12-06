@@ -55,6 +55,9 @@ func (r *Runner) webResearchHarnesses() []string {
 // common permission levels. It is runtime-only registration data: nothing here
 // is written to a profile, record, or config.
 type PermissionPolicy struct {
+	// CompanionMode keeps hidden companions on a native mode that emits approvals.
+	// Empty retains the backend's existing companion behavior.
+	CompanionMode string
 	// RigStudioMode is an adapter-proved mode that asks before each native write.
 	// Empty refuses Studio launches; approval support alone is insufficient.
 	RigStudioMode string

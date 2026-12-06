@@ -35,7 +35,7 @@ func startAgyCompanion(t *testing.T, role string) (*leadHarness, string, string)
 	t.Helper()
 	h, _ := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
-	id := h.lead(BackendAgy, LeadOptions{CompanionRole: role, PermissionMode: "default"}).ID
+	id := h.lead(BackendAgy, LeadOptions{CompanionRole: role}).ID
 	h.send(id, "work")
 	holder := h.holder(id)
 	eventually(t, "first prompt", func() bool { return len(agyPromptIDs(h, holder)) == 1 })

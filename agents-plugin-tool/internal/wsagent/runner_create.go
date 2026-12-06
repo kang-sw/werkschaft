@@ -391,6 +391,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if len(r.opts.Backends[rec.Backend].PermissionModes) == 0 {
 			rec.PermissionMode = ""
 		}
+		if mode := r.companionLaunchMode(rec); mode != "" {
+			rec.PermissionMode = mode
+		}
 		rec.selectPermissionMode(rec.PermissionMode)
 		if lead.AccountSlotID != "" {
 			rec.AccountSlotID = storedAccountSlotID(lead.AccountSlotID)

@@ -165,3 +165,20 @@ func (c *conv) settleCompanionPending() {
 		return
 	}
 }
+
+// companionLaunchMode separates hidden companion authority from ordinary lead
+// defaults. Retain an explicitly read-only native mode; other modes use the
+// adapter's approval-emitting companion mode. Studio has its own stricter gate.
+func (r *Runner) companionLaunchMode(rec Record) string {
+	if rec.CompanionRole == "" || rec.CompanionRole == companionRoleRigStudio {
+		return ""
+	}
+	policy := r.permissionPolicy(rec.Backend)
+	if policy.CompanionMode == "" {
+		return ""
+	}
+	if policy.legacyLevel(rec.PermissionMode) == PermissionReadOnly {
+		return rec.PermissionMode
+	}
+	return policy.CompanionMode
+}

@@ -20,6 +20,7 @@ const (
 
 func werkPermissionPolicy() PermissionPolicy {
 	return PermissionPolicy{
+		CompanionMode: werkModeWorkspaceWrite,
 		NativeModes: map[PermissionLevel]string{
 			PermissionReadOnly:     werkModeReadOnly,
 			PermissionWorkdirWrite: werkModeWorkspaceWrite,
