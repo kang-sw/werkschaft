@@ -354,8 +354,14 @@ func (d *Daemon) generateStaticInsightsReport(doc insightsReportDocument, privac
 		row.Harness = doc.Generation.Harness
 		row.Model = doc.Generation.Model
 		row.Tokens = doc.Generation.Tokens
-		row.Persona = doc.Editorial.Sections[0].Summary.Text
-		row.Teaser = doc.Editorial.Sections[1].Summary.Text
+		for _, section := range doc.Editorial.Sections {
+			switch section.ID {
+			case "01":
+				row.Persona = section.Summary.Text
+			case "02":
+				row.Teaser = section.Summary.Text
+			}
+		}
 	}
 	for _, figure := range doc.Figures[:min(3, len(doc.Figures))] {
 		value, _ := insightsReportMetric(doc.Snapshot, figure.MetricKey)

@@ -121,12 +121,12 @@ func TestInsightsNumericWarnings(t *testing.T) {
 			t.Fatal("invalid schema accepted")
 		}
 	}
-	// Warning strings flow through html/template escaping as ordinary text.
+	// Model-supplied warning tokens are discarded during normalization.
 	e := editorialFixture(pack)
 	e.Sections[1].Summary.Warnings = []insightsNumericWarning{{Code: "unverified_number", Token: "<img src=x onerror=evil()>"}}
 	doc.Editorial = &e
 	raw, _, _, err := renderInsightsReport(doc, insightsReportPrivacy{}, nil)
-	if err != nil || strings.Contains(string(raw), "<img src=x") || !strings.Contains(string(raw), "&lt;img") {
+	if err != nil || strings.Contains(string(raw), "<img src=x") {
 		t.Fatal("warning escaping", err)
 	}
 }

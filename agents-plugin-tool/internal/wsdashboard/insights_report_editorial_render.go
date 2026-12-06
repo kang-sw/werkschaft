@@ -76,11 +76,11 @@ func insightsEditorialViews(doc insightsReportDocument, hasRuntime bool) []insig
 		wsi18n.T(doc.Locale, "js.insights.report.ending"),
 	}
 	out := []insightsEditorialSectionView{}
-	for i, section := range doc.Editorial.Sections {
+	for _, section := range doc.Editorial.Sections {
 		if !selected[section.ID] {
 			continue
 		}
-		s := insightsEditorialSectionView{ID: section.ID, Heading: headings[i], FullOnly: section.ID == "08", Summary: insightsPassageView(section.Summary, evidence, doc.Locale), Glance: section.ID == "01", Style: section.ID == "03", Friction: section.ID == "05"}
+		s := insightsEditorialSectionView{ID: section.ID, Heading: headings[int(section.ID[1]-'1')], FullOnly: section.ID == "08", Summary: insightsPassageView(section.Summary, evidence, doc.Locale), Glance: section.ID == "01", Style: section.ID == "03", Friction: section.ID == "05"}
 		items := func(src []insightsEditorialItem, suffix string) []insightsEditorialItemView {
 			result := []insightsEditorialItemView{}
 			for j, item := range src {

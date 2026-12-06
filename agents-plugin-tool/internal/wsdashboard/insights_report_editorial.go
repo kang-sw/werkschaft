@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"regexp"
 	"strings"
 	"unicode"
@@ -16,7 +15,7 @@ import (
 // Bounds apply before a reply can reach the renderer or file writer.
 const (
 	insightsEditorialVersion    = 2
-	insightsEditorialReplyBytes = 64 << 10
+	insightsEditorialReplyBytes = 256 << 10
 	insightsEditorialTextRunes  = 1600
 	insightsEditorialTitleRunes = 160
 	insightsEditorialItems      = 8
@@ -86,103 +85,29 @@ func decodeInsightsEditorial(raw string, pack insightsEvidencePack) (*insightsEd
 	if len(raw) > insightsEditorialReplyBytes {
 		return nil, fmt.Errorf("editorial reply exceeds %d bytes", insightsEditorialReplyBytes)
 	}
-	var reply insightsEditorial
-	dec := json.NewDecoder(strings.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&reply); err != nil {
-		return nil, fmt.Errorf("editorial JSON: %w", err)
+	// Scan object starts so fences and conversational wrappers are harmless.
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '{' {
+			continue
+		}
+		var object json.RawMessage
+		if json.NewDecoder(strings.NewReader(raw[i:])).Decode(&object) != nil {
+			continue
+		}
+		var reply insightsEditorial
+		if json.Unmarshal(object, &reply) != nil {
+			continue
+		}
+		if err := normalizeInsightsEditorial(&reply, pack); err != nil {
+			continue
+		}
+		return &reply, nil
 	}
-	if err := dec.Decode(new(any)); err != io.EOF {
-		return nil, fmt.Errorf("expected one editorial object")
-	}
-	if err := reply.validate(pack); err != nil {
-		return nil, err
-	}
-	reply.annotateNumbers(pack)
-	return &reply, nil
+	return nil, fmt.Errorf("editorial JSON: no usable object")
 }
 
-func (e insightsEditorial) validate(pack insightsEvidencePack) error {
-	if len(e.Sections) != 8 {
-		return fmt.Errorf("editorial must contain eight sections")
-	}
-	ids := map[string]insightsEvidence{}
-	for _, ev := range pack.Evidence {
-		if _, ok := ids[ev.ID]; ok || ev.ID == "" {
-			return fmt.Errorf("duplicate or empty evidence id")
-		}
-		if len(pack.Evidence) > 2*insightsEvidencePerKind || utf8.RuneCountInString(ev.Quote) > insightsEvidenceQuoteRunes {
-			return fmt.Errorf("evidence exceeds limit")
-		}
-		for _, text := range []string{ev.ID, ev.Kind, ev.SourceRef, ev.Workspace, ev.Date, ev.Time} {
-			if utf8.RuneCountInString(text) > 1024 {
-				return fmt.Errorf("evidence field exceeds limit")
-			}
-		}
-		ids[ev.ID] = ev
-	}
-	for i, section := range e.Sections {
-		if section.ID != fmt.Sprintf("%02d", i+1) {
-			return fmt.Errorf("editorial sections must be ordered 01–08")
-		}
-		if len(section.Items) > insightsEditorialItems || len(section.Underused) > insightsEditorialItems || len(section.Loop) > insightsEditorialItems {
-			return fmt.Errorf("section %s exceeds item limit", section.ID)
-		}
-		if len(section.Loop) > 0 && section.ID != "03" || len(section.Underused) > 0 && section.ID != "06" {
-			return fmt.Errorf("unexpected section fields in %s", section.ID)
-		}
-		if err := validateInsightsPassage(section.Summary, insightsEditorialTextRunes, pack.Snapshot, ids); err != nil {
-			return fmt.Errorf("section %s: %w", section.ID, err)
-		}
-		for _, p := range section.Loop {
-			if err := validateInsightsPassage(p, insightsEditorialTitleRunes, pack.Snapshot, ids); err != nil {
-				return err
-			}
-		}
-		items := append(append([]insightsEditorialItem{}, section.Items...), section.Underused...)
-		for _, item := range items {
-			if err := validateInsightsPassage(item.Title, insightsEditorialTitleRunes, pack.Snapshot, ids); err != nil {
-				return err
-			}
-			if err := validateInsightsPassage(item.Body, insightsEditorialTextRunes, pack.Snapshot, ids); err != nil {
-				return err
-			}
-			if item.Code != nil {
-				if section.ID != "06" {
-					return fmt.Errorf("copy block outside prescriptions")
-				}
-				if err := validateInsightsPassage(*item.Code, insightsEditorialTextRunes, pack.Snapshot, ids); err != nil {
-					return err
-				}
-			}
-			if len(item.Figures) > 4 {
-				return fmt.Errorf("too many item figures")
-			}
-			for _, f := range item.Figures {
-				if len(f.MetricKey) > 256 || utf8.RuneCountInString(f.Label) > insightsEditorialTitleRunes {
-					return fmt.Errorf("figure exceeds field limit")
-				}
-				if len(insightsQuotedSpans(f.Label)) > 0 {
-					return fmt.Errorf("quote in figure label")
-				}
-				if strings.IndexFunc(f.Label, unicode.IsDigit) >= 0 {
-					return fmt.Errorf("untied number in figure label")
-				}
-				if _, ok := insightsReportMetric(pack.Snapshot, f.MetricKey); !ok {
-					return fmt.Errorf("unknown metric key %q", f.MetricKey)
-				}
-			}
-			if item.Quote != nil {
-				if section.ID != "05" && section.ID != "08" {
-					return fmt.Errorf("raw quote outside incidents or ending")
-				}
-				if err := validateInsightsQuote(item.Quote.Text, item.Quote.EvidenceID, ids); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	return nil
+func (e *insightsEditorial) validate(pack insightsEvidencePack) error {
+	return normalizeInsightsEditorial(e, pack)
 }
 
 // Keep signs, fractional prefixes and exponents in the same numeric claim as

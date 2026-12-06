@@ -41,7 +41,7 @@ Source refs identify retained excerpts, not executable commands or links.
 
 Limits: eight items per section, eight underused items, eight loop entries,
 four figures per item, twelve citations per passage, 160 Unicode characters
-per title or loop label, 1600 per other passage, 480 per quote, 64 KiB total.
-Unknown fields, unknown citations, unsupported figures, bad quotations and
-exceeded limits cause rejection with no automatic retry. Unverified numeric
-claims receive visible verification warnings; keep all metric claims grounded.
+per title or loop label, 1600 per other passage, 480 per quote, 256 KiB total.
+The renderer bounds excess content and omits unsupported citations, figures and
+unverified quotations with verification warnings. Keep all claims grounded so
+readers can verify the report without those corrections.
