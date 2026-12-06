@@ -22,6 +22,7 @@ import { createWorkspaceCaptureEvaluator } from "./workspace-capture.ts";
 import { mountStudioCapture } from "./capture-controller.ts";
 import type { StudioTweak } from "./context.ts";
 import { applyStudioPreview } from "./preview.ts";
+import { mountViewportShortcuts } from "./viewport-shortcuts.ts";
 import { openStudioEvents } from "./studio-events.ts";
 import { createStudioLoopMemory } from "./loop-memory.ts";
 import { renderStudioInspector, studioButton, studioNode, studioText } from "./inspector.ts";
@@ -194,6 +195,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     selected: () => { const s = selectionController.get(); return s.kind === "cue" && s.cueKey ? { cueKey: s.cueKey, stepIndex: s.stepIndex, slot: s.slot } : null; },
     editTarget: () => selectionController.get().editTarget,
   });
+  mountViewportShortcuts(S, selectionController, { seek, previous: authoring.actions.previous, next: authoring.actions.next, pose });
   const live = (item: StudioItem) => authoring.getDocument() ?? item.clip;
   const reporter = createWorkspaceContext(S, authoring, { selectedStep: () => selectionController.get().stepIndex, tweaks, errors,
     bound: () => !!state.packInfo && editable() && boundPack === state.packInfo.id });

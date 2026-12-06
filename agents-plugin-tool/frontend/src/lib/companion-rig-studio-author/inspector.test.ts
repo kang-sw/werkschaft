@@ -44,7 +44,7 @@ class Element {
       current.listeners.get("click")?.(event);
     }
   }
-  emit(name: string, key?: string) { this.listeners.get(name)?.({ key, preventDefault() {} }); }
+  emit(name: string, key?: string) { this.listeners.get(name)?.({ key, code: key, stopPropagation() {}, preventDefault() {} }); }
   emitEvent(name: string, event: Record<string, unknown>) { this.listeners.get(name)?.({ preventDefault() {}, ...event }); }
   querySelectorAll(selector: string): Element[] { return this.children.flatMap(node => node.findAll(selector.slice(1))); }
   find(cls: string): Element | undefined { return this.classList.contains(cls) ? this : this.children.map(node => node.find(cls)).find(Boolean); }
@@ -85,7 +85,13 @@ test("numeric inline DOM editor cancels blank/nonfinite/Escape without starting 
   });
   for (const [value, event, key] of [["", "blur"], ["  ", "keydown", "Enter"], ["invalid", "blur"], ["Infinity", "keydown", "Enter"], ["0", "keydown", "Escape"]]) {
     root.find("rsa-chip")!.emit("dblclick");
-    const input = root.find("rsa-number-input")!; input.value = value!; input.emit(event!, key);
+    const input = root.find("rsa-number-input")!; input.value = value!;
+    if (key === "Escape") {
+      let stopped = false;
+      input.emitEvent("keydown", { code: "Escape", stopPropagation() { stopped = true; } });
+      assert.equal(stopped, true);
+      assert.equal(root.find("rsa-number-input"), undefined);
+    } else input.emit(event!, key);
     assert.equal(doc.steps[0]![2], .5);
     assert.deepEqual(calls, [], "cancel must not dirty history or schedule an autosave");
   }

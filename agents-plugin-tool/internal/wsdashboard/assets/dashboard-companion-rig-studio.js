@@ -879,6 +879,7 @@
       if (k === "y" || ev.shiftKey) doRedo();
       else doUndo();
     } else if (ev.key === " " && !editing && (state.drawerMode === "timeline-v2" || state.drawerMode === "timeline-v1")) {
+      if (ev.repeat) return;
       const interactive = "button, a, summary, input, textarea, select, [role='button'], [role='tab'], [role='link'], [role='checkbox'], [role='switch'], [role='slider'], [contenteditable]";
       if (active?.closest?.(interactive) || ev.target?.closest?.(interactive) ||
           document.querySelector(".rs-modal-scrim:not([hidden])")) return;

@@ -238,7 +238,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
           input.replaceWith(value);
         };
         input.addEventListener("blur", () => accept());
-        input.addEventListener("keydown", event => { if (event.key === "Enter") accept(); if (event.key === "Escape") accept(true); });
+        input.addEventListener("keydown", event => { if (event.key === "Enter") accept(); if (event.code === "Escape") { event.preventDefault(); event.stopPropagation(); accept(true); } });
       });
       const adjust = (sign: number, event?: MouseEvent) => {
         actions.begin(); next = current + sign * chip.step * scrubMultiplier(event); update(); endEdit();
