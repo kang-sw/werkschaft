@@ -160,7 +160,7 @@ func TestCatalogSessionResolutionConsentRevokeAndRefusalParity(t *testing.T) {
 	}
 	mcpPath := filepath.Join(mcpDir, "demo-mcp.json")
 	writeValidMCP := func() {
-		raw := `{"transport":"stdio","command":"echo","args":["ok"],"cwd":"sub","env":{"API_KEY":"SUPER_SECRET_VALUE"}}`
+		raw := `{"transport":"stdio","command":"echo","args":["ok"],"env":{"API_KEY":"SUPER_SECRET_VALUE"}}`
 		if err := os.WriteFile(mcpPath, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +252,7 @@ func TestCatalogSessionResolutionConsentRevokeAndRefusalParity(t *testing.T) {
 		t.Fatalf("expected demo-mcp consented after grant: %+v", entry)
 	}
 
-	// Refusal parity: absolute/escaping cwd is refused on Status and refused identically by Consent.
+	// Refusal parity: an unknown cwd key is refused by Status and Consent.
 	badRaw := `{"command":"echo","cwd":"/outside/root"}`
 	if err := os.WriteFile(mcpPath, []byte(badRaw), 0o600); err != nil {
 		t.Fatal(err)
@@ -447,10 +447,26 @@ func TestCatalogLegacyExtensionsConsentAndNonMutation(t *testing.T) {
 		t.Fatal("unregistered local extension still present in catalog after unregister refresh")
 	}
 
-	// POST /api/catalog/refresh also refreshes without error.
+	beforeRefresh, ok := catalogFindEntry(inv.Inventory, wscatalog.Extensions, "inst-ext")
+	if !ok {
+		t.Fatal("installed extension missing before refresh")
+	}
+	// The inventory above is warm. A disk edit must become visible after refresh.
+	if err := os.WriteFile(filepath.Join(instDir, "ws-extension.json"), []byte(strings.Replace(instManifest, "Installed Ext", "Refreshed Ext", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	code, _, _ = catalogHTTPDo(t, d, http.MethodPost, "/api/catalog/refresh", ownOrigin, "", `{}`, false)
 	if code != http.StatusOK {
 		t.Fatalf("POST /api/catalog/refresh = %d", code)
+	}
+
+	code, _, body = catalogHTTPDo(t, d, http.MethodGet, "/api/catalog", ownOrigin, "", "", false)
+	if code != http.StatusOK || json.Unmarshal(body, &inv) != nil {
+		t.Fatalf("GET refreshed catalog = %d: %s", code, body)
+	}
+	afterRefresh, ok := catalogFindEntry(inv.Inventory, wscatalog.Extensions, "inst-ext")
+	if !ok || afterRefresh.Hash == beforeRefresh.Hash {
+		t.Fatalf("refresh did not publish the disk edit: %s", body)
 	}
 }
 

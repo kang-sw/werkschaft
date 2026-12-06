@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsstate"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const RootEnv = "WERKSCHAFT_SESSION_ROOT"
@@ -25,7 +26,7 @@ type MCPDeclaration struct {
 
 // LaunchPlan contains a freshly checked declaration. Track consumers must use
 // this seam immediately before starting, and use Dir and Env without root
-// interpolation. Raw retains extensions to the minimum declaration schema.
+// interpolation. Raw retains the original declaration bytes.
 type LaunchPlan struct {
 	Declaration MCPDeclaration
 	Raw         json.RawMessage
@@ -36,7 +37,7 @@ type LaunchPlan struct {
 
 func parseMCP(raw []byte, root string, repo bool, cwd string) (MCPDeclaration, error) {
 	var m MCPDeclaration
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := decodeMCP(raw, &m); err != nil {
 		return m, err
 	}
 	if m.Transport != "stdio" && m.Transport != "http" {
@@ -86,14 +87,6 @@ func parseMCP(raw []byte, root string, repo bool, cwd string) (MCPDeclaration, e
 	return m, nil
 }
 
-func within(root, path string) bool {
-	r, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	return r == "." || r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
-}
-
 // resolveAncestors resolves symlinks even when a trailing target does not yet
 // exist. A dangling symlink is an error, rather than a lexical fallback.
 func resolveAncestors(p string) (string, error) {
@@ -133,11 +126,16 @@ func refuseRepoValue(root, cwd, value string, list bool) error {
 	if list {
 		values = strings.Split(value, string(os.PathListSeparator))
 	}
+
+	// Preserve literal filenames containing '=' while also checking option values.
+	var candidates []string
 	for _, v := range values {
-		// Include flag-assigned paths, e.g. --script=./run.py.
-		if at := strings.IndexByte(v, '='); at >= 0 {
-			v = v[at+1:]
+		candidates = append(candidates, v)
+		if at := strings.IndexByte(v, '='); at >= 0 && strings.HasPrefix(v, "-") {
+			candidates = append(candidates, v[at+1:])
 		}
+	}
+	for _, v := range candidates {
 		v = strings.Trim(v, "\"'")
 		if v == "" {
 			if list {
@@ -150,7 +148,7 @@ func refuseRepoValue(root, cwd, value string, list bool) error {
 		}
 		// A plain word is data unless it names an existing root entry. Relative
 		// path spellings are checked against both the neutral cwd and session root.
-		pathlike := filepath.IsAbs(v) || strings.ContainsAny(v, "/\\") || v == "." || v == ".."
+		pathlike := filepath.IsAbs(v) || !strings.HasPrefix(v, "-") && strings.ContainsAny(v, "/\\") || v == "." || v == ".."
 		if !pathlike {
 			if _, err := wsstate.Lstat(filepath.Join(root, v)); err != nil {
 				continue
@@ -174,4 +172,24 @@ func refuseRepoValue(root, cwd, value string, list bool) error {
 		}
 	}
 	return nil
+}
+
+// decodeMCP validates exact schema keys before encoding/json can fold aliases.
+// CanonicalHash rejects repeated keys at every depth and trailing JSON.
+func decodeMCP(raw []byte, dst *MCPDeclaration) error {
+	if _, err := CanonicalHash(raw); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for key := range fields {
+		switch key {
+		case "transport", "command", "args", "url", "env", "headers":
+		default:
+			return fmt.Errorf("unknown MCP declaration field %q", key)
+		}
+	}
+	return json.Unmarshal(raw, dst)
 }

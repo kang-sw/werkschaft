@@ -306,14 +306,7 @@ func resolveRootDir(root string) (string, error) {
 }
 
 func isStrictlyUnder(realRoot, target string) bool {
-	rel, err := filepath.Rel(realRoot, target)
-	if err != nil {
-		return false
-	}
-	if rel == "." || rel == ".." || filepath.IsAbs(rel) {
-		return false
-	}
-	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return within(realRoot, target) && filepath.Clean(realRoot) != filepath.Clean(target)
 }
 
 func validateRelativeSlashPath(rel string) error {
@@ -371,4 +364,10 @@ func manifestReservedName(name string) bool {
 	}
 	return len(base) == 4 && (strings.HasPrefix(base, "com") || strings.HasPrefix(base, "lpt")) &&
 		base[3] >= '1' && base[3] <= '9'
+}
+
+// within reports inclusive containment; isStrictlyUnder excludes the root itself.
+func within(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
