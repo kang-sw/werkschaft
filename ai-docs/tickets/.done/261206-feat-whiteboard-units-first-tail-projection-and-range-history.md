@@ -3,6 +3,7 @@ title: "화이트보드 유닛 우선 SSR · tail-bound 프로젝션 · ▲ 더 
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: e28b8853b075398b
+completed: 2026-12-07
 ---
 
 # Whiteboard Units-First Live SSR, Tail-Bound Projection, and Incremental Range History Loading
@@ -199,3 +200,8 @@ Apply owner decision `(2620)=a`: no session switch triggers an unbounded `/topic
 - Landed `a6ee5869b..1c7061b17`: every `/topic` mode reads scoped topics with no full board load (dependency memo; panic-safe singleflight); `tail`/`entry` modes; automatic client flows use `tail`, one `before` page, or `entry`; the history memo stores only full answers. Review fixes: overlapping folds split by entry; full rebuilds clear derived keys (`summaryFormat` 4).
 - Verification: switch waterfall (7,200 entries, real MCP source, Chromium, cold/warm, no ▲): every automatic `/topic` bounded; 0 snapshots/full loads/full views; 8 concurrent misses → 1 build; median 30 ms, max 130 ms (baseline 0.84–1.11 s). Legacy answers byte-identical. Full suites: only baselines fail; dashboard exceeds 40m in companion tests.
 - Open: post-write index refresh takes a full board snapshot.
+
+
+## Resolution (2026-12-07)
+
+All 3 phases landed on impl/develop/trout-tulip-arson. Changes: units-first live SSR with a tail-bound projection; bounded /topic range paging; scoped /topic for every mode with singleflight; bounded automatic hydration. code-review-lite raised 2 Important findings, both fixed.
