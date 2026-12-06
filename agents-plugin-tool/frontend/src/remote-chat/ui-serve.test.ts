@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import type { AccountStatusResponse, SharedDeployView } from "./adapters-account.ts";
 import { RemoteRequestError } from "./adapters.ts";
 import { createModals } from "./ui-modals.ts";
 import { createServe, exposureGroups, safePairingSVG } from "./ui-serve.ts";
@@ -113,7 +114,7 @@ for (const [attribute, value] of [
   });
 }
 
-function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = {}, pwaPairURL?: string) {
+function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = {}, pwaPairURL?: string, withAccount = false) {
   const doc = documentFixture();
   const root = node("div"); root.ownerDocument = doc;
   let listener: (change: unknown) => void = () => {};
@@ -146,7 +147,15 @@ function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = 
     current = { job_id: "", state: "idle", step: "", can_verify_only: false };
     return status;
   };
+  let accountStatus: AccountStatusResponse = { state: "none", account_id: "", relay_url: "", subjects: [], auth_lost: false, last_error: "", shared_deploy: { job_id: "", state: "idle", step: "" } };
   const api = {
+    account: withAccount ? {
+      status: async () => accountStatus,
+      enrollments: async () => ({ enrollments: [] }),
+      join: async () => accountStatus,
+      sync: async () => accountStatus,
+      startDeploy: async () => ({ job_id: "shared", state: "running" }),
+    } : undefined,
     startCFDeploy: async (id: string) => { starts.push(id); },
     verifyPendingCFDeploy: async () => { verifyCalls++; return { job_id: "verify-job", state: "running" }; },
     disconnectRemote: async () => { disconnectCalls++; return onDisconnect(); },
@@ -174,6 +183,7 @@ function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = 
   function find(selector: string, scope: NodeFixture = element) { const found = scope.querySelectorAll(selector)[0]; assert.ok(found, selector); return found; }
   function button(text: string, scope: NodeFixture = element) { const found = scope.querySelectorAll("button").find((btn) => btn.textContent === text); assert.ok(found, text); return found; }
   return { serve, doc, root, element, find, button, starts, statuses, teardownCalls, bindings,
+    setAccount(next: Partial<AccountStatusResponse>) { accountStatus = { ...accountStatus, ...next }; },
     setContacts(next: ContactSession[]) { contacts = next; },
     reads: () => reads, verifyCalls: () => verifyCalls, disconnectCalls: () => disconnectCalls, pairingCalls: () => pairingCalls,
     setStatus(next: Partial<ServeStatusView>) { status = { ...status, ...next }; },
@@ -181,6 +191,7 @@ function serveFixture(t: TestContext, initialStatus: Partial<ServeStatusView> = 
     setOnDisconnect(fn: () => Promise<ServeStatusView>) { onDisconnect = fn; },
     setOnTeardown(fn: (accountId?: string) => Promise<ServeStatusView>) { onTeardown = fn; },
     async flush() { while (tasks.length) await tasks.shift(); },
+    sharedProgress(value: SharedDeployView) { listener({ type: "adapter", hostId: "desk", event: { type: "cf_deploy_progress", ...value } }); },
     progress(value: CFDeployStatus) { current = value; listener({ type: "adapter", hostId: "desk", event: { type: "cf_deploy_progress", ...value } }); },
   };
 }
@@ -595,4 +606,38 @@ test("group picker allows wakeable stopped sessions and keeps host, membership a
   t.after(() => modals.close());
   modals.picker("group");
   assert.deepEqual(root.querySelectorAll(".rc-ab-label").map(n => n.textContent), ["wake", "active", "remote-wake"]);
+});
+
+for (const activation of ["deploy", "join", "sync"]) {
+  test(`account ${activation} activation refreshes pairing without manual refresh`, async (t) => {
+    const f = serveFixture(t, { transport_kind: "local_only", has_host_token: false, relay_url: "", connection_state: "disconnected" }, undefined, true);
+    if (activation === "sync") f.setAccount({ state: "enrolling" });
+    await f.serve.refresh(); await f.flush();
+    assert.equal(f.button("QR 발급 / 재발급").disabled, true);
+    f.setStatus({ transport_kind: "direct_relay_ws", has_host_token: true, relay_url: "https://shared.example", connection_state: "connected" });
+    f.setAccount({ state: "member", relay_url: "https://shared.example" });
+    if (activation === "deploy") {
+      f.sharedProgress({ job_id: "shared", state: "succeeded", step: "bootstrap" });
+    } else if (activation === "join") {
+      const url = f.element.querySelectorAll("input").find(n => n.attributes["aria-label"] === "릴레이 URL")!;
+      url.value = "https://shared.example"; url.dispatchEvent(new Event("input"));
+      f.button("계정에 참여 (v2)").click();
+    } else f.button("상태 새로고침").click();
+    await f.flush();
+    assert.equal(f.button("QR 발급 / 재발급").disabled, false);
+    assert.equal(f.statuses.at(-1)!.connection_state, "connected");
+    assert.equal(f.button("원격 연결 끊기 (Worker 유지)").hidden, true);
+    assert.equal(f.button("Cloudflare로 로그인 & 자동 연결").disabled, true);
+  });
+}
+
+test("enrollment hides legacy controls and a stale Disconnect refusal explains Leave", async (t) => {
+  const f = serveFixture(t, {}, undefined, true);
+  await f.serve.refresh(); await f.flush();
+  f.setOnDisconnect(async () => { throw new RemoteRequestError(409, "account_member"); });
+  f.button("원격 연결 끊기 (Worker 유지)").click(); await f.flush();
+  assert.ok(f.element.querySelectorAll(".rc-modal-error").some(n => /계정.*나가기/.test(n.textContent)));
+  f.setAccount({ state: "enrolling" }); await f.serve.refresh(); await f.flush();
+  assert.equal(f.button("Cloudflare로 로그인 & 자동 연결").parent!.hidden, true);
+  assert.equal(f.button("원격 연결 끊기 (Worker 유지)").hidden, true);
 });

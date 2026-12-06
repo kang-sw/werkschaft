@@ -365,6 +365,14 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, remoteChatPrefix)
+	if path == "serve/mesh" || strings.HasPrefix(path, "serve/mesh/") {
+		d.handleRemoteMesh(w, r, b, strings.TrimPrefix(path, "serve/mesh"))
+		return
+	}
+	if strings.HasPrefix(path, "serve/account/") {
+		d.handleRemoteAccount(w, r, b, strings.TrimPrefix(path, "serve/account/"))
+		return
+	}
 	method := ""
 	switch path {
 	case "sessions", "serve/status", "serve/cf-deploy/status", "devices", "local/ws":
@@ -415,6 +423,9 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view, err := b.UpdateServeConfig(r.Context(), req)
+		if remoteAccountTypedError(w, err) {
+			return
+		}
 		if errors.Is(err, wsremote.ErrDeployRunning) {
 			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")
 			return
@@ -459,6 +470,9 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		status, err := b.StartCFDeploy(req.AccountID)
+		if remoteAccountTypedError(w, err) {
+			return
+		}
 		if errors.Is(err, wsremote.ErrDeployRunning) {
 			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")
 			return
@@ -492,6 +506,9 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view, err := b.DisconnectRemote(r.Context())
+		if remoteAccountTypedError(w, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, wsremote.ErrDeployRunning):
 			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")
@@ -504,12 +521,16 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		}
 	case "serve/cf-deploy/teardown":
 		var req struct {
+			Force     bool   `json:"force"`
 			AccountID string `json:"account_id"`
 		}
 		if !remoteChatBody(w, r, &req, true) {
 			return
 		}
-		view, err := b.TeardownCFWorker(r.Context(), req.AccountID)
+		view, err := b.TeardownCFWorker(r.Context(), req.AccountID, req.Force)
+		if remoteAccountTypedError(w, err) {
+			return
+		}
 		var stepErr *wsremote.DeployStepError
 		switch {
 		case errors.Is(err, wsremote.ErrDeployRunning):
@@ -543,16 +564,11 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]bool{"cancelled": b.CancelCFDeploy()})
 	case "pair/create":
-		var req struct{}
+		var req wsremote.PairingCreateOptions
 		if !remoteChatBody(w, r, &req, true) {
 			return
 		}
-		config := b.ServeStatus()
-		if config.RelayURL == "" || !config.HasHostToken || config.TransportKind == wsremote.TransportLocalOnly {
-			remoteChatError(w, 409, "relay_not_configured", "relay is not configured")
-			return
-		}
-		result, err := b.CreatePairing(r.Context())
+		result, err := b.CreatePairing(r.Context(), req)
 		if err != nil {
 			remotePairError(w, err)
 			return
@@ -641,6 +657,12 @@ func remotePairError(w http.ResponseWriter, err error) {
 			return
 		case "rate_limited":
 			remoteChatError(w, 429, api.Code, "relay pairing rate limit reached")
+			return
+		case "account_pairing_unavailable":
+			remoteChatError(w, 409, api.Code, "account pairing is unavailable")
+			return
+		case "invalid_request":
+			remoteChatError(w, 400, api.Code, "invalid pairing options")
 			return
 		case "relay_not_configured":
 			remoteChatError(w, 409, api.Code, "relay is not configured")

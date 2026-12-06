@@ -20,6 +20,8 @@ var ErrClosed = errors.New("relay store closed")
 // Revoke purges both directions but retains all sequence watermarks.
 // Implementations must never expose mutable internal slices or records.
 type Store interface {
+	Directory() (DirectoryState, error)
+	CommitDirectory(DirectoryChange) error
 	Slots(host string) ([]Slot, error)
 	SaveSlot(host string, slot Slot) error
 	Revoke(host, slot string) error
@@ -48,18 +50,19 @@ type queue struct {
 // MemoryStore caches all live records. SQLiteStore uses this same state machine
 // and persists only changed records in a single transaction per mutation.
 type MemoryStore struct {
-	mu      sync.Mutex
-	closed  bool
-	records map[recordKey]string
-	slots   map[string]map[string]Slot
-	queues  map[queueKey]*queue
-	db      *sql.DB
+	mu         sync.Mutex
+	closed     bool
+	records    map[recordKey]string
+	slots      map[string]map[string]Slot
+	queues     map[queueKey]*queue
+	meshQueues map[meshEdge]*queue
+	db         *sql.DB
 }
 
 type SQLiteStore struct{ *MemoryStore }
 
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{records: make(map[recordKey]string), slots: make(map[string]map[string]Slot), queues: make(map[queueKey]*queue)}
+	return &MemoryStore{records: make(map[recordKey]string), slots: make(map[string]map[string]Slot), queues: make(map[queueKey]*queue), meshQueues: make(map[meshEdge]*queue)}
 }
 
 // OpenSQLite opens one held connection in WAL/FULL mode and reads recovery data
@@ -105,7 +108,13 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 	if closeErr != nil {
 		return fail(closeErr)
 	}
+	if err := s.loadDirectory(); err != nil {
+		return fail(err)
+	}
 	for k, v := range s.records {
+		if isDirectoryKey(k) {
+			continue
+		}
 		switch k.kind {
 		case "head":
 			var head uint64
@@ -144,6 +153,9 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 	}
 	for _, q := range s.queues {
 		sort.Slice(q.envelopes, func(i, j int) bool { return q.envelopes[i].Seq < q.envelopes[j].Seq })
+	}
+	if err := s.loadMesh(); err != nil {
+		return fail(err)
 	}
 	return &SQLiteStore{s}, nil
 }
@@ -194,7 +206,11 @@ func (s *MemoryStore) commit(changes map[recordKey]*string) error {
 		}
 		defer tx.Rollback()
 		for k, v := range changes {
-			if v == nil {
+			if isMeshKey(k) {
+				err = writeMeshRow(tx, k, v)
+			} else if isDirectoryKey(k) {
+				err = writeDirectoryRow(tx, k, v)
+			} else if v == nil {
 				_, err = tx.Exec("DELETE FROM relay_records WHERE kind=? AND host=? AND partition=? AND id=?", k.kind, k.host, k.partition, k.id)
 			} else {
 				_, err = tx.Exec("INSERT INTO relay_records(kind,host,partition,id,value) VALUES(?,?,?,?,?) ON CONFLICT(kind,host,partition,id) DO UPDATE SET value=excluded.value", k.kind, k.host, k.partition, k.id, *v)
@@ -225,7 +241,7 @@ func (s *MemoryStore) commit(changes map[recordKey]*string) error {
 		if v == nil {
 			delete(s.records, k)
 		} else {
-			if k.kind == "envelope" {
+			if k.kind == "envelope" || k.kind == "mesh_envelope" {
 				s.records[k] = ""
 			} else {
 				s.records[k] = *v

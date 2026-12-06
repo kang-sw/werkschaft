@@ -7,12 +7,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wswake"
 )
 
 // remoteMailbox is constructed before either producer. Its immutable facade
@@ -174,6 +176,9 @@ func (m *remoteMailbox) Claimed(id string, mail []wsmailbox.Envelope) error {
 
 func (m *remoteMailbox) remember(del wsremote.Delivery) {
 	rel := "remote-owner"
+	if strings.HasPrefix(del.Envelope.Content, "[remote-mesh: ") {
+		rel = "remote"
+	}
 	if strings.HasPrefix(del.Envelope.Content, "[ws note: group room ") {
 		rel = "remote-room"
 	}
@@ -287,4 +292,19 @@ func (m *remoteMailbox) checkoutReleased() func(string, string, string, string) 
 			local(from, id, checkout, reason)
 		}
 	}
+}
+
+func (m *remoteMailbox) MeshPeers(owner string) []wsremote.MeshPeerView {
+	if s := m.store.Load(); s != nil {
+		return s.MeshPeers(owner)
+	}
+	return nil
+}
+
+func (m *remoteMailbox) PostMeshNotice(id, text string) error {
+	if err := (wsmailbox.Paths{}).Store().PostSystem(id, "remote-mesh", text, time.Now()); err != nil {
+		return err
+	}
+	wswake.Mailbox.Wake()
+	return nil
 }

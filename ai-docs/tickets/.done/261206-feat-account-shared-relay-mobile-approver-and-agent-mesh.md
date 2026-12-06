@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 46faad7e59624532
 sage-review-design-reviewed: 46faad7e59624532
+completed: 2026-12-06
 ---
 
 # Account-shared relay, Mobile Approver account pairing, and daemon-to-daemon E2EE agent mesh
@@ -60,7 +61,8 @@ zero open policy questions.
 
 Decisions 1-5 are owner whiteboard settlements relayed by the lead on
 2026-12-06; Decisions 6-16 are handler-drafted technical or announced choices
-reported to the lead with this ticket; Decision 17 is the owner's (2471)=c.
+reported to the lead with this ticket; Decision 17 is the owner's (2471)=c; Decision 18 is the lead's Phase 3
+review-fix settlement relayed on 2026-12-06.
 
 1. **(2460)=a — One account, one shared relay with an account directory.**
    New and upgraded enrollments use a single account-wide Worker named exactly
@@ -291,6 +293,33 @@ Technical decisions (chosen on technical grounds; reasoning stated):
     - Rejected: (a) full cascade — revoking a lost phone would take every server
       it approved offline; (b) subject-only as the sole mode — a thief's
       pre-revocation certificates would survive.
+
+18. **Phase 3 discard notices are durable; delivery does not hold the gate.**
+    `remote_mesh_notices` is an additive Type 3 SQLite queue in
+    `remote-mailbox.sqlite`, with `user_version` still 1. Pause/gap-resume and
+    account-epoch cleanup record one intent per affected session (mail rows
+    only) in the outbox deletion transaction. The applied generation may
+    advance and a gap-resume may reopen once those intents are durable.
+    Delivery retries on engine start, reconnect, later transitions and the
+    existing one-second tick. Stable random notice IDs key senderless
+    `PostSystemOnce(remote-mesh)` admission witnesses and hard wakes; a durable
+    `posted` checkpoint precedes witness finalization and intent deletion.
+    This covers crashes after mailbox claims and during cleanup without
+    duplicate delivery or orphaned witnesses. Rejected: logging failed posts
+    after deleting the only source rows; waiting for delivery before reopening.
+    **T0 both ways:** the new writer adds only the notice table
+    (`mesh_store.go:46-47`, `mesh_outbox.go:167-186`); the schema-1 opener
+    accepts version 1 and restores named tables (`store.go:92-108`), and the
+    older `restore`/browser writers leave additions untouched, as exercised by
+    `TestMeshLegacyRestoreLeavesAdditions`. Re-upgrade restores remaining
+    intents from `mesh_notices.go:42-56` and retries them. Mailbox witnesses
+    reuse existing queue maps (`wsmailbox/remote_admission.go:24-62`).
+    Reads use memory and unchanged/empty retries perform no SQL; each new intent
+    shares the discard WAL commit, with one posted update and one delete on
+    successful delivery. No new process, file handle or polling sleep is added.
+    Windows scanner file-operation/latency measurement is unavailable in this
+    macOS run; transaction boundaries and memory-only reads are covered by
+    failure/reopen tests.
 
 ## Constraints
 
@@ -530,6 +559,66 @@ Verification:
   `GOOS=windows go vet` on the same packages, and `npm test` in
   `deploy/cf-remote-relay`.
 
+### Result (a59bf2a5a) - 2026-12-06
+
+Landed on `impl/develop/lingo-other-pond` (`0ac3a1b9b..a59bf2a5a`):
+- Spine: Relay Protocol v2 contract in `internal/wsremoterelay/README.md`
+  (`b2547f631`, spine-review fixes `2e21aa49c`: `since_hash`, `token_conflict`,
+  revoked-subject precedence, inactive hosts lose slots, nonce atomicity).
+- `internal/wsremoteaccount` shared pure package (canonical JSON, enrollment
+  ID/SAS, IDs, token hash, domain-prefixed Ed25519 sign/verify, signed
+  requests, hash-chained roster with revocation/affected evaluation) plus
+  `testdata/account_vectors.json` shared with TypeScript (`a60dd2cf0`).
+- Go relay v2 account directory, per-host tokens, grants, slot import, health
+  `account_claimed`/`account_id`, `protocol_vectors_v2.json`, cmd flag
+  (`585544d6f..636f884de`); CF Worker `AccountDirectoryDO` parity and harness
+  (`dc95a6009..80f57a580`).
+- Daemon `AccountManager` (bootstrap/enroll/poll/approve/revoke/affected/
+  leave/sync, additive bridge-store tables, `user_version` 1)
+  (`5b77a52ae`, `63f74b8ee`); guarded shared `ws-remote-relay` deploy and
+  account teardown plus `/api/remote/serve/account/*` routes (`d2d807ff8`,
+  `e28927655`); Serve tab account card (`d74bde601`).
+- Lite review (0 Critical, 5 Important) fixed: F1 bootstrap-secret retry via an
+  installed-token marker, F2 Leave/rejoin roster reconciliation, F3 legacy
+  mutations refused with 409 `account_member` while enrolling/member
+  (`db2891e78`); F3 UI hiding legacy controls, F4 forced local Leave after any
+  failed Leave or on `auth_lost`, F5 parent Serve refresh on activation
+  (`a59bf2a5a`).
+
+Verification:
+- `go test -race ./internal/wsremote/... ./internal/wsremoterelay/...
+  ./cmd/ws-remote-relay/... ./internal/wsremoteaccount/...`: PASS.
+- `go test -race -run 'Remote|Serve|Pair|Account' ./internal/wsdashboard/...`:
+  PASS. Full wsdashboard suite has pre-existing unrelated Node-fixture failures
+  (`syncUnheldAsks`, `ResizeObserver`, `C.vrmSentinels`, phone-grip
+  `leftUpperArm`) and a timeout in `TestPagesRenderTheThemeCookieOnTheRoot`.
+- `GOOS=windows go vet` on the same packages, `go build ./...`, `gofmt -l`:
+  clean.
+- `npm test` in `deploy/cf-remote-relay`: 152/152 (v1 12/12, v2 9/9,
+  account 89/89); existing `protocol_vectors.json` unchanged.
+- `npm run verify` in `frontend`: 1334 pass / 2 skipped / 0 fail;
+  `node build.mjs` built all bundles. No UI screenshots (no browser tooling in
+  this run).
+
+Decisions:
+- Shared package `internal/wsremoteaccount` instead of `account*.go` in the
+  relay package; certificates use generic `kind`/`subject_id`/`label` fields;
+  host certificates carry `token_hash`; issuer revocation evaluated per link.
+- Health adds `account_id` (trust on first use, bound by the SAS, re-verified
+  after activation).
+- Existing 120 s relay verify budget reused instead of 45 s.
+- A host refused with 401/503 reports `auth_lost`; it never infers its own
+  revocation without a verified roster record.
+- Leave: approver self-revokes; non-approver gets `needs_approver_revoke`;
+  `force` clears locally and names the still-active certificate.
+- Shared deploy keeps unversioned `npx wrangler`; discovery is known URL →
+  `wrangler triggers deploy` URL parse → not-found means fresh; an ambiguous
+  probe fails closed (no upload, no secret) and suggests direct-URL join.
+- Phase 3 pause rule fixed now: any valid member may pause, resume needs an
+  approver.
+- Observation: the 6-digit SAS can be ground by an active malicious relay
+  (~1e6 key generations); the QR full-fingerprint path resists this.
+
 ### Phase 2: Account-level pairing, Mobile Approver, auto-discovery, global revoke, upgrade path
 
 Depends on Phase 1 (directory, certs, per-host tokens).
@@ -597,6 +686,62 @@ Verification:
   devices show B in the affected list, and a one-tap re-certify by host A's
   ApproverKey restores B (its inactive token hash reactivates, Decision 17).
 - `npm run verify` in `frontend`, Go race tests as in Phase 1.
+
+### Result (a282b2310) - 2026-12-06
+
+Landed on `impl/develop/lingo-other-pond` (`737fb42f3..a282b2310`; Phase 3
+spine commits `b6b2e6779`, `4ee78b1e0` interleave and are excluded):
+- Spine: daemon↔PWA contract `internal/wsremote/account-clients.md`
+  (`c92e92b0d`).
+- Go pairing scope (`account`/`host`, persisted per code), account pairing
+  approval with signed device certificate and `acct-` slot, sealed slot grants
+  plus `testdata/slot_grant_vectors.json` (`c92e92b0d..3a14c443d`);
+  roster-driven slot reconcile (grant rows, revoked-key guest cleanup),
+  `Recertify` and its dashboard route (`3a14c443d..5dfd39d5d`).
+- TypeScript account core (canonical records, roster verify/affected, SAS,
+  signed requests, grant open) against the shared vectors
+  (`5dfd39d5d..5ae193b0a`); PWA `ws-remote-account` v1 storage, identity,
+  discovery merge, approver service, `relay_moved` handling
+  (`5ae193b0a..b697e8c74`); approver UI in PWA and drawer, Serve pairing scope
+  controls (`b697e8c74..24d085aef`).
+- Move to account relay: legacy relay row, slot import, `relay_moved` notice,
+  dual transport, legacy deletion with unmoved list (Go
+  `24d085aef..ee696319a`; Serve UI `ee696319a..ffdec8dd4`).
+- Two-host integration test over the Go relay (`ffdec8dd4..e853b786b`).
+- Lite review (0 Critical, 1 Important) fixed: account certificates and
+  recertifications are issued from the host's newest valid approver
+  certificate (`a282b2310`).
+
+Verification:
+- `go test -race ./internal/wsremote/... ./internal/wsremoteaccount/...
+  ./internal/wsremoterelay/...`: PASS (each Go leaf and the fix);
+  `go test -race -run TwoHost -count=3 ./internal/wsremote/...`: PASS.
+- `go test -race -run 'Remote|Pair|Account|PWA' ./internal/wsdashboard/...`:
+  PASS. `TestFirstPaintStyleInServedPageHeads` fails only under `-race` on a
+  heavily loaded machine (500 ms client timeout) and passes without `-race`;
+  full-suite Node-fixture failures are pre-existing as in Phase 1.
+- `GOOS=windows go vet`, `go build ./...`, `gofmt -l`: clean.
+- `npm run verify` in `frontend`: 1484 pass / 2 skipped (pre-existing);
+  `node build.mjs` built 32 bundles. No UI screenshots (no browser tooling).
+
+Decisions:
+- `POST /api/remote/pair/create` takes `{scope, approver}`; host scope keeps
+  today's bytes; a code without a persisted row is host scope.
+- One PWA identity (Ed25519 + X25519) is reused as `device_pub` for every new
+  pairing; companion structs/functions keep existing pairing bytes.
+- Account slot `slot_exists`: rotate the token for the same `acct-` ID,
+  persist, DELETE, retry once.
+- `relay_moved` is an additive member on an empty `directory_delta` (older
+  PWAs throw before ACK on unknown host envelope types); the PWA resets
+  `last_seq` to 0 on a move.
+- Dual transport keeps separate ACK cursors; a slot counts as moved once the
+  account transport reports it online or delivers from it; one notice per
+  legacy connection; old Worker deletion clears CF metadata only.
+- `AccountStatus` adds `head_seq`, `subjects[].last_appended_seq`, and
+  `migration`.
+- Not implemented: QR scan of the enrollment fingerprint (the SAS path
+  satisfies the scope's "or"). The migration card title stays after legacy
+  deletion; no `ui-serve.test.ts` case for its per-host wiring.
 
 ### Phase 3: Daemon-to-daemon X25519 E2EE agent mesh with loop breaker and kill switch
 
@@ -685,3 +830,83 @@ Verification:
 - Downgrade check: an older-binary fixture opening the new `remote-mailbox.sqlite`
   and `remote-bridge.sqlite` still loads (user_version 1, unknown tables
   ignored).
+
+### Result (4ebe5d207) - 2026-12-06
+
+Landed on `impl/develop/lingo-other-pond` (`6468e2464..4ebe5d207`):
+- Spine: relay README `## Mesh pause records` / `## Agent mesh` and daemon
+  contract `internal/wsremote/mesh.md` (`b6b2e6779`, review fixes
+  `4ee78b1e0`).
+- Relay: signed `mesh_pause` record with `testdata/mesh_pause_vectors.json`
+  (11 cases) in `wsremoteaccount`; Go relay `/v1/mesh/ws`, per-(dst,src)
+  inboxes, pause endpoints with purge-then-broadcast, v2 vector cases
+  (`6468e2464..3a387c9ff`); CF parity `src/mesh*.js` on the same vectors
+  (`..993d081c8`).
+- Daemon units: per-pair key derivation and AAD vectors, payload wire, loop
+  detector, bridge mesh tables (`..de82bd01b`). Store/MCP:
+  `remote_mesh_peers`/`dedupe`/`outbox`, `MeshGate`, `AdmitMesh`, mesh branches
+  in `ValidatePeer`/`SendReply`, `remote` at every relation site, discovery
+  `remote_mesh`, `remember` (`..d5c11bb98`).
+- Mesh engine: transport, directory exchange, mail and receipts,
+  `roster_head`, pause verify/sign/apply, binding epoch, notices
+  (`b317899a8..b6a84b942`); dashboard `serve/mesh*` routes (`260516c5e`,
+  fixture fix `67d0a7daf`).
+- TypeScript: pause canonical/sign/verify on the shared vectors, AccountService
+  pause API, `mesh_notice` broker events, Serve mesh API (`..35bc40a67`);
+  Serve mesh section, PWA pause/resume and loop-breaker notices, 35 i18n keys
+  in all 11 tables (`..b0d3ef2ee`).
+- Tests: three-host integration over the Go relay, relay-key trust and
+  stale-pause, MCP authority, downgrade fixtures over all 9 additive tables
+  (`..5f6d377c1`).
+- Phase 1/2 regression fixed here: 90 remote UI keys were missing from the
+  `wsi18n` tables; added in all 11 locales (`b317899a8`).
+- Lite review (0 Critical, 2 Important) fixed: durable discard-notice intents
+  with retry (`79956b4e5`, Decision 18); Serve-card copy stating the breaker
+  catches fast repetitive loops only and slow varied exchanges need Pause
+  (`4ebe5d207`).
+
+Verification:
+- `go test -race -count=1 ./internal/wsremote/`: PASS (56 s at 3E; PASS again
+  after the review fix). `go test -race -count=1 ./internal/wsremote/
+  ./internal/wsremoterelay/... ./internal/wsremoteaccount/... ./cmd/ws-mcp/
+  ./internal/mcp/ -run 'Mesh|Remote|Account|Downgrade|ThreeHost'`: PASS.
+  `go test -race -count=1 ./internal/wsmailbox/`: PASS.
+- `npm test` in `deploy/cf-remote-relay`: 191/191.
+- `npm run verify` in `frontend`: 1527 pass / 2 skipped (pre-existing), PASS
+  again after the review fix; `npm run build`: 32 bundles.
+- `go test ./internal/wsi18n/`, `go test ./internal/wsdashboard/ -run
+  'RemoteChat|Asset|Bundle|Serve|RemoteMesh'`, `TestTestwaitRatchet`: PASS.
+- `GOOS=windows go vet` (wsremote, ws-mcp, wsmailbox), `gofmt -l`,
+  `git diff --check`: clean. Source and test files stay under 40,960 B;
+  `bridge_test.go` and `cf_deploy_test.go` are unchanged.
+- All 24 Verification clauses map to named tests, among them
+  `TestMeshThreeHostIntegration` (9 distinct hops, pair-scoped ping-pong,
+  pause across three hosts with one discard notice each),
+  `TestMeshEngineRejectsRelaySuppliedUnsignedKeys`,
+  `TestMeshEnginePauseEventDropsNextEnvelopeAndIgnoresStaleResume`,
+  `TestMailboxMeshMatchingLocalPeerLabelKeepsRemoteRelation`,
+  `TestMeshLegacyRestoreLeavesAdditions` and
+  `TestBridgeStoreMeshOlderReaderTablesUntouched`.
+- Full-suite failures outside this phase are pre-existing as in Phases 1-2
+  (dashboard Node fixtures; `-race` first-paint timeout under load).
+
+Decisions:
+- Relay mesh state uses a separate `relay_mesh_records` table behind an
+  optional `MeshStore`.
+- JSON test fixtures are exempt from the 40,960 B size cap.
+- A discard transition first closes the gate at the new generation, and
+  `SendReply` holds `Store.mu` across its gate check and write, so no
+  old-generation row lands after the discard.
+- Membership, account and relay changes bump a durable binding epoch; the
+  mailbox applies its cleanup before connecting.
+- Same-account rejoin is tested through the real path (approver retire, then
+  re-enroll); `subject_conflict` on a plain rejoin is by design.
+- `MeshGate.LocalAllowed` checks membership and `mesh_enabled` before pause.
+- Serve Pause has no confirmation dialog; Resume is offered whenever paused.
+- Not done: UI screenshots (no browser capture tooling); QR scan of the
+  enrollment fingerprint stays unimplemented (Phase 2).
+
+
+## Resolution (2026-12-06)
+
+Account-shared relay with directory and per-host tokens (Phase 1), account pairing, Mobile Approver and global revoke (Phase 2), and the daemon-to-daemon E2EE agent mesh with loop breaker and signed account pause (Phase 3) landed on impl/develop/lingo-other-pond.

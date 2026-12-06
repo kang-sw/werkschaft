@@ -529,4 +529,33 @@ export const serveCSS = `
 
 .rc-root .rc-serve-card button:not(.rc-primary):not(.rc-danger-btn):not(.rc-ibtn):not(.rc-hold-btn) {background:var(--wb-surface-2);color:var(--wb-fg);border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600}
 .rc-root .rc-serve-card button:not(.rc-primary):not(.rc-danger-btn):not(.rc-ibtn):not(.rc-hold-btn):hover:not(:disabled) {background:var(--wb-surface-3)}
+
+/* Account relay card: tonal surfaces only, no outlines. */
+.rc-acct {display:flex;flex-direction:column;gap:12px}
+.rc-acct [hidden],.rc-acct[hidden] {display:none!important}
+.rc-acct-box,.rc-acct-progress {display:flex;flex-direction:column;gap:10px}
+.rc-acct-hint,.rc-acct-note,.rc-acct-kv,.rc-acct-banner,.rc-acct-wait {margin:0}
+.rc-acct-hint {font-size:11.5px;line-height:1.45;color:var(--wb-muted-fg);overflow-wrap:anywhere}
+.rc-acct-note {font-size:12px;color:var(--wb-ok)}
+.rc-acct-wait {font-size:12px;color:var(--wb-warn)}
+.rc-acct-kv,.rc-acct-last-error {font-size:12px;overflow-wrap:anywhere}
+.rc-acct-last-error {margin:0;color:var(--wb-fail)}
+.rc-acct-banner {padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.45;background:color-mix(in srgb,var(--wb-warn) 14%,transparent)}
+.rc-acct-label {font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--wb-muted-fg)}
+.rc-acct-sas {font:800 34px/1.1 var(--wb-mono);letter-spacing:.12em;text-align:center;padding:14px 10px;border-radius:12px;background:var(--wb-well);color:var(--wb-fg);font-variant-numeric:tabular-nums;user-select:all}
+.rc-acct-sas-sm {font-size:22px;padding:8px 10px}
+.rc-acct-expiry {margin:0;font-variant-numeric:tabular-nums}
+.rc-acct-roster,.rc-acct-enrollments {display:flex;flex-direction:column;gap:6px}
+.rc-acct-subject {display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 8px;border-radius:8px;background:var(--wb-surface-2);font-size:12px}
+.rc-acct-chip {font-size:10.5px;font-weight:700;padding:1px 8px;border-radius:999px;background:var(--wb-surface-3);color:var(--wb-muted-fg)}
+.rc-acct-chip.ok {color:var(--wb-ok);background:color-mix(in srgb,var(--wb-ok) 14%,transparent)}
+.rc-acct-chip.warn {color:var(--wb-warn);background:color-mix(in srgb,var(--wb-warn) 14%,transparent)}
+.rc-acct-chip.fail {color:var(--wb-fail);background:color-mix(in srgb,var(--wb-fail) 14%,transparent)}
+.rc-acct-chip.approver {color:var(--wb-primary);background:color-mix(in srgb,var(--wb-primary) 14%,transparent)}
+.rc-acct-enrollment,.rc-acct-confirm,.rc-acct-outcome {display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;background:var(--wb-surface-2)}
+.rc-acct-mono {font-family:var(--wb-mono)}
+.rc-acct-sas-input {font-family:var(--wb-mono);letter-spacing:.15em;text-align:center}
+.rc-acct-grant-label {display:flex;align-items:center;gap:6px;font-size:12px}
+.rc-acct-danger {background:color-mix(in srgb,var(--wb-fail) 8%,var(--wb-surface-1))}
+.rc-acct-danger h3 {color:var(--wb-fail)}
 `;
