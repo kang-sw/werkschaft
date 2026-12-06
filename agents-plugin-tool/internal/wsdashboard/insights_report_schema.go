@@ -89,7 +89,6 @@ func (doc *insightsReportDocument) validate() error {
 			return fmt.Errorf("editorial fields require schema version 2")
 		}
 	} else {
-		doc.Evidence = normalizeInsightsEvidence(doc.Evidence)
 		if doc.Editorial == nil || doc.Generation == nil {
 			return fmt.Errorf("editorial and generation metadata required for schema version 2")
 		}
@@ -103,6 +102,7 @@ func (doc *insightsReportDocument) validate() error {
 		if err := doc.Editorial.validate(insightsEvidencePack{Snapshot: doc.Snapshot, Evidence: doc.Evidence}); err != nil {
 			return err
 		}
+		doc.Evidence = normalizeInsightsEvidence(doc.Evidence)
 	}
 	return validateInsightsReportSections(doc.Sections)
 }

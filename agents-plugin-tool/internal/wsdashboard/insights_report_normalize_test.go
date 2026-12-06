@@ -172,3 +172,97 @@ func TestInsightsEditorialSingleSectionJob(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestInsightsEditorialCorrectionsAlwaysWarn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*insightsEditorial, *insightsEvidencePack)
+		target string
+	}{
+		{"summary truncation", func(e *insightsEditorial, p *insightsEvidencePack) {
+			e.Sections[0].Summary.Text = strings.Repeat("한", 1601)
+		}, "summary"},
+		{"title truncation", func(e *insightsEditorial, p *insightsEvidencePack) {
+			e.Sections[0].Items[0].Title.Text = strings.Repeat("한", 161)
+		}, "title"},
+		{"item cap", func(e *insightsEditorial, p *insightsEvidencePack) {
+			for len(e.Sections[0].Items) < 9 {
+				e.Sections[0].Items = append(e.Sections[0].Items, e.Sections[0].Items[0])
+			}
+		}, "summary"},
+		{"loop cap", func(e *insightsEditorial, p *insightsEvidencePack) {
+			e.Sections[0].ID = "03"
+			for i := 0; i < 9; i++ {
+				e.Sections[0].Loop = append(e.Sections[0].Loop, insightsPassage{Text: "loop"})
+			}
+		}, "summary"},
+		{"loop truncation", func(e *insightsEditorial, p *insightsEvidencePack) {
+			e.Sections[0].ID = "03"
+			e.Sections[0].Loop = []insightsPassage{{Text: strings.Repeat("한", 161)}}
+		}, "loop"},
+		{"misplaced loop", func(e *insightsEditorial, p *insightsEvidencePack) {
+			e.Sections[0].Loop = []insightsPassage{{Text: "loop"}}
+		}, "summary"},
+		{"misplaced underused", func(e *insightsEditorial, p *insightsEvidencePack) { e.Sections[0].Underused = e.Sections[0].Items }, "summary"},
+		{"misplaced code", func(e *insightsEditorial, p *insightsEvidencePack) {
+			e.Sections[0].Items[0].Code = &insightsPassage{Text: "code"}
+		}, "body"},
+		{"misplaced quote", func(e *insightsEditorial, p *insightsEvidencePack) {
+			e.Sections[0].Items[0].Quote = &insightsEditorialQuote{Text: "quote"}
+		}, "body"},
+		{"figure quote cleanup", func(e *insightsEditorial, p *insightsEvidencePack) {
+			e.Sections[0].Items[0].Figures = []insightsReportFigure{{MetricKey: "metrics.sessions", Label: `caption 'private'`}}
+		}, "body"},
+		{"figure truncation", func(e *insightsEditorial, p *insightsEvidencePack) {
+			e.Sections[0].Items[0].Figures = []insightsReportFigure{{MetricKey: "metrics.sessions", Label: strings.Repeat("한", 161)}}
+		}, "body"},
+		{"quote truncation", func(e *insightsEditorial, p *insightsEvidencePack) {
+			p.Evidence = []insightsEvidence{{ID: "e", Quote: strings.Repeat("한", 481)}}
+		}, "summary"},
+		{"source truncation", func(e *insightsEditorial, p *insightsEvidencePack) {
+			p.Evidence = []insightsEvidence{{ID: "e", SourceRef: strings.Repeat("한", 1025)}}
+		}, "summary"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := insightsEditorial{Sections: []insightsEditorialSection{{ID: "01", Summary: insightsPassage{Text: "summary"}, Items: []insightsEditorialItem{{Title: insightsPassage{Text: "title"}, Body: insightsPassage{Text: "body"}}}}}}
+			pack := insightsEvidencePack{Snapshot: reportTestDocument().Snapshot}
+			tc.mutate(&e, &pack)
+			if err := normalizeInsightsEditorial(&e, pack); err != nil {
+				t.Fatal(err)
+			}
+			s := e.Sections[0]
+			p := s.Summary
+			switch tc.target {
+			case "title":
+				p = s.Items[0].Title
+			case "body":
+				p = s.Items[0].Body
+			case "loop":
+				p = s.Loop[0]
+			}
+			if len(p.Warnings) == 0 || p.Warnings[0].Code != "editorial_normalized" {
+				t.Fatal("missing correction warning", p)
+			}
+		})
+	}
+}
+
+func TestInsightsEditorialCombinedWarningsIdempotent(t *testing.T) {
+	e := insightsEditorial{Sections: []insightsEditorialSection{{ID: "01", Items: []insightsEditorialItem{{Body: insightsPassage{Text: "Observed 999999 sessions"}, Figures: []insightsReportFigure{{MetricKey: "unknown"}}}}}}}
+	pack := insightsEvidencePack{}
+	if err := normalizeInsightsEditorial(&e, pack); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := json.Marshal(e)
+	if err := normalizeInsightsEditorial(&e, pack); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := json.Marshal(e)
+	if string(first) != string(second) {
+		t.Fatalf("warning order differs: %s / %s", first, second)
+	}
+	w := e.Sections[0].Items[0].Body.Warnings
+	if len(w) != 2 || w[0].Code != "editorial_normalized" || w[1].Code != "unverified_number" {
+		t.Fatal(w)
+	}
+}

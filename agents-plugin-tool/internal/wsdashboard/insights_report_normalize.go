@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -61,7 +62,9 @@ func normalizeInsightsFigures(src []insightsReportFigure, snapshot InsightsOverv
 // Warnings contain fixed diagnostics, never omitted private quotation text.
 func normalizeInsightsEditorial(e *insightsEditorial, pack insightsEvidencePack) error {
 	evidence := map[string]insightsEvidence{}
-	for _, ev := range normalizeInsightsEvidence(pack.Evidence) {
+	normalizedEvidence := normalizeInsightsEvidence(pack.Evidence)
+	evidenceChanged := !reflect.DeepEqual(normalizedEvidence, pack.Evidence) && len(pack.Evidence) > 0
+	for _, ev := range normalizedEvidence {
 		evidence[ev.ID] = ev
 	}
 	warn := func(p *insightsPassage) {
@@ -70,7 +73,7 @@ func normalizeInsightsEditorial(e *insightsEditorial, pack insightsEvidencePack)
 				return
 			}
 		}
-		p.Warnings = append(p.Warnings, insightsNumericWarning{Code: "editorial_normalized", Token: "Unsupported editorial content omitted"})
+		p.Warnings = append([]insightsNumericWarning{{Code: "editorial_normalized", Token: "Unsupported editorial content omitted"}}, p.Warnings...)
 	}
 	passage := func(p *insightsPassage, limit int) {
 		// Preserve only our fixed correction marker; recompute numeric diagnostics.
@@ -120,8 +123,15 @@ func normalizeInsightsEditorial(e *insightsEditorial, pack insightsEvidencePack)
 				break
 			}
 		}
+		if p.Text != bounded {
+			warn(p)
+		}
 		p.Text = bounded
 		p.Warnings = append(p.Warnings, insightsPassageNumbers(*p, pack.Snapshot, evidence)...)
+	}
+	originalIDs := []string{}
+	for _, s := range e.Sections {
+		originalIDs = append(originalIDs, s.ID)
 	}
 	sections := map[string]insightsEditorialSection{}
 	for _, s := range e.Sections {
@@ -131,14 +141,24 @@ func normalizeInsightsEditorial(e *insightsEditorial, pack insightsEvidencePack)
 		if _, exists := sections[s.ID]; exists {
 			continue
 		}
+		if evidenceChanged {
+			warn(&s.Summary)
+		}
 		if s.ID != "03" {
+			if len(s.Loop) > 0 {
+				warn(&s.Summary)
+			}
 			s.Loop = nil
 		}
 		if s.ID != "06" {
+			if len(s.Underused) > 0 {
+				warn(&s.Summary)
+			}
 			s.Underused = nil
 		}
 		passage(&s.Summary, 1600)
 		if len(s.Loop) > 8 {
+			warn(&s.Summary)
 			s.Loop = s.Loop[:8]
 		}
 		loop := s.Loop[:0]
@@ -146,11 +166,14 @@ func normalizeInsightsEditorial(e *insightsEditorial, pack insightsEvidencePack)
 			passage(&p, 160)
 			if strings.TrimSpace(p.Text) != "" {
 				loop = append(loop, p)
+			} else {
+				warn(&s.Summary)
 			}
 		}
 		s.Loop = loop
 		items := func(src []insightsEditorialItem) []insightsEditorialItem {
 			if len(src) > 8 {
+				warn(&s.Summary)
 				src = src[:8]
 			}
 			for i := range src {
@@ -158,17 +181,23 @@ func normalizeInsightsEditorial(e *insightsEditorial, pack insightsEvidencePack)
 				passage(&it.Title, 160)
 				passage(&it.Body, 1600)
 				figures := normalizeInsightsFigures(it.Figures, pack.Snapshot, 4)
-				if len(figures) != len(it.Figures) {
+				if !reflect.DeepEqual(figures, it.Figures) && (len(figures) > 0 || len(it.Figures) > 0) {
 					warn(&it.Body)
 				}
 				it.Figures = figures
 				if s.ID != "06" {
+					if it.Code != nil {
+						warn(&it.Body)
+					}
 					it.Code = nil
 				}
 				if it.Code != nil {
 					passage(it.Code, 1600)
 				}
 				if s.ID != "05" && s.ID != "08" {
+					if it.Quote != nil {
+						warn(&it.Body)
+					}
 					it.Quote = nil
 				}
 				if it.Quote != nil && validateInsightsQuote(it.Quote.Text, it.Quote.EvidenceID, evidence) != nil {
@@ -180,6 +209,8 @@ func normalizeInsightsEditorial(e *insightsEditorial, pack insightsEvidencePack)
 			for _, it := range src {
 				if strings.TrimSpace(it.Title.Text) != "" || strings.TrimSpace(it.Body.Text) != "" || len(it.Figures) > 0 || it.Quote != nil || (it.Code != nil && strings.TrimSpace(it.Code.Text) != "") {
 					usable = append(usable, it)
+				} else {
+					warn(&s.Summary)
 				}
 			}
 			return usable
@@ -199,6 +230,13 @@ func normalizeInsightsEditorial(e *insightsEditorial, pack insightsEvidencePack)
 	}
 	if len(e.Sections) == 0 {
 		return fmt.Errorf("editorial has zero usable sections")
+	}
+	normalizedIDs := []string{}
+	for _, s := range e.Sections {
+		normalizedIDs = append(normalizedIDs, s.ID)
+	}
+	if !reflect.DeepEqual(originalIDs, normalizedIDs) {
+		warn(&e.Sections[0].Summary)
 	}
 	return nil
 }
