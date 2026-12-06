@@ -391,10 +391,6 @@ func ClaudeCatalog() *HarnessProfile {
 	return &HarnessProfile{
 		Compaction: CompactionProtocol{
 			LeadCommand: true, WorkerCommand: true, Lifecycle: true, PromptPersists: true,
-			// Retained name check: the Claude compaction config keys a user's config may
-			// hold (TestCompactionConfigGetTuneAndLegacy).
-			LegacyAdvisory:  "claude.compaction_advisory_percent",
-			AdvisoryEnabled: "claude.compaction_advisory_enabled",
 		},
 		Oldest: "2.1.322",
 		Newest: "2.1.327",
