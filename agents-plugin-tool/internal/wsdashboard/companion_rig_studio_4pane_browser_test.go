@@ -184,42 +184,78 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 						} else {
 							x += angle * 512
 						}
-						bg := rgb(x, y, false)
-						cyan, amber, ghost := 0, 0, 0
-						ghostContrast, normalContrast := 0.0, 0.0
-						for py := y; py < y+tileH; py++ {
-							for px := x; px < x+512; px++ {
-								c := rgb(px, py, false)
+						// Estimate the smooth backdrop per row from 8 pixels at each edge.
+						// Ordinary contrast >60 selects avatar pixels. Overlay deviations
+						// >35 from both ordinary and predicted 22% ghost are dilated 5px
+						// to exclude antialiased sticks, ribbons and halo fringes.
+						backgrounds := make([][3]float64, tileH)
+						overlay := make([]bool, 512*tileH)
+						cyan, amber, mint := 0, 0, 0
+						for row := 0; row < tileH; row++ {
+							var bg [3]float64
+							for edge := 0; edge < 8; edge++ {
+								for _, col := range []int{edge, 511 - edge} {
+									c := rgb(x+col, y+row, true)
+									for k := range bg {
+										bg[k] += c[k] / 16
+									}
+								}
+							}
+							backgrounds[row] = bg
+							for col := 0; col < 512; col++ {
+								c, n := rgb(x+col, y+row, false), rgb(x+col, y+row, true)
 								if near(c, palette[0]) {
 									cyan++
 								}
 								if near(c, palette[1]) {
 									amber++
 								}
-								traceColor := false
-								for _, p := range palette {
-									if near(c, p) {
-										traceColor = true
-										break
-									}
+								if near(c, palette[2]) {
+									mint++
 								}
-								d := distance(c, bg)
-								n := distance(rgb(px, py, true), bg)
-								// Ignore backdrop noise and trace/halo colors. Ten RGB units
-								// admit faint ghost fragments; compare identical pixel positions.
-								if !traceColor && d > 10 && n > 40 {
-									ghost++
-									ghostContrast += d
-									normalContrast += n
+								var predicted [3]float64
+								for k := range predicted {
+									predicted[k] = bg[k] + .22*(n[k]-bg[k])
+								}
+								if distance(c, n) > 35 && distance(c, predicted) > 35 {
+									for dy := -5; dy <= 5; dy++ {
+										for dx := -5; dx <= 5; dx++ {
+											px, py := col+dx, row+dy
+											if px >= 0 && px < 512 && py >= 0 && py < tileH {
+												overlay[py*512+px] = true
+											}
+										}
+									}
 								}
 							}
 						}
-						// Twenty pixels per side tolerates AA and side-view overlap.
-						// A 1.5x contrast ratio conservatively tests the 22% ghost.
-						if cyan < 20 || amber < 20 || ghost < 20 || normalContrast <= ghostContrast*1.5 {
-							http.Error(w, fmt.Sprintf("trace frame %d angle %d: cyan=%d amber=%d ghost=%d contrast ghost=%.1f normal=%.1f", frame, angle, cyan, amber, ghost, ghostContrast, normalContrast), 500)
+						ghost := 0
+						ghostContrast, normalContrast := 0.0, 0.0
+						for row, bg := range backgrounds {
+							for col := 0; col < 512; col++ {
+								n := distance(rgb(x+col, y+row, true), bg)
+								if !overlay[row*512+col] && n > 60 {
+									ghost++
+									normalContrast += n
+									ghostContrast += distance(rgb(x+col, y+row, false), bg)
+								}
+							}
+						}
+						ratio := ghostContrast / normalContrast
+						side := result.View == "side" || result.View == "front_side" && angle == 1 || result.View == "quad" && angle == 2
+						colorsOK := cyan >= 20 && amber >= 20
+						// Symmetric limbs coincide in the orthographic side projection;
+						// the depth-sorted near side legitimately covers the far side.
+						if side {
+							colorsOK = cyan+amber+mint >= 40 && (cyan >= 20 || amber >= 20)
+						}
+						// At least 200 paired avatar pixels and a broad 5%-50% contrast
+						// band prove a visible faint ghost without exact raster counts.
+						if !colorsOK || ghost < 200 || !(ratio > .05 && ratio < .5) {
+							http.Error(w, fmt.Sprintf("trace frame %d angle %d: cyan=%d amber=%d mint=%d ghost=%d ratio=%.3f", frame, angle, cyan, amber, mint, ghost, ratio), 500)
 							return
 						}
+
 					}
 				}
 			}
