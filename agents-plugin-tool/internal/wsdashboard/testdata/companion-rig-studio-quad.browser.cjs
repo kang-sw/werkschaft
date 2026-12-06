@@ -18,7 +18,7 @@ if (!base || !packId || !altPackId) {
   process.exit(2);
 }
 
-const PANE_IDS = ['top', 'perspective', 'front', 'right'];
+const PANE_IDS = ['perspective', 'front', 'right', 'top'];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const norm = v => {
@@ -167,7 +167,9 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     const r = el.getBoundingClientRect();
     const vpBar = document.querySelector('.rs-vp-bar')?.getBoundingClientRect();
     const strip = document.querySelector('.rsa-strip')?.getBoundingClientRect();
-    const topGuard = Math.max(r.top + 8, vpBar ? vpBar.bottom + 8 : 0, strip && strip.height > 0 ? strip.bottom + 8 : 0);
+    const xCandidate = r.left + r.width * fx;
+    const stripOverlapsX = strip && xCandidate >= strip.left - 8 && xCandidate <= strip.right + 8;
+    const topGuard = Math.max(r.top + 8, vpBar ? vpBar.bottom + 8 : 0, stripOverlapsX && strip.height > 0 ? strip.bottom + 8 : 0);
     const pip = document.querySelector('#pipCard')?.getBoundingClientRect();
     const pipVisible = pip && pip.width > 0 && pip.height > 0;
     let x = r.left + r.width * fx;
@@ -301,8 +303,8 @@ async function waitActivePane(page, id, pt) {
     assert.ok(qStart && qStart.enabled === true && qStart.locked === false, JSON.stringify(qStart));
     assert.equal(qStart.active, 'perspective', 'initial active pane defaults to perspective');
     assert.deepEqual(qStart.panes.map(p => p.id), PANE_IDS);
-    assert.deepEqual(qStart.panes.map(p => p.orthographic), [true, false, true, true]);
-    assert.deepEqual(qStart.panes.map(p => p.rotate), [false, true, false, false]);
+    assert.deepEqual(qStart.panes.map(p => p.orthographic), [false, true, true, true]);
+    assert.deepEqual(qStart.panes.map(p => p.rotate), [true, false, false, false]);
 
     // Check DOM overlay panes, labels, and active aria-current.
     const paneDom = await page.evaluate(() => [...document.querySelectorAll('.rs-quad-pane')].map(n => ({
@@ -316,20 +318,33 @@ async function waitActivePane(page, id, pt) {
       assert.ok(p.labelText.length > 0, `pane ${p.id} missing label text`);
       assert.equal(p.current, p.id === 'perspective' ? 'true' : 'false');
     }
-    assert.ok(paneDom[1].ariaLabel.length > paneDom[1].labelText.length, 'active pane aria-label announces active suffix');
+    assert.ok(paneDom[0].ariaLabel.length > paneDom[0].labelText.length, 'active pane aria-label announces active suffix');
 
     // Check non-overlapping 2x2 rects & Blender camera conventions.
-    const [pTop, pPersp, pFront, pRight] = qStart.panes;
-    assert.ok(pTop.rect.x < pPersp.rect.x && pTop.rect.y === pPersp.rect.y);
-    assert.ok(pFront.rect.y > pTop.rect.y && pRight.rect.x > pFront.rect.x);
-    assert.ok(Math.abs(pTop.rect.w + pPersp.rect.w - canvasBox.width) <= 2);
-    assert.ok(Math.abs(pTop.rect.h + pFront.rect.h - canvasBox.height) <= 2);
+    const [pPersp, pFront, pRight, pTop] = qStart.panes;
+    assert.ok(pPersp.rect.x < pFront.rect.x && pPersp.rect.y === pFront.rect.y);
+    assert.ok(pRight.rect.y > pPersp.rect.y && pTop.rect.x > pRight.rect.x);
+    assert.ok(Math.abs(pPersp.rect.w + pFront.rect.w - canvasBox.width) <= 2);
+    assert.ok(Math.abs(pPersp.rect.h + pRight.rect.h - canvasBox.height) <= 2);
     assert.ok(norm(sub(pTop.position, pTop.target))[1] > 0.99, 'Top pane looks along +Y -> origin');
     assert.ok(dot(norm(pTop.up), [0, 0, -1]) > 0.99, 'Top pane screen-up is -Z');
     assert.ok(norm(sub(pFront.position, pFront.target))[2] > 0.99, 'Front pane looks along +Z -> origin');
     assert.ok(dot(norm(pFront.up), [0, 1, 0]) > 0.99, 'Front pane screen-up is +Y');
     assert.ok(norm(sub(pRight.position, pRight.target))[0] > 0.99, 'Right pane looks along +X -> origin');
     assert.ok(dot(norm(pRight.up), [0, 1, 0]) > 0.99, 'Right pane screen-up is +Y');
+
+    const stripLayout = await page.evaluate(() => {
+      const rect = sel => document.querySelector(sel).getBoundingClientRect();
+      const strip = rect('.rsa-strip'), viewport = document.querySelector('.rsa-strip').parentElement.getBoundingClientRect();
+      const overlaps = other => strip.left < other.right && strip.right > other.left &&
+        strip.top < other.bottom && strip.bottom > other.top;
+      return { rightInset: viewport.right - strip.right, topInset: strip.top - viewport.top,
+        clearLabels: [...document.querySelectorAll('.rs-quad-label')].every(n => !overlaps(n.getBoundingClientRect())),
+        clearToolbar: !overlaps(rect('.rs-vp-bar')), clearPip: !overlaps(rect('#pipCard')) };
+    });
+    assert.ok(Math.abs(stripLayout.rightInset - 8) <= 1, JSON.stringify(stripLayout));
+    assert.ok(Math.abs(stripLayout.topInset - 48) <= 1, JSON.stringify(stripLayout));
+    assert.ok(stripLayout.clearLabels && stripLayout.clearToolbar && stripLayout.clearPip, JSON.stringify(stripLayout));
 
     // Selection & gizmo attachment survive quad entry.
     assert.deepEqual(await selection(), selBefore, 'selection preserved across quad toggle');
@@ -435,10 +450,10 @@ async function waitActivePane(page, id, pt) {
     const topAfterZoom = (await stage()).quad.panes.find(p => p.id === 'top');
     assert.ok(topAfterZoom.span < topZoomBefore, 'wheel reduces shared span');
     const assertSync = async () => {
-      const ps = (await stage()).quad.panes, perspective = ps[1];
+      const ps = (await stage()).quad.panes, perspective = ps[0];
       for (const p of ps.filter(p => p.orthographic)) {
         assert.ok(closeArr(p.target, perspective.target, 1e-6), p.id + ' shared target');
-        assert.ok(Math.abs(p.span - ps[0].span) < 1e-6, p.id + ' shared span');
+        assert.ok(Math.abs(p.span - ps[1].span) < 1e-6, p.id + ' shared span');
         assert.equal(p.zoom, 1);
       }
       return ps;

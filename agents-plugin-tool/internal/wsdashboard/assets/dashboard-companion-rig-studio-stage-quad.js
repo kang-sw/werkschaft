@@ -24,7 +24,7 @@
     function sync(source) {
       if (!enabled || syncing) return;
       syncing = true;
-      const perspective = panes[1], c = perspective.camera;
+      const perspective = panes[0], c = perspective.camera;
       const factor = 2 * Math.tan(c.fov * Math.PI / 360) / (c.zoom || 1);
       let distance = c.position.distanceTo(perspective.orbit.target);
       let span = distance * factor;
@@ -155,7 +155,7 @@
       layer = doc.createElement("div");
       layer.className = "rs-quad-layer"; layer.hidden = true;
       viewportEl.appendChild(layer);
-      panes = ["top", "perspective", "front", "right"].map((id, i) => {
+      panes = ["perspective", "front", "right", "top"].map((id, i) => {
         const element = doc.createElement("div");
         element.className = "rs-quad-pane"; element.dataset.quadPane = id;
         element.setAttribute("role", "region");
@@ -227,9 +227,9 @@
           if (p.svg) p.svg.style.display = "";
         }
         enabled = true; layer.hidden = false;
-        sync(panes[1]);
+        sync(panes[0]);
         resize(width, height);
-        bind(panes[1]);
+        bind(panes[0]);
       } else {
         for (const p of panes) {
           p.orbit.enabled = false; p.active = p.damping = false; p.ease = null;
@@ -243,7 +243,7 @@
       return enabled;
     }
     function state() {
-      const p = enabled ? panes[1] : single;
+      const p = enabled ? panes[0] : single;
       const rounded = v => tuple(v).map(n => Number(n.toFixed(4)));
       return { preset, position: rounded(p.camera.position), target: rounded(p.orbit.target) };
     }
@@ -268,18 +268,18 @@
           // widen each axis so the whole region stays inside the frustum.
           const extent = i => size[i] + 2 * Math.abs(center[i] - view.target[i]);
           p.span = size ? Math.max(extent(axes[1]), extent(axes[0]) / aspect, .05) * 1.18
-            : 2 * distance * Math.tan(panes[1].camera.fov * Math.PI / 360);
+            : 2 * distance * Math.tan(panes[0].camera.fov * Math.PI / 360);
           p.camera.zoom = 1; pose(p, view.target, distance);
         }
       }
       if (enabled) {
         if (view.region) {
-          const span = Math.max(...panes.filter(p => p !== panes[1]).map(p => p.span));
-          const c = panes[1].camera, o = panes[1].orbit;
+          const span = Math.max(...panes.filter(p => p !== panes[0]).map(p => p.span));
+          const c = panes[0].camera, o = panes[0].orbit;
           direction.copy(c.position).sub(o.target).normalize();
           c.position.copy(o.target).addScaledVector(direction, span / (2 * Math.tan(c.fov * Math.PI / 360)));
         }
-        sync(panes[1]);
+        sync(panes[0]);
       }
       resize(width, height); opts.requestRender();
     }
@@ -303,7 +303,7 @@
       preset = "reset";
       if (enabled && replaceSaved) savedPreset = "reset";
       if (!enabled || replaceSaved) resetOne(single, height);
-      if (enabled) { resetOne(panes[1], panes[1].rect.h); sync(panes[1]); }
+      if (enabled) { resetOne(panes[0], panes[0].rect.h); sync(panes[0]); }
       resize(width, height); opts.requestRender();
     }
     function pivot(pt, source) {
@@ -312,7 +312,7 @@
       // Relinquish the previous driver before scheduling Perspective's ease:
       // an earlier-index ortho damping update must not pre-empt the pivot.
       for (const p of enabled ? panes : singles) stopMotion(p);
-      const targets = enabled ? [panes[1]] : [single];
+      const targets = enabled ? [panes[0]] : [single];
       for (const p of targets) {
         const sp = tuple(p.camera.position), st = tuple(p.orbit.target);
         flush(p, sp, st); p.active = p.damping = false;
@@ -343,7 +343,7 @@
               p.orbit.target.distanceToSquared(beforeTarget) + (p.camera.zoom - zoom) ** 2 < 1e-8) p.damping = false;
         }
       }
-      if (enabled) sync(driven || panes[1]);
+      if (enabled) sync(driven || panes[0]);
     }
     function render(renderer, scene) {
       renderer.setScissorTest(enabled);
@@ -366,7 +366,7 @@
       resize, tick, render, reset, view, pivot, state, setEnabled,
       enabled: () => enabled,
       orbit: () => active.orbit,
-      perspective: () => enabled ? panes[1] : single,
+      perspective: () => enabled ? panes[0] : single,
       busy: () => (enabled ? panes : singles).some(p => p.active || p.damping || p.ease),
       drawOverlay(theme, scratch, tethers) {
         if (enabled) for (const p of panes) p.overlay?.(p.rect.w, p.rect.h, theme, p.camera, scratch, tethers);

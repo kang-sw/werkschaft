@@ -84,9 +84,10 @@ test("real bundled controls: four pane geometry, fixed world axes, one transform
     const initial = JSON.parse(JSON.stringify(f.quad.state()));
     f.quad.setEnabled(true);
     const d = f.debug();
-    assert.deepEqual(d.panes.map(p => p.id), ["top", "perspective", "front", "right"]);
+    assert.equal(d.active, "perspective");
+    assert.deepEqual(d.panes.map(p => p.id), ["perspective", "front", "right", "top"]);
     for (const p of d.panes) assert.deepEqual([p.rect.w, p.rect.h], [320, 240]);
-    assert.deepEqual(d.panes.map(p => p.rotate), [false, true, false, false]);
+    assert.deepEqual(d.panes.map(p => p.rotate), [true, false, false, false]);
     for (const p of d.panes.filter(p => p.id !== "perspective")) {
       const dir = p.position.map((v, i) => v - p.target[i]), length = Math.hypot(...dir);
       near(dir.map(v => v / length), p.id === "top" ? [0, 1, 0] : p.id === "front" ? [0, 0, 1] : [1, 0, 0]);
@@ -151,6 +152,11 @@ test("four scissor passes restore active transform camera and reassert capture-m
     assert.deepEqual(calls.filter(c => c[0] === "setViewport").map(c => c.slice(1)), [
       [0, 251, 400, 250], [400, 251, 401, 250], [0, 0, 400, 251], [400, 0, 401, 251]
     ]);
+    assert.deepEqual(calls.filter(c => c[0] === "setScissor").map(c => c.slice(1)),
+      calls.filter(c => c[0] === "setViewport").map(c => c.slice(1)));
+    assert.deepEqual(f.debug().panes.map(p => [p.id, p.rect.x, p.rect.y]), [
+      ["perspective", 0, 0], ["front", 400, 0], ["right", 0, 250], ["top", 400, 250]
+    ]);
     assert.equal(calls.filter(c => c[0] === "render").length, 4);
     assert.equal(f.tc().camera, f.quad.orbit().object);
     calls.length = 0;
@@ -173,14 +179,14 @@ test("preset regions fit orthographic axes, focus targets all panes, pivot share
     f.quad.view({ preset: "full", target: [0, 1, 0], position: [0, 1, 4], region: [2, 3, .5] });
     const fitted = f.debug();
     for (const p of fitted.panes) assert.deepEqual(p.target, [0, 1, 0]);
-    const top = fitted.panes[0], front = fitted.panes[2], right = fitted.panes[3];
+    const [, front, right, top] = fitted.panes;
     assert.equal(front.span, 3 * 1.18);
     assert.equal(right.span, 3 * 1.18);
     assert.equal(top.span, 3 * 1.18);
     f.doc.emit("pointermove", f.event("right"), true);
     f.quad.pivot([1, 2, 3]); f.quad.tick(200);
     const pivoted = f.debug();
-    assert.deepEqual(pivoted.panes[3].target, [1, 2, 3]);
+    assert.deepEqual(pivoted.panes[2].target, [1, 2, 3]);
     near(pivoted.panes[0].target, [1, 2, 3]);
     f.quad.pivot([2, 3, 4], "focus"); f.quad.tick(200);
     // OrbitControls.update normalizes/rescales target via clampLength even with
@@ -232,7 +238,7 @@ test("orthographic wheel zoom normalizes shared span and settles the demand rend
     const event = f.event("front");
     f.doc.emit("wheel", event, true);
     event.target.emit("wheel", { deltaY: -100, deltaMode: 0, clientX: 200, clientY: 300 });
-    assert.equal(f.debug().panes[2].zoom, 1);
+    assert.equal(f.debug().panes[1].zoom, 1);
     for (let i = 0; i < 200 && f.quad.busy(); i++) f.quad.tick(i * 16);
     assert.equal(f.quad.busy(), false);
     f.quad.drawOverlay("dark", f.camera.position.clone(), [{ slot: "hand_l", space: "world", from: [0, 1, 0], to: [.1, 1, 0] }]);
@@ -254,7 +260,7 @@ test("bidirectional shared targets and spans survive damping, uneven resize, res
       const span = 2 * o.camera.position.distanceTo(o.orbit.target) *
         Math.tan(o.camera.fov * Math.PI / 360) / o.camera.zoom;
       for (const p of ps.filter(p => p.orthographic)) {
-        near(p.target, ps[1].target); near([p.span / p.zoom], [span]);
+        near(p.target, ps[0].target); near([p.span / p.zoom], [span]);
         assert.equal(p.zoom, 1);
       }
       return span;
@@ -294,7 +300,7 @@ test("passive synced controls dispatch no changes; damping handoff preserves the
   try {
     f.quad.setEnabled(true);
     const controls = new Map(), counts = new Map();
-    for (const id of ["top", "perspective", "front", "right"]) {
+    for (const id of ["perspective", "front", "right", "top"]) {
       f.doc.emit("pointermove", f.event(id), true);
       const o = f.quad.orbit(), original = o.dispatchEvent;
       controls.set(id, o); counts.set(id, 0);
@@ -313,14 +319,14 @@ test("passive synced controls dispatch no changes; damping handoff preserves the
       for (const key of counts.keys()) counts.set(key, 0);
       o._pan(45, 20); o.update();
       o.dispatchEvent({ type: "end" });
-      const firstTarget = f.debug().panes[1].target;
+      const firstTarget = f.debug().panes[0].target;
       for (let frame = 0; frame < 8; frame++) f.quad.tick(frame * 16);
       assert.ok(counts.get(id) > 1, id + " continues damping");
-      assert.notDeepEqual(f.debug().panes[1].target, firstTarget);
+      assert.notDeepEqual(f.debug().panes[0].target, firstTarget);
       for (const [other, count] of counts) {
         if (other !== id) assert.equal(count, 0, other + " passive change dispatches");
       }
-      const target = f.debug().panes[1].target;
+      const target = f.debug().panes[0].target;
       for (const p of f.debug().panes) near(p.target, target);
     }
     // Once the new driver stops, the old controls cannot resume their velocity.
