@@ -28,6 +28,7 @@ func TestTransferClassification(t *testing.T) {
 
 func TestTransferClassificationHardExclusionsOverrideFamilies(t *testing.T) {
 	for _, key := range []string{
+		"computer_use.gotto_hando_path", "computer_use.gotto_hando_mirror_url",
 		"agent.werk_endpoints", "agent.git_search_roots", "worktree_pool", "dashboard.port", "dashboard.lan_enabled", "dashboard.onboarding_completed", "dashboard.lang_seeded",
 		"dashboard.voice_openrouter_shared_key", "dashboard.companion_sources", "dashboard.companion_soul_dir", "agent.profile.custom", "worktree.profile.custom",
 		"agent.profile.*", "worktree.profile.*", "dashboard.extension_sources", "future.api_key", "future.accessKey", "future.private_key", "future.secret",
