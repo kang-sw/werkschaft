@@ -41,7 +41,7 @@ func TestWhiteboardMockupPrunedBundleRerendersFallbackOnRefresh(t *testing.T) {
 		if err != nil || !ok || !page.HasBoard {
 			t.Fatalf("ReadPageLang = (ok=%v hasBoard=%v err=%v)", ok, page.HasBoard, err)
 		}
-		return string(page.Board.Board)
+		return string(pageBoardHTML(page))
 	}
 	srcAttr := `data-mockup-src="/s/` + reg.ReplyID + `/board/mockup?entry=`
 	if before := render(); !strings.Contains(before, srcAttr) {
@@ -103,7 +103,7 @@ func TestWhiteboardMockupEndToEndMCPAndDashboardSource(t *testing.T) {
 	if err != nil || !ok || !page.HasBoard {
 		t.Fatalf("ReadPage = (ok=%v hasBoard=%v err=%v)", ok, page.HasBoard, err)
 	}
-	boardHTML := string(page.Board.Board)
+	boardHTML := string(pageBoardHTML(page))
 	if !strings.Contains(boardHTML, `data-mockup-src="/s/`+reg.ReplyID+`/board/mockup?entry=e1"`) {
 		t.Fatalf("rendered board missing stable mockup src: %s", boardHTML)
 	}

@@ -38,7 +38,7 @@ func TestBoardTopicUnitsReuseAndParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		direct := page.BoardUnits.rendered(theme)
-		parsed := splitBoardTopics(string(regions[regionBoard].HTML))
+		parsed := splitBoardTopics(string(regions[regionBoard].content()))
 		if parsed == nil || len(parsed.order) != 112 || parsed.shell != direct.topics.shell {
 			t.Fatal("units differ from legacy parser")
 		}
@@ -55,7 +55,7 @@ func TestBoardTopicUnitsReuseAndParity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if legacy[regionBoard] != regions[regionBoard] {
+		if legacy[regionBoard].Hash != regions[regionBoard].Hash || legacy[regionBoard].content() != regions[regionBoard].content() {
 			t.Fatal("unit board differs from full region")
 		}
 		// No board template, hash, theme transformation, or parser work on a

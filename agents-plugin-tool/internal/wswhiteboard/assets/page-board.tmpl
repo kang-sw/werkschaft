@@ -1,0 +1,3 @@
+{{define "board"}}{{range .Topics}}{{$.TopicHTML .}}{{end}}{{template "board-shell" .}}{{end}}
+
+{{define "board-shell"}}{{template "closedmore" .}}{{range .DeferredTopics}}<template data-history-topic="{{.Name}}"{{if $.LazyHistory}} data-lazy{{end}}>{{if not $.LazyHistory}}{{$.TopicHTML .}}{{end}}</template>{{end}}{{template "reply" .}}{{end}}

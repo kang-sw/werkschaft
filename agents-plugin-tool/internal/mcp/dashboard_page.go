@@ -410,7 +410,7 @@ func (src *DashboardSessionSource) renderBoardTopicsWithMail(key string, record 
 	if reuse != nil {
 		topicReuse = reuse(&out)
 	}
-	regions, units, err := wswhiteboard.RenderRegionsWithTopics(view, topicReuse)
+	regions, units, err := wswhiteboard.RenderUnits(view, topicReuse)
 	if err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 		return boardRender{}, false
@@ -419,11 +419,7 @@ func (src *DashboardSessionSource) renderBoardTopicsWithMail(key string, record 
 	// client uses this deterministic stamp to refresh retained image frames,
 	// including after reconnecting to a replacement daemon.
 	marker := template.HTML(fmt.Sprintf(`<template data-history-images="%s"></template>`, boardWatchStamp(images)))
-	regions.Board += marker
-	if units != nil {
-		units.Board = regions.Board
-		units.Shell += marker
-	}
+	units.Shell += marker
 	out.regions = regions
 	out.units = wsdashboard.NewBoardUnits(units)
 	return out, true
@@ -609,11 +605,11 @@ func (src *DashboardSessionSource) ReadOutsideLinks(reg wsdashboard.Registration
 	// Every link counts, including those in history the page fetches later.
 	in.LazyHistory = false
 	in.FileActions, in.OutsideImage = wsdashboard.RecordOutsideLinks(in.FileActions, in.OutsideImage, func(abs string) { links = append(links, abs) })
-	if _, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(record.Whiteboard, in)); err != nil {
+	if err := wswhiteboard.VisitLinkTargets(wswhiteboard.BuildView(record.Whiteboard, in), false); err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 	}
 	in.Closed = &wswhiteboard.ClosedWindow{From: wswhiteboard.ClosedCap, N: len(record.Whiteboard.ClosedTopics)}
-	if _, err := wswhiteboard.RenderClosedTopics(wswhiteboard.BuildView(record.Whiteboard, in)); err != nil {
+	if err := wswhiteboard.VisitLinkTargets(wswhiteboard.BuildView(record.Whiteboard, in), true); err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 	}
 	return links, true

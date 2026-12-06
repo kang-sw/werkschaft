@@ -96,8 +96,8 @@ func TestFrameWindowBoardStubs(t *testing.T) {
 	}
 	out := frameWindowRegions(regions, nil, board, "")
 	full, win := regions[regionBoard], out[regionBoard]
-	if win.Hash != full.Hash || len(win.HTML) >= len(full.HTML)*3/5 {
-		t.Fatalf("windowed board: hash %q (full %q), %d of %d bytes", win.Hash, full.Hash, len(win.HTML), len(full.HTML))
+	if win.Hash != full.Hash || len(win.HTML) >= len(full.content())*3/5 {
+		t.Fatalf("windowed board: hash %q (full %q), %d of %d bytes", win.Hash, full.Hash, len(win.HTML), len(full.content()))
 	}
 	split := splitBoardTopics(string(win.HTML))
 	if split == nil || strings.Join(split.order, ",") != strings.Join(board.order, ",") {
@@ -139,13 +139,13 @@ func TestFrameWindowBoardStubs(t *testing.T) {
 	}
 	// A board within the window, or one whose split units are not the
 	// region's own, is served whole.
-	if _, ok := windowBoard(string(full.HTML), board, 0, 24); ok {
+	if _, ok := windowBoard(string(full.content()), board, 0, 24); ok {
 		t.Error("a board within the window was windowed")
 	}
-	if _, ok := windowBoard(strings.Replace(string(full.HTML), "Section 0 of topic 23", "edited", 1), board, 0, frameBoardSpan); ok {
+	if _, ok := windowBoard(strings.Replace(string(full.content()), "Section 0 of topic 23", "edited", 1), board, 0, frameBoardSpan); ok {
 		t.Error("a board whose units differ from its region was windowed")
 	}
-	if _, ok := windowBoard(string(full.HTML), nil, 0, frameBoardSpan); ok {
+	if _, ok := windowBoard(string(full.content()), nil, 0, frameBoardSpan); ok {
 		t.Error("a board without units was windowed")
 	}
 }
@@ -323,10 +323,10 @@ func TestFrameWindowPage(t *testing.T) {
 		before = strings.Replace(before, w, full, 1)
 	}
 	b, a := countDOM(t, before), countDOM(t, after)
-	bb, ab := countDOM(t, string(pr.regions[regionBoard].HTML)), countDOM(t, string(win[regionBoard].HTML))
+	bb, ab := countDOM(t, string(pr.regions[regionBoard].content())), countDOM(t, string(win[regionBoard].HTML))
 	be, ae := countDOM(t, string(pr.regions[regionEntries].HTML)), countDOM(t, string(win[regionEntries].HTML))
 	t.Logf("frame page: %d -> %d bytes, %d -> %d elements", len(before), len(after), b.elements, a.elements)
-	t.Logf("board region: %d -> %d bytes, %d -> %d elements, %d topics -> %d whole + %d stubs", len(pr.regions[regionBoard].HTML), len(win[regionBoard].HTML), bb.elements, ab.elements, bb.topics, ab.topics-ab.stubs, ab.stubs)
+	t.Logf("board region: %d -> %d bytes, %d -> %d elements, %d topics -> %d whole + %d stubs", len(pr.regions[regionBoard].content()), len(win[regionBoard].HTML), bb.elements, ab.elements, bb.topics, ab.topics-ab.stubs, ab.stubs)
 	t.Logf("entries region: %d -> %d bytes, %d -> %d elements, %d -> %d entries", len(pr.regions[regionEntries].HTML), len(win[regionEntries].HTML), be.elements, ae.elements, be.entries, ae.entries)
 	asksPast := 0
 	for _, key := range pr.board.order[frameBoardSpan:] {

@@ -128,6 +128,9 @@ func TestDashboardProjectionColdAndWarmBounded(t *testing.T) {
 		t.Fatalf("cold read: %v %v", ok, err)
 	}
 	observer.check(t, 12*(wswhiteboard.DisplayTail+8))
+	if page.Board.Board != "" || page.BoardUnits == nil || page.BoardUnits.SerializationCount() != 0 {
+		t.Fatal("ReadPageLangTiming materialized aggregate board")
+	}
 	if !page.HasBoard || page.BoardUnits == nil {
 		t.Fatal("missing board")
 	}

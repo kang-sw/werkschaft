@@ -96,7 +96,7 @@ func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
 	if p1.Board.CountPolicy != s1.CountPolicy {
 		t.Fatalf("after hold: Board.CountPolicy=%d != SessionData.CountPolicy=%d", p1.Board.CountPolicy, s1.CountPolicy)
 	}
-	if !strings.Contains(string(p1.Board.Board), `class="card policy wb-held" id="item-1"`) {
+	if !strings.Contains(string(pageBoardHTML(p1)), `class="card policy wb-held" id="item-1"`) {
 		t.Fatalf("rendered board after hold lacks .wb-held on item-1")
 	}
 	src.boards.mu.Lock()
@@ -132,7 +132,7 @@ func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
 		t.Fatalf("after content patch: CountPolicy=%d ok=%v err=%v, want 3", sPatched.CountPolicy, ok, err)
 	}
 	pPatched := readPageOK(t, src, reg)
-	if pPatched.Board.CountPolicy != 3 || strings.Contains(string(pPatched.Board.Board), `wb-held`) {
+	if pPatched.Board.CountPolicy != 3 || strings.Contains(string(pageBoardHTML(pPatched)), `wb-held`) {
 		t.Fatalf("after content patch: Board.CountPolicy=%d or stale wb-held remains", pPatched.Board.CountPolicy)
 	}
 }

@@ -19,6 +19,7 @@ import (
 type renderedRegion struct {
 	HTML template.HTML
 	Hash string
+	lazy *lazyRegion
 }
 
 // regionSet is a page's rendered regions by name.
@@ -37,7 +38,7 @@ type regionHost interface {
 // renderRegionElement wraps a rendered region in the element the page swaps.
 func renderRegionElement(host regionHost, name string) template.HTML {
 	r := host.regionByName(name)
-	return template.HTML(`<div id="r-`+name+`" class="region r-`+name+`" data-region="`+name+`" data-h="`+r.Hash+`">`) + r.HTML + `</div>`
+	return template.HTML(`<div id="r-`+name+`" class="region r-`+name+`" data-region="`+name+`" data-h="`+r.Hash+`">`) + r.content() + `</div>`
 }
 
 type sessionPageData struct {

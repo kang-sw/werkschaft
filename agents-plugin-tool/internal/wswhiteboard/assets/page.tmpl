@@ -1,4 +1,3 @@
-{{define "board"}}{{range .Topics}}{{$.TopicHTML .}}{{end}}{{template "closedmore" .}}{{range .DeferredTopics}}<template data-history-topic="{{.Name}}"{{if $.LazyHistory}} data-lazy{{end}}>{{if not $.LazyHistory}}{{$.TopicHTML .}}{{end}}</template>{{end}}{{template "reply" .}}{{end}}
 
 {{define "closedpage"}}<div class="closed-page">{{range .Topics}}{{$.TopicHTML .}}{{end}}{{template "closedmore" .}}</div>{{end}}
 

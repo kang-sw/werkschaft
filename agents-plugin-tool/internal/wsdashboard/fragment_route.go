@@ -211,7 +211,7 @@ func sessionFragment(p sessionPageData) ([]byte, error) {
 	out.Boot.RID, out.Boot.Mode = p.ReplyID, p.Mode()
 	out.Regions = make(map[string]fragmentRegion, len(p.regions))
 	for name, r := range p.regions {
-		out.Regions[name] = fragmentRegion{r.Hash, string(r.HTML)}
+		out.Regions[name] = fragmentRegion{r.Hash, string(r.content())}
 	}
 	return json.Marshal(out)
 }

@@ -30,7 +30,7 @@ func TestDashboardReadTopicHistory(t *testing.T) {
 	}
 	f.update(t, cmds.String())
 
-	board := string(readPageOK(t, src, reg).Board.Board)
+	board := string(pageBoardHTML(readPageOK(t, src, reg)))
 	for _, gone := range []string{"first-version-marker", "older-log-marker", "closed-marker-1<"} {
 		if strings.Contains(board, gone) {
 			t.Errorf("the served board carries lazy history %q", gone)

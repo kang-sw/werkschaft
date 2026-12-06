@@ -292,7 +292,7 @@ func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]by
 	for _, lang := range wsi18n.Languages() {
 		a.frameI18nFiles[lang.Code] = newFrameFile("js", string(wsi18n.SubsetScript(lang.Code, frameKeyPrefix)))
 	}
-	source := get("page.tmpl") + get("page-history.tmpl")
+	source := get("page.tmpl") + get("page-history.tmpl") + get("page-board.tmpl")
 	if err != nil {
 		return nil, err
 	}
@@ -400,8 +400,8 @@ type Regions struct {
 }
 
 // TopicRegions is a board's ordered direct sections and non-topic bytes.
-// Board preserves their original positions; Shell collects inter-section
-// whitespace and the trailing controls/deferred history, as the stream parser does.
+// Shell collects separators and trailing controls/deferred history. Live
+// RenderUnits leaves Board empty; compatibility wrappers fill it on demand.
 type TopicRegions struct {
 	Board  template.HTML
 	Topics []TopicUnit
@@ -432,36 +432,15 @@ func RenderRegions(view View) (Regions, error) {
 	return regions, err
 }
 
-// RenderRegionsWithTopics is RenderRegions with source-owned topic reuse.
-// Cache hits skip both body/panel markdown and the topic template.
+// RenderRegionsWithTopics is the aggregate compatibility wrapper around
+// RenderUnits. Live consumers use RenderUnits and serialize only on demand.
 func RenderRegionsWithTopics(view View, reuse TopicReuse) (Regions, *TopicRegions, error) {
-	a, err := loadAssets()
-	if err != nil {
-		return Regions{}, nil, fmt.Errorf("whiteboard page assets: %w", err)
+	regions, units, err := RenderUnits(view, reuse)
+	if err == nil {
+		regions.Board = units.Serialize()
+		units.Board = regions.Board
 	}
-	view.Layout = LayoutFull
-	data := pageDataBase(view, a)
-	data.topicReuse = reuse
-	data.lazyAssets = a
-	var board, panels bytes.Buffer
-	tmpl := a.templateFor(view.Lang)
-	if err := tmpl.ExecuteTemplate(&board, "board", data); err != nil {
-		return Regions{}, nil, fmt.Errorf("whiteboard board: %w", err)
-	}
-	for _, panel := range view.Panels {
-		if err := tmpl.ExecuteTemplate(&panels, "panel", data.PanelOf(panel)); err != nil {
-			return Regions{}, nil, fmt.Errorf("whiteboard panel %s: %w", panel.ID, err)
-		}
-	}
-	boardHTML := template.HTML(board.String())
-	return Regions{
-		Board:       boardHTML,
-		Panels:      template.HTML(panels.String()),
-		Mermaid:     data.Mermaid,
-		Math:        data.hasMath,
-		CountPolicy: data.CountPolicy,
-		CountAcks:   data.CountAcks,
-	}, collectTopicRegions(boardHTML, view.Topics, data.topicUnits), nil
+	return regions, units, err
 }
 
 // RenderClosedTopics renders the closed topics of a view built with a
@@ -879,38 +858,12 @@ func (p *pageData) TopicOf(t TopicView) topicData { return topicData{TopicView: 
 // the hash is theme-free. The section's opening tag holds no raw ">" (its
 // attribute values are escaped), so data-th goes before the first one.
 func (p *pageData) TopicHTML(t TopicView) (template.HTML, error) {
-	if p.lazyAssets != nil {
-		render := func() (TopicUnit, error) {
-			previous, prevMath := p.Mermaid, p.hasMath
-			p.Mermaid, p.hasMath = false, false
-			p.prepareTopic(t, p.lazyAssets)
-			html, err := p.renderTopicHTML(t)
-			mermaid, math := p.Mermaid, p.hasMath
-			p.Mermaid, p.hasMath = previous || mermaid, prevMath || math
-			if err != nil {
-				return TopicUnit{}, err
-			}
-			// The topic template ends with whitespace after </section>.
-			// Keep it in the region, not in the single-element delta unit.
-			section := strings.TrimRight(string(html), " \t\r\n\f")
-			if !strings.HasSuffix(section, "</section>") {
-				return TopicUnit{}, fmt.Errorf("topic %s: section is not the final element", t.Name)
-			}
-			return TopicUnit{ID: t.Name, Hash: topicHTMLHash(html), HTML: template.HTML(section), after: html[len(section):], Mermaid: mermaid, Math: math}, nil
-		}
-		var unit TopicUnit
-		var err error
-		if p.topicReuse == nil {
-			unit, err = render()
-		} else {
-			unit, err = p.topicReuse(t.Name, p.topicRevision(t), render)
-		}
-		p.Mermaid = p.Mermaid || unit.Mermaid
-		p.hasMath = p.hasMath || unit.Math
-		p.topicUnits[t.Name] = unit
-		return unit.HTML + unit.after, err
+	if p.lazyAssets == nil {
+		return p.renderTopicHTML(t)
 	}
-	return p.renderTopicHTML(t)
+	unit, err := p.topicUnit(t)
+	p.topicUnits[t.Name] = unit
+	return unit.HTML + unit.after, err
 }
 
 func (p *pageData) renderTopicHTML(t TopicView) (template.HTML, error) {
