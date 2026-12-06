@@ -9,7 +9,7 @@ func TestInsightsNumericWarnings(t *testing.T) {
 	doc := reportTestDocument()
 	doc.Generation = &insightsReportGeneration{Harness: "codex", Model: "model"}
 	pack := insightsEvidencePack{Snapshot: doc.Snapshot, Metrics: map[string]string{"metrics.sessions": "12"}, Evidence: []insightsEvidence{{ID: "e001", Quote: "Completed 99 tasks with 27 checks"}}}
-	for _, text := range []string{"第2章", "第2節", "第3項", "第1段階", "第2步", "第1阶段", "第2节", "第3项", "第2フェーズ", "v0.55.1", "S39-I1", "P1", "df5d87d6f", "http2", "go1.23", "UTF-8", "foo_2", "bar-3", "261206", "240229", "2026/12/06", "2024-02-29", "2026-12-06", "#123", "#L42", "2가지", "2단계", "2번째", "제2", "2순위", "2차", "2축", "2계층", "2번", "Phase 2", "stage 2", "v0.55.2", "L2", "T0", "F-1", "gemini-4-hydrogen", "gpt-5", "2D", "3D", "sha256", "261205-feat-foo", "deadbeef123abc", "1. First", "  1. First\n  2. Second", "Items: 1. First, 2) Second", "2) Second", "(1) First", "[2] Second", "1st", "2nd", "3rd", "11th", "99 tasks", "27 checks"} {
+	for _, text := range []string{"第2章", "第2節", "第3項", "第1段階", "第2步", "第1阶段", "第2节", "第3项", "第2フェーズ", "v0.55.1", "S39-I1", "P1", "df5d87d6f", "http2", "go1.23", "UTF-8", "foo_2", "bar-3", "261206", "261206-feat-demo", "240229", "2026/12/06", "2024-02-29", "2026-12-06", "#123", "#L42", "2가지", "2단계", "2번째", "제2", "2순위", "2차", "2축", "2계층", "2번", "Phase 2", "stage 2", "v0.55.2", "L2", "T0", "F-1", "gemini-4-hydrogen", "gpt-5", "2D", "3D", "sha256", "261205-feat-foo", "deadbeef123abc", "1. First", "  1. First\n  2. Second", "Items: 1. First, 2) Second", "2) Second", "(1) First", "[2] Second", "1st", "2nd", "3rd", "11th", "99 tasks", "27 checks"} {
 		p := insightsPassage{Text: text}
 		if text == "99 tasks" || text == "27 checks" {
 			p.Cites = []string{"e001"}
@@ -19,6 +19,21 @@ func TestInsightsNumericWarnings(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ text, token string }{
+		{"Latency 261206ms", "261206"},
+		{"메모리 240229MB", "240229"},
+		{"실패 261206건", "261206"},
+		{"261206개", "261206"},
+		{"261206회", "261206"},
+		{"261206초", "261206"},
+		{"261206분", "261206"},
+		{"261206시간", "261206"},
+		{"261206명", "261206"},
+		{"261206件", "261206"},
+		{"261206回", "261206"},
+		{"261206秒", "261206"},
+		{"261206GB", "261206"},
+		{"261206%", "261206%"},
+		{"2026/12/06ms", "2026/12/06"},
 		{"Latency 99ms", "99"},
 		{"Saved 2h", "2"},
 		{"Used 99GB", "99"},

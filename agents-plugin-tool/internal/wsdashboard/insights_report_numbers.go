@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 var insightsStructure = regexp.MustCompile(`(?im)(?:\b(?:phase|stage|step|layer|tier|part|section|track|wave)\s+[0-9]+\b|[0-9]+(?:st|nd|rd|th)\b|[0-9]+(?:가지|단계|번째|순위|차|축|계층|번)|제[0-9]+|第[0-9]+(?:章|節|节|項|项|部|条|條|版|步|段階|阶段|フェーズ)|(?:^[ \t]*|[;:。!?]\s*|,\s+)(?:[0-9]+[.)]|\([0-9]+\)|\[[0-9]+\])(?:[ \t]|$))`)
@@ -27,7 +29,11 @@ var insightsAttachedUnit = regexp.MustCompile(`^[0-9]+(?:[.][0-9]+)?(?:ms|us|ns|
 var insightsIdentifier = regexp.MustCompile(`[A-Za-z0-9_.-]+`)
 
 func insightsNonMetric(text string, start, end int) bool {
-	if insightsDateIdentifier(text[start:end]) {
+	// A date exemption applies only at a complete token boundary. Attached
+	// measurement suffixes (including non-ASCII counters) remain numeric claims.
+	next, _ := utf8.DecodeRuneInString(text[end:])
+	dateBoundary := !unicode.IsLetter(next) && !unicode.IsNumber(next) && next != '_'
+	if dateBoundary && insightsDateIdentifier(text[start:end]) {
 		return true
 	}
 	for _, span := range insightsStructure.FindAllStringIndex(text, -1) {
@@ -40,8 +46,8 @@ func insightsNonMetric(text string, start, end int) bool {
 			continue
 		}
 		token := text[span[0]:span[1]]
-		// Dates, compact ticket dates and issue/line references identify structure.
-		if insightsDateIdentifier(token) || (span[0] > 0 && text[span[0]-1] == '#') {
+		// Issue and line references identify structure.
+		if span[0] > 0 && text[span[0]-1] == '#' {
 			return true
 		}
 		// Unit suffixes are measurements even when their spelling resembles hex.
