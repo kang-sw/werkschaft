@@ -484,7 +484,8 @@ export function createPlayback(program: Program) {
       const done = evaluate(root, elapsed, frameState, inputs, hooks, {
         mode: "override", mirror: false, weight: clamp(options.weight ?? 1),
         timelineKey: this,
-        timelineReplay: (at, host) => this.eval(at, host, { ...options, scrub: true, onMark: undefined }).sources,
+        // Pin-boundary replay reconstructs authored poses, independent of slot fade weight.
+        timelineReplay: (at, host) => this.eval(at, host, { ...options, weight: 1, scrub: true, onMark: undefined }).sources,
       }, sources, undefined, true, false);
       return { sources, done };
     },
@@ -509,7 +510,8 @@ export function createPlayback(program: Program) {
       pooledRootScope.timelineKey = this;
       pooledRootScope.timelineRate = undefined;
       pooledRootScope.timelineOffset = undefined;
-      const replayOptions = { ...options, scrub: true, onMark: undefined };
+      // Pin-boundary replay uses authored weight, just like the ordinary evaluation path.
+      const replayOptions = { ...options, weight: 1, scrub: true, onMark: undefined };
       pooledRootScope.timelineReplay = (at, host) => this.eval(at, host, replayOptions).sources;
       try {
         return evaluate(root, elapsed, frameState, inputs, pooledRootHooks, pooledRootScope, out, undefined, true, !scrub);
