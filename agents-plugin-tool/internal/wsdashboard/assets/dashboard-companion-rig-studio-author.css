@@ -124,12 +124,12 @@
   padding: 3px 7px; border-radius: 5px; border: 0;
   background: var(--rs-accent-bg); color: var(--rs-accent);
   font: 600 10px/1.2 var(--rs-mono); cursor: pointer; white-space: nowrap;
-  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  flex: 0 0 auto; max-width: 75%; overflow: hidden; text-overflow: ellipsis;
 }
 .rsa-cue-title:hover, .rsa-cue-title.rsa-cue-slot-active { background: var(--rs-accent); color: var(--wb-primary-fg, #ffffff); }
 .rsa-cue-pole { flex: 0 0 auto; }
 .rsa-cue-summary {
-  flex: 1 1 auto; min-width: 0;
+  flex: 1 1 0; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 500 10px/1.2 var(--rs-mono); color: var(--rs-fg3);
 }

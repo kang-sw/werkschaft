@@ -139,6 +139,7 @@ test("compact inspector collapses cue rows by default, selects gizmos on row cli
     assert.ok(cue.find("rsa-cue-row")!.find("rsa-cue-title"));
     assert.ok(cue.find("rsa-cue-row")!.find("rsa-cue-summary"));
   }
+  assert.equal(cues[1]!.find("rsa-cue-title")!.title, "ik  hand_r");
   assert.equal(root.findAll("rsa-source").length, 0, "compact mode omits raw source/metadata drawers");
 
   // Row summary / title click selects gizmo immediately without expanding accordion.
