@@ -1,3 +1,4 @@
+import { mountStudioBackdrop } from "./backdrop.ts";
 import type { StudioBridge } from "./bridge.ts";
 import { captureSequence } from "./sequence-capture.ts";
 import type { SequenceRequest, SequenceEvaluator, SequenceResult, SequenceView } from "./sequence-capture.ts";
@@ -117,6 +118,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
   captured(metadata: StudioCaptureMetadata): void;
   error(error: unknown): void;
 }, doc: Document = document) {
+  const backdrop = mountStudioBackdrop(doc);
   const guard = createCaptureCommandGuard();
   const main = doc.getElementById("btnQuadCapture") as HTMLButtonElement | null;
   const caret = doc.getElementById("btnQuadCaptureMenu");
@@ -128,7 +130,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
   let markupActive = false, pending = 0;
   const markupButton = doc.getElementById("btnStudioMarkup") as HTMLButtonElement | null;
   const syncButtons = () => {
-    for (const button of [main, markupButton, caret, doc.getElementById("btnQuadCaptureWithProps"), doc.getElementById("btnQuadCaptureNoProps")]) {
+    for (const button of [main, markupButton, caret, doc.getElementById("btnStudioBackdrop"), doc.getElementById("btnQuadCaptureWithProps"), doc.getElementById("btnQuadCaptureNoProps")]) {
       if (button) (button as HTMLButtonElement).disabled = markupActive || pending > 0;
     }
   };
@@ -150,6 +152,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
     return false;
   };
   const markup = mountStudioMarkup({
+    backdrop,
     active(on) { markupActive = on; hideMenu(); syncButtons(); },
     error: options.error,
     freeze() {
@@ -162,6 +165,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
         const input = S.stage?.getCaptureInputs?.();
         if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
         const result = await captureSequence(input, { evaluator: options.evaluator?.(), packId, hideProps: false, document: doc,
+          background: backdrop.get(), foreground: true,
           clipKey: S.getSelectedItem()?.clip?.key, playheadS: S.state.playTime, labels: captureLabels() });
         if (!valid()) return;
         return { result, valid, attach: (marked: QuadCaptureResult) => serial(async () => {
@@ -186,7 +190,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
         const input = S.stage?.getCaptureInputs?.();
         if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
         const labels = captureLabels();
-        const result = await captureSequence(input, { ...command, evaluator: options.evaluator?.(), packId, hideProps, document: doc, clipKey: S.getSelectedItem()?.clip?.key,
+        const result = await captureSequence(input, { ...command, evaluator: options.evaluator?.(), packId, hideProps, document: doc, background: backdrop.get(), clipKey: S.getSelectedItem()?.clip?.key,
           playheadS: S.state.playTime, labels });
         if (!valid()) return;
         if (!manual || studioChatAvailable(doc, replyId)) {

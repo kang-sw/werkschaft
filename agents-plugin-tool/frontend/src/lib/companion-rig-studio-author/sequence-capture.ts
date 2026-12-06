@@ -1,4 +1,5 @@
-import { readCaptureTile, captureQuad, captureFocus, captureCameras, saveCaptureState } from "./quad-capture.ts";
+import { paintBackdrop, resolveBackdrop } from "./backdrop.ts";
+import { createCaptureTarget, readCaptureTile, captureQuad, captureFocus, captureCameras, saveCaptureState } from "./quad-capture.ts";
 import type { QuadCaptureInputs, QuadCaptureOptions, QuadCaptureResult } from "./quad-capture.ts";
 
 export type SequenceView = "quad" | "front_side" | "current" | "front" | "side" | "top";
@@ -71,10 +72,11 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
     const focus = captureFocus(input); focusSource = focus.source;
     const cameras = captureCameras(input, focus, tile, height);
     const angles = view === "quad" ? [0, 1, 2, 3] : view === "front_side" ? [1, 2] : [view === "front" ? 1 : view === "side" ? 2 : view === "top" ? 3 : 0];
-    target = new THREE.WebGLRenderTarget(tile, height);
+    target = createCaptureTarget(input, tile, height);
     const pixels = new Uint8Array(tile * height * 4), image = pixelCtx.createImageData(tile, height);
-    ctx.fillStyle = "#16181d"; ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#e7e7e4"; ctx.font = "600 18px system-ui";
+    const background = options.background ?? resolveBackdrop("dark");
+    paintBackdrop(ctx, canvas.width, canvas.height, background);
+    ctx.fillStyle = background.ink; ctx.font = "600 18px system-ui";
     ctx.fillText([options.packId, options.clipKey, view, count + " frames", "hide_props=" + !!options.hideProps].filter(Boolean).join(" · "), 16, 29, canvas.width - 32);
     renderer.autoClear = true; renderer.setScissorTest(false);
     for (let frame = 0; frame < count; frame++) {
@@ -82,7 +84,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
       const bx = frame % layout.cols * layout.blockWidth, by = 48 + Math.floor(frame / layout.cols) * layout.blockHeight;
       for (const [angle, index] of angles.entries()) {
         target.viewport.set(0, 0, tile, height); renderer.setRenderTarget(target);
-        renderer.setClearColor(0x16181d, 1); renderer.clear();
+        renderer.setClearColor(0, 0); renderer.clear();
         if (index === 0) {
           const aspect = input.camera.aspect ?? tile / height;
           const w = Math.min(tile, height * aspect), h = Math.min(height, tile / aspect);
@@ -92,7 +94,7 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
         readCaptureTile(renderer, target, tile, height, pixels, image, pixelCtx);
         const x = bx + (view === "quad" ? angle % 2 : angle) * tile;
         const y = by + (view === "quad" ? Math.floor(angle / 2) * 480 : 0);
-        ctx.fillStyle = "#a2a6ad"; ctx.font = "500 14px system-ui";
+        ctx.fillStyle = background.ink; ctx.font = "500 14px system-ui";
         ctx.fillText("#" + String(frame + 1).padStart(2, "0") + " t=" + timing.frameTimesS[frame]!.toFixed(2) + "s · " + options.labels[index], x + 12, y + 17);
         ctx.drawImage(scratch, x, y + 24);
       }

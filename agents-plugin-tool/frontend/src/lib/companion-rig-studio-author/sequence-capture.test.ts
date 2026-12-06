@@ -103,3 +103,12 @@ test("partial v2 loop milliseconds clamp capture times before the loop endpoint"
   assert.deepEqual(sampled, result.frameTimesS);
   assert.match(result.note!, /loop/i);
 });
+
+import { resolveBackdrop } from "./backdrop.ts";
+test("sequence composites chosen background after transparent sRGB rendering", async () => {
+  const f = fixture(), background = resolveBackdrop("mid-gray");
+  const result = await captureSequence(f.input, { ...options, frames: 2, document: f.doc, background,
+    evaluator: { durationSec: 2, begin: () => () => {}, evaluate() {} } });
+  assert.equal(result.mode, "sequence"); assert.deepEqual(f.gradients[0], background.stops);
+  f.restored();
+});

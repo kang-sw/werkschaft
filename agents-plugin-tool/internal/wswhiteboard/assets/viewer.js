@@ -253,11 +253,18 @@
     st.min = st.fit * .5;
     st.max = Math.max(st.fit * 4, Math.min(32, 24000 / Math.max(st.w, st.h)));
   }
+  function clampAxis(pos, viewport, rendered) {
+    var center = (viewport - rendered) / 2;
+    var margin = .5 * Math.min(viewport, rendered);
+    var limit = Math.max(0, (rendered - viewport) / 2) + margin;
+    return Math.max(center - limit, Math.min(center + limit, pos));
+  }
+  function center() { var z = size(); st.x = (z.w - st.w * st.s) / 2; st.y = (z.h - st.h * st.s) / 2; }
   function apply() {
     var z = size(), cw = st.w * st.s, ch = st.h * st.s;
-    // Smaller than the window it sits centred; larger, it cannot be dragged off.
-    st.x = cw <= z.w ? (z.w - cw) / 2 : Math.min(0, Math.max(z.w - cw, st.x));
-    st.y = ch <= z.h ? (z.h - ch) / 2 : Math.min(0, Math.max(z.h - ch, st.y));
+    // Allow 50% overscroll around center/fit bounds along each axis.
+    st.x = clampAxis(st.x, z.w, cw);
+    st.y = clampAxis(st.y, z.h, ch);
     content.style.width = cw + "px"; content.style.height = ch + "px";
     content.style.transform = "translate(" + st.x + "px," + st.y + "px)";
     pct.textContent = Math.round(st.s * 100) + "%";
@@ -267,7 +274,7 @@
     st.x = px - (px - st.x) * r; st.y = py - (py - st.y) * r; st.s = ns;
     apply();
   }
-  function toFit() { limits(); st.s = st.fit; st.x = st.y = 0; apply(); }
+  function toFit() { limits(); st.s = st.fit; center(); apply(); }
 
   // Shared by direct clicks and trusted host bridges; validate again at every hop.
   function safeImage(src) {
@@ -345,8 +352,7 @@
     content.onload = function () {
       if (my !== token) return;
       st.w = content.naturalWidth || 1; st.h = content.naturalHeight || 1; st.svg = svg;
-      limits(); st.s = st.fit; st.x = st.y = 0;
-      apply();
+      toFit();
       content.style.visibility = "";
     };
     ov.hidden = false;
@@ -480,7 +486,7 @@
     if (!ov || ov.hidden || !st.w) return;
     var fitted = Math.abs(st.s - st.fit) < .001;
     limits();
-    if (fitted) { st.s = st.fit; st.x = st.y = 0; } else st.s = Math.min(st.max, Math.max(st.min, st.s));
+    if (fitted) { st.s = st.fit; center(); } else st.s = Math.min(st.max, Math.max(st.min, st.s));
     apply();
   });
 })();

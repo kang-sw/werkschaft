@@ -4,7 +4,7 @@ import { clampView, zoomAt, wheelZoom, gestureZoom } from "./markup-zoom.ts";
 import { mapInkPoint, drawInkSegment, createInkHistory } from "./markup-ink.ts";
 import { markupOwnsKey } from "./markup-shortcuts.ts";
 
-test("cursor anchored zoom clamps 100-400%, and pan never exposes an empty sheet edge", () => {
+test("cursor anchored zoom clamps 100-400%, and clampView allows 50% overscroll including zoom 1", () => {
   const bounds = { sheet: 500, width: 500, height: 500 };
   const v = { s: 1, x: 0, y: 0 };
   zoomAt(v, 2, 50, -25, bounds);
@@ -14,10 +14,16 @@ test("cursor anchored zoom clamps 100-400%, and pan never exposes an empty sheet
   zoomAt(v, 100, 50, -25, bounds);
   assert.deepEqual(v, { s: 4, x: -150, y: 75 });
   clampView(Object.assign(v, { x: 9000, y: -9000 }), bounds);
-  assert.deepEqual(v, { s: 4, x: 750, y: -750 });
+  assert.deepEqual(v, { s: 4, x: 1000, y: -1000 });
   zoomAt(v, .001, 50, 50, bounds);
-  assert.deepEqual(v, { s: 1, x: 0, y: 0 });
-  assert.deepEqual(clampView({ s: 2, x: 100, y: -100 }, { sheet: 200, width: 600, height: 400 }), { s: 2, x: 0, y: 0 });
+  assert.deepEqual(v, { s: 1, x: 250, y: -212.5 });
+  assert.deepEqual(clampView({ s: 1, x: 120, y: -180 }, bounds), { s: 1, x: 120, y: -180 });
+  assert.deepEqual(clampView({ s: 1, x: 300, y: -300 }, bounds), { s: 1, x: 250, y: -250 });
+  assert.deepEqual(clampView({ s: 1, x: 150, y: -150 }, { sheet: 200, width: 600, height: 400 }), { s: 1, x: 100, y: -100 });
+  assert.deepEqual(clampView({ s: 2, x: 100, y: -100 }, { sheet: 200, width: 600, height: 400 }), { s: 2, x: 100, y: -100 });
+  assert.deepEqual(clampView({ s: 2, x: 500, y: -500 }, { sheet: 200, width: 600, height: 400 }), { s: 2, x: 200, y: -200 });
+  assert.deepEqual(clampView({ s: 1.5, x: 500, y: -500 }, { sheet: 500, width: 800, height: 400 }), { s: 1.5, x: 375, y: -375 });
+  assert.deepEqual(clampView({ s: 1, x: -0, y: 10 }, { sheet: 0, width: 500, height: 500 }), { s: 1, x: 0, y: 0 });
 });
 
 test("wheel, pinch and Safari gesture normalization preserves direction and caps a step", () => {

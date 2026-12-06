@@ -1,3 +1,5 @@
+import { paintCaptureCaptions } from "./quad-capture.ts";
+import { paintBackdrop, studioBackdrop } from "./backdrop.ts";
 import type { QuadCaptureResult } from "./quad-capture.ts";
 import { studioText } from "./inspector.ts";
 import { clampView, zoomAt, wheelZoom, gestureZoom } from "./markup-zoom.ts";
@@ -25,6 +27,7 @@ export interface MarkupSession {
 }
 
 export function mountStudioMarkup(options: {
+  backdrop?: ReturnType<typeof studioBackdrop>;
   freeze(): Promise<MarkupSession | undefined>;
   active(on: boolean): void;
   error(error: unknown): void;
@@ -42,14 +45,18 @@ export function mountStudioMarkup(options: {
     try {
       const session = await options.freeze();
       if (!session || !session.valid()) return;
-      const bitmap = await createImageBitmap(session.result.blob);
-      if (!session.valid()) { bitmap.close(); return; }
-      try { open(session, bitmap); } finally { bitmap.close(); }
+      const bitmap = session.result.foreground ?? await createImageBitmap(session.result.blob);
+      if (!session.valid()) { release(bitmap); return; }
+      try { open(session, bitmap); } finally { release(bitmap); }
     } catch (error) { options.error(error); }
     finally { opening = false; if (!active) options.active(false); }
   }
 
-  function open(session: MarkupSession, bitmap: ImageBitmap) {
+  function release(bitmap: ImageBitmap | HTMLCanvasElement) {
+    if ("close" in bitmap) bitmap.close(); else bitmap.width = bitmap.height = 0;
+  }
+
+  function open(session: MarkupSession, bitmap: ImageBitmap | HTMLCanvasElement) {
     const text = (key: TextKey) => studioText(MARKUP_TEXT[key]);
     const overlay = doc.createElement("div"); overlay.id = "studioMarkup"; overlay.tabIndex = -1;
     overlay.setAttribute("role", "region"); overlay.setAttribute("aria-label", text("title"));
@@ -59,12 +66,22 @@ export function mountStudioMarkup(options: {
     tools.setAttribute("role", "toolbar"); tools.setAttribute("aria-label", text("tools"));
     const stage = doc.createElement("div"); stage.id = "studioMarkupStage";
     const sheet = doc.createElement("div"); sheet.id = "studioMarkupSheet";
+    const background = doc.createElement("canvas"); background.id = "studioMarkupBackground";
+    background.width = background.height = 1024;
+    const backdrop = options.backdrop ?? studioBackdrop(doc);
     const base = doc.createElement("canvas"), ink = doc.createElement("canvas");
     base.id = "studioMarkupSnapshot"; ink.id = "studioMarkupInk";
     base.width = base.height = ink.width = ink.height = 1024;
     ink.setAttribute("aria-label", text("draw"));
     const baseCtx = base.getContext("2d")!, ctx = ink.getContext("2d")!;
-    baseCtx.drawImage(bitmap, 0, 0); sheet.append(base, ink); stage.append(sheet);
+    baseCtx.drawImage(bitmap, 0, 0);
+    const paint = () => {
+      const ctx = background.getContext("2d")!, spec = backdrop.get();
+      paintBackdrop(ctx, 1024, 1024, spec);
+      paintCaptureCaptions(ctx, session.result.captions ?? [], spec.ink);
+    };
+    paint();
+    sheet.append(background, base, ink); stage.append(sheet);
     const help = doc.createElement("div"); help.className = "rsa-markup-help"; help.textContent = text("help");
     overlay.append(bar, tools, stage, help); viewport!.append(overlay);
     active = true;
@@ -81,6 +98,16 @@ export function mountStudioMarkup(options: {
       b.title = b.ariaLabel = text(key); b.textContent = glyph ?? text(key);
       buttons.push(b); parent.append(b); return b;
     }
+    const backdropButton = doc.createElement("button"); backdropButton.type = "button";
+    backdropButton.dataset.markup = "backdrop"; backdropButton.className = "rsa-backdrop";
+    const syncBackdrop = () => {
+      paint();
+      backdropButton.style.setProperty("--rsa-backdrop", backdrop.get().css);
+      backdropButton.dataset.backgroundId = backdrop.id();
+      backdropButton.title = backdropButton.ariaLabel = backdrop.label();
+    };
+    const unsubscribeBackdrop = backdrop.subscribe(syncBackdrop); syncBackdrop();
+    bar.append(backdropButton); buttons.push(backdropButton);
     button(bar, "zoom-out", "zoom_out", "−"); button(bar, "zoom-in", "zoom_in", "+");
     const badge = button(bar, "reset", "reset"); badge.id = "studioMarkupZoom";
     button(bar, "cancel", "cancel"); const attachButton = button(bar, "attach", "attach");
@@ -100,8 +127,8 @@ export function mountStudioMarkup(options: {
     }
     function render() {
       sheet.style.transform = `translate(calc(-50% + ${view.x}px), calc(-50% + ${view.y}px)) scale(${view.s})`;
-      badge.hidden = goal.s <= 1.01; badge.textContent = Math.round(goal.s * 100) + "% ↺";
-      stage.classList.toggle("can-pan", space && view.s > 1.01); stage.classList.toggle("panning", pan !== null);
+      badge.hidden = goal.s <= 1.01 && Math.abs(goal.x) < .5 && Math.abs(goal.y) < .5; badge.textContent = Math.round(goal.s * 100) + "% ↺";
+      stage.classList.toggle("can-pan", space); stage.classList.toggle("panning", pan !== null);
     }
     function animate() {
       frame = 0; let moving = false;
@@ -130,6 +157,7 @@ export function mountStudioMarkup(options: {
       active = false; abort.abort(); observer.disconnect(); validity.disconnect();
       win.cancelAnimationFrame(frame); frame = 0; pointer = pan = null; space = false;
       Object.assign(view, { s: 1, x: 0, y: 0 }); Object.assign(goal, view);
+      unsubscribeBackdrop(); background.width = background.height = 0;
       history.dispose(); base.width = base.height = ink.width = ink.height = 0;
       overlay.remove(); options.active(false); entry!.focus();
     }
@@ -139,7 +167,7 @@ export function mountStudioMarkup(options: {
       busy = true; controls();
       const composite = doc.createElement("canvas"); composite.width = composite.height = 1024;
       try {
-        const c = composite.getContext("2d")!; c.drawImage(base, 0, 0); c.drawImage(ink, 0, 0);
+        const c = composite.getContext("2d")!; c.drawImage(background, 0, 0); c.drawImage(base, 0, 0); c.drawImage(ink, 0, 0);
         const blob = await new Promise<Blob>((resolve, reject) => composite.toBlob(b => b ? resolve(b) : reject(new Error("PNG encoding failed")), "image/png"));
         if (!session.valid()) { exit(); return; }
         await session.attach({ ...session.result, blob }); exit();
@@ -152,7 +180,8 @@ export function mountStudioMarkup(options: {
       if (name === "zoom-in") zoom(1.25); else if (name === "zoom-out") zoom(1 / 1.25);
       else if (name === "reset") reset();
       else if (available()) {
-        if (name === "pencil" || name === "eraser") tool = name;
+        if (name === "backdrop") backdrop.cycle();
+        else if (name === "pencil" || name === "eraser") tool = name;
         else if (name === "color" && hex) color = hex;
         else if (name === "undo") history.undo();
         else if (name === "clear") { history.save(); ctx.clearRect(0, 0, 1024, 1024); }
@@ -180,7 +209,7 @@ export function mountStudioMarkup(options: {
     stage.addEventListener("pointerdown", event => {
       if (!(space && event.button === 0 || event.button === 1 || event.button === 2)) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      if (!available() || goal.s <= 1.01) return;
+      if (!available()) return;
       settle(); pan = event.pointerId; px = event.clientX; py = event.clientY; stage.setPointerCapture(pan); render();
     }, { capture: true, signal });
     stage.addEventListener("pointermove", event => {

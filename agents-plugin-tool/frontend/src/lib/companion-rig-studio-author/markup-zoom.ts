@@ -1,12 +1,18 @@
 export interface MarkupView { s: number; x: number; y: number }
 export interface MarkupBounds { sheet: number; width: number; height: number }
 
+function axisLimit(viewport: number, rendered: number): number {
+  const margin = 0.5 * Math.min(viewport, rendered);
+  return Math.max(0, (rendered - viewport) / 2) + margin;
+}
+
 export function clampView(view: MarkupView, bounds: MarkupBounds): MarkupView {
   view.s = Math.max(1, Math.min(4, view.s));
-  const bx = Math.max(0, (bounds.sheet * view.s - bounds.width) / 2);
-  const by = Math.max(0, (bounds.sheet * view.s - bounds.height) / 2);
-  view.x = bx ? Math.max(-bx, Math.min(bx, view.x)) : 0;
-  view.y = by ? Math.max(-by, Math.min(by, view.y)) : 0;
+  const rendered = bounds.sheet * view.s;
+  const bx = axisLimit(bounds.width, rendered);
+  const by = axisLimit(bounds.height, rendered);
+  view.x = (bx > 0 ? Math.max(-bx, Math.min(bx, view.x)) : 0) || 0;
+  view.y = (by > 0 ? Math.max(-by, Math.min(by, view.y)) : 0) || 0;
   return view;
 }
 
