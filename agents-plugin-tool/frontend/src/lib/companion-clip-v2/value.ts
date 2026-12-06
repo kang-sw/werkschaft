@@ -39,6 +39,8 @@ export function anchorName({ name, surface }: AnchorReference, mirrored?: boolea
 export type ValueProgram = {
   anchors: readonly AnchorReference[];
   dynamic: boolean;
+  /** Temporal metadata for authoring views; playback reactive scheduling still uses dynamic. */
+  readonly timeVarying?: boolean;
   eval(frame: ValueFrame): Value | undefined;
 };
 
@@ -150,6 +152,7 @@ export function compileValue(raw: unknown): ValueProgram {
   const program: ValueProgram = {
     anchors,
     dynamic: op === "sig" || op === "clock" || args.some(arg => arg.dynamic),
+    timeVarying: ["osc", "pulse", "noise", "clock", "sig"].includes(op) || args.some(arg => arg.timeVarying),
     eval(frame) {
       const values: Value[] = [];
       for (const arg of args) {
