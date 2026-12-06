@@ -7,6 +7,7 @@ related:
   261115-feat-ws-whiteboard-agent-card: "adds a nested session iframe inside a board card; the second to land registers card iframes as broker child frames"
 sage-review-design-reviewed: 8211105c9b5c44ef
 sage-review-completeness-reviewed: 8211105c9b5c44ef
+completed: 2026-12-07
 ---
 
 # Unified Multi-Hop Iframe Overlay Breakout Broker (`WsOverlayBroker`)
@@ -163,6 +164,22 @@ Implement the shared `WsOverlayBroker` module and migrate the first three Catego
    - Unit tests for multi-hop routing (`L2 -> L1 -> Top`), `accepted` vs `opened` vs `rejected`, stale/unknown `event.source` rejection, timeout local fallback, `cancel`, `source-replaced`, and focus return.
    - Frontend `npm test`, `npm run typecheck`, `npm run build`, Go tests for `wswhiteboard`/`wsdashboard`, and `GOOS=windows go vet ./...`.
 
+### Result (5d62fa8e4) - 2026-12-07
+
+- Implemented the TypeScript broker, typed descriptors, accepted/outcome routing, authenticated child registration, modal ownership, source replacement and local/legacy fallback. Studio, Messenger, Shell and standalone viewers share the generated classic broker; bespoke image-only host adapters are retired.
+- Chromium diagnostics identified two checkpoint blockers: Studio's nonce/base-uri CSP prevented a copied srcdoc from executing, and image close attempted focus restoration while the child was inert. A stateless network bootstrap gives the fresh opaque frame its own policy container; parent/source/origin checks and fixed sandbox tokens retain isolation. Image unlock now precedes focus return. Source-relative assets use the authoritative document base.
+- Additional console evidence identified forbidden automatic canvas focus before activation in a fresh opaque modal, including after live append. The canvas defers that automatic focus until interaction; the host close button remains accessible. Style restoration uses CSSOM to preserve Studio CSP.
+- T0 confirmed: no persisted shape or MCP contract changes. New browser packets are transient; the unaccepted-parent timer cancels and falls back (frontend/src/lib/overlay-protocol.ts:112-116), with legacy image request/ack fallback preserved (internal/wswhiteboard/assets/viewer.js:334-353,488-489). The additive /overlay-sandbox GET returns constant bytes, stores no child content and adds no filesystem/store calls (internal/wsdashboard/overlay_sandbox.go:8-24); older pages never call it. Old children retain the authenticated wsImageViewer compatibility receiver.
+- Frontend typecheck/build PASS; npm test: 2,020 passed, 3 skipped, zero failures. Protocol tests cover routing, acceptance versus presentation, rejection, timeout, cancellation, stale sources, replacement and linked-original validation. The initial Lite review found a dropped image href; validated HTTP(S) original URLs and distinct-target regression assertions now preserve that behavior.
+- Exact-base independent code-review-lite:medium re-review CLEAN, no remaining findings: 98f732ff3f155a19a4f6721de0bc4330493d00e3..5d62fa8e42c0e19799e09472b3073b29496a3081; report 258e5b22-01-findings.md.
+
+#### Edition (6a0472096) - 2026-12-07
+
+- Replaced the automatic canvas-focus guard described above with host-side Permissions Policy delegation: the fresh modal iframe carries allow="focus-without-user-activation", explicitly asserted by Chromium. Snapshot initialization and live rebind can focus the canvas while the opaque sandbox tokens stay unchanged.
+- The final size audit caught that the earlier guard touched an existing 62 KB canvas.ts. That file is restored byte-for-byte to the exact base; it has no final diff. This boundary-local fix passes the authored-source cap: 29 changed code files, all LF-only and below 40,960 bytes, with zero added time.Sleep/time.After and a clean diff check.
+- Final independent code-review-lite:medium CLEAN with no remaining findings over 98f732ff3f155a19a4f6721de0bc4330493d00e3..6a04720965c3bfad18bc5394de15fee01bfc126b: report 6543cb8c-01-findings.md (supersedes 258e5b22-01-findings.md).
+- Frontend typecheck/build and npm test PASS again: 2,020 passed, 3 skipped. Two consecutive three-host Chromium acceptance runs also passed before the final complete gate.
+
 ### Phase 2: Framed Card / Code / Diff / Panel Maximize Adapters and L2->L1->Top Chromium E2E
 
 Complete Category A unification for remaining large-preview/maximize surfaces and add full end-to-end headless Chromium verification across all three outer hosts:
@@ -175,3 +192,26 @@ Complete Category A unification for remaining large-preview/maximize surfaces an
      - **Companion Messenger** conversation iframe: image + live `<ws:view>` Mermaid diagram fullscreen.
      - **Dashboard Shell** framed session: image + live `<ws:view>` Mermaid diagram fullscreen + live panel append persistence (`source-replaced`) + at least one card or file-pane `frame-expand` (D6) geometry, collapse, and focus-return check.
    - Verify zero console errors, zero uncaught page errors, zero failed network requests, and full Go + frontend + `GOOS=windows go vet ./...` gates.
+
+
+### Result (5d62fa8e4) - 2026-12-07
+
+- Added content-free frame-expand adapters for card/code/diff sheets, panel/mockup fullscreen, file panes and Git windows. Every hop expands its verified iframe in place; loaded contexts and controllers remain alive. Direct owner switches retain expansion, sizing reruns on opened, and load/hide/unregister restores geometry. Live maximize controllers retain focus ownership.
+- Production-host Chromium acceptance PASS for Studio compact chat, Companion Messenger and Dashboard Shell. Assertions cover top viewport geometry, image/linked-original and live Mermaid detail/zoom/wheel interactions, fresh opaque sandbox flags, source context identity, Escape/close focus return, and zero console/page/network failures.
+- Studio and Shell additionally cover safe legacy SVG (embedded script cannot execute), panel-to-card continuity, code/diff cards, real file-pane and Git controllers, and collapse geometry/focus. Shell live append uses the normal stream/morph path and verifies that source-replaced updates the still-open top fullscreen.
+- All three hosts cover Category C mention/capsule locality and real v:drawer/v:term controls. An additional production session hop covers frame-expand navigation, hide and unregister cleanup, style restoration and lifecycle completion. Existing frontend/short suites preserve the remaining picker contracts.
+- Final exact requested race command PASS: env -u WS_MCP_NAMESPACE go test -race -p=1 ./internal/wswhiteboard ./internal/wsdashboard -run '^(TestOverlayBroker.*|TestWSViewFullscreenBrowser|TestWSViewMermaidFullscreenBrowser|TestCompactImageViewerBrowser|TestImageViewerScriptHooks|TestWSViewClassicBundleOptional)$' -count=1 -v. Saved output: /private/tmp/overlay-race-final.log; standalone and production board/chat fullscreen regressions passed.
+- Final full short suites PASS: env -u WS_MCP_NAMESPACE go test -short -count=1 ./internal/wswhiteboard ./internal/wsdashboard ./internal/wstestutil (246.800s / 126.608s / 3.517s). GOOS=windows go vet ./... PASS. Package asset generation, frontend typecheck/build and all frontend tests PASS.
+- File hygiene PASS: changed authored code is LF-only and below 40,960 bytes; no added time.Sleep/time.After calls; git diff --check clean. Independent re-review CLEAN as recorded above. No push, merge or worktree release performed.
+
+
+## Resolution (2026-12-07)
+
+Both phases implemented and independently reviewed CLEAN against exact base 98f732ff3f155a19a4f6721de0bc4330493d00e3. Required frontend, targeted race/Chromium, full short packages, Windows vet and hygiene gates passed.
+
+
+#### Edition (6a0472096) - 2026-12-07
+
+- Re-ran all final gates after the modal Permissions Policy repair and explicit iframe-policy assertion. Exact required race/Chromium command PASS, with all three hosts, live append, file/Git, Category C and extra-hop checks producing zero console/page/network failures (/private/tmp/overlay-race-final.log).
+- Full short suites PASS again: wswhiteboard 266.496s, wsdashboard 152.763s, wstestutil 5.968s (/private/tmp/overlay-short-final.log). GOOS=windows go vet ./... PASS (/private/tmp/overlay-windows-vet-final.log). The final combined gate job exited 0.
+- Final independent review 6543cb8c-01-findings.md is CLEAN over the exact base through 6a04720965c3bfad18bc5394de15fee01bfc126b. Ticket remains closed to .done; final ticket verification and clean-worktree check complete the authorized work.

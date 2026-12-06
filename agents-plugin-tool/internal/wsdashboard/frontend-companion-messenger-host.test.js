@@ -551,24 +551,20 @@ test("shCompanionConfigure propagates messengerTheme live on mount and config up
   assert.deepEqual(g.themes, ["butter", "forest", "channel", "skyline"]);
 });
 
-test("messenger image bridge requires the mounted Brain source and same origin", async () => {
+test("messenger registers the mounted Brain once with the shared overlay broker", async () => {
   const h = loadHost();
-  const opened = [];
-  h.win.WsWhiteboardViewer = { open: image => opened.push(image) };
+  const registered = [];
+  h.win.WsOverlayBroker = { registerFrame: frame => registered.push(frame) };
   const host = h.C.mountMessengerHost({ level: "messenger" }, () => {});
   await tick(); await tick();
   h.M.open();
   await tick(); await tick();
   const frame = h.doc.created.find(el => el.tagName === "IFRAME");
   assert.ok(frame);
-  frame.contentWindow = {};
-  const image = { src: "/image.png", alt: "attached" };
-  const event = { type: "message", origin: h.win.location.origin, source: frame.contentWindow, data: { wsImageViewer: "open", image } };
-  h.win.fire({ ...event, origin: "https://untrusted.example" });
-  h.win.fire({ ...event, source: {} });
-  assert.equal(opened.length, 0);
-  h.win.fire(event);
-  assert.deepEqual(opened, [image]);
+  assert.deepEqual(registered, [frame]);
+  h.M.open();
+  await tick();
+  assert.deepEqual(registered, [frame], "reopening reuses its registered frame");
   host.dispose();
 });
 

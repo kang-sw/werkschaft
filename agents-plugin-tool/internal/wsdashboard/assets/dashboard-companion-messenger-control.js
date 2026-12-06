@@ -491,6 +491,7 @@
           if (S.openState) focusComposer();
         }, S.cancel ? { signal: S.cancel.signal } : undefined);
         S.brainWrap.replaceChildren(S.brainFrame);
+        global.WsOverlayBroker?.registerFrame(S.brainFrame);
       }
       if (S.mountedBrainRid !== replyId || S.brainFrame.getAttribute("src") !== src) {
         clearBrainControls();
@@ -788,12 +789,6 @@
         if (event.source !== S.brainFrame.contentWindow) return;
         const data = event.data;
         if (!data || typeof data !== "object") return;
-        if (data.wsImageViewer === "open") {
-          if (global.WsWhiteboardViewer?.open(data.image)) {
-            if (Number.isInteger(data.requestId)) event.source.postMessage({ wsImageViewer: "ack", requestId: data.requestId }, origin);
-          }
-          return;
-        }
         if (data.rid === S.mountedBrainRid) {
           if (data.wsCompanionCompact === "agent-state") applyBrainAgentState(data, data.rid);
           if (data.wsCompanionCompact === "interrupt-result" && S.brainActionBusy === "interrupt") {
