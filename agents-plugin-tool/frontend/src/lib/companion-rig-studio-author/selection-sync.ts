@@ -58,9 +58,10 @@ export function createSelectionSync(S: StudioBridge, controller: SelectionContro
     const doc = options.document();
     const group = doc ? selectTimelineGroup(groupTimeline(doc), S.state.playTime) : undefined;
     const selection = controller.get();
-    if (selection.kind === "cue" && group?.cues.some(cue => cue.stepIndex === selection.stepIndex)) return;
-    const step = group?.cues.find(cue => ["ik", "look", "hips", "prop"].includes(cue.opcode))?.stepIndex ?? -1;
-    controller.autoSelectCue(doc ? cueIdentityOf(doc, step) : null, step);
+    if (!(selection.kind === "cue" && group?.cues.some(cue => cue.stepIndex === selection.stepIndex))) {
+      const step = group?.cues.find(cue => ["ik", "look", "hips", "prop"].includes(cue.opcode))?.stepIndex ?? -1;
+      controller.autoSelectCue(doc ? cueIdentityOf(doc, step) : null, step);
+    }
     strip?.sync(); // the playhead moved: refresh the New-key time without polling
   }
   function view(): AuthorGizmoView | undefined {

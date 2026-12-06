@@ -29,6 +29,47 @@ const [base, pack] = process.argv.slice(2);
     const ik = page.locator('#studioInspectorProperties .rsa-cue[data-op="ik"]');
     await ik.locator('.rsa-cue-title').first().click();
     await page.waitForFunction(() => window.WsRigStudio.getStageDebug().poleHandle.visible);
+
+    const chipSelection = await selection();
+    await page.locator('#studioAmbient').click();
+    assert.equal(await page.locator('#studioContextPopover').isVisible(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#studioContextPopover').isVisible(), false);
+    assert.deepEqual(await selection(), chipSelection, 'first Escape belongs to context chip');
+    await page.keyboard.press('Escape');
+    assert.equal((await selection()).kind, 'none', 'hidden context chip lets Escape clear selection');
+    await ik.locator('.rsa-cue-title').first().click();
+    // Dispatch on real focused Inspector controls, through pane then document.
+    const title = ik.locator('.rsa-cue-title').first();
+    const escape = () => page.evaluate(() => document.activeElement.dispatchEvent(
+      new KeyboardEvent('keydown', {key:'Escape', code:'Escape', bubbles:true, cancelable:true})));
+    await page.evaluate(() => {
+      const input = document.createElement('input');
+      input.id = 'escapeTextEntry';
+      document.querySelector('#studioInspectorProperties').append(input);
+      input.focus();
+    });
+    await escape();
+    assert.equal((await selection()).kind, 'cue', 'text input owns Escape');
+    await page.locator('#escapeTextEntry').evaluate(node => node.remove());
+    await title.focus();
+    await page.evaluate(() => {
+      const modal = document.createElement('div');
+      modal.id = 'escapeModal'; modal.className = 'rs-modal-scrim';
+      document.body.append(modal);
+    });
+    await escape();
+    assert.equal((await selection()).kind, 'cue', 'modal owns Escape');
+    await page.locator('#escapeModal').evaluate(node => node.remove());
+    await escape();
+    assert.equal((await selection()).kind, 'none');
+    assert.equal((await selection()).explicitNone, true);
+    assert.equal(await page.locator('#studioInspectorPane').isVisible(), true, 'first Escape keeps Inspector open');
+    await escape();
+    assert.equal(await page.locator('#studioInspectorPane').isVisible(), false, 'second Escape closes Inspector');
+    await page.locator('#btnInspectorToggle').click();
+    await title.click();
+
     assert.equal(await page.locator('#stripIdentity').textContent(), 'ik:hand_l');
     assert.equal(await page.locator('#stripSlot').isVisible(), true);
     assert.equal((await debug()).tetherVisible, true);
@@ -48,6 +89,16 @@ const [base, pack] = process.argv.slice(2);
     const pill = page.locator('#stripEditTarget');
     assert.match(await pill.textContent(), /Source @ t=/);
     await pill.click(); assert.match(await pill.textContent(), /New key @ t=/);
+    const sourceCue = (await selection()).cueKey;
+    const beforeStep = await pill.textContent();
+    await pill.evaluate(node => node.blur());
+    await page.keyboard.press('Period');
+    const playTime = await page.evaluate(() => window.WsRigStudio.getState().playTime);
+    assert.ok(playTime > 0 && playTime < 1);
+    assert.deepEqual((await selection()).cueKey, sourceCue, 'frame step stays in same cue group');
+    assert.notEqual(await pill.textContent(), beforeStep);
+    assert.ok((await pill.textContent()).includes(playTime.toFixed(2)), 'production seek refreshes actual target-time pill');
+
     await pill.click(); assert.match(await pill.textContent(), /Source @ t=/);
     await page.locator('#studioInspectorProperties .rsa-cue[data-op="prop"] .rsa-cue-title').first().click();
     await page.locator('[data-strip-mode="translate"]').click();
