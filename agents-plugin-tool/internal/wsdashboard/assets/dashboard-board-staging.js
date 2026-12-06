@@ -304,7 +304,11 @@
     // target. Its bytes may follow the stream; topic cards and every other
     // exposed panel remain blockers so their scroll/input protections stay put.
     var exposed = boardLivePanels(live).filter(function (p) {
-      return boardExposed(p) && !boardFullscreenPanel(p);
+      var max = live.querySelector("details.entry-panel[data-max]"), owner = p.closest("[data-panel]");
+      // A repost changes version counts and prior links on the same panel's
+      // history rows too; those rows must follow its fullscreen current version.
+      var samePanel = max && owner && max.closest("[data-panel]").getAttribute("data-panel") === owner.getAttribute("data-panel");
+      return boardExposed(p) && !boardFullscreenPanel(p) && !samePanel;
     });
     if (!incoming) {
       var allExposed = boardLivePanels(live).some(boardExposed);
@@ -362,6 +366,47 @@
     partial.setAttribute('data-th', topicSeen(old) + ':owner:' + admitted.join(','));
     return { source: partial, external: true };
   }
+  // User closes are scoped to this session's lifetime, including resets that
+  // reuse the same rid/incarnation. boardOwn is replaced by session reset.
+  var boardUserCloses = new Map();
+  onSessionReset(function () {
+    boardUserCloses.forEach(function (v) { clearTimeout(v.timer); });
+    boardUserCloses.clear();
+  });
+  function boardClosePrune() {
+    boardUserCloses.forEach(function (v, k) {
+      if (v.scope !== boardOwn || v.rid !== rid || v.incarnation !== boardIncarnation) {
+        clearTimeout(v.timer); boardUserCloses.delete(k);
+      }
+    });
+  }
+  doc.addEventListener("wb-topic-close-admission", function (event) {
+    boardClosePrune();
+    var v = event.detail;
+    if (!v || v.rid !== rid || v.incarnation !== boardIncarnation || typeof v.topic !== "string") return;
+    var old = boardUserCloses.get(v.topic);
+    if (v.phase === "start") {
+      if (old) clearTimeout(old.timer);
+      var marker = { rid: v.rid, incarnation: v.incarnation, scope: boardOwn, attempt: v.attempt };
+      marker.timer = setTimeout(function () { boardUserCloses.delete(v.topic); }, 60000);
+      boardUserCloses.set(v.topic, marker);
+    } else if (v.phase === "cancel" && old && old.attempt === v.attempt) {
+      if (old) clearTimeout(old.timer);
+      boardUserCloses.delete(v.topic);
+    } else if (v.phase === "confirmed" && old && old.attempt === v.attempt) {
+      // Retry canonical bytes through ordinary staging: other topics retain
+      // their guards, even when this close was buffered before HTTP success.
+      boardFlushViewed(false);
+    }
+  });
+  function boardAdmitUserCloses(topics) {
+    boardClosePrune();
+    boardUserCloses.forEach(function (v, k) {
+      if (!topics[k] || !topics[k].classList.contains("closed")) return;
+      boardImmediate[k] = true;
+      clearTimeout(v.timer); boardUserCloses.delete(k);
+    });
+  }
   function boardStageInput(input) { return boardWithSnap(function () { return boardStageSnap(input); }); }
   // Staging is viewport-scoped: every card intersecting #bcol's visible
   // viewport (plus any card holding an active editor) keeps its previous bytes
@@ -388,7 +433,9 @@
     boardImmediate = Object.create(null);
     if (!input || typeof input === "string") return input;
     var topics = Object.assign(Object.create(null), input.topics), order = input.order.slice();
+    boardAdmitUserCloses(topics);
     Object.keys(boardOwn).forEach(function (k) {
+      if (boardImmediate[k]) { delete boardOwn[k]; return; }
       var old = boardRendered && boardRendered.topics[k] || boardPaged[k];
       var own = boardOwnerSnapshot(old, topics[k]);
       if (!own) return;

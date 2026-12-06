@@ -534,6 +534,7 @@ export function createSimSession(deps: SimDeps): SimSession {
       skips = skips.filter(skip => skip.row !== null);
       return queue(async () => {
         rejection = null;
+        const prevBrain = sim["brain"] !== undefined ? buildContext({ brain: sim["brain"] }).brain?.phase : undefined;
         patch(preset.ctx);
         if (preset.clockHour !== undefined) {
           clockOverride = clockAtHour(deps.now(), preset.clockHour);
@@ -541,7 +542,13 @@ export function createSimSession(deps: SimDeps): SimSession {
           return;
         }
         const raw = presetEvent(preset, deps.now());
-        if (!raw || !sanitizeEvent(raw)) return;
+        if (!raw) return;
+        if (raw.kind === "brain:phase") {
+          if (prevBrain === raw.payload["next"]) return;
+          if (prevBrain) raw.payload["prev"] = prevBrain;
+        }
+        if (!sanitizeEvent(raw)) return;
+        if (raw.kind === "user:typing_activity") patch({ input: { typing: raw.payload } });
         await call(preset.id, play, (h, ctx) => h.onEvent(raw, ctx));
       });
     },

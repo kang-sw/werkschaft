@@ -314,6 +314,7 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
     constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
     set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
     copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
     project() { return this; }
   }
   class Vector2 { set() { return this; } }
@@ -421,7 +422,7 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
         constructor() { super(); this.material = { dispose() {} }; this.geometry = { dispose() {} }; }
       },
       PerspectiveCamera: class extends Object3D { constructor() { super(); this.fov = 26; this.aspect = 1; } updateProjectionMatrix() {} },
-      WebGLRenderer: class { constructor() { this.shadowMap = {}; } setClearColor() {} setPixelRatio() {} setSize() {} render() {} dispose() {} },
+      WebGLRenderer: class { constructor() { this.shadowMap = {}; } setClearColor() {} setPixelRatio() {} setSize() {} setScissorTest() {} setScissor() {} setViewport() {} render() {} dispose() {} },
       OctahedronGeometry: class { dispose() {} }, BoxGeometry: class { dispose() {} }, SphereGeometry: class { dispose() {} },
       MeshBasicMaterial: class { dispose() {} },
       Mesh: class extends Object3D {},
@@ -472,6 +473,7 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
     context,
     { filename: "dashboard-companion-rig-studio-stage-gizmos.js" }
   );
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
   vm.runInContext(
     fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"),
     context,

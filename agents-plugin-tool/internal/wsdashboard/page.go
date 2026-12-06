@@ -142,7 +142,8 @@ type PageContent struct {
 	Contacts []Contact
 	// MailBodies maps a mailbox history entry name (a conversation ring mail
 	// line's HistoryKey) to the message body, for every entry the session's
-	// mailbox history still holds.
+	// mailbox history still holds. Sources may share this immutable map across
+	// concurrent renders; consumers must only read it.
 	MailBodies map[string]string
 	// Watch names every file and directory the read took page content from
 	// that a writer may change without a nudge, so no session fingerprint
@@ -186,6 +187,8 @@ type BoardItemsSource interface {
 
 // BoardItems is a session board's item status.
 type BoardItems struct {
+	// Held is the user-side board hold set; nil when the source does not expose holds.
+	Held map[int]bool
 	// Open holds the ID of every item whose status is open; an assumed,
 	// answered, withdrawn, or superseded item, and a missing one, is absent.
 	Open map[int]bool

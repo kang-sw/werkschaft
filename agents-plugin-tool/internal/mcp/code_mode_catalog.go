@@ -20,6 +20,8 @@ var catalogBuildVersion = func() string {
 
 const codeModeStateGuidance = "Persistent JSON state: `ws.local.{get,set,del,keys,clear}` (session-scoped) and `ws.global.{get,getWithRev,set,del,update,keys}` (project-scoped, CAS via `expectedRev` or `update`)."
 
+const codeModeBlobGuidance = "Raw text: pass multiline or backtick/${...} payloads as ws/do blobs and read them with ws.blob(\"KEY\"); use String.raw for short backslash-heavy strings."
+
 const codeModeJSGuidance = "Write plain ES6+ JS (no TypeScript type annotations, `as`, or `interface`); `ws.*` signatures follow the TS catalog; single-threaded, use host parallel tools like `ws.agent.spawn_batch` for concurrency."
 
 type codeCatalogKey struct {
@@ -142,7 +144,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		ReadOnly: s.readOnlyAuthority(), NoAgent: s.noAgentMode(),
 		AgentListed: s.agents != nil || forward || descriptor.leadRender, WorkerForwards: forward,
 		CompactSummary: summary, UserCommandsListed: commands, ExecCutover: s.execCutover,
-		FSRead: s.fsReadToolsForRole(entry), FSWrite: s.fileWriteToolsForRole(entry),
+		FSRead: s.fsReadInnerForRole(entry), FSWrite: s.fileWriteToolsForRole(entry),
 		ExecListed:         (s.hostedExec() || descriptor.leadRender) && s.execCutover != "",
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
 		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),
@@ -266,7 +268,7 @@ func (s *Server) codeModeCatalog(key string, entry sessionEntry, found bool) (st
 				guidance = "Write plain ES6+ JS; use ws/do to batch pack-confined reads, edits, previews and captures. Destructive studio.file_delete must be called directly, outside ws/do."
 				signatures = s.renderRigStudioCodeCatalog(visible)
 			}
-			body := guidance + "\n" + codeModeStateGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```"
+			body := guidance + "\n" + codeModeStateGuidance + "\n" + codeModeBlobGuidance + "\n" + fmt.Sprintf("Use %s/doc for Tier 2 tools and full parameter docs; use %s/do to execute scripts.\n\n", ck.Namespace, ck.Namespace) + "```ts\n" + signatures + "```"
 			catalog.hash = codeModeHash(body)
 			catalog.block = fmt.Sprintf("<tool-catalog hash=%q>\n%s\n</tool-catalog>", catalog.hash, body)
 			if s.codeCatalog.catalogs == nil {

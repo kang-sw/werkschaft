@@ -1,6 +1,7 @@
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { isRecord, nodeAt, replaceAt, stepOptions } from "./ast.ts";
 import type { ASTPath } from "./ast.ts";
+import { groupTimeline } from "./timeline.ts";
 
 export type NumericUnit = "angle" | "coordinate" | "uv" | "time" | "scalar";
 export interface NumericLiteral {
@@ -75,4 +76,33 @@ export function patchNumericLiteral(document: ClipV2Document, path: ASTPath, val
     throw new Error("Expected an existing numeric leaf under steps");
   }
   return replaceAt(document, path, value);
+}
+
+/** Record delta paths when gizmo offsets wrap a non-literal expression in an `add` node. */
+export function collectWrappedOffsetTweaks(afterDocument: ClipV2Document, editedStep: readonly unknown[] | undefined,
+    editedAtS: number, at: string) {
+  if (!editedStep) return [];
+  const beforeOptions = stepOptions(editedStep);
+  const beforeOffset = beforeOptions?.value.offset;
+  if (!beforeOptions || !Object.hasOwn(beforeOptions.value, "offset")) return [];
+  const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+  const vector = (value: unknown): value is [number, number, number] => Array.isArray(value) && value.length === 3 &&
+    value.every(component => typeof component === "number" && Number.isFinite(component));
+  if (Array.isArray(beforeOffset) && beforeOffset[0] === "add" && beforeOffset.length === 3 && vector(beforeOffset[2])) return [];
+  const identity = JSON.stringify([editedStep[0], editedStep[1]]);
+  const group = groupTimeline(afterDocument).find(candidate => candidate.atS === editedAtS);
+  const candidate = (group?.cues ?? []).find(cue => {
+    const step = afterDocument.steps[cue.stepIndex];
+    const options = step ? stepOptions(step) : undefined;
+    const offset = options?.value.offset;
+    return !!step && JSON.stringify([step[0], step[1]]) === identity && options && Object.hasOwn(options.value, "offset") &&
+      Array.isArray(offset) && offset[0] === "add" && offset.length === 3 && vector(offset[2]) && equal(offset[1], beforeOffset);
+  });
+  if (!candidate) return [];
+  const afterStep = afterDocument.steps[candidate.stepIndex]!;
+  const afterOptions = stepOptions(afterStep), afterOffset = afterOptions?.value.offset;
+  if (!afterOptions || !Array.isArray(afterOffset) || !vector(afterOffset[2])) return [];
+  const offsetPath = ["steps", candidate.stepIndex, afterOptions.index, "offset"] as const;
+  return afterOffset[2].flatMap((value, index) => value !== 0
+    ? [{ path: formatASTPath([...offsetPath, 2, index]), before: 0, after: value, at }] : []);
 }

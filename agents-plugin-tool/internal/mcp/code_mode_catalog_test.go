@@ -168,6 +168,10 @@ func TestCodeModeCatalogVisibilityParityAndMemoryCache(t *testing.T) {
 	s.prepareCodeModeAuthority(f.hosted, entry)
 	ck, sk := s.codeModeCapabilityKeys(f.hosted, entry, true)
 	want := discoveryToolNames(s.callDiscoveryTools(f.hosted, entry, true))
+	// Hosted code-mode connections add inner-only reads to direct discovery.
+	for _, name := range fsReadToolNames {
+		want[name] = true
+	}
 	got := discoveryToolNames(s.codeModeVisibleTools(f.hosted, entry, true, ck, sk))
 	if !slices.Equal(sortedCatalogNames(want), sortedCatalogNames(got)) {
 		t.Fatalf("want %v\ngot %v", sortedCatalogNames(want), sortedCatalogNames(got))

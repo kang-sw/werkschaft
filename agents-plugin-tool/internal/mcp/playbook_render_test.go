@@ -240,9 +240,9 @@ func TestPlaybookPrintWsflowProductModeFiltersHiddenGuidance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("printPlaybook: %v", err)
 	}
-	assertCleanWsflowManual("prefer-subagent off", body)
-	if strings.Contains(body, "Use `wsflow:lead-delegate` for bounded investigation") {
-		t.Fatalf("wsflow workflow manual must not append lead-prefer-subagent while preference is off:\n%s", body)
+	assertCleanWsflowManual("prefer-subagent builtin on", body)
+	if !strings.Contains(body, "Use `wsflow:lead-delegate` for bounded investigation") {
+		t.Fatalf("wsflow workflow manual must append the delegation hint with builtin on:\n%s", body)
 	}
 
 	resolver := wsconfig.NewResolver(configOpts, builtinConfigDefaults(), nil, nil)

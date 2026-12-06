@@ -95,17 +95,8 @@ func (c *conv) execCutoverFor(rec Record, def Profile, in execCutoverInputs) (bo
 	if reg.ExecCutover == nil {
 		return false, "the harness has no verified native tool removal"
 	}
-	if since := reg.ExecCutover.Since; since != "" {
-		switch seen := c.r.harnessVersion(rec.Backend); {
-		case strings.HasPrefix(in.binary, harnessUnresolved):
-			return false, "the harness command does not resolve to a file (" + strings.TrimPrefix(in.binary, harnessUnresolved) + "), so no reported version can verify the removal for it"
-		case seen.Version == "":
-			return false, "no process of the harness has reported its version yet, so the removal is unverified for it"
-		case seen.Binary != in.binary:
-			return false, fmt.Sprintf("the harness binary changed since a process of it reported version %s, so the removal is unverified for it", seen.Version)
-		case !versionInRange(seen.Version, since, ""):
-			return false, fmt.Sprintf("harness version %s is older than %s, where the removal was verified", seen.Version, since)
-		}
+	if ok, why := c.cutoverVersionFor(rec, reg.ExecCutover.Since, in.binary); !ok {
+		return false, why
 	}
 	if !in.binding {
 		return false, "the process has no trusted ws-mcp binding (stdio or bridge fallback)"
@@ -132,6 +123,24 @@ func (c *conv) execCutoverFor(rec Record, def Profile, in execCutoverInputs) (bo
 	if !reg.ExecCutover.NoNativeTools {
 		if on, why := c.execRolloutOn(rec); !on {
 			return false, why
+		}
+	}
+	return true, ""
+}
+
+// cutoverVersionFor shares the last-reported version and launch-binary gate
+// between process and file tool removal. It performs no version subprocess.
+func (c *conv) cutoverVersionFor(rec Record, since, binary string) (bool, string) {
+	if since != "" {
+		switch seen := c.r.harnessVersion(rec.Backend); {
+		case strings.HasPrefix(binary, harnessUnresolved):
+			return false, "the harness command does not resolve to a file (" + strings.TrimPrefix(binary, harnessUnresolved) + "), so no reported version can verify the removal for it"
+		case seen.Version == "":
+			return false, "no process of the harness has reported its version yet, so the removal is unverified for it"
+		case seen.Binary != binary:
+			return false, fmt.Sprintf("the harness binary changed since a process of it reported version %s, so the removal is unverified for it", seen.Version)
+		case !versionInRange(seen.Version, since, ""):
+			return false, fmt.Sprintf("harness version %s is older than %s, where the removal was verified", seen.Version, since)
 		}
 	}
 	return true, ""

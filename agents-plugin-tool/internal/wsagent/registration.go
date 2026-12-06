@@ -112,6 +112,8 @@ type BackendRegistration struct {
 	// ExecCutover is the backend's verified native process tool removal
 	// (exec_cutover.go); nil keeps every session's native tools.
 	ExecCutover *ExecCutoverSupport
+	// FSCutover is verified native file tool removal; nil keeps native files.
+	FSCutover *FSCutoverSupport
 	// OneShot is the backend's isolated single-prompt mode (oneshot.go);
 	// nil means the harness has none and a one-shot call is refused.
 	OneShot *OneShotSupport
@@ -329,6 +331,11 @@ func cloneBackendRegistration(reg BackendRegistration) BackendRegistration {
 	reg.DirectTools = slices.Clone(reg.DirectTools)
 	reg.Permission = clonePermissionPolicy(reg.Permission)
 	reg.Profiles = cloneBuiltinProfiles(reg.Profiles)
+	if reg.FSCutover != nil {
+		support := *reg.FSCutover
+		support.Tools = slices.Clone(support.Tools)
+		reg.FSCutover = &support
+	}
 	if reg.OneShot != nil {
 		oneShot := *reg.OneShot
 		reg.OneShot = &oneShot

@@ -85,19 +85,16 @@ func appendMailboxHistory(cacheHome, sessionKey string, entries []mailboxHistory
 }
 
 // readMailboxHistory returns sessionKey's window, newest first. An entry
-// whose name carries no valid stamp is skipped.
+// whose name carries no valid stamp is skipped. The returned slice is a fresh
+// copy so callers cannot mutate the shared immutable history memo.
 func readMailboxHistory(cacheHome, sessionKey string) ([]mailboxHistoryRecord, error) {
-	entries, err := mailboxHistoryStore(cacheHome).History(sessionKey)
+	records, _, _, err := readMailboxHistoryWithRev(cacheHome, sessionKey)
 	if err != nil {
 		return nil, err
 	}
-	records := make([]mailboxHistoryRecord, 0, len(entries))
-	for _, e := range entries {
-		if rec, ok := mailboxHistoryRecordOf(e); ok {
-			records = append(records, rec)
-		}
-	}
-	return records, nil
+	out := make([]mailboxHistoryRecord, len(records))
+	copy(out, records)
+	return out, nil
 }
 
 func mailboxHistoryRecordOf(e wsmailbox.HistoryEntry) (mailboxHistoryRecord, bool) {

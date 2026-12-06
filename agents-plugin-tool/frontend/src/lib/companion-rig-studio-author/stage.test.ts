@@ -14,14 +14,19 @@ async function fixture(step: unknown[]) {
   assert.equal(document.schema, "ws-companion-clip/v2");
   const asset: StudioAsset = { engine, document: document as StudioAsset["document"], program: engine.compileClosure(closure), duration: 2, loop: null };
   let position: Vec3 = [0, 0, 0], attached = false;
-  const mesh = { visible: false, position: {
+  let quaternion = [...IDENTITY];
+  const mesh = { visible: false, quaternion: {
+    fromArray(value: readonly number[]) { quaternion = [...value]; }, toArray: () => [...quaternion]
+  }, position: {
     fromArray(value: readonly number[]) { position = [...value] as unknown as Vec3; },
     toArray: () => [...position]
   } };
   const rotation = eulerXYZ([0, 0, 90]), relativeRotation = eulerXYZ([0, 90, 0]);
   const anchor = { position: [1, 2, 3] as Vec3, rotation, relativeRotation, relativeScale: 2, surface: [1, 1] as const };
-  const author = createStudioStageAuthoring({ mesh, asset: () => asset, active() {},
-    transform: { attach() { attached = true; }, detach() { attached = false; } },
+  const author = createStudioStageAuthoring({ mesh, poleMesh: { ...mesh, position: {
+    fromArray() {}, toArray: () => [0, 0, 0]
+  } }, asset: () => asset, active() {},
+    transform: { attach() { attached = true; }, detach() { attached = false; }, setMode() {}, setSpace() {} },
     getFrame: () => ({ total: 17, host: { anchor: () => anchor, base: () => ({ hips: [0, 1, 0], hipsHeightRatio: 2 }) } }) });
   return { author, asset, mesh, anchor, position: () => position, attached: () => attached };
 }

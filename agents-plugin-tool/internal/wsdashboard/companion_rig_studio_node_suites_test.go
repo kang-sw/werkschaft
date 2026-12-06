@@ -11,6 +11,7 @@ func TestRigStudioClassicNodeSuites(t *testing.T) {
 
 	for _, script := range []string{
 		"frontend-companion-rig-studio.test.js",
+		"frontend-companion-rig-studio-quad.test.js",
 		"frontend-companion-rig-studio-composer.test.js",
 		"frontend-companion-rig-studio-history.test.js",
 		"frontend-companion-rig-studio-pip.test.js",

@@ -153,14 +153,31 @@ async function checklist(page) {
     await phase1Regressions(page, {capture});
     await phase3Regressions(page, {capture, bridge, context, shots});
     await page.locator('#btnInspectorToggle').click();
+    const cues = page.locator('#studioInspectorProperties .rsa-cue');
+    const cueCount = await cues.count();
+    assert.ok(cueCount > 0, 'compact inspector renders cue rows');
+    for (let i = 0; i < cueCount; i++) {
+      assert.equal(await cues.nth(i).locator('.rsa-cue-chev').getAttribute('aria-expanded'), 'false');
+      assert.equal((await cues.nth(i).locator('.rsa-cue-chev').textContent()).trim(), '▸');
+      assert.equal(await cues.nth(i).locator('.rsa-chip-wrap').isVisible(), false);
+      const rowBox = await cues.nth(i).locator('.rsa-cue-row').boundingBox();
+      assert.ok(rowBox && rowBox.height <= 40, 'collapsed cue row fits a single line');
+    }
+    const targetCue = cues.last();
+    const chev = targetCue.locator('.rsa-cue-chev');
+    await chev.click();
+    assert.equal(await chev.getAttribute('aria-expanded'), 'true');
+    assert.equal((await chev.textContent()).trim(), '▾');
+    assert.equal(await targetCue.locator('.rsa-chip-wrap').isVisible(), true);
     // Numeric-chip autosave is explicit now that authoring defaults to drafts.
     await page.locator('#studioAuthoringAutoKey').check();
-    const chip = page.locator('#studioInspectorProperties .rsa-chip').last();
+    const chip = targetCue.locator('.rsa-chip').last();
     await chip.waitFor();
     const before = await page.evaluate(() => JSON.stringify(window.WsCompanion._rigStudio.getSelectedItem().clip));
     const save = page.waitForResponse(r => r.request().method()==='PUT' && r.url().endsWith('/clips-v2/'+key));
     await chip.focus(); await chip.press('ArrowRight');
     await page.waitForFunction(before => JSON.stringify(window.WsCompanion._rigStudio.getSelectedItem().clip) !== before,before);
+    assert.equal(await chev.getAttribute('aria-expanded'), 'true', 'cue accordion stays expanded after numeric edit');
     // Numeric chips save through the debounced authoring queue.
 
     assert.equal((await save).status(),200);
@@ -180,11 +197,11 @@ async function checklist(page) {
         await viewPick(page,'#segProp [data-prop="'+prop+'"]');
         await page.waitForFunction(prop => {
           const d=window.WsRigStudio.getStageDebug(),v=d.propsVisible;
-          return window.WsRigStudio.getState().propId===prop && v['ws-colead-laptop']===(prop!=='none') &&
+          return window.WsRigStudio.getState().propId===prop && v['ws-colead-laptop']===(prop==='laptop'||prop==='both') &&
             v['ws-colead-phone']===(prop==='smartphone'||prop==='both');
         },prop);
         const visible = await page.evaluate(() => window.WsRigStudio.getStageDebug().propsVisible);
-        assert.equal(visible['ws-colead-laptop'],prop !== 'none');
+        assert.equal(visible['ws-colead-laptop'],prop === 'laptop' || prop === 'both');
         assert.equal(visible['ws-colead-phone'],prop === 'smartphone' || prop === 'both');
       }
       await tab(page,'calibration');
@@ -299,8 +316,23 @@ async function checklist(page) {
     assert.equal(await page.locator('#studioChatToggle').getAttribute('aria-pressed'),'true');
     console.log('PASS 4 panes: 1440/1120 timeline, calibration laptop/phone/badge, SM; resize/collapse/prop preview');
 
-    // Trusted clicks in the real conversation frame traverse the generic action bridge.
+    // Seed a real look cue through the editor: SoT mode reflects the selected cue,
+    // while the v1 head-pose conversion supplies only FK bone cues. Keep earlier
+    // conversion, deck and capture phases on their original shared fixture.
     await tab(page,'timeline');
+    await page.locator('[data-deck-key="'+key+'"]').click();
+    await page.waitForFunction(key => window.WsRigStudio.getState().selectedKey===key,key);
+    await page.locator('#btnDrawerMore').click();
+    await page.locator('#v2SourceBtn').click();
+    const source = JSON.parse(await page.locator('#v2SourceArea').inputValue());
+    const nextGroup = source.steps.findIndex(step => step[0]==='at' && step[1]>0.5);
+    source.steps.splice(nextGroup<0 ? source.steps.length : nextGroup,0,['at',0.5],['look',['dir',0,0]]);
+    await page.locator('#v2SourceArea').fill(JSON.stringify(source));
+    await page.locator('#v2SourceApply').click();
+    await page.waitForFunction(() => window.WsCompanion._rigStudio.getSelectedItem().clip.steps.some(step => step[0]==='look'));
+    await page.keyboard.press('Escape');
+
+    // Trusted clicks in the real conversation frame traverse the generic action bridge.
     await page.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
     const chat = page.frameLocator('#studioChat');
     await chat.locator('span.wsact[data-ws-act="studio.clip.focus"]').first().waitFor();

@@ -548,3 +548,36 @@ test("mirrored IK plans and samples bone anchors while leaving surfaces and worl
   approx(points[1]!, [-3, 0, 0]);
   approx(rotations[1]!, anchors.get("desk#spot")!.rotation);
 });
+
+test("prop authored transform flags survive interpolation and blending and clear at handoff", async () => {
+  const inputs = { anchor: () => ({ position: [0, 0, 0] as Vec3, rotation: IDENTITY }) };
+  for (const options of [{ pos: [0, 0, 0] }, { rot: [0, 0, 0] }, { rot_of: "head" },
+    { offset: [0, 0, 0] }, { aim: ["pos_of", "head"] }, { arc: [0, 1, 0] }, { via: ["pos_of", "head"] }]) {
+    const playback = createPlayback(await program(raw("root", [
+      ["prop", "phone", ["attach", "palm_l"], { ...options, show: true }],
+      ["at", 1], ["prop", "phone", ["attach", "palm_l"], { dur: 1, show: true }],
+      ["at", 2.2], ["prop", "phone", ["detach"], { dur: .5 }],
+    ])));
+    for (const [time, authored] of [[.5, true], [1.5, true], [2, false], [2.4, false]] as const) {
+      const sources = playback.eval(time, inputs, { scrub: true }).sources;
+      const sample = sampleTrack(sources[0]!.tracks[0]!, {});
+      assert.ok(sample?.kind === "prop");
+      assert.equal(sample.authoredTransform, authored);
+    }
+    const authored = playback.eval(.5, inputs, { scrub: true }).sources;
+    const plain = createPlayback(await program(raw("root", [["prop", "phone", ["attach", "palm_l"], { show: true }]])))
+      .eval(.5, inputs, { scrub: true }).sources;
+    let target: any;
+    const mixer = createMixer({ ...inputs, base: () => ({ bones: new Map() }), pose() {}, prop(t) { target = t; } });
+    for (const sources of [[...authored, ...plain], [...plain, ...authored]]) {
+      mixer.frame(sources, { total: .5, dt: 0, scrub: true });
+      assert.equal(target.authoredTransform, true);
+    }
+    mixer.frame(plain, { total: .6, dt: 0, scrub: true });
+    assert.equal(target.authoredTransform, false);
+    mixer.frame(authored, { total: .7, dt: 0, scrub: true });
+    mixer.frame([], { total: .8, dt: 0, scrub: true });
+    assert.equal(target.authoredTransform, false);
+    assert.equal(target.visible, false);
+  }
+});

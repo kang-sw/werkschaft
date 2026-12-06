@@ -19,13 +19,14 @@ func builtinConfigDefaults() map[string]string {
 	defaults := map[string]string{
 		wsconfig.ItemHostedLeadIdleTimeoutSeconds:         leadIdleTimeoutKey.Default,
 		wsconfig.HostedPluginPackageKey:                   "wsflow",
-		wsconfig.ItemWorkflowPreferSubagent:               "off",
+		wsconfig.ItemWorkflowPreferSubagent:               "on",
 		wsconfig.ItemWorkflowWhiteboardEnabled:            "off",
 		wsconfig.ItemWorkflowPreferDiagram:                "off",
 		wsconfig.ItemWorkflowWhiteboardLogEmoji:           "off",
 		wsconfig.ItemWorkflowTrackerEnabled:               "off",
 		wsconfig.ItemMCPCodeMode:                          "on",
 		wsconfig.ItemExecNativeToolRemoval:                "on",
+		wsconfig.ItemFSNativeToolRemoval:                  "off",
 		wsconfig.ItemAgentQuotaContinuation:               "off",
 		wsconfig.ItemAgentTierRoutingExpose:               "off",
 		wsconfig.ItemAgentRejectBareSpawnTier:             "false",
@@ -341,7 +342,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	appendKnob(subagentEntry, tuningKnob{
 		ID:          "workflow.prefer_subagent",
 		Kind:        "workflow_preference",
-		Description: "Delegation posture, global-only (all of the user's projects). on adds a standing line, from the next workflow-manual load, that sends bounded investigation, diagnosis, drafting, and low-impact operational work to lead-delegate subagents, subject to its routing gate; off (builtin) leaves that work in the lead's own context. Cost: on spends one fresh subagent context per delegated task and keeps the lead's context lean over a long session; off spawns no extra agents but fills the lead's context with that work.",
+		Description: "Delegation posture, global-only (all of the user's projects). on (builtin) adds a standing line, from the next workflow-manual load, to use the /lead-delegate routing playbook for bounded investigation, diagnosis, drafting, and low-impact operational work, dispatching via configured tier routing and agent.spawn_playbook in hosted Werkschaft or host-native subagents in standalone wsflow; off leaves that work in the lead's own context. Cost: on spends one fresh subagent context per delegated task and keeps the lead's context lean over a long session; off spawns no extra agents but fills the lead's context with that work.",
 		Writer:      tuningWriter{Tool: subagentEntry.WriterTool, FixedArguments: map[string]string{"key": subagentEntry.Key}},
 		Reset: &tuningWriter{
 			Tool:           subagentEntry.ResetTool,

@@ -46,13 +46,14 @@ test("shared phone grip mirrors palm_l onto palm_r and scales with the hand", as
   assert.ok(Math.abs(grip.solve(frame(THREE, "left"), 0.5, L) - sl * 0.5) < 1e-12);
 });
 
-test("phone_check holds Live's reading pose with FK arm bones and leaves the right hand relaxed", engineReady, async () => {
+test("phone_check reaches the phone grip with left-hand IK and leaves the right hand relaxed", engineReady, async () => {
   const data = JSON.parse(fs.readFileSync(clipFile, "utf8"));
-  for (const name of ["leftUpperArm", "leftLowerArm", "leftHand"]) {
-    const step = data.steps.find(s => s[0] === "bone" && s[1] === name);
-    assert.ok(step, name);
-    assert.ok(step.slice(2, 5).every(Number.isFinite), name);
-  }
+  const reach = data.steps.find(s => s[0] === "ik" && s[1] === "hand_l");
+  assert.ok(reach, "left hand reaches the phone");
+  assert.deepEqual(reach[2], ["pos_of", "phone#grip"]);
+  assert.ok(data.steps.some(s => s[0] === "ik_off" && s[1] === "hand_l"), "left hand releases after putdown");
+  assert.equal(data.steps.some(s => s[0] === "bone" && /^(left|right)(UpperArm|LowerArm|Hand)$/.test(s[1])), false,
+    "FK arm cues must not compete with IK");
   assert.equal(data.steps.some(s => s[0] === "ik" && s[1] === "hand_r"), false, "right hand must not arch over the phone");
   const engine = await import(pathToFileURL(generated).href);
   const read = (kind, ref) => kind === "std"

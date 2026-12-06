@@ -9,7 +9,7 @@
 
 import { isEventKind, sanitizeEvent } from "../companion-state-machine/dto.ts";
 import { EVENT_PAYLOAD_KEYS } from "../companion-state-machine/types.ts";
-import type { StateMachineEvent, StateMachineEventKind } from "../companion-state-machine/types.ts";
+import type { BrainPhase, StateMachineEvent, StateMachineEventKind } from "../companion-state-machine/types.ts";
 import type { CtxPatch } from "./sm-smoke.ts";
 
 type Rec = { [key: string]: unknown };
@@ -21,6 +21,8 @@ export type SimPreset = {
   /** i18n key of the button label. */
   label: string;
   group: SimPresetGroup;
+  /** Literal technical preset label, independent of translation keys. */
+  literalLabel?: boolean;
   event?: { kind: StateMachineEventKind; payload: Rec };
   ctx?: CtxPatch;
   /** Time-of-day presets: the local hour ctx.ui.clockMs moves to before one tick. */
@@ -36,6 +38,22 @@ const signal = (id: string, label: string, kind: StateMachineEventKind, payload:
 const ui = (id: string, label: string, kind: StateMachineEventKind, payload: Rec, ctx: CtxPatch): SimPreset =>
   ({ id, label, group: "ui", event: { kind, payload }, ctx });
 const clock = (id: string, label: string, clockHour: number): SimPreset => ({ id, label, group: "clock", clockHour });
+
+const inputPreset = (id: string, label: string, channel: "voice" | "typing", active: boolean, stage = "idle"): SimPreset => {
+  const payload = channel === "voice"
+    ? { active, stage, source: "browser", surface: "main-composer" }
+    : { active, lastTypedMs: 0, source: "browser", surface: "main-composer" };
+  return { id, label, literalLabel: true, group: "signals",
+    event: { kind: channel === "voice" ? "user:voice_activity" : "user:typing_activity", payload },
+    ctx: { input: { [channel]: payload }, ...(channel === "typing" ? { ui: { composerTyping: active } } : {}) } };
+};
+const brainPreset = (
+  id: string, label: string, prev: BrainPhase, next: BrainPhase, runningSubagents = 0, runningExecJobs = 0,
+): SimPreset => ({
+  id, label, literalLabel: true, group: "signals",
+  event: { kind: "brain:phase", payload: { prev, next, runningSubagents, runningExecJobs } },
+  ctx: { brain: { phase: next, runningSubagents, runningExecJobs } },
+});
 
 export const SIM_PRESETS: readonly SimPreset[] = Object.freeze([
   lead("lead_thinking", "js.companion.rig_studio.author.sim.preset_thinking", "lead:state_change",
@@ -66,6 +84,15 @@ export const SIM_PRESETS: readonly SimPreset[] = Object.freeze([
     { hover: "stage" }, { ui: { hover: "stage" } }),
   ui("window_mode", "js.companion.rig_studio.author.sim.preset_window", "ui:window_mode",
     { windowMode: "floating" }, { ui: { windowMode: "floating" } }),
+  inputPreset("voice_on", "Voice On", "voice", true, "recording"),
+  inputPreset("voice_transcribing", "Voice Transcribing", "voice", true, "transcribing"),
+  inputPreset("voice_off", "Voice Off", "voice", false),
+  inputPreset("typing_on", "Typing On", "typing", true),
+  inputPreset("typing_off", "Typing Off", "typing", false),
+  brainPreset("brain_working", "Brain Working", "idle", "working", 0, 0),
+  brainPreset("brain_waiting_subagent", "Brain Waiting Subagent", "working", "waiting_subagent", 1, 0),
+  brainPreset("brain_bg_job", "Brain BG Job", "working", "bg_job", 0, 1),
+  brainPreset("brain_idle", "Brain Idle", "working", "idle", 0, 0),
   clock("morning", "js.companion.rig_studio.author.sim.preset_morning", 8),
   clock("afternoon", "js.companion.rig_studio.author.sim.preset_afternoon", 14),
   clock("evening", "js.companion.rig_studio.author.sim.preset_evening", 19),
@@ -81,7 +108,10 @@ export const SIM_GROUP_LABELS: { readonly [G in SimPresetGroup]: string } = {
 
 /** The raw event a preset dispatches at atMs (sanitized by the host like any other). */
 export function presetEvent(preset: SimPreset, atMs: number): { kind: StateMachineEventKind; atMs: number; payload: Rec } | null {
-  return preset.event ? { kind: preset.event.kind, atMs, payload: { ...preset.event.payload } } : null;
+  if (!preset.event) return null;
+  const payload = { ...preset.event.payload };
+  if (preset.event.kind === "user:typing_activity") payload["lastTypedMs"] = atMs;
+  return { kind: preset.event.kind, atMs, payload };
 }
 
 /** clockMs at hour:00 local time on the day of nowMs. */

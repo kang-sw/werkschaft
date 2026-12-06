@@ -89,6 +89,9 @@ type ProxyHello struct {
 	// launched under the exec cutover (native shell tools removed in favour
 	// of the ws exec tools); set with Conversation and never decoded.
 	ExecCutover string `json:"-"`
+	// NativeReadsRemoved is the immutable launch fact that native file reads
+	// were removed. Trusted token resolution alone sets it, never wire input.
+	NativeReadsRemoved bool `json:"-"`
 	// DashboardControlAccess snapshots whether this hosted lead opted into
 	// ws/daemon.* dashboard control when its MCP session token was attached
 	// (wsagent.Record.DashboardControlAccess). Set only by trusted in-daemon

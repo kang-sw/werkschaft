@@ -52,6 +52,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"agent.git_search_roots":                      "/excluded",
 		"mcp.code_mode":                               "agents/portable",
 		"exec.native_tool_removal":                    "agents/portable",
+		"fs.native_tool_removal":                      "agents/portable",
 		"agent.worker_supervisor":                     "agents/portable",
 		"agent.worker_supervisor_cooldown_minutes":    "agents/portable",
 		"agent.worker_supervisor_alert_cap":           "agents/portable",

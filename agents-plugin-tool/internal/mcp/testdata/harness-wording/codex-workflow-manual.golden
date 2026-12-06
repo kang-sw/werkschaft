@@ -353,6 +353,8 @@ prompt is self-contained.
 
 If native spawn rejects a binding, report its field and value.
 
+Use `ws:lead-delegate` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean.
+
 ## Session Key
 <key>
 

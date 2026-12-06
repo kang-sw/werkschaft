@@ -64,7 +64,7 @@ void main() {
 }`;
 
 // Shared bake field (ground-agnostic: uses uRefAltitude instead of hardcoded ocean CAM_Y=18).
-const FIELD = `
+const buildField = (sculpt = false): string => `
 precision highp float;
 precision highp int;
 precision highp sampler3D;
@@ -81,6 +81,7 @@ uniform float uHazePerM;
 uniform float uAlphaScale;
 uniform float uTexelRad;
 uniform vec4 uSeedOffset;  // xyz: seeded 3D noise UV shift (0..1), w: angular phase
+${sculpt ? "uniform float uSculpt;" : ""}
 uniform vec4 uMacroParams; // x: coverage (0..1), y: deckBoost (0..1), z: coalesce (0..1), w: cirrusBoost
 out vec4 outColor;
 
@@ -113,7 +114,7 @@ float billow(vec3 np, vec4 w, float fp, bool fine, float sc, out float wisp) {
 float localSDF(vec3 pf, float fp, bool fine, float edge, out float hfrac) {
   vec3 c = pf * 0.00025;
   // Seeded domain-warped macro cloud-mass field ahead of cell detail so high coverage coalesces into cloud continents!
-  float coalesce = uMacroParams.z;
+  float coalesce = ${sculpt ? "mix(uMacroParams.z, min(uMacroParams.z, 0.35), uSculpt)" : "uMacroParams.z"};
   vec2 warp = vec2(
     textureLod(uNoise, vec3(c.x * 0.28 + uSeedOffset.x, 0.23 + uSeedOffset.y * 0.4, c.z * 0.28 + uSeedOffset.z), 2.0).b,
     textureLod(uNoise, vec3(c.x * 0.28 + uSeedOffset.z + 0.41, 0.71, c.z * 0.28 + uSeedOffset.x + 0.19), 2.0).b
@@ -168,6 +169,8 @@ float topFade() {
   return 1.0 - smoothstep(0.93, 0.995, gl_FragCoord.y / uRes.y);
 }
 `;
+
+const FIELD = buildField();
 
 export const HERO_FRAGMENT = `#version 300 es
 ${FIELD}
@@ -391,15 +394,11 @@ void main() {
 }`;
 
 export const PUFF_FRAGMENT = `#version 300 es
-${FIELD}
+${buildField(true)}
 #define MAX_STEPS 96
-#define MAX_RINGS 3
-uniform vec4 uRings[MAX_RINGS];
-uniform int uRingCount;
 uniform vec4 uField;
 uniform vec3 uSunW;
-uniform float uTheta;
-uniform float uSunScale;
+const float uOverheadSpread = 0.95;
 
 vec3 localNormalF(vec3 p, float fp, float edge) {
   float e = max(30.0, fp * 1.5);
@@ -432,42 +431,18 @@ void main() {
   vec3 dir = vec3(sin(az) * ce, sin(el), -cos(az) * ce);
   float fs = uField.x;
 
-  float sp = (az + uTheta) / uPeriod;
-  float kA = -floor(sp + 0.5);
-  float fr = sp + kA;
-  float wB = 0.5 * smoothstep(0.40, 0.5, abs(fr));
-  float kB = kA - (fr >= 0.0 ? 1.0 : -1.0);
-  vec3 sunA = rotAz(uSunW, -(uTheta + kA * uPeriod));
-  vec3 sunB = rotAz(uSunW, -(uTheta + kB * uPeriod));
-  vec3 tang = vec3(cos(az), 0.0, sin(az));
-  vec3 radl = vec3(sin(az), 0.0, -cos(az));
-  vec3 sLA = vec3(dot(sunA, tang), sunA.y, dot(sunA, radl));
-  vec3 sLB = vec3(dot(sunB, tang), sunB.y, dot(sunB, radl));
-  vec3 vL = vec3(0.0, dir.y, ce);
-  float muA = dot(dir, sunA), muB = dot(dir, sunB);
-
-  float rStart = uRings[0].x;
-  float rEnd = uRings[0].y;
-  float rFadeIn = uRings[0].w;
-  float rFadeOut = uRings[0].w;
-  for (int j = 1; j < MAX_RINGS; ++j) {
-    if (j < uRingCount) {
-      rEnd = uRings[j].y;
-      rFadeOut = uRings[j].w;
-    }
-  }
-  // Wrap-seamless polar horizontal coordinates: exact 1:1 world-meter azimuthal scale at every radius,
-  // eliminating both concentric ring gaps and near-field vertical column stretching!
-  float kRad = uPeriod / 6.2831853;
-  float ang = az / kRad + uSeedOffset.w;
-  vec2 r2 = vec2(cos(ang), sin(ang));
-  vec2 t2 = vec2(-r2.y, r2.x);
-  vec3 sFieldA = vec3((t2.x * sLA.x + r2.x * kRad * sLA.z) * fs, sLA.y * fs, (t2.y * sLA.x + r2.y * kRad * sLA.z) * fs);
-  vec3 sFieldB = vec3((t2.x * sLB.x + r2.x * kRad * sLB.z) * fs, sLB.y * fs, (t2.y * sLB.x + r2.y * kRad * sLB.z) * fs);
-
-  float slabTop = uLocal.x + (uLocal.y * mix(1.0, 1.65, uMacroParams.z) * uLocal.z + uOptics.y * 0.6) / fs;
-  float tIn = max(tAtAltitude(uLocal.x - 20.0, dir.y), rStart / ce);
-  float tOut = min(tAtAltitude(slabTop, dir.y), rEnd / ce);
+  // One world-space volume, from the cloud-base entry to 50 km.
+  float rStart = 0.0;
+  vec3 vL = dir;
+  vec3 sLA = uSunW;
+  vec3 sFieldA = uSunW * fs;
+  float muA = dot(dir, uSunW);
+  float elevSpread = smoothstep(0.16, 0.68, dir.y) * (1.0 - 0.45 * smoothstep(0.84, 0.99, dir.y));
+  float ovBoost = clamp(uOverheadSpread, 0.0, 1.5) * elevSpread;
+  float ovLift = 1.0 + 0.12 * ovBoost * smoothstep(0.25, 0.65, dir.y);
+  float slabTop = uLocal.x + (uLocal.y * ovLift * mix(1.0,1.65,mix(uMacroParams.z,min(uMacroParams.z,0.30),uSculpt)) * uLocal.z + uOptics.y * 0.6) / fs;
+  float tIn = max(rStart, tAtAltitude(uLocal.x - 20.0, dir.y));
+  float tOut = min(50000.0, tAtAltitude(slabTop, dir.y));
 
   vec4 acc = vec4(0.0);
   float T = 1.0;
@@ -476,67 +451,54 @@ void main() {
   float rimF = 0.0;
   bool fine = uQuality.z > 0;
   float t = tIn;
-  float run = 0.0;
-  vec4 lastS = vec4(0.0);
-  bool inCloud = false;
   for (int it = 0; it < MAX_STEPS; ++it) {
     if (it >= uQuality.x || t > tOut || T < 0.015) break;
+    float nextT = t;
+    {
+      float n = float(uQuality.x);
+      float a = float(it) / n, b = float(it + 1) / n;
+      float span = max(0.0, tOut - tIn);
+      float ta=tIn+span*(exp(3.0*a)-1.0)/(exp(3.0)-1.0);
+      nextT=tIn+span*(exp(3.0*b)-1.0)/(exp(3.0)-1.0);
+      t=0.5*(ta+nextT);
+    }
     float fp = max(5.0, t * uTexelRad);
     float edge = max(28.0, fp * 1.3);
     float y = altitudeAt(t, dir.y);
-    float rh = t * ce;
-    if (rh < rStart) {
-      run = 0.0;
-      inCloud = false;
-      t = max(t + 8.0, rStart / ce);
-      continue;
-    }
-    if (rh > rEnd) break;
-    float wr = smoothstep(rStart, rStart + rFadeIn, rh) * (1.0 - smoothstep(rEnd - rFadeOut, rEnd, rh));
-    vec2 pXZ = r2 * (rh * kRad);
+    float wr = 1.0 - smoothstep(32000.0, 50000.0, t);
+    vec2 pXZ = dir.xz * t;
     float big = textureLod(uNoise, vec3(pXZ.x * 0.000032 + 0.37 + uSeedOffset.z, uField.w + uSeedOffset.y * 0.25, pXZ.y * 0.000032 + uSeedOffset.x), 1.0).b;
     float bigMask = mix(smoothstep(0.36, 0.62, big), smoothstep(0.06, 0.36, big), uMacroParams.z);
-    gLocalScale = wr * mix(1.0, bigMask, mix(0.80, 0.38, uMacroParams.z));
+    bigMask = mix(bigMask, smoothstep(0.15, 0.44, big), clamp(0.75 * ovBoost, 0.0, 0.92));
+    // Keep shape continuous; the radial window belongs to optical density below.
+    gLocalScale = mix(1.0, bigMask, mix(0.80, 0.38, uMacroParams.z));
     vec3 pf = vec3(pXZ.x * fs + uField.y, uLocal.x + (y - uLocal.x) * fs, pXZ.y * fs + uField.z);
-    float edgeF = edge * fs;
+    float edgeF = edge * fs * mix(1.0, 1.28, clamp(0.75 * ovBoost, 0.0, 1.0));
     float hf;
     float d = localSDF(pf, fp * fs, fine, edgeF, hf);
-    float dens = clamp(-d / edgeF, 0.0, 1.0);
+    // Fade extinction directly: coalesced cells can stay dense at tiny radii.
+    float dens = clamp(-d / edgeF, 0.0, 1.0) * wr * mix(1.0, 1.28, clamp(0.75 * ovBoost, 0.0, 1.0));
     if (dens > 0.003) {
-      float ds = clamp(edge * 0.7 + run * 0.2, 18.0 / fs, 420.0 / fs);
+      float ds = 2.0 * (nextT - t);
       if (!haveN && dens > 0.18) {
-        vec3 gN = localNormalF(pf, fp * fs, edgeF);
-        N = normalize(vec3(dot(gN.xz, t2), gN.y, dot(gN.xz, r2) * kRad));
+        N = normalize(localNormalF(pf, fp * fs, edgeF));
         haveN = true;
         rimF = pow(1.0 - clamp(dot(N, -vL), 0.0, 1.0), 2.0);
       }
       float sunT = sunTerm(localLightF(pf, sFieldA, fp, fs), muA, dot(N, sLA));
-      if (wB > 0.0) {
-        float sunTB = sunTerm(localLightF(pf, sFieldB, fp, fs), muB, dot(N, sLB));
-        sunT = mix(sunT, sunTB, wB);
-      }
       float g = clamp(0.62 * smoothstep(0.0, 0.8, hf) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
       float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);
-      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-hazeOD(t, dir.y));
+      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-t / 18000.0);
       float a = 1.0 - exp(-dens * uOptics.z * ds);
       acc += T * a * S;
       T *= 1.0 - a;
-      run += ds;
-      t += ds;
-      lastS = S;
-      inCloud = true;
+      t = nextT;
+
     } else {
-      run = 0.0;
-      inCloud = false;
-      t += max(d / fs * 0.6, max(fp * 0.5, 8.0));
+      t = nextT;
     }
   }
-  if (inCloud && T > 0.015 && t <= tOut) {
-    acc += T * lastS;
-    T = 0.0;
-  }
-  acc.r *= uSunScale;
-  outColor = clamp(acc * (uAlphaScale * topFade()), 0.0, 1.0);
+  outColor = clamp(acc * uAlphaScale, 0.0, 1.0);
 }`;
 
 export const CIRRUS_FRAGMENT = `#version 300 es
@@ -553,14 +515,24 @@ void main() {
   float r = t * cos(el);
   float X = az / uPeriod;
   float lod = clamp(log2(t * uTexelRad / 120.0), 0.0, 5.0);
-  float shear = r / 9000.0;
+  vec2 w=vec2(textureLod(uNoise,vec3(X*0.7,0.19,r/21000.0),2.0).b,
+        textureLod(uNoise,vec3(X*0.9,0.73,r/17000.0),2.0).b)-0.5;
+  float shear = w.x*2.0;
+  X += w.y * 0.38;
+  r += w.x * 4200.0;
   float n1 = textureLod(uNoise, vec3(X * 3.0 + shear * 0.35 + uCirrus.y + uSeedOffset.x, 0.23 + uSeedOffset.y * 0.3, r / 7000.0 + uCirrus.z + uSeedOffset.z), lod).b;
-  float n2 = textureLod(uNoise, vec3(X * 12.0 + shear * 1.4 + uSeedOffset.z, 0.57 + uSeedOffset.y * 0.2, r / 1750.0 + uSeedOffset.x), lod + 0.5).b;
-  float strands = n1 * 0.62 + n2 * 0.38;
-  float field = textureLod(uNoise, vec3(X + 0.3 + uSeedOffset.x * 0.7, 0.41, r / 60000.0 + uSeedOffset.z * 0.7), 2.0).b;
-  float cBoost = max(uMacroParams.w, 0.25);
-  float a = smoothstep(mix(0.55, 0.44, clamp(cBoost - 1.0, 0.0, 1.0)), 0.82, strands)
-          * smoothstep(mix(0.44, 0.30, clamp(cBoost - 1.0, 0.0, 1.0)), 0.62, field) * uCirrus.x * cBoost;
+  float n2 = textureLod(uNoise, vec3(X * 5.5 + shear * 1.4 + uSeedOffset.z, 0.57 + uSeedOffset.y * 0.2, r / 3800.0 + uSeedOffset.x), lod + 0.5).b;
+  float strands = n1*0.80+n2*0.20;
+  vec2 mw = vec2(
+    textureLod(uNoise, vec3(X * 0.22, 0.11, r / 26000.0), 1.0).b,
+    textureLod(uNoise, vec3(X * 0.31 + 4.7, 0.67, r / 23000.0 + 2.3), 1.0).b
+  ) - 0.5;
+  float cluster = textureLod(uNoise, vec3(X * 0.5 + mw.x * 0.95 + uSeedOffset.x, 0.37, r / 18000.0 + mw.y * 0.95 + uSeedOffset.z), 1.0).b;
+  float field = textureLod(uNoise, vec3(X + mw.x * 0.7 + 0.3 + uSeedOffset.x * 0.7, 0.41, r / 60000.0 + mw.y * 0.7 + uSeedOffset.z * 0.7), 2.0).b;
+  float sparse = 0.5;
+  float a=smoothstep(mix(0.48,0.70,sparse),0.88,strands)
+    *smoothstep(mix(0.40,0.64,sparse),0.82,field)
+    *smoothstep(0.22,0.76,cluster)*uCirrus.x*0.85;
   a = clamp(a * smoothstep(0.025, 0.16, sy), 0.0, 0.86) * uAlphaScale * topFade();
   outColor = vec4(0.30, 0.88, 0.45, 1.0) * a;
 }`;

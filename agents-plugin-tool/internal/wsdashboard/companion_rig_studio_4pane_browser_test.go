@@ -154,7 +154,7 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 				near := func(c, p [3]float64) bool {
 					return math.Abs(c[0]-p[0]) <= 40 && math.Abs(c[1]-p[1]) <= 40 && math.Abs(c[2]-p[2]) <= 40
 				}
-				palette := [][3]float64{{56, 189, 248}, {251, 146, 60}, {226, 248, 240}, {244, 63, 94}, {12, 14, 18}}
+				palette := [][3]float64{{125, 211, 252}, {251, 191, 36}, {241, 245, 249}, {255, 43, 214}, {8, 10, 14}}
 				distance := func(a, b [3]float64) float64 { return math.Abs(a[0]-b[0]) + math.Abs(a[1]-b[1]) + math.Abs(a[2]-b[2]) }
 				cols, blockW, blockH, tileH := 2, 512, 480, 456
 				angles := 1

@@ -130,6 +130,7 @@ test("mid-capture render failure restores transforms, dirty draft, pose, cue giz
   assert.deepEqual(w.getEvaluatedPose()?.hips, [0.1, 1, 0]);
   const gizmoBefore = w.getAttachedGizmo();
   assert.ok(gizmoBefore, "cue gizmo attached before capture");
+  // Source targeting keeps the live draft gizmo on its original cue.
   assert.equal(gizmoBefore.binding.stepIndex, 2);
 
   cf.fail(3);

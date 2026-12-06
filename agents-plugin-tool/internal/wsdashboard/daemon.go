@@ -473,6 +473,10 @@ type Daemon struct {
 	// ClearCompanionBrainReplyIDIf across pointer publication, director reset,
 	// and unread reset so an interleaved clear cannot clobber a newer Brain.
 	companionBrainReplyMu sync.Mutex
+	// Identity and computation fences are guarded by companionBrainReplyMu.
+	companionBrainReplyGen          uint64
+	companionBrainActivityTicket    uint64
+	companionBrainActivityPublished uint64
 	// companionBrainReplyID holds the active Brain replyID atomically for
 	// lock-free Puppeteer direct observation (companion_director.go).
 	companionBrainReplyID atomic.Pointer[string]

@@ -19,6 +19,19 @@
   const BROADCAST_CHANNEL = "ws-companion-packs";
   const boot = window.WsRigStudioBoot || {};
 
+  const selectionStorageKey = "ws.rig-studio.last-selection.v1";
+  function readSelection() {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(selectionStorageKey));
+      return saved && typeof saved === "object" ? saved : {};
+    } catch (_) { return {}; }
+  }
+  function rememberSelection(clipKey = "") {
+    try {
+      window.localStorage.setItem(selectionStorageKey, JSON.stringify({ packId: state.packInfo.id, clipKey }));
+    } catch (_) {}
+  }
+
   function tr(key, ...args) {
     if (typeof window.wsT === "function") return window.wsT(key, ...args);
     let out = key;
@@ -66,7 +79,6 @@
     overlay: byId("studioOverlay"),
     vpFocusName: byId("vpFocusName"),
     vpFocusBadge: byId("vpFocusBadge"),
-    segModes: byId("segModes"),
     segProp: byId("segProp"),
     segSlot: byId("segSlot"),
     btnCamReset: byId("btnCamReset"),
@@ -166,12 +178,14 @@
     const hint = byId("vpHint").getBoundingClientRect();
     const visible = vp.width > 0 && vp.height > 0;
     ui.banner.style.left = (visible ? vp.left + 12 : 12) + "px";
-    ui.banner.style.bottom = (visible ? innerHeight - (hint.height ? hint.top - 6 : vp.bottom - 10) : 12) + "px";
-    ui.banner.style.maxWidth = Math.max(0, Math.min(560, visible ? vp.width - 208 : innerWidth - 24)) + "px";
+    ui.banner.style.bottom = (visible ? (window.innerHeight || 0) - (hint.height ? hint.top - 6 : vp.bottom - 10) : 12) + "px";
+    ui.banner.style.maxWidth = Math.max(0, Math.min(560, visible ? vp.width - 208 : (window.innerWidth || 0) - 24)) + "px";
   }
-  const bannerObserver = new ResizeObserver(positionBanner);
-  bannerObserver.observe(byId("vp"));
-  bannerObserver.observe(byId("vpHint"));
+  if (typeof ResizeObserver === "function") {
+    const bannerObserver = new ResizeObserver(positionBanner);
+    bannerObserver.observe(byId("vp"));
+    bannerObserver.observe(byId("vpHint"));
+  }
   window.addEventListener("resize", positionBanner);
 
   function showBanner(msg, opts) {
@@ -245,14 +259,16 @@
       ui.saveCnt.hidden = dirtyCount === 0;
       ui.saveCnt.textContent = String(dirtyCount);
     }
-    if (ui.btnUndo) ui.btnUndo.disabled = !history.canUndo();
-    if (ui.btnRedo) ui.btnRedo.disabled = !history.canRedo();
+    const dh = S.draftHistory;
+    if (ui.btnUndo) ui.btnUndo.disabled = !(dh?.canUndo?.() || history.canUndo());
+    if (ui.btnRedo) ui.btnRedo.disabled = !(dh?.canRedo?.() || history.canRedo());
     S.author?.syncChrome?.();
   }
 
   const S = C._rigStudio = C._rigStudio || {};
   Object.assign(S, {
     state,
+    rememberSelection,
     ui,
     tr,
     el,
@@ -271,7 +287,6 @@
     saveAllDirty: () => saveAllDirty(),
     deleteClipFromPack: (...args) => deleteClipFromPack(...args),
     setPropMode,
-    setGizmoMode,
     setActivePackId(id) { state.activePackId = String(id || ""); syncTopBar(); },
     getPackList: () => state.packs
   });
@@ -281,11 +296,6 @@
     updateTimelineTimeReadout, selectClip, syncStageMode, evaluateCurrentPose, setPlaying, updateHint } = tl;
 
   Object.assign(S, tl);
-
-  function setGizmoMode(mode) {
-    state.mode = mode;
-    syncStageMode();
-  }
 
   function setPropMode(propId) {
     state.propId = propId === "laptop" || propId === "smartphone" || propId === "both" ? propId : "none";
@@ -346,10 +356,18 @@
   }
 
   function doUndo() {
+    if (S.draftHistory?.canUndo?.()) {
+      if (S.draftHistory.undo()) syncTopBar();
+      return;
+    }
     applyHistoryResult(history.undo());
   }
 
   function doRedo() {
+    if (S.draftHistory?.canRedo?.()) {
+      if (S.draftHistory.redo()) syncTopBar();
+      return;
+    }
     applyHistoryResult(history.redo());
   }
 
@@ -611,10 +629,7 @@
         updateTimelineTimeReadout(dur);
       },
       onGizmoSelect(info) {
-        if (info?.mode) state.mode = info.mode;
-        if (info?.side) state.side = info.side;
-        syncStageMode();
-        S.author?.time?.();
+        S.author?.gizmoSelect?.(info);
       },
       onGizmoDragState(dragging) {
         // (1994) Mode C calibration bypasses author gizmo routing so prop calibration works regardless of selected clip.
@@ -629,14 +644,6 @@
           return;
         }
         if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoState?.(dragging); return; }
-        if (dragging) {
-          if (state.mode === "prop" && isPackAuthorable(state.packInfo).ok) {
-            history.beginTx({ kind: "calibration" });
-          }
-        } else {
-          history.commitTx();
-          syncTopBar();
-        }
       },
       onGizmoDrag(ev) {
         if (state.drawerMode === "calibration") {
@@ -653,20 +660,9 @@
           return;
         }
         if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoMove?.(); return; }
-        if (ev.kind === "prop" && ev.propId) {
-          if (!isPackAuthorable(state.packInfo).ok) return;
-          const item = getSelectedItem();
-          if (item?.readOnly) return;
-          state.calibration.props = state.calibration.props || {};
-          state.calibration.props[ev.propId] = state.calibration.props[ev.propId] || { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 };
-          state.calibration.props[ev.propId].offset = ev.offset;
-          history.syncCalibrationDirty();
-          stage?.setCalibration?.(state.calibration);
-          syncTopBar();
-          S.author?.syncCalibration?.();
-        }
       }
     });
+    S.stage = stage;
     return stage;
   }
 
@@ -701,8 +697,9 @@
       const vrmPacks = state.packs.filter(p => p.renderer === "vrm" && !p.builtin);
       const searchStr = typeof location !== "undefined" && typeof location.search === "string" ? location.search : "";
       const urlPack = requestedId || boot.packId || new URLSearchParams(searchStr).get("pack") || "";
+      const remembered = readSelection();
       let chosen = urlPack ? state.packs.find(p => p.id === urlPack) : null;
-      if (!chosen && !urlPack) chosen = vrmPacks.find(p => p.id === state.activePackId) || vrmPacks[0] || null;
+      if (!chosen && !urlPack) chosen = vrmPacks.find(p => p.id === remembered.packId) || vrmPacks.find(p => p.id === state.activePackId) || vrmPacks[0] || null;
       if (!chosen) {
         if (ui.vpLoading) ui.vpLoading.hidden = true;
         showErrorScreen(tr("js.companion.rig_studio.error_title"),
@@ -783,7 +780,21 @@
         if (gen !== bootGen) return;
       }
       S.stage = stage;
-      if (firstKey) await selectClip(firstKey);
+      const explicitClip = new URLSearchParams(searchStr).get("clip") || "";
+      const savedClip = remembered.packId === chosen.id && typeof remembered.clipKey === "string" ? remembered.clipKey : "";
+      let key = explicitClip || savedClip;
+      if (!state.items.has(key) && boot.stdRefs?.includes(key) && C.clipV2?.open) {
+        try {
+          const asset = await C.clipV2.open({ id: chosen.id, rev: state.rev, manifest: state.manifest }, key);
+          if (gen !== bootGen) return;
+          state.items.set(key, { key, kind: "clip-v2", clip: asset.document, v2Asset: asset, stdRef: key, readOnly: true });
+        } catch (err) {
+          if (explicitClip) throw err;
+        }
+      }
+      if (gen !== bootGen) return;
+      if (!state.items.has(key)) key = firstKey;
+      if (key) await selectClip(key);
       else { renderRail(); renderTimeline(); syncTopBar(); }
     } catch (err) {
       if (gen !== bootGen) return;
@@ -805,10 +816,6 @@
   });
 
   ui.btnThemeToggle?.addEventListener("click", () => setTheme(state.theme === "light" ? "dark" : "light"));
-  ui.segModes?.addEventListener("click", ev => {
-    const btn = ev.target.closest?.("button[data-mode]");
-    if (btn && !btn.disabled) setGizmoMode(btn.dataset.mode);
-  });
   ui.segProp?.addEventListener("click", ev => {
     const btn = ev.target.closest?.("button[data-prop]");
     if (btn) setPropMode(btn.dataset.prop);
@@ -862,6 +869,7 @@
     const dur = getItemDuration(getSelectedItem());
     state.playTime = ratio * dur;
     state.v2Total = state.playTime;
+    S.author?.clearPreviewCue?.();
     setPlaying(false);
     evaluateCurrentPose();
     updateTimelineTimeReadout(dur);
@@ -891,16 +899,18 @@
     const active = document.activeElement || ev.target;
     const tag = (active?.tagName || ev.target?.tagName || "").toLowerCase();
     const editing = tag === "input" || tag === "textarea" || tag === "select" || active?.isContentEditable || ev.target?.isContentEditable;
+    const k = (ev.key || "").toLowerCase();
     const mod = ev.metaKey || ev.ctrlKey;
-    if (mod && ev.key.toLowerCase() === "s") {
+    if (mod && k === "s") {
       ev.preventDefault();
       if (ui.btnSave && !ui.btnSave.disabled) void saveAllDirty().catch(() => {});
-    } else if (mod && ev.key.toLowerCase() === "z" && !editing) {
-      if (history.isGestureTxActive?.()) return;
+    } else if (!editing && mod && (k === "z" || (k === "y" && !ev.shiftKey))) {
+      if (history.isGestureTxActive?.() || S.draftHistory?.isActive?.()) return;
       ev.preventDefault();
-      if (ev.shiftKey) doRedo();
+      if (k === "y" || ev.shiftKey) doRedo();
       else doUndo();
     } else if (ev.key === " " && !editing && (state.drawerMode === "timeline-v2" || state.drawerMode === "timeline-v1")) {
+      if (ev.repeat) return;
       const interactive = "button, a, summary, input, textarea, select, [role='button'], [role='tab'], [role='link'], [role='checkbox'], [role='switch'], [role='slider'], [contenteditable]";
       if (active?.closest?.(interactive) || ev.target?.closest?.(interactive) ||
           document.querySelector(".rs-modal-scrim:not([hidden])")) return;
@@ -918,6 +928,7 @@
       drawerMode: state.drawerMode,
       calibrationTarget: state.calibrationTarget,
       mode: state.mode,
+      selection: S.author?.getSelection?.(),
       propId: state.propId,
       playTime: state.playTime,
       playing: state.playing,

@@ -16,6 +16,9 @@ import (
 // what the session page shows, so it takes the page's own access rule. The
 // answer is revalidated by ETag and gzip-compressed when large.
 func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, replyID string) {
+	tw, tr, finish := beginServerTiming(w, r, boardTopicsServerTimingNames)
+	w, r = tw, tr
+	defer finish()
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -30,12 +33,18 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
 	}
+	timing := requestTiming(r)
+	themeStart := timing.Start()
 	lang, _ := requestLang(r)
-	src := d.sessionPageSourceWith(replyID, lang, requestTheme(r), false)
-	page := d.cache.acquire(src.key)
+	theme := requestTheme(r)
+	timing.End("theme", themeStart, "")
+	src := d.sessionPageSourceWith(replyID, lang, theme, false, timing)
+	page := d.cache.acquire(src.key, timing)
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)
+	started := timing.Start()
 	status, raw := boardTopicsAnswer(pr, names)
+	timing.End("select", started, "")
 	switch status {
 	case http.StatusOK:
 		serveRevalidatedJSON(w, r, raw)

@@ -24,7 +24,7 @@ function node(tag = "div") {
   };
 }
 
-test("Studio retains pinned v2 AST/playback while explicit permissions guard authoring and legacy controls", async () => {
+async function mountStudio(options = {}) {
   const nodes = new Map();
   const byId = id => {
     if (!nodes.has(id)) nodes.set(id, node());
@@ -39,7 +39,11 @@ test("Studio retains pinned v2 AST/playback while explicit permissions guard aut
     querySelectorAll: () => [],
     addEventListener() {}
   };
-  const window = { WsCompanion: {}, addEventListener() {} };
+  const location = new URL("http://studio/rig-studio" + (options.search || ""));
+  const window = { WsCompanion: {}, WsRigStudioBoot: { stdRefs: ["std:pose/test"] },
+    localStorage: options.storage, history: { replaceState(_state, _title, url) {
+      const next = new URL(url, location); location.href = next.href;
+    } }, addEventListener() {} };
   const manifest = {
     model: "model.vrm",
     actions: [
@@ -54,15 +58,16 @@ test("Studio retains pinned v2 AST/playback while explicit permissions guard aut
   };
   const response = data => ({ ok: true, json: async () => data });
   const requests = [];
-  const fetch = async (url, options) => {
-    if (options.method) {
-      requests.push({ url, options });
+  const fetch = async (url, requestOptions) => {
+    if (requestOptions.method) {
+      requests.push({ url, options: requestOptions });
       return response({ pack: { id: "demo", rev: "r2" } });
     }
     if (url === "/api/companion/packs") {
-      return response({ packs: [{ id: "demo", renderer: "vrm", rev: "r1" }] });
+      return response({ packs: ["demo", "second"].map(id => ({ id, renderer: "vrm", rev: "r1" })) });
     }
-    assert.equal(url, "/api/companion/packs/demo/pack.json?rev=r1");
+    assert.match(url, /^\/api\/companion\/packs\/(demo|second)\/pack.json\?rev=r1$/);
+    if (options.fail === "manifest") throw Error("manifest unavailable");
     return response(manifest);
   };
 
@@ -78,15 +83,15 @@ test("Studio retains pinned v2 AST/playback while explicit permissions guard aut
   C.rigStudioStage = { createStage(events) {
     stageEvents = events;
     return {
-      loadVrm: async () => null,
+      loadVrm: async () => { if (options.fail === "model") throw Error("model unavailable"); return null; },
       applyClipSample() {},
       applyClipV2: (...args) => previews.push(args),
-      setTheme() {}, setSlot() {}, setMode() {}, setProp() {}, setPlaying() {}, stopVrma() {}
+      setTheme() {}, setSlot() {}, setProp() {}, setPlaying() {}, stopVrma() {}
     };
   } };
 
   const context = vm.createContext({
-    window, document, fetch, URLSearchParams, AbortController,
+    window, document, fetch, URL, location, URLSearchParams, AbortController,
     setTimeout: () => 1, clearTimeout() {}, console
   });
   const load = file => vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), context, { filename: file });
@@ -102,6 +107,7 @@ test("Studio retains pinned v2 AST/playback while explicit permissions guard aut
     "dashboard-companion-rig-studio-timeline.js"
   ]) load(file);
   C.clipV2.open = async (pack, key, signal) => {
+    if (options.fail === "clip" || (options.fail === "switch" && key === "other")) throw Error("clip unavailable");
     opens.push({ pack, key, signal });
     return asset;
   };
@@ -115,6 +121,11 @@ test("Studio retains pinned v2 AST/playback while explicit permissions guard aut
   load("dashboard-companion-rig-studio.js");
   await new Promise(resolve => setImmediate(resolve));
 
+  return { studio, window, byId, opens, previews, stageEvents, v2, raw, asset, legacyReads, requests, manifest, C, location };
+}
+
+test("Studio retains pinned v2 AST/playback while explicit permissions guard authoring and legacy controls", async () => {
+  const { studio, window, byId, opens, previews, stageEvents, v2, raw, asset, legacyReads, requests, manifest, C } = await mountStudio();
   const item = studio.getSelectedItem();
   // Nonlocal/standard permission is distinct from the v2 schema.
   for (const row of studio.state.items.values()) if (row.kind === "clip-v2") row.readOnly = true;
@@ -190,4 +201,71 @@ test("Studio retains pinned v2 AST/playback while explicit permissions guard aut
   assert.equal(studio.getSelectedItem().clip, undefined);
   assert.equal(byId("btnPlay").disabled, true);
   assert.throws(() => C.rigStudio.buildPutPayload({ key: "wrong_schema", kind: "clip", clip: v2 }), /read-only/i);
+});
+
+const selectionKey = "ws.rig-studio.last-selection.v1";
+function storage(saved) {
+  let raw = typeof saved === "string" ? saved : JSON.stringify(saved);
+  return { getItem(key) { assert.equal(key, selectionKey); return raw; },
+    setItem(key, value) { assert.equal(key, selectionKey); raw = value; },
+    saved() { return JSON.parse(raw); } };
+}
+
+for (const [name, saved, search, packId, clipKey] of [
+  ["reload", { packId: "second", clipKey: "other" }, "", "second", "other"],
+  ["explicit overrides", { packId: "second", clipKey: "other" }, "?pack=demo&clip=idle", "demo", "idle"],
+  ["explicit clip only", { packId: "second", clipKey: "other" }, "?clip=idle", "second", "idle"],
+  ["different pack drops clip", { packId: "second", clipKey: "other" }, "?pack=demo", "demo", "motion"],
+  ["missing clip", { packId: "demo", clipKey: "deleted" }, "", "demo", "motion"],
+  ["missing pack", { packId: "deleted", clipKey: "other" }, "", "demo", "motion"],
+  ["standard clip", { packId: "second", clipKey: "std:pose/test" }, "", "second", "std:pose/test"],
+  ["missing standard", { packId: "demo", clipKey: "std:pose/deleted" }, "", "demo", "motion"]
+]) test("Studio selection persistence: " + name, async () => {
+  const store = storage(saved);
+  const { studio, byId, location } = await mountStudio({ storage: store, search });
+  assert.equal(studio.state.packInfo.id, packId);
+  assert.equal(studio.state.selectedKey, clipKey);
+  assert.equal(byId("studioBanner").hidden, true);
+  assert.equal(byId("studioError").hidden, true);
+  assert.equal(location.searchParams.get("pack"), packId);
+  assert.deepEqual(store.saved(), { packId, clipKey });
+  const reloaded = await mountStudio({ storage: store });
+  assert.equal(reloaded.studio.state.selectedKey, clipKey);
+  assert.equal(reloaded.studio.state.packInfo.id, packId);
+  await studio.selectClip("legacy");
+  assert.deepEqual(store.saved(), { packId, clipKey: "legacy" });
+  await studio.loadPackAndBoot("demo");
+  assert.equal(store.saved().packId, "demo");
+});
+
+for (const [name, store] of [
+  ["corrupt", storage("{invalid")],
+  ["denied", { getItem() { throw Error("denied"); }, setItem() { throw Error("quota"); } }],
+  ["quota", { getItem() { return null; }, setItem() { throw Error("quota"); } }]
+]) test("Studio tolerates storage " + name, async () => {
+  const { studio, byId } = await mountStudio({ storage: store });
+  assert.equal(studio.state.selectedKey, "motion");
+  assert.equal(byId("studioBanner").hidden, true);
+});
+
+test("Explicit missing pack retains error screen", async () => {
+  const { byId, studio } = await mountStudio({ storage: storage({ packId: "demo" }), search: "?pack=deleted" });
+  assert.equal(studio.state.packInfo, null);
+  assert.equal(byId("studioError").hidden, false);
+});
+
+for (const fail of ["manifest", "model", "clip"]) test("Failed " + fail + " load preserves last successful selection", async () => {
+  const prior = { packId: "second", clipKey: "other" };
+  const store = storage(prior);
+  const { byId } = await mountStudio({ storage: store, search: "?pack=demo&clip=motion", fail });
+  assert.deepEqual(store.saved(), prior);
+  assert.equal(byId("studioBanner").hidden, false);
+});
+
+test("Failed clip switch preserves last successful selection", async () => {
+  const store = storage({ packId: "demo", clipKey: "motion" });
+  const { studio, byId } = await mountStudio({ storage: store, fail: "switch" });
+  await studio.selectClip("other");
+  assert.deepEqual(store.saved(), { packId: "demo", clipKey: "motion" });
+  assert.equal(byId("studioBanner").hidden, false);
 });

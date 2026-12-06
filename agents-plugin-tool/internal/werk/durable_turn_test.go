@@ -316,3 +316,86 @@ func TestDurableSteerReceiptsReconcilePartialLogCommit(t *testing.T) {
 		}
 	}
 }
+
+func TestDurableTurnRecoversDoInnerFileIntentsWithoutReplay(t *testing.T) {
+	for _, pendingID := range []string{"batch#2", "batch"} {
+		t.Run(pendingID, func(t *testing.T) {
+			dir, session := wstestutil.CanonicalTempDir(t), NewSessionID()
+			cmd := Command{Type: CmdUser, TurnID: "batch-turn", Text: "write files"}
+			store, _, err := OpenStore(dir, session, nil)
+			must(t, err)
+			defer store.Close()
+			must(t, store.appendBarrier(turnStartRecord{K: "turn_start", TurnID: cmd.TurnID, User: userItem(cmd.Text)}))
+			must(t, store.AppendResponse(&Response{ID: "committed", Output: []json.RawMessage{
+				json.RawMessage(callOf("batch", "do", `{"code":"write files"}`)),
+				json.RawMessage(callOf("empty", "do", `{"code":"unrecorded script"}`)),
+			}}))
+			expected := fmt.Sprintf("%x", sha256.Sum256([]byte("saved bytes")))
+			// Insert #10 before #2 and #1 so recovery must sort numerically.
+			for _, seq := range []int{10, 2, 1} {
+				path := filepath.Join(dir, fmt.Sprintf("file-%d", seq))
+				if seq == 1 {
+					must(t, os.WriteFile(path, []byte("saved bytes"), 0o600))
+				} else if seq == 10 {
+					must(t, os.WriteFile(path, []byte("changed since intent"), 0o600))
+				}
+				must(t, store.appendBarrier(fileIntentLine{K: "file_intent", CallID: fmt.Sprintf("batch#%d", seq),
+					Intent: &wsfs.FileIntent{Target: path, Expected: expected}}))
+			}
+			// These rows must never leak into the outer batch's output.
+			for _, id := range []string{"batch-other#1", "batch#invalid", "batch#0"} {
+				must(t, store.appendBarrier(fileIntentLine{K: "file_intent", CallID: id, Intent: &wsfs.FileIntent{Target: "unrelated"}}))
+			}
+			// A pending inner approval is not an outer replay request. Also
+			// refuse a legacy/forged outer approval row as a replay trigger.
+			must(t, store.appendBarrier(approvalLine{K: "approval_pending", CallID: pendingID}))
+			must(t, store.Close())
+			ws := &fakeWS{tools: []MCPTool{{Name: "do"}}}
+			prompts := 0
+			model := &scripted{steps: []func(context.Context, Request, StreamHandler) (*Response, error){reply(msgItem("done"))}}
+			a, err := New(Config{Dir: dir, Session: session, Endpoint: model, Authority: AuthorityWorkdirWrite, WS: ws,
+				Approve: func(context.Context, string, json.RawMessage) error { prompts++; return nil },
+			})
+			must(t, err)
+			defer a.Close()
+			// Compaction's separate replay must preserve this store's index.
+			replayed := a.store.(*Store)
+			before := replayed.innerFileIntents("batch")
+			_, _, err = replayed.replayCompaction(&compactArchive{})
+			must(t, err)
+			if !reflect.DeepEqual(before, replayed.innerFileIntents("batch")) {
+				t.Fatal("compaction replay changed inner recovery evidence")
+			}
+			ctx := context.Background()
+			must(t, a.runDurableTurn(ctx, ctx, cmd))
+			if len(ws.callNames()) != 0 || prompts != 0 {
+				t.Fatalf("replayed calls=%v prompts=%d", ws.callNames(), prompts)
+			}
+			requests := model.requests()
+			if len(requests) != 1 {
+				t.Fatalf("model continuations=%d", len(requests))
+			}
+			outputs := map[string]string{}
+			for _, raw := range requests[0].Input {
+				var item struct {
+					Type, Output string
+					CallID       string `json:"call_id"`
+				}
+				must(t, json.Unmarshal(raw, &item))
+				if item.Type == "function_call_output" {
+					outputs[item.CallID] = item.Output
+				}
+			}
+			want := "Recovered ws/do file mutations (the script was not run again):"
+			for _, row := range []struct {
+				seq     int
+				outcome string
+			}{{1, "applied"}, {2, "not applied"}, {10, "outcome unknown"}} {
+				want += fmt.Sprintf("\n- seq %d, path %q: %s", row.seq, filepath.Join(dir, fmt.Sprintf("file-%d", row.seq)), row.outcome)
+			}
+			if outputs["batch"] != want || !strings.Contains(outputs["empty"], "outcome is unknown") {
+				t.Fatalf("recovered outputs=%v, want batch=%q", outputs, want)
+			}
+		})
+	}
+}

@@ -467,6 +467,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.rec.HostPID = 0
 	c.rec.HolderSeq = 0
 	c.rec.ExecCutoverHolder = ""
+	c.rec.NativeReadsRemovedHolder = ""
 	c.rec.forgetMCP()
 	c.syncStateLocked()
 	c.mu.Unlock()

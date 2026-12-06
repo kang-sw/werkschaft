@@ -1,3 +1,4 @@
+import { mountStudioLayout } from "./layout.ts";
 import type { StudioAsset } from "./asset.ts";
 import { studioImageViewer } from "./image-viewer.ts";
 import { createStudioAuthoringController } from "./authoring-controller.ts";
@@ -10,17 +11,20 @@ import { recompileStudioAsset } from "./asset.ts";
 import { createStudioEchoGuard } from "./sync.ts";
 import type { StudioSaveScope } from "./save.ts";
 import { createStudioSaveQueue } from "./save.ts";
-import { extractNumericLiterals, formatASTPath } from "./numbers.ts";
-import { stepOptions } from "./ast.ts";
+import { collectWrappedOffsetTweaks, extractNumericLiterals, formatASTPath } from "./numbers.ts";
 import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
 import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
-import type { GizmoDrag, GizmoEdit, GizmoSlot } from "./gizmo.ts";
+import { createCuePreviewState } from "./cue-preview-time.ts";
+import type { GizmoDrag, GizmoEdit } from "./gizmo.ts";
+import { createSelectionController } from "./selection-controller.ts";
+import { createSelectionSync } from "./selection-sync.ts";
 import { createWorkspaceContext } from "./context.ts";
 import { mountStudioContextChip } from "./studio-context-chip.ts";
 import { createWorkspaceCaptureEvaluator } from "./workspace-capture.ts";
 import { mountStudioCapture } from "./capture-controller.ts";
 import type { StudioTweak } from "./context.ts";
 import { applyStudioPreview } from "./preview.ts";
+import { mountViewportShortcuts } from "./viewport-shortcuts.ts";
 import { openStudioEvents } from "./studio-events.ts";
 import { createStudioLoopMemory } from "./loop-memory.ts";
 import { renderStudioInspector, studioButton, studioNode, studioText } from "./inspector.ts";
@@ -30,6 +34,7 @@ import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
 import { SIM_PRESETS } from "./sm-presets.ts";
 import { createStageDriver, openForStage } from "./sm-stage-driver.ts";
 import { createIntentPlayer } from "./sm-stage-player.ts";
+import { createSentinelSeeder } from "./sentinel-seeding.ts";
 import { mountStudioDeck } from "./deck.ts";
 import { mountCalibrationStrip } from "./calibration-strip.ts";
 import { mountPackModals } from "./pack-modals.ts";
@@ -65,7 +70,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     selectedKey: () => state.selectedKey,
     seek(playTime, v2Total) {
       state.playTime = playTime; state.v2Total = v2Total;
-      rebindSelectionForPlayhead();
+      selectionSync.rebindPlayhead();
       if (!gesture) pose();
       S.evaluateCurrentPose();
     },
@@ -76,17 +81,28 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const simulator = mountStudioSimulator({ ...browserSimDeps(), player });
 
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
-  let selectedSlot: GizmoSlot = "target";
-  let selectedStep = -1, displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
+  const selectionController = createSelectionController();
+  let displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
   let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined, dragItem: StudioItem | undefined;
   let gestureStep: readonly unknown[] | undefined, gestureAtS = 0;
   let eventWork: Promise<void> = Promise.resolve();
   let initialTabApplied = false;
+  const cuePreview = createCuePreviewState();
   const gestureWaiters: (() => void)[] = [];
 
   const editable = () => S.isPackAuthorable(state.packInfo).ok;
   const packURL = () => "/api/companion/packs/" + encodeURIComponent(state.packInfo!.id);
   const current = () => S.getSelectedItem();
+  const getPreviewTime = (item: StudioItem, total: number): number => {
+    if (item !== current() || item.kind !== "clip-v2") return total;
+    const sel = selectionController.get();
+    return cuePreview.time(live(item), sel.kind === "cue" ? sel.stepIndex : -1, state.playTime, total, !!state.playing, gesture);
+  };
+  const selectionSync = createSelectionSync(S, selectionController, {
+    document: () => { const item = current(); return item?.kind === "clip-v2" ? live(item) : null; },
+    readOnly: () => current()?.kind !== "clip-v2" || !!current()?.readOnly,
+    repose: () => { if (selectionController.get().kind === "cue") cuePreview.activate(-1); S.evaluateCurrentPose(); pose(); },
+  });
   const showError = (error: unknown) => S.showBanner(message(error), {
     error: true, reload: !!(error && typeof error === "object" && "reload" in error && error.reload),
   });
@@ -130,16 +146,17 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     drawerUi.closePopovers();
     if (prev === "sm" && nextMode !== "sm") simulator.stop();
     state.drawerMode = nextMode;
+    if (prev === "calibration" && nextMode !== "calibration") selectionController.clear(false);
     inspectorPanel.sync();
     if (nextMode === "calibration") {
-      S.stage?.setAuthorGizmo?.(null);
+      pose();
       const target = state.calibrationTarget || "laptop";
       state.calibrationTarget = target;
       S.stage?.setCalibrationProp?.(target);
       calibrationStrip.sync();
       if (target !== "ci_badge") {
         if (state.propId === "none") S.setPropMode?.(target === "smartphone" ? "smartphone" : "laptop");
-        S.setGizmoMode?.("prop");
+        S.syncStageMode?.();
       } else {
         S.syncStageMode?.();
       }
@@ -182,27 +199,38 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     history.syncItemDirty(item);
     S.evaluateCurrentPose(); S.syncTopBar();
   }
-  const authoring = createStudioAuthoringController(S, { install, refresh, release, seek, changed: time });
-  const reporter = createWorkspaceContext(S, authoring, { selectedStep: () => selectedStep, tweaks, errors,
+  const authoring = createStudioAuthoringController(S, {
+    install, refresh, release, seek, changed: time,
+    rebindCue: selectionSync.rebindCue, gizmoView: selectionSync.view,
+    selected: () => { const s = selectionController.get(); return s.kind === "cue" && s.cueKey ? { cueKey: s.cueKey, stepIndex: s.stepIndex, slot: s.slot } : null; },
+    editTarget: () => selectionController.get().editTarget,
+  });
+  mountViewportShortcuts(S, selectionController, { seek, previous: authoring.actions.previous, next: authoring.actions.next, pose });
+  const live = (item: StudioItem) => authoring.getDocument() ?? item.clip;
+  const reporter = createWorkspaceContext(S, authoring, { selectedStep: () => selectionController.get().stepIndex, tweaks, errors,
     bound: () => !!state.packInfo && editable() && boundPack === state.packInfo.id });
   const chip = mountStudioContextChip(() => reporter.snapshot());
   const captures = mountStudioCapture(S, { replyId: () => studioReplyId,
     prepare: async () => { assertIdle(); await eventWork; await context(); },
     evaluator: () => createWorkspaceCaptureEvaluator(S, { refresh, pose }), captured: chip.captured, error: showError });
-  mountStudioToolbar(S, { transform: authoring.transform, pose: authoring.poseAction, key: authoring.key });
+  mountStudioToolbar(S, { selection: selectionController,
+    transform(mode, space) { if (selectionController.get().kind === "bone") authoring.transform(mode, space); pose(); },
+    pose: authoring.poseAction, key: authoring.key });
 
   function begin() {
     const item = current(); if (!item || item.readOnly) return;
     driver.manual(); simulator.stop();
     clearTimeout(saveTimer); gesture = true;
     gestureItem = item; gestureBase = item.clip ?? undefined;
-    gestureStep = selectedStep >= 0 ? item.clip?.steps[selectedStep] : undefined;
-    gestureAtS = Math.round(state.playTime * 1000) / 1000;
+    const baseDoc = live(item);
+    gestureStep = baseDoc?.steps[selectionController.get().stepIndex];
+    gestureAtS = (selectionController.get().editTarget === "source" ? selectionController.get().cueKey?.atS : undefined) ?? Math.round(state.playTime * 1000) / 1000;
     history.beginTx({ kind: "item", key: item.key });
     authoring.beginEdit();
   }
   function end() {
     if (!gesture) return;
+    gesture = false;
     authoring.endEdit();
     if (gestureBase && gestureItem?.clip) {
       const before = new Map(extractNumericLiterals(gestureBase).map(chip => [formatASTPath(chip.path), chip.value]));
@@ -210,11 +238,11 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         const path = formatASTPath(chip.path), previous = before.get(path);
         if (previous !== undefined && previous !== chip.value) tweaks.push({ path, before: previous, after: chip.value, at: new Date().toISOString() });
       }
-      recordWrappedOffsetTweaks(gestureItem.clip, gestureStep, gestureAtS);
+      tweaks.push(...collectWrappedOffsetTweaks(gestureItem.clip, gestureStep, gestureAtS, new Date().toISOString()));
       if (tweaks.length > 16) tweaks.splice(0, tweaks.length - 16);
     }
     gestureItem = undefined; gestureBase = undefined; gestureStep = undefined; gestureAtS = 0;
-    gesture = false; history.commitTx();
+    history.commitTx();
     gestureWaiters.splice(0).forEach(resolve => resolve()); S.syncTopBar();
     if (!displayedGroup) inspector();
     S.renderTimeline(); release();
@@ -258,45 +286,51 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   function inspector() {
     inspectorPanel.sync();
     authoring.sync();
-    const item = current(); if (!item?.clip || item.kind !== "clip-v2") return;
+    const item = current(), doc = item ? live(item) : null;
+    if (!doc || item?.kind !== "clip-v2") return;
     // Rebuilding mid-drag detaches the pointer-captured chip, so its pointerup never ends the gesture; end() re-renders.
     if (gesture) { displayedGroup = ""; return; }
-    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
-    renderStudioInspector(S.ui.inspBody, authoring.getDocument() ?? item.clip, group, !!item.readOnly,
-      baselines.get(item.key) ?? item.clip, item.description ?? "", !!item.expose_to_agent, {
+    const group = selectTimelineGroup(groupTimeline(doc), state.playTime);
+    renderStudioInspector(S.ui.inspBody, doc, group, !!item.readOnly,
+      baselines.get(item.key) ?? doc, item.description ?? "", !!item.expose_to_agent, {
         begin, end, source, error: showError,
-        cue(index, slot = "target") { S.stage?.selectAuthorBone?.(null); selectedStep = index; selectedSlot = slot; pose(); time(); },
+        cue(index, slot = "target") {
+          cuePreview.activate(index); selectionSync.selectCue(index, slot); S.evaluateCurrentPose(); pose(); time();
+        },
+        bone(name, stepIndex) {
+          cuePreview.activate(stepIndex ?? -1); selectionSync.selectBone(name); S.evaluateCurrentPose(); pose(); time();
+        },
         number(chip, value) {
           if (!item.clip || item.readOnly) return;
-          authoring.number(chip, value);
+          cuePreview.activate(chip.stepIndex); authoring.number(chip, value);
         },
         metadata: updateItemMetadata,
-      }, { compact: true });
+      }, { compact: true, selection: selectionController.get });
     displayedGroup = item.key + ":" + group?.atS;
     drawerUi.sync();
   }
 
-  function seek(at: number) {
+  function seek(at: number, previewCue = false) {
     state.playTime = state.v2Total = at; S.setPlaying(false);
-    rebindSelectionForPlayhead();
+    cuePreview.seek(-1, previewCue); selectionSync.rebindPlayhead();
     S.updateTimelineTimeReadout(current()?.v2Asset?.duration ?? 0); S.evaluateCurrentPose(); pose(); inspector();
   }
 
   function timeline() {
     authoring.sync();
     // A keyframe click seeks and refreshes Inspector contents without changing panel visibility.
-    renderAuthoringTimeline(S, at => { seek(at); }, authoring.retime, authoring.getLockedKeyframesSummary());
+    renderAuthoringTimeline(S, (at, previewCue) => { seek(at, !!previewCue); }, authoring.retime, authoring.getLockedKeyframesSummary());
   }
 
   function time() {
     authoring.sync();
     chip.sync();
-    const item = current();
-    if (item?.clip && item.kind === "clip-v2") {
-      const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
-      const previousStep = selectedStep;
-      rebindSelectionForPlayhead();
-      if (!gesture && previousStep !== selectedStep) pose();
+    const item = current(), doc = item ? live(item) : null;
+    const previousSelection = selectionController.get();
+    selectionSync.rebindPlayhead();
+    if (!gesture && previousSelection !== selectionController.get()) pose();
+    if (doc && item?.kind === "clip-v2") {
+      const group = selectTimelineGroup(groupTimeline(doc), state.playTime);
       if (!gesture && displayedGroup !== item.key + ":" + group?.atS) inspector();
     }
     if (!contextTimer) contextTimer = window.setTimeout(() => { contextTimer = 0; void context().catch(showError); }, 180);
@@ -322,70 +356,16 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   window.addEventListener("blur", () => agentControls.resetCloseArm());
 
   function pose() {
-    if (state.drawerMode === "calibration") { S.stage?.setAuthorGizmo(null); return; }
-    const item = current(); if (!item?.clip || item.kind !== "clip-v2") { S.stage?.setAuthorGizmo(null); return; }
-    if (gesture) return;
+    if (state.drawerMode !== "calibration" && gesture) return;
     authoring.sync();
-    if (S.stage?.getSelectedAuthorBone?.()) return;
-    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
-    if (!group?.cues.some(cue => cue.stepIndex === selectedStep)) selectedStep = group?.cues.find(cue => ["ik", "look", "hips", "prop"].includes(cue.opcode))?.stepIndex ?? -1;
-    if (selectedStep < 0) { S.stage?.setAuthorGizmo(null); return; }
-    const binding = bindGizmo(item.clip, selectedStep, selectedSlot);
-    S.stage?.setAuthorGizmo({ ...binding, ...(item.readOnly ? { mode: "readonly" as const } : {}) }, item.clip.steps[selectedStep]);
-  }
-
-  function rebindSelectionForPlayhead() {
-    const item = current();
-    if (!item?.clip || item.kind !== "clip-v2") { selectedStep = -1; return; }
-    const group = selectTimelineGroup(groupTimeline(item.clip), state.playTime);
-    if (selectedStep >= 0 && !group?.cues.some(cue => cue.stepIndex === selectedStep)) selectedStep = -1;
-  }
-
-  function cueIdentity(step: readonly unknown[]): string {
-    return JSON.stringify([step[0], step[1]]);
-  }
-
-  function recordWrappedOffsetTweaks(afterDocument: ClipV2Document, editedStep: readonly unknown[] | undefined, editedAtS: number) {
-    const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
-    const vector = (value: unknown): value is [number, number, number] => Array.isArray(value) && value.length === 3 &&
-      value.every(component => typeof component === "number" && Number.isFinite(component));
-    if (!editedStep) return;
-    const beforeOptions = stepOptions(editedStep);
-    const beforeOffset = beforeOptions?.value.offset;
-    if (!beforeOptions || !Object.hasOwn(beforeOptions.value, "offset")) return;
-    const identity = cueIdentity(editedStep);
-    const group = groupTimeline(afterDocument).find(candidate => candidate.atS === editedAtS);
-    const candidates = (group?.cues ?? []).filter(cue => {
-      const step = afterDocument.steps[cue.stepIndex];
-      const options = step ? stepOptions(step) : undefined;
-      const offset = options?.value.offset;
-      return !!step && cueIdentity(step) === identity && options && Object.hasOwn(options.value, "offset") &&
-        Array.isArray(offset) && offset[0] === "add" && offset.length === 3 && vector(offset[2]) && equal(offset[1], beforeOffset);
-    });
-    // writeCues removes every cue for this channel in the destination group,
-    // then inserts the one cue that was actually edited. Resolve that written
-    // cue directly; the source group's ordinal is not preserved.
-    const candidate = candidates[0];
-    if (!candidate) return;
-    const stepIndex = candidate.stepIndex;
-    const afterStep = afterDocument.steps[stepIndex]!;
-    const afterOptions = stepOptions(afterStep), afterOffset = afterOptions?.value.offset;
-    if (!afterOptions || !Object.hasOwn(afterOptions.value, "offset") || !Array.isArray(afterOffset) ||
-        afterOffset[0] !== "add" || afterOffset.length !== 3 || !vector(afterOffset[2]) || !equal(afterOffset[1], beforeOffset)) return;
-    // An existing trailing add keeps its AST paths, so the ordinary exact-path
-    // diff already records it; only a newly introduced wrapper needs fallback paths.
-    if (Array.isArray(beforeOffset) && beforeOffset[0] === "add" && beforeOffset.length === 3 && vector(beforeOffset[2])) return;
-    const offsetPath = ["steps", stepIndex, afterOptions.index, "offset"] as const;
-    afterOffset[2].forEach((value, index) => {
-      if (value !== 0) tweaks.push({ path: formatASTPath([...offsetPath, 2, index]), before: 0, after: value, at: new Date().toISOString() });
-    });
+    selectionSync.pose();
   }
 
   function selection() {
     authoring.sync();
     const manual = driver.manual(state.selectedKey);
     if (manual) simulator.stop();
-    const item = current(); selectedStep = -1; selectedSlot = "target";
+    const item = current(); selectionController.reset(); cuePreview.clear();
     drawerUi.resetDeleteArm();
     const unpackBtn = byId("studioUnpack");
     if (unpackBtn) unpackBtn.hidden = !editable() || !item?.stdRef;
@@ -551,6 +531,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (tab === "calibration") state.drawerMode = "calibration";
       else if (tab === "sm") state.drawerMode = "sm";
     }
+    layout.restoreTab();
     if (state.drawerMode === "calibration" || state.drawerMode === "sm") setDrawerMode(state.drawerMode);
     else { drawerUi.sync(); deck.render(); }
 
@@ -635,65 +616,15 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
   byId("studioUnpack")?.addEventListener("click", () => { void unpack(false).catch(showError); });
   byId("studioUnpackAll")?.addEventListener("click", () => { void unpack(true).catch(showError); });
-  let seedingSentinel = false;
-  (S as unknown as { seedSentinelFromStd?: (item: StudioItem) => Promise<boolean> }).seedSentinelFromStd = async item => {
-    if (!item || !state.packInfo || !editable() || seedingSentinel) return false;
-    const packId = state.packInfo.id;
-    const url = packURL();
-    const gen = packGeneration;
-    const stale = () => gen !== packGeneration || state.packInfo?.id !== packId;
-    const seeds = (globalThis as { window?: { WsCompanion?: { rigStudio?: { SENTINEL_STD_SEED?: Record<string, string> } } } })
-      .window?.WsCompanion?.rigStudio?.SENTINEL_STD_SEED;
-    const stdRef = seeds?.[item.key];
-    seedingSentinel = true;
-    try {
-      if (stdRef) {
-        await flush();
-        if (stale() || !editable()) return false;
-        const epoch = state.revEpoch ?? 0;
-        const result = await jsonRequest(url + "/clips-v2/unpack", {
-          refs: [stdRef],
-          sentinel: item.key,
-          overwrite: false,
-        });
-        if (stale()) return false;
-        const skipped = Array.isArray(result.skipped)
-          ? result.skipped as Array<{ ref?: string; key?: string; reason?: string }>
-          : [];
-        const unpacked = Array.isArray(result.unpacked) ? result.unpacked.map(String) : [];
-        if (skipped.length > 0) {
-          throw new Error(String(skipped[0]?.reason || "Sentinel seed skipped"));
-        }
-        if (!unpacked.includes(item.key)) {
-          throw new Error("Sentinel override was not unpacked: " + item.key);
-        }
-        const nextRev = (result.pack as { rev?: string } | undefined)?.rev;
-        if (nextRev && (state.revEpoch ?? 0) === epoch) {
-          state.rev = nextRev;
-          state.revEpoch = epoch + 1;
-        }
-        await reconcile();
-        if (stale()) return false;
-        await S.selectClip(item.key, { focusTimeline: true });
-        if (stale()) return false;
-        setDrawerMode("timeline-v2");
-        deck.flashItem(item.key);
-        S.notifyBroadcast?.();
-        return true;
-      }
-      await createNewV2(item.key);
-      return !stale();
-    } catch (error) {
-      if (!stale()) showError(error);
-      return false;
-    } finally {
-      seedingSentinel = false;
-    }
-  };
+  const seedSentinelFromStd = createSentinelSeeder({
+    S, editable, packURL, getGeneration: () => packGeneration, flush, reconcile, setDrawerMode,
+    createNewV2: key => createNewV2(key), flashItem: key => deck.flashItem(key), onError: showError,
+  });
+  (S as unknown as { seedSentinelFromStd?: (item: StudioItem) => Promise<boolean> }).seedSentinelFromStd = seedSentinelFromStd;
 
   const hostAction = createStudioHostActions(S, {
     previewStd, drawer: setDrawerMode, seek,
-    cue(step, slot) { S.stage?.selectAuthorBone?.(null); selectedStep = step; selectedSlot = slot; pose(); inspector(); },
+    cue(step, slot) { selectionSync.selectCue(step, slot); pose(); inspector(); },
     calibration: target => calibrationStrip.selectTarget(target),
     simulator: (event, label) => {
       simulator.focusEvent(event, label);
@@ -731,10 +662,18 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   });
 
   mountStudioChatPane();
+  const layout = mountStudioLayout(document, state.boot.initialTab);
 
   return {
     pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,
+    getSelection: selectionController.get,
+    gizmoSelect(pick) {
+      if (pick.kind === "cue") cuePreview.activate(-1);
+      selectionSync.pick(pick); S.evaluateCurrentPose(); pose();
+    },
     getPreviewAsset: authoring.getPreviewAsset,
+    getPreviewTime,
+    clearPreviewCue: cuePreview.clear,
     getDraftPoseState: authoring.getDraftPoseState,
     getLockedKeyframesSummary: authoring.getLockedKeyframesSummary,
     get selected_bone() { return authoring.selected_bone; },
@@ -751,9 +690,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (target === "laptop" || target === "smartphone" || target === "ci_badge") {
         setDrawerMode("calibration");
         calibrationStrip.selectTarget(target);
-      } else if (target === "ik" || target === "pole" || target === "look" || target === "prop") {
-        S.stage?.selectAuthorBone?.(null);
-        S.setGizmoMode?.(target);
+      } else if (["ik", "pole", "look", "prop", "hips"].includes(target) && selectionSync.selectTarget(target)) {
+        cuePreview.activate(-1); S.evaluateCurrentPose(); pose();
       }
     },
     focusSmEvent(eventId?: string, stateLabel?: string) {
@@ -779,18 +717,22 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (!dragging && item && current() !== item) {
         drag = undefined; dragItem = undefined; authoring.boneDrag(false); authoring.clear("selection"); end(); pose(); return;
       }
-      const bone = dragging ? authoring.boneDrag(true) : !!S.stage?.getSelectedAuthorBone?.();
-      if (!item?.clip || item.readOnly || (dragging && selectedStep < 0 && !bone)) return;
+      selectionSync.syncBone();
+      const bone = dragging ? authoring.boneDrag(true) : selectionController.get().kind === "bone";
+      if (!item?.clip || item.readOnly || (dragging && !bone && !selectionSync.canDragCue())) return;
       if (dragging) {
         dragItem = item;
         if (!bone) {
           const doc = authoring.getDocument() ?? item.clip;
-          const binding = bindGizmo(doc, selectedStep, selectedSlot);
-          drag = createGizmoDrag(doc, selectedStep, selectedSlot, S.stage?.getAuthorBasis(binding));
+          const { stepIndex, slot } = selectionController.get();
+          cuePreview.activate(stepIndex);
+          if (cuePreview.stepNeedsEval(doc, stepIndex, state.playTime)) S.evaluateCurrentPose();
+          const binding = bindGizmo(doc, stepIndex, slot);
+          drag = createGizmoDrag(doc, stepIndex, slot, S.stage?.getAuthorBasis(binding));
         }
         lastEdit = undefined; begin();
       } else {
-        if (drag && lastEdit) { const result = drag.finish(lastEdit); if (result.ok) authoring.previewCueDocument(result.document, selectedStep); else showError(result.error); }
+        if (drag && lastEdit) { const result = drag.finish(lastEdit); if (result.ok) authoring.previewCueDocument(result.document, drag.binding.stepIndex); else showError(result.error); }
         authoring.boneDrag(false);
         drag = undefined; dragItem = undefined; end(); pose();
       }
@@ -800,9 +742,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (item && current() !== item) { authoring.clear("selection"); return; }
       if (authoring.boneMove()) return;
       const edit = S.stage?.getAuthorEdit();
-      if (!item || !drag || !edit) return;
+      if (!item || !drag || !edit || !selectionSync.canDragCue()) return;
       lastEdit = edit; const result = drag.preview(edit);
-      if (result.ok) authoring.previewCueDocument(result.document, selectedStep); else showError(result.error);
+      if (result.ok) authoring.previewCueDocument(result.document, drag.binding.stepIndex); else showError(result.error);
     },
   };
 }

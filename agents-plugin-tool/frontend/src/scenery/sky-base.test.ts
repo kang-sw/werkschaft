@@ -152,7 +152,7 @@ test('compact profile controls targets, noise mip allocation and precipitation i
     const { gl, calls } = fakeGL();
     const sky = createSkyBase(gl, { profile: id, weather: 'rain' });
     const profile = sky.getProfile();
-    const sizes = profile.layers.map(l => [l.w, l.h]).concat([[profile.shadowSize, profile.shadowSize]]);
+    const sizes = profile.layers.filter((_, i) => i !== 2).map(l => [l.w, l.h]).concat([[profile.shadowSize, profile.shadowSize]]);
     assert.deepEqual(calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)), sizes.flatMap(size => Array(4).fill(size)));
     const noise = calls.find(c => c.name === 'texStorage3D')!;
     assert.deepEqual(noise.args, [gl.TEXTURE_3D, id === 'full' ? 7 : 6, gl.RGBA8, profile.noiseSize, profile.noiseSize, profile.noiseSize]);
@@ -289,11 +289,11 @@ test('burst and fade budgets settle fairly, style transitions converge and runti
   sky.setRuntimeBlend(evaluateRuntimeBlend(new Date(2024, 0, 15, 12), 42));
   assert.equal(sky.isTransitioning(), true);
   sky.stepBake(0, 0);
-  assert.equal(sky.getDebugInfo().bakePxThisFrame, 4 * 64 * 32 + 32 * 32);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 3 * 64 * 32 + 32 * 32);
   assert.equal(sky.isTransitioning(), true);
   calls.length = 0;
   sky.stepBake(0.1, 0.1);
-  assert.equal(calls.filter(c => c.name === 'drawArrays' && !uniforms.get(c.program!)!.includes('uMix')).length, 5);
+  assert.equal(calls.filter(c => c.name === 'drawArrays' && !uniforms.get(c.program!)!.includes('uMix')).length, 4);
   assert.equal(calls.filter(c => c.name === 'drawArrays' && uniforms.get(c.program!)!.includes('uMix')).length, 2);
   assert.equal(sky.isTransitioning(), true);
   settle(sky);
@@ -316,11 +316,11 @@ test('compact warm previews amortize one unit per update while cold previews fil
   const { gl } = fakeGL();
   const sky = createSkyBase(gl, { profile: 'rail-compact', morphTickMode: 'off' });
   sky.stepBake(0, 0);
-  assert.equal(sky.getDebugInfo().bakePxThisFrame, sky.getProfile().layers.reduce((sum, l) => sum + l.w * l.h, 128 * 128));
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, sky.getProfile().layers.filter((_, i) => i !== 2).reduce((sum, l) => sum + l.w * l.h, 128 * 128));
   assert.ok(sky.getDebugInfo().layerTextures.every(Boolean));
   sky.setSeed(89);
-  const sizes = sky.getProfile().layers.map(l => l.w * l.h).concat(128 * 128);
-  for (let i = 0; i < 5; i++) {
+  const sizes = sky.getProfile().layers.filter((_, i) => i !== 2).map(l => l.w * l.h).concat(128 * 128);
+  for (let i = 0; i < 4; i++) {
     sky.stepBake(0.1, i);
     assert.equal(sky.getDebugInfo().bakePxThisFrame, sizes[i]);
     assert.equal(sky.isTransitioning(), true);
@@ -354,7 +354,7 @@ test('ambient slow morph promotion does not hold isTransitioning true during cal
 
 test('cirrus-only profile disables procedural low cloud deck in compositor even under overcast/rain', () => {
   assert.ok(SNIPPET_UNIFORMS.includes('uCloudDeckEnabled'));
-  assert.match(SKY_BASE_GLSL, /float deckPresence\s*=\s*uCloudDeckEnabled\s*\*/);
+  assert.doesNotMatch(SKY_BASE_GLSL, /deckPresence|deckAlpha/);
 
   const cirrusGL = fakeGL();
   const cirrusSky = createSkyBase(cirrusGL.gl, { profile: 'rail-compact', enabledLayers: ['cirrus'] });
@@ -379,4 +379,18 @@ test('cirrus-only profile disables procedural low cloud deck in compositor even 
   const groundDeckCall = groundGL.calls.find(c => c.name === 'uniform1f' && uniformName(c) === 'uCloudDeckEnabled');
   assert.equal(groundDeckCall?.args[1], 1);
   groundSky.dispose();
+});
+
+test('unified volume preserves sampler API while allocating no Bank targets', () => {
+  const {gl, calls} = fakeGL();
+  const sky = createSkyBase(gl, {morphTickMode: 'fast', coverage: 0.95});
+  assert.deepEqual(sky.getProfile().enabledMask, [true, true, true, true, true]);
+  assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 16);
+  sky.stepBake(0, 0);
+  assert.ok(calls.some(c => c.name === 'uniform1f'
+    && (c.args[0] as {name: string})?.name === 'uSculpt' && c.args[1] === 1));
+  for (let i = 0; i < 100; i++) sky.stepBake(0.1, i * 0.1);
+  assert.equal(sky.bindSamplers(gl, {} as WebGLProgram), 5);
+  assert.equal(sky.getDebugInfo().layerTextures.length, 4);
+  sky.dispose();
 });

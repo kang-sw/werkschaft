@@ -20,7 +20,7 @@ export const LAYERS = [
   { name: 'cirrus', w: 1024, h: 256, periodDeg: 240, el: [0.0, 1.32], sweep: 0.14, phaseGain: 0.45, texelRad: 0.0040 },
   { name: 'hero', w: 2048, h: 512, periodDeg: 240, el: [-0.035, 0.88], sweep: 0.32, phaseGain: 1.0, texelRad: 0.0017 },
   { name: 'bank', w: 2048, h: 512, periodDeg: 240, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1.0, texelRad: 0.0017 },
-  { name: 'near', w: 1024, h: 256, periodDeg: 240, el: [-0.03, 0.98], sweep: 1.22, phaseGain: 0.5, texelRad: 0.0033 },
+  { name: 'near', w: 1024, h: 256, periodDeg: 360, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 0.0033 },
 ] as SkyLayer[];
 for (const L of LAYERS) L.period = L.periodDeg * DEG;
 
@@ -43,8 +43,8 @@ precision highp sampler2D;
 
 uniform sampler2D uCloudLayer0;   // far cirrus
 uniform sampler2D uCloudLayer1;   // hero cumulonimbus
-uniform sampler2D uCloudLayer2;   // mid-field cumulus bank
-uniform sampler2D uCloudLayer3;   // near puffs
+uniform sampler2D uCloudLayer2;   // reserved legacy Bank slot
+uniform sampler2D uCloudLayer3;   // unified volumetric clouds
 uniform sampler2D uCloudShadowMap;
 
 uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
@@ -158,39 +158,18 @@ vec3 cloudSkyGradient(vec3 d, float mu) {
   return col;
 }
 
-float skyHash2(vec2 p) {
-  uvec2 q = uvec2(ivec2(floor(p)) + ivec2(16777216)) * uvec2(1597334673u, 3812015801u);
-  uint n = (q.x ^ q.y) * 1597334673u;
-  return float(n >> 8u) * (1.0 / 16777216.0);
-}
-float skyNoise2(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = p - i;
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(skyHash2(i), skyHash2(i + vec2(1.0, 0.0)), u.x),
-             mix(skyHash2(i + vec2(0.0, 1.0)), skyHash2(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-float skyFbm2(vec2 p) {
-  float s = 0.0, a = 0.5;
-  for (int i = 0; i < 3; ++i) {
-    s += a * skyNoise2(p);
-    p = mat2(0.80, -0.60, 0.60, 0.80) * p * 2.04 + vec2(13.7, 29.1);
-    a *= 0.5;
-  }
-  return s;
-}
-
 vec4 cloudLayerFetch(int i, vec2 uv) {
   if (i == 0) return textureLod(uCloudLayer0, uv, 0.0);
   if (i == 1) return textureLod(uCloudLayer1, uv, 0.0);
-  if (i == 2) return textureLod(uCloudLayer2, uv, 0.0);
+  if (i == 2) return vec4(0.0);
   return textureLod(uCloudLayer3, uv, 0.0);
 }
 
 vec4 cloudLayerSample(int i, float az, float el) {
   float el0 = CLOUD_LAYER_EL0[i];
   float v = (el - el0) / (CLOUD_LAYER_EL1[i] - el0);
-  if (v <= 0.0 || v >= 1.0) return vec4(0.0);
+  if (v <= 0.0 || (v >= 1.0 && i != 3)) return vec4(0.0);
+  if (i == 3) v = min(v, 1.0 - 0.5 / float(textureSize(uCloudLayer3, 0).y));
   float period = CLOUD_LAYER_PERIOD[i];
   float u = fract(az / period + 0.5 + uLayerShift[i]);
   vec4 s = cloudLayerFetch(i, vec2(u, v));
@@ -203,6 +182,7 @@ vec4 cloudLayerSample(int i, float az, float el) {
 }
 
 vec3 cloudShade(vec4 s, float phase, float silver, float gain) {
+  float sculptLight = smoothstep(0.50, 0.95, uCloudMacro.x);
   float realW = uStyleWeights.x;
   float dramW = uStyleWeights.y;
   float paintW = uStyleWeights.z;
@@ -211,16 +191,17 @@ vec3 cloudShade(vec4 s, float phase, float silver, float gain) {
   // Dramatic deepens cloud undersides and sharpens sunlit crests; Painterly lifts warm bounce & silver rims.
   vec3 ambBot = uCloudAmbBottom * (0.95 * realW + 0.56 * dramW + 1.18 * paintW);
   vec3 ambTop = uCloudAmbTop * (0.96 * realW + 0.88 * dramW + 1.12 * paintW);
+  ambBot *= mix(vec3(1.0), vec3(0.52, 0.65, 0.85), sculptLight);
   vec3 amb = mix(ambBot, ambTop, g) * (0.62 + 0.38 * g)
            + uCloudBounce * ((1.0 - g) * (1.0 - g)) * (0.9 * realW + 0.65 * dramW + 1.35 * paintW);
 
   float ph = mix(0.42, phase, gain);
   // Soft-compress extreme forward-scattering spikes near the sun so sunset clouds keep sculpted golden relief instead of clipping flat white.
   ph = ph / (1.0 + 0.28 * max(ph, 0.0));
-  float sunBoost = (0.90 * realW + 1.16 * dramW + 1.04 * paintW) * mix(1.0, 0.36, uAtmosphereExt.y);
+  float sunBoost = (0.90 * realW + 1.16 * dramW + 1.04 * paintW) * mix(1.0, mix(0.36, 0.92, sculptLight), uAtmosphereExt.y);
   float direct = s.r * (0.52 + 0.96 * ph) * sunBoost;
   direct = mix(direct, pow(max(direct, 0.0), 1.14) * 1.10, dramW);
-  float rimTerm = s.b * (silver * gain) * (0.68 * realW + 1.08 * dramW + 1.45 * paintW) * mix(1.0, 0.32, uAtmosphereExt.y);
+  float rimTerm = s.b * (silver * gain) * (0.68 * realW + 1.08 * dramW + 1.45 * paintW) * mix(1.0, mix(0.32, 0.85, sculptLight), uAtmosphereExt.y);
   rimTerm = rimTerm / (1.0 + 0.45 * max(rimTerm, 0.0));
   vec3 sunTint = mix(uCloudSunColor, uCloudSunColor * vec3(1.04, 1.00, 0.93), paintW);
   return sunTint * (direct + rimTerm) + amb * s.a;
@@ -231,85 +212,22 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
   vec3 d = dir * inversesqrt(max(dot(dir, dir), 1e-12));
   float mu = dot(d, uSunDir);
   vec3 col = cloudSkyGradient(d, mu);
-  if (uCloudsEnabled < 0.5 || d.y <= -0.0299 || abs(d.y) > 0.9995) return vec4(col, 0.0);
+  if (uCloudsEnabled < 0.5 || d.y <= -0.0299) return vec4(col, 0.0);
   float el = asin(clamp(d.y, -1.0, 1.0));
-  float az = atan(d.x, -d.z);
+  float az = length(d.xz) < 1e-5 ? 0.0 : atan(d.x, -d.z);
   float phase = 0.72 * cloudHg(mu, 0.72) * uCloudLook.x + 0.28 * cloudHg(mu, -0.25);
   float silver = 0.045 * uCloudLook.x * cloudHg(mu, 0.83);
   float T = 1.0;
   float ovc = uAtmosphereExt.y;
-  float cov = uCloudMacro.x;
-  float deckBoost = uCloudMacro.y;
-  // Seeded domain-warped 3D-lit macro cloud-continent ceiling:
-  // - Low coverage: transparent (pure azure + sculpted isolated clouds).
-  // - High coverage (0.75-1.0) or sky_sea_deck/overcast: broad billowing cloud continents with bright silver-lined crevices & sunlit breaks.
-  float covDeck = smoothstep(0.42, 0.96, cov);
-  float deckPresence = uCloudDeckEnabled * clamp(covDeck * 0.96 + deckBoost * (0.28 + 0.58 * cov) + ovc * 0.92, 0.0, 1.0);
-  if (deckPresence > 0.01 && d.y > -0.02) {
-    float dy = max(d.y, 0.042);
-    vec2 domeP = d.xz / (dy + 0.15) * 1.24 - uWindVec.xy * (uWindVec.w * 0.0014) + uCloudMacro.zw;
-    vec2 warp = vec2(
-      skyFbm2(domeP * 0.55 + vec2(4.1, -3.3)),
-      skyFbm2(domeP * 0.55 + vec2(-6.7, 8.2))
-    ) - 0.5;
-    float macroM = skyFbm2(domeP * 0.92 + warp * 0.98);
-    float midM = skyFbm2(domeP * 2.55 - warp * 0.62 + vec2(11.4, -7.8));
-    float fineM = skyNoise2(domeP * 6.4 + warp * 0.35 + vec2(-3.2, 14.1));
-    float billow = clamp(macroM * 0.54 + midM * 0.33 + fineM * 0.13, 0.0, 1.0);
-
-    // Lower threshold smoothly as coverage rises so cloud continents coalesce wall-to-wall while keeping sculpted sunlit breaks!
-    float fillDrive = clamp(cov * 0.80 + deckBoost * 0.22 + ovc * 0.40, 0.0, 1.0);
-    float thresh = mix(0.62, mix(0.24, 0.11, ovc), fillDrive);
-    float softEdge = mix(0.20, 0.15, ovc);
-    float mask = smoothstep(thresh, thresh + softEdge, billow);
-    float deckAlpha = clamp(mask * deckPresence * smoothstep(-0.02, 0.055, d.y), 0.0, mix(0.95, 0.98, ovc));
-
-    // Analytic 3D sun-direction gradient lighting across cloud continents (creamy sunlit crests vs cool shadowed bellies).
-    vec2 sunStep = uSunDir.xz * 0.22;
-    float billowSun = skyFbm2((domeP + sunStep) * 0.92 + warp * 0.98) * 0.58
-                    + skyFbm2((domeP + sunStep) * 2.55 - warp * 0.62 + vec2(11.4, -7.8)) * 0.42;
-    float slopeLit = clamp(0.46 + (billow - billowSun) * 6.2, 0.0, 1.0);
-    float thickness = smoothstep(thresh, min(0.95, thresh + 0.42), billow);
-    float dramW = uStyleWeights.y;
-    float paintW = uStyleWeights.z;
-
-    vec3 ambBot = uCloudAmbBottom * (0.86 + 0.22 * paintW - 0.30 * dramW);
-    vec3 ambTop = uCloudAmbTop * (1.12 + 0.16 * paintW);
-    vec3 deckCol = mix(ambBot, ambTop, mix(0.18, 0.96, slopeLit * (1.0 - thickness * 0.38)));
-
-    // Direct sunlit billows on top/facing flanks (compressed softly so bright clouds never clip flat white).
-    float directAmt = (0.22 + 0.78 * slopeLit) * (0.34 + 0.66 * (1.0 - thickness * 0.46)) * mix(1.0, 0.28, ovc);
-    float phSoft = phase / (1.0 + 0.35 * max(phase, 0.0));
-    deckCol += uCloudSunColor * (directAmt * (0.42 + 0.32 * phSoft) * (0.95 + 0.24 * dramW));
-
-    // Luminous silver-lined crevices & backlit sunlit breaks along cloud edges!
-    float crevice = smoothstep(thresh - 0.03, thresh + 0.09, billow)
-                  * (1.0 - smoothstep(thresh + 0.09, thresh + 0.26, billow));
-    float backRim = 0.48 + 1.35 * pow(max(mu, 0.0), 3.0) + 0.24 * cloudHg(mu, 0.66);
-    backRim = backRim / (1.0 + 0.38 * backRim);
-    deckCol += uCloudSunColor * (crevice * backRim * mix(0.88, 0.18, ovc) * (0.95 + 0.25 * paintW + 0.20 * dramW));
-
-    // Soft diffused sun patch peeking subtly through thinner cloud strata in overcast.
-    float sunGlowPatch = pow(max(mu, 0.0), 4.0) * (1.0 - ovc * 0.62) * 0.34;
-    deckCol += uCloudSunColor * (sunGlowPatch * (0.4 + 0.6 * billow) * ovc);
-
-    // Sheet-lightning glow illuminating storm cloud bellies from within!
-    float flash = uWeatherEnv.w;
-    if (flash > 0.001) {
-      float flashFocus = exp(-length(d.xz - vec2(0.18, -0.88)) * 2.4) * smoothstep(0.02, 0.32, d.y);
-      deckCol += vec3(0.75, 0.86, 1.15) * (flash * (0.55 + 1.45 * flashFocus) * (0.45 + 0.55 * billow));
-    }
-    deckCol = mix(deckCol, uCloudHaze, exp(-max(d.y, 0.0) * 10.5) * 0.68);
-    col = mix(col, deckCol, deckAlpha);
-    T *= (1.0 - deckAlpha * 0.85);
-  }
+  float sculpt = smoothstep(0.50, 0.95, uCloudMacro.x);
 
   for (int i = 0; i < 4; ++i) {
+    if (i == 2) continue;
     vec4 s = cloudLayerSample(i, az, el);
     if (s.a <= 1e-4) continue;
     // Soften discrete cumulus lobes into the continuous stratocumulus ceiling during heavy overcast/rain/snow.
     float layerFade = mix(1.0, i == 0 ? mix(0.85, 0.25, uCloudDeckEnabled) : 0.62, ovc);
-    s *= layerFade;
+    s *= mix(layerFade, 1.0, sculpt);
     vec3 cs = cloudShade(s, phase, silver, CLOUD_LAYER_PHASE[i]);
     if (uWeatherEnv.w > 0.001) {
       cs += vec3(0.55, 0.68, 0.95) * (uWeatherEnv.w * (0.35 + 0.65 * s.b) * s.a);

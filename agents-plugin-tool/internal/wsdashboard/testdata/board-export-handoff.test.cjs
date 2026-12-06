@@ -370,6 +370,7 @@ function createHarness(opts = {}) {
   };
   sandbox.window = win;
   win.document = doc;
+  sandbox.onSessionReset = () => {};
   vm.createContext(sandbox);
 
   const boardSrc = [

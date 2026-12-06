@@ -126,7 +126,7 @@ func writeEntryJournaled(dir string, entry Entry, journal bool) (string, error) 
 		commit = wsstate.AtomicReplaceFile
 	}
 	err = commit(tmpPath, filepath.Join(dir, name))
-	bumpNames()
+	InvalidateNames(dir)
 	if err != nil {
 		// Keep the stage if removing the journal fails: recovery must still
 		// recognize this as an uncommitted send.

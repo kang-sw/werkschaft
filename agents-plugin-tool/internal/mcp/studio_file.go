@@ -67,5 +67,13 @@ func (s *Server) callStudioFile(id json.RawMessage, name string, args map[string
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 	}
-	return toolTextResponse(id, name+": done", nil)
+	// Refresh the Studio pack snapshot synchronously so same-turn inspect and
+	// preview calls observe renamed or deleted clips right away.
+	var note string
+	if replyID, err := s.studioReplyID(); err == nil {
+		if syncErr := s.studio.NotifyCompanionStudioFiles(replyID); syncErr != nil {
+			note = fmt.Sprintf("\nstudio refresh note: %v", syncErr)
+		}
+	}
+	return toolTextResponse(id, name+": done"+note, nil)
 }

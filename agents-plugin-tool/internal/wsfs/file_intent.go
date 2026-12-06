@@ -14,11 +14,22 @@ import (
 	"path/filepath"
 )
 
+// FileCallOuter identifies the outer ws/do invocation of an inner file call.
+// It is set only for an inner ws/do call, whose FileCall.ID is
+// Outer.ID + "#" + strconv.Itoa(Outer.Seq). Script is the outer ws/do code
+// shown by the single approval prompt.
+type FileCallOuter struct {
+	ID     string
+	Seq    int
+	Script string
+}
+
 // FileCall correlates the daemon's recovery evidence with the model request
 // that authorized the mutation. Only the intent is retained on disk.
 type FileCall struct {
 	ID, Tool  string
 	Arguments json.RawMessage
+	Outer     *FileCallOuter
 	Authority Authority
 	Intent    FileIntent
 }
@@ -30,6 +41,11 @@ type FileWriteSession struct {
 	Root, Cwd        string
 	Authority        Authority
 	CurrentAuthority func() Authority
+	// PerCallAuthority resolves an external hosted lead's level on each call,
+	// without opting into CurrentAuthority's read-tool or permission projection.
+	// With hold=true it resolves under the permission-slot admission read lock
+	// and returns its release; with hold=false the release is a no-op.
+	PerCallAuthority func(hold bool) (Authority, func())
 	// LiveAuthority is set when the harness applies mode changes in the current process.
 	LiveAuthority bool
 	// HoldAuthority orders preparation and mutation against posture changes.
@@ -63,6 +79,11 @@ func (s *FileWriteSession) CurrentGrants() CapabilityGrants {
 // AuthorityForCall snapshots the permission level to pin for one file operation.
 func (s *FileWriteSession) AuthorityForCall() Authority {
 	if s.CurrentAuthority == nil {
+		if s.PerCallAuthority != nil {
+			level, release := s.PerCallAuthority(false)
+			release()
+			return level
+		}
 		return s.Authority
 	}
 	current := s.CurrentAuthority()

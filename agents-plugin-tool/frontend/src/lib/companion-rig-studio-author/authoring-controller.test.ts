@@ -38,7 +38,7 @@ type History = StudioBridge["history"] & {
 };
 const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
 
-async function controllerFixture() {
+async function controllerFixture(editTarget: "source" | "playhead" = "source") {
   const nodes: PanelNode[] = [];
   const roots = new Map(["studioInspectorPane", "studioDrawer", "studioInspectorProperties", "btnAddKey", "btnLockKey"].map(id => {
     const node = new PanelNode(); node.id = id; nodes.push(node); return [id, node] as const;
@@ -90,7 +90,7 @@ async function controllerFixture() {
     },
   } as unknown as StudioBridge;
   const controller = createStudioAuthoringController(bridge, {
-    install, refresh() { controller.sync(); }, release() { releases++; },
+    editTarget: () => editTarget, install, refresh() { controller.sync(); }, release() { releases++; },
     seek(atS) { seeks.push(atS); state.playTime = atS; controller.sync(); },
   });
   history.recordSavedItem(get()); controller.sync();
@@ -163,8 +163,8 @@ test("Auto-Key bone gesture coalesces multiple pointer updates into the caller's
   assert.equal(f.counters().installs, 1);
   assert.equal(f.controller.getDraftPoseState().dirty, false);
   assert.equal(f.controller.getDraftPoseState().auto_key, true);
-  const head = readKeyframes(f.get().clip!).find(frame => frame.atS === 0)!.steps.find(step => step[0] === "bone");
-  assert.equal(head?.[2], 90);
+  const head = readKeyframes(f.get().clip!).find(frame => frame.atS === 0)!.steps.find(step => step[0] === "pose");
+  assert.equal((head?.[1] as HumanoidPose).head?.[0], 90);
   f.undo(); assert.equal(JSON.stringify(f.get().clip), before);
 });
 
@@ -330,7 +330,8 @@ test("workspace remembers an OFF partial loop through a Key mutation and classic
   const partial: ClipV2Document = { ...original.clip!, loop: [.5, 1.5] };
   original.v2Asset = recompileStudioAsset(original.v2Asset!, partial);
   original.clip = original.v2Asset.document;
-  f.S.stage!.getHumanoidPose = () => ({ head: [10, 20, 30] });
+  f.S.stage!.getSelectedAuthorBone = () => "head";
+  f.S.stage!.getAuthorBoneEdit = () => ({ bone: "head", rotation: [10, 20, 30] });
   f.workspace.toggleLoop!();
   assert.equal(f.get().clip!.loop, false);
   f.workspace.commitDraftPose!();
@@ -393,16 +394,16 @@ test("repeated hips bone-drag updates replace spatial cues and commit exactly on
     assert.equal(f.controller.boneMove(), true);
     const steps = readKeyframes(f.controller.getDocument()!).find(frame => frame.atS === 0)!.steps;
     assert.equal(steps.filter(step => step[0] === "hips").length, 1);
-    assert.equal(steps.filter(step => step[0] === "bone" && step[1] === "hips").length, 1);
+    assert.equal(steps.filter(step => step[0] === "pose" && (step[1] as HumanoidPose).hips).length, 1);
     engine.validateClipV2(JSON.stringify(f.controller.getDocument()));
     assert.equal(JSON.stringify(f.get().clip), before, "pointer previews leave committed bytes intact");
   }
   f.controller.endEdit(); f.controller.boneDrag(false); f.history.commitTx();
   const steps = readKeyframes(f.get().clip!).find(frame => frame.atS === 0)!.steps;
   assert.equal(steps.filter(step => step[0] === "hips").length, 1);
-  assert.equal(steps.filter(step => step[0] === "bone").length, 1);
+  assert.equal(steps.filter(step => step[0] === "pose").length, 1);
   assert.deepEqual(json(steps.find(step => step[0] === "hips")), ["hips", [.3, .2, .3], { dur: 0 }]);
-  assert.deepEqual(json(steps.find(step => step[0] === "bone")), ["bone", "hips", 30, 20, 30, { dur: 0 }]);
+  assert.deepEqual(json((steps.find(step => step[0] === "pose")![1] as HumanoidPose).hips), [30, 20, 30]);
   engine.validateClipV2(JSON.stringify(f.get().clip));
   assert.equal(f.history.getDebugState().undoCount, 1);
   assert.equal(f.counters().installs, 1);
@@ -444,14 +445,12 @@ test("pose copy/paste, mirror and selected/full reset preserve normalized hips v
   f.pose(mirrored); hips = [-.2, .3, .4];
   f.actions.selectBone("head"); action("reset");
   assert.deepEqual(offset(), [-.2, .3, .4], "resetting a non-hips bone preserves translation");
-  assert.deepEqual(json(steps().find(step => step[0] === "bone" && step[1] === "head")),
-    ["bone", "head", 0, 0, 0, { dur: 0 }]);
+  assert.deepEqual(json((steps().find(step => step[0] === "pose")![1] as HumanoidPose).head), [0, 0, 0]);
   const remainingPose = steps().find(step => step[0] === "pose")![1] as HumanoidPose;
   assert.deepEqual(remainingPose.hips, [5, -6, -7], "non-hips reset preserves other rotations");
   f.actions.selectBone("hips"); action("reset");
   assert.deepEqual(offset(), [0, 0, 0], "selected hips reset clears translation");
-  assert.deepEqual(json(steps().find(step => step[0] === "bone" && step[1] === "hips")),
-    ["bone", "hips", 0, 0, 0, { dur: 0 }]);
+  assert.deepEqual(json((steps().find(step => step[0] === "pose")![1] as HumanoidPose).hips), [0, 0, 0]);
   f.pose(copiedPose); hips = [.5, .6, .7]; f.actions.selectBone(null);
   action("reset");
   assert.deepEqual(offset(), [0, 0, 0], "full reset clears translation");
@@ -462,7 +461,7 @@ test("pose copy/paste, mirror and selected/full reset preserve normalized hips v
 });
 
 test("rebased spatial helper previews are instantaneous while duration chips remain direct timeline history edits", async () => {
-  const f = await controllerFixture();
+  const f = await controllerFixture("playhead");
   const baseline = insertKeyframe(f.get().clip!, 0, [["hips", [.1, .2, .3], { dur: .5, ease: "linear" }]]);
   f.install(f.get(), baseline); f.history.recordSavedItem(f.get());
   const before = JSON.stringify(f.get().clip);
@@ -560,4 +559,188 @@ test("a locked earlier key permits a draft at a new timestamp and Lock commits t
   engine.validateClipV2(JSON.stringify(f.get().clip));
   assert.deepEqual(Object.keys(f.get().clip!).sort(), ["dur", "key", "loop", "schema", "steps"],
     "lock IDs and metadata stay outside strict clip-v2 JSON");
+});
+
+test("in-place numeric cue patch preserves step index, options, successive draft tweaks, and lock guards with Auto-Key off", async () => {
+  const f = await controllerFixture();
+  let topBarSyncs = 0;
+  (f.bridge as unknown as { syncTopBar(): void }).syncTopBar = () => { topBarSyncs++; };
+  const seeded = insertKeyframe(f.get().clip!, 0, [
+    ["ik", "hand_r", ["rel", "hips", .1, 1.0, .2], { dur: .4, ease: "ease_out" }],
+    ["look", ["rel", "hips", 0, 1, 2], { dur: .2 }],
+  ]);
+  f.install(f.get(), seeded);
+  f.history.recordSavedItem(f.get());
+  f.controller.sync();
+  const committedBytes = JSON.stringify(f.get().clip);
+  const keyId = f.controller.selected_key_id;
+  const ikIndexBefore = f.get().clip!.steps.findIndex(s => s[0] === "ik" && s[1] === "hand_r");
+  const lookIndexBefore = f.get().clip!.steps.findIndex(s => s[0] === "look");
+  assert.ok(ikIndexBefore >= 0 && lookIndexBefore > ikIndexBefore);
+
+  const chips = extractNumericLiterals(f.get().clip!);
+  const ikX = chips.find(c => c.stepIndex === ikIndexBefore && c.path.join(".") === `steps.${ikIndexBefore}.2.2`)!;
+  const ikY = chips.find(c => c.stepIndex === ikIndexBefore && c.path.join(".") === `steps.${ikIndexBefore}.2.3`)!;
+  const lookX = chips.find(c => c.stepIndex === lookIndexBefore && c.path.join(".") === `steps.${lookIndexBefore}.1.2`)!;
+
+  // First grouped Inspector drag on ikX, then second sequential tweak on ikY and lookX.
+  f.controller.beginEdit();
+  f.controller.number(ikX, .35);
+  f.controller.number(ikX, .55);
+  f.controller.endEdit();
+  f.controller.number(ikY, 1.25);
+  f.controller.number(lookX, .9);
+
+  assert.equal(JSON.stringify(f.get().clip), committedBytes, "Auto-Key off keeps committed clip untouched");
+  assert.equal(f.history.getDebugState().undoCount, 0);
+  assert.equal(f.controller.selected_key_id, keyId);
+  assert.equal(f.controller.getDraftPoseState().dirty, true);
+
+  const draftDoc = f.controller.getDocument()!;
+  assert.deepEqual(json(draftDoc.steps[ikIndexBefore]), ["ik", "hand_r", ["rel", "hips", .55, 1.25, .2], { dur: .4, ease: "ease_out" }],
+    "in-place patch preserves stepIndex, options, and prior tweaked component");
+  assert.deepEqual(json(draftDoc.steps[lookIndexBefore]), ["look", ["rel", "hips", .9, 1, 2], { dur: .2 }],
+    "sibling cues retain exact step index and options");
+
+  // Locked keyframe blocks in-place cue patch on that key.
+  f.actions.key();
+  f.actions.lock();
+  const lockedDoc = JSON.stringify(f.get().clip);
+  const nextIkX = extractNumericLiterals(f.get().clip!).find(c => c.stepIndex === ikIndexBefore && c.path.join(".") === `steps.${ikIndexBefore}.2.2`)!;
+  f.controller.number(nextIkX, .99);
+  f.expectNotice(AUTHORING_TEXT.locked_notice);
+  assert.equal(JSON.stringify(f.get().clip), lockedDoc);
+  assert.ok(topBarSyncs > 0);
+});
+
+test("in-place writeCues and selected_prop maintain stable identity across gizmo edits and timeline retimes", async () => {
+  const f = await controllerFixture();
+  const seeded = insertKeyframe(f.get().clip!, 0, [
+    ["ik", "hand_r", ["rel", "hips", .1, 1.0, .2], { dur: .3, ease: "ease_in" }],
+    ["look", ["rel", "hips", 0, 1, 2]],
+    ["prop", "laptop", ["world", ["rel", "hips", .1, .2, .3]], { dur: 0 }],
+  ]);
+  f.install(f.get(), seeded);
+  f.history.recordSavedItem(f.get());
+  f.controller.sync();
+
+  assert.equal(f.controller.selected_prop, "laptop");
+  const keyId = f.controller.selected_key_id;
+  const poseStep = f.get().clip!.steps.findIndex(s => s[0] === "pose");
+  const ikStep = f.get().clip!.steps.findIndex(s => s[0] === "ik");
+  const lookStep = f.get().clip!.steps.findIndex(s => s[0] === "look");
+  const propStep = f.get().clip!.steps.findIndex(s => s[0] === "prop");
+
+  const next = structuredClone(f.controller.getDocument()!);
+  next.steps[ikStep]![2] = ["rel", "hips", .6, 1.1, .2];
+  f.controller.previewCueDocument(next, ikStep);
+
+  const overlay = f.controller.getDocument()!;
+  assert.equal(overlay.steps.findIndex(s => s[0] === "pose"), poseStep, "pose step stays untouched in place");
+  assert.equal(overlay.steps.findIndex(s => s[0] === "ik"), ikStep, "replaced channel stays at original slot");
+  assert.deepEqual(json(overlay.steps[ikStep]), ["ik", "hand_r", ["rel", "hips", .6, 1.1, .2], { dur: .3, ease: "ease_in" }],
+    "same-group previewCueDocument preserves existing options in place");
+  assert.equal(overlay.steps.findIndex(s => s[0] === "look"), lookStep);
+  assert.equal(overlay.steps.findIndex(s => s[0] === "prop"), propStep);
+  assert.equal(f.controller.selected_key_id, keyId);
+  assert.equal(f.controller.selected_prop, "laptop");
+
+  // Draft prop change at another playhead updates selected_prop and commits cleanly.
+  f.actions.key();
+  f.state.playTime = 1; f.controller.sync();
+  const oneId = f.controller.selected_key_id;
+  f.controller.actions.retime(1.25);
+  assert.equal(f.controller.selected_key_id, oneId);
+  f.undo();
+  f.state.playTime = 1; f.controller.sync();
+  assert.equal(f.controller.selected_key_id, oneId);
+  f.redo();
+  f.state.playTime = 1.25; f.controller.sync();
+  assert.equal(f.controller.selected_key_id, oneId);
+});
+
+test("draft-history groups boneMove drags, supports undo/redo without classic restore, and clears at boundaries", async () => {
+  const f = await controllerFixture();
+  const host = f.bridge as unknown as {
+    draftHistory: { canUndo(): boolean; canRedo(): boolean; undo(): boolean; redo(): boolean; isActive(): boolean };
+    syncTopBar(): void;
+  };
+  let topBarSyncs = 0;
+  host.syncTopBar = () => { topBarSyncs++; };
+  const originalBytes = JSON.stringify(f.get().clip);
+
+  // Coalesced boneDrag burst pushes one entry on endEdit().
+  f.controller.boneDrag(true);
+  f.controller.beginEdit();
+  assert.equal(host.draftHistory.isActive(), true);
+  f.pose({ head: [25, 20, 30], leftHand: [1, 2, 3] }); f.boneRotation([25, 20, 30]);
+  assert.equal(f.controller.boneMove(), true);
+  f.pose({ head: [45, 20, 30], leftHand: [1, 2, 3] }); f.boneRotation([45, 20, 30]);
+  assert.equal(f.controller.boneMove(), true);
+  assert.equal(f.controller.getDraftHistoryState().undoCount, 0);
+  f.controller.endEdit();
+  f.controller.boneDrag(false);
+
+  assert.equal(f.controller.getDraftHistoryState().undoCount, 1);
+  assert.equal(host.draftHistory.canUndo(), true);
+  assert.equal(f.controller.getDraftPoseState().dirty, true);
+  assert.equal(JSON.stringify(f.get().clip), originalBytes);
+
+  // Second ungrouped rotation tweak pushes a second entry.
+  f.actions.rotation(1, 55);
+  assert.equal(f.controller.getDraftHistoryState().undoCount, 2);
+
+  // Undo twice: back to 1st tweak, then clean baseline while preserving redo stack at same time.
+  const syncsBeforeUndo = topBarSyncs;
+  assert.equal(host.draftHistory.undo(), true);
+  assert.equal(f.controller.getDraftPoseState().dirty, true);
+  assert.equal(host.draftHistory.canRedo(), true);
+  assert.equal(f.history.getDebugState().undoCount, 0);
+  assert.ok(topBarSyncs > syncsBeforeUndo);
+
+  assert.equal(host.draftHistory.undo(), true);
+  assert.equal(f.controller.getDraftPoseState().dirty, false);
+  assert.equal(f.controller.getPreviewAsset(f.get()), undefined);
+  assert.equal(host.draftHistory.canUndo(), false);
+  assert.equal(host.draftHistory.canRedo(), true, "redo stays available at clean baseline while selection/time hold");
+
+  // No-op drag must not clear redo stack.
+  f.controller.beginEdit();
+  f.controller.endEdit();
+  assert.equal(host.draftHistory.canRedo(), true);
+
+  // Redo restores first tweak cleanly.
+  assert.equal(host.draftHistory.redo(), true);
+  assert.equal(f.controller.getDraftPoseState().dirty, true);
+  assert.ok(f.controller.getPreviewAsset(f.get()));
+
+  // Scrubbing clears both draft undo and redo stacks.
+  f.state.playTime = .5;
+  f.controller.sync();
+  assert.deepEqual(f.controller.getDraftHistoryState(), { undoCount: 0, redoCount: 0, grouping: false, groupDepth: 0 });
+  assert.equal(host.draftHistory.canUndo(), false);
+  assert.equal(host.draftHistory.canRedo(), false);
+
+  // Key commits draft and leaves draft history empty; Auto-Key on + beginEdit/endEdit commits once to classic history.
+  f.actions.rotation(0, 70);
+  assert.equal(host.draftHistory.canUndo(), true);
+  f.actions.key();
+  assert.equal(host.draftHistory.canUndo(), false);
+  assert.equal(f.history.getDebugState().undoCount, 1);
+
+  f.actions.autoKey(true);
+  f.history.beginTx({ kind: "item", key: "wave" });
+  f.controller.beginEdit();
+  f.controller.beginEdit(); // Nested beginEdit must not clobber outer autoAfterEdit=true.
+  f.actions.rotation(0, 80);
+  f.controller.endEdit();
+  assert.equal(f.history.getDebugState().undoCount, 1, "inner endEdit must not commit before outer ends");
+  f.actions.rotation(0, 85);
+  assert.equal(f.history.getDebugState().undoCount, 1);
+  f.controller.endEdit();
+  f.history.commitTx();
+  assert.equal(f.history.getDebugState().undoCount, 2);
+  assert.equal(f.controller.getDraftPoseState().auto_key, true);
+  assert.equal(host.draftHistory.canUndo(), false);
+  assert.equal(host.draftHistory.canUndo(), false);
 });

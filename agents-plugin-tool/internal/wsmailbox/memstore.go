@@ -501,15 +501,16 @@ func (tx *Tx) ClearListening(sessionKey string, ownerPID int) {
 
 // instance is one opened ring and its state.
 type instance struct {
-	mu         sync.Mutex
-	paths      Paths
-	cacheRoot  string
-	rawRoot    string // set when it differs from cacheRoot
-	ringDir    string
-	replyPath  string
-	persistent bool
-	view       bool // openView: no lock, read only
-	closed     bool
+	mu          sync.Mutex
+	incarnation uint64
+	paths       Paths
+	cacheRoot   string
+	rawRoot     string // set when it differs from cacheRoot
+	ringDir     string
+	replyPath   string
+	persistent  bool
+	view        bool // openView: no lock, read only
+	closed      bool
 
 	ring ring
 	st   state
@@ -530,6 +531,9 @@ type state struct {
 	// Baseline is what the legacy files held when this state last read or
 	// wrote them (legacy.go).
 	Baseline baseline `json:"baseline"`
+	// revs holds memory-only runtime revisions updated on every committed
+	// state change (apply and reap). Unexported so JSON ignores it (T0).
+	revs stateRevs
 }
 
 func emptyState() state {
@@ -555,7 +559,7 @@ func newInstance(p Paths, ringDir string, persistent bool) (*instance, error) {
 	if err != nil {
 		return nil, err
 	}
-	in := &instance{paths: p, cacheRoot: cacheRoot, ringDir: ringDir, replyPath: filepath.Clean(replyPath),
+	in := &instance{incarnation: nextStoreIncarnation.Add(1), paths: p, cacheRoot: cacheRoot, ringDir: ringDir, replyPath: filepath.Clean(replyPath),
 		persistent: persistent, loaded: map[string]bool{}, st: emptyState()}
 	if raw := rawCacheRoot(p); raw != cacheRoot {
 		in.rawRoot = raw
@@ -585,6 +589,7 @@ func openInstance(p Paths, ringDir string, persistent, noWait bool) (*instance, 
 	if err := in.reconcileAll(); err != nil {
 		ringWarn("reconcile legacy mailbox files: %v", err)
 	}
+	in.st.revs.ensureOpen()
 	// History stamps keep rising across opens (and across the transient
 	// instances of one process), so one session's entries keep their order
 	// even when the clock does not advance between them.
@@ -614,6 +619,7 @@ func openView(p Paths, ringDir string) (*instance, error) {
 	if err := loadView(ringDir, &in.st); err != nil {
 		return nil, err
 	}
+	in.st.revs.ensureOpen()
 	return in, nil
 }
 
@@ -874,7 +880,7 @@ type replyDelta struct {
 }
 
 func entryEqual(a, b ReplyEntry) bool {
-	return a.LastSeen == b.LastSeen && a.Harness == b.Harness && a.Cwd == b.Cwd && maps.Equal(a.Contacts, b.Contacts)
+	return a.LastSeen == b.LastSeen && a.Harness == b.Harness && a.Cwd == b.Cwd && a.Hidden == b.Hidden && maps.Equal(a.Contacts, b.Contacts)
 }
 
 func diffReply(before, after ReplyStore) *replyDelta {
@@ -923,17 +929,23 @@ func applyReply(r ReplyStore, d *replyDelta) ReplyStore {
 }
 
 // apply replays a tx record onto st, replacing (never writing into) every
-// value it changes, so copies already handed out stay unchanged.
+// value it changes, so copies already handed out stay unchanged, and advances
+// runtime revisions for every committed domain change.
 func (st *state) apply(rec *record) {
+	bumped := false
 	if len(rec.Named) > 0 {
 		named := maps.Clone(st.Named)
 		for path, d := range rec.Named {
 			named[path] = applyNamed(named[path], d)
 		}
 		st.Named = named
+		st.revs.bumpNamed(rec.Named, st.Named)
+		bumped = true
 	}
 	if rec.Reply != nil {
 		st.Reply = applyReply(st.Reply, rec.Reply)
+		st.revs.bumpReply(rec.Reply, st.Reply)
+		bumped = true
 	}
 	if len(rec.History) > 0 {
 		history := maps.Clone(st.History)
@@ -945,6 +957,8 @@ func (st *state) apply(rec *record) {
 			history[key] = trimHistory(window)
 		}
 		st.History = history
+		st.revs.bumpHistory(rec.History, st.History)
+		bumped = true
 	}
 	if len(rec.Listening) > 0 {
 		listening := maps.Clone(st.Listening)
@@ -956,26 +970,48 @@ func (st *state) apply(rec *record) {
 			}
 		}
 		st.Listening = listening
+		st.revs.bumpListening(rec.Listening, st.Listening)
+		bumped = true
 	}
 	if rec.Baseline != nil {
 		st.Baseline = st.Baseline.merge(*rec.Baseline)
+		if !bumped {
+			st.revs.bumpBaselineOnly()
+		}
 	}
 }
 
 // reap applies the lifetimes a rotation carries forward: a session's
 // history window idle past HistoryRetention goes, and a reply entry expires
 // as ReapReplyEntries rules. Queues, presence, and markers keep theirs.
+// Runtime revisions advance whenever reaping removes any state.
 func (st *state) reap(now time.Time) {
-	history := maps.Clone(st.History)
-	for key, window := range history {
+	var reapedHistory []string
+	for key, window := range st.History {
 		if historyIdle(window, now) {
-			delete(history, key)
+			reapedHistory = append(reapedHistory, key)
 		}
 	}
-	st.History = history
+	if len(reapedHistory) > 0 {
+		history := maps.Clone(st.History)
+		for _, key := range reapedHistory {
+			delete(history, key)
+		}
+		st.History = history
+		st.revs.bumpHistoryReap(reapedHistory)
+	}
 	reply := cloneReply(st.Reply)
 	ReapReplyEntries(&reply, now)
-	st.Reply = reply
+	if len(reply.Entries) != len(st.Reply.Entries) {
+		var reapedReply []string
+		for id := range st.Reply.Entries {
+			if _, ok := reply.Entries[id]; !ok {
+				reapedReply = append(reapedReply, id)
+			}
+		}
+		st.Reply = reply
+		st.revs.bumpReplyReap(reapedReply)
+	}
 }
 
 // NamedQueue returns name's presence (ok false when none) and a copy of its

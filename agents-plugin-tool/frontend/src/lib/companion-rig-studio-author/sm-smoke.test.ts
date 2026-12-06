@@ -158,3 +158,30 @@ test("validationPayload stays within the daemon's 16 KiB report cap", async () =
   assert.ok(capped.steps.length > 0 && capped.steps.length < 400);
   assert.equal(capped.ok, false, "the verdict survives truncation");
 });
+
+test("smoke input events carry the same bounded state in ctx.input", async () => {
+  const fake = fakeEngine(intentFor);
+  await runSequence(fake.engine, SMOKE_SEQUENCE, {});
+  for (const call of fake.calls) {
+    const event = call.arg as { kind?: string; payload?: unknown };
+    if (event.kind !== "user:voice_activity" && event.kind !== "user:typing_activity") continue;
+    const channel = event.kind === "user:voice_activity" ? "voice" : "typing";
+    const ctx = call.ctx as { input: Record<string, unknown> };
+    assert.deepEqual(ctx.input[channel], event.payload);
+  }
+});
+
+test("smoke brain:phase step carries matching ctx.brain and leaves ctx.lead untouched", async () => {
+  const fake = fakeEngine(intentFor);
+  await runSequence(fake.engine, SMOKE_SEQUENCE, { lead: { phase: "idle", runningSubagents: 3 } });
+  const brainCall = fake.calls.find(call => (call.arg as { kind?: string }).kind === "brain:phase");
+  assert.ok(brainCall);
+  const event = brainCall.arg as { kind: string; payload: { prev: string; next: string; runningSubagents: number; runningExecJobs: number } };
+  const ctx = brainCall.ctx as { brain: { phase: string; runningSubagents: number; runningExecJobs: number }; lead: { phase: string; runningSubagents: number } };
+  assert.deepEqual(ctx.brain, {
+    phase: event.payload.next,
+    runningSubagents: event.payload.runningSubagents,
+    runningExecJobs: event.payload.runningExecJobs,
+  });
+  assert.deepEqual(ctx.lead, { phase: "idle", runningSubagents: 3 });
+});

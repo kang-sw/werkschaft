@@ -53,7 +53,8 @@ or `event`; `studio.sm.focus` takes optional `event`/`state`; and
 `studio.export.open` opens the checklist. Canonical simulator event IDs are
 `lead_thinking`, `lead_tool`, `lead_replying`, `lead_idle`, `approval`, `error`,
 `turn_done`, `subagent_spawn`, `subagent_return`, `unread_mail`, `other_done`,
-`scroll`, `hover`, `window_mode`, `morning`, `afternoon`, `evening`, and `night`.
+`scroll`, `hover`, `window_mode`, `morning`, `afternoon`, `evening`, `night`,
+`voice_on`, `voice_transcribing`, `voice_off`, `typing_on`, and `typing_off`.
 The iframe sends `wsHostAction: "invoke"` with a request ID; Studio accepts only
 its own same-origin chat frame and synchronously acknowledges before preview
 loading. All `studio.*` requests are handled, with invalid targets reported by
@@ -66,14 +67,24 @@ explicit user operations.
 - A `blend` cue references a pack key or a bundled `std:<group>/<name>` clip. The bundled library provides hand presets, effects, poses, and built-in motions such as `std:motion/wave` and `std:motion/phone_check`. The reachable closure is limited to four dependency edges and 32 expanded instances. Pack dependencies resolve to v2 first and use legacy v1 when the v2 key is absent.
 - Fetch pack clips from `GET /api/companion/packs/{id}/clips-v2/{key}.clip2.json?rev={rev}` using the revision returned by the pack catalog. Read bundled assets at `/api/companion/clips-v2/std/{group}/{name}.clip2.json`. Local same-origin authors can `PUT` or `DELETE /api/companion/packs/{id}/clips-v2/{key}` with `If-Match: "{rev}"`. A PUT uses `{ "clip": {...}, "entry": {...} }` and validates the clip and its closure before publishing a new pack revision.
 - Rig Studio edits local v2 instructions through compact numeric chips, structured rows, stage gizmos, and a collapsible JSON source editor. Timeline groups retain their `at` and `mark` instructions; Undo/Redo restores the editable AST and recompiles against the cached closure. Pointer drags stay in memory and release schedules a save after 300 ms. Metadata and exposure changes use the same v2 PUT contract. The sole authoring workflow is clip/v2; legacy v1 and VRMA clips retain read-only playback. Convert v1 with `POST /api/companion/packs/{id}/clips-v2/{key}/convert-v1`: this T0 backup conversion leaves `clips/<key>.clip.json` untouched and reports lossy or unsupported input through `warnings[]`.
+- Draft pose Undo/Redo takes priority over AST history; Key clears draft history after committing the pose. Alt+Click sets the orbit pivot. IK cues support in-place editing and stage picking for targets and poles. Inspector accordion sections group the authoring controls.
 - Bundled `std:` clips preview read-only. Unpack one or all into the active local pack to edit them; new catalog entries default to `expose: false`. Official and other nonlocal packs preview read-only with Fork to Local, which switches to an editable copy while preserving the source pack.
 - The Studio Agent chat is a real session iframe for the local pack. Before sending, Studio flushes dirty clips and calibration and submits the current selection and recent tweaks to the session's memory context. A save failure leaves the draft intact. Agent file changes arrive through SSE, retain playhead, accumulated loop time, and orbit, and become Undo/Redo steps. Invalid agent bytes show a validation error while retaining the last valid preview; undoing that error saves the valid snapshot with the fresh revision.
-- The Studio Agent's context also carries the selection state, playhead and playback, selected cue and target, recent tweaks, validation errors, and the VRM's bones and expressions. Its Rig Studio connection is pinned to the bound pack and gets pack-bound MCP tools, hidden and refused on any other connection: `studio.std_list` (embedded std templates), `studio.std_read` (one template verbatim), `studio.unpack` (copy a template into `clips-v2/` and the catalog; refuses an existing key without `overwrite:true`), `studio.inspect` (pack and live Studio snapshot), `studio.capture` (four-view PNG inspection), and `studio.preview` (`select`, `play`, `pause`, `seek`, `reload` on the open tab). `studio.preview` returns `acked:false` when no tab is open, the tab does not answer within the bounded wait, or the tab failed to apply the command. Output is compact text by default; pass `format:"json"` for structured output (`studio.std_read` always returns the template bytes).
+- The Studio Agent's context also carries the selection state, playhead and playback, selected cue and target, recent tweaks, validation errors, and the VRM's bones and expressions. Its Rig Studio connection is pinned to the bound pack and gets pack-bound MCP tools, hidden and refused on any other connection: `studio.std_list` (embedded std templates), `studio.std_read` (one template verbatim), `studio.unpack` (copy a template into `clips-v2/` and the catalog; refuses an existing key without `overwrite:true`), `studio.inspect` (pack and live Studio snapshot), `studio.capture` (four-view PNG inspection), `studio.view_attachment` (inspect an image in the session inbox/attachments; accepts a bare filename or an absolute path within that session root, regular PNG/JPEG/WebP/GIF up to 10 MiB), and `studio.preview` (`select`, `play`, `pause`, `seek`, `reload` on the open tab). `studio.preview` returns `acked:false` when no tab is open, the tab does not answer within the bounded wait, or the tab failed to apply the command. Output is compact text by default; pass `format:"json"` for structured output (`studio.std_read` always returns the template bytes).
 - Awareness is shared by `studio.inspect` and the model-only `<ws-studio-context>` packet: `selected_at_s`, `selected_bone`, `selected_prop`, `selected_key_id`, `camera` (`preset`, `position`, `target`), bounded `locked_keyframes`, `draft_pose` (`dirty`, `auto_key`, `draft_at_s`, bounded deltas), and server-authoritative `last_capture`. Browser context posts cannot set capture attachment paths. Preserve locked poses and timestamps; locks remain authoring metadata outside clip-v2 JSON. Normal chat preserves the uncommitted draft. Seek, playback, clip/pack switch, and external reload clear it, so commit with Key or copy the pose before those operations.
-- `studio.capture({hide_props?: boolean, overlay?: "none" | "skeletal_trace", trace_steps?: number, trace_bones?: "key" | "full"})` is a preapproved read-only tool available only to the bound Rig Studio role and omitted from the shipped `runtime.json` inventory. `hide_props` defaults to `false`; use `true` to inspect the pose without prop occlusion. It requests an offscreen 2×2 PNG (Current Perspective, Front, Side, Top), preserving the live camera, pose, and playhead. The wait is bounded to 15 seconds and returns `connected:false` when no stage is connected. The result carries `connected`, `captured`, `capture_id`, `filename`, `attachment_path`, `attachment_url`, `width`, `height`, `clip_key`, `playhead_s`, `hide_props`, `focus_source`, and `note`. Capture returns structured JSON in both output modes; native image readers can open `attachment_path`.
+- `studio.capture({hide_props?: boolean, overlay?: "none" | "skeletal_trace", trace_steps?: number, trace_bones?: "key" | "full"})` is a preapproved read-only tool available only to the bound Rig Studio role and omitted from the shipped `runtime.json` inventory. `hide_props` defaults to `false`; use `true` to inspect the pose without prop occlusion. It requests an offscreen 2×2 PNG (Current Perspective, Front, Side, Top), preserving the live camera, pose, and playhead. The wait is bounded to 15 seconds and returns `connected:false` when no stage is connected. The result carries `connected`, `captured`, `capture_id`, `filename`, `attachment_path`, `attachment_url`, `width`, `height`, `clip_key`, `playhead_s`, `hide_props`, `focus_source`, and `note`. Capture returns structured JSON in both output modes and, when the attachment is readable, also returns the rendered image inline as `ImageContent`; text-only clients such as `werk mcpclient` can use `attachment_path`.
 - Upload captures to `POST /api/companion/studio/capture` as multipart form data with fields `pack_id`, optional `reply_id`, `capture_id`, `hide_props`, and `focus_source`, plus the PNG file field `image`. Raw `image/png` bodies with the same metadata in query parameters are also supported. The endpoint validates same-origin access, the active Studio binding, PNG bytes, and payload size. An MCP upload must claim its active `capture_id` waiter before writing; duplicate, unknown, and timed-out IDs write nothing. Manual `4-View` uploads omit `capture_id`. Stored images use standard session attachment names and URLs; the active `last_capture` stays pinned during normal attachment sweeps until superseded and aged out.
 - Capture, Keyframe Lock, and normal chat send are independent controls. Manual `4-View` stages an attachment ref in open Studio chat without sending; with chat unavailable it offers PNG preview/download. Captures do not lock keys or dispatch an AI turn.
 - The separate namespace is T0 for ordinary downgrade and re-upgrade. Key-creating routes reject v1/v2 collisions, and the loader selects v2 if an older writer created a colliding v1 key. The same-ID install guard protects packs containing authored clips. See scenario 33 in the release compatibility manual for the downgrade-only reinstall case.
+
+State-machine scripts receive `user:voice_activity` on voice active/stage changes
+and `user:typing_activity` on typing active edges. Optional `ctx.input.voice`
+and `ctx.input.typing` expose bounded activity metadata; `ctx.ui.composerTyping`
+reflects main-composer typing. Typing clears immediately on empty input or blur,
+and after 2500 ms without input; IME composition holds active until commit,
+cancel, or blur. Payloads carry only source/surface/stage enums, active booleans,
+and bounded timestamps. Scripts running on older daemons must tolerate
+`ctx.input === undefined`.
 
 ### Runtime Playback, Isolation & Live Refresh
 
@@ -176,11 +187,16 @@ Endpoints are clamped and loop-pre-wrapped; sub-steps never cross the loop
 seam. `frame_times_s` reports tile end times. Sampling uses deterministic
 `vrm.update(0)` seeks and excludes spring-bone physics.
 
-Ribbons are thin and faint at the start and bold at the end. Cyan marks left
-limbs, amber right limbs, and mint the center. A magenta tick marks a sharp
-direction reversal: a single highlight at a motion extreme (a wave swing's
-end or a nod) is normal; repeated zigzag highlights along one ribbon indicate
-jitter.
+The trace uses neutral tapered armature bones, side-colored circular sockets,
+and separate green/rose/amber motion paths with growing frame beads. The
+compact bottom legend identifies bones, sockets, paths, start, end and reversal
+markers. Colors adapt to the resolved capture backdrop. Magenta rings mark
+direction reversals after a tile-scaled minimum swing (about 7 px at 512 px),
+suppressing micro-jitter. Key mode keeps body bones and 13 key paths; full mode
+adds miniature finger bones, sockets and subdued finger paths.
+
+The Capture popover offers Off, Trace Body and Trace Body+Fingers. It
+remembers the local browser choice and defaults to Off.
 
 Upload `mode` remains strictly `single|sequence`. The additive form/query
 `overlay` accepts absent, empty or `none`, or `skeletal_trace`; other values
@@ -198,3 +214,21 @@ retry without overlay arguments after an unknown-argument refusal. The
 embedded Studio Agent prompt and schema ship in the same binary. Older tabs
 ignore the additive SSE fields and return an ordinary PNG with the daemon's
 fallback note (T1 display degradation).
+
+## Brain activity in state machines
+
+`ctx.brain` optionally exposes only `phase`, `runningSubagents`, and
+`runningExecJobs`; `ctx.lead` continues to describe the workspace lead. Phase
+priority is the Brain’s own active turn (`working`), then running children
+(`waiting_subagent`), then background exec (`bg_job`), then `idle`. A close,
+dispose, Brain session handoff, or absent Brain clears activity. Viewed
+workspace navigation preserves the separate Brain snapshot.
+
+`brain:phase` uses the usual `{kind, atMs, payload}` event envelope; payload
+contains `prev`, `next`, and both counts. Only a phase change emits an edge.
+Pack authors can prioritize phone_hold followed by phone_browse/phone_typing
+while working, and phone_putdown followed by laptop clips otherwise. The
+reference script leaves this event to the pack. Rig Studio simulator presets
+`brain_working`, `brain_waiting_subagent`, `brain_bg_job`, and `brain_idle`
+exercise these transitions. These additive metadata fields are T0: older
+readers ignore them and existing packs continue loading.

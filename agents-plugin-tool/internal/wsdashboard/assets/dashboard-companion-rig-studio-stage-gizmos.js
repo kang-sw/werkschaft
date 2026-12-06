@@ -5,7 +5,6 @@
   // Loaded before dashboard-companion-rig-studio-stage.js, which owns the
   // Three.js scene, VRM/VRMA lifecycle, camera/orbit, and render loop.
 
-  const DEG = Math.PI / 180;
   const MODE_COLORS = {
     ikLeft: 0x5fd0e0,
     ikRight: 0xff8a80,
@@ -22,8 +21,13 @@
     let gizmoDragging = false;
     let lastHoverAxis = null;
     let authorStage = null;
+    let helpersVisible = true, pickThroughPress = false, poleEffector = null;
     let boundCanvas = null;
     let boundCamera = null;
+    let boundDoc = null;
+    let altPivotPress = null;
+    let altOrbitPriorEnabled = null;
+    let altTransformPriorEnabled = null;
     let getOrbit = () => null;
     let selectedBone = null, transformMode = null, transformSpace = "local", boneEditable = false;
     let boneProxy = null, parentRotation = null, boneVrm = null;
@@ -35,13 +39,52 @@
     function ensureAuthorStage() {
       if (!gizmos.look || !transform) return;
       authorStage ||= C.createStudioStageAuthoring?.({
-        mesh: gizmos.look, transform, getFrame: () => opts.getClipPreview()?.authorFrame(),
+        mesh: gizmos.look, poleMesh: gizmos.authorPole, poleTether: syncPoleTether,
+        transform, getFrame: () => opts.getClipPreview()?.authorFrame(),
         asset: () => opts.getAuthorAsset(), active: opts.markActive,
         humanoid: () => opts.getVrm()?.humanoid,
         vrm0: () => String(opts.getVrm()?.meta?.metaVersion) === "0",
         hipsWorld: () => opts.boneWorld("hips") || undefined
       });
       return authorStage;
+    }
+
+    function syncPoleTether(pole, effector) {
+      if (arguments.length) poleEffector = pole ? effector : null;
+      const joint = poleEffector && /^(hand|foot)_[lr]$/.test(poleEffector) && opts.boneWorld((poleEffector.endsWith("_l") ? "left" : "right")
+        + (poleEffector.startsWith("hand") ? "LowerArm" : "LowerLeg"));
+      if (!joint || !gizmos.authorPole.visible) {
+        if (gizmos.tether) gizmos.tether.visible = false;
+        return;
+      }
+      const { THREE, disposables } = boneContext;
+      if (!gizmos.tether) {
+        const geo = new THREE.BufferGeometry();
+        const mat = new THREE.LineDashedMaterial({ color: MODE_COLORS.pole, transparent: true,
+          opacity: 0.6, depthTest: false, dashSize: 0.025, gapSize: 0.015 });
+        disposables.push(geo, mat);
+        gizmos.tether = new THREE.Line(geo, mat);
+        gizmos.tether.renderOrder = 18;
+        gizmos.group.add(gizmos.tether);
+      }
+      gizmos.tether.geometry.setFromPoints([new THREE.Vector3().fromArray(joint), gizmos.authorPole.position]);
+      gizmos.tether.computeLineDistances();
+      gizmos.tether.visible = true;
+    }
+
+    function syncHelpers() {
+      if (gizmos.group) gizmos.group.visible = helpersVisible;
+      if (tcRoot) tcRoot.visible = helpersVisible && !!transform?.object;
+      if (transform) transform.enabled = helpersVisible && altTransformPriorEnabled === null;
+    }
+
+    function focusSelection() {
+      const obj = transform?.object || boneNode();
+      if (!obj || !boneContext || !opts.onCameraPivot) return false;
+      obj.updateWorldMatrix?.(true, false);
+      const p = obj.getWorldPosition(new boneContext.THREE.Vector3());
+      opts.onCameraPivot([p.x, p.y, p.z], "focus");
+      return true;
     }
 
     function boneNode() {
@@ -115,9 +158,7 @@
       ensureAuthorStage()?.set(null);
       if (name !== selectedBone) transformMode = name === "hips" ? "translate" : "rotate";
       selectedBone = name || null;
-      opts.setActiveMode(selectedBone ? "bone" : "ik");
       syncGizmoAttachment();
-      opts.onGizmoSelect?.({ mode: selectedBone ? "bone" : "ik", bone: selectedBone });
       opts.requestRender();
       return true;
     }
@@ -147,6 +188,8 @@
       poleRight: null,
       look: null,
       prop: null,
+      authorPole: null,
+      tether: null,
       raycaster: null,
       pointer: null,
       pickables: []
@@ -168,7 +211,161 @@
       return mesh;
     }
 
-    function onCanvasPointerMove() {
+    function isRenderableMesh(obj) {
+      for (let cur = obj; cur; cur = cur.parent) {
+        if (cur.visible === false || cur.isGridHelper || cur.isTransformControls ||
+            cur.userData?.boneHitProxy || cur.userData?.studioHitProxy) return false;
+      }
+      const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+      return !mats.length || mats.some(m => m && m.visible !== false && m.opacity !== 0);
+    }
+
+    function refreshMeshBounds(mesh) {
+      if (typeof mesh.computeBoundingBox === "function") mesh.computeBoundingBox();
+      else mesh.geometry?.computeBoundingBox?.();
+      if (typeof mesh.computeBoundingSphere === "function") mesh.computeBoundingSphere();
+      else mesh.geometry?.computeBoundingSphere?.();
+    }
+
+    function setNdcFromClient(clientX, clientY) {
+      const rect = boundCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return false;
+      gizmos.pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      boundCamera.updateMatrixWorld?.(true);
+      gizmos.raycaster.setFromCamera(gizmos.pointer, boundCamera);
+      return true;
+    }
+
+    function pickPivotWorld(clientX, clientY) {
+      if (!gizmos.raycaster || !boundCamera || !boundCanvas || !setNdcFromClient(clientX, clientY)) return null;
+      const vrm = opts.getVrm();
+      vrm?.scene?.updateMatrixWorld?.(true);
+      syncBonePositions();
+      const jointMeshes = [];
+      for (const marker of boneMarkers.values()) {
+        if (!marker.visible) continue;
+        marker.updateMatrixWorld?.(true);
+        jointMeshes.push(marker);
+      }
+      if (jointMeshes.length) {
+        const jointHits = gizmos.raycaster.intersectObjects(jointMeshes, false);
+        if (jointHits.length) {
+          const hitObj = jointHits[0].object;
+          const node = hitObj?.userData?.bone && vrm?.humanoid?.getNormalizedBoneNode?.(hitObj.userData.bone);
+          const Vec3 = boneContext?.THREE?.Vector3;
+          const out = Vec3 ? new Vec3() : { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+          if (node?.getWorldPosition) {
+            node.updateWorldMatrix?.(true, false);
+            node.getWorldPosition(out);
+            return [out.x, out.y, out.z];
+          }
+          if (hitObj?.getWorldPosition) {
+            hitObj.getWorldPosition(out);
+            return [out.x, out.y, out.z];
+          }
+          if (hitObj?.position) return [hitObj.position.x, hitObj.position.y, hitObj.position.z];
+        }
+      }
+
+      const propRoots = opts.getPivotProps?.() || opts.getProps?.()?.getPropObjects?.() || [];
+      const propMeshes = [];
+      const collectProp = child => {
+        if (child.isMesh && isRenderableMesh(child)) { refreshMeshBounds(child); propMeshes.push(child); }
+      };
+      for (const root of propRoots) {
+        if (!root) continue;
+        root.updateMatrixWorld?.(true);
+        if (typeof root.traverse === "function") root.traverse(collectProp);
+        else collectProp(root);
+      }
+      if (propMeshes.length) {
+        const propHits = gizmos.raycaster.intersectObjects(propMeshes, false);
+        if (propHits.length && propHits[0].point) {
+          const p = propHits[0].point;
+          return [p.x, p.y, p.z];
+        }
+      }
+
+      const vrmRoot = vrm?.scene;
+      if (vrmRoot) {
+        const vrmMeshes = [];
+        const collectVrm = child => {
+          if ((child.isSkinnedMesh || child.isMesh) && isRenderableMesh(child)) {
+            refreshMeshBounds(child);
+            vrmMeshes.push(child);
+          }
+        };
+        if (typeof vrmRoot.traverse === "function") vrmRoot.traverse(collectVrm);
+        else if (vrmRoot.children) {
+          for (const c of vrmRoot.children) collectVrm(c);
+        }
+        if (vrmMeshes.length) {
+          const vrmHits = gizmos.raycaster.intersectObjects(vrmMeshes, false);
+          if (vrmHits.length && vrmHits[0].point) {
+            const p = vrmHits[0].point;
+            return [p.x, p.y, p.z];
+          }
+        }
+      }
+      return null;
+    }
+
+    function enterAltInputGuard() {
+      if (gizmoDragging) return;
+      if (transform && altTransformPriorEnabled === null) {
+        altTransformPriorEnabled = transform.enabled;
+        transform.enabled = false;
+      }
+      const orbit = getOrbit?.();
+      if (orbit && altOrbitPriorEnabled === null) {
+        altOrbitPriorEnabled = orbit.enabled;
+        orbit.enabled = false;
+      }
+    }
+
+    function restoreAltInputGuard() {
+      if (altTransformPriorEnabled !== null) {
+        if (transform && !gizmoDragging) transform.enabled = altTransformPriorEnabled;
+        altTransformPriorEnabled = null;
+      }
+      if (altOrbitPriorEnabled !== null) {
+        const orbit = getOrbit?.();
+        if (orbit && !gizmoDragging) orbit.enabled = altOrbitPriorEnabled;
+        altOrbitPriorEnabled = null;
+      }
+    }
+
+    function onDocPointerDownCapture(ev) {
+      if (!boundCanvas) return;
+      const onCanvas = ev.target === boundCanvas || !!boundCanvas.contains?.(ev.target);
+      if (!onCanvas) return;
+      if (ev.altKey && ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !gizmoDragging) {
+        enterAltInputGuard();
+      } else if (!ev.altKey) {
+        restoreAltInputGuard();
+        if (helpersVisible && ev.button === 0 && !gizmoDragging && transform?.object) {
+          const hit = pickHandle(ev);
+          if (hit && hit.object !== transform.object) {
+            pickThroughPress = true;
+            enterAltInputGuard();
+          }
+        }
+      }
+    }
+
+    function onDocPointerEnd(ev) {
+      restoreAltInputGuard();
+      pickThroughPress = false;
+      if (altPivotPress && (ev?.pointerId === undefined || altPivotPress.pointerId === undefined || ev.pointerId === altPivotPress.pointerId)) {
+        altPivotPress = null;
+      }
+    }
+
+    function onCanvasPointerMove(ev) {
+      if (altPivotPress && ev && (ev.pointerId === undefined || altPivotPress.pointerId === undefined || ev.pointerId === altPivotPress.pointerId)) {
+        if (Math.hypot(ev.clientX - altPivotPress.x, ev.clientY - altPivotPress.y) >= 5) altPivotPress.moved = true;
+      }
+      if (!ev?.altKey && !altPivotPress && !pickThroughPress) restoreAltInputGuard();
       if (!transform || !transform.object || gizmoDragging || opts.isPlaying()) return;
       const ax = transform.axis || null;
       if (ax !== lastHoverAxis) {
@@ -184,40 +381,80 @@
       }
     }
 
-    function onCanvasPointerDown(ev) {
-      if (!gizmos.raycaster || !boundCamera || !boundCanvas || gizmoDragging || ev.button !== 0) return;
-      if (transform?.axis) return;
-      const rect = boundCanvas.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      gizmos.pointer.set(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
-      gizmos.raycaster.setFromCamera(gizmos.pointer, boundCamera);
+    function isAuthorHit(hit) {
+      return !!(authorStage?.enabled() && (hit.object === gizmos.look || hit.object === gizmos.authorPole));
+    }
+
+    function pickPreferredHit(hits) {
+      if (!hits.length) return null;
+      if (hits[0].object?.userData?.gizmo === "bone") {
+        const author = hits.find(isAuthorHit);
+        if (author) return author;
+      }
+      return hits[0];
+    }
+
+    function pickHandle(ev) {
+      if (!helpersVisible || !gizmos.raycaster || !setNdcFromClient(ev.clientX, ev.clientY)) return null;
       const visible = gizmos.pickables.filter(m => m.visible);
-      const hits = gizmos.raycaster.intersectObjects(visible, false);
-      if (!hits.length) return;
-      const meta = hits[0].object.userData;
-      const clipEditable = opts.getClipEditable();
-      const playingKind = opts.getPlayingKind();
-      if (meta.gizmo === "bone") {
-        if (canEditBone()) selectAuthorBone(meta.bone);
+      for (const mesh of visible) mesh.updateMatrixWorld(true);
+      return pickPreferredHit(gizmos.raycaster.intersectObjects(visible, false));
+    }
+
+    function onCanvasPointerDown(ev) {
+      if (!helpersVisible || !gizmos.raycaster || !boundCamera || !boundCanvas || gizmoDragging || ev.button !== 0) return;
+      if (ev.altKey) {
+        if (!ev.ctrlKey && !ev.metaKey) {
+          enterAltInputGuard();
+          altPivotPress = { x: ev.clientX, y: ev.clientY, pointerId: ev.pointerId, moved: false };
+        }
         return;
       }
-      if (meta.gizmo !== "prop" && (!clipEditable || playingKind === "vrma")) return;
-      if (meta.gizmo === "ik" || meta.gizmo === "pole" || meta.gizmo === "look" || meta.gizmo === "prop") {
+      altPivotPress = null;
+      if (!pickThroughPress) restoreAltInputGuard();
+      if (transform?.axis && !pickThroughPress) return;
+      const chosen = pickHandle(ev);
+      if (!chosen) return;
+      if (isAuthorHit(chosen)) {
         selectedBone = null;
-        opts.setActiveMode(meta.gizmo);
-        if (meta.side) opts.setActiveSide(meta.side);
+        const slot = chosen.object === gizmos.authorPole ? "pole" : "target";
+        opts.onGizmoSelect?.({ kind: "cue", slot });
+        opts.requestRender();
+        return;
+      }
+      const meta = chosen.object.userData;
+      if (meta.gizmo === "bone") {
+        if (canEditBone() && selectAuthorBone(meta.bone)) opts.onGizmoSelect?.({ kind: "bone", bone: meta.bone });
+        return;
+      }
+      if (meta.gizmo === "prop" && resolvePropTarget() !== "none") {
+        selectedBone = null;
         syncGizmoAttachment();
-        opts.onGizmoSelect?.({ mode: opts.getActiveMode(), side: opts.getActiveSide() });
         opts.requestRender();
       }
     }
 
+    function onCanvasPointerUp(ev) {
+      restoreAltInputGuard();
+      const press = altPivotPress;
+      if (!press) return;
+      if (ev.pointerId !== undefined && press.pointerId !== undefined && ev.pointerId !== press.pointerId) return;
+      altPivotPress = null;
+      if (typeof ev.button === "number" && ev.button !== 0) return;
+      if (press.moved || Math.hypot(ev.clientX - press.x, ev.clientY - press.y) >= 5) return;
+      const pivot = pickPivotWorld(ev.clientX, ev.clientY);
+      if (pivot) opts.onCameraPivot?.(pivot);
+    }
+
+    function onCanvasPointerCancel() {
+      if (gizmoDragging) transform.pointerUp({ button: 0 });
+      altPivotPress = null;
+      restoreAltInputGuard();
+    }
+
     function resolvePropTarget() {
       const calProp = opts.getCalibrationPropId?.();
-      if (calProp === "ci_badge" || calProp === "none") return "none";
-      if (calProp) return calProp;
-      const active = opts.getActivePropId();
-      return active === "both" ? "laptop" : active;
+      return calProp === "smartphone" || calProp === "laptop" ? calProp : "none";
     }
 
     function syncGizmoPositions() {
@@ -228,23 +465,13 @@
         }
         return;
       }
-      if (authorStage?.enabled()) return;
+      if (authorStage?.enabled()) { syncPoleTether(); return; }
       C.rigStudioPreview.syncLegacyGizmoPositions({
         gizmos,
-        C,
         vrm: opts.getVrm(),
-        currentKeyframe: opts.getCurrentKeyframe(),
-        currentSample: opts.getCurrentSample(),
-        armChains: opts.getArmChains(),
-        boneWorld: opts.boneWorld,
-        framing: opts.getFraming(),
-        DEG,
-        activePropId: resolvePropTarget(),
+        calibrationPropId: resolvePropTarget(),
         props: opts.getProps(),
-        runtime: opts.getRuntime(),
-        clipEditable: opts.getClipEditable(),
-        playingKind: opts.getPlayingKind(),
-        activeMode: opts.getActiveMode()
+        runtime: opts.getRuntime()
       });
     }
 
@@ -255,58 +482,24 @@
         setAuthorTransform(null, transformSpace);
         if (canEditBone() && boneNode()) transform.attach(boneProxy);
         else transform.detach();
+        syncHelpers();
         if (triggerActive !== false) opts.markActive();
         return;
       }
-      if (authorStage?.enabled()) return;
+      if (authorStage?.enabled()) { syncHelpers(); return; }
       transform.setMode("translate");
-      const activeMode = opts.getActiveMode();
-      const activeSide = opts.getActiveSide();
-      const propTarget = resolvePropTarget();
-      let target = null;
-      if (opts.getClipEditable() && opts.getPlayingKind() !== "vrma") {
-        if (activeMode === "ik") target = activeSide === "left" ? gizmos.ikLeft : gizmos.ikRight;
-        else if (activeMode === "pole") target = activeSide === "left" ? gizmos.poleLeft : gizmos.poleRight;
-        else if (activeMode === "look") target = gizmos.look;
-      }
-      if (activeMode === "prop" && propTarget !== "none") target = gizmos.prop;
+      const target = resolvePropTarget() !== "none" ? gizmos.prop : null;
       if (target && target.visible) transform.attach(target);
       else transform.detach();
+      syncHelpers();
       if (triggerActive !== false) opts.markActive();
     }
 
     function handleTransformDrag() {
       const vrm = opts.getVrm();
-      if (!vrm || !C.vrmIk) return;
-      const activeMode = opts.getActiveMode();
-      const activeSide = opts.getActiveSide();
-      const activePropId = opts.getActivePropId();
-      const armChains = opts.getArmChains();
-      const framing = opts.getFraming();
-      if (activeMode === "ik") {
-        const mesh = activeSide === "left" ? gizmos.ikLeft : gizmos.ikRight;
-        const chain = armChains[activeSide];
-        if (!chain) return;
-        const local = C.vrmIk.worldToChestLocal([mesh.position.x, mesh.position.y, mesh.position.z], chain)
-          .map(v => Number(clamp(v, -1.35, 1.35).toFixed(3)));
-        opts.onGizmoDrag?.({ kind: "ik", side: activeSide, value: local });
-      } else if (activeMode === "pole") {
-        const mesh = activeSide === "left" ? gizmos.poleLeft : gizmos.poleRight;
-        const elbow = opts.boneWorld(activeSide + "LowerArm") || [0, 1.1, 0];
-        const dx = mesh.position.x - elbow[0], dy = mesh.position.y - elbow[1], dz = mesh.position.z - elbow[2];
-        const l = Math.hypot(dx, dy, dz) || 1;
-        opts.onGizmoDrag?.({ kind: "pole", side: activeSide, value: [Number((dx / l).toFixed(3)), Number((dy / l).toFixed(3)), Number((dz / l).toFixed(3))] });
-      } else if (activeMode === "look") {
-        const headW = opts.boneWorld("head") || [framing.centerX, framing.headY, framing.headZ];
-        const dx = gizmos.look.position.x - headW[0];
-        const dy = gizmos.look.position.y - headW[1];
-        const dz = Math.max(0.05, gizmos.look.position.z - headW[2]);
-        const yaw_deg = Math.round(clamp(Math.atan2(dx, dz) / DEG, -45, 45));
-        const pitch_deg = Math.round(clamp(-Math.atan2(dy, Math.hypot(dx, dz)) / DEG, -30, 30));
-        opts.onGizmoDrag?.({ kind: "look", value: { yaw_deg, pitch_deg } });
-      } else if (activeMode === "prop") {
-        const propTarget = resolvePropTarget();
-        if (propTarget === "none") return;
+      if (!vrm) return;
+      const propTarget = resolvePropTarget();
+      if (propTarget !== "none") {
         const calibration = opts.getCalibration();
         const cur = calibration?.props?.[propTarget]?.offset || [0, 0, 0];
         const anchorNow = opts.getProps()?.getPropAnchorWorld?.(opts.getRuntime()?.THREE, propTarget, propTarget === "smartphone" ? "grip" : "screen");
@@ -324,6 +517,7 @@
       const { THREE, TransformControls, scene, camera, canvas, disposables } = ctx;
       boundCanvas = canvas;
       boundCamera = camera;
+      boundDoc = canvas.ownerDocument || null;
       getOrbit = ctx.getOrbit;
 
       transform = new TransformControls(camera, canvas);
@@ -349,6 +543,7 @@
         if (selectedBone) handleBoneDrag();
         else if (authorStage?.enabled()) opts.onGizmoDrag?.({ kind: "v2" });
         else handleTransformDrag();
+        syncPoleTether();
         opts.requestRender();
       });
       transform.addEventListener("change", () => {
@@ -371,43 +566,92 @@
       gizmos.poleRight.userData = { gizmo: "pole", side: "right" };
       gizmos.look = buildGizmoMesh(THREE, disposables, 0.024, MODE_COLORS.look, "sphere");
       gizmos.look.userData = { gizmo: "look" };
+      gizmos.authorPole = buildGizmoMesh(THREE, disposables, 0.024, MODE_COLORS.pole, "octa");
+      gizmos.authorPole.userData = { gizmo: "cue", slot: "pole" };
+      gizmos.authorPole.visible = false;
       gizmos.prop = buildGizmoMesh(THREE, disposables, 0.026, MODE_COLORS.prop, "box");
       gizmos.prop.userData = { gizmo: "prop" };
-      gizmos.group.add(gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop);
-      gizmos.pickables = [gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop];
+      gizmos.group.add(gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop, gizmos.authorPole);
+      gizmos.pickables = [gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop, gizmos.authorPole];
       boneContext = ctx;
       gizmos.raycaster = new THREE.Raycaster();
       gizmos.pointer = new THREE.Vector2();
       scene.add(gizmos.group);
 
-      canvas.addEventListener("pointerdown", onCanvasPointerDown);
-      canvas.addEventListener("pointermove", onCanvasPointerMove);
-      canvas.addEventListener("pointerleave", onCanvasPointerLeave);
+      listenCanvas(canvas, true);
+      boundDoc?.addEventListener?.("pointerdown", onDocPointerDownCapture, true);
+      boundDoc?.addEventListener?.("pointerup", onDocPointerEnd);
+      boundDoc?.addEventListener?.("pointercancel", onDocPointerEnd);
       syncGizmoAttachment();
     }
 
-    function setAuthorGizmo(binding, target) {
+    function setAuthorGizmo(binding, target, view) {
       if (!gizmos.look || !transform) return;
       ensureAuthorStage();
       if (binding) selectedBone = null;
       if (!binding && selectedBone) { syncGizmoAttachment(false); return; }
-      transform.setMode("translate");
-      transform.setSpace(transformSpace);
-      authorStage?.set(binding, target);
+      authorStage?.set(binding, target, view);
+      syncHelpers();
+    }
+
+    function screenPoint(object) {
+      if (!object || !boundCamera || !boundCanvas) return null;
+      const point = object.getWorldPosition(object.position.clone()).project(boundCamera);
+      const rect = boundCanvas.getBoundingClientRect();
+      return { x: rect.left + (point.x + 1) * rect.width / 2,
+        y: rect.top + (1 - point.y) * rect.height / 2 };
+    }
+
+    function listenCanvas(element, on) {
+      const method = on ? "addEventListener" : "removeEventListener";
+      for (const [type, fn] of [
+        ["pointerdown", onCanvasPointerDown], ["pointermove", onCanvasPointerMove],
+        ["pointerleave", onCanvasPointerLeave], ["pointerup", onCanvasPointerUp],
+        ["pointercancel", onCanvasPointerCancel]
+      ]) element?.[method](type, fn);
+    }
+
+    function setViewport(camera, element) {
+      if (!transform || gizmoDragging || element === boundCanvas && camera === boundCamera) return;
+      restoreAltInputGuard();
+      listenCanvas(boundCanvas, false);
+      transform.disconnect();
+      boundCamera = camera; boundCanvas = element;
+      transform.camera = camera;
+      transform.connect(element);
+      transform.axis = null;
+      listenCanvas(element, true);
     }
 
     function dispose() {
-      boundCanvas?.removeEventListener("pointerdown", onCanvasPointerDown);
-      boundCanvas?.removeEventListener("pointermove", onCanvasPointerMove);
-      boundCanvas?.removeEventListener("pointerleave", onCanvasPointerLeave);
+      altPivotPress = null;
+      restoreAltInputGuard();
+      listenCanvas(boundCanvas, false);
+      boundDoc?.removeEventListener?.("pointerdown", onDocPointerDownCapture, true);
+      boundDoc?.removeEventListener?.("pointerup", onDocPointerEnd);
+      boundDoc?.removeEventListener?.("pointercancel", onDocPointerEnd);
+      boundDoc = null;
+      boundCanvas = null;
+      boundCamera = null;
       transform?.dispose?.();
     }
 
     return {
       init,
+      setViewport,
+      setRenderCamera(camera) {
+        if (transform) transform.camera = camera;
+        tcRoot?.updateMatrixWorld(true);
+      },
       syncGizmoPositions,
       syncGizmoAttachment,
       setAuthorGizmo,
+      setHelpersVisible(on) {
+        restoreAltInputGuard(); pickThroughPress = false;
+        helpersVisible = !!on; syncHelpers(); opts.requestRender();
+      },
+      isHelpersVisible: () => helpersVisible,
+      focusSelection,
       selectAuthorBone,
       getSelectedAuthorBone: () => selectedBone,
       setAuthorBoneEditable(flag) {
@@ -427,7 +671,9 @@
       getAuthorEdit: () => authorStage?.edit(),
       isDragging: () => gizmoDragging,
       isAuthoring: () => !!authorStage?.enabled(),
-      getAttachedGizmo: () => transform?.object?.userData?.gizmo || null,
+      getAttachedGizmo: () => transform?.object === gizmos.authorPole ? "pole"
+        : authorStage?.enabled() && transform?.object === gizmos.look ? "target" : transform?.object?.userData?.gizmo || null,
+      getDebugState: () => ({ targetScreen: screenPoint(gizmos.look), tetherVisible: helpersVisible && !!gizmos.tether?.visible, helpersVisible, poleHandle: { visible: helpersVisible && !!gizmos.authorPole?.visible }, tcMode: transform?.mode || null }),
       getGroup: () => gizmos.group,
       getTcRoot: () => tcRoot,
       dispose

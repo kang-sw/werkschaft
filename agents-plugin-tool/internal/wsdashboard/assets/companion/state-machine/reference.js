@@ -196,6 +196,8 @@ export const SCENARIOS = {
 //   messenger:unread    unreadCount went up -> mail.recv
 //   rail:other_session  completions went up -> global.session_done
 //   ui:idle             -> idle.long (the host sends it after 45 s of idling)
+//   brain:phase         -> null (available via ctx.brain; separate from ctx.lead)
+//   user:voice_activity / user:typing_activity -> null (available via ctx.input)
 // Other events (window mode, scroll, pointer, timer) trigger nothing here.
 const PHASE_TRIGGERS = {
   replying: "session.replying",
@@ -333,6 +335,9 @@ function triggerOf(event) {
     case "messenger:unread": return moved(seen?.unread, payload.unreadCount) > 0 ? "mail.recv" : null;
     case "rail:other_session": return moved(seen?.completions, payload.completions) > 0 ? "global.session_done" : null;
     case "ui:idle": return "idle.long";
+    case "brain:phase": return null;
+    case "user:voice_activity":
+    case "user:typing_activity": return null;
     default: return null;
   }
 }

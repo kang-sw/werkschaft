@@ -48,7 +48,7 @@ func entryNames(dir string) ([]string, error) {
 //
 // Readers poll unchanged inboxes many times a second, so the last listing of
 // a directory is reused while nothing can have changed it: no inbox write
-// in this process since (namesGen), and a stat showing the directory's
+// in this process since (namesGen and the directory generation), and a stat showing the directory's
 // modification time unchanged, which catches a writer in another process.
 // A listing is kept only when that time was already namesTrustAge old at the
 // stat: a change in the same timestamp tick could keep the time and hide a
@@ -135,12 +135,22 @@ func currentNamesTime() time.Time {
 	return time.Now()
 }
 
-// namesGen counts this process's inbox writes. Every entry name change here
-// goes through rename, remove or a commit, each bumping it once done, so a
-// listing taken before a write never passes for one taken after it.
+// namesGen fences global invalidations and cache resets. Individual writes
+// invalidate their affected directories through InvalidateNames.
 var namesGen atomic.Uint64
 
 func bumpNames() { namesGen.Add(1) }
+
+// Revision returns the memory-only write/invalidation fence for a directory.
+// Derived daemon views can reuse parsed records until this fence changes.
+func Revision(dir string) [4]uint64 {
+	namesCache.Lock()
+	defer namesCache.Unlock()
+	return [4]uint64{namesGen.Load(),
+		namesCache.dirGen[filepath.Clean(dir)],
+		namesCache.dirGen[filepath.Clean(DrainedDir(dir))],
+		namesCache.dirGen[filepath.Clean(claimDir(dir))]}
+}
 
 // InvalidateNames expires cached directory listings so the next NamesWithin or
 // DrainedNamesWithin call stats disk immediately rather than waiting for its
@@ -253,9 +263,16 @@ func DrainedNamesWithin(dir string, maxAge time.Duration) ([]string, error) {
 // interrupt entries are left out. An entry that cannot be read (a claim took
 // it meanwhile, or it does not parse) is skipped.
 func Held(dir string) ([]Record, error) {
-	records, err := readAll(dir)
+	records, _, err := HeldComplete(dir)
+	return records, err
+}
+
+// HeldComplete is Held with a cache-fill completeness signal. A skipped
+// unreadable entry makes complete false, while readable entries remain usable.
+func HeldComplete(dir string) ([]Record, bool, error) {
+	records, complete, err := readAllComplete(dir)
 	if err != nil {
-		return nil, err
+		return records, complete, err
 	}
 	out := records[:0]
 	for _, r := range records {
@@ -263,11 +280,14 @@ func Held(dir string) ([]Record, error) {
 			out = append(out, r)
 		}
 	}
-	return queueRecords(out), nil
+	return queueRecords(out), complete, nil
 }
 
 // Drained reads the drained records of the inbox at dir, oldest first.
 func Drained(dir string) ([]Record, error) { return readAll(DrainedDir(dir)) }
+
+// DrainedComplete is Drained with the same completeness signal as HeldComplete.
+func DrainedComplete(dir string) ([]Record, bool, error) { return readAllComplete(DrainedDir(dir)) }
 
 // ReadDrained reads the one drained record name of the inbox at dir. A
 // drained entry file is never rewritten, so a reader may keep a read record
@@ -288,17 +308,24 @@ func ReadHeld(dir, name string) (Entry, error) {
 }
 
 func readAll(dir string) ([]Record, error) {
+	records, _, err := readAllComplete(dir)
+	return records, err
+}
+
+func readAllComplete(dir string) ([]Record, bool, error) {
 	names, err := Names(dir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	complete := true
 	out := make([]Record, 0, len(names))
 	for _, name := range names {
 		entry, err := readEntry(filepath.Join(dir, name))
 		if err != nil {
+			complete = false
 			continue
 		}
 		out = append(out, Record{Name: name, Entry: entry})
 	}
-	return out, nil
+	return out, complete, nil
 }

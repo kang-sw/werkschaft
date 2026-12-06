@@ -216,6 +216,7 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsdashboard/plan_usage_probe.go", "codex_cli_rs", 1, classExternal, "the provider's usage endpoint originator header", "TestPlanUsageIgnoresPiLogin"),
 		site("internal/wsdashboard/account_routes.go", `json:"pi_runtime,omitempty"`, 1, classExternal, "managed Pi runtime status JSON field on /api/account/status", "TestPiAccountRoutesAccessControlAndStatus"),
 		site("internal/wsdashboard/account_routes.go", `json:"pi_login,omitempty"`, 1, classExternal, "ephemeral Pi PTY login status JSON field on /api/account/status", "TestPiAccountRoutesAccessControlAndStatus"),
+		site("internal/wsdashboard/plan_usage_insights.go", "werk", 2, classPersisted, "provider daily rows project the persisted harness label used by normalized telemetry", "TestInsightsDailyPlanUsageRetainedOverviewAndZeroIO"),
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "claude", 1, classDeclarative, "canonical token matrix harness column matching usage cards", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "agy", 1, classDeclarative, "canonical token matrix harness column matching usage cards", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "werk", 1, classDeclarative, "canonical token matrix harness column matching usage cards", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),

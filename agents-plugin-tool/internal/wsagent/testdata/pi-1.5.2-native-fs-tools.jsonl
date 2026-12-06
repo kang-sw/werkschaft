@@ -1,0 +1,13 @@
+# Pi 1.5.2 live RPC session_start active model tools; no prompt/model request.
+# Empty temporary cwd; probe.ts: export default function(pi) { pi.on("session_start", () => { process.stdout.write(JSON.stringify({type:"probe_tools",tools:pi.getActiveTools()})+"\n"); }); }
+# Pi redirects extension stdout to stderr; only the probe_tools objects are retained here.
+# Base: pi --mode rpc --no-session --offline --no-extensions --no-mcp --no-skills --no-prompt-templates --no-themes --no-context-files -e ./probe.ts
+# stdin: {"id":"probe","type":"get_state"} then EOF; get_state has no tool list, so the explicit extension reads getActiveTools at session_start.
+# Rows: base; base --exclude-tools read,edit,write,grep,find,ls; base --exclude-tools bash; base --exclude-tools bash,read,edit,write,grep,find,ls; base --tools read,bash,edit,write,grep,find,ls; base --tools read,bash,edit,write,grep,find,ls --exclude-tools read,edit,write,grep,find,ls
+# grep/find/ls are off by default; the last two rows explicitly enable them to verify their exclusion.
+{"type": "probe_tools", "tools": ["read", "bash", "edit", "write"], "pi_version": "1.5.2"}
+{"type": "probe_tools", "tools": ["bash"], "pi_version": "1.5.2"}
+{"type": "probe_tools", "tools": ["read", "edit", "write"], "pi_version": "1.5.2"}
+{"type": "probe_tools", "tools": [], "pi_version": "1.5.2"}
+{"type": "probe_tools", "tools": ["read", "bash", "edit", "write", "grep", "find", "ls"], "pi_version": "1.5.2"}
+{"type": "probe_tools", "tools": ["bash"], "pi_version": "1.5.2"}

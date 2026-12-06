@@ -18,7 +18,7 @@ export function mountStudioInspectorPanel(S: StudioBridge, doc: Document = docum
   const onToggle = () => setOpen(pane?.hidden !== false);
   const onClose = () => { setOpen(false); toggle?.focus(); };
   const onKey = (event: KeyboardEvent) => {
-    if (event.key === "Escape") { event.preventDefault(); onClose(); }
+    if (event.code === "Escape" && !event.defaultPrevented && S.author?.getSelection?.().kind === "none") { event.preventDefault(); onClose(); }
   };
   if (pane && properties) properties.append(root);
   setOpen(false);

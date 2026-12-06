@@ -18,7 +18,7 @@ func assertSensitiveReadsRefused(t *testing.T, o *outsideFixture, path string) {
 			t.Errorf("sensitive %s = %d %s", target, r.Code, r.Body.String())
 		}
 	}
-	if code, a := o.open(t, o.local, path); code != http.StatusNotFound {
+	if code, a := o.open(t, o.local, path); code != http.StatusForbidden {
 		t.Errorf("sensitive mint %q = %d %+v", path, code, a)
 	}
 }

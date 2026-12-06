@@ -21,6 +21,8 @@
   const PHONE_HOLD_GESTURES = new Set(["phone_pickup", "phone_typing"]);
   const PHONE_RELEASE_GESTURES = new Set(["phone_putdown", "phone_merong_facedown", "phone_buzz"]);
   const BRAIN_RELEASE_KINDS = new Set(["brain_work_start", "subagent_event", "brain_idle"]);
+  const BRAIN_PHASES = new Set(["working", "waiting_subagent", "bg_job", "idle"]);
+  const BRAIN_COUNT_MAX = 9999;
 
   const BRAIN_SIGNAL_KINDS = {
     brain_subagent_spawn: "subagent.spawn",
@@ -29,6 +31,63 @@
     brain_mail_recv: "mail.recv"
   };
   let signalHandler = null;
+
+  function clampBrainCount(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(BRAIN_COUNT_MAX, Math.floor(n));
+  }
+
+  function normalizeBrainPhase(raw) {
+    if (typeof raw !== "string") return "idle";
+    const phase = raw.trim().toLowerCase();
+    return BRAIN_PHASES.has(phase) ? phase : "idle";
+  }
+
+  function hasBrainPhasePayload(payload, kind) {
+    if (kind === "brain_phase" || kind === "brain_snapshot") return true;
+    if (kind === "handoff" && !(typeof payload.replyId === "string" && payload.replyId.trim())) return true;
+    return typeof payload.phase === "string" && BRAIN_PHASES.has(payload.phase.trim().toLowerCase());
+  }
+
+  function extractBrainSeq(payload) {
+    if (!payload || typeof payload !== "object") return undefined;
+    const raw = payload.activity_seq !== undefined && payload.activity_seq !== null ? payload.activity_seq : payload.seq;
+    if (raw === undefined || raw === null || raw === "" || typeof raw === "boolean") return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : undefined;
+  }
+
+  function normalizeBrainState(payload, kind) {
+    const hasRid = Object.prototype.hasOwnProperty.call(payload, "replyId");
+    const rid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
+    const epoch = normalizeEpoch(payload.epoch);
+    const seq = extractBrainSeq(payload);
+    const out = (kind === "handoff" && !rid && typeof payload.phase !== "string")
+      ? { phase: "idle", runningSubagents: 0, runningExecJobs: 0 }
+      : {
+        phase: normalizeBrainPhase(payload.phase),
+        runningSubagents: clampBrainCount(payload.runningSubagents),
+        runningExecJobs: clampBrainCount(payload.runningExecJobs)
+      };
+    if (hasRid || kind === "handoff") out.replyId = rid;
+    if (epoch) out.epoch = epoch;
+    if (seq !== undefined) out.seq = seq;
+    if (kind) out.kind = kind;
+    return out;
+  }
+
+  function forwardBrainState(brain) {
+    if (typeof signalHandler === "function") {
+      const sig = { kind: "brain.state", source: "brain", brain };
+      signalHandler(sig);
+      if (sig.handled) return sig.accepted !== false;
+    }
+    if (typeof C.stateMachine?.reportBrain === "function") {
+      return C.stateMachine.reportBrain(brain) !== false;
+    }
+    return true;
+  }
   let reflexActive = false;
   let reflexTimer = 0;
   let puppeteerHoldActive = false;
@@ -36,7 +95,9 @@
   let lastCommandSeq = 0;
   let lastCommandEpoch = "";
   let lastBrainSeq = 0;
+  let lastBrainHasSeq = false;
   let lastBrainEpoch = "";
+  let lastBrainIdentity = "";
   let customTrigger = null;
 
   function normalizeEpoch(raw) {
@@ -163,26 +224,40 @@
   // to desk.
   function onBrainState(payload) {
     if (!payload || typeof payload !== "object") return false;
+    const kind = typeof payload.kind === "string" ? payload.kind.trim().toLowerCase() : "";
+    const hasRid = Object.prototype.hasOwnProperty.call(payload, "replyId");
+    const rid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
+    const isClear = (kind === "handoff" && !rid) || (hasRid && !rid && !!lastBrainIdentity);
     const epoch = normalizeEpoch(payload.epoch);
     if (epoch && epoch !== lastBrainEpoch) {
       lastBrainEpoch = epoch;
       lastBrainSeq = 0;
+      lastBrainHasSeq = false;
     }
-    const seq = Number(payload.seq);
-    if (Number.isFinite(seq) && seq > 0) {
-      if (seq <= lastBrainSeq) return false;
+    const seq = extractBrainSeq(payload);
+    if (seq !== undefined) {
+      if (lastBrainHasSeq && seq <= lastBrainSeq) return false;
       lastBrainSeq = seq;
+      lastBrainHasSeq = true;
     }
-    const kind = typeof payload.kind === "string" ? payload.kind.trim().toLowerCase() : "";
-    if (!kind) return false;
+    if (isClear) {
+      lastBrainIdentity = "";
+    } else if (rid && rid !== lastBrainIdentity) {
+      lastBrainIdentity = rid;
+    }
+    const hasBrain = hasBrainPhasePayload(payload, kind);
+    if (!kind && !hasBrain) return false;
+    let handled = false;
+    if (hasBrain) {
+      if (forwardBrainState(normalizeBrainState(payload, kind))) handled = true;
+    }
     const stageKind = BRAIN_SIGNAL_KINDS[kind];
     if (stageKind) {
       // Drone/mail choreography for Brain's own subagents and mail. The token
       // is the viewed-session relay's kind:rid:key, so the stage fires once
       // even when Brain is also the session shown in the main pane.
       const key = typeof payload.key === "string" ? payload.key.trim() : "";
-      const rid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
-      if (!key || !rid || typeof signalHandler !== "function") return false;
+      if (!key || !rid || typeof signalHandler !== "function") return handled;
       signalHandler({ kind: stageKind, token: stageKind + ":" + rid + ":" + key, rid, source: "brain" });
       return true;
     }
@@ -193,7 +268,7 @@
       if (wasHeld) invokeGesture("phone_putdown");
       return true;
     }
-    return false;
+    return handled;
   }
 
   // suppressPhoneSnapshot returns true while a client reflex lease or Puppeteer
@@ -212,13 +287,16 @@
     lastCommandSeq = 0;
     lastCommandEpoch = "";
     lastBrainSeq = 0;
+    lastBrainHasSeq = false;
     lastBrainEpoch = "";
+    lastBrainIdentity = "";
   }
 
   function reset() {
     clearReflexLease();
     clearPuppeteerHold();
     resetSeq();
+    C.stateMachine?.resetBrain?.();
   }
 
   function setTriggerHandler(fn) {

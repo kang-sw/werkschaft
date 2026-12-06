@@ -16,6 +16,51 @@
   const railRowSelector = ".rs[data-rid]";
   // A new-ask source pill stays this long; an approval's stays while pending.
   const ALERT_LINGER_MS = 9000;
+  const INPUT_SOURCES = new Set(["browser", "desktop", "none"]);
+  const INPUT_SURFACES = new Set(["main-composer", "companion-messenger", "whiteboard", "none"]);
+  const VOICE_STAGES = new Set(["idle", "recording", "transcribing", "refining"]);
+  const BRAIN_PHASES = new Set(["working", "waiting_subagent", "bg_job", "idle"]);
+  const BRAIN_COUNT_MAX = 9999;
+
+  function clampBrainCount(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(BRAIN_COUNT_MAX, Math.floor(n));
+  }
+
+  function normalizeBrain(raw) {
+    if (!raw || typeof raw !== "object") {
+      return { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
+    }
+    const phaseRaw = typeof raw.phase === "string" ? raw.phase : raw.next;
+    const phase = typeof phaseRaw === "string" && BRAIN_PHASES.has(phaseRaw.trim().toLowerCase())
+      ? phaseRaw.trim().toLowerCase()
+      : "idle";
+    return {
+      phase,
+      runningSubagents: clampBrainCount(raw.runningSubagents),
+      runningExecJobs: clampBrainCount(raw.runningExecJobs)
+    };
+  }
+
+  function sanitizeInputSignalPayload(kind, raw) {
+    if (!raw || typeof raw !== "object") return undefined;
+    if (kind !== "user:voice_activity" && kind !== "user:typing_activity") return undefined;
+    const out = {
+      active: !!raw.active,
+      source: INPUT_SOURCES.has(raw.source) ? raw.source : "none",
+      surface: INPUT_SURFACES.has(raw.surface) ? raw.surface : "none"
+    };
+    if (kind === "user:voice_activity") {
+      const stage = VOICE_STAGES.has(raw.stage) ? raw.stage : "idle";
+      out.stage = out.active && stage !== "idle" ? stage : "idle";
+      if (out.stage === "idle") out.active = false;
+    } else {
+      const n = Number(raw.lastTypedMs);
+      out.lastTypedMs = Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), Number.MAX_SAFE_INTEGER) : 0;
+    }
+    return out;
+  }
 
   function tOr(key, fallback) {
     if (typeof window.wsT === "function") {
@@ -483,7 +528,7 @@
         S.rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
         deps.markVrmActivity();
       }
-      if (kind.startsWith("user.")) {
+      if (kind.startsWith("user.") || ((kind === "user:voice_activity" || kind === "user:typing_activity") && signal?.payload?.active === true)) {
         S.lastBusy = S.now;
         S.nextIdle = S.now + 45000;
       }
@@ -492,6 +537,26 @@
     const keyedGate = signalKeyedGate();
 
     function receiveSignal(signal) {
+      if (signal && (signal.kind === "brain.state" || signal.kind === "brain:phase")) {
+        const rawBrain = signal.brain || signal.payload || signal;
+        const brain = normalizeBrain(rawBrain);
+        signal.handled = true;
+        const sm = window.WsCompanion?.stateMachine;
+        if (typeof sm?.reportBrain === "function") {
+          const accepted = sm.reportBrain(rawBrain, { S, atMs: signal.atMs }) !== false;
+          signal.accepted = accepted;
+          if (!accepted) return;
+          S.brain = typeof sm.brain === "function" ? sm.brain() : brain;
+        } else {
+          S.brain = brain;
+          if (typeof S.runner?.fire === "function") {
+            S.runner.fire(signal.kind, S.now, S.guards, signal);
+          }
+        }
+        deps.markVrmActivity();
+        deps.schedule();
+        return;
+      }
       if (typeof signal.kind === "string" && keyedGate.duplicate(signal, performance.now())) return;
       // The rail names the session behind the `!` even when the frame's
       // twin signal already startled her.
@@ -545,6 +610,8 @@
       S.state = window.WsShell.companionContext(S.activeRid ? "session" : "home");
       S.marks = Object.create(null);
       S.runner.reset();
+      const smBrain = window.WsCompanion?.stateMachine?.brain?.();
+      if (smBrain || S.brain) S.brain = normalizeBrain(smBrain || S.brain);
       S.pairs.clear();
       clearDialogue();
       // Arriving at the alert's session answers the pill.
@@ -587,7 +654,10 @@
         if (!event || typeof event.kind !== "string") continue;
         const token = typeof event.token === "string" ? event.token : "";
         const rid = token.startsWith("perm:") ? token.slice(5) : payload.sessionId;
-        receiveSignal({ kind: event.kind, token, rid, source: "frame" });
+        const cleanPayload = sanitizeInputSignalPayload(event.kind, event.payload);
+        receiveSignal(cleanPayload
+          ? { kind: event.kind, token, rid, source: "frame", payload: cleanPayload }
+          : { kind: event.kind, token, rid, source: "frame" });
       }
       if (payload.events.length || previous !== S.state.activity) deps.markVrmActivity();
       deps.schedule();

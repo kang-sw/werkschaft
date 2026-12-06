@@ -189,14 +189,37 @@
       return topicName(sec) !== null ? { topic: true, key: sec.getAttribute("data-topic"), el: null } : null;
     }
     var d = p.tagName === "SUMMARY" ? p.parentNode : null;
-    return d && d.matches("details.entry-panel[data-key]") ? { topic: false, key: d.getAttribute("data-key"), el: null } : null;
+    if (!d || !d.matches("details.entry-panel[data-key]")) return null;
+    var key = d.getAttribute("data-key"), entry = d.closest("[data-panel]");
+    return { topic: false, key: key, panel: !key.endsWith(":history") && entry && entry.getAttribute("data-panel"),
+      panelTopic: topicName(d.closest("section.topic")), el: null };
   }
   function sheetNode(t) {
     var sel = t.topic ? "section.topic[data-topic]" : "details.entry-panel[data-key]", attr = t.topic ? "data-topic" : "data-key", n = null;
+    function matches(x) {
+      if (!t.panel) return x.getAttribute(attr) === t.key;
+      var entry = x.closest("[data-panel]"), sec = x.closest("section.topic");
+      return !x.getAttribute("data-key").endsWith(":history") && entry && entry.getAttribute("data-panel") === t.panel && topicName(sec) === t.panelTopic;
+    }
     [board, galEl, cvPages].some(function (box) {
-      n = box ? Array.prototype.filter.call(box.querySelectorAll(sel), function (x) { return x.getAttribute(attr) === t.key; })[0] || null : null;
+      if (!box) return false;
+      n = Array.prototype.find.call(box.querySelectorAll(sel), matches) || null;
+      if (!n && t.panel && window.wbHistory && typeof window.wbHistory.loadTarget === "function") {
+        // The current version can move into an inert history gap after appends.
+        Array.prototype.some.call(box.querySelectorAll("template"), function (template) {
+          var candidate = Array.prototype.find.call(template.content.querySelectorAll(sel), function (x) {
+            var entry = x.closest("[data-panel]");
+            return entry && entry.getAttribute("data-panel") === t.panel && !x.getAttribute("data-key").endsWith(":history") && topicName(template.closest("section.topic")) === t.panelTopic;
+          });
+          if (!candidate) return false;
+          window.wbHistory.loadTarget(box, candidate.id);
+          n = Array.prototype.find.call(box.querySelectorAll(sel), matches) || null;
+          return !!n;
+        });
+      }
       return !!n;
     });
+    if (n && t.panel) t.key = n.getAttribute("data-key");
     return n;
   }
   function sheetBtn(n, cls) {

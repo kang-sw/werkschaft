@@ -113,7 +113,7 @@ function makeStudioDomHarness() {
     "studioError", "studioErrorTitle", "studioErrorBody", "studioErrorPacks",
     "studioWork", "railScroll", "railFootL", "railFootR",
     "vp", "studioCanvas", "studioOverlay", "vpHint", "vpLoading", "toast",
-    "segModes", "segSlot", "segProp", "btnThemeToggle", "btnCamReset",
+    "segSlot", "segProp", "btnThemeToggle", "btnCamReset",
     "btnPlay", "btnLoop", "tlTime", "pDur", "vDur", "pEase", "vEase",
     "btnSnap", "track", "ruler", "lane", "playhead",
     "inspHead", "inspBody", "expoStrip", "tabBadge",
@@ -182,6 +182,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
     constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
     set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
     copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
     project() { return this; }
   }
   class Vector2 { set() { return this; } }
@@ -242,7 +243,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
       PerspectiveCamera: class extends Object3D { constructor() { super(); this.fov = 26; this.aspect = 1; } updateProjectionMatrix() {} },
       WebGLRenderer: class {
         constructor(o) { webglOpts = o; this.shadowMap = {}; }
-        setClearColor() {} setPixelRatio() {} setSize() {} render() {} dispose() {}
+        setClearColor() {} setPixelRatio() {} setSize() {} setScissorTest() {} setScissor() {} setViewport() {} render() {} dispose() {}
       },
       OctahedronGeometry: class { dispose() {} }, BoxGeometry: class { dispose() {} }, SphereGeometry: class { dispose() {} },
       MeshBasicMaterial: class { dispose() {} },
@@ -301,6 +302,10 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
       devicePixelRatio: 1,
       WsCompanion: {
         vrmRuntimeLoader: async () => fakeRuntime,
+        vrmCoLeadProps: { createCoLeadProps: () => ({
+          layoutProp() {}, setCalibration() {}, getPropObjects: () => [], updateVisuals() {},
+          getPropAnchorWorld: () => ({ x: 0, y: 1, z: 0 }), dispose() {}
+        }) },
         vrmStudio: {
           createStudioLighting: () => ({ applyTheme() {}, attachPropEnvironment() {}, dispose() {} }),
           measureBust: () => ({ headY: 1.45, headZ: 0, chestY: 1.18, centerX: 0, bustSpan: 0.27 }),
@@ -338,6 +343,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
     context,
     { filename: "dashboard-companion-rig-studio-stage-gizmos.js" }
   );
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
   vm.runInContext(
     fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"),
     context,
@@ -383,7 +389,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
   assert.equal(stage.getDebugState().rafActive, false);
 
   // M1: Hovering a gizmo axis wakes 1 on-demand frame; empty-canvas pointermove wakes 0 frames.
-  stage.setClipEditable(true);
+  stage.setCalibrationProp("laptop");
   while (rafQueue.length > 0) rafQueue.shift().fn(nowMs);
   tcInstance.axis = null;
   canvas.dispatch("pointermove");
@@ -626,7 +632,7 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
     createStage: () => ({
       loadVrm: async () => ({ isVrm0: false, chains: { right: { chainLen: 0.48 } } }),
       applyClipSample() {},
-      setTheme() {}, setSlot() {}, setMode() {}, setSide() {},
+      setTheme() {}, setSlot() {}, setSide() {},
       setProp: p => stageCalls.setProp.push(p),
       setCalibration: c => stageCalls.setCalibration.push(c),
       setPlaying: (f, k) => stageCalls.setPlaying.push([f, k]),
@@ -792,4 +798,76 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
   await new Promise(r => setImmediate(r));
   assert.equal(byId.get("studioBanner").hidden, false, "M5: rejected loadVrmaBuffer must surface banner instead of unhandled rejection");
   assert.match(byId.get("studioBannerMsg").textContent, /corrupt vrma/);
+
+  // Draft undo/redo priority on toolbar (#btnUndo/#btnRedo) and Ctrl/Cmd+Z, Shift+Z, Ctrl+Y without calling S.author.restore().
+  rejectNextVrma = false;
+  windowObj.WsRigStudio.redo();
+  await new Promise(r => setImmediate(r));
+  let draftLevel = 0;
+  let maxDraft = 1;
+  let draftActive = false;
+  let restoreCalls = 0;
+  let draftUndoCalls = 0;
+  let draftRedoCalls = 0;
+  const classicBeforeDraft = S.history.getDebugState().undoCount;
+  S.author = {
+    restore() { restoreCalls++; },
+    syncChrome() {},
+    flush: async () => {},
+  };
+  S.draftHistory = {
+    canUndo: () => !draftActive && draftLevel > 0,
+    canRedo: () => !draftActive && draftLevel < maxDraft,
+    isActive: () => draftActive,
+    undo() {
+      if (draftLevel <= 0) return false;
+      draftLevel--;
+      draftUndoCalls++;
+      return true;
+    },
+    redo() {
+      if (draftLevel >= maxDraft) return false;
+      draftLevel++;
+      draftRedoCalls++;
+      return true;
+    },
+  };
+  draftLevel = 1;
+  S.syncTopBar();
+  assert.equal(byId.get("btnUndo").disabled, false, "toolbar Undo enables for draft history");
+  assert.equal(byId.get("btnRedo").disabled, true);
+
+  // Active draft gesture blocks keyboard shortcuts.
+  draftActive = true;
+  assert.equal(documentObj.dispatch("keydown", { key: "z", ctrlKey: true, target: byId.get("vp") }), false);
+  assert.equal(draftUndoCalls, 0);
+  draftActive = false;
+
+  // Ctrl+Z undoes draft first without touching classic history or calling restore().
+  assert.equal(documentObj.dispatch("keydown", { key: "z", ctrlKey: true, target: byId.get("vp") }), true);
+  assert.equal(draftUndoCalls, 1);
+  assert.equal(restoreCalls, 0);
+  assert.equal(S.history.getDebugState().undoCount, classicBeforeDraft);
+  assert.equal(byId.get("btnRedo").disabled, false, "toolbar Redo enables after draft undo");
+
+  // Ctrl+Y redoes draft step, Cmd+Shift+Z redoes draft step, #btnUndo/#btnRedo trigger draft first.
+  assert.equal(documentObj.dispatch("keydown", { key: "y", ctrlKey: true, target: byId.get("vp") }), true);
+  assert.equal(draftRedoCalls, 1);
+  assert.equal(draftLevel, 1);
+  byId.get("btnUndo").click();
+  assert.equal(draftUndoCalls, 2);
+  assert.equal(draftLevel, 0);
+  assert.equal(documentObj.dispatch("keydown", { key: "Z", metaKey: true, shiftKey: true, target: byId.get("vp") }), true);
+  assert.equal(draftRedoCalls, 2);
+  assert.equal(draftLevel, 1);
+  assert.equal(restoreCalls, 0, "draft undo/redo never calls workspace restore()");
+
+  // Exhausting draft undo falls back to classic history undo and calls restore().
+  byId.get("btnUndo").click();
+  assert.equal(draftLevel, 0);
+  if (classicBeforeDraft > 0) {
+    byId.get("btnUndo").click();
+    assert.equal(S.history.getDebugState().undoCount, classicBeforeDraft - 1);
+    assert.equal(restoreCalls, 1);
+  }
 });

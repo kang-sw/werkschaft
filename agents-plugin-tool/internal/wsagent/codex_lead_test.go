@@ -507,6 +507,11 @@ func TestCodexLeadSyntheticCreateControlsAndResume(t *testing.T) {
 	if fresh == holder || len(resumes) != 1 || jsonAt(resumes[0], "threadId") != "codex-s1" || h.record(id).MCPToken == rec.MCPToken || jsonAt(resumes[0], "config", "agents", "enabled") != false || jsonAt(resumes[0], "config", "mcp_servers", "ws") == nil {
 		t.Fatalf("resume re-passes identity and config: %s %+v", resumes, h.record(id))
 	}
+	// The resumed process starts at the newly selected write authority.
+	wantServers["ws"].(map[string]any)["tools"] = map[string]any{
+		"fs.edit":  map[string]any{"approval_mode": "approve"},
+		"fs.write": map[string]any{"approval_mode": "approve"},
+	}
 	if servers := jsonAt(resumes[0], "config", "mcp_servers"); !reflect.DeepEqual(servers, wantServers) {
 		t.Fatalf("resume must enable only ws and disable the wsflow shadow: %v, want %v", servers, wantServers)
 	}

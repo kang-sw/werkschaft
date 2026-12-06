@@ -1211,8 +1211,8 @@ func TestConfigTuningCatalogProjectsPromptAndSchemaKnobs(t *testing.T) {
 		t.Fatalf("workflow.prefer_subagent writer tool mismatch: %+v", subagentKnob.Writer)
 	}
 	assertFieldEnum(t, subagentKnob.ValueFields, "value", []string{"on", "off"})
-	if !strings.Contains(mustMarshalJSON(t, subagentKnob.Current), `"value":"off"`) {
-		t.Fatalf("workflow.prefer_subagent default should be cataloged as off: %+v", subagentKnob.Current)
+	if !strings.Contains(mustMarshalJSON(t, subagentKnob.Current), `"value":"on"`) {
+		t.Fatalf("workflow.prefer_subagent default should be cataloged as on: %+v", subagentKnob.Current)
 	}
 
 	bootstrapKnob := requireTuningKnob(t, catalog, "bootstrap_alarm")

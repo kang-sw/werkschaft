@@ -524,3 +524,30 @@ test('the composer and the document keep their drops beside the explorer', () =>
   const dnd = fs.readFileSync(path.join(ASSETS, 'files-dnd.js'), 'utf8');
   assert.match(dnd, /if \(!nativeDrag \|\| e\.defaultPrevented\) return;/);
 });
+
+
+test('mkdir renders daemon root errors and uses translated fallback without an error message', async () => {
+  for (const tc of [
+    { status: 403, body: { code: 'invalid_root', error: 'protected system or credential folder path is blocked' }, expected: 'protected system or credential folder path is blocked' },
+    { status: 400, body: { code: 'invalid_root', error: 'folder does not exist (or its link or volume is unavailable)' }, expected: 'folder does not exist (or its link or volume is unavailable)' },
+    { status: 400, body: { code: 'invalid_root' }, expected: 'js.files.mkdir.invalid' },
+    { status: 403, body: { code: 'invalid_root' }, expected: 'js.files.mkdir.refused' },
+  ]) {
+    const h = await explorer();
+    try {
+      h.container.querySelector('.fnew-folder').fire('click');
+      const form = h.container.querySelector('.fmkdir');
+      assert.equal(form.hidden, false);
+      form.querySelector('input').value = 'new-folder';
+      form.fire('submit');
+      const req = h.requests.find(r => r.url.pathname.endsWith('/fs/mkdir'));
+      assert.ok(req, 'mkdir request dispatched');
+      req.resolve({ ok: false, status: tc.status, text: () => Promise.resolve(JSON.stringify(tc.body)) });
+      await settle();
+      assert.equal(h.container.querySelector('.fmkdir-error').textContent, tc.expected);
+      assert.equal(form.querySelector('input').disabled, false, 'failure permits correction');
+    } finally {
+      h.instance.destroy();
+    }
+  }
+});

@@ -40,6 +40,7 @@ var transferPortableKeys = map[string]string{
 	"agent.quota_continuation":                    "agents",
 	"mcp.code_mode":                               "agents",
 	"exec.native_tool_removal":                    "agents",
+	"fs.native_tool_removal":                      "agents",
 	"agent.worker_supervisor":                     "agents",
 	"agent.worker_supervisor_cooldown_minutes":    "agents",
 	"agent.worker_supervisor_alert_cap":           "agents",

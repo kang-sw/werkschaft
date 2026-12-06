@@ -142,6 +142,17 @@
     var indicator = opts.indicator || defaultIndicator;
     var session = null, established = false, stopping = false, generation = 0, token = null, engaging = false, sessionGeneration = 0;
     var overlay = null, menu = null, notice = null, parts = {}, inert = [], menuGen = 0;
+    var reportedMeetingVoice = false;
+    function reportMeetingVoice(stage) {
+      var voice = win.WsVoiceInput;
+      if (!voice || typeof voice.reportVoiceActivity !== "function") return;
+      var active = stage === "recording" || stage === "transcribing" || stage === "refining";
+      if (!active && !reportedMeetingVoice) return;
+      reportedMeetingVoice = active;
+      var surf = voice.detectVoiceSurface ? voice.detectVoiceSurface(composer || mic, { window: win, document: doc, fallbackSurface: "main-composer" }) : "main-composer";
+      var src = voice.detectVoiceSource ? voice.detectVoiceSource(null, { window: win, document: doc }) : "browser";
+      voice.reportVoiceActivity(active ? stage : "idle", { source: src, surface: surf, target: composer || mic, window: win, document: doc });
+    }
     var t = opts.t || function (key) { return wsT(labels[key]); };
     function eligible() {
       return root.hasAttribute("data-hosted") && root.hasAttribute("data-sysopen") &&
@@ -169,6 +180,7 @@
     }
     function restore() {
       closeMenu(); clearIndicator();
+      reportMeetingVoice("idle");
       composer.removeAttribute("data-ws-meeting-active");
       inert.forEach(function (r) { r[0].inert = r[1]; }); inert = [];
       if (overlay) overlay.remove();
@@ -216,9 +228,15 @@
       if (view.state === "error" && !established) {
         restore(); showNotice(view.error === "unavailable" ? "unavailable" : "error"); return;
       }
-      if (view.state === "idle") return;
-      if (view.state === "active" && !stopping) { established = true; engage(); }
-      else clearIndicator();
+      if (view.state === "idle") { reportMeetingVoice("idle"); return; }
+      if (view.state === "active" && !stopping) { established = true; engage(); reportMeetingVoice("recording"); }
+      else {
+        clearIndicator();
+        if (view.state === "starting") reportMeetingVoice(stopping ? "transcribing" : "recording");
+        else if (view.state === "active" && stopping) reportMeetingVoice("transcribing");
+        else if (view.state === "saturated") reportMeetingVoice("transcribing");
+        else reportMeetingVoice("idle");
+      }
       makeOverlay();
       var seconds = Math.floor(view.elapsedMs / 1000);
       text(parts.elapsed, String(Math.floor(seconds / 60)).padStart(2, "0") + ":" + String(seconds % 60).padStart(2, "0"));

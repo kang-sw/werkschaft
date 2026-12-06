@@ -197,6 +197,9 @@ type ServerOptions struct {
 	// launched under the exec cutover (wsdashboard.ProxyHello.ExecCutover);
 	// empty otherwise and on every launcher connection.
 	ExecCutover string
+	// NativeReadsRemoved is a trusted process-launch discovery fact, carried
+	// only with Conversation; never inferred from live file write authority.
+	NativeReadsRemoved bool
 	// MailGroups keeps the audiences of fan-out sends for mailbox.recipients;
 	// nil is this process's shared store, which every connection a daemon
 	// hosts uses.
@@ -342,6 +345,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.userAlerts = opts.UserAlerts
 	if s.conversation != "" {
 		s.execCutover = opts.ExecCutover
+		s.nativeReadsRemoved = opts.NativeReadsRemoved
 		s.dashboardControlEffective = opts.DashboardControlAccess
 		s.convHistoryListed = opts.ConvHistoryAccess
 		s.extChatListed = slices.Clone(opts.ExtChatAccess)

@@ -1,11 +1,16 @@
 package wsdashboard
 
 import (
+	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type railHistoryMeta map[string]AgentSessionMeta
@@ -286,4 +291,294 @@ func TestRailLifecycleDragMarkup(t *testing.T) {
 	if !strings.Contains(blockedSlice, `data-revive="takeover" data-revive-blocked="nosession"`) || strings.Contains(strings.SplitN(blockedSlice, `<div class="drbody"`, 2)[0], `data-drag="1"`) {
 		t.Errorf("delblocked .drgrip mismatch:\n%s", blockedSlice)
 	}
+}
+
+type railArchiveCloseHost struct {
+	mu      sync.RWMutex
+	owned   map[string]bool
+	records map[string]AgentRecordSnapshot
+	notify  func(replyID, project string)
+}
+
+func (h *railArchiveCloseHost) Handler() http.Handler { return http.NotFoundHandler() }
+func (h *railArchiveCloseHost) Start(notify func(replyID, project string)) {
+	h.mu.Lock()
+	h.notify = notify
+	h.mu.Unlock()
+}
+func (h *railArchiveCloseHost) InboxChanged(string) {}
+func (h *railArchiveCloseHost) Close()              {}
+func (h *railArchiveCloseHost) OwnsLive(id string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.owned[id]
+}
+func (h *railArchiveCloseHost) AgentRecord(id string) (AgentRecordSnapshot, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	rec, ok := h.records[id]
+	return rec, ok
+}
+
+func TestRailArchivedHiddenStoppedHostedLeadMovesToEndedNotArchived(t *testing.T) {
+	t.Run("classification", func(t *testing.T) {
+		now := testNow
+		beat := stampFor(now)
+		ended := stampFor(now.Add(-5 * time.Minute))
+		repoRoot := filepath.Clean("/w/repo")
+		plainRoot := filepath.Clean("/w/plain")
+		repos := map[string]railRepo{
+			repoRoot: {Read: true, Entries: []railWorktreeEntry{{Path: repoRoot, Branch: "main"}}},
+		}
+		layout := &railLayoutDoc{
+			SchemaVersion: railLayoutSchemaVersion,
+			Workspaces: map[string]*railLayoutWS{
+				repoRoot:  {Stars: []string{"archstop"}},
+				plainRoot: {Stars: []string{"plainarch"}},
+			},
+		}
+		for _, tc := range []struct {
+			name     string
+			root     string
+			id       string
+			reason   string
+			findNode func(RailView) ([]RailRow, []RailRow, []RailRow)
+		}{
+			{
+				name: "repo_stop", root: repoRoot, id: "archstop", reason: "stop",
+				findNode: func(v RailView) ([]RailRow, []RailRow, []RailRow) {
+					for _, ws := range v.Workspaces {
+						if ws.Path == repoRoot {
+							wt := ws.Worktrees[0]
+							return wt.Sessions, wt.Ended, wt.Archived
+						}
+					}
+					return nil, nil, nil
+				},
+			},
+			{
+				name: "repo_child_exited", root: repoRoot, id: "archstop", reason: "child_exited",
+				findNode: func(v RailView) ([]RailRow, []RailRow, []RailRow) {
+					for _, ws := range v.Workspaces {
+						if ws.Path == repoRoot {
+							wt := ws.Worktrees[0]
+							return wt.Sessions, wt.Ended, wt.Archived
+						}
+					}
+					return nil, nil, nil
+				},
+			},
+			{
+				name: "plain_folder_stop", root: plainRoot, id: "plainarch", reason: "stop",
+				findNode: func(v RailView) ([]RailRow, []RailRow, []RailRow) {
+					for _, ws := range v.Workspaces {
+						if ws.Path == plainRoot {
+							return ws.Sessions, ws.Ended, ws.Archived
+						}
+					}
+					return nil, nil, nil
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				openReg := Registration{
+					ReplyID:        tc.id,
+					Project:        tc.root,
+					Harness:        "claude",
+					Hosted:         true,
+					HeartbeatAt:    beat,
+					RegisteredAt:   ended,
+					HostStopped:    true,
+					HostExitReason: tc.reason,
+					HostStoppedAt:  ended,
+				}
+				closedReg := openReg
+				closedReg.EndedAt = ended
+
+				openView := buildRailView([]railInput{{Session: Session{Registration: openReg, Hidden: true}, Repo: func() string {
+					if tc.root == repoRoot {
+						return repoRoot
+					}
+					return ""
+				}(), CanRevive: true}}, repos, nil, now)
+				orderRailView(&openView, layout, railFactsOf(openView))
+				splitRailArchived(&openView)
+				_, openEnded, openArch := tc.findNode(openView)
+				if len(openEnded) != 0 || len(openArch) != 1 || openArch[0].ReplyID != tc.id || !openArch[0].Archived || openArch[0].Lifecycle != SessionArchived {
+					t.Fatalf("open archived stopped rows: ended=%+v arch=%+v", openEnded, openArch)
+				}
+
+				closedView := buildRailView([]railInput{{Session: Session{Registration: closedReg, Hidden: true}, Repo: func() string {
+					if tc.root == repoRoot {
+						return repoRoot
+					}
+					return ""
+				}(), CanRevive: true}}, repos, nil, now)
+				orderRailView(&closedView, layout, railFactsOf(closedView))
+				splitRailArchived(&closedView)
+				closedLive, closedEnded, closedArch := tc.findNode(closedView)
+				if len(closedLive) != 0 || len(closedArch) != 0 || len(closedEnded) != 1 {
+					t.Fatalf("closed archived stopped split: live=%+v ended=%+v arch=%+v", closedLive, closedEnded, closedArch)
+				}
+				row := closedEnded[0]
+				if row.ReplyID != tc.id || row.Archived || row.InSessionList() || row.Lifecycle != SessionPendingDeletion || row.Revive != ReviveReopen {
+					t.Fatalf("closed archived stopped row = %+v", row)
+				}
+				region, err := renderRailRegion(closedView, "en")
+				if err != nil {
+					t.Fatal(err)
+				}
+				markup := string(region.HTML)
+				if strings.Contains(markup, `<div class="rended" data-k="arch">`) || strings.Contains(markup, `class="rs ended stopped archived`) {
+					t.Fatalf("closed archived row leaked into archived markup:\n%s", markup)
+				}
+				delMarker := `<div class="rended" data-k="del"><div class="rsessions">`
+				_, afterDel, hasDel := strings.Cut(markup, delMarker)
+				if !hasDel || !strings.Contains(afterDel, `data-rid="`+tc.id+`"`) {
+					t.Fatalf("closed archived row missing from ended fold:\n%s", markup)
+				}
+			})
+		}
+	})
+
+	t.Run("daemon_sse_stream", func(t *testing.T) {
+		const id = "archclosed"
+		host := &railArchiveCloseHost{
+			owned:   map[string]bool{id: true},
+			records: map[string]AgentRecordSnapshot{id: {ReplyID: id, Lead: true}},
+		}
+		var project string
+		f := startPageFixture(t, withWorkspaces(t), func(o *DaemonOptions) {
+			baseReg, err := ReadRegistration(o.Dir, "livesession")
+			if err != nil {
+				t.Fatal(err)
+			}
+			project = baseReg.Project
+			reg := Registration{
+				ReplyID:        id,
+				Project:        project,
+				Harness:        "claude",
+				Hosted:         true,
+				HeartbeatAt:    stampFor(time.Now()),
+				RegisteredAt:   stampFor(time.Now().Add(-time.Minute)),
+				HostStopped:    true,
+				HostExitReason: "stop",
+				HostStoppedAt:  stampFor(time.Now().Add(-10 * time.Second)),
+			}
+			if err := WriteRegistration(o.Dir, reg); err != nil {
+				t.Fatal(err)
+			}
+			if err := WriteSessionHidden(o.Dir, id, true); err != nil {
+				t.Fatal(err)
+			}
+			o.Agents = host
+		})
+		if _, err := f.d.workspaces.add(project, false); err != nil {
+			t.Fatal(err)
+		}
+
+		sse := openSSE(t, f.base+railEventsRoute+"?railrows=1")
+		waitRailRegion := func(condition string, match func(string) bool) string {
+			t.Helper()
+			timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+			defer timer.Stop()
+			for {
+				select {
+				case ev, ok := <-sse:
+					if !ok {
+						t.Fatalf("sse closed before %s", condition)
+					}
+					if ev.name != "region" {
+						continue
+					}
+					var regEv regionEvent
+					if err := json.Unmarshal([]byte(ev.data), &regEv); err != nil {
+						t.Fatal(err)
+					}
+					if regEv.Name == regionRail && match(regEv.HTML) {
+						return regEv.HTML
+					}
+				case <-timer.C:
+					t.Fatalf("timed out waiting for %s", condition)
+				}
+			}
+		}
+
+		initialHTML := waitRailRegion("initial rail SSE region", func(html string) bool {
+			return strings.Contains(html, `data-rid="`+id+`"`)
+		})
+		_, archSection, ok := strings.Cut(initialHTML, `<div class="rended" data-k="arch">`)
+		if !ok || !strings.Contains(strings.SplitN(archSection, `<div class="rended" data-k="del">`, 2)[0], `data-rid="`+id+`"`) {
+			t.Fatalf("initial SSE rail did not place hidden stopped lead in archived fold:\n%s", initialHTML)
+		}
+
+		closedAt := stampFor(time.Now())
+		reg, err := ReadRegistration(f.dir, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.EndedAt = closedAt
+		if err := WriteRegistration(f.dir, reg); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate runner CloseConversation: update closed record metadata, drop
+		// live ownership, keep visibility.json hidden:true, and fire notify().
+		host.mu.Lock()
+		host.owned[id] = false
+		host.records[id] = AgentRecordSnapshot{ReplyID: id, Lead: true, ClosedAt: closedAt}
+		notify := host.notify
+		host.mu.Unlock()
+		if notify == nil {
+			t.Fatal("daemon did not bind runner notify hook")
+		}
+		notify(id, project)
+
+		updatedHTML := waitRailRegion("closed archived lead move to ended fold", func(html string) bool {
+			_, afterDel, hasDel := strings.Cut(html, `<div class="rended" data-k="del">`)
+			return hasDel && strings.Contains(afterDel, `data-rid="`+id+`"`)
+		})
+		if strings.Contains(updatedHTML, `<div class="rended" data-k="arch">`) {
+			t.Fatalf("closed archived lead remained in archived fold over SSE:\n%s", updatedHTML)
+		}
+		if !strings.Contains(updatedHTML, `data-k="arch" data-label="Archived" aria-haspopup="dialog" aria-expanded="false" title="0 archived" aria-label="0 archived" data-count="0" data-empty="1"`) {
+			t.Fatalf("archived count did not drop to 0:\n%s", updatedHTML)
+		}
+		if !strings.Contains(updatedHTML, `data-k="del" data-label="Deleted" aria-haspopup="dialog" aria-expanded="false" title="1 deleted" aria-label="1 deleted" data-count="1" data-empty="0"`) {
+			t.Fatalf("ended count did not rise to 1:\n%s", updatedHTML)
+		}
+		if hidden, err := ReadSessionHidden(f.dir, id); err != nil || !hidden {
+			t.Fatalf("visibility sidecar unexpectedly cleared: hidden=%v err=%v", hidden, err)
+		}
+		view := f.d.railView(f.d.pages())
+		var foundInEnded, foundInArchived, foundInSessions bool
+		checkGroup := func(sessions, ended, archived []RailRow) {
+			for _, r := range ended {
+				if r.ReplyID == id {
+					foundInEnded = true
+					if r.Archived || r.Lifecycle != SessionPendingDeletion || r.Revive != ReviveReopen {
+						t.Fatalf("daemon rail ended row = %+v", r)
+					}
+				}
+			}
+			for _, r := range archived {
+				if r.ReplyID == id {
+					foundInArchived = true
+				}
+			}
+			for _, r := range sessions {
+				if r.ReplyID == id {
+					foundInSessions = true
+				}
+			}
+		}
+		for _, ws := range view.Workspaces {
+			checkGroup(ws.Sessions, ws.Ended, ws.Archived)
+			for _, wt := range ws.Worktrees {
+				checkGroup(wt.Sessions, wt.Ended, wt.Archived)
+			}
+		}
+		if !foundInEnded || foundInArchived || foundInSessions {
+			t.Fatalf("daemon rail classification: ended=%v archived=%v sessions=%v", foundInEnded, foundInArchived, foundInSessions)
+		}
+	})
 }

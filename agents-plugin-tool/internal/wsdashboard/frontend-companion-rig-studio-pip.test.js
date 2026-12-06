@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false, keeps prop gizmo active, and restores on editable=true", async () => {
+test("rigStudioStage hides legacy handles and attaches/drags prop gizmo only for calibration", async () => {
   let nowMs = 0;
   const rafQueue = [];
   let nextRafId = 1;
@@ -17,6 +17,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
     constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
     set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
     copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
     project() { return this; }
   }
   class Vector2 { set(x, y) { this.x = x; this.y = y; return this; } }
@@ -134,6 +135,7 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), context);
   const canvasNode = {
     addEventListener(ev, fn) { (canvasListeners[ev] ||= []).push(fn); },
@@ -142,22 +144,17 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
   };
   const makeNode = () => ({ addEventListener() {}, removeEventListener() {}, setAttribute() {}, replaceChildren() {}, getBoundingClientRect: () => ({ width: 640, height: 480 }) });
   let dragStateCount = 0;
+  const propDrags = [];
   const stage = context.window.WsCompanion.rigStudioStage.createStage({
     canvas: canvasNode, overlaySvg: makeNode(), viewportEl: makeNode(),
     onGizmoSelect: sel => gizmoSelections.push(sel),
-    onGizmoDragState: d => {
-      dragStateCount++;
-      if (d) {
-        // Simulates parent snapping pose to keyframe on drag start during playback.
-        stage.applyClipSample({ head: { yaw_deg: 0, pitch_deg: 0 }, hands: { right: { ik: [0.25, -0.35, 0.15] } } }, { head: { yaw_deg: 0, pitch_deg: 0 }, hands: { right: { ik: [0.25, -0.35, 0.15] } } }, true);
-      }
-    }
+    onGizmoDrag: ev => propDrags.push(ev),
+    onGizmoDragState: () => { dragStateCount++; }
   });
 
   await stage.loadVrm("model.vrm", {}, { props: {} });
   const handles = createdGizmosGroup.children;
   const ikHandle = handles.find(h => h.userData.gizmo === "ik");
-  const ikRightHandle = handles.find(h => h.userData.gizmo === "ik" && h.userData.side === "right");
   const poleHandle = handles.find(h => h.userData.gizmo === "pole");
   const lookHandle = handles.find(h => h.userData.gizmo === "look");
   const propHandle = handles.find(h => h.userData.gizmo === "prop");
@@ -176,42 +173,76 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
   for (const fn of canvasListeners.pointerdown || []) fn({ button: 0, clientX: 100, clientY: 100 });
   assert.equal(gizmoSelections.length, 0, "hidden non-editable IK gizmo must not select on pointerdown");
 
-  // Prop mode remains visible, attached, and selectable even when clipEditable=false.
+  // Prop preview alone does not enable the calibration gizmo.
   stage.setProp("smartphone");
-  // The desk laptop stays up while the phone is held (Live parity).
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": true });
+  stage.setProp("both");
   assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": true });
   stage.setProp("laptop");
   assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": false });
   stage.setProp("none");
   assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": false });
   stage.setProp("smartphone");
-  stage.setMode("prop");
+  assert.equal(propHandle.visible, false);
+  assert.equal(createdTransform.object, null);
+  stage.setCalibrationProp("smartphone");
   assert.equal(propHandle.visible, true);
   assert.equal(createdTransform.object, propHandle);
+  assert.ok(attachCalls.includes("prop"));
   raycastHits = [{ object: propHandle }];
   for (const fn of canvasListeners.pointerdown || []) fn({ button: 0, clientX: 100, clientY: 100 });
-  assert.deepEqual(JSON.parse(JSON.stringify(gizmoSelections)), [{ mode: "prop", side: "right" }]);
+  assert.equal(gizmoSelections.length, 0, "calibration handle does not emit a cue/bone pick");
 
-  // Creating an override / selecting custom clip unlocks IK gizmo & attaches TransformControls.
-  stage.setMode("ik");
-  stage.applyClipSample({ head: { yaw_deg: 0, pitch_deg: 0 }, hands: {} }, null, true);
-  assert.equal(stage.getDebugState().clipEditable, true);
-  assert.equal(ikHandle.visible, true);
-  assert.equal(createdTransform.object.userData.gizmo, "ik");
-  assert.ok(attachCalls.includes("ik"));
-
-  // M4: dragging-changed(true) runs onGizmoDragState(true) before gizmoDragging blocks syncGizmoPositions,
-  // and refreshes _positionStart from the snapped keyframe handle position.
   createdTransform._positionStart.set(9, 9, 9);
   createdTransform.dispatchEvent({ type: "dragging-changed", value: true });
   assert.equal(dragStateCount, 1);
-  assert.deepEqual([ikRightHandle.position.x, ikRightHandle.position.y, ikRightHandle.position.z], [0.25, -0.35, 0.15]);
-  assert.deepEqual([createdTransform._positionStart.x, createdTransform._positionStart.y, createdTransform._positionStart.z], [0.25, -0.35, 0.15]);
+  assert.deepEqual([createdTransform._positionStart.x, createdTransform._positionStart.y, createdTransform._positionStart.z], [0.1, 1.1, 0.2]);
+  propHandle.position.set(0.2, 1.2, 0.3);
+  createdTransform.dispatchEvent({ type: "objectChange" });
+  assert.deepEqual(JSON.parse(JSON.stringify(propDrags)), [{ kind: "prop", propId: "smartphone", offset: [0.1, 0.1, 0.1] }]);
   createdTransform.dispatchEvent({ type: "dragging-changed", value: false });
+  for (const target of ["", "none", "ci_badge", "missing"]) {
+    stage.setCalibrationProp(target);
+    assert.equal(propHandle.visible, false);
+    assert.equal(createdTransform.object, null);
+  }
 
   for (let tick = 0; tick < 60; tick++) {
     stage.setProp("laptop");
-    assert.equal(stage.getDebugState().propsVisible["ws-colead-phone"], false);
+    assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": false });
+    stage.setProp("smartphone");
+    assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": true });
+    stage.setProp("none");
+    assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": false });
+    stage.setProp("both");
+    assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": true });
+  }
+  // Repeated clip-v2 preview ticks preserve none / smartphone / laptop selector ownership.
+  let mockOwnsPhone = false;
+  context.window.WsCompanion.clipV2 = { schema: "ws-companion-clip/v2" };
+  context.window.WsCompanion.createClipRig = (_eng, handlers) => ({
+    authorFrame: () => ({}),
+    dispose() {},
+    frame(_evalFn, ctx) { handlers.convergence?.(null, mockOwnsPhone); }
+  });
+  const clipAsset = { document: { schema: "ws-companion-clip/v2" }, engine: { createPlayback: () => ({ periodic: false, info: { duration: 1000, loop: null }, eval: () => ({ sources: [] }) }) }, program: {} };
+  for (const [propMode, owns, expected] of [
+    ["none", false, { "ws-colead-laptop": false, "ws-colead-phone": false }],
+    ["none", true, { "ws-colead-laptop": false, "ws-colead-phone": false }],
+    ["smartphone", false, { "ws-colead-laptop": false, "ws-colead-phone": true }],
+    ["smartphone", true, { "ws-colead-laptop": false, "ws-colead-phone": true }],
+    ["laptop", false, { "ws-colead-laptop": true, "ws-colead-phone": false }],
+    ["laptop", true, { "ws-colead-laptop": true, "ws-colead-phone": false }],
+    ["both", false, { "ws-colead-laptop": true, "ws-colead-phone": true }],
+    ["both", true, { "ws-colead-laptop": true, "ws-colead-phone": true }]
+  ]) {
+    mockOwnsPhone = owns;
+    stage.setProp(propMode);
+    for (let tick = 0; tick < 60; tick++) {
+      if (owns && tick === 0) deskProps.find(o => o.name === "ws-colead-phone").visible = true;
+      stage.applyClipV2(clipAsset, tick / 60, 1 / 60);
+      assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), expected, `prop=${propMode} owns=${owns} tick=${tick}`);
+    }
   }
   stage.dispose();
 });
@@ -391,7 +422,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
     "studioWork", "railScroll", "railFootL", "railFootR",
     "vp", "studioCanvas", "studioOverlay", "vpHint", "btnVpCreateOverride", "vpLoading", "toast",
     "pipCard", "pipSlotBadge", "btnPipToggle", "pipView",
-    "segModes", "segSlot", "segProp", "btnThemeToggle", "btnCamReset",
+    "segSlot", "segProp", "btnThemeToggle", "btnCamReset",
     "btnPlay", "btnLoop", "tlTime", "pDur", "vDur", "pEase", "vEase",
     "btnSnap", "track", "ruler", "lane", "playhead",
     "inspHead", "inspBody", "expoStrip", "tabBadge",
@@ -403,7 +434,6 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
   byId.get("exportScrim").hidden = true;
   byId.get("importScrim").hidden = true;
   byId.get("studioBanner").hidden = true;
-  for (const m of ["ik", "pole", "look", "prop"]) { const b = mkEl("button"); b.dataset.mode = m; byId.get("segModes").appendChild(b); }
   for (const s of ["220", "280", "360"]) { const b = mkEl("button"); b.dataset.slot = s; byId.get("segSlot").appendChild(b); }
   for (const p of ["none", "laptop", "smartphone"]) { const b = mkEl("button"); b.dataset.prop = p; byId.get("segProp").appendChild(b); }
 
@@ -422,7 +452,7 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
             setTheme: th => stageLog.themes.push(th),
             setSlot: px => stageLog.slots.push(px),
             setPipCollapsed: f => stageLog.pipCollapsed.push(!!f),
-            setMode() {}, setSide() {}, setProp() {}, setCalibration() {},
+            setSide() {}, setProp() {}, setCalibration() {},
             setPlaying() {}, stopVrma() {}, setVrmaLoop() {}, loadVrmaBuffer: async () => ({ duration_s: 1.0 }),
             getDebugState: () => ({ ready: true })
           };

@@ -82,9 +82,31 @@ async function shot(page, name) {
     await page.locator('[data-at="0.42"]').click();
     assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), 0.42);
     await page.locator("#btnInspectorToggle").click();
+    const propCue = page.locator(".rsa-cue").filter({ has: page.locator(".rsa-cue-title", { hasText: /^prop/ }) }).first();
+    const propChev = propCue.locator(".rsa-cue-chev");
+    const propWrap = propCue.locator(".rsa-chip-wrap");
+    assert.equal(await propChev.getAttribute("aria-expanded"), "false");
+    assert.equal((await propChev.textContent()).trim(), "▸");
+    assert.equal(await propWrap.isVisible(), false);
+    const rowBox = await propCue.locator(".rsa-cue-row").boundingBox();
+    assert.ok(rowBox && rowBox.height <= 40, "collapsed compact cue row stays single-line");
+    await page.locator("#studioAuthoringBone").selectOption("head");
+    await page.waitForFunction(() => window.WsCompanion._rigStudio.stage.getSelectedAuthorBone() === "head");
+    await propCue.locator(".rsa-cue-summary").click();
+    assert.equal(await page.evaluate(() => {
+      const d = window.WsRigStudio.getStageDebug();
+      return d.selectedBone === null && d.attachedGizmo !== null;
+    }), true, "clicking collapsed cue row immediately selects stage gizmo");
+    assert.equal(await propCue.evaluate(node => node.classList.contains("rsa-cue-active")), true);
+    assert.equal(await propChev.getAttribute("aria-expanded"), "false");
+    await propChev.click();
+    assert.equal(await propChev.getAttribute("aria-expanded"), "true");
+    assert.equal((await propChev.textContent()).trim(), "▾");
+    assert.equal(await propWrap.isVisible(), true);
+    await page.locator("#studioAuthoringAutoKey").check();
     const before = await doc(page);
     // First non-at numeric leaf in the selected cue group; pointer drag is cumulative.
-    const chip = page.locator(".rsa-cue").filter({ has: page.locator(".rsa-cue-title", { hasText: /^prop/ }) }).locator(".rsa-chip").first();
+    const chip = propCue.locator(".rsa-chip").first();
     await chip.waitFor();
     const box = await chip.boundingBox(), count = puts.length;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -96,13 +118,16 @@ async function shot(page, name) {
     assert.notDeepEqual(edited, before);
     assert.deepEqual(edited.loop, before.loop);
     assert.deepEqual(edited.steps.filter(s => s[0] === "mark"), before.steps.filter(s => s[0] === "mark"));
+    assert.equal(await propChev.getAttribute("aria-expanded"), "true", "expansion survives numeric drag edit");
     await flush(page);
     assert.match(puts.at(-1).url, /\/clips-v2\/phone_check$/);
     assert.deepEqual(Object.keys(puts.at(-1).body).sort(), ["clip", "entry"]);
     await page.locator("#btnUndo").click();
     assert.deepEqual(await doc(page), before);
+    assert.equal(await propChev.getAttribute("aria-expanded"), "true", "expansion survives undo");
     await page.locator("#btnRedo").click();
     assert.deepEqual(await doc(page), edited);
+    assert.equal(await propChev.getAttribute("aria-expanded"), "true", "expansion survives redo");
     await flush(page);
     await page.frameLocator("#studioChat").locator("#ctext").waitFor({ state: "attached", timeout: 30000 });
     assert.match(await page.locator("#studioChat").getAttribute("src"), /studio=1/);
@@ -123,6 +148,7 @@ async function shot(page, name) {
       await chat.locator("#ctext + .wsc-editor").fill(draft);
       const bubbles = await chat.locator(".msg.user[data-entry]").count();
       await chip.focus(); await chip.press("ArrowRight");
+      assert.equal(await propChev.getAttribute("aria-expanded"), "true");
       await chat.locator("#csend").focus();
       await chat.locator("#csend").press("Enter");
       await chat.waitForFunction(count => window.__studioAcks.length >= count, status === 409 ? 1 : 2);
@@ -132,6 +158,7 @@ async function shot(page, name) {
       assert.match(await page.locator("#studioBanner").textContent(), /Pack changed on disk|fixture conflict/);
     }
     await page.unroute("**/clips-v2/phone_check", rejectSave);
+    await page.locator("#studioAuthoringAutoKey").uncheck();
     await flush(page);
     await chat.locator("#ctext + .wsc-editor").fill("");
     const savedEdit = await doc(page);

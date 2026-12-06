@@ -199,12 +199,10 @@ function controllerFixture(vrm0 = false) {
   let playing = false, kind = "clip", vrm = { humanoid: { getNormalizedBoneNode: (name: string) => nodes.get(name) }, meta: { metaVersion: vrm0 ? "0" : "1" }, update() {} };
   const hipsBase = nodes.get("hips")!.getWorldPosition(new classes.THREE.Object3D().position).toArray(), hipsRatio = 1.2;
   const events: unknown[] = [];
-  let mode = "ik";
   const C = { createStudioStageAuthoring, rigStudioPreview: { syncLegacyGizmoPositions() {} }, rigStudioStageGizmos: undefined as unknown as { createController(opts: unknown): Controller } };
   vm.runInNewContext(readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio-stage-gizmos.js", import.meta.url), "utf8"), { window: { WsCompanion: C } });
   const controller = C.rigStudioStageGizmos.createController({ getVrm: () => vrm, getBoneNames: () => HUMANOID_BONES,
     getAuthorAsset: () => ({}), getPlayingKind: () => kind, isPlaying: () => playing, getClipPreview: () => ({ authorFrame: () => ({ total: 0, host: { base: () => ({ hips: hipsBase, hipsHeightRatio: hipsRatio }) } }) }),
-    getActiveMode: () => mode, setActiveMode: (value: string) => { mode = value; }, getActiveSide: () => "left",
     getActivePropId: () => "none", getClipEditable: () => false,
     boneWorld: (name: string) => nodes.get(name)?.getWorldPosition(new classes.THREE.Object3D().position).toArray(),
     onGizmoSelect: (event: unknown) => events.push(event), onGizmoDrag: (event: unknown) => events.push(event),

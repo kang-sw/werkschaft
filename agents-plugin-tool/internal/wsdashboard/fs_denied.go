@@ -15,6 +15,10 @@ import (
 // credentials. Relocated homes protect the same credential files as defaults,
 // not unrelated history/session files in those directories.
 func deniedBasePaths(homes []string) []string {
+	return deniedBasePathsExceptDashboard(homes, "")
+}
+
+func deniedBasePathsExceptDashboard(homes []string, exempt string) []string {
 	deniedBasePathBuilds.Add(1)
 	var bases []string
 	seen := map[string]bool{}
@@ -36,8 +40,18 @@ func deniedBasePaths(homes []string) []string {
 			bases = append(bases, path)
 		}
 	}
-	addDaemonDir := func(dir string) {
+	addDashboard := func(dir string) {
+		if exempt != "" && !networkPath(dir) && !deviceElement(dir) {
+			if real, err := filepath.EvalSymlinks(dir); err == nil && sameLocalSpelling(real, exempt) {
+				return
+			}
+		}
 		add(dir)
+	}
+	addDaemonDir := func(dir string) {
+		addDashboard(dir)
+		add(filepath.Join(dir, "auth"))
+		add(filepath.Join(dir, "auth", "credentials.json"))
 		// Individual identities also protect hardlinks outside the directory.
 		for _, name := range []string{localhostSecretFile, LANTokenFileName, endpointFileName} {
 			add(filepath.Join(dir, name))
@@ -49,7 +63,12 @@ func deniedBasePaths(homes []string) []string {
 	// denies the daemon directory the file lives under.
 	for _, home := range homes {
 		for _, name := range outsideDenied {
-			add(filepath.Join(home, filepath.FromSlash(name)))
+			p := filepath.Join(home, filepath.FromSlash(name))
+			if name == ".cache/"+wsstate.DefaultCacheDirName+"/dashboard" {
+				addDashboard(p)
+			} else {
+				add(p)
+			}
 		}
 		if dir, err := Dir(filepath.Join(home, ".cache", wsstate.DefaultCacheDirName)); err == nil {
 			addDaemonDir(dir)
@@ -112,6 +131,7 @@ var deniedBasePathBuilds atomic.Int64
 // which a request's candidates share. Not safe for concurrent use.
 type denySet struct {
 	fixed, loaded, statted bool
+	attachment             *attachmentFile
 	homes, bases           []string
 	// lower are bases lowercased, for the case-insensitive prefix check.
 	lower []string
@@ -135,7 +155,11 @@ func (s *denySet) load() {
 	if !s.fixed {
 		s.homes = homeDirs()
 	}
-	s.bases = deniedBasePaths(s.homes)
+	if s.attachment != nil {
+		s.bases = deniedBasePathsExceptDashboard(s.homes, s.attachment.realRoot)
+	} else {
+		s.bases = deniedBasePaths(s.homes)
+	}
 	for _, base := range s.bases {
 		s.lower = append(s.lower, strings.ToLower(base))
 	}
@@ -259,7 +283,8 @@ func (s *denySet) aliasRoots(roots []string) {
 // change between authorization and open, or gain a credential hardlink in
 // that window. It costs no syscall beyond the handle's own Stat.
 func (s *denySet) opened(info os.FileInfo) bool {
-	return sameDeniedFile(info, s.identities())
+	return s.attachment != nil && !os.SameFile(s.attachment.info, info) ||
+		sameDeniedFile(info, s.identities())
 }
 
 // identityAtOrAbove checks the resolved path and each ancestor by identity.
@@ -295,6 +320,29 @@ func (s *denySet) aboveDenied(path string, bases []os.FileInfo) bool {
 	return denied
 }
 
+// validEntrySyntax is a string-only gate shared by the HTTP handlers and
+// entry preflight. It runs before root validation or attachment lookup.
+func validEntrySyntax(path string) bool {
+	return len(path) <= openTargetMax && !strings.ContainsRune(path, 0) &&
+		!networkPath(path) && !deviceElement(filepath.Clean(filepath.FromSlash(path)))
+}
+
+// deniedEntry checks a lexically contained, local candidate before callers
+// require it to exist. identityAtOrAbove follows existing ancestor identities
+// even when the final child is missing, so credential aliases cannot reveal
+// existence through different protected/missing responses.
+func (s *denySet) deniedEntry(root, path string) bool {
+	if !validEntrySyntax(path) {
+		return false
+	}
+	rel, ok := relativeInside(root, path)
+	if !ok {
+		return false
+	}
+	full, ok := outsidePath(filepath.Join(root, rel))
+	return ok && s.denied(full)
+}
+
 // denied is alwaysDenied under this set: the lexical check, then the identity
 // of the path resolved through its symlinks and of each ancestor.
 func (s *denySet) denied(path string) bool {
@@ -302,9 +350,86 @@ func (s *denySet) denied(path string) bool {
 		return true
 	}
 	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
+		return s.lexical(real) || s.identityAtOrAbove(real)
 	}
-	return s.identityAtOrAbove(path)
+	return s.deniedPartial(path)
+}
+
+// deniedPartial expands links in filesystem order without cleaning unresolved
+// target components: a link in "alias/.." must be expanded before "..".
+// Missing tails still retain their canonical prefix for protection checks.
+func (s *denySet) deniedPartial(path string) bool {
+	segments := func(path string) []string {
+		return strings.FieldsFunc(path, func(r rune) bool {
+			return r < 128 && os.IsPathSeparator(uint8(r))
+		})
+	}
+	volume := filepath.VolumeName(path)
+	cur := volume + string(filepath.Separator)
+	queue := segments(path[len(volume):])
+	hops, depth, missingDepth := 0, 0, 0
+	for len(queue) != 0 {
+		seg := queue[0]
+		queue = queue[1:]
+		switch seg {
+		case ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			if depth > 0 {
+				depth--
+			}
+			if depth < missingDepth {
+				missingDepth = 0
+			}
+		default:
+			parent := cur
+			cur = filepath.Join(cur, seg)
+			depth++
+			if missingDepth == 0 {
+				info, err := os.Lstat(cur)
+				if os.IsNotExist(err) {
+					missingDepth = depth
+				} else if err != nil {
+					// Other Lstat errors (e.g. EACCES) leave the component's
+					// identity unknowable, so fail open as non-denied; the later
+					// open fails on the same error, so nothing is disclosed.
+					return false
+				} else if info.Mode()&os.ModeSymlink != 0 {
+					// A protected spelling is denied even when it is a dangling link.
+					if s.lexical(cur) || s.identityAtOrAbove(cur) {
+						return true
+					}
+					// Same budget as filepath.EvalSymlinks (255 expansions, the
+					// 256th fails), so chains resolve identically whether or not
+					// the protected target exists.
+					hops++
+					if hops > 255 {
+						return false
+					}
+					target, err := os.Readlink(cur)
+					if err != nil || networkPath(target) {
+						return false
+					}
+					cur, depth = parent, depth-1
+					targetVolume := filepath.VolumeName(target)
+					if filepath.IsAbs(target) {
+						cur, depth = targetVolume+string(filepath.Separator), 0
+					} else if targetVolume != "" {
+						return false // Drive-relative targets lack a stable local root.
+					} else if len(target) > 0 && os.IsPathSeparator(target[0]) {
+						cur, depth = filepath.VolumeName(cur)+string(filepath.Separator), 0
+					}
+					queue = append(segments(target[len(targetVolume):]), queue...)
+					continue
+				}
+			}
+		}
+		if s.lexical(cur) || s.identityAtOrAbove(cur) {
+			return true
+		}
+	}
+	return false
 }
 
 func sameDeniedFile(info os.FileInfo, bases []os.FileInfo) bool {

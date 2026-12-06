@@ -244,7 +244,13 @@ func normalizeInsightsEditorial(e *insightsEditorial, pack insightsEvidencePack)
 // Merge overlapping intervals before editing so outer privacy boundaries survive.
 func insightsQuoteRanges(text string) [][2]int {
 	ranges := [][2]int{}
-	for _, span := range insightsQuotedSpans(text) {
+	spans := insightsQuotedSpans(text)
+	seen := make(map[string]struct{}, len(spans))
+	for _, span := range spans {
+		if _, ok := seen[span]; ok {
+			continue
+		}
+		seen[span] = struct{}{}
 		for offset := 0; offset < len(text); {
 			i := strings.Index(text[offset:], span)
 			if i < 0 {

@@ -206,10 +206,11 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 	// companion focus token (event "companion-focus", ticket
 	// 261122-feat-ws-companion-director Phase 2), and the initial companion
 	// smartphone/embodiment snapshot (event "companion-phone", commit
-	// b326952ee), and the initial Companion Brain unread count (event
-	// "companion-brain-unread", one per stream); any other non-rail event is a
-	// leak.
-	sawRail, focusTokens, brainUnread := false, 0, 0
+	// b326952ee), the initial Companion Brain state/activity snapshot (event
+	// "companion-brain-state", one per stream), and the initial Companion Brain
+	// unread count (event "companion-brain-unread", one per stream); any other
+	// non-rail event is a leak.
+	sawRail, focusTokens, brainState, brainUnread := false, 0, 0, 0
 	for _, ev := range first {
 		switch ev.Name {
 		case regionRail:
@@ -218,6 +219,8 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 		case "event:companion-focus":
 			focusTokens++
 		case "event:companion-phone":
+		case "event:" + companionBrainEvent:
+			brainState++
 		case "event:" + companionBrainUnreadEvent:
 			brainUnread++
 		default:
@@ -229,6 +232,9 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 	}
 	if focusTokens != 1 {
 		t.Errorf("the rail stream sent %d companion focus tokens, want 1", focusTokens)
+	}
+	if brainState != 1 {
+		t.Errorf("the rail stream sent %d companion-brain-state events, want 1", brainState)
 	}
 	if brainUnread != 1 {
 		t.Errorf("the rail stream sent %d companion-brain-unread events, want 1", brainUnread)

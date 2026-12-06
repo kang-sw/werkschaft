@@ -134,39 +134,96 @@ type indexPageData struct {
 
 func (p indexPageData) regionByName(name string) renderedRegion { return p.regions[name] }
 
+// regionTimingMetric maps each session region name to its exclusive leaf
+// Server-Timing bucket so every region template and hash is accounted for.
+func regionTimingMetric(name string) string {
+	switch name {
+	case regionEntries:
+		return "conv"
+	case regionBoard:
+		return "theme"
+	case regionTree:
+		return "tree"
+	default:
+		return "regions"
+	}
+}
+
 // renderSessionRegions renders every region of a session page, taking each
 // conversation entry from cache (nil renders every entry).
-func renderSessionRegions(view SessionView, cache *entryCache) (regionSet, error) {
+func renderSessionRegions(view SessionView, cache *entryCache, timings ...*ServerTiming) (regionSet, error) {
+	regions, _, err := renderSessionRegionsWithBoard(view, cache, timings...)
+	return regions, err
+}
+
+// renderSessionRegionsWithBoard renders every region of a session page and,
+// when view carries structured BoardUnits, returns its themed boardTopics from
+// a single BoardUnits.rendered lookup (nil otherwise). Input conversation
+// slices are cloned before per-render decoration so callers sharing view never
+// observe concurrent mutation.
+func renderSessionRegionsWithBoard(view SessionView, cache *entryCache, timings ...*ServerTiming) (regionSet, *boardTopics, error) {
+	var timing *ServerTiming
+	if len(timings) > 0 {
+		timing = timings[0]
+	}
+	setupStart := timing.Start()
 	a, err := loadDashboardAssets()
 	if err != nil {
-		return nil, err
+		timing.End("regions", setupStart, "")
+		return nil, nil, err
 	}
+	timing.End("regions", setupStart, "")
+	return renderSessionRegionsWithAssets(a, view, cache, timing)
+}
+
+func renderSessionRegionsWithAssets(a *dashboardAssets, view SessionView, cache *entryCache, timing *ServerTiming) (regionSet, *boardTopics, error) {
+	setupStart := timing.Start()
+	tmpl := a.templateFor(view.Lang)
+	regions := regionSet{regionMode: newRegion(view.Mode())}
+	timing.End("regions", setupStart, "")
+
+	convStart := timing.Start()
 	view.Conversation.Lang = view.Lang
 	view.Conversation.MailboxCtx = view.viewingMailboxContext()
 	if view.Conversation.LiveTurnSummary != nil {
 		view.Conversation.LiveTurnSummary = prepareTurnSummary(view.Conversation.LiveTurnSummary, view.Lang, view.Conversation.MailboxCtx)
 	}
-	for i := range view.Conversation.Held {
-		view.Conversation.Held[i].Lang = view.Lang
-		view.Conversation.Held[i].MailboxCtx = view.Conversation.MailboxCtx
+	if len(view.Conversation.Held) > 0 {
+		held := make([]HeldView, len(view.Conversation.Held))
+		copy(held, view.Conversation.Held)
+		for i := range held {
+			held[i].Lang = view.Lang
+			held[i].MailboxCtx = view.Conversation.MailboxCtx
+		}
+		view.Conversation.Held = held
 	}
-	if err := renderEntries(a, cache, view.ReplyID, &view.Conversation); err != nil {
-		return nil, err
+	err := renderEntries(a, cache, view.ReplyID, &view.Conversation)
+	timing.End("conv", convStart, "")
+	if err != nil {
+		return nil, nil, err
 	}
-	tmpl := a.templateFor(view.Lang)
-	regions := regionSet{regionMode: newRegion(view.Mode())}
+
+	var board *boardTopics
 	for _, name := range sessionRegions(view.Mode()) {
 		if name == regionBoard && view.HasBoard && view.BoardUnits != nil {
-			regions[name] = view.BoardUnits.rendered(view.Theme).region
+			started := timing.Start()
+			rendered := view.BoardUnits.rendered(view.Theme)
+			regions[name] = rendered.region
+			board = rendered.topics
+			timing.End("theme", started, "")
 			continue
 		}
+		metric := regionTimingMetric(name)
+		started := timing.Start()
 		var buf bytes.Buffer
 		if err := tmpl.ExecuteTemplate(&buf, "r-"+name, view); err != nil {
-			return nil, fmt.Errorf("dashboard region %s: %w", name, err)
+			timing.End(metric, started, "")
+			return nil, nil, fmt.Errorf("dashboard region %s: %w", name, err)
 		}
 		regions[name] = newRegion(buf.String())
+		timing.End(metric, started, "")
 	}
-	return regions, nil
+	return regions, board, nil
 }
 
 // prepareTurnSummary clones a TurnSummaryView with the viewer's language and
@@ -193,6 +250,11 @@ func prepareTurnSummary(src *TurnSummaryView, lang string, mbCtx mailboxContext)
 // renderEntries sets each entry's Rendered element from cache, rendering it
 // (a lead reply's markdown, then the entry template) only on a miss.
 func renderEntries(a *dashboardAssets, cache *entryCache, replyID string, cv *ConversationView) error {
+	if len(cv.Entries) > 0 {
+		entries := make([]ConvEntry, len(cv.Entries))
+		copy(entries, cv.Entries)
+		cv.Entries = entries
+	}
 	for i := range cv.Entries {
 		e := cv.Entries[i]
 		e.Lang = cv.Lang

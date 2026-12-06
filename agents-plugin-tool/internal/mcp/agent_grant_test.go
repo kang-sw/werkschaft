@@ -138,7 +138,7 @@ func TestAgentGrantServerReach(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"path": target, "content": "granted"})
 	var args map[string]any
 	json.Unmarshal(raw, &args)
-	response := fx.s.callFSWrite(context.Background(), json.RawMessage("1"), "fs.write", args, map[string]any{mcpframe.ToolCallIDMeta: "grant-write"})
+	response := fx.s.callFSWrite(context.Background(), json.RawMessage("1"), "fs.write", args, map[string]any{mcpframe.ToolCallIDMeta: "grant-write"}, dispatchOptions{})
 	encoded, _ := json.Marshal(response)
 	if content, err := os.ReadFile(target); err != nil || string(content) != "granted" {
 		t.Fatalf("write %s: %q %v", encoded, content, err)

@@ -177,25 +177,8 @@ func framedFile(name string) bool {
 // symlinks, under the files route's rules for an absolute directory
 // (listAbsDir). It returns the path cleaned.
 func browseRootParam(deny *denySet, raw string) (string, bool) {
-	if raw == "" || len(raw) > filesQueryMax || strings.ContainsRune(raw, 0) || networkPath(raw) {
-		return "", false
-	}
-	native := filepath.FromSlash(raw)
-	if !filepath.IsAbs(native) || !driveOrRootPath(native) {
-		return "", false
-	}
-	clean := filepath.Clean(native)
-	if deviceElement(clean) || deny.lexical(clean) {
-		return "", false
-	}
-	real, err := filepath.EvalSymlinks(clean)
-	if err != nil || networkPath(real) || !driveOrRootPath(real) || deviceElement(real) || deny.lexical(real) || deny.identityAtOrAbove(real) {
-		return "", false
-	}
-	if info, err := os.Stat(real); err != nil || !info.IsDir() {
-		return "", false
-	}
-	return clean, true
+	root, problem := validateBrowseRoot(deny, raw)
+	return root, problem == nil
 }
 
 // browseRoot is the browsing root of a read on the session replyID: the

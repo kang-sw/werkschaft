@@ -127,7 +127,7 @@ export function mountCalibrationStrip(S: StudioBridge): CalibrationStrip {
       } else if (state.propId === "none") {
         S.setPropMode?.("both");
       }
-      S.setGizmoMode?.("prop");
+      S.syncStageMode?.();
     }
     render();
   }

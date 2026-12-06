@@ -43,7 +43,7 @@ const (
 	ItemHostedLeadIdleTimeoutSeconds = "hosted.lead_idle_timeout_seconds"
 
 	// ItemWorkflowPreferSubagent is the global preference for default
-	// delegation of eligible general work through lead-delegate. Builtin default: off.
+	// delegation of eligible general work through lead-delegate. Builtin default: on.
 	ItemWorkflowPreferSubagent = "workflow.prefer_subagent"
 
 	// ItemWorkflowPreferDiagram controls whiteboard explanation style across harnesses.
@@ -292,6 +292,12 @@ const (
 	// reads it at its start.
 	ItemExecNativeToolRemoval = "exec.native_tool_removal"
 
+	// ItemFSNativeToolRemoval is the opt-in native file tool rollout switch.
+	// Stored as fs.native_tool_removal.<claude|codex|pi|pi-rpc|agy|werk|all>,
+	// it is read at process start, looking up rec.Backend then all, default off.
+	// Only claude and pi-rpc honor it.
+	ItemFSNativeToolRemoval = "fs.native_tool_removal"
+
 	// ItemMCPCodeMode selects compact tool discovery at connection start.
 	ItemMCPCodeMode = "mcp.code_mode"
 
@@ -335,8 +341,10 @@ func init() {
 	// exec.native_tool_removal is a machine-wide rollout switch, global on
 	// the bare key and every bucket key.
 	RegisterDefaultScope(ItemExecNativeToolRemoval, ScopeGlobal)
+	RegisterDefaultScope(ItemFSNativeToolRemoval, ScopeGlobal)
 	for _, bucket := range []string{"claude", "codex", "pi", "pi-rpc", "agy", "werk", "all"} {
 		RegisterDefaultScope(ItemExecNativeToolRemoval+"."+bucket, ScopeGlobal)
+		RegisterDefaultScope(ItemFSNativeToolRemoval+"."+bucket, ScopeGlobal)
 	}
 	// agent.quota_continuation is a cross-project hosted-lead preference,
 	// global on the bare key and every bucket key.

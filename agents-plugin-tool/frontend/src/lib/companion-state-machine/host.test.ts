@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createSandboxHost } from "./host.ts";
 import type { FrameHandle, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxResult } from "./host.ts";
+import { TIMESTAMP_MAX } from "./dto.ts";
 import {
   BRIDGE_STARTUP_TIMEOUT_MS, CALL_TIMEOUT_MS, HARD_STALL_MS, INIT_TIMEOUT_MS, STRIKE_LIMIT, TICK_INTERVAL_MS,
 } from "./types.ts";
@@ -531,4 +532,262 @@ test("an idle host answers with no opinion", async () => {
   assert.deepEqual(host.state(), { status: "idle" });
   assert.equal((await host.tick(250, CTX)).fallback, true);
   assert.equal(await host.probe(), null);
+});
+
+test("load and tick sanitize ctx.input and strip hostile keys before postMessage", async () => {
+  const fake = fakeEnv();
+  const host = createSandboxHost({ env: fake.env });
+  const loaded = host.load({
+    ...LOAD,
+    ctx: {
+      input: {
+        voice: { active: true, stage: "refining", source: "desktop", surface: "whiteboard", transcript: "SECRET" },
+        typing: { active: "yes", lastTypedMs: -5, source: "bogus", surface: "bogus", draft: "SECRET" },
+        extra: "SECRET",
+      },
+    },
+  });
+  const frame = fake.frames[0]!;
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const init = lastPost(frame);
+  assert.equal(init.type, "init");
+  if (init.type !== "init") return;
+  assert.deepEqual(init.initialCtx.input, {
+    voice: { active: true, stage: "refining", source: "desktop", surface: "whiteboard" },
+    typing: { active: false, lastTypedMs: 0, source: "none", surface: "none" },
+  });
+  assert.equal(JSON.stringify(init).includes("SECRET"), false);
+  fake.send(frame.window, { type: "booted", generationId: init.generationId });
+  fake.send(frame.window, { type: "ready", generationId: init.generationId, ok: true, durationMs: 1 });
+  assert.equal((await loaded).status, "active");
+
+  const stop = host.startTicker(() => ({
+    ...CTX,
+    input: {
+      voice: { active: false, stage: "bad", source: "bad", surface: "bad", text: "SECRET" },
+      typing: { active: true, lastTypedMs: 1e20, source: "browser", surface: "main-composer", draft: "SECRET" },
+    },
+  }), () => {});
+  fake.advance(TICK_INTERVAL_MS);
+  const tickPost = callPost(frame);
+  assert.equal(tickPost.type, "tick");
+  assert.deepEqual((tickPost["ctx"] as { input?: unknown }).input, {
+    voice: { active: false, stage: "idle", source: "none", surface: "none" },
+    typing: { active: true, lastTypedMs: TIMESTAMP_MAX, source: "browser", surface: "main-composer" },
+  });
+  assert.equal(JSON.stringify(tickPost).includes("SECRET"), false);
+  reply(fake, frame);
+  await flush();
+  stop();
+  host.dispose();
+});
+
+test("onEvent sanitizer flow for user:voice_activity and user:typing_activity strips secrets and rejects bad inputs", async () => {
+  const { fake, host, frame, diagnostics } = await activeHost();
+  const epochMs = new Date(2026, 11, 6, 16, 30).getTime();
+
+  const voicePending = track(host.onEvent(
+    {
+      kind: "user:voice_activity",
+      atMs: 100,
+      transcript: "SECRET_TOP",
+      payload: {
+        active: true, stage: "recording", source: "browser", surface: "main-composer",
+        transcript: "SECRET_BODY", audio: [1, 2],
+      },
+    },
+    {
+      ...CTX,
+      input: {
+        voice: { active: true, stage: "recording", source: "browser", surface: "main-composer", text: "SECRET_CTX" },
+        typing: { active: false, lastTypedMs: epochMs, source: "none", surface: "none", draft: "SECRET_DRAFT" },
+      },
+    },
+  ));
+  const voicePost = callPost(frame);
+  assert.deepEqual(voicePost["event"], {
+    kind: "user:voice_activity",
+    atMs: 100,
+    payload: { active: true, stage: "recording", source: "browser", surface: "main-composer" },
+  });
+  assert.deepEqual((voicePost["ctx"] as { input?: unknown }).input, {
+    voice: { active: true, stage: "recording", source: "browser", surface: "main-composer" },
+    typing: { active: false, lastTypedMs: epochMs, source: "none", surface: "none" },
+  });
+  assert.equal(JSON.stringify(voicePost).includes("SECRET"), false);
+  reply(fake, frame, { intent: { pose: "stand", expression: "happy" } });
+  await flush();
+  assert.deepEqual(voicePending.result, {
+    intent: { pose: "stand", expression: "happy", priority: 1 },
+    durationMs: 1,
+    warnings: [],
+    fallback: false,
+  });
+
+  const typingPending = track(host.onEvent(
+    {
+      kind: "user:typing_activity",
+      atMs: 200,
+      payload: { active: true, lastTypedMs: -42, source: "desktop", surface: "companion-messenger", text: "SECRET" },
+    },
+    CTX,
+  ));
+  const typingPost = callPost(frame);
+  assert.deepEqual(typingPost["event"], {
+    kind: "user:typing_activity",
+    atMs: 200,
+    payload: { active: true, lastTypedMs: 0, source: "desktop", surface: "companion-messenger" },
+  });
+  assert.equal("input" in (typingPost["ctx"] as Record<string, unknown>), false);
+  assert.equal(JSON.stringify(typingPost).includes("SECRET"), false);
+  reply(fake, frame);
+  await flush();
+  assert.equal(typingPending.result?.fallback, false);
+
+  const postsBeforeReject = frame.posts.length;
+  for (const invalid of [
+    { kind: "user:voice_activity", atMs: 210, payload: { stage: "bogus" } },
+    { kind: "user:voice_activity", atMs: 211, payload: { active: "yes" } },
+    { kind: "user:typing_activity", atMs: 212, payload: { lastTypedMs: Infinity } },
+    { kind: "user:typing_activity", atMs: 213, payload: { surface: "terminal" } },
+  ]) {
+    const rejected = await host.onEvent(invalid, CTX);
+    assert.deepEqual(rejected, {
+      intent: null, durationMs: 0, warnings: ["the event was rejected by the allowlist"], fallback: false,
+    });
+  }
+  assert.equal(frame.posts.length, postsBeforeReject, "rejected events never cross postMessage");
+  assert.equal(strikes(diagnostics), 0, "allowlist rejections do not charge strikes");
+
+  host.dispose();
+  const idleRejected = await host.onEvent({ kind: "user:voice_activity", atMs: 220, payload: { stage: "bad" } }, CTX);
+  assert.deepEqual(idleRejected, {
+    intent: null, durationMs: 0, warnings: ["the event was rejected by the allowlist"], fallback: true,
+  });
+});
+
+test("load, tick, and onEvent sanitize ctx.brain and brain:phase while leaving ctx.lead untouched", async () => {
+  const fake = fakeEnv();
+  const host = createSandboxHost({ env: fake.env });
+  const diagnostics: SandboxDiagnostic[] = [];
+  host.onDiagnostic(d => diagnostics.push(d));
+  const loaded = host.load({
+    ...LOAD,
+    ctx: {
+      lead: { phase: "thinking", runningSubagents: 4 },
+      brain: { phase: "bg_job", runningSubagents: -1, runningExecJobs: 1e9, secret: "SECRET" },
+    },
+  });
+  const frame = fake.frames[0]!;
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const init = lastPost(frame);
+  assert.equal(init.type, "init");
+  if (init.type !== "init") return;
+  assert.deepEqual(init.initialCtx.brain, { phase: "bg_job", runningSubagents: 0, runningExecJobs: 9999 });
+  assert.equal(init.initialCtx.lead.phase, "thinking");
+  assert.equal(init.initialCtx.lead.runningSubagents, 4);
+  assert.equal(JSON.stringify(init).includes("SECRET"), false);
+  fake.send(frame.window, { type: "booted", generationId: init.generationId });
+  fake.send(frame.window, { type: "ready", generationId: init.generationId, ok: true, durationMs: 1 });
+  assert.equal((await loaded).status, "active");
+
+  const eventPending = track(host.onEvent(
+    {
+      kind: "brain:phase",
+      atMs: 500,
+      payload: { prev: "idle", next: "waiting_subagent", runningSubagents: 2.8, runningExecJobs: -5, title: "SECRET" },
+    },
+    {
+      lead: { phase: "idle", runningSubagents: 0 },
+      brain: { phase: "waiting_subagent", runningSubagents: 2.8, runningExecJobs: -5, replyId: "SECRET" },
+    },
+  ));
+  const eventPost = callPost(frame);
+  assert.deepEqual(eventPost["event"], {
+    kind: "brain:phase",
+    atMs: 500,
+    payload: { prev: "idle", next: "waiting_subagent", runningSubagents: 2, runningExecJobs: 0 },
+  });
+  assert.deepEqual((eventPost["ctx"] as { brain?: unknown }).brain, {
+    phase: "waiting_subagent", runningSubagents: 2, runningExecJobs: 0,
+  });
+  assert.equal((eventPost["ctx"] as { lead: { phase: string } }).lead.phase, "idle");
+  assert.equal(JSON.stringify(eventPost).includes("SECRET"), false);
+  reply(fake, frame, { intent: { pose: "stand", expression: "happy" } });
+  await flush();
+  assert.equal(eventPending.result?.fallback, false);
+
+  const postsBeforeReject = frame.posts.length;
+  for (const invalid of [
+    { kind: "brain:phase", atMs: 510, payload: { prev: "thinking", next: "working" } },
+    { kind: "brain:phase", atMs: 511, payload: { prev: "idle", next: "unknown" } },
+    { kind: "brain:phase", atMs: 512, payload: { prev: "idle", next: "working", runningExecJobs: Infinity } },
+  ]) {
+    const rejected = await host.onEvent(invalid, CTX);
+    assert.deepEqual(rejected, {
+      intent: null, durationMs: 0, warnings: ["the event was rejected by the allowlist"], fallback: false,
+    });
+  }
+  assert.equal(frame.posts.length, postsBeforeReject);
+  assert.equal(strikes(diagnostics), 0);
+  host.dispose();
+});
+
+test("queued voice/typing events keep call-time sanitized snapshots and handle fake-timer misses/stalls", async () => {
+  const fake = fakeEnv();
+  const host = createSandboxHost({ env: fake.env });
+  const diagnostics: SandboxDiagnostic[] = [];
+  host.onDiagnostic(d => diagnostics.push(d));
+  const loaded = host.load(LOAD);
+  const frame = fake.frames[0]!;
+
+  const mutableRaw: { input: { voice: { active: boolean; stage: string; source: string; surface: string; secret?: string } } } = {
+    input: { voice: { active: true, stage: "recording", source: "browser", surface: "main-composer", secret: "SECRET_MUT" } },
+  };
+  const queuedVoice = track(host.onEvent(
+    { kind: "user:voice_activity", atMs: 10, payload: { active: true, stage: "recording", source: "browser", surface: "main-composer" } },
+    mutableRaw,
+  ));
+  mutableRaw.input.voice.stage = "idle";
+  const queuedTyping = track(host.onEvent(
+    { kind: "user:typing_activity", atMs: 20, payload: { active: true, lastTypedMs: 1200, source: "browser", surface: "whiteboard" } },
+    { ...CTX, input: { typing: { active: true, lastTypedMs: 1200, source: "browser", surface: "whiteboard" } } },
+  ));
+
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const init = lastPost(frame);
+  fake.send(frame.window, { type: "booted", generationId: init.generationId });
+  fake.send(frame.window, { type: "ready", generationId: init.generationId, ok: true, durationMs: 1 });
+  assert.equal((await loaded).status, "active");
+
+  const first = callPost(frame);
+  assert.equal((first["event"] as { kind: string }).kind, "user:voice_activity");
+  assert.equal((first["ctx"] as { input: { voice: { stage: string } } }).input.voice.stage, "recording");
+  assert.equal(JSON.stringify(first).includes("SECRET_MUT"), false);
+
+  // Miss CALL_TIMEOUT_MS on voice_activity, then resolve late before HARD_STALL_MS.
+  fake.advance(CALL_TIMEOUT_MS);
+  await flush();
+  assert.equal(queuedVoice.result?.fallback, false);
+  assert.equal(queuedVoice.result?.intent, null);
+  assert.equal(strikes(diagnostics), 1);
+
+  fake.advance(10);
+  fake.send(frame.window, { type: "result", generationId: first.generationId, seq: first.seq, intent: null, durationMs: 60 });
+  await flush();
+
+  // Second queued event drains in order; a third waits behind it and receives fallback: true on HARD_STALL_MS.
+  const second = callPost(frame);
+  assert.equal((second["event"] as { kind: string }).kind, "user:typing_activity");
+  assert.equal((second["ctx"] as { input: { typing: { surface: string } } }).input.typing.surface, "whiteboard");
+  const third = track(host.onEvent(
+    { kind: "user:voice_activity", atMs: 30, payload: { active: false, stage: "idle", source: "browser", surface: "whiteboard" } },
+    CTX,
+  ));
+  fake.advance(HARD_STALL_MS);
+  await flush();
+  assert.equal(queuedTyping.result?.fallback, false);
+  assert.equal(third.result?.fallback, true);
+  assert.equal(host.state().status, "fallback");
+  assert.equal(frame.removed, true);
 });

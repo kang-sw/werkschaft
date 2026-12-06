@@ -11,10 +11,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -50,22 +48,43 @@ func (src *DashboardSessionSource) ReadPage(reg wsdashboard.Registration) (wsdas
 // items, the panel rows' own titles, and everything else the session wrote
 // stays as written.
 func (src *DashboardSessionSource) ReadPageLang(reg wsdashboard.Registration, lang string) (wsdashboard.PageContent, bool, error) {
+	return src.ReadPageLangTiming(reg, lang, nil)
+}
+
+// ReadPageLangTiming reports request-local source spans (meta, contacts,
+// mailbox, board prep and board memo decisions) without overlap.
+func (src *DashboardSessionSource) ReadPageLangTiming(reg wsdashboard.Registration, lang string, timing *wsdashboard.ServerTiming) (wsdashboard.PageContent, bool, error) {
+	started := timing.Start()
 	key, _, record, ok, err := src.lookupRecord(reg)
+	timing.End("meta", started, "")
 	if !ok || err != nil {
 		return wsdashboard.PageContent{}, false, err
 	}
-	page := wsdashboard.PageContent{
-		Contacts:   src.readContacts(reg),
-		MailBodies: map[string]string{},
-	}
-	if history, err := readMailboxHistory("", key); err == nil {
-		for _, r := range history {
-			page.MailBodies[r.Name] = wslive.ScrubSessionKeys(r.Body, key)
+	started = timing.Start()
+	contacts, contactsDesc := src.readContactsMemo(reg)
+	timing.End("contacts", started, contactsDesc)
+
+	started = timing.Start()
+	mailBodies, mailDesc := src.readMailBodiesMemo(key)
+	var pre boardMailInput
+	if record.Whiteboard != nil {
+		var printDesc string
+		pre.print, pre.marker, pre.hasMarker, printDesc = src.sessionMailStateMemo(reg.ReplyID, key)
+		pre.ready = true
+		if mailDesc == "hit" && printDesc != "hit" {
+			mailDesc = printDesc
 		}
+	}
+	timing.End("mailbox", started, mailDesc)
+
+	page := wsdashboard.PageContent{
+		Contacts:   contacts,
+		MailBodies: mailBodies,
 	}
 	if record.Whiteboard == nil {
 		return page, true, nil
 	}
+	started = timing.Start()
 	page.HasBoard = true
 	page.Seq = record.Whiteboard.Seq
 	page.BoardIncarnation = record.Whiteboard.LoadedAt
@@ -81,7 +100,8 @@ func (src *DashboardSessionSource) ReadPageLang(reg wsdashboard.Registration, la
 			}
 		}
 	}
-	board, ok := src.renderBoard(key, record, reg.ReplyID, lang, page.Reasked)
+	timing.End("board", started, "")
+	board, ok := src.renderBoardTimingWithMail(key, record, reg.ReplyID, lang, page.Reasked, pre, timing)
 	if !ok {
 		return wsdashboard.PageContent{}, false, fmt.Errorf("render session board failed")
 	}
@@ -120,6 +140,7 @@ type boardMemo struct {
 	mu           sync.Mutex
 	entries      map[string]boardMemoEntry
 	agentSources boardAgentSources
+	mailbox      dashboardMailboxMemo
 	// renders counts the board renders run (a test probe).
 	renders int
 	// topicRenders is an opt-in test probe; production retains no per-ID counters.
@@ -143,15 +164,16 @@ type boardTopicMemo struct {
 	watch    []string
 }
 
-// forget drops the renders of session replyID, in every language.
+// forget drops the renders and mailbox memos of session replyID, in every language.
 func (m *boardMemo) forget(replyID string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for k := range m.entries {
 		if strings.HasPrefix(k, replyID+"\x00") {
 			delete(m.entries, k)
 		}
 	}
+	m.mu.Unlock()
+	m.mailbox.forget(replyID)
 }
 
 // boardMemoMax bounds the entries; a new key past it starts the memo over.
@@ -166,13 +188,34 @@ const boardMemoMax = 64
 // assets on, the templates themselves change between renders, so nothing
 // is memoized.
 func (src *DashboardSessionSource) renderBoard(key string, record sessionRecord, replyID, lang string, reasked map[int]int64) (boardRender, bool) {
+	return src.renderBoardTiming(key, record, replyID, lang, reasked, nil)
+}
+
+type boardMailInput struct {
+	ready     bool
+	print     string
+	marker    wsmailbox.ListeningMarker
+	hasMarker bool
+}
+
+func (src *DashboardSessionSource) renderBoardTiming(key string, record sessionRecord, replyID, lang string, reasked map[int]int64, timing *wsdashboard.ServerTiming) (boardRender, bool) {
+	return src.renderBoardTimingWithMail(key, record, replyID, lang, reasked, boardMailInput{}, timing)
+}
+
+func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record sessionRecord, replyID, lang string, reasked map[int]int64, pre boardMailInput, timing *wsdashboard.ServerTiming) (boardRender, bool) {
+	started := timing.Start()
+	decision := "miss"
+	defer func() { timing.End("board", started, decision) }()
 	if wswhiteboard.DevAssetsOn() {
-		return src.renderBoardNow(key, record, replyID, lang)
+		decision = "dev-bypass"
+		return src.renderBoardTopicsWithMail(key, record, replyID, lang, servedImagePaths(record), pre, nil)
+	}
+	if !pre.ready {
+		pre.print, pre.marker, pre.hasMarker, _ = src.sessionMailStateMemo(replyID, key)
+		pre.ready = true
 	}
 	memoKey := replyID + "\x00" + lang
-	replies, repliesOK := src.loadReplies()
-	mail := sessionMailPrint(replies, repliesOK, replyID, key)
-	base := boardMemoBase(key, record, lang, reasked, mail)
+	base := boardMemoBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
 	m := &src.boards
 	m.mu.Lock()
 	prev, had := m.entries[memoKey]
@@ -181,10 +224,11 @@ func (src *DashboardSessionSource) renderBoard(key string, record sessionRecord,
 	if had {
 		stamp = boardWatchStamp(prev.board.watch)
 		if prev.base == base && prev.stampOK && stamp == prev.stamp && src.BoardAgentStamp(replyID, prev.board.agents) == prev.board.agentStamp {
+			decision = "hit"
 			return prev.board, true
 		}
 	}
-	shared := boardMemoSharedBase(key, record, lang, reasked, mail)
+	shared := boardMemoSharedBaseWithMarker(record, lang, reasked, pre.print, pre.marker, pre.hasMarker)
 	if had {
 		shared += boardWatchStamp(prev.board.externalWatch)
 	}
@@ -193,7 +237,7 @@ func (src *DashboardSessionSource) renderBoard(key string, record sessionRecord,
 	if !had || prev.board.imageRevision != record.boardRevision {
 		images = servedImagePaths(record)
 	}
-	board, ok := src.renderBoardTopics(key, record, replyID, lang, images, func(out *boardRender) wswhiteboard.TopicReuse {
+	board, ok := src.renderBoardTopicsWithMail(key, record, replyID, lang, images, pre, func(out *boardRender) wswhiteboard.TopicReuse {
 		return func(id, revision string, render func() (wswhiteboard.TopicUnit, error)) (wswhiteboard.TopicUnit, error) {
 			if old, found := prev.topics[id]; found && prev.shared == shared && old.revision == revision {
 				topics[id] = old
@@ -239,8 +283,13 @@ func (src *DashboardSessionSource) renderBoard(key string, record sessionRecord,
 // runs), the re-ask times, and replies, the session's reply-registry print
 // (replyPrint).
 func boardMemoBase(key string, record sessionRecord, lang string, reasked map[int]int64, replies string) string {
+	marker, hasMarker, _ := wsmailbox.ReadListeningMarker(key)
+	return boardMemoBaseWithMarker(record, lang, reasked, replies, marker, hasMarker)
+}
+
+func boardMemoBaseWithMarker(record sessionRecord, lang string, reasked map[int]int64, replies string, marker wsmailbox.ListeningMarker, hasMarker bool) string {
 	h := sha256.New()
-	fmt.Fprint(h, boardMemoSharedBase(key, record, lang, reasked, replies))
+	fmt.Fprint(h, boardMemoSharedBaseWithMarker(record, lang, reasked, replies, marker, hasMarker))
 	fmt.Fprintf(h, "seq\x00%d\x00", record.Whiteboard.Seq)
 	// Board writes can change content without advancing the render sequence.
 	fmt.Fprintf(h, "board\x00%d\x00", record.boardRevision)
@@ -274,13 +323,18 @@ func boardMockupFingerprint(index map[string]string) string {
 // Shared inputs deliberately exclude the board sequence and folder identities:
 // a commit can rewrite every topic's metadata without changing its view.
 func boardMemoSharedBase(key string, record sessionRecord, lang string, reasked map[int]int64, replies string) string {
+	marker, hasMarker, _ := wsmailbox.ReadListeningMarker(key)
+	return boardMemoSharedBaseWithMarker(record, lang, reasked, replies, marker, hasMarker)
+}
+
+func boardMemoSharedBaseWithMarker(record sessionRecord, lang string, reasked map[int]int64, replies string, marker wsmailbox.ListeningMarker, hasMarker bool) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "lang\x00%s\x00replies\x00%s\x00", lang, replies)
 	todos, _ := json.Marshal(record.Todos)
 	agenda, _ := json.Marshal(record.Agenda)
 	asked, _ := json.Marshal(reasked)
 	fmt.Fprintf(h, "todos\x00%s\x00agenda\x00%s\x00reasked\x00%s\x00", todos, agenda, asked)
-	if marker, ok, _ := wsmailbox.ReadListeningMarker(key); ok {
+	if hasMarker {
 		fmt.Fprintf(h, "marker\x00%d\x00%t\x00", marker.PID, markerAlive(marker.PID))
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -306,6 +360,10 @@ func (src *DashboardSessionSource) renderBoardNow(key string, record sessionReco
 }
 
 func (src *DashboardSessionSource) renderBoardTopics(key string, record sessionRecord, replyID, lang string, images []string, reuse func(*boardRender) wswhiteboard.TopicReuse) (boardRender, bool) {
+	return src.renderBoardTopicsWithMail(key, record, replyID, lang, images, boardMailInput{}, reuse)
+}
+
+func (src *DashboardSessionSource) renderBoardTopicsWithMail(key string, record sessionRecord, replyID, lang string, images []string, pre boardMailInput, reuse func(*boardRender) wswhiteboard.TopicReuse) (boardRender, bool) {
 	src.boards.mu.Lock()
 	src.boards.renders++
 	src.boards.mu.Unlock()
@@ -337,7 +395,11 @@ func (src *DashboardSessionSource) renderBoardTopics(key string, record sessionR
 	// An armed wait shows as long as its process runs, and a process can
 	// die leaving its marker: no watched file reports that, so the page
 	// names the process.
-	if marker, ok, _ := wsmailbox.ReadListeningMarker(key); ok {
+	if pre.ready {
+		if pre.hasMarker {
+			out.pids = []int{pre.marker.PID}
+		}
+	} else if marker, ok, _ := wsmailbox.ReadListeningMarker(key); ok {
 		out.pids = []int{marker.PID}
 	}
 	view := wswhiteboard.BuildView(record.Whiteboard, in)
@@ -379,7 +441,10 @@ func (src *DashboardSessionSource) BoardItems(reg wsdashboard.Registration) (wsd
 	if record.Whiteboard == nil {
 		return wsdashboard.BoardItems{}, true
 	}
-	items := wsdashboard.BoardItems{Open: map[int]bool{}, Reasked: record.Whiteboard.ReaskTimes()}
+	items := wsdashboard.BoardItems{Open: map[int]bool{}, Reasked: record.Whiteboard.ReaskTimes(), Held: map[int]bool{}}
+	for _, id := range record.boardHeld {
+		items.Held[id] = true
+	}
 	for _, item := range record.Whiteboard.Items {
 		if item.Status == wswhiteboard.StatusOpen {
 			items.Open[item.ID] = true
@@ -671,11 +736,8 @@ func servedFileText(root string) func(string) string {
 // else the contact record's. An unreadable store leaves the fields it would
 // fill empty.
 func (src *DashboardSessionSource) readContacts(reg wsdashboard.Registration) []wsdashboard.Contact {
-	replies, ok := src.loadReplies()
-	if !ok {
-		return nil
-	}
-	return src.contactsFrom(reg, replies)
+	contacts, _ := src.readContactsMemo(reg)
+	return contacts
 }
 
 // loadReplies reads the machine reply-id registry from the mailbox store;
@@ -728,82 +790,7 @@ func sessionMailPrint(replies wsmailbox.ReplyStore, ok bool, replyID, key string
 // folds: the store's queue hints renew it, and no file a page watches
 // changes with mail (wsdashboard.MailPrintSource).
 func (src *DashboardSessionSource) MailPrint(reg wsdashboard.Registration) (string, bool) {
-	replies, ok := src.loadReplies()
-	src.mu.Lock()
-	keys := slices.Clone(src.byReply[reg.ReplyID])
-	src.mu.Unlock()
-	if len(keys) == 0 {
-		return sessionMailPrint(replies, ok, reg.ReplyID, ""), true
-	}
-	var b strings.Builder
-	for _, key := range keys {
-		b.WriteString(sessionMailPrint(replies, ok, reg.ReplyID, key))
-		b.WriteString("\x01")
-	}
-	return b.String(), true
-}
-
-// contactsFrom is readContacts over a reply registry already loaded. The
-// local stores map reads each scope's named store once.
-func (src *DashboardSessionSource) contactsFrom(reg wsdashboard.Registration, replies wsmailbox.ReplyStore) []wsdashboard.Contact {
-	sorted := wsmailbox.SortedContacts(replies.Entries[reg.ReplyID].Contacts)
-	if len(sorted) == 0 {
-		return nil
-	}
-	now := src.clock()
-	stores := map[wsmailbox.Scope]*wsmailbox.StoreFile{}
-	scopeStore := func(scope wsmailbox.Scope) *wsmailbox.StoreFile {
-		if store, seen := stores[scope]; seen {
-			return store
-		}
-		stores[scope] = nil
-		if path, err := wsmailbox.PathForScope(scope, reg.Project); err == nil {
-			if store, err := (wsmailbox.Paths{}).Store().Load(path); err == nil {
-				stores[scope] = &store
-			}
-		}
-		return stores[scope]
-	}
-	out := make([]wsdashboard.Contact, 0, len(sorted))
-	for _, rec := range sorted {
-		c := wsdashboard.Contact{Address: rec.Address, Cwd: rec.Cwd}
-		if at, err := time.Parse(time.RFC3339, rec.LastExchange); err == nil {
-			c.LastExchange = at
-		}
-		if id, isReply := strings.CutPrefix(rec.Address, wsmailbox.ReplyIDPrefix); isReply {
-			if isKnownCompanionReplyID(id) || replies.Entries[id].Hidden {
-				continue
-			}
-			c.ReplyID = id
-			if entry, ok := replies.Entries[id]; ok {
-				if seen, err := time.Parse(time.RFC3339, entry.LastSeen); err == nil {
-					c.PresenceLive = now.Sub(seen) < mailboxLivenessThreshold
-					c.PresenceUntil = seen.Add(mailboxLivenessThreshold)
-				}
-				if entry.Cwd != "" {
-					c.Cwd = entry.Cwd
-				}
-			}
-		} else if name, scope, err := wsmailbox.ParseSlugScope(rec.Address); err == nil {
-			if store := scopeStore(scope); store != nil {
-				if p, ok := store.Presence[name]; ok {
-					if p.Owner != "" {
-						c.ReplyID = wsmailbox.ReplyID(p.Owner)
-					}
-					c.PresenceLive = mailboxPresenceLive(p, now)
-					c.PresencePID = p.PID
-					if seen, err := time.Parse(time.RFC3339, p.LastSeen); err == nil {
-						c.PresenceUntil = seen.Add(mailboxLivenessThreshold)
-					}
-					if p.Cwd != "" {
-						c.Cwd = p.Cwd
-					}
-				}
-			}
-		}
-		out = append(out, c)
-	}
-	return out
+	return src.mailPrintMemo(reg)
 }
 
 // SetBoardHolds applies a user batch without advancing board generation.

@@ -183,7 +183,86 @@
       postToBrainFrame({ wsShell: "theme", theme: next });
     }
 
+    const INPUT_SOURCES = { browser: true, desktop: true, none: true };
+    const VOICE_STAGES = { idle: true, recording: true, transcribing: true, refining: true };
+    const compactInputState = {
+      voiceActive: false, voiceSource: "none", voiceSurface: "none",
+      typingActive: false, typingLastMs: 0, typingSource: "none", typingSurface: "none"
+    };
+
+    function cleanInputEnum(v, allowed, fb) {
+      return typeof v === "string" && Object.prototype.hasOwnProperty.call(allowed, v) ? v : fb;
+    }
+    function cleanCompactVoice(raw) {
+      const r = raw && typeof raw === "object" ? raw : {};
+      const stage = cleanInputEnum(r.stage, VOICE_STAGES, "idle");
+      const active = stage !== "idle" && r.active === true;
+      return {
+        active,
+        stage: active ? stage : "idle",
+        source: cleanInputEnum(r.source, INPUT_SOURCES, "none"),
+        surface: r.surface === "companion-messenger" ? "companion-messenger" : "none"
+      };
+    }
+    function cleanCompactTyping(raw) {
+      const r = raw && typeof raw === "object" ? raw : {};
+      const n = Number(r.lastTypedMs);
+      return {
+        active: r.active === true,
+        lastTypedMs: Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), Number.MAX_SAFE_INTEGER) : 0,
+        source: cleanInputEnum(r.source, INPUT_SOURCES, "none"),
+        surface: r.surface === "companion-messenger" ? "companion-messenger" : "none"
+      };
+    }
+    function forwardCompactInput(data) {
+      const sm = global.WsCompanion?.stateMachine;
+      if (!data || typeof data.input !== "object" || !data.input) return;
+      const patch = {};
+      if (data.input.voice !== undefined) {
+        patch.voice = cleanCompactVoice(data.input.voice);
+        compactInputState.voiceActive = patch.voice.active;
+        compactInputState.voiceSource = patch.voice.source;
+        compactInputState.voiceSurface = patch.voice.surface;
+      }
+      if (data.input.typing !== undefined) {
+        patch.typing = cleanCompactTyping(data.input.typing);
+        compactInputState.typingActive = patch.typing.active;
+        compactInputState.typingLastMs = patch.typing.lastTypedMs;
+        compactInputState.typingSource = patch.typing.source;
+        compactInputState.typingSurface = patch.typing.surface;
+      }
+      const events = [];
+      if (Array.isArray(data.events)) {
+        for (const ev of data.events.slice(0, 8)) {
+          if (!ev || (ev.kind !== "user:voice_activity" && ev.kind !== "user:typing_activity")) continue;
+          events.push({
+            kind: ev.kind,
+            payload: ev.kind === "user:voice_activity" ? cleanCompactVoice(ev.payload) : cleanCompactTyping(ev.payload)
+          });
+        }
+      }
+      sm?.reportInput?.(patch, { emit: true, events });
+    }
+    function clearCompactInput() {
+      if (!compactInputState.voiceActive && !compactInputState.typingActive) return;
+      const sm = global.WsCompanion?.stateMachine;
+      const patch = {}, events = [];
+      if (compactInputState.voiceActive) {
+        const v = { active: false, stage: "idle", source: compactInputState.voiceSource, surface: compactInputState.voiceSurface };
+        patch.voice = v;
+        events.push({ kind: "user:voice_activity", payload: v });
+      }
+      if (compactInputState.typingActive) {
+        const t = { active: false, lastTypedMs: compactInputState.typingLastMs, source: compactInputState.typingSource, surface: compactInputState.typingSurface };
+        patch.typing = t;
+        events.push({ kind: "user:typing_activity", payload: t });
+      }
+      compactInputState.voiceActive = compactInputState.typingActive = false;
+      sm?.reportInput?.(patch, { emit: true, events });
+    }
+
     function syncBrainVisibility(shown) {
+      if (!shown) clearCompactInput();
       if (!S.brainFrame) return;
       if (!shown && typeof S.brainFrame.contentWindow?.wsHideFrame === "function") {
         try { S.brainFrame.contentWindow.wsHideFrame(); } catch (_) { /* best effort */ }
@@ -291,7 +370,22 @@
       } catch (_) { /* The iframe relay remains the live source after a failed read. */ }
     }
 
+    function reportBrainState(data) {
+      if (!data || typeof data !== "object" || typeof data.phase !== "string") return false;
+      const sm = window.WsCompanion?.stateMachine;
+      if (typeof sm?.reportBrain === "function") {
+        return sm.reportBrain(data) !== false;
+      }
+      return true;
+    }
+
+    function resetBrainState() {
+      window.WsCompanion?.stateMachine?.resetBrain?.();
+    }
+
     function showBrainClosed() {
+      clearCompactInput();
+      resetBrainState();
       clearBrainControls();
       S.brainFrame?.remove();
       S.brainFrame = null;
@@ -455,6 +549,7 @@
       if (!f || S.brainLoading) return;
       S.brainLoading = true;
       const cancel = S.cancel, generation = S.brainGeneration;
+      const startedRid = S.mountedBrainRid || (typeof S.brainInfo?.replyId === "string" ? S.brainInfo.replyId.trim() : "");
       const current = () => S.mounted && S.cancel === cancel && S.brainGeneration === generation;
       try {
         const res = await f("/api/companion/brain", { credentials: "same-origin" });
@@ -464,6 +559,7 @@
           // An unauthenticated or refused viewer sees the retry panel, never a
           // silent switch to the loopback-only /api/companion/phone/* routes.
           S.brainMode = false;
+          resetBrainState();
           S.brainError = BRAIN_UNAVAILABLE();
           applyBrainView();
           return;
@@ -472,10 +568,13 @@
         try { data = await res.json(); } catch (_) { data = null; }
         if (!current()) return;
         if (res.ok && data && data.ready && data.replyId) {
+          const liveRid = typeof S.brainInfo?.replyId === "string" ? S.brainInfo.replyId.trim() : "";
+          if (liveRid && liveRid !== startedRid && data.replyId !== liveRid) return;
           const changed = S.mountedBrainRid && S.mountedBrainRid !== data.replyId;
           S.brainInfo = data;
           S.brainMode = true;
           S.brainError = "";
+          reportBrainState(data);
           mountBrainFrame(data.replyId);
           applyBrainView();
           if (S.openState && !changed) syncBrainVisibility(true);
@@ -483,6 +582,8 @@
         }
         // 503 ({ready:false,error}), any other failure, or a body that is not a
         // ready Brain: the retry panel, never the legacy routes.
+        if (data && data.activity_seq !== undefined) reportBrainState(data);
+        else resetBrainState();
         S.brainMode = false;
         S.brainError = (data && data.error) || BRAIN_UNAVAILABLE();
         applyBrainView();
@@ -491,17 +592,40 @@
         // A network error is a Brain error, not a legacy daemon.
         S.brainDenied = false;
         S.brainMode = false;
+        resetBrainState();
         S.brainError = BRAIN_UNAVAILABLE();
         applyBrainView();
       } finally {
-        if (S.cancel === cancel) S.brainLoading = false;
+        if (S.cancel === cancel && S.brainGeneration === generation) S.brainLoading = false;
       }
     }
 
     function onBrainChanged(payload) {
       if (!payload || typeof payload !== "object") return;
       const nextRid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
-      if (!nextRid) return;
+      const prevRid = S.mountedBrainRid || (typeof S.brainInfo?.replyId === "string" ? S.brainInfo.replyId.trim() : "");
+      if (!nextRid) {
+        S.brainGeneration++;
+        brainPending = null;
+        S.brainLoading = false;
+        if (typeof payload.phase === "string" && payload.phase.trim() &&
+            (payload.seq !== undefined || payload.activity_seq !== undefined)) {
+          reportBrainState(payload);
+        } else {
+          resetBrainState();
+        }
+        return;
+      }
+      if (prevRid && prevRid !== nextRid) {
+        S.brainGeneration++;
+        brainPending = null;
+        S.brainLoading = false;
+      }
+      if (typeof payload.phase === "string" && payload.phase.trim()) {
+        reportBrainState(payload);
+      } else if (S.mountedBrainRid && S.mountedBrainRid !== nextRid) {
+        resetBrainState();
+      }
       if (!S.brainInfo) S.brainInfo = { replyId: nextRid, ready: true };
       else S.brainInfo = { ...S.brainInfo, replyId: nextRid, ready: true };
       if (S.brainMode || S.brainFrame) {
@@ -699,6 +823,9 @@
           if (S.opts?.reflex !== false) global.WsCompanion?.reflex?.onUserSend?.(data);
           S.opts?.onUserSend?.(data);
         }
+        if (data.wsShell === "companion-input") {
+          forwardCompactInput(data);
+        }
       }, sig);
 
       if (global.wsCompanionPhoneState && typeof global.wsCompanionPhoneState === "object") {
@@ -711,7 +838,7 @@
     }
 
     return {
-      clearBrainControls, mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged,
+      clearCompactInput, clearBrainControls, resetBrainState, mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged,
       beginSettings, endSettings, syncSettings, settingsShortcut, settingsFocus, releaseSettingsPopup
     };
   }

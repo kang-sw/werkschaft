@@ -141,6 +141,9 @@ func hostFileCommand(goos string, wsl bool, action, path, winPath string) []stri
 // inside root, lexically and once resolved through every symlink, and
 // returns the resolved path.
 func containedEntry(root, path string) (string, bool) {
+	if !validEntrySyntax(path) {
+		return "", false
+	}
 	full := filepath.Clean(root)
 	if path != "" && path != "." {
 		rel, ok := relativeInside(root, path)
@@ -148,6 +151,9 @@ func containedEntry(root, path string) (string, bool) {
 			return "", false
 		}
 		full = filepath.Join(root, rel)
+	}
+	if networkPath(full) || deviceElement(full) {
+		return "", false
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -160,7 +166,7 @@ func containedEntry(root, path string) (string, bool) {
 	if r, err := filepath.Rel(realRoot, real); err != nil || (r != "." && !insideRel(r)) {
 		return "", false
 	}
-	if networkPath(real) || !driveOrRootPath(real) {
+	if networkPath(real) || !driveOrRootPath(real) || deviceElement(real) {
 		return "", false
 	}
 	if _, err := os.Stat(real); err != nil {
@@ -210,20 +216,47 @@ func (d *Daemon) handleFSAct(w http.ResponseWriter, r *http.Request, replyID str
 		http.Error(w, `action must be "open" or "reveal"`, http.StatusBadRequest)
 		return
 	}
+	if !validEntrySyntax(req.Path) {
+		http.Error(w, "invalid local entry path", http.StatusBadRequest)
+		return
+	}
+	// A validated attachment grants only this action's file, not its parent.
+	rawRoot := root
 	if req.Root != "" || replyID == LocalBrowseAnchor {
-		var ok bool
-		if root, ok = browseRootParam(newDenySet(), req.Root); !ok {
-			http.Error(w, "root must be an absolute folder", http.StatusBadRequest)
+		rawRoot = req.Root
+	}
+	deny, attachmentStatus := entryDenySet(rawRoot, req.Path)
+	if attachmentStatus != 0 && attachmentStatus != http.StatusOK {
+		if attachmentStatus == http.StatusNotFound {
+			fsNotFound(w)
+		} else {
+			http.Error(w, "root_protected: unsafe attachment path", http.StatusForbidden)
+		}
+		return
+	}
+	if req.Root != "" || replyID == LocalBrowseAnchor {
+		var problem *rootProblem
+		if root, problem = validateBrowseRoot(deny, req.Root); problem != nil {
+			http.Error(w, problem.code+": "+problem.message, problem.status)
 			return
 		}
 	}
-	if len(req.Path) > openTargetMax {
-		http.Error(w, "path must name an entry inside the root", http.StatusBadRequest)
+	if deny.deniedEntry(root, req.Path) {
+		http.Error(w, "root_protected: protected system or credential path is blocked", http.StatusForbidden)
 		return
 	}
 	target, ok := containedEntry(root, req.Path)
 	if !ok {
 		http.Error(w, "path must name an entry inside the root", http.StatusBadRequest)
+		return
+	}
+	if deny.denied(target) {
+		http.Error(w, "root_protected: protected system or credential path is blocked", http.StatusForbidden)
+		return
+	}
+	// Revalidate the narrow exception after containment resolution.
+	if !deny.attachmentTarget(target, entrySpelling(rawRoot, req.Path)) {
+		http.Error(w, "root_protected: attachment no longer matches the validated file", http.StatusForbidden)
 		return
 	}
 	host := d.hostFiles

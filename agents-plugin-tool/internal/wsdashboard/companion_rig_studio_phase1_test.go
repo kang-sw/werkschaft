@@ -109,7 +109,7 @@ func TestCompanionRigStudioPhase1LayoutAndToolbar(t *testing.T) {
 	if nodes["studioViewportToolbar"].Parent != nodes["vp"] {
 		t.Error("viewport toolbar must sit at the top of #vp")
 	}
-	for id, panel := range map[string]string{"btnGridToggle": "popView", "btnJointDots": "popView", "btnPipVisible": "popView", "segModes": "popView", "segProp": "popView", "segSlot": "popView", "btnCamReset": "popCamera", "btnPoseReset": "popPose"} {
+	for id, panel := range map[string]string{"btnGridToggle": "popView", "btnJointDots": "popView", "btnPipVisible": "popView", "segProp": "popView", "segSlot": "popView", "btnCamReset": "popCamera", "btnPoseReset": "popPose"} {
 		inside := false
 		for n := nodes[id]; n != nil; n = n.Parent {
 			if n == nodes[panel] {

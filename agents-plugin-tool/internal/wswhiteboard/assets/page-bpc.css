@@ -8,7 +8,7 @@
 
 .bpc-pop {
   position: fixed;
-  z-index: var(--z-popovers, 60);
+  z-index: var(--z-selection, 75);
   width: min(370px, calc(100vw - 16px));
   padding: 10px;
   border: 0;

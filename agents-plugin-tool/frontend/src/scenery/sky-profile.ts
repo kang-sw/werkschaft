@@ -137,7 +137,7 @@ export function estimateSkyVramBytes(
   const { enabledMask } = normalizeEnabledLayers(enabledLayers);
   const layerBytes: [number, number, number, number] = [0, 0, 0, 0];
   for (let i = 0; i < 4; i++) {
-    if (!enabledMask[i]) continue;
+    if (i === 2 || !enabledMask[i]) continue;
     const L = base.layers[i];
     if (!L) continue;
     layerBytes[i] = L.w * L.h * BYTES_PER_RGBA8 * TARGETS_PER_UNIT;

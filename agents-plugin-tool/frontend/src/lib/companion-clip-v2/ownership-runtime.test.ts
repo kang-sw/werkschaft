@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import test from "node:test";
+import { sampleTrack } from "./track.ts";
 import * as engine from "../../companion-clip-v2.ts";
 
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
@@ -11,7 +12,7 @@ async function fixture() {
   const { THREE } = await import(runtime);
   const C: any = { clipV2: { schema: "ws-companion-clip/v2" } };
   const context = createContext({ window: { WsCompanion: C } });
-  for (const name of ["vrm-clip-solvers", "vrm-clip-rig", "rig-studio-preview"])
+  for (const name of ["vrm-pose-beats", "vrm-pose", "vrm-props-models", "vrm-clip-solvers", "vrm-clip-rig", "rig-studio-preview"])
     runInContext(readFileSync(new URL("dashboard-companion-" + name + ".js", assets), "utf8"), context);
   const scene = new THREE.Scene(), root = new THREE.Group(), nodes: any = {};
   scene.add(root);
@@ -26,6 +27,9 @@ async function fixture() {
     const lower = bone(side + "LowerArm", upper, [0, -.17, .1]);
     const hand = bone(side + "Hand", lower, [0, -.02, .2]);
     bone(side + "IndexDistal", hand, [0, 0, .06]);
+    bone(side + "IndexProximal", hand, [.02, 0, .08]);
+    bone(side + "MiddleProximal", hand, [0, 0, .085]);
+    bone(side + "LittleProximal", hand, [-.025, 0, .07]);
   }
   const props = ["laptop", "phone"].map(name => {
     const obj = new THREE.Group(); obj.name = "ws-colead-" + name;
@@ -87,4 +91,48 @@ test("prop ownership includes hidden channels and aliases and clears on release/
   assert.equal(props[0].userData.wsClipOwned, true);
   rig.dispose();
   assert.equal(props[0].userData.wsClipOwned, false);
+});
+
+
+test("authored palm phone transforms reach the rig while grip scale remains proportional", async () => {
+  for (const socket of ["palm_l", "palm_r"]) {
+    const { C, options, props } = await fixture();
+    const phone = props[1];
+    const rig = C.createClipRig(engine, options);
+    rig.frame(() => [], { total: 0, dt: 0, scrub: true });
+    const { host } = rig.authorFrame();
+    const anchor = host.anchor(socket);
+    const { rotate, add, multiply, eulerXYZ } = await import("./math.ts");
+    const expectedPos = add(anchor.position, rotate([.12, .14, .16], anchor.rotation));
+    const expectedRot = multiply(host.anchor("head").rotation, eulerXYZ([20, 30, 40]));
+    const near = (got: number[], want: readonly number[]) => got.forEach((v, i) =>
+      assert.ok(Math.abs(v - want[i]!) < 1e-8, `${got} != ${want}`));
+    let legacyScale = 0;
+    for (const authored of [false, true, false]) {
+      const opts = authored ? { pos: [.1, .1, .1], offset: [.02, .04, .06], rot: [20, 30, 40], rot_of: "head", show: true } : { show: true };
+      const loaded = await asset(clip("phone_transform", [["prop", "phone", ["attach", socket], opts]]));
+      const playback = engine.createPlayback(loaded.program);
+      const sources = playback.eval(.5, host, { scrub: true }).sources;
+      const track = sources[0]!.tracks[0]!;
+      assert.equal((track.cue as any).authoredTransform, authored);
+      assert.equal((sampleTrack(track, host) as any).authoredTransform, authored);
+      let mixed: any;
+      const mixer = engine.createMixer({ ...host, prop(target: any, weight: number, owners: number) {
+        mixed = target; host.prop(target, weight, owners);
+      } });
+      mixer.frame(sources, { total: .5, dt: 0, scrub: true });
+      assert.equal(mixed.authoredTransform, authored);
+      if (authored) {
+        near(phone.position.toArray(), expectedPos);
+        near(phone.quaternion.toArray(), expectedRot);
+        assert.equal(phone.scale.x, legacyScale);
+      } else {
+        assert.notDeepEqual(phone.position.toArray(), anchor.position);
+        if (legacyScale) assert.equal(phone.scale.x, legacyScale);
+        legacyScale = phone.scale.x;
+        assert.notEqual(legacyScale, 1);
+      }
+    }
+    rig.dispose();
+  }
 });

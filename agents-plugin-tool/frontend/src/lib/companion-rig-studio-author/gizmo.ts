@@ -1,3 +1,4 @@
+import { applyRotationEdit } from "./rotation-writeback.ts";
 import { IDENTITY, add, inverse, normalize, rotate, scale } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import { compileValue } from "../companion-clip-v2/value.ts";
@@ -22,10 +23,15 @@ export interface GizmoTransform {
   readonly rotation: Quat;
   /** rel's relativeScale, default 1. Offset vectors are unscaled. */
   readonly scale?: number;
+  /** Sampled world rotation of the cue's oriented frame at drag start
+   * (prop transform.rotation / ik rotation, identity when absent). Required for rotation edits. */
+  readonly orientation?: Quat;
 }
 export type GizmoEdit =
   | { readonly kind: "world-delta"; readonly delta: Vec3 }
-  | { readonly kind: "direction"; readonly yaw: number; readonly pitch: number };
+  | { readonly kind: "direction"; readonly yaw: number; readonly pitch: number }
+  /** Absolute desired world rotation of the cue's oriented frame (the rotate handle's quaternion). */
+  | { readonly kind: "rotation"; readonly rotation: Quat };
 export type GizmoResult =
   | { readonly ok: true; readonly document: ClipV2Document }
   | { readonly ok: false; readonly document: ClipV2Document; readonly error: string };
@@ -36,9 +42,61 @@ export interface GizmoDrag {
   /** Run the whole-document validator before accepting a released drag. */
   finish(edit: GizmoEdit): GizmoResult;
 }
+export interface CueIdentity {
+  readonly atS: number;
+  readonly opcode: string;
+  readonly target: string;
+  readonly slot: GizmoSlot;
+}
 
+function stepAtTime(document: ClipV2Document, stepIndex: number): number {
+  let atS = 0;
+  for (let i = 0; i <= stepIndex && i < document.steps.length; i++) {
+    const step = document.steps[i]!;
+    if (step[0] === "at" && typeof step[1] === "number") atS = step[1];
+  }
+  return atS;
+}
+
+export function cueIdentityOf(document: ClipV2Document, stepIndex: number, slot: GizmoSlot = "target"): CueIdentity | null {
+  const step = document.steps[stepIndex];
+  if (!step || step[0] === "at" || step[0] === "mark") return null;
+  return {
+    atS: stepAtTime(document, stepIndex),
+    opcode: String(step[0]),
+    target: typeof step[1] === "string" ? step[1] : "",
+    slot,
+  };
+}
+
+/** Resolve a cue's current step index by timestamp + (opcode, target) when indices shift. */
+export function rebindCueStep(document: ClipV2Document, identity: CueIdentity, preferredIndex?: number): number {
+  const matches = (step: readonly unknown[]) =>
+    String(step[0]) === identity.opcode && (typeof step[1] === "string" ? step[1] : "") === identity.target;
+  if (preferredIndex !== undefined && preferredIndex >= 0 && preferredIndex < document.steps.length) {
+    const preferred = document.steps[preferredIndex]!;
+    if (matches(preferred) && Math.abs(stepAtTime(document, preferredIndex) - identity.atS) <= 1e-6) {
+      return preferredIndex;
+    }
+  }
+  let curAt = 0;
+  for (let i = 0; i < document.steps.length; i++) {
+    const step = document.steps[i]!;
+    if (step[0] === "at" && typeof step[1] === "number") { curAt = step[1]; continue; }
+    if (Math.abs(curAt - identity.atS) <= 1e-6 && matches(step)) return i;
+  }
+  return -1;
+}
+
+const EXPRESSION_OPS = new Set([
+  "add", "sub", "mul", "lerp", "x", "y", "z", "abs", "min", "max", "clamp", "remap",
+  "osc", "pulse", "noise", "sig", "clock",
+]);
 function hasAnchor(node: unknown): boolean {
   return Array.isArray(node) && (node[0] === "pos_of" || node[0] === "uv_of" || node.some(hasAnchor));
+}
+function hasExpression(node: unknown): boolean {
+  return Array.isArray(node) && ((typeof node[0] === "string" && EXPRESSION_OPS.has(node[0])) || node.some(hasExpression));
 }
 function literalVector(node: unknown): node is number[] {
   return Array.isArray(node) && node.length === 3 && node.every(value => typeof value === "number" && Number.isFinite(value));
@@ -97,6 +155,7 @@ export function bindGizmo(document: ClipV2Document, stepIndex: number, slot: Giz
         target.slice(1).every(value => typeof value === "number" && Number.isFinite(value))) {
       mode = "dir";
     } else if (op === "hips" && slot === "target" && literalVector(target)) mode = "vector";
+    else if (hasExpression(target)) reason = "Target is driven by an expression";
   }
   if (mode === "offset") path = ["steps", stepIndex, options?.index ?? step.length, "offset"];
   return Object.freeze({ stepIndex, slot, mode, path: Object.freeze([...path]),
@@ -134,6 +193,7 @@ export function createGizmoDrag(document: ClipV2Document, stepIndex: number, slo
   }
 
   function apply(edit: GizmoEdit): ClipV2Document {
+    if (edit.kind === "rotation") return applyRotationEdit(document, stepIndex, slot, transform?.orientation as Quat, edit.rotation);
     if (binding.mode === "readonly") throw new Error(binding.reason);
     if (transformError) throw new Error(transformError);
     if (binding.mode === "dir") {

@@ -66,10 +66,26 @@
         nextHint = tr("js.companion.rig_studio.hint.readonly_vrma");
       } else if (item.kind === "clip") {
         nextHint = tr("js.companion.rig_studio.hint.readonly_v1");
-      } else if (state.mode === "bone") {
-        nextHint = tr("js.companion.rig_studio.hint.bone");
       } else {
-        nextHint = tr("js.companion.rig_studio.hint." + (state.mode || "ik"));
+        // Literal keys keep this derived family visible to the i18n usage scan.
+        const hints = {
+          bone: "js.companion.rig_studio.hint.bone",
+          ik: "js.companion.rig_studio.hint.ik",
+          pole: "js.companion.rig_studio.hint.pole",
+          look: "js.companion.rig_studio.hint.look",
+          prop: "js.companion.rig_studio.hint.prop_cue",
+          hips: "js.companion.rig_studio.hint.hips",
+          none: "js.companion.rig_studio.hint.none"
+        };
+        const sel = S.author?.getSelection?.();
+        const trReason = sel?.kind === "cue" ? sel.capability?.translateReason : undefined;
+        if (!item.readOnly && state.mode === "ik" && trReason === "js.companion.rig_studio.strip.reason.target_expression") {
+          nextHint = tr("js.companion.rig_studio.hint.ik_expression");
+        } else if (!item.readOnly && state.mode === "pole" && sel?.kind === "cue" && !sel.capability?.translate && trReason) {
+          nextHint = tr(trReason);
+        } else {
+          nextHint = tr(hints[state.mode] || hints.none);
+        }
       }
       if (ui.vpHint && nextHint !== lastHintText) {
         lastHintText = nextHint;
@@ -79,37 +95,14 @@
     }
 
     function syncStageMode() {
-      const item = getSelectedItem();
-      const authorable = !!isPackAuthorable(state.packInfo).ok;
       const isCal = state.drawerMode === "calibration";
-      const isV2Editable = !isCal && item?.kind === "clip-v2" && !item.readOnly && !!S.author;
-      const propAllowed = isCal ? (authorable && state.calibrationTarget !== "ci_badge")
-        : (authorable && !(item?.kind === "clip-v2" && item.readOnly));
-
-      if (ui.segModes) {
-        for (const btn of ui.segModes.querySelectorAll("button[data-mode]")) {
-          const m = btn.dataset.mode;
-          const allow = m === "prop" ? propAllowed : isV2Editable;
-          btn.disabled = !allow;
-          btn.classList.toggle("rs-on", allow && state.mode === m);
-        }
-      }
-
       if (S.stage) {
         S.stage.setClipEditable?.(false);
         if (isCal) {
           S.stage.setAuthorGizmo?.(null);
           S.stage.setCalibrationProp?.(state.calibrationTarget || "laptop");
-          S.stage.setMode?.(propAllowed ? "prop" : "");
         } else {
           S.stage.setCalibrationProp?.("");
-          if (isV2Editable) {
-            S.stage.setMode?.(state.mode || "ik");
-          } else if (propAllowed && state.mode === "prop") {
-            S.stage.setMode?.("prop");
-          } else {
-            S.stage.setMode?.("");
-          }
         }
       }
       updateHint();
@@ -260,7 +253,9 @@
       if (!item || !S.stage) return;
       if (item.kind === "clip-v2") {
         if (item.v2Asset) {
-          S.stage.applyClipV2?.(S.author?.getPreviewAsset?.(item) || item.v2Asset, state.v2Total, 0);
+          const previewAsset = S.author?.getPreviewAsset?.(item) || item.v2Asset;
+          const previewTime = S.author?.getPreviewTime?.(item, state.v2Total) ?? state.v2Total;
+          S.stage.applyClipV2?.(previewAsset, previewTime, 0);
         }
         return;
       }
@@ -287,6 +282,7 @@
         (item.kind === "vrma" && !!item.vrmaLoaded)
       );
       state.playing = next;
+      if (next) S.author?.clearPreviewCue?.();
       S.author?.time?.();
       if (ui.btnPlay) ui.btnPlay.textContent = next ? "⏸" : "▶";
       S.stage?.setPlaying?.(next, item?.kind === "vrma" ? "vrma" : "clip");
@@ -295,6 +291,7 @@
     async function selectClip(key, opts) {
       const item = state.items.get(key);
       if (!item) return;
+      let loaded = true;
       const gen = ++selectGen;
       try { selectAbort?.abort?.(); } catch (_) {}
       selectAbort = typeof AbortController === "function" ? new AbortController() : null;
@@ -326,6 +323,7 @@
           history.recordSavedItem(item);
         } catch (err) {
           if (gen !== selectGen || err?.name === "AbortError") return;
+          loaded = false;
           showBanner(tr("js.companion.rig_studio.err.load_clip", key), { error: true });
         }
       } else if (item.kind === "clip" && !item.clip && item.saved && state.packInfo && C.fetchPackClip) {
@@ -346,6 +344,7 @@
             item.clip = undefined;
             item.v2Asset = null;
             item.readOnly = true;
+            loaded = false;
             showBanner(tr("js.companion.rig_studio.err.load_clip", key), { error: true });
           } else if (fetched?.json) {
             item.clip = fetched.json;
@@ -353,6 +352,7 @@
           }
         } catch (err) {
           if (gen !== selectGen) return;
+          loaded = false;
           showBanner(tr("js.companion.rig_studio.err.load_clip", key), { error: true });
         }
       } else if (item.kind === "vrma" && state.packInfo && S.stage?.loadVrmaBuffer) {
@@ -374,6 +374,7 @@
           }
         } catch (err) {
           if (gen !== selectGen || err?.name === "AbortError") return;
+          loaded = false;
           showBanner(tr("js.companion.rig_studio.err.load_clip", item.key), { error: true });
         }
       }
@@ -384,6 +385,7 @@
       evaluateCurrentPose();
       S.author?.selection?.(opts);
       syncTopBar();
+      if (loaded) S.rememberSelection?.(key);
     }
 
     return {

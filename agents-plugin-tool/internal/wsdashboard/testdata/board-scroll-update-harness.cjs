@@ -159,6 +159,7 @@ function createWorld(count = 24, options = {}) {
   c.window = c;
   c.sessionRaf = c.requestAnimationFrame;
   const aux = el('div', { attrs: { id: 'r-aux' } }); body.appendChild(aux);
+  c.onSessionReset = () => {};
   vm.createContext(c);
   function load(file, pkg = 'wsdashboard') { vm.runInContext(source(pkg, file), c, { filename: file }); }
   load('dashboard-layout-phase.js');

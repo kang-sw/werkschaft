@@ -113,7 +113,8 @@ type liveRender struct {
 
 // pageSource renders one page and computes its refresh stamp.
 type pageSource struct {
-	key pageKey
+	timing *ServerTiming
+	key    pageKey
 	// render renders the page; live is nil for a full render (every read
 	// afresh).
 	render func(live *liveRender) pageRender
@@ -121,7 +122,7 @@ type pageSource struct {
 	// source can skip templates when its current view is unchanged.
 	compareReads bool
 	// minInterval overrides the default page cadence (the shared rail uses
-	// one second). Waiting under the page lock preserves a trailing pass.
+	// one second). The render flight preserves a single trailing pass.
 	minInterval time.Duration
 	// stamp hashes, at call time, what in may have changed with no wake;
 	// ok false means the page has inputs the stamp cannot cover, so every
@@ -134,8 +135,9 @@ type pageCache struct {
 	broker *broker
 	stats  *streamStats
 	// Clock/wait seams keep burst and in-flight render tests deterministic.
-	now  func() time.Time
-	wait func(time.Duration)
+	now          func() time.Time
+	wait         func(time.Duration)
+	onFlightWait func()
 
 	mu    sync.Mutex
 	pages map[pageKey]*sharedPage
@@ -154,14 +156,17 @@ type sharedPage struct {
 	// refs counts the streams holding the page; pageCache.mu guards it.
 	refs int
 
-	// mu serializes the page's renders. Callers that arrived during a
-	// render share its result even if a wake made it stale; follow re-arms
-	// their subscriptions for the one pending update instead of allowing
-	// every waiting subscriber to start another render.
+	// mu protects publication and the one render flight. Rendering, stamping,
+	// cadence and flight waits all run outside it, so current readers can
+	// continue using the immutable published render.
 	mu         sync.Mutex
+	flight     chan struct{}
 	generation atomic.Uint64
-	completed  time.Time
-	rendered   bool
+	// fullGeneration marks the last generation that validated a full-refresh
+	// contract, so a refresh tick cannot join only a live-read publication.
+	fullGeneration uint64
+	completed      time.Time
+	rendered       bool
 	// at is the broker sequence taken before the render read anything, so a
 	// wake that lands during the render leaves it stale.
 	at uint64
@@ -179,8 +184,14 @@ type sharedPage struct {
 }
 
 // acquire returns the shared page for key, holding it for the caller.
-func (c *pageCache) acquire(key pageKey) *sharedPage {
+func (c *pageCache) acquire(key pageKey, timings ...*ServerTiming) *sharedPage {
+	var timing *ServerTiming
+	if len(timings) > 0 {
+		timing = timings[0]
+	}
+	started := timing.Start()
 	c.mu.Lock()
+	timing.End("lock", started, "")
 	defer c.mu.Unlock()
 	p := c.pages[key]
 	if p == nil {
@@ -217,135 +228,13 @@ func (c *pageCache) get(p *sharedPage, src pageSource, refresh bool) (pageRender
 	return c.getSince(p, src, refresh, p.generation.Load())
 }
 
-// getSince samples the completed render generation before waiting for the
-// page lock. A caller queued behind a render joins that render, not a new one.
-func (c *pageCache) getSince(p *sharedPage, src pageSource, refresh bool, generation uint64) (pageRender, uint64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.rendered && p.generation.Load() != generation {
-		c.stats.Shared.Add(1)
-		return p.r, p.at
-	}
-	current := p.rendered && p.r.err == nil && c.broker.unchangedSince(p.r.deps, p.at)
-	if current && (!refresh || (!p.checked.IsZero() && c.now().Sub(p.checked) < pageStampInterval)) {
-		c.stats.Shared.Add(1)
-		return p.r, p.at
-	}
-	if p.rendered && (!current || src.minInterval > 0) {
-		// Keep one pending render under the page lock, not one timer/job per
-		// subscriber. Take its sequence and read inputs only after the wait,
-		// folding all intervening changes into that render.
-		interval := src.minInterval
-		if interval <= 0 {
-			interval = sseMinInterval
-		}
-		if delay := interval - c.now().Sub(p.completed); delay > 0 {
-			c.wait(delay)
-		}
-	}
-	liveOnly := !current && p.rendered && p.r.err == nil && p.r.ok && p.r.reads != nil && c.broker.liveOnlySince(p.r.deps, p.at)
-	if liveOnly && !refresh {
-		return c.renderLive(p, src)
-	}
-	// The stamp is taken before any render, a wake-driven one included,
-	// so the next refresh tick skips a page this render left current.
-	var stamp string
-	var stampOK bool
-	if p.rendered {
-		stamp, stampOK = src.stamp(p.r.inputs)
-		unchanged := stampOK && p.stampOK && stamp == p.stamp
-		if current && unchanged {
-			p.checked = c.now()
-			c.stats.RefreshSkips.Add(1)
-			return p.r, p.at
-		}
-		if liveOnly && unchanged {
-			return c.renderLive(p, src)
-		}
-	}
-	at := c.broker.current()
-	prev := p.r.inputs
-	var previous *liveRender
-	if src.compareReads && p.rendered && p.r.err == nil {
-		previous = &liveRender{prev: p.r}
-	}
-	defer p.generation.Add(1)
-	r := src.render(previous)
-	p.completed = c.now()
-	if r.err != nil && p.rendered && p.r.ok {
-		// Keep the shared last-good reads and regions for the lifetime of
-		// its open streams; no stale content survives confirmed invalidity.
-		err := r.err
-		r = p.r
-		r.err = err
-	}
-	p.r, p.at, p.rendered = r, at, true
-	p.checked = time.Time{}
-	// The stamp was taken before this read, from the previous render's
-	// inputs: it is this render's only when the inputs did not change. A
-	// failed render (no regions) keeps none, so the next tick retries it.
-	p.stamp, p.stampOK = stamp, r.err == nil && stampOK && r.inputs.equal(prev) && (r.regions != nil || !r.ok)
-	if p.stampOK {
-		p.checked = c.now()
-	}
-	return r, at
-}
-
-// pageHandoffHold is how long a page request keeps the render it made
-// (renderFresh) for the stream its page opens next.
+// pageHandoffHold is how long a page request keeps its shared render for
+// the stream it opens next.
 const pageHandoffHold = 10 * time.Second
-
-// renderFresh renders p in full now, whatever its state, and keeps the
-// render as the page's current one, so the stream the page opens next
-// sends its first frame from this read instead of reading again: a wake
-// after the render still re-renders, as for any render (get). A failed or
-// missing-session render is returned without replacing the page's render.
-// It takes the refresh stamp as get does.
-func (c *pageCache) renderFresh(p *sharedPage, src pageSource) pageRender {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var stamp string
-	var stampOK bool
-	if p.rendered {
-		stamp, stampOK = src.stamp(p.r.inputs)
-	}
-	at := c.broker.current()
-	prev := p.r.inputs
-	r := src.render(nil)
-	if r.err != nil || !r.ok {
-		return r
-	}
-	p.completed = c.now()
-	p.r, p.at, p.rendered = r, at, true
-	p.checked = time.Time{}
-	p.stamp, p.stampOK = stamp, stampOK && r.inputs.equal(prev) && r.regions != nil
-	if p.stampOK {
-		p.checked = c.now()
-	}
-	p.generation.Add(1)
-	return r
-}
 
 // holdFor keeps the caller's hold on p for d, then drops it (release).
 func (c *pageCache) holdFor(key pageKey, p *sharedPage, d time.Duration) {
 	time.AfterFunc(d, func() { c.release(key, p) })
-}
-
-// renderLive runs a live render of p (get); p.mu is held. The previous
-// stamp stays, valid while the inputs it was taken from did not change.
-func (c *pageCache) renderLive(p *sharedPage, src pageSource) (pageRender, uint64) {
-	defer p.generation.Add(1)
-	since := p.at
-	at := c.broker.current()
-	prev := p.r
-	r := src.render(&liveRender{prev: prev, changed: func(token string) bool {
-		return !c.broker.unchangedSince([]string{token}, since)
-	}})
-	p.completed = c.now()
-	p.r, p.at = r, at
-	p.checked = time.Time{}
-	p.stampOK = p.stampOK && r.err == nil && r.inputs.equal(prev.inputs) && (r.regions != nil || !r.ok)
-	return r, at
 }
 
 // statStamp folds one path's state into h: whether it exists, its

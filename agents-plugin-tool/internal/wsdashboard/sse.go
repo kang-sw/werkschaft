@@ -368,11 +368,17 @@ func (d *Daemon) sessionPageSource(replyID, lang, theme string) pageSource {
 
 // sessionPageSourceWith is sessionPageSource; fresh reads snapshots as an
 // initial document read does (pageReader.freshSnapshots).
-func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool) pageSource {
+func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool, timings ...*ServerTiming) pageSource {
 	pages := d.pagesIn(lang)
 	pages.freshSnapshots = fresh
+	var timing *ServerTiming
+	if len(timings) > 0 {
+		timing = timings[0]
+	}
+	pages.timing = timing
 	return pageSource{
-		key: pageKey{replyID: replyID, lang: lang, theme: theme},
+		timing: timing,
+		key:    pageKey{replyID: replyID, lang: lang, theme: theme},
 		render: func(live *liveRender) pageRender {
 			var prev *sessionReads
 			ringChanged, inboxChanged := true, true
@@ -412,20 +418,21 @@ func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool) 
 			if view.Band.Repo != nil {
 				d.git.follow(view.Project, replyID, *view.Band.Repo)
 			}
-			regions, err := renderSessionRegions(view, d.entries)
+			regions, board, err := renderSessionRegionsWithBoard(view, d.entries, timing)
 			if err != nil {
 				fmt.Fprintf(d.log, "dashboard: render session %s: %v\n", replyID, err)
 				return pr
 			}
 			pr.regions = regions
+			started := timing.Start()
 			pr.tree = splitTreeRows(string(regions[regionTree].HTML))
 			pr.entries = splitEntryRows(string(regions[regionEntries].HTML))
 			pr.panels = splitPanelRows(string(regions[regionPanels].HTML))
-			if view.HasBoard && view.BoardUnits != nil {
-				pr.board = view.BoardUnits.rendered(theme).topics
-			} else {
+			pr.board = board
+			if pr.board == nil {
 				pr.board = splitBoardTopics(string(regions[regionBoard].HTML))
 			}
+			timing.End("split", started, "")
 			return pr
 		},
 		stamp: func(in refreshInputs) (string, bool) { return pages.sessionStamp(replyID, in) },
@@ -742,10 +749,14 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		var brainStateWake <-chan struct{}
 		var brainStateSeq int64
 		if src.key.kind == regionRail {
-			brainStateSeq, brainStateWake = d.companionBrainStates.current()
+			var initial []byte
+			brainStateSeq, initial, brainStateWake = d.companionBrainStates.initial(d.companionEpoch(), d.companionMoodPayload())
+			if len(initial) > 0 && (sink.event(companionBrainEvent, initial) != nil || sink.flush() != nil) {
+				return
+			}
 		}
 		sendBrainState := func() bool {
-			seq, payloads, wake := d.companionBrainStates.since(brainStateSeq)
+			seq, payloads, wake := d.companionBrainStates.drainSince(brainStateSeq)
 			brainStateWake = wake
 			if seq == brainStateSeq || len(payloads) == 0 {
 				return true

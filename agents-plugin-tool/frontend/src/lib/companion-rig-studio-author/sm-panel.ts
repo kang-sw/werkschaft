@@ -1,7 +1,7 @@
 // Rig Studio Mode D Inline State Machine Simulator: DOM over a SimSession.
 //
-// Mounted inline inside Pane ③ Mode D (#studioSim). Every label is a
-// js.companion.rig_studio.author.sim.* key. The root carries data-status /
+// Mounted inline inside Pane ③ Mode D (#studioSim). Standard labels use
+// js.companion.rig_studio.author.sim.* keys; input and brain presets use technical labels. The root carries data-status /
 // data-script / data-busy / data-etag / data-playback for tests and styling.
 
 import { createSandboxHost } from "../companion-state-machine/host.ts";
@@ -63,7 +63,11 @@ const STATUS_KEYS: { [status: string]: string } = {
   builtin: "js.companion.rig_studio.author.sim.status_builtin",
 };
 
-const QUICK_PRESET_IDS = ["approval", "lead_replying", "turn_done", "error", "unread_mail"];
+export const QUICK_PRESET_IDS: readonly string[] = [
+  "approval", "lead_replying", "turn_done", "error", "unread_mail",
+  "voice_on", "voice_transcribing", "voice_off", "typing_on", "typing_off",
+  "brain_working", "brain_waiting_subagent", "brain_bg_job", "brain_idle",
+];
 const CUSTOM_EXAMPLE = JSON.stringify({ kind: "lead:state_change", payload: { phase: "replying" } }, null, 2);
 
 function section(titleKey: string, cls: string): { node: HTMLElement; body: HTMLElement } {
@@ -135,7 +139,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   for (const id of QUICK_PRESET_IDS) {
     const preset = SIM_PRESETS.find(p => p.id === id);
     if (!preset) continue;
-    const btn = studioButton(text(preset.label), () => void session.preset(preset), "rs-tbtn rsa-sim-chip");
+    const btn = studioButton(preset.literalLabel ? preset.label : text(preset.label), () => void session.preset(preset), "rs-tbtn rsa-sim-chip");
     btn.dataset.simPreset = preset.id;
     allPresetButtons.push(btn);
     quickRow.append(btn);
@@ -190,7 +194,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
       presetsWrap.append(group);
       groups.set(preset.group, row);
     }
-    const button = studioButton(text(preset.label), () => void session.preset(preset), "rs-tbtn rsa-sim-chip");
+    const button = studioButton(preset.literalLabel ? preset.label : text(preset.label), () => void session.preset(preset), "rs-tbtn rsa-sim-chip");
     button.dataset.simPreset = preset.id;
     allPresetButtons.push(button);
     row.append(button);

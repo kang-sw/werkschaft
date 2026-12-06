@@ -9,11 +9,10 @@ const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 function fixture() {
   Object.assign(globalThis, { requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 0; } });
   const calls: unknown[][] = [], acks: unknown[] = [];
-  const item = { key: "wave", kind: "clip-v2", clip: { steps: [["at", 0], ["hips", [0, 0, 0]], ["at", 1], ["mark", "hello"], ["ik", "r_hand", [0, 0, 0]]] } as ClipV2Document,
+  const item = { key: "wave", kind: "clip-v2", clip: { steps: [["at", 0], ["hips", [0, 0, 0]], ["at", 1], ["mark", "hello"], ["ik", "r_hand", [0, 0, 0], { pole: ["rel", "hips", 0, 0, 1] }]] } as ClipV2Document,
     v2Asset: { duration: 2 } } as StudioItem;
   const state = { items: new Map([["wave", item]]), boot: { stdRefs: ["std:motion/wave"] }, selectedKey: "wave", playTime: 0, packInfo: { id: "one" }, calibration: { props: { hat: {} } } } as unknown as StudioBridge["state"];
   const S = { state, getSelectedItem: () => item, showToast: () => calls.push(["toast"]),
-    setGizmoMode: (v: string) => calls.push(["gizmo", v]),
     async selectClip(key: string) { calls.push(["select", key]); state.selectedKey = key; } } as unknown as StudioBridge;
   const ui: HostActionUI = { async previewStd(key) { calls.push(["std", key]); state.selectedKey = key; },
     drawer: v => { calls.push(["drawer", v]); }, seek: v => { calls.push(["seek", v]); },
@@ -77,23 +76,41 @@ test("tabs, canonical simulator events, export checklist and unsupported actions
   const exp = fixture(); exp.invoke("studio.export.open"); await tick(); assert.deepEqual(exp.calls, [["export"]]);
 });
 
-test("explicit host gizmo survives cue selection resetting the humanoid stage", async () => {
+test("host gizmo resolves to cue selection", async () => {
   const f = fixture();
   const item = f.S.getSelectedItem()!;
   item.clip!.steps = [["at", 0], ["look", [0, 1, 0]]];
-  let mode = "bone";
   let selectedCue: [number, string] | undefined;
   let complete!: () => void;
   const selected = new Promise<void>(resolve => { complete = resolve; });
-  f.S.setGizmoMode = value => { mode = value; };
   f.ui.cue = (step, slot) => {
     selectedCue = [step, slot];
-    // Workspace cue selection clears the humanoid author bone, resetting ik.
-    mode = "ik";
     queueMicrotask(complete);
   };
   f.invoke("studio.bone.select", { bone: "head", gizmo: "look" });
   await selected;
   assert.deepEqual(selectedCue, [1, "target"]);
-  assert.equal(mode, "look", "explicit host request is applied after cue deselection");
+  assert.equal(f.calls.some(c => c[0] === "toast"), false);
+});
+
+
+test("an explicit host gizmo filters cue kind before the shared bone target", async () => {
+  for (const [params, step, slot] of [
+    [{ gizmo: "look", bone: "head" }, 2, "target"],
+    [{ bone: "head" }, 1, "target"],
+    [{ gizmo: "ik", bone: "rightHand" }, 3, "target"],
+    [{ gizmo: "pole", bone: "rightHand" }, 4, "pole"],
+    [{ gizmo: "pole" }, 4, "pole"],
+    [{ gizmo: "prop", target: "cup" }, 5, "target"],
+    [{ gizmo: "hips" }, 6, "target"],
+  ] as const) {
+    const f = fixture();
+    f.S.getSelectedItem()!.clip!.steps = [["at", 0], ["bone", "head", 0, 0, 0],
+      ["look", ["dir", 0, 0]], ["ik", "hand_r", ["rel", "hips", 0, 0, 0]],
+      ["ik", "hand_r", ["rel", "hips", 0, 1, 0], { pole: ["rel", "hips", 0, 0, 1] }],
+      ["prop", "cup", ["attach", "hand_r"]], ["hips", [0, 0, 0]]];
+    f.invoke("studio.bone.select", params); await tick();
+    assert.deepEqual(f.calls.find(call => call[0] === "cue"), ["cue", step, slot], JSON.stringify(params));
+    assert.equal(f.calls.some(call => call[0] === "toast"), false);
+  }
 });

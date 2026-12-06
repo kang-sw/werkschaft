@@ -390,18 +390,24 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		// do not register a bearer before checkReattach validates ownership.
 		spec.MCPSession = &MCPSession{Started: func(env []string, _ int) { c.workerMCPEnv = env }}
 	}
+	if !durable && !attach && spec.MCPSession != nil {
+		// Backends may publish Started during Start, before returning a process.
+		c.bindMCPFileWrites(spec.MCPSession, rec, level)
+	}
 	if spec.WebResearchOnly {
 		spec.ExecCutover = false
 	} else if attach {
 		// The token is restored after ownership validation
 		// (restoreWorkerMCP), which marks it again.
 		spec.ExecCutover = c.rejoinExecCutover(rec)
+		spec.FSCutover = c.rejoinFSCutover(rec)
 	} else {
 		var mcpEnv map[string]string
 		if spec.WSMCP != nil {
 			mcpEnv = spec.WSMCP.Env
 		}
 		c.decideExecCutover(rec, def, &spec, mcpEnv)
+		c.decideFSCutover(rec, def, &spec, level)
 	}
 	c.agyLog = nil
 	if !refused && c.r.lifecycle(rec.Backend).WorkerLog {
@@ -411,6 +417,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	// from the holder spawn (before the backend's handshake), as a lead's
 	// LeadSpec.Spawned does, so a daemon replaced during the handshake
 	// rejoins the process instead of sweeping it as an orphan.
+	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
 	recorded := false
 	recordHolder := func(id string, pid int) {
 		recorded = true
@@ -418,6 +425,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.update(func(rec *Record) {
 			rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 			rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
+			rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 			rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
 			rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 			rec.forgetMCP()
@@ -429,10 +437,6 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	if spec.Holder != nil && !attach {
 		spec.Holder.spawned = recordHolder
 	}
-	if !durable && !attach && spec.MCPSession != nil {
-		// Backends may publish Started during Start, before returning a process.
-		c.bindMCPFileWrites(spec.MCPSession, rec)
-	}
 	proc, err := c.startBackend(spec)
 	if err != nil {
 		c.clearWorkerRejoin()
@@ -443,6 +447,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			c.update(func(rec *Record) {
 				rec.HolderID, rec.HostPID, rec.HolderSeq, rec.HandedOffAt = "", 0, 0, ""
 				rec.ExecCutoverHolder = ""
+				rec.NativeReadsRemovedHolder = ""
 				rec.forgetMCP()
 			})
 		}

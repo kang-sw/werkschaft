@@ -24,8 +24,7 @@ export async function jsonRequest(url: string, body?: unknown, headers?: Record<
   return data;
 }
 
-export function resolveInitialTab(bootTab?: string): string {
-  const hash = typeof location !== "undefined" && typeof location.hash === "string" ? location.hash : "";
+export function resolveInitialTab(bootTab?: string, hash = typeof location !== "undefined" && typeof location.hash === "string" ? location.hash : ""): string {
   const match = /(?:#|&)tab=([a-z]+)/i.exec(hash);
   return String(match?.[1] || bootTab || "").toLowerCase();
 }

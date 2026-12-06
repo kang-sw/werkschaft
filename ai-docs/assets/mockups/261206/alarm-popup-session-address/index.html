@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User-alert popup — Option B refined (round 2)</title>
+<style>
+/* ===== canonical tokens (dashboard-style.md §2) ===== */
+:root {
+  --wb-bg:#f3f3f0; --wb-card:#fff; --wb-muted:#e9e8e3; --wb-fg:#1b1d21; --wb-muted-fg:#5f646b;
+  --wb-primary:#2b62d9; --wb-primary-fg:#fff; --wb-warn:#c27a00; --wb-warn-ink:#a35f00;
+  --wb-line:color-mix(in srgb,var(--wb-fg) 16%,transparent);
+  --wb-wash:color-mix(in srgb,var(--wb-fg) 6%,transparent);
+  --wb-shadow:0 1px 2px rgb(0 0 0/.14),0 2px 6px rgb(0 0 0/.06);
+  --wb-shadow-hi:0 2px 4px rgb(0 0 0/.16),0 6px 18px rgb(0 0 0/.10);
+  --d-shell-bg:#e7e7e2; --d-stage-bg:#f4f4f1;
+  --wb-radius:12px;
+  --wb-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+  --wb-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+html[data-theme="dark"] {
+  --wb-bg:#141518; --wb-card:#1e2024; --wb-muted:#2b2d32; --wb-fg:#e7e7e4; --wb-muted-fg:#a2a6ad;
+  --wb-primary:#7aa2ff; --wb-primary-fg:#0c1424; --wb-warn:#e0a36c; --wb-warn-ink:#e0a36c;
+  --wb-shadow:0 1px 2px rgb(0 0 0/.5),0 2px 8px rgb(0 0 0/.3);
+  --wb-shadow-hi:0 2px 4px rgb(0 0 0/.55),0 8px 22px rgb(0 0 0/.4);
+  --d-shell-bg:#111216; --d-stage-bg:#16181d;
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--wb-bg); color:var(--wb-fg); font:14px/1.5 var(--wb-sans); min-height:100vh; display:flex; flex-direction:column; }
+button { font-family:inherit; }
+
+/* ===== mockup controls ===== */
+.ctl { display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; padding:8px 14px; background:var(--d-shell-bg); position:sticky; top:0; z-index:200; }
+.ctl .grp { display:inline-flex; gap:2px; padding:2px; background:var(--wb-muted); border-radius:8px; }
+.ctl .grp b { align-self:center; padding:0 8px; font:800 11px/1 var(--wb-sans); letter-spacing:.04em; text-transform:uppercase; color:var(--wb-muted-fg); }
+.ctl button { border:0; background:transparent; color:var(--wb-muted-fg); padding:5px 10px; border-radius:6px; font-size:12.5px; cursor:pointer; }
+.ctl button:hover { background:var(--wb-wash); }
+.ctl button:focus-visible { outline:2px solid var(--wb-primary); outline-offset:1px; }
+.ctl .grp button[aria-pressed="true"] { background:color-mix(in srgb,var(--wb-primary) 16%,var(--wb-card)); color:var(--wb-fg); font-weight:700; }
+.ctl .reset { background:var(--wb-muted); }
+
+/* ===== fake dashboard canvas ===== */
+.dash { flex:1; display:grid; grid-template-rows:36px 1fr 26px; grid-template-columns:240px 1fr; background:var(--d-shell-bg); min-height:640px; }
+.dash .top { grid-column:1/3; display:flex; align-items:center; gap:10px; padding:0 14px; font-size:12.5px; color:var(--wb-muted-fg); }
+.dash .top i { width:10px; height:10px; border-radius:50%; background:var(--wb-muted); }
+.dash .rail { padding:6px 8px; display:flex; flex-direction:column; gap:3px; font-size:12.5px; }
+.dash .rs { padding:6px 10px; border-radius:7px; color:var(--wb-muted-fg); }
+.dash .rs.cur { background:color-mix(in srgb,var(--wb-primary) 13%,transparent); color:var(--wb-fg); box-shadow:inset 2.5px 0 0 var(--wb-primary); }
+.dash .stage { position:relative; margin:0 12px 0 0; border-radius:12px; background:var(--d-stage-bg); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--wb-fg) 8%,transparent); padding:18px; overflow:hidden; }
+.dash .bot { grid-column:1/3; font-size:11.5px; color:var(--wb-muted-fg); padding:4px 14px; }
+.fk { background:var(--wb-card); border-radius:12px; box-shadow:var(--wb-shadow); padding:12px 14px; margin-bottom:12px; color:var(--wb-muted-fg); font-size:13px; }
+.fk h4 { margin:0 0 6px; color:var(--wb-fg); font-size:14px; }
+.fk .ln { height:8px; border-radius:4px; background:var(--wb-muted); margin:7px 0; }
+
+.stack { position:absolute; top:10px; left:50%; transform:translateX(-50%); width:min(560px,calc(100% - 24px)); display:flex; flex-direction:column; gap:8px; z-index:5; }
+.ov { position:absolute; inset:0; overflow:auto; padding:18px; z-index:5; background:color-mix(in srgb,var(--d-stage-bg) 88%,transparent); }
+.ov[hidden],.stack[hidden] { display:none; }
+.ovgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(520px,1fr)); gap:22px 24px; }
+.ovcell > h5 { margin:0 0 8px; font:800 11px/1.3 var(--wb-sans); letter-spacing:.04em; text-transform:uppercase; color:var(--wb-muted-fg); }
+.ovcell > h5 em { font-style:normal; color:var(--wb-primary); }
+.ovcell .stack { position:static; transform:none; width:min(560px,100%); }
+.note { margin:10px 2px 0; font-size:12px; color:var(--wb-muted-fg); max-width:560px; }
+
+/* in-canvas toast */
+.toast { position:absolute; left:50%; bottom:16px; transform:translate(-50%,8px); z-index:20; max-width:min(520px,calc(100% - 32px)); padding:8px 14px; border-radius:10px; background:var(--wb-muted); color:var(--wb-fg); font-size:12.5px; box-shadow:var(--wb-shadow-hi); opacity:0; pointer-events:none; transition:opacity .16s,transform .16s; }
+.toast.on { opacity:1; transform:translate(-50%,0); }
+.toast b { color:var(--wb-primary); }
+
+/* ===== shared alert atoms ===== */
+.ua { color:var(--wb-fg); font:13px/1.45 var(--wb-sans); border-radius:var(--wb-radius); background:color-mix(in srgb,var(--wb-primary) 9%,var(--wb-card)); box-shadow:inset 3px 0 0 var(--wb-primary),var(--wb-shadow-hi); overflow:clip; min-width:0; transition:opacity .18s,transform .18s; }
+.ua.alarm { background:color-mix(in srgb,var(--wb-warn) 15%,var(--wb-card)); box-shadow:inset 3px 0 0 var(--wb-warn),var(--wb-shadow-hi); }
+.ua.gone { opacity:0; transform:translateY(-6px); }
+.badge { flex:none; padding:1px 8px; border-radius:999px; background:color-mix(in srgb,var(--wb-primary) 18%,var(--wb-card)); color:var(--wb-primary); font:700 10.5px/1.5 var(--wb-sans); letter-spacing:.04em; text-transform:uppercase; display:inline-flex; align-items:center; gap:5px; }
+.alarm .badge { background:color-mix(in srgb,var(--wb-warn) 26%,var(--wb-card)); color:var(--wb-warn-ink); }
+.alarm .badge::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--wb-warn); animation:pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity:.25; transform:scale(.7); } }
+@media (prefers-reduced-motion:reduce) { .alarm .badge::before { animation:none; } .ua,.toast { transition:none; } }
+.title { font-weight:700; overflow-wrap:anywhere; }
+.topic { flex:none; max-width:100%; padding:1px 7px; border-radius:999px; background:var(--wb-muted); color:var(--wb-muted-fg); font:600 11px/1.4 var(--wb-sans); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.body { margin:0; opacity:.9; overflow-wrap:anywhere; }
+.clamp3 { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.time { flex:none; color:var(--wb-muted-fg); font:11.5px/1 var(--wb-sans); font-variant-numeric:tabular-nums; white-space:nowrap; }
+
+/* session address: workspace [worktree] / branch · label  — only .br truncates */
+.addr { display:flex; align-items:center; gap:6px; min-width:0; overflow:hidden; font:12.5px/1.4 var(--wb-sans); color:var(--wb-muted-fg); white-space:nowrap; }
+.addr .ws { flex:none; color:var(--wb-fg); font-weight:600; }
+.addr .sep { flex:none; opacity:.5; }
+.addr .wt { flex:none; font:11.5px/1.4 var(--wb-mono); padding:0 6px; border-radius:5px; background:var(--wb-wash); }
+.addr .br { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; font:12px/1.4 var(--wb-mono); color:var(--wb-fg); }
+.addr .lb { flex:none; color:var(--wb-fg); font-weight:700; }
+.addr .hn { flex:none; font:600 10.5px/1.4 var(--wb-sans); padding:0 6px; border-radius:999px; background:var(--wb-wash); }
+
+.ib { width:24px; height:24px; padding:0; border:0; border-radius:7px; background:transparent; color:var(--wb-muted-fg); cursor:pointer; display:inline-grid; place-items:center; font-size:14px; line-height:1; transition:background .12s,color .12s; }
+.ib:hover { background:var(--wb-wash); color:var(--wb-fg); }
+.ib:active { background:color-mix(in srgb,var(--wb-fg) 12%,transparent); }
+.ib.go { color:var(--wb-primary); }
+.ib:focus-visible { outline:2px solid var(--wb-primary); outline-offset:2px; }
+
+/* ===== B original (reference) ===== */
+.ua.optB { display:flex; flex-direction:column; }
+.optB .row { display:grid; grid-template-columns:1fr auto; gap:4px 10px; padding:10px 8px 8px 16px; }
+.optB .tl { min-width:0; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.optB .tr { display:flex; align-items:flex-start; gap:2px; }
+.optB .row .body { grid-column:1/2; padding-right:20px; }
+.optB .strip { display:flex; align-items:center; gap:10px; padding:7px 14px 7px 16px; background:color-mix(in srgb,var(--wb-fg) 5%,transparent); }
+.optB .strip .addr { flex:1 1 auto; }
+
+/* ===== B refined ===== */
+.ua.optR { display:flex; flex-direction:column; }
+.optR .head { display:flex; align-items:flex-start; gap:10px; padding:10px 8px 0 16px; }
+.optR .tl { flex:1 1 auto; min-width:0; display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; min-height:24px; }
+.optR .tr { flex:none; display:flex; align-items:center; gap:4px; height:24px; }
+.optR .tr .time { padding-right:2px; }
+.optR .main { padding:4px 18px 10px 16px; }
+.optR .strip { display:flex; align-items:center; gap:10px; min-height:36px; padding:4px 8px 4px 16px; background:color-mix(in srgb,var(--wb-fg) 5%,transparent); }
+.alarm.optR .strip { background:color-mix(in srgb,var(--wb-warn) 9%,transparent); }
+.optR .strip .addr { flex:1 1 0; min-width:0; overflow:hidden; }
+.jump { flex:none; flex-shrink:0; white-space:nowrap; display:inline-flex; align-items:center; gap:5px; height:26px; padding:0 8px 0 10px; margin:0; border:0; outline:0; border-radius:7px; background:transparent; color:var(--wb-primary); font:600 12px/1 var(--wb-sans); cursor:pointer; transition:background .12s,color .12s; }
+.jump .ar { font-size:13px; line-height:1; transition:transform .12s; }
+.jump:hover { background:color-mix(in srgb,var(--wb-primary) 14%,transparent); color:color-mix(in srgb,var(--wb-primary) 82%,var(--wb-fg)); }
+.jump:hover .ar { transform:translate(1px,-1px); }
+.jump:active { background:color-mix(in srgb,var(--wb-primary) 24%,transparent); }
+.jump:focus-visible { outline:2px solid var(--wb-primary); outline-offset:1px; }
+.alarm .jump { color:var(--wb-warn-ink); }
+.alarm .jump:hover { background:color-mix(in srgb,var(--wb-warn) 20%,transparent); color:color-mix(in srgb,var(--wb-warn-ink) 80%,var(--wb-fg)); }
+.alarm .jump:active { background:color-mix(in srgb,var(--wb-warn) 30%,transparent); }
+.alarm .jump:focus-visible { outline-color:var(--wb-warn); }
+</style>
+</head>
+<body>
+<div class="ctl" id="ctl">
+  <div class="grp" data-k="opt"><b>옵션</b>
+    <button data-v="R">B 개정안 (추천)</button>
+    <button data-v="cmp">원안 vs 개정 비교</button>
+    <button data-v="B">B 원안 (참고)</button>
+  </div>
+  <div class="grp" data-k="theme"><b>테마</b><button data-v="dark">다크</button><button data-v="light">라이트</button></div>
+  <div class="grp" data-k="urg"><b>긴급도</b><button data-v="alarm">알람</button><button data-v="normal">알림</button></div>
+  <div class="grp" data-k="scn"><b>시나리오</b>
+    <button data-v="shot">기본</button>
+    <button data-v="long">긴 브랜치</button>
+    <button data-v="pair">2건 스택</button>
+  </div>
+  <button class="reset" id="reset" type="button" title="닫은 알림 복원">↺ 복원</button>
+</div>
+
+<div class="dash">
+  <div class="top"><i></i><i></i><i></i><span>Werkschaft</span></div>
+  <div class="rail">
+    <div class="rs cur">devenv · develop · 메인</div>
+    <div class="rs">devenv · develop · 논의</div>
+    <div class="rs">werkschaft · agent-zesty-refocus</div>
+    <div class="rs">werkschaft · main</div>
+  </div>
+  <div class="stage" id="stage">
+    <div class="fk"><h4>Rig Studio</h4><div class="ln" style="width:80%"></div><div class="ln" style="width:62%"></div><div class="ln" style="width:70%"></div></div>
+    <div class="fk"><h4>Conversation</h4><div class="ln" style="width:90%"></div><div class="ln" style="width:55%"></div></div>
+    <div class="fk"><div class="ln" style="width:75%"></div><div class="ln" style="width:40%"></div></div>
+    <div class="stack" id="stack"></div>
+    <div class="ov" id="ov" hidden><div class="ovgrid" id="ovgrid"></div></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+  <div class="bot">daemon connected · 3 sessions</div>
+</div>
+
+<script>
+(function () {
+  var SCEN = {
+    shot: [{
+      urgency: null, ws: "devenv", wt: "", br: "develop", label: "메인", harness: "claude", topic: "daemon-swap-changelog", time: "방금 전",
+      title: "로컬 Mac 데몬 스왑 완료 (PID 3843 / a2d2e3b89)",
+      body: "Rig Studio 5종 FE 패치(IK 연속 드래그 · Inspector 접힘 · Draft 단일 Undo · 스마트폰 소품 수정 · Option+Click Orbit) + Sweep 41 수정이 라이브 반영되었습니다. Cmd+Shift+R 후 바로 확인하실 수 있습니다."
+    }],
+    long: [{
+      urgency: null, ws: "werkschaft", wt: "agent-zesty-refocus", br: "impl/develop/feat-werkschaft-root-manifest-and-three-tier-trust", label: "서브 리드", harness: "codex", topic: "", time: "2분 전",
+      title: "Track 1 구현 완료", body: "머지 확인을 기다리고 있습니다."
+    }],
+    pair: [
+      { urgency: "alarm", ws: "werkschaft", wt: "agent-zesty-refocus", br: "impl/develop/feat-werkschaft-root-manifest-and-three-tier-trust", label: "서브 리드", harness: "codex", topic: "merge-confirm", time: "방금 전",
+        title: "main 병합 승인이 필요합니다", body: "리뷰 라운드 2가 통과했습니다. 병합 대상이 main 계열이라 사용자 확인이 필요합니다." },
+      { urgency: "normal", ws: "devenv", wt: "", br: "develop", label: "논의", harness: "claude", topic: "daemon-swap-changelog", time: "1분 전",
+        title: "로컬 Mac 데몬 스왑 완료 (PID 3843 / a2d2e3b89)", body: "Rig Studio FE 패치가 라이브 반영되었습니다. Cmd+Shift+R 후 확인하세요." }
+    ]
+  };
+  var st = { opt: "R", theme: "dark", urg: "alarm", scn: "shot" };
+  var toastTimer = 0;
+
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function isAlarm(a) { return (a.urgency || st.urg) === "alarm"; }
+  function badge(a) { return '<span class="badge">' + (isAlarm(a) ? "알람" : "알림") + "</span>"; }
+  function topic(a) { return a.topic ? '<span class="topic" title="' + esc(a.topic) + '">주제: ' + esc(a.topic) + "</span>" : ""; }
+  function full(a) { return a.ws + (a.wt ? " [" + a.wt + "]" : "") + " / " + a.br + " · " + a.label; }
+  function addr(a) {
+    return '<div class="addr" title="' + esc(full(a)) + '">' +
+      '<span class="ws">' + esc(a.ws) + "</span>" +
+      (a.wt ? '<span class="wt">' + esc(a.wt) + "</span>" : "") +
+      '<span class="sep">/</span><span class="br">' + esc(a.br) + "</span>" +
+      '<span class="sep">·</span><span class="lb">' + esc(a.label) + "</span>" +
+      (a.harness ? '<span class="hn">' + esc(a.harness) + "</span>" : "") + "</div>";
+  }
+  function cls(a, c) { return "ua " + c + (isAlarm(a) ? " alarm" : ""); }
+  function da(a) { return ' data-addr="' + esc(full(a)) + '"'; }
+
+  var R = {
+    B: function (a) {
+      return '<section class="' + cls(a, "optB") + '" role="alert"' + da(a) + '><div class="row">' +
+        '<div class="tl">' + badge(a) + '<strong class="title">' + esc(a.title) + "</strong>" + topic(a) + "</div>" +
+        '<div class="tr"><button class="ib go" data-act="jump" type="button" title="세션으로 이동" aria-label="세션으로 이동">↗</button>' +
+        '<button class="ib" data-act="close" type="button" title="닫기" aria-label="닫기">✕</button></div>' +
+        '<p class="body clamp3">' + esc(a.body) + "</p></div>" +
+        '<footer class="strip">' + addr(a) + '<span class="time">' + esc(a.time) + "</span></footer></section>";
+    },
+    R: function (a) {
+      return '<section class="' + cls(a, "optR") + '" role="alert"' + da(a) + '>' +
+        '<div class="head"><div class="tl">' + badge(a) + '<strong class="title">' + esc(a.title) + "</strong>" + topic(a) + "</div>" +
+        '<div class="tr"><span class="time">' + esc(a.time) + "</span>" +
+        '<button class="ib" data-act="close" type="button" title="닫기" aria-label="닫기">✕</button></div></div>' +
+        '<div class="main"><p class="body clamp3">' + esc(a.body) + "</p></div>" +
+        '<footer class="strip">' + addr(a) +
+        '<button class="jump" data-act="jump" type="button" title="세션 바로가기">세션 바로가기<span class="ar" aria-hidden="true">↗</span></button></footer></section>';
+    }
+  };
+  var NAMES = { B: "B 원안 — 우상단 ↗ + ✕ / 하단 주소 + 시간", R: "B 개정안 — 우상단 시간 + ✕ / 하단 주소 + <em>세션 바로가기 ↗</em>" };
+
+  function items(k) {
+    return SCEN[st.scn].map(function (a) {
+      var c = Object.assign({}, a);
+      if (st.scn !== "pair") c.urgency = null;
+      return R[k](c);
+    }).join("");
+  }
+  function render() {
+    document.documentElement.setAttribute("data-theme", st.theme);
+    document.querySelectorAll(".grp").forEach(function (g) {
+      g.querySelectorAll("button").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(st[g.dataset.k] === b.dataset.v));
+      });
+    });
+    var cmp = st.opt === "cmp";
+    document.getElementById("ov").hidden = !cmp;
+    document.getElementById("stack").hidden = cmp;
+    if (cmp) {
+      document.getElementById("ovgrid").innerHTML = ["B", "R"].map(function (k) {
+        return '<div class="ovcell"><h5>' + NAMES[k] + '</h5><div class="stack">' + items(k) + "</div></div>";
+      }).join("");
+    } else {
+      document.getElementById("stack").innerHTML = items(st.opt);
+    }
+  }
+  function toast(html) {
+    var t = document.getElementById("toast");
+    t.innerHTML = html; t.classList.add("on");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove("on"); }, 2200);
+  }
+  document.getElementById("ctl").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    if (b.id === "reset") { render(); toast("닫은 알림을 복원했습니다."); return; }
+    st[b.parentElement.dataset.k] = b.dataset.v; render();
+  });
+  document.getElementById("stage").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-act]"); if (!b) return;
+    var card = b.closest(".ua");
+    if (b.dataset.act === "jump") {
+      toast("<b>세션으로 이동</b> · " + esc(card.dataset.addr));
+    } else {
+      card.classList.add("gone");
+      setTimeout(function () { card.style.display = "none"; }, 180);
+      toast("알림을 닫았습니다. (↺ 복원)");
+    }
+  });
+  render();
+})();
+</script>
+</body>
+</html>

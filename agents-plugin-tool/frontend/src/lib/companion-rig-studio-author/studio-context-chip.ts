@@ -82,7 +82,11 @@ export function mountStudioContextChip(read: () => StudioContextPayload | undefi
   button.addEventListener("click", () => {
     sync(); popover.hidden = !popover.hidden; button.setAttribute("aria-expanded", String(!popover.hidden));
   });
-  doc.addEventListener("keydown", event => { if (event.key === "Escape" && !popover.hidden) { close(); button.focus(); } });
+  doc.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !popover.hidden) {
+      event.preventDefault(); event.stopPropagation(); close(); button.focus();
+    }
+  }, true);
   doc.addEventListener("click", event => {
     if (event.target instanceof Node && !button.contains(event.target) && !popover.contains(event.target)) close();
   });

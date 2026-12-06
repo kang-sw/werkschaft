@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1a9f2de5c460a1f0
 sage-review-completeness-reviewed: 1a9f2de5c460a1f0
+completed: 2026-12-06
 ---
 
 # Code Mode Shared Filesystem Parity, Asymmetric Cross-Harness Exposure, Call-Scoped Raw Blobs, and Opt-In Native FS Cutover
@@ -212,6 +213,27 @@ Deliver the foundational filesystem engine and raw-text API without yet changing
    - Unit tests in `internal/wsdo` and `internal/mcp` covering `blobs` + `ws.blob("KEY")` happy path, backticks/`${...}`/newlines lossless round-trip, missing-key throw, non-persistence across calls, and size-limit rejection.
    - TS SOT codegen check (`tools_generated.go` up to date) and `GOOS=windows go vet ./...`.
 
+### Result (7df0b11b5) - 2026-12-06
+
+Landed in `0ac3a1b9b..7df0b11b5` (four commits):
+
+- `1bb5f66c2`, `internal/wsfs`: a shared `.git` write guard rejects writes when a lexical or canonical (symlink-resolved) path component equals `.git`. The comparison is case-insensitive and applies under both `workdir-write` and `full`. Also adds per-edit `replace_all`, `expected_sha256` for `fs.edit` / `fs.write` (a conflict refuses the call and writes nothing; `fs.write` treats a missing target as a conflict), and `format:"json"` results for both tools. Covered by the new `wsfs/parity_test.go` and the updated `mcp/server_fs_write_test.go`.
+- `fdd9d2118`, `internal/mcp/server_fs.go`: `fs.read` JSON (`FSReadJSON`) returns lossless UTF-8 chunks with CRLF preserved. `max_bytes` defaults to 65536 and is clamped to [1, 262144]. A streaming single pass computes the full-file `sha256` and `total_lines`. An oversized line splits on a rune boundary and resumes with the absolute in-line `next_byte_offset`. `byte_offset` / `max_bytes` are refused in text mode. Invalid UTF-8, a file past the 64 MiB scan cap, or a `max_bytes` too small for the next rune is refused. `fs.list` JSON returns sorted entries with `is_dir`, `is_symlink`, and Lstat `size`. Tests: `server_fs_json_test.go`.
+- `3474b144d`: an in-process gitignore matcher (`fs_gitignore.go`, no git subprocess, nested `.gitignore` plus `.git/info/exclude`; `core.excludesFile` is not read). New `fs.glob`: sorted and paged (default limit 200, max 2000), uses Rig Studio pack-root confinement and the credential guard. Upgraded `fs.grep`: `mode`, `before` / `after`, `case_insensitive`, `literal`, `respect_gitignore` (default false), and `offset` / `limit` (default 100, max 1000); JSON match lines are cut at 4096 bytes. Legacy text output is unchanged. `fs.glob` is registered in every offered list: MCP read lists, dispatch, `RigStudioToolset` plus the `fs_glob` alias, `AgentWSTools`, Codex per-tool approvals, and the Werk `parallelMCP` set. Required sets (`CodexReadWSTools` / `cutoverReplacement`, `ChildSafeWSTools`, the wscompact fallback) are unchanged (Phase 2 owns the projection).
+- `7df0b11b5`, `internal/wsdo` and `do_tool.go`: optional `blobs` on `ws/do` and a read-only `ws.blob(key)`. Bounds are checked before step 1: ≤262144 bytes per blob, ≤1 MiB total, ≤64 entries, key ≤256 bytes. A literal missing key is a static diagnostic. A dynamic missing key or non-string key throws a catchable JS error. The getter makes no trace entry and costs no call budget. Catalog guidance covers ``String.raw`...` `` and `blobs`. The `do` description was shortened to stay within its 900-byte cap. Tests: `wsdo/blob_test.go`, `mcp/do_blob_test.go`.
+
+Decisions:
+- `fs.*` toolsot keeps the `): string` return type so `ws/do` never auto-injects `format:"json"` (T0). JSON is explicit opt-in, and `invokeDoTool` parses it when `format:"json"` is passed.
+- Test pins were updated intentionally: catalog count 166→167; per-FS schema byte budgets read 1800 / grep 2400 / glob 1600 (others stay at 1450); `tools_golden.json` regenerated.
+
+Verification:
+- `bash scripts/ci-test-shard.sh lite all` plus targeted reruns: every package passes except three tests that also fail without this branch's changes, so they are pre-existing:
+  - `internal/mcp`: `TestConfigRegisteredAgentProfile*` (builtin `agent.profile.lead-werk` sets `permission_mode` "full-access").
+  - `internal/wsagent`: `TestCommonCodeHasNoHarnessNameBranch` flags `internal/wsdashboard/plan_usage_insights.go`. The branch never touches that file; it was last changed by base commit `f71c413b0`.
+  - `internal/wsagent`: `TestPermissionAttachAdmissionAdvisories` times out at `permission_recovery_test.go:44`. It still fails with every branch-modified wsagent/werk/wsfs file restored to `0ac3a1b9b`.
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: exit 0, no output.
+- `go generate ./internal/mcp`: no diff (generated tools up to date).
+
 ### Phase 2: Cross-harness asymmetric `fs.*` exposure and `ws/do` inner mutation admission
 
 Depends on Phase 1 landing. Opens the upgraded `ws/fs.*` suite across all harnesses (Claude, Codex, AGY, Pi, Werk) with unified authorization and inner-call recording.
@@ -243,6 +265,28 @@ Depends on Phase 1 landing. Opens the upgraded `ws/fs.*` suite across all harnes
      - Werk `workdir-write` lead with an approver: a `ws/do` with three inner writes prompts exactly once (the prompt carries the script and the first call's preview), and all three succeed on approval. On refusal the first and all later inner writes fail and nothing is written. A direct `fs.write` in the same session still prompts per call. A Claude session runs the same script with no prompt.
      - File-operation count & latency measurement recorded per `ai-docs/manuals/performance.md` for a representative multi-file `ws/do` read+edit batch.
 
+### Result (1d61706c9) - 2026-12-06
+
+Landed in `d18b8c371..1d61706c9` (five commits):
+
+- `783ca9f72`, external write authority (Decision 15): `wsfs.FileWriteSession` gains `PerCallAuthority func(hold bool) (Authority, func())`. `AuthorityForCall` and `admitFileWrite` consult it only when `CurrentAuthority` is nil, so it never changes the read projection. External workers bind `Root` / `Cwd`, the launch `EnvPermissionLevel` (rejoin reads `rec.MCPEnv`), and live `Grants`. Hosted Claude / Codex / Pi / AGY leads get `bindExternalLeadMCP` (not Rig Studio; the Claude stdio fallback has no binding). Its resolver is `cachedPermissionSelection` + `resolveLeadPermission`, and with `hold=true` it holds the permission-slot admission read lock across the write; liveness is token void + `c.closed`, with no `c.proc` guard because the MCP handshake runs inside `Backend.Start`. `fileWriteToolsForRole` drops the `binding.Record != nil` gate. `LifecyclePolicy.FileWriteTools` is on for claude / codex / agy / pi-rpc. `callFSWrite` requires a model call id only when `binding.Record` is set, and otherwise uses `mcp:<rpc id>`. Write-capable workers are offered `fs.edit` / `fs.write`, and Codex per-tool preapproval follows write authority.
+- `acb134b3c`, asymmetric projection (Decisions 1, 10): split `fsReadDirectForRole` (direct `tools/list`, `cutoverListed`, direct runtime admission) from `fsReadInnerForRole` (direct, or a hosted conversation with code mode on; used by `ws/do`, `ws/doc`, and inner dispatch). `ws/doc` now shares `codeModeVisibleTools` with `ws/do`. `fs.read` / `fs.grep` / `fs.list` / `fs.glob` are `@tier 2`; `fs.edit` / `fs.write` stay tier 0. `tools_golden.json` is byte-identical because tier is not in the wire golden. `ChildSafeWSTools` gains the four reads; required native-init sets (`CodexReadWSTools`, `cutoverReplacement`, Claude init) are unchanged. Pi-RPC read-only (`-nbt`) direct reads use a new immutable launch fact: the `LifecyclePolicy.ReadOnlyRemovesNativeReads` declaration plus `Record.NativeReadsRemovedHolder` (`native_reads_removed_holder_id`), persisted with the first spawn's holder and restored on rejoin only by holder match, never from live permission. It travels token → `ProxyHello` (`json:"-"`) → `ServerOptions`, so a live permission change never changes direct discovery. Phase 3's FS cutover reuses this fact.
+- `27e6d0b49`, inner mutation identity (Decision 12): `wsfs.FileCallOuter{ID, Seq, Script}` on `FileCall.Outer`. `handleDo` keeps one memory-only `doCallState` threaded through `dispatchOptions.doCall`, and its id is the outer `ToolCallIDMeta`, else `do-<seq>` from the same server counter as the `do-<seq>-<step>` audit id. Inner writes get `FileCall.ID = <do_id>#<step>`, with `step` = `wsdo.CallRequest.Step`. A `Record` binding still requires the outer model id (no fallback). One `Approve` per outer `ws/do`, bracketed by `PauseTimer` / `ResumeTimer`. Approval covers the rest of the call; a refusal is cached and fails every later inner write without prompting again. Authority is re-resolved per inner call, so a lowering refuses later inner writes even while the approval is held. Both inner audit events carry `Meta.mutation_id`.
+- `db530851f`, Werk side (Decisions 2, 12): `invoke` opens an active mutation call for a correlated `ws/do`. `ApproveFileCall` / `recordMutation` accept an inner call only when it matches that outer call: id `Outer.ID#Seq`, a file tool, not yet recorded. `explicit` holds the one operator grant for the script. The prompt carries `{script, tool, arguments}` of the first scoped write. Approval barriers are keyed by the inner id and never replay the outer `ws/do`. Recovery never re-runs an outer `ws/do`, and lists each `<do_id>#<seq>` intent (numeric order; path; applied / not applied / outcome unknown) from the in-memory index. Direct calls keep exact validation, and inner exec launches stay refused.
+- `1d61706c9`, integration evidence (tests only): `cmd/ws-mcp/external_do_fs_test.go` runs `ws.fs_glob` → `ws.fs_read({format:"json"})` → hash-guarded `ws.fs_edit` → `ws.fs_write({content: ws.blob(...)})` with backticks, `${...}`, and backslashes byte-for-byte. Claude, Codex, Pi, and AGY workers run it through real wsagent launch bindings over the HTTP proxy, and Claude, Codex, and Pi hosted leads through `PerCallAuthority`. `internal/werk/mcpclient_fs_batch_test.go` runs it through a real Werk agent with an approver (one prompt; ids `#3`, `#4`). The tests also cover: the next call honouring `agent.grant` / `agent.revoke` for inner writes, a worker's elevation staying pending, a hosted Claude lead lowered to `read-only` refusing its next inner write with direct reads unchanged, and a hosted AGY lead failing closed.
+
+Decisions:
+- Hosted AGY lead: the existing permission resolver yields no common write level for AGY, so its binding is attached but admits no daemon writes (fail closed). No new AGY level mapping was added; that is out of scope and recorded as a limitation. AGY workers write at their launch level.
+- No direct MCP `fs.write` / `fs.edit` audit sink exists today (only `invokeDoTool` appends `wsaudit` rows). Direct external writes are therefore audited by their harness tool-call events, and Werk direct writes by `binding.Record`; no new sink was introduced.
+- Compatibility: `FileCallOuter`, `doCallState`, and audit `mutation_id` are T0 additive. The Werk log keeps its row shapes; an older daemon reads inner-id rows verbatim and only shows the generic outcome for an interrupted `ws/do` (T1 backward display degradation). `native_reads_removed_holder_id` is an additive top-level record member preserved by older serializers, and its absence means false (T0).
+- Read-only and code-mode-off assertions were not duplicated: `TestFSProjectionDirectAndInner` and `TestFSProjectionLeadLoweringKeepsDirectReads` already pin them.
+
+Measurement (`ai-docs/ref/261206-code-mode-fs-batch-measurement.md`; opt-in `DEVENV_FS_BATCH_MEASURE=1 go test -tags timing -run ^TestDoFSBatchMeasurement$ ./cmd/ws-mcp`): a 20-file glob, 10 JSON reads, and 5 edits, run as one `ws/do` versus 16 direct MCP calls, on macOS darwin/arm64 with Go 1.26.2, 11 alternating warmed samples. Model-visible tool calls drop 16 → 1. In-process p50 is 27.51 ms for `ws/do` versus 14.35 ms direct (≈1.9× slower: Goja and catalog setup), so no latency improvement is claimed. File operations: a source-derived lower bound of 245 selected payload operations for both routes (FS calls 16 each); the batch adds no file I/O. This is supporting evidence only: unprivileged macOS has no `fs_usage` / `dtruss`, and the manual's Windows security-scanner baseline was not measured.
+
+Verification:
+- Each leaf ran `env -u WS_MCP_NAMESPACE go test -short -count=1 -timeout 25m` over its packages (`internal/mcp`, `internal/wsagent`, `internal/werk`, `internal/wsfs`, `cmd/ws-mcp`, `cmd/ws-toolgen`): all pass except the Phase 1 pre-existing failures (`TestConfigRegisteredAgentProfile*`, `TestCommonCodeHasNoHarnessNameBranch` on `plan_usage_insights.go`, `TestPermissionAttachAdmissionAdvisories`). `TestChildWaitingExpiryRetriesAfterFailedClose` timed out once during `acb134b3c` and passed in isolation and on a full `internal/wsagent` rerun.
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: pass at every commit; `go generate ./internal/mcp`: no diff.
+
 ### Phase 3: Opt-in Claude and Pi native FS cutover (default OFF)
 
 Depends on Phase 2 landing. Adds an explicit opt-in configuration switch to disable native FS tools on Claude and Pi while switching their session projection to cutover mode.
@@ -263,3 +307,51 @@ Depends on Phase 2 landing. Adds an explicit opt-in configuration switch to disa
    - Recorded live probe of the installed Claude and Pi tool lists with the flag ON (Decision 14), naming the verified versions.
    - MCP projection tests verifying `fs.read`/`fs.grep`/`fs.list`/`fs.glob` appear in direct `tools/list` when cutover is ON and stay `ws/do` + `ws/doc` only when OFF.
    - Config registry, manifest, and `wsi18n` 11-locale consistency tests (`go test ./internal/wsi18n/... ./internal/mcp/... ./internal/wsagent/... ./internal/wsdashboard/...`) plus `GOOS=windows go vet ./...`.
+
+### Result (472a5bbf4) - 2026-12-06
+
+Landed in `bf38e3b21..472a5bbf4` (two commits):
+
+- `0136f0f3b`, configuration surface (Decision 9, T0): `wsconfig.ItemFSNativeToolRemoval` (`fs.native_tool_removal`) sits beside `ItemExecNativeToolRemoval`. It has global scope with the bare key, `.all`, and the `claude` / `codex` / `pi` / `pi-rpc` / `agy` / `werk` buckets. The `internal/mcp/config_registry.go` entry is default off; its help text names the removed tools, requires a verified harness version, and says that Codex, AGY, and Werk are unaffected. The change also covers `server_config.go`, the portable category in `wsconfigservice/transfer_portability.go`, the dashboard settings catalog, all 11 `wsi18n` tables, and the `scope_more_test.go` / `config_transfer_audit_test.go` pins.
+- `472a5bbf4`, harness wiring (Decisions 11, 14):
+  - `BackendRegistration.FSCutover *FSCutoverSupport{Since, Tools}` is registered only for `claude` (`Since: "2.1.337"`, `Read,Write,Edit,Grep,Glob,MultiEdit`) and `pi-rpc` (`Since: "1.5.2"`, `read,edit,write,grep,find,ls`). Codex, AGY, Werk, and legacy Pi stay nil.
+  - `internal/wsagent/fs_cutover.go` `fsCutoverFor` requires, in order:
+    - the switch on (bucket → `all` → bare; unset, invalid, or unreadable config means off, read at process start);
+    - the version and launch-binary gate, now shared with exec cutover through `cutoverVersionFor`;
+    - a trusted ws-mcp token binding;
+    - not Rig Studio;
+    - a resolved launch permission level;
+    - for workers, an allowlist holding `fs.read` / `fs.grep` / `fs.list` / `fs.glob`, plus `fs.edit` / `fs.write` when write-capable;
+    - for write-capable launches, an admitted daemon write path (`Lifecycle.FileWriteTools` and a bound `FileWriteSession` admitting a write level).
+  - Launch: `decideFSCutover` runs on first start for leads and workers. The worker's `bindMCPFileWrites` moves ahead of it so the decision sees the binding. `StartSpec.FSCutover` feeds:
+    - Claude `claudeRemovedTools` → `--disallowedTools`, also filtered out of the worker `--tools` bases and `claudeAllowedRules`, so `checkClaudeInit` expects the same removed set and sees no capability mismatch;
+    - Pi `--exclude-tools`, joined with exec cutover's `bash` into one comma list (read-only `-nbt` is unchanged).
+  - Projection reuses Phase 2's immutable `NativeReadsRemovedHolder` launch fact: `nativeReadsRemovedForStart` is `FSCutover || read-only native-read removal`. Rejoin restores `FSCutover` only from the matching holder (`rejoinFSCutover`), never from live permission or a new flag build.
+
+Live probes (Decision 14), recorded before wiring:
+- `internal/wsagent/testdata/claude-2.1.337-native-fs-tools.jsonl`: four Claude Code 2.1.337 `system/init` tool lists, one per combination of FS removal off/on and exec removal off/on.
+  - Runs used an empty temp cwd, `--setting-sources "" --strict-mcp-config`, and one trivial haiku prompt each, because `initialize` alone emits no init. Each PID was stopped after init.
+  - FS removal drops `Edit,Read,Write`. Exec-only removal adds `Glob,Grep`, and the combined run lists neither, so all six names are removed together. `MultiEdit` is unknown to 2.1.337 and accepted by the denylist.
+- `internal/wsagent/testdata/pi-1.5.2-native-fs-tools.jsonl`: six Pi 1.5.2 RPC `session_start` `getActiveTools` rows, captured by a temporary probe extension with no model request.
+  - Native: `[read,bash,edit,write]`. FS exclusion leaves `[bash]`; combined exclusion leaves `[]`.
+  - Optional `grep,find,ls`, explicitly enabled, are also removed by the exclusion.
+- Both fixtures hold only tool names, versions, and the command lines, and are pinned by `TestFSCutoverProbeFixtures`. No older version floor is claimed.
+
+Decisions:
+- No `agents-plugin-wsflow/*config-manifest.json` change: the core registry owns the key, and no plugin manifest declares an `exec.native_tool_removal` sibling. Its only mention is inside the `claude.exec_cutover_enabled` description.
+- A worker integration fixture first failed closed on an unresolved launch authority. That was correct production behavior. The fixture now uses the existing production `writeGenericPermissionSelection` after Create and before Send; no production guard was relaxed and no test-only API added. A separate case asserts that an unresolved worker gets no cutover and no daemon write authority.
+- Pi read-only launches keep `-nbt` (all built-ins off), so the FS removal does not change their flags.
+- Compatibility: `FSCutoverSupport`, `StartSpec.FSCutover`, and the config key are T0 additive. No new persisted record field; the existing `native_reads_removed_holder_id` carries the fact.
+
+Verification:
+- New tests `TestFSCutoverAdapterFlagsAndWorkerInit`, `TestFSCutoverSwitchAndSafetyGates`, `TestFSCutoverLeadLaunchFactAndRejoin`, and `TestFSCutoverWorkerLaunchUsesBoundReplacement` cover:
+  - Claude and Pi flags off/on × exec off/on, Rig Studio kept, and the worker init check accepting the removal while rejecting a retained `Read`;
+  - switch precedence, the `pi-rpc` bucket, and invalid or unreadable config;
+  - unknown, older, or changed-binary versions, an untrusted binding, and a worker lacking a replacement, each keeping native tools;
+  - unregistered backends staying unaffected;
+  - lead launch fact and rejoin.
+- `internal/mcp/fs_projection_test.go` adds Claude and Pi FS-cutover leads and workers: reads are direct when removed and stay `ws/do` + `ws/doc` only otherwise, and a lead lowering keeps the projection.
+- P3-A: `go test` over `internal/wsconfig/...`, `internal/wsi18n/...`, `internal/wsdashboard/...`, and the transfer tests pass. Build and asset parity pass.
+- P3-B: `env -u WS_MCP_NAMESPACE go test -short -count=1 -timeout 25m ./internal/wsagent/ ./internal/mcp/ ./cmd/ws-mcp/ ./internal/wsconfig/...`. `cmd/ws-mcp` and `wsconfig` pass. `wsagent` and `mcp` fail only the pre-existing `TestCommonCodeHasNoHarnessNameBranch` (`plan_usage_insights.go`), `TestPermissionAttachAdmissionAdvisories`, and `TestConfigRegisteredAgentProfile*`.
+- `TestIntakeStopsWithinRecheckOfARemovedKey` hit one TempDir cleanup failure during P3-A and passed in isolation.
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: pass. `go build ./...` and `git diff --check`: pass.

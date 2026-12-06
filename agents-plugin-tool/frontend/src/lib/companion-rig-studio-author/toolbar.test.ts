@@ -6,7 +6,8 @@ import { STUDIO_SPEEDS, formatStudioSpeed, parseStudioSpeed, timelineMenuState }
 import { STUDIO_TRACK_INSET_PX, studioMarkerGeometry } from "./authoring-timeline.ts";
 import { createStudioLoopMemory, loopForDuration, partialLoop } from "./loop-memory.ts";
 import { deckClipActions } from "./deck.ts";
-import type { StudioItem } from "./bridge.ts";
+import { mountStudioToolbar } from "./toolbar.ts";
+import type { StudioBridge, StudioItem } from "./bridge.ts";
 
 test("speed menu maps every offered rate to itself and clamps malformed values into 0.25–2", () => {
   assert.deepEqual([...STUDIO_SPEEDS], [.25, .5, .75, 1, 1.25, 1.5, 2]);
@@ -110,4 +111,70 @@ test("the drawer header owns the only Key and Lock; a keyframe click seeks and o
   assert.equal(f.state.playTime, Number(marker.dataset.at));
   assert.equal(pane.hidden, false, "seeking keeps an open Inspector open");
   assert.ok(contents.querySelector(".rsa-cue"), "seeking refreshes the open Inspector");
+});
+
+test("btnQuadView toggles stage.setQuadView, tracks aria-pressed, and supplies pane labels", async () => {
+  const f = await fixture();
+  let quad = true;
+  const calls: boolean[] = [];
+  f.S.stage = { ...f.S.stage!, isQuadView: () => quad, setQuadView: on => { quad = on; calls.push(on); } };
+  let active: Element | null = null;
+  class Btn extends Element {
+    blurs = 0;
+    constructor(id: string) { super("button"); this.id = id; }
+    blur() { this.blurs++; active = null; }
+  }
+  const root = new Element(), cam = new Btn("btnCamMenu"), quadBtn = new Btn("btnQuadView");
+  quadBtn.setAttribute("aria-pressed", "false");
+  root.append(cam, quadBtn);
+  const doc = {
+    getElementById: (id: string) => id === "studioViewportToolbar" ? root : id === "btnQuadView" ? quadBtn : null,
+    querySelectorAll: (sel: string) => sel.includes("#studioViewportToolbar button") ? [cam, quadBtn] : [],
+    addEventListener() {},
+  } as unknown as Document;
+  mountStudioToolbar(f.S as StudioBridge, {}, doc);
+  assert.equal(quadBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(quadBtn.classList.contains("rs-on"), true);
+  active = quadBtn;
+  quadBtn.listeners.get("click")!({ detail: 1, target: quadBtn });
+  assert.deepEqual(calls, [false]);
+  assert.equal(quadBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(quadBtn.classList.contains("rs-on"), false);
+  assert.equal(quadBtn.blurs, 1);
+  assert.equal(active, null);
+  active = quadBtn;
+  quadBtn.listeners.get("click")!({ detail: 0, target: quadBtn });
+  assert.deepEqual(calls, [false, true]);
+  assert.equal(quadBtn.getAttribute("aria-pressed"), "true");
+  assert.equal(active, quadBtn);
+
+  let reject = true;
+  f.S.stage = { ...f.S.stage!, isQuadView: () => quad, setQuadView: on => { if (!reject) quad = on; calls.push(on); } };
+  quad = false;
+  pressReset(quadBtn, false);
+  quadBtn.listeners.get("click")!({ detail: 1, target: quadBtn });
+  assert.equal(quadBtn.getAttribute("aria-pressed"), "false", "rejected toggle-on keeps aria-pressed false");
+  assert.equal(quadBtn.classList.contains("rs-on"), false);
+  quad = true;
+  quadBtn.setAttribute("aria-pressed", "true"); quadBtn.classList.add("rs-on");
+  quadBtn.listeners.get("click")!({ detail: 1, target: quadBtn });
+  assert.equal(quadBtn.getAttribute("aria-pressed"), "true", "rejected toggle-off keeps aria-pressed true");
+  assert.equal(quadBtn.classList.contains("rs-on"), true);
+  reject = false;
+  function pressReset(el: Element, on: boolean) {
+    el.setAttribute("aria-pressed", String(on));
+    el.classList.toggle("rs-on", on);
+  }
+
+  const tmpl = readFileSync(new URL("../../../../internal/wsdashboard/assets/companion-rig-studio.tmpl", import.meta.url), "utf8");
+  const barSlice = tmpl.slice(tmpl.indexOf('id="btnCamMenu"'), tmpl.indexOf('id="segXformMode"'));
+  assert.match(barSlice, /id="btnQuadView"[^>]*aria-pressed="false"/);
+  for (const attr of ["top", "perspective", "front", "right", "active"]) {
+    assert.match(barSlice, new RegExp(`data-label-${attr}="\\{\\{t "js\\.companion\\.rig_studio\\.quad\\.${attr}"\\}\\}"`));
+  }
+  const css = readFileSync(new URL("../../../../internal/wsdashboard/assets/dashboard-companion-rig-studio-layout.css", import.meta.url), "utf8");
+  assert.match(css, /\.rs-quad-layer\s*\{[^}]*position:\s*absolute;[^}]*inset:\s*0;[^}]*z-index:\s*2;[^}]*pointer-events:\s*none/);
+  assert.match(css, /\.rs-quad-pane\s*\{[^}]*position:\s*absolute;[^}]*pointer-events:\s*auto;[^}]*touch-action:\s*none/);
+  assert.match(css, /\.rs-quad-pane\[aria-current="true"\]\s*\{[^}]*box-shadow:\s*inset\b/);
+  assert.match(css, /\.rs-quad-label\s*\{[^}]*position:\s*absolute;[^}]*top:\s*34px;[^}]*left:\s*8px;[^}]*pointer-events:\s*none/);
 });

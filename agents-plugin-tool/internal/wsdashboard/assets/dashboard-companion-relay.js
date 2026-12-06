@@ -1,4 +1,14 @@
-  var companionRelayEnabled = false, companionRelaySuspended = false;
+  var companionRelayEnabled = false, companionRelaySuspended = false, compactInputRelay = null;
+  function isCompactFrame() {
+    return (typeof compact !== "undefined" && !!compact) || doc.documentElement?.getAttribute?.("data-compact") === "1";
+  }
+  function syncCompactInputRelay() {
+    if (companionRelaySuspended || !isCompactFrame() || typeof shPost !== "function") {
+      if (compactInputRelay) { compactInputRelay.dispose(); compactInputRelay = null; }
+      return;
+    }
+    if (!compactInputRelay) compactInputRelay = startCompactInputRelay();
+  }
   function companionRelayGate(enabled) {
     companionRelayEnabled = !!enabled;
     if (companionRelayEnabled && !companionRelaySuspended && !companionRelay) companionRelay = startCompanionRelay();
@@ -6,22 +16,297 @@
   }
   if (typeof onSessionReset === "function") onSessionReset(function () {
     companionRelaySuspended = true;
-    if (companionRelay) companionRelay.dispose();
-    companionRelay = null;
+    if (companionRelay) { companionRelay.dispose(); companionRelay = null; }
+    if (compactInputRelay) { compactInputRelay.dispose(); compactInputRelay = null; }
   });
   if (typeof onSessionBoot === "function") onSessionBoot(function () {
     companionRelaySuspended = false;
     companionRelayGate(companionRelayEnabled);
+    syncCompactInputRelay();
   });
+
+  function createRelayInputTracker(onChange) {
+    var TYPING_COOLDOWN_MS = 2500;
+    var VALID_SOURCES = { browser: true, desktop: true, none: true };
+    var VALID_SURFACES = { "main-composer": true, "companion-messenger": true, whiteboard: true, none: true };
+    var VALID_STAGES = { idle: true, recording: true, transcribing: true, refining: true };
+    var NON_TEXT_INPUT_TYPES = { password: true, hidden: true, checkbox: true, radio: true, range: true, color: true, file: true, button: true, submit: true, reset: true };
+    var typedTimer = 0, typedUntil = 0, typingComposing = false, composingTarget = null;
+    var lastTypedMs = 0, typingSurface = "none", typingSource = "none";
+    var voiceState = { active: false, stage: "idle", source: "none", surface: "none" };
+    var lastVoiceEdge = "", lastTypingEdge = "", unsubVoice = null;
+
+    function cleanEnum(v, allowed, fallback) {
+      return typeof v === "string" && Object.prototype.hasOwnProperty.call(allowed, v) ? v : fallback;
+    }
+    function detectInputSource() {
+      var voice = window.WsVoiceInput;
+      if (voice && typeof voice.detectVoiceSource === "function") {
+        return cleanEnum(voice.detectVoiceSource(null, { window: window, document: doc }), VALID_SOURCES, "browser");
+      }
+      try {
+        if (window.WsVoiceNative?.isDesktop?.() || window.WsDesktopCaps?.present?.() ||
+            window.werkschaftDesktop || window.chrome?.webview ||
+            /Werkschaft\//i.test(window.navigator?.userAgent || "")) {
+          return "desktop";
+        }
+      } catch (_) {}
+      return "browser";
+    }
+    function isIgnoredTextTarget(target) {
+      if (!target) return true;
+      var tag = typeof target.tagName === "string" ? target.tagName.toUpperCase() : "";
+      if (tag === "INPUT") {
+        var typ = typeof target.type === "string" ? target.type.toLowerCase() : "text";
+        if (Object.prototype.hasOwnProperty.call(NON_TEXT_INPUT_TYPES, typ)) return true;
+      }
+      return false;
+    }
+    function surfaceOfTarget(target) {
+      if (isIgnoredTextTarget(target)) return "none";
+      var compactDoc = isCompactFrame();
+      if (typeof target.closest === "function") {
+        if (target.closest(".ccomp-real, [data-companion-messenger], .companion-messenger")) return "companion-messenger";
+        if (target.closest("#r-board, #bgal, #bcol, #drawer, .bpop, .board-popup, .bpc, #mnote, .mnote, [data-board-popup], [data-whiteboard]")) return "whiteboard";
+        if (target.closest("#composer, #ctext, .cfield")) return compactDoc ? "companion-messenger" : "main-composer";
+      }
+      // Check #composer textarea before generic matches so minimal { matches: () => true } mocks stay main-composer.
+      if (target.matches?.("#composer textarea")) return compactDoc ? "companion-messenger" : "main-composer";
+      if (target.id === "mnote" || target.id === "bpop") return "whiteboard";
+      if (target.id === "composer" || target.id === "ctext") return compactDoc ? "companion-messenger" : "main-composer";
+      if (target.matches?.("#ctext, #composer [contenteditable], .cfield textarea, .cfield [contenteditable], .wsc-editor")) {
+        return compactDoc ? "companion-messenger" : "main-composer";
+      }
+      if (target.matches?.(".ccomp-real textarea, .ccomp-real input, .ccomp-real [contenteditable], [data-companion-messenger] textarea, [data-companion-messenger] [contenteditable]")) {
+        return "companion-messenger";
+      }
+      if (target.matches?.("#mnote, .mnote textarea, .mnote [contenteditable], .bpop textarea, .bpop input, .bpop [contenteditable], .board-popup textarea, .board-popup [contenteditable], #r-board textarea, #r-board [contenteditable], #bgal textarea, #bcol textarea, #drawer textarea, [data-whiteboard] textarea, [data-whiteboard] [contenteditable], [data-board-popup] textarea, [data-board-popup] [contenteditable]")) {
+        return "whiteboard";
+      }
+      if (compactDoc && typeof target.closest === "function" && target.closest("textarea, input, [contenteditable]")) {
+        return "companion-messenger";
+      }
+      if (doc.body?.classList?.contains?.("whiteboard-only") && target.matches?.("textarea, input, [contenteditable]")) {
+        return "whiteboard";
+      }
+      return "none";
+    }
+    function sanitizeVoice(raw) {
+      var r = raw && typeof raw === "object" ? raw : {};
+      var stage = cleanEnum(r.stage, VALID_STAGES, "idle");
+      var act = stage !== "idle" && r.active !== false;
+      return {
+        active: act,
+        stage: act ? stage : "idle",
+        source: cleanEnum(r.source, VALID_SOURCES, "none"),
+        surface: cleanEnum(r.surface, VALID_SURFACES, "none")
+      };
+    }
+    function typingSnapshot() {
+      var act = !!(typingComposing || performance.now() < typedUntil);
+      return {
+        active: act,
+        lastTypedMs: Math.max(0, Math.round(lastTypedMs || 0)),
+        source: cleanEnum(typingSource, VALID_SOURCES, "none"),
+        surface: cleanEnum(typingSurface, VALID_SURFACES, "none")
+      };
+    }
+    function startTypingCooldown() {
+      typedUntil = performance.now() + TYPING_COOLDOWN_MS;
+      clearTimeout(typedTimer);
+      typedTimer = setTimeout(onChange, TYPING_COOLDOWN_MS);
+    }
+    function isEmpty(target) {
+      return typeof target?.value === "string" ? target.value === "" :
+        target?.isContentEditable === true && target.textContent === "";
+    }
+    function input(event) {
+      var surf = surfaceOfTarget(event?.target);
+      if (surf === "none") return;
+      typingSurface = surf;
+      typingSource = detectInputSource();
+      lastTypedMs = Math.max(0, Math.round(Date.now()));
+      composingTarget = event.target;
+      if (!event?.isComposing && !typingComposing && isEmpty(event.target)) {
+        clearTimers(); onChange(true); return;
+      } else if (event?.isComposing) {
+        typingComposing = true;
+        composingTarget = event.target || composingTarget;
+        clearTimeout(typedTimer);
+        typedTimer = typedUntil = 0;
+      } else if (typingComposing) {
+        clearTimeout(typedTimer);
+        typedTimer = typedUntil = 0;
+      } else {
+        startTypingCooldown();
+      }
+      onChange();
+    }
+    function onCompositionStart(event) {
+      var surf = surfaceOfTarget(event?.target);
+      if (surf === "none") return;
+      typingComposing = true;
+      composingTarget = event.target || null;
+      typingSurface = surf;
+      typingSource = detectInputSource();
+      lastTypedMs = Math.max(0, Math.round(Date.now()));
+      clearTimeout(typedTimer);
+      typedTimer = typedUntil = 0;
+      onChange();
+    }
+    function onCompositionUpdate(event) {
+      if (!typingComposing) return;
+      var surf = surfaceOfTarget(event?.target);
+      if (surf !== "none") typingSurface = surf;
+      typingSource = detectInputSource();
+      lastTypedMs = Math.max(0, Math.round(Date.now()));
+      clearTimeout(typedTimer);
+      typedTimer = typedUntil = 0;
+      onChange();
+    }
+    function onCompositionEnd(event) {
+      var surf = surfaceOfTarget(event?.target);
+      if (!typingComposing) return;
+      typingComposing = false;
+      composingTarget = null;
+      if (surf !== "none") typingSurface = surf;
+      typingSource = detectInputSource();
+      lastTypedMs = Math.max(0, Math.round(Date.now()));
+      if (isEmpty(event?.target)) { clearTimers(); onChange(true); return; }
+      else startTypingCooldown();
+      onChange();
+    }
+    function handleComposingBlur(event) {
+      if (!typingComposing && !typedUntil) return;
+      var sameSurf = typingSurface !== "none" && surfaceOfTarget(event?.target) === typingSurface && surfaceOfTarget(event?.relatedTarget) !== typingSurface;
+      if (composingTarget && event?.target && event.target !== composingTarget && !sameSurf) return;
+      clearTimers();
+      onChange(true);
+    }
+    function onVoiceEvent(next) {
+      var detail = next && next.detail !== undefined ? next.detail : next;
+      var clean = sanitizeVoice(detail);
+      if (clean.active === voiceState.active && clean.stage === voiceState.stage &&
+          clean.source === voiceState.source && clean.surface === voiceState.surface) {
+        return;
+      }
+      voiceState = clean;
+      onChange();
+    }
+    function clearTimers() {
+      clearTimeout(typedTimer);
+      typedTimer = typedUntil = 0;
+      typingComposing = false;
+      composingTarget = null;
+    }
+    function deactivateVoice() {
+      if (!voiceState.active && voiceState.stage === "idle") return;
+      voiceState = { active: false, stage: "idle", source: voiceState.source, surface: voiceState.surface };
+    }
+    function initEdges() {
+      var v = sanitizeVoice(voiceState), t = typingSnapshot();
+      lastVoiceEdge = (v.active ? "1" : "0") + "|" + v.stage;
+      lastTypingEdge = t.active ? "1" : "0";
+    }
+    function resetEdges() { lastVoiceEdge = lastTypingEdge = ""; }
+    function read(emitEdges, pendingEvents, tokenScope) {
+      var voice = sanitizeVoice(voiceState), typing = typingSnapshot();
+      var nextVoiceEdge = (voice.active ? "1" : "0") + "|" + voice.stage;
+      var nextTypingEdge = typing.active ? "1" : "0";
+      if (emitEdges && Array.isArray(pendingEvents)) {
+        if (lastVoiceEdge && nextVoiceEdge !== lastVoiceEdge) {
+          pendingEvents.push({ kind: "user:voice_activity", token: "user:voice_activity:" + tokenScope + ":" + Math.round(performance.now()), payload: voice });
+        }
+        if (lastTypingEdge && nextTypingEdge !== lastTypingEdge) {
+          pendingEvents.push({ kind: "user:typing_activity", token: "user:typing_activity:" + tokenScope + ":" + Math.round(performance.now()), payload: typing });
+        }
+      }
+      lastVoiceEdge = nextVoiceEdge;
+      lastTypingEdge = nextTypingEdge;
+      return { voice: voice, typing: typing };
+    }
+    function isMainComposerTyping() {
+      return !!(typingComposing || performance.now() < typedUntil) && typingSurface === "main-composer";
+    }
+    function attachListeners(listen) {
+      if (window.WsVoiceInput?.getVoiceActivity) voiceState = sanitizeVoice(window.WsVoiceInput.getVoiceActivity());
+      if (typeof window.WsVoiceInput?.onActivityChange === "function") unsubVoice = window.WsVoiceInput.onActivityChange(onVoiceEvent);
+      doc.addEventListener("ws-companion-voice", onVoiceEvent, listen);
+      doc.addEventListener("input", input, listen);
+      doc.addEventListener("compositionstart", onCompositionStart, listen);
+      doc.addEventListener("compositionupdate", onCompositionUpdate, listen);
+      doc.addEventListener("compositionend", onCompositionEnd, listen);
+      window.addEventListener("ws-companion-voice", onVoiceEvent, listen);
+    }
+    function detachListeners() {
+      clearTimers();
+      if (unsubVoice) { unsubVoice(); unsubVoice = null; }
+    }
+    return {
+      read, initEdges, resetEdges, clearTimers, deactivateVoice, isMainComposerTyping,
+      handleComposingBlur, attachListeners, detachListeners
+    };
+  }
+
+  function startCompactInputRelay() {
+    var timer = 0, last = -Infinity, serialized = "", disposed = false, listened = new AbortController();
+    var pending = [];
+    var tracker = createRelayInputTracker(queue);
+    function publish(force) {
+      timer = 0;
+      if (disposed && !force) return;
+      last = performance.now();
+      var inputState = tracker.read(true, pending, rid || "compact");
+      var payload = { input: inputState, events: pending.splice(0) };
+      var next = JSON.stringify(payload.input);
+      if (next !== serialized || payload.events.length) shPost("companion-input", payload);
+      serialized = next;
+    }
+    function queue(immediate) {
+      if (immediate === true && !disposed && !pageHidden()) {
+        clearTimeout(timer); publish(false); return;
+      }
+      if (!disposed && !pageHidden() && !timer) {
+        timer = setTimeout(function () { publish(false); }, Math.max(0, 250 - (performance.now() - last)));
+      }
+    }
+    function flushOff() {
+      clearTimeout(timer);
+      timer = 0;
+      tracker.clearTimers();
+      tracker.deactivateVoice();
+      publish(true);
+    }
+    function onVisibility() {
+      if (pageHidden()) flushOff();
+    }
+    var listen = { signal: listened.signal };
+    tracker.attachListeners(listen);
+    tracker.initEdges();
+    doc.addEventListener("visibilitychange", onVisibility, listen);
+    doc.addEventListener("ws-page-visibility", onVisibility, listen);
+    doc.addEventListener("focusout", tracker.handleComposingBlur, listen);
+    window.addEventListener("pagehide", flushOff, listen);
+    return {
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        flushOff();
+        listened.abort();
+        tracker.detachListeners();
+      }
+    };
+  }
 
   // A framed view creates its observer only while the outer shell opts in.
   function startCompanionRelay() {
-    var timer = 0, typedTimer = 0, typedUntil = 0, revealRaf = 0, revealTimer = 0, last = -Infinity, serialized = "";
+    var timer = 0, revealRaf = 0, revealTimer = 0, last = -Infinity, serialized = "";
     var active = false, baseline = true, disposed = false, listened = new AbortController();
     var tokens = new Set(), pending = [], agents = new Map(), completed = 0, newest = "", liveAbsorbed = new Set();
     var boardInput = boardLatest?.html, parsedBoard, canonicalAsks = null;
     var lastActivity = "", lastRoot = "", lastStreaming = false, failures = 0, previousPermissions = new Set();
     var lastNotifiedSessionId = "";
+    var inputTracker = createRelayInputTracker(queue);
     var observer = new MutationObserver(queue);
     var resize = new ResizeObserver(queue);
     var activityEvents = { idle: "session.idle", thinking: "session.thinking", tool: "session.tool", replying: "session.replying", typing_user: "user.typing" };
@@ -289,7 +574,7 @@
       lastStreaming = streamingNow;
       if (wait || phase === "permission") return "permission";
       if (failed) return "error";
-      if ((!phase || phase === "idle" || phase === "thinking") && performance.now() < typedUntil) return "typing_user";
+      if ((!phase || phase === "idle" || phase === "thinking") && inputTracker.isMainComposerTyping()) return "typing_user";
       if (phase === "thinking") return "thinking";
       if (phase === "tool") return "tool";
       if (phase === "replying") return "replying";
@@ -357,6 +642,7 @@
       }
       // The reveal's baseline pass drops its payload: it needs the ask,
       // permission and activity state only, so it reads no layout.
+      payload.input = inputTracker.read(!baseline, pending, rid || route);
       if (baselineOnly) return payload;
       var drawerEl = $("drawer");
       var drawerRect = drawerEl?.classList?.contains?.("open") ? visibleRect(drawerEl) : null;
@@ -393,16 +679,9 @@
       serialized = next;
     }
 
-    function queue() {
+    function queue(immediate) {
+      if (immediate === true && active) { clearTimeout(timer); publish(); return; }
       if (active && !timer) timer = setTimeout(publish, Math.max(0, 250 - (performance.now() - last)));
-    }
-
-    function input(event) {
-      if (!event.target.matches?.("#composer textarea")) return;
-      typedUntil = performance.now() + 2500;
-      clearTimeout(typedTimer);
-      typedTimer = setTimeout(queue, 2500);
-      queue();
     }
 
     function clearReveal() {
@@ -441,6 +720,7 @@
       completed = 0;
       newest = "";
       lastRoot = lastActivity = "";
+      inputTracker.resetEdges();
       lastStreaming = false;
       previousPermissions.clear();
       collect(true);
@@ -457,8 +737,8 @@
         resize.disconnect();
         clearReveal();
         clearTimeout(timer);
-        clearTimeout(typedTimer);
-        timer = typedTimer = typedUntil = 0;
+        timer = 0;
+        inputTracker.clearTimers();
         return;
       }
       if (active) return;
@@ -521,9 +801,9 @@
     }
 
     var listen = { signal: listened.signal };
+    inputTracker.attachListeners(listen);
     doc.addEventListener("visibilitychange", visible, listen);
     doc.addEventListener("ws-page-visibility", visible, listen);
-    doc.addEventListener("input", input, listen);
     doc.addEventListener("change", queue, listen);
     doc.addEventListener("scroll", queue, { ...listen, capture: true });
     doc.addEventListener("pointerover", handleRightColPointer, { ...listen, passive: true });
@@ -533,7 +813,7 @@
       setRightColHover(false);
     }, { ...listen, passive: true });
     doc.addEventListener("focusin", function (e) { setRightColFocus(inRightCol(e.target)); }, listen);
-    doc.addEventListener("focusout", function (e) { setRightColFocus(inRightCol(e.relatedTarget)); }, listen);
+    doc.addEventListener("focusout", function (e) { setRightColFocus(inRightCol(e.relatedTarget)); inputTracker.handleComposingBlur(e); }, listen);
     window.addEventListener("resize", queue, listen);
     visible();
     return {
@@ -551,8 +831,10 @@
         resize.disconnect();
         clearReveal();
         clearTimeout(timer);
-        clearTimeout(typedTimer);
+        timer = 0;
+        inputTracker.detachListeners();
         active = false;
       }
     };
   }
+  syncCompactInputRelay();

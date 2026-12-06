@@ -78,7 +78,7 @@
       return r.text().then(function (s) {
         if (!r.ok) {
           var refusal = s.trim() || "HTTP " + r.status;
-          done(false, refusal);
+          done(false, refusal, false, r.status);
           if ((route === "steer" || route === "steer-all") && refusal === "board-replaced") {
             saveDraft(); clearTimeout(draftTimer); window.location.reload();
           }

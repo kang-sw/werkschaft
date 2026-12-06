@@ -77,7 +77,7 @@ function* buildSkyResources(context: WebGL2RenderingContext, profile: ReturnType
     gl.bindVertexArray(null);
     yield 'sky precipitation geometry';
     for (let i = 0; i <= SHADOW_UNIT; i++) {
-      if (!profile.enabledMask[i]) { made.units.push(null); continue; }
+      if (i === 2 || !profile.enabledMask[i]) { made.units.push(null); continue; }
       const isShadow = i === SHADOW_UNIT;
       const spec = isShadow ? undefined : profile.layers[i]!;
       const w = isShadow ? profile.shadowSize : spec!.w;
@@ -122,7 +122,7 @@ export async function createSkyBaseAsync(gl: WebGL2RenderingContext, options: Sk
 }
 
 function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profile: ReturnType<typeof resolveSkyProfile>, initialResources: SkyResources) {
-  const morphOrder = ROUND_ROBIN.filter(i => profile.enabledMask[i]);
+  const morphOrder = ROUND_ROBIN.filter(i => i !== 2 && profile.enabledMask[i]);
   let pendingPreviews: number[] = [];
   let fadeCursor = 0;
   const fadeDebt = [0, 0, 0, 0, 0];

@@ -67,9 +67,13 @@ func (d *Daemon) handleFSMkdir(w http.ResponseWriter, r *http.Request, replyID s
 		}
 	}
 	deny := newDenySet()
-	root, ok := browseRootParam(deny, raw)
-	if !ok || len(req.Dir) > filesQueryMax {
-		fail(400, "invalid_root", "root must be an absolute accessible folder")
+	root, problem := validateBrowseRoot(deny, raw)
+	if problem != nil {
+		fail(problem.status, "invalid_root", problem.message)
+		return
+	}
+	if len(req.Dir) > filesQueryMax {
+		fail(400, "invalid_dir", "dir is too long")
 		return
 	}
 	dir := req.Dir
