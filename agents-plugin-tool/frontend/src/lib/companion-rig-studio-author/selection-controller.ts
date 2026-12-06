@@ -70,7 +70,61 @@ export interface SelectionController {
 
 export const FULL_CAPABILITY: TransformCapability = Object.freeze({ translate: true, rotate: true });
 
-/** Spine stub; the implementation leaf replaces this body. */
 export function createSelectionController(): SelectionController {
-  throw new Error("createSelectionController is not implemented yet");
+  let preferred: TransformMode = "translate";
+  let state: StudioSelection = Object.freeze({ kind: "none", cueKey: null, stepIndex: -1,
+    slot: "target", bone: null, transformMode: preferred, space: "local", explicitNone: false,
+    editTarget: "source", capability: FULL_CAPABILITY });
+  const listeners = new Set<(next: StudioSelection, prev: StudioSelection) => void>();
+  const sameCue = (a: CueIdentity | null, b: CueIdentity | null) => a === b || !!a && !!b &&
+    a.opcode === b.opcode && a.target === b.target && Math.abs(a.atS - b.atS) <= 1e-6;
+  function update(patch: Partial<StudioSelection>): void {
+    const next = { ...state, ...patch };
+    if (next.kind !== state.kind || !sameCue(next.cueKey, state.cueKey) || next.bone !== state.bone) {
+      next.capability = FULL_CAPABILITY;
+    }
+    const other = preferred === "translate" ? "rotate" : "translate";
+    next.transformMode = next.capability[preferred] ? preferred : next.capability[other] ? other : preferred;
+    next.capability = Object.freeze({ ...next.capability });
+    next.cueKey = next.cueKey ? Object.freeze({ ...next.cueKey, slot: next.slot }) : null;
+    const changed = (Object.keys(next) as (keyof StudioSelection)[]).some(key => {
+      if (key === "cueKey") return !sameCue(next.cueKey, state.cueKey) || next.cueKey?.slot !== state.cueKey?.slot;
+      if (key === "capability") return next.capability.translate !== state.capability.translate ||
+        next.capability.rotate !== state.capability.rotate || next.capability.translateReason !== state.capability.translateReason ||
+        next.capability.rotateReason !== state.capability.rotateReason;
+      return next[key] !== state[key];
+    });
+    if (!changed) return;
+    const prev = state;
+    state = Object.freeze(next);
+    const snapshot = state;
+    for (const listener of listeners) listener(snapshot, prev);
+  }
+  function selectCue(cueKey: CueIdentity, stepIndex: number, slot?: GizmoSlot): void {
+    update({ kind: "cue", cueKey, stepIndex, bone: null, explicitNone: false,
+      slot: slot ?? (state.kind === "cue" && sameCue(cueKey, state.cueKey) ? state.slot : "target") });
+  }
+  function clear(explicit = true): void {
+    update({ kind: "none", cueKey: null, stepIndex: -1, bone: null, slot: "target", explicitNone: explicit });
+  }
+  return {
+    get: () => state, selectCue, clear, reset: () => clear(false),
+    autoSelectCue(cueKey, stepIndex) {
+      if (state.explicitNone || state.kind === "bone" || state.kind === "calibration") return false;
+      if (cueKey) selectCue(cueKey, stepIndex); else clear(false);
+      return true;
+    },
+    rebind(stepIndex, slot, cueKey) {
+      if (state.kind === "cue") update({ stepIndex, slot: slot ?? state.slot, cueKey: cueKey ?? state.cueKey });
+    },
+    setSlot(slot) { if (state.kind === "cue") update({ slot }); },
+    selectBone(bone) { update({ kind: "bone", bone, cueKey: null, stepIndex: -1, slot: "target", explicitNone: false }); },
+    selectCalibration() { update({ kind: "calibration", bone: null, cueKey: null, stepIndex: -1, slot: "target", explicitNone: false }); },
+    setCapability(capability) { update({ capability }); },
+    setTransformMode(mode) { preferred = mode; update({}); return state.transformMode; },
+    setSpace(space) { update({ space }); },
+    setEditTarget(editTarget) { update({ editTarget }); },
+    toggleEditTarget() { update({ editTarget: state.editTarget === "source" ? "playhead" : "source" }); return state.editTarget; },
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
 }

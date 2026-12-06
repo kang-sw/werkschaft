@@ -1,3 +1,4 @@
+import { applyRotationEdit } from "./rotation-writeback.ts";
 import { IDENTITY, add, inverse, normalize, rotate, scale } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import { compileValue } from "../companion-clip-v2/value.ts";
@@ -184,6 +185,7 @@ export function createGizmoDrag(document: ClipV2Document, stepIndex: number, slo
   }
 
   function apply(edit: GizmoEdit): ClipV2Document {
+    if (edit.kind === "rotation") return applyRotationEdit(document, stepIndex, slot, transform?.orientation as Quat, edit.rotation);
     if (binding.mode === "readonly") throw new Error(binding.reason);
     if (transformError) throw new Error(transformError);
     if (binding.mode === "dir") {
