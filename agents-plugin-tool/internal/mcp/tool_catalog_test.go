@@ -126,7 +126,7 @@ const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.m
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 165 || len(entries) != len(defs) {
+	if len(defs) != 166 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -399,7 +399,7 @@ func TestStudioCaptureStaysOutOfRuntimeInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(data, []byte(`"studio.capture"`)) {
+	if bytes.Contains(data, []byte(`"studio.capture"`)) || bytes.Contains(data, []byte(`"studio.view_attachment"`)) {
 		t.Fatal("role-gated studio.capture must stay out of the shipped runtime inventory")
 	}
 }

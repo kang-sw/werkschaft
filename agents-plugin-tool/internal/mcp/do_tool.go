@@ -2,8 +2,10 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"math"
 	"reflect"
@@ -199,14 +201,82 @@ func doResponseText(resp response) string {
 		return resp.Error.Message
 	}
 	result, _ := resp.Result.(map[string]any)
-	content, _ := result["content"].([]map[string]string)
+	content := doContentBlocks(result["content"])
 	var texts []string
 	for _, item := range content {
-		if item["type"] == "text" {
-			texts = append(texts, item["text"])
+		if item.Type == "text" {
+			texts = append(texts, item.Text)
 		}
 	}
 	return strings.Join(texts, "\n")
+}
+
+// doContentBlocks accepts both legacy text responses and the typed image union.
+func doContentBlocks(value any) []contentBlock {
+	switch blocks := value.(type) {
+	case []contentBlock:
+		return blocks
+	case []map[string]string:
+		result := make([]contentBlock, 0, len(blocks))
+		for _, block := range blocks {
+			result = append(result, contentBlock{Type: block["type"], Text: block["text"], Data: block["data"], MIMEType: block["mimeType"]})
+		}
+		return result
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil
+	}
+	var blocks []contentBlock
+	if json.Unmarshal(raw, &blocks) != nil {
+		return nil
+	}
+	return blocks
+}
+
+const doMaxImages = 4
+const doMaxImageBytes = 12 << 20
+
+// Images travel only on the outer MCP response, never through JS values or traces.
+// This collector belongs to one Run, whose tool invocations are serialized.
+type doImages struct {
+	blocks []contentBlock
+	bytes  int64
+}
+
+func (images *doImages) collect(resp response) {
+	if images == nil || len(images.blocks) == doMaxImages {
+		return
+	}
+	result, _ := resp.Result.(map[string]any)
+	for _, block := range doContentBlocks(result["content"]) {
+		if len(images.blocks) == doMaxImages {
+			break
+		}
+		if block.Type != "image" || block.Data == "" || !strings.HasPrefix(block.MIMEType, "image/") {
+			continue
+		}
+		remaining := int64(doMaxImageBytes) - images.bytes
+		// Bound work before decoding; decoding streams into a counter without a copy.
+		if len(block.Data) > base64.StdEncoding.EncodedLen(int(remaining)) {
+			continue
+		}
+		n, err := io.Copy(io.Discard, io.LimitReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(block.Data)), remaining+1))
+		if err != nil || n == 0 || n > remaining {
+			continue
+		}
+		images.blocks = append(images.blocks, block)
+		images.bytes += n
+	}
+}
+
+func (images *doImages) appendTo(resp response) response {
+	if len(images.blocks) == 0 {
+		return resp
+	}
+	result, _ := resp.Result.(map[string]any)
+	result["content"] = append(doContentBlocks(result["content"]), images.blocks...)
+	return resp
 }
 
 func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta map[string]any, callerKey string, caller sessionEntry, callerFound bool) response {
@@ -232,6 +302,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		stateBridge = &doStateBridge{server: s, callerKey: callerKey, caller: caller}
 	}
 	seq := doExecutionSeq.Add(1)
+	images := &doImages{}
 	result := wsdo.Run(ctx, wsdo.RunOptions{
 		Code: code, ToolPaths: paths, StateBridge: stateBridge,
 		StaticCheck: func(site wsdo.ToolCallSite) []string {
@@ -257,7 +328,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
 			canonical := canonicalCodeModeToolName(descriptor.aliases.canonical(req.Path))
 			inner := doArguments(canonical, req.Args, callerKey)
-			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req)
+			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, images)
 		},
 	})
 	if result.StaticRefused {
@@ -265,9 +336,9 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	}
 	s.debugEvent("do.completed", map[string]any{"calls": len(result.Trace), "ok": result.Err == nil, "duration_ms": result.TotalMS})
 	if result.Err != nil {
-		return toolErrorTextResponse(id, result.Formatted)
+		return images.appendTo(toolErrorTextResponse(id, result.Formatted))
 	}
-	return toolTextResponse(id, result.Formatted, nil)
+	return images.appendTo(toolTextResponse(id, result.Formatted, nil))
 }
 
 func canonicalCodeModeToolName(name string) string {
@@ -285,7 +356,7 @@ func doPreview(text string, keys ...string) string {
 	return text
 }
 
-func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest) wsdo.CallResult {
+func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest, collectors ...*doImages) wsdo.CallResult {
 	started := time.Now()
 	callID := fmt.Sprintf("do-%d-%d", seq, req.Step)
 	innerKey, _ := args["session_key"].(string)
@@ -321,6 +392,9 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	audit(wsaudit.KindToolCall, "", true)
 	s.debugEvent("do.inner_call", map[string]any{"tool": canonical, "line": req.Line, "step": req.Step, "finally": req.Finally, "call_id": callID})
 	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req})
+	for _, images := range collectors {
+		images.collect(resp)
+	}
 	text := doResponseText(resp)
 	failed := responseIsError(resp)
 	audit(wsaudit.KindToolResult, text, !failed)

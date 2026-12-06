@@ -23,7 +23,7 @@ func TestRigStudioClaudeLaunchIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := flagValue(args, "--allowedTools"); got != "mcp__ws__do,mcp__ws__doc,mcp__ws__convention_read,mcp__ws__studio_std_list,mcp__ws__studio_std_read,mcp__ws__studio_inspect,mcp__ws__studio_capture,mcp__ws__mailbox_send,mcp__ws__mailbox_recv,mcp__ws__mailbox_history,mcp__ws__mailbox_read,mcp__ws__mailbox_lookup_peers,mcp__ws__mailbox_workspace_peers,mcp__ws__mailbox_recipients,mcp__ws__compact,mcp__ws__agenda_set,mcp__ws__agenda_clear,mcp__ws__agenda_list,mcp__ws__todo_add,mcp__ws__todo_check,mcp__ws__todo_erase,mcp__ws__todo_clear,mcp__ws__todo_list,mcp__ws__todo_read,mcp__ws__todo_reorder,mcp__ws__workflow_state,mcp__ws__session_call_user" {
+	if got, _ := flagValue(args, "--allowedTools"); got != "mcp__ws__do,mcp__ws__doc,mcp__ws__convention_read,mcp__ws__studio_std_list,mcp__ws__studio_std_read,mcp__ws__studio_inspect,mcp__ws__studio_capture,mcp__ws__studio_view_attachment,mcp__ws__mailbox_send,mcp__ws__mailbox_recv,mcp__ws__mailbox_history,mcp__ws__mailbox_read,mcp__ws__mailbox_lookup_peers,mcp__ws__mailbox_workspace_peers,mcp__ws__mailbox_recipients,mcp__ws__compact,mcp__ws__agenda_set,mcp__ws__agenda_clear,mcp__ws__agenda_list,mcp__ws__todo_add,mcp__ws__todo_check,mcp__ws__todo_erase,mcp__ws__todo_clear,mcp__ws__todo_list,mcp__ws__todo_read,mcp__ws__todo_reorder,mcp__ws__workflow_state,mcp__ws__session_call_user" {
 		t.Fatalf("broad allow: %v", args)
 	}
 	got, _ := flagValue(args, "--settings")

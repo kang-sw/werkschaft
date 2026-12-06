@@ -650,11 +650,7 @@ func (s *Server) applyMailboxPiggyback(resp response, sessionKey string, jsonFor
 	if isErr, _ := result["isError"].(bool); isErr {
 		return resp
 	}
-	content, ok := result["content"].([]map[string]string)
-	if !ok || len(content) == 0 {
-		return resp
-	}
-	content[0]["text"] = content[0]["text"] + badge
+	appendToolText(result, badge)
 	return resp
 }
 

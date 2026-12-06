@@ -344,23 +344,22 @@ func (s *Server) applyCodeModeSurfacePiggyback(resp response, tool, key string, 
 	}
 	_, _, current := s.codeModeCatalog(key, caller, found)
 	s.lastSurfaceMu.Lock()
+	defer s.lastSurfaceMu.Unlock()
 	previous := s.lastSurfaceHash[key]
 	if s.lastSurfaceHash == nil {
 		s.lastSurfaceHash = map[string]string{}
 	}
-	s.lastSurfaceHash[key] = current
-	s.lastSurfaceMu.Unlock()
 	if previous == "" || previous == current {
+		s.lastSurfaceHash[key] = current
 		return resp
 	}
 	result, ok := resp.Result.(map[string]any)
 	if !ok {
 		return resp
 	}
-	content, ok := result["content"].([]map[string]string)
-	if !ok || len(content) == 0 {
-		return resp
+	notice := fmt.Sprintf("\n[tool surface %s -> %s; refresh with %s/doc or %s/workflow_state]", previous, current, s.runtimeNamespace(), s.runtimeNamespace())
+	if appendToolText(result, notice) {
+		s.lastSurfaceHash[key] = current
 	}
-	content[0]["text"] += fmt.Sprintf("\n[tool surface %s -> %s; refresh with %s/doc or %s/workflow_state]", previous, current, s.runtimeNamespace(), s.runtimeNamespace())
 	return resp
 }

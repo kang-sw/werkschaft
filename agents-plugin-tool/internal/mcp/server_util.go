@@ -326,3 +326,51 @@ func intFromArgument(value any, fallback int) int {
 		return fallback
 	}
 }
+
+// contentBlock is the MCP text/image content union. Text stays first for
+// clients that only consume the original textual tool result.
+type contentBlock struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MIMEType string `json:"mimeType,omitempty"`
+}
+
+func toolImageResponse(resp response, image contentBlock) response {
+	result, ok := resp.Result.(map[string]any)
+	if !ok {
+		return resp
+	}
+	raw, err := json.Marshal(result["content"])
+	if err != nil {
+		return resp
+	}
+	var blocks []contentBlock
+	if json.Unmarshal(raw, &blocks) != nil {
+		return resp
+	}
+	result["content"] = append(blocks, image)
+	return resp
+}
+
+// appendToolText preserves the content representation while adding a notice to
+// its first text block. Image payloads and all other blocks remain untouched.
+func appendToolText(result map[string]any, suffix string) bool {
+	switch blocks := result["content"].(type) {
+	case []map[string]string:
+		for _, block := range blocks {
+			if block["type"] == "text" {
+				block["text"] += suffix
+				return true
+			}
+		}
+	case []contentBlock:
+		for i := range blocks {
+			if blocks[i].Type == "text" {
+				blocks[i].Text += suffix
+				return true
+			}
+		}
+	}
+	return false
+}
