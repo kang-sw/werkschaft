@@ -47,7 +47,7 @@ func TestBoardMentionFromSelection(t *testing.T) {
 	}
 	js := string(data)
 	var src strings.Builder
-	for _, name := range []string{"mentionOf", "selEl", "entryAt", "itemIdAt", "endRect", "selectionMentions", "hostMention", "frameMention", "validMentions", "saveMention", "refreshSelectionChip", "releaseSelection", "addMention"} {
+	for _, name := range []string{"mentionOf", "selEl", "selectionContainer", "entryAt", "itemIdAt", "endRect", "selectionMentions", "hostMention", "frameMention", "validMentions", "saveMention", "refreshSelectionChip", "releaseSelection", "addMention"} {
 		// A one-line function first, so the multi-line pattern never runs on
 		// into the next function.
 		block := regexp.MustCompile(`\n  function ` + name + `\([^)]*\) \{[^\n]*\}\n`).FindString(js)
@@ -69,6 +69,11 @@ El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k
 El.prototype.contains = function (n) { for (var e = n; e; e = e.parentNode) if (e === this) return true; return false; };
 // closest understands the selector lists the script uses: tag.class[attr].
 El.prototype.matches1 = function (sel) {
+  var value = /\[([a-z-]+)="([^"]*)"\]/.exec(sel);
+  if (value) {
+    if (this.getAttribute(value[1]) !== value[2]) return false;
+    sel = sel.replace(value[0], "[" + value[1] + "]");
+  }
   var m = /^([a-z][a-z0-9]*|)((?:\.[a-z-]+)*)((?:\[[a-z-]+\])*)$/.exec(sel.trim());
   if (!m) throw new Error("selector " + sel);
   var self = this;
@@ -258,6 +263,20 @@ check("frame coordinates stay local", [pending.x, pending.y], [4, 5]);
 var bodyFrame = t1.add(new El("iframe", "doc-frame", { "data-topic": "ship-gate" }));
 frameMention(bodyFrame, "current content", 0, 0);
 check("current-content frame remains an old-shaped topic mention", pending.m, { topic: "ship-gate", text: "current content" });
+
+// Pinned mirrors live outside section.topic and retain host provenance.
+var pinned = board.add(new El("article", "bcard", {"data-kind":"panel", "data-topic":"pinned-topic", "data-entry":"e91"}));
+var pinnedText = new Text(pinned.add(new El("p")), "pinned native source");
+sel = nativeSelection(pinnedText, 0, pinnedText, pinnedText.nodeValue.length);
+check("pinned native selection retains topic and entry", hostMention().m, {topic:"pinned-topic", text:"pinned native source", entry:"e91"});
+var pinnedFrame = pinned.add(new El("iframe", "doc-frame"));
+frameMention(pinnedFrame, "pinned frame source", 2, 3);
+check("pinned frame falls back to host wrapper entry", pending.m, {topic:"pinned-topic", text:"pinned frame source", entry:"e91"});
+pinnedFrame.attrs["data-topic"] = "wrong-topic";
+frameMention(pinnedFrame, "mismatched source", 2, 3);
+check("pinned frame topic mismatch is rejected", pending, null);
+pinned.attrs["data-kind"] = "web";
+check("arbitrary cards supply no selection provenance", selectionContainer(pinnedText), null);
 process.stdout.write(bad.join("\n"));
 `)
 }

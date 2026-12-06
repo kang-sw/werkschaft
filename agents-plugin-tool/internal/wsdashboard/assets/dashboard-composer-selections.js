@@ -29,6 +29,11 @@
     if (entry && /^e[1-9][0-9]*$/.test(entry)) m.entry = entry;
     return m;
   }
+  // Only host-owned topic and pinned-panel wrappers supply provenance.
+  function selectionContainer(n) {
+    var el = selEl(n);
+    return el && el.closest && el.closest('section.topic[data-topic], .bcard[data-kind="panel"][data-topic]');
+  }
   function entryAt(n) {
     var el = selEl(n), entry = el && el.closest && el.closest("[data-entry]");
     return entry && /^e[1-9][0-9]*$/.test(entry.getAttribute("data-entry") || "") ? entry : null;
@@ -102,7 +107,7 @@
     if (base.nodeType === 3) base = base.parentNode;
     var walk = doc.createTreeWalker(base, 4), node;
     while ((node = walk.nextNode())) {
-      var el = selEl(node), topic = el && el.closest("section.topic[data-topic]");
+      var el = selEl(node), topic = selectionContainer(el);
       if (!topic || !inBoard(el) || !range.intersectsNode(node) || el.closest("script, style, template, [hidden], .wsv-cam-viewport")) continue;
       if (el.getClientRects && !el.getClientRects().length) continue;
       var start = node === range.startContainer ? range.startOffset : 0;
@@ -135,7 +140,7 @@
     var diagram = a.closest(".wsv-cam-viewport");
     if (diagram && diagram === f.closest(".wsv-cam-viewport")) return null;
     if (act && (/^(TEXTAREA|INPUT)$/.test(act.tagName) || act.isContentEditable) && inBoard(act)) return null;
-    var ta = a.closest("section.topic[data-topic]"), tf = f.closest("section.topic[data-topic]");
+    var ta = selectionContainer(a), tf = selectionContainer(f);
     if (!ta || !tf) return null;
     var range = sel.getRangeAt(0), mentions = selectionMentions(range, ta, tf, sel.toString());
     if (!mentions.length) return null;
@@ -451,13 +456,14 @@
   // its end stands inside the frame.
   function frameMention(f, text, x, y) {
     if (mpend && mpend.locked) return;
-    var t = f.closest("section.topic[data-topic]"), entry = f.getAttribute("data-entry") || "";
+    var t = selectionContainer(f), entry = f.getAttribute("data-entry") || "";
     var item = f.getAttribute("data-entry-item") || "", parentEntry = entryAt(f.parentNode);
     if (!item && parentEntry) item = parentEntry.getAttribute("data-entry-item") || "";
     if (!/^[0-9]{1,6}$/.test(item)) item = "";
     // Entry identity is the host's iframe attribute, not a claimed eN in
     // the message or inside its sandboxed document.
     var topic = f.getAttribute("data-topic") || (t && t.getAttribute("data-topic"));
+    if (!entry && parentEntry) entry = parentEntry.getAttribute("data-entry") || "";
     var m = t && topic === t.getAttribute("data-topic") && mentionOf(topic, item, item, text, entry);
     if (m) placeMention({ m: m, frame: f, x: x, y: y });
     else if (mpend && mpend.frame === f) hideMention();

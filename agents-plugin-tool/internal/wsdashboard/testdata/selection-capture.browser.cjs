@@ -17,12 +17,12 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
     await tab.goto(base + '/s/livesession');
     const el = tab.locator('iframe.sframe.on');
     await el.waitFor({ state: 'visible' });
-    const page = await (await el.elementHandle()).contentFrame();
+    let page = await (await el.elementHandle()).contentFrame();
     await page.locator('iframe.doc-frame').first().waitFor();
     const frameHandle = await page.locator('iframe.doc-frame').first().elementHandle();
     const frame = await frameHandle.contentFrame();
     await frame.locator('.doc-body').waitFor();
-    const pop = page.locator('.wbsel-chip');
+    let pop = page.locator('.wbsel-chip');
     await page.evaluate(() => {
       window.diagramSelections = [];
       window.addEventListener('message', e => {
@@ -206,5 +206,111 @@ const selectionMentionsSource = selectionSource.slice(selectionSource.indexOf(' 
     });
     assert.equal(sent[0].text.replace(/<wb:selection>[\s\S]*?<\/wb:selection>\s*/g, '').trim(), 'prior text', 'only the typed text remains outside the selection elements');
     assert.deepEqual(sent[0].mentions || [], [], 'no loose legacy mentions beside the groups');
+    // Exercise production selection capture in each fullscreen stacking context.
+    // The host fixture supplies the same trusted wrappers as the board renderer.
+    for (const kind of ['panel', 'topic', 'pinned']) {
+      for (const source of ['native', 'frame']) {
+        await tab.reload();
+        await tab.locator('iframe.sframe.on').waitFor({state:'visible'});
+        page = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+        pop = page.locator('.wbsel-chip');
+        await page.locator('iframe.doc-frame').first().waitFor();
+
+        await page.evaluate(({kind, source}) => {
+          const board = document.querySelector('section.topic[data-topic]').parentElement;
+          const box = document.createElement(kind === 'panel' ? 'details' : kind === 'topic' ? 'section' : 'article');
+          box.id = 'fullscreen-selection-fixture';
+          box.dataset.topic = 'fullscreen-selection';
+          box.dataset.entry = 'e91';
+          box.setAttribute('data-max', '');
+          document.documentElement.setAttribute('data-board-max', '');
+          if (kind === 'panel') { box.className = 'entry-panel'; box.open = true; }
+          if (kind === 'topic') box.className = 'topic';
+          if (kind === 'pinned') { box.className = 'bcard'; box.dataset.kind = 'panel'; }
+          box.innerHTML = kind === 'pinned' ? '<div class="bc-in"><div class="bc-body"></div></div>' : '<div class="fixture-body"></div>';
+          if (kind === 'panel') {
+            const topic = document.createElement('section');
+            topic.className = 'topic'; topic.dataset.topic = 'fullscreen-selection';
+            topic.id = 'fullscreen-fixture-topic';
+            topic.setAttribute('data-has-panel-max', '');
+            topic.appendChild(box); board.appendChild(topic);
+          } else board.appendChild(box);
+          const body = box.querySelector('.bc-body, .fixture-body');
+          body.style.padding = '80px 24px';
+          if (source === 'native') body.innerHTML = '<p id="fullscreen-selection-text">Fullscreen selection source text for quote and memo.</p>';
+          else {
+            const original = document.querySelector('iframe.doc-frame');
+            const clone = document.createElement('div');
+            for (const attr of original.attributes) {
+              if (attr.name !== 'srcdoc' && attr.name !== 'sandbox') clone.setAttribute(attr.name, attr.value);
+            }
+            clone.setAttribute('data-sandbox', original.getAttribute('sandbox'));
+            clone.removeAttribute('id');
+            clone.dataset.topic = 'fullscreen-selection';
+            clone.dataset.entry = 'e91';
+            body.appendChild(clone);
+            document.dispatchEvent(new CustomEvent('wbhistoryload', {detail:{root:box}}));
+          }
+        }, {kind, source});
+        console.log('fullscreen case', kind, source);
+        const box = page.locator('#fullscreen-selection-fixture');
+        let selectionFrame = page, text = box.locator('#fullscreen-selection-text');
+        if (source === 'frame') {
+          selectionFrame = await (await box.locator('iframe').elementHandle()).contentFrame();
+          text = selectionFrame.locator('.doc-body p').first();
+        }
+        await text.waitFor({state:'visible'});
+        await selectionFrame.waitForFunction(() => document.readyState === 'complete');
+        async function hit(locator) {
+          assert(await locator.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+              el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+          }), kind + '/' + source + ': pointer target is visible and clamped');
+          await locator.click();
+        }
+        for (const action of ['quote', 'memo']) {
+          const before = await page.locator('#ctext + .wsc-editor .wsc-mention').count();
+          // Bound the drag within one text node; paragraph triple-click may
+          // extend its focus into the following topic outside the fixture.
+          await text.click();
+          const points = await text.evaluate(el => {
+            const n = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+            const r = document.createRange(), box = el.getBoundingClientRect();
+            r.setStart(n, 0); r.setEnd(n, 1);
+            const a = r.getBoundingClientRect();
+            r.setStart(n, Math.min(15, n.length - 1)); r.setEnd(n, Math.min(16, n.length));
+            const b = r.getBoundingClientRect();
+            return {x1:a.left-box.left+.2, y1:a.top-box.top+a.height/2,
+              x2:b.right-box.left-.2, y2:b.top-box.top+b.height/2};
+          });
+          const rect = await text.boundingBox();
+          await tab.mouse.move(rect.x+points.x1, rect.y+points.y1);
+          await tab.mouse.down();
+          await tab.mouse.move(rect.x+points.x2, rect.y+points.y2, {steps:8});
+          await tab.mouse.up();
+          await pop.waitFor({state:'visible'});
+          await hit(page.locator('[data-wbsel-' + action + ']'));
+          if (action === 'memo') {
+            const popup = page.locator('.bpc-pop');
+            await popup.waitFor({state:'visible'});
+            const editor = popup.locator('.wsc-editor').first();
+            await hit(editor);
+            await editor.fill('fullscreen memo');
+            await hit(popup.locator('.bpc-apply'));
+            await popup.waitFor({state:'hidden'});
+          }
+          await page.waitForFunction(n => document.querySelectorAll('#ctext + .wsc-editor .wsc-mention').length === n + 1, before);
+          const bundle = await page.locator('#ctext + .wsc-editor .wsc-mention').last().evaluate(el => JSON.parse(el.dataset.wscPayload).selection);
+          assert.equal(bundle.mentions[0].topic, 'fullscreen-selection');
+          assert.equal(bundle.mentions[0].entry, 'e91');
+          assert(bundle.mentions[0].text.length > 0);
+          assert.equal(bundle.comment || '', action === 'memo' ? 'fullscreen memo' : '');
+          assert.equal(await box.getAttribute('data-max'), '', 'attaching preserves fullscreen');
+        }
+        await box.evaluate(el => { const parent = el.parentElement; el.remove(); if (parent.id === 'fullscreen-fixture-topic') parent.remove(); });
+      }
+    }
+
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });
