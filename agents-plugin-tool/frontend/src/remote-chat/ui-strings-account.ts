@@ -1,5 +1,7 @@
 /** English table for the account-relay Serve UI; Korean source strings are the keys. */
 export const accountEnglish: Record<string, string> = {
+  "계정의 나가기 동작으로 먼저 이 PC를 계정에서 나가세요.": "Use Leave in the account section to leave the account first.",
+  "로컬에서만 나가면 원격 인증서가 아직 유효할 수 있습니다.": "Leaving locally may leave the remote certificate active.",
   "계정 릴레이 (모바일 연결 · 여러 서버 공유)": "Account relay (mobile access · shared by your servers)",
   "한 번 배포한 Cloudflare Worker 하나를 내 모든 서버가 함께 쓰고, 새 서버는 기존 서버에서 승인해 추가합니다.": "Deploy one Cloudflare Worker once; all your servers share it, and new servers join after an already-approved server approves them.",
   "계정 릴레이 만들기 (Cloudflare)": "Create account relay (Cloudflare)",

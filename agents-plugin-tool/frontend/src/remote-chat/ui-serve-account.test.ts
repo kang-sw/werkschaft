@@ -4,7 +4,7 @@ import type { TestContext } from "node:test";
 import { RemoteRequestError } from "./adapters.ts";
 import { LocalAccountAPI } from "./adapters-account.ts";
 import type { AccountEnrollmentView, AccountStatusResponse, AccountStatusView, SharedDeployView } from "./adapters-account.ts";
-import { countdownText, createAccountSection, formatSAS, shortAccountID } from "./ui-serve-account.ts";
+import { countdownText, createAccountSection, formatAccountError, formatSAS, shortAccountID } from "./ui-serve-account.ts";
 import { translator } from "./ui-strings.ts";
 
 class Fx extends EventTarget {
@@ -306,4 +306,34 @@ test("LocalAccountAPI posts the documented bodies to the account routes", async 
     { path: "serve/account/leave", method: "POST", body: { force: true } },
     { path: "serve/account/delete-shared-worker", method: "POST", body: { confirm: "ws-remote-relay" } },
   ]);
+});
+
+for (const cause of [new RemoteRequestError(403, "issuer_invalid"), new RemoteRequestError(401, "unauthorized"), new RemoteRequestError(503, "unavailable"), new TypeError("network failed")]) {
+  test(`failed normal Leave offers local escape: ${cause.message}`, async (t) => {
+    const f = fixture(t, member()); await f.section.refresh();
+    f.handlers.leave = () => { throw cause; };
+    f.btn("이 PC를 계정에서 나가기").click();
+    f.btn("나가기 확인").click(); await f.flush();
+    assert.equal(f.btn("다른 서버에서 해제하지 못해도 이 PC에서만 나가기").hidden, false);
+    f.handlers.leave = () => { f.set(status()); return { still_active: { subject_id: "s1", label: "Desk", kind: "host", ed25519_pub: "pub1" } }; };
+    f.btn("다른 서버에서 해제하지 못해도 이 PC에서만 나가기").click(); await f.flush();
+    assert.equal(f.named("leave").at(-1)!.args[0], true);
+    assert.match(f.cls("rc-acct-outcome")[0]!.text(), /아직.*유효/);
+  });
+}
+test("auth_lost offers local Leave up front", async (t) => {
+  const f = fixture(t, member({ auth_lost: true })); await f.section.refresh();
+  const force = f.btn("다른 서버에서 해제하지 못해도 이 PC에서만 나가기");
+  assert.equal(force.hidden, false); assert.equal(force.parent!.hidden, false);
+});
+test("legacy mutation refusal has localized account Leave guidance", () => {
+  const err = new RemoteRequestError(409, "account_member");
+  assert.match(formatAccountError(err, translator({})), /나가기/);
+  assert.match(formatAccountError(err, translator({ locale: "en" })), /Leave.*account/);
+});
+test("enrolling and member lock legacy credential controls", async (t) => {
+  const f = fixture(t, status({ state: "enrolling" })); await f.section.refresh();
+  assert.equal(f.section.locksLegacy(), true);
+  f.set(member()); await f.section.refresh(); assert.equal(f.section.locksLegacy(), true);
+  f.set(status()); await f.section.refresh(); assert.equal(f.section.locksLegacy(), false);
 });

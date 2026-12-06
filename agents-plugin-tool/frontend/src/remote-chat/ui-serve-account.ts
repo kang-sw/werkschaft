@@ -31,6 +31,7 @@ export function formatAccountError(cause: unknown, t: Translate): string {
     const known: Record<string, string> = {
       sas_mismatch: "입력한 6자리가 새 서버에 표시된 코드와 일치하지 않아 승인하지 않았습니다. 새 서버 화면을 다시 확인하세요.",
       enrollment_expired: "이 참여 요청은 만료되었습니다. 새 서버에서 다시 요청하세요.",
+      account_member: "계정의 나가기 동작으로 먼저 이 PC를 계정에서 나가세요.",
       not_member: "이 PC는 아직 계정 구성원이 아닙니다.",
       issuer_invalid: "이 PC의 인증서에는 승인 권한이 없습니다.",
       needs_approver_revoke: "다른 승인 서버에서 이 PC를 해제해야 완전히 나갈 수 있습니다.",
@@ -138,8 +139,8 @@ export function createAccountSection(deps: AccountSectionDeps) {
   const roster = el(doc, "div", "rc-acct-roster");
   const memberActions = el(doc, "div", "rc-serve-actions");
   const syncBtn = guarded(button(doc, t("동기화"), () => {}), async () => { apply(await api.sync(signal)); await loadEnrollments(); });
-  const leaveBtn = button(doc, t("이 PC를 계정에서 나가기"), () => { leavePanel.hidden = false; leaveForce.hidden = true; setText(leaveError, ""); }, "rc-chip-btn");
-  memberActions.append(syncBtn, leaveBtn);
+  const leaveBtn = button(doc, t("이 PC를 계정에서 나가기"), () => { leavePanel.hidden = false; leaveForce.hidden = !view?.auth_lost; setText(leaveError, ""); }, "rc-chip-btn");
+  memberActions.append(syncBtn);
   member.append(idLine, relayLine, authLost, lastError, el(doc, "div", "rc-acct-label", t("구성원")), roster, memberActions);
 
   const leavePanel = el(doc, "div", "rc-acct-confirm"); leavePanel.hidden = true;
@@ -148,7 +149,7 @@ export function createAccountSection(deps: AccountSectionDeps) {
     let result: AccountLeaveResult;
     try { result = await api.leave(force, signal); }
     catch (cause) {
-      if (cause instanceof RemoteRequestError && cause.code === "needs_approver_revoke") leaveForce.hidden = false;
+      leaveForce.hidden = false;
       setText(leaveError, formatAccountError(cause, t)); return;
     }
     leavePanel.hidden = true; setText(leaveError, "");
@@ -157,7 +158,7 @@ export function createAccountSection(deps: AccountSectionDeps) {
   const leaveConfirm = guarded(button(doc, t("나가기 확인"), () => {}, "rc-danger-btn"), () => doLeave(false));
   const leaveForce = guarded(button(doc, t("다른 서버에서 해제하지 못해도 이 PC에서만 나가기"), () => {}, "rc-danger-btn"), () => doLeave(true)); leaveForce.hidden = true;
   const leaveCancel = button(doc, t("취소"), () => { leavePanel.hidden = true; }, "rc-chip-btn");
-  leavePanel.append(el(doc, "p", "rc-acct-hint", t("이 PC만 계정에서 나갑니다. 공유 릴레이(Cloudflare Worker)는 삭제되지 않으며 다른 서버는 계속 연결됩니다.")), leaveError, leaveConfirm, leaveForce, leaveCancel);
+  leavePanel.append(el(doc, "p", "rc-acct-hint", t("로컬에서만 나가면 원격 인증서가 아직 유효할 수 있습니다.")), el(doc, "p", "rc-acct-hint", t("이 PC만 계정에서 나갑니다. 공유 릴레이(Cloudflare Worker)는 삭제되지 않으며 다른 서버는 계속 연결됩니다.")), leaveError, leaveConfirm, leaveForce, leaveCancel);
   const outcome = el(doc, "div", "rc-acct-outcome"); outcome.hidden = true;
   function showLeaveOutcome(result: AccountLeaveResult) {
     while (outcome.firstChild) outcome.removeChild(outcome.firstChild);
@@ -186,7 +187,7 @@ export function createAccountSection(deps: AccountSectionDeps) {
   }
   progress.append(progressLine, probe, oauthBtn, oauthCopy, deployError, pickAccounts, retryBtn, cancelBtn);
 
-  card.append(chip, intro, note, err, setup, unclaimed, enrolling, member, leavePanel, outcome, progress);
+  card.append(chip, intro, note, err, setup, unclaimed, enrolling, member, leaveBtn, leavePanel, outcome, progress);
 
   // --- pending approvals ---
   const approvals = el(doc, "section", "rc-serve-card rc-acct-approvals");
@@ -245,6 +246,8 @@ export function createAccountSection(deps: AccountSectionDeps) {
   function render() {
     const state = view?.state ?? "none";
     setup.hidden = state !== "none"; unclaimed.hidden = state !== "unclaimed"; enrolling.hidden = state !== "enrolling"; member.hidden = state !== "member";
+    leaveBtn.hidden = state !== "member" && state !== "enrolling";
+    if (view?.auth_lost) { leavePanel.hidden = false; leaveForce.hidden = false; }
     setText(chip, state === "member" ? t("상태: 계정 구성원") : state === "enrolling" ? t("상태: 승인 대기") : state === "unclaimed" ? t("상태: 설정 마무리 필요") : t("상태: 설정 전"));
     setText(sas, formatSAS(view?.sas ?? "")); updateCountdowns();
     if (state === "member" && view) {
@@ -281,7 +284,11 @@ export function createAccountSection(deps: AccountSectionDeps) {
   }
 
   // --- data ---
-  function apply(next: AccountStatusView) { view = { ...next, subjects: next.subjects ?? [] }; render(); }
+  function apply(next: AccountStatusView) {
+    const changed = view?.state !== next.state || view?.relay_url !== next.relay_url || view?.auth_lost !== next.auth_lost;
+    view = { ...next, subjects: next.subjects ?? [] }; render();
+    if (changed) deps.onChange?.();
+  }
   async function loadEnrollments() {
     enrollmentsDenied = false;
     try { enrollments = (await api.enrollments(signal)).enrollments ?? []; }
@@ -302,8 +309,8 @@ export function createAccountSection(deps: AccountSectionDeps) {
     }
     if (destroyed) return; element.hidden = false;
     deploy = r.shared_deploy; if (deploy?.state === "running" && deploy.job_id) sharedJobId = deploy.job_id;
-    view = { ...r, subjects: r.subjects ?? [] };
-    if (view.state === "member") await loadEnrollments(); else { enrollments = []; enrollmentsDenied = false; render(); }
+    apply(r);
+    if (r.state === "member") await loadEnrollments(); else { enrollments = []; enrollmentsDenied = false; render(); }
   }
   /** Shared deploy steps share the per-host progress event; claim only the shared ones. */
   function claims(s: { job_id: string; step: string; error?: { code: string } }): boolean {
@@ -311,7 +318,7 @@ export function createAccountSection(deps: AccountSectionDeps) {
   }
   function progressEvent(s: SharedDeployView) {
     if (destroyed) return; sharedJobId ||= s.job_id; deploy = s; renderProgress(); syncDisabled();
-    if (s.state === "succeeded" || s.state === "failed") run(async () => { try { await refresh(); } catch { /* shown by the next poll */ } });
+    if (s.state === "succeeded" || s.state === "failed") run(async () => { try { await refresh(); if (s.state === "succeeded") deps.onChange?.(); } catch { /* shown by the next poll */ } });
   }
 
   // --- timers: only while the Serve tab and document are visible ---
@@ -339,6 +346,7 @@ export function createAccountSection(deps: AccountSectionDeps) {
   return {
     element, refresh, claims, progress: progressEvent,
     isMember: () => view?.state === "member",
+    locksLegacy: () => view?.state === "member" || view?.state === "enrolling",
     deployRunning,
     setVisible(value: boolean) { visible = value; schedule(); },
     destroy() { destroyed = true; schedule(); },
