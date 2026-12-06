@@ -34,8 +34,8 @@ func (d *Daemon) handleFSStat(w http.ResponseWriter, r *http.Request, replyID st
 	if rawRoot == "" && replyID != LocalBrowseAnchor {
 		rawRoot = root
 	}
-	if len(path) > openTargetMax {
-		http.Error(w, "path too long", http.StatusBadRequest)
+	if !validEntrySyntax(path) {
+		http.Error(w, "invalid local entry path", http.StatusBadRequest)
 		return
 	}
 	deny, attachmentStatus := entryDenySet(rawRoot, path)

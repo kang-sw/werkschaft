@@ -320,12 +320,19 @@ func (s *denySet) aboveDenied(path string, bases []os.FileInfo) bool {
 	return denied
 }
 
+// validEntrySyntax is a string-only gate shared by the HTTP handlers and
+// entry preflight. It runs before root validation or attachment lookup.
+func validEntrySyntax(path string) bool {
+	return len(path) <= openTargetMax && !strings.ContainsRune(path, 0) &&
+		!networkPath(path) && !deviceElement(filepath.Clean(filepath.FromSlash(path)))
+}
+
 // deniedEntry checks a lexically contained, local candidate before callers
 // require it to exist. identityAtOrAbove follows existing ancestor identities
 // even when the final child is missing, so credential aliases cannot reveal
 // existence through different protected/missing responses.
 func (s *denySet) deniedEntry(root, path string) bool {
-	if len(path) > openTargetMax || strings.ContainsRune(path, 0) || networkPath(path) {
+	if !validEntrySyntax(path) {
 		return false
 	}
 	rel, ok := relativeInside(root, path)

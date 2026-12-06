@@ -141,7 +141,7 @@ func hostFileCommand(goos string, wsl bool, action, path, winPath string) []stri
 // inside root, lexically and once resolved through every symlink, and
 // returns the resolved path.
 func containedEntry(root, path string) (string, bool) {
-	if len(path) > openTargetMax || strings.ContainsRune(path, 0) || networkPath(path) {
+	if !validEntrySyntax(path) {
 		return "", false
 	}
 	full := filepath.Clean(root)
@@ -216,6 +216,10 @@ func (d *Daemon) handleFSAct(w http.ResponseWriter, r *http.Request, replyID str
 		http.Error(w, `action must be "open" or "reveal"`, http.StatusBadRequest)
 		return
 	}
+	if !validEntrySyntax(req.Path) {
+		http.Error(w, "invalid local entry path", http.StatusBadRequest)
+		return
+	}
 	// A validated attachment grants only this action's file, not its parent.
 	rawRoot := root
 	if req.Root != "" || replyID == LocalBrowseAnchor {
@@ -236,10 +240,6 @@ func (d *Daemon) handleFSAct(w http.ResponseWriter, r *http.Request, replyID str
 			http.Error(w, problem.code+": "+problem.message, problem.status)
 			return
 		}
-	}
-	if len(req.Path) > openTargetMax {
-		http.Error(w, "path must name an entry inside the root", http.StatusBadRequest)
-		return
 	}
 	if deny.deniedEntry(root, req.Path) {
 		http.Error(w, "root_protected: protected system or credential path is blocked", http.StatusForbidden)

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -77,5 +78,83 @@ func TestFSProtectedEntryPreflightRejectsNonLocalSyntax(t *testing.T) {
 	}
 	if deny.loaded || deny.statted {
 		t.Fatal("invalid paths built filesystem deny identities")
+	}
+}
+
+// Exercise the actual HTTP order with a valid explicit root. A deny-set build
+// would prove root/attachment authorization ran before the syntax rejection;
+// those are the handlers' first filesystem authorization paths.
+func TestFSEndpointInvalidEntrySyntaxDoesNotInspectRoot(t *testing.T) {
+	o := startOutsideFixture(t)
+	host := &hostRecorder{}
+	o.d.hostFiles = host.host("linux", false)
+	cases := []struct{ name, path string }{
+		{"NUL", "bad\x00path"},
+		{"UNC", `\\server\share\file`},
+		{"network", "//server/share/file"},
+		{"device namespace", `\\.\NUL`},
+		{"extended device namespace", `\\?\GLOBALROOT\Device\NamedPipe\test`},
+		{"oversize", strings.Repeat("x", openTargetMax+1)},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases, struct{ name, path string }{"reserved device", "NUL"},
+			struct{ name, path string }{"nested reserved device", "docs/CON.txt"})
+	}
+	for _, c := range cases {
+		for _, rid := range []string{"livesession", LocalBrowseAnchor} {
+			for _, route := range []string{"fs/stat", "fs/act"} {
+				t.Run(c.name+"/"+rid+"/"+route, func(t *testing.T) {
+					method, body, target := http.MethodGet, "", "/s/"+rid+"/"+route
+					if route == "fs/stat" {
+						target += "?" + url.Values{"root": {o.home}, "path": {c.path}}.Encode()
+					} else {
+						method, body = http.MethodPost, actBody(c.path, "open", o.home)
+					}
+					before := deniedBasePathBuilds.Load()
+					r := serve(o.d, o.local, method, target, body)
+					if r.Code != http.StatusBadRequest {
+						t.Errorf("invalid entry = %d %s, want400", r.Code, r.Body.String())
+					}
+					if builds := deniedBasePathBuilds.Load() - before; builds != 0 {
+						t.Errorf("invalid request inspected filesystem deny identities: builds=%d", builds)
+					}
+				})
+			}
+		}
+	}
+	if commands := host.take(); len(commands) != 0 {
+		t.Fatalf("invalid request ran host command: %q", commands)
+	}
+	// Empty paths still select a valid root rather than becoming syntax errors.
+	for _, route := range []string{"fs/stat", "fs/act"} {
+		method, body, target := http.MethodGet, "", "/s/"+LocalBrowseAnchor+"/"+route
+		want := http.StatusOK
+		if route == "fs/stat" {
+			target += "?" + url.Values{"root": {o.home}, "path": {""}}.Encode()
+		} else {
+			method, body, want = http.MethodPost, actBody("", "open", o.home), http.StatusNoContent
+		}
+		if r := serve(o.d, o.local, method, target, body); r.Code != want {
+			t.Errorf("empty path %s = %d %s", route, r.Code, r.Body.String())
+		}
+	}
+}
+
+// Windows device recognition expects a cleaned spelling; a normal relative
+// path that collapses back inside the root must retain its prior behavior.
+func TestFSEntrySyntaxPreservesInRootNormalization(t *testing.T) {
+	o := startOutsideFixture(t)
+	o.write(t, o.home, "notes.txt", "NOTES")
+	host := &hostRecorder{}
+	o.d.hostFiles = host.host("linux", false)
+	path := "docs/../notes.txt"
+	if !validEntrySyntax(path) {
+		t.Fatal("normalizable local path rejected")
+	}
+	if r := statRequest(o, o.home, path); r.Code != 200 {
+		t.Errorf("normalized stat = %d %s", r.Code, r.Body.String())
+	}
+	if r := actRequestAs(o.d, http.MethodPost, o.local.peer, o.local.host, "http://"+o.local.host, "", actBody(path, "open", o.home)); r.Code != 204 {
+		t.Errorf("normalized act = %d %s", r.Code, r.Body.String())
 	}
 }
