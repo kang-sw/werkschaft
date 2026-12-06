@@ -18,6 +18,7 @@ import (
 // (SessionForgetter), once it left the index.
 func (d *Daemon) sessionChanged(replyID string) {
 	defer d.notifyRemoteSession(replyID)
+	defer d.syncCatalogLiveRoots()
 	// The companion live-context hook only schedules a debounced in-memory
 	// roster diff (companion_live_context.go); it never blocks this lane.
 	defer d.daemonBridge.notifyLive()
@@ -207,6 +208,7 @@ func (d *Daemon) poll(interval time.Duration) {
 	phase := wsstate.BeginStartupPhase()
 	d.index.HydrateFromSnapshot(d.metaSnap)
 	d.index.Refresh()
+	d.syncCatalogLiveRoots()
 	if d.initialRefreshDone != nil {
 		close(d.initialRefreshDone)
 	}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -176,9 +177,34 @@ func grantCommandDenied(name string) bool {
 	return slices.Contains(strings.Fields("sh bash zsh dash fish ksh csh tcsh env xargs sudo su doas nohup timeout nice exec eval command builtin time watch python python3 node deno bun perl ruby php lua osascript awk gawk tclsh"), name)
 }
 
+// grantTildeRefused reports whether a grant path's '~' is refused. Before
+// resolution canonical is empty. Off Windows any '~' is refused. On Windows an
+// element starting with '~' (home shorthand) is refused, while an 8.3 short
+// name such as RUNNER~1 in a temp path is allowed only when canonicalization
+// (EvalSymlinks expands short names) leaves no '~'. The stored, enforced path
+// therefore keeps the no-'~' invariant.
+func grantTildeRefused(windows bool, raw, canonical string) bool {
+	if !strings.ContainsRune(raw, '~') {
+		return false
+	}
+	if !windows {
+		return true
+	}
+	for _, e := range strings.FieldsFunc(raw, func(c rune) bool { return c == '\\' || c == '/' }) {
+		if strings.HasPrefix(e, "~") {
+			return true
+		}
+	}
+	return strings.ContainsRune(canonical, '~')
+}
+
 func (r *Runner) canonicalGrantPath(path string) (string, error) {
-	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\x00~") {
+	windows := runtime.GOOS == "windows"
+	refuse := func() (string, error) {
 		return "", badRequest("agent.grant: paths must be absolute, with no NUL or ~")
+	}
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || grantTildeRefused(windows, path, "") {
+		return refuse()
 	}
 	protect := wsdashboard.NewProviderCredentialProtection()
 	if protect.DeniesName(path) {
@@ -187,6 +213,9 @@ func (r *Runner) canonicalGrantPath(path string) (string, error) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return "", badRequest("agent.grant: paths must exist and resolve without dangling symlinks: %v", err)
+	}
+	if grantTildeRefused(windows, path, real) {
+		return refuse()
 	}
 	if err := protect.CheckPath(real); err != nil {
 		return "", grantForbidden("agent.grant", err.Error())

@@ -531,6 +531,7 @@
       clipPreview ||= C.rigStudioPreview?.createClip({
         vrm, THREE: runtime.THREE, scene, camera, lookTarget,
         getProps: () => props?.getPropObjects(),
+        getPropRestWorld: name => props?.getPropRestWorld?.(name),
         phoneScale: () => props?.getPhoneScale?.(),
         propPoint: rigCtx.getPropAnchorWorld,
         framing: () => framing,

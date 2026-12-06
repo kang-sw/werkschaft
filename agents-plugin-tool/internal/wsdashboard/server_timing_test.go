@@ -83,6 +83,21 @@ func timingMetricDuration(t *ServerTiming, name string) time.Duration {
 	return 0
 }
 
+// timingMetricClosed reports whether name accumulated at least one span. A
+// coarse clock (about 15.6ms per tick on Windows) can measure a closed
+// sub-tick span as zero, so closure is asserted by span count, not duration.
+func timingMetricClosed(t *ServerTiming, name string) bool {
+	if t == nil {
+		return false
+	}
+	for _, m := range t.metrics {
+		if m.name == name {
+			return m.spans > 0
+		}
+	}
+	return false
+}
+
 func timingMetricSum(t *ServerTiming, exclude ...string) time.Duration {
 	if t == nil {
 		return 0
@@ -100,8 +115,9 @@ func timingMetricSum(t *ServerTiming, exclude ...string) time.Duration {
 	return sum
 }
 
-// burnTimingWork performs deterministic CPU work (no sleeps) so span durations
-// are reliably non-zero even on coarse timer ticks.
+// burnTimingWork performs deterministic CPU work (no sleeps) so nested spans
+// have real work to account for. It does not make durations non-zero on a
+// coarse clock; closure assertions use timingMetricClosed.
 func burnTimingWork(rounds int) [32]byte {
 	var sum [32]byte
 	for i := 0; i < rounds; i++ {
@@ -292,10 +308,9 @@ func TestServerTimingBoardTopicsSelectEndsBeforeCompression(t *testing.T) {
 		if timing == nil {
 			t.Fatal("page source did not capture collector")
 		}
-		selected := timingMetricDuration(timing, "select")
-		compressed := timingMetricDuration(timing, "compress")
-		if selected <= 0 || compressed != 0 {
-			t.Fatalf("before response assembly: select=%s compress=%s", selected, compressed)
+		if !timingMetricClosed(timing, "select") || timingMetricClosed(timing, "compress") {
+			t.Fatalf("before response assembly: select closed=%v compress closed=%v: %s",
+				timingMetricClosed(timing, "select"), timingMetricClosed(timing, "compress"), timing)
 		}
 	}}
 	r := httptest.NewRequest("GET", "/s/livesession/board/topics?name=topic-000", nil)
@@ -363,8 +378,8 @@ func runRepresentativeFragmentTiming(t *testing.T) []representativeFragmentTimin
 		totalDur := timingMetricDuration(captured, "total")
 		renderDur := timingMetricDuration(captured, "render")
 		leafSumDur := timingMetricSum(captured, "render", "total")
-		if totalDur <= 0 || renderDur <= 0 {
-			t.Fatalf("encoding=%q non-positive aggregates total=%s render=%s", encoding, totalDur, renderDur)
+		if !timingMetricClosed(captured, "total") || !timingMetricClosed(captured, "render") {
+			t.Fatalf("encoding=%q unclosed aggregates in %s", encoding, captured.String())
 		}
 		if leafSumDur > totalDur {
 			t.Fatalf("encoding=%q exclusive leaves (%s) exceeded total (%s): overlapping/double-counted span in %s",
@@ -388,14 +403,14 @@ func runRepresentativeFragmentTiming(t *testing.T) []representativeFragmentTimin
 		t.Logf("encoding=%q total=%s render=%s leaves=%s unaccounted=%s header=%s",
 			encoding, totalDur, renderDur, leafSumDur, unaccounted, resp.Header.Get("Server-Timing"))
 
-		// Every active representative leaf must be populated.
+		// Every active representative leaf must be closed.
 		requiredPositive := []string{"meta", "contacts", "mailbox", "board", "conv", "regions", "tree", "split", "theme", "window", "envelope", "body_write"}
 		if encoding == "gzip" {
 			requiredPositive = append(requiredPositive, "compress")
 		}
 		for _, name := range requiredPositive {
-			if timingMetricDuration(captured, name) <= 0 {
-				t.Fatalf("encoding=%q expected %s > 0 in %s", encoding, name, captured.String())
+			if !timingMetricClosed(captured, name) {
+				t.Fatalf("encoding=%q expected closed %s in %s", encoding, name, captured.String())
 			}
 		}
 
@@ -466,7 +481,7 @@ func TestServerTimingRegionTimersClosedOnSuccessAndError(t *testing.T) {
 		t.Fatalf("expected board topics from single BoardUnits.rendered lookup")
 	}
 	for _, name := range []string{"regions", "tree", "conv", "theme"} {
-		if timingMetricDuration(timing, name) <= 0 {
+		if !timingMetricClosed(timing, name) {
 			t.Fatalf("success with BoardUnits missing %s in %s", name, timing.String())
 		}
 	}
@@ -490,7 +505,7 @@ func TestServerTimingRegionTimersClosedOnSuccessAndError(t *testing.T) {
 		t.Fatalf("expected nil boardTopics when BoardUnits is nil")
 	}
 	for _, name := range []string{"regions", "tree", "conv", "theme"} {
-		if timingMetricDuration(timingNoUnits, name) <= 0 {
+		if !timingMetricClosed(timingNoUnits, name) {
 			t.Fatalf("success without BoardUnits missing %s in %s", name, timingNoUnits.String())
 		}
 	}
@@ -537,7 +552,7 @@ func TestServerTimingRegionTimersClosedOnSuccessAndError(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: expected error", tc.badTemplate)
 		}
-		if timingMetricDuration(errTiming, tc.wantMetric) <= 0 {
+		if !timingMetricClosed(errTiming, tc.wantMetric) {
 			t.Fatalf("%s error left %s timer unclosed: %s", tc.badTemplate, tc.wantMetric, errTiming.String())
 		}
 	}
@@ -545,14 +560,14 @@ func TestServerTimingRegionTimersClosedOnSuccessAndError(t *testing.T) {
 
 type noNestedMetaSource struct {
 	SessionSource
-	metaBeforePage time.Duration
+	metaBeforePage bool
 	calls          int
 	agentStamp     string
 }
 
 func (s *noNestedMetaSource) ReadPageLangTiming(reg Registration, lang string, timing *ServerTiming) (PageContent, bool, error) {
 	s.calls++
-	s.metaBeforePage = timingMetricDuration(timing, "meta")
+	s.metaBeforePage = timingMetricClosed(timing, "meta")
 	metaStart := timing.Start()
 	_ = burnTimingWork(150)
 	timing.End("meta", metaStart, "")
@@ -597,7 +612,7 @@ func TestServerTimingNoNestedMetaDoubleCount(t *testing.T) {
 		if ok {
 			t.Fatalf("%s: expected !ok", tc.name)
 		}
-		if timingMetricDuration(r.timing, "meta") <= 0 {
+		if !timingMetricClosed(r.timing, "meta") {
 			t.Fatalf("%s: meta timer not closed: %s", tc.name, r.timing.String())
 		}
 	}
@@ -612,7 +627,7 @@ func TestServerTimingNoNestedMetaDoubleCount(t *testing.T) {
 	if err != nil || !ok || reads == nil {
 		t.Fatalf("cold readSessionWith: ok=%v err=%v", ok, err)
 	}
-	if inner.metaBeforePage <= 0 {
+	if !inner.metaBeforePage {
 		t.Fatalf("meta was not closed before ReadPageLangTiming entered")
 	}
 	leafSum := timingMetricSum(coldTiming)
@@ -633,7 +648,7 @@ func TestServerTimingNoNestedMetaDoubleCount(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("live readSessionWith: ok=%v err=%v", ok, err)
 	}
-	if timingMetricDuration(liveTiming, "meta") <= 0 || timingMetricDuration(liveTiming, "conv") <= 0 {
+	if !timingMetricClosed(liveTiming, "meta") || !timingMetricClosed(liveTiming, "conv") {
 		t.Fatalf("live readSessionWith missing meta/conv: %s", liveTiming.String())
 	}
 	if timingMetricSum(liveTiming) > elapsed {
@@ -714,14 +729,14 @@ func TestServerTimingBufferedBodyWrites(t *testing.T) {
 				} else {
 					serveRevalidatedJSON(out, req, raw)
 				}
-				if timingMetricDuration(timing, "body_write") <= 0 {
+				if !timingMetricClosed(timing, "body_write") {
 					t.Fatalf("missing buffered write span: %s", timing)
 				}
 				if encoding == "gzip" {
-					if timingMetricDuration(timing, "compress") <= 0 {
+					if !timingMetricClosed(timing, "compress") {
 						t.Fatal("gzip work was not measured")
 					}
-				} else if timingMetricDuration(timing, "compress") != 0 {
+				} else if timingMetricClosed(timing, "compress") || timingMetricDuration(timing, "compress") != 0 {
 					t.Fatal("plain response counted gzip work")
 				}
 				finish()

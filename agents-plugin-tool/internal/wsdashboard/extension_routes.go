@@ -284,6 +284,7 @@ func (d *Daemon) handleExtensionLocalRegister(w http.ResponseWriter, r *http.Req
 		return
 	}
 	d.rememberExtChatPlugin(ext.ID, ext.Manifest.Name)
+	d.refreshCatalogIfInitialized()
 	if alreadyRegistered {
 		d.extPanels.revokePlugin(ext.ID)
 	}
@@ -319,6 +320,7 @@ func (d *Daemon) handleExtensionLocalUnregister(w http.ResponseWriter, r *http.R
 		companionOperationError(w, err)
 		return
 	}
+	d.refreshCatalogIfInitialized()
 	if fn := d.extTestAfterLocalUnregister; fn != nil {
 		fn(req.ID)
 	}
@@ -501,6 +503,9 @@ func (d *Daemon) handleExtensionSourceInstall(w http.ResponseWriter, r *http.Req
 		}
 	}
 
+	if len(installedSet) > 0 {
+		d.refreshCatalogIfInitialized()
+	}
 	if len(installedSet) == 0 && consentRefused {
 		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"error":   errExtensionTrustConsentRequired.Error(),
@@ -750,6 +755,7 @@ func (d *Daemon) handleExtensionUninstall(w http.ResponseWriter, r *http.Request
 		companionOperationError(w, err)
 		return
 	}
+	d.refreshCatalogIfInitialized()
 	d.forgetExtChatPlugin(id)
 	if d.extSupervisor != nil {
 		if err := d.extSupervisor.OnUninstall(r.Context(), id); err != nil {

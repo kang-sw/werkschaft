@@ -239,6 +239,23 @@
       return phoneScreenMesh.localToWorld(out.set(x, y, 0));
     }
 
+    let restScratch;
+    // Canonical layout includes the measured laptop drop, but no live swap.
+    function getPropRestWorld(name) {
+      if (name !== "laptop" || !laptopGroup) return null;
+      const cal = calibration.laptop;
+      restScratch ||= { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), parent: new THREE.Quaternion(), euler: new THREE.Euler() };
+      const { pos, quat, parent, euler } = restScratch;
+      pos.set(basePos.x + cal.offset[0], basePos.y + cal.offset[1], basePos.z + cal.offset[2]);
+      quat.setFromEuler(euler.set(
+        LID_TILT_RAD + cal.rotation_deg[0] * DEG, cal.rotation_deg[1] * DEG, cal.rotation_deg[2] * DEG, "XYZ"));
+      if (laptopGroup.parent) {
+        laptopGroup.parent.localToWorld(pos);
+        quat.premultiply(laptopGroup.parent.getWorldQuaternion(parent));
+      }
+      return { pos: pos.toArray(), quat: quat.toArray() };
+    }
+
     function applyLaptopTransform() {
       if (!laptopGroup || laptopGroup.userData.wsClipOwned) return;
       const cal = calibration.laptop;
@@ -698,7 +715,7 @@
       buildPropIfNeeded,
       applyAccentVisuals,
       setCalibration,
-      getPropCalibration,
+      getPropCalibration, getPropRestWorld,
       getPhoneScale: () => calibration.smartphone.scale,
       getPropAnchorWorld,
       applyLaptopTransform,

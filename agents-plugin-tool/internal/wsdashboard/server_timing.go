@@ -20,6 +20,9 @@ type timingMetric struct {
 	name     string
 	duration time.Duration
 	desc     string
+	// spans counts accumulated spans, so a closed span shorter than a coarse
+	// clock tick (about 15.6ms on Windows) differs from one never closed.
+	spans int
 }
 type timingKey struct{}
 
@@ -51,6 +54,7 @@ func (t *ServerTiming) Add(name string, dur time.Duration, desc string) {
 	for i := range t.metrics {
 		if t.metrics[i].name == name {
 			t.metrics[i].duration += dur
+			t.metrics[i].spans++
 			if desc != "" {
 				t.metrics[i].desc = desc
 			}
@@ -58,7 +62,7 @@ func (t *ServerTiming) Add(name string, dur time.Duration, desc string) {
 		}
 	}
 	if !t.fixed {
-		t.metrics = append(t.metrics, timingMetric{name, dur, desc})
+		t.metrics = append(t.metrics, timingMetric{name, dur, desc, 1})
 	}
 }
 func (t *ServerTiming) header() string {
@@ -132,11 +136,11 @@ func (w *timingResponse) Write(p []byte) (int, error) {
 	return w.body.Write(p)
 }
 func beginServerTiming(w http.ResponseWriter, r *http.Request, names string) (*timingResponse, *http.Request, func()) {
-	t := &ServerTiming{}
-	for _, name := range strings.Fields(names) {
-		t.Add(name, 0, "")
+	fields := strings.Fields(names)
+	t := &ServerTiming{metrics: make([]timingMetric, len(fields)), fixed: true}
+	for i, name := range fields {
+		t.metrics[i].name = name // declared with no span yet
 	}
-	t.fixed = true
 	start := t.Start()
 	out := &timingResponse{ResponseWriter: w}
 	return out, r.WithContext(context.WithValue(r.Context(), timingKey{}, t)), func() {
