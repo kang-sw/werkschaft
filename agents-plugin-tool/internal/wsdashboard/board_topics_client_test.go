@@ -15,6 +15,7 @@ function E(key, hash, text) {
 E.prototype.getAttribute = function(k) { return this.attrs[k] || null; };
 E.prototype.hasAttribute = function(k) { return k in this.attrs; };
 E.prototype.matches = function() { return false; };
+E.prototype.querySelector = function(sel) { return this.querySelectorAll(sel)[0] || null; };
 E.prototype.querySelectorAll = function() { return []; };
 E.prototype.cloneNode = function() { return new E(this.getAttribute("data-topic"),this.getAttribute("data-th"),this.text); };
 function section(k,h,text) { return '<section data-topic="'+k+'" data-th="'+h+'">'+text+'</section>'; }
@@ -42,7 +43,7 @@ func TestBoardTopicsClientSnapshots(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	src := dashboardFuncs(t, "topicKey", "topicSeen", "boardInputFull", "boardInputPatch", "boardNodes", "holdEcho", "morphBoard", "forgetOpen", "openKey", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft")
+	src := dashboardFuncs(t, "keepTopicHead", "topicKey", "topicSeen", "boardInputFull", "boardInputPatch", "boardNodes", "holdEcho", "morphBoard", "forgetOpen", "openKey", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft")
 	runNode(t, "board incremental snapshots", streamPageHarness(t)+boardTopicsClientDOM+src+`
 var base = boardInputFull(section("A","a1","A1")+section("B","b1","B1")+"<div>reply</div>");
 var one = boardInputPatch(base,delta("A","a2","A2",["A","B"]));

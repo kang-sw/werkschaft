@@ -577,6 +577,7 @@
       list[list.indexOf(g.n)] = g.old;
       ins[ins.indexOf(g.n)] = g.old;
     });
+    changed.forEach(function (c) { if (ins.indexOf(c.n) >= 0) keepTopicHead(c.old, c.n); });
     window.WsCards.settle(el, plan);
     frameKept(reuse);
     // Fetched older pages are absent from the capped server snapshot.
