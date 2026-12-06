@@ -7,9 +7,16 @@ const switcher = process.env.HUD_SWITCH;
 const mockup = process.env.HUD_MOCKUP;
 const shots = process.env.HUD_SHOTS;
 
-async function openSession(b, scenario, { width = 1280, height = 840, scheme = 'dark' } = {}) {
+async function openSession(b, scenario, { width = 1280, height = 840, scheme = 'dark', captureStreams = false } = {}) {
   if (scenario) await fetch(`${switcher}?s=${scenario}`);
   const ctx = await b.newContext({ viewport: { width, height }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'ko-KR' });
+  if (captureStreams) await ctx.addInitScript(() => {
+    const NativeWebSocket = window.WebSocket;
+    window.hudFixtureSockets = [];
+    window.WebSocket = class extends NativeWebSocket {
+      constructor(...args) { super(...args); window.hudFixtureSockets.push(this); }
+    };
+  });
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
   const tab = await ctx.newPage();
   const errors = [];
@@ -143,7 +150,12 @@ async function checkKeyedRebuild(frame) {
 }
 
 async function checkTierOverflow(b) {
-      const { ctx, tab, frame, errors } = await openSession(b, 'depth', { width: 420, scheme: 'dark' });
+      const { ctx, tab, frame, errors } = await openSession(b, 'depth', { width: 420, scheme: 'dark', captureStreams: true });
+      // Freeze live region replacement while testing synthetic keyed data.
+      await frame.evaluate(async () => {
+        window.hudFixtureSockets.forEach(socket => { socket.onmessage = () => {}; });
+        for (let phase = 0; phase < 4; phase++) await new Promise(requestAnimationFrame);
+      });
       const narrow = await frame.evaluate(() => {
         const roots = document.querySelector('#agcompact .hud-roots');
         const kids = document.querySelector('#agcompact .tree-kids');
@@ -204,6 +216,67 @@ async function checkTierOverflow(b) {
           if (c.state === 'idle') assert.equal(c.opacity, '0.42');
         }
       }
+      // Two boundary siblings exercise the spill that a single tile misses.
+      for (const width of [1280, 420]) {
+        await tab.setViewportSize({ width, height: 840 });
+        for (const theme of ['dark', 'light']) {
+          await chooseTheme(tab, frame, theme);
+          const geometry = await frame.evaluate(async () => {
+            const motion = document.createElement("style");
+            motion.textContent = "#agisland, #agcompact, #agcompact * { transition: none !important; }";
+            document.head.appendChild(motion);
+            const tree = document.getElementById('r-tree');
+            const carrier = tree.querySelector('.ag-hud-data');
+            const data = JSON.parse(carrier.textContent);
+            let siblings, target;
+            const walk = nodes => nodes.forEach(n => { if (n.overflow) { siblings = nodes; target = n; } walk(n.children || []); });
+            walk(data.roots);
+            const right = structuredClone(target), left = structuredClone(target);
+            right.id = 'tier-overflow-right'; left.id = 'tier-overflow-left';
+            siblings.splice(0, siblings.length, left, right);
+            const results = [];
+            const rect = e => e.getBoundingClientRect();
+            const disjoint = (a, b, halo = 0) => a.right + halo <= b.left || b.right + halo <= a.left || a.bottom + halo <= b.top || b.bottom + halo <= a.top;
+            for (const state of ['failed', 'permission']) {
+              for (const both of [false, true]) {
+                left.state = state; right.state = state;
+                left.overflow = both ? 123 : 0; right.overflow = 123;
+                left.tierRank = right.tierRank = 'xlarge';
+                carrier.textContent = JSON.stringify(data);
+                window.wsHud.project(tree, document.getElementById('agcompact'), document.getElementById('agidle'), document.getElementById('agpop'), () => {});
+                // ResizeObserver and the shared read/write scheduler resize the
+                // strip after reconciliation; observe their completed frame phases.
+                for (let phase = 0; phase < 4; phase++) await new Promise(requestAnimationFrame);
+                const buttons = [left, right].map(n => document.querySelector(`#agcompact .hud-node[data-id="${n.id}"]`));
+                buttons.forEach(btn => { btn.style.transition = 'none'; });
+                const pills = buttons.map(btn => btn.parentElement.querySelector('.hud-overflow')).filter(Boolean);
+                const controls = buttons.flatMap(btn => [btn.querySelector('.hud-tier-insignia'), btn.querySelector('.hud-badge'), btn.parentElement.querySelector('.hud-close')]).filter(Boolean);
+                const clear = pills.every(pill => controls.every(control => disjoint(rect(pill), rect(control), 3)));
+                const siblingsClear = pills.length < 2 || disjoint(rect(pills[0]), rect(pills[1]), 3);
+                const visible = pills.every(pill => {
+                  const r = rect(pill);
+                  // Check every clipping ancestor, including the horizontal scroll well.
+                  for (let ancestor = pill.parentElement; ancestor; ancestor = ancestor.parentElement) {
+                    const style = getComputedStyle(ancestor), a = rect(ancestor);
+                    if (/(auto|scroll|hidden|clip)/.test(style.overflowX) && (r.left - 1.5 < a.left || r.right + 1.5 > a.right)) return false;
+                    if (/(auto|scroll|hidden|clip)/.test(style.overflowY) && (r.top - 1.5 < a.top || r.bottom + 1.5 > a.bottom)) return false;
+                  }
+                  const strip = rect(document.querySelector('#agcompact .hud-tree-scroll'));
+                  return r.top >= strip.top && r.bottom + 1.5 <= strip.bottom;
+                });
+                const gap = getComputedStyle(buttons[0].closest('.tree-kids')).gap;
+                results.push({ state, both, clear, siblingsClear, visible, gap });
+              }
+            }
+            motion.remove();
+            return results;
+          });
+          for (const g of geometry) {
+            assert(g.clear && g.siblingsClear && g.visible, `${width}/${theme} adjacent overflow collision or clipping: ${JSON.stringify(g)}`);
+            assert.equal(g.gap, width === 420 ? '5px' : '6px');
+          }
+        }
+      }
       if (shots) await tab.screenshot({ path: `${shots}/narrow-depth4-dark.png` });
       assert.deepEqual(errors, []);
       await ctx.close();
@@ -214,7 +287,7 @@ async function checkTierOverflow(b) {
   try {
     if (process.env.HUD_TIER_ONLY === '1') {
       await checkTierOverflow(b);
-      console.log('HUD tier overflow browser acceptance ok: 30 theme/state/rank combinations');
+      console.log('HUD tier overflow browser acceptance ok: 30 theme/state/rank combinations plus 16 adjacent sibling scenarios');
       return;
     }
 
