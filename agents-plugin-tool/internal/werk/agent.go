@@ -1352,6 +1352,9 @@ func (a *Agent) invoke(ctx context.Context, tools map[string]toolEntry, c functi
 		if tool == "" {
 			tool = canonicalExecLaunch(e.ws)
 		}
+		if e.ws == "do" {
+			tool = "do"
+		}
 		if tool != "" {
 			end, err := a.beginMutationCall(ctx, c.CallID, tool, args, c.reask, explicit)
 			if err != nil {

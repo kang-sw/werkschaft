@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsfs"
@@ -40,6 +41,8 @@ type activeMutationCall struct {
 	id, tool                                           string
 	args                                               map[string]any
 	recorded, reask, approving, explicit, execAdmitted bool
+	// On do calls, explicit holds the operator grant for the whole script.
+	innerRecorded map[string]bool
 }
 
 func (a *Agent) beginMutationCall(ctx context.Context, id, tool string, raw json.RawMessage, reask, explicit bool) (func(), error) {
@@ -60,6 +63,14 @@ func (a *Agent) beginMutationCall(ctx context.Context, id, tool string, raw json
 	}, nil
 }
 
+// matchesInnerFileCall is checked under mutationMu. Inner exec launches keep
+// the direct call's exact-match validation.
+func (active *activeMutationCall) matchesInnerFileCall(id, tool string, outer *wsfs.FileCallOuter) bool {
+	return active != nil && active.tool == "do" && outer != nil && outer.Seq > 0 &&
+		active.id == outer.ID && id == outer.ID+"#"+strconv.Itoa(outer.Seq) &&
+		canonicalFileTool(tool) != "" && !active.innerRecorded[id] && !active.approving && active.ctx.Err() == nil
+}
+
 // ApproveFileCall obtains or confirms the operator grant for the active
 // scoped call before MCP enters its permission admission guard.
 func (a *Agent) ApproveFileCall(ctx context.Context, call wsfs.FileCall) error {
@@ -75,8 +86,12 @@ func (a *Agent) ApproveFileCall(ctx context.Context, call wsfs.FileCall) error {
 	}
 	a.mutationMu.Lock()
 	active := a.mutationCall
-	if active == nil || active.id != call.ID || active.tool != call.Tool || !reflect.DeepEqual(active.args, args) ||
-		active.recorded || active.approving || active.ctx.Err() != nil {
+	matches := active.matchesInnerFileCall(call.ID, call.Tool, call.Outer)
+	if call.Outer == nil {
+		matches = active != nil && active.id == call.ID && active.tool == call.Tool && reflect.DeepEqual(active.args, args) &&
+			!active.recorded && !active.approving && active.ctx.Err() == nil
+	}
+	if !matches {
 		a.mutationMu.Unlock()
 		return errors.New("no matching file call is waiting for approval")
 	}
@@ -87,7 +102,15 @@ func (a *Agent) ApproveFileCall(ctx context.Context, call wsfs.FileCall) error {
 	active.approving = true
 	a.mutationMu.Unlock()
 
-	explicit, err := a.permitMutation(ctx, functionCall{CallID: call.ID, reask: active.reask}, call.Tool, call.Arguments, true)
+	preview := call.Arguments
+	reask := active.reask
+	if call.Outer != nil {
+		preview, _ = json.Marshal(map[string]any{"script": call.Outer.Script, "tool": call.Tool, "arguments": args})
+		// Inner approval is never replayed: replaying the outer script could
+		// repeat effects from before this write reached its approval gate.
+		reask = false
+	}
+	explicit, err := a.permitMutation(ctx, functionCall{CallID: call.ID, reask: reask}, call.Tool, preview, true)
 	a.mutationMu.Lock()
 	defer a.mutationMu.Unlock()
 	active.approving = false
@@ -102,19 +125,19 @@ func (a *Agent) ApproveFileCall(ctx context.Context, call wsfs.FileCall) error {
 }
 
 // RecordFileCall is called from the authenticated MCP handler while it
-// holds the target. It accepts one intent for the active model call.
+// holds the target. It accepts one intent per direct or inner file call.
 func (a *Agent) RecordFileCall(ctx context.Context, call wsfs.FileCall) error {
-	return a.recordMutation(ctx, call.ID, call.Tool, call.Arguments, fileIntentLine{K: "file_intent", CallID: call.ID, Intent: &call.Intent}, call.Authority)
+	return a.recordMutation(ctx, call.ID, call.Tool, call.Arguments, fileIntentLine{K: "file_intent", CallID: call.ID, Intent: &call.Intent}, call.Authority, call.Outer)
 }
 
 func (a *Agent) RecordExecLaunch(ctx context.Context, call execjob.ModelLaunch) error {
 	if call.JobID == "" || canonicalExecLaunch(call.Tool) == "" {
 		return errors.New("the exec launch needs a hosted job")
 	}
-	return a.recordMutation(ctx, call.ID, call.Tool, call.Arguments, execJobLine{K: "exec_job", CallID: call.ID, JobID: call.JobID}, "")
+	return a.recordMutation(ctx, call.ID, call.Tool, call.Arguments, execJobLine{K: "exec_job", CallID: call.ID, JobID: call.JobID}, "", nil)
 }
 
-func (a *Agent) recordMutation(ctx context.Context, id, tool string, raw json.RawMessage, row any, fileAuthority wsfs.Authority) error {
+func (a *Agent) recordMutation(ctx context.Context, id, tool string, raw json.RawMessage, row any, fileAuthority wsfs.Authority, outer *wsfs.FileCallOuter) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -124,8 +147,12 @@ func (a *Agent) recordMutation(ctx context.Context, id, tool string, raw json.Ra
 	}
 	a.mutationMu.Lock()
 	active := a.mutationCall
-	if active == nil || active.id != id || active.tool != tool || !reflect.DeepEqual(active.args, args) || active.recorded || active.approving ||
-		(a.cfg.Approve != nil && canonicalExecLaunch(tool) != "" && !active.execAdmitted) {
+	matches := active.matchesInnerFileCall(id, tool, outer)
+	if outer == nil {
+		matches = active != nil && active.id == id && active.tool == tool && reflect.DeepEqual(active.args, args) && !active.recorded && !active.approving &&
+			(a.cfg.Approve == nil || canonicalExecLaunch(tool) == "" || active.execAdmitted)
+	}
+	if !matches {
 		a.mutationMu.Unlock()
 		return errors.New("no matching unrecorded mutation is active")
 	}
@@ -137,7 +164,14 @@ func (a *Agent) recordMutation(ctx context.Context, id, tool string, raw json.Ra
 		a.mutationMu.Unlock()
 		return errors.New("the scoped file call needs operator approval")
 	}
-	active.recorded = true
+	if outer != nil {
+		if active.innerRecorded == nil {
+			active.innerRecorded = make(map[string]bool)
+		}
+		active.innerRecorded[id] = true
+	} else {
+		active.recorded = true
+	}
 	err := a.log.addBarrier(row)
 	a.mutationMu.Unlock()
 	if err != nil {
