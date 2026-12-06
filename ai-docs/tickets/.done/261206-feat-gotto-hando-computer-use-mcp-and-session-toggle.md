@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 93dbaeed8b835184
 sage-review-design-reviewed: 93dbaeed8b835184
+completed: 2026-12-06
 ---
 
 # gotto-hando Computer Use passthrough MCP, per-lead toggle, and hybrid distribution
@@ -482,6 +483,81 @@ Deliver end-to-end Computer Use usable immediately on machines with a local
   `E_CANCELED` with `releaseAll` lines.
 - `wsi18n` locale parity tests across all 11 tables and `GOOS=windows go vet`.
 
+
+### Result (f4a8290a1) - 2026-12-06
+
+Implemented both authorized phases on `impl/develop/suds-hash-hardy`, based on
+`17b53ffde17c8bf4ff9bc9ab77630e9947f7130b`.
+
+- Added the persisted lead-only opt-in, trusted launch/rejoin snapshot, live
+  direct and Code Mode gates, external-host read-only refusal, OFF cancellation,
+  close cleanup, and live three-line ambient pointer. Child creation, malformed
+  child grants, and Codex worker preapproval never expose Computer Use.
+- Added the generated passthrough tool and direct discovery seam, local-only
+  argv validation, serialized process manager, stdin EOF cancellation with
+  bounded hard-kill fallback, deadline/budget handling, partial stream tails,
+  bounded PNG attachments, capture pruning, and cached readiness diagnostics.
+- Added the local composer command, read-only menu note, global path setting,
+  and translations across all 11 locales. Real Chromium acceptance caught and
+  verified the fix for lazy Settings module strings missing from its i18n
+  payload (`0c6a8a454`).
+- Kept the T0 design: existing unknown-member Record codec at
+  `internal/wsagent/record.go:319-370` retains desired/snapshot fields through
+  an older writer; `TestComputerUseT0OldWriterRetainsDesiredAndSnapshot`
+  proves recovery. The hello capability is trusted-only (`json:"-"`), and
+  generic `readOnlyAuthority()` is unchanged.
+- Moved existing registry/catalog/Record helpers unchanged into adjacent files
+  to keep touched authored code below 40,960 bytes. All authored code is LF-only;
+  existing large locale tables, generated tool code, and the existing wire
+  snapshot retain their established formats.
+
+Verification (all commands from `agents-plugin-tool/` unless noted):
+
+- PASS: complete affected MCP selectors
+  `Test(ToolCatalog|ToolsGolden|ToolsGenerated|ComputerUse|DashboardSettingsUICatalog|ConvHistory|ExtChat|CodeMode|CodeSurface|ExecDirect)`.
+- PASS: complete related session selectors
+  `Test(ComputerUse|ConvHistoryAccess|RecordConvHistoryAccess|ExtChat|DashboardControl|TurnInputAmbient|WorkflowLanguage|HostedLeadAmbient)`;
+  `TestCodexWorkerLaunchAuthorityAndApproval` also passes after correcting a
+  proven stale baseline assertion for the already-present `fs.edit/fs.write`
+  worker grants (`274924f6e`).
+- PASS: `go test -count=1 -race ./internal/mcp ./internal/wsagent -run '^TestComputerUse'`;
+  full `wscomputeruse` package and its full race suite.
+- PASS: targeted dashboard/config/Settings locale payload tests, and
+  `WS_PLAYWRIGHT_MODULE=/private/tmp/alarm-popup-browser/node_modules/playwright go test -count=1 -v ./internal/wsdashboard -run '^TestComputerUseBrowserAcceptance$'`
+  (six real UI/HTTP/module acceptance groups, no browser script errors).
+- PASS: frontend `npm run build && npm run verify && node build.mjs --check`
+  (33 bundles, 1,775 passed, 3 skipped); full
+  `go test -count=1 ./internal/wsi18n`; final
+  `GOOS=windows GOARCH=amd64 go vet ./...`.
+- Broad diagnostic sweeps were not claimed clean: the full MCP run reached its
+  existing 10-minute package timeout during unrelated tracker/merge work.
+  Its concrete stale tool/transfer inventories were corrected and their full
+  affected families passed. The broad wsagent run's sole stale worker assertion
+  was fixed and passed its focused rerun. No repeated broad sweep was needed.
+
+Published prerequisite evidence was checked against v0.2.1, commit
+`5565881ef7c2e232f9b0b942b36d4fe59a510990`: downloaded arm64 bytes matched
+`5728b3ca10d8952c79903d51b7c943b8e755c0cdd8e5fd688bd6262a85218b05`;
+release SHA256SUMS and the help's cancellation/deadline/streaming contract
+matched the supplied evidence. Native `local qinfo` reported
+`session=locked desktop=0,0 0x0 displays=0` with permissions present;
+`local cap` returned exit 4 `E_SESSION`. Unlocked macOS capture and
+mid-sleep GUI releaseAll acceptance are environment-unavailable, explicitly
+accepted for closure by the lead on 2026-12-06 at 12:13:48Z. Deterministic
+running/queued OFF, EOF cleanup, partial output, and image tests passed.
+
+Independent exact-base `code-review-lite` report:
+`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/6491dcad-01-findings.md`.
+It found no Critical or Minor findings and one Important cached-install issue,
+resolved in Phase 2 below. The review included the Windows guide and the
+Settings translation repair. The reviewer could not execute tests under its
+read-only tool policy; implementation verification above supplies execution
+evidence. No second review pass was run, per the lite one-pass protocol.
+
+Omitted: the unrelated full Chromium sweep; unlocked native desktop acceptance
+and corporate Windows AV dogfood (environment unavailable). No linked visual
+reference required comparison.
+
 ### Phase 2: Hybrid HTTPS + SHA256SUMS auto-download and mirror override
 
 Build on Phase 1's landed local-override and binary-resolution seam to enable
@@ -508,3 +584,56 @@ releases:
   succeed, embedded-digest and `SHA256SUMS` mismatch rejection, atomic cache staging under `<cache>/tools/gotto-hando/<ver>/`,
   custom mirror override, and local-path precedence over auto-download.
 - Settings UI & `wsi18n` 11-locale checks and `GOOS=windows go vet`.
+
+### Result (f4a8290a1) - 2026-12-06
+
+- Added the pinned 0.2.1 managed installer with all three supplied platform
+  digests, HTTPS checks on every redirect hop, fetched SHA256SUMS plus embedded
+  digest verification, same-filesystem staging, version pruning, bounded
+  first-enable preparation, and explicit install/status/version HTTP and UI.
+  Local override/cache/PATH precedence remains authoritative, including invalid
+  overrides. Default installers and release archives do not bundle gotto-hando.
+- Added the global-only mirror setting and all 11 locale strings. Both new
+  executable-selection settings are explicitly excluded from config transfer;
+  a separate read-only caller audit established that neither is exported or
+  importable (`f4a8290a1`).
+- Fixed the lite review's sole Important finding in `bcf0e61f0`: existing
+  cached bytes must match the embedded digest before Install reports success.
+  Verified bytes with lost execute permission are repaired without download.
+  Damaged caches use fully verified staging plus a Windows-safe directory swap
+  and rollback; lock failures retain the original and report a recovery path.
+- Added Windows operations guidance in
+  `ai-docs/manuals/gotto-hando-windows.md`, explicitly distinguishing suggested
+  corporate review steps from unperformed SmartScreen/AhnLab V3 validation.
+
+Verification:
+
+- PASS: `go test -count=1 ./internal/wsconfigservice ./internal/wscomputeruse ./internal/wsconfig ./internal/wsi18n ./internal/wstestutil`.
+- PASS: complete `Test(Transfer|ConfigTransfer|ComputerUse|ToolCatalog|ToolsGolden|ToolsGenerated|DashboardSettingsUICatalog)`
+  families across `wsconfigservice` and `mcp`.
+- PASS: full installer/package tests; affected installer/publication race tests,
+  including corrupt/truncated/empty cache repair, no-download permission repair,
+  failed-download preservation, publish failure rollback, and locked rollback.
+- PASS: `TestRuntimeCapabilitiesCommandReportsWsflowContractSurface` after
+  synchronizing the additive runtime inventory; the initial full command suite
+  had only that manifest mismatch. Full `wspackage` tests passed.
+- PASS (repository root): `python3 -m unittest discover -s agents-plugin-wsflow/tests -p test_wsflow_runtime_contract.py`
+  (3 tests); package asset generation and `--check`.
+- PASS: the frontend, all-locale, real Chromium Settings install/override
+  acceptance, and final full Windows vet checks listed in Phase 1.
+- PASS: final diff whitespace/LF/file-size audit and zero newly added
+  `time.Sleep`/`time.After` calls in Go tests.
+
+Review resolution: the sole Important finding in the Phase 1 linked report is
+fixed and regression-tested; no Critical/Important findings remain unresolved.
+No re-review was performed under the routed lite protocol.
+
+The Route Facts housekeeping retained the upstream evidence verbatim.
+`ws/tickets.verify` reports `OK=true` with no Findings and a nonblocking
+`sage-review-freshness` advisory. The lead accepted that advisory without a
+restamp on 2026-12-06 at 12:18:54Z because the pre-Result ticket diff was only
+the authorized mechanical evidence-row relocation.
+
+Omitted: corporate Windows native execution/SmartScreen/AhnLab validation and
+unlocked macOS GUI acceptance, as documented above. No implementation
+deliverable is omitted.
