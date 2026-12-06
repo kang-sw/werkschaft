@@ -132,7 +132,7 @@ var (
 		"": true, "global": true, "project": true, "repo": true, "session": true,
 	}
 	allowedUISettingsSection = map[string]bool{
-		"": true, "workflow": true, "agents": true, "tier_routing": true, "account": true, "voice": true,
+		"": true, "workflow": true, "agents": true, "tiers": true, "tier_routing": true, "account": true, "voice": true,
 		"appearance": true, "compaction": true, "adapters": true, "companion": true, "companion_avatars": true, "companion_soul": true,
 		"execution": true, "review": true, "hosted": true, "extensions": true, "profiles": true, "prompts": true,
 	}

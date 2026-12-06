@@ -73,6 +73,11 @@ const [base, p1, w1, s1] = process.argv.slice(2);
     assert.equal((await frameUrl()).searchParams.has('section'), false, 'default tab names no section');
     const len = await histLen();
     await (await frameHandle()).evaluate(() => { window.__sectionMark = 'same-document'; });
+    for (const section of ['tiers', 'agents']) {
+      await tab(section).click();
+      await shows('global', section, section + ' standalone tab');
+      if (section === 'agents') assert.equal(await frame().locator('.tier-group').count(), 0);
+    }
     await tab('tier_routing').click();
     await shows('global', 'tier_routing', 'tier_routing tab');
     assert.equal(await (await frameHandle()).evaluate(() => window.__sectionMark), 'same-document', 'tab select did not reload the frame');

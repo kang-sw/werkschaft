@@ -90,7 +90,7 @@ const CHOICES = {
     async function setTheme(theme) {
       await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }]);
       await page.goto(base + '/settings');
-      await frame().locator('[data-settings-section=agents]').click();
+      await frame().locator('[data-settings-section=tiers]').click();
       await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
     }
 
@@ -112,7 +112,7 @@ const CHOICES = {
     async function closeBundle() {
       await frame().locator('[data-tier-inspector] .close').click();
       await frame().locator('[data-tier-inspector]').waitFor({ state: 'detached' });
-      await frame().locator('[data-settings-section=agents]').click();
+      await frame().locator('[data-settings-section=tiers]').click();
       await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
     }
 
@@ -128,7 +128,7 @@ const CHOICES = {
     if (mode && mode.startsWith('legacy-')) {
       await context.addCookies([{ name: 'ws_dashboard_theme', value: 'dark', url: base }]);
       await page.goto(legacySettingsURL);
-      await frame().locator('[data-settings-section=agents]').click();
+      await frame().locator('[data-settings-section=tiers]').click();
       await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
       const banner = frame().locator('[data-settings-tier-legacy="1"]');
       const clearBtn = frame().locator('[data-settings-tier-legacy-clear="1"]');
@@ -146,7 +146,7 @@ const CHOICES = {
         await banner.waitFor({ state: 'detached' });
         if (shots) await page.screenshot({ path: shot('02-settings-banner-project-only-cleared.png') });
         await page.goto(legacySettingsURL);
-        await frame().locator('[data-settings-section=agents]').click();
+        await frame().locator('[data-settings-section=tiers]').click();
         await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
         assert.equal(await banner.count(), 0, 'Project-only legacy banner stays gone after reload');
       } else if (mode === 'legacy-mixed') {
@@ -161,23 +161,23 @@ const CHOICES = {
         await banner.waitFor({ state: 'detached' });
         if (shots) await page.screenshot({ path: shot('04-settings-banner-mixed-scopes-cleared.png') });
         await page.goto(legacySettingsURL);
-        await frame().locator('[data-settings-section=agents]').click();
+        await frame().locator('[data-settings-section=tiers]').click();
         await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
         assert.equal(await banner.count(), 0, 'mixed Global+Project legacy banner stays gone after reload');
       } else if (mode === 'legacy-global-and-builtin') {
         await frame().locator('[data-settings-scope=builtin]').click();
         await frame().locator('.builtin-banner').waitFor();
-        await frame().locator('[data-settings-section=agents]').click();
+        await frame().locator('[data-settings-section=tiers]').click();
         await banner.waitFor({ state: 'visible' });
         assert.equal(await clearBtn.isDisabled(), true, 'builtin scope keeps legacy cleanup button disabled');
         await frame().locator('[data-settings-scope=global]').click();
-        await frame().locator('[data-settings-section=agents]').click();
+        await frame().locator('[data-settings-section=tiers]').click();
         await banner.waitFor({ state: 'visible' });
         assert.equal(await clearBtn.isDisabled(), false, 'global-only legacy cleanup button is enabled');
         await clearBtn.click();
         await banner.waitFor({ state: 'detached' });
         await page.goto(legacySettingsURL);
-        await frame().locator('[data-settings-section=agents]').click();
+        await frame().locator('[data-settings-section=tiers]').click();
         await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
         assert.equal(await banner.count(), 0, 'global-only legacy banner stays gone after reload');
       }
@@ -438,7 +438,7 @@ const CHOICES = {
     // 3. Builtin (read-only) parity: inputs and chevron buttons disabled, never opens
     await frame().locator('[data-settings-scope=builtin]').click();
     await frame().locator('.builtin-banner').waitFor();
-    await frame().locator('[data-settings-section=agents]').click();
+    await frame().locator('[data-settings-section=tiers]').click();
     const roRow = frame().locator('tbody.tier-entry[data-settings-tier=medium]');
     assert.equal(await roRow.locator('input.scb-inp').nth(1).isDisabled(), true);
     assert.equal(await roRow.locator('.scb-btn').nth(1).isDisabled(), true);
@@ -465,7 +465,7 @@ const CHOICES = {
 
     await context.addCookies([{ name: 'ws_dashboard_theme', value: 'dark', url: base }]);
     await page.goto(base + '/settings');
-    await frame().locator('[data-settings-section=agents]').click();
+    await frame().locator('[data-settings-section=tiers]').click();
     await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
 
     async function assertStageGeometry(rootLocator, vw, vh, label) {
@@ -531,8 +531,8 @@ const CHOICES = {
 
     // Verify navigating to /settings?scope=global&frame=1 redirects to shell and keeps .stage centered/capped at 2560x1080.
     await page.goto(base + '/settings?scope=global&frame=1');
-    await frame().locator('[data-settings-section=agents]').waitFor();
-    await frame().locator('[data-settings-section=agents]').click();
+    await frame().locator('[data-settings-section=tiers]').waitFor();
+    await frame().locator('[data-settings-section=tiers]').click();
     await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
     await assertStageGeometry(frame().locator('body'), 2560, 1080, 'frame-redirected 2560x1080');
 

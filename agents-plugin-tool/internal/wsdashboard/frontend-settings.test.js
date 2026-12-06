@@ -1651,7 +1651,7 @@ test("tier routing is its own settings page with the graph editor above the expo
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
   const source = read("dashboard-settings.js");
-  assert.match(source, /var sections = \["workflow", "execution", "compaction", "review", "prompts", "appearance", "agents", "tier_routing", "account",/);
+  assert.match(source, /var sections = \["workflow", "execution", "compaction", "review", "prompts", "appearance", "tiers", "tier_routing", "agents", "account",/);
   const keys = [
     "js.settings.section.tier_routing",
     "js.settings.section_note.tier_routing",
@@ -1823,7 +1823,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
   // Unset: no banner, no aliases row on any page, and the page order holds.
   const unset = await mount({ aliases: undefined });
   const order = unset.sectionsNav.querySelectorAll("[data-settings-section]").map(b => b.dataset.settingsSection);
-  assert.equal(order[order.indexOf("agents") + 1], "tier_routing");
+  assert.equal(order[order.indexOf("tiers") + 1], "tier_routing");
   unset.open("tier_routing");
   assert.deepEqual(unset.rowKeys(), ["agent.tier_routing_expose", "agent.tier_routing_guidance", "agent.reject_bare_spawn_tier"]);
   assert.ok(unset.content.querySelector("[data-tier-routing-editor]"), "the graph editor renders above the knobs");

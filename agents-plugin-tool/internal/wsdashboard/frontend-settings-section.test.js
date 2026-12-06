@@ -244,3 +244,62 @@ test("legacy profiles URL opens execution and carries the canonical section into
   assert.equal(m.win.testSelection.section, "execution");
   assert.equal(new URL(m.win.testScopeHref("global"), origin).searchParams.get("section"), "execution");
 });
+
+for (const section of ["tiers", "agents", "tier_routing"]) {
+  test(`settings deep link preserves ${section}`, () => {
+    const shell = loadShell({}, {});
+    assert.equal(shell.settingsHref("global", "", "", "", section), `/settings?scope=global&section=${section}`);
+  });
+}
+test("only the tier matrix belongs to tiers and every locale names both sections", () => {
+  const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  assert.deepEqual(catalog.filter(s => s.section === "tiers").map(s => s.key), ["agents.tier"]);
+  for (const locale of fs.readdirSync(path.join(__dirname, "..", "wsi18n", "tables"))) {
+    if (!locale.endsWith(".json")) continue;
+    const table = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wsi18n", "tables", locale), "utf8"));
+    for (const section of ["tiers", "agents"]) {
+      assert.ok(table[`js.settings.section.${section}`], locale);
+      assert.ok(table[`js.settings.section_note.${section}`], locale);
+    }
+  }
+});
+
+for (const provider of ["openai", "openrouter", "local"]) {
+  test(`Account ${provider} model link retains provider highlighting and focuses its tier row`, () => {
+    const source = read("dashboard-settings.js");
+    const select = source.match(/  function selectSection\(name, provider\) \{[\s\S]*?\n  \}/)[0];
+    const show = source.match(/  function showTiers\(provider\) \{[\s\S]*?\n  \}/)[0];
+    const link = read("dashboard-settings-account-runtime.js").match(new RegExp('onModelLink: (\\(\\) => showTiers\\("' + provider + '"\\))'))[1];
+    const sync = read("dashboard-settings-tier-matrix.js").match(/        function syncProvider\(\) \{([\s\S]*?)\n        \}/)[1];
+    const {doc} = createFakeDOM();
+    const row = doc.createElement("tr"), tab = doc.createElement("button");
+    let focused = null;
+    row.focus = () => { focused = row; };
+    tab.focus = () => { focused = tab; };
+    row.scrollIntoView = tab.scrollIntoView = () => {};
+    const modelProvider = provider === "local" ? "local/test-endpoint" : provider;
+    const state = {
+      activeSection: "account", focusedTierProvider: "", filter: "overridden",
+      search: {value: "old search"}, buckets: new Map(), selection: {},
+      view: {classList: {toggle() {}}, querySelector: () => ({querySelectorAll: () => []}), querySelectorAll: () => []},
+      content: {querySelector: selector => selector === "tr.account-focus" ? (row.classList.contains("account-focus") ? row : null) : tab},
+      account: {closeEditors() {}}, voice: null, appearancePanel: null,
+      sectionVisible: () => true, searchUI: {query: () => ""}, isMachineSection: () => false,
+      window: {WsShell: {settingsSelect() {}}}, send() {}, renderHeader() {}, probeCompanionAttention() {},
+      row, remedy: {dataset: {}}, ctx: {syncAccountRemedy() {}}, value: {provider: modelProvider},
+      inputs: [{value: "werk"}, {value: "test-model"}],
+      cb: {modelSelection: () => ({model: "test-model", provider: modelProvider})}
+    };
+    const sandbox = vm.createContext(state);
+    state.getFocusedTierProvider = () => state.focusedTierProvider;
+    state.renderContent = () => vm.runInContext(sync, sandbox);
+    vm.runInContext(select + "\n" + show + "\n(" + link + ")()", sandbox);
+    assert.equal(state.activeSection, "tiers");
+    assert.equal(state.focusedTierProvider, provider);
+    assert.equal(state.buckets.get("agents.tier"), "werk");
+    assert.ok(row.classList.contains("account-focus"));
+    assert.equal(focused, row, "focus lands on matching provider row rather than bucket tab");
+    vm.runInContext('selectSection("agents")', sandbox);
+    assert.equal(state.focusedTierProvider, "", "leaving tiers clears provider focus");
+  });
+}
