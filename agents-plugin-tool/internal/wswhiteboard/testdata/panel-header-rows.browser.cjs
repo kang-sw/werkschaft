@@ -561,6 +561,26 @@ async function assertPointerGeometry(page) {
       await assertStickyPanel(page, sc.name);
       await assertInvariantScroll(page, sc.name);
       if (sc.name === 'wide-light-1280') await assertPanelMeasurementCost(page);
+      if (sc.width === 360) {
+        const geometry = await page.locator('#p2').evaluate(panel => {
+          const topic = panel.closest('section.topic').getAttribute('data-topic');
+          const key = 'panel:' + topic + ':p2';
+          WsBoardNotes.set(key, {text: 'Long panel note '.repeat(12)});
+          WsBoardNotes.syncPills(document);
+          const sum = panel.querySelector('summary'), bounds = sum.getBoundingClientRect();
+          const controls = Array.from(sum.querySelectorAll('.ppin,.d-max,.pfmention,.pflink'))
+            .map(el => el.getBoundingClientRect()).filter(r => r.width && r.height);
+          const pill = sum.querySelector('.bpc-pending-pill').getBoundingClientRect();
+          return {
+            overflow: sum.scrollWidth > sum.clientWidth + 1,
+            pillFits: pill.left >= bounds.left && pill.right <= bounds.right + 1,
+            controlsFit: controls.every(r => r.left >= bounds.left && r.right <= bounds.right + 1),
+            noOverlap: controls.every((r,i) => controls.slice(i+1).every(o => r.right <= o.left || o.right <= r.left || r.bottom <= o.top || o.bottom <= r.top))
+          };
+        });
+        assert.deepEqual(geometry, {overflow:false,pillFits:true,controlsFit:true,noOverlap:true}, sc.name + ': long panel note fits narrow card and preserves controls');
+      }
+
 
       if (shotsDir) {
         await page.mouse.move(0, 0);

@@ -399,3 +399,15 @@ details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
   .history-gap[data-loading] .gap-gutter::after,
   .entry-body[data-lazy][data-loading]::before { animation-play-state: paused !important; }
 }
+
+/* Panel notes get a shrinkable row outside the fixed action icon group. */
+.entry-panel > summary > [data-panel-note-slot] {
+  grid-column: 2 / -1;
+  grid-row: 3;
+  max-width: 100%;
+}
+.entry-panel > summary.wb-panel-stuck > [data-panel-note-slot] {
+  order: 2;
+  flex: 0 1 25%;
+  max-width: 25%;
+}
