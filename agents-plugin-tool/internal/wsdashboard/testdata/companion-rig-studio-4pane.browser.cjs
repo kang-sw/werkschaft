@@ -316,8 +316,23 @@ async function checklist(page) {
     assert.equal(await page.locator('#studioChatToggle').getAttribute('aria-pressed'),'true');
     console.log('PASS 4 panes: 1440/1120 timeline, calibration laptop/phone/badge, SM; resize/collapse/prop preview');
 
-    // Trusted clicks in the real conversation frame traverse the generic action bridge.
+    // Seed a real look cue through the editor: SoT mode reflects the selected cue,
+    // while the v1 head-pose conversion supplies only FK bone cues. Keep earlier
+    // conversion, deck and capture phases on their original shared fixture.
     await tab(page,'timeline');
+    await page.locator('[data-deck-key="'+key+'"]').click();
+    await page.waitForFunction(key => window.WsRigStudio.getState().selectedKey===key,key);
+    await page.locator('#btnDrawerMore').click();
+    await page.locator('#v2SourceBtn').click();
+    const source = JSON.parse(await page.locator('#v2SourceArea').inputValue());
+    const nextGroup = source.steps.findIndex(step => step[0]==='at' && step[1]>0.5);
+    source.steps.splice(nextGroup<0 ? source.steps.length : nextGroup,0,['at',0.5],['look',['dir',0,0]]);
+    await page.locator('#v2SourceArea').fill(JSON.stringify(source));
+    await page.locator('#v2SourceApply').click();
+    await page.waitForFunction(() => window.WsCompanion._rigStudio.getSelectedItem().clip.steps.some(step => step[0]==='look'));
+    await page.keyboard.press('Escape');
+
+    // Trusted clicks in the real conversation frame traverse the generic action bridge.
     await page.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
     const chat = page.frameLocator('#studioChat');
     await chat.locator('span.wsact[data-ws-act="studio.clip.focus"]').first().waitFor();

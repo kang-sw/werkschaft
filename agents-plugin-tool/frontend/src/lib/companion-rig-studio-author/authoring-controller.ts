@@ -1,4 +1,4 @@
-import type { StudioBridge, StudioItem } from "./bridge.ts";
+import type { AuthorGizmoView, StudioBridge, StudioItem } from "./bridge.ts";
 import type { StudioAsset } from "./asset.ts";
 import { validateClipV2, type ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { NumericLiteral } from "./numbers.ts";
@@ -27,6 +27,7 @@ interface AuthoringOptions {
   seek(atS: number): void;
   changed?(): void;
   rebindCue?(stepIndex: number, slot?: GizmoSlot): void;
+  gizmoView?(): AuthorGizmoView | undefined;
 }
 interface DraftHistoryHost {
   draftHistory?: {
@@ -94,7 +95,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     const op = String(doc.steps[stepIndex]![0]);
     if (!["ik", "look", "hips", "prop"].includes(op)) return;
     const binding = bindGizmo(doc, stepIndex, slot);
-    S.stage?.setAuthorGizmo?.({ ...binding, ...(writable() ? {} : { mode: "readonly" as const }) }, doc.steps[stepIndex]);
+    S.stage?.setAuthorGizmo?.({ ...binding, ...(writable() ? {} : { mode: "readonly" as const }) }, doc.steps[stepIndex], options.gizmoView?.());
   }
   function alignDraftScope(time = at()): string {
     const scope = scopeIdentity();

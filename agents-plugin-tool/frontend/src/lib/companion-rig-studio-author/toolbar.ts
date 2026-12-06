@@ -1,3 +1,4 @@
+import type { SelectionController, TransformMode } from "./selection-controller.ts";
 import { canUseStudioShortcut } from "./shortcuts.ts";
 import type { StudioBridge } from "./bridge.ts";
 import { cameraPresetView } from "./camera-presets.ts";
@@ -8,6 +9,7 @@ import { createTimelineMentionHandler } from "./timeline-mention.ts";
 
 export type PoseAction = "reset" | "mirror" | "copy" | "paste";
 export interface StudioToolbarCallbacks {
+  selection?: SelectionController;
   transform?: (mode: "rotate" | "translate", space: "local" | "world") => void;
   pose?: (action: PoseAction) => void;
   key?: () => void;
@@ -32,7 +34,7 @@ export function mountStudioToolbar(S: StudioBridge, callbacks: StudioToolbarCall
   const spaceButton = byId("btnXformSpace");
   const grid = byId("btnGridToggle"), dots = byId("btnJointDots");
   const camLabel = byId("camMenuLabel"), camDefault = camLabel?.textContent ?? "";
-  let mode: "rotate" | "translate" = "rotate", space: "local" | "world" = "local";
+  const modeTitles = new Map(Array.from(modes, button => [button, button.title]));
   const press = (button: HTMLElement, on: boolean) => {
     button.setAttribute("aria-pressed", String(on)); button.classList.toggle("rs-on", on);
   };
@@ -40,13 +42,25 @@ export function mountStudioToolbar(S: StudioBridge, callbacks: StudioToolbarCall
     button.setAttribute("aria-checked", String(on)); button.classList.toggle("rs-on", on);
   };
   const syncTransform = () => {
-    modes.forEach(button => press(button, button.dataset.xformMode === mode));
+    const selection = callbacks.selection?.get();
+    if (!selection) return;
+    const { transformMode: mode, space, capability } = selection;
+    modes.forEach(button => {
+      const target = button.dataset.xformMode === "translate" ? "translate" : "rotate";
+      press(button, target === mode);
+      button.disabled = !capability[target];
+      const reason = target === "translate" ? capability.translateReason : capability.rotateReason;
+      button.title = reason ? studioText(reason) : modeTitles.get(button) ?? "";
+    });
     if (spaceButton) {
       spaceButton.dataset.xformSpace = space;
       // Literal keys keep the wsi18n usage scan able to see both labels.
       spaceButton.textContent = space === "world" ? studioText("js.companion.rig_studio.toolbar.world") : studioText("js.companion.rig_studio.toolbar.local");
     }
-    callbacks.transform?.(mode, space);
+  };
+  const transform = (mode: TransformMode) => {
+    const effective = callbacks.selection?.setTransformMode(mode) ?? mode;
+    callbacks.transform?.(effective, callbacks.selection?.get().space ?? "local");
   };
   const reserved = () => S.showToast(studioText("js.companion.rig_studio.toolbar.reserved"));
   cameras.forEach(button => button.addEventListener("click", () => {
@@ -76,9 +90,19 @@ export function mountStudioToolbar(S: StudioBridge, callbacks: StudioToolbarCall
   });
   mountPipSwitch(doc, setSwitch);
   modes.forEach(button => button.addEventListener("click", () => {
-    mode = button.dataset.xformMode === "translate" ? "translate" : "rotate"; syncTransform();
+    transform(button.dataset.xformMode === "translate" ? "translate" : "rotate");
   }));
-  spaceButton?.addEventListener("click", () => { space = space === "local" ? "world" : "local"; syncTransform(); });
+  spaceButton?.addEventListener("click", () => {
+    const selection = callbacks.selection;
+    if (!selection) return;
+    selection.setSpace(selection.get().space === "local" ? "world" : "local");
+    callbacks.transform?.(selection.get().transformMode, selection.get().space);
+  });
+  // Pointer activation leaves shortcut focus on the viewport; keyboard activation
+  // retains focus for normal Tab/Space navigation, including popover buttons.
+  doc.querySelectorAll<HTMLButtonElement>("#studioViewportToolbar button, #popCamera button, #popPose button, #popView button").forEach(button =>
+    button.addEventListener("click", event => { if (event.detail > 0) button.blur(); }));
+
   const poseButtons: [string, PoseAction][] = [["btnPoseReset", "reset"], ["btnPoseMirror", "mirror"], ["btnPoseCopy", "copy"], ["btnPosePaste", "paste"]];
   poseButtons.forEach(([id, action]) => byId(id)?.addEventListener("click", () => {
     poseMenu?.close();
@@ -93,9 +117,11 @@ export function mountStudioToolbar(S: StudioBridge, callbacks: StudioToolbarCall
     const key = event.key.toLowerCase();
     if (key === "k" && callbacks.key) { event.preventDefault(); callbacks.key(); return; }
     if (key !== "e" && key !== "w") return;
-    event.preventDefault(); mode = key === "w" ? "translate" : "rotate"; syncTransform();
+    event.preventDefault(); transform(key === "w" ? "translate" : "rotate");
   });
+  callbacks.selection?.subscribe(syncTransform);
   syncTransform();
+  return { sync: syncTransform };
 }
 
 /** PiP visibility reflects the existing card: hiding first collapses it through the

@@ -66,10 +66,18 @@
         nextHint = tr("js.companion.rig_studio.hint.readonly_vrma");
       } else if (item.kind === "clip") {
         nextHint = tr("js.companion.rig_studio.hint.readonly_v1");
-      } else if (state.mode === "bone") {
-        nextHint = tr("js.companion.rig_studio.hint.bone");
       } else {
-        nextHint = tr("js.companion.rig_studio.hint." + (state.mode || "ik"));
+        // Literal keys keep this derived family visible to the i18n usage scan.
+        const hints = {
+          bone: "js.companion.rig_studio.hint.bone",
+          ik: "js.companion.rig_studio.hint.ik",
+          pole: "js.companion.rig_studio.hint.pole",
+          look: "js.companion.rig_studio.hint.look",
+          prop: "js.companion.rig_studio.hint.prop_cue",
+          hips: "js.companion.rig_studio.hint.hips",
+          none: "js.companion.rig_studio.hint.none"
+        };
+        nextHint = tr(hints[state.mode] || hints.none);
       }
       if (ui.vpHint && nextHint !== lastHintText) {
         lastHintText = nextHint;

@@ -896,6 +896,7 @@
       drawerMode: state.drawerMode,
       calibrationTarget: state.calibrationTarget,
       mode: state.mode,
+      selection: S.author?.getSelection?.(),
       propId: state.propId,
       playTime: state.playTime,
       playing: state.playing,
