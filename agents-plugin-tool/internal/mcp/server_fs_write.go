@@ -31,7 +31,7 @@ func (s *Server) fileWriteToolsForRole(entry sessionEntry) bool {
 		return !s.readOnlyAuthority()
 	}
 	binding := s.fileWrites
-	if s.conversation == "" || binding == nil || binding.Record == nil || s.readOnlyAuthority() {
+	if s.conversation == "" || binding == nil || s.readOnlyAuthority() {
 		return false
 	}
 	authority := binding.AuthorityForCall()
@@ -73,11 +73,14 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		// confined to its pack Root.
 		files.Root, files.Cwd, files.Authority = entry.root, entry.root, wsfs.AuthorityWorkdirWrite
 	} else {
+		binding := s.fileWrites
 		callID, _ := meta[mcpframe.ToolCallIDMeta].(string)
 		if strings.TrimSpace(callID) == "" {
-			return toolTextResponse(id, "", fmt.Errorf("%s: the active model call identity is required", name))
+			if binding.Record != nil {
+				return toolTextResponse(id, "", fmt.Errorf("%s: the active model call identity is required", name))
+			}
+			callID = "mcp:" + string(id)
 		}
-		binding := s.fileWrites
 		call := FileWriteCall{ID: callID, Tool: name, Arguments: raw}
 		release, err := admitFileWrite(ctx, binding, &call)
 		if err != nil {
@@ -86,9 +89,11 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 		defer release()
 		files.Root, files.Cwd, files.Authority = binding.Root, binding.Cwd, call.Authority
 		files.ExtraWriteRoots = binding.CurrentGrants().WriteRoots
-		files.RecordMutation = func(ctx context.Context, intent wsfs.FileIntent) error {
-			call.Intent = intent
-			return binding.Record(ctx, call)
+		if binding.Record != nil {
+			files.RecordMutation = func(ctx context.Context, intent wsfs.FileIntent) error {
+				call.Intent = intent
+				return binding.Record(ctx, call)
+			}
 		}
 		if rigStudio {
 			files.Root, files.Cwd = entry.root, entry.root
@@ -107,20 +112,26 @@ func (s *Server) callFSWrite(ctx context.Context, id json.RawMessage, name strin
 }
 
 func admitFileWrite(ctx context.Context, binding *FileWriteSession, call *FileWriteCall) (func(), error) {
-	release := func() {}
-	if binding.HoldAuthority != nil {
-		release = binding.HoldAuthority()
+	acquire := func() func() {
+		if binding.HoldAuthority == nil && binding.CurrentAuthority == nil && binding.PerCallAuthority != nil {
+			level, release := binding.PerCallAuthority(true)
+			call.Authority = level
+			return release
+		}
+		release := func() {}
+		if binding.HoldAuthority != nil {
+			release = binding.HoldAuthority()
+		}
+		call.Authority = binding.AuthorityForCall()
+		return release
 	}
-	call.Authority = binding.AuthorityForCall()
+	release := acquire()
 	if call.Authority == wsfs.AuthorityWorkdirWrite && binding.Approve != nil {
 		release()
 		if err := binding.Approve(ctx, *call); err != nil {
 			return nil, err
 		}
-		if binding.HoldAuthority != nil {
-			release = binding.HoldAuthority()
-		}
-		call.Authority = binding.AuthorityForCall()
+		release = acquire()
 	}
 	if err := ctx.Err(); err != nil {
 		release()

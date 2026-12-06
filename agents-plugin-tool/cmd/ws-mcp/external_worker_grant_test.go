@@ -189,7 +189,34 @@ type externalHTTPBackend struct {
 	onHandshake func(wsagent.StartSpec)
 }
 
+// The lead fixture publishes events through Process.Events directly. Its
+// holder host only satisfies runner startup/stop bookkeeping; it spawns no
+// harness child and has no replay or attach stream to forward to sinks.
+type externalLeadFSHolders struct{ *directExecHolders }
+
+func (*externalLeadFSHolders) AddSink(wsholder.Sink) {}
+func (*externalLeadFSHolders) Status(string) (wsholder.AttachInfo, error) {
+	return wsholder.AttachInfo{}, wsholder.ErrUnknownHolder
+}
+
+var _ wsagent.HolderHost = (*externalLeadFSHolders)(nil)
+
+type externalLeadFSProcess struct {
+	*cliTokenProcess
+	pid int
+}
+
+func (p *externalLeadFSProcess) HolderInfo() (string, int, bool) {
+	return "external-lead-fixture", p.pid, true
+}
+func (*externalLeadFSProcess) ReplayUntil(uint64, uint64) {}
+func (*externalLeadFSProcess) StopError() error           { return nil }
+func (*externalLeadFSProcess) Detach() bool               { return true }
+
 func (b *externalHTTPBackend) Start(_ context.Context, spec wsagent.StartSpec) (wsagent.Process, error) {
+	if spec.Lead != nil && spec.Lead.Spawned != nil {
+		spec.Lead.Spawned("external-lead-fixture", b.pid)
+	}
 	if spec.MCPSession != nil && spec.MCPSession.Started != nil {
 		spec.MCPSession.Started(os.Environ(), b.pid)
 	}
@@ -197,7 +224,11 @@ func (b *externalHTTPBackend) Start(_ context.Context, spec wsagent.StartSpec) (
 		b.onHandshake(spec)
 	}
 	b.starts <- spec
-	return &cliTokenProcess{events: make(chan wsagent.Event)}, nil
+	p := &cliTokenProcess{events: make(chan wsagent.Event)}
+	if spec.Lead != nil {
+		return &externalLeadFSProcess{cliTokenProcess: p, pid: b.pid}, nil
+	}
+	return p, nil
 }
 
 type externalWorkerMCPClient struct {
@@ -341,7 +372,7 @@ type externalGrantFixture struct {
 	parent  wsagent.AgentCaller
 }
 
-func newExternalGrantFixture(t *testing.T, backendName string, enableCutover bool, onHandshake func(wsagent.StartSpec)) *externalGrantFixture {
+func newExternalGrantFixture(t *testing.T, backendName string, enableCutover bool, onHandshake func(wsagent.StartSpec), leadHolders ...bool) *externalGrantFixture {
 	t.Helper()
 	cacheHome := filepath.Join(t.TempDir(), "cache")
 	configHome := filepath.Join(t.TempDir(), "config")
@@ -371,8 +402,8 @@ func newExternalGrantFixture(t *testing.T, backendName string, enableCutover boo
 	if !reg.WorkerHTTPMCP {
 		t.Fatalf("backend %s WorkerHTTPMCP = false, want true", backendName)
 	}
-	if reg.Lifecycle.FileWriteTools {
-		t.Fatalf("backend %s FileWriteTools = true, want false (durable-only)", backendName)
+	if !reg.Lifecycle.FileWriteTools {
+		t.Fatalf("backend %s FileWriteTools = false, want true", backendName)
 	}
 
 	backend := &externalHTTPBackend{starts: make(chan wsagent.StartSpec, 4), pid: os.Getpid(), onHandshake: onHandshake}
@@ -386,12 +417,19 @@ func newExternalGrantFixture(t *testing.T, backendName string, enableCutover boo
 	}
 	regs := map[string]wsagent.BackendRegistration{backendName: reg}
 
+	link := &hostedExecLink{}
+	holders := newDirectExecHolders(link)
+	var agentHolders wsagent.HolderHost
+	if len(leadHolders) > 0 && leadHolders[0] {
+		agentHolders = &externalLeadFSHolders{directExecHolders: holders}
+	}
 	keys := mcp.NewAgentKeyStore()
 	runner := wsagent.NewRunner(wsagent.Options{
 		Dir:           stateDir,
 		Config:        cfg,
 		Keys:          keys,
 		LeadKeys:      keys,
+		Holders:       agentHolders,
 		DaemonVersion: version,
 		Backends:      regs,
 		WSMCP: func(string) (wsagent.MCPCommand, error) {
@@ -427,8 +465,6 @@ func newExternalGrantFixture(t *testing.T, backendName string, enableCutover boo
 	}
 	host.live.Store(d)
 
-	link := &hostedExecLink{}
-	holders := newDirectExecHolders(link)
 	jobs := openHostedExecWithHolders(stateDir, holders, runner, link, io.Discard, runner.ExecJobsChanged)
 	if jobs == nil {
 		d.Close()
@@ -474,20 +510,20 @@ func (f *externalGrantFixture) mcpURL() string {
 	return "http://127.0.0.1:" + strconv.Itoa(f.daemon.Endpoint().Port) + wsdashboard.ProxyHTTPPath
 }
 
-func assertExternalGrantsOnlyBinding(t *testing.T, hello wsdashboard.ProxyHello) {
+func assertExternalWorkerWriteBinding(t *testing.T, hello wsdashboard.ProxyHello) {
 	t.Helper()
 	if hello.FileWrites == nil {
-		t.Fatal("ResolveMCPToken hello.FileWrites = nil, want non-nil grants-only external binding")
+		t.Fatal("ResolveMCPToken hello.FileWrites = nil, want non-nil external write binding")
 	}
 	fw := hello.FileWrites
 	if fw.Grants == nil {
 		t.Fatal("external FileWrites.Grants = nil, want live grant reader")
 	}
-	if fw.Root != "" || fw.Cwd != "" || fw.Authority != "" ||
-		fw.CurrentAuthority != nil || fw.HoldAuthority != nil ||
+	if !filepath.IsAbs(fw.Root) || fw.Cwd != hello.Cwd || string(fw.Authority) != hello.Env[wsagent.EnvPermissionLevel] ||
+		fw.CurrentAuthority != nil || fw.HoldAuthority != nil || fw.PerCallAuthority != nil ||
 		fw.Record != nil || fw.Approve != nil || fw.LiveAuthority ||
 		hello.RecordExecLaunch != nil {
-		t.Fatalf("external worker binding must be grants-only (all durable/authority fields zero): FileWrites=%+v RecordExecLaunch=%v",
+		t.Fatalf("external worker binding must preserve launch authority without durable hooks: FileWrites=%+v RecordExecLaunch=%v",
 			fw, hello.RecordExecLaunch != nil)
 	}
 }
@@ -565,12 +601,12 @@ func assertFSWriteToolsUnavailable(t *testing.T, client *externalWorkerMCPClient
 // for a ProcessExternal + WorkerHTTPMCP read-only worker through the real proxy
 // HTTP MCP server with no manual FileWrites injection:
 //   - bindMCPFileWrites installs non-nil FileWrites before Started readiness,
-//     with live Grants and zero authority or durable recording fields;
+//     with live Grants and immutable launch authority, without durable recording;
 //   - the same HTTP MCP server connection observes live agent.grant and
 //     agent.revoke transitions for both extra_commands (sw_vers on macOS,
 //     portable command elsewhere) and extra_paths read/cwd reach across both
 //     exec.run and exec.shell;
-//   - fs.write and fs.edit remain unavailable (FileWriteTools is durable-only).
+//   - read-only workers cannot list or execute fs.write or fs.edit.
 func TestExternalWorkerHTTPMCPLiveGrantsAndRevoke(t *testing.T) {
 	probeCmd := grantableProbeCommand(t)
 	outside, readExe, readArgs, readShell, readWant := outsideReadProbe(t)
@@ -618,14 +654,14 @@ func TestExternalWorkerHTTPMCPLiveGrantsAndRevoke(t *testing.T) {
 	if handshakeHello.ExecCutover != wsagent.BackendClaude {
 		t.Fatalf("handshake ExecCutover = %q, want %q", handshakeHello.ExecCutover, wsagent.BackendClaude)
 	}
-	assertExternalGrantsOnlyBinding(t, handshakeHello)
+	assertExternalWorkerWriteBinding(t, handshakeHello)
 
 	// Re-check token binding after Start completed.
 	resolvedHello, _, ok := fx.runner.ResolveMCPToken(spec.MCPSession.Token)
 	if !ok {
 		t.Fatal("ResolveMCPToken failed after Start")
 	}
-	assertExternalGrantsOnlyBinding(t, resolvedHello)
+	assertExternalWorkerWriteBinding(t, resolvedHello)
 
 	// Open ONE persistent real proxy HTTP MCP server session and reuse it
 	// through every denial -> grant -> success -> revoke -> denial step.
@@ -759,13 +795,12 @@ func TestExternalWorkerHTTPMCPLiveGrantsAndRevoke(t *testing.T) {
 // to binding live grants on external workers:
 //  1. A workdir-write external worker has valid startup write authority during
 //     backend handshake, sees live extra_paths grants on its proxy MCP session,
-//     and still keeps fs.write/fs.edit unavailable (FileWriteTools durable-only,
-//     zero durable recorders).
-//  2. An external Codex worker (ExecReadTools=true) without exec cutover keeps
+//     and admits fs.write/fs.edit without durable recorders.
+//  2. A read-only external Codex worker without exec cutover keeps
 //     fs.read/fs.grep/fs.list (and fs.write/fs.edit) hidden and refused,
 //     preserving no-cutover external discovery parity.
 func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
-	t.Run("workdir-write_keeps_fs_write_unavailable_and_startup_authority", func(t *testing.T) {
+	t.Run("workdir-write_admits_fs_write_with_startup_authority", func(t *testing.T) {
 		outside, readExe, readArgs, _, readWant := outsideReadProbe(t)
 
 		handshakeCh := make(chan wsagent.StartSpec, 1)
@@ -786,9 +821,19 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		})
 		t.Cleanup(release)
 
+		workerRoot := filepath.Join(fx.root, "worker")
+		if err := os.Mkdir(workerRoot, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, workerRoot, "init")
+		writeOutside := filepath.Join(fx.root, "extra-write")
+		if err := os.Mkdir(writeOutside, 0o755); err != nil {
+			t.Fatal(err)
+		}
 		spawned, err := fx.runner.AgentSpawn(fx.parent, wsagent.AgentSpawnRequest{
 			Tier:      wsagent.BackendClaude + ".small",
 			Prompt:    "workdir-write external check",
+			Worktree:  workerRoot,
 			Authority: string(wsagent.PermissionWorkdirWrite),
 		})
 		if err != nil {
@@ -814,14 +859,51 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		if !ok {
 			t.Fatal("handshake token no longer resolves")
 		}
-		assertExternalGrantsOnlyBinding(t, hello)
+		assertExternalWorkerWriteBinding(t, hello)
 		for _, want := range []string{"exec.run", "exec.shell"} {
 			if !slices.Contains(tools, want) {
 				t.Fatalf("handshake tools/list missing %s: %v", want, tools)
 			}
 		}
 
-		assertFSWriteToolsUnavailable(t, client, tools, workerKey, fx.root)
+		for _, tool := range []string{"fs.write", "fs.edit"} {
+			if !slices.Contains(tools, tool) {
+				t.Fatalf("write-capable worker missing %s: %v", tool, tools)
+			}
+		}
+		write := func(path string) externalMCPToolReply {
+			return client.callTool("fs.write", map[string]any{"session_key": workerKey, "path": path, "content": "written"})
+		}
+		inside := filepath.Join(workerRoot, "written.txt")
+		if reply := write(inside); reply.IsError {
+			t.Fatalf("write without a model call id: %+v", reply)
+		}
+		if reply := client.callTool("fs.edit", map[string]any{"session_key": workerKey, "path": inside,
+			"edits": []map[string]string{{"oldText": "written", "newText": "edited"}}}); reply.IsError {
+			t.Fatalf("edit without a model call id: %+v", reply)
+		}
+		if data, err := os.ReadFile(inside); err != nil || string(data) != "edited" {
+			t.Fatalf("edited contents = %q, %v", data, err)
+		}
+		outsideTarget := filepath.Join(writeOutside, "granted-write.txt")
+		if reply := write(outsideTarget); !reply.IsError {
+			t.Fatalf("ungranted outside write succeeded: %+v", reply)
+		}
+		writeGrant, err := fx.runner.AgentGrant(fx.parent, wsagent.AgentGrantRequest{
+			Address: spawned.Address, ExtraPaths: []wsagent.GrantPath{{Path: writeOutside, Access: wsagent.GrantAccessWrite}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply := write(outsideTarget); reply.IsError {
+			t.Fatalf("granted write failed: %+v", reply)
+		}
+		if _, err := fx.runner.AgentRevoke(fx.parent, wsagent.AgentRevokeRequest{Address: spawned.Address, GrantID: writeGrant.Grant.ID}); err != nil {
+			t.Fatal(err)
+		}
+		if reply := write(outsideTarget); !reply.IsError {
+			t.Fatalf("revoked write succeeded: %+v", reply)
+		}
 
 		// Live extra_paths read grant also reaches a workdir-write external worker.
 		runOutside := func() externalMCPToolReply {
@@ -890,7 +972,7 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		if hsHello.ExecCutover != "" {
 			t.Fatalf("no-cutover codex ExecCutover = %q, want empty", hsHello.ExecCutover)
 		}
-		assertExternalGrantsOnlyBinding(t, hsHello)
+		assertExternalWorkerWriteBinding(t, hsHello)
 
 		client := newExternalWorkerMCPClient(t, fx.mcpURL(), spec.MCPSession.Token)
 		client.initialize()
@@ -970,7 +1052,7 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 
 	t.Run("missing_pid_grants_only_proxy_refused", func(t *testing.T) {
 		fx := newExternalGrantFixture(t, wsagent.BackendClaude, true, nil)
-		// Simulate an external harness that reports no PID (0): a grants-only
+		// Simulate an external harness that reports no PID (0): an external
 		// FileWrites binding (CurrentAuthority == nil) must NOT satisfy the
 		// in-daemon OwnerPID exemption in wsdashboard.acceptProxy.
 		fx.backend.pid = 0
@@ -991,7 +1073,7 @@ func TestExternalWorkerWorkdirWriteAndNoCutoverParity(t *testing.T) {
 		if hello.OwnerPID != 0 {
 			t.Fatalf("hello.OwnerPID = %d, want 0", hello.OwnerPID)
 		}
-		assertExternalGrantsOnlyBinding(t, hello)
+		assertExternalWorkerWriteBinding(t, hello)
 
 		client := newExternalWorkerMCPClient(t, fx.mcpURL(), spec.MCPSession.Token)
 		code, raw := client.post(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.330"}}}`)

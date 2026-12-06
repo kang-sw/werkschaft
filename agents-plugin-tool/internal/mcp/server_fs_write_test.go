@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func rawCorrelatedToolCall(t *testing.T, s *Server, name, callID string, arguments map[string]any) (string, bool) {
@@ -36,7 +37,7 @@ func rawCorrelatedToolCall(t *testing.T, s *Server, name, callID string, argumen
 	return toolText(t, string(raw)), toolIsError(t, string(raw))
 }
 
-func TestFileWriteToolsRequireTrustedWerkWriteAuthority(t *testing.T) {
+func TestFileWriteToolsRequireTrustedWriteAuthority(t *testing.T) {
 	for _, tc := range []struct {
 		name, conversation, backend string
 		authority                   wsagent.PermissionLevel
@@ -46,8 +47,8 @@ func TestFileWriteToolsRequireTrustedWerkWriteAuthority(t *testing.T) {
 		{"full", "bound", wsagent.BackendWerk, wsagent.PermissionFull, true, true},
 		{"read-only", "bound", wsagent.BackendWerk, wsagent.PermissionReadOnly, true, false},
 		{"no authority", "bound", wsagent.BackendWerk, "", true, false},
-		{"no recorder", "bound", wsagent.BackendWerk, wsagent.PermissionFull, false, false},
-		{"codex", "bound", wsagent.BackendCodex, wsagent.PermissionFull, true, false},
+		{"no recorder", "bound", wsagent.BackendWerk, wsagent.PermissionFull, false, true},
+		{"codex", "bound", wsagent.BackendCodex, wsagent.PermissionFull, true, true},
 		{"unbound", "", wsagent.BackendWerk, wsagent.PermissionFull, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -504,5 +505,67 @@ func TestFSEditJSONPassthrough(t *testing.T) {
 	}
 	if failed || json.Unmarshal([]byte(text), &got) != nil || got.Path != "file" || !got.Changed || got.Replacements != 1 || len(got.SHA256) != 64 || !strings.Contains(got.Diff, "+new") {
 		t.Fatalf("%v %s", failed, text)
+	}
+}
+
+func TestExternalLeadWriteHoldsPerCallAuthorityThroughApply(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "lead.txt")
+	var admission sync.RWMutex
+	level := wsfs.AuthorityWorkdirWrite
+	lower := make(chan struct{})
+	attempted := make(chan struct{})
+	lowered := make(chan struct{})
+	go func() {
+		<-lower
+		close(attempted)
+		admission.Lock()
+		level = wsfs.AuthorityReadOnly
+		admission.Unlock()
+		close(lowered)
+	}()
+	var once sync.Once
+	t.Cleanup(func() {
+		once.Do(func() { close(lower) })
+		wstestutil.WaitSignal(t, "lowering completed before cleanup", lowered)
+	})
+	binding := &FileWriteSession{Root: root, Cwd: root}
+	binding.PerCallAuthority = func(hold bool) (wsfs.Authority, func()) {
+		admission.RLock()
+		current := level
+		if !hold {
+			admission.RUnlock()
+			return current, func() {}
+		}
+		var unlockOnce sync.Once
+		unlock := func() { unlockOnce.Do(admission.RUnlock) }
+		t.Cleanup(unlock)
+		once.Do(func() { close(lower) })
+		wstestutil.WaitSignal(t, "lowering issued during admitted write", attempted)
+		if admission.TryLock() {
+			admission.Unlock()
+			t.Error("admitted write did not hold the lowering boundary")
+		}
+		return current, func() {
+			if data, err := os.ReadFile(target); err != nil || string(data) != "admitted" {
+				t.Errorf("write released before applying: %q, %v", data, err)
+			}
+			unlock()
+		}
+	}
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: []string{}, Harness: wsagent.BackendClaude, CallerBinding: stubCallerBinding{backend: wsagent.BackendClaude}, Conversation: "lead", FileWrites: binding})
+	if !s.fileWriteTools() {
+		t.Fatal("external lead without a recorder cannot list writes")
+	}
+	text, failed := rawCorrelatedToolCall(t, s, "fs.write", "", map[string]any{"path": target, "content": "admitted"})
+	wstestutil.WaitSignal(t, "lowering acknowledged after write", lowered)
+	if failed {
+		t.Fatalf("admitted external write: %s", text)
+	}
+	if s.fileWriteTools() {
+		t.Fatal("lowered lead still lists writes")
+	}
+	if text, failed := rawCorrelatedToolCall(t, s, "fs.write", "", map[string]any{"path": target, "content": "denied"}); !failed {
+		t.Fatalf("lowered lead wrote: %s", text)
 	}
 }

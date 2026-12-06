@@ -30,6 +30,11 @@ type FileWriteSession struct {
 	Root, Cwd        string
 	Authority        Authority
 	CurrentAuthority func() Authority
+	// PerCallAuthority resolves an external hosted lead's level on each call,
+	// without opting into CurrentAuthority's read-tool or permission projection.
+	// With hold=true it resolves under the permission-slot admission read lock
+	// and returns its release; with hold=false the release is a no-op.
+	PerCallAuthority func(hold bool) (Authority, func())
 	// LiveAuthority is set when the harness applies mode changes in the current process.
 	LiveAuthority bool
 	// HoldAuthority orders preparation and mutation against posture changes.
@@ -63,6 +68,11 @@ func (s *FileWriteSession) CurrentGrants() CapabilityGrants {
 // AuthorityForCall snapshots the permission level to pin for one file operation.
 func (s *FileWriteSession) AuthorityForCall() Authority {
 	if s.CurrentAuthority == nil {
+		if s.PerCallAuthority != nil {
+			level, release := s.PerCallAuthority(false)
+			release()
+			return level
+		}
 		return s.Authority
 	}
 	current := s.CurrentAuthority()

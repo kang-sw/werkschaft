@@ -58,7 +58,7 @@ func TestChildSafeWSToolsAllowlist(t *testing.T) {
 			t.Errorf("ChildSafeWSTools missing expected safe tool %q", want)
 		}
 	}
-	for _, excluded := range testMutatingAndExcludedWSTools {
+	for _, excluded := range append(slices.Clone(testMutatingAndExcludedWSTools), "fs.edit", "fs.write") {
 		if seen[excluded] {
 			t.Errorf("ChildSafeWSTools must exclude %q", excluded)
 		}
@@ -84,10 +84,20 @@ func TestCodexChildSafeMCPToolsConfig(t *testing.T) {
 			if !ok {
 				t.Fatalf("worker mcp_servers.ws missing tools map: %v", ws)
 			}
-			if len(tools) != len(ChildSafeWSTools) {
-				t.Fatalf("len(ws.tools) = %d, want %d", len(tools), len(ChildSafeWSTools))
+			wantTools := slices.Clone(ChildSafeWSTools)
+			if level == PermissionWorkdirWrite {
+				wantTools = append(wantTools, "fs.edit", "fs.write")
+			} else {
+				for _, name := range []string{"fs.edit", "fs.write"} {
+					if _, ok := tools[name]; ok {
+						t.Errorf("read-only worker must not preapprove %s", name)
+					}
+				}
 			}
-			for _, name := range ChildSafeWSTools {
+			if len(tools) != len(wantTools) {
+				t.Fatalf("len(ws.tools) = %d, want %d", len(tools), len(wantTools))
+			}
+			for _, name := range wantTools {
 				entry, ok := tools[name].(map[string]any)
 				if !ok || entry["approval_mode"] != "approve" {
 					t.Errorf("ws.tools[%q] = %v, want approval_mode=approve", name, tools[name])

@@ -431,7 +431,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	}
 	if !durable && !attach && spec.MCPSession != nil {
 		// Backends may publish Started during Start, before returning a process.
-		c.bindMCPFileWrites(spec.MCPSession, rec)
+		c.bindMCPFileWrites(spec.MCPSession, rec, level)
 	}
 	proc, err := c.startBackend(spec)
 	if err != nil {

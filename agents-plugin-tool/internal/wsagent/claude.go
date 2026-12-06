@@ -40,6 +40,7 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 		WorkerHTTPMCP:    true,
 		Permission:       claudePermissionPolicy(),
 		Lifecycle: LifecyclePolicy{
+			FileWriteTools:           true,
 			AsyncResumeErrors:        true,
 			ComposedLeadInstructions: true,
 			LeadHTTPMCP:              true,

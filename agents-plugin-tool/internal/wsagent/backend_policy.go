@@ -163,7 +163,7 @@ type LifecyclePolicy struct {
 	// A worker's profile must include them before its exec cutover.
 	ExecReadTools bool
 	// FileWriteTools admits daemon file mutations when the session supplies
-	// a durable recorder for them.
+	// a write-capable file authority for them.
 	FileWriteTools bool
 	// WebFetchTool admits the daemon's bounded ws/web.fetch tool for hosted
 	// sessions whose harness has no native web fetch tool (werk).

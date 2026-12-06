@@ -50,6 +50,7 @@ func (b CodexBackend) registration() (string, BackendRegistration) {
 		Connection:        codexConnectionPolicy(),
 		Dashboard:         codexDashboardTraits(),
 		Lifecycle: LifecyclePolicy{
+			FileWriteTools:           true,
 			ComposedLeadInstructions: true,
 			LeadHTTPMCP:              true,
 			ExecReadTools:            true,
@@ -453,6 +454,17 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 		// never included: ws decides an exec call's approval itself, and the
 		// fs.* reads need none.
 		for _, name := range cutoverToolsFor(spec.Profile, append(append(append([]string{}, ExecWSTools...), CodexReadWSTools...), "fs.glob")) {
+			tools[name] = map[string]any{"approval_mode": "approve"}
+		}
+	}
+	level := spec.PermissionLevel
+	if level == "" && spec.Lead != nil {
+		level = codexPermissionPolicy().legacyLevel(spec.Lead.PermissionMode)
+	}
+	if level == PermissionWorkdirWrite || level == PermissionFull {
+		// The daemon enforces containment and live grants; Codex's approval
+		// policy must not add a second prompt or refuse these admitted writes.
+		for _, name := range cutoverToolsFor(spec.Profile, []string{"fs.edit", "fs.write"}) {
 			tools[name] = map[string]any{"approval_mode": "approve"}
 		}
 	}

@@ -305,6 +305,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		}
 	}
 	if spec.MCPSession != nil {
+		if !durable {
+			c.bindExternalLeadMCP(spec.MCPSession, rec)
+		}
 		c.r.markMCPDashboardControl(rec.ReplyID, dashboardControlEffective)
 	}
 	extChatEffective := leadExtChatAccess(rec, attach, durable)

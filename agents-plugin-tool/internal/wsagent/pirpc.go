@@ -115,6 +115,7 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 		PlaybookCommands:  true,
 		ToolNameScheme:    ToolNameSchemeSanitize,
 		Lifecycle: LifecyclePolicy{
+			FileWriteTools:                true,
 			AsyncResumeErrors:             true,
 			ComposedLeadInstructions:      true,
 			LeadHTTPMCP:                   true,

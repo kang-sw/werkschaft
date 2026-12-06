@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1252,4 +1253,159 @@ func TestDaemonSwapPendingRecoveryReadiness(t *testing.T) {
 			t.Fatalf("post-survivor clear = (misses=%d missNil=%v pendingNil=%v), want 0 / true / true", remainingMisses, missMapNil, pendingMapNil)
 		}
 	})
+}
+
+func TestExternalLeadMCPAuthorityBinding(t *testing.T) {
+	for _, role := range []string{"", companionRoleRigStudio} {
+		t.Run("role="+role, func(t *testing.T) {
+			root := t.TempDir()
+			r := NewRunner(Options{Dir: t.TempDir(), Backends: BuiltinBackendRegistrations()})
+			r.SetEndpoint("http://127.0.0.1:1")
+			rec := Record{ReplyID: "lead", Backend: BackendClaude, Root: root, Lead: true, PermissionMode: "acceptEdits", CompanionRole: role}
+			c := &conv{r: r, rec: rec, dir: t.TempDir()}
+			session := r.attachMCP(rec.ReplyID, "", nil, root, 0, rec.Backend)
+			c.bindExternalLeadMCP(session, rec)
+			session.Started(nil, 1)
+			hello, _, ok := r.ResolveMCPToken(session.Token)
+			if !ok {
+				t.Fatal("lead token did not resolve")
+			}
+			if role == companionRoleRigStudio {
+				if hello.FileWrites != nil {
+					t.Fatal("Studio lost its nil-binding fallback")
+				}
+				return
+			}
+			files := hello.FileWrites
+			if files == nil || files.PerCallAuthority == nil || files.AuthorityForCall() != wsfs.AuthorityWorkdirWrite {
+				t.Fatalf("pre-process binding = %+v", files)
+			}
+			if files.Authority != "" || files.CurrentAuthority != nil || files.HoldAuthority != nil || files.LiveAuthority || files.Approve != nil || files.Record != nil {
+				t.Fatalf("external lead gained durable hooks: %+v", files)
+			}
+			level, release := files.PerCallAuthority(true)
+			selection := r.permissionSlot(rec.ReplyID, c.dir)
+			if level != wsfs.AuthorityWorkdirWrite {
+				t.Fatalf("admitted level = %q", level)
+			}
+			if selection.admission.TryLock() {
+				selection.admission.Unlock()
+				t.Error("external lead write does not hold the permission admission lock")
+			}
+			release()
+			if !selection.admission.TryLock() {
+				t.Fatal("external lead write did not release admission")
+			}
+			selection.admission.Unlock()
+			c.setStatus(func() { c.closed = true })
+			if files.AuthorityForCall() != "" {
+				t.Fatal("closed lead retained write authority")
+			}
+			c.setStatus(func() { c.closed = false })
+			r.revokeToken(rec.ReplyID)
+			if files.AuthorityForCall() != "" {
+				t.Fatal("void token retained write authority")
+			}
+		})
+	}
+}
+
+func TestCodexFileWritesPreapprovedAtWriteAuthority(t *testing.T) {
+	for _, lead := range []bool{false, true} {
+		for _, level := range LeadPermissionLevels() {
+			spec := StartSpec{PermissionLevel: level, MCPSession: &MCPSession{URL: "http://127.0.0.1:1"}, Profile: builtinProfile(t, AgentWorkerProfile(BackendCodex))}
+			if lead {
+				spec.Lead = &LeadSpec{}
+			}
+			cfg := codexThreadConfig(spec)
+			server := cfg["mcp_servers"].(map[string]any)["ws"].(map[string]any)
+			tools, _ := server["tools"].(map[string]any)
+			for _, name := range []string{"fs.write", "fs.edit"} {
+				entry, ok := tools[name].(map[string]any)
+				if want := level != PermissionReadOnly; ok != want || ok && entry["approval_mode"] != "approve" {
+					t.Fatalf("lead=%v level=%s approval %s = %v", lead, level, name, tools[name])
+				}
+				if slices.Contains(ChildSafeWSTools, name) {
+					t.Fatalf("read-only allowlist contains %s", name)
+				}
+			}
+			if _, _, err := codexStartMode(spec); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestExternalLeadFileWriteAdmissionOrdersPermissionLowering(t *testing.T) {
+	h := permissionHarness(t)
+	h.startAt("http://127.0.0.1:1")
+	st := h.lead(BackendClaude, LeadOptions{PermissionLevel: PermissionWorkdirWrite})
+	h.send(st.ID, "start")
+	rec := h.record(st.ID)
+	hello, _, ok := h.runner.ResolveMCPToken(rec.MCPToken)
+	if !ok || hello.FileWrites == nil {
+		t.Fatal("lead has no file binding")
+	}
+	files := hello.FileWrites
+	level, unlock := files.PerCallAuthority(true)
+	var once sync.Once
+	release := func() { once.Do(unlock) }
+	lowered := make(chan struct{})
+	var lowerErr error
+	go func() {
+		_, lowerErr = h.runner.SetPermissionLevel(st.ID, PermissionReadOnly)
+		close(lowered)
+	}()
+	t.Cleanup(func() { release(); wstestutil.WaitSignal(t, "lowering completed before fixture cleanup", lowered) })
+	admission := &h.runner.permissionSlot(st.ID, wsdashboard.SessionDir(h.dir, st.ID)).admission
+	// TryRLock fails only once the lowering writer is queued, establishing
+	// that the setter reached the same admission boundary as this write.
+	wstestutil.Wait(t, "lowering queued behind admitted file write", func() (bool, string) {
+		if admission.TryRLock() {
+			admission.RUnlock()
+			return false, "lowering has not reached admission"
+		}
+		return true, ""
+	})
+	select {
+	case <-lowered:
+		t.Fatal("lowering acknowledged before admitted write completed")
+	default:
+	}
+	target := filepath.Join(rec.Root, "admitted.txt")
+	raw, _ := json.Marshal(map[string]any{"path": target, "content": "admitted"})
+	fs := wsfs.Files{Root: files.Root, Cwd: files.Cwd, Authority: level}
+	if _, err := fs.Write(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	wstestutil.WaitSignal(t, "lowering acknowledged after admitted write", lowered)
+	if lowerErr != nil {
+		t.Fatal(lowerErr)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "admitted" {
+		t.Fatalf("admitted file = %q, %v", data, err)
+	}
+	if files.AuthorityForCall() != wsfs.AuthorityReadOnly {
+		t.Fatal("next file call did not observe lowering")
+	}
+}
+
+func TestExternalWorkerMCPWriteAuthorityIsLaunchSnapshot(t *testing.T) {
+	r := NewRunner(Options{Dir: t.TempDir()})
+	r.SetEndpoint("http://127.0.0.1:1")
+	rec := Record{ReplyID: "worker", Root: t.TempDir(), Backend: BackendClaude}
+	c := &conv{r: r, rec: rec, dir: t.TempDir(), workerPermissionLevel: PermissionReadOnly}
+	session := r.attachMCP(rec.ReplyID, "", map[string]string{EnvPermissionLevel: string(PermissionReadOnly)}, rec.Root, 0, rec.Backend)
+	c.bindMCPFileWrites(session, rec, PermissionReadOnly)
+	session.Started(nil, 1)
+	hello, _, ok := r.ResolveMCPToken(session.Token)
+	if !ok || hello.FileWrites == nil {
+		t.Fatal("worker has no binding")
+	}
+	c.setStatus(func() { c.workerPermissionLevel = PermissionWorkdirWrite })
+	files := hello.FileWrites
+	if files.AuthorityForCall() != wsfs.AuthorityReadOnly || files.PerCallAuthority != nil || files.CurrentAuthority != nil || files.HoldAuthority != nil {
+		t.Fatalf("pending elevation changed launch authority: %+v", files)
+	}
 }
