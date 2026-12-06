@@ -35,6 +35,24 @@ async function mountFramesAndFoldSecondPanel(page) {
   await page.waitForTimeout(350);
 }
 
+async function assertPencilOrder(page, label) {
+  assert.equal(await page.locator('.pflink, .pfmenu').count(), 0, label + ': copy-link removed');
+  const checks = await page.locator('details.entry-panel:not(.msg) > summary').evaluateAll(sums => sums.map(sum => {
+    const pen = sum.querySelector('.pfmention'), chev = sum.querySelector('.pchev');
+    // Fold rotation changes the bounding box during its transition.
+    for (const animation of chev.getAnimations()) animation.finish();
+    const p = pen.getBoundingClientRect(), c = chev.getBoundingClientRect();
+    const controls = [...sum.querySelectorAll('.ppin,.d-max,.d-min,.d-zoom-grp')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0);
+    return { adjacent: pen.nextElementSibling === chev, visible: p.width > 0,
+      sameRow: Math.abs((p.top + p.bottom) / 2 - (c.top + c.bottom) / 2) <= 1, gap: c.left - p.right,
+      controlsBefore: controls.every(r => r.right <= p.left + 1) };
+  }));
+  for (const check of checks) {
+    assert(check.adjacent && check.visible && check.sameRow && check.controlsBefore && check.gap >= -1 && check.gap <= 8,
+      label + ': pencil immediately before chevron ' + JSON.stringify(check));
+  }
+}
+
 async function assertTwoRowPanels(page, label, expectDashboardControls) {
   const metrics = await page.evaluate((expectDash) => {
     const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
@@ -221,7 +239,7 @@ async function assertStickyPanel(page, label) {
     if (document.body.classList.contains('dash') && !panel.querySelector('.ppin')) {
       const pin = document.createElement('button');
       pin.type = 'button'; pin.className = 'ibtn ppin'; pin.textContent = 'Pin';
-      panel.querySelector('.pmeta-actions').prepend(pin);
+      panel.querySelector('summary').insertBefore(pin, panel.querySelector('.pfmention'));
     }
     window.__panelBody = panel.querySelector(':scope > .entry-body');
     window.__panelBodyHTML = window.__panelBody.innerHTML;
@@ -250,7 +268,7 @@ async function assertStickyPanel(page, label) {
       headBottom: sum.closest('.topic').querySelector('.tophead').getBoundingClientRect().bottom,
       ellipsis: getComputedStyle(title).textOverflow, nowrap: getComputedStyle(title).whiteSpace,
       hiddenMeta: [...sum.querySelectorAll('.pfname, .mref, .pfver, .pdg-chip')].every(el => !el.getClientRects().length),
-      controls: ['.pmark', '.pchev', '.pfmention', '.pflink'].concat(document.body.classList.contains('dash') ? ['.ppin', '.d-max'] : []).map(sel => [sel, sum.querySelector(sel).getBoundingClientRect().width]),
+      controls: ['.pmark', '.pchev', '.pfmention'].concat(document.body.classList.contains('dash') ? ['.ppin', '.d-max'] : []).map(sel => [sel, sum.querySelector(sel).getBoundingClientRect().width]),
       line: parseFloat(getComputedStyle(title).lineHeight), mentionOpacity: getComputedStyle(mention).opacity,
       mentionWidth: mention.getBoundingClientRect().width, bodySame: window.__panelBody === sum.parentElement.querySelector(':scope > .entry-body'),
       bodyHTML: window.__panelBody.innerHTML === window.__panelBodyHTML,
@@ -283,7 +301,7 @@ async function assertStickyPanel(page, label) {
         ? Number((css.backgroundColor.match(/\/\s*([\d.]+)/) || [0, 1])[1])
         : Number((css.backgroundColor.match(/rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)/) || [0, 1])[1]);
       return { alpha, z: Number(css.zIndex), topic: Number(getComputedStyle(sum.closest('.topic').querySelector('.tophead')).zIndex),
-        hits: ['.entry-recap', '.pchev', '.pfmention', '.pflink', '.pmark'].concat(document.body.classList.contains('dash') ? ['.ppin', '.d-max'] : []).map(sel => {
+        hits: ['.entry-recap', '.pchev', '.pfmention', '.pmark'].concat(document.body.classList.contains('dash') ? ['.ppin', '.d-max'] : []).map(sel => {
           const el = sum.querySelector(sel), r = el.getBoundingClientRect();
           const hit = document.elementFromPoint(r.x + (sel === '.entry-recap' ? 3 : r.width / 2), r.y + r.height / 2);
           return [sel, sum.contains(hit), hit && hit.outerHTML.slice(0, 250)];
@@ -292,13 +310,6 @@ async function assertStickyPanel(page, label) {
     assert.equal(layers.alpha, 1, `${label}: opaque sticky background`);
     assert(layers.z < layers.topic && layers.z < 4, `${label}: header below topic and jump bar`);
     assert(layers.hits.every(([, hit]) => hit), `${label} ${kind}: header hit targets ${JSON.stringify(layers)}`);
-    await page.locator('#p1 > summary .pflink').click();
-    assert(await page.locator('.pfmenu').evaluate(menu => {
-      const r = menu.querySelector('.pfmi').getBoundingClientRect();
-      return Number(getComputedStyle(menu).zIndex) > Number(getComputedStyle(menu.parentElement).zIndex)
-        && menu.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-    }), `${label}: menu paints above content without clipping`);
-    await page.keyboard.press('Escape');
     await page.evaluate(() => {
       window.__mentions = [];
       window.wbOpenBoardNote = pen => window.__mentions.push(pen);
@@ -314,16 +325,9 @@ async function assertStickyPanel(page, label) {
     });
     await page.waitForFunction(() => document.querySelector('#p1 > summary').classList.contains('wb-panel-stuck'));
   }
-  await page.locator('#p1 > summary .pflink').click();
-  const menu = await page.locator('.pfmenu').boundingBox();
-  assert(menu && menu.y >= 0 && menu.y + menu.height <= page.viewportSize().height, `${label}: stuck link menu remains in view`);
-  const heading = await page.locator('.pfmenu .pfmh').boundingBox();
-  await page.mouse.click(heading.x + heading.width / 2, heading.y + heading.height / 2);
-  await page.mouse.click(menu.x + 2, menu.y + 2);
-  assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: menu header and padding preserve panel`);
-  await page.keyboard.press('Escape');
+  await assertPencilOrder(page, label + ' sticky');
   const stickyActionPoints = await page.locator('#p1 > summary').evaluate(sum => {
-    const controls = ['.ppin', '.d-max', '.pfmention', '.pflink']
+    const controls = ['.ppin', '.d-max', '.pfmention']
       .map(selector => ({ selector, rect: sum.querySelector(selector)?.getBoundingClientRect() }))
       .filter(({ rect }) => rect && rect.width > 0 && rect.height > 0)
       .sort((a, b) => a.rect.left - b.rect.left);
@@ -370,7 +374,7 @@ async function assertStickyPanel(page, label) {
         const text = range.getClientRects()[0];
         return { x: text.left + 2, y: text.top + text.height / 2 };
       }
-      return { x: r.left + r.width / 2, y: target === ':scope' ? r.bottom - 2 : r.top + r.height / 2 };
+      return { x: target === ':scope' ? r.left + 2 : r.left + r.width / 2, y: target === ':scope' ? r.bottom - 2 : r.top + r.height / 2 };
     }, target);
     await page.mouse.click(point.x, point.y);
     assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: sticky ${target} folds`);
@@ -451,6 +455,8 @@ async function assertPointerGeometry(page) {
       { name: 'wide-dark-1280', route: '/standalone', width: 1280, height: 1100, theme: 'dark', dash: false },
       { name: 'narrow-light-420', route: '/standalone', width: 420, height: 1100, theme: 'light', dash: false },
       { name: 'narrow-dark-420', route: '/standalone', width: 420, height: 1100, theme: 'dark', dash: false },
+      { name: 'docked-dashboard-light-1280', route: '/docked', width: 1280, height: 1100, theme: 'light', dash: true },
+      { name: 'docked-dashboard-dark-1280', route: '/docked', width: 1280, height: 1100, theme: 'dark', dash: true },
       { name: 'docked-dashboard-light-420', route: '/docked', width: 420, height: 1100, theme: 'light', dash: true },
       { name: 'docked-dashboard-dark-420', route: '/docked', width: 420, height: 1100, theme: 'dark', dash: true },
       { name: 'docked-dashboard-light-360', route: '/docked', width: 360, height: 1100, theme: 'light', dash: true },
@@ -464,40 +470,23 @@ async function assertPointerGeometry(page) {
       await assertPointerGeometry(page);
       await mountFramesAndFoldSecondPanel(page);
       await assertTwoRowPanels(page, sc.name, sc.dash);
-      if (sc.dash) {
-        await page.locator('#p1 > summary').hover();
-        const actions = await page.locator('#p1 > summary').evaluate(sum => {
-          const cite = sum.querySelector('.pfmention').getBoundingClientRect();
-          const link = sum.querySelector('.pflink').getBoundingClientRect();
-          const meta = sum.querySelector('.pmeta').getBoundingClientRect();
-          return { citeTop: cite.top, linkTop: link.top, citeRight: cite.right, linkLeft: link.left, linkRight: link.right, metaRight: meta.right };
-        });
-        assert(Math.abs(actions.citeTop - actions.linkTop) <= 2, `${sc.name}: actions must share a row: ${JSON.stringify(actions)}`);
-        assert(actions.linkLeft >= actions.citeRight - 1 && actions.metaRight - actions.linkRight <= 2, `${sc.name}: actions must remain together at the right edge: ${JSON.stringify(actions)}`);
-      }
+      await assertPencilOrder(page, sc.name + ' normal');
 
       // Use a short title so the generous buffer can be measured independently of text.
       const originalTitle = await page.locator('#p2 .entry-recap').innerHTML();
       await page.locator('#p2 .entry-recap').evaluate(el => { el.textContent = 'Title'; });
       const sum2 = page.locator('#p2 > summary');
       const zone = await sum2.evaluate(sum => {
-        const r = sum.querySelector('.pmeta-actions').getBoundingClientRect();
+        const r = sum.querySelector('.pfmention').getBoundingClientRect();
         return { x: r.left - 16, y: r.top + r.height / 2 };
       });
       await page.mouse.click(zone.x, zone.y);
       assert.equal(await page.locator('#p2').evaluate(p => p.open), false, `${sc.name}: action left buffer absorbs click`);
-      const gap = await sum2.evaluate(sum => {
-        const r = sum.querySelector('.pfmention').getBoundingClientRect();
-        const l = sum.querySelector('.pflink').getBoundingClientRect();
-        return { x: (r.right + l.left) / 2, y: r.top + r.height / 2 };
-      });
-      await page.mouse.click(gap.x, gap.y);
-      assert.equal(await page.locator('#p2').evaluate(p => p.open), false, `${sc.name}: action gap absorbs click`);
       if (sc.dash) {
         await sum2.evaluate(sum => {
           const pin = document.createElement('button');
           pin.className = 'ppin'; pin.textContent = 'Pin';
-          sum.appendChild(pin);
+          sum.insertBefore(pin, sum.querySelector('.pfmention'));
           window.__actionHits = [];
           for (const selector of ['.ppin', '.d-max']) sum.querySelector(selector).addEventListener('click', () => window.__actionHits.push(selector));
         });
@@ -508,13 +497,14 @@ async function assertPointerGeometry(page) {
           await sum2.locator(selector).click();
           assert.equal(await page.locator('#p2').evaluate(p => p.open), false, `${sc.name}: ${selector} does not fold`);
         }
+        await assertPencilOrder(page, sc.name + ' pinned');
         // A buffered point may hit an adjacent control; it must still deliver that action.
         const hits = await page.evaluate(() => window.__actionHits);
         assert(hits.includes('.ppin') && hits.includes('.d-max'), 'action handlers still receive clicks');
         const between = await sum2.evaluate(sum => {
           const pin = sum.querySelector('.ppin').getBoundingClientRect();
           const max = sum.querySelector('.d-max').getBoundingClientRect();
-          const meta = sum.querySelector('.pmeta-actions').getBoundingClientRect();
+          const meta = sum.querySelector('.pfmention').getBoundingClientRect();
           return [
             { x: (pin.right + max.left) / 2, y: pin.top + pin.height / 2 },
             { x: meta.left + 2, y: (max.bottom + meta.top) / 2 }
@@ -528,14 +518,10 @@ async function assertPointerGeometry(page) {
       }
       await page.locator('#p2 .entry-recap').evaluate((el, html) => { el.innerHTML = html; }, originalTitle);
 
-      // Verify click targets: .pfmention and .pflink do not toggle panel open/close;
+      // Verify click targets: .pfmention does not toggle panel open/close;
       // titles and dedicated controls fold; actions remain independent.
       const p2 = page.locator('#p2');
       assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: p2 starts collapsed`);
-      await page.locator('#p2 .pflink').click();
-      assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: link button does not toggle p2`);
-      assert.equal(await page.locator('.pfmenu').count(), 1, `${sc.name}: link menu opens`);
-      await page.keyboard.press('Escape');
       await page.locator('#p2 .pfmention').click({ force: true });
       assert.equal(await p2.evaluate(el => el.open), false, `${sc.name}: mention button does not toggle p2`);
       await page.locator('#p2 .entry-recap').click();
@@ -568,7 +554,7 @@ async function assertPointerGeometry(page) {
           WsBoardNotes.set(key, {text: 'Long panel note '.repeat(12)});
           WsBoardNotes.syncPills(document);
           const sum = panel.querySelector('summary'), bounds = sum.getBoundingClientRect();
-          const controls = Array.from(sum.querySelectorAll('.ppin,.d-max,.pfmention,.pflink'))
+          const controls = Array.from(sum.querySelectorAll('.ppin,.d-max,.pfmention'))
             .map(el => el.getBoundingClientRect()).filter(r => r.width && r.height);
           const pill = sum.querySelector('.bpc-pending-pill').getBoundingClientRect();
           return {

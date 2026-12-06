@@ -250,7 +250,6 @@ func TestPanelVersionsKeepWriteOrderAndLinks(t *testing.T) {
 		`<span class="pfver" title="Version 3 of 3 · latest">v3/3</span>`,
 		`<a class="mref" href="#p1" title="Link to the latest panel">#p1</a>`,
 		`<div class="pfprev"><a href="#`+v2+`">Earlier version v2 · 09:10 ↑</a></div>`,
-		`data-ver="v1 · 09:00" data-newest="v3 · 09:20"`, `data-ver="v3 · 09:20" data-newest="v3"`,
 		`panels 2 · versions 4 · log `)
 	wantNone(t, out, "re-posted: Plan", "added: Plan", `class="panel-versions"`)
 	if strings.Count(out, `id="p1"`) != 1 || strings.Count(out, `class="pfver`) != 3 || strings.Count(out, `class="pfoldnote"`) != 2 {

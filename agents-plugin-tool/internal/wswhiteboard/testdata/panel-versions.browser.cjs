@@ -1,6 +1,6 @@
 // args: page-url [shots-dir]. The approved panel-first history: write order,
 // an earlier version folded in place and expandable with its own payload,
-// the link menu's latest/exact copy targets, and #eN / #pN arrival.
+// and #eN / #pN arrival.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
@@ -50,10 +50,6 @@ async function open(p, hash = '') {
   });
   if (hash) await p.evaluate(id => window.wbHistory.loadTarget(document, id), hash.slice(1));
   await p.waitForTimeout(500);
-  // Copying goes through execCommand; record what it would copy.
-  await p.evaluate(() => {
-    document.execCommand = c => { window.copied = c === 'copy' && document.activeElement ? document.activeElement.value : null; return true; };
-  });
 }
 // The page opens on the latest batch; load the earlier rows like a reader.
 async function loadAll(p) {
@@ -69,7 +65,6 @@ const rows = p => p.evaluate(sel => [...document.querySelector(sel).querySelecto
   id: a.id, kind: a.getAttribute('data-kind'), historical: a.classList.contains('historical'),
   open: !!(a.querySelector(':scope > .entry-panel') || {}).open,
 })), topic);
-const menu = p => p.evaluate(() => [...document.querySelectorAll('.pfmenu .pfmi')].map(b => b.textContent.replace(/\s+/g, ' ').trim()));
 // A new tab each time: the page restores its own folds per tab.
 async function tab(b, width) {
   const p = await b.newPage({ viewport: { width, height: 900 }, colorScheme: 'dark' });
@@ -137,24 +132,7 @@ async function tab(b, width) {
       await shot(p, `mixed-expanded-dark-${width}`);
       await p.locator(`#${v1.id} .pmark`).click();
 
-      // The link menu copies pN or the exact eN; the panel never toggles.
-      await p.locator(`#${v2.id} .pflink`).click();
-      assert.deepEqual(await menu(p), ['최신 패널 #p1항상 가장 새 버전으로 열림 · 지금 v2', `이 버전 #${v2.id}v2 · 09:55 그대로 열림`]);
-      await shot(p, `links-latest-dark-${width}`);
-      await p.locator('.pfmenu .pfmi').first().click();
-      assert((await p.evaluate(() => window.copied)).endsWith('#p1'));
-      assert.equal(await p.locator('.pfmenu .pfmi .pfd').first().textContent(), '복사됨');
-      await p.waitForTimeout(900);
-      assert.equal(await p.locator('.pfmenu').count(), 0, 'the menu closes after copying');
-      await p.locator(`#${v1.id} .pflink`).click();
-      assert.deepEqual(await menu(p), ['최신 패널 #p1지금은 v2 · 09:55가 열림', `이 버전 #${v1.id}v1 · 09:05 그대로 열림`]);
-      await shot(p, `links-old-dark-${width}`);
-      await p.locator('.pfmenu .pfmi').nth(1).click();
-      assert((await p.evaluate(() => window.copied)).endsWith('#' + v1.id));
-      assert.equal((await rows(p)).find(r => r.id === v1.id).open, false, 'the link button does not toggle its panel');
-      await p.locator(`#${v1.id} .pflink`).click();
-      await p.keyboard.press('Escape');
-      assert.equal(await p.locator('.pfmenu').count(), 0, 'Escape closes the menu');
+      assert.equal(await p.locator('.pflink, .pfmenu').count(), 0);
 
       // Arrival: #eN opens that version in place; #pN the latest. Either flashes.
       await p.close(); p = await tab(b, width);
