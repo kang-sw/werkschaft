@@ -292,7 +292,7 @@
             (options[0].kind === "auto" || options[0].value === "auto")) {
           var hint = el("p", "wob-tier-note", t("js.onboarding.vrm.agents_default_hint"));
           hint.setAttribute("data-onboarding-agent-default", id);
-          var settings = button("wob-link", t("js.onboarding.view_in_settings"), function () { ctx.openSettings("/settings?section=agents"); });
+          var settings = button("wob-link", t("js.onboarding.view_in_settings"), function () { ctx.openSettings("/settings?section=tiers"); });
           settings.setAttribute("data-onboarding-agent-settings", id);
           hint.appendChild(settings);
           row.appendChild(hint);

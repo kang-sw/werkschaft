@@ -36,7 +36,7 @@ const captureDir = process.env.WS_IA_REORG_CAPTURES || '';
     assert.equal(seed.status(), 200);
     await open('workflow');
     await shot('live-1440-workflow.png');
-    const sections = ['workflow','execution','compaction','review','prompts','appearance','agents','tier_routing','account','voice','companion','companion_avatars','companion_soul','hosted','adapters','extensions'];
+    const sections = ['workflow','execution','compaction','review','prompts','appearance','tiers','tier_routing','agents','account','voice','companion','companion_avatars','companion_soul','hosted','adapters','extensions'];
     const present = enabled === 'true' ? sections : sections.filter(s => s !== 'account' && s !== 'voice');
     assert.deepEqual(await frame().locator('[data-settings-section]').evaluateAll(ns => ns.map(n => n.dataset.settingsSection)), present);
     assert.equal(await frame().locator('.snav-group-lbl').count(), enabled === 'true' ? 6 : 5);

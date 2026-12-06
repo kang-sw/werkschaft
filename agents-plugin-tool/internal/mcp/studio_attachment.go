@@ -17,26 +17,14 @@ const studioImageMaxBytes = 10 << 20
 
 // Attachments are type-5 blobs; this explicit viewing action reads one bounded
 // blob, without adding file access to chat delivery or other interactive paths.
-func readStudioImage(path string) (contentBlock, int, error) {
+func decodeStudioImage(f *os.File, path string) (contentBlock, int, error) {
 	fail := func(err error) (contentBlock, int, error) { return contentBlock{}, 0, err }
-	info, err := os.Stat(path)
-	if err != nil {
-		return fail(err)
-	}
-	if !info.Mode().IsRegular() || info.Size() > studioImageMaxBytes {
-		return fail(fmt.Errorf("image must be a regular file of at most 10 MiB"))
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return fail(err)
-	}
-	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil {
 		return fail(err)
 	}
-	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return fail(fmt.Errorf("image changed while opening"))
+	if !opened.Mode().IsRegular() || opened.Size() > studioImageMaxBytes {
+		return fail(fmt.Errorf("image must be a regular file of at most 10 MiB"))
 	}
 	data, err := io.ReadAll(io.LimitReader(f, studioImageMaxBytes+1))
 	if err != nil {
@@ -83,16 +71,51 @@ func confinedStudioAttachment(root, path string) (string, error) {
 	return realPath, nil
 }
 
-func (s *Server) viewStudioAttachment(id json.RawMessage, path string) response {
+// Pin the root before resolving paths. All opens after resolution are relative
+// to that handle and refuse symlinks in every component, so a rename or swap
+// cannot redirect a validated path outside it. beforeOpen is a deterministic
+// race-test seam; production callers pass nil.
+func readConfinedStudioImage(root, path string, beforeOpen func()) (contentBlock, int, string, error) {
+	fail := func(err error) (contentBlock, int, string, error) { return contentBlock{}, 0, "", err }
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fail(err)
+	}
+	anchor, err := openStudioImageRoot(realRoot)
+	if err != nil {
+		return fail(err)
+	}
+	defer anchor.Close()
+	resolved, err := confinedStudioAttachment(realRoot, path)
+	if err != nil {
+		return fail(err)
+	}
+	relative, err := filepath.Rel(realRoot, resolved)
+	if err != nil || !filepath.IsLocal(relative) || relative == "." {
+		return fail(os.ErrInvalid)
+	}
+	if beforeOpen != nil {
+		beforeOpen()
+	}
+	f, err := openConfinedStudioFile(anchor, relative)
+	if err != nil {
+		return fail(err)
+	}
+	defer f.Close()
+	image, size, err := decodeStudioImage(f, resolved)
+	return image, size, resolved, err
+}
+
+func (s *Server) studioAttachmentImage(path string) (contentBlock, int, string, error) {
 	inbox, err := s.sessionInboxDir(s.hostedSessionKey())
 	if err != nil {
-		return toolTextResponse(id, "", err)
+		return contentBlock{}, 0, "", err
 	}
-	resolved, err := confinedStudioAttachment(wsinbox.AttachmentsDir(inbox), path)
-	if err != nil {
-		return toolTextResponse(id, "", err)
-	}
-	image, size, err := readStudioImage(resolved)
+	return readConfinedStudioImage(wsinbox.AttachmentsDir(inbox), path, nil)
+}
+
+func (s *Server) viewStudioAttachment(id json.RawMessage, path string) response {
+	image, size, resolved, err := s.studioAttachmentImage(path)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}

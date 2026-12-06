@@ -144,3 +144,45 @@ func TestStudioAttachmentAllowedMIMEs(t *testing.T) {
 		}
 	}
 }
+
+func readStudioImage(path string) (contentBlock, int, error) {
+	image, size, _, err := readConfinedStudioImage(filepath.Dir(path), filepath.Base(path), nil)
+	return image, size, err
+}
+
+func TestStudioAttachmentSymlinkSwaps(t *testing.T) {
+	for _, ancestor := range []bool{false, true} {
+		name := "target"
+		if ancestor {
+			name = "ancestor"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			for _, dir := range []string{filepath.Join(root, "nested"), outside} {
+				if err := os.MkdirAll(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "shot.png"), studioTestPNG(t), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := filepath.Join(root, "nested", "shot.png")
+			image, size, _, err := readConfinedStudioImage(root, target, func() {
+				source, destination := target, filepath.Join(outside, "shot.png")
+				if ancestor {
+					source, destination = filepath.Dir(target), outside
+				}
+				if err := os.Rename(source, source+".saved"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(destination, source); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			})
+			if err == nil || image.Data != "" || size != 0 {
+				t.Fatalf("swap exposed image: %d bytes, %v", size, err)
+			}
+		})
+	}
+}

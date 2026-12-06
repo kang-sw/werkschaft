@@ -249,7 +249,7 @@ const snapshot = '/api/config/snapshot';
         await page.screenshot({path: path.join(captures, 'mbp-1440-' + theme + '-workflow.png')});
 
         if (theme === 'dark') {
-          await pickSection('agents');
+          await pickSection('tiers');
           const mediumEntry = frame().locator('tbody.tier-entry[data-settings-tier=medium]');
           await mediumEntry.locator('[data-settings-origin-pill]').click();
           const tierDrawer = mediumEntry.locator('tr.layer-tr .layer-drawer');

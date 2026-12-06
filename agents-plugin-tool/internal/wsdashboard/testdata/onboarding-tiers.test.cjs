@@ -250,7 +250,7 @@ test("editing, saving via /api/config/set, updating snapshot/digest, resetting v
   assert.equal(q(p, "[data-onboarding-tier-row=medium] .wob-ht-state").textContent, "js.onboarding.tiers.state_default");
 
   q(p, "[data-onboarding-tiers-settings]").click();
-  assert.equal(openedSettings, "/settings?section=agents");
+  assert.equal(openedSettings, "/settings?section=tiers");
 });
 
 test("save error preserves draft and surfaces status; read-only rows lock inputs; cached done syncs snapshot", async () => {

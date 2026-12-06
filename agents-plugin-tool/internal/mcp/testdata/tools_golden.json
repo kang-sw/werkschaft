@@ -4737,6 +4737,7 @@
             "appearance",
             "prompts",
             "agents",
+            "tiers",
             "tier_routing",
             "execution",
             "review",

@@ -110,7 +110,7 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 	if capture, ok := value.(wsdashboard.CompanionStudioCaptureResult); ok {
 		resp := toolJSONResponse(id, value, nil)
 		if capture.AttachmentPath != "" {
-			if image, _, err := readStudioImage(capture.AttachmentPath); err == nil {
+			if image, _, _, err := s.studioAttachmentImage(capture.AttachmentPath); err == nil {
 				return toolImageResponse(resp, image)
 			}
 		}

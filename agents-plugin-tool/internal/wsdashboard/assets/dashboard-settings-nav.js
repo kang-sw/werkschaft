@@ -7,7 +7,7 @@
   var groups = [
     {id: "workflow", label: "js.settings.nav.workflow", items: [["workflow"], ["execution"], ["compaction"], ["review"], ["prompts"]]},
     {id: "appearance", label: "js.settings.nav.appearance", items: [["appearance"]]},
-    {id: "agents-models", label: "js.settings.nav.agents_models", items: [["agents"], ["tier_routing"]]},
+    {id: "agents-models", label: "js.settings.nav.agents_models", items: [["tiers"], ["tier_routing"], ["agents"]]},
     {id: "account-auth", label: "js.settings.nav.account_auth", items: [["account"], ["voice"]]},
     {id: "companion", label: "js.settings.nav.companion", items: [
       ["companion", "js.settings.nav.companion_general"], ["companion_avatars"], ["companion_soul"]

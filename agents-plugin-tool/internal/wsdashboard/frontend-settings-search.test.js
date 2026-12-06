@@ -592,8 +592,12 @@ for (const sec of ["compaction", "tier_routing", "hosted"]) {
 h.clickSection(sec);
 assert.equal(h.content.querySelectorAll(".sgroup-head").length, 0, `${sec} omits .sgroup-head`);
 }
-// agents: matrix has no header; delegation (with agent.profile.*), supervisor, werk-search have headers
+// agents: delegation has a header; delegation (with agent.profile.*), supervisor, werk-search have headers
+h.clickSection("tiers");
+assert.ok(h.content.querySelector(".tier-group"), "tiers contains the matrix");
+assert.equal(h.content.querySelectorAll(".subgroup-block").length, 0);
 h.clickSection("agents");
+assert.equal(h.content.querySelector(".tier-group"), null, "agents excludes the matrix");
 const agentBlocks = h.content.querySelectorAll(".subgroup-block");
 assert.deepEqual(agentBlocks.map(n => n.dataset.subgroup), ["delegation", "supervisor", "werk-search"]);
 assert.ok(agentBlocks[0].querySelector(".settings-profile-family"), "agent.profile.* renders in-place inside delegation");

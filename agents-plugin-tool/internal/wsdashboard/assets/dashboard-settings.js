@@ -39,7 +39,7 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["workflow", "execution", "compaction", "review", "prompts", "appearance", "agents", "tier_routing", "account", "voice", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
+  var sections = ["workflow", "execution", "compaction", "review", "prompts", "appearance", "tiers", "tier_routing", "agents", "account", "voice", "companion", "companion_avatars", "companion_soul", "hosted", "adapters", "extensions"];
   var adapters = ["claude", "agy", "dashboard"];
   function isCompanionSection(name) {
     return name === "companion" || name === "companion_avatars" || name === "companion_soul";
@@ -50,14 +50,14 @@ var wsSettingsChoiceLabels = {
   var filterLabels = {all: "js.settings.filter.all", overridden: "js.settings.filter.overridden", shadowed: "js.settings.filter.shadowed", editable: "js.settings.filter.editable"};
   var scopeLabels = {builtin: "js.settings.scope.builtin", synced: "js.settings.scope.synced", global: "js.settings.scope.global", repo: "js.settings.scope.repo", project: "js.settings.scope.project", session: "js.settings.scope.session"};
   var sectionLabels = {
-    workflow: "js.settings.section.workflow", appearance: "js.settings.section.appearance", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
+    workflow: "js.settings.section.workflow", appearance: "js.settings.section.appearance", tiers: "js.settings.section.tiers", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
     account: "js.settings.section.account", voice: "js.settings.section.voice", compaction: "js.settings.section.compaction",
     adapters: "js.settings.section.adapters", extensions: "js.settings.section.extensions", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
     companion_soul: "js.settings.section.companion_soul", execution: "js.settings.section.execution", review: "js.settings.section.review", hosted: "js.settings.section.hosted", prompts: "js.settings.section.prompts",
     claude: "js.settings.section.claude", agy: "js.settings.section.agy", dashboard: "js.settings.section.dashboard"
   };
   var sectionNotes = {
-    workflow: "js.settings.section_note.workflow", appearance: "js.settings.section_note.appearance", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
+    workflow: "js.settings.section_note.workflow", appearance: "js.settings.section_note.appearance", tiers: "js.settings.section_note.tiers", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
     account: "js.settings.section_note.account", voice: "js.settings.section_note.voice", compaction: "js.settings.section_note.compaction",
     adapters: "js.settings.section_note.adapters", extensions: "js.settings.section_note.extensions", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
     companion_soul: "js.settings.section_note.companion_soul", execution: "js.settings.section_note.execution", review: "js.settings.section_note.review", hosted: "js.settings.section_note.hosted", prompts: "js.settings.section_note.prompts"
@@ -613,7 +613,7 @@ var wsSettingsChoiceLabels = {
     activeSection = name;
     view.classList.toggle("appearance-active", name === "appearance");
     window.WsShell.settingsSelect(selection, name, send);
-    if (name !== "agents") focusedTierProvider = "";
+    if (name !== "tiers") focusedTierProvider = "";
     view.querySelectorAll("[data-settings-section]").forEach(function (item) {
       item.setAttribute("aria-current", String(item.dataset.settingsSection === name));
     });
@@ -642,7 +642,7 @@ var wsSettingsChoiceLabels = {
       node.setAttribute("aria-pressed", String(i === 0));
     });
     buckets.set("agents.tier", "werk");
-    selectSection("agents");
+    selectSection("tiers");
     var row = content.querySelector("tr.account-focus");
     var tab = content.querySelector("[data-bucket-key='agents.tier'][data-settings-bucket='werk']");
     var destination = row || tab;
@@ -850,7 +850,7 @@ var wsSettingsChoiceLabels = {
     if (activeSection === "workflow" && scope === "global") content.append(window.WsSettingsNav.syncCard(moduleCtx));
     content.append(heading);
     if (activeSection === "appearance") return;
-    if (activeSection === "agents" && account) content.append(append(el("p", "info-note account-tier-note"),
+    if (activeSection === "tiers" && account) content.append(append(el("p", "info-note account-tier-note"),
       tr("js.settings.account.tiers_note"), " ", accountLink("js.settings.account.manage", function () { selectSection("account"); })));
     if (activeSection === "tier_routing") {
       var aliasesBanner = tierMatrix.tierAliasesBanner();
