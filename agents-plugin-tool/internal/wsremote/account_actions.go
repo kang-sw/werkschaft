@@ -233,6 +233,7 @@ func (m *AccountManager) Leave(ctx context.Context, force bool) (result AccountL
 	}
 	if force && exists && own.Active {
 		view := accountSubjectView(own)
+		view.LastAppendedSeq = m.roster.LastAppendedSeq(own.Ed25519Pub)
 		result.StillActive = &view
 	}
 	// A locally verified inactive/revoked own subject needs no further mutation.

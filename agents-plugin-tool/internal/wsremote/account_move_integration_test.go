@@ -110,8 +110,7 @@ func TestAccountMoveDualRelayOldPWAAndMigratedDeviceRestart(t *testing.T) {
 	// member. Its saved relay URL and live socket remain the per-host relay.
 	moveTestExchange(t, f, old, "legacy-after-move")
 	_ = migrated.ws.Close()
-	accountFixture := *f
-	accountFixture.server = server
+	accountFixture := &bridgeTestFixture{t: t, store: f.store, server: server}
 	migrated = accountFixture.socket(migrated.record, migrated.key)
 	_ = f.receive(migrated, "directory_snapshot")
 	wstestutil.Wait(t, "account online persisted moved slot", func() (bool, string) { return f.store.slotMoved(migrated.record.SlotID), "slot not moved" })
@@ -165,8 +164,7 @@ func TestAccountMoveDualRelayOldPWAAndMigratedDeviceRestart(t *testing.T) {
 	moveTestExchange(t, f, migrated, "account-after-restart")
 	// The final device adopts the account relay, ending the window naturally.
 	_ = old.ws.Close()
-	accountFixture = *f
-	accountFixture.server = server
+	accountFixture = &bridgeTestFixture{t: t, store: f.store, server: server}
 	old = accountFixture.socket(old.record, old.key)
 	_ = f.receive(old, "directory_snapshot")
 	wstestutil.Wait(t, "all slots moved closes window", func() (bool, string) { return f.bridge.Account().Status().Migration == nil, "window still open" })

@@ -9,12 +9,13 @@ import (
 // All migration transport state belongs to the bridge actor. Each relay has its
 // own ordered receive queue, watermark and ACK stream; sequence spaces never mix.
 type bridgeMigration struct {
-	remote  RemoteTransport
-	config  ServeConfig
-	inbound []TransportEvent
-	retry   time.Time
-	online  map[string]bool
-	ready   bool
+	remote   RemoteTransport
+	config   ServeConfig
+	inbound  []TransportEvent
+	retry    time.Time
+	online   map[string]bool
+	notified map[string]bool
+	ready    bool
 }
 
 func (b *Bridge) resetLegacyRemote() error {
@@ -34,7 +35,7 @@ func (b *Bridge) resetLegacyRemote() error {
 		_ = r.Close()
 		return err
 	}
-	b.migration = bridgeMigration{remote: r, config: c, online: map[string]bool{}}
+	b.migration = bridgeMigration{remote: r, config: c, online: map[string]bool{}, notified: map[string]bool{}}
 	return nil
 }
 
@@ -108,6 +109,7 @@ func (b *Bridge) legacyRemoteEvent(ev TransportEvent) {
 		}
 		b.mu.Unlock()
 		b.migration.online = map[string]bool{}
+		b.migration.notified = map[string]bool{}
 		b.migration.inbound = nil
 		b.migration.retry = time.Time{}
 		for key, f := range b.flights {
@@ -122,6 +124,9 @@ func (b *Bridge) legacyRemoteEvent(ev TransportEvent) {
 	case TransportEventEnvelope:
 		b.migration.inbound = append(b.migration.inbound, ev)
 	case TransportEventDeviceOnline:
+		if _, ok := b.deviceForSlot(ev.SlotID); !ok || !hostScopedSlot(ev.SlotID) {
+			return
+		}
 		b.migration.online[ev.SlotID] = true
 		if !b.opts.Store.slotMoved(ev.SlotID) {
 			b.remoteEvent(ev)
@@ -203,8 +208,15 @@ func (b *Bridge) sendRelayMoveNotices() {
 			RelayURL string `json:"relay_url"`
 		}{b.opts.Store.ServeConfig().RelayURL}})
 	for _, row := range view.Unmoved {
+		// One queued notice per connection is sufficient. Repeating it on every
+		// roster poll would fill an offline legacy device's bounded relay queue.
+		if b.migration.notified[row.SlotID] {
+			continue
+		}
 		if d, ok := b.opts.Store.Device(row.DeviceID); ok {
-			_ = b.sendEphemeral(d, raw)
+			if b.sendEphemeral(d, raw) == nil {
+				b.migration.notified[row.SlotID] = true
+			}
 		}
 	}
 }
