@@ -90,6 +90,9 @@ func (d *Daemon) handleCompanionAsset(w http.ResponseWriter, r *http.Request) {
 func (d *Daemon) serveCompanionPackFile(w http.ResponseWriter, r *http.Request, file, contentType string) {
 	d.serveCompanionPackData(w, r, contentType, file != "", func(pack *companionPack) ([]byte, bool) {
 		if file == "" {
+			if pack.effectiveManifest != nil {
+				return pack.effectiveManifest, true
+			}
 			return pack.manifest, true
 		}
 		data, found := pack.assets[file]

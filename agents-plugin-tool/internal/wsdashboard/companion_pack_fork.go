@@ -81,7 +81,7 @@ func (s *CompanionPackStore) forkCompanionPack(opts wsconfig.Options, id string)
 	}
 	rawID, _ := json.Marshal(newID)
 	obj.set("id", rawID)
-	if old.info.StateMachine != nil {
+	if old.info.StateMachine != nil && !old.info.StateMachine.Inherited {
 		// An older binary that ignores stateMachine still sees an authored
 		// fork through "props"; writeStaged copies the script with the assets.
 		companionEnsureReservedProps(obj)

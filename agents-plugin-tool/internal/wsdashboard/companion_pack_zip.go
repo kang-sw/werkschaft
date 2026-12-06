@@ -380,7 +380,7 @@ func (a *companionArchive) prepare(id string, files companionPackFiles, budget i
 	readClip := func(name string, limit int) ([]byte, error) {
 		f, ok := files[name]
 		if !ok {
-			return nil, errors.New("file is missing")
+			return nil, fmt.Errorf("file is missing: %w", fs.ErrNotExist)
 		}
 		return a.read(f, limit)
 	}

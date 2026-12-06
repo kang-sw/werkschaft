@@ -162,7 +162,7 @@ func checkCompanionExport(pack *companionPack) companionExportCheck {
 			c.ClipsV2.Warnings = append(c.ClipsV2.Warnings, problem)
 		}
 	}
-	if sm := pack.info.StateMachine; sm != nil {
+	if sm := pack.info.StateMachine; sm != nil && !sm.Inherited {
 		c.StateMachine.Present, c.StateMachine.File = true, sm.Path
 		c.StateMachine.Bytes = len(pack.assets[sm.Path])
 		if !sm.usable() {
