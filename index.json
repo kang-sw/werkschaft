@@ -501,7 +501,14 @@
       "registered_at": "2026-12-06T06:29:48Z"
     },
     "261206-feat-rig-studio-multi-ik-4pt-palm-fingertip-and-declutter": {
-      "registered_at": "2026-12-06T06:29:43Z"
+      "registered_at": "2026-12-06T06:29:43Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T16:00:54Z"
+      }
     },
     "261206-feat-topbar-alarm-history-and-durable-alert-store": {
       "registered_at": "2026-12-06T13:56:50Z"
@@ -530,9 +537,6 @@
           "branch": "impl/develop/trout-tulip-arson"
         }
       }
-    },
-    "261206-refactor-unified-iframe-overlay-breakout-broker": {
-      "registered_at": "2026-12-06T07:41:51Z"
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
       "registered_at": "2026-12-06T15:16:30Z"
