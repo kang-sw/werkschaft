@@ -444,8 +444,9 @@
       else if (r.querySelectorAll) lazyBodies = lazyBodies.concat(Array.from(r.querySelectorAll('.entry-body[data-lazy]')));
     });
     var fullGaps = Array.from(full.querySelectorAll('.history-gap'));
+    // A lazily rendered (tail=) section fills no gap: its own gaps are lazy.
     var same = lazyGaps.length === fullGaps.length && lazyGaps.every(function (g, i) {
-      return ['data-count', 'data-from', 'data-to'].every(function (a) { return g.getAttribute(a) === fullGaps[i].getAttribute(a); });
+      return !lazy(fullGaps[i]) && ['data-count', 'data-from', 'data-to'].every(function (a) { return g.getAttribute(a) === fullGaps[i].getAttribute(a); });
     });
     if (same) lazyGaps.forEach(function (g, i) {
       var held = payload(g), rows = payload(fullGaps[i]);
@@ -454,6 +455,7 @@
       g.removeAttribute('data-lazy');
       filled++;
     });
+    else if (!fullGaps.some(lazy)) lazyGaps.forEach(function (g) { filled += rangeFillGap(g, fullGaps); });
     if (lazyBodies.length) {
       var entries = Array.from(full.querySelectorAll('.wb-entry[data-entry]'));
       lazyBodies.forEach(function (body) {
@@ -481,7 +483,7 @@
     if (root.matches && root.matches('section.topic') && root.getAttribute('data-topic') === name) sections.unshift(root);
     sections = sections.filter(function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); });
     if (sections.length) return true;
-    if (deferredTemplates(root, true, name).length) return true;
+    if (deferredPending(root, name).length) return true;
     var detached = getDetachedRoots && getDetachedRoots(name);
     return !!(detached && detached.some(lazyIn));
   }
@@ -493,7 +495,7 @@
     sections = sections.filter(function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); });
     var detached = getDetachedRoots && getDetachedRoots(t.name);
     var hasDetached = !!(detached && detached.some(lazyIn));
-    var deferred = deferredTemplates(root, true, t.name);
+    var deferred = deferredPending(root, t.name);
     if (!sections.length && !deferred.length && !hasDetached) return 0;
     var parsed = document.createElement('template');
     parsed.innerHTML = t.html;
@@ -501,6 +503,7 @@
     if (!full) return 0;
     var filled = 0;
     deferred.forEach(function (slot) {
+      if (!lazy(slot)) { filled += fillRoots([slot.content.querySelector('section.topic')], full.cloneNode(true)); return; }
       var imported = document.importNode ? document.importNode(full, true) : full.cloneNode(true);
       slot.content.appendChild(imported);
       slot.removeAttribute('data-lazy');
@@ -597,7 +600,7 @@
     root = root || document;
     var epoch = historyEpoch, names = new Set();
     Array.from(root.querySelectorAll('section.topic[data-topic]')).forEach(function (t) { if (lazyIn(t)) names.add(t.getAttribute('data-topic')); });
-    deferredTemplates(root, true).forEach(function (t) { names.add(t.getAttribute('data-history-topic')); });
+    deferredPending(root).forEach(function (t) { names.add(t.getAttribute('data-history-topic')); });
     if (!names.size) return Promise.resolve(0);
     return fetchNames(Array.from(names)).promise.then(function (topics) {
       if (epoch !== historyEpoch) return 0;
@@ -696,52 +699,6 @@
     imageRefreshing = update().then(function () { imageRefreshing = null; });
     return imageRefreshing;
   }
-  // unfilled holds, by history key, the snapshot a rehydrate is still
-  // fetching for: a capture taken meanwhile (another update) merges it, so
-  // rows the reader had loaded survive a second swap before the fill.
-  var unfilled = new Map();
-  function rehydrate(root, saved) {
-    var scope = root || document, epoch = historyEpoch;
-    unfilled.set(saved.key, saved);
-    var clearUnfilled = function () { if (unfilled.get(saved.key) === saved) unfilled.delete(saved.key); };
-    var liveH = histories(scope).find(function (n) { return n.getAttribute('data-history') === saved.key; });
-    var target = (liveH && liveH.closest && liveH.closest('section.topic')) || (!liveH && deferredTemplates(scope, true, saved.key)[0]) || scope;
-    if (liveH) { liveH._wbFillPending = true; mountPlaceholder(liveH); }
-    function afterHydrate(fn) {
-      if (epoch !== historyEpoch) { clearUnfilled(); return; }
-      return resume(liveH || scope, fn);
-    }
-    fetchNames([saved.key]).promise.then(function (topics) {
-      if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); return; }
-      enqueueHydrate(target, topics).then(function (filled) {
-        return afterHydrate(function () {
-          if (epoch !== historyEpoch || scope.isConnected === false || (liveH && liveH.isConnected === false) || (target && target.isConnected === false)) { clearUnfilled(); return; }
-          var kept = liveH && liveH.isConnected !== false ? kit.keep(liveH) : null;
-          // The first restore already ran this snapshot's pending loads.
-          if (filled) restore(scope, [Object.assign({}, saved, { pending: [] })]);
-          clearUnfilled();
-          // Fetch failures resolve as an empty response; release this attempt's
-          // overlay so the still-lazy topic can be retried on reveal.
-          if (!filled && liveH && liveH.querySelector('.history-gap[data-lazy]')) {
-            liveH._wbFillPending = false;
-            clearPlaceholder(liveH, !!kept);
-          }
-          if (liveH && !liveH._wbHistoryPending.length && !liveH._wbHistoryFilling) { liveH._wbFillPending = false; clearPlaceholder(liveH, !!kept); }
-          if (kept) kept.apply();
-        });
-      }, function () {
-        return afterHydrate(function () {
-          clearUnfilled();
-          if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); }
-        });
-      });
-    }, function () {
-      return afterHydrate(function () {
-        clearUnfilled();
-        if (liveH) { liveH._wbFillPending = false; clearPlaceholder(liveH, false); }
-      });
-    });
-  }
   function carried(record, h) {
     var prev = unfilled.get(record.key);
     if (!prev || !h.querySelector('.history-gap[data-lazy]')) return record;
@@ -757,7 +714,8 @@
   document.addEventListener('toggle', function (e) {
     var d = e.target;
     if (!d || d.tagName !== 'DETAILS' || !d.open) return;
-    if (Array.from(d.children || []).some(function (n) { return n.matches && n.matches('.entry-body[data-lazy]'); })) hydrateTopic(d.closest('section.topic'));
+    var body = Array.from(d.children || []).find(function (n) { return n.matches && n.matches('.entry-body[data-lazy]'); });
+    if (body && !entryLoad(body)) hydrateTopic(d.closest('section.topic'));
     var deferred = deferredTemplates(d, true);
     if (deferred.length) {
       var sum = Array.from(d.children || []).find(function (n) { return n.tagName === 'SUMMARY'; });

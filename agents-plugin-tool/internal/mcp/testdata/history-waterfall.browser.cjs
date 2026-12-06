@@ -1,0 +1,364 @@
+'use strict';
+// Run through TestDashboardHistoryWaterfallBrowser against its temporary
+// daemon. Session switches (cold, then warm) through the real shell rail
+// never click ▲: every automatic /topic read must be bounded (before+limit,
+// tail or entry), its answer within 200 entries per topic or one body, and
+// L8's counters must show no snapshot, full-board view or full-entry scan.
+// Then the explicit flows: earlier panel body (entry=), deferred reveal
+// (tail=), fill (one page), restore (one clamped page), and the target jump,
+// remote panel card and Ctrl+K palette on the legacy whole-topic shape.
+const assert = require('node:assert/strict');
+const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
+const [base, side, A, B] = process.argv.slice(2);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const counts = async () => (await fetch(side + '/__l8_counts')).json();
+const reset = () => fetch(side + '/__l8_reset', {method: 'POST'});
+const table = [], log = [];
+const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="e\d+"/g) || []).length;
+
+(async () => {
+  const browser = await chromium.launch({headless: true});
+  try {
+    const context = await browser.newContext({viewport: {width: 1440, height: 1000}, locale: 'en-US', reducedMotion: 'reduce'});
+    await context.addCookies([JSON.parse(process.env.WS_WHITEBOARD_TEST_COOKIE)]);
+    const tab = await context.newPage(), errors = [];
+    tab.on('pageerror', e => errors.push(e.message));
+    let inflight = 0, last = Date.now();
+    const watched = r => /\/s\/[^/]+\/(?:fragment|topic|board\/topics)\b/.test(new URL(r.url()).pathname);
+    tab.on('request', r => {
+      if (!watched(r)) return;
+      inflight++; last = Date.now();
+      const u = new URL(r.url());
+      r._rec = {path: u.pathname, query: u.search.slice(1), kind: u.pathname.replace(/^\/s\/[^/]+\//, ''), rid: u.pathname.split('/')[2], start: Date.now()};
+      log.push(r._rec);
+    });
+    const finish = async (r, failed) => {
+      if (!r._rec) return;
+      const rec = r._rec;
+      try {
+        const res = failed ? null : await r.response();
+        if (res) {
+          rec.status = res.status();
+          rec.serverTiming = res.headers()['server-timing'] || '';
+          const t = r.timing();
+          rec.ttfb = t.responseStart >= 0 && t.requestStart >= 0 ? +(t.responseStart - t.requestStart).toFixed(1) : null;
+          rec.wire = (await r.sizes()).responseBodySize;
+          const body = await res.body().catch(() => Buffer.alloc(0));
+          rec.bytes = body.length;
+          if (rec.kind === 'topic') { try { rec.body = JSON.parse(body.toString('utf8')); } catch {} }
+        } else rec.failed = true;
+        rec.total = Date.now() - rec.start;
+      } finally { inflight--; last = Date.now(); }
+    };
+    const sockets = [];
+    tab.on('websocket', ws => {
+      const rec = {url: ws.url(), frames: []};
+      sockets.push(rec);
+      ws.on('framereceived', f => { const s = String(f.payload); const m = s.match(/"name":"([^"]+)"/); rec.frames.push((m ? m[1] : '?') + ':' + s.length + (/restore-trigger-line/.test(s) ? ':TRIGGER' : '')); });
+    });
+    tab.on('requestfinished', r => finish(r, false));
+    tab.on('requestfailed', r => finish(r, true));
+    const frame = async () => (await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame());
+    async function settle(quiet = 1500, max = 90000) {
+      const t0 = Date.now();
+      for (;;) {
+        await sleep(100);
+        if (inflight === 0 && Date.now() - last >= quiet) {
+          const f = await frame();
+          const busy = await f.evaluate(() => !!document.querySelector('[data-loading], [data-wb-history-placeholder]')).catch(() => true);
+          if (!busy) return;
+        }
+        assert(Date.now() - t0 < max, 'page settles');
+      }
+    }
+    async function open(rid) {
+      const row = tab.locator(`.rs[data-rid="${rid}"] .rl`);
+      if (!await row.isVisible() && await tab.locator('#railbtn').isVisible()) await tab.locator('#railbtn').click();
+      await row.click();
+      await tab.waitForFunction(rid => {
+        const f = document.querySelector('iframe.sframe.on');
+        return f && f.contentDocument && f.contentDocument.documentElement.getAttribute('data-rid') === rid &&
+          f.contentDocument.querySelector('section.topic[data-topic]');
+      }, rid, {timeout: 60000});
+      await settle();
+    }
+    // Scroll the board as a reader does until a topic is in view; a
+    // virtualized board keeps far topics out of the DOM.
+    async function toTopic(name, block) {
+      const where = () => page.evaluate(n => {
+        const s = document.querySelector(`section.topic[data-topic="${n}"]`), c = document.getElementById('bcol');
+        const r = s && s.getBoundingClientRect();
+        return {seen: !!r && r.height > 0 && r.bottom > 0 && r.top < innerHeight, top: c.scrollTop, max: c.scrollHeight - c.clientHeight};
+      }, name);
+      let w = await where();
+      for (let i = 0; i < 40 && !w.seen && w.top > 0; i++) { await tab.mouse.move(700, 500); await tab.mouse.wheel(0, -4000); await sleep(200); w = await where(); }
+      for (let i = 0; i < 80 && !w.seen; i++) { await tab.mouse.move(700, 500); await tab.mouse.wheel(0, 500); await sleep(150); w = await where(); }
+      assert(w.seen, name + ' scrolled into view');
+      await page.evaluate(([n, b]) => document.querySelector(`section.topic[data-topic="${n}"]`).scrollIntoView({block: b}), [name, block || 'end']);
+      await settle();
+    }
+    const topicReads = list => list.filter(r => r.kind === 'topic');
+    const shape = r => {
+      const q = new URLSearchParams(r.query), keys = [...new Set(q.keys())].sort().join(',');
+      if (q.has('entry')) return 'entry';
+      if (q.has('tail')) return 'tail';
+      if (q.has('before') && q.has('limit')) return 'before';
+      if (q.has('after') && q.has('limit')) return 'after';
+      if (q.has('target')) return 'target';
+      return keys === 'name' ? 'full' : 'other:' + keys;
+    };
+    // Answer bound: a page or tail section holds at most 200 entries per
+    // topic; an entry answer is one body.
+    function bounded(r) {
+      const b = r.body || {};
+      switch (shape(r)) {
+        case 'entry': return typeof b.body_html === 'string' && !b.topics && !b.rows_html;
+        case 'tail': return Array.isArray(b.topics) && b.topics.every(t => entriesIn(t.html) <= 200);
+        case 'before': case 'after': return typeof b.rows_html === 'string' && entriesIn(b.rows_html) <= Math.min(200, +new URLSearchParams(r.query).get('limit'));
+        default: return false;
+      }
+    }
+    const phaseCounts = {};
+    function zero(c, phase) {
+      phaseCounts[phase] = c;
+      const bad = [];
+      for (const s of ['state-snapshot', 'entries-full-load', 'display-summary-rebuild']) if (c.board[s]) bad.push('board ' + s + '=' + c.board[s]);
+      for (const s of ['build-view/full', 'build-projected-view/full']) if (c.source[s] || c.board[s]) bad.push(s + '=' + (c.source[s] || 0) + '/' + (c.board[s] || 0));
+      if (c.rows['topic-entries-read']) bad.push('topic-entries-read=' + c.rows['topic-entries-read']);
+      assert.deepEqual(bad, [], phase + ': no snapshot, full-board view or full-entry scan ' + JSON.stringify(c));
+    }
+    function automatic(list, phase) {
+      for (const r of topicReads(list)) {
+        assert(['entry', 'tail', 'before'].includes(shape(r)), `${phase}: automatic /topic is bounded: ${r.query}`);
+        assert.equal(r.status, 200, `${phase}: ${r.query} answered`);
+        assert(bounded(r), `${phase}: ${r.query} answer within its bound`);
+      }
+      const pages = new Map();
+      for (const r of topicReads(list).filter(r => shape(r) === 'before')) {
+        const name = new URLSearchParams(r.query).get('name');
+        pages.set(name, (pages.get(name) || 0) + 1);
+      }
+      for (const [name, n] of pages) assert(n <= 1, `${phase}: ${name} asked ${n} fill pages for one reveal`);
+    }
+    const record = (phase, list) => list.forEach(r => table.push({phase, kind: r.kind, query: r.query, status: r.status, ttfb: r.ttfb, total: r.total, bytes: r.bytes, wire: r.wire, serverTiming: r.serverTiming,
+      answer: r.kind === 'topic' ? (r.body && r.body.topics ? r.body.topics.map(t => t.name + ':' + entriesIn(t.html)).join(' ') : r.body && r.body.rows_html !== undefined ? 'rows:' + entriesIn(r.body.rows_html) : r.body && r.body.body_html !== undefined ? 'body:' + String(r.body.body_html).length : '') : ''}));
+
+    // Start on the small session; then the measured session, cold.
+    await tab.goto(base + '/s/' + B, {waitUntil: 'domcontentloaded'});
+    await tab.locator('iframe.sframe.on').waitFor();
+    await settle();
+    await reset();
+    let mark = log.length;
+    await open(A);
+    const cold = log.slice(mark), coldCounts = await counts();
+    record('cold', cold);
+    automatic(cold, 'cold');
+    zero(coldCounts, 'cold');
+    assert(cold.some(r => r.kind === 'fragment' || r.kind === 'board/topics'), 'cold switch reads the session fragment or board units');
+
+    // Warm: away and back.
+    await open(B);
+    await reset();
+    mark = log.length;
+    await open(A);
+    const warm = log.slice(mark), warmCounts = await counts();
+    record('warm', warm);
+    automatic(warm, 'warm');
+    zero(warmCounts, 'warm');
+
+    let page = await frame();
+    const deferred = await page.evaluate(() => [...document.querySelectorAll('template[data-history-topic]')].map(t => [t.getAttribute('data-history-topic'), t.hasAttribute('data-lazy')]));
+    assert(deferred.length > 0, 'the board defers closed topics past the cap');
+
+    // Deferred closed topics: revealed at the board bottom, they arrive as
+    // tail sections only.
+    await reset();
+    mark = log.length;
+    // The reader scrolls the board to its end: the deferred chain's host
+    // (the closed-more button) enters the window and its watch fires.
+    for (let i = 0; i < 20 && await page.evaluate(() => !!document.querySelector('template[data-history-topic][data-lazy]')); i++) {
+      await tab.mouse.move(700, 500);
+      await tab.mouse.wheel(0, 4000);
+      await sleep(250);
+    }
+    await settle();
+    const reveal = log.slice(mark);
+    record('deferred-reveal', reveal);
+    automatic(reveal, 'deferred reveal');
+    zero(await counts(), 'deferred reveal');
+    const tails = topicReads(cold.concat(warm, reveal)).filter(r => shape(r) === 'tail');
+    const asked = new Set(tails.flatMap(r => new URLSearchParams(r.query).getAll('name')));
+    assert(deferred.every(([n]) => asked.has(n)), 'every deferred closed topic was asked by tail=: ' + [...asked].join(','));
+    assert(tails.every(r => new URLSearchParams(r.query).get('tail') === '50' && new URLSearchParams(r.query).getAll('name').length <= 256), 'tail=50, at most 256 names');
+    assert.equal(await page.evaluate(() => document.querySelectorAll('template[data-history-topic][data-lazy]').length), 0, 'deferred templates materialized');
+
+    // Fill: the "fill" topic, revealed, asks one before page at most.
+    await reset();
+    mark = log.length;
+    await toTopic('fill');
+    const fillReveal = log.slice(mark);
+    record('fill-reveal', fillReveal);
+    automatic(fillReveal, 'fill reveal');
+    zero(await counts(), 'fill reveal');
+    const fillPages = topicReads(cold.concat(warm, reveal, fillReveal)).filter(r => shape(r) === 'before' && new URLSearchParams(r.query).get('name') === 'fill');
+    assert(fillPages.length >= 1, 'the bottom window reached the fill gap and asked a page');
+    assert(fillPages.every(r => new URLSearchParams(r.query).get('limit') === '50'), 'fill pages are 50 rows');
+    // Earlier panel version: entry= only. The served tail holds anchors
+    // (the current line, the latest panel); the reader's ▲ brings the earlier
+    // versions in one before= page, with lazy bodies.
+    await reset();
+    mark = log.length;
+    await toTopic('panels');
+    const panelsReveal = log.slice(mark);
+    record('panels-reveal', panelsReveal);
+    automatic(panelsReveal, 'panels reveal');
+    zero(await counts(), 'panels reveal');
+    await reset();
+    mark = log.length;
+    await page.locator('section.topic[data-topic="panels"] .history-live > .history-gap[data-lazy] button[data-load="up"]').last().click();
+    await settle();
+    const up = log.slice(mark);
+    record('panels-up', up);
+    assert.deepEqual(topicReads(up).map(shape), ['before'], '▲ reads one page: ' + up.map(r => r.query).join(' | '));
+    assert(bounded(topicReads(up)[0]), '▲ page within its bound');
+    zero(await counts(), 'panels ▲');
+    await reset();
+    const lazyBodies = await page.evaluate(() => document.querySelectorAll('section.topic[data-topic="panels"] .entry-body[data-lazy]').length);
+    assert(lazyBodies >= 1, 'earlier panel versions render lazy bodies');
+    const fold = page.locator('section.topic[data-topic="panels"] details:has(> .entry-body[data-lazy]) > summary').first();
+    await fold.scrollIntoViewIfNeeded();
+    await settle();
+    mark = log.length;
+    await fold.click();
+    await settle();
+    const opened = log.slice(mark);
+    record('panel-version', opened);
+    assert.deepEqual(topicReads(opened).map(shape), ['entry'], 'opening an earlier version reads only its entry body: ' + opened.map(r => r.query).join(' | '));
+    assert(bounded(topicReads(opened)[0]), 'one body');
+    assert.equal(await page.evaluate(() => {
+      const d = [...document.querySelectorAll('section.topic[data-topic="panels"] details[open]')].find(d => d.querySelector(':scope > .entry-body'));
+      const b = d && d.querySelector(':scope > .entry-body');
+      return !!b && !b.hasAttribute('data-lazy') && /plan-version-[12]-needle/.test(b.innerHTML);
+    }), true, 'the earlier version body is filled');
+    zero(await counts(), 'panel version');
+
+    // Back at the fill topic: the reader reads its bottom when the write lands.
+    await toTopic('fill');
+    const fillState = () => page.evaluate(() => {
+      const s = document.querySelector('section.topic[data-topic="fill"]');
+      const live = s.querySelector('.history-live');
+      return {entries: [...live.querySelectorAll('.wb-entry[id]')].map(n => n.id),
+        rows: [...live.children].filter(n => n.matches('.timeline-row')).map(n => n.getAttribute('data-row')),
+        gap: (g => g && [g.getAttribute('data-before'), g.hasAttribute('data-lazy')])(live.querySelector(':scope > .history-gap')),
+        bottom: [...live.children].filter(n => n.matches('.timeline-row')).slice(-3).map(n => n.getAttribute('data-row'))};
+    });
+    const beforeUpdate = await fillState();
+    assert(beforeUpdate.gap && beforeUpdate.gap[1], 'a gap still lazy after one page stays the ▲ affordance');
+
+    // Restore: one committed board write re-renders the board; the reader's
+    // loaded rows come back through one clamped before page.
+    await reset();
+    mark = log.length;
+    const upd = await fetch(side + '/__update', {method: 'POST'});
+    assert.equal(upd.status, 204, 'board update committed: ' + await upd.text());
+    // The fill card is in view, so its update is staged behind the pending
+    // pill; the reader applies it as the pill does.
+    await page.waitForFunction(() => window.wbPill && window.wbPill.pending > 0, null, {timeout: 30000});
+    await page.evaluate(() => window.wbPill.apply());
+    await page.waitForFunction(() => /restore-trigger-line/.test(document.querySelector('section.topic[data-topic="fill"]').textContent), null, {timeout: 30000}).catch(async e => {
+      console.error('SOCKETS ' + JSON.stringify(sockets.map(s => [s.url, s.frames.slice(-12)])));
+      console.error('FILL ' + JSON.stringify(await page.evaluate(() => { const s = document.querySelector('section.topic[data-topic="fill"]'); return [s ? s.textContent.slice(-300) : 'absent', (document.querySelector('[data-region="board"]') || {getAttribute() {}}).getAttribute('data-h'), document.body.textContent.includes('restore-trigger-line'), document.documentElement.getAttribute('data-rid')]; })));
+      console.error('ERRORS ' + JSON.stringify(errors));
+      throw e;
+    });
+    await settle();
+    const restore = log.slice(mark);
+    record('restore', restore);
+    automatic(restore, 'restore');
+    const restoreCounts = await counts();
+    zero(restoreCounts, 'restore');
+    const restorePages = topicReads(restore).filter(r => new URLSearchParams(r.query).get('name') === 'fill');
+    assert.equal(restorePages.length, 1, 'one restore page: ' + restorePages.map(r => r.query).join(' | '));
+    const limit = +new URLSearchParams(restorePages[0].query).get('limit');
+    assert(shape(restorePages[0]) === 'before' && limit >= 50 && limit <= 200, 'restore page is before= with limit clamped to [50,200]: ' + restorePages[0].query);
+    const afterUpdate = await fillState();
+    const lost = beforeUpdate.entries.filter(id => !afterUpdate.entries.includes(id));
+    assert.deepEqual(lost, [], 'restored loaded rows within the cap render again');
+    // The bottom window renders as before: the old last rows stand in order,
+    // and only rows the write added follow them.
+    const at = afterUpdate.rows.indexOf(beforeUpdate.bottom[0]);
+    assert.deepEqual(afterUpdate.rows.slice(at, at + beforeUpdate.bottom.length), beforeUpdate.bottom, 'bottom rows stand in order: ' + JSON.stringify(afterUpdate.bottom));
+    const below = afterUpdate.rows.slice(at + beforeUpdate.bottom.length);
+    assert(below.length >= 1 && below.every(r => !beforeUpdate.rows.includes(r)), 'only new rows below the old bottom: ' + JSON.stringify(below));
+
+    // Concurrent identical misses coalesce to one projection.
+    await reset();
+    const probe = base + '/s/' + A + '/topic?name=long-a&before=600&limit=50';
+    const answers = await Promise.all(Array.from({length: 8}, () => context.request.get(probe).then(r => r.text())));
+    const coalesce = await counts();
+    phaseCounts.coalesce = coalesce;
+    assert(answers.every(a => a === answers[0]) && answers[0].includes('rows_html'), 'identical answers');
+    assert.equal(coalesce.source['topic-history-build'], 1, 'one projection for 8 identical misses: ' + JSON.stringify(coalesce.source));
+
+    // Explicit flows keep the legacy whole-topic shape and complete results.
+    // Target jump to a row behind the fill gap.
+    await reset();
+    mark = log.length;
+    await page.evaluate(() => {
+      const a = document.createElement('a');
+      // closed 35x60, long-a/long-b 1200 each, panels 1300: fill row 7.
+      a.href = '#e' + (2100 + 1200 + 1200 + 1300 + 8);
+      document.querySelector('section.topic[data-topic="fill"]').append(a);
+      a.click();
+      a.remove();
+    });
+    await page.waitForFunction(() => /deep-history-needle/.test(document.querySelector('section.topic[data-topic="fill"]').textContent), null, {timeout: 30000}).catch(async e => {
+      const t = log.slice(mark).filter(r => r.kind === 'topic').map(r => [r.query, r.status, r.body && r.body.topics && r.body.topics.map(x => [x.name, entriesIn(x.html), /deep-history-needle/.test(x.html)])]);
+      console.error('TARGET ' + JSON.stringify(t) + ' dom ' + JSON.stringify(await page.evaluate(() => { const n = document.getElementById('e5808'); const s = document.querySelector('section.topic[data-topic="fill"]'); return [!!n, n && (n.closest('section.topic') || {}).getAttribute && n.closest('section.topic').getAttribute('data-topic'), n && n.textContent.slice(0, 80), s && s.querySelectorAll('.wb-entry').length, s && [...s.querySelectorAll('.history-gap')].map(g => g.getAttribute('data-before') + '/' + g.hasAttribute('data-lazy'))]; })));
+      throw e;
+    });
+    await settle();
+    const jump = topicReads(log.slice(mark));
+    record('target-jump', log.slice(mark));
+    assert(jump.length >= 1 && jump.every(r => ['target', 'full'].includes(shape(r))), 'target jump reads the legacy whole-topic shape: ' + jump.map(r => r.query).join(' | '));
+    // Remote panel card for a panel in a closed topic.
+    mark = log.length;
+    await page.evaluate(() => {
+      document.querySelectorAll('section.topic[data-topic="closed-00"]').forEach(s => s.remove());
+      window.WsPanelCard.toggle('p2', '');
+    });
+    await tab.waitForFunction(() => {
+      const docs = [document].concat([...document.querySelectorAll('iframe')].map(f => f.contentDocument).filter(Boolean));
+      return docs.some(d => /closed-panel-needle/.test(d.body.innerHTML.replace(/<template[\s\S]*?<\/template>/g, '')) || [...d.querySelectorAll('iframe')].some(f => /closed-panel-needle/.test(f.getAttribute('srcdoc') || '')));
+    }, null, {timeout: 30000}).catch(() => {});
+    await settle();
+    const card = topicReads(log.slice(mark));
+    record('panel-card', log.slice(mark));
+    assert(card.length >= 1 && card.every(r => shape(r) === 'target'), 'remote panel card reads target=: ' + card.map(r => r.query).join(' | '));
+    assert(card.some(r => (r.body.topics || []).some(t => /closed-panel-needle/.test(t.html) && !/class="history-gap[^"]*"[^>]*data-lazy/.test(t.html))), 'the card answer is the complete topic');
+    // Ctrl+K palette: the search hydrates whole topics and finds a row only
+    // the full history holds.
+    mark = log.length;
+    await page.locator('body').click({position: {x: 5, y: 5}}).catch(() => {});
+    await tab.keyboard.press('Control+k');
+    // The palette input lives in the session frame.
+    const input = page.locator('#tkqin');
+    await input.waitFor({state: 'visible', timeout: 10000});
+    await input.fill('long-b agent line 3');
+    await settle();
+    const palette = topicReads(log.slice(mark));
+    record('palette', log.slice(mark));
+    assert(palette.length >= 1 && palette.every(r => shape(r) === 'full'), 'palette hydration reads whole topics: ' + palette.map(r => r.query).join(' | '));
+    assert(palette.some(r => (r.body.topics || []).some(t => t.name === 'long-b' && entriesIn(t.html) >= 1200)), 'palette answers hold the complete topic');
+    assert.deepEqual(errors, [], 'no page errors');
+    // Explicit flows read whole topics by design; their counts are reported.
+    phaseCounts.explicit = await counts();
+    console.log('TABLE ' + JSON.stringify(table));
+    console.log('COUNTS ' + JSON.stringify(phaseCounts));
+    console.log('waterfall ok');
+  } finally { await browser.close(); }
+})().catch(e => {
+  console.error(e);
+  console.error('REQUESTS ' + JSON.stringify(log.map(r => [r.kind, r.query, r.status])));
+  process.exit(1);
+});
