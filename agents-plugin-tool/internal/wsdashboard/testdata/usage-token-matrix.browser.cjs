@@ -55,6 +55,7 @@ async function captureReference(browser, mode, width, out) {
     page.on('pageerror', e => errors.push(e.message));
 
     const now = Date.now();
+    await page.addInitScript(clock => { Date.now = () => clock; }, now);
     let payload = { entries: quotaFixture(now), history: { samples: [] }, tokenMatrix: tokenFixture(now) };
     await page.route('**/rail/usage*', route => route.fulfill({ json: payload }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
@@ -107,6 +108,63 @@ async function captureReference(browser, mode, width, out) {
     assert.equal(await host.locator('.up-tv-c-toolbar').count(), 0);
     const heatmap = host.locator('.up-tv-c-grid');
     assert.equal(await heatmap.locator('.up-tv-c-cell').count(), 840);
+    const current = heatmap.locator('[data-current="true"]');
+    assert.equal(await current.count(), 1);
+    assert.equal(await current.getAttribute('data-day'), '34');
+    assert.equal(await current.getAttribute('data-hour'), String(await page.evaluate(clock => new Date(clock).getHours(), now)));
+    assert.notEqual(await current.getAttribute('data-state'), 'uncovered');
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
+      const report = await current.evaluate(cell => {
+        const originalClass = cell.className, originalStyle = cell.getAttribute('style');
+        const bounds = () => {
+          const b = cell.getBoundingClientRect();
+          return [b.x, b.y, b.width, b.height];
+        };
+        const before = bounds();
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--wb-ok)';
+        cell.appendChild(probe);
+        const green = getComputedStyle(probe).color;
+        probe.remove();
+        const samples = [0, 48, 100].map(level => {
+          cell.style.setProperty('--up-tv-level', level + '%');
+          cell.classList.toggle('is-peak', level === 100);
+          const style = getComputedStyle(cell);
+          const shadow = style.boxShadow;
+          cell.removeAttribute('data-current');
+          const without = bounds();
+          cell.setAttribute('data-current', 'true');
+          return { shadow, background: style.backgroundColor, without, with: bounds() };
+        });
+        const b = cell.getBoundingClientRect();
+        let clipped = false;
+        for (let node = cell.parentElement; node; node = node.parentElement) {
+          const style = getComputedStyle(node);
+          if (style.overflow === 'hidden' || style.contain.includes('paint')) {
+            const outer = node.getBoundingClientRect();
+            clipped ||= b.left < outer.left || b.right > outer.right || b.top < outer.top || b.bottom > outer.bottom;
+          }
+        }
+        cell.className = originalClass;
+        if (originalStyle === null) cell.removeAttribute('style');
+        else cell.setAttribute('style', originalStyle);
+        return { green, samples, before, after: bounds(), clipped };
+      });
+      assert.equal(report.green, theme === 'light' ? 'rgb(29, 115, 72)' : 'rgb(108, 195, 154)');
+      for (const sample of report.samples) {
+        assert.ok(sample.shadow.includes(report.green), JSON.stringify(sample));
+        assert.match(sample.shadow, /inset/);
+        assert.match(sample.shadow, /0px 0px 0px 2px/);
+        assert.deepEqual(sample.with, sample.without, 'marker changes no geometry');
+      }
+      assert.deepEqual(report.before, report.after);
+      assert.equal(report.clipped, false, theme + ': current cell is inside clipping ancestors');
+      await current.hover();
+      assert.equal(await current.evaluate(cell => getComputedStyle(cell).outlineStyle), 'solid');
+      assert.ok((await current.evaluate(cell => getComputedStyle(cell).boxShadow)).includes(report.green));
+    }
+    await page.mouse.move(0, 0);
     const used = heatmap.locator('[data-state="used"]').last();
     await used.hover();
     const tip = host.locator('.up-tv-c-tip');
