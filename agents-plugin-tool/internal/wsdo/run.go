@@ -34,7 +34,7 @@ func Run(ctx context.Context, opts RunOptions) (result Result) {
 			}
 			result.Formatted = FormatError(headerErr, result.SecondaryFinallyErr, result.StaticDiagnostics, result.Trace, result.TotalMS, l)
 		} else {
-			result.Formatted = FormatSuccess(result.Value, result.HasValue, result.Trace, result.TotalMS, l)
+			result.Formatted = formatSuccess(result.Value, result.HasValue, result.Trace, result.TotalMS, l, retainTrace(result, opts.Trace))
 		}
 	}()
 	total := 0
@@ -562,7 +562,7 @@ func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
 		res = b.invoke(invokeCtx, CallRequest{Path: path, Args: args, Line: line, Step: step, Finally: cleanup, HasBudget: true, RemainingBudget: remainingBudget, PauseTimer: s.pause, ResumeTimer: s.resume})
 	}
 	duration := max(0, s.l.Now().Sub(start).Milliseconds())
-	entry := TraceEntry{Step: step, Line: line, Tool: path, OK: res.Err == nil, Finally: cleanup, DurationMS: duration, Summary: res.Summary}
+	entry := TraceEntry{Step: step, Line: line, Tool: path, OK: res.Err == nil, Finally: cleanup, HasWarning: res.HasWarning, DurationMS: duration, Summary: res.Summary}
 	if res.Err != nil && entry.Summary == "" {
 		entry.Summary = res.Err.Error()
 	}

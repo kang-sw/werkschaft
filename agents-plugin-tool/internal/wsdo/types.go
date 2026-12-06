@@ -116,9 +116,10 @@ type CallRequest struct {
 // CallResult provides a native JS-compatible result and a compact trace summary.
 // Err becomes a catchable JS Error at the host boundary.
 type CallResult struct {
-	Value   any
-	Summary string
-	Err     error
+	HasWarning bool // Successful host result carries diagnostics that must remain visible.
+	Value      any
+	Summary    string
+	Err        error
 }
 
 // InvokeFunc dispatches a host tool. Implementations must honor ctx cancellation;
@@ -130,6 +131,7 @@ type TraceEntry struct {
 	Step, Line  int
 	Tool        string
 	OK, Finally bool
+	HasWarning  bool
 	DurationMS  int64
 	Summary     string
 }
@@ -137,6 +139,8 @@ type TraceEntry struct {
 // RunOptions supplies script source, bindable dotted tool paths, and host hooks.
 // ToolPaths may contain aliases; StaticCheck must apply caller policy to both.
 type RunOptions struct {
+	// Trace includes the call trace even on clean success with a returned value.
+	Trace       bool
 	Blobs       map[string]string
 	StateBridge StateBridge
 	Code        string

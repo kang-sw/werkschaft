@@ -39,7 +39,7 @@
     "name": "doc"
   },
   {
-    "description": "Execute plain ES6+ JS calling ws tools (no TypeScript); ws.* signatures follow the TS catalog. Pass raw text as blobs and read with ws.blob(\"KEY\"); use String.raw for short backslash-heavy strings. Validates syntax, security, visibility, and literal arguments before step 1; returns result and line-indexed trace.",
+    "description": "Execute plain ES6+ JS with ws tools (no TypeScript). Use ws.blob(\"KEY\") for raw text. Validates syntax, security, visibility and arguments before execution. Trace appears on request, diagnostics or undefined return.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -57,6 +57,10 @@
         "session_key": {
           "description": "Your ws session key (auto-filled for hosted lead connections).",
           "type": "string"
+        },
+        "trace": {
+          "description": "Include the call trace even on clean success with a returned value.",
+          "type": "boolean"
         }
       },
       "required": [

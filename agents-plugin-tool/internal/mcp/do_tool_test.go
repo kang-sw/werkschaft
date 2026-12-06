@@ -51,10 +51,7 @@ func doValue(t *testing.T, resp response) any {
 	if responseIsError(resp) {
 		t.Fatal(doResponseText(resp))
 	}
-	text, _, ok := strings.Cut(doResponseText(resp), "\n\n--- trace (")
-	if !ok {
-		t.Fatal(doResponseText(resp))
-	}
+	text, _, _ := strings.Cut(doResponseText(resp), "\n\n--- trace (")
 	var value any
 	if err := json.Unmarshal([]byte(text), &value); err != nil {
 		t.Fatal(err, text)
@@ -91,7 +88,7 @@ return [typeof a, typeof b, typeof c, typeof d, typeof e, d.canonical_name];`)
 			if got := fmt.Sprint(doValue(t, resp)); got != "[object string string object string git.status]" {
 				t.Fatal(got)
 			}
-			if text := doResponseText(resp); !strings.Contains(text, "trace (5 calls,") || !strings.Contains(text, "L2 git.status ok") {
+			if text := doResponseText(resp); strings.Contains(text, "--- trace (") {
 				t.Fatal(text)
 			}
 			if text := doResponseText(runDo(t, s, key, `ws.doc({tool:"doc"});`)); !strings.HasPrefix(text, "(ok)\n\n--- trace (1 calls,") {

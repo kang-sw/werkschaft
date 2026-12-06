@@ -24,9 +24,9 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Execute plain ES6+ JS calling ws tools (no TypeScript); ws.* signatures follow the TS catalog. Pass raw text as blobs and read with ws.blob("KEY"); use String.raw for short backslash-heavy strings. Validates syntax, security, visibility, and literal arguments before step 1; returns result and line-indexed trace.
+   * Execute plain ES6+ JS with ws tools (no TypeScript). Use ws.blob("KEY") for raw text. Validates syntax, security, visibility and arguments before execution. Trace appears on request, diagnostics or undefined return.
    * @tier 0
-   * @brief Execute a plain ES6+ JS script calling ws tools in one turn; returns result and line-indexed trace.
+   * @brief Execute JS with ws tools; trace on request, diagnostics or undefined return.
    * @additionalProperties false
    */
   function do_(args: {
@@ -34,6 +34,8 @@ declare namespace ws {
     code: string;
     /** Call-scoped raw text read through ws.blob(key); never persisted. */
     blobs?: Record<string, string>;
+    /** Include the call trace even on clean success with a returned value. */
+    trace?: boolean;
     /** Your ws session key (auto-filled for hosted lead connections). */
     session_key?: string;
   }): string;

@@ -331,8 +331,10 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		stateBridge = &doStateBridge{server: s, callerKey: callerKey, caller: caller}
 	}
 	images := &doImages{}
+	trace, _ := args["trace"].(bool)
 	result := wsdo.Run(ctx, wsdo.RunOptions{
-		Code: code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
+		Trace: trace,
+		Code:  code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
 		StaticCheck: func(site wsdo.ToolCallSite) []string {
 			if site.ArgShape == wsdo.ArgInvalidLiteral {
 				return []string{site.ArgError}
@@ -444,6 +446,18 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 	}
 	result := wsdo.CallResult{Value: text, Summary: doPreview(text, callerKey, innerKey)}
+	if !failed {
+		warning := doWarningSummary(resp, text)
+		if canonical == "config.get" && args["keys"] != nil && args["format"] == "text" {
+			if bulkWarning := doConfigBulkTextWarnings(text); bulkWarning != "" {
+				warning = strings.TrimSpace(warning + "\n" + bulkWarning)
+			}
+		}
+		if warning != "" {
+			result.HasWarning = true
+			result.Summary = doPreview(warning, callerKey, innerKey)
+		}
+	}
 	if failed {
 		result.Err = fmt.Errorf("%s", text)
 	} else if format, _ := args["format"].(string); strings.TrimSpace(format) == "json" {
@@ -452,4 +466,88 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		}
 	}
 	return result
+}
+
+// doWarningSummary reads diagnostic fields at the result boundary, not arbitrary
+// nested user data. Put warnings first so a long ordinary payload cannot hide
+// them behind the trace preview limit.
+func doWarningSummary(resp response, text string) string {
+	var warnings []string
+	var collect func(any)
+	collect = func(value any) {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return
+		}
+		var fields map[string]any
+		if json.Unmarshal(raw, &fields) != nil {
+			return
+		}
+		// config.get bulk rows carry their own resolution diagnostics.
+		if fields["mode"] == "resolved-v1" {
+			if rows, ok := fields["results"].([]any); ok {
+				for _, row := range rows {
+					collect(row)
+				}
+			}
+		}
+		for _, key := range []string{"warning", "warnings", "diagnostics"} {
+			value := fields[key]
+			present := false
+			switch v := value.(type) {
+			case string:
+				present = strings.TrimSpace(v) != ""
+			case []any:
+				present = len(v) > 0
+			case map[string]any:
+				present = len(v) > 0
+			}
+			if present {
+				encoded, _ := json.Marshal(value)
+				warnings = append(warnings, key+": "+string(encoded))
+			}
+		}
+	}
+	var decoded any
+	if json.Unmarshal([]byte(text), &decoded) == nil {
+		collect(decoded)
+	} else {
+		for _, line := range strings.Split(text, "\n") {
+			line = strings.TrimSpace(line)
+			lower := strings.ToLower(line)
+			for _, prefix := range []string{"warning:", "warnings:", "diagnostic:", "diagnostics:"} {
+				if strings.HasPrefix(lower, prefix) && strings.TrimSpace(line[len(prefix):]) != "" {
+					warnings = append(warnings, line)
+					break
+				}
+			}
+		}
+	}
+	if result, ok := resp.Result.(map[string]any); ok {
+		if structured, ok := result["structuredContent"]; ok {
+			collect(structured)
+		}
+	}
+	return strings.Join(warnings, "\n")
+}
+
+// Bulk config.get flattens each row's warning onto its scope line. Restrict this
+// recognition to that tool contract; arbitrary tool payloads can contain the
+// same words as ordinary data.
+func doConfigBulkTextWarnings(text string) string {
+	var warnings []string
+	for _, line := range strings.Split(text, "\n") {
+		scope := strings.LastIndex(line, " [scope:")
+		if scope < 0 {
+			continue
+		}
+		_, suffix, ok := strings.Cut(line[scope:], "]")
+		if !ok {
+			continue
+		}
+		if warning, ok := strings.CutPrefix(strings.TrimSpace(suffix), "warning: "); ok && strings.TrimSpace(warning) != "" {
+			warnings = append(warnings, "warning: "+warning)
+		}
+	}
+	return strings.Join(warnings, "\n")
 }
