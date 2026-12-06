@@ -211,9 +211,9 @@ func (d *Daemon) handleFSAct(w http.ResponseWriter, r *http.Request, replyID str
 		return
 	}
 	if req.Root != "" || replyID == LocalBrowseAnchor {
-		var ok bool
-		if root, ok = browseRootParam(newDenySet(), req.Root); !ok {
-			http.Error(w, "root must be an absolute folder", http.StatusBadRequest)
+		var problem *rootProblem
+		if root, problem = validateBrowseRoot(newDenySet(), req.Root); problem != nil {
+			http.Error(w, problem.message, problem.status)
 			return
 		}
 	}
