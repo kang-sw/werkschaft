@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "隨時間變化的值",
   "js.companion.rig_studio.active_now.explain_locked": "所屬關鍵影格已鎖定",
   "js.companion.rig_studio.active_now.explain_readonly": "片段或變換為唯讀",
-  "js.companion.rig_studio.active_now.explain_blocked": "由 @{1}s 的 {0} 控制"
+  "js.companion.rig_studio.active_now.explain_blocked": "由 @{1}s 的 {0} 控制",
+  "js.companion.rig_studio.onion.capture": "擷取期間，洋蔥皮暫停顯示。",
+  "js.companion.rig_studio.onion.count": "相鄰影格",
+  "js.companion.rig_studio.onion.enable": "啟用（預設關閉）",
+  "js.companion.rig_studio.onion.frames": "{0}影格",
+  "js.companion.rig_studio.onion.label": "洋蔥皮",
+  "js.companion.rig_studio.onion.next": "下一格",
+  "js.companion.rig_studio.onion.options": "洋蔥皮選項",
+  "js.companion.rig_studio.onion.previous": "上一格",
+  "js.companion.rig_studio.onion.simulator": "模擬器控制姿勢時，洋蔥皮暫停顯示。",
+  "js.companion.rig_studio.onion.stride": "間隔",
+  "js.companion.rig_studio.onion.unavailable": "洋蔥皮需要可求值的指令片段和已載入的骨架。"
 }

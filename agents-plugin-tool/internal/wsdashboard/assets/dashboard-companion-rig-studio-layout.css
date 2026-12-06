@@ -327,3 +327,14 @@ html[data-theme="light"] .rs-insp-sec { background: var(--wb-muted); }
 .w2-row[data-lane="voice"] { --w2-channel: var(--rs-warn); }
 .w2-row[data-lane="motion"] { --w2-channel: var(--rs-c-r); }
 .w2-row[data-lane="props"] { --w2-channel: var(--rs-c-prop); }
+
+/* Onion uses the existing toolbar split control and tonal popover segments. */
+.w2-onion #btnOnion[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 14%, transparent); color: var(--wb-primary); }
+.w2-onion .rs-chev-btn[aria-expanded="true"] { background: var(--wb-muted); }
+.w2-legend { position: absolute; z-index: 11; left: 12px; bottom: 34px; display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px; background: var(--wb-card); color: var(--wb-muted-fg); font: 500 11px var(--wb-sans); box-shadow: var(--wb-shadow); pointer-events: none; }
+.w2-legend[hidden] { display: none; }
+.w2-legend i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.w2-legend .p { background: #7dd3fc; }
+.w2-legend .n { background: #fbbf24; margin-left: 4px; }
+[data-theme="light"] .w2-legend .p { background: #0891b2; }
+[data-theme="light"] .w2-legend .n { background: #d97706; }

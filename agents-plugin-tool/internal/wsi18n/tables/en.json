@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "Time-varying value",
   "js.companion.rig_studio.active_now.explain_locked": "The owning key is locked",
   "js.companion.rig_studio.active_now.explain_readonly": "The clip or transform is read-only",
-  "js.companion.rig_studio.active_now.explain_blocked": "Owned by {0} at @{1}s"
+  "js.companion.rig_studio.active_now.explain_blocked": "Owned by {0} at @{1}s",
+  "js.companion.rig_studio.onion.capture": "Onion skin is suspended during capture.",
+  "js.companion.rig_studio.onion.count": "Neighbor frames",
+  "js.companion.rig_studio.onion.enable": "Enable (default off)",
+  "js.companion.rig_studio.onion.frames": "{0}f",
+  "js.companion.rig_studio.onion.label": "Onion skin",
+  "js.companion.rig_studio.onion.next": "Next",
+  "js.companion.rig_studio.onion.options": "Onion skin options",
+  "js.companion.rig_studio.onion.previous": "Previous",
+  "js.companion.rig_studio.onion.simulator": "Onion skin is suspended while the simulator controls the pose.",
+  "js.companion.rig_studio.onion.stride": "Spacing",
+  "js.companion.rig_studio.onion.unavailable": "Onion skin needs an evaluable instruction clip and a loaded rig."
 }

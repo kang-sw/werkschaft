@@ -3,6 +3,7 @@ import type { StudioAsset } from "./asset.ts";
 import type { CompiledClip } from "../companion-clip-v2/compile.ts";
 import type { GizmoSlot } from "./gizmo.ts";
 import type { StudioSelection } from "./selection-controller.ts";
+import { mountOnionControl } from "./onion-control.ts";
 import { activeAt, cueFocus } from "./active-now.ts";
 import type { ActiveFocus } from "./active-now.ts";
 import { mountActiveNowPanel } from "./active-now-panel.ts";
@@ -61,8 +62,9 @@ export function mountStudioWave2(S: StudioBridge, deps: StudioWave2Deps, doc: Do
   }
   const timeline = root ? mountWave2Timeline(root, jump) : null;
   const panel = mountActiveNowPanel(S, context, focusAuthored, doc);
+  const onion = mountOnionControl(S, context, doc);
   function time(): void {
-    panel?.time();
+    onion?.time(); panel?.time();
     if (!enabled() || !timeline) return;
     const t = S.state.playing ? snap(S.state.playTime, duration()) : S.state.playTime;
     const selection = deps.getSelection();
@@ -129,13 +131,21 @@ export function mountStudioWave2(S: StudioBridge, deps: StudioWave2Deps, doc: Do
     }
   });
   if (el("w2Snap")) el("w2Snap")!.dataset.fps = "0";
-  // Drawer.sync owns mode changes; observe just that chrome attribute, never per-frame DOM.
+  // The simulator badge can remain "active" while mixer playback starts/stops asynchronously.
+  // Observe its existing ownership chrome as well as drawer mode, never animated stage DOM.
   const Observer = doc.defaultView?.MutationObserver;
-  const observer = Observer ? new Observer(sync) : undefined;
+  const simulator = el("studioSim");
+  const chromeKey = () => [drawer?.dataset.drawerMode, simulator?.dataset.playback].join(":");
+  let chrome = chromeKey();
+  const observer = Observer ? new Observer(() => {
+    const next = chromeKey();
+    if (next !== chrome) { chrome = next; sync(); }
+  }) : undefined;
   if (drawer) observer?.observe(drawer, { attributes: true, attributeFilter: ["data-drawer-mode"] });
+  if (simulator) observer?.observe(simulator, { attributes: true, attributeFilter: ["data-playback"] });
   sync();
   return { context, sync, time, snapTime: snap, dispose() {
-    observer?.disconnect(); timeline?.dispose(); panel?.dispose();
+    observer?.disconnect(); timeline?.dispose(); panel?.dispose(); onion?.dispose();
     compactButton?.removeEventListener("click", toggleCompact); scopeButton?.removeEventListener("click", toggleScope);
   } };
 }

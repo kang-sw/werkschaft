@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "시간에 따라 변하는 값",
   "js.companion.rig_studio.active_now.explain_locked": "소유 키가 잠겨 있습니다",
   "js.companion.rig_studio.active_now.explain_readonly": "클립 또는 변환이 읽기 전용입니다",
-  "js.companion.rig_studio.active_now.explain_blocked": "@{1}s의 {0} 큐가 소유"
+  "js.companion.rig_studio.active_now.explain_blocked": "@{1}s의 {0} 큐가 소유",
+  "js.companion.rig_studio.onion.capture": "캡처 중에는 어니언스킨이 일시 중지됩니다.",
+  "js.companion.rig_studio.onion.count": "이웃 프레임",
+  "js.companion.rig_studio.onion.enable": "켜기 (기본 꺼짐)",
+  "js.companion.rig_studio.onion.frames": "{0}프레임",
+  "js.companion.rig_studio.onion.label": "어니언스킨",
+  "js.companion.rig_studio.onion.next": "다음",
+  "js.companion.rig_studio.onion.options": "어니언스킨 옵션",
+  "js.companion.rig_studio.onion.previous": "이전",
+  "js.companion.rig_studio.onion.simulator": "시뮬레이터가 포즈를 제어하는 동안 어니언스킨이 일시 중지됩니다.",
+  "js.companion.rig_studio.onion.stride": "간격",
+  "js.companion.rig_studio.onion.unavailable": "어니언스킨에는 평가 가능한 명령 클립과 로드된 리그가 필요합니다."
 }

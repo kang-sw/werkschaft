@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "Valore variabile nel tempo",
   "js.companion.rig_studio.active_now.explain_locked": "La chiave proprietaria è bloccata",
   "js.companion.rig_studio.active_now.explain_readonly": "Il clip o la trasformazione è di sola lettura",
-  "js.companion.rig_studio.active_now.explain_blocked": "Controllato da {0} a @{1}s"
+  "js.companion.rig_studio.active_now.explain_blocked": "Controllato da {0} a @{1}s",
+  "js.companion.rig_studio.onion.capture": "L’onion skin è sospeso durante l’acquisizione.",
+  "js.companion.rig_studio.onion.count": "Fotogrammi vicini",
+  "js.companion.rig_studio.onion.enable": "Attiva (disattivato all’avvio)",
+  "js.companion.rig_studio.onion.frames": "{0} fot.",
+  "js.companion.rig_studio.onion.label": "Onion skin",
+  "js.companion.rig_studio.onion.next": "Successivo",
+  "js.companion.rig_studio.onion.options": "Opzioni onion skin",
+  "js.companion.rig_studio.onion.previous": "Precedente",
+  "js.companion.rig_studio.onion.simulator": "L’onion skin è sospeso mentre il simulatore controlla la posa.",
+  "js.companion.rig_studio.onion.stride": "Spaziatura",
+  "js.companion.rig_studio.onion.unavailable": "L’onion skin richiede una clip di istruzioni valutabile e un rig caricato."
 }

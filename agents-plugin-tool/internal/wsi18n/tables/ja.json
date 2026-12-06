@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "時間で変化する値",
   "js.companion.rig_studio.active_now.explain_locked": "所有元のキーはロックされています",
   "js.companion.rig_studio.active_now.explain_readonly": "クリップまたは変換は読み取り専用です",
-  "js.companion.rig_studio.active_now.explain_blocked": "@{1}s の {0} が所有"
+  "js.companion.rig_studio.active_now.explain_blocked": "@{1}s の {0} が所有",
+  "js.companion.rig_studio.onion.capture": "キャプチャ中はオニオンスキンを停止します。",
+  "js.companion.rig_studio.onion.count": "隣接フレーム",
+  "js.companion.rig_studio.onion.enable": "有効にする（初期値はオフ）",
+  "js.companion.rig_studio.onion.frames": "{0}フレーム",
+  "js.companion.rig_studio.onion.label": "オニオンスキン",
+  "js.companion.rig_studio.onion.next": "次",
+  "js.companion.rig_studio.onion.options": "オニオンスキンの設定",
+  "js.companion.rig_studio.onion.previous": "前",
+  "js.companion.rig_studio.onion.simulator": "シミュレーターがポーズを制御している間はオニオンスキンを停止します。",
+  "js.companion.rig_studio.onion.stride": "間隔",
+  "js.companion.rig_studio.onion.unavailable": "オニオンスキンには評価可能な命令クリップと読み込み済みのリグが必要です。"
 }

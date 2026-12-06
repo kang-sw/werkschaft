@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "Значение меняется со временем",
   "js.companion.rig_studio.active_now.explain_locked": "Ключ владельца заблокирован",
   "js.companion.rig_studio.active_now.explain_readonly": "Клип или преобразование доступны только для чтения",
-  "js.companion.rig_studio.active_now.explain_blocked": "Управляет {0} в @{1}s"
+  "js.companion.rig_studio.active_now.explain_blocked": "Управляет {0} в @{1}s",
+  "js.companion.rig_studio.onion.capture": "Калька приостановлена во время захвата.",
+  "js.companion.rig_studio.onion.count": "Соседние кадры",
+  "js.companion.rig_studio.onion.enable": "Включить (по умолчанию выключено)",
+  "js.companion.rig_studio.onion.frames": "{0} кадр.",
+  "js.companion.rig_studio.onion.label": "Калька",
+  "js.companion.rig_studio.onion.next": "Следующий",
+  "js.companion.rig_studio.onion.options": "Настройки кальки",
+  "js.companion.rig_studio.onion.previous": "Предыдущий",
+  "js.companion.rig_studio.onion.simulator": "Калька приостановлена, пока симулятор управляет позой.",
+  "js.companion.rig_studio.onion.stride": "Интервал",
+  "js.companion.rig_studio.onion.unavailable": "Для кальки нужны вычисляемый клип инструкций и загруженный риг."
 }

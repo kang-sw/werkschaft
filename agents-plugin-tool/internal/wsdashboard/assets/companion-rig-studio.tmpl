@@ -111,6 +111,10 @@
           <button class="rs-btn" id="btnPoseMenu" type="button" title="{{t "js.companion.rig_studio.toolbar.pose"}}"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><circle cx="7" cy="2.8" r="1.5"/><path d="M7 4.5v4M3.5 6l3.5-1 3.5 1M7 8.5l-2 4M7 8.5l2 4"/></svg><span class="rs-lbl">{{t "js.companion.rig_studio.toolbar.pose_menu"}}</span><span class="rs-chev" aria-hidden="true">▾</span></button>
           <button class="rs-btn" id="btnViewMenu" type="button" title="{{t "js.companion.rig_studio.toolbar.view_title"}}"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M1 7s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z"/><circle cx="7" cy="7" r="1.8"/></svg><span class="rs-lbl">{{t "js.companion.rig_studio.toolbar.view"}}</span><span class="rs-chev" aria-hidden="true">▾</span></button>
           <span class="rs-grow"></span>
+          <span id="w2OnionGroup" class="rsa-capture-split w2-onion">
+            <button id="btnOnion" class="rs-btn rs-tog" type="button" aria-pressed="false"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true"><circle cx="5" cy="7" r="3.6"/><circle cx="9" cy="7" r="3.6" stroke-dasharray="2 1.6"/></svg><span class="rs-lbl">{{t "js.companion.rig_studio.onion.label"}}</span></button>
+            <button id="btnOnionMenu" class="rs-btn rs-chev-btn" type="button" data-pop="popOnion" aria-label="{{t "js.companion.rig_studio.onion.options"}}">▾</button>
+          </span>
           <button class="rs-btn rsa-backdrop" type="button" id="btnStudioBackdrop" data-background-id="viewport" title="{{t "js.companion.rig_studio.backdrop.label"}}" aria-label="{{t "js.companion.rig_studio.backdrop.label"}}"></button>
           <span class="rsa-capture-split">
             <button class="rs-btn" type="button" id="btnQuadCapture" title="{{t "js.companion.rig_studio.capture.with_props"}}"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="11" height="11" rx="2"/><path d="M7 1.5v11M1.5 7h11"/></svg><span class="rs-lbl">{{t "js.companion.rig_studio.toolbar.quad"}}</span></button>
@@ -135,6 +139,7 @@
 
         <svg class="rs-overlay" id="studioOverlay" aria-hidden="true"></svg>
 
+        <div id="w2OnionLegend" class="w2-legend" hidden></div>
         <div class="rs-pip-card" id="pipCard">
           <div class="rs-pip-h" id="pipHead">
             <span class="rs-pip-title">{{t "js.companion.rig_studio.pip_title"}}</span>
@@ -273,6 +278,12 @@
 
   <!-- ══ Shared popover layer: fixed, above viewport/drawer/chat, never clipped ══ -->
   <div class="rs-pop-layer" id="studioPopLayer">
+    <div id="popOnion" class="rs-pop rs-pop-wide" role="group" aria-label="{{t "js.companion.rig_studio.onion.label"}}" hidden>
+      <div class="rs-pop-t">{{t "js.companion.rig_studio.onion.label"}}</div>
+      <label class="rs-row-sw"><span>{{t "js.companion.rig_studio.onion.enable"}}</span><button id="onionSwitch" class="rs-switch" type="button" role="switch" aria-checked="false"></button></label>
+      <div id="onionN" class="rs-seg rs-seg-full" role="group"></div>
+      <div id="onionStride" class="rs-seg rs-seg-full" role="group"></div>
+    </div>
     <div class="rs-pop rs-pop-wide" id="packMenu" role="menu" aria-label="{{t "js.companion.rig_studio.pack_switcher"}}" hidden>
       <div class="rs-pop-t">{{t "js.companion.rig_studio.installed_packs"}}</div>
       <div class="rs-pack-menu-list" id="packMenuList"></div>

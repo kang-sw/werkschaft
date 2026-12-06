@@ -73,6 +73,7 @@ export class Element {
     this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, node); node.parentNode = this;
     return node;
   }
+  before(...nodes: Element[]) { for (const node of nodes) this.parentNode?.insertBefore(node, this); }
   after(...nodes: Element[]) { const next = this.nextSibling; for (const node of nodes) this.parentNode?.insertBefore(node, next); }
   remove() {
     if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);

@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "Valor variável no tempo",
   "js.companion.rig_studio.active_now.explain_locked": "A chave proprietária está bloqueada",
   "js.companion.rig_studio.active_now.explain_readonly": "O clipe ou a transformação é somente leitura",
-  "js.companion.rig_studio.active_now.explain_blocked": "Controlado por {0} em @{1}s"
+  "js.companion.rig_studio.active_now.explain_blocked": "Controlado por {0} em @{1}s",
+  "js.companion.rig_studio.onion.capture": "O papel de cebola fica suspenso durante a captura.",
+  "js.companion.rig_studio.onion.count": "Quadros vizinhos",
+  "js.companion.rig_studio.onion.enable": "Ativar (desativado por padrão)",
+  "js.companion.rig_studio.onion.frames": "{0} quadros",
+  "js.companion.rig_studio.onion.label": "Papel de cebola",
+  "js.companion.rig_studio.onion.next": "Próximo",
+  "js.companion.rig_studio.onion.options": "Opções de papel de cebola",
+  "js.companion.rig_studio.onion.previous": "Anterior",
+  "js.companion.rig_studio.onion.simulator": "O papel de cebola fica suspenso enquanto o simulador controla a pose.",
+  "js.companion.rig_studio.onion.stride": "Espaçamento",
+  "js.companion.rig_studio.onion.unavailable": "O papel de cebola requer um clipe de instruções avaliável e um rig carregado."
 }

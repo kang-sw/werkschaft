@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "Zeitabhängiger Wert",
   "js.companion.rig_studio.active_now.explain_locked": "Der besitzende Key ist gesperrt",
   "js.companion.rig_studio.active_now.explain_readonly": "Clip oder Transformation ist schreibgeschützt",
-  "js.companion.rig_studio.active_now.explain_blocked": "Von {0} bei @{1}s gesteuert"
+  "js.companion.rig_studio.active_now.explain_blocked": "Von {0} bei @{1}s gesteuert",
+  "js.companion.rig_studio.onion.capture": "Die Zwiebelschale pausiert während der Aufnahme.",
+  "js.companion.rig_studio.onion.count": "Nachbarbilder",
+  "js.companion.rig_studio.onion.enable": "Aktivieren (standardmäßig aus)",
+  "js.companion.rig_studio.onion.frames": "{0} Frames",
+  "js.companion.rig_studio.onion.label": "Zwiebelschale",
+  "js.companion.rig_studio.onion.next": "Nächstes",
+  "js.companion.rig_studio.onion.options": "Zwiebelschalenoptionen",
+  "js.companion.rig_studio.onion.previous": "Vorheriges",
+  "js.companion.rig_studio.onion.simulator": "Die Zwiebelschale pausiert, während der Simulator die Pose steuert.",
+  "js.companion.rig_studio.onion.stride": "Abstand",
+  "js.companion.rig_studio.onion.unavailable": "Die Zwiebelschale benötigt einen auswertbaren Anweisungsclip und ein geladenes Rig."
 }

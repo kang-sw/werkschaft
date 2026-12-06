@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "Valeur variable dans le temps",
   "js.companion.rig_studio.active_now.explain_locked": "La clé propriétaire est verrouillée",
   "js.companion.rig_studio.active_now.explain_readonly": "Le clip ou la transformation est en lecture seule",
-  "js.companion.rig_studio.active_now.explain_blocked": "Contrôlé par {0} à @{1}s"
+  "js.companion.rig_studio.active_now.explain_blocked": "Contrôlé par {0} à @{1}s",
+  "js.companion.rig_studio.onion.capture": "La pelure d’oignon est suspendue pendant la capture.",
+  "js.companion.rig_studio.onion.count": "Images voisines",
+  "js.companion.rig_studio.onion.enable": "Activer (désactivé par défaut)",
+  "js.companion.rig_studio.onion.frames": "{0} images",
+  "js.companion.rig_studio.onion.label": "Pelure d’oignon",
+  "js.companion.rig_studio.onion.next": "Suivante",
+  "js.companion.rig_studio.onion.options": "Options de pelure d’oignon",
+  "js.companion.rig_studio.onion.previous": "Précédente",
+  "js.companion.rig_studio.onion.simulator": "La pelure d’oignon est suspendue lorsque le simulateur contrôle la pose.",
+  "js.companion.rig_studio.onion.stride": "Espacement",
+  "js.companion.rig_studio.onion.unavailable": "La pelure d’oignon nécessite un clip d’instructions évaluable et un rig chargé."
 }

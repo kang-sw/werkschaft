@@ -7333,5 +7333,16 @@
   "js.companion.rig_studio.active_now.dynamic": "随时间变化的值",
   "js.companion.rig_studio.active_now.explain_locked": "所属关键帧已锁定",
   "js.companion.rig_studio.active_now.explain_readonly": "片段或变换为只读",
-  "js.companion.rig_studio.active_now.explain_blocked": "由 @{1}s 的 {0} 控制"
+  "js.companion.rig_studio.active_now.explain_blocked": "由 @{1}s 的 {0} 控制",
+  "js.companion.rig_studio.onion.capture": "捕获期间，洋葱皮暂停显示。",
+  "js.companion.rig_studio.onion.count": "相邻帧",
+  "js.companion.rig_studio.onion.enable": "启用（默认关闭）",
+  "js.companion.rig_studio.onion.frames": "{0}帧",
+  "js.companion.rig_studio.onion.label": "洋葱皮",
+  "js.companion.rig_studio.onion.next": "下一帧",
+  "js.companion.rig_studio.onion.options": "洋葱皮选项",
+  "js.companion.rig_studio.onion.previous": "上一帧",
+  "js.companion.rig_studio.onion.simulator": "模拟器控制姿势时，洋葱皮暂停显示。",
+  "js.companion.rig_studio.onion.stride": "间隔",
+  "js.companion.rig_studio.onion.unavailable": "洋葱皮需要可求值的指令片段和已加载的骨架。"
 }
