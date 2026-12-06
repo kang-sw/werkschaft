@@ -73,6 +73,8 @@ interface Transaction {
   readonly routes: Map<LimbHandleId, IKRoute>;
   readonly targets: Map<LimbHandleId, LimbTarget>;
   solution: ManipulatorSolution;
+  /** Accepted cue edits before inserting generated FK keys. */
+  retargeted: ClipV2Document;
   preview: ClipV2Document;
 }
 export interface LimbTransactionController {
@@ -163,7 +165,7 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
           palmIndex: opts?.palm_index, palmLittle: opts?.palm_little }).map(([name, point]) =>
           [name, point === undefined ? undefined : structuredClone(pointTransform(context, point))]));
       }
-      transaction = { context, baseline, document, preview: document, snapshot: host.snapshot(), samples, transforms,
+      transaction = { context, baseline, document, retargeted: document, preview: document, snapshot: host.snapshot(), samples, transforms,
         basis: structuredClone(resolvedPointBasis(context)),
         scope: host.scope(), time: host.time(), handles: initial, owners: ownership,
         routes: new Map(), targets: new Map(), solution: solveManipulators(baseline, [], { autoClavicle }) };
@@ -205,8 +207,9 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
       // Retarget first: FK insertion may shift the captured owner step indices.
       let next = tx.document;
       for (const side of sides) next = retarget(tx, side, next);
-      next = commitFK(next, tx.time, tx.baseline, solution.rotations);
-      if (host.preview(next)) { tx.preview = next; tx.solution = solution; }
+      const retargeted = next;
+      next = commitFK(retargeted, tx.time, tx.baseline, solution.rotations);
+      if (host.preview(next)) { tx.retargeted = retargeted; tx.preview = next; tx.solution = solution; }
     } catch { /* A readonly expression or an unresolved Point keeps the last valid preview. */ }
     notify();
   }
@@ -299,7 +302,7 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
     if (options.palmBinding && (!index || !little)) return false;
     let next: ClipV2Document;
     try {
-      next = commitAsIKCue(valid ? previous.document : current, host.time(), baseline, solution, side,
+      next = commitAsIKCue(valid ? previous.retargeted : current, host.time(), baseline, solution, side,
         { point: encode, ...(options.palmBinding ? { palm: { index, little } } : {}) });
     } catch { return false; }
     creating = true; notify();
