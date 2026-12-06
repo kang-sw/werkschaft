@@ -219,8 +219,10 @@
         var who = st.attempt.harness;
         stopPoll();
         st.attempt = null;
-        if (a && a.state === "succeeded") st.msg = { id: who, kind: "ok", text: t("js.onboarding.harness.signin_done") };
-        else if (a && a.state === "failed") st.msg = { id: who, kind: "err", text: t("js.onboarding.harness.signin_failed", a.reason || a.state) };
+        if (a && a.state === "succeeded") {
+          st.msg = { id: who, kind: "ok", text: t("js.onboarding.harness.signin_done") };
+          refreshQuiet();
+        } else if (a && a.state === "failed") st.msg = { id: who, kind: "err", text: t("js.onboarding.harness.signin_failed", a.reason || a.state) };
         render();
       });
     }
@@ -452,10 +454,20 @@
         render();
       });
     }
+    var eventDoc = (typeof window !== "undefined" && window.parent && window.parent !== window && window.parent.document) || (typeof document !== "undefined" ? document : null);
+    function onAccountChanged() {
+      if (!st.disposed) refreshQuiet();
+    }
+    if (eventDoc && typeof eventDoc.addEventListener === "function") {
+      eventDoc.addEventListener("ws-account-changed", onAccountChanged);
+    }
     return {
       dispose: function () {
         st.disposed = true;
         stopPoll();
+        if (eventDoc && typeof eventDoc.removeEventListener === "function") {
+          eventDoc.removeEventListener("ws-account-changed", onAccountChanged);
+        }
         if (st.tierCtrl && typeof st.tierCtrl.dispose === "function") { st.tierCtrl.dispose(); st.tierCtrl = null; }
         if (st.off) { st.off(); st.off = null; }
         root.remove();

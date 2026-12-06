@@ -710,6 +710,7 @@
       P.wbOnly = saved.whiteboardOnly !== false;
       P.convHistory = false;
       P.loading = true;
+      P.recheckChoices = false;
       loc.textContent = "";
       loc.wsName = name;
       loc.wsBranch = branch;
@@ -731,6 +732,10 @@
         showPick(P.harness);
         sync();
         railPopPlace();
+        if (P.recheckChoices) {
+          P.recheckChoices = false;
+          P.permSync(true);
+        }
       }, function () {
         if (rpLive(P, gen)) choicesArrived();
       }, function () { return rpLive(P, gen); });
@@ -749,6 +754,7 @@
       var gen = P.gen, live = function () { return rpLive(P, gen) && !P.loading; };
       var arrived = function () { if (live()) choicesArrived(); };
       if (live()) { permDraw(); sync(); railPopPlace(); }
+      else if (read && rpLive(P, gen) && P.loading) { P.recheckChoices = true; }
       if (read) leadChoices(arrived, arrived, live);
     };
     P.back = function () { return tierPick.close() || modelCombo.close(); };

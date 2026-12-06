@@ -11,14 +11,43 @@ import (
 )
 
 func nativeRegistryPathReader() func() ([]string, error) {
-	return readWindowsRegistryPath
+	return readWindowsRegistryPathRaw
 }
 
 // readWindowsRegistryPath reads live Windows user and machine Path entries
 // directly via the Win32 Registry API with zero subprocesses. HKCU entries
-// precede HKLM entries, REG_EXPAND_SZ values are expanded in-process, and
-// missing keys/values are tolerated independently.
+// precede HKLM entries, REG_EXPAND_SZ values are expanded against the process
+// environment, and unexpanded/relative entries are omitted.
 func readWindowsRegistryPath() ([]string, error) {
+	raw, err := readWindowsRegistryPathRaw()
+	if err != nil {
+		return nil, err
+	}
+	env := os.Environ()
+	expanded := make([]string, 0, len(raw))
+	for _, token := range raw {
+		if !strings.Contains(token, "%") {
+			expanded = append(expanded, token)
+			continue
+		}
+		if val, expErr := registry.ExpandString(token); expErr == nil && !strings.Contains(val, "%") {
+			expanded = append(expanded, val)
+			continue
+		}
+		if val, ok := expandWindowsEnv(token, func(name string) (string, bool) {
+			return lookupEnvInSlice("windows", env, name)
+		}); ok {
+			expanded = append(expanded, val)
+		}
+	}
+	return normalizeRegistryEntries("windows", expanded), nil
+}
+
+// readWindowsRegistryPathRaw reads live Windows user and machine Path tokens
+// with zero subprocesses while preserving %VAR% placeholders so downstream
+// callers can expand them against effective caller environments before falling
+// back to the process environment.
+func readWindowsRegistryPathRaw() ([]string, error) {
 	type regSource struct {
 		root registry.Key
 		sub  string
@@ -28,10 +57,10 @@ func readWindowsRegistryPath() ([]string, error) {
 		{root: registry.LOCAL_MACHINE, sub: `SYSTEM\CurrentControlSet\Control\Session Manager\Environment`},
 	}
 
-	var raw []string
+	var tokens []string
 	var firstErr error
 	for _, src := range sources {
-		val, err := readRegistryPathKey(src.root, src.sub)
+		val, err := readRegistryPathKeyRaw(src.root, src.sub)
 		if err != nil {
 			if errors.Is(err, registry.ErrNotExist) {
 				continue
@@ -41,39 +70,24 @@ func readWindowsRegistryPath() ([]string, error) {
 			}
 			continue
 		}
-		if val != "" {
-			raw = append(raw, val)
-		}
+		tokens = append(tokens, splitPathListForOS("windows", val)...)
 	}
-	entries := normalizeRegistryEntries("windows", raw)
-	if len(entries) == 0 && firstErr != nil {
+	if len(tokens) == 0 && firstErr != nil {
 		return nil, firstErr
 	}
-	return entries, nil
+	return tokens, nil
 }
 
-func readRegistryPathKey(root registry.Key, subkey string) (string, error) {
+func readRegistryPathKeyRaw(root registry.Key, subkey string) (string, error) {
 	k, err := registry.OpenKey(root, subkey, registry.QUERY_VALUE)
 	if err != nil {
 		return "", err
 	}
 	defer k.Close()
 
-	val, valType, err := k.GetStringValue("Path")
+	val, _, err := k.GetStringValue("Path")
 	if err != nil {
 		return "", err
-	}
-	if valType == registry.EXPAND_SZ || strings.Contains(val, "%") {
-		if expanded, expErr := registry.ExpandString(val); expErr == nil {
-			val = expanded
-		} else {
-			env := os.Environ()
-			if fallback, ok := expandWindowsEnv(val, func(name string) (string, bool) {
-				return lookupEnvInSlice("windows", env, name)
-			}); ok {
-				val = fallback
-			}
-		}
 	}
 	return val, nil
 }

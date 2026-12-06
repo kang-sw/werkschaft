@@ -8,6 +8,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -102,6 +103,56 @@ func (d *Daemon) accountChanged() {
 		d.accountChangedHook()
 	}
 	d.refreshAccountView()
+}
+
+// refreshSupportChoices synchronously expires cached /support/choices state
+// when supported, warms each affected harness in the background, and emits
+// accountChanged after RefreshChoices completes so viewers re-fetch warmed data.
+func (d *Daemon) refreshSupportChoices(harnesses ...string) {
+	if d == nil {
+		return
+	}
+	invalidator, hasInvalidator := d.support.(SupportChoicesInvalidator)
+	refresher, hasRefresher := d.support.(SupportChoicesRefresher)
+	if !hasInvalidator && !hasRefresher {
+		return
+	}
+	seen := make(map[string]struct{}, len(harnesses))
+	for _, raw := range harnesses {
+		harness := strings.TrimSpace(raw)
+		if harness == "" {
+			continue
+		}
+		if _, dup := seen[harness]; dup {
+			continue
+		}
+		seen[harness] = struct{}{}
+		select {
+		case <-d.stop:
+			return
+		default:
+		}
+		if hasInvalidator {
+			invalidator.InvalidateChoices(harness)
+		}
+		if !hasRefresher {
+			continue
+		}
+		go func(h string) {
+			select {
+			case <-d.stop:
+				return
+			default:
+			}
+			refresher.RefreshChoices(h)
+			select {
+			case <-d.stop:
+				return
+			default:
+			}
+			d.accountChanged()
+		}(harness)
+	}
 }
 
 // refreshAccountView updates usage detection and viewers without retiring warm

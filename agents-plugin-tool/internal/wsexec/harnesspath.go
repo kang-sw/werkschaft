@@ -204,6 +204,7 @@ type HarnessResolver struct {
 	evalSymlinks     func(path string) (string, error)
 	now              func() time.Time
 	readRegistryPath func() ([]string, error)
+	nativeRegistry   bool
 	environ          func() []string
 	cacheTTL         time.Duration
 	maxCacheEntries  int
@@ -213,7 +214,7 @@ type HarnessResolver struct {
 	resolveCache  map[string]cachedResolveEntry
 	discoverCache map[string]cachedDiscoverEntry
 	overrideCache map[string]cachedOverrideEntry
-	registryCache cachedRegistryEntry
+	regStore      *registryPathStore
 }
 
 // NewHarnessResolver constructs a HarnessResolver with the given injectable
@@ -240,8 +241,10 @@ func NewHarnessResolver(cfg HarnessResolverConfig) *HarnessResolver {
 		now = time.Now
 	}
 	readRegistryPath := cfg.ReadRegistryPath
+	nativeRegistry := false
 	if readRegistryPath == nil && goos == "windows" {
 		readRegistryPath = nativeRegistryPathReader()
+		nativeRegistry = true
 	}
 	environ := cfg.Environ
 	if environ == nil {
@@ -255,6 +258,17 @@ func NewHarnessResolver(cfg HarnessResolverConfig) *HarnessResolver {
 	if maxEntries <= 0 {
 		maxEntries = DefaultHarnessCacheMaxEntries
 	}
+	var regStore *registryPathStore
+	if cfg.GOOS == "" && cfg.ReadRegistryPath == nil && cfg.Now == nil && cfg.CacheTTL <= 0 {
+		regStore = defaultRegistryPath
+	} else {
+		regStore = newRegistryPathStore(registryPathConfig{
+			goos: goos,
+			read: readRegistryPath,
+			now:  now,
+			ttl:  ttl,
+		})
+	}
 	return &HarnessResolver{
 		goos:             goos,
 		lookup:           lookup,
@@ -262,12 +276,14 @@ func NewHarnessResolver(cfg HarnessResolverConfig) *HarnessResolver {
 		evalSymlinks:     evalSymlinks,
 		now:              now,
 		readRegistryPath: readRegistryPath,
+		nativeRegistry:   nativeRegistry,
 		environ:          environ,
 		cacheTTL:         ttl,
 		maxCacheEntries:  maxEntries,
 		resolveCache:     make(map[string]cachedResolveEntry),
 		discoverCache:    make(map[string]cachedDiscoverEntry),
 		overrideCache:    make(map[string]cachedOverrideEntry),
+		regStore:         regStore,
 	}
 }
 
@@ -316,12 +332,12 @@ func ResolveNode(env []string) (ResolveResult, error) {
 // Path entries immediately.
 func (r *HarnessResolver) Invalidate() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.gen++
 	clear(r.resolveCache)
 	clear(r.discoverCache)
 	clear(r.overrideCache)
-	r.registryCache = cachedRegistryEntry{}
+	r.mu.Unlock()
+	r.regStore.invalidate()
 }
 
 // ValidateOverride validates an override path live against the filesystem
@@ -810,35 +826,10 @@ func (r *HarnessResolver) discoverAutoUncached(
 }
 
 func (r *HarnessResolver) cachedRegistryPath(env []string) []string {
-	if r.readRegistryPath == nil {
+	if r.readRegistryPath == nil || r.regStore == nil {
 		return nil
 	}
-	now := r.now()
-	r.mu.Lock()
-	if r.registryCache.valid && now.Before(r.registryCache.expiresAt) {
-		raw := slices.Clone(r.registryCache.entries)
-		r.mu.Unlock()
-		return r.expandRegistryEntries(raw, env)
-	}
-	gen := r.gen
-	r.mu.Unlock()
-
-	raw, err := r.readRegistryPath()
-	var cached []string
-	if err == nil && len(raw) > 0 {
-		cached = slices.Clone(raw)
-	}
-
-	r.mu.Lock()
-	if r.gen == gen {
-		r.registryCache = cachedRegistryEntry{
-			valid:     true,
-			entries:   slices.Clone(cached),
-			expiresAt: now.Add(r.cacheTTL),
-		}
-	}
-	r.mu.Unlock()
-	return r.expandRegistryEntries(cached, env)
+	return r.expandRegistryEntries(r.regStore.rawEntries(false), env)
 }
 
 func cloneResolveResult(res ResolveResult) ResolveResult {

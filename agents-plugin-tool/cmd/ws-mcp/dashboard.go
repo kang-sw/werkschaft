@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -74,6 +75,8 @@ func dashboardCommand(args []string) {
 	// Escape inherited low priority / EcoQoS throttling on Windows before
 	// spawning holders or children.
 	wsdashboard.LiftProcessPriority()
+	// Warm process PATH from Windows Registry.
+	wsexec.RefreshProcessPath()
 	dir, err := wsdashboard.Dir("")
 	if err != nil {
 		fatal("dashboard", err)

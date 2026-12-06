@@ -41,6 +41,7 @@ func (d *Daemon) handleAccountHarnessBinary(w http.ResponseWriter, r *http.Reque
 		accountError(w, http.StatusForbidden, "loopback_required")
 		return
 	}
+	var refreshed []string
 	switch action {
 	case "harness-binary/select":
 		var body struct {
@@ -66,6 +67,7 @@ func (d *Daemon) handleAccountHarnessBinary(w http.ResponseWriter, r *http.Reque
 			accountError(w, http.StatusInternalServerError, "binary_config_failed")
 			return
 		}
+		refreshed = append(refreshed, body.Harness)
 	case "harness-binary/rescan":
 		var body struct{}
 		if !accountBody(w, r, &body) {
@@ -79,14 +81,49 @@ func (d *Daemon) handleAccountHarnessBinary(w http.ResponseWriter, r *http.Reque
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			if rescan := d.harnessBinary(name).Rescan; rescan != nil {
-				rescan(r.Context())
+			binary := d.harnessBinary(name)
+			if binary == nil || binary.Rescan == nil {
+				continue
+			}
+			if binary.Status == nil {
+				binary.Rescan(r.Context())
+				refreshed = append(refreshed, name)
+				continue
+			}
+			before := binary.Status()
+			binary.Rescan(r.Context())
+			after := binary.Status()
+			if harnessBinaryStatusChanged(before, after) {
+				refreshed = append(refreshed, name)
 			}
 		}
+	}
+	if len(refreshed) > 0 {
+		// Schedule warm after all rescan invalidations complete so later
+		// per-harness cache clears cannot erase an earlier warm, and before
+		// broadcasting accountChanged so background warming begins at once.
+		d.refreshSupportChoices(refreshed...)
 	}
 	d.accountChanged()
 	store, _ := d.credentials.(browserCredentialStore)
 	d.handleAccountStatus(w, r, store)
+}
+
+func harnessBinaryStatusChanged(before, after HarnessBinaryStatus) bool {
+	if before.ConfiguredOverride != after.ConfiguredOverride ||
+		before.BinaryPath != after.BinaryPath ||
+		before.BinarySource != after.BinarySource ||
+		before.Version != after.Version ||
+		before.BinaryError != after.BinaryError ||
+		len(before.DiscoveredBinaries) != len(after.DiscoveredBinaries) {
+		return true
+	}
+	for i := range before.DiscoveredBinaries {
+		if before.DiscoveredBinaries[i] != after.DiscoveredBinaries[i] {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Daemon) binaryEnvironment(harness string, env []string) []string {

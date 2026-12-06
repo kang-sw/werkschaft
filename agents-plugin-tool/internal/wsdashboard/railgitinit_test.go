@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -258,6 +259,7 @@ func TestGitInitGuards(t *testing.T) {
 }
 
 func TestGitInitGitNotFound(t *testing.T) {
+	t.Cleanup(wsexec.DisableWindowsFallbackForTest())
 	f, folder := gitInitFixture(t)
 	t.Setenv("PATH", t.TempDir())
 	code, raw := postGitInit(t, f, folder)
