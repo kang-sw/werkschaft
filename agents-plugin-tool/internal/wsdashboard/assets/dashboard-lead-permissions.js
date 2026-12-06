@@ -120,7 +120,7 @@
   // A list read here is stamped with the connection epoch it was read in;
   // only a list of the current epoch can offer common permission levels.
   function leadChoices(done, refresh, active) {
-    var held = !!supChoices && !supChoices.error;
+    var held = !!supChoices && !supChoices.error && !supChoices.wsStale;
     // The daemon bounds one catalog listing at 15 seconds. Leave time for
     // the final publication, and keep polling light on a slow provider.
     var deadline = Date.now() + 18000, delay = 250;
@@ -331,6 +331,20 @@
     if (!on) permEpoch++;
     var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
     if (sp) sp.permSync(on);
+  }
+  // permAccountChanged marks or clears cached choices on account/binary changes
+  // and immediately re-fetches /support/choices for any open popover.
+  function permAccountChanged() {
+    var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
+    if (supChoices) supChoices.wsStale = true;
+    if (sp) sp.permSync(true);
+    else supChoices = null;
+    if (typeof supAccountChanged === "function") supAccountChanged();
+  }
+  if (typeof doc !== "undefined" && doc && typeof doc.addEventListener === "function") {
+    doc.addEventListener("ws-account-changed", permAccountChanged);
+  } else if (typeof document !== "undefined" && document && typeof document.addEventListener === "function") {
+    document.addEventListener("ws-account-changed", permAccountChanged);
   }
   // permFullOpen reports the warning open; permFullDrop cancels it.
   function permFullOpen() { return !!(permDlg && permDlg.el.open); }

@@ -580,6 +580,7 @@ func (d *Daemon) runSlotSignIn(
 		d.planUsage.clearAgyAuthHoldAndReverify()
 	}
 	finish("succeeded", "")
+	d.refreshSupportChoices(harness)
 	d.accountChanged()
 }
 

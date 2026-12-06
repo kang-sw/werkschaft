@@ -13,7 +13,7 @@ import (
 // agyDialect is Antigravity's acpDialect: what `agy acp` adds to the shared
 // ACP core. Its hooks read agy's constants and timing variables at each call
 // and never lock.
-type agyDialect struct{}
+type agyDialect struct{ slotHome string }
 
 var _ acpDialect = agyDialect{}
 
@@ -99,15 +99,28 @@ func (agyDialect) usageLimit(msg acpMessage, modelFailure string, now int64) *ws
 
 // publishChoices keeps a session's report for AgyBackend.Choices, which
 // wins over the session-less `agy models` listing.
-func (agyDialect) publishChoices(models []ModelChoice, efforts []string) {
+func (d agyDialect) publishChoices(models []ModelChoice, efforts []string) {
 	agyChoices.mu.Lock()
 	defer agyChoices.mu.Unlock()
+	home := normalizeAgySlotHome(d.slotHome)
+	entry := agyChoiceEntry{models: agyChoices.models, efforts: agyChoices.efforts}
+	if home != "" {
+		entry = agyChoices.byHome[home]
+	}
 	if len(models) > 0 {
-		agyChoices.models = models
+		entry.models = models
 	}
 	if len(efforts) > 0 {
-		agyChoices.efforts = efforts
+		entry.efforts = efforts
 	}
+	if home == "" {
+		agyChoices.models, agyChoices.efforts = entry.models, entry.efforts
+		return
+	}
+	if agyChoices.byHome == nil {
+		agyChoices.byHome = map[string]agyChoiceEntry{}
+	}
+	agyChoices.byHome[home] = entry
 }
 
 // agyBaseModel separates the thinking axis from agy's model vocabulary.

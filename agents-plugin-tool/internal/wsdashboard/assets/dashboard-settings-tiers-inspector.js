@@ -236,9 +236,20 @@
       });
     } }) : null;
     modelCell.append(provider, modelCtl ? modelCtl.node : model);
-    if (cb && !readOnly) cb.loadChoices().then(function () {
-      if (harness.isConnected) sync(provider.value, effort.value);
-    });
+    if (cb && !readOnly) {
+      cb.loadChoices().then(function () {
+        if (harness.isConnected) sync(provider.value, effort.value);
+      });
+      if (typeof cb.subscribe === "function") {
+        let seenHarness = false;
+        cb.subscribe(function () {
+          if (harness.isConnected) sync(provider.value, effort.value);
+        }, function () {
+          if (harness.isConnected) seenHarness = true;
+          return seenHarness && !harness.isConnected;
+        });
+      }
+    }
     function commit() {
       const typed = model.value.trim();
       if (!typed) return;

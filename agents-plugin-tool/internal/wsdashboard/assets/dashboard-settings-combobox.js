@@ -26,6 +26,13 @@ var WsSettingsCombobox = (function () {
     pendingRetries = 0;
   }
 
+  function notifyRefreshHooks() {
+    refreshHooks.slice().forEach(function (hook) {
+      if (!hook.gone()) { try { hook.refresh(); } catch (_) {} }
+    });
+    pruneRefreshHooks();
+  }
+
   function loadChoices() {
     if (choicesData) return Promise.resolve(choicesData);
     if (choicesPromise) return choicesPromise;
@@ -57,10 +64,7 @@ var WsSettingsCombobox = (function () {
             // shows the list as soon as it arrives.
             loadChoices().then(function () {
               if (generation !== choicesGeneration) return;
-              refreshHooks.slice().forEach(function (hook) {
-                if (!hook.gone()) { try { hook.refresh(); } catch (_) {} }
-              });
-              pruneRefreshHooks();
+              notifyRefreshHooks();
             });
           }, PENDING_RETRY_MS);
         } else if (!json.pickers_pending) {
@@ -84,6 +88,23 @@ var WsSettingsCombobox = (function () {
 
   function pruneRefreshHooks() {
     refreshHooks = refreshHooks.filter(function (hook) { return !hook.gone(); });
+  }
+
+  function subscribe(refresh, gone) {
+    if (typeof refresh !== "function" || typeof gone !== "function") return;
+    pruneRefreshHooks();
+    refreshHooks.push({ gone: gone, refresh: refresh });
+  }
+
+  function reloadChoices() {
+    invalidateChoices();
+    pruneRefreshHooks();
+    if (!refreshHooks.length) return Promise.resolve(null);
+    var generation = choicesGeneration;
+    return loadChoices().then(function (resolved) {
+      if (generation === choicesGeneration) notifyRefreshHooks();
+      return resolved;
+    });
   }
 
   function onChoicesLoaded(fn) {
@@ -422,7 +443,7 @@ var WsSettingsCombobox = (function () {
       if (!wrap.isConnected || isDisabled()) return;
       if (isOpen || pendingOpen) {
         var wantAll = isOpen ? showAll : pendingOpen === "all";
-        if (doc.activeElement === input || wantAll) {
+        if (isOpen || doc.activeElement === input || wantAll) {
           showAll = wantAll;
           renderList();
         }
@@ -583,6 +604,8 @@ var WsSettingsCombobox = (function () {
     attach: attach,
     loadChoices: loadChoices,
     invalidateChoices: invalidateChoices,
+    reloadChoices: reloadChoices,
+    subscribe: subscribe,
     backendOptions: backendOptions,
     modelOptions: modelOptions,
     providerOptions: providerOptions,
@@ -593,8 +616,32 @@ var WsSettingsCombobox = (function () {
     _resetForTest: function () {
       invalidateChoices();
       waiters = [];
+      refreshHooks = [];
       if (activeClose) activeClose();
     }
   };
 })();
-if (typeof window !== "undefined") window.WsSettingsCombobox = WsSettingsCombobox;
+if (typeof window !== "undefined") {
+  window.WsSettingsCombobox = WsSettingsCombobox;
+  (function () {
+    var eventDoc = null;
+    try {
+      if (window.parent && window.parent !== window && window.parent.document) {
+        eventDoc = window.parent.document;
+      }
+    } catch (_) {}
+    if (!eventDoc && typeof document !== "undefined") eventDoc = document;
+    if (!eventDoc || typeof eventDoc.addEventListener !== "function") return;
+    function onAccountChanged() {
+      WsSettingsCombobox.reloadChoices();
+    }
+    eventDoc.addEventListener("ws-account-changed", onAccountChanged);
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("pagehide", function () {
+        if (typeof eventDoc.removeEventListener === "function") {
+          eventDoc.removeEventListener("ws-account-changed", onAccountChanged);
+        }
+      });
+    }
+  })();
+}

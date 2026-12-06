@@ -148,6 +148,10 @@ type Support struct {
 	choicesMu  sync.Mutex
 	cache      map[string]cachedChoices
 
+	refreshMu sync.Mutex
+	refresh   map[string]*choiceRefresh
+	warming   map[string]bool // guarded by choicesMu
+
 	// pickerMu guards pickerCache and pickerBusy: the picker harnesses' listings
 	// run in the background, never under choicesMu, so a slow public endpoint
 	// holds no other harness's choices.
@@ -157,6 +161,7 @@ type Support struct {
 }
 
 type cachedChoices struct {
+	slotContext      choiceCacheContext
 	binaryGeneration uint64
 	revision         uint64
 	at               time.Time
@@ -492,6 +497,11 @@ func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending
 		if !h.Available {
 			continue
 		}
+		if s.warming[h.Harness] {
+			pending = true
+			continue
+		}
+		slotContext := s.choiceContext(h.Harness, backend)
 		cl, ok := s.opts.Runner.opts.Backends[h.Harness].Backend.(ChoiceLister)
 		if !ok {
 			continue
@@ -502,7 +512,7 @@ func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending
 				continue
 			}
 		}
-		if c, ok := s.cache[h.Harness]; ok && c.fresh(s.opts.Now()) {
+		if c, ok := s.cache[h.Harness]; ok && c.slotContext == slotContext && c.fresh(s.opts.Now()) {
 			h.Models, h.Efforts, h.Error = c.models, c.efforts, c.err
 			continue
 		}
@@ -517,6 +527,10 @@ func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending
 			models, efforts, err = cl.Choices(lctx)
 		}
 		cancel()
+		if s.choiceContext(h.Harness, backend) != slotContext {
+			pending = true
+			continue
+		}
 		// Stamped when the listing ended, not when it began: a listing that
 		// hung until choicesTimeout would otherwise cache an entry already
 		// that old.
@@ -526,7 +540,7 @@ func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending
 		}
 		if err != nil {
 			h.Error = err.Error()
-			s.cache[h.Harness] = cachedChoices{at: now, models: h.Models, efforts: h.Efforts, err: h.Error}
+			s.cache[h.Harness] = cachedChoices{slotContext: slotContext, at: now, models: h.Models, efforts: h.Efforts, err: h.Error}
 			continue
 		}
 		if models != nil {
@@ -535,7 +549,7 @@ func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending
 		if !observed.IsZero() {
 			now = observed
 		}
-		s.cache[h.Harness] = cachedChoices{at: now, models: h.Models, efforts: h.Efforts}
+		s.cache[h.Harness] = cachedChoices{slotContext: slotContext, at: now, models: h.Models, efforts: h.Efforts}
 	}
 	return pending
 }

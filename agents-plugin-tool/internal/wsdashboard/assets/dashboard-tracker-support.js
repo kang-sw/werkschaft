@@ -15,6 +15,16 @@
   // after a warning), the model (fuzzy searched), and the stepped effort; the runner lists the choices and remembers the
   // last one as the next default.
   var supChats = {}, supChoices = null, supChoicesBusy = false, supH = null, supStore = null, supView = null;
+  function supAccountChanged() {
+    var openChat = null;
+    Object.keys(supChats).forEach(function (id) {
+      if (supChats[id] && supChats[id].pop) openChat = supChats[id];
+    });
+    if (openChat) {
+      supChoicesBusy = false;
+      trackerHarnessAdapter(openChat).load(function () { supDraw(openChat); });
+    }
+  }
   function supHarness(name) {
     var hs = (supChoices && supChoices.harnesses) || [];
     for (var i = 0; i < hs.length; i++) if (hs[i].harness === name) return hs[i];
