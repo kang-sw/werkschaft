@@ -47,6 +47,7 @@ func TestSceneryPackHTTP(t *testing.T) {
 	}
 	d := authFixture(t)
 	d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: home}}
+	d.sceneryPacks.officialFS = fstest.MapFS{}
 	d.lan = true
 	cookie := authCookie(t, d)
 	request := func(method, target, origin string) *httptest.ResponseRecorder {

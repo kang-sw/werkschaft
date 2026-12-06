@@ -153,7 +153,7 @@ func TestSceneryPackInstalledIDAndCount(t *testing.T) {
 		id := fmt.Sprintf("p%02d", i)
 		sceneryTestWrite(t, filepath.Join(home, "scenery-packs", id), sceneryTestFiles(t, id, ""))
 	}
-	snap := new(SceneryPackStore).snapshot(opts)
+	snap := newSceneryPackStore(fstest.MapFS{}, nil).snapshot(opts)
 	if !sceneryTestHasError(snap, "installed", "id") || !sceneryTestHasError(snap, "installed", "pack_count") || len(snap.catalog.Packs) != 31 {
 		t.Fatalf("installed bounds: %+v", snap.catalog)
 	}
