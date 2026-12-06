@@ -24,6 +24,7 @@ type ToolCatalogEntry struct {
 	Tier           ToolTier
 	Brief          string
 	ReturnType     string
+	ReturnShape    string // Response documentation only; signatures retain ReturnType.
 	HasFormatParam bool
 	Params         []ToolCatalogParam
 }

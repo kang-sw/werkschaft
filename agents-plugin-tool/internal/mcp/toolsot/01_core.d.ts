@@ -43,6 +43,7 @@ declare namespace ws {
 declare namespace ws {
   /**
    * Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.
+   * @returnsGo mcp.compactJSONResult
    * @tier 1
    * @brief Queue compaction at the next hosted idle boundary; queued means pending. Defaults to self.
    */
@@ -112,6 +113,7 @@ declare namespace ws {
   namespace runtime {
     /**
      * Return ws-mcp runtime metadata for compatibility checks.
+     * @returnShape { version: string; source_commit: string }
      * @tier 2
      * @brief Return ws-mcp runtime metadata for compatibility checks.
      */
@@ -144,6 +146,7 @@ declare namespace ws {
   namespace session {
     /**
      * Return the descendant session-key subtree under a lead session key. Defaults to immediate live children; use depth 0 for the full subtree.
+     * @returnShape { session_key: string; depth: number; children: { key: string; scope: string; parent: string; depth: number; live: boolean; root: string; note?: string }[] }
      * @tier 2
      * @brief List a lead key's descendants; depth=0 reads the full subtree. Defaults to immediate live children.
      */
@@ -274,6 +277,7 @@ declare namespace ws {
   namespace git {
     /**
      * Resolve a ticket's canonical implementation branch before worktree provisioning. Pure name resolution: base is the exact run base/current branch (including goal/* or impl/*); no branch is created, and it does not inspect whether the branch exists or has landed (worktree.acquire and route.resolve_implement decide recreate-or-block). Uses the same merge-root and ticket identity authority as route.resolve_implement.
+     * @returnShape { branch: string; merge_root: string; ticket_stem: string }
      * @tier 1
      * @brief Resolve a ticket's branch name from the exact base; does not inspect or create branches.
      */
@@ -443,6 +447,7 @@ declare namespace ws {
   namespace todo {
     /**
      * Return one step from the session's todo checklist as a full JSON payload, including nullable instruction.
+     * @returnsGo mcp.todoReadPayload
      * @tier 2
      * @brief Return one step from the session's todo checklist as a full JSON payload, including nullable instruction.
      */

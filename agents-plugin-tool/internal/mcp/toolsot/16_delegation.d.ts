@@ -3,6 +3,7 @@ declare namespace ws {
   namespace delegation {
     /**
      * [Deprecated T0 alias] Brain now replies directly to the user in Companion Messenger without a Body relay; returns a structured deprecation notice.
+     * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
      * @brief [Deprecated T0 alias] Brain now replies directly to the user in Companion Messenger without a Body relay; returns a structured deprecation notice.
      */

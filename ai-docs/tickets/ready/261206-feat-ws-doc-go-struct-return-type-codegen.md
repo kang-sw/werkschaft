@@ -58,7 +58,7 @@ of that compacted `formatDocDetail`.
     `internal/wsdashboard/daemon_curl.go`; respectively `wsdashboard.DaemonCurlResponse`, `DaemonDOMSnapshot`, `DaemonUIResponse`, `DaemonScreenshotResponse`, `DaemonPermissionResult`, `DaemonHighlightResponse`, `DaemonMonitorStatus`; `agents-plugin-tool/internal/mcp/daemon_tools.go#L26-L33`, `agents-plugin-tool/internal/mcp/daemon_guide.go#L25-L28`)
   - conversation (7): `sessions`, `search`, `history`, `read`, `reveal`,
     `board`, `workspace` (`internal/wsdashboard/conv_host.go`,
-    `conv_companion.go`; respectively `wsdashboard.ConvSessionsResponse`, `ConvSearchResponse`, `ConvHistoryResponse`, `ConvReadResponse`, `ConvRevealResponse`, `ConvBoardResponse`, `ConvWorkspaceResponse`; `agents-plugin-tool/internal/mcp/conv_tools.go#L25-L32`, `agents-plugin-tool/internal/mcp/conv_tools_companion.go`)
+    `conv_companion.go`; respectively `wsdashboard.ConvSessionsResponse`, `ConvSearchResponse`, `ConvHistoryResponse`, `ConvReadResponse`, `ConvRevealResponse`, `ConvBoardResponse`, `mcp.convWorkspacePeek`; `agents-plugin-tool/internal/mcp/conv_tools.go#L25-L32`, `agents-plugin-tool/internal/mcp/conv_tools_companion.go`)
   - agent (7): `spawn`, `spawn_playbook`, `interrupt`, `tiers`, `spawn_batch`,
     `grant`, `revoke` (`internal/mcp/agent_tools.go`, `agent_grant.go`,
     `internal/wsagent/agent_tools.go`; respectively `wsagent.AgentSpawnResult`, `AgentSpawnResult`, `AgentInterruptResult`, `AgentTiers`, `AgentBatchResult`, `AgentGrantResult`, `AgentRevokeResult`; `agents-plugin-tool/internal/mcp/agent_tools.go#L198-L247`, `agents-plugin-tool/internal/mcp/agent_playbook.go#L65-L75`, `agents-plugin-tool/internal/mcp/agent_batch.go#L115-L125`, `agents-plugin-tool/internal/mcp/agent_grant.go#L24-L56`)
@@ -99,7 +99,8 @@ of that compacted `formatDocDetail`.
    in `ReturnType`.
 2. **(2630) [technical] Bindings live in the TS SoT as a JSDoc tag over a
    separate Go manifest file.** A tag on the tool's declaration (working name
-   `@returnsGo <pkg>.<Type>` / `<pkg>.<Type>[]`, `<pkg>` an
+   `@returnsGo <pkg>.<Type>` / `<pkg>.<Type>[]` (with the explicit nullable-root
+   exception in Decision 11), `<pkg>` an
    `internal/<pkg>` package name; `mcp` for the generated package itself)
    keeps the TS SoT the single source per `261203-feat-mcp-ts-sot-codegen-and-ws-doc`
    and follows the existing Go-expression tags (`@enumRef`, `@schemaRef`).
@@ -175,14 +176,26 @@ of that compacted `formatDocDetail`.
 10. **The `Returns:` block describes the `format: "json"` payload.** For tools
     with a `format` parameter the text-mode result is prose; the block heading
     states that the shape applies to JSON output, so agents do not expect keys
-    in text output.
+    in text output. Factual exception approved by the lead on 2026-12-06:
+    `config.tune` scalar and structured-key writers retain their legacy unquoted
+    text response even with `format: "json"`; only `agents.tier` emits a JSON
+    object. Its explicit shape is `string | { ... }`; contract tests assert the
+    actual text string directly rather than claiming it was decoded as JSON.
+    Runtime payload bytes, `ReturnType`, and `ws/do` behavior remain unchanged.
 11. **(2637) [technical] Nullability is uniform for fields and declared by the
     binding for the root.** Field level: every slice (including `[]byte`,
     rendered `string | null`), map, and pointer without `omitempty` gets
     `| null`, because `encoding/json` encodes a nil value of each as `null`.
     Root level: the shape renders exactly as the binding tag declares
     (`<Type>` or `<Type>[]`); the binding author asserts a non-nil root, and
-    Phase 2's contract tests fail on a `null` root. Rejected: `| null` on every
+    Phase 2's contract tests fail on an undeclared `null` root. Factual revision
+    approved by the lead on 2026-12-06: empty `mailbox.recv` success already
+    serializes as JSON `null` (`mailbox_tools.go:279/308`, `mailbox_legend.go:64`,
+    `mailbox_tools.go:256`). Its binding alone declares
+    `@returnsGo wsmailbox.Envelope[] | null`; the extractor accepts an explicit
+    `| null` suffix and a contract test drives the actual empty handler.
+    Runtime bytes, `ReturnType`, and `ws/do` behavior stay unchanged.
+    Rejected: `| null` on every
     root slice — noisy and wrong for handlers that already return `[]T{}`;
     special-casing `[]byte` as never-null — contradicts `encoding/json`.
 12. **(2638) [technical] Definition names use the bare Go type name,
@@ -296,6 +309,9 @@ Depends on Phase 1 (`ReturnShape` field, rendering, extractor).
   inputs, decode the JSON result, and assert every emitted key is documented,
   every required documented key is present, and value kinds match (object,
   array, string, number, boolean, null). Each union branch is exercised.
+  For the approved legacy `config.tune` exception (Decision 10), assert the
+  actual plain-text branch directly against `string`; decode only its JSON
+  object branch.
 
 Verification:
 - Coverage assertion: all 87 formerly generic tools carry a `ReturnShape`.

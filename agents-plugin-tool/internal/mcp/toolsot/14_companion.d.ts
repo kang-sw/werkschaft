@@ -79,6 +79,7 @@ declare namespace ws {
   namespace companion {
     /**
      * [Deprecated T0 alias] Companion Messenger now connects directly to Brain and VRM phone motion is driven by client reflex and Puppeteer; returns a structured deprecation notice without acquiring a lease.
+     * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
      * @brief Deprecated phone alias: returns a deprecation notice. Messenger and the companion client now drive phone interactions.
      */
@@ -99,6 +100,7 @@ declare namespace ws {
   namespace companion {
     /**
      * [Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without blocking on phone posture.
+     * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
      * @brief [Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without blocking on phone posture.
      */
@@ -119,6 +121,7 @@ declare namespace ws {
   namespace companion {
     /**
      * [Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without writing to the legacy phone store.
+     * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
      * @brief [Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without writing to the legacy phone store.
      */
@@ -147,6 +150,7 @@ declare namespace ws {
   namespace companion {
     /**
      * [Deprecated T0 alias] VRM phone putdown is now driven automatically by client reflex and Puppeteer; returns a structured deprecation notice without blocking on leases.
+     * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
      * @brief [Deprecated T0 alias] VRM phone putdown is now driven automatically by client reflex and Puppeteer; returns a structured deprecation notice without blocking on leases.
      */
@@ -175,6 +179,7 @@ declare namespace ws {
   namespace companion {
     /**
      * [Deprecated T0 alias] Companion Messenger now runs directly on the Mobile Full Lead (Brain) without a Body-to-Brain FIFO; returns a structured deprecation notice.
+     * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
      * @brief [Deprecated T0 alias] Companion Messenger now runs directly on the Mobile Full Lead (Brain) without a Body-to-Brain FIFO; returns a structured deprecation notice.
      */
@@ -199,6 +204,7 @@ declare namespace ws {
   namespace companion {
     /**
      * Broadcast a companion visual/speech beat and wait interruptibly for delay_ms (default 3000 ms, clamped to 1500–6000 ms), waking immediately on an incoming user message, glass knock, or shutdown. Allowed at both phone and laptop posture for companion-body.
+     * @returnsGo wsdashboard.CompanionActResult
      * @tier 2
      * @brief Broadcast a visual or speech beat and wait briefly; user input or shutdown interrupts the wait. Set cosmetic_only for silent motion.
      */
@@ -247,6 +253,7 @@ declare namespace ws {
   namespace companion {
     /**
      * Append a portable personal/rapport memory to the active Soul's per-machine JSONL shard after deterministic 2-layer secret/PII scrubbing (secrets rejected; paths/emails/URLs held in Settings approval queue; ticket stems/project names downgraded to Local Episodes). Never accesses ws/note.*.
+     * @returnsGo wsdashboard.RememberSoulResult
      * @tier 2
      * @brief Append portable rapport memory after privacy scrubbing. Sensitive personal references require owner review; project facts stay local.
      */
@@ -283,6 +290,7 @@ declare namespace ws {
   namespace companion {
     /**
      * Record a machine-local project episode in SQLite FTS5 (never synced to Portable Soul and never accesses ws/note.*).
+     * @returnsGo wsdashboard.CompanionEpisode
      * @tier 2
      * @brief Record a machine-local project episode in SQLite FTS5 (never synced to Portable Soul and never accesses ws/note.*).
      */
@@ -315,6 +323,7 @@ declare namespace ws {
   namespace companion {
     /**
      * Search Portable Soul shards (daemon RAM hot cache) and/or machine-local episodes (SQLite FTS5). Never accesses ws/note.*.
+     * @returnsGo wsdashboard.CompanionRecallResult
      * @tier 2
      * @brief Search Portable Soul shards (daemon RAM hot cache) and/or machine-local episodes (SQLite FTS5).
      */

@@ -23,4 +23,16 @@
 // shared slices; nullable enum references append nil. Tags continue over subsequent
 // JSDoc lines until the next tag. ${wsusercmd.MaxName} in descriptions emits
 // fmt.Sprint of that Go constant. Only referenced internal Go packages import.
+//
+// Function-only @returnsGo pkg.Type, pkg.Type[] or pkg.Type[] | null derives ReturnShape from
+// module-relative internal Go sources, using encoding/json field names, optional
+// fields, nullability and marshal conventions. Named structs have deterministic
+// reusable definitions; unsupported or ambiguous shapes fail generation.
+// Alternatively @returnShape carries explicit multiline TypeScript text for
+// maps/unions. These tags are mutually exclusive and never change ReturnType,
+// input schemas, generated imports or brief signatures. Module discovery is lazy,
+// so declarations without Go bindings need no go.mod. Extraction is offline and
+// parses only transitively referenced internal packages, independent of host OS.
+// Root arrays are non-null unless the binding explicitly includes | null;
+// field nullability continues to follow the Go type and JSON options.
 package toolgen

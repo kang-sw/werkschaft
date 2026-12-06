@@ -173,11 +173,15 @@ func docDetailPayload(detail ToolCatalogDetail) map[string]any {
 			"description": param.Description, "schema": param.Schema,
 		})
 	}
-	return map[string]any{
+	payload := map[string]any{
 		"name": detail.Name, "canonical_name": detail.CanonicalName, "tier": detail.Tier,
 		"brief": detail.Brief, "description": detail.Description, "signature": detail.Signature,
 		"return_type": detail.ReturnType, "parameters": params, "input_schema": detail.InputSchema,
 	}
+	if detail.ReturnShape != "" {
+		payload["returns"] = detail.ReturnShape
+	}
+	return payload
 }
 
 // docResidualSchema only removes top-level facts represented exactly in prose.
@@ -327,6 +331,16 @@ func formatDocDetail(detail ToolCatalogDetail) string {
 	}
 	if len(common) > 0 {
 		fmt.Fprintf(&b, "\nCommon: %s\n", strings.Join(common, ", "))
+	}
+	if detail.ReturnShape != "" {
+		heading := "Returns:"
+		for _, param := range detail.Parameters {
+			if param.Name == "format" {
+				heading = "Returns (format: \"json\"):"
+				break
+			}
+		}
+		fmt.Fprintf(&b, "\n%s\n%s\n", heading, detail.ReturnShape)
 	}
 	return strings.TrimSpace(b.String())
 }
