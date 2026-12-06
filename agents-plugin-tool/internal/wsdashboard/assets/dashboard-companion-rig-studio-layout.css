@@ -85,11 +85,15 @@ html[data-theme="light"], .rs-app[data-theme="light"] {
   .rs-vp-bar .rs-lbl, .rs-vp-bar kbd { display: none; }
   .rs-vp-bar .rs-seg button { padding: 0 8px; }
 }
-/* Compact spacing belongs to the viewport ancestor, so it also styles the bar. */
-@container rs-viewport (max-width: 440px) {
+/* Compact spacing belongs to the viewport ancestor, so it also styles the bar.
+ * It starts above the letter-only tier so the icon-only row (quad toggle
+ * included) keeps every control in view once chat or Inspector narrow it. */
+@container rs-viewport (max-width: 600px) {
   .rs-vp-bar { gap: 2px; padding: 0 4px; }
   .rs-vp-bar .rs-btn { padding: 0 6px; }
   .rs-vp-bar > .rs-btn .rs-chev { display: none; }
+}
+@container rs-viewport (max-width: 440px) {
   .rs-vp-bar .rs-seg button { padding: 0 6px; font-size: 0; }
   .rs-vp-bar .rs-seg kbd { display: inline; margin: 0; font-size: 11px; color: inherit; background: none; padding: 0; }
   .rsa-capture-split > .rs-chev-btn { width: 18px; }
