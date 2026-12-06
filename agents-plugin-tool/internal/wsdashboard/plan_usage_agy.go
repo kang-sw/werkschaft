@@ -459,6 +459,19 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 	s.mu.Unlock()
 	defer cancel()
 
+	// Only managed homes use file tokens; the default account uses Keychain.
+	if slotDir != "" && !wscred.SlotAuthReady(slotHarnessAgy, slotDir) {
+		s.mu.Lock()
+		if !s.closed && parentCtx.Err() == nil && s.agyGen == gen {
+			s.agyProbeCancel = nil
+			s.agyProbed = true
+			s.agyAuthHold = true
+			s.agyStatus = agyStatusSignInRequired
+		}
+		s.mu.Unlock()
+		return
+	}
+
 	probeEnv := agyProbeEnv(baseEnv, slotDir, envFoldDefault())
 	if binary := s.harnesses[slotHarnessAgy].Binary; binary != nil && binary.Environment != nil {
 		probeEnv = binary.Environment(probeEnv)
@@ -642,8 +655,14 @@ type agyUsageGroup struct {
 	Buckets []json.RawMessage `json:"buckets"`
 }
 
+func agyUsageAuthRequired(stderr []byte) bool {
+	text := strings.ToLower(string(stderr))
+	return strings.Contains(text, strings.ToLower(agyAuthRequiredMarker)) ||
+		strings.Contains(text, "please sign in to view account usage")
+}
+
 func parseAgyUsageOutput(stdout, stderr []byte, stdoutOverflow, stderrOverflow bool, cmdErr error, at int64) (agyProbeOutcome, []planUsageEntry) {
-	if bytes.Contains(stderr, []byte(agyAuthRequiredMarker)) {
+	if agyUsageAuthRequired(stderr) {
 		return agyOutcomeAuthHold, nil
 	}
 	if stdoutOverflow {
@@ -867,25 +886,42 @@ func runAgyUsageCommand(parentCtx context.Context, prog string, pre, baseEnv []s
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, timeout)
 	defer cancel()
-	args := append(slices.Clone(pre), "-p", "/usage", "--output-format", "json", "--print-timeout", agyPrintTimeoutArg)
-	cmd := exec.CommandContext(ctx, prog, args...)
-	cmd.Stdin = nil
-	cmd.Env = agyCommandEnv(baseEnv)
-	configureAgyUsageCmd(cmd)
-	cmd.Cancel = func() error {
-		if cmd.Process != nil {
-			return execjob.KillTree(cmd.Process.Pid)
+	run := func(tail ...string) ([]byte, []byte, bool, bool, error) {
+		args := append(slices.Clone(pre), tail...)
+		cmd := exec.CommandContext(ctx, prog, args...)
+		cmd.Stdin = nil
+		// Keep browser suppression local to background probes, including old CLIs.
+		cmd.Env = applyEnvContract(agyCommandEnv(baseEnv), map[string]string{
+			"SSH_CONNECTION": "1", "SSH_TTY": "1",
+		}, nil, envFoldDefault())
+		configureAgyUsageCmd(cmd)
+		cmd.Cancel = func() error {
+			if cmd.Process != nil {
+				return execjob.KillTree(cmd.Process.Pid)
+			}
+			return nil
 		}
-		return nil
+		cmd.WaitDelay = 2 * time.Second
+		outBuf := &cappedBuffer{remaining: agyMaxOutputBytes, onOverflow: cancel}
+		errBuf := &cappedBuffer{remaining: agyMaxOutputBytes, onOverflow: cancel}
+		cmd.Stdout, cmd.Stderr = outBuf, errBuf
+		err := cmd.Run()
+		stdout, stdoutOverflow := outBuf.snapshot()
+		stderr, stderrOverflow := errBuf.snapshot()
+		return stdout, stderr, stdoutOverflow, stderrOverflow, err
 	}
-	cmd.WaitDelay = 2 * time.Second
-	outBuf := &cappedBuffer{remaining: agyMaxOutputBytes, onOverflow: cancel}
-	errBuf := &cappedBuffer{remaining: agyMaxOutputBytes, onOverflow: cancel}
-	cmd.Stdout = outBuf
-	cmd.Stderr = errBuf
-	err = cmd.Run()
-	stdout, stdoutOverflow = outBuf.snapshot()
-	stderr, stderrOverflow = errBuf.snapshot()
+	stdout, stderr, stdoutOverflow, stderrOverflow, err = run("usage", "--json")
+	text := strings.ToLower(string(stderr))
+	// Retry only unsupported CLI syntax, never an auth failure or partial output.
+	if err != nil && ctx.Err() == nil && !stdoutOverflow && !stderrOverflow &&
+		len(bytes.TrimSpace(stdout)) == 0 && !agyUsageAuthRequired(stderr) &&
+		!strings.Contains(text, "auth") && !strings.Contains(text, "sign in") &&
+		!strings.Contains(text, "sign-in") && !strings.Contains(text, "login") &&
+		(strings.Contains(text, "unknown command") || strings.Contains(text, "unknown flag") ||
+			strings.Contains(text, "unrecognized command") || strings.Contains(text, "unrecognized flag") ||
+			strings.Contains(text, "unrecognized option")) {
+		return run("-p", "/usage", "--output-format", "json", "--print-timeout", agyPrintTimeoutArg)
+	}
 	return stdout, stderr, stdoutOverflow, stderrOverflow, err
 }
 
