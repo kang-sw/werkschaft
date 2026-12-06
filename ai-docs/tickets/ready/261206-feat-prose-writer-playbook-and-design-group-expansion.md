@@ -5,7 +5,7 @@ related:
   261204-feat-tier-routing-triage-group-split: precedent; last change to the tier-group/role inventory, onboarding routing copy, and compatibility tests this ticket touches again
 sage-review-design: skipped
 sage-review-completeness: completed
-sage-review-completeness-reviewed: 69bdfdd39be9415b
+sage-review-completeness-reviewed: 6b87178aa3b0d085
 ---
 
 # Add the `prose-writer` playbook and widen the `design` group to "Design & writing"
@@ -51,7 +51,7 @@ prose leaves to it while code and mechanical leaves stay with
 - **Division of labor (owner-confirmed note on (2629)).** No rule limits a
   phase to one leaf worker: `ticket-worker-elevated` already splits work into
   serial leaves along natural seams, and `ticket-worker` has
-  `delegates: true`. Every dispatch boundary this ticket edits says:
+  `delegates: true`. The rule:
   - Never hand `prose-writer` a mixed code-and-prose leaf, and never make it
     the sole executor of a phase that also changes code. Split the work so
     code, tests, and mechanical doc or config edits go to
@@ -60,6 +60,32 @@ prose leaves to it while code and mechanical leaves stay with
     `prose-writer`.
   - The dispatching ticket worker or lead keeps integration, verification,
     review, commit, and `### Result` ownership.
+
+  Per (2651), each boundary's shipped wording is its verbatim block in
+  `## Binding Prose Contract`, not a restatement of this note:
+  - `lead-workflow-manual` carries the short form ("Keep code, tests, and
+    mechanical edits on implementation playbooks.").
+  - `lead-delegate`, `ticket-worker`, and `ticket-worker-elevated` carry the
+    split rule.
+  - `ticket-worker` states the ownership it keeps. `ticket-worker-elevated`
+    keeps ownership through its existing spine, leaf-hand-off, and Verify
+    text.
+  - `lead-ship`'s handback covers a prose-only step.
+- **(2650) Lock the exact shipped prose before `/lead-run`
+  (owner-confirmed, `(2650)=a`).** The `prose-writer.md` file and the
+  before/after wording at the four dispatch boundaries are fixed verbatim in
+  `## Binding Prose Contract`. Implementation copies them byte-for-byte. Any
+  wording change needs a new owner decision. The ticket was on HOLD until
+  this amendment.
+- **(2651) The compressed v2 contract is approved as written
+  (owner-confirmed, `(2651)=ok`).** v2 is about 60% shorter than v1. It
+  leaves launch boilerplate to `lead-workflow-manual.md`, so the other
+  boundaries refer to the manual's bundled launch instead of repeating
+  hosted `agent.spawn_playbook` / fallback blocks. Where an earlier decision
+  in this ticket describes shipped text in more detail than the verbatim
+  block, the decision records the reasoning and the verbatim block decides
+  the shipped wording. The amendments to (2640), (2642), (2645), and the
+  division-of-labor note follow from this decision.
 - **(2639) [technical, auto-confirmed] `prose-writer` frontmatter: a
   non-recursive delegate leaf at default tier `medium`.** Frontmatter:
   - `description` (the exact English string in (2641))
@@ -101,6 +127,13 @@ prose leaves to it while code and mechanical leaves stay with
     commits. Otherwise it leaves the changes uncommitted and reports the
     changed paths for the dispatcher to commit.
 
+  The shipped form is the `**Prose boundary.**` and `**Verify & report.**`
+  bullets of Contract §1 ((2651)):
+  - Generated assets are excluded because only the named prose files may be
+    edited.
+  - Reporting uncommitted changed paths falls under the `delegate-report`
+    `result`.
+
   Rejected:
   - Always commit. An ad-hoc lead writing task needs review before commit.
   - Never commit. That breaks the warm-worktree model, where each leaf
@@ -136,6 +169,13 @@ prose leaves to it while code and mechanical leaves stay with
      existing "run that step, send its output to the same agent" channel. The
      handler then resumes the rest of Pre-flight, so the final tests and the
      release-head freeze still cover the authored prose.
+
+  The shipped text is exactly Contract §5 ((2651)). Items 4 and 5 describe
+  how the lead runs it and are not shipped text. The lead's `prose-writer`
+  assignment is the usual `lead-delegate` assignment (outcome, inputs,
+  verification, return boundary). For this step, that means the step's
+  text, the version, the release range, and the step's own verification and
+  commit instruction.
 
   Rejected:
   - A handback bullet in `ship-handler.md`. It contradicts the owner's
@@ -187,6 +227,15 @@ prose leaves to it while code and mechanical leaves stay with
   `agent.spawn_playbook` call and its `agent.spawn` fallback, matching the
   existing `ops-runner` wording in `lead-workflow-manual` and
   `lead-delegate`.
+  Per (2651), the literal value is stated in only two places:
+  - `lead-workflow-manual`. Its `prose-writer` bullet says "the same bundled
+    launch and write authority", which takes on the `ops-runner` bullet's
+    explicit `authority: "workdir-write"` on both spawn forms.
+  - `lead-ship`'s handback, which writes `authority: "workdir-write"`.
+
+  `lead-delegate` ("the manual's bundled launch with write authority"),
+  `ticket-worker` ("with write access"), and `ticket-worker-elevated` refer
+  to that rule instead of repeating hosted-only launch blocks.
 - **(2646) [technical, auto-confirmed] Downstream-neutral wording.** All
   shipped text says "reader-facing prose" and names example deliverables. It
   never names this repository's paths, locales, `release_notes/` JSON, or the
@@ -293,6 +342,123 @@ prose leaves to it while code and mechanical leaves stay with
 | risk.test | moderate | Exhaustive counts, render regexes, synthetic fixtures, and all locale keys need coordinated checks. |
 | risk.security_or_contract | high | Stored routing readability and delegated write authority cross existing contract boundaries. |
 
+## Binding Prose Contract
+
+Owner-approved v2 wording ((2650), (2651)). Copy the text exactly:
+- §1 is the full file.
+- In §2–§5, `+` lines are added and `-` lines are removed. Unmarked lines
+  are existing context that must stay unchanged.
+- The `... (keep existing ...) ...` line in §3 stands for the unchanged rest
+  of the `delegate-implementer` bullet.
+
+Anchors were checked against HEAD `eefb2ffe7`.
+
+### §1. New playbook: `agents-plugin-wsflow/rsrc/prose-writer/prose-writer.md`
+
+~~~markdown
+---
+description: Write or revise bounded reader-facing prose and report the result.
+kind: render
+role: implementer
+tier: medium
+tier-role: prose-writer
+tier-parent: design:*
+delegates: false
+includes:
+  - delegate-report
+---
+# Prose Writer
+
+Follow the assignment's audience, scope, sources, and return boundary.
+
+- **Sources only.** Read cited files, diffs, tickets, and style guides. Keep identifiers, paths, flags, numbers, and versions verbatim; put unverifiable claims in `omitted:`.
+- **Reader-first.** Lead with what matters to the audience. Cut hype, filler, and redundant recaps. Match the target file's structure and terminology; localize idiomatically instead of translating word-for-word.
+- **Prose boundary.** Edit only the named prose files — never code, tests, build, or config. If accuracy requires a change outside them, report it in `omitted:` or stop `blocked`. Work in the given checkout (no raw `git worktree add`). Commit only if the assignment names a branch and asks to commit.
+- **Verify & report.** Run named checks, re-read once against sources, and end with `delegate-report`.
+~~~
+
+### §2. Boundary 1: `lead-workflow-manual.md`, `### Spawning helpers`
+
+Insert directly below the `ops-runner` bullet (after its last line, before
+the blank line and the explore bullet):
+
+~~~diff
+ - Running and reading project commands → `ops-runner[:<size>]` through
+   the bundled launch below. Hosted launches pass `authority: "workdir-write"`
+   explicitly on both `agent.spawn_playbook` and its `agent.spawn` fallback;
+   native subagents use the host's write-capable permissions for the checkout.
++- Reader-facing prose (release notes, guides, announcements, tutorials) →
++  `prose-writer[:<size>]` via the same bundled launch and write authority.
++  Keep code, tests, and mechanical edits on implementation playbooks.
+~~~
+
+### §3. Boundary 2: `lead-delegate.md`, `## Assignment`
+
+The rewrapped first two lines of the `delegate-implementer` bullet. The new
+bullet goes after the end of that bullet ("Write the reserved plan first as
+described below.") and before `- Anything else → delegate-report`:
+
+~~~diff
+-- Hand edits of source, tests, docs, or configuration → explicitly render
+-  `delegate-implementer` using
++- Hand edits of source, tests, mechanical docs, or configuration → explicitly
++  render `delegate-implementer` using
+   ... (keep existing :design: UI override & plan reservation text intact) ...
++- Bounded reader-facing prose → `prose-writer[:<size>]` via the manual's
++  bundled launch with write authority. Split mixed code-and-prose tasks:
++  code first (`delegate-implementer`), then prose against the landed change.
+~~~
+
+### §4. Boundary 3: `ticket-worker.md` `## Implement` and `ticket-worker-elevated.md` `## Implement` step 3
+
+`ticket-worker.md` already declares the `SpawnIdiom` variable, and so does
+`ticket-worker-elevated.md`.
+
+~~~diff
+# ticket-worker.md (## Implement)
+ 2. Edit and verify using the project's build and test commands (from project
+    docs, cited manuals, or build configuration). Resolve every warning your
+    change introduces.
++3. For a bounded reader-facing prose deliverable (when you can spawn), render
++   and spawn `prose-writer:<size>` by {{.SpawnIdiom}} with write access; keep
++   code, tests, integration, verification, commit, and `### Result` with you.
++   Never send mixed code-and-prose work to `prose-writer`.
+~~~
+
+~~~diff
+# ticket-worker-elevated.md (## Implement step 3)
+    A leaf whose primary deliverable is UI, visual, or interactive
+    behavior (including a mixed leaf where that behavior dominates) renders
+    `delegate-implementer:design:<size>`; logic, backend, and data leaves keep
+-   the default group. Spawn by {{.SpawnIdiom}} using
++   the default group. Bounded reader-facing prose leaves render
++   `prose-writer:<size>` (split mixed code-and-prose work into separate code
++   and prose leaves; never assign a code phase to `prose-writer`). Spawn by
++   {{.SpawnIdiom}} using
+~~~
+
+The existing step 3 text after `using` (the rendered path, tier and
+bindings, and "Give each leaf the ticket path, branch name, exact files,
+spine, and verification. Each leaf builds, tests, and commits on the shared
+branch") stays unchanged. It applies to prose leaves too, which covers
+(2640)'s commit instruction for a serial leaf.
+
+### §5. Boundary 4: `lead-ship.md`, `## Execute` step 1 (`ship-handler.md` unchanged)
+
+~~~diff
+-   Resolves: <follow-up ids> | none.
++   Resolves: <follow-up ids> | none. Lead steps: <step names> | none.
+    ```
+
+    It runs the config's steps in the config's order and returns version,
+    tag, and each command's full output. `blocked` on a step that needs a
+    capability only you hold, such as a lead-only tool → run that step, send
+    its output to the same agent, and it continues from there.
++   List any reader-facing release prose step in `Lead steps:`; when `blocked`
++   there, run `prose-writer` in the release checkout (`authority: "workdir-write"`)
++   and return the result to resume the handler.
+~~~
+
 ## Phases
 
 ### Phase 1: `prose-writer` playbook, manifest, `design` label widening, and inventory tests
@@ -301,24 +467,11 @@ Goal: the role exists, renders, routes through `design:*`, and is listed in
 every role inventory, and the `design` group reads "Design & writing" in all
 11 locales. No dispatcher names the role yet.
 
-1. Add `agents-plugin-wsflow/rsrc/prose-writer/prose-writer.md` with the
-   frontmatter in (2639) and a downstream-first body (`skill-authoring.md`
-   reader model). The body covers:
-   - **Scope.** Bounded reader-facing prose: release notes, announcements,
-     user guides, tutorials, explanatory docs. The assignment governs.
-   - **Inputs it expects.** Audience, purpose, target paths, source material
-     (paths, commits, ranges, tickets), tone or terminology and locale
-     constraints, verification, and a commit instruction when one applies.
-   - **Research.** Read the cited sources and any project style or
-     terminology guide named by the assignment or by the project's
-     `AGENTS.md` Implementation Conventions. State facts only from sources.
-     A claim it cannot source goes in `omitted:` and is never invented.
-   - **Write boundary and commit rule** per (2640).
-   - **Verify.** Run the assignment's checks, re-read the text against the
-     audience and source facts, and keep identifiers, paths, numbers, and
-     version strings verbatim.
-   - **Return.** The `delegate-report` block, with `result` listing the files
-     written, the verification output, and any commit.
+1. Add `agents-plugin-wsflow/rsrc/prose-writer/prose-writer.md` with exactly
+   the text of Contract §1 ((2650)). It carries (2639)'s frontmatter, (2641)'s
+   `description`, and (2640)'s boundary. Do not add, reword, or reflow
+   anything. Where a downstream reader needs more (inputs, assignment shape),
+   the assignment and the included `delegate-report` supply it.
 2. Register the resource in `agents-plugin-wsflow/rsrc/manifest.json`
    through the shipped manifest generator (hashes regenerated, not
    hand-edited): from agents-plugin-tool run `WSRSRC_REGEN=1 go test ./internal/wsrsrc -count=1 -run TestGenerateRealManifest`. No mirror step is required; the two-tree generators are retired (ai-docs/manuals/wsflow-mirroring.md#L58-L79; agents-plugin-tool/internal/wsrsrc/wsrsrc_test.go#L894-L900).
@@ -344,7 +497,10 @@ every role inventory, and the `design` group reads "Design & writing" in all
    - a render-content contract entry for `prose-writer` in
      `playbook_golden_test.go`, pinning its write-boundary, no-commit-default,
      and source-only-facts phrases, the same way the `mockup-writer` entry
-     does (agents-plugin-tool/internal/mcp/playbook_golden_test.go#L903-L910)
+     does. Pin these Contract §1 substrings: `Edit only the named prose
+     files`, `never code, tests, build, or config`, `Commit only if the
+     assignment names a branch and asks to commit`, and `put unverifiable
+     claims in` (agents-plugin-tool/internal/mcp/playbook_golden_test.go#L903-L910)
 5. Add `prose-writer` to `tierRolesAfterBundles` in
    `agents-plugin-tool/internal/wsconfig/tier_routing_compat.go` ((2648)).
 6. Compatibility tests per (2647) and (2648):
@@ -365,6 +521,9 @@ Verification:
   covering `playbook_pi_mcp_only_test.go`; `manifest_shipped_test.go` belongs to wsrsrc and is covered by the package run above (agents-plugin-tool/internal/wsrsrc/manifest_shipped_test.go#L1-L25), and
   `wsi18n/keys_test.go` (run the latter under `./internal/wsi18n/...`)
 - From agents-plugin-tool, `node --test internal/wsdashboard/testdata/tier-routing-model.test.cjs` if that file changed (agents-plugin-tool/internal/wsdashboard/testdata/tier-routing-model.test.cjs)
+- `agents-plugin-wsflow/rsrc/prose-writer/prose-writer.md` is byte-identical
+  to the Contract §1 block, with the fence lines excluded and one trailing
+  newline. Record the comparison command in the Result.
 - `playbook.render(name: "prose-writer")` returns `recommended-tier:
   prose-writer:medium`, and `config.resolve_agent(tier:
   "prose-writer:medium")` traces through `design:medium`
@@ -372,54 +531,51 @@ Verification:
 
 ### Phase 2: Dispatch boundaries route bounded prose leaves to `prose-writer`
 
-Depends on Phase 1 (the role must render). Every edit is downstream-neutral
-((2646)), states the division-of-labor rule (owner note on (2629)), and uses
-the prose-leaf test in (2644).
+Depends on Phase 1 (the role must render). Steps 1–5 apply the Contract
+§2–§5 diffs exactly ((2650)). No hosted-only or native-only launch block
+is added for `prose-writer`; launch details come from the manual ((2645),
+(2651)). The verbatim text already meets (2644), (2646), and the
+division-of-labor note, so do not add wording to restate them.
 
 1. `agents-plugin-wsflow/rsrc/lead-workflow-manual/lead-workflow-manual.md`,
-   `### Spawning helpers`: add a bullet routing a reader-facing prose task to
-   `prose-writer[:<size>]` through the existing bundled launch and its
-   explicit-render fallback, with `authority: "workdir-write"` on hosted
-   launches ((2645)), next to the `ops-runner` and explore bullets.
+   `### Spawning helpers`: apply Contract §2.
 2. `agents-plugin-wsflow/rsrc/lead-delegate/lead-delegate.md`,
-   `## Assignment`:
-   - Split the current "hand edits of source, tests, docs, or configuration →
-     `delegate-implementer`" bullet. Code, tests, and mechanical doc or
-     config edits stay with `delegate-implementer`, and the existing
-     `:design:` UI override stays unchanged.
-   - Reader-facing prose deliverables go to `prose-writer`, through hosted
-     `agent.spawn_playbook(playbook: "prose-writer[:<size>]", …, authority:
-     "workdir-write")` with the native or fallback explicit render.
-   - A task that needs both is split into two assignments: code first, then
-     prose against the landed change.
-3. `agents-plugin-wsflow/rsrc/ticket-worker/ticket-worker.md`, `##
-   Implement`: when the phase includes a bounded reader-facing prose
-   deliverable and the worker can spawn, it may render `prose-writer:<size>`
-   and spawn it by `{{.SpawnIdiom}}` for that leaf only. The worker keeps
-   the code edits, integration, verification, commit, and `### Result`.
-   Otherwise it writes the prose itself.
+   `## Assignment`: apply Contract §3. The rest of the
+   `delegate-implementer` bullet stays as it is: `playbook.render` call,
+   `plan_stem` context, `:design:` UI override, `root_override`, launch
+   bindings, and reserved plan.
+3. `agents-plugin-wsflow/rsrc/ticket-worker/ticket-worker.md`,
+   `## Implement`: apply Contract §4 (`ticket-worker.md` block) as a new
+   step 3.
 4. `agents-plugin-wsflow/rsrc/ticket-worker-elevated/ticket-worker-elevated.md`,
-   the leaf-dispatch step (`Run leaves one at a time`): add `prose-writer`
-   next to `delegate-implementer` and its `:design:` override. The text
-   says:
-   - A phase may dispatch code leaves to `delegate-implementer` and prose
-     leaves to `prose-writer`, serially on the warm worktree.
-   - Each prose leaf gets the ticket path, branch, exact prose files, source
-     material, verification, and a commit instruction ((2640)).
-   - The orchestrator keeps integration, verification, review, commit
-     ordering, and `### Result`.
+   `## Implement` step 3 (`Run leaves one at a time`): apply Contract §4
+   (`ticket-worker-elevated.md` block).
 5. `agents-plugin-wsflow/rsrc/lead-ship/lead-ship.md`, `## Execute` step 1:
-   add the `Lead steps:` task-block line and the handback procedure in
-   (2642), placed so that the prose is authored before the config's final
-   tests and release-head freeze. Do not edit `ship-handler.md`.
+   apply Contract §5 ((2642)). Do not edit `ship-handler.md`.
 6. Tests and goldens:
-   - `agents-plugin-wsflow/tests/test_skill_dispatch_contracts.py`: extend
-     the elevated-worker, `lead-delegate`, and hosted/native-fallback
-     contracts to assert the `prose-writer` routing. Assert the "never a
-     mixed code+prose leaf" rule in both worker playbooks and in
-     `lead-delegate`, `workdir-write` on the hosted `prose-writer` launches,
-     and the `lead-ship` `Lead steps:` task-block line with its
-     resume-after-prose order.
+   - `agents-plugin-wsflow/tests/test_skill_dispatch_contracts.py`:
+     - Contract §3 rewords the bullet that
+       `test_elevated_worker_delegates_implementation_with_routed_render`
+       splits on (`- Hand edits of source, tests, docs, or configuration`).
+       Change that anchor to `- Hand edits of source, tests, mechanical
+       docs, or configuration`, and keep the slice ending at
+       `- Anything else`.
+     - `test_command_delegation_routes_before_hand_edits_with_write_authority`
+       splits on `- Hand edits` and keeps working unchanged.
+     - Extend the elevated-worker, `ticket-worker`, `lead-delegate`,
+       `lead-workflow-manual`, and `lead-ship` contracts to assert the
+       verbatim `prose-writer` lines:
+       - the mixed-work rule: `Never send mixed code-and-prose work to
+         \`prose-writer\`` (ticket-worker), `split mixed code-and-prose work
+         into separate code` (elevated), and `Split mixed code-and-prose
+         tasks` (lead-delegate)
+       - write authority: `via the same bundled launch and write authority`
+         (manual), `bundled launch with write authority` (lead-delegate), and
+         `(\`authority: "workdir-write"\`)` (lead-ship)
+       - the `lead-ship` task-block line `Lead steps: <step names> | none`
+         placed before the handback sentence, which ends `return the result
+         to resume the handler`
+     - Assert that `ship-handler.md` does not contain `Lead steps`.
    - Regenerate
      `agents-plugin-tool/internal/mcp/testdata/harness-wording/{claude,codex,pi}-workflow-manual.golden`
      with `WS_REGEN_HARNESS_WORDING_GOLDEN=1`, and review the diff.
@@ -434,5 +590,9 @@ Verification:
   The regex uses the actual `TestPlaybookPrintGolden*` and `TestPlaybookRenderGolden*` names; no `PlaybookGolden` test exists (agents-plugin-tool/internal/mcp/playbook_golden_test.go#L268-L368, agents-plugin-tool/internal/mcp/playbook_golden_test.go#L648).
 - Render `lead-delegate`, `ticket-worker`, `ticket-worker-elevated`,
   `lead-workflow-manual`, and `lead-ship` for one hosted and one native
-  harness. Confirm the hosted-only blocks carry `workdir-write` and the
-  rendered text has no repository-specific paths ((2646)).
+  harness. Confirm that:
+  - every Contract §2–§5 `+` line appears byte-for-byte in both renders,
+    with `{{.SpawnIdiom}}` expanded per harness
+  - the `ops-runner` bullet that §2 relies on for `workdir-write` is
+    unchanged
+  - the rendered text has no repository-specific paths ((2646))
