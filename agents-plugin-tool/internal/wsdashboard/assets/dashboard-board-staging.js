@@ -319,13 +319,13 @@
     // A maximized individual panel is already the user's deliberate full-screen
     // target. Its bytes may follow the stream; topic cards and every other
     // exposed panel remain blockers so their scroll/input protections stay put.
-    var exposed = boardLivePanels(live).filter(function (p) {
-      var max = live.querySelector("details.entry-panel[data-max]"), owner = p.closest("[data-panel]");
-      // A repost changes version counts and prior links on the same panel's
-      // history rows too; those rows must follow its fullscreen current version.
-      var samePanel = max && owner && max.closest("[data-panel]").getAttribute("data-panel") === owner.getAttribute("data-panel");
-      return boardExposed(p) && !boardFullscreenPanel(p) && !samePanel;
-    });
+    var max = live.querySelector("details.entry-panel[data-max]");
+    function follows(p) {
+      var owner = p.closest("[data-panel]");
+      // A repost also changes its version counts and prior links in history.
+      return boardFullscreenPanel(p) || !!(max && owner && max.closest("[data-panel]").getAttribute("data-panel") === owner.getAttribute("data-panel"));
+    }
+    var exposed = boardLivePanels(live).filter(function (p) { return boardExposed(p) && !follows(p); });
     if (!incoming) {
       var allExposed = boardLivePanels(live).some(boardExposed);
       return exposed.length ? exposed : allExposed ? [] : boardExposed(live) ? [live] : [];
@@ -339,7 +339,7 @@
       var keys = exposed.map(boardPanelKey);
       var span = function (list) {
         var indices = list.map(function (p, i) { return keys.indexOf(boardPanelKey(p)) >= 0 ? i : -1; }).filter(function (i) { return i >= 0; });
-        return indices.length ? list.slice(Math.min.apply(Math, indices), Math.max.apply(Math, indices) + 1).map(function (p) { return p.outerHTML; }).join("\n") : "";
+        return indices.length ? list.slice(Math.min.apply(Math, indices), Math.max.apply(Math, indices) + 1).filter(function (p) { return !follows(p); }).map(function (p) { return p.outerHTML; }).join("\n") : "";
       };
       if (span(before) !== span(after)) return exposed;
     }

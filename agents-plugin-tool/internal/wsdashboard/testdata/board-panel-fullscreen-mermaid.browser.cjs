@@ -118,7 +118,8 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     await page.goto(base + '/s/wbfull');
     await page.waitForSelector('details.entry-panel#p1 iframe.doc-frame');
 
-    let frame = await (await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle()).contentFrame();
+    const originalFrame = await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle();
+    let frame = await originalFrame.contentFrame();
     await frame.waitForFunction(() => document.querySelectorAll('.wsv-mmd-svg svg').length === 2);
 
     await assertMermaidArticleState(frame, 'before-max', { expectMax: false, minWidth: 400 });
@@ -140,16 +141,16 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     // the update pill and keeps the Mermaid frame in its maximized size.
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
     await page.waitForFunction(() => document.querySelector('details.entry-panel#p1[data-max]'));
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').waitFor({ state: 'attached' });
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').waitFor({ state: 'visible' });
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').filter({ hasText: 'Updated panel marker stays live.' }).waitFor({ state: 'attached' });
-    await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
+    await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 && document.querySelector('#p1[data-max] iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e2');
     const updatedFrame = await (await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle()).contentFrame();
     await page.locator('.wsv-fullscreen-frame').contentFrame().locator('.wsv-focused-diagram').waitFor();
     await page.locator('.wsv-fullscreen-close').click();
-    // The old source survives as history and must receive diagram-closed.
-    assert.equal(await frame.frameElement().then(el => el.evaluate(f => f.isConnected)), true);
-    await frame.locator('[data-cam="zoom"]').first().evaluate(btn => btn.click());
+    // The old document remains available through the history row's own frame.
+    assert.equal(await originalFrame.evaluate(f => f.isConnected), false, 'the superseded iframe is removed on reveal');
+    const history = page.locator('details[data-key="entry:e1:history"]');
+    await history.evaluate(d => { d.open = true; d.dispatchEvent(new Event('toggle', { bubbles: true })); });
+    const historyFrame = history.frameLocator('iframe:not(.doc-frame-next)');
+    await historyFrame.locator('[data-cam="zoom"]').first().evaluate(btn => btn.click());
     await page.locator('.wsv-fullscreen').waitFor();
     await page.locator('.wsv-fullscreen-frame').contentFrame().getByText('Start', { exact: true }).first().waitFor();
     await page.locator('.wsv-fullscreen-close').click();
@@ -192,9 +193,7 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     assert.equal(popupBefore.mentions.length, 1);
     assert.equal(popupBefore.focused, true);
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').filter({hasText:'Updated panel marker stays live again.'}).waitFor({ state: 'attached' });
-    await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
-    await page.waitForFunction(() => document.querySelector('details.entry-panel#p1')?.dataset.key === 'entry:e3');
+    await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 && document.querySelector('#p1[data-max] iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e3');
     const popupAfter = await page.evaluate(() => {
       const p = window.BoardPopupComposer.shared(), h = p.getEditorHandle(), e = p.getEditorElement();
       return { open: p.isOpen(), text: p.getValue(), mentions: h.getMentions(), focused: e === document.activeElement || e.contains(document.activeElement), max: !!document.querySelector('details.entry-panel#p1[data-max]') };
@@ -207,7 +206,7 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     await frame.locator('[data-cam="zoom"]').first().click();
     await page.locator('.wsv-fullscreen').waitFor();
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').filter({ hasText: 'Updated panel marker stays live again.' }).waitFor({state:'attached'});
+    await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 && document.querySelector('#p1[data-max] iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e4');
     await page.locator('.wsv-fullscreen').waitFor();
     await page.locator('.wsv-fullscreen-frame').contentFrame().locator('.wsv-focused-diagram').waitFor();
     await page.locator('.wsv-fullscreen-frame').contentFrame().getByText('RefreshedDiagram', {exact:true}).waitFor();

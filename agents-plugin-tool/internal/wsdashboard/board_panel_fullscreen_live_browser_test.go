@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +16,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
-	"golang.org/x/net/websocket"
 )
 
 func TestBoardPanelFullscreenLiveBrowser(t *testing.T) {
@@ -30,224 +29,89 @@ func TestBoardPanelFullscreenLiveBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	panelMarkdown := "Version 1.\n\n" + strings.Repeat("Panel scroll continuity paragraph.\n\n", 140)
-
-	st := &wswhiteboard.State{
-		Seq: 1,
-		Topics: []wswhiteboard.TopicDoc{
-			{
-				Name:    "fullscreen-repro",
-				Body:    "<p>Topic body summary.</p>",
-				Changed: 1,
-				Entries: []wswhiteboard.Entry{
-					{
-						ID:      "e1",
-						Kind:    wswhiteboard.EntryPanel,
-						PanelID: "p1",
-						Recap:   "Article with Mermaid",
-						Text:    panelMarkdown,
-					},
-				},
-			},
-		},
-	}
-	ring := []wslive.RingRecord{
-		ringRecord(1, wslive.RingEntry{Kind: wslive.RingUser, Origin: wslive.OriginWhiteboard, Text: "Review board."}),
-		ringRecord(2, wslive.RingEntry{Kind: wslive.RingReply, Text: "Ready."}),
-	}
-
-	mermaidName, mermaidData := wswhiteboard.MermaidAsset()
-	katexName, katexData := wswhiteboard.KaTeXAsset()
-	var mu sync.Mutex
-	var conn *websocket.Conn
-	var topics boardTopicState
-	renderBoard := func() (renderedRegion, error) {
-		wbView := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "wbfull"})
-		wbView.Lang = "en"
-		wbReg, err := wswhiteboard.RenderRegions(wbView)
-		if err != nil {
-			return renderedRegion{}, err
-		}
-		hView := historyView(ring, "", PageContent{}, sessionLookup{})
-		v := SessionView{
-			ReplyID:          "wbfull",
-			Label:            "board-panel-fullscreen",
-			Adapter:          true,
-			Live:             true,
-			HasBoard:         true,
-			BoardIncarnation: "2026-12-02T00:00:00Z",
-			Seq:              st.Seq,
-			Board:            wbReg.Board,
-			Panels:           wbReg.Panels,
-			Conversation:     hView.Conversation,
-			Lang:             "en",
-			Theme:            "dark",
-		}
-		regions, err := renderSessionRegions(v, nil)
-		if err != nil {
-			return renderedRegion{}, err
-		}
-		return regions[regionBoard], nil
-	}
-
-	mux := http.NewServeMux()
-	mux.HandleFunc("/s/wbfull", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		wbView := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "wbfull"})
-		wbView.Lang = "en"
-		wbReg, err := wswhiteboard.RenderRegions(wbView)
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		hView := historyView(ring, "", PageContent{}, sessionLookup{})
-		v := SessionView{
-			ReplyID:          "wbfull",
-			Label:            "board-panel-fullscreen",
-			Adapter:          true,
-			Live:             true,
-			HasBoard:         true,
-			BoardIncarnation: "2026-12-02T00:00:00Z",
-			Seq:              st.Seq,
-			Board:            wbReg.Board,
-			Panels:           wbReg.Panels,
-			Conversation:     hView.Conversation,
-			Lang:             "en",
-			Theme:            "dark",
-		}
-		regions, err := renderSessionRegions(v, nil)
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		page, err := renderSessionPage(v, regions, true, "xterm.js")
-		if err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, page)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	SetDevAssets(nil)
+	f := startPageFixture(t)
+	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
+		SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
 	})
-	mux.Handle("/s/wbfull/events", websocket.Handler(func(c *websocket.Conn) {
-		mu.Lock()
-		conn = c
-		region, err := renderBoard()
-		if err == nil {
-			next := splitBoardTopics(string(region.HTML))
-			name, data := topics.event(region, next)
-			err = websocket.JSON.Send(c, map[string]any{"event": name, "data": data})
-			topics.previous = next
-		}
-		mu.Unlock()
+	st := &wswhiteboard.State{Seq: 1, Topics: []wswhiteboard.TopicDoc{{
+		Name: "fullscreen-repro", Body: "Topic body summary.", Changed: 1,
+		Entries: []wswhiteboard.Entry{{
+			ID: "e1", Seq: 1, Kind: wswhiteboard.EntryPanel, PanelID: "p1", Recap: "Scrollable panel",
+			Text: "Version 1.\n\n" + strings.Repeat("Panel scroll continuity paragraph.\n\n", 30),
+		}},
+	}}}
+	var pages []PageContent
+	render := func() {
+		t.Helper()
+		view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "livesession"})
+		regions, err := wswhiteboard.RenderRegions(view)
 		if err != nil {
-			return
+			t.Fatal(err)
 		}
-		var msg string
-		for websocket.Message.Receive(c, &msg) == nil {
+		if st.Seq >= 4 && st.Seq <= 6 && !strings.Contains(string(regions.Board), fmt.Sprintf("data-key=\"entry:e%d\" id=\"p1\"", st.Seq)) {
+			t.Fatalf("fixture version %d has no latest live panel", st.Seq)
 		}
-	}))
-	mux.HandleFunc("/s/wbfull/update", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		if r.Method != http.MethodPost || conn == nil {
-			http.Error(w, "live stream is not connected", http.StatusBadRequest)
-			return
-		}
+		pages = append(pages, PageContent{HasBoard: true, Seq: st.Seq, Board: regions})
+	}
+	render()
+	actions := []string{"log", "sibling", "panel", "panel", "panel", "sibling-held", "remove"}
+	for _, action := range actions {
 		st.Seq++
 		st.Topics[0].Changed = st.Seq
-		switch r.URL.Query().Get("action") {
-		case "unrelated":
-			st.Topics = append(st.Topics, wswhiteboard.TopicDoc{Name: "unrelated", Body: "Other topic", Changed: st.Seq})
+		// Phase 1 requires a live counterpart. Keep this fixture's entries
+		// in one admitted batch; missing lazy-gap counterparts belong to Phase 2.
+		entry := wswhiteboard.Entry{ID: fmt.Sprintf("e%d", st.Seq), Seq: 1}
+		switch action {
 		case "log":
-			st.Topics[0].Entries = append(st.Topics[0].Entries, wswhiteboard.Entry{ID: fmt.Sprintf("e%d", st.Seq), Kind: wswhiteboard.EntryAgent, Text: "New live log"})
+			entry.Kind, entry.Text = wswhiteboard.EntryAgent, "New live log"
 		case "sibling":
-			st.Topics[0].Entries = append(st.Topics[0].Entries, wswhiteboard.Entry{ID: fmt.Sprintf("e%d", st.Seq), Kind: wswhiteboard.EntryPanel, PanelID: "p2", Text: "Sibling update"})
+			entry.Kind, entry.PanelID, entry.Recap, entry.Text = wswhiteboard.EntryPanel, "p2", "Sibling update", "Sibling document"
+		case "sibling-held":
+			entry.Kind, entry.PanelID, entry.Recap, entry.Text = wswhiteboard.EntryPanel, "p2", "Held sibling", "Changed exposed sibling document"
+		case "panel":
+			entry.Kind, entry.PanelID, entry.Recap = wswhiteboard.EntryPanel, "p1", "Updated panel"
+			entry.Text = fmt.Sprintf("Version %d.\n\n", st.Seq) + strings.Repeat("Updated scroll paragraph.\n\n", 30)
 		case "remove":
 			var retained []wswhiteboard.Entry
-			for _, entry := range st.Topics[0].Entries {
-				if entry.PanelID != "p1" {
-					retained = append(retained, entry)
+			for _, e := range st.Topics[0].Entries {
+				if e.PanelID != "p1" {
+					retained = append(retained, e)
 				}
 			}
 			st.Topics[0].Entries = retained
-		default:
-			// Reposts append versions, as wb:panel does; never mutate the old entry.
-			st.Topics[0].Entries = append(st.Topics[0].Entries, wswhiteboard.Entry{
-				ID: fmt.Sprintf("e%d", st.Seq), Kind: wswhiteboard.EntryPanel,
-				PanelID: "p1", Recap: "Article with Mermaid", Text: fmt.Sprintf("Version %d.\n\n", st.Seq) + strings.Repeat("Updated scroll paragraph.\n\n", 140),
-			})
 		}
-		region, err := renderBoard()
-		if err == nil {
-			next := splitBoardTopics(string(region.HTML))
-			name, data := topics.event(region, next)
-			err = websocket.JSON.Send(conn, map[string]any{"event": name, "data": data})
-			topics.previous = next
+		if action != "remove" {
+			st.Topics[0].Entries = append(st.Topics[0].Entries, entry)
 		}
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("/s/wbfull/terminals", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"terminals":[],"folders":{"worktree":"/work","root":"/repo"}}`)
-	})
-	serveAsset := func(w http.ResponseWriter, r *http.Request) {
-		base := path.Base(r.URL.Path)
-		if name, data := textFileAsset(); name != "" && base == name {
-			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			_, _ = w.Write(data)
-			return
-		}
-		if name, data := boardAuditAsset(); name != "" && base == name {
-			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			_, _ = w.Write(data)
-			return
-		}
-		if strings.HasSuffix(base, ".mjs") {
-			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			fmt.Fprint(w, "export {};")
-			return
-		}
-		if a, err := loadDashboardAssets(); err == nil {
-			if file, ok := a.files[base]; ok {
-				w.Header().Set("Content-Type", file.ctype)
-				_, _ = w.Write([]byte(file.body))
-				return
-			}
-		}
-		if base == mermaidName {
-			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			_, _ = w.Write(mermaidData)
-			return
-		}
-		if base == katexName {
-			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-			_, _ = w.Write(katexData)
-			return
-		}
-		if data, ct, ok := wswhiteboard.FrameAsset(base); ok {
-			w.Header().Set("Content-Type", ct)
-			_, _ = w.Write(data)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{}`)
+		render()
 	}
-	mux.HandleFunc("/s/wbfull/", serveAsset)
-	mux.HandleFunc("/", serveAsset)
-
-	server := httptest.NewServer(mux)
-	defer server.Close()
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Until(wstestutil.Deadline(t, 2*time.Minute)))
+	f.src.setPage("livesession", pages[0])
+	f.d.Index().Refresh()
+	var mu sync.Mutex
+	next := 0
+	updates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method != http.MethodPost || next >= len(actions) || r.URL.Query().Get("action") != actions[next] {
+			http.Error(w, "unexpected fixture transition", http.StatusBadRequest)
+			return
+		}
+		next++
+		f.src.setPage("livesession", pages[next])
+		f.d.Index().Refresh()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer updates.Close()
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/board-panel-fullscreen-live.browser.cjs", server.URL).CombinedOutput()
+	out, err := exec.CommandContext(ctx, node, "testdata/board-panel-fullscreen-live.browser.cjs", f.base, updates.URL).CombinedOutput()
+	t.Log(string(out))
 	if err != nil {
-		t.Fatalf("board panel fullscreen browser: %v\n%s", err, out)
+		t.Fatalf("Chromium live panel fullscreen acceptance: %v", err)
 	}
 }

@@ -44,6 +44,18 @@
       if (!path(f, nfs[i])) valid = false;
       leaves.set(nfs[i], { frame: true });
     });
+    if (!same) {
+      // The sheet width control belongs to the live sheet object. Preserve
+      // its connected summary path while adopting the server's new recap.
+      var summary = panel.querySelector(":scope > summary"), incoming = next.querySelector(":scope > summary");
+      var width = summary && summary.querySelector(".sheet-width");
+      if (width && incoming) {
+        var slot = width.cloneNode(false);
+        incoming.insertBefore(slot, incoming.querySelector(".d-min"));
+        if (!path(width, slot)) valid = false;
+        leaves.set(slot, { same: true });
+      }
+    }
     if (body) {
       if (!path(body.oc[0], body.nc[0])) valid = false;
       leaves.set(body.nc[0], { frame: true });
@@ -93,7 +105,7 @@
     frameNext(f, old);
     // Hold the replacement at the final sheet dimensions until it paints.
     var box = old.getBoundingClientRect();
-    f.style.width = box.width + "px";
+    if (panel) f.style.width = box.width + "px";
     f.style.height = box.height + "px";
     old.parentNode.insertBefore(f, old.nextSibling);
     if (panel) boardSheetWatch(f, panel);

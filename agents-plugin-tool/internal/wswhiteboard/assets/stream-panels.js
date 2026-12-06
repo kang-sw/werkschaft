@@ -66,7 +66,7 @@
       var r = record(i), changed = r.seen !== i.entry;
       r.seen = i.entry;
       if (!r.folded && r.read !== i.entry) { r.read = i.entry; changed = true; }
-      panel.open = !r.folded;
+      if (panel.open !== !r.folded) panel.open = !r.folded;
       badge(i, r);
       if (changed) put(r);
       return true;

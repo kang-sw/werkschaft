@@ -204,7 +204,8 @@
       if (h.querySelector('.history-gap[data-lazy]') && (saved.shown ? saved.rows || [] : saved.loaded || []).some(function (k) { return !present.has(k); })) rehydrate(root, saved);
       var folds = new Map(saved.folds || []);
       h.querySelectorAll('details[data-key]').forEach(function (d) {
-        if (folds.has(d.getAttribute('data-key'))) d.open = folds.get(d.getAttribute('data-key'));
+        var key = d.getAttribute('data-key');
+        if (folds.has(key) && d.open !== folds.get(key)) d.open = folds.get(key);
       });
       // Latest pN identity wins over obsolete latest-version entry keys.
       if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);
