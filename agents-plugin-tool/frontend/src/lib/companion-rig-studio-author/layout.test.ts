@@ -1,0 +1,119 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mountStudioLayout, clampChatWidth, readLayout, saveLayout, STUDIO_LAYOUT_KEY, validateLayout } from "./layout.ts";
+import type { StudioLayout } from "./layout.ts";
+import { BACKDROP_ORDER, mountStudioBackdrop, resolveBackdrop, studioBackdrop } from "./backdrop.ts";
+
+const sample: StudioLayout = { version: 1, chatWidth: 420, chatCollapsed: true,
+  inspectorOpen: true, drawerExpanded: true, activeTab: "sm", explorerOpen: true,
+  pipVisible: false, pipCollapsed: true, grid: false, jointDots: true, background: "mid-gray" };
+function memory() {
+  const values = new Map<string, string>();
+  return { getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); } };
+}
+test("save and restore the complete versioned layout", () => {
+  const storage = memory();
+  saveLayout(() => storage, sample);
+  assert.deepEqual(JSON.parse(storage.getItem(STUDIO_LAYOUT_KEY)!), sample);
+  assert.deepEqual(readLayout(() => storage, 1400), sample);
+});
+test("widths clamp to viewport and pane bounds", () => {
+  assert.equal(clampChatWidth(99999, 1400), 480);
+  assert.equal(clampChatWidth(-99, 1400), 280);
+  assert.equal(clampChatWidth(420, 320), 256);
+  assert.equal(clampChatWidth(420, 20), 0);
+  assert.equal(validateLayout({ ...sample, chatWidth: 9999 }, 400)?.chatWidth, 336);
+});
+test("corrupt JSON, wrong versions and invalid schema fall back", () => {
+  const storage = memory();
+  for (const raw of ["{", "null", "[]", JSON.stringify({ ...sample, version: 2 }),
+    JSON.stringify({ ...sample, explorerOpen: "false" }), JSON.stringify({ ...sample, background: "url(evil)" }),
+    JSON.stringify({ ...sample, activeTab: "unknown" }), JSON.stringify({ ...sample, chatWidth: "420" })]) {
+    storage.setItem(STUDIO_LAYOUT_KEY, raw);
+    assert.equal(readLayout(() => storage, 1400), undefined);
+  }
+  assert.equal(validateLayout({ ...sample, chatWidth: Infinity }, 1400), undefined);
+});
+test("disabled storage and quota failures are optional", () => {
+  const denied = () => { throw new Error("disabled"); };
+  assert.equal(readLayout(denied, 1200), undefined);
+  assert.doesNotThrow(() => saveLayout(denied, sample));
+  assert.doesNotThrow(() => saveLayout(() => ({ getItem: () => null, setItem() { throw Error("quota"); } }), sample));
+});
+test("every stage preset round-trips its identity and rendered colors", () => {
+  for (const background of BACKDROP_ORDER) {
+    const storage = memory();
+    const first = studioBackdrop({} as Document);
+    first.set(background);
+    saveLayout(() => storage, { ...sample, background: first.id() });
+    const second = studioBackdrop({} as Document);
+    second.set(readLayout(() => storage, 1400)!.background);
+    assert.equal(second.id(), background);
+    assert.deepEqual(second.get(), resolveBackdrop(background));
+    assert.equal(second.get().css, first.get().css);
+  }
+});
+
+test("mounted controls restore chrome and stage swatch, then save live changes", () => {
+  class ElementStub extends EventTarget {
+    hidden = false;
+    open = false;
+    dataset: Record<string, string> = {};
+    title = "";
+    textContent = "";
+    attrs = new Map<string, string>();
+    classes = new Set<string>();
+    classList = {
+      contains: (name: string) => this.classes.has(name),
+      toggle: (name: string) => { if (this.classes.has(name)) this.classes.delete(name); else this.classes.add(name); },
+    };
+    css = new Map<string, string>();
+    style = { background: "", setProperty: (k: string, v: string) => { this.css.set(k, v); },
+      getPropertyValue: (k: string) => this.css.get(k) ?? "" };
+    getAttribute(name: string) { return this.attrs.get(name) ?? null; }
+    setAttribute(name: string, value: string) { this.attrs.set(name, value); }
+    click() { this.dispatchEvent(new Event("click")); }
+  }
+  const ids = ["studioApp", "studioDrawer", "studioExplorer", "studioChatToggle", "btnInspectorToggle",
+    "btnDrawerExpand", "btnGridToggle", "btnJointDots", "btnPipVisible", "btnPipToggle", "pipCard", "vp", "btnStudioBackdrop"];
+  const nodes = Object.fromEntries(ids.map(id => [id, new ElementStub()]));
+  const node = (id: string) => nodes[id]!;
+  const view = Object.assign(new EventTarget(), {
+    innerWidth: 1200, location: { href: "https://studio.test/companion/studio" }, localStorage: memory(),
+    MutationObserver: class { constructor(_callback: () => void) {} observe() {} },
+  });
+  const doc = { defaultView: view, getElementById: (id: string) => nodes[id] ?? null,
+    querySelector: () => ({ click() { node("studioDrawer").dataset.drawerMode = "sm"; } }) } as unknown as Document;
+  node("btnInspectorToggle").setAttribute("aria-expanded", "false");
+  node("btnPipToggle").setAttribute("aria-expanded", "true");
+  node("btnGridToggle").setAttribute("aria-checked", "true");
+  node("btnJointDots").setAttribute("aria-checked", "false");
+  for (const [id, attr] of [["btnInspectorToggle", "aria-expanded"], ["btnPipToggle", "aria-expanded"],
+    ["btnGridToggle", "aria-checked"], ["btnJointDots", "aria-checked"]]) {
+    node(id!).addEventListener("click", () => node(id!).setAttribute(attr!, String(node(id!).getAttribute(attr!) !== "true")));
+  }
+  node("studioChatToggle").addEventListener("click", () => node("studioApp").classList.toggle("rsa-chat-collapsed"));
+  node("btnDrawerExpand").addEventListener("click", () => node("studioDrawer").classList.toggle("rs-drawer-expanded"));
+  node("btnPipVisible").addEventListener("click", () => { node("pipCard").hidden = !node("pipCard").hidden; });
+  mountStudioBackdrop(doc);
+  saveLayout(() => view.localStorage, sample);
+  const mounted = mountStudioLayout(doc);
+  mounted.restoreTab();
+  assert.equal(node("studioApp").style.getPropertyValue("--chat-w"), "420px");
+  assert.equal(node("studioApp").classes.has("rsa-chat-collapsed"), true);
+  assert.equal(node("btnInspectorToggle").getAttribute("aria-expanded"), "true");
+  assert.equal(node("studioExplorer").open, true);
+  assert.equal(node("pipCard").hidden, true);
+  assert.equal(node("btnPipToggle").getAttribute("aria-expanded"), "false");
+  assert.equal(node("btnGridToggle").getAttribute("aria-checked"), "false");
+  assert.equal(node("btnJointDots").getAttribute("aria-checked"), "true");
+  assert.equal(node("vp").style.background, resolveBackdrop("mid-gray").css);
+  view.dispatchEvent(new Event("pagehide"));
+  assert.deepEqual(readLayout(() => view.localStorage, 1200), sample);
+  node("btnStudioBackdrop").click();
+  assert.equal(readLayout(() => view.localStorage, 1200)?.background, "light");
+  view.innerWidth = 320;
+  view.dispatchEvent(new Event("resize"));
+  assert.equal(node("studioApp").style.getPropertyValue("--chat-w"), "256px");
+});
