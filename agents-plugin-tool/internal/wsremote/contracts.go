@@ -52,6 +52,7 @@ type ConversationKind string
 const (
 	DirectMessage ConversationKind = "dm"
 	Group         ConversationKind = "group"
+	Mesh          ConversationKind = "mesh"
 )
 
 // TrustedLocal is set by the daemon's authenticated localhost adapter, never
@@ -154,6 +155,9 @@ const (
 	SessionIneligible ErrorCode = "session_ineligible"
 	InvalidRequest    ErrorCode = "invalid_request"
 	PeerUnavailable   ErrorCode = "peer_unavailable"
+	MeshPaused        ErrorCode = "mesh_paused"
+	MeshDisabled      ErrorCode = "mesh_disabled"
+	MeshLoopBreaker   ErrorCode = "mesh_loop_breaker"
 )
 
 type Error struct {

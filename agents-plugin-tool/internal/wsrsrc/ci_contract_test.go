@@ -404,61 +404,96 @@ func TestCIReleaseLongSkipGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var predicate string
-	for _, line := range strings.Split(string(workflow), "\n") {
-		if strings.Contains(line, "ran=$(gh api") {
-			_, tail, ok := strings.Cut(line, "--jq '")
-			if ok {
-				predicate, _, _ = strings.Cut(tail, "'")
-			}
-		}
-	}
-	if predicate == "" {
+
+	_, tail, ok := strings.Cut(string(workflow), "          predicate='\n")
+	if !ok {
 		t.Fatal("release job predicate missing")
+	}
+	predicate, _, ok := strings.Cut(tail, "\n          '")
+	if !ok {
+		t.Fatal("release job predicate unterminated")
 	}
 	type job struct {
 		Name       string `json:"name"`
 		Conclusion string `json:"conclusion"`
 	}
-	regular := job{"go test (windows-latest, rest)", "success"}
-	ubuntu := job{"go test (ubuntu-latest, mcp)", "success"}
-	lite := job{"go test (ubuntu-latest, lite)", "success"}
-	longUbuntu := job{"go test (ubuntu-latest, long)", "skipped"}
-	longWindows := job{"go test (windows-latest, long)", "skipped"}
-	for _, tt := range []struct {
-		name string
-		jobs []job
-		want string
-	}{
-		{"empty", nil, "false"},
-		{"missing lite", []job{regular, ubuntu}, "false"},
-		{"windows debug", []job{regular, lite, longUbuntu, longWindows}, "false"},
-		{"default", []job{regular, ubuntu, lite, longUbuntu, longWindows}, "true"},
-		{"long success", []job{regular, ubuntu, lite, {"go test (windows-latest, long)", "success"}}, "true"},
-		{"lite skipped", []job{regular, ubuntu, {lite.Name, "skipped"}}, "false"},
-		{"lite failure", []job{regular, ubuntu, {lite.Name, "failure"}}, "false"},
-		{"regular skipped", []job{{regular.Name, "skipped"}, ubuntu, lite}, "false"},
-		{"regular failure", []job{{regular.Name, "failure"}, ubuntu, lite}, "false"},
-		{"unknown skipped", []job{regular, ubuntu, lite, {"go test (other, long)", "skipped"}}, "false"},
-		{"long failure", []job{regular, ubuntu, lite, {longWindows.Name, "failure"}}, "false"},
-		{"long cancelled", []job{regular, ubuntu, lite, {longUbuntu.Name, "cancelled"}}, "false"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			jobs := tt.jobs
-			if jobs == nil {
-				jobs = []job{}
-			}
-			input, err := json.Marshal(map[string]any{"jobs": jobs})
-			if err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.Command(jq, "-r", predicate)
-			cmd.Stdin = strings.NewReader(string(input))
-			out, err := cmd.CombinedOutput()
-			if err != nil || strings.TrimSpace(string(out)) != tt.want {
-				t.Fatalf("gate = %s (%v), want %s", out, err, tt.want)
-			}
+	ci, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ws-mcp-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, matrixTail, _ := strings.Cut(string(ci), "full_matrix='")
+	matrixJSON, _, _ := strings.Cut(matrixTail, "'")
+	var matrix []struct {
+		OS    string `json:"os"`
+		Shard string `json:"shard"`
+	}
+	if err := json.Unmarshal([]byte(matrixJSON), &matrix); err != nil {
+		t.Fatal(err)
+	}
+	base := []job{{"select test matrix", "success"}, {"desktop change detection", "success"}, {"go test (ubuntu-latest, lite)", "success"}}
+	for _, entry := range matrix {
+		base = append(base, job{"go test (" + entry.OS + ", " + entry.Shard + ")", "success"})
+	}
+	base = append(base, job{"desktop tests (macos-latest)", "success"}, job{"desktop tests (windows-latest)", "success"}, job{"desktop tests (ubuntu-latest)", "success"})
+	check := func(t *testing.T, jobs []job, want string) {
+		t.Helper()
+		if jobs == nil {
+			jobs = []job{}
+		}
+		input, err := json.Marshal(map[string]any{"jobs": jobs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(jq, "-r", predicate)
+		cmd.Stdin = strings.NewReader(string(input))
+		out, err := cmd.CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Fatalf("gate = %s (%v), want %s", out, err, want)
+		}
+	}
+	t.Run("empty", func(t *testing.T) { check(t, nil, "false") })
+	t.Run("full", func(t *testing.T) { check(t, base, "true") })
+	for i, j := range base {
+		t.Run("missing/"+j.Name, func(t *testing.T) {
+			jobs := append([]job{}, base[:i]...)
+			jobs = append(jobs, base[i+1:]...)
+			check(t, jobs, "false")
 		})
+		for _, state := range []string{"failure", "cancelled", "skipped", "timed_out", ""} {
+			t.Run(state+"/"+j.Name, func(t *testing.T) {
+				jobs := append([]job{}, base...)
+				jobs[i].Conclusion = state
+				check(t, jobs, "false")
+			})
+		}
+	}
+	for _, name := range []string{"desktop tests", "desktop tests (" + "$" + "{{ matrix.os }})"} {
+		t.Run("desktop omitted/"+name, func(t *testing.T) {
+			jobs := append([]job{}, base[:len(base)-3]...)
+			jobs = append(jobs, job{name, "skipped"})
+			check(t, jobs, "true")
+			jobs[1].Conclusion = "failure"
+			check(t, jobs, "false")
+		})
+	}
+	t.Run("all desktop skipped", func(t *testing.T) {
+		jobs := append([]job{}, base...)
+		for i := len(jobs) - 3; i < len(jobs); i++ {
+			jobs[i].Conclusion = "skipped"
+		}
+		check(t, jobs, "true")
+	})
+	for _, name := range []string{"go test (ubuntu-latest, long)", "go test (windows-latest, long)", "unknown"} {
+		for _, state := range []string{"success", "skipped", "failure", "cancelled", ""} {
+			t.Run(name+"/"+state, func(t *testing.T) {
+				jobs := append(append([]job{}, base...), job{name, state})
+				want := "false"
+				if state == "success" || (state == "skipped" && name != "unknown") {
+					want = "true"
+				}
+				check(t, jobs, want)
+			})
+		}
 	}
 }
 
@@ -873,5 +908,106 @@ func TestBumpWSVersionWritesLF(t *testing.T) {
 		if strings.Contains(line, ".write_text(") && !strings.Contains(line, `newline="\n"`) {
 			t.Fatalf("bump-ws-version.sh has write_text call without explicit LF newline: %s", strings.TrimSpace(line))
 		}
+	}
+}
+
+func readDesktopDetectionScript(t *testing.T) (string, string) {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash unavailable")
+	}
+	workflow, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "ws-mcp-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tail, ok := strings.Cut(string(workflow), "      - name: Detect desktop changes")
+	if !ok {
+		t.Fatal("detection step missing")
+	}
+	_, tail, ok = strings.Cut(tail, "        run: |\n")
+	if !ok {
+		t.Fatal("detection script missing")
+	}
+	script, _, _ := strings.Cut(tail, "\n  desktop:")
+	return bash, script
+}
+
+func TestCIDesktopChangeDetection(t *testing.T) {
+	bash, script := readDesktopDetectionScript(t)
+	dir := t.TempDir()
+	git := `#!/bin/bash
+quotepath=true
+while [ "${1:-}" = -c ]; do
+  if [ "${2:-}" = core.quotePath=false ]; then quotepath=false; fi
+  shift 2
+done
+case "$1" in
+fetch) exit "$FETCH_STATUS";;
+merge-base) exit "$MERGE_STATUS";;
+diff)
+  shift
+  nul=false
+  for arg in "$@"; do
+    if [ "$arg" = -z ]; then nul=true; fi
+  done
+  if [ "$DIFF_STATUS" -ne 0 ]; then
+    exit "$DIFF_STATUS"
+  fi
+  if [ -n "$CHANGED" ]; then
+    while IFS= read -r item; do
+      if [ "$nul" = true ]; then
+        printf '%s\0' "$item"
+      elif [ "$quotepath" = true ] && printf '%s' "$item" | LC_ALL=C grep -q '[^ -~]'; then
+        printf '"quoted-%s"\n' "$item"
+      elif printf '%s' "$item" | grep -q '["\	\\]'; then
+        printf '"quoted-%s"\n' "$item"
+      else
+        printf '%s\n' "$item"
+      fi
+    done <<< "$CHANGED"
+  fi
+  exit 0;;
+*) exit 99;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(git), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ name, event, force, changed, fetch, merge, diff, want string }{
+		{"manual unchanged", "workflow_dispatch", "false", "", "0", "0", "0", "false"},
+		{"manual go only", "workflow_dispatch", "false", "agents-plugin-tool/internal/foo.go", "0", "0", "0", "false"},
+		{"manual go quoted only", "workflow_dispatch", "false", "agents-plugin-tool/internal/a\t\"b.go", "0", "0", "0", "false"},
+		{"manual desktop", "workflow_dispatch", "false", "agents-plugin-tool/desktop/native/speech/src/lib.rs", "0", "0", "0", "true"},
+		{"manual non-ascii desktop", "workflow_dispatch", "false", "agents-plugin-tool/desktop/한글.txt", "0", "0", "0", "true"},
+		{"manual quote desktop", "workflow_dispatch", "false", "agents-plugin-tool/desktop/a\"b.txt", "0", "0", "0", "true"},
+		{"manual tab desktop", "workflow_dispatch", "false", "agents-plugin-tool/desktop/a\tb.txt", "0", "0", "0", "true"},
+		{"manual mixed second desktop", "workflow_dispatch", "false", "agents-plugin-tool/internal/foo.go\nagents-plugin-tool/desktop/a\"b.txt", "0", "0", "0", "true"},
+		{"manual workflow", "workflow_dispatch", "false", ".github/workflows/ws-mcp-ci.yml", "0", "0", "0", "true"},
+		{"manual electron build", "workflow_dispatch", "false", ".github/workflows/werkschaft-tauri-build.yml", "0", "0", "0", "true"},
+		{"forced", "workflow_dispatch", "true", "", "0", "0", "0", "true"},
+		{"fetch unavailable", "workflow_dispatch", "false", "", "1", "0", "0", "true"},
+		{"no merge base", "workflow_dispatch", "false", "", "0", "1", "0", "true"},
+		{"diff failed", "workflow_dispatch", "false", "", "0", "0", "1", "true"},
+		{"pr unchanged", "pull_request", "", "", "0", "0", "0", "false"},
+		{"pr desktop", "pull_request", "", "agents-plugin-tool/desktop/electron/main.cjs", "0", "0", "0", "true"},
+		{"pr diff failed", "pull_request", "", "", "0", "0", "1", "true"},
+		{"reusable", "workflow_call", "", "", "0", "0", "0", "true"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			cmd := exec.Command(bash, "-e", "-o", "pipefail", "-c", script)
+			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"EVENT="+tt.event, "FORCE_DESKTOP="+tt.force, "CHANGED="+tt.changed,
+				"FETCH_STATUS="+tt.fetch, "MERGE_STATUS="+tt.merge, "DIFF_STATUS="+tt.diff,
+				"BASE=base", "HEAD=head", "GITHUB_OUTPUT="+output)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			out, err := os.ReadFile(output)
+			if err != nil || strings.TrimSpace(string(out)) != "desktop="+tt.want {
+				t.Fatalf("output = %s (%v), want %s", out, err, tt.want)
+			}
+		})
 	}
 }

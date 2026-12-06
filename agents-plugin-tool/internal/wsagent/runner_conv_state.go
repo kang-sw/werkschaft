@@ -76,6 +76,13 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	} else {
 		st.ExtChatAccessEffective = slices.Clone(c.rec.ExtChatAccess)
 	}
+	if c.rec.Lead && c.rec.Parent == nil {
+		st.ComputerUseAccess = c.rec.ComputerUseAccess
+		st.ComputerUseAccessEffective = c.rec.ComputerUseAccess
+		if c.proc != nil && !c.closed {
+			st.ComputerUseAccessEffective = c.computerUseAccessEffective
+		}
+	}
 	st.ConvHistoryAccess = c.rec.ConvHistoryAccess
 	if c.proc != nil {
 		st.ConvHistoryAccessEffective = c.convHistoryAccessEffective

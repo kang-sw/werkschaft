@@ -159,6 +159,21 @@ test("keyless pack.json event advances the ETag and adopts agent catalog metadat
   assert.equal(busy.description, "user typing"); assert.equal(busy.expose_to_agent, false);
 });
 
+test("SSE prunes stale errors",async()=> {
+  const f=await fixture(),removed=await asset("removed");
+  f.state.items.set("removed",{...f.get(),key:"removed",clip:removed.document,v2Asset:removed});
+  f.manifest(async()=>({clips_v2:{actions:[{key:"hips"},{key:"removed"}]}}));
+  for(const [key,error] of [["removed","clip file is missing"],["hips","still invalid"]] as const){
+    f.event().emit("clip-v2-error",{pack_id:"one",key,error});
+  }
+  const reload=(id:string)=>f.event().emit("studio-preview",{pack_id:"one",id,action:"reload",issued_ms:Date.now()});
+  reload("b");await f.workspace.flush();
+  assert.deepEqual(f.contexts.at(-1)!.validation_errors,["removed: clip file is missing","hips: still invalid"]);
+  f.manifest(async()=>({clips_v2:{actions:[{key:"hips"}]}}));
+  reload("a"); await f.workspace.flush();
+  assert.deepEqual(f.contexts.at(-1)!.validation_errors,["hips: still invalid"]);
+});
+
 test("new agent draft PUT refreshes compiled duration/loop and preserves submitted metadata during later edits", async () => {
   const f = await fixture();
   const draft = { schema: "ws-companion-clip/v2", key: "draft", steps: [["at", .25], ["expr", "happy", .5, { dur: .75 }]] };

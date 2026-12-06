@@ -292,6 +292,9 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if refusal := s.companionPostureRefusal(params.Name, callerKey, caller, callerFound); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	if refusal := s.computerUseAccessRefusal(params.Name); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 	if refusal := s.extChatAccessRefusal(params.Name); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
@@ -347,6 +350,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return s.handleExtChatTool(ctx, req.ID, params.Name, params.Arguments)
 	}
 	switch params.Name {
+	case computerUseTool:
+		if opts.doInner && opts.inner != nil && opts.inner.HasBudget {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, opts.inner.RemainingBudget)
+			defer cancel()
+		}
+		return s.handleComputerUse(ctx, req.ID, params.Arguments, opts.doInner)
 	case "do":
 		return s.handleDo(ctx, req.ID, params.Arguments, params.Meta, callerKey, caller, callerFound)
 	case "doc":

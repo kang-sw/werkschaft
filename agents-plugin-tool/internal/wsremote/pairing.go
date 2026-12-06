@@ -115,11 +115,12 @@ func (PairClientPayload) String() string     { return "PairClientPayload{redacte
 func (p PairClientPayload) GoString() string { return p.String() }
 
 type pairClientWire struct {
-	V           int    `json:"v"`
-	DevicePub   string `json:"device_pub"`
-	DeviceLabel string `json:"device_label"`
-	DeviceKind  string `json:"device_kind"`
-	Nonce       string `json:"nonce"`
+	V                int             `json:"v"`
+	DevicePub        string          `json:"device_pub"`
+	DeviceLabel      string          `json:"device_label"`
+	DeviceKind       string          `json:"device_kind"`
+	Nonce            string          `json:"nonce"`
+	DeviceEd25519Pub json.RawMessage `json:"device_ed25519_pub,omitempty"`
 }
 
 type pairClientWrapper struct {
@@ -149,6 +150,10 @@ func validatePairContext(hostID, code string) error {
 }
 
 func SealClientBlob(hostPublicKey []byte, hostID, code string, p PairClientPayload) (string, error) {
+	return SealClientBlobAccount(hostPublicKey, hostID, code, p, nil)
+}
+
+func SealClientBlobAccount(hostPublicKey []byte, hostID, code string, p PairClientPayload, extra *PairClientAccount) (string, error) {
 	eph, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return "", err
@@ -157,10 +162,14 @@ func SealClientBlob(hostPublicKey []byte, hostID, code string, p PairClientPaylo
 	if _, err = rand.Read(nonce); err != nil {
 		return "", err
 	}
-	return sealClientBlob(hostPublicKey, hostID, code, p, eph.Bytes(), nonce)
+	return sealClientBlobAccount(hostPublicKey, hostID, code, p, extra, eph.Bytes(), nonce)
 }
 
 func sealClientBlob(hostPublicKey []byte, hostID, code string, p PairClientPayload, ephPrivate, nonce []byte) (string, error) {
+	return sealClientBlobAccount(hostPublicKey, hostID, code, p, nil, ephPrivate, nonce)
+}
+
+func sealClientBlobAccount(hostPublicKey []byte, hostID, code string, p PairClientPayload, extra *PairClientAccount, ephPrivate, nonce []byte) (string, error) {
 	if err := validatePairContext(hostID, code); err != nil {
 		return "", err
 	}
@@ -171,7 +180,14 @@ func sealClientBlob(hostPublicKey []byte, hostID, code string, p PairClientPaylo
 	if err != nil {
 		return "", err
 	}
-	plain, err := json.Marshal(pairClientWire{1, base64.RawURLEncoding.EncodeToString(p.DevicePublicKey), p.DeviceLabel, p.DeviceKind, p.Nonce})
+	wire := pairClientWire{V: 1, DevicePub: base64.RawURLEncoding.EncodeToString(p.DevicePublicKey), DeviceLabel: p.DeviceLabel, DeviceKind: p.DeviceKind, Nonce: p.Nonce}
+	if extra != nil && extra.DeviceEd25519Pub != nil {
+		if len(extra.DeviceEd25519Pub) != 32 {
+			return "", errors.New("wsremote: invalid pairing device Ed25519 key")
+		}
+		wire.DeviceEd25519Pub, _ = json.Marshal(base64.RawURLEncoding.EncodeToString(extra.DeviceEd25519Pub))
+	}
+	plain, err := json.Marshal(wire)
 	if err != nil {
 		return "", err
 	}
@@ -191,6 +207,16 @@ func sealClientBlob(hostPublicKey []byte, hostID, code string, p PairClientPaylo
 }
 
 func OpenClientBlob(hostPrivateKey []byte, hostID, code, blob string) (PairClientPayload, error) {
+	return openClientBlob(hostPrivateKey, hostID, code, blob, nil)
+}
+
+func OpenClientBlobAccount(hostPrivateKey []byte, hostID, code, blob string) (PairClientPayload, PairClientAccount, error) {
+	var extra PairClientAccount
+	p, err := openClientBlob(hostPrivateKey, hostID, code, blob, &extra)
+	return p, extra, err
+}
+
+func openClientBlob(hostPrivateKey []byte, hostID, code, blob string, extra *PairClientAccount) (PairClientPayload, error) {
 	var p PairClientPayload
 	if err := validatePairContext(hostID, code); err != nil {
 		return p, err
@@ -223,6 +249,19 @@ func OpenClientBlob(hostPrivateKey []byte, hostID, code, blob string) (PairClien
 	if err != nil {
 		return p, err
 	}
+	if len(v.DeviceEd25519Pub) != 0 {
+		var text string
+		if json.Unmarshal(v.DeviceEd25519Pub, &text) != nil {
+			return p, errors.New("wsremote: invalid pairing device Ed25519 key")
+		}
+		ed, err := decodeBase64URL(text, 32)
+		if err != nil {
+			return p, err
+		}
+		if extra != nil {
+			extra.DeviceEd25519Pub = ed
+		}
+	}
 	p = PairClientPayload{pub, v.DeviceLabel, v.DeviceKind, v.Nonce}
 	if err = validatePairClient(p); err != nil {
 		return PairClientPayload{}, err
@@ -241,11 +280,12 @@ func (PairHostReply) String() string     { return "PairHostReply{redacted}" }
 func (p PairHostReply) GoString() string { return p.String() }
 
 type pairReplyWire struct {
-	V         int    `json:"v"`
-	HostID    string `json:"host_id"`
-	HostName  string `json:"host_name"`
-	SlotID    string `json:"slot_id"`
-	SlotToken string `json:"slot_token"`
+	V         int               `json:"v"`
+	HostID    string            `json:"host_id"`
+	HostName  string            `json:"host_name"`
+	SlotID    string            `json:"slot_id"`
+	SlotToken string            `json:"slot_token"`
+	Account   *PairReplyAccount `json:"account,omitempty"`
 }
 
 func validatePairReply(hostID, code, clientNonce string, reply PairHostReply) error {
@@ -263,14 +303,22 @@ func validatePairReply(hostID, code, clientNonce string, reply PairHostReply) er
 }
 
 func SealHostReplyBlob(hostPrivateKey, devicePublicKey []byte, hostID, code, clientNonce string, reply PairHostReply) (string, error) {
+	return SealHostReplyBlobAccount(hostPrivateKey, devicePublicKey, hostID, code, clientNonce, reply, nil)
+}
+
+func SealHostReplyBlobAccount(hostPrivateKey, devicePublicKey []byte, hostID, code, clientNonce string, reply PairHostReply, extra *PairReplyAccount) (string, error) {
 	nonce := make([]byte, 24)
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
 	}
-	return sealHostReplyBlob(hostPrivateKey, devicePublicKey, hostID, code, clientNonce, reply, nonce)
+	return sealHostReplyBlobAccount(hostPrivateKey, devicePublicKey, hostID, code, clientNonce, reply, extra, nonce)
 }
 
 func sealHostReplyBlob(hostPrivateKey, devicePublicKey []byte, hostID, code, clientNonce string, reply PairHostReply, nonce []byte) (string, error) {
+	return sealHostReplyBlobAccount(hostPrivateKey, devicePublicKey, hostID, code, clientNonce, reply, nil, nonce)
+}
+
+func sealHostReplyBlobAccount(hostPrivateKey, devicePublicKey []byte, hostID, code, clientNonce string, reply PairHostReply, extra *PairReplyAccount, nonce []byte) (string, error) {
 	if err := validatePairReply(hostID, code, clientNonce, reply); err != nil {
 		return "", err
 	}
@@ -278,7 +326,7 @@ func sealHostReplyBlob(hostPrivateKey, devicePublicKey []byte, hostID, code, cli
 	if err != nil {
 		return "", err
 	}
-	plain, err := json.Marshal(pairReplyWire{1, reply.HostID, reply.HostName, reply.SlotID, reply.SlotToken})
+	plain, err := json.Marshal(pairReplyWire{1, reply.HostID, reply.HostName, reply.SlotID, reply.SlotToken, extra})
 	if err != nil {
 		return "", err
 	}
@@ -286,6 +334,16 @@ func sealHostReplyBlob(hostPrivateKey, devicePublicKey []byte, hostID, code, cli
 }
 
 func OpenHostReplyBlob(devicePrivateKey, hostPublicKey []byte, hostID, code, clientNonce, blob string) (PairHostReply, error) {
+	return openHostReplyBlob(devicePrivateKey, hostPublicKey, hostID, code, clientNonce, blob, nil)
+}
+
+func OpenHostReplyBlobAccount(devicePrivateKey, hostPublicKey []byte, hostID, code, clientNonce, blob string) (PairHostReply, *PairReplyAccount, error) {
+	var extra *PairReplyAccount
+	reply, err := openHostReplyBlob(devicePrivateKey, hostPublicKey, hostID, code, clientNonce, blob, &extra)
+	return reply, extra, err
+}
+
+func openHostReplyBlob(devicePrivateKey, hostPublicKey []byte, hostID, code, clientNonce, blob string, extra **PairReplyAccount) (PairHostReply, error) {
 	var reply PairHostReply
 	if err := validatePairContext(hostID, code); err != nil {
 		return reply, err
@@ -306,6 +364,9 @@ func OpenHostReplyBlob(devicePrivateKey, hostPublicKey []byte, hostID, code, cli
 		return reply, errors.New("wsremote: invalid host reply payload")
 	}
 	reply = PairHostReply{w.HostID, w.HostName, w.SlotID, w.SlotToken}
+	if extra != nil {
+		*extra = w.Account
+	}
 	if err = validatePairReply(hostID, code, clientNonce, reply); err != nil {
 		return PairHostReply{}, err
 	}
@@ -315,12 +376,13 @@ func OpenHostReplyBlob(devicePrivateKey, hostPublicKey []byte, hostID, code, cli
 // PairingCreateResult is the explicit localhost API response, including the
 // one-time pairing credential. Debug rendering remains redacted.
 type PairingCreateResult struct {
-	PWAPairURL  string    `json:"pwa_pair_url"`
-	PWAOrigin   string    `json:"pwa_origin"`
-	PairingCode string    `json:"pairing_code"`
-	PairURI     string    `json:"pair_uri"`
-	QRSVG       string    `json:"qr_svg"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	PWAPairURL     string        `json:"pwa_pair_url"`
+	PWAOrigin      string        `json:"pwa_origin"`
+	PairingCode    string        `json:"pairing_code"`
+	PairURI        string        `json:"pair_uri"`
+	QRSVG          string        `json:"qr_svg"`
+	ExpiresAt      time.Time     `json:"expires_at"`
+	AccountPairing *PairingScope `json:"account_pairing,omitempty"`
 }
 
 func (PairingCreateResult) String() string     { return "PairingCreateResult{redacted}" }
@@ -335,12 +397,13 @@ type pairApproval struct {
 }
 
 type PairingManager struct {
-	store *BridgeStore
-	relay *RelayHTTPClient
-	now   func() time.Time
-	mu    sync.Mutex
-	codes map[string]*pairApproval
-	warn  func(string)
+	store   *BridgeStore
+	relay   *RelayHTTPClient
+	now     func() time.Time
+	mu      sync.Mutex
+	codes   map[string]*pairApproval
+	warn    func(string)
+	account pairingAccount
 }
 
 func (*PairingManager) String() string     { return "PairingManager{redacted}" }
@@ -357,9 +420,16 @@ func (p *PairingManager) ready() error {
 	return nil
 }
 
-func (p *PairingManager) Create(ctx context.Context) (PairingCreateResult, error) {
+func (p *PairingManager) Create(ctx context.Context, options ...PairingCreateOptions) (PairingCreateResult, error) {
 	var result PairingCreateResult
 	if err := p.ready(); err != nil {
+		return result, err
+	}
+	choice, member, err := p.choosePairingScope(options)
+	if err != nil {
+		return result, err
+	}
+	if err = p.store.prunePairingScopes(p.now()); err != nil {
 		return result, err
 	}
 	code, expires, err := p.relay.PairCreate(ctx)
@@ -383,7 +453,14 @@ func (p *PairingManager) Create(ctx context.Context) (PairingCreateResult, error
 	if err != nil {
 		return result, err
 	}
-	return PairingCreateResult{PairingCode: code, PairURI: uri, QRSVG: svg, ExpiresAt: expires, PWAPairURL: pwaURL, PWAOrigin: origin}, nil
+	if err = p.store.setPairingScope(code, pairingChoice{choice, expires}); err != nil {
+		return result, errors.Join(err, p.relay.PairReject(ctx, code))
+	}
+	result = PairingCreateResult{PairingCode: code, PairURI: uri, QRSVG: svg, ExpiresAt: expires, PWAPairURL: pwaURL, PWAOrigin: origin}
+	if member {
+		result.AccountPairing = &choice
+	}
+	return result, nil
 }
 
 func (p *PairingManager) Approve(ctx context.Context, code, blob string) (PairedDevice, error) {
@@ -395,6 +472,9 @@ func (p *PairingManager) Approve(ctx context.Context, code, blob string) (Paired
 	}
 	if len(blob) > 64*1024 {
 		return PairedDevice{}, errors.New("wsremote: oversized pairing blob")
+	}
+	if err := p.store.prunePairingScopes(p.now()); err != nil {
+		return PairedDevice{}, err
 	}
 	sum := sha256.Sum256([]byte(blob))
 	p.mu.Lock()
@@ -425,6 +505,9 @@ func (p *PairingManager) Approve(ctx context.Context, code, blob string) (Paired
 	p.codes[code] = call
 	p.mu.Unlock()
 	d, err := p.approve(ctx, code, blob)
+	if err == nil {
+		err = p.store.deletePairingScope(code)
+	}
 	p.mu.Lock()
 	call.device, call.err = clonePairedDevice(d), err
 	if err != nil {
@@ -439,9 +522,13 @@ func (p *PairingManager) Approve(ctx context.Context, code, blob string) (Paired
 
 func (p *PairingManager) approve(ctx context.Context, code, blob string) (PairedDevice, error) {
 	h := p.store.HostIdentity()
-	client, err := OpenClientBlob(h.PrivateKey, h.HostID, code, blob)
+	client, extra, err := OpenClientBlobAccount(h.PrivateKey, h.HostID, code, blob)
 	if err != nil {
-		return PairedDevice{}, errors.Join(err, p.relay.PairReject(ctx, code))
+		return PairedDevice{}, errors.Join(err, p.relay.PairReject(ctx, code), p.store.deletePairingScope(code))
+	}
+	choice := p.store.pairingScope(code, p.now())
+	if choice.Scope == "account" && len(extra.DeviceEd25519Pub) != 0 {
+		return p.approveAccount(ctx, code, client, extra, choice.Approver)
 	}
 	slot := make([]byte, 12)
 	token := make([]byte, 32)
@@ -457,7 +544,7 @@ func (p *PairingManager) approve(ctx context.Context, code, blob string) (Paired
 	// that slot occupied, rotate it only after the relay confirms the conflict.
 	fresh := d
 	for _, existing := range p.store.ListDevices() {
-		if bytes.Equal(existing.PublicKey, d.PublicKey) {
+		if !strings.HasPrefix(existing.SlotID, "acct-") && bytes.Equal(existing.PublicKey, d.PublicKey) {
 			d = existing
 			break
 		}
@@ -495,6 +582,9 @@ func (p *PairingManager) approve(ctx context.Context, code, blob string) (Paired
 
 func (p *PairingManager) RecoverPending(ctx context.Context) error {
 	if err := p.ready(); err != nil {
+		return err
+	}
+	if err := p.store.prunePairingScopes(p.now()); err != nil {
 		return err
 	}
 	pending, err := p.relay.PairPending(ctx)

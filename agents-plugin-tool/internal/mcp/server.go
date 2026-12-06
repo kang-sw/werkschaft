@@ -20,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsindex"
@@ -33,6 +34,7 @@ type Server struct {
 	doStatesMu               sync.Mutex
 	doStates                 *wsdostate.DoStateStores
 	doStatesOwned            bool
+	doLimits                 wsdo.Limits
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
 	codeModeWorkerForwards   bool
@@ -100,6 +102,8 @@ type Server struct {
 	conv                    ConvHost
 	studio                  StudioHost
 	convHistoryListed       bool
+	computerUse             ComputerUseHost
+	computerUseListed       bool
 	extChat                 ExtChatHost
 	extChatListed           []string
 	ephemeralPool           *wsagent.EphemeralPool

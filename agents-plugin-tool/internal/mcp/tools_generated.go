@@ -179,6 +179,7 @@ func generatedToolDefs() []map[string]any {
 		generatedTool164(),
 		generatedTool165(),
 		generatedTool166(),
+		generatedTool167(),
 	}
 }
 func generatedTool0() map[string]any {
@@ -682,6 +683,9 @@ func generatedTool165() map[string]any {
 func generatedTool166() map[string]any {
 	return map[string]any{"description": "Revoke a grant you or a session below you made on a descendant. Ws tools narrow immediately; native narrowing restarts at its next turn boundary. Text by default; format=json for structured output.", "inputSchema": map[string]any{"properties": map[string]any{"address": map[string]string{"type": "string"}, "all": map[string]string{"type": "boolean"}, "format": map[string]string{"type": "string"}, "grant_id": stringProperty("Grant id from agent.grant or agent.list. Exactly one of grant_id or all."), "session_key": map[string]string{"type": "string"}}, "required": []string{"session_key", "address"}, "type": "object"}, "name": "agent.revoke"}
 }
+func generatedTool167() map[string]any {
+	return map[string]any{"description": "Run gotto-hando on the local desktop for an opted-in hosted top-level lead. Call with [\"--help\"] on first use and batch GUI actions in one call. Access is checked live; turning it OFF cancels queued and running calls. Read-only leads and child sessions are refused. Arguments are passed without a shell; only local destinations are allowed. Plain output and capture paths are retained, with up to four PNG attachments. The default deadline is 300s (maximum 540s); ws/do uses its shorter remaining budget.", "inputSchema": map[string]any{"properties": map[string]any{"args": map[string]any{"description": "gotto-hando argv: standalone help/version, or local plus one-line actions.", "items": map[string]string{"type": "string"}, "type": "array"}}, "required": []string{"args"}, "type": "object"}, "name": "computer_use"}
+}
 func generatedToolDefByName(name string) (map[string]any, bool) {
 	switch name {
 	case "doc":
@@ -1018,6 +1022,8 @@ func generatedToolDefByName(name string) (map[string]any, bool) {
 		return generatedTool165(), true
 	case "agent.revoke":
 		return generatedTool166(), true
+	case "computer_use":
+		return generatedTool167(), true
 	}
 	return nil, false
 }
@@ -1199,5 +1205,6 @@ func generatedToolCatalogEntries() []ToolCatalogEntry {
 		{Name: "agent.collection_release", TSPath: "ws.agent.collection_release", Tier: 1, Brief: "Release a collection's held reports using the id returned by agent.spawn_batch.", ReturnType: "Record<string, unknown>", HasFormatParam: false, Params: []ToolCatalogParam{{Name: "session_key", TSType: "string", Optional: false, Description: "Your ws session key."}, {Name: "id", TSType: "string", Optional: false, Description: "Collection id returned by agent.spawn_batch."}}},
 		{Name: "agent.grant", TSPath: "ws.agent.grant", Tier: 2, Brief: "Grant a descendant extra paths, read-only commands or authority within your reach.", ReturnType: "Record<string, unknown>", HasFormatParam: true, Params: []ToolCatalogParam{{Name: "session_key", TSType: "string", Optional: false, Description: ""}, {Name: "address", TSType: "string", Optional: false, Description: "Descendant address from agent.spawn or agent.list, including subtree rows."}, {Name: "extra_paths", TSType: "Array<{ path: string; access: \"read\" | \"write\" }>", Optional: true, Description: "Absolute existing paths with read or write access."}, {Name: "extra_commands", TSType: "Array<string>", Optional: true, Description: "Bare program names for a read-only descendant's ws exec."}, {Name: "authority", TSType: "string", Optional: true, Description: "workdir-write or full; capped at your level and its parent's."}, {Name: "note", TSType: "string", Optional: true, Description: "Reason shown to the descendant and kept in audit history."}, {Name: "format", TSType: "string", Optional: true, Description: ""}}},
 		{Name: "agent.revoke", TSPath: "ws.agent.revoke", Tier: 2, Brief: "Revoke one grant by id, or all grants, from a descendant.", ReturnType: "Record<string, unknown>", HasFormatParam: true, Params: []ToolCatalogParam{{Name: "session_key", TSType: "string", Optional: false, Description: ""}, {Name: "address", TSType: "string", Optional: false, Description: ""}, {Name: "grant_id", TSType: "string", Optional: true, Description: "Grant id from agent.grant or agent.list. Exactly one of grant_id or all."}, {Name: "all", TSType: "boolean", Optional: true, Description: ""}, {Name: "format", TSType: "string", Optional: true, Description: ""}}},
+		{Name: "computer_use", TSPath: "ws.computer_use", Tier: 2, Brief: "Run local desktop actions through gotto-hando with live lead permission.", ReturnType: "string", HasFormatParam: false, Params: []ToolCatalogParam{{Name: "args", TSType: "string[]", Optional: false, Description: "gotto-hando argv: standalone help/version, or local plus one-line actions."}}},
 	}
 }

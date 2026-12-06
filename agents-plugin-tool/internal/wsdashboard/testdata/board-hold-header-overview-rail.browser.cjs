@@ -160,15 +160,23 @@ async function runTheme(browser, theme) {
   let frame = await activeFrame(tab, 'sessone');
   await settle(frame, 180);
 
-  // Check initial rail state: both sessone and sesstwo have visible .qbn, rail header policy chip = 6 (4 + 1 + 1).
+  // Check initial rail state: both sessone and sesstwo have visible .qbn, while the aggregate rail and session-topbar policy chips stay absent.
   const initialRail = await tab.evaluate(() => ({
     sessoneDot: !!document.querySelector('.rs[data-rid="sessone"] .qbn'),
     sesstwoDot: !!document.querySelector('.rs[data-rid="sesstwo"] .qbn'),
-    headerPolicy: (document.querySelector('.rhd .chip.policy')?.textContent || '').trim()
+    headerPolicy: !!document.querySelector('.rhd .chip.policy')
+  }));
+  const initialHead = await frame.evaluate(() => ({
+    policy: !!document.querySelector('.tph-chips .chip.policy'),
+    counts: !!document.querySelector('.tph-chips .counts'),
+    ack: !!document.querySelector('.tph-chips .counts .chip.ok')
   }));
   assert.equal(initialRail.sessoneDot, true, `${theme}: initial sessone .qbn visible`);
   assert.equal(initialRail.sesstwoDot, true, `${theme}: initial sesstwo .qbn visible`);
-  assert.match(initialRail.headerPolicy, /6$/, `${theme}: rail header counts 6 unheld asks (${initialRail.headerPolicy})`);
+  assert.equal(initialRail.headerPolicy, false, `${theme}: aggregate rail policy chip absent`);
+  assert.equal(initialHead.policy, false, `${theme}: session topbar policy chip absent`);
+  assert.equal(initialHead.counts, true, `${theme}: session topbar counts retained for acknowledgements`);
+  assert.equal(initialHead.ack, true, `${theme}: session topbar acknowledgement chip retained`);
 
   // 1) Initial board .tbar on topic "design": open=4, ans hidden, held hidden, ack chip=1.
   const designTbarSel = '#bcol .topic[data-topic="design"] > .tophead > .tbar';
@@ -180,13 +188,13 @@ async function runTheme(browser, theme) {
   assert.equal(tbar.held.hidden, true, `${theme}: initial held chip hidden`);
   assert.equal(tbar.ok.glyph, '!', `${theme}: acknowledgement glyph`);
 
-  // 2) Hold item-1 (policy) -> open=3, held=1; rail header drops from 6 to 5 via SSE.
+  // 2) Hold item-1 (policy) -> open=3, held=1; per-session .qbn remains visible because other open asks are still present.
   await frame.locator('#bcol #item-1 .wb-hold-toggle').click();
   await frame.waitForFunction(sel => {
     const h = document.querySelector(`${sel} [data-tbar-ask="held"]`);
     return h && !h.hidden && h.getAttribute('data-status-count') === '1';
   }, designTbarSel);
-  await tab.waitForFunction(() => /5$/.test((document.querySelector('.rhd .chip.policy')?.textContent || '').trim()));
+  await tab.waitForFunction(() => !document.querySelector('.rhd .chip.policy'));
 
   // 3) Stage option a on item-2 (policy) -> open=2, ans=1, held=1 (all 3 chips simultaneously visible!).
   await frame.locator('#bcol #item-2 .opt[data-opt="a"]').click();

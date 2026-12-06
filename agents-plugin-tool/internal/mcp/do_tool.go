@@ -332,7 +332,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	}
 	images := &doImages{}
 	result := wsdo.Run(ctx, wsdo.RunOptions{
-		Code: code, Blobs: blobs, ToolPaths: paths, StateBridge: stateBridge,
+		Code: code, Blobs: blobs, ToolPaths: paths, Limits: s.doLimits, StateBridge: stateBridge,
 		StaticCheck: func(site wsdo.ToolCallSite) []string {
 			if site.ArgShape == wsdo.ArgInvalidLiteral {
 				return []string{site.ArgError}

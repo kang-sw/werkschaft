@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsstate"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const RootEnv = "WERKSCHAFT_SESSION_ROOT"
@@ -25,7 +26,7 @@ type MCPDeclaration struct {
 
 // LaunchPlan contains a freshly checked declaration. Track consumers must use
 // this seam immediately before starting, and use Dir and Env without root
-// interpolation. Raw retains extensions to the minimum declaration schema.
+// interpolation. Raw retains the original declaration bytes.
 type LaunchPlan struct {
 	Declaration MCPDeclaration
 	Raw         json.RawMessage
@@ -36,7 +37,7 @@ type LaunchPlan struct {
 
 func parseMCP(raw []byte, root string, repo bool, cwd string) (MCPDeclaration, error) {
 	var m MCPDeclaration
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := decodeMCP(raw, &m); err != nil {
 		return m, err
 	}
 	if m.Transport != "stdio" && m.Transport != "http" {
@@ -86,14 +87,6 @@ func parseMCP(raw []byte, root string, repo bool, cwd string) (MCPDeclaration, e
 	return m, nil
 }
 
-func within(root, path string) bool {
-	r, err := filepath.Rel(root, path)
-	if err != nil {
-		return false
-	}
-	return r == "." || r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
-}
-
 // resolveAncestors resolves symlinks even when a trailing target does not yet
 // exist. A dangling symlink is an error, rather than a lexical fallback.
 func resolveAncestors(p string) (string, error) {
@@ -133,45 +126,136 @@ func refuseRepoValue(root, cwd, value string, list bool) error {
 	if list {
 		values = strings.Split(value, string(os.PathListSeparator))
 	}
-	for _, v := range values {
-		// Include flag-assigned paths, e.g. --script=./run.py.
-		if at := strings.IndexByte(v, '='); at >= 0 {
-			v = v[at+1:]
-		}
-		v = strings.Trim(v, "\"'")
+
+	for _, raw := range values {
+		v := strings.Trim(raw, "\"'")
 		if v == "" {
 			if list {
 				return errors.New("empty search-path element is not allowed in repo stdio")
 			}
 			continue
 		}
-		if strings.Contains(v, root) {
-			return errors.New("repo-resident command, argument, or environment path is refused")
-		}
-		// A plain word is data unless it names an existing root entry. Relative
-		// path spellings are checked against both the neutral cwd and session root.
-		pathlike := filepath.IsAbs(v) || strings.ContainsAny(v, "/\\") || v == "." || v == ".."
-		if !pathlike {
-			if _, err := wsstate.Lstat(filepath.Join(root, v)); err != nil {
-				continue
-			}
-		}
-		paths := []string{v}
-		if !filepath.IsAbs(v) {
-			paths = []string{filepath.Join(root, v), filepath.Join(cwd, v)}
-		}
-		for _, p := range paths {
-			resolved, err := resolveAncestors(p)
-			if err != nil {
-				return fmt.Errorf("cannot resolve executable path: %w", err)
-			}
-			if within(root, resolved) {
-				return errors.New("repo-resident command, argument, or environment path is refused")
-			}
-			if runtime.GOOS == "windows" && strings.HasPrefix(resolved, `\\`) {
-				return errors.New("network executable paths are refused")
-			}
+		if err := checkRepoValueToken(root, cwd, v, true); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func checkRepoValueToken(root, cwd, v string, expand bool) error {
+	v = strings.Trim(v, "\"'")
+	if v == "" {
+		return nil
+	}
+	if strings.Contains(v, root) {
+		return errors.New("repo-resident command, argument, or environment path is refused")
+	}
+	if expand && strings.HasPrefix(v, "-") {
+		if _, err := wsstate.Lstat(filepath.Join(root, v)); err == nil {
+			if err := checkRepoCandidatePath(root, cwd, v); err != nil {
+				return err
+			}
+		}
+		if pathSuffix, ok := attachedFlagPath(v); ok {
+			if err := checkRepoValueToken(root, cwd, pathSuffix, false); err != nil {
+				return err
+			}
+		}
+		if at := strings.IndexByte(v, '='); at >= 0 && !strings.ContainsAny(v[:at], `/\`) {
+			if err := checkRepoValueToken(root, cwd, v[at+1:], true); err != nil {
+				return err
+			}
+		}
+		if strings.ContainsAny(v, " \t\n\r'\"`()[]{};,") {
+			for _, tok := range splitEmbeddedRepoTokens(v) {
+				if err := checkRepoValueToken(root, cwd, tok, false); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return checkRepoCandidatePath(root, cwd, v)
+}
+
+func attachedFlagPath(v string) (string, bool) {
+	if !strings.HasPrefix(v, "-") {
+		return "", false
+	}
+	for i := 1; i < len(v); i++ {
+		switch v[i] {
+		case ' ', '\t', '\n', '\r', '\'', '"', '`', '(', ')', '[', ']', '{', '}', ';', ',', '=':
+			return "", false
+		case '/', '\\':
+			return v[i:], true
+		case '.':
+			if strings.HasPrefix(v[i:], "./") || strings.HasPrefix(v[i:], "../") || strings.HasPrefix(v[i:], `.\`) || strings.HasPrefix(v[i:], `..\`) {
+				return v[i:], true
+			}
+		case ':':
+			if i >= 2 && ((v[i-1] >= 'a' && v[i-1] <= 'z') || (v[i-1] >= 'A' && v[i-1] <= 'Z')) &&
+				i+1 < len(v) && (v[i+1] == '\\' || (v[i+1] == '/' && (i+2 >= len(v) || v[i+2] != '/'))) {
+				return v[i-1:], true
+			}
+		}
+	}
+	return "", false
+}
+
+func splitEmbeddedRepoTokens(v string) []string {
+	return strings.FieldsFunc(v, func(r rune) bool {
+		switch r {
+		case ' ', '\t', '\n', '\r', '\'', '"', '`', '(', ')', '[', ']', '{', '}', ';', ',':
+			return true
+		}
+		return false
+	})
+}
+
+func checkRepoCandidatePath(root, cwd, v string) error {
+	// A plain word is data unless it names an existing root entry. Relative
+	// path spellings are checked against both the neutral cwd and session root.
+	pathlike := filepath.IsAbs(v) || !strings.HasPrefix(v, "-") && strings.ContainsAny(v, "/\\") || v == "." || v == ".."
+	if !pathlike {
+		if _, err := wsstate.Lstat(filepath.Join(root, v)); err != nil {
+			return nil
+		}
+	}
+	paths := []string{v}
+	if !filepath.IsAbs(v) {
+		paths = []string{filepath.Join(root, v), filepath.Join(cwd, v)}
+	}
+	for _, p := range paths {
+		resolved, err := resolveAncestors(p)
+		if err != nil {
+			return fmt.Errorf("cannot resolve executable path: %w", err)
+		}
+		if within(root, resolved) {
+			return errors.New("repo-resident command, argument, or environment path is refused")
+		}
+		if runtime.GOOS == "windows" && strings.HasPrefix(resolved, `\\`) {
+			return errors.New("network executable paths are refused")
+		}
+	}
+	return nil
+}
+
+// decodeMCP validates exact schema keys before encoding/json can fold aliases.
+// CanonicalHash rejects repeated keys at every depth and trailing JSON.
+func decodeMCP(raw []byte, dst *MCPDeclaration) error {
+	if _, err := CanonicalHash(raw); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	for key := range fields {
+		switch key {
+		case "transport", "command", "args", "url", "env", "headers":
+		default:
+			return fmt.Errorf("unknown MCP declaration field %q", key)
+		}
+	}
+	return json.Unmarshal(raw, dst)
 }

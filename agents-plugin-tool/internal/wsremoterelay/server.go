@@ -16,14 +16,16 @@ import (
 	"sync"
 	"time"
 
+	account "github.com/kang-sw/devenv/internal/wsremoteaccount"
 	"golang.org/x/net/websocket"
 )
 
 const pairTombstoneGrace = 10 * time.Minute
 
 type Config struct {
-	HostToken string
-	Store     Store
+	HostToken             string
+	AccountBootstrapToken string
+	Store                 Store
 	// Now supplies protocol time, including retention, rate refill and liveness.
 	// It must be safe for concurrent calls. nil selects time.Now.
 	Now              func() time.Time
@@ -33,24 +35,30 @@ type Config struct {
 // Server is an embeddable HTTP handler. Close stops sockets, joins all owned
 // goroutines, and closes the Store. A Store must belong to only one Server.
 type Server struct {
-	mu         sync.Mutex
-	store      Store
-	token      string
-	now        func() time.Time
-	maxBytes   int
-	closed     bool
-	hosts      map[string]*peer
-	devices    map[deviceKey]*peer
-	peers      map[*peer]bool
-	buckets    map[string]*bucket
-	wake       chan struct{}
-	stop       chan struct{}
-	done       chan struct{}
-	wg         sync.WaitGroup
-	closeOnce  sync.Once
-	closeErr   error
-	nextSweep  time.Time
-	pairExpiry time.Time
+	mu             sync.Mutex
+	store          Store
+	meshStore      MeshStore
+	meshPause      *account.SignedMeshPause
+	meshHosts      map[string]*peer
+	meshExpiry     time.Time
+	token          string
+	bootstrapToken string
+	account        *accountDirectory
+	now            func() time.Time
+	maxBytes       int
+	closed         bool
+	hosts          map[string]*peer
+	devices        map[deviceKey]*peer
+	peers          map[*peer]bool
+	buckets        map[string]*bucket
+	wake           chan struct{}
+	stop           chan struct{}
+	done           chan struct{}
+	wg             sync.WaitGroup
+	closeOnce      sync.Once
+	closeErr       error
+	nextSweep      time.Time
+	pairExpiry     time.Time
 }
 type deviceKey struct{ host, slot string }
 type bucket struct {
@@ -60,6 +68,7 @@ type bucket struct {
 type peer struct {
 	ws         *websocket.Conn
 	host, slot string
+	mesh       bool
 	lastSeen   time.Time
 	out        chan any
 	stop       chan struct{}
@@ -74,8 +83,8 @@ var ciphertextPattern = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
 var hashPattern = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 
 func NewServer(c Config) (*Server, error) {
-	if c.HostToken == "" {
-		return nil, errors.New("HostToken is required")
+	if c.HostToken == "" && c.AccountBootstrapToken == "" {
+		return nil, errors.New("HostToken or AccountBootstrapToken is required")
 	}
 	if c.MaxEnvelopeBytes == 0 {
 		c.MaxEnvelopeBytes = DefaultMaxEnvelopeBytes
@@ -89,9 +98,17 @@ func NewServer(c Config) (*Server, error) {
 	if c.Store == nil {
 		c.Store = NewMemoryStore()
 	}
-	s := &Server{store: c.Store, token: c.HostToken, now: c.Now, maxBytes: c.MaxEnvelopeBytes,
+	s := &Server{store: c.Store, token: c.HostToken, bootstrapToken: c.AccountBootstrapToken, now: c.Now, maxBytes: c.MaxEnvelopeBytes,
 		hosts: map[string]*peer{}, devices: map[deviceKey]*peer{}, peers: map[*peer]bool{}, buckets: map[string]*bucket{},
 		wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
+	s.meshStore, _ = c.Store.(MeshStore)
+	s.meshHosts = map[string]*peer{}
+	if err := s.loadAccount(); err != nil {
+		return nil, err
+	}
+	if err := s.loadMeshState(); err != nil {
+		return nil, err
+	}
 	// Recovered pairs expire within PairTTL; retain maintenance through tombstone cleanup.
 	s.pairExpiry = s.now().Add(PairTTL + pairTombstoneGrace)
 	go s.liveness()
@@ -138,7 +155,11 @@ func (s *Server) wakeSweep() {
 	}
 }
 func (s *Server) detach(p *peer) {
-	if p.slot == "" {
+	if p.mesh {
+		if s.meshHosts[p.host] == p {
+			delete(s.meshHosts, p.host)
+		}
+	} else if p.slot == "" {
 		if s.hosts[p.host] == p {
 			delete(s.hosts, p.host)
 		}
@@ -163,7 +184,7 @@ func (s *Server) sweepDelay() time.Duration {
 			break
 		}
 	}
-	if len(s.devices) == 0 && !hasRedeem && s.pairExpiry.IsZero() {
+	if len(s.devices) == 0 && !hasRedeem && s.pairExpiry.IsZero() && s.meshExpiry.IsZero() {
 		s.nextSweep = time.Time{}
 		return -1
 	}
@@ -209,6 +230,7 @@ func (s *Server) Sweep() {
 	}
 	now := s.now()
 	s.nextSweep = now.Add(time.Minute)
+	s.sweepMesh(now)
 	pruned := s.store.PrunePairs(now) == nil
 	if pruned && !now.Before(s.pairExpiry) {
 		s.pairExpiry = time.Time{}
@@ -272,9 +294,6 @@ func protocolToken(r *http.Request) (string, bool) {
 	}
 	return token, supported
 }
-func (s *Server) hostAuth(r *http.Request) bool {
-	return strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") && equal(bearer(r), s.token)
-}
 func (s *Server) hasSlot(host, slot string) (Slot, bool, error) {
 	slots, err := s.store.Slots(host)
 	for _, row := range slots {
@@ -312,8 +331,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request, host, role strin
 	tok, supported := protocolToken(r)
 	slot := ""
 	if role == "host" {
-		if !s.hostAuth(r) && !(supported && equal(tok, s.token)) {
-			http.Error(w, "unauthorized", 401)
+		if !s.hostAuth(r, host) && !(supported && s.hostToken(host, tok)) {
+			status, code := s.hostAuthError(host)
+			httpError(w, status, code)
 			return
 		}
 	} else {
@@ -492,6 +512,11 @@ func (s *Server) readLoop(p *peer) {
 		if text == "ping" {
 			p.lastSeen = s.now()
 			s.emit(p, "pong")
+			s.mu.Unlock()
+			continue
+		}
+		if p.mesh {
+			s.processMesh(p, text)
 			s.mu.Unlock()
 			continue
 		}

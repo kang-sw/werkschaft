@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsawake"
+	"github.com/kang-sw/devenv/internal/wscomputeruse"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -439,9 +440,12 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
-	webResearch webResearchState
-	opts        Options
-	notify      func(replyID, project string)
+	computerUse              wscomputeruse.Manager
+	computerUsePrepared      bool               // under mu; automatic install attempts once per daemon
+	computerUsePrepareCancel context.CancelFunc // under mu
+	webResearch              webResearchState
+	opts                     Options
+	notify                   func(replyID, project string)
 	// Opened during daemon startup under the dashboard lock, then held
 	// until all conversations have drained.
 	// meta and metaSnap bind the shared daemon SQLite metadata store when

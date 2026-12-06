@@ -131,6 +131,7 @@ type CFDeployRunner struct {
 	cancel            context.CancelFunc
 	done              chan struct{}
 	closed            bool
+	sharedAccountID   string // Selected shared account; never borrowed by legacy deletion.
 	hasStagedCFWorker bool
 }
 
@@ -205,6 +206,9 @@ func (r *CFDeployRunner) Status() CFDeployStatus {
 // statusLocked derives recovery fields from the store's RAM cache.
 func (r *CFDeployRunner) statusLocked() CFDeployStatus {
 	s := cloneDeployStatus(r.status)
+	if s.WorkerName == SharedCFWorkerName {
+		return s
+	}
 	if r.opts.Store != nil {
 		meta, cfg := r.opts.Store.CFDeployMetadata(), r.opts.Store.ServeConfig()
 		s.CanVerifyOnly = cfg.PendingHostToken != "" && meta.PendingRelayURL != ""
@@ -622,6 +626,10 @@ func (r *CFDeployRunner) Teardown(ctx context.Context, accountID string, onRemot
 	worker := meta.WorkerName
 	if worker == "" {
 		worker = CFWorkerName(r.opts.Store.HostIdentity().HostID)
+	}
+	if worker == SharedCFWorkerName {
+		r.mu.Unlock()
+		return ErrSharedConfirmationRequired
 	}
 	target, err := cfWorkerDir(r.opts.WorkDir, worker)
 	if err != nil {

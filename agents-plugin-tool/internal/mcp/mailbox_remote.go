@@ -16,8 +16,22 @@ func (s *Server) validateRemotePeer(sessionKey, handle string) (wsremote.PeerRec
 }
 
 func remotePeerRelation(peer wsremote.PeerRecord) string {
+	if peer.ConvKind == wsremote.Mesh {
+		return "remote"
+	}
 	if peer.ConvKind == wsremote.Group {
 		return "remote-room"
 	}
 	return "remote-owner"
+}
+
+// remoteMeshPeers is optional so existing browser-only hooks and test fakes
+// continue to implement PeerHooks. The Store gate owns enumeration eligibility.
+func (s *Server) remoteMeshPeers(sessionKey string) []wsremote.MeshPeerView {
+	if hooks, ok := s.remotePeers.(interface {
+		MeshPeers(string) []wsremote.MeshPeerView
+	}); ok {
+		return hooks.MeshPeers(s.mailboxReplyID(sessionKey))
+	}
+	return nil
 }

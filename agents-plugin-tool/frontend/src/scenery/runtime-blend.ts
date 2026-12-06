@@ -83,8 +83,12 @@ export function evaluateRuntimeBlend(date: Date, elapsedSec: number,
     weatherState.fogBoost = src.fogBoost ?? clamp(smoothstep(10, 0.6, weatherState.visibilityKm), 0, 1);
     if (src.haze === undefined) weatherState.haze = clamp(lerp(0.85, 2.2, weatherState.fogBoost), 0.2, 2.5);
   }
-  if (src?.precipitationIntensity !== undefined)
-    weatherState.precipIntensity = clamp(src.precipitationIntensity, 0, 1);
+  const precipIntensity = src?.precipitationIntensity ?? src?.precipIntensity;
+  if (precipIntensity !== undefined)
+    weatherState.precipIntensity = clamp(precipIntensity, 0, 1);
+  const rainIntensity = clamp(weatherState.precipIntensity ?? 0, 0, 1);
+  if (weatherState.precipType === 1 && rainIntensity > 0)
+    weatherState.coverage = Math.max(weatherState.coverage ?? 0, 0.84 + (0.98 - 0.84) * rainIntensity);
   let tod = evaluateTodBlend(date, { sunriseHour: src?.sunriseHour, sunsetHour: src?.sunsetHour, utcOffsetMin: src?.utcOffsetMin });
   const env = { weather, overcast: weatherState.overcast, fogBoost: weatherState.fogBoost };
   const paletteState = src?.tod !== undefined

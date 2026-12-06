@@ -4,18 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -91,6 +88,8 @@ type Record struct {
 	// ConvHistoryAccess opts this lead session into the conv.* conversation
 	// history MCP tools. Additive top-level member (T0).
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
+	// ComputerUseAccess is the live top-level lead desktop-control opt-in.
+	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
 	// ExtChatAccess is the lead's desired external-chat plugin allowlist (T0).
 	ExtChatAccess []string `json:"ext_chat_access,omitempty"`
 	// CompanionRole marks a daemon-managed companion hosted session
@@ -289,6 +288,7 @@ type Record struct {
 	MCPHolder string            `json:"mcp_holder_id,omitempty"`
 	// MCPExtChatAccess retains the process-start discovery snapshot on rejoin (T0).
 	MCPExtChatAccess     []string `json:"mcp_ext_chat_access,omitempty"`
+	MCPComputerUseAccess bool     `json:"mcp_computer_use_access,omitempty"`
 	MCPConvHistoryAccess bool     `json:"mcp_conv_history_access,omitempty"`
 	// MCPDashboardControl snapshots DashboardControlAccess at the launch that
 	// drew MCPToken so a daemon restart rejoining the running process keeps
@@ -913,68 +913,4 @@ func (w *liveWriter) endAgents() {
 			w.apply(wslive.Event{Kind: wslive.KindAgent, AgentID: a.ID, Status: wslive.StatusFailed})
 		}
 	}
-}
-
-// registration is the conversation's session-registry entry.
-func registration(rec Record, now time.Time) wsdashboard.Registration {
-	reg := wsdashboard.Registration{
-		ReplyID:      rec.ReplyID,
-		Project:      rec.Root,
-		Harness:      rec.Backend,
-		RegisteredAt: rec.CreatedAt,
-		HeartbeatAt:  now.UTC().Format(time.RFC3339),
-		Agent:        true,
-		Unlisted:     !rec.Listed,
-	}
-	if rec.Lead {
-		// A lead session is an ordinary dashboard session: it has a session
-		// record (its board, mail, and contacts are read as any lead's) and
-		// is listed unless it carries a daemon-managed CompanionRole marker.
-		reg.Agent, reg.Unlisted = false, rec.CompanionRole != ""
-		reg.Hosted, reg.HostPID = true, rec.HostPID
-	}
-	if rec.Parent != nil {
-		reg.ParentReplyID = rec.Parent.ReplyID
-	}
-	if rec.ClosedAt != "" {
-		reg.EndedAt = rec.ClosedAt
-	}
-	return reg
-}
-
-func (rec Record) heldWorker() bool {
-	return wsdashboard.HeldAgentWorker(rec.Lead, rec.HolderID, rec.HandedOffAt)
-}
-
-func (rec Record) handedOff() bool {
-	return rec.HandedOffAt != "" && !rec.heldWorker()
-}
-
-// normalizeExtChatAccess owns its result; empty grants have one omitted wire shape.
-func normalizeExtChatAccess(ids []string) ([]string, error) {
-	for _, id := range ids {
-		if err := wsext.ValidatePluginID(id); err != nil {
-			return nil, &requestError{status: http.StatusBadRequest, msg: "invalid ext_chat_access plugin ID"}
-		}
-	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	out := slices.Clone(ids)
-	slices.Sort(out)
-	return slices.Compact(out), nil
-}
-
-func (rec Record) nativeDiscardedForClose() bool {
-	if rec.NativeDiscardedAt == "" {
-		return false
-	}
-	if rec.ClosedAt != "" {
-		closedAt, ce := time.Parse(time.RFC3339, rec.ClosedAt)
-		discardAt, de := time.Parse(time.RFC3339, rec.NativeDiscardedAt)
-		if ce == nil && de == nil && discardAt.Before(closedAt) {
-			return false
-		}
-	}
-	return true
 }

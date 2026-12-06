@@ -1,0 +1,15 @@
+{
+  "format": "ws-remote-account-v1/slot-grant",
+  "encoding": "seeds and wire nonce: lowercase hex; nonce, slot_token and sealed: unpadded base64url; X25519 seeds are raw RFC 7748 private scalars",
+  "host_x25519_seed_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  "device_x25519_seed_hex": "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+  "host_id": "host-vector-1",
+  "host_name": "Vector PC",
+  "slot_id": "acct-0123456789abcdef",
+  "slot_token": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "grant_id": "g-00112233445566778899aabb",
+  "nonce": "EBESExQVFhcYGRobHB0eHw",
+  "wire_nonce_hex": "000102030405060708090a0b0c0d0e0f1011121314151617",
+  "plaintext": "{\"v\":1,\"host_id\":\"host-vector-1\",\"host_name\":\"Vector PC\",\"slot_id\":\"acct-0123456789abcdef\",\"slot_token\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\"}",
+  "sealed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX9L3qB7eiZ8lrlctUYc854EhDa_R5u3GA7yBCZ5Lp2Tm0jrQw7AyBga5BDUGSpZJE6WpoU7FIBDaXCOFfZk_7pY0q-IjSHuOMGWuG-HH0jkIctWLfsW6fNp470_JvxHXNXoCDpdbUaG_m-TB9bPuvtIsmiTzYzoyUxjb0VdLFYLIIVFm0QsjAzV4PkcQddLKVVTLxWwC6qmjnT5t6H7yVv7fofFmrAg"
+}
