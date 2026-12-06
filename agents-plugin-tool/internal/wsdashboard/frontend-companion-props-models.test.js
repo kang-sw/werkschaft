@@ -378,3 +378,39 @@ test("props without THREE or without the models module stay inert", async () => 
   p2.dispose();
   C.vrmPropModels = saved;
 });
+
+test("laptop top respects Studio masks and swap troughs; rest outputs stay reusable", async () => {
+  const real = await loadThree();
+  let allocations = 0;
+  const THREE = { ...real, Vector3: class extends real.Vector3 { constructor(...args) { super(...args); allocations++; } },
+    Quaternion: class extends real.Quaternion { constructor(...args) { super(...args); allocations++; } } };
+  const { C } = loadModules();
+  const scene = new THREE.Scene(), camera = makeCamera(THREE);
+  const props = C.vrmCoLeadProps.createCoLeadProps({ THREE, scene, camera });
+  const p = new THREE.Vector3(), q = new THREE.Quaternion();
+  assert.equal(props.getPropAnchorWorld(THREE, "laptop", "top", p), null, "absent");
+  props.layoutProp(FRAMING, camera, {});
+  const laptop = scene.getObjectByName("ws-colead-laptop");
+  assert.equal(props.isLaptopHidden(), false);
+  assert.equal(props.getPropAnchorWorld(THREE, "laptop", "top", p), p);
+  assert.ok(p.y > laptop.localToWorld(new THREE.Vector3(0, 0.316, 0.013)).y);
+  laptop.visible = false;
+  assert.equal(props.getPropAnchorWorld(THREE, "laptop", "top", p), null, "Studio prop selector mask");
+  laptop.visible = true;
+  props.setCalibration({ laptop: { offset: [0, -2, 0] } });
+  assert.equal(props.isLaptopHidden(), true);
+  assert.equal(props.getPropAnchorWorld(THREE, "laptop", "top", p), null, "below-frame trough");
+  props.setCalibration({ laptop: { offset: [0, 0, 0] } });
+  const legacy = props.getPropRestWorld("laptop");
+  const stable = props.getPropRestWorld("laptop", p, q);
+  assert.deepEqual(p.toArray(), Array.from(legacy.pos));
+  assert.deepEqual(q.toArray(), Array.from(legacy.quat));
+  const before = allocations;
+  for (let frame = 0; frame < 100; frame++) {
+    assert.equal(props.getPropRestWorld("laptop", p, q), stable);
+    assert.equal(props.getPropAnchorWorld(THREE, "laptop", "top", p), p);
+  }
+  assert.equal(allocations, before);
+  assert.notEqual(props.getPropRestWorld("laptop"), legacy, "legacy callers keep fresh frames");
+  props.dispose();
+});

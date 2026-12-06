@@ -268,7 +268,7 @@
       clipRig ||= C.createClipRig(engine, {
         THREE, vrm: S.vrm, scene: S.scene, camera: S.camera, lookTarget: S.lookTarget,
         getProps: () => S.coLead?.getPropObjects?.(),
-        getPropRestWorld: name => S.coLead?.getPropRestWorld?.(name),
+        getPropRestWorld: (n, p, q) => S.coLead?.getPropRestWorld?.(n, p, q),
         phoneScale: () => S.coLead?.getPhoneScale?.(),
         propPoint: (id, anchor, out) => S.coLead?.getPropAnchorWorld?.(THREE, id, anchor, out),
         framing: avatar.getCameraFraming,

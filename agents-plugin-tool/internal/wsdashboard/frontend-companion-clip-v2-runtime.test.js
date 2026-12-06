@@ -386,7 +386,7 @@ test("canonical laptop rest anchor and detach stay deterministic through replay"
     rig.dispose();
   }
   for (const file of ["dashboard-companion-vrm.js", "dashboard-companion-rig-studio-stage.js"])
-    assert.match(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), /getPropRestWorld: name =>/);
+    assert.match(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), /getPropRestWorld: (?:name|\(n, p, q\)) =>/);
 });
 
 test("lazy coffee creation releases its original rest before a fresh detach", engineReady, async () => {
