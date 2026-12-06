@@ -58,15 +58,16 @@ async function mountStudio(options = {}) {
   };
   const response = data => ({ ok: true, json: async () => data });
   const requests = [];
-  const fetch = async (url, options) => {
-    if (options.method) {
-      requests.push({ url, options });
+  const fetch = async (url, requestOptions) => {
+    if (requestOptions.method) {
+      requests.push({ url, options: requestOptions });
       return response({ pack: { id: "demo", rev: "r2" } });
     }
     if (url === "/api/companion/packs") {
       return response({ packs: ["demo", "second"].map(id => ({ id, renderer: "vrm", rev: "r1" })) });
     }
     assert.match(url, /^\/api\/companion\/packs\/(demo|second)\/pack.json\?rev=r1$/);
+    if (options.fail === "manifest") throw Error("manifest unavailable");
     return response(manifest);
   };
 
@@ -82,7 +83,7 @@ async function mountStudio(options = {}) {
   C.rigStudioStage = { createStage(events) {
     stageEvents = events;
     return {
-      loadVrm: async () => null,
+      loadVrm: async () => { if (options.fail === "model") throw Error("model unavailable"); return null; },
       applyClipSample() {},
       applyClipV2: (...args) => previews.push(args),
       setTheme() {}, setSlot() {}, setMode() {}, setProp() {}, setPlaying() {}, stopVrma() {}
@@ -106,6 +107,7 @@ async function mountStudio(options = {}) {
     "dashboard-companion-rig-studio-timeline.js"
   ]) load(file);
   C.clipV2.open = async (pack, key, signal) => {
+    if (options.fail === "clip" || (options.fail === "switch" && key === "other")) throw Error("clip unavailable");
     opens.push({ pack, key, signal });
     return asset;
   };
@@ -250,4 +252,20 @@ test("Explicit missing pack retains error screen", async () => {
   const { byId, studio } = await mountStudio({ storage: storage({ packId: "demo" }), search: "?pack=deleted" });
   assert.equal(studio.state.packInfo, null);
   assert.equal(byId("studioError").hidden, false);
+});
+
+for (const fail of ["manifest", "model", "clip"]) test("Failed " + fail + " load preserves last successful selection", async () => {
+  const prior = { packId: "second", clipKey: "other" };
+  const store = storage(prior);
+  const { byId } = await mountStudio({ storage: store, search: "?pack=demo&clip=motion", fail });
+  assert.deepEqual(store.saved(), prior);
+  assert.equal(byId("studioBanner").hidden, false);
+});
+
+test("Failed clip switch preserves last successful selection", async () => {
+  const store = storage({ packId: "demo", clipKey: "motion" });
+  const { studio, byId } = await mountStudio({ storage: store, fail: "switch" });
+  await studio.selectClip("other");
+  assert.deepEqual(store.saved(), { packId: "demo", clipKey: "motion" });
+  assert.equal(byId("studioBanner").hidden, false);
 });

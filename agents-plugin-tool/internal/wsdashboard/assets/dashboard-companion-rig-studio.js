@@ -746,7 +746,6 @@
 
       hideErrorScreen();
       state.packInfo = chosen;
-      rememberSelection();
       state.rev = chosen.rev || "";
       state.revEpoch = (state.revEpoch || 0) + 1;
       state.items.clear();
