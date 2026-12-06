@@ -274,27 +274,63 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Search a file, or every text file under a directory, for lines matching a regular expression (RE2 syntax). Matches come back as path:line:text with one-based line numbers; binary files and .git directories are skipped, and glob filters file names. At most 100 matches and 4 KiB per reply, with the cut said.
+     * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 64 MiB, 100000 entries, 8 MiB per file). respect_gitignore defaults to false; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
      * @tier 0
-     * @brief Search a file, or every text file under a directory, for lines matching a regular expression (RE2 syntax).
+     * @brief Search text files with optional context, file/count modes, and structured paging.
      */
     function grep(args: {
-      /**
-       * The regular expression (RE2 syntax) a line must match.
-       */
+      /** Regular expression (RE2 syntax), or exact text when literal is true. */
       pattern: string;
-      /**
-       * The file or directory to search. A relative path resolves beneath the session's worktree root; an absolute path is read as given.
-       */
+      /** File or directory, absolute or relative to the session root. */
       path: string;
-      /**
-       * Your ws session key.
-       */
+      /** Your ws session key. */
       session_key: string;
-      /**
-       * Optional file-name pattern (for example *.go) a searched file's name must match.
-       */
+      /** File-name glob (for example *.go); filters basenames only. */
       glob?: string;
+      /** Defaults to content. files returns matching paths; count returns the number of matching lines per matching file. */
+      mode?: "content" | "files" | "count";
+      /** Context lines before each match in content mode; clamped to 0..20. */
+      before?: int;
+      /** Context lines after each match in content mode; clamped to 0..20. */
+      after?: int;
+      /** Case-insensitive matching; defaults to false. */
+      case_insensitive?: boolean;
+      /** Quote the pattern as literal text before matching; defaults to false. */
+      literal?: boolean;
+      /** Apply scoped Git ignore rules; defaults to false for legacy compatibility. Ignored directories are not descended; a negation cannot re-include their children. */
+      respect_gitignore?: boolean;
+      /** Records to skip (matching lines in content mode, matching files otherwise); default 0. */
+      offset?: int;
+      /** Records per page; default 100, maximum 1000. */
+      limit?: int;
+      /** Defaults to text (4 KiB). JSON returns an object string { root: string, mode: "content" | "files" | "count", matches?: Array<{ path: string, line: number, text: string, before?: Array<{ line: number, text: string }>, after?: Array<{ line: number, text: string }> }>, files?: Array<{ path: string, count?: number }>, truncated: boolean, next_offset?: number, notes?: string[] }. root is the session root; paths are relative to it when beneath it, otherwise absolute. JSON line text is cut at 4096 bytes on a rune boundary and noted. next_offset is present only when more records were found; scan limits may set truncated without a continuation. */
+      format?: "text" | "json";
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace fs {
+    /**
+     * Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 100000 entries; ignore reads also consume the file/byte caps, and unreadable or >1 MiB ignore files are skipped.
+     * @tier 0
+     * @brief Find paths recursively with glob patterns, Git ignore rules and sorted paging.
+     */
+    function glob(args: {
+      /** Base-relative slash-separated pattern, with recursive ** segments and suffix alternatives such as {ts,js}. * and ? do not cross /; a whole ** segment matches zero or more segments; [...] classes and single-level {a,b} alternatives are supported (no nested braces). */
+      pattern: string;
+      /** Base directory; defaults to the session root. Relative paths resolve beneath that root; absolute paths are used as given. Rig Studio confines this directory to its pack root. */
+      path?: string;
+      /** Your ws session key. */
+      session_key: string;
+      /** Defaults to true. Set false to include ignored paths. */
+      respect_gitignore?: boolean;
+      /** Entries per page; default 200, maximum 2000. */
+      limit?: int;
+      /** Sorted entries to skip; default 0. */
+      offset?: int;
+      /** Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size uses Lstat semantics for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it. */
+      format?: "text" | "json";
     }): string;
   }
 }

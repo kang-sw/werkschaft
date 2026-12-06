@@ -126,7 +126,7 @@ const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.m
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 166 || len(entries) != len(defs) {
+	if len(defs) != 167 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -159,7 +159,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 	wantDirect = append(wantDirect, "doc", "do", "fs.edit", "fs.write", "whiteboard.update", "web.research")
 	slices.Sort(wantDirect)
 	slices.Sort(direct)
-	if len(direct) != 15 || !slices.Equal(direct, wantDirect) {
+	if len(direct) != 16 || !slices.Equal(direct, wantDirect) {
 		t.Fatalf("direct: got %v want %v", direct, wantDirect)
 	}
 	for _, name := range []string{"web.fetch", extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool} {

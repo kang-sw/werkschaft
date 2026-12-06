@@ -181,7 +181,7 @@ var parallelMCP = map[string]bool{
 	"note_query": true, "rationale_query": true, "git_status": true, "git_diff": true, "git_log": true,
 	"git_merge_base": true, "git_merge_plan": true, "api_list": true, "project_tree": true, "runtime_read": true,
 	"todo_list": true, "todo_read": true, "mailbox_recipients": true,
-	"fs_read": true, "fs_grep": true, "fs_list": true, "web_fetch": true, "web_research": true,
+	"fs_read": true, "fs_grep": true, "fs_list": true, "fs_glob": true, "web_fetch": true, "web_research": true,
 	"exec_list": true, "exec_tail": true, "exec_status": true, "exec_result": true,
 	"exec_raw_tail": true, "exec_raw_read": true, "exec_raw_grep": true,
 }

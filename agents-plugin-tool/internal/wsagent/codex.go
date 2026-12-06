@@ -452,7 +452,7 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 		// prompt or refusal at every approval policy, the read-only worker's
 		// never included: ws decides an exec call's approval itself, and the
 		// fs.* reads need none.
-		for _, name := range cutoverToolsFor(spec.Profile, append(append([]string{}, ExecWSTools...), CodexReadWSTools...)) {
+		for _, name := range cutoverToolsFor(spec.Profile, append(append(append([]string{}, ExecWSTools...), CodexReadWSTools...), "fs.glob")) {
 			tools[name] = map[string]any{"approval_mode": "approve"}
 		}
 	}

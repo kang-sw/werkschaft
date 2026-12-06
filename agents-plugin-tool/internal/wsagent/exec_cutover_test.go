@@ -135,7 +135,7 @@ func TestClaudeExecCutoverRemovesTheNativeProcessTools(t *testing.T) {
 // included; outside it nothing changes.
 func TestCodexExecCutoverConfig(t *testing.T) {
 	session := &MCPSession{URL: "http://127.0.0.1:9/mcp/session"}
-	want := append(append([]string{}, ExecWSTools...), CodexReadWSTools...)
+	want := append(append(append([]string{}, ExecWSTools...), CodexReadWSTools...), "fs.glob")
 	for _, tc := range []struct {
 		name string
 		spec StartSpec
@@ -210,7 +210,7 @@ func TestExecToolsOnWorkerAllowlists(t *testing.T) {
 			t.Fatalf("ChildSafeWSTools holds %s", name)
 		}
 	}
-	for _, name := range CodexReadWSTools {
+	for _, name := range append(append([]string{}, CodexReadWSTools...), "fs.glob") {
 		if !slices.Contains(AgentWSTools, name) {
 			t.Fatalf("AgentWSTools misses %s", name)
 		}

@@ -69,6 +69,7 @@ func TestRigStudioRoleInventoryAndExactRoot(t *testing.T) {
 		"fs.read":                true,
 		"fs.list":                true,
 		"fs.grep":                true,
+		"fs.glob":                true,
 		"fs.edit":                true,
 		"fs.write":               true,
 		"studio.inspect":         true,
@@ -76,7 +77,7 @@ func TestRigStudioRoleInventoryAndExactRoot(t *testing.T) {
 		"studio.view_attachment": true,
 		"studio.unpack":          true,
 	}
-	for _, name := range []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write", "studio.inspect", "studio.capture", "studio.view_attachment", "studio.unpack", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "whiteboard.update", "whiteboard.query", "exec.list", "worktree.acquire", "call", "workflow_manual", "agent.spawn", "exec.shell", "exec.run", "tickets.query", "companion.act", "git.status", "git.commit", "config.get"} {
+	for _, name := range []string{"convention.read", "fs.read", "fs.list", "fs.grep", "fs.glob", "fs.edit", "fs.write", "studio.inspect", "studio.capture", "studio.view_attachment", "studio.unpack", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "whiteboard.update", "whiteboard.query", "exec.list", "worktree.acquire", "call", "workflow_manual", "agent.spawn", "exec.shell", "exec.run", "tickets.query", "companion.act", "git.status", "git.commit", "config.get"} {
 		refusal := s.companionMarkerAllowsTool(entry, name)
 		if (refusal == "") != allowed[name] {
 			t.Fatalf("%s: %q", name, refusal)
@@ -91,7 +92,7 @@ func TestRigStudioDiscoveryHasStudioToolSet(t *testing.T) {
 	key := mintCompanionTestKey(t, s, root, CompanionRoleRigStudio)
 	entry, _ := s.lookupSession(key)
 	names := discoveryToolNames(s.callDiscoveryTools(key, entry, true))
-	want := []string{"do", "doc", "convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
+	want := []string{"do", "doc", "convention.read", "fs.read", "fs.list", "fs.grep", "fs.glob", "fs.edit", "fs.write",
 		"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.capture", "studio.view_attachment", "studio.preview", "studio.file_delete", "studio.file_rename", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user", "mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients", "compact"}
 	if len(names) != len(want) {
 		t.Fatalf("Studio inventory = %v, want %v", names, want)

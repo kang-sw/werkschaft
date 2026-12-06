@@ -20,7 +20,7 @@ var cutoverExecTools = []string{"exec.run", "exec.shell", "exec.stop", "exec.tai
 
 // fsReadToolNames are the read-only fs.* tools offered to cutover sessions
 // whose backend supplies this read surface.
-var fsReadToolNames = []string{"fs.read", "fs.grep", "fs.list"}
+var fsReadToolNames = []string{"fs.read", "fs.grep", "fs.list", "fs.glob"}
 
 // isFSReadTool reports whether name is one of the fs.* read tools.
 func isFSReadTool(name string) bool { return slices.Contains(fsReadToolNames, name) }

@@ -421,7 +421,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
 		"exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
-	case "fs.read", "fs.grep", "fs.list":
+	case "fs.read", "fs.grep", "fs.list", "fs.glob":
 		if !s.fsReadToolsForArgs(params.Arguments) {
 			return toolTextResponse(req.ID, "", fmt.Errorf("%s: %w", params.Name, errNoFSReadTools))
 		}

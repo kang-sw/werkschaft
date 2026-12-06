@@ -29,7 +29,7 @@ var RigStudioPreapprovedTools = []string{"do", "doc", "convention.read", "studio
 // RigStudioToolset names the ws tools a Rig Studio session lists. A held
 // process whose MCP binding predates this list is recycled at attach.
 var RigStudioToolset = []string{
-	"do", "doc", "convention.read", "fs.read", "fs.list", "fs.grep", "fs.edit", "fs.write",
+	"do", "doc", "convention.read", "fs.read", "fs.list", "fs.grep", "fs.glob", "fs.edit", "fs.write",
 	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.capture", "studio.view_attachment", "studio.preview", "studio.file_delete", "studio.file_rename",
 	"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients",
 	"compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user",
@@ -71,6 +71,8 @@ func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
 		return "fs.read", false, true
 	case "fs.list", "fs_list":
 		return "fs.list", false, true
+	case "fs.glob", "fs_glob":
+		return "fs.glob", false, true
 	case "fs.grep", "fs_grep":
 		return "fs.grep", false, true
 	case "fs.edit", "fs_edit":
