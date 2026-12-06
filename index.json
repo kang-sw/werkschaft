@@ -527,16 +527,20 @@
       "registered_at": "2026-12-06T03:37:20Z"
     },
     "261206-feat-wb-panel-fullscreen-zero-flash-retention-and-double-buffer": {
-      "registered_at": "2026-12-06T07:49:19Z"
+      "registered_at": "2026-12-06T07:49:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T22:06:41Z"
+      }
     },
     "261206-feat-werkschaft-custom-agents-and-cross-harness-skills": {
       "registered_at": "2026-12-06T03:37:09Z"
     },
     "261206-feat-werkschaft-mcp-proxy-ws-do-and-playbook-grants": {
       "registered_at": "2026-12-06T03:37:15Z"
-    },
-    "261206-feat-whiteboard-units-first-tail-projection-and-range-history": {
-      "registered_at": "2026-12-06T07:31:48Z"
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
       "registered_at": "2026-12-06T15:16:30Z",
