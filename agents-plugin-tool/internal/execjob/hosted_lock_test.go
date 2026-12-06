@@ -48,7 +48,13 @@ func TestHostedLockWrapsOnlyTheSpawn(t *testing.T) {
 	}
 	projection := &testLockProjector{}
 	fx.h.opts.LockBinary, fx.h.opts.LockRoot, fx.h.opts.LockProfileFile, fx.h.opts.Locks = "/native/ws-mcp", root, profile, projection
-	req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Argv: []string{"echo", "payload argument"}, Display: "echo payload argument", Environ: os.Environ(), Async: true, Lock: &LockSpec{Lane: "BUILD", ETA: "15m"}}
+	// The payload must resolve on every OS's PATH rules (Windows has no
+	// echo executable), so use this test binary's absolute path.
+	payload, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: root, Argv: []string{payload, "payload argument"}, Display: "payload payload argument", Environ: os.Environ(), Async: true, Lock: &LockSpec{Lane: "BUILD", ETA: "15m"}}
 	var approved HostedCall
 	req.ApproveModel = func(_ context.Context, call HostedCall, _ bool) (bool, error) { approved = call; return true, nil }
 	req.BindJob = func(string) error { return nil }
