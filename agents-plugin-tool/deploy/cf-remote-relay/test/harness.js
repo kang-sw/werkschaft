@@ -287,12 +287,14 @@ export class Harness {
   }
   async hibernate() {
     for (const ctx of this.allContexts()) {
+      await ctx.runtime().meshTail;
       await ctx.runtime().tail;
       ctx.instance = null; // SQL, attachments, and auto-response timestamps remain.
     }
   }
   async reopen() {
     for (const ctx of this.allContexts()) {
+      await ctx.runtime().meshTail;
       for (const ws of ctx.getWebSockets()) await ws.peer.close();
       await ctx.runtime().tail;
       ctx.instance = null;
@@ -431,7 +433,8 @@ export class VectorRunner {
           for (const ctx of this.h.contexts.values()) {
             const devices = ctx.getWebSockets().filter(ws => ws.deserializeAttachment()?.role === "device");
             active += devices.length;
-            assert.equal(ctx.storage.alarm !== null, devices.length > 0 || ctx.runtime().store.nextPairExpiry() !== null, "device or pair maintenance alarm");
+            assert.equal(ctx.storage.alarm !== null, devices.length > 0 || ctx.runtime().store.nextPairExpiry() !== null ||
+              ctx.runtime().store.meshExpiry() !== Infinity, "device, pair or mesh maintenance alarm");
           }
           assert.equal(active, step.active_devices);
           break;
@@ -450,6 +453,7 @@ const digest = value => createHash("sha256").update(value).digest("hex");
 function canonicalRecord(record) {
   const fields = record.type === "cert"
     ? ["v", "type", "account_id", "kind", "subject_id", "label", "x25519_pub", "ed25519_pub", "approver", "token_hash", "issuer"]
+    : record.type === "mesh_pause" ? ["v", "type", "account_id", "pause_seq", "paused", "issuer"]
     : ["v", "type", "account_id", "subject_ed25519_pub", "mode", "since_log_seq", "since_hash", "issuer"];
   return JSON.stringify(Object.fromEntries(fields.map(key => [key, record[key]])));
 }

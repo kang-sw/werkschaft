@@ -14,9 +14,9 @@ export function fail(code) { throw Object.assign(new Error(code), { code }); }
 export function status(code) {
   if (code === "invalid_record") return 400;
   if (["unauthorized", "stale_request", "replayed_request"].includes(code)) return 401;
-  if (["unknown_issuer", "invalid_signature", "issuer_invalid"].includes(code)) return 403;
+  if (["unknown_issuer", "invalid_signature", "issuer_invalid", "not_approver"].includes(code)) return 403;
   if (code === "unknown_subject") return 404;
-  if (["account_mismatch", "revoked_subject", "subject_conflict", "token_conflict", "head_mismatch", "unclaimed", "already_claimed"].includes(code)) return 409;
+  if (["account_mismatch", "revoked_subject", "subject_conflict", "token_conflict", "head_mismatch", "unclaimed", "already_claimed", "stale_pause"].includes(code)) return 409;
   if (code === "rate_limited") return 429;
   if (code === "unconfigured") return 503;
   return 500;
@@ -268,6 +268,10 @@ export class Roster {
   }
   subjects() { return [...this.#eval().subjects.keys()].sort().map(key => this.subject(key)); }
   subject(key) { return copy(this.#eval().subjects.get(key)); }
+  certificate(id) {
+    const ev = this.#eval(), entry = ev.certs.get(id);
+    return entry ? { record: copy(entry.record), chain: ev.chain.get(id), revoked: ev.rev.has(entry.record.ed25519_pub) } : undefined;
+  }
   hostByID(id) {
     let found;
     for (const s of this.#eval().subjects.values()) {

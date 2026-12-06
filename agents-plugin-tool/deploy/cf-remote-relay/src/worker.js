@@ -1,6 +1,8 @@
-import { RelayStore } from "./store.js";
+import { MeshStore } from "./mesh-store.js";
 import { directory, internalRequest } from "./account.js";
 import { hostAuth, applyEffect, recoverEffect } from "./account-relay.js";
+import { forwardMesh } from "./mesh-directory.js";
+import { meshHTTP, meshMessage, meshReceipt, recoverMesh } from "./mesh.js";
 export { AccountDirectoryDO } from "./account.js";
 
 const PROTOCOL = "ws-remote-relay.v1";
@@ -87,6 +89,7 @@ export default {
       const response = await health(request, env);
       if (response) return withCORS(response);
       const pathname = new URL(request.url).pathname;
+      if (pathname === "/v1/mesh/ws") return await forwardMesh(request, env);
       if (pathname.startsWith("/v1/account/") && !pathname.includes("/__internal/")) return directory(env).fetch(request);
       const target = route(request);
       if (!target || target.path.startsWith("__internal/")) return error(404, "not_found");
@@ -110,19 +113,21 @@ export class RemoteRelayDO {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
-    this.store = new RelayStore(ctx.storage);
+    this.store = new MeshStore(ctx.storage);
     this.tail = Promise.resolve();
     this.host = null;
+    this.mesh = null;
     this.devices = new Map();
     // Attachments survive eviction. Never attach credentials or ciphertext.
     for (const ws of ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment();
       if (!meta || meta.closed) continue;
       if (meta.role === "host") this.host = ws;
+      else if (meta.role === "mesh") this.mesh = ws;
       else if (meta.role === "device") this.devices.set(meta.slot, ws);
     }
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
-    this.tail = recoverEffect(this);
+    this.tail = recoverEffect(this).then(() => recoverMesh(this));
   }
   serial(operation) {
     // Explicit ordering also covers awaits (crypto, streamed bodies, storage
@@ -132,6 +137,9 @@ export class RemoteRelayDO {
     return result;
   }
   fetch(request) {
+    if (new URL(request.url).pathname === "/__internal/mesh-receipt" && request.method === "POST") {
+      return meshReceipt(this, request).catch(() => error(500, "store_error"));
+    }
     const cors = corsRoute(request);
     if (cors && request.method === "OPTIONS") return Promise.resolve(withCORS(new Response(null, { status: 204 })));
     return this.serial(async () => {
@@ -153,7 +161,9 @@ export class RemoteRelayDO {
     const meta = ws.deserializeAttachment();
     if (!meta || meta.closed) return;
     ws.serializeAttachment({ ...meta, closed: true });
-    if (meta.role === "host") {
+    if (meta.role === "mesh") {
+      if (this.mesh === ws) this.mesh = null;
+    } else if (meta.role === "host") {
       if (this.host === ws) this.host = null;
     } else if (this.devices.get(meta.slot) === ws) {
       this.devices.delete(meta.slot);
@@ -167,8 +177,10 @@ export class RemoteRelayDO {
     // An existing device sweep may be earlier than now+60s. Never postpone it
     // when pairing or a socket message asks to schedule maintenance.
     const deviceSweep = this.devices.size ? Math.min(current ?? Infinity, Date.now() + 60000) : null;
-    const next = pairExpiry === null ? deviceSweep
+    let next = pairExpiry === null ? deviceSweep
       : deviceSweep === null ? pairExpiry : Math.min(pairExpiry, deviceSweep);
+    const meshExpiry = this.store.meshExpiry();
+    if (meshExpiry !== Infinity) next = Math.min(next ?? Infinity, meshExpiry);
     if (next === null) {
       if (current !== null) await this.ctx.storage.deleteAlarm();
     } else if (current !== next) {
@@ -198,6 +210,8 @@ export class RemoteRelayDO {
     return value;
   }
   async http(request) {
+    const mesh = await meshHTTP(this, request);
+    if (mesh) return mesh;
     if (new URL(request.url).pathname === "/__internal/account-effects" && request.method === "POST") {
       await applyEffect(this, await request.json());
       return json(204);
@@ -364,6 +378,7 @@ export class RemoteRelayDO {
       ciphertext: value.ciphertext, created_at: iso(value.at), ...(toHost ? { slot_id: value.slot_id } : {}) };
   }
   webSocketMessage(ws, message) {
+    if (ws.deserializeAttachment()?.role === "mesh") return meshMessage(this, ws, message);
     return this.serial(async () => {
       try { await this.message(ws, message); }
       catch { this.emit(ws, { type: "error", code: "store_error" }); }
@@ -435,6 +450,7 @@ export class RemoteRelayDO {
         if (Date.now() - last > 90000) this.detach(ws, 1001);
       }
       await this.store.prunePairs(Date.now());
+      await this.store.pruneMesh(Date.now());
       await this.updateAlarm();
     });
   }

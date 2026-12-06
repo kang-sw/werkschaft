@@ -1,4 +1,5 @@
 import { RelayStore } from "./store.js";
+import { meshSnapshot, postMeshPause, meshEffectChanges, deliverMeshEffects } from "./mesh-directory.js";
 import {
   Roster, canonicalEnrollment, enrollmentID, recordID, validateSigned,
   activeDiff, hash, decode64, equal, fail, status, parseJSON, verifyRequest,
@@ -17,7 +18,7 @@ const json = (code, value) => new Response(value === undefined ? null : JSON.str
 });
 const error = (code, name) => json(code, { error: name });
 const bearer = request => /^Bearer (.+)$/.exec(request.headers.get("Authorization") ?? "")?.[1] ?? "";
-const browserRoutes = new Set(["enrollments", "roster", "certs", "revocations", "grants"]);
+const browserRoutes = new Set(["enrollments", "roster", "certs", "revocations", "grants", "mesh-pause"]);
 const authHeaders = ["X-WS-Device", "X-WS-Timestamp", "X-WS-Nonce", "X-WS-Signature"];
 function withCORS(response) {
   const headers = new Headers(response.headers);
@@ -81,7 +82,7 @@ export class AccountDirectoryDO {
     const url = new URL(request.url);
     // Pure committed-snapshot reads must not queue behind a mutation waiting
     // on relay effects: a relay may itself be awaiting this authentication.
-    if (url.pathname === "/__internal/host-auth" || url.pathname === "/__internal/health") {
+    if (["/__internal/host-auth", "/__internal/health", "/__internal/mesh-state"].includes(url.pathname)) {
       return this.readInternal(request).catch(() => error(500, "store_error"));
     }
     const route = url.pathname.startsWith("/v1/account/") ? url.pathname.slice(12) : "";
@@ -96,6 +97,7 @@ export class AccountDirectoryDO {
   async readInternal(request) {
     await this.ready;
     if (this.store.failed) throw new Error("store unavailable");
+    if (new URL(request.url).pathname === "/__internal/mesh-state") return meshSnapshot(this, request);
     if (new URL(request.url).pathname === "/__internal/health") {
       return json(200, { account_claimed: this.roster !== null, account_id: this.roster?.accountID ?? "" });
     }
@@ -131,7 +133,8 @@ export class AccountDirectoryDO {
       return json(204);
     }
     const methods = { bootstrap: "POST", enroll: "POST", certs: "POST", revocations: "POST",
-      enrollments: "GET", roster: "GET", grants: request.method === "GET" ? "GET" : "POST" };
+      enrollments: "GET", roster: "GET", grants: request.method === "GET" ? "GET" : "POST",
+      "mesh-pause": request.method === "GET" ? "GET" : "POST" };
     if (!Object.hasOwn(methods, route)) return error(404, "not_found");
     if (request.method !== methods[route]) return error(405, "method_not_allowed");
     let text, readError;
@@ -147,6 +150,7 @@ export class AccountDirectoryDO {
     }
     if (route === "bootstrap") return this.bootstrap(request, body);
     if (route === "enroll") return this.enroll(body);
+    if (route === "mesh-pause" && request.method === "POST") return postMeshPause(this, body);
     if (route === "certs" || route === "revocations") {
       if (!this.roster) fail("unclaimed");
       const signed = await validateSigned(body());
@@ -171,6 +175,7 @@ export class AccountDirectoryDO {
     });
     if (route === "enrollments") return json(200, { enrollments: this.store.list("enrollment")
       .map(row => row.value).filter(row => Date.parse(row.expires_at) > Date.now()) });
+    if (route === "mesh-pause") return json(200, { pause: this.store.get("mesh-pause", "current") ?? null });
     return json(200, { grants: this.store.list("grant").map(row => row.value)
       .filter(row => row.device_id === device).sort((a, b) => a.host_id < b.host_id ? -1 : a.host_id > b.host_id ? 1 : 0) });
   }
@@ -232,6 +237,8 @@ export class AccountDirectoryDO {
       const changes = [["entry", this.entryKey(entry.seq), entry]];
       const diff = activeDiff(before.subjects(), next.subjects());
       const removed = diff.map(change => change.after).filter(sub => sub && !sub.active);
+      const removedHosts = removed.filter(sub => sub.kind === "host" && !next.hostByID(sub.subject_id)?.active).map(sub => sub.subject_id);
+      changes.push(...meshEffectChanges(this, next, { removed: removedHosts }));
       const hosts = new Set(this.store.list("host").map(row => row.id));
       for (const sub of next.subjects()) if (sub.kind === "host") hosts.add(sub.subject_id);
       const slots = [];
@@ -258,13 +265,14 @@ export class AccountDirectoryDO {
           }
         }
       }
-      if (hasEffects) await this.armAt(Date.now() + 60000);
+      if (hasEffects || removedHosts.length) await this.armAt(Date.now() + 60000);
       await this.store.commit(changes);
       // Authorization always uses the committed log, independently of fanout.
       this.roster = next;
     }
     // Idempotent reposts also retry an interrupted delivery before responding.
     await this.deliverEffects();
+    if (!await deliverMeshEffects(this)) fail("store_error");
     return json(existed ? 200 : 201, { record_id: await recordID(entry.record),
       seq: entry.seq, head: this.roster.head() });
   }
@@ -334,7 +342,7 @@ export class AccountDirectoryDO {
     let next = Infinity;
     for (const row of this.store.list("enrollment")) next = Math.min(next, Date.parse(row.value.expires_at));
     for (const row of this.store.list("nonce")) next = Math.min(next, row.value + 300000);
-    if (this.store.list("effect").length) next = Math.min(next, current ?? Infinity, Date.now() + 60000);
+    if (this.store.list("effect").length || this.store.list("mesh-effect").length) next = Math.min(next, current ?? Infinity, Date.now() + 60000);
     if (next === Infinity) {
       if (current !== null) await this.ctx.storage.deleteAlarm();
     } else if (current !== next) await this.ctx.storage.setAlarm(next);
@@ -348,6 +356,7 @@ export class AccountDirectoryDO {
       try {
         await this.store.commit(changes);
         await this.deliverEffects();
+        await deliverMeshEffects(this);
       } finally { await this.updateAlarm(); }
     });
   }
