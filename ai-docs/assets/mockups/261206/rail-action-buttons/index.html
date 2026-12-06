@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Rail action buttons · 세션 레일 헤더 / 워크트리 행</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* ===== tokens: copied from wswhiteboard/page.css + dashboard.css + dashboard-rail-leads.css (dark default, data-theme="light" pins light) ===== */
+:root {
+  --wb-bg:#f3f3f0; --wb-fg:#1b1d21; --wb-card:#ffffff; --wb-muted:#e9e8e3; --wb-muted-fg:#5f646b;
+  --wb-primary:#2b62d9; --wb-topic:#e3e4e8; --wb-on-topic:#1b1d21;
+  --wb-wash:color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --wb-ph-perm:#a35f00; --wb-on-ph-perm:#ffffff; --wb-fail:#c0262d;
+  --wb-shadow:0 1px 2px rgb(0 0 0/.14), 0 2px 6px rgb(0 0 0/.06);
+  --wb-radius:12px;
+  --ws-font-ui:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+  --ws-font-code:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --wb-sans:var(--ws-font-ui); --wb-mono:var(--ws-font-code);
+  --sbn-accent:#0b7a83; --sbn-num:var(--wb-fg);
+  --ring-think:#6a4fc4; --ring-tool:#0284c7; --ring-hold:#0e7a83;
+  color-scheme:light;
+}
+:root:not([data-theme="light"]) {
+  --wb-bg:#141518; --wb-fg:#e7e7e4; --wb-card:#1e2024; --wb-muted:#2b2d32; --wb-muted-fg:#a2a6ad;
+  --wb-primary:#7aa2ff; --wb-topic:#2a2d33; --wb-on-topic:#e4e5e8;
+  --wb-ph-perm:#55400f; --wb-on-ph-perm:#f6dfae; --wb-fail:#f0797e;
+  --wb-shadow:0 1px 2px rgb(0 0 0/.5), 0 2px 8px rgb(0 0 0/.3);
+  --sbn-accent:#67c7d6;
+  color-scheme:dark;
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--wb-bg); color:var(--wb-fg); font-family:var(--wb-sans); font-size:13px; }
+svg.i { width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+button { font:inherit; }
+
+/* ===== preview chrome (not part of production) ===== */
+.pv-bar { position:sticky; top:0; z-index:5; display:flex; flex-wrap:wrap; gap:8px 18px; align-items:center; padding:10px 16px; background:var(--wb-card); box-shadow:var(--wb-shadow); font-size:12px; color:var(--wb-muted-fg); }
+.pv-grp { display:flex; align-items:center; gap:6px; }
+.pv-grp > b { font-weight:800; color:var(--wb-fg); margin-right:2px; }
+.pv-seg { display:inline-flex; background:var(--wb-muted); border-radius:7px; padding:2px; gap:2px; }
+.pv-seg button { border:0; background:transparent; color:var(--wb-muted-fg); padding:3px 9px; border-radius:5px; cursor:pointer; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; }
+.pv-seg button:hover { color:var(--wb-fg); }
+.pv-seg button[aria-pressed="true"] { background:color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); color:var(--wb-primary); }
+.pv-bar input[type=range] { width:180px; accent-color:var(--wb-primary); }
+.pv-val { font-family:var(--wb-mono); font-variant-numeric:tabular-nums; color:var(--wb-fg); min-width:42px; }
+.pv-stage { padding:28px 24px 48px; display:flex; gap:32px; align-items:flex-start; flex-wrap:wrap; }
+.pv-note { max-width:340px; font-size:12px; line-height:1.6; color:var(--wb-muted-fg); }
+.pv-note h3 { margin:0 0 6px; font-size:13px; color:var(--wb-fg); }
+.pv-note ul { margin:0 0 14px; padding-left:16px; }
+.pv-note code { font-family:var(--wb-mono); font-size:11px; background:var(--wb-muted); padding:0 4px; border-radius:3px; }
+
+/* ===== rail (dashboard-rail.css) ===== */
+.rail { width:var(--rail-w, 296px); background:var(--wb-card); border-radius:var(--wb-radius); box-shadow:var(--wb-shadow); display:flex; flex-direction:column; min-width:0; overflow:hidden; padding-bottom:14px; flex:none; }
+.rail .rhd { flex:none; display:flex; align-items:center; gap:6px; padding:8px 8px 8px 12px; font-size:12px; font-weight:800; color:var(--wb-muted-fg); container-type:inline-size; min-width:0; }
+.rail .rsp { flex:1 1 0; min-width:0; }
+.chip { display:inline-flex; align-items:center; gap:3px; height:18px; font-size:11px; padding:0 7px; flex:none; border-radius:999px; background:var(--wb-muted); color:var(--wb-muted-fg); font-weight:700; white-space:nowrap; }
+.chip.perm { background:var(--wb-ph-perm); color:var(--wb-on-ph-perm); }
+.rail .rref { display:inline-grid; place-items:center; width:24px; height:24px; padding:0; border:0; border-radius:6px; background:transparent; color:var(--wb-muted-fg); cursor:pointer; flex:none; }
+.rail .rref:hover, .rail .rref:focus-visible { color:var(--wb-primary); background:var(--wb-muted); }
+.rail .rtitle { flex:none; }
+
+/* DELTA 1: '+ 새 워크스페이스' always visible, smaller + muted; label collapses first when the header is tight */
+.rail .rhd .radd { display:inline-flex; align-items:center; gap:3px; height:20px; flex:0 1 auto; min-width:0; padding:0 7px 0 5px; border:0; border-radius:5px; background:transparent; color:var(--wb-muted-fg); font-size:11px; font-weight:600; opacity:.85; cursor:pointer; transition:opacity .12s, background .12s, color .12s; white-space:nowrap; overflow:hidden; }
+.rail .rhd .radd .i { width:12px; height:12px; }
+.rail .rhd .radd .lbl { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.rail .rhd .radd:hover, .rail .rhd .radd:focus-visible { opacity:1; color:var(--wb-primary); background:color-mix(in srgb, var(--wb-primary) 12%, transparent); }
+.rail .rhd .radd:focus-visible { outline:1.5px solid currentColor; outline-offset:1px; }
+@container (max-width: 300px) { .rail .rhd .radd .lbl { display:none; } .rail .rhd .radd { padding:0 5px; } }
+@container (max-width: 250px) { .rail .rhd .chip .cl { display:none; } }
+
+.rail .rws { min-width:0; max-width:100%; }
+.rail .wsbar { display:flex; align-items:center; gap:8px; padding:3px 12px; min-height:28px; min-width:0; background:var(--wb-topic); color:var(--wb-on-topic); user-select:none; }
+.rail .wstog { display:flex; align-items:center; gap:8px; flex:0 1 auto; min-width:0; overflow:hidden; padding:0; border:0; font:inherit; text-align:left; background:transparent; color:inherit; cursor:pointer; }
+.rail .wsbar .wsi { display:inline-flex; flex:none; opacity:.8; margin-right:-2px; }
+.rail .wsbar .nm { font-size:13px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.rail .wsbar .pp { font-family:var(--wb-mono); font-size:11px; opacity:.65; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1 1e6 auto; }
+.rail .wsbar .ct { font-size:11px; font-weight:700; padding:0 7px; border-radius:999px; background:rgb(127 127 127/.28); flex:none; margin-left:auto; }
+.rail .wsbody { padding-top:2px; min-width:0; }
+.rail .rwt { padding:4px 0 2px; min-width:0; }
+
+/* worktree heading */
+.rail .wthd { position:relative; display:flex; align-items:center; gap:3px; padding:2px 8px 2px 28px; font-size:12px; font-weight:800; color:var(--wb-muted-fg); min-width:0; box-sizing:border-box; border-radius:6px; transition:background .12s; --rs-ground:var(--wb-card); }
+.rail .wthd:hover { background:var(--wb-wash); }
+.rail .wthd > .i { flex:none; }
+.rail .wthd .wtroot { display:inline-flex; flex:0 0 auto; }
+.rail .wthd .wtroot .i { width:10px; height:10px; }
+/* DELTA 2: label is content-sized so the gear sits right after the name; wf shrinks (and collapses) strictly before br */
+.rail .wthd .wt-label { display:flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; overflow:hidden; }
+.rail .wthd .br { flex:0 1000 auto; min-width:0; font-family:var(--wb-mono); font-weight:700; color:var(--wb-fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rail .wthd .wf { flex:0 1000000 auto; min-width:0; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rail .wthd .wtspace { flex:1 1 0; min-width:0; }
+.rail .wthd .gs { font-weight:600; font-size:11px; font-variant-numeric:tabular-nums; white-space:nowrap; flex:none; margin-left:2px; }
+.rail .wthd > button { flex:none; }
+
+/* settings gear (dashboard-rail-popovers.css), moved left of the action cluster */
+.rail .r-config-gear { display:inline-grid; place-items:center; flex:0 0 21px; width:21px; height:21px; padding:0; border:0; border-radius:5px; color:var(--wb-muted-fg); background:transparent; opacity:0; cursor:pointer; transition:opacity .14s, background .12s, color .12s; }
+.rail .r-config-gear .i { width:13px; height:13px; }
+.rail .wthd:hover > .r-config-gear, .rail .wthd:focus-within > .r-config-gear { opacity:.82; }
+.rail .r-config-gear:hover, .rail .r-config-gear:focus-visible { opacity:1; background:color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color:var(--wb-primary); }
+.rail .r-config-gear:focus-visible { outline:2px solid var(--wb-primary); outline-offset:1px; }
+.pv-gear-on .rail .wthd .r-config-gear { opacity:.6; }
+.pv-gear-on .rail .wthd:hover > .r-config-gear { opacity:.9; }
+
+/* other row actions (dashboard-rail.css) */
+.rail .rnew, .rail .rdel, .rail .rpwt, .rail .radd.wt { height:18px; display:inline-grid; place-items:center; border:0; padding:0; border-radius:5px; background:transparent; color:inherit; cursor:pointer; transition:opacity .12s; }
+.rail .rdel, .rail .rpwt { width:18px; }
+.rail .rnew .i, .rail .rdel .i, .rail .rpwt .i { width:13px; height:13px; stroke-width:1.8; }
+.rail .rpwt { opacity:.7; } .rail .rpwt:hover { opacity:1; background:rgb(127 127 127/.22); }
+.rail .rpwt.on { opacity:1; color:var(--wb-primary); background:color-mix(in srgb, var(--wb-primary) 16%, transparent); }
+.rail .rdel { opacity:.6; color:var(--wb-muted-fg); } .rail .rdel:hover { opacity:1; color:var(--wb-fail); background:var(--wb-muted); }
+.rail .wsbar .radd.wt { width:18px; opacity:0; color:inherit; } .rail .wsbar:hover .radd.wt { opacity:.7; } .rail .wsbar .radd.wt:hover { opacity:1; background:rgb(127 127 127/.22); }
+.rail .wsbar .r-config-gear { color:inherit; } .rail .wsbar:hover .r-config-gear { opacity:.82; }
+
+/* DELTA 2b: '+' always visible; widens to '+ 새 세션' on hover/focus. Width via max-width so flex reflow animates and pushes .wt-label per the shrink priority */
+.rail .wthd .rnew { display:inline-flex; align-items:center; justify-content:flex-start; gap:3px; width:auto; max-width:18px; padding:0 2.5px; overflow:hidden; white-space:nowrap; font-size:11px; font-weight:700; opacity:.7; transition:max-width .22s cubic-bezier(.2,.7,.3,1), opacity .12s, background .12s; }
+.rail .wthd .rnew .i { flex:none; }
+.rail .wthd .rnew .lbl { opacity:0; transition:opacity .16s .04s; }
+.rail .wthd .rnew:hover, .rail .wthd .rnew:focus-visible { max-width:78px; opacity:1; background:rgb(127 127 127/.22); padding-right:7px; }
+.rail .wthd .rnew:hover .lbl, .rail .wthd .rnew:focus-visible .lbl { opacity:1; }
+.rail .wthd .rnew:focus-visible { outline:1.5px solid currentColor; outline-offset:1px; }
+@media (prefers-reduced-motion: reduce) { .rail .wthd .rnew, .rail .wthd .rnew .lbl { transition:none; } }
+
+/* archive / trash */
+.rail .rficons { display:inline-flex; flex:none; gap:2px; }
+.rail .rfh { position:relative; width:22px; height:22px; flex:none; display:inline-grid; place-items:center; padding:0; border:0; border-radius:5px; background:transparent; color:var(--wb-muted-fg); cursor:pointer; }
+.rail .rfh .i { width:13px; height:13px; stroke-width:1.8; }
+.rail .rfh[data-empty="1"] { opacity:.55; }
+.rail .rfh:hover { opacity:1; color:var(--wb-fg); background:var(--wb-muted); }
+.rail .rfh:focus-visible { outline:1.5px solid var(--wb-primary); outline-offset:1px; }
+/* DELTA 3: subscript count, same recipe as .d-sbn-sub (dashboard-rail-leads.css:399-415) */
+.rail .rfh .rfh-sub { position:absolute; right:0; bottom:0; font-family:var(--wb-sans); font-size:8.5px; font-weight:800; line-height:1; letter-spacing:-.03em; font-variant-numeric:tabular-nums; color:var(--sbn-num); pointer-events:none;
+  text-shadow:0 0 2px var(--rs-ground), 1px 0 0 var(--rs-ground), -1px 0 0 var(--rs-ground), 0 1px 0 var(--rs-ground), 0 -1px 0 var(--rs-ground); }
+.rail .rfh .rfh-sub[hidden] { display:none; }
+.rail .wthd:hover .rfh .rfh-sub { --x:0; }
+
+/* sessions */
+.rail .rsessions { margin:4px 8px 0 33px; border-left:2px solid var(--wb-muted); min-width:0; }
+.rail .rs { position:relative; display:flex; align-items:center; gap:6px; padding:3px 6px 3px 14px; min-height:26px; border-radius:6px; min-width:0; --rs-ground:var(--wb-card); }
+.rail .rs:hover { background:color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); --rs-ground:color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); }
+.rail .rs.cur { background:color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); --rs-ground:color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); }
+.rail .rs.cur::before { content:""; position:absolute; left:0; top:4px; bottom:4px; width:3px; border-radius:2px; background:var(--wb-primary); }
+.rail .rs .hb { width:16px; height:16px; border-radius:50%; flex:none; display:grid; place-items:center; font-size:9px; font-weight:800; color:#fff; background:#c96442; }
+.rail .rs .hb.g { background:#4a8f6a; } .rail .rs .hb.o { background:#5b6ee1; }
+.rail .rs .rid { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; font-weight:700; color:var(--wb-fg); }
+.rail :is(.sbn,.ebn,.qbn) { position:relative; flex:none; display:inline-flex; align-items:center; line-height:1; font-variant-numeric:tabular-nums; height:18px; padding:1px 6px 0 0; cursor:default; }
+.rail :is(.sbn,.ebn,.qbn) .i { display:block; width:13px; height:13px; stroke-width:1.45; overflow:visible; color:var(--sbn-accent); }
+.rail :is(.sbn,.ebn,.qbn) :is(.d-sbn-sub,.d-ebn-sub,.d-qbn-sub) { position:absolute; right:0; bottom:0; font-family:var(--wb-sans); font-size:8.5px; font-weight:800; line-height:1; letter-spacing:-.03em; color:var(--sbn-num);
+  text-shadow:0 0 2px var(--rs-ground), 1px 0 0 var(--rs-ground), -1px 0 0 var(--rs-ground), 0 1px 0 var(--rs-ground), 0 -1px 0 var(--rs-ground); }
+.rail .rs .when { margin-left:auto; font-size:11px; color:var(--wb-muted-fg); font-variant-numeric:tabular-nums; flex:none; }
+.rail .rws + .rws { margin-top:8px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="reload" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="archive" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+  <symbol id="branch" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+  <symbol id="repo" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
+  <symbol id="robot" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4M8 16h.01M16 16h.01"/></symbol>
+  <symbol id="term" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
+  <symbol id="ask" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
+  <symbol id="lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="wsrepo" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+</svg>
+
+<div class="pv-bar">
+  <div class="pv-grp"><b>레일 너비</b><input id="w" type="range" min="220" max="380" step="1" value="296" aria-label="레일 너비"><span class="pv-val" id="wv">296px</span></div>
+  <div class="pv-grp"><b>보관/휴지통</b><span class="pv-seg" id="cnt">
+    <button type="button" data-a="0" data-d="0" aria-pressed="false">0/0</button>
+    <button type="button" data-a="3" data-d="12" aria-pressed="false">3/12</button>
+    <button type="button" data-a="99" data-d="142" aria-pressed="false">99/142→99+</button>
+    <button type="button" data-a="100" data-d="1" aria-pressed="false">100/1</button>
+  </span></div>
+  <div class="pv-grp"><b>⚙</b><span class="pv-seg" id="gear-mode">
+    <button type="button" data-m="hover" aria-pressed="true">호버 노출</button>
+    <button type="button" data-m="always" aria-pressed="false">상시 노출</button>
+  </span></div>
+  <div class="pv-grp"><b>테마</b><span class="pv-seg" id="theme">
+    <button type="button" data-t="dark" aria-pressed="true">다크</button>
+    <button type="button" data-t="light" aria-pressed="false">라이트</button>
+  </span></div>
+</div>
+
+<div class="pv-stage" id="stage">
+<aside class="rail" id="rail" aria-label="세션 레일">
+  <div class="rhd">
+    <b class="rtitle">세션</b>
+    <button type="button" class="radd" title="새 워크스페이스" aria-label="새 워크스페이스"><svg class="i"><use href="#plus"/></svg><span class="lbl">새 워크스페이스</span></button>
+    <span class="rsp"></span>
+    <span class="chip" title="실시간"><span class="cl">실시간</span> 8</span>
+    <span class="chip perm" title="승인 대기"><svg class="i"><use href="#lock"/></svg>6</span>
+    <button type="button" class="rref" title="휴면 세션" aria-label="휴면 세션"><svg class="i" style="width:14px;height:14px"><use href="#moon"/></svg></button>
+    <button type="button" class="rref" title="새로고침" aria-label="새로고침"><svg class="i" style="width:14px;height:14px"><use href="#reload"/></svg></button>
+  </div>
+
+  <section class="rws">
+    <div class="wsbar">
+      <button type="button" class="wstog"><span class="wsi"><svg class="i"><use href="#wsrepo"/></svg></span><span class="nm">devenv</span><span class="pp">~/devenv</span></button>
+      <button type="button" class="radd wt" title="devenv에 워크트리 추가" aria-label="워크트리 추가"><svg class="i" style="width:13px;height:13px"><use href="#plus"/></svg></button>
+      <span class="ct">4</span>
+    </div>
+    <div class="wsbody">
+      <!-- (a) short labels -->
+      <div class="rwt">
+        <div class="wthd" tabindex="0" role="link" title="~/devenv">
+          <button type="button" class="wthd-tog" hidden></button>
+          <svg class="i"><use href="#branch"/></svg>
+          <span class="wt-label"><span class="br">develop</span><span class="wtroot" role="img" title="루트"><svg class="i"><use href="#repo"/></svg></span><span class="wf">· 루트</span></span>
+          <button type="button" class="r-config-gear" title="설정" aria-label="설정"><svg class="i"><use href="#gear"/></svg></button>
+          <span class="wtspace"></span>
+          <button type="button" class="rnew" title="develop에 새 세션" aria-label="develop에 새 세션"><svg class="i"><use href="#plus"/></svg><span class="lbl">새 세션</span></button>
+          <span class="rficons" role="group">
+            <button type="button" class="rfh" data-k="arch" title="보관됨"><svg class="i"><use href="#archive"/></svg><span class="rfh-sub" hidden></span></button>
+            <button type="button" class="rfh" data-k="del" title="종료됨"><svg class="i"><use href="#trash"/></svg><span class="rfh-sub" hidden></span></button>
+          </span>
+          <button type="button" class="rpwt" title="병렬 워크트리 꺼짐" aria-pressed="false"><svg class="i" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M8 11V8.5c0-1.2-3.5-1.2-3.5-2.5V5M8 8.5c0-1.2 3.5-1.2 3.5-2.5V5"/></svg></button>
+        </div>
+        <div class="rsessions">
+          <div class="rs"><span class="hb">C</span><span class="rid">메인</span><span class="sbn" role="img" title="서브에이전트 3"><svg class="i"><use href="#robot"/></svg><span class="d-sbn-sub">×3</span></span><span class="when">3분</span></div>
+          <div class="rs cur"><span class="hb g">G</span><span class="rid">서브</span><span class="when">12분</span></div>
+          <div class="rs"><span class="hb o">X</span><span class="rid">아트</span><span class="sbn" role="img"><svg class="i"><use href="#robot"/></svg><span class="d-sbn-sub">×1</span></span><span class="ebn" role="img"><svg class="i"><use href="#term"/></svg><span class="d-ebn-sub">×1</span></span><span class="qbn" role="img"><svg class="i"><use href="#ask"/></svg><span class="d-qbn-sub">×1</span></span><span class="when">1시간</span></div>
+        </div>
+      </div>
+
+      <!-- (b) long branch + pooled worktree -->
+      <div class="rwt">
+        <div class="wthd" tabindex="0" role="link" title="~/devenv/.pool/orbital-falcon-bench">
+          <svg class="i"><use href="#branch"/></svg>
+          <span class="wt-label"><span class="br">feat/rail-accessibility-polish</span><span class="wf">· orbital-falcon-bench</span></span>
+          <button type="button" class="r-config-gear" title="설정" aria-label="설정"><svg class="i"><use href="#gear"/></svg></button>
+          <span class="wtspace"></span>
+          <button type="button" class="rnew" title="새 세션" aria-label="새 세션"><svg class="i"><use href="#plus"/></svg><span class="lbl">새 세션</span></button>
+          <span class="rficons" role="group">
+            <button type="button" class="rfh" data-k="arch" title="보관됨"><svg class="i"><use href="#archive"/></svg><span class="rfh-sub" hidden></span></button>
+            <button type="button" class="rfh" data-k="del" title="종료됨"><svg class="i"><use href="#trash"/></svg><span class="rfh-sub" hidden></span></button>
+          </span>
+          <button type="button" class="rpwt on" title="병렬 워크트리 켜짐" aria-pressed="true"><svg class="i" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="11.5" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M8 11V8.5c0-1.2-3.5-1.2-3.5-2.5V5M8 8.5c0-1.2 3.5-1.2 3.5-2.5V5"/></svg></button>
+          <button type="button" class="rdel" title="orbital-falcon-bench 삭제" aria-label="삭제"><svg class="i"><use href="#x"/></svg></button>
+          <span class="gs" title="변경">±3</span>
+        </div>
+      </div>
+    </div>
+  </section>
+</aside>
+
+<div class="pv-note">
+  <h3>확인 포인트</h3>
+  <ul>
+    <li>슬라이더를 줄이면 <code>· 루트</code>/<code>· orbital-falcon-bench</code>가 먼저 줄고, 그다음 브랜치명이 말줄임됩니다. 우측 버튼은 잘리지 않습니다.</li>
+    <li>행의 <code>+</code>에 마우스를 올리면 <code>+ 새 세션</code>으로 부드럽게 늘어나며 이름 영역을 밀어냅니다 (Tab 포커스도 동일).</li>
+    <li>⚙는 이름 바로 오른쪽. 기본은 행 호버 시 노출, 토글로 상시 노출 비교.</li>
+    <li>보관/휴지통 카운트: 1~99 그대로, 100 이상 <code>99+</code>, 0은 숨김.</li>
+    <li>상단 <code>+ 새 워크스페이스</code>는 상시 노출. 300px 이하에서 라벨이 접혀 <code>+</code>만 남고, 250px 이하에서 <code>실시간</code> 글자가 접힙니다.</li>
+    <li>목업의 루트 아이콘(<code>repo</code>)은 프로덕션 <code>.wtroot</code>와 같은 자리입니다.</li>
+  </ul>
+</div>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement, rail = document.getElementById('rail'), stage = document.getElementById('stage');
+  function press(group, attr, val) {
+    group.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute(attr) === String(val))); });
+  }
+  var w = document.getElementById('w'), wv = document.getElementById('wv');
+  w.addEventListener('input', function () { rail.style.setProperty('--rail-w', w.value + 'px'); wv.textContent = w.value + 'px'; });
+
+  function fmt(n) { return n >= 100 ? '99+' : String(n); }
+  function setCounts(a, d) {
+    var map = { arch: a, del: d };
+    rail.querySelectorAll('.rfh').forEach(function (b) {
+      var n = map[b.dataset.k], sub = b.querySelector('.rfh-sub'), label = b.dataset.k === 'arch' ? '보관됨 ' : '종료됨 ';
+      b.dataset.count = n; b.dataset.empty = n === 0 ? '1' : '0';
+      b.title = label + n; b.setAttribute('aria-label', label + n);
+      sub.hidden = n === 0; sub.textContent = n === 0 ? '' : fmt(n);
+    });
+  }
+  var cnt = document.getElementById('cnt');
+  cnt.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    setCounts(+b.dataset.a, +b.dataset.d); press(cnt, 'data-a', b.dataset.a);
+  });
+  setCounts(3, 12); press(cnt, 'data-a', 3);
+
+  var gm = document.getElementById('gear-mode');
+  gm.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    stage.classList.toggle('pv-gear-on', b.dataset.m === 'always'); press(gm, 'data-m', b.dataset.m);
+  });
+  var th = document.getElementById('theme');
+  th.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.t === 'light') root.setAttribute('data-theme', 'light'); else root.removeAttribute('data-theme');
+    press(th, 'data-t', b.dataset.t);
+  });
+})();
+</script>
+</body>
+</html>
