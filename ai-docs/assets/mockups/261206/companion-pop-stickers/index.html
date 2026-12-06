@@ -117,7 +117,7 @@ code{background:var(--wb-muted);border-radius:6px;padding:1px 6px;font-size:12px
 
 <section>
   <h2>2. 14종 프리셋 카탈로그 <small>클릭 → 스테이지에서 라이브 팝</small></h2>
-  <div class="grp">Group 1 — 시스템 알림 4종 · <code>laptop#top</code> 고정 · 몸 리액션 없음 / 0-token</div>
+  <div class="grp">Group 1 — 시스템 알림 4종 · <code>laptop#top</code>(노트북 좌상단 · 꼬리 우하향) 고정 · 몸 리액션 없음 / 0-token</div>
   <div class="grid" id="g1"></div>
   <div class="grp">Group 2 — 감정·리액션·액센트 10종 · <code>head#top</code> / <code>head#side</code> · Clip Mark &amp; Body Director <code>pop</code></div>
   <div class="grid" id="g2"></div>
@@ -132,6 +132,8 @@ code{background:var(--wb-muted);border-radius:6px;padding:1px 6px;font-size:12px
     <div class="seg" id="anchorSeg"><span class="chip" style="background:none">Group 2 앵커</span>
       <button data-a="side" class="on">head#side</button><button data-a="top">head#top</button>
     </div>
+    <div class="seg" id="spdSeg"><span class="chip" style="background:none">Group 1 모션</span><button data-s="normal" class="on">보통 1.6s 부유</button><button data-s="snappy">스내피 1.1s</button></div>
+    <button class="solid" id="replay">↻ 다시 재생</button>
     <label class="chk"><input type="checkbox" id="rm"> prefers-reduced-motion (정적 팝)</label>
     <button class="solid" id="demo">▶ 연속 데모 재생</button>
   </div>
@@ -169,7 +171,7 @@ code{background:var(--wb-muted);border-radius:6px;padding:1px 6px;font-size:12px
       <div class="bar" style="margin:0"><span class="chip ok" id="bodyChip">몸 리액션 횟수: 0 (Group 1)</span><span class="chip" id="selChip">선택: mail_new</span></div>
       <div class="log" id="log">클릭한 프리셋의 앵커·애니메이션이 여기에 기록됩니다.</div>
       <ul class="notes sub" style="color:var(--wb-muted-fg);font-size:12px;padding-left:18px;margin:0">
-        <li>Group 1: 스프링 팝(0→1.18→0.96→1) 후 노트북 위에 머무름. 팔 타이핑 애니메이션은 중단 없음.</li>
+        <li>Group 1: 화면 기준 노트북 왼쪽 위에서 시작, 꼬리는 오른쪽 아래(노트북 모서리)를 가리킴. 뿅!(200ms 탄성 squash&amp;stretch) → 뿌웅-(+Y로 감속 상승, 후반부 페이드아웃). 팔 타이핑은 중단 없음.</li>
         <li>Group 2: 스프링 + 위로 부유 + 페이드아웃. 머리가 살짝 튀는 Body Director <code>pop</code>.</li>
         <li>reduced-motion: 스케일/부유 없이 120ms 페이드 인 → 유지 → 페이드 아웃.</li>
       </ul>
@@ -250,7 +252,7 @@ function sprite(id,o){
   return wrap(out);
 }
 /* ---- state ---- */
-const st={v:'A',mode:'mixed',sel:'mail_new',bg:'',anchor:'side'};
+const st={speed:'normal',v:'A',mode:'mixed',sel:'mail_new',bg:'',anchor:'side'};
 const $=s=>document.querySelector(s);
 const opt=(o={})=>Object.assign({variant:st.v,mode:st.mode},o);
 
@@ -260,7 +262,7 @@ function renderCompare(){
   $('#cmp').innerHTML=['A','B','C'].map(v=>`<div><h3>${meta[v][0]}</h3><p>${meta[v][1]}</p><div class="half">`+
     ['bgdark','bglight'].map(b=>`<div class="${b}">${rep.map(id=>sprite(id,{variant:v,mode:'mixed',size:72,tail:'left'})).join('')}</div>`).join('')+`</div></div>`).join('');
 }
-function card(p){return `<button class="card ${p.id===st.sel?'sel':''}" data-id="${p.id}"><div class="art">${sprite(p.id,opt({size:84,tail:p.g===1?'center':'left'}))}</div><b>${p.ko}</b><code>${p.id}</code><span>${p.d}</span></button>`;}
+function card(p){return `<button class="card ${p.id===st.sel?'sel':''}" data-id="${p.id}"><div class="art">${sprite(p.id,opt({size:84,tail:p.g===1?'right':'left'}))}</div><b>${p.ko}</b><code>${p.id}</code><span>${p.d}</span></button>`;}
 function renderCatalog(){
   $('#g1').innerHTML=PRESETS.filter(p=>p.g===1).map(card).join('');
   $('#g2').innerHTML=PRESETS.filter(p=>p.g===2).map(card).join('');
@@ -271,16 +273,17 @@ function renderLeg(){
   $('#legSel').textContent=`선택: ${id}`;
   const sizes=[24,32,44,60],rows=[['Dark','bgdark'],['Light','bglight'],['Busy Sky','bgsky']];
   let h='<div class="lbl hd"></div>'+sizes.map(s=>`<div class="hd">${s}px</div>`).join('');
-  rows.forEach(([n,b])=>{h+=`<div class="lbl">${n}</div>`+sizes.map(s=>`<div class="${b}">${sprite(id,opt({size:s,tail:'center'}))}</div>`).join('');});
+  rows.forEach(([n,b])=>{h+=`<div class="lbl">${n}</div>`+sizes.map(s=>`<div class="${b}">${sprite(id,opt({size:s,tail:p.g===1?'right':'center'}))}</div>`).join('');});
   $('#leg').innerHTML=h;
-  const tails=[['center','bottom-center','laptop#top'],['left','bottom-left','head#side (우측 배치)'],['right','bottom-right','head#side (좌측 배치)']];
+  const tails=[['right','bottom-right ↘','laptop#top (노트북 좌상단 · 알림 4종)'],['left','bottom-left ↙','head#side (우측 배치)'],['center','bottom-center','head#top']];
   $('#tails').innerHTML=tails.map(([t,a,b])=>`<figure><div class="bgdark">${sprite(id,opt({size:96,tail:t}))}</div><div class="bglight" style="margin-left:4px">${sprite(id,opt({size:96,tail:t}))}</div><br><b>${a}</b><br>${b}</figure>`).join('');
 }
 function select(id){st.sel=id;$('#selChip').textContent='선택: '+id;renderCatalog();renderLeg();}
 function renderAll(){renderCompare();renderCatalog();renderLeg();}
 
 /* ---- stage ---- */
-const ANCH={laptop:[327,106,'center'],top:[168,36,'center'],sideR:[262,64,'left']};
+// laptop#top: bubble sits screen-upper-left of the laptop; tail tip (down-right) lands on the laptop's upper-left corner (306,134)
+const ANCH={laptop:[306,134,'right'],top:[168,36,'center'],sideR:[262,64,'left']};
 let bodyCount=0;
 const log=m=>{$('#log').textContent=m;};
 const reduced=()=>$('#rm').checked||matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -289,14 +292,22 @@ function pop(id){
   const a=p.g===1?ANCH.laptop:(st.anchor==='top'?ANCH.top:ANCH.sideR);
   const label=p.g===1?'laptop#top':(st.anchor==='top'?'head#top':'head#side');
   const el=document.createElement('div');el.className='pop';
-  el.style.left=(a[0]-44)+'px';el.style.top=(a[1]-80)+'px';
+  if(p.g===1){el.style.left=(a[0]-71)+'px';el.style.top=(a[1]-79)+'px';el.style.transformOrigin='81% 90%';}else{el.style.left=(a[0]-44)+'px';el.style.top=(a[1]-80)+'px';}
   el.innerHTML=sprite(id,opt({size:88,tail:a[2]}));
   $('#stage').appendChild(el);
   let anim;
   if(reduced()){
-    anim=el.animate([{opacity:0},{opacity:1,offset:.1},{opacity:1,offset:.8},{opacity:0}],{duration:p.g===1?2400:1600,easing:'linear'});
+    anim=el.animate([{opacity:0},{opacity:1,offset:.1},{opacity:1,offset:.8},{opacity:0}],{duration:p.g===1?(st.speed==='snappy'?1100:1600):1600,easing:'linear'});
   }else if(p.g===1){
-    anim=el.animate([{transform:'scale(0)',opacity:0},{transform:'scale(1.18)',opacity:1,offset:.14},{transform:'scale(.96)',offset:.24},{transform:'scale(1)',offset:.32},{transform:'scale(1)',opacity:1,offset:.88},{transform:'scale(1)',opacity:0}],{duration:2600,easing:'ease-out'});
+    const POP=200,FL=st.speed==='snappy'?1100:1600,D=POP+FL,o=ms=>ms/D;
+    anim=el.animate([
+      {transform:'translateY(0) scale(0,0)',opacity:0,offset:0,easing:'ease-out'},
+      {transform:'translateY(0) scale(.82,1.28)',opacity:1,offset:o(POP*.4),easing:'ease-in-out'},
+      {transform:'translateY(0) scale(1.14,.86)',opacity:1,offset:o(POP*.72),easing:'ease-in-out'},
+      {transform:'translateY(0) scale(1,1)',opacity:1,offset:o(POP),easing:'cubic-bezier(.2,.7,.3,1)'},
+      {transform:'translateY(-30px) scale(1,1)',opacity:1,offset:o(POP+FL*.45),easing:'cubic-bezier(.2,.6,.4,1)'},
+      {transform:'translateY(-54px) scale(1,1)',opacity:0,offset:1}
+    ],{duration:D,easing:'linear'});
   }else{
     anim=el.animate([{transform:'translateY(0) scale(0)',opacity:0},{transform:'translateY(-4px) scale(1.2)',opacity:1,offset:.15},{transform:'translateY(-6px) scale(.95)',offset:.25},{transform:'translateY(-10px) scale(1)',opacity:1,offset:.4},{transform:'translateY(-34px) scale(1)',opacity:0}],{duration:2000,easing:'ease-out'});
   }
@@ -315,6 +326,8 @@ seg('#variantSeg','v',v=>{st.v=v;$('#modeSeg').hidden=v!=='C';renderAll();});
 seg('#modeSeg','m',m=>{st.mode=m;renderAll();});
 seg('#bgSeg','b',b=>{st.bg=b;$('#stage').className='stage '+b;});
 seg('#anchorSeg','a',a=>{st.anchor=a;});
+seg('#spdSeg','s',s=>{st.speed=s;pop(st.sel);});
+$('#replay').onclick=()=>pop(st.sel);
 renderAll();
 </script>
 </body>
