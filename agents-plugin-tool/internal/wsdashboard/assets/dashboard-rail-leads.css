@@ -441,10 +441,8 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 .rail .rwt.wtcol.wtcur > .wthd .wt-rollup-dot { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); }
 .rail .wt-rollup { display: none; flex: none; align-items: center; gap: 5px; padding-left: 4px; }
 .rail .rwt.wtcol > .wthd > .wt-rollup { display: inline-flex; order: 1; }
-.rail .rwt.wtcol > .wthd > :is(.rnew, .r-config-gear, .rficons, .rpwt, .rdel, .gs) { order: 2; }
+.rail .rwt.wtcol > .wthd > :is(.rnew, .rficons, .rpwt, .rdel, .gs) { order: 2; }
 @media (hover: hover) {
-  .rail .rwt.wtcol > .wthd:not(:hover):not(:focus-within) > .rnew,
-  :root[data-can-control] .rail .rwt.wtcol > .wthd:not(:hover):not(:focus-within) > .r-config-gear:not([aria-current="page"]) { display: none; }
   .rail .rwt.wtcol > .wthd:hover > .wt-rollup,
   .rail .rwt.wtcol > .wthd:focus-within > .wt-rollup { display: none; }
 }
@@ -472,3 +470,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 .rail .qbn .i { color: var(--rail-ask); filter: drop-shadow(0 0 2px var(--rail-ask-glow)); }
 .rail .wt-rollup-qbn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--wb-fg); }
 .rail .wthd .wt-rollup-qbn .i { width: 11px; height: 11px; stroke-width: 1.45; color: var(--rail-ask); }
+
+.rail .rfh .d-rfh-sub { position:absolute; right:0; bottom:0; font-family:var(--wb-sans); font-size:8.5px; font-weight:800; line-height:1; letter-spacing:-.03em; font-variant-numeric:tabular-nums; color:var(--sbn-num); pointer-events:none;
+  text-shadow:0 0 2px var(--rs-ground), 1px 0 0 var(--rs-ground), -1px 0 0 var(--rs-ground), 0 1px 0 var(--rs-ground), 0 -1px 0 var(--rs-ground); }
+.rail .rficons { --rs-ground: var(--wb-card); }
