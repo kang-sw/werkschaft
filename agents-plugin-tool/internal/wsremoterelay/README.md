@@ -292,7 +292,11 @@ Certificate, members in order:
 
 Revocation, members in order: `v` (1), `type` (`"revoke"`), `account_id`,
 `subject_ed25519_pub`, `mode` (`"retire"` or `"compromised"`),
-`since_log_seq` (integer; must be 0 for `retire`), `issuer`.
+`since_log_seq` (integer; must be 0 for `retire`), `since_hash` (the roster
+entry hash at `since_log_seq`; the zero hash when `since_log_seq` is 0),
+`issuer`. `since_hash` commits the revoker's signature to the exact log prefix
+it treats as known good, so a relay cannot reorder a later certificate into
+that prefix without invalidating the revocation.
 
 Enrollment (unsigned; its canonical bytes feed the enrollment ID and SAS),
 members in order: `v` (1), `type` (`"enroll"`), `account_id`, `host_id`,
@@ -312,6 +316,14 @@ at 1. The entry hash is the hex SHA-256 of canonical
 hash. The head is `{"seq","hash"}` of the last entry; an empty log's head is
 seq 0 with the zero hash. Clients verify the chain on every sync and refuse a
 roster that does not extend their last verified head.
+
+The entry hash alone is relay-computable, so it protects only the prefix a
+client has already verified. A `compromised` revocation's signed `since_hash`
+extends that protection to every client: a roster whose entry at
+`since_log_seq` does not hash to `since_hash` is refused. A relay can still
+withhold a suffix (clients see an older head) but cannot reorder it. A
+`retire` revocation assumes the key was not stolen and pins no prefix; a
+suspected theft uses `compromised`.
 
 Validity is a pure function of the pinned root key and the log; relay and
 clients apply the same rule from the shared vectors:
@@ -357,9 +369,13 @@ followed by canonical
 (`body_sha256` of the exact body bytes; empty body for GET). The relay checks,
 in order: the device is active and the signature verifies (else 401
 `unauthorized`); `ts` lies within ±120 s of the relay clock (else 401
-`stale_request`); the nonce was not accepted for that device within the last
-300 s (else 401 `replayed_request`). Only a successful request records its
-nonce; nonces older than 300 s are pruned.
+`stale_request`; accepted when |now − ts| ≤ 120); the nonce has no record for
+that device whose relay time t satisfies now − t < 300 s (else 401
+`replayed_request`). Records with now − t ≥ 300 s are pruned. The nonce
+check and its record form one serialized step with the other directory
+operations, and the record is committed before the response; if that commit
+fails the request fails with 500 `store_error` and is not served. Only a
+successful request records its nonce.
 
 | Method / path | Auth | Request / response |
 |---|---|---|
@@ -386,7 +402,9 @@ the bootstrap token again.
 Enroll checks, in order: enroll bucket (429 `rate_limited`); unclaimed
 directory (409 `unclaimed`); malformed body (400 `invalid_record`); wrong
 `account_id` (409 `account_mismatch`); revoked key (409 `revoked_subject`);
-host ID bound to another unrevoked key (409 `subject_conflict`); more than 128
+host ID bound to another unrevoked key (409 `subject_conflict`); token hash
+carried by another host subject with an unrevoked key (409 `token_conflict`);
+more than 128
 unexpired pending enrollments (429 `rate_limited`). A pending enrollment
 expires 10 minutes after creation. Re-posting identical unexpired fields
 returns the same ID and original expiry. Accepting a certificate for that
@@ -396,23 +414,32 @@ Certificate and revocation posts need no bearer; any presented bearer is
 ignored. Checks, in order: unclaimed (409 `unclaimed`); malformed record (400
 `invalid_record`); wrong account (409 `account_mismatch`); unknown issuer
 certificate (403 `unknown_issuer`); bad signature by the issuer key (403
-`invalid_signature`); a record ID already in the log returns 200 with its
-original seq and the current head and changes nothing; issuer authority
-evaluated as if appended at head seq + 1 (403 `issuer_invalid`). For a
-certificate: revoked subject key (409 `revoked_subject`); key already
-certified under another kind or subject ID, or subject ID held by another
-unrevoked key (409 `subject_conflict`). For a revocation: key never certified
-(404 `unknown_subject`); `since_log_seq` above the current head seq (400
-`invalid_record`). Then the record is appended and its effects applied before
-the response.
+`invalid_signature`); for a certificate, revoked subject key (409
+`revoked_subject`; revocation wins over idempotence). A record ID already in
+the log then answers without changing anything: a revocation, or a
+certificate whose `chain_ok` still holds, returns 200 with its original seq
+and the current head; a certificate whose `chain_ok` no longer holds returns
+403 `issuer_invalid`. A new record continues: issuer authority evaluated as if
+appended at head seq + 1 (403 `issuer_invalid`). For a certificate: key
+already certified under another kind or subject ID, or subject ID held by
+another unrevoked key (409 `subject_conflict`); a host `token_hash` carried by
+a certificate of another host subject whose key is unrevoked (409
+`token_conflict`). For a revocation: key never certified (404
+`unknown_subject`); `since_log_seq` above the current head seq (400
+`invalid_record`); `since_hash` not equal to the entry hash at
+`since_log_seq` (409 `head_mismatch`). Then the record is appended and its
+effects applied before the response. Clients apply the same checks, from
+`unknown_issuer` on, to every entry they verify.
 
 Effects after every append are computed from the change in active subjects:
 
 - A host becoming active, or changing token hash, makes that token hash
   authorize only that host ID. A host becoming inactive or revoked closes its
-  host sockets with 4001; its hash no longer authorizes. A revoked host also
-  loses every slot of its relay object (device sockets close with 4001,
-  queues purged, watermarks kept).
+  host sockets with 4001, its hash no longer authorizes, and it loses every
+  slot of its relay object (device sockets close with 4001, queues purged,
+  watermarks kept). Re-certifying an inactive host restores its token; its
+  devices then need new slots (account devices receive fresh grants, guests
+  pair again).
 - A device becoming inactive or revoked loses its account slot on every host
   of the account (device socket 4001, queues purged) and its grants.
 
