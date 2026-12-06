@@ -68,6 +68,7 @@ type Manager struct {
 	installMu     sync.Mutex
 	hardKilled    bool          // accessed only while holding gate
 	waitDelay     time.Duration // zero selects the production 5s grace
+	probeTimeout  time.Duration // test-only budget; zero keeps the production 5s probe
 	now           func() time.Time
 	installer     *installer // test-only transport/platform/pin substitution
 }

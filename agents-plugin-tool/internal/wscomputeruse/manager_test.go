@@ -245,6 +245,8 @@ func TestCloseConversationDrainsAndReopenWorks(t *testing.T) {
 func TestResolveCachesVersionAndInvalidatesByStatAndConfig(t *testing.T) {
 	h, bin := newFake(t)
 	m := NewManager()
+	// The private executable copy below can cold-start under CI security scans.
+	m.probeTimeout = time.Until(wstestutil.Deadline(t, 0))
 	b, err := m.Resolve(context.Background(), bin, t.TempDir())
 	if err != nil || b.Version != "0.2.1" {
 		t.Fatalf("%+v %v", b, err)
@@ -258,7 +260,8 @@ func TestResolveCachesVersionAndInvalidatesByStatAndConfig(t *testing.T) {
 	}
 	// A second configured value pointing to the same executable invalidates
 	// the cache key without modifying a running test executable.
-	alias := filepath.Join(t.TempDir(), "fake")
+	// Windows resolves executable suffixes even for an absolute symlink.
+	alias := filepath.Join(t.TempDir(), "fake"+filepath.Ext(bin))
 	if err = os.Symlink(bin, alias); err != nil {
 		t.Skipf("symlink unsupported: %v", err)
 	}

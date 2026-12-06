@@ -153,6 +153,9 @@ func TransferClassification(key string) (category, disposition string) {
 
 func transferExcludedKey(key string) bool {
 	switch key {
+	case "dashboard.harness_binary_claude", "dashboard.harness_binary_codex", "dashboard.harness_binary_agy":
+		// Executable selection belongs to this machine.
+		return true
 	case "dashboard.weather_enabled", "dashboard.weather_location_mode", "dashboard.weather_city", "dashboard.weather_coords", "dashboard.weather_provider":
 		return true
 	}

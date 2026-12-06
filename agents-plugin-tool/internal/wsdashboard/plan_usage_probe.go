@@ -182,6 +182,7 @@ func (s *planUsageStore) recordCodexSamplesLocked(entry planUsageEntry, slotID s
 // reprobeCodexSlotBypassDebounce immediately probes usage for slotID's home,
 // bypassing the 5-second forced debounce, and updates either the active gpt
 // snapshot or the inactive slot's preview snapshot.
+// Retained name check: codex is the persisted account-slot and history harness key.
 func (s *planUsageStore) reprobeCodexSlotBypassDebounce(ctx context.Context, slotID string) bool {
 	if s == nil {
 		return false
@@ -344,6 +345,7 @@ func setCodexOAuthHeaders(req *http.Request, creds codexAuthCredentials) {
 	req.Header.Set("originator", "codex_cli_rs")
 }
 
+// Retained name check: CODEX_HOME and .codex select the external provider credential file.
 func (s *planUsageStore) queryCodex(ctx context.Context) (planUsageEntry, error) {
 	return s.queryCodexForDir(ctx, s.configHome("CODEX_HOME", ".codex"))
 }

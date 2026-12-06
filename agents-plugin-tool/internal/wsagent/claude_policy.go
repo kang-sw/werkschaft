@@ -48,6 +48,7 @@ func claudeConnectionPolicy() ConnectionPolicy {
 // initialize presents the CLI's client name.
 func claudeDashboardTraits() wsdashboard.HarnessTraits {
 	return wsdashboard.HarnessTraits{
+		Tier:               &wsdashboard.HUDTierPolicy{ModelsMatch: claudeTierModelsMatch},
 		PushesClaudeUsage:  true,
 		UntaggedRowsNative: true,
 		TerminalTakeover:   true,
@@ -96,4 +97,18 @@ func (ClaudeBackend) checkTerminalSession(string) error { return nil }
 // terminal session resumes under it.
 func (ClaudeBackend) adoptTerminalSession(rec *Record, session string) {
 	rec.SessionID = session
+}
+
+// Only a bare family aliases a response ID; pinned versions stay distinct.
+func claudeTierModelsMatch(a, b string) bool {
+	aliasMatches := func(alias, concrete string) bool {
+		switch alias {
+		case "haiku", "sonnet", "opus":
+		default:
+			return false
+		}
+		suffix, ok := strings.CutPrefix(concrete, "claude-"+alias+"-")
+		return ok && len(suffix) > 0 && suffix[0] >= '0' && suffix[0] <= '9'
+	}
+	return aliasMatches(a, b) || aliasMatches(b, a)
 }

@@ -278,6 +278,7 @@ func TestBuiltinDashboardTraits(t *testing.T) {
 				t.Fatalf("binary projection missing for %s", name)
 			}
 			traits.Binary = nil
+			traits.Tier = nil // Tier policy has independent behavior coverage in TestDashboardTierRegistration.
 			got[name] = traits
 		}
 		if !reflect.DeepEqual(got, want) {

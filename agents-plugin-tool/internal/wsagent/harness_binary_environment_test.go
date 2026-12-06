@@ -35,8 +35,12 @@ func stageStandinBinary(t *testing.T, dir, name string) string {
 		name += ".exe"
 	}
 	dst := filepath.Join(dir, name)
-	if err := os.Link(exe, dst); err == nil {
-		return dst
+	// A Windows hard link shares the running parent image mapping, so it
+	// remains undeletable even after every child has exited.
+	if runtime.GOOS != "windows" {
+		if err := os.Link(exe, dst); err == nil {
+			return dst
+		}
 	}
 	src, err := os.Open(exe)
 	if err != nil {
@@ -185,8 +189,8 @@ func TestBuiltInStartSurfacesChildPathD6(t *testing.T) {
 				spec.Root = t.TempDir()
 				spec.Dir = t.TempDir()
 				spec.MCPSession = &MCPSession{
-					URL: "http://127.0.0.1:1/mcp",
-					Token:    "tok",
+					URL:   "http://127.0.0.1:1/mcp",
+					Token: "tok",
 					Started: func(env []string, _ int) {
 						startedEnv = append([]string(nil), env...)
 					},
@@ -200,6 +204,7 @@ func TestBuiltInStartSurfacesChildPathD6(t *testing.T) {
 				if err != nil {
 					t.Fatalf("ClaudeBackend.Start: %v", err)
 				}
+				t.Cleanup(func() { _ = proc.Close() })
 				childEnv := waitStandinEnv(t, outDir)
 				_ = proc.Close()
 				return startedEnv, childEnv
@@ -216,8 +221,8 @@ func TestBuiltInStartSurfacesChildPathD6(t *testing.T) {
 					Dir:             t.TempDir(),
 					PermissionLevel: PermissionReadOnly,
 					MCPSession: &MCPSession{
-						URL: "http://127.0.0.1:1/mcp",
-						Token:    "tok",
+						URL:   "http://127.0.0.1:1/mcp",
+						Token: "tok",
 						Started: func(env []string, _ int) {
 							startedEnv = append([]string(nil), env...)
 							childEnv = waitStandinEnv(t, outDir)
@@ -251,8 +256,8 @@ func TestBuiltInStartSurfacesChildPathD6(t *testing.T) {
 					Root: t.TempDir(),
 					Dir:  t.TempDir(),
 					MCPSession: &MCPSession{
-						URL: "http://127.0.0.1:1/mcp",
-						Token:    "tok",
+						URL:   "http://127.0.0.1:1/mcp",
+						Token: "tok",
 						Started: func(env []string, _ int) {
 							startedEnv = append([]string(nil), env...)
 							childEnv = waitStandinEnv(t, outDir)

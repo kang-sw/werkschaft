@@ -1,0 +1,122 @@
+const { test, assert, vm, readAssetSource, anchorSrc, boardCssSrc, selectionsSrc, overviewSrc, convSrc, cardsSrc, layoutPhaseSrc, streamViewSrc, railSrc, pillSrc, makeEl, makeTopic, makeBcard, makeFreeCanvasWorld } = require('./board-free-canvas-harness.cjs');
+
+test('9. Uncached card entering via scroll reconciles real height without overlap via rAF RO', () => {
+  const spec = Array.from({ length: 24 }, (_, i) => ({ topic: `t${i}`, height: 320 }));
+  const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
+  const { ctx, nodes, bcol } = w;
+
+  nodes[12].offsetHeight = 900;
+  for (let step = 0; step < 30; step++) {
+    const info = ctx.WsBoardAnchor.windowInfo();
+    if (info.end >= 14 && info.start <= 12) break;
+    bcol.scrollTop += 400;
+    ctx.BoardViewport.invalidate(4, true);
+  }
+  const info = ctx.WsBoardAnchor.windowInfo();
+  assert.ok(info.start <= 12 && info.end >= 14, `cards 12..14 in window: ${info.start}..${info.end}`);
+  assert.ok(info.anchorIdx < 12, `reading card (${info.anchorIdx}) stays above card 12`);
+
+  const pos12Before = info.posOf(nodes[12]);
+  const pos13Before = info.posOf(nodes[13]);
+  const pos14Before = info.posOf(nodes[14]);
+  const dh = 900 - info.heightOf(nodes[12]);
+
+  w.cardRO().fire([
+    { target: nodes[12], borderBoxSize: [{ blockSize: 900 }], contentRect: { height: 900 } },
+    { target: nodes[13], borderBoxSize: [{ blockSize: 320 }], contentRect: { height: 320 } },
+  ]);
+  w.flushRaf();
+
+  const infoAfter = ctx.WsBoardAnchor.windowInfo();
+  assert.equal(infoAfter.heightOf(nodes[12]), 900);
+  assert.equal(infoAfter.posOf(nodes[12]), pos12Before, 'below-ref card 12 keeps its top');
+  assert.equal(infoAfter.posOf(nodes[13]), pos13Before + dh, 'sibling card 13 shifts by exact delta');
+  assert.equal(parseFloat(nodes[13].style.top), pos13Before + dh, 'card 13 is positioned in place');
+  assert.equal(infoAfter.posOf(nodes[14]), pos14Before + dh, 'sibling card 14 shifts by exact delta');
+  for (let i = infoAfter.start; i < infoAfter.end; i++) {
+    const gap = infoAfter.posOf(nodes[i + 1]) - (infoAfter.posOf(nodes[i]) + infoAfter.heightOf(nodes[i]));
+    assert.ok(gap >= 16, `zero overlap between mounted cards ${i} and ${i + 1}: gap=${gap}`);
+  }
+});
+
+test('10. Multi-entry RO batch, tall straddling reading card, duplicate batch entry', () => {
+  const spec = Array.from({ length: 24 }, (_, i) => ({ topic: `m${i}`, height: 320 }));
+  const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
+  const { ctx, nodes, bcol } = w;
+
+  ctx.WsBoardAnchor.select(nodes[12], { smooth: false });
+  const info = ctx.WsBoardAnchor.windowInfo();
+  assert.ok(info.start <= 11 && info.end >= 14);
+  const y12Before = info.posOf(nodes[12]);
+  bcol.scrollTop = y12Before + 120;
+  ctx.BoardViewport.invalidate(4, true);
+  // The 50% line lies in card 13, the anchor.
+  const visBefore = info.posOf(nodes[13]) - bcol.scrollTop;
+  assert.equal(ctx.boardReadingCapture(bcol).key, 't:m13');
+
+  nodes[11].offsetHeight = 900;
+  nodes[12].offsetHeight = 700;
+  nodes[13].offsetHeight = 800;
+
+  w.cardRO().fire([
+    { target: nodes[11], borderBoxSize: [{ blockSize: 900 }], contentRect: { height: 900 } },
+    { target: nodes[12], borderBoxSize: [{ blockSize: 700 }], contentRect: { height: 700 } },
+    { target: nodes[13], borderBoxSize: [{ blockSize: 800 }], contentRect: { height: 800 } },
+    { target: nodes[12], borderBoxSize: [{ blockSize: 700 }], contentRect: { height: 700 } },
+  ]);
+  w.flushRaf();
+
+  const afterBatch = ctx.WsBoardAnchor.windowInfo();
+  assert.equal(afterBatch.posOf(nodes[13]) - bcol.scrollTop, visBefore, 'line card keeps exact visual offset');
+  assert.equal(afterBatch.posOf(nodes[11]) + 900 + 16, afterBatch.posOf(nodes[12]));
+  assert.equal(afterBatch.posOf(nodes[12]) + 700 + 16, afterBatch.posOf(nodes[13]));
+  assert.equal(afterBatch.posOf(nodes[13]) + 800 + 16, afterBatch.posOf(nodes[14]));
+});
+
+test('11. releaseNode({ keepCoords: true }) preserves prefix heights across [data-max] maximize/restore', () => {
+  const spec = Array.from({ length: 20 }, (_, i) => ({
+    topic: `mx${i}`,
+    height: i === 10 ? 2200 : 400,
+  }));
+  const w = makeFreeCanvasWorld(spec, { viewH: 800 });
+  const { ctx, nodes } = w;
+
+  ctx.WsBoardAnchor.select(nodes[10], { smooth: false });
+  const y10 = ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]);
+  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(nodes[10]), 2200);
+
+  ctx.WsBoardAnchor.releaseNode(nodes[10], { keepCoords: true });
+  nodes[10].setAttribute('data-max', '');
+  nodes[10].offsetHeight = 736;
+  assert.equal(nodes[10].style.top, '', 'inline style.top cleared for position: fixed');
+  assert.equal(w.cardRO().observed.has(nodes[10]), false, 'ResizeObserver unobserved while maximized');
+  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]), y10, 'prefix pos preserved across maximize');
+  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(nodes[10]), 2200, 'prefix height preserved across maximize');
+
+  ctx.WsBoardAnchor.settle();
+  assert.equal(ctx.WsBoardAnchor.windowInfo().heightOf(nodes[10]), 2200, 'height not polluted by fixed viewport height');
+
+  nodes[10].removeAttribute('data-max');
+  nodes[10].offsetHeight = 2200;
+  ctx.WsBoardAnchor.settle();
+  assert.equal(ctx.WsBoardAnchor.windowInfo().posOf(nodes[10]), y10, 'restore keeps exact prefix Y');
+  assert.equal(parseFloat(nodes[10].style.top), y10, 'in-place card top restored');
+  assert.equal(w.cardRO().observed.has(nodes[10]), true, 'ResizeObserver re-observed after restore');
+});
+
+test('12. BoardViewport.reset releases cards, drops stale board content, zeroes scroll, keeps the toolbar', () => {
+  const spec = Array.from({ length: 10 }, (_, i) => ({ topic: `r${i}`, height: 350 }));
+  const w = makeFreeCanvasWorld(spec, { viewH: 800, toolbarH: 40 });
+  const { ctx, bcol, board, nodes } = w, bar = ctx.WsCards.toolbar();
+  assert.equal(bcol.hasAttribute('data-board-free'), true);
+  assert.ok(nodes.some(n => n.style.top !== ''), 'mounted cards carry an in-place top');
+  bcol.scrollTop = 900;
+  for (const pass of [1, 2]) { // repeated reset is idempotent
+    ctx.BoardViewport.reset();
+    assert.equal(bcol.hasAttribute('data-board-free'), false);
+    assert.equal(bcol.scrollTop, 0, 'native scroll returns to 0 synchronously ' + pass);
+    assert.ok(nodes.every(n => n.style.top === '' && !n.parentNode && !n.hasAttribute('data-wb-offwindow')));
+    assert.equal(board.style.minHeight, '');
+    assert.ok(board.children.length === 1 && board.firstChild === bar && bar.parentNode === board, 'only the toolbar stays');
+  }
+});

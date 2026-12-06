@@ -78,7 +78,7 @@ func setHostWindows(t *testing.T, on bool) {
 func TestCmdShimArgvUnwrapsTheNpmShim(t *testing.T) {
 	setLookPath(t, func(name string) (string, error) {
 		if name == "node" {
-			return "/path/bin/node", nil
+			return filepath.FromSlash("/path/bin/node"), nil
 		}
 		return "", exec.ErrNotFound
 	})
@@ -93,7 +93,7 @@ func TestCmdShimArgvUnwrapsTheNpmShim(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s beside=%v: %v", name, beside, err)
 			}
-			want := "/path/bin/node"
+			want := filepath.FromSlash("/path/bin/node")
 			if beside {
 				want = filepath.Join(dir, "node.exe")
 			}

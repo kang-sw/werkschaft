@@ -124,6 +124,8 @@ func TestHostedCodexCacheChoices(t *testing.T) {
 const syntheticAgyModels = "Fetching available models...\nfixture-gemini-high\tFixture Gemini (High)\nfixture-gemini-low\tFixture Gemini (Low)\nfixture-gemini-medium\tFixture Gemini (Medium)\nfixture-orchestrator\tFixture Orchestrator\r\nfixture-gemini-xhigh\tFixture Gemini (XHigh)\ninvalid model\tInvalid\n\n"
 
 func TestHostedAgyListingCommandAndEnvironment(t *testing.T) {
+	// Keep live Windows Registry PATH entries out of the synthetic session.
+	setupIsolatedBinaryResolver(t, t.TempDir(), nil)
 	emptyHostedChoices(t)
 	oldListing, oldEnv := runListing, environ
 	t.Cleanup(func() { runListing, environ = oldListing, oldEnv })

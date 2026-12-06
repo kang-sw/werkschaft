@@ -23,7 +23,7 @@ func TestBoardClosingTopicFolds(t *testing.T) {
 	}
 	js := string(data)
 	var src string
-	for _, name := range []string{"openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft"} {
+	for _, name := range []string{"openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "topicSeen", "holdEcho", "morphBoard", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "keepTopicHead", "frameGraft"} {
 		f := regexp.MustCompile(`(?s)\n  function ` + name + `\(.*?\n  \}\n`).FindString(js)
 		if f == "" {
 			t.Fatalf("dashboard.js holds no %s", name)
@@ -40,6 +40,7 @@ function El(tag, cls, attrs, kids, html) {
 }
 El.prototype.hasAttribute = function (k) { return k in this.attrs; };
 El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
+El.prototype.querySelector = function (sel) { return this.querySelectorAll(sel)[0] || null; };
 El.prototype.matches = function () { return false; };
 El.prototype.querySelectorAll = function (sel) {
   var out = [];

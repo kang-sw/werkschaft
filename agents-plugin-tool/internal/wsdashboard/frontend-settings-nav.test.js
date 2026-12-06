@@ -122,5 +122,5 @@ test("legacy profiles routes resolve to execution and dashboard counts only pane
   assert.match(src, /if \(requestedSection === "profiles"\) requestedSection = "execution";/);
   assert.match(src, /if \(name === "profiles"\) name = "execution";/);
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
-  assert.equal(catalog.filter(spec => spec.section === "dashboard" && !spec.surface).length, 11);
+  assert.equal(catalog.filter(spec => spec.section === "dashboard" && !spec.surface).length, 14);
 });

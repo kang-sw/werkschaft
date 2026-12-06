@@ -388,9 +388,15 @@ func TestGitFixtureTemplateCopyIsolation(t *testing.T) {
 	t.Run("sparse-checkout-and-temp-config-path-cache-key", func(t *testing.T) {
 		homeA := t.TempDir()
 		homeB := t.TempDir()
+		// Only the empty test homes participate; an ambient Windows profile
+		// config deliberately makes HOME part of the conservative cache key.
+		t.Setenv("GIT_CONFIG_GLOBAL", "")
+		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		t.Setenv("USERPROFILE", homeA)
 		t.Setenv("HOME", homeA)
 		t.Setenv("XDG_CONFIG_HOME", filepath.Join(homeA, ".config"))
 		k1, ok1 := testGitEnvKey("sparseCheck")
+		t.Setenv("USERPROFILE", homeB)
 		t.Setenv("HOME", homeB)
 		t.Setenv("XDG_CONFIG_HOME", filepath.Join(homeB, ".config"))
 		k2, ok2 := testGitEnvKey("sparseCheck")

@@ -17,6 +17,7 @@ const edit = {
 field.wsc = edit;
 const topic = { value: 'review topic', dispatchEvent() {} };
 const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { context.voiceInput = !context.voiceInputDismissed && !!context.composerVoiceInput; },
+  composerComputerUseIntercept: () => false,
   cexecSend: () => false,
   window: { WsCapsules: { command: () => null } }, ctext: field, cchips: {},
   bselections: [], bmentions: [], wpicks: [], wconsoles: [], voiceInput: false, closeRequests: [], imgs: [], mpend: null,
@@ -33,6 +34,7 @@ const context = vm.createContext({ commitOpenMention() {}, boardPopup: null, com
   queueDraft() {},
   Date, Math, Event
 });
+vm.runInContext(require('./composer-note-source.cjs'), context);
 vm.runInContext(fn('inlineSend') + fn('addPanelMention') + fn('addTicketMention') + fn('sendMessageNow') + fn('sendMessage'), context);
 
 function put(kind, key, anchor, payload) {
