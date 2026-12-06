@@ -68,7 +68,7 @@ When the code's scope is `account` and the client sent `device_ed25519_pub`:
    - `ed25519_pub`: `device_ed25519_pub`
    - `approver`: the code's choice
    - `token_hash`: `""`
-   - `issuer`: `cert:<record_id of this host's newest valid certificate>`
+   - `issuer`: `cert:<record_id of this host's newest valid approver certificate>`
 
    The host posts the certificate to `/v1/account/certs` (201 and 200 are both
    success) before sealing the reply, then synchronizes its roster.
@@ -141,7 +141,7 @@ outside store locks, and one reconcile runs at a time.
 `AccountManager.Recertify(ctx, ed25519Pub)` signs a new certificate for an
 inactive, unrevoked subject. It copies the subject's newest certificate fields
 (`kind`, `subject_id`, `label`, both keys, `approver`, `token_hash`), with
-this host's certificate as issuer. It refuses with these codes:
+this host's newest valid approver certificate as issuer. It refuses with these codes:
 - `revoked_subject`;
 - `subject_active`;
 - `not_approver`, when this host is not an approver;

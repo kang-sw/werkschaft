@@ -111,7 +111,7 @@ func (m *AccountManager) certifyPairingDevice(ctx context.Context, client PairCl
 	if subject, ok := r.Subject(ed); ok && subject.Revoked {
 		return nil, &account.Error{Code: "revoked_subject"}
 	}
-	issuer := ownAccountCert(r, accountPublic(a.ApproverPrivate))
+	issuer := ownApproverAccountCert(r, accountPublic(a.ApproverPrivate))
 	rec := account.Record{Cert: &account.Cert{
 		AccountID: a.AccountID, Kind: "device", SubjectID: account.DeviceID(extra.DeviceEd25519Pub),
 		Label: pairingDeviceLabel(client.DeviceLabel), X25519Pub: base64.RawURLEncoding.EncodeToString(client.DevicePublicKey),

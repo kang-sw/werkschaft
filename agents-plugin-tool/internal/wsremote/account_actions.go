@@ -24,6 +24,24 @@ func ownAccountCert(r *account.Roster, key string) string {
 	}
 	return ""
 }
+
+// ownApproverAccountCert selects the newest valid own certificate that grants
+// approver authority. A newer non-approver certificate may provide the
+// subject's current metadata without being allowed to issue account records.
+func ownApproverAccountCert(r *account.Roster, key string) string {
+	entries := r.Entries(0)
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e.Cert == nil || e.Cert.Ed25519Pub != key || !e.Cert.Approver {
+			continue
+		}
+		if _, exists, err := r.Append(e.SignedRecord); err == nil && exists {
+			id, _ := account.RecordID(e.Record)
+			return id
+		}
+	}
+	return ""
+}
 func (m *AccountManager) PendingEnrollments(ctx context.Context) (out []AccountPendingEnrollment, err error) {
 	m.op.Lock()
 	defer m.op.Unlock()

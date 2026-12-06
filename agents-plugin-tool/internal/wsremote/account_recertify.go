@@ -38,7 +38,7 @@ func (m *AccountManager) Recertify(ctx context.Context, ed25519Pub string) (stat
 			continue
 		}
 		cert := *entries[i].Cert
-		cert.Issuer = "cert:" + ownAccountCert(m.roster, accountPublic(a.ApproverPrivate))
+		cert.Issuer = "cert:" + ownApproverAccountCert(m.roster, accountPublic(a.ApproverPrivate))
 		var signed account.SignedRecord
 		signed, err = account.Sign(a.ApproverPrivate, account.Record{Cert: &cert})
 		if err != nil {
