@@ -202,7 +202,17 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 	var sourceResolver func(string) (string, string, func(), error)
 	if strings.Contains(commands, "src") {
 		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil {
-			sourceResolver = s.panelSourceResolver(key, rec.Root)
+			for _, src := range wswhiteboard.PanelSources(commands) {
+				if !filepath.IsAbs(src) || pathUnder(rec.Root, filepath.Clean(src)) {
+					continue
+				}
+				sourceKey := key
+				if sublead != nil {
+					sourceKey = sublead.callerKey
+				}
+				sourceResolver = s.panelSourceResolver(sourceKey, rec.Root)
+				break
+			}
 		}
 	}
 	var (

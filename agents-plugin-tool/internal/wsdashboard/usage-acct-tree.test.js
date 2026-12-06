@@ -480,3 +480,47 @@ test('Codex reset triggers: multi-slot explicit slot_id (including unprobed noca
   assert.ok(banner && banner.textContent.includes('Codex session expired'));
   s.pop.close();
 });
+
+test('Codex redemption retires a delayed refresh before cache, badge and modal updates', async () => {
+  const available = { slot_id: 'default', available_count: 1, credits: [{ credit_id: 'credit-1', status: 'available', title: 'Bonus Reset' }] };
+  const redeemed = { ...available, available_count: 0, credits: [{ ...available.credits[0], status: 'redeemed' }] };
+  const reply = body => ({ ok: true, json: () => Promise.resolve(body) });
+  let release, hold, consumes = 0;
+  const s = await setup({
+    entries: [{ harness: 'codex', source: 'Codex CLI', asOf: AT, windows: win(55, 42, AT) }],
+    extraFetch(url, options) {
+      if (url.endsWith('/codex-resets/consume')) {
+        consumes++;
+        assert.deepEqual(JSON.parse(options.body), { slot_id: 'default', credit_id: 'credit-1' });
+        return Promise.resolve(reply({ outcome: 'success', resets: redeemed, usage: { entries: [] } }));
+      }
+      if (url.includes('/codex-resets?')) {
+        if (url.includes('refresh=1')) return new Promise(resolve => { release = () => resolve(reply(available)); });
+        return Promise.resolve(reply(available));
+      }
+    }
+  });
+  // Drive the hold-confirm contract directly; request ordering uses explicit promises.
+  s.env.window.WsHoldConfirm = {
+    delegate(body, selector, options) { hold = options; return { destroy() {} }; },
+    isHolding() { return false; }, cancelAll() {}
+  };
+  const trigger = () => nodes(s.pop.el, '.up-rst-btn')[0];
+  trigger().emit('click', { stopPropagation() {} }); await flush();
+  const modal = s.pop.el.querySelector('.up-rm-backdrop');
+  assert.equal(trigger().attributes['data-resets-count'], '1');
+  modal.querySelector('.up-rm-refresh').emit('click');
+  assert.equal(typeof release, 'function', 'old GET is held in flight');
+  const redeem = modal.querySelector('.up-rm-redeem');
+  assert.ok(hold.canStart(redeem));
+  assert.equal(hold.duration, 1500);
+  hold.onConfirm(redeem); await flush();
+  assert.equal(consumes, 1);
+  const freshText = modal.textContent;
+  assert.equal(trigger().attributes['data-resets-count'], undefined);
+  release(); await flush();
+  assert.equal(trigger().attributes['data-resets-count'], undefined, 'old GET cannot restore badge');
+  assert.equal(modal.textContent, freshText, 'old GET cannot repaint redeemed credit');
+  assert.ok(nodes(modal, '.up-rm-redeem').every(b => b.disabled), 'no available redeem action');
+  s.pop.close();
+});
