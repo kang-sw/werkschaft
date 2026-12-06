@@ -214,7 +214,7 @@ export interface TextureSpec {
 export type SignalSpec =
   /** Pulse: 1 on the frame `input` crosses `threshold` in `direction`, else 0. Also defines `<name>_epoch` (crossing count). */
   | { name: string; type: "edge"; input: ExprString; threshold: number; direction?: "rising" | "falling" | "both" }
-  /** 1 for `durationMs` after `trigger` turns truthy (re-arms on each rising edge), else 0. */
+  /** 1 for `durationMs` (finite, > 0, <= 600000) after `trigger` turns truthy (re-arms on each rising edge), else 0. */
   | { name: string; type: "latch"; trigger: ExprString; durationMs: number }
   /** Damped follower of `target`; frequencyHz > 0, damping >= 0 (1 critical, < 1 under-damped). */
   | { name: string; type: "spring"; target: ExprString; frequencyHz: number; damping?: number }
@@ -233,7 +233,7 @@ export interface LifecycleSpec {
   mode?: LifecycleMode;
   /** Required for "interval": 16..600000. */
   intervalMs?: number;
-  /** "on-change" runs when any watched identifier moves by more than epsilon (default 0). */
+  /** "on-change" runs when any watched identifier moves by more than epsilon (finite, >= 0, default 0). */
   watch?: Array<{ var: string; epsilon?: number }>;
   /** False means the pass issues zero draw calls and zero FBO binds this frame. */
   when?: ExprString;
@@ -308,8 +308,11 @@ export type PassSpec =
   | (PassCommon & DrawFields & {
       type: "mesh";
       topology: MeshTopology;
-      /** grid: { cells: [x, y] } 1..255 each; blade/ribbon: { segments } 1..64; sphere: { segments: [lon 3..128, lat 2..64] };
-       *  cylinder: { segments 3..128, caps?: boolean }; points: { count 1..maxMeshInstances }; box/billboard/indexed: none. */
+      /** grid: { cells: [x, y] } 1..255 each; blade/ribbon: { segments } 1..64 (optional, default 1); sphere: { segments: [lon 3..128, lat 2..64] };
+       *  cylinder: { segments 3..128, caps?: boolean }; points: { count 1..maxMeshInstances }; box/billboard/indexed: none.
+       *  These ranges are the canonical vertex cap: validators compute no topology vertex counts. Out-of-range or
+       *  missing required members -> "passes". "budget" covers only indexed vertex count > maxMeshVertices,
+       *  instance count (field or instanceData) > maxMeshInstances, and the persistent-target cap. */
       topologyParams?: Record<string, unknown>;
       /** Instance count 1..maxMeshInstances (default 1; for indexed with instanceData, the data's count). */
       instances?: number;
