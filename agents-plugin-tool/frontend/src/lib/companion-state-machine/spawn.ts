@@ -62,7 +62,8 @@ export function validateSpawn(raw: unknown, catalog: Catalog, warn: Warn, where 
 }
 
 export function validateSpawns(raw: unknown, catalog: Catalog, warn: Warn, where = "spawn"): CompanionSpawn[] {
-  if (!Array.isArray(raw)) throw new Violation(where + " must be an array");
+  if (isRecord(raw)) raw = [raw];
+  if (!Array.isArray(raw)) throw new Violation(where + " must be an object or an array");
   if (raw.length > SPAWN_ENTRIES_MAX) throw new Violation(where + " holds more than " + SPAWN_ENTRIES_MAX + " entries");
   const out: CompanionSpawn[] = [];
   raw.forEach((entry, i) => { const value = validateSpawn(entry, catalog, warn, where + "[" + i + "]"); if (value) out.push(value); });

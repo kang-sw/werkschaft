@@ -32,10 +32,13 @@ test("despawn needs only id; unknown keys strip; intent and step cap is four", (
   const warnings: string[] = [];
   const entry = validateSpawn({ ...base, secret: 1 }, catalog, m => warnings.push(m));
   assert.ok(entry && !("secret" in entry)); assert.equal(warnings.length, 1);
+  for (const raw of [null, 1, "spawn", true]) assert.throws(() => validateSpawns(raw, catalog, () => {}), Violation);
+  assert.equal(validateMixerState({ spawns: base }, catalog).ok, false);
   assert.equal(validateSpawns(Array(4).fill(base), catalog, () => {}).length, 4);
   assert.throws(() => validateSpawns(Array(5).fill(base), catalog, () => {}), Violation);
-  for (const raw of [{ spawn: [base] }, { steps: [{ ms: 10, spawn: [base] }] }]) {
+  for (const raw of [{ spawn: base }, { steps: [{ ms: 10, spawn: base }] }, { spawn: [base] }, { steps: [{ ms: 10, spawn: [base] }] }]) {
     const result = validateIntent(raw, catalog); assert.ok(result.ok && result.intent);
+    assert.deepEqual(result.intent.spawn ?? result.intent.steps?.[0]?.spawn, [read()]);
   }
   for (const raw of [{ spawn: Array(5).fill(base) }, { steps: [{ ms: 1, spawn: Array(5).fill(base) }] }]) assert.equal(validateIntent(raw, catalog).ok, false);
 });

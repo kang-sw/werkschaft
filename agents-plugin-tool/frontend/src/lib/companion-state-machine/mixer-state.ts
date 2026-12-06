@@ -49,7 +49,6 @@ const LAYER_KEYS = new Set([
 const OVERLAY_KEYS = new Set(["id", ...LAYER_KEYS]);
 
 
-
 function makeWarner(warnings: string[]): (message: string) => void {
   let omitted = 1;
   return message => {

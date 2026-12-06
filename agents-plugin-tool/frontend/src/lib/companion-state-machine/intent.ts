@@ -59,7 +59,6 @@ const INTENT_KEYS = new Set(["id", ...BEAT_ID_FIELDS, "gaze", "prop", "durationM
 const STEP_KEYS = new Set(["ms", ...BEAT_ID_FIELDS, "gaze", "prop", "spawn"]);
 
 
-
 type Beat = Omit<CompanionIntentStep, "ms">;
 
 function absent(value: unknown): boolean {

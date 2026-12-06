@@ -125,6 +125,7 @@ export type CompanionIntentStep = {
   clip?: string;
   stage?: string;
   prop?: CompanionProp;
+  /** Input accepts one spawn object or an array; validated output is always an array. */
   spawn?: CompanionSpawn[];
 };
 
@@ -149,6 +150,7 @@ export type CompanionIntent = {
   priority?: number;
   stage?: string;
   prop?: CompanionProp;
+  /** Input accepts one spawn object or an array; validated output is always an array. */
   spawn?: CompanionSpawn[];
   steps?: CompanionIntentStep[];
 };
@@ -289,6 +291,7 @@ export type BuiltinScenario = {
   fx?: string;
   stage?: string;
   prop?: CompanionProp;
+  /** Input accepts one spawn object or an array; validated output is always an array. */
   spawn?: CompanionSpawn[];
   steps?: Array<Partial<CompanionIntentStep> & { ms: number }>;
 };
