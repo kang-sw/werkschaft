@@ -61,94 +61,7 @@ const (
 // leaves out, fetched when the viewer expands it. false when the session is
 // gone or has no board.
 func (src *DashboardSessionSource) ReadTopicHistory(reg wsdashboard.Registration, lang string, names []string, target string) ([]wswhiteboard.TopicFragment, bool) {
-	key := reg.ReplyID + "\x00" + lang
-	agentStamp := func(ids []string) string { return src.BoardAgentStamp(reg.ReplyID, ids) }
-	tickets := func(root string) func(string) (string, bool) {
-		return func(stem string) (string, bool) { return src.ticketDirs.status(root, stem) }
-	}
-	// With dev assets on, the templates change between renders.
-	memo := !wswhiteboard.DevAssetsOn()
-	// The fast path keys the board without reading the record's parts or
-	// cloning the board (Snapshot marshals the whole board twice).
-	if memo && target == "" {
-		if root, board, ok := src.peekHistoryBoard(reg); ok {
-			if frags, hit := src.history.lookup(key, board, names, tickets(root), src.historyImageSrc(root, reg.ReplyID), agentStamp); hit {
-				return frags, true
-			}
-		}
-	}
-	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadFull, true, false)
-	if !ok || err != nil || record.Whiteboard == nil {
-		return nil, false
-	}
-	if target != "" {
-		name, found := record.Whiteboard.TargetTopic(target)
-		if !found {
-			return nil, true
-		}
-		names = []string{name}
-	}
-	board := topicHistoryBoard(record.Root, record.boardInstance, record.boardRevision, record.boardHeld)
-	imageSrc := src.historyImageSrc(record.Root, reg.ReplyID)
-	if memo && target != "" {
-		if frags, hit := src.history.lookup(key, board, names, tickets(record.Root), imageSrc, agentStamp); hit {
-			return frags, true
-		}
-	}
-	resolver := &recordedTickets{status: tickets(record.Root), seen: map[string]ticketDep{}}
-	in := servedViewInput(record, reg.ReplyID)
-	in.Tickets = resolver
-	agents := src.boardAgents(reg.ReplyID)
-	in.Agents = agents
-	var used *[]imageDep
-	in.ImageSrc = func(path string) string {
-		s := imageSrc(path)
-		if used != nil {
-			*used = append(*used, imageDep{path: path, src: s})
-		}
-		return s
-	}
-	view := wswhiteboard.BuildView(record.Whiteboard, in)
-	view.Lang = lang
-	prev := src.history.built(key)
-	rendered := map[string]topicHistoryEntry{}
-	var reuse wswhiteboard.FragmentReuse
-	if memo {
-		reuse = func(name, revision string, render func() (template.HTML, error)) (template.HTML, error) {
-			if prev != nil {
-				if old, found := prev.topics[name]; found && old.revision == revision && imagesCurrent(old.images, imageSrc) {
-					rendered[name] = old
-					return old.html, nil
-				}
-			}
-			var deps []imageDep
-			used = &deps
-			html, err := render()
-			used = nil
-			src.history.rendered(name)
-			if err == nil {
-				rendered[name] = topicHistoryEntry{revision: revision, html: html, images: deps}
-			}
-			return html, err
-		}
-	}
-	topics, err := wswhiteboard.RenderTopicFragmentsReuse(view, names, reuse)
-	if err != nil {
-		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
-		return nil, false
-	}
-	if memo {
-		known := make(map[string]bool, len(view.Topics)+len(view.DeferredTopics))
-		for _, t := range view.Topics {
-			known[t.Name] = true
-		}
-		for _, t := range view.DeferredTopics {
-			known[t.Name] = true
-		}
-		ids, stamp := agents.captured()
-		src.history.store(key, board, resolver.seen, known, rendered, ids, stamp)
-	}
-	return topics, true
+	return src.readTopicRequest(reg, lang, topicReadRequest{Mode: "full", Names: names, Target: target})
 }
 
 // topicHistoryBoard keys the board a history render reads: its root, the
@@ -210,6 +123,7 @@ func (src *DashboardSessionSource) historyImageSrc(root, replyID string) func(st
 }
 
 type topicHistoryMemo struct {
+	topicFlightSet
 	mu    sync.Mutex
 	views map[string]*topicHistoryView
 	tick  uint64
