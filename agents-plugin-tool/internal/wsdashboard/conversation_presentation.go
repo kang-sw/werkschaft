@@ -225,7 +225,7 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 			case "recap":
 				row.Text = firstEffectLine(effect.After)
 			case "payload":
-				row.PreviewHTML = whiteboardPanelPreview(effect.After, e.Lang, e.References)
+				row.PreviewHTML = whiteboardPanelPreview(effect.After, e.Lang, e.referenceLookup(effect.After))
 			}
 		case "item":
 			row := effectRow(topic, "item", strconv.Itoa(effect.ID))
@@ -254,9 +254,9 @@ func (e ConvEntry) WhiteboardCard() conversationEffectCard {
 		for j := range card.Topics[i].Rows {
 			row := &card.Topics[i].Rows[j]
 			if row.Kind == "log" {
-				row.TextHTML = renderConversationLogMarkdown(row.Text, e.References)
+				row.TextHTML = renderConversationLogMarkdown(row.Text, e.referenceLookup(row.Text))
 			} else {
-				refs := wswhiteboard.PrepareReferenceText(row.Text, e.References)
+				refs := wswhiteboard.PrepareReferenceText(row.Text, e.referenceLookup(row.Text))
 				row.TextHTML = refs.HTML(template.HTMLEscapeString(refs.Source))
 			}
 		}

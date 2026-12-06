@@ -38,7 +38,7 @@ func selectTopicFacts(f topicFacts, entries []Entry) topicFacts {
 // projectedReferences resolves eN tokens from the bounded render inputs. The
 // base lookup already holds all item/topic/panel identities; arbitrary older
 // entry targets use the independent generation-bound point lookup.
-func (p *BoardDisplayProjection) projectedReferences(board State, in ViewInput) ReferenceLookup {
+func (p *BoardDisplayProjection) projectedReferences(board State, in ViewInput, sources ...string) ReferenceLookup {
 	refs := make(ReferenceLookup, len(p.references))
 	for k, v := range p.references {
 		refs[k] = v
@@ -61,6 +61,9 @@ func (p *BoardDisplayProjection) projectedReferences(board State, in ViewInput) 
 			}
 			source = source[used:]
 		}
+	}
+	for _, source := range sources {
+		scan(source)
 	}
 	// Includes selected extra rows and all non-entry text (items, auxiliary
 	// panels, close results), so a later explicit reveal also keeps references.

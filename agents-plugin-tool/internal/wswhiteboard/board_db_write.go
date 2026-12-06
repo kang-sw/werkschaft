@@ -11,6 +11,7 @@ import (
 
 // State returns a detached copy of the complete in-memory board.
 func (b *BoardDB) Snapshot() (*State, uint64) {
+	b.observe("state-snapshot")
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.ensureFullLocked(); err != nil {

@@ -32,6 +32,7 @@ func (b *BoardDB) HeldIDs() []int {
 // SnapshotWithHolds returns a detached State copy, current board revision, and
 // sorted held open item IDs under a single lock acquisition.
 func (b *BoardDB) SnapshotWithHolds() (*State, uint64, []int) {
+	b.observe("state-snapshot")
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.ensureFullLocked(); err != nil {

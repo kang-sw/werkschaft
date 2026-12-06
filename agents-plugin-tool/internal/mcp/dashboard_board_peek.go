@@ -11,7 +11,7 @@ var _ wsdashboard.BoardQuerySource = (*DashboardSessionSource)(nil)
 // the session's board, read without renewing its idle lease, queried in the
 // whiteboard.query grammar without user-hold annotations. It writes nothing.
 func (src *DashboardSessionSource) QueryBoard(reg wsdashboard.Registration, payload any) (string, bool, []string, error) {
-	_, _, record, ok, err := src.lookupRecordWithActivity(reg, false, false)
+	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadFull, false, false)
 	if err != nil {
 		return "", false, nil, err
 	}

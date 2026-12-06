@@ -77,7 +77,7 @@ func (src *DashboardSessionSource) ReadTopicHistory(reg wsdashboard.Registration
 			}
 		}
 	}
-	_, _, record, ok, err := src.lookupRecord(reg)
+	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadFull, true, false)
 	if !ok || err != nil || record.Whiteboard == nil {
 		return nil, false
 	}

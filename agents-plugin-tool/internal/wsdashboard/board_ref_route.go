@@ -9,8 +9,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
-// Reference previews read only an existing shared page snapshot. In particular,
-// do not call cache.get here: a hover must never trigger a store refresh.
+// Reference previews use an existing shared page projection. Historical entry
+// previews may point-read an ID; a hover never triggers a page/store refresh.
 func (d *Daemon) handleBoardRef(w http.ResponseWriter, r *http.Request, replyID string) {
 	if !readMethod(w, r) {
 		return
@@ -54,10 +54,15 @@ func (d *Daemon) handleBoardRef(w http.ResponseWriter, r *http.Request, replyID 
 	}
 	reads, _ := page.r.reads.(*sessionReads)
 	var ref wswhiteboard.Reference
+	var resolve func(string) wswhiteboard.ReferenceLookup
 	if page.r.ok && reads != nil {
 		ref = reads.page.References[lookupKey]
+		resolve = reads.page.ResolveReferences
 	}
 	page.mu.Unlock()
+	if ref.Anchor == "" && strings.HasPrefix(lookupKey, "e:") && resolve != nil {
+		ref = resolve(entryReferenceToken(lookupKey))[lookupKey]
+	}
 	if ref.Anchor == "" {
 		http.NotFound(w, r)
 		return
