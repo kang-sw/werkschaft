@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3944006722f1f149
 sage-review-completeness-reviewed: 3944006722f1f149
+completed: 2026-12-06
 ---
 
 # Harness CLI (Claude, Codex, AgY) Heuristic Binary Discovery and Settings Picker UI
@@ -197,6 +198,31 @@ The directory lists in steps 3-4 are best-effort probes, verified by fixture tes
   - `TestCommonCodeHasNoHarnessNameBranch` green.
   - `GOOS=windows go vet ./...` green.
 
+
+### Result (0f1bbed63) - 2026-12-06
+
+Implemented in `95a8b628e`, with integration/review corrections in `3f981c57f` and `0f1bbed63`.
+
+- Added the shared bounded TTL resolver, native zero-subprocess Windows Registry reader, canonical candidate deduplication, strict missing-override behavior, PATHEXT validation, Auto-equivalent recommendation, and shared Node fallback.
+- Unified built-in launch, one-shot, hosted choices, support availability, live identity/version tracking, account auth/slot sign-in, and AgY usage resolution through registration metadata and dashboard trait callbacks. Existing cmd/ws-mcp callback wiring already delegates through these updated paths.
+- Final global-only keys are `dashboard.harness_binary_claude`, `dashboard.harness_binary_codex`, and `dashboard.harness_binary_agy`; empty means Auto. Existing dashboard manifest/catalog schemas are reused, and generic manifest registry loading derives the entries without new harness-name branches.
+- Added key-owned validation and write invalidation, including no-op saves, Settings catalog and MCP writers. External override changes refresh at TTL expiry; support and in-flight picker caches reject stale generations.
+- Added additive status/select/rescan APIs. Status never launches version probes; explicit Rescan caches probe results by live file identity. A valid shim without Node can be saved and reports its interpreter error until Node becomes available.
+- Fixed a verification-discovered D6 bug: a filtered environment lacking PATH now inherits only daemon PATH before prepending the selected binary directory; explicit empty PATH stays explicit and unrelated daemon variables are excluded.
+
+Compatibility: T0, as planned in D5. Overrides remain generic string-map entries (`internal/wsconfig/config.go:44`); single-key read/modify/write preserves other keys (`resolver.go:340-365`) and the locked writer retains raw config members (`config.go:849-865`). No manifest schema fields were added. Old binaries ignore the new keys and keep them on unrelated scalar writes; new binaries treat absent keys as Auto. Account JSON additions preserve existing fields and support response shape.
+
+Verification:
+- Full requested race command was run: `env -u WS_MCP_NAMESPACE go test -race ./internal/wsexec/... ./internal/wsagent/... ./internal/wsconfig/... ./internal/mcp/... ./internal/wsdashboard/... ./internal/wstestutil/...` — FAILED, not claimed green. It exposed the lead PATH fixture, new infinite CSS animations, and AgY child PATH bug, all corrected. It also encountered known unchanged composer VM bootstrap failures and the cumulative default 10-minute package timeout. Lead explicitly directed leaving the unrelated composer tests untouched and completing focused race checks. Full log index: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5bc9667/report-paths/ff703ebc-01-harness-binary-full-race-log.md`.
+- Final focused race command: `env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout=5m -run 'TestHarnessBinary|TestAccountHarnessBinary|TestCmdShim|TestHarnessCommand|TestHarnessStartsGoThroughTheShimUnwrap|TestBuiltInStartSurfacesChildPathD6|TestOneShotLaunchSurfaceChildPathD6|TestAgyHostedChoicesLaunchSurfaceChildPathD6|TestSupport|TestCommonCodeHasNoHarnessNameBranch|TestLeadSpawnRunsUnderAHolder|TestEphemeralPoolCloseReturnsPromptlyOnHangingStart|TestCSSInfiniteAnimationBudget|TestReadWithWordNavServesHarnessBinaryPicker|TestSettingsScriptKeysAreInThePageTable|TestSettingsPageI18n' ./internal/wsagent/... ./internal/mcp/... ./internal/wsdashboard/...` — PASS (41.356s / 4.617s / 13.476s). Includes real writer validation/invalidation, actual child launch environments, Registry Node fixtures, and the original failing launch reproducers.
+- `env -u WS_MCP_NAMESPACE go test -race -count=1 -timeout=5m ./internal/wsexec/... ./internal/wsconfig/...` — PASS (1.310s / 38.183s).
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...` — PASS on final code; Windows-tagged resolver tests also compile.
+- Resolver measurement: cold Discover 10 stats / 1 lookup / 1 Registry read; five warm Discover plus five warm Resolve calls add zero stats/lookups/Registry reads. Eleven absent Windows directories cost eleven stats.
+- Exact-base hygiene check — PASS: all 58 authored code files strictly <40,960 bytes, LF-only, zero added time.Sleep/time.After calls, `git diff --check` clean.
+- Independent exact-base review: initial Important Windows extension-validation finding fixed in `3f981c57f`; subsequent review CLEAN. Final correction review CLEAN over `344f21198955f2069f5fc9166d93cabaf43a53ec..0f1bbed63f5d3328340285804af9c84977777cf3`: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5bc9667/review-paths/93719f76-01-findings.md` (read in full). Earlier reports: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5bc9667/review-paths/391ab7b0-01-findings.md` and `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5bc9667/review-paths/8a4aeb5e-01-findings.md`.
+
+Unresolved feature findings: none. Omitted: repairing unrelated composer baseline tests and repeating the entire timed-out suite, per lead direction; native Windows execution was not available, so injected cross-platform fixtures, Windows-tagged compilation, and Windows vet provide the platform evidence.
+
 ### Phase 2: Settings → Account Option A Binary Picker UI, Onboarding Rescan, 11-Locale i18n, and Visual Verification
 
 **Goal:** Implement the approved Option A Settings → Account binary picker UI, Settings catalog synchronization, Onboarding `다시 탐색` integration, full 11-locale i18n coverage, and Chromium E2E + visual parity verification against the approved mockup.
@@ -223,3 +249,28 @@ The directory lists in steps 3-4 are best-effort probes, verified by fixture tes
   - Missing explicit override displays amber warning with no silent fallback, and `Auto로 복원` restores Auto resolution.
   - Relative/missing custom path is rejected with inline error; valid absolute executable path is accepted.
   - Side-by-side visual capture verification in both **dark** and **light** themes against `ai-docs/assets/mockups/261206/harness-binary-picker/index.html`.
+
+### Result (0f1bbed63) - 2026-12-06
+
+Implemented in `5ee90063d`, with CSS invariant correction in `0f1bbed63`.
+
+- Added the approved always-visible Option A picker to Settings → Account, including unavailable CLI cards, Auto/candidate options with source/recommendation/version, validated custom paths, missing-override warning and Restore Auto, Rescan, and bidirectional Settings catalog synchronization.
+- Added Onboarding Rescan, resolved binary metadata, and distinct missing-override warning with Account deep-link. Progress controls use static busy glyphs plus disabled/localized state to respect the existing infinite-animation budget.
+- Authored pure picker logic and tests in TypeScript and compiled it into the production classic IIFE bundle. Existing classic renderers consume those helpers; generated-asset loading and ordering tests cover built and unbuilt checkouts.
+- Added all labels and catalog descriptions to all 11 locales.
+
+Verification:
+- `npm --prefix agents-plugin-tool/frontend run verify` — PASS: TypeScript checks; 2,019 tests, 2,016 pass, zero fail, three existing skips.
+- `node agents-plugin-tool/frontend/build.mjs --install` and final `node agents-plugin-tool/frontend/build.mjs --check` — PASS, 35 bundles.
+- `node --test agents-plugin-tool/internal/wsdashboard/frontend-harness-binary-picker.test.js agents-plugin-tool/internal/wsdashboard/frontend-settings-search.test.js` — PASS, 14/14.
+- `go -C agents-plugin-tool test ./internal/wsi18n/...` — PASS, all 11 locales; Settings page key parity and catalog/manifest tests also PASS.
+- `WS_REQUIRE_FRONTEND_BUILD=1 WS_PLAYWRIGHT_MODULE=/Users/kang-sw/.npm/_npx/e41f203b7505f1fb/node_modules/playwright go test -v -run 'TestHarnessBinaryPickerBrowser|TestReadWithWordNavServesHarnessBinaryPicker|TestHarnessBinaryPickerShipsInSettingsBundle|TestGeneratedAssetEmbedSmoke' ./internal/wsdashboard` (cwd agents-plugin-tool) — PASS. Chromium exercises real daemon HTML/CSS/JS with deterministic account/support API fixtures: candidate selection, catalog sync, rescan/new availability, missing override/Restore Auto, invalid custom paths, and Onboarding deep-link. Real persistence and shared writer validation are covered separately by Go backend tests.
+- CSS infinite-animation invariant and its rejection test — PASS after correction; Chromium recaptured after correction, zero unexpected console/page errors.
+- Visual reference source: `ai-docs/assets/mockups/261206/harness-binary-picker/index.html`. Side-by-side comparisons of rendered reference captures:
+  - compared `/Users/kang-sw/.cache/ws@kang-sw-devenv/dashboard/slots/agy/agy-2b0b7a68/.gemini/antigravity-cli/brain/4bca17bb-1eb1-4363-8512-c8b86c022beb/scratch/visual-verify/live-settings-dark.png` vs `/Users/kang-sw/.cache/ws@kang-sw-devenv/dashboard/slots/agy/agy-2b0b7a68/.gemini/antigravity-cli/brain/4bca17bb-1eb1-4363-8512-c8b86c022beb/scratch/visual-verify/mockup-settings-dark.png`: match.
+  - compared `/Users/kang-sw/.cache/ws@kang-sw-devenv/dashboard/slots/agy/agy-2b0b7a68/.gemini/antigravity-cli/brain/4bca17bb-1eb1-4363-8512-c8b86c022beb/scratch/visual-verify/live-settings-light.png` vs `/Users/kang-sw/.cache/ws@kang-sw-devenv/dashboard/slots/agy/agy-2b0b7a68/.gemini/antigravity-cli/brain/4bca17bb-1eb1-4363-8512-c8b86c022beb/scratch/visual-verify/mockup-settings-light.png`: match.
+  - compared `/Users/kang-sw/.cache/ws@kang-sw-devenv/dashboard/slots/agy/agy-2b0b7a68/.gemini/antigravity-cli/brain/4bca17bb-1eb1-4363-8512-c8b86c022beb/scratch/visual-verify/live-onboarding-dark.png` vs `/Users/kang-sw/.cache/ws@kang-sw-devenv/dashboard/slots/agy/agy-2b0b7a68/.gemini/antigravity-cli/brain/4bca17bb-1eb1-4363-8512-c8b86c022beb/scratch/visual-verify/mockup-onboarding-dark.png`: match.
+  - compared `/Users/kang-sw/.cache/ws@kang-sw-devenv/dashboard/slots/agy/agy-2b0b7a68/.gemini/antigravity-cli/brain/4bca17bb-1eb1-4363-8512-c8b86c022beb/scratch/visual-verify/live-onboarding-light.png` vs `/Users/kang-sw/.cache/ws@kang-sw-devenv/dashboard/slots/agy/agy-2b0b7a68/.gemini/antigravity-cli/brain/4bca17bb-1eb1-4363-8512-c8b86c022beb/scratch/visual-verify/mockup-onboarding-light.png`: match.
+- Final independent review CLEAN: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@e5bc9667/review-paths/93719f76-01-findings.md`.
+
+Unresolved feature findings: none. Omitted: unrelated pre-existing composer/voice/Pi mock failures were not changed; the full-suite limitation is recorded in Phase 1. Screenshot artifacts remain in the named scratch directory. No merge, push, or worktree release was performed.

@@ -1,0 +1,134 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestDoTracePolicy(t *testing.T) {
+	s, key := doTestServer(t)
+	for _, value := range []string{"null", "false", "0", `""`, "[]", "{}", "42"} {
+		for _, flag := range []any{nil, false, true} {
+			args := map[string]any{"session_key": key, "code": "ws.doc({tool:'do'}); return " + value + ";"}
+			if flag != nil {
+				args["trace"] = flag
+			}
+			resp := s.callTool(context.Background(), doRequest(json.RawMessage("1"), "do", args, nil))
+			text := doResponseText(resp)
+			if responseIsError(resp) || strings.Contains(text, "--- trace (") != (flag == true) {
+				t.Fatalf("value=%s trace=%v: %s", value, flag, text)
+			}
+			got, _, _ := strings.Cut(text, "\n\n--- trace (")
+			if got != value {
+				t.Fatalf("value=%s got=%s", value, got)
+			}
+			if flag == true && !strings.Contains(text, "L1 doc ok") {
+				t.Fatal(text)
+			}
+		}
+	}
+	for _, code := range []string{
+		"ws.doc({tool:'do'});",
+		"ws.doc({tool:'do'}); return undefined;",
+		"throw new Error('failure');",
+		"ws.missing(); return 1;",
+		"try { ws.todo.check({key:'missing-trace-policy',status:'done'}); } catch(e) {} return 1;",
+	} {
+		text := doResponseText(runDo(t, s, key, code))
+		if !strings.Contains(text, "--- trace (") {
+			t.Fatalf("%s: %s", code, text)
+		}
+	}
+}
+
+func TestDoTraceSchemaAndDoc(t *testing.T) {
+	schema := toolInputSchema("do")
+	prop := catalogSchemaMap(schema["properties"].(map[string]any)["trace"])
+	if prop["type"] != "boolean" {
+		t.Fatalf("trace schema: %#v", prop)
+	}
+	for _, required := range schemaStringList(schema["required"]) {
+		if required == "trace" {
+			t.Fatal("trace must be optional")
+		}
+	}
+	for _, tool := range tools() {
+		if tool["name"] != "do" {
+			continue
+		}
+		detail, ok := ToolCatalogDetailForTool(tool, BriefCatalogOptions{})
+		if !ok || !strings.Contains(detail.Signature, "trace?: boolean") {
+			t.Fatalf("doc: %+v", detail)
+		}
+		return
+	}
+	t.Fatal("do missing from tools/list definitions")
+}
+
+func TestDoTraceRetainsConfigWarnings(t *testing.T) {
+	s, root, key := manifestServer(t)
+	t.Cleanup(s.Close)
+	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
+	for _, format := range []string{"json", "text"} {
+		for _, flag := range []any{nil, false} {
+			args := map[string]any{"session_key": key, "code": "ws.config.get({key:'acme.limit',format:'" + format + "'}); return 1;"}
+			if flag != nil {
+				args["trace"] = flag
+			}
+			resp := s.callTool(context.Background(), doRequest(json.RawMessage("1"), "do", args, nil))
+			text := doResponseText(resp)
+			if responseIsError(resp) || !strings.HasPrefix(text, "1\n\n--- trace (1 calls,") || !strings.Contains(text, "using the declared default") || !strings.Contains(text, "lots") {
+				t.Fatalf("format=%s trace=%v: %s", format, flag, text)
+			}
+		}
+	}
+}
+
+func TestDoWarningSummary(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{`{"mode":"resolved-v1","results":[{"warnings":["row fallback"]}]}`, true},
+		{`{"results":[{"warnings":["user data"]}]}`, false},
+		{`{"warnings":["fallback"],"value":1}`, true},
+		{`{"warning":"fallback"}`, true},
+		{`{"diagnostics":[{"message":"fallback"}]}`, true},
+		{"ordinary output\nWarning: fallback", true},
+		{strings.Repeat("ordinary", 100) + "\nwarning: fallback", true},
+		{`{"warnings":[],"warning":"","diagnostics":null}`, false},
+		{`{"value":{"warning":"user data"}}`, false},
+		{`{"value":"Warning: user data"}`, false},
+		{"ordinary warning: user data", false},
+	} {
+		if got := doWarningSummary(response{}, tc.text); (got != "") != tc.want {
+			t.Fatalf("%s: %q", tc.text, got)
+		}
+	}
+	resp := response{Result: map[string]any{"structuredContent": map[string]any{"warnings": []string{"structured warning"}}}}
+	if got := doWarningSummary(resp, "ordinary"); !strings.Contains(got, "structured warning") {
+		t.Fatal(got)
+	}
+}
+
+func TestDoTraceRetainsBulkTextConfigWarnings(t *testing.T) {
+	s, root, key := manifestServer(t)
+	t.Cleanup(s.Close)
+	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
+	for _, flag := range []any{nil, false} {
+		args := map[string]any{"session_key": key, "code": "ws.config.get({keys:['acme.limit'],format:'text'}); return 1;"}
+		if flag != nil {
+			args["trace"] = flag
+		}
+		resp := s.callTool(context.Background(), doRequest(json.RawMessage("1"), "do", args, nil))
+		text := doResponseText(resp)
+		if responseIsError(resp) || !strings.HasPrefix(text, "1\n\n--- trace (1 calls,") || !strings.Contains(text, "using the declared default") || !strings.Contains(text, "lots") {
+			t.Fatalf("trace=%v: %s", flag, text)
+		}
+	}
+	if got := doWarningSummary(response{}, "acme.limit: 3 [scope:builtin] warning: ordinary user data"); got != "" {
+		t.Fatalf("unrelated payload classified: %s", got)
+	}
+}

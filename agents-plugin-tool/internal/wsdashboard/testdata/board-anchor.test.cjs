@@ -148,6 +148,7 @@ function world(spec, opt = {}) {
       return out;
     },
     boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {}, shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, heldSwap: null, raf: [],
+    queueMicrotask(fn) { g.raf.push(fn); },
     requestAnimationFrame(fn) { g.raf.push(fn); return g.raf.length; },
     cancelAnimationFrame(id) { g.raf[id - 1] = () => {}; },
     getComputedStyle: n => { C.d.style++; return { overflowY: n.overflowY || 'visible', paddingTop: '0px' }; },

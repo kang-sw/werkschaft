@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -239,4 +240,57 @@ func TestLinearDocsCustomReleaseBoundary(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", r, err)
 	}
 	requireMergeDiagnostic(t, r, "linear_docs_target", "must_resolve")
+}
+
+// Branch mergeOptions must not turn a committed landing into a staged squash.
+func TestLinearDocsOverridesSquash(t *testing.T) {
+	for _, generic := range []bool{false, true} {
+		t.Run(fmt.Sprint(generic), func(t *testing.T) {
+			root, branch := linearDocsFixture(t)
+			if generic {
+				runGit(t, root, "branch", "-m", branch, "docs")
+				branch = "docs"
+			}
+			target := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "develop")))
+			docsCommit(t, root, "ai-docs/a.md", "one\n")
+			docsCommit(t, root, "ai-docs/a.md", "two\n")
+			sourceTree := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD^{tree}")))
+			runGit(t, root, "config", "branch.develop.mergeOptions", "--squash")
+			r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "develop", linearDocsMessage(), implMergeAcknowledgement{Strategy: "linear_docs"}, nil, mergeSizeGuard{})
+			if err != nil || r.Status != "merged" || r.Commit == target {
+				t.Fatalf("result=%+v err=%v", r, err)
+			}
+			head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+			parents := strings.Fields(string(runGitOutput(t, root, "rev-list", "--parents", "-n", "1", head)))
+			if head != r.Commit || len(parents) != 2 || parents[1] != target {
+				t.Fatalf("head=%s result=%s parents=%v", head, r.Commit, parents)
+			}
+			if tree := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD^{tree}"))); tree != sourceTree {
+				t.Fatalf("tree=%s want=%s", tree, sourceTree)
+			}
+			if status := string(runGitOutput(t, root, "status", "--porcelain")); status != "" {
+				t.Fatalf("landing left staged or dirty files: %s", status)
+			}
+		})
+	}
+}
+
+// Simulate a successful Git invocation that does not advance HEAD.
+type linearDocsUnmovedHead struct{ wsgit.ExecRunner }
+
+func (r linearDocsUnmovedHead) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	if len(args) > 1 && args[0] == "merge" && args[1] == "--ff-only" {
+		return nil, nil
+	}
+	return r.ExecRunner.RunGit(ctx, root, args...)
+}
+
+func TestLinearDocsRejectsUnmovedHead(t *testing.T) {
+	root, branch := linearDocsFixture(t)
+	docsCommit(t, root, "ai-docs/a.md", "one\n")
+	r, err := mergeImplBranch(context.Background(), root, linearDocsUnmovedHead{}, branch, "", linearDocsMessage(), implMergeAcknowledgement{Strategy: "linear_docs"}, nil, mergeSizeGuard{})
+	if err == nil || !strings.Contains(err.Error(), "HEAD mismatch") || r.Status == "merged" || r.BranchDeleted {
+		t.Fatalf("result=%+v err=%v", r, err)
+	}
+	runGit(t, root, "rev-parse", "--verify", branch)
 }

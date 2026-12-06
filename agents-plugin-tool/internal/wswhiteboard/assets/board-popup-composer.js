@@ -92,6 +92,11 @@
     if (key.indexOf("topic:") === 0) {
       if (!kind) kind = "topic";
       if (!topic) topic = key.slice(6);
+    } else if (key.indexOf("panel:") === 0) {
+      var split = key.lastIndexOf(":");
+      if (!kind) kind = "panel";
+      if (!topic) topic = key.slice(6, split);
+      if (!id) id = key.slice(split + 1);
     } else if (key.indexOf("item:") === 0) {
       if (!kind) kind = "item";
       if (!id) id = key.slice(5);
@@ -300,11 +305,11 @@
       var keys = Object.keys(map);
       for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
-        if (k.indexOf("topic:") !== 0) continue;
+        if (k.indexOf("topic:") !== 0 && k.indexOf("panel:") !== 0) continue;
         var e = map[k];
         if (!e.text.trim()) continue;
         out.push({
-          topic: e.topic || k.slice(6),
+          topic: k.indexOf("panel:") === 0 ? e.topic + "#" + e.id : e.topic || k.slice(6),
           note: e.text,
           voiceInput: !!e.voiceInput
         });

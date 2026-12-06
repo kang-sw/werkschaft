@@ -1,10 +1,18 @@
-Optimize the active avatar animation behavior for the user’s goal. Inspect the active catalog and existing state-machine.js, preserve useful behavior, and make focused improvements with bounded deterministic state and cooldowns. Use only catalog asset IDs. Keep handlers under 5ms and script size at most 65,536 bytes. No network, DOM, storage, timers or nested workers are available. Priority is clamped to 1..55; urgent permission/error postures retain authority. Speech is limited to 140 code points.
+Optimize the active avatar animation behavior for the user’s goal. Inspect the active catalog and existing state-machine.js, preserve useful behavior, and make focused improvements with bounded deterministic state and cooldowns. Use only catalog asset IDs. Keep handlers under 5ms and script size at most 65,536 bytes. No network, DOM, storage, timers or nested workers are available. Legacy intent priority is clamped to 1..55 and retains urgent host reactions; legacy speech is limited to 140 code points. An update script owns choreography without those overrides.
 
 Use harness-native file tools to edit state-machine.js directly in the pack directory given below. If absent, start from the self-contained reference port at GET /api/companion/state-machine/reference.js and add "stateMachine": "state-machine.js" to pack.json, preserving other fields. Do not execute pack JavaScript in the daemon. Save triggers Studio SSE -> browser Worker smoke dry-run -> POST /api/companion/studio/state-machine-validation -> <ws-studio-context> last_validation_error. Inspect that feedback and correct failures before reporting completion.
 
-Export onEvent(event, ctx) and tick(dtMs, ctx), returning CompanionIntent or null to fall through to the built-in engine. ctx.builtin supplies Worker-local helpers. Only the following allowlisted metadata is available; payload keys outside each event kind are stripped. No conversation prose, paths, secrets or message text is supplied. Harness/model identifiers are bounded identifiers, scrollVelocity is clamped -100..100, counts are nonnegative, and windowMode defaults to docked.
+Export update(dtMs, events, ctx) for declarative control, preferred over onEvent/tick when both are present. Keep legacy exports for older hosts: an update-only pack degrades to built-ins there. Legacy onEvent(event, ctx) and tick(dtMs, ctx) return CompanionIntent or null to fall through, with Worker-local ctx.builtin helpers. Only the following allowlisted metadata is available; payload keys outside each event kind are stripped. No conversation prose, paths, secrets or message text is supplied. Harness/model identifiers are bounded identifiers, scrollVelocity is clamped -100..100, counts are nonnegative, and windowMode defaults to docked.
 
-Contract (TypeScript notation):
+The update return is a replacement desired state: { base?, overlays?, gaze?, expression?, spawns?, nextTickMs? }. null/undefined holds it without a result message; { fallback: true } temporarily yields to built-ins. The host posts updates at 20 Hz, or a nextTickMs hint clamped to 50..1000, and pauses while hidden/collapsed. Wake carries elapsed dtMs and queued events (at most 32, oldest dropped). Liveness replies occur at 1 Hz. Keep update under 5ms; three strikes or a hard stall ends that script generation.
+
+A layer names clip (catalog Clip V2 or std:motion/<key>), optional section or startSec/endSec, loop, speed (0..4, zero freezes), weight (0..1), crossfadeMs/fadeInMs/fadeOutMs (0..5000), ease (linear|in|out|inOut) and seq. overlays require an id and allow four layers. Unchanged identity (id, clip, section/range, seq) keeps the clock; increment seq to retrigger a finished one-shot. Weight/speed ease over crossfadeMs or 200ms. Named sections run from their mark to the next mark/end; ranged loop:true wraps inside the range. Clip masks/blend modes remain authored. Omitted base delegates to passive selection; base:null uses procedural neutral. Omitted overlays fade out. spawns require id and seq and dedupe by the pair; without a renderer they log diagnostics.
+
+Only update scripts receive new events: alert:fired {urgency,activeCount}, alert:dismissed {activeCount}, alarm:state {armedCount}, messenger:open/close {}, messenger:read {unreadCount}, ui:route_change {routeKind}, ui:focus_change {focused}, session:compacted/streaming {}, mail:sent {}, daemon:reloaded {}, user:message_send {surface}, brain:state {state:work_start|subagent|idle}, session:switch {changed}, clip:mark {clip,mark,timeSec}. Live ui:pointer adds action (hover|click|poke). ui:pointer/scroll are change-only and coalesced per update. ctx adds alerts {activeCount,activeAlarmCount,urgentActive,lastUrgency}, messenger.open, ui {routeKind,focused,visible,away}, and scenery {sceneKind,weatherKind,cloudCover,precipitation,timeOfDayPreset}. These values are enums, booleans or bounded numbers; clip/mark identifiers are timing IDs of at most 64 characters. Marks are limited to four per frame and sixteen per second, and scrub emits none.
+
+ctx.pendingLaptopSwap indicates a pending session appearance. update-only ctx.swapLaptop() requests its atomic accent+variant commit after a clean, clonable return, including hold; thrown/unclonable returns discard the request and stale replies cannot commit a newer switch. Call it on a clip:mark of your choice at the hidden trough. The host also commits when hidden or 1500ms after the first pending switch. Studio records the flag and helper call in its log. ctx.builtin is absent in update; speech/fx/stage remain legacy-only.
+
+Legacy contract (TypeScript notation):
 ```ts
 export type LeadPhase = "thinking" | "tool" | "replying" | "permission" | "error" | "idle";
 export type ToolKind = "none" | "read" | "edit" | "exec" | "search" | "mcp" | "other";
@@ -105,9 +113,12 @@ export type StateMachineContext = {
     clockMs: number;
     timeOfDay: TimeOfDay;
     hover: HoverZone;
+    routeKind?: "board" | "convo" | "overview" | "settings" | "studio" | "other";
+    focused?: boolean; visible?: boolean; away?: boolean;
   };
   messenger: {
     unreadCount: number;
+    open?: boolean;
   };
   catalog: {
     clips: string[];

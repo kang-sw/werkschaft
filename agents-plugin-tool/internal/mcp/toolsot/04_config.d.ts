@@ -3,6 +3,7 @@ declare namespace ws {
   namespace config {
     /**
      * Return the current ws configuration in one read-only view: the resolved config path and per-scope override resolution (session, project, global, builtin) plus the full tuning-knob catalog (each knob's writer, schema-derived field options, allowed/default scope, harness applicability, and current value). Use this to discover every supported config.tune key and its exact write contract. When session_key is supplied, session-scope overrides are included and annotated.
+     * @returnsGo mcp.configListView
      * @tier 2
      * @brief Inspect resolved settings and the tuning catalog, including permitted scopes, current values, writer tools, and harness applicability.
      */
@@ -27,6 +28,7 @@ declare namespace ws {
   namespace config {
     /**
      * Write one ws config knob by key. Call config.list first for each key's value domain, scopes, and harness variance. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only "bare" map re-points bare sizes), and a profile object for worktree.profile.<name>. scope repo writes .ws-workflow/config.json unstaged: add the reported path to your next git.commit. Lead-only.
+     * @returnShape string | { schema_version: number; agents: { tiers?: Record<string, { provider?: string; backend?: string; model?: string; effort?: string; }>; model_aliases?: Record<string, Record<string, { provider?: string; backend?: string; model?: string; effort?: string; }> | null>; }; overrides?: Record<string, string>; structured_overrides?: Record<string, unknown>; legacy_copy?: { source: string; copied_at: string; }; warnings: string[]; }
      * @tier 2
      * @brief Write or reset a setting at its permitted scope; inspect with config.get/config.list; pass structured objects directly.
      */
@@ -64,6 +66,7 @@ declare namespace ws {
   namespace config {
     /**
      * Resolve config keys through session (including parents), project, repo, global and builtin scopes. Supply key or nonempty unique keys. Bulk JSON returns ordered per-key results; errors do not fail siblings. Manifest keys return typed values, falling back to defaults with a warning on invalid values; other keys return strings or unset. Text by default; format=json for structured output.
+     * @returnShape { key: string; value: unknown; scope: string; warnings?: string[] } | { mode: "resolved-v1"; results: ({ key: string; ok: true; value: unknown; scope: string; warnings?: string[] } | { key: string; ok: false; error: { message: string } })[] }
      * @tier 2
      * @brief Read one key or an ordered batch with scope provenance; key and keys are mutually exclusive. Session scope needs a session key.
      * @schemaOneOf [{"not":{"required":["keys"]},"required":["key"]},{"not":{"required":["key"]},"required":["keys"]}]
@@ -95,6 +98,7 @@ declare namespace ws {
   namespace config {
     /**
      * Read-only: resolve a fixed agent tier (small, medium, large, or xlarge) to its {backend, model, effort} under a harness, applying the same fallback chain (harness bucket, then default, then codex) agents.tier/playbook.render use. Reports resolved_from — the bucket that actually answered — so a caller can tell a harness-local hit from a cross-harness fallback. harness defaults to the current session's detected harness (or default when none is detected) when omitted. No session_key required.
+     * @returnsGo mcp.resolveAgentTierResult
      * @tier 1
      * @brief Resolve a tier to backend, model, and effort using the harness's layered fallback.
      */

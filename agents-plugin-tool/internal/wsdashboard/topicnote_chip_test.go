@@ -73,3 +73,18 @@ process.stdout.write(bad.join("\n"));
 		})
 	}
 }
+
+func TestComposerPanelNotesSendWithoutProse(t *testing.T) {
+	runSelectionRuntime(t, "panel notes", `
+liveMode = false;
+window.WsBoardNotes.set("topic:review", {note:"topic"});
+window.WsBoardNotes.set("panel:review:p1", {note:"first"});
+window.WsBoardNotes.set("panel:review:p2", {note:"second"});
+check("independent panel projections", topicNotes().map(function(n){return n.topic;}), ["review","review#p1","review#p2"]);
+clearTopicNote("review#p1");
+check("clear only one panel", topicNotes().map(function(n){return n.topic;}), ["review","review#p2"]);
+sendMessageNow();
+check("empty composer sends notes and clears store", [bodies.length,bodies[0].topics,topicNotes()], [1,[{topic:"review",note:"topic"},{topic:"review#p2",note:"second"}],[]]);
+process.stdout.write(bad.join("\n"));
+`)
+}

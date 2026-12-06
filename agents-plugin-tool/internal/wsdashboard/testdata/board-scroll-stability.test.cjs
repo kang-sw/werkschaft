@@ -136,6 +136,7 @@ function world(count, viewH = 800) {
     sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     setTimeout(fn, ms) { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
+    queueMicrotask(fn) { rafs.push(fn); },
     requestAnimationFrame(fn) { rafs.push(fn); return rafs.length; }, cancelAnimationFrame() {},
     getComputedStyle: n => ({ overflowY: n.overflowY || 'visible', paddingTop: '0px' }),
     unmountFrames() {}, mountFrames() {}, mountFramesPaced() {}, readAnswers: () => ({}), writeAnswers() {}, frameHeights: () => ({}),

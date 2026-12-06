@@ -15,6 +15,11 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
+type compactJSONResult struct {
+	wsagent.CompactResult
+	Warnings []string `json:"warnings,omitempty"`
+}
+
 func isCompactionKey(key string) bool { _, ok := wsconfig.CompactionDefaults[key]; return ok }
 func isCompactionTuneKey(key string) bool {
 	if isCompactionKey(key) {
@@ -417,10 +422,7 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 		}
 	}
 	if wantsJSON(args) {
-		return toolJSONResponse(id, struct {
-			wsagent.CompactResult
-			Warnings []string `json:"warnings,omitempty"`
-		}{out, warnings}, nil)
+		return toolJSONResponse(id, compactJSONResult{out, warnings}, nil)
 	}
 	text := fmt.Sprintf("%s: %s", out.Status, out.Reason)
 	if agendaNote != "" {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // fakeLiveHost is a dashboard daemon hosting the server: it records what
@@ -287,6 +288,29 @@ func TestHostedLiveUnservedDirStaysDirect(t *testing.T) {
 	f := newLiveFixture(t, true)
 	registerDashboardServerCleanup(t, f.server)
 	fastLive(t, 5*time.Millisecond)
+	// countWrites observes write entry. Join in-flight timer effects before
+	// TempDir cleanup so a direct snapshot cannot finish inside RemoveAll.
+	t.Cleanup(func() {
+		f.server.live.mu.Lock()
+		var sessions []*liveSession
+		for _, session := range f.server.live.sessions {
+			sessions = append(sessions, session)
+		}
+		f.server.live.mu.Unlock()
+		f.server.Close()
+		for _, session := range sessions {
+			session.mu.Lock()
+			var pending []<-chan struct{}
+			for _, done := range session.effects {
+				pending = append(pending, done)
+			}
+			session.mu.Unlock()
+			for _, done := range pending {
+				wstestutil.WaitSignal(t, "direct snapshot effect completion", done)
+			}
+		}
+		joinDashboardNudges(t, f.server)
+	})
 	f.server.live.host = &fakeLiveHost{serve: false}
 	writes := countWrites(t)
 	intake(t, f.server, f.keyA, map[string]any{"kind": "turn_start"})

@@ -225,7 +225,16 @@ func TestCompanionStudioPromptNavigation(t *testing.T) {
 			t.Errorf("missing directive %s", action)
 		}
 	}
-	for _, id := range []string{"lead_thinking", "lead_tool", "lead_replying", "lead_idle", "approval", "error", "turn_done", "subagent_spawn", "subagent_return", "unread_mail", "other_done", "scroll", "hover", "window_mode", "morning", "afternoon", "evening", "night"} {
+	for _, id := range []string{
+		"lead_thinking", "lead_tool", "lead_replying", "lead_idle", "approval", "error", "turn_done",
+		"subagent_spawn", "subagent_return", "unread_mail", "other_done", "scroll", "hover", "window_mode",
+		"morning", "afternoon", "evening", "night",
+		"voice_on", "voice_transcribing", "voice_off", "typing_on", "typing_off",
+		"brain_working", "brain_waiting_subagent", "brain_bg_job", "brain_idle",
+		"alert_fired", "alert_dismissed", "alarm_state", "messenger_open", "messenger_close", "messenger_read",
+		"route_change", "focus_change", "session_compacted", "session_streaming", "mail_sent", "daemon_reloaded",
+		"message_send", "brain_state", "session_switch", "clip_mark",
+	} {
 		if !strings.Contains(companionStudioPrompt, id) {
 			t.Errorf("missing canonical preset %s", id)
 		}

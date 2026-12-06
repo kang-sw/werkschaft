@@ -195,7 +195,7 @@
             cb.onTranscript({ text: text });
             if (mpend && ta === mnote) mpend.voiceInput = true;
             var target = boardPopup && boardPopup.currentTarget();
-            if (target && /^(item|topic):/.test(target.key) && window.WsBoardNotes) {
+            if (target && /^(item|topic|panel):/.test(target.key) && window.WsBoardNotes) {
               window.WsBoardNotes.setVoiceInput(target.key, true);
             }
             noteVoiceInputCommitted();

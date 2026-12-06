@@ -64,6 +64,7 @@ function loadController(heights, opts = {}) {
   const ctx = vm.createContext({
     Math, Map, Set, WeakMap, WeakSet, Array, Object, Number, Date, isFinite, isNaN, parseFloat,
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {},
+    queueMicrotask(fn) { rafs.push(fn); },
     requestAnimationFrame(fn) { rafs.push(fn); return rafs.length; },
     cancelAnimationFrame() {},
     getComputedStyle() { return { overflowY: 'auto', paddingTop: '0px' }; },

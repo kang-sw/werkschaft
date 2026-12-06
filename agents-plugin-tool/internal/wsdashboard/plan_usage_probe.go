@@ -186,16 +186,21 @@ func (s *planUsageStore) reprobeCodexSlotBypassDebounce(ctx context.Context, slo
 	if s == nil {
 		return false
 	}
-	_, configDir, err := s.resolveCodexSlotHome(slotID)
-	if err != nil {
-		return false
-	}
 	s.queryMu.Lock()
 	defer s.queryMu.Unlock()
+	s.mu.Lock()
+	_, configDir, err := s.resolveCodexSlotHome(slotID)
+	creds, authErr := s.loadCodexAuthCredentials(configDir)
+	generation := s.detectGeneration
+	closed := s.closed
+	s.mu.Unlock()
+	if closed || err != nil || authErr != "" {
+		return false
+	}
 
 	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	entry, err := s.queryCodexForDir(probeCtx, configDir)
+	entry, err := s.queryCodexWithCredentials(probeCtx, creds)
 	if err != nil {
 		return false
 	}
@@ -206,7 +211,12 @@ func (s *planUsageStore) reprobeCodexSlotBypassDebounce(ctx context.Context, slo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	// Slot invalidation and publication share mu: an old response must never
+	// resurrect a removed preview or append samples for its replacement.
+	_, currentDir, slotErr := s.resolveCodexSlotHome(slotID)
+	currentCreds, currentAuthErr := s.loadCodexAuthCredentials(currentDir)
+	if s.closed || generation != s.detectGeneration || slotErr != nil ||
+		currentDir != configDir || currentAuthErr != "" || currentCreds.MatchToken != creds.MatchToken {
 		return false
 	}
 	activeSlot := s.gptSlotID
@@ -343,6 +353,10 @@ func (s *planUsageStore) queryCodexForDir(ctx context.Context, configDir string)
 	if errCode != "" {
 		return planUsageEntry{}, errPlanUsage
 	}
+	return s.queryCodexWithCredentials(ctx, creds)
+}
+
+func (s *planUsageStore) queryCodexWithCredentials(ctx context.Context, creds codexAuthCredentials) (planUsageEntry, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.usageURL, nil)
 	if err != nil {
 		return planUsageEntry{}, errPlanUsage

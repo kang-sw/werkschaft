@@ -136,6 +136,9 @@ short confirmations or single-line answers):
   the bundled launch below. Hosted launches pass `authority: "workdir-write"`
   explicitly on both `agent.spawn_playbook` and its `agent.spawn` fallback;
   native subagents use the host's write-capable permissions for the checkout.
+- Reader-facing prose (release notes, guides, announcements, tutorials) →
+  `prose-writer[:<size>]` via the same bundled launch and write authority.
+  Keep code, tests, and mechanical edits on implementation playbooks.
 
 - Direct search for a known target. For scoped questions that benefit from an
   independent read, use

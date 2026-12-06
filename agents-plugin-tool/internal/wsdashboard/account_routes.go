@@ -44,8 +44,8 @@ type accountStatus struct {
 	HarnessAuth    []harnessAuthSnapshot               `json:"harness_auth,omitempty"`
 	Conversations  []AccountSlotConversation           `json:"conversations,omitempty"`
 	// Retained name check: /api/account/status JSON members for managed Pi runtime and ephemeral PTY login (TestPiAccountStatusAndRuntimeRoutes).
-	PiRuntime      *piRuntimeStatusView                `json:"pi_runtime,omitempty"`
-	PiLogin        *piLoginStatus                      `json:"pi_login,omitempty"`
+	PiRuntime *piRuntimeStatusView `json:"pi_runtime,omitempty"`
+	PiLogin   *piLoginStatus       `json:"pi_login,omitempty"`
 }
 
 func accountError(w http.ResponseWriter, status int, code string) {
@@ -110,6 +110,9 @@ func (d *Daemon) handleAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch action {
+	case "harness-binary/select", "harness-binary/rescan":
+		d.handleAccountHarnessBinary(w, r, action)
+		return
 	case "slots/add":
 		d.handleAccountSlotsAdd(w, r)
 		return
@@ -131,7 +134,7 @@ func (d *Daemon) handleAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	store, ok := d.credentials.(browserCredentialStore)
 	if !ok {
-		if action == "status" && (d.accountSlots != nil || d.planUsage != nil || d.piRuntime != nil) {
+		if action == "status" && (d.accountSlots != nil || d.planUsage != nil || d.piRuntime != nil || len(d.harnesses) > 0) {
 			d.handleAccountStatus(w, r, nil)
 			return
 		}

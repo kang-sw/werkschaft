@@ -348,7 +348,8 @@ test("reference script inlines the built-in table verbatim", async () => {
   assert.ok(Buffer.byteLength(src) < 40960, "reference.js stays under 40,960 bytes");
   assert.equal(/<\/script/i.test(src), false);
   assert.equal(/^\s*import\s/m.test(src), false, "no imports");
-  assert.equal(src.includes("ctx.builtin"), false, "no ctx.builtin dependency");
+  const code = src.replace(/^\s*\/\/.*$/gm, "");
+  assert.equal(code.includes("ctx.builtin"), false, "no ctx.builtin dependency");
 });
 
 test("reference script matches the built-in engine over every event kind and cooldown window", async () => {

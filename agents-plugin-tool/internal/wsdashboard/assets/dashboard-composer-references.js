@@ -60,8 +60,12 @@
     }).filter(function (c) { return c.lines.length; });
   }
   // Topic identity stays in the store even while its board card is unmounted.
+  function boardNoteKey(name) {
+    var match = /^(.*)#(p[0-9]+)$/.exec(name);
+    return match ? "panel:" + match[1] + ":" + match[2] : "topic:" + name;
+  }
   function topicNote(name) {
-    return window.WsBoardNotes ? window.WsBoardNotes.get("topic:" + name) : null;
+    return window.WsBoardNotes ? window.WsBoardNotes.get(boardNoteKey(name)) : null;
   }
   function syncBoardNote(target, change) {
     change = change || {};
@@ -80,20 +84,20 @@
   function clearTopicNote(name) {
     var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     var target = popup && popup.currentTarget();
-    if (target && target.key === "topic:" + name) popup.close("removed");
-    if (window.WsBoardNotes) window.WsBoardNotes.delete("topic:" + name);
+    if (target && target.key === boardNoteKey(name)) popup.close("removed");
+    if (window.WsBoardNotes) window.WsBoardNotes.delete(boardNoteKey(name));
     syncBoardNote(null, { topic: name, reason: "clear" });
   }
   // Closing preserves the topic draft and releases deferred board replacement.
   function closeTopicNotes() {
     var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     var target = popup && popup.currentTarget();
-    if (target && target.kind === "topic") popup.close("topic-notes");
+    if (target && (target.kind === "topic" || target.kind === "panel")) popup.close("topic-notes");
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(region("board"));
   }
   function focusTopicNote(name) {
     if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { focusTopicNote(name); })) return;
-    var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === name; })[0] || null;
+    var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === name.replace(/#p[0-9]+$/, ""); })[0] || null;
     if (!topic) return;
     if (live && !tabShown("board")) setTab("board");
     if (window.WsCards && window.WsCards.activate) window.WsCards.activate(topic);
@@ -102,7 +106,7 @@
     if (card) anchor.select(card, { smooth: false });
     else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
     if (window.BoardPopupComposer) ensureBoardPopup();
-    var pen = topic.querySelector(".tnote-toggle");
+    var pen = boardNoteKey(name).indexOf("panel:") === 0 ? Array.from(topic.querySelectorAll("button.pfmention")).find(function (el) { return el.getAttribute("data-bpc-key") === boardNoteKey(name); }) : topic.querySelector(".tnote-toggle");
     if (pen) pen.click();
     else { topic.setAttribute("tabindex", "-1"); topic.focus({ preventScroll: true }); }
   }

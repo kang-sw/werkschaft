@@ -35,6 +35,7 @@ type CodexBackend struct {
 
 func (b CodexBackend) registration() (string, BackendRegistration) {
 	return BackendCodex, BackendRegistration{
+		Binary:            &HarnessBinaryRegistration{ConfigKey: "dashboard.harness_binary_codex", Directories: []string{"%LOCALAPPDATA%/Programs/OpenAI/Codex/bin"}},
 		WebResearch:       WebResearchPolicy{Priority: 2},
 		Backend:           b,
 		LeadProfile:       LeadProfileCodex,
@@ -160,7 +161,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	if err != nil {
 		return nil, fmt.Errorf("codex backend: %w", err)
 	}
-	command, pre, err := harnessCommand(b.Command, "codex")
+	command, pre, resolvedBinary, err := registeredHarnessCommand(b.Command, "codex")
 	if err != nil {
 		return nil, fmt.Errorf("codex backend: %w", err)
 	}
@@ -181,7 +182,7 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	}
 	cmd := exec.Command(command, args...)
 	cmd.Dir = spec.workDir()
-	cmd.Env = env
+	cmd.Env = harnessBinaryEnvironment(env, resolvedBinary)
 	mapper := newCodexMapper(spec.SessionID)
 	mapper.codexHome = codexHomeFromEnv(env)
 	mapper.readOnlyWorker = spec.Lead == nil && policy == "never"

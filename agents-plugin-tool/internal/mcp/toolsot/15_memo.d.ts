@@ -23,6 +23,7 @@ declare namespace ws {
   namespace memo {
     /**
      * Add a machine-global Dashboard Memo (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.
+     * @returnShape { memo: { id: string; text: string; }; count: number }
      * @tier 2
      * @brief Add a machine-global Dashboard Memo (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.
      */
@@ -47,6 +48,7 @@ declare namespace ws {
   namespace memo {
     /**
      * Edit an existing machine-global Dashboard Memo by id (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.
+     * @returnShape { memo: { id: string; text: string; }; count: number }
      * @tier 2
      * @brief Edit an existing machine-global Dashboard Memo by id (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.
      */
@@ -75,6 +77,7 @@ declare namespace ws {
   namespace memo {
     /**
      * Delete a machine-global Dashboard Memo by id and broadcast live to open dashboard tabs.
+     * @returnShape { deleted_id: string; count: number }
      * @tier 2
      * @brief Delete a machine-global Dashboard Memo by id and broadcast live to open dashboard tabs.
      */

@@ -47,6 +47,13 @@ class CooldownHost implements SandboxHost {
   state() { return this.current; }
   onDiagnostic(_listener: (d: SandboxDiagnostic) => void) { return () => undefined; }
   startTicker() { return () => undefined; }
+  onMixerState() { return () => undefined; }
+  onSwapLaptop() { return () => undefined; }
+  startUpdateTicker() { return () => undefined; }
+  setPaused() {}
+  isUpdateActive() { return false; }
+  contract() { return this.current.status === "active" ? "legacy" as const : null; }
+  queueEvent() { return false; }
 }
 
 /** Plays resolve only when the test finishes them or stop() cancels them. */

@@ -144,6 +144,7 @@ function loadBrainRuntime() {
   };
   const smHost = {
     state: () => ({ status: "active" }),
+    contract: () => "legacy", isUpdateActive: () => false,
     async onEvent(event, smCtx) {
       smEvents.push({
         event: JSON.parse(JSON.stringify(event)),
@@ -507,6 +508,7 @@ test("pre-SM initial SSE hydration survives initial boot signals.reset(rid, fals
     },
     host: {
       state: () => ({ status: "active" }),
+    contract: () => "legacy", isUpdateActive: () => false,
       async onEvent(ev, smCtx) { seen.push(plain({ ev, smCtx })); return { intent: null, fallback: false }; }
     },
     catalog: { clips: [], expressions: [], gestures: [] }
@@ -608,11 +610,15 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
       translate(k, now) { return { kind: "lead:state_change", atMs: now, payload: { phase: "idle", inactive: false } }; }
     }),
     shouldDropScriptIntent: () => false,
+    createLiveSignals: () => ({ report() {}, context: () => ({}) }),
+    bindLiveProducers: () => () => {},
     createSandboxHost: () => ({
+      setPaused() {}, onMixerState: () => () => {}, onSwapLaptop: () => () => {},
       onDiagnostic() {},
       startTicker() { return () => {}; },
       async load(arg) { hostLoads.push(plain(arg)); return { status: "active" }; },
       state: () => ({ status: "active" }),
+    contract: () => "legacy", isUpdateActive: () => false,
       async onEvent(ev, smCtx) { smEvents.push(plain({ ev, smCtx })); return { intent: null, fallback: false }; },
       dispose() {}
     })

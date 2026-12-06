@@ -55,8 +55,9 @@
 
   function makeVrmRig(pack, options = {}) {
     const loadCancel = new AbortController();
-    const clipRt = C.clipV2?.createRuntime(pack, loadCancel.signal) || C.vrmClip?.createPackClipRuntime(pack, loadCancel.signal) || null;
+    const clipRt = C.clipV2?.createRuntime(pack, loadCancel.signal, options) || C.vrmClip?.createPackClipRuntime(pack, loadCancel.signal) || null;
     let clipRig, clipContext;
+    const clipFrameHooks = { onMark: options.onClipMark, legacy: { resolveFingers: undefined } };
     const exprCtrl = new VrmExpressionController(pack?.expressionMap);
     const silentSample = C.vrmSpeech?.SILENT_SAMPLE || { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0, speaking: false, boundary: "" };
 
@@ -106,6 +107,7 @@
       scrollBounceY: 0,
       pendingBreakout: null,
       clipTriggerSeq: 0,
+      mixerState: null,
       gaze: { x: 0, y: 0 },
       vp: null,
       avatar: null,
@@ -119,7 +121,7 @@
     let pendingAccent = null, pendingCoLeadBeat = null, pendingWorkingDir = null, pendingHover = null, pendingPhoneState = null, pendingMood = null, pendingGesture = "";
     // Arrival order of the buffered gesture and phone state (0 = none).
     let pendingOrder = 0, pendingGestureOrder = 0, pendingPhoneOrder = 0;
-    let pendingInitialRid = "", pendingSessionSwitch = null;
+    let pendingInitialRid = "", pendingSessionSwitch = null, pendingUpdatePathActive = null, pendingSessionSwitchCb = null;
     let ridObserver = null;
     let speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
     let lastSpeechSample = silentSample;
@@ -316,7 +318,7 @@
         },
         baseEyes(target, saccade) {
           S.clipBase.baseEyes?.(saccade);
-          if (!target && clipContext.coState?.phoneHoldW > 0.01) avatar.aimAtPhone(clipContext.coState.phoneGazeW);
+          if (!target && !S.scriptOwnsGaze && clipContext.coState?.phoneHoldW > 0.01) avatar.aimAtPhone(clipContext.coState.phoneGazeW);
         },
         eyes() {
           if (!S.vrm.lookAt?.autoUpdate) return;
@@ -327,13 +329,13 @@
         convergence(target, ownsPhone) {
           if (!ownsPhone) S.coLead?.syncPhoneToHand?.(S.palmSampler);
           if (ownsPhone && target) avatar.convergePhoneEyes(1);
-          else if (!target && clipContext.coState?.phoneHoldW > 0.01) avatar.convergePhoneEyes(clipContext.coState.phoneGazeW);
+          else if (!target && !S.scriptOwnsGaze && clipContext.coState?.phoneHoldW > 0.01) avatar.convergePhoneEyes(clipContext.coState.phoneGazeW);
           S.vrm.lookAt?.applier?.expressions?.update();
         },
         eyeSmile: () => exprCtrl.applyEyeSmile()
       });
       try {
-        const legacy = { resolveFingers: C.vrmIk?.resolveFingerSpec };
+        clipFrameHooks.legacy.resolveFingers = C.vrmIk?.resolveFingerSpec;
         const config = {
           targets: S.clipBase.targets, total: S.elapsed, dt,
           signals: {
@@ -346,10 +348,10 @@
           }
         };
         clipRig.frame(inputs => {
-          const sources = clipRt.frame(dt, inputs, { onMark: options.onClipMark, legacy });
+          const sources = clipRt.frame(dt, inputs, clipFrameHooks);
           const continuity = clipRt.continuity();
           config.continuity = continuity && {
-            ...continuity, at: (t, frameInputs) => continuity.at(t, frameInputs, legacy)
+            ...continuity, at: (t, frameInputs) => continuity.at(t, frameInputs, clipFrameHooks.legacy)
           };
           return sources;
         }, config);
@@ -388,7 +390,7 @@
       if (!renderClip(clampedDt, kick, coState, extra, velocity)) {
         exprCtrl.setClipReflexes(null);
         const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
-        const held = syncPhone && coState?.phoneHoldW > 0.01;
+        const held = syncPhone && !S.scriptOwnsGaze && coState?.phoneHoldW > 0.01;
         if (held) S.coLead.syncPhoneToHand(S.palmSampler);
         const look = S.vrm.lookAt;
         const rawHead = held && look?.autoUpdate && S.vrm.humanoid?.getRawBoneNode?.("head");
@@ -479,6 +481,8 @@
         if (clipRt) S.coLead.setSentinelDurations?.(clipRt.getDurations());
         S.coLead.setBreakoutState?.(vp.getManualRenderMode());
         if (pendingInitialRid) S.coLead.syncInitialSession(pendingInitialRid);
+        if (pendingUpdatePathActive !== null) S.coLead.setUpdatePathActive?.(pendingUpdatePathActive);
+        if (pendingSessionSwitchCb !== null) S.coLead.setSessionSwitchCallback?.(pendingSessionSwitchCb);
         if (pendingSessionSwitch) {
           S.coLead.onSessionSwitch(pendingSessionSwitch.rid, pendingSessionSwitch.meta);
           pendingSessionSwitch = null;
@@ -714,6 +718,11 @@
       getCoLeadState() {
         return S.coLead ? S.coLead.getCoLeadState() : null;
       },
+      setUpdatePathActive(flag) { pendingUpdatePathActive = flag === true; S.coLead?.setUpdatePathActive?.(pendingUpdatePathActive); },
+      setSessionSwitchCallback(fn) { pendingSessionSwitchCb = typeof fn === "function" ? fn : null; S.coLead?.setSessionSwitchCallback?.(pendingSessionSwitchCb); },
+      commitLaptopSwap(epoch) { return S.coLead?.commitLaptopSwap?.(epoch) ?? false; },
+      setMixerState(state) { S.mixerState = state && typeof state === "object" ? state : null; clipRt?.setMixerState?.(S.mixerState); },
+      setClipMarkCallback(fn) { clipRt?.setMarkCallback?.(fn); },
       setCoLeadBeat(beat) {
         pendingCoLeadBeat = beat;
         return S.coLead ? S.coLead.setCoLeadBeat(beat) : String(beat || "auto");
@@ -843,6 +852,7 @@
       resolveScenario: (id, beat) => resolveScenario(id, beat, pack),
       debugState() {
         const av = avatar.getDebugFields();
+        const activeClip = clipRt ? clipRt.getState() : null;
         return {
           loaded: !!S.vrm,
           vrmVersion: exprCtrl.version,
@@ -852,7 +862,8 @@
           expression: S.activeExpression,
           prop: null,
           activeVrmaKey: av.activeVrmaKey,
-          activeClip: clipRt ? clipRt.getState() : null,
+          activeClip,
+          layers: activeClip?.layers || [],
           activeSentinel: av.activeSentinel,
           surprisedStrategy: exprCtrl.surprisedStrategy,
           speech: {
@@ -892,6 +903,8 @@
         S.disposed = true;
         S.parseSeq = (S.parseSeq || 0) + 1;
         S.sceneLighting = null;
+        S.mixerState = null;
+        pendingSessionSwitchCb = null;
         rigApi.stopSpeech();
         if (activeVrmRig === rigApi) activeVrmRig = null;
         loadEpoch++;

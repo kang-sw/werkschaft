@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 1b4f37f2bf83c836
+completed: 2026-12-06
 ---
 
 # ws/doc Single-Tool Return Shapes from Go Structs (toolgen AST Codegen plus Explicit Map/Union Declarations)
@@ -58,7 +59,7 @@ of that compacted `formatDocDetail`.
     `internal/wsdashboard/daemon_curl.go`; respectively `wsdashboard.DaemonCurlResponse`, `DaemonDOMSnapshot`, `DaemonUIResponse`, `DaemonScreenshotResponse`, `DaemonPermissionResult`, `DaemonHighlightResponse`, `DaemonMonitorStatus`; `agents-plugin-tool/internal/mcp/daemon_tools.go#L26-L33`, `agents-plugin-tool/internal/mcp/daemon_guide.go#L25-L28`)
   - conversation (7): `sessions`, `search`, `history`, `read`, `reveal`,
     `board`, `workspace` (`internal/wsdashboard/conv_host.go`,
-    `conv_companion.go`; respectively `wsdashboard.ConvSessionsResponse`, `ConvSearchResponse`, `ConvHistoryResponse`, `ConvReadResponse`, `ConvRevealResponse`, `ConvBoardResponse`, `ConvWorkspaceResponse`; `agents-plugin-tool/internal/mcp/conv_tools.go#L25-L32`, `agents-plugin-tool/internal/mcp/conv_tools_companion.go`)
+    `conv_companion.go`; respectively `wsdashboard.ConvSessionsResponse`, `ConvSearchResponse`, `ConvHistoryResponse`, `ConvReadResponse`, `ConvRevealResponse`, `ConvBoardResponse`, `mcp.convWorkspacePeek`; `agents-plugin-tool/internal/mcp/conv_tools.go#L25-L32`, `agents-plugin-tool/internal/mcp/conv_tools_companion.go`)
   - agent (7): `spawn`, `spawn_playbook`, `interrupt`, `tiers`, `spawn_batch`,
     `grant`, `revoke` (`internal/mcp/agent_tools.go`, `agent_grant.go`,
     `internal/wsagent/agent_tools.go`; respectively `wsagent.AgentSpawnResult`, `AgentSpawnResult`, `AgentInterruptResult`, `AgentTiers`, `AgentBatchResult`, `AgentGrantResult`, `AgentRevokeResult`; `agents-plugin-tool/internal/mcp/agent_tools.go#L198-L247`, `agents-plugin-tool/internal/mcp/agent_playbook.go#L65-L75`, `agents-plugin-tool/internal/mcp/agent_batch.go#L115-L125`, `agents-plugin-tool/internal/mcp/agent_grant.go#L24-L56`)
@@ -99,7 +100,8 @@ of that compacted `formatDocDetail`.
    in `ReturnType`.
 2. **(2630) [technical] Bindings live in the TS SoT as a JSDoc tag over a
    separate Go manifest file.** A tag on the tool's declaration (working name
-   `@returnsGo <pkg>.<Type>` / `<pkg>.<Type>[]`, `<pkg>` an
+   `@returnsGo <pkg>.<Type>` / `<pkg>.<Type>[]` (with the explicit nullable-root
+   exception in Decision 11), `<pkg>` an
    `internal/<pkg>` package name; `mcp` for the generated package itself)
    keeps the TS SoT the single source per `261203-feat-mcp-ts-sot-codegen-and-ws-doc`
    and follows the existing Go-expression tags (`@enumRef`, `@schemaRef`).
@@ -175,14 +177,26 @@ of that compacted `formatDocDetail`.
 10. **The `Returns:` block describes the `format: "json"` payload.** For tools
     with a `format` parameter the text-mode result is prose; the block heading
     states that the shape applies to JSON output, so agents do not expect keys
-    in text output.
+    in text output. Factual exception approved by the lead on 2026-12-06:
+    `config.tune` scalar and structured-key writers retain their legacy unquoted
+    text response even with `format: "json"`; only `agents.tier` emits a JSON
+    object. Its explicit shape is `string | { ... }`; contract tests assert the
+    actual text string directly rather than claiming it was decoded as JSON.
+    Runtime payload bytes, `ReturnType`, and `ws/do` behavior remain unchanged.
 11. **(2637) [technical] Nullability is uniform for fields and declared by the
     binding for the root.** Field level: every slice (including `[]byte`,
     rendered `string | null`), map, and pointer without `omitempty` gets
     `| null`, because `encoding/json` encodes a nil value of each as `null`.
     Root level: the shape renders exactly as the binding tag declares
     (`<Type>` or `<Type>[]`); the binding author asserts a non-nil root, and
-    Phase 2's contract tests fail on a `null` root. Rejected: `| null` on every
+    Phase 2's contract tests fail on an undeclared `null` root. Factual revision
+    approved by the lead on 2026-12-06: empty `mailbox.recv` success already
+    serializes as JSON `null` (`mailbox_tools.go:279/308`, `mailbox_legend.go:64`,
+    `mailbox_tools.go:256`). Its binding alone declares
+    `@returnsGo wsmailbox.Envelope[] | null`; the extractor accepts an explicit
+    `| null` suffix and a contract test drives the actual empty handler.
+    Runtime bytes, `ReturnType`, and `ws/do` behavior stay unchanged.
+    Rejected: `| null` on every
     root slice — noisy and wrong for handlers that already return `[]T{}`;
     special-casing `[]byte` as never-null — contradicts `encoding/json`.
 12. **(2638) [technical] Definition names use the bare Go type name,
@@ -283,6 +297,61 @@ Verification:
   bytes for a populated sample.
 - `go test ./internal/mcp/... ./cmd/ws-toolgen/...` passes.
 
+### Result (ee947eab) - 2026-12-06
+
+Implemented in `7eba35de`, with review repairs in `4fca22df` and the
+verification cleanup fix in `ee947eab`.
+
+- Added lazy, offline module-relative AST extraction, deterministic root-first
+  named definitions, JSON field dominance/embedding, custom marshaler handling,
+  special types, recursion, collision namespaces, and explicit nullable roots.
+  Unsupported/ambiguous bindings fail generation. No dependency or runtime
+  reflection was added; `GenerateDir` and `ReturnType` remain unchanged.
+- Added all 61 Go bindings and byte-identical named compact/deprecation wrappers.
+  Single-tool text appends the return section after the existing compact detail.
+  The exact-base fixture pins all 168 current tools' prior return strings,
+  brief catalog, old detail fields, and old text; the historical census had 166.
+- Lead-approved factual corrections: `conv.workspace` binds the actual
+  `mcp.convWorkspacePeek`, and empty `mailbox.recv` explicitly declares
+  `wsmailbox.Envelope[] | null`. Neither changes runtime bytes or the 61 count.
+- Review fixed `omitempty` removal of reachable inner nulls. Compiled fixture
+  declarations and actual JSON cover omitted outer pointers, nonnil pointers
+  to nil slice/map/byte/pointer referents, and populated referents.
+
+Verification:
+- `go test -race -count=1 ./internal/mcp/toolgen ./cmd/ws-toolgen`: PASS
+  (2.374s / 1.795s), including field-edit freshness and nullable boundaries.
+- Affected MCP `-race` Doc/Catalog/Golden/Freshness/DoAutoInject/Compact/
+  deprecated-alias coverage: PASS (29.112s).
+- `GOOS=windows go vet ./internal/mcp/...`, `ws-toolgen -check`, and
+  `git diff --check`: PASS. Authored code files are below 40,960 bytes,
+  LF-only, with zero new `time.Sleep`/`time.After` calls.
+- Full `go test -count=1 -timeout=30m ./internal/mcp/... ./cmd/ws-toolgen/...`
+  completed in 22m32s: every feature assertion passed; its sole failure was
+  pre-existing `TestHostedLiveUnservedDirStaysDirect` TempDir cleanup racing
+  an in-flight direct snapshot. The test now joins existing effect completion
+  channels before cleanup; `go test -race -count=1 ./internal/mcp -run
+  ^TestHostedLive` passed (4.348s). The lead explicitly accepted this completed
+  broad run plus focused repair verification on 2026-12-06 at 14:54:05Z and
+  directed skipping the redundant broad rerun; that job was stopped.
+- Package assets were generated with the canonical
+  `scripts/generate-package-assets.py` prerequisite before the completed broad
+  run; the earlier unprepared run's missing inventory and default timeout are
+  not claimed as passes.
+
+Independent exact-base review:
+- Initial report `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/88212b12-01-findings.md`
+  raised two Important findings; both were fixed.
+- CLEAN feature re-review:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/33ea9061-01-findings.md`.
+- CLEAN final cleanup-delta review:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/b8d9ddc0-01-findings.md`.
+  Exact candidate range: `758bf92316f7c32413f503a32f7949faa85ab4d0..ee947eab5e3728b322d5fc971fcd21a094b96cb2`.
+
+omitted: independent reviewer execution (worker-owned verification above);
+redundant broad rerun skipped by explicit lead direction. No implementation
+deliverables remain.
+
 ### Phase 2: explicit map/union return shapes, JSON-mode `returns`, and serialized-vs-documented contract tests
 
 Depends on Phase 1 (`ReturnShape` field, rendering, extractor).
@@ -296,6 +365,9 @@ Depends on Phase 1 (`ReturnShape` field, rendering, extractor).
   inputs, decode the JSON result, and assert every emitted key is documented,
   every required documented key is present, and value kinds match (object,
   array, string, number, boolean, null). Each union branch is exercised.
+  For the approved legacy `config.tune` exception (Decision 10), assert the
+  actual plain-text branch directly against `string`; decode only its JSON
+  object branch.
 
 Verification:
 - Coverage assertion: all 87 formerly generic tools carry a `ReturnShape`.
@@ -303,3 +375,38 @@ Verification:
   test fail.
 - `ws/doc` JSON mode includes `returns` only for shaped tools, and every
   pre-existing key is unchanged (golden).
+
+### Result (ee947eab) - 2026-12-06
+
+- Added 26 explicit map/union declarations, for exactly 87 shaped tools
+  (61 Go-backed plus 26 explicit). JSON detail includes `returns` only when a
+  shape exists; the text and JSON forms use the same generated metadata.
+- All 87 tools now have actual successful handler or production result-builder
+  contract samples. The exact 61 Go-bound census, populated nested data, every
+  root union branch, and all lease status alternatives are checked. Zero and
+  populated production-type samples remain supplemental field coverage.
+  Negative checks reject extra emitted keys, missing required fields, and
+  wrong kinds; an actual `runtimeInfo` map mutation proves drift detection.
+- Lead-approved `config.tune` exception documents its existing plain-text
+  branch as `string | { ... }`, testing the actual text directly. Empty,
+  populated, and drained `mailbox.recv` handlers prove the nullable root.
+- T0: prior JSON keys and the overview remain unchanged
+  (`doc_tool.go:95-128,168-186`); `ReturnType` still exclusively drives brief
+  signatures and `ws/do` auto-injection (`tool_catalog.go:277-308`,
+  unchanged `do_tool.go:38-40,62-67`). Wrapper byte-parity tests pass.
+
+Verification:
+- `go test -race ./internal/mcp -run ^TestReturnShape -count=1`: PASS
+  (15.826s), including all 87 handler/builder contracts, all root branches,
+  wrapper byte parity, actual mailbox nil roots, and negative validation.
+- Exact-base brief/168-return-string/old-JSON/text-prefix goldens, conditional
+  `returns` handler tests, and overview preservation pass in the affected race
+  suite. Windows vet, generator freshness, and source constraints pass as
+  recorded in Phase 1.
+- Independent reviews are CLEAN at `4fca22df` and `ee947eab`; report paths
+  and the explicitly accepted broad-suite cleanup exception are recorded in
+  Phase 1.
+
+decisions: retain the three lead-approved factual corrections without runtime
+payload changes. unresolved: none. omitted: none beyond Phase 1's stated
+verification provenance and explicitly skipped redundant rerun.

@@ -43,7 +43,7 @@ func TestGenerateDeterministicAndTypeChecks(t *testing.T) {
 		t.Fatal(e)
 	}
 	stub, e := goparser.ParseFile(fset, "stub.go", `package mcp
- type ToolCatalogEntry struct {Name,TSPath,Brief,ReturnType string;Tier int;HasFormatParam bool;Params []ToolCatalogParam}
+ type ToolCatalogEntry struct {Name,TSPath,Brief,ReturnType,ReturnShape string;Tier int;HasFormatParam bool;Params []ToolCatalogParam}
  func stringProperty(description string) map[string]string {return map[string]string{"type":"string","description":description}}
  type ToolCatalogParam struct{Name,TSType,Description string;Optional bool}`, 0)
 	if e != nil {
@@ -211,7 +211,7 @@ func TestGeneratedRuntimeIsolation(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{"go.mod": "module generatedfixture\ngo 1.23\n", "generated.go": string(out), "runtime_test.go": `package mcp
 import "testing"
-type ToolCatalogEntry struct{Name,TSPath,Brief,ReturnType string;Tier int;HasFormatParam bool;Params []ToolCatalogParam}
+type ToolCatalogEntry struct{Name,TSPath,Brief,ReturnType,ReturnShape string;Tier int;HasFormatParam bool;Params []ToolCatalogParam}
 func stringProperty(description string) map[string]string {return map[string]string{"type":"string","description":description}}
  type ToolCatalogParam struct{Name,TSType,Description string;Optional bool}
 var sharedEnum=[]string{"original"}

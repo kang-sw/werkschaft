@@ -232,3 +232,45 @@ reference script leaves this event to the pack. Rig Studio simulator presets
 `brain_working`, `brain_waiting_subagent`, `brain_bg_job`, and `brain_idle`
 exercise these transitions. These additive metadata fields are T0: older
 readers ignore them and existing packs continue loading.
+
+
+## Declarative conductor and shared layered mixer
+
+A pack may export update(dtMs, events, ctx) instead of legacy onEvent/tick.
+The host prefers update when both exist. Keep the legacy exports to support
+older hosts: update-only scripts fall back to built-ins on older binaries
+(T1 display degradation), while legacy scripts and existing clips keep their
+behavior (T0). The browser sandbox still exposes metadata only.
+
+At 20 Hz the host batches up to 32 events and accepts a replacement MixerState:
+{ base?, overlays?, gaze?, expression?, spawns?, nextTickMs? }. A null or
+undefined return holds the previous state without a Worker result reply;
+liveness replies occur at 1 Hz. Hidden/collapsed stages pause updates and one
+wake update carries elapsed dtMs and pending events. nextTickMs slows the tick
+to 50..1000ms; an event brings it forward to the next 50ms boundary.
+{ fallback:true } restores built-ins until the next desired state.
+
+createLayeredClipMixer is shared by the live VRM and Studio simulator. A base
+and four ordered overlays retain each clip's mask and blend mode. Identity is
+(id, clip, section/range, seq); repeated states preserve clocks, and changed
+seq replays a one-shot. Weight and speed ramp over crossfadeMs (200ms by
+default); clip/section changes crossfade, and removed overlays fade out.
+A layer may select a named section (its first mark through the next mark or
+clip end) or a numeric startSec/endSec range. loop:true wraps within that
+range; speed:0 freezes. Omitted base delegates to passive selection, while
+base:null leaves procedural neutral targets. Directed Puppeteer beats replace
+the base while overlays continue. VRMA remains exclusive and freezes desired
+layer clocks until it ends. spawns dedupe by (id,seq), logging until a renderer
+is available.
+
+Live metadata includes alerts, messenger state, route/focus/visibility, input,
+scenery, lifecycle, Brain state and session switches. New event kinds reach
+update scripts only. Every playing layer queues clip:mark {clip,mark,timeSec};
+scrub stays silent, with four marks per frame and sixteen per second maximum.
+On session:switch the visible laptop stays unchanged while
+ctx.pendingLaptopSwap is true. A pack calls the Worker-local ctx.swapLaptop()
+at its chosen mark; a clean return commits accent and variant together.
+The hidden-laptop check and 1500ms first-switch deadline provide a fallback.
+Epoch checks discard stale replies. Studio records pending state and helper
+calls without a laptop mesh. Its simulator renders the same mixer without
+changing the inspected selection, playhead or play state.

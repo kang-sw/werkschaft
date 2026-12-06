@@ -177,6 +177,7 @@
         activeVrmaAction.stop();
         activeVrmaAction = null;
         activeVrmaKey = "";
+        S.clipRt?.suspend?.(false);
       }
       activeVrmaIsSentinel = false;
       activeVrmaClip = null;
@@ -416,6 +417,7 @@
           activeVrmaLoop = true;
           activeVrmaCacheKey = "";
           resetExtraVrmaBones();
+          S.clipRt?.suspend?.(false);
         }
         return;
       }
@@ -455,6 +457,7 @@
       activeVrmaClip = clip;
       activeVrmaLoop = !isOneShot;
       activeVrmaCacheKey = cacheKey;
+      S.clipRt?.suspend?.(true, wanted);
     }
 
     function isVrmaOneShotActive() {
@@ -546,6 +549,12 @@
       else if (S.activeExpression === "half_lid" || S.activeExpression === "oo") headPitchCue = -0.03;
       else if (S.activeExpression === "focused") headPitchCue = 0.02;
 
+      const directedBeat = extra?.playing?.entry?.priority === 62 ? extra.playing.beat : null;
+      const scriptOwnsBase = !!S.mixerState && !directedBeat && S.mixerState.base !== undefined;
+      const scriptOwnsExpr = !!(S.mixerState && !directedBeat && S.mixerState.expression);
+      const scriptOwnsGaze = !!(S.mixerState && !directedBeat && S.mixerState.gaze);
+      S.scriptOwnsGaze = scriptOwnsGaze;
+
       if (S.coLead) {
         const domHover = !!(S.container?.closest?.(".ws-companion")?.dataset?.hover === "1");
         coState = S.coLead.step({
@@ -557,16 +566,19 @@
         const br = coState?.breakout;
         if (br) S.vp.applyBreakoutTransition(br);
       }
-      activeSentinelKey = coState?.activeSentinel || "";
+      activeSentinelKey = scriptOwnsBase ? "" : (coState?.activeSentinel || "");
+      const allowLegacyVrma = !scriptOwnsBase;
       const hasAnimation = key => key && Object.hasOwn(S.pack?.animations || {}, key);
-      const poseAnimation = hasAnimation(S.activePose) ? S.activePose : "";
-      const gestureAnimation = hasAnimation(S.activeGesture) ? S.activeGesture : "";
+      const poseAnimation = allowLegacyVrma && hasAnimation(S.activePose) ? S.activePose : "";
+      const gestureAnimation = allowLegacyVrma && hasAnimation(S.activeGesture) ? S.activeGesture : "";
       const clipSync = S.clipRt?.sync(S.activeGesture, activeSentinelKey, durs => S.coLead?.setSentinelDurations?.(durs),
-        S.clipTriggerSeq, !!(poseAnimation || gestureAnimation));
+        S.clipTriggerSeq, !!(poseAnimation || gestureAnimation), directedBeat ? { directedBeat } : undefined);
       const legacyVrmaKey = clipSync?.vrmaEntry || clipSync?.clipEntry ? "" :
         gestureAnimation || poseAnimation;
       if (clipSync?.vrmaEntry) syncVrma(clipSync.vrmaEntry.key, clipSync.vrmaEntry, clipSync.isSentinel);
       else if (legacyVrmaKey || activeVrmaAction) syncVrma(legacyVrmaKey, null, false);
+      if (activeVrmaAction) S.clipRt?.suspend?.(true, activeVrmaKey || "vrma");
+      else if (!wantedVrmaKey) S.clipRt?.suspend?.(false);
 
       if (activeVrmaAction && mixer) {
         S.exprCtrl.setCoLeadOverlay(null);
@@ -576,7 +588,7 @@
       } else {
         let targets;
         if (coState) {
-          S.exprCtrl.setCoLeadOverlay(coState.exprOverlay);
+          S.exprCtrl.setCoLeadOverlay(scriptOwnsExpr ? null : coState.exprOverlay);
           targets = coState.boneTargets;
         } else {
           S.exprCtrl.setCoLeadOverlay(null);
@@ -659,14 +671,14 @@
         const headPos = S.headPosVec || (S.headPosVec = new THREE.Vector3());
         headPos.set(0, cameraFraming.headY, 0);
         if (headNode) headNode.getWorldPosition(headPos);
-        const targetYaw = clipEyeOverride?.eyeYaw ?? (coState ? coState.eyeYaw : gx * 26 * DEG);
-        const targetPitch = clipEyeOverride?.eyePitch ?? (coState ? coState.eyePitch : -gy * 16 * DEG);
+        const targetYaw = clipEyeOverride?.eyeYaw ?? (coState && !scriptOwnsGaze ? coState.eyeYaw : gx * 26 * DEG);
+        const targetPitch = clipEyeOverride?.eyePitch ?? (coState && !scriptOwnsGaze ? coState.eyePitch : -gy * 16 * DEG);
         const baseEyes = reflex => {
           if (reflex === "on") forcedEyes ||= C.vrmMotion?.createEyeBehavior(1);
           else forcedEyes = undefined;
           const forced = forcedEyes?.step(dt, { allowBlink: false });
           const [yaw, pitch] = followEyeAngles(smoothedLook, targetYaw, targetPitch, dt,
-            clipEyeOverride ? undefined : coState?.eyeState, reflex, forced);
+            clipEyeOverride || scriptOwnsGaze ? undefined : coState?.eyeState, reflex, forced);
           if (headNode) headNode.getWorldPosition(headPos);
           const dist = 1.6;
           S.lookTarget.position.set(headPos.x + Math.sin(yaw) * dist, headPos.y + Math.sin(pitch) * dist,

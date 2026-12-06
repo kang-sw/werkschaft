@@ -53,8 +53,8 @@ Apply before dispatch, and again when scope changes.
   session_key: <your key>)` and use the manual's explicit render launch
   path. Launch a native subagent with the host's write-capable permissions
   for the checkout.
-- Hand edits of source, tests, docs, or configuration → explicitly render
-  `delegate-implementer` using
+- Hand edits of source, tests, mechanical docs, or configuration → explicitly
+  render `delegate-implementer` using
   `{{.McpNamespace}}/playbook.render(name: "delegate-implementer:<size>")`
   with your `session_key` and hidden
   `context: {plan_stem: <short kebab-case task name>}`. For a leaf whose
@@ -67,6 +67,9 @@ Apply before dispatch, and again when scope changes.
   path with the returned prompt, `recommended-tier:` passed as returned,
   and `recommended-model:` / `recommended-reasoning-effort:` where the spawn
   idiom takes a model. Write the reserved plan first as described below.
+- Bounded reader-facing prose → `prose-writer[:<size>]` via the manual's
+  bundled launch with write authority. Split mixed code-and-prose tasks:
+  code first (`delegate-implementer`), then prose against the landed change.
 - Anything else → `delegate-report`. For evidence gathering, require
   sources and material gaps in the assignment.
 

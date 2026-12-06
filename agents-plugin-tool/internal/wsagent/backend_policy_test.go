@@ -271,11 +271,18 @@ func TestBuiltinDashboardTraits(t *testing.T) {
 		BackendPiRPC:  {ReplayClientName: pirpcBridgeClientName},
 	}
 	runner := policyRunner(BuiltinBackendRegistrations())
-	if got := runner.DashboardHarnesses(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("dashboard traits = %+v, want %+v", got, want)
-	}
-	if got := BuiltinDashboardHarnesses(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("builtin dashboard traits = %+v, want %+v", got, want)
+	for _, got := range []wsdashboard.HarnessTraitSet{runner.DashboardHarnesses(), BuiltinDashboardHarnesses()} {
+		for name, traits := range got {
+			reg := builtinRegistration(name)
+			if (traits.Binary != nil) != (reg.Binary != nil) {
+				t.Fatalf("binary projection missing for %s", name)
+			}
+			traits.Binary = nil
+			got[name] = traits
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("dashboard traits = %+v, want %+v", got, want)
+		}
 	}
 	// An extension that declares nothing is registered with zero traits.
 	regs := BuiltinBackendRegistrations()

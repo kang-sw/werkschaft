@@ -104,14 +104,14 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const element = el(doc, "section", "rc-chat-col"); element.setAttribute("aria-label", t("채팅"));
   const header = el(doc, "header", "rc-chat-header"); const titleBox = el(doc, "div", "rc-chat-heading");
   const title = el(doc, "h3", "rc-chat-title"); const subtitle = el(doc, "div", "rc-chat-subtitle"); titleBox.append(title, subtitle);
-  const connection = el(doc, "div", "rc-row");
-  const connectionLabel = el(doc, "span", "rc-chat-subtitle"); connectionLabel.setAttribute("role", "status");
-  const reconnect = button(doc, t("재연결"), () => {
+  const connection = el(doc, "span", "rc-connection-dot");
+  connection.setAttribute("role", "status"); connection.hidden = true;
+  const reconnect = iconButton(doc, "refresh", t("재연결"), () => {
     for (const id of new Set(current?.members.map((m) => m.host_id))) {
-      if (broker.listHosts().some((h) => h.host_id === id && h.status !== "revoked")) broker.getAdapter(id)?.reconnectNow?.();
+      if (broker.listHosts().some((h) => h.host_id === id && !h.is_local && h.status !== "revoked")) broker.getAdapter(id)?.reconnectNow?.();
     }
   });
-  connection.append(connectionLabel, reconnect);
+  reconnect.hidden = true;
   const pills = el(doc, "div", "rc-member-bar");
   let current: ConversationView | undefined;
   const mute = iconButton(doc, "bell", t("음소거"), () => { if (current) actions.run(() => broker.setMuted(current!.conv_id, !current!.muted)); });
@@ -121,9 +121,9 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const more = iconButton(doc, "more", t("대화 옵션"), () => { if (current) actions.options?.(current.conv_id); }, "rc-ibtn rc-chat-more");
   const headerRow = el(doc, "div", "rc-chat-hd-row");
   const avatar = el(doc, "span", "rc-avatar sm");
-  const headerActions = el(doc, "div", "rc-chat-hd-actions"); headerActions.append(mute, auto, add);
-  headerRow.append(back, avatar, titleBox, headerActions, more);
-  header.append(headerRow, connection, pills);
+  const headerActions = el(doc, "div", "rc-chat-hd-actions"); headerActions.append(reconnect, mute, auto, add);
+  headerRow.append(back, avatar, titleBox, connection, headerActions, more);
+  header.append(headerRow, pills);
   const gap = el(doc, "div", "rc-gap-banner"); gap.hidden = true; gap.setAttribute("role", "status");
   const gapText = el(doc, "div", "rc-gap-text");
   gapText.append(el(doc, "strong", "", t("이력 누락")), el(doc, "span", "", t("릴레이 보관 기간이 지나 일부 메시지가 만료되었습니다. 다시 동기화하거나 백업을 확인하세요.")));
@@ -198,9 +198,12 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     const adapters = [...new Set(room.members.map((m) => m.host_id))]
       .filter((id) => data.hosts.some((h) => h.host_id === id && !h.is_local && h.status !== "revoked"))
       .map((id) => broker.getAdapter(id));
-    connection.hidden = !adapters.length;
+    connection.hidden = reconnect.hidden = !adapters.length;
     const states = adapters.map((a) => a?.connectionState ?? "disconnected");
-    setText(connectionLabel, t(states.every((s) => s === "connected") ? "연결됨" : states.some((s) => s === "connecting" || s === "reconnecting") ? "재연결 중" : "연결 끊김"));
+    const state = states.every((s) => s === "connected") ? "connected" : states.some((s) => s === "connecting" || s === "reconnecting") ? "reconnecting" : "disconnected";
+    connection.dataset.state = state;
+    connection.title = t(state === "connected" ? "연결됨" : state === "reconnecting" ? "재연결 중" : "연결 끊김");
+    connection.setAttribute("aria-label", connection.title);
     setText(title, `${roomTitle(room, data.contacts, t)}${room.conv_kind === "group" ? ` · ${room.members.length}${t("명")}` : ""}`);
     setText(subtitle, room.read_only ? t("종료됨 (읽기 전용)") : room.conv_kind === "dm" && room.members[0] ? memberContext(room.members[0], data.contacts, data.hosts) : "");
     setText(avatar, room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, data.contacts, t).slice(0, 1));

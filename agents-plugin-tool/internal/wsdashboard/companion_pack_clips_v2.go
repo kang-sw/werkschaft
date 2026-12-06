@@ -400,9 +400,16 @@ func (c *clipV2Check) operands(op string, args []any) error {
 			return errors.New("unknown IK effector")
 		}
 		if op == "ik" {
-			if pin, ok := args[1].([]any); !ok || len(pin) != 1 || pin[0] != "pin" {
-				return c.value(args[1], clipV2Point)
+			if pin, ok := args[1].([]any); ok && len(pin) > 0 && pin[0] == "pin" {
+				if len(pin) > 2 {
+					return errors.New("invalid arity for pin")
+				}
+				if len(pin) == 2 && !clipV2String(pin[1]) {
+					return errors.New("pin requires a non-empty anchor name")
+				}
+				return nil
 			}
+			return c.value(args[1], clipV2Point)
 		}
 	case "prop":
 		if !clipV2String(args[0]) {

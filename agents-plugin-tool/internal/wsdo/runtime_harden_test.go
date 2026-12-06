@@ -3,7 +3,6 @@ package wsdo
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/dop251/goja"
@@ -50,7 +49,7 @@ func TestRuntimeHardenSafeSemantics(t *testing.T) {
 	for code, want := range cases {
 		t.Run(code, func(t *testing.T) {
 			r := Run(context.Background(), RunOptions{Code: code, Limits: Limits{MaxArrayLen: 8, MaxStringBytes: 16}})
-			if r.Err != nil || !strings.HasPrefix(r.Formatted, want+"\n\n") {
+			if r.Err != nil || r.Formatted != want {
 				t.Fatalf("err=%v got=%s", r.Err, r.Formatted)
 			}
 		})

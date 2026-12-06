@@ -71,17 +71,28 @@
       if (Number.isInteger(index) && node.morphTargetInfluences) eyeSmile.push([node.morphTargetInfluences, index]);
     });
     let joy = 0, phoneGaze, phoneOwned = false;
+    const EMPTY_SOURCES = [];
+    const liveLegacy = { resolveFingers: null };
+    const liveHooks = { scrub: false, legacy: liveLegacy };
+    const liveContinuity = { periodic: false, key: null, inputs: null, time: 0, duration: 0, loop: null, at: null };
+    const liveFrameOpts = { total: 0, dt: 0, scrub: false, targets: null, continuity: null };
+    let liveAsset = null, liveDt = 0;
+    const liveSampleFn = inputs => liveAsset.frame(liveDt, inputs, liveHooks) || EMPTY_SOURCES;
     return {
       sample(asset, total, dt) {
-        if (!asset || asset.document.schema !== C.clipV2.schema) return;
+        const isMixer = !!asset && asset.kind === "layered-mixer" && typeof asset.frame === "function";
+        if (!asset || (!isMixer && asset.document?.schema !== C.clipV2.schema)) return;
+        if (!isMixer && loaded?.kind === "layered-mixer" && typeof loaded.active === "function" && loaded.active()) return;
         if (loaded !== asset) {
           rig?.dispose();
           loaded = asset;
-          playback = asset.engine.createPlayback(asset.program);
+          playback = isMixer ? null : asset.engine.createPlayback(asset.program);
           rig = C.createClipRig(asset.engine, {
             ...options,
             expressions(amounts, reflexes) {
-              const values = amounts.size ? Object.fromEntries(amounts) : null;
+              const fallbackExpr = loaded?.kind === "layered-mixer" && typeof loaded.expression === "function" ? loaded.expression() : null;
+              const values = amounts.size ? Object.fromEntries(amounts)
+                : (typeof fallbackExpr === "string" && fallbackExpr ? { [fallbackExpr]: 1 } : null);
               options.expressions?.(vrm, values);
               for (const [weights, index] of eyeSmile) weights[index] = 0;
               joy = reflexes.get("blink") === "off" ? 0 : (values?.happy || 0) * 0.6;
@@ -105,6 +116,20 @@
             baseEyes() {
               const position = options.lookTarget?.position;
               if (!position) return;
+              const gaze = loaded?.kind === "layered-mixer" && typeof loaded.gaze === "function" ? loaded.gaze() : null;
+              if (gaze === "camera" && options.camera?.getWorldPosition) {
+                options.camera.getWorldPosition(position);
+                return;
+              }
+              if (typeof gaze === "string" && gaze.startsWith("prop:")) {
+                const propId = gaze.slice(5);
+                const propPos = options.propPoint?.(propId, "screen") || options.propPoint?.(propId, "grip") || options.getPropRestWorld?.(propId)?.pos;
+                if (propPos) {
+                  if (Array.isArray(propPos)) position.set(propPos[0], propPos[1], propPos[2]);
+                  else if (typeof propPos.x === "number") position.copy(propPos);
+                  return;
+                }
+              }
               const head = vrm.humanoid?.getNormalizedBoneNode("head");
               if (head) head.getWorldPosition(position); else position.set(0, 0, 0);
               position.z += 1.4;
@@ -127,6 +152,32 @@
               for (const [weights, index] of eyeSmile) weights[index] = Math.max(weights[index], joy);
             }
           });
+        }
+        if (isMixer) {
+          const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+          const targets = getNeutralBaseTargets();
+          liveLegacy.resolveFingers = C.vrmIk?.resolveFingerSpec;
+          liveAsset = asset;
+          liveDt = safeDt;
+          const cont = typeof asset.continuity === "function" ? asset.continuity() : null;
+          if (cont) {
+            liveContinuity.periodic = cont.periodic;
+            liveContinuity.key = cont.key;
+            liveContinuity.inputs = targets;
+            liveContinuity.time = cont.time;
+            liveContinuity.duration = cont.duration;
+            liveContinuity.loop = cont.loop;
+            liveContinuity.at = cont.at;
+            liveFrameOpts.continuity = liveContinuity;
+          } else {
+            liveFrameOpts.continuity = null;
+          }
+          liveFrameOpts.total = total;
+          liveFrameOpts.dt = safeDt;
+          liveFrameOpts.targets = targets;
+          rig.frame(liveSampleFn, liveFrameOpts);
+          vrm.scene.updateMatrixWorld(true);
+          return;
         }
         const legacy = { resolveFingers: C.vrmIk?.resolveFingerSpec };
         // Preview fixes signals and neutral clock inputs, so reactive clips can replay canonically here.

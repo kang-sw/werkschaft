@@ -433,12 +433,14 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 	// (ready/ -> .done/) reads as a whole-directory rename and would drag the
 	// target's new files along; ticket moves are always explicit.
 	mergeArgs := []string{"-c", "merge.directoryRenames=false", "merge", "--no-ff", "--no-squash", "--commit", "-m", wsgit.CommitMessage(message), result.SourceOID}
+	var linearCommit string
 	if strategy == "linear_docs" {
 		commit, createErr := run("commit-tree", linearTree, "-p", result.TargetOID, "-m", wsgit.CommitMessage(message))
 		if createErr != nil {
 			return result, createErr
 		}
-		mergeArgs = []string{"merge", "--ff-only", commit}
+		linearCommit = commit
+		mergeArgs = []string{"merge", "--ff-only", "--no-squash", "--commit", commit}
 	}
 	if _, err := run(mergeArgs...); err != nil {
 		unmerged, checkErr := run("diff", "--name-only", "--diff-filter=U")
@@ -452,6 +454,9 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 	result.Commit, err = run("rev-parse", "HEAD")
 	if err != nil {
 		return result, err
+	}
+	if strategy == "linear_docs" && result.Commit != linearCommit {
+		return result, fmt.Errorf("linear_docs landing HEAD mismatch: got %q, want %q", result.Commit, linearCommit)
 	}
 	result.Status = "merged"
 	// The tool does not switch back: any tolerated unstaged/untracked change
