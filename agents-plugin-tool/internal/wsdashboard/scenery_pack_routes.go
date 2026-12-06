@@ -10,10 +10,11 @@ import (
 
 const sceneryPacksRoute = "/api/scenery/packs"
 
-// All routes join the dashboard mux before its outer access guard. Dev
-// registration and events can add exact /dev and /events siblings here.
+// All routes join the dashboard mux before its outer access guard.
 func (d *Daemon) registerSceneryPackRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(sceneryPacksRoute, d.handleSceneryPackCatalog)
+	mux.HandleFunc(sceneryPacksRoute+"/dev", d.handleSceneryPackDev)
+	mux.HandleFunc(sceneryPacksRoute+"/events", d.handleSceneryPackEvents)
 	mux.HandleFunc(sceneryPacksRoute+"/reload", d.handleSceneryPackReload)
 	mux.HandleFunc(sceneryPacksRoute+"/{id}/shader-pack.json", d.handleSceneryPackManifest)
 	mux.HandleFunc(sceneryPacksRoute+"/{id}/files/{file}", d.handleSceneryPackFile)

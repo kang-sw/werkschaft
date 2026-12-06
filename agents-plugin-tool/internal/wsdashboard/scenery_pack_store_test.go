@@ -119,12 +119,16 @@ func TestSceneryPackLayersAndFallback(t *testing.T) {
 	if broken.byID["sample"].entry.Rev != winner.entry.Rev || !sceneryTestHasError(broken, "dev", "json") {
 		t.Fatalf("last valid revision lost: %+v", broken.catalog)
 	}
-	// Full reload can fall back when there is no valid Dev result.
+	// Explicit reload retains the same last-good Dev bytes as incremental edits.
 	folders = []string{first}
 	fallback := store.reload(opts)
-	if fallback.byID["sample"].entry.Layer != "installed" || !reflect.DeepEqual(fallback.byID["sample"].entry.Shadows, []string{"official"}) ||
+	if fallback.byID["sample"].entry.Layer != "dev" || fallback.byID["sample"].entry.Rev != winner.entry.Rev || !reflect.DeepEqual(fallback.byID["sample"].entry.Shadows, []string{"installed", "official"}) ||
 		!sceneryTestHasError(fallback, "dev", "json") {
 		t.Fatalf("fallback: %+v", fallback.catalog)
+	}
+	fresh := newSceneryPackStore(sceneryTestOfficial(t, "sample", "official"), func() []string { return []string{first} })
+	if cold := fresh.snapshot(opts); cold.byID["sample"].entry.Layer != "installed" {
+		t.Fatalf("cold invalid Dev did not fall through: %+v", cold.catalog)
 	}
 	// Invalid Installed never suppresses a valid Official pack.
 	if err := os.WriteFile(filepath.Join(home, "scenery-packs", "sample", sceneryPackManifestName), []byte("{"), 0600); err != nil {

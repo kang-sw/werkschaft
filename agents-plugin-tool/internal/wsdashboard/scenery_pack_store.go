@@ -9,6 +9,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
@@ -50,9 +51,10 @@ type sceneryPack struct {
 // Each result retains its own valid bytes and errors. Keeping layers separate
 // lets a Dev observation replace one folder without reopening other packs.
 type sceneryPackResult struct {
-	folder string
-	pack   *sceneryPack
-	errors []sceneryPackError
+	folder   string
+	pack     *sceneryPack
+	errors   []sceneryPackError
+	observed map[string]companionStudioFile
 }
 
 type scenerySnapshot struct {
@@ -62,7 +64,7 @@ type scenerySnapshot struct {
 }
 
 // SceneryPackStore publishes immutable memory snapshots. Its zero value uses
-// the embedded official bundle and no Dev folders. Injection fields are set
+// the embedded official bundle and the persisted Dev registry. Injection fields are set
 // before first use; devSource must return a copy in registry order.
 type SceneryPackStore struct {
 	active     atomic.Pointer[scenerySnapshot]
@@ -74,6 +76,11 @@ type SceneryPackStore struct {
 	// Called after each changed catalog is published, with scanMu held. It may
 	// read the active snapshot, but must not reload or rebuild synchronously.
 	onCatalogChange func(previous, current *scenerySnapshot)
+	devRegistry     *sceneryDevRegistry // scanMu protects the registry and its error
+	events          sceneryEventHub
+	devTick         func() (<-chan time.Time, func())
+	devNow          func() time.Time
+	devPollDone     func() // optional test notification after a complete poll
 }
 
 func newSceneryPackStore(official fs.FS, devSource func() []string) *SceneryPackStore {
@@ -95,7 +102,16 @@ func (s *SceneryPackStore) snapshot(opts wsconfig.Options) *scenerySnapshot {
 func (s *SceneryPackStore) reload(opts wsconfig.Options) *scenerySnapshot {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
-	return s.load(opts)
+	s.devFolders(opts, true)
+	previous := s.active.Load()
+	current := s.load(opts)
+	if previous != nil && previous.catalog.Rev == current.catalog.Rev {
+		s.events.mu.Lock()
+		s.catalogEventLocked(current.catalog.Rev)
+		s.reconcileSceneryPollLocked()
+		s.events.mu.Unlock()
+	}
+	return current
 }
 
 func (s *SceneryPackStore) load(opts wsconfig.Options) *scenerySnapshot {
@@ -107,10 +123,18 @@ func (s *SceneryPackStore) load(opts wsconfig.Options) *scenerySnapshot {
 	}
 	installed := s.scanInstalled(opts)
 	var dev []sceneryPackResult
-	if s.devSource != nil {
-		for _, folder := range s.devSource() {
-			dev = append(dev, s.scanDev(folder))
+	previous := map[string]*sceneryPack{}
+	if old := s.active.Load(); old != nil {
+		for _, result := range old.dev {
+			previous[result.folder] = result.pack
 		}
+	}
+	for _, folder := range s.devFolders(opts, false) {
+		result := s.scanDev(folder)
+		if result.pack == nil {
+			result.pack = previous[folder]
+		}
+		dev = append(dev, result)
 	}
 	return s.publish(official, installed, dev)
 }
@@ -142,6 +166,9 @@ func (s *SceneryPackStore) publish(official, installed, dev []sceneryPackResult)
 	next := &scenerySnapshot{
 		catalog: sceneryPackCatalog{Packs: []sceneryPackEntry{}, Errors: []sceneryPackError{}, DevFolders: len(dev)},
 		byID:    make(map[string]*sceneryPack), official: official, installed: installed, dev: dev,
+	}
+	if s.devRegistry != nil && s.devRegistry.err != nil {
+		next.catalog.Errors = append(next.catalog.Errors, sceneryPackError{Layer: "dev", Code: "registry", Message: s.devRegistry.err.Error()})
 	}
 	// Registry paths participate in the catalog revision even if all its packs
 	// fail or swapping folders leaves the resolved bytes unchanged.
@@ -187,8 +214,11 @@ func (s *SceneryPackStore) publish(official, installed, dev []sceneryPackResult)
 	sum := sha256.Sum256(raw)
 	next.catalog.Rev = hex.EncodeToString(sum[:8])
 	old := s.active.Swap(next)
-	if s.onCatalogChange != nil && (old == nil || old.catalog.Rev != next.catalog.Rev) {
-		s.onCatalogChange(old, next)
+	if old == nil || old.catalog.Rev != next.catalog.Rev {
+		s.sceneryCatalogChanged(old, next)
+		if s.onCatalogChange != nil {
+			s.onCatalogChange(old, next)
+		}
 	}
 	return next
 }

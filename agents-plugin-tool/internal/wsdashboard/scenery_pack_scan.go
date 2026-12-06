@@ -96,7 +96,17 @@ func (s *SceneryPackStore) scanDev(folder string) sceneryPackResult {
 	if !filepath.IsAbs(folder) || filepath.Clean(folder) != folder {
 		return sceneryResult("dev", folder, "", "", "io", "shader pack folder must be an absolute normalized path")
 	}
-	return sceneryLoadDirectory(s.countedOpen(), nil, folder, "dev", folder, "")
+	observed := map[string]companionStudioFile{}
+	open := s.countedOpen()
+	result := sceneryLoadDirectory(func(parent companionPackFile, name string, directory bool) (companionPackFile, error) {
+		file, err := open(parent, name, directory)
+		if err != nil || directory {
+			return file, err
+		}
+		return &sceneryObservedFile{companionPackFile: file, name: name, observed: observed, now: s.nowDev}, nil
+	}, nil, folder, "dev", folder, "")
+	result.observed = observed
+	return result
 }
 
 func sceneryLoadDirectory(open companionPackOpen, parent companionPackFile, name, layer, folder, id string) sceneryPackResult {
