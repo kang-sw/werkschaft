@@ -43,8 +43,11 @@ function observe(page) {
   });
 }
 async function ready(page) {
+  // The spinner clears before the remembered clip finishes loading. The fixture
+  // PUT must wait for that read so it cannot invalidate its revision in flight.
   await page.waitForFunction(id => window.WsRigStudio?.getState().packId === id &&
     window.WsRigStudio.getStageDebug()?.ready && document.querySelector('#vpLoading').hidden &&
+    window.WsCompanion._rigStudio.getSelectedItem()?.v2Asset &&
     document.querySelector('#studioChat').getAttribute('src'), vrm1, { timeout: 60000 });
 }
 // A fresh load at the current size: the chat auto-collapse below 1100px applies only at load.
@@ -285,6 +288,8 @@ async function card(page, value, label) {
     }, { id: vrm1, clip });
     await open(page);
     assert.equal(await page.locator('#btnPhase2Tools').count(), 0, 'retired Phase 2 tools button is absent');
+    assert.equal(await page.locator('#track').isVisible(), false, 'multi-row is the default');
+    assert.equal(await page.locator('#w2Lanes > .w2-lane').count(), 8);
 
     // Joint dots default OFF and toggle ON live through 보기 ▾.
     const dots = () => page.evaluate(() => ({ stage: window.WsCompanion._rigStudio.stage.isJointDotsVisible(),
@@ -335,6 +340,13 @@ async function card(page, value, label) {
         assert.ok(overflow <= 0, label + ' horizontal overflow ' + overflow);
         await errorToast(page, label);
         await bars(page, label);
+        const laneBounds = await page.locator('#w2Grid').evaluate(grid => {
+          const box = grid.getBoundingClientRect(), rows = [...grid.querySelectorAll('.w2-lane')];
+          return { height: box.height, bottom: box.bottom, last: rows.at(-1).getBoundingClientRect().bottom,
+            drawer: document.querySelector('#studioDrawer').getBoundingClientRect().bottom };
+        });
+        assert.ok(laneBounds.height >= 150 && laneBounds.last <= laneBounds.bottom + 1 && laneBounds.bottom <= laneBounds.drawer,
+          label + ' eight rows fill the existing drawer: ' + JSON.stringify(laneBounds));
         const drawer = () => page.locator('#studioDrawer').evaluate(n => { const b = n.getBoundingClientRect(); return { w: b.width, h: b.height }; });
         const before = await drawer();
         await page.locator('#w2Lanes .w2-dia[data-at]').first().click();

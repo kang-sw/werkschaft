@@ -35,9 +35,9 @@ export function mountStudioWave2(S: StudioBridge, deps: StudioWave2Deps, doc: Do
   const duration = () => asset()?.duration ?? 0;
   let locks = "", locked = new Set<number>(), previousAsset: StudioAsset | null | undefined, previousClip: CompiledClip | undefined;
   const isLocked = (atS: number) => locked.has(atS);
-  const active = () => {
+  const active = (tS = S.state.playTime) => {
     const clip = compiled(), document = asset()?.document;
-    return clip && document && !deps.simulatorActive() ? activeAt({ clip, document, tS: S.state.playTime,
+    return clip && document && !deps.simulatorActive() ? activeAt({ clip, document, tS,
       readOnly: !!current()?.readOnly, isLocked, limb: limb() }) : null;
   };
   const context = { ...deps, current, asset, compiled, limb, active, isLocked, fps, duration };
@@ -57,7 +57,7 @@ export function mountStudioWave2(S: StudioBridge, deps: StudioWave2Deps, doc: Do
     if (!enabled() || !timeline) return;
     const t = S.state.playing ? snap(S.state.playTime, duration()) : S.state.playTime;
     const selection = deps.getSelection();
-    timeline.draw(t, duration(), fps(), active(), selection.kind === "cue" ? selection.stepIndex : -1, scope());
+    timeline.draw(t, duration(), fps(), active(t), selection.kind === "cue" ? selection.stepIndex : -1, scope());
   }
   function sync(): void {
     const on = enabled();

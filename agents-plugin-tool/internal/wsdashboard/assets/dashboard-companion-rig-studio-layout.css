@@ -211,6 +211,9 @@ html[data-theme="light"], .rs-app[data-theme="light"] {
   .rs-drawer-bar { gap: 2px; padding: 0 4px; }
   .rs-drawer-bar .rs-seg button, .rs-drawer-bar .rs-btn { padding: 0 6px; }
   .rs-tl-time { min-width: 0; font-size: 11.5px; }
+  .rs-drawer-bar:has(#btnCompact:not([hidden])) .rs-drawer-transport { gap: 2px; }
+  .rs-drawer-bar:has(#btnCompact:not([hidden])) .rs-ib { width: 24px; }
+  .rs-drawer-bar:has(#btnCompact:not([hidden])) .rs-btn { padding: 0 4px; }
 }
 
 /* Track inset: ruler ticks, keyframe markers and the playhead share one lane box,
@@ -247,6 +250,7 @@ html[data-theme="light"] .rs-insp-sec { background: var(--wb-muted); }
 
 /* Wave 2 drawer: the production shell owns height and tokens. */
 #drawerTrackWrap.w2-expanded { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 6px 10px 8px; }
+#drawerTrackWrap.w2-expanded + #drawerV2Body { flex: 0 0 auto; padding-block: 0; }
 .w2-tl { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-height: 0; }
 .w2-tl[hidden], .w2-off { display: none !important; }
 .w2-tl-bar { display: flex; align-items: center; gap: 8px; flex: none; height: 24px; }

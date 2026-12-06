@@ -79,7 +79,7 @@ async function shot(page, name) {
       const manifest = await (await fetch("/api/companion/packs/" + s.packInfo.id + "/pack.json?rev=" + s.rev)).json();
       if (!manifest.clips_v2.actions.every(entry => entry.expose === false)) throw new Error("unpack must default expose:false");
     });
-    await page.locator('[data-at="0.42"]').click();
+    await page.locator('#w2Lanes .w2-dia[data-at="0.42"][data-lane="ik"]').click();
     assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), 0.42);
     await page.locator("#btnInspectorToggle").click();
     const propCue = page.locator(".rsa-cue").filter({ has: page.locator(".rsa-cue-title", { hasText: /^prop/ }) }).first();
@@ -216,7 +216,7 @@ async function shot(page, name) {
     });
     assert.equal(entry.duration_s, 3); assert.equal(entry.loop, true); assert.equal(entry.expose, false);
     await selected(page, "phone_check");
-    await page.locator('[data-at="0.42"]').click();
+    await page.locator('#w2Lanes .w2-dia[data-at="0.42"][data-lane="ik"]').click();
     assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), 0.42);
     await page.mouse.move(300, 150);
     await chat.waitForFunction(() => !document.querySelector(".wstoast"), null, { timeout: 10000 });

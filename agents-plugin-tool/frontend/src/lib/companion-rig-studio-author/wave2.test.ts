@@ -112,6 +112,10 @@ test("playback display is snapped without changing the clock; per-frame work ret
   assert.deepEqual(lanes.children, retained); assert.equal(reads, 0);
   const child = node(f, "w2Lanes").children[6]!.children[0];
   f.workspace.timeline(); assert.equal(node(f, "w2Lanes").children[6]!.children[0], child, "unchanged timeline sync never rebuilds rows");
+  click(node(f, "w2Snap60")); f.state.playTime = .344; f.workspace.time();
+  assert.equal(node(f, "w2Flag").textContent, "@0.35s · f21");
+  assert.ok(lanes.querySelector('.w2-dia[data-step="3"]')!.classList.contains("act"), "activity follows the displayed snapped playhead");
+  assert.equal(f.state.playTime, .344);
 });
 
 test("simulator owns the pose: lanes stay visible but selected-clip activity is suppressed; non-v2 drawer modes keep classic behavior", async () => {
