@@ -14,7 +14,7 @@ import type { CompanionIntent, StateMachineEventKind } from "../companion-state-
 type Rec = { [key: string]: unknown };
 
 /** Per-section ctx override; each named section is merged shallowly over the base ctx. */
-export type CtxPatch = { lead?: Rec; rail?: Rec; ui?: Rec; messenger?: Rec; brain?: Rec; input?: Rec };
+export type CtxPatch = { lead?: Rec; rail?: Rec; ui?: Rec; messenger?: Rec; brain?: Rec; input?: Rec; alerts?: Rec; scenery?: Rec; pendingLaptopSwap?: boolean };
 
 export type SequenceStep = {
   label: string;
@@ -91,10 +91,11 @@ function isRecord(value: unknown): value is Rec {
 /** base with each patched section merged shallowly; other keys (catalog, rngSeed) pass through. */
 export function mergeCtx(base: Rec, patch?: CtxPatch): Rec {
   const out: Rec = { ...base };
-  for (const section of ["lead", "rail", "ui", "messenger", "brain", "input"] as const) {
+  for (const section of ["lead", "rail", "ui", "messenger", "brain", "input", "alerts", "scenery"] as const) {
     const extra = patch?.[section];
     if (extra) out[section] = { ...(isRecord(base[section]) ? base[section] : {}), ...extra };
   }
+  if (patch?.pendingLaptopSwap !== undefined) out["pendingLaptopSwap"] = patch.pendingLaptopSwap;
   return out;
 }
 

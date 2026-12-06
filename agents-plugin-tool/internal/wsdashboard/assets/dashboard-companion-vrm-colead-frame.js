@@ -178,7 +178,7 @@
       if (Math.abs(S.duckWeight) < 1e-4) S.duckWeight = 0;
       if (S.reachWeight < 1e-4) S.reachWeight = 0;
       // An active or parked laptop swap waits for its own trough.
-      if (S.laptopSeed !== props.getLaptopSeed() && !S.swapDeferred && !(S.swapActive && !S.swapSwitchedColor) && (!pm.hasLaptopProp || props.isLaptopHidden())) props.applyLaptopVariant(S.laptopSeed);
+      if (!S.pendingLaptopSwap && S.laptopSeed !== props.getLaptopSeed() && !S.swapDeferred && !(S.swapActive && !S.swapSwitchedColor) && (!pm.hasLaptopProp || props.isLaptopHidden())) props.applyLaptopVariant(S.laptopSeed);
 
       let targetActionFxKind = "";
       let targetActionFxAlpha = 0;

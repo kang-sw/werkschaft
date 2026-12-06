@@ -13,6 +13,42 @@ export type HoverZone = "none" | "stage" | "rail" | "composer" | "whiteboard";
 export type TimeOfDay = "morning" | "afternoon" | "evening" | "night";
 export type InputSource = "browser" | "desktop" | "none";
 export type InputSurface = "main-composer" | "companion-messenger" | "whiteboard" | "none";
+export const ROUTE_KINDS = ["board", "convo", "overview", "settings", "studio", "other"] as const;
+export const WINDOW_MODES = ["docked", "bottom", "scene-front", "menu-slot", "menu-full"] as const;
+export const WEATHER_KINDS = ["clear", "partly_cloudy", "overcast", "fog", "rain", "thunderstorm", "snow", "unknown"] as const;
+export const SCENE_KINDS = ["cloud", "ocean", "midwater", "meadow", "city", "forest", "earth", "colosseum", "moraine", "unknown"] as const;
+export const TIME_PRESETS = ["auto", "day", "golden", "blue", "unknown"] as const;
+export type RouteKind = typeof ROUTE_KINDS[number];
+export type MixerLayer = {
+  clip: string;
+  section?: string;
+  startSec?: number;
+  endSec?: number;
+  loop?: boolean;
+  speed?: number;
+  weight?: number;
+  crossfadeMs?: number;
+  fadeInMs?: number;
+  fadeOutMs?: number;
+  ease?: "linear" | "in" | "out" | "inOut";
+  seq?: number;
+};
+export type MixerOverlay = MixerLayer & { id: string };
+/** Identity-only seam until the spawn renderer is installed. */
+export type MixerSpawn = { id: string; seq: number };
+export type MixerState = {
+  base?: MixerLayer | null;
+  overlays?: MixerOverlay[];
+  gaze?: string;
+  expression?: string;
+  spawns?: MixerSpawn[];
+  nextTickMs?: number;
+};
+export type MixerFallback = { fallback: true };
+export type MixerUpdate = MixerState | MixerFallback;
+export type StateMachineContract = "legacy" | "update";
+export type UpdateContext = Omit<StateMachineContext, "builtin"> & { swapLaptop(): void };
+export type StateMachineUpdate = (dtMs: number, events: StateMachineEvent[], ctx: UpdateContext) => MixerUpdate | null | undefined;
 export type VoiceStage = "idle" | "recording" | "transcribing" | "refining";
 
 export const LEAD_PHASES: readonly LeadPhase[] = ["thinking", "tool", "replying", "permission", "error", "idle"];
@@ -124,10 +160,21 @@ export type StateMachineContext = {
     clockMs: number;
     timeOfDay: TimeOfDay;
     hover: HoverZone;
+    routeKind?: RouteKind;
+    focused?: boolean;
+    visible?: boolean;
+    away?: boolean;
   };
   messenger: {
     unreadCount: number;
+    open?: boolean;
   };
+  alerts?: { activeCount: number; activeAlarmCount: number; urgentActive: boolean; lastUrgency: "normal" | "alarm" };
+  scenery?: {
+    sceneKind: typeof SCENE_KINDS[number]; weatherKind: typeof WEATHER_KINDS[number];
+    cloudCover: number; precipitation: number; timeOfDayPreset: typeof TIME_PRESETS[number];
+  };
+  pendingLaptopSwap?: boolean;
   catalog: {
     clips: string[];
     expressions: string[];
@@ -150,11 +197,23 @@ export type StateMachineEvent =
   | { kind: "rail:other_session"; atMs: number; payload: { pendingApprovals: number; failures: number; completions: number; activeSessions: number } }
   | { kind: "ui:window_mode"; atMs: number; payload: { windowMode: string } }
   | { kind: "ui:scroll"; atMs: number; payload: { scrollVelocity: number } }
-  | { kind: "ui:pointer"; atMs: number; payload: { hover: HoverZone } }
+  | { kind: "ui:pointer"; atMs: number; payload: { hover: HoverZone; action?: "hover" | "click" | "poke" } }
   | { kind: "ui:idle"; atMs: number; payload: { idleMs: number } }
   | { kind: "user:voice_activity"; atMs: number; payload: VoiceActivityState }
   | { kind: "user:typing_activity"; atMs: number; payload: TypingActivityState }
   | { kind: "messenger:unread"; atMs: number; payload: { unreadCount: number } }
+  | { kind: "alert:fired"; atMs: number; payload: { urgency: "normal" | "alarm"; activeCount: number } }
+  | { kind: "alert:dismissed"; atMs: number; payload: { activeCount: number } }
+  | { kind: "alarm:state"; atMs: number; payload: { armedCount: number } }
+  | { kind: "messenger:open" | "messenger:close"; atMs: number; payload: Record<string, never> }
+  | { kind: "messenger:read"; atMs: number; payload: { unreadCount: number } }
+  | { kind: "ui:route_change"; atMs: number; payload: { routeKind: RouteKind } }
+  | { kind: "ui:focus_change"; atMs: number; payload: { focused: boolean } }
+  | { kind: "session:compacted" | "session:streaming" | "mail:sent" | "daemon:reloaded"; atMs: number; payload: Record<string, never> }
+  | { kind: "user:message_send"; atMs: number; payload: { surface: InputSurface } }
+  | { kind: "brain:state"; atMs: number; payload: { state: "work_start" | "subagent" | "idle" } }
+  | { kind: "session:switch"; atMs: number; payload: { changed: boolean } }
+  | { kind: "clip:mark"; atMs: number; payload: { clip: string; mark: string; timeSec: number } }
   | { kind: "timer:tick"; atMs: number; payload: { dtMs: number } };
 
 export type StateMachineEventKind = StateMachineEvent["kind"];
@@ -170,11 +229,19 @@ export const EVENT_PAYLOAD_KEYS: { readonly [K in StateMachineEventKind]: readon
   "rail:other_session": ["pendingApprovals", "failures", "completions", "activeSessions"],
   "ui:window_mode": ["windowMode"],
   "ui:scroll": ["scrollVelocity"],
-  "ui:pointer": ["hover"],
+  "ui:pointer": ["hover", "action"],
   "ui:idle": ["idleMs"],
   "user:voice_activity": ["active", "stage", "source", "surface"],
   "user:typing_activity": ["active", "lastTypedMs", "source", "surface"],
   "messenger:unread": ["unreadCount"],
+  "alert:fired": ["urgency", "activeCount"],
+  "alert:dismissed": ["activeCount"],
+  "alarm:state": ["armedCount"],
+  "messenger:open": [], "messenger:close": [], "messenger:read": ["unreadCount"],
+  "ui:route_change": ["routeKind"], "ui:focus_change": ["focused"],
+  "session:compacted": [], "session:streaming": [], "mail:sent": [], "daemon:reloaded": [],
+  "user:message_send": ["surface"], "brain:state": ["state"],
+  "session:switch": ["changed"], "clip:mark": ["clip", "mark", "timeSec"],
   "timer:tick": ["dtMs"],
 };
 
@@ -230,6 +297,9 @@ export const CALL_TIMEOUT_MS = 50;
 export const HARD_STALL_MS = 250;
 export const STRIKE_LIMIT = 3;
 export const TICK_INTERVAL_MS = 250;
+export const UPDATE_INTERVAL_MS = 50;
+export const UPDATE_EVENTS_MAX = 32;
+export const UPDATE_ACK_MS = 1000;
 export const SCRIPT_MAX_BYTES = 65536;
 
 // Host <-> bridge iframe <-> Worker protocol. The bridge relays verbatim in
@@ -247,6 +317,8 @@ export type HostToBridge =
     }
   | { type: "event"; generationId: number; seq: number; event: StateMachineEvent; ctx: StateMachineContext }
   | { type: "tick"; generationId: number; seq: number; dtMs: number; ctx: StateMachineContext }
+  | { type: "update"; generationId: number; seq: number; dtMs: number; events: StateMachineEvent[];
+      ctx: StateMachineContext; ack: boolean; pendingEpoch?: number }
   /** Test/diagnostic probe: the Worker answers with a "probe" reply describing its globals. */
   | { type: "probe"; generationId: number; seq: number }
   | { type: "dispose"; generationId: number };
@@ -263,7 +335,7 @@ export type BridgeToHost =
    * installed (ok: true) or, from the daemon's stand-in page, when the bridge
    * module is unavailable (ok: false). The host posts "init" only after it.
    */
-  | { type: "ready"; generationId: number; ok: boolean; error?: string; durationMs: number }
+  | { type: "ready"; generationId: number; ok: boolean; error?: string; durationMs: number; contract?: StateMachineContract }
   /**
    * The Worker's bootstrap is running and about to import the pack script;
    * the host starts the INIT_TIMEOUT_MS window here.
@@ -275,6 +347,8 @@ export type BridgeToHost =
    * a protocol violation like a wrong-typed intent.
    */
   | { type: "result"; generationId: number; seq: number; intent: unknown; durationMs: number; error?: string; protocolError?: string }
+  | { type: "update-result" | "alive"; generationId: number; seq: number; durationMs: number;
+      state?: unknown; error?: string; protocolError?: string; swapLaptop?: boolean; pendingEpoch?: number }
   | { type: "probe"; generationId: number; seq: number; probe: WorkerProbe };
 
 /** Names of the generated ES modules the daemon serves (frontend/src/<stem>.ts entries). */

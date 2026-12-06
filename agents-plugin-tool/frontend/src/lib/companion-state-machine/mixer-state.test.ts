@@ -1,0 +1,71 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { validateMixerState } from "./mixer-state.ts";
+
+const catalog = { clips: ["idle", "wave"], expressions: ["happy"], gestures: [] };
+function valid(raw: unknown) {
+  const result = validateMixerState(raw, catalog);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  if (!result.ok) throw new Error(result.error);
+  return result;
+}
+
+test("hold, explicit neutral and passive delegation are distinct", () => {
+  assert.equal(valid(undefined).state, null);
+  assert.equal(valid(null).state, null);
+  assert.deepEqual(valid({}).state, {});
+  assert.deepEqual(valid({ base: null }).state, { base: null });
+  assert.deepEqual(valid({ fallback: true }).state, { fallback: true });
+});
+
+test("layer defaults and every numeric clamp are validated", () => {
+  const result = valid({ base: { clip: "idle", speed: 20, weight: -1, fadeInMs: 9000,
+    fadeOutMs: -1, crossfadeMs: 9000, seq: 1e20, startSec: -1, endSec: 1e30 }, nextTickMs: 1 });
+  assert.deepEqual(result.state, { base: { clip: "idle", speed: 4, weight: 0, ease: "linear",
+    fadeInMs: 5000, fadeOutMs: 0, crossfadeMs: 5000, seq: Number.MAX_SAFE_INTEGER,
+    startSec: 0, endSec: Number.MAX_SAFE_INTEGER }, nextTickMs: 50 });
+  assert.deepEqual(valid({ base: { clip: "std:motion/wave" }, nextTickMs: 9000 }).state,
+    { base: { clip: "std:motion/wave", speed: 1, weight: 1, ease: "linear", seq: 0 }, nextTickMs: 1000 });
+});
+
+test("types violate the whole state, while unusable identifiers only warn", () => {
+  for (const raw of [false, [], 1, { fallback: false }, { base: [] }, { base: { clip: 1 } },
+    { base: { clip: "idle", speed: NaN } }, { base: { clip: "idle", loop: 1 } },
+    { base: { clip: "idle", section: 1 } }, { base: { clip: "idle", ease: 1 } },
+    { overlays: {} }, { overlays: [{ clip: "wave" }] }, { expression: 1 }, { gaze: 1 },
+    { spawns: [{}] }, { spawns: [{ id: "spark", seq: "1" }] }, { nextTickMs: Infinity }]) {
+    assert.equal(validateMixerState(raw, catalog).ok, false, JSON.stringify(raw));
+  }
+  const result = valid({ base: { clip: "legacy.vrma" }, overlays: [{ id: "one", clip: "absent" }],
+    expression: "missing", gaze: "../bad", speech: "not a mixer field" });
+  assert.deepEqual(result.state, { overlays: [] });
+  assert.ok(result.warnings.length >= 4);
+});
+
+test("four overlays are accepted; a fifth violates even if its clip is unknown", () => {
+  const overlay = (id: number) => ({ id: "layer_" + id, clip: "wave" });
+  assert.equal(valid({ overlays: [0, 1, 2, 3].map(overlay) }).state !== null, true);
+  assert.equal(validateMixerState({ overlays: [0, 1, 2, 3, 4].map(overlay) }, catalog).ok, false);
+});
+
+test("ranges drop exclusive section and malformed ease defaults with a warning", () => {
+  const result = valid({ base: { clip: "idle", section: "verse", startSec: 1, endSec: 3, ease: "bad" } });
+  assert.deepEqual(result.state, { base: { clip: "idle", startSec: 1, endSec: 3, speed: 1, weight: 1, ease: "linear", seq: 0 } });
+  assert.equal(result.warnings.length, 2);
+});
+
+test("spawn seam preserves only validated identity and sequence until a renderer exists", () => {
+  const result = valid({ gaze: "prop:laptop", expression: "happy",
+    spawns: [{ id: "spark", seq: 2.8, title: "SECRET" }] });
+  assert.deepEqual(result.state, { gaze: "prop:laptop", expression: "happy", spawns: [{ id: "spark", seq: 2 }] });
+  assert.equal(JSON.stringify(result.state).includes("SECRET"), false);
+});
+
+test("fresh desired states never inherit fields from a previous return", () => {
+  valid({ base: { clip: "idle" }, gaze: "camera" });
+  const raw = { overlays: [{ id: "wave", clip: "wave", seq: 7 }] };
+  const result = valid(raw);
+  assert.equal("base" in result.state!, false);
+  assert.equal("gaze" in result.state!, false);
+  assert.deepEqual(raw, { overlays: [{ id: "wave", clip: "wave", seq: 7 }] });
+});

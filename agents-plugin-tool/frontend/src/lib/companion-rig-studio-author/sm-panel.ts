@@ -4,6 +4,7 @@
 // js.companion.rig_studio.author.sim.* keys; input and brain presets use technical labels. The root carries data-status /
 // data-script / data-busy / data-etag / data-playback for tests and styling.
 
+import { mountSimEventControls } from "./sm-event-controls.ts";
 import { createSandboxHost } from "../companion-state-machine/host.ts";
 import type { BuiltinScenarioTable } from "../companion-state-machine/types.ts";
 import { studioButton, studioNode, studioText } from "./inspector.ts";
@@ -224,7 +225,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   logBox.append(studioNode("summary", "", text("js.companion.rig_studio.author.sim.log")), logList);
 
   const rightCol = studioNode("div", "rsa-sim-body");
-  rightCol.append(allPresetsDetails, customDetails, ctxBox, logBox);
+  rightCol.append(allPresetsDetails, mountSimEventControls(session), customDetails, ctxBox, logBox);
 
   const grid = studioNode("div", "rsa-sim-grid");
   grid.append(leftCol, rightCol);

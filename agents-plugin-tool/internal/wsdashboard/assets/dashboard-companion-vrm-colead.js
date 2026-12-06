@@ -20,6 +20,7 @@
     const frame = C.vrmCoLeadFrame.createFrameSolver(S, kit);
     // Per-frame beat flags handed to the solver (reused; zero allocation per frame).
     const F = {};
+    let sessionSwitchCallback = null;
 
     function readWallMs() {
       if (typeof performance !== "undefined" && typeof performance.now === "function") {
@@ -143,7 +144,7 @@
           if (S.dizzyPhase === "sway" && S.dizzyElapsed >= DIZZY_SWAY_DURATION) {
             S.dizzyPhase = "recover";
             S.dizzyElapsed = 0;
-            if (S.accentHex !== S.targetAccentHex) {
+            if (!S.updatePathActive && S.accentHex !== S.targetAccentHex) {
               S.accentHex = S.targetAccentHex;
               props.applyAccentVisuals(S.accentHex, false);
             }
@@ -155,22 +156,22 @@
             S.phaseTimer = 1.8;
             // The dizzy spell interrupted the fetch: dive for the new laptop now
             // (or once a knock / phone beat that took over has cleared).
-            if (S.laptopSeed !== props.getLaptopSeed()) {
+            if (!S.updatePathActive && S.laptopSeed !== props.getLaptopSeed()) {
               if (swapBlocked()) S.swapDeferred = true;
               else beginSwap();
             }
           }
-        } else if (swapBlocked()) {
+        } else if (!S.updatePathActive && swapBlocked()) {
           // Park the fetch until the interrupt clears.
           if (S.swapActive) parkSwap();
-        } else if (S.swapDeferred && !S.swapActive) {
+        } else if (!S.updatePathActive && S.swapDeferred && !S.swapActive) {
           S.swapDeferred = false;
           if (S.laptopSeed !== props.getLaptopSeed()) beginSwap();
           else if (S.accentHex !== S.targetAccentHex) {
             S.accentHex = S.targetAccentHex;
             props.applyAccentVisuals(S.accentHex, false);
           }
-        } else if (S.swapActive) {
+        } else if (!S.updatePathActive && S.swapActive) {
           S.swapElapsed += clockDt;
           if (!S.swapSwitchedColor && S.swapElapsed >= S.swapOutDuration) {
             // Trough: the old laptop is below the desk edge, so the new chassis,
@@ -307,7 +308,12 @@
       F.wantReaction = wantReaction;
       F.wantWorking = wantWorking;
       F.wantTyping = wantTyping;
-      return frame.solve(ctx, F);
+      const solved = frame.solve(ctx, F);
+      // The same stage clock bounds a pack that never requests its appearance commit.
+      if (S.pendingLaptopSwap && (props.isLaptopHidden() || currentClockSec() - S.pendingLaptopSwapAtSec >= 1.5)) {
+        commitLaptopSwap(S.pendingLaptopSwapEpoch);
+      }
+      return solved;
     }
 
 
@@ -343,6 +349,40 @@
       return getCoLeadState();
     }
 
+    function rememberLaptopSwap(nowSec) {
+      const changed = S.targetAccentHex !== S.accentHex || S.laptopSeed !== props.getLaptopSeed();
+      if (!S.pendingLaptopSwap && changed) S.pendingLaptopSwapAtSec = nowSec;
+      S.pendingLaptopSwap = changed;
+      ++S.pendingLaptopSwapEpoch;
+      return changed;
+    }
+
+    function commitLaptopSwap(epoch) {
+      if (!S.pendingLaptopSwap || epoch !== S.pendingLaptopSwapEpoch) return false;
+      S.accentHex = S.targetAccentHex;
+      props.applyAccentVisuals(S.accentHex, false);
+      props.applyLaptopVariant(S.laptopSeed);
+      S.pendingLaptopSwap = false;
+      return true;
+    }
+
+    function setUpdatePathActive(active) {
+      active = active === true;
+      if (S.updatePathActive === active) return;
+      S.updatePathActive = active;
+      if (!active) return;
+      const interrupted = S.swapActive || S.swapDeferred || S.dizzyPhase !== "none";
+      S.swapActive = S.swapDeferred = false;
+      S.swapElapsed = 0;
+      S.swapOutDuration = SWAP_OUT_DURATION;
+      switchTimestamps.length = 0;
+      if (interrupted) rememberLaptopSwap(currentClockSec());
+    }
+
+    function setSessionSwitchCallback(callback) {
+      sessionSwitchCallback = typeof callback === "function" ? callback : null;
+    }
+
     function onSessionSwitch(sessionId, meta) {
       const rid = typeof sessionId === "string" ? sessionId.trim() : "";
       if (!rid) return { ...getCoLeadState(), swapped: false, dizzyTriggered: false };
@@ -365,6 +405,13 @@
       S.targetAccentHex = entry.hex;
       S.accentId = entry.id;
       S.laptopSeed = laptopSeedFor(rid, false);
+      if (S.updatePathActive) {
+        const changed = rememberLaptopSwap(nowSec);
+        sessionSwitchCallback?.(changed);
+        return { ...getCoLeadState(), swapped: false, dizzyTriggered: false };
+      }
+      // A later classic switch supersedes an appearance pending from a yielded script.
+      S.pendingLaptopSwap = false;
 
       pruneSwitchWindow(nowSec);
       switchTimestamps.push(nowSec);
@@ -594,6 +641,7 @@
     }
 
     return {
+      setUpdatePathActive, setSessionSwitchCallback, commitLaptopSwap,
       layoutProp, step, syncPhoneToHand, applyArmIK, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
