@@ -243,9 +243,9 @@
     if (t.el && t.el !== n) shrinkNode(t);
     t.el = n;
     if (!n) return;
+    if (n.hasAttribute("data-max")) return;
     syncBoardMaxAttr(n);
     sizeSheet(t);
-    if (n.hasAttribute("data-max")) return;
     if (t.topic) {
       if (t.freeOffset === undefined) t.freeOffset = captureFreeOffset(n);
       suspendFreeNode(n);

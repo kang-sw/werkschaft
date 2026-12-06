@@ -377,7 +377,7 @@ function createHarness(opts = {}) {
     'dashboard-board.js',
     'dashboard-board-mount.js',
     'dashboard-board-export.js',
-    'dashboard-board-staging.js',
+    'dashboard-board-staging.js', 'dashboard-board-sheetkeep.js',
   ].map(f => fs.readFileSync(path.join(assetsDir, f), 'utf8')).join('');
   const wrapped = '(function(){\n' + boardSrc + '\n})();';
   vm.runInContext(wrapped, sandbox, { filename: 'dashboard-board.js' });

@@ -174,6 +174,7 @@ function boundarySource(opts = {}) {
       }
     };
     ${read(WSD,'dashboard-board-staging.js')}
+    ${read(WSD,'dashboard-board-sheetkeep.js')}
     ${opts.stubs ? read(WSD,'dashboard-board-stub.js') : ''}
     ${read(WSD,'dashboard-frames.js')}
     boardBoxes=function(){return [region('board')];};

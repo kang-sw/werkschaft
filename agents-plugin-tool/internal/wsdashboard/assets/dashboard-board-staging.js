@@ -26,14 +26,15 @@
         return "";
       }
       var held = c.g ? c.g.oc[0] : null, olds = {};
+      var sheet = c.old.querySelector("details.entry-panel[data-max]");
       q('iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next)', c.old).forEach(function (f) {
-        if (f === held) return;
+        if (f === held || (sheet && sheet.contains(f))) return;
         var k = frameKeepKey(f);
         if (!k) return;
         (olds[k] = olds[k] || []).push(f);
       });
       q('div.doc-frame[data-doc-key^="entry:"]', c.n).forEach(function (p) {
-        if (c.g && p === c.g.nc[0]) return;
+        if (c.g && (p === c.g.nc[0] || (c.g.sheet && c.g.sheet.next.contains(p)))) return;
         var k = frameKeepKey(p);
         var list = k ? olds[k] : null;
         if (list && list.length) pairs.push({ f: list.shift(), p: p });
