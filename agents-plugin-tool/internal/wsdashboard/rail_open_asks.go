@@ -34,19 +34,19 @@ func (c *entryFiles) railOpenAsks(s Session, dir string, contexts ...railAskCont
 	rev := wsinbox.Revision(dir)
 	cached, ok := c.railAnswers[s.ReplyID]
 	if !ok || cached.revision != rev {
-		drained, de := c.readDrained(s.ReplyID, dir)
-		held, he := c.readHeld(dir)
-		claimed, ce := c.readClaimed(dir)
-		if de != nil || he != nil || ce != nil {
-			return s
-		}
+		drained, dc, de := c.readDrainedComplete(s.ReplyID, dir)
+		held, hc, he := c.readHeldComplete(dir)
+		claimed, cc, ce := wsinbox.PendingClaimsWithinComplete(dir, fileCacheValidationInterval, nil)
 		held = append(claimed, held...)
 		cached = railInboxAnswers{revision: rev, drained: drained, held: held}
 		if c.railAnswers == nil {
 			c.railAnswers = map[string]railInboxAnswers{}
 		}
-		// A concurrent mutation leaves this revision stale, forcing a refresh.
-		c.railAnswers[s.ReplyID] = cached
+		// Partial fills render below but retry next sweep. A concurrent mutation
+		// leaves even a complete fill stale through the captured revision.
+		if dc && hc && cc && de == nil && he == nil && ce == nil {
+			c.railAnswers[s.ReplyID] = cached
+		}
 	}
 	marks := sentMarks(cached.drained, cached.held, context.reasked, context.settled)
 	answered := make(map[string]bool, len(marks))

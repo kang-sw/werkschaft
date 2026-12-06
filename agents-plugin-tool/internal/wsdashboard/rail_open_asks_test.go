@@ -11,6 +11,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"net/http"
+	"os"
+	"path/filepath"
 )
 
 func TestRailOpenAsksInbox(t *testing.T) {
@@ -152,5 +154,92 @@ func TestRailOpenAsksLiveSubmitProjection(t *testing.T) {
 	canonical, _ := d.index.Session("sessone")
 	if canonical.OpenAskIDs != "1" || canonical.CountPolicy != 1 {
 		t.Fatalf("canonical changed: %+v", canonical)
+	}
+}
+
+// An invalid entry deterministically exercises the same skipped-read path as
+// transient access errors on every platform. Repair it in place without any
+// inbox operation, name change, or generation invalidation.
+func TestRailOpenAsksPartialReadRecovery(t *testing.T) {
+	for _, kind := range []string{"held", "drained", "claimed"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := wsinbox.Dir(t.TempDir())
+			now := time.Now()
+			name, _, err := wsinbox.Send(dir, wsinbox.Entry{Chips: []wsinbox.Chip{{ID: "1", Answer: "ok"}}}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := wsinbox.Send(dir, wsinbox.Entry{Chips: []wsinbox.Chip{{ID: "2", Answer: "ok"}}}, now); err != nil {
+				t.Fatal(err)
+			}
+			folder := dir
+			switch kind {
+			case "drained":
+				if _, err := wsinbox.Drain(dir); err != nil {
+					t.Fatal(err)
+				}
+				folder = wsinbox.DrainedDir(dir)
+			case "claimed":
+				records, err := wsinbox.Held(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := wsinbox.ClaimInputs(dir, records); err != nil {
+					t.Fatal(err)
+				}
+				folder = wsinbox.ClaimDir(dir)
+			}
+			path := filepath.Join(folder, name)
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			revision := wsinbox.Revision(dir)
+			c := newEntryFiles()
+			s := Session{Registration: Registration{ReplyID: "rail"}, OpenAskIDs: "1 2", CountPolicy: 2}
+			if got := c.railOpenAsks(s, dir); got.OpenAskIDs != "1" || got.CountPolicy != 1 {
+				t.Fatalf("partial entries not usable: %+v", got)
+			}
+			if _, ok := c.railAnswers[s.ReplyID]; ok {
+				t.Fatal("partial generation published")
+			}
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if wsinbox.Revision(dir) != revision {
+				t.Fatal("repair changed inbox generation")
+			}
+			if got := c.railOpenAsks(s, dir); got.OpenAskIDs != "" || got.CountPolicy != 0 {
+				t.Fatalf("recovery missed answer: %+v", got)
+			}
+			if _, ok := c.railAnswers[s.ReplyID]; !ok {
+				t.Fatal("complete generation not published")
+			}
+			before := wsstate.FileIOCounters()["file_io_total"]
+			for i := 0; i < 10; i++ {
+				c.railOpenAsks(s, dir)
+			}
+			if after := wsstate.FileIOCounters()["file_io_total"]; after != before {
+				t.Fatalf("warm recovery file ops: %d", after-before)
+			}
+		})
+	}
+}
+
+func TestRailOpenAsksEmptyInboxCache(t *testing.T) {
+	dir := wsinbox.Dir(t.TempDir())
+	c := newEntryFiles()
+	s := Session{Registration: Registration{ReplyID: "rail"}, OpenAskIDs: "1", CountPolicy: 1}
+	c.railOpenAsks(s, dir)
+	if _, ok := c.railAnswers[s.ReplyID]; !ok {
+		t.Fatal("empty inbox not cached")
+	}
+	before := wsstate.FileIOCounters()["file_io_total"]
+	c.railOpenAsks(s, dir)
+	if after := wsstate.FileIOCounters()["file_io_total"]; after != before {
+		t.Fatalf("empty inbox warm file ops: %d", after-before)
 	}
 }

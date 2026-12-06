@@ -79,11 +79,19 @@ func PendingClaims(dir string, committed []string) ([]Record, error) {
 // returns nil without statting disk within maxAge; when non-empty, it reads the
 // returned names directly without a second directory stat.
 func PendingClaimsWithin(dir string, maxAge time.Duration, committed []string) ([]Record, error) {
+	records, _, err := PendingClaimsWithinComplete(dir, maxAge, committed)
+	return records, err
+}
+
+// PendingClaimsWithinComplete reports skipped unreadable or invalid claim
+// entries so derived caches can retry a partial fill without changing generation.
+func PendingClaimsWithinComplete(dir string, maxAge time.Duration, committed []string) ([]Record, bool, error) {
 	claims := claimDir(dir)
 	names, err := NamesWithin(claims, maxAge)
 	if err != nil || len(names) == 0 {
-		return nil, err
+		return nil, err == nil, err
 	}
+	complete := true
 	var records []Record
 	for _, name := range names {
 		if slices.Contains(committed, name) {
@@ -92,6 +100,7 @@ func PendingClaimsWithin(dir string, maxAge time.Duration, committed []string) (
 		path := filepath.Join(claims, name)
 		raw, err := readFile(path)
 		if err != nil {
+			complete = false
 			continue
 		}
 		var body struct {
@@ -99,10 +108,12 @@ func PendingClaimsWithin(dir string, maxAge time.Duration, committed []string) (
 			Disposition CronClaimDisposition `json:"runnerCronClaim"`
 		}
 		if err := json.Unmarshal(raw, &body); err != nil {
+			complete = false
 			continue
 		}
 		entry, err := provenCron(path, body.Entry)
 		if err != nil {
+			complete = false
 			continue
 		}
 		rec := Record{Name: name, Entry: entry}
@@ -114,7 +125,7 @@ func PendingClaimsWithin(dir string, maxAge time.Duration, committed []string) (
 		}
 		records = append(records, rec)
 	}
-	return records, nil
+	return records, complete, nil
 }
 
 // RecordCronClaim atomically augments the claimed entry before the runner
