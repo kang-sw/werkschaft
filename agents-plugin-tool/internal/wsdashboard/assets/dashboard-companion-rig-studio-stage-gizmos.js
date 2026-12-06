@@ -417,7 +417,7 @@
       if (ev) { p.lx = ev.clientX; p.ly = ev.clientY; }
       if (!setNdcFromClient(p.lx, p.ly)) return true;
       const moved = Math.hypot(p.lx - p.x, p.ly - p.y), lock = limbView.lock(heldAxis?.key, !!heldAxis?.shift);
-      if (p.limb) { limbView.drag(gizmos.raycaster, lock, moved); return true; }
+      if (p.limb) { limbView.drag(gizmos.raycaster, lock, moved); p.started = limbView.dragging(); return true; }
       if (!p.started) {
         if (moved < 3) return true;
         p.started = true;

@@ -181,3 +181,26 @@ test("limb handles route presses into workspace.limbs: a click focuses, a drag i
   assert.equal(f.orbit.enabled, true);
   f.ctrl.dispose();
 });
+
+test("limb Escape cancels the transaction and held keys update its active lock", async () => {
+  const f = await fixture();
+  await f.select();
+  f.ctrl.setAuthorGizmo(null);
+  f.ctrl.setAuthorBoneEditable(true);
+  f.hit([f.limbMesh(3)]);
+  f.emit("pointerdown");
+  f.emit("pointermove", { clientX: 220, clientY: 190 });
+  assert.equal(f.ctrl.getDebugState().limbHandles.dragging, "wrist:left");
+  f.emit("keydown", { code: "KeyX" });
+  const moved = f.calls.filter(c => c[0] === "move").at(-1)[2].position;
+  assert.ok(Math.abs(moved[0] - .7) > 1e-6);
+  assert.equal(moved[1], 1.4, "a held key reprojects the active drag onto world X");
+  assert.equal(moved[2], 0);
+  f.emit("keydown", { code: "Escape" });
+  assert.deepEqual(f.calls.at(-1), ["end", false]);
+  assert.equal(f.ctrl.getDebugState().limbHandles.dragging, null);
+  assert.equal(f.orbit.enabled, true);
+  f.emit("pointerup");
+  assert.equal(f.calls.filter(c => c[0] === "end").length, 1, "pointer release cannot commit the cancelled gesture");
+  f.ctrl.dispose();
+});
