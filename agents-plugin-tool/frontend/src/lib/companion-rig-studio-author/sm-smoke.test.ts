@@ -170,3 +170,18 @@ test("smoke input events carry the same bounded state in ctx.input", async () =>
     assert.deepEqual(ctx.input[channel], event.payload);
   }
 });
+
+test("smoke brain:phase step carries matching ctx.brain and leaves ctx.lead untouched", async () => {
+  const fake = fakeEngine(intentFor);
+  await runSequence(fake.engine, SMOKE_SEQUENCE, { lead: { phase: "idle", runningSubagents: 3 } });
+  const brainCall = fake.calls.find(call => (call.arg as { kind?: string }).kind === "brain:phase");
+  assert.ok(brainCall);
+  const event = brainCall.arg as { kind: string; payload: { prev: string; next: string; runningSubagents: number; runningExecJobs: number } };
+  const ctx = brainCall.ctx as { brain: { phase: string; runningSubagents: number; runningExecJobs: number }; lead: { phase: string; runningSubagents: number } };
+  assert.deepEqual(ctx.brain, {
+    phase: event.payload.next,
+    runningSubagents: event.payload.runningSubagents,
+    runningExecJobs: event.payload.runningExecJobs,
+  });
+  assert.deepEqual(ctx.lead, { phase: "idle", runningSubagents: 3 });
+});

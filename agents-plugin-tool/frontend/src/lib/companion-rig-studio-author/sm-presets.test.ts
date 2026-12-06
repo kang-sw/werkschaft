@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sanitizeEvent } from "../companion-state-machine/dto.ts";
+import { QUICK_PRESET_IDS } from "./sm-panel.ts";
 import { clockAtHour, explainEvent, parseCustomEvent, presetEvent, SIM_GROUP_LABELS, SIM_PRESETS } from "./sm-presets.ts";
 
 const NOW = new Date(2026, 5, 3, 12, 30).getTime();
@@ -28,7 +29,8 @@ test("every event preset maps to an event the allowlist accepts unchanged", () =
   }
   const required = ["lead_thinking", "lead_tool", "lead_replying", "lead_idle", "approval", "error", "turn_done",
     "subagent_spawn", "subagent_return", "unread_mail", "other_done", "scroll", "hover", "window_mode",
-    "morning", "afternoon", "evening", "night", "voice_on", "voice_transcribing", "voice_off", "typing_on", "typing_off"];
+    "morning", "afternoon", "evening", "night", "voice_on", "voice_transcribing", "voice_off", "typing_on", "typing_off",
+    "brain_working", "brain_waiting_subagent", "brain_bg_job", "brain_idle"];
   assert.deepEqual([...ids].sort(), required.sort());
 });
 
@@ -80,4 +82,39 @@ test("input presets dispatch bounded events with matching context", () => {
     const channel = id.startsWith("voice") ? "voice" : "typing";
     assert.deepEqual({ ...preset.ctx?.input?.[channel] as object, ...(channel === "typing" ? { lastTypedMs: NOW } : {}) }, event.payload);
   }
+});
+
+test("brain presets dispatch brain:phase with matching ctx.brain, leave ctx.lead untouched, and appear in quick presets", () => {
+  const expected: Record<string, { prev: string; next: string; runningSubagents: number; runningExecJobs: number }> = {
+    brain_working: { prev: "idle", next: "working", runningSubagents: 0, runningExecJobs: 0 },
+    brain_waiting_subagent: { prev: "working", next: "waiting_subagent", runningSubagents: 1, runningExecJobs: 0 },
+    brain_bg_job: { prev: "working", next: "bg_job", runningSubagents: 0, runningExecJobs: 1 },
+    brain_idle: { prev: "working", next: "idle", runningSubagents: 0, runningExecJobs: 0 },
+  };
+  for (const [id, payload] of Object.entries(expected)) {
+    const preset = SIM_PRESETS.find(p => p.id === id)!;
+    assert.equal(preset.literalLabel, true);
+    assert.equal(preset.group, "signals");
+    assert.equal(preset.ctx?.lead, undefined);
+    assert.ok(QUICK_PRESET_IDS.includes(id), id + " is in QUICK_PRESET_IDS");
+    const event = presetEvent(preset, NOW)!;
+    assert.deepEqual(sanitizeEvent(event), event);
+    assert.deepEqual(event.payload, payload);
+    assert.deepEqual(preset.ctx?.brain, {
+      phase: payload.next,
+      runningSubagents: payload.runningSubagents,
+      runningExecJobs: payload.runningExecJobs,
+    });
+  }
+  for (const id of QUICK_PRESET_IDS) {
+    assert.ok(SIM_PRESETS.some(p => p.id === id), id + " exists in SIM_PRESETS");
+  }
+  const checked = explainEvent({
+    kind: "brain:phase",
+    payload: { prev: "idle", next: "working", runningSubagents: 0, runningExecJobs: 0, secret: "x" },
+  }, NOW);
+  assert.ok(checked.ok);
+  assert.deepEqual(checked.stripped, ["secret"]);
+  const bad = explainEvent({ kind: "brain:phase", payload: { prev: "thinking", next: "working" } }, NOW);
+  assert.deepEqual(bad, { ok: false, reason: { key: "js.companion.rig_studio.author.sim.reject_field", args: ["prev", "brain:phase"] } });
 });

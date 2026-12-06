@@ -332,3 +332,46 @@ test("voice and typing presets reflect input state and preserve the other channe
     }
   }
 });
+
+test("brain presets update ctx.brain, track prev edge phase, and leave ctx.lead untouched", async () => {
+  const h = harness({ scripts: new Map([["r0", "ok"]]) });
+  await h.session.pack(scripted());
+  assert.equal(h.session.view().ctx.brain, undefined);
+
+  const leadThinking = SIM_PRESETS.find(p => p.id === "lead_thinking")!;
+  await h.session.preset(leadThinking);
+  const leadBefore = structuredClone(h.session.view().ctx.lead);
+
+  const sequence = ["brain_working", "brain_waiting_subagent", "brain_bg_job", "brain_idle"] as const;
+  const expectedPrevs = ["idle", "working", "waiting_subagent", "bg_job"];
+  for (let i = 0; i < sequence.length; i++) {
+    const preset = SIM_PRESETS.find(p => p.id === sequence[i])!;
+    await h.session.preset(preset);
+    const view = h.session.view();
+    assert.deepEqual(view.ctx.brain, preset.ctx?.brain);
+    assert.deepEqual(view.ctx.lead, leadBefore, "ctx.lead stays untouched");
+    const sent = h.hosts[0]!.events.at(-1) as { kind: string; payload: Record<string, unknown> };
+    assert.equal(sent.kind, "brain:phase");
+    assert.equal(sent.payload["prev"], expectedPrevs[i]);
+    assert.equal(sent.payload["next"], preset.event!.payload["next"]);
+  }
+
+  // Repeated same-phase preset updates ctx.brain counts/context without emitting brain:phase.
+  const eventsBeforeRepeat = h.hosts[0]!.events.length;
+  await h.session.preset(SIM_PRESETS.find(p => p.id === "brain_idle")!);
+  assert.equal(h.hosts[0]!.events.length, eventsBeforeRepeat, "repeated brain_idle emits no edge");
+
+  await h.session.preset(SIM_PRESETS.find(p => p.id === "brain_waiting_subagent")!);
+  assert.equal(h.hosts[0]!.events.length, eventsBeforeRepeat + 1);
+  await h.session.preset({
+    id: "brain_waiting_subagent_counts",
+    label: "Brain Waiting Subagent (3)",
+    literalLabel: true,
+    group: "signals",
+    event: { kind: "brain:phase", payload: { prev: "working", next: "waiting_subagent", runningSubagents: 3, runningExecJobs: 2 } },
+    ctx: { brain: { phase: "waiting_subagent", runningSubagents: 3, runningExecJobs: 2 } },
+  });
+  assert.equal(h.hosts[0]!.events.length, eventsBeforeRepeat + 1, "same phase with new counts emits no brain:phase");
+  assert.deepEqual(h.session.view().ctx.brain, { phase: "waiting_subagent", runningSubagents: 3, runningExecJobs: 2 });
+  assert.deepEqual(h.session.view().ctx.lead, leadBefore, "ctx.lead remains untouched");
+});

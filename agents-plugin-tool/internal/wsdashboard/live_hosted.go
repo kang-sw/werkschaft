@@ -312,6 +312,9 @@ func (s *daemonLiveSlot) Close() {
 	if unpin != nil {
 		_ = unpin()
 	}
+	if s.replyID == d.CompanionBrainReplyID() {
+		d.refreshBrainActivity()
+	}
 	if b := d.remoteBridge.Load(); b != nil {
 		b.NotifyDirectoryChanged()
 	}

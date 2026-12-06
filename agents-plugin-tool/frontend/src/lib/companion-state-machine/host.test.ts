@@ -666,6 +666,73 @@ test("onEvent sanitizer flow for user:voice_activity and user:typing_activity st
   });
 });
 
+test("load, tick, and onEvent sanitize ctx.brain and brain:phase while leaving ctx.lead untouched", async () => {
+  const fake = fakeEnv();
+  const host = createSandboxHost({ env: fake.env });
+  const diagnostics: SandboxDiagnostic[] = [];
+  host.onDiagnostic(d => diagnostics.push(d));
+  const loaded = host.load({
+    ...LOAD,
+    ctx: {
+      lead: { phase: "thinking", runningSubagents: 4 },
+      brain: { phase: "bg_job", runningSubagents: -1, runningExecJobs: 1e9, secret: "SECRET" },
+    },
+  });
+  const frame = fake.frames[0]!;
+  fake.send(frame.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const init = lastPost(frame);
+  assert.equal(init.type, "init");
+  if (init.type !== "init") return;
+  assert.deepEqual(init.initialCtx.brain, { phase: "bg_job", runningSubagents: 0, runningExecJobs: 9999 });
+  assert.equal(init.initialCtx.lead.phase, "thinking");
+  assert.equal(init.initialCtx.lead.runningSubagents, 4);
+  assert.equal(JSON.stringify(init).includes("SECRET"), false);
+  fake.send(frame.window, { type: "booted", generationId: init.generationId });
+  fake.send(frame.window, { type: "ready", generationId: init.generationId, ok: true, durationMs: 1 });
+  assert.equal((await loaded).status, "active");
+
+  const eventPending = track(host.onEvent(
+    {
+      kind: "brain:phase",
+      atMs: 500,
+      payload: { prev: "idle", next: "waiting_subagent", runningSubagents: 2.8, runningExecJobs: -5, title: "SECRET" },
+    },
+    {
+      lead: { phase: "idle", runningSubagents: 0 },
+      brain: { phase: "waiting_subagent", runningSubagents: 2.8, runningExecJobs: -5, replyId: "SECRET" },
+    },
+  ));
+  const eventPost = callPost(frame);
+  assert.deepEqual(eventPost["event"], {
+    kind: "brain:phase",
+    atMs: 500,
+    payload: { prev: "idle", next: "waiting_subagent", runningSubagents: 2, runningExecJobs: 0 },
+  });
+  assert.deepEqual((eventPost["ctx"] as { brain?: unknown }).brain, {
+    phase: "waiting_subagent", runningSubagents: 2, runningExecJobs: 0,
+  });
+  assert.equal((eventPost["ctx"] as { lead: { phase: string } }).lead.phase, "idle");
+  assert.equal(JSON.stringify(eventPost).includes("SECRET"), false);
+  reply(fake, frame, { intent: { pose: "stand", expression: "happy" } });
+  await flush();
+  assert.equal(eventPending.result?.fallback, false);
+
+  const postsBeforeReject = frame.posts.length;
+  for (const invalid of [
+    { kind: "brain:phase", atMs: 510, payload: { prev: "thinking", next: "working" } },
+    { kind: "brain:phase", atMs: 511, payload: { prev: "idle", next: "unknown" } },
+    { kind: "brain:phase", atMs: 512, payload: { prev: "idle", next: "working", runningExecJobs: Infinity } },
+  ]) {
+    const rejected = await host.onEvent(invalid, CTX);
+    assert.deepEqual(rejected, {
+      intent: null, durationMs: 0, warnings: ["the event was rejected by the allowlist"], fallback: false,
+    });
+  }
+  assert.equal(frame.posts.length, postsBeforeReject);
+  assert.equal(strikes(diagnostics), 0);
+  host.dispose();
+});
+
 test("queued voice/typing events keep call-time sanitized snapshots and handle fake-timer misses/stalls", async () => {
   const fake = fakeEnv();
   const host = createSandboxHost({ env: fake.env });

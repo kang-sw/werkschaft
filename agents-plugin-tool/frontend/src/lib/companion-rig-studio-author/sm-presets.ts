@@ -9,7 +9,7 @@
 
 import { isEventKind, sanitizeEvent } from "../companion-state-machine/dto.ts";
 import { EVENT_PAYLOAD_KEYS } from "../companion-state-machine/types.ts";
-import type { StateMachineEvent, StateMachineEventKind } from "../companion-state-machine/types.ts";
+import type { BrainPhase, StateMachineEvent, StateMachineEventKind } from "../companion-state-machine/types.ts";
 import type { CtxPatch } from "./sm-smoke.ts";
 
 type Rec = { [key: string]: unknown };
@@ -47,6 +47,13 @@ const inputPreset = (id: string, label: string, channel: "voice" | "typing", act
     event: { kind: channel === "voice" ? "user:voice_activity" : "user:typing_activity", payload },
     ctx: { input: { [channel]: payload }, ...(channel === "typing" ? { ui: { composerTyping: active } } : {}) } };
 };
+const brainPreset = (
+  id: string, label: string, prev: BrainPhase, next: BrainPhase, runningSubagents = 0, runningExecJobs = 0,
+): SimPreset => ({
+  id, label, literalLabel: true, group: "signals",
+  event: { kind: "brain:phase", payload: { prev, next, runningSubagents, runningExecJobs } },
+  ctx: { brain: { phase: next, runningSubagents, runningExecJobs } },
+});
 
 export const SIM_PRESETS: readonly SimPreset[] = Object.freeze([
   lead("lead_thinking", "js.companion.rig_studio.author.sim.preset_thinking", "lead:state_change",
@@ -82,6 +89,10 @@ export const SIM_PRESETS: readonly SimPreset[] = Object.freeze([
   inputPreset("voice_off", "Voice Off", "voice", false),
   inputPreset("typing_on", "Typing On", "typing", true),
   inputPreset("typing_off", "Typing Off", "typing", false),
+  brainPreset("brain_working", "Brain Working", "idle", "working", 0, 0),
+  brainPreset("brain_waiting_subagent", "Brain Waiting Subagent", "working", "waiting_subagent", 1, 0),
+  brainPreset("brain_bg_job", "Brain BG Job", "working", "bg_job", 0, 1),
+  brainPreset("brain_idle", "Brain Idle", "working", "idle", 0, 0),
   clock("morning", "js.companion.rig_studio.author.sim.preset_morning", 8),
   clock("afternoon", "js.companion.rig_studio.author.sim.preset_afternoon", 14),
   clock("evening", "js.companion.rig_studio.author.sim.preset_evening", 19),

@@ -19,6 +19,29 @@
   const INPUT_SOURCES = new Set(["browser", "desktop", "none"]);
   const INPUT_SURFACES = new Set(["main-composer", "companion-messenger", "whiteboard", "none"]);
   const VOICE_STAGES = new Set(["idle", "recording", "transcribing", "refining"]);
+  const BRAIN_PHASES = new Set(["working", "waiting_subagent", "bg_job", "idle"]);
+  const BRAIN_COUNT_MAX = 9999;
+
+  function clampBrainCount(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(BRAIN_COUNT_MAX, Math.floor(n));
+  }
+
+  function normalizeBrain(raw) {
+    if (!raw || typeof raw !== "object") {
+      return { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
+    }
+    const phaseRaw = typeof raw.phase === "string" ? raw.phase : raw.next;
+    const phase = typeof phaseRaw === "string" && BRAIN_PHASES.has(phaseRaw.trim().toLowerCase())
+      ? phaseRaw.trim().toLowerCase()
+      : "idle";
+    return {
+      phase,
+      runningSubagents: clampBrainCount(raw.runningSubagents),
+      runningExecJobs: clampBrainCount(raw.runningExecJobs)
+    };
+  }
 
   function sanitizeInputSignalPayload(kind, raw) {
     if (!raw || typeof raw !== "object") return undefined;
@@ -514,6 +537,20 @@
     const keyedGate = signalKeyedGate();
 
     function receiveSignal(signal) {
+      if (signal && (signal.kind === "brain.state" || signal.kind === "brain:phase")) {
+        const brain = normalizeBrain(signal.brain || signal.payload || signal);
+        S.brain = brain;
+        signal.handled = true;
+        const sm = window.WsCompanion?.stateMachine;
+        if (typeof sm?.reportBrain === "function") {
+          sm.reportBrain(brain, { S, atMs: signal.atMs });
+        } else if (typeof S.runner?.fire === "function") {
+          S.runner.fire(signal.kind, S.now, S.guards, signal);
+        }
+        deps.markVrmActivity();
+        deps.schedule();
+        return;
+      }
       if (typeof signal.kind === "string" && keyedGate.duplicate(signal, performance.now())) return;
       // The rail names the session behind the `!` even when the frame's
       // twin signal already startled her.
@@ -567,6 +604,8 @@
       S.state = window.WsShell.companionContext(S.activeRid ? "session" : "home");
       S.marks = Object.create(null);
       S.runner.reset();
+      const smBrain = window.WsCompanion?.stateMachine?.brain?.();
+      if (smBrain || S.brain) S.brain = normalizeBrain(smBrain || S.brain);
       S.pairs.clear();
       clearDialogue();
       // Arriving at the alert's session answers the pill.

@@ -5,15 +5,23 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // companionBrainRoute lazily attaches or launches the Mobile Full Lead
 // (Brain, companion-work) session embedded inside the Companion Messenger
 // compact iframe (/s/<brainRid>?frame=1&compact=1).
 const (
-	companionBrainRoute        = "/api/companion/brain"
-	companionBrainEvent        = "companion-brain-state"
-	companionBrainStateRingCap = 24
+	companionBrainRoute                = "/api/companion/brain"
+	companionBrainEvent                = "companion-brain-state"
+	companionBrainPhaseKind            = "brain_phase"
+	companionBrainPhaseWorking         = "working"
+	companionBrainPhaseWaitingSubagent = "waiting_subagent"
+	companionBrainPhaseBgJob           = "bg_job"
+	companionBrainPhaseIdle            = "idle"
+	companionBrainStateRingCap         = 24
 )
 
 // CompanionBrainInfo is the JSON payload returned by GET /api/companion/brain.
@@ -31,22 +39,66 @@ type CompanionBrainInfo struct {
 	// Unread is the daemon's in-RAM count of unread normal Brain replies
 	// (additive T0; companion_brain_unread.go).
 	Unread int `json:"unread,omitempty"`
+	// OwnWorking, Phase, RunningSubagents, and RunningExecJobs expose the
+	// Brain lead's live RAM activity snapshot (additive T0).
+	OwnWorking       bool   `json:"ownWorking"`
+	Phase            string `json:"phase"`
+	RunningSubagents int    `json:"runningSubagents"`
+	RunningExecJobs  int    `json:"runningExecJobs"`
 }
 
 // CompanionBrainStateEvent is the additive T0 rail SSE payload published under
 // event: companion-brain-state whenever Brain transitions state or hands off
-// to a new replyId (e.g. user_message, brain_work_start, subagent_event,
-// brain_reply, brain_idle, handoff).
+// to a new replyId (e.g. brain_phase, user_message, brain_work_start,
+// subagent_event, brain_reply, brain_idle, handoff).
 type CompanionBrainStateEvent struct {
-	Epoch   string                `json:"epoch,omitempty"`
-	Kind    string                `json:"kind"`
-	ReplyID string                `json:"replyId"`
-	Seq     int64                 `json:"seq"`
-	Mood    *CompanionMoodPayload `json:"mood,omitempty"`
+	Epoch            string                `json:"epoch,omitempty"`
+	Kind             string                `json:"kind"`
+	ReplyID          string                `json:"replyId"`
+	Seq              int64                 `json:"seq"`
+	Mood             *CompanionMoodPayload `json:"mood,omitempty"`
+	OwnWorking       bool                  `json:"ownWorking"`
+	Phase            string                `json:"phase"`
+	RunningSubagents int                   `json:"runningSubagents"`
+	RunningExecJobs  int                   `json:"runningExecJobs"`
 	// Key identifies the subagent id or mail ring entry of a keyed kind
 	// (brain_subagent_*, brain_mail_*); it matches the viewed-session relay's
 	// token key so the client can dedupe the two sources.
 	Key string `json:"key,omitempty"`
+}
+
+type companionBrainActivity struct {
+	replyID          string
+	ownWorking       bool
+	phase            string
+	runningSubagents int
+	runningExecJobs  int
+}
+
+func deriveBrainPhase(ownWorking bool, runningSubagents, runningExecJobs int) string {
+	switch {
+	case ownWorking:
+		return companionBrainPhaseWorking
+	case runningSubagents > 0:
+		return companionBrainPhaseWaitingSubagent
+	case runningExecJobs > 0:
+		return companionBrainPhaseBgJob
+	default:
+		return companionBrainPhaseIdle
+	}
+}
+
+func normalizeBrainActivity(act companionBrainActivity) companionBrainActivity {
+	act.replyID = strings.TrimSpace(act.replyID)
+	act.runningSubagents = max(0, act.runningSubagents)
+	act.runningExecJobs = max(0, act.runningExecJobs)
+	if act.replyID == "" {
+		act.ownWorking = false
+		act.runningSubagents = 0
+		act.runningExecJobs = 0
+	}
+	act.phase = deriveBrainPhase(act.ownWorking, act.runningSubagents, act.runningExecJobs)
+	return act
 }
 
 type companionBrainStateRecord struct {
@@ -56,12 +108,18 @@ type companionBrainStateRecord struct {
 
 // companionBrainStateHub broadcasts companion-brain-state events to open rail
 // streams using a small ring so back-to-back transitions (e.g. handoff or
-// user_message -> brain_work_start) are never coalesced away before flush.
+// user_message -> brain_work_start) are never coalesced away before flush,
+// alongside the latest-value Brain activity snapshot for initial hydration and
+// level-independent phase transitions.
 type companionBrainStateHub struct {
-	mu   sync.Mutex
-	seq  int64
-	ring []companionBrainStateRecord
-	wake chan struct{}
+	mu       sync.Mutex
+	replyGen uint64 // guarded by Daemon.companionBrainReplyMu, not mu
+	seq      int64
+	ring     []companionBrainStateRecord
+	wake     chan struct{}
+	activity companionBrainActivity
+	actSeq   int64
+	actBytes []byte
 }
 
 func (h *companionBrainStateHub) current() (int64, <-chan struct{}) {
@@ -88,24 +146,69 @@ func (h *companionBrainStateHub) since(after int64) (int64, [][]byte, <-chan str
 	return h.seq, out, h.wake
 }
 
-func (h *companionBrainStateHub) publish(epoch, kind, replyID, key string, mood *CompanionMoodPayload) int64 {
+// initial builds the immediate connect snapshot for a rail SSE stream and
+// returns the seq watermark from which subsequent drainSince calls continue.
+func (h *companionBrainStateHub) initial(epoch string, mood *CompanionMoodPayload) (int64, []byte, <-chan struct{}) {
 	h.mu.Lock()
-	h.seq++
-	seq := h.seq
+	defer h.mu.Unlock()
+	if h.wake == nil {
+		h.wake = make(chan struct{})
+	}
+	act := normalizeBrainActivity(h.activity)
 	ev := CompanionBrainStateEvent{
-		Epoch:   epoch,
-		Kind:    kind,
-		ReplyID: replyID,
-		Seq:     seq,
-		Mood:    mood,
-		Key:     key,
+		Epoch:            epoch,
+		Kind:             companionBrainPhaseKind,
+		ReplyID:          act.replyID,
+		Seq:              h.seq,
+		Mood:             mood,
+		OwnWorking:       act.ownWorking,
+		Phase:            act.phase,
+		RunningSubagents: act.runningSubagents,
+		RunningExecJobs:  act.runningExecJobs,
 	}
 	payload, err := json.Marshal(ev)
 	if err != nil {
-		h.mu.Unlock()
+		return h.seq, nil, h.wake
+	}
+	return h.seq, payload, h.wake
+}
+
+// drainSince returns queued ring events and any newer activity snapshot after
+// the caller's seq cursor, ordered strictly by ascending seq so client seq
+// filters never drop out-of-order events.
+func (h *companionBrainStateHub) drainSince(after int64) (int64, [][]byte, <-chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.wake == nil {
+		h.wake = make(chan struct{})
+	}
+	var out [][]byte
+	actPending := h.actSeq > after && len(h.actBytes) > 0
+	for _, rec := range h.ring {
+		if rec.seq <= after {
+			continue
+		}
+		if actPending && rec.seq > h.actSeq {
+			out = append(out, h.actBytes)
+			actPending = false
+		}
+		out = append(out, rec.payload)
+	}
+	if actPending {
+		out = append(out, h.actBytes)
+	}
+	return h.seq, out, h.wake
+}
+
+func (h *companionBrainStateHub) appendRecordLocked(ev CompanionBrainStateEvent) int64 {
+	h.seq++
+	ev.Seq = h.seq
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		h.seq--
 		return 0
 	}
-	h.ring = append(h.ring, companionBrainStateRecord{seq: seq, payload: payload})
+	h.ring = append(h.ring, companionBrainStateRecord{seq: ev.Seq, payload: payload})
 	if len(h.ring) > companionBrainStateRingCap {
 		h.ring = h.ring[len(h.ring)-companionBrainStateRingCap:]
 	}
@@ -113,8 +216,81 @@ func (h *companionBrainStateHub) publish(epoch, kind, replyID, key string, mood 
 		close(h.wake)
 	}
 	h.wake = make(chan struct{})
-	h.mu.Unlock()
-	return seq
+	return ev.Seq
+}
+
+func (h *companionBrainStateHub) publish(epoch, kind, replyID, key string, mood *CompanionMoodPayload) int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	act := normalizeBrainActivity(h.activity)
+	return h.appendRecordLocked(CompanionBrainStateEvent{
+		Epoch:            epoch,
+		Kind:             kind,
+		ReplyID:          replyID,
+		Mood:             mood,
+		OwnWorking:       act.ownWorking,
+		Phase:            act.phase,
+		RunningSubagents: act.runningSubagents,
+		RunningExecJobs:  act.runningExecJobs,
+		Key:              key,
+	})
+}
+
+func (h *companionBrainStateHub) publishHandoff(epoch, replyID string, next companionBrainActivity, mood *CompanionMoodPayload) int64 {
+	next.replyID = replyID
+	next = normalizeBrainActivity(next)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.activity = next
+	h.actSeq = 0
+	h.actBytes = nil
+	return h.appendRecordLocked(CompanionBrainStateEvent{
+		Epoch:            epoch,
+		Kind:             "handoff",
+		ReplyID:          next.replyID,
+		Mood:             mood,
+		OwnWorking:       next.ownWorking,
+		Phase:            next.phase,
+		RunningSubagents: next.runningSubagents,
+		RunningExecJobs:  next.runningExecJobs,
+	})
+}
+
+func (h *companionBrainStateHub) setActivity(epoch string, next companionBrainActivity, mood *CompanionMoodPayload) bool {
+	next = normalizeBrainActivity(next)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cur := normalizeBrainActivity(h.activity)
+	if next == cur {
+		h.activity = next
+		return false
+	}
+	h.seq++
+	seq := h.seq
+	ev := CompanionBrainStateEvent{
+		Epoch:            epoch,
+		Kind:             companionBrainPhaseKind,
+		ReplyID:          next.replyID,
+		Seq:              seq,
+		Mood:             mood,
+		OwnWorking:       next.ownWorking,
+		Phase:            next.phase,
+		RunningSubagents: next.runningSubagents,
+		RunningExecJobs:  next.runningExecJobs,
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		h.seq--
+		return false
+	}
+	h.activity = next
+	h.actSeq = seq
+	h.actBytes = payload
+	if h.wake != nil {
+		close(h.wake)
+	}
+	h.wake = make(chan struct{})
+	return true
 }
 
 var companionBrainUnavailable = configError{404, "upgrade_required", "This daemon has no companion brain endpoint."}
@@ -140,8 +316,10 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 	}
 	rid = strings.TrimSpace(rid)
 	var nextPtr *string
+	var initialAct companionBrainActivity
 	if rid != "" {
 		nextPtr = &rid
+		initialAct = d.computeBrainActivity(rid, nil)
 	}
 	d.companionBrainReplyMu.Lock()
 	prevPtr := d.companionBrainReplyID.Swap(nextPtr)
@@ -150,16 +328,15 @@ func (d *Daemon) SetCompanionBrainReplyID(rid string) {
 		prev = *prevPtr
 	}
 	if rid != prev {
+		d.companionBrainStates.replyGen++
 		if fn := d.companionBrainReplyAfterStore; fn != nil {
 			fn(rid)
 		}
 		d.director.resetBrainFor(rid)
 		d.companionBrainUnread.reset(d.companionEpoch(), rid)
-	}
-	if rid != prev {
 		d.notifyRemoteDirectory()
 		// Empty identity is significant to remote controls during explicit Reset.
-		d.companionBrainStates.publish(d.companionEpoch(), "handoff", rid, "", d.companionMoodPayload())
+		d.companionBrainStates.publishHandoff(d.companionEpoch(), rid, initialAct, d.companionMoodPayload())
 	}
 	d.companionBrainReplyMu.Unlock()
 }
@@ -181,14 +358,120 @@ func (d *Daemon) ClearCompanionBrainReplyIDIf(expected string) bool {
 		return false
 	}
 	d.companionBrainReplyID.Store(nil)
+	d.companionBrainStates.replyGen++
 	if fn := d.companionBrainReplyAfterStore; fn != nil {
 		fn("")
 	}
 	d.director.resetBrainFor("")
 	d.companionBrainUnread.reset(d.companionEpoch(), "")
 	d.notifyRemoteDirectory()
-	d.companionBrainStates.publish(d.companionEpoch(), "handoff", "", "", d.companionMoodPayload())
+	d.companionBrainStates.publishHandoff(d.companionEpoch(), "", companionBrainActivity{}, d.companionMoodPayload())
 	return true
+}
+
+func brainOwnWorking(snap *wslive.Snapshot) bool {
+	if snap == nil || snap.Lead.Phase == wslive.PhasePermission {
+		return false
+	}
+	return snap.Lead.TurnStartedAt > 0 || leadWorking(snap.Lead.Phase)
+}
+
+func (d *Daemon) brainExecJobCount(replyID string) int {
+	if d == nil || replyID == "" {
+		return 0
+	}
+	if d.hostedExecJobs != nil {
+		return max(0, d.hostedExecJobs()[replyID])
+	}
+	if svc := d.execHUD.Load(); svc != nil && *svc != nil {
+		count := 0
+		for _, j := range (*svc).Jobs(replyID) {
+			if j.State == execjob.HostedRunning {
+				count++
+			}
+		}
+		return count
+	}
+	return 0
+}
+
+func (d *Daemon) computeBrainActivity(replyID string, snap *wslive.Snapshot) companionBrainActivity {
+	replyID = strings.TrimSpace(replyID)
+	if d == nil || replyID == "" {
+		return normalizeBrainActivity(companionBrainActivity{})
+	}
+	if d.index != nil {
+		if s, ok := d.index.Session(replyID); ok && (s.EndedAt != "" || s.HostStopped) {
+			return normalizeBrainActivity(companionBrainActivity{replyID: replyID})
+		}
+	}
+	if snap == nil && d.snapshots != nil {
+		snap = d.snapshots.lastKnown(d.dir, replyID)
+	}
+	var ownWorking bool
+	var runningSubagents int
+	execCount := d.brainExecJobCount(replyID)
+	if snap != nil {
+		ownWorking = brainOwnWorking(snap)
+		for _, a := range snap.Agents {
+			if activeChild(a) {
+				runningSubagents++
+			}
+		}
+		bg, mon := taskBadgeCounts(snap)
+		execCount += bg + mon
+	}
+	return normalizeBrainActivity(companionBrainActivity{
+		replyID:          replyID,
+		ownWorking:       ownWorking,
+		runningSubagents: runningSubagents,
+		runningExecJobs:  execCount,
+	})
+}
+
+func (d *Daemon) companionBrainIdentity() (string, uint64) {
+	if d == nil {
+		return "", 0
+	}
+	d.companionBrainReplyMu.Lock()
+	defer d.companionBrainReplyMu.Unlock()
+	return d.CompanionBrainReplyID(), d.companionBrainStates.replyGen
+}
+
+func (d *Daemon) publishBrainActivityIfCurrent(replyID string, gen uint64, act companionBrainActivity) {
+	if d == nil || replyID == "" {
+		return
+	}
+	d.companionBrainReplyMu.Lock()
+	defer d.companionBrainReplyMu.Unlock()
+	if d.companionBrainStates.replyGen != gen || d.CompanionBrainReplyID() != replyID {
+		return
+	}
+	d.companionBrainStates.setActivity(d.companionEpoch(), act, d.companionMoodPayload())
+}
+
+func (d *Daemon) observeBrainActivitySnapshot(replyID string, snap *wslive.Snapshot) {
+	if d == nil || replyID == "" {
+		return
+	}
+	brainID, gen := d.companionBrainIdentity()
+	if brainID == "" || replyID != brainID {
+		return
+	}
+	act := d.computeBrainActivity(brainID, snap)
+	d.publishBrainActivityIfCurrent(brainID, gen, act)
+}
+
+func (d *Daemon) refreshBrainActivity() {
+	if d == nil {
+		return
+	}
+	brainID, gen := d.companionBrainIdentity()
+	if brainID == "" {
+		return
+	}
+	act := d.computeBrainActivity(brainID, nil)
+	d.publishBrainActivityIfCurrent(brainID, gen, act)
 }
 
 // CompanionBrainReplyID returns the currently registered Companion Brain
@@ -282,8 +565,18 @@ func (d *Daemon) handleCompanionBrain(w http.ResponseWriter, r *http.Request) {
 	if info.Epoch == "" {
 		info.Epoch = d.companionEpoch()
 	}
-	if info.ReplyID != "" {
+	if err != nil || info.ReplyID == "" {
+		info.OwnWorking = false
+		info.Phase = companionBrainPhaseIdle
+		info.RunningSubagents = 0
+		info.RunningExecJobs = 0
+	} else {
 		info.Unread = d.companionBrainUnread.count(info.ReplyID)
+		act := d.computeBrainActivity(info.ReplyID, nil)
+		info.OwnWorking = act.ownWorking
+		info.Phase = act.phase
+		info.RunningSubagents = act.runningSubagents
+		info.RunningExecJobs = act.runningExecJobs
 	}
 	if !local {
 		// The messenger never reads the ws session key; a remote viewer does

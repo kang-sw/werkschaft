@@ -298,6 +298,7 @@
 
     function dispose() {
       F.clearCompactInput?.();
+      F.resetBrainState?.();
       popupPlacement = null;
       F.releaseSettingsPopup?.();
       F.clearBrainControls?.();

@@ -370,8 +370,18 @@
       } catch (_) { /* The iframe relay remains the live source after a failed read. */ }
     }
 
+    function reportBrainState(data) {
+      if (!data || typeof data !== "object" || typeof data.phase !== "string") return;
+      window.WsCompanion?.stateMachine?.reportBrain?.(data);
+    }
+
+    function resetBrainState() {
+      window.WsCompanion?.stateMachine?.resetBrain?.();
+    }
+
     function showBrainClosed() {
       clearCompactInput();
+      resetBrainState();
       clearBrainControls();
       S.brainFrame?.remove();
       S.brainFrame = null;
@@ -544,6 +554,7 @@
           // An unauthenticated or refused viewer sees the retry panel, never a
           // silent switch to the loopback-only /api/companion/phone/* routes.
           S.brainMode = false;
+          resetBrainState();
           S.brainError = BRAIN_UNAVAILABLE();
           applyBrainView();
           return;
@@ -556,6 +567,7 @@
           S.brainInfo = data;
           S.brainMode = true;
           S.brainError = "";
+          reportBrainState(data);
           mountBrainFrame(data.replyId);
           applyBrainView();
           if (S.openState && !changed) syncBrainVisibility(true);
@@ -563,6 +575,7 @@
         }
         // 503 ({ready:false,error}), any other failure, or a body that is not a
         // ready Brain: the retry panel, never the legacy routes.
+        resetBrainState();
         S.brainMode = false;
         S.brainError = (data && data.error) || BRAIN_UNAVAILABLE();
         applyBrainView();
@@ -571,6 +584,7 @@
         // A network error is a Brain error, not a legacy daemon.
         S.brainDenied = false;
         S.brainMode = false;
+        resetBrainState();
         S.brainError = BRAIN_UNAVAILABLE();
         applyBrainView();
       } finally {
@@ -581,7 +595,15 @@
     function onBrainChanged(payload) {
       if (!payload || typeof payload !== "object") return;
       const nextRid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
-      if (!nextRid) return;
+      if (!nextRid) {
+        resetBrainState();
+        return;
+      }
+      if (typeof payload.phase === "string" && payload.phase.trim()) {
+        reportBrainState(payload);
+      } else if (S.mountedBrainRid && S.mountedBrainRid !== nextRid) {
+        resetBrainState();
+      }
       if (!S.brainInfo) S.brainInfo = { replyId: nextRid, ready: true };
       else S.brainInfo = { ...S.brainInfo, replyId: nextRid, ready: true };
       if (S.brainMode || S.brainFrame) {
@@ -794,7 +816,7 @@
     }
 
     return {
-      clearCompactInput, clearBrainControls, mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged,
+      clearCompactInput, clearBrainControls, resetBrainState, mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged,
       beginSettings, endSettings, syncSettings, settingsShortcut, settingsFocus, releaseSettingsPopup
     };
   }

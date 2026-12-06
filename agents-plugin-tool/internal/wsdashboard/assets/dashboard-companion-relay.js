@@ -178,7 +178,8 @@
     }
     function handleComposingBlur(event) {
       if (!typingComposing && !typedUntil) return;
-      if (composingTarget && event?.target && event.target !== composingTarget) return;
+      var sameSurf = typingSurface !== "none" && surfaceOfTarget(event?.target) === typingSurface && surfaceOfTarget(event?.relatedTarget) !== typingSurface;
+      if (composingTarget && event?.target && event.target !== composingTarget && !sameSurf) return;
       clearTimers();
       onChange(true);
     }

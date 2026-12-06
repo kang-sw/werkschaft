@@ -749,10 +749,14 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		var brainStateWake <-chan struct{}
 		var brainStateSeq int64
 		if src.key.kind == regionRail {
-			brainStateSeq, brainStateWake = d.companionBrainStates.current()
+			var initial []byte
+			brainStateSeq, initial, brainStateWake = d.companionBrainStates.initial(d.companionEpoch(), d.companionMoodPayload())
+			if len(initial) > 0 && (sink.event(companionBrainEvent, initial) != nil || sink.flush() != nil) {
+				return
+			}
 		}
 		sendBrainState := func() bool {
-			seq, payloads, wake := d.companionBrainStates.since(brainStateSeq)
+			seq, payloads, wake := d.companionBrainStates.drainSince(brainStateSeq)
 			brainStateWake = wake
 			if seq == brainStateSeq || len(payloads) == 0 {
 				return true

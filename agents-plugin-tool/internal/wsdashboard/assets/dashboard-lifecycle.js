@@ -77,7 +77,26 @@
   if (framed) shFrameInit();
   if (shell && window.WsShell) {
     shShellInit();
-    doc.addEventListener("ws-companion-config", function (event) { shCompanionConfigure(event.detail); });
+    function replayBrainState() {
+      var brain = window.wsCompanionBrainState;
+      if (!brain || typeof brain !== "object") return;
+      if (brain.mood && typeof brain.mood === "object") {
+        if (shCompanion && typeof shCompanion.setMood === "function") shCompanion.setMood(brain.mood);
+        else window.WsCompanion?.setCompanionMood?.(brain.mood);
+      }
+      if (shCompanion) window.WsCompanion?.reflex?.onBrainState?.(brain);
+    }
+    function configureCompanion(config) {
+      var prev = shCompanion;
+      shCompanionConfigure(config);
+      if (shCompanion && shCompanion !== prev) {
+        if (window.wsCompanionBrainState && typeof window.wsCompanionBrainState === "object") {
+          window.WsCompanion?.reflex?.resetSeq?.();
+        }
+        replayBrainState();
+      }
+    }
+    doc.addEventListener("ws-companion-config", function (event) { configureCompanion(event.detail); });
     doc.addEventListener("ws-companion-command", function (event) { if (shCompanion) shCompanion.command(event.detail); });
     doc.addEventListener("ws-companion-phone", function (event) {
       if (shCompanion && typeof shCompanion.phoneState === "function") shCompanion.phoneState(event.detail);
@@ -88,6 +107,7 @@
     doc.addEventListener("ws-companion-brain-state", function (event) {
       var detail = event.detail;
       if (!detail || typeof detail !== "object") return;
+      window.wsCompanionBrainState = detail;
       if (detail.mood && typeof detail.mood === "object") {
         if (shCompanion && typeof shCompanion.setMood === "function") shCompanion.setMood(detail.mood);
         else window.WsCompanion?.setCompanionMood?.(detail.mood);
@@ -100,6 +120,7 @@
       if (shCompanion && typeof shCompanion.brainUnread === "function") shCompanion.brainUnread(event.detail);
     });
     shCompanionConfigure(window.wsCompanionConfig);
+    replayBrainState();
     if (window.wsCompanionPhoneState) {
       if (shCompanion && typeof shCompanion.phoneState === "function") shCompanion.phoneState(window.wsCompanionPhoneState);
       if (shCompanionHost) shCompanionHost.phoneState(window.wsCompanionPhoneState);

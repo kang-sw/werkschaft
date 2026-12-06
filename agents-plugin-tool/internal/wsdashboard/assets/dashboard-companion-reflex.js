@@ -21,6 +21,8 @@
   const PHONE_HOLD_GESTURES = new Set(["phone_pickup", "phone_typing"]);
   const PHONE_RELEASE_GESTURES = new Set(["phone_putdown", "phone_merong_facedown", "phone_buzz"]);
   const BRAIN_RELEASE_KINDS = new Set(["brain_work_start", "subagent_event", "brain_idle"]);
+  const BRAIN_PHASES = new Set(["working", "waiting_subagent", "bg_job", "idle"]);
+  const BRAIN_COUNT_MAX = 9999;
 
   const BRAIN_SIGNAL_KINDS = {
     brain_subagent_spawn: "subagent.spawn",
@@ -29,6 +31,45 @@
     brain_mail_recv: "mail.recv"
   };
   let signalHandler = null;
+
+  function clampBrainCount(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(BRAIN_COUNT_MAX, Math.floor(n));
+  }
+
+  function normalizeBrainPhase(raw) {
+    if (typeof raw !== "string") return "idle";
+    const phase = raw.trim().toLowerCase();
+    return BRAIN_PHASES.has(phase) ? phase : "idle";
+  }
+
+  function hasBrainPhasePayload(payload, kind) {
+    if (kind === "brain_phase" || kind === "brain_snapshot") return true;
+    if (kind === "handoff" && !(typeof payload.replyId === "string" && payload.replyId.trim())) return true;
+    return typeof payload.phase === "string" && BRAIN_PHASES.has(payload.phase.trim().toLowerCase());
+  }
+
+  function normalizeBrainState(payload, kind) {
+    const rid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
+    if (kind === "handoff" && !rid && typeof payload.phase !== "string") {
+      return { phase: "idle", runningSubagents: 0, runningExecJobs: 0 };
+    }
+    return {
+      phase: normalizeBrainPhase(payload.phase),
+      runningSubagents: clampBrainCount(payload.runningSubagents),
+      runningExecJobs: clampBrainCount(payload.runningExecJobs)
+    };
+  }
+
+  function forwardBrainState(brain) {
+    if (typeof signalHandler === "function") {
+      const sig = { kind: "brain.state", source: "brain", brain };
+      signalHandler(sig);
+      if (sig.handled) return;
+    }
+    C.stateMachine?.reportBrain?.(brain);
+  }
   let reflexActive = false;
   let reflexTimer = 0;
   let puppeteerHoldActive = false;
@@ -174,7 +215,13 @@
       lastBrainSeq = seq;
     }
     const kind = typeof payload.kind === "string" ? payload.kind.trim().toLowerCase() : "";
-    if (!kind) return false;
+    const hasBrain = hasBrainPhasePayload(payload, kind);
+    if (!kind && !hasBrain) return false;
+    let handled = false;
+    if (hasBrain) {
+      forwardBrainState(normalizeBrainState(payload, kind));
+      handled = true;
+    }
     const stageKind = BRAIN_SIGNAL_KINDS[kind];
     if (stageKind) {
       // Drone/mail choreography for Brain's own subagents and mail. The token
@@ -182,7 +229,7 @@
       // even when Brain is also the session shown in the main pane.
       const key = typeof payload.key === "string" ? payload.key.trim() : "";
       const rid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
-      if (!key || !rid || typeof signalHandler !== "function") return false;
+      if (!key || !rid || typeof signalHandler !== "function") return handled;
       signalHandler({ kind: stageKind, token: stageKind + ":" + rid + ":" + key, rid, source: "brain" });
       return true;
     }
@@ -193,7 +240,7 @@
       if (wasHeld) invokeGesture("phone_putdown");
       return true;
     }
-    return false;
+    return handled;
   }
 
   // suppressPhoneSnapshot returns true while a client reflex lease or Puppeteer
@@ -219,6 +266,7 @@
     clearReflexLease();
     clearPuppeteerHold();
     resetSeq();
+    C.stateMachine?.resetBrain?.();
   }
 
   function setTriggerHandler(fn) {

@@ -7,6 +7,7 @@
 // scripts run inside an opaque-origin bridge iframe's blob: module Worker.
 
 export type LeadPhase = "thinking" | "tool" | "replying" | "permission" | "error" | "idle";
+export type BrainPhase = "working" | "waiting_subagent" | "bg_job" | "idle";
 export type ToolKind = "none" | "read" | "edit" | "exec" | "search" | "mcp" | "other";
 export type HoverZone = "none" | "stage" | "rail" | "composer" | "whiteboard";
 export type TimeOfDay = "morning" | "afternoon" | "evening" | "night";
@@ -15,6 +16,7 @@ export type InputSurface = "main-composer" | "companion-messenger" | "whiteboard
 export type VoiceStage = "idle" | "recording" | "transcribing" | "refining";
 
 export const LEAD_PHASES: readonly LeadPhase[] = ["thinking", "tool", "replying", "permission", "error", "idle"];
+export const BRAIN_PHASES: readonly BrainPhase[] = ["working", "waiting_subagent", "bg_job", "idle"];
 export const TOOL_KINDS: readonly ToolKind[] = ["none", "read", "edit", "exec", "search", "mcp", "other"];
 export const HOVER_ZONES: readonly HoverZone[] = ["none", "stage", "rail", "composer", "whiteboard"];
 export const TIMES_OF_DAY: readonly TimeOfDay[] = ["morning", "afternoon", "evening", "night"];
@@ -39,6 +41,12 @@ export type TypingActivityState = {
 export type InputActivityContext = {
   voice: VoiceActivityState;
   typing: TypingActivityState;
+};
+
+export type BrainContext = {
+  phase: BrainPhase;
+  runningSubagents: number;
+  runningExecJobs: number;
 };
 
 /**
@@ -126,12 +134,14 @@ export type StateMachineContext = {
     gestures: string[];
   };
   rngSeed: number;
+  brain?: BrainContext;
   input?: InputActivityContext;
   /** Worker-local helpers only; never crosses postMessage. */
   builtin?: StateMachineModule;
 };
 
 export type StateMachineEvent =
+  | { kind: "brain:phase"; atMs: number; payload: { prev: BrainPhase; next: BrainPhase; runningSubagents: number; runningExecJobs: number } }
   | { kind: "lead:state_change"; atMs: number; payload: { phase: LeadPhase; inactive: boolean } }
   | { kind: "lead:tool_activity"; atMs: number; payload: { toolKind: ToolKind; runningSubagents: number } }
   | { kind: "lead:turn_done"; atMs: number; payload: { phase: LeadPhase } }
@@ -151,6 +161,7 @@ export type StateMachineEventKind = StateMachineEvent["kind"];
 
 /** Strict per-kind payload allowlist; unlisted keys are stripped before postMessage. */
 export const EVENT_PAYLOAD_KEYS: { readonly [K in StateMachineEventKind]: readonly string[] } = {
+  "brain:phase": ["prev", "next", "runningSubagents", "runningExecJobs"],
   "lead:state_change": ["phase", "inactive"],
   "lead:tool_activity": ["toolKind", "runningSubagents"],
   "lead:turn_done": ["phase"],
