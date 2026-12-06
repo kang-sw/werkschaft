@@ -2730,7 +2730,7 @@
   "js.remote.text.메시로 연결된 다른 서버가 없습니다": "Nenhum outro servidor está conectado pela malha",
   "js.remote.text.연결된 서버": "Servidores conectados",
   "js.remote.text.루프 차단기로 멈춘 세션 쌍": "Pares de sessões parados pelo disjuntor de loop",
-  "js.remote.text.루프 차단기는 빠르게 반복되는 루프만 감지합니다. 느리고 다양한 대화는 계정 전체 일시정지로 멈추세요.": "O bloqueador de ciclos só detecta ciclos rápidos e repetitivos. Interrompa trocas lentas e variadas com o botão de pausa de toda a conta.",
+  "js.remote.text.루프 차단기는 빠르게 반복되는 루프만 감지합니다. 느리고 다양한 대화는 계정 전체 일시정지로 멈추세요.": "O disjuntor de loop só detecta ciclos rápidos e repetitivos. Interrompa trocas lentas e variadas com o botão de pausa de toda a conta.",
   "js.remote.text.차단 중인 세션 쌍이 없습니다": "Nenhum par de sessões está bloqueado",
   "js.remote.text.모두 해제": "Redefinir todos",
   "js.remote.text.차단 해제": "Redefinir",

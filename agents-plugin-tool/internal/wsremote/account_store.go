@@ -35,6 +35,7 @@ type accountStored struct {
 	State              string              `json:"state"`
 	AccountID          string              `json:"account_id"`
 	RootPub            string              `json:"root_pub"`
+	HostToken          string              `json:"host_token"`
 	RelayURL           string              `json:"relay_url"`
 	EnrollmentID       string              `json:"enrollment_id"`
 	Enrollment         *account.Enrollment `json:"enrollment,omitempty"`
@@ -126,8 +127,9 @@ func (s *BridgeStore) restoreAccountStore() error {
 			return err
 		}
 		s.account = a
-		return nil
+		return s.recoverAccountCredentials(a, raw)
 	}
+	accountRaw := raw
 	s.reads.Add(1)
 	rows, err := s.conn.QueryContext(ctx, "SELECT value FROM bridge_account_roster WHERE account_id=? ORDER BY seq", a.AccountID)
 	if err != nil {
@@ -150,8 +152,44 @@ func (s *BridgeStore) restoreAccountStore() error {
 	if _, err = verifiedAccountRoster(a); err != nil {
 		return err
 	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
 	s.account = a
-	return nil
+	return s.recoverAccountCredentials(a, accountRaw)
+}
+
+// Older writers only know bridge_serve. Account-owned credentials survive their
+// disconnect and credential edits; reconcile the legacy projection at startup.
+func (s *BridgeStore) recoverAccountCredentials(a accountStored, raw string) error {
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(raw), &fields)
+	if _, present := fields["host_token"]; !present {
+		token := s.serve.PendingHostToken
+		if a.State == "member" {
+			token = s.serve.HostToken
+		}
+		// Backfill pre-bridge records only when the signed identity binds it.
+		if a.Enrollment != nil && a.Enrollment.TokenHash == account.TokenHash(token) {
+			a.HostToken = token
+		} else if a.State == "member" {
+			r, err := verifiedAccountRoster(a)
+			if err != nil {
+				return err
+			}
+			if own, ok := r.Subject(accountPublic(a.ApproverPrivate)); ok && own.TokenHash == account.TokenHash(token) {
+				a.HostToken = token
+			}
+		}
+	}
+	c := s.serve
+	if a.State == "member" && a.HostToken != "" {
+		c.TransportKind, c.RelayURL, c.HostToken = TransportDirectRelayWS, a.RelayURL, a.HostToken
+		c.PendingHostToken = ""
+	} else if a.HostToken != "" {
+		c.PendingHostToken = a.HostToken
+	}
+	return s.saveAccount(a, &c)
 }
 func (s *BridgeStore) accountState() accountStored {
 	s.mu.RLock()

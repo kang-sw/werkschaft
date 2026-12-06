@@ -22,6 +22,7 @@ func (m *AccountManager) reconcileSlotsLocked(ctx context.Context) error {
 		return err
 	}
 	var errs []error
+	var pairedSlots map[string]bool
 	for _, sub := range m.roster.Subjects() {
 		if sub.Kind != "device" {
 			continue
@@ -38,8 +39,21 @@ func (m *AccountManager) reconcileSlotsLocked(ctx context.Context) error {
 			if err != nil {
 				return &account.Error{Code: "invalid_record"}
 			}
-			if exists && bytes.Equal(d.PublicKey, key) && (!hasGrant || g.Posted) {
-				continue
+			if exists && bytes.Equal(d.PublicKey, key) {
+				if hasGrant && g.Posted {
+					continue
+				}
+				if !hasGrant {
+					if pairedSlots == nil {
+						pairedSlots, err = m.pairingSlots(ctx, client.relay)
+						if err != nil {
+							return err
+						}
+					}
+					if pairedSlots[slot] {
+						continue
+					}
+				}
 			}
 			if err = m.issueSlotGrant(ctx, client, sub, slot, key); err != nil {
 				errs = append(errs, err)
@@ -128,4 +142,36 @@ func (m *AccountManager) issueSlotGrant(ctx context.Context, client *AccountClie
 		return err
 	}
 	return m.opts.Store.markSlotGrantPosted(g)
+}
+
+// A local device row is staged before PairApprove and is not proof of a relay
+// slot. Read pending pairings BEFORE slots: an approval moving between those
+// states must appear in at least one snapshot. Live pairings retain ownership
+// of their credentials; expired interrupted pairings fall through to grants.
+// This uses existing relay endpoints and adds no persisted state or file I/O.
+func (m *AccountManager) pairingSlots(ctx context.Context, relay *RelayHTTPClient) (map[string]bool, error) {
+	now := m.opts.Now()
+	pending, err := relay.PairPending(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slots, err := relay.ListSlots(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(slots)+len(pending))
+	for _, slot := range slots {
+		out[slot] = true
+	}
+	h := m.opts.Store.HostIdentity()
+	for _, pair := range pending {
+		if !pair.ExpiresAt.After(now) {
+			continue
+		}
+		_, extra, err := OpenClientBlobAccount(h.PrivateKey, h.HostID, pair.PairingCode, pair.ClientBlob)
+		if err == nil && len(extra.DeviceEd25519Pub) != 0 {
+			out[account.AccountSlotID(extra.DeviceEd25519Pub)] = true
+		}
+	}
+	return out, nil
 }

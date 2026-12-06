@@ -12,6 +12,15 @@ import (
 	"github.com/kang-sw/devenv/internal/wswake"
 )
 
+// PostMeshNotice posts a non-durable senderless notice and wakes mailbox readers.
+func PostMeshNotice(session, text string, at time.Time) error {
+	if err := (wsmailbox.Paths{}).Store().PostSystem(session, "remote-mesh", text, at); err != nil {
+		return err
+	}
+	wswake.Mailbox.Wake()
+	return nil
+}
+
 // MeshNoticeSink posts senderless remote-mesh notices idempotently by key.
 // Finalize releases the witness after the engine durably marks the intent posted.
 type MeshNoticeSink interface {
