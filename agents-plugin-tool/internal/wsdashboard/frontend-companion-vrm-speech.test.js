@@ -499,9 +499,11 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
 
   const speechLog = [];
   let mountedRig = null;
+  let resolveReady;
+  const ready = new Promise(resolve => { resolveReady = resolve; });
   const origMakeVrmRig = C.makeVrmRig;
   C.makeVrmRig = (pack, opts) => {
-    const r = origMakeVrmRig(pack, opts);
+    const r = origMakeVrmRig(pack, { ...opts, onReady() { opts.onReady?.(); resolveReady(); } });
     const origStart = r.startSpeech.bind(r);
     const origStop = r.stopSpeech.bind(r);
     r.startSpeech = (text, o) => { speechLog.push(["start", text, o?.durationMs]); return origStart(text, o); };
@@ -529,6 +531,10 @@ test("Stage quip auto-wires startSpeech/stopSpeech, 30fps->6fps idle cadence, na
     const batch = rafQueue.splice(0);
     for (const fn of batch) fn(fakeNow);
   };
+
+  // Release the explicit first-draw yield on the fixture clock, then join readiness.
+  stepFrame(0);
+  await ready;
 
   // Settle initial frames (so gaze converges) and let idle mode kick in after 5s.
   for (let i = 0; i < 12; i++) stepFrame(34);

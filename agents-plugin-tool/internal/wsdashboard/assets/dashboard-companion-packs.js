@@ -190,6 +190,7 @@
 
     function activateEmpty() {
       if (current === null && initialized) return;
+      if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("pack.activate", { site: current?.id || "", region: "", reason: "empty" });
       current = null;
       initialized = true;
       activate(null);
@@ -243,6 +244,7 @@
             candidate.stateMachine = info.stateMachine && typeof info.stateMachine === "object" ? { ...info.stateMachine } : null;
             if (gen !== loadGen) return;
             if (candidate === current && initialized) return;
+            if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("pack.activate", { site: current?.id || "", region: candidate.id, event: candidate.rev, reason: force ? "refresh" : "selection" });
             current = candidate;
             initialized = true;
             activate(candidate);
