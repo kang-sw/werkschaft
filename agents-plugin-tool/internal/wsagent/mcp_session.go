@@ -256,6 +256,29 @@ type fileCallApprover interface {
 	approveFileCall(context.Context, wsfs.FileCall) error
 }
 
+// mcpFileWrites supplies the live reach shared by external and durable workers.
+// External workers keep every authority/recorder field empty: their launch
+// environment and native harness retain the existing permission contract.
+func (c *conv) mcpFileWrites(t *mcpToken, rec Record) *wsfs.FileWriteSession {
+	return &wsfs.FileWriteSession{Grants: func() wsfs.CapabilityGrants {
+		select {
+		case <-t.void:
+			return wsfs.CapabilityGrants{}
+		default:
+			return c.r.liveCapabilityGrants(rec.ReplyID, c.dir)
+		}
+	}}
+}
+
+// bindMCPFileWrites runs before an external backend can publish Started.
+func (c *conv) bindMCPFileWrites(session *MCPSession, rec Record) {
+	c.r.mu.Lock()
+	defer c.r.mu.Unlock()
+	if t := c.r.mcpTokens[session.Token]; t != nil && t.id == rec.ReplyID {
+		t.fileWrites = c.mcpFileWrites(t, rec)
+	}
+}
+
 // bindDurableMCP binds a just-installed daemon process before the token
 // becomes ready. The connection may outlive its admission, so each call
 // checks the token and the stored permission again.
@@ -298,14 +321,12 @@ func (c *conv) bindDurableMCP(session *MCPSession, rec Record, proc Process, lev
 	slot.mu.Lock()
 	slot.grantLaunchLevel = level
 	slot.mu.Unlock()
-	files := &wsfs.FileWriteSession{
-		Root: rec.Root, Cwd: rec.workDir(), Authority: wsfs.Authority(level),
-		Grants:           func() wsfs.CapabilityGrants { return c.r.liveCapabilityGrants(rec.ReplyID, c.dir) },
-		CurrentAuthority: authority, LiveAuthority: rec.Lead && liveModes,
-		HoldAuthority: func() func() {
-			admission.RLock()
-			return admission.RUnlock
-		},
+	files := c.mcpFileWrites(t, rec)
+	files.Root, files.Cwd, files.Authority = rec.Root, rec.workDir(), wsfs.Authority(level)
+	files.CurrentAuthority, files.LiveAuthority = authority, rec.Lead && liveModes
+	files.HoldAuthority = func() func() {
+		admission.RLock()
+		return admission.RUnlock
 	}
 	if approver, ok := proc.(fileCallApprover); ok {
 		files.Approve = approver.approveFileCall

@@ -102,6 +102,8 @@
     "agent.spawn_batch": ">=0.55.1-dev <0.56.0",
     "agent.collection_release": ">=0.55.1-dev <0.56.0",
     "agent.interrupt": ">=0.55.1-dev <0.56.0",
+    "agent.grant": ">=0.55.1-dev <0.56.0",
+    "agent.revoke": ">=0.55.1-dev <0.56.0",
     "agent.list": ">=0.55.1-dev <0.56.0",
     "agent.tiers": ">=0.55.1-dev <0.56.0",
     "companion.speak": ">=0.55.1-dev <0.56.0",
