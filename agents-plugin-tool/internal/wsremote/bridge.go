@@ -108,6 +108,7 @@ type Bridge struct {
 	relay                          *RelayHTTPClient
 	pairing                        *PairingManager
 	deploy                         *CFDeployRunner
+	account                        *AccountManager
 	ctx                            context.Context
 	cancel                         context.CancelFunc
 	done                           chan struct{}
@@ -184,6 +185,9 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 		return b.call(ctx, func() error { return b.resetRemote(c) })
 	}
 	b.deploy = NewCFDeployRunner(cf)
+	if err := b.initAccount(); err != nil {
+		return nil, err
+	}
 	return b, nil
 }
 
@@ -219,6 +223,8 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.workers.Add(1)
 	go b.pushWorker()
 	go b.run()
+	b.workers.Add(1)
+	go func() { defer b.workers.Done(); b.account.Run(b.ctx) }()
 	return nil
 }
 

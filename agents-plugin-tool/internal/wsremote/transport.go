@@ -53,6 +53,7 @@ type TransportStatus struct {
 }
 
 type TransportHealth struct {
+	RelayAccountHealth
 	HealthOK bool      `json:"health_ok"`
 	AuthOK   bool      `json:"auth_ok"`
 	Protocol string    `json:"protocol"`
@@ -435,6 +436,7 @@ func CheckRelayHealth(ctx context.Context, client *http.Client, relayURL, hostID
 	var out struct {
 		Status   string `json:"status"`
 		Protocol string `json:"protocol"`
+		RelayAccountHealth
 	}
 	if err = c.request(ctx, http.MethodGet, "/v1/health", nil, http.StatusOK, &out); err != nil {
 		return fail(err)
@@ -442,6 +444,7 @@ func CheckRelayHealth(ctx context.Context, client *http.Client, relayURL, hostID
 	if out.Status != "ok" || out.Protocol != "ws-remote-relay/v1" {
 		return fail(&APIError{Code: "decode_error", Message: "unexpected relay health response"})
 	}
+	h.RelayAccountHealth = out.RelayAccountHealth
 	h.HealthOK = true
 	h.Protocol = "ws-remote-relay/v1"
 	if hostID != "" && hostToken != "" {
