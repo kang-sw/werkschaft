@@ -165,13 +165,14 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     await home.locator('[data-wob-row="workflow.lang"] .wob-row-status[data-kind="ok"]').waitFor();
     assert.equal(await home.evaluate(() => /(?:^|;\s*)ws_dashboard_lang=/.test(document.cookie)), false,
       'changing workflow.lang never writes ws_dashboard_lang cookie');
-    await home.locator('[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="on"]').click();
+    assert.equal(await home.locator('[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="on"]').getAttribute('aria-checked'), 'true', 'builtin preference starts on');
+    await home.locator('[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="off"]').click();
     await home.locator('[data-wob-row="workflow.prefer_subagent"] .wob-row-status[data-kind="ok"]').waitFor();
     await home.locator('[data-wob-config="workflow.whiteboard_enabled"] [data-wob-choice="on"]').click();
     await home.locator('[data-wob-row="workflow.whiteboard_enabled"] .wob-row-status[data-kind="ok"]').waitFor();
     const ch2Snap = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
     assert.equal(snapVal(ch2Snap, 'workflow.lang'), koLang.name);
-    assert.equal(snapVal(ch2Snap, 'workflow.prefer_subagent'), 'on');
+    assert.equal(snapVal(ch2Snap, 'workflow.prefer_subagent'), 'off');
     assert.equal(snapVal(ch2Snap, 'workflow.whiteboard_enabled'), 'on');
     await checkNoOverflow('ch2-workflow');
     await shot(page, 'live-ch2-wide.png', home);

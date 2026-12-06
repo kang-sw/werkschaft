@@ -464,6 +464,7 @@ test("Chapter 2 workflow controls and one-time browser-locale auto-seed preserve
   const langSel = q(alreadySet, '[data-wob-config="workflow.lang"]');
   assert.equal(langSel.value, "Korean", "existing free-form value is preserved in picker");
   assert.equal(qa(alreadySet, '[data-wob-config="workflow.lang"] option[data-lang-code]').length, 11, "all 11 live wsi18n locales are listed");
+  assert.equal(q(alreadySet, '[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="on"]').getAttribute("aria-checked"), "true", "unset preference defaults to on");
   q(alreadySet, '[data-wob-config="workflow.prefer_subagent"] [data-wob-choice="off"]').click();
   await flush();
   q(alreadySet, '[data-wob-config="workflow.whiteboard_enabled"] [data-wob-choice="off"]').click();

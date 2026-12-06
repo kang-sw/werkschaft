@@ -43,7 +43,7 @@ const (
 	ItemHostedLeadIdleTimeoutSeconds = "hosted.lead_idle_timeout_seconds"
 
 	// ItemWorkflowPreferSubagent is the global preference for default
-	// delegation of eligible general work through lead-delegate. Builtin default: off.
+	// delegation of eligible general work through lead-delegate. Builtin default: on.
 	ItemWorkflowPreferSubagent = "workflow.prefer_subagent"
 
 	// ItemWorkflowPreferDiagram controls whiteboard explanation style across harnesses.

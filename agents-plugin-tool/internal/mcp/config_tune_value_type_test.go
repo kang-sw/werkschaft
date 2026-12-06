@@ -109,7 +109,7 @@ func TestConfigTuneRejectsNonStringValueForStringKeys(t *testing.T) {
 	wantError(call(map[string]any{"key": "prompt.UserPreferenceSection", "harness": "claude", "scope": "session", "reset": true, "value": 1.0}),
 		"value and reset are mutually exclusive; prompt.UserPreferenceSection reset takes no value, got number")
 	wantOK(call(map[string]any{"key": "workflow.prefer_subagent", "reset": true, "value": nil}),
-		"workflow.prefer_subagent: off [scope:builtin]")
+		"workflow.prefer_subagent: on [scope:builtin]")
 	wantOK(call(map[string]any{"key": "prompt.UserPreferenceSection", "harness": "claude", "scope": "session", "reset": true, "value": nil}),
 		"prompt override cleared: UserPreferenceSection/claude (scope: session)")
 
