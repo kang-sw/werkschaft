@@ -252,6 +252,13 @@ func TestImplMergeOccupiedRootMCP(t *testing.T) {
 				args["expected_source_oid"] = strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", source)))
 				args["expected_target_oid"] = strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", tc.target)))
 			}
+			// Persistent transaction infrastructure is initialized before the byte
+			// snapshot; a refused merge must preserve every existing byte.
+			unlock, err := wsgit.LockGitTransaction(context.Background(), s.gitRunner(), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			unlock()
 			before := occupiedMergeSnapshot(t, root)
 			out := toolText(t, callToolOnce(t, s, 1, "git.merge", args))
 			if tc.target == "main" {

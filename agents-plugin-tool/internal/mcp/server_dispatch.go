@@ -467,17 +467,17 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "git.merge_base":
 		return s.handleGitMergeBase(req.ID, params.Arguments, params.Meta)
 	case "git.merge":
-		return s.handleGitMerge(req.ID, params.Arguments, params.Meta)
+		return s.handleGitMerge(ctx, req.ID, params.Arguments, params.Meta)
 	case "worktree.acquire":
 		return s.handleWorktreeAcquire(ctx, req.ID, params.Arguments)
 	case "worktree.release":
-		return s.handleWorktreeRelease(req.ID, params.Arguments)
+		return s.handleWorktreeRelease(ctx, req.ID, params.Arguments)
 	case "worktree.remove":
 		return s.handleWorktreeRemove(req.ID, params.Arguments)
 	case "worktree.list":
 		return s.handleWorktreeList(req.ID, params.Arguments)
 	case "git.commit":
-		return s.handleGitCommit(req.ID, params.Arguments, params.Meta)
+		return s.handleGitCommit(ctx, req.ID, params.Arguments, params.Meta)
 	case "project_tree":
 		root, err := s.resolveToolRoot(params.Arguments, params.Meta)
 		if err != nil {
@@ -533,13 +533,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "tickets.query":
 		return s.handleTicketsQuery(req.ID, params.Arguments, params.Meta)
 	case "tickets.close":
-		return s.handleTicketsClose(req.ID, params.Arguments, params.Meta, callerKey)
+		return s.handleTicketsClose(ctx, req.ID, params.Arguments, params.Meta, callerKey)
 	case "review.marker":
 		return s.handleReviewMarker(req.ID, params.Arguments, params.Meta)
 	case "review.stamp":
 		return s.handleReviewStamp(req.ID, params.Arguments, params.Meta)
 	case "tickets.move":
-		return s.handleTicketsMove(req.ID, params.Arguments, params.Meta)
+		return s.handleTicketsMove(ctx, req.ID, params.Arguments, params.Meta)
 	case "tickets.create_empty":
 		return s.handleTicketsCreateEmpty(req.ID, params.Arguments, params.Meta)
 	case "tickets.template":

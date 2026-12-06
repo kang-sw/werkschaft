@@ -129,11 +129,17 @@ func (s *Server) handleGitMergeBase(id json.RawMessage, args, meta map[string]an
 	return toolTextResponse(id, formatMergeBase(result), err)
 }
 
-func (s *Server) handleGitMerge(id json.RawMessage, args, meta map[string]any) response {
+func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	unlock, err := wsgit.LockGitTransaction(ctx, s.gitRunner(), root)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	defer unlock()
+	strategy, _ := args["strategy"].(string)
 	branch, _ := args["branch"].(string)
 	target, _ := args["target"].(string)
 	releaseOverride, _ := args["release_target_override"].(bool)
@@ -163,13 +169,13 @@ func (s *Server) handleGitMerge(id json.RawMessage, args, meta map[string]any) r
 		}
 		mergeSizeGuard = resolveMergeSizeGuard(&resolver, mergeKey)
 		watermarkLookup = wsreview.ConfigPolicyLookup(&resolver, mergeKey)
-		if entries, lerr := listWorktrees(context.Background(), s.gitRunner(), root); lerr == nil && len(entries) > 0 {
+		if entries, lerr := listWorktrees(ctx, s.gitRunner(), root); lerr == nil && len(entries) > 0 {
 			mergePoolRoots = ownedPoolRoots(poolRV.Value, entries[0].Path)
 		}
 	}
-	result, err := mergeImplBranch(context.Background(), root, s.gitRunner(), branch, target, wsgit.CommitOptions{
+	result, err := mergeImplBranch(ctx, root, s.gitRunner(), branch, target, wsgit.CommitOptions{
 		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),
-	}, implMergeAcknowledgement{ReleaseTargetOverride: releaseOverride, WatermarkOverride: watermarkOverride, Reason: reason, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard, watermarkLookup)
+	}, implMergeAcknowledgement{Strategy: strategy, ReleaseTargetOverride: releaseOverride, WatermarkOverride: watermarkOverride, Reason: reason, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard, watermarkLookup)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, err)
 	}
@@ -181,6 +187,11 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	unlock, err := wsgit.LockGitTransaction(ctx, s.gitRunner(), entry.root)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	defer unlock()
 	base, _ := args["base"].(string)
 	targetBranch, _ := args["target_branch"].(string)
 	if strings.TrimSpace(base) == "" {
@@ -220,11 +231,11 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 	}
 	// Track the published lease in memory for the turn-done nudge; a failed
 	// admin-dir read only loses the nudge, never the acquire.
-	if adminDir, aerr := worktreeAdminDir(context.Background(), s.gitRunner(), result.Path); aerr == nil {
+	if adminDir, aerr := worktreeAdminDir(ctx, s.gitRunner(), result.Path); aerr == nil {
 		childWorktreeLeases.track(trackedWorktreeLease{Path: result.Path, AdminDir: adminDir, WorkerKey: result.WorkerKey, ParentKey: key, Conversation: s.conversation})
 	}
 	staleAfter, preservedLimit := worktreeNudgeThresholds(&resolver, key)
-	if nudge, err := poolNudge(context.Background(), s.gitRunner(), entry.root, result.Pool, staleAfter, preservedLimit, time.Now()); err != nil {
+	if nudge, err := poolNudge(ctx, s.gitRunner(), entry.root, result.Pool, staleAfter, preservedLimit, time.Now()); err != nil {
 		result.Warnings = append(result.Warnings, "stale-pool check failed: "+err.Error())
 	} else {
 		result.Nudge = nudge
@@ -235,11 +246,16 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 	return toolTextResponse(id, result.text(), nil)
 }
 
-func (s *Server) handleWorktreeRelease(id json.RawMessage, args map[string]any) response {
+func (s *Server) handleWorktreeRelease(ctx context.Context, id json.RawMessage, args map[string]any) response {
 	key, callerEntry, err := s.requireWorktreeLeaseSessionKey("worktree.release", args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	unlock, err := wsgit.LockGitTransaction(ctx, s.gitRunner(), callerEntry.root)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	defer unlock()
 	path, _ := args["path"].(string)
 	workerKey, _ := args["key"].(string)
 	path = strings.TrimSpace(path)
@@ -274,7 +290,7 @@ func (s *Server) handleWorktreeRelease(id json.RawMessage, args map[string]any) 
 	}
 	worktreeTrash.maybeSweep(s.gitRunner(), callerEntry.root, poolRV.Value)
 	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, IsTopLevelLead: topLevel, IsAncestor: s.sessions.isAncestor, Force: force, CheckChildren: s.checkWorktreeBoundChildren, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
-	result, err := releaseWorktreeAs(context.Background(), s.gitRunner(), s.environ(), path, poolRV.Value, lookup, caller)
+	result, err := releaseWorktreeAs(ctx, s.gitRunner(), s.environ(), path, poolRV.Value, lookup, caller)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -353,11 +369,16 @@ func (s *Server) handleWorktreeList(id json.RawMessage, args map[string]any) res
 	return toolTextResponse(id, result.text(), err)
 }
 
-func (s *Server) handleGitCommit(id json.RawMessage, args, meta map[string]any) response {
+func (s *Server) handleGitCommit(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	unlock, err := wsgit.LockGitTransaction(ctx, s.gitRunner(), root)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	defer unlock()
 	title, _ := args["title"].(string)
 	description, _ := args["description"].(string)
 	aiContextRawValue, aiContextPresent := args["ai_context"]
@@ -438,14 +459,14 @@ func (s *Server) handleGitCommit(id json.RawMessage, args, meta map[string]any) 
 	// never block it.
 	var resolveWarnings []string
 	if len(resolves) > 0 {
-		warnings, werr := wsrationale.ResolveWarnings(context.Background(), s.gitRunner(), root, resolves)
+		warnings, werr := wsrationale.ResolveWarnings(ctx, s.gitRunner(), root, resolves)
 		if werr != nil {
 			warnings = []string{fmt.Sprintf("resolves: could not check ids against history: %v", werr)}
 		}
 		resolveWarnings = warnings
 	}
 	updatedTickets := stringList(args["updated_tickets"])
-	result, err := wsgit.Client{Runner: s.gitRunner(), Verifier: s.verifyAdapter}.Commit(context.Background(), root, wsgit.CommitOptions{
+	result, err := wsgit.Client{Runner: s.gitRunner(), Verifier: s.verifyAdapter}.Commit(ctx, root, wsgit.CommitOptions{
 		Paths:                         stringList(args["paths"]),
 		Title:                         title,
 		Description:                   description,

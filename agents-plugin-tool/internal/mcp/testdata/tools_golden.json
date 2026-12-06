@@ -2096,6 +2096,14 @@
           "description": "Your ws session key.",
           "type": "string"
         },
+        "strategy": {
+          "description": "Landing strategy; linear_docs requires non-release, documentation-only linear history. Default merge. Discover support before using against older servers.",
+          "enum": [
+            "merge",
+            "linear_docs"
+          ],
+          "type": "string"
+        },
         "target": {
           "description": "Target; default impl root.",
           "type": "string"

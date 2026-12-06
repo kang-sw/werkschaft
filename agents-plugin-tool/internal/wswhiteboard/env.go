@@ -10,6 +10,9 @@ type Env struct {
 	// src="..." path resolves against and may not leave (ReadPanelSource).
 	// Empty refuses every src.
 	SourceRoot string
+	// ResolvePanelSource authorizes a source and reserves it until release.
+	// Nil keeps SourceRoot containment. Release must be non-nil on success.
+	ResolvePanelSource func(string) (root, path string, release func(), err error)
 	// StatusAuthor, when non-empty, makes the call a sub-lead's status-only
 	// write (status.go): only wb:log and new wb:panel commands inside an
 	// existing open topic are accepted, and each log line and panel recap

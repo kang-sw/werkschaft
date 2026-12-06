@@ -143,7 +143,7 @@ func (s *State) reopenWithEvent(topic string, now time.Time) {
 
 var panelIDPattern = regexp.MustCompile(`^p[1-9][0-9]*$`)
 
-func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topicOf topicResolver, mark int, now time.Time, sourceRoot string, pending *[]MockupBundle) {
+func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topicOf topicResolver, mark int, now time.Time, env Env, pending *[]MockupBundle) {
 	before := len(p.List)
 	topic, topicOK := topicOf(cmd)
 	patch := len(cmd.Children) > 0
@@ -213,6 +213,7 @@ func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topi
 	} else {
 		recap, recapOK = wsxmlcmd.RequiredAttr(p, cmd, "recap")
 	}
+	sourceRoot := env.SourceRoot
 	body := cmd.Body
 	src, hasSrc := cmd.Attr("src")
 	sourced := false
@@ -223,6 +224,15 @@ func applyPanel(p *problems, work *State, origins bodyOrigins, cmd command, topi
 		case strings.TrimSpace(body) != "":
 			p.Add("%s: src and inline panel content are two sources; give one", cmd.At("src"))
 		default:
+			if env.ResolvePanelSource != nil {
+				root, path, release, err := env.ResolvePanelSource(src)
+				if err != nil {
+					p.Add("%s: %q: %v", cmd.At("src"), src, err)
+					return
+				}
+				defer release()
+				sourceRoot, src = root, path
+			}
 			text, err := ReadPanelSource(sourceRoot, src)
 			if err != nil {
 				p.Add("%s: %q: %v", cmd.At("src"), src, err)

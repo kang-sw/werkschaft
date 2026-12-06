@@ -257,6 +257,8 @@ declare namespace ws {
      * @brief Land reviewed branches with workflow context and ticket updates; lead-only.
      */
     function merge(args: {
+      /** Landing strategy; linear_docs requires non-release, documentation-only linear history. Default merge. Discover support before using against older servers. */
+      strategy?: "merge" | "linear_docs";
       /**
        * Title.
        */
