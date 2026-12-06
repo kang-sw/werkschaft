@@ -429,6 +429,10 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	if spec.Holder != nil && !attach {
 		spec.Holder.spawned = recordHolder
 	}
+	if !durable && !attach && spec.MCPSession != nil {
+		// Backends may publish Started during Start, before returning a process.
+		c.bindMCPFileWrites(spec.MCPSession, rec)
+	}
 	proc, err := c.startBackend(spec)
 	if err != nil {
 		c.clearWorkerRejoin()

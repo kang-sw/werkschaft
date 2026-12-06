@@ -100,8 +100,8 @@ type ProxyHello struct {
 	ConvHistoryAccess bool `json:"-"`
 	// ExtChatAccess is the trusted process-start external-chat discovery snapshot.
 	ExtChatAccess []string `json:"-"`
-	// FileWrites is populated with the authority and recorder of the
-	// live in-daemon process by its own token resolution.
+	// FileWrites comes from trusted token resolution: durable processes supply
+	// authority and recording callbacks; external workers supply Grants only.
 	FileWrites *wsfs.FileWriteSession `json:"-"`
 	// RecordExecLaunch comes from the same trusted in-daemon binding.
 	RecordExecLaunch func(context.Context, execjob.ModelLaunch) (bool, error) `json:"-"`
@@ -271,9 +271,9 @@ func (d *Daemon) acceptProxy(hello ProxyHello) (ProxySession, error) {
 	if hello.Env == nil {
 		return nil, errors.New("hello carries no environment")
 	}
-	// Only the token resolver can supply an in-daemon binding. A launcher
-	// hello still needs a positive PID.
-	inDaemon := hello.Mode == ProxyModeMCP && hello.Conversation != "" && hello.FileWrites != nil
+	// Only the token resolver can supply durable in-daemon authority.
+	// External grant-only bindings and launcher hellos still need a PID.
+	inDaemon := hello.Mode == ProxyModeMCP && hello.Conversation != "" && hello.FileWrites != nil && hello.FileWrites.CurrentAuthority != nil
 	if hello.OwnerPID < 0 || (hello.OwnerPID == 0 && !inDaemon) {
 		return nil, errors.New("hello carries no owner pid")
 	}
