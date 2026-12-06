@@ -76,7 +76,11 @@ func TestWindowsRealPATHEXTAndOverrideValidation(t *testing.T) {
 	if err := r.ValidateOverride(cmdFile); err != nil {
 		t.Fatalf("ValidateOverride(%q) = %v, want nil", cmdFile, err)
 	}
-	for _, bad := range []string{`win-tool.exe`, `.\win-tool.exe`, `\win-tool.exe`, `C:win-tool.exe`} {
+	notes := filepath.Join(regDir, "notes.txt")
+	if err := os.WriteFile(notes, []byte("not executable"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{notes, `win-tool.exe`, `.\win-tool.exe`, `\win-tool.exe`, `C:win-tool.exe`} {
 		if err := r.ValidateOverride(bad); !errors.Is(err, ErrMissingOverride) {
 			t.Fatalf("ValidateOverride(%q) = %v, want ErrMissingOverride", bad, err)
 		}

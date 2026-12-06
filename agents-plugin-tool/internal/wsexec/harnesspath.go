@@ -364,7 +364,12 @@ func (r *HarnessResolver) validateOverrideLive(path string) (string, error) {
 			Reason: "path is a directory, not an executable file",
 		}
 	}
-	if !isExecutableForOS(r.goos, info) {
+	validExtension := true
+	if r.goos == "windows" {
+		_, pathext := r.effectivePathVars(nil)
+		validExtension = slices.Contains(extensionsForCommand(r.goos, "", pathext), strings.ToLower(extForOS(r.goos, cleaned)))
+	}
+	if !isExecutableForOS(r.goos, info) || !validExtension {
 		return "", &MissingOverrideError{
 			Path:   path,
 			Reason: "file is not executable",
