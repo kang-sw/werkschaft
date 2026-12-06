@@ -222,6 +222,85 @@ Land the Stage 2 verified `internal/wslock` folder-queue engine onto `develop`, 
 - The full `internal/wslock` package suite passes on `develop` (not only at `400f0e3e4d`), including a lock-root resolution test that fails closed when the OS user lookup fails.
 - Profile reader unit tests (2703): absent file means exclusive defaults with no notice; a valid file with `max_concurrent: 1` loads cleanly; `max_concurrent > 1` or `max_cores` load without error, emit the notice, and clamp to `1`; unknown fields alone load silently with no notice; a malformed file falls back to defaults with the notice. A contention test confirms that two holders on one lane are still serialized while two different lanes run in parallel, even when the profile asks for `max_concurrent: 2`.
 
+### Result (0c0fdbab2) - 2026-12-07
+
+**Landed** (`50b52ac78..0c0fdbab2`):
+
+- `248d744b2`: verbatim absorb of `agents-plugin-tool/internal/wslock/` from `400f0e3e4d`.
+- `d51f8916e`: API spine.
+  - Lock root and lanes:
+    - `Root()` fails closed with no `os.UserHomeDir()` fallback; its OS lookup is injectable for the fail-closed test.
+    - `NormalizeLane`/`ValidateLane`/`LaneDir`/`ListLanes`: `""`→`default`, case fold, `[a-z0-9._-]{1,64}`, no leading or trailing `.`, no Windows reserved names.
+  - `StartDomain(cmd, id)`/`OpenDomain`/`InitializeSupervisor`.
+  - `Lock.Snapshot` keeps 0 opens and 0 reads in steady state; only the mtime stats used for suspicion remain.
+  - `Lock.Fence(ctx, id)` loads an unseen peer through `Snapshot`.
+  - `ErrAccessDenied` wraps Windows `ERROR_ACCESS_DENIED` and Unix `EPERM`.
+  - `StartGate`: a separate start channel (`WSLOCK_START_CHANNEL`, `ExtraFiles` / an inheritable Windows handle), never the payload's stdin.
+  - `SupervisorMain`.
+  - Profile reader (2703): `ProfilePath`/`LoadProfile`/`Profile.Effective`.
+- `acb6a792f`: CLI, supervisor, and wake.
+  - Commands:
+    - `ws-mcp lock [--lane] [--eta] [--domain] [--lock-root] [--profile-file] -- PROGRAM [ARGS...]`
+    - Hidden `ws-mcp lock-supervisor`.
+    - Both live in the early native switch.
+  - Controller order: supervisor before `Acquire`, then `Fence` before `Release` on both normal exit and stop.
+  - Exit codes:
+    - The payload's code passes through.
+    - Stop: Unix 128+signo, Windows 1.
+    - Usage, root, or lane errors: 2. Protocol or fence errors: 3.
+  - Best-effort `POST /locks/wake` (`wsdashboard.SendLockWake`, 250 ms per request, 800 ms final flush); the route lands in Phase 3.
+  - `wslock.(*Lock).ReapIfDead`.
+- `cf71a0592`/`a775c97e8`/`18d9afe10`/`eecd32366`: hosted `ws/exec.locked`.
+  - `execjob.LockSpec`/`HostedLaunch.Lock`.
+  - Additive `HostedJobRow` columns `LockDomain/LockLane/LockProfile/LockETA/LockNotice` (`user_version` unchanged).
+  - `HostedView.LockState/QueuePosition`.
+  - `HostedOptions.LockBinary/LockRoot/LockProfileFile/Locks`.
+  - New memory-only projector `internal/wslockview` (2704). It has no ticker and no watcher, and its revision bumps only on change.
+  - MCP `exec.locked`: `toolsot/02_execution.d.ts`, regenerated; schema 1260 B, under the 1450 B cap.
+  - A non-null `profile`, and `sync_dirs`/`fetch_paths` without a profile, are refused with a structured message until Phase 2.
+- `323386009`/`ceffe40be`: holder-stop fencing.
+  - Lock identity is kept in the holder session.
+  - An unowned holder is stopped at `Start`, with `Untrack`→`ReapIfDead` applied only on OS-proven Dead.
+  - Detached legacy stops get identity-guarded TERM grace.
+  - `StopAll` survivor check: optional `SetDomainSurvivors` on `holderhub.Hub` and `wsholder.Manager`, read-only `Projector.DomainEmpty`, and additive `remaining[].lock_domain`.
+  - Separate fix: `stopGone` no longer drops orphan identity on `ErrUnknownHolderIncomplete`.
+- `0c0fdbab2`: Windows portability of `TestHostedLockWrapsOnlyTheSpawn`. The payload is now the test binary, because Windows has no `echo` executable.
+
+**Verification** (full output read):
+
+- `go test -race -count=1 -timeout 30m ./internal/wslock/... ./internal/wslockview/... ./internal/execjob/... ./internal/wsholder/... ./internal/holderhub/... ./cmd/ws-mcp/...`: PASS at `ceffe40be`.
+  - Times: wslock 10.5 s, wslockview 1.5 s, execjob 51.2 s, wsholder 22.4 s, holderhub 9.3 s, cmd/ws-mcp 383.6 s.
+  - `0c0fdbab2` re-ran `-race -run TestHostedLock ./internal/execjob/`: PASS.
+- `./internal/mcp/...` full race: 1114.8 s.
+  - The only failure was `TestImplMergeCleanupFailureSurfacesDiagnostic`: the host `git rev-parse` subprocess crashed with SIGSEGV. It passes in isolation.
+  - Earlier full runs showed the same host git SIGSEGV in other unrelated tests (`TestMergeSizeAttributeOverrides`, `TestReleaseWorktreeLegacyAndVanishedProfile`); each passes in isolation. This is an environmental flake, and no unrelated tests were edited.
+- `go run ../../cmd/ws-toolgen -in toolsot -out tools_generated.go -check`: rc 0. `go generate ./internal/mcp && git diff --exit-code`: zero diff.
+- `GOOS=windows go vet ./...`, `GOOS=linux go vet`, native vet, and `go build ./...`: PASS.
+- Timer-debt guard (`wstestutil` short, with CI unset and `CI=1`): PASS, with zero new `time.Sleep`/`time.After`.
+- `scripts/ci-test-shard.sh verify` (full and lite): no gaps.
+- LF-only, and every authored file is under 40,960 B (largest 35,074 B).
+- Contention coverage:
+  - Native CLI (L2): FIFO sentinel; cross-lane rendezvous under a `max_concurrent: 2` clamp; TERM while queued and while running; background grandchildren fenced; no-daemon completion.
+  - Hosted (L3a): FIFO and cancellation.
+  - `TestHostedLockedStandaloneCLIContention`: CLI → hosted → CLI.
+  - `TestHostedLockedDaemonReplacement`.
+  - `TestHostedLockedUnownedHolderAtStart`.
+  - `TestHostedLockedStopAllDomains`.
+  - `TestHostedLockedStopAllReportsDomainSurvivor`.
+  - T0: `TestHostedLockStoreT0OldReaderSettles`.
+- Native Windows acceptance (ThinkPad, Windows 10.0.26200, Go 1.26.2, isolated scratch directories):
+  - At `ceffe40be`: `go test -count=1 ./internal/wslock/... ./internal/wslockview/... ./internal/holderhub/...` PASS.
+  - At `ceffe40be`: `go test -count=1 -run Lock -v ./cmd/ws-mcp/` PASS. This includes all six real-Core-holder lifecycle tests, which run the `wslock` named `Global\wslock-<uuid>` job nested inside the holder's unnamed `KILL_ON_JOB_CLOSE` job.
+  - At `0c0fdbab2`: `go test -count=1 -run Lock -v ./internal/execjob/` PASS (all lock tests, 0.994 s).
+
+**Decisions:**
+
+- Production holders are the Go Core (`holderhub`), so the nested-job acceptance ran against the Core's unnamed job, not `holder.py`, which stayed untouched (legacy). Unix-only CLI tests and `holder.py` tests stay build-gated to Unix.
+- The row's `Argv`/`Display` hold the payload. Only the holder spawn argv is wrapped as `ws-mcp lock --domain … --`, so approvals and listings show the user's command.
+- The 1450 B per-tool schema cap was kept, and the descriptions were shortened instead.
+- Trailing-dot lanes are rejected: Win32 strips trailing dots, so `heavy.` would alias `heavy`.
+- The full `internal/wsdashboard` suite showed a load-only flake (`TestBoardItemStatesEventsTouchNoFiles` passes 3/3 in isolation). Phase 3 re-verifies that suite with a longer `-timeout`.
+
 ### Phase 2: Global-Only Remote SSH Profiles, Single-Session Remote Worker & `sync_dirs`/`fetch_paths`
 
 Extend `ws/exec.locked` (when `profile` is set) to execute against named machine-local SSH hosts using a single SSH session, the built-in Go remote worker (no shell scripts), and `rsync`-first incremental directory sync with SSH-piped tar/hash-delta fallback.
