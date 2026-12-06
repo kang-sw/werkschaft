@@ -6889,7 +6889,6 @@
   "wb.panel.exact": "Link to this version (fixed)",
   "wb.panel.latest": "latest",
   "wb.panel.latestlink": "Link to the latest panel",
-  "wb.panel.mention": "Mention this panel",
   "wb.panel.name": "Panel name",
   "wb.panel.newer": "Go to the newer version",
   "wb.panel.oldnote": "Earlier version {0}.",

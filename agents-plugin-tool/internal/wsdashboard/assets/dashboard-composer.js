@@ -179,7 +179,7 @@
     return p;
   }
   function topicNoteCapsule(n) {
-    var note = n.value.trim(), topicID = wbTopicTarget(n.topic);
+    var note = n.value.trim(), topicID = wbTopicTarget(n.topic.replace(/#p[0-9]+$/, ""));
     var p = { label: "[" + n.topic + "] " + note.replace(/\s+/g, " ").slice(0, 40), anchor: "[note:" + n.topic + "]", plain: "[" + n.topic + "] " + note, topic: n.topic, note: note };
     if (topicID) { p.wbTopic = topicID; p.wbNav = topicID; }
     return p;
@@ -229,7 +229,7 @@
         }
         if (r.kind === "topic-note" && r.payload && r.payload.note) {
           if (window.WsBoardNotes) {
-            window.WsBoardNotes.set("topic:" + r.key, { note: r.payload.note });
+            window.WsBoardNotes.set(boardNoteKey(r.key), { kind: /#p[0-9]+$/.test(r.key) ? "panel" : "topic", topic: r.key.replace(/#p[0-9]+$/, ""), id: (r.key.match(/#(p[0-9]+)$/) || [,""])[1], note: r.payload.note });
             syncBoardNote(null, { topic: r.key });
           }
         }
@@ -383,7 +383,7 @@
     // here too: "[topic] text", read from the draft store on every render.
     if (!inlineEditor()) topicNotes().forEach(function (n) {
       var el = doc.createElement("span"), b = doc.createElement("b"), t = doc.createElement("span"), x = doc.createElement("button");
-      var tid = wbTopicTarget(n.topic);
+      var tid = wbTopicTarget(n.topic.replace(/#p[0-9]+$/, ""));
       el.className = "achip tchip";
       el.setAttribute("data-tchip", n.topic);
       if (tid) applyChipNav(el, { topic: tid, nav: tid }, true);

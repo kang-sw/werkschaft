@@ -77,7 +77,7 @@
       var at = +res.sentAt || 0;
       var names = res.images || [], nums = res.nums || [], renum = {}, offset = top;
       names.forEach(function (name, i) {
-        var n = nums[i] || i + 1, have = imgs.filter(function (p) { return p.ref === name; })[0];
+        var n = nums[i] || i + 1, have = imgs.filter(function (p) { return p.ref === name.replace(/#p[0-9]+$/, ""); })[0];
         renum[n] = have ? have.n : n + offset;
         if (!have) imgs.push({ name: name, url: attachSrc(name), data: null, ref: name, n: renum[n] });
         top = Math.max(top, renum[n]);
@@ -198,13 +198,13 @@
   function restoreTopics(list) {
     var stray = [];
     list.forEach(function (tn) {
-      var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === tn.topic; })[0];
+      var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === tn.topic.replace(/#p[0-9]+$/, ""); })[0];
       var n = topicNote(tn.topic), note = (tn.note || "").trim();
       if (!note) return;
       if (!topic) { stray.push("[" + tn.topic + "] " + note); return; }
       var cur = n ? n.text.trim() : "";
       if (cur === note || cur.indexOf(note) >= 0) return;
-      window.WsBoardNotes.set("topic:" + tn.topic, { note: cur ? cur + "\n" + note : note, voiceInput: !!(tn.voiceInput || n && n.voiceInput) });
+      window.WsBoardNotes.set(boardNoteKey(tn.topic), { kind: /#p[0-9]+$/.test(tn.topic) ? "panel" : "topic", topic: tn.topic.replace(/#p[0-9]+$/, ""), id: (tn.topic.match(/#(p[0-9]+)$/) || [,""])[1], note: cur ? cur + "\n" + note : note, voiceInput: !!(tn.voiceInput || n && n.voiceInput) });
       syncBoardNote(topic);
     });
     return stray;

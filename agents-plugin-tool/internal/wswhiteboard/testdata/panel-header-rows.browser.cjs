@@ -301,10 +301,10 @@ async function assertStickyPanel(page, label) {
     await page.keyboard.press('Escape');
     await page.evaluate(() => {
       window.__mentions = [];
-      window.WsComposer = { addPanelMention: mention => window.__mentions.push(mention) };
+      window.wbOpenBoardNote = pen => window.__mentions.push(pen);
     });
     await page.locator('#p1 > summary .pfmention').click();
-    assert.equal(await page.evaluate(() => window.__mentions.length), 1, `${label}: scrolled mention reaches composer`);
+    assert.equal(await page.evaluate(() => window.__mentions.length), 1, `${label}: scrolled pen reaches popup`);
     await page.locator('#p1 > summary .pchev').click();
     assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: scrolled fold click works`);
     await page.evaluate(() => {

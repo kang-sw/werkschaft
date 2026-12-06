@@ -70,6 +70,16 @@
         build();
       });
     });
+    q("button.pfmention", root).forEach(function (pen) {
+      var article = pen.closest(".wb-entry[data-panel]"), topic = pen.closest("section.topic[data-topic]");
+      if (!article || !topic) return;
+      var name = topic.getAttribute("data-topic"), id = article.getAttribute("data-panel");
+      var key = "panel:" + name + ":" + id;
+      pen.setAttribute("data-bpc-key", key);
+      pen.setAttribute("data-bpc-title", "[" + name + "#" + id + "] " + (article.querySelector(".entry-recap").textContent || ""));
+      var slot = article.querySelector("[data-panel-note-slot]");
+      if (slot) slot.setAttribute("data-bpc-key", key);
+    });
     q("button[data-bpc-trigger]", root).forEach(function (t) {
       if (t.classList.contains("no-toggle")) return;
       if (once(t)) t.addEventListener("click", function () { openBoardNote(t); });
@@ -165,7 +175,7 @@
     function changed(state, discard) {
       if (discard) store.delete(key);
       else store.set(key, {
-        kind: state.target.kind, topic: topic, id: itemId, text: state.text,
+        kind: state.target.kind, topic: topic, id: kind === "panel" ? pen.closest(".wb-entry").getAttribute("data-panel") : itemId, text: state.text,
         voiceInput: state.voiceInput, capsules: state.capsules, mentions: state.commentMentions,
         keepEmpty: state.hasAttachments
       });
@@ -277,11 +287,7 @@
       if (row.classList.contains("ckrow") && (!scope || scope.contains(row))) row.classList.toggle("staged", !!(answer || note.trim()));
       items.push({ id: row.getAttribute("data-id"), answer: answer, note: note });
     });
-    var topics = q("section.topic[data-topic]").map(function (topic) {
-      var name = topic.getAttribute("data-topic");
-      return { topic: name, note: window.WsBoardNotes.getText("topic:" + name) };
-    });
-    var text = window.wbAnswers.block(items, topics);
+    var text = window.wbAnswers.block(items, window.WsBoardNotes.topics());
     ta.value = text;
     // The block makes the reply several lines tall.
     ta.style.height = "";
