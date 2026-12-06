@@ -475,7 +475,8 @@ logged, echoed in errors or attached to hibernating sockets.
 
 Bootstrap and enroll each use one account-wide token bucket of 10 tokens
 refilling at 10 per minute, consumed by every attempt. Account routes used by
-browsers (`enrollments`, `roster`, `certs`, `revocations`, `grants`) answer
+browsers (`enrollments`, `roster`, `certs`, `revocations`, `grants`,
+`mesh-pause`) answer
 OPTIONS preflight and carry the v1 CORS headers;
 `Access-Control-Allow-Headers` is
 `Content-Type, Authorization, X-WS-Device, X-WS-Timestamp, X-WS-Nonce, X-WS-Signature`
@@ -483,10 +484,161 @@ on every CORS response.
 
 ## Persistence
 
-The root pin, roster log, pending enrollments, grants and recorded nonces
-survive SQLite reopen and Durable Object eviction. Effects are applied in the
+The root pin, roster log, pending enrollments, grants, recorded nonces, the
+current mesh pause record and mesh inboxes with their watermarks survive
+SQLite reopen and Durable Object eviction. Effects are applied in the
 same commit as the append or are re-derivable from the log on load; a crash
 never leaves a token authorizing a subject that the log makes inactive.
+
+## Mesh pause records
+
+The account-wide mesh kill switch is a signed record that is kept beside the
+roster, never inside it. A roster entry of type `mesh_pause` stays malformed,
+so Phase 1 and 2 clients never meet an unknown roster record. Members, in
+order:
+
+| Member | Value |
+|---|---|
+| v | 1 |
+| type | `"mesh_pause"` |
+| account_id | account ID |
+| pause_seq | integer 1..2^53-1, strictly increasing per account |
+| paused | `true` pauses the mesh, `false` resumes it |
+| issuer | `cert:<record_id>` of the signer's certificate (`root:` is refused) |
+
+The signature, `record_id` and wire form follow `## Records`. The relay holds
+one current record. With no record, the mesh is running and the current
+`pause_seq` is 0.
+
+| Method / path | Auth | Request / response |
+|---|---|---|
+| POST /v1/account/mesh-pause | Signature only | Body: signed record. 201 when stored, 200 when the record ID equals the current record: `{"record_id","pause_seq","paused"}` |
+| GET /v1/account/mesh-pause | Host token or device-signed | 200 `{"pause":{"record","sig"}}`, or `{"pause":null}` when no record exists |
+
+POST needs no bearer, and any bearer presented is ignored. Checks, in order:
+
+1. unclaimed (409 `unclaimed`);
+2. malformed record (400 `invalid_record`);
+3. wrong account (409 `account_mismatch`);
+4. unknown issuer certificate (403 `unknown_issuer`);
+5. bad signature (403 `invalid_signature`);
+6. issuer certificate not valid at the current head, meaning `valid(c)` fails:
+   its chain does not hold or its key is revoked (403 `issuer_invalid`);
+7. `paused:false` signed under an issuer certificate whose `approver` is false
+   (403 `not_approver`);
+8. record ID equal to the current record (200, no change);
+9. `pause_seq` not above the current `pause_seq` (409 `stale_pause`).
+
+A stored record then replaces the current one, and its effects apply in the
+same serialized step, before the response. Any valid member, host or device,
+may pause the mesh. Only an approver may resume it.
+
+Clients verify a pause record themselves before acting on it:
+
+- The signature verifies under the issuer certificate's key.
+- That certificate is in the client's verified roster and `chain_ok` holds.
+- `pause_seq` is above the highest value the client has accepted.
+- A resume (`paused:false`) also requires the issuer certificate to be `valid`
+  (key unrevoked) and `approver: true`.
+- An unknown issuer triggers one roster sync and a retry. A record that still
+  fails is ignored, and the client keeps its current state. A pause from a
+  since-revoked key still counts, because pausing is the safe direction.
+
+## Agent mesh
+
+Daemons of one account exchange end-to-end encrypted mail through the
+destination host's relay object. The relay sees only host IDs, envelope IDs
+and ciphertext. Payload crypto is specified in
+`internal/wsremote/mesh.md`.
+
+### Connection
+
+`GET /v1/mesh/ws?after=<host_id>:<seq>[,<host_id>:<seq>...]` is a WebSocket
+upgrade. The credential carriers are those of `/ws/host`: a Bearer header, or
+the subprotocol pair `ws-remote-relay.v1, ws-auth.<base64url(token)>`, of
+which only `ws-remote-relay.v1` is echoed.
+
+- **Authentication.** Only an account host token authenticates. Its hash must
+  be the active token hash of a host subject, and the socket is then that
+  host's mesh socket. A legacy HOST_TOKEN names no host and never
+  authenticates `/v1/mesh/ws`. An unclaimed directory returns 503
+  `unconfigured`. Any other failure returns 401 `unauthorized`.
+- **Cursor.** `after` lists the last processed seq per source host. Sources
+  that are omitted default to 0. A malformed list, a host ID that does not
+  match `[a-z0-9_-]{8,64}`, a repeated host, or an invalid unsigned integer
+  returns 400 `invalid_cursor`.
+- **One current socket per host.** A new socket replaces its predecessor,
+  which closes with 1000. Mesh sockets and `/ws/host` sockets are independent.
+  Literal `ping` is answered with `pong`. There is no presence sweep.
+
+### Replay on connect
+
+1. Expired rows are removed.
+2. If a pause record exists, the relay sends `mesh_paused` or `mesh_resumed`
+   carrying that record. With no record, no pause frame is sent.
+3. For each source host that has a queue for this destination, in ascending
+   host ID order:
+   - when `after` for that source is N > 0 and N < earliest_seq − 1, the relay
+     sends `gap_detected {src_host, earliest_seq}`;
+   - it then sends that source's retained envelopes with seq > N, in
+     ascending order.
+4. One `flush_complete {heads}` follows. `heads` maps every source that has a
+   watermark above 0, and every source named in `after`, to its head seq
+   (0 when it has none).
+
+Live delivery never overtakes the initial flush.
+
+### Frames
+
+| Frame | Fields / behavior |
+|---|---|
+| send (host) | `{"type":"send","dst_host","envelope_id","ciphertext"}` |
+| accepted | `{"type":"accepted","envelope_id","seq","dst_host"}` |
+| envelope | `{"type":"envelope","src_host","envelope_id","seq","ciphertext","created_at"}` |
+| ack | `{"type":"ack","src_host","up_to_seq":N}`: prunes this host's inbox from `src_host` through N; no reply; an unknown source is a no-op |
+| flush_complete | `{"type":"flush_complete","heads":{"<src_host>":N,...}}` |
+| gap_detected | `{"type":"gap_detected","src_host","earliest_seq":N}` |
+| mesh_paused / mesh_resumed | `{"type":"mesh_paused","pause":{"record","sig"}}` / `{"type":"mesh_resumed","pause":{"record","sig"}}` |
+| error | `{"type":"error","code","envelope_id"?,"dst_host"?}`, which echoes the supplied values |
+
+Ciphertext, envelope ID, frame size, binary-frame and timestamp rules are
+those of v1.
+
+**Send checks**, in order:
+
+1. frame shape (`invalid_frame`), envelope ID (`invalid_envelope_id`),
+   ciphertext (`invalid_ciphertext`, `payload_too_large`);
+2. `dst_host` is not an active host subject of the account, or equals the
+   sender (`not_member`);
+3. the account is paused (`mesh_paused`);
+4. the token bucket of the directed edge (src, dst) is empty
+   (`rate_limited`). The bucket allows a burst of 20 and refills one per
+   second;
+5. retained dedupe on (dst, src, envelope_id) returns the original `accepted`
+   seq and causes no second delivery;
+6. otherwise the envelope is committed to the destination's inbox for that
+   source, `accepted` is returned, and the envelope is delivered live to the
+   destination's current mesh socket.
+
+Every error is nonfatal. `store_error` also applies.
+
+### Queues
+
+Each (destination, source) inbox has its own monotonic seq starting at 1. Its
+watermark survives ACK, eviction, purge and reopen. Retention, the
+1,000-envelope cap, the 7-day TTL and dedupe-only-while-retained are the v1
+rules, applied per (destination, source) inbox.
+
+### Effects
+
+- **Host becomes inactive or revoked.** Applied with the existing account
+  effects: its mesh socket closes with 4001, its own mesh inbox is purged for
+  every source, and every other host's inbox from it is purged. Watermarks
+  are kept. Re-activation restores nothing.
+- **Stored pause with `paused:true`.** Every mesh inbox of the account is
+  purged (watermarks kept), so nothing flushes after a resume. `mesh_paused`
+  goes to every connected mesh socket.
+- **Stored resume.** `mesh_resumed` goes to every connected mesh socket.
 
 ## Shared executable vectors (version 2)
 
@@ -512,6 +664,18 @@ The cross-runtime record vectors in
 `internal/wsremoteaccount/testdata/account_vectors.json` pin canonical bytes,
 record IDs, signatures, entry hashes, SAS values and validity outcomes for Go,
 the Cloudflare template and the browser client.
+`internal/wsremoteaccount/testdata/mesh_pause_vectors.json` does the same
+for pause records: canonical bytes, record IDs, signatures and the client
+acceptance outcome against a verified roster. Mesh cases live in
+`protocol_vectors_v2.json`:
+- mesh send and receive between two members;
+- refusal for a non-member and for a revoked host;
+- a pause that blocks sends, emits `mesh_paused` and drops queued envelopes;
+- queue replay after reconnect, with per-source `after` and `gap_detected`;
+- token isolation: `/v1/mesh/ws` derives the host from the token alone, so
+  host A's token reaches only A's inbox. That token gets 401 on host B's
+  routes, including `/v1/hosts/B/ws/host`, and A's mesh socket never
+  receives an envelope addressed to B.
 
 ## CLI
 
