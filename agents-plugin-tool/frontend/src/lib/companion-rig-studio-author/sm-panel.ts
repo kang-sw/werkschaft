@@ -22,6 +22,8 @@ export type StudioSimulator = {
   error(message: string, etag?: string): void;
   /** Cancels simulator playback on the stage (tab switch, drawer close). */
   stop(): void;
+  /** Mode D panel visibility: enables the live 20 Hz update loop only while active. */
+  setActive(on: boolean): void;
   /** Highlights a matching event preset chip (Phase 3A navigation hook). */
   focusEvent(eventId?: string, stateLabel?: string): void;
   /** Current compact status badge string ("active"|"builtin"|"fallback"|"idle"|"loading"). */
@@ -108,6 +110,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
     updated: etag => void session.scriptUpdated(etag),
     error: (message, etag) => session.scriptError(message, etag),
     stop: () => session.stopPlayback(),
+    setActive: on => session.setActive(on),
     focusEvent,
     getStatus: () => currentStatus,
     onStatusChange(fn) { statusListeners.push(fn); },
@@ -242,6 +245,8 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
     root!.dataset.script = view.hasScript === null ? "unknown" : view.hasScript ? "yes" : "no";
     root!.dataset.busy = String(view.busy);
     root!.dataset.etag = view.etag;
+    root!.dataset.contract = view.contract ?? "";
+    root!.dataset.pendingSwap = String(view.pendingLaptopSwap);
     status.textContent = text(STATUS_KEYS[shown] ?? STATUS_KEYS["idle"]!);
     status.dataset.status = shown;
     engineText.textContent = !view.pack ? ""
@@ -264,8 +269,9 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
         studioNode("span", "", text("js.companion.rig_studio.author.sim.duration", last.durationMs.toFixed(2))));
       if (last.fallback) meta.append(studioNode("span", "rsa-sim-flag", text("js.companion.rig_studio.author.sim.fallback_flag")));
     }
-    intent.textContent = !last ? "" : last.intent ? JSON.stringify(last.intent, null, 2) : text("js.companion.rig_studio.author.sim.no_intent");
-    intent.dataset.empty = String(!last?.intent);
+    const payload = last?.intent ?? last?.mixer ?? null;
+    intent.textContent = !last ? "" : payload ? JSON.stringify(payload, null, 2) : text("js.companion.rig_studio.author.sim.no_intent");
+    intent.dataset.empty = String(!payload);
     warnings.replaceChildren(...(last?.warnings ?? []).map(warning => studioNode("li", "", warning)));
     ctxPre.textContent = JSON.stringify(view.ctx, null, 2);
 
@@ -274,11 +280,13 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
       : text("js.companion.rig_studio.author.sim.sequence_failed", report.errors.length);
     verdict.dataset.ok = report ? String(report.ok) : "";
     const play = view.playback;
-    const produced = report?.rows.filter(row => row.intent).length ?? 0;
+    const isPlayable = (row: { intent: unknown; mixer?: unknown }) =>
+      Boolean(row.intent || (row.mixer && typeof row.mixer === "object" && !("fallback" in row.mixer)));
+    const produced = report?.rows.filter(isPlayable).length ?? 0;
     summary.textContent = report ? text("js.companion.rig_studio.author.sim.sequence_intents", produced, report.rows.length) : "";
     stop.hidden = play.mode === "idle";
     playing.textContent = play.mode === "sequence" ? text("js.companion.rig_studio.author.sim.playing_step", play.step, play.total)
-      : play.mode === "intent" ? text("js.companion.rig_studio.author.sim.playing_intent") : "";
+      : (play.mode === "intent" || play.mode === "update") ? text("js.companion.rig_studio.author.sim.playing_intent") : "";
     root!.dataset.playback = play.mode;
     const noClip = (count: number) => text("js.companion.rig_studio.author.sim.no_clip", count);
     const skipOf = (row: number | null) => view.skips.find(skip => skip.row === row)?.count ?? 0;
@@ -289,16 +297,17 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
       tr.dataset.kind = row.kind;
       tr.dataset.index = String(row.index);
       tr.dataset.active = String(play.mode !== "idle" && play.row === row.index);
-      if (row.intent) {
+      const playable = isPlayable(row);
+      if (playable) {
         tr.dataset.playable = "true";
         tr.tabIndex = 0;
       }
       const unplayed = skipOf(row.index);
       if (unplayed) tr.dataset.skipped = "true";
-      const notes = [row.intent ? text("js.companion.rig_studio.author.sim.row_replay") : "", unplayed ? noClip(unplayed) : "", row.warnings.join("\n")].filter(Boolean);
+      const notes = [playable ? text("js.companion.rig_studio.author.sim.row_replay") : "", unplayed ? noClip(unplayed) : "", row.warnings.join("\n")].filter(Boolean);
       if (notes.length) {
         tr.title = notes.join(" — ");
-        if (row.intent) tr.setAttribute("aria-label", tr.title);
+        if (playable) tr.setAttribute("aria-label", tr.title);
       }
       tr.append(studioNode("td", "", String(row.index)), studioNode("td", "", row.kind),
         studioNode("td", "", (row.summary || "—") + (unplayed ? " ⚠" : "")), studioNode("td", "", row.durationMs.toFixed(2)),

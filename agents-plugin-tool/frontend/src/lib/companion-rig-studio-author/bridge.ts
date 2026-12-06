@@ -4,6 +4,7 @@ import type { HumanoidPose, BoneGizmoEdit } from "./bone-gizmo.ts";
 import type { CameraView, CameraState, HumanoidFramingPoints } from "./camera-presets.ts";
 import type { StudioSaveScope } from "./save.ts";
 import type { StudioAsset } from "./asset.ts";
+import type { LayeredMixerState } from "../companion-clip-v2/layered-mixer.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { GizmoBinding, GizmoEdit, GizmoSlot, GizmoTransform } from "./gizmo.ts";
 import type { StudioSelection, TransformMode, TransformSpace } from "./selection-controller.ts";
@@ -125,6 +126,7 @@ export interface StudioBridge {
   stage?: {
     getVrmaDuration?(): number;
     seekVrma?(time: number): void;
+    setPlaying?(flag: boolean, kind?: string): void;
     applyClipV2?(asset: StudioAsset, time: number, dt: number): void;
     applyClipSample?(sample: unknown, keyframe: unknown, editable: boolean): void;
     getCaptureInputs?(): QuadCaptureInputs | undefined;
@@ -209,6 +211,8 @@ export interface StudioWorkspace {
   gizmoSelect?(pick: StageGizmoPick): void;
   /** Read-only snapshot of the Selection SoT for classic readers, debug state, and browser tests. */
   getSelection?(): StudioSelection;
+  /** Read-only snapshot of the Event Simulator's shared layered clip mixer (layer weights, times, clips). */
+  getSimulatorMixerState?(): LayeredMixerState | null;
   assertIdle(): void;
   saveSettled(item: StudioItem, rev?: string): void;
   saved(key: string): void;

@@ -18,13 +18,13 @@ export const UPDATE_SIM_PRESETS: readonly SimPreset[] = [
   preset("route_change", "ui:route_change", { routeKind: "studio" }, { ui: { routeKind: "studio" } }),
   preset("focus_change", "ui:focus_change", { focused: true }, { ui: { focused: true } }),
   preset("session_compacted", "session:compacted", {}),
-  preset("session_streaming", "session:streaming", { active: true }),
+  preset("session_streaming", "session:streaming", {}),
   preset("mail_sent", "mail:sent", {}),
   preset("daemon_reloaded", "daemon:reloaded", {}),
   preset("message_send", "user:message_send", { surface: "main-composer" }),
   preset("brain_state", "brain:state", { state: "work_start" }),
-  preset("session_switch", "session:switch", { changed: true }),
-  preset("clip_mark", "clip:mark", { clip: "laptop_swap", mark: "trough", timeSec: .62 }),
+  preset("session_switch", "session:switch", { changed: true }, { pendingLaptopSwap: true }),
+  preset("clip_mark", "clip:mark", { clip: "laptop_swap", mark: "trough", timeSec: 0.62 }),
 ];
 
 /** Enum-only controls prevent custom prose from entering metadata fields. */
@@ -32,7 +32,8 @@ export const SIM_ENUM_FIELDS: Readonly<Record<string, readonly string[]>> = {
   urgency: ["normal", "alarm"],
   routeKind: ["board", "convo", "overview", "settings", "studio", "other"],
   hover: ["none", "stage", "rail", "composer", "whiteboard"],
-  windowMode: ["docked", "floating", "scene-front", "menu-full"],
+  action: ["hover", "click", "poke"],
+  windowMode: ["docked", "bottom", "scene-front", "menu-slot", "menu-full", "floating"],
   surface: ["main-composer", "companion-messenger", "whiteboard", "none"],
   state: ["work_start", "subagent", "idle"],
   phase: ["thinking", "tool", "replying", "permission", "error", "idle"],

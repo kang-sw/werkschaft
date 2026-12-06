@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SandboxDiagnostic, SandboxHost, SandboxLoad, SandboxResult, SandboxState } from "../companion-state-machine/host.ts";
-import type { BuiltinScenarioTable } from "../companion-state-machine/types.ts";
+import type { SandboxDiagnostic, SandboxHost, SandboxLoad, SandboxResult, SandboxState, SandboxUpdateStep } from "../companion-state-machine/host.ts";
+import type { BuiltinScenarioTable, MixerState, MixerUpdate, StateMachineContract } from "../companion-state-machine/types.ts";
 import { SIM_PRESETS } from "./sm-presets.ts";
 import { SMOKE_SEQUENCE } from "./sm-smoke.ts";
 import type { ValidationPayload } from "./sm-smoke.ts";
@@ -20,28 +20,54 @@ async function drain(times = 6) {
 class FakeHost implements SandboxHost {
   loads: SandboxLoad[] = [];
   events: unknown[] = [];
+  queuedEvents: unknown[] = [];
+  stepCalls: Array<{ dtMs: number; events: unknown[]; ctx: unknown; pendingEpoch?: number }> = [];
   ticks = 0;
   retries = 0;
   disposed = false;
+  paused = false;
+  hostContract: StateMachineContract | null = "legacy";
+  updateActive = false;
   current: SandboxState = { status: "idle" };
   listeners = new Set<(d: SandboxDiagnostic) => void>();
+  mixerListeners = new Set<(s: MixerUpdate) => void>();
+  swapListeners = new Set<(epoch: number) => void>();
+  tickerGetCtx: (() => unknown) | null = null;
+  tickerGetEpoch: (() => number | undefined) | null = null;
   log: string[];
   behave: (spec: SandboxLoad) => "active" | "fallback";
-  constructor(log: string[], behave: (spec: SandboxLoad) => "active" | "fallback" = () => "active") {
+  contractFor: (spec: SandboxLoad) => StateMachineContract;
+  constructor(
+    log: string[],
+    behave: (spec: SandboxLoad) => "active" | "fallback" = () => "active",
+    contractFor: (spec: SandboxLoad) => StateMachineContract = () => "legacy",
+  ) {
     this.log = log;
     this.behave = behave;
+    this.contractFor = contractFor;
   }
   emit(kind: SandboxDiagnostic["kind"], message: string) {
     const spec = this.loads.at(-1)!;
     for (const listener of this.listeners) listener({ kind, packId: spec.packId, etag: spec.etag, generationId: 1, message, strikes: 1 });
   }
+  emitMixer(update: MixerUpdate) {
+    this.updateActive = !("fallback" in update && update.fallback);
+    for (const listener of this.mixerListeners) listener(update);
+  }
+  emitSwap(epoch: number) {
+    for (const listener of this.swapListeners) listener(epoch);
+  }
   async load(spec: SandboxLoad) {
     this.loads.push(spec);
     this.log.push("load " + spec.etag);
     if (this.behave(spec) === "fallback") {
+      this.hostContract = null;
+      this.updateActive = false;
       this.current = { status: "fallback", packId: spec.packId, etag: spec.etag, reason: "the state machine did not initialize within 200 ms" };
       this.emit("fallback", "the state machine did not initialize within 200 ms");
     } else {
+      this.hostContract = this.contractFor(spec);
+      this.updateActive = this.hostContract === "update";
       this.current = { status: "active", packId: spec.packId, etag: spec.etag, generationId: 1 };
     }
     return this.current;
@@ -64,13 +90,38 @@ class FakeHost implements SandboxHost {
     this.retries++;
     return this.load(this.loads.at(-1)!);
   }
-  dispose() { this.disposed = true; }
+  dispose() { this.disposed = true; this.hostContract = null; this.updateActive = false; }
   state() { return this.current; }
   onDiagnostic(listener: (d: SandboxDiagnostic) => void) {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
   startTicker() { return () => undefined; }
+  onMixerState(listener: (state: MixerUpdate) => void) {
+    this.mixerListeners.add(listener);
+    return () => { this.mixerListeners.delete(listener); };
+  }
+  onSwapLaptop(listener: (epoch: number) => void) {
+    this.swapListeners.add(listener);
+    return () => { this.swapListeners.delete(listener); };
+  }
+  startUpdateTicker(getCtx: () => unknown, _onState?: (state: MixerUpdate) => void, getEpoch?: () => number | undefined) {
+    this.tickerGetCtx = getCtx;
+    this.tickerGetEpoch = getEpoch ?? null;
+    return () => { this.tickerGetCtx = null; this.tickerGetEpoch = null; };
+  }
+  setPaused(paused: boolean) { this.paused = paused; }
+  isUpdateActive() { return this.current.status === "active" && this.hostContract === "update" && this.updateActive; }
+  contract() { return this.hostContract; }
+  queueEvent(event: unknown) {
+    if (this.current.status !== "active" || this.hostContract !== "update") return false;
+    this.queuedEvents.push(event);
+    return true;
+  }
+  async stepUpdate(dtMs: number, events: unknown[], ctx: unknown, pendingEpoch?: number): Promise<SandboxUpdateStep> {
+    this.stepCalls.push({ dtMs, events, ctx, pendingEpoch });
+    return { state: { base: { clip: "wave" } }, durationMs: 0.4, warnings: [], fallback: false, swapLaptop: false };
+  }
 }
 
 const BUILTINS: BuiltinScenarioTable = {
@@ -86,11 +137,14 @@ const digestOf = (text: string) => "d" + text.length + ":" + text.slice(0, 8);
  */
 function harness(options: {
   scripts?: Map<string, string>; moved?: Map<string, string>; behave?: (spec: SandboxLoad) => "active" | "fallback";
+  contractFor?: (spec: SandboxLoad) => StateMachineContract;
 } = {}) {
   const log: string[] = [];
   const requests: Request[] = [];
   const hosts: FakeHost[] = [];
   const broadcasts: Rec[] = [];
+  const mixerStates: MixerState[] = [];
+  let mixerStops = 0;
   const scripts = options.scripts ?? new Map<string, string>();
   const moved = options.moved ?? new Map<string, string>();
   let nextRev = 1;
@@ -121,7 +175,7 @@ function harness(options: {
       return new Response("unexpected", { status: 500 });
     },
     createHost() {
-      const host = new FakeHost(log, options.behave);
+      const host = new FakeHost(log, options.behave, options.contractFor);
       hosts.push(host);
       return host;
     },
@@ -132,8 +186,14 @@ function harness(options: {
     now: () => new Date(2026, 5, 3, 12, 0).getTime(),
     builtins: () => BUILTINS,
     catalogOf: (manifest, table) => studioCatalog({ actions: { wave: {} } }, manifest, table),
+    mixer: {
+      setMixerState: state => { mixerStates.push(state); },
+      stop: () => { mixerStops++; },
+      active: () => mixerStates.length > 0 && mixerStops === 0,
+      mixerState: () => null,
+    },
   };
-  return { session: createSimSession(deps), log, requests, hosts, broadcasts, scripts };
+  return { session: createSimSession(deps), log, requests, hosts, broadcasts, scripts, mixerStates, getMixerStops: () => mixerStops };
 }
 
 const scripted = (rev = "r0"): SimPack => ({ id: "fork", rev, manifest: { stateMachine: "state-machine.js", expressionMap: { joy: {} } }, editable: true });
@@ -374,4 +434,62 @@ test("brain presets update ctx.brain, track prev edge phase, and leave ctx.lead 
   assert.equal(h.hosts[0]!.events.length, eventsBeforeRepeat + 1, "same phase with new counts emits no brain:phase");
   assert.deepEqual(h.session.view().ctx.brain, { phase: "waiting_subagent", runningSubagents: 3, runningExecJobs: 2 });
   assert.deepEqual(h.session.view().ctx.lead, leadBefore, "ctx.lead remains untouched");
+});
+
+test("update contract drives shared mixer, reversible fallback, pendingLaptopSwap/swapLaptop, and clip:mark", async () => {
+  const h = harness({
+    scripts: new Map([["r0", "export function update() { return null; }"], ["r1", "export function update() { return { base: { clip: 'wave' } }; }"]]),
+    contractFor: () => "update",
+  });
+  await h.session.pack(scripted());
+  const host = h.hosts[0]!;
+  assert.equal(h.session.view().contract, "update");
+  assert.equal(host.paused, true, "update ticker starts paused while Mode D is closed");
+
+  h.session.setActive(true);
+  assert.equal(host.paused, false, "opening Mode D unpauses the 20 Hz ticker");
+
+  host.emitMixer({ base: { clip: "wave", loop: true }, expression: "happy" });
+  assert.equal(h.mixerStates.length, 1);
+  assert.equal(h.mixerStates[0]!.base?.clip, "wave");
+  assert.equal(h.session.view().playback.mode, "update");
+
+  // Reversible fallback releases mixer without dropping update contract.
+  const stopsBefore = h.getMixerStops();
+  host.emitMixer({ fallback: true });
+  assert.equal(h.getMixerStops(), stopsBefore + 1);
+  assert.equal(h.session.view().contract, "update");
+  assert.equal(h.session.view().playback.mode, "idle");
+
+  // session:switch sets pendingLaptopSwap & epoch; onSwapLaptop clears it and logs.
+  const sw = SIM_PRESETS.find(p => p.id === "session_switch")!;
+  await h.session.preset(sw);
+  assert.equal(h.session.view().pendingLaptopSwap, true);
+  assert.equal(h.session.view().ctx.pendingLaptopSwap, true);
+  const epoch = host.tickerGetEpoch?.();
+  assert.equal(typeof epoch, "number");
+  assert.equal((host.queuedEvents.at(-1) as { kind: string }).kind, "session:switch");
+
+  host.emitSwap(epoch!);
+  assert.equal(h.session.view().pendingLaptopSwap, false);
+  assert.equal(h.session.view().ctx.pendingLaptopSwap, false);
+  assert.ok(h.session.view().log.some(entry => entry.literal && entry.key.includes("swapLaptop")));
+
+  // clipMark forwards clip:mark into update event queue.
+  h.session.clipMark("apex", "wave", 0.4);
+  const markEvent = host.queuedEvents.at(-1) as { kind: string; payload: { clip: string; mark: string; timeSec: number } };
+  assert.equal(markEvent.kind, "clip:mark");
+  assert.deepEqual(markEvent.payload, { clip: "wave", mark: "apex", timeSec: 0.4 });
+
+  // SSE scriptUpdated runs update smoke via stepUpdate without hijacking live preview.
+  await h.session.scriptUpdated("r1");
+  assert.equal(host.stepCalls.length, SMOKE_SEQUENCE.length);
+  const body = h.requests.find(r => r.url === VALIDATION_URL)!.body as ValidationPayload;
+  assert.equal(body.ok, true);
+  assert.equal(body.steps.length, SMOKE_SEQUENCE.length);
+
+  // Stopping pauses ticker and stops mixer.
+  h.session.stopPlayback();
+  assert.equal(host.paused, true);
+  assert.equal(h.session.view().playback.mode, "idle");
 });

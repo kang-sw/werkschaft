@@ -65,6 +65,7 @@ test("tabs, canonical simulator events, export checklist and unsupported actions
   assert.deepEqual(p.calls, [["drawer", "calibration"], ["calibration", "hat"]]);
   for (const event of SIM_PRESETS.map(p => p.id)) {
     const f = fixture(); f.invoke("studio.sm.focus", { event, state: "idle" }); await tick(); assert.deepEqual(f.calls, [["drawer", "sm"], ["sim", event, "idle"]]);
+    const t = fixture(); t.invoke("studio.tab.open", { tab: "sm", event }); await tick(); assert.deepEqual(t.calls, [["drawer", "sm"], ["sim", event, undefined]]);
   }
   for (const event of ["ask.open", "session.replying"]) {
     const f = fixture(); f.invoke("studio.sm.focus", { event }); await tick(); assert.deepEqual(f.calls, [["drawer", "sm"], ["toast"]]);

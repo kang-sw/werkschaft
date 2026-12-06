@@ -5,7 +5,7 @@ import type { SandboxDiagnostic, SandboxResult, SandboxState } from "../companio
 import { EVENT_PAYLOAD_KEYS } from "../companion-state-machine/types.ts";
 import {
   runSequence, SEQUENCE_ERRORS_MAX, SMOKE_AT_START_MS, SMOKE_AT_STEP_MS, SMOKE_CLOCK_MS, SMOKE_SEQUENCE,
-  summarizeIntent, VALIDATION_MAX_BYTES, validationPayload,
+  summarizeIntent, summarizeMixerUpdate, VALIDATION_MAX_BYTES, validationPayload,
 } from "./sm-smoke.ts";
 import type { SequenceReport, SimEngine } from "./sm-smoke.ts";
 
@@ -184,4 +184,46 @@ test("smoke brain:phase step carries matching ctx.brain and leaves ctx.lead unto
     runningExecJobs: event.payload.runningExecJobs,
   });
   assert.deepEqual(ctx.lead, { phase: "idle", runningSubagents: 3 });
+});
+
+test("runSequence runs update-contract hosts deterministically through stepUpdate and handles missing stepUpdate", async () => {
+  const calls: Array<{ dtMs: number; events: unknown[]; ctx: Record<string, unknown>; pendingEpoch?: number }> = [];
+  const updateHost: SimEngine = {
+    state: () => ({ status: "active", packId: "p", etag: "u1", generationId: 1 }),
+    onDiagnostic: () => () => undefined,
+    contract: () => "update",
+    async onEvent() { throw new Error("legacy onEvent must not run on update host"); },
+    async tick() { throw new Error("legacy tick must not run on update host"); },
+    async stepUpdate(dtMs, events, ctx, pendingEpoch) {
+      calls.push({ dtMs, events, ctx: ctx as Record<string, unknown>, pendingEpoch });
+      const first = (events[0] as { kind?: string } | undefined)?.kind;
+      if (first === "session:switch") {
+        return {
+          state: { base: { clip: "idle", section: "loop" }, overlays: [{ id: "wave", clip: "wave", seq: 2 }], expression: "happy" },
+          durationMs: 0.4, warnings: [], fallback: false, swapLaptop: true, pendingEpoch,
+        };
+      }
+      return { state: null, durationMs: 0.1, warnings: [], fallback: false, swapLaptop: false };
+    },
+  };
+  const report = await runSequence(updateHost, SMOKE_SEQUENCE, { ui: { clockMs: SMOKE_CLOCK_MS } });
+  assert.equal(report.ok, true);
+  assert.equal(report.rows.length, SMOKE_SEQUENCE.length);
+  assert.equal(calls.length, SMOKE_SEQUENCE.length);
+  const swRow = report.rows.find(row => row.kind === "session:switch")!;
+  assert.equal(swRow.swapLaptop, true);
+  assert.match(swRow.summary, /base=idle#loop overlays=wave:wave@2 expr=happy swapLaptop/);
+  assert.equal(summarizeMixerUpdate({ fallback: true }), "fallback");
+
+  // Explicit unsupported error when an external update host lacks stepUpdate.
+  const noStep: SimEngine = {
+    state: () => ({ status: "active", packId: "p", etag: "u2", generationId: 1 }),
+    onDiagnostic: () => () => undefined,
+    contract: () => "update",
+    async onEvent() { return { intent: null, durationMs: 0, warnings: [], fallback: false }; },
+    async tick() { return { intent: null, durationMs: 0, warnings: [], fallback: false }; },
+  };
+  const unsupported = await runSequence(noStep, SMOKE_SEQUENCE.slice(0, 1), {});
+  assert.equal(unsupported.ok, false);
+  assert.match(unsupported.errors[0]!, /stepUpdate/);
 });
