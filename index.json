@@ -527,7 +527,17 @@
       "registered_at": "2026-12-06T11:21:20Z"
     },
     "261206-feat-housekeeping-linear-merge-git-lock-and-worktree-panel-src": {
-      "registered_at": "2026-12-06T07:25:56Z"
+      "registered_at": "2026-12-06T07:25:56Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T12:13:23Z",
+        "impl": {
+          "branch": "impl/develop/ended-pried-steed"
+        }
+      }
     },
     "261206-feat-prose-writer-playbook-and-design-group-expansion": {
       "registered_at": "2026-12-06T09:28:36Z"
@@ -552,19 +562,6 @@
     },
     "261206-feat-werkschaft-mcp-proxy-ws-do-and-playbook-grants": {
       "registered_at": "2026-12-06T03:37:15Z"
-    },
-    "261206-feat-werkschaft-root-manifest-and-three-tier-trust": {
-      "registered_at": "2026-12-06T03:37:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T11:37:51Z",
-        "impl": {
-          "branch": "impl/develop/defog-foe-taste"
-        }
-      }
     },
     "261206-feat-whiteboard-units-first-tail-projection-and-range-history": {
       "registered_at": "2026-12-06T07:31:48Z",
