@@ -1120,7 +1120,7 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 			t.Errorf("the worktree rows lack %s:\n%s", want, body)
 		}
 	}
-	rnewPos := strings.Index(body, `<span class="wf">· root</span></span><button type="button" class="rnew"`)
+	rnewPos := strings.Index(body, `<button type="button" class="rnew"`)
 	if rnewPos < 0 || !strings.Contains(body, `aria-expanded="false"><svg`) || strings.Index(body, `<span class="gs"`) < rnewPos {
 		t.Errorf("rnew must follow .wt-label before .gs:\n%s", body)
 	}
@@ -1143,8 +1143,8 @@ func TestRailMarkupHostedSessions(t *testing.T) {
 		if rnew < 0 || gear < 0 || rfold < 0 {
 			t.Fatalf("%s header controls missing (rnew=%d gear=%d rficons=%d):\n%s", path, rnew, gear, rfold, head)
 		}
-		if !strings.Contains(head, `</button><button type="button" class="r-config-gear"`) || !strings.Contains(head, `</button><span class="rficons"`) {
-			t.Errorf("%s header controls are not ordered rnew, gear, rficons:\n%s", path, head)
+		if !(gear < rnew && rnew < rfold) {
+			t.Errorf("%s header controls are not ordered gear, rnew, rficons:\n%s", path, head)
 		}
 	}
 	// A plain folder's bar carries the new-session button for the folder

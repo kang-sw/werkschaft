@@ -125,8 +125,8 @@ func TestRailLifecycle(t *testing.T) {
 	html := string(region.HTML)
 	for _, want := range []string{
 		`<span class="rficons" role="group"`,
-		`class="rfh" data-k="arch" data-label="보관" aria-haspopup="dialog" aria-expanded="false" title="보관된 세션 2개" aria-label="보관된 세션 2개" data-count="2" data-empty="0"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg></button>`,
-		`class="rfh" data-k="del" data-label="삭제됨" aria-haspopup="dialog" aria-expanded="false" title="삭제된 세션 3개" aria-label="삭제된 세션 3개" data-count="3" data-empty="0"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button>`,
+		`class="rfh" data-k="arch" data-label="보관" aria-haspopup="dialog" aria-expanded="false" title="보관된 세션 2개" aria-label="보관된 세션 2개" data-count="2" data-empty="0"><svg class="i" aria-hidden="true"><use href="#i-archive"/></svg><span class="d-rfh-sub" aria-hidden="true">2</span></button>`,
+		`class="rfh" data-k="del" data-label="삭제됨" aria-haspopup="dialog" aria-expanded="false" title="삭제된 세션 3개" aria-label="삭제된 세션 3개" data-count="3" data-empty="0"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span class="d-rfh-sub" aria-hidden="true">3</span></button>`,
 		`<div class="rended" data-k="arch"><div class="rsessions"><div class="rs ended stopped archived hosted-row" data-rid="archived"`,
 		`<div class="rended" data-k="del"><div class="rsessions"><div class="rs ended" data-rid="deleted"`,
 		`<div class="rs stopped hosted-row" data-rid="hostexit"`,

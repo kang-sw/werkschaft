@@ -32,6 +32,7 @@ func pageFuncs(lang string, icons map[string]bool) template.FuncMap {
 			}
 			return template.HTML(`<svg class="i" aria-hidden="true"><use href="#i-` + name + `"/></svg>`), nil
 		},
+		"railCount": railCount,
 		"settingsgear": func(scope, target, worktree string) settingsGear {
 			return settingsGear{scope, target, worktree}
 		},
@@ -585,4 +586,15 @@ func buildAuditCallRows(lang string, s *wslive.ToolSummary) []auditCallRow {
 		})
 	}
 	return rows
+}
+
+// railCount keeps rail icon subscripts compact while titles retain the full count.
+func railCount(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n >= 100 {
+		return "99+"
+	}
+	return fmt.Sprint(n)
 }
