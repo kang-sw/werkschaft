@@ -128,3 +128,50 @@ Implement all three coordinated tooling improvements in `agents-plugin-tool/`:
   - Rejects foreign-clone worktrees, unleased/released worktrees, peer-lead worktrees, symlink/junction escapes, and bundle dotfiles/oversized files.
   - Blocks concurrent `worktree.release` until snapshot completes (or rejects cleanly if released before lock acquisition).
 - Full affected packages (`go test -race ./internal/wsgit/... ./internal/mcp/... ./internal/wswhiteboard/...`) and `GOOS=windows go vet ./...` PASS.
+
+#### Retry checkpoint (d84526776) - 2026-12-06
+
+Implementation is committed on `impl/develop/ended-pried-steed` at
+`d845267760771a9617bfa9c580274c007fe8b5d5`, based on exact
+`6eb3404791f38ee353ff75fe875f0c52e0124734`. Phase 1 remains incomplete;
+this checkpoint is not a Result.
+
+- Implemented optional linear documentation landing, the common-directory
+  transaction lock around all six mutation handlers and direct hosted CLI
+  aliases, and leased pooled-worktree panel snapshots. Existing panel readers
+  and the inner release/pool lock protocol are reused unchanged.
+- Extracted whiteboard store commands into `store_commands.go` to keep
+  touched authored files below 40,960 bytes. No playbook/skill edits.
+- Independent `code-review-lite` reviewed all 24 implementation files over
+  the exact base through `d84526776`: Critical 0, Important 0, Minor 0.
+  Full artifact read:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/298b2b29-01-findings.md`.
+  Static review only; it does not certify execution results.
+- Passed: focused linear/catalog, panel, transaction/concurrency and hosted
+  CLI race tests; `GOOS=windows go vet ./...`;
+  `go test -short -race -count=1 ./internal/wstestutil`;
+  `python3 scripts/generate-package-assets.py --check`; LF, authored-file
+  size and whitespace checks; zero new Go-test `time.Sleep`/`time.After`.
+- Full command
+  `go test -race -count=1 -timeout 20m ./internal/wsgit/... ./internal/mcp/... ./internal/wswhiteboard/...`
+  failed. Complete output is retained at
+  `/private/tmp/261206-housekeeping-full-race.log`.
+  `wsgit` passed (48.630s), `mcp/toolgen` passed (3.464s), and
+  `wswhiteboard` passed (443.252s).
+- MCP failures:
+  `TestTicketsMoveOccupiedRootPreservesBytes`,
+  `TestTicketsMoveOccupiedRootPrecedesConfigAndOwnershipRefresh`, and
+  `TestTicketsMoveOccupiedRootInspectionFailsClosed` observe creation of
+  persistent `.git/ws-repo-git-tx.lock` after their byte snapshots. This
+  repeats the earlier occupied-root merge fixture failure root, requiring
+  the worker protocol's non-convergence handoff (`blocked`, `next: retry`).
+  No further fix attempt was made.
+- `TestListedToolSchemasFitByteCap` also reports `git.merge` at 1,650 B,
+  above the 1,450 B cap in seven catalog variants. The suite then reached
+  its 20-minute timeout during `TestWorktreeAcquireCheckoutFacts` (5s into
+  that test); the timeout alone does not establish a deadlock.
+- Retry must address the ticket snapshot fixtures and schema byte budget,
+  then complete the full affected race run with an appropriate suite budget.
+  Record a Phase 1 Result and close only after all required checks pass.
+  No push, merge or worktree release occurred. Omitted: phase completion and
+  closure because verification failed; no linked visual reference applies.
