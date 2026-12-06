@@ -297,7 +297,7 @@
       }, 7000);
     }
     var rmState = { open: false, slotId: "default", slotLabel: "Codex", opener: null, loading: false, refreshing: false, fetchError: null, consumingCreditId: null, feedback: null, fetchSeq: 0 };
-    var rmUi = null, rmHoldDelegate = null;
+    var rmUi = null, rmHoldDelegate = null, rmReadSeq = Object.create(null);
     function closeResetsModal(restoreFocus) {
       if (!rmState.open) return false;
       var hc = wsHC(); if (hc && hc.cancelAll) hc.cancelAll();
@@ -320,17 +320,19 @@
     }
     function fetchCodexResets(slotId, force) {
       var sid = slotId || "default", seq = ++rmState.fetchSeq;
+      var readSeq = rmReadSeq[sid] = (rmReadSeq[sid] || 0) + 1;
       if (force) rmState.refreshing = true; else rmState.loading = true;
       rmState.fetchError = null;
       if (rmState.open && rmState.slotId === sid) renderResetModalSafe();
       return rmJsonFetch("/rail/usage/codex-resets?slot_id=" + encodeURIComponent(sid) + (force ? "&refresh=1" : ""),
         { headers: force ? { "X-WS-Usage-Refresh": "1" } : {} }, function (e, s) { return resetErrorText(e, s, false); }).then(function (snap) {
+        if (readSeq !== rmReadSeq[sid]) return;
         if (snap && typeof snap === "object") applyResetSnapshot(sid, snap);
         if (seq !== rmState.fetchSeq || rmState.slotId !== sid) return;
         rmState.loading = rmState.refreshing = false; rmState.fetchError = null;
         renderResetModalSafe();
       }).catch(function (err) {
-        if (seq !== rmState.fetchSeq || rmState.slotId !== sid) return;
+        if (readSeq !== rmReadSeq[sid] || seq !== rmState.fetchSeq || rmState.slotId !== sid) return;
         rmState.loading = rmState.refreshing = false;
         rmState.fetchError = (err && err.message && err.message !== "Failed to fetch" && !/network/i.test(err.message)) ? err.message : tr("js.usage.rst_err_unavailable");
         renderResetModalSafe();
@@ -339,6 +341,9 @@
     function consumeCodexReset(slotId, creditId) {
       var sid = slotId || "default";
       if (rmState.consumingCreditId || !creditId) return Promise.resolve();
+      // Redemption retires reads before they can update cache, badges or modal state.
+      rmReadSeq[sid] = (rmReadSeq[sid] || 0) + 1;
+      if (rmState.slotId === sid) rmState.loading = rmState.refreshing = false;
       rmState.consumingCreditId = creditId; rmState.feedback = rmState.fetchError = null;
       if (rmState.open && rmState.slotId === sid) renderResetModal(rmUi, rmState);
       return rmJsonFetch("/rail/usage/codex-resets/consume",
