@@ -21,7 +21,23 @@ export function isPin(target: ValueProgram | PinTarget): target is PinTarget {
   return target === "pin" || "kind" in target;
 }
 
+/** In-memory authoring provenance of a compiled entry. Attached as a non-enumerable
+ * `source` property, so it is never serialized, never compared by value, and playback
+ * ignores it. Authoring views read it to map compiled state back to AST steps. */
+export interface StepSource {
+  /** Index of the authored step in the source document's `steps`. */
+  readonly step: number;
+  /** Authored `at` seconds of that step's timestamp group (0 before the first `at`). */
+  readonly atS: number;
+}
+
+function withSource<T extends object>(entry: T, source: StepSource): T {
+  Object.defineProperty(entry, "source", { value: source, enumerable: false, configurable: true, writable: false });
+  return entry;
+}
+
 interface CueOptions {
+  readonly source?: StepSource;
   prior?: Cue;
   tick: number;
   duration: number;
@@ -55,6 +71,7 @@ export type Cue = CueOptions & (
 );
 
 interface BlendControl {
+  readonly source?: StepSource;
   tick: number;
   duration: number;
   ease?: string;
@@ -73,6 +90,8 @@ export interface BlendInstance extends BlendControl {
   overrideSlot?: string;
 }
 
+export type CompiledMark = ClipMarker & { readonly source?: StepSource };
+
 export interface CompiledClip {
   key: string;
   reactive: boolean;
@@ -82,7 +101,7 @@ export interface CompiledClip {
   mode: Mode;
   fade: readonly [number, number | "hold"];
   tracks: ReadonlyMap<string, readonly Cue[]>;
-  marks: readonly ClipMarker[];
+  marks: readonly CompiledMark[];
   blends: readonly BlendInstance[];
 }
 
@@ -167,18 +186,20 @@ function targetMask(asset: ResolvedClip): string {
 
 export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string, ResolvedClip>): CompiledClip {
   const tracks = new Map<string, Cue[]>();
-  const marks: ClipMarker[] = [];
+  const marks: CompiledMark[] = [];
   const blends: BlendInstance[] = [];
   const slots = new Map<string, BlendInstance>();
   const current = new Set<BlendInstance>();
   let tick = 0;
   let last = 0;
+  let atS = 0;
+  let source: StepSource = { step: -1, atS: 0 };
 
   function insert(name: string, cue: Cue): void {
     let track = tracks.get(name);
     if (!track) tracks.set(name, track = []);
     cue.prior = track.at(-1);
-    track.push(cue);
+    track.push(withSource(cue, source));
   }
 
   function endBlend(instance: BlendInstance, control: BlendControl): void {
@@ -186,16 +207,18 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
     current.delete(instance);
   }
 
-  for (const raw of document.steps) {
+  for (const [index, raw] of document.steps.entries()) {
     const step = interpretClipStep(raw);
     if (!step) continue;
     const { op, args, options } = step;
     if (op === "at") {
-      tick = milliseconds(args[0] as number);
+      atS = args[0] as number;
+      tick = milliseconds(atS);
       continue;
     }
+    source = Object.freeze({ step: index, atS });
     if (op === "mark") {
-      marks.push({ tick, name: args[0] as string });
+      marks.push(withSource({ tick, name: args[0] as string }, source));
       last = Math.max(last, tick);
       continue;
     }
@@ -280,7 +303,7 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
         const side = options.side as Side | undefined;
         const mode = (options.mode as Mode | undefined) ?? "override";
         const slot = id ? `id:${id}` : mode === "override" ? `mask:${targetMask(asset)}:${side ?? ""}` : undefined;
-        const control = { tick, duration: cue.duration, ease: cue.ease };
+        const control = withSource({ tick, duration: cue.duration, ease: cue.ease }, source);
         if (slot) {
           const prior = slots.get(slot);
           if (prior && current.has(prior)) endBlend(prior, control);
@@ -293,7 +316,7 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
           speed: (options.speed as number | undefined) ?? 1,
           loop: loop === undefined ? undefined : bounds(loop, targetDuration),
         };
-        blends.push(instance);
+        blends.push(withSource(instance, source));
         current.add(instance);
         if (slot) slots.set(slot, instance);
         break;
@@ -302,7 +325,7 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
         const id = options.id as string | undefined;
         const side = options.side as Side | undefined;
         const explicit = slots.get(`id:${id ?? name}`);
-        const control = { tick, duration: cue.duration, ease: cue.ease };
+        const control = withSource({ tick, duration: cue.duration, ease: cue.ease }, source);
         if (explicit && current.has(explicit)) endBlend(explicit, control);
         else if (!id) {
           for (const instance of current) {
