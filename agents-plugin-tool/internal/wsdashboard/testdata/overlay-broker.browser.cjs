@@ -73,6 +73,7 @@ async function whole(locator) {
    assert.equal(await session.locator('.wsv-fullscreen').count(), 0);
    const modalLocator = overlay.locator('iframe'), modal = await content(modalLocator);
    assert.equal(await modalLocator.getAttribute('sandbox'), 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+   assert.equal(await modalLocator.getAttribute('allow'), 'focus-without-user-activation');
    try { await modal.waitForFunction(() => document.documentElement.classList.contains('wsv-focused')); }
    catch (e) {
      console.error('MODAL', kind, errors, requests, await modal.evaluate(() => ({url: location.href, base: document.baseURI, state: document.readyState, wsView: !!window.WsView, classes: document.documentElement.className, html: document.documentElement.outerHTML.slice(0, 3000)})));

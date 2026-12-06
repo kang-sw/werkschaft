@@ -52,6 +52,9 @@ export function present(win: Window, d: Descriptor, closed: () => void): Present
   const width = doc.createElement("button"); width.className = "wsv-fullscreen-width"; width.textContent = "↔"; width.setAttribute("aria-label", "Extend to full width");
   const frame = doc.createElement("iframe"); frame.className = "wsv-fullscreen-frame"; frame.title = title.textContent;
   frame.setAttribute("sandbox", sandbox);
+  // Snapshot initialization and live rebind focus the fresh opaque canvas.
+  // Delegate that feature at this frame boundary, keeping its sandbox intact.
+  frame.setAttribute("allow", "focus-without-user-activation");
   // Nonced hosts isolate the document behind a network bootstrap: srcdoc would
   // inherit the privileged host's CSP and block the source document's scripts.
   const bootstrap = doc.documentElement.getAttribute("data-ws-overlay-sandbox");
