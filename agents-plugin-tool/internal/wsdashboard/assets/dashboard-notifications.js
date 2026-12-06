@@ -188,6 +188,10 @@
       else if (item.kind === "click") api.handleNotificationClick(item.payload);
     });
   }
+  function reportUserAlertMeta(meta) {
+    var sm = window.WsCompanion && window.WsCompanion.stateMachine;
+    if (sm && typeof sm.reportMetadata === "function") sm.reportMetadata({ alerts: meta });
+  }
   function userAlertEnsure() {
     if (framed || window.werkschaftSecondary === true) return null;
     userAlertBindNativeClick();
@@ -196,7 +200,7 @@
     userAlertLoading = import(window.wsUserAlertModule).then(function (mod) {
       userAlertLoading = null;
       if (!mod || typeof mod.mountUserAlerts !== "function") { userAlertQueue = []; return; }
-      userAlertApi = mod.mountUserAlerts({ navigate: userAlertGo });
+      userAlertApi = mod.mountUserAlerts({ navigate: userAlertGo, onMetadata: reportUserAlertMeta });
       userAlertFlush(userAlertApi);
     }).catch(function () {
       userAlertLoading = null;
@@ -235,4 +239,13 @@
   userAlertBindNativeClick();
   if (!framed && window.werkschaftSecondary !== true && !userAlertClickBound) {
     window.addEventListener("load", userAlertBindNativeClick, { once: true });
+  }
+  if (typeof daemonReloadToast === "function") {
+    var origDaemonReloadToast = daemonReloadToast;
+    daemonReloadToast = function () {
+      var sm = window.WsCompanion && window.WsCompanion.stateMachine;
+      if (sm && typeof sm.reportMetadata === "function") sm.reportMetadata({ "daemon:reloaded": {} });
+      else if (sm && typeof sm.reportSignal === "function") sm.reportSignal("daemon:reloaded", {});
+      return origDaemonReloadToast.apply(this, arguments);
+    };
   }

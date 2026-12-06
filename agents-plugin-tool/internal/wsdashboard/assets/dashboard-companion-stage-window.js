@@ -24,9 +24,31 @@
     let pack = null, packSource = null, packFlight = null;
     let overlay = null;
     let stageVisible = false;
+    let lastAdaptedWeather = null;
+    function reportScenery(windowModeOverride) {
+      const sm = C.stateMachine;
+      if (!sm || typeof sm.reportMetadata !== "function") return;
+      const adapted = lastAdaptedWeather && typeof lastAdaptedWeather === "object" ? lastAdaptedWeather : null;
+      const patch = {
+        scenery: {
+          sceneKind: typeof preset === "string" && preset ? preset : "unknown",
+          weatherKind: typeof adapted?.weather === "string" ? adapted.weather : "unknown",
+          cloudCover: Number.isFinite(adapted?.coverage) ? adapted.coverage : 0,
+          precipitation: Number.isFinite(adapted?.precipIntensity) ? adapted.precipIntensity : 0,
+          timeOfDayPreset: typeof tod === "string" && tod ? tod : "unknown"
+        }
+      };
+      const nextMode = windowModeOverride !== undefined ? windowModeOverride : mode;
+      if (typeof nextMode === "string" && nextMode) patch.ui = { windowMode: nextMode };
+      sm.reportMetadata(patch);
+    }
     function stopWeather() {
       weatherUnsubscribe?.();
       weatherUnsubscribe = null;
+      if (lastAdaptedWeather !== null) {
+        lastAdaptedWeather = null;
+        reportScenery();
+      }
     }
     function syncWeather() {
       const eligible = pack ? packSource?.manifest.passes.some(pass => pass.type === "ws-sky" || pass.type === "ws-precip") : TERRESTRIAL.has(preset);
@@ -35,7 +57,10 @@
       stage.applyWeatherState?.(null);
       if (!window.WsWeatherFeed?.subscribe) return;
       weatherUnsubscribe = window.WsWeatherFeed.subscribe(snap => {
-        stage?.applyWeatherState?.(snap && snap.adapted ? snap.adapted : null);
+        const adapted = snap && snap.adapted ? snap.adapted : null;
+        lastAdaptedWeather = adapted;
+        stage?.applyWeatherState?.(adapted);
+        reportScenery();
       });
     }
     let generation = 0, canvasSwaps = 0;
@@ -112,8 +137,11 @@
       overlay = null;
       bay?.remove();
       bay = canvas = preset = scrim = null;
+      tod = undefined;
+      lastAdaptedWeather = null;
       backend = "off";
       mode = "bottom";
+      reportScenery("bottom");
     }
 
     // Bottom keeps the bay inside #rlist; the pinned modes hang the same node
@@ -256,6 +284,7 @@
       if (backend === "3d" && (optionsChanged || placed.modeChanged)) stage?.setOptions({ tod, quality, view, mode });
       else if (placed.modeChanged) stage?.setOptions?.({ mode });
       syncWeather();
+      reportScenery(mode);
       if (stage || pending) return;
       // A retired scene has no procedural renderer, even before the catalog
       // arrives or after its pack disappears.

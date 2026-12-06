@@ -1,15 +1,20 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 const { loadCompanion } = require("./testdata/companion-vrm-test-support.cjs");
 
 function fixture() {
   let wall = 100;
-  const { C } = loadCompanion({ performance: { now: () => wall } });
+  const { C, context } = loadCompanion({ performance: { now: () => wall } });
   let hidden = false;
   const createProps = C.vrmCoLeadProps.createCoLeadProps;
   C.vrmCoLeadProps.createCoLeadProps = options => ({
     ...createProps(options), isLaptopHidden: () => hidden
   });
+  // Re-evaluate only after installing visibility: coLead captures the factory.
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-vrm-colead.js"), "utf8"), context);
   const co = C.createVrmCoLead({});
   const switches = [];
   co.syncInitialSession("session-x", { nowMs: wall });

@@ -6,6 +6,8 @@ import type { ValueInputs } from "./value.ts";
 
 export type { PlayOptions } from "./player-slot.ts";
 
+const EMPTY_HOOKS: EvaluateOptions = {};
+
 export function createPlayer() {
   let active: PlayerSlot | undefined;
   let outgoing: PlayerSlot | undefined;
@@ -32,7 +34,7 @@ export function createPlayer() {
       } else if (active) releaseSlot(active);
       completed = undefined;
     },
-    frame(dt: number, inputs: ValueInputs, hooks: EvaluateOptions = {}): FrameSource[] {
+    frame(dt: number, inputs: ValueInputs, hooks: EvaluateOptions = EMPTY_HOOKS): FrameSource[] {
       const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.2) : 0.016;
       const sources: FrameSource[] = [];
       if (outgoing && stepSlot(outgoing, safeDt, inputs, hooks, sources)) outgoing = undefined;

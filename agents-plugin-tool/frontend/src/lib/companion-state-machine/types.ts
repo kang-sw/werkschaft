@@ -18,6 +18,11 @@ export const WINDOW_MODES = ["docked", "bottom", "scene-front", "menu-slot", "me
 export const WEATHER_KINDS = ["clear", "partly_cloudy", "overcast", "fog", "rain", "thunderstorm", "snow", "unknown"] as const;
 export const SCENE_KINDS = ["cloud", "ocean", "midwater", "meadow", "city", "forest", "earth", "colosseum", "moraine", "unknown"] as const;
 export const TIME_PRESETS = ["auto", "day", "golden", "blue", "unknown"] as const;
+export const ALERT_URGENCIES = ["normal", "alarm"] as const;
+export const BRAIN_STATES = ["work_start", "subagent", "idle"] as const;
+export const POINTER_ACTIONS = ["hover", "click", "poke"] as const;
+export const MIXER_EASES = ["linear", "in", "out", "inOut"] as const;
+export type MixerEase = typeof MIXER_EASES[number];
 export type RouteKind = typeof ROUTE_KINDS[number];
 export type MixerLayer = {
   clip: string;

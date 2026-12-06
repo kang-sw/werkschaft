@@ -5,8 +5,7 @@ import { validateMixerState } from "./mixer-state.ts";
 const catalog = { clips: ["idle", "wave"], expressions: ["happy"], gestures: [] };
 function valid(raw: unknown) {
   const result = validateMixerState(raw, catalog);
-  assert.equal(result.ok, true, JSON.stringify(result));
-  if (!result.ok) throw new Error(result.error);
+  if (!result.ok) assert.fail(JSON.stringify(result));
   return result;
 }
 
@@ -68,4 +67,22 @@ test("fresh desired states never inherit fields from a previous return", () => {
   assert.equal("base" in result.state!, false);
   assert.equal("gaze" in result.state!, false);
   assert.deepEqual(raw, { overlays: [{ id: "wave", clip: "wave", seq: 7 }] });
+});
+
+test("empty pack clip catalog still drops unknown/legacy/non-motion refs while allowing std:motion", () => {
+  const empty = { clips: [], expressions: [], gestures: [] };
+  const bad = validateMixerState({
+    base: { clip: "legacy_v1" },
+    overlays: [
+      { id: "a", clip: "std:pose/stand" },
+      { id: "b", clip: "std:motion/../secret" },
+      { id: "c", clip: "std:motion/wave", loop: true, section: "intro", endSec: 2 },
+    ],
+  }, empty);
+  assert.equal(bad.ok, true);
+  if (!bad.ok) return;
+  assert.deepEqual(bad.state, {
+    overlays: [{ id: "c", clip: "std:motion/wave", loop: true, endSec: 2, speed: 1, weight: 1, ease: "linear", seq: 0 }],
+  });
+  assert.equal(bad.warnings.length, 4);
 });

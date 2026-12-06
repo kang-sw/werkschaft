@@ -1,5 +1,5 @@
 import type { Program } from "./compile.ts";
-import { clamp, ease } from "./math.ts";
+import { clamp } from "./math.ts";
 import { createPlayback } from "./playback.ts";
 import type { ClipPlayback, EvaluateOptions, FrameSource } from "./playback.ts";
 import type { ValueInputs } from "./value.ts";
@@ -33,13 +33,14 @@ export interface PlayerSlot {
   exitWeight?: number;
   holding: boolean;
   speed: number;
+  weightScale: number;
   hooks: EvaluateOptions;
 }
 
 export function createSlot(program: Program, options: SlotOptions = {}): PlayerSlot {
   return {
     program, playback: createPlayback(program), options, elapsed: options.startTime ?? options.range?.[0] ?? 0,
-    age: 0, enterTime: 0, holding: false, speed: 1, hooks: { legacy: {} },
+    age: 0, enterTime: 0, holding: false, speed: 1, weightScale: 1, hooks: { legacy: {} },
   };
 }
 
@@ -49,8 +50,14 @@ export function slotLooping(clip: PlayerSlot): boolean {
   return typeof loop === "boolean" ? clip.options.loop ?? loop : loop !== null;
 }
 
-export function transitionEase(u: number, name = "linear"): number {
-  return ease(u, name === "in" ? "ease_in" : name === "out" ? "ease_out" : name === "inOut" ? "ease_in_out" : name);
+export function transitionEase(fraction: number, name = "linear"): number {
+  const u = clamp(fraction);
+  switch (name) {
+    case "in": return u * u;
+    case "out": return 1 - (1 - u) * (1 - u);
+    case "inOut": return u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
+    default: return u;
+  }
 }
 
 export function slotEnvelope(clip: PlayerSlot): number {
@@ -87,8 +94,9 @@ export function stepSlot(
   slot.elapsed += dt * slot.speed;
   slot.age += dt;
   slot.enterTime += dt;
-  const weight = slotEnvelope(slot);
-  if (weight <= 0 && slot.fadeOutAt !== undefined) return true;
+  const env = slotEnvelope(slot);
+  if (env <= 0 && slot.fadeOutAt !== undefined) return true;
+  const weight = env * slot.weightScale;
   const options = slot.hooks;
   options.release = slot.released;
   options.weight = weight;
@@ -96,9 +104,10 @@ export function stepSlot(
   options.onMark = hooks.onMark;
   options.range = slot.options.range;
   options.loop = slot.options.loopOverride;
-  Object.assign(options.legacy!, hooks.legacy);
-  options.legacy!.loop = slot.options.loop;
-  options.legacy!.duration_s = slot.options.duration_s;
+  const legacy = options.legacy!;
+  legacy.resolveFingers = hooks.legacy?.resolveFingers;
+  legacy.loop = slot.options.loop;
+  legacy.duration_s = slot.options.duration_s;
   let done: boolean;
   if (pooled) done = slot.playback.evalInto(slot.elapsed, inputs, options, sources);
   else {
@@ -113,6 +122,18 @@ export function stepSlot(
   return false;
 }
 
+export function slotTime(slot: PlayerSlot): number {
+  const range = slot.options.range;
+  if (!range) return slot.elapsed;
+  const [start, end] = range;
+  if (slotLooping(slot)) {
+    const span = end - start;
+    if (span <= 0) return start;
+    return slot.elapsed < end ? Math.max(start, slot.elapsed) : start + ((slot.elapsed - start) % span);
+  }
+  return Math.min(end, Math.max(start, slot.elapsed));
+}
+
 export function slotContinuity(slot: PlayerSlot | undefined) {
   // Reactive live phases depend on input history; a seek cannot reconstruct it.
   if (!slot || slot.program.reactive || slot.released !== undefined || slot.fadeOutAt !== undefined) return null;
@@ -122,7 +143,7 @@ export function slotContinuity(slot: PlayerSlot | undefined) {
     ? slotLooping(slot) ? slot.options.range : null
     : Array.isArray(info.loop) ? [info.loop[0] / 1000, info.loop[1] / 1000] : null;
   return {
-    key: slot.playback, time: slot.elapsed, duration, loop, periodic: slot.playback.periodic,
+    key: slot.playback, time: slotTime(slot), duration, loop, periodic: slot.playback.periodic,
     at(total: number, inputs: ValueInputs, legacy?: EvaluateOptions["legacy"]): FrameSource[] {
       return slot.playback.eval(total, inputs, {
         scrub: true, weight: 1, range: slot.options.range, loop: slot.options.loopOverride,
@@ -136,7 +157,7 @@ export function slotState(slot: PlayerSlot) {
   return {
     key: slot.playback.info.key,
     duration: slot.options.duration_s ?? slot.playback.info.duration / 1000,
-    time: slot.elapsed, loop: slotLooping(slot), weight: slotEnvelope(slot),
+    time: slotTime(slot), loop: slotLooping(slot), weight: slotEnvelope(slot) * slot.weightScale,
     holding: slot.holding, fadingOut: slot.fadeOutAt !== undefined,
   };
 }

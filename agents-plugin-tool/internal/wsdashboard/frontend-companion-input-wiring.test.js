@@ -262,6 +262,7 @@ function createStateMachineFixture(opts = {}) {
   };
   const sandbox = {
     state: () => ({ status }),
+    contract: () => "legacy", isUpdateActive: () => false,
     onEvent: async (event, smCtx) => {
       onEventCalls.push({ event, ctx: smCtx });
       return opts.onEventResult ? opts.onEventResult(event, smCtx) : { intent: null, fallback: false };

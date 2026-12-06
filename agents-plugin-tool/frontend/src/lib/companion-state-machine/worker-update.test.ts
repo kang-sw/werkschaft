@@ -98,3 +98,25 @@ test("legacy Worker keeps builtin and result replies, with no swap helper", asyn
   assert.equal(typeof (seen as { builtin: unknown }).builtin, "object");
   assert.equal("swapLaptop" in (seen as object), false);
 });
+
+test("Worker resets ack max duration when ack coincides with state or swap reply", async () => {
+  let step = 0;
+  const w = await worker({
+    update: (_dt: number, _ev: unknown, ctx: { swapLaptop(): void }) => {
+      step++;
+      if (step === 1) { w.advance(8); return undefined; }
+      if (step === 2) { w.advance(1); ctx.swapLaptop(); return undefined; }
+      w.advance(2);
+      return undefined;
+    },
+  });
+  w.update({ seq: 1, ack: false });
+  assert.equal(w.replies.at(-1)!["durationMs"], 8);
+  w.update({ seq: 2, ack: true });
+  assert.equal(w.replies.at(-1)!["type"], "update-result");
+  assert.equal(w.replies.at(-1)!["swapLaptop"], true);
+  assert.equal(w.replies.at(-1)!["pendingEpoch"], 7);
+  w.update({ seq: 3, ack: true });
+  assert.equal(w.replies.at(-1)!["type"], "alive");
+  assert.equal(w.replies.at(-1)!["durationMs"], 2);
+});

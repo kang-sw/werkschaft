@@ -16,6 +16,14 @@ import type { AlertAddress } from "./lib/user-alert-address.ts";
 
 export type UserAlertUrgency = "normal" | "alarm";
 
+export interface UserAlertMetadata {
+  activeCount: number;
+  activeAlarmCount: number;
+  urgentActive: boolean;
+  lastUrgency: UserAlertUrgency;
+  edge?: "fired" | "dismissed";
+}
+
 export interface UserAlertPayload extends AlertAddress {
   alert_id: string;
   reply_id: string;
@@ -191,6 +199,7 @@ export interface UserAlertControllerOptions {
   fetchImpl?: FetchLike | null;
   navigate?: (sessionId: string, topic: string) => void;
   onChange?: (alerts: readonly NormalizedUserAlert[]) => void;
+  onMetadata?: (meta: UserAlertMetadata) => void;
   playedTtlMs?: number;
   claimLeaseMs?: number;
   claimSettleMs?: number;
@@ -326,6 +335,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
         : null;
   const navigate = options.navigate ?? (() => {});
   const onChange = options.onChange ?? (() => {});
+  const onMetadata = options.onMetadata;
   const playedTtlMs = options.playedTtlMs ?? PLAYED_TTL_MS;
   const claimLeaseMs = options.claimLeaseMs ?? CLAIM_LEASE_MS;
   const claimSettleMs = Math.max(0, options.claimSettleMs ?? CLAIM_SETTLE_MS);
@@ -340,9 +350,30 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
   let channelCleanup: (() => void) | null = null;
   let storageCleanup: (() => void) | null = null;
   let disposed = false;
+  let lastUrgency: UserAlertUrgency = "normal";
 
   function emitChange(): void {
     onChange(Array.from(activeAlerts.values()));
+  }
+
+  function emitMetadata(edge?: "fired" | "dismissed"): void {
+    if (!onMetadata) return;
+    let activeAlarmCount = 0;
+    for (const item of activeAlerts.values()) {
+      if (item.urgency === "alarm") activeAlarmCount++;
+    }
+    const meta: UserAlertMetadata = {
+      activeCount: activeAlerts.size,
+      activeAlarmCount,
+      urgentActive: activeAlarmCount > 0,
+      lastUrgency,
+      ...(edge ? { edge } : {}),
+    };
+    try {
+      onMetadata(meta);
+    } catch {
+      // Best-effort metadata observer.
+    }
   }
 
   function clearAttentionIfEmpty(): void {
@@ -800,9 +831,13 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     const alert = normalizeUserAlert(raw);
     if (!alert) return Promise.resolve(false);
 
-    const alreadyActive = activeAlerts.has(alert.alert_id);
+    const prevAlert = activeAlerts.get(alert.alert_id);
+    const alreadyActive = prevAlert !== undefined;
     activeAlerts.set(alert.alert_id, alert);
+    lastUrgency = alert.urgency;
     emitChange();
+    if (!alreadyActive) emitMetadata("fired");
+    else if (prevAlert.urgency !== alert.urgency) emitMetadata();
 
     const alreadyPlayed = isAlreadyPlayed(alert.alert_id);
     if (alreadyPlayed || alreadyActive) {
@@ -823,6 +858,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     const removed = activeAlerts.delete(id);
     if (removed) {
       emitChange();
+      emitMetadata("dismissed");
       clearAttentionIfEmpty();
     }
   }
@@ -838,6 +874,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     const removed = activeAlerts.delete(id);
     if (removed) {
       emitChange();
+      emitMetadata("dismissed");
     }
     clearAttentionIfEmpty();
     postCrossTab({ type: "dismiss", alertId: id, tabId });
@@ -944,6 +981,7 @@ export interface MountUserAlertsOptions {
   container?: HTMLElement | null;
   translate?: TranslateFn;
   navigate: (sessionId: string, topic: string) => void;
+  onMetadata?: (meta: UserAlertMetadata) => void;
   controllerOptions?: Omit<UserAlertControllerOptions, "navigate" | "onChange">;
 }
 
@@ -1044,6 +1082,7 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
     ...options.controllerOptions,
     navigate: options.navigate,
     onChange: render,
+    onMetadata: options.onMetadata ?? options.controllerOptions?.onMetadata,
   });
 
   const onKeyDown = (event: KeyboardEvent) => {

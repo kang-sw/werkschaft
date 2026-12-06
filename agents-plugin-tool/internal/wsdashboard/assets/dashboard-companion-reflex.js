@@ -176,6 +176,11 @@
   }
 
   function onUserSend() {
+    if (C.stateMachine?.isUpdateActive()) {
+      clearReflexLease();
+      C.stateMachine.reportSignal("user:message_send", { surface: "companion-messenger" });
+      return true;
+    }
     clearPuppeteerHold();
     armReflexLease();
     C.phoneWake?.();
@@ -262,6 +267,11 @@
       return true;
     }
     if (BRAIN_RELEASE_KINDS.has(kind)) {
+      if (C.stateMachine?.isUpdateActive()) {
+        clearReflexLease();
+        C.stateMachine.reportSignal("brain:state", { state: kind === "brain_work_start" ? "work_start" : kind === "subagent_event" ? "subagent" : "idle" });
+        return true;
+      }
       const wasHeld = isPhoneHoldActive();
       clearReflexLease();
       clearPuppeteerHold();

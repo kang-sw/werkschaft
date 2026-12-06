@@ -31,6 +31,7 @@ test("new event enums and types reject unrecognized strings and nonfinite quanti
     ["ui:focus_change", { focused: "true" }], ["session:switch", { changed: 1 }],
     ["brain:state", { state: "working" }], ["user:message_send", { surface: "terminal" }],
     ["clip:mark", { clip: "../secret", mark: "trough", timeSec: 1 }],
+    ["clip:mark", { clip: "std:motion/wave", mark: "trough", timeSec: 1 }],
     ["clip:mark", { clip: "clip", mark: "x".repeat(65), timeSec: 1 }],
     ["clip:mark", { clip: "clip", mark: "trough", timeSec: Infinity }],
     ["alert:dismissed", { activeCount: NaN }], ["alarm:state", { armedCount: "3" }],

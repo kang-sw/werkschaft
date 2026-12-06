@@ -94,15 +94,45 @@
     return null;
   }
 
-  function createRuntime(pack, signal) {
+  function createRuntime(pack, signal, runtimeOpts) {
     const legacy = C.vrmClip?.createPackClipRuntime(pack, signal);
     const entries = catalog(pack?.manifest);
     const durations = legacy?.getDurations() || Object.create(null);
     const downloads = new Map();
-    let engine, player, pending, chosen, token, removed, activeProgram;
-    let triggerSeq;
+    let engine, mixer, pending = false, chosen = null, token, removed = false;
+    let triggerSeq, classicSeq = 0, baseIsSentinel = false, directedActive = false;
+    let mixerState = null, suspended = false, suspendedEntry = "";
+    let markCallback = null, frameOnMark = null, frameToken = 0;
+    const frameHooks = { scrub: false, legacy: undefined };
+
+    function markClipId(clipKey) {
+      if (typeof clipKey !== "string") return "";
+      return clipKey.startsWith("std:motion/") ? clipKey.slice(11) : clipKey;
+    }
+
+    function dispatchMark(name, clipKey, timeSec) {
+      const id = markClipId(clipKey);
+      if (frameOnMark) frameOnMark(name, id, timeSec, frameToken);
+      if (markCallback && markCallback !== frameOnMark) markCallback(name, id, timeSec, frameToken);
+    }
+
+    function cacheKeyOf(ref) {
+      return ref.startsWith("std:") ? ref : (pack?.rev || "") + ":" + ref;
+    }
+
+    function resolveAsset(ref) {
+      return ref ? downloads.get(cacheKeyOf(ref))?.asset : undefined;
+    }
+
+    function resolveScriptRef(clip) {
+      if (typeof clip !== "string" || !clip) return null;
+      if (clip.startsWith("std:") || entries.has(clip)) return clip;
+      if (liveMotionKeys().includes(clip) || C.vrmClip?.SENTINEL_KEYS?.includes(clip)) return "std:motion/" + clip;
+      return clip;
+    }
+
     function preload(ref, kind, notify) {
-      const cacheKey = ref.startsWith("std:") ? ref : (pack?.rev || "") + ":" + ref;
+      const cacheKey = cacheKeyOf(ref);
       if (downloads.has(cacheKey)) return downloads.get(cacheKey);
       const cached = {};
       downloads.set(cacheKey, cached);
@@ -113,36 +143,107 @@
       return cached;
     }
 
+    function resolveProgram(ref) {
+      const asset = resolveAsset(ref);
+      if (asset) return asset.program;
+      if (ref && engine && !removed) preload(ref);
+      return undefined;
+    }
+
+    function normalizeLayer(layer) {
+      if (!layer || typeof layer !== "object") return null;
+      const ref = resolveScriptRef(layer.clip);
+      if (!ref) return null;
+      if (engine && !removed) preload(ref);
+      return ref === layer.clip ? layer : { ...layer, clip: ref };
+    }
+
+    function normalizeOverlays(overlays) {
+      if (!Array.isArray(overlays) || !overlays.length) return undefined;
+      const out = [];
+      for (const layer of overlays) {
+        const next = normalizeLayer(layer);
+        if (next) out.push(next);
+      }
+      return out.length ? out : undefined;
+    }
+
+    function applyScriptOwnedState() {
+      if (!mixer || !mixerState) return null;
+      const overlays = normalizeOverlays(mixerState.overlays);
+      const spawns = mixerState.spawns;
+      const baseLayer = mixerState.base === null ? null : normalizeLayer(mixerState.base);
+      chosen = null;
+      pending = false;
+      baseIsSentinel = false;
+      mixer.setState({ base: baseLayer, overlays, spawns });
+      return baseLayer
+        ? { clipEntry: { key: mixerState.base.clip, ref: baseLayer.clip, kind: "clip-v2", source: "script" }, isSentinel: false }
+        : null;
+    }
+
+    function defaultDiagnostic(message) {
+      if (typeof console !== "undefined") (console.debug || console.warn)?.call(console, "[companion-clip-v2]", message);
+    }
+
     function warm() {
       return C.loadClipEngine().then(next => {
         if (removed) return;
         engine = next;
-        player = engine.createPlayer();
-        // The selected animation and its transitive refs preload before play.
+        mixer = engine.createLayeredClipMixer(resolveProgram, {
+          onDiagnostic: runtimeOpts?.onDiagnostic || runtimeOpts?.onClipDiagnostic || defaultDiagnostic,
+          onMark: dispatchMark,
+          onSpawn: runtimeOpts?.onSpawn || runtimeOpts?.onClipSpawn
+        });
+        if (suspended) mixer.suspend(true, suspendedEntry);
+        if (mixerState) {
+          if (!directedActive && mixerState.base !== undefined) applyScriptOwnedState();
+          else {
+            if (mixerState.base && typeof mixerState.base === "object") normalizeLayer(mixerState.base);
+            normalizeOverlays(mixerState.overlays);
+          }
+        }
+        // Selected animations and transitive refs preload before activation.
       }).catch(() => {});
     }
 
-    function sync(action, sentinel, onDuration, nextTrigger, hasLegacyAnimation) {
-      const selected = selection(pack, entries, action, sentinel);
-      const entry = selected?.overlay && hasLegacyAnimation ? null : selected;
-      const isSentinel = entry?.source === "sentinels";
-      if (!player) {
-        const legacyAction = entries.has(action) ? "" : action;
-        const legacySentinel = entries.has(sentinel) ? "" : sentinel;
-        return entry?.kind === "clip-v2" && entry.source !== "builtins" && entries.has(entry.key)
-          ? { clipEntry: entry, isSentinel }
-          : legacy?.sync(legacyAction, legacySentinel, onDuration, nextTrigger);
+    function setMixerState(nextState) {
+      mixerState = nextState && typeof nextState === "object" ? nextState : null;
+      if (!mixer || !mixerState) return;
+      if (!directedActive && mixerState.base !== undefined) applyScriptOwnedState();
+      else {
+        if (mixerState.base && typeof mixerState.base === "object") normalizeLayer(mixerState.base);
+        normalizeOverlays(mixerState.overlays);
       }
+    }
+
+    function setMarkCallback(fn) {
+      markCallback = typeof fn === "function" ? fn : null;
+    }
+
+    function suspend(flag, entry) {
+      suspended = !!flag;
+      suspendedEntry = suspended ? (entry || "vrma") : "";
+      mixer?.suspend(suspended, suspended ? suspendedEntry : undefined);
+    }
+
+    function applyLegacyBase(beat, entry, isSentinel, onDuration, nextTrigger, overlays, spawns, hasOverlays) {
       if (chosen?.ref !== entry?.ref || nextTrigger !== triggerSeq) {
         token = {};
+        classicSeq++;
         chosen = entry;
         triggerSeq = nextTrigger;
       }
       pending = false;
-      if (!entry || entry.kind === "vrma") {
-        player.stop(entry?.kind === "vrma");
-        activeProgram = undefined;
-        return entry ? { vrmaEntry: entry, isSentinel } : null;
+      baseIsSentinel = isSentinel;
+      if (!entry) {
+        mixer.setState(hasOverlays ? { base: null, overlays, spawns } : { base: null });
+        return null;
+      }
+      if (entry.kind === "vrma") {
+        if (!mixerState) mixer.stop(true);
+        else suspend(true, entry.key);
+        return { vrmaEntry: entry, isSentinel };
       }
       const before = pack?.rev;
       const cached = preload(entry.ref, entry.kind, asset => {
@@ -152,35 +253,101 @@
         }
       });
       if (cached.asset) {
-        const { program, document } = cached.asset;
+        const { document } = cached.asset;
         const loop = document.schema === v2Schema ? undefined : entry.loop ?? document.loop ?? !!C.vrmClip?.SENTINEL_LOOP_DEFAULT[entry.key];
-        player.play(program, {
-          token, loop, duration_s: entry.duration_s,
-          holdLast: isSentinel && entry.key === "phone_hold" && !loop
-        });
-        activeProgram = cached.asset;
+        const holdLast = isSentinel && entry.key === "phone_hold" && !loop;
+        const adapted = engine.adaptLegacyBeat(
+          isSentinel ? null : (beat || { gesture: entry.key }),
+          () => (isSentinel ? null : entry.ref),
+          { seq: classicSeq, passiveClip: isSentinel ? entry.ref : null }
+        );
+        const desired = hasOverlays ? { ...adapted, overlays, spawns } : adapted;
+        mixer.setState(desired, { token, loop, duration_s: entry.duration_s, holdLast });
       } else {
         pending = !cached.failed;
-        player.stop(true); activeProgram = undefined;
+        if (hasOverlays) mixer.setState({ base: null, overlays, spawns }, { immediate: true });
+        else mixer.stop(true);
       }
       return { clipEntry: entry, isSentinel };
     }
 
+    function sync(action, sentinel, onDuration, nextTrigger, hasLegacyAnimation, opts) {
+      const directedBeat = opts?.directedBeat || null;
+      directedActive = !!directedBeat;
+      if (!mixer) {
+        const selected = selection(pack, entries, action, sentinel);
+        const entry = selected?.overlay && hasLegacyAnimation ? null : selected;
+        const isSentinel = entry?.source === "sentinels";
+        const legacyAction = entries.has(action) ? "" : action;
+        const legacySentinel = entries.has(sentinel) ? "" : sentinel;
+        return entry?.kind === "clip-v2" && entry.source !== "builtins" && entries.has(entry.key)
+          ? { clipEntry: entry, isSentinel }
+          : legacy?.sync(legacyAction, legacySentinel, onDuration, nextTrigger);
+      }
+      if (!mixerState) {
+        const selected = selection(pack, entries, action, sentinel);
+        const entry = selected?.overlay && hasLegacyAnimation ? null : selected;
+        const isSentinel = entry?.source === "sentinels";
+        return applyLegacyBase(action ? { gesture: action } : null, entry, isSentinel, onDuration, nextTrigger, undefined, undefined, false);
+      }
+      const overlays = normalizeOverlays(mixerState.overlays);
+      const spawns = mixerState.spawns;
+      const hasOverlays = !!(overlays?.length || spawns?.length);
+      if (directedBeat) {
+        const dirKey = engine.liveBeatActionKey(directedBeat);
+        let dirEntry = null;
+        if (dirKey) {
+          dirEntry = dirKey.startsWith("std:")
+            ? { key: dirKey.slice(11) || dirKey, ref: dirKey, kind: "clip-v2", source: "builtins" }
+            : selection(pack, entries, dirKey, "");
+        }
+        return applyLegacyBase(directedBeat, dirEntry, false, onDuration, nextTrigger, overlays, spawns, hasOverlays);
+      }
+      if (mixerState.base === undefined) {
+        const selected = selection(pack, entries, action, sentinel);
+        const entry = selected?.overlay && hasLegacyAnimation ? null : selected;
+        const isSentinel = entry?.source === "sentinels";
+        return applyLegacyBase(action ? { gesture: action } : null, entry, isSentinel, onDuration, nextTrigger, overlays, spawns, hasOverlays);
+      }
+      return applyScriptOwnedState();
+    }
+
+    function frame(dt, inputs, hooks) {
+      if (!mixer) return [];
+      frameToken++;
+      frameOnMark = hooks?.onMark || null;
+      frameHooks.scrub = !!hooks?.scrub;
+      frameHooks.legacy = hooks?.legacy;
+      try {
+        return mixer.frame(dt, inputs, frameHooks);
+      } finally {
+        frameOnMark = null;
+      }
+    }
+
     return {
-      warm, sync,
-      frame: (dt, inputs, hooks) => player?.frame(dt, inputs, hooks) || [],
-      continuity: () => player?.continuity() || null,
-      step: dt => player ? null : legacy?.step(dt),
-      stop(immediate) { player?.stop(immediate); legacy?.stop(immediate); },
-      mixerEngine: () => player ? engine : null,
-      isOneShotActive: () => player ? (player.oneShot() || pending) : !!legacy?.isOneShotActive(),
+      warm, sync, frame, setMixerState, setMarkCallback, suspend,
+      continuity: () => mixer?.continuity() || null,
+      step: dt => mixer ? null : legacy?.step(dt),
+      stop(immediate) { pending = false; mixer?.stop(immediate); legacy?.stop(immediate); },
+      mixerEngine: () => mixer ? engine : null,
+      isOneShotActive: () => mixer ? (mixer.oneShot() || pending) : !!legacy?.isOneShotActive(),
       getDurations: () => durations,
       getState() {
-        if (!player) return legacy?.getState() || null;
-        const state = player.state();
-        return state && { ...state, isSentinel: chosen?.source === "sentinels", schema: activeProgram?.document.schema };
+        if (!mixer) return legacy?.getState() || null;
+        const state = mixer.state();
+        if (!state || (!mixerState && state.layers?.every(l => l.finished))) return null;
+        const primaryClip = state.layers?.[0]?.clip;
+        return { ...state, isSentinel: baseIsSentinel, schema: resolveAsset(primaryClip)?.document.schema };
       },
-      dispose() { removed = true; player?.stop(true); legacy?.dispose(); downloads.clear(); }
+      dispose() {
+        removed = true;
+        pending = false;
+        markCallback = null;
+        mixer?.stop(true);
+        legacy?.dispose();
+        downloads.clear();
+      }
     };
   }
 

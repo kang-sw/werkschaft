@@ -88,6 +88,7 @@
       away = next;
       if (!next) lastUserAt = now();
       sync();
+      C.stateMachine?.reportMetadata?.({ ui: { away } });
       for (const fn of [...subs]) { try { fn(away); } catch (_) { /* a listener's fault */ } }
       arm();
     }

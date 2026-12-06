@@ -310,7 +310,9 @@
       F.wantTyping = wantTyping;
       const solved = frame.solve(ctx, F);
       // The same stage clock bounds a pack that never requests its appearance commit.
-      if (S.pendingLaptopSwap && (props.isLaptopHidden() || currentClockSec() - S.pendingLaptopSwapAtSec >= 1.5)) {
+      const pendingAgeSec = S.pendingLaptopSwapWallMs > 0 && wallMs > 0
+        ? (wallMs - S.pendingLaptopSwapWallMs) / 1000 : currentClockSec() - S.pendingLaptopSwapAtSec;
+      if (S.pendingLaptopSwap && (props.isLaptopHidden() || pendingAgeSec >= 1.5)) {
         commitLaptopSwap(S.pendingLaptopSwapEpoch);
       }
       return solved;
@@ -351,7 +353,10 @@
 
     function rememberLaptopSwap(nowSec) {
       const changed = S.targetAccentHex !== S.accentHex || S.laptopSeed !== props.getLaptopSeed();
-      if (!S.pendingLaptopSwap && changed) S.pendingLaptopSwapAtSec = nowSec;
+      if (!S.pendingLaptopSwap && changed) {
+        S.pendingLaptopSwapAtSec = nowSec;
+        S.pendingLaptopSwapWallMs = readWallMs();
+      }
       S.pendingLaptopSwap = changed;
       ++S.pendingLaptopSwapEpoch;
       return changed;

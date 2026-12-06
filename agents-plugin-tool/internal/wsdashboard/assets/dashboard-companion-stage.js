@@ -724,7 +724,6 @@
         schedule();
         return;
       }
-      // Keep cadence phase across display-frame quantization.
       frameSlot = Number.isFinite(frameSlot) && S.lastVrmRenderAt > -Infinity
         ? frameSlot + Math.max(1, Math.floor((stamp - frameSlot + 0.01) / minInterval)) * minInterval : stamp;
       S.lastVrmRenderAt = stamp;
@@ -733,11 +732,10 @@
       S.last = stamp;
       if (S.posture.activity !== "idle" || S.userAway) S.nextIdle = S.now + 45000;
       else if (S.now >= S.nextIdle) { signals.fire("idle.long"); S.nextIdle = S.now + 45000; }
-      const playing = S.runner.tick(S.now, false);
+      const rawPlaying = S.runner.tick(S.now, false);
+      const playing = C.stateMachine?.isUpdateActive() && rawPlaying?.entry.priority !== 62 ? null : rawPlaying;
       const beats = S.timing.passive;
       const idleMs = S.now - S.lastBusy;
-      // While she browses an inactive session's phone, the 45s idle doze
-      // waits (the browse loop has its own yawns); an away user still dozes her.
       S.dozing = !phoneBusy && (awayDoze || co?.phoneMode !== "browse" && !S.sessionInactive && S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
       const passive = S.dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
       const basePlaying = playing?.partial ? S.runner.ruleBeat() : playing;
@@ -750,6 +748,7 @@
         }
         next = compositeBeat;
       }
+      next = C.stateMachine?.composeBeat(S, next, playing) || next;
       if (S.viewBeat !== next || S.viewPlaying !== playing) signals.setBeat(next, playing);
       S.position.x = S.home.x;
       S.position.y = S.home.y;
@@ -790,6 +789,7 @@
     }
 
     function schedule() {
+      C.stateMachine?.syncVisibility(S);
       if (S.lastVrmRenderAt === -Infinity && S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
       if (S.characterHidden || S.frame || S.idleTimer || !isVrm() || S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.() || !S.vrmRailVisible) return;
       const fps = S.vrmBreakoutActive ? VRM_BREAKOUT_FPS : (S.vrmIdleMode ? VRM_IDLE_FPS : VRM_ACTIVE_FPS);

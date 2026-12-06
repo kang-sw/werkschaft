@@ -49,7 +49,7 @@
       // Session-switch laptop swap choreography (~1.35s deep duck, smoothly interruptible).
       swapActive: false, swapElapsed: 0, swapOutDuration: SWAP_OUT_DURATION, swapDir: 0, swapSwitchedColor: false, swapDeferred: false,
       // Per-session laptop look seed (chassis/colorway/stickers) and duck/reach blend weights.
-      updatePathActive: false, pendingLaptopSwap: false, pendingLaptopSwapEpoch: 0, pendingLaptopSwapAtSec: 0,
+      updatePathActive: false, pendingLaptopSwap: false, pendingLaptopSwapEpoch: 0, pendingLaptopSwapAtSec: 0, pendingLaptopSwapWallMs: 0,
       laptopSeed: 0, duckWeight: 0, reachWeight: 0,
       swapStartPose: { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 },
       dirBag: V.createDirectionBag(""), dirOff: { dx: 0, ry: 0 },

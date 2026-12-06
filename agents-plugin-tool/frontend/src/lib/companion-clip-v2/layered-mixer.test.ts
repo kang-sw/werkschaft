@@ -158,6 +158,18 @@ test("spawn impulses dedupe by id and seq and pass through their payload", () =>
   assert.equal(fired[0], spawn);
 });
 
+test("spawn impulses without onSpawn diagnose once per monotonic (id, seq)", () => {
+  const diagnostics: string[] = [];
+  const m = createLayeredClipMixer(() => undefined, { onDiagnostic: msg => diagnostics.push(msg) });
+  m.setState({ spawns: [{ id: "spark", seq: 1 }] });
+  m.setState({ spawns: [{ id: "spark", seq: 1 }] });
+  m.setState({ spawns: [{ id: "spark", seq: 0 }] });
+  m.setState({ spawns: [{ id: "spark", seq: 2 }] });
+  assert.equal(diagnostics.length, 2);
+  assert.ok(diagnostics[0]!.includes("spark") && diagnostics[0]!.includes("1"));
+  assert.ok(diagnostics[1]!.includes("spark") && diagnostics[1]!.includes("2"));
+});
+
 test("base and overlays report distinct mark origins; frame reuses output, sources, tracks and value frames", async () => {
   const a = await fixture("a", { loop: true }, [["mark", "a_mark"], ["bone", "head", 20, 0, 0]]);
   const b = await fixture("b", { loop: true }, [["mark", "b_mark"], ["expr", "happy", 0.5]]);
@@ -187,4 +199,119 @@ test("legacy default fades and holdLast remain equivalent to createPlayer", asyn
     close(after[0]!.weight, before[0]!.weight);
   }
   assert.equal(m.state()!.holding, old.state()!.holding);
+});
+
+test("setState populates state synchronously; stop(true) and immediate base clear drop tails", async () => {
+  const a = await fixture("a", { loop: true, fade: [0.2, 0.4] });
+  const b = await fixture("b", { loop: true, fade: [0, 0.4] });
+  const m = createLayeredClipMixer(key => key === "a" ? a : b);
+  m.setState({ base: { clip: "a" } });
+  const initial = m.state();
+  assert.ok(initial);
+  assert.equal(initial.key, "a");
+  assert.equal(initial.time, 0);
+  assert.ok(m.continuity());
+
+  m.setState({ base: { clip: "a" }, overlays: [{ id: "ov", clip: "b" }] });
+  m.frame(0.1, inputs);
+  assert.equal(m.continuity(), null, "active overlay disables single-clip continuity");
+  m.setState({ base: null, overlays: [{ id: "ov", clip: "b" }] }, { immediate: true });
+  const onlyOverlay = m.frame(0.1, inputs);
+  assert.equal(onlyOverlay.length, 1);
+  assert.equal(m.state()!.layers.length, 1);
+  assert.equal(m.state()!.layers[0]!.id, "ov");
+
+  m.stop(true);
+  assert.equal(m.frame(0.1, inputs).length, 0);
+  assert.equal(m.state(), null);
+});
+
+test("section and startSec/endSec together diagnoses and ignores section; oneShot tracks live one-shots", async () => {
+  const p = await fixture("a", { dur: 1, fade: [0, 0.1] }, [
+    ["mark", "first"], ["bone", "head", 20, 0, 0], ["at", 0.5], ["mark", "second"],
+  ]);
+  const diagnostics: string[] = [];
+  const hookMarks: [string, string, number][] = [];
+  const m = createLayeredClipMixer(() => p, { onDiagnostic: msg => diagnostics.push(msg) });
+  m.setState({ base: { clip: "a", section: "second", startSec: 0, endSec: 0.4 } });
+  assert.equal(diagnostics.length, 1);
+  assert.equal(m.oneShot(), true);
+  m.frame(0.1, inputs, { onMark: (name, clip, t) => hookMarks.push([name, clip, t]) });
+  assert.deepEqual(hookMarks, [["first", "a", 0]]);
+  m.suspend(true, "x.vrma");
+  assert.equal(m.oneShot(), false);
+  assert.equal(m.continuity(), null);
+});
+
+test("legacy base release preserves authored loop outro and fires outro marks", async () => {
+  const p = await fixture("phone_check", { dur: 2.2, loop: [0.5, 1.5], fade: [0, 0.2] }, [
+    ["bone", "head", 10, 0, 0],
+    ["at", 0.5], ["mark", "loop_in"], ["bone", "head", 20, 0, 0],
+    ["at", 1.5], ["mark", "putdown"], ["bone", "head", 0, 0, 0, { dur: 0.5 }],
+  ]);
+  const marks: [string, string, number][] = [];
+  const m = createLayeredClipMixer(() => p, { onMark: (name, clip, t) => marks.push([name, clip, t]) });
+  m.setState({ base: { clip: "phone_check" } }, { token: 1 });
+  for (let i = 0; i < 6; ++i) m.frame(0.15, inputs);
+  assert.ok(!marks.some(([name]) => name === "putdown"));
+  m.setState({ base: null });
+  // After 0.3s (> 0.2s fadeOut), the 0.7s authored outro is still at full weight and has fired putdown.
+  for (let i = 0; i < 2; ++i) m.frame(0.15, inputs);
+  close(m.state()!.weight, 1);
+  assert.ok(marks.some(([name, clip, t]) => name === "putdown" && clip === "phone_check" && Math.abs(t - 1.5) < 1e-8));
+  for (let i = 0; i < 6; ++i) m.frame(0.15, inputs);
+  assert.equal(m.state(), null);
+});
+
+test("std layer marks emit canonical timing-ID key while pack clips keep their own key", async () => {
+  const stdWave = await fixture("wave", { loop: true }, [["mark", "apex"], ["bone", "head", 15, 0, 0]]);
+  const packSwap = await fixture("laptop_swap", { dur: 1 }, [["mark", "trough"], ["bone", "head", -15, 0, 0]]);
+  const marks: [string, string, number][] = [];
+  const m = createLayeredClipMixer(
+    key => key === "std:motion/wave" ? stdWave : packSwap,
+    { onMark: (name, clip, t) => marks.push([name, clip, t]) },
+  );
+  m.setState({ base: { clip: "std:motion/wave" }, overlays: [{ id: "swap", clip: "laptop_swap" }] });
+  m.frame(0.1, inputs);
+  assert.deepEqual(marks, [["apex", "wave", 0], ["trough", "laptop_swap", 0]]);
+  for (const [, clip] of marks) assert.match(clip, /^[a-z\d_-]{1,64}$/i);
+});
+
+test("higher-cost base, async-warmed base, and reordered overlays evict last overlays instead of starving base", async () => {
+  const baseLight: Program = { ...(await fixture("light", { loop: true })), expandedInstances: 5 };
+  const baseHeavy: Program = { ...(await fixture("heavy", { loop: true })), expandedInstances: 16 };
+  const ov10: Program = { ...(await fixture("ov", { loop: true })), expandedInstances: 10 };
+  let heavyWarm = true;
+  const diagnostics: string[] = [];
+  const resolve = (key: string) => key === "light" ? baseLight : key === "heavy" ? (heavyWarm ? baseHeavy : undefined) : ov10;
+  const m = createLayeredClipMixer(resolve, { onDiagnostic: msg => diagnostics.push(msg) });
+
+  // 1. Existing overlays (10+10) + light base (5) -> heavy base (16) evicts last overlay ("two"), not base.
+  m.setState({ base: { clip: "light" }, overlays: [{ id: "one", clip: "ov" }, { id: "two", clip: "ov" }] });
+  m.frame(0.1, inputs);
+  m.setState({ base: { clip: "heavy" }, overlays: [{ id: "one", clip: "ov" }, { id: "two", clip: "ov" }] });
+  m.frame(0.1, inputs);
+  assert.deepEqual(m.state()!.layers.map(l => l.id), ["base", "one"]);
+  assert.equal(m.state()!.key, "heavy");
+
+  // 2. Reordering overlays under tight budget (base 10 + 3 overlays of 10) keeps new earlier overlays and refuses last.
+  const m2 = createLayeredClipMixer(() => ov10, { onDiagnostic: msg => diagnostics.push(msg) });
+  m2.setState({ base: { clip: "ov" }, overlays: [{ id: "one", clip: "ov" }, { id: "two", clip: "ov" }, { id: "three", clip: "ov" }] });
+  m2.frame(0.1, inputs);
+  assert.deepEqual(m2.state()!.layers.map(l => l.id), ["base", "one", "two"]);
+  m2.setState({ base: { clip: "ov" }, overlays: [{ id: "three", clip: "ov" }, { id: "one", clip: "ov" }, { id: "two", clip: "ov" }] });
+  m2.frame(0.1, inputs);
+  assert.deepEqual(m2.state()!.layers.map(l => l.id), ["base", "three", "one"]);
+
+  // 3. Cold heavy base warming asynchronously after overlays are active evicts last overlay instead of starving base.
+  heavyWarm = false;
+  const m3 = createLayeredClipMixer(resolve, { onDiagnostic: msg => diagnostics.push(msg) });
+  m3.setState({ base: { clip: "heavy" }, overlays: [{ id: "one", clip: "ov" }, { id: "two", clip: "ov" }] });
+  m3.frame(0.1, inputs);
+  assert.deepEqual(m3.state()!.layers.map(l => l.id), ["one", "two"]);
+  heavyWarm = true;
+  m3.frame(0.1, inputs);
+  assert.deepEqual(m3.state()!.layers.map(l => l.id), ["base", "one"]);
+  assert.equal(m3.state()!.key, "heavy");
+  assert.ok(diagnostics.some(text => text.includes("32")));
 });

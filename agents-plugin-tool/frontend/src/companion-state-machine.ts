@@ -8,5 +8,5 @@ export {
 } from "./lib/companion-state-machine/host.ts";
 export type {
   FrameHandle, SandboxDiagnostic, SandboxEnv, SandboxHost, SandboxHostOptions, SandboxLoad, SandboxResult, SandboxState,
-  TimerHandle,
+  SandboxUpdateStep, TimerHandle,
 } from "./lib/companion-state-machine/host.ts";

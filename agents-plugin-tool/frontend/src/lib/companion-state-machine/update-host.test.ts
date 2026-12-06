@@ -154,3 +154,53 @@ test("legacy and update tickers can coexist without dispatching the wrong contra
   assert.equal(legacy.updates().length, 0);
   assert.equal(legacy.host.isUpdateActive(), false);
 });
+
+test("clean alive clears ack hard stall and resets strikes; over-budget alive keeps strike count", async () => {
+  const f = fixture(); await f.ready(); f.host.startUpdateTicker(ctx);
+  // Two budget strikes before the 1 Hz ack.
+  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
+  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
+  assert.equal(f.host.state().status, "active");
+  f.advance(900);
+  const firstAck = f.updates().at(-1)!;
+  assert.equal(firstAck.ack, true);
+  // Over-budget alive proves liveness (clears hard stall) without resetting strikes or double-striking.
+  f.send({ type: "alive", seq: firstAck.seq, durationMs: 6 });
+  f.advance(300);
+  assert.equal(f.host.state().status, "active");
+  // Next 1 Hz ack gets a clean within-budget alive, resetting strikes to 0.
+  f.advance(700);
+  const secondAck = f.updates().at(-1)!;
+  assert.equal(secondAck.ack, true);
+  f.send({ type: "alive", seq: secondAck.seq, durationMs: 1 });
+  // Two more strikes should stay active because clean alive reset the count.
+  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
+  f.advance(50); f.reply(f.updates().at(-1)!, { durationMs: 6 });
+  assert.equal(f.host.state().status, "active");
+  f.host.dispose();
+});
+
+test("stepUpdate posts ack:true, resolves holds on alive, returns state/swap, and bounds hangs", async () => {
+  const f = fixture(); await f.ready();
+  const holdPromise = f.host.stepUpdate!(50, [event(1)], ctx(), 3);
+  const first = f.updates().at(-1)!;
+  assert.equal(first.ack, true);
+  assert.equal(first.pendingEpoch, 3);
+  f.send({ type: "alive", seq: first.seq, durationMs: 1 });
+  assert.deepEqual(await holdPromise, { state: null, durationMs: 1, warnings: [], fallback: false, swapLaptop: false });
+
+  const statePromise = f.host.stepUpdate!(50, [], ctx(), 4);
+  const second = f.updates().at(-1)!;
+  f.reply(second, { state: { base: { clip: "idle" } }, swapLaptop: true, pendingEpoch: 4 });
+  const res = await statePromise;
+  assert.equal(res.fallback, false);
+  assert.equal(res.swapLaptop, true);
+  assert.equal(res.pendingEpoch, 4);
+  assert.deepEqual(f.swaps, [4]);
+
+  const stallPromise = f.host.stepUpdate!(50, [], ctx());
+  f.advance(250);
+  const stalled = await stallPromise;
+  assert.equal(stalled.fallback, true);
+  assert.equal(f.host.state().status, "fallback");
+});
