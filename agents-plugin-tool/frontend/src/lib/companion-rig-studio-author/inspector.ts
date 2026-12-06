@@ -119,6 +119,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
       else actions.cue(index);
     };
     const titleBtn = studioButton(titleLabel, event => selectCue("target", event), "rsa-cue-title") as HTMLButtonElement;
+    titleBtn.title = titleLabel;
     const poleBtn = hasPole
       ? studioButton(studioText("js.companion.rig_studio.author.pole"), event => selectCue("pole", event), "rsa-cue-title rsa-cue-pole") as HTMLButtonElement
       : undefined;
