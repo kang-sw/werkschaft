@@ -350,9 +350,80 @@ func (s *denySet) denied(path string) bool {
 		return true
 	}
 	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
+		return s.lexical(real) || s.identityAtOrAbove(real)
 	}
-	return s.identityAtOrAbove(path)
+	return s.deniedPartial(path)
+}
+
+// deniedPartial expands links in filesystem order without cleaning unresolved
+// target components: a link in "alias/.." must be expanded before "..".
+// Missing tails still retain their canonical prefix for protection checks.
+func (s *denySet) deniedPartial(path string) bool {
+	segments := func(path string) []string {
+		return strings.FieldsFunc(path, func(r rune) bool {
+			return r < 128 && os.IsPathSeparator(uint8(r))
+		})
+	}
+	volume := filepath.VolumeName(path)
+	cur := volume + string(filepath.Separator)
+	queue := segments(path[len(volume):])
+	hops, depth, missingDepth := 0, 0, 0
+	for len(queue) != 0 {
+		seg := queue[0]
+		queue = queue[1:]
+		switch seg {
+		case ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			if depth > 0 {
+				depth--
+			}
+			if depth < missingDepth {
+				missingDepth = 0
+			}
+		default:
+			parent := cur
+			cur = filepath.Join(cur, seg)
+			depth++
+			if missingDepth == 0 {
+				info, err := os.Lstat(cur)
+				if os.IsNotExist(err) {
+					missingDepth = depth
+				} else if err != nil {
+					return false
+				} else if info.Mode()&os.ModeSymlink != 0 {
+					// A protected spelling is denied even when it is a dangling link.
+					if s.lexical(cur) || s.identityAtOrAbove(cur) {
+						return true
+					}
+					if hops == 40 {
+						return false
+					}
+					hops++
+					target, err := os.Readlink(cur)
+					if err != nil || networkPath(target) {
+						return false
+					}
+					cur, depth = parent, depth-1
+					targetVolume := filepath.VolumeName(target)
+					if filepath.IsAbs(target) {
+						cur, depth = targetVolume+string(filepath.Separator), 0
+					} else if targetVolume != "" {
+						return false // Drive-relative targets lack a stable local root.
+					} else if len(target) > 0 && os.IsPathSeparator(target[0]) {
+						cur, depth = filepath.VolumeName(cur)+string(filepath.Separator), 0
+					}
+					queue = append(segments(target[len(targetVolume):]), queue...)
+					continue
+				}
+			}
+		}
+		if s.lexical(cur) || s.identityAtOrAbove(cur) {
+			return true
+		}
+	}
+	return false
 }
 
 func sameDeniedFile(info os.FileInfo, bases []os.FileInfo) bool {
