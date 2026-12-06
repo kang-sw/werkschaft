@@ -130,7 +130,7 @@ declare namespace ws {
       /**
        * For open_settings: optional settings section.
        */
-      section?: "workflow" | "appearance" | "prompts" | "agents" | "tier_routing" | "execution" | "review" | "hosted" | "extensions" | "profiles" | "account" | "voice" | "companion" | "companion_avatars" | "companion_soul" | "compaction" | "adapters";
+      section?: "workflow" | "appearance" | "prompts" | "agents" | "tiers" | "tier_routing" | "execution" | "review" | "hosted" | "extensions" | "profiles" | "account" | "voice" | "companion" | "companion_avatars" | "companion_soul" | "compaction" | "adapters";
       /**
        * For open_settings: optional session reply ID context.
        */

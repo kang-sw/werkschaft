@@ -56,11 +56,11 @@ const [login, s1, w1] = process.argv.slice(2);
         }
         await frame().locator('[data-bucket-key="compaction"][data-settings-bucket="*"]').click();
         await until(() => pressed('compaction').getAttribute('data-settings-bucket'), '*', 'manual compaction bucket');
-        await tab('agents').click();
+        await tab('tiers').click();
         await until(() => pressed('agents.tier').getAttribute('data-settings-bucket'), harness || 'claude', 'tier matrix session default');
         await frame().locator('[data-bucket-key="agents.tier"][data-settings-bucket="werk"]').click();
         await tab('workflow').click();
-        await tab('agents').click();
+        await tab('tiers').click();
         await until(() => pressed('agents.tier').getAttribute('data-settings-bucket'), 'werk', 'matrix manual choice');
         await tab('adapters').click();
         const expected = harness === 'agy' ? 'agy' : 'claude';

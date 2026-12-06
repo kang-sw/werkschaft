@@ -244,3 +244,22 @@ test("legacy profiles URL opens execution and carries the canonical section into
   assert.equal(m.win.testSelection.section, "execution");
   assert.equal(new URL(m.win.testScopeHref("global"), origin).searchParams.get("section"), "execution");
 });
+
+for (const section of ["tiers", "agents", "tier_routing"]) {
+  test(`settings deep link preserves ${section}`, () => {
+    const shell = loadShell({}, {});
+    assert.equal(shell.settingsHref("global", "", "", "", section), `/settings?scope=global&section=${section}`);
+  });
+}
+test("only the tier matrix belongs to tiers and every locale names both sections", () => {
+  const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  assert.deepEqual(catalog.filter(s => s.section === "tiers").map(s => s.key), ["agents.tier"]);
+  for (const locale of fs.readdirSync(path.join(__dirname, "..", "wsi18n", "tables"))) {
+    if (!locale.endsWith(".json")) continue;
+    const table = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wsi18n", "tables", locale), "utf8"));
+    for (const section of ["tiers", "agents"]) {
+      assert.ok(table[`js.settings.section.${section}`], locale);
+      assert.ok(table[`js.settings.section_note.${section}`], locale);
+    }
+  }
+});

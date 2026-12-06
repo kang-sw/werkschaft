@@ -549,7 +549,7 @@
       foot.appendChild(statusEl);
       var footActs = el("div", "wob-ht-foot-acts");
       var settingsBtn = button("wob-link", t("js.onboarding.tiers.settings_link"), function () {
-        ctx.openSettings("/settings?section=agents");
+        ctx.openSettings("/settings?section=tiers");
       });
       settingsBtn.setAttribute("data-onboarding-tiers-settings", "1");
       footActs.appendChild(settingsBtn);
