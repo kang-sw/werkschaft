@@ -2,7 +2,7 @@ import type { AuthorGizmoView, StageGizmoPick, StudioBridge } from "./bridge.ts"
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { SelectionController, StudioSelection } from "./selection-controller.ts";
 import { bindGizmo, cueIdentityOf } from "./gizmo.ts";
-import type { GizmoSlot } from "./gizmo.ts";
+import type { CueIdentity, GizmoSlot } from "./gizmo.ts";
 import { stepOptions } from "./ast.ts";
 import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
 import { boneTransformCapability, cueTransformCapability } from "./transform-capability.ts";
@@ -75,9 +75,9 @@ export function createSelectionSync(S: StudioBridge, controller: SelectionContro
     S.stage?.selectAuthorBone?.(null);
     controller.selectCue(id, step, slot);
   }
-  function rebindCue(step: number, slot?: GizmoSlot): void {
+  function rebindCue(step: number, slot?: GizmoSlot, cueKey?: CueIdentity): void {
     const doc = options.document(), id = doc ? cueIdentityOf(doc, step, slot ?? controller.get().slot) : null;
-    controller.rebind(step, slot, id ?? undefined);
+    controller.rebind(step, slot, cueKey ?? id ?? undefined);
   }
   function pick(pick: StageGizmoPick): void {
     if (pick.kind === "cue") controller.setSlot(pick.slot);

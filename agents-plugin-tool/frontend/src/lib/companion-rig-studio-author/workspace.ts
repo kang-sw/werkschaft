@@ -191,6 +191,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const authoring = createStudioAuthoringController(S, {
     install, refresh, release, seek, changed: time,
     rebindCue: selectionSync.rebindCue, gizmoView: selectionSync.view,
+    selected: () => { const s = selectionController.get(); return s.kind === "cue" && s.cueKey ? { cueKey: s.cueKey, stepIndex: s.stepIndex, slot: s.slot } : null; },
+    editTarget: () => selectionController.get().editTarget,
   });
   const live = (item: StudioItem) => authoring.getDocument() ?? item.clip;
   const reporter = createWorkspaceContext(S, authoring, { selectedStep: () => selectionController.get().stepIndex, tweaks, errors,
@@ -210,7 +212,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     gestureItem = item; gestureBase = item.clip ?? undefined;
     const baseDoc = live(item);
     gestureStep = baseDoc?.steps[selectionController.get().stepIndex];
-    gestureAtS = Math.round(state.playTime * 1000) / 1000;
+    gestureAtS = (selectionController.get().editTarget === "source" ? selectionController.get().cueKey?.atS : undefined) ?? Math.round(state.playTime * 1000) / 1000;
     history.beginTx({ kind: "item", key: item.key });
     authoring.beginEdit();
   }

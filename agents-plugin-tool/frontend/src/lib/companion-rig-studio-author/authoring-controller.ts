@@ -26,7 +26,9 @@ interface AuthoringOptions {
   release(): void;
   seek(atS: number): void;
   changed?(): void;
-  rebindCue?(stepIndex: number, slot?: GizmoSlot): void;
+  rebindCue?(stepIndex: number, slot?: GizmoSlot, cueKey?: CueIdentity): void;
+  selected?(): { cueKey: CueIdentity; stepIndex: number; slot: GizmoSlot } | null;
+  editTarget?(): "source" | "playhead";
   gizmoView?(): AuthorGizmoView | undefined;
 }
 interface DraftHistoryHost {
@@ -40,10 +42,6 @@ interface DraftHistoryHost {
   syncTopBar?(): void;
   renderInspector?(): void;
 }
-type InspectorCueElement = {
-  dataset?: Record<string, string>;
-  querySelector?(selector: string): InspectorCueElement | null;
-};
 const TARGETED_CHANNEL_OPS = new Set(["ik", "ik_off", "prop", "expr", "bone", "blend", "blend_off"]);
 const stepChannel = (step: readonly unknown[]) =>
   `${String(step[0])}:${TARGETED_CHANNEL_OPS.has(String(step[0])) ? String(step[1]) : ""}`;
@@ -58,9 +56,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
   const draftHistory = createDraftHistory<ClipV2Document>();
   let draftHistoryScope = "";
   let draftHistoryAtS: number | null = null;
-  let activeCue: CueIdentity | null = null;
-  let activeCueStep = -1;
-  let pendingCueRebind = false;
+  let pendingCueRebind: { cueKey: CueIdentity; stepIndex: number; slot: GizmoSlot; originalIndex: number } | null = null;
   let editDepth = 0;
   let editing = false, autoAfterEdit = false;
   let draggingBone = false;
@@ -79,17 +75,6 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     draftHistoryAtS = null;
     syncTopBar();
   }
-  function inspectorBody(): { querySelector?(s: string): InspectorCueElement | null } | undefined {
-    return (S.ui as { inspBody?: { querySelector?(s: string): InspectorCueElement | null } } | undefined)?.inspBody;
-  }
-  function readInspectorCue(doc: ClipV2Document): { id: CueIdentity; stepIndex: number } | null {
-    const active = inspectorBody()?.querySelector?.(".rsa-cue.rsa-cue-active");
-    const stepIndex = Number(active?.dataset?.step);
-    if (!Number.isInteger(stepIndex) || stepIndex < 0 || stepIndex >= doc.steps.length) return null;
-    const slot: GizmoSlot = active?.querySelector?.(".rsa-cue-pole.rsa-cue-slot-active") ? "pole" : "target";
-    const id = cueIdentityOf(doc, stepIndex, slot);
-    return id ? { id, stepIndex } : null;
-  }
   function syncStageCueGizmo(doc: ClipV2Document, stepIndex: number, slot: GizmoSlot) {
     if (stepIndex < 0 || stepIndex >= doc.steps.length || S.stage?.getSelectedAuthorBone?.()) return;
     const op = String(doc.steps[stepIndex]![0]);
@@ -101,9 +86,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     const scope = scopeIdentity();
     if (draftHistoryScope !== scope || S.state.playing || (draftHistoryAtS !== null && draftHistoryAtS !== time)) {
       clearDraftHistory();
-      activeCue = null;
-      activeCueStep = -1;
-      pendingCueRebind = false;
+      pendingCueRebind = null;
     }
     return scope;
   }
@@ -205,8 +188,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
   function applyDraftSnapshot(target: ClipV2Document | null): boolean {
     const current = item();
     if (!current?.clip || !writable()) return false;
-    const priorDoc = document() ?? current.clip;
-    const cueRef = readInspectorCue(priorDoc) ?? (activeCue ? { id: activeCue, stepIndex: activeCueStep } : null);
+    const cueRef = options.selected?.();
     ensureLocks();
     try {
       if (target !== null) locks?.guard(current.clip, target);
@@ -224,12 +206,10 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     }
     const afterDoc = document();
     if (afterDoc && cueRef) {
-      const rebound = rebindCueStep(afterDoc, cueRef.id, cueRef.stepIndex);
-      activeCue = { ...cueRef.id };
-      activeCueStep = rebound;
+      const rebound = rebindCueStep(afterDoc, cueRef.cueKey, cueRef.stepIndex);
       if (rebound >= 0) {
-        if (rebound !== cueRef.stepIndex) options.rebindCue?.(rebound, cueRef.id.slot);
-        syncStageCueGizmo(afterDoc, rebound, cueRef.id.slot);
+        options.rebindCue?.(rebound, cueRef.slot, cueRef.cueKey);
+        syncStageCueGizmo(afterDoc, rebound, cueRef.cueKey.slot);
       }
     }
     (S as DraftHistoryHost).renderInspector?.();
@@ -349,7 +329,9 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       if (draft.getDraftPoseState().dirty) return;
       const base = document();
       const change = S.stage?.getSelectedAuthorBone?.() ? S.stage?.getAuthorBoneEdit?.() : undefined;
-      if (base && change && install(writeCues(base, [["bone", change.bone, ...change.rotation, { dur: 0 }]]))) {
+      const cues: unknown[][] = change ? [["bone", change.bone, ...change.rotation, { dur: 0 }]] : [];
+      if (change?.bone === "hips" && change.position) cues.push(["hips", change.position, { dur: 0 }]);
+      if (base && cues.length && install(writeCues(base, cues))) {
         clearDraftHistory();
         options.refresh();
       }
@@ -482,21 +464,67 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     if (restoreAuto) draft.commit();
     draftHistory.end(draft.getOverlayDocument());
     draft.setAutoKey(restoreAuto);
-    if (pendingCueRebind && activeCue) {
-      pendingCueRebind = false;
+    const pending = pendingCueRebind;
+    pendingCueRebind = null;
+    if (pending) {
       const currentDoc = document();
       if (currentDoc) {
-        const rebound = rebindCueStep(currentDoc, activeCue, activeCueStep);
-        activeCueStep = rebound;
+        const rebound = rebindCueStep(currentDoc, pending.cueKey, pending.stepIndex);
         if (rebound >= 0) {
-          options.rebindCue?.(rebound, activeCue.slot);
+          options.rebindCue?.(rebound, pending.slot, pending.cueKey);
           (S as DraftHistoryHost).renderInspector?.();
-          syncStageCueGizmo(currentDoc, rebound, activeCue.slot);
+          syncStageCueGizmo(currentDoc, rebound, pending.slot);
         }
       }
     }
     panel?.sync();
     syncTopBar();
+  }
+  // Numeric chips and gizmos share timestamp targeting and cue rebinding.
+  function previewCueDocument(next: ClipV2Document, step: number): boolean {
+    const edited = next.steps[step];
+    if (!edited) return false;
+    const sourceTime = stepAtS(next, step);
+    const rawId = cueIdentityOf(next, step);
+    const selected = options.selected?.();
+    const slot: GizmoSlot = selected && rawId && selected.cueKey.opcode === rawId.opcode
+      && selected.cueKey.target === rawId.target ? selected.slot : "target";
+    const id = rawId ? { ...rawId, slot } : null;
+    function finalize(cueKey: CueIdentity | null, rebound: number): void {
+      const afterDoc = document();
+      if (afterDoc && rebound >= 0) syncStageCueGizmo(afterDoc, rebound, slot);
+      if (!cueKey || rebound < 0) return;
+      if (editing) pendingCueRebind = { cueKey, stepIndex: rebound, slot,
+        originalIndex: pendingCueRebind?.originalIndex ?? step };
+      else {
+        options.rebindCue?.(rebound, slot, cueKey);
+        (S as DraftHistoryHost).renderInspector?.();
+      }
+    }
+    if ((options.editTarget?.() ?? "source") === "playhead" && sourceTime !== at()) {
+      if (!cue(edited)) return false;
+      const afterDoc = document(), targetId = id ? { ...id, atS: at() } : null;
+      finalize(targetId, afterDoc && targetId ? rebindCueStep(afterDoc, targetId) : -1);
+      return true;
+    }
+    const op = String(edited[0]), drop = new Set<number>();
+    if (!["at", "mark", "bone", "pose"].includes(op)) {
+      const channel = stepChannel(edited);
+      let time = 0;
+      next.steps.forEach((entry, i) => {
+        if (entry[0] === "at" && typeof entry[1] === "number") { time = entry[1]; return; }
+        if (time === sourceTime && stepChannel(entry) === channel && i !== step) drop.add(i);
+      });
+    }
+    const targetDoc = drop.size ? { ...next, steps: next.steps.filter((_, i) => !drop.has(i)) } : next;
+    const index = step - [...drop].filter(i => i < step).length;
+    try {
+      const validated = validateClipV2(JSON.stringify(targetDoc), targetDoc.key).document;
+      if (!edit(validated)) return false;
+      const afterDoc = document() ?? validated;
+      finalize(id, id ? rebindCueStep(afterDoc, id, index) : index);
+      return true;
+    } catch (error) { notify(error); return false; }
   }
   panel = mountAuthoringPanel(S, { ...actions, beginEdit, endEdit });
   (S as DraftHistoryHost).draftHistory = {
@@ -524,7 +552,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       return (exact?.[1] ?? keyFrame?.[1]) as string | undefined ?? null;
     },
     get selected_key_id() { return selectedKey()?.id ?? null; },
-    get selected_cue() { return activeCue && activeCueStep >= 0 ? { ...activeCue, stepIndex: activeCueStep } : null; },
+    get selected_cue() { const selected = options.selected?.(); return selected ? { ...selected.cueKey, slot: selected.slot, stepIndex: selected.stepIndex } : null; },
     getPreviewAsset(current: StudioItem) { return current === item() ? previewAsset : undefined; },
     getDocument: document,
     sync() {
@@ -534,22 +562,20 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       draft.time(time, S.state.playing);
       if (draftHistoryScope !== "" && (scope !== draftHistoryScope || S.state.playing || (draftHistoryAtS !== null && time !== draftHistoryAtS))) {
         clearDraftHistory();
-        activeCue = null;
-        activeCueStep = -1;
-        pendingCueRebind = false;
+        pendingCueRebind = null;
       }
       S.stage?.setAuthorBoneEditable?.(writable());
       panel?.sync();
     },
     clear(reason: string) {
       draft.discard(reason); clearDraftHistory();
-      activeCue = null; activeCueStep = -1; pendingCueRebind = false; panel?.sync();
+      pendingCueRebind = null; panel?.sync();
     },
     external(key: string) {
       if (key !== item()?.key) return;
       draft.discard("external");
       clearDraftHistory();
-      activeCue = null; activeCueStep = -1; pendingCueRebind = false;
+      pendingCueRebind = null;
       ensureLocks(false);
       if (item()?.clip) { locks?.sync(item()!.clip!); lastSyncedClip = item()!.clip ?? undefined; }
       if (item()?.clip && locks?.detectDrift(item()!.clip!).length) panel?.notice(studioText(AUTHORING_TEXT.lock_drift), restoreLocks);
@@ -561,96 +587,27 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     endEdit,
     number(chip: NumericLiteral, value: number) {
       const base = document(); if (!base) return;
+      // A chip retains its original AST path while pointer capture is active.
+      const stepIndex = pendingCueRebind?.originalIndex === chip.stepIndex
+        ? pendingCueRebind.stepIndex : chip.stepIndex;
+      const path = stepIndex === chip.stepIndex ? chip.path : ["steps", stepIndex, ...chip.path.slice(2)];
       let patched: ClipV2Document;
       try {
-        patched = patchNumericLiteral(base, chip.path, value);
+        patched = patchNumericLiteral(base, path, value);
       } catch (error) {
         notify(error);
         (S as DraftHistoryHost).renderInspector?.();
         return;
       }
-      const step = patched.steps[chip.stepIndex];
+      const step = patched.steps[stepIndex];
       if (!step) return;
       if (step[0] === "at" || chip.path.at(-1) === "dur") {
         if (!mutate(() => patched)) (S as DraftHistoryHost).renderInspector?.();
         return;
       }
-      const slot: GizmoSlot = chip.path.includes("pole") ? "pole" : "target";
-      const id = cueIdentityOf(base, chip.stepIndex, slot);
-      try {
-        if (!edit(validateClipV2(JSON.stringify(patched), patched.key).document)) {
-          (S as DraftHistoryHost).renderInspector?.();
-          return;
-        }
-        const afterDoc = document() ?? patched;
-        if (id) {
-          activeCue = id;
-          activeCueStep = rebindCueStep(afterDoc, id, chip.stepIndex);
-        }
-      } catch (error) {
-        notify(error);
-        (S as DraftHistoryHost).renderInspector?.();
-      }
+      if (!previewCueDocument(patched, stepIndex)) (S as DraftHistoryHost).renderInspector?.();
     },
-    previewCueDocument(next: ClipV2Document, step: number) {
-      const edited = next.steps[step];
-      if (!edited) return;
-      const time = at();
-      const rawId = cueIdentityOf(next, step, "target");
-      const inspCue = readInspectorCue(next);
-      const slot: GizmoSlot = inspCue && rawId && inspCue.id.opcode === rawId.opcode && inspCue.id.target === rawId.target
-        ? inspCue.id.slot
-        : activeCue && rawId && activeCue.opcode === rawId.opcode && activeCue.target === rawId.target
-          ? activeCue.slot
-          : "target";
-      const id = rawId ? { ...rawId, slot } : null;
-      const finalizeRebind = (cueId: CueIdentity | null, rebound: number, orig: number) => {
-        if (cueId) { activeCue = { ...cueId }; activeCueStep = rebound; }
-        const afterDoc = document();
-        if (afterDoc && rebound >= 0) syncStageCueGizmo(afterDoc, rebound, slot);
-        if (cueId && rebound >= 0 && rebound !== orig) {
-          if (editing) pendingCueRebind = true;
-          else {
-            options.rebindCue?.(rebound, cueId.slot);
-            (S as DraftHistoryHost).renderInspector?.();
-          }
-        }
-      };
-      if (stepAtS(next, step) !== time) {
-        if (!cue(edited)) return;
-        const afterDoc = document();
-        const targetId = id ? { ...id, atS: time } : null;
-        const rebound = afterDoc && targetId ? rebindCueStep(afterDoc, targetId) : -1;
-        finalizeRebind(targetId, rebound, step);
-        return;
-      }
-      const op = String(edited[0]);
-      let targetDoc = next;
-      const drop = new Set<number>();
-      if (!["at", "mark", "bone", "pose"].includes(op)) {
-        const ch = stepChannel(edited);
-        let curAt = 0;
-        for (let i = 0; i < next.steps.length; i++) {
-          const entry = next.steps[i]!;
-          if (entry[0] === "at" && typeof entry[1] === "number") { curAt = entry[1]; continue; }
-          if (curAt === time && !["mark", "bone", "pose"].includes(String(entry[0])) && stepChannel(entry) === ch && i !== step) {
-            drop.add(i);
-          }
-        }
-        if (drop.size > 0) targetDoc = { ...next, steps: next.steps.filter((_, i) => !drop.has(i)) };
-      }
-      let dropBefore = 0;
-      for (const idx of drop) if (idx < step) dropBefore++;
-      try {
-        const validated = validateClipV2(JSON.stringify(targetDoc), targetDoc.key).document;
-        if (!edit(validated)) return;
-        const afterDoc = document() ?? validated;
-        const rebound = id ? rebindCueStep(afterDoc, id, step - dropBefore) : step - dropBefore;
-        finalizeRebind(id, rebound, step);
-      } catch (error) {
-        notify(error);
-      }
-    },
+    previewCueDocument,
     boneDrag(on: boolean) {
       if (on) draggingBone = !!S.stage?.getSelectedAuthorBone?.();
       else draggingBone = false;

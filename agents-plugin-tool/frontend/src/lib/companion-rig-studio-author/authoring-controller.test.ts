@@ -38,7 +38,7 @@ type History = StudioBridge["history"] & {
 };
 const json = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
 
-async function controllerFixture() {
+async function controllerFixture(editTarget: "source" | "playhead" = "source") {
   const nodes: PanelNode[] = [];
   const roots = new Map(["studioInspectorPane", "studioDrawer", "studioInspectorProperties", "btnAddKey", "btnLockKey"].map(id => {
     const node = new PanelNode(); node.id = id; nodes.push(node); return [id, node] as const;
@@ -90,7 +90,7 @@ async function controllerFixture() {
     },
   } as unknown as StudioBridge;
   const controller = createStudioAuthoringController(bridge, {
-    install, refresh() { controller.sync(); }, release() { releases++; },
+    editTarget: () => editTarget, install, refresh() { controller.sync(); }, release() { releases++; },
     seek(atS) { seeks.push(atS); state.playTime = atS; controller.sync(); },
   });
   history.recordSavedItem(get()); controller.sync();
@@ -461,7 +461,7 @@ test("pose copy/paste, mirror and selected/full reset preserve normalized hips v
 });
 
 test("rebased spatial helper previews are instantaneous while duration chips remain direct timeline history edits", async () => {
-  const f = await controllerFixture();
+  const f = await controllerFixture("playhead");
   const baseline = insertKeyframe(f.get().clip!, 0, [["hips", [.1, .2, .3], { dur: .5, ease: "linear" }]]);
   f.install(f.get(), baseline); f.history.recordSavedItem(f.get());
   const before = JSON.stringify(f.get().clip);

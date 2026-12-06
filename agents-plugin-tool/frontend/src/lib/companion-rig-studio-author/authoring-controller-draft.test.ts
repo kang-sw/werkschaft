@@ -9,6 +9,8 @@ import { AUTHORING_TEXT } from "./authoring-panel.ts";
 import { recompileStudioAsset, type StudioAsset } from "./asset.ts";
 import type { StudioBridge, StudioItem } from "./bridge.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
+import { createSelectionController } from "./selection-controller.ts";
+import { cueIdentityOf, type GizmoSlot } from "./gizmo.ts";
 import { extractNumericLiterals } from "./numbers.ts";
 
 class MockEl {
@@ -99,7 +101,15 @@ async function draftFixture(steps: unknown[] = [["at", 0], ["pose", { head: [10,
       },
     },
   } as unknown as StudioBridge;
+  const selection = createSelectionController();
+  const selected = () => {
+    const s = selection.get();
+    return s.kind === "cue" && s.cueKey ? { cueKey: s.cueKey, stepIndex: s.stepIndex, slot: s.slot } : null;
+  };
+  const select = (step: number, slot: GizmoSlot = "target") =>
+    selection.selectCue(cueIdentityOf(controller.getDocument()!, step, slot)!, step, slot);
   const controller = createStudioAuthoringController(bridge, {
+    selected, rebindCue: selection.rebind,
     install, refresh() { controller.sync(); }, release() {}, seek(atS) { state.playTime = atS; controller.sync(); },
   });
   history.recordSavedItem(get()); controller.sync();
@@ -110,7 +120,7 @@ async function draftFixture(steps: unknown[] = [["at", 0], ["pose", { head: [10,
       draftHistory: { canUndo(): boolean; canRedo(): boolean; undo(): boolean; redo(): boolean; isActive(): boolean };
       renderInspector(): void;
     },
-    controller, get, install, byId, notices, inspBody, gizmoCalls,
+    controller, get, install, byId, notices, inspBody, gizmoCalls, selected, select, selection,
     setBone: (b: string | null) => { selectedBone = b; },
     getInspectorRenders: () => inspectorRenders, getTopBarSyncs: () => topBarSyncs,
   };
@@ -123,11 +133,13 @@ test("previewCueDocument duplicate drop rebinds opcode+target cue selection and 
     ["hips", ["pos_of", "hips"], { offset: base }], ["look", ["dir", 0, 0]],
   ]);
   f.setBone(null);
+  f.select(2);
   let selectedStep = 2;
   let rebinds = 0;
   const controller = createStudioAuthoringController(f.bridge as unknown as StudioBridge, {
     install: f.install, refresh() { controller.sync(); }, release() {}, seek(atS) { f.state.playTime = atS; controller.sync(); },
-    rebindCue(step) { selectedStep = step; rebinds++; },
+    selected: f.selected,
+    rebindCue(step, slot, cueKey) { f.selection.rebind(step, slot, cueKey); selectedStep = step; rebinds++; },
   });
   const next = structuredClone(f.get().clip!);
   next.steps[2]![2] = { offset: ["add", base, [.2, 0, 0]] };
@@ -152,6 +164,7 @@ test("draft undo/redo refreshes inspector and spatial gizmo, and writable/lock g
   ]);
   f.setBone(null);
   const ikX = extractNumericLiterals(f.get().clip!).find(c => c.stepIndex === 2 && c.path.join(".") === "steps.2.2.2")!;
+  f.select(2);
   f.controller.number(ikX, .55);
   const rendersBeforeUndo = f.getInspectorRenders();
   const gizmosBeforeUndo = f.gizmoCalls.length;
@@ -184,28 +197,20 @@ test("draft undo/redo refreshes inspector and spatial gizmo, and writable/lock g
   f.get().readOnly = false;
 });
 
-test("inspector selection overrides stale activeCue and locked numeric rejection re-renders inspector", async () => {
+test("SoT selection switches before undo and locked numeric rejection re-renders inspector", async () => {
   const f = await draftFixture([
     ["at", 0], ["hips", ["pos_of", "hips"], { offset: [0, 0, 0] }],
     ["ik", "hand_r", ["pos_of", "hand_r"], { pole: ["rel", "chest", 0, 1, 0], offset: [0, 0, 0] }],
   ]);
   f.setBone(null);
 
-  // Set prior activeCue via hips numeric edit.
+  f.select(1);
   const hipsX = extractNumericLiterals(f.get().clip!).find(c => c.stepIndex === 1 && c.path.at(-1) === 0)!;
   f.controller.number(hipsX, .25);
   assert.equal(f.controller.selected_cue?.opcode, "hips");
 
-  // Inspector switches active row to IK pole pill without clearing controller internals.
-  const ikRow = new MockEl();
-  ikRow.className = "rsa-cue rsa-cue-active";
-  ikRow.dataset.step = "2";
-  const poleBtn = new MockEl();
-  poleBtn.className = "rsa-cue-title rsa-cue-pole rsa-cue-slot-active";
-  ikRow.append(poleBtn);
-  f.inspBody.append(ikRow);
-
-  // Draft undo should pick current Inspector selection (ik/pole), not stale activeCue (hips/target).
+  // Selection changes independently of authoring; undo reads the current SoT slot.
+  f.select(2, "pole");
   f.gizmoCalls.length = 0;
   assert.equal(f.bridge.draftHistory.undo(), true);
   assert.equal(f.controller.selected_cue?.opcode, "ik");
