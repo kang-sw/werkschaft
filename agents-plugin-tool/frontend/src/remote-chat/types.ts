@@ -185,6 +185,8 @@ export interface PairCreateResult {
   pair_uri: string;
   qr_svg: string;
   expires_at: string;
+  /** Effective account pairing options; present only on account member hosts. */
+  account_pairing?: { scope: "account" | "host"; approver: boolean };
 }
 
 export interface PairedDeviceView {

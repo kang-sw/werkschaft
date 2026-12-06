@@ -115,6 +115,10 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
     notice(title: string, text: string) {
       const view = modal(title); view.card.append(el(doc, "p", "rc-sw-notice", text));
     },
+    /** Host a self-contained panel; `onClose` runs when the modal closes for any reason. */
+    panel(title: string, content: HTMLElement, onClose: () => void) {
+      const view = modal(title); view.card.append(content); view.cleanups.push(onClose);
+    },
     chatOptions(convId: string) {
       const room = broker.getConversation(convId); if (!room) return;
       const view = modal(t("대화 옵션"));

@@ -47,6 +47,9 @@ export interface AccountEnrollmentView {
   sas: string;
 }
 
+export type RevokeModeWire = "retire" | "compromised";
+/** `pair/create` options; sent only on member hosts (an empty body keeps the host-scoped default). */
+export interface PairingScopeInput { scope: "account" | "host"; approver: boolean; }
 export interface AccountLeaveResult { remote_revoked: boolean; still_active?: AccountSubject; }
 export interface AccountDeployInput { account_id?: string; host_label?: string; }
 
@@ -71,6 +74,16 @@ export class LocalAccountAPI {
   }
   approve(enrollment_id: string, sas: string, approver: boolean, signal?: AbortSignal): Promise<AccountStatusView> {
     return this.request("serve/account/approve", "POST", { enrollment_id, sas, approver }, signal);
+  }
+  /** Preview only: the subjects a revoke at this point would deactivate. */
+  affected(ed25519_pub: string, mode: RevokeModeWire, since_log_seq: number, signal?: AbortSignal): Promise<{ subjects: AccountSubject[] }> {
+    return this.request("serve/account/affected", "POST", { ed25519_pub, mode, since_log_seq }, signal);
+  }
+  revoke(ed25519_pub: string, mode: RevokeModeWire, since_log_seq: number, signal?: AbortSignal): Promise<AccountStatusView> {
+    return this.request("serve/account/revoke", "POST", { ed25519_pub, mode, since_log_seq }, signal);
+  }
+  recertify(ed25519_pub: string, signal?: AbortSignal): Promise<AccountStatusView> {
+    return this.request("serve/account/recertify", "POST", { ed25519_pub }, signal);
   }
   sync(signal?: AbortSignal): Promise<AccountStatusView> { return this.request("serve/account/sync", "POST", {}, signal); }
   leave(force: boolean, signal?: AbortSignal): Promise<AccountLeaveResult> { return this.request("serve/account/leave", "POST", { force }, signal); }

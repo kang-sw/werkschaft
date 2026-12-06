@@ -2,7 +2,9 @@ import { DEFAULT_PWA_ORIGIN, validatePWAOrigin } from "./crypto.ts";
 import { RemoteRequestError } from "./adapters.ts";
 import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { attachHoldConfirm } from "./ui-hold.ts";
+import { formatApproverError } from "./ui-account-subjects.ts";
 import { createAccountSection, formatAccountError } from "./ui-serve-account.ts";
+import { createPairingScope } from "./ui-serve-pairing-scope.ts";
 import { formatRemoteError, harnessShort, stopped } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 import type { CFDeployStatus, ContactSession, MountOptions, PairedDeviceView, PairCreateResult, ServeStatusView } from "./types.ts";
@@ -158,15 +160,21 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     pairingBusy = true; syncControls();
     run(async () => {
       try {
-        const result = await api.createPairing(signal); if (destroyed) return;
-        const svg = safePairingSVG(doc, result.qr_svg);
+        let result: PairCreateResult;
+        try { result = await api.createPairing(signal, pairScope.body()); } catch (cause) {
+          if (!(cause instanceof RemoteRequestError) || cause.code !== "account_pairing_unavailable") throw cause;
+          if (!destroyed) pairScope.showError(formatApproverError(cause, t, formatAccountError)); return;
+        }
+        if (destroyed) return;
+        const svg = safePairingSVG(doc, result.qr_svg); pairScope.applyResult(result);
         qr.firstChild?.remove(); qr.append(svg); pair = result;
         uri.value = result.pwa_pair_url || result.pair_uri; uri.hidden = false; copy.hidden = false; legacyCopy.hidden = !result.pwa_pair_url; qr.hidden = false; countdownTick();
       } finally { pairingBusy = false; if (!destroyed) syncControls(); }
     });
   }, "rc-primary");
   const pairHint = el(doc, "p", "rc-serve-hint", t("먼저 Cloudflare 자동 연결 또는 직접 연결을 완료하세요"));
-  pairing.append(countdown, qr, uri, copy, legacyCopy, issue, pairHint);
+  const pairScope = createPairingScope(doc, t);
+  pairing.append(pairScope.element, countdown, qr, uri, copy, legacyCopy, issue, pairHint);
   pairing.append(el(doc, "p", "rc-serve-hint", t("카메라로 QR을 스캔하면 PWA가 열립니다. 연결할 PC를 확인하고 승인하세요.")));
   // Move the pairing card first without changing OAuth's position among links.
   scroll.insertBefore(pairing, primary);
@@ -240,10 +248,11 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     manageActions.hidden = !connected && !hasCFWorker;
     const relayReady = Boolean(api && serveState && serveState.transport_kind !== "local_only" && serveState.relay_url && serveState.has_host_token);
     issue.disabled = !relayReady || pairingBusy;
+    pairScope.update(account?.view(), serveState?.host_id ?? "");
     pairHint.hidden = !api || relayReady;
   }
   function applyServeStatus(status: ServeStatusView) {
-    serveState = status;
+    serveState = status; account?.setHostId(status.host_id);
     if (!originDirty) origin.value = status.pwa_origin_override || "";
     setText(effective, t("현재 PWA 주소") + ": " + (status.pwa_origin || DEFAULT_PWA_ORIGIN));
     if (typeof status.can_verify_only === "boolean") canVerifyOnly = status.can_verify_only;

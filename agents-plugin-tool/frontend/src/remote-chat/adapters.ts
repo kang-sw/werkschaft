@@ -9,6 +9,7 @@ import { movedHost } from "./account-relay-move.ts";
 import { AccountService } from "./account-service.ts";
 import { IndexedDBStore } from "./storage.ts";
 import { LocalAccountAPI } from "./adapters-account.ts";
+import type { PairingScopeInput } from "./adapters-account.ts";
 import type {
   BindingMode, CFDeployStatus, DeviceEnvelope, HostEnvelope, HostRecord,
   PairCreateResult, PairedDeviceView, ServeConfigInput, ServeHealthResult,
@@ -559,7 +560,7 @@ export class LocalRemoteAPI {
   }
   cfDeployStatus(signal?: AbortSignal): Promise<CFDeployStatus> { return this.request("serve/cf-deploy/status", "GET", undefined, signal); }
   cancelCFDeploy(signal?: AbortSignal): Promise<{ cancelled: boolean }> { return this.request("serve/cf-deploy/cancel", "POST", {}, signal); }
-  createPairing(signal?: AbortSignal): Promise<PairCreateResult> { return this.request("pair/create", "POST", {}, signal); }
+  createPairing(signal?: AbortSignal, options: PairingScopeInput | Record<string, never> = {}): Promise<PairCreateResult> { return this.request("pair/create", "POST", options, signal); }
   listDevices(signal?: AbortSignal): Promise<{ devices: PairedDeviceView[] }> { return this.request("devices", "GET", undefined, signal); }
   revokeDevice(id: string, signal?: AbortSignal): Promise<{ revoked: boolean }> { return this.request(`devices/${encodeURIComponent(id)}`, "DELETE", undefined, signal); }
 }

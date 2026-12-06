@@ -1,5 +1,6 @@
 import { RemoteRequestError } from "./adapters.ts";
 import type { AccountEnrollmentView, AccountLeaveResult, AccountStatusView, AccountSubject, LocalAccountAPI, SharedDeployView } from "./adapters-account.ts";
+import { createSubjectList, formatApproverError } from "./ui-account-subjects.ts";
 import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { formatRemoteError } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
@@ -136,7 +137,15 @@ export function createAccountSection(deps: AccountSectionDeps) {
   const idLine = el(doc, "p", "rc-acct-kv"); const relayLine = el(doc, "p", "rc-acct-kv");
   const authLost = el(doc, "p", "rc-acct-banner", t("이 PC의 인증이 릴레이에서 거부되었습니다. 연결이 끊겼을 수 있습니다. 승인된 서버에서 상태를 확인하세요.")); authLost.setAttribute("role", "alert");
   const lastError = el(doc, "p", "rc-acct-last-error");
-  const roster = el(doc, "div", "rc-acct-roster");
+  // The dashboard has no roster log, so a compromised revoke starts without a default since.
+  const subjectList = createSubjectList({ doc, t, run, formatError: (cause) => formatApproverError(cause, t, formatAccountError), onChanged: () => refresh(),
+    actions: {
+      defaultSince: async () => undefined,
+      preview: async (key, mode, since) => (await api.affected(key, mode, since, signal)).subjects ?? [],
+      revoke: async (key, mode, since) => { apply(await api.revoke(key, mode, since, signal)); },
+      recertify: async (key) => { apply(await api.recertify(key, signal)); },
+    } });
+  const roster = subjectList.element;
   const memberActions = el(doc, "div", "rc-serve-actions");
   const syncBtn = guarded(button(doc, t("동기화"), () => {}), async () => { apply(await api.sync(signal)); await loadEnrollments(); });
   const leaveBtn = button(doc, t("이 PC를 계정에서 나가기"), () => { leavePanel.hidden = false; leaveForce.hidden = !view?.auth_lost; setText(leaveError, ""); }, "rc-chip-btn");
@@ -234,14 +243,10 @@ export function createAccountSection(deps: AccountSectionDeps) {
   element.append(card, approvals, danger);
 
   // --- rendering ---
-  function chipClass(kind: string) { return "rc-acct-chip " + kind; }
-  function updateSubject(node: HTMLElement, s: AccountSubject) {
-    while (node.firstChild) node.removeChild(node.firstChild);
-    node.append(el(doc, "strong", "", s.label || shortAccountID(s.subject_id)),
-      el(doc, "span", chipClass("kind"), s.kind === "host" ? t("서버") : t("기기")));
-    if (s.approver) node.append(el(doc, "span", chipClass("approver"), t("승인자")));
-    node.append(el(doc, "span", chipClass(s.status === "active" ? "ok" : s.status === "revoked" ? "fail" : "warn"),
-      s.status === "active" ? t("활성") : s.status === "revoked" ? t("해제됨") : t("비활성")));
+  let hostId = "";
+  /** This host's own subject, when it is an active approver; the drawer's approver controls key off it. */
+  function ownApprover(): AccountSubject | undefined {
+    return view?.state === "member" && hostId ? view.subjects?.find((s) => s.kind === "host" && s.subject_id === hostId && s.status === "active" && s.approver) : undefined;
   }
   function render() {
     const state = view?.state ?? "none";
@@ -254,8 +259,9 @@ export function createAccountSection(deps: AccountSectionDeps) {
       setText(idLine, `${t("계정")}: ${shortAccountID(view.account_id)}`); setText(relayLine, `${t("릴레이")}: ${view.relay_url}`);
       authLost.hidden = !view.auth_lost;
       setText(lastError, view.last_error ? `${t("마지막 오류")}: ${view.last_error}` : ""); lastError.hidden = !view.last_error;
-      reconcileKeyedChildren(roster, view.subjects ?? [], (s) => s.subject_id, () => el(doc, "div", "rc-acct-subject"), updateSubject);
     }
+    const own = ownApprover();
+    subjectList.update(state === "member" ? view?.subjects ?? [] : [], !!own, own?.ed25519_pub);
     approvals.hidden = state !== "member"; danger.hidden = state === "enrolling";
     empty.hidden = enrollmentsDenied || enrollments.length > 0; denied.hidden = !enrollmentsDenied;
     reconcileKeyedChildren(list, enrollmentsDenied ? [] : enrollments, (e) => e.enrollment_id, makeRow, (node, e) => {
@@ -346,9 +352,12 @@ export function createAccountSection(deps: AccountSectionDeps) {
   return {
     element, refresh, claims, progress: progressEvent,
     isMember: () => view?.state === "member",
+    /** Member status for the pairing card; undefined until the account status loads. */
+    view: () => view,
+    setHostId(id: string) { if (id !== hostId) { hostId = id; if (!destroyed) render(); } },
     locksLegacy: () => view?.state === "member" || view?.state === "enrolling",
     deployRunning,
     setVisible(value: boolean) { visible = value; schedule(); },
-    destroy() { destroyed = true; schedule(); },
+    destroy() { destroyed = true; subjectList.destroy(); schedule(); },
   };
 }

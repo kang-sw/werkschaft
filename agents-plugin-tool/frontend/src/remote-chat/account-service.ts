@@ -182,6 +182,10 @@ export class AccountService {
     const { stored, roster } = this.state(id);
     return { account_id: id, relay_url: stored.relay_url, own: roster.subject((await this.identity()).ed25519_public_key), subjects: roster.subjects(), head: roster.head() };
   }
+  /** Pinned account IDs, sorted; the approver UI lists one panel per account. */
+  async accountIds(): Promise<string[]> { await this.load(); return [...this.states.keys()].sort(); }
+  /** The log seq a compromised revoke defaults to: the key's last appended entry. */
+  async lastAppendedSeq(id: string, key: string): Promise<number> { await this.load(); return this.state(id).roster.lastAppendedSeq(key); }
   async isApprover(id: string): Promise<boolean> {
     const status = await this.status(id);
     return !!status.own?.active && status.own.approver && !status.own.revoked;
