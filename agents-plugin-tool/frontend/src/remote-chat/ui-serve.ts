@@ -2,6 +2,7 @@ import { DEFAULT_PWA_ORIGIN, validatePWAOrigin } from "./crypto.ts";
 import { RemoteRequestError } from "./adapters.ts";
 import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { attachHoldConfirm } from "./ui-hold.ts";
+import { createAccountSection } from "./ui-serve-account.ts";
 import { formatRemoteError, harnessShort, stopped } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 import type { CFDeployStatus, ContactSession, MountOptions, PairedDeviceView, PairCreateResult, ServeStatusView } from "./types.ts";
@@ -67,7 +68,10 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   function card(title: string) {
     const section = el(doc, "section", "rc-serve-card"); section.append(el(doc, "h3", "", title)); scroll.append(section); return section;
   }
-  const primary = card(t("Cloudflare 자동 연결"));
+  const accountApi = api?.account;
+  const account = accountApi && api ? createAccountSection({ doc, t, api: accountApi, signal, run, cancelDeploy: () => api.cancelCFDeploy(signal), onChange: () => run(() => refresh()) }) : undefined;
+  const primary = card(t("서버별 Cloudflare 연결 (레거시 · 서버마다 Worker)"));
+  primary.append(el(doc, "p", "rc-acct-hint", t("이미 서버별 Worker를 쓰는 PC를 위한 기존 방식입니다. 새로 시작한다면 위의 계정 릴레이를 권장합니다.")));
   const start = button(doc, t("Cloudflare로 로그인 & 자동 연결"), () => {
     if (!api || start.disabled) return;
     startBusy = true; syncControls();
@@ -189,6 +193,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     action(t("기본값 복원"), () => saveOrigin("")));
   originCard.append(originLabel, originRow, effective, originError);
   scroll.insertBefore(originCard, primary);
+  if (account) scroll.insertBefore(account.element, primary);
   const devicesCard = card(t("페어링된 기기")); sidebarElement.append(devicesCard); const devices = el(doc, "div", "rc-serve-devices"); devicesCard.append(devices);
   const sessionCard = card(t("이 PC 세션 원격 노출")); sidebarElement.append(sessionCard); const sessions = el(doc, "div", "rc-serve-sessions"); sessionCard.append(sessions);
   if (!api) setText(progress, t("이 PC 연결을 사용할 수 없습니다"));
@@ -205,7 +210,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   }
   function syncControls() {
     const deployRunning = deployState?.state === "running";
-    const opBusy = deployRunning || startBusy || verifyBusy || redeployBusy || disconnectBusy || teardownBusy;
+    const opBusy = deployRunning || account?.deployRunning() || startBusy || verifyBusy || redeployBusy || disconnectBusy || teardownBusy;
     start.disabled = !api || opBusy;
     cancel.hidden = !deployRunning;
     const showVerifyOnly = Boolean(api && canVerifyOnly && !deployRunning);
@@ -219,7 +224,8 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     const hasCFWorker = Boolean(api && (serveState?.transport_kind === "cf_oauth" || serveState?.has_staged_cf_worker || canVerifyOnly));
     disconnectBtn.hidden = !connected;
     disconnectBtn.disabled = !api || opBusy;
-    teardownBtn.hidden = !hasCFWorker;
+    // An account member leaves through the account card; this per-host Worker delete would only call Leave.
+    teardownBtn.hidden = !hasCFWorker || account?.isMember() === true;
     teardownBtn.disabled = !api || opBusy;
     manageActions.hidden = !connected && !hasCFWorker;
     const relayReady = Boolean(api && serveState && serveState.transport_kind !== "local_only" && serveState.relay_url && serveState.has_host_token);
@@ -327,7 +333,9 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   }
   doc.addEventListener("visibilitychange", countdownTick, { signal });
   function deploy(status: CFDeployStatus) {
-    if (destroyed) return; deployRevision++;
+    if (destroyed) return;
+    if (account?.claims(status)) { account.progress(status); syncControls(); return; }
+    deployRevision++;
     deployState = status;
     if (status.state === "succeeded") canVerifyOnly = false;
     else if (typeof status.can_verify_only === "boolean") canVerifyOnly = status.can_verify_only;
@@ -464,7 +472,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   }
   async function refresh(): Promise<void> {
     if (!api || destroyed) return;
-    const [status, paired, directory] = await Promise.all([api.serveStatus(signal), api.listDevices(signal), api.listSessions(signal), refreshDeploy()]);
+    const [status, paired, directory] = await Promise.all([api.serveStatus(signal), api.listDevices(signal), api.listSessions(signal), refreshDeploy(), account?.refresh().catch(() => {})]);
     if (destroyed) return;
     applyServeStatus(status);
     onStatus(status); if (!url.value) url.value = status.relay_url; if (!name.value) name.value = status.host_name;
@@ -473,8 +481,8 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
     updateSessions();
   }
   return { element, sidebarElement, refresh, updateSessions,
-    setVisible(value: boolean) { visible = value; countdownTick(); if (!value) { closeTeardownModal?.(); for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); } },
-    destroy() { destroyed = true; closeTeardownModal?.(); stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
+    setVisible(value: boolean) { visible = value; countdownTick(); account?.setVisible(value); if (!value) { closeTeardownModal?.(); for (const row of devices.querySelectorAll<HTMLButtonElement>(".rc-hold-btn")) row.dispatchEvent(new Event("blur")); } },
+    destroy() { destroyed = true; account?.destroy(); closeTeardownModal?.(); stopTick(); controller.abort(); stop(); cleanups.forEach((fn) => fn()); cleanups.clear(); },
   };
 }
 

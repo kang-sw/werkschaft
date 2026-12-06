@@ -1,0 +1,80 @@
+/** Account-shared relay routes under /api/remote/serve/account/ (snake_case daemon wire contract). */
+export type AccountState = "none" | "unclaimed" | "enrolling" | "member";
+
+export interface AccountSubject {
+  subject_id: string;
+  ed25519_pub: string;
+  label: string;
+  kind: "host" | "device";
+  approver: boolean;
+  status: "active" | "inactive" | "revoked";
+}
+
+export interface SharedDeployView {
+  job_id: string;
+  state: "idle" | "running" | "succeeded" | "failed" | "cancelled";
+  step: string;
+  worker_name?: string;
+  oauth_url?: string;
+  worker_url?: string;
+  can_verify_only?: boolean;
+  last_probe_detail?: string;
+  error?: { step: string; code: string; message: string; accounts?: { id: string; name: string }[] };
+}
+
+export interface AccountStatusView {
+  state: AccountState;
+  account_id: string;
+  relay_url: string;
+  enrollment_id?: string;
+  sas?: string;
+  expires_at?: string;
+  subjects: AccountSubject[];
+  auth_lost: boolean;
+  last_error: string;
+}
+
+export interface AccountStatusResponse extends AccountStatusView { shared_deploy: SharedDeployView; }
+
+export interface AccountEnrollmentView {
+  enrollment_id: string;
+  expires_at: string;
+  account_id: string;
+  host_id: string;
+  host_label: string;
+  x25519_pub: string;
+  ed25519_pub: string;
+  sas: string;
+}
+
+export interface AccountLeaveResult { remote_revoked: boolean; still_active?: AccountSubject; }
+export interface AccountDeployInput { account_id?: string; host_label?: string; }
+
+export type AccountRequest = <T>(path: string, method: string, body?: unknown, signal?: AbortSignal) => Promise<T>;
+
+export class LocalAccountAPI {
+  private readonly request: AccountRequest;
+  constructor(request: AccountRequest) { this.request = request; }
+  status(signal?: AbortSignal): Promise<AccountStatusResponse> { return this.request("serve/account/status", "GET", undefined, signal); }
+  startDeploy(input: AccountDeployInput = {}, signal?: AbortSignal): Promise<{ job_id: string; state: string }> {
+    return this.request("serve/account/deploy", "POST", input, signal);
+  }
+  finishSetup(input: AccountDeployInput = {}, signal?: AbortSignal): Promise<{ job_id: string; state: string }> {
+    return this.request("serve/account/finish-setup", "POST", input, signal);
+  }
+  /** The bootstrap token is a one-way secret: it is sent once and never kept by callers. */
+  join(relay_url: string, bootstrap_token = "", signal?: AbortSignal): Promise<AccountStatusView> {
+    return this.request("serve/account/join", "POST", { relay_url, ...(bootstrap_token ? { bootstrap_token } : {}) }, signal);
+  }
+  enrollments(signal?: AbortSignal): Promise<{ enrollments: AccountEnrollmentView[] }> {
+    return this.request("serve/account/enrollments", "GET", undefined, signal);
+  }
+  approve(enrollment_id: string, sas: string, approver: boolean, signal?: AbortSignal): Promise<AccountStatusView> {
+    return this.request("serve/account/approve", "POST", { enrollment_id, sas, approver }, signal);
+  }
+  sync(signal?: AbortSignal): Promise<AccountStatusView> { return this.request("serve/account/sync", "POST", {}, signal); }
+  leave(force: boolean, signal?: AbortSignal): Promise<AccountLeaveResult> { return this.request("serve/account/leave", "POST", { force }, signal); }
+  deleteSharedWorker(confirm: string, signal?: AbortSignal): Promise<{ deleted: boolean }> {
+    return this.request("serve/account/delete-shared-worker", "POST", { confirm }, signal);
+  }
+}

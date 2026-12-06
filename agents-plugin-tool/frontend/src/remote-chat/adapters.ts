@@ -4,6 +4,7 @@ import {
   openEnvelope, openPairingHostReply, parsePairURI, sealEnvelope, validateRelayURL,
 } from "./crypto.ts";
 import type { DirectionalKeys } from "./crypto.ts";
+import { LocalAccountAPI } from "./adapters-account.ts";
 import type {
   BindingMode, CFDeployStatus, DeviceEnvelope, HostEnvelope, HostRecord,
   PairCreateResult, PairedDeviceView, ServeConfigInput, ServeHealthResult,
@@ -512,9 +513,11 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
 export class LocalRemoteAPI {
   private readonly baseURL: string;
   private readonly fetcher: typeof globalThis.fetch;
+  readonly account: LocalAccountAPI;
   constructor(options: Pick<LocalAdapterOptions, "baseURL" | "fetch"> = {}) {
     this.baseURL = options.baseURL ?? globalThis.location?.origin ?? "http://127.0.0.1";
     this.fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.account = new LocalAccountAPI((path, method, body, signal) => this.request(path, method, body, signal));
   }
   private async request<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
     return requestJSON<T>(this.fetcher, new URL("/api/remote/" + path, this.baseURL), {
