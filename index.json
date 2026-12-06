@@ -515,7 +515,17 @@
       "registered_at": "2026-12-06T10:38:34Z"
     },
     "261206-feat-companion-animgraph-montage-declarative-mixer": {
-      "registered_at": "2026-12-06T08:51:12Z"
+      "registered_at": "2026-12-06T08:51:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T13:13:26Z",
+        "impl": {
+          "branch": "impl/develop/mace-stock-colt"
+        }
+      }
     },
     "261206-feat-companion-clip-mark-animnotify-spawn": {
       "registered_at": "2026-12-06T08:18:21Z"
