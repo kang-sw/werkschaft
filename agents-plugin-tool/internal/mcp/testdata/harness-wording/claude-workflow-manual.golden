@@ -379,6 +379,8 @@ Only when the user asks (the housekeeping worktree above excepted):
   directories. An interaction or conflict goes to
   `/lead-delegate` for resolution and affected verification.
 
+Use `/lead-delegate` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean.
+
 ## Session Key
 <key>
 

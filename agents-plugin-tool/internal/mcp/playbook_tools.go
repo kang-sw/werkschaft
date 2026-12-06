@@ -49,7 +49,7 @@ func printPlaybookForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS
 			return "", "", fmt.Errorf("resolve %s: %w", wsconfig.ItemWorkflowPreferSubagent, err)
 		}
 		if enabled {
-			body += "\n\nUse `" + s.skillRef("lead-delegate") + "` for bounded investigation, diagnosis, drafting, and low-impact operational work."
+			body += "\n\nUse `" + s.skillRef("lead-delegate") + "` for bounded investigation, diagnosis, drafting, and low-impact operational work to keep the lead's context lean."
 		}
 	}
 	return body, recommendedTier, nil

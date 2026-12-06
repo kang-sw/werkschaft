@@ -60,13 +60,13 @@ func TestWorkflowPreferSubagentResetRestoresBuiltin(t *testing.T) {
 	s := NewServer(root, "test")
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900007, root, nil))
 
-	onResp := callToolOnce(t, s, 1, "config.tune", map[string]any{
+	offResp := callToolOnce(t, s, 1, "config.tune", map[string]any{
 		"session_key": key,
 		"key":         "workflow.prefer_subagent",
-		"value":       "on",
+		"value":       "off",
 	})
-	if !strings.Contains(toolText(t, onResp), "workflow.prefer_subagent: on [scope:global]") {
-		t.Fatalf("subagent on call must succeed: %s", onResp)
+	if !strings.Contains(toolText(t, offResp), "workflow.prefer_subagent: off [scope:global]") {
+		t.Fatalf("subagent off call must succeed: %s", offResp)
 	}
 
 	resetResp := callToolOnce(t, s, 2, "config.tune", map[string]any{
@@ -75,12 +75,12 @@ func TestWorkflowPreferSubagentResetRestoresBuiltin(t *testing.T) {
 		"reset":       true,
 	})
 	resetText := toolText(t, resetResp)
-	if !strings.Contains(resetText, "workflow.prefer_subagent: off [scope:builtin]") {
+	if !strings.Contains(resetText, "workflow.prefer_subagent: on [scope:builtin]") {
 		t.Fatalf("reset must report the builtin-sourced value, not a re-shadowed global write: %s", resetText)
 	}
 
 	showAfterReset := toolText(t, callToolOnce(t, s, 3, "config.list", map[string]any{}))
-	if !strings.Contains(showAfterReset, "workflow.prefer_subagent: off  [scope:builtin]") {
+	if !strings.Contains(showAfterReset, "workflow.prefer_subagent: on  [scope:builtin]") {
 		t.Fatalf("config.show must report workflow.prefer_subagent as builtin-sourced after reset: %s", showAfterReset)
 	}
 
@@ -115,11 +115,11 @@ func TestWorkflowPreferSubagentWorkflowManualPrintProductionPath(t *testing.T) {
 	s.observeHarness("test", "codex")
 	key, _ := parseLoginResponse(t, callLogin(t, s, 900006, root, nil))
 
-	offText := toolText(t, callToolOnce(t, s, 1, "playbook.read", map[string]any{
+	defaultText := toolText(t, callToolOnce(t, s, 1, "playbook.read", map[string]any{
 		"name": "lead-workflow-manual",
 	}))
-	if strings.Contains(offText, "Use `ws:lead-delegate` for bounded investigation") {
-		t.Fatalf("builtin/off workflow.prefer_subagent must not append lead-prefer-subagent:\n%s", offText)
+	if !strings.Contains(defaultText, "Use `ws:lead-delegate` for bounded investigation") {
+		t.Fatalf("builtin/on workflow.prefer_subagent must append lead-prefer-subagent:\n%s", defaultText)
 	}
 
 	onResp := callToolOnce(t, s, 2, "config.tune", map[string]any{
@@ -137,7 +137,7 @@ func TestWorkflowPreferSubagentWorkflowManualPrintProductionPath(t *testing.T) {
 	for _, want := range []string{
 		"Use `ws:lead-delegate` for bounded investigation",
 		"ws:lead-delegate",
-		"low-impact operational work",
+		"low-impact operational work to keep the lead's context lean.",
 	} {
 		if !strings.Contains(onText, want) {
 			t.Fatalf("prefer-subagent manual render missing %q:\n%s", want, onText)
