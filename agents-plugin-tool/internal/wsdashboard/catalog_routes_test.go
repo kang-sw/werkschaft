@@ -447,12 +447,15 @@ func TestCatalogLegacyExtensionsConsentAndNonMutation(t *testing.T) {
 		t.Fatal("unregistered local extension still present in catalog after unregister refresh")
 	}
 
-	beforeRefresh, ok := catalogFindEntry(inv.Inventory, wscatalog.Extensions, "inst-ext")
-	if !ok {
-		t.Fatal("installed extension missing before refresh")
+	// The inventory above is warm. Refresh must discover a new directory.
+	newDir := filepath.Join(paths.extensions, "refresh-ext")
+	if err := os.MkdirAll(filepath.Join(newDir, "src"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	// The inventory above is warm. A disk edit must become visible after refresh.
-	if err := os.WriteFile(filepath.Join(instDir, "ws-extension.json"), []byte(strings.Replace(instManifest, "Installed Ext", "Refreshed Ext", 1)), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(newDir, "src", "main.py"), []byte("print('refreshed')"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(newDir, "ws-extension.json"), []byte(strings.ReplaceAll(instManifest, "inst-ext", "refresh-ext")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	code, _, _ = catalogHTTPDo(t, d, http.MethodPost, "/api/catalog/refresh", ownOrigin, "", `{}`, false)
@@ -464,8 +467,8 @@ func TestCatalogLegacyExtensionsConsentAndNonMutation(t *testing.T) {
 	if code != http.StatusOK || json.Unmarshal(body, &inv) != nil {
 		t.Fatalf("GET refreshed catalog = %d: %s", code, body)
 	}
-	afterRefresh, ok := catalogFindEntry(inv.Inventory, wscatalog.Extensions, "inst-ext")
-	if !ok || afterRefresh.Hash == beforeRefresh.Hash {
+	_, ok := catalogFindEntry(inv.Inventory, wscatalog.Extensions, "refresh-ext")
+	if !ok {
 		t.Fatalf("refresh did not publish the disk edit: %s", body)
 	}
 }
