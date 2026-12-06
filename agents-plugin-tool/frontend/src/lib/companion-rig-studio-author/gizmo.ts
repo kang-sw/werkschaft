@@ -36,6 +36,51 @@ export interface GizmoDrag {
   /** Run the whole-document validator before accepting a released drag. */
   finish(edit: GizmoEdit): GizmoResult;
 }
+export interface CueIdentity {
+  readonly atS: number;
+  readonly opcode: string;
+  readonly target: string;
+  readonly slot: GizmoSlot;
+}
+
+function stepAtTime(document: ClipV2Document, stepIndex: number): number {
+  let atS = 0;
+  for (let i = 0; i <= stepIndex && i < document.steps.length; i++) {
+    const step = document.steps[i]!;
+    if (step[0] === "at" && typeof step[1] === "number") atS = step[1];
+  }
+  return atS;
+}
+
+export function cueIdentityOf(document: ClipV2Document, stepIndex: number, slot: GizmoSlot = "target"): CueIdentity | null {
+  const step = document.steps[stepIndex];
+  if (!step || step[0] === "at" || step[0] === "mark") return null;
+  return {
+    atS: stepAtTime(document, stepIndex),
+    opcode: String(step[0]),
+    target: typeof step[1] === "string" ? step[1] : "",
+    slot,
+  };
+}
+
+/** Resolve a cue's current step index by timestamp + (opcode, target) when indices shift. */
+export function rebindCueStep(document: ClipV2Document, identity: CueIdentity, preferredIndex?: number): number {
+  const matches = (step: readonly unknown[]) =>
+    String(step[0]) === identity.opcode && (typeof step[1] === "string" ? step[1] : "") === identity.target;
+  if (preferredIndex !== undefined && preferredIndex >= 0 && preferredIndex < document.steps.length) {
+    const preferred = document.steps[preferredIndex]!;
+    if (matches(preferred) && Math.abs(stepAtTime(document, preferredIndex) - identity.atS) <= 1e-6) {
+      return preferredIndex;
+    }
+  }
+  let curAt = 0;
+  for (let i = 0; i < document.steps.length; i++) {
+    const step = document.steps[i]!;
+    if (step[0] === "at" && typeof step[1] === "number") { curAt = step[1]; continue; }
+    if (Math.abs(curAt - identity.atS) <= 1e-6 && matches(step)) return i;
+  }
+  return -1;
+}
 
 function hasAnchor(node: unknown): boolean {
   return Array.isArray(node) && (node[0] === "pos_of" || node[0] === "uv_of" || node.some(hasAnchor));

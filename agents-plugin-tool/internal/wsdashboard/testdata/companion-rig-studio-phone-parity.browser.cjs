@@ -64,6 +64,7 @@ async function stage(page, id, clipDocument = clip) {
       await studio.goto(base + '/companion/studio?pack=' + id);
       await studio.locator('[data-deck-key="' + key + '"]').click({ timeout: 30_000 });
       await studio.waitForFunction(() => !document.getElementById('btnPlay').disabled);
+      await viewPick(studio, '#segProp button[data-prop="both"]');
       for (const time of times) {
         const lane = await studio.locator('#lane').boundingBox();
         await studio.mouse.click(lane.x + lane.width * (time / dur), lane.y + lane.height / 2);
@@ -85,17 +86,29 @@ async function stage(page, id, clipDocument = clip) {
           await studio.locator('#studioCanvas').screenshot({ path: path.join(dir, id + '-' + time.toFixed(2) + 's.png') });
         }
       }
+      const tickClipProp = async (propMode, expectLaptop, expectPhone) => {
+        await viewPick(studio, '#segProp button[data-prop="' + propMode + '"]');
+        await studio.evaluate(() => {
+          const S = window.WsCompanion._rigStudio;
+          const item = S.getSelectedItem();
+          for (let i = 0; i < 60; i++) S.stage.applyClipV2(item.v2Asset, i / 60, 1 / 60);
+        });
+        await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+        const st = await studio.evaluate(() => window.WsRigStudio.getStageDebug());
+        assert.equal(st.propsVisible['ws-colead-laptop'], expectLaptop, propMode + ' ticks laptop visibility');
+        assert.equal(st.propsVisible['ws-colead-phone'], expectPhone, propMode + ' ticks phone visibility');
+        return st;
+      };
+      // Verify phone-owning clip respects exact selector visibility table (laptop keeps phone hidden).
+      await tickClipProp('laptop', true, false);
       await viewPick(studio,'#segProp button[data-prop="laptop"]');
       await studio.locator('[data-deck-key="idle_parity_qa"]').click();
       await studio.waitForFunction(() => !!window.WsCompanion._rigStudio.getSelectedItem()?.v2Asset);
-      await studio.evaluate(() => {
-        const S = window.WsCompanion._rigStudio;
-        const item = S.getSelectedItem();
-        for (let i=0;i<60;i++) S.stage.applyClipV2(item.v2Asset, i/60, 1/60);
-      });
-      await studio.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
-      const debug = await studio.evaluate(() => window.WsRigStudio.getStageDebug());
-      assert.equal(debug.propsVisible['ws-colead-phone'], false, 'idle ticks preserve laptop-only phone visibility');
+      const debug = await tickClipProp('laptop', true, false);
+      await tickClipProp('smartphone', false, true);
+      await tickClipProp('none', false, false);
+      await tickClipProp('both', true, true);
+      await tickClipProp('laptop', true, false);
       assert.ok(Math.abs(debug.pip.camera.aspect - 240/280) < 0.0001);
       assert.ok(Number.isFinite(debug.framing.avatarSinkY));
       assert.ok(debug.framing.qa.pixelHeadroomPct > 0, 'transparent reference pass measures avatar headroom');

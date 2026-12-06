@@ -792,4 +792,76 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
   await new Promise(r => setImmediate(r));
   assert.equal(byId.get("studioBanner").hidden, false, "M5: rejected loadVrmaBuffer must surface banner instead of unhandled rejection");
   assert.match(byId.get("studioBannerMsg").textContent, /corrupt vrma/);
+
+  // Draft undo/redo priority on toolbar (#btnUndo/#btnRedo) and Ctrl/Cmd+Z, Shift+Z, Ctrl+Y without calling S.author.restore().
+  rejectNextVrma = false;
+  windowObj.WsRigStudio.redo();
+  await new Promise(r => setImmediate(r));
+  let draftLevel = 0;
+  let maxDraft = 1;
+  let draftActive = false;
+  let restoreCalls = 0;
+  let draftUndoCalls = 0;
+  let draftRedoCalls = 0;
+  const classicBeforeDraft = S.history.getDebugState().undoCount;
+  S.author = {
+    restore() { restoreCalls++; },
+    syncChrome() {},
+    flush: async () => {},
+  };
+  S.draftHistory = {
+    canUndo: () => !draftActive && draftLevel > 0,
+    canRedo: () => !draftActive && draftLevel < maxDraft,
+    isActive: () => draftActive,
+    undo() {
+      if (draftLevel <= 0) return false;
+      draftLevel--;
+      draftUndoCalls++;
+      return true;
+    },
+    redo() {
+      if (draftLevel >= maxDraft) return false;
+      draftLevel++;
+      draftRedoCalls++;
+      return true;
+    },
+  };
+  draftLevel = 1;
+  S.syncTopBar();
+  assert.equal(byId.get("btnUndo").disabled, false, "toolbar Undo enables for draft history");
+  assert.equal(byId.get("btnRedo").disabled, true);
+
+  // Active draft gesture blocks keyboard shortcuts.
+  draftActive = true;
+  assert.equal(documentObj.dispatch("keydown", { key: "z", ctrlKey: true, target: byId.get("vp") }), false);
+  assert.equal(draftUndoCalls, 0);
+  draftActive = false;
+
+  // Ctrl+Z undoes draft first without touching classic history or calling restore().
+  assert.equal(documentObj.dispatch("keydown", { key: "z", ctrlKey: true, target: byId.get("vp") }), true);
+  assert.equal(draftUndoCalls, 1);
+  assert.equal(restoreCalls, 0);
+  assert.equal(S.history.getDebugState().undoCount, classicBeforeDraft);
+  assert.equal(byId.get("btnRedo").disabled, false, "toolbar Redo enables after draft undo");
+
+  // Ctrl+Y redoes draft step, Cmd+Shift+Z redoes draft step, #btnUndo/#btnRedo trigger draft first.
+  assert.equal(documentObj.dispatch("keydown", { key: "y", ctrlKey: true, target: byId.get("vp") }), true);
+  assert.equal(draftRedoCalls, 1);
+  assert.equal(draftLevel, 1);
+  byId.get("btnUndo").click();
+  assert.equal(draftUndoCalls, 2);
+  assert.equal(draftLevel, 0);
+  assert.equal(documentObj.dispatch("keydown", { key: "Z", metaKey: true, shiftKey: true, target: byId.get("vp") }), true);
+  assert.equal(draftRedoCalls, 2);
+  assert.equal(draftLevel, 1);
+  assert.equal(restoreCalls, 0, "draft undo/redo never calls workspace restore()");
+
+  // Exhausting draft undo falls back to classic history undo and calls restore().
+  byId.get("btnUndo").click();
+  assert.equal(draftLevel, 0);
+  if (classicBeforeDraft > 0) {
+    byId.get("btnUndo").click();
+    assert.equal(S.history.getDebugState().undoCount, classicBeforeDraft - 1);
+    assert.equal(restoreCalls, 1);
+  }
 });

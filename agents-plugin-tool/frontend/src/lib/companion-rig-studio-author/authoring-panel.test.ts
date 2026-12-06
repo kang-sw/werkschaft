@@ -197,3 +197,16 @@ test("pose editing uses the exact playhead lock while selected key CRUD keeps it
   assert.equal(f.keyButton.disabled, true); f.keyButton.fire("click");
   rotation.fire("change"); assert.equal(f.calls.length, 3);
 });
+
+test("range slider pointer drag groups input ticks with beginEdit/endEdit", () => {
+  const f = fixture();
+  f.actions.beginEdit = () => f.calls.push(["beginEdit"]);
+  f.actions.endEdit = () => f.calls.push(["endEdit"]);
+  const range = f.byId("studioAuthoring-rotation-0-range");
+  range.fire("pointerdown");
+  range.value = "15"; range.fire("input");
+  range.value = "25"; range.fire("input");
+  range.fire("pointerup");
+  range.fire("change"); // Idempotent once ended.
+  assert.deepEqual(f.calls, [["beginEdit"], ["rotation", 0, 15], ["rotation", 0, 25], ["endEdit"]]);
+});

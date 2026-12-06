@@ -36,6 +36,8 @@ export interface AuthoringPanelActions {
   easing(value: string): void;
   seam(): void;
   restoreLocks?(): void;
+  beginEdit?(): void;
+  endEdit?(): void;
 }
 
 /** Literal IDs also register messages used by the authoring controller. */
@@ -184,7 +186,23 @@ export function mountAuthoringPanel(S: StudioBridge, actions: AuthoringPanelActi
         const value = input.valueAsNumber;
         invoke(() => position ? actions.position(axis, value) : actions.rotation(axis, value), true, false, true);
       };
-      listen(range, "input", () => edit(range)); listen(number, "change", () => edit(number));
+      let rangeEditing = false;
+      const endRangeEdit = () => {
+        if (!rangeEditing) return;
+        rangeEditing = false;
+        actions.endEdit?.();
+      };
+      listen(range, "pointerdown", () => {
+        if (rangeEditing || !enabled() || actions.state().readOnly) return;
+        rangeEditing = true;
+        actions.beginEdit?.();
+      });
+      listen(range, "input", () => edit(range));
+      listen(range, "change", endRangeEdit);
+      listen(range, "pointerup", endRangeEdit);
+      listen(range, "pointercancel", endRangeEdit);
+      listen(range, "blur", endRangeEdit);
+      listen(number, "change", () => edit(number));
     }
     boneSec.append(group); return group;
   };

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { validateClipV2 } from "../companion-clip-v2/validate.ts";
 import { eulerXYZ, IDENTITY } from "../companion-clip-v2/math.ts";
-import { bindGizmo, createGizmoDrag } from "./gizmo.ts";
+import { bindGizmo, createGizmoDrag, cueIdentityOf, rebindCueStep } from "./gizmo.ts";
 import type { GizmoResult } from "./gizmo.ts";
 
 function doc(step: unknown[], loop: boolean | number[] = [0, 2]) {
@@ -126,4 +126,22 @@ test("literal hips translation, invalid basis/deltas, and node-limit refusal ret
   assert.equal(result.document, bounded);
   if (!result.ok) assert.match(result.error, /64 nodes/);
   assert.equal(createGizmoDrag(doc(["look", ["rel", "head", 0, 0, 0]]), 2, "target", { rotation: IDENTITY, scale: 0 }).finish(move(1)).ok, false);
+});
+
+test("cueIdentityOf and rebindCueStep track (opcode, target) across duplicate collapse and index shifts", () => {
+  const before = validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "pose", dur: 2,
+    steps: [["at", 0], ["hips", [0, 0, 0]], ["hips", [1, 0, 0]], ["look", ["dir", 0, 0]],
+      ["ik", "hand_r", ["rel", "hips", 0, 1, 0]], ["at", 1], ["look", ["dir", 10, 0]]] })).document;
+  const hipsId = cueIdentityOf(before, 2, "target")!;
+  const ikId = cueIdentityOf(before, 4, "pole")!;
+  assert.deepEqual(hipsId, { atS: 0, opcode: "hips", target: "", slot: "target" });
+  assert.deepEqual(ikId, { atS: 0, opcode: "ik", target: "hand_r", slot: "pole" });
+  assert.equal(cueIdentityOf(before, 0), null);
+
+  const after = validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "pose", dur: 2,
+    steps: [["at", 0], ["hips", [1, 0, 0]], ["look", ["dir", 0, 0]],
+      ["ik", "hand_r", ["rel", "hips", 0, 1, 0]], ["at", 1], ["look", ["dir", 10, 0]]] })).document;
+  assert.equal(rebindCueStep(after, hipsId, 2), 1, "rebinds past look now occupying old index 2");
+  assert.equal(rebindCueStep(after, ikId, 4), 3);
+  assert.equal(rebindCueStep(after, cueIdentityOf(before, 6)!, 6), 5);
 });

@@ -594,3 +594,38 @@ test("agentless boot skips hydration on pack and persisted pageshow", async () =
   f.messages.get("pageshow")!({ persisted: true }); await tick();
   assert.equal(f.requests.filter(url => url.startsWith("/agents/")).length, 0);
 });
+
+test("Auto-Key=false duplicate drag rebinds workspace selectedStep without inspector crash and draftHistory undo/redo updates gizmo+chips", async () => {
+  const f = await fixture();
+  const gizmoSteps: [number, unknown][] = [];
+  f.S.stage!.setAuthorGizmo = (binding, target) => { if (binding) gizmoSteps.push([binding.stepIndex, target]); };
+  (f.S as unknown as { renderInspector(): void }).renderInspector = () => f.workspace.inspector();
+  const base = [["osc", .1, 1], 0, 0];
+  const document = engine.validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "hips", dur: 2, loop: [0, 2],
+    steps: [["at", 0], ["hips", ["pos_of", "hips"], { offset: [0, 0, 0] }],
+      ["hips", ["pos_of", "hips"], { offset: base }], ["look", ["dir", 0, 0]]] })).document;
+  const item = f.get();
+  item.v2Asset = recompileStudioAsset(item.v2Asset!, document);
+  item.clip = item.v2Asset.document;
+  f.state.playTime = 0;
+  f.workspace.inspector();
+  const secondCue = Array.from(f.S.ui.inspBody.querySelectorAll(".rsa-cue-title"))
+    .map(b => b as unknown as Element).find(b => b.closest(".rsa-cue")?.dataset.step === "2")!;
+  secondCue.listeners.get("click")!({});
+  f.workspace.gizmoState(true); f.workspace.gizmoMove(); f.workspace.gizmoState(false);
+
+  // Live draft collapsed hips#1; selectedStep rebound from 2 -> 1 (hips) instead of look, no crash in inspector().
+  const draft = f.workspace.getPreviewAsset!(item)!.document;
+  assert.equal(draft.steps.filter(s => s[0] === "hips").length, 1);
+  assert.equal(draft.steps[2]![0], "look");
+  assert.equal(gizmoSteps.at(-1)![0], 1);
+
+  const dh = (f.S as unknown as { draftHistory: { undo(): boolean; redo(): boolean } }).draftHistory;
+  assert.equal(dh.undo(), true);
+  assert.equal(f.workspace.getDraftPoseState!().dirty, false);
+  assert.equal((gizmoSteps.at(-1)![1] as unknown[])[0], "hips");
+  assert.deepEqual(((gizmoSteps.at(-1)![1] as unknown[])[2] as { offset: unknown }).offset, [0, 0, 0]);
+  assert.equal(dh.redo(), true);
+  assert.equal(gizmoSteps.at(-1)![0], 1);
+  assert.deepEqual(((gizmoSteps.at(-1)![1] as unknown[])[2] as { offset: unknown }).offset, ["add", base, [.1, 0, 0]]);
+});
