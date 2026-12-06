@@ -3602,6 +3602,8 @@
   "js.settings.key.dashboard.weather_provider.label": "Provedor do clima",
   "js.settings.key.exec.native_tool_removal.description": "Inicia as sessões hospedadas no painel deste harness sem as ferramentas nativas de shell e de processos em segundo plano; os comandos passam pelas ferramentas ws exec. Vale a cada novo início de processo; desative para manter as ferramentas nativas.",
   "js.settings.key.exec.native_tool_removal.label": "Substituir as ferramentas de shell nativas",
+  "js.settings.key.fs.native_tool_removal.description": "Ativado substitui as ferramentas de arquivo nativas por ws fs.* no próximo início das sessões Claude ou Pi hospedadas no painel, apenas com uma versão verificada do harness. Codex, AGY e Werk não mudam. Desativado (padrão) mantém as ferramentas nativas.",
+  "js.settings.key.fs.native_tool_removal.label": "Substituir as ferramentas de arquivo nativas",
   "js.settings.key.git.merge_size_extensions.description": "Extensões separadas por espaços que passam pela verificação de tamanho.",
   "js.settings.key.git.merge_size_extensions.label": "Extensões verificadas na mesclagem",
   "js.settings.key.git.merge_size_hard_bytes.description": "Avisa em alterações a arquivos a partir deste total de bytes (81920 = 80 KiB). Zero desativa o limite.",

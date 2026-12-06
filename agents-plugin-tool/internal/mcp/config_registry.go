@@ -471,6 +471,37 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		RequiresLeadAuthority: true,
 		ResolverBacked:        true,
 	},
+
+	{
+		Key:        wsconfig.ItemFSNativeToolRemoval,
+		WriterTool: "config.tune",
+		ResetTool:  "config.tune",
+		SelectorFields: []tuningField{
+			{
+				Name:        "harness",
+				Description: "Harness bucket the value applies to. When omitted, defaults to the current session's detected harness. Use * explicitly for every harness (all).",
+				Enum:        promptHarnessEnum,
+			},
+			{
+				Name:        "scope",
+				Description: "Storage scope. When omitted the write lands in the item's declared default scope (global).",
+				Enum:        wsconfig.ScopeSchemaEnum(),
+			},
+		},
+		ValueFields: []tuningField{{
+			Name:        "value",
+			Description: "on removes the native file tools (Claude: Read, Write, Edit, Grep, Glob, MultiEdit; Pi: its built-in file tools) of a dashboard-hosted Claude or Pi session at its next process start, in favour of the ws fs.* tools, only on a harness version verified for the removal; Codex, AGY and Werk are unaffected (Werk already uses daemon-only file tools); off (default) keeps them. Omit when reset is true.",
+			Enum:        onOffEnum,
+		}},
+		HarnessApplicable: true,
+		// Like exec removal, this hosted-process switch has no effect on an
+		// agentless server; retain the sibling visibility and lead authority.
+		NoAgentVisible: false,
+		// A lead-only knob: it changes what every hosted session of the
+		// harness can run, so a write needs a lead session_key.
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+	},
 	{
 		Key:        wsconfig.ItemAgentQuotaContinuation,
 		WriterTool: "config.tune",

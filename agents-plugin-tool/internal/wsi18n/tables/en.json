@@ -3602,6 +3602,8 @@
   "js.settings.key.dashboard.weather_provider.label": "Weather provider",
   "js.settings.key.exec.native_tool_removal.description": "Start dashboard-hosted sessions of this harness without their native shell and background process tools; they run commands through the ws exec tools instead. Applies at each new process start; turn off to keep the native tools.",
   "js.settings.key.exec.native_tool_removal.label": "Replace native shell tools",
+  "js.settings.key.fs.native_tool_removal.description": "On removes native file tools from dashboard-hosted Claude or Pi sessions at their next process start, only on a verified harness version, in favour of ws fs.* tools. Codex, AGY and Werk are unaffected. Off (default) keeps native tools.",
+  "js.settings.key.fs.native_tool_removal.label": "Replace native file tools",
   "js.settings.key.git.merge_size_extensions.description": "Space-separated extensions checked by the merge size guard.",
   "js.settings.key.git.merge_size_extensions.label": "Merge size extensions",
   "js.settings.key.git.merge_size_hard_bytes.description": "Warn on changes to files at or above this many bytes (81920 = 80 KiB). Zero disables the limit.",
