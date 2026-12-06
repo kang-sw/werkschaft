@@ -149,7 +149,7 @@ func newStallRig(t *testing.T, timeout, retries int, settings map[string]string)
 		}
 	}
 	h.startAt("http://127.0.0.1:1")
-	r.id = h.lead(BackendAgy, LeadOptions{}).ID
+	r.id = h.lead(BackendAgy, LeadOptions{PermissionMode: "default"}).ID
 	f.replyID = r.id
 	r.boundary = r.clock.Now()
 	h.send(r.id, "work")

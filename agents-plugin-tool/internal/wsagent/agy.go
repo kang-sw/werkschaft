@@ -114,7 +114,7 @@ func (b AgyBackend) registration() (string, BackendRegistration) {
 		},
 		Profiles: []BuiltinProfileRegistration{
 			agentWorkerBuiltinProfile(BackendAgy, nil),
-			leadBuiltinProfile(LeadProfileAgy, BackendAgy, ""),
+			leadBuiltinProfile(LeadProfileAgy, BackendAgy, "bypass"),
 		},
 	}
 }

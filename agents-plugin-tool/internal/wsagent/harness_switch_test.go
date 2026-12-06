@@ -1089,7 +1089,7 @@ func TestSwitchHarnessPermission1838(t *testing.T) {
 		}
 
 		// 3. Builtin idle codex (proc==nil -> sourceLevel "") -> claude (workdir-write): companion refused 403; HTTP allowed.
-		stIdleCodex := env.createLead(BackendCodex, LeadOptions{})
+		stIdleCodex := env.createLead(BackendCodex, LeadOptions{PermissionMode: "read-only"})
 		wsIdleCodex := env.diskRecord(stIdleCodex.ID).WSKey
 		err := env.runner.SwitchCompanionHarness(context.Background(), wsIdleCodex, HarnessSwitchSpec{Backend: BackendClaude})
 		var re *requestError
@@ -1101,9 +1101,11 @@ func TestSwitchHarnessPermission1838(t *testing.T) {
 		}
 
 		// 4. Builtin live codex (workspace-write -> workdir-write) -> claude (workdir-write): equal rank, companion allowed.
-		stLiveCodex := env.createLead(BackendCodex, LeadOptions{})
+		stLiveCodex := env.createLead(BackendCodex, LeadOptions{PermissionMode: "workspace-write"})
 		env.sendAndSettle(stLiveCodex.ID, "live codex", env.codex, "codex-live-1")
 		cLive := env.runner.resident(stLiveCodex.ID)
+		// Model a persisted legacy session whose native mode was never selected.
+		cLive.do(func() { cLive.update(func(rec *Record) { rec.PermissionMode = "" }) })
 		cLive.do(func() { cLive.setStatus(func() { cLive.activeMode = "read-only" }) })
 		wsLive := env.diskRecord(stLiveCodex.ID).WSKey
 		err = env.runner.SwitchCompanionHarness(context.Background(), wsLive, HarnessSwitchSpec{Backend: BackendClaude})
@@ -1116,7 +1118,7 @@ func TestSwitchHarnessPermission1838(t *testing.T) {
 		}
 
 		// 5. Builtin agy ("" unresolved) -> claude (workdir-write): companion refused 403; HTTP allowed.
-		stAgy := env.createLead(BackendAgy, LeadOptions{})
+		stAgy := env.createLead(BackendAgy, LeadOptions{PermissionMode: "default"})
 		wsAgy := env.diskRecord(stAgy.ID).WSKey
 		err = env.runner.SwitchCompanionHarness(context.Background(), wsAgy, HarnessSwitchSpec{Backend: BackendClaude})
 		if !errors.As(err, &re) || re.status != http.StatusForbidden {

@@ -331,13 +331,14 @@ type SupportHarness struct {
 	Available bool   `json:"available"`
 	// Error is why the harness is unavailable, or why its model listing
 	// failed.
-	Error           string        `json:"error,omitempty"`
-	Models          []ModelChoice `json:"models"`
-	Efforts         []string      `json:"efforts"`
-	Lead            bool          `json:"lead,omitempty"`
-	PermissionModes []string      `json:"permission_modes,omitempty"`
-	ModelProviders  []string      `json:"model_providers,omitempty"`
-	ModelNotice     string        `json:"model_notice,omitempty"`
+	Error                 string        `json:"error,omitempty"`
+	Models                []ModelChoice `json:"models"`
+	Efforts               []string      `json:"efforts"`
+	Lead                  bool          `json:"lead,omitempty"`
+	PermissionModes       []string      `json:"permission_modes,omitempty"`
+	DefaultPermissionMode string        `json:"default_permission_mode,omitempty"`
+	ModelProviders        []string      `json:"model_providers,omitempty"`
+	ModelNotice           string        `json:"model_notice,omitempty"`
 	// PermissionLevels advertises lead/settings selection only, not workers.
 	PermissionLevels []PermissionLevel `json:"permission_levels,omitempty"`
 	// DashboardControl advertises support for per-session dashboard_control_access
@@ -717,6 +718,14 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 		h.PermissionLevels = s.leadPermissionLevels(name)
 		h.Available, h.Error = supportBackendAvailability(name, reg.Backend)
 		hs = append(hs, h)
+	}
+	for i := range hs {
+		reg := s.opts.Runner.opts.Backends[hs[i].Harness]
+		for _, profile := range reg.Profiles {
+			if profile.Name == reg.LeadProfile {
+				hs[i].DefaultPermissionMode = profile.Definition.PermissionMode
+			}
+		}
 	}
 	leadPending := s.listChoices(ctx, hs)
 	pickers, pending := s.pickers(seen)

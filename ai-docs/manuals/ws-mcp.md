@@ -1236,7 +1236,7 @@ For `harness: "werk"`, supply a `model` ID for the selected provider. The
 (Sign in with ChatGPT) or a configured `local/<name>` (see [Provider
 credential store](#provider-credential-store)). Omit `effort` to use the
 built-in profile's unset reasoning effort. The default permission mode is
-`workspace-write`; `read-only` and `full-access` are also supported.
+`full-access`; `read-only` and `workspace-write` are also supported.
 Werk's `default` isolation loads the normal skill roots. `isolated` uses
 only enabled bundled skills, including on reopen. The daemon mints the
 lead key at the canonical root and binds the tool session to the werk

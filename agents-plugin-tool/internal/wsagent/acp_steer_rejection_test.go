@@ -256,7 +256,7 @@ func TestAgyLeadSteerRejected32603RequeuesForNextIdleTurn(t *testing.T) {
 func TestAgyLeadSteerHeldWhilePermissionPending(t *testing.T) {
 	h, f := newAgyLeadHarness(t)
 	h.startAt("http://127.0.0.1:1")
-	id := h.lead(BackendAgy, LeadOptions{}).ID
+	id := h.lead(BackendAgy, LeadOptions{PermissionMode: "default"}).ID
 	f.replyID = id
 	inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, id))
 
