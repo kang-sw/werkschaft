@@ -204,8 +204,19 @@
       }
     }).finally(function () { remoteBindingBusy.delete(id); });
   }
+  function rcVisibleModal() {
+    if (doc.querySelectorAll) {
+      var nodes = doc.querySelectorAll('dialog[open], [aria-modal="true"]:not([hidden])');
+      for (var i = 0; i < nodes.length; i++) {
+        if (!nodes[i].closest || !nodes[i].closest("[hidden]")) return nodes[i];
+      }
+      return null;
+    }
+    var node = doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])');
+    return node && (!node.closest || !node.closest("[hidden]")) ? node : null;
+  }
   function rcEscape() {
-    if (!rcDrawer || rcDrawer.hidden || doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return false;
+    if (!rcDrawer || rcDrawer.hidden || rcVisibleModal()) return false;
     rcSetOpen(false);
     return true;
   }

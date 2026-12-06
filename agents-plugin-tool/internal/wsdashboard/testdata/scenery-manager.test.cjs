@@ -208,7 +208,8 @@ test('passive rail hover cards do not yield scenery, while interactive popovers 
     parts.forEach(part=>matchesSimple(el,part));
     return parts.length === 1 && matchesSimple(el,parts[0]);
   }
-  f.doc.querySelector = selector => cards.find(el => selector.split(',').some(clause => matchesClause(el,clause))) || null;
+  f.doc.querySelectorAll = selector => cards.filter(el => selector.split(',').some(clause => matchesClause(el,clause)));
+  f.doc.querySelector = selector => f.doc.querySelectorAll(selector)[0] || null;
   f.win.WsSceneryManager = f.manager;
   const ent={f:{rid:'r1'}};
   const bridge=require('../assets/dashboard-scenery-manager.js').bindShell({
@@ -223,6 +224,15 @@ test('passive rail hover cards do not yield scenery, while interactive popovers 
   cards=[{tag:'div',classes:['rpop'],hidden:true}]; bridge.yieldOverlay(ent);
   assert.equal(f.manager.diagnostics().portalYielded,false);
   assert.equal(f.portal().hidden,false);
+  const scrim={tag:'div',classes:['d-jank-scrim'],hidden:true};
+  const modal={tag:'div',classes:['d-jank-modal'],hidden:false,ariaModal:'true',
+    closest:selector => selector === '[hidden]' && scrim.hidden ? scrim : null};
+  cards=[modal]; bridge.yieldOverlay(ent);
+  assert.equal(f.manager.diagnostics().portalYielded,false,'a modal inside a hidden scrim is inactive');
+  scrim.hidden=false; bridge.yieldOverlay(ent);
+  assert.equal(f.manager.diagnostics().portalYielded,true,'an opened modal yields scenery');
+  scrim.hidden=true; bridge.yieldOverlay(ent);
+  assert.equal(f.manager.diagnostics().portalYielded,false,'rehiding the scrim releases scenery');
   cards=[]; bridge.yieldOverlay(ent);
   assert.equal(f.manager.diagnostics().portalYielded,false);
   assert.equal(f.portal().hidden,false);
