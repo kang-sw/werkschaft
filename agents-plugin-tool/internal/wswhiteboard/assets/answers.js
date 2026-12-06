@@ -42,10 +42,14 @@
         groups[v].ids.push(String(c.id));
       });
       var out = lines.map(function (l) { return l.ids ? ids(l.ids) + "=" + l.v : l.text; });
+      var topicOut = [], byTopic = Object.create(null);
       (topics || []).forEach(function (t) {
         var note = (t.note || "").trim();
-        if (note) out.push("[" + t.topic + "]^" + esc(note));
+        if (!note) return;
+        if (Object.prototype.hasOwnProperty.call(byTopic, t.topic)) topicOut[byTopic[t.topic]].note += "\n" + note;
+        else { byTopic[t.topic] = topicOut.length; topicOut.push({ topic: t.topic, note: note }); }
       });
+      topicOut.forEach(function (t) { out.push("[" + t.topic + "]^" + esc(t.note)); });
       return out.length ? "<wb:answers>\n" + out.join("\n") + "\n</wb:answers>" : "";
     }
     return { block: block };

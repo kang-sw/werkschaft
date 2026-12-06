@@ -1,0 +1,184 @@
+{
+  "stateMachine": "state-machine.js",
+  "clips_v2": {
+    "actions": [
+      {
+        "description": "여유롭게 쉬는 유휴 루프",
+        "duration_s": 5,
+        "expose": false,
+        "key": "idle_relaxed",
+        "loop": true
+      },
+      {
+        "description": "메일/알림 시 폰 잠깐 확인",
+        "duration_s": 3.04,
+        "expose": false,
+        "key": "phone_glance",
+        "loop": true
+      },
+      {
+        "description": "유휴 시 커피 한 모금",
+        "duration_s": 7.2,
+        "expose": false,
+        "key": "coffee_sip",
+        "loop": false
+      },
+      {
+        "description": "가산 끄덕임 (턴 완료·경청)",
+        "duration_s": 1.38,
+        "expose": false,
+        "key": "head_nod",
+        "loop": false
+      },
+      {
+        "description": "가산 고개 절레절레 (에러)",
+        "duration_s": 1.56,
+        "expose": false,
+        "key": "head_shake",
+        "loop": false
+      },
+      {
+        "description": "드래그 시 대롱대롱",
+        "duration_s": 4,
+        "expose": false,
+        "key": "dangle",
+        "loop": true
+      },
+      {
+        "description": "깊이 꾸벅꾸벅 조는 루프",
+        "duration_s": 6.9,
+        "expose": false,
+        "key": "sleepy_deep",
+        "loop": true
+      },
+      {
+        "description": "졸다 화들짝 깨기",
+        "duration_s": 4.8,
+        "expose": false,
+        "key": "sleepy_startle",
+        "loop": false
+      },
+      {
+        "description": "노트북 고민 6구간 몽타주 마스터 (왼쪽 찡긋·왼쪽 위 허공·시선 튐·고쳐앉기·오른쪽 위·화면 가까이, 24초 루프)",
+        "duration_s": 24,
+        "expose": false,
+        "key": "laptop_thinking",
+        "loop": true
+      },
+      {
+        "description": "살짝 찡그리며 뺨 옆에서 탁! 탁! 두 번 박수 (여기 봐!)",
+        "duration_s": 2.05,
+        "expose": false,
+        "key": "clap_attention",
+        "loop": false
+      },
+      {
+        "description": "세션 전환 시 빠르게 허리 숙여 노트북 교체 후 바깥쪽으로 호를 그리며 들어올렸다 부드럽게 바로 세워 안착 (swap_laptop 마크 포함)",
+        "duration_s": 1.12,
+        "expose": false,
+        "key": "laptop_swap",
+        "loop": false
+      }
+    ],
+    "sentinels": {
+      "idle": {
+        "description": "",
+        "duration_s": 4,
+        "expose": false,
+        "key": "idle",
+        "loop": true
+      },
+      "laptop_work": {
+        "description": "",
+        "duration_s": 2.4,
+        "expose": false,
+        "key": "laptop_work",
+        "loop": true
+      },
+      "phone_hold": {
+        "key": "phone_hold",
+        "description": "",
+        "duration_s": 1.64,
+        "expose": false,
+        "loop": false
+      },
+      "phone_typing": {
+        "description": "",
+        "duration_s": 2.5,
+        "expose": false,
+        "key": "phone_typing",
+        "loop": true
+      },
+      "phone_putdown": {
+        "key": "phone_putdown",
+        "description": "",
+        "duration_s": 1.38,
+        "expose": false,
+        "loop": false
+      },
+      "knock_startle": {
+        "description": "",
+        "duration_s": 1.65,
+        "expose": false,
+        "key": "knock_startle",
+        "loop": false
+      },
+      "wakeup_jolt": {
+        "description": "",
+        "duration_s": 2.15,
+        "expose": false,
+        "key": "wakeup_jolt",
+        "loop": false
+      },
+      "sleepy": {
+        "description": "",
+        "duration_s": 7.662,
+        "expose": false,
+        "key": "sleepy",
+        "loop": true
+      },
+      "dizzy": {
+        "description": "",
+        "duration_s": 3.2,
+        "expose": false,
+        "key": "dizzy",
+        "loop": true
+      },
+      "dizzy_shake": {
+        "description": "",
+        "duration_s": 0.36,
+        "expose": false,
+        "key": "dizzy_shake",
+        "loop": false
+      },
+      "dizzy_recover": {
+        "description": "",
+        "duration_s": 0.39,
+        "expose": false,
+        "key": "dizzy_recover",
+        "loop": false
+      },
+      "annoyed_tap": {
+        "description": "너 안 돼 살랑살랑 손가락 흔들기!",
+        "duration_s": 1.85,
+        "expose": false,
+        "key": "annoyed_tap",
+        "loop": false
+      },
+      "phone_browse": {
+        "description": "폰을 한 손으로 쥐고 화면을 보는 자세",
+        "duration_s": 2,
+        "expose": false,
+        "key": "phone_browse",
+        "loop": true
+      },
+      "phone_facedown_merong": {
+        "description": "폰 내려두고 살짝 찡긋하다 살랑 미소",
+        "duration_s": 2.45,
+        "expose": false,
+        "key": "phone_facedown_merong",
+        "loop": false
+      }
+    }
+  }
+}

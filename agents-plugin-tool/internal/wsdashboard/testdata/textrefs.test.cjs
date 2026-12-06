@@ -376,6 +376,8 @@ function buildComposerFixture() {
     mentions: [],
     chipList: () => [],
     topicNotes: () => [],
+    topicNoteEntries: () => [],
+    wireTopicNotes: xs => xs || [],
     validCloseRequests: x => Array.isArray(x) ? x : [],
     validMentions: x => Array.isArray(x) ? x : [],
     validPicks: x => Array.isArray(x) ? x : [],

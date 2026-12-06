@@ -445,7 +445,14 @@
     if (selection && !selection.isCollapsed) return;
     if (down && (Math.abs(e.clientX - down.x) > 5 || Math.abs(e.clientY - down.y) > 5)) return;
     if (cap.getAttribute("data-wsc-kind") === "topic-note") {
-      if (!cap.hasAttribute("data-wb-nav")) focusTopicNote(cap.getAttribute("data-wsc-key"));
+      if (!cap.hasAttribute("data-wb-nav")) {
+        var noteKey = "";
+        try {
+          var capPayload = JSON.parse(cap.getAttribute("data-wsc-payload") || "{}");
+          noteKey = (capPayload && capPayload.noteKey) || "";
+        } catch (err) {}
+        focusTopicNote(noteKey || cap.getAttribute("data-wsc-key"));
+      }
       return;
     }
     if (cap.getAttribute("data-wsc-kind") !== "mention") return;

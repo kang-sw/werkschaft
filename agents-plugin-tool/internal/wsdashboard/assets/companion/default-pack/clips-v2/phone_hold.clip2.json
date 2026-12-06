@@ -1,0 +1,87 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "phone_hold",
+  "mask": "touched",
+  "dur": 1.64,
+  "fade": [0.22, "hold"],
+  "steps": [
+    ["at", 0],
+    ["prop", "phone", ["attach", "laptop#keyboard"], {
+      "show": true,
+      "rot_of": "desk#surface",
+      "rot": [90, 0, 0],
+      "offset": [0.22, -0.11, 0]
+    }],
+    ["blend", "std:fx/breath-calm", {"id": "breath", "mode": "add"}],
+    ["blend", "std:hand/open", {"id": "hand_l_open", "side": "left", "w": 0.85}],
+    ["blend", "std:hand/open", {"id": "hand_r_open", "side": "right", "w": 0.85}],
+    ["pose", {
+      "leftLowerArm": [147.23657084837998, -82.30267074426366, 127.09858269929217],
+      "rightLowerArm": [156.47633898937605, 84.23061485546029, -140.62526934124656],
+      "leftHand": [50.841896551389226, 6.37509709306891, 0.9788406826312024],
+      "rightHand": [56.71890783934396, 17.87751857828965, -3.2549546602434933],
+      "leftThumbDistal": [4.036330936589334, -0.0013960323473568498, 6.702279390828783]
+    }],
+    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {
+      "tip": "index",
+      "solver": "desk_reach",
+      "rot_of": "laptop#keyboard",
+      "rot": [-28.064, 3.192, 4.861],
+      "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]
+    }],
+    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {
+      "tip": "index",
+      "solver": "desk_reach",
+      "rot_of": "laptop#keyboard",
+      "rot": [-18, -8, 6],
+      "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]
+    }],
+    ["reflex", "blink", "auto"],
+    ["reflex", "saccade", "auto"],
+    ["at", 0.12],
+    ["blend_off", "hand_l_open", {"dur": 0.36, "ease": "ease_in_out"}],
+    ["ik", "hand_l", ["rel", "chest", 0.22, -0.16, 0.24], {
+      "rot_of": "desk#surface",
+      "rot": [5, -85, 22],
+      "pole": ["rel", "shoulder_l", 0.25, -0.25, -0.45],
+      "arc": [0, 0.05, 0],
+      "dur": 0.44,
+      "ease": "ease_out"
+    }],
+    ["pose", {
+      "leftThumbMetacarpal": [10.2, 8.6, -13.8],
+      "leftThumbProximal": [-14, 7.4, 3.7],
+      "leftThumbDistal": [0.2, 16.6, -0.5],
+      "leftIndexProximal": [0, 4, -24],
+      "leftIndexIntermediate": [0.1, 0.1, -4.4],
+      "leftIndexDistal": [-5.9, -6.3, 10.2],
+      "leftMiddleProximal": [0, 2, -26],
+      "leftMiddleIntermediate": [0, 0, -3.1],
+      "leftMiddleDistal": [0, 0, -8.9],
+      "leftRingProximal": [0, 0, -28],
+      "leftRingIntermediate": [-11.3, -5.6, 3],
+      "leftRingDistal": [0, 0, -34],
+      "leftLittleProximal": [0, -2, -24.8],
+      "leftLittleIntermediate": [0.7, -3.9, -22.9],
+      "leftLittleDistal": [0, 0, -34]
+    }, {"dur": 0.42}],
+    ["ik", "head", ["pos_of", "phone#screen"], {"split": 0.56, "dur": 0.48}],
+    ["look", ["lerp", ["pos_of", "head"], ["pos_of", "phone#screen"], 3.5], {"w": 0.85, "dur": 0.42}],
+    ["at", 0.58],
+    ["mark", "grab"],
+    ["prop", "phone", ["attach", "palm_l"], {
+      "show": true,
+      "offset": [-0.005, 0.045, 0.038],
+      "rot": [0, 0, 38]
+    }],
+    ["ik", "hand_l", ["rel", "chest", 0.055, 0.14, 0.27], {
+      "rot_of": "desk#surface",
+      "rot": [119, 131, 8],
+      "pole": ["rel", "shoulder_l", 0.07, -0.08, -0.27],
+      "arc": [0.02, 0.04, -0.03],
+      "dur": 0.96,
+      "ease": "ease_in_out"
+    }],
+    ["expr", "relaxed", 0.28, {"dur": 0.48}]
+  ]
+}

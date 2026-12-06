@@ -128,7 +128,7 @@ func (d *Daemon) handleCompanionStateMachine(w http.ResponseWriter, r *http.Requ
 		if ok {
 			// Studio keys its smoke report on these bytes: the pack rev also
 			// moves on clip and pack.json saves that leave the script alone.
-			w.Header().Set(companionScriptDigestHeader, companionScriptDigest(data))
+			w.Header().Set(companionScriptDigestHeader, companionServedScriptDigest(pack, data))
 		}
 		return data, ok
 	})
@@ -142,6 +142,9 @@ const companionScriptDigestHeader = "X-Companion-Script-Digest"
 func companionServedScript(pack *companionPack) ([]byte, bool) {
 	if pack == nil || pack.info.StateMachine == nil {
 		return nil, false
+	}
+	if pack.info.StateMachine.Inherited && companionInheritsBase(pack) {
+		return companionBase().script, true
 	}
 	data, ok := pack.assets[pack.info.StateMachine.Path]
 	return data, ok

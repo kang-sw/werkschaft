@@ -30,10 +30,11 @@ var companionStateMachineName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0
 // Bytes > 0 means the last-good script is still served and the stage still
 // runs it; Error with Bytes == 0 means no script is served.
 type companionStateMachineInfo struct {
-	Path    string `json:"path"`
-	Bytes   int    `json:"bytes"`
-	Missing bool   `json:"missing,omitempty"`
-	Error   string `json:"error,omitempty"`
+	Inherited bool   `json:"inherited,omitempty"`
+	Path      string `json:"path"`
+	Bytes     int    `json:"bytes"`
+	Missing   bool   `json:"missing,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 func validCompanionStateMachineFile(name string) bool {

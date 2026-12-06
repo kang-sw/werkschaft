@@ -3,8 +3,11 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdo"
 )
 
 func TestDoTracePolicy(t *testing.T) {
@@ -130,5 +133,79 @@ func TestDoTraceRetainsBulkTextConfigWarnings(t *testing.T) {
 	}
 	if got := doWarningSummary(response{}, "acme.limit: 3 [scope:builtin] warning: ordinary user data"); got != "" {
 		t.Fatalf("unrelated payload classified: %s", got)
+	}
+}
+
+// Exercise the host diagnostic boundary with the actual carrier formats, then
+// discard the result just as an orchestration script can.
+func TestDoTraceDiagnosticCarriers(t *testing.T) {
+	for _, payload := range []string{
+		`{"delivered":["ok"],"failed":[{"to":"missing","error":"no recipient"}]}`,
+		`{"sync":{"wikiWarnings":["wiki unavailable"]}}`,
+		"committed\nwarnings:\n  - unmatched follow-up\n  - another warning",
+		"routed\nWarnings:\n  - route fallback",
+		"compacted\nsummary warnings: summary unavailable",
+	} {
+		for _, structured := range []bool{false, true} {
+			if structured && !strings.HasPrefix(payload, "{") {
+				continue
+			}
+			resp, body := response{}, payload
+			if structured {
+				var value any
+				if err := json.Unmarshal([]byte(payload), &value); err != nil {
+					t.Fatal(err)
+				}
+				resp.Result = map[string]any{"structuredContent": value}
+				body = "ordinary output"
+			}
+			warning := doWarningSummary(resp, body)
+			if warning == "" {
+				t.Fatalf("lost diagnostics: %s", payload)
+			}
+			for _, trace := range []bool{false, true} {
+				result := wsdo.Run(context.Background(), wsdo.RunOptions{
+					Code: "ws.carrier(); return 1;", Trace: trace, ToolPaths: []string{"carrier"},
+					Invoke: func(context.Context, wsdo.CallRequest) wsdo.CallResult {
+						return wsdo.CallResult{Value: body, Summary: warning, HasWarning: warning != ""}
+					},
+				})
+				if result.Err != nil || !strings.Contains(result.Formatted, "--- trace (") {
+					t.Fatalf("lost trace: %+v", result)
+				}
+			}
+		}
+	}
+	for _, payload := range []string{
+		`{"failed":[],"sync":{"wikiWarnings":[]}}`,
+		`{"value":{"failed":["ordinary user data"],"sync":{"wikiWarnings":["user data"]}}}`,
+		"warnings:", "Warnings:\n- none\n\nAgenda:\n- ordinary", "Warnings:\nordinary text\n - unrelated bullet", "summary warnings:",
+	} {
+		if got := doWarningSummary(response{}, payload); got != "" {
+			t.Fatalf("false warning %q: %s", payload, got)
+		}
+	}
+}
+
+func TestDoTraceRetainsMailboxPartialFailure(t *testing.T) {
+	f := newFanOutFixture(t)
+	breakWorktreeScope(t, f.root)
+	for _, format := range []string{"", "json", "text"} {
+		for _, flag := range []any{nil, false} {
+			formatArg := ""
+			if format != "" {
+				formatArg = fmt.Sprintf(",format:%q", format)
+			}
+			args := map[string]any{"session_key": f.workerKey,
+				"code": fmt.Sprintf("ws.mailbox.send({to:[%q,'alice@worktree'],content:'partial'%s}); return 'sent';", f.daveAddr, formatArg)}
+			if flag != nil {
+				args["trace"] = flag
+			}
+			resp := f.sender.callTool(context.Background(), doRequest(json.RawMessage("1"), "do", args, nil))
+			text := doResponseText(resp)
+			if responseIsError(resp) || !strings.Contains(text, "--- trace (") || !strings.Contains(text, "alice@worktree") {
+				t.Fatalf("format=%q trace=%v: %s", format, flag, text)
+			}
+		}
 	}
 }

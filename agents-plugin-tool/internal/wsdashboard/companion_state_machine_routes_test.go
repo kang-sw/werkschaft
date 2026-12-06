@@ -173,8 +173,8 @@ func TestCompanionStateMachineScriptRoute(t *testing.T) {
 	}
 	plain := newCompanionClipFixture(t, "")
 	_ = plain.rev(t)
-	if w := companionTestRequest(plain.d, plain.cookie, "GET", path, ""); w.Code != http.StatusNotFound {
-		t.Fatalf("script-less GET: %d", w.Code)
+	if w := companionTestRequest(plain.d, plain.cookie, "GET", path, ""); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), companionBase().script) {
+		t.Fatalf("inherited script GET: %d", w.Code)
 	}
 }
 

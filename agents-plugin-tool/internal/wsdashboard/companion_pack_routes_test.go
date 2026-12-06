@@ -80,8 +80,10 @@ func TestCompanionPackHTTP(t *testing.T) {
 	if rev == "" {
 		t.Fatal("local pack missing")
 	}
-	if w := companionTestRequest(d, cookie, "GET", base+"/one/pack.json", ""); w.Body.String() != string(manifest) {
-		t.Fatalf("manifest body changed: %s", w.Body)
+	if w := companionTestRequest(d, cookie, "GET", base+"/one/pack.json", ""); w.Code != 200 {
+		t.Fatalf("manifest: %d %s", w.Code, w.Body)
+	} else {
+		companionAssertLocalManifestFields(t, w.Body.Bytes(), manifest)
 	}
 	// Retired embedded default pack is gone (404).
 	if w := companionTestRequest(d, cookie, "GET", base+"/default/pack.json", ""); w.Code != 404 {

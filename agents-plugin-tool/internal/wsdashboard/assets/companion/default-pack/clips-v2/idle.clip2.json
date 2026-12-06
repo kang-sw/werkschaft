@@ -1,0 +1,55 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "idle",
+  "mask": "touched",
+  "dur": 4,
+  "fade": [0.3, 0.3],
+  "loop": true,
+  "steps": [
+    ["at", 0],
+    ["blend", "std:fx/breath-calm", {"mode": "add", "w": 0.75}],
+    ["blend", "std:hand/open", {"w": 0.85}],
+    ["hips", [
+      ["osc", 0.003, 0.25],
+      ["osc", 0.0012, 0.25, 0.25],
+      0
+    ], [
+      0,
+      ["osc", 0.5, 0.25],
+      ["osc", 0.35, 0.25, 0.25]
+    ]],
+    ["pose", {
+      "spine": [2.2, -0.3, 0.4],
+      "chest": [1.8, 0.3, -0.4],
+      "leftUpperLeg": [0, 2.5, 1.2],
+      "rightUpperLeg": [0, -2.5, -1.2],
+      "leftLowerArm": [147.23657084837998, -82.30267074426366, 127.09858269929217],
+      "rightLowerArm": [156.47633898937605, 84.23061485546029, -140.62526934124656],
+      "leftHand": [50.841896551389226, 6.37509709306891, 0.9788406826312024],
+      "rightHand": [56.71890783934396, 17.87751857828965, -3.2549546602434933],
+      "leftThumbDistal": [4.036330936589334, -0.0013960323473568498, 6.702279390828783]
+    }],
+    ["bone", "upperChest", ["add", 0.6, ["osc", 0.3, 0.25, 0.14]], 0, 0],
+    ["bone", "leftShoulder", 0, 0, ["add", -1.8, ["osc", 0.25, 0.25, 0.12]]],
+    ["bone", "rightShoulder", 0, 0, ["add", 1.8, ["osc", -0.25, 0.25, 0.12]]],
+    ["bone", "neck", ["add", 1.8, ["osc", 0.3, 0.25, 0.28]], 0, 0],
+    ["bone", "head", ["add", 0.8, ["osc", 0.6, 0.25, 0.34]], ["add", 0.8, ["osc", 0.9, 0.25, 0.1]], ["add", 1.0, ["osc", 0.45, 0.25, 0.2]]],
+    ["ik", "hand_l", ["rel", "laptop#keyboard", 0.075, 0.032, 0.02], {
+      "tip": "index",
+      "solver": "desk_reach",
+      "rot_of": "laptop#keyboard",
+      "rot": [-28.064, 3.192, 4.861],
+      "pole": ["rel", "shoulder_l", 0.14, -0.22, 0.12]
+    }],
+    ["ik", "hand_r", ["rel", "laptop#keyboard", -0.075, 0.032, 0.02], {
+      "tip": "index",
+      "solver": "desk_reach",
+      "rot_of": "laptop#keyboard",
+      "rot": [-18, -8, 6],
+      "pole": ["rel", "shoulder_r", -0.14, -0.22, 0.12]
+    }],
+    ["expr", "relaxed", 0.15],
+    ["reflex", "blink", "auto"],
+    ["reflex", "saccade", "auto"]
+  ]
+}

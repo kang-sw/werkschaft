@@ -243,7 +243,8 @@ class El {
   const composerSlice = source.slice(source.indexOf('  // --- composer:'), source.indexOf('  function selectionNote('));
   const refsSlice = source.slice(source.indexOf('  function addPanelMention('), source.indexOf('  function addTicketMention('));
   const topicNotesMatch = source.match(/\n  function topicNotes\([\s\S]*?\n  \}\n/);
-  assert(topicNotesMatch, 'topicNotes function found');
+  const topicNoteEntriesMatch = source.match(/\n  function topicNoteEntries\([\s\S]*?\n  \}\n/);
+  assert(topicNotesMatch && topicNoteEntriesMatch, 'topicNotes helpers found');
 
   const strip = new El('div');
   strip.className = 'cchips';
@@ -283,7 +284,7 @@ class El {
     TextEncoder,
     wsT: k => k,
     cimgs: null,
-    window: { WsBoardNotes: { get: key => key === "item:44" ? { text: noteEl.value } : null, topics: () => [{ topic: "Plan", note: topicNoteEl.value }] }, WsCapsules: { attach() {}, navTarget: capCtx.WsCapsules.navTarget, topicTarget: capCtx.WsCapsules.topicTarget } },
+    window: { WsBoardNotes: { get: key => key === "item:44" ? { text: noteEl.value } : null, topics: () => [{ topic: "Plan", note: topicNoteEl.value }], entries: () => [{ key: "item:44", kind: "item", topic: "", id: "44", text: noteEl.value }, { key: "topic:Plan", kind: "topic", topic: "Plan", id: "", text: topicNoteEl.value }] }, WsCapsules: { attach() {}, navTarget: capCtx.WsCapsules.navTarget, topicTarget: capCtx.WsCapsules.topicTarget } },
     $: id => (id === 'cchips' ? strip : id === 'ctext' ? ctextEl : null),
     q: (s, el) => el.querySelectorAll(s),
     region: () => true,
@@ -297,7 +298,7 @@ class El {
     markComposerLayoutDirty() {},
     refreshDraftHeight() {},
   });
-  vm.runInContext(composerSlice + refsSlice + topicNotesMatch[0] + '\nfunction selectionNote() {}', context);
+  vm.runInContext(composerSlice + refsSlice + topicNotesMatch[0] + topicNoteEntriesMatch[0] + '\nfunction selectionNote() {}', context);
 
   // Raw names that resemble DOM IDs must still be encoded by the fallback helper.
   assert.equal(context.mentionNav({ topic: 'A' }).topic, 'topic-41');

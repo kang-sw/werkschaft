@@ -39,7 +39,7 @@ func panelHeaderRowsState(t *testing.T) *State {
 }
 
 // TestPanelHeaderRowsBrowser verifies the Option A title-first 2-row panel
-// header layout in Chromium across wide (1280px) and narrow (360–420px) widths in
+// header layout and pencil-before-chevron controls in Chromium across wide (1280px) and narrow (360–420px) widths in
 // light and dark themes, including dashboard docked-pane styling.
 func TestPanelHeaderRowsBrowser(t *testing.T) {
 	if testing.Short() {
