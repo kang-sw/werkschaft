@@ -215,8 +215,8 @@ func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
 	if !strings.Contains(row1, `data-asks="1 2"`) || !strings.Contains(row1, `class="qbn"`) {
 		t.Fatalf("initial sessone rail row lacks data-asks or qbn:\n%s", row1)
 	}
-	if !strings.Contains(shellHTML, `class="chip policy"`) {
-		t.Fatalf("initial shell lacks rail header policy chip")
+	if head, _, _ := strings.Cut(shellHTML, `<div class="rlist"`); strings.Contains(head, `class="chip policy"`) {
+		t.Fatalf("initial shell retains the removed rail header policy chip")
 	}
 
 	// Hold policy (1, also testing zero-padded DOM data-id "01"), check (2), and ack (3); repeat set on 1 is idempotent.
