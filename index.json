@@ -506,7 +506,14 @@
       }
     },
     "261206-feat-shader-pack-v1-core-live-reload-and-midwater-v3": {
-      "registered_at": "2026-12-06T02:38:34Z"
+      "registered_at": "2026-12-06T02:38:34Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T04:30:45Z"
+      }
     },
     "261206-feat-unified-three-tier-marketplace-and-asset-packs": {
       "registered_at": "2026-12-06T03:37:20Z"
