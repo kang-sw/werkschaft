@@ -41,40 +41,54 @@
       channel.close(); channel = null;
     }
   }
-  function eventJSON(e) {
-    try {
-      var value = JSON.parse(e.data);
-      return value && typeof value === "object" && !Array.isArray(value) ? value : null;
-    } catch (_) { return null; }
-  }
+  var retry = null, retryDelay = 1000, reconnect = false;
   function reconcileStream() {
     if (!acquired || !snapshot || snapshot.devFolders <= 0) {
-      if (stream) { stream.close(); stream = null; }
+      if (retry !== null) { W.clearTimeout(retry); retry = null; }
+      var previous = stream; stream = null;
+      if (previous) previous.close();
+      retryDelay = 1000; reconnect = false;
       return;
     }
-    if (stream || !W || !W.EventSource) return;
-    var source = new W.EventSource("/api/scenery/packs/events"), reconnect = false;
+    if (stream || retry !== null || !W || !W.WebSocket) return;
+    var source;
+    function drop() {
+      if (source && stream !== source) return;
+      stream = null;
+      if (source) source.close();
+      reconnect = true;
+      retry = W.setTimeout(function () { retry = null; reconcileStream(); }, retryDelay);
+      retryDelay = Math.min(30000, retryDelay * 2);
+    }
+    try {
+      source = new W.WebSocket((W.location.protocol === "https:" ? "wss://" : "ws://") + W.location.host + "/api/scenery/packs/events");
+    } catch (_) { drop(); return; }
     stream = source;
-    source.addEventListener("scenery-pack", function (e) {
+    source.onmessage = function (e) {
       if (stream !== source) return;
-      var event = eventJSON(e);
-      if (!event) return;
-      snapshot.packs.forEach(function (entry) {
-        if (entry.id === event.id) { entry.rev = event.rev; entry.layer = event.layer; }
-      });
-      notify({type:"revision", event:event});
-    });
-    source.addEventListener("scenery-pack-error", function (e) {
-      if (stream !== source) return;
-      var event = eventJSON(e);
-      if (event) notify({type:"error", event:event});
-    });
-    source.addEventListener("scenery-pack-catalog", function (e) {
-      if (stream === source && eventJSON(e)) backgroundRefresh();
-    });
-    source.onerror = function () { if (stream === source) reconnect = true; };
+      var message;
+      try { message = JSON.parse(e.data); } catch (_) { return; }
+      if (!message || typeof message.event !== "string") return;
+      if (message.event === "ping") {
+        try { source.send('{"event":"pong"}'); } catch (_) { drop(); }
+        return;
+      }
+      var event = message.data;
+      if (!event || typeof event !== "object" || Array.isArray(event)) return;
+      if (message.event === "scenery-pack") {
+        snapshot.packs.forEach(function (entry) {
+          if (entry.id === event.id) { entry.rev = event.rev; entry.layer = event.layer; }
+        });
+        notify({type:"revision", event:event});
+      } else if (message.event === "scenery-pack-error") {
+        notify({type:"error", event:event});
+      } else if (message.event === "scenery-pack-catalog") backgroundRefresh();
+    };
+    source.onerror = source.onclose = drop;
     source.onopen = function () {
-      if (stream === source && reconnect) { reconnect = false; backgroundRefresh(); }
+      if (stream !== source) return;
+      retryDelay = 1000;
+      if (reconnect) { reconnect = false; backgroundRefresh(); }
     };
   }
   function responseOK(response, id, moved) {

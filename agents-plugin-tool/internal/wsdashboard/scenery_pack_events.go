@@ -198,35 +198,48 @@ func (d *Daemon) handleSceneryPackEvents(w http.ResponseWriter, r *http.Request)
 		sceneryWriteError(w, 405, "method not allowed")
 		return
 	}
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	upgrade := wsUpgrade(r)
+	if upgrade && !wsOriginAllowed(r) {
+		http.Error(w, "cross-origin stream refused", http.StatusForbidden)
+		return
+	}
+	flusher, canFlush := w.(http.Flusher)
+	_, canHijack := w.(http.Hijacker)
+	if (upgrade && !canHijack) || (!upgrade && !canFlush) {
 		sceneryWriteError(w, 500, "streaming unsupported")
 		return
 	}
 	events, release := d.sceneryPacks.subscribeScenery(d.companionOptions(), d.stop)
 	defer release()
-	sink := newSSESink(w, r, flusher)
-	defer func() { _ = sink.rc.SetWriteDeadline(time.Time{}) }()
-	interval := d.keepAlive
-	if interval <= 0 {
-		interval = 15 * time.Second
-	}
-	keepAlive := time.NewTicker(interval)
-	defer keepAlive.Stop()
-	for {
-		select {
-		case <-sink.gone():
-			return
-		case <-d.stop:
-			return
-		case <-keepAlive.C:
-			if sink.keepAlive() != nil {
+	run := func(sink streamSink) {
+		interval := d.keepAlive
+		if interval <= 0 {
+			interval = 15 * time.Second
+		}
+		keepAlive := time.NewTicker(interval)
+		defer keepAlive.Stop()
+		for {
+			select {
+			case <-sink.gone():
 				return
-			}
-		case event, ok := <-events:
-			if !ok || sink.event(event.name, event.data) != nil || sink.flush() != nil {
+			case <-d.stop:
 				return
+			case <-keepAlive.C:
+				if sink.keepAlive() != nil {
+					return
+				}
+			case event, ok := <-events:
+				if !ok || sink.event(event.name, event.data) != nil || sink.flush() != nil {
+					return
+				}
 			}
 		}
 	}
+	if upgrade {
+		d.serveWebSocket(w, r, run)
+		return
+	}
+	sink := newSSESink(w, r, flusher)
+	defer func() { _ = sink.rc.SetWriteDeadline(time.Time{}) }()
+	run(sink)
 }

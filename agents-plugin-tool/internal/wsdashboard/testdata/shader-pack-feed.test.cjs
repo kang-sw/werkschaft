@@ -27,6 +27,7 @@ function response(body, status = 200) {
     blob:async () => ({body})};
 }
 function boot(options = {}) {
+  const timers = new Map();
   const calls = [], streams = [], channels = [], decoded = [], revoked = [], images = [];
   let current = catalog();
   let handler = async url => {
@@ -37,11 +38,14 @@ function boot(options = {}) {
   };
   const w = {
     fetch:(url, init) => { calls.push({url, init}); return handler(url, init); },
-    EventSource:class {
-      constructor(url) { this.url = url; this.events = new Map(); this.closed = false; streams.push(this); }
-      addEventListener(name, fn) { this.events.set(name, fn); }
-      emit(name, value) { this.raw(name, JSON.stringify(value)); }
-      raw(name, data) { this.events.get(name)({data}); }
+    location:{protocol:options.protocol || "http:", host:"localhost:1234"},
+    setTimeout:(fn, delay) => { const id = {}; timers.set(id, {fn, delay}); return id; },
+    clearTimeout:id => timers.delete(id),
+    WebSocket:class {
+      constructor(url) { this.url = url; this.sent = []; this.closed = false; streams.push(this); }
+      send(value) { this.sent.push(JSON.parse(value)); }
+      emit(name, value = null) { this.raw(name, JSON.stringify(value)); }
+      raw(name, data) { let value; try { value = JSON.parse(data); } catch (_) { this.onmessage({data}); return; } this.onmessage({data:JSON.stringify({event:name, data:value})}); }
       close() { this.closed = true; }
     },
     BroadcastChannel:class {
@@ -65,7 +69,7 @@ function boot(options = {}) {
   w.top = w;
   const module = {exports:{}};
   vm.runInNewContext(code, {window:w, module});
-  return {w, feed:w.WsShaderPackFeed, module, calls, streams, channels, decoded, revoked, images,
+  return {timers, retry:() => { const [id, timer] = timers.entries().next().value; timers.delete(id); timer.fn(); return timer.delay; }, w, feed:w.WsShaderPackFeed, module, calls, streams, channels, decoded, revoked, images,
     setCatalog:value => { current = value; }, setHandler:value => { handler = value; },
     catalogCalls:() => calls.filter(call => call.url === catalogPath).length};
 }
@@ -225,12 +229,12 @@ test('catalog failures propagate on refresh, stay lazy-safe, and permit a later 
   assert.ok(h.feed.catalog());
 });
 
-test('SSE requires Dev folders and an acquire; release, refreshed catalog and stale callbacks respect lifetime', async () => {
+test('WebSocket requires Dev folders and an acquire; release, refreshed catalog and stale callbacks respect lifetime', async () => {
   const h = boot(), off = h.feed.subscribe(() => {});
   await h.feed.refresh(); assert.equal(h.streams.length, 0);
   const release = h.feed.acquire(); assert.equal(h.streams.length, 0);
   h.setCatalog(catalog(1)); await h.feed.refresh();
-  assert.equal(h.streams.length, 1); assert.equal(h.streams[0].url, '/api/scenery/packs/events');
+  assert.equal(h.streams.length, 1); assert.equal(h.streams[0].url, 'ws://localhost:1234/api/scenery/packs/events');
   const extra = h.feed.acquire(); release(); release(); assert.equal(h.streams[0].closed, false);
   extra(); extra(); assert.equal(h.streams[0].closed, true);
   h.streams[0].emit('scenery-pack-catalog', {rev:'stale'});
@@ -278,9 +282,12 @@ test('an open after errors refreshes once to catch missed revisions without refr
   const h = boot(); h.setCatalog(catalog(1));
   const release = h.feed.acquire(); await settle();
   const s = h.streams[0]; s.onopen(); await settle(); assert.equal(h.catalogCalls(), 1);
-  s.onerror(); s.onerror(); s.onopen(); s.onopen();
+  s.emit("ping"); assert.deepEqual(s.sent, [{event:"pong"}]);
+  s.onerror(); s.onclose(); assert.equal(h.timers.size, 1);
+  assert.equal(h.retry(), 1000);
+  h.streams[1].onopen(); h.streams[1].onopen();
   await settle(); assert.equal(h.catalogCalls(), 2);
-  s.onerror(); release(); s.onopen(); await settle(); assert.equal(h.catalogCalls(), 2);
+  h.streams[1].onclose(); release(); assert.equal(h.timers.size, 0); s.onopen(); await settle(); assert.equal(h.catalogCalls(), 2);
 });
 
 test('public refresh broadcasts, receiving tabs refresh without rebroadcast, and zero owners close channels', async () => {
@@ -307,4 +314,15 @@ test('throwing listeners are isolated and repeated callbacks have independent, i
   await h.feed.refresh(); assert.equal(count, 2);
   one(); one(); await h.feed.refresh(); assert.equal(count, 3);
   two(); bad(); assert.equal(h.channels[0].closed, true);
+});
+
+test('secure page uses wss and retries back off until open; no folders cancel pending retry', async () => {
+ const h = boot({protocol:'https:'}); h.setCatalog(catalog(1));
+ const release = h.feed.acquire(); await settle();
+ assert.equal(h.streams[0].url, 'wss://localhost:1234/api/scenery/packs/events');
+ h.streams[0].onclose(); assert.equal(h.retry(), 1000);
+ h.streams[1].onclose(); assert.equal(h.retry(), 2000);
+ h.streams[2].onclose();
+ h.setCatalog(catalog(0)); await h.feed.refresh();
+ assert.equal(h.timers.size, 0); release();
 });

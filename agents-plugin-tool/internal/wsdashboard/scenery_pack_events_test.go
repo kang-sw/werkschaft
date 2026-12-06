@@ -358,3 +358,55 @@ func TestSceneryPackInvalidIDEventKeepsServingID(t *testing.T) {
 		t.Fatal("invalid id discarded last-good bytes")
 	}
 }
+
+func TestSceneryPackEventsWebSocket(t *testing.T) {
+	d := authFixture(t)
+	_, opts, dir := sceneryTestDev(t)
+	d.config = &ConfigBackend{Options: opts}
+	d.keepAlive = time.Minute
+	d.sceneryPacks.devTick = func() (<-chan time.Time, func()) { return nil, func() {} }
+	mux := http.NewServeMux()
+	d.registerSceneryPackRoutes(mux)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	path := sceneryPacksRoute + "/events"
+	if code := handshake(t, server.URL, path, strings.TrimPrefix(server.URL, "http://"), map[string]string{"Origin": "https://foreign.example"}); code != http.StatusForbidden {
+		t.Fatalf("foreign Origin: %d", code)
+	}
+	client := openWS(t, server.URL, path, server.URL, true)
+	next := func(name string) sseEvent {
+		t.Helper()
+		timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+		defer timer.Stop()
+		select {
+		case event := <-client.events:
+			if event.name != name {
+				t.Fatalf("wanted %s, got %+v", name, event)
+			}
+			return event
+		case <-timer.C:
+			t.Fatalf("waiting for %s", name)
+		}
+		return sseEvent{}
+	}
+	next("scenery-pack-catalog")
+	sceneryTestRegister(t, &d.sceneryPacks, opts, dir)
+	next("scenery-pack-catalog")
+	if err := os.WriteFile(filepath.Join(dir, "main.glsl"), []byte("// websocket revision\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d.sceneryPacks.rebuildDev(opts, dir)
+	event := next("scenery-pack")
+	var payload struct{ ID, Rev string }
+	if json.Unmarshal([]byte(event.data), &payload) != nil || payload.ID != "sample" || payload.Rev == "" {
+		t.Fatalf("revision frame: %s", event.data)
+	}
+	next("scenery-pack-catalog")
+	client.conn.Close()
+	wstestutil.Wait(t, "WebSocket releases scenery subscriber and poller", func() (bool, string) {
+		d.sceneryPacks.events.mu.Lock()
+		defer d.sceneryPacks.events.mu.Unlock()
+		h := &d.sceneryPacks.events
+		return len(h.subscribers) == 0 && h.run == nil, fmt.Sprintf("subscribers=%d run=%p", len(h.subscribers), h.run)
+	})
+}
