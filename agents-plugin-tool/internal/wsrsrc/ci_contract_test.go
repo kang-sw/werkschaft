@@ -911,7 +911,8 @@ func TestBumpWSVersionWritesLF(t *testing.T) {
 	}
 }
 
-func TestCIDesktopChangeDetection(t *testing.T) {
+func readDesktopDetectionScript(t *testing.T) (string, string) {
+	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash unavailable")
@@ -929,15 +930,59 @@ func TestCIDesktopChangeDetection(t *testing.T) {
 		t.Fatal("detection script missing")
 	}
 	script, _, _ := strings.Cut(tail, "\n  desktop:")
+	return bash, script
+}
+
+func TestCIDesktopChangeDetection(t *testing.T) {
+	bash, script := readDesktopDetectionScript(t)
 	dir := t.TempDir()
-	git := "#!/bin/bash\ncase \"$1\" in\nfetch) exit \"$FETCH_STATUS\";;\nmerge-base) exit \"$MERGE_STATUS\";;\ndiff) printf '%s\\n' \"$CHANGED\"; exit \"$DIFF_STATUS\";;\n*) exit 99;;\nesac\n"
+	git := `#!/bin/bash
+quotepath=true
+while [ "${1:-}" = -c ]; do
+  if [ "${2:-}" = core.quotePath=false ]; then quotepath=false; fi
+  shift 2
+done
+case "$1" in
+fetch) exit "$FETCH_STATUS";;
+merge-base) exit "$MERGE_STATUS";;
+diff)
+  shift
+  nul=false
+  for arg in "$@"; do
+    if [ "$arg" = -z ]; then nul=true; fi
+  done
+  if [ "$DIFF_STATUS" -ne 0 ]; then
+    exit "$DIFF_STATUS"
+  fi
+  if [ -n "$CHANGED" ]; then
+    while IFS= read -r item; do
+      if [ "$nul" = true ]; then
+        printf '%s\0' "$item"
+      elif [ "$quotepath" = true ] && printf '%s' "$item" | LC_ALL=C grep -q '[^ -~]'; then
+        printf '"quoted-%s"\n' "$item"
+      elif printf '%s' "$item" | grep -q '["\	\\]'; then
+        printf '"quoted-%s"\n' "$item"
+      else
+        printf '%s\n' "$item"
+      fi
+    done <<< "$CHANGED"
+  fi
+  exit 0;;
+*) exit 99;;
+esac
+`
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(git), 0755); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct{ name, event, force, changed, fetch, merge, diff, want string }{
 		{"manual unchanged", "workflow_dispatch", "false", "", "0", "0", "0", "false"},
 		{"manual go only", "workflow_dispatch", "false", "agents-plugin-tool/internal/foo.go", "0", "0", "0", "false"},
+		{"manual go quoted only", "workflow_dispatch", "false", "agents-plugin-tool/internal/a\t\"b.go", "0", "0", "0", "false"},
 		{"manual desktop", "workflow_dispatch", "false", "agents-plugin-tool/desktop/native/speech/src/lib.rs", "0", "0", "0", "true"},
+		{"manual non-ascii desktop", "workflow_dispatch", "false", "agents-plugin-tool/desktop/한글.txt", "0", "0", "0", "true"},
+		{"manual quote desktop", "workflow_dispatch", "false", "agents-plugin-tool/desktop/a\"b.txt", "0", "0", "0", "true"},
+		{"manual tab desktop", "workflow_dispatch", "false", "agents-plugin-tool/desktop/a\tb.txt", "0", "0", "0", "true"},
+		{"manual mixed second desktop", "workflow_dispatch", "false", "agents-plugin-tool/internal/foo.go\nagents-plugin-tool/desktop/a\"b.txt", "0", "0", "0", "true"},
 		{"manual workflow", "workflow_dispatch", "false", ".github/workflows/ws-mcp-ci.yml", "0", "0", "0", "true"},
 		{"manual electron build", "workflow_dispatch", "false", ".github/workflows/werkschaft-tauri-build.yml", "0", "0", "0", "true"},
 		{"forced", "workflow_dispatch", "true", "", "0", "0", "0", "true"},

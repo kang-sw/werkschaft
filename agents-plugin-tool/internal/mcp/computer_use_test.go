@@ -4,12 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wscomputeruse"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdo"
 )
 
 type computerUseTestHost struct {
@@ -166,3 +172,118 @@ func TestComputerUseTrustedSnapshotAndCatalog(t *testing.T) {
 
 const wsconfigComputerUsePath = "computer_use.gotto_hando_path"
 const wsconfigComputerUseMirror = "computer_use.gotto_hando_mirror_url"
+
+type realComputerUseHost struct {
+	mgr                  *wscomputeruse.Manager
+	bin, work, state, cache string
+}
+
+func (h *realComputerUseHost) ComputerUseAccessRefusal(string) string { return "" }
+func (h *realComputerUseHost) RunComputerUse(ctx context.Context, conv string, args []string, codeMode bool) (wscomputeruse.Result, error) {
+	return h.mgr.Run(ctx, wscomputeruse.Request{
+		ConversationID: conv,
+		Args:           args,
+		CodeMode:       codeMode,
+		BinaryPath:     h.bin,
+		WorkDir:        h.work,
+		StateRoot:      h.state,
+		CacheRoot:      h.cache,
+	})
+}
+
+func buildFakeGottoHando(t *testing.T, argsLog string) string {
+	t.Helper()
+	dir := t.TempDir()
+	src := `package main
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println("gotto-hando 0.2.1")
+		return
+	}
+	if logPath := os.Getenv("FAKE_HANDO_ARGS"); logPath != "" {
+		_ = os.WriteFile(logPath, []byte(strings.Join(os.Args[1:], "\n")), 0o600)
+	}
+	fmt.Println("qinfo ok")
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module fakehando\n\ngo 1.22\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "gotto-hando")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build fake gotto-hando: %v\n%s", err, out)
+	}
+	t.Setenv("FAKE_HANDO_ARGS", argsLog)
+	return bin
+}
+
+func TestDoComputerUseClampsDefaultTimeoutAndRefusesLowBudget(t *testing.T) {
+	argsLog := filepath.Join(t.TempDir(), "args.txt")
+	bin := buildFakeGottoHando(t, argsLog)
+	stateRoot, cacheRoot := t.TempDir(), t.TempDir()
+
+	t.Run("default-soft-deadline-clamps-300s", func(t *testing.T) {
+		s, key, _, reader := computerUseTestServer(t, true)
+		reader.Set(wsagent.Record{ReplyID: s.conversation, Lead: true, Backend: wsagent.BackendClaude, ComputerUseAccess: true})
+		s.computerUse = &realComputerUseHost{mgr: wscomputeruse.NewManager(), bin: bin, work: s.root, state: stateRoot, cache: cacheRoot}
+
+		resp := runDo(t, s, key, `return ws.computer_use({args:["local", "qinfo"]});`)
+		if resp.Error != nil || responseIsError(resp) {
+			t.Fatalf("unexpected error: %+v", resp)
+		}
+		text := doResponseText(resp)
+		if !strings.Contains(text, "timeout clamped to") || !strings.Contains(text, "remaining ws/do budget") {
+			t.Fatalf("expected budget clamp notice, got: %s", text)
+		}
+		rawArgs, err := os.ReadFile(argsLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
+		var timeoutVal string
+		for i := 0; i+1 < len(lines); i++ {
+			if lines[i] == "--timeout" {
+				timeoutVal = lines[i+1]
+			}
+		}
+		if timeoutVal == "" {
+			t.Fatalf("missing --timeout in spawned args: %v", lines)
+		}
+		d, err := time.ParseDuration(timeoutVal)
+		if err != nil || d <= 0 || d > 95*time.Second {
+			t.Fatalf("expected clamped timeout <= 95s, got %q (%v)", timeoutVal, err)
+		}
+	})
+
+	t.Run("low-budget-refuses-before-spawning", func(t *testing.T) {
+		_ = os.Remove(argsLog)
+		s, key, _, reader := computerUseTestServer(t, true)
+		reader.Set(wsagent.Record{ReplyID: s.conversation, Lead: true, Backend: wsagent.BackendClaude, ComputerUseAccess: true})
+		s.computerUse = &realComputerUseHost{mgr: wscomputeruse.NewManager(), bin: bin, work: s.root, state: stateRoot, cache: cacheRoot}
+		s.doLimits = wsdo.Limits{SoftDeadline: 19 * time.Second}
+
+		resp := runDo(t, s, key, `return ws.computer_use({args:["local", "qinfo"]});`)
+		if resp.Error == nil && !responseIsError(resp) {
+			t.Fatalf("expected refusal when remaining ws/do budget < 5s after 15s reserve, got: %+v", resp)
+		}
+		if !strings.Contains(doResponseText(resp), "below 5s after 15s cleanup reserve") {
+			t.Fatalf("unexpected refusal text: %s", doResponseText(resp))
+		}
+		if _, err := os.Stat(argsLog); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected binary not to spawn on budget refusal, stat err=%v", err)
+		}
+	})
+}

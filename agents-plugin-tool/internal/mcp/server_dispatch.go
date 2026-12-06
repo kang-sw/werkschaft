@@ -351,6 +351,11 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	}
 	switch params.Name {
 	case computerUseTool:
+		if opts.doInner && opts.inner != nil && opts.inner.HasBudget {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, opts.inner.RemainingBudget)
+			defer cancel()
+		}
 		return s.handleComputerUse(ctx, req.ID, params.Arguments, opts.doInner)
 	case "do":
 		return s.handleDo(ctx, req.ID, params.Arguments, params.Meta, callerKey, caller, callerFound)

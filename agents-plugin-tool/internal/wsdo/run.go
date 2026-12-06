@@ -548,6 +548,10 @@ func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
 	} else {
 		s.mainCalls++
 	}
+	remainingBudget := max(0, s.l.SoftDeadline-s.elapsedLocked())
+	if cleanup {
+		remainingBudget = max(0, s.l.CleanupGrace-(s.elapsedLocked()-s.cleanupStart))
+	}
 	s.mu.Unlock()
 	step := len(b.result.Trace) + 1
 	start := s.l.Now()
@@ -555,7 +559,7 @@ func (b *hostBridge) call(path string, call goja.FunctionCall) goja.Value {
 	if b.invoke == nil {
 		res.Err = errors.New("tool dispatcher unavailable")
 	} else {
-		res = b.invoke(invokeCtx, CallRequest{Path: path, Args: args, Line: line, Step: step, Finally: cleanup, PauseTimer: s.pause, ResumeTimer: s.resume})
+		res = b.invoke(invokeCtx, CallRequest{Path: path, Args: args, Line: line, Step: step, Finally: cleanup, HasBudget: true, RemainingBudget: remainingBudget, PauseTimer: s.pause, ResumeTimer: s.resume})
 	}
 	duration := max(0, s.l.Now().Sub(start).Milliseconds())
 	entry := TraceEntry{Step: step, Line: line, Tool: path, OK: res.Err == nil, Finally: cleanup, DurationMS: duration, Summary: res.Summary}
