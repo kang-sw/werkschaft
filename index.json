@@ -573,7 +573,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-06T09:13:06Z"
+        "touched_at": "2026-12-06T09:13:25Z",
+        "impl": {
+          "branch": "impl/develop/trout-tulip-arson"
+        }
       }
     },
     "261206-feat-ws-doc-go-struct-return-type-codegen": {
