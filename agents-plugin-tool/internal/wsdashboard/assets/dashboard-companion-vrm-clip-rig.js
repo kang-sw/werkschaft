@@ -211,7 +211,6 @@
       const canonical = options.getPropRestWorld?.(name);
       if (canonical) return { position: canonical.pos, rotation: canonical.quat };
       const object = name === "coffee" ? (replaying ? cup || replayCup : cupModel()) : propObject(name);
-      if (object && !restWorld.has(object)) restWorld.set(object, transform(object));
       return restWorld.get(object) || transform(object);
     }
     function restoreProp(object) {
@@ -224,6 +223,7 @@
       object.updateWorldMatrix(false, true);
       object.userData.wsClipOwned = false;
       propBaselines.delete(object);
+      restWorld.delete(object);
     }
 
     function prop(target, weight, owners) {
@@ -231,6 +231,8 @@
         ? (replaying ? cup || replayCup : cupModel()) : propObject(target.name);
       if (!object) return;
       const phone = target.name === "phone" || target.name === "smartphone";
+      // Capture lazily at the first write, including replay and lazy coffee creation.
+      if (!restWorld.has(object)) restWorld.set(object, transform(object));
       stagedProps.add(object);
       // Explicit hidden channels also own placement until release.
       if (!replaying) object.userData.wsClipOwned = true;
@@ -464,10 +466,6 @@
         signalValues = config.signals;
         phases = C.vrmCoLeadPose?.phasesFor?.(baseTargets);
         propObjects = options.getProps?.() || [];
-        // Snapshot before evaluate, replay, or live prop staging can mutate them.
-        for (const object of propObjects) if (!propBaselines.has(object)) restWorld.set(object, transform(object));
-        const coffee = cup || replayCup;
-        if (!restWorld.has(coffee)) restWorld.set(coffee, transform(coffee));
         stagedProps.clear();
         clipOwnsPhone = false;
         headLook = undefined;
