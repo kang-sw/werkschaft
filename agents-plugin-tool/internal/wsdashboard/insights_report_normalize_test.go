@@ -1,0 +1,174 @@
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func TestInsightsEditorialSoftNormalization(t *testing.T) {
+	pack := insightsEvidencePack{Snapshot: reportTestDocument().Snapshot}
+	for i := 0; i < 30; i++ {
+		pack.Evidence = append(pack.Evidence, insightsEvidence{ID: strings.Repeat("e", i+1), Quote: "authentic", SourceRef: strings.Repeat("한", 1100)})
+	}
+	pack.Evidence = append([]insightsEvidence{{}, pack.Evidence[0]}, pack.Evidence...)
+	e := editorialFixture(pack)
+	s := e.Sections[4]
+	s.Summary = insightsPassage{Text: "Keep 'fabricated' observation", Cites: []string{"", "missing", "e", "e"}}
+	s.Loop = []insightsPassage{{Text: "misplaced"}}
+	s.Underused = s.Items
+	it := &s.Items[0]
+	it.Title.Text = strings.Repeat("한", 200)
+	it.Body.Text = strings.Repeat("글", 1800)
+	it.Code = &insightsPassage{Text: "misplaced"}
+	it.Quote = &insightsEditorialQuote{Text: "fabricated", EvidenceID: "e"}
+	it.Figures = nil
+	for i := 0; i < 7; i++ {
+		it.Figures = append(it.Figures, insightsReportFigure{MetricKey: "metrics.sessions", Label: "최근 7일 'private quote' 도구 오류율"})
+	}
+	it.Figures = append([]insightsReportFigure{{MetricKey: "unknown"}}, it.Figures...)
+	for i := 0; i < 30; i++ {
+		it.Body.Cites = append(it.Body.Cites, strings.Repeat("e", i+1))
+	}
+	for len(s.Items) < 10 {
+		s.Items = append(s.Items, *it)
+	}
+	e.Sections = []insightsEditorialSection{s, e.Sections[0], s, {ID: "99", Summary: insightsPassage{Text: "invalid"}}}
+	raw := editorialJSON(t, e)
+	raw = strings.Replace(raw, `"sections":`, `"unknown":true,"sections":`, 1)
+	normalized, err := decodeInsightsEditorial("preface\n```json\n"+raw+"\n``` trailing", pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(normalized.Sections) != 2 || normalized.Sections[0].ID != "01" || normalized.Sections[1].ID != "05" {
+		t.Fatal(normalized)
+	}
+	section := normalized.Sections[1]
+	item := section.Items[0]
+	if len(section.Items) != 8 || len(section.Loop) != 0 || len(section.Underused) != 0 || item.Code != nil || item.Quote != nil || len(item.Figures) != 4 || len(item.Body.Cites) != 12 || utf8.RuneCountInString(item.Title.Text) != 160 || utf8.RuneCountInString(item.Body.Text) != 1600 {
+		t.Fatalf("limits: %+v", item)
+	}
+	if strings.Contains(section.Summary.Text, "fabricated") || len(section.Summary.Warnings) == 0 || strings.Contains(item.Figures[0].Label, "private") || !strings.Contains(item.Figures[0].Label, "7") {
+		t.Fatal(section)
+	}
+	before, _ := json.Marshal(normalized)
+	if err := normalized.validate(pack); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := json.Marshal(normalized)
+	if string(before) != string(after) {
+		t.Fatal("not idempotent")
+	}
+	doc := reportTestDocument()
+	doc.SchemaVersion = 2
+	doc.Editorial = normalized
+	doc.Evidence = pack.Evidence
+	doc.Generation = &insightsReportGeneration{Harness: "codex", Model: "test"}
+	doc.Figures = []insightsReportFigure{{MetricKey: "unknown"}, {MetricKey: "metrics.sessions", Label: "최근 7일 오류율"}}
+	html, _, _, err := renderInsightsReport(doc, insightsReportPrivacy{}, nil)
+	if err != nil || !strings.Contains(string(html), "d-ir-number-warning") || strings.Contains(string(html), "fabricated") {
+		t.Fatalf("render: %v", err)
+	}
+	if len(normalizeInsightsEvidence(pack.Evidence)) != 24 {
+		t.Fatal("evidence cap")
+	}
+}
+
+func TestInsightsEditorialUTF8ReplyBounds(t *testing.T) {
+	for _, size := range []int{70000, insightsEditorialReplyBytes} {
+		raw := `{"sections":[{"id":"07","summary":{"text":"` + strings.Repeat("한", 22000) + `"}}]}`
+		raw += strings.Repeat(" ", size-len(raw))
+		if _, err := decodeInsightsEditorial(raw, insightsEvidencePack{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, raw := range []string{"", "{", "null", `{}`, `{"sections":[]}`, `{"sections":[{"id":"99"}]}`, strings.Repeat(" ", insightsEditorialReplyBytes+1)} {
+		if _, err := decodeInsightsEditorial(raw, insightsEvidencePack{}); err == nil {
+			t.Fatal("accepted invalid reply")
+		}
+	}
+}
+
+func TestInsightsReportFatalGuardsRemain(t *testing.T) {
+	if validInsightsReportRuntime([]byte("</ScRiPt>")) {
+		t.Fatal("script guard")
+	}
+	for _, raw := range []string{"<html></html>", `<script data-report-private>{bad}</script>`} {
+		if _, err := shareableInsightsReport([]byte(raw)); err == nil {
+			t.Fatal("privacy failed open")
+		}
+	}
+	doc := reportTestDocument()
+	if _, _, _, err := renderInsightsReport(doc, insightsReportPrivacy{}, []byte(strings.Repeat(" ", insightsReportMaxBytes))); err == nil {
+		t.Fatal("HTML cap")
+	}
+}
+
+func TestInsightsEditorialQuoteCrossingLimit(t *testing.T) {
+	pack := insightsEvidencePack{Evidence: []insightsEvidence{{ID: "e", Quote: "private authentic quotation"}}}
+	e := insightsEditorial{Sections: []insightsEditorialSection{{ID: "02", Summary: insightsPassage{Text: strings.Repeat("x", 1590) + " 'private authentic quotation'", Cites: []string{"e"}}}}}
+	if err := normalizeInsightsEditorial(&e, pack); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(e.Sections[0].Summary.Text, "private") {
+		t.Fatal("partial private quotation retained")
+	}
+	if _, err := decodeInsightsEditorial(`{"sections":[{"id":"01","items":[{}]}]}`, pack); err == nil {
+		t.Fatal("empty content accepted")
+	}
+}
+
+func TestInsightsEditorialOverlappingQuotes(t *testing.T) {
+	for _, text := range []string{`'alpha “beta”'`, `“x 'secret” leaked text'`, strings.Repeat("x", 1590) + `'prefix "inner" suffix'`, `'secret' ` + strings.Repeat("x", 1580) + `'secret'`} {
+		pack := insightsEvidencePack{Evidence: []insightsEvidence{{ID: "e", Quote: `prefix "inner" suffix secret” leaked text secret`}}}
+		e := insightsEditorial{Sections: []insightsEditorialSection{{ID: "02", Summary: insightsPassage{Text: "Keep " + text, Cites: []string{"e"}}}}}
+		if err := normalizeInsightsEditorial(&e, pack); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := json.Marshal(e)
+		if err := normalizeInsightsEditorial(&e, pack); err != nil {
+			t.Fatal(err)
+		}
+		after, _ := json.Marshal(e)
+		if string(before) != string(after) {
+			t.Fatal("not idempotent", text)
+		}
+		p := e.Sections[0].Summary
+		if !insightsPassageView(p, nil).FullOnly && (strings.Contains(p.Text, "secret") || strings.Contains(p.Text, "prefix")) {
+			t.Fatal("quote leakage", p.Text)
+		}
+		figures := normalizeInsightsFigures([]insightsReportFigure{{MetricKey: "metrics.sessions", Label: text}}, reportTestDocument().Snapshot, 4)
+		if strings.Contains(figures[0].Label, "secret") || strings.Contains(figures[0].Label, "alpha") {
+			t.Fatal("figure quotation leakage")
+		}
+	}
+	if _, err := decodeInsightsEditorial(`{"note":"preamble"} {"sections":[{"id":"07","summary":{"text":"usable"}}]}`, insightsEvidencePack{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeInsightsEditorial(`{"sections":[{"id":"03","loop":[{}]}]}`, insightsEvidencePack{}); err == nil {
+		t.Fatal("empty loop accepted")
+	}
+}
+
+func TestInsightsEditorialSingleSectionJob(t *testing.T) {
+	d, _, _ := seedEditorialHost(t)
+	d.director.pool = fakeCompanionPool{exec: func(_ context.Context, _ CompanionEphemeralRequest) (string, error) {
+		return `{"sections":[{"id":"08","summary":{"text":"ending only"}}]}`, nil
+	}}
+	response := reportRequest(t, d, "POST", "/api/insights/jobs", `{"llm":true,"harness":"codex"}`)
+	var started map[string]string
+	if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil {
+		t.Fatal(err)
+	}
+	job := waitReportJob(t, d, started["job_id"])
+	d.closeInsightsReports()
+	if job.Status == "failed" || job.ReportID == "" {
+		t.Fatalf("job=%+v", job)
+	}
+	rows := d.insightsReports.list()
+	if len(rows) != 1 || rows[0].Persona != "" || rows[0].Teaser != "" {
+		t.Fatal(rows)
+	}
+}

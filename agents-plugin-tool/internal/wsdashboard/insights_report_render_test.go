@@ -34,12 +34,8 @@ func TestInsightsReportSchemaRejectsUngroundedAndUnknownValues(t *testing.T) {
 		"extra_document": append(append([]byte{}, raw...), []byte("{}")...),
 	}
 	for name, change := range map[string]func(*insightsReportDocument){
-		"long_title":     func(d *insightsReportDocument) { d.Title = strings.Repeat("x", 241) },
-		"long_label":     func(d *insightsReportDocument) { d.Figures[0].Label = strings.Repeat("x", 161) },
-		"unknown_metric": func(d *insightsReportDocument) { d.Figures[0].MetricKey = "invented.number" },
-		"non_numeric":    func(d *insightsReportDocument) { d.Figures[0].MetricKey = "timezone" },
-		"untied_number":  func(d *insightsReportDocument) { d.Figures[0].Label = "We did 999 tasks" },
-		"schema":         func(d *insightsReportDocument) { d.SchemaVersion = 2 },
+		"long_title": func(d *insightsReportDocument) { d.Title = strings.Repeat("x", 241) },
+		"schema":     func(d *insightsReportDocument) { d.SchemaVersion = 2 },
 	} {
 		var d insightsReportDocument
 		_ = json.Unmarshal(raw, &d)

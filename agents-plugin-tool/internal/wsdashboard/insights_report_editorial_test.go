@@ -77,25 +77,6 @@ func TestInsightsEditorialJobsRejectBeforeAnyWrite(t *testing.T) {
 		name, reason string
 		mutate       func(*insightsEditorial)
 	}{
-		{"unknown_evidence", "unknown evidence", func(e *insightsEditorial) { e.Sections[1].Summary.Cites = []string{"missing-evidence"} }},
-		{"unknown_metric", "unknown metric", func(e *insightsEditorial) { e.Sections[0].Items[0].Figures[0].MetricKey = "metrics.invented" }},
-		{"bad_quote", "quote is not", func(e *insightsEditorial) { e.Sections[4].Items[0].Quote.Text = "A fabricated quotation" }},
-		{"figure_fabricated_quote", "quote in figure label", func(e *insightsEditorial) {
-			e.Sections[4].Items[0].Figures = []insightsReportFigure{{MetricKey: "metrics.sessions", Label: "“You broke everything”"}}
-		}},
-		{"figure_authentic_quote", "quote in figure label", func(e *insightsEditorial) {
-			e.Sections[4].Items[0].Figures = []insightsReportFigure{{MetricKey: "metrics.sessions", Label: "'" + e.Sections[4].Items[0].Quote.Text + "'"}}
-		}},
-		{"ascii_fabricated_quote", "quoted span", func(e *insightsEditorial) {
-			e.Sections[1].Summary.Text = "The user said 'private raw complaint'."
-		}},
-		{"long_field", "character limit", func(e *insightsEditorial) {
-			e.Sections[2].Summary.Text = strings.Repeat("x", insightsEditorialTextRunes+1)
-		}},
-		{"too_many_items", "item limit", func(e *insightsEditorial) {
-			e.Sections[2].Items = make([]insightsEditorialItem, insightsEditorialItems+1)
-		}},
-		{"unknown_key", "unknown field", nil},
 		{"oversize", "exceeds", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

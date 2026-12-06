@@ -57,7 +57,7 @@ func decodeInsightsReport(raw []byte) (insightsReportDocument, error) {
 	return doc, doc.validate()
 }
 
-func (doc insightsReportDocument) validate() error {
+func (doc *insightsReportDocument) validate() error {
 	if doc.SchemaVersion != insightsReportSchemaVersion && doc.SchemaVersion != insightsEditorialVersion {
 		return fmt.Errorf("unsupported report schema version")
 	}
@@ -80,24 +80,7 @@ func (doc insightsReportDocument) validate() error {
 	if doc.Preset != "personal_full" && doc.Preset != "shareable" {
 		return fmt.Errorf("invalid preset")
 	}
-	if len(doc.Figures) > 32 {
-		return fmt.Errorf("too many figures")
-	}
-	for _, f := range doc.Figures {
-		if len(f.MetricKey) > 256 {
-			return fmt.Errorf("metric key exceeds field limit")
-		}
-		if utf8.RuneCountInString(f.Label) > 160 {
-			return fmt.Errorf("figure label exceeds field limit")
-		}
-		// Labels are prose only; all figures must come from a frozen metric key.
-		if strings.ContainsAny(f.Label, "0123456789") {
-			return fmt.Errorf("untied number in figure label")
-		}
-		if _, ok := insightsReportMetric(doc.Snapshot, f.MetricKey); !ok {
-			return fmt.Errorf("unknown snapshot metric key %q", f.MetricKey)
-		}
-	}
+	doc.Figures = normalizeInsightsFigures(doc.Figures, doc.Snapshot, 32)
 	if err := validateInsightsReportSource(reflect.ValueOf(doc.Snapshot)); err != nil {
 		return err
 	}
@@ -106,6 +89,7 @@ func (doc insightsReportDocument) validate() error {
 			return fmt.Errorf("editorial fields require schema version 2")
 		}
 	} else {
+		doc.Evidence = normalizeInsightsEvidence(doc.Evidence)
 		if doc.Editorial == nil || doc.Generation == nil {
 			return fmt.Errorf("editorial and generation metadata required for schema version 2")
 		}
