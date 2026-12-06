@@ -346,6 +346,24 @@
   filter: drop-shadow(0 0 1px var(--wb-card));
 }
 
+/* Contextual strip: compact tonal HUD under the toolbar's top-left corner, clear of the figure. */
+.rsa-strip {
+  position: absolute; top: 48px; left: 8px; z-index: 11; max-width: calc(100% - 16px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 6px;
+  border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow);
+  color: var(--wb-fg); font: 12px/1 var(--wb-sans); font-variant-numeric: tabular-nums;
+}
+.rsa-strip [hidden] { display: none; }
+.rsa-strip-id { font-weight: 600; padding: 0 4px; white-space: nowrap; }
+.rsa-strip .rs-seg button:focus-visible, .rsa-strip-pill:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+.rsa-strip kbd { margin-left: 4px; color: var(--wb-muted-fg); font: inherit; font-size: 10px; }
+.rsa-strip-pill {
+  height: 24px; padding: 0 10px; border: 0; border-radius: 12px; cursor: pointer; white-space: nowrap;
+  background: var(--wb-well); color: var(--wb-muted-fg); font: 500 12px/1 var(--wb-sans);
+}
+.rsa-strip-pill:hover { color: var(--wb-fg); }
+.rsa-strip-pill[aria-pressed="true"] { background: var(--wb-tint); color: var(--wb-primary); }
+
 /* Explicit pose drafts and independent keyframe tools. Flat inside the Inspector card:
  * only its .rs-insp-sec sections are tonal, as in the clean-v2 mockup. */
 .rsa-authoring {

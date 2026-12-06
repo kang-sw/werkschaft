@@ -91,7 +91,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const current = () => S.getSelectedItem();
   const selectionSync = createSelectionSync(S, selectionController, {
     document: () => { const item = current(); return item?.kind === "clip-v2" ? live(item) : null; },
-    readOnly: () => current()?.kind !== "clip-v2" || !!current()?.readOnly,
+    readOnly: () => current()?.kind !== "clip-v2" || !!current()?.readOnly, repose: () => pose(),
   });
   const showError = (error: unknown) => S.showBanner(message(error), {
     error: true, reload: !!(error && typeof error === "object" && "reload" in error && error.reload),

@@ -118,6 +118,18 @@
           <button class="rs-btn" type="button" id="btnStudioMarkup" title="{{t "js.companion.rig_studio.markup.open"}}"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M9.8 2.2l2 2L4.8 11.2 2 12l.8-2.8z"/><path d="M8.3 3.7l2 2"/></svg><span class="rs-lbl">{{t "js.companion.rig_studio.markup.open"}}</span></button>
           <button class="rs-btn rs-tog" type="button" id="btnInspectorToggle" aria-expanded="false" aria-controls="studioInspectorPane" title="{{t "js.companion.rig_studio.toolbar.inspector"}}"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><rect x="1.5" y="2" width="11" height="10" rx="2"/><path d="M8.5 2v10"/></svg><span class="rs-lbl">{{t "js.companion.rig_studio.toolbar.inspector"}}</span></button>
         </div>
+        <div class="rsa-strip" id="studioContextStrip" role="toolbar" aria-label="{{t "js.companion.rig_studio.strip.label"}}">
+          <span class="rsa-strip-id" id="stripIdentity"></span>
+          <div class="rs-seg" id="stripSlot" role="group" aria-label="{{t "js.companion.rig_studio.strip.handle"}}" hidden>
+            <button type="button" data-strip-slot="target" aria-pressed="true">{{t "js.companion.rig_studio.strip.target"}}</button>
+            <button type="button" data-strip-slot="pole" aria-pressed="false">{{t "js.companion.rig_studio.strip.pole"}}</button>
+          </div>
+          <div class="rs-seg" id="stripXform" role="group" aria-label="{{t "js.companion.rig_studio.toolbar.transform"}}" hidden>
+            <button type="button" data-strip-mode="translate" aria-pressed="true">{{t "js.companion.rig_studio.strip.move"}}<kbd>W</kbd></button>
+            <button type="button" data-strip-mode="rotate" aria-pressed="false">{{t "js.companion.rig_studio.strip.rotate"}}<kbd>E</kbd></button>
+          </div>
+          <button class="rsa-strip-pill" id="stripEditTarget" type="button" aria-pressed="false" hidden></button>
+        </div>
 
         <svg class="rs-overlay" id="studioOverlay" aria-hidden="true"></svg>
 

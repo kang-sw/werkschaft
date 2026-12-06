@@ -7,10 +7,13 @@ import { syncInspectorSelection } from "./inspector.ts";
 import { stepOptions } from "./ast.ts";
 import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
 import { boneTransformCapability, cueTransformCapability } from "./transform-capability.ts";
+import { mountContextStrip } from "./context-strip.ts";
 
 interface SelectionSyncOptions {
   document(): ClipV2Document | null;
   readOnly(): boolean;
+  /** Workspace pose refresh, used by the contextual strip after slot/mode changes. */
+  repose?(): void;
 }
 
 /** Classic mode is a display projection, including the calibration drawer's prop value. */
@@ -31,6 +34,16 @@ export function createSelectionSync(S: StudioBridge, controller: SelectionContro
   };
   controller.subscribe(project);
   project();
+  const strip = typeof document === "undefined" ? null : mountContextStrip(controller, {
+    time: () => S.state.playTime, repose: () => options.repose?.(),
+    pole(selection) {
+      const doc = options.document();
+      const step = doc?.steps[selection.stepIndex];
+      if (!doc || !step || !Object.hasOwn(stepOptions(step)?.value ?? {}, "pole")) return { available: false };
+      const capability = cueTransformCapability(doc, selection.stepIndex, "pole", options.readOnly());
+      return { available: true, ...(!capability.translate && capability.translateReason ? { reason: capability.translateReason } : {}) };
+    },
+  });
 
   // Existing FK selectors call selectAuthorBone then workspace.time(). Bring those
   // picks into the same controller before any automatic playhead selection.
@@ -48,6 +61,7 @@ export function createSelectionSync(S: StudioBridge, controller: SelectionContro
     if (selection.kind === "cue" && group?.cues.some(cue => cue.stepIndex === selection.stepIndex)) return;
     const step = group?.cues.find(cue => ["ik", "look", "hips", "prop"].includes(cue.opcode))?.stepIndex ?? -1;
     controller.autoSelectCue(doc ? cueIdentityOf(doc, step) : null, step);
+    strip?.sync(); // the playhead moved: refresh the New-key time without polling
   }
   function view(): AuthorGizmoView | undefined {
     const selection = controller.get();
