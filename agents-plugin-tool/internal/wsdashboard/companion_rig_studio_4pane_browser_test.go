@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/png"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -96,8 +97,8 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 			return
 		}
 		q := r.URL.Query()
-		opts := CompanionStudioCaptureOptions{HideProps: q.Get("hide_props") == "true", View: q.Get("view")}
-		for key, target := range map[string]any{"frames": &opts.Frames, "start_sec": &opts.StartSec, "end_sec": &opts.EndSec, "times_sec": &opts.TimesSec} {
+		opts := CompanionStudioCaptureOptions{HideProps: q.Get("hide_props") == "true", View: q.Get("view"), Overlay: q.Get("overlay"), TraceBones: q.Get("trace_bones")}
+		for key, target := range map[string]any{"trace_steps": &opts.TraceSteps, "frames": &opts.Frames, "start_sec": &opts.StartSec, "end_sec": &opts.EndSec, "times_sec": &opts.TimesSec} {
 			if q.Has(key) {
 				if err := json.Unmarshal([]byte(q.Get(key)), target); err != nil {
 					http.Error(w, key+": "+err.Error(), 400)
@@ -120,6 +121,107 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 			if err != nil || image.Bounds().Dx() != result.Width || image.Bounds().Dy() != result.Height {
 				http.Error(w, "capture PNG did not decode at reported dimensions", 500)
 				return
+			}
+			if result.Overlay == "skeletal_trace" {
+				ordinaryOpts := CompanionStudioCaptureOptions{View: result.View, HideProps: opts.HideProps}
+				// Ordinary frames must use trace interval endpoints, not range boundaries.
+				if result.Mode == "sequence" {
+					ordinaryOpts.TimesSec = result.FrameTimesS
+				}
+				ordinary, err := fx.d.CompanionStudioCapture(r.Context(), "alpha02", ordinaryOpts)
+				if err != nil || !ordinary.Captured {
+					http.Error(w, fmt.Sprintf("ordinary comparison: %+v %v", ordinary, err), 500)
+					return
+				}
+				ordinaryRaw, err := os.ReadFile(ordinary.AttachmentPath)
+				if err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				normal, err := png.Decode(bytes.NewReader(ordinaryRaw))
+				if err != nil || normal.Bounds() != image.Bounds() {
+					http.Error(w, "ordinary comparison dimensions", 500)
+					return
+				}
+				rgb := func(x, y int, ordinary bool) [3]float64 {
+					source := image
+					if ordinary {
+						source = normal
+					}
+					r, g, b, _ := source.At(x, y).RGBA()
+					return [3]float64{float64(r >> 8), float64(g >> 8), float64(b >> 8)}
+				}
+				near := func(c, p [3]float64) bool {
+					return math.Abs(c[0]-p[0]) <= 40 && math.Abs(c[1]-p[1]) <= 40 && math.Abs(c[2]-p[2]) <= 40
+				}
+				palette := [][3]float64{{56, 189, 248}, {251, 146, 60}, {226, 248, 240}, {244, 63, 94}, {12, 14, 18}}
+				distance := func(a, b [3]float64) float64 { return math.Abs(a[0]-b[0]) + math.Abs(a[1]-b[1]) + math.Abs(a[2]-b[2]) }
+				cols, blockW, blockH, tileH := 2, 512, 480, 456
+				angles := 1
+				if result.View == "front_side" {
+					angles = 2
+					blockW = 1024
+					cols = 1
+					if result.FrameCount > 3 {
+						cols = 2
+					}
+				}
+				if result.View == "quad" {
+					angles = 4
+					blockW = 1024
+					blockH = 960
+				}
+				if result.Mode == "single" {
+					cols = 1
+					tileH = 464
+				}
+				for frame := 0; frame < result.FrameCount; frame++ {
+					for angle := 0; angle < angles; angle++ {
+						x, y := frame%cols*blockW, 48+frame/cols*blockH+24
+						if result.View == "quad" {
+							x += angle % 2 * 512
+							y += angle / 2 * (tileH + 24)
+						} else {
+							x += angle * 512
+						}
+						bg := rgb(x, y, false)
+						cyan, amber, ghost := 0, 0, 0
+						ghostContrast, normalContrast := 0.0, 0.0
+						for py := y; py < y+tileH; py++ {
+							for px := x; px < x+512; px++ {
+								c := rgb(px, py, false)
+								if near(c, palette[0]) {
+									cyan++
+								}
+								if near(c, palette[1]) {
+									amber++
+								}
+								traceColor := false
+								for _, p := range palette {
+									if near(c, p) {
+										traceColor = true
+										break
+									}
+								}
+								d := distance(c, bg)
+								n := distance(rgb(px, py, true), bg)
+								// Ignore backdrop noise and trace/halo colors. Ten RGB units
+								// admit faint ghost fragments; compare identical pixel positions.
+								if !traceColor && d > 10 && n > 40 {
+									ghost++
+									ghostContrast += d
+									normalContrast += n
+								}
+							}
+						}
+						// Twenty pixels per side tolerates AA and side-view overlap.
+						// A 1.5x contrast ratio conservatively tests the 22% ghost.
+						if cyan < 20 || amber < 20 || ghost < 20 || normalContrast <= ghostContrast*1.5 {
+							http.Error(w, fmt.Sprintf("trace frame %d angle %d: cyan=%d amber=%d ghost=%d contrast ghost=%.1f normal=%.1f", frame, angle, cyan, amber, ghost, ghostContrast, normalContrast), 500)
+							return
+						}
+					}
+				}
 			}
 			if result.Mode == "sequence" && result.FrameCount >= 2 {
 				if result.Width > 2048 || result.Height > 2048 {
