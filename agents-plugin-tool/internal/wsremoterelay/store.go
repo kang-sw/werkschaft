@@ -20,6 +20,8 @@ var ErrClosed = errors.New("relay store closed")
 // Revoke purges both directions but retains all sequence watermarks.
 // Implementations must never expose mutable internal slices or records.
 type Store interface {
+	Directory() (DirectoryState, error)
+	CommitDirectory(DirectoryChange) error
 	Slots(host string) ([]Slot, error)
 	SaveSlot(host string, slot Slot) error
 	Revoke(host, slot string) error
@@ -105,7 +107,13 @@ func OpenSQLite(path string) (*SQLiteStore, error) {
 	if closeErr != nil {
 		return fail(closeErr)
 	}
+	if err := s.loadDirectory(); err != nil {
+		return fail(err)
+	}
 	for k, v := range s.records {
+		if isDirectoryKey(k) {
+			continue
+		}
 		switch k.kind {
 		case "head":
 			var head uint64
@@ -194,7 +202,9 @@ func (s *MemoryStore) commit(changes map[recordKey]*string) error {
 		}
 		defer tx.Rollback()
 		for k, v := range changes {
-			if v == nil {
+			if isDirectoryKey(k) {
+				err = writeDirectoryRow(tx, k, v)
+			} else if v == nil {
 				_, err = tx.Exec("DELETE FROM relay_records WHERE kind=? AND host=? AND partition=? AND id=?", k.kind, k.host, k.partition, k.id)
 			} else {
 				_, err = tx.Exec("INSERT INTO relay_records(kind,host,partition,id,value) VALUES(?,?,?,?,?) ON CONFLICT(kind,host,partition,id) DO UPDATE SET value=excluded.value", k.kind, k.host, k.partition, k.id, *v)

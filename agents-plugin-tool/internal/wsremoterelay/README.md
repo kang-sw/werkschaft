@@ -28,7 +28,11 @@ checks after advancing an injected clock. Production checks run every 60 seconds
 while device sockets exist; losing the last device cancels the timer.
 
 The exported Store interface contains atomic slot/pair operations, atomic
-pair approval plus slot registration, Append, Queue, Ack, Revoke, and Close.
+pair approval plus slot registration, Append, Queue, Ack, Revoke, Directory,
+CommitDirectory, and Close. Directory returns a copied recovery snapshot;
+CommitDirectory atomically persists account deltas and their slot/queue removals.
+Directory records use additive tables beside the v1 records, with immutable roster
+rows and a root pin; cached reads and unchanged deltas perform no SQL operations.
 Append returns the stored envelope, whether it was already retained, and an error.
 Queue returns envelopes after a cursor, the monotonic head, and earliest retained
 sequence (head + 1 if empty). Implementations copy returned state. Revoke removes

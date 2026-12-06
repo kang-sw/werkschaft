@@ -18,8 +18,8 @@ import (
 )
 
 type options struct {
-	listen, token, db string
-	max               int
+	listen, token, bootstrapToken, db string
+	max                               int
 }
 
 func parseOptions(args []string, getenv func(string) string, output io.Writer) (options, error) {
@@ -38,6 +38,7 @@ func parseOptions(args []string, getenv func(string) string, output io.Writer) (
 	fs.SetOutput(output)
 	fs.StringVar(&o.listen, "listen", env("LISTEN_ADDR", ":8080"), "HTTP listen address")
 	fs.StringVar(&o.token, "host-token", "", "host bearer secret (prefer HOST_TOKEN)")
+	fs.StringVar(&o.bootstrapToken, "account-bootstrap-token", "", "account bootstrap secret (prefer ACCOUNT_BOOTSTRAP_TOKEN)")
 	fs.StringVar(&o.db, "db", env("DB_PATH", "relay.sqlite"), "SQLite database path")
 	fs.IntVar(&o.max, "max-envelope-bytes", max, "maximum decoded ciphertext bytes (1..65536)")
 	if err := fs.Parse(args); err != nil {
@@ -46,11 +47,14 @@ func parseOptions(args []string, getenv func(string) string, output io.Writer) (
 	if o.token == "" {
 		o.token = getenv("HOST_TOKEN")
 	}
+	if o.bootstrapToken == "" {
+		o.bootstrapToken = getenv("ACCOUNT_BOOTSTRAP_TOKEN")
+	}
 	if fs.NArg() != 0 {
 		return o, errors.New("unexpected positional arguments")
 	}
-	if o.token == "" {
-		return o, errors.New("HOST_TOKEN or -host-token is required")
+	if o.token == "" && o.bootstrapToken == "" {
+		return o, errors.New("HOST_TOKEN or ACCOUNT_BOOTSTRAP_TOKEN is required")
 	}
 	if o.max < 1 || o.max > wsremoterelay.DefaultMaxEnvelopeBytes {
 		return o, errors.New("maximum envelope bytes must be between 1 and 65536")
@@ -71,7 +75,7 @@ func serveListener(ctx context.Context, o options, listener net.Listener) error 
 	if err != nil {
 		return fmt.Errorf("open relay database: %w", err)
 	}
-	relay, err := wsremoterelay.NewServer(wsremoterelay.Config{HostToken: o.token, Store: store, MaxEnvelopeBytes: o.max})
+	relay, err := wsremoterelay.NewServer(wsremoterelay.Config{HostToken: o.token, AccountBootstrapToken: o.bootstrapToken, Store: store, MaxEnvelopeBytes: o.max})
 	if err != nil {
 		_ = store.Close()
 		return err

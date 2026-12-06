@@ -42,11 +42,14 @@ func readBody(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	cors := r.URL.Path == "/v1/health" || (len(parts) == 5 && parts[0] == "v1" && parts[1] == "hosts" && hostPattern.MatchString(parts[2]) && parts[3] == "pair" && (parts[4] == "redeem" || parts[4] == "status"))
+	cors := accountCORS(r.URL.Path) || r.URL.Path == "/v1/health" || (len(parts) == 5 && parts[0] == "v1" && parts[1] == "hosts" && hostPattern.MatchString(parts[2]) && parts[3] == "pair" && (parts[4] == "redeem" || parts[4] == "status"))
 	if cors {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		if accountCORS(r.URL.Path) {
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-WS-Device, X-WS-Timestamp, X-WS-Nonce, X-WS-Signature")
+		}
 		w.Header().Set("Access-Control-Max-Age", "86400")
 		if r.Method == "OPTIONS" {
 			w.WriteHeader(204)
@@ -60,12 +63,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Lock()
 		closed := s.closed
+		claimed := s.account.claimed()
 		s.mu.Unlock()
 		if closed {
 			httpError(w, 503, "closed")
 			return
 		}
-		writeJSON(w, 200, map[string]string{"status": "ok", "protocol": "ws-remote-relay/v1"})
+		writeJSON(w, 200, map[string]any{"status": "ok", "protocol": "ws-remote-relay/v1", "protocols": []string{"ws-remote-relay/v1", "ws-remote-relay/v2"}, "relay_version": 2, "account_claimed": claimed})
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/account/") {
+		s.accountHTTP(w, r)
 		return
 	}
 	if len(parts) < 4 || parts[0] != "v1" || parts[1] != "hosts" || !hostPattern.MatchString(parts[2]) {
@@ -78,9 +86,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.socket(w, r, host, parts[4])
 		return
 	}
-	if route != "pair/redeem" && route != "pair/status" && !s.hostAuth(r) {
-		httpError(w, 401, "unauthorized")
-		return
+
+	if route != "pair/redeem" && route != "pair/status" {
+		s.mu.Lock()
+		authorized := s.hostAuth(r, host)
+		status, code := s.hostAuthError(host)
+		s.mu.Unlock()
+		if !authorized {
+			httpError(w, status, code)
+			return
+		}
 	}
 	// Body reads must never hold the shared tenant serialization lock.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -92,7 +107,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		SlotTokenHash string `json:"slot_token_hash"`
 		HostReplyBlob string `json:"host_reply_blob"`
 	}
-	if r.Method == "POST" && (route == "pair/redeem" || route == "pair/approve" || route == "pair/reject") && !readBody(w, r, &body) {
+	if r.Method == "POST" && (route == "pair/redeem" || route == "pair/approve" || route == "pair/reject" || route == "slots/import") && !readBody(w, r, &body) {
 		return
 	}
 	s.mu.Lock()
@@ -101,8 +116,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 503, "closed")
 		return
 	}
-	if route != "pair/redeem" && route != "pair/status" && !s.hostAuth(r) {
-		httpError(w, 401, "unauthorized")
+	if route != "pair/redeem" && route != "pair/status" && !s.hostAuth(r, host) {
+		status, code := s.hostAuthError(host)
+		httpError(w, status, code)
+		return
+	}
+	if route == "slots/import" {
+		s.importSlot(w, r, host, body.SlotID, body.SlotTokenHash)
 		return
 	}
 	if route == "pair/status" {
