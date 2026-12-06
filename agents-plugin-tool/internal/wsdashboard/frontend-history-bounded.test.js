@@ -24,6 +24,12 @@ function lsec(name,after,before,count,rows){return '<section class="topic" data-
 function fsec(name,n){return '<section class="topic" data-topic="'+name+'"><div class="wb-history" data-history="'+name+'"><div class="history-live">'+gap(false,row(n-3)+row(n-2)+row(n-1))+row(n)+'</div></div></section>';}
 function lrows(from,to){var s='';for(var i=from;i<=to;i++)s+=row(i);return s;}
 function topicOf(name){return root.querySelectorAll('section.topic').find(s=>s.getAttribute('data-topic')===name);}
+function fold(a,b){var s='<div class="timeline-row" data-row="e'+a+'" data-count="'+(b-a+1)+'" data-from="c'+a+'" data-to="c'+b+'"><details class="system-run" data-key="system:e'+a+'" data-history-anchor="e'+a+'"><summary><span class="rl"></span><span class="lbl"></span></summary>';for(var i=a;i<=b;i++)s+='<article class="wb-entry system" data-entry="e'+i+'" id="e'+i+'"><div class="entry-line"><time class="entry-at">c'+i+'</time></div></article>';return s+'</details></div>';}
+function full(name,live){return '<section class="topic" data-topic="'+name+'"><div class="wb-history" data-history="'+name+'"><div class="history-live">'+live+'</div></div></section>';}
+function entryIds(sec){var out=sec.querySelectorAll('.wb-entry[data-entry]').map(e=>e.getAttribute('data-entry'));sec.querySelectorAll('template').forEach(t=>t.content&&t.content.querySelectorAll('.wb-entry[data-entry]').forEach(e=>out.push(e.getAttribute('data-entry'))));return out;}
+function notOnce(sec,a,b){var got=entryIds(sec),out=[];for(var i=a;i<=b;i++){var n=got.filter(x=>x==='e'+i).length;if(n!==1)out.push('e'+i+'x'+n);}return out;}
+function foldOf(r){var f=r.querySelector('details.system-run');return [r.getAttribute('data-row'),r.getAttribute('data-count'),r.getAttribute('data-from'),r.getAttribute('data-to'),f.getAttribute('data-key'),f.getAttribute('data-history-anchor'),f.querySelector('.lbl').textContent,f.querySelectorAll('.wb-entry').length];}
+function heldRows(g){var t=g.querySelector('template');return t?Array.from(t.content.children):[];}
 function done(){scriptDone=true;if(bad.length)throw Error(bad.join('\\n'));}
 `;
 
@@ -100,6 +106,55 @@ test('a complete answer still fills a gap a fill page narrowed', () => {
   var held=g.querySelector('template');
   var ids=held?Array.from(held.content.children).map(r=>r.getAttribute('data-row')):[];
   check('gap holds only the rows before its cursor',[ids.length,ids[0],ids[ids.length-1]],[39,'e1','e39']);
+  done();`);
+});
+
+test('a page through a system run, then a target jump and palette: the cut fold rejoins the page fold, every entry once', () => {
+  runCase('fold-chain', `(async function(){
+  root=templates(parse(lsec('a',0,91,90)));
+  window.wbHistory.init(root);await drain();
+  check('one fill page',ranges.map(r=>r.query),['name=a&before=91&limit=50']);
+  ranges[0].resolve({topic:'a',rows_html:fold(40,70)+lrows(71,90),first_seq:40,last_seq:90,remaining:39,incarnation:'',revision:1});await drain();
+  var sec=topicOf('a'),g=sec.querySelector('.history-gap');
+  check('page narrowed the gap into the run',[g.getAttribute('data-before'),g.hasAttribute('data-lazy')],['40',true]);
+  check('target misses before the jump',window.wbHistory.loadTarget(root,'e20'),null);
+  var wait=window.wbHistory.loading('e20');await drain();
+  var asked=requests.find(r=>/^target=e20/.test(r.query))||requests[0];
+  check('target asks the complete topic',!!asked,true);
+  asked.resolve([{name:'a',html:full('a',gap(false,lrows(1,9)+fold(10,70)+lrows(71,90))+row(91))}]);
+  requests.filter(r=>r!==asked).forEach(r=>r.resolve([]));await wait;await drain();
+  check('every entry once after the jump',notOnce(sec,1,91),[]);
+  var live=sec.querySelectorAll('.history-live > .timeline-row');
+  check('one live fold, rejoined at the seam',live.filter(r=>r.querySelector('details.system-run')).map(foldOf),[['e10','61','c10','c70','system:e10','e10','61 · c10–c70',61]]);
+  check('target reachable',(window.wbHistory.loadTarget(root,'e20')||{}).id,'e20');
+  check('gap complete with the rows before the run',[g.isConnected,g.hasAttribute('data-lazy'),heldRows(g).map(r=>r.getAttribute('data-row')).join(),g.getAttribute('data-count')],[true,false,'e1,e2,e3,e4,e5,e6,e7,e8,e9','9']);
+  var n=requests.length,all=window.wbHistory.hydrateAll(root);await drain();
+  requests.slice(n).forEach(r=>r.resolve([{name:'a',html:full('a',gap(false,lrows(1,9)+fold(10,70)+lrows(71,90))+row(91))}]));await all;await drain();
+  check('palette keeps every entry once',notOnce(sec,1,91),[]);
+  check('palette leaves the rejoined fold',sec.querySelectorAll('details.system-run').map(f=>f.querySelectorAll('.wb-entry').length),[61]);
+  check('nothing still lazy',!!sec.querySelector('.history-gap[data-lazy]'),false);
+  done();`);
+});
+
+test('a complete fold cut at an SSR seam stays split there; a non-fold overlap is refused', () => {
+  runCase('fold-seam', `(async function(){
+  root=templates(parse(lsec('b',0,40,39,fold(40,70)+lrows(71,80))));
+  window.wbHistory.init(root);await drain();ranges.forEach(r=>r.resolve(null));await drain();
+  var sec=topicOf('b'),g=sec.querySelector('.history-gap');
+  var all=window.wbHistory.hydrateAll(root);await drain();
+  requests.forEach(r=>r.resolve([{name:'b',html:full('b',gap(false,lrows(1,9)+fold(10,70)+lrows(71,79))+row(80))}]));await all;await drain();
+  check('every entry once',notOnce(sec,1,80),[]);
+  var held=heldRows(g);
+  check('cut fold holds only the missing part',foldOf(held[held.length-1]),['e10','30','c10','c39','system:e10','e10','30 · c10–c39',30]);
+  check('SSR fold untouched',foldOf(sec.querySelector('.history-live > .timeline-row')),['e40','31','c40','c70','system:e40','e40','',31]);
+  check('gap complete',[g.hasAttribute('data-lazy'),g.getAttribute('data-count'),g.getAttribute('data-from'),g.getAttribute('data-to')],[false,'39','','c39']);
+  root=templates(parse(lsec('c',0,10,9,row(3)+row(10))));requests=[];ranges=[];
+  window.wbHistory.init(root);await drain();ranges.forEach(r=>r.resolve(null));await drain();
+  var pair='<div class="timeline-row" data-row="e2"><article class="wb-entry agent" data-entry="e2" id="e2"></article><article class="wb-entry agent" data-entry="e3" id="e3"></article></div>';
+  all=window.wbHistory.hydrateAll(root);await drain();
+  requests.forEach(r=>r.resolve([{name:'c',html:full('c',gap(false,row(1)+pair+lrows(4,9))+row(10))}]));await all;await drain();
+  var c=topicOf('c').querySelector('.history-gap');
+  check('non-fold overlap refused: gap stays lazy and empty',[c.hasAttribute('data-lazy'),heldRows(c).length],[true,0]);
   done();`);
 });
 

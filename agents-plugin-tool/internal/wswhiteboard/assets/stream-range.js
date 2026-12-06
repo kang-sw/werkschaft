@@ -232,19 +232,27 @@
     while (i < kids.length && kids[i].matches('.owner-input')) i++;
     return i === kids.length - 1 && kids[i].matches('details.system-run') ? kids[i] : null;
   }
+  function rangeEntries(fold) { return Array.from(fold.children).filter(function (n) { return n.matches('.wb-entry'); }); }
+  // The fold's summary label, as the server renders js.wb.stream.system.
+  function rangeLabel(fold, from, to) {
+    var head = Array.from(fold.children).find(function (n) { return n.matches('summary'); });
+    var label = head && head.querySelector('.lbl'), range = from === to ? from : from + '–' + to, n = rangeEntries(fold).length;
+    if (label) label.textContent = window.wsT ? window.wsT('js.wb.stream.system', n, range) : n + ' · ' + range;
+  }
   // Merge two adjacent system rows a (older) and b (newer) this gap admitted,
   // as the server's appendTimelineRow does: b must carry no owner input. The
-  // node already on the page survives (its fold keeps its open state).
+  // node already on the page survives (its fold keeps its open state); the
+  // other may be detached. True when merged.
   function rangeMerge(gap, a, b, keepNewer) {
-    if (!a || !b || rangeOwner.get(a) !== gap || rangeOwner.get(b) !== gap) return;
+    if (!a || !b || rangeOwner.get(a) !== gap || rangeOwner.get(b) !== gap) return false;
     var fa = rangeSystem(a), fb = rangeSystem(b);
-    if (!fa || !fb || b.firstElementChild !== fb) return;
+    if (!fa || !fb || b.firstElementChild !== fb) return false;
     var keep = keepNewer ? b : a, fold = keepNewer ? fb : fa, open = fa.open || fb.open;
     var count = (+a.getAttribute('data-count') || 1) + (+b.getAttribute('data-count') || 1);
     var from = a.getAttribute('data-from') || '', to = b.getAttribute('data-to') || '';
-    var moved = Array.from((keepNewer ? fa : fb).children).filter(function (n) { return n.tagName !== 'SUMMARY'; });
+    var moved = rangeEntries(keepNewer ? fa : fb);
     if (keepNewer) {
-      var first = fb.querySelector(':scope > summary').nextSibling;
+      var first = rangeEntries(fb)[0] || null;
       moved.forEach(function (n) { fb.insertBefore(n, first); });
       Array.from(a.children).filter(function (n) { return n.matches('.owner-input'); }).forEach(function (n) { b.insertBefore(n, fb); });
       ['data-row', 'data-from'].forEach(function (k) { b.setAttribute(k, a.getAttribute(k) || ''); });
@@ -255,36 +263,113 @@
     }
     keep.setAttribute('data-count', count);
     if (fold.open !== open) fold.open = open;
-    var label = fold.querySelector(':scope > summary .lbl'), range = from === to ? from : from + '–' + to;
-    var n = fold.querySelectorAll(':scope > .wb-entry').length;
-    if (label) label.textContent = window.wsT ? window.wsT('js.wb.stream.system', n, range) : n + ' · ' + range;
+    rangeLabel(fold, from, to);
     (keepNewer ? a : b).remove();
+    return true;
   }
-  // rangeRows keeps the rows strictly between a gap's cursors that history h
-  // holds no part of (a row or any of its entries).
+  /* rangeRows places, entry by entry, the answer's rows strictly between a
+     gap's cursors that history h does not hold: a row whose entries are all
+     missing as it is; a system fold that overlaps held entries (a page cut
+     the run) as a copy cut at entry boundaries to its missing entries, with
+     the server's count, clock range, key and label for that part. A cut
+     keeps its older part only as the last row placed and its newer part
+     only as the first, the edges a gap's seam merges with. Anything else (a
+     row of several entries that is not a fold, a gap in the middle of a
+     run) is refused whole, null: the gap stays as it was. Every entry is
+     placed at most once. */
   function rangeRows(h, list, after, before) {
-    var present = new Set();
+    var present = new Set(), out = [], cuts = new Map(), refused = false;
     h.querySelectorAll('.timeline-row[data-row], .wb-entry[data-entry]').forEach(function (n) {
       present.add(n.getAttribute(n.matches('.timeline-row') ? 'data-row' : 'data-entry'));
     });
-    return list.filter(function (row) {
-      var key = row.getAttribute('data-row') || '', m = /^e([1-9][0-9]*)$/.exec(key);
-      if (!row.matches('.timeline-row') || !(m ? +m[1] > after && +m[1] < before : after === 0 && key)) return false;
-      return !present.has(key) && !Array.from(row.querySelectorAll('.wb-entry[data-entry]')).some(function (e) { return present.has(e.getAttribute('data-entry')); });
+    function inside(id) {
+      var m = /^e([1-9][0-9]*)$/.exec(id || '');
+      return !!m && +m[1] > after && +m[1] < before && !present.has(id);
+    }
+    list.forEach(function (row) {
+      if (refused || !row.matches('.timeline-row')) return;
+      var key = row.getAttribute('data-row') || '';
+      var ids = Array.from(row.querySelectorAll('.wb-entry[data-entry]')).map(function (e) { return e.getAttribute('data-entry'); });
+      if (!ids.length) {
+        if (/^e[1-9]/.test(key) ? inside(key) : after === 0 && key && !present.has(key)) { present.add(key); out.push(row); }
+        return;
+      }
+      var keep = ids.filter(inside);
+      if (!keep.length) return;
+      if (keep.length < ids.length) {
+        var lo = ids.indexOf(keep[0]);
+        row = keep.every(function (id, i) { return ids[lo + i] === id; }) ? rangeCut(row, ids, lo, lo + keep.length) : null;
+        if (!row) { refused = true; return; }
+        cuts.set(row, (lo > 0 ? 1 : 0) | (lo + keep.length < ids.length ? 2 : 0));
+      }
+      keep.forEach(function (id) { present.add(id); });
+      out.push(row);
     });
+    return !refused && out.every(function (row, i) {
+      var cut = cuts.get(row) || 0;
+      return !(cut & 1 && i > 0) && !(cut & 2 && i < out.length - 1);
+    }) ? out : null;
   }
-  // A page narrows its gap, so the gap no longer matches the complete
-  // render's (fillRoots); a complete answer still fills it, by its cursors:
-  // the complete gaps' rows between them the history does not hold.
-  function rangeFillGap(gap, fullGaps) {
+  // rangeCut copies fold row to its entries [lo, hi), or null when row is not
+  // a system fold of exactly those entries.
+  function rangeCut(row, ids, lo, hi) {
+    var fold = rangeSystem(row), entries = fold ? rangeEntries(fold) : [];
+    if (entries.length !== ids.length || entries.some(function (e, i) { return e.getAttribute('data-entry') !== ids[i]; })) return null;
+    function clock(e) { var t = e.querySelector('.entry-at'); return t ? (t.textContent || '').trim() : ''; }
+    var from = lo > 0 ? clock(entries[lo]) : row.getAttribute('data-from') || '';
+    var to = hi < ids.length ? clock(entries[hi - 1]) : row.getAttribute('data-to') || '';
+    var copy = row.cloneNode(true), cf = rangeSystem(copy);
+    rangeEntries(cf).forEach(function (e, i) { if (i < lo || i >= hi) e.remove(); });
+    if (lo > 0) {
+      Array.from(copy.children).filter(function (n) { return n.matches('.owner-input'); }).forEach(function (n) { n.remove(); });
+      cf.setAttribute('data-key', 'system:' + ids[lo]);
+      cf.setAttribute('data-history-anchor', ids[lo]);
+    }
+    copy.setAttribute('data-row', ids[lo]);
+    copy.setAttribute('data-count', hi - lo);
+    copy.setAttribute('data-from', from);
+    copy.setAttribute('data-to', to);
+    rangeLabel(cf, from, to);
+    return copy;
+  }
+  // The answer's rows, in order: every complete gap's payload and the live
+  // rows between them (a lazy render's gap can cover rows a complete render
+  // shows live).
+  function rangeSource(full, h) {
+    var key = h.getAttribute('data-history'), lives = Array.from(full.querySelectorAll('.history-live')), rows = [];
+    var mine = lives.filter(function (l) { var w = l.closest('.wb-history'); return w && w.getAttribute('data-history') === key; });
+    (mine.length ? mine : lives).forEach(function (live) {
+      Array.from(live.children).forEach(function (n) {
+        if (!n.matches('.history-gap')) rows.push(n);
+        else if (payload(n)) rows = rows.concat(Array.from(payload(n).children));
+      });
+    });
+    return rows;
+  }
+  /* A page narrows its gap, so the gap no longer matches the complete
+     render's (fillRoots); a complete answer still fills it, by its cursors
+     (rangeRows). A cut part merges into the neighbouring fold this gap
+     admitted, so the run reads as the server's one fold; an SSR or other
+     gap's fold stays split at that seam (the server never folds across a
+     gap edge). The gap holds the rest, or goes when nothing is left. It is
+     marked complete only when every entry of its range the answer holds is
+     placed exactly once; otherwise it stays lazy (0). */
+  function rangeFillGap(gap, full) {
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), held = payload(gap);
-    if (after < 0 || before <= after || !held) return 0;
-    var rows = [];
-    fullGaps.forEach(function (f) { if (payload(f)) rows = rows.concat(Array.from(payload(f).children)); });
-    rows = rangeRows(gap.closest('.wb-history') || gap.parentElement, rows, after, before);
-    if (!rows.length) return 0;
+    var h = gap.closest('.wb-history') || gap.parentElement;
+    if (after < 0 || before <= after || !held || !h) return 0;
+    var rows = rangeRows(h, rangeSource(full, h), after, before);
+    if (!rows || !rows.length) return 0;
+    var older = gap.previousElementSibling, newer = gap.nextElementSibling;
+    var kept = h.isConnected !== false && [older, newer].some(function (n) { return n && rangeOwner.get(n) === gap; }) ? kit.keep(h) : null;
+    rows.forEach(function (row) { rangeOwner.set(row, gap); });
+    if (rangeMerge(gap, rows[rows.length - 1], newer, true)) rows.pop();
+    if (rows.length && rangeMerge(gap, older, rows[0], false)) rows.shift();
     rows.forEach(function (row) { held.appendChild(row); });
     gap.removeAttribute('data-lazy');
+    if (rows.length) refresh(gap);
+    else { gap.remove(); rangeMerge(gap, older, newer, false); }
+    if (kept) kept.apply();
     return 1;
   }
   function rangeApply(h, gap, up, name, state, res) {
@@ -295,6 +380,7 @@
     var tpl = document.createElement('template');
     tpl.innerHTML = typeof res.rows_html === 'string' ? res.rows_html : '';
     var rows = rangeRows(h, Array.from(tpl.content.children), after, before);
+    if (!rows) return;
     var added = rows.reduce(function (sum, row) { return sum + (+row.getAttribute('data-count') || 1); }, 0);
     // Hold the first row the reader saw (the gap when no row shows) in place.
     var inspect = kit.keep(h, { capture: false }), parent = gap.parentElement;

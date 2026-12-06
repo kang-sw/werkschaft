@@ -455,7 +455,7 @@
       g.removeAttribute('data-lazy');
       filled++;
     });
-    else if (!fullGaps.some(lazy)) lazyGaps.forEach(function (g) { filled += rangeFillGap(g, fullGaps); });
+    else if (!fullGaps.some(lazy)) lazyGaps.forEach(function (g) { filled += rangeFillGap(g, full); });
     if (lazyBodies.length) {
       var entries = Array.from(full.querySelectorAll('.wb-entry[data-entry]'));
       lazyBodies.forEach(function (body) {

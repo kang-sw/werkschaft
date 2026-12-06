@@ -40,6 +40,12 @@ func (c *waterfallCounts) add(m *map[string]int, key string, n int) {
 	(*m)[key] += n
 }
 
+// The "fill" topic holds fillEntries entries in batches of fillRun: 30 does
+// not divide the 50-entry pages, so an automatic page cuts a system run;
+// whole batches keep the served tail's latest batch a whole run.
+// history-waterfall.browser.cjs mirrors both.
+const fillRun, fillEntries = 30, 1410
+
 // waterfallBoard is the measured session: open topics with long histories
 // (5,100 entries), 35 closed topics past the closed cap (2,100 entries) and
 // earlier panel versions. "fill" holds folded system runs, so its served
@@ -89,10 +95,10 @@ func waterfallBoard() *wswhiteboard.State {
 		}
 	}
 	doc = topic("fill")
-	for j := 0; j < 1400; j++ {
-		block := j / 25
+	for j := 0; j < fillEntries; j++ {
+		k, block := j%fillRun, j/fillRun
 		e := entry(doc, wswhiteboard.EntrySystem, fmt.Sprintf("fill system note %d", j), 4000+block)
-		switch j % 25 {
+		switch k {
 		case 0:
 			e.Inputs = []byte(fmt.Sprintf(`[{"inbox_id":"in-%d","sent_at":%d,"excerpt":"Owner note %d","chip_ids":[]}]`, block, start.UnixMilli()+int64(at)*60000-30000, block))
 		case 21:
@@ -122,7 +128,7 @@ func waterfallSmallBoard() *wswhiteboard.State {
 
 // TestDashboardHistoryWaterfallBrowser is the Phase 3 session-switch
 // waterfall acceptance and the bounded-hydration E2E: the real MCP
-// DashboardSessionSource serves a 7,200-entry board to Chromium through the
+// DashboardSessionSource serves a 7,210-entry board to Chromium through the
 // production daemon, and a test-only side server exposes L8's counters.
 func TestDashboardHistoryWaterfallBrowser(t *testing.T) {
 	if testing.Short() {

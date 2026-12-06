@@ -14,6 +14,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const counts = async () => (await fetch(side + '/__l8_counts')).json();
 const reset = () => fetch(side + '/__l8_reset', {method: 'POST'});
 const table = [], log = [];
+// The "fill" topic (waterfallBoard): e5801..e7210 in batches of fillRun
+// (30); each batch opens with an owner input, its 22nd entry is an agent
+// reply, and fill row 7 is the deep-history needle.
+const FILL_FIRST = 2100 + 1200 + 1200 + 1300 + 1, FILL_LAST = FILL_FIRST + 1409, FILL_RUN = 30;
+const fillKind = id => {
+  const j = id - FILL_FIRST, k = j % FILL_RUN;
+  return j === 7 || k === 21 ? 'agent' : k === 0 ? 'input' : 'system';
+};
 const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="e\d+"/g) || []).length;
 
 (async () => {
@@ -301,17 +309,68 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     assert.equal(coalesce.source['topic-history-build'], 1, 'one projection for 8 identical misses: ' + JSON.stringify(coalesce.source));
 
     // Explicit flows keep the legacy whole-topic shape and complete results.
-    // Target jump to a row behind the fill gap.
-    await reset();
-    mark = log.length;
-    await page.evaluate(() => {
+    // Target jump into the older, missing part of the system run the
+    // automatic pages cut: the complete answer places every entry once and
+    // the run reads as the server's one fold.
+    const goTo = id => page.evaluate(id => {
       const a = document.createElement('a');
-      // closed 35x60, long-a/long-b 1200 each, panels 1300: fill row 7.
-      a.href = '#e' + (2100 + 1200 + 1200 + 1300 + 8);
+      a.href = '#' + id;
       document.querySelector('section.topic[data-topic="fill"]').append(a);
       a.click();
       a.remove();
+    }, id);
+    const seam = await page.evaluate(() => {
+      const g = document.querySelector('section.topic[data-topic="fill"] .history-live > .history-gap[data-lazy]');
+      const n = g && g.nextElementSibling, f = n && n.firstElementChild;
+      return g && {before: +g.getAttribute('data-before'), row: n.getAttribute('data-row'), fold: !!f && f.matches('details.system-run')};
     });
+    assert(seam && seam.row === 'e' + seam.before && seam.fold && fillKind(seam.before) === 'system' && fillKind(seam.before - 1) !== 'agent',
+      'an automatic page cut a system run at the lazy gap: ' + JSON.stringify(seam));
+    let runFrom = seam.before - 1;
+    while (fillKind(runFrom) === 'system' && fillKind(runFrom - 1) !== 'agent') runFrom--;
+    const missingId = 'e' + (seam.before - 1);
+    await reset();
+    mark = log.length;
+    await goTo(missingId);
+    await page.waitForFunction(id => !!document.querySelector(`section.topic[data-topic="fill"] [id="${id}"]`), missingId, {timeout: 30000});
+    await settle();
+    const seamJump = topicReads(log.slice(mark));
+    record('target-jump', log.slice(mark));
+    assert(seamJump.length >= 1 && seamJump.every(r => ['target', 'full'].includes(shape(r))), 'target jump reads the legacy whole-topic shape: ' + seamJump.map(r => r.query).join(' | '));
+    const placed = await page.evaluate(() => {
+      const out = [], walk = r => { r.querySelectorAll('.wb-entry[data-entry]').forEach(e => out.push(e.getAttribute('data-entry'))); r.querySelectorAll('template').forEach(t => walk(t.content)); };
+      const s = document.querySelector('section.topic[data-topic="fill"]');
+      walk(s);
+      return {ids: out, lazy: s.querySelectorAll('.history-gap[data-lazy]').length};
+    });
+    const seen = new Map();
+    placed.ids.forEach(id => seen.set(id, (seen.get(id) || 0) + 1));
+    const notOnce = [];
+    for (let id = FILL_FIRST; id <= FILL_LAST; id++) if (seen.get('e' + id) !== 1) notOnce.push('e' + id + 'x' + (seen.get('e' + id) || 0));
+    assert.deepEqual([notOnce, placed.lazy], [[], 0], 'every fill entry placed exactly once, no lazy gap left');
+    // The run's row equals the complete render's row (a cut part merged at
+    // its seam with the page's fold).
+    const fullHtml = seamJump.flatMap(r => (r.body && r.body.topics) || []).find(t => t.name === 'fill').html;
+    const [run, eager] = await page.evaluate(([id, html]) => {
+      const find = r => r.querySelector(`[id="${id}"]`) || [...r.querySelectorAll('template')].map(t => find(t.content)).find(Boolean) || null;
+      const rowOf = r => {
+        const e = find(r), row = e && e.closest('.timeline-row'), f = row && row.querySelector(':scope > details.system-run');
+        return row && {row: row.getAttribute('data-row'), count: row.getAttribute('data-count'), from: row.getAttribute('data-from'), to: row.getAttribute('data-to'),
+          key: f && f.getAttribute('data-key'), label: f && f.querySelector(':scope > summary .lbl').textContent, entries: f ? [...f.querySelectorAll(':scope > .wb-entry')].map(n => n.id) : []};
+      };
+      const t = document.createElement('template');
+      t.innerHTML = html;
+      return [rowOf(document.querySelector('section.topic[data-topic="fill"]')), rowOf(t.content)];
+    }, [missingId, fullHtml]);
+    assert(eager && eager.row === 'e' + runFrom && eager.entries.includes('e' + seam.before), 'the complete render folds the cut run as one: ' + JSON.stringify(eager));
+    assert.deepEqual(run, eager, 'the run rejoined at the seam as the complete render folds it');
+
+    // Target jump to a row behind the fill gap: the topic is complete now,
+    // so any read keeps the legacy whole-topic shape.
+    await reset();
+    mark = log.length;
+    // closed 35x60, long-a/long-b 1200 each, panels 1300: fill row 7.
+    await goTo('e' + (FILL_FIRST + 7));
     await page.waitForFunction(() => /deep-history-needle/.test(document.querySelector('section.topic[data-topic="fill"]').textContent), null, {timeout: 30000}).catch(async e => {
       const t = log.slice(mark).filter(r => r.kind === 'topic').map(r => [r.query, r.status, r.body && r.body.topics && r.body.topics.map(x => [x.name, entriesIn(x.html), /deep-history-needle/.test(x.html)])]);
       console.error('TARGET ' + JSON.stringify(t) + ' dom ' + JSON.stringify(await page.evaluate(() => { const n = document.getElementById('e5808'); const s = document.querySelector('section.topic[data-topic="fill"]'); return [!!n, n && (n.closest('section.topic') || {}).getAttribute && n.closest('section.topic').getAttribute('data-topic'), n && n.textContent.slice(0, 80), s && s.querySelectorAll('.wb-entry').length, s && [...s.querySelectorAll('.history-gap')].map(g => g.getAttribute('data-before') + '/' + g.hasAttribute('data-lazy'))]; })));
@@ -319,8 +378,8 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     });
     await settle();
     const jump = topicReads(log.slice(mark));
-    record('target-jump', log.slice(mark));
-    assert(jump.length >= 1 && jump.every(r => ['target', 'full'].includes(shape(r))), 'target jump reads the legacy whole-topic shape: ' + jump.map(r => r.query).join(' | '));
+    record('target-needle', log.slice(mark));
+    assert(jump.every(r => ['target', 'full'].includes(shape(r))), 'needle jump reads the legacy whole-topic shape: ' + jump.map(r => r.query).join(' | '));
     // Remote panel card for a panel in a closed topic.
     mark = log.length;
     await page.evaluate(() => {
