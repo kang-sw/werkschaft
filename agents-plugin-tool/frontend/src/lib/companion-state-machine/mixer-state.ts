@@ -22,6 +22,14 @@ export const MIXER_NEXT_TICK_MIN_MS = UPDATE_INTERVAL_MS;
 export const MIXER_NEXT_TICK_MAX_MS = 1000;
 const STD_MOTION_PREFIX = "std:motion/";
 
+/** Bundled std:motion/<key> catalog (union of live motion keys and sentinel defaults). */
+export const STD_MOTION_KEYS: ReadonlySet<string> = new Set([
+  "annoyed_tap", "cheer", "coffee", "dangle", "dizzy", "dizzy_recover", "dizzy_shake",
+  "headrub", "idle", "knock_startle", "laptop_work", "nod", "phone_browse", "phone_check",
+  "phone_facedown_merong", "phone_hold", "phone_putdown", "phone_typing", "point",
+  "reaction", "shake", "sleepy", "wakeup_jolt", "wave",
+]);
+
 export type MixerCatalog = Pick<StateMachineContext["catalog"], "clips" | "expressions"> & {
   gestures?: readonly string[];
 };
@@ -70,7 +78,10 @@ function seqInt(value: unknown, where: string): number {
  */
 export function resolveMixerClip(clip: string, catalog: MixerCatalog): string | null {
   if (timingId(clip) && catalog.clips.includes(clip)) return clip;
-  if (clip.startsWith(STD_MOTION_PREFIX) && timingId(clip.slice(STD_MOTION_PREFIX.length))) return clip;
+  if (clip.startsWith(STD_MOTION_PREFIX)) {
+    const key = clip.slice(STD_MOTION_PREFIX.length);
+    if (STD_MOTION_KEYS.has(key)) return clip;
+  }
   return null;
 }
 

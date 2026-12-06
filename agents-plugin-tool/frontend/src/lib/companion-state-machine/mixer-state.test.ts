@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateMixerState } from "./mixer-state.ts";
+import { readdirSync } from "node:fs";
+import { STD_MOTION_KEYS, validateMixerState } from "./mixer-state.ts";
 
 const catalog = { clips: ["idle", "wave"], expressions: ["happy"], gestures: [] };
 function valid(raw: unknown) {
@@ -69,14 +70,15 @@ test("fresh desired states never inherit fields from a previous return", () => {
   assert.deepEqual(raw, { overlays: [{ id: "wave", clip: "wave", seq: 7 }] });
 });
 
-test("empty pack clip catalog still drops unknown/legacy/non-motion refs while allowing std:motion", () => {
+test("empty pack clip catalog still drops unknown/legacy/non-motion/unknown-std refs while allowing bundled std:motion", () => {
   const empty = { clips: [], expressions: [], gestures: [] };
   const bad = validateMixerState({
-    base: { clip: "legacy_v1" },
+    base: { clip: "std:motion/definitely_missing_clip" },
     overlays: [
       { id: "a", clip: "std:pose/stand" },
       { id: "b", clip: "std:motion/../secret" },
       { id: "c", clip: "std:motion/wave", loop: true, section: "intro", endSec: 2 },
+      { id: "d", clip: "legacy_v1" },
     ],
   }, empty);
   assert.equal(bad.ok, true);
@@ -84,5 +86,14 @@ test("empty pack clip catalog still drops unknown/legacy/non-motion refs while a
   assert.deepEqual(bad.state, {
     overlays: [{ id: "c", clip: "std:motion/wave", loop: true, endSec: 2, speed: 1, weight: 1, ease: "linear", seq: 0 }],
   });
-  assert.equal(bad.warnings.length, 4);
+  assert.equal(bad.warnings.length, 5);
+});
+
+test("STD_MOTION_KEYS matches bundled clip-std/motion assets", () => {
+  const dir = new URL("../../../../internal/wsdashboard/assets/companion/clip-std/motion/", import.meta.url);
+  const disk = readdirSync(dir)
+    .filter(name => name.endsWith(".clip2.json"))
+    .map(name => name.slice(0, -".clip2.json".length))
+    .sort();
+  assert.deepEqual([...STD_MOTION_KEYS].sort(), disk);
 });

@@ -14,7 +14,7 @@ export {
 export type { IntentCatalog, IntentValidation } from "./intent.ts";
 export {
   MIXER_FADE_MS_MAX, MIXER_NEXT_TICK_MAX_MS, MIXER_NEXT_TICK_MIN_MS, MIXER_OVERLAYS_MAX, MIXER_SPAWNS_MAX,
-  MIXER_SPEED_MAX, resolveMixerClip, validateMixerState,
+  MIXER_SPEED_MAX, resolveMixerClip, STD_MOTION_KEYS, validateMixerState,
 } from "./mixer-state.ts";
 export type { MixerCatalog, MixerStateValidation } from "./mixer-state.ts";
 export * from "./live-signals.ts";
