@@ -3,6 +3,7 @@ declare namespace ws {
   namespace tickets {
     /**
      * Find tickets. ticket_stem alone resolves any status or errors; other arguments run discovery, paginated by offset and limit. Flags unmet blocked-by (single-ticket only), ## Blocked headings (advisory), and, where enabled, assignee and lease.
+     * @returnShape ({ stem: string; path: string; status: string; title?: string; parent?: string; related?: Record<string, string>; plans?: (string)[]; skeletons?: (string)[]; completed?: string; dropped?: string; result_present: boolean; unresolved_phases?: (string)[]; phases?: ({ heading: string; result_present: boolean; })[]; matching_snippets?: (string)[]; mentions_ticket_stem?: boolean; route_facts_present?: boolean; route_facts?: Record<string, string>; hidden?: boolean; blocked_by?: (string)[]; dispatch_blocked?: { blocking_stem: string; reason: string; }; blocked_headings?: (string)[]; assignee?: (string)[]; assignee_gate?: { current_email?: string; assign_any: boolean; assigned_to_current: boolean; warning?: string; }; ownership?: { level: string; email?: string; track?: string; worktree?: string; phase?: string; touched_at?: string; impl_branch?: string; provisional?: boolean; origin_closed?: boolean; index_state?: string; cache_age_seconds?: number; }; })[] | { stem: string; path: string; status: string; title?: string; parent?: string; related?: Record<string, string>; plans?: (string)[]; skeletons?: (string)[]; completed?: string; dropped?: string; result_present: boolean; unresolved_phases?: (string)[]; phases?: ({ heading: string; result_present: boolean; })[]; matching_snippets?: (string)[]; mentions_ticket_stem?: boolean; route_facts_present?: boolean; route_facts?: Record<string, string>; hidden?: boolean; blocked_by?: (string)[]; dispatch_blocked?: { blocking_stem: string; reason: string; }; blocked_headings?: (string)[]; assignee?: (string)[]; assignee_gate?: { current_email?: string; assign_any: boolean; assigned_to_current: boolean; warning?: string; }; ownership?: { level: string; email?: string; track?: string; worktree?: string; phase?: string; touched_at?: string; impl_branch?: string; provisional?: boolean; origin_closed?: boolean; index_state?: string; cache_age_seconds?: number; }; }
      * @tier 1
      * @brief Find tickets with filters and pagination; ticket_stem alone resolves across all statuses.
      */
@@ -104,6 +105,7 @@ declare namespace ws {
   namespace review {
     /**
      * Read the review-watermark ledger's frontier entry — the last clearing (pass/concern/bootstrap) entry; a trailing block/routed tail does not advance it — as base..head: verdict[ -> ref]. Optional bootstrap=true creates a baseline entry at current HEAD when no entry exists yet (idempotent on repeat) — the only caller-opted-in bootstrap trigger; a bare marker read never bootstraps. Defaults to compact text; use format=json for structured base/head/verdict/ref/found output.
+     * @returnsGo mcp.reviewMarkerJSON
      * @tier 1
      * @brief Read the review ledger's clearing frontier; a trailing block or routed entry does not advance it.
      */
@@ -313,6 +315,7 @@ declare namespace ws {
   namespace tickets {
     /**
      * Lease a ticket to your track in the origin ticket ownership index; the track is the current branch's merge root (a rootless impl branch needs track; a detached HEAD is refused). Refused for a ticket already in .done/ or .dropped/ on origin's review track (pull first), and for a lease held by another email, clone, or track, unless the user explicitly asked for dangerously_override_lease_status with a non-empty reason. Offline, the cached index decides and the success is pending. Without the index this is a plain ok. Text by default.
+     * @returnShape { status: "ok"; reports?: string[] } | { status: "acquired" | "takeover" | "refreshed" | "impl_recorded" | "no_change" | "pending"; ticket_stem?: string; owner?: unknown; impl_branch?: string; warnings?: string[]; reports?: string[] }
      * @tier 2
      * @brief Lease a ticket in the origin ownership index using the current track; detached HEAD is refused.
      */
@@ -349,6 +352,7 @@ declare namespace ws {
   namespace tickets {
     /**
      * Remove the caller's own lease on a ticket from the origin ticket ownership index. The owner is (git user.email, this clone's id, track); the track is the current branch's merge root unless track is given, which releases this email and clone's lease on that track from any checkout. Releasing a lease held by another owner (email, clone, or track) is refused; taking it over is an acquire. Offline on a clone that has used the index, the release is recorded as pending. In a project without the index this returns a plain ok and validates nothing. Defaults to compact text; use format=json for structured output.
+     * @returnShape { status: "ok"; reports?: string[] } | { status: "released" | "not_leased" | "no_change" | "pending"; ticket_stem?: string; owner?: unknown; impl_branch?: string; warnings?: string[]; reports?: string[] }
      * @tier 2
      * @brief Remove the caller's own lease on a ticket from the origin ticket ownership index.
      */
@@ -377,6 +381,7 @@ declare namespace ws {
   namespace tickets {
     /**
      * Lead-only. Set up the origin ticket ownership index: pushes one index ref to origin with the user's git credentials and registers every open ticket (idea/, todo/, ready/) on origin's review-track. If another clone created it first, the existing index is adopted. With check=true it pushes nothing and reports the live state: initialized, uninitialized (origin reachable, no index), no-origin, or unreachable. Ask the user before running init. Defaults to compact text; use format=json for structured output.
+     * @returnShape { state: string; detail?: string; reports?: string[] } | { status: string; registered: number; review_track: string; reports?: string[] }
      * @tier 2
      * @brief Initialize or repair the shared ticket index from current documents; lead-only.
      */
@@ -401,6 +406,7 @@ declare namespace ws {
   namespace tickets {
     /**
      * Run the ticket-write guardrails (stem/status-dir, frontmatter fence integrity, ready-landing sage-review posture, phase/Result heading well-formedness, close date-field presence) against ticket-shaped paths without staging or committing. These are the same hard guardrails git.commit enforces before it will commit a ticket-touching change; soft warnings are reported but never block. Non-ticket paths are silently skipped. Use standalone for mid-edit red/green feedback before staging.
+     * @returnsGo wsdoc.VerifyResult
      * @tier 1
      * @brief Validate ticket paths, frontmatter, review posture, and phase/Result structure without staging.
      */

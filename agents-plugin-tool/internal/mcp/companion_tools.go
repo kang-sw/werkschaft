@@ -140,12 +140,14 @@ func companionDeprecatedNotice(name string) string {
 	}
 }
 
+type companionDeprecatedAliasResult struct {
+	Deprecated bool   `json:"deprecated"`
+	Tool       string `json:"tool"`
+	Notice     string `json:"notice"`
+}
+
 func companionDeprecatedAliasResponse(id json.RawMessage, name string) response {
-	return toolJSONResponse(id, struct {
-		Deprecated bool   `json:"deprecated"`
-		Tool       string `json:"tool"`
-		Notice     string `json:"notice"`
-	}{
+	return toolJSONResponse(id, companionDeprecatedAliasResult{
 		Deprecated: true,
 		Tool:       name,
 		Notice:     companionDeprecatedNotice(name),

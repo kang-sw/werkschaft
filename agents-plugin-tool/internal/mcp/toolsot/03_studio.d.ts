@@ -3,6 +3,7 @@ declare namespace ws {
   namespace studio {
     /**
      * List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count). Read-only.
+     * @returnsGo wsdashboard.CompanionStudioStdClip[]
      * @tier 2
      * @brief List the embedded std clip templates (ref std:<group>/<name>, local key, duration, loop, step count).
      */
@@ -35,6 +36,7 @@ declare namespace ws {
   namespace studio {
     /**
      * Copy one std template into this pack as clips-v2/<key>.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes. Refuses an existing key unless overwrite is true.
+     * @returnsGo wsdashboard.CompanionStudioUnpackResult
      * @tier 2
      * @brief Copy one std template into this pack as clips-v2/<key>.clip2.json and register it in the pack catalog; the open Rig Studio tab refreshes.
      */
@@ -67,6 +69,7 @@ declare namespace ws {
   namespace studio {
     /**
      * Snapshot this pack and the live Rig Studio state: local clips-v2 keys, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.
+     * @returnsGo wsdashboard.CompanionStudioInspect
      * @tier 2
      * @brief Snapshot this pack and the live Rig Studio state: local clips-v2 keys, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions.
      */
@@ -83,6 +86,7 @@ declare namespace ws {
   namespace studio {
     /**
      * Drive the open Rig Studio preview for this pack: select (clip_key or std_ref), play, pause, seek (time_sec), or reload. Waits briefly for the tab to acknowledge; returns connected:false at once when no tab is open.
+     * @returnsGo wsdashboard.CompanionStudioPreviewResult
      * @tier 2
      * @brief Drive the open Rig Studio preview for this pack: select (clip_key or std_ref), play, pause, seek (time_sec), or reload.
      */
@@ -144,6 +148,7 @@ declare namespace ws {
   namespace studio {
     /**
      * Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Optional skeletal_trace overlay diagnoses inter-frame motion. Returns the captured image directly with attachment metadata. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.
+     * @returnsGo wsdashboard.CompanionStudioCaptureResult
      * @tier 2
      * @brief Capture a single-frame or multi-frame Contact Sheet PNG from the open Rig Studio tab.
      */
@@ -177,6 +182,7 @@ declare namespace ws {
   namespace studio {
     /**
      * View an image from this Rig Studio session's inbox/attachments. Returns the image directly with attachment metadata. Read-only; paths outside the bound session's attachments are refused.
+     * @returnShape { attachment_path: string; mime_type: string; size_bytes: number }
      * @tier 2
      * @brief View an image attachment belonging to this Rig Studio session.
      */
