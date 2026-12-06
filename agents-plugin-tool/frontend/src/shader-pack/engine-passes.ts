@@ -13,6 +13,9 @@ import { WS_SKY_UNITS } from "./sky-samplers.ts";
 import type { PackTarget, TargetSet } from "./targets.ts";
 import type { MeshBuffers } from "./topology.ts";
 
+// Retained target identity also survives transactional executor replacement.
+const partialBakes = new WeakSet<PackTarget>();
+
 export interface PassExecutionContext {
   frame: ShaderPackHostFrame;
   data: ShaderPackFrameData;
@@ -63,8 +66,8 @@ export function createPassExecutor(gl: WebGL2RenderingContext, spec: PassSpec, b
   const entries = Object.entries(draw?.inputs ?? {}).sort(([a], [b]) => a.localeCompare(b));
   const inputSignature = JSON.stringify(entries);
   const inputs = entries.map(([uniform, ref], index) => {
-    const [kind, name] = ref.split(":");
-    return { kind, name: name!, unit: WS_SKY_UNITS.count + index,
+    const [kind, name, suffix] = ref.split(":");
+    return { kind, name: name!, previous: suffix === "prev", unit: WS_SKY_UNITS.count + index,
       location: gl.getUniformLocation(program!, uniform) };
   });
   const previousMatrix = new Float32Array(16), bakingMatrix = new Float32Array(16);
@@ -154,7 +157,19 @@ export function createPassExecutor(gl: WebGL2RenderingContext, spec: PassSpec, b
       const input = inputs[i]!;
       if (input.location === null) continue;
       const targetInput = input.kind === "target" ? ctx.targets.targets.get(input.name) : null;
-      const texture = targetInput ? (targetInput.spec.pingPong ? targetInput.previous : targetInput.current).texture :
+      let surface = targetInput?.current;
+      if (targetInput?.spec.pingPong) {
+        // While tiled work occupies back, history falls back to the promoted
+        // image rather than exposing a partially baked frame.
+        surface = input.previous && !partialBakes.has(targetInput) ? targetInput.current : targetInput.previous;
+        if (targetInput === target) {
+          // Fullscreen writers draw into current; mesh appends to previous.
+          // Both spellings must avoid the attached framebuffer.
+          surface = spec.type === "mesh"
+            ? (partialBakes.has(targetInput) ? undefined : targetInput.current) : targetInput.previous;
+        }
+      } else if (targetInput === target) surface = undefined;
+      const texture = targetInput ? surface?.texture :
         input.kind === "texture" ? ctx.textures.get(input.name) :
         input.kind === "sim" ? ctx.sim?.outputTexture(input.name as "field" | "trail") : null;
       gl.activeTexture(gl.TEXTURE0 + input.unit);
@@ -201,6 +216,7 @@ export function createPassExecutor(gl: WebGL2RenderingContext, spec: PassSpec, b
         return result;
       }
       const target = bindTarget(ctx);
+      if (spec.type === "tiled") partialBakes.add(target!);
       if (spec.type !== "tiled" || tile === 0) clear();
       state(draw!);
       bindProgram(ctx, target);
@@ -219,7 +235,7 @@ export function createPassExecutor(gl: WebGL2RenderingContext, spec: PassSpec, b
         } while (tile < count && ctx.now() - start < (spec.budgetMs ?? 2));
         gl.disable(gl.SCISSOR_TEST);
         result.complete = tile === count;
-        if (result.complete) { target!.swap(); previousMatrix.set(bakingMatrix); tile = 0; }
+        if (result.complete) { partialBakes.delete(target!); target!.swap(); previousMatrix.set(bakingMatrix); tile = 0; }
       } else { issueDraw(); if (spec.type !== "mesh") target?.swap(); }
       return result;
     },

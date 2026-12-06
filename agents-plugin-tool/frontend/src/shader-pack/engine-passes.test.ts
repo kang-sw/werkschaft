@@ -69,7 +69,7 @@ test("offscreen and screen destinations use full viewport; only screen clips hos
   }
 });
 
-test("buffer reads promoted history for both reference spellings and publishes each write", () => {
+test("self-feedback buffer reads its last promotion for both spellings and publishes each write", () => {
   const f = fixture(), target = f.ctx.targets.targets.get("history")!;
   const texture = f.gl.createTexture()!;
   f.ctx.textures = new Map([["noise", texture]]);
@@ -283,4 +283,48 @@ test("sim is a no-op; lifecycle is parent-gated and marked by the parent", () =>
   if (pass.lifecycle.shouldRun(2)) pass.execute(f.ctx);
   assert.equal(recording.calls.length, 0); pass.reset();
   assert.equal(pass.lifecycle.shouldRun(3), true);
+});
+
+test("separate consumer sees distinct current and history textures across two frames", () => {
+  const f = fixture(), target = f.ctx.targets.targets.get("history")!;
+  const producer = f.executor({id:"producer", type:"buffer", target:"history", frag:"f.glsl"});
+  const consumer = f.executor({id:"consumer", type:"composite", frag:"f.glsl",
+    inputs:{uCur:"target:history", uPrev:"target:history:prev"}});
+  const initial = target.previous.texture;
+  let last = initial;
+  for (let frame = 0; frame < 2; frame++) {
+    producer.execute(f.ctx);
+    f.recording.reset(); consumer.execute(f.ctx);
+    const textures = f.recording.calls.filter(c => c.name === "bindTexture").map(c => c.args[1]);
+    assert.deepEqual(textures, [target.previous.texture, last]);
+    assert.notEqual(textures[0], textures[1]);
+    last = target.previous.texture;
+  }
+});
+
+test("tiled history hides partial back surface through executor replacement and promotion", () => {
+  const f = fixture(), target = f.ctx.targets.targets.get("history")!;
+  const spec: PassSpec = {id:"tiles", type:"tiled", target:"history", frag:"f.glsl", tiles:[2,2], budgetMs:.25};
+  let clock = 0; f.ctx.now = () => clock++;
+  const writer = f.executor(spec);
+  const consumer = f.executor({id:"consumer", type:"composite", frag:"f.glsl",
+    inputs:{uCur:"target:history", uPrev:"target:history:prev"}});
+  const promoted = target.previous.texture;
+  writer.execute(f.ctx);
+  f.recording.reset(); consumer.execute(f.ctx);
+  assert.deepEqual(f.recording.calls.filter(c => c.name === "bindTexture").map(c => c.args[1]), [promoted, promoted]);
+  const replacement = f.executor(spec); replacement.restoreState(writer.snapshotState());
+  for (let i = 0; i < 3; i++) replacement.execute(f.ctx);
+  f.recording.reset(); consumer.execute(f.ctx);
+  assert.deepEqual(f.recording.calls.filter(c => c.name === "bindTexture").map(c => c.args[1]),
+    [target.previous.texture, promoted]);
+});
+
+test("self-feedback mesh samples back instead of its promoted framebuffer", () => {
+  const f = fixture(), target = f.ctx.targets.targets.get("history")!;
+  const pass = f.executor({id:"mesh", type:"mesh", target:"history", topology:"billboard",
+    vert:"v.glsl", frag:"f.glsl", inputs:{uCur:"target:history", uPrev:"target:history:prev"}});
+  f.recording.reset(); pass.execute(f.ctx);
+  assert.deepEqual(f.recording.calls.filter(c => c.name === "bindTexture").map(c => c.args[1]),
+    [target.current.texture, target.current.texture]);
 });

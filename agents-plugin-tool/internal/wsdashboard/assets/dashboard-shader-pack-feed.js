@@ -81,10 +81,13 @@
       var event = message.data;
       if (!event || typeof event !== "object" || Array.isArray(event)) return;
       if (message.event === "scenery-pack") {
-        snapshot.packs.forEach(function (entry) {
-          if (entry.id === event.id) { entry.rev = event.rev; entry.layer = event.layer; }
-        });
-        notify({type:"revision", event:event});
+        // Revision files are a delta, never an inventory. Keep the old snapshot
+        // on failure; a later catalog event or reconnect reconciles it.
+        fetchCatalog(false).then(function (catalog) {
+          if (catalog.packs.some(function (entry) {
+            return entry.id === event.id && entry.rev === event.rev && entry.layer === event.layer;
+          })) notify({type:"revision", event:event});
+        }).catch(function () {});
       } else if (message.event === "scenery-pack-error") {
         notify({type:"error", event:event});
       } else if (message.event === "scenery-pack-catalog") backgroundRefresh();
@@ -137,8 +140,8 @@
     });
   }
   function load(entry) {
-    var id = entry.id, rev = entry.rev, layer = entry.layer, cached = loads.get(id);
-    if (cached && cached.rev === rev && cached.layer === layer) return cached.promise;
+    var id = entry.id, rev = entry.rev, layer = entry.layer, cached = loads.get(id), inventory = JSON.stringify(entry.files.slice().sort());
+    if (cached && cached.rev === rev && cached.layer === layer && cached.inventory === inventory) return cached.promise;
     var base = "/api/scenery/packs/" + encodeURIComponent(id), query = "?rev=" + encodeURIComponent(rev);
     var refreshed = false;
     function moved() { if (!refreshed) { refreshed = true; backgroundRefresh(); } }
@@ -147,7 +150,7 @@
         return responseOK(response, id, moved);
       });
     }
-    var files = entry.files.slice(), record = {rev:rev, layer:layer, promise:null};
+    var files = entry.files.slice(), record = {rev:rev, layer:layer, inventory:inventory, promise:null};
     record.promise = get(base + "/shader-pack.json").then(function (response) { return response.text(); }).then(function (manifestText) {
       var result = {id:id, layer:layer, rev:rev, manifest:JSON.parse(manifestText), manifestText:manifestText, text:{}, images:{}};
       return Promise.all(files.filter(function (file) { return file !== "shader-pack.json"; }).map(function (file) {

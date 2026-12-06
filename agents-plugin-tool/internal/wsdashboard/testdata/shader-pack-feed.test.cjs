@@ -265,20 +265,22 @@ test('WebSocket requires Dev folders and an acquire; release, refreshed catalog 
   await settle(); assert.equal(subscriberOnly.streams.length, 0); unsubscribe();
 });
 
-test('revision updates the resolved entry before notification; error and catalog events fan out and malformed JSON is ignored', async () => {
+test('revision applies authoritative inventory before notification; error and catalog events fan out and malformed JSON is ignored', async () => {
   const h = boot(), cat = catalog(1), seen = [];
   h.setCatalog(cat);
   const release = h.feed.acquire(), off = h.feed.subscribe(value => {
     if (value.type === 'revision') {
       assert.equal(h.feed.resolve('companionStage', 'midwater').rev, 'b');
-      assert.equal(cat.packs[0].layer, 'dev');
+      assert.equal(h.feed.resolve('companionStage', 'midwater').layer, 'dev');
     }
     seen.push(value);
   });
   await h.feed.refresh();
   const s = h.streams[0], revision = {id:'midwater', rev:'b', layer:'dev', previousRev:'a', files:['world.glsl']};
+  h.setCatalog(catalog(1, [entry('b', {layer:'dev'})]));
   s.emit('scenery-pack', revision);
-  assert.equal(cat.packs[0].rev, 'b'); assert.deepEqual(plain(seen.at(-1)), {type:'revision', event:revision});
+  await settle();
+  assert.equal(cat.packs[0].rev, 'a'); assert.deepEqual(plain(seen.at(-1)), {type:'revision', event:revision});
   const error = {id:'midwater', file:'world.glsl', message:'invalid shader'};
   s.emit('scenery-pack-error', error); assert.deepEqual(plain(seen.at(-1)), {type:'error', event:error});
   const before = seen.length, calls = h.catalogCalls();
@@ -353,4 +355,47 @@ test('secure page uses wss and retries back off until open; no folders cancel pe
  h.streams[2].onclose();
  h.setCatalog(catalog(0)); await h.feed.refresh();
  assert.equal(h.timers.size, 0); release();
+});
+
+test('revision file additions load once after catalog and never reuse an incomplete inventory', async () => {
+  const h = boot(); h.setCatalog(catalog(1));
+  const release = h.feed.acquire(); await h.feed.refresh();
+  const pending = deferred(), seen = [], loads = [];
+  let identity = 'a';
+  const off = h.feed.subscribe(value => {
+    seen.push(value.type);
+    const pack = h.feed.resolve('companionStage', 'midwater');
+    if (pack.rev !== identity) { identity = pack.rev; loads.push(h.feed.load(pack)); }
+  });
+  h.setHandler(async url => url === catalogPath ? pending.promise :
+    response(url.includes('shader-pack.json') ? {passes:[{frag:'new.glsl'}]} : 'new shader'));
+  const next = entry('b', {files:['shader-pack.json', 'new.glsl']});
+  h.streams[0].emit('scenery-pack', {id:'midwater', rev:'b', layer:'official', files:['new.glsl']});
+  await Promise.resolve();
+  assert.equal(h.feed.resolve('companionStage', 'midwater').rev, 'a');
+  assert.equal(loads.length, 0);
+  pending.resolve(response(catalog(1, [next]))); await settle();
+  h.streams[0].emit('scenery-pack-catalog', {}); await settle();
+  assert.equal(loads.length, 1);
+  assert.equal((await loads[0]).text['new.glsl'], 'new shader');
+  assert.equal(h.calls.filter(c => c.url.includes('/files/new.glsl')).length, 1);
+  assert.deepEqual(seen.slice(0, 2), ['catalog', 'revision']);
+  const incomplete = await h.feed.load({...next, files:['shader-pack.json']});
+  const complete = await h.feed.load(next);
+  assert.notEqual(complete, incomplete); assert.equal(complete.text['new.glsl'], 'new shader');
+  release(); off();
+});
+
+test('failed revision catalog leaves old inventory until a later catalog reconciles', async () => {
+  const h = boot(); h.setCatalog(catalog(1));
+  const release = h.feed.acquire(); await h.feed.refresh();
+  const seen = [], off = h.feed.subscribe(value => seen.push(value.type));
+  h.setHandler(async () => response({}, 503));
+  h.streams[0].emit('scenery-pack', {id:'midwater', rev:'b', layer:'official'});
+  await settle(); assert.equal(h.feed.resolve('companionStage', 'midwater').rev, 'a');
+  assert.deepEqual(seen, []);
+  h.setHandler(async () => response(catalog(1, [entry('b')])));
+  h.streams[0].emit('scenery-pack-catalog', {}); await settle();
+  assert.equal(h.feed.resolve('companionStage', 'midwater').rev, 'b');
+  assert.deepEqual(seen, ['catalog']); release(); off();
 });
