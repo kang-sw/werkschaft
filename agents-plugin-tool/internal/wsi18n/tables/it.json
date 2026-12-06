@@ -7041,5 +7041,22 @@
   "js.remote.text.연결됨": "Connesso",
   "js.remote.text.재연결 중": "Riconnessione in corso",
   "js.remote.text.연결 끊김": "Disconnesso",
-  "js.remote.text.재연결": "Riconnetti"
+  "js.remote.text.재연결": "Riconnetti",
+  "js.computer_use.title": "Controllo del computer",
+  "js.computer_use.hint": "Consenti a questo responsabile di controllare il desktop. La disattivazione annulla le attività in corso.",
+  "js.computer_use.read_only": "Non disponibile con permessi di sola lettura. L’interruttore resta modificabile.",
+  "js.computer_use.command": "Abilita il controllo del desktop e invia il messaggio seguente",
+  "js.computer_use.lead_only": "Il controllo del computer è disponibile solo per un responsabile ospitato di primo livello.",
+  "js.computer_use.failed": "Richiesta di controllo del computer non riuscita",
+  "js.computer_use.available": "gotto-hando è pronto",
+  "js.computer_use.missing": "gotto-hando non è disponibile",
+  "js.computer_use.install": "Installa gotto-hando",
+  "js.computer_use.installing": "Elaborazione…",
+  "js.computer_use.refresh": "Aggiorna stato",
+  "js.computer_use.override": "Il percorso locale ha la precedenza; l’installazione gestita è disabilitata.",
+  "js.computer_use.version": "Versione: {0}",
+  "js.settings.key.computer_use.gotto_hando_path.label": "Percorso locale di gotto-hando",
+  "js.settings.key.computer_use.gotto_hando_path.description": "Percorso assoluto dell’eseguibile su questo computer. Solo globale; precede la cache gestita e il PATH del demone.",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.label": "URL del mirror gotto-hando",
+  "js.settings.key.computer_use.gotto_hando_mirror_url.description": "URL HTTPS di base per download a versione fissa e SHA256SUMS. Solo globale; se vuoto usa la versione ufficiale."
 }

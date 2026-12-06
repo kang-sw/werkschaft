@@ -124,7 +124,9 @@
     var comp = (typeof $ === "function" ? $("composer") : (typeof doc !== "undefined" && doc && typeof doc.getElementById === "function" ? doc.getElementById("composer") : null));
     if (comp && comp.hasAttribute && comp.hasAttribute("data-voice-locked")) return;
     commitOpenMention();
+    if (!opts || !opts.computerUsePlain) {
     var sleepInline = !cmdSel && window.WsCapsules && window.WsCapsules.command(ctext);
+    if (composerComputerUseIntercept(sleepInline, opts)) return;
     if ((!cmdSel && ctext.value.trim() === "/sleep") ||
         (cmdSel && cmdSel.name === "sleep" && !(cmdSel.args || ctext.value).trim()) ||
         (sleepInline && sleepInline.name === "sleep" && !sendText().slice(sleepInline.end).trim())) {
@@ -151,7 +153,8 @@
     // A first-character `!` is a command for the daemon's composer-exec
     // route, taken before any trimming or message assembly.
     if (cexecSend()) return;
-    var inline = !cmdSel && window.WsCapsules && window.WsCapsules.command(ctext);
+    }
+    var inline = !(opts && opts.computerUsePlain) && !cmdSel && window.WsCapsules && window.WsCapsules.command(ctext);
     // A command waits until the queued messages before it are held, so the
     // inbox keeps the order typed.
     if ((cmdSel || inline) && outboxInFlight()) return;
