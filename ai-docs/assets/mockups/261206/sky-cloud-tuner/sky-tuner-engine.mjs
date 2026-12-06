@@ -1,4 +1,3 @@
-// GENERATED from agents-plugin-tool/frontend/src/scenery with esbuild; tuner camera hook is mockup-only.
 // agents-plugin-tool/frontend/src/scenery/init-tasks.ts
 var InitCancelled = class extends Error {
   constructor() {
@@ -92,214 +91,6 @@ function trackInitResources(context) {
   };
 }
 
-// agents-plugin-tool/frontend/src/scenery/math-utils.ts
-var DEG = Math.PI / 180;
-var TAU = Math.PI * 2;
-var clamp = (x, lo, hi) => x < lo ? lo : x > hi ? hi : x;
-function dampAngle(current, target, dt) {
-  const next = current + (target - current) * (1 - Math.exp(-5 * clamp(finite(dt, 0), 0, 0.1)));
-  return Math.abs(target - next) < 1e-5 ? target : next;
-}
-var lerp = (a, b, t) => a + (b - a) * t;
-var mod = (x, m) => (x % m + m) % m;
-var finite = (x, fb) => Number.isFinite(x) ? x : fb;
-function smoothstep(e0, e1, x) {
-  const t = clamp((x - e0) / (e1 - e0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-function smax(a, b, k) {
-  const h = clamp(0.5 + 0.5 * (a - b) / k, 0, 1);
-  return lerp(b, a, h) + k * h * (1 - h);
-}
-function normalize3(v) {
-  const l = Math.hypot(v[0], v[1], v[2]) || 1;
-  return [v[0] / l, v[1] / l, v[2] / l];
-}
-function cross3(a, b) {
-  return [
-    a[1] * b[2] - a[2] * b[1],
-    a[2] * b[0] - a[0] * b[2],
-    a[0] * b[1] - a[1] * b[0]
-  ];
-}
-function dot3(a, b) {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-function sub3(a, b) {
-  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-}
-function mat4Perspective(fovYRad, aspect, near, far) {
-  const f = 1 / Math.tan(fovYRad * 0.5);
-  const nf = 1 / (near - far);
-  const out = new Float32Array(16);
-  out[0] = f / Math.max(aspect, 1e-4);
-  out[5] = f;
-  out[10] = (far + near) * nf;
-  out[11] = -1;
-  out[14] = 2 * far * near * nf;
-  return out;
-}
-function mat4LookAt(eye, target, worldUp = [0, 1, 0]) {
-  const f = normalize3(sub3(target, eye));
-  const r = normalize3(cross3(f, worldUp));
-  const u = cross3(r, f);
-  const out = new Float32Array(16);
-  out[0] = r[0];
-  out[4] = r[1];
-  out[8] = r[2];
-  out[12] = -dot3(r, eye);
-  out[1] = u[0];
-  out[5] = u[1];
-  out[9] = u[2];
-  out[13] = -dot3(u, eye);
-  out[2] = -f[0];
-  out[6] = -f[1];
-  out[10] = -f[2];
-  out[14] = dot3(f, eye);
-  out[15] = 1;
-  return { mat: out, forward: f, right: r, up: u };
-}
-function mat4Multiply(a, b) {
-  const out = new Float32Array(16);
-  for (let col = 0; col < 4; col++) {
-    const c = col * 4;
-    const b0 = b[c], b1 = b[c + 1], b2 = b[c + 2], b3 = b[c + 3];
-    out[c] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
-    out[c + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
-    out[c + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
-    out[c + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
-  }
-  return out;
-}
-function buildCamera({ eye, yaw = 0, pitch = 0, fovYDeg = 50, width = 1280, height = 720, near = 0.35, far = 2e4 }) {
-  const aspect = width / Math.max(1, height);
-  const fovY = fovYDeg * DEG;
-  const cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const sy = Math.sin(yaw), cy = Math.cos(yaw);
-  const forward = [sy * cp, sp, -cy * cp];
-  const target = [eye[0] + forward[0], eye[1] + forward[1], eye[2] + forward[2]];
-  const proj = mat4Perspective(fovY, aspect, near, far);
-  const look = mat4LookAt(eye, target);
-  const viewProj = mat4Multiply(proj, look.mat);
-  const tanHalfY = Math.tan(fovY * 0.5);
-  const tanHalfX = tanHalfY * aspect;
-  return {
-    eye: [eye[0], eye[1], eye[2]],
-    forward: look.forward,
-    right: look.right,
-    up: look.up,
-    yaw,
-    pitch,
-    fovY,
-    aspect,
-    near,
-    far,
-    tanHalfY,
-    tanHalfX,
-    width,
-    height,
-    proj,
-    view: look.mat,
-    viewProj
-  };
-}
-function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = a + 1831565813 | 0;
-    let t = Math.imul(a ^ a >>> 15, 1 | a);
-    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
-    return ((t ^ t >>> 14) >>> 0) / 4294967296;
-  };
-}
-function createNoise2D(seed) {
-  const s = seed * 1664525 + 1013904223 >>> 0;
-  function hash(ix, iz) {
-    let h = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263) + s | 0;
-    h = Math.imul(h ^ h >>> 13, 1274126177);
-    return ((h ^ h >>> 16) >>> 0) / 4294967296;
-  }
-  return function noise2(x, z) {
-    const ix = Math.floor(x), iz = Math.floor(z);
-    const fx = x - ix, fz = z - iz;
-    const ux = fx * fx * (3 - 2 * fx);
-    const uz = fz * fz * (3 - 2 * fz);
-    const a = hash(ix, iz);
-    const b = hash(ix + 1, iz);
-    const c = hash(ix, iz + 1);
-    const d = hash(ix + 1, iz + 1);
-    return a + (b - a) * ux + (c - a + (a - b - c + d) * ux) * uz;
-  };
-}
-function fbm2D(noise, x, z, octaves = 4) {
-  let sum = 0, amp = 0.5, freq = 1, norm = 0;
-  for (let i = 0; i < octaves; i++) {
-    sum += amp * (noise(x * freq, z * freq) * 2 - 1);
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2.03;
-  }
-  return sum / norm;
-}
-function ridged2D(noise, x, z, octaves = 5) {
-  let sum = 0, amp = 0.5, freq = 1, weight = 1, norm = 0;
-  for (let i = 0; i < octaves; i++) {
-    let n = 1 - Math.abs(noise(x * freq, z * freq) * 2 - 1);
-    n = n * n * weight;
-    weight = clamp(n * 1.85, 0, 1);
-    sum += n * amp;
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2.07;
-  }
-  return sum / norm;
-}
-function compileProgram(gl, vsSrc, fsSrc, label) {
-  return runInitSync(compileProgramSteps(gl, vsSrc, fsSrc, label));
-}
-function* compileProgramSteps(gl, vsSrc, fsSrc, label, parallel) {
-  const program = gl.createProgram();
-  const shaders = [];
-  let complete = false;
-  try {
-    for (const [type, src] of [[gl.VERTEX_SHADER, vsSrc], [gl.FRAGMENT_SHADER, fsSrc]]) {
-      const sh = gl.createShader(type);
-      shaders.push(sh);
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      gl.attachShader(program, sh);
-    }
-    gl.linkProgram(program);
-    yield label + " compile";
-    if (parallel) {
-      while (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) yield label + " wait";
-    }
-    for (const sh of shaders) {
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS) && !gl.isContextLost()) {
-        throw new Error(label + " compile error: " + gl.getShaderInfoLog(sh));
-      }
-    }
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
-      throw new Error(label + " link error: " + gl.getProgramInfoLog(program));
-    }
-    const u = {};
-    const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) || 0;
-    for (let i = 0; i < count; i++) {
-      const info = gl.getActiveUniform(program, i);
-      if (!info) continue;
-      const name = info.name.replace(/\[0\]$/, "");
-      u[name] = gl.getUniformLocation(program, name);
-    }
-    yield label + " uniforms";
-    complete = true;
-    return { program, u };
-  } finally {
-    if (!complete) gl.deleteProgram(program);
-    for (const sh of shaders) gl.deleteShader(sh);
-  }
-}
-
 // agents-plugin-tool/frontend/src/scenery/sky-shaders-contract.ts
 var SHADOW_TEX_SIZE = 256;
 var SHADOW_EXTENT_M = 4e3;
@@ -307,14 +98,14 @@ var LAYER_COUNT = 4;
 var MAX_HEROES = 8;
 var MAX_LOBES = 64;
 var NOISE_SIZE = 64;
-var DEG2 = Math.PI / 180;
+var DEG = Math.PI / 180;
 var LAYERS = [
   { name: "cirrus", w: 1024, h: 256, periodDeg: 240, el: [0, 1.32], sweep: 0.14, phaseGain: 0.45, texelRad: 4e-3 },
   { name: "hero", w: 2048, h: 512, periodDeg: 240, el: [-0.035, 0.88], sweep: 0.32, phaseGain: 1, texelRad: 17e-4 },
   { name: "bank", w: 2048, h: 512, periodDeg: 240, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1, texelRad: 17e-4 },
   { name: "near", w: 1024, h: 256, periodDeg: 240, el: [-0.03, 0.98], sweep: 1.22, phaseGain: 0.5, texelRad: 33e-4 }
 ];
-for (const L of LAYERS) L.period = L.periodDeg * DEG2;
+for (const L of LAYERS) L.period = L.periodDeg * DEG;
 var SHADOW_SCALES = [12e3, SHADOW_EXTENT_M, 2e3];
 var SHADOW_FACTORS = [LAYERS[1].sweep, LAYERS[2].sweep, LAYERS[3].sweep];
 var glf = (x) => {
@@ -342,6 +133,7 @@ uniform vec4 uGroundFog;          // rgb: linear fog/haze color, w: base aerial 
 uniform vec4 uSkyTint;            // rgb: sky ambient tint, w: exposure
 uniform float uHaze;              // atmospheric haze multiplier (0.2..2.2, default 1.0)
 uniform vec3 uStyleWeights;       // x: realistic, y: dramatic, z: painterly (sum = 1)
+uniform vec4 uFix;
 uniform float uCloudsEnabled;     // 1.0 active, 0.0 hidden
 uniform float uCloudDeckEnabled;  // 1.0 ground low-cloud deck active, 0.0 cirrus-only above-cloud-sea
 
@@ -475,9 +267,10 @@ vec4 cloudLayerFetch(int i, vec2 uv) {
 
 vec4 cloudLayerSample(int i, float az, float el) {
   float el0 = CLOUD_LAYER_EL0[i];
-  float v = (el - el0) / (CLOUD_LAYER_EL1[i] - el0);
-  if (v <= 0.0 || v >= 1.0) return vec4(0.0);
-  float period = CLOUD_LAYER_PERIOD[i];
+  float v = (el - el0) / ((i == 3 && uFix.y > 0.5 ? 1.57079632679 : CLOUD_LAYER_EL1[i]) - el0);
+  if (v <= 0.0 || (v >= 1.0 && !(i == 3 && uFix.y > 0.5))) return vec4(0.0);
+  if(i == 3 && uFix.y > 0.5) v = min(v, 1.0 - 0.5 / float(textureSize(uCloudLayer3, 0).y));
+  float period = i == 3 && uFix.y > 0.5 ? 6.28318530718 : CLOUD_LAYER_PERIOD[i];
   float u = fract(az / period + 0.5 + uLayerShift[i]);
   vec4 s = cloudLayerFetch(i, vec2(u, v));
   float back = abs(az) - 2.93;
@@ -517,9 +310,9 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
   vec3 d = dir * inversesqrt(max(dot(dir, dir), 1e-12));
   float mu = dot(d, uSunDir);
   vec3 col = cloudSkyGradient(d, mu);
-  if (uCloudsEnabled < 0.5 || d.y <= -0.0299 || abs(d.y) > 0.9995) return vec4(col, 0.0);
+  if (uCloudsEnabled < 0.5 || d.y <= -0.0299 || (uFix.x < 0.5 && abs(d.y) > 0.9995)) return vec4(col, 0.0);
   float el = asin(clamp(d.y, -1.0, 1.0));
-  float az = atan(d.x, -d.z);
+  float az = uFix.x > 0.5 && length(d.xz) < 1e-5 ? 0.0 : atan(d.x, -d.z);
   float phase = 0.72 * cloudHg(mu, 0.72) * uCloudLook.x + 0.28 * cloudHg(mu, -0.25);
   float silver = 0.045 * uCloudLook.x * cloudHg(mu, 0.83);
   float T = 1.0;
@@ -1358,6 +1151,236 @@ uniform vec4 uField;
 uniform vec3 uSunW;
 uniform float uTheta;
 uniform float uSunScale;
+uniform vec4 uFix;
+uniform vec4 uTune;
+uniform vec3 uTuneExtra;
+
+vec3 localNormalF(vec3 p, float fp, float edge) {
+  float e = max(30.0, fp * 1.5);
+  vec2 k = vec2(1.0, -1.0);
+  float hf;
+  vec3 n = k.xyy * localSDF(p + k.xyy * e, fp, false, edge, hf)
+         + k.yyx * localSDF(p + k.yyx * e, fp, false, edge, hf)
+         + k.yxy * localSDF(p + k.yxy * e, fp, false, edge, hf)
+         + k.xxx * localSDF(p + k.xxx * e, fp, false, edge, hf);
+  return n + vec3(0.0, 1e-5, 0.0);
+}
+float localLightF(vec3 p, vec3 sF, float fp, float fs) {
+  float od = 0.0, dist = 0.0, st = 36.0, hf;
+  for (int j = 0; j < 8; ++j) {
+    if (j >= uQuality.y) break;
+    float le = max(45.0, st * 0.6) * fs;
+    float d = localSDF(p + sF * (dist + st * 0.5), max(fp, st * 0.5) * fs, false, le, hf);
+    od += clamp(-d / le, 0.0, 1.0) * st;
+    dist += st;
+    st *= 1.62;
+  }
+  return od * uOptics.w;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float az = (uv.x - 0.5) * uPeriod;
+  float el = max(mix(uElRange.x, uElRange.y, uv.y), 0.0005);
+  float ce = cos(el);
+  vec3 dir = vec3(sin(az) * ce, sin(el), -cos(az) * ce);
+  float fs = uField.x;
+
+  float sp = (az + uTheta) / uPeriod;
+  float kA = -floor(sp + 0.5);
+  float fr = sp + kA;
+  float wB = 0.5 * smoothstep(0.40, 0.5, abs(fr));
+  float kB = kA - (fr >= 0.0 ? 1.0 : -1.0);
+  vec3 sunA = rotAz(uSunW, -(uTheta + kA * uPeriod));
+  vec3 sunB = rotAz(uSunW, -(uTheta + kB * uPeriod));
+  vec3 tang = vec3(cos(az), 0.0, sin(az));
+  vec3 radl = vec3(sin(az), 0.0, -cos(az));
+  vec3 sLA = vec3(dot(sunA, tang), sunA.y, dot(sunA, radl));
+  vec3 sLB = vec3(dot(sunB, tang), sunB.y, dot(sunB, radl));
+  vec3 vL = vec3(0.0, dir.y, ce);
+  float muA = dot(dir, sunA), muB = dot(dir, sunB);
+
+  bool overhead = uFix.y > 0.5 && uElRange.y > 1.5;
+  float rStart = overhead ? 0.0 : uRings[0].x;
+  float rEnd = uRings[0].y;
+  float rFadeIn = uRings[0].w * uTune.y;
+  float rFadeOut = uRings[0].w * uTune.y;
+  for (int j = 1; j < MAX_RINGS; ++j) {
+    if (j < uRingCount) {
+      rEnd = uRings[j].y;
+      rFadeOut = uRings[j].w * uTune.y;
+    }
+  }
+  // Wrap-seamless polar horizontal coordinates: exact 1:1 world-meter azimuthal scale at every radius,
+  // eliminating both concentric ring gaps and near-field vertical column stretching!
+  float kRad = uPeriod / 6.2831853;
+  float ang = az / kRad + uSeedOffset.w;
+  vec2 r2 = vec2(cos(ang), sin(ang));
+  vec2 t2 = vec2(-r2.y, r2.x);
+  vec3 sFieldA = vec3((t2.x * sLA.x + r2.x * kRad * sLA.z) * fs, sLA.y * fs, (t2.y * sLA.x + r2.y * kRad * sLA.z) * fs);
+  vec3 sFieldB = vec3((t2.x * sLB.x + r2.x * kRad * sLB.z) * fs, sLB.y * fs, (t2.y * sLB.x + r2.y * kRad * sLB.z) * fs);
+
+  float slabTop = uLocal.x + (uLocal.y * mix(1.0, 1.65, uMacroParams.z) * uLocal.z + uOptics.y * 0.6) / fs;
+  float tIn = max(tAtAltitude(uLocal.x - 20.0, dir.y), (rStart <= 0.0 ? 0.0 : rStart / max(ce, 1e-7)));
+  float tOut = min(tAtAltitude(slabTop, dir.y), rEnd / ce);
+
+  vec4 acc = vec4(0.0);
+  float T = 1.0;
+  vec3 N = vec3(0.0, 1.0, 0.0);
+  bool haveN = false;
+  float rimF = 0.0;
+  bool fine = uQuality.z > 0;
+  float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uSeedOffset.xy * 91.0, vec2(0.06711056,0.00583715))));
+  float t = tIn + (uFix.z > 0.5 ? jitter * 18.0 / fs : 0.0);
+  float run = 0.0;
+  vec4 lastS = vec4(0.0);
+  bool inCloud = false;
+  float lastWr = 0.0;
+  for (int it = 0; it < MAX_STEPS; ++it) {
+    if (it >= uQuality.x || t > tOut || T < 0.015) break;
+    float fp = max(5.0, t * uTexelRad);
+    float edge = max(28.0, fp * 1.3);
+    float y = altitudeAt(t, dir.y);
+    float rh = t * ce;
+    if (rh < rStart) {
+      run = 0.0;
+      inCloud = false;
+      t = max(t + 8.0, rStart / ce);
+      continue;
+    }
+    if (rh > rEnd) break;
+    float wr = smoothstep(rStart, rStart + rFadeIn, rh) * (1.0 - smoothstep(rEnd - rFadeOut, rEnd, rh));
+    vec2 pXZ = overhead ? dir.xz * t : r2 * (rh * kRad);
+    float big = textureLod(uNoise, vec3(pXZ.x * 0.000032 + 0.37 + uSeedOffset.z, uField.w + uSeedOffset.y * 0.25, pXZ.y * 0.000032 + uSeedOffset.x), 1.0).b;
+    float warpedRh = rh + (big - 0.5) * uTune.z * rFadeOut * 2.0;
+    wr = smoothstep(rStart, rStart + rFadeIn, warpedRh) * (1.0 - smoothstep(rEnd - rFadeOut, rEnd, warpedRh));
+    if(overhead) wr = 1.0 - smoothstep(rEnd-rFadeOut,rEnd,warpedRh);
+    float bigMask = mix(smoothstep(0.36, 0.62, big), smoothstep(0.06, 0.36, big), uMacroParams.z);
+    // Keep shape continuous; the radial window belongs to optical density below.
+    gLocalScale = mix(1.0, bigMask, mix(0.80, 0.38, uMacroParams.z));
+    vec3 pf = vec3(pXZ.x * fs + uField.y, uLocal.x + (y - uLocal.x) * fs, pXZ.y * fs + uField.z);
+    if(overhead) { sFieldA = uSunW * fs; sFieldB = sFieldA; wB = 0.0; muA = dot(dir,uSunW); }
+    float edgeF = edge * fs * (1.0 + uTune.w * 2.0);
+    float hf;
+    float d = localSDF(pf, fp * fs, fine, edgeF, hf);
+    // Fade extinction directly: coalesced cells can stay dense at tiny radii.
+    float dens = clamp(-d / edgeF, 0.0, 1.0) * wr * uTuneExtra.x * (1.0 - uTune.w * smoothstep(slabTop - 500.0, slabTop, y));
+    if (dens > 0.003) {
+      float ds = clamp(edge * 0.7 + run * 0.2, 18.0 / fs, 420.0 / fs);
+      if (uFix.z > 0.5) ds = min(ds, max(0.0,tOut-t));
+      if ((!haveN || overhead) && dens > 0.18) {
+        vec3 gN = localNormalF(pf, fp * fs, edgeF);
+        N = normalize(vec3(dot(gN.xz, t2), gN.y, dot(gN.xz, r2) * kRad));
+        if(overhead) { N = normalize(gN); vL = dir; sLA = uSunW; }
+        haveN = true;
+        rimF = pow(1.0 - clamp(dot(N, -vL), 0.0, 1.0), 2.0);
+      }
+      float sunT = sunTerm(localLightF(pf, sFieldA, fp, fs), muA, dot(N, sLA));
+      if (wB > 0.0) {
+        float sunTB = sunTerm(localLightF(pf, sFieldB, fp, fs), muB, dot(N, sLB));
+        sunT = mix(sunT, sunTB, wB);
+      }
+      float g = clamp(0.62 * smoothstep(0.0, 0.8, hf) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
+      float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);
+      sunT *= mix(uSunScale, 1.0, uTune.x * smoothstep(rEnd - rFadeOut, rEnd, rh));
+      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-hazeOD(t, dir.y));
+      float a = 1.0 - exp(-dens * uOptics.z * ds);
+      acc += T * a * S;
+      T *= 1.0 - a;
+      run += ds;
+      t += ds;
+      lastS = S;
+      lastWr = wr;
+      inCloud = true;
+    } else {
+      run = 0.0;
+      inCloud = false;
+      t += max(d / fs * 0.6, max(fp * 0.5, 8.0));
+    }
+  }
+  if (uFix.z < 0.5 && inCloud && T > 0.015 && t <= tOut) {
+    // Preserve the radial dissolve when the march exhausts its step budget.
+    acc += T * lastS * lastWr;
+    T *= 1.0 - lastWr;
+  }
+  acc *= uTuneExtra.y;
+  outColor = clamp(acc * (uAlphaScale * (overhead ? 1.0 : topFade())), 0.0, 1.0);
+}`;
+var CIRRUS_FRAGMENT = `#version 300 es
+${FIELD}
+uniform vec4 uCirrus;
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float az = (uv.x - 0.5) * uPeriod;
+  float el = mix(uElRange.x, uElRange.y, uv.y);
+  float sy = sin(el);
+  if (sy < 0.02) { outColor = vec4(0.0); return; }
+  float t = (9400.0 - uRefAltitude) / sy;
+  float r = t * cos(el);
+  float X = az / uPeriod;
+  float lod = clamp(log2(t * uTexelRad / 120.0), 0.0, 5.0);
+  float shear = r / 9000.0;
+  float n1 = textureLod(uNoise, vec3(X * 3.0 + shear * 0.35 + uCirrus.y + uSeedOffset.x, 0.23 + uSeedOffset.y * 0.3, r / 7000.0 + uCirrus.z + uSeedOffset.z), lod).b;
+  float n2 = textureLod(uNoise, vec3(X * 12.0 + shear * 1.4 + uSeedOffset.z, 0.57 + uSeedOffset.y * 0.2, r / 1750.0 + uSeedOffset.x), lod + 0.5).b;
+  float strands = n1 * 0.62 + n2 * 0.38;
+  float field = textureLod(uNoise, vec3(X + 0.3 + uSeedOffset.x * 0.7, 0.41, r / 60000.0 + uSeedOffset.z * 0.7), 2.0).b;
+  float cBoost = max(uMacroParams.w, 0.25);
+  float a = smoothstep(mix(0.55, 0.44, clamp(cBoost - 1.0, 0.0, 1.0)), 0.82, strands)
+          * smoothstep(mix(0.44, 0.30, clamp(cBoost - 1.0, 0.0, 1.0)), 0.62, field) * uCirrus.x * cBoost;
+  a = clamp(a * smoothstep(0.025, 0.16, sy), 0.0, 0.86) * uAlphaScale * topFade();
+  outColor = vec4(0.30, 0.88, 0.45, 1.0) * a;
+}`;
+var SHADOW_FRAGMENT = `#version 300 es
+${FIELD}
+uniform vec3 uSunW;
+uniform vec4 uShadowK;
+uniform float uShadowExtentM;
+uniform vec4 uSeedG;
+uniform vec4 uSeedB;
+
+float slabDepth(vec2 f, vec4 seed, vec2 sdir, float run, float sy) {
+  float fs = seed.z;
+  float top = uLocal.x + (uLocal.y * uLocal.z + uOptics.y * 0.5) / fs;
+  const int N = 20;
+  float dy = (top - uLocal.x) / float(N);
+  float od = 0.0;
+  for (int i = 0; i < N; ++i) {
+    float y = uLocal.x + (float(i) + 0.5) * dy;
+    vec2 xz = f + seed.xy + sdir * (run * y * fs);
+    float hf;
+    float d = localSDF(vec3(xz.x, uLocal.x + (y - uLocal.x) * fs, xz.y), 48.0, false, 70.0, hf);
+    od += clamp(-d / 70.0, 0.0, 1.0) * dy / sy;
+  }
+  return od;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 s = normalize(uSunW);
+  float horiz = length(s.xz);
+  vec2 sdir = horiz > 1e-4 ? s.xz / horiz : vec2(0.0);
+  float sy = max(s.y, 0.47);
+  float run = sqrt(max(1.0 - sy * sy, 0.0)) / sy;
+  float w = textureLod(uNoise, vec3(uv.x + uSeedOffset.x, 0.19, uv.y + uSeedOffset.z), 1.0).a;
+  float fine = textureLod(uNoise, vec3(uv.x * 4.0 + uSeedOffset.z, 0.47, uv.y * 4.0 + uSeedOffset.x), 0.0).b;
+  float m = textureLod(uNoise, vec3(uv.x + uSeedOffset.x * 0.6, 0.71, uv.y + uSeedOffset.z * 0.6), 2.0).b;
+  float blob = smoothstep(0.50, 0.22, w + (fine - 0.5) * 0.30) * smoothstep(0.40, 0.60, m);
+  float tR = 1.0 - 0.80 * blob * uShadowK.x;
+  float tG = exp(-slabDepth(uv * uShadowExtentM, uSeedG, sdir, run, sy) * uShadowK.y);
+  float tB = exp(-slabDepth(uv * uShadowExtentM, uSeedB, sdir, run, sy) * uShadowK.z);
+  outColor = vec4(tR, tG, tB, 1.0);
+}`;
+var BASELINE_PUFF = `#version 300 es
+${FIELD}
+#define MAX_STEPS 96
+#define MAX_RINGS 3
+uniform vec4 uRings[MAX_RINGS];
+uniform int uRingCount;
+uniform vec4 uField;
+uniform vec3 uSunW;
+uniform float uTheta;
+uniform float uSunScale;
 
 vec3 localNormalF(vec3 p, float fp, float edge) {
   float e = max(30.0, fp * 1.5);
@@ -1501,71 +1524,214 @@ void main() {
   acc.r *= uSunScale;
   outColor = clamp(acc * (uAlphaScale * topFade()), 0.0, 1.0);
 }`;
-var CIRRUS_FRAGMENT = `#version 300 es
-${FIELD}
-uniform vec4 uCirrus;
 
-void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
-  float az = (uv.x - 0.5) * uPeriod;
-  float el = mix(uElRange.x, uElRange.y, uv.y);
-  float sy = sin(el);
-  if (sy < 0.02) { outColor = vec4(0.0); return; }
-  float t = (9400.0 - uRefAltitude) / sy;
-  float r = t * cos(el);
-  float X = az / uPeriod;
-  float lod = clamp(log2(t * uTexelRad / 120.0), 0.0, 5.0);
-  float shear = r / 9000.0;
-  float n1 = textureLod(uNoise, vec3(X * 3.0 + shear * 0.35 + uCirrus.y + uSeedOffset.x, 0.23 + uSeedOffset.y * 0.3, r / 7000.0 + uCirrus.z + uSeedOffset.z), lod).b;
-  float n2 = textureLod(uNoise, vec3(X * 12.0 + shear * 1.4 + uSeedOffset.z, 0.57 + uSeedOffset.y * 0.2, r / 1750.0 + uSeedOffset.x), lod + 0.5).b;
-  float strands = n1 * 0.62 + n2 * 0.38;
-  float field = textureLod(uNoise, vec3(X + 0.3 + uSeedOffset.x * 0.7, 0.41, r / 60000.0 + uSeedOffset.z * 0.7), 2.0).b;
-  float cBoost = max(uMacroParams.w, 0.25);
-  float a = smoothstep(mix(0.55, 0.44, clamp(cBoost - 1.0, 0.0, 1.0)), 0.82, strands)
-          * smoothstep(mix(0.44, 0.30, clamp(cBoost - 1.0, 0.0, 1.0)), 0.62, field) * uCirrus.x * cBoost;
-  a = clamp(a * smoothstep(0.025, 0.16, sy), 0.0, 0.86) * uAlphaScale * topFade();
-  outColor = vec4(0.30, 0.88, 0.45, 1.0) * a;
-}`;
-var SHADOW_FRAGMENT = `#version 300 es
-${FIELD}
-uniform vec3 uSunW;
-uniform vec4 uShadowK;
-uniform float uShadowExtentM;
-uniform vec4 uSeedG;
-uniform vec4 uSeedB;
-
-float slabDepth(vec2 f, vec4 seed, vec2 sdir, float run, float sy) {
-  float fs = seed.z;
-  float top = uLocal.x + (uLocal.y * uLocal.z + uOptics.y * 0.5) / fs;
-  const int N = 20;
-  float dy = (top - uLocal.x) / float(N);
-  float od = 0.0;
-  for (int i = 0; i < N; ++i) {
-    float y = uLocal.x + (float(i) + 0.5) * dy;
-    vec2 xz = f + seed.xy + sdir * (run * y * fs);
-    float hf;
-    float d = localSDF(vec3(xz.x, uLocal.x + (y - uLocal.x) * fs, xz.y), 48.0, false, 70.0, hf);
-    od += clamp(-d / 70.0, 0.0, 1.0) * dy / sy;
-  }
-  return od;
+// agents-plugin-tool/frontend/src/scenery/math-utils.ts
+var DEG2 = Math.PI / 180;
+var TAU = Math.PI * 2;
+var clamp = (x, lo, hi) => x < lo ? lo : x > hi ? hi : x;
+function dampAngle(current, target, dt) {
+  const next = current + (target - current) * (1 - Math.exp(-5 * clamp(finite(dt, 0), 0, 0.1)));
+  return Math.abs(target - next) < 1e-5 ? target : next;
 }
-
-void main() {
-  vec2 uv = gl_FragCoord.xy / uRes;
-  vec3 s = normalize(uSunW);
-  float horiz = length(s.xz);
-  vec2 sdir = horiz > 1e-4 ? s.xz / horiz : vec2(0.0);
-  float sy = max(s.y, 0.47);
-  float run = sqrt(max(1.0 - sy * sy, 0.0)) / sy;
-  float w = textureLod(uNoise, vec3(uv.x + uSeedOffset.x, 0.19, uv.y + uSeedOffset.z), 1.0).a;
-  float fine = textureLod(uNoise, vec3(uv.x * 4.0 + uSeedOffset.z, 0.47, uv.y * 4.0 + uSeedOffset.x), 0.0).b;
-  float m = textureLod(uNoise, vec3(uv.x + uSeedOffset.x * 0.6, 0.71, uv.y + uSeedOffset.z * 0.6), 2.0).b;
-  float blob = smoothstep(0.50, 0.22, w + (fine - 0.5) * 0.30) * smoothstep(0.40, 0.60, m);
-  float tR = 1.0 - 0.80 * blob * uShadowK.x;
-  float tG = exp(-slabDepth(uv * uShadowExtentM, uSeedG, sdir, run, sy) * uShadowK.y);
-  float tB = exp(-slabDepth(uv * uShadowExtentM, uSeedB, sdir, run, sy) * uShadowK.z);
-  outColor = vec4(tR, tG, tB, 1.0);
-}`;
+var lerp = (a, b, t) => a + (b - a) * t;
+var mod = (x, m) => (x % m + m) % m;
+var finite = (x, fb) => Number.isFinite(x) ? x : fb;
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function smax(a, b, k) {
+  const h = clamp(0.5 + 0.5 * (a - b) / k, 0, 1);
+  return lerp(b, a, h) + k * h * (1 - h);
+}
+function normalize3(v) {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+function cross3(a, b) {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0]
+  ];
+}
+function dot3(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+function sub3(a, b) {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+function mat4Perspective(fovYRad, aspect, near, far) {
+  const f = 1 / Math.tan(fovYRad * 0.5);
+  const nf = 1 / (near - far);
+  const out = new Float32Array(16);
+  out[0] = f / Math.max(aspect, 1e-4);
+  out[5] = f;
+  out[10] = (far + near) * nf;
+  out[11] = -1;
+  out[14] = 2 * far * near * nf;
+  return out;
+}
+function mat4LookAt(eye, target, worldUp = [0, 1, 0]) {
+  const f = normalize3(sub3(target, eye));
+  const r = normalize3(cross3(f, worldUp));
+  const u = cross3(r, f);
+  const out = new Float32Array(16);
+  out[0] = r[0];
+  out[4] = r[1];
+  out[8] = r[2];
+  out[12] = -dot3(r, eye);
+  out[1] = u[0];
+  out[5] = u[1];
+  out[9] = u[2];
+  out[13] = -dot3(u, eye);
+  out[2] = -f[0];
+  out[6] = -f[1];
+  out[10] = -f[2];
+  out[14] = dot3(f, eye);
+  out[15] = 1;
+  return { mat: out, forward: f, right: r, up: u };
+}
+function mat4Multiply(a, b) {
+  const out = new Float32Array(16);
+  for (let col = 0; col < 4; col++) {
+    const c = col * 4;
+    const b0 = b[c], b1 = b[c + 1], b2 = b[c + 2], b3 = b[c + 3];
+    out[c] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+    out[c + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+    out[c + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+    out[c + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+  }
+  return out;
+}
+function buildCamera({ eye, yaw = 0, pitch = 0, fovYDeg = 50, width = 1280, height = 720, near = 0.35, far = 2e4 }) {
+  const aspect = width / Math.max(1, height);
+  const fovY = fovYDeg * DEG2;
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const forward = [sy * cp, sp, -cy * cp];
+  const target = [eye[0] + forward[0], eye[1] + forward[1], eye[2] + forward[2]];
+  const proj = mat4Perspective(fovY, aspect, near, far);
+  const look = mat4LookAt(eye, target);
+  const viewProj = mat4Multiply(proj, look.mat);
+  const tanHalfY = Math.tan(fovY * 0.5);
+  const tanHalfX = tanHalfY * aspect;
+  return {
+    eye: [eye[0], eye[1], eye[2]],
+    forward: look.forward,
+    right: look.right,
+    up: look.up,
+    yaw,
+    pitch,
+    fovY,
+    aspect,
+    near,
+    far,
+    tanHalfY,
+    tanHalfX,
+    width,
+    height,
+    proj,
+    view: look.mat,
+    viewProj
+  };
+}
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = a + 1831565813 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function createNoise2D(seed) {
+  const s = seed * 1664525 + 1013904223 >>> 0;
+  function hash(ix, iz) {
+    let h = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263) + s | 0;
+    h = Math.imul(h ^ h >>> 13, 1274126177);
+    return ((h ^ h >>> 16) >>> 0) / 4294967296;
+  }
+  return function noise2(x, z) {
+    const ix = Math.floor(x), iz = Math.floor(z);
+    const fx = x - ix, fz = z - iz;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uz = fz * fz * (3 - 2 * fz);
+    const a = hash(ix, iz);
+    const b = hash(ix + 1, iz);
+    const c = hash(ix, iz + 1);
+    const d = hash(ix + 1, iz + 1);
+    return a + (b - a) * ux + (c - a + (a - b - c + d) * ux) * uz;
+  };
+}
+function fbm2D(noise, x, z, octaves = 4) {
+  let sum = 0, amp = 0.5, freq = 1, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * (noise(x * freq, z * freq) * 2 - 1);
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.03;
+  }
+  return sum / norm;
+}
+function ridged2D(noise, x, z, octaves = 5) {
+  let sum = 0, amp = 0.5, freq = 1, weight = 1, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    let n = 1 - Math.abs(noise(x * freq, z * freq) * 2 - 1);
+    n = n * n * weight;
+    weight = clamp(n * 1.85, 0, 1);
+    sum += n * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.07;
+  }
+  return sum / norm;
+}
+function compileProgram(gl, vsSrc, fsSrc, label) {
+  return runInitSync(compileProgramSteps(gl, vsSrc, fsSrc, label));
+}
+function* compileProgramSteps(gl, vsSrc, fsSrc, label, parallel) {
+  const program = gl.createProgram();
+  const shaders = [];
+  let complete = false;
+  try {
+    for (const [type, src] of [[gl.VERTEX_SHADER, vsSrc], [gl.FRAGMENT_SHADER, fsSrc]]) {
+      const sh = gl.createShader(type);
+      shaders.push(sh);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      gl.attachShader(program, sh);
+    }
+    gl.linkProgram(program);
+    yield label + " compile";
+    if (parallel) {
+      while (!gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR)) yield label + " wait";
+    }
+    for (const sh of shaders) {
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS) && !gl.isContextLost()) {
+        throw new Error(label + " compile error: " + gl.getShaderInfoLog(sh));
+      }
+    }
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS) && !gl.isContextLost()) {
+      throw new Error(label + " link error: " + gl.getProgramInfoLog(program));
+    }
+    const u = {};
+    const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) || 0;
+    for (let i = 0; i < count; i++) {
+      const info = gl.getActiveUniform(program, i);
+      if (!info) continue;
+      const name = info.name.replace(/\[0\]$/, "");
+      u[name] = gl.getUniformLocation(program, name);
+    }
+    yield label + " uniforms";
+    complete = true;
+    return { program, u };
+  } finally {
+    if (!complete) gl.deleteProgram(program);
+    for (const sh of shaders) gl.deleteShader(sh);
+  }
+}
 
 // agents-plugin-tool/frontend/src/scenery/sky-presets.ts
 var SKY_STYLES = Object.freeze({
@@ -2139,7 +2305,7 @@ var MORPH_FADE = { slow: 2.4, normal: 1.2, off: 1.2 };
 var BURST_FADE = 0.3;
 var SWEEP_REF_M = 1e3;
 var RISE_SPEED = 5;
-var SUN_REBAKE_RAD = 4 * DEG;
+var SUN_REBAKE_RAD = 4 * DEG2;
 var STATS_WINDOW = 180;
 var LAYER_TINTS = [[0.35, 1, 0.95], [0.55, 0.8, 1], [0.85, 0.65, 1], [1, 0.62, 0.78]];
 function computeMoonLighting(sunDir, sunColor, nightFactor, overcast, fogBoost) {
@@ -2156,8 +2322,8 @@ function computeMoonLighting(sunDir, sunColor, nightFactor, overcast, fogBoost) 
   return { moonDir, moonColor, keyDir, keyCol };
 }
 function computeSunDirection(elevationDeg, azimuthDeg) {
-  const el = finite(Number(elevationDeg), 44) * DEG;
-  const az = finite(Number(azimuthDeg), -48) * DEG;
+  const el = finite(Number(elevationDeg), 44) * DEG2;
+  const az = finite(Number(azimuthDeg), -48) * DEG2;
   const ce = Math.cos(el);
   return [ce * Math.sin(az), Math.sin(el), -ce * Math.cos(az)];
 }
@@ -2298,8 +2464,8 @@ function createSkyBakeSetup(gl, ctx) {
       gl.uniform4f(u.uMacroParams, snap.coverage, tr.deckBoost, tr.coalesce, tr.cirrusBoost);
     }
     if (L) {
-      if (u.uPeriod) gl.uniform1f(u.uPeriod, L.period);
-      if (u.uElRange) gl.uniform2f(u.uElRange, L.el[0], L.el[1]);
+      if (u.uPeriod) gl.uniform1f(u.uPeriod, unit.index === 3 && globalThis.skyTune.fixOverheadVolume && !globalThis.skyTune.baseline ? Math.PI * 2 : L.period);
+      if (u.uElRange) gl.uniform2f(u.uElRange, L.el[0], unit.index === 3 && globalThis.skyTune.fixOverheadVolume && !globalThis.skyTune.baseline ? Math.PI / 2 : L.el[1]);
       if (u.uTexelRad) gl.uniform1f(u.uTexelRad, L.texelRad);
     }
     return P;
@@ -2333,6 +2499,9 @@ function createSkyBakeSetup(gl, ctx) {
       const cfg = PUFF_LAYERS[i];
       const prog = ctx.res.puff, u = prog.u;
       const P = setCommon(prog, unit, snap, q);
+      const t = globalThis.skyTune;
+      if (u.uTune) gl.uniform4f(u.uTune, i === 3 ? t.sunBlend : 0, t.fadeScale, t.noiseWarp, t.softness);
+      if (u.uTuneExtra) gl.uniform3f(u.uTuneExtra, t.density, i === 3 ? t.balance : 2 - t.balance, 0);
       const pOff = i === 2 ? sOff.puff2 : sOff.puff3;
       const effCov = clamp(snap.coverage * cfg.cov * lerp(0.88, 1.3, tr.coalesce), 0, 1);
       if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, effCov);
@@ -2342,7 +2511,7 @@ function createSkyBakeSetup(gl, ctx) {
       if (u.uField) gl.uniform4f(u.uField, cfg.fs, cfg.seed[0] + pOff[0], cfg.seed[1] + pOff[1], cfg.slice);
       if (u.uSunW) gl.uniform3fv(u.uSunW, snap.sunW);
       if (u.uTheta) gl.uniform1f(u.uTheta, snap.theta);
-      if (u.uSunScale) gl.uniform1f(u.uSunScale, i === 3 ? P.nearSun : 1);
+      if (u.uSunScale) gl.uniform1f(u.uSunScale, i === 3 ? globalThis.skyTune.baseline ? P.nearSun : globalThis.skyTune.fixSunBalance ? globalThis.skyTune.nearSun : P.nearSun : 1);
     } else if (i === 0) {
       const prog = ctx.res.cirrus, u = prog.u;
       const P = setCommon(prog, unit, snap, q);
@@ -2650,7 +2819,7 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
   const radiusGain = lerp(0.82, 1, lowSparse) * lerp(1, 1.28, coalesce);
   for (const h of activeSpecs) {
     if (heroCount >= MAX_HEROES || lobeCount + h.t.length > MAX_LOBES) break;
-    const az = h.az * DEG;
+    const az = h.az * DEG2;
     const fwd = [Math.sin(az), -Math.cos(az)];
     const right = [Math.cos(az), Math.sin(az)];
     const sx = (h.sx ?? 1) * breadthGain;
@@ -3393,7 +3562,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   }
   const num = (v) => v === null || v === void 0 || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null;
   function updateWind() {
-    const wa = params.windAngleDeg * DEG;
+    const wa = params.windAngleDeg * DEG2;
     const wx = Math.sin(wa) * effectiveWindSpeed();
     const wz = -Math.cos(wa) * effectiveWindSpeed();
     windVec = [wx, wz];
@@ -3433,7 +3602,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     compositionDirty = true;
     return params.seed;
   }
-  function applyWeatherState(payload) {
+  function applyWeatherState2(payload) {
     const { quality, morphTickMode, cloudsEnabled, precipEnabled, refAltitudeM } = params;
     Object.assign(params, defaults, { seed: userSeed, quality, morphTickMode, cloudsEnabled, precipEnabled, refAltitudeM });
     palette = null;
@@ -3649,7 +3818,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   setParams({ ...options, instantStyle: true });
   if (options.weather || options.season || options.tod || options.wmoCode !== void 0) {
     const { seed: optionSeed, ...weatherOptions } = options;
-    applyWeatherState({ ...weatherOptions, ...optionSeed !== void 0 ? { seed: normalizeSeed(optionSeed) } : {}, instantStyle: true });
+    applyWeatherState2({ ...weatherOptions, ...optionSeed !== void 0 ? { seed: normalizeSeed(optionSeed) } : {}, instantStyle: true });
   }
   updateWind();
   function frameDelta(dtSec, nowSec) {
@@ -3662,6 +3831,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     return dt;
   }
   function advanceClocks(dt) {
+    if (globalThis.skyTune.playing === false) dt = 0;
     lastDt = dt;
     simTime += dt;
     const blend = dt > 0 ? 1 - Math.exp(-dt * 12) : 1;
@@ -3832,6 +4002,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
   }
   function runBakes() {
+    if (globalThis.skyTune.playing === false) return;
     let budget = profile.burstTiles;
     let bursting = false;
     for (const index of BURST_ORDER) {
@@ -3906,6 +4077,72 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     pxHead = (pxHead + 1) % STATS_WINDOW;
     pxFilled = Math.min(pxFilled + 1, STATS_WINDOW);
   }
+  const nativeUse = gl.useProgram.bind(gl);
+  gl.useProgram = (program) => {
+    nativeUse(program);
+    if (!program) return;
+    const t = globalThis.skyTune, on = !t.baseline;
+    const u = gl.getUniformLocation(program, "uFix");
+    if (u) gl.uniform4f(u, on && t.fixZenithCap ? 1 : 0, on && t.fixOverheadVolume ? 1 : 0, on && t.fixMarchBounds ? 1 : 0, on && t.fixSunBalance ? 1 : 0);
+  };
+  const baselinePuff = runInitSync(compileProgramSteps(gl, FULLSCREEN_VERTEX, BASELINE_PUFF, "baseline puff"));
+  res.programs.push(baselinePuff);
+  let tunedPuff = res.puff;
+  globalThis.skyTuner = { debug: () => res.units.map((u) => u && [u.index, u.w, u.h]), fingerprint() {
+    const saved = saveGL(gl);
+    try {
+      return res.units.filter((u) => u && (u.index === 2 || u.index === 3)).map((u) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, u.B.fbo);
+        const p = new Uint8Array(u.w * u.h * 4);
+        gl.readPixels(0, 0, u.w, u.h, gl.RGBA, gl.UNSIGNED_BYTE, p);
+        let hash = 2166136261, nonzero = 0;
+        for (const v of p) {
+          hash = Math.imul(hash ^ v, 16777619);
+          if (v) nonzero++;
+        }
+        return { hash: hash >>> 0, nonzero };
+      });
+    } finally {
+      restoreGL(gl, saved);
+    }
+  }, source: PUFF_FRAGMENT, bakeMs: 0, revision: 0, compile(source) {
+    const next = runInitSync(compileProgramSteps(gl, FULLSCREEN_VERTEX, source, "PUFF_FRAGMENT"));
+    const old = tunedPuff;
+    tunedPuff = next;
+    res.programs.push(next);
+    if (old !== baselinePuff) {
+      res.programs.splice(res.programs.indexOf(old), 1);
+      gl.deleteProgram(old.program);
+    }
+    this.rebake();
+  }, rebake() {
+    res.puff = globalThis.skyTune.baseline ? baselinePuff : tunedPuff;
+    const saved = saveGL(gl), start = performance.now();
+    try {
+      for (const c of SAVE_CAPS) gl.disable(gl[c]);
+      gl.colorMask(true, true, true, true);
+      gl.bindVertexArray(res.vao);
+      bindNoise();
+      for (const u of res.units) if (u) {
+        const snap = makeSnap(u.index, params.quality, 0);
+        setupUnit(u, snap, QUALITY[params.quality] || QUALITY.balanced);
+        drawTiles(u, u.B, 0, u.tiles);
+        u.snap = snap;
+        u.fade = 1;
+        u.stage = null;
+      }
+      cold = false;
+      presetChanged = false;
+      compositionDirty = false;
+      pendingPreviews = [];
+      ready = true;
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      this.bakeMs = performance.now() - start;
+      this.revision++;
+    } finally {
+      restoreGL(gl, saved);
+    }
+  } };
   function stepBake(dtSec, nowSec) {
     const started = nowMs();
     bakePxThisFrame = 0;
@@ -4143,7 +4380,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   return {
     setRuntimeBlend,
     setParams,
-    applyWeatherState,
+    applyWeatherState: applyWeatherState2,
     setSeed,
     randomizeSeed,
     stepBake,
@@ -4512,7 +4749,7 @@ function buildGrassInstances(gl, hf, totalCount, mainTpl, accentTpl) {
       const uR = rng();
       const r = isNear ? 0.9 + Math.pow(uR, 0.66) * 19.1 : 16 + Math.pow(uR, 0.85) * 48;
       const uA = rng() * 2 - 1;
-      const az = (0.72 * uA + 0.28 * uA * uA * uA) * 102 * DEG;
+      const az = (0.72 * uA + 0.28 * uA * uA * uA) * 102 * DEG2;
       const x = r * Math.sin(az);
       const z = -r * Math.cos(az);
       const y = hf.H(x, z);
@@ -4629,7 +4866,7 @@ function buildRibbonInstances(gl, hf, totalCount, tpl) {
     const uA = rng() * 2 - 1;
     const wideWing = rng() < 0.18;
     const maxDeg = wideWing ? 94 : 64;
-    const az = (0.56 * uA + 0.44 * uA * uA * uA) * maxDeg * DEG;
+    const az = (0.56 * uA + 0.44 * uA * uA * uA) * maxDeg * DEG2;
     const x = r * Math.sin(az);
     const z = -r * Math.cos(az);
     if (hf.lakeS(x, z) < 1.003) continue;
@@ -6367,8 +6604,8 @@ function mount(options) {
       center();
       return;
     }
-    targetYaw = clamp(Number.isNaN(nx) ? 0 : nx, -1, 1) * 3 * DEG;
-    targetPitch = clamp(Number.isNaN(ny) ? 0 : ny, -1, 1) * 1.8 * DEG;
+    targetYaw = clamp(Number.isNaN(nx) ? 0 : nx, -1, 1) * 3 * DEG2;
+    targetPitch = clamp(Number.isNaN(ny) ? 0 : ny, -1, 1) * 1.8 * DEG2;
     lastActivityMs = clock;
     idle = false;
     lastSlot = -1;
@@ -6533,7 +6770,7 @@ function mount(options) {
       ground.setQuality("balanced");
       const s = state();
       sky.applyWeatherState({ ...s.weatherState, seed: s.seed, archetype: s.archetype });
-      sky.setRuntimeBlend(s);
+      sky.setRuntimeBlend(void 0);
       appliedSeed = s.seed;
       weatherDirty = false;
       ready = true;
@@ -6597,14 +6834,13 @@ function mount(options) {
       weatherDirty = false;
       appliedSeed = s.seed;
     }
-    sky.setRuntimeBlend(s);
+    sky.setRuntimeBlend(void 0);
     sky.stepBake(dt, elapsed);
     if (dragging()) center();
     if (yaw !== targetYaw) yaw = dampAngle(yaw, targetYaw, dt);
     if (pitch !== targetPitch) pitch = dampAngle(pitch, targetPitch, dt);
     const base = ground.getCameraDefaults();
-    const tunerCamera = globalThis.skyTune ?? {};
-    const camera = buildCamera({ ...base, yaw: (base.yaw ?? 0) + yaw + Number(tunerCamera.yaw ?? 0) * DEG, pitch: (base.pitch ?? 0) + pitch + Number(tunerCamera.pitch ?? 0) * DEG, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * 0.42) * 0.025), base.eye[2]], width: canvas.width, height: canvas.height, near: 0.35, far: 2e4 });
+    const camera = buildCamera({ ...base, yaw: globalThis.skyTune.yaw * DEG2, pitch: globalThis.skyTune.pitch * DEG2, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * 0.42) * 0.025), base.eye[2]], width: canvas.width, height: canvas.height, near: 0.35, far: 2e4 });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0.05, 0.07, 0.11, 1);
@@ -6634,7 +6870,7 @@ function mount(options) {
     const env = sky?.getEnvironmentFrame();
     const held = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky?.isTransitioning() || !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > 0.01);
     idle = !held && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5e3));
-    const mode = idle ? 6 : 30, slot = Math.floor(time * mode / 1e3 + 1e-7);
+    const mode = globalThis.skyTune.fps, slot = Math.floor(time * mode / 1e3 + 1e-7);
     const wall = performance.now();
     if (drewLastTick && wall - lastDrawWallMs >= 50) {
       drewLastTick = false;
