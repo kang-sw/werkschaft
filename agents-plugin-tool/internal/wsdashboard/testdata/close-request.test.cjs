@@ -42,7 +42,7 @@ Object.assign(context, {
   wsT: (k, topic) => topic === undefined ? k : `${k}:${topic}`,
   q: (s, n) => n ? n.querySelectorAll(s) : [], dropImg: noop, release: noop, imgTrash: {},
   setTimeout: (f, ms) => setTimeout(f, ms).unref(), clearTimeout, child: (n, cls) => n.children.find(c => c.classList.contains(cls)) || null,
-  countTopics: noop, wrapTopic: noop, unwrapTopic: noop, chipList: () => [], topicNotes: () => [], inlineEditor: () => null, queueDraft: () => context.draftSaves++,
+  syncUnheldAsks: noop, countTopics: noop, wrapTopic: noop, unwrapTopic: noop, chipList: () => [], topicNotes: () => [], inlineEditor: () => null, queueDraft: () => context.draftSaves++,
   sendText: () => ctext.value, followConvo: noop, boardFlushViewed: noop, clearTrash: noop, clearMentions: noop,
   commitOpenMention: noop, syncVoicePin: () => false, recomputeVoiceInput: noop, noteVoiceInputCommitted: noop, grow: noop, renderImgs: noop, closeTopicNotes: noop, clearDraft: noop, saveDraft: noop,
   noteWarn: s => context.warns.push(s), post: (route, body, done) => { context.posted.push({ route, body }); context.done = done; },

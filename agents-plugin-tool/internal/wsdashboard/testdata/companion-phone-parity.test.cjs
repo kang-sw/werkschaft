@@ -14,7 +14,7 @@ const ASSETS = path.join(__dirname, "..", "assets");
 const CLIPS = path.join(ASSETS, "companion", "clip-std");
 const GENERATED = path.join(ASSETS, "generated", "companion-clip-v2.mjs");
 const engineSkip = fs.existsSync(GENERATED) ? false : (process.env.WS_REQUIRE_FRONTEND_BUILD === "1" ? false : "clip-v2 bundle not built; run node frontend/build.mjs");
-const RIG_MODULES = ["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-phone-tap", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "vrm-props-models"];
+const RIG_MODULES = ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-phone-tap", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "vrm-props-models"];
 const DIGITS = { Thumb: ["Metacarpal", "Proximal", "Distal"], Index: ["Proximal", "Intermediate", "Distal"], Middle: ["Proximal", "Intermediate", "Distal"], Ring: ["Proximal", "Intermediate", "Distal"], Little: ["Proximal", "Intermediate", "Distal"] };
 const FINGER_BONES = Object.entries(DIGITS).flatMap(([digit, segs]) => segs.map(seg => digit + seg));
 const SAMPLE_TIMES = [0.1, 0.5, 0.9, 1.5, 2.3];
