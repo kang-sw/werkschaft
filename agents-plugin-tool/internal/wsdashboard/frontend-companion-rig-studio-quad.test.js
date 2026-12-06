@@ -288,3 +288,52 @@ test("bidirectional shared targets and spans survive damping, uneven resize, res
     f.quad.view({ position: [1, 2, 6], target: [1, 2, 3] }); check();
   } finally { f.dispose(); }
 });
+
+test("passive synced controls dispatch no changes; damping handoff preserves the shared pose", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true);
+    const controls = new Map(), counts = new Map();
+    for (const id of ["top", "perspective", "front", "right"]) {
+      f.doc.emit("pointermove", f.event(id), true);
+      const o = f.quad.orbit(), original = o.dispatchEvent;
+      controls.set(id, o); counts.set(id, 0);
+      o.dispatchEvent = function(event) {
+        if (event.type === "change") counts.set(id, counts.get(id) + 1);
+        return original.call(this, event);
+      };
+    }
+    for (const id of ["perspective", "top", "front", "perspective"]) {
+      f.doc.emit("pointermove", f.event(id), true);
+      const o = controls.get(id), before = f.debug().panes;
+      o.dispatchEvent({ type: "start" });
+      f.debug().panes.forEach((p, i) => {
+        near(p.target, before[i].target); near(p.position, before[i].position);
+      });
+      for (const key of counts.keys()) counts.set(key, 0);
+      o._pan(45, 20); o.update();
+      o.dispatchEvent({ type: "end" });
+      const firstTarget = f.debug().panes[1].target;
+      for (let frame = 0; frame < 8; frame++) f.quad.tick(frame * 16);
+      assert.ok(counts.get(id) > 1, id + " continues damping");
+      assert.notDeepEqual(f.debug().panes[1].target, firstTarget);
+      for (const [other, count] of counts) {
+        if (other !== id) assert.equal(count, 0, other + " passive change dispatches");
+      }
+      const target = f.debug().panes[1].target;
+      for (const p of f.debug().panes) near(p.target, target);
+    }
+    // Once the new driver stops, the old controls cannot resume their velocity.
+    for (let frame = 0; frame < 300; frame++) f.quad.tick(frame * 16);
+    assert.equal(f.quad.busy(), false);
+    const settled = f.debug();
+    for (let frame = 0; frame < 8; frame++) f.quad.tick(5000 + frame * 16);
+    assert.deepEqual(f.debug(), settled);
+    for (const key of counts.keys()) counts.set(key, 0);
+    f.quad.pivot([2, 3, 4], "focus");
+    for (let frame = 0; frame < 12; frame++) f.quad.tick(frame * 16);
+    for (const [id, count] of counts) {
+      if (id !== "perspective") assert.equal(count, 0, id + " passive pivot dispatches");
+    }
+  } finally { f.dispose(); }
+});

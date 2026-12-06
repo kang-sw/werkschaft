@@ -11,7 +11,16 @@
     const doc = canvas.ownerDocument || document;
     const direction = new THREE.Vector3(), beforePosition = new THREE.Vector3();
     const beforeTarget = new THREE.Vector3(), easePosition = new THREE.Vector3(), easeTarget = new THREE.Vector3();
+    const stoppedPosition = new THREE.Vector3(), stoppedTarget = new THREE.Vector3();
     let syncing = false;
+    function stopMotion(p) {
+      if (p.motionDirty) {
+        stoppedPosition.copy(p.camera.position); stoppedTarget.copy(p.orbit.target);
+        flush(p, stoppedPosition, stoppedTarget);
+        p.motionDirty = false;
+      }
+      p.active = p.damping = false; p.ease = null;
+    }
     function sync(source) {
       if (!enabled || syncing) return;
       syncing = true;
@@ -28,18 +37,17 @@
           span = Number.isFinite(span) ? Math.max(min, Math.min(max, span)) : min;
           distance = span / factor;
           easePosition.copy(source.orbit.target).addScaledVector(direction, distance);
-          flush(perspective, easePosition, source.orbit.target);
-          perspective.active = perspective.damping = false; perspective.ease = null;
+          stopMotion(perspective);
+          c.position.copy(easePosition);
+          perspective.orbit.target.copy(source.orbit.target);
+          c.lookAt(perspective.orbit.target);
         }
         for (const p of panes) {
           if (p === perspective) continue;
           const target = perspective.orbit.target;
-          if (p !== source) {
-            // OrbitControls has no velocity reset API. A non-damped update
-            // consumes its residual deltas before installing the shared pose.
-            flush(p);
-            p.active = p.damping = false; p.ease = null;
-          }
+          // Consume residual controls deltas once when a driver relinquishes
+          // motion. Passive siblings receive poses without controls updates.
+          if (p !== source) stopMotion(p);
           p.orbit.target.copy(target);
           p.camera.position.copy(target);
           if (p.id === "top") p.camera.position.y += distance;
@@ -66,6 +74,7 @@
       o.minDistance = .45; o.maxDistance = 25;
       o.addEventListener("start", () => {
         if (suppress) return;
+        if (enabled) for (const other of panes) if (other !== p) stopMotion(other);
         p.ease = null; p.active = true; p.damping = false;
         change("orbit"); opts.requestRender();
       });
@@ -76,6 +85,7 @@
       });
       o.addEventListener("change", () => {
         if (suppress || syncing) return;
+        p.motionDirty = true;
         sync(p);
         if (opts.isInLoop()) return;
         p.ease = null; p.damping = o.enableDamping;

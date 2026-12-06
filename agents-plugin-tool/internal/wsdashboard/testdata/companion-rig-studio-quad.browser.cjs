@@ -480,6 +480,32 @@ async function waitActivePane(page, id, pt) {
     await page.mouse.up({ button: 'right' });
     await waitIdle(page, 'perspective pan'); await assertSync();
 
+    // Switch drivers immediately after a damped right-drag, before waiting idle.
+    for (const [from, to] of [['perspective', 'top'], ['front', 'perspective']]) {
+      const start = await visiblePointInPane(page, from, .85, .85);
+      await page.mouse.move(start.x, start.y);
+      await page.mouse.down({ button: 'right' });
+      await page.mouse.move(start.x - 35, start.y - 20, { steps: 3 });
+      await page.mouse.up({ button: 'right' });
+      const next = await visiblePointInPane(page, to, .85, .85);
+      await page.mouse.move(next.x, next.y);
+      await page.mouse.down({ button: 'right' });
+      const handed = await assertSync();
+      // A stationary new gesture drains the prior driver's residual velocity
+      // without applying it to the shared pose.
+      await page.evaluate(() => new Promise(resolve => {
+        let n = 8;
+        const frame = () => --n ? requestAnimationFrame(frame) : resolve();
+        requestAnimationFrame(frame);
+      }));
+      const held = await assertSync();
+      assert.ok(closeArr(held[1].target, handed[1].target, 1e-6), 'handoff stops prior damping');
+      assert.ok(closeArr(held[1].position, handed[1].position, 1e-6), 'handoff keeps camera pose');
+      await page.mouse.move(next.x - 25, next.y - 15, { steps: 3 });
+      await page.mouse.up({ button: 'right' });
+      await waitIdle(page, 'driver handoff'); await assertSync();
+    }
+
     // Presets, Reset, and F key focus frame all panes while leaving saved single pose untouched.
     await page.locator('#btnCamMenu').click();
     await page.locator('#popCamera [data-cam-preset="face"]').click();
