@@ -504,14 +504,18 @@
         }
       }
     },
-    "261206-feat-rig-studio-active-channels-and-semantic-cue-editor-wave2": {
-      "registered_at": "2026-12-06T05:43:02Z"
-    },
     "261206-feat-rig-studio-fk-ik-snap-world-pin-and-surface-snap": {
       "registered_at": "2026-12-06T06:29:48Z"
     },
     "261206-feat-topbar-alarm-history-and-durable-alert-store": {
-      "registered_at": "2026-12-06T13:56:50Z"
+      "registered_at": "2026-12-06T13:56:50Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T23:49:00Z"
+      }
     },
     "261206-feat-unified-three-tier-marketplace-and-asset-packs": {
       "registered_at": "2026-12-06T03:37:20Z"
