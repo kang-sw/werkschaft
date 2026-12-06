@@ -13,7 +13,7 @@ import (
 const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir TEXT PRIMARY KEY, payload BLOB NOT NULL)`
 
 // Bump whenever the selected facts or their interpretation changes.
-const summaryFormat = 1
+const summaryFormat = 2
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection
@@ -25,6 +25,7 @@ type boardDisplayStamp struct{ Generation, Format int }
 type topicDisplaySummary struct {
 	Entries    []Entry `json:"-"`
 	Facts      topicFacts
+	Range      map[string]rangeEntryFact `json:"-"` // Warm-only; persisted as separate entry-keyed rows.
 	IDs        []string
 	References ReferenceLookup
 }
@@ -64,11 +65,12 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 	subset := meta
 	subset.Topics = nil
 	for _, doc := range state.Topics {
-		if prior == nil || changed[doc.Name] {
+		if prior == nil || changed[doc.Name] || prior.Topics[doc.Name] == nil || prior.Topics[doc.Name].Range == nil {
 			subset.Topics = append(subset.Topics, doc)
 		}
 	}
 	p := ProjectState(subset, DisplayTail)
+	rangeFacts := collectTopicFacts(&subset)
 	out := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{}, References: NewReferenceLookup(&meta)}
 	selected := map[string]displayTopic{}
 	for _, topic := range p.topics {
@@ -80,7 +82,7 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 	}
 	for _, name := range folderKeys(state) {
 		var summary *topicDisplaySummary
-		if prior != nil && !changed[name] {
+		if prior != nil && !changed[name] && prior.Topics[name] != nil && prior.Topics[name].Range != nil {
 			summary = prior.Topics[name]
 		}
 		if summary == nil {
@@ -94,7 +96,15 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 					}
 				}
 			}
-			summary = &topicDisplaySummary{Entries: topic.Entries, Facts: f, References: ReferenceLookup{}}
+			full := rangeFacts[name]
+			if len(inputs) > 0 {
+				full.Inputs = inputs[0]
+			}
+			var entries []Entry
+			if doc := folderDoc(state, name); doc != nil {
+				entries = doc.Entries
+			}
+			summary = &topicDisplaySummary{Entries: topic.Entries, Facts: f, Range: buildRangeFacts(full, entries), References: ReferenceLookup{}}
 			for _, e := range topic.Entries {
 				summary.IDs = append(summary.IDs, e.ID)
 			}
@@ -129,7 +139,10 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 
 func writeBoardDisplay(tx *sql.Tx, next, prior *boardDisplayCache, dirs map[string]string, generation int) error {
 	// Removing stale keys also handles topic renames and archive replacement.
-	if _, err := tx.Exec(`DELETE FROM display_summary WHERE topic_dir NOT IN ('', '$stamp') AND topic_dir NOT IN (SELECT topic_dir FROM topics)`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM display_summary WHERE topic_dir NOT GLOB '$range:*' AND topic_dir NOT IN ('', '$stamp') AND topic_dir NOT IN (SELECT topic_dir FROM topics)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM display_summary WHERE topic_dir GLOB '$range:*' AND substr(topic_dir,8) NOT IN (SELECT entry_id FROM entries)`); err != nil {
 		return err
 	}
 	put := func(key string, value any) error {
@@ -143,6 +156,13 @@ func writeBoardDisplay(tx *sql.Tx, next, prior *boardDisplayCache, dirs map[stri
 	for name, summary := range next.Topics {
 		if prior != nil && prior.Topics[name] == summary {
 			continue
+		}
+		var old map[string]rangeEntryFact
+		if prior != nil && prior.Topics[name] != nil {
+			old = prior.Topics[name].Range
+		}
+		if err := writeRangeFacts(tx, summary.Range, old); err != nil {
+			return err
 		}
 		if err := put(dirs[name], summary); err != nil {
 			return err
@@ -202,7 +222,7 @@ func (b *BoardDB) readDisplayLocked() (bool, error) {
 		return false, nil
 	}
 	next := &boardDisplayCache{Topics: map[string]*topicDisplaySummary{}}
-	rows, err := b.db.Query(`SELECT topic_dir,payload FROM display_summary WHERE topic_dir!='$stamp'`)
+	rows, err := b.db.Query(`SELECT topic_dir,payload FROM display_summary WHERE topic_dir='' OR topic_dir IN (SELECT topic_dir FROM topics)`)
 	if err != nil {
 		return false, err
 	}
@@ -265,6 +285,9 @@ func (b *BoardDB) ensureFullLocked() error {
 	}
 	b.state.Topics = topics
 	b.full = true
+	// Explicit full-load callers also warm the range facts once; subsequent
+	// resident range reads need no SQLite even if this was a cold open.
+	b.warmRangeFactsLocked()
 	// Previously published lookups retain this immutable generation across an
 	// update or archive replacement. The full state already owns these payloads.
 	b.entryIndex = entryTargets(b.state)
@@ -315,9 +338,11 @@ func (b *BoardDB) prepareDisplayLocked(work *State, before, after boardDBRows) *
 				h[seq] = v
 			}
 		}
-		if !reflect.DeepEqual(h, summary.Facts.Inputs) {
+		rangeFacts := refreshRangeInputs(summary.Range, inputs)
+		if !reflect.DeepEqual(h, summary.Facts.Inputs) || !reflect.DeepEqual(rangeFacts, summary.Range) {
 			copy := *summary
 			copy.Facts.Inputs = h
+			copy.Range = rangeFacts
 			next.Topics[name] = &copy
 		}
 	}

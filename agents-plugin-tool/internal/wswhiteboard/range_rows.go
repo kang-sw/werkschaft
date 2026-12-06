@@ -1,0 +1,220 @@
+package wswhiteboard
+
+import (
+	"fmt"
+	"html/template"
+	"slices"
+	"strings"
+)
+
+// TopicRangeRows owns a bounded raw-entry slice and immutable complete-history
+// facts. Its bounds cover stored rows, including hidden presentation records.
+// Remaining counts raw stored entries in the request direction, not rendered
+// rows. This keeps every seek bounded even across arbitrarily long hidden runs.
+type TopicRangeRows struct {
+	FirstSeq, LastSeq *int
+	Remaining         int
+	projection        *BoardDisplayProjection
+	name              string
+	atStart           bool
+}
+
+func (r *TopicRangeRows) Metadata() *State { return r.projection.Metadata() }
+
+// TopicRange reads at most limit raw rows of one topic, plus indexed point
+// lookups needed by rendering. before selects newest rows below cursor;
+// otherwise it selects oldest rows above cursor. It never loads full history.
+func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*TopicRangeRows, uint64, []int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	gen, held := uint64(b.generation), b.heldIDsLocked()
+	if b.closed {
+		return nil, gen, held, fmt.Errorf("whiteboard board DB is closed")
+	}
+	limit = ClampDisplayLimit(limit)
+	meta := boardMetadata(b.state)
+	p := newDisplayProjection(meta, nil, b.display.References, b.generationLookupLocked(), slices.Clone(held), limit, nil)
+	out := &TopicRangeRows{projection: p, name: topic}
+	summary := b.display.Topics[topic]
+	if summary == nil || before && cursor == 0 {
+		return out, gen, held, nil
+	}
+	after, upper := cursor, 0
+	if before {
+		after, upper = 0, cursor
+	}
+	entries, err := b.topicEntryRangeLocked(topic, after, upper, limit, before)
+	if err != nil {
+		return nil, gen, held, err
+	}
+	if len(entries) == 0 {
+		return out, gen, held, nil
+	}
+	first, last := folderNumber(entries[0].ID, "e"), folderNumber(entries[len(entries)-1].ID, "e")
+	out.FirstSeq, out.LastSeq = &first, &last
+	// Both counts use indexed SQL aggregates (no entry JSON decoding), or
+	// binary searches against the resident topic on fully loaded boards.
+	older, err := b.countTopicRangeLocked(topic, 0, first)
+	if err != nil {
+		return nil, gen, held, err
+	}
+	out.atStart = older == 0
+	out.Remaining = older
+	if !before {
+		out.Remaining, err = b.countTopicRangeLocked(topic, last, 0)
+	}
+	if err != nil {
+		return nil, gen, held, err
+	}
+	doc := TopicDoc{Name: topic}
+	if d := folderDoc(&meta, topic); d != nil {
+		doc = *d
+	}
+	facts, err := b.rangeFactsLocked(summary, entries)
+	if err != nil {
+		return nil, gen, held, err
+	}
+	p.topics = []displayTopic{{Metadata: doc, Entries: entries, Facts: facts}}
+	return out, gen, held, nil
+}
+
+func (b *BoardDB) countTopicRangeLocked(topic string, after, before int) (int, error) {
+	if b.full {
+		if doc := folderDoc(b.state, topic); doc != nil {
+			lo, hi := memoryEntryBounds(doc.Entries, after, before)
+			return hi - lo, nil
+		}
+		return 0, nil
+	}
+	dir, ok := b.topicDirs[topic]
+	if !ok {
+		return 0, nil
+	}
+	bounds, args := topicEntryBounds(dir, after, before)
+	var n int
+	err := b.db.QueryRow("SELECT COUNT(*) FROM entries e"+bounds, args...).Scan(&n)
+	return n, err
+}
+
+// rangeView builds only the requested topic. Complete facts number panels,
+// locate input headers and item transitions without folding the entry ledger.
+func (r *TopicRangeRows) rangeView(in ViewInput) (View, TopicView) {
+	p := r.projection
+	view := View{Layout: LayoutFull, ReplyID: in.ReplyID, Seq: p.board.Seq,
+		Stored: map[int]bool{}, StoredPanels: map[string]bool{},
+		FileText: in.FileText, ImageSrc: in.ImageSrc, DocImageSrc: in.DocImageSrc,
+		FileActions: in.FileActions, OutsideImage: in.OutsideImage, MockupSrc: in.MockupSrc}
+	for _, item := range p.board.Items {
+		view.Stored[item.ID] = true
+	}
+	for _, ref := range p.references {
+		if ref.Kind == "p" {
+			view.StoredPanels[ref.ID] = true
+		}
+	}
+	if len(p.topics) == 0 {
+		return view, TopicView{Name: r.name}
+	}
+	selected := p.topics[0]
+	f, doc := selected.Facts, selected.Metadata
+	doc.Entries = slices.Clone(selected.Entries)
+	wanted := map[string]bool{}
+	for _, e := range selected.Entries {
+		wanted[e.ID] = true
+	}
+	// A selected current panel may compare with a predecessor outside the
+	// slice. Read only that predecessor, never a preceding page or topic.
+	var ids []string
+	for _, e := range selected.Entries {
+		if e.Kind == EntryPanel && f.Stream.Panels[e.PanelID].Latest.ID == e.ID {
+			prior := f.Stream.Versions[e.ID].Prior.ID
+			if prior != "" && !wanted[prior] {
+				ids = append(ids, prior)
+			}
+		}
+	}
+	if p.lookup != nil {
+		for _, target := range p.lookup(ids) {
+			if target.Topic == r.name {
+				doc.Entries = append(doc.Entries, target.Entry)
+			}
+		}
+	}
+	slices.SortFunc(doc.Entries, func(a, b Entry) int { return folderNumber(a.ID, "e") - folderNumber(b.ID, "e") })
+	refsProjection := *p
+	refsProjection.topics = []displayTopic{{Metadata: selected.Metadata, Entries: doc.Entries, Facts: f}}
+	view.References = refsProjection.projectedReferences(p.board, in)
+	t := TopicView{Name: r.name, Closed: p.board.topicClosed(r.name)}
+	var settled []ItemView
+	for _, item := range p.board.Items {
+		if item.Topic == r.name && item.Status != StatusOpen {
+			settled = append(settled, itemView(item))
+		}
+	}
+	t.PanelRecaps, t.Stream, t.Older = streamViewFacts(doc, t.Closed, in.Location, settled, f.Stream)
+	// Expansion is board-wide within the topic's current panel set, never
+	// relative to which of those panels happened to be in this slice.
+	var latest []string
+	for _, panel := range f.Stream.Panels {
+		latest = append(latest, panel.Latest.ID)
+	}
+	slices.SortFunc(latest, func(a, b string) int { return folderNumber(a, "e") - folderNumber(b, "e") })
+	expanded := map[string]bool{}
+	for _, id := range latest[max(0, len(latest)-3):] {
+		expanded[id] = !t.Closed
+	}
+	filter := func(page EntryPage) EntryPage {
+		out := EntryPage{}
+		for _, e := range timelineEntries(page) {
+			if e.Kind == "item" || !wanted[e.ID] {
+				continue
+			}
+			e.Open = expanded[e.ID]
+			out.Count++
+			out.Runs = append(out.Runs, EntryRun{Entry: e})
+		}
+		return out
+	}
+	t.Stream = filter(t.Stream)
+	for i := range t.Older {
+		t.Older[i] = filter(t.Older[i])
+	}
+	held := map[int]bool{}
+	for _, id := range p.held {
+		held[id] = true
+	}
+	t.Timeline, _ = timelineViewFacts(t, p.board.Items, f.Inputs, in.Location, held, f.Timeline)
+	if !r.atStart {
+		for i := range t.Timeline {
+			t.Timeline[i].Rows = slices.DeleteFunc(t.Timeline[i].Rows, func(row timelineRow) bool { return strings.HasPrefix(row.Key, "item-") })
+		}
+	}
+	return view, t
+}
+
+// RenderRangeRows uses the eager timelinerow template and renders only rows
+// covered by the raw slice. System folds are page-local: a run crossing a page
+// seam yields adjacent folds, whose entry bodies are byte-identical to eager
+// history. The client merges those folds using js.wb.stream.system.
+func RenderRangeRows(rows *TopicRangeRows, in ViewInput, lang string) (template.HTML, error) {
+	if rows == nil || rows.FirstSeq == nil {
+		return "", nil
+	}
+	a, err := loadAssets()
+	if err != nil {
+		return "", err
+	}
+	view, t := rows.rangeView(in)
+	view.Lang = lang
+	p := pageDataBase(view, a)
+	p.prepareTopic(t, a)
+	var out strings.Builder
+	for _, part := range t.Timeline {
+		for _, row := range part.Rows {
+			if err := p.tmpl.ExecuteTemplate(&out, "timelinerow", p.TimelineOf(row)); err != nil {
+				return "", err
+			}
+		}
+	}
+	return template.HTML(out.String()), nil
+}
