@@ -1,12 +1,18 @@
 import { paintBackdrop, resolveBackdrop } from "./backdrop.ts";
 import { createCaptureTarget, readCaptureTile, captureQuad, captureFocus, captureCameras, saveCaptureState } from "./quad-capture.ts";
 import type { QuadCaptureInputs, QuadCaptureOptions, QuadCaptureResult } from "./quad-capture.ts";
+import { drawTraceTile, planTraceRun, traceTileLabel } from "./skeletal-trace-render.ts";
 
 export type SequenceView = "quad" | "front_side" | "current" | "front" | "side" | "top";
-export interface SequenceRequest { frames?: number; startSec?: number; endSec?: number; timesSec?: number[]; view?: SequenceView }
+export type CaptureOverlay = "none" | "skeletal_trace";
+export type TraceBones = "key" | "full";
+export interface SequenceRequest { frames?: number; startSec?: number; endSec?: number; timesSec?: number[]; view?: SequenceView;
+  overlay?: CaptureOverlay; traceSteps?: number; traceBones?: TraceBones }
 export interface SequenceTiming extends SequenceRequest { durationSec: number; loop?: boolean; loopEndSec?: number | null }
 export interface SequenceResult extends QuadCaptureResult {
   mode: "single" | "sequence"; view: SequenceView; frameCount: number; frameTimesS: number[]; note?: string;
+  /** Present only when the skeletal_trace overlay was actually rendered. */
+  overlay?: "skeletal_trace";
 }
 export interface SequenceEvaluator {
   durationSec: number; loop?: boolean; loopEndSec?: number | null;
@@ -46,12 +52,22 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
   const requested = options.frames ?? options.timesSec?.length ?? 1;
   const view = options.view ?? (requested > 1 ? "front_side" : "quad");
   const count = requested > 1 && options.evaluator ? requested : 1;
-  const timing = count > 1 ? resolveSequenceTimes({ ...options, ...options.evaluator! }) : { times: [options.playheadS ?? 0], frameTimesS: [Math.round((options.playheadS ?? 0) * 1000) / 1000], note: undefined };
+  const { renderer, scene } = input;
+  const evaluate = (t: number) => {
+    options.evaluator!.evaluate(t); input.model.updateMatrixWorld(true); scene.updateMatrixWorld(true);
+    // Evaluators may update clip-owned prop/helper visibility while applying a pose.
+    for (const object of [...input.helpers, ...(options.hideProps ? input.props : [])]) object.visible = false;
+  };
+  const traced = options.overlay === "skeletal_trace" ? planTraceRun(input, options, evaluate) : undefined;
+  const trace = typeof traced === "object" ? traced : undefined;
+  const timing = trace ? { times: trace.plan.intervals.map(i => i.end), frameTimesS: trace.plan.frameTimesS, note: trace.plan.note }
+    : count > 1 ? resolveSequenceTimes({ ...options, ...options.evaluator! }) : { times: [options.playheadS ?? 0], frameTimesS: [Math.round((options.playheadS ?? 0) * 1000) / 1000], note: undefined };
   const metadata = { mode: count > 1 ? "sequence" as const : "single" as const, view, frameCount: count, frameTimesS: timing.frameTimesS,
-    note: requested > 1 && !options.evaluator ? "no evaluable clip selected; captured the current pose" : timing.note };
-  if (count === 1 && view === "quad") return { ...await captureQuad(input, options), ...metadata };
+    note: [requested > 1 && !options.evaluator ? "no evaluable clip selected; captured the current pose" : timing.note,
+      typeof traced === "string" ? traced : undefined].filter(Boolean).join("; ") || undefined,
+    ...(trace ? { overlay: "skeletal_trace" as const } : {}) };
+  if (count === 1 && view === "quad") return { ...await captureQuad(input, options, trace), ...metadata };
   const layout = computeSequenceLayout(view, count), tile = layout.tileWidth, height = 456;
-  const { THREE, renderer, scene } = input;
   const doc = options.document ?? document;
   const canvas = doc.createElement("canvas"); canvas.width = layout.width; canvas.height = layout.height;
   const scratch = doc.createElement("canvas"); scratch.width = tile; scratch.height = height;
@@ -61,14 +77,11 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
   let target: InstanceType<QuadCaptureInputs["THREE"]["WebGLRenderTarget"]> | undefined;
   let focusSource: QuadCaptureResult["focusSource"] = "fallback";
   try {
-    if (count > 1) restoreWorkspace = options.evaluator!.begin();
+    // A trace always seeks (even single-frame), so it always runs inside begin()/restore.
+    const seeks = count > 1 || !!trace;
+    if (seeks) restoreWorkspace = options.evaluator!.begin();
     restoreRenderer = saveCaptureState(input, !!options.hideProps);
-    const evaluate = (t: number) => {
-      options.evaluator!.evaluate(t); input.model.updateMatrixWorld(true); scene.updateMatrixWorld(true);
-      // Evaluators may update clip-owned prop/helper visibility while applying a pose.
-      for (const object of [...input.helpers, ...(options.hideProps ? input.props : [])]) object.visible = false;
-    };
-    if (count > 1) evaluate(timing.times[0]!);
+    if (seeks) evaluate(timing.times[0]!);
     const focus = captureFocus(input); focusSource = focus.source;
     const cameras = captureCameras(input, focus, tile, height);
     const angles = view === "quad" ? [0, 1, 2, 3] : view === "front_side" ? [1, 2] : [view === "front" ? 1 : view === "side" ? 2 : view === "top" ? 3 : 0];
@@ -77,10 +90,13 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
     const background = options.background ?? resolveBackdrop("dark");
     paintBackdrop(ctx, canvas.width, canvas.height, background);
     ctx.fillStyle = background.ink; ctx.font = "600 18px system-ui";
-    ctx.fillText([options.packId, options.clipKey, view, count + " frames", "hide_props=" + !!options.hideProps].filter(Boolean).join(" · "), 16, 29, canvas.width - 32);
+    ctx.fillText([options.packId, options.clipKey, view, count + " frames", ...(trace ? ["skeletal_trace", trace.steps + " steps"] : []),
+      "hide_props=" + !!options.hideProps].filter(Boolean).join(" · "), 16, 29, canvas.width - 32);
     renderer.autoClear = true; renderer.setScissorTest(false);
     for (let frame = 0; frame < count; frame++) {
-      if (frame > 0) evaluate(timing.times[frame]!);
+      // Sub-steps end at the tile's t_k, so the ghost render below shows the evaluated end pose.
+      const samples = trace?.sample(frame);
+      if (!trace && frame > 0) evaluate(timing.times[frame]!);
       const bx = frame % layout.cols * layout.blockWidth, by = 48 + Math.floor(frame / layout.cols) * layout.blockHeight;
       for (const [angle, index] of angles.entries()) {
         target.viewport.set(0, 0, tile, height); renderer.setRenderTarget(target);
@@ -95,8 +111,10 @@ export async function captureSequence(input: QuadCaptureInputs, options: QuadCap
         const x = bx + (view === "quad" ? angle % 2 : angle) * tile;
         const y = by + (view === "quad" ? Math.floor(angle / 2) * 480 : 0);
         ctx.fillStyle = background.ink; ctx.font = "500 14px system-ui";
-        ctx.fillText("#" + String(frame + 1).padStart(2, "0") + " t=" + timing.frameTimesS[frame]!.toFixed(2) + "s · " + options.labels[index], x + 12, y + 17);
-        ctx.drawImage(scratch, x, y + 24);
+        ctx.fillText(samples ? traceTileLabel(frame, samples.interval, options.labels[index]!)
+          : "#" + String(frame + 1).padStart(2, "0") + " t=" + timing.frameTimesS[frame]!.toFixed(2) + "s · " + options.labels[index], x + 12, y + 17);
+        if (samples) drawTraceTile(ctx, { image: scratch, x, y: y + 24, width: tile, height, index, aspect: input.camera.aspect, camera: cameras[index]!, samples });
+        else ctx.drawImage(scratch, x, y + 24);
       }
     }
   } finally {

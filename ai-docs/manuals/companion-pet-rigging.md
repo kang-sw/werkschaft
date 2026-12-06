@@ -70,7 +70,7 @@ explicit user operations.
 - The Studio Agent chat is a real session iframe for the local pack. Before sending, Studio flushes dirty clips and calibration and submits the current selection and recent tweaks to the session's memory context. A save failure leaves the draft intact. Agent file changes arrive through SSE, retain playhead, accumulated loop time, and orbit, and become Undo/Redo steps. Invalid agent bytes show a validation error while retaining the last valid preview; undoing that error saves the valid snapshot with the fresh revision.
 - The Studio Agent's context also carries the selection state, playhead and playback, selected cue and target, recent tweaks, validation errors, and the VRM's bones and expressions. Its Rig Studio connection is pinned to the bound pack and gets pack-bound MCP tools, hidden and refused on any other connection: `studio.std_list` (embedded std templates), `studio.std_read` (one template verbatim), `studio.unpack` (copy a template into `clips-v2/` and the catalog; refuses an existing key without `overwrite:true`), `studio.inspect` (pack and live Studio snapshot), `studio.capture` (four-view PNG inspection), and `studio.preview` (`select`, `play`, `pause`, `seek`, `reload` on the open tab). `studio.preview` returns `acked:false` when no tab is open, the tab does not answer within the bounded wait, or the tab failed to apply the command. Output is compact text by default; pass `format:"json"` for structured output (`studio.std_read` always returns the template bytes).
 - Awareness is shared by `studio.inspect` and the model-only `<ws-studio-context>` packet: `selected_at_s`, `selected_bone`, `selected_prop`, `selected_key_id`, `camera` (`preset`, `position`, `target`), bounded `locked_keyframes`, `draft_pose` (`dirty`, `auto_key`, `draft_at_s`, bounded deltas), and server-authoritative `last_capture`. Browser context posts cannot set capture attachment paths. Preserve locked poses and timestamps; locks remain authoring metadata outside clip-v2 JSON. Normal chat preserves the uncommitted draft. Seek, playback, clip/pack switch, and external reload clear it, so commit with Key or copy the pose before those operations.
-- `studio.capture({hide_props?: boolean})` is a preapproved read-only tool available only to the bound Rig Studio role and omitted from the shipped `runtime.json` inventory. `hide_props` defaults to `false`; use `true` to inspect the pose without prop occlusion. It requests an offscreen 2×2 PNG (Current Perspective, Front, Side, Top), preserving the live camera, pose, and playhead. The wait is bounded to 15 seconds and returns `connected:false` when no stage is connected. The result carries `connected`, `captured`, `capture_id`, `filename`, `attachment_path`, `attachment_url`, `width`, `height`, `clip_key`, `playhead_s`, `hide_props`, `focus_source`, and `note`. Capture returns structured JSON in both output modes; native image readers can open `attachment_path`.
+- `studio.capture({hide_props?: boolean, overlay?: "none" | "skeletal_trace", trace_steps?: number, trace_bones?: "key" | "full"})` is a preapproved read-only tool available only to the bound Rig Studio role and omitted from the shipped `runtime.json` inventory. `hide_props` defaults to `false`; use `true` to inspect the pose without prop occlusion. It requests an offscreen 2×2 PNG (Current Perspective, Front, Side, Top), preserving the live camera, pose, and playhead. The wait is bounded to 15 seconds and returns `connected:false` when no stage is connected. The result carries `connected`, `captured`, `capture_id`, `filename`, `attachment_path`, `attachment_url`, `width`, `height`, `clip_key`, `playhead_s`, `hide_props`, `focus_source`, and `note`. Capture returns structured JSON in both output modes; native image readers can open `attachment_path`.
 - Upload captures to `POST /api/companion/studio/capture` as multipart form data with fields `pack_id`, optional `reply_id`, `capture_id`, `hide_props`, and `focus_source`, plus the PNG file field `image`. Raw `image/png` bodies with the same metadata in query parameters are also supported. The endpoint validates same-origin access, the active Studio binding, PNG bytes, and payload size. An MCP upload must claim its active `capture_id` waiter before writing; duplicate, unknown, and timed-out IDs write nothing. Manual `4-View` uploads omit `capture_id`. Stored images use standard session attachment names and URLs; the active `last_capture` stays pinned during normal attachment sweeps until superseded and aged out.
 - Capture, Keyframe Lock, and normal chat send are independent controls. Manual `4-View` stages an attachment ref in open Studio chat without sending; with chat unavailable it offers PNG preview/download. Captures do not lock keys or dispatch an AI turn.
 - The separate namespace is T0 for ordinary downgrade and re-upgrade. Key-creating routes reject v1/v2 collisions, and the loader selects v2 if an older writer created a colliding v1 key. The same-ID install guard protects packs containing authored clips. See scenario 33 in the release compatibility manual for the downgrade-only reinstall case.
@@ -158,3 +158,43 @@ Fields the validator reads strictly (a wrong type fails the pack) are marked *st
 | `palette`, `defaultOutfit`, `registration` | Pack palette (`<channel>` to `#rrggbb`), default outfit ID, and the lint registration (`headAnchor`, `feetPivot`, `tolerance`). Pass through. |
 
 For the fields a pack may add on top (`persona`, `props`, `fx`, `motions`, `presets`, `easings`, `stageEffects`, `propMotions`, `physics`, `passive`, `mode`, `fps`, `frames`, `motion`, `z`, `pivot`, `pose`, `fallback`, `headScale`, `handAnchor`, `decal`, `disabled`, `when`, `steps`), see the [historical art contract](../ref/companion-2d-art-history.md) and [timing grammar](../ref/companion-2d-runtime-history.md).
+
+For inter-frame jitter, IK snaps and motion-arc kinks, request
+`overlay:"skeletal_trace"` (default `"none"`). `trace_steps` is an integer
+4..24 (default 12); `trace_bones` is `"key"` (default) or `"full"`.
+Both trace options require the skeletal_trace overlay; unknown values and
+invalid types or ranges are rejected.
+
+In trace mode, `frames:N` uses N+1 boundaries over the resolved range.
+Each tile traces its interval into a sharp skeleton at the interval end over
+a ~22% ghost avatar. With `times_sec`, tile 0 looks back by t1-t0 and later
+tiles start at the preceding timestamp. Requested order is preserved;
+unordered or duplicate predecessors use a lookback of min(0.25, duration*0.15).
+Single capture traces [max(0, playhead-0.25), playhead], or
+[0, min(0.25, duration)] at playhead 0, with the end pose at the interval end.
+Endpoints are clamped and loop-pre-wrapped; sub-steps never cross the loop
+seam. `frame_times_s` reports tile end times. Sampling uses deterministic
+`vrm.update(0)` seeks and excludes spring-bone physics.
+
+Ribbons are thin and faint at the start and bold at the end. Cyan marks left
+limbs, amber right limbs, and mint the center. A magenta tick marks a sharp
+direction reversal: a single highlight at a motion extreme (a wave swing's
+end or a nod) is normal; repeated zigzag highlights along one ribbon indicate
+jitter.
+
+Upload `mode` remains strictly `single|sequence`. The additive form/query
+`overlay` accepts absent, empty or `none`, or `skeletal_trace`; other values
+return 400 `invalid overlay`. Result and server-owned `last_capture` carry
+`overlay:"skeletal_trace"` only when the upload reports a rendered trace.
+Without an evaluable clip the ordinary capture carries
+`skeletal_trace skipped: no evaluable clip selected`. An older tab answering
+a trace request without overlay gets `skeletal_trace overlay not rendered`;
+the explicit skip note suppresses that extra warning.
+
+Compatibility is directional: legacy calls without trace arguments remain
+unchanged (T0). Older daemons reject the new arguments in MCP argument
+precheck; external callers must discover support through `tools/list` or
+retry without overlay arguments after an unknown-argument refusal. The
+embedded Studio Agent prompt and schema ship in the same binary. Older tabs
+ignore the additive SSE fields and return an ordinary PNG with the daemon's
+fallback note (T1 display degradation).

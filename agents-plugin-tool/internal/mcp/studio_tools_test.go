@@ -17,13 +17,14 @@ import (
 )
 
 type fakeStudioHost struct {
-	replyIDs      []string
-	unpack        [4]string
-	overw         bool
-	captureResult wsdashboard.CompanionStudioCaptureResult
-	captureErr    error
-	hideProps     bool
-	preview       wsdashboard.CompanionStudioPreviewCommand
+	replyIDs       []string
+	unpack         [4]string
+	overw          bool
+	captureResult  wsdashboard.CompanionStudioCaptureResult
+	captureErr     error
+	captureOptions wsdashboard.CompanionStudioCaptureOptions
+	hideProps      bool
+	preview        wsdashboard.CompanionStudioPreviewCommand
 }
 
 func (f *fakeStudioHost) CompanionStudioStdList() []wsdashboard.CompanionStudioStdClip {
@@ -63,6 +64,7 @@ func (f *fakeStudioHost) CompanionStudioPreview(_ context.Context, replyID strin
 
 func (f *fakeStudioHost) CompanionStudioCapture(_ context.Context, replyID string, opts wsdashboard.CompanionStudioCaptureOptions) (wsdashboard.CompanionStudioCaptureResult, error) {
 	f.replyIDs = append(f.replyIDs, replyID)
+	f.captureOptions = opts
 	f.hideProps = opts.HideProps
 	result := f.captureResult
 	result.HideProps = opts.HideProps
@@ -346,6 +348,36 @@ func TestStudioCaptureOptionParsing(t *testing.T) {
 		_ = json.Unmarshal([]byte(raw), &args)
 		if _, err := parseStudioCaptureOptions(args); err != nil {
 			t.Errorf("%s: %v", raw, err)
+		}
+	}
+}
+
+func TestStudioCaptureTraceOptions(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	root := t.TempDir()
+	key := mintCompanionTestKey(t, NewServer(root, "test"), root, CompanionRoleRigStudio)
+	host := &fakeStudioHost{}
+	server := hostedStudioServer(root, key, wsagent.BackendCodex, host)
+	args := map[string]any{"overlay": "skeletal_trace", "trace_steps": float64(16), "trace_bones": "full"}
+	if text, failed := rigStudioCallTool(t, server, "studio.capture", args); failed {
+		t.Fatal(text)
+	}
+	got := host.captureOptions
+	if got.Overlay != "skeletal_trace" || got.TraceSteps == nil || *got.TraceSteps != 16 || got.TraceBones != "full" {
+		t.Fatalf("host options: %+v", got)
+	}
+	for _, raw := range []string{
+		`{"overlay":"bad"}`, `{"trace_steps":12}`, `{"trace_bones":"key"}`,
+		`{"overlay":"skeletal_trace","trace_steps":3}`, `{"overlay":"skeletal_trace","trace_steps":25}`,
+		`{"overlay":"skeletal_trace","trace_steps":4.5}`, `{"overlay":"skeletal_trace","trace_bones":"bad"}`,
+		`{"overlay":true}`, `{"trace_steps":"12"}`, `{"trace_steps":null}`, `{"trace_bones":[]}`,
+	} {
+		var args map[string]any
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseStudioCaptureOptions(args); err == nil || !strings.HasPrefix(err.Error(), "studio.capture: ") {
+			t.Errorf("accepted %s: %v", raw, err)
 		}
 	}
 }

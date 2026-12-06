@@ -118,6 +118,27 @@ test("sequence guard validates optional fields and view caps before claiming IDs
   }
   assert.deepEqual(createCaptureCommandGuard()(raw({ times_sec: [2, 0], view: "top" }), now), { captureId: "seq", hideProps: false, timesSec: [2, 0], view: "top" });
 });
+test("trace guard degrades bad overlay values instead of dropping the capture", () => {
+  const now = 1000;
+  const parse = (extra: object) => createCaptureCommandGuard()(JSON.stringify({ capture_id: "trace", issued_ms: now, ...extra }), now);
+  const base = { captureId: "trace", hideProps: false };
+  assert.deepEqual(parse({ overlay: "skeletal_trace", trace_steps: 24, trace_bones: "full" }), { ...base, overlay: "skeletal_trace", traceSteps: 24, traceBones: "full" });
+  assert.deepEqual(parse({ overlay: "skeletal_trace" }), { ...base, overlay: "skeletal_trace", traceSteps: 12, traceBones: "key" });
+  for (const bad of [{ trace_steps: 3 }, { trace_steps: 25 }, { trace_steps: 6.5 }, { trace_steps: "8" }, { trace_bones: "all" }])
+    assert.deepEqual(parse({ overlay: "skeletal_trace", frames: 2, ...bad }), { ...base, overlay: "skeletal_trace", traceSteps: 12, traceBones: "key", frames: 2 });
+  for (const ignored of [{ overlay: "motion_blur" }, { overlay: "none", trace_steps: 8 }, { trace_steps: 8, trace_bones: "full" }])
+    assert.deepEqual(parse(ignored), base, JSON.stringify(ignored));
+});
+test("upload sends the overlay field only for a rendered trace", async t => {
+  const sent: FormData[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    sent.push(init.body as FormData); return { ok: true, json: async () => ({ captured: true, filename: "0123456789abcdef-1.png" }) };
+  });
+  await uploadStudioCapture({ ...result, mode: "sequence", overlay: "skeletal_trace" }, "p", "r");
+  await uploadStudioCapture({ ...result, note: "skeletal_trace skipped: humanoid unavailable" }, "p", "r");
+  assert.equal(sent[0]!.get("overlay"), "skeletal_trace"); assert.equal(sent[0]!.get("mode"), "sequence");
+  assert.equal(sent[1]!.get("overlay"), null); assert.equal(sent[1]!.get("note"), "skeletal_trace skipped: humanoid unavailable");
+});
 test("multipart includes actual sequence or fallback metadata", async t => {
   const sent: FormData[] = [];
   t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
@@ -127,10 +148,11 @@ test("multipart includes actual sequence or fallback metadata", async t => {
   assert.deepEqual(["mode", "view", "frame_count", "frame_times_s", "note"].map(key => sent[0]!.get(key)), ["sequence", "front_side", "3", "[0,1,2]", "clamped"]);
 });
 
-import { captureFixture } from "./capture-fixture.test.ts";
+import { captureFixture, traceHumanoid } from "./capture-fixture.test.ts";
 import type { StudioBridge } from "./bridge.ts";
-for (const request of [{}, { view: "front" }, { frames: 2 }, { frames: 2, view: "quad" }]) test("SSE routes actual capture and upload: " + JSON.stringify(request), async t => {
-  const f = captureFixture();
+for (const request of [{}, { view: "front" }, { frames: 2 }, { frames: 2, view: "quad" }, { frames: 2, overlay: "skeletal_trace", trace_steps: 4 }]) test("SSE routes actual capture and upload: " + JSON.stringify(request), async t => {
+  const f = captureFixture(), trace = "overlay" in request;
+  if (trace) f.input.humanoid = traceHumanoid(["hips", "spine", "head"], name => [0, name.length * .05, 0]);
   let resolve!: () => void, reject!: (error: unknown) => void;
   const promise = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
   const forms: FormData[] = [], sampled: number[] = [];
@@ -151,7 +173,8 @@ for (const request of [{}, { view: "front" }, { frames: 2 }, { frames: 2, view: 
   const multi = "frames" in request, view = "view" in request ? request.view : multi ? "front_side" : "quad";
   assert.equal(forms[0]!.get("mode"), multi ? "sequence" : "single");
   assert.equal(forms[0]!.get("view"), view); assert.equal(forms[0]!.get("frame_count"), multi ? "2" : "1");
-  assert.deepEqual(sampled, multi ? [0, 2] : []);
+  assert.deepEqual(sampled, trace ? [1, 0, .25, .5, .75, 1, 1, 1.25, 1.5, 1.75, 2] : multi ? [0, 2] : []);
+  assert.equal(forms[0]!.get("overlay"), trace ? "skeletal_trace" : null);
   assert.deepEqual(f.gradients[0], resolveBackdrop("mid-gray").stops, "SSE capture uses active Studio backdrop without wire arguments");
   f.restored();
 });

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image/png"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -96,8 +97,8 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 			return
 		}
 		q := r.URL.Query()
-		opts := CompanionStudioCaptureOptions{HideProps: q.Get("hide_props") == "true", View: q.Get("view")}
-		for key, target := range map[string]any{"frames": &opts.Frames, "start_sec": &opts.StartSec, "end_sec": &opts.EndSec, "times_sec": &opts.TimesSec} {
+		opts := CompanionStudioCaptureOptions{HideProps: q.Get("hide_props") == "true", View: q.Get("view"), Overlay: q.Get("overlay"), TraceBones: q.Get("trace_bones")}
+		for key, target := range map[string]any{"trace_steps": &opts.TraceSteps, "frames": &opts.Frames, "start_sec": &opts.StartSec, "end_sec": &opts.EndSec, "times_sec": &opts.TimesSec} {
 			if q.Has(key) {
 				if err := json.Unmarshal([]byte(q.Get(key)), target); err != nil {
 					http.Error(w, key+": "+err.Error(), 400)
@@ -120,6 +121,143 @@ func TestCompanionRigStudio4PaneBrowser(t *testing.T) {
 			if err != nil || image.Bounds().Dx() != result.Width || image.Bounds().Dy() != result.Height {
 				http.Error(w, "capture PNG did not decode at reported dimensions", 500)
 				return
+			}
+			if result.Overlay == "skeletal_trace" {
+				ordinaryOpts := CompanionStudioCaptureOptions{View: result.View, HideProps: opts.HideProps}
+				// Ordinary frames must use trace interval endpoints, not range boundaries.
+				if result.Mode == "sequence" {
+					ordinaryOpts.TimesSec = result.FrameTimesS
+				}
+				ordinary, err := fx.d.CompanionStudioCapture(r.Context(), "alpha02", ordinaryOpts)
+				if err != nil || !ordinary.Captured {
+					http.Error(w, fmt.Sprintf("ordinary comparison: %+v %v", ordinary, err), 500)
+					return
+				}
+				ordinaryRaw, err := os.ReadFile(ordinary.AttachmentPath)
+				if err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+				normal, err := png.Decode(bytes.NewReader(ordinaryRaw))
+				if err != nil || normal.Bounds() != image.Bounds() {
+					http.Error(w, "ordinary comparison dimensions", 500)
+					return
+				}
+				rgb := func(x, y int, ordinary bool) [3]float64 {
+					source := image
+					if ordinary {
+						source = normal
+					}
+					r, g, b, _ := source.At(x, y).RGBA()
+					return [3]float64{float64(r >> 8), float64(g >> 8), float64(b >> 8)}
+				}
+				near := func(c, p [3]float64) bool {
+					return math.Abs(c[0]-p[0]) <= 40 && math.Abs(c[1]-p[1]) <= 40 && math.Abs(c[2]-p[2]) <= 40
+				}
+				palette := [][3]float64{{56, 189, 248}, {251, 146, 60}, {226, 248, 240}, {244, 63, 94}, {12, 14, 18}}
+				distance := func(a, b [3]float64) float64 { return math.Abs(a[0]-b[0]) + math.Abs(a[1]-b[1]) + math.Abs(a[2]-b[2]) }
+				cols, blockW, blockH, tileH := 2, 512, 480, 456
+				angles := 1
+				if result.View == "front_side" {
+					angles = 2
+					blockW = 1024
+					cols = 1
+					if result.FrameCount > 3 {
+						cols = 2
+					}
+				}
+				if result.View == "quad" {
+					angles = 4
+					blockW = 1024
+					blockH = 960
+				}
+				if result.Mode == "single" {
+					cols = 1
+					tileH = 464
+				}
+				for frame := 0; frame < result.FrameCount; frame++ {
+					for angle := 0; angle < angles; angle++ {
+						x, y := frame%cols*blockW, 48+frame/cols*blockH+24
+						if result.View == "quad" {
+							x += angle % 2 * 512
+							y += angle / 2 * (tileH + 24)
+						} else {
+							x += angle * 512
+						}
+						// Estimate the smooth backdrop per row from 8 pixels at each edge.
+						// Ordinary contrast >60 selects avatar pixels. Overlay deviations
+						// >35 from both ordinary and predicted 22% ghost are dilated 5px
+						// to exclude antialiased sticks, ribbons and halo fringes.
+						backgrounds := make([][3]float64, tileH)
+						overlay := make([]bool, 512*tileH)
+						cyan, amber, mint := 0, 0, 0
+						for row := 0; row < tileH; row++ {
+							var bg [3]float64
+							for edge := 0; edge < 8; edge++ {
+								for _, col := range []int{edge, 511 - edge} {
+									c := rgb(x+col, y+row, true)
+									for k := range bg {
+										bg[k] += c[k] / 16
+									}
+								}
+							}
+							backgrounds[row] = bg
+							for col := 0; col < 512; col++ {
+								c, n := rgb(x+col, y+row, false), rgb(x+col, y+row, true)
+								if near(c, palette[0]) {
+									cyan++
+								}
+								if near(c, palette[1]) {
+									amber++
+								}
+								if near(c, palette[2]) {
+									mint++
+								}
+								var predicted [3]float64
+								for k := range predicted {
+									predicted[k] = bg[k] + .22*(n[k]-bg[k])
+								}
+								if distance(c, n) > 35 && distance(c, predicted) > 35 {
+									for dy := -5; dy <= 5; dy++ {
+										for dx := -5; dx <= 5; dx++ {
+											px, py := col+dx, row+dy
+											if px >= 0 && px < 512 && py >= 0 && py < tileH {
+												overlay[py*512+px] = true
+											}
+										}
+									}
+								}
+							}
+						}
+						ghost := 0
+						ghostContrast, normalContrast := 0.0, 0.0
+						for row, bg := range backgrounds {
+							for col := 0; col < 512; col++ {
+								n := distance(rgb(x+col, y+row, true), bg)
+								if !overlay[row*512+col] && n > 60 {
+									ghost++
+									normalContrast += n
+									ghostContrast += distance(rgb(x+col, y+row, false), bg)
+								}
+							}
+						}
+						ratio := ghostContrast / normalContrast
+						side := result.View == "side" || result.View == "front_side" && angle == 1 || result.View == "quad" && angle == 2
+						colorsOK := cyan >= 20 && amber >= 20
+						// Symmetric limbs coincide in the orthographic side projection;
+						// the depth-sorted near side legitimately covers the far side.
+						if side {
+							colorsOK = cyan+amber+mint >= 40 && (cyan >= 20 || amber >= 20)
+						}
+						// At least 200 paired avatar pixels and a broad 5%-50% contrast
+						// band prove a visible faint ghost without exact raster counts.
+						if !colorsOK || ghost < 200 || !(ratio > .05 && ratio < .5) {
+							http.Error(w, fmt.Sprintf("trace frame %d angle %d: cyan=%d amber=%d mint=%d ghost=%d ratio=%.3f", frame, angle, cyan, amber, mint, ghost, ratio), 500)
+							return
+						}
+
+					}
+				}
 			}
 			if result.Mode == "sequence" && result.FrameCount >= 2 {
 				if result.Width > 2048 || result.Height > 2048 {

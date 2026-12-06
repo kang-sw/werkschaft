@@ -29,6 +29,7 @@ const companionStudioCaptureWait = 15 * time.Second
 // CompanionStudioCaptureMetadata is immutable server-owned attachment provenance.
 // Browser context posts cannot populate or replace it.
 type CompanionStudioCaptureMetadata struct {
+	Overlay     string    `json:"overlay,omitempty"`
 	Mode        string    `json:"mode,omitempty"`
 	View        string    `json:"view,omitempty"`
 	FrameCount  int       `json:"frame_count,omitempty"`
@@ -49,6 +50,7 @@ type CompanionStudioCaptureMetadata struct {
 
 // CompanionStudioCaptureResult reports a browser capture without creating a turn.
 type CompanionStudioCaptureResult struct {
+	Overlay     string    `json:"overlay,omitempty"`
 	Mode        string    `json:"mode,omitempty"`
 	View        string    `json:"view,omitempty"`
 	FrameCount  int       `json:"frame_count,omitempty"`
@@ -74,6 +76,7 @@ type companionStudioCaptureWaiter struct {
 	deadline   time.Time
 	hideProps  bool
 	multiFrame bool
+	trace      bool
 }
 
 // companionStudioCaptureTimer has a per-daemon test seam for event-driven expiry.
@@ -113,7 +116,7 @@ func (d *Daemon) CompanionStudioCapture(ctx context.Context, replyID string, opt
 		return result, err
 	}
 	id := hex.EncodeToString(raw[:])
-	waiter := &companionStudioCaptureWaiter{done: make(chan CompanionStudioCaptureResult, 1), deadline: time.Now().Add(wait), hideProps: hideProps, multiFrame: multiFrame}
+	waiter := &companionStudioCaptureWaiter{done: make(chan CompanionStudioCaptureResult, 1), deadline: time.Now().Add(wait), hideProps: hideProps, multiFrame: multiFrame, trace: opts.Overlay == "skeletal_trace"}
 	state := &d.companionStudio
 	state.mu.Lock()
 	b := state.byReply[replyID]
@@ -222,6 +225,13 @@ func companionStudioReadCapture(w http.ResponseWriter, r *http.Request) (compani
 		return up, 400, "invalid capture metadata"
 	}
 
+	switch fields.Get("overlay") {
+	case "", "none":
+	case "skeletal_trace":
+		up.render.Overlay = "skeletal_trace"
+	default:
+		return up, 400, "invalid overlay"
+	}
 	rawMode, rawView := fields.Get("mode"), fields.Get("view")
 	rawCount, rawTimes := fields.Get("frame_count"), fields.Get("frame_times_s")
 	up.hasRenderMeta = rawMode != "" || rawView != "" || rawCount != "" || rawTimes != ""
@@ -348,11 +358,21 @@ func (d *Daemon) handleCompanionStudioCapture(w http.ResponseWriter, r *http.Req
 		return
 	}
 	result.Captured, result.Filename, result.AttachmentPath, result.Note = true, filename, path, ""
+	result.Overlay, result.Note = up.render.Overlay, up.render.Note
 	if up.hasRenderMeta {
 		result.Mode, result.View, result.FrameCount, result.FrameTimesS, result.Note = up.render.Mode, up.render.View, up.render.FrameCount, up.render.FrameTimesS, up.render.Note
 	} else if waiter != nil && waiter.multiFrame {
 		result.Mode, result.View, result.FrameCount = "single", "quad", 1
 		result.Note = "older Rig Studio tab captured a single quad frame; requested sequence was not rendered"
+		if up.render.Note != "" {
+			result.Note += "; " + up.render.Note
+		}
+	}
+	if waiter != nil && waiter.trace && result.Overlay == "" && !strings.Contains(up.render.Note, "skeletal_trace skipped") {
+		if result.Note != "" {
+			result.Note += "; "
+		}
+		result.Note += "skeletal_trace overlay not rendered"
 	}
 	result.AttachmentURL = AttachmentSrc(url.PathEscape(session.ReplyID), filename)
 	result.Width, result.Height, result.ClipKey, result.Playhead = config.Width, config.Height, ctx.ClipKey, ctx.Playhead
@@ -367,7 +387,7 @@ func (d *Daemon) handleCompanionStudioCapture(w http.ResponseWriter, r *http.Req
 	b.lastCapture = &CompanionStudioCaptureMetadata{
 		CaptureID: captureID, Filename: filename, AttachmentPath: path, AttachmentURL: result.AttachmentURL,
 		CapturedAt: time.Now().UTC().Format(time.RFC3339Nano), ClipKey: ctx.ClipKey, Playhead: ctx.Playhead,
-		Mode: result.Mode, View: result.View, FrameCount: result.FrameCount, FrameTimesS: append([]float64(nil), result.FrameTimesS...), Note: result.Note,
+		Overlay: result.Overlay, Mode: result.Mode, View: result.View, FrameCount: result.FrameCount, FrameTimesS: append([]float64(nil), result.FrameTimesS...), Note: result.Note,
 		ContextRev: ctx.Revision, HideProps: up.hideProps, FocusSource: up.focusSource,
 	}
 	state.mu.Unlock()
