@@ -12,6 +12,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
+const (
+	claudeSlotUnauthenticated = "claude_slot_unauthenticated"
+	claudeSlotAuthUnreadable  = "claude_slot_auth_unreadable"
+	claudeSlotAuthCorrupt     = "claude_slot_auth_corrupt"
+	claudeSlotHomeUnresolved  = "claude_slot_home_unresolved"
+)
+
 var _ accountSlotContinuity = ClaudeBackend{}
 
 func (ClaudeBackend) slotAuthPreflight(configDir string) error {
@@ -32,17 +39,17 @@ func (ClaudeBackend) isSlot2aTurnRejection(err error) bool {
 // Never returns or logs raw token material.
 func claudeSlotAuthPreflight(configDir string) error {
 	if strings.TrimSpace(configDir) == "" {
-		return errors.New("claude_slot_home_unresolved")
+		return errors.New(claudeSlotHomeUnresolved)
 	}
 	switch wscred.InspectClaudeSlotCredentials(configDir).Status {
 	case wscred.ClaudeSlotAuthReady:
 		return nil
 	case wscred.ClaudeSlotAuthUnreadable:
-		return errors.New("claude_slot_auth_unreadable")
+		return errors.New(claudeSlotAuthUnreadable)
 	case wscred.ClaudeSlotAuthCorrupt:
-		return errors.New("claude_slot_auth_corrupt")
+		return errors.New(claudeSlotAuthCorrupt)
 	default:
-		return errors.New("claude_slot_unauthenticated")
+		return errors.New(claudeSlotUnauthenticated)
 	}
 }
 

@@ -395,7 +395,8 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 				Attribution: EphemeralAttribution{Role: role, Tier: summaryTier, Session: in.rec.ReplyID},
 			})
 			// Pooled rotations run only on hasDelta, where reread paths are single-shot (nil allowlist).
-			return classifyPooledSummary(ctx, raw, err, nil, in.priorSummary)
+			summary, accepted, class := classifyPooledSummary(ctx, raw, err, nil, in.priorSummary)
+			return summary, accepted, pooledSummaryFailureDetail(class, err)
 		}
 		var summary *wscompact.LeadSummary
 		var accepted bool
@@ -486,6 +487,30 @@ func summaryTupleKey(spec AcquireSpec) ephemeralSlotKey {
 	key := slotKeyFor(spec)
 	key.mode, key.systemPrompt = 0, ""
 	return key
+}
+
+// pooledSummaryFailureDetail emits only fixed diagnostic codes. Error strings can
+// contain credentials or model output, so unknown errors are never copied.
+func pooledSummaryFailureDetail(class string, err error) string {
+	if class != "start_failed" && class != "turn_failed" {
+		return class
+	}
+	reason := "unclassified_error"
+	for depth := 0; err != nil && depth < 16; depth++ {
+		switch err.Error() {
+		case claudeSlotUnauthenticated, claudeSlotAuthUnreadable,
+			claudeSlotAuthCorrupt, claudeSlotHomeUnresolved,
+			"account_slot_not_found", "account_slot_unsupported", "slot_unauthenticated":
+			return class + " reason=" + err.Error()
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			reason = "deadline_exceeded"
+		} else if errors.Is(err, context.Canceled) {
+			reason = "canceled"
+		}
+		err = errors.Unwrap(err)
+	}
+	return class + " reason=" + reason
 }
 
 func classifyPooledSummary(ctx context.Context, raw string, err error, paths []string, prior *wscompact.LeadSummary) (*wscompact.LeadSummary, bool, string) {

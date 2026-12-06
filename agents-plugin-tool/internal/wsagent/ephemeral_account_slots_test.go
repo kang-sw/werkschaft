@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -64,5 +65,35 @@ func TestResolveEphemeralAccountSlot(t *testing.T) {
 	runner.opts.AccountSlots = nil
 	if _, err := runner.ResolveEphemeralAccountSlot(BackendCodex, "named"); err == nil {
 		t.Fatal("named slot fell back without registry")
+	}
+}
+
+// The default retains CLI-managed auth on every OS; named slots still need
+// isolated credentials even when the default home has no credential file.
+func TestClaudeEphemeralDefaultAndNamedAuth(t *testing.T) {
+	home := t.TempDir()
+	registry := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+	t.Cleanup(registry.Close)
+	named := t.TempDir()
+	if _, err := registry.AddSlot(wscred.AccountSlot{Harness: BackendClaude, ID: "claude-abcd", ConfigDir: named}); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{opts: Options{ExplicitHome: home, AccountSlots: registry, Backends: BuiltinBackendRegistrations()}}
+	if _, err := os.Stat(filepath.Join(home, ".claude", ".credentials.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected absent default credentials: %v", err)
+	}
+	if dir, err := r.ResolveEphemeralAccountSlot(BackendClaude, "default"); err != nil || dir != "" {
+		t.Fatalf("default = %q, %v", dir, err)
+	}
+	if err := r.slotTargetAuthPreflight(Record{Backend: BackendClaude}, "default"); err != nil {
+		t.Fatalf("default preflight: %v", err)
+	}
+	if _, err := r.ResolveEphemeralAccountSlot(BackendClaude, "claude-abcd"); err == nil || err.Error() != "claude_slot_unauthenticated" {
+		t.Fatalf("named slot without credentials: %v", err)
+	}
+	denied := errors.New("explicit preflight denied")
+	r.opts.SlotAuthPreflight = func(string, string) error { return denied }
+	if _, err := r.ResolveEphemeralAccountSlot(BackendClaude, "default"); !errors.Is(err, denied) {
+		t.Fatalf("default bypassed explicit preflight: %v", err)
 	}
 }
