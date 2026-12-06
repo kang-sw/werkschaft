@@ -206,7 +206,7 @@ func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, 
 		Title:        wsi18n.T(lang, "js.companion.rig_studio.page_title"),
 		CSS:          template.CSS(cssBytes),
 		BootJSON:     template.JS(bootBytes),
-		I18nJS:       wsi18n.SubsetScript(lang, "js.companion.rig_studio."),
+		I18nJS:       wsi18n.SubsetScriptKeys(lang, "js.companion.rig_studio.", "js.toast.copied"),
 		StudioJS:     template.JS(jsBuf.String()),
 	}
 	var buf bytes.Buffer

@@ -74,6 +74,32 @@ test('same-origin relative attachment URL accepted and shared attachment maximum
   const full = fixture({ shared: 8 }); full.message();
   assert.equal(full.ctx.imgs.length, 0); assert.equal(full.drafts, 0);
 });
+
+test('studio timeline text uses trusted messages, smart spacing, and never focuses the composer', () => {
+  const h = fixture();
+  let focusCalls = 0, inputEvents = 0;
+  const originalFocus = h.ctext.focus;
+  h.ctext.focus = function () { focusCalls++; originalFocus.call(this); };
+  h.ctext.addEventListener('input', () => inputEvents++);
+  const insert = (text, event = {}) => h.fire(h.window, 'message', { origin, source: h.window.parent,
+    data: { wsCompanionCompact: 'studio-insert-text', text, focus: false }, ...event });
+  insert('[t 0.44s]'); insert('[t 0.68s]');
+  assert.equal(h.ctext.value, 'unsent composer draft [t 0.44s] [t 0.68s] ');
+  assert.equal(focusCalls, 0);
+  assert.equal(inputEvents, 2);
+});
+
+test('studio timeline text rejects foreign origins, sources, empty text, and unrelated messages', () => {
+  for (const event of [{ origin: 'https://evil.example' }, { source: {} },
+    { data: { wsCompanionCompact: 'studio-insert-text', text: '' } },
+    { data: { wsCompanionCompact: 'prefill', text: '[t 0.44s]' } }]) {
+    const h = fixture();
+    h.fire(h.window, 'message', { origin, source: h.window.parent,
+      data: { wsCompanionCompact: 'studio-insert-text', text: '[t 0.44s]', focus: false }, ...event });
+    assert.equal(h.ctext.value, 'unsent composer draft', JSON.stringify(event));
+  }
+});
+
 test('Studio 4-View captions render a four-tile card in compositor order; malformed views stay a plain chip', () => {
   const views = ['Current Perspective', 'Front', 'Side', 'Top'];
   const h = fixture(); h.message({ views });
