@@ -240,8 +240,8 @@
       for (let i = 0; i < arms.length; i++) if (arms[i].effector === effector) arm = arms[i];
       if (!hips || !arm || !(weight > 0)) return false;
       arm.hand.updateWorldMatrix(true, false);
-      hips.getWorldPosition(mid);
-      hips.getWorldQuaternion(qHips);
+      // The hand refresh above already includes the hips.
+      hips.matrixWorld.decompose(mid, qHips, sc);
       if (!solveArm(arm, weight, point, rotation, state)) return false;
       arm.upper.updateWorldMatrix(false, true);
       return true;
@@ -359,7 +359,9 @@
     function setWorld(bone, value, weight) {
       bone.parent.getWorldQuaternion(qParent);
       bone.quaternion.slerp(local.copy(qParent).invert().multiply(value), weight);
-      bone.updateWorldMatrix(false, true);
+      // Subsequent world reads refresh their own chain; do not walk fingers
+      // and sibling branches after each individual joint rotation.
+      bone.updateWorldMatrix(false, false);
     }
 
     function orientIndex(arm, target, phoneFrame) {
@@ -392,9 +394,10 @@
         const rotation = target.rotation && qHand.fromArray(target.rotation).multiply(boneBasis);
         if (deskLock.applyTarget(target.effector, target.point, rotation, weight, state)) return;
       }
-      upper.getWorldPosition(shoulder);
-      lower.getWorldPosition(elbow);
-      hand.getWorldPosition(wrist);
+      hand.updateWorldMatrix(true, false);
+      shoulder.setFromMatrixPosition(upper.matrixWorld);
+      elbow.setFromMatrixPosition(lower.matrixWorld);
+      wrist.setFromMatrixPosition(hand.matrixWorld);
       point.fromArray(target.point);
       const reach = shoulder.distanceTo(elbow) + elbow.distanceTo(wrist);
       if (reach < 1e-5) return;
@@ -407,9 +410,10 @@
         clavicle.getWorldQuaternion(qUpper);
         qUpper.premultiply(upperSwing.setFromUnitVectors(a, b));
         setWorld(clavicle, qUpper, weight * travel);
-        upper.getWorldPosition(shoulder);
-        lower.getWorldPosition(elbow);
-        hand.getWorldPosition(wrist);
+        hand.updateWorldMatrix(true, false);
+        shoulder.setFromMatrixPosition(upper.matrixWorld);
+        elbow.setFromMatrixPosition(lower.matrixWorld);
+        wrist.setFromMatrixPosition(hand.matrixWorld);
       }
 
       const l1 = shoulder.distanceTo(elbow), l2 = elbow.distanceTo(wrist);
@@ -462,7 +466,7 @@
     function restoreBaseline(bound, state) {
       for (const saved of bound.blendBones) saved.bone.quaternion.copy(saved.baseline);
       if (state) copyArmState(state, bound.blendState);
-      (bound.clavicle || bound.upper).parent.updateWorldMatrix(true, true);
+      (bound.clavicle || bound.upper).updateWorldMatrix(true, false);
     }
 
     // The outgoing chain is linear, even for interrupted transitions. Reuse
@@ -493,7 +497,7 @@
       for (const saved of bound.blendBones) saved.baseline.copy(saved.bone.quaternion);
       if (state) copyArmState(bound.blendState, state);
       blendSolved(bound, target, weight, phoneFrame, state);
-      (bound.clavicle || bound.upper).parent.updateWorldMatrix(true, true);
+      (bound.clavicle || bound.upper).updateWorldMatrix(true, true);
     }
 
     function head(target, weight) {

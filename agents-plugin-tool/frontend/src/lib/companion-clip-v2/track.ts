@@ -55,6 +55,7 @@ export interface CaptureInputs {
 
 export interface TrackMemory {
   captureRevision?: number;
+  captureTime?: number;
   cue?: Cue;
   last?: Channel;
   from?: Channel;
@@ -325,8 +326,12 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
   const { cue, previous, memory, totalAtCue } = track;
   const frame = mirrorIK ? { ...track.frame, mirrorIK } : track.frame;
   const revision = host.captureRevision?.();
-  if (memory.cue !== cue || frame.scrub || (cue.kind === "ik" || cue.kind === "ik_off") && memory.captureRevision !== revision) {
+  if (memory.cue !== cue || frame.scrub || (cue.kind === "ik" || cue.kind === "ik_off") &&
+      (memory.captureRevision !== revision || memory.captureTime !== totalAtCue)) {
     memory.captureRevision = revision;
+    // The same cue can enter again after a loop with no intervening IK write.
+    // Each live entry captures its actual boundary rather than a prior cycle.
+    memory.captureTime = totalAtCue;
     const priorFrame = { ...frame, scrub: true, total: totalAtCue };
     const boundary = track.releaseFrom;
     if (boundary) {

@@ -143,7 +143,8 @@ export function slotContinuity(slot: PlayerSlot | undefined) {
     ? slotLooping(slot) ? slot.options.range : null
     : Array.isArray(info.loop) ? [info.loop[0] / 1000, info.loop[1] / 1000] : null;
   return {
-    key: slot.playback, time: slotTime(slot), duration, loop, periodic: slot.playback.periodic,
+    // Continuity follows the unwrapped clock, including section loops.
+    key: slot.playback, time: slot.elapsed, duration, loop, periodic: slot.playback.periodic,
     at(total: number, inputs: ValueInputs, legacy?: EvaluateOptions["legacy"]): FrameSource[] {
       return slot.playback.eval(total, inputs, {
         scrub: true, weight: 1, range: slot.options.range, loop: slot.options.loopOverride,

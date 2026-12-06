@@ -290,7 +290,8 @@
       if (anchor === "keyboard") v.set(0, KEYBOARD_Y, KEYBOARD_Z);
       else v.set(0, 0, -0.02);
     }
-    group.updateMatrixWorld?.(true);
+    // Object3D.localToWorld refreshes this node and its ancestors, without
+    // walking the prop meshes. Refresh on every read: transforms can mutate.
     if (typeof group.localToWorld === "function") return group.localToWorld(v);
     return v.set(group.position.x + v.x * baseScale, group.position.y + v.y * baseScale, group.position.z + v.z * baseScale);
   }
