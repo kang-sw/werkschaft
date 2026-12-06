@@ -6,7 +6,7 @@ import type { StudioSaveScope } from "./save.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { GizmoBinding, GizmoEdit, GizmoSlot, GizmoTransform } from "./gizmo.ts";
-import type { TransformMode, TransformSpace } from "./selection-controller.ts";
+import type { StudioSelection, TransformMode, TransformSpace } from "./selection-controller.ts";
 
 export type DrawerMode = "timeline-v2" | "timeline-v1" | "calibration" | "sm";
 
@@ -203,6 +203,8 @@ export interface StudioWorkspace {
   gizmoMove(): void;
   /** Classic onGizmoSelect bridge: a user pick of a cue handle or bone marker in the viewport. */
   gizmoSelect?(pick: StageGizmoPick): void;
+  /** Read-only snapshot of the Selection SoT for classic readers, debug state, and browser tests. */
+  getSelection?(): StudioSelection;
   assertIdle(): void;
   saveSettled(item: StudioItem, rev?: string): void;
   saved(key: string): void;
