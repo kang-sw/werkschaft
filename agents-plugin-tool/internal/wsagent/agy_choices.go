@@ -75,3 +75,11 @@ var runListing = func(ctx context.Context, command string, args []string, env []
 	cmd.WaitDelay = time.Second
 	return cmd.Output()
 }
+
+// clearAgySessionChoices expires reports when the selected executable changes.
+func clearAgySessionChoices() {
+	agyChoices.mu.Lock()
+	defer agyChoices.mu.Unlock()
+	agyChoices.models = nil
+	agyChoices.efforts = nil
+}

@@ -7257,7 +7257,7 @@
   "js.settings.account.binary_suffix_missing": "Ausente",
   "js.settings.account.binary_suffix_custom": "Personalizado",
   "js.settings.account.binary_source_path": "PATH",
-  "js.settings.account.binary_source_registry_path": "Registry PATH",
+  "js.settings.account.binary_source_registry_path": "PATH do Registro",
   "js.settings.account.binary_source_heuristic": "Detectado automaticamente",
   "js.settings.account.binary_source_explicit": "Caminho personalizado",
   "js.settings.account.binary_not_found_detail": "Não encontrado no PATH nem nos locais padrão de instalação",
@@ -7283,7 +7283,7 @@
   "js.onboarding.harness.rescan_none": "Nenhuma nova CLI disponível encontrada.",
   "js.onboarding.harness.rescan_failed": "Falha ao procurar novamente. Tente de novo.",
   "js.onboarding.harness.source_path": "PATH",
-  "js.onboarding.harness.source_registry_path": "Registry PATH",
+  "js.onboarding.harness.source_registry_path": "PATH do Registro",
   "js.onboarding.harness.source_heuristic": "Detectado automaticamente",
   "js.onboarding.harness.source_explicit": "Caminho personalizado"
 }

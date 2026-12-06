@@ -187,3 +187,35 @@ func TestHarnessBinaryProjectionClonesMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestHarnessBinarySelectionClearsAgySessionChoices(t *testing.T) {
+	a, _ := binaryFixture(t)
+	b, _ := binaryFixture(t)
+	key := builtinRegistration(BackendAgy).Binary.ConfigKey
+	resolver := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	if err := resolver.Set(key, a, wsconfig.SetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	agyChoices.mu.Lock()
+	agyChoices.models = []ModelChoice{{ID: "a-only"}}
+	agyChoices.efforts = []string{"a-effort"}
+	agyChoices.mu.Unlock()
+	if models, _ := (AgyBackend{}).sessionChoices(); len(models) != 1 {
+		t.Fatal("A report missing")
+	}
+	if err := resolver.Set(key, b, wsconfig.SetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if models, efforts := (AgyBackend{}).sessionChoices(); len(models) != 0 || strings.Contains(strings.Join(efforts, ","), "a-effort") {
+		t.Fatalf("stale A report: %v %v", models, efforts)
+	}
+	old := runListing
+	runListing = func(context.Context, string, []string, []string) ([]byte, error) {
+		return []byte("b-only\tB model\n"), nil
+	}
+	defer func() { runListing = old }()
+	models, _, err := (AgyBackend{}).hostedChoices(context.Background())
+	if err != nil || len(models) != 1 || models[0].ID != "b-only" {
+		t.Fatalf("B choices: %v %v", models, err)
+	}
+}

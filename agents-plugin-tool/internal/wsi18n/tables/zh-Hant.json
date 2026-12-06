@@ -7257,7 +7257,7 @@
   "js.settings.account.binary_suffix_missing": "遺失",
   "js.settings.account.binary_suffix_custom": "自訂",
   "js.settings.account.binary_source_path": "PATH",
-  "js.settings.account.binary_source_registry_path": "Registry PATH",
+  "js.settings.account.binary_source_registry_path": "登錄檔 PATH",
   "js.settings.account.binary_source_heuristic": "自動探索",
   "js.settings.account.binary_source_explicit": "自訂路徑",
   "js.settings.account.binary_not_found_detail": "在 PATH 或預設安裝位置中找不到",
@@ -7283,7 +7283,7 @@
   "js.onboarding.harness.rescan_none": "未發現新可用的 CLI。",
   "js.onboarding.harness.rescan_failed": "重新掃描失敗，請重試。",
   "js.onboarding.harness.source_path": "PATH",
-  "js.onboarding.harness.source_registry_path": "Registry PATH",
+  "js.onboarding.harness.source_registry_path": "登錄檔 PATH",
   "js.onboarding.harness.source_heuristic": "自動探索",
   "js.onboarding.harness.source_explicit": "自訂路徑"
 }
