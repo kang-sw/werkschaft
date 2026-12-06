@@ -19,6 +19,7 @@ import (
 // memory, and the daemon's caches serve unchanged files, which only skips
 // reads; stream_cache.go, entry_files.go, file_cache.go.)
 type pageReader struct {
+	timing *ServerTiming
 	// lang is the viewer's language, passed to a LangPageSource.
 	lang    string
 	dir     string
@@ -132,6 +133,15 @@ func adapterStampOf(snap *wslive.Snapshot, now time.Time) (bool, string) {
 
 func (r pageReader) readPage(s Session) (PageContent, bool, error) {
 	r.bindBoardAgents()
+	if r.timing != nil {
+		if src, ok := r.source.(interface {
+			ReadPageLangTiming(Registration, string, *ServerTiming) (PageContent, bool, error)
+		}); ok {
+			return src.ReadPageLangTiming(s.Registration, r.lang, r.timing)
+		}
+	}
+	started := r.timing.Start()
+	defer func() { r.timing.End("board", started, "miss") }()
 	if ls, ok := r.source.(LangPageSource); ok {
 		return ls.ReadPageLang(s.Registration, r.lang)
 	}
@@ -149,6 +159,7 @@ func (r pageReader) served(replyID string) (Session, PageContent, bool) {
 }
 
 func (r pageReader) servedWithError(replyID string) (Session, PageContent, bool, error) {
+	started := r.timing.Start()
 	if r.index == nil || !ValidReplyID(replyID) {
 		return Session{}, PageContent{}, false, nil
 	}
@@ -156,6 +167,7 @@ func (r pageReader) servedWithError(replyID string) (Session, PageContent, bool,
 	if !ok {
 		return Session{}, PageContent{}, false, r.index.readError(replyID)
 	}
+	r.timing.End("meta", started, "")
 	page, ok, err := r.readPage(s)
 	return s, page, ok, err
 }
@@ -244,6 +256,7 @@ type sessionReads struct {
 // inboxChanged. An inbox prev did not read (no adapter showed then) is read
 // when an adapter arrives. It returns the reads it used.
 func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChanged, inboxChanged bool) (SessionView, refreshInputs, *sessionReads, bool, error) {
+	started := r.timing.Start()
 	var s Session
 	var page PageContent
 	var err error
@@ -260,6 +273,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	if !ok || err != nil {
 		return SessionView{}, refreshInputs{}, nil, false, err
 	}
+	started = r.timing.Start()
 	reads := &sessionReads{page: page}
 	in := pageInputs{Session: s, Page: page, Snapshot: r.readSnapshot(replyID), Now: r.clock(), Version: r.version}
 	in.IsChild = sessionIsChild(s, r.cardBound, r.agents)
@@ -350,6 +364,8 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	if s.Registration.Hosted && s.Registration.HostPID > 0 {
 		inputs.pids = append(inputs.pids, s.Registration.HostPID)
 	}
+	r.timing.End("meta", started, "")
+	started = r.timing.Start()
 	present := adapterPresent(in.Snapshot, in.Now)
 	if present || !s.Agent {
 		inbox := sessionInbox(r.dir, replyID)
@@ -391,6 +407,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 	// After the ring read: a lazily pinned ring seeds its accumulator on load.
 	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)))
 	view := buildSessionView(in)
+	r.timing.End("conv", started, "")
 	for id := range looked {
 		if id != replyID {
 			inputs.ids = append(inputs.ids, id)

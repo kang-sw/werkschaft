@@ -91,12 +91,15 @@ func serveRevalidatedJSON(w http.ResponseWriter, r *http.Request, raw []byte) {
 		return
 	}
 	h.Set("Content-Encoding", "gzip")
+	timing := requestTiming(r)
+	started := timing.Start()
 	zw := topicHistoryGzip.Get().(*gzip.Writer)
 	zw.Reset(w)
 	_, _ = zw.Write(raw)
 	_ = zw.Close()
 	zw.Reset(nil)
 	topicHistoryGzip.Put(zw)
+	timing.End("compress", started, "")
 }
 
 // topicHistoryGzipMin is the smallest answer worth compressing: below it

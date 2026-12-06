@@ -48,6 +48,9 @@ var fragmentSlots = []string{"wpsession", "composer-harness", "wbonly", "wb-item
 // diagnostic. A session the daemon does not know is 404 (the page then
 // loads the frame, which waits for it), a failed read 503.
 func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, replyID string) {
+	tw, tr, finish := beginServerTiming(w, r, "lock meta board conv theme window envelope compress total")
+	w, r = tw, tr
+	defer finish()
 	if !ValidReplyID(replyID) {
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
@@ -76,8 +79,13 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
+	timing := requestTiming(r)
+	started := timing.Start()
 	page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
+	timing.End("window", started, "")
+	started = timing.Start()
 	raw, err := sessionFragment(page)
+	timing.End("envelope", started, "")
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: render fragment %s: %v\n", replyID, err)
 		http.Error(w, "render failed", http.StatusInternalServerError)
@@ -90,8 +98,8 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 // handleBoardTopics reads it: no store read while the page's stream is open.
 func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, replyID string) {
 	lang, _ := requestLang(r)
-	src := d.sessionPageSourceWith(replyID, lang, requestTheme(r), false)
-	page := d.cache.acquire(src.key)
+	src := d.sessionPageSourceWith(replyID, lang, requestTheme(r), false, requestTiming(r))
+	page := d.cache.acquire(src.key, requestTiming(r))
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)
 	tree, held := pr.regions[regionTree]
@@ -116,10 +124,13 @@ func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, reply
 // session the daemon does not know. The regions are left to the caller,
 // which windows pr.regions; nil ones failed to render.
 func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, pageRender, int) {
+	timing := requestTiming(r)
+	started := timing.Start()
 	lang, pref := requestLang(r)
 	theme := requestTheme(r)
-	src := d.sessionPageSourceWith(replyID, lang, theme, true)
-	held := d.cache.acquire(src.key)
+	timing.End("theme", started, "")
+	src := d.sessionPageSourceWith(replyID, lang, theme, true, requestTiming(r))
+	held := d.cache.acquire(src.key, requestTiming(r))
 	pr := d.cache.renderFresh(held, src)
 	if pr.err != nil || !pr.ok || pr.view == nil {
 		d.cache.release(src.key, held)
@@ -298,10 +309,13 @@ func serveNoStoreJSON(w http.ResponseWriter, r *http.Request, status int, raw []
 	}
 	h.Set("Content-Encoding", "gzip")
 	w.WriteHeader(status)
+	timing := requestTiming(r)
+	started := timing.Start()
 	zw := topicHistoryGzip.Get().(*gzip.Writer)
 	zw.Reset(w)
 	_, _ = zw.Write(raw)
 	_ = zw.Close()
 	zw.Reset(nil)
 	topicHistoryGzip.Put(zw)
+	timing.End("compress", started, "")
 }
