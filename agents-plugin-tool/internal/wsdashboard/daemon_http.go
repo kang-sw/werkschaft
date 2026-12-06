@@ -97,6 +97,7 @@ func (d *Daemon) Handler() http.Handler {
 	d.registerSceneryPackRoutes(mux)
 	d.registerExtensionRoutes(mux)
 	d.registerExtChatRoutes(mux)
+	d.registerComputerUseRoutes(mux)
 	d.registerExtensionIngressRoutes(mux)
 	d.registerRemoteChatRoutes(mux)
 	mux.HandleFunc(railRoute, d.handleRailRefresh)
