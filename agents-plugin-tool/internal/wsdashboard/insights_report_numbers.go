@@ -3,16 +3,33 @@ package wsdashboard
 import (
 	"regexp"
 	"strings"
+	"time"
 )
 
 var insightsStructure = regexp.MustCompile(`(?im)(?:\b(?:phase|stage|step|layer|tier|part|section|track|wave)\s+[0-9]+\b|[0-9]+(?:st|nd|rd|th)\b|[0-9]+(?:가지|단계|번째|순위|차|축|계층|번)|제[0-9]+|第[0-9]+(?:章|節|节|項|项|部|条|條|版|步|段階|阶段|フェーズ)|(?:^[ \t]*|[;:。!?]\s*|,\s+)(?:[0-9]+[.)]|\([0-9]+\)|\[[0-9]+\])(?:[ \t]|$))`)
-var insightsDateIdentifier = regexp.MustCompile(`^(?:[0-9]{6}|[0-9]{4}-[0-9]{2}-[0-9]{2})$`)
+
+func insightsDateIdentifier(token string) bool {
+	if len(token) == 6 && token[:2] >= "20" && token[:2] <= "39" {
+		_, err := time.Parse("060102", token)
+		return err == nil
+	}
+	for _, layout := range []string{"2006-01-02", "2006/01/02"} {
+		if _, err := time.Parse(layout, token); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 var insightsTicketIdentifier = regexp.MustCompile(`^[0-9]{6}-[A-Za-z]`)
 var insightsHashIdentifier = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 var insightsAttachedUnit = regexp.MustCompile(`^[0-9]+(?:[.][0-9]+)?(?:ms|us|ns|s|sec|m|min|h|hr|d|w|B|KB|MB|GB|TB|KiB|MiB|GiB|TiB|Hz|kHz|MHz|GHz|bps|kbps|Mbps|Gbps|px|pt|em|rem|fps|x|k|K|M|G|pct)$`)
 var insightsIdentifier = regexp.MustCompile(`[A-Za-z0-9_.-]+`)
 
 func insightsNonMetric(text string, start, end int) bool {
+	if insightsDateIdentifier(text[start:end]) {
+		return true
+	}
 	for _, span := range insightsStructure.FindAllStringIndex(text, -1) {
 		if start >= span[0] && end <= span[1] {
 			return true
@@ -24,7 +41,7 @@ func insightsNonMetric(text string, start, end int) bool {
 		}
 		token := text[span[0]:span[1]]
 		// Dates, compact ticket dates and issue/line references identify structure.
-		if insightsDateIdentifier.MatchString(token) || (span[0] > 0 && text[span[0]-1] == '#') {
+		if insightsDateIdentifier(token) || (span[0] > 0 && text[span[0]-1] == '#') {
 			return true
 		}
 		// Unit suffixes are measurements even when their spelling resembles hex.

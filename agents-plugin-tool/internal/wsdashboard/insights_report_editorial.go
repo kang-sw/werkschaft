@@ -188,7 +188,7 @@ func (e insightsEditorial) validate(pack insightsEvidencePack) error {
 // Keep signs, fractional prefixes and exponents in the same numeric claim as
 // grouping/decimal punctuation and date/time separators. Only exact renderer
 // values qualify; alternative numeric representations are not inferred.
-var insightsNumber = regexp.MustCompile(`[+\-−＋－]?(?:[\p{N}]+|[.,][\p{N}]+)(?:[.,:/–-][\p{N}]+)*(?:[eE][+\-−]?[\p{N}]*)?(?:%|％)?`)
+var insightsNumber = regexp.MustCompile(`[+\-−＋－]?(?:[\p{N}]+|[.,][\p{N}]+)(?:[.,:/–-][\p{N}]+)*(?:[eE][+\-−]?[\p{N}]+)?(?:%|％)?`)
 var insightsQuotedSpan = regexp.MustCompile("\"[^\"]+\"|“[^”]+”|„[^“]+“|«[^»]+»|‘[^’]+’|「[^」]+」|『[^』]+』")
 
 // ASCII apostrophes inside words are prose, while paired single quotes use
