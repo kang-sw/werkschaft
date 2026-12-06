@@ -1122,12 +1122,15 @@ func (b *Bridge) DisconnectRemote(ctx context.Context) (ServeStatusView, error) 
 	return b.ServeStatus(), err
 }
 
-func (b *Bridge) TeardownCFWorker(ctx context.Context, accountID string) (ServeStatusView, error) {
+func (b *Bridge) TeardownCFWorker(ctx context.Context, accountID string, force ...bool) (ServeStatusView, error) {
 	b.mu.RLock()
 	ready := b.started && !b.closed
 	b.mu.RUnlock()
 	if !ready {
 		return b.ServeStatus(), errors.New("wsremote: bridge is not started")
+	}
+	if state := b.account.Status().State; state == "member" || state == "enrolling" {
+		return b.leaveSharedCF(ctx, len(force) > 0 && force[0])
 	}
 	err := b.deploy.Teardown(ctx, accountID, func(cbCtx context.Context) error {
 		return b.call(cbCtx, func() error {
