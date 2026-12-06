@@ -112,3 +112,23 @@ func TestDoWarningSummary(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDoTraceRetainsBulkTextConfigWarnings(t *testing.T) {
+	s, root, key := manifestServer(t)
+	t.Cleanup(s.Close)
+	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"acme.limit":"lots"}}`)
+	for _, flag := range []any{nil, false} {
+		args := map[string]any{"session_key": key, "code": "ws.config.get({keys:['acme.limit'],format:'text'}); return 1;"}
+		if flag != nil {
+			args["trace"] = flag
+		}
+		resp := s.callTool(context.Background(), doRequest(json.RawMessage("1"), "do", args, nil))
+		text := doResponseText(resp)
+		if responseIsError(resp) || !strings.HasPrefix(text, "1\n\n--- trace (1 calls,") || !strings.Contains(text, "using the declared default") || !strings.Contains(text, "lots") {
+			t.Fatalf("trace=%v: %s", flag, text)
+		}
+	}
+	if got := doWarningSummary(response{}, "acme.limit: 3 [scope:builtin] warning: ordinary user data"); got != "" {
+		t.Fatalf("unrelated payload classified: %s", got)
+	}
+}

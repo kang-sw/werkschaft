@@ -447,7 +447,13 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	result := wsdo.CallResult{Value: text, Summary: doPreview(text, callerKey, innerKey)}
 	if !failed {
-		if warning := doWarningSummary(resp, text); warning != "" {
+		warning := doWarningSummary(resp, text)
+		if canonical == "config.get" && args["keys"] != nil && args["format"] == "text" {
+			if bulkWarning := doConfigBulkTextWarnings(text); bulkWarning != "" {
+				warning = strings.TrimSpace(warning + "\n" + bulkWarning)
+			}
+		}
+		if warning != "" {
 			result.HasWarning = true
 			result.Summary = doPreview(warning, callerKey, innerKey)
 		}
@@ -520,6 +526,27 @@ func doWarningSummary(resp response, text string) string {
 	if result, ok := resp.Result.(map[string]any); ok {
 		if structured, ok := result["structuredContent"]; ok {
 			collect(structured)
+		}
+	}
+	return strings.Join(warnings, "\n")
+}
+
+// Bulk config.get flattens each row's warning onto its scope line. Restrict this
+// recognition to that tool contract; arbitrary tool payloads can contain the
+// same words as ordinary data.
+func doConfigBulkTextWarnings(text string) string {
+	var warnings []string
+	for _, line := range strings.Split(text, "\n") {
+		scope := strings.LastIndex(line, " [scope:")
+		if scope < 0 {
+			continue
+		}
+		_, suffix, ok := strings.Cut(line[scope:], "]")
+		if !ok {
+			continue
+		}
+		if warning, ok := strings.CutPrefix(strings.TrimSpace(suffix), "warning: "); ok && strings.TrimSpace(warning) != "" {
+			warnings = append(warnings, "warning: "+warning)
 		}
 	}
 	return strings.Join(warnings, "\n")
