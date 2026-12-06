@@ -62,7 +62,7 @@ export function studioChatAvailable(doc: Document, replyId: string): HTMLIFrameE
   const frame = doc.getElementById("studioChat") as HTMLIFrameElement | null;
   const status = doc.getElementById("studioAgentStatus")?.dataset.state;
   if (!replyId || !frame || frame.hidden || !frame.getAttribute("src") || !frame.contentWindow ||
-    ["connecting", "fork", "stopped", "closed", "handed-off"].includes(status ?? "") ||
+    ["connecting", "fork", "closed", "handed-off"].includes(status ?? "") ||
     doc.getElementById("studioApp")?.classList.contains("rsa-chat-collapsed")) return;
   try {
     if (new URL(frame.src, location.origin).origin !== location.origin || !frame.contentDocument?.getElementById("ctext")) return;

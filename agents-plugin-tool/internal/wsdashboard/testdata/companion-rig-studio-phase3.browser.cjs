@@ -109,6 +109,11 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
     await childFrame.evaluate(() => parent.postMessage({wsCompanionCompact:'agent-state',
       rid:location.pathname.split('/').pop(),status:'idle',process:true,running:false,canControl:true},location.origin));
     await page.waitForFunction(()=>document.querySelector('#studioAgentStatus').dataset.state==='idle');
+    // A parked child keeps its composer mounted while its process is stopped.
+    // Capture must still stage directly through the existing attach-ref path.
+    await childFrame.evaluate(() => parent.postMessage({wsCompanionCompact:'agent-state',
+      rid:location.pathname.split('/').pop(),status:'idle',process:false,running:false,canControl:true},location.origin));
+    await page.waitForFunction(()=>document.querySelector('#studioAgentStatus').dataset.state==='stopped');
     for (const hide of [false,true]) {
       const tokenCount = ((await composer.inputValue()).match(/\[Image #\d+\]/g) || []).length;
       const oldBanner=await page.locator('#studioBanner').textContent();
@@ -144,7 +149,7 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
       await page.waitForFunction(n => (document.querySelector('#studioChat').contentDocument.querySelector('#ctext').value.match(/\[Image #\d+\]/g) || []).length === n+1, tokenCount);
       assert.match(await composer.inputValue(), /Review this pose without sending\.[\s\S]*\[Image #\d+\]/);
       await page.waitForFunction(()=>!document.querySelector('#btnQuadCapture').disabled);
-      assert.equal(await page.locator('#studioCapturePreview').isVisible(), false, 'available chat stages capture without fallback preview');
+      assert.equal(await page.locator('#studioCapturePreview').isVisible(), false, 'stopped chat stages capture without fallback preview');
       assert.deepEqual(await snapshot(), before, 'capture restores props and camera and preserves draft');
     }
     // A hidden real chat frame is unavailable to the capture controller. Keep
