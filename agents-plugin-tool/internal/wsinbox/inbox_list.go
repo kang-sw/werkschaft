@@ -48,7 +48,7 @@ func entryNames(dir string) ([]string, error) {
 //
 // Readers poll unchanged inboxes many times a second, so the last listing of
 // a directory is reused while nothing can have changed it: no inbox write
-// in this process since (namesGen), and a stat showing the directory's
+// in this process since (namesGen and the directory generation), and a stat showing the directory's
 // modification time unchanged, which catches a writer in another process.
 // A listing is kept only when that time was already namesTrustAge old at the
 // stat: a change in the same timestamp tick could keep the time and hide a
@@ -135,12 +135,22 @@ func currentNamesTime() time.Time {
 	return time.Now()
 }
 
-// namesGen counts this process's inbox writes. Every entry name change here
-// goes through rename, remove or a commit, each bumping it once done, so a
-// listing taken before a write never passes for one taken after it.
+// namesGen fences global invalidations and cache resets. Individual writes
+// invalidate their affected directories through InvalidateNames.
 var namesGen atomic.Uint64
 
 func bumpNames() { namesGen.Add(1) }
+
+// Revision returns the memory-only write/invalidation fence for a directory.
+// Derived daemon views can reuse parsed records until this fence changes.
+func Revision(dir string) [4]uint64 {
+	namesCache.Lock()
+	defer namesCache.Unlock()
+	return [4]uint64{namesGen.Load(),
+		namesCache.dirGen[filepath.Clean(dir)],
+		namesCache.dirGen[filepath.Clean(DrainedDir(dir))],
+		namesCache.dirGen[filepath.Clean(claimDir(dir))]}
+}
 
 // InvalidateNames expires cached directory listings so the next NamesWithin or
 // DrainedNamesWithin call stats disk immediately rather than waiting for its

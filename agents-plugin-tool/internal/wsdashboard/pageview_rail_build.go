@@ -14,8 +14,9 @@ import (
 
 // railInput is one listed session with what the rail shows of it.
 type railInput struct {
-	Session   Session
-	Retention time.Duration
+	AskContext railAskContext
+	Session    Session
+	Retention  time.Duration
 	// Snapshot is the session's snapshot file, stale or not; nil when it has
 	// none.
 	Snapshot *wslive.Snapshot

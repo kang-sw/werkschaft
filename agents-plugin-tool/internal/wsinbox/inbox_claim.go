@@ -63,7 +63,7 @@ func ClaimNamesWithin(dir string, maxAge time.Duration) ([]string, error) {
 // acknowledge committed claims first and stop admitting claims before this.
 func DiscardClaims(dir string) error {
 	err := os.RemoveAll(claimDir(dir))
-	bumpNames()
+	InvalidateNames(claimDir(dir))
 	return err
 }
 

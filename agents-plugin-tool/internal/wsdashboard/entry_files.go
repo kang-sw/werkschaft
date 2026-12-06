@@ -15,8 +15,10 @@ import (
 // The daemon drops a session's entries when it leaves the index (Daemon.sessionChanged).
 // Held inbox entries and the snapshot change, and are read on every render.
 type entryFiles struct {
-	mu       sync.Mutex
-	sessions map[string]*sessionFiles
+	railMu      sync.Mutex
+	railAnswers map[string]railInboxAnswers
+	mu          sync.Mutex
+	sessions    map[string]*sessionFiles
 	// parsed counts the drained entry files read from disk; ringLists,
 	// drainedLists, and heldReads count the ring reads, drained
 	// listings, and held-entry reads (test seams).
@@ -120,6 +122,9 @@ func (c *entryFiles) drop(replyID string) {
 	if c == nil {
 		return
 	}
+	c.railMu.Lock()
+	delete(c.railAnswers, replyID)
+	c.railMu.Unlock()
 	c.mu.Lock()
 	delete(c.sessions, replyID)
 	c.mu.Unlock()

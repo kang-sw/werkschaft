@@ -258,6 +258,8 @@ func (d *Daemon) inboxAnswered(w http.ResponseWriter, s Session, status int, ans
 // waits, and the agent runner (for a conversation it hosts) that the inbox
 // changed.
 func (d *Daemon) inboxChanged(s Session) {
+	wsinbox.InvalidateNames(sessionInbox(d.dir, s.ReplyID))
+	d.broker.wake(railListRepoKey)
 	if s.HasBoard {
 		// Answer replay may also change board metadata asynchronously. Retain
 		// the full board poke without coupling it to the replay worker's lock.
