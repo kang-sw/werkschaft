@@ -393,6 +393,10 @@ func (s *denySet) deniedPartial(path string) bool {
 				} else if err != nil {
 					return false
 				} else if info.Mode()&os.ModeSymlink != 0 {
+					// A protected spelling is denied even when it is a dangling link.
+					if s.lexical(cur) || s.identityAtOrAbove(cur) {
+						return true
+					}
 					if hops == 40 {
 						return false
 					}

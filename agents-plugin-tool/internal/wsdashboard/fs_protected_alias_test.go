@@ -159,6 +159,43 @@ func TestFSEntrySyntaxPreservesInRootNormalization(t *testing.T) {
 	}
 }
 
+func TestFSProtectedDanglingBaseAlias(t *testing.T) {
+	o := startOutsideFixture(t)
+	public := filepath.Join(o.home, "public")
+	if err := os.MkdirAll(public, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(o.home, "absent"), filepath.Join(o.home, ".ssh")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(o.home, ".ssh", "missing"), filepath.Join(public, "key")); err != nil {
+		t.Fatal(err)
+	}
+	host := &hostRecorder{}
+	o.d.hostFiles = host.host("linux", false)
+	for _, route := range []string{"fs/stat", "fs/outside", "fs/act"} {
+		path := filepath.Join(public, "key")
+		method, body, target := http.MethodPost, "", "/s/livesession/"+route
+		switch route {
+		case "fs/stat":
+			method = http.MethodGet
+			target += "?" + url.Values{"root": {o.home}, "path": {path}}.Encode()
+		case "fs/act":
+			body = actBody(path, "open", o.home)
+		default:
+			raw, _ := json.Marshal(fsOutsideRequest{Path: path})
+			body = string(raw)
+		}
+		r := serve(o.d, o.local, method, target, body)
+		if r.Code != http.StatusForbidden || !strings.Contains(r.Body.String(), "root_protected") {
+			t.Fatalf("%s: got %d %s", route, r.Code, r.Body.String())
+		}
+	}
+	if commands := host.take(); len(commands) != 0 {
+		t.Fatalf("host commands: %q", commands)
+	}
+}
+
 func TestFSProtectedDanglingLeafAliases(t *testing.T) {
 	o := startOutsideFixture(t)
 	secret := o.write(t, o.home, ".ssh/existing", "SECRET")
