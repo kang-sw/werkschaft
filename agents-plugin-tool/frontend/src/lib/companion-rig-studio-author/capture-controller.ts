@@ -10,6 +10,42 @@ import { STUDIO_PREVIEW_MAX_AGE_MS } from "./preview.ts";
 import { getStudioPopoverLayer } from "./popover.ts";
 import { mountStudioMarkup } from "./markup-controller.ts";
 
+export type StudioTraceMode = "off" | "key" | "full";
+export const STUDIO_CAPTURE_TRACE_STORAGE_KEY = "ws.companion.rig_studio.capture.trace.v1";
+
+function resolveCaptureStorage(doc: Document): Pick<Storage, "getItem" | "setItem"> | undefined {
+  try {
+    const storage = (doc.defaultView as { localStorage?: unknown } | null | undefined)?.localStorage
+      ?? (typeof window !== "undefined" ? window.localStorage : undefined);
+    if (storage && typeof (storage as Storage).getItem === "function" && typeof (storage as Storage).setItem === "function") {
+      return storage as Pick<Storage, "getItem" | "setItem">;
+    }
+  } catch {
+    // Storage access may throw in opaque-origin frames or restricted environments.
+  }
+  return undefined;
+}
+
+export function readCaptureTraceMode(doc: Document = document): StudioTraceMode {
+  try {
+    const raw = resolveCaptureStorage(doc)?.getItem(STUDIO_CAPTURE_TRACE_STORAGE_KEY);
+    return raw === "key" || raw === "full" ? raw : "off";
+  } catch {
+    return "off";
+  }
+}
+
+export function writeCaptureTraceMode(mode: StudioTraceMode, doc: Document = document): boolean {
+  try {
+    const storage = resolveCaptureStorage(doc);
+    if (!storage) return false;
+    storage.setItem(STUDIO_CAPTURE_TRACE_STORAGE_KEY, mode);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const CAPTURE_TEXT = {
   with_props: "js.companion.rig_studio.capture.with_props",
   avatar_only: "js.companion.rig_studio.capture.avatar_only",
@@ -133,9 +169,25 @@ export function mountStudioCapture(S: StudioBridge, options: {
   const hideMenu = () => popover?.close();
   let work: Promise<void> = Promise.resolve();
   let markupActive = false, pending = 0;
+  let traceMode: StudioTraceMode = readCaptureTraceMode(doc);
   const markupButton = doc.getElementById("btnStudioMarkup") as HTMLButtonElement | null;
+  const traceGroup = doc.getElementById("segCaptureTrace");
+  const traceButtons: HTMLButtonElement[] = traceGroup
+    ? (typeof traceGroup.querySelectorAll === "function"
+      ? Array.from(traceGroup.querySelectorAll<HTMLButtonElement>("[data-capture-trace]"))
+      : Array.from(traceGroup.children ?? []).filter((el): el is HTMLButtonElement =>
+        Boolean((el as HTMLElement).dataset?.captureTrace)))
+    : [];
+  const syncTraceButtons = () => {
+    for (const button of traceButtons) {
+      const active = button.dataset?.captureTrace === traceMode;
+      button.classList?.toggle?.("rs-on", active);
+      button.setAttribute?.("aria-pressed", String(active));
+      button.disabled = markupActive || pending > 0;
+    }
+  };
   const syncButtons = () => {
-    for (const button of [main, markupButton, caret, doc.getElementById("btnStudioBackdrop"), doc.getElementById("btnQuadCaptureWithProps"), doc.getElementById("btnQuadCaptureNoProps")]) {
+    for (const button of [main, markupButton, caret, doc.getElementById("btnStudioBackdrop"), doc.getElementById("btnQuadCaptureWithProps"), doc.getElementById("btnQuadCaptureNoProps"), ...traceButtons]) {
       if (button) (button as HTMLButtonElement).disabled = markupActive || pending > 0;
     }
   };
@@ -216,10 +268,22 @@ export function mountStudioCapture(S: StudioBridge, options: {
     };
     return serial(run);
   };
-  const manual = (hideProps = false) => { hideMenu(); if (markupActive) return Promise.resolve(); return enqueue({ captureId: "", hideProps }); };
+  const traceOptions = (): Pick<SequenceRequest, "overlay" | "traceBones"> =>
+    traceMode === "off" ? {} : { overlay: "skeletal_trace", traceBones: traceMode };
+  const manual = (hideProps = false) => { hideMenu(); if (markupActive) return Promise.resolve(); return enqueue({ captureId: "", hideProps, ...traceOptions() }); };
   main?.addEventListener("click", () => { void manual(); });
   doc.getElementById("btnQuadCaptureWithProps")?.addEventListener("click", () => { void manual(); });
   doc.getElementById("btnQuadCaptureNoProps")?.addEventListener("click", () => { void manual(true); });
+  for (const button of traceButtons) {
+    button.addEventListener("click", () => {
+      const value = button.dataset?.captureTrace;
+      if (value !== "off" && value !== "key" && value !== "full") return;
+      traceMode = value;
+      writeCaptureTraceMode(traceMode, doc);
+      syncTraceButtons();
+    });
+  }
+  syncTraceButtons();
   return {
     listen(events: EventSource, valid: () => boolean) {
       events.addEventListener("studio-capture", event => {
@@ -229,6 +293,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
       });
     },
     manual,
+    traceMode: () => traceMode,
     markup,
   };
 }

@@ -44,19 +44,39 @@ test("single capture end pose follows the resolved interval including forward ti
   const loop = resolveTraceIntervals({ durationSec: 2, currentSec: 2, loop: true });
   assert.equal(loop.intervals[0]!.end, 1.999); assert.match(loop.note!, /loop-end/);
 });
-test("selection keeps key or full ribbons and reconnects optional missing body ancestors", () => {
+test("selection keeps key or full ribbons, adds full finger edges, and reconnects optional missing ancestors", () => {
   const missing = new Set(["upperChest", "neck", "leftShoulder", "rightShoulder", "leftToes", "rightToes"]);
   const present = (name: string) => !missing.has(name);
   const key = selectTraceBones(present, "key"), full = selectTraceBones(present, "full");
+  const fingerPattern = /Thumb|Index|Middle|Ring|Little/;
   assert.deepEqual(key.ribbons, TRACE_KEY_BONES.filter(present));
   assert.deepEqual(full.ribbons, TRACE_ALL_BONES.filter(present));
   assert.equal(TRACE_ALL_BONES.length, 55);
   for (const s of [key, full]) {
     assert.ok(s.edges.some(([a,b]) => a === "head" && b === "chest"));
     assert.ok(s.edges.some(([a,b]) => a === "leftUpperArm" && b === "chest"));
-    assert.ok(s.edges.every(([a,b]) => present(a) && present(b) && !/Thumb|Index|Middle|Ring|Little/.test(a)));
+    assert.ok(s.edges.every(([a,b]) => present(a) && present(b)));
     assert.ok([...s.ribbons, ...s.edges.flat()].every(n => s.bones.includes(n) && present(n)));
   }
+  assert.ok(key.bones.every(n => !fingerPattern.test(n)));
+  assert.ok(key.edges.every(([a,b]) => !fingerPattern.test(a) && !fingerPattern.test(b)));
+  const allFull = selectTraceBones(() => true, "full");
+  for (const side of ["left", "right"]) {
+    const expectedChains = [
+      ["Hand", "ThumbMetacarpal", "ThumbProximal", "ThumbDistal"],
+      ...["Index", "Middle", "Ring", "Little"].map(f => ["Hand", f + "Proximal", f + "Intermediate", f + "Distal"]),
+    ];
+    for (const chain of expectedChains) {
+      for (let i = 1; i < chain.length; i++) {
+        const child = side + chain[i]!, parent = side + chain[i - 1]!;
+        assert.ok(allFull.edges.some(([a, b]) => a === child && b === parent), `missing edge ${child}->${parent}`);
+      }
+    }
+  }
+  assert.equal(allFull.edges.length, 51);
+  const noMetaOrMid = selectTraceBones(n => n !== "leftThumbMetacarpal" && n !== "leftIndexIntermediate", "full");
+  assert.ok(noMetaOrMid.edges.some(([a, b]) => a === "leftThumbProximal" && b === "leftHand"));
+  assert.ok(noMetaOrMid.edges.some(([a, b]) => a === "leftIndexDistal" && b === "leftIndexProximal"));
   const sparse = selectTraceBones(n => ["hips", "spine", "leftHand"].includes(n), "key");
   assert.deepEqual(sparse.edges, [["spine", "hips"], ["leftHand", "spine"]]);
   assert.deepEqual(selectTraceBones(() => false, "full"), { bones: [], ribbons: [], edges: [] });
@@ -86,14 +106,32 @@ test("column-major ortho and translated perspective agree with top-left letterbo
   assert.equal(projectTracePoint(perspective, { x: 0, y: 0, z: 6 }, rect).visible, false);
   assert.equal(projectTracePoint({}, { x: 0, y: 0, z: 0 }, rect).visible, false);
 });
-test("reversals distinguish smooth arcs, straight motion, zigzag and sub-floor wobble", () => {
+test("reversals suppress <7px jitter, scale with tileSize, accumulate slow swings, and mark the true apex", () => {
+  const pt = (xs: number[]) => xs.map(x => ({ x, y: 0 }));
   assert.deepEqual(detectTraceReversals(Array.from({ length: 13 }, (_, i) =>
     ({ x: 100 * Math.cos(i * Math.PI / 24), y: 100 * Math.sin(i * Math.PI / 24) }))), []);
-  assert.deepEqual(detectTraceReversals([0,10,20,30].map(x => ({ x, y: 0 }))), []);
-  assert.deepEqual(detectTraceReversals(Array.from({ length: 6 }, (_, i) => ({ x: i, y: i % 2 ? 10 : -10 }))), [1,2,3,4]);
-  assert.deepEqual(detectTraceReversals([0,.5,0,.5,0].map(x => ({ x, y: 0 }))), []);
-  assert.deepEqual(detectTraceReversals([0,10,20,10,0].map(x => ({ x, y: 0 }))), [2]);
-  assert.deepEqual(detectTraceReversals([0,10,10.5,10,-1].map(x => ({ x, y: 0 }))), [3]);
+  assert.deepEqual(detectTraceReversals(pt([0, 10, 20, 30])), []);
+  assert.deepEqual(detectTraceReversals(Array.from({ length: 6 }, (_, i) => ({ x: i, y: i % 2 ? 10 : -10 }))), [1, 2, 3, 4]);
+  // Microjitter <7px (initial, mid-swing, and 2D lateral) is suppressed.
+  assert.deepEqual(detectTraceReversals(pt([0, .5, 0, .5, 0])), []);
+  assert.deepEqual(detectTraceReversals(pt([0, 6.5, 0, 6.5, 0])), []);
+  assert.deepEqual(detectTraceReversals(pt([0, 3, -3, 3, -3])), []);
+  assert.deepEqual(detectTraceReversals(pt([0, 15, 9, 15, 9, 20])), []);
+  assert.deepEqual(detectTraceReversals([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 3 }, { x: 10, y: -3 }, { x: 10, y: 3 }]), []);
+  // Noisy forward drift with <7px backsteps stays clean; true apex is reported on real reversals.
+  assert.deepEqual(detectTraceReversals(pt([0, 5, 4, 9, 8, 13, 12, 17, 16])), []);
+  assert.deepEqual(detectTraceReversals(pt([0, 10, 20, 10, 0])), [2]);
+  assert.deepEqual(detectTraceReversals(pt([0, 10, 10.5, 10, -1])), [2]);
+  // Slow cumulative real reversals (every substep < 7px) detect the true apex.
+  assert.deepEqual(detectTraceReversals(pt([0, 2, 4, 6, 8, 10, 8, 6, 4, 2, 0])), [5]);
+  assert.deepEqual(detectTraceReversals(pt([0, 3, 6, 9, 10, 10.5, 10, 7, 4, 1])), [5]);
+  assert.deepEqual(detectTraceReversals(pt([0, 4, 8, 12, 9, 6, 3, 6, 9, 12])), [3, 6]);
+  assert.deepEqual(detectTraceReversals(pt([0, 4, 8, 12, 9, 6, 3, 12, 3])), [3, 6, 7]);
+  // Threshold minSwingPx = Math.max(7, tileSize * 0.014).
+  assert.deepEqual(detectTraceReversals(pt([0, 6.9, 0, 6.9]), 256), []);
+  assert.deepEqual(detectTraceReversals(pt([0, 7, 0, 7]), 256), [1, 2]);
+  assert.deepEqual(detectTraceReversals(pt([0, 12, 0, 12]), 1024), []);
+  assert.deepEqual(detectTraceReversals(pt([0, 15, 0, 15]), 1024), [1, 2]);
 });
 test("pose-only sampler evaluates every substep and copies world positions through the exact end", () => {
   let time = 0;
