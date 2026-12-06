@@ -1,0 +1,204 @@
+{
+  "version": "v0.55.3",
+  "date": "2026-12-07",
+  "locales": {
+    "en": {
+      "subtitle": "Built-in Companion animations, remote mobile approver, and smoother Rig Studio",
+      "items": [
+        {"category": "new", "title": "Built-in Companion animations", "body": "The Companion ships an official 25-animation base and state machine, with sparse per-pack overrides so minimal or dragged-in .vrm avatars work out of the box."},
+        {"category": "new", "title": "Smoother pose transitions", "body": "A unified 20 Hz animation mixer and anchor-pin cue crossfade poses smoothly when the solver switches."},
+        {"category": "new", "title": "Remote relay and mobile approver", "body": "Share a remote relay across your account, approve requests from your phone, and link agents over an end-to-end encrypted mesh with a live three-color status dot."},
+        {"category": "new", "title": "Scenery, Computer Use, and trust", "body": "ShaderPack v1 backgrounds, a Computer Use toggle powered by gotto-hando, and .werkschaft/ project trust receipts."},
+        {"category": "new", "title": "Codex plan usage", "body": "See Codex rate-limit reset credits in a plan usage modal."},
+        {"category": "new", "title": "Tier badges, notes, CLI picker", "body": "The Agent Tree shows tier badges, panels open an inline note popup, and Settings detects installed harness CLIs for you to pick."},
+        {"category": "improved", "title": "Smoother Companion", "body": "Companion animation no longer slows down over time, and frame stalls are reduced."},
+        {"category": "improved", "title": "Rig Studio Quad View", "body": "Quad View syncs both ways with Perspective at top left, and Marking and 4-View captures use the live four cameras."},
+        {"category": "improved", "title": "Seamless fullscreen", "body": "Fullscreen panels, views, and image viewers break out of their frames without reloading."},
+        {"category": "improved", "title": "Cleaner whiteboard and docs", "body": "Redundant copy-link controls and header chips are gone, the note pencil sits beside the collapse chevron, and ws/doc shows clearer return shapes while clean ws/do runs stay quiet."},
+        {"category": "fixed", "title": "Companion animation parity", "body": "Live Companion animation now matches Rig Studio, with direct playback and accurate pin replay."},
+        {"category": "fixed", "title": "Fullscreen above the sidebar", "body": "Fullscreen whiteboard panels now cover the docked left sidebar rail on wide screens (1600 px and up)."},
+        {"category": "fixed", "title": "Steadier whiteboard and runtime", "body": "Idle panels no longer flicker or drift, composer note keys no longer collide, hosted Claude compaction guidance is routed correctly, and Windows reliability improved."}
+      ]
+    },
+    "de": {
+      "subtitle": "Integrierte Companion-Animationen, mobile Remote-Freigabe und flüssigeres Rig Studio",
+      "items": [
+        {"category": "new", "title": "Integrierte Companion-Animationen", "body": "Der Companion bringt eine offizielle Basis aus 25 Animationen samt Zustandsautomat mit, dazu schlanke Overrides pro Paket – so funktionieren minimale oder hineingezogene .vrm-Avatare sofort."},
+        {"category": "new", "title": "Flüssigere Posenwechsel", "body": "Ein einheitlicher 20-Hz-Animationsmixer und ein Anchor-Pin-Hinweis blenden Posen beim Wechsel des Solvers weich über."},
+        {"category": "new", "title": "Remote-Relay und mobile Freigabe", "body": "Teile ein Remote-Relay kontoweit, gib Anfragen vom Smartphone frei und verbinde Agenten über ein Ende-zu-Ende-verschlüsseltes Netz mit dreifarbiger Live-Statusanzeige."},
+        {"category": "new", "title": "Kulisse, Computer Use und Vertrauen", "body": "ShaderPack-v1-Hintergründe, ein Computer-Use-Schalter auf Basis von gotto-hando und Projekt-Vertrauensnachweise für .werkschaft/."},
+        {"category": "new", "title": "Codex-Plannutzung", "body": "Sieh Codex-Guthaben für das Zurücksetzen von Ratenlimits in einem Plannutzungs-Dialog."},
+        {"category": "new", "title": "Stufenabzeichen, Notizen, CLI-Auswahl", "body": "Der Agentenbaum zeigt Stufenabzeichen, Panels öffnen ein Inline-Notiz-Popup, und die Einstellungen erkennen installierte Harness-CLIs zur Auswahl."},
+        {"category": "improved", "title": "Flüssigerer Companion", "body": "Die Companion-Animation wird mit der Zeit nicht mehr langsamer, und Ruckler sind seltener."},
+        {"category": "improved", "title": "Rig Studio Quad View", "body": "Quad View synchronisiert in beide Richtungen mit der Perspektive oben links, und Marking- sowie 4-View-Aufnahmen nutzen die vier Live-Kameras."},
+        {"category": "improved", "title": "Nahtloser Vollbildmodus", "body": "Vollbild-Panels, Ansichten und Bildbetrachter lösen sich ohne Neuladen aus ihren Rahmen."},
+        {"category": "improved", "title": "Aufgeräumteres Whiteboard und Doku", "body": "Überflüssige Link-Kopieren-Schaltflächen und Kopfzeilen-Chips entfallen, der Notizstift sitzt neben dem Einklapp-Pfeil, und ws/doc zeigt klarere Rückgabeformen, während saubere ws/do-Läufe leiser bleiben."},
+        {"category": "fixed", "title": "Gleiche Companion-Animation", "body": "Die Live-Animation des Companion entspricht jetzt Rig Studio – mit direkter Wiedergabe und korrekter Pin-Wiedergabe."},
+        {"category": "fixed", "title": "Vollbild über der Seitenleiste", "body": "Whiteboard-Panels im Vollbild verdecken auf breiten Bildschirmen (ab 1600 px) jetzt die angedockte linke Seitenleiste."},
+        {"category": "fixed", "title": "Stabileres Whiteboard und Laufzeit", "body": "Inaktive Panels flackern und driften nicht mehr, Notizschlüssel im Eingabefeld kollidieren nicht mehr, die Kompaktierungshinweise für gehostetes Claude werden richtig geleitet, und die Windows-Zuverlässigkeit wurde verbessert."}
+      ]
+    },
+    "es": {
+      "subtitle": "Animaciones integradas del compañero, aprobador móvil remoto y un Rig Studio más fluido",
+      "items": [
+        {"category": "new", "title": "Animaciones integradas del compañero", "body": "El compañero incluye una base oficial de 25 animaciones y una máquina de estados, con anulaciones mínimas por paquete para que los avatares .vrm sencillos o arrastrados funcionen desde el primer momento."},
+        {"category": "new", "title": "Transiciones de pose más fluidas", "body": "Un mezclador de animación unificado a 20 Hz y una señal de anclaje funden las poses con suavidad cuando cambia el solucionador."},
+        {"category": "new", "title": "Relé remoto y aprobador móvil", "body": "Comparte un relé remoto en toda tu cuenta, aprueba solicitudes desde el teléfono y conecta agentes mediante una malla con cifrado de extremo a extremo y un indicador de estado en tres colores."},
+        {"category": "new", "title": "Escenario, Computer Use y confianza", "body": "Fondos ShaderPack v1, un interruptor de Computer Use con gotto-hando y recibos de confianza de proyecto para .werkschaft/."},
+        {"category": "new", "title": "Uso del plan de Codex", "body": "Consulta los créditos de restablecimiento de límites de Codex en un modal de uso del plan."},
+        {"category": "new", "title": "Insignias de nivel, notas y selector de CLI", "body": "El árbol de agentes muestra insignias de nivel, los paneles abren una nota emergente en línea y Ajustes detecta las CLI de arnés instaladas para que elijas una."},
+        {"category": "improved", "title": "Compañero más fluido", "body": "La animación del compañero ya no se ralentiza con el tiempo y hay menos tirones."},
+        {"category": "improved", "title": "Vista cuádruple de Rig Studio", "body": "La vista cuádruple se sincroniza en ambos sentidos con la perspectiva arriba a la izquierda, y las capturas de Marking y 4-View usan las cuatro cámaras en vivo."},
+        {"category": "improved", "title": "Pantalla completa sin saltos", "body": "Los paneles, vistas y visores de imágenes a pantalla completa salen de sus marcos sin recargar."},
+        {"category": "improved", "title": "Pizarra y documentación más limpias", "body": "Desaparecen los controles redundantes de copiar enlace y los chips de cabecera, el lápiz de nota queda junto al chevron de plegado, y ws/doc muestra formatos de retorno más claros mientras las ejecuciones limpias de ws/do son más silenciosas."},
+        {"category": "fixed", "title": "Animación del compañero idéntica", "body": "La animación en vivo del compañero ahora coincide con Rig Studio, con reproducción directa y repetición precisa de anclajes."},
+        {"category": "fixed", "title": "Pantalla completa sobre la barra lateral", "body": "Los paneles de la pizarra a pantalla completa ahora cubren la barra lateral izquierda acoplada en pantallas anchas (1600 px o más)."},
+        {"category": "fixed", "title": "Pizarra y ejecución más estables", "body": "Los paneles inactivos ya no parpadean ni se desplazan, las claves de nota del compositor no colisionan, las indicaciones de compactación de Claude alojado se enrutan bien y mejora la fiabilidad en Windows."}
+      ]
+    },
+    "fr": {
+      "subtitle": "Animations intégrées du compagnon, approbateur mobile à distance et Rig Studio plus fluide",
+      "items": [
+        {"category": "new", "title": "Animations intégrées du compagnon", "body": "Le compagnon inclut une base officielle de 25 animations et une machine à états, avec de légères surcharges par pack pour que les avatars .vrm minimaux ou glissés fonctionnent dès l'installation."},
+        {"category": "new", "title": "Transitions de pose plus fluides", "body": "Un mixeur d'animation unifié à 20 Hz et un repère d'ancrage fondent les poses en douceur lors d'un changement de solveur."},
+        {"category": "new", "title": "Relais distant et approbateur mobile", "body": "Partagez un relais distant sur tout votre compte, approuvez les demandes depuis votre téléphone et reliez les agents par un maillage chiffré de bout en bout avec un voyant d'état tricolore en direct."},
+        {"category": "new", "title": "Décor, Computer Use et confiance", "body": "Arrière-plans ShaderPack v1, un interrupteur Computer Use propulsé par gotto-hando et des reçus de confiance de projet pour .werkschaft/."},
+        {"category": "new", "title": "Usage du forfait Codex", "body": "Consultez les crédits de réinitialisation des limites Codex dans une fenêtre d'usage du forfait."},
+        {"category": "new", "title": "Badges de niveau, notes et sélecteur de CLI", "body": "L'arbre des agents affiche des badges de niveau, les panneaux ouvrent une note en ligne et les Paramètres détectent les CLI de harnais installées pour que vous en choisissiez une."},
+        {"category": "improved", "title": "Compagnon plus fluide", "body": "L'animation du compagnon ne ralentit plus avec le temps et les saccades sont réduites."},
+        {"category": "improved", "title": "Vue quadruple de Rig Studio", "body": "La vue quadruple se synchronise dans les deux sens avec la perspective en haut à gauche, et les captures Marking et 4-View utilisent les quatre caméras en direct."},
+        {"category": "improved", "title": "Plein écran sans accroc", "body": "Les panneaux, vues et visionneuses d'images en plein écran sortent de leurs cadres sans rechargement."},
+        {"category": "improved", "title": "Tableau blanc et documentation plus épurés", "body": "Les contrôles de copie de lien redondants et les pastilles d'en-tête disparaissent, le crayon de note se place près du chevron de repli, et ws/doc présente des formes de retour plus claires tandis que les exécutions ws/do sans incident restent discrètes."},
+        {"category": "fixed", "title": "Animation du compagnon identique", "body": "L'animation en direct du compagnon correspond désormais à Rig Studio, avec une lecture directe et une relecture exacte des ancrages."},
+        {"category": "fixed", "title": "Plein écran au-dessus de la barre latérale", "body": "Les panneaux du tableau blanc en plein écran recouvrent désormais la barre latérale gauche ancrée sur les grands écrans (1600 px et plus)."},
+        {"category": "fixed", "title": "Tableau blanc et exécution plus stables", "body": "Les panneaux inactifs ne clignotent ni ne dérivent plus, les clés de note du compositeur n'entrent plus en collision, les consignes de compactage de Claude hébergé sont bien acheminées et la fiabilité sous Windows progresse."}
+      ]
+    },
+    "it": {
+      "subtitle": "Animazioni integrate del companion, approvatore mobile remoto e Rig Studio più fluido",
+      "items": [
+        {"category": "new", "title": "Animazioni integrate del companion", "body": "Il companion include una base ufficiale di 25 animazioni e una macchina a stati, con override minimi per pacchetto, così gli avatar .vrm minimali o trascinati funzionano subito."},
+        {"category": "new", "title": "Transizioni di posa più fluide", "body": "Un mixer di animazione unificato a 20 Hz e un segnale di ancoraggio sfumano le pose con dolcezza quando cambia il solver."},
+        {"category": "new", "title": "Relay remoto e approvatore mobile", "body": "Condividi un relay remoto su tutto l'account, approva le richieste dal telefono e collega gli agenti con una mesh cifrata end-to-end e un indicatore di stato a tre colori in tempo reale."},
+        {"category": "new", "title": "Scenario, Computer Use e fiducia", "body": "Sfondi ShaderPack v1, un interruttore Computer Use basato su gotto-hando e ricevute di fiducia del progetto per .werkschaft/."},
+        {"category": "new", "title": "Utilizzo del piano Codex", "body": "Consulta i crediti di ripristino dei limiti Codex in una finestra sull'utilizzo del piano."},
+        {"category": "new", "title": "Badge di livello, note e selettore CLI", "body": "L'albero degli agenti mostra badge di livello, i pannelli aprono una nota popup inline e le Impostazioni rilevano le CLI di harness installate tra cui scegliere."},
+        {"category": "improved", "title": "Companion più fluido", "body": "L'animazione del companion non rallenta più nel tempo e i blocchi di fotogrammi sono ridotti."},
+        {"category": "improved", "title": "Quad View di Rig Studio", "body": "La Quad View si sincronizza in entrambe le direzioni con la prospettiva in alto a sinistra, e le acquisizioni Marking e 4-View usano le quattro camere dal vivo."},
+        {"category": "improved", "title": "Schermo intero senza interruzioni", "body": "Pannelli, viste e visualizzatori di immagini a schermo intero escono dai loro riquadri senza ricaricare."},
+        {"category": "improved", "title": "Lavagna e documentazione più pulite", "body": "Spariscono i controlli ridondanti di copia link e i chip dell'intestazione, la matita delle note passa accanto al chevron di compressione, e ws/doc mostra forme di ritorno più chiare mentre le esecuzioni ws/do senza problemi restano silenziose."},
+        {"category": "fixed", "title": "Animazione del companion allineata", "body": "L'animazione dal vivo del companion ora coincide con Rig Studio, con riproduzione diretta e ripetizione accurata dei pin."},
+        {"category": "fixed", "title": "Schermo intero sopra la barra laterale", "body": "I pannelli della lavagna a schermo intero ora coprono la barra laterale sinistra ancorata sugli schermi larghi (1600 px e oltre)."},
+        {"category": "fixed", "title": "Lavagna ed esecuzione più stabili", "body": "I pannelli inattivi non sfarfallano né si spostano più, le chiavi delle note del compositore non collidono, le indicazioni di compattazione di Claude ospitato sono instradate correttamente e l'affidabilità su Windows migliora."}
+      ]
+    },
+    "ja": {
+      "subtitle": "コンパニオン内蔵アニメーション、リモートのモバイル承認、より滑らかなRig Studio",
+      "items": [
+        {"category": "new", "title": "コンパニオンの内蔵アニメーション", "body": "コンパニオンに公式の25種類のアニメーションとステートマシンを内蔵。パックごとの最小限の上書きにより、最小構成の.vrmアバターやドラッグしたアバターもすぐに動きます。"},
+        {"category": "new", "title": "より滑らかなポーズ遷移", "body": "統一された20Hzのアニメーションミキサーとアンカーピンのキューにより、ソルバー切り替え時のポーズがなめらかにクロスフェードします。"},
+        {"category": "new", "title": "リモートリレーとモバイル承認", "body": "アカウント全体でリモートリレーを共有し、スマートフォンからリクエストを承認できます。エージェントはエンドツーエンド暗号化のメッシュで接続され、3色のステータス表示がリアルタイムで更新されます。"},
+        {"category": "new", "title": "背景、Computer Use、信頼", "body": "ShaderPack v1の背景、gotto-handoによるComputer Useの切り替え、.werkschaft/のプロジェクト信頼レシートを追加しました。"},
+        {"category": "new", "title": "Codexのプラン使用状況", "body": "Codexのレート制限リセットクレジットをプラン使用状況モーダルで確認できます。"},
+        {"category": "new", "title": "ティアバッジ、ノート、CLI選択", "body": "エージェントツリーにティアバッジを表示し、パネルからインラインのノートポップアップを開けます。設定ではインストール済みのハーネスCLIを検出して選択できます。"},
+        {"category": "improved", "title": "より滑らかなコンパニオン", "body": "コンパニオンのアニメーションが時間とともに重くならなくなり、フレームの引っかかりも減りました。"},
+        {"category": "improved", "title": "Rig Studioのクアッドビュー", "body": "クアッドビューは双方向に同期し、パースペクティブが左上に配置されます。マーキングと4ビューのキャプチャはライブの4台のカメラを使用します。"},
+        {"category": "improved", "title": "シームレスな全画面表示", "body": "全画面のパネル、ビュー、画像ビューアが再読み込みなしでフレームの外に展開されます。"},
+        {"category": "improved", "title": "すっきりしたホワイトボードとドキュメント", "body": "重複していたリンクコピーのコントロールとヘッダーチップを削除し、ノートの鉛筆を折りたたみシェブロンの隣へ移動しました。ws/docは戻り値の形がより分かりやすくなり、正常なws/do実行の出力は控えめになりました。"},
+        {"category": "fixed", "title": "コンパニオンのアニメーションを一致", "body": "ライブのコンパニオンのアニメーションがRig Studioと一致するようになり、直接再生と正確なピン再生を実現しました。"},
+        {"category": "fixed", "title": "サイドバーより前面に全画面表示", "body": "全画面のホワイトボードパネルが、幅の広い画面（1600px以上）でドッキングした左サイドバーレールを覆うようになりました。"},
+        {"category": "fixed", "title": "ホワイトボードとランタイムの安定化", "body": "アイドル中のパネルのちらつきやずれ、コンポーザーのノートキーの衝突を解消し、ホスト版Claudeの圧縮ガイダンスを正しく振り分け、Windowsでの信頼性も向上しました。"}
+      ]
+    },
+    "ko": {
+      "subtitle": "내장 컴패니언 애니메이션, 원격 모바일 승인, 더 매끄러운 Rig Studio",
+      "items": [
+        {"category": "new", "title": "내장 컴패니언 애니메이션", "body": "컴패니언에 공식 25종 애니메이션과 상태 머신이 기본 탑재되며, 팩별 최소 오버라이드 덕분에 최소 구성이거나 끌어다 놓은 .vrm 아바타도 바로 작동합니다."},
+        {"category": "new", "title": "더 매끄러운 포즈 전환", "body": "통합 20Hz 애니메이션 믹서와 앵커 핀 큐가 솔버 전환 시 포즈를 부드럽게 크로스페이드합니다."},
+        {"category": "new", "title": "원격 릴레이와 모바일 승인", "body": "계정 전체에서 원격 릴레이를 공유하고, 휴대폰에서 요청을 승인하며, 종단 간 암호화 메시로 에이전트를 연결합니다. 3색 상태 표시가 실시간으로 갱신됩니다."},
+        {"category": "new", "title": "배경, Computer Use, 신뢰", "body": "ShaderPack v1 배경, gotto-hando 기반 Computer Use 토글, .werkschaft/ 프로젝트 신뢰 영수증이 추가되었습니다."},
+        {"category": "new", "title": "Codex 요금제 사용량", "body": "Codex 속도 제한 초기화 크레딧을 요금제 사용량 창에서 확인할 수 있습니다."},
+        {"category": "new", "title": "티어 배지, 노트, CLI 선택", "body": "에이전트 트리에 티어 배지가 표시되고, 패널에서 인라인 노트 팝업을 열 수 있으며, 설정에서 설치된 하네스 CLI를 자동으로 찾아 선택할 수 있습니다."},
+        {"category": "improved", "title": "더 매끄러운 컴패니언", "body": "컴패니언 애니메이션이 시간이 지나도 느려지지 않고 프레임 끊김도 줄었습니다."},
+        {"category": "improved", "title": "Rig Studio 쿼드 뷰", "body": "쿼드 뷰가 양방향으로 동기화되고 퍼스펙티브가 왼쪽 위에 배치되며, 마킹 및 4면 캡처는 실시간 카메라 4대를 사용합니다."},
+        {"category": "improved", "title": "끊김 없는 전체 화면", "body": "전체 화면 패널, 보기, 이미지 뷰어가 새로 고침 없이 프레임 밖으로 펼쳐집니다."},
+        {"category": "improved", "title": "더 깔끔한 화이트보드와 문서", "body": "중복된 링크 복사 컨트롤과 헤더 칩을 없애고 노트 연필을 접기 화살표 옆으로 옮겼습니다. ws/doc는 반환 형태를 더 명확히 보여 주고, 정상적인 ws/do 실행은 출력이 더 간결해졌습니다."},
+        {"category": "fixed", "title": "컴패니언 애니메이션 일치", "body": "실시간 컴패니언 애니메이션이 Rig Studio와 일치하며, 직접 재생과 정확한 핀 재생을 지원합니다."},
+        {"category": "fixed", "title": "사이드바 위로 전체 화면 표시", "body": "전체 화면 화이트보드 패널이 넓은 화면(1600px 이상)에서 고정된 왼쪽 사이드바 레일을 덮도록 수정했습니다."},
+        {"category": "fixed", "title": "더 안정적인 화이트보드와 런타임", "body": "유휴 패널의 깜박임과 밀림, 작성기 노트 키 충돌을 해결하고, 호스팅 Claude 압축 안내를 올바르게 전달하며, Windows 안정성도 개선했습니다."}
+      ]
+    },
+    "pt-BR": {
+      "subtitle": "Animações integradas do companion, aprovador móvel remoto e Rig Studio mais fluido",
+      "items": [
+        {"category": "new", "title": "Animações integradas do companion", "body": "O companion traz uma base oficial de 25 animações e uma máquina de estados, com substituições mínimas por pacote para que avatares .vrm simples ou arrastados funcionem de imediato."},
+        {"category": "new", "title": "Transições de pose mais suaves", "body": "Um mixer de animação unificado de 20 Hz e uma sinalização de âncora fazem a transição das poses com suavidade quando o solver muda."},
+        {"category": "new", "title": "Relay remoto e aprovador móvel", "body": "Compartilhe um relay remoto em toda a conta, aprove pedidos pelo celular e conecte agentes por uma malha com criptografia de ponta a ponta e indicador de status em três cores ao vivo."},
+        {"category": "new", "title": "Cenário, Computer Use e confiança", "body": "Planos de fundo ShaderPack v1, um interruptor de Computer Use com gotto-hando e recibos de confiança de projeto para .werkschaft/."},
+        {"category": "new", "title": "Uso do plano do Codex", "body": "Veja os créditos de redefinição de limites do Codex em um modal de uso do plano."},
+        {"category": "new", "title": "Selos de nível, notas e seletor de CLI", "body": "A árvore de agentes mostra selos de nível, os painéis abrem uma nota em pop-up embutido e as Configurações detectam as CLIs de harness instaladas para você escolher."},
+        {"category": "improved", "title": "Companion mais fluido", "body": "A animação do companion não fica mais lenta com o tempo, e há menos travamentos de quadros."},
+        {"category": "improved", "title": "Quad View do Rig Studio", "body": "A Quad View sincroniza nos dois sentidos com a perspectiva no canto superior esquerdo, e as capturas de Marking e 4-View usam as quatro câmeras ao vivo."},
+        {"category": "improved", "title": "Tela cheia sem interrupções", "body": "Painéis, visualizações e visualizadores de imagem em tela cheia saem de seus quadros sem recarregar."},
+        {"category": "improved", "title": "Quadro branco e documentação mais limpos", "body": "Controles redundantes de copiar link e chips de cabeçalho foram removidos, o lápis de nota fica ao lado do chevron de recolher, e o ws/doc mostra formatos de retorno mais claros, enquanto execuções limpas do ws/do ficam mais silenciosas."},
+        {"category": "fixed", "title": "Animação do companion consistente", "body": "A animação ao vivo do companion agora corresponde ao Rig Studio, com reprodução direta e repetição precisa dos pins."},
+        {"category": "fixed", "title": "Tela cheia acima da barra lateral", "body": "Painéis do quadro branco em tela cheia agora cobrem a barra lateral esquerda acoplada em telas largas (1600 px ou mais)."},
+        {"category": "fixed", "title": "Quadro branco e execução mais estáveis", "body": "Painéis inativos não piscam nem se deslocam mais, as chaves de nota do compositor não colidem, as orientações de compactação do Claude hospedado são roteadas corretamente e a confiabilidade no Windows melhorou."}
+      ]
+    },
+    "ru": {
+      "subtitle": "Встроенные анимации компаньона, удалённое мобильное одобрение и более плавная Rig Studio",
+      "items": [
+        {"category": "new", "title": "Встроенные анимации компаньона", "body": "Компаньон получил официальную базу из 25 анимаций и конечный автомат, а лёгкие переопределения в пакетах позволяют минимальным или перетащенным .vrm-аватарам работать сразу."},
+        {"category": "new", "title": "Более плавные переходы поз", "body": "Единый 20-герцовый микшер анимации и сигнал якоря плавно смешивают позы при переключении солвера."},
+        {"category": "new", "title": "Удалённый релей и мобильное одобрение", "body": "Используйте общий удалённый релей для всей учётной записи, одобряйте запросы с телефона и соединяйте агентов через сеть со сквозным шифрованием и трёхцветным индикатором состояния в реальном времени."},
+        {"category": "new", "title": "Фон, Computer Use и доверие", "body": "Фоны ShaderPack v1, переключатель Computer Use на основе gotto-hando и квитанции доверия проекта для .werkschaft/."},
+        {"category": "new", "title": "Использование тарифа Codex", "body": "Смотрите кредиты на сброс лимитов Codex в окне использования тарифа."},
+        {"category": "new", "title": "Значки уровней, заметки, выбор CLI", "body": "Дерево агентов показывает значки уровней, панели открывают встроенное всплывающее окно заметки, а настройки находят установленные CLI харнесса и предлагают выбор."},
+        {"category": "improved", "title": "Более плавный компаньон", "body": "Анимация компаньона больше не замедляется со временем, а задержки кадров стали реже."},
+        {"category": "improved", "title": "Четверной вид Rig Studio", "body": "Четверной вид синхронизируется в обе стороны, перспектива расположена слева вверху, а захваты Marking и 4-View используют четыре живые камеры."},
+        {"category": "improved", "title": "Плавный полноэкранный режим", "body": "Полноэкранные панели, виды и просмотрщики изображений выходят за пределы своих рамок без перезагрузки."},
+        {"category": "improved", "title": "Более аккуратные доска и документация", "body": "Лишние кнопки копирования ссылки и значки в заголовках убраны, карандаш заметки стоит рядом со стрелкой сворачивания, а ws/doc яснее показывает формы возвращаемых данных, при этом успешные запуски ws/do выводят меньше текста."},
+        {"category": "fixed", "title": "Одинаковая анимация компаньона", "body": "Живая анимация компаньона теперь совпадает с Rig Studio: прямое воспроизведение и точное воспроизведение закреплений."},
+        {"category": "fixed", "title": "Полноэкранный режим поверх боковой панели", "body": "Полноэкранные панели доски теперь перекрывают закреплённую левую боковую панель на широких экранах (от 1600 px)."},
+        {"category": "fixed", "title": "Более стабильные доска и среда выполнения", "body": "Неактивные панели больше не мерцают и не смещаются, ключи заметок в редакторе не конфликтуют, подсказки по сжатию для размещённого Claude направляются верно, а надёжность в Windows выросла."}
+      ]
+    },
+    "zh-Hans": {
+      "subtitle": "内置伙伴动画、远程移动审批，以及更流畅的 Rig Studio",
+      "items": [
+        {"category": "new", "title": "内置伙伴动画", "body": "伙伴内置官方 25 个动画和状态机，并支持按包的精简覆盖，让最简或拖入的 .vrm 头像开箱即用。"},
+        {"category": "new", "title": "更流畅的姿势过渡", "body": "统一的 20 Hz 动画混合器与锚点固定提示，让求解器切换时的姿势平滑淡入淡出。"},
+        {"category": "new", "title": "远程中继与移动审批", "body": "在整个账户内共享远程中继，用手机审批请求，并通过端到端加密的网状网络连接代理，三色状态灯实时显示。"},
+        {"category": "new", "title": "场景、Computer Use 与信任", "body": "新增 ShaderPack v1 背景、由 gotto-hando 驱动的 Computer Use 开关，以及 .werkschaft/ 项目信任回执。"},
+        {"category": "new", "title": "Codex 套餐用量", "body": "在套餐用量弹窗中查看 Codex 速率限制重置额度。"},
+        {"category": "new", "title": "层级徽章、笔记与 CLI 选择", "body": "代理树显示层级徽章，面板可打开内联笔记弹窗，设置会自动检测已安装的 Harness CLI 供你选择。"},
+        {"category": "improved", "title": "更流畅的伙伴", "body": "伙伴动画不再随时间变慢，帧卡顿也有所减少。"},
+        {"category": "improved", "title": "Rig Studio 四视图", "body": "四视图双向同步，透视图位于左上角，标记与四视图捕捉使用实时的四台相机。"},
+        {"category": "improved", "title": "无缝全屏", "body": "全屏面板、视图和图片查看器无需重新加载即可脱离框架展开。"},
+        {"category": "improved", "title": "更简洁的白板与文档", "body": "移除了多余的复制链接控件和标题栏标签，笔记铅笔移到折叠箭头旁；ws/doc 的返回结构更清晰，正常的 ws/do 运行输出也更安静。"},
+        {"category": "fixed", "title": "伙伴动画保持一致", "body": "实时伙伴动画现在与 Rig Studio 一致，采用直接播放和准确的固定点回放。"},
+        {"category": "fixed", "title": "全屏显示在侧边栏之上", "body": "在宽屏（1600 px 及以上）上，全屏白板面板现在会覆盖停靠的左侧边栏。"},
+        {"category": "fixed", "title": "更稳定的白板与运行环境", "body": "空闲面板不再闪烁或漂移，输入框笔记键不再冲突，托管 Claude 的压缩指引已正确路由，Windows 可靠性也有所提升。"}
+      ]
+    },
+    "zh-Hant": {
+      "subtitle": "內建夥伴動畫、遠端行動審核，以及更流暢的 Rig Studio",
+      "items": [
+        {"category": "new", "title": "內建夥伴動畫", "body": "夥伴內建官方 25 個動畫與狀態機，並支援依套件的精簡覆寫，讓最簡或拖入的 .vrm 頭像開箱即用。"},
+        {"category": "new", "title": "更流暢的姿勢轉場", "body": "統一的 20 Hz 動畫混合器與錨點固定提示，讓求解器切換時的姿勢平順淡入淡出。"},
+        {"category": "new", "title": "遠端中繼與行動審核", "body": "在整個帳號內共用遠端中繼，用手機審核請求，並透過端對端加密的網狀網路連接代理，三色狀態燈即時顯示。"},
+        {"category": "new", "title": "場景、Computer Use 與信任", "body": "新增 ShaderPack v1 背景、由 gotto-hando 驅動的 Computer Use 開關，以及 .werkschaft/ 專案信任回條。"},
+        {"category": "new", "title": "Codex 方案用量", "body": "在方案用量視窗中查看 Codex 速率限制重設額度。"},
+        {"category": "new", "title": "層級徽章、筆記與 CLI 選擇", "body": "代理樹顯示層級徽章，面板可開啟內嵌筆記彈窗，設定會自動偵測已安裝的 Harness CLI 供你選擇。"},
+        {"category": "improved", "title": "更流暢的夥伴", "body": "夥伴動畫不再隨時間變慢，影格卡頓也有所減少。"},
+        {"category": "improved", "title": "Rig Studio 四視圖", "body": "四視圖雙向同步，透視圖位於左上角，標記與四視圖擷取使用即時的四台相機。"},
+        {"category": "improved", "title": "無縫全螢幕", "body": "全螢幕面板、檢視與圖片檢視器無須重新載入即可脫離框架展開。"},
+        {"category": "improved", "title": "更簡潔的白板與文件", "body": "移除多餘的複製連結控制項與標題列標籤，筆記鉛筆移到摺疊箭頭旁；ws/doc 的回傳結構更清楚，正常的 ws/do 執行輸出也更安靜。"},
+        {"category": "fixed", "title": "夥伴動畫保持一致", "body": "即時夥伴動畫現在與 Rig Studio 一致，採用直接播放與精確的固定點重播。"},
+        {"category": "fixed", "title": "全螢幕顯示在側邊欄之上", "body": "在寬螢幕（1600 px 以上）上，全螢幕白板面板現在會覆蓋停靠的左側邊欄。"},
+        {"category": "fixed", "title": "更穩定的白板與執行環境", "body": "閒置面板不再閃爍或漂移，輸入框筆記鍵不再衝突，託管 Claude 的壓縮指引已正確路由，Windows 可靠性也有所提升。"}
+      ]
+    }
+  }
+}
