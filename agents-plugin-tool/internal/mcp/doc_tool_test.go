@@ -148,7 +148,7 @@ func TestDocLookupAndFilters(t *testing.T) {
 	}
 	assertDocVisibility(t, s, worker, "whiteboard.update", false)
 	text := toolText(t, callToolOnce(t, s, 1, "doc", map[string]any{"tool": "doc", "session_key": key}))
-	for _, fragment := range []string{"doc T0", "ws.doc(", "tier?: 0 | 1 | 2", "(optional)", "enum=[0,1,2]", "schema:"} {
+	for _, fragment := range []string{"doc T0", "ws.doc(", "tier?: 0 | 1 | 2", "(optional)"} {
 		if !strings.Contains(text, fragment) {
 			t.Fatalf("text missing %q: %s", fragment, text)
 		}
@@ -627,5 +627,129 @@ func TestDocPreservesRootAdditionalPropertiesInSignature(t *testing.T) {
 	sig, _ := payload["signature"].(string)
 	if !strings.Contains(sig, "[key: string]: unknown") {
 		t.Fatalf("doc json signature missing index signature: %q", sig)
+	}
+}
+
+func TestDocTextCompaction(t *testing.T) {
+	makeParam := func(name string, schema map[string]any, optional bool) ToolCatalogParameterDetail {
+		return ToolCatalogParameterDetail{ToolCatalogParam: ToolCatalogParam{Name: name, TSType: catalogSchemaType(schema), Description: func() string { v, _ := schema["description"].(string); return v }(), Optional: optional}, Schema: schema}
+	}
+	for _, schema := range []map[string]any{
+		{"type": "string", "description": "unique prose"},
+		{"type": "boolean", "description": "unique prose"},
+		{"type": "string", "enum": []string{"worktree", "clone"}, "description": "unique prose"},
+		{"type": "integer", "enum": []any{0, 1, 2}, "description": "unique prose"},
+	} {
+		param := makeParam("value", schema, false)
+		text := formatDocDetail(ToolCatalogDetail{Parameters: []ToolCatalogParameterDetail{param}})
+		if strings.Contains(text, "schema:") || strings.Contains(text, "enum=") || strings.Count(text, "unique prose") != 1 {
+			t.Fatal(text)
+		}
+	}
+	residual := map[string]any{
+		"minimum": 1, "maximum": 9, "exclusiveMinimum": 0, "exclusiveMaximum": 10, "multipleOf": 2,
+		"minLength": 1, "maxLength": 9, "pattern": "x", "format": "uri", "minItems": 1, "maxItems": 4, "uniqueItems": true,
+		"default": 0, "const": 2, "additionalProperties": false, "required": []string{"child"},
+		"properties": map[string]any{"child": map[string]any{"description": "nested prose", "minimum": 2}},
+		"items":      map[string]any{"type": "string", "maxLength": 3},
+		"anyOf":      []any{map[string]any{"type": "string"}}, "oneOf": []any{}, "allOf": []any{}, "not": map[string]any{"type": "null"},
+		"unknownKeyword": map[string]any{"future": true},
+	}
+	schema := map[string]any{"type": "string", "description": "outer prose"}
+	for k, v := range residual {
+		schema[k] = v
+	}
+	param := makeParam("value", schema, false)
+	// Force a type that represents only the top-level type, retaining compositions.
+	param.TSType = "string"
+	before := catalogLiteral(schema)
+	if got := docResidualSchema(param); !reflect.DeepEqual(got, residual) {
+		t.Fatalf("residual: %#v", got)
+	}
+	text := formatDocDetail(ToolCatalogDetail{Parameters: []ToolCatalogParameterDetail{param}})
+	if !strings.Contains(text, "schema: "+catalogLiteral(residual)) || catalogLiteral(schema) != before {
+		t.Fatal(text)
+	}
+	for _, optional := range []bool{true, false} {
+		key := makeParam("session_key", map[string]any{"type": "string", "description": sessionKeyPropertyDescription}, optional)
+		format := makeParam("format", map[string]any{"type": "string", "enum": []string{"text", "json"}}, !optional)
+		detail := ToolCatalogDetail{Parameters: []ToolCatalogParameterDetail{key, format}}
+		before := catalogLiteral(docDetailPayload(detail))
+		text := formatDocDetail(detail)
+		required := func(optional bool) string {
+			if optional {
+				return "optional"
+			}
+			return "required"
+		}
+		want := "Common: session_key: string (" + required(optional) + "), format: \"text\" | \"json\" (" + required(!optional) + ")"
+		if !strings.Contains(text, want) || strings.Contains(text, "Parameters:") || strings.Contains(text, "- session_key:") {
+			t.Fatal(text)
+		}
+		if catalogLiteral(docDetailPayload(detail)) != before {
+			t.Fatal("text changed JSON payload")
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		schema map[string]any
+	}{
+		{"format", map[string]any{"type": "string", "enum": []string{"json", "xml"}}},
+		{"format", map[string]any{"type": "string", "enum": []string{"text", "json"}, "default": "text"}},
+		{"format", map[string]any{"type": "string", "enum": []string{"text", "json"}, "description": "Tool-specific instructions"}},
+		{"session_key", map[string]any{"type": "string", "pattern": "custom"}},
+		{"session_key", map[string]any{"type": "string", "description": "Custom identity semantics"}},
+	} {
+		text := formatDocDetail(ToolCatalogDetail{Parameters: []ToolCatalogParameterDetail{makeParam(tc.name, tc.schema, true)}})
+		if !strings.Contains(text, "Parameters:") || strings.Contains(text, "Common:") {
+			t.Fatal(text)
+		}
+	}
+	for _, schema := range []map[string]any{
+		{"type": "integer"},
+		{"type": "string", "enum": []any{map[string]any{"x": 1}}},
+		{"type": "string", "enum": []string{"a", "b"}, "anyOf": []any{map[string]any{"type": "boolean"}}},
+	} {
+		param := makeParam("value", schema, false)
+		if len(docResidualSchema(param)) == 0 {
+			t.Fatal("lost residual", schema)
+		}
+	}
+}
+
+func TestDocTextPreservesJSON(t *testing.T) {
+	for _, name := range []string{"note.write", "conv.board"} {
+		tools := generatedToolDefsByNames(name)
+		if len(tools) == 0 {
+			t.Fatalf("missing %s", name)
+		}
+		detail, ok := ToolCatalogDetailForTool(tools[0], BriefCatalogOptions{})
+		if !ok {
+			t.Fatal(name)
+		}
+		before := catalogLiteral(docDetailPayload(detail))
+		payload := docDetailPayload(detail)
+		if len(payload) != 9 {
+			t.Fatal("JSON field set changed", payload)
+		}
+		for _, key := range []string{"name", "canonical_name", "tier", "brief", "description", "signature", "return_type", "parameters", "input_schema"} {
+			if _, ok := payload[key]; !ok {
+				t.Fatal("missing JSON field", key)
+			}
+		}
+		for i, param := range payload["parameters"].([]map[string]any) {
+			source := detail.Parameters[i]
+			want := map[string]any{"name": source.Name, "type": source.TSType, "required": !source.Optional, "description": source.Description, "schema": source.Schema}
+			if !reflect.DeepEqual(param, want) {
+				t.Fatal("JSON parameter changed", param)
+			}
+		}
+		text := formatDocDetail(detail)
+		if text == "" {
+			t.Fatal("empty text")
+		}
+		if before != catalogLiteral(docDetailPayload(detail)) {
+			t.Fatal("JSON mutated")
+		}
 	}
 }
