@@ -207,6 +207,16 @@ this sheet.
    resumed on `0.55.0`, read-only authority and scratch CWD remain enforced,
    while WS/MCP isolation is not; the owner accepts this residual risk to
    avoid a T3 minor-bump lock-out.
+   **Owner exception, 2026-12-06, (2518):** purely cosmetic Companion/Avatar
+   surfaces—VRM pack metadata, Clip V2 schema, Rig Studio authoring formats,
+   and visual scenery—are capped at max T1 (display-degraded; patch allowed),
+   never a T3 minor-bump blocker, when the change cannot crash or break the
+   daemon or corrupt core MCP, session, worktree, or whiteboard stores. The
+   worst old-binary outcome may be a skipped or unrendered avatar or clip, or
+   a fallback pose. Preserve forward compatibility: existing 0.55.0/0.55.1
+   clips must continue loading cleanly, and 0.55.2+ validators/parsers should
+   prefer forward-tolerant handling of unknown fields. This is recorded in clone
+   note `policy.cosmetic-avatar-max-t1`.
 
 2. **T3 requires a minor bump and explicit owner approval.** Raise the affected
    protocol or store schema where that enforces the boundary. Verify the old
