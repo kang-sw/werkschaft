@@ -175,6 +175,11 @@
     var srcFrame = art.querySelector(".doc-body .doc-frame") || art.querySelector(".doc-frame");
     if (!srcFrame) return false;
     var entry = srcFrame.getAttribute("data-entry") || art.getAttribute("data-entry") || "";
+    var container = card.body.closest('.bcard[data-kind="panel"]');
+    if (container) {
+      container.setAttribute("data-topic", meta.topic);
+      container.setAttribute("data-entry", entry);
+    }
     var srcdoc = srcFrame.getAttribute("data-srcdoc");
     if (srcdoc == null) srcdoc = srcFrame.getAttribute("srcdoc") || "";
     var mockup = isMockupFrame(srcFrame);

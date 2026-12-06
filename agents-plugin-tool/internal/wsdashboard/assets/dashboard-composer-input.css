@@ -193,7 +193,7 @@ section.selection-bundle > .thumbs { margin: 0; padding: 0 10px 8px; }
 .selection-images { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin-top: 6px; }
 .selection-images:empty { display: none; }
 /* Selection actions leave copying and normal board focus untouched. */
-.wbsel-chip { position: fixed; z-index: var(--z-popovers, 60); display: flex; gap: 4px; max-width: calc(100vw - 8px); padding: 4px; border-radius: 999px; color: var(--wb-fg); background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); }
+.wbsel-chip { position: fixed; z-index: var(--z-selection, 75); display: flex; gap: 4px; max-width: calc(100vw - 8px); padding: 4px; border-radius: 999px; color: var(--wb-fg); background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); }
 .wbsel-chip[hidden] { display: none; }
 .wbsel-chip button { border: 0; border-radius: 999px; background: transparent; color: inherit; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .wbsel-chip button:hover { background: var(--wb-wash); }

@@ -3,6 +3,16 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const base = process.argv[2];
 
+async function hitClick(locator) {
+  assert(await locator.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+      el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  }), 'control fits viewport and wins pointer hit testing');
+  await locator.click();
+}
+
+
 async function assertMermaidArticleState(frame, label, { expectMax, minWidth, marker = 'Surrounding beat prose after diagram.' }) {
   const snap = await frame.evaluate(() => {
     const pick = (el) => {
@@ -163,7 +173,7 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
       const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
     });
     await page.locator('.wbsel-chip').waitFor({ state: 'visible' });
-    await page.locator('[data-wbsel-memo]').dispatchEvent('click');
+    await hitClick(page.locator('[data-wbsel-memo]'));
     const popup = page.locator('.bpc-pop');
     await popup.waitFor({ state: 'visible' });
     const editor = page.locator('.bpc-flow .wsc-editor, .bpc-flow textarea:visible').first();
@@ -191,7 +201,7 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     });
     assert.deepEqual(popupAfter, { open: true, text: 'fullscreen draft with mention', mentions: [{ id: 'fixture-mention', label: 'fixture mention' }], focused: true, max: true }, 'fullscreen morph preserves the unified popup');
     frame = await (await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle()).contentFrame();
-    await popup.locator('.bpc-close').dispatchEvent('click');
+    await hitClick(popup.locator('.bpc-close'));
 
     // A diagram modal follows the same logical panel through another append.
     await frame.locator('[data-cam="zoom"]').first().click();
