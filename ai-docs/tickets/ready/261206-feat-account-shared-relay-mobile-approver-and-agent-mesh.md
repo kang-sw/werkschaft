@@ -658,6 +658,62 @@ Verification:
   ApproverKey restores B (its inactive token hash reactivates, Decision 17).
 - `npm run verify` in `frontend`, Go race tests as in Phase 1.
 
+### Result (a282b2310) - 2026-12-06
+
+Landed on `impl/develop/lingo-other-pond` (`737fb42f3..a282b2310`; Phase 3
+spine commits `b6b2e6779`, `4ee78b1e0` interleave and are excluded):
+- Spine: daemon↔PWA contract `internal/wsremote/account-clients.md`
+  (`c92e92b0d`).
+- Go pairing scope (`account`/`host`, persisted per code), account pairing
+  approval with signed device certificate and `acct-` slot, sealed slot grants
+  plus `testdata/slot_grant_vectors.json` (`c92e92b0d..3a14c443d`);
+  roster-driven slot reconcile (grant rows, revoked-key guest cleanup),
+  `Recertify` and its dashboard route (`3a14c443d..5dfd39d5d`).
+- TypeScript account core (canonical records, roster verify/affected, SAS,
+  signed requests, grant open) against the shared vectors
+  (`5dfd39d5d..5ae193b0a`); PWA `ws-remote-account` v1 storage, identity,
+  discovery merge, approver service, `relay_moved` handling
+  (`5ae193b0a..b697e8c74`); approver UI in PWA and drawer, Serve pairing scope
+  controls (`b697e8c74..24d085aef`).
+- Move to account relay: legacy relay row, slot import, `relay_moved` notice,
+  dual transport, legacy deletion with unmoved list (Go
+  `24d085aef..ee696319a`; Serve UI `ee696319a..ffdec8dd4`).
+- Two-host integration test over the Go relay (`ffdec8dd4..e853b786b`).
+- Lite review (0 Critical, 1 Important) fixed: account certificates and
+  recertifications are issued from the host's newest valid approver
+  certificate (`a282b2310`).
+
+Verification:
+- `go test -race ./internal/wsremote/... ./internal/wsremoteaccount/...
+  ./internal/wsremoterelay/...`: PASS (each Go leaf and the fix);
+  `go test -race -run TwoHost -count=3 ./internal/wsremote/...`: PASS.
+- `go test -race -run 'Remote|Pair|Account|PWA' ./internal/wsdashboard/...`:
+  PASS. `TestFirstPaintStyleInServedPageHeads` fails only under `-race` on a
+  heavily loaded machine (500 ms client timeout) and passes without `-race`;
+  full-suite Node-fixture failures are pre-existing as in Phase 1.
+- `GOOS=windows go vet`, `go build ./...`, `gofmt -l`: clean.
+- `npm run verify` in `frontend`: 1484 pass / 2 skipped (pre-existing);
+  `node build.mjs` built 32 bundles. No UI screenshots (no browser tooling).
+
+Decisions:
+- `POST /api/remote/pair/create` takes `{scope, approver}`; host scope keeps
+  today's bytes; a code without a persisted row is host scope.
+- One PWA identity (Ed25519 + X25519) is reused as `device_pub` for every new
+  pairing; companion structs/functions keep existing pairing bytes.
+- Account slot `slot_exists`: rotate the token for the same `acct-` ID,
+  persist, DELETE, retry once.
+- `relay_moved` is an additive member on an empty `directory_delta` (older
+  PWAs throw before ACK on unknown host envelope types); the PWA resets
+  `last_seq` to 0 on a move.
+- Dual transport keeps separate ACK cursors; a slot counts as moved once the
+  account transport reports it online or delivers from it; one notice per
+  legacy connection; old Worker deletion clears CF metadata only.
+- `AccountStatus` adds `head_seq`, `subjects[].last_appended_seq`, and
+  `migration`.
+- Not implemented: QR scan of the enrollment fingerprint (the SAS path
+  satisfies the scope's "or"). The migration card title stays after legacy
+  deletion; no `ui-serve.test.ts` case for its per-host wiring.
+
 ### Phase 3: Daemon-to-daemon X25519 E2EE agent mesh with loop breaker and kill switch
 
 Depends on Phases 1-2 (certificates for keys; roster for membership; PWA
