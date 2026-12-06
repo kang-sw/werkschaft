@@ -154,17 +154,18 @@ test("absent editTarget defaults to source; duplicate dropping uses source time 
   assert.equal(f.selection.get().stepIndex, 1);
 });
 
-test("SoT slot wins over contradictory Inspector DOM; null selection uses target fallback", async () => {
+test("SoT slot wins over contradictory Inspector DOM; null selection preserves detached handles", async () => {
   const f = await fixture();
   f.gizmo();
   assert.equal(f.gizmos.at(-1)?.slot, "target");
   f.select(1, "pole"); f.gizmo(.2);
   assert.equal(f.gizmos.at(-1)?.slot, "pole");
   f.selection.clear();
+  const gizmoCount = f.gizmos.length;
   const doc = structuredClone(f.controller.getDocument()!);
   doc.steps[1]![2] = ["rel", "hips", .8, 1, .2];
   f.controller.previewCueDocument(doc, 1);
-  assert.equal(f.gizmos.at(-1)?.slot, "target");
+  assert.equal(f.gizmos.length, gizmoCount, "cleared selection never reattaches a gizmo");
   assert.equal(f.controller.selected_cue, null);
   assert.equal(f.inspectorReads(), 0);
 });

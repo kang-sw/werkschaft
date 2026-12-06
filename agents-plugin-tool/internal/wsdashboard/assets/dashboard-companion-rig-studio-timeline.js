@@ -77,7 +77,15 @@
           hips: "js.companion.rig_studio.hint.hips",
           none: "js.companion.rig_studio.hint.none"
         };
-        nextHint = tr(hints[state.mode] || hints.none);
+        const sel = S.author?.getSelection?.();
+        const trReason = sel?.kind === "cue" ? sel.capability?.translateReason : undefined;
+        if (!item.readOnly && state.mode === "ik" && trReason === "js.companion.rig_studio.strip.reason.target_expression") {
+          nextHint = tr("js.companion.rig_studio.hint.ik_expression");
+        } else if (!item.readOnly && state.mode === "pole" && sel?.kind === "cue" && !sel.capability?.translate && trReason) {
+          nextHint = tr(trReason);
+        } else {
+          nextHint = tr(hints[state.mode] || hints.none);
+        }
       }
       if (ui.vpHint && nextHint !== lastHintText) {
         lastHintText = nextHint;
@@ -245,7 +253,9 @@
       if (!item || !S.stage) return;
       if (item.kind === "clip-v2") {
         if (item.v2Asset) {
-          S.stage.applyClipV2?.(S.author?.getPreviewAsset?.(item) || item.v2Asset, state.v2Total, 0);
+          const previewAsset = S.author?.getPreviewAsset?.(item) || item.v2Asset;
+          const previewTime = S.author?.getPreviewTime?.(item, state.v2Total) ?? state.v2Total;
+          S.stage.applyClipV2?.(previewAsset, previewTime, 0);
         }
         return;
       }
@@ -272,6 +282,7 @@
         (item.kind === "vrma" && !!item.vrmaLoaded)
       );
       state.playing = next;
+      if (next) S.author?.clearPreviewCue?.();
       S.author?.time?.();
       if (ui.btnPlay) ui.btnPlay.textContent = next ? "⏸" : "▶";
       S.stage?.setPlaying?.(next, item?.kind === "vrma" ? "vrma" : "clip");

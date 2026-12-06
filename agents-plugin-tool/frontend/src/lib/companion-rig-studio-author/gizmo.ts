@@ -88,8 +88,15 @@ export function rebindCueStep(document: ClipV2Document, identity: CueIdentity, p
   return -1;
 }
 
+const EXPRESSION_OPS = new Set([
+  "add", "sub", "mul", "lerp", "x", "y", "z", "abs", "min", "max", "clamp", "remap",
+  "osc", "pulse", "noise", "sig", "clock",
+]);
 function hasAnchor(node: unknown): boolean {
   return Array.isArray(node) && (node[0] === "pos_of" || node[0] === "uv_of" || node.some(hasAnchor));
+}
+function hasExpression(node: unknown): boolean {
+  return Array.isArray(node) && ((typeof node[0] === "string" && EXPRESSION_OPS.has(node[0])) || node.some(hasExpression));
 }
 function literalVector(node: unknown): node is number[] {
   return Array.isArray(node) && node.length === 3 && node.every(value => typeof value === "number" && Number.isFinite(value));
@@ -148,6 +155,7 @@ export function bindGizmo(document: ClipV2Document, stepIndex: number, slot: Giz
         target.slice(1).every(value => typeof value === "number" && Number.isFinite(value))) {
       mode = "dir";
     } else if (op === "hips" && slot === "target" && literalVector(target)) mode = "vector";
+    else if (hasExpression(target)) reason = "Target is driven by an expression";
   }
   if (mode === "offset") path = ["steps", stepIndex, options?.index ?? step.length, "offset"];
   return Object.freeze({ stepIndex, slot, mode, path: Object.freeze([...path]),

@@ -20,7 +20,9 @@ export function mountViewportShortcuts(S: StudioBridge, controller: SelectionCon
       if (controller.get().kind === "none") return;
       S.stage?.selectAuthorBone?.(null);
       controller.clear(true);
+      S.author?.clearPreviewCue?.();
       actions.pose();
+      S.evaluateCurrentPose?.();
     } else {
       if (!canUseStudioShortcut(event, doc)) return;
       if (event.code === "Comma" || event.code === "Period") {

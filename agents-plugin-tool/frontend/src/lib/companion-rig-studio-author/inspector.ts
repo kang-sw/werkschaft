@@ -4,6 +4,7 @@ import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { TimelineGroup } from "./timeline.ts";
 import type { StudioSelection } from "./selection-controller.ts";
 import { cueFieldLabel } from "./cue-field-labels.ts";
+import { bindGizmo } from "./gizmo.ts";
 /** Page text from the dashboard's i18n table; a host without one sees the key. */
 export function studioText(key: string, ...args: (string | number)[]) {
   const wsT = (globalThis as { window?: { wsT?: (key: string, ...args: (string | number)[]) => string } }).window?.wsT;
@@ -51,7 +52,7 @@ export interface InspectorActions {
   end(): void;
   source(raw: string): Promise<void>;
   cue(index: number, slot?: "target" | "pole"): void;
-  bone?(name: string): void;
+  bone?(name: string, stepIndex?: number): void;
   metadata(description: string, expose: boolean): void;
   error(error: unknown): void;
 }
@@ -124,7 +125,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
     const titleLabel = target ? `${op}  ${target}` : op;
     const selectCue = (slot: "target" | "pole" = "target", event?: { stopPropagation?: () => void }) => {
       event?.stopPropagation?.();
-      if (op === "bone" && target) { actions.bone?.(target); return; }
+      if (op === "bone" && target) { actions.bone?.(target, index); return; }
       if (slot === "pole") actions.cue(index, "pole");
       else actions.cue(index);
     };
@@ -172,6 +173,9 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
     } else {
       cue.append(titleBtn);
       if (poleBtn) cue.append(poleBtn);
+    }
+    if (op === "ik" && bindGizmo(document, index, "target").reason === "Target is driven by an expression") {
+      cue.append(studioNode("div", "rsa-cue-hint", studioText("js.companion.rig_studio.author.expr_cue_hint")));
     }
     const numbers = new Map<string, HTMLElement>();
     for (const chip of chips.filter(chip => chip.stepIndex === index)) {
