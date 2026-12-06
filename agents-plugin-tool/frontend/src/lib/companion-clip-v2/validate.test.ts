@@ -16,6 +16,7 @@ interface Fixture {
   key?: string;
   error?: string;
   refs?: string[];
+  warnings?: string[];
   padToBytes?: number;
 }
 
@@ -23,31 +24,18 @@ const { standalone } = JSON.parse(readFileSync(new URL(
   "../../../../internal/wsdashboard/testdata/companion-clip-v2-conformance.json", import.meta.url,
 ), "utf8")) as { standalone: Fixture[] };
 
-// Temporary legacy-corpus bridge until the Go parity leaf updates the shared
-// conformance expectations. Keep every changed expectation together here.
-const relaxedLegacyWarnings = new Map<string, string[]>([
-  ["unknown header", ['unknown header field "duration_s"; ignored']],
-  ["mask member must be known", ['unknown mask member "wing_root"; ignored']],
-  ["relative at rejected", ['steps[0]: unknown opcode "+"; step ignored']],
-  ["IK foot effector reserved", ['steps[0]: effector "foot_l" is reserved; step ignored']],
-  ["unknown option", ['steps[0]: unknown option "w" for bone; ignored']],
-  ["prototype property is an unknown own option", ['steps[0]: unknown option "__proto__" for expr; ignored']],
-  ["reflex channel must be known", ['steps[0]: unknown reflex channel "wind"; step ignored']],
-]);
-
 assert.ok(standalone.length > 0);
 for (const fixture of standalone) {
   test(fixture.name, () => {
     const padding = fixture.padToBytes === undefined ? 0 : fixture.padToBytes - Buffer.byteLength(fixture.json);
     assert.ok(padding >= 0, "fixture already exceeds its padding target");
     const raw = fixture.json + " ".repeat(padding);
-    const relaxedWarnings = relaxedLegacyWarnings.get(fixture.name);
-    if (fixture.error && !relaxedWarnings) {
+    if (fixture.error) {
       assert.throws(() => validateClipV2(raw, fixture.key), (error: unknown) =>
         error instanceof Error && error.message.includes(fixture.error!));
     } else {
       const { document, refs, warnings } = validateClipV2(raw, fixture.key);
-      assert.deepEqual(warnings, relaxedWarnings ?? []);
+      assert.deepEqual(warnings, fixture.warnings ?? []);
       assert.deepEqual(refs, fixture.refs ?? []);
       assert.deepEqual(JSON.parse(JSON.stringify(document)), JSON.parse(raw));
     }
@@ -226,4 +214,18 @@ test("supported Rig Studio rewrite preserves unknown header, opcode and option",
   assert.deepEqual(JSON.parse(asset.raw!), rewritten);
   assert.deepEqual(JSON.parse(JSON.stringify(asset.document)), rewritten);
   assert.equal(asset.duration, 0.1);
+});
+
+test("warning text and ordering use JSON strings and UTF-16 keys", () => {
+  const names = ["\ue000", "🦴", "a\n", "<&>\u2028"];
+  const extras = Object.fromEntries(names.map(name => [name, true]));
+  const { warnings } = validateClipV2(JSON.stringify({
+    schema: "ws-companion-clip/v2", key: "unicode", ...extras,
+    steps: [["bone", "head", 0, 0, 0, extras]],
+  }));
+  const quoted = ['"<&>\u2028"', '"a\\n"', '"🦴"', '"\ue000"'];
+  assert.deepEqual(warnings, [
+    ...quoted.map(name => "unknown header field " + name + "; ignored"),
+    ...quoted.map(name => "steps[0]: unknown option " + name + " for bone; ignored"),
+  ]);
 });

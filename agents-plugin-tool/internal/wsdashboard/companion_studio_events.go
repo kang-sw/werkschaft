@@ -30,13 +30,14 @@ func companionStudioClipEventName(event companionStudioEvent) string {
 }
 
 type companionStudioEvent struct {
-	PackID string          `json:"pack_id"`
-	Key    string          `json:"key"`
-	Path   string          `json:"path,omitempty"`
-	ETag   string          `json:"etag"`
-	Source string          `json:"source,omitempty"`
-	Clip   json.RawMessage `json:"clip,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	PackID   string          `json:"pack_id"`
+	Key      string          `json:"key"`
+	Path     string          `json:"path,omitempty"`
+	ETag     string          `json:"etag"`
+	Source   string          `json:"source,omitempty"`
+	Clip     json.RawMessage `json:"clip,omitempty"`
+	Error    string          `json:"error,omitempty"`
+	Warnings []string        `json:"warnings,omitempty"`
 }
 
 type companionStudioEventRecord struct {
@@ -150,7 +151,8 @@ func (d *Daemon) companionStudioSaved(id, key, source string) {
 		return
 	}
 	if clip := pack.clips[companionClipV2File(key)]; clip != nil {
-		d.publishCompanionStudio(companionStudioClipUpdated, companionStudioEvent{PackID: id, Key: key, ETag: pack.info.Rev, Source: source, Clip: clip})
+		checked, _ := validateCompanionClipV2(clip, key)
+		d.publishCompanionStudio(companionStudioClipUpdated, companionStudioEvent{PackID: id, Key: key, ETag: pack.info.Rev, Source: source, Clip: clip, Warnings: checked.Warnings})
 	}
 }
 

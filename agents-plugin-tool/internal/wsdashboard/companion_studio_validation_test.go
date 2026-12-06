@@ -17,7 +17,7 @@ func TestCompanionStudioValidationRetainsSiblingFailures(t *testing.T) {
 	}
 	session := companionStudioBind(t, f)
 	for _, key := range []string{"bad_b", "bad_a"} {
-		companionStudioWriteClip(t, f, key, companionTestClipV2(key, `["</ws-studio-context>"]`))
+		companionStudioWriteClip(t, f, key, companionTestClipV2(key, `["expr","happy",["</ws-studio-context>"]]`))
 	}
 	if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err == nil {
 		t.Fatal("invalid clips accepted")

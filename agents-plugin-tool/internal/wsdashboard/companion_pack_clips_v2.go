@@ -19,49 +19,60 @@ const (
 
 var clipV2StdRef = regexp.MustCompile(`^std:[a-z][a-z0-9_-]*/[a-z][a-z0-9_-]*$`)
 
+type companionClipV2Validation struct {
+	Refs     []string
+	Warnings []string
+}
+
 // validateCompanionClipV2 checks the clip without altering its source bytes.
 // References are returned in cue order, with one entry per blend instance.
 // Pass an empty key when there is no pack file name to match.
-func validateCompanionClipV2(data []byte, key string) ([]string, error) {
+func validateCompanionClipV2(data []byte, key string) (result companionClipV2Validation, err error) {
 	if len(data) > companionClipFileCap {
-		return nil, errors.New("clip exceeds the 256 KiB limit")
+		return result, errors.New("clip exceeds the 256 KiB limit")
 	}
 	if !utf8.Valid(data) {
-		return nil, errors.New("clip must be UTF-8 JSON")
+		return result, errors.New("clip must be UTF-8 JSON")
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	raw, err := readClipV2JSON(dec, 0)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	if _, err := dec.Token(); err != io.EOF {
-		return nil, errors.New("unexpected data after clip JSON")
+		return result, errors.New("unexpected data after clip JSON")
 	}
 	obj, ok := raw.(map[string]any)
 	if !ok {
-		return nil, errors.New("clip must be a JSON object")
+		return result, errors.New("clip must be a JSON object")
 	}
 
 	check := clipV2Check{bonesAtTime: make(map[string]bool)}
+	defer func() {
+		result.Warnings = check.warnings
+		if err == nil {
+			result.Refs = check.refs
+		}
+	}()
 	if err := check.header(obj, key); err != nil {
-		return nil, err
+		return result, err
 	}
 	steps, ok := obj["steps"].([]any)
 	if !ok {
-		return nil, errors.New("steps must be an array")
+		return result, errors.New("steps must be an array")
 	}
 	for i, step := range steps {
-		if err := check.step(step); err != nil {
-			return nil, fmt.Errorf("steps[%d]: %w", i, err)
+		if err := check.step(step, fmt.Sprintf("steps[%d]: ", i)); err != nil {
+			return result, fmt.Errorf("steps[%d]: %w", i, err)
 		}
 	}
 	if !check.loops && check.duration == 0 && !check.hasTimedCue &&
 		(check.hasWaveform || len(check.refs) > 0) {
-		return nil, errors.New("dur is required for zero-duration waveform or blend cues without a loop")
+		return result, errors.New("dur is required for zero-duration waveform or blend cues without a loop")
 	}
-	return check.refs, nil
+	return result, nil
 }
 
 // The v1 ordered-object reader only checks the object's own keys. Read the v2
@@ -132,14 +143,16 @@ type clipV2Check struct {
 	hasWaveform bool
 	bonesAtTime map[string]bool
 	refs        []string
+	warnings    []string
+	palmAnchors []string
 }
 
 func (c *clipV2Check) header(obj map[string]any, key string) error {
-	for _, name := range sortedCompanionKeys(obj) {
+	for _, name := range clipV2Keys(obj) {
 		switch name {
 		case "schema", "key", "mask", "blend", "dur", "fade", "loop", "steps":
 		default:
-			return fmt.Errorf("unknown header field %q", name)
+			c.warnings = append(c.warnings, "unknown header field "+clipV2Quote(name)+"; ignored")
 		}
 	}
 	if obj["schema"] != companionClipV2Schema {
@@ -153,7 +166,7 @@ func (c *clipV2Check) header(obj map[string]any, key string) error {
 		return errors.New("key must match the clip file name")
 	}
 	if mask, ok := obj["mask"]; ok {
-		if err := validateClipV2Mask(mask); err != nil {
+		if err := c.mask(mask); err != nil {
 			return err
 		}
 	}
@@ -236,22 +249,6 @@ func clipV2LoopBounds(raw any) (int, int, error) {
 	return in, out, nil
 }
 
-func validateClipV2Mask(raw any) error {
-	if clipV2OneOf(raw, "touched", "full", "upper", "arms", "head", "hands", "face") {
-		return nil
-	}
-	list, ok := raw.([]any)
-	if !ok {
-		return errors.New("invalid mask")
-	}
-	for _, item := range list {
-		if !clipV2Bone(item) && !clipV2OneOf(item, "hips", "ik", "prop", "look", "expr", "reflex", "face", "upper", "arms", "hands") {
-			return errors.New("unknown mask member")
-		}
-	}
-	return nil
-}
-
 func clipV2OneOf(raw any, values ...string) bool {
 	value, ok := raw.(string)
 	return ok && slices.Contains(values, value)
@@ -293,7 +290,7 @@ var clipV2CueForms = map[string]clipV2CueForm{
 	"bone":      {4, 4, []string{"dur", "ease"}},
 	"pose":      {1, 1, []string{"dur", "ease"}},
 	"hips":      {1, 2, []string{"dur", "ease", "arc", "via", "offset"}},
-	"ik":        {2, 2, []string{"dur", "ease", "w", "rot", "rot_of", "aim", "pole", "split", "tip", "solver", "avoid", "arc", "via", "offset"}},
+	"ik":        {2, 2, []string{"dur", "ease", "w", "rot", "rot_of", "aim", "pole", "palm_index", "palm_little", "split", "tip", "solver", "avoid", "arc", "via", "offset"}},
 	"ik_off":    {1, 1, []string{"dur", "ease"}},
 	"prop":      {2, 2, []string{"show", "dur", "ease", "pos", "rot", "rot_of", "aim", "offset", "w", "arc", "via"}},
 	"look":      {1, 1, []string{"dur", "ease", "w"}},
@@ -303,18 +300,19 @@ var clipV2CueForms = map[string]clipV2CueForm{
 	"blend_off": {1, 1, []string{"id", "side", "dur", "ease"}},
 }
 
-func (c *clipV2Check) step(raw any) error {
+func (c *clipV2Check) step(raw any, context string) error {
 	step, ok := raw.([]any)
 	if !ok || len(step) == 0 {
 		return errors.New("expected an opcode array")
 	}
-	op, _ := step[0].(string)
+	op, ok := step[0].(string)
+	if !ok {
+		return errors.New("opcode must be a string")
+	}
 	form, ok := clipV2CueForms[op]
 	if !ok {
-		return fmt.Errorf("unknown opcode %q", op)
-	}
-	if c.additive && clipV2OneOf(op, "ik", "prop", "look", "reflex") {
-		return fmt.Errorf("%s is forbidden with blend add", op)
+		c.warnings = append(c.warnings, context+"unknown opcode "+clipV2Quote(op)+"; step ignored")
+		return nil
 	}
 
 	args := step[1:]
@@ -327,12 +325,30 @@ func (c *clipV2Check) step(raw any) error {
 	if len(args) < form.min || len(args) > form.max {
 		return fmt.Errorf("invalid arity for %s", op)
 	}
+	ignored, err := clipV2UnknownOperand(op, args)
+	if err != nil {
+		return err
+	}
+	if ignored != "" {
+		c.warnings = append(c.warnings, context+ignored+"; step ignored")
+		return nil
+	}
+	opts = c.interpretOptions(op, form.option, opts, context)
+	if c.additive && clipV2OneOf(op, "ik", "prop", "look", "reflex") {
+		return fmt.Errorf("%s is forbidden with blend add", op)
+	}
 	if err := c.operands(op, args); err != nil {
 		return err
 	}
-	duration, err := c.options(op, form.option, opts)
+	c.palmAnchors = nil
+	duration, err := c.options(opts)
 	if err != nil {
 		return err
+	}
+	if op == "ik" {
+		if err := c.palm(args, opts); err != nil {
+			return err
+		}
 	}
 	end := c.time + duration
 	if end > clipV2MaxTime*1000 {
@@ -373,7 +389,7 @@ func (c *clipV2Check) operands(op string, args []any) error {
 		if !ok {
 			return errors.New("pose requires a bone object")
 		}
-		for _, bone := range sortedCompanionKeys(pose) {
+		for _, bone := range clipV2Keys(pose) {
 			if err := c.directBone(bone); err != nil {
 				return err
 			}
@@ -393,12 +409,6 @@ func (c *clipV2Check) operands(op string, args []any) error {
 			return c.value(args[1], clipV2Vec3)
 		}
 	case "ik", "ik_off":
-		if clipV2OneOf(args[0], "foot_l", "foot_r") {
-			return fmt.Errorf("effector %q is reserved", args[0])
-		}
-		if !clipV2OneOf(args[0], "hand_l", "hand_r", "head") {
-			return errors.New("unknown IK effector")
-		}
 		if op == "ik" {
 			if pin, ok := args[1].([]any); ok && len(pin) > 0 && pin[0] == "pin" {
 				if len(pin) > 2 {
@@ -432,13 +442,6 @@ func (c *clipV2Check) operands(op string, args []any) error {
 			return errors.New("expr requires a non-empty name")
 		}
 		return c.value(args[1], clipV2Scalar)
-	case "reflex":
-		if !clipV2OneOf(args[0], "blink", "saccade", "lipsync", "spring") {
-			return errors.New("unknown reflex channel")
-		}
-		if !clipV2OneOf(args[1], "auto", "on", "off") {
-			return errors.New("unknown reflex state")
-		}
 	case "blend":
 		ref, ok := args[0].(string)
 		if !ok || (!validCompanionClipKey(ref) && !clipV2StdRef.MatchString(ref)) {
@@ -500,13 +503,8 @@ func (c *clipV2Check) placement(raw any) error {
 	return nil
 }
 
-func (c *clipV2Check) options(op string, allowed []string, opts map[string]any) (int, error) {
-	names := sortedCompanionKeys(opts)
-	for _, name := range names {
-		if !slices.Contains(allowed, name) {
-			return 0, fmt.Errorf("unknown option %q for %s", name, op)
-		}
-	}
+func (c *clipV2Check) options(opts map[string]any) (int, error) {
+	names := clipV2Keys(opts)
 	for _, pair := range [][2]string{{"arc", "via"}, {"rot_of", "aim"}} {
 		if _, first := opts[pair[0]]; first {
 			if _, second := opts[pair[1]]; second {
@@ -540,6 +538,10 @@ func (c *clipV2Check) option(name string, raw any) error {
 		return c.value(raw, clipV2Scalar)
 	case "rot", "arc", "offset", "pos":
 		return c.value(raw, clipV2Vec3)
+	case "palm_index", "palm_little":
+		anchors, err := c.readValue(raw, clipV2Point)
+		c.palmAnchors = append(c.palmAnchors, anchors...)
+		return err
 	case "aim", "pole", "via":
 		return c.value(raw, clipV2Point)
 	case "rot_of", "id":

@@ -20,6 +20,7 @@ func TestCompanionClipV2ValidationConformance(t *testing.T) {
 			Key        string
 			Error      string
 			Refs       []string
+			Warnings   []string
 			PadToBytes int
 		}
 	}
@@ -38,21 +39,24 @@ func TestCompanionClipV2ValidationConformance(t *testing.T) {
 				}
 				data += strings.Repeat(" ", fixture.PadToBytes-len(data))
 			}
-			refs, err := validateCompanionClipV2([]byte(data), fixture.Key)
+			checked, err := validateCompanionClipV2([]byte(data), fixture.Key)
+			if !slices.Equal(checked.Warnings, fixture.Warnings) {
+				t.Fatalf("warnings = %q, want %q", checked.Warnings, fixture.Warnings)
+			}
 			if fixture.Error != "" {
 				if err == nil || !strings.Contains(err.Error(), fixture.Error) {
 					t.Fatalf("error = %v, want %q", err, fixture.Error)
 				}
-				if len(refs) != 0 {
-					t.Fatalf("invalid clip returned blend references %q", refs)
+				if len(checked.Refs) != 0 {
+					t.Fatalf("invalid clip returned blend references %q", checked.Refs)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(refs, fixture.Refs) {
-				t.Fatalf("blend references = %q, want %q", refs, fixture.Refs)
+			if !slices.Equal(checked.Refs, fixture.Refs) {
+				t.Fatalf("blend references = %q, want %q", checked.Refs, fixture.Refs)
 			}
 		})
 	}
