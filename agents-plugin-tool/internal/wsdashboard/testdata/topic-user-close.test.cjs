@@ -65,6 +65,10 @@ function fixture({lang = 'en', incarnation = 'board-1', rid = 'session / one', c
     },
     addEventListener: (name, fn) => (listeners[name] ||= []).push(fn)
   };
+  doc.dispatchEvent = event => {
+    for (const fn of listeners[event.type] || []) fn(event);
+    return true;
+  };
   doc.documentElement.appendChild(doc.body);
   doc.documentElement.setAttribute('data-rid', rid);
   if (incarnation !== null) doc.documentElement.setAttribute('data-board-incarnation', incarnation);
@@ -75,6 +79,7 @@ function fixture({lang = 'en', incarnation = 'board-1', rid = 'session / one', c
   const dict = table(lang);
   const context = {
     document: doc, Promise,
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     wsT: (key, ...args) => (dict[key] || key).replace(/\{(\d+)\}/g, (_, index) => String(args[index])),
     innerWidth: 700, innerHeight: 500,
     MutationObserver: class {
