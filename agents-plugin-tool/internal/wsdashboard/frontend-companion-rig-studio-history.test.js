@@ -113,7 +113,7 @@ function makeStudioDomHarness() {
     "studioError", "studioErrorTitle", "studioErrorBody", "studioErrorPacks",
     "studioWork", "railScroll", "railFootL", "railFootR",
     "vp", "studioCanvas", "studioOverlay", "vpHint", "vpLoading", "toast",
-    "segModes", "segSlot", "segProp", "btnThemeToggle", "btnCamReset",
+    "segSlot", "segProp", "btnThemeToggle", "btnCamReset",
     "btnPlay", "btnLoop", "tlTime", "pDur", "vDur", "pEase", "vEase",
     "btnSnap", "track", "ruler", "lane", "playhead",
     "inspHead", "inspBody", "expoStrip", "tabBadge",
@@ -301,6 +301,10 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
       devicePixelRatio: 1,
       WsCompanion: {
         vrmRuntimeLoader: async () => fakeRuntime,
+        vrmCoLeadProps: { createCoLeadProps: () => ({
+          layoutProp() {}, setCalibration() {}, getPropObjects: () => [], updateVisuals() {},
+          getPropAnchorWorld: () => ({ x: 0, y: 1, z: 0 }), dispose() {}
+        }) },
         vrmStudio: {
           createStudioLighting: () => ({ applyTheme() {}, attachPropEnvironment() {}, dispose() {} }),
           measureBust: () => ({ headY: 1.45, headZ: 0, chestY: 1.18, centerX: 0, bustSpan: 0.27 }),
@@ -383,7 +387,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
   assert.equal(stage.getDebugState().rafActive, false);
 
   // M1: Hovering a gizmo axis wakes 1 on-demand frame; empty-canvas pointermove wakes 0 frames.
-  stage.setClipEditable(true);
+  stage.setCalibrationProp("laptop");
   while (rafQueue.length > 0) rafQueue.shift().fn(nowMs);
   tcInstance.axis = null;
   canvas.dispatch("pointermove");
@@ -626,7 +630,7 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
     createStage: () => ({
       loadVrm: async () => ({ isVrm0: false, chains: { right: { chainLen: 0.48 } } }),
       applyClipSample() {},
-      setTheme() {}, setSlot() {}, setMode() {}, setSide() {},
+      setTheme() {}, setSlot() {}, setSide() {},
       setProp: p => stageCalls.setProp.push(p),
       setCalibration: c => stageCalls.setCalibration.push(c),
       setPlaying: (f, k) => stageCalls.setPlaying.push([f, k]),

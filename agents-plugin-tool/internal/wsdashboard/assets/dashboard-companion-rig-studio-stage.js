@@ -56,7 +56,6 @@
     let pipCollapsed = false;
     let armChains = { left: null, right: null };
     let calibration = { props: {} };
-    let activeMode = "ik"; // "ik" | "pole" | "look" | "prop"
     let activeSide = "right"; // "left" | "right"
     let activePropId = "none"; // "none" | "smartphone" | "laptop" | "both"
     let calibrationPropId = "";
@@ -120,8 +119,6 @@
       getFraming: () => framing,
       getArmChains: () => armChains,
       getCalibration: () => calibration,
-      getActiveMode: () => activeMode,
-      setActiveMode: mode => { activeMode = mode; },
       getActiveSide: () => activeSide,
       setActiveSide: side => { activeSide = side; },
       getActivePropId: () => activePropId,
@@ -865,7 +862,6 @@
         clipEditable = next;
         syncGizmoAttachment();
       },
-      setMode(mode) { activeMode = mode; syncGizmoAttachment(); },
       setSide(side) { activeSide = side === "left" ? "left" : "right"; syncGizmoAttachment(); },
       setSlot(px) { slotPx = Number(px) || 240;
         if (vrm) { vrm.scene.position.y += framing.avatarSinkY || 0; computeBustFraming(vrm, false); }
@@ -940,7 +936,6 @@
           framing,
           calibration: { framesPending: calibFrames, passes: calibPasses },
           chains: armChains,
-          activeMode,
           activeSide,
           slotPx,
           theme,

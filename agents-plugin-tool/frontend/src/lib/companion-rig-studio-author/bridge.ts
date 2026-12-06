@@ -176,7 +176,6 @@ export interface StudioBridge {
   deleteClipFromPack?(item: StudioItem): Promise<void>;
   syncStageMode?(): void;
   setPropMode?(propId: string): void;
-  setGizmoMode?(mode: string): void;
   setActivePackId?(id: string): void;
   notifyBroadcast?(): void;
   author?: StudioWorkspace;

@@ -5,7 +5,6 @@
   // Loaded before dashboard-companion-rig-studio-stage.js, which owns the
   // Three.js scene, VRM/VRMA lifecycle, camera/orbit, and render loop.
 
-  const DEG = Math.PI / 180;
   const MODE_COLORS = {
     ikLeft: 0x5fd0e0,
     ikRight: 0xff8a80,
@@ -123,9 +122,7 @@
       ensureAuthorStage()?.set(null);
       if (name !== selectedBone) transformMode = name === "hips" ? "translate" : "rotate";
       selectedBone = name || null;
-      opts.setActiveMode(selectedBone ? "bone" : "ik");
       syncGizmoAttachment();
-      opts.onGizmoSelect?.({ mode: selectedBone ? "bone" : "ik", bone: selectedBone });
       opts.requestRender();
       return true;
     }
@@ -342,14 +339,10 @@
       return !!(authorStage?.enabled() && hit.object === gizmos.look && Array.isArray(authorStep) && authorStep[0] === "ik");
     }
 
-    function pickPreferredHit(hits, clipEditable, playingKind) {
+    function pickPreferredHit(hits) {
       if (!hits.length) return null;
       if (hits[0].object?.userData?.gizmo === "bone") {
-        const clipOk = clipEditable && playingKind !== "vrma";
-        const ikOrPole = hits.find(h => {
-          const g = h.object?.userData?.gizmo;
-          return ((g === "ik" || g === "pole") && clipOk) || isAuthorIkOrPoleHit(h);
-        });
+        const ikOrPole = hits.find(isAuthorIkOrPoleHit);
         if (ikOrPole) return ikOrPole;
       }
       return hits[0];
@@ -370,29 +363,24 @@
       if (!setNdcFromClient(ev.clientX, ev.clientY)) return;
       const visible = gizmos.pickables.filter(m => m.visible);
       const hits = gizmos.raycaster.intersectObjects(visible, false);
-      const clipEditable = opts.getClipEditable();
-      const playingKind = opts.getPlayingKind();
-      const chosen = pickPreferredHit(hits, clipEditable, playingKind);
+      const chosen = pickPreferredHit(hits);
       if (!chosen) return;
       if (authorStage?.enabled() && chosen.object === gizmos.look) {
         selectedBone = null;
         if (authorBinding?.mode !== "readonly") transform?.attach?.(gizmos.look);
         else transform?.detach?.();
+        opts.onGizmoSelect?.({ kind: "cue", slot: authorBinding?.slot || "target" });
         opts.requestRender();
         return;
       }
       const meta = chosen.object.userData;
       if (meta.gizmo === "bone") {
-        if (canEditBone()) selectAuthorBone(meta.bone);
+        if (canEditBone() && selectAuthorBone(meta.bone)) opts.onGizmoSelect?.({ kind: "bone", bone: meta.bone });
         return;
       }
-      if (meta.gizmo !== "prop" && (!clipEditable || playingKind === "vrma")) return;
-      if (meta.gizmo === "ik" || meta.gizmo === "pole" || meta.gizmo === "look" || meta.gizmo === "prop") {
+      if (meta.gizmo === "prop" && resolvePropTarget() !== "none") {
         selectedBone = null;
-        opts.setActiveMode(meta.gizmo);
-        if (meta.side) opts.setActiveSide(meta.side);
         syncGizmoAttachment();
-        opts.onGizmoSelect?.({ mode: opts.getActiveMode(), side: opts.getActiveSide() });
         opts.requestRender();
       }
     }
@@ -416,10 +404,7 @@
 
     function resolvePropTarget() {
       const calProp = opts.getCalibrationPropId?.();
-      if (calProp === "ci_badge" || calProp === "none") return "none";
-      if (calProp) return calProp;
-      const active = opts.getActivePropId();
-      return active === "both" ? "laptop" : active;
+      return calProp === "smartphone" || calProp === "laptop" ? calProp : "none";
     }
 
     function syncGizmoPositions() {
@@ -433,20 +418,10 @@
       if (authorStage?.enabled()) return;
       C.rigStudioPreview.syncLegacyGizmoPositions({
         gizmos,
-        C,
         vrm: opts.getVrm(),
-        currentKeyframe: opts.getCurrentKeyframe(),
-        currentSample: opts.getCurrentSample(),
-        armChains: opts.getArmChains(),
-        boneWorld: opts.boneWorld,
-        framing: opts.getFraming(),
-        DEG,
-        activePropId: resolvePropTarget(),
+        calibrationPropId: resolvePropTarget(),
         props: opts.getProps(),
-        runtime: opts.getRuntime(),
-        clipEditable: opts.getClipEditable(),
-        playingKind: opts.getPlayingKind(),
-        activeMode: opts.getActiveMode()
+        runtime: opts.getRuntime()
       });
     }
 
@@ -462,16 +437,7 @@
       }
       if (authorStage?.enabled()) return;
       transform.setMode("translate");
-      const activeMode = opts.getActiveMode();
-      const activeSide = opts.getActiveSide();
-      const propTarget = resolvePropTarget();
-      let target = null;
-      if (opts.getClipEditable() && opts.getPlayingKind() !== "vrma") {
-        if (activeMode === "ik") target = activeSide === "left" ? gizmos.ikLeft : gizmos.ikRight;
-        else if (activeMode === "pole") target = activeSide === "left" ? gizmos.poleLeft : gizmos.poleRight;
-        else if (activeMode === "look") target = gizmos.look;
-      }
-      if (activeMode === "prop" && propTarget !== "none") target = gizmos.prop;
+      const target = resolvePropTarget() !== "none" ? gizmos.prop : null;
       if (target && target.visible) transform.attach(target);
       else transform.detach();
       if (triggerActive !== false) opts.markActive();
@@ -479,36 +445,9 @@
 
     function handleTransformDrag() {
       const vrm = opts.getVrm();
-      if (!vrm || !C.vrmIk) return;
-      const activeMode = opts.getActiveMode();
-      const activeSide = opts.getActiveSide();
-      const activePropId = opts.getActivePropId();
-      const armChains = opts.getArmChains();
-      const framing = opts.getFraming();
-      if (activeMode === "ik") {
-        const mesh = activeSide === "left" ? gizmos.ikLeft : gizmos.ikRight;
-        const chain = armChains[activeSide];
-        if (!chain) return;
-        const local = C.vrmIk.worldToChestLocal([mesh.position.x, mesh.position.y, mesh.position.z], chain)
-          .map(v => Number(clamp(v, -1.35, 1.35).toFixed(3)));
-        opts.onGizmoDrag?.({ kind: "ik", side: activeSide, value: local });
-      } else if (activeMode === "pole") {
-        const mesh = activeSide === "left" ? gizmos.poleLeft : gizmos.poleRight;
-        const elbow = opts.boneWorld(activeSide + "LowerArm") || [0, 1.1, 0];
-        const dx = mesh.position.x - elbow[0], dy = mesh.position.y - elbow[1], dz = mesh.position.z - elbow[2];
-        const l = Math.hypot(dx, dy, dz) || 1;
-        opts.onGizmoDrag?.({ kind: "pole", side: activeSide, value: [Number((dx / l).toFixed(3)), Number((dy / l).toFixed(3)), Number((dz / l).toFixed(3))] });
-      } else if (activeMode === "look") {
-        const headW = opts.boneWorld("head") || [framing.centerX, framing.headY, framing.headZ];
-        const dx = gizmos.look.position.x - headW[0];
-        const dy = gizmos.look.position.y - headW[1];
-        const dz = Math.max(0.05, gizmos.look.position.z - headW[2]);
-        const yaw_deg = Math.round(clamp(Math.atan2(dx, dz) / DEG, -45, 45));
-        const pitch_deg = Math.round(clamp(-Math.atan2(dy, Math.hypot(dx, dz)) / DEG, -30, 30));
-        opts.onGizmoDrag?.({ kind: "look", value: { yaw_deg, pitch_deg } });
-      } else if (activeMode === "prop") {
-        const propTarget = resolvePropTarget();
-        if (propTarget === "none") return;
+      if (!vrm) return;
+      const propTarget = resolvePropTarget();
+      if (propTarget !== "none") {
         const calibration = opts.getCalibration();
         const cur = calibration?.props?.[propTarget]?.offset || [0, 0, 0];
         const anchorNow = opts.getProps()?.getPropAnchorWorld?.(opts.getRuntime()?.THREE, propTarget, propTarget === "smartphone" ? "grip" : "screen");

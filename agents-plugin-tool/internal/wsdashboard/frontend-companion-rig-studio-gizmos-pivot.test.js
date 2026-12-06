@@ -176,7 +176,6 @@ function createGizmosFixture({ onIntersect, authorStep } = {}) {
 
   const selections = [];
   const pivots = [];
-  let activeMode = "ik";
   let activeSide = "right";
   let clipEditable = false;
   let playingKind = "clip";
@@ -217,8 +216,6 @@ function createGizmosFixture({ onIntersect, authorStep } = {}) {
     getPlayingKind: () => playingKind,
     isPlaying: () => false,
     getClipPreview: () => ({ authorFrame: () => ({}) }),
-    getActiveMode: () => activeMode,
-    setActiveMode: m => { activeMode = m; },
     getActiveSide: () => activeSide,
     setActiveSide: s => { activeSide = s; },
     getActivePropId: () => "laptop",
@@ -246,12 +243,11 @@ function createGizmosFixture({ onIntersect, authorStep } = {}) {
     emitPointer, selections, pivots, docListeners, canvasListeners,
     setClipEditable(v) { clipEditable = v; },
     setPlayingKind(k) { playingKind = k; },
-    get activeMode() { return activeMode; },
     get activeSide() { return activeSide; }
   };
 }
 
-test("#1: IK and Pole gizmos take precedence over overlapping FK bone markers (legacy and clip-v2 authorStage)", () => {
+test("#1: clip-v2 IK author handle takes precedence over overlapping FK bone markers", () => {
   let nextHits = [];
   const f = createGizmosFixture({ onIntersect: list => nextHits.filter(h => list.includes(h.object)) });
   f.ctrl.setAuthorBoneEditable(true);
@@ -261,31 +257,8 @@ test("#1: IK and Pole gizmos take precedence over overlapping FK bone markers (l
 
   const handles = f.ctrl.getGroup().children;
   const boneRightHand = handles.find(h => h.userData.gizmo === "bone" && h.userData.bone === "rightHand");
-  const ikRight = handles.find(h => h.userData.gizmo === "ik" && h.userData.side === "right");
-  const boneLeftElbow = handles.find(h => h.userData.gizmo === "bone" && h.userData.bone === "leftLowerArm");
-  const poleLeft = handles.find(h => h.userData.gizmo === "pole" && h.userData.side === "left");
   const boneJaw = handles.find(h => h.userData.gizmo === "bone" && h.userData.bone === "jaw");
   const lookMesh = handles.find(h => h.userData.gizmo === "look");
-
-  // Make both IK and Pole handles visible alongside joint dots to test overlapping raycast hits.
-  ikRight.visible = true;
-  poleLeft.visible = true;
-
-  // FK marker sorted ahead of IK in raw intersection order -> IK still wins.
-  nextHits = [{ object: boneRightHand }, { object: ikRight }];
-  f.emitPointer("pointerdown", { clientX: 120, clientY: 140 });
-  assert.equal(f.ctrl.getSelectedAuthorBone(), null);
-  assert.equal(f.activeMode, "ik");
-  assert.equal(f.activeSide, "right");
-  assert.deepEqual(JSON.parse(JSON.stringify(f.selections.at(-1))), { mode: "ik", side: "right" });
-
-  // FK marker sorted ahead of Pole -> Pole still wins.
-  nextHits = [{ object: boneLeftElbow }, { object: poleLeft }];
-  f.emitPointer("pointerdown", { clientX: 120, clientY: 140 });
-  assert.equal(f.ctrl.getSelectedAuthorBone(), null);
-  assert.equal(f.activeMode, "pole");
-  assert.equal(f.activeSide, "left");
-  assert.deepEqual(JSON.parse(JSON.stringify(f.selections.at(-1))), { mode: "pole", side: "left" });
 
   // Clip-v2 active IK author handle on gizmos.look beats overlapping FK bone marker even when clipEditable=false.
   f.setClipEditable(false);
@@ -295,11 +268,20 @@ test("#1: IK and Pole gizmos take precedence over overlapping FK bone markers (l
   f.emitPointer("pointerdown", { clientX: 120, clientY: 140 });
   assert.equal(f.ctrl.getSelectedAuthorBone(), null);
   assert.equal(f.transform.object, lookMesh);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.selections)), [{ kind: "cue", slot: "target" }]);
+  f.ctrl.setAuthorGizmo({ stepIndex: 0, slot: "pole", mode: "offset", path: ["steps", 0, 3, "pole"], basis: { kind: "hips" } }, ["ik", "hand_r", [0.1, 0, 0]]);
+  f.emitPointer("pointerdown", { clientX: 120, clientY: 140 });
+  assert.deepEqual(JSON.parse(JSON.stringify(f.selections.at(-1))), { kind: "cue", slot: "pole" });
 
   // Lone FK bone hit still selects FK bone normally.
   nextHits = [{ object: boneJaw }];
   f.emitPointer("pointerdown", { clientX: 120, clientY: 140 });
   assert.equal(f.ctrl.getSelectedAuthorBone(), "jaw");
+  assert.deepEqual(JSON.parse(JSON.stringify(f.selections.at(-1))), { kind: "bone", bone: "jaw" });
+  const picks = f.selections.length;
+  f.ctrl.selectAuthorBone(null);
+  f.ctrl.selectAuthorBone("head");
+  assert.equal(f.selections.length, picks, "programmatic bone selections emit no user pick");
   f.ctrl.dispose();
   assert.equal(f.canvasListeners.size, 0);
   assert.equal(f.docListeners.length, 0);

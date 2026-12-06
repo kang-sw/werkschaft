@@ -66,7 +66,6 @@
     overlay: byId("studioOverlay"),
     vpFocusName: byId("vpFocusName"),
     vpFocusBadge: byId("vpFocusBadge"),
-    segModes: byId("segModes"),
     segProp: byId("segProp"),
     segSlot: byId("segSlot"),
     btnCamReset: byId("btnCamReset"),
@@ -274,7 +273,6 @@
     saveAllDirty: () => saveAllDirty(),
     deleteClipFromPack: (...args) => deleteClipFromPack(...args),
     setPropMode,
-    setGizmoMode,
     setActivePackId(id) { state.activePackId = String(id || ""); syncTopBar(); },
     getPackList: () => state.packs
   });
@@ -284,11 +282,6 @@
     updateTimelineTimeReadout, selectClip, syncStageMode, evaluateCurrentPose, setPlaying, updateHint } = tl;
 
   Object.assign(S, tl);
-
-  function setGizmoMode(mode) {
-    state.mode = mode;
-    syncStageMode();
-  }
 
   function setPropMode(propId) {
     state.propId = propId === "laptop" || propId === "smartphone" || propId === "both" ? propId : "none";
@@ -622,10 +615,7 @@
         updateTimelineTimeReadout(dur);
       },
       onGizmoSelect(info) {
-        if (info?.mode) state.mode = info.mode;
-        if (info?.side) state.side = info.side;
-        syncStageMode();
-        S.author?.time?.();
+        S.author?.gizmoSelect?.(info);
       },
       onGizmoDragState(dragging) {
         // (1994) Mode C calibration bypasses author gizmo routing so prop calibration works regardless of selected clip.
@@ -640,14 +630,6 @@
           return;
         }
         if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoState?.(dragging); return; }
-        if (dragging) {
-          if (state.mode === "prop" && isPackAuthorable(state.packInfo).ok) {
-            history.beginTx({ kind: "calibration" });
-          }
-        } else {
-          history.commitTx();
-          syncTopBar();
-        }
       },
       onGizmoDrag(ev) {
         if (state.drawerMode === "calibration") {
@@ -664,18 +646,6 @@
           return;
         }
         if (getSelectedItem()?.kind === "clip-v2") { S.author?.gizmoMove?.(); return; }
-        if (ev.kind === "prop" && ev.propId) {
-          if (!isPackAuthorable(state.packInfo).ok) return;
-          const item = getSelectedItem();
-          if (item?.readOnly) return;
-          state.calibration.props = state.calibration.props || {};
-          state.calibration.props[ev.propId] = state.calibration.props[ev.propId] || { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 };
-          state.calibration.props[ev.propId].offset = ev.offset;
-          history.syncCalibrationDirty();
-          stage?.setCalibration?.(state.calibration);
-          syncTopBar();
-          S.author?.syncCalibration?.();
-        }
       }
     });
     return stage;
@@ -816,10 +786,6 @@
   });
 
   ui.btnThemeToggle?.addEventListener("click", () => setTheme(state.theme === "light" ? "dark" : "light"));
-  ui.segModes?.addEventListener("click", ev => {
-    const btn = ev.target.closest?.("button[data-mode]");
-    if (btn && !btn.disabled) setGizmoMode(btn.dataset.mode);
-  });
   ui.segProp?.addEventListener("click", ev => {
     const btn = ev.target.closest?.("button[data-prop]");
     if (btn) setPropMode(btn.dataset.prop);

@@ -138,7 +138,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       calibrationStrip.sync();
       if (target !== "ci_badge") {
         if (state.propId === "none") S.setPropMode?.(target === "smartphone" ? "smartphone" : "laptop");
-        S.setGizmoMode?.("prop");
+        S.syncStageMode?.();
       } else {
         S.syncStageMode?.();
       }
@@ -720,7 +720,6 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         calibrationStrip.selectTarget(target);
       } else if (target === "ik" || target === "pole" || target === "look" || target === "prop") {
         S.stage?.selectAuthorBone?.(null);
-        S.setGizmoMode?.(target);
       }
     },
     focusSmEvent(eventId?: string, stateLabel?: string) {

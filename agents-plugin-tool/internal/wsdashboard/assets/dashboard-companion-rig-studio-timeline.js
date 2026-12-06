@@ -79,37 +79,14 @@
     }
 
     function syncStageMode() {
-      const item = getSelectedItem();
-      const authorable = !!isPackAuthorable(state.packInfo).ok;
       const isCal = state.drawerMode === "calibration";
-      const isV2Editable = !isCal && item?.kind === "clip-v2" && !item.readOnly && !!S.author;
-      const propAllowed = isCal ? (authorable && state.calibrationTarget !== "ci_badge")
-        : (authorable && !(item?.kind === "clip-v2" && item.readOnly));
-
-      if (ui.segModes) {
-        for (const btn of ui.segModes.querySelectorAll("button[data-mode]")) {
-          const m = btn.dataset.mode;
-          const allow = m === "prop" ? propAllowed : isV2Editable;
-          btn.disabled = !allow;
-          btn.classList.toggle("rs-on", allow && state.mode === m);
-        }
-      }
-
       if (S.stage) {
         S.stage.setClipEditable?.(false);
         if (isCal) {
           S.stage.setAuthorGizmo?.(null);
           S.stage.setCalibrationProp?.(state.calibrationTarget || "laptop");
-          S.stage.setMode?.(propAllowed ? "prop" : "");
         } else {
           S.stage.setCalibrationProp?.("");
-          if (isV2Editable) {
-            S.stage.setMode?.(state.mode || "ik");
-          } else if (propAllowed && state.mode === "prop") {
-            S.stage.setMode?.("prop");
-          } else {
-            S.stage.setMode?.("");
-          }
         }
       }
       updateHint();

@@ -81,7 +81,7 @@ test("Studio retains pinned v2 AST/playback while explicit permissions guard aut
       loadVrm: async () => null,
       applyClipSample() {},
       applyClipV2: (...args) => previews.push(args),
-      setTheme() {}, setSlot() {}, setMode() {}, setProp() {}, setPlaying() {}, stopVrma() {}
+      setTheme() {}, setSlot() {}, setProp() {}, setPlaying() {}, stopVrma() {}
     };
   } };
 
