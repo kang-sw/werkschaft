@@ -487,6 +487,9 @@
     },
     "261206-feat-code-mode-shared-fs-and-raw-blobs": {
       "registered_at": "2026-12-06T02:31:56Z"
+    },
+    "261206-feat-shader-pack-v1-core-live-reload-and-midwater-v3": {
+      "registered_at": "2026-12-06T02:38:34Z"
     }
   }
 }
