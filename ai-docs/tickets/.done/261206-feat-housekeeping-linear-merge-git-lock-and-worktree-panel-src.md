@@ -3,6 +3,7 @@ title: "housekeeping 워크트리 도구 3종 통합 개선 (ai-docs 선형 착�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: e29e437149978bd9
+completed: 2026-12-06
 ---
 
 # Housekeeping Worktree Tooling Improvements (Linear Docs Merge, Repo Git Transaction Lock, Pooled Worktree Panel Source)
@@ -175,3 +176,48 @@ this checkpoint is not a Result.
   Record a Phase 1 Result and close only after all required checks pass.
   No push, merge or worktree release occurred. Omitted: phase completion and
   closure because verification failed; no linked visual reference applies.
+
+### Result (637a8451d) - 2026-12-06
+
+Completed Phase 1 in implementation commit `d84526776` and retry fix
+`637a8451d`. Linear documentation landing, clone-wide Git transaction
+serialization, and authorized leased-worktree panel snapshots are implemented.
+Compatibility remains T0 as recorded in Decisions; the retry changes only
+test infrastructure and schema descriptions.
+
+- Excluded exactly `.git/ws-repo-git-tx.lock` from the shared occupied-root
+  byte snapshot. The persistent flock file is never unlinked; all other Git
+  admin files, refs, index, HEAD and worktree bytes remain compared.
+- Shortened the canonical merge descriptions and regenerated
+  `tools_generated.go`; all seven listed-schema variants pass the 1,450 B cap.
+  No separate matching golden/manifest fixture required changes.
+- Independent implementation review: CLEAN, artifact
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/298b2b29-01-findings.md`.
+  Independent `code-review-lite:medium` retry delta review,
+  `5e779cb70..637a8451d`: CLEAN, artifact
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/47e69d83-01-findings.md`.
+- Requested verification passed:
+  - `go test -race -count=1 ./internal/mcp/toolgen/...`: 1.795s.
+  - Focused MCP race suite with the requested regex: MCP 110.485s,
+    toolgen 1.412s; log `/private/tmp/261206-retry-mcp-final.log`.
+  - `go test -race -count=1 ./internal/wsgit/...`: 28.251s.
+  - Runtime capabilities CLI contract test: 3.806s.
+  - `GOOS=windows GOARCH=amd64 go vet ./...`: exit 0.
+  - Package assets `--check`, `git diff --check`, LF-only authored files,
+    authored files below 40,960 bytes, and zero added
+    `time.Sleep`/`time.After`: PASS. Generated tool output retains its
+    existing generated-file size exemption.
+- Prior full wswhiteboard race run passed (443.252s); the earlier full MCP
+  run failed as preserved in the checkpoint. A retry focused run timed out
+  while several merge tests waited on Git subprocesses; a fresh identical
+  focused run passed. No assertion failure preceded that timeout. Logs:
+  `/private/tmp/261206-retry-mcp.log` (timeout) and the final log above.
+  The full MCP suite was not rerun; closure uses the explicitly requested
+  focused verification boundary.
+- No unresolved review findings or deferred implementation work. No push,
+  develop merge or worktree release performed.
+
+
+## Resolution (2026-12-06)
+
+Implemented and verified Phase 1; independent implementation and retry delta reviews CLEAN. Requested race, CLI, Windows vet and asset checks passed.
