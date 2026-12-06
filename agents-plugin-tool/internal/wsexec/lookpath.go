@@ -6,9 +6,9 @@ package wsexec
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -19,52 +19,14 @@ import (
 // server the dashboard daemon hosts for a launcher) would otherwise start
 // the daemon's binary even with cmd.Env set to the caller's environment.
 // A name with a path separator is returned unchanged. With a nil environ
-// the lookup is this process's own (exec.LookPath). A name that environ's
-// PATH does not hold is an error, never a fall back to this process's PATH:
-// the daemon's git standing in for a caller whose environment has none is
-// exactly what the caller environment exists to prevent.
+// the lookup is this process's own (exec.LookPath), retrying once on Windows
+// after a forced Registry Path refresh (plus standard Git install fallback for
+// git). A name that an explicit environ's PATH does not hold never falls back
+// to this process's PATH: on Windows it retries only newly refreshed Registry
+// Path entries (plus standard Git install fallback for git) and otherwise
+// returns an error.
 func LookPath(name string, environ []string) (string, error) {
-	if strings.ContainsAny(name, `/\`) {
-		return name, nil
-	}
-	if environ == nil {
-		return exec.LookPath(name)
-	}
-	path, pathext := searchPath(environ)
-	exts := []string{""}
-	if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
-		if pathext == "" {
-			pathext = ".com;.exe;.bat;.cmd"
-		}
-		exts = nil
-		for _, ext := range filepath.SplitList(pathext) {
-			if ext != "" {
-				exts = append(exts, strings.ToLower(ext))
-			}
-		}
-	}
-	hasDir := false
-	for _, dir := range filepath.SplitList(path) {
-		if dir == "" {
-			continue
-		}
-		hasDir = true
-		for _, ext := range exts {
-			candidate := filepath.Join(dir, name+ext)
-			info, err := os.Stat(candidate)
-			if err != nil || info.IsDir() {
-				continue
-			}
-			if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
-				continue
-			}
-			return candidate, nil
-		}
-	}
-	if !hasDir || strings.TrimSpace(path) == "" {
-		return "", &exec.Error{Name: name, Err: errPathUnset}
-	}
-	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
+	return defaultWinPathOps.lookPath(name, environ)
 }
 
 // errPathUnset says the caller environment, not the program, is the problem.
@@ -121,7 +83,13 @@ func Command(env []string, name string, args ...string) *exec.Cmd {
 // CommandContext is Command bounded by ctx, as exec.CommandContext is.
 func CommandContext(ctx context.Context, env []string, name string, args ...string) *exec.Cmd {
 	if env == nil && name != "git" {
-		return exec.CommandContext(ctx, name, args...)
+		cmd := exec.CommandContext(ctx, name, args...)
+		if runtime.GOOS == "windows" && errors.Is(cmd.Err, exec.ErrNotFound) && !errors.Is(cmd.Err, exec.ErrDot) {
+			if path, err := LookPath(name, nil); err == nil {
+				return exec.CommandContext(ctx, path, args...)
+			}
+		}
+		return cmd
 	}
 	var path string
 	var err error

@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wspackage"
@@ -65,6 +66,7 @@ func agentDaemonMCP(root string) (wsagent.MCPCommand, error) {
 }
 
 func hostedMCPCommand(root string) (wsagent.MCPCommand, error) {
+	wsexec.RefreshProcessPath()
 	name, warning, err := wsagent.ResolveHostedPackage()
 	if err != nil {
 		return wsagent.MCPCommand{}, fmt.Errorf("cannot resolve ws-mcp launcher: %w", err)
@@ -136,6 +138,7 @@ func hostedPackageEnv() (map[string]string, error) {
 // identity, as agentMCPCommand and the lead's launch give it), resolved
 // against dir as a hello from that ws-mcp would be (callerHello).
 func hostedRenderEnv(dir string) ([]string, error) {
+	wsexec.RefreshProcessPath()
 	pkg, err := hostedPackageEnv()
 	if err != nil {
 		return nil, err
@@ -176,6 +179,7 @@ func renderWorkerPlaybook(render mcp.HostedRender, caller wsagent.AgentCaller, r
 	// overrides. A nil environment denotes the daemon's environment.
 	base := caller.Config.Env
 	if base == nil {
+		wsexec.RefreshProcessPath()
 		base = os.Environ()
 	}
 	env := workerPlaybookEnv(base, map[string]string{
