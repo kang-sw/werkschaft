@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e40734ce2de027ce
 sage-review-completeness-reviewed: e40734ce2de027ce
+completed: 2026-12-06
 ---
 
 # Companion Unreal-style AnimGraph/Montage architecture: single host authority, 20 Hz declarative mixer, layers, crossfades, and section playback
@@ -733,6 +734,29 @@ Session-switch tests ((2563), (2564)):
   `evalSwapBeat()` swap and its trough commit unchanged.
 `npm --prefix agents-plugin-tool/frontend run verify` passes.
 
+### Result (45eaaaae5) - 2026-12-06
+
+- Completed the single-authority `update` contract, metadata DTOs and real
+  signal producers, batched 20 Hz scheduling, silent holds, liveness and
+  strike handling, reversible fallback, visibility pause/wake, and the
+  epoch-matched laptop-swap handshake. Legacy runner/reflex behavior and
+  directed priority-62 beats remain covered.
+- Fixed the retry fixture by injecting its visible-laptop factory before
+  co-lead evaluation; pending deadlines use the first pending switch's
+  wall-clock time. The original retry checkpoint is superseded by these
+  completed Results.
+- Added validator, Worker, fake-clock host, privacy/producer, live attachment,
+  and swap regression coverage. Final SM tests: 143 pass; final live Node
+  sweep: 550 pass, zero failures or skips. Full frontend verification also
+  passes (Phase 3 evidence).
+- Decisions: relay through the actual
+  `companion-state-machine-bridge.ts`; expose optional deterministic
+  `stepUpdate` through the same controller for Studio; keep strict timing-ID
+  validation and normalize standard clip IDs at producer seams.
+- Updated shipped reference/optimization guidance and recorded T0 legacy /
+  T1 older-host fallback compatibility without changing core stores.
+- Independent exact-base review: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/ff47dfa7-01-findings.md` (CLEAN).
+
 ### Phase 2: Shared layered clip mixer (`createLayeredClipMixer`)
 
 Depends on Phase 1's validated desired state.
@@ -780,6 +804,32 @@ and overlay layers queued as `clip:mark` with each layer's clip key
 (2564). Existing Clip V2 tests (`engine`, `scrub-determinism`,
 `ownership-runtime`, `std-sentinel`) stay green.
 
+### Result (45eaaaae5) - 2026-12-06
+
+- Completed shared `createLayeredClipMixer` and extracted player-slot
+  evaluation: base plus four overlays, identity/seq transitions, sections and
+  ranges, easing, speed/freeze, authored outro/marks, pooled frame output,
+  total-instance budget priority, spawn dedupe, and VRMA suspension.
+- Both live playback and Studio use the shared legacy adapter. Omitted base
+  delegates passive selection; explicit null releases the base. Procedural
+  desk/phone/breakout layers retain their existing pose-ownership gates,
+  while explicit expression/gaze fields control their passive delegation.
+- Independent review found retiring-lane reuse and duplicate-ID double
+  stepping. Commit `613e8e717` removes recycled retirement membership,
+  protects returning IDs, and deduplicates IDs in validator and direct
+  mixer paths. Chained transitions across fifteen IDs pin unique samples
+  and one clock advance per frame.
+- Verification: 259 focused mixer/adapter/validator/Studio tests pass;
+  existing engine, scrub, ownership and sentinel coverage passes in the
+  full frontend suite. Live runtime/VRMA/swap/motion tests pass with built
+  assets; Clip V2 Chromium acceptance passes (63.82 s). Shared clip bundle
+  remains below 64 KiB gzip.
+- No spawn renderer exists in this base: impulses pass through the agreed
+  seam and emit one visible diagnostic per monotonic identity/seq when
+  unhandled.
+- Independent exact-base review: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/ff47dfa7-01-findings.md` (CLEAN; both lane findings
+  closed).
+
 ### Phase 3: Rig Studio simulator parity and integrated verification
 
 Depends on Phase 2's mixer and adapter, and on Wave 1 having merged.
@@ -823,6 +873,50 @@ message, and that the selected clip is unchanged afterwards;
 `go test ./internal/wsdashboard -run "TestCompanionRigStudio|TestRigStudio"`
 and `npm --prefix agents-plugin-tool/frontend run verify` pass; every touched
 file is under 40,960 bytes and LF-only.
+
+### Result (45eaaaae5) - 2026-12-06
+
+- Completed Studio simulator parity through the shared mixer/adapter, all
+  43 presets and 31 event kinds, deterministic update smoke runs,
+  pending-swap recording, bounded clip marks, and simulator diagnostics.
+  Retired hard-swap selection/seek/restore playback. Owner selection,
+  playhead and play state stay unchanged; stop restores its preview.
+- Commit `9dc627fa` resolves the review's scheduling finding: production
+  mixer frames run inside the existing Studio stage RAF through
+  `setFrameDriver`, with no second browser frame loop. Unit and Chromium
+  assertions cover attachment, stop and owner-state restoration.
+- Updated the rigging manual and compatibility scenario. Source-backed
+  fixture corrections preserve current UI/clip contracts; the unrelated
+  daemon-test race was fixed by synchronizing only its test fakes
+  (`cc052ebdf`).
+- Final verification:
+  - Frontend build and build check: 33 bundles pass; typecheck and
+    `npm --prefix agents-plugin-tool/frontend run verify`: 1,861 pass,
+    zero failures, three unrelated opt-in Chromium skips
+    (`user-alert-render`, `overview-agents`, remote-chat `ui-palette`;
+    each requires `WS_PLAYWRIGHT_MODULE`).
+  - Root Node companion sweep: 550 pass, zero skips
+    (`/tmp/ws-final-node-261206-followup.log`).
+  - Affected Go race tests: `cmd/ws-mcp` passes (47.688 s);
+    `internal/wsdashboard` passes (328.165 s), with
+    `env -u WS_MCP_NAMESPACE go test -short -race -count=1`.
+    Log: `/tmp/261206-companion-animgraph-wsdashboard-race.log`.
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: passes
+    (`/tmp/ws-final-windows-vet-261206-followup.log`).
+  - Playwright/Chromium: all 20 Studio checks have passing executions,
+    including mixer silent holds, masked overlay seq retrigger, named
+    section, marks, swaps and owner transport; live Clip V2, stage,
+    sandbox and sentinel acceptance also pass with zero browser skips.
+    The corrected layout fixture passes across six viewport/theme states.
+  - Exact-base hygiene: all 87 authored code files are strictly below
+    40,960 bytes and LF-only; no added Go `time.Sleep`/`time.After`;
+    `git diff --check` passes. Sibling stage-quad and scenery paths have
+    no diff.
+- Independent review of
+  `92de71609abe1763f2e657527569c3b244fd3b20..45eaaaae5a92ff2d0b4bb99bcffeb5e1b63e5922`:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/ff47dfa7-01-findings.md` (CLEAN).
+  Initial findings: `51ca6010-01-findings.md`; all three Important findings
+  are closed. No unresolved findings. No push, merge, or worktree release.
 
 ## Execution checkpoint - 2026-12-06 (mandatory retry stop)
 
@@ -895,3 +989,8 @@ this checkpoint is not a Result and must not land or release.
   typecheck/unit suite, Go race suites, Windows vet, Chromium E2E,
   independent review, Results, and closure remain pending.
   Review report paths: none. No push, merge, or worktree release.
+
+
+## Resolution (2026-12-06)
+
+All three phases are complete and independently CLEAN against exact base92de71609abe1763f2e657527569c3b244fd3b20 through implementation45eaaaae5a92ff2d0b4bb99bcffeb5e1b63e5922. Verification evidence and compatibility decisions are recorded in each Result. The ready-ticket freshness advisory was inspected: the final ticket diff adds completion evidence only, with no design, phase-plan, or scope changes. Retained implementation branch; no push, merge, or worktree release.
