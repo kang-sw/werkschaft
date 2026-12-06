@@ -1,0 +1,1 @@
+{"schema":"ws-shader-pack/v1","id":"sky-screen","name":"Sample","slots":["companionStage"],"passes":[{"id":"sky","type":"ws-sky","profile":"full","layers":"cirrus","draw":true,"target":"screen"}]}

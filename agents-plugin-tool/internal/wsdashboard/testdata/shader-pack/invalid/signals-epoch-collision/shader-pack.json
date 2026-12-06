@@ -1,0 +1,1 @@
+{"schema":"ws-shader-pack/v1","id":"sample","name":"Sample","slots":["companionStage"],"passes":[{"id":"out","type":"composite","frag":"main.glsl"}],"signals":[{"name":"s","type":"edge","input":"time","threshold":0},{"name":"s_epoch","type":"expr","expr":"time"}]}
