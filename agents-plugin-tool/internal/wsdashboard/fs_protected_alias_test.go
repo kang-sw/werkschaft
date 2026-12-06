@@ -158,3 +158,73 @@ func TestFSEntrySyntaxPreservesInRootNormalization(t *testing.T) {
 		t.Errorf("normalized act = %d %s", r.Code, r.Body.String())
 	}
 }
+
+func TestFSProtectedDanglingLeafAliases(t *testing.T) {
+	o := startOutsideFixture(t)
+	secret := o.write(t, o.home, ".ssh/existing", "SECRET")
+	public := filepath.Join(o.home, "public")
+	if err := os.MkdirAll(public, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := func(name, target string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(public, name)); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	link("absolute", filepath.Join(filepath.Dir(secret), "missing"))
+	link("relative", "../.ssh/missing")
+	link("existing", secret)
+	link("b", "../.ssh/missing")
+	link("a", "b")
+	link("directory", "../.ssh")
+	link("indirect", "directory/missing-parent/leaf")
+	link("broken", "missing")
+	link("loop1", "loop2")
+	link("loop2", "loop1")
+	host := &hostRecorder{}
+	o.d.hostFiles = host.host("linux", false)
+	for _, route := range []string{"fs/stat", "fs/outside", "fs/act"} {
+		var protectedBody string
+		for _, name := range []string{"existing", "absolute", "relative", "a", "b", "directory/missing", "indirect", "broken", "loop1"} {
+			t.Run(route+"/"+name, func(t *testing.T) {
+				method, body, target := http.MethodPost, "", "/s/livesession/"+route
+				path := filepath.Join(public, filepath.FromSlash(name))
+				switch route {
+				case "fs/stat":
+					method = http.MethodGet
+					target += "?" + url.Values{"root": {o.home}, "path": {path}}.Encode()
+				case "fs/act":
+					body = actBody(path, "open", o.home)
+				default:
+					raw, _ := json.Marshal(fsOutsideRequest{Path: path})
+					body = string(raw)
+				}
+				r := serve(o.d, o.local, method, target, body)
+				want := http.StatusForbidden
+				if name == "broken" || name == "loop1" {
+					want = http.StatusNotFound
+					if route == "fs/act" {
+						want = http.StatusBadRequest
+					}
+				}
+				if r.Code != want {
+					t.Fatalf("got %d %s, want %d", r.Code, r.Body.String(), want)
+				}
+				if want == http.StatusForbidden {
+					if !strings.Contains(r.Body.String(), "root_protected") {
+						t.Fatal(r.Body.String())
+					}
+					if protectedBody == "" {
+						protectedBody = r.Body.String()
+					} else if protectedBody != r.Body.String() {
+						t.Fatal("protected response reveals existence")
+					}
+				}
+			})
+		}
+	}
+	if commands := host.take(); len(commands) != 0 {
+		t.Fatalf("host commands: %q", commands)
+	}
+}

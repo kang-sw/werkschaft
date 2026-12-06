@@ -350,9 +350,41 @@ func (s *denySet) denied(path string) bool {
 		return true
 	}
 	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
+		return s.lexical(real) || s.identityAtOrAbove(real)
 	}
-	return s.identityAtOrAbove(path)
+	// EvalSymlinks loses partial results on missing leaves. Follow link
+	// spellings, including intermediate directories, checking each target.
+	// The hop limit bounds cycles even when their suffix grows each time.
+	for hops := 0; ; hops++ {
+		if s.lexical(path) || s.identityAtOrAbove(path) {
+			return true
+		}
+		if hops == 40 {
+			return false
+		}
+		changed := false
+		for prefix := path; ; prefix = filepath.Dir(prefix) {
+			target, err := os.Readlink(prefix)
+			if err == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(prefix), target)
+				}
+				suffix, err := filepath.Rel(prefix, path)
+				if err != nil {
+					return false
+				}
+				path = filepath.Join(target, suffix)
+				changed = true
+				break
+			}
+			if filepath.Dir(prefix) == prefix {
+				break
+			}
+		}
+		if !changed {
+			return false
+		}
+	}
 }
 
 func sameDeniedFile(info os.FileInfo, bases []os.FileInfo) bool {
