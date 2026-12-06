@@ -9,6 +9,14 @@ const bank = (): SignalBank => new SignalBank({
   passes: [{ id: "out", type: "composite", frag: "out.glsl" }],
 }, ["pulse"]);
 
+test("snapshot transfer keeps cooldown and last successful watch baseline without aliasing", () => {
+  const a = bank(), b = bank(), spec = { mode: "on-change" as const, watch: [{ var: "uAltitude", epsilon: .1 }], cooldownMs: 50 };
+  const old = new PassLifecycle(a, "bake", spec), next = new PassLifecycle(b, "bake", spec);
+  a.set("uAltitude", .25); old.markRan(100);
+  const saved = old.snapshot(); next.restore(saved); saved.baseline[0] = 100;
+  b.set("uAltitude", .5); assert.equal(next.shouldRun(120), false); assert.equal(next.shouldRun(150), true);
+});
+
 test("default once passes run initially and after explicit host invalidation", () => {
   for (const type of ["init", "bake", "tiled"] as const) {
     const state = new PassLifecycle(bank(), type);

@@ -20,6 +20,8 @@ export interface SimSnapshot {
 }
 export interface SimPreset {
   readonly id: "lens-water-v3";
+  /** Reused counters for the latest step; setup/resize work is excluded. */
+  readonly frameCounters?: { drawCalls: number; waterUploads: number };
   /** Allocate on mount/resize before step. Dimensions are backing pixels. */
   ensure(width: number, height: number): void;
   step(input: SimStepInput): void;

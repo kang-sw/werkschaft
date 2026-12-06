@@ -12,6 +12,7 @@ export const lineOf = (camY: number): number => 0.5 - 0.5 * camY / LENS_R;
 /** Trusted preset: state and arrays live across frames; captures replay off the live path. */
 export function createLensWaterV3(gl: WebGL2RenderingContext): SimPreset {
   const breach = createBreachState(), water = createLensWaterSim();
+  const frameCounters = { drawCalls: 0, waterUploads: 0 };
   let waterGL = createLensWaterGL(gl), context = gl, lost = false;
   let width = 0, height = 0, emergeAge = 1e3, plungeAge = 1e3;
   let held = false, poseDirty = false, savedKey: string | null = null;
@@ -51,12 +52,13 @@ export function createLensWaterV3(gl: WebGL2RenderingContext): SimPreset {
   function render(line: number): void {
     if (lost || !water.isWet()) return;
     if (trailDirty) { waterGL.clearTrail(); waterGL.restampAll(); trailDirty = false; }
-    waterGL.render(water, line);
+    waterGL.render(water, line, frameCounters);
   }
   pack();
   return {
     id: "lens-water-v3",
     uniforms,
+    frameCounters,
     ensure(w, h) {
       if (!(w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h))) throw new RangeError("invalid lens water dimensions");
       width = w; height = h;
@@ -65,6 +67,7 @@ export function createLensWaterV3(gl: WebGL2RenderingContext): SimPreset {
       preparePose(); pack();
     },
     step(input) {
+      frameCounters.drawCalls = frameCounters.waterUploads = 0;
       if (input.width !== width || input.height !== height || !width || !height) {
         throw new Error("ensure lens water dimensions before step");
       }

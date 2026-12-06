@@ -24,7 +24,7 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
     "FRAMEBUFFER", "COLOR_ATTACHMENT0", "FRAMEBUFFER_COMPLETE", "FRAMEBUFFER_INCOMPLETE_ATTACHMENT",
     "RENDERBUFFER", "DEPTH_COMPONENT24", "DEPTH_ATTACHMENT", "COLOR_BUFFER_BIT", "DEPTH_BUFFER_BIT", "ARRAY_BUFFER",
     "ELEMENT_ARRAY_BUFFER", "STATIC_DRAW", "DYNAMIC_DRAW", "FLOAT", "UNSIGNED_SHORT", "UNSIGNED_INT", "DEPTH_TEST", "SCISSOR_TEST",
-    "CULL_FACE", "BLEND", "FUNC_ADD", "ONE", "ZERO", "SRC_ALPHA", "ONE_MINUS_SRC_ALPHA", "LEQUAL",
+    "CULL_FACE", "BLEND", "FUNC_ADD", "ONE", "ZERO", "SRC_ALPHA", "ONE_MINUS_SRC_ALPHA", "LEQUAL", "ALWAYS", "LESS", "FRONT", "BACK", "NO_ERROR",
     "POINTS", "TRIANGLES", "TRIANGLE_STRIP", "MAX", "STREAM_DRAW", "CURRENT_PROGRAM", "COMPLETION_STATUS_KHR",
     "TEXTURE0", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "TEXTURE_BINDING_3D", "MAX_VERTEX_ATTRIBS",
   ];
@@ -38,11 +38,11 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
     "uniform1f", "uniform2f", "uniform3f", "uniform4f", "uniform1i", "uniform1fv", "uniform2fv", "uniform3fv",
     "uniform4fv", "uniformMatrix4fv", "drawArrays", "drawArraysInstanced", "drawElements", "drawElementsInstanced",
     "deleteFramebuffer", "deleteRenderbuffer", "deleteTexture", "deleteProgram", "deleteBuffer", "deleteVertexArray",
-    "activeTexture", "depthMask", "depthFunc", "colorMask",
+    "activeTexture", "depthMask", "depthFunc", "colorMask", "cullFace",
   ]);
   const special = new Set(["createTexture", "createFramebuffer", "createRenderbuffer", "createProgram", "createShader",
     "createBuffer", "createVertexArray", "getExtension", "checkFramebufferStatus", "getShaderParameter", "getShaderInfoLog",
-    "getProgramParameter", "getProgramInfoLog", "getActiveUniform", "getUniformLocation", "getParameter", "isContextLost", "isTexture"]);
+    "getProgramParameter", "getProgramInfoLog", "getActiveUniform", "getUniformLocation", "getParameter", "isContextLost", "isTexture", "getError"]);
   let serial = 0, boundTexture: unknown = null, boundFbo: unknown = null, boundBuffer: unknown = null;
   let currentProgram: WebGLProgram | null = null, activeTexture = constants.TEXTURE0;
   const formats = new Map<unknown, unknown>(), attachments = new Map<unknown, unknown>();
@@ -72,6 +72,7 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
         return null;
       }
       if (name === "isContextLost") return recording.contextLost;
+      if (name === "getError") return constants.NO_ERROR;
       if (name === "isTexture") return !recording.contextLost && !!args[0] && !deleted.has(args[0]);
       if (name === "useProgram") currentProgram = args[0] as WebGLProgram | null;
       if (name === "activeTexture") activeTexture = Number(args[0]);

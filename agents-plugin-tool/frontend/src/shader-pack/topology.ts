@@ -152,6 +152,8 @@ export interface MeshBuffers {
   readonly instances: number;
   setQuality(quality: PackQuality): void;
   dispose(): void;
+  /** Retain CPU geometry while dropping invalid handles without GL calls. */
+  onContextLost(): void;
   rebuild(gl?: WebGL2RenderingContext): void;
 }
 
@@ -198,6 +200,7 @@ export function createMeshBuffers(context: WebGL2RenderingContext, built: BuiltM
     get indexType() { return built.indices instanceof Uint32Array ? gl.UNSIGNED_INT : built.indices ? gl.UNSIGNED_SHORT : null; }, get instances() { return instances; },
     setQuality(quality) { instances = meshInstanceCount(built.vertexCount, built.requestedInstances, quality); },
     dispose,
+    onContextLost() { buffers.length = 0; vao = null; },
     rebuild(restored = gl) { buffers.length = 0; vao = null; gl = restored; allocate(); },
   };
 }

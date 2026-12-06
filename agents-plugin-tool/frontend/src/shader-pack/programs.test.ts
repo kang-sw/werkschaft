@@ -27,6 +27,7 @@ for (const failure of ["compile", "link"] as const) test(`${failure} failure in 
   assert.equal(createdPrograms, 4); assert.equal(createdShaders, 8);
   const status = revision.poll();
   assert.equal(typeof status, "object");
+  assert.equal(typeof status === "object" && status.code, failure);
   assert.throws(() => revision.commit(), /not ready/);
   assert.equal(r.calls.filter(c => c.name === "deleteProgram").length, 4);
   assert.equal(r.calls.filter(c => c.name === "deleteShader").length, 8);

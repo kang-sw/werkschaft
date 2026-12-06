@@ -43,36 +43,52 @@ function textures(gl: WebGL2RenderingContext): Textures {
   const existing = contexts.get(gl);
   // Recreating programs after context restore also recreates these textures.
   if (existing && gl.isTexture(existing.dummy2D)) return existing;
+  const handles: WebGLTexture[] = [];
   const make = () => {
     const t = gl.createTexture();
     if (!t) throw new Error("Sky sampler texture allocation failed");
+    handles.push(t);
     return t;
   };
-  const made = { dummy2D: make(), dummy3D: make(), blueNoise: make() };
   const active = gl.getParameter(gl.ACTIVE_TEXTURE) as number;
   gl.activeTexture(gl.TEXTURE0 + WS_SKY_UNITS.noise3D);
   const previous2D = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
   const previous3D = gl.getParameter(gl.TEXTURE_BINDING_3D) as WebGLTexture | null;
-  const setup = (target: number, texture: WebGLTexture) => {
-    gl.bindTexture(target, texture);
-    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.REPEAT);
-    gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.REPEAT);
-  };
-  setup(gl.TEXTURE_2D, made.dummy2D);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
-  setup(gl.TEXTURE_3D, made.dummy3D);
-  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.REPEAT);
-  gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
-  setup(gl.TEXTURE_2D, made.blueNoise);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 16, 16, 0, gl.RED, gl.UNSIGNED_BYTE, blueNoiseTile());
-  gl.bindTexture(gl.TEXTURE_2D, previous2D);
-  gl.bindTexture(gl.TEXTURE_3D, previous3D);
-  gl.activeTexture(active);
-  contexts.set(gl, made);
-  return made;
+  try {
+    const made = { dummy2D: make(), dummy3D: make(), blueNoise: make() };
+    const setup = (target: number, texture: WebGLTexture) => {
+      gl.bindTexture(target, texture);
+      gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    };
+    setup(gl.TEXTURE_2D, made.dummy2D);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    setup(gl.TEXTURE_3D, made.dummy3D);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.REPEAT);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    setup(gl.TEXTURE_2D, made.blueNoise);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 16, 16, 0, gl.RED, gl.UNSIGNED_BYTE, blueNoiseTile());
+    contexts.set(gl, made);
+    return made;
+  } catch (error) {
+    for (const texture of handles) gl.deleteTexture(texture);
+    throw error;
+  } finally {
+    gl.bindTexture(gl.TEXTURE_2D, previous2D);
+    gl.bindTexture(gl.TEXTURE_3D, previous3D);
+    gl.activeTexture(active);
+  }
 }
+
+/** Setup-only marker lets a failed revision release only a newly created trio. */
+export function skySamplerCacheMarker(gl: WebGL2RenderingContext): object | null { return contexts.get(gl) ?? null; }
+export function releaseSkySamplerTexturesSince(gl: WebGL2RenderingContext, marker: object | null): void {
+  if (contexts.has(gl) && contexts.get(gl) !== marker) disposeSkySamplerTextures(gl);
+}
+/** Context loss invalidates the trio without permitting delete calls. */
+export function forgetSkySamplerTextures(gl: WebGL2RenderingContext): void { contexts.delete(gl); }
 
 /** Explicit teardown for a host that owns the GL context; safe on context loss.
  * Dispose the host's programs before calling this. Restore constructs new binders.

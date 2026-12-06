@@ -5,6 +5,14 @@ import type { BuiltMesh } from "./topology.ts";
 import type { MeshGeometryFile, MeshTopology } from "./manifest-types.ts";
 import { recordingGL } from "./testing/recording-gl.ts";
 
+test("context loss drops mesh handles with zero GL calls and rebuild retains CPU geometry", () => {
+  const r = recordingGL(), mesh = createMeshBuffers(r.gl, buildTopology("box"));
+  r.reset(); mesh.onContextLost(); assert.equal(r.calls.length, 0); assert.equal(mesh.buffers.length, 0);
+  assert.throws(() => mesh.vao, /disposed/);
+  mesh.rebuild(); assert.equal(mesh.buffers.length, 2); assert.equal(r.calls.filter(c => c.name.startsWith("delete")).length, 0);
+  mesh.dispose();
+});
+
 const cases: Array<[Exclude<MeshTopology, "indexed" | "points">, Record<string, unknown>, number, number]> = [
   ["grid", { cells: [3, 2] }, 12, 36], ["blade", { segments: 3 }, 8, 18],
   ["ribbon", { segments: 4 }, 10, 24], ["billboard", {}, 4, 6], ["box", {}, 24, 36],

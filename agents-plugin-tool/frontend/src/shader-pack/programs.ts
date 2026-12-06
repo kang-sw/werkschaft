@@ -5,7 +5,7 @@ import type { ResolvedShader, ShaderIncludeError } from "./glsl-include.ts";
 export interface ProgramUnit { key: string; vert?: ResolvedShader | null; frag: ResolvedShader }
 export interface ParallelCompile { COMPLETION_STATUS_KHR: number }
 export type ProgramTable = ReadonlyMap<string, WebGLProgram>;
-export type CompileStatus = "pending" | "ready" | { error: ShaderIncludeError };
+export type CompileStatus = "pending" | "ready" | { error: ShaderIncludeError; code?: "compile" | "link" | "context" };
 export interface RevisionTransaction {
   poll(): CompileStatus;
   /** Transfers ownership to the caller, which deletes the programs on retirement. */
@@ -47,7 +47,9 @@ export function compileRevision(gl: WebGL2RenderingContext, units: readonly Prog
     for (const { shader } of shaders) gl.deleteShader(shader);
     table.clear(); cleaned = true;
   }
-  function fail(error: ShaderIncludeError): CompileStatus { status = { error }; cleanup(); return status; }
+  function fail(error: ShaderIncludeError, code: "compile" | "link" | "context" = "compile"): CompileStatus {
+    status = { error, code }; cleanup(); return status;
+  }
   try {
     for (const unit of units) {
       if (table.has(unit.key)) throw new Error("Duplicate program key: " + unit.key);
@@ -68,7 +70,7 @@ export function compileRevision(gl: WebGL2RenderingContext, units: readonly Prog
   return {
     poll() {
       if (status !== "pending") return status;
-      if (gl.isContextLost()) return fail({ file: "<ws/program>", line: 1, message: "WebGL context lost during compilation" });
+      if (gl.isContextLost()) return fail({ file: "<ws/program>", line: 1, message: "WebGL context lost during compilation" }, "context");
       if (options.parallel) {
         // Visit all programs on each poll; avoid a compile/link query that blocks.
         const complete = programs.map(({ program }) => gl.getProgramParameter(program, options.parallel!.COMPLETION_STATUS_KHR));
@@ -81,7 +83,7 @@ export function compileRevision(gl: WebGL2RenderingContext, units: readonly Prog
       }
       for (const { program, unit } of programs) {
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-          return fail(diagnostic(unit.frag, gl.getProgramInfoLog(program) || "Program link failed"));
+          return fail(diagnostic(unit.frag, gl.getProgramInfoLog(program) || "Program link failed"), "link");
         }
       }
       status = "ready";

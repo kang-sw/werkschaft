@@ -114,6 +114,7 @@ export class PackCamera {
   private altitudeVelocity = 0;
   private pointerYaw = 0;
   private pointerPitch = 0;
+  private sourceOverride: number | null = null;
 
   constructor(slot: SlotId, spec: CameraSpec = {}) {
     this.slot = slot; this.spec = spec;
@@ -127,7 +128,7 @@ export class PackCamera {
     const progress = maxScroll > 0 ? clamp(distance / maxScroll, 0, 1) : 0;
     const screens = frame.frameHeightPx > 0 ? distance / frame.frameHeightPx : 0;
     const stage = this.spec.companionStage, gallery = this.spec.gallery;
-    const input = clamp(stage?.source === "progress" ? progress : screens, 0, stage?.clampMax ?? 1);
+    const input = clamp(this.sourceOverride ?? (stage?.source === "progress" ? progress : screens), 0, stage?.clampMax ?? 1);
     const altitude = this.slot === "companionStage" ? this.altitudeCurve?.sample(input) ?? 0 : 0;
     if (this.primed && dt > 0) {
       const blend = -Math.expm1(-dt / 0.08);
@@ -202,6 +203,15 @@ export class PackCamera {
     return { primed: this.primed, screens: this.screens, altitude: this.altitude,
       scrollVelocity: this.scrollVelocity, altitudeVelocity: this.altitudeVelocity,
       pointerYaw: this.pointerYaw, pointerPitch: this.pointerPitch };
+  }
+
+  /** Capture altitude without replacing the live host's scroll ABI. */
+  setSourceOverride(source: number | null): void {
+    const next = source === null ? null : finite(source);
+    if (next === this.sourceOverride) return;
+    this.sourceOverride = next;
+    this.primed = false;
+    this.scrollVelocity = this.altitudeVelocity = 0;
   }
 
   restore(state: CameraSnapshot): void {

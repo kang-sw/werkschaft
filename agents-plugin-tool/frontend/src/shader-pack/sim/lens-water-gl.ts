@@ -113,21 +113,24 @@ void main(){
 function build(gl: WebGL2RenderingContext, vs: string, fs: string): Program {
   const p = gl.createProgram();
   if (!p) throw new Error("lens water program allocation failed");
-  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
-    const s = gl.createShader(type);
-    if (!s) { gl.deleteProgram(p); throw new Error("lens water shader allocation failed"); }
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "lens water shader failed");
-    gl.attachShader(p, s);
-    gl.deleteShader(s);
-  }
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "lens water link failed");
-  const u: Record<string, WebGLUniformLocation | null> = {};
-  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i)!.name; u[name] = gl.getUniformLocation(p, name); }
-  return { p, u };
+  try {
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
+      const s = gl.createShader(type);
+      if (!s) throw new Error("lens water shader allocation failed");
+      try {
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "lens water shader failed");
+        gl.attachShader(p, s);
+      } finally { gl.deleteShader(s); }
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? "lens water link failed");
+    const u: Record<string, WebGLUniformLocation | null> = {};
+    const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i)!.name; u[name] = gl.getUniformLocation(p, name); }
+    return { p, u };
+  } catch (error) { gl.deleteProgram(p); throw error; }
 }
 
 export function createLensWaterGL(gl: WebGL2RenderingContext) {
@@ -145,6 +148,7 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
   function alloc(t: Target) {
     t.tex ??= gl.createTexture();
     t.fbo ??= gl.createFramebuffer();
+    if (!t.tex || !t.fbo) throw new Error("Lens water target allocation failed");
     gl.bindTexture(gl.TEXTURE_2D, t.tex);
     if (half) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, fw, fh, 0, gl.RGBA, gl.HALF_FLOAT, null);
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, fw, fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -166,7 +170,11 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
     aspect = w / h;
     if (field.tex && nw === fw && nh === fh) return false;
     fw = nw; fh = nh;
-    if (!(alloc(field) && alloc(trail)) && half) { half = false; alloc(field); alloc(trail); }
+    if (!(alloc(field) && alloc(trail))) {
+      if (!half) throw new Error("Lens water targets incomplete");
+      half = false;
+      if (!(alloc(field) && alloc(trail))) throw new Error("Lens water fallback targets incomplete");
+    }
     infoData[0] = 1 / fw; infoData[1] = 1 / fh; infoData[2] = half ? 1 : FIELD8_SCALE;
     drained = 0;   // new trail target: restamp the whole history
     if (!progs) init();
@@ -174,15 +182,23 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
   }
 
   function init() {
-    progs = { splat: build(gl, SPLAT_VERT, SPLAT_FRAG), film: build(gl, QUAD_VERT, FILM_FRAG), trail: build(gl, TRAIL_VERT, TRAIL_FRAG) };
+    const made: Program[] = [];
+    try {
+      const splat = build(gl, SPLAT_VERT, SPLAT_FRAG); made.push(splat);
+      const film = build(gl, QUAD_VERT, FILM_FRAG); made.push(film);
+      const trail = build(gl, TRAIL_VERT, TRAIL_FRAG); made.push(trail);
+      progs = { splat, film, trail };
+    } catch (error) { for (const p of made) gl.deleteProgram(p.p); throw error; }
     kBuf = gl.createBuffer(); sBuf = gl.createBuffer();
     kVao = gl.createVertexArray();
+    if (!kBuf || !sBuf || !kVao) throw new Error("Lens water buffer allocation failed");
     gl.bindVertexArray(kVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, kBuf);
     gl.bufferData(gl.ARRAY_BUFFER, kernelData.byteLength, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 24, 0); gl.vertexAttribDivisor(0, 1);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 16); gl.vertexAttribDivisor(1, 1);
     sVao = gl.createVertexArray();
+    if (!sVao) throw new Error("Lens water vertex array allocation failed");
     gl.bindVertexArray(sVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, sBuf);
     // Reserve the complete bounded trail stream before live frames.
@@ -190,6 +206,7 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(0, 1);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(1, 1);
     quadVao = gl.createVertexArray();
+    if (!quadVao) throw new Error("Lens water quad allocation failed");
     gl.bindVertexArray(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
@@ -210,7 +227,7 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
       drained = 0;
     },
     // Render both targets for the current sim state; lineY = waterline (G).
-    render(sim: LensWaterSim, lineY: number) {
+    render(sim: LensWaterSim, lineY: number, counters?: { drawCalls: number; waterUploads: number }) {
       if (!progs) init();
       const programs = progs!;
       const scale = half ? 1 : FIELD8_SCALE;
@@ -228,6 +245,7 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
         gl.uniform4f(f.u.uFilm!, sim.time, sim.seedUnit ?? 0, lineY, scale);
         gl.bindVertexArray(quadVao);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (counters) counters.drawCalls++;
       }
       const n = sim.kernels(kernelData);
       if (n) {
@@ -236,8 +254,10 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
         gl.uniform1f(s.u.uAspect!, aspect); gl.uniform2f(s.u.uMinR!, 2.2 / fh, 0); gl.uniform1f(s.u.uScale!, scale);
         gl.bindBuffer(gl.ARRAY_BUFFER, kBuf);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, kernelData, 0, n * 6);
+        if (counters) counters.waterUploads++;
         gl.bindVertexArray(kVao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+        if (counters) counters.drawCalls++;
       }
       // trail: MAX-blend new stamps only (whole history after a re-allocation).
       const total = sim.segCount;
@@ -251,8 +271,10 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
         gl.uniform1f(t.u.uAspect!, aspect); gl.uniform1f(t.u.uMinR!, 2.0 / fh);
         gl.bindBuffer(gl.ARRAY_BUFFER, sBuf);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, sim.segments, drained * 8, (total - drained) * 8);
+        if (counters) counters.waterUploads++;
         gl.bindVertexArray(sVao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, total - drained);
+        if (counters) counters.drawCalls++;
         drained = total;
       }
       gl.blendEquation(gl.FUNC_ADD);

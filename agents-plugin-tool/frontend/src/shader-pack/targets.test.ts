@@ -11,6 +11,14 @@ function manifest(targets: Record<string, TargetSpec>): ShaderPackManifest {
 }
 const options: TargetPlanOptions = { width: 1500, height: 1400, quality: "low", floatColorSupported: true };
 
+test("context loss drops target handles with zero GL calls and rebuild keeps the allocation plan", () => {
+  const r = recordingGL(), set = createTargetSet(r.gl, planTargets(manifest({ scene: { size: "full" } }), options));
+  const plan = set.plan; r.reset(); set.onContextLost();
+  assert.equal(r.calls.length, 0); assert.equal(set.targets.size, 0); assert.equal(set.plan, plan);
+  set.rebuild(); assert.equal(set.targets.size, 1); assert.equal(r.calls.filter(c => c.name.startsWith("delete")).length, 0);
+  set.dispose();
+});
+
 test("2.1M-pixel midwater scene includes color mips, depth and sim; low selects half", () => {
   const m = manifest({ scene: { size: "full", depth: true, mipmap: "lensWet" } });
   const high = planTargets(m, { ...options, quality: "high", simBytes: estimateLensWaterBytes });

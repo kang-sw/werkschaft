@@ -87,6 +87,8 @@ export interface TargetSet {
   /** Apply a fitting governor plan; an over-budget plan leaves allocations intact. */
   reconfigure(plan: TargetPlan): TargetPlan;
   dispose(): void;
+  /** Discard invalid handles without touching a lost context. */
+  onContextLost(): void;
   /** Context-loss handles are discarded; rebuild all targets, including fixed ones. */
   rebuild(gl?: WebGL2RenderingContext): TargetPlan;
 }
@@ -211,6 +213,7 @@ export function createTargetSet(context: WebGL2RenderingContext, initialPlan: Ta
       try { return update(next.width, next.height); } catch (error) { plan = previous; throw error; }
     },
     dispose() { if (disposed) return; for (const t of targets.values()) remove(t); targets.clear(); disposed = true; },
+    onContextLost() { targets.clear(); },
     rebuild(restored = gl) {
       // The old context has lost its objects; never delete old handles in a new context.
       targets.clear(); gl = restored; disposed = false;

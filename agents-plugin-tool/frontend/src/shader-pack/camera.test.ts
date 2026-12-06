@@ -11,6 +11,17 @@ import { camYFromElevation } from "../../../../ai-docs/assets/mockups/261206/mid
 const DEG = Math.PI / 180;
 const KNOTS: Knots = [[0, -1.6], [0.08, -0.5], [0.28, 0.5], [0.45, 1.5], [1, 5]];
 const spec: CameraSpec = { companionStage: { source: "screens", clampMax: 1, altitudeKnots: KNOTS } };
+
+test("capture source override preserves real scroll and releases without an altitude velocity spike", () => {
+  const camera = new PackCamera("companionStage", spec);
+  const input = frame({ distancePx: 100, offsetPx: 77 });
+  camera.update(input); camera.setSourceOverride(.6);
+  const u = camera.update(input);
+  near(u.uAltitude, camYFromElevation(.6));
+  near(u.uScroll[1]!, .1); assert.equal(u.uScroll[3], 77); assert.equal(u.uAltitudeVel, 0);
+  camera.setSourceOverride(null); camera.update(input);
+  near(u.uAltitude, camYFromElevation(.1)); assert.equal(u.uAltitudeVel, 0);
+});
 function frame(overrides: Partial<CameraFrame> = {}): CameraFrame {
   return { distancePx: 0, maxScrollPx: 50000, frameHeightPx: 1000, offsetPx: 0,
     dtSeconds: 1 / 30, timeSeconds: 0, width: 1280, height: 720, ...overrides };
