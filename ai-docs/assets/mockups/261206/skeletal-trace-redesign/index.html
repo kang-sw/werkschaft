@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>skeletal_trace 시각 개선 비교</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="top">
+  <b>Rig Studio</b><span class="sep">/</span><span>skeletal_trace 오버레이 시각 개선 비교</span>
+  <span class="chip">mockup · 타일 512px 기준</span>
+  <span class="grow"></span>
+  <span class="hint">카드 클릭 = 솔로 확대 · 1–4 키 · Esc = 2×2</span>
+</header>
+<section class="bar">
+  <div class="grp"><span class="lb">클립</span><div class="seg" data-k="clip">
+    <button data-v="phone">Phone Raise</button><button data-v="wave">Wave &amp; Lean</button><button data-v="typing">Seated Typing</button></div></div>
+  <div class="grp"><span class="lb">시점</span><div class="seg" data-k="view">
+    <button data-v="front">정면</button><button data-v="q34">3/4 원근</button><button data-v="side">측면</button></div></div>
+  <div class="grp"><span class="lb">배경</span><div class="seg" data-k="light">
+    <button data-v="0">Dark studio</button><button data-v="1">Light studio</button></div></div>
+  <div class="grp"><span class="lb">본 밀도</span><div class="seg" data-k="mode">
+    <button data-v="key">key 13</button><button data-v="full">full 손가락 포함</button></div></div>
+  <div class="grp"><span class="lb">보기</span><div class="seg" data-k="solo">
+    <button data-v="grid">2×2</button><button data-v="cur">현행</button><button data-v="a">A</button><button data-v="b">B</button><button data-v="c">C</button></div></div>
+</section>
+<section class="bar sl">
+  <span class="lb">A·B·C 라이브 조정</span>
+  <label>조인트 반경<input type="range" id="jr" min="3" max="9" step=".25" value="5.5"><output></output></label>
+  <label>본 두께<input type="range" id="bw" min="1.5" max="4.5" step=".1" value="2.6"><output></output></label>
+  <label>궤적 불투명도<input type="range" id="ta" min=".4" max="1" step=".05" value=".9"><output></output></label>
+  <label>고스트 알파<input type="range" id="ghost" min="0" max=".45" step=".01" value=".22"><output></output></label>
+  <button class="tgl on" id="legend">범례</button>
+  <button class="tgl" id="reset">초기화</button>
+  <span class="grow"></span>
+  <span class="note" id="clipnote"></span>
+</section>
+<main class="stage" id="stage"></main>
+<script src="./rig.js"></script>
+<script src="./render.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
