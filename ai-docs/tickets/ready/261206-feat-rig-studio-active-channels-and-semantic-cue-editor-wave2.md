@@ -7,8 +7,8 @@ related:
   261206-feat-companion-animgraph-montage-declarative-mixer: "sequencing only: its Phase 3 lets the state-machine simulator drive the Studio preview and also edits the Rig Studio preview/timeline/stage adapters; not a prerequisite"
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-completeness-reviewed: 481d862e626a164b
-sage-review-design-reviewed: 481d862e626a164b
+sage-review-completeness-reviewed: 38745b36d3f2ee15
+sage-review-design-reviewed: 38745b36d3f2ee15
 ---
 
 # Rig Studio View and Pose Feedback: Active-Channel Summary, Timeline Lanes, and Live Onion-Skin (Wave 2)
