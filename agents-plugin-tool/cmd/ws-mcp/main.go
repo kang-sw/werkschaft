@@ -12,6 +12,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslock"
 )
 
 var version = "0.55.4-dev"
@@ -22,6 +23,14 @@ func main() {
 	// one-shot product commands share the same core as daemon-hosted CLI.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "lock":
+			os.Exit(lockMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		case "lock-supervisor":
+			argv := os.Args[2:]
+			if len(argv) > 0 && argv[0] == "--" {
+				argv = argv[1:]
+			}
+			os.Exit(wslock.SupervisorMain(argv, os.Stdin, os.Stdout, os.Stderr))
 		case "holder":
 			os.Exit(holderMain(os.Args[2:], os.Stderr))
 		case "serve":
