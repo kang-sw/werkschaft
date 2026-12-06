@@ -94,6 +94,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/api/alerts/", d.handleUserAlertDismiss)
 	mux.HandleFunc("/internal/user-alert", d.handleInternalUserAlert)
 	d.registerCompanionPackRoutes(mux)
+	d.registerCatalogRoutes(mux)
 	d.registerExtensionRoutes(mux)
 	d.registerExtChatRoutes(mux)
 	d.registerExtensionIngressRoutes(mux)

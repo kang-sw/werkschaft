@@ -122,6 +122,9 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		return true
 	case lower == "/api/config" || strings.HasPrefix(lower, "/api/config/"):
 		return true
+	case lower == "/api/catalog" || strings.HasPrefix(lower, "/api/catalog/"):
+		// Catalog status and consent mutations are human-only dashboard controls.
+		return true
 	case lower == strings.TrimSuffix(pprofPrefix, "/") || strings.HasPrefix(lower, pprofPrefix):
 		return true
 	case lower == "/shutdown" || strings.HasPrefix(lower, "/shutdown/"):

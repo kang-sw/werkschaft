@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wscatalog"
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
@@ -345,6 +346,8 @@ type Daemon struct {
 	// Extension marketplace & ws-ext/v1 runtime host (extension_host.go).
 	extensions                  ExtensionStore
 	extLifecycleMu              sync.Mutex
+	catalogMu                   sync.Mutex
+	catalog                     atomic.Pointer[wscatalog.Resolver]
 	extTestBeforeLifecycleLock  func(op string)
 	extTestAfterLocalUnregister func(id string)
 	extTestBeforeEnableWait     func(id string)
