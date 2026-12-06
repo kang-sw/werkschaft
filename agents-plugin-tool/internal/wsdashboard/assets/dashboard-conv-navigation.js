@@ -149,7 +149,17 @@
     var topic = link.getAttribute("data-wb-topic"), target = link.getAttribute("data-wb-nav");
     if (!topic) { toast(wsT("js.whiteboard.jump.itemmissing")); return; }
     if (typeof icapsuleClose === "function" && pop && pop.contains(link)) icapsuleClose(false);
-    var tchipName = (link.getAttribute && link.getAttribute("data-tchip")) || (pendingKind === "capsule" && link.getAttribute("data-wsc-kind") === "topic-note" ? link.getAttribute("data-wsc-key") : "");
+    var tchipName = "";
+    if (link.getAttribute) {
+      tchipName = link.getAttribute("data-bpc-key") || link.getAttribute("data-tchip") || "";
+      if (!tchipName && pendingKind === "capsule" && link.getAttribute("data-wsc-kind") === "topic-note") {
+        try {
+          var capPayload = JSON.parse(link.getAttribute("data-wsc-payload") || "{}");
+          tchipName = (capPayload && capPayload.noteKey) || "";
+        } catch (err) {}
+        if (!tchipName) tchipName = link.getAttribute("data-wsc-key") || "";
+      }
+    }
     var keepSelectionFocus = pendingKind && isSelectionPendingNav(link);
     effectJump(topic, target, function (found, exact) {
       if (!found || !exact) { toast(wsT("js.whiteboard.jump.itemmissing")); return; }
