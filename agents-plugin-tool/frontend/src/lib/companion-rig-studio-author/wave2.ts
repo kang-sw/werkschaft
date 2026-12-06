@@ -3,9 +3,11 @@ import type { StudioAsset } from "./asset.ts";
 import type { CompiledClip } from "../companion-clip-v2/compile.ts";
 import type { GizmoSlot } from "./gizmo.ts";
 import type { StudioSelection } from "./selection-controller.ts";
-import { activeAt } from "./active-now.ts";
+import { activeAt, cueFocus } from "./active-now.ts";
+import type { ActiveFocus } from "./active-now.ts";
+import { mountActiveNowPanel } from "./active-now-panel.ts";
 import { isSnapFps, snapTime, stepFrame } from "./frame-snap.ts";
-import { projectLanes } from "./lanes.ts";
+import { projectLanes, stepSourceOf } from "./lanes.ts";
 import { studioText } from "./inspector.ts";
 import { mountWave2Timeline } from "./wave2-timeline.ts";
 
@@ -35,25 +37,32 @@ export function mountStudioWave2(S: StudioBridge, deps: StudioWave2Deps, doc: Do
   const duration = () => asset()?.duration ?? 0;
   let locks = "", locked = new Set<number>(), previousAsset: StudioAsset | null | undefined, previousClip: CompiledClip | undefined;
   const isLocked = (atS: number) => locked.has(atS);
-  const active = (tS = S.state.playTime) => {
+  const active = (tS = S.state.playTime, withLimb = false) => {
     const clip = compiled(), document = asset()?.document;
     return clip && document && !deps.simulatorActive() ? activeAt({ clip, document, tS,
-      readOnly: !!current()?.readOnly, isLocked, limb: limb() }) : null;
+      readOnly: !!current()?.readOnly, isLocked, ...(withLimb ? { limb: limb() } : {}) }) : null;
   };
-  const context = { ...deps, current, asset, compiled, limb, active, isLocked, fps, duration };
+  const context = { ...deps, current, asset, compiled, limb, active, isLocked, fps, duration, enabled, locks: () => locks };
   const snap = (tS: number, total: number) => enabled() ? snapTime(tS, fps(), total) : tS;
-  function jump(atS: number, step: number): void {
+  function focusAuthored(atS: number, step: number, focus?: ActiveFocus): void {
     deps.seek(atS); // Authored navigation deliberately bypasses the free-movement snap grid.
-    const document = asset()?.document;
-    const cue = document?.steps[step];
-    if (cue && (["ik", "look", "hips"].includes(String(cue[0])) ||
-      cue[0] === "prop" && Array.isArray(cue[2]) && cue[2][0] !== "detach")) {
-      deps.selectCue(step, "target"); S.evaluateCurrentPose(); S.author?.pose();
-    }
+    if (focus?.kind === "bone") deps.selectBone(focus.bone);
+    else if (focus?.kind === "cue") deps.selectCue(step, focus.slot);
+    if (focus) { S.evaluateCurrentPose(); S.author?.pose(); }
     time();
   }
+  function jump(atS: number, step: number): void {
+    // Use the projection's real-handle detection, including FK and prop-detach rules.
+    let focus: ActiveFocus | undefined;
+    for (const track of compiled()?.tracks.values() ?? []) for (const cue of track) {
+      if (stepSourceOf(cue)?.step === step) focus ??= cueFocus(cue, step);
+    }
+    focusAuthored(atS, step, focus);
+  }
   const timeline = root ? mountWave2Timeline(root, jump) : null;
+  const panel = mountActiveNowPanel(S, context, focusAuthored, doc);
   function time(): void {
+    panel?.time();
     if (!enabled() || !timeline) return;
     const t = S.state.playing ? snap(S.state.playTime, duration()) : S.state.playTime;
     const selection = deps.getSelection();
@@ -126,7 +135,7 @@ export function mountStudioWave2(S: StudioBridge, deps: StudioWave2Deps, doc: Do
   if (drawer) observer?.observe(drawer, { attributes: true, attributeFilter: ["data-drawer-mode"] });
   sync();
   return { context, sync, time, snapTime: snap, dispose() {
-    observer?.disconnect(); timeline?.dispose();
+    observer?.disconnect(); timeline?.dispose(); panel?.dispose();
     compactButton?.removeEventListener("click", toggleCompact); scopeButton?.removeEventListener("click", toggleScope);
   } };
 }

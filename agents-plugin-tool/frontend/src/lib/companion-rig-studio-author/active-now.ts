@@ -53,7 +53,7 @@ function cueDetail(cue: Cue): string {
   }
 }
 
-function cueFocus(cue: Cue, step: number): ActiveFocus | undefined {
+export function cueFocus(cue: Cue, step: number): ActiveFocus | undefined {
   if (cue.kind === "bone") return HUMANOID_BONES.includes(cue.name) ? { kind: "bone", bone: cue.name } : undefined;
   if (cue.kind === "ik" || cue.kind === "look" || cue.kind === "hips" ||
       cue.kind === "prop" && cue.placement.kind !== "detach") {
