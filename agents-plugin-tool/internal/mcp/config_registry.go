@@ -7,6 +7,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
@@ -615,6 +616,16 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		NoAgentVisible:        true,
 		RequiresLeadAuthority: wsconfig.GlobalOnly(wsconfig.ItemAgentGitSearchRoots),
 		ResolverBacked:        true,
+	},
+	{
+		Key:                   wslockremote.ProfilesConfigKey,
+		WriterTool:            "config.tune",
+		ResetTool:             "config.tune",
+		ValueFields:           []tuningField{{Name: "value", Description: "JSON object mapping profile names to SSH host, remote_root, and optional connection settings. Global-only."}},
+		NoAgentVisible:        true,
+		RequiresLeadAuthority: true,
+		ResolverBacked:        true,
+		Normalize:             func(value string) (string, error) { return value, wslockremote.ValidateProfilesJSON(value) },
 	},
 	{
 		Key:        wsconfig.ItemWerkEndpoints,
