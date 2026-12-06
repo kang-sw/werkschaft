@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2afea90ac49858cf
 sage-review-completeness-reviewed: 2afea90ac49858cf
+completed: 2026-12-06
 ---
 
 # Track 1: `.werkschaft/` Discovery Root, Common Package Manifest, and 3-Tier Trust Engine
@@ -114,3 +115,37 @@ Deliver the shared Go package(s) providing:
 4. **Performance & Verification:**
    - Memory-first cached discovery snapshot so interactive/turn paths incur zero repeated directory walks (`ai-docs/manuals/performance.md`).
    - Unit and integration tests covering precedence (`repo` > `user` > `legacy` > `bundled`), symlink/path-escape rejection including contributions escaping the bundle, composite-bundle highest-tier computation with Tier A/B entries still loading under an executable bundle, whole-declaration hash invalidation (including `url`, `headers`, `env` edits), repo-scope executable fail-closed default, `T0` coexistence with existing `extensions/` and `companions/` stores (legacy wsext consent accepted without re-prompt), `scenery-packs/` listing only (directories with `shader-pack.json`, no validation), daemon-wide kinds never loaded from `<repo>/.werkschaft` (import-candidate only), repo-scope `mcp/` refusal of in-root command/argv/env values and of root interpolation, neutral cwd, refusal identical across listing/grant/launch, consent grant/revoke refused without `TrustedWrite` and unreachable from agent tools, per-root snapshot drop when no live session uses the root, and one repo-scope receipt honored across linked worktrees of the same repository (git common dir) while an edited declaration in one worktree is refused, two consented hashes for one key coexisting, list-valued env elements checked individually, a declaration setting the reserved root variable refused, and the consent-status route reporting hash, refusal reason, and consent state.
+
+### Result (f64216bd3) - 2026-12-06
+
+Implemented the shared foundation in `agents-plugin-tool/internal/wscatalog` and integrated its local dashboard lifecycle and consent routes in `internal/wsdashboard`.
+
+- Discovery resolves session-bound kinds per root and daemon-wide kinds without a repo layer, retains conflicts, and reports repo daemon-wide contributions only as import candidates. Legacy directories, dynamically registered local extensions, bundled skills/playbooks, and marker-only `scenery-packs/` listings coexist with the new roots.
+- Optional `ws-package/v1` manifests validate kind-specific shapes and lexical/symlink containment. Effective bundle tier is computed; executable bundle membership does not gate Asset or Declarative contributions.
+- Whole-declaration canonical SHA-256 receipts preserve unknown fields, exact JSON numbers, multiple hashes and grant times. The sibling `trust-receipts.json` is a lazy Type 5 atomic store, refuses unsupported schemas, and keys repo consent by git common directory (normalized checkout path outside git).
+- Status, grant and prelaunch recheck declaration content and containment. Repo stdio admission checks command, arguments and individual environment-list elements, refuses root interpolation and the reserved root variable, and uses a daemon-owned neutral cwd. Prelaunch returns an admitted launch plan; Track 3 owns process wiring.
+- `/api/catalog` exposes sanitized hash/refusal/consent metadata for a live session or the global inventory. `/api/catalog/{consent,revoke,refresh}` require local `TrustedWrite`; consent mutations also require explicit consent and expected hash. The entire catalog prefix is inaccessible through `daemon.curl`.
+- Snapshots are immutable and memory-first, refreshed on explicit action and existing extension mutations; registration lifecycle retains live roots and drops the last departed root. Historical session requests cannot recreate an evicted root.
+
+Verification (final implementation `f64216bd3c2792edace21f53df468c4309939ddd`):
+
+- `env -u WS_MCP_NAMESPACE go test -short -race -count=1 -timeout=30m ./internal/wscatalog ./internal/wsdashboard ./internal/wstestutil` — PASS; complete output read (`wscatalog` 2.032s, `wsdashboard` 252.318s, `wstestutil` 26.194s). Covers the touched packages and the AST timer ratchet.
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...` — PASS for the full tooling module (exit 0).
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` — PASS. The pooled checkout initially lacked ignored generated inputs; generated the package assets and frontend bundles, leaving tracked authoring inputs unchanged.
+- All 19 touched Go files are LF-only and below 40,960 B (maximum 37,612 B); no added `time.Sleep`/`time.After` calls; `git diff --check a7098ffb5d482a835ecd7c2d8eb1e5bc78a657e7` — PASS.
+- `TestCatalogWarmInventoryFileOperationCount` — PASS: cold inventory 80 instrumented operation attempts, 100 warm inventories 0, fresh prelaunch 10. `EvalSymlinks` counts as one operation attempt rather than its internal system calls; this is macOS supporting evidence, not a native Windows AV latency measurement.
+
+Independent review:
+
+- One fresh `code-review-lite` pass over exact base `a7098ffb5d482a835ecd7c2d8eb1e5bc78a657e7` through `f64216bd3c2792edace21f53df468c4309939ddd`: clean, no Critical or Important findings; full artifact read.
+- Report: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/4198b804-01-findings.md`.
+
+Decisions:
+
+- Added `internal/wscatalog` as the shared package; the ticket intentionally left its Go package and route names open. Integration uses the existing dashboard session-index callback, avoiding duplicate MCP lifecycle wiring.
+- Configured-root aliases are normalized consistently while original declaration paths are retained for fresh symlink-retarget checks. Both bundle and allowed-root boundaries are rechecked before launch.
+- T0 is preserved: the new engine writes only its sibling receipt file; existing extension install/local receipt field matching and launchers remain unchanged. Tests verify that status reads accept legacy consent without modifying either legacy receipt store. Daemon-wide consumer migration and import remain Track 4 deliverables; profile MCP scope is unchanged.
+
+Unresolved: none.
+
+Omitted: native Windows runtime/AV latency measurements, live browser interaction and non-short browser suites were not run; this change adds no frontend surface. Track 2–4 consumer/import work remains excluded by the ticket's explicit scope. No merge, push, daemon restart or worktree release was performed.
