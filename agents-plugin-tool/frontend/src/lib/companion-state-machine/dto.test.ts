@@ -1,3 +1,4 @@
+import { SPAWN_PRESET_IDS } from "./spawn.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -55,7 +56,7 @@ test("buildContext copies only allowlisted, bounded fields", () => {
       clockMs: new Date(2026, 11, 2, 8, 15).getTime(), timeOfDay: "morning", hover: "rail",
     },
     messenger: { unreadCount: 3 },
-    catalog: { clips: ["wave_v2"], expressions: ["happy"], gestures: [] },
+    catalog: { clips: ["wave_v2"], expressions: ["happy"], gestures: [], stickers: [], particles: [...SPAWN_PRESET_IDS] },
     rngSeed: 123,
   });
   assert.equal(JSON.stringify(ctx).includes(SECRET), false);
@@ -92,7 +93,7 @@ test("buildContext defaults every field from empty or non-object input", () => {
     assert.equal(ctx.apiVersion, 1);
     assert.equal(ctx.ui.windowMode, "docked");
     assert.equal(ctx.lead.phase, "idle");
-    assert.deepEqual(ctx.catalog, { clips: [], expressions: [], gestures: [] });
+    assert.deepEqual(ctx.catalog, { clips: [], expressions: [], gestures: [], stickers: [], particles: [...SPAWN_PRESET_IDS] });
     assert.equal(ctx.rngSeed, 0);
   }
 });

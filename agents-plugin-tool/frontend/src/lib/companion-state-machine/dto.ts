@@ -1,3 +1,4 @@
+import { SPAWN_PRESET_IDS } from "./spawn.ts";
 // Allowlisted, redacted DTO builders for the companion state machine.
 //
 // Everything that crosses into a state-machine script is built here from
@@ -202,7 +203,7 @@ function buildSceneryContext(rawScenery: unknown): StateMachineContext["scenery"
  *   inactive, lastToolKind }, rail: { pendingApprovals, failures, completions,
  *   activeSessions }, ui: { composerTyping, scrollVelocity, windowMode,
  *   clockMs, hover }, messenger: { unreadCount }, catalog: { clips,
- *   expressions, gestures }, brain: { phase, runningSubagents, runningExecJobs },
+ *   expressions, gestures, stickers }, brain: { phase, runningSubagents, runningExecJobs },
  *   input: { voice: { active, stage, source, surface }, typing: { active,
  *   lastTypedMs, source, surface } }, rngSeed, relayTokens }.
  * relayTokens, when present, supplies lead.openAsks and rail.pendingApprovals.
@@ -263,6 +264,8 @@ export function buildContext(raw: unknown): StateMachineContext {
       clips: catalogList(own(catalog, "clips")),
       expressions: catalogList(own(catalog, "expressions")),
       gestures: catalogList(own(catalog, "gestures")),
+      stickers: catalogList(isRecord(own(catalog, "stickers")) ? Object.keys(own(catalog, "stickers") as Rec) : own(catalog, "stickers")),
+      particles: [...SPAWN_PRESET_IDS],
     },
     rngSeed: typeof seed === "number" && Number.isFinite(seed) ? Math.floor(Math.abs(seed)) % 4294967296 : 0,
     ...(brain ? { brain } : {}),
@@ -321,7 +324,7 @@ const FIELD_CHECKS: { [field: string]: FieldSpec } = {
   changed: { check: boolField, fallback: false },
   clip: { check: timingIdField, required: true },
   mark: { check: timingIdField, required: true },
-  timeSec: { check: secField, fallback: 0 },
+  timeSec: { check: value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 600 ? okv(Math.round(value * 1000) / 1000) : fail, required: true },
   dtMs: { check: msField, fallback: 0 },
 };
 

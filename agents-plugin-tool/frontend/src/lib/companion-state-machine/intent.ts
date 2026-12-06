@@ -6,6 +6,7 @@
 // typed but unusable (a malformed ID, an asset the pack catalog lacks, an
 // unknown key) only drop that field and add a warning.
 
+import { Violation, validateSpawns } from "./spawn.ts";
 import { QUIP_LIMIT, SCRIPT_PRIORITY_MAX, SCRIPT_PRIORITY_MIN } from "./types.ts";
 import type { CompanionIntent, CompanionIntentStep, CompanionProp, CompanionPropSpec, StateMachineContext } from "./types.ts";
 import { gazeId, isRecord, timingId } from "./dto.ts";
@@ -20,7 +21,7 @@ export const WARNINGS_MAX = 16;
 /** Priority given to a script intent that names none: the lowest script band. */
 export const SCRIPT_PRIORITY_DEFAULT = SCRIPT_PRIORITY_MIN;
 
-export type IntentCatalog = Pick<StateMachineContext["catalog"], "clips" | "expressions" | "gestures">;
+export type IntentCatalog = Pick<StateMachineContext["catalog"], "clips" | "expressions" | "gestures" | "stickers" | "particles">;
 
 export type IntentValidation =
   | { ok: true; intent: CompanionIntent | null; warnings: string[] }
@@ -54,10 +55,10 @@ export function shouldDropScriptIntent(state: { activity?: unknown; now?: unknow
 
 const BEAT_ID_FIELDS = ["pose", "expression", "gesture", "fx", "clip", "stage"] as const;
 const PROP_FIELDS = ["motion", "action", "from", "to"] as const;
-const INTENT_KEYS = new Set(["id", ...BEAT_ID_FIELDS, "gaze", "prop", "durationMs", "speech", "priority", "steps"]);
-const STEP_KEYS = new Set(["ms", ...BEAT_ID_FIELDS, "gaze", "prop"]);
+const INTENT_KEYS = new Set(["id", ...BEAT_ID_FIELDS, "gaze", "prop", "durationMs", "speech", "priority", "steps", "spawn"]);
+const STEP_KEYS = new Set(["ms", ...BEAT_ID_FIELDS, "gaze", "prop", "spawn"]);
 
-class Violation extends Error {}
+
 
 type Beat = Omit<CompanionIntentStep, "ms">;
 
@@ -141,6 +142,7 @@ function readBeat(raw: Rec, where: string, catalog: IntentCatalog, warn: (m: str
     const read = readProp(prop, where, warn);
     if (read !== undefined) beat.prop = read;
   }
+  if (raw["spawn"] !== undefined) beat.spawn = validateSpawns(raw["spawn"], catalog, warn, where + ".spawn");
   return beat;
 }
 
@@ -190,7 +192,7 @@ function validate(raw: unknown, catalog: IntentCatalog, warnings: string[]): Com
     if (out.length) intent.steps = out;
   }
   const visual = BEAT_ID_FIELDS.some(field => intent[field] !== undefined) ||
-    intent.gaze !== undefined || intent.prop !== undefined || intent.steps !== undefined;
+    intent.gaze !== undefined || intent.prop !== undefined || intent.steps !== undefined || !!intent.spawn?.length;
   if (!visual && !intent.speech) {
     warn("intent has nothing to show; ignored");
     return null;

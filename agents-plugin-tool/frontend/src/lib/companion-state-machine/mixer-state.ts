@@ -6,6 +6,7 @@
 // expression, bad gaze target, unknown fields, malformed ease, or section
 // paired with startSec/endSec) drop only that field or entry with a warning.
 
+import { Violation, validateSpawn } from "./spawn.ts";
 import { gazeId, isRecord, timingId } from "./dto.ts";
 import type { Rec } from "./dto.ts";
 import { WARNINGS_MAX } from "./intent.ts";
@@ -32,6 +33,8 @@ export const STD_MOTION_KEYS: ReadonlySet<string> = new Set([
 
 export type MixerCatalog = Pick<StateMachineContext["catalog"], "clips" | "expressions"> & {
   gestures?: readonly string[];
+  stickers?: string[];
+  particles?: string[];
 };
 
 export type MixerStateValidation =
@@ -45,7 +48,7 @@ const LAYER_KEYS = new Set([
 ]);
 const OVERLAY_KEYS = new Set(["id", ...LAYER_KEYS]);
 
-class Violation extends Error {}
+
 
 function makeWarner(warnings: string[]): (message: string) => void {
   let omitted = 1;
@@ -266,14 +269,9 @@ function validate(raw: unknown, catalog: MixerCatalog, warnings: string[]): Mixe
       const item = rawSpawns[i];
       const where = "mixer.spawns[" + i + "]";
       if (!isRecord(item)) throw new Violation(where + " must be an object");
-      const rawId = item["id"];
-      if (typeof rawId !== "string") throw new Violation(where + ".id must be a string");
       const seq = seqInt(item["seq"], where + ".seq");
-      if (!timingId(rawId)) {
-        warn(where + ".id is not a valid ID; spawn dropped");
-        continue;
-      }
-      spawns.push({ id: rawId, seq });
+      const spawn = validateSpawn(item, catalog, warn, where, true);
+      if (spawn) spawns.push({ ...spawn, seq });
     }
     state.spawns = spawns;
   }

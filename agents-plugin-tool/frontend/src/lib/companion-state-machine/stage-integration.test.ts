@@ -1,3 +1,4 @@
+import { SPAWN_PRESET_IDS } from "./spawn.ts";
 // Stage integration of the state machine: the classic runner's inject() and
 // the fire() wrapper in dashboard-companion-state-machine.js, loaded in a vm
 // beside the real scenario runner. The parity test drives the wrapped runner
@@ -448,7 +449,7 @@ test("the stage and Rig Studio build the intent catalog through one builder", ()
   assert.deepEqual(studioCatalog(clipCatalog, { expressionMap: { joy: {} } }, table),
     scriptCatalog({ clipCatalog, expressions: ["joy"] }, table));
   assert.deepEqual(scriptCatalog({ clipCatalog, expressions: ["joy"], gestures: ["bow"] }, table),
-    { clips: ["wave", "idle"], expressions: ["joy", "smirk"], gestures: ["bow", "nod"] });
+    { clips: ["wave", "idle"], expressions: ["joy", "smirk"], gestures: ["bow", "nod"], stickers: [], particles: [...SPAWN_PRESET_IDS] });
 });
 
 test("attach: no wrapping without a usable script or with the built-in engine preferred", () => {
