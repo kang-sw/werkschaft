@@ -165,6 +165,70 @@ test('shell presentation clips frame coordinates and ignores inactive, stale and
   ent.toastOverlap=false; bridge.yieldOverlay(ent); assert.equal(calls.at(-1)[1],false);
 });
 
+test('passive rail hover cards do not yield scenery, while interactive popovers do',async()=>{
+  const f=fixture(); f.publish(); await f.manager.ensureMounted(); f.resolveReady();
+  let cards = [{tag:'div',classes:['rpop','shp'],hidden:false}];
+  function matchesSimple(el, sel) {
+    let pos=0, tag=null, id=null, classes=[], attrs=[], negatives=[];
+    function invalid() {throw new SyntaxError('invalid selector: ' + sel);}
+    while (pos < sel.length) {
+      const ch=sel[pos];
+      if (/[a-zA-Z0-9_-]/.test(ch)) {
+        if (tag !== null) invalid();
+        const m=sel.slice(pos).match(/^[a-zA-Z0-9_-]+/);
+        tag=m[0].toLowerCase(); pos+=m[0].length;
+      } else if (ch === '#' || ch === '.') {
+        const m=sel.slice(pos+1).match(/^[a-zA-Z0-9_-]+/);
+        if (!m) invalid();
+        if (ch === '#') id=m[0]; else classes.push(m[0]);
+        pos+=m[0].length+1;
+      } else if (ch === '[') {
+        const end=sel.indexOf(']',pos+1);
+        if (end < 0) invalid();
+        const token=sel.slice(pos,end+1), m=token.match(/^\[([a-zA-Z0-9_-]+)(?:=(?:"([^"]*)"|'([^']*)'|([a-zA-Z0-9_.-]+)))?\]$/);
+        if (!m) invalid();
+        attrs.push({name:m[1],expected:m[2] ?? m[3] ?? m[4]}); pos=end+1;
+      } else if (sel.slice(pos,pos+5) === ':not(') {
+        let end=pos+5, depth=1;
+        while (end < sel.length && depth) {if (sel[end] === '(') depth++; else if (sel[end] === ')') depth--; end++;}
+        if (depth || end === pos+6) invalid();
+        negatives.push(sel.slice(pos+5,end-1)); pos=end;
+      } else invalid();
+    }
+    if (tag !== null && el.tag !== tag || id !== null && el.id !== id || classes.some(c=>!el.classes.includes(c))) return false;
+    if (attrs.some(({name,expected}) => {
+      const value=name === 'hidden' ? el.hidden : name === 'aria-modal' ? el.ariaModal : el[name];
+      const present=name === 'hidden' ? !!value : value !== undefined && value !== null;
+      return !present || expected !== undefined && String(value) !== expected;
+    })) return false;
+    return !negatives.some(n=>matchesSimple(el,n));
+  }
+  function matchesClause(el, clause) {
+    const parts=clause.trim().split(/\s+/);
+    parts.forEach(part=>matchesSimple(el,part));
+    return parts.length === 1 && matchesSimple(el,parts[0]);
+  }
+  f.doc.querySelector = selector => cards.find(el => selector.split(',').some(clause => matchesClause(el,clause))) || null;
+  f.win.WsSceneryManager = f.manager;
+  const ent={f:{rid:'r1'}};
+  const bridge=require('../assets/dashboard-scenery-manager.js').bindShell({
+    window:f.win, document:f.doc, current:()=>ent, t:k=>k, send:()=>{}
+  });
+  bridge.yieldOverlay(ent);
+  assert.equal(f.manager.diagnostics().portalYielded,false);
+  assert.equal(f.portal().hidden,false);
+  cards=[{tag:'div',classes:['rpop'],hidden:false}]; bridge.yieldOverlay(ent);
+  assert.equal(f.manager.diagnostics().portalYielded,true);
+  assert.equal(f.portal().hidden,true);
+  cards=[{tag:'div',classes:['rpop'],hidden:true}]; bridge.yieldOverlay(ent);
+  assert.equal(f.manager.diagnostics().portalYielded,false);
+  assert.equal(f.portal().hidden,false);
+  cards=[]; bridge.yieldOverlay(ent);
+  assert.equal(f.manager.diagnostics().portalYielded,false);
+  assert.equal(f.portal().hidden,false);
+  f.manager.dispose();
+});
+
 test('standalone launchers hand over one retained canvas within their own document',async()=>{
   const f=fixture({portal:false}), board=new El(), conv=new El();
   f.body.appendChild(board); f.body.appendChild(conv);

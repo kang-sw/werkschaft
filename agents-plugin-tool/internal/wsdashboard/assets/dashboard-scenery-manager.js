@@ -31,7 +31,7 @@
     }
     function shSceneryYield(ent) {
       if (!window.WsSceneryManager) return;
-      var local = !!doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), .rpop:not([hidden]), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim');
+      var local = !!doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), .rpop:not(.shp):not([hidden]), .rc-drawer:not([hidden]), .rc-scrim:not([hidden]), .rail-open .rscrim');
       window.WsSceneryManager.setOverlayYield(local || !!(ent && (ent.dim > 0 || ent.popover || ent.toastOverlap)));
     }
     if (window.MutationObserver) {
