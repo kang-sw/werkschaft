@@ -109,6 +109,7 @@ function makeEnv({ now = Date.UTC(2026, 10, 30, 12, 0), locale = 'en', innerWidt
     window, doc, top, button, observers, rafQueue, draws, ops,
     flushResize() { timers.filter(t => t.live && t.ms === 60).forEach(t => { t.live = false; t.fn(); }); },
     set(v) { payload = v; },
+    setNow(value) { now = value; },
     fireResize(w) { observers.forEach(o => { if (o.target) o.target.clientWidth = w; o.cb([]); }); },
     flushRaf() { while (rafQueue.length) { const r = rafQueue.shift(); if (!r.cancelled) r.fn(); } }
   };
@@ -311,6 +312,31 @@ test('heatmap metric, click pin, deduplicated pointer frames, and rolling cards'
   assert.equal(el.querySelector('.up-tv-c-tip').hidden, true);
 });
 
+test('heatmap current marker moves on hour and day refresh and survives local controls', async () => {
+  const start = new Date(2026, 10, 30, 22, 30).getTime();
+  const env = makeEnv({ now: start });
+  const pop = await open(env, [], tokenFixture(start));
+  modeButton(pop, 'heatmap').emit('click');
+  for (const clock of [start, start + 3600000, start + 7200000]) {
+    env.setNow(clock);
+    env.set({ entries: [], tokenMatrix: tokenFixture(clock) });
+    pop.el.querySelector('.up-refresh-btn').emit('click');
+    await flush();
+    const check = () => {
+      const cells = nodes(pop.el, '.up-tv-c-cell');
+      const marked = cells.filter(cell => cell.getAttribute('data-current') === 'true');
+      assert.equal(marked.length, 1);
+      assert.equal(marked[0].getAttribute('data-day'), '34');
+      assert.equal(marked[0].getAttribute('data-hour'), String(new Date(clock).getHours()));
+      assert.notEqual(marked[0].getAttribute('data-state'), 'uncovered');
+      assert.ok(cells.every(cell => cell === marked[0] || cell.getAttribute('data-current') === null));
+    };
+    check();
+    nodes(pop.el, '.up-tv-control').find(button => button.getAttribute('data-metric') === 'output').emit('click');
+    check();
+  }
+});
+
 test('local day and hour placement in UTC, half-hour timezones, and New York DST', async () => {
   const saved = process.env.TZ;
   try {
@@ -334,6 +360,9 @@ test('local day and hour placement in UTC, half-hour timezones, and New York DST
       assert.deepEqual(cells.filter(c => c.getAttribute('data-state') === 'used').map(c => +c.getAttribute('data-hour')), localHours, zone);
       assert.equal(cells[localHours.at(-1) + zeroOffset].getAttribute('data-state'), 'zero', zone);
       assert.equal(cells[uncovered].getAttribute('data-state'), 'uncovered', zone);
+      const marked = nodes(pop.el, '.up-tv-c-cell').filter(c => c.getAttribute('data-current') === 'true');
+      assert.equal(marked.length, 1, zone);
+      assert.equal(marked[0], cells[new Date(clock).getHours()], zone);
       assert.equal(pop.el.querySelector('.up-tv-c-pin-stats').title, '60', zone);
       assert.match(pop.el.querySelector('.up-tv-c-pin-stats').textContent, /3 turns/, zone);
       modeButton(pop, 'telemetry').emit('click');
