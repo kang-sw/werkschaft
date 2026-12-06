@@ -13,13 +13,13 @@ import (
 func registerFixtureAgentBackends(s *Server) {
 	// Real runner metadata, no process start. The extra backend exists only
 	// in this fixture's private config; production's builtin lead and worker
-	// profiles must all resolve.
+	// profiles must all resolve, including the full-access Werk default from 8881ce4cd.
 	s.agents = wsagent.NewRunner(wsagent.Options{Backends: map[string]wsagent.BackendRegistration{
 		wsagent.BackendClaude: {LeadProfile: wsagent.LeadProfileClaude, PermissionModes: wsagent.LeadPermissionModes},
 		wsagent.BackendPi:     {LeadProfile: wsagent.LeadProfilePi},
 		wsagent.BackendAgy:    {LeadProfile: wsagent.LeadProfileAgy, PermissionModes: wsagent.AgyPermissionModes},
 		wsagent.BackendCodex:  {LeadProfile: wsagent.LeadProfileCodex, PermissionModes: wsagent.CodexPermissionModes},
-		wsagent.BackendWerk:   {LeadProfile: wsagent.LeadProfileWerk},
+		wsagent.BackendWerk:   {LeadProfile: wsagent.LeadProfileWerk, PermissionModes: []string{"read-only", "workspace-write", "full-access"}},
 		wsagent.BackendPiRPC:  {LeadProfile: wsagent.LeadProfilePiRPC},
 		"fixture":             {LeadProfile: "fixture-lead", PermissionModes: []string{"review"}},
 	}})

@@ -33,7 +33,9 @@ func fixtureHelper(t *testing.T) (path, argsFile, pidFile string) {
 func readWhenWritten(t *testing.T, path string) string {
 	t.Helper()
 	var got string
-	wstestutil.Wait(t, "fixture file "+path, func() (bool, string) {
+	// Helper startup is scheduler-dependent on loaded CI runners. Keep the
+	// condition immediate, with a CI-scaled budget for process launch.
+	wstestutil.WaitFor(t, 15*time.Second, "fixture file "+path, func() (bool, string) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return false, err.Error()
@@ -50,6 +52,7 @@ func TestCaffeinateStartsAndReapsOneHelper(t *testing.T) {
 	path, argsFile, pidFile := fixtureHelper(t)
 	log := &syncBuffer{}
 	b := &caffeinate{path: path, pid: 4242, log: log}
+	t.Cleanup(func() { _ = b.Release() })
 	if err := b.Acquire(); err != nil {
 		t.Fatal(err)
 	}

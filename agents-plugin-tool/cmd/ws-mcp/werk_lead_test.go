@@ -72,6 +72,8 @@ func waitWerkLead(t *testing.T, r *wsagent.Runner, id string, timeout time.Durat
 	}
 }
 
+// Approval fixtures select workspace-write explicitly: 8881ce4cd changed new
+// ordinary Werk leads to full-access; cb7e45add keeps companion policy separate.
 func TestWerkHostedLeadProviders(t *testing.T) {
 	for _, tc := range []struct {
 		id         wscred.ProviderID
@@ -169,7 +171,7 @@ func TestWerkHostedLeadProviders(t *testing.T) {
 			if err != nil || len(models) != 2 {
 				t.Fatalf("expected both provider catalogs, got %d models: %v", len(models), err)
 			}
-			st, err := open.runner.CreateLead(wsagent.BackendWerk, f.root, wsagent.LeadOptions{Provider: string(tc.id), Model: "vendor/fixture", Effort: "high"})
+			st, err := open.runner.CreateLead(wsagent.BackendWerk, f.root, wsagent.LeadOptions{Provider: string(tc.id), Model: "vendor/fixture", Effort: "high", PermissionMode: "workspace-write"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -437,7 +439,7 @@ func TestWerkLeadApprovalHonorsLivePermissionAndCommitsOnce(t *testing.T) {
 		})
 	})
 	open := f.open(nil)
-	st, err := open.runner.CreateLead(wsagent.BackendWerk, f.root, wsagent.LeadOptions{Model: "vendor/fixture"})
+	st, err := open.runner.CreateLead(wsagent.BackendWerk, f.root, wsagent.LeadOptions{Model: "vendor/fixture", PermissionMode: "workspace-write"})
 	if err != nil {
 		t.Fatal(err)
 	}

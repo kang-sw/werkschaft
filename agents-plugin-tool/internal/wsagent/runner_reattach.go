@@ -124,8 +124,14 @@ func incompleteCensusCoversHolder(id string, hostPID int, inventory wsholder.Lis
 // scan.
 func (c *conv) reattach() {
 	if err := c.revalidateGrants(); err != nil {
-		c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), true })
-		return
+		if !c.record().Lead {
+			c.setStatus(func() { c.lastErr, c.wakeRefused = err.Error(), true })
+			return
+		}
+		// A corrupt selection still blocks launches and grant mutations. It
+		// cannot prevent observing an already-running lead: startLead attaches
+		// without applying a selection and State projects the current error.
+		fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin capability grants (advisory): %v\n", c.rec.ReplyID, err)
 	}
 	c.rearmGrantLaunch()
 	rec := c.record()
