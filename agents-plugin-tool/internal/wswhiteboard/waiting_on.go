@@ -141,11 +141,14 @@ func (s *State) openOwnerAsks() map[string]int {
 // cannot depend on whether a page is open. Ticket reads happen only for declared
 // ticket targets, once per distinct stem per evaluation.
 func (s *State) WaitingTopics(tickets TicketResolver) map[string]WaitingView {
+	return s.waitingTopicsFrom(tickets, s.TopicStates(), s.waitingDeclarations())
+}
+
+func (s *State) waitingTopicsFrom(tickets TicketResolver, states map[string]TopicStateView, declarations map[string]waitingDeclaration) map[string]WaitingView {
 	out := map[string]WaitingView{}
-	declarations := s.waitingDeclarations()
 	asks := s.openOwnerAsks()
 	seen := map[string]string{}
-	for topic, v := range s.TopicStates() {
+	for topic, v := range states {
 		if s.topicClosed(topic) || v.State == nil || v.State.Value != StateWaiting {
 			continue
 		}

@@ -219,15 +219,20 @@ func streamView(doc TopicDoc, closed bool, loc *time.Location, items []ItemView)
 	if loc == nil {
 		loc = time.Local
 	}
-	last, counts, names := map[string]int{}, map[string]int{}, map[string]string{}
-	for i, e := range doc.Entries {
-		if e.Kind == EntryPanel {
-			last[e.PanelID] = i
-			counts[e.PanelID]++
-			if e.PanelName != "" {
-				names[e.PanelID] = e.PanelName
+	facts := collectStreamFacts(doc)
+	for _, item := range items {
+		for _, e := range doc.Entries {
+			if renderableEntry(e) && historyTransition(EntryView{Entry: e}, item) {
+				facts.Transitions[item.ID] = e.ID
 			}
 		}
+	}
+	return streamViewFacts(doc, closed, loc, items, facts)
+}
+
+func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []ItemView, facts streamFacts) (latest []EntryView, stream EntryPage, older []EntryPage) {
+	if loc == nil {
+		loc = time.Local
 	}
 	viewOf := func(e Entry) EntryView {
 		v := EntryView{Entry: e}
@@ -250,46 +255,39 @@ func streamView(doc TopicDoc, closed bool, loc *time.Location, items []ItemView)
 		return v
 	}
 	var all []EntryView
-	prior := map[string]VersionRef{}
-	priorText := map[string]string{}
-	priorMockup := map[string]bool{}
-	for i, e := range doc.Entries {
+	for _, e := range doc.Entries {
 		if panelEvent(e) || staleReceipt(e) || internalRevisionMarker(e) {
 			continue
 		}
 		v := viewOf(e)
 		if e.Kind == EntryPanel {
-			v.Historical = last[e.PanelID] != i
-			v.Of, v.BoundName, v.Prior = counts[e.PanelID], names[e.PanelID], prior[e.PanelID]
-			v.Version = v.Prior.Version + 1
-			if !v.Historical && v.Prior.ID != "" && e.Mockup == nil && !priorMockup[e.PanelID] {
-				v.Diff = diffPanel(priorText[e.PanelID], e.Text)
+			m := facts.Versions[e.ID]
+			panel := facts.Panels[e.PanelID]
+			v.Historical = panel.Latest.ID != e.ID
+			v.Of, v.BoundName = panel.Count, panel.Name
+			v.Version = m.Version
+			v.Prior = versionRef(m.Prior, m.Version-1, loc)
+			v.Newest = versionRef(panel.Latest, panel.Count, loc)
+			if !v.Historical && m.Prior.ID != "" && e.Mockup == nil && !panel.PriorMockup {
+				v.Diff = diffPanel(panel.PriorText, e.Text)
 			}
-			priorText[e.PanelID] = e.Text
-			priorMockup[e.PanelID] = e.Mockup != nil
-			prior[e.PanelID] = VersionRef{ID: e.ID, Clock: v.Clock, Version: v.Version}
 			if !v.Historical {
 				latest = append(latest, v)
 			}
 		}
 		all = append(all, v)
 	}
-	for i := range all {
-		if all[i].Kind == EntryPanel {
-			all[i].Newest = prior[all[i].PanelID]
-		}
-	}
 	// Distinct latest panel versions, not the last three panel records.
 	expanded := map[string]bool{}
 	for i := max(0, len(latest)-3); i < len(latest); i++ {
 		expanded[latest[i].ID] = !closed
 	}
-	current, hasCurrent := doc.LatestAgent()
+	current, hasCurrent := facts.LatestAgent, facts.LatestAgent != nil
 	for i := range all {
 		all[i].Open = expanded[all[i].ID]
 		all[i].Current = hasCurrent && all[i].Kind == EntryAgent && all[i].ID == current.ID
 	}
-	all = projectHistoryItems(all, items)
+	all = projectHistoryItemsFacts(all, items, facts.Transitions)
 	page := func(entries []EntryView) EntryPage {
 		out := EntryPage{Count: len(entries)}
 		for _, entry := range entries {

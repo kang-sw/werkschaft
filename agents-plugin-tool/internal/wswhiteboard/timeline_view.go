@@ -97,13 +97,6 @@ func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *
 	if loc == nil {
 		loc = time.Local
 	}
-	clock := func(at string) string {
-		v, err := time.Parse(time.RFC3339Nano, at)
-		if err != nil {
-			return ""
-		}
-		return v.In(loc).Format("15:04")
-	}
 	byID := map[int]Item{}
 	for _, item := range items {
 		if item.Topic == t.Name {
@@ -115,28 +108,27 @@ func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *
 		all = append(all, timelineEntries(t.Older[i])...)
 	}
 	all = append(all, timelineEntries(t.Stream)...)
-	firstAsk, lastAnswer := map[int]string{}, map[int]string{}
-	comments := map[int]EntryView{}
-	changed := map[int]bool{}
-	createdAt := map[string][]int{}
-	for _, e := range all {
-		createdAt[e.ID] = timelineCreated(e, byID)
-		for _, id := range createdAt[e.ID] {
-			if firstAsk[id] == "" {
-				firstAsk[id] = e.ID
-			}
-		}
-		if e.OwnerAnswer() {
-			delete(comments, e.ItemID)
-			if e.CommentQuote() != "" {
-				comments[e.ItemID] = e
-			}
-			lastAnswer[e.ItemID] = e.ID
-		}
-		if e.Kind == EntryAgent || e.Kind == EntryPanel || e.ItemID > 0 || len(createdAt[e.ID]) > 0 {
-			changed[e.Seq] = true
+	facts := collectTimelineFacts(all, byID)
+	return timelineViewFacts(t, items, inputs, loc, held, facts)
+}
+
+func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, loc *time.Location, held map[int]bool, facts timelineFacts) ([]timelinePart, []askGroup) {
+	if loc == nil {
+		loc = time.Local
+	}
+	clock := func(at string) string { return displayClock(at, loc) }
+	byID := map[int]Item{}
+	for _, item := range items {
+		if item.Topic == t.Name {
+			byID[item.ID] = item
 		}
 	}
+	var all []EntryView
+	for i := len(t.Older) - 1; i >= 0; i-- {
+		all = append(all, timelineEntries(t.Older[i])...)
+	}
+	all = append(all, timelineEntries(t.Stream)...)
+	firstAsk, lastAnswer, comments, changed, createdAt := facts.FirstAsk, facts.LastAnswer, facts.Comments, facts.Changed, facts.CreatedAt
 	var rows []timelineRow
 	var asks []openAsk
 	anchors := map[string]bool{}
@@ -299,7 +291,7 @@ func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *
 			groups = append(groups, askGroup{Kind: kind})
 		}
 		if e, ok := comments[a.Item.ID]; ok && a.Reasked != "" {
-			a.PreviousID, a.PreviousQuote, a.PreviousClock = e.ID, e.CommentQuote(), clock(e.At)
+			a.PreviousID, a.PreviousQuote, a.PreviousClock = e.ID, EntryView{Entry: e}.CommentQuote(), clock(e.At)
 		}
 		g := &groups[len(groups)-1]
 		g.Asks = append(g.Asks, a)

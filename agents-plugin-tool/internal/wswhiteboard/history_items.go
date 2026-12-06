@@ -42,18 +42,30 @@ func historyTransition(e EntryView, item ItemView) bool {
 // store's existing item order. Their existing item-N DOM anchors, not made-up
 // event IDs, let paging/reload/navigation preserve that order too.
 func projectHistoryItems(all []EntryView, items []ItemView) []EntryView {
+	transitions := map[int]string{}
+	for _, item := range items {
+		for _, e := range all {
+			if historyTransition(e, item) {
+				transitions[item.ID] = e.ID
+			}
+		}
+	}
+	return projectHistoryItemsFacts(all, items, transitions)
+}
+
+func projectHistoryItemsFacts(all []EntryView, items []ItemView, transitions map[int]string) []EntryView {
 	var undated []EntryView
 	for i := range items {
 		item := &items[i]
 		at := -1
 		for j := range all {
-			if historyTransition(all[j], *item) {
+			if transitions[item.ID] == all[j].ID {
 				at = j
 			}
 		}
 		if at >= 0 {
 			all[at].Item = item
-		} else {
+		} else if transitions[item.ID] == "" {
 			undated = append(undated, EntryView{Entry: Entry{ID: fmt.Sprintf("item-%d", item.ID), Kind: "item"}, Item: item})
 		}
 	}

@@ -134,7 +134,10 @@ type AgentBadge struct {
 }
 
 func agentBadges(doc TopicDoc, resolver AgentResolver) []AgentBadge {
-	relations := topicAgentRelations(doc)
+	return agentBadgesFor(topicAgentRelations(doc), resolver)
+}
+
+func agentBadgesFor(relations map[string]string, resolver AgentResolver) []AgentBadge {
 	ids := make([]string, 0, len(relations))
 	for id := range relations {
 		ids = append(ids, id)
