@@ -221,3 +221,29 @@ test infrastructure and schema descriptions.
 ## Resolution (2026-12-06)
 
 Implemented and verified Phase 1; independent implementation and retry delta reviews CLEAN. Requested race, CLI, Windows vet and asset checks passed.
+
+#### Edition (1f5240f6a) - 2026-12-06
+
+Merged develop `0b6f2e5a955283f9714a1389de3947728e988a92` into the
+implementation branch at `1f5240f6a39f3a9b7b4e6a1611c4136c8181c16d`
+for semantic overlap reconciliation before landing. The merge preserves
+Computer Use dispatch alongside context-aware Git merge and worktree handlers
+and pooled-worktree whiteboard source handling.
+
+Regeneration of `tools_generated.go` produced no changes: merged declarations,
+catalog hash and generated schemas agree. The broader golden parity test found
+the existing `git.merge` golden descriptions still used the pre-retry wording;
+updated those four descriptions in `testdata/tools_golden.json`. Other tool
+entries, including Computer Use and whiteboard.update, remain intact. This
+supersedes the earlier Result's statement that no golden needed changes.
+
+Verification after reconciliation:
+- `go test -race -count=1 ./internal/mcp/toolgen/...`: PASS (1.836s).
+  The requested `internal/toolgen` path does not exist; this is the generator
+  package in this checkout.
+- Focused MCP race command covering Tools, ToolGen, ToolSchema, GitMerge,
+  TicketsMoveOccupiedRoot, WhiteboardUpdate and ComputerUse:
+  PASS (75.948s).
+- `GOOS=windows go vet ./internal/mcp/...`: PASS (exit 0).
+- Logs: `/private/tmp/261206-overlap-{toolgen,mcp,vet}.log`.
+- No push, merge into develop or worktree release.
