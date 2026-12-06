@@ -1,8 +1,8 @@
 package wswhiteboard
 
 // The board DB is the recovery side of the memory-first whiteboard store. It
-// is deliberately not wired to MCP callers here: BoardDB keeps one complete
-// State in memory and writes only row deltas to one held SQLite connection.
+// holds metadata and display summaries at open, loading complete history only
+// for callers that need it. Writes remain deltas on one held SQLite connection.
 
 import (
 	"context"
@@ -36,8 +36,10 @@ const (
 
 // BoardDBOptions supplies observability and deterministic test seams.
 type BoardDBOptions struct {
-	Logf          func(format string, args ...any)
-	Observe       func(stage string)
+	Logf    func(format string, args ...any)
+	Observe func(stage string)
+	// ObserveRows counts decoded entry rows, including bounded seeks and point reads.
+	ObserveRows   func(stage string, rows int)
 	Fault         func(stage string) error
 	OnLoadArchive func(dir string)
 	// OnMockupPrune runs after idle maintenance removed mockup bundles, outside
@@ -65,6 +67,14 @@ type BoardDB struct {
 
 	mu                 sync.Mutex
 	state              *State
+	full               bool
+	display            *boardDisplayCache
+	displayRead        atomic.Pointer[boardDisplayRead]
+	displayProjection  *BoardDisplayProjection
+	displayHeld        []int
+	entryLookup        *boardEntryLookup
+	entryIndex         map[string]EntryTarget
+	inputTopics        map[string]map[int][]inputHeader
 	generation         int
 	importedGeneration int
 	revisionSlot       int
@@ -118,6 +128,7 @@ type boardSentinel struct {
 }
 
 var boardDBSchema = []string{
+	boardDisplayDDL,
 	`CREATE TABLE IF NOT EXISTS board_meta (
 		id INTEGER PRIMARY KEY CHECK(id = 1),
 		schema_version INTEGER NOT NULL,
@@ -203,7 +214,7 @@ func OpenBoardDBLazy(dir string, legacy func() (*State, error), opts BoardDBOpti
 		if err != nil {
 			return nil, boardDBOpenError(path, err)
 		}
-		loadErr := board.load()
+		loadErr := board.openDisplayLocked()
 		if loadErr == nil {
 			if !sentinel {
 				board.finishSentinel()
@@ -411,6 +422,10 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 			_, err = tx.Exec(`INSERT INTO load_floors(generation,loaded_at) VALUES(1,?)`, initial.LoadedAt)
 		}
 		if err == nil {
+			b.display = buildBoardDisplay(initial, nil, nil)
+			err = writeBoardDisplay(tx, b.display, nil, rows.Dirs, 1)
+		}
+		if err == nil {
 			err = b.hit("transaction-before-commit")
 		}
 		if err == nil {
@@ -423,6 +438,7 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 			return err
 		}
 		b.state, b.generation, b.nextTopic, b.topicDirs = initial.clone(), 1, rows.NextTopic, rows.Dirs
+		b.full = true
 		b.setMockupIndexLocked(rows, bundleMap)
 		if err := b.writeSentinel(f); err != nil {
 			b.logf("whiteboard board DB %s: write migration sentinel: %v", dir, err)

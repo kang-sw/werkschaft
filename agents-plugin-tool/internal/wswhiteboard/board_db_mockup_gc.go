@@ -111,6 +111,9 @@ func (b *BoardDB) mockupVictimsLocked(now time.Time) ([]string, error) {
 	if len(b.mockups) == 0 || b.state == nil {
 		return nil, nil
 	}
+	if err := b.ensureFullLocked(); err != nil {
+		return nil, err
+	}
 	var cands []*mockupCandidate
 	for _, key := range folderKeys(b.state) {
 		doc := folderDoc(b.state, key)

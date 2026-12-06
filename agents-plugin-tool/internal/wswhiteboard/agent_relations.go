@@ -223,7 +223,11 @@ func (b *BoardDB) agentRelationsLocked() *agentRelationIndex {
 	}
 	index := &agentRelationIndex{topics: map[string]map[string]string{}, seen: map[string]map[string]bool{}}
 	for _, doc := range b.state.Topics {
-		for id, role := range topicAgentRelations(doc) {
+		relations := topicAgentRelations(doc)
+		if !b.full && b.display != nil {
+			relations = b.display.Topics[doc.Name].Facts.Agents
+		}
+		for id, role := range relations {
 			if index.topics[id] == nil {
 				index.topics[id] = map[string]string{}
 			}
@@ -258,6 +262,11 @@ func (b *BoardDB) RecordAgentLifecycle(a AgentEvent, now time.Time) error {
 	if b.closed {
 		return fmt.Errorf("whiteboard board DB is closed")
 	}
+	if err := b.ensureFullLocked(); err != nil {
+		return err
+	}
+	// A partial index contains links only, not lifecycle dedup evidence.
+	b.agentIndex = nil
 	index := b.agentRelationsLocked()
 	key := agentEventKey(a)
 	var topics []string

@@ -146,6 +146,9 @@ func (b *BoardDB) AuditSnapshot(topic string) ([]byte, uint64, error) {
 	if b.closed {
 		return nil, revision, ErrAuditBoardClosed
 	}
+	if err := b.ensureFullLocked(); err != nil {
+		return nil, revision, err
+	}
 	s := b.state
 	doc := auditDocument{Trust: auditTrust, Revision: revision, Mode: "full", Topics: []auditTopic{}}
 	focused := topic != ""

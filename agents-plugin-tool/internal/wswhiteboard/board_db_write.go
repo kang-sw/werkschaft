@@ -13,6 +13,10 @@ import (
 func (b *BoardDB) Snapshot() (*State, uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.ensureFullLocked(); err != nil {
+		b.logf("whiteboard snapshot: %v", err)
+		return nil, uint64(b.generation)
+	}
 	if b.state == nil {
 		return nil, uint64(b.generation)
 	}
@@ -29,6 +33,10 @@ func (b *BoardDB) Instance() uint64 { return b.instance }
 func (b *BoardDB) State() *State {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.ensureFullLocked(); err != nil {
+		b.logf("whiteboard state: %v", err)
+		return nil
+	}
 	if b.state == nil {
 		return nil
 	}
@@ -61,6 +69,9 @@ func (b *BoardDB) updateLocked(fn func(*State) error) error {
 }
 
 func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error)) error {
+	if err := b.ensureFullLocked(); err != nil {
+		return err
+	}
 	work := b.state.clone()
 	bundles, err := fn(work)
 	if err != nil {
@@ -81,6 +92,7 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	if err != nil {
 		return err
 	}
+	display := b.prepareDisplayLocked(work, beforeRows, afterRows)
 	bundleMap := mockupBundleMap(bundles)
 	if err := b.hit("transaction-begin"); err != nil {
 		return err
@@ -102,6 +114,9 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	if err := boardApplyHoldClears(tx, clearAllHolds, clearHoldIDs); err != nil {
 		return err
 	}
+	if err := writeBoardDisplay(tx, display, b.display, afterRows.Dirs, b.generation+1); err != nil {
+		return err
+	}
 	if err := b.hit("transaction-before-commit"); err != nil {
 		return err
 	}
@@ -121,7 +136,33 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	b.generation++
 	b.nextTopic = afterRows.NextTopic
 	b.topicDirs = afterRows.Dirs
+	if b.entryLookup != nil && b.entryLookup.full == nil {
+		b.entryLookup.full = entryTargets(b.state)
+	}
+	// A rename changes the point target's topic; keep old readers' map intact.
+	rename := false
+	for name, dir := range beforeRows.Dirs {
+		if afterRows.Dirs[name] != dir {
+			rename = true
+		}
+	}
+	if rename {
+		b.entryIndex = nil
+	} else if b.entryIndex != nil {
+		for _, doc := range work.Topics {
+			for i := len(doc.Entries) - 1; i >= 0; i-- {
+				e := doc.Entries[i]
+				if folderNumber(e.ID, "e") <= b.state.EntrySeq {
+					break
+				}
+				b.entryIndex[e.ID] = EntryTarget{doc.Name, e}
+			}
+		}
+	}
 	b.state = work.clone()
+	b.display, b.displayProjection = display, nil
+	b.displayRead.Store(nil)
+	b.inputTopics = display.inputTopics
 	for _, bundle := range insertedBundles {
 		b.mockups[bundle.EntryID] = bundle.SHA256
 		b.mockupRoots[bundle.EntryID] = bundle.RootFile
