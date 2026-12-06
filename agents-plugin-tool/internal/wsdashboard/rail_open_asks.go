@@ -22,17 +22,25 @@ type railAskContext struct {
 }
 
 func (c *entryFiles) railOpenAsks(s Session, dir string, contexts ...railAskContext) Session {
+	session, _ := c.railOpenAsksComplete(s, dir, contexts...)
+	return session
+}
+
+// railOpenAsksComplete also carries partial-fill retries to the shared rail
+// source, whose stamp must remain invalid until all inbox entries are read.
+func (c *entryFiles) railOpenAsksComplete(s Session, dir string, contexts ...railAskContext) (Session, bool) {
 	var context railAskContext
 	if len(contexts) > 0 {
 		context = contexts[0]
 	}
 	if s.OpenAskIDs == "" || c == nil {
-		return s
+		return s, true
 	}
 	c.railMu.Lock()
 	defer c.railMu.Unlock()
 	rev := wsinbox.Revision(dir)
 	cached, ok := c.railAnswers[s.ReplyID]
+	complete := true
 	if !ok || cached.revision != rev {
 		drained, dc, de := c.readDrainedComplete(s.ReplyID, dir)
 		held, hc, he := c.readHeldComplete(dir)
@@ -44,7 +52,8 @@ func (c *entryFiles) railOpenAsks(s Session, dir string, contexts ...railAskCont
 		}
 		// Partial fills render below but retry next sweep. A concurrent mutation
 		// leaves even a complete fill stale through the captured revision.
-		if dc && hc && cc && de == nil && he == nil && ce == nil {
+		complete = dc && hc && cc && de == nil && he == nil && ce == nil && rev == wsinbox.Revision(dir)
+		if complete {
 			c.railAnswers[s.ReplyID] = cached
 		}
 	}
@@ -72,5 +81,5 @@ func (c *entryFiles) railOpenAsks(s Session, dir string, contexts ...railAskCont
 	} else {
 		s.CountPolicy = max(0, min(s.CountPolicy, len(kept)))
 	}
-	return s
+	return s, complete
 }

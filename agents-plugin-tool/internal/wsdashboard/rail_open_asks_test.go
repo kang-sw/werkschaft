@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -241,5 +242,104 @@ func TestRailOpenAsksEmptyInboxCache(t *testing.T) {
 	c.railOpenAsks(s, dir)
 	if after := wsstate.FileIOCounters()["file_io_total"]; after != before {
 		t.Fatalf("empty inbox warm file ops: %d", after-before)
+	}
+}
+
+func TestRailOpenAsksPeriodicPartialRecovery(t *testing.T) {
+	for _, kind := range []string{"held", "drained", "claimed"} {
+		t.Run(kind, func(t *testing.T) {
+			now := time.Now()
+			stats := &streamStats{}
+			d := &Daemon{dir: t.TempDir(), log: io.Discard, stats: stats, broker: newBroker(stats), railMsgs: newRailMessages(), snapshots: &SnapshotCache{}, entryFiles: newEntryFiles(), workspaces: openWorkspaceStore(filepath.Join(t.TempDir(), "workspaces.json"))}
+			project := "/rail-inbox-retry-test"
+			if _, err := d.workspaces.add(project, false); err != nil {
+				t.Fatal(err)
+			}
+			d.broker.after = func(time.Duration, func()) {}
+			d.index = NewIndex(IndexOptions{Now: func() time.Time { return now }})
+			reg := Registration{ReplyID: "session", Project: project, Harness: "pi", HeartbeatAt: stampFor(now)}
+			d.index.sessions[reg.ReplyID] = &indexEntry{session: Session{Registration: reg, Rev: 1, HasBoard: true, OpenAskIDs: "1", CountPolicy: 1}}
+			d.snapshots.files.stat = func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
+			d.snapshots.load = func(string) (parsedSnapshot, error) {
+				return parsedSnapshot{snap: wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: reg.LastSeen().UnixMilli(), HeartbeatMs: 3600000}, docOK: true}, nil
+			}
+			inbox := sessionInbox(d.dir, reg.ReplyID)
+			name, _, err := wsinbox.Send(inbox, wsinbox.Entry{Chips: []wsinbox.Chip{{ID: "1", Answer: "ok"}}}, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			folder := inbox
+			switch kind {
+			case "drained":
+				if _, err := wsinbox.Drain(inbox); err != nil {
+					t.Fatal(err)
+				}
+				folder = wsinbox.DrainedDir(inbox)
+			case "claimed":
+				held, err := wsinbox.Held(inbox)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := wsinbox.ClaimInputs(inbox, held); err != nil {
+					t.Fatal(err)
+				}
+				folder = wsinbox.ClaimDir(inbox)
+			}
+			path := filepath.Join(folder, name)
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			pages := pageReader{dir: d.dir, index: d.index, snapshots: d.snapshots, entries: d.entryFiles, now: func() time.Time { return now }}
+			src := d.railSource(pages, "en", "")
+			cache := newPageCache(d.broker, stats)
+			cache.now = func() time.Time { return now }
+			cache.wait = func(delay time.Duration) { now = now.Add(delay) }
+			page := cache.acquire(src.key)
+			defer cache.release(src.key, page)
+			first, _ := cache.get(page, src, false)
+			if !strings.Contains(string(first.regions[regionRail].HTML), `data-asks="1"`) || !d.railInputs.retryPending() {
+				t.Fatal("partial render did not retain ask and retry state")
+			}
+			stableStamp, ok := pages.indexStamp()
+			if !ok {
+				t.Fatal("index stamp not valid")
+			}
+			if _, ok := src.stamp(refreshInputs{}); ok {
+				t.Fatal("partial rail stamp became reusable")
+			}
+			at, rev := d.broker.current(), wsinbox.Revision(inbox)
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			now = now.Add(sseRefreshInterval)
+			recovered, _ := cache.get(page, src, true)
+			if d.broker.current() != at || wsinbox.Revision(inbox) != rev {
+				t.Fatal("recovery required a wake or inbox mutation")
+			}
+			if current, ok := pages.indexStamp(); !ok || current != stableStamp {
+				t.Fatal("index stamp changed during recovery")
+			}
+			if d.railInputs.retryPending() || strings.Contains(string(recovered.regions[regionRail].HTML), `data-asks="1"`) || strings.Contains(string(recovered.regions[regionRail].HTML), `class="qbn"`) {
+				t.Fatal("periodic refresh did not recover partial inbox")
+			}
+			// Establish the successful stamp, then exercise ordinary refresh ticks.
+			now = now.Add(sseRefreshInterval)
+			cache.get(page, src, true)
+			if !page.stampOK {
+				t.Fatal("recovered stamp not reusable")
+			}
+			before := wsstate.FileIOCounters()["file_io_total"]
+			for i := 0; i < 3; i++ {
+				now = now.Add(sseRefreshInterval)
+				cache.get(page, src, true)
+			}
+			if after := wsstate.FileIOCounters()["file_io_total"]; after != before {
+				t.Fatalf("warm periodic refresh file ops: %d", after-before)
+			}
+		})
 	}
 }
