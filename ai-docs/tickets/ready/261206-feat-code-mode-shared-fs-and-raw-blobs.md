@@ -212,6 +212,27 @@ Deliver the foundational filesystem engine and raw-text API without yet changing
    - Unit tests in `internal/wsdo` and `internal/mcp` covering `blobs` + `ws.blob("KEY")` happy path, backticks/`${...}`/newlines lossless round-trip, missing-key throw, non-persistence across calls, and size-limit rejection.
    - TS SOT codegen check (`tools_generated.go` up to date) and `GOOS=windows go vet ./...`.
 
+### Result (7df0b11b5) - 2026-12-06
+
+Landed in `0ac3a1b9b..7df0b11b5` (four commits):
+
+- `1bb5f66c2`, `internal/wsfs`: a shared `.git` write guard rejects writes when a lexical or canonical (symlink-resolved) path component equals `.git`. The comparison is case-insensitive and applies under both `workdir-write` and `full`. Also adds per-edit `replace_all`, `expected_sha256` for `fs.edit` / `fs.write` (a conflict refuses the call and writes nothing; `fs.write` treats a missing target as a conflict), and `format:"json"` results for both tools. Covered by the new `wsfs/parity_test.go` and the updated `mcp/server_fs_write_test.go`.
+- `fdd9d2118`, `internal/mcp/server_fs.go`: `fs.read` JSON (`FSReadJSON`) returns lossless UTF-8 chunks with CRLF preserved. `max_bytes` defaults to 65536 and is clamped to [1, 262144]. A streaming single pass computes the full-file `sha256` and `total_lines`. An oversized line splits on a rune boundary and resumes with the absolute in-line `next_byte_offset`. `byte_offset` / `max_bytes` are refused in text mode. Invalid UTF-8, a file past the 64 MiB scan cap, or a `max_bytes` too small for the next rune is refused. `fs.list` JSON returns sorted entries with `is_dir`, `is_symlink`, and Lstat `size`. Tests: `server_fs_json_test.go`.
+- `3474b144d`: an in-process gitignore matcher (`fs_gitignore.go`, no git subprocess, nested `.gitignore` plus `.git/info/exclude`; `core.excludesFile` is not read). New `fs.glob`: sorted and paged (default limit 200, max 2000), uses Rig Studio pack-root confinement and the credential guard. Upgraded `fs.grep`: `mode`, `before` / `after`, `case_insensitive`, `literal`, `respect_gitignore` (default false), and `offset` / `limit` (default 100, max 1000); JSON match lines are cut at 4096 bytes. Legacy text output is unchanged. `fs.glob` is registered in every offered list: MCP read lists, dispatch, `RigStudioToolset` plus the `fs_glob` alias, `AgentWSTools`, Codex per-tool approvals, and the Werk `parallelMCP` set. Required sets (`CodexReadWSTools` / `cutoverReplacement`, `ChildSafeWSTools`, the wscompact fallback) are unchanged (Phase 2 owns the projection).
+- `7df0b11b5`, `internal/wsdo` and `do_tool.go`: optional `blobs` on `ws/do` and a read-only `ws.blob(key)`. Bounds are checked before step 1: ≤262144 bytes per blob, ≤1 MiB total, ≤64 entries, key ≤256 bytes. A literal missing key is a static diagnostic. A dynamic missing key or non-string key throws a catchable JS error. The getter makes no trace entry and costs no call budget. Catalog guidance covers ``String.raw`...` `` and `blobs`. The `do` description was shortened to stay within its 900-byte cap. Tests: `wsdo/blob_test.go`, `mcp/do_blob_test.go`.
+
+Decisions:
+- `fs.*` toolsot keeps the `): string` return type so `ws/do` never auto-injects `format:"json"` (T0). JSON is explicit opt-in, and `invokeDoTool` parses it when `format:"json"` is passed.
+- Test pins were updated intentionally: catalog count 166→167; per-FS schema byte budgets read 1800 / grep 2400 / glob 1600 (others stay at 1450); `tools_golden.json` regenerated.
+
+Verification:
+- `bash scripts/ci-test-shard.sh lite all` plus targeted reruns: every package passes except three tests that also fail without this branch's changes, so they are pre-existing:
+  - `internal/mcp`: `TestConfigRegisteredAgentProfile*` (builtin `agent.profile.lead-werk` sets `permission_mode` "full-access").
+  - `internal/wsagent`: `TestCommonCodeHasNoHarnessNameBranch` flags `internal/wsdashboard/plan_usage_insights.go`. The branch never touches that file; it was last changed by base commit `f71c413b0`.
+  - `internal/wsagent`: `TestPermissionAttachAdmissionAdvisories` times out at `permission_recovery_test.go:44`. It still fails with every branch-modified wsagent/werk/wsfs file restored to `0ac3a1b9b`.
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: exit 0, no output.
+- `go generate ./internal/mcp`: no diff (generated tools up to date).
+
 ### Phase 2: Cross-harness asymmetric `fs.*` exposure and `ws/do` inner mutation admission
 
 Depends on Phase 1 landing. Opens the upgraded `ws/fs.*` suite across all harnesses (Claude, Codex, AGY, Pi, Werk) with unified authorization and inner-call recording.
