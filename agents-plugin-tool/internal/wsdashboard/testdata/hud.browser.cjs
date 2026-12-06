@@ -142,9 +142,69 @@ async function checkKeyedRebuild(frame) {
   assert.equal(result.animationName, 'ws-ring-chase', 'restored ring runs stepped chase');
 }
 
+async function checkTierOverflow(b) {
+  for (const width of [1280, 420]) {
+    for (const theme of ['dark', 'light']) {
+      for (const state of ['failed', 'permission']) {
+        for (const both of [false, true]) {
+          const scenario = `depth-siblings&state=${state}&both=${both}`;
+          const { ctx, tab, frame, errors } = await openSession(b, scenario, { width, scheme: theme });
+          await chooseTheme(tab, frame, theme);
+          await frame.waitForFunction(expected => {
+            const pills = [...document.querySelectorAll('#agcompact .hud-overflow')];
+            return pills.length === expected && pills.every(p => p.textContent === '+123');
+          }, both ? 2 : 1);
+          await frame.evaluate(async () => {
+            await document.fonts.ready;
+            for (let phase = 0; phase < 4; phase++) await new Promise(requestAnimationFrame);
+          });
+          const geometry = await frame.evaluate(() => {
+            const buttons = ['left', 'right'].map(side => document.querySelector(`#agcompact .hud-node[data-id="boundary-${side}"]`));
+            const rect = e => e.getBoundingClientRect();
+            const disjoint = (a, b, halo = 0) => a.right + halo <= b.left || b.right + halo <= a.left || a.bottom + halo <= b.top || b.bottom + halo <= a.top;
+            const pills = buttons.map(btn => btn.parentElement.querySelector('.hud-overflow')).filter(Boolean);
+            const controls = buttons.flatMap(btn => [btn.querySelector('.hud-tier-insignia'), btn.querySelector('.hud-badge'), btn.parentElement.querySelector('.hud-close')]).filter(Boolean);
+            const clear = pills.every(pill => controls.every(control => disjoint(rect(pill), rect(control), 3)));
+            const siblingsClear = pills.length < 2 || disjoint(rect(pills[0]), rect(pills[1]), 3);
+            const clipped = [];
+            for (const pill of pills) {
+              const r = rect(pill);
+              for (let ancestor = pill.parentElement; ancestor; ancestor = ancestor.parentElement) {
+                const style = getComputedStyle(ancestor), a = rect(ancestor);
+                if ((/(auto|scroll|hidden|clip)/.test(style.overflowX) && (r.left - 1.5 < a.left || r.right + 1.5 > a.right)) ||
+                    (/(auto|scroll|hidden|clip)/.test(style.overflowY) && (r.top - 1.5 < a.top || r.bottom + 1.5 > a.bottom))) clipped.push(ancestor.className);
+              }
+              const strip = rect(document.querySelector('#agcompact .hud-tree-scroll'));
+              if (r.top < strip.top || r.bottom + 1.5 > strip.bottom) clipped.push('strip');
+            }
+            const medals = buttons.map(btn => {
+              const tile = rect(btn), m = rect(btn.querySelector('.hud-tier-insignia'));
+              return Math.abs(m.right - tile.right - 2) < .1 && Math.abs(m.bottom - tile.bottom - 2) < .1;
+            });
+            return { clear, siblingsClear, clipped, medals, badges:buttons.filter(btn => btn.querySelector('.hud-badge')).length,
+              gap:getComputedStyle(buttons[0].closest('.tree-kids')).gap };
+          });
+          assert(geometry.clear && geometry.siblingsClear && geometry.medals.every(Boolean), `${width}/${theme}/${state}/${both} overlap: ${JSON.stringify(geometry)}`);
+          assert.deepEqual(geometry.clipped, [], `${width}/${theme}/${state}/${both} clipping`);
+          assert.equal(geometry.badges, 2);
+          assert.equal(geometry.gap, width === 420 ? '5px' : '6px');
+          assert.deepEqual(errors, []);
+          await ctx.close();
+        }
+      }
+    }
+  }
+}
+
 (async () => {
   const b = await chromium.launch();
   try {
+    if (process.env.HUD_TIER_ONLY === '1') {
+      await checkTierOverflow(b);
+      console.log('HUD tier overflow browser acceptance ok: 16 server-published adjacent sibling scenarios');
+      return;
+    }
+
     // 1. Dark & Light themes + 12-agent 3-level geometry & computed-style checks
     for (const scheme of ['dark', 'light']) {
       const { ctx, tab, frame, errors } = await openSession(b, 'heavy', { width: 1280, scheme: scheme === 'dark' ? 'light' : 'dark' });
@@ -406,28 +466,7 @@ async function checkKeyedRebuild(frame) {
       await ctx.close();
     }
 
-    // 2. Depth-4 cap +2 overflow chip & narrow 420px spacing
-    {
-      const { ctx, tab, frame, errors } = await openSession(b, 'depth', { width: 420, scheme: 'dark' });
-      const narrow = await frame.evaluate(() => {
-        const roots = document.querySelector('#agcompact .hud-roots');
-        const kids = document.querySelector('#agcompact .tree-kids');
-        const ov = document.querySelector('#agcompact .hud-overflow');
-        const orect = ov.getBoundingClientRect();
-        return {
-          rootsGap: getComputedStyle(roots).gap,
-          kidsGap: getComputedStyle(kids).gap,
-          kidsTop: getComputedStyle(kids).paddingTop,
-          overflowText: ov.textContent,
-          overflowH: Math.round(orect.height),
-          nodeCount: document.querySelectorAll('#agcompact .hud-node').length
-        };
-      });
-      assert.deepEqual(narrow, { rootsGap: '7px', kidsGap: '5px', kidsTop: '9px', overflowText: '+2', overflowH: 12, nodeCount: 4 });
-      if (shots) await tab.screenshot({ path: `${shots}/narrow-depth4-dark.png` });
-      assert.deepEqual(errors, []);
-      await ctx.close();
-    }
+    await checkTierOverflow(b);
 
     // 3. Wide fan-out (14 direct) horizontal scroll inside #agisland
     {
