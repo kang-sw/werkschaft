@@ -543,7 +543,14 @@
       }
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
-      "registered_at": "2026-12-06T15:16:30Z"
+      "registered_at": "2026-12-06T15:16:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T20:19:19Z"
+      }
     },
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
