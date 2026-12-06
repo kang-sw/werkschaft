@@ -22,6 +22,7 @@
     let weatherUnsubscribe = null;
     let feedUnsubscribe = null, releasePack = null, packUnsubscribe = null;
     let pack = null, packSource = null, packFlight = null;
+    let overlay = null;
     let stageVisible = false;
     function stopWeather() {
       weatherUnsubscribe?.();
@@ -107,6 +108,8 @@
       resetStage();
       if (list) delete list.dataset.companionWindow;
       list = null;
+      overlay?.dispose();
+      overlay = null;
       bay?.remove();
       bay = canvas = preset = scrim = null;
       backend = "off";
@@ -142,9 +145,14 @@
       return { moved: listChanged, modeChanged };
     }
 
-    // Event plumbing is shared by feed errors and engine diagnostics; the Dev
-    // overlay attaches here when it is available.
-    function onPackEvent(_event) {}
+    // The bay is aria-hidden and click-through, so the status overlay is its
+    // next sibling: same slot rect, but reachable by pointer, keyboard and AT.
+    function placeOverlay() {
+      if (overlay && bay.nextSibling !== overlay.element) bay.after(overlay.element);
+    }
+
+    // Feed errors, engine diagnostics and thrown load errors all land here.
+    function onPackEvent(event) { overlay?.event(event); }
 
     function startPackLoad(feed, entry) {
       const flight = { entry: { ...entry }, result: null };
@@ -167,6 +175,7 @@
       if (!current()) return;
       if ("error" in result) { onPackEvent(result.error); fallback(true); return; }
       try {
+        overlay?.source(result.source);
         const outcome = await handle.setShaderPack(result.source);
         if (!current()) return;
         // null means the host queued the source until WebGL becomes visible.
@@ -228,10 +237,16 @@
         bay.setAttribute("aria-hidden", "true");
         canvas = doc.createElement("canvas");
         bay.append(canvas);
+        overlay = window.WsShaderPackOverlay?.create({
+          document: doc, className: "rail-companion-overlay", reload: () => stage?.clearQuarantine?.(),
+          quarantined: () => !!canvas?.__wsCompanionStageStats?.shaderPack?.quarantined
+        }) || null;
       }
+      overlay?.track(pack);
       // Move the node first, then tell the stage: setOptions({mode}) rebinds its
       // clip host against the bay's new parent.
       const placed = place(target, nextMode);
+      placeOverlay();
       if (placed.moved) stage?.bind(list);
       if (changed) {
         if (!TERRESTRIAL.has(preset)) stopWeather();

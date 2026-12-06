@@ -121,3 +121,41 @@ test('quarantine between transaction resolution and its promise callback cannot 
   finish(); f.engine({type:'quarantine'}); await flush();
   assert.equal(f.held, 0); assert.equal(f.leases.length, 0); f.manager.dispose();
 });
+function overlayStub(win) {
+  const log = {created: [], track: [], source: [], events: [], disposed: 0};
+  win.WsShaderPackOverlay = {create(options) {
+    const element = new Element('div');
+    log.created.push(options); log.element = element;
+    return {element, track: e => log.track.push(e && e.rev), source: s => log.source.push(s.rev),
+      event: e => log.events.push(e), dispose: () => { log.disposed++; }};
+  }};
+  return log;
+}
+test('the status overlay sits beside the aria-hidden background and receives identity, sources and every event kind', async () => {
+  const f = fixture(), log = overlayStub(f.win); let cleared = 0;
+  f.handle.clearQuarantine = () => { cleared++; };
+  f.resolve(f.entry('one')); await f.mount();
+  assert.equal(log.created.length, 1);
+  const overlayHost = log.element.parentNode, bg = f.mountOptions.host;
+  assert.equal(overlayHost.getAttribute('aria-hidden'), null);
+  assert.ok(overlayHost.className.includes('ws-scenery-overlay'));
+  assert.equal(bg.getAttribute('aria-hidden'), 'true');
+  assert.ok(overlayHost.parentNode && overlayHost.parentNode === bg.parentNode, 'local mode appends beside the background in the launcher host');
+  assert.equal(overlayHost.hidden, false, 'a live scene shows the overlay host');
+  assert.deepEqual(log.track, ['one']); assert.deepEqual(log.source, ['one']);
+  f.engine({type: 'error', id: 'meadow', layer: 'dev', rev: 'one', issues: []});
+  f.event('error', {id: 'meadow', file: 'out.glsl', message: 'bad'});
+  assert.deepEqual(log.events.map(e => e.type), ['error', 'error']);
+  assert.equal(log.events[1].event.file, 'out.glsl');
+  f.holdLoad(() => Promise.reject(new Error('transport')));
+  f.resolve(f.entry('two')); f.event('revision', {id: 'meadow'}); await flush();
+  assert.deepEqual(log.track, ['one', 'two']);
+  assert.equal(log.events.at(-1).message, 'transport');
+  log.created[0].reload(); assert.equal(cleared, 1);
+  assert.equal(log.created[0].quarantined(), false, 'an applied pack is drawing');
+  f.engine({type: 'quarantine', id: 'meadow', layer: 'dev', rev: 'one', reason: 'slow-frames'});
+  assert.equal(log.events.at(-1).type, 'quarantine');
+  assert.equal(log.created[0].quarantined(), true, 'a quarantined host hides its pack');
+  f.manager.dispose();
+  assert.equal(log.disposed, 1); assert.equal(overlayHost.parentNode.children.includes(overlayHost), false);
+});

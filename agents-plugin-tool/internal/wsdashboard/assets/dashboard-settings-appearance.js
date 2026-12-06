@@ -264,6 +264,7 @@
     if (window.WsSettingsAppearanceWeather) {
       entries = entries.concat(window.WsSettingsAppearanceWeather.searchEntries(tr));
     }
+    if (window.WsSettingsAppearanceShaderDev) entries = entries.concat(window.WsSettingsAppearanceShaderDev.searchEntries(tr));
     return entries;
   }
 
@@ -936,6 +937,7 @@
     var weather = window.WsSettingsAppearanceWeather ? window.WsSettingsAppearanceWeather.create(ctx) : null;
     root.append(localSection, messengerSlot);
     if (weather) root.append(weather.element);
+    if (window.WsSettingsAppearanceShaderDev) root.append(window.WsSettingsAppearanceShaderDev.create(ctx).element);
 
     function onDocumentPointerDown(ev) {
       if (!openArea) return;

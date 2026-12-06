@@ -22,7 +22,8 @@ export function createPackHost(state: Frame, fallback: (enabled: boolean) => voi
     if (event.type === "committed") {
       // A quarantine rebuild can commit the retained revision after a failed reload.
       if (source?.id === event.id && source.layer === event.layer && source.rev === event.rev) committed = source;
-      fallback(false);
+      // Quarantine survives a new load; only clearQuarantine lets the pack draw again.
+      if (!engine?.stats().quarantined) fallback(false);
     } else if (event.type === "quarantine" || event.type === "error" && !committed) fallback(true);
     changed(event);
     for (const listener of listeners) listener(event);
@@ -72,7 +73,9 @@ export function createPackHost(state: Frame, fallback: (enabled: boolean) => voi
       if (next) engine?.pose(next);
       else engine?.releasePose();
     },
-    clearQuarantine() { engine?.clearQuarantine(); fallback(false); },
+    // The rebuild is synchronous: success emits committed (which clears the fallback); a
+    // failure re-quarantines and only reports an error, so the fallback must stay.
+    clearQuarantine() { engine?.clearQuarantine(); },
     onContextLost() { engine?.onContextLost(); },
     onContextRestored() { engine?.onContextRestored(); },
     dispose() {

@@ -54,8 +54,29 @@
     var active = true, swapping = false, yielded = false, ready = false, lost = false, failed = false, dead = false;
     var pendingFocus = null;
     var mountedGroundId = "meadow", feedUnsubscribe = null, packUnsubscribe = null, releasePack = null;
-    var packGeneration = 0, packKey, appliedPack = null;
+    var packGeneration = 0, packKey, appliedPack = null, overlay = null, overlayHost = null;
     function keyOf(entry) { return entry ? entry.id + ":" + entry.layer + ":" + entry.rev : null; }
+    // Pack status overlay: a sibling of the aria-hidden background, never inside it.
+    function ensureOverlay() {
+      if (overlay || !W || !W.WsShaderPackOverlay) return;
+      overlayHost = element("div", "ws-scenery-overlay");
+      overlay = W.WsShaderPackOverlay.create({window:W, document:D,
+        reload:function () { if (handle && handle.clearQuarantine) handle.clearQuarantine(); },
+        // The host hides a quarantined pack from its stats; after a commit that means still quarantined.
+        quarantined:function () { return !!handle && !handle.getStats().pack; }});
+      overlayHost.appendChild(overlay.element);
+    }
+    function dropOverlay() {
+      if (overlay) overlay.dispose();
+      if (overlayHost && overlayHost.remove) overlayHost.remove();
+      overlay = overlayHost = null;
+    }
+    function placeOverlay(live) {
+      if (!overlayHost) return;
+      var parent = shellPortal ? surface : selected && selected.host;
+      if (parent && overlayHost.parentNode !== parent) parent.appendChild(overlayHost);
+      if (overlayHost.hidden !== !live) overlayHost.hidden = !live;
+    }
     function releaseApplied() { if (releasePack) releasePack(); releasePack = null; }
     function stopPacks() {
       packGeneration++; packKey = undefined;
@@ -66,17 +87,21 @@
       if (!handle || !engaged()) { if (feedUnsubscribe) stopPacks(); return; }
       var feed = W && W.WsShaderPackFeed;
       if (!feed) return;
+      ensureOverlay();
       if (!packUnsubscribe) packUnsubscribe = handle.onShaderPackEvent(function (event) {
         if (event.type === "committed" || event.type === "error" || event.type === "quarantine") appliedPack = keyOf(handle.getStats().pack);
         if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
         if (!appliedPack) releaseApplied();
+        if (overlay) overlay.event(event);
       });
       if (!feedUnsubscribe) feedUnsubscribe = feed.subscribe(function (event) {
         if (event.type === "catalog" || event.type === "revision" && event.event.id === mountedGroundId) syncPacks();
+        else if (event.type === "error" && overlay) overlay.event(event);
       });
       if (appliedPack && !releasePack) releasePack = feed.acquire();
       var entry = feed.resolve("gallery", mountedGroundId);
       if (entry === undefined) return;
+      if (overlay) overlay.track(entry);
       var key = keyOf(entry);
       if (key === packKey) return;
       packKey = key;
@@ -88,13 +113,18 @@
       } else if (key !== appliedPack) {
         // Copy the identity: the feed mutates catalog entries on revision events.
         Promise.resolve(feed.load(Object.assign({}, entry))).then(function (source) {
-          if (current()) return mounted.setShaderPack(source);
+          if (!current()) return;
+          if (overlay) overlay.source(source);
+          return mounted.setShaderPack(source);
         }).then(function (outcome) {
           if (!current() || !outcome || !outcome.ok) return;
           appliedPack = keyOf(mounted.getStats().pack);
           if (appliedPack && engaged() && !releasePack) releasePack = feed.acquire();
           if (!appliedPack) releaseApplied();
-        }).catch(function () { /* Transport failure keeps the committed revision or safe scene. */ });
+        }).catch(function (error) {
+          // Transport failure keeps the committed revision or safe scene.
+          if (current() && overlay) overlay.event(error);
+        });
       }
     }
     var contextCreations = 0, mountCount = 0, generation = 0, lastNotice = "", coldSpan = null, stats = null;
@@ -200,6 +230,7 @@
         else if (localParent && localParent.children) localParent.children.splice(localParent.children.indexOf(bg), 1);
       }
       portal = surface = wrap = bg = localParent = null;
+      dropOverlay();
     }
     function fail(reason) {
       failed = true; ready = false; lost = false; generation++; finishSpan();
@@ -292,6 +323,7 @@
         if (want) handle.setActive(true);
       }
       syncPacks();
+      placeOverlay(live);
       if (shellPortal) { mirror(); if (portal) portal.hidden = !live; }
       else if (bg) {
         // Reattaching a launcher clears its host while retaining this renderer.

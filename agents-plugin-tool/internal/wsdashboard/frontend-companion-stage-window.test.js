@@ -10,7 +10,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer, weatherFeed, shaderFeed } = {}) {
+function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer, weatherFeed, shaderFeed, overlay } = {}) {
   let windowMode = "bottom";
   let preset = "off", tod = "auto", quality = "balanced", view = "", paints = 0, contexts = 0, runtimes = 0;
   const imports = [], mounts = [], lighting = [];
@@ -20,6 +20,8 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
       tag, ownerDocument: doc, children: [], dataset: {}, clientWidth: 240, clientHeight: 280,
       style: { getPropertyValue: () => "280px" }, setAttribute() {},
       append(child) { child.remove(); this.children.push(child); child.parent = this; },
+      after(next) { next.remove(); const siblings = this.parent.children; siblings.splice(siblings.indexOf(this) + 1, 0, next); next.parent = this.parent; },
+      get nextSibling() { return this.parent ? this.parent.children[this.parent.children.indexOf(this) + 1] ?? null : null; },
       remove() {
         if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
         this.parent = null;
@@ -65,14 +67,14 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
     vrmExprInternals: { loadVrmRuntime: async () => { runtimes++; return { THREE }; } }
   };
   vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-stage-window.js", "utf8"), {
-    window: { WsCompanion: C, wsCompanionStageWindow: "legacy", wsCompanionSceneModules: urls, WsWeatherFeed: weatherFeed, WsShaderPackFeed: shaderFeed },
+    window: { WsCompanion: C, wsCompanionStageWindow: "legacy", wsCompanionSceneModules: urls, WsWeatherFeed: weatherFeed, WsShaderPackFeed: shaderFeed, WsShaderPackOverlay: overlay },
     MutationObserver: class { observe() {} disconnect() {} }
   });
   const stage = C.stageWindow(rail, () => preset, () => false, () => {}, {
     windowMode: () => windowMode, tod: () => tod, quality: () => quality, view: () => view, setLighting: snap => lighting.push(snap)
   });
   return {
-    stage, rail, list, imports, mounts, lighting, THREE,
+    stage, rail, list, imports, mounts, lighting, THREE, doc,
     mode(next) { windowMode = next; stage.sync(); },
     select(next) { preset = next; stage.sync(); },
     options(t, q, v = view) { tod = t; quality = q; view = v; stage.sync(); },
@@ -497,6 +499,7 @@ function mockShaderFeed() {
       return { ...entry, manifest: { passes: [{ type: "ws-sky" }] }, text: {}, images: {} };
     },
     publish(next) { entries = next; for (const fn of listeners) fn({ type: "catalog" }); },
+    emit(event) { for (const fn of listeners) fn(event); },
     revision(rev) { entries[0].rev = rev; for (const fn of listeners) fn({ type: "revision", event: entries[0] }); },
     get count() { return listeners.size; }, get subscriptions() { return subscriptions; },
     get resolves() { return resolves; }, get acquired() { return acquired; }, loads
@@ -691,4 +694,82 @@ test("a failed reload keeps the committed pack weather and canvas", async () => 
   assert.equal(weather.count(), 1);
   assert.equal(f.stage.debugState().pack.rev, "r1");
   f.stage.dispose();
+});
+
+function overlayStub() {
+  const log = { created: [], track: [], source: [], events: [], disposed: 0, element: null };
+  return { log, api: { create(options) {
+    const element = options.document.createElement("overlay");
+    log.created.push(options); log.element = element;
+    return { element, track: id => log.track.push(id && `${id.id}:${id.layer}:${id.rev}`), source: s => log.source.push(s.rev),
+      event: e => log.events.push(e), dispose() { log.disposed++; element.remove(); } };
+  } } };
+}
+
+test("the pack status overlay follows the aria-hidden bay as its sibling and receives every pack event", async () => {
+  const feed = mockShaderFeed(), { log, api } = overlayStub();
+  feed.publish([packEntry("midwater", "r1", "dev")]);
+  const f = fixture({ shaderFeed: feed, overlay: api });
+  f.select("midwater"); await flush();
+  const bay = f.list.children[0], handle = f.mounts[0].handle;
+  assert.equal(log.created.length, 1);
+  assert.equal(log.created[0].className, "rail-companion-overlay");
+  assert.equal(bay.nextSibling, log.element, "bottom mode keeps the overlay right after the bay in #rlist");
+  assert.equal(bay.children.includes(log.element), false, "never inside the aria-hidden bay");
+  assert.deepEqual(log.track, ["midwater:dev:r1"]);
+  assert.deepEqual(log.source, ["r1"]);
+  for (const fn of handle.packListeners) fn({ type: "error", id: "midwater", layer: "dev", rev: "r1", issues: [] });
+  feed.emit({ type: "error", event: { id: "midwater", file: "out.glsl", message: "bad" } });
+  assert.deepEqual(log.events.map(e => e.type), ["error", "error"]);
+  assert.equal(log.events[1].event.file, "out.glsl");
+  let cleared = 0;
+  handle.clearQuarantine = () => { cleared++; };
+  log.created[0].reload();
+  assert.equal(cleared, 1, "the banner reload clears the mounted stage's quarantine");
+  assert.equal(log.created[0].quarantined(), false);
+  f.canvas.__wsCompanionStageStats = { shaderPack: { quarantined: true } };
+  assert.equal(log.created[0].quarantined(), true);
+  feed.revision("r2"); await flush();
+  assert.deepEqual(log.track, ["midwater:dev:r1", "midwater:dev:r2"]);
+  assert.deepEqual(log.source, ["r1", "r2"]);
+  f.select("off"); await flush();
+  assert.equal(log.disposed, 1);
+  assert.equal(f.list.children.length, 0, "unmount removes the overlay with the bay");
+  f.stage.dispose();
+});
+
+test("pinned window modes move the overlay with the bay onto the session panel and back", async () => {
+  const feed = mockShaderFeed(), { log, api } = overlayStub();
+  feed.publish([packEntry("midwater")]);
+  const f = fixture({ shaderFeed: feed, overlay: api });
+  const panel = f.doc.createElement("panel");
+  panel.append(f.list);
+  f.list.closest = selector => selector === ".rail-session-panel" ? panel : null;
+  f.select("midwater"); await flush();
+  const bay = f.list.children[0];
+  for (const mode of ["scene-front", "menu-slot", "menu-full"]) {
+    f.mode(mode);
+    assert.equal(bay.parent, panel, mode);
+    assert.equal(bay.nextSibling, log.element, `${mode} keeps the overlay right after the bay`);
+  }
+  f.mode("bottom");
+  assert.equal(bay.parent, f.list);
+  assert.equal(bay.nextSibling, log.element);
+  assert.equal(panel.children.includes(log.element), false);
+  f.stage.dispose();
+});
+
+test("a pack load failure reaches the overlay and a pack change re-tracks the identity", async () => {
+  const feed = mockShaderFeed(), { log, api } = overlayStub();
+  feed.publish([packEntry("midwater", "r1", "dev"), packEntry("ocean", "r1", "dev")]);
+  const failure = new Error("transport");
+  feed.load = async () => { throw failure; };
+  const f = fixture({ shaderFeed: feed, overlay: api });
+  f.select("midwater"); await flush();
+  assert.equal(log.events.at(-1), failure);
+  assert.deepEqual(log.source, [], "a source that never loaded is not recorded");
+  f.select("ocean"); await flush();
+  assert.deepEqual(log.track, ["midwater:dev:r1", "ocean:dev:r1"]);
+  f.stage.dispose();
+  assert.equal(log.disposed, 1);
 });
