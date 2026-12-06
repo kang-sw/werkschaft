@@ -22,10 +22,15 @@ export interface GizmoTransform {
   readonly rotation: Quat;
   /** rel's relativeScale, default 1. Offset vectors are unscaled. */
   readonly scale?: number;
+  /** Sampled world rotation of the cue's oriented frame at drag start
+   * (prop transform.rotation / ik rotation, identity when absent). Required for rotation edits. */
+  readonly orientation?: Quat;
 }
 export type GizmoEdit =
   | { readonly kind: "world-delta"; readonly delta: Vec3 }
-  | { readonly kind: "direction"; readonly yaw: number; readonly pitch: number };
+  | { readonly kind: "direction"; readonly yaw: number; readonly pitch: number }
+  /** Absolute desired world rotation of the cue's oriented frame (the rotate handle's quaternion). */
+  | { readonly kind: "rotation"; readonly rotation: Quat };
 export type GizmoResult =
   | { readonly ok: true; readonly document: ClipV2Document }
   | { readonly ok: false; readonly document: ClipV2Document; readonly error: string };

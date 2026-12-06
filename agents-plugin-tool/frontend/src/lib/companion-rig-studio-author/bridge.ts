@@ -5,9 +5,24 @@ import type { CameraView, CameraState, HumanoidFramingPoints } from "./camera-pr
 import type { StudioSaveScope } from "./save.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
-import type { GizmoBinding, GizmoEdit, GizmoTransform } from "./gizmo.ts";
+import type { GizmoBinding, GizmoEdit, GizmoSlot, GizmoTransform } from "./gizmo.ts";
+import type { TransformMode, TransformSpace } from "./selection-controller.ts";
 
 export type DrawerMode = "timeline-v2" | "timeline-v1" | "calibration" | "sm";
+
+/** Stage presentation of the active V2 cue handle, derived from the Selection SoT. */
+export interface AuthorGizmoView {
+  /** Already clamped to the target's capability; the stage never overrides it. */
+  readonly transformMode: TransformMode;
+  readonly space: TransformSpace;
+  /** Attach TransformControls only when the effective mode is editable for this target. */
+  readonly editable: boolean;
+}
+
+/** User viewport picks only; programmatic stage calls never emit. */
+export type StageGizmoPick =
+  | { readonly kind: "cue"; readonly slot: GizmoSlot }
+  | { readonly kind: "bone"; readonly bone: string };
 
 export interface StudioSelectOptions {
   fromSimulator?: boolean;
@@ -129,7 +144,13 @@ export interface StudioBridge {
     getCameraState?(): CameraState;
     getHumanoidFramingPoints?(): HumanoidFramingPoints;
 
-    setAuthorGizmo(binding: GizmoBinding | null, target?: unknown): void;
+    /** `view` carries the Selection SoT's clamped mode; TransformControls attaches only when view.editable. */
+    setAuthorGizmo(binding: GizmoBinding | null, target?: unknown, view?: AuthorGizmoView): void;
+    /** H: hides gizmo/helper rendering and picking without changing selection. */
+    setHelpersVisible?(on: boolean): void;
+    isHelpersVisible?(): boolean;
+    /** F: re-centers the orbit pivot on the attached handle or selected bone; false when nothing is selected. */
+    focusSelection?(): boolean;
     getAuthorBasis(binding: GizmoBinding): GizmoTransform | undefined;
     getAuthorEdit(): GizmoEdit | undefined;
     setCalibration?(cal: StudioCalibration): void;
@@ -181,6 +202,8 @@ export interface StudioWorkspace {
   release(): void;
   gizmoState(dragging: boolean): void;
   gizmoMove(): void;
+  /** Classic onGizmoSelect bridge: a user pick of a cue handle or bone marker in the viewport. */
+  gizmoSelect?(pick: StageGizmoPick): void;
   assertIdle(): void;
   saveSettled(item: StudioItem, rev?: string): void;
   saved(key: string): void;
