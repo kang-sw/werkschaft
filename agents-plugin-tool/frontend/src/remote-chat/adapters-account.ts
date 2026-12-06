@@ -8,7 +8,14 @@ export interface AccountSubject {
   kind: "host" | "device";
   approver: boolean;
   status: "active" | "inactive" | "revoked";
+  /** Newest roster log seq this key appended; absent on older daemons. */
+  last_appended_seq?: number;
 }
+
+export interface MigrationDevice { device_id: string; label: string; slot_id: string; }
+/** Present only while a per-host relay is kept alongside the account relay. */
+export interface AccountMigration { legacy_relay_url: string; unmoved: MigrationDevice[]; window_open: boolean; }
+export interface LegacyRelayDeleteResult { deleted: boolean; removed_devices: MigrationDevice[]; }
 
 export interface SharedDeployView {
   job_id: string;
@@ -32,6 +39,8 @@ export interface AccountStatusView {
   subjects: AccountSubject[];
   auth_lost: boolean;
   last_error: string;
+  head_seq?: number;
+  migration?: AccountMigration;
 }
 
 export interface AccountStatusResponse extends AccountStatusView { shared_deploy: SharedDeployView; }
@@ -87,6 +96,13 @@ export class LocalAccountAPI {
   }
   sync(signal?: AbortSignal): Promise<AccountStatusView> { return this.request("serve/account/sync", "POST", {}, signal); }
   leave(force: boolean, signal?: AbortSignal): Promise<AccountLeaveResult> { return this.request("serve/account/leave", "POST", { force }, signal); }
+  /** Upgrade from a per-host relay: starts the normal enrollment on the account relay. */
+  move(relay_url: string, host_label = "", signal?: AbortSignal): Promise<AccountStatusView> {
+    return this.request("serve/account/move", "POST", { relay_url, ...(host_label ? { host_label } : {}) }, signal);
+  }
+  deleteLegacyRelay(signal?: AbortSignal): Promise<LegacyRelayDeleteResult> {
+    return this.request("serve/account/legacy-relay/delete", "POST", { confirm: true }, signal);
+  }
   deleteSharedWorker(confirm: string, signal?: AbortSignal): Promise<{ deleted: boolean }> {
     return this.request("serve/account/delete-shared-worker", "POST", { confirm }, signal);
   }

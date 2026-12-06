@@ -253,6 +253,7 @@ export function createServe(root: HTMLElement, options: MountOptions, t: Transla
   }
   function applyServeStatus(status: ServeStatusView) {
     serveState = status; account?.setHostId(status.host_id);
+    account?.setPerHost(status.transport_kind !== "local_only" && !!status.relay_url && status.has_host_token);
     if (!originDirty) origin.value = status.pwa_origin_override || "";
     setText(effective, t("현재 PWA 주소") + ": " + (status.pwa_origin || DEFAULT_PWA_ORIGIN));
     if (typeof status.can_verify_only === "boolean") canVerifyOnly = status.can_verify_only;

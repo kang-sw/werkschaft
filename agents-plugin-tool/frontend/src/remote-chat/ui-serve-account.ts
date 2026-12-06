@@ -1,6 +1,7 @@
 import { RemoteRequestError } from "./adapters.ts";
 import type { AccountEnrollmentView, AccountLeaveResult, AccountStatusView, AccountSubject, LocalAccountAPI, SharedDeployView } from "./adapters-account.ts";
 import { createSubjectList, formatApproverError } from "./ui-account-subjects.ts";
+import { createMoveSection } from "./ui-serve-account-move.ts";
 import { button, el, field, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { formatRemoteError } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
@@ -137,10 +138,10 @@ export function createAccountSection(deps: AccountSectionDeps) {
   const idLine = el(doc, "p", "rc-acct-kv"); const relayLine = el(doc, "p", "rc-acct-kv");
   const authLost = el(doc, "p", "rc-acct-banner", t("이 PC의 인증이 릴레이에서 거부되었습니다. 연결이 끊겼을 수 있습니다. 승인된 서버에서 상태를 확인하세요.")); authLost.setAttribute("role", "alert");
   const lastError = el(doc, "p", "rc-acct-last-error");
-  // The dashboard has no roster log, so a compromised revoke starts without a default since.
+  // The daemon reports each key's newest appended seq; an older daemon omits it and the user types one.
   const subjectList = createSubjectList({ doc, t, run, formatError: (cause) => formatApproverError(cause, t, formatAccountError), onChanged: () => refresh(),
     actions: {
-      defaultSince: async () => undefined,
+      defaultSince: async (key) => { const seq = view?.subjects?.find((s) => s.ed25519_pub === key)?.last_appended_seq; return typeof seq === "number" ? seq : undefined; },
       preview: async (key, mode, since) => (await api.affected(key, mode, since, signal)).subjects ?? [],
       revoke: async (key, mode, since) => { apply(await api.revoke(key, mode, since, signal)); },
       recertify: async (key) => { apply(await api.recertify(key, signal)); },
@@ -240,7 +241,12 @@ export function createAccountSection(deps: AccountSectionDeps) {
   }, () => confirmInput.value.trim() === SHARED_WORKER_NAME && !deployRunning());
   confirmInput.addEventListener("input", syncDisabled);
   danger.append(confirmInput, deleteBtn);
-  element.append(card, approvals, danger);
+  // --- upgrade from a per-host relay ---
+  let perHost = false;
+  const move = createMoveSection({ doc, t, api, signal, run, formatError: (cause) => formatAccountError(cause, t),
+    onMoved: (next) => { apply(next); run(async () => { try { await refresh(); } catch { /* shown by the next poll */ } }); },
+    onDeleted: async () => { await refresh(); deps.onChange?.(); } });
+  element.append(card, move.offer, move.card, approvals, danger);
 
   // --- rendering ---
   let hostId = "";
@@ -262,6 +268,7 @@ export function createAccountSection(deps: AccountSectionDeps) {
     }
     const own = ownApprover();
     subjectList.update(state === "member" ? view?.subjects ?? [] : [], !!own, own?.ed25519_pub);
+    move.update(view, perHost);
     approvals.hidden = state !== "member"; danger.hidden = state === "enrolling";
     empty.hidden = enrollmentsDenied || enrollments.length > 0; denied.hidden = !enrollmentsDenied;
     reconcileKeyedChildren(list, enrollmentsDenied ? [] : enrollments, (e) => e.enrollment_id, makeRow, (node, e) => {
@@ -355,9 +362,11 @@ export function createAccountSection(deps: AccountSectionDeps) {
     /** Member status for the pairing card; undefined until the account status loads. */
     view: () => view,
     setHostId(id: string) { if (id !== hostId) { hostId = id; if (!destroyed) render(); } },
+    /** True while this host talks to a per-host relay; gates the "Move to account relay" offer. */
+    setPerHost(value: boolean) { if (value !== perHost) { perHost = value; if (!destroyed) render(); } },
     locksLegacy: () => view?.state === "member" || view?.state === "enrolling",
     deployRunning,
     setVisible(value: boolean) { visible = value; schedule(); },
-    destroy() { destroyed = true; subjectList.destroy(); schedule(); },
+    destroy() { destroyed = true; subjectList.destroy(); move.destroy(); schedule(); },
   };
 }
