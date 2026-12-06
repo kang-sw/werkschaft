@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,7 +210,15 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 		home := t.TempDir()
 		h.runner.Close()
 		h.config.ExplicitHome = home
-		h.config.SlotAuthPreflight = nil
+		h.config.SlotAuthPreflight = func(backend, dir string) error {
+			if backend == BackendClaude {
+				return errors.New("claude_slot_unauthenticated")
+			}
+			if backend == BackendAgy || wscred.SlotAuthReady(backend, dir) {
+				return nil
+			}
+			return errors.New("slot_unauthenticated")
+		}
 		builtin := BuiltinBackendRegistrations()
 		for _, backend := range []string{BackendClaude, BackendCodex} {
 			reg := builtin[backend]
@@ -218,7 +227,7 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 			h.config.Backends[backend] = reg
 		}
 		h.start()
-		// Claude has no .credentials.json in home/.claude; Codex has valid auth.json.
+		// Explicit auth rejection skips CLI-managed Claude; Codex has valid auth.json.
 		writeCodexAuth(filepath.Join(home, ".codex"))
 		caller.RootLeadHarness = BackendClaude
 
@@ -233,7 +242,15 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 		home := t.TempDir()
 		h.runner.Close()
 		h.config.ExplicitHome = home
-		h.config.SlotAuthPreflight = nil
+		h.config.SlotAuthPreflight = func(backend, dir string) error {
+			if backend == BackendClaude {
+				return errors.New("claude_slot_unauthenticated")
+			}
+			if backend == BackendAgy || wscred.SlotAuthReady(backend, dir) {
+				return nil
+			}
+			return errors.New("slot_unauthenticated")
+		}
 		builtin := BuiltinBackendRegistrations()
 		for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy} {
 			reg := builtin[backend]
@@ -242,7 +259,7 @@ func TestWebResearchRoutingSkipsUnauthenticatedNativeHarness(t *testing.T) {
 			h.config.Backends[backend] = reg
 		}
 		h.start()
-		// Neither Claude nor Codex has credentials in home; Agy uses keychain default slot.
+		// Claude is explicitly rejected and Codex has no credentials; Agy uses keychain auth.
 		got, err := h.runner.ResolveWebResearchTarget(caller, "", AgentPlaybookRef{Stem: WebResearchPlaybookStem})
 		if err != nil || got.Harness != BackendAgy {
 			t.Fatalf("expected fallback to agy, got=%+v err=%v", got, err)

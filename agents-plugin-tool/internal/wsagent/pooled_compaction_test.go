@@ -228,7 +228,7 @@ func TestPooledSummaryAttemptChain(t *testing.T) {
 	}{
 		{"phase1_timeout", summaryPoolResult{err: ErrResponseStartTimeout}},
 		{"phase2_timeout", summaryPoolResult{err: ErrInferenceTimeout}},
-		{"start_failed", summaryPoolResult{err: ErrEphemeralStartFailed}},
+		{"start_failed", summaryPoolResult{err: ephemeralStartError{fmt.Errorf("secret-token\ntranscript: %w", errors.New("claude_slot_unauthenticated"))}}},
 		{"invalid_json", summaryPoolResult{err: ErrInvalidJSONResponse}},
 		{"schema_violation", summaryPoolResult{err: ErrSchemaViolation}},
 		{"turn_failed", summaryPoolResult{err: errors.New("turn failed")}},
@@ -290,6 +290,12 @@ func TestPooledSummaryAttemptChain(t *testing.T) {
 					class = "rejected_summary"
 				}
 				assertSummaryLog(t, log, id, "primary", class)
+				if class == "start_failed" {
+					assertSummaryLog(t, log, id, "primary", "start_failed reason=claude_slot_unauthenticated")
+					if strings.Contains(log.String(), "secret-token") || strings.Contains(log.String(), "transcript:") {
+						t.Fatal("failure log leaked raw error")
+					}
+				}
 				assertSummaryLog(t, log, id, "fallback", "attempted")
 				outcome, result := "mechanical", "turn_failed"
 				if fallbackOK {
@@ -662,5 +668,24 @@ func TestPooledSummaryIncrementalMergeNoFallbackOnEmptyOrClearAll(t *testing.T) 
 				}
 			}
 		})
+	}
+}
+
+func TestPooledSummaryFailureDetailSanitized(t *testing.T) {
+	for _, class := range []string{"start_failed", "turn_failed"} {
+		for _, tc := range []struct {
+			err    error
+			reason string
+		}{
+			{errors.New(strings.Repeat("secret\n", 1000)), "unclassified_error"},
+			{fmt.Errorf("token: %w", errors.New("claude_slot_auth_corrupt")), "claude_slot_auth_corrupt"},
+			{context.DeadlineExceeded, "deadline_exceeded"},
+			{context.Canceled, "canceled"},
+		} {
+			got := pooledSummaryFailureDetail(class, tc.err)
+			if got != class+" reason="+tc.reason || len(got) > 100 || strings.ContainsAny(got, "\r\n") {
+				t.Fatalf("unsafe diagnostic: %q", got)
+			}
+		}
 	}
 }

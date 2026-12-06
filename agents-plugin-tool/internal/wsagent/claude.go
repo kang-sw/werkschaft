@@ -52,7 +52,9 @@ func (b ClaudeBackend) registration() (string, BackendRegistration) {
 			// at GradeUnsupported for user/mail steering), reports session
 			// state, and its exec cutover is opt-in.
 			WorkerSessionState: true,
-			ExecOptIn:          ExecOptIn{Key: wsconfig.ItemClaudeExecCutoverEnabled, Label: "Claude"},
+			// The default CLI owns authentication, including the unsuffixed macOS Keychain item.
+			DefaultSlotUsesKeychain: true,
+			ExecOptIn:               ExecOptIn{Key: wsconfig.ItemClaudeExecCutoverEnabled, Label: "Claude"},
 		},
 		// --disallowedTools claudeNativeProcessTools, verified on 2.1.330
 		// (testdata/claude-2.1.330-native-process-tools.jsonl).
