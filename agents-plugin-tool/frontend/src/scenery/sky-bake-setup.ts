@@ -62,20 +62,17 @@ const rotAz = (v:number[],a:number) => {const c=Math.cos(a),s=Math.sin(a);return
       if (u.uVeil!) gl.uniform4fv(u.uVeil!, c.veil);
       if (u.uVeilY!) gl.uniform1f(u.uVeilY!, c.veilY);
       if (u.uBank!) gl.uniform1f(u.uBank!, P.bank * tr.bankScale * lerp(0.55, 1.35, smoothstep(0.15, 0.90, snap.coverage)));
-    } else if (i === 2 || i === 3) {
+    } else if (i === 3) {
       const cfg = PUFF_LAYERS[i]!;
       const prog = ctx.res!.puff, u = prog.u;
       const P = setCommon(prog, unit, snap, q);
-      const pOff = i === 2 ? sOff.puff2 : sOff.puff3;
+      const pOff = sOff.puff3;
       const effCov = clamp(snap.coverage * cfg.cov * lerp(0.88, 1.30, tr.coalesce), 0, 1);
       if (u.uLocal!) gl.uniform4f(u.uLocal!, snap.base, P.puffRadius, P.aspect, effCov);
       if (u.uAlphaScale!) gl.uniform1f(u.uAlphaScale!, 1);
-      if (u.uRings!) gl.uniform4fv(u.uRings!, cfg.ringData!);
-      if (u.uRingCount!) gl.uniform1i(u.uRingCount!, cfg.rings.length);
       if (u.uField!) gl.uniform4f(u.uField!, cfg.fs, cfg.seed[0]! + pOff[0]!, cfg.seed[1]! + pOff[1]!, cfg.slice);
       if (u.uSunW!) gl.uniform3fv(u.uSunW!, snap.sunW);
-      if (u.uTheta!) gl.uniform1f(u.uTheta!, snap.theta);
-      if (u.uSunScale!) gl.uniform1f(u.uSunScale!, i === 3 ? P.nearSun : 1);
+      if (u.uSculpt) gl.uniform1f(u.uSculpt, smoothstep(0.50, 0.95, snap.coverage));
     } else if (i === 0) {
       const prog = ctx.res!.cirrus, u = prog.u;
       const P = setCommon(prog, unit, snap, q);

@@ -465,7 +465,7 @@ test("cloud allocates only four cirrus targets; ground scenes allocate five laye
     const e = sky.update(1)!;
     assert.equal(e.profileId, "rail-compact");
     assert.deepEqual(e.enabledLayers, preset === "cloud" ? ["cirrus"] : ["cirrus", "hero", "bank", "near", "shadow"]);
-    assert.equal(fake.live.get("Framebuffer")?.size, preset === "cloud" ? 4 : 20);
+    assert.equal(fake.live.get("Framebuffer")?.size, preset === "cloud" ? 4 : 16);
     assert.equal(sky.getPrecipCount(), 900);
     assert.equal(e.seed, 817);
     assert.equal(e.precipType, 2);
