@@ -8,6 +8,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [base, packID] = process.argv.slice(2);
 const RID = 'alpha01';
+const SETTINGS_DIAG = process.env.WS_STAGE_SETTINGS_DIAG === '1';
 
 // Endpoints this fixture does not serve (no Brain, tracker or support
 // catalog, no remote bridge); their 404s (503 bridge_unavailable for the
@@ -17,6 +18,87 @@ const ABSENT = new Map([
   ['/api/remote/sessions', 503],
 ]);
 const absentConsole = (path, text) => ABSENT.has(path) && text.includes(String(ABSENT.get(path)));
+
+function createSettingsDiag(page) {
+  const diag = { responses: [], console: [], pageerrors: [], requestsFailed: [] };
+  page.on('pageerror', error => diag.pageerrors.push(String(error && error.stack || error)));
+  page.on('console', message => {
+    if (message.type() === 'error' || message.type() === 'warning') {
+      diag.console.push({ type: message.type(), url: message.location().url || '', text: message.text() });
+    }
+  });
+  page.on('requestfailed', req => {
+    diag.requestsFailed.push({ url: req.url(), method: req.method(), failure: req.failure()?.errorText || '' });
+  });
+  page.on('response', async response => {
+    try {
+      const u = new URL(response.url());
+      const p = u.pathname;
+      const isSettingsOrApi = p === '/settings' || p.startsWith('/api/config') || p === '/api/companion/packs';
+      if (!isSettingsOrApi && response.status() < 400) return;
+      let body = '';
+      const ct = (response.headers()['content-type'] || '').toLowerCase();
+      if (ct.includes('json') || response.status() >= 400 || p.startsWith('/api/config') || p === '/api/companion/packs') {
+        body = (await response.text().catch(() => '')).slice(0, 3000);
+      }
+      diag.responses.push({ status: response.status(), url: u.pathname + u.search, contentType: ct, body });
+    } catch (_) { /* ignore detached response */ }
+  });
+  return diag;
+}
+
+async function captureSettingsDiag(page, diag) {
+  const outer = await page.evaluate(() => {
+    const dlg = document.querySelector('#workflow-settings');
+    const iframe = document.querySelector('#workflow-settings #workflow-settings-card > iframe');
+    const anyIframe = document.querySelector('#workflow-settings iframe') || document.querySelector('iframe');
+    return {
+      url: location.href,
+      readyState: document.readyState,
+      dialogExists: !!dlg,
+      dialogOpen: !!(dlg && dlg.hasAttribute('open')),
+      dialogHTML: dlg ? dlg.outerHTML.slice(0, 600) : '',
+      iframeSrc: iframe ? iframe.getAttribute('src') : null,
+      anyIframeSrc: anyIframe ? anyIframe.getAttribute('src') : null,
+      bodyText: (document.body?.innerText || '').slice(0, 600),
+    };
+  }).catch(err => ({ error: String(err) }));
+  const frames = page.frames().map(f => ({ name: f.name(), url: f.url() }));
+  const targetFrame = page.frames().find(f => f !== page.mainFrame() && f.url().includes('/settings'))
+    || (await page.locator('#workflow-settings #workflow-settings-card > iframe').elementHandle().then(h => h && h.contentFrame()).catch(() => null));
+  let inner = null;
+  if (targetFrame) {
+    inner = await targetFrame.evaluate(wantPack => {
+      const rows = Array.from(document.querySelectorAll('[data-companion-pack-row]')).map(el => ({
+        id: el.getAttribute('data-companion-pack-row'),
+        text: (el.innerText || '').trim().slice(0, 200),
+        hasScriptBadge: !!el.querySelector('[data-companion-pack-script]'),
+      }));
+      const panels = Array.from(document.querySelectorAll('[data-section], [data-companion-group], [data-companion-avatar-hero], [data-companion-pack-list], [data-companion-pack-empty], .cs-feedback, [role="alert"]')).map(el => ({
+        tag: el.tagName,
+        cls: el.className,
+        attrs: Object.fromEntries(Array.from(el.attributes).filter(a => a.name.startsWith('data-') || a.name === 'id' || a.name === 'role' || a.name === 'hidden').map(a => [a.name, a.value])),
+        text: (el.innerText || '').trim().slice(0, 200),
+      }));
+      const shared = window.WsSettingsCompanionShared?.state;
+      return {
+        url: location.href,
+        readyState: document.readyState,
+        wantPack,
+        rows,
+        panels: panels.slice(0, 40),
+        sharedState: shared ? {
+          catalogLoading: shared.catalogLoading,
+          catalogError: shared.catalogError,
+          catalogPackIds: Array.isArray(shared.catalog?.packs) ? shared.catalog.packs.map(p => ({ id: p.id, renderer: p.renderer, sm: p.stateMachine })) : null,
+          resolvedAuto: shared.catalog?.resolvedAuto ?? null,
+        } : null,
+        bodyText: (document.body?.innerText || '').slice(0, 1500),
+      };
+    }, packID).catch(err => ({ error: String(err) }));
+  }
+  return { outer, frames, inner, network: diag.responses, console: diag.console, pageerrors: diag.pageerrors, requestsFailed: diag.requestsFailed };
+}
 
 function trackErrors(page, label, errors) {
   page.on('pageerror', error => errors.push(label + ' page: ' + error.message));
@@ -88,11 +170,37 @@ async function openStage(page) {
   await activate(page);
 }
 
-async function openSettings(page) {
+async function openSettings(page, diag) {
   await page.goto(base + '/settings?section=companion_avatars');
+  if (SETTINGS_DIAG) {
+    await page.locator('#workflow-settings[open] #workflow-settings-card > iframe').waitFor({ state: 'attached', timeout: 8_000 }).catch(() => {});
+    const targetFrame = page.frames().find(f => f !== page.mainFrame() && f.url().includes('/settings'));
+    if (targetFrame) {
+      await targetFrame.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {});
+      await targetFrame.waitForFunction(() => {
+        const shared = window.WsSettingsCompanionShared?.state;
+        return !!(
+          document.querySelector('[data-companion-pack-row]')
+          || document.querySelector('[data-companion-pack-empty]')
+          || document.querySelector('.cs-feedback.err')
+          || (shared && !shared.catalogLoading && (shared.catalog || shared.catalogError))
+        );
+      }, null, { timeout: 8_000 }).catch(() => {});
+    } else {
+      await page.waitForLoadState('networkidle', { timeout: 8_000 }).catch(() => {});
+    }
+    const snap = await captureSettingsDiag(page, diag);
+    console.log('SETTINGS_DIAG=' + JSON.stringify(snap, null, 2));
+    return null;
+  }
   const sframe = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
   const row = sframe.locator('[data-companion-pack-row="' + packID + '"]');
-  await row.waitFor({ timeout: 20_000 });
+  // The /settings shell tab also mounts a VRM stage alongside the modal iframe;
+  // match activate()'s 35s SwiftShader budget so concurrent browser runs do not time out.
+  await row.waitFor({ timeout: 35_000 }).catch(async error => {
+    const snap = diag ? await captureSettingsDiag(page, diag) : null;
+    throw new Error('settings pack row timeout: ' + error.message + (snap ? '\nSETTINGS_DIAG=' + JSON.stringify(snap) : ''));
+  });
   return row;
 }
 
@@ -127,7 +235,12 @@ async function openSettings(page) {
     // Settings (another tab): the row carries the script badge and the toggle.
     const settings = await context.newPage();
     trackErrors(settings, 'Settings', errors);
-    let row = await openSettings(settings);
+    const settingsDiag = createSettingsDiag(settings);
+    let row = await openSettings(settings, settingsDiag);
+    if (SETTINGS_DIAG) {
+      console.log('settings diag capture complete');
+      return;
+    }
     const badge = row.locator('[data-companion-pack-script="ok"]');
     await badge.waitFor({ state: 'visible' });
     const builtin = row.locator('input[data-companion-pack-builtin="' + packID + '"]');
@@ -153,7 +266,7 @@ async function openSettings(page) {
     // The choice persists across reloads of both tabs.
     await openStage(page);
     await waitEngine(page, 'builtin');
-    row = await openSettings(settings);
+    row = await openSettings(settings, settingsDiag);
     await row.locator('[data-companion-pack-script="ok"]').waitFor({ state: 'visible' });
     assert.equal(await row.locator('input[data-companion-pack-builtin="' + packID + '"]').isChecked(), true, 'toggle persisted');
     console.log('settings: badge, toggle and reload persistence verified');
