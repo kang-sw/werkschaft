@@ -5,6 +5,7 @@ import { createEnvBinder } from "./glsl-env.ts";
 import { createStageCompatBinder } from "./glsl-stage-compat.ts";
 import { createSkySamplerBinder, disposeSkySamplerTextures, WS_SKY_UNITS } from "./sky-samplers.ts";
 import { stageLighting } from "../companion-stage/sky-adapter.ts";
+import { evaluateRuntimeBlend } from "../scenery/runtime-blend.ts";
 import type { SkyEnvironmentFrame } from "../scenery/types.ts";
 import type { ShaderPackFrameData, UniformLayout } from "./frame-data.ts";
 
@@ -116,6 +117,18 @@ test("env binds the ABI, typed params, sim vectors, sky flag and cached location
   assert.deepEqual(value("uWeather"), [0, 0, 0, 0]); assert.deepEqual(value("uAtmos"), [0, 0, 50, 1]);
   assert.deepEqual([...s.lookups], lookedUp);
   assert.ok([...s.lookups.values()].every(n => n === 1));
+});
+
+test("env receives the canonical rain coverage floor", () => {
+  const s = recordingGl(), data = frame();
+  const weather = evaluateRuntimeBlend(new Date(2024, 6, 15, 12), 0,
+    { weather: "rain", coverage: .2, precipitationIntensity: .38 }).weatherState;
+  data.environment = { ...environment, coverage: weather.coverage!, precipType: weather.precipType!,
+    precipIntensity: weather.precipIntensity!, rainIntensity: weather.precipType === 1 ? weather.precipIntensity! : 0 };
+  const bind = createEnvBinder(s.gl, program);
+  bind(data);
+  const floor = .84 + (.98 - .84) * .38;
+  assert.equal(s.values.get("uAtmos")!.args[0], floor);
 });
 
 test("stage binder matches production lighting/weather uploads and leaves baked directions to sky", () => {
