@@ -98,7 +98,10 @@ export function mountStudioWave2(S: StudioBridge, deps: StudioWave2Deps, doc: Do
     }
     time();
   }
-  const toggleCompact = () => { compactButton?.setAttribute("aria-pressed", String(!compact())); timeline?.invalidate(); sync(); };
+  const toggleCompact = () => {
+    compactButton?.setAttribute("aria-pressed", String(!compact())); timeline?.invalidate(); sync();
+    if (compact()) S.updateTimelineTimeReadout(duration());
+  };
   const toggleScope = () => { scopeButton?.setAttribute("aria-pressed", String(scope() !== "active")); timeline?.invalidate(); sync(); };
   compactButton?.addEventListener("click", toggleCompact); scopeButton?.addEventListener("click", toggleScope);
   for (const b of timeline?.snapButtons ?? []) b.addEventListener("click", () => {
