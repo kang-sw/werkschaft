@@ -1,3 +1,6 @@
+import { buildAlertItem, alertNotificationBody, normalizeAlertAddress } from "./lib/user-alert-address.ts";
+import type { AlertAddress } from "./lib/user-alert-address.ts";
+
 // User-directed alert delivery (`call_user` / alarm fires):
 // - Zero-asset WebAudio chime ("normal") and repeating alarm cadence ("alarm")
 // - Cross-tab claim deduplication (BroadcastChannel + localStorage fallback)
@@ -9,7 +12,7 @@
 
 export type UserAlertUrgency = "normal" | "alarm";
 
-export interface UserAlertPayload {
+export interface UserAlertPayload extends AlertAddress {
   alert_id: string;
   reply_id: string;
   title: string;
@@ -24,7 +27,7 @@ export interface UserAlertDismissPayload {
   alert_id: string;
 }
 
-export interface NormalizedUserAlert {
+export interface NormalizedUserAlert extends AlertAddress {
   alert_id: string;
   reply_id: string;
   title: string;
@@ -208,6 +211,7 @@ export function normalizeUserAlert(raw: unknown): NormalizedUserAlert | null {
     topic,
     alarm_id: alarmId,
     created_at: createdAt,
+    ...normalizeAlertAddress(obj),
   };
 }
 
@@ -1002,7 +1006,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     if (!Notif || Notif.permission !== "granted") return;
     try {
       const instance = new Notif(alert.title, {
-        body: alert.message,
+        body: alertNotificationBody(alert),
         tag: CALL_USER_TAG_PREFIX + alert.alert_id,
       });
       instance.onclick = () => {
@@ -1026,7 +1030,7 @@ export function createUserAlertController(options: UserAlertControllerOptions = 
     if (bridge && typeof bridge.notify === "function") {
       let result: boolean | Promise<boolean>;
       try {
-        result = bridge.notify(alert.title, alert.message, tag, {
+        result = bridge.notify(alert.title, alertNotificationBody(alert), tag, {
           urgency: alert.urgency,
           sessionId: alert.reply_id,
           topic: alert.topic,
@@ -1260,79 +1264,6 @@ export interface MountedUserAlerts {
   dispose(): void;
 }
 
-function buildAlertItem(
-  doc: Document,
-  alert: NormalizedUserAlert,
-  t: TranslateFn,
-  onGo: (alert: NormalizedUserAlert) => void,
-  onDismiss: (alertId: string) => void,
-): HTMLElement {
-  const item = doc.createElement("section");
-  item.className = alert.urgency === "alarm" ? "d-ualert d-ualert-alarm" : "d-ualert";
-  item.setAttribute("data-alert-id", alert.alert_id);
-  item.setAttribute("data-urgency", alert.urgency);
-  item.setAttribute("role", "alert");
-  item.setAttribute("aria-live", alert.urgency === "alarm" ? "assertive" : "polite");
-  item.setAttribute("aria-atomic", "true");
-
-  const copy = doc.createElement("div");
-  copy.className = "d-ualert-copy";
-
-  const head = doc.createElement("div");
-  head.className = "d-ualert-head";
-
-  const badge = doc.createElement("span");
-  badge.className = "d-ualert-badge";
-  badge.textContent = alert.urgency === "alarm" ? t("js.alert.alarm_label") : t("js.alert.normal_label");
-  head.appendChild(badge);
-
-  const title = doc.createElement("strong");
-  title.className = "d-ualert-title";
-  title.textContent = alert.title;
-  head.appendChild(title);
-
-  if (alert.topic) {
-    const topic = doc.createElement("span");
-    topic.className = "d-ualert-topic";
-    topic.textContent = t("js.alert.topic", alert.topic);
-    head.appendChild(topic);
-  }
-  copy.appendChild(head);
-
-  if (alert.message) {
-    const body = doc.createElement("p");
-    body.className = "d-ualert-body";
-    body.textContent = alert.message;
-    copy.appendChild(body);
-  }
-
-  const actions = doc.createElement("div");
-  actions.className = "d-ualert-actions";
-
-  if (alert.reply_id) {
-    const goBtn = doc.createElement("button");
-    goBtn.type = "button";
-    goBtn.className = "d-ualert-btn d-ualert-go";
-    goBtn.setAttribute("data-alert-action", "go");
-    goBtn.textContent = t("js.alert.go");
-    goBtn.addEventListener("click", () => onGo(alert));
-    actions.appendChild(goBtn);
-  }
-
-  const dismissBtn = doc.createElement("button");
-  dismissBtn.type = "button";
-  dismissBtn.className = "d-ualert-btn d-ualert-dismiss";
-  dismissBtn.setAttribute("data-alert-action", "dismiss");
-  const dismissLabel = t("js.alert.dismiss");
-  dismissBtn.textContent = dismissLabel;
-  dismissBtn.setAttribute("aria-label", dismissLabel);
-  dismissBtn.addEventListener("click", () => onDismiss(alert.alert_id));
-  actions.appendChild(dismissBtn);
-
-  item.appendChild(copy);
-  item.appendChild(actions);
-  return item;
-}
 
 export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAlerts {
   const doc = options.doc ?? document;
@@ -1350,7 +1281,7 @@ export function mountUserAlerts(options: MountUserAlertsOptions): MountedUserAle
   const rendered = new Map<string, { el: HTMLElement; sig: string }>();
 
   function alertSignature(a: NormalizedUserAlert): string {
-    return a.urgency + "\0" + a.title + "\0" + a.message + "\0" + a.topic + "\0" + a.reply_id;
+    return JSON.stringify(a);
   }
 
   let controller!: UserAlertController;

@@ -14,6 +14,8 @@ import (
 // spinner cannot silently become an idle decoration or voice default.
 func TestCSSInfiniteAnimationBudget(t *testing.T) {
 	allowed := map[string]string{
+		// Owner-approved active alarm attention cue; removed on dismissal.
+		"wsdashboard/assets/dashboard.css|.d-ualert-alarm .d-ualert-badge::before":                                                                    "d-ualert-pulse",
 		"wsdashboard/assets/dashboard-exec-hud.css|[data-st=\"stopping\"] .xring .ws-ring-trk":                                                        "ws-ring-chase",
 		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"transcribing\"] .bpc-vdot, .bpc-voice-pill[data-state=\"refining\"] .bpc-vdot": "ws-step-rot",
 		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"transcribing\"]::after, .bpc-mic[data-state=\"refining\"]::after":                     "ws-step-rot",
@@ -350,7 +352,9 @@ func TestCSSInfiniteAnimationBudgetRejectsRegressions(t *testing.T) {
 		{"recording bpc voice", `.bpc-mic[data-state="recording"]::after`, "animation: ws-led-blink var(--T4) step-end infinite;", "ws-led-blink", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			allowed := map[string]string{}
+			allowed := map[string]string{
+				// Owner-approved active alarm attention cue; removed on dismissal.
+				"wsdashboard/assets/dashboard.css|.d-ualert-alarm .d-ualert-badge::before": "d-ualert-pulse"}
 			if tc.allowed != "" {
 				allowed[tc.selector] = tc.allowed
 			}

@@ -357,7 +357,7 @@
   "js.alarm.usage": "Utilisation : /alarm <condition>, /alarm list, /alarm cancel <id> ou /alarm cancel all",
   "js.alert.alarm_label": "Alarme",
   "js.alert.dismiss": "Ignorer",
-  "js.alert.go": "Aller à la session",
+  "js.alert.go": "Accéder à la session",
   "js.alert.normal_label": "Alerte",
   "js.alert.topic": "Sujet : {0}",
   "js.ap.agent": "sous-agent",

@@ -7,20 +7,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"time"
 )
 
 // UserAlert is independent of the channels chosen to reach the user.
 type UserAlert struct {
-	AlertID   string `json:"alert_id"`
-	ReplyID   string `json:"reply_id"`
-	Title     string `json:"title"`
-	Message   string `json:"message"`
-	Urgency   string `json:"urgency"`
-	Topic     string `json:"topic"`
-	AlarmID   string `json:"alarm_id"`
-	CreatedAt string `json:"created_at"`
+	AlertID      string `json:"alert_id"`
+	ReplyID      string `json:"reply_id"`
+	Title        string `json:"title"`
+	Message      string `json:"message"`
+	Urgency      string `json:"urgency"`
+	Topic        string `json:"topic"`
+	AlarmID      string `json:"alarm_id"`
+	CreatedAt    string `json:"created_at"`
+	Workspace    string `json:"workspace,omitempty"`
+	Worktree     string `json:"worktree,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	SessionLabel string `json:"session_label,omitempty"`
+	Harness      string `json:"harness,omitempty"`
 }
 
 type AlertDelivery struct {
@@ -314,19 +320,7 @@ func (d *Daemon) LocalAlertSink() *LocalDashboardSink {
 // DispatchUserAlert disarms a one-shot alarm only after a channel accepted the
 // alert. A disarm failure must not turn accepted delivery into a retry.
 func (d *Daemon) DispatchUserAlert(ctx context.Context, alert UserAlert) (AlertDispatchResult, error) {
-	if alert.Title == "" {
-		d.labelMu.RLock()
-		alert.Title = d.labels[alert.ReplyID]
-		d.labelMu.RUnlock()
-		if alert.Title == "" && d.index != nil {
-			if session, ok := d.index.Session(alert.ReplyID); ok {
-				alert.Title = session.Label
-			}
-		}
-		if alert.Title == "" {
-			alert.Title = alert.ReplyID
-		}
-	}
+	alert = d.enrichUserAlert(alert)
 	result, err := d.UserAlertRouter().Dispatch(ctx, alert)
 	if err != nil {
 		return result, err
@@ -350,4 +344,61 @@ func (d *Daemon) SetAlarmDisarmer(fn AlarmDisarmer) {
 		return
 	}
 	d.alarmDisarmer.Store(&fn)
+}
+
+// enrichUserAlert reads only existing cache entries. In particular it must not
+// resolve a repository, refresh the index, or start a Git watcher on a miss.
+func (d *Daemon) enrichUserAlert(alert UserAlert) UserAlert {
+	var session Session
+	if d.index != nil {
+		// Session() applies lifecycle callbacks; this path needs cached evidence only.
+		d.index.mu.Lock()
+		if entry := d.index.sessions[alert.ReplyID]; entry != nil {
+			session = entry.session
+		}
+		d.index.mu.Unlock()
+	}
+	if alert.SessionLabel == "" {
+		d.labelMu.RLock()
+		alert.SessionLabel = d.labels[alert.ReplyID]
+		d.labelMu.RUnlock()
+		if alert.SessionLabel == "" {
+			alert.SessionLabel = session.Label
+		}
+	}
+	if alert.Title == "" {
+		alert.Title = alert.SessionLabel
+		if alert.Title == "" {
+			alert.Title = alert.ReplyID
+		}
+	}
+	workspaceRoot := session.Project
+	if filepath.Base(session.GitCommonDir) == ".git" {
+		workspaceRoot = filepath.Dir(session.GitCommonDir)
+	}
+	workspaceName := ""
+	if workspaceRoot != "" {
+		workspaceName = filepath.Base(workspaceRoot)
+	}
+	if alert.Workspace == "" {
+		alert.Workspace = workspaceName
+	}
+	if alert.Worktree == "" && session.Project != "" && filepath.Clean(session.Project) != filepath.Clean(workspaceRoot) {
+		name := filepath.Base(session.Project)
+		if name != workspaceName && name != alert.Workspace {
+			alert.Worktree = name
+		}
+	}
+	if alert.Harness == "" {
+		alert.Harness = session.Harness
+	}
+	if alert.Branch == "" {
+		alert.Branch = session.Branch
+		if d.git != nil && session.Project != "" {
+			if badge := d.git.badge(session.Project); badge.State == gitOK {
+				alert.Branch = badge.Branch
+			}
+		}
+	}
+	return alert
 }
