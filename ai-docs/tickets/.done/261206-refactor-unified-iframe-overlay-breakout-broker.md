@@ -173,6 +173,13 @@ Implement the shared `WsOverlayBroker` module and migrate the first three Catego
 - Frontend typecheck/build PASS; npm test: 2,020 passed, 3 skipped, zero failures. Protocol tests cover routing, acceptance versus presentation, rejection, timeout, cancellation, stale sources, replacement and linked-original validation. The initial Lite review found a dropped image href; validated HTTP(S) original URLs and distinct-target regression assertions now preserve that behavior.
 - Exact-base independent code-review-lite:medium re-review CLEAN, no remaining findings: 98f732ff3f155a19a4f6721de0bc4330493d00e3..5d62fa8e42c0e19799e09472b3073b29496a3081; report 258e5b22-01-findings.md.
 
+#### Edition (6a0472096) - 2026-12-07
+
+- Replaced the automatic canvas-focus guard described above with host-side Permissions Policy delegation: the fresh modal iframe carries allow="focus-without-user-activation", explicitly asserted by Chromium. Snapshot initialization and live rebind can focus the canvas while the opaque sandbox tokens stay unchanged.
+- The final size audit caught that the earlier guard touched an existing 62 KB canvas.ts. That file is restored byte-for-byte to the exact base; it has no final diff. This boundary-local fix passes the authored-source cap: 29 changed code files, all LF-only and below 40,960 bytes, with zero added time.Sleep/time.After and a clean diff check.
+- Final independent code-review-lite:medium CLEAN with no remaining findings over 98f732ff3f155a19a4f6721de0bc4330493d00e3..6a04720965c3bfad18bc5394de15fee01bfc126b: report 6543cb8c-01-findings.md (supersedes 258e5b22-01-findings.md).
+- Frontend typecheck/build and npm test PASS again: 2,020 passed, 3 skipped. Two consecutive three-host Chromium acceptance runs also passed before the final complete gate.
+
 ### Phase 2: Framed Card / Code / Diff / Panel Maximize Adapters and L2->L1->Top Chromium E2E
 
 Complete Category A unification for remaining large-preview/maximize surfaces and add full end-to-end headless Chromium verification across all three outer hosts:
@@ -201,3 +208,10 @@ Complete Category A unification for remaining large-preview/maximize surfaces an
 ## Resolution (2026-12-07)
 
 Both phases implemented and independently reviewed CLEAN against exact base 98f732ff3f155a19a4f6721de0bc4330493d00e3. Required frontend, targeted race/Chromium, full short packages, Windows vet and hygiene gates passed.
+
+
+#### Edition (6a0472096) - 2026-12-07
+
+- Re-ran all final gates after the modal Permissions Policy repair and explicit iframe-policy assertion. Exact required race/Chromium command PASS, with all three hosts, live append, file/Git, Category C and extra-hop checks producing zero console/page/network failures (/private/tmp/overlay-race-final.log).
+- Full short suites PASS again: wswhiteboard 266.496s, wsdashboard 152.763s, wstestutil 5.968s (/private/tmp/overlay-short-final.log). GOOS=windows go vet ./... PASS (/private/tmp/overlay-windows-vet-final.log). The final combined gate job exited 0.
+- Final independent review 6543cb8c-01-findings.md is CLEAN over the exact base through 6a04720965c3bfad18bc5394de15fee01bfc126b. Ticket remains closed to .done; final ticket verification and clean-worktree check complete the authorized work.
