@@ -378,3 +378,33 @@ test("focus pivot supersedes Top residual pan before the next tick", async () =>
     assert.equal(top._panOffset.lengthSq(), 0);
   } finally { f.dispose(); }
 });
+
+test("capture snapshots reflect live orbit, pan and zoom without changing panes", async () => {
+  const f = await fixture();
+  try {
+    assert.equal(f.quad.getCaptureCameras(), null);
+    f.quad.setEnabled(true);
+    const p = f.quad.perspective();
+    p.camera.position.set(4, 3, 6); p.orbit.target.set(.8, 1.4, -.3);
+    p.camera.zoom = 1.7; p.camera.lookAt(p.orbit.target);
+    p.orbit.dispatchEvent({ type: "change" });
+    const before = f.debug(), snapshots = f.quad.getCaptureCameras();
+    assert.deepEqual(Object.keys(snapshots), ["perspective", "front", "right", "top"]);
+    const rendered = [];
+    f.quad.render({ setScissorTest() {}, setViewport() {}, setScissor() {},
+      render(_scene, camera) { rendered.push(camera); } }, f.scene);
+    for (const [i, key] of Object.keys(snapshots).entries()) {
+      const live = rendered[i], copy = snapshots[key];
+      assert.notEqual(copy, live);
+      assert.deepEqual(copy.position.toArray(), live.position.toArray());
+      assert.deepEqual(copy.quaternion.toArray(), live.quaternion.toArray());
+      assert.deepEqual(copy.up.toArray(), live.up.toArray());
+      for (const field of ["fov", "top", "bottom", "left", "right", "zoom", "near", "far"])
+        assert.equal(copy[field], live[field]);
+      copy.position.set(99, 99, 99); copy.zoom = 42;
+    }
+    assert.deepEqual(f.debug(), before);
+    f.quad.setEnabled(false);
+    assert.equal(f.quad.getCaptureCameras(), null);
+  } finally { f.dispose(); }
+});
