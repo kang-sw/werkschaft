@@ -238,8 +238,9 @@
 }
 /* Compact padding and bounded panel-name width on narrow docked/split panes. */
 @container (max-width: 440px) {
-  .entry-panel:not(.msg):not([data-max]) > summary { padding: 5px 6px 4px 8px; column-gap: 6px; }
+  .entry-panel:not(.msg):not([data-max]) > summary { padding: 5px 6px 4px 8px; column-gap: 3px; }
   .entry-panel > summary > .pmeta, .pmeta-info { gap: 3px 6px; }
+  .entry-panel:not(.msg):not([data-max]) > summary:not(.wb-panel-stuck) > .pfmention { margin-right: -3px; }
   .pfname { max-width: 14ch; }
 }
 /* History in flight (stream.js data-loading): a lazy gap's gutter icon

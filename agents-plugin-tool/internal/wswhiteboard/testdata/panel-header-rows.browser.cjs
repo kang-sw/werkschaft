@@ -571,6 +571,8 @@ async function assertPointerGeometry(page) {
         const geometry = await page.locator('#p2').evaluate(panel => {
           const topic = panel.closest('section.topic').getAttribute('data-topic');
           const key = 'panel:' + topic + ':p2';
+          // Earlier pointer checks may open this panel's editor, which hides its pill.
+          BoardPopupComposer.shared().close('geometry-fixture');
           WsBoardNotes.set(key, {text: 'Long panel note '.repeat(12)});
           WsBoardNotes.syncPills(document);
           const sum = panel.querySelector('summary'), bounds = sum.getBoundingClientRect();
