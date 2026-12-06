@@ -94,7 +94,7 @@ func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 			if !strings.HasPrefix(id, "js.settings.") {
 				continue
 			}
-			keep := strings.HasPrefix(id, "js.settings.key.dashboard.companion_window_mode.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.") || strings.HasPrefix(id, "js.settings.companion.agents.") || id == "js.settings.key.dashboard.companion_work_tier.label" || id == "js.settings.key.dashboard.companion_body_tier.label"
+			keep := id == "js.settings.title" || strings.HasPrefix(id, "js.settings.key.dashboard.companion_window_mode.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.") || strings.HasPrefix(id, "js.settings.companion.agents.") || id == "js.settings.key.dashboard.companion_work_tier.label" || id == "js.settings.key.dashboard.companion_body_tier.label"
 			if strings.Contains(script, strconv.Quote(id)) != keep {
 				t.Errorf("%s: settings key %s kept = %v", lang.Code, id, !keep)
 			}
@@ -102,6 +102,58 @@ func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 		for _, id := range []string{"js.settings.companion.agents.title", "js.settings.companion.agents.default_model", "js.settings.key.dashboard.companion_work_tier.label", "js.settings.key.dashboard.companion_body_tier.label", "js.settings.key.dashboard.companion_stage_scene.label", "js.settings.key.dashboard.companion_stage_scene.colosseum", "js.settings.key.dashboard.companion_stage_scene.moraine", "js.settings.key.dashboard.companion_stage_scene.off", "js.settings.key.dashboard.companion_stage_scene_view.label", "js.settings.key.dashboard.companion_stage_scene_view.grand-rim", "js.settings.key.dashboard.companion_stage_scene_view.sunbeam", "js.settings.key.dashboard.companion_stage_scene_view.arch-portal", "js.settings.key.dashboard.companion_stage_scene_view.facade", "js.settings.key.dashboard.companion_stage_scene_view.sky-crown", "js.settings.key.dashboard.companion_stage_scene_view.outlook", "js.companion.settings", "js.companion.return_home", "js.companion.reset_size", "js.companion.hide", "js.companion.reload"} {
 			if !strings.Contains(script, strconv.Quote(id)) {
 				t.Errorf("%s: the shell lacks companion string %s", lang.Code, id)
+			}
+		}
+	}
+}
+
+func TestCompanionShellSettingsTitle(t *testing.T) {
+	for _, lang := range wsi18n.Languages() {
+		const key = "js.settings.title"
+		want, ok := wsi18n.Lookup(lang.Code, key)
+		if !ok || strings.TrimSpace(want) == "" {
+			t.Errorf("%s: %s is missing or empty", lang.Code, key)
+			continue
+		}
+		script := string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes))
+		if !strings.Contains(script, strconv.Quote(key)) || !strings.Contains(script, strconv.Quote(want)) {
+			t.Errorf("%s: shell payload drops %s = %q", lang.Code, key, want)
+		}
+	}
+
+	for _, tc := range []struct {
+		lang, want string
+	}{
+		{lang: "ko", want: "설정"},
+		{lang: "en", want: "Settings"},
+	} {
+		got, ok := wsi18n.Lookup(tc.lang, "js.settings.title")
+		if !ok || !strings.Contains(strings.ToLower(got), strings.ToLower(tc.want)) {
+			t.Errorf("%s: js.settings.title = %q, want it to contain %q", tc.lang, got, tc.want)
+		}
+	}
+}
+
+func TestVoiceI18nKeysSurviveCompanionShellFiltering(t *testing.T) {
+	source, err := dashboardTestAsset("dashboard-voice-meeting.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := regexp.MustCompile(`"(js\.[a-z0-9_.]+)"`).FindAllStringSubmatch(string(source), -1)
+	if len(keys) == 0 {
+		t.Fatal("dashboard-voice-meeting.js declares no js.* i18n keys")
+	}
+	for _, lang := range wsi18n.Languages() {
+		script := string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes))
+		for _, match := range keys {
+			key := match[1]
+			value, ok := wsi18n.Lookup(lang.Code, key)
+			if !ok || strings.TrimSpace(value) == "" {
+				t.Errorf("%s: Voice key %s is missing or empty", lang.Code, key)
+				continue
+			}
+			if !strings.Contains(script, strconv.Quote(key)) || !strings.Contains(script, strconv.Quote(value)) {
+				t.Errorf("%s: Voice key %s or value %q does not survive shell filtering", lang.Code, key, value)
 			}
 		}
 	}

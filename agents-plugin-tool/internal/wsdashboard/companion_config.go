@@ -17,6 +17,9 @@ import (
 )
 
 var companionShellSettingsKeepPrefixes = []string{
+	// Inline page_format.go and framed frame_assets.go dashboard shells both
+	// keep the Voice right-click menu's Settings label.
+	"js.settings.title",
 	"js.settings.companion.agents.",
 	"js.settings.key.dashboard.companion_work_tier.label",
 	"js.settings.key.dashboard.companion_body_tier.label",
