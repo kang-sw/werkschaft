@@ -35,7 +35,9 @@ interface State {
   groups: Map<string, object>;
 }
 
-interface Scope {
+interface Scope extends Pick<ValueFrame, "timelineKey" | "timelineReplay"> {
+  timelineRate?: number;
+  timelineOffset?: number;
   mode: Mode;
   weight: number;
   side?: Side;
@@ -86,6 +88,7 @@ function selectTrack(
     if (prior) {
       releaseFrom = {
         cue: prior, previous: track[i - 1],
+        totalAtCue: Math.max(0, before.total - (before.cue - prior.tick)) / 1000,
         fraction: transitionFraction(before.cue - prior.tick, prior.duration),
         frame: { ...valueFrame, total: before.total / 1000, scrub: true },
       };
@@ -160,7 +163,9 @@ export function createPlayback(program: Program) {
       : undefined;
     if (!options.scrub && options.onMark) emitMarks(clip.marks, state.previous, total, loop, release, options.onMark);
     if (!options.scrub) state.previous = total;
-    const frame = { total: total / 1000, scrub: options.scrub === true, inputs, phases: state.phases };
+    const frame = { total: total / 1000, scrub: options.scrub === true, inputs, phases: state.phases,
+      timelineRate: scope.timelineRate, timelineOffset: scope.timelineOffset,
+      timelineKey: scope.timelineKey, timelineReplay: scope.timelineReplay };
     const childScope: Scope = { ...scope, mode: clip.mode === "add" ? "add" : scope.mode };
     const tracks: TrackSample[] = [];
     for (const [key, track] of clip.tracks) {
@@ -178,7 +183,7 @@ export function createPlayback(program: Program) {
       // Child phase follows the parent total clock throughout loop cycles.
       const start = release !== undefined && clock.released && loop && instance.tick >= loop[1]
         ? release + instance.tick - loop[1] : instance.tick;
-      const elapsed = safeClock(Math.max(0, total - start) * instance.speed);
+      const elapsed = safeClock(milliseconds(Math.max(0, total - start) / 1000 * instance.speed));
       const side = instance.side ?? scope.side;
       const mode = childScope.mode === "add" ? "add" : instance.mode;
       let overrideGroup = scope.overrideGroup;
@@ -188,6 +193,9 @@ export function createPlayback(program: Program) {
       }
       evaluate(instance.ref, elapsed, child, inputs, { ...options, release: undefined }, {
         mode, weight, side, overrideGroup, mirror: scope.mirror !== instance.mirror,
+        timelineKey: scope.timelineKey, timelineReplay: scope.timelineReplay,
+        timelineRate: (scope.timelineRate ?? 1) * instance.speed,
+        timelineOffset: (scope.timelineOffset ?? 0) + start / 1000 / (scope.timelineRate ?? 1),
       }, sources, instance.loop);
     }
     return clock.done;
@@ -225,6 +233,8 @@ export function createPlayback(program: Program) {
       } } : options;
       const done = evaluate(root, elapsed, frameState, inputs, hooks, {
         mode: "override", mirror: false, weight: clamp(options.weight ?? 1),
+        timelineKey: this,
+        timelineReplay: (at, host) => this.eval(at, host, { ...options, scrub: true, onMark: undefined }).sources,
       }, sources);
       return { sources, done };
     },

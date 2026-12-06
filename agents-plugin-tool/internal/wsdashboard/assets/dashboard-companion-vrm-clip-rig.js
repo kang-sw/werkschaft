@@ -78,18 +78,19 @@
       if (id !== "coffee" && !obj) return undefined;
       const position = at.position;
       const rotation = at.rotation;
+      const relativeScale = obj ? obj.getWorldScale(v).x : 1;
       if (phone && suffix === "screen") {
         obj.getWorldScale(v);
         const dims = C.vrmPropModels?.PHONE_DIMS;
         const surface = [(dims?.w || 0.19) * v.x, (dims?.h || 0.36) * v.y];
         tmp.set(0, 0, 0.016 * v.z).applyQuaternion(q.fromArray(rotation)).add(v.fromArray(position));
-        return { position: tmp.toArray(), rotation, surface };
+        return { position: tmp.toArray(), rotation, surface, relativeScale };
       }
       if (id === "coffee" && suffix === "grip") {
         tmp.set(0.047, 0, 0).applyQuaternion(q.fromArray(rotation)).add(v.fromArray(position));
-        return { position: tmp.toArray(), rotation };
+        return { position: tmp.toArray(), rotation, relativeScale };
       }
-      return { position, rotation };
+      return { position, rotation, relativeScale };
     }
 
     // Fills `palm` from the wrist and index/middle/little proximal world positions
@@ -156,7 +157,8 @@
       const object = propObject(part);
       if (part === "laptop" && sub === "keyboard") {
         const point = options.propPoint?.(part, sub);
-        if (point && object) return { position: point.toArray(), rotation: object.getWorldQuaternion(q).toArray() };
+        if (point && object) return { position: point.toArray(), rotation: object.getWorldQuaternion(q).toArray(),
+          relativeScale: object.getWorldScale(v).x };
       }
       const at = transform(object);
       return at && propAnchor(part, name, at);
@@ -307,15 +309,24 @@
         restoreProp(object);
         if (name === "phone" || name === "smartphone") gripped = false;
       },
+      capturePin,
+      captureRevision: () => captureRevision,
+      captureIK: (effector, cueTime, frame) => capturePin(effector, cueTime, "", "wrist", frame)?.target,
       captureEffector: effector => transform(bones.get(effector === "head" ? "head" : effector === "hand_l" ? "leftHand" : "rightHand"), boneBasis),
       captureProp: name => transform(propObject(name)),
       capturePropRest,
       camera: () => transform(camera)?.position,
       signal: name => signalValues?.[name],
       clock: name => phases?.[name === "idle" ? "idleRoll" : name] ?? time.total * clockRates[name],
-      arm: (target, weight, state) => solvers.arm(target, weight, target.solver === "phone_tap" ? anchor("phone#screen") : undefined,
-        state || frameStates[target.effector]),
-      head: (target, weight) => solvers.head(target, weight),
+      arm(target, weight, state) {
+        if (captureTargets) captureTargets[target.effector] = target;
+        solvers.arm(target, weight, target.solver === "phone_tap" || target.blendFrom ? anchor("phone#screen") : undefined,
+          state || frameStates[target.effector]);
+      },
+      head(target, weight) {
+        if (captureTargets) captureTargets[target.effector] = target;
+        solvers.head(target, weight);
+      },
       expressions(amounts, reflexes) {
         // IK staging validates its samples and completes touched before the
         // procedural gates run. Replay overrides this presentation hook.
@@ -358,39 +369,69 @@
     // without constructing or attaching a render model during a seek.
     const replayCup = new THREE.Object3D();
     replayCup.parent = scene;
-    const boneSnapshots = Array.from(bones.values(), object => ({ object, position: [], rotation: [] }));
-    const propSnapshots = new Map();
+    const batches = [];
+    let batchDepth = 0, batchState;
+    const pinCaptures = new Map();
+    let continuity, captureTargets, captureRevision = 0;
+    const baseInputValues = new Map();
+    let baseInputRevision = 0;
+    function baseInputKey() {
+      let changed = false, count = 0;
+      for (const name in baseTargets) {
+        const angles = baseTargets[name];
+        let saved = baseInputValues.get(name);
+        if (!saved) { saved = []; baseInputValues.set(name, saved); changed = true; }
+        for (let i = 0; i < 3; i++) {
+          if (!Object.is(saved[i], angles[i])) { saved[i] = angles[i]; changed = true; }
+        }
+        count++;
+      }
+      if (count !== baseInputValues.size) {
+        for (const name of baseInputValues.keys()) if (!Object.hasOwn(baseTargets, name)) baseInputValues.delete(name);
+        changed = true;
+      }
+      if (changed) baseInputRevision++;
+      return baseInputRevision;
+    }
+    function newBatch() {
+      return { bones: Array.from(bones.values(), object => ({ object, position: [], rotation: [] })), props: new Map() };
+    }
     function saveObject(object) {
-      let saved = propSnapshots.get(object);
-      if (!saved) propSnapshots.set(object, saved = { position: [], rotation: [], scale: [] });
+      let saved = batchState.props.get(object);
+      if (!saved) batchState.props.set(object, saved = { position: [], rotation: [], scale: [] });
       object.position.toArray(saved.position); object.quaternion.toArray(saved.rotation); object.scale.toArray(saved.scale);
       saved.visible = object.visible;
     }
     function replayBatch(run) {
+      const parentBatch = batchState, savedReplay = replaying, savedStates = frameStates, savedTotal = replayTime.total;
+      const savedCapture = captureTargets;
+      batchState = batches[batchDepth] || (batches[batchDepth] = newBatch());
+      batchDepth++;
       const savedTime = time, savedGrip = gripped, savedScale = restScale;
       const savedPhone = clipOwnsPhone, savedLook = headLook, savedStaged = Array.from(stagedProps);
       for (const object of propObjects) saveObject(object);
       if (cup) saveObject(cup);
       else saveObject(replayCup);
-      for (const saved of boneSnapshots) {
+      for (const saved of batchState.bones) {
         saved.object.position.toArray(saved.position); saved.object.quaternion.toArray(saved.rotation);
       }
       replaying = true;
       try { run(); } finally {
-        replaying = false;
         for (const object of propObjects) restoreObject(object);
         restoreObject(cup || replayCup);
-        for (const saved of boneSnapshots) {
+        for (const saved of batchState.bones) {
           saved.object.position.fromArray(saved.position); saved.object.quaternion.fromArray(saved.rotation);
         }
         vrm.scene.updateMatrixWorld(true);
         time = savedTime; gripped = savedGrip; restScale = savedScale;
         clipOwnsPhone = savedPhone; headLook = savedLook;
         stagedProps.clear(); for (const object of savedStaged) stagedProps.add(object);
+        replaying = savedReplay; frameStates = savedStates; replayTime.total = savedTotal;
+        batchDepth--; batchState = parentBatch; captureTargets = savedCapture;
       }
     }
     function restoreObject(object) {
-      const saved = propSnapshots.get(object);
+      const saved = batchState.props.get(object);
       object.position.fromArray(saved.position); object.quaternion.fromArray(saved.rotation); object.scale.fromArray(saved.scale);
       object.visible = saved.visible; object.updateWorldMatrix(false, true);
     }
@@ -399,6 +440,75 @@
       time = replayTime; replayTime.total = total;
       stagedProps.clear(); clipOwnsPhone = false; headLook = undefined;
       replayMixer.frame(descriptor.at(total, replayHost), replayTime);
+    }
+    function capturePin(effector, cueTime, name, tip, valueFrame) {
+      const descriptor = continuity && valueFrame?.timelineReplay
+        ? { at: valueFrame.timelineReplay } : continuity;
+      if (!descriptor) {
+        const at = anchor(name), captured = captureTip(effector, tip);
+        return at && captured ? { effector: captured, anchor: at } : undefined;
+      }
+      const owner = valueFrame?.timelineKey || continuity.key;
+      if (owner === continuity.key && continuity.periodic !== false && continuity.loop && cueTime >= continuity.loop[1]) {
+        const [a, b] = continuity.loop;
+        cueTime = a + (cueTime - a) % (b - a);
+      }
+      const tick = cueTime * 1000, nearest = Math.round(tick);
+      if (Math.abs(tick - nearest) <= 1e-6) cueTime = nearest / 1000;
+      const key = effector + ":" + cueTime + ":" + name + ":" + tip;
+      let captures = pinCaptures.get(owner);
+      if (!captures) pinCaptures.set(owner, captures = new Map());
+      if (captures.has(key)) return captures.get(key);
+      let captured;
+      replayBatch(() => {
+        const states = pair();
+        const k = preceding(cueTime);
+        let best = -1;
+        if (owner === continuity.key) {
+          if (headStep <= k) { best = headStep; copyPair(states, head); }
+          for (const [index, saved] of checkpoints) if (index <= k && index > best) {
+            best = index; copyPair(states, saved);
+          }
+        }
+        for (let i = best + 1; i <= k; i++) solveAt(descriptor, i * step, states);
+        // Select at the exact boundary, but solve the outgoing IK cues there.
+        // Props keep their entry-time placement, so anchor and hand are sampled
+        // together even for boundaries between fixed replay grid points.
+        time = replayTime; replayTime.total = cueTime;
+        const sources = descriptor.at(cueTime, replayHost).map(source => ({
+          ...source, tracks: source.tracks.flatMap(track => {
+            if ((track.cue.kind !== "ik" && track.cue.kind !== "ik_off") || Math.abs(track.frame.total - track.totalAtCue) > 1e-8) return [track];
+            const cue = track.previous;
+            if (!cue) return [];
+            return [{ ...track, cue, previous: cue.prior, memory: {}, blendWeight: 1, maskWeight: 1,
+              totalAtCue: track.totalAtCue - (track.cue.tick - cue.tick) / 1000,
+              fraction: cue.duration > 0 ? Math.min(1, (track.cue.tick - cue.tick) / cue.duration) : 1 }];
+          })
+        }));
+        frameStates = states; time = replayTime; replayTime.total = cueTime;
+        captureTargets = Object.create(null);
+        replayMixer.frame(sources, replayTime);
+        const at = name ? anchor(name) : {}, hand = captureTip(effector, tip);
+        if (at && hand) captured = { effector: hand, anchor: at, target: captureTargets[effector] };
+      });
+      if (captured) {
+        if (captures.size >= 256) captures.delete(captures.keys().next().value);
+        captures.set(key, captured);
+      }
+      return captured;
+    }
+    function captureTip(effector, tip) {
+      const side = effector === "hand_l" ? "left" : "right";
+      const at = transform(bones.get(effector === "head" ? "head" : side + "Hand"), boneBasis);
+      if (at && tip === "index" && effector !== "head") {
+        const distal = bones.get(side + "IndexDistal"), intermediate = bones.get(side + "IndexIntermediate");
+        if (distal) {
+          distal.getWorldPosition(v);
+          if (intermediate) v.addScaledVector(tmp.subVectors(v, intermediate.getWorldPosition(tmp)), 0.65);
+          at.position = v.toArray();
+        }
+      }
+      return at;
     }
     function preceding(total) {
       // Strict inequality at grid points: the final solve reproduces S_k,
@@ -426,11 +536,13 @@
       }
     }
     function canonical(descriptor) {
-      if (trajectoryKey !== descriptor.key || trajectoryInputs !== descriptor.inputs ||
+      const inputsKey = descriptor.inputs ?? baseInputKey();
+      if (trajectoryKey !== descriptor.key || trajectoryInputs !== inputsKey ||
           trajectoryRest !== solvers.restSignature || trajectoryVersion !== C.clipSolverVersion) {
-        trajectoryKey = descriptor.key; trajectoryInputs = descriptor.inputs;
+        trajectoryKey = descriptor.key; trajectoryInputs = inputsKey;
         trajectoryRest = solvers.restSignature; trajectoryVersion = C.clipSolverVersion;
-        headStep = -1; spacing = checkpointEvery; checkpoints.clear(); copyPair(head, fresh); windingReady = false;
+        headStep = -1; spacing = checkpointEvery; checkpoints.clear(); pinCaptures.clear(); captureRevision++;
+        copyPair(head, fresh); windingReady = false;
       }
       const total = Math.max(0, descriptor.time), loop = descriptor.periodic === false ? null : descriptor.loop;
       let local = descriptor.loop && !loop ? total : Math.min(total, descriptor.duration);
@@ -471,12 +583,15 @@
         headLook = undefined;
         worldHips = hipsRest ? hips.parent.localToWorld(v.copy(hipsRest)).toArray() : undefined;
         const sources = evaluate(host);
-        if (config.continuity) canonical(config.continuity);
+        continuity = config.continuity;
+        if (continuity) canonical(continuity);
         else if (config.scrub) { copyPair(peek, fresh); frameStates = peek; }
         else frameStates = carry;
-        const result = mixer.frame(sources, config);
-        if (config.continuity && !config.scrub) copyPair(carry, peek);
-        return result;
+        try {
+          const result = mixer.frame(sources, config);
+          if (config.continuity && !config.scrub) copyPair(carry, peek);
+          return result;
+        } finally { continuity = undefined; }
       },
       dispose() {
         for (const object of propBaselines.keys()) restoreProp(object);
