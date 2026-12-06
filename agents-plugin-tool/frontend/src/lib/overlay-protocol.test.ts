@@ -64,6 +64,12 @@ test("cancel and unregister release presentation; source replacement stays in th
   f.r.receive(child, "https://app.test", { wsOverlay: true, v: 1, id: "child:1", action: "open", descriptor: image });
   f.r.unregister(child); assert.equal(f.closes(), 2); assert.equal(f.sent.at(-1)!.m.action, "closed");
 });
+test("linked image descriptors preserve a distinct original and discard executable links", () => {
+  const safe = descriptor({ ...image, href: "https://app.test/original.png" }, "https://app.test");
+  assert.equal(safe?.kind === "image" && safe.href, "https://app.test/original.png");
+  const unsafe = descriptor({ ...image, href: "javascript:alert(1)" }, "https://app.test");
+  assert.equal(unsafe?.kind === "image" && unsafe.href, undefined);
+});
 test("bounded descriptors reject executable image schemes and oversized or malformed documents", () => {
   assert.equal(descriptor({ kind: "image", src: "javascript:alert(1)" }, "https://app.test"), null);
   assert.equal(descriptor({ kind: "image", src: "data:text/html,hi" }, "https://app.test"), null);

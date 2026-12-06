@@ -62,8 +62,11 @@ func TestOverlayBrokerBrowser(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	SetDevAssets(nil)
-	f := startPageFixture(t)
+	f := startPageFixture(t, func(o *DaemonOptions) { o.noGitBadge = false })
+	gitPageHistory(t, f.project, 1, 1)
 	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000})
 	const view = "<ws:view><v:mermaid title=\"Broker live diagram\">\nsequenceDiagram\n participant Alice\n participant Bob\n Alice->>Bob: Hello\n <v:node for=\"Alice\" title=\"Alice\">Full viewport detail.</v:node>\n</v:mermaid></ws:view>"
 	st := &wswhiteboard.State{Seq: 1, Topics: []wswhiteboard.TopicDoc{{Name: "Overlay", Body: "Broker regression", Entries: []wswhiteboard.Entry{

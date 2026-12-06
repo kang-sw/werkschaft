@@ -1,5 +1,5 @@
 export type Descriptor =
-  | { kind: "image"; src: string; alt?: string }
+  | { kind: "image"; src: string; alt?: string; href?: string }
   | { kind: "svg"; svg: string }
   | { kind: "diagram" | "sandbox-doc"; srcdoc: string; docKey: string; baseURL?: string; snapshot: { diagramIndex: number; title?: string; [key: string]: unknown } }
   | { kind: "frame-expand" };
@@ -15,7 +15,7 @@ export function descriptor(value: unknown, base: string): Descriptor | null {
     try {
       const url = new URL(d.src, base);
       if (/^(https?:|blob:)$/.test(url.protocol) || /^data:image\//i.test(d.src))
-        return { kind: d.kind, src: url.href, alt: typeof d.alt === "string" ? d.alt.slice(0, 500) : "" };
+        return { kind: d.kind, src: url.href, alt: typeof d.alt === "string" ? d.alt.slice(0, 500) : "", ...(typeof d.href === "string" && /^https?:\/\//i.test(d.href) && d.href.length <= 8000 ? { href: new URL(d.href).href } : {}) };
     } catch { return null; }
   }
   if (d.kind === "svg" && typeof d.svg === "string" && d.svg.length <= 30_000_000 && /^<svg[\s>]/.test(d.svg))

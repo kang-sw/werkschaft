@@ -33,7 +33,7 @@ export function installOverlayBroker(win: Window) {
   function request(d: Descriptor, hooks: Hooks = {}) {
     if (d.kind !== "frame-expand") active?.close();
     const focus = win.document.activeElement as HTMLElement | null;
-    const handle = router.request(d, { ...hooks, closed() { if (d.kind !== "frame-expand") active = null; focus?.focus({ preventScroll: true }); hooks.closed?.(); } });
+    const handle = router.request(d, { ...hooks, closed() { if (d.kind !== "frame-expand") { active = null; focus?.focus({ preventScroll: true }); } hooks.closed?.(); } });
     if (d.kind !== "frame-expand") active = handle;
     return handle;
   }

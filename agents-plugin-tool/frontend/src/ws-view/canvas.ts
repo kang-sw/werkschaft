@@ -35,6 +35,11 @@ export function buildInteractiveCanvas(spec: MermaidBlockSpec, deps: CanvasBuild
   shell.style.setProperty("--wsv-canvas-h", canvasH + "px");
 
   function focusShell() {
+    // A fresh opaque modal has no activation of its own (including after a
+    // live rebind). Chromium forbids it from stealing focus during diagram-init;
+    // the host's close button owns focus until an actual canvas interaction.
+    if (typeof navigator !== "undefined" && navigator.userActivation?.hasBeenActive === false &&
+        typeof window !== "undefined" && window.origin === "null") return;
     try { shell.focus({ preventScroll: true }); } catch (e) { /* noop */ }
   }
 

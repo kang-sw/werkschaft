@@ -31,7 +31,8 @@ function html(content) { return '<!doctype html><meta charset="utf-8"><style>img
   else await page.keyboard.press('Escape');
   await page.locator('.wbv[hidden]').waitFor({state:'attached'});
  }
- assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('iframe')), true, 'close restores frame focus');
+ await page.waitForFunction(() => document.activeElement === document.querySelector('iframe'));
+ assert.equal(await page.locator('[inert]').count(), 0, 'close releases inert before focus return');
  await child.locator('#remove').click();
  assert.equal(await child.locator('.ichip').count(),0);
  await page.evaluate(src => {

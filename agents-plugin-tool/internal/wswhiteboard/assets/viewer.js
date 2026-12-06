@@ -323,7 +323,7 @@
     if (!src) return false;
     var image = { src: src, alt: typeof spec.alt === "string" ? spec.alt.slice(0, 500) : "" };
     if (window.WsOverlayBroker) {
-      remotePreview = window.WsOverlayBroker.request({ kind: "image", src: src, alt: image.alt }, {
+      remotePreview = window.WsOverlayBroker.request({ kind: "image", src: src, alt: image.alt, href: spec.href }, {
         fallback: function () { legacyImage(spec, image); },
         closed: function () { if (spec.opener && spec.opener.isConnected) spec.opener.focus({ preventScroll: true }); }
       });

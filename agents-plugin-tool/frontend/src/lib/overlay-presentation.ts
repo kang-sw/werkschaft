@@ -11,7 +11,10 @@ function lock(host: Element, overlay: HTMLElement) {
   for (const n of Array.from(host.children)) if (n !== overlay && n instanceof HTMLElement && !n.inert) { n.inert = true; inert.push(n); }
   const overflow = doc.documentElement.style.overflow, body = doc.body.style.overflow;
   doc.documentElement.style.overflow = doc.body.style.overflow = "hidden";
+  let released = false;
   return () => {
+    if (released) return;
+    released = true;
     inert.forEach(n => { n.inert = false; });
     doc.documentElement.style.overflow = overflow; doc.body.style.overflow = body;
   };
@@ -30,12 +33,13 @@ export function present(win: Window, d: Descriptor, closed: () => void): Present
   if (d.kind === "image" || d.kind === "svg") {
     const viewer = (win as ViewerWindow).WsWhiteboardViewer;
     if (!viewer) return null;
-    const finish = () => { doc.removeEventListener("wbviewerclose", finish); closed(); };
+    const focus = doc.activeElement as HTMLElement | null;
+    const finish = () => { doc.removeEventListener("wbviewerclose", finish); unlock(); focus?.focus({ preventScroll: true }); closed(); };
     viewer.local(d.kind === "svg" ? { svg: d.svg } : d);
     const overlay = doc.querySelector<HTMLElement>(".wbv")!;
     const unlock = lock(overlay.parentElement!, overlay);
     doc.addEventListener("wbviewerclose", finish, { once: true });
-    return { close() { doc.removeEventListener("wbviewerclose", finish); viewer.close(); unlock(); } };
+    return { close() { doc.removeEventListener("wbviewerclose", finish); unlock(); viewer.close(); focus?.focus({ preventScroll: true }); } };
   }
   let current = d;
   const overlay = doc.createElement("div"); overlay.className = "wsv-fullscreen";
@@ -47,22 +51,38 @@ export function present(win: Window, d: Descriptor, closed: () => void): Present
   const exit = doc.createElement("button"); exit.className = "wsv-fullscreen-close"; exit.textContent = "×"; exit.setAttribute("aria-label", "Close");
   const width = doc.createElement("button"); width.className = "wsv-fullscreen-width"; width.textContent = "↔"; width.setAttribute("aria-label", "Extend to full width");
   const frame = doc.createElement("iframe"); frame.className = "wsv-fullscreen-frame"; frame.title = title.textContent;
-  frame.setAttribute("sandbox", sandbox); frame.srcdoc = documentAtBase(d.srcdoc, d.baseURL, win.location.href);
+  frame.setAttribute("sandbox", sandbox);
+  // Nonced hosts isolate the document behind a network bootstrap: srcdoc would
+  // inherit the privileged host's CSP and block the source document's scripts.
+  const bootstrap = doc.documentElement.getAttribute("data-ws-overlay-sandbox");
+  let booting = false;
+  const load = (next: typeof d) => {
+    booting = !!bootstrap;
+    if (bootstrap) frame.src = bootstrap;
+    else frame.srcdoc = documentAtBase(next.srcdoc, next.baseURL, win.location.href);
+  };
+  load(d);
   bar.append(title, width, exit); sheet.append(bar, frame); overlay.append(sheet);
   const host = mount(doc), focus = doc.activeElement as HTMLElement | null;
   const post = (message: object) => frame.contentWindow?.postMessage({ ...message, docKey: current.docKey }, "*");
   let initialized = false;
   const init = () => {
-    if (initialized) return;
+    if (initialized || booting) return;
     initialized = true;
     post({ wbDoc: "diagram-init", snapshot: current.snapshot, theme: doc.documentElement.dataset.theme === "light" ? "light" : "dark" });
   };
   const message = (e: MessageEvent) => {
-    if (e.source !== frame.contentWindow || e.data?.docKey !== current.docKey) return;
+    if (e.source !== frame.contentWindow || e.origin !== "null") return;
+    if (booting && e.data?.wsOverlayBoot === "ready") {
+      booting = false;
+      frame.contentWindow?.postMessage({ wsOverlayBoot: "document", srcdoc: documentAtBase(current.srcdoc, current.baseURL, win.location.href) }, "*");
+      return;
+    }
+    if (e.data?.docKey !== current.docKey) return;
     if (e.data.wbDoc === "diagram-ready") init();
     if (e.data.wbDoc === "diagram-close") closed();
   };
-  frame.addEventListener("load", init);
+  frame.addEventListener("load", () => { if (!bootstrap) init(); });
   win.addEventListener("message", message);
   const observer = new MutationObserver(() => post({ wbDoc: "theme", theme: doc.documentElement.dataset.theme || "dark" }));
   observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -96,7 +116,7 @@ export function present(win: Window, d: Descriptor, closed: () => void): Present
     },
     replace(next) {
       if (next.kind !== "diagram" && next.kind !== "sandbox-doc") return;
-      current = next; initialized = false; frame.srcdoc = documentAtBase(next.srcdoc, next.baseURL, win.location.href);
+      current = next; initialized = false; load(next);
     },
   };
 }
@@ -128,7 +148,7 @@ export function expandFrame(frame: HTMLIFrameElement, closed: () => void): Prese
   return { close() {
     observer.disconnect(); frame.removeEventListener("load", loaded);
     frame.removeAttribute("data-ws-overlay-expanded");
-    saved.reverse().forEach(([n, style]) => { if (style === null) n.removeAttribute("style"); else n.setAttribute("style", style); });
+    saved.reverse().forEach(([n, style]) => { if (style === null) n.removeAttribute("style"); else n.style.cssText = style; });
     inert.forEach(n => { n.inert = false; }); focus?.focus({ preventScroll: true });
   } };
 }
