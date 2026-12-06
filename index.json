@@ -492,7 +492,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-06T04:30:28Z"
+        "touched_at": "2026-12-06T04:31:26Z",
+        "impl": {
+          "branch": "impl/develop/lingo-other-pond"
+        }
       }
     },
     "261206-feat-code-mode-shared-fs-and-raw-blobs": {
