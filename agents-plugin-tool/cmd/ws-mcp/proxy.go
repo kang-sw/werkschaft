@@ -293,6 +293,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
 		opts.Conversation = hello.Conversation
 		opts.ExecCutover = hello.ExecCutover
+		opts.NativeReadsRemoved = hello.NativeReadsRemoved
 		opts.DashboardControlAccess = hello.DashboardControlAccess
 		opts.ConvHistoryAccess = hello.ConvHistoryAccess
 		opts.ExtChatAccess = slices.Clone(hello.ExtChatAccess)

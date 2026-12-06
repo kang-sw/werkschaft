@@ -120,6 +120,7 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 			ComposedLeadInstructions:      true,
 			LeadHTTPMCP:                   true,
 			ExecReadTools:                 true,
+			ReadOnlyRemovesNativeReads:    true,
 			RestartLeadOnPermissionChange: true,
 			// Ephemeral Pi runs in-memory (--no-session, read-only, no
 			// extensions), so it needs no scratch cwd (os.TempDir is the

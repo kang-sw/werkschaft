@@ -155,14 +155,13 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 	if len(core) != 49 || !slices.Equal(gotCore, core) {
 		t.Fatalf("core whitelist:\ngot %v\nwant %v", gotCore, core)
 	}
-	wantDirect := append(slices.Clone(cutoverExecTools), fsReadToolNames...)
-	wantDirect = append(wantDirect, "doc", "do", "fs.edit", "fs.write", "whiteboard.update", "web.research")
+	wantDirect := append(slices.Clone(cutoverExecTools), "doc", "do", "fs.edit", "fs.write", "whiteboard.update", "web.research")
 	slices.Sort(wantDirect)
 	slices.Sort(direct)
-	if len(direct) != 16 || !slices.Equal(direct, wantDirect) {
+	if len(direct) != 12 || !slices.Equal(direct, wantDirect) {
 		t.Fatalf("direct: got %v want %v", direct, wantDirect)
 	}
-	for _, name := range []string{"web.fetch", extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool} {
+	for _, name := range append(slices.Clone(fsReadToolNames), "web.fetch", extChatListTool, extChatGetTool, extChatSearchTool, extChatMessageTool, extChatReactionTool) {
 		entry, ok := ToolCatalogMetadata(name)
 		if !ok || entry.Tier != ToolTierOnDemand {
 			t.Fatalf("%s must remain on-demand", name)

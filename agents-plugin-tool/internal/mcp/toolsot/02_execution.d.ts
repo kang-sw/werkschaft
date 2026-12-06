@@ -235,7 +235,7 @@ declare namespace ws {
   namespace fs {
     /**
      * Read a text file. Default text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Binary files are refused in either format.
-     * @tier 0
+     * @tier 2
      * @brief Read a text file's lines, numbered from one. offset is how many lines to skip and limit how many to return (default 200, at most 2000).
      */
     function read(args: {
@@ -275,7 +275,7 @@ declare namespace ws {
   namespace fs {
     /**
      * Search text files with an RE2 expression. Legacy calls return the same path:line:text output (100 matches, 4 KiB); binary files and .git directories are skipped. Optional modes, context and paging use the existing scan caps (10000 files, 64 MiB, 100000 entries, 8 MiB per file). respect_gitignore defaults to false; when enabled, scoped .gitignore and repository info/exclude rules apply, but global core.excludesFile is not read.
-     * @tier 0
+     * @tier 2
      * @brief Search text files with optional context, file/count modes, and structured paging.
      */
     function grep(args: {
@@ -313,7 +313,7 @@ declare namespace ws {
   namespace fs {
     /**
      * Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 100000 entries; ignore reads also consume the file/byte caps, and unreadable or >1 MiB ignore files are skipped.
-     * @tier 0
+     * @tier 2
      * @brief Find paths recursively with glob patterns, Git ignore rules and sorted paging.
      */
     function glob(args: {
@@ -339,7 +339,7 @@ declare namespace ws {
   namespace fs {
     /**
      * List a directory's entries, sorted; glob filters names. Default text marks directories with / and symlinks with @, returning at most 500 entries and 4 KiB. Explicit JSON returns structured entries, bounded by the 10000-entry directory scan cap.
-     * @tier 0
+     * @tier 2
      * @brief List a directory's entries, sorted, with a trailing / on directories; glob filters names.
      */
     function list(args: {

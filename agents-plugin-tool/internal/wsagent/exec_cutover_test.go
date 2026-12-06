@@ -171,8 +171,11 @@ func TestCodexExecCutoverConfig(t *testing.T) {
 			}
 			tools, _ = cfg["mcp_servers"].(map[string]any)["ws"].(map[string]any)["tools"].(map[string]any)
 			for _, name := range want {
-				if _, ok := tools[name]; ok {
-					t.Fatalf("%s pre-approved outside the cutover", name)
+				// Workers retain child-safe read approvals outside cutover;
+				// the MCP server decides whether reads are direct or inner-only.
+				wantSafe := tc.spec.Lead == nil && slices.Contains(ChildSafeWSTools, name)
+				if _, ok := tools[name]; ok != wantSafe {
+					t.Fatalf("%s approval outside cutover = %v, want %v", name, ok, wantSafe)
 				}
 			}
 		})

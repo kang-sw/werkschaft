@@ -115,6 +115,7 @@ type mcpToken struct {
 	// cutover is the backend of a process started under the exec cutover
 	// (markMCPCutover), "" otherwise.
 	cutover                string
+	nativeReadsRemoved     bool
 	extChatAccess          []string
 	convHistoryAccess      bool
 	dashboardControlAccess bool
@@ -740,6 +741,7 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	// The token is the binding: only this resolution names the conversation.
 	hello.Conversation = t.id
 	hello.ExecCutover = t.cutover
+	hello.NativeReadsRemoved = t.nativeReadsRemoved
 	hello.ExtChatAccess = slices.Clone(t.extChatAccess)
 	hello.ConvHistoryAccess = t.convHistoryAccess
 	hello.DashboardControlAccess = t.dashboardControlAccess

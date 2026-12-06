@@ -411,6 +411,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	// from the holder spawn (before the backend's handshake), as a lead's
 	// LeadSpec.Spawned does, so a daemon replaced during the handshake
 	// rejoins the process instead of sweeping it as an orphan.
+	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
 	recorded := false
 	recordHolder := func(id string, pid int) {
 		recorded = true
@@ -418,6 +419,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.update(func(rec *Record) {
 			rec.HolderID, rec.HostPID, rec.HolderSeq = id, pid, 0
 			rec.ExecCutoverHolder = cutoverHolder(spec.ExecCutover, id)
+			rec.NativeReadsRemovedHolder = cutoverHolder(nativeReadsRemoved, id)
 			rec.SteerSeq, rec.SteerAnswers, rec.SteerAnswerSeq = 0, 0, 0
 			rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 			rec.forgetMCP()
@@ -443,6 +445,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 			c.update(func(rec *Record) {
 				rec.HolderID, rec.HostPID, rec.HolderSeq, rec.HandedOffAt = "", 0, 0, ""
 				rec.ExecCutoverHolder = ""
+				rec.NativeReadsRemovedHolder = ""
 				rec.forgetMCP()
 			})
 		}

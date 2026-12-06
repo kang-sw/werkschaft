@@ -51,6 +51,7 @@ func (c *conv) restoreWorkerMCP() {
 		if session != nil {
 			c.bindMCPFileWrites(session, rec, PermissionLevel(rec.MCPEnv[EnvPermissionLevel]))
 			c.rejoinExecCutover(rec)
+			c.r.markMCPNativeReadsRemoved(rec.ReplyID, nativeReadsRemovedForRecord(rec))
 			session.Started(c.workerMCPEnv, rec.HostPID)
 			logOutcome("restored")
 			if c.r.takeMCPWaitMiss(rec.MCPToken) {

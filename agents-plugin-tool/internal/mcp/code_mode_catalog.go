@@ -144,7 +144,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		ReadOnly: s.readOnlyAuthority(), NoAgent: s.noAgentMode(),
 		AgentListed: s.agents != nil || forward || descriptor.leadRender, WorkerForwards: forward,
 		CompactSummary: summary, UserCommandsListed: commands, ExecCutover: s.execCutover,
-		FSRead: s.fsReadToolsForRole(entry), FSWrite: s.fileWriteToolsForRole(entry),
+		FSRead: s.fsReadInnerForRole(entry), FSWrite: s.fileWriteToolsForRole(entry),
 		ExecListed:         (s.hostedExec() || descriptor.leadRender) && s.execCutover != "",
 		RefuseReadOnlyExec: s.refuseBoundReadOnlyExec("exec.run"),
 		Namespace:          s.runtimeNamespace(), AliasKey: stableCodeModeKey(descriptor.aliases.catalogAliases()),

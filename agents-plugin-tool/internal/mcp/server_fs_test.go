@@ -81,7 +81,7 @@ func TestFSReadsRequireAnAdmittedCutoverSession(t *testing.T) {
 				}
 				return
 			}
-			if !isErr || !strings.Contains(text, "requires a dashboard-hosted session with daemon file tools enabled") {
+			if !isErr || !strings.Contains(text, errNoFSReadTools.Error()) {
 				t.Fatalf("fs.read outside a cutover Codex session = %v %q", isErr, text)
 			}
 		})

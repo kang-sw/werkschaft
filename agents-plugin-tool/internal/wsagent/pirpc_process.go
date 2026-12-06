@@ -68,7 +68,7 @@ func pirpcArgs(spec StartSpec, bridgePath string) []string {
 		args = append(args, "-e", "builtin:mcp", "-e", bridgePath)
 	}
 	args = append(args, "-ns", "-np", "--no-themes", "-na", "-nc")
-	if spec.Ephemeral || spec.PermissionLevel == PermissionReadOnly {
+	if readOnlyLaunch(spec) {
 		args = append(args, "-nbt")
 	} else if spec.ExecCutover {
 		args = append(args, "--exclude-tools", "bash")

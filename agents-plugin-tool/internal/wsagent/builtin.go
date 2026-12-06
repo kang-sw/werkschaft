@@ -82,6 +82,7 @@ var workerWorkflowTools = append(append([]string{
 // excluded; workdir-write children keep their existing behavior for those.
 var ChildSafeWSTools = []string{
 	"doc", "do",
+	"fs.read", "fs.grep", "fs.list", "fs.glob",
 	"path.generate",
 	"path.write",
 	"tickets.query",

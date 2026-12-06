@@ -162,6 +162,10 @@ type LifecyclePolicy struct {
 	// ExecReadTools supplies the ws fs.* read tools to a cutover session.
 	// A worker's profile must include them before its exec cutover.
 	ExecReadTools bool
+	// ReadOnlyRemovesNativeReads declares that a read-only launch removes
+	// native file reads. Its immutable launch fact promotes daemon reads even
+	// outside exec cutover; live permission changes do not change discovery.
+	ReadOnlyRemovesNativeReads bool
 	// FileWriteTools admits daemon file mutations when the session supplies
 	// a write-capable file authority for them.
 	FileWriteTools bool
