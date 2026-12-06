@@ -46,7 +46,12 @@
     if (!acquired || !snapshot || snapshot.devFolders <= 0) {
       if (retry !== null) { W.clearTimeout(retry); retry = null; }
       var previous = stream; stream = null;
-      if (previous) previous.close();
+      // Closing CONNECTING sockets produces a browser console error. Retire
+      // ownership now and close after the handshake, without consuming events.
+      if (previous) {
+        if (previous.readyState === 0) previous.onopen = function () { previous.close(); };
+        else previous.close();
+      }
       retryDelay = 1000; reconnect = false;
       return;
     }
@@ -133,7 +138,7 @@
   }
   function load(entry) {
     var id = entry.id, rev = entry.rev, layer = entry.layer, cached = loads.get(id);
-    if (cached && cached.rev === rev) return cached.promise;
+    if (cached && cached.rev === rev && cached.layer === layer) return cached.promise;
     var base = "/api/scenery/packs/" + encodeURIComponent(id), query = "?rev=" + encodeURIComponent(rev);
     var refreshed = false;
     function moved() { if (!refreshed) { refreshed = true; backgroundRefresh(); } }
@@ -142,7 +147,7 @@
         return responseOK(response, id, moved);
       });
     }
-    var files = entry.files.slice(), record = {rev:rev, promise:null};
+    var files = entry.files.slice(), record = {rev:rev, layer:layer, promise:null};
     record.promise = get(base + "/shader-pack.json").then(function (response) { return response.text(); }).then(function (manifestText) {
       var result = {id:id, layer:layer, rev:rev, manifest:JSON.parse(manifestText), manifestText:manifestText, text:{}, images:{}};
       return Promise.all(files.filter(function (file) { return file !== "shader-pack.json"; }).map(function (file) {
@@ -157,7 +162,7 @@
       if (loads.get(id) === record) loads.delete(id);
       throw error;
     });
-    // Keep only the most recently requested revision of each pack.
+    // Identical bytes can move between layers; keep the source identity current.
     loads.set(id, record);
     return record.promise;
   }

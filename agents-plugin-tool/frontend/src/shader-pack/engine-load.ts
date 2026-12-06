@@ -80,8 +80,12 @@ export function prepareLoad(gl: WebGL2RenderingContext, input: ShaderPackSource,
 export function deletePrograms(gl: WebGL2RenderingContext, programs: ReadonlyMap<string, EngineProgram>,
   keep: ReadonlyMap<string, EngineProgram> | null = null): void {
   const retained = new Set(keep ? [...keep.values()].map(p => p.handle) : []);
+  const bound = gl.getParameter(gl.CURRENT_PROGRAM);
   for (const p of programs.values()) {
     if (!p.handle || retained.has(p.handle)) continue;
+    // WebGL retains a deleted current program until another is bound. A shared
+    // sky save/restore would otherwise try to rebind that delete-pending handle.
+    if (p.handle === bound) gl.useProgram(null);
     gl.deleteProgram(p.handle); retained.add(p.handle);
   }
 }

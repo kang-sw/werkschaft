@@ -20,8 +20,8 @@ export interface ShaderPackGround extends GroundAdapter {
 }
 
 /** The host owns the sky and its clock; the engine owns every pack pass. */
-export function createShaderPackGround(gl: WebGL2RenderingContext, sky: GallerySky, source?: ShaderPackSource): ShaderPackGround {
-  const engine = createShaderPackEngine(gl, { slot: 'gallery', sky: createGallerySkyHost(sky, gl) });
+export function createShaderPackGround(gl: WebGL2RenderingContext, sky: GallerySky, source?: ShaderPackSource, frameCostHook?: () => number): ShaderPackGround {
+  const engine = createShaderPackEngine(gl, { slot: 'gallery', sky: createGallerySkyHost(sky, gl), frameCostHook });
   let requested: ShaderPackSource | null = null, committed: ShaderPackSource | null = null;
   let resizedWidth: number | undefined, resizedHeight: number | undefined;
   const frame: ShaderPackHostFrame = {

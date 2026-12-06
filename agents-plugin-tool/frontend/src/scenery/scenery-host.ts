@@ -7,6 +7,7 @@ import type { GroundRegistry } from './ground-registry.ts';
 import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import { resolveArchetype } from './sky-presets.ts';
 import { createSceneryPackHost } from './pack-host.ts';
+import { canvasFrameCost } from '../shader-pack/canvas-frame-cost.ts';
 import type { GroundFrameInput, SceneryMountOptions, SceneryHostHandle, SceneryHostStats, WeatherStatePayload, SceneryPresentation, SceneryInitStats } from './types.ts';
 
 export interface HostOptions extends SceneryMountOptions {
@@ -94,11 +95,12 @@ export function mount(options: HostOptions): SceneryHostHandle {
   let sky: ReturnType<typeof createSkyBase> | undefined;
   let ground: ReturnType<GroundRegistry['create']> | undefined;
   let packDirty = false;
+  const frameCostHook = canvasFrameCost(canvas);
   const packs = createSceneryPackHost(() => {
     packDirty = true;
     lastSlot = -1;
     if (visible()) schedule();
-  });
+  }, frameCostHook);
   const cleanup: (() => void)[] = [];
   function stop() {
     if (pending !== null) cancel?.(pending);

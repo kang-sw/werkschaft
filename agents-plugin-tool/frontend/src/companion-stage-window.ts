@@ -4,6 +4,7 @@ import { skyProfileKey } from "./companion-stage/sky-adapter.ts";
 import { palette } from "./companion-stage/palette.ts";
 import { createRenderer, type Frame, type Preset } from "./companion-stage/renderer.ts";
 import { createPackHost } from "./companion-stage/pack-host.ts";
+import { canvasFrameCost } from "./shader-pack/canvas-frame-cost.ts";
 import type { ShaderPackSource } from "./shader-pack/contract-types.ts";
 import type { ShaderPackEngineEvent, ShaderPackLoadOutcome, ShaderPackPose } from "./shader-pack/engine-types.ts";
 import { dueSlot } from "./companion-stage/cadence.ts";
@@ -67,10 +68,11 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     w: 1, h: 1, dpr: 1, y: 0, rows: 0, win: [1, 1, 0, 0],
     projection: [0, 0, 0, 0], time: 0, timeOfDay: 0, tp: palette(0),
   };
+  const frameCostHook = canvasFrameCost(canvas);
   const pack = initial === null ? createPackHost(state, fallback, event => {
     if (event.type === "quarantine") stop();
     if (event.type === "committed") { weatherDirty = true; updateEnvironment(); }
-  }) : null;
+  }, frameCostHook) : null;
   Object.defineProperty(canvas, "__wsShaderPackPose", {
     configurable: true,
     value: (pose: ShaderPackPose | null) => {

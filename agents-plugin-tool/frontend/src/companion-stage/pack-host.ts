@@ -6,7 +6,7 @@ import type { Frame } from "./renderer.ts";
 
 /** Owns the pack lifecycle without acquiring GL until the stage is visible. */
 export function createPackHost(state: Frame, fallback: (enabled: boolean) => void,
-  changed: (event: ShaderPackEngineEvent) => void) {
+  changed: (event: ShaderPackEngineEvent) => void, frameCostHook?: () => number) {
   let engine: ReturnType<typeof createShaderPackEngine> | null = null;
   let sky: ReturnType<typeof createStageSkyHost> | null = null;
   let source: ShaderPackSource | null = null, committed: ShaderPackSource | null = null;
@@ -38,7 +38,7 @@ export function createPackHost(state: Frame, fallback: (enabled: boolean) => voi
     ensure(gl: WebGL2RenderingContext) {
       if (engine) return;
       sky = createStageSkyHost(gl);
-      engine = createShaderPackEngine(gl, { slot: "companionStage", sky });
+      engine = createShaderPackEngine(gl, { slot: "companionStage", sky, frameCostHook });
       engine.subscribe(receive);
       if (queued) {
         const pending = queued; queued = null;

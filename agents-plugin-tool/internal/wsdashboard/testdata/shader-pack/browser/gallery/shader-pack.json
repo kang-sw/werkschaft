@@ -1,0 +1,20 @@
+{
+  "schema": "ws-shader-pack/v1",
+  "id": "meadow",
+  "name": "Browser gallery",
+  "slots": [
+    "gallery"
+  ],
+  "cadence": {
+    "activeWhen": "0",
+    "activeFps": 30,
+    "idleFps": 6
+  },
+  "passes": [
+    {
+      "id": "out",
+      "type": "composite",
+      "frag": "out.glsl"
+    }
+  ]
+}

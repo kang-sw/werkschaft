@@ -5,7 +5,7 @@ import type { ShaderPackEngineEvent, ShaderPackLoadOutcome } from '../shader-pac
 import type { GallerySky } from '../shader-pack/sky-host-gallery.ts';
 
 /** Keeps queued loads and quarantine across gallery sky/context rebuilds. */
-export function createSceneryPackHost(changed: () => void) {
+export function createSceneryPackHost(changed: () => void, frameCostHook?: () => number) {
   let ground: ShaderPackGround | null = null, sky: GallerySky | null = null;
   let context: WebGL2RenderingContext | null = null;
   let requested: ShaderPackSource | null = null;
@@ -32,7 +32,7 @@ export function createSceneryPackHost(changed: () => void) {
   }
   function ensureGround() {
     if (ground || restoring || !context || !sky || !requested) return;
-    ground = createShaderPackGround(context, view);
+    ground = createShaderPackGround(context, view, undefined, frameCostHook);
     ground.onShaderPackEvent(event => {
       if (event.type === 'committed') committed = { id: event.id, layer: event.layer, rev: event.rev };
       changed();

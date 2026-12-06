@@ -159,6 +159,20 @@ test('loads all revision-tagged files, decodes images without conversion, and ca
   assert.equal(h.calls.at(-1).url, '/api/scenery/packs/name%20%2F%3F/files/a%20%2F%3F.glsl?rev=encoded');
 });
 
+test('byte-identical overrides and removals load the current layer rather than cached source identity', async () => {
+  const h = boot(), official = entry('same');
+  const first = h.feed.load(official);
+  assert.equal((await first).layer, 'official');
+  assert.equal(h.feed.load({...official}), first, 'same identity still deduplicates');
+  const override = h.feed.load({...official, layer:'dev'});
+  assert.notEqual(override, first);
+  assert.equal((await override).layer, 'dev');
+  const restored = h.feed.load(official);
+  assert.notEqual(restored, override);
+  assert.equal((await restored).layer, 'official');
+  assert.equal(h.calls.length, 15, 'one complete load per layer transition');
+});
+
 test('fallback image decoding revokes object URLs on both success and failure', async () => {
   const h = boot({fallbackImages:true}), source = await h.feed.load(entry());
   assert.equal(h.images.length, 2); assert.equal(h.revoked.length, 2);
@@ -276,6 +290,20 @@ test('revision updates the resolved entry before notification; error and catalog
   s.emit('scenery-pack-catalog', {rev:'new'});
   await settle(); assert.equal(h.catalogCalls(), calls + 1); assert.equal(seen.at(-1).catalog, next);
   release(); off();
+});
+
+test('unregistering the final Dev folder retires a connecting socket and closes it only after open', async () => {
+  const h = boot(); h.setCatalog(catalog(1));
+  const release = h.feed.acquire(); await h.feed.refresh();
+  const socket = h.streams[0]; socket.readyState = 0;
+  h.setCatalog(catalog(0)); await h.feed.refresh();
+  assert.equal(socket.closed, false, 'do not abort the WebSocket handshake');
+  const count = h.catalogCalls();
+  socket.emit('scenery-pack-catalog', {rev:'retired'}); await settle();
+  assert.equal(h.catalogCalls(), count, 'retired stream cannot publish');
+  socket.readyState = 1; socket.onopen(); assert.equal(socket.closed, true);
+  socket.onclose(); assert.equal(h.timers.size, 0, 'closing retired socket cannot reconnect');
+  release();
 });
 
 test('an open after errors refreshes once to catch missed revisions without refreshing on initial open', async () => {
