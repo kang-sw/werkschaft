@@ -312,6 +312,7 @@ function buildComposerFixture() {
 
   const ctx = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; },
     console,
+    composerComputerUseIntercept: () => false,
     document: doc,
     doc,
     root: doc.documentElement,

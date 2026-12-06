@@ -3,6 +3,7 @@ title: "플랜 사용량 resets 모달에 Codex 리셋 크레딧 조회 및 홀�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 353d1de9b318f400
+completed: 2026-12-06
 ---
 
 # 플랜 사용량 resets 모달에 Codex 리셋 크레딧 조회 및 홀딩 리셋 연동
@@ -112,3 +113,33 @@ Deliver end-to-end read and hold-to-confirm redeem integration for Codex `rate-l
    - `go test -race -count=1 ./internal/wsi18n/...` (all 11 locales).
    - Headless Chromium browser test covering single-slot and multi-slot Codex rows: opening resets modal, deterministic early-release cancellation (no `POST` sent), full 1.5 s hold completing `POST /rail/usage/codex-resets/consume` with explicit `slot_id` + `credit_id`, UI updating credit status + parent usage percentages, and non-200 / `nothingToReset` error feedback with button re-enable.
    - `TestCSSClassesDoNotCollideAcrossModules`, targeted `go test -race ./internal/wsdashboard ./internal/wscred`, and `GOOS=windows go vet ./internal/wsdashboard/... ./internal/wscred/...`.
+
+
+### Result (d30ae4eec) - 2026-12-06
+
+Delivered slot-aware Codex reset-credit reads and hold-to-confirm redemption, RAM-only identity-bound caching, guarded dashboard routes, post-consume usage reprobes, accessible single/multi-slot modal controls, and all 11 locales. Backend `7240d075`, frontend `1b973b17`, review fixes `9cf89e1d`, spinner/shared fixture repairs `8797451c`, remaining isolated fixture repairs `6fb687bee` and `d30ae4eec` are retained on `impl/develop/yoga-runt-uncle`.
+
+Decisions:
+- T0 remains transparent: `plan_usage_codex_resets.go:96-108` holds reset state only in RAM; `plan_usage.go:618-641` still serializes only Claude/GPT usage entries. Older binaries neither read nor overwrite reset-credit state; reopening fetches fresh upstream state.
+- Fix isolated harness siblings rather than add defensive production checks. Text-reference, text-file, sleep and alarm fixtures now provide the disabled Computer Use sibling required by their extracted send helpers.
+- Main lead explicitly accepted targeted verification with unrelated full-package failures recorded (mail 2026-12-06T13:57:54Z).
+
+Verification (commands run from `agents-plugin-tool/` unless stated):
+- `go test -race -timeout 25m -count=1 -run 'TestPlanUsage|TestCodex|TestComposer|TestFrontendComposer|TestTextFile|TestConversationSendRearmsBottomFollow|TestCloseRequestComposerLifecycle|TestCSS|TestSlash|TestInsights|TestSelection' ./internal/wsdashboard`: PASS, 102.220s. Includes Codex credential/slot isolation, route guards, dedupe, secret redaction, invalidation races, debounce bypass, text references and CSS guards.
+- `go test -race -timeout 25m -count=1 ./internal/wsdashboard ./internal/wscred ./internal/wsi18n/...`: wscred PASS 5.789s; wsi18n PASS 91.838s. Dashboard FAIL 1614.811s; full output read from `exec_garland-humped-confiding`. Missing isolated siblings found in that run were repaired and verified above. Remaining unrelated failures: metadata-prune fixture data race (`fakeAgentForgetChecker.records` vs insights startup), Git subprocess segmentation fault in `TestGitDrawerRoutes`, and rail-admission HTTP timeout. Those three test paths have zero diff against base `3d720ba5e`; no full-package pass is claimed.
+- `npm run --prefix frontend verify`: PASS, 1785 tests, 3 existing skips, zero failures.
+- `GOOS=windows go vet ./...`: PASS.
+- From `internal/wsdashboard/`, `node --test testdata/composer-sleep.test.cjs testdata/composer-alarm.test.cjs testdata/textfiles.test.cjs`: PASS, 31/31.
+- `WS_PLAYWRIGHT_MODULE=/tmp/alarm-popup-browser/node_modules/playwright node testdata/codex-resets.browser.cjs`: PASS, single/multi-slot, early-release cancellation followed directly by full hold, accessibility, busy gating, outcomes and live updates.
+- Same environment, `node testdata/usage-popover.browser.cjs ../../../ai-docs/assets/mockups/261204/usage-popover-multi-account-rows/index.html /tmp/codex-reset-popover-shots`: PASS, dark/light geometry, hold-switch, hover preview. Initial invocation used an incorrect relative reference path; corrected invocation passed. Captures are in `/tmp/codex-reset-popover-shots`; existing reference predates chart/telemetry changes, so its chart data/height and Werk footer differ. Modal has no ticket-linked approved visual reference (owner waived mockup stage).
+- Optional `node --test usage*.test.js`: 90/92 PASS. Missing `slotDisplayLabel` and `railPopBox` in isolated legacy fixtures reproduce identically on exact base `3d720ba5e` exported via `git archive` to `/tmp/codex-reset-base-3d720ba5e`; base command `node --test --test-name-pattern='S1/S2 group previews|railPopPlace clamps' .../usage-slots.test.js .../usage-werk.test.js` fails both with the same ReferenceErrors. These are baseline limitations, not branch regressions.
+- `git diff --check`: PASS.
+
+Independent review:
+- Original exact-base lite artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/1ae0f812-01-findings.md`: zero Critical; all three Important fixed in `9cf89e1d` (stale GET generation fence, credential fingerprint, deferred hold redraw).
+- Retry sanity artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/ea346353-01-findings.md`: clean over `1b973b17f..6fb687bee`.
+- Final fixture sanity artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/b84d3174-01-findings.md`: clean.
+
+Unresolved: the unrelated full-package and optional Node baseline failures listed above. No open implementation review findings.
+
+omitted: push, merge, release and worktree release per lead instruction; no live account credits redeemed (mock upstream only).
