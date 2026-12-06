@@ -1,0 +1,180 @@
+// Shared, lazy ShaderPack transport for dashboard slots.
+(function () {
+  var frame = typeof window !== "undefined" ? window : null, W = frame;
+  function expose(api) {
+    if (frame) frame.WsShaderPackFeed = api;
+    if (W) W.WsShaderPackFeed = api;
+    if (typeof module !== "undefined" && module.exports) module.exports = api;
+  }
+  if (W && W.WsShaderPackFeed) { expose(W.WsShaderPackFeed); return; }
+  try {
+    if (W && W.top) {
+      if (W.top.WsShaderPackFeed) { expose(W.top.WsShaderPackFeed); return; }
+      W = W.top;
+    }
+  } catch (_) {}
+
+  var listeners = new Set(), snapshot = null, flight = null, loads = new Map();
+  var acquired = 0, channel = null, stream = null, broadcastPending = false;
+  function notify(value) {
+    listeners.forEach(function (listener) { try { listener(value); } catch (_) {} });
+  }
+  function backgroundRefresh() { fetchCatalog(false).catch(function () {}); }
+  function ensureCatalog() { if (!snapshot) backgroundRefresh(); }
+  function newChannel() {
+    try { if (W && W.BroadcastChannel) return new W.BroadcastChannel("ws-shader-pack-catalog"); } catch (_) {}
+    return null;
+  }
+  function broadcast() {
+    var target = channel || newChannel();
+    if (!target) return;
+    try { target.postMessage({type:"catalog"}); } catch (_) {}
+    if (target !== channel) target.close();
+  }
+  function reconcileChannel() {
+    if (listeners.size || acquired) {
+      if (!channel) {
+        channel = newChannel();
+        if (channel) channel.onmessage = backgroundRefresh;
+      }
+    } else if (channel) {
+      channel.close(); channel = null;
+    }
+  }
+  function eventJSON(e) {
+    try {
+      var value = JSON.parse(e.data);
+      return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    } catch (_) { return null; }
+  }
+  function reconcileStream() {
+    if (!acquired || !snapshot || snapshot.devFolders <= 0) {
+      if (stream) { stream.close(); stream = null; }
+      return;
+    }
+    if (stream || !W || !W.EventSource) return;
+    var source = new W.EventSource("/api/scenery/packs/events"), reconnect = false;
+    stream = source;
+    source.addEventListener("scenery-pack", function (e) {
+      if (stream !== source) return;
+      var event = eventJSON(e);
+      if (!event) return;
+      snapshot.packs.forEach(function (entry) {
+        if (entry.id === event.id) { entry.rev = event.rev; entry.layer = event.layer; }
+      });
+      notify({type:"revision", event:event});
+    });
+    source.addEventListener("scenery-pack-error", function (e) {
+      if (stream !== source) return;
+      var event = eventJSON(e);
+      if (event) notify({type:"error", event:event});
+    });
+    source.addEventListener("scenery-pack-catalog", function (e) {
+      if (stream === source && eventJSON(e)) backgroundRefresh();
+    });
+    source.onerror = function () { if (stream === source) reconnect = true; };
+    source.onopen = function () {
+      if (stream === source && reconnect) { reconnect = false; backgroundRefresh(); }
+    };
+  }
+  function responseOK(response, id, moved) {
+    if (response.ok) return response;
+    if (response.status === 409 && id) moved();
+    return Promise.resolve().then(function () { return response.json(); }).catch(function () { return null; }).then(function (body) {
+      var message = body && body.error || "Shader pack request failed (" + response.status + ")";
+      throw new Error(id ? "Shader pack " + id + ": " + message : message);
+    });
+  }
+  function fetchCatalog(publicRefresh) {
+    if (publicRefresh) broadcastPending = true;
+    if (flight) return flight;
+    flight = Promise.resolve().then(function () {
+      return W.fetch("/api/scenery/packs", {cache:"no-store"});
+    }).then(function (response) { return responseOK(response); }).then(function (response) {
+      return response.json();
+    }).then(function (catalog) {
+      snapshot = catalog;
+      reconcileStream();
+      notify({type:"catalog", catalog:catalog});
+      if (broadcastPending) broadcast();
+      return catalog;
+    }).finally(function () { flight = null; broadcastPending = false; });
+    return flight;
+  }
+  function decodeImage(blob) {
+    if (W.createImageBitmap) return W.createImageBitmap(blob, {premultiplyAlpha:"none", colorSpaceConversion:"none"});
+    return new Promise(function (resolve, reject) {
+      var url = W.URL.createObjectURL(blob), image;
+      function finish(error) {
+        W.URL.revokeObjectURL(url);
+        if (error) reject(error); else resolve(image);
+      }
+      try {
+        image = new W.Image();
+        image.onload = function () { finish(); };
+        image.onerror = function () { finish(new Error("Shader pack image failed to decode")); };
+        image.src = url;
+      } catch (error) { finish(error); }
+    });
+  }
+  function load(entry) {
+    var id = entry.id, rev = entry.rev, layer = entry.layer, cached = loads.get(id);
+    if (cached && cached.rev === rev) return cached.promise;
+    var base = "/api/scenery/packs/" + encodeURIComponent(id), query = "?rev=" + encodeURIComponent(rev);
+    var refreshed = false;
+    function moved() { if (!refreshed) { refreshed = true; backgroundRefresh(); } }
+    function get(path) {
+      return Promise.resolve().then(function () { return W.fetch(path + query); }).then(function (response) {
+        return responseOK(response, id, moved);
+      });
+    }
+    var files = entry.files.slice(), record = {rev:rev, promise:null};
+    record.promise = get(base + "/shader-pack.json").then(function (response) { return response.text(); }).then(function (manifestText) {
+      var result = {id:id, layer:layer, rev:rev, manifest:JSON.parse(manifestText), manifestText:manifestText, text:{}, images:{}};
+      return Promise.all(files.filter(function (file) { return file !== "shader-pack.json"; }).map(function (file) {
+        return get(base + "/files/" + encodeURIComponent(file)).then(function (response) {
+          if (/\.(png|webp)$/.test(file)) {
+            return response.blob().then(decodeImage).then(function (image) { result.images[file] = image; });
+          }
+          return response.text().then(function (text) { result.text[file] = text; });
+        });
+      })).then(function () { return result; });
+    }).catch(function (error) {
+      if (loads.get(id) === record) loads.delete(id);
+      throw error;
+    });
+    // Keep only the most recently requested revision of each pack.
+    loads.set(id, record);
+    return record.promise;
+  }
+  function subscribe(listener) {
+    var entry = function (value) { listener(value); };
+    listeners.add(entry);
+    reconcileChannel(); ensureCatalog();
+    var released = false;
+    return function () {
+      if (released) return;
+      released = true; listeners.delete(entry); reconcileChannel();
+    };
+  }
+  function acquire() {
+    acquired++; reconcileChannel(); reconcileStream(); ensureCatalog();
+    var released = false;
+    return function () {
+      if (released) return;
+      released = true; acquired--; reconcileStream(); reconcileChannel();
+    };
+  }
+  expose({
+    resolve:function (slot, scene) {
+      ensureCatalog();
+      if (!snapshot) return undefined;
+      return snapshot.packs.find(function (entry) { return entry.id === scene && entry.slots.indexOf(slot) >= 0; }) || null;
+    },
+    load:load,
+    refresh:function () { return fetchCatalog(true); },
+    subscribe:subscribe,
+    acquire:acquire,
+    catalog:function () { return snapshot; }
+  });
+})();

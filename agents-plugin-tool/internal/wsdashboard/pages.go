@@ -223,6 +223,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-stage-layout.js",
 	"dashboard-companion-stage-bay.js",
 	"dashboard-weather-feed.js",
+	"dashboard-shader-pack-feed.js",
 	"dashboard-companion-stage-window.js",
 	"dashboard-companion-stage.js",
 }
@@ -720,7 +721,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if uErr != nil {
 		return nil, uErr
 	}
-	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "gal-launch-weather.js", "gal-launch.js"}, "\n;\n")
+	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "dashboard-shader-pack-feed.js", "gal-launch-weather.js", "gal-launch.js"}, "\n;\n")
 	if cErr != nil {
 		return nil, cErr
 	}
