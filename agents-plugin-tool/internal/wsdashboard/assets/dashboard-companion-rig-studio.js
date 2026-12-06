@@ -687,6 +687,7 @@
 
   async function loadPackAndBoot(requestedId) {
     const gen = ++bootGen;
+    state.lastAttemptedPackId = requestedId || "";
     state.vrmaPreviewLoop = false;
     hideBanner();
     if (ui.vpLoading) ui.vpLoading.hidden = false;
@@ -795,7 +796,7 @@
   ui.btnUndo?.addEventListener("click", doUndo);
   ui.btnRedo?.addEventListener("click", doRedo);
   ui.btnSave?.addEventListener("click", () => { void saveAllDirty().catch(() => {}); });
-  ui.bannerReload?.addEventListener("click", () => { if (state.packInfo) void loadPackAndBoot(state.packInfo.id); });
+  ui.bannerReload?.addEventListener("click", () => { void loadPackAndBoot(state.lastAttemptedPackId || state.packInfo?.id || ""); });
   ui.bannerDismiss?.addEventListener("click", hideBanner);
   ui.btnCamReset?.addEventListener("click", () => stage?.resetCamera?.());
   ui.btnVpCreateOverride?.addEventListener("click", () => {

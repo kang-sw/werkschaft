@@ -251,7 +251,7 @@ async function card(page, value, label) {
     assert.equal(await page.locator('#studioWork').evaluate(n => n.hidden), true);
     const failCatalog = route => route.fulfill({ status: 503, body: 'catalog unavailable' });
     await page.route('**/api/companion/packs', failCatalog);
-    await page.locator('#errPackList button').first().click();
+    await page.locator('#errPackList button').filter({ hasText: '(' + vrm1 + ')' }).click();
     await page.locator('#studioBanner').waitFor({ state: 'visible' });
     const failedBanner = await page.locator('#studioBanner').evaluate(n => {
       const r = n.getBoundingClientRect();
@@ -260,19 +260,21 @@ async function card(page, value, label) {
     assert.ok(failedBanner.width > 0 && failedBanner.height > 0);
     assert.notEqual(failedBanner.display, 'none');
     assert.equal(await page.locator('#studioWork').evaluate(n => n.hidden), true);
-    await page.locator('#studioBannerReload').evaluate(n => n.addEventListener('click', () => { n.dataset.clicked = 'yes'; }));
-    await page.locator('#studioBannerReload').click();
-    assert.equal(await page.locator('#studioBannerReload').getAttribute('data-clicked'), 'yes');
     await page.unroute('**/api/companion/packs', failCatalog);
+    const retryCatalog = page.waitForRequest(r => new URL(r.url()).pathname === '/api/companion/packs');
+    await page.locator('#studioBannerReload').click();
+    await retryCatalog;
+    await ready(page);
+    assert.equal(await page.locator('#studioBanner').isVisible(), false);
+    assert.equal(await page.locator('#studioError').isVisible(), false);
+    assert.equal(await page.locator('#studioWork').isVisible(), true);
     assert.equal(problems.filter(p => p.startsWith('http 503: GET ') && p.includes('/api/companion/packs')).length, 1);
     problems.splice(problems.findIndex(p => p.startsWith('http 503: GET ')), 1);
     // Chromium logs the deliberately refused request as a resource error.
     for (let i = problems.length - 1; i >= 0; i--) {
       if (problems[i].startsWith('console.error: Failed to load resource:') && problems[i].includes('503')) problems.splice(i, 1);
     }
-    console.log('Error-screen catalog retry banner visible; Reload received pointer click');
-    await page.goto(base + '/companion/studio?pack=' + vrm1);
-    await ready(page);
+    console.log('Error-screen catalog retry banner visible; Reload fetched catalog and recovered workspace');
     await page.evaluate(async ({ id, clip }) => {
       const { packs } = await (await fetch('/api/companion/packs')).json();
       const rev = packs.find(p => p.id === id).rev;
