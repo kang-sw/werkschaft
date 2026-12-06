@@ -62,7 +62,7 @@ export function writeCues(base: ClipV2Document, cues: readonly (readonly unknown
       }
     } else {
       const matches = interpretClipStep(cue)
-        ? indices.filter(i => interpretClipStep(next.steps[i]) && stepChannel(next.steps[i]!) === stepChannel(cue)) : [];
+        ? indices.filter(i => next.steps[i]!.length && interpretClipStep(next.steps[i]) && stepChannel(next.steps[i]!) === stepChannel(cue)) : [];
       if (matches.length) {
         const retained = Object.assign(Object.create(null) as Record<string, unknown>, ...matches.map(i => retainedOptions(next.steps[i]!)));
         const replacement = structuredClone([...cue]);

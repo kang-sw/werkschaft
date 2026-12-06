@@ -58,3 +58,25 @@ test("retained __proto__ names remain own JSON fields without polluting prototyp
   assert.ok(JSON.stringify(next).includes('"__proto__":{"future":1}'));
   assert.equal(({} as Record<string, unknown>).future, undefined);
 });
+
+test("repeated hips moves with bone replacements skip internal tombstones and retain future data", () => {
+  const unknown = ["future_move", { opaque: [1, 2] }];
+  let current = doc([["at", .5], ["bone", "hips", 0, 0, 0, { future_bone: true }],
+    ["hips", [0, 0, 0], { future_hips: { raw: 1 } }], unknown, ["at", 1], ["mark", "keep"]]);
+  for (const x of [.1, .2, .3]) {
+    const before = JSON.stringify(current);
+    const next = writeCues(current, [["bone", "hips", x, 0, 0, { dur: 0 }],
+      ["hips", [x, 0, 0], { dur: 0 }]], .5);
+    assert.equal(JSON.stringify(current), before, "the prior committed document stays immutable");
+    equalJSON(next.steps.find(s => s[0] === "bone"), ["bone", "hips", x, 0, 0, { future_bone: true, dur: 0 }]);
+    equalJSON(next.steps.find(s => s[0] === "hips"), ["hips", [x, 0, 0], { future_hips: { raw: 1 }, dur: 0 }]);
+    equalJSON(next.steps.find(s => s[0] === "future_move"), unknown);
+    equalJSON(next.steps.at(-1), ["mark", "keep"]);
+    assert.ok(next.steps.every(s => s.length > 0), "no tombstones escape the writer");
+    assert.equal(next.steps.filter(s => s[0] === "bone").length, 1);
+    assert.equal(next.steps.filter(s => s[0] === "hips").length, 1);
+    current = next;
+  }
+  const hipsOnly = writeCues(current, [["hips", [.4, 0, 0], { dur: 0 }]], .5);
+  equalJSON(hipsOnly.steps.find(s => s[0] === "bone"), current.steps.find(s => s[0] === "bone"));
+});
