@@ -104,6 +104,7 @@
         if (target) Array.isArray(target) ? p.orbit.target.set(...target) : p.orbit.target.copy(target);
         if (position || target) p.orbit.update();
       } finally { p.orbit.enableDamping = damping; suppress = false; }
+      p.motionDirty = false;
     }
     function bind(p) {
       if (active === p) return;
@@ -248,6 +249,7 @@
     }
     function view(view) {
       if (!view || !valid(view.position) || !valid(view.target)) return;
+      for (const p of enabled ? panes : singles) stopMotion(p);
       preset = view.preset || "custom";
       const targets = enabled ? panes : singles;
       for (const p of targets) {
@@ -282,6 +284,7 @@
       resize(width, height); opts.requestRender();
     }
     function reset(replaceSaved = false) {
+      for (const p of enabled ? panes : singles) stopMotion(p);
       const f = opts.getFraming();
       function resetOne(p, h) {
         const guideHeight = Math.round(280 / (240 / 280) * Math.min(1.26, Math.max(.68, (h - 152) / (360 / (240 / 280)))));
@@ -306,6 +309,9 @@
     function pivot(pt, source) {
       const a = Array.isArray(pt) ? pt : pt && [pt.x, pt.y, pt.z];
       if (!valid(a)) return;
+      // Relinquish the previous driver before scheduling Perspective's ease:
+      // an earlier-index ortho damping update must not pre-empt the pivot.
+      for (const p of enabled ? panes : singles) stopMotion(p);
       const targets = enabled ? [panes[1]] : [single];
       for (const p of targets) {
         const sp = tuple(p.camera.position), st = tuple(p.orbit.target);

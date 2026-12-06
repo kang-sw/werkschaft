@@ -337,3 +337,38 @@ test("passive synced controls dispatch no changes; damping handoff preserves the
     }
   } finally { f.dispose(); }
 });
+
+test("focus pivot supersedes Top residual pan before the next tick", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true);
+    f.doc.emit("pointermove", f.event("top"), true);
+    const top = f.quad.orbit();
+    top.dispatchEvent({ type: "start" });
+    top._pan(45, 20); top.update();
+    top.dispatchEvent({ type: "end" });
+    f.quad.tick(16);
+    assert.equal(f.quad.busy(), true);
+    assert.ok(top._panOffset.lengthSq() > 0, "real residual pan remains");
+    const before = f.debug().panes;
+    const target = [1, 2, 3];
+    f.quad.pivot(target, "focus");
+    f.debug().panes.forEach((p, i) => {
+      near(p.position, before[i].position); near(p.target, before[i].target);
+    });
+    const changes = [];
+    for (const id of ["top", "front", "right"]) {
+      f.doc.emit("pointermove", f.event(id), true);
+      const o = f.quad.orbit(), original = o.dispatchEvent;
+      o.dispatchEvent = function(event) {
+        if (event.type === "change") changes.push(id);
+        return original.call(this, event);
+      };
+    }
+    for (const now of [32, 64, 96, 128, 160, 192, 224]) f.quad.tick(now);
+    for (const p of f.debug().panes) near(p.target, target);
+    assert.deepEqual(changes, [], "no passive sibling dispatches during focus ease");
+    assert.equal(f.quad.busy(), false);
+    assert.equal(top._panOffset.lengthSq(), 0);
+  } finally { f.dispose(); }
+});
