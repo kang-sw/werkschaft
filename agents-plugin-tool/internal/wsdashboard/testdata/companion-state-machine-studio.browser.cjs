@@ -170,8 +170,8 @@ async function shot(page, name) {
     await page.locator('[data-sim-action="sequence"]').click();
     await page.waitForFunction(() => document.querySelector(".rsa-sim-verdict")?.dataset.ok === "true");
     const kinds = await page.locator(".rsa-sim-table tbody tr").evaluateAll(rows => rows.map(row => row.dataset.kind));
-    assert.equal(kinds.length, 18);
-    assert.equal(new Set(kinds.filter(kind => kind !== "tick")).size, 12, "every event kind");
+    assert.equal(kinds.length, 20);
+    assert.equal(new Set(kinds.filter(kind => kind !== "tick")).size, 14, "every event kind");
     await shot(page, "studio-sim-dark");
     console.log("simulator: presets, custom JSON, sequence table verified on the built-in engine");
 
@@ -191,7 +191,7 @@ async function shot(page, name) {
     assert.equal(first.status, 204);
     assert.equal(first.body.ok, true, "the reference passes its smoke run: " + JSON.stringify(first.body.errors));
     assert.equal(first.body.packId, packID);
-    assert.equal(first.body.steps.length, 18);
+    assert.equal(first.body.steps.length, 20);
     await waitSim(page, "script", "yes");
     await waitSim(page, "status", "active");
     assert.equal(await page.locator('[data-sim-action="start-builtin"]').isVisible(), false);

@@ -315,3 +315,20 @@ test("switching packs discards the old host and drops late results", async () =>
   await h.session.scriptUpdated("r9");
   assert.equal(h.requests.filter(r => r.url.includes("r9")).length, 0, "no pack, no reload");
 });
+
+test("voice and typing presets reflect input state and preserve the other channel", async () => {
+  const h = harness();
+  await h.session.pack(plain());
+  for (const id of ["voice_on", "voice_transcribing", "typing_on", "typing_off", "voice_off"]) {
+    const preset = SIM_PRESETS.find(p => p.id === id)!;
+    await h.session.preset(preset);
+    const channel = id.startsWith("voice") ? "voice" : "typing";
+    const input = h.session.view().ctx.input?.[channel];
+    assert.deepEqual(input, { ...preset.event!.payload,
+      ...(channel === "typing" ? { lastTypedMs: new Date(2026, 5, 3, 12, 0).getTime() } : {}) });
+    if (channel === "typing") {
+      assert.equal(h.session.view().ctx.input?.voice.stage, "transcribing");
+      assert.equal(h.session.view().ctx.ui.composerTyping, preset.event!.payload.active);
+    }
+  }
+});

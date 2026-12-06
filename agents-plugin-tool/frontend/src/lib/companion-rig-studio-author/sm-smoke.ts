@@ -14,7 +14,7 @@ import type { CompanionIntent, StateMachineEventKind } from "../companion-state-
 type Rec = { [key: string]: unknown };
 
 /** Per-section ctx override; each named section is merged shallowly over the base ctx. */
-export type CtxPatch = { lead?: Rec; rail?: Rec; ui?: Rec; messenger?: Rec };
+export type CtxPatch = { lead?: Rec; rail?: Rec; ui?: Rec; messenger?: Rec; input?: Rec };
 
 export type SequenceStep = {
   label: string;
@@ -73,6 +73,10 @@ export const SMOKE_SEQUENCE: readonly SequenceStep[] = Object.freeze([
   ev("ui:scroll", { scrollVelocity: 40 }, { ui: { scrollVelocity: 40 } }),
   ev("ui:pointer", { hover: "stage" }, { ui: { hover: "stage" } }),
   ev("ui:idle", { idleMs: 60_000 }),
+  ev("user:voice_activity", { active: true, stage: "recording", source: "browser", surface: "main-composer" },
+    { input: { voice: { active: true, stage: "recording", source: "browser", surface: "main-composer" } } }),
+  ev("user:typing_activity", { active: true, lastTypedMs: SMOKE_CLOCK_MS, source: "browser", surface: "main-composer" },
+    { input: { typing: { active: true, lastTypedMs: SMOKE_CLOCK_MS, source: "browser", surface: "main-composer" } }, ui: { composerTyping: true } }),
   ev("timer:tick", { dtMs: 250 }),
   tick(250),
   tick(1000),
@@ -85,7 +89,7 @@ function isRecord(value: unknown): value is Rec {
 /** base with each patched section merged shallowly; other keys (catalog, rngSeed) pass through. */
 export function mergeCtx(base: Rec, patch?: CtxPatch): Rec {
   const out: Rec = { ...base };
-  for (const section of ["lead", "rail", "ui", "messenger"] as const) {
+  for (const section of ["lead", "rail", "ui", "messenger", "input"] as const) {
     const extra = patch?.[section];
     if (extra) out[section] = { ...(isRecord(base[section]) ? base[section] : {}), ...extra };
   }

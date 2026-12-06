@@ -10,7 +10,7 @@ test("every event preset maps to an event the allowlist accepts unchanged", () =
   for (const preset of SIM_PRESETS) {
     assert.ok(!ids.has(preset.id), "unique id " + preset.id);
     ids.add(preset.id);
-    assert.match(preset.label, /^js\.companion\.rig_studio\.author\.sim\.preset_/);
+    if (!preset.literalLabel) assert.match(preset.label, /^js\.companion\.rig_studio\.author\.sim\.preset_/);
     assert.ok(SIM_GROUP_LABELS[preset.group]);
     if (preset.clockHour !== undefined) {
       assert.equal(presetEvent(preset, NOW), null, preset.id + " is a clock preset");
@@ -23,12 +23,12 @@ test("every event preset maps to an event the allowlist accepts unchanged", () =
     assert.equal(clean.kind, preset.event!.kind);
     assert.equal(clean.atMs, NOW);
     for (const [key, value] of Object.entries(preset.event!.payload)) {
-      assert.deepEqual((clean.payload as Record<string, unknown>)[key], value, preset.id + "." + key + " survives sanitizing");
+      assert.deepEqual((clean.payload as Record<string, unknown>)[key], key === "lastTypedMs" ? NOW : value, preset.id + "." + key + " survives sanitizing");
     }
   }
   const required = ["lead_thinking", "lead_tool", "lead_replying", "lead_idle", "approval", "error", "turn_done",
     "subagent_spawn", "subagent_return", "unread_mail", "other_done", "scroll", "hover", "window_mode",
-    "morning", "afternoon", "evening", "night"];
+    "morning", "afternoon", "evening", "night", "voice_on", "voice_transcribing", "voice_off", "typing_on", "typing_off"];
   assert.deepEqual([...ids].sort(), required.sort());
 });
 
@@ -69,4 +69,15 @@ test("custom events: each rejection names its reason", () => {
     { key: "js.companion.rig_studio.author.sim.reject_field", args: ["phase", "lead:state_change"] });
   assert.deepEqual(reasonOf(JSON.stringify({ kind: "ui:scroll", payload: { scrollVelocity: "fast" } })),
     { key: "js.companion.rig_studio.author.sim.reject_field", args: ["scrollVelocity", "ui:scroll"] });
+});
+
+
+test("input presets dispatch bounded events with matching context", () => {
+  for (const id of ["voice_on", "voice_transcribing", "voice_off", "typing_on", "typing_off"]) {
+    const preset = SIM_PRESETS.find(p => p.id === id)!;
+    const event = presetEvent(preset, NOW)!;
+    assert.deepEqual(sanitizeEvent(event), event);
+    const channel = id.startsWith("voice") ? "voice" : "typing";
+    assert.deepEqual({ ...preset.ctx?.input?.[channel] as object, ...(channel === "typing" ? { lastTypedMs: NOW } : {}) }, event.payload);
+  }
 });

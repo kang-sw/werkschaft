@@ -158,3 +158,15 @@ test("validationPayload stays within the daemon's 16 KiB report cap", async () =
   assert.ok(capped.steps.length > 0 && capped.steps.length < 400);
   assert.equal(capped.ok, false, "the verdict survives truncation");
 });
+
+test("smoke input events carry the same bounded state in ctx.input", async () => {
+  const fake = fakeEngine(intentFor);
+  await runSequence(fake.engine, SMOKE_SEQUENCE, {});
+  for (const call of fake.calls) {
+    const event = call.arg as { kind?: string; payload?: unknown };
+    if (event.kind !== "user:voice_activity" && event.kind !== "user:typing_activity") continue;
+    const channel = event.kind === "user:voice_activity" ? "voice" : "typing";
+    const ctx = call.ctx as { input: Record<string, unknown> };
+    assert.deepEqual(ctx.input[channel], event.payload);
+  }
+});

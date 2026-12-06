@@ -16,6 +16,28 @@
   const railRowSelector = ".rs[data-rid]";
   // A new-ask source pill stays this long; an approval's stays while pending.
   const ALERT_LINGER_MS = 9000;
+  const INPUT_SOURCES = new Set(["browser", "desktop", "none"]);
+  const INPUT_SURFACES = new Set(["main-composer", "companion-messenger", "whiteboard", "none"]);
+  const VOICE_STAGES = new Set(["idle", "recording", "transcribing", "refining"]);
+
+  function sanitizeInputSignalPayload(kind, raw) {
+    if (!raw || typeof raw !== "object") return undefined;
+    if (kind !== "user:voice_activity" && kind !== "user:typing_activity") return undefined;
+    const out = {
+      active: !!raw.active,
+      source: INPUT_SOURCES.has(raw.source) ? raw.source : "none",
+      surface: INPUT_SURFACES.has(raw.surface) ? raw.surface : "none"
+    };
+    if (kind === "user:voice_activity") {
+      const stage = VOICE_STAGES.has(raw.stage) ? raw.stage : "idle";
+      out.stage = out.active && stage !== "idle" ? stage : "idle";
+      if (out.stage === "idle") out.active = false;
+    } else {
+      const n = Number(raw.lastTypedMs);
+      out.lastTypedMs = Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), Number.MAX_SAFE_INTEGER) : 0;
+    }
+    return out;
+  }
 
   function tOr(key, fallback) {
     if (typeof window.wsT === "function") {
@@ -483,7 +505,7 @@
         S.rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
         deps.markVrmActivity();
       }
-      if (kind.startsWith("user.")) {
+      if (kind.startsWith("user.") || ((kind === "user:voice_activity" || kind === "user:typing_activity") && signal?.payload?.active === true)) {
         S.lastBusy = S.now;
         S.nextIdle = S.now + 45000;
       }
@@ -587,7 +609,10 @@
         if (!event || typeof event.kind !== "string") continue;
         const token = typeof event.token === "string" ? event.token : "";
         const rid = token.startsWith("perm:") ? token.slice(5) : payload.sessionId;
-        receiveSignal({ kind: event.kind, token, rid, source: "frame" });
+        const cleanPayload = sanitizeInputSignalPayload(event.kind, event.payload);
+        receiveSignal(cleanPayload
+          ? { kind: event.kind, token, rid, source: "frame", payload: cleanPayload }
+          : { kind: event.kind, token, rid, source: "frame" });
       }
       if (payload.events.length || previous !== S.state.activity) deps.markVrmActivity();
       deps.schedule();
