@@ -31,7 +31,8 @@ async function installProbe(page) {
         r: vrm.humanoid.getNormalizedBoneNode('rightHand').getWorldPosition(v).toArray(),
       });
       const rig = createClipRig(engine, options);
-      q.laptop = () => rig.anchor('laptop#top')?.position;
+      const rotation = new THREE.Quaternion();
+      q.laptop = () => rig.anchorInto('laptop#top', v, rotation) ? v.toArray() : null;
       return rig;
     };
     const create = C.makeVrmRig;
