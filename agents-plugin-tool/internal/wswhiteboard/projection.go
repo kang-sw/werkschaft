@@ -1,5 +1,7 @@
 package wswhiteboard
 
+import "slices"
+
 // Tail-bound display projection: the contract shared by the live dashboard
 // read path, the board DB, and the /topic history route.
 //
@@ -30,8 +32,11 @@ package wswhiteboard
 //
 // Visible rule (both paths): a topic's live timeline rows are the current
 // agent line plus the latest Entry.Seq batch restricted to the topic's last
-// DisplayTail entries by entry_seq, so an oversized batch splits across the
-// history gap. Everything else is a gap whose count and clocks are exact.
+// DisplayTail entries by entry_seq. The newest version of a named panel in
+// that latest batch also stays live if the cap pushed it before the tail;
+// a current panel from an older batch keeps its existing gap placement.
+// Thus only an oversized latest batch changes visible output. Everything
+// else is a gap whose count and clocks are exact.
 // A lazy gap carries its exclusive entry_seq bounds as data-after (the
 // live row before it, 0 when leading) and data-before (the live row after
 // it).
@@ -58,4 +63,168 @@ const RangeLimitMax = 200
 // clamping applies.
 func ClampDisplayLimit(n int) int {
 	return min(max(n, 1), RangeLimitMax)
+}
+
+// BoardDisplayProjection owns board metadata and a bounded entry selection for
+// one generation. Its fields are private: constructors publish it once and
+// callers may build views concurrently. Entry payloads are immutable values;
+// ProjectState shares those payloads rather than cloning the complete ledger.
+type BoardDisplayProjection struct {
+	board      State
+	topics     []displayTopic
+	references ReferenceLookup
+	lookup     EntryLookup
+	held       []int
+	tail       int
+	imagePaths []string
+}
+
+type displayTopic struct {
+	Metadata TopicDoc
+	Entries  []Entry
+	Facts    topicFacts
+}
+
+// EntryTarget is a point-read result, including the owning topic for reference
+// navigation. Entry and its nested payloads must remain immutable.
+type EntryTarget struct {
+	Topic string
+	Entry Entry
+}
+
+// EntryLookup resolves only requested durable entry IDs. Implementations must
+// permit concurrent reads and remain bound to the projection's generation.
+type EntryLookup func(ids []string) map[string]EntryTarget
+
+// ProjectState constructs an immutable display projection from a fully loaded
+// board. tail >= 1 selects both the retained tail and the visible batch cap;
+// nonpositive values use DisplayTail. This oracle/warm constructor computes
+// facts once from complete history. DB constructors can supply the same topic
+// facts and selections without loading that history.
+func ProjectState(s State, tail int) *BoardDisplayProjection {
+	if tail < 1 {
+		tail = DisplayTail
+	}
+	facts := collectTopicFactsTail(&s, tail)
+	metadata := s
+	metadata.Topics = make([]TopicDoc, len(s.Topics))
+	for i, doc := range s.Topics {
+		doc.Entries = nil
+		metadata.Topics[i] = doc
+	}
+	// clone only non-entry metadata; selected entries below share immutable
+	// payload bytes with the resident generation.
+	metadata = *metadata.clone()
+	refs := NewReferenceLookup(&s)
+	for key, ref := range refs {
+		if ref.Kind == "e" {
+			delete(refs, key)
+		}
+	}
+	type location struct {
+		topic string
+		entry *Entry
+	}
+	index := map[string]location{}
+	var topics []displayTopic
+	for _, doc := range s.Topics {
+		f := facts[doc.Name]
+		keep := map[string]bool{}
+		ids := make([]int, 0, len(doc.Entries))
+		for i := range doc.Entries {
+			e := &doc.Entries[i]
+			index[e.ID] = location{doc.Name, e}
+			ids = append(ids, folderNumber(e.ID, "e"))
+		}
+		slices.Sort(ids)
+		cutoff := 0
+		if len(ids) > tail {
+			cutoff = ids[len(ids)-tail]
+		}
+		for _, e := range doc.Entries {
+			if folderNumber(e.ID, "e") >= cutoff {
+				keep[e.ID] = true
+			}
+		}
+		if f.Stream.LatestAgent != nil {
+			keep[f.Stream.LatestAgent.ID] = true
+		}
+		if f.Head != nil {
+			keep[f.Head.ID] = true
+		}
+		for _, panel := range f.Stream.Panels {
+			keep[panel.Latest.ID] = true
+			keep[panel.Prior.ID] = true
+		}
+		for _, item := range s.Items {
+			if item.Topic == doc.Name && item.Status == StatusOpen {
+				keep[f.Timeline.FirstAsk[item.ID]] = true
+				if e, ok := f.Timeline.Comments[item.ID]; ok {
+					keep[e.ID] = true
+				}
+			}
+		}
+		var entries []Entry
+		for _, e := range doc.Entries {
+			if keep[e.ID] {
+				entries = append(entries, e)
+			}
+		}
+		f = selectTopicFacts(f, entries)
+		meta := metadata.Topics[len(topics)]
+		topics = append(topics, displayTopic{Metadata: meta, Entries: entries, Facts: f})
+	}
+	// Keep facts for legacy item-only topics too.
+	for name, f := range facts {
+		if !slices.ContainsFunc(s.Topics, func(d TopicDoc) bool { return d.Name == name }) {
+			topics = append(topics, displayTopic{Metadata: TopicDoc{Name: name}, Facts: f})
+		}
+	}
+	lookup := func(ids []string) map[string]EntryTarget {
+		out := make(map[string]EntryTarget, len(ids))
+		for _, id := range ids {
+			if at, ok := index[id]; ok {
+				out[id] = EntryTarget{at.topic, *at.entry}
+			}
+		}
+		return out
+	}
+	return newDisplayProjection(metadata, topics, refs, lookup, nil, tail, FileImagePaths(&s))
+}
+
+// newDisplayProjection is the decomposable DB construction seam. Metadata has
+// no entries. Topic facts are complete-history facts with Versions/CreatedAt/
+// FirstBatch/Changed/Inputs restricted to selected rows; Spans retain every
+// exact gap shell. All inputs are owned or immutable after publication.
+func newDisplayProjection(metadata State, topics []displayTopic, references ReferenceLookup, lookup EntryLookup, held []int, tail int, imagePaths []string) *BoardDisplayProjection {
+	return &BoardDisplayProjection{metadata, topics, references, lookup, held, tail, imagePaths}
+}
+
+// BuildProjectedView uses the same fact-consuming builder as BuildView.
+// The selection only carries lazy history; full-topic/range constructors must
+// supply their requested entries explicitly rather than treating this as State.
+func BuildProjectedView(p *BoardDisplayProjection, in ViewInput) View {
+	if p == nil {
+		return View{}
+	}
+	board := p.board
+	board.Topics = make([]TopicDoc, 0, len(p.topics))
+	facts := make(map[string]topicFacts, len(p.topics))
+	present := make(map[string]bool, len(p.board.Topics))
+	for _, doc := range p.board.Topics {
+		present[doc.Name] = true
+	}
+	for _, t := range p.topics {
+		doc := t.Metadata
+		doc.Entries = t.Entries
+		// Legacy item-only topics must remain absent from the metadata list.
+		if present[doc.Name] {
+			board.Topics = append(board.Topics, doc)
+		}
+		facts[doc.Name] = t.Facts
+	}
+	if in.Held == nil {
+		in.Held = p.held
+	}
+	return buildViewFacts(&board, in, facts, p.projectedReferences(board, in))
 }

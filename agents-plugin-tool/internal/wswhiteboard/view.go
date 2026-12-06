@@ -133,6 +133,8 @@ type FileAction struct {
 
 // TopicView is one topic block.
 type TopicView struct {
+	counts *streamCounts
+
 	// Name is the topic's key (its stem, else its label), which page-to-lead
 	// lines carry (data-topic) so the lead can address the topic with it;
 	// Label is the name the page shows.
@@ -595,7 +597,11 @@ type ClosedWindow struct {
 
 // BuildView derives a page view from state.
 func BuildView(state *State, in ViewInput) View {
-	return buildViewFacts(state, in, collectTopicFacts(state), NewReferenceLookup(state))
+	return buildViewTail(state, in, DisplayTail)
+}
+
+func buildViewTail(state *State, in ViewInput, tail int) View {
+	return buildViewFacts(state, in, collectTopicFactsTail(state, tail), NewReferenceLookup(state))
 }
 
 // buildViewFacts consumes board metadata, selected entries, and complete-history
@@ -709,6 +715,7 @@ func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, ref
 		block.Recap = doc.Recap
 		block.Head = f.Head
 		block.LatestAgent = f.Stream.LatestAgent
+		block.counts = &streamCounts{f.Stream.Total, f.Stream.Lines, f.Stream.PanelVersions}
 		block.PanelRecaps, block.Stream, block.Older = streamViewFacts(doc, block.Closed, in.Location, historyItems[doc.Name], f.Stream)
 	}
 	// Legacy item-only topics have no TopicDoc/event ledger. They still get

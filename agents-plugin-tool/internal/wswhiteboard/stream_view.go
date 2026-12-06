@@ -179,7 +179,12 @@ func (p EntryPage) Segments() []StreamSegment {
 }
 
 // StreamTotal counts the topic's entries across every history page.
+type streamCounts struct{ Total, Lines, Versions int }
+
 func (t TopicView) StreamTotal() int {
+	if t.counts != nil {
+		return t.counts.Total
+	}
 	n := t.Stream.Count
 	for _, page := range t.Older {
 		n += page.Count
@@ -189,6 +194,9 @@ func (t TopicView) StreamTotal() int {
 
 // StreamLines counts the topic's log entries, agent lines and system events.
 func (t TopicView) StreamLines() int {
+	if t.counts != nil {
+		return t.counts.Lines
+	}
 	n := 0
 	for _, page := range append([]EntryPage{t.Stream}, t.Older...) {
 		for _, run := range page.Runs {
@@ -204,6 +212,9 @@ func (t TopicView) StreamLines() int {
 
 // PanelVersions counts the topic's panel versions across every history page.
 func (t TopicView) PanelVersions() int {
+	if t.counts != nil {
+		return t.counts.Versions
+	}
 	n := 0
 	for _, page := range append([]EntryPage{t.Stream}, t.Older...) {
 		for _, run := range page.Runs {
@@ -233,6 +244,12 @@ func streamView(doc TopicDoc, closed bool, loc *time.Location, items []ItemView)
 func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []ItemView, facts streamFacts) (latest []EntryView, stream EntryPage, older []EntryPage) {
 	if loc == nil {
 		loc = time.Local
+	}
+	priors := map[string]Entry{}
+	for _, e := range doc.Entries {
+		if e.Kind == EntryPanel {
+			priors[e.ID] = e
+		}
 	}
 	viewOf := func(e Entry) EntryView {
 		v := EntryView{Entry: e}
@@ -268,8 +285,8 @@ func streamViewFacts(doc TopicDoc, closed bool, loc *time.Location, items []Item
 			v.Version = m.Version
 			v.Prior = versionRef(m.Prior, m.Version-1, loc)
 			v.Newest = versionRef(panel.Latest, panel.Count, loc)
-			if !v.Historical && m.Prior.ID != "" && e.Mockup == nil && !panel.PriorMockup {
-				v.Diff = diffPanel(panel.PriorText, e.Text)
+			if old, ok := priors[m.Prior.ID]; !v.Historical && ok && e.Mockup == nil && old.Mockup == nil {
+				v.Diff = diffPanel(old.Text, e.Text)
 			}
 			if !v.Historical {
 				latest = append(latest, v)

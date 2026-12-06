@@ -29,7 +29,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/page*.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -292,7 +292,7 @@ func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]by
 	for _, lang := range wsi18n.Languages() {
 		a.frameI18nFiles[lang.Code] = newFrameFile("js", string(wsi18n.SubsetScript(lang.Code, frameKeyPrefix)))
 	}
-	source := get("page.tmpl")
+	source := get("page.tmpl") + get("page-history.tmpl")
 	if err != nil {
 		return nil, err
 	}
@@ -623,38 +623,6 @@ func newPageData(view View, a *pageAssets) *pageData {
 	for _, t := range topics {
 		p.prepareTopic(t, a)
 	}
-	return p
-}
-
-func pageDataBase(view View, a *pageAssets) *pageData {
-	p := &pageData{
-		View:        view,
-		icons:       a.icons,
-		onPage:      map[int]bool{},
-		panelOnPage: map[string]bool{},
-		docs:        map[string]template.HTML{},
-		entries:     map[string]template.HTML{},
-		tmpl:        a.templateFor(view.Lang),
-		topicUnits:  map[string]TopicUnit{},
-	}
-	for _, t := range view.Topics {
-		for _, panel := range t.PanelRecaps {
-			p.panelOnPage[panel.PanelID] = true
-		}
-		p.CountPolicy += t.UnheldAskCount()
-		p.CountAcks += len(t.Acks)
-		for _, list := range [][]ItemView{t.Policy, t.Acks, t.Checks, t.Expanded, t.Collapsed} {
-			for _, iv := range list {
-				p.onPage[iv.ID] = true
-			}
-		}
-	}
-	for _, t := range view.DeferredTopics {
-		for _, panel := range t.PanelRecaps {
-			p.panelOnPage[panel.PanelID] = true
-		}
-	}
-	p.CountBulk = p.CountAcks
 	return p
 }
 
