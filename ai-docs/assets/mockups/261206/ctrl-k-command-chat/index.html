@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ctrl+K 커맨드 · 미니 어시스턴트 — mockup</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<!-- Mockup control bar (not part of product) -->
+<div class="mk-bar">
+  <b>Mockup</b>
+  <button class="mk-btn" id="mk-open" title="Ctrl/Cmd+K">열기 <kbd>Ctrl K</kbd></button>
+  <span class="mk-sp"></span>
+  <label class="mk-lbl">일반 입력 모드
+    <span class="seg" id="mk-mode">
+      <button data-v="hybrid" class="on">하이브리드 (빠른 일치+채팅)</button>
+      <button data-v="chat">채팅 전용</button>
+    </span>
+  </label>
+  <button class="mk-btn" id="mk-theme">◐ 다크/라이트</button>
+</div>
+
+<!-- Dimmed Werkschaft dashboard backdrop -->
+<div class="dash" id="dash">
+  <header class="d-top"><span class="d-logo">Werkschaft</span><span class="d-pill">develop</span><span class="d-sp"></span><span class="d-pill ok">데몬 정상</span><span class="d-pill">Claude · lead</span></header>
+  <aside class="rail">
+    <div class="rl">세션</div>
+    <div class="rs cur">아트 <i>리드</i></div><div class="rs">미라</div><div class="rs">노바</div><div class="rs">하루</div>
+    <div class="rl">열린 ask</div>
+    <div class="rs">(2541) Clip V2 sentinel</div><div class="rs">(2547) 스카이 메타</div><div class="rs">(2552) Ctrl+K 기본 모드</div>
+  </aside>
+  <main class="board">
+    <section class="topic" data-id="rig-studio-wave1"><div class="tbar">Rig Studio Wave 1 머지 정리<i>진행</i></div><p>Wave 1 머지 <code>661cfa735</code> · Clip V2 sentinel 확정 대기</p><p class="ln"></p><p class="ln s"></p></section>
+    <section class="topic" data-id="skybox-scenery"><div class="tbar">스카이박스 · 씬 배경 팩<i>대기</i></div><p>T1 상한 · 메타데이터 필드 확정 대기</p><p class="ln"></p></section>
+    <section class="topic" data-id="ctrl-k-rework"><div class="tbar">Ctrl+K 중앙 모달 재설계<i>진행</i></div><p>mockup 261206 · 하이브리드 vs 채팅 전용</p><p class="ln s"></p><p class="ln"></p></section>
+    <section class="topic" data-id="inbox-rail-fix"><div class="tbar">세션 레일 열린 ask 투영 수정<i class="ok">완료</i></div><p class="ln"></p><p class="ln s"></p></section>
+  </main>
+  <div class="d-hint">모달을 닫은 상태입니다 — <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd> 로 다시 여세요</div>
+</div>
+
+<!-- Ctrl+K modal -->
+<div class="cq-scrim" id="cq-scrim" hidden>
+  <div class="cq" id="cq" role="dialog" aria-modal="true" aria-label="커맨드 · 미니 어시스턴트">
+    <div class="cq-head">
+      <div class="cq-well" id="cq-well">
+        <span class="cq-mode" id="cq-mode" data-m="chat"><span class="mi">💬</span><span class="ml">미니 어시스턴트</span></span>
+        <input id="cq-in" type="text" autocomplete="off" spellcheck="false" placeholder="질문하거나 ? > @ : # / &quot; ! 로 검색…" aria-label="입력">
+        <span class="cq-tier" id="cq-tier">
+          <button class="tier-btn" id="tier-btn" title="하네스 · 티어 선택" aria-haspopup="menu"><span id="tier-lbl">현재 리드 (Claude · small)</span><span class="car">▾</span></button>
+          <span class="tier-mem" id="tier-mem" hidden>마지막 선택 기억됨</span>
+          <div class="tier-menu" id="tier-menu" role="menu" hidden></div>
+        </span>
+      </div>
+      <div class="cq-chips" id="cq-chips"></div>
+    </div>
+    <div class="cq-body" id="cq-body">
+      <div class="view v-chat" id="v-chat">
+        <div class="quick" id="quick" hidden></div>
+        <button class="askbar" id="askbar" hidden></button>
+        <div class="chat" id="chat"></div>
+      </div>
+      <div class="view v-search" id="v-search" hidden>
+        <div class="slist" id="slist"></div>
+        <pre class="sprev" id="sprev"></pre>
+      </div>
+    </div>
+    <footer class="cq-foot" id="cq-foot"></footer>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="./mock-data.js"></script>
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
