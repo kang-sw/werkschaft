@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Midwater 동적 수면 돌파 — companion stage</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<main class="stage" id="stage" data-frame="wide" data-view="after">
+  <div class="pane" id="pane">
+    <canvas data-kind="after" aria-label="동적 수면 돌파 미드워터 (After)"></canvas>
+    <canvas data-kind="before" aria-label="기존 정적 미드워터 (Before)"></canvas>
+    <div class="err" id="err" hidden></div>
+    <div class="telemetry" id="tele" aria-live="off">
+      <span class="t-zone" id="tZone">수중</span>
+      <span>elev <b id="tElev">0.00</b></span>
+      <span class="t-cam">camY <b id="tCam">-1.60</b> m</span>
+      <span class="t-e" title="emergeEnergy">▲ <i class="bar"><i id="tEm"></i></i></span>
+      <span class="t-p" title="plungeEnergy">▼ <i class="bar"><i id="tPl"></i></i></span>
+      <span class="t-fps" id="tFps" data-mode="idle">Idle 6 FPS</span>
+      <span class="t-ms" id="tMs"></span>
+    </div>
+  </div>
+  <aside class="rail-note" aria-hidden="true">
+    <div class="msg"></div><div class="msg short"></div><div class="msg"></div><div class="msg short"></div>
+  </aside>
+</main>
+
+<section class="hud" id="hud" data-collapsed="false" aria-label="수면 돌파 컨트롤">
+  <header class="hud-hd">
+    <h1>Midwater 수면 돌파<span>(2448)=a</span></h1>
+    <button type="button" class="ibtn" id="collapse" title="컨트롤 접기/펼치기" aria-label="컨트롤 접기/펼치기" aria-expanded="true">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 10l4-4 4 4"/></svg>
+    </button>
+  </header>
+  <div class="hud-body">
+    <div class="label">스크롤 고도 uWin.w <output id="elevOut">0.00</output></div>
+    <div class="scrub">
+      <div class="zones" aria-hidden="true">
+        <i style="--a:0;--b:0.08" data-z="underwater"></i>
+        <i style="--a:0.08;--b:0.28" data-z="meniscus"></i>
+        <i style="--a:0.30;--b:1" data-z="ocean"></i>
+      </div>
+      <input type="range" id="elev" min="0" max="1" step="0.005" value="0" aria-label="스크롤 고도 0.00–1.00">
+      <div class="zone-labels" aria-hidden="true">
+        <span style="--a:0;--b:0.08">수중</span>
+        <span style="--a:0.08;--b:0.28">반잠김 돌파</span>
+        <span style="--a:0.30;--b:1">3D 바다</span>
+      </div>
+    </div>
+    <p class="hint">캔버스 위 휠/트랙패드: 위로 = 상승·출수, 아래로 = 잠수·입수</p>
+    <label class="toggle">스프링 감쇠 <input type="checkbox" id="spring" checked></label>
+
+    <div class="row3" id="demo">
+      <button type="button" class="act" data-demo="emerge" title="0.00 → 0.72 자동 상승">↑ 출수 시연</button>
+      <button type="button" class="act" data-demo="plunge" title="0.72 → 0.00 자동 입수">↓ 입수 시연</button>
+      <button type="button" class="act" data-demo="loop" title="연속 왕복 토글" aria-pressed="false">↕ 왕복</button>
+    </div>
+
+    <div class="label">조명 · 날씨</div>
+    <div class="chips" id="presets"></div>
+
+    <div class="label">프레이밍</div>
+    <div class="seg" id="frame" role="group" aria-label="프레이밍">
+      <button type="button" data-frame="wide">Wide</button>
+      <button type="button" data-frame="rail">Left Rail (360px)</button>
+    </div>
+    <div class="label">비교</div>
+    <div class="seg" id="view" role="group" aria-label="비교 모드">
+      <button type="button" data-view="after">After (동적 돌파)</button>
+      <button type="button" data-view="before">Before (기존 정적)</button>
+    </div>
+    <label class="toggle">프로덕션 cadence 재현 <input type="checkbox" id="cadence" checked></label>
+    <label class="toggle">애니메이션 <input type="checkbox" id="anim" checked></label>
+  </div>
+</section>
+
+<script type="module" src="./app.js"></script>
+</body>
+</html>
