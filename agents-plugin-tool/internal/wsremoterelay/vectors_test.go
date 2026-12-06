@@ -180,6 +180,8 @@ type vectorHarness struct {
 	http    *httptest.Server
 	sockets map[string]*vectorSocket
 	vars    map[string]any
+	config  map[string]*string
+	keys    map[string]string
 }
 
 func (h *vectorHarness) start() {
@@ -199,7 +201,7 @@ func (h *vectorHarness) start() {
 	if !h.sqlite {
 		store = borrowedStore{store}
 	}
-	s, err := NewServer(Config{HostToken: "host-secret", Store: store, Now: h.clock.Now})
+	s, err := NewServer(h.serverConfig(store))
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -229,7 +231,7 @@ func (h *vectorHarness) expand(v any) any {
 			if !ok {
 				h.t.Fatalf("unknown variable %s", key)
 			}
-			return v
+			return h.expand(v)
 		}
 		for key, v := range h.vars {
 			x = strings.ReplaceAll(x, "$"+"{"+key+"}", fmt.Sprint(v))
@@ -249,7 +251,7 @@ func (h *vectorHarness) expand(v any) any {
 		for k, v := range x {
 			out[k] = h.expand(v)
 		}
-		return out
+		return h.construct(out)
 	case []any:
 		out := make([]any, len(x))
 		for i, v := range x {
@@ -466,23 +468,31 @@ func (h *vectorHarness) steps(steps []any) {
 	}
 }
 func TestProtocolVectors(t *testing.T) {
-	data, err := os.ReadFile("testdata/protocol_vectors.json")
+	runProtocolVectors(t, "testdata/protocol_vectors.json", 1)
+}
+
+func runProtocolVectors(t *testing.T, path string, version int) {
+	t.Helper()
+	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {
-		Version     int            `json:"version"`
-		InitialTime time.Time      `json:"initial_time"`
-		Variables   map[string]any `json:"variables"`
+		Version     int                `json:"version"`
+		InitialTime time.Time          `json:"initial_time"`
+		Variables   map[string]any     `json:"variables"`
+		Config      map[string]*string `json:"config"`
+		Keys        map[string]string  `json:"keys"`
 		Cases       []struct {
-			Name  string `json:"name"`
-			Steps []any  `json:"steps"`
+			Name   string             `json:"name"`
+			Config map[string]*string `json:"config"`
+			Steps  []any              `json:"steps"`
 		} `json:"cases"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Version != 1 {
+	if doc.Version != version {
 		t.Fatalf("unsupported vectors v%d", doc.Version)
 	}
 	for _, sqlite := range []bool{false, true} {
@@ -492,7 +502,13 @@ func TestProtocolVectors(t *testing.T) {
 				if runtime.GOOS == "windows" {
 					filename = "queue#%.sqlite"
 				}
-				h := &vectorHarness{t: t, sqlite: sqlite, path: filepath.Join(t.TempDir(), filename), clock: &fakeClock{at: doc.InitialTime}, vars: map[string]any{}}
+				h := &vectorHarness{t: t, sqlite: sqlite, path: filepath.Join(t.TempDir(), filename), clock: &fakeClock{at: doc.InitialTime}, vars: map[string]any{}, config: map[string]*string{}, keys: doc.Keys}
+				for k, v := range doc.Config {
+					h.config[k] = v
+				}
+				for k, v := range c.Config {
+					h.config[k] = v
+				}
 				for k, v := range doc.Variables {
 					h.vars[k] = v
 				}
