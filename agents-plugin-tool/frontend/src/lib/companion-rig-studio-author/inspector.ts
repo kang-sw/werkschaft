@@ -13,11 +13,36 @@ export function studioNode<K extends keyof HTMLElementTagNameMap>(tag: K, cls = 
   if (text !== undefined) node.textContent = text;
   return node;
 }
-export function studioButton(text: string, action: () => void, cls = "rs-tbtn") {
+export function studioButton(text: string, action: (event?: { stopPropagation?: () => void }) => void, cls = "rs-tbtn") {
   const node = studioNode("button", cls, text);
   node.type = "button";
-  node.addEventListener("click", action);
+  node.addEventListener("click", event => action(event as { stopPropagation?: () => void }));
   return node;
+}
+interface CompactInspectorState {
+  docKey: string;
+  groupAtS: number;
+  preserveAtShiftFrom?: number;
+  expanded: Set<string>;
+  selected?: { cueKey: string; slot: "target" | "pole" };
+}
+const compactStates = new WeakMap<HTMLElement, CompactInspectorState>();
+function compactValueSummary(value: unknown, depth = 0): string {
+  if (typeof value === "number") return Number(value.toFixed(2)).toString();
+  if (typeof value === "string" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    if (depth > 0) return `[${value.length}]`;
+    return `[${value.slice(0, 3).map(item => compactValueSummary(item, depth + 1)).join(",")}${value.length > 3 ? ",…" : ""}]`;
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    return entries.length ? entries.slice(0, 2).map(([key, item]) => `${key}:${compactValueSummary(item, depth + 1)}`).join(" ") : "{}";
+  }
+  return "";
+}
+function summarizeCompactCue(step: unknown[]): string {
+  const start = typeof step[1] === "string" ? 2 : 1;
+  return step.slice(start).map(value => compactValueSummary(value)).filter(Boolean).join(" ");
 }
 export interface InspectorActions {
   begin(): void;
@@ -33,6 +58,21 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
   readOnly: boolean, baseline: ClipV2Document, description: string, expose: boolean, actions: InspectorActions,
   options?: { compact?: boolean }) {
   const compact = !!options?.compact;
+  const atS = group?.atS ?? 0;
+  let state = compact ? compactStates.get(root) : undefined;
+  if (compact) {
+    if (!state || state.docKey !== document.key) {
+      state = { docKey: document.key, groupAtS: atS, expanded: new Set() };
+      compactStates.set(root, state);
+    } else if (state.preserveAtShiftFrom !== undefined) {
+      state.groupAtS = atS;
+      state.preserveAtShiftFrom = undefined;
+    } else if (Math.abs(atS - state.groupAtS) > 1e-6) {
+      state.expanded.clear();
+      state.selected = undefined;
+      state.groupAtS = atS;
+    }
+  }
   const header = studioNode("div", "rsa-inspector-tools");
   let rows = root.classList.contains("rsa-rows");
   const marks = group?.marks.map(mark => mark.name).join(" · ") || studioText("js.companion.rig_studio.author.cues");
@@ -47,40 +87,117 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
   const chips = extractNumericLiterals(document);
   const base = new Map(extractNumericLiterals(baseline).map(chip => [formatASTPath(chip.path), chip.value]));
   const indices = new Set([...(group?.atStepIndices ?? []), ...(group?.cues.map(cue => cue.stepIndex) ?? [])]);
+  const counts = new Map<string, number>();
+  const rowRefs: { cue: HTMLElement; key: string; titleBtn: HTMLButtonElement; poleBtn?: HTMLButtonElement }[] = [];
   for (const index of indices) {
     const step = document.steps[index]!;
+    const op = String(step[0]);
+    const target = typeof step[1] === "string" ? step[1] : "";
+    const baseKey = `${op}:${target}`;
+    const occ = counts.get(baseKey) ?? 0;
+    counts.set(baseKey, occ + 1);
+    const cueKey = `${baseKey}:${occ}`;
     const cue = studioNode("section", "rsa-cue");
     cue.dataset.step = String(index);
-    cue.dataset.op = String(step[0]);
-    cue.append(studioButton(String(step[0]) + "  " + (typeof step[1] === "string" ? step[1] : ""), () => actions.cue(index), "rsa-cue-title"));
-    if (step[0] === "ik" && step.some(value => value && typeof value === "object" && !Array.isArray(value) && "pole" in value)) {
-      cue.append(studioButton(studioText("js.companion.rig_studio.author.pole"), () => actions.cue(index, "pole"), "rsa-cue-title"));
-    }
+    cue.dataset.op = op;
+    cue.dataset.cueKey = cueKey;
+    const hasPole = op === "ik" && step.some(value => value && typeof value === "object" && !Array.isArray(value) && "pole" in value);
+    const titleLabel = target ? `${op}  ${target}` : op;
+    const selectCue = (slot: "target" | "pole" = "target", event?: { stopPropagation?: () => void }) => {
+      event?.stopPropagation?.();
+      if (state) {
+        state.selected = { cueKey, slot };
+        for (const entry of rowRefs) {
+          const active = entry.key === cueKey;
+          entry.cue.classList.toggle("rsa-cue-active", active);
+          entry.cue.dataset.selected = active ? "true" : "false";
+          entry.titleBtn.classList.toggle("rsa-cue-slot-active", active && slot === "target");
+          entry.poleBtn?.classList.toggle("rsa-cue-slot-active", active && slot === "pole");
+        }
+      }
+      if (slot === "pole") actions.cue(index, "pole");
+      else actions.cue(index);
+    };
+    const titleBtn = studioButton(titleLabel, event => selectCue("target", event), "rsa-cue-title") as HTMLButtonElement;
+    const poleBtn = hasPole
+      ? studioButton(studioText("js.companion.rig_studio.author.pole"), event => selectCue("pole", event), "rsa-cue-title rsa-cue-pole") as HTMLButtonElement
+      : undefined;
+    rowRefs.push({ cue, key: cueKey, titleBtn, poleBtn });
     const content = studioNode("div", "rsa-chip-wrap");
+    if (compact) {
+      cue.dataset.compact = "true";
+      const row = studioNode("div", "rsa-cue-row");
+      const summaryText = summarizeCompactCue(step);
+      const summary = studioNode("span", "rsa-cue-summary", summaryText);
+      const expanded = state!.expanded.has(cueKey);
+      const chev = studioNode("button", "rsa-cue-chev");
+      chev.type = "button";
+      chev.setAttribute("aria-label", `${studioText("js.companion.rig_studio.author.cues")}: ${titleLabel}`);
+      chev.setAttribute("aria-expanded", String(expanded));
+      const chevGlyph = studioNode("span", "rsa-cue-chev-glyph", expanded ? "▾" : "▸");
+      chev.append(chevGlyph);
+      const applyExpanded = (open: boolean) => {
+        if (open) state!.expanded.add(cueKey);
+        else state!.expanded.delete(cueKey);
+        chevGlyph.textContent = open ? "▾" : "▸";
+        chev.setAttribute("aria-expanded", String(open));
+        cue.dataset.expanded = open ? "true" : "false";
+        cue.classList.toggle("rsa-cue-expanded", open);
+        content.hidden = !open;
+      };
+      applyExpanded(expanded);
+      const active = state!.selected?.cueKey === cueKey;
+      const activeSlot = state!.selected?.slot;
+      cue.classList.toggle("rsa-cue-active", active);
+      cue.dataset.selected = active ? "true" : "false";
+      titleBtn.classList.toggle("rsa-cue-slot-active", active && activeSlot === "target");
+      poleBtn?.classList.toggle("rsa-cue-slot-active", active && activeSlot === "pole");
+      chev.addEventListener("click", event => {
+        (event as { stopPropagation?: () => void })?.stopPropagation?.();
+        applyExpanded(!state!.expanded.has(cueKey));
+      });
+      row.addEventListener("click", event => {
+        const eventTarget = (event as { target?: { closest?: (selector: string) => unknown } | null })?.target;
+        if (eventTarget?.closest?.(".rsa-cue-chev, .rsa-cue-pole")) return;
+        selectCue("target");
+      });
+      row.append(titleBtn, summary);
+      if (poleBtn) row.append(poleBtn);
+      row.append(chev);
+      cue.append(row);
+    } else {
+      cue.append(titleBtn);
+      if (poleBtn) cue.append(poleBtn);
+    }
     const numbers = new Map<string, HTMLElement>();
     for (const chip of chips.filter(chip => chip.stepIndex === index)) {
       const key = formatASTPath(chip.path);
       const wrap = studioNode("span", "rsa-number");
       wrap.title = key;
       wrap.dataset.path = key;
-      const label = studioNode("span", "rsa-number-label", chip.label || String(step[0]));
+      const label = studioNode("span", "rsa-number-label", chip.label || op);
       const value = studioButton(Number(chip.value.toFixed(4)).toString(), () => {}, "rsa-chip");
       value.setAttribute("aria-label", key);
       value.disabled = readOnly;
       value.classList.toggle("rsa-modified", base.get(key) !== chip.value);
       let current = chip.value, pointer: number | undefined, startX = 0, start = 0, next = 0, raf = 0, moved = false;
+      const endEdit = () => {
+        try { actions.end(); }
+        finally { if (compact && state) state.preserveAtShiftFrom = undefined; }
+      };
       const update = () => {
         raf = 0;
         try {
           actions.number(chip, next); current = next;
           value.textContent = Number(current.toFixed(4)).toString();
           value.classList.toggle("rsa-modified", base.get(key) !== current);
+          if (compact && state && op === "at") state.preserveAtShiftFrom = state.groupAtS;
         } catch (error) { actions.error(error); }
       };
       const finish = () => {
         if (pointer === undefined) return;
         if (raf) { cancelAnimationFrame(raf); update(); }
-        pointer = undefined; actions.end();
+        pointer = undefined; endEdit();
       };
       value.addEventListener("pointerdown", event => {
         if (event.button !== 0 || readOnly) return;
@@ -98,10 +215,10 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
       value.addEventListener("pointercancel", finish);
       value.addEventListener("lostpointercapture", finish);
       value.addEventListener("keydown", event => {
-        if (!["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+        if (readOnly || !["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"].includes(event.key)) return;
         event.preventDefault(); actions.begin();
         next = current + (["ArrowLeft", "ArrowDown"].includes(event.key) ? -1 : 1) * chip.step;
-        update(); actions.end();
+        update(); endEdit();
       });
       value.addEventListener("dblclick", () => {
         if (moved || readOnly) return;
@@ -111,13 +228,13 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
         const accept = (cancel = false) => {
           if (done) return; done = true;
           const raw = input.value.trim(), number = Number(raw);
-          if (!cancel && raw !== "" && Number.isFinite(number)) { actions.begin(); next = number; update(); actions.end(); }
+          if (!cancel && raw !== "" && Number.isFinite(number)) { actions.begin(); next = number; update(); endEdit(); }
           input.replaceWith(value);
         };
         input.addEventListener("blur", () => accept());
         input.addEventListener("keydown", event => { if (event.key === "Enter") accept(); if (event.key === "Escape") accept(true); });
       });
-      const adjust = (sign: number) => { actions.begin(); next = current + sign * chip.step; update(); actions.end(); };
+      const adjust = (sign: number) => { actions.begin(); next = current + sign * chip.step; update(); endEdit(); };
       const minus = studioButton("−", () => adjust(-1), "rsa-step");
       const plus = studioButton("+", () => adjust(1), "rsa-step");
       minus.disabled = plus.disabled = readOnly;

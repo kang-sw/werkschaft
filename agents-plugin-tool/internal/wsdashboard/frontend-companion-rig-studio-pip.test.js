@@ -178,7 +178,8 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
 
   // Prop mode remains visible, attached, and selectable even when clipEditable=false.
   stage.setProp("smartphone");
-  // The desk laptop stays up while the phone is held (Live parity).
+  assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": true });
+  stage.setProp("both");
   assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": true });
   stage.setProp("laptop");
   assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": false });
@@ -211,7 +212,40 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
 
   for (let tick = 0; tick < 60; tick++) {
     stage.setProp("laptop");
-    assert.equal(stage.getDebugState().propsVisible["ws-colead-phone"], false);
+    assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": false });
+    stage.setProp("smartphone");
+    assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": true });
+    stage.setProp("none");
+    assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": false, "ws-colead-phone": false });
+    stage.setProp("both");
+    assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), { "ws-colead-laptop": true, "ws-colead-phone": true });
+  }
+  // Repeated clip-v2 preview ticks preserve none / smartphone / laptop selector ownership.
+  let mockOwnsPhone = false;
+  context.window.WsCompanion.clipV2 = { schema: "ws-companion-clip/v2" };
+  context.window.WsCompanion.createClipRig = (_eng, handlers) => ({
+    authorFrame: () => ({}),
+    dispose() {},
+    frame(_evalFn, ctx) { handlers.convergence?.(null, mockOwnsPhone); }
+  });
+  const clipAsset = { document: { schema: "ws-companion-clip/v2" }, engine: { createPlayback: () => ({ periodic: false, info: { duration: 1000, loop: null }, eval: () => ({ sources: [] }) }) }, program: {} };
+  for (const [propMode, owns, expected] of [
+    ["none", false, { "ws-colead-laptop": false, "ws-colead-phone": false }],
+    ["none", true, { "ws-colead-laptop": false, "ws-colead-phone": false }],
+    ["smartphone", false, { "ws-colead-laptop": false, "ws-colead-phone": true }],
+    ["smartphone", true, { "ws-colead-laptop": false, "ws-colead-phone": true }],
+    ["laptop", false, { "ws-colead-laptop": true, "ws-colead-phone": false }],
+    ["laptop", true, { "ws-colead-laptop": true, "ws-colead-phone": false }],
+    ["both", false, { "ws-colead-laptop": true, "ws-colead-phone": true }],
+    ["both", true, { "ws-colead-laptop": true, "ws-colead-phone": true }]
+  ]) {
+    mockOwnsPhone = owns;
+    stage.setProp(propMode);
+    for (let tick = 0; tick < 60; tick++) {
+      if (owns && tick === 0) deskProps.find(o => o.name === "ws-colead-phone").visible = true;
+      stage.applyClipV2(clipAsset, tick / 60, 1 / 60);
+      assert.deepEqual(JSON.parse(JSON.stringify(stage.getDebugState().propsVisible)), expected, `prop=${propMode} owns=${owns} tick=${tick}`);
+    }
   }
   stage.dispose();
 });

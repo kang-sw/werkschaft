@@ -108,13 +108,45 @@
   padding: 6px 8px; border-radius: var(--rs-radius-sm);
   background: var(--rs-well);
 }
+.rsa-cue[data-compact="true"] {
+  flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0;
+  padding: 0; overflow: hidden; box-sizing: border-box;
+}
+.rsa-cue-row {
+  display: flex; align-items: center; gap: 6px; min-width: 0; box-sizing: border-box;
+  min-height: 28px; padding: 3px 4px 3px 6px;
+  border-radius: var(--rs-radius-sm); cursor: pointer;
+}
+.rsa-cue-row:hover { background: var(--wb-wash, var(--rs-muted)); }
+.rsa-cue-active { background: color-mix(in srgb, var(--wb-primary, var(--rs-accent)) 10%, var(--rs-well)); }
+.rsa-cue-active > .rsa-cue-row { background: color-mix(in srgb, var(--wb-primary, var(--rs-accent)) 14%, transparent); }
 .rsa-cue-title {
   padding: 3px 7px; border-radius: 5px; border: 0;
   background: var(--rs-accent-bg); color: var(--rs-accent);
   font: 600 10px/1.2 var(--rs-mono); cursor: pointer; white-space: nowrap;
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
-.rsa-cue-title:hover { background: var(--rs-accent); color: var(--wb-primary-fg, #ffffff); }
+.rsa-cue-title:hover, .rsa-cue-title.rsa-cue-slot-active { background: var(--rs-accent); color: var(--wb-primary-fg, #ffffff); }
+.rsa-cue-pole { flex: 0 0 auto; }
+.rsa-cue-summary {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 500 10px/1.2 var(--rs-mono); color: var(--rs-fg3);
+}
+.rsa-cue-chev {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  margin-left: auto; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px;
+  background: transparent; color: var(--rs-fg2); font: 600 11px/1 var(--rs-mono); cursor: pointer;
+}
+.rsa-cue-chev:hover, .rsa-cue-chev:focus-visible { background: var(--rs-muted); color: var(--rs-fg); }
+.rsa-cue-chev-glyph { display: inline-block; line-height: 1; }
 .rsa-chip-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1 1 auto; }
+.rsa-cues .rsa-chip-wrap[hidden],
+.rsa-cue[data-compact="true"] > .rsa-chip-wrap[hidden] { display: none; }
+.rsa-cue[data-compact="true"] > .rsa-chip-wrap:not([hidden]) {
+  padding: 5px 6px 6px;
+  background: color-mix(in srgb, var(--rs-panel) 55%, var(--rs-well));
+}
 .rsa-rows .rsa-chip-wrap { flex-direction: column; align-items: stretch; gap: 3px; }
 .rsa-expression {
   display: inline-flex; flex-wrap: wrap; align-items: center; gap: 3px;

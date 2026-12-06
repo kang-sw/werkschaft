@@ -166,12 +166,14 @@
     const hint = byId("vpHint").getBoundingClientRect();
     const visible = vp.width > 0 && vp.height > 0;
     ui.banner.style.left = (visible ? vp.left + 12 : 12) + "px";
-    ui.banner.style.bottom = (visible ? innerHeight - (hint.height ? hint.top - 6 : vp.bottom - 10) : 12) + "px";
-    ui.banner.style.maxWidth = Math.max(0, Math.min(560, visible ? vp.width - 208 : innerWidth - 24)) + "px";
+    ui.banner.style.bottom = (visible ? (window.innerHeight || 0) - (hint.height ? hint.top - 6 : vp.bottom - 10) : 12) + "px";
+    ui.banner.style.maxWidth = Math.max(0, Math.min(560, visible ? vp.width - 208 : (window.innerWidth || 0) - 24)) + "px";
   }
-  const bannerObserver = new ResizeObserver(positionBanner);
-  bannerObserver.observe(byId("vp"));
-  bannerObserver.observe(byId("vpHint"));
+  if (typeof ResizeObserver === "function") {
+    const bannerObserver = new ResizeObserver(positionBanner);
+    bannerObserver.observe(byId("vp"));
+    bannerObserver.observe(byId("vpHint"));
+  }
   window.addEventListener("resize", positionBanner);
 
   function showBanner(msg, opts) {
@@ -245,8 +247,9 @@
       ui.saveCnt.hidden = dirtyCount === 0;
       ui.saveCnt.textContent = String(dirtyCount);
     }
-    if (ui.btnUndo) ui.btnUndo.disabled = !history.canUndo();
-    if (ui.btnRedo) ui.btnRedo.disabled = !history.canRedo();
+    const dh = S.draftHistory;
+    if (ui.btnUndo) ui.btnUndo.disabled = !(dh?.canUndo?.() || history.canUndo());
+    if (ui.btnRedo) ui.btnRedo.disabled = !(dh?.canRedo?.() || history.canRedo());
     S.author?.syncChrome?.();
   }
 
@@ -346,10 +349,18 @@
   }
 
   function doUndo() {
+    if (S.draftHistory?.canUndo?.()) {
+      if (S.draftHistory.undo()) syncTopBar();
+      return;
+    }
     applyHistoryResult(history.undo());
   }
 
   function doRedo() {
+    if (S.draftHistory?.canRedo?.()) {
+      if (S.draftHistory.redo()) syncTopBar();
+      return;
+    }
     applyHistoryResult(history.redo());
   }
 
@@ -891,14 +902,15 @@
     const active = document.activeElement || ev.target;
     const tag = (active?.tagName || ev.target?.tagName || "").toLowerCase();
     const editing = tag === "input" || tag === "textarea" || tag === "select" || active?.isContentEditable || ev.target?.isContentEditable;
+    const k = (ev.key || "").toLowerCase();
     const mod = ev.metaKey || ev.ctrlKey;
-    if (mod && ev.key.toLowerCase() === "s") {
+    if (mod && k === "s") {
       ev.preventDefault();
       if (ui.btnSave && !ui.btnSave.disabled) void saveAllDirty().catch(() => {});
-    } else if (mod && ev.key.toLowerCase() === "z" && !editing) {
-      if (history.isGestureTxActive?.()) return;
+    } else if (!editing && mod && (k === "z" || (k === "y" && !ev.shiftKey))) {
+      if (history.isGestureTxActive?.() || S.draftHistory?.isActive?.()) return;
       ev.preventDefault();
-      if (ev.shiftKey) doRedo();
+      if (k === "y" || ev.shiftKey) doRedo();
       else doUndo();
     } else if (ev.key === " " && !editing && (state.drawerMode === "timeline-v2" || state.drawerMode === "timeline-v1")) {
       const interactive = "button, a, summary, input, textarea, select, [role='button'], [role='tab'], [role='link'], [role='checkbox'], [role='switch'], [role='slider'], [contenteditable]";

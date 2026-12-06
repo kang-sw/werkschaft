@@ -22,8 +22,14 @@
     let gizmoDragging = false;
     let lastHoverAxis = null;
     let authorStage = null;
+    let authorBinding = null;
+    let authorStep = null;
     let boundCanvas = null;
     let boundCamera = null;
+    let boundDoc = null;
+    let altPivotPress = null;
+    let altOrbitPriorEnabled = null;
+    let altTransformPriorEnabled = null;
     let getOrbit = () => null;
     let selectedBone = null, transformMode = null, transformSpace = "local", boneEditable = false;
     let boneProxy = null, parentRotation = null, boneVrm = null;
@@ -112,6 +118,8 @@
       if (name && (!opts.getBoneNames().includes(name) || !node)) return false;
       if (gizmoDragging) return false;
       syncBonePositions();
+      authorBinding = null;
+      authorStep = null;
       ensureAuthorStage()?.set(null);
       if (name !== selectedBone) transformMode = name === "hips" ? "translate" : "rotate";
       selectedBone = name || null;
@@ -168,7 +176,153 @@
       return mesh;
     }
 
-    function onCanvasPointerMove() {
+    function isRenderableMesh(obj) {
+      for (let cur = obj; cur; cur = cur.parent) {
+        if (cur.visible === false || cur.isGridHelper || cur.isTransformControls ||
+            cur.userData?.boneHitProxy || cur.userData?.studioHitProxy) return false;
+      }
+      const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+      return !mats.length || mats.some(m => m && m.visible !== false && m.opacity !== 0);
+    }
+
+    function refreshMeshBounds(mesh) {
+      if (typeof mesh.computeBoundingBox === "function") mesh.computeBoundingBox();
+      else mesh.geometry?.computeBoundingBox?.();
+      if (typeof mesh.computeBoundingSphere === "function") mesh.computeBoundingSphere();
+      else mesh.geometry?.computeBoundingSphere?.();
+    }
+
+    function setNdcFromClient(clientX, clientY) {
+      const rect = boundCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return false;
+      gizmos.pointer.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+      boundCamera.updateMatrixWorld?.(true);
+      gizmos.raycaster.setFromCamera(gizmos.pointer, boundCamera);
+      return true;
+    }
+
+    function pickPivotWorld(clientX, clientY) {
+      if (!gizmos.raycaster || !boundCamera || !boundCanvas || !setNdcFromClient(clientX, clientY)) return null;
+      const vrm = opts.getVrm();
+      vrm?.scene?.updateMatrixWorld?.(true);
+      syncBonePositions();
+      const jointMeshes = [];
+      for (const marker of boneMarkers.values()) {
+        if (!marker.visible) continue;
+        marker.updateMatrixWorld?.(true);
+        jointMeshes.push(marker);
+      }
+      if (jointMeshes.length) {
+        const jointHits = gizmos.raycaster.intersectObjects(jointMeshes, false);
+        if (jointHits.length) {
+          const hitObj = jointHits[0].object;
+          const node = hitObj?.userData?.bone && vrm?.humanoid?.getNormalizedBoneNode?.(hitObj.userData.bone);
+          const Vec3 = boneContext?.THREE?.Vector3;
+          const out = Vec3 ? new Vec3() : { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+          if (node?.getWorldPosition) {
+            node.updateWorldMatrix?.(true, false);
+            node.getWorldPosition(out);
+            return [out.x, out.y, out.z];
+          }
+          if (hitObj?.getWorldPosition) {
+            hitObj.getWorldPosition(out);
+            return [out.x, out.y, out.z];
+          }
+          if (hitObj?.position) return [hitObj.position.x, hitObj.position.y, hitObj.position.z];
+        }
+      }
+
+      const propRoots = opts.getPivotProps?.() || opts.getProps?.()?.getPropObjects?.() || [];
+      const propMeshes = [];
+      const collectProp = child => {
+        if (child.isMesh && isRenderableMesh(child)) { refreshMeshBounds(child); propMeshes.push(child); }
+      };
+      for (const root of propRoots) {
+        if (!root) continue;
+        root.updateMatrixWorld?.(true);
+        if (typeof root.traverse === "function") root.traverse(collectProp);
+        else collectProp(root);
+      }
+      if (propMeshes.length) {
+        const propHits = gizmos.raycaster.intersectObjects(propMeshes, false);
+        if (propHits.length && propHits[0].point) {
+          const p = propHits[0].point;
+          return [p.x, p.y, p.z];
+        }
+      }
+
+      const vrmRoot = vrm?.scene;
+      if (vrmRoot) {
+        const vrmMeshes = [];
+        const collectVrm = child => {
+          if ((child.isSkinnedMesh || child.isMesh) && isRenderableMesh(child)) {
+            refreshMeshBounds(child);
+            vrmMeshes.push(child);
+          }
+        };
+        if (typeof vrmRoot.traverse === "function") vrmRoot.traverse(collectVrm);
+        else if (vrmRoot.children) {
+          for (const c of vrmRoot.children) collectVrm(c);
+        }
+        if (vrmMeshes.length) {
+          const vrmHits = gizmos.raycaster.intersectObjects(vrmMeshes, false);
+          if (vrmHits.length && vrmHits[0].point) {
+            const p = vrmHits[0].point;
+            return [p.x, p.y, p.z];
+          }
+        }
+      }
+      return null;
+    }
+
+    function enterAltInputGuard() {
+      if (gizmoDragging) return;
+      if (transform && altTransformPriorEnabled === null) {
+        altTransformPriorEnabled = transform.enabled;
+        transform.enabled = false;
+      }
+      const orbit = getOrbit?.();
+      if (orbit && altOrbitPriorEnabled === null) {
+        altOrbitPriorEnabled = orbit.enabled;
+        orbit.enabled = false;
+      }
+    }
+
+    function restoreAltInputGuard() {
+      if (altTransformPriorEnabled !== null) {
+        if (transform && !gizmoDragging) transform.enabled = altTransformPriorEnabled;
+        altTransformPriorEnabled = null;
+      }
+      if (altOrbitPriorEnabled !== null) {
+        const orbit = getOrbit?.();
+        if (orbit && !gizmoDragging) orbit.enabled = altOrbitPriorEnabled;
+        altOrbitPriorEnabled = null;
+      }
+    }
+
+    function onDocPointerDownCapture(ev) {
+      if (!boundCanvas) return;
+      const onCanvas = ev.target === boundCanvas || !!boundCanvas.contains?.(ev.target);
+      if (!onCanvas) return;
+      if (ev.altKey && ev.button === 0 && !ev.ctrlKey && !ev.metaKey && !gizmoDragging) {
+        enterAltInputGuard();
+      } else if (!ev.altKey) {
+        restoreAltInputGuard();
+      }
+    }
+
+    function onDocPointerEnd(ev) {
+      restoreAltInputGuard();
+      if (altPivotPress && (ev?.pointerId === undefined || altPivotPress.pointerId === undefined || ev.pointerId === altPivotPress.pointerId)) {
+        altPivotPress = null;
+      }
+    }
+
+    function onCanvasPointerMove(ev) {
+      if (altPivotPress && ev && (ev.pointerId === undefined || altPivotPress.pointerId === undefined || ev.pointerId === altPivotPress.pointerId)) {
+        if (Math.hypot(ev.clientX - altPivotPress.x, ev.clientY - altPivotPress.y) >= 5) altPivotPress.moved = true;
+      }
+      if (!ev?.altKey && !altPivotPress) restoreAltInputGuard();
       if (!transform || !transform.object || gizmoDragging || opts.isPlaying()) return;
       const ax = transform.axis || null;
       if (ax !== lastHoverAxis) {
@@ -184,19 +338,50 @@
       }
     }
 
+    function isAuthorIkOrPoleHit(hit) {
+      return !!(authorStage?.enabled() && hit.object === gizmos.look && Array.isArray(authorStep) && authorStep[0] === "ik");
+    }
+
+    function pickPreferredHit(hits, clipEditable, playingKind) {
+      if (!hits.length) return null;
+      if (hits[0].object?.userData?.gizmo === "bone") {
+        const clipOk = clipEditable && playingKind !== "vrma";
+        const ikOrPole = hits.find(h => {
+          const g = h.object?.userData?.gizmo;
+          return ((g === "ik" || g === "pole") && clipOk) || isAuthorIkOrPoleHit(h);
+        });
+        if (ikOrPole) return ikOrPole;
+      }
+      return hits[0];
+    }
+
     function onCanvasPointerDown(ev) {
       if (!gizmos.raycaster || !boundCamera || !boundCanvas || gizmoDragging || ev.button !== 0) return;
+      if (ev.altKey) {
+        if (!ev.ctrlKey && !ev.metaKey) {
+          enterAltInputGuard();
+          altPivotPress = { x: ev.clientX, y: ev.clientY, pointerId: ev.pointerId, moved: false };
+        }
+        return;
+      }
+      altPivotPress = null;
+      restoreAltInputGuard();
       if (transform?.axis) return;
-      const rect = boundCanvas.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      gizmos.pointer.set(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
-      gizmos.raycaster.setFromCamera(gizmos.pointer, boundCamera);
+      if (!setNdcFromClient(ev.clientX, ev.clientY)) return;
       const visible = gizmos.pickables.filter(m => m.visible);
       const hits = gizmos.raycaster.intersectObjects(visible, false);
-      if (!hits.length) return;
-      const meta = hits[0].object.userData;
       const clipEditable = opts.getClipEditable();
       const playingKind = opts.getPlayingKind();
+      const chosen = pickPreferredHit(hits, clipEditable, playingKind);
+      if (!chosen) return;
+      if (authorStage?.enabled() && chosen.object === gizmos.look) {
+        selectedBone = null;
+        if (authorBinding?.mode !== "readonly") transform?.attach?.(gizmos.look);
+        else transform?.detach?.();
+        opts.requestRender();
+        return;
+      }
+      const meta = chosen.object.userData;
       if (meta.gizmo === "bone") {
         if (canEditBone()) selectAuthorBone(meta.bone);
         return;
@@ -210,6 +395,23 @@
         opts.onGizmoSelect?.({ mode: opts.getActiveMode(), side: opts.getActiveSide() });
         opts.requestRender();
       }
+    }
+
+    function onCanvasPointerUp(ev) {
+      restoreAltInputGuard();
+      const press = altPivotPress;
+      if (!press) return;
+      if (ev.pointerId !== undefined && press.pointerId !== undefined && ev.pointerId !== press.pointerId) return;
+      altPivotPress = null;
+      if (typeof ev.button === "number" && ev.button !== 0) return;
+      if (press.moved || Math.hypot(ev.clientX - press.x, ev.clientY - press.y) >= 5) return;
+      const pivot = pickPivotWorld(ev.clientX, ev.clientY);
+      if (pivot) opts.onCameraPivot?.(pivot);
+    }
+
+    function onCanvasPointerCancel() {
+      altPivotPress = null;
+      restoreAltInputGuard();
     }
 
     function resolvePropTarget() {
@@ -324,6 +526,7 @@
       const { THREE, TransformControls, scene, camera, canvas, disposables } = ctx;
       boundCanvas = canvas;
       boundCamera = camera;
+      boundDoc = canvas.ownerDocument || null;
       getOrbit = ctx.getOrbit;
 
       transform = new TransformControls(camera, canvas);
@@ -383,12 +586,19 @@
       canvas.addEventListener("pointerdown", onCanvasPointerDown);
       canvas.addEventListener("pointermove", onCanvasPointerMove);
       canvas.addEventListener("pointerleave", onCanvasPointerLeave);
+      canvas.addEventListener("pointerup", onCanvasPointerUp);
+      canvas.addEventListener("pointercancel", onCanvasPointerCancel);
+      boundDoc?.addEventListener?.("pointerdown", onDocPointerDownCapture, true);
+      boundDoc?.addEventListener?.("pointerup", onDocPointerEnd);
+      boundDoc?.addEventListener?.("pointercancel", onDocPointerEnd);
       syncGizmoAttachment();
     }
 
     function setAuthorGizmo(binding, target) {
       if (!gizmos.look || !transform) return;
       ensureAuthorStage();
+      authorBinding = binding || null;
+      authorStep = target || null;
       if (binding) selectedBone = null;
       if (!binding && selectedBone) { syncGizmoAttachment(false); return; }
       transform.setMode("translate");
@@ -397,9 +607,19 @@
     }
 
     function dispose() {
+      altPivotPress = null;
+      restoreAltInputGuard();
       boundCanvas?.removeEventListener("pointerdown", onCanvasPointerDown);
       boundCanvas?.removeEventListener("pointermove", onCanvasPointerMove);
       boundCanvas?.removeEventListener("pointerleave", onCanvasPointerLeave);
+      boundCanvas?.removeEventListener("pointerup", onCanvasPointerUp);
+      boundCanvas?.removeEventListener("pointercancel", onCanvasPointerCancel);
+      boundDoc?.removeEventListener?.("pointerdown", onDocPointerDownCapture, true);
+      boundDoc?.removeEventListener?.("pointerup", onDocPointerEnd);
+      boundDoc?.removeEventListener?.("pointercancel", onDocPointerEnd);
+      boundDoc = null;
+      boundCanvas = null;
+      boundCamera = null;
       transform?.dispose?.();
     }
 

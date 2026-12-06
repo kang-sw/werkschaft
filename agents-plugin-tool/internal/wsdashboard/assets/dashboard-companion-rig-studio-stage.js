@@ -10,6 +10,7 @@
   const BASE_FOV = 26;
   const SLOT_ASPECT = 240 / 280;
   const ORBIT_DAMP_EPS_SQ = 1e-8;
+  const PIVOT_EASE_MS = 165;
   const ZERO_EULER = Object.freeze([0, 0, 0]);
   const POSE_BONES = [
     "hips", "spine", "chest", "upperChest", "neck", "head", "leftEye", "rightEye", "jaw",
@@ -72,6 +73,7 @@
     let orbitActive = false;
     let orbitDamping = false;
     let suppressOrbitEvents = false;
+    let cameraEase = null;
     let vpWidth = 640;
     let vpHeight = 480;
     let renderCount = 0;
@@ -132,9 +134,11 @@
       getClipPreview: () => clipPreview,
       getAuthorAsset: () => authorAsset,
       getCalibrationPropId: () => calibrationPropId,
+      getPivotProps: () => [...(props?.getPropObjects?.() || []), ...(badge?.getPropObjects?.() || [])],
       boneWorld,
       requestRender,
       markActive,
+      onCameraPivot: pt => recenterCameraPivot(pt),
       onGizmoSelect: opts.onGizmoSelect,
       onGizmoDrag: opts.onGizmoDrag,
       onGizmoDragState: opts.onGizmoDragState
@@ -213,7 +217,8 @@
       orbit.target.set(0, 1.36, 0);
       orbit.addEventListener("start", () => {
         if (suppressOrbitEvents) return;
-        cameraPreset = "custom";
+        cameraEase = null;
+        notifyManualCamera("orbit");
         orbitActive = true;
         orbitDamping = false;
         scheduleLoop();
@@ -221,14 +226,16 @@
       orbit.addEventListener("end", () => {
         if (suppressOrbitEvents) return;
         orbitActive = false;
-        orbitDamping = !!orbit?.enableDamping;
+        orbitDamping = !cameraEase && !!orbit?.enableDamping;
         if (orbitDamping) scheduleLoop();
       });
       orbit.addEventListener("change", () => {
         if (suppressOrbitEvents || inLoop) return;
+        if (cameraEase) cameraEase = null;
         if (!orbitActive && !orbitDamping && orbit?.enableDamping) orbitDamping = true;
         requestRender();
       });
+      canvas?.addEventListener?.("wheel", onCanvasWheel, { passive: true });
 
       pip?.init(THREE);
       pip?.setViewportSize(vpWidth, vpHeight);
@@ -258,20 +265,21 @@
       else requestRender();
     }
 
+    function stopVrmaAction(clear = true) {
+      if (activeVrmaAction) {
+        try { activeVrmaAction.stop(); } catch (_) {}
+        if (clear) activeVrmaAction = null;
+      }
+      if (clear) activeVrmaClip = null;
+    }
+
     function resize(entry) {
       if (!renderer || !camera || !viewportEl) return;
       const cr = entry?.contentRect;
-      let w, h;
-      if (cr && cr.width > 0 && cr.height > 0) {
-        w = Math.max(120, Math.round(cr.width));
-        h = Math.max(120, Math.round(cr.height));
-      } else {
-        const rect = viewportEl.getBoundingClientRect();
-        w = Math.max(120, Math.round(rect.width || 640));
-        h = Math.max(120, Math.round(rect.height || 480));
-      }
-      vpWidth = w;
-      vpHeight = h;
+      const src = (cr && cr.width > 0 && cr.height > 0) ? cr : viewportEl.getBoundingClientRect();
+      const w = Math.max(120, Math.round(src.width || 640));
+      const h = Math.max(120, Math.round(src.height || 480));
+      vpWidth = w; vpHeight = h;
       pip?.setViewportSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
@@ -284,22 +292,11 @@
       clipPreview?.dispose();
       clipPreview = null;
       vrmaLoadToken++;
-      if (activeVrmaAction) {
-        try { activeVrmaAction.stop(); } catch (_) {}
-        activeVrmaAction = null;
-      }
-      activeVrmaClip = null;
-      if (mixer && vrm) {
-        try { mixer.stopAllAction(); mixer.uncacheRoot(vrm.scene); } catch (_) {}
-      }
+      stopVrmaAction(true);
+      if (mixer && vrm) { try { mixer.stopAllAction(); mixer.uncacheRoot(vrm.scene); } catch (_) {} }
       mixer = null;
       badge?.detach();
-      if (vrm && scene) {
-        try {
-          scene.remove(vrm.scene);
-          runtime?.VRMUtils?.deepDispose?.(vrm.scene);
-        } catch (_) {}
-      }
+      if (vrm && scene) { try { scene.remove(vrm.scene); runtime?.VRMUtils?.deepDispose?.(vrm.scene); } catch (_) {} }
       vrm = null;
       exprAvailable.clear();
     }
@@ -360,44 +357,65 @@
       return { preset: cameraPreset, position: tuple(camera?.position), target: tuple(orbit?.target) };
     }
 
+    function notifyManualCamera(src) {
+      cameraPreset = "custom";
+      opts.onCameraChange?.(getCameraState(), src);
+    }
+
+    function onCanvasWheel() { cameraEase = null; }
+
+    function flushOrbit(pos, tgt) {
+      suppressOrbitEvents = true;
+      const damping = orbit.enableDamping;
+      orbit.enableDamping = false;
+      try {
+        orbit.update();
+        if (pos) camera.position.set(pos[0], pos[1], pos[2]);
+        if (tgt) orbit.target.set(tgt[0], tgt[1], tgt[2]);
+        if (pos || tgt) orbit.update();
+      } finally { orbit.enableDamping = damping; suppressOrbitEvents = false; }
+    }
+
+    function recenterCameraPivot(pt) {
+      const a = Array.isArray(pt) ? pt : pt && [pt.x, pt.y, pt.z];
+      if (!camera || !orbit || disposed || !a || a.length !== 3 || !a.every(Number.isFinite)) return;
+      orbitActive = false; orbitDamping = false;
+      const sp = [camera.position.x, camera.position.y, camera.position.z];
+      const st = [orbit.target.x, orbit.target.y, orbit.target.z];
+      flushOrbit(sp, st);
+      const dx = a[0] - st[0], dy = a[1] - st[1], dz = a[2] - st[2];
+      cameraEase = { sp, ep: [sp[0] + dx, sp[1] + dy, sp[2] + dz], st, et: [a[0], a[1], a[2]], startMs: performance.now(), dur: PIVOT_EASE_MS };
+      notifyManualCamera("pivot");
+      requestRender();
+    }
+
     function setCameraView(view) {
       if (!camera || !orbit || !view || ![view.position, view.target].every(p =>
         Array.isArray(p) && p.length === 3 && p.every(Number.isFinite))) return;
+      cameraEase = null;
       cameraPreset = view.preset || "custom";
       camera.position.set(...view.position);
       orbit.target.set(...view.target);
       camera.fov = BASE_FOV;
       orbitActive = false; orbitDamping = false;
-      suppressOrbitEvents = true;
       // Clear pending orbit deltas before restoring the exact preset position.
-      const damping = orbit.enableDamping;
-      orbit.enableDamping = false;
-      try {
-        orbit.update();
-        camera.position.set(...view.position);
-        orbit.target.set(...view.target);
-        orbit.update();
-      } finally { orbit.enableDamping = damping; suppressOrbitEvents = false; }
+      flushOrbit(view.position, view.target);
       camera.updateProjectionMatrix();
       requestRender();
     }
 
     function resetCamera() {
-      cameraPreset = "reset";
+      cameraEase = null; cameraPreset = "reset";
       if (!camera || !orbit || !viewportEl) return;
-      const w = vpWidth;
-      const h = vpHeight;
-      const refGuide = computeSlotGuideRect(w, h, 280);
+      const refGuide = computeSlotGuideRect(vpWidth, vpHeight, 280);
       const baseDist = Math.max(0.5, framing.cameraZ - framing.headZ);
       // Fit the 280px slot guide with IK gizmos in view.
-      const zoomOut = clamp(h / Math.max(180, refGuide.sh), 1.15, 1.85);
+      const zoomOut = clamp(vpHeight / Math.max(180, refGuide.sh), 1.15, 1.85);
       camera.fov = framing.fov ?? BASE_FOV;
       camera.position.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ + baseDist * zoomOut);
       orbit.target.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ);
-      orbitActive = false;
-      orbitDamping = false;
-      suppressOrbitEvents = true;
-      try { orbit.update(); } finally { suppressOrbitEvents = false; }
+      orbitActive = false; orbitDamping = false;
+      flushOrbit();
       camera.updateProjectionMatrix();
       layoutProps();
       requestRender();
@@ -412,50 +430,31 @@
       updatePropVisibility();
     }
 
+    function enforceSelectorPropMask(objs) {
+      if (!objs) return;
+      const both = activePropId === "both";
+      for (const o of objs) {
+        if (o.name === "ws-colead-laptop") o.visible = activePropId === "laptop" || both;
+        else if (o.name === "ws-colead-phone") o.visible = activePropId === "smartphone" || both;
+      }
+    }
+
     function updatePropVisibility() {
       if (!props) return;
       const objs = props.getPropObjects();
-      // Live keeps the desk laptop up while the phone is held, and a clip/v2
-      // preview runs on that same desk set, so the laptop stays visible with it.
-      const deskSet = activePropId === "smartphone" || activePropId === "both" || !!clipPreview;
-      for (const o of objs) {
-        if (o.name === "ws-colead-laptop") o.visible = activePropId !== "none" && (activePropId === "laptop" || deskSet);
-        else if (o.name === "ws-colead-phone") o.visible = activePropId !== "none" && (activePropId === "smartphone" || activePropId === "both" || (!!clipPreview && o.visible));
-      }
-      if (activePropId === "smartphone" || activePropId === "both") {
-        // Held, inspectable foreground phone (and lit desk laptop when "both").
-        const heldX = framing.centerX - 0.14;
-        const heldY = framing.chestY + framing.bustSpan * 0.18;
-        const heldZ = framing.headZ + 0.34;
+      if (activePropId !== "none") {
+        const both = activePropId === "both", held = activePropId === "smartphone" || both, lit = activePropId === "laptop" || both;
         props.updateVisuals({
-          dt: 1,
-          accentHex: "#7aa2ff",
+          dt: 1, accentHex: "#7aa2ff", immediateOffset: true,
           targetOffset: { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 },
-          immediateOffset: true,
-          phoneTarget: { x: heldX, y: heldY, z: heldZ, rx: -18 * DEG, ry: 22 * DEG, rz: 4 * DEG },
-          targetPhoneGlow: 0.28,
-          targetBuzzRingAlpha: 0,
-          targetGlow: activePropId === "both" ? 0.2 : 0.08,
-          emblemTarget: activePropId === "both" ? 0.92 : 0.7
-        });
-      } else if (activePropId === "laptop") {
-        props.updateVisuals({
-          dt: 1,
-          accentHex: "#7aa2ff",
-          targetOffset: { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 },
-          immediateOffset: true,
-          phoneTarget: { x: 0.25, y: 0, z: 0, rx: -48 * DEG, ry: -12 * DEG, rz: -6 * DEG },
-          targetPhoneGlow: 0.1,
-          targetBuzzRingAlpha: 0,
-          targetGlow: 0.2,
-          emblemTarget: 0.92
+          phoneTarget: held
+            ? { x: framing.centerX - 0.14, y: framing.chestY + framing.bustSpan * 0.18, z: framing.headZ + 0.34, rx: -18 * DEG, ry: 22 * DEG, rz: 4 * DEG }
+            : { x: 0.25, y: 0, z: 0, rx: -48 * DEG, ry: -12 * DEG, rz: -6 * DEG },
+          targetPhoneGlow: held ? 0.28 : 0.1, targetBuzzRingAlpha: 0,
+          targetGlow: lit ? 0.2 : 0.08, emblemTarget: lit ? 0.92 : 0.7
         });
       }
-      // Visual damping may unpark the rest phone; the selector owns this preview.
-      if (activePropId === "none" || (activePropId === "laptop" && !clipPreview?.ownsPhone?.())) {
-        const phone = objs.find(o => o.name === "ws-colead-phone");
-        if (phone) phone.visible = false;
-      }
+      enforceSelectorPropMask(objs);
       syncGizmoPositions();
       markActive();
     }
@@ -532,9 +531,7 @@
       const anims = gltf.userData?.vrmAnimations;
       if (!anims || !anims.length) throw new Error("No VRMC_vrm_animation tracks in file");
       const clip = createVRMAnimationClip(anims[0], vrm);
-      if (activeVrmaAction) {
-        try { activeVrmaAction.stop(); } catch (_) {}
-      }
+      stopVrmaAction(false);
       clearClipPreview();
       activeVrmaClip = clip;
       activeVrmaLoop = loop !== false;
@@ -566,25 +563,25 @@
 
     function stopVrma() {
       vrmaLoadToken++;
-      if (activeVrmaAction) {
-        try { activeVrmaAction.stop(); } catch (_) {}
-        activeVrmaAction = null;
-      }
-      activeVrmaClip = null;
+      stopVrmaAction(true);
       playingKind = "clip";
       syncGizmoAttachment();
     }
 
-    function applyNeutralRestPose(base = C.rigStudioPreview?.neutralTargets() || {}) {
-      if (!vrm?.humanoid) return;
+    function applyPoseRotations(targets) {
       const conjSign = isVrm0 ? -1 : 1;
       for (let i = 0; i < POSE_BONES.length; i++) {
         const bone = POSE_BONES[i];
-        const node = vrm.humanoid.getNormalizedBoneNode(bone);
+        const node = vrm.humanoid?.getNormalizedBoneNode(bone);
         if (!node) continue;
-        const t = base[bone] || ZERO_EULER;
+        const t = targets[bone] || ZERO_EULER;
         node.rotation.set(conjSign * t[0], t[1], conjSign * t[2], "XYZ");
       }
+    }
+
+    function applyNeutralRestPose(base = C.rigStudioPreview?.neutralTargets() || {}) {
+      if (!vrm?.humanoid) return;
+      applyPoseRotations(base);
       vrm.update(0);
       vrm.scene.updateMatrixWorld(true);
     }
@@ -593,18 +590,11 @@
       const headNode = vrm?.humanoid?.getNormalizedBoneNode("head");
       if (headNode && scratchVec.head) {
         headNode.getWorldPosition(scratchVec.head);
-        rigCtxHeadPos[0] = scratchVec.head.x;
-        rigCtxHeadPos[1] = scratchVec.head.y;
-        rigCtxHeadPos[2] = scratchVec.head.z;
+        rigCtxHeadPos[0] = scratchVec.head.x; rigCtxHeadPos[1] = scratchVec.head.y; rigCtxHeadPos[2] = scratchVec.head.z;
       } else {
-        rigCtxHeadPos[0] = framing.centerX;
-        rigCtxHeadPos[1] = framing.headY;
-        rigCtxHeadPos[2] = framing.headZ;
+        rigCtxHeadPos[0] = framing.centerX; rigCtxHeadPos[1] = framing.headY; rigCtxHeadPos[2] = framing.headZ;
       }
-      rigCtx.vrm = vrm;
-      rigCtx.THREE = runtime?.THREE || null;
-      rigCtx.camera = camera;
-      rigCtx.chains = armChains;
+      rigCtx.vrm = vrm; rigCtx.THREE = runtime?.THREE || null; rigCtx.camera = camera; rigCtx.chains = armChains;
       return rigCtx;
     }
 
@@ -643,12 +633,9 @@
       if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);
       if (!gizmoCtrl.isDragging()) gizmoCtrl.syncGizmoAttachment(false);
-      // Preserve clip-owned transforms; only selector-hidden, unowned phones are masked.
+      // Preserve clip-owned transforms; enforce selector visibility mask.
       if (activePropId === "none") updatePropVisibility();
-      else if (activePropId === "laptop" && !clipPreview?.ownsPhone?.()) {
-        const phone = props?.getPropObjects().find(o => o.name === "ws-colead-phone");
-        if (phone) phone.visible = false;
-      }
+      else enforceSelectorPropMask(props?.getPropObjects());
       requestRender();
     }
 
@@ -682,15 +669,7 @@
 
       const ctx = updateRigContext();
       const res = C.vrmClip?.applySampleToTargets?.(sample, poseTargets, 1, ctx);
-      const conjSign = isVrm0 ? -1 : 1;
-
-      for (let i = 0; i < POSE_BONES.length; i++) {
-        const bone = POSE_BONES[i];
-        const node = vrm.humanoid?.getNormalizedBoneNode(bone);
-        if (!node) continue;
-        const t = poseTargets[bone] || ZERO_EULER;
-        node.rotation.set(conjSign * t[0], t[1], conjSign * t[2], "XYZ");
-      }
+      applyPoseRotations(poseTargets);
 
       // Apply gaze / lookAt target.
       if (lookTarget) {
@@ -766,6 +745,17 @@
         const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameAt) / 1000));
         lastFrameAt = now;
 
+        if (cameraEase && orbit) {
+          const tNow = Number.isFinite(now) ? now : performance.now();
+          if (tNow < cameraEase.startMs) cameraEase.startMs = tNow;
+          const u = clamp((tNow - cameraEase.startMs) / cameraEase.dur, 0, 1);
+          const e = 1 - Math.pow(1 - u, 3);
+          const cp = cameraEase.sp.map((v, i) => v + (cameraEase.ep[i] - v) * e);
+          const ct = cameraEase.st.map((v, i) => v + (cameraEase.et[i] - v) * e);
+          flushOrbit(cp, ct);
+          camera.updateProjectionMatrix();
+          if (u >= 1) cameraEase = null;
+        }
         if (orbit && (orbitActive || orbitDamping)) {
           const cp = camera.position;
           const tp = orbit.target;
@@ -838,7 +828,7 @@
       }
 
       if (!rafId && !disposed && !(typeof document !== "undefined" && document.hidden) &&
-          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || gizmoCtrl.isDragging() || orbitActive || orbitDamping || renderRequested)) {
+          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || gizmoCtrl.isDragging() || orbitActive || orbitDamping || !!cameraEase || renderRequested)) {
         rafId = requestAnimationFrame(loop);
       }
     }
@@ -973,10 +963,12 @@
       },
       dispose() {
         disposed = true;
+        cameraEase = null;
         stopLoop();
         resizeObserver?.disconnect?.();
         pip?.dispose?.();
         document.removeEventListener("visibilitychange", onVisibilityChange);
+        canvas?.removeEventListener?.("wheel", onCanvasWheel);
         gizmoCtrl.dispose();
         disposeVrmOnly();
         props?.dispose?.();
