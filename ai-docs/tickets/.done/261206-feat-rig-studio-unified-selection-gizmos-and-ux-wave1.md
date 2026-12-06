@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: d72b28b6aafff8f8
 sage-review-design-reviewed: d72b28b6aafff8f8
+completed: 2026-12-06
 ---
 
 # Rig Studio Unified Selection, Viewport Gizmos, Rotation, Pole Manipulation, ESC Deselect, and UX Quick Wins (Wave 1)
