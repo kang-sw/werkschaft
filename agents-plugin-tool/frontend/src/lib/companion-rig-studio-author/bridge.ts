@@ -183,6 +183,8 @@ export interface StudioBridge {
 
 export interface StudioWorkspace {
   getPreviewAsset?(item: StudioItem): StudioAsset | undefined;
+  getPreviewTime?(item: StudioItem, total: number): number;
+  clearPreviewCue?(): void;
   getDraftPoseState?(): PoseDraftState;
   getLockedKeyframesSummary?(): readonly { key_id: string; at_s: number }[];
   readonly selected_bone?: string | null;

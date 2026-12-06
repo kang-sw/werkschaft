@@ -36,6 +36,7 @@ type StudioHost interface {
 	CompanionStudioUnpack(replyID, ref, targetKey, sentinel string, overwrite bool) (wsdashboard.CompanionStudioUnpackResult, error)
 	CompanionStudioInspect(replyID string) (wsdashboard.CompanionStudioInspect, error)
 	CompanionStudioPreview(ctx context.Context, replyID string, cmd wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error)
+	NotifyCompanionStudioFiles(replyID string) error
 }
 
 var _ StudioHost = (*wsdashboard.Daemon)(nil)

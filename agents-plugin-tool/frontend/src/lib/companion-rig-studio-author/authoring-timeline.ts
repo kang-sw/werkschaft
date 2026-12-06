@@ -15,7 +15,7 @@ export function studioMarkerGeometry(atS: number, duration: number, laneWidth: n
 }
 
 /** Time markers share the full-width classic lane; retime uses the same authoring transaction. */
-export function renderAuthoringTimeline(S: StudioBridge, seek: (atS: number) => void,
+export function renderAuthoringTimeline(S: StudioBridge, seek: (atS: number, previewCue?: boolean) => void,
   retime: (toS: number, fromS: number) => void, locks: readonly { key_id: string; at_s: number }[]) {
   const item = S.getSelectedItem(); if (!item?.clip) return;
   const groups = groupTimeline(item.clip), duration = item.v2Asset?.duration ?? 1;
@@ -26,7 +26,7 @@ export function renderAuthoringTimeline(S: StudioBridge, seek: (atS: number) => 
     const locked = locks.find(key => key.at_s === group.atS);
     const button = studioButton((locked ? "◆ " : "") + group.atS.toFixed(2) + "s" +
       (group.marks.length ? " · " + group.marks.map(mark => mark.name).join(" · ") : ""),
-      () => { if (!moved) seek(group.atS); }, "rs-kfc rsa-marker");
+      () => { if (!moved) seek(group.atS, true); }, "rs-kfc rsa-marker");
     const { pct, half, x } = studioMarkerGeometry(group.atS, duration, width, group.marks.length > 0);
     let row = ends.findIndex(end => end + 4 <= x - half);
     if (row < 0) row = ends.length;

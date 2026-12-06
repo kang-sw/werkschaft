@@ -95,6 +95,20 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 	if err != nil {
 		return d.companionStudioScanFailed(id, old.info.Rev, err)
 	}
+	obj, err := parseCompanionOrderedObject(diskManifest)
+	if err != nil {
+		return fmt.Errorf("pack.json: %w", err)
+	}
+	v2, err := companionClipV2Object(obj)
+	if err != nil {
+		return err
+	}
+	rawObj, err := parseCompanionObject(diskManifest)
+	if err != nil {
+		return fmt.Errorf("pack.json: %w", err)
+	}
+	var diskWarn companionClipWarnings
+	diskDeclared := parseCompanionClipV2Catalog(rawObj, &diskWarn).declared
 	base := *old
 	cat := *old.catalog
 	base.catalog = &cat
@@ -108,6 +122,10 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 	}
 	changed := map[string]bool{}
 	deleted := map[string]bool{}
+	onDiskErrors := make([]string, 0, len(readErrors))
+	for key := range readErrors {
+		onDiskErrors = append(onDiskErrors, key)
+	}
 	for key, file := range files {
 		name := companionClipV2File(key)
 		cat.v2.files[key+companionClipV2Ext] = true
@@ -125,7 +143,10 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 	for name := range old.catalog.v2.files {
 		key := strings.TrimSuffix(name, companionClipV2Ext)
 		if _, exists := files[key]; !exists {
-			if readErrors[key] == "" && !cat.v2.declared[key] {
+			if readErrors[key] != "" {
+				continue
+			}
+			if !diskDeclared[key] {
 				deleted[key] = true
 				continue
 			}
@@ -133,17 +154,17 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 			readErrors[key] = "clip file is missing or not a readable plain file"
 		}
 	}
-	for key := range readErrors {
+	for key := range old.catalog.v2.declared {
+		if _, exists := files[key]; !exists && !diskDeclared[key] && !old.catalog.v2.files[key+companionClipV2Ext] && readErrors[key] == "" {
+			deleted[key] = true
+		}
+	}
+	for _, key := range onDiskErrors {
 		cat.v2.files[key+companionClipV2Ext] = true
 		changed[key] = true
 	}
-	obj, err := parseCompanionOrderedObject(diskManifest)
-	if err != nil {
-		return fmt.Errorf("pack.json: %w", err)
-	}
-	v2, err := companionClipV2Object(obj)
-	if err != nil {
-		return err
+	for key := range readErrors {
+		changed[key] = true
 	}
 	disk := companionClipV2Disk{store: s, packDir: dir, v2Dir: v2dir, current: map[string]companionClipV2DiskFile{}}
 	defer func() {
@@ -160,7 +181,7 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 			readErrors[key] = err.Error()
 			continue
 		}
-		if !cat.v2.declared[key] {
+		if !diskDeclared[key] {
 			if err := companionStudioDraftKey(obj, v2, &disk, key); err != nil {
 				readErrors[key] = err.Error()
 				continue

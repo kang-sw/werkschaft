@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -17,7 +19,13 @@ import (
 )
 
 type fakeStudioHost struct {
+	mu             sync.Mutex
 	replyIDs       []string
+	notified       []string
+	notifyErr      error
+	notifyFn       func(string) error
+	inspectFn      func(string) (wsdashboard.CompanionStudioInspect, error)
+	previewFn      func(context.Context, string, wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error)
 	unpack         [4]string
 	overw          bool
 	captureResult  wsdashboard.CompanionStudioCaptureResult
@@ -52,14 +60,39 @@ func (f *fakeStudioHost) CompanionStudioUnpack(replyID, ref, targetKey, sentinel
 }
 
 func (f *fakeStudioHost) CompanionStudioInspect(replyID string) (wsdashboard.CompanionStudioInspect, error) {
+	f.mu.Lock()
 	f.replyIDs = append(f.replyIDs, replyID)
+	fn := f.inspectFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(replyID)
+	}
 	return wsdashboard.CompanionStudioInspect{PackID: "pack-1", LocalClips: []string{"wave"}}, nil
 }
 
-func (f *fakeStudioHost) CompanionStudioPreview(_ context.Context, replyID string, cmd wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error) {
+func (f *fakeStudioHost) CompanionStudioPreview(ctx context.Context, replyID string, cmd wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error) {
+	f.mu.Lock()
 	f.replyIDs = append(f.replyIDs, replyID)
 	f.preview = cmd
+	fn := f.previewFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, replyID, cmd)
+	}
 	return wsdashboard.CompanionStudioPreviewResult{Connected: false}, nil
+}
+
+func (f *fakeStudioHost) NotifyCompanionStudioFiles(replyID string) error {
+	f.mu.Lock()
+	f.replyIDs = append(f.replyIDs, replyID)
+	f.notified = append(f.notified, replyID)
+	fn := f.notifyFn
+	err := f.notifyErr
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(replyID)
+	}
+	return err
 }
 
 func (f *fakeStudioHost) CompanionStudioCapture(_ context.Context, replyID string, opts wsdashboard.CompanionStudioCaptureOptions) (wsdashboard.CompanionStudioCaptureResult, error) {
@@ -380,4 +413,191 @@ func TestStudioCaptureTraceOptions(t *testing.T) {
 			t.Errorf("accepted %s: %v", raw, err)
 		}
 	}
+}
+
+func TestCompanionStudioFileRenameSameTurnInspectAndReload(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	newSyncedHost := func(t *testing.T, root string) *fakeStudioHost {
+		t.Helper()
+		var mu sync.Mutex
+		snapshotClips := []string{}
+		snapshotErrors := []string{}
+		rev := 0
+		syncFromDisk := func() error {
+			entries, err := os.ReadDir(filepath.Join(root, "clips-v2"))
+			clips := []string{}
+			errs := []string{}
+			var retErr error
+			if err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			for _, entry := range entries {
+				key, ok := strings.CutSuffix(entry.Name(), ".clip2.json")
+				if !ok {
+					continue
+				}
+				raw, readErr := os.ReadFile(filepath.Join(root, "clips-v2", entry.Name()))
+				if readErr != nil {
+					errs = append(errs, "clips-v2/"+entry.Name()+": "+readErr.Error())
+					continue
+				}
+				var doc struct {
+					Key string `json:"key"`
+				}
+				if jsonErr := json.Unmarshal(raw, &doc); jsonErr != nil || doc.Key != key {
+					msg := fmt.Sprintf("clips-v2/%s: key %q does not match file name %q", entry.Name(), doc.Key, key)
+					errs = append(errs, msg)
+					retErr = errors.Join(retErr, errors.New(msg))
+				}
+				clips = append(clips, key)
+			}
+			slices.Sort(clips)
+			slices.Sort(errs)
+			mu.Lock()
+			snapshotClips = clips
+			snapshotErrors = errs
+			rev++
+			mu.Unlock()
+			return retErr
+		}
+		host := &fakeStudioHost{}
+		host.notifyFn = func(string) error {
+			return syncFromDisk()
+		}
+		host.inspectFn = func(string) (wsdashboard.CompanionStudioInspect, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return wsdashboard.CompanionStudioInspect{
+				PackID:     "studio",
+				PackDir:    root,
+				PackRev:    fmt.Sprintf("rev-%d", rev),
+				LocalClips: slices.Clone(snapshotClips),
+				FileErrors: slices.Clone(snapshotErrors),
+			}, nil
+		}
+		host.previewFn = func(_ context.Context, _ string, cmd wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch cmd.Action {
+			case "select":
+				if !slices.Contains(snapshotClips, cmd.ClipKey) {
+					return wsdashboard.CompanionStudioPreviewResult{}, fmt.Errorf("clip_key %s is not a clips-v2 file in this pack; see studio.inspect", cmd.ClipKey)
+				}
+				return wsdashboard.CompanionStudioPreviewResult{Connected: true, Acked: true, Selection: &wsdashboard.CompanionStudioSelection{SelectionState: "pack", ClipKey: cmd.ClipKey}}, nil
+			case "reload":
+				return wsdashboard.CompanionStudioPreviewResult{Connected: true, Acked: true, Note: fmt.Sprintf("rev-%d:%v", rev, snapshotClips)}, nil
+			default:
+				return wsdashboard.CompanionStudioPreviewResult{Connected: true, Acked: true}, nil
+			}
+		}
+		return host
+	}
+
+	t.Run("direct_same_turn", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "clips-v2"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "clips-v2", "bad_draft.clip2.json"), []byte(`{"key":"wave"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		host := newSyncedHost(t, root)
+		server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Harness: wsagent.BackendCodex, Studio: host})
+		key := mintCompanionTestKey(t, server, root, CompanionRoleRigStudio)
+		server = hostedStudioServer(root, key, wsagent.BackendCodex, host)
+		replyID := wsmailbox.ReplyID(key)
+		if err := host.NotifyCompanionStudioFiles(replyID); err == nil {
+			t.Fatal("expected initial key mismatch error")
+		}
+		if text, failed := rigStudioCallTool(t, server, studioFileRenameTool, map[string]any{
+			"from": "clips-v2/bad_draft.clip2.json",
+			"to":   "clips-v2/wave.clip2.json",
+		}); failed {
+			t.Fatalf("rename failed: %s", text)
+		}
+		host.mu.Lock()
+		notifiedCount := len(host.notified)
+		host.mu.Unlock()
+		if notifiedCount != 2 {
+			t.Fatalf("expected synchronous NotifyCompanionStudioFiles after rename, got %d notifications", notifiedCount)
+		}
+		inspectText, failed := rigStudioCallTool(t, server, studioInspectTool, map[string]any{"format": "json"})
+		if failed {
+			t.Fatalf("inspect failed: %s", inspectText)
+		}
+		var inspected wsdashboard.CompanionStudioInspect
+		if err := json.Unmarshal([]byte(inspectText), &inspected); err != nil {
+			t.Fatalf("inspect json %q: %v", inspectText, err)
+		}
+		if !slices.Equal(inspected.LocalClips, []string{"wave"}) || len(inspected.FileErrors) != 0 {
+			t.Fatalf("unexpected inspect after rename: %+v", inspected)
+		}
+		if text, failed := rigStudioCallTool(t, server, studioPreviewTool, map[string]any{"action": "select", "clip_key": "bad_draft"}); !failed || !strings.Contains(text, "not a clips-v2 file") {
+			t.Fatalf("stale key select should fail: %v %s", failed, text)
+		}
+		if text, failed := rigStudioCallTool(t, server, studioPreviewTool, map[string]any{"action": "select", "clip_key": "wave"}); failed {
+			t.Fatalf("renamed key select failed: %s", text)
+		}
+		if text, failed := rigStudioCallTool(t, server, studioPreviewTool, map[string]any{"action": "reload"}); failed || !strings.Contains(text, "[wave]") {
+			t.Fatalf("reload did not observe refreshed clips: failed=%v text=%s", failed, text)
+		}
+		// Deleting the renamed clip also refreshes and evicts synchronously.
+		if text, failed := rigStudioCallTool(t, server, studioFileDeleteTool, map[string]any{"path": "clips-v2/wave.clip2.json"}); failed {
+			t.Fatalf("delete failed: %s", text)
+		}
+		inspectText, failed = rigStudioCallTool(t, server, studioInspectTool, map[string]any{"format": "json"})
+		if failed {
+			t.Fatalf("inspect after delete failed: %s", inspectText)
+		}
+		if err := json.Unmarshal([]byte(inspectText), &inspected); err != nil {
+			t.Fatalf("inspect after delete json %q: %v", inspectText, err)
+		}
+		if len(inspected.LocalClips) != 0 || len(inspected.FileErrors) != 0 {
+			t.Fatalf("expected evicted snapshot after delete, got %+v", inspected)
+		}
+	})
+
+	t.Run("ws_do_same_turn_with_refresh_note", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "clips-v2"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "clips-v2", "nod.clip2.json"), []byte(`{"key":"nod"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		host := newSyncedHost(t, root)
+		boot := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Harness: wsagent.BackendCodex, Studio: host})
+		key := mintCompanionTestKey(t, boot, root, CompanionRoleRigStudio)
+		server := hostedStudioServer(root, key, wsagent.BackendCodex, host)
+		replyID := wsmailbox.ReplyID(key)
+		if err := host.NotifyCompanionStudioFiles(replyID); err != nil {
+			t.Fatal(err)
+		}
+		// Rename before updating internal key triggers a validation note without aborting ws/do.
+		result := runDo(t, server, key, `const renameOut = ws.studio.file_rename({from:"clips-v2/nod.clip2.json",to:"clips-v2/bow.clip2.json"});
+const afterMismatch = ws.studio.inspect({format:"json"});
+const reloadMismatch = ws.studio.preview({action:"reload"});
+ws.fs.write({path:"clips-v2/bow.clip2.json",content:JSON.stringify({key:"curtsy"})});
+ws.studio.file_rename({from:"clips-v2/bow.clip2.json",to:"clips-v2/curtsy.clip2.json"});
+const afterClean = ws.studio.inspect({format:"json"});
+const selected = ws.studio.preview({action:"select",clip_key:"curtsy"});
+const reloaded = ws.studio.preview({action:"reload"});
+return {renameOut,afterMismatch,reloadMismatch,afterClean,selected,reloaded};`)
+		if responseIsError(result) {
+			t.Fatalf("ws/do failed: %s", doResponseText(result))
+		}
+		value := doValue(t, result).(map[string]any)
+		if !strings.Contains(fmt.Sprint(value["renameOut"]), "studio refresh note:") {
+			t.Fatalf("expected non-fatal refresh note in renameOut: %v", value["renameOut"])
+		}
+		if got := value["afterMismatch"].(map[string]any); !reflect.DeepEqual(got["local_clips_v2"], []any{"bow"}) || len(got["file_validation_errors"].([]any)) != 1 {
+			t.Fatalf("expected evicted nod and bow mismatch before cleanup: %v", got)
+		}
+		if got := value["afterClean"].(map[string]any); !reflect.DeepEqual(got["local_clips_v2"], []any{"curtsy"}) || len(got["file_validation_errors"].([]any)) != 0 {
+			t.Fatalf("expected clean curtsy snapshot without stale errors: %v", got)
+		}
+		if !strings.Contains(fmt.Sprint(value["reloaded"]), "[curtsy]") {
+			t.Fatalf("expected reload after second rename to see curtsy: %v", value["reloaded"])
+		}
+	})
 }

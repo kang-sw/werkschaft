@@ -363,6 +363,8 @@
 }
 .rsa-strip-pill:hover { color: var(--wb-fg); }
 .rsa-strip-pill[aria-pressed="true"] { background: var(--wb-tint); color: var(--wb-primary); }
+.rsa-strip-hint { padding: 0 4px; color: var(--wb-muted-fg); font-size: 11px; line-height: 1.3; }
+.rsa-cue-hint { margin: 2px 0 4px; color: var(--wb-muted-fg); font-size: 11px; line-height: 1.35; }
 
 /* Explicit pose drafts and independent keyframe tools. Flat inside the Inspector card:
  * only its .rs-insp-sec sections are tonal, as in the clean-v2 mockup. */

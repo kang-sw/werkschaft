@@ -31,6 +31,9 @@ import (
 //go:embed tables/*.json
 var tableFS embed.FS
 
+//go:embed supplemental/*.json
+var supplementalFS embed.FS
+
 const (
 	// Default is the fallback language, and the one a page renders in when
 	// no language is asked for.
@@ -91,6 +94,34 @@ func load() {
 		}
 		if tables[Default] == nil {
 			panic("wsi18n: no " + Default + " table")
+		}
+		supEntries, err := supplementalFS.ReadDir("supplemental")
+		if err == nil {
+			for _, e := range supEntries {
+				if !strings.HasSuffix(e.Name(), ".json") {
+					continue
+				}
+				raw, err := supplementalFS.ReadFile("supplemental/" + e.Name())
+				if err != nil {
+					panic(fmt.Sprintf("wsi18n: read supplemental/%s: %v", e.Name(), err))
+				}
+				bundle := map[string]map[string]string{}
+				if err := json.Unmarshal(raw, &bundle); err != nil {
+					panic(fmt.Sprintf("wsi18n: parse supplemental/%s: %v", e.Name(), err))
+				}
+				for code, entries := range bundle {
+					dst := tables[code]
+					if dst == nil {
+						panic(fmt.Sprintf("wsi18n: supplemental/%s references unknown locale %s", e.Name(), code))
+					}
+					for k, v := range entries {
+						if _, dup := dst[k]; dup {
+							panic(fmt.Sprintf("wsi18n: supplemental/%s duplicate key %s in %s", e.Name(), k, code))
+						}
+						dst[k] = v
+					}
+				}
+			}
 		}
 		for code, table := range tables {
 			name := table[nameKey]

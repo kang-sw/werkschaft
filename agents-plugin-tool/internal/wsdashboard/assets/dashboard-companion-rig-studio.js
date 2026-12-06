@@ -869,6 +869,7 @@
     const dur = getItemDuration(getSelectedItem());
     state.playTime = ratio * dur;
     state.v2Total = state.playTime;
+    S.author?.clearPreviewCue?.();
     setPlaying(false);
     evaluateCurrentPose();
     updateTimelineTimeReadout(dur);

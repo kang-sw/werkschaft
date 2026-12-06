@@ -56,13 +56,14 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
   const draftHistory = createDraftHistory<ClipV2Document>();
   let draftHistoryScope = "";
   let draftHistoryAtS: number | null = null;
-  let pendingCueRebind: { cueKey: CueIdentity; stepIndex: number; slot: GizmoSlot; originalIndex: number } | null = null;
+  let pendingCueRebind: { cueKey: CueIdentity; stepIndex: number; slot: GizmoSlot; originalIndex: number; selectedKey: CueIdentity } | null = null;
   let editDepth = 0;
   let editing = false, autoAfterEdit = false;
   let draggingBone = false;
   let panel: ReturnType<typeof mountAuthoringPanel> | undefined;
   const item = () => S.getSelectedItem();
-  const at = () => Math.max(0, Math.min(600, Math.round(S.state.playTime * 1000) / 1000));
+  // Never round a newly authored cue ahead of the current evaluated playhead.
+  const at = () => Math.max(0, Math.min(600, Math.floor(S.state.playTime * 1000) / 1000));
   const scopeIdentity = () => JSON.stringify([S.state.packInfo?.id ?? "", item()?.key ?? ""]);
   const syncTopBar = () => { (S as DraftHistoryHost).syncTopBar?.(); };
   const document = () => item()?.kind === "clip-v2" ? draft.getOverlayDocument() ?? item()?.clip ?? null : null;
@@ -77,6 +78,8 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
   }
   function syncStageCueGizmo(doc: ClipV2Document, stepIndex: number, slot: GizmoSlot) {
     if (stepIndex < 0 || stepIndex >= doc.steps.length || S.stage?.getSelectedAuthorBone?.()) return;
+    const selected = options.selected?.();
+    if (!selected || rebindCueStep(doc, selected.cueKey, selected.stepIndex) !== stepIndex) return;
     const op = String(doc.steps[stepIndex]![0]);
     if (!["ik", "look", "hips", "prop"].includes(op)) return;
     const binding = bindGizmo(doc, stepIndex, slot);
@@ -466,7 +469,9 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     draft.setAutoKey(restoreAuto);
     const pending = pendingCueRebind;
     pendingCueRebind = null;
-    if (pending) {
+    const activeCue = options.selected?.();
+    if (pending && activeCue && activeCue.cueKey.atS === pending.selectedKey.atS
+      && activeCue.cueKey.opcode === pending.selectedKey.opcode && activeCue.cueKey.target === pending.selectedKey.target) {
       const currentDoc = document();
       if (currentDoc) {
         const rebound = rebindCueStep(currentDoc, pending.cueKey, pending.stepIndex);
@@ -492,10 +497,14 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     const id = rawId ? { ...rawId, slot } : null;
     function finalize(cueKey: CueIdentity | null, rebound: number): void {
       const afterDoc = document();
+      // Numeric edits do not select their cue or replace another cue's handles.
+      const active = options.selected?.();
+      if (!active || !rawId || active.cueKey.atS !== rawId.atS || active.cueKey.opcode !== rawId.opcode
+        || active.cueKey.target !== rawId.target) return;
       if (afterDoc && rebound >= 0) syncStageCueGizmo(afterDoc, rebound, slot);
       if (!cueKey || rebound < 0) return;
       if (editing) pendingCueRebind = { cueKey, stepIndex: rebound, slot,
-        originalIndex: pendingCueRebind?.originalIndex ?? step };
+        originalIndex: pendingCueRebind?.originalIndex ?? step, selectedKey: active.cueKey };
       else {
         options.rebindCue?.(rebound, slot, cueKey);
         (S as DraftHistoryHost).renderInspector?.();
