@@ -777,6 +777,62 @@ still receives the event and whose `MixerState` is untouched; none with
 browser check that an SSE `brain_mail_recv` pops `mail_new` above the lid
 with no pose change.
 
+### Result (9aa50610c) - 2026-12-07
+
+Commits `ee9026b4d`, `9aa50610c`.
+
+- **Built-ins.** `subagent_dispatch`, `subagent_return`, `mail_send` and
+  `mailbox_bonk` are now body-less cue entries per (2576). They keep their IDs,
+  `on` kinds and cooldowns, and pop the (2575) icons at `laptop`. The shipped
+  SM `reference.js` mirrors them, as its parity tests require.
+- **Runner.** `fire()` considers only entries with body fields. `durationMs`
+  and `spawn` count as body, so a flat pack override like `mail_send` with
+  `durationMs` keeps its body beat.
+  - `cue(event, now, state, onCue)` has its own `cueStarts` and history, so a
+    cue's cooldown never blocks `fire()` and vice versa.
+  - The `mail.recv` repeat-count branch is retired.
+  - `C.directedCommand` lives in `dashboard-companion-scenarios.js`, not
+    `stage-signals` as the ticket says. A cue-only directed scenario returns a
+    pop with zero beats and takes no directed slot; one with body fields takes
+    the slot and also pops.
+  - The TypeScript built-in engine skips body-less entries.
+- **Stage wiring (2577).** The cue pass runs in `stage-signals` `fire()` before
+  `S.runner.fire`, and `onCue` calls `S.rig.pop`. Every arrival of the four
+  kinds passes there on every script path:
+  - no script;
+  - a legacy script, whether its intent is null (falls through) or not
+    (injects after the cue);
+  - an `update` script, which queues the event and returns after the cue,
+    without mutating `MixerState`.
+
+  `notifications.auto_cues: false` skips the pass, and
+  `scenarios.<id>.disabled` removes that cue. `stage.js`,
+  `state-machine.js`, the director and the puppeteer are untouched.
+- **Tests.** The old-body runner tests moved to `frontend-companion-cues.test.js`.
+  The pre-existing oversized `frontend-companion.test.js` only shrank, from
+  68,721 B to 67,484 B.
+  - The new `stage-cue-integration.test.ts` covers the (2577) gating.
+  - Parity tests now list the exact expectations instead of loose floors: 18
+    body events, plus 9 host pops from 12 cue arrivals, where 3 repeats fall
+    inside the 500 ms cooldown.
+  - The Go `companion_cue_builtins_test.go` checks that the built-in scenario
+    IDs are unchanged.
+  - The browser spawn harness checks that a real SSE `brain_mail_recv` pops
+    `mail_new` at a resolved `laptop#top` above the lid, with the pose and clip
+    layers unchanged.
+- **Verification.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify` (2306 pass,
+    3 skipped); `node agents-plugin-tool/frontend/build.mjs --check`.
+  - Passed: both `TestCompanionClipV2Browser` and
+    `TestCompanionClipV2BrowserSpawn` (126 s). One earlier run hit an
+    intermittent vrm1 coffee timeout in the old harness; it did not recur.
+  - Passed: `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard -timeout
+    20m` (606 s), with `PATH` selecting Homebrew Python 3.15. One launcher test
+    fails under the old system Python; that is an environment issue outside
+    this ticket.
+  - The classic `frontend-companion*.test.js` suite: 516 of 521 pass, and the
+    5 failures are the ones that predate this work.
+
 ### Phase 4: Rig Studio simulator, Clip V2 preview, and docs
 
 Depends on Phase 2's renderer.
