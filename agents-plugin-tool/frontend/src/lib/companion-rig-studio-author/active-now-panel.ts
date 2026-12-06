@@ -200,8 +200,13 @@ export function mountActiveNowPanel(S: StudioBridge, context: ActiveNowPanelCont
 
   let lastAsset: StudioAsset | null | undefined, lastClip: CompiledClip | undefined, lastKey = "";
   function time(): void {
-    root.hidden = !context.enabled();
-    if (root.hidden || properties!.hidden || pane!.hidden || doc.hidden) { lastKey = ""; return; }
+    const simulator = context.simulatorActive();
+    // Properties is hidden in the simulator drawer. Keep its ownership notice
+    // visible in the same inspector scroll, then restore the normal card mount.
+    const parent = simulator ? properties!.parentNode : properties;
+    if (parent && root.parentNode !== parent) parent.insertBefore(root, simulator ? properties : properties!.firstChild);
+    root.hidden = !context.enabled() && !simulator;
+    if (root.hidden || !simulator && properties!.hidden || pane!.hidden || doc.hidden) { lastKey = ""; return; }
     const asset = context.asset(), clip = context.compiled(), selection = context.getSelection();
     const playing = !!S.state.playing, t = S.state.playTime, fps = context.fps();
     // Hidden inspectors do no projection/sampling. Playback refreshes on coarse frame buckets
@@ -220,5 +225,9 @@ export function mountActiveNowPanel(S: StudioBridge, context: ActiveNowPanelCont
   observer?.observe(pane, { attributes: true, attributeFilter: ["hidden", "data-collapsed"] });
   observer?.observe(properties, { attributes: true, attributeFilter: ["hidden"] });
   doc.addEventListener("visibilitychange", time);
-  return { time, dispose() { observer?.disconnect(); doc.removeEventListener("visibilitychange", time); root.remove(); } };
+  return { time, dispose() {
+    observer?.disconnect(); doc.removeEventListener("visibilitychange", time);
+    if (root.parentNode !== properties) properties!.insertBefore(root, properties!.firstChild);
+    root.remove();
+  } };
 }

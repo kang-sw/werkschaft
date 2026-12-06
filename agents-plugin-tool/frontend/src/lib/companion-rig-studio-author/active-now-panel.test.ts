@@ -26,7 +26,7 @@ async function fixture(steps: unknown[][] = [], t = 0) {
   const program = engine.compileClosure(closure);
   const asset: StudioAsset = { engine, document: documentClip, program, duration: 3, loop: null };
   const item: StudioItem = { key: "test", kind: "clip-v2", clip: documentClip, v2Asset: asset, dirty: false };
-  const ids = ["studioInspectorPane", "studioInspectorProperties", "btnInspectorToggle", "btnInspectorClose",
+  const ids = ["studioInspectorPane", "studioInspectorScroll", "studioInspectorProperties", "btnInspectorToggle", "btnInspectorClose",
     "w2Timeline", "studioDrawer", "drawerTrackWrap", "btnLaneScope", "btnCompact", "track"];
   const nodes = new Map(ids.map(id => { const node = new Element(); node.id = id; return [id, node] as const; }));
   const doc = { getElementById: (id: string): Element | null => nodes.get(id) ??
@@ -51,6 +51,8 @@ async function fixture(steps: unknown[][] = [], t = 0) {
   const controller = createSelectionController();
   const selection = createSelectionSync(S, controller, { document: () => documentClip, readOnly: () => !!item.readOnly });
   S.author = { pose: selection.pose, getSelection: controller.get } as unknown as NonNullable<StudioBridge["author"]>;
+  nodes.get("studioInspectorPane")!.append(nodes.get("studioInspectorScroll")!);
+  nodes.get("studioInspectorScroll")!.append(nodes.get("studioInspectorProperties")!);
   const inspector = mountStudioInspectorPanel(S, doc); inspector.sync();
   const mount = mountStudioWave2(S, {
     seek(at) { seeks.push(at); S.state.playTime = S.state.v2Total = at; S.state.playing = false; },
@@ -178,11 +180,18 @@ test("handle chips focus only real targets; IK-off and prop-detach have no focus
 test("simulator replaces diagnostics without sampling and resumes automatically on status sync", async () => {
   const f = await fixture([ik()], .7); f.open();
   const before = f.samples();
+  f.S.state.drawerMode = "sm"; f.inspector.sync();
   f.simulator(true);
+  assert.equal(f.node("studioInspectorProperties").hidden, true);
+  assert.equal(f.node("w2ActiveNow").hidden, false);
+  assert.equal(f.node("studioInspectorScroll").firstChild, f.node("w2ActiveNow"));
   assert.match(contents(f.node("w2Why")), /state-machine simulator owns the pose/);
   for (const id of ["w2Own", "w2AnFilter", "w2AnList"]) assert.equal(f.node(id).hidden, true);
   f.time(1); assert.equal(f.samples(), before);
   f.simulator(false);
+  assert.equal(f.node("studioInspectorProperties").firstChild, f.node("w2ActiveNow"));
+  assert.equal(f.node("w2ActiveNow").hidden, true);
+  f.S.state.drawerMode = "timeline-v2"; f.inspector.sync(); f.mount.sync();
   assert.equal(f.node("w2AnList").hidden, false);
   assert.match(contents(row(f, "hand_l")), /Held/); assert.equal(f.samples(), before + 1);
   f.unchanged();
