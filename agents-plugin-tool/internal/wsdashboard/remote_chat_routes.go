@@ -365,6 +365,10 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, remoteChatPrefix)
+	if strings.HasPrefix(path, "serve/account/") {
+		d.handleRemoteAccount(w, r, b, strings.TrimPrefix(path, "serve/account/"))
+		return
+	}
 	method := ""
 	switch path {
 	case "sessions", "serve/status", "serve/cf-deploy/status", "devices", "local/ws":
@@ -504,12 +508,16 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		}
 	case "serve/cf-deploy/teardown":
 		var req struct {
+			Force     bool   `json:"force"`
 			AccountID string `json:"account_id"`
 		}
 		if !remoteChatBody(w, r, &req, true) {
 			return
 		}
-		view, err := b.TeardownCFWorker(r.Context(), req.AccountID)
+		view, err := b.TeardownCFWorker(r.Context(), req.AccountID, req.Force)
+		if remoteAccountTypedError(w, err) {
+			return
+		}
 		var stepErr *wsremote.DeployStepError
 		switch {
 		case errors.Is(err, wsremote.ErrDeployRunning):
