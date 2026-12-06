@@ -1,5 +1,8 @@
 ---
 title: "화이트보드 유닛 우선 SSR · tail-bound 프로젝션 · ▲ 더 불러오기 range 증분 로드"
+sage-review-design: skipped
+sage-review-completeness: completed
+sage-review-completeness-reviewed: cc471c115afec027
 ---
 
 # Whiteboard Units-First Live SSR, Tail-Bound Projection, and Incremental Range History Loading
@@ -22,33 +25,36 @@ This ticket retires aggregate full-board HTML from canonical live paths, replace
   - Range loading uses additive optional query parameters (`before` / `after` / `limit`) that legacy clients never send.
 - **Units-first live rendering with explicit legacy SSE fallback:** Canonical live projection, hashing, windowing, and topic-delta reads MUST NOT materialize aggregate full-board HTML.
   - `boardTopicState.event` (`internal/wsdashboard/board_topics.go:118`) retains its existing wire contract: topic deltas when shell is unchanged, and on-demand serialization from structured shell + units ONLY when serving an explicit legacy full-region response.
-  - Preserve per-topic `data-th` hashes and compute the aggregate board digest incrementally over ordered unit bytes + shell bytes (preserving `TopicUnit.after` ordering at `internal/wswhiteboard/render.go:412`).
+  - Preserve per-topic `data-th` hashes and compute the aggregate board digest incrementally over ordered unit bytes + shell bytes (preserving `TopicUnit.after` ordering at `agents-plugin-tool/internal/wswhiteboard/render.go#L412-L419`).
   - Replace `ReadOutsideLinks` (`internal/mcp/dashboard_page.go:546,565,569`) with incremental topic traversal / direct link extraction preserving existing link-discovery rules without constructing a discarded full board.
   - *Rejected:* Breaking legacy SSE `region` events (would require a T3/protocol migration) or keeping aggregate rendering and stripping it post-hoc (preserves O(N) allocation).
 - **Dedicated tail-bound `BoardDisplayProjection` (never a truncated `State`):** Introduce a dedicated display projection struct rather than feeding a truncated `State` into `BuildView` (which would break open-item counts, `<ws:wref>` resolution, and gap accounting):
   - Includes: topic metadata/ordering/state/dependencies/badges, **all** open items and holds, **all current active named panels** per topic (with predecessor/version metadata needed for current-panel diffs and version counts), at most `N` recent history entries per topic, exact renderable history counts, remaining counts, and `entry_seq` gap boundaries.
+  - **Tail size `N = 50`** (one named constant shared with the range `limit` default): 50 over a smaller/configurable value - it matches the existing 50-entry lazy-history seam (`timeline_view.go:262-263` comment) and the range page default, so the first `▲` click doubles the visible history without a new tunable.
+  - **Cold-load summaries without a full entry scan:** current active panel identity, panel predecessor/version counts, and per-topic renderable counts live in entry JSON, not in indexed columns, and the schema cannot change. Keep them in a disposable derived summary (an extra `CREATE TABLE IF NOT EXISTS` side table that no authoritative read depends on, or an equivalent in-memory cache persisted nowhere authoritative) stamped with `board_meta.generation`; every write (including a `0.55.1` binary's, `board_db_write.go:121,199`) bumps the generation, so a stamp mismatch triggers one rebuild scan, after which cold switches stay bounded. `<ws:wref>` targets outside the tail resolve by indexed `entries.entry_id` primary-key point lookups, cached per generation. The side-table route over a `json_extract` scan or a once-per-process full load - both keep every cold switch O(total entries), contradicting the bounded-cold-load constraint; the side table is non-authoritative and is the derived metadata the T0 decision permits. `ExportArchive` and archive import neither read nor write it. Verification measures steady-state cold switches (valid stamp) as bounded and the mismatch rebuild as a single, separately reported scan.
   - **Split oversized latest batches:** Cap initial visible tail entries strictly at `N` even when a single turn's `Entry.Seq` batch exceeds `N` (`timeline_view.go:262`), placing earlier entries of that batch behind the history gap while keeping all open items and current active panels visible.
   - **Independent `<ws:wref>` lookup metadata:** Maintain reference lookup metadata (`internal/wswhiteboard/wref.go:32,54,90`) incrementally/cached alongside the board generation so references to older entries outside the tail window remain resolved without scanning all entries on every read.
-  - **Eliminate eager cold-load full history unmarshal:** On cold session switch, avoid loading and unmarshaling all historical entries via `BoardDB.load()` (`board_db_import.go:138,155,186,292`); query topic metadata + bounded tail rows using the existing composite index `entries_topic_seq(topic_dir, entry_seq)` (`internal/wswhiteboard/board_db.go:130`) with `WHERE topic_dir = ? AND entry_seq < ? ORDER BY entry_seq DESC LIMIT ?` (reversing in memory for chronological display). Use globally unique `entry_seq` — NOT `Entry.Seq` — as the cursor key.
+  - **Eliminate eager cold-load full history unmarshal:** On cold session switch, avoid loading and unmarshaling all historical entries via `BoardDB.load()` (`board_db_import.go:138,155,186,292`); query topic metadata + bounded tail rows using the existing composite index `entries_topic_seq(topic_dir, entry_seq)` (`agents-plugin-tool/internal/wswhiteboard/board_db.go#L136-L142`) with `WHERE topic_dir = ? AND entry_seq < ? ORDER BY entry_seq DESC LIMIT ?` (reversing in memory for chronological display). Use globally unique `entry_seq` — NOT `Entry.Seq` — as the cursor key.
   - *Rejected:* Truncating `State` before `BuildView` (corrupts counts/diffs/`<ws:wref>`); adding tail slicing only after eager `BoardDB.load()` (leaves cold session switches O(total entries)).
 - **Additive incremental `/topic` range loading:**
-  - Add `/topic?name=<topic>&before=<entry_seq>&limit=<k>` and `/topic?name=<topic>&after=<entry_seq>&limit=<k>`: single topic, single exclusive direction (`before` XOR `after`), clamped `limit` (default 50, hard max e.g. 200), rejecting ambiguous parameter combinations (`400`).
+  - Add `/topic?name=<topic>&before=<entry_seq>&limit=<k>` and `/topic?name=<topic>&after=<entry_seq>&limit=<k>`: single topic, single exclusive direction (`before` XOR `after`), clamped `limit` (default 50, hard max 200; an integer outside `[1, 200]` clamps into range), rejecting ambiguous parameter combinations, a non-integer cursor or `limit`, `target` combined with a range cursor, or more than one `name` (`400`).
   - Response returns only chronological rendered row fragments for the requested slice plus `first_seq`, `last_seq`, `remaining` gap count, and board incarnation/revision metadata.
-  - Cache range responses by `(board incarnation/revision, topic, direction, cursor, limit, lang, theme, relevant dependency versions)` instead of topic-only keys (`internal/mcp/dashboard_topic_history.go:143,222`, `stream.js:290`).
+  - **Range envelope:** JSON `{"topic","rows_html","first_seq","last_seq","remaining","incarnation","revision"}` served through the route's existing `serveRevalidatedJSON` (weak ETag, `private, no-cache`, gzip for large bodies), with row frames themed via `ThemeFrames` like the legacy fragments. A JSON object over an HTML-with-headers response: the route's only answer shape is JSON plus ETag revalidation (`topic_history_route.go` `handleTopicHistory`), so clients and caches reuse one path. An empty slice answers `rows_html: ""`, `remaining: 0`, and null `first_seq`/`last_seq`. `incarnation` is the board instance and `revision` its generation, which the client compares against the live board.
+  - Cache range responses by `(board incarnation/revision, topic, direction, cursor, limit, lang, theme, relevant dependency versions)` extending the existing board instance/revision/holds and dependency-validated per-topic cache (agents-plugin-tool/internal/mcp/dashboard_topic_history.go#L91-L95, agents-plugin-tool/internal/mcp/dashboard_topic_history.go#L154-L160, agents-plugin-tool/internal/mcp/dashboard_topic_history.go#L224-L264); client in-flight requests are keyed by query (agents-plugin-tool/internal/wswhiteboard/assets/stream.js#L287-L303).
   - Client `stream.js` (`▲ 위쪽 더 불러오기`) requests the next `before` slice adjacent to the clicked gap, deduplicates by stable entry/row key, inserts only the returned rows adjacent to the gap, updates or removes the gap based on `remaining`, preserves scroll position anchored to the first already-visible row, and ignores/rejects responses whose board incarnation was superseded.
   - Keep separate existing no-range flows (`target` jump navigation, lazy panel-body hydration, image refresh, detached virtualized roots at `stream.js:457,587,607,622`) working without regression.
 - **Ctrl+K search completeness boundary:** Tracker palette search (`internal/wsdashboard/assets/dashboard-tracker-palette.js:43,81,149`) runs only on explicit search invocation, not on session switch. Preserve full-history search completeness unchanged in this ticket (structured server-side search + target-range hydration is out of scope and deferred to a separate follow-up if needed).
 
 ## Constraints
 
-- **Implementation Conventions manuals (read before editing):**
-  - `ai-docs/manuals/shipped-surface-boundary.md`
-  - `ai-docs/manuals/ws-mcp.md`
-  - `ai-docs/manuals/release-compatibility.md`
-  - `ai-docs/manuals/performance.md`
-  - `ai-docs/manuals/testing.md`
-  - `ai-docs/manuals/dashboard-style.md` (if any gap/loading markup or styling changes)
-  - `ai-docs/manuals/frontend-typescript.md` (if any `agents-plugin-tool/frontend/` module or generated asset is touched)
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for `agents-plugin-wsflow/`, `agents-plugin-tool/`)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for `agents-plugin-tool/internal/mcp/`)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for `agents-plugin-tool/internal/`)
+- Convention: ai-docs/manuals/performance.md (declared for `agents-plugin-tool/`)
+- Convention: ai-docs/manuals/testing.md (declared for `agents-plugin-tool/`)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for `agents-plugin-tool/internal/wsdashboard/assets/`, `agents-plugin-tool/internal/wswhiteboard/assets/`, `ai-docs/assets/mockups/`; applies if any gap/loading markup or styling changes)
+- Convention: ai-docs/manuals/frontend-typescript.md (declared for `agents-plugin-tool/frontend/`, `agents-plugin-tool/internal/wsdashboard/assets/generated/`, `agents-plugin-tool/internal/wsdashboard/generated_assets.go`; applies if any frontend module or generated asset is touched)
+- Read every convention above before editing.
 - **Zero full-board HTML on canonical live reads:** Keep `BoardDB.ExportArchive` (`board_db_archive.go`) complete and untouched; do not break legacy SSE `region` fallback or custom `pageSource` fallbacks.
 - **Database schema stability:** Do NOT bump SQLite `board_db` schema version or break backward readability/writability by `0.55.1` binaries (`board_db_import.go:145`).
 - **Performance (`performance.md`):** Memory-first warm reads with zero interactive SQLite/file reads on unchanged board generations; bounded row reads on cold load and range seek; zero full-state deep clones on live SSR reads.
@@ -56,10 +62,33 @@ This ticket retires aggregate full-board HTML from canonical live paths, replace
 
 ## Prior Art
 
-- Existing SQLite composite index `entries_topic_seq(topic_dir, entry_seq)` (`internal/wswhiteboard/board_db.go:130`).
-- Per-topic structured `BoardUnits` theme cache (`internal/wsdashboard/board_units.go:32`) and `TopicUnit.after` ordering (`internal/wswhiteboard/render.go:412`).
+- Existing SQLite composite index `entries_topic_seq(topic_dir, entry_seq)` (`agents-plugin-tool/internal/wswhiteboard/board_db.go#L136-L142`).
+- Per-topic structured `BoardUnits` theme cache (`internal/wsdashboard/board_units.go:32`) and `TopicUnit.after` ordering (`agents-plugin-tool/internal/wswhiteboard/render.go#L412-L419`).
 - Structured `<ws:wref>` lookup (`internal/wswhiteboard/wref.go:32,54`) and badge computation in `pageDataBase` (`internal/wswhiteboard/render.go:629,644`).
 - Existing topic history route & client gap hydration (`internal/wsdashboard/topic_history_route.go:35`, `internal/mcp/dashboard_topic_history.go:99`, `internal/wswhiteboard/assets/stream.js:277,386,435`).
+
+## Prior Decisions
+
+- d697d292 (2026-12-01, commit): "The full-history route constructs a separate view and fragment cache; it needs the same resident AgentResolver as the served board." — bearing: constrains
+- e629248e (2026-11-20, commit): "Removed the unsupported disk-page renderer, wrapper, polling script, static-only helpers, and unreachable unframed asset branches while preserving LayoutFull, RenderRegions, topic paging, frames" — bearing: constrains
+- 261115-feat-ws-dashboard-board-topic-transport (2026-11-15, commit): "Keep the memo in MCP, where the complete render inputs and external watches are known; folder metadata identity and board sequence alone must not invalidate unrelated topics." — bearing: constrains
+- 261107-feat-ws-dashboard-i18n (2026-11-07, commit): "Language is resolved server-side (cookie, then Accept-Language, then English) and carried in views (Lang/LangPref), so render signatures and existing tests stay unchanged; an empty Lang is English." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | agents-plugin-tool/internal/wswhiteboard/, agents-plugin-tool/internal/mcp/dashboard_page.go, agents-plugin-tool/internal/wsdashboard/topic_history_route.go |
+| scope.surface | cross-module | Whiteboard renderer, MCP source, dashboard HTTP/SSE and browser history consumer |
+| scope.new_public_symbol | yes | Phase 1 introduces BoardDisplayProjection across Go packages |
+| scope.new_type_contract | yes | BoardDisplayProjection and Phase 2 range response envelope |
+| scope.test_surface | existing | Existing wswhiteboard and wsdashboard test suites; range cases and allocation benchmarks are planned |
+| complexity.reuse_points | confirmed | Read entries_topic_seq index, TopicUnit, boardTopicState.event and topic history memo from HEAD via git show (sparse checkout) |
+| complexity.side_effect_risk | high | Replaces shared live rendering and cold-load behavior while retaining legacy serialization |
+| risk.correctness | high | Exact counts, panel predecessors, references and exclusive cursors must survive bounded projection |
+| risk.fit | moderate | Projection crosses store, renderer, transport and browser boundaries |
+| risk.test | high | Requires genuine cold-load measurements, allocation bounds and browser scroll/concurrency checks |
+| risk.security_or_contract | high | Must preserve schema, legacy SSE, sandboxed rendered fragments and archive contracts |
 
 ## Phases
 
@@ -70,7 +99,7 @@ Eliminate aggregate full-board HTML and O(total history) cloning/scanning from l
 1. **Tail-bound `BoardDisplayProjection` & bounded cold load (`internal/wswhiteboard/`, `internal/mcp/whiteboard_store.go`, `dashboard_page.go`):**
    - Introduce `BoardDisplayProjection` carrying topic metadata/ordering/state/dependencies/badges, all open items & holds, all current active named panels (with predecessor/version metadata), at most `N` recent history entries per topic (splitting oversized single-turn `Entry.Seq` batches across the history gap), exact renderable/remaining counts, and `entry_seq` gap bounds.
    - Replace warm-read full `SnapshotWithHolds` deep cloning on the live SSR path with generation-tracked immutable projection reads.
-   - Replace eager full-history unmarshaling during cold session-switch reads (`board_db_import.go`) with bounded `entries_topic_seq(topic_dir, entry_seq)` DESC queries (`LIMIT`) plus rebuildable generation-validated topic/panel/reference summaries.
+   - Replace eager full-history unmarshaling during cold session-switch reads (`board_db_import.go`) with bounded `entries_topic_seq(topic_dir, entry_seq)` DESC queries (`LIMIT`) plus the rebuildable generation-stamped topic/panel summary and `entry_id` point lookups settled in `## Decisions`.
    - Maintain independent `<ws:wref>` reference lookup metadata so references to entries outside the tail window stay resolved without full-history rescans.
 2. **Units-first renderer, incremental digest, and windowing (`internal/wswhiteboard/render.go`, `render_topics.go`, `internal/wsdashboard/board_units.go`, `page_regions.go`, `frame_window.go`, `pageview_session.go`, `sse.go`, `board_topics.go`):**
    - Render structured topic units and board shell directly without executing the aggregate `board` template or calling `collectTopicRegions` reverse decomposition on live reads.
@@ -83,6 +112,7 @@ Eliminate aggregate full-board HTML and O(total history) cloning/scanning from l
 - Unit & benchmark/allocation tests proving a board with 5,000+ historical entries performs bounded O(topics × N) row reads and projection work on both warm reads and genuine cold session switches (without cloning all 5,000 entries or materializing aggregate board HTML).
 - Oversized single-turn `Entry.Seq` batch (> `N` entries in one batch) splits cleanly across the history gap while preserving all open items, holds, badges, and current active panels.
 - `<ws:wref>` targeting an entry outside the tail window still resolves accurately.
+- Generation-stamp mismatch (simulate a write that does not update the derived summary, as a `0.55.1` binary would) triggers exactly one rebuild, after which projected counts, current panels, and versions equal a full `BoardDB.load()` + `BuildView` reference on the same board; a `0.55.1`-shaped DB without the side table opens and projects correctly.
 - Incremental board digest & topic `data-th` hashes match expected values; legacy SSE full-region fallback and `BoardDB.ExportArchive` ZIP backup round-trip pass unchanged.
 - `go test -race ./internal/wswhiteboard/... ./internal/mcp/... ./internal/wsdashboard/...` (targeted + full affected suites) and `GOOS=windows go vet ./...` PASS.
 
@@ -93,7 +123,7 @@ Build on Phase 1's `entry_seq` gap cursors and per-entry units-first renderer to
 1. **Additive range mode on `GET /s/:id/topic` (`internal/wsdashboard/topic_history_route.go`, `internal/mcp/dashboard_topic_history.go`, `internal/wswhiteboard/render_topics.go`):**
    - Support `/topic?name=<topic>&before=<entry_seq>&limit=<k>` and `/topic?name=<topic>&after=<entry_seq>&limit=<k>` alongside unchanged legacy `name`/`target` calls.
    - Validate single topic + exclusive direction + clamped `limit`; return `400` on invalid/ambiguous combinations.
-   - Query only the requested bounded `entry_seq` slice via Phase 1's indexed seek, render only those chronological row fragments, and return `{rows_html, first_seq, last_seq, remaining, incarnation, revision}` (or matching JSON/envelope contract consistent with `topic_history_route.go`).
+   - Query only the requested bounded `entry_seq` slice via Phase 1's indexed seek, render only those chronological row fragments, and return the range envelope settled in `## Decisions` (`{topic, rows_html, first_seq, last_seq, remaining, incarnation, revision}` via `serveRevalidatedJSON`).
    - Key server-side range cache by board incarnation/revision, topic, direction, cursor, limit, lang, theme, and relevant dependency versions.
 2. **Client incremental insertion & scroll anchoring (`internal/wswhiteboard/assets/stream.js`, any frontend bundle/tests):**
    - Wire `▲ 위쪽 더 불러오기` gap clicks to request `before=<gap_top_seq>&limit=<page_size>`.
