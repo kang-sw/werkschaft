@@ -527,7 +527,7 @@ func dashboardCommand(args []string) {
 	daemon.SetCompanionPuppeteerTier(companion.PuppeteerTier)
 	daemon.SetCompanionPersonaChanged(companion.OnPersonaChanged)
 	daemon.SetCompanionLevelOff(companion.OnCompanionDisabled)
-	daemon.SetCompanionStudioStop(companion.StopStudioSession)
+	daemon.SetCompanionStudioGuardedStop(companion.StopStudioSessionGuarded)
 	companion.Start()
 	execJobsChanged := func() {
 		if d := host.live.Load(); d != nil {

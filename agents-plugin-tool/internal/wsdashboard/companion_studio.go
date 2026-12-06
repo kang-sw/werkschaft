@@ -188,3 +188,13 @@ func (d *Daemon) handleCompanionStudioSession(w http.ResponseWriter, r *http.Req
 	state.mu.Unlock()
 	writeJSON(w, http.StatusOK, session)
 }
+
+// SetCompanionStudioGuardedStop installs a stop dispatcher that carries the
+// viewer guard into its asynchronous job.
+func (d *Daemon) SetCompanionStudioGuardedStop(fn func(string, func(func()))) {
+	if fn == nil {
+		d.companionStudioGuardedStopHook.Store(nil)
+	} else {
+		d.companionStudioGuardedStopHook.Store(&fn)
+	}
+}

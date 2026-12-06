@@ -325,17 +325,18 @@ type NudgeBody struct {
 // endpoint file.
 type Daemon struct {
 	// bootID is immutable after startup; package tests may supply a fixed identity.
-	bootID                  string
-	gitReads                gitReadCache
-	remoteBridge            atomic.Pointer[wsremote.Bridge]
-	companionRemoteBindings atomic.Pointer[wsremote.Store]
-	companionRemoteMu       sync.Mutex
-	remoteConnID            atomic.Uint64
-	companionPacks          CompanionPackStore
-	companionStudio         companionStudioState
-	companionStudioStopHook atomic.Pointer[func(replyID string)]
-	studioStopGrace         time.Duration
-	companionStudioSession  atomic.Pointer[func(string, string) (CompanionStudioSession, error)]
+	bootID                         string
+	gitReads                       gitReadCache
+	remoteBridge                   atomic.Pointer[wsremote.Bridge]
+	companionRemoteBindings        atomic.Pointer[wsremote.Store]
+	companionRemoteMu              sync.Mutex
+	remoteConnID                   atomic.Uint64
+	companionPacks                 CompanionPackStore
+	companionStudio                companionStudioState
+	companionStudioStopHook        atomic.Pointer[func(replyID string)]
+	companionStudioGuardedStopHook atomic.Pointer[func(string, func(func()))]
+	studioStopGrace                time.Duration
+	companionStudioSession         atomic.Pointer[func(string, string) (CompanionStudioSession, error)]
 	// companionFetch downloads pack sources, only on a user's click.
 	companionFetch companionFetcher
 	// companionSources holds the last fetched source zip for its install.

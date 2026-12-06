@@ -196,3 +196,26 @@ func TestCompanionStudioDaemonCloseCancelsGraceAndStreams(t *testing.T) {
 	d.stopDisconnectedCompanionStudio("studio", h, gen)
 	noStudioStop(t, stops)
 }
+
+// Execute the dispatched job only after reconnect, reproducing the gap between
+// the timer's initial check and the runtime's asynchronous Stop.
+func TestCompanionStudioReconnectInvalidatesDispatchedStop(t *testing.T) {
+	f, _ := studioStopFixture(t, time.Hour)
+	closeFirst, _ := openStudioStream(t, f, "studio")
+	closeFirst()
+	h := f.d.companionStudioHub("studio")
+	_, gen, _ := studioHubState(h)
+	var queued func(func())
+	f.d.SetCompanionStudioGuardedStop(func(_ string, guard func(func())) { queued = guard })
+	f.d.stopDisconnectedCompanionStudio("studio", h, gen)
+	if queued == nil {
+		t.Fatal("stop not dispatched")
+	}
+	closeSecond, _ := openStudioStream(t, f, "studio")
+	defer closeSecond()
+	stopped := false
+	queued(func() { stopped = true })
+	if stopped {
+		t.Fatal("reconnect failed to invalidate dispatched stop")
+	}
+}
