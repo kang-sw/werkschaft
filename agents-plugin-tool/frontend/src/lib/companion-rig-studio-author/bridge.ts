@@ -214,7 +214,7 @@ export interface StudioWorkspace {
   restore(): void;
   flush(scope?: StudioSaveScope): Promise<void>;
   release(): void;
-  gizmoState(dragging: boolean): void;
+  gizmoState(dragging: boolean, commit?: boolean): void;
   gizmoMove(): void;
   /** Classic onGizmoSelect bridge: a user pick of a cue handle or bone marker in the viewport. */
   gizmoSelect?(pick: StageGizmoPick): void;

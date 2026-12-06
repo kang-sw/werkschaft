@@ -6,16 +6,17 @@ const vm = require("node:vm");
 
 // Classic glue for Phase 3 direct manipulation: default-hidden translate TransformControls,
 // camera-plane object drags with held axis locks, and limb-handle routing into workspace.limbs.
-async function fixture() {
+async function fixture(integration) {
   const { createStudioStageAuthoring } = await import("../../frontend/src/lib/companion-rig-studio-author/stage.ts");
   const { bindGizmo } = await import("../../frontend/src/lib/companion-rig-studio-author/gizmo.ts");
   const engine = await import("../../frontend/src/companion-clip-v2.ts");
-  const { THREE: { Vector3, PerspectiveCamera } } = await import("./assets/companion-rig-studio-runtime.mjs");
+  const { THREE: { Vector3, Quaternion, PerspectiveCamera } } = await import("./assets/companion-vrm-runtime.mjs");
   const listeners = new Map(), docListeners = [];
   const doc = {
     addEventListener(type, fn, capture) { docListeners.push({ type, fn, capture }); },
     removeEventListener(type, fn) { const i = docListeners.findIndex(l => l.type === type && l.fn === fn); if (i >= 0) docListeners.splice(i, 1); }
   };
+  doc.defaultView = { addEventListener: (type, fn) => doc.addEventListener(type, fn), removeEventListener: (type, fn) => doc.removeEventListener(type, fn) };
   const canvas = { ownerDocument: doc, contains: node => node === canvas,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 }),
     addEventListener(type, fn) { const list = listeners.get(type) || []; list.push(fn); listeners.set(type, list); },
@@ -26,12 +27,6 @@ async function fixture() {
     for (const l of docListeners) if (l.type === type && l.capture) l.fn(ev);
     for (const fn of listeners.get(type) || []) fn(ev);
     for (const l of docListeners) if (l.type === type && !l.capture) l.fn(ev);
-  }
-  class Quaternion {
-    constructor() { this.fromArray([0, 0, 0, 1]); }
-    fromArray(a) { [this.x, this.y, this.z, this.w] = a; return this; }
-    toArray() { return [this.x, this.y, this.z, this.w]; }
-    copy(q) { return this.fromArray(q.toArray()); }
   }
   class Object3D {
     constructor() { this.position = new Vector3(); this.quaternion = new Quaternion(); this.scale = new Vector3(1, 1, 1); this.children = []; this.userData = {}; this.visible = true; }
@@ -50,6 +45,7 @@ async function fixture() {
     setMode(mode) { this.mode = mode; } setSpace(space) { this.space = space; } setSize() {}
     attach(obj) { this.object = obj; } detach() { this.object = null; }
     addEventListener(type, fn) { this.listeners[type] = fn; }
+    pointerUp() {} // Direct drags never activate TransformControls.dragging.
     dispose() {}
   }
   // Orthographic-like picking ray: NDC maps straight onto the world XY plane, looking down −Z.
@@ -63,7 +59,7 @@ async function fixture() {
     Line: class extends Mesh { computeLineDistances() {} },
     Vector2: class { set(x, y) { this.x = x; this.y = y; return this; } }, Raycaster
   };
-  const bones = Object.fromEntries(["hips", "head", "leftLowerArm", "rightLowerArm"].map(name => [name, new Object3D()]));
+  const bones = integration?.nodes || Object.fromEntries(["hips", "head", "leftLowerArm", "rightLowerArm"].map(name => [name, new Object3D()]));
   const calls = [];
   let focus = null;
   const arm = side => {
@@ -83,16 +79,23 @@ async function fixture() {
   };
   let asset;
   const picks = [];
-  const C = { createStudioStageAuthoring, rigStudioPreview: { syncLegacyGizmoPositions() {} }, _rigStudio: { author: { limbs } } };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), { window: { WsCompanion: C } });
+  const C = { createStudioStageAuthoring, rigStudioPreview: { syncLegacyGizmoPositions() {} }, _rigStudio: { author: { limbs: integration?.limbs || limbs } } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), { window: { WsCompanion: C, addEventListener: (type, fn) => doc.addEventListener(type, fn), removeEventListener: (type, fn) => doc.removeEventListener(type, fn) } });
   const vrm = { humanoid: { getNormalizedBoneNode: name => bones[name] }, update() {} };
   const ctrl = C.rigStudioStageGizmos.createController({ getVrm: () => vrm, getBoneNames: () => Object.keys(bones),
-    getProps: () => null, getRuntime: () => ({ THREE }), getAuthorAsset: () => asset, getPlayingKind: () => "clip", isPlaying: () => false, isInLoop: () => false,
-    getClipPreview: () => ({ authorFrame: () => ({ total: 0, host: { anchor: () => ({ position: [0, 1, 0], rotation: [0, 0, 0, 1] }) } }) }),
+    getProps: () => null, getRuntime: () => ({ THREE }), getAuthorAsset: () => integration?.evaluated() || asset, getPlayingKind: () => "clip", isPlaying: () => false, isInLoop: () => false,
+    getClipPreview: () => ({ authorFrame: () => integration ? { total: integration.state.playTime, host: integration.stage.limbContext().host } : ({ total: 0, host: { anchor: () => ({ position: [0, 1, 0], rotation: [0, 0, 0, 1] }) } }) }),
     boneWorld: name => bones[name]?.position.toArray(), getCalibrationPropId: () => "",
-    onGizmoSelect: pick => picks.push(pick), onCameraPivot() {}, requestRender() {}, markActive() {}
+    onGizmoSelect: pick => { picks.push(pick); integration?.workspace.gizmoSelect(pick); },
+    onGizmoDragState: (dragging, commit) => integration?.workspace.gizmoState(dragging, commit),
+    onGizmoDrag: () => integration?.workspace.gizmoMove(), onCameraPivot() {}, requestRender() {}, markActive() {}
   });
   ctrl.init({ THREE, TransformControls, camera: new PerspectiveCamera(26, 4 / 3, .05, 30), canvas, scene: new Object3D(), disposables: [], getOrbit: () => orbit });
+  if (integration) {
+    Object.assign(integration.S.stage, ctrl.authorMethods());
+    for (const key of ["setAuthorGizmo", "selectAuthorBone", "getSelectedAuthorBone", "setAuthorBoneEditable",
+      "setAuthorTransform", "getAuthorBoneEdit", "getAuthorHipsPosition"]) integration.S.stage[key] = ctrl[key];
+  }
   const step = ["ik", "hand_l", ["rel", "hips", 1, 1, 3], { pole: ["rel", "hips", 4, 4, 6] }];
   async function select(slot = "target", view) {
     const raw = { schema: "ws-companion-clip/v2", key: "limbs", dur: 1, steps: [["at", 0], step] };
@@ -103,6 +106,7 @@ async function fixture() {
   const limbRoot = () => ctrl.getGroup().children.find(c => c.name === "ws-rig-studio-limb-handles");
   return { ctrl, select, emit, calls, picks, orbit, get tc() { return tc; }, limbRoot,
     hit(objects) { hits = objects.map(object => ({ object })); },
+    boneMarker: name => ctrl.getGroup().children.find(m => m.userData.bone === name),
     target: () => ctrl.getGroup().children.find(m => m.userData.gizmo === "look"),
     // Entry order per side: palm tilt, roll, roll, wrist, elbow, swivel (limb-viewport.ts).
     limbMesh: index => limbRoot().children.find(m => m.userData.limbEntry === index) };
@@ -203,4 +207,84 @@ test("limb Escape cancels the transaction and held keys update its active lock",
   f.emit("pointerup");
   assert.equal(f.calls.filter(c => c[0] === "end").length, 1, "pointer release cannot commit the cancelled gesture");
   f.ctrl.dispose();
+});
+
+// Use the real Draft/history, boneEdit and classic solve callbacks; mesh restoration alone
+// cannot distinguish a cancelled drag from newly authored zero-valued keys.
+for (const autoKey of [false, true]) for (const existingDraft of [false, true]) {
+  for (const cancel of ["Escape", "pointercancel", "blur"]) {
+    test("classic hips cancel restores Draft and clip: Auto-Key=" + autoKey + " existingDraft=" + existingDraft + " " + cancel, async () => {
+      const { limbFixture } = await import("../../frontend/src/lib/companion-rig-studio-author/limb-fixture.test.ts");
+      const integration = await limbFixture([["mark", "keep"], ["bone", "head", 1, 2, 3, { dur: 0 }]]);
+      if (existingDraft) {
+        integration.limbs.begin("wrist:left");
+        integration.limbs.move("wrist:left", { position: [.7, 1.4, .1] });
+        integration.limbs.end(true);
+      }
+      integration.workspace.setAutoKey(autoKey);
+      const f = await fixture(integration);
+      integration.workspace.gizmoSelect({ kind: "bone", bone: "hips" });
+      f.ctrl.setAuthorBoneEditable(true);
+      f.ctrl.syncGizmoPositions();
+      const before = {
+        draft: integration.workspace.getDraftPoseState(), overlay: integration.overlay(),
+        clip: JSON.stringify(integration.item.clip), history: integration.history.getDebugState()
+      };
+      f.hit([f.boneMarker("hips")]);
+      f.emit("pointerdown");
+      f.emit("pointermove", { clientX: 220, clientY: 190 });
+      assert.equal(f.ctrl.isDragging(), true, "the fixture entered a classic hips drag");
+      assert.notDeepEqual(integration.overlay(), before.overlay, "real boneMove wrote a preview");
+      if (cancel === "Escape") f.emit("keydown", { code: cancel });
+      else f.emit(cancel);
+      f.emit("pointerup");
+      assert.deepEqual(integration.workspace.getDraftPoseState(), before.draft, autoKey + "/" + existingDraft + "/" + cancel);
+      assert.deepEqual(integration.overlay(), before.overlay, "cancel restores the exact overlay");
+      assert.equal(JSON.stringify(integration.item.clip), before.clip, "cancel never persists authoring keys");
+      assert.deepEqual(integration.history.getDebugState(), before.history, "cancel adds no history");
+      assert.equal(f.ctrl.isDragging(), false);
+      f.ctrl.dispose();
+    });
+  }
+}
+
+test("classic hips pointerup keeps Draft edits with Auto-Key off and commits once with Auto-Key on", async () => {
+  const { limbFixture } = await import("../../frontend/src/lib/companion-rig-studio-author/limb-fixture.test.ts");
+  for (const autoKey of [false, true]) {
+    const integration = await limbFixture([["mark", "keep"]]), f = await fixture(integration);
+    integration.workspace.setAutoKey(autoKey);
+    integration.workspace.gizmoSelect({ kind: "bone", bone: "hips" });
+    f.ctrl.setAuthorBoneEditable(true); f.ctrl.syncGizmoPositions();
+    const clip = structuredClone(integration.item.clip), undo = integration.history.getDebugState().undoCount;
+    f.hit([f.boneMarker("hips")]); f.emit("pointerdown");
+    f.emit("pointermove", { clientX: 220, clientY: 190 });
+    const preview = JSON.stringify(integration.overlay());
+    assert.ok(JSON.parse(preview).steps.some(s => s[0] === "hips"));
+    assert.ok(JSON.parse(preview).steps.some(s => s[0] === "bone" && s[1] === "hips"));
+    f.emit("pointerup");
+    assert.equal(JSON.stringify(integration.overlay()), preview, "pointerup keeps the exact preview");
+    assert.equal(JSON.stringify(integration.item.clip), autoKey ? preview : JSON.stringify(clip));
+    assert.equal(integration.workspace.getDraftPoseState().dirty, !autoKey);
+    assert.equal(integration.history.getDebugState().undoCount, undo + Number(autoKey));
+    f.ctrl.dispose();
+  }
+});
+
+test("classic cue cancel restores an existing Draft and document with Auto-Key off/on", async () => {
+  const { limbFixture } = await import("../../frontend/src/lib/companion-rig-studio-author/limb-fixture.test.ts");
+  for (const autoKey of [false, true]) {
+    const integration = await limbFixture([["hips", [0, 0, 0], { dur: 0 }]]);
+    integration.state.playTime = 0; integration.workspace.time(); integration.S.evaluateCurrentPose();
+    integration.limbs.begin("wrist:left"); integration.limbs.move("wrist:left", { position: [.7, 1.4, .1] }); integration.limbs.end(true);
+    integration.workspace.setAutoKey(autoKey);
+    const f = await fixture(integration);
+    integration.workspace.selectGizmoTarget("hips");
+    const before = JSON.stringify({ draft: integration.workspace.getDraftPoseState(), overlay: integration.overlay(), clip: integration.item.clip });
+    f.hit([f.target()]); f.emit("pointerdown"); f.emit("pointermove", { clientX: 220 });
+    assert.equal(f.ctrl.isDragging(), true);
+    assert.notEqual(JSON.stringify({ draft: integration.workspace.getDraftPoseState(), overlay: integration.overlay(), clip: integration.item.clip }), before);
+    f.emit("keydown", { code: "Escape" }); f.emit("pointerup");
+    assert.equal(JSON.stringify({ draft: integration.workspace.getDraftPoseState(), overlay: integration.overlay(), clip: integration.item.clip }), before);
+    f.ctrl.dispose();
+  }
 });

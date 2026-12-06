@@ -445,7 +445,7 @@
       else if (p.object) {
         if (!commit) { p.object.position.fromArray(p.start); p.object.updateMatrixWorld?.(true); onTcObjectChange(); }
         limbView.setStatus(null);
-        onTcDragState(false);
+        onTcDragState(false, commit);
       }
       restoreAltInputGuard();
       if (p.limb && p.started) syncGizmoPositions();
@@ -634,12 +634,12 @@
       }
     }
 
-    function onTcDragState(d) {
+    function onTcDragState(d, commit = true) {
       if (!d) gizmoDragging = false;
       const orbit = getOrbit();
       if (orbit) orbit.enabled = !d;
       authorStage?.drag(d);
-      opts.onGizmoDragState?.(d);
+      opts.onGizmoDragState?.(d, commit);
       if (d) {
         syncGizmoPositions();
         gizmoDragging = true;

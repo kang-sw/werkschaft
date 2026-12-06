@@ -89,6 +89,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   const selectionController = createSelectionController();
+  let dragDraft: ClipV2Document | null = null;
   let displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
   let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined, dragItem: StudioItem | undefined;
   let gestureStep: readonly unknown[] | undefined, gestureAtS = 0;
@@ -728,7 +729,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (errors.size) showError([...errors].map(([k, err]) => k + ": " + err).join("; "));
       else if (banner) banner.hidden = true;
     },
-    gizmoState(dragging) {
+    gizmoState(dragging, commit = true) {
       const item = dragging ? current() : dragItem;
       if (!dragging && item && current() !== item) {
         drag = undefined; dragItem = undefined; authoring.boneDrag(false); authoring.clear("selection"); end(); pose(); return;
@@ -737,7 +738,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       const bone = dragging ? authoring.boneDrag(true) : selectionController.get().kind === "bone";
       if (!item?.clip || item.readOnly || (dragging && !bone && !selectionSync.canDragCue())) return;
       if (dragging) {
-        dragItem = item;
+        dragItem = item; dragDraft = authoring.getDraftDocument();
         if (!bone) {
           const doc = authoring.getDocument() ?? item.clip;
           const { stepIndex, slot } = selectionController.get();
@@ -748,9 +749,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         }
         lastEdit = undefined; begin();
       } else {
-        if (drag && lastEdit) { const result = drag.finish(lastEdit); if (result.ok) authoring.previewCueDocument(result.document, drag.binding.stepIndex); else showError(result.error); }
+        if (!commit) authoring.restoreDraftDocument(dragDraft);
+        else if (drag && lastEdit) { const result = drag.finish(lastEdit); if (result.ok) authoring.previewCueDocument(result.document, drag.binding.stepIndex); else showError(result.error); }
         authoring.boneDrag(false);
-        drag = undefined; dragItem = undefined; end(); pose();
+        drag = undefined; dragItem = undefined; dragDraft = null; end(commit); pose();
       }
     },
     gizmoMove() {

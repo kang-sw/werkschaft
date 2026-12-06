@@ -218,6 +218,31 @@ const SIZE_TOLERANCE_PX = 1, LOCK_TOLERANCE_M = 1e-6, MIN_MOVE_M = 1e-4;
     await page.waitForFunction(() => !window.WsRigStudio.getStageDebug().transformAxes.visible);
     console.log('PASS TransformControls: hidden by default, real T reveals and hides');
 
+    // Classic hips direct-drag cancellation traverses the real stage -> workspace callbacks.
+    for (const autoKey of [false, true]) {
+      await page.evaluate(on => window.WsCompanion._rigStudio.author.setAutoKey(on), autoKey);
+      await page.waitForFunction(() => !window.WsRigStudio.getStageDebug().rafActive);
+      const before = {draft:await draft(), document:await document(),
+        clip:await page.evaluate(() => window.WsCompanion._rigStudio.getSelectedItem().clip)};
+      const marker = await page.evaluate(() => {
+        const {THREE,scene,camera,renderer} = window.WsCompanion._rigStudio.stage.getCaptureInputs();
+        let hips;
+        scene.traverse(mesh => { if (mesh.visible && mesh.userData.gizmo === 'bone' && mesh.userData.bone === 'hips') hips = mesh; });
+        if (!hips) throw Error('selected hips marker missing');
+        const v = hips.getWorldPosition(new THREE.Vector3()).project(camera), r = renderer.domElement.getBoundingClientRect();
+        return {x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2};
+      });
+      await page.mouse.move(marker.x, marker.y); await page.mouse.down();
+      await page.mouse.move(marker.x + 22, marker.y - 12, {steps:4});
+      assert.notDeepEqual(await document(), before.document, 'hips drag reached a changed authoring preview');
+      await page.keyboard.press('Escape'); await page.mouse.up();
+      assert.deepEqual(await draft(), before.draft, 'hips Escape restores Draft; Auto-Key=' + autoKey);
+      assert.deepEqual(await document(), before.document, 'hips Escape restores overlay');
+      assert.deepEqual(await page.evaluate(() => window.WsCompanion._rigStudio.getSelectedItem().clip), before.clip, 'hips Escape preserves clip');
+    }
+    await page.evaluate(() => window.WsCompanion._rigStudio.author.setAutoKey(false));
+    console.log('PASS classic hips Escape: exact Draft and clip restoration with Auto-Key off/on');
+
     const fallbackDocument = await document();
     const fallbackPose = await page.evaluate(() => window.WsCompanion._rigStudio.stage.getHumanoidPose());
     const missingRotation = await page.evaluate(() => {
