@@ -116,13 +116,20 @@
       clearTimeout(typedTimer);
       typedTimer = setTimeout(onChange, TYPING_COOLDOWN_MS);
     }
+    function isEmpty(target) {
+      return typeof target?.value === "string" ? target.value === "" :
+        target?.isContentEditable === true && target.textContent === "";
+    }
     function input(event) {
       var surf = surfaceOfTarget(event?.target);
       if (surf === "none") return;
       typingSurface = surf;
       typingSource = detectInputSource();
       lastTypedMs = Math.max(0, Math.round(Date.now()));
-      if (event?.isComposing) {
+      composingTarget = event.target;
+      if (!event?.isComposing && !typingComposing && isEmpty(event.target)) {
+        clearTimers(); onChange(true); return;
+      } else if (event?.isComposing) {
         typingComposing = true;
         composingTarget = event.target || composingTarget;
         clearTimeout(typedTimer);
@@ -159,23 +166,21 @@
     }
     function onCompositionEnd(event) {
       var surf = surfaceOfTarget(event?.target);
-      if (!typingComposing && surf === "none") return;
+      if (!typingComposing) return;
       typingComposing = false;
       composingTarget = null;
       if (surf !== "none") typingSurface = surf;
       typingSource = detectInputSource();
       lastTypedMs = Math.max(0, Math.round(Date.now()));
-      startTypingCooldown();
+      if (isEmpty(event?.target)) { clearTimers(); onChange(true); return; }
+      else startTypingCooldown();
       onChange();
     }
     function handleComposingBlur(event) {
-      if (!typingComposing) return;
+      if (!typingComposing && !typedUntil) return;
       if (composingTarget && event?.target && event.target !== composingTarget) return;
-      typingComposing = false;
-      composingTarget = null;
-      lastTypedMs = Math.max(0, Math.round(Date.now()));
-      startTypingCooldown();
-      onChange();
+      clearTimers();
+      onChange(true);
     }
     function onVoiceEvent(next) {
       var detail = next && next.detail !== undefined ? next.detail : next;
@@ -256,7 +261,10 @@
       if (next !== serialized || payload.events.length) shPost("companion-input", payload);
       serialized = next;
     }
-    function queue() {
+    function queue(immediate) {
+      if (immediate === true && !disposed && !pageHidden()) {
+        clearTimeout(timer); publish(false); return;
+      }
       if (!disposed && !pageHidden() && !timer) {
         timer = setTimeout(function () { publish(false); }, Math.max(0, 250 - (performance.now() - last)));
       }
@@ -670,7 +678,8 @@
       serialized = next;
     }
 
-    function queue() {
+    function queue(immediate) {
+      if (immediate === true && active) { clearTimeout(timer); publish(); return; }
       if (active && !timer) timer = setTimeout(publish, Math.max(0, 250 - (performance.now() - last)));
     }
 

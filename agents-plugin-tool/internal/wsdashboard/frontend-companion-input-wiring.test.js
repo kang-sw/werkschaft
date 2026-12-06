@@ -993,3 +993,38 @@ test("state-machine handles in-place S.state.input mutation, protects companion-
   f.stateMachine.detach();
   f.wrap.unwrap();
 });
+
+for (const compact of [false, true]) for (const reset of ["empty", "blur", "ime-blur", "ime-empty", "editable"]) {
+  test(`typing reset ${reset}, compact=${compact}: one off-edge and no late timer`, () => {
+    const h = createRelayRuntime({ compact, compactOnly: compact });
+    const target = makeTarget({ closestSelectors: ["#composer"] });
+    target.value = "PRIVATE";
+    if (reset === "editable") {
+      delete target.value;
+      target.isContentEditable = true;
+      target.textContent = "PRIVATE";
+    }
+    const ime = reset.startsWith("ime");
+    h.emitDoc(ime ? "compositionstart" : "input", { target });
+    h.timers.advanceBy(300);
+    const posts = compact ? h.compactPosts : h.posts;
+    assert.equal(posts.at(-1).input.typing.active, true);
+    if (reset.includes("blur")) h.emitDoc("focusout", { target });
+    else {
+      if (reset === "editable") target.textContent = "";
+      else target.value = "";
+      h.emitDoc(ime ? "compositionend" : "input", { target });
+    }
+    assert.equal(posts.at(-1).input.typing.active, false, "reset publishes immediately");
+    const f = createStateMachineFixture();
+    f.S.state = posts.at(-1);
+    assert.equal(f.wrap.ctx().input.typing.active, false);
+    assert.equal(f.wrap.ctx().ui.composerTyping, false);
+    h.timers.advanceBy(3000);
+    const edges = posts.flatMap(p => p.events || []).filter(e => e.kind === "user:typing_activity");
+    assert.deepEqual(edges.map(e => e.payload.active), [true, false]);
+    assert.ok(!JSON.stringify(posts).includes("PRIVATE"));
+    f.wrap.unwrap();
+    h.dispose();
+  });
+}
