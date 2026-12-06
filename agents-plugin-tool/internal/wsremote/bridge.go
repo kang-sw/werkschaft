@@ -1182,9 +1182,12 @@ func (b *Bridge) CFDeployStatus() CFDeployStatus { return b.deploy.Status() }
 func (b *Bridge) CancelCFDeploy() bool           { return b.deploy.Cancel() }
 func (b *Bridge) CreatePairing(ctx context.Context, options ...PairingCreateOptions) (PairingCreateResult, error) {
 	var result PairingCreateResult
+	if _, _, err := (&PairingManager{account: b.account}).choosePairingScope(options); err != nil {
+		return result, err
+	}
 	err := b.call(ctx, func() error {
 		if b.pairing == nil {
-			return errors.New("wsremote: relay is not configured")
+			return &APIError{StatusCode: 409, Code: "relay_not_configured"}
 		}
 		var err error
 		result, err = b.pairing.Create(ctx, options...)

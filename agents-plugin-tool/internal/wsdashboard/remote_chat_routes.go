@@ -564,11 +564,6 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		if !remoteChatBody(w, r, &req, true) {
 			return
 		}
-		config := b.ServeStatus()
-		if config.RelayURL == "" || !config.HasHostToken || config.TransportKind == wsremote.TransportLocalOnly {
-			remoteChatError(w, 409, "relay_not_configured", "relay is not configured")
-			return
-		}
 		result, err := b.CreatePairing(r.Context(), req)
 		if err != nil {
 			remotePairError(w, err)

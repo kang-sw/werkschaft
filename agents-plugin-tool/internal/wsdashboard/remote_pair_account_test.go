@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsremote"
@@ -13,6 +14,12 @@ import (
 func TestRemotePairAccountRouteBodyAndResponse(t *testing.T) {
 	server, _ := remoteRelay(t)
 	guest := remoteFixture(t, nil, nil)
+	if w := remoteRequest(t, guest.d, "POST", "pair/create", `{"scope":"account"}`); w.Code != 409 || !strings.Contains(w.Body.String(), "account_pairing_unavailable") {
+		t.Fatal("unconfigured non-member did not refuse account pairing")
+	}
+	if w := remoteRequest(t, guest.d, "POST", "pair/create", ""); w.Code != 409 || !strings.Contains(w.Body.String(), "relay_not_configured") {
+		t.Fatal("unconfigured legacy pairing error changed")
+	}
 	body, _ := json.Marshal(wsremote.ServeConfigUpdate{TransportKind: wsremote.TransportDirectRelayWS, RelayURL: server.URL, HostToken: "relay-host-token"})
 	if w := remoteRequest(t, guest.d, "PUT", "serve/config", string(body)); w.Code != 200 {
 		t.Fatalf("serve setup: %d", w.Code)
