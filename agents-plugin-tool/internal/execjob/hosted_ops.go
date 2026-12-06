@@ -397,8 +397,9 @@ func (h *Hosted) owned(owner, id string) (*hostedJob, error) {
 
 func (h *Hosted) view(j *hostedJob, outcome HostedOutcome) HostedView {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	return HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
+	v := HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
+	h.mu.Unlock()
+	return h.lockView(v)
 }
 
 // StopOwner stops every running job of owner, each with its whole process

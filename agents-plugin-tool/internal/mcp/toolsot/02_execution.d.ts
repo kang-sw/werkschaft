@@ -142,6 +142,48 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
+     * Run cmd XOR exe in a named lock lane; profile names a remote SSH profile (reserved).
+     * @tier 0
+     * @brief Run cmd XOR exe in a named lock lane; profile names a remote SSH profile (reserved).
+     */
+    function locked(args: {
+      /** Your ws session key. */
+      session_key: string;
+      /** Shell line. */
+      cmd?: string;
+      /** Program without a shell. */
+      exe?: string;
+      /** Literal argv. */
+      args?: string[];
+      /** Working directory. */
+      cwd?: string;
+      /** Environment overlay. */
+      env?: Record<string, string>;
+      /** Text stdin. */
+      stdin?: string;
+      /** Keep stdin open. */
+      stdin_open?: boolean;
+      /** Return immediately. */
+      async?: boolean;
+      /** Output byte limit. */
+      max_bytes?: number;
+      /** Lane; default "default". */
+      lane?: string;
+      /** Null or omit for local. */
+      profile?: string | null;
+      /** Duration display hint. */
+      eta?: string;
+      /** Directories to sync. */
+      sync_dirs?: string[];
+      /** Paths to fetch. */
+      fetch_paths?: string[];
+    }): string;
+  }
+}
+
+declare namespace ws {
+  namespace exec {
+    /**
      * Stop a running exec job and its whole process group, keeping its output.
      * @tier 0
      * @brief Stop a running exec job and its whole process group, keeping its output.

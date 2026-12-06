@@ -65,6 +65,9 @@ type HostedJobRow struct {
 	Argv    []string
 	Command string
 	Shell   string
+	// Lock fields are additive start metadata. Argv and Command always name
+	// the payload, never the lock controller used to launch it.
+	LockDomain, LockLane, LockProfile, LockETA, LockNotice string
 	// HolderID is the job's holder; PID its process.
 	HolderID string
 	PID      int

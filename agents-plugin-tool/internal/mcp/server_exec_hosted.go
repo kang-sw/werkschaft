@@ -18,7 +18,7 @@ import (
 // execToolNames are every exec tool callExec dispatches.
 var execToolNames = []string{
 	"exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
-	"exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write",
+	"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write",
 }
 
 // errNoHostedExec refuses a hosted exec tool on a connection without the
@@ -47,7 +47,7 @@ func (s *Server) execJobs() *execjob.Hosted {
 // elsewhere; the legacy readers find a hosted job by its key first.
 func (s *Server) callExec(ctx context.Context, id json.RawMessage, name string, args, meta map[string]any) response {
 	switch name {
-	case "exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write":
+	case "exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callHostedExec(ctx, id, name, args, meta)
 	case "exec.shell":
 		if family, _ := execShellFamily(args); !family.legacy {
@@ -111,7 +111,15 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		return toolTextResponse(id, fmt.Sprintf("exec_id: %s\nstatus: %s\n%s\n", v.ID, hostedStatus(v), written), nil)
 	}
 
-	// exec.run and the new exec.shell form launch.
+	var lock *execjob.LockSpec
+	if name == "exec.locked" {
+		var err error
+		lock, err = lockedLaunchSpec(args)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	}
+	// Build and authorize the payload before adding a controller.
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -122,7 +130,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	grants := s.fileWrites.CurrentGrants()
 	reach := execjob.Reach{Roots: grants.ReadRoots, Programs: grants.Programs}
 	var req execjob.HostedLaunch
-	if name == "exec.run" {
+	if name == "exec.run" || name == "exec.locked" && args["exe"] != nil {
 		cwd, err := execjob.ResolveWorkingDirRoots(root, reach.Roots, cwdArg)
 		if err != nil {
 			return toolTextResponse(id, "", err)
@@ -163,6 +171,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 			return toolTextResponse(id, "", err)
 		}
 	}
+	req.Lock = lock
 	req.ExtraRoots = reach.Roots
 	req.CurrentReach = func() execjob.Reach {
 		grants := s.fileWrites.CurrentGrants()
@@ -433,6 +442,7 @@ func formatHostedView(v execjob.HostedView, tail execjob.Slice, header string) s
 	}
 	fmt.Fprintf(&b, "exec_id: %s\n", v.ID)
 	fmt.Fprintf(&b, "status: %s\n", hostedStatus(v))
+	formatHostedLock(&b, v)
 	if v.Error != "" {
 		fmt.Fprintf(&b, "error: %s\n", v.Error)
 	}
@@ -500,6 +510,7 @@ func formatHostedList(views []execjob.HostedView, more int) string {
 			cmd = string([]rune(cmd)[:79]) + "…"
 		}
 		fmt.Fprintf(&b, "%s  %s  %d bytes  %s\n", v.ID, hostedStatus(v), v.Written[execjob.StreamCombined], cmd)
+		formatHostedLock(&b, v)
 	}
 	if more > 0 {
 		fmt.Fprintf(&b, "(%d older jobs not shown)\n", more)

@@ -41,6 +41,10 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			return HostedView{}, errors.New("stdin_open: true cannot be used with stdin. Omit stdin to send input with exec.write")
 		}
 	}
+	domain, err := h.prepareLock(&req)
+	if err != nil {
+		return HostedView{}, err
+	}
 	owner, err := h.opts.Sessions.Owner(req.Owner)
 	if err != nil {
 		return HostedView{}, fmt.Errorf("exec: the owning session cannot take a job: %w", err)
@@ -142,6 +146,10 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		// its id drawn again) until that holder is confirmed gone.
 		j = &hostedJob{done: make(chan struct{}), out: h.rings.NewJob(), stdinOpen: req.StdinOpen, starting: true, holderPinned: lookErr == nil, origin: req.Origin}
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
+		if req.Lock != nil {
+			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
+			j.row.LockProfile, j.row.LockETA, j.row.LockNotice = req.Lock.Profile, req.Lock.ETA, req.Lock.Notice
+		}
 		err = h.admit(j)
 		if err == nil {
 			break
@@ -324,6 +332,10 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		}
 	}
 
+	h.mu.Lock()
+	launchRow := j.row
+	h.mu.Unlock()
+	argv = h.lockedArgv(launchRow, argv)
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
@@ -403,9 +415,10 @@ func (h *Hosted) convert(j *hostedJob, onConvert func(HostedView) error) HostedV
 		row, rev := h.snapLocked(j)
 		h.mu.Unlock()
 		h.save(j, row, rev)
-		return v
+		return h.lockView(v)
 	}
 	h.mu.Unlock()
+	v = h.lockView(v)
 	err := onConvert(v)
 	h.mu.Lock()
 	j.publishing = false

@@ -74,7 +74,7 @@ func readOnlyRefusedExecForm(tool string, args map[string]any) bool {
 
 func (s *Server) refuseBoundReadOnlyExec(tool string) bool {
 	switch tool {
-	case "exec.run", "exec.shell", "exec.spawn", "exec.write":
+	case "exec.run", "exec.locked", "exec.shell", "exec.spawn", "exec.write":
 	default:
 		return false
 	}
