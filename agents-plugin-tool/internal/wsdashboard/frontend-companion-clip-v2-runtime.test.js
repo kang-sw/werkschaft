@@ -353,3 +353,89 @@ test("failed and pending sentinel loads release the previous clip to procedural 
   assert.equal(runtime.frame(.1, { anchor() {} }).length, 0, "failed state uses procedural");
   runtime.dispose();
 });
+
+test("canonical laptop rest anchor and detach stay deterministic through replay", engineReady, async () => {
+  const C = loadModules();
+  const engine = await import(pathToFileURL(generated).href);
+  const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets/companion-vrm-runtime.mjs")).href);
+  for (const canonical of [true, false]) {
+    const scene = new THREE.Scene(), root = new THREE.Group(), laptop = new THREE.Group();
+    scene.add(root, laptop); laptop.name = "ws-colead-laptop"; laptop.position.set(.3, .7, -.2);
+    scene.updateMatrixWorld(true);
+    const rest = { pos: [.3, .7, -.2], quat: [0, 0, 0, 1] };
+    const vrm = { scene: root, meta: { metaVersion: "1" }, humanoid: { humanBones: {}, getNormalizedBoneNode() {} } };
+    const rig = C.createClipRig(engine, { THREE, scene, vrm, getProps: () => [laptop],
+      getPropRestWorld: canonical ? () => rest : undefined });
+    const text = JSON.stringify({ schema, key: "rest", dur: 2, steps: [
+      ["prop", "laptop", ["detach"], { show: true, offset: [0, ["sig", "rail.vel"], 0] }]
+    ] });
+    const program = engine.compileClosure(await engine.loadClipClosure("rest", () => text));
+    const playback = engine.createPlayback(program);
+    for (const scrub of [true, false]) for (const t of [0, .06, .62, 1.10, 0, .62, .06, 0]) {
+      const dip = t === 0 || t === .62 ? 0 : -.34;
+      const at = (total, host) => playback.eval(total, host, { scrub: true }).sources;
+      rig.frame(host => playback.eval(t, host, { scrub }).sources, {
+        total: t, dt: .016, scrub, signals: { "rail.vel": dip },
+        continuity: { key: program, inputs: program, time: t, duration: 2, periodic: false, at }
+      });
+      assert.deepEqual(laptop.position.toArray(), [.3, .7 + dip, -.2]);
+      const anchor = rig.authorFrame().host.anchor("desk#laptop");
+      assert.deepEqual(Array.from(anchor.position), rest.pos);
+      assert.deepEqual(Array.from(anchor.rotation), rest.quat);
+    }
+    rig.dispose();
+  }
+  for (const file of ["dashboard-companion-vrm.js", "dashboard-companion-rig-studio-stage.js"])
+    assert.match(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), /getPropRestWorld: name =>/);
+});
+
+test("lazy coffee creation releases its original rest before a fresh detach", engineReady, async () => {
+  const C = loadModules();
+  const engine = await import(pathToFileURL(generated).href);
+  const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets/companion-vrm-runtime.mjs")).href);
+  for (const placement of [["world", ["add", ["pos_of", "desk#surface"], [1, 2, 3]]], ["attach", "desk#surface"]]) {
+    for (const replay of [false, true]) {
+      const scene = new THREE.Scene(), root = new THREE.Group(); scene.add(root);
+      const vrm = { scene: root, meta: { metaVersion: "1" }, humanoid: { humanBones: {}, getNormalizedBoneNode() {} } };
+      const rig = C.createClipRig(engine, { THREE, scene, vrm });
+      async function make(placement) {
+        const text = JSON.stringify({ schema, key: "coffee", dur: 2, steps: [["prop", "coffee", placement, { show: true }]] });
+        return engine.createPlayback(engine.compileClosure(await engine.loadClipClosure("coffee", () => text)));
+      }
+      const moved = await make(placement);
+      function frame(playback, t) {
+        const at = (total, host) => playback.eval(total, host, { scrub: true }).sources;
+        rig.frame(host => playback.eval(t, host, { scrub: true }).sources, { total: t, dt: 0, scrub: true,
+          continuity: replay ? { key: playback, inputs: playback, time: t, duration: 2, periodic: false, at } : undefined });
+      }
+      frame(moved, 0); frame(moved, .4);
+      const cup = scene.getObjectByName("ws-clip-coffee");
+      assert.ok(cup); assert.notDeepEqual(cup.position.toArray(), [0, 0, 0]);
+      rig.frame(() => [], { total: .5, dt: 0, scrub: true });
+      assert.deepEqual(cup.position.toArray(), [0, 0, 0]);
+      const detached = await make(["detach"]);
+      for (const t of [0, .06, .62, 1.10, 0]) {
+        frame(detached, t);
+        assert.deepEqual(cup.position.toArray(), [0, 0, 0]);
+        assert.deepEqual(cup.quaternion.toArray(), [0, 0, 0, 1]);
+      }
+      rig.dispose();
+    }
+  }
+});
+
+test("frames without prop tracks never capture prop rest snapshots", engineReady, async () => {
+  const C = loadModules();
+  const engine = await import(pathToFileURL(generated).href);
+  const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets/companion-vrm-runtime.mjs")).href);
+  const scene = new THREE.Scene(), root = new THREE.Group(), laptop = new THREE.Group();
+  scene.add(root, laptop); laptop.name = "ws-colead-laptop";
+  let captures = 0;
+  laptop.getWorldPosition = () => { captures++; throw new Error("unexpected rest snapshot"); };
+  const vrm = { scene: root, meta: { metaVersion: "1" }, humanoid: { humanBones: {}, getNormalizedBoneNode() {} } };
+  const rig = C.createClipRig(engine, { THREE, scene, vrm, getProps: () => [laptop] });
+  for (let i = 0; i < 20; i++) rig.frame(() => [], { total: i / 60, dt: 1 / 60 });
+  assert.equal(captures, 0);
+  assert.equal(scene.getObjectByName("ws-clip-coffee"), undefined);
+  rig.dispose();
+});

@@ -102,6 +102,7 @@
     }
 
     function anchor(name) {
+      if (name === "desk#laptop") return capturePropRest("laptop");
       if (name === "desk#spot") {
         const framing = options.framing?.() || {};
         const span = framing.bustSpan || 0.3;
@@ -205,6 +206,13 @@
     // Clip channel names may alias one scene object (phone/smartphone).
     // Releases run after staging: restore only objects with no staged channel.
     const stagedProps = new Set();
+    const restWorld = new Map();
+    function capturePropRest(name) {
+      const canonical = options.getPropRestWorld?.(name);
+      if (canonical) return { position: canonical.pos, rotation: canonical.quat };
+      const object = name === "coffee" ? (replaying ? cup || replayCup : cupModel()) : propObject(name);
+      return restWorld.get(object) || transform(object);
+    }
     function restoreProp(object) {
       const saved = propBaselines.get(object);
       if (!saved) return;
@@ -215,6 +223,7 @@
       object.updateWorldMatrix(false, true);
       object.userData.wsClipOwned = false;
       propBaselines.delete(object);
+      restWorld.delete(object);
     }
 
     function prop(target, weight, owners) {
@@ -222,6 +231,8 @@
         ? (replaying ? cup || replayCup : cupModel()) : propObject(target.name);
       if (!object) return;
       const phone = target.name === "phone" || target.name === "smartphone";
+      // Capture lazily at the first write, including replay and lazy coffee creation.
+      if (!restWorld.has(object)) restWorld.set(object, transform(object));
       stagedProps.add(object);
       // Explicit hidden channels also own placement until release.
       if (!replaying) object.userData.wsClipOwned = true;
@@ -298,6 +309,7 @@
       },
       captureEffector: effector => transform(bones.get(effector === "head" ? "head" : effector === "hand_l" ? "leftHand" : "rightHand"), boneBasis),
       captureProp: name => transform(propObject(name)),
+      capturePropRest,
       camera: () => transform(camera)?.position,
       signal: name => signalValues?.[name],
       clock: name => phases?.[name === "idle" ? "idleRoll" : name] ?? time.total * clockRates[name],

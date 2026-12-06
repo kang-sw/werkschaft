@@ -207,10 +207,12 @@ palm uses finger geometry when available, and shoulder originates at upper
 arm. Shoulder `rel` uses chest orientation and arm-chain length to retarget
 normalized offsets across proportions.
 
-Additional anchors: `camera`, `head#chin`, `head#cheek`, `desk#spot`, `desk#surface`,
+Additional anchors: `camera`, `head#chin`, `head#cheek`, `desk#spot`, `desk#surface`, `desk#laptop`,
 `phone` / `smartphone`, `phone#screen` / `smartphone#screen`,
 `coffee`, `coffee#grip`, `laptop`, `laptop#keyboard`.
-The phone screen supplies UV dimensions. `desk#surface` shares `desk#spot`'s
+The phone screen supplies UV dimensions. `desk#laptop` is the canonical laptop rest
+position and rotation, independent of clip placement; use it with `attach` or
+`pos_of` without a prop cycle. `desk#surface` shares `desk#spot`'s
 position with a canonical horizontal identity rotation. Coffee grip is offset
 from the cup origin; laptop keyboard uses the host's contact point.
 Prop/socket availability depends on the loaded stage and avatar.
