@@ -3,7 +3,7 @@ import {
   validateRelayURL, x25519SharedSecret,
 } from "./crypto.ts";
 import type { PairingClientPayload, PairingHostReply } from "./crypto.ts";
-import { accountID, decode64, fail, fields, validateSigned } from "./account-records.ts";
+import { accountID, decode64, fail, fields, parseJSON, validateSigned } from "./account-records.ts";
 import type { SignedRecord } from "./account-records.ts";
 
 const GRANT_INFO = "ws-remote-account-v1/slot-grant";
@@ -79,18 +79,20 @@ export async function parsePairingAccount(value: unknown, deviceEd25519PublicKey
   return { account_id: value.account_id as string, root_pub, relay_url: validateRelayURL(value.relay_url as string), device_cert };
 }
 export async function parseAccountPairingReply(value: unknown, hostID: string, deviceEd25519PublicKey: Uint8Array, deviceX25519PublicKey: Uint8Array): Promise<AccountPairingHostReply> {
-  const reply: AccountPairingHostReply = parsePairingReplyWire(value, hostID);
-  const account = (value as Record<string, unknown>).account;
-  if (account !== undefined) {
-    try { reply.account = await parsePairingAccount(account, deviceEd25519PublicKey, deviceX25519PublicKey); }
-    catch { /* Invalid account metadata keeps the authenticated host-scoped pairing. */ }
-  }
+  const wire: unknown = typeof value === "string" ? JSON.parse(value) : value;
+  const reply: AccountPairingHostReply = parsePairingReplyWire(wire, hostID);
+  try {
+    // Preserve legacy host parsing, but never erase duplicate signed members or
+    // noncanonical integer tokens before validating the additive account.
+    const strict = (typeof value === "string" ? parseJSON(value) : wire) as Record<string, unknown>;
+    if (strict.account !== undefined) reply.account = await parsePairingAccount(strict.account, deviceEd25519PublicKey, deviceX25519PublicKey);
+  } catch { /* Invalid account metadata keeps the authenticated host-scoped pairing. */ }
   return reply;
 }
 export async function openAccountPairingHostReply(devicePrivateKey: Uint8Array, hostPublicKey: Uint8Array, hostID: string, code: string, clientNonce: string, blob: string,
   deviceEd25519PublicKey: Uint8Array): Promise<AccountPairingHostReply> {
   const salt = context(hostID, code, clientNonce);
   const key = await deriveSharedKey(devicePrivateKey, hostPublicKey, salt, REPLY_INFO);
-  const value: unknown = JSON.parse(decoder.decode(openWire(key, blob, utf8.encode(`${REPLY_INFO}:${salt}`))));
-  return parseAccountPairingReply(value, hostID, deviceEd25519PublicKey, generateX25519KeyPair(devicePrivateKey).publicKey);
+  const wire = decoder.decode(openWire(key, blob, utf8.encode(`${REPLY_INFO}:${salt}`)));
+  return parseAccountPairingReply(wire, hostID, deviceEd25519PublicKey, generateX25519KeyPair(devicePrivateKey).publicKey);
 }

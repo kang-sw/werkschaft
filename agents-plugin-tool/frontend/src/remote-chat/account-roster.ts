@@ -1,6 +1,6 @@
 import {
   ZERO_HASH, accountID, canonical, canonicalEnrollment, canonicalEntry, decode64, entryHash, fail, fields,
-  hex, integer, recordID, sign, validateSigned, verifySignature,
+  hex, integer, parseJSON, recordID, sign, validateSigned, verifySignature,
 } from "./account-records.ts";
 import type { Certificate, Enrollment, Revocation, RosterEntry, RosterHead } from "./account-records.ts";
 
@@ -51,6 +51,9 @@ export class Roster {
     return next;
   }
   head(): RosterHead { return { seq: this.#log.length, hash: this.hashAt(this.#log.length) }; }
+  #requireHead(head: RosterHead): void {
+    if (head.seq !== this.head().seq || head.hash !== this.head().hash) fail("head_mismatch");
+  }
   hashAt(seq: number): string {
     if (!integer(seq)) return "";
     return seq === 0 ? ZERO_HASH : this.#hashes[seq - 1] ?? "";
@@ -139,7 +142,7 @@ export class Roster {
     const s = await validateSigned(signed), r = s.record;
     if (r.type === "cert" && r.ed25519_pub === this.#root) fail("invalid_record");
     if (r.account_id !== this.#account) fail("account_mismatch");
-    const ev = this.#eval();
+    const ev = this.#eval(), pinnedHead = this.head();
     let signer: string;
     if (r.issuer.startsWith("root:")) signer = r.issuer.slice(5);
     else {
@@ -150,6 +153,7 @@ export class Roster {
     await verifySignature(signer, s);
     if (r.type === "cert" && ev.rev.has(r.ed25519_pub)) fail("revoked_subject");
     const id = await recordID(r), existing = this.#ids.indexOf(id);
+    this.#requireHead(pinnedHead);
     if (existing !== -1) {
       if (r.type === "cert" && !ev.chain.get(id)) fail("issuer_invalid");
       return { entry: copy(this.#log[existing]!), existed: true };
@@ -177,11 +181,12 @@ export class Roster {
     }
     const entry = { seq, prev_hash: this.head().hash, record: r, sig: s.sig };
     const nextHash = await entryHash(seq, entry.prev_hash, id);
+    this.#requireHead(pinnedHead);
     this.#log.push(entry); this.#ids.push(id); this.#hashes.push(nextHash); this.#evaluation = undefined;
     return { entry: copy(entry), existed: false };
   }
   async extend(entries: unknown[], expectedHead?: RosterHead): Promise<void> {
-    const next = this.clone();
+    const pinnedHead = this.head(), next = this.clone();
     for (const value of entries) {
       const e = JSON.parse(await canonicalEntry(value)) as RosterEntry;
       if (e.seq !== next.head().seq + 1 || e.prev_hash !== next.head().hash) fail("head_mismatch");
@@ -191,9 +196,11 @@ export class Roster {
       fields(expectedHead, { seq: "number", hash: "string" });
       if (!hex(expectedHead.hash, 64) || expectedHead.seq !== next.head().seq || expectedHead.hash !== next.head().hash) fail("head_mismatch");
     }
+    this.#requireHead(pinnedHead);
     this.#log = next.#log; this.#hashes = next.#hashes; this.#ids = next.#ids; this.#evaluation = next.#evaluation;
   }
   async verifyResponse(response: unknown): Promise<void> {
+    if (typeof response === "string") response = parseJSON(response);
     fields(response, { account_id: "string", root_pub: "string", head: "object", entries: "object" });
     if (response.account_id !== this.#account || response.root_pub !== this.#root) fail("account_mismatch");
     if (!Array.isArray(response.entries)) fail("invalid_record");

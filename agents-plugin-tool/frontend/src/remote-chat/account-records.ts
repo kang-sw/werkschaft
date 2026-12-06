@@ -143,7 +143,7 @@ export async function signRequest(privateKey: Uint8Array, method: string, path: 
 export async function verifyRequest(pub: string, method: string, path: string, bodyHash: string, headers: RequestHeaders): Promise<void> {
   try {
     const ts = headers["X-WS-Timestamp"];
-    if (typeof ts !== "string" || !/^(0|[1-9][0-9]*)$/.test(ts) || !integer(Number(ts))) fail("unauthorized");
+    if (typeof ts !== "string" || !/^(0|[1-9][0-9]*)$/.test(ts) || !integer(Number(ts)) || String(Number(ts)) !== ts) fail("unauthorized");
     if (headers["X-WS-Device"] !== await deviceID(decode64(pub, 32))) fail("unauthorized");
     verify(pub, headers["X-WS-Signature"], REQUEST_DOMAIN + requestCanonical(method, path, bodyHash, Number(ts), headers["X-WS-Nonce"]), "unauthorized");
   } catch { fail("unauthorized"); }
