@@ -6890,7 +6890,6 @@
   "wb.panel.exact": "Lien vers cette version (fixe)",
   "wb.panel.latest": "la plus récente",
   "wb.panel.latestlink": "Lien vers le dernier panneau",
-  "wb.panel.mention": "Mentionner ce panneau",
   "wb.panel.name": "Nom du panneau",
   "wb.panel.newer": "Aller à la version plus récente",
   "wb.panel.oldnote": "Version antérieure {0}.",

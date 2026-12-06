@@ -40,7 +40,7 @@
     var topic = s.getAttribute("data-topic"), popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     if (popup && popup.isOpen() && popup.currentTarget().topic === topic) return true;
     var notes = window.WsBoardNotes, i;
-    if (notes && (notes.has("topic:" + topic) || notes.entries("item:").some(function (entry) {
+    if (notes && (notes.has("topic:" + topic) || notes.entries("panel:").some(function (entry) { return entry.topic === topic && entry.text.trim(); }) || notes.entries("item:").some(function (entry) {
       return entry.text.trim() && (entry.topic === topic || !!s.querySelector('[data-id="' + vpEsc(entry.id) + '"]'));
     }))) return true;
     var fs = s.querySelectorAll("textarea, input[type='text'], input[type='search'], input:not([type])");

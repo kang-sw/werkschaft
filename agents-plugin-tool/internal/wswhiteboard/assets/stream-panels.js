@@ -282,13 +282,7 @@
     var mentionButton = t.closest && t.closest('button.pfmention');
     if (mentionButton) {
       e.preventDefault(); e.stopPropagation();
-      var article = mentionButton.closest('.wb-entry[data-panel][data-entry]');
-      var topic = article && article.closest('section.topic[data-topic]');
-      var composer = window.WsComposer;
-      if (topic && composer && typeof composer.addPanelMention === 'function') {
-        composer.addPanelMention({ topic: topic.getAttribute('data-topic'), panel: article.getAttribute('data-panel'),
-          entry: article.getAttribute('data-entry'), recap: (article.querySelector('.entry-recap') || {}).textContent || '' });
-      }
+      if (window.wbOpenBoardNote) window.wbOpenBoardNote(mentionButton);
       return;
     }
     if (item) {

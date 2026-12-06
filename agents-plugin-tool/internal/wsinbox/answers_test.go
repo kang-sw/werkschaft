@@ -29,6 +29,7 @@ func TestAnswerBlockGrammar(t *testing.T) {
 		{"caret in a note", []Chip{{ID: "4", Answer: "a", Note: "x^y"}}, nil, block("4=a^x^y")},
 		{"newline and backslash escape", []Chip{{ID: "5", Note: "line one\nC:\\path\\n here\r\nend"}}, nil, block(`5=^line one\nC:\\path\\n here\nend`)},
 		{"topic notes last", []Chip{{ID: "9", Answer: "c"}}, []TopicNote{{Topic: "ship-gate", Note: "first\nsecond"}, {Topic: "Plain name", Note: "ok?"}}, block("9=c", `[ship-gate]^first\nsecond`, "[Plain name]^ok?")},
+		{"panel note", nil, []TopicNote{{Topic: "review#p255", Note: "first\nsecond"}}, block("[review#p255]^first\\nsecond")},
 		{"topic notes alone", nil, []TopicNote{{Topic: "t", Note: "n"}}, block("[t]^n")},
 	}
 	for _, c := range cases {

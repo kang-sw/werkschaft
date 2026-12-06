@@ -27,7 +27,7 @@ func TestPanelMentionTemplateAndBrowser(t *testing.T) {
 	if got := strings.Count(board, `class="ibtn pfmention"`); got != 2 {
 		t.Fatalf("panel mention buttons = %d, want historical and latest", got)
 	}
-	if !strings.Contains(board, `aria-label="Mention this panel"`) {
+	if !strings.Contains(board, `aria-label="note"`) {
 		t.Fatal("localized panel mention aria-label missing")
 	}
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {

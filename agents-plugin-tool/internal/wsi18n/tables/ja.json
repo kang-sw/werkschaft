@@ -6890,7 +6890,6 @@
   "wb.panel.exact": "このバージョンへのリンク（固定）",
   "wb.panel.latest": "最新",
   "wb.panel.latestlink": "最新パネルへのリンク",
-  "wb.panel.mention": "このパネルに言及",
   "wb.panel.name": "パネル名",
   "wb.panel.newer": "新しいバージョンへ移動",
   "wb.panel.oldnote": "以前のバージョン {0} の内容です。",

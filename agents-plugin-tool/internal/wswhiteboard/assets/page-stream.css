@@ -217,9 +217,9 @@
 .pmeta .pflink { width: 22px; height: 22px; min-width: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
 .pmeta .pflink .i { width: 13px; height: 13px; }
 .pmeta .pflink.on, .pmeta .pflink:hover { background: var(--wb-wash); color: var(--wb-fg); }
-.pmeta .pfmention { box-sizing: border-box; width: 22px; height: 22px; min-width: 22px; padding: 0; border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); font: 700 14px/20px var(--wb-sans); cursor: pointer; opacity: 1; transition: color .14s ease, background .14s ease; }
+.pmeta .pfmention { box-sizing: border-box; width: 22px; height: 22px; min-width: 22px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--wb-muted-fg); font: 700 14px/20px var(--wb-sans); cursor: pointer; opacity: 1; transition: color .14s ease, background .14s ease; }
 .entry-panel > summary:hover .pfmention, .entry-panel > summary:focus-within .pfmention, .pfmention:focus-visible { opacity: 1; }
-.pmeta .pfmention:hover, .pmeta .pfmention:focus-visible { background: var(--wb-wash); border-color: var(--wb-line); color: var(--wb-primary); }
+.pmeta .pfmention:hover, .pmeta .pfmention:focus-visible { background: var(--wb-wash); color: var(--wb-primary); }
 .pmeta .pfmention:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 @media (hover: none) { .pmeta .pfmention { opacity: 1; } }
 .historical > .entry-panel:not(.msg) > summary { border-left-color: var(--wb-muted-fg); background: var(--wb-wash); }
@@ -398,4 +398,16 @@ details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
   .wb-history-placeholder > .wb-history-spin,
   .history-gap[data-loading] .gap-gutter::after,
   .entry-body[data-lazy][data-loading]::before { animation-play-state: paused !important; }
+}
+
+/* Panel notes get a shrinkable row outside the fixed action icon group. */
+.entry-panel > summary > [data-panel-note-slot] {
+  grid-column: 2 / -1;
+  grid-row: 3;
+  max-width: 100%;
+}
+.entry-panel > summary.wb-panel-stuck > [data-panel-note-slot] {
+  order: 2;
+  flex: 0 1 25%;
+  max-width: 25%;
 }
