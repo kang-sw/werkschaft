@@ -202,6 +202,7 @@ html, body {
 
 /* Status Banner & Error Screen */
 .rs-banner {
+  position: fixed; z-index: 50; left: 12px; bottom: 12px;
   display: flex; align-items: center; gap: 8px;
   padding: 7px 14px; font-size: 12px;
   align-self: flex-start; max-width: min(560px, 100%); pointer-events: auto;

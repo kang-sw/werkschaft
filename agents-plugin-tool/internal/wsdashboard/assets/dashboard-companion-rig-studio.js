@@ -159,12 +159,28 @@
     toastTimer = setTimeout(() => ui.toast?.classList.remove("rs-show"), 2200);
   }
 
+  // The shell owns the banner so boot failures remain visible while work is hidden.
+  function positionBanner() {
+    if (!ui.banner || ui.banner.hidden) return;
+    const vp = byId("vp").getBoundingClientRect();
+    const hint = byId("vpHint").getBoundingClientRect();
+    const visible = vp.width > 0 && vp.height > 0;
+    ui.banner.style.left = (visible ? vp.left + 12 : 12) + "px";
+    ui.banner.style.bottom = (visible ? innerHeight - (hint.height ? hint.top - 6 : vp.bottom - 10) : 12) + "px";
+    ui.banner.style.maxWidth = Math.max(0, Math.min(560, visible ? vp.width - 208 : innerWidth - 24)) + "px";
+  }
+  const bannerObserver = new ResizeObserver(positionBanner);
+  bannerObserver.observe(byId("vp"));
+  bannerObserver.observe(byId("vpHint"));
+  window.addEventListener("resize", positionBanner);
+
   function showBanner(msg, opts) {
     if (!ui.banner) return;
     ui.banner.hidden = false;
     ui.banner.classList.toggle("rs-err", !!opts?.error);
     if (ui.bannerText) ui.bannerText.textContent = msg;
     if (ui.bannerReload) ui.bannerReload.hidden = !opts?.reload;
+    positionBanner();
   }
 
   function hideBanner() {
@@ -671,6 +687,7 @@
 
   async function loadPackAndBoot(requestedId) {
     const gen = ++bootGen;
+    state.lastAttemptedPackId = requestedId || "";
     state.vrmaPreviewLoop = false;
     hideBanner();
     if (ui.vpLoading) ui.vpLoading.hidden = false;
@@ -779,7 +796,7 @@
   ui.btnUndo?.addEventListener("click", doUndo);
   ui.btnRedo?.addEventListener("click", doRedo);
   ui.btnSave?.addEventListener("click", () => { void saveAllDirty().catch(() => {}); });
-  ui.bannerReload?.addEventListener("click", () => { if (state.packInfo) void loadPackAndBoot(state.packInfo.id); });
+  ui.bannerReload?.addEventListener("click", () => { void loadPackAndBoot(state.lastAttemptedPackId || state.packInfo?.id || ""); });
   ui.bannerDismiss?.addEventListener("click", hideBanner);
   ui.btnCamReset?.addEventListener("click", () => stage?.resetCamera?.());
   ui.btnVpCreateOverride?.addEventListener("click", () => {
