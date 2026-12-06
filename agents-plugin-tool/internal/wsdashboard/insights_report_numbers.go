@@ -5,7 +5,11 @@ import (
 	"strings"
 )
 
-var insightsStructure = regexp.MustCompile(`(?im)(?:\b(?:phase|stage|step|layer|tier|part|section|track|wave)\s+[0-9]+\b|[0-9]+(?:st|nd|rd|th)\b|[0-9]+(?:가지|단계|번째|순위|차|축|계층|번)|제[0-9]+|(?:^[ \t]*|[;:。!?]\s*|,\s+)(?:[0-9]+[.)]|\([0-9]+\)|\[[0-9]+\])(?:[ \t]|$))`)
+var insightsStructure = regexp.MustCompile(`(?im)(?:\b(?:phase|stage|step|layer|tier|part|section|track|wave)\s+[0-9]+\b|[0-9]+(?:st|nd|rd|th)\b|[0-9]+(?:가지|단계|번째|순위|차|축|계층|번)|제[0-9]+|第[0-9]+(?:章|節|节|項|项|部|条|條|版|步|段階|阶段|フェーズ)|(?:^[ \t]*|[;:。!?]\s*|,\s+)(?:[0-9]+[.)]|\([0-9]+\)|\[[0-9]+\])(?:[ \t]|$))`)
+var insightsDateIdentifier = regexp.MustCompile(`^(?:[0-9]{6}|[0-9]{4}-[0-9]{2}-[0-9]{2})$`)
+var insightsTicketIdentifier = regexp.MustCompile(`^[0-9]{6}-[A-Za-z]`)
+var insightsHashIdentifier = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
+var insightsAttachedUnit = regexp.MustCompile(`^[0-9]+(?:[.][0-9]+)?(?:ms|us|ns|s|sec|m|min|h|hr|d|w|B|KB|MB|GB|TB|KiB|MiB|GiB|TiB|Hz|kHz|MHz|GHz|bps|kbps|Mbps|Gbps|px|pt|em|rem|fps|x|k|K|M|G|pct)$`)
 var insightsIdentifier = regexp.MustCompile(`[A-Za-z0-9_.-]+`)
 
 func insightsNonMetric(text string, start, end int) bool {
@@ -19,11 +23,26 @@ func insightsNonMetric(text string, start, end int) bool {
 			continue
 		}
 		token := text[span[0]:span[1]]
-		// A complete scientific numeric claim is still a number, not an identifier.
+		// Dates, compact ticket dates and issue/line references identify structure.
+		if insightsDateIdentifier.MatchString(token) || (span[0] > 0 && text[span[0]-1] == '#') {
+			return true
+		}
+		// Unit suffixes are measurements even when their spelling resembles hex.
+		if insightsAttachedUnit.MatchString(token) {
+			continue
+		}
+		// Complete scientific values remain claims, including their exponent.
 		if insightsNumber.FindString(token) == token {
 			continue
 		}
-		if strings.ContainsAny(token, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+		first := token[0]
+		if first >= 'A' && first <= 'Z' || first >= 'a' && first <= 'z' {
+			return true
+		}
+		if token == "2D" || token == "3D" || insightsTicketIdentifier.MatchString(token) {
+			return true
+		}
+		if insightsHashIdentifier.MatchString(token) && strings.ContainsAny(token, "abcdefABCDEF") {
 			return true
 		}
 	}
