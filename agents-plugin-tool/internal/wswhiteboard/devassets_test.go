@@ -90,7 +90,7 @@ func TestDevAssetsShowEditsOnTheNextRender(t *testing.T) {
 		t.Fatalf("a css fragment edit is not served: %v", err)
 	}
 
-	editAsset(t, path("page.tmpl"), `{{define "board"}}`, `{{define "board"}}<i>devboard</i>`)
+	editAsset(t, path("page-board.tmpl"), `{{define "board-shell"}}`, `{{define "board-shell"}}<i>devboard</i>`)
 	regions, err := RenderRegions(devView())
 	if err != nil || !strings.Contains(string(regions.Board), "<i>devboard</i>") {
 		t.Fatalf("a template edit is not served: %v", err)
