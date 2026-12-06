@@ -378,3 +378,142 @@ func TestSuccessfulQueuedCallRunsAfterFirstCompletion(t *testing.T) {
 		t.Fatalf("post-queue checks=%d", checks.Load())
 	}
 }
+
+type fakeClock struct {
+	now        atomic.Int64
+	armCapture atomic.Bool
+	captured   chan struct{}
+}
+
+func newFakeClock(t0 time.Time) *fakeClock {
+	c := &fakeClock{captured: make(chan struct{})}
+	c.now.Store(t0.UnixNano())
+	return c
+}
+
+func (c *fakeClock) Now() time.Time {
+	t := time.Unix(0, c.now.Load())
+	if c.armCapture.CompareAndSwap(true, false) {
+		close(c.captured)
+	}
+	return t
+}
+func (c *fakeClock) Advance(d time.Duration) { c.now.Add(int64(d)) }
+
+func queueCodeModeBehindRunning(t *testing.T, h *fakeHarness, m *Manager, clk *fakeClock, bin string, ctx context.Context, args []string) (<-chan runOutcome, <-chan struct{}, *atomic.Int32, func()) {
+	t.Helper()
+	firstReq := request(t, bin, "wait")
+	first, doneFirst := runAsync(m, context.Background(), firstReq)
+	t.Cleanup(func() { m.Cancel("lead"); wstestutil.WaitSignal(t, "first cleanup", doneFirst) })
+	h.next("ready")
+
+	queued := make(chan struct{})
+	var checks atomic.Int32
+	secondReq := request(t, bin, "ok")
+	secondReq.ConversationID = "second"
+	secondReq.CodeMode = true
+	secondReq.Args = append(append([]string(nil), secondReq.Args...), args...)
+	secondReq.Authorize = func() error {
+		if checks.Add(1) == 1 {
+			clk.armCapture.Store(true)
+			close(queued)
+		}
+		return nil
+	}
+	second, doneSecond := runAsync(m, ctx, secondReq)
+	t.Cleanup(func() { m.Cancel("second"); wstestutil.WaitSignal(t, "second cleanup", doneSecond) })
+	wstestutil.WaitSignal(t, "code-mode second pre-queue authorize", queued)
+	wstestutil.WaitSignal(t, "code-mode second captured initial clock", clk.captured)
+	release := func() {
+		m.Cancel("lead")
+		if out := joined(t, first, doneFirst); out.err == nil {
+			t.Fatal("first was not cancelled")
+		}
+	}
+	return second, doneSecond, &checks, release
+}
+
+func TestCodeModeQueuedDeadlineClampsRefusesExpiredAndUnderMinimum(t *testing.T) {
+	t.Run("clamps-remaining-own-deadline", func(t *testing.T) {
+		h, bin := newFake(t)
+		t0 := time.Now()
+		clk := newFakeClock(t0)
+		m := NewManager()
+		m.now = clk.Now
+
+		second, doneSecond, checks, release := queueCodeModeBehindRunning(t, h, m, clk, bin, context.Background(), []string{"--timeout", "20s"})
+		clk.Advance(12 * time.Second)
+		release()
+
+		out := joined(t, second, doneSecond)
+		if out.err != nil {
+			t.Fatalf("unexpected err: %s %v", out.result.Text, out.err)
+		}
+		if checks.Load() != 2 {
+			t.Fatalf("post-queue authorize checks=%d, want 2", checks.Load())
+		}
+		ev := h.next("run")
+		for i := 0; i+1 < len(ev.Args); i++ {
+			if ev.Args[i] == "--timeout" {
+				d, err := parseDuration(ev.Args[i+1])
+				if err != nil || d != 8*time.Second {
+					t.Fatalf("expected 8s clamped timeout, got %q (%v)", ev.Args[i+1], err)
+				}
+				return
+			}
+		}
+		t.Fatalf("missing --timeout in %v", ev.Args)
+	})
+
+	t.Run("refuses-when-own-deadline-expired-while-queued", func(t *testing.T) {
+		h, bin := newFake(t)
+		t0 := time.Now()
+		clk := newFakeClock(t0)
+		m := NewManager()
+		m.now = clk.Now
+
+		second, doneSecond, checks, release := queueCodeModeBehindRunning(t, h, m, clk, bin, context.Background(), []string{"--timeout", "10s"})
+		clk.Advance(11 * time.Second)
+		release()
+
+		out := joined(t, second, doneSecond)
+		if out.err == nil || !strings.Contains(out.err.Error(), "deadline expired while queued") {
+			t.Fatalf("expected queued expiry error, got %+v", out)
+		}
+		if checks.Load() != 2 {
+			t.Fatalf("post-queue authorize checks=%d, want 2", checks.Load())
+		}
+		for len(h.events) > 0 {
+			if ev := <-h.events; ev.Kind == "run" {
+				t.Fatalf("unexpected second run: %+v", ev)
+			}
+		}
+	})
+
+	t.Run("refuses-when-outer-budget-drops-below-minimum-while-queued", func(t *testing.T) {
+		h, bin := newFake(t)
+		t0 := time.Now()
+		clk := newFakeClock(t0)
+		m := NewManager()
+		m.now = clk.Now
+
+		ctx, cancel := context.WithDeadline(context.Background(), t0.Add(40*time.Second))
+		defer cancel()
+		second, doneSecond, checks, release := queueCodeModeBehindRunning(t, h, m, clk, bin, ctx, nil)
+		clk.Advance(21 * time.Second)
+		release()
+
+		out := joined(t, second, doneSecond)
+		if out.err == nil || !strings.Contains(out.err.Error(), "below 5s after 15s cleanup reserve") {
+			t.Fatalf("expected under-minimum budget refusal, got %+v", out)
+		}
+		if checks.Load() != 2 {
+			t.Fatalf("post-queue authorize checks=%d, want 2", checks.Load())
+		}
+		for len(h.events) > 0 {
+			if ev := <-h.events; ev.Kind == "run" {
+				t.Fatalf("unexpected second run: %+v", ev)
+			}
+		}
+	})
+}

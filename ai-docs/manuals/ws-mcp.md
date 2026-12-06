@@ -2610,9 +2610,13 @@ The local build script is:
 agents-plugin-tool/scripts/build-release-assets.sh [version]
 ```
 
-CI runs an Ubuntu lite job and an Ubuntu/Windows heavy matrix.
+CI runs `desktop change detection`, an Ubuntu lite job, an Ubuntu/Windows heavy
+matrix, and optional desktop shell legs (`desktop tests (*)`).
 `windows_shard` selects one heavy Windows leg for debugging. Release
-requires the full matrix and lite. Set `long_tests` to add both long jobs.
+requires the full matrix, `desktop change detection`, and lite. Set
+`long_tests` to add both long jobs, and `run_desktop_tests=true` on manual
+dispatch to force `desktop tests (*)` even when there is no desktop or
+workflow diff against `origin/main`.
 
 From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
 the default group with `-short`. Bare selectors add `-tags=heavy`.
@@ -2620,7 +2624,9 @@ the default group with `-short`. Bare selectors add `-tags=heavy`.
 separately when requested. `verify` checks both inventories.
 
 Workflow `.github/workflows/ws-mcp-release.yml` requires a successful CI run
-on the tagged commit, allowing only the two named long jobs to be skipped.
+on the tagged commit, allowing only the two named long jobs (and all three
+`desktop tests (*)` legs when `desktop change detection` succeeded with no
+desktop changes) to be skipped.
 It cross-compiles assets, uploads workflow artifacts, and publishes GitHub
 release assets for pushed `v*` tags (passing the resolved build version to
 both the native build and `windows-smoke`). Pull requests touching workflow or

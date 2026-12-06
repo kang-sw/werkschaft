@@ -289,10 +289,17 @@ jobs:
           # One filter for PR and manual comparisons. Failed fetches, missing
           # ancestry, and diff errors keep the fail-safe default of true.
           if [ "$compare" = true ]; then
-            if changed=$(git diff --name-only "$BASE" "$HEAD"); then
-              if ! grep -qE '^(agents-plugin-tool/desktop/|\.github/workflows/(ws-mcp-ci|werkschaft-tauri-build)\.yml$)' <<< "$changed"; then
-                desktop=false
-              fi
+            diff_file=$(mktemp)
+            trap 'rm -f "$diff_file"' EXIT
+            if git -c core.quotePath=false diff --name-only -z "$BASE" "$HEAD" > "$diff_file"; then
+              desktop=false
+              desktop_re='^(agents-plugin-tool/desktop/|\.github/workflows/(ws-mcp-ci|werkschaft-tauri-build)\.yml$)'
+              while IFS= read -r -d '' path; do
+                if [[ $path =~ $desktop_re ]]; then
+                  desktop=true
+                  break
+                fi
+              done < "$diff_file"
             fi
           fi
           echo "desktop=$desktop" >> "$GITHUB_OUTPUT"

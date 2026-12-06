@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -135,6 +136,7 @@ func TestRepoMCPPathsContainingEquals(t *testing.T) {
 		{"command", filepath.Join(root, "server=x"), nil, true},
 		{"config", "host-tool", []string{"--config=" + filepath.Join(root, "foo.json")}, true},
 		{"external", "host-tool", []string{"--flag=" + filepath.Join(t.TempDir(), "tool", "x")}, false},
+		{"external-run-eq", "host-tool", []string{"-r" + filepath.Join(t.TempDir(), "tool", "run=x.js")}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw, err := json.Marshal(MCPDeclaration{Transport: "stdio", Command: tc.command, Args: tc.args})
@@ -149,15 +151,67 @@ func TestRepoMCPPathsContainingEquals(t *testing.T) {
 	}
 }
 
-func TestMCPExactSchemaKeys(t *testing.T) {
-	for _, key := range []string{"command", "args", "env", "headers", "url", "transport"} {
-		values := map[string]string{"command": `"/bin/a"`, "args": `["a"]`, "env": `{"A":"a"}`, "headers": `{"X":"a"}`, "url": `"https://a.invalid"`, "transport": `"stdio"`}
-		for _, reversed := range []bool{false, true} {
-			a, b := key, strings.ToUpper(key)
-			if reversed {
-				a, b = b, a
+func TestRepoMCPAttachedFlagAndEmbeddedPaths(t *testing.T) {
+	r, root, _, _ := catalogFixture(t)
+	dotRoot := filepath.Dir(root) + string(filepath.Separator) + "." + string(filepath.Separator) + filepath.Base(root)
+	extTool := filepath.Join(t.TempDir(), "opt", "tool", "x.js")
+
+	cases := []struct {
+		name   string
+		args   []string
+		reject bool
+	}{
+		{"c-embedded-runpy", []string{"-cimport runpy;runpy.run_path('" + filepath.ToSlash(dotRoot) + "/payload.py')"}, true},
+		{"short-flag-dot-root", []string{"-r" + dotRoot + string(filepath.Separator) + "x.js"}, true},
+		{"run-eq-file", []string{filepath.Join(root, "run=payload.py")}, true},
+		{"run-eq-dot-root", []string{dotRoot + string(filepath.Separator) + "run=payload.py"}, true},
+		{"short-flag-external", []string{"-r" + extTool}, false},
+	}
+	if runtime.GOOS != "windows" {
+		cases = append(cases, struct {
+			name   string
+			args   []string
+			reject bool
+		}{"short-flag-literal-opt", []string{"-r/opt/tool/x.js"}, false})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(MCPDeclaration{Transport: "stdio", Command: "host-tool", Args: tc.args})
+			if err != nil {
+				t.Fatal(err)
 			}
-			raw := []byte(`{"` + a + `":` + values[key] + `,"` + b + `":` + values[key] + `}`)
+			_, err = parseMCP(raw, root, true, r.opts.NeutralDir)
+			if (err != nil) != tc.reject {
+				t.Fatalf("args=%v reject=%v err=%v", tc.args, tc.reject, err)
+			}
+		})
+	}
+}
+
+func TestMCPExactSchemaKeys(t *testing.T) {
+	cases := []struct {
+		key       string
+		prefix    string
+		canonVal  string
+		aliasVal  string
+	}{
+		{"transport", `"command":"/bin/a",`, `"stdio"`, `"http"`},
+		{"command", `"transport":"stdio",`, `"/bin/a"`, `"/bin/b"`},
+		{"args", `"transport":"stdio","command":"/bin/a",`, `["a"]`, `["b"]`},
+		{"env", `"transport":"stdio","command":"/bin/a",`, `{"A":"a"}`, `{"B":"b"}`},
+		{"url", `"transport":"http",`, `"https://a.invalid"`, `"https://b.invalid"`},
+		{"headers", `"transport":"http","url":"https://a.invalid",`, `{"X":"a"}`, `{"Y":"b"}`},
+	}
+	for _, tc := range cases {
+		ctrl := []byte(`{` + tc.prefix + `"` + tc.key + `":` + tc.canonVal + `}`)
+		if _, err := parseMCP(ctrl, "", false, ""); err != nil {
+			t.Fatalf("canonical control rejected for %s: %v (%s)", tc.key, err, ctrl)
+		}
+		upper := strings.ToUpper(tc.key)
+		for _, raw := range [][]byte{
+			[]byte(`{` + tc.prefix + `"` + tc.key + `":` + tc.canonVal + `,"` + upper + `":` + tc.aliasVal + `}`),
+			[]byte(`{` + tc.prefix + `"` + upper + `":` + tc.aliasVal + `,"` + tc.key + `":` + tc.canonVal + `}`),
+		} {
 			if _, err := parseMCP(raw, "", false, ""); err == nil {
 				t.Fatalf("accepted aliases: %s", raw)
 			}

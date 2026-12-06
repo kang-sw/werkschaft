@@ -68,7 +68,15 @@ type Manager struct {
 	installMu     sync.Mutex
 	hardKilled    bool          // accessed only while holding gate
 	waitDelay     time.Duration // zero selects the production 5s grace
-	installer     *installer    // test-only transport/platform/pin substitution
+	now           func() time.Time
+	installer     *installer // test-only transport/platform/pin substitution
+}
+
+func (m *Manager) clock() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
 }
 
 func NewManager() *Manager { m := new(Manager); m.init(); return m }
@@ -163,10 +171,12 @@ func (m *Manager) Run(ctx context.Context, r Request) (res Result, err error) {
 			return res, err
 		}
 	}
-	d, notice, err := effectiveTimeout(ctx, p, r.CodeMode)
+	started := m.clock()
+	d, notice, err := timeoutAt(ctx, p, r.CodeMode, started)
 	if err != nil {
 		return res, err
 	}
+	callDeadline := started.Add(d)
 	// Queue time consumes the same host deadline as execution.
 	hostCtx, cancel := context.WithTimeout(ctx, d+10*time.Second)
 	defer cancel()
@@ -188,18 +198,25 @@ func (m *Manager) Run(ctx context.Context, r Request) (res Result, err error) {
 	if err != nil {
 		return res, err
 	}
-	// Re-evaluate code-mode budget after both queueing and a cold version probe.
-	d, notice, err = effectiveTimeout(ctx, p, r.CodeMode)
+	// Re-evaluate deadline and code-mode budget after queueing and Resolve.
+	afterNow := m.clock()
+	d, notice, err = timeoutAt(ctx, p, r.CodeMode, afterNow)
 	if err != nil {
 		return res, err
 	}
+	rem := callDeadline.Sub(afterNow)
 	if !r.CodeMode {
-		if end, ok := hostCtx.Deadline(); ok && d > time.Until(end)-10*time.Second {
-			d = time.Until(end) - 10*time.Second
-			if d <= 0 {
-				return res, fmt.Errorf("Computer Use deadline expired while queued")
+		if end, ok := ctx.Deadline(); ok {
+			if ctxRem := end.Sub(afterNow) - 10*time.Second; ctxRem < rem {
+				rem = ctxRem
 			}
 		}
+	}
+	if rem <= 0 {
+		return res, fmt.Errorf("Computer Use deadline expired while queued")
+	}
+	if d > rem {
+		d = rem
 	}
 	dir, err := newCaptureDir(r.StateRoot, r.ConversationID)
 	if err != nil {

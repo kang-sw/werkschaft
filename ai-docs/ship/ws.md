@@ -125,13 +125,18 @@ push, CI wait, main and tag pushes. A failed gate stops further publication.
    Reuse only a successful run for exact `<release-head>` whose jobs meet the
    recorded long-test choice. Otherwise dispatch
    `gh workflow run ws-mcp-ci.yml --ref release/<version>`
-   (add `-f long_tests=true` for **yes**).
+   (add `-f long_tests=true` for **yes**, and optionally
+   `-f run_desktop_tests=true` to force desktop legs manually when there is no
+   desktop or CI workflow diff against `origin/main`).
    Find the dispatched run and confirm `headSha == <release-head>`; stop on
    mismatch. Watch with `gh run watch <run-id> --exit-status` and inspect jobs.
-   Ubuntu lite and every Ubuntu/Windows heavy matrix job must be `success`.
+   `desktop change detection`, Ubuntu lite, and every Ubuntu/Windows heavy
+   matrix job must be `success`.
    With **yes**, both named Ubuntu/Windows long legs must exist and succeed.
-   With **no**, only those two long legs may be skipped; every other job must
-   succeed. Failed, cancelled, timed-out or missing required jobs stop publication.
+   With **no**, only those two long legs (plus all three `desktop tests (*)`
+   legs when `desktop change detection` succeeded) may be skipped; every other
+   job must succeed. Failed, cancelled, timed-out or missing required jobs stop
+   publication.
 3. After exact-SHA green CI, promote main in the release worktree with
    `git checkout main && git merge --ff-only <release-head>`.
    Run `git tag v<version> <release-head>`, `git push origin main`, then

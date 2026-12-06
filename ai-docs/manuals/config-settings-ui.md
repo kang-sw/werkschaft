@@ -37,7 +37,11 @@ Follow this checklist whenever a `wsconfig` key is added, renamed, or changes
 type or selectors:
 
 1. **Declare the key in its canonical source.**
-   - Core keys: `agents-plugin-tool/internal/mcp/config_registry.go`
+   - Core keys:
+     - `agents-plugin-tool/internal/mcp/config_registry.go`
+     - `agents-plugin-tool/internal/mcp/config_registry_lookup.go`
+     - `agents-plugin-tool/internal/mcp/config_tuning_catalog.go`
+     - `agents-plugin-tool/internal/mcp/computer_use_config.go`
    - Adapter manifests:
      - `agents-plugin-wsflow/config-manifest.json`
      - `agents-plugin-wsflow/agy-config-manifest.json`

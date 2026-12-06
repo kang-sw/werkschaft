@@ -108,6 +108,8 @@ type CallRequest struct {
 	Args                    map[string]any
 	Line, Step              int
 	Finally                 bool
+	HasBudget               bool
+	RemainingBudget         time.Duration
 	PauseTimer, ResumeTimer func()
 }
 
