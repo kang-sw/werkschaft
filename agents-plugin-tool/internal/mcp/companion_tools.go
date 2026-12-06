@@ -317,12 +317,8 @@ func (s *Server) applyCompanionPhonePiggyback(resp response, toolName string, ca
 	if isErr, _ := result["isError"].(bool); isErr {
 		return resp
 	}
-	content, ok := result["content"].([]map[string]string)
-	if !ok || len(content) == 0 {
-		return resp
-	}
 	suffix := fmt.Sprintf("\n[phone buzz: %d unread]", unread)
-	content[0]["text"] = content[0]["text"] + suffix
+	appendToolText(result, suffix)
 	return resp
 }
 

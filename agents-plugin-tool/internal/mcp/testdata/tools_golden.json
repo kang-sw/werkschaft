@@ -1379,7 +1379,7 @@
     "name": "studio.file_rename"
   },
   {
-    "description": "Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Optional skeletal_trace overlay diagnoses inter-frame motion. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.",
+    "description": "Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Optional skeletal_trace overlay diagnoses inter-frame motion. Returns the captured image directly with attachment metadata. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.",
     "inputSchema": {
       "properties": {
         "end_sec": {
@@ -1445,6 +1445,22 @@
       "type": "object"
     },
     "name": "studio.capture"
+  },
+  {
+    "description": "View an image from this Rig Studio session's inbox/attachments. Returns the image directly with attachment metadata. Read-only; paths outside the bound session's attachments are refused.",
+    "inputSchema": {
+      "properties": {
+        "path": {
+          "description": "Attachment filename or absolute path inside this session's inbox/attachments.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "name": "studio.view_attachment"
   },
   {
     "description": "Return the current ws configuration in one read-only view: the resolved config path and per-scope override resolution (session, project, global, builtin) plus the full tuning-knob catalog (each knob's writer, schema-derived field options, allowed/default scope, harness applicability, and current value). Use this to discover every supported config.tune key and its exact write contract. When session_key is supplied, session-scope overrides are included and annotated.",

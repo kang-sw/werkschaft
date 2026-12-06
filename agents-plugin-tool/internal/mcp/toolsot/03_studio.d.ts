@@ -143,7 +143,7 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Optional skeletal_trace overlay diagnoses inter-frame motion. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.
+     * Capture the bound pack's live Rig Studio as a single-frame 4-View PNG or an optional multi-frame Contact Sheet PNG. Optional skeletal_trace overlay diagnoses inter-frame motion. Returns the captured image directly with attachment metadata. Read-only inspection; restores the live camera, pose, playhead and playback. Waits up to 15 seconds for single-frame or 30 seconds for multi-frame capture; returns connected:false when no tab is open.
      * @tier 2
      * @brief Capture a single-frame or multi-frame Contact Sheet PNG from the open Rig Studio tab.
      */
@@ -168,6 +168,21 @@ declare namespace ws {
       view?: "quad" | "front_side" | "current" | "front" | "side" | "top";
       /** "json" for structured output. */
       format?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+
+declare namespace ws {
+  namespace studio {
+    /**
+     * View an image from this Rig Studio session's inbox/attachments. Returns the image directly with attachment metadata. Read-only; paths outside the bound session's attachments are refused.
+     * @tier 2
+     * @brief View an image attachment belonging to this Rig Studio session.
+     */
+    function view_attachment(args: {
+      /** Attachment filename or absolute path inside this session's inbox/attachments. */
+      path: string;
     }): Record<string, unknown>;
   }
 }

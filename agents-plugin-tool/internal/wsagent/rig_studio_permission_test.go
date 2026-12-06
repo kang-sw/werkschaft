@@ -494,3 +494,21 @@ func TestRigStudioCaptureIsPreapprovedReadOnly(t *testing.T) {
 		t.Fatal("studio.capture is not preapproved")
 	}
 }
+
+func TestRigStudioViewAttachmentIsPreapprovedReadOnly(t *testing.T) {
+	for _, name := range []string{"studio.view_attachment", "studio_view_attachment", "mcp__ws__studio_view_attachment"} {
+		canonical, write, ok := rigStudioWSMCPTool(name)
+		if !ok || write || canonical != "studio.view_attachment" {
+			t.Fatalf("classification %s = %s write=%v known=%v", name, canonical, write, ok)
+		}
+	}
+	found := false
+	for _, name := range RigStudioPreapprovedTools {
+		if name == "studio.view_attachment" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("studio.view_attachment is not preapproved")
+	}
+}

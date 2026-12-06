@@ -15,15 +15,17 @@ import (
 // studio_tools.go is the Rig Studio co-author surface: read-only std template
 // and pack inspection, a pack-confined unpack, and a bounded live preview
 // command. Every call resolves its pack from the trusted connection binding;
-// no argument names a session, pack, or path outside the bound pack.
+// no argument selects another session or pack. Attachment viewing is confined
+// to the bound session inbox rather than the pack.
 
 const (
-	studioStdListTool = "studio.std_list"
-	studioStdReadTool = "studio.std_read"
-	studioUnpackTool  = "studio.unpack"
-	studioInspectTool = "studio.inspect"
-	studioPreviewTool = "studio.preview"
-	studioCaptureTool = "studio.capture"
+	studioStdListTool        = "studio.std_list"
+	studioStdReadTool        = "studio.std_read"
+	studioUnpackTool         = "studio.unpack"
+	studioInspectTool        = "studio.inspect"
+	studioPreviewTool        = "studio.preview"
+	studioCaptureTool        = "studio.capture"
+	studioViewAttachmentTool = "studio.view_attachment"
 )
 
 // StudioHost bridges studio.* tools to the dashboard daemon's Studio state.
@@ -40,7 +42,7 @@ var _ StudioHost = (*wsdashboard.Daemon)(nil)
 
 func isStudioTool(name string) bool {
 	switch name {
-	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool, studioCaptureTool:
+	case studioViewAttachmentTool, studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool, studioCaptureTool:
 		return true
 	}
 	return false
@@ -68,6 +70,8 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 	str := func(key string) string { v, _ := args[key].(string); return strings.TrimSpace(v) }
 	var value any
 	switch name {
+	case studioViewAttachmentTool:
+		return s.viewStudioAttachment(id, str("path"))
 	case studioStdListTool:
 		value = s.studio.CompanionStudioStdList()
 	case studioStdReadTool:
@@ -102,6 +106,15 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 	}
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
+	}
+	if capture, ok := value.(wsdashboard.CompanionStudioCaptureResult); ok {
+		resp := toolJSONResponse(id, value, nil)
+		if capture.AttachmentPath != "" {
+			if image, _, err := readStudioImage(capture.AttachmentPath); err == nil {
+				return toolImageResponse(resp, image)
+			}
+		}
+		return resp
 	}
 	if wantsJSON(args) {
 		return toolJSONResponse(id, value, nil)

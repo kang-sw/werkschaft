@@ -46,7 +46,7 @@ func TestRigStudioCodeModeBatch(t *testing.T) {
 	for _, harness := range []string{wsagent.BackendClaude, wsagent.BackendAgy, wsagent.BackendCodex, wsagent.BackendWerk} {
 		t.Run(harness, func(t *testing.T) {
 			s, key, host := newRigStudioCodeModeFixture(t, harness)
-			for _, name := range []string{"do", "doc", studioFileDeleteTool, studioFileRenameTool} {
+			for _, name := range []string{"do", "doc", "studio.view_attachment", studioFileDeleteTool, studioFileRenameTool} {
 				aliases := s.connectionDescriptor().aliases
 				names := discoveryToolNames(s.filteredTools())
 				if !names[aliases.advertised(name)] {
@@ -182,7 +182,7 @@ func TestRigStudioCodeModeCatalogRenders(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, text := range []string{block, initial, restore} {
-				for _, want := range []string{"<tool-catalog", "declare namespace ws {", "namespace studio {", "function std_list(", "function capture(", "frames?: number", "namespace fs {", "function read(", "function write(", "studio.file_delete", "direct"} {
+				for _, want := range []string{"<tool-catalog", "declare namespace ws {", "namespace studio {", "function std_list(", "function capture(", "function view_attachment(", "frames?: number", "namespace fs {", "function read(", "function write(", "studio.file_delete", "direct"} {
 					if !strings.Contains(text, want) {
 						t.Fatalf("catalog missing %s: %s", want, text)
 					}
@@ -203,6 +203,9 @@ func TestRigStudioCodeModeCatalogRenders(t *testing.T) {
 				if !visible[name] {
 					t.Fatal("catalog missing visible tool", name)
 				}
+			}
+			if !s.isCodeModeTier0Tool("studio.view_attachment") || !s.isDirectTool(s.connectionDescriptor(), "studio.view_attachment") {
+				t.Fatal("attachment viewing must be direct and tier 0 for Rig Studio")
 			}
 			leadKey := mintCompanionTestKey(t, s, s.root, "")
 			leadEntry, _ := s.lookupSession(leadKey)
