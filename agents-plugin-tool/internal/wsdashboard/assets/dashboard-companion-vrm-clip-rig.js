@@ -459,8 +459,11 @@
       let captures = pinCaptures.get(owner);
       if (!captures) pinCaptures.set(owner, captures = new Map());
       if (captures.has(key)) return captures.get(key);
+      // Pending captures are cache hits too: ancestry or anchor re-entry must
+      // never start the same boundary replay before its first solve completes.
+      captures.set(key, undefined);
       let captured;
-      replayBatch(() => {
+      try { replayBatch(() => {
         const states = pair();
         const k = preceding(cueTime);
         let best = -1;
@@ -478,7 +481,10 @@
         const sources = descriptor.at(cueTime, replayHost).map(source => ({
           ...source, tracks: source.tracks.flatMap(track => {
             if ((track.cue.kind !== "ik" && track.cue.kind !== "ik_off") || Math.abs(track.frame.total - track.totalAtCue) > 1e-8) return [track];
-            const cue = track.previous;
+            let cue = track.previous;
+            // Later writes replace every earlier write at the same timestamp.
+            // Entry capture must reach the cue before that entire timestamp.
+            while (cue && cue.tick === track.cue.tick) cue = cue.prior;
             if (!cue) return [];
             return [{ ...track, cue, previous: cue.prior, memory: {}, blendWeight: 1, maskWeight: 1,
               totalAtCue: track.totalAtCue - (track.cue.tick - cue.tick) / 1000,
@@ -490,7 +496,7 @@
         replayMixer.frame(sources, replayTime);
         const at = name ? anchor(name) : {}, hand = captureTip(effector, tip);
         if (at && hand) captured = { effector: hand, anchor: at, target: captureTargets[effector] };
-      });
+      }); } finally { captures.delete(key); }
       if (captured) {
         if (captures.size >= 256) captures.delete(captures.keys().next().value);
         captures.set(key, captured);

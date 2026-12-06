@@ -408,3 +408,30 @@ test("pin memories and entry caches invalidate together for changed inputs and s
   samePose(f.quats(), cold.quats());
   f.rig.dispose(); cold.rig.dispose();
 });
+
+test("same-time named and legacy pins replace earlier cues without recursive entry capture", async () => {
+  for (const target of [["pin", "hips"], ["pin"], ["pin", "laptop#keyboard"]]) {
+    for (const at of [0, .04]) {
+      const cues = [
+        ["ik", "hand_r", target, { offset: [.02, 0, 0] }],
+        ["ik", "hand_r", target],
+        ["ik", "hand_r", target]
+      ];
+      const prefix = at ? [placement, desk("hand_r"), ["at", at]] : [];
+      const p = await program([...prefix, ...cues]);
+      const replaced = await program([...prefix, cues.at(-1)!]);
+      const live = await fixture(), playback = engine.createPlayback(p);
+      for (const time of [at, at + .001, .2, .7, at]) {
+        const cold = await fixture(), single = await fixture();
+        cold.frame(engine.createPlayback(p), time);
+        single.frame(engine.createPlayback(replaced), time);
+        live.frame(playback, time, false);
+        assert.ok(cold.quats().flat().every(Number.isFinite));
+        samePose(cold.quats(), single.quats());
+        samePose(live.quats(), cold.quats());
+        cold.rig.dispose(); single.rig.dispose();
+      }
+      live.rig.dispose();
+    }
+  }
+});
