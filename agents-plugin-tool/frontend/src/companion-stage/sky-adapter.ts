@@ -1,5 +1,6 @@
 import { createSkyBase } from "../scenery/sky-base.ts";
 import { ABOVE_CLOUD_SEA_ENABLED_LAYERS, GROUND_ENABLED_LAYERS } from "../scenery/sky-profile.ts";
+import type { SkyQualityProfileId } from "../scenery/sky-profile.ts";
 import { SKY_BASE_GLSL } from "../scenery/sky-shaders.ts";
 import type { RuntimeBlendFrame, SkyEnvironmentFrame, WeatherStatePayload, Vec3 } from "../scenery/types.ts";
 import { GL3_COMMON_HEADER, GL3_FRAG_HELPERS } from "./shader-common.ts";
@@ -23,6 +24,7 @@ export function stageLighting(e: SkyEnvironmentFrame): Frame["tp"] {
 export function createStageSky(gl: WebGL2RenderingContext) {
   let sky: ReturnType<typeof createSkyBase> | null = null;
   let profileKey: SkyProfileKey = null;
+  let qualityProfile: SkyQualityProfileId | null = null;
   let payload: WeatherStatePayload | null = null;
   let runtime: RuntimeBlendFrame | undefined;
   let previousTime: number | undefined;
@@ -30,20 +32,25 @@ export function createStageSky(gl: WebGL2RenderingContext) {
     sky?.applyWeatherState(payload);
     sky?.setRuntimeBlend(runtime);
   }
+  /** Direct pack selection; the returned core remains owned by this adapter. */
+  function selectProfile(spec: { profile: SkyQualityProfileId; layers: "ground" | "cirrus" } | null) {
+    const next = spec?.layers ?? null, profile = spec?.profile ?? null;
+    if (next === profileKey && profile === qualityProfile) return sky;
+    sky?.dispose();
+    sky = null; profileKey = null; qualityProfile = null; previousTime = undefined;
+    if (spec) {
+      sky = createSkyBase(gl, { profile: spec.profile,
+        enabledLayers: next === "cirrus" ? ABOVE_CLOUD_SEA_ENABLED_LAYERS : GROUND_ENABLED_LAYERS });
+      profileKey = next; qualityProfile = profile;
+      restoreState();
+    }
+    return sky;
+  }
   return {
+    selectProfile,
     setPreset(preset: Preset) {
       const next = skyProfileKey(preset);
-      if (next === profileKey) return;
-      sky?.dispose();
-      sky = null;
-      profileKey = null;
-      previousTime = undefined;
-      if (next) {
-        sky = createSkyBase(gl, { profile: "rail-compact",
-          enabledLayers: next === "cirrus" ? ABOVE_CLOUD_SEA_ENABLED_LAYERS : GROUND_ENABLED_LAYERS });
-        profileKey = next;
-        restoreState();
-      }
+      selectProfile(next ? { profile: "rail-compact", layers: next } : null);
     },
     applyWeatherState(next: WeatherStatePayload | null) {
       payload = next === null ? null : { ...next };
@@ -61,7 +68,7 @@ export function createStageSky(gl: WebGL2RenderingContext) {
     getProfileKey: () => profileKey,
     getPrecipCount: () => sky?.getProfile().precipCount ?? 0,
     needsActiveCadence: () => !!sky && (sky.isTransitioning() || (profileKey === "ground" && precipitationActive(sky.getEnvironmentFrame()))),
-    dispose() { sky?.dispose(); sky = null; profileKey = null; previousTime = undefined; },
+    dispose() { sky?.dispose(); sky = null; profileKey = null; qualityProfile = null; previousTime = undefined; },
   };
 }
 

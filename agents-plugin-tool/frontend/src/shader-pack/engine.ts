@@ -16,6 +16,9 @@ import type { CompiledExpression } from "./expr.ts";
 import { SignalBank } from "./signals.ts";
 import { compileRevision } from "./programs.ts";
 import type { PackQuality, PackTarget, TargetPlan } from "./targets.ts";
+import { planTargets } from "./targets.ts";
+import { createQualityGovernor } from "./governor.ts";
+import { createFrameWatchdog } from "./watchdog.ts";
 import type { SimStepInput } from "./sim/types.ts";
 import { disposeSkySamplerTextures, forgetSkySamplerTextures, releaseSkySamplerTexturesSince, skySamplerCacheMarker } from "./sky-samplers.ts";
 
@@ -64,7 +67,7 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
   let active: Revision | null = null, pending: Pending | null = null;
   let quality = options.quality ?? "balanced", lost = false, quarantined = false, disposed = false;
   let width = 1, height = 1, lastTime: number | null = null, heldPose: ShaderPackPose | null = null, heldTime = 0;
-  let contextLosses = 0;
+  let contextLosses = 0, skyNeedsRestore = false;
   const listeners = new Set<(event: ShaderPackEngineEvent) => void>();
   const frameObservers = new Set<(milliseconds: number) => void>();
   const cameraFrame = cameraInput(), lighting = reusableLighting();
@@ -202,6 +205,8 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
       resources.sim?.ensure(resources.targets.plan.simWidth, resources.targets.plan.simHeight);
       sky?.select(next.skySpec);
       active = next; pending = null; stats.issues = [];
+      watchdog.bind(`${next.source.id}\0${next.source.layer}\0${next.source.rev}`);
+      governor.reset();
       applyPose(next);
       if (!previous || previous.source.id !== next.source.id) lastTime = null;
       if (previous) { deletePrograms(gl, previous.programs, next.programs); disposeResources(gl, previous.resources, next.resources); }
@@ -250,6 +255,7 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
     setShaderPack(source) {
       abortPending();
       if (source === null) {
+        watchdog.bind(null); governor.reset();
         const previous = active; active = null; heldPose = null; lastTime = null;
         if (previous && !lost) { deletePrograms(gl, previous.programs); disposeResources(gl, previous.resources); }
         sky?.select(null); updateStats();
@@ -271,84 +277,93 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
       pollPending();
       const r = active;
       if (!r) return false;
-      if (r.requestedWidth !== width || r.requestedHeight !== height) replan(r, width, height);
-      const time = heldPose ? heldTime : frame.time;
-      const dt = lastTime === null ? 0 : Math.min(.2, Math.max(0, time - lastTime)); lastTime = time;
-      const data = r.context.data;
-      data.time = time; data.dt = dt; data.frame = stats.frames; data.timeOfDay = frame.timeOfDay; data.season = frame.season;
-      data.width = width; data.height = height; data.dpr = frame.dpr; data.quality = QUALITY_VALUE[quality];
-      data.projection = frame.projection; data.environment = r.skySpec ? sky?.update(time) ?? null : null;
-      if (data.environment) { updateLighting(lighting, data.environment); data.lighting = lighting; }
-      else data.lighting = frame.fallbackLighting;
-      Object.assign(cameraFrame, frame.camera);
-      cameraFrame.pointerX = frame.camera.pointerX; cameraFrame.pointerY = frame.camera.pointerY;
-      cameraFrame.pointerActive = frame.camera.pointerActive; cameraFrame.dragging = frame.camera.dragging;
-      cameraFrame.reducedMotion = frame.camera.reducedMotion; cameraFrame.win = frame.camera.win;
-      cameraFrame.dtSeconds = dt; cameraFrame.timeSeconds = time; cameraFrame.width = width; cameraFrame.height = height;
-      r.camera.update(cameraFrame);
-      publishFrame(r.bank, data, frame, r.skySpec ? sky : null);
-      stats.passesRun = stats.drawCalls = stats.simPasses = stats.waterUploads = 0;
-      const sim = r.resources.sim;
-      const simIndex = r.simIndex;
-      if (sim && simIndex >= 0) {
-        // Sim gates observe the previous frame's declared/sim signals. Publish
-        // before bank.step so every drawing gate sees the CURRENT sim result.
-        const simPass = r.passes[simIndex]!;
-        r.gates[simIndex] = Number(simPass.lifecycle.shouldRun(start));
-        if (r.gates[simIndex]) {
-          simInput.camY = data.camera.uAltitude; simInput.dtSeconds = dt; simInput.timeSeconds = time;
-          simInput.width = r.resources.targets.plan.simWidth; simInput.height = r.resources.targets.plan.simHeight; simInput.hold = !!heldPose;
-          sim.step(simInput); simPass.lifecycle.markRan(start);
-          stats.simPasses = sim.frameCounters?.drawCalls ?? 0;
-          stats.waterUploads = sim.frameCounters?.waterUploads ?? 0; stats.drawCalls = stats.simPasses;
-        }
-        sim.publish(r.bank);
-      }
-      r.bank.step(dt);
-      for (const mip of r.mipmaps) mip.dirty = false;
-      for (let i = 0; i < r.passes.length; i++) {
-        const pass = r.passes[i]!;
-        if (pass.spec.type !== "sim") r.gates[i] = Number(pass.lifecycle.shouldRun(start));
-      }
-      r.context.frame = frame;
-      r.context.view!.frame = frame; r.context.view!.environment = data.environment!;
-      // A null environment means sky drawing is not ready; bind-only sky still
-      // executes to make its samplers available to subsequent pack programs.
-      const view = r.context.view; if (!data.environment) r.context.view = null;
-      let touched = stats.simPasses > 0;
+      if (r.requestedWidth !== width || r.requestedHeight !== height) governor.plan(replan(r, width, height), start);
+      const budget = 1000 / (r.cadence.evaluate()?.fps ?? 30);
+      watchdog.begin(budget);
+      if (quarantined) return false;
       try {
+        const time = heldPose ? heldTime : frame.time;
+        const dt = lastTime === null ? 0 : Math.min(.2, Math.max(0, time - lastTime)); lastTime = time;
+        const data = r.context.data;
+        data.time = time; data.dt = dt; data.frame = stats.frames; data.timeOfDay = frame.timeOfDay; data.season = frame.season;
+        data.width = width; data.height = height; data.dpr = frame.dpr; data.quality = QUALITY_VALUE[quality];
+        data.projection = frame.projection; data.environment = r.skySpec ? sky?.update(time) ?? null : null;
+        if (data.environment) { updateLighting(lighting, data.environment); data.lighting = lighting; }
+        else data.lighting = frame.fallbackLighting;
+        Object.assign(cameraFrame, frame.camera);
+        cameraFrame.pointerX = frame.camera.pointerX; cameraFrame.pointerY = frame.camera.pointerY;
+        cameraFrame.pointerActive = frame.camera.pointerActive; cameraFrame.dragging = frame.camera.dragging;
+        cameraFrame.reducedMotion = frame.camera.reducedMotion; cameraFrame.win = frame.camera.win;
+        cameraFrame.dtSeconds = dt; cameraFrame.timeSeconds = time; cameraFrame.width = width; cameraFrame.height = height;
+        r.camera.update(cameraFrame);
+        publishFrame(r.bank, data, frame, r.skySpec ? sky : null);
+        stats.passesRun = stats.drawCalls = stats.simPasses = stats.waterUploads = 0;
+        const sim = r.resources.sim;
+        const simIndex = r.simIndex;
+        if (sim && simIndex >= 0) {
+          // Sim gates observe the previous frame's declared/sim signals. Publish
+          // before bank.step so every drawing gate sees the CURRENT sim result.
+          const simPass = r.passes[simIndex]!;
+          r.gates[simIndex] = Number(simPass.lifecycle.shouldRun(start));
+          if (r.gates[simIndex]) {
+            simInput.camY = data.camera.uAltitude; simInput.dtSeconds = dt; simInput.timeSeconds = time;
+            simInput.width = r.resources.targets.plan.simWidth; simInput.height = r.resources.targets.plan.simHeight; simInput.hold = !!heldPose;
+            sim.step(simInput); simPass.lifecycle.markRan(start);
+            stats.simPasses = sim.frameCounters?.drawCalls ?? 0;
+            stats.waterUploads = sim.frameCounters?.waterUploads ?? 0; stats.drawCalls = stats.simPasses;
+          }
+          sim.publish(r.bank);
+        }
+        r.bank.step(dt);
+        for (const mip of r.mipmaps) mip.dirty = false;
         for (let i = 0; i < r.passes.length; i++) {
           const pass = r.passes[i]!;
-          if (!r.gates[i]) continue;
-          if (pass.spec.type === "sim") { stats.passesRun++; continue; }
-          // Flush a completed producer before its next sampler consumer. At
-          // frame end flush anything still dirty, including when the final
-          // gated writer (e.g. precipitation) actually issues no draw.
-          for (const index of r.reads[i]!) {
-            const mip = r.mipmaps[index]!;
-            if (mip.dirty) {
-              promotedMipmap(r.resources.targets.targets.get(mip.name)!); mip.dirty = false;
-            }
-          }
-          for (const mip of r.mipmaps) if (mip.name === targetOf(pass)) {
-            const enabled = typeof mip.expression === "boolean" ? mip.expression : r.bank.evaluate(mip.expression) !== 0;
-            r.resources.targets.targets.get(mip.name)!.setMipmap(enabled);
-          }
-          touched ||= "frag" in pass.spec || pass.spec.type === "ws-sky" && !!pass.spec.draw && !!sky && !!r.context.view
-            || pass.spec.type === "ws-precip" && !!sky && !!r.context.view;
-          const result = pass.execute(r.context); stats.passesRun++; stats.drawCalls += result.drawCalls;
-          touched ||= result.drawCalls > 0;
-          if (result.complete) pass.lifecycle.markRan(start);
-          if (result.complete && result.drawCalls) for (const mip of r.mipmaps) if (mip.name === targetOf(pass)) mip.dirty = true;
+          if (pass.spec.type !== "sim") r.gates[i] = Number(pass.lifecycle.shouldRun(start));
         }
-        for (const mip of r.mipmaps) if (mip.dirty) promotedMipmap(r.resources.targets.targets.get(mip.name)!);
+        r.context.frame = frame;
+        r.context.view!.frame = frame; r.context.view!.environment = data.environment!;
+        // A null environment means sky drawing is not ready; bind-only sky still
+        // executes to make its samplers available to subsequent pack programs.
+        const view = r.context.view; if (!data.environment) r.context.view = null;
+        let touched = stats.simPasses > 0;
+        try {
+          for (let i = 0; i < r.passes.length; i++) {
+            const pass = r.passes[i]!;
+            if (!r.gates[i]) continue;
+            if (pass.spec.type === "sim") { stats.passesRun++; continue; }
+            // Flush a completed producer before its next sampler consumer. At
+            // frame end flush anything still dirty, including when the final
+            // gated writer (e.g. precipitation) actually issues no draw.
+            for (const index of r.reads[i]!) {
+              const mip = r.mipmaps[index]!;
+              if (mip.dirty) {
+                promotedMipmap(r.resources.targets.targets.get(mip.name)!); mip.dirty = false;
+              }
+            }
+            for (const mip of r.mipmaps) if (mip.name === targetOf(pass)) {
+              const enabled = typeof mip.expression === "boolean" ? mip.expression : r.bank.evaluate(mip.expression) !== 0;
+              r.resources.targets.targets.get(mip.name)!.setMipmap(enabled);
+            }
+            touched ||= "frag" in pass.spec || pass.spec.type === "ws-sky" && !!pass.spec.draw && !!sky && !!r.context.view
+              || pass.spec.type === "ws-precip" && !!sky && !!r.context.view;
+            const result = pass.execute(r.context); stats.passesRun++; stats.drawCalls += result.drawCalls;
+            touched ||= result.drawCalls > 0;
+            if (result.complete) pass.lifecycle.markRan(start);
+            if (result.complete && result.drawCalls) for (const mip of r.mipmaps) if (mip.name === targetOf(pass)) mip.dirty = true;
+          }
+          for (const mip of r.mipmaps) if (mip.dirty) promotedMipmap(r.resources.targets.targets.get(mip.name)!);
+        } finally {
+          if (touched) cleanState();
+          r.context.view = view; r.context.frame = null!; view!.frame = null!;
+        }
+        stats.frames++;
+        return true;
       } finally {
-        if (touched) cleanState();
-        r.context.view = view; r.context.frame = null!; view!.frame = null!;
+        frameExtra = options.frameCostHook?.() ?? 0;
+        frameBudget = budget;
+        stats.lastFrameMs = Math.max(0, now() - start + frameExtra);
+        for (const observer of frameObservers) observer(stats.lastFrameMs);
       }
-      stats.frames++; stats.lastFrameMs = Math.max(0, now() - start + (options.frameCostHook?.() ?? 0));
-      for (const observer of frameObservers) observer(stats.lastFrameMs);
-      return true;
     },
     cadence() {
       if (pending) { pendingCadence.fps = pending.load.source.manifest.cadence?.activeFps ?? 30; return pendingCadence; }
@@ -362,6 +377,8 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
     onContextLost() {
       if (lost || disposed) return;
       lost = true; contextLosses++;
+      skyNeedsRestore = true;
+      watchdog.contextLost(); governor.reset();
       if (pending) { const p = pending; pending = null; p.resolve(report(p.load.source, [{ code: "context", message: "Context lost while loading pack" }])); }
       active?.resources.sim?.onContextLost(); sky?.onContextLost?.(); updateStats();
       forgetSkySamplerTextures(gl);
@@ -376,7 +393,9 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
       if (!lost || disposed) return;
       const r = active;
       lost = false;
-      if (!r) { sky?.onContextRestored?.(); return; }
+      watchdog.contextRestored();
+      if (quarantined) return;
+      if (!r) { sky?.onContextRestored?.(); skyNeedsRestore = false; return; }
       try {
         const tx = compileRevision(gl, [...r.programs.values()].map(p => ({ key: p.key, vert: p.vert, frag: p.frag })), { parallel: null });
         const status = tx.poll();
@@ -386,7 +405,7 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
         r.resources.targets.rebuild(gl); r.resources.quad.rebuild(gl);
         for (const mesh of r.resources.meshes.values()) mesh.rebuild(gl);
         r.resources.textures.clear(); uploadPackTextures(gl, r.source, r.resources.textures);
-        r.resources.sim?.onContextRestored(gl); sky?.onContextRestored?.();
+        r.resources.sim?.onContextRestored(gl); sky?.onContextRestored?.(); skyNeedsRestore = false;
         r.passes = executors(r); applyPose(r); lastTime = null; stats.issues = []; cleanState(); updateStats();
       } catch (error) {
         quarantined = true;
@@ -403,7 +422,9 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     clearQuarantine() {
       quarantined = false;
+      contextLosses = 0; watchdog.reset(); governor.reset();
       if (active && !lost) {
+        if (skyNeedsRestore) { sky?.onContextRestored?.(); skyNeedsRestore = false; }
         abortPending();
         try {
           const load = prepareLoad(gl, active.source, quality, width, height, null, false);
@@ -419,12 +440,13 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
     dispose() {
       if (disposed) return;
       abortPending();
+      watchdog.dispose();
       if (active && !lost) { deletePrograms(gl, active.programs); disposeResources(gl, active.resources); }
       if (!lost) disposeSkySamplerTextures(gl);
       active = null; disposed = true; sky?.select(null); listeners.clear(); frameObservers.clear(); updateStats();
     },
   };
-  internals.set(engine, {
+  const hooks: ShaderPackEngineInternals = {
     setQuality(level) {
       if (quality === level || lost || disposed) return active?.resources.targets.plan ?? null;
       quality = level;
@@ -433,15 +455,29 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
         for (const mesh of active.resources.meshes.values()) mesh.setQuality(level);
         active.bank.set("quality", QUALITY_VALUE[level]); active.context.data.quality = QUALITY_VALUE[level];
       }
-      emit({ type: "quality", level }); updateStats(); return plan;
+      emit({ type: "quality", level }); updateStats();
+      if (plan) governor.plan(plan, now());
+      return plan;
     },
     quarantine(reason) {
       if (quarantined) return;
+      watchdog.quarantine();
       quarantined = true; updateStats();
       if (active) emit({ type: "quarantine", id: active.source.id, layer: active.source.layer, rev: active.source.rev, reason });
     },
     get contextLosses() { return contextLosses; },
     observeFrames(listener) { frameObservers.add(listener); return () => { frameObservers.delete(listener); }; },
-  });
+  };
+  internals.set(engine, hooks);
+  let frameExtra = 0, frameBudget = 1000 / 30;
+  const governor = createQualityGovernor({ quality: () => quality, setQuality: hooks.setQuality,
+    fits(level) {
+      if (!active) return false;
+      const plan = active.resources.targets.plan;
+      return !planTargets(active.source.manifest, { ...plan.options, width, height, quality: level, running: true }).overBudget;
+    } });
+  const watchdog = createFrameWatchdog(gl, now, { quarantine: hooks.quarantine,
+    measured: (milliseconds, budget) => governor.observe(milliseconds, budget, now()) });
+  hooks.observeFrames(milliseconds => watchdog.end(milliseconds, frameExtra, frameBudget));
   return engine;
 }
