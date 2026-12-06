@@ -85,6 +85,7 @@
       WsRail.markCurrent(els, rid);
       WsRail.markRevive(els, revBusy);
       els.forEach(function (r) {
+        q(".d-rarchive-trash", r).forEach(function (b) { b.disabled = !!closeArchiveBusy || !!archBusy; });
         var b = r.querySelector(".drarch");
         if (b) b.classList.toggle("busy", !!archBusy && r.getAttribute("data-rid") === archBusy);
       });
@@ -290,13 +291,24 @@
       railMarks();
     });
   }
-  // railArchive unarchives ("unhide") an archived hosted lead from the rail's
-  // archived fold. Live-row archiving lives in the right-click and session
-  // menus behind a 1.5s hold.
+  // Archived rows share the normal close route and its streamed rail update.
+  var closeArchiveBusy = "";
+  function railArchiveClose(btn) {
+    var row = btn.closest(".rs"), id = row && row.getAttribute("data-rid");
+    if (!id || !row.classList.contains("archived") || btn.disabled || closeArchiveBusy || archBusy || !root.hasAttribute("data-sysopen")) return;
+    closeArchiveBusy = id;
+    railMarks();
+    railPost("/agents/" + encodeURIComponent(id) + "/close", {}, function (status, v, s) {
+      closeArchiveBusy = "";
+      railMarks();
+      if (status !== 200) toast(leadErr(status, s));
+    });
+  }
+  // Live-row archiving lives in the session menus behind a hold.
   var archBusy = "";
   function railArchive(btn) { // also the archived popup's rows (rpFoldMake)
     var row = btn.closest(".rs"), id = row ? row.getAttribute("data-rid") || "" : "", act = btn.getAttribute("data-act") || "";
-    if (!id || archBusy || (act !== "hide" && act !== "unhide")) return;
+    if (!id || archBusy || closeArchiveBusy || (act !== "hide" && act !== "unhide")) return;
     archBusy = id;
     railMarks();
     railPost("/agents/" + encodeURIComponent(id) + "/" + act, {}, function (status, v, s) {

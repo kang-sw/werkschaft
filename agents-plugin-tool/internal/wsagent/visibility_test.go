@@ -233,6 +233,95 @@ func TestArchivedLeadRestoresOnReopenAndReadFailureBlocksWake(t *testing.T) {
 	}
 }
 
+func TestArchivedStoppedHostedLeadCloseViaHTTPRoute(t *testing.T) {
+	for _, stopMode := range []string{"stop", "holder_exit"} {
+		t.Run(stopMode, func(t *testing.T) {
+			h := newLeadHarness(t).start()
+			id := h.lead(BackendClaude, LeadOptions{}).ID
+			h.send(id, "first")
+			holder := h.holder(id)
+			h.holders.out(holder, turnLines("sess-1", "u1", "done")...)
+			h.idle(id)
+
+			switch stopMode {
+			case "stop":
+				out := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/stop", nil)
+				if out.status != http.StatusOK {
+					t.Fatalf("stop = %d %s", out.status, out.body)
+				}
+				eventually(t, "stopped before archive", func() bool {
+					st := h.state(id)
+					row := h.row(id)
+					return !st.Process && row.HostStopped && st.Lifecycle == wsdashboard.SessionAsleep
+				})
+			case "holder_exit":
+				h.holders.exit(holder, 1)
+				eventually(t, "exited before archive", func() bool {
+					st := h.state(id)
+					row := h.row(id)
+					return !st.Process && row.HostStopped && st.Lifecycle == wsdashboard.SessionAsleep
+				})
+			}
+			stoppedRow := h.row(id)
+
+			hideOut := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/hide", nil)
+			if hideOut.status != http.StatusOK {
+				t.Fatalf("hide = %d %s", hideOut.status, hideOut.body)
+			}
+			if st := decodeState(t, hideOut); !st.Hidden || st.Process || st.Lifecycle != wsdashboard.SessionArchived {
+				t.Fatalf("archived stopped state = %+v", st)
+			}
+			if row := h.row(id); !row.Hosted || !row.HostStopped || row.HostExitReason != stoppedRow.HostExitReason || row.EndedAt != "" {
+				t.Fatalf("archived stopped registration = %+v", row)
+			}
+
+			for _, untrusted := range []viewer{lanBrowser, localClient} {
+				if out := h.route(untrusted, http.MethodPost, "/agents/"+id+"/close", nil); out.status != http.StatusNotFound && out.status != http.StatusForbidden {
+					t.Fatalf("untrusted %+v close = %d %s", untrusted, out.status, out.body)
+				}
+			}
+
+			notesBefore := h.notes.Load()
+			closeOut := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/close", nil)
+			if closeOut.status != http.StatusOK {
+				t.Fatalf("POST /agents/%s/close = %d %s", id, closeOut.status, closeOut.body)
+			}
+			closed := decodeState(t, closeOut)
+			if closed.Status != StatusClosed || closed.ClosedAt == "" || closed.Process || closed.Lifecycle != wsdashboard.SessionPendingDeletion {
+				t.Fatalf("closed archived stopped state = %+v", closed)
+			}
+			if h.notes.Load() <= notesBefore {
+				t.Fatalf("close of archived stopped lead did not notify daemon: notes %d -> %d", notesBefore, h.notes.Load())
+			}
+			if h.runner.OwnsLive(id) {
+				t.Fatalf("runner still OwnsLive(%s) after close", id)
+			}
+			if rec, ok := h.runner.AgentRecord(id); !ok || rec.ClosedAt != closed.ClosedAt || rec.Status != StatusClosed {
+				t.Fatalf("AgentRecord after close = %+v, ok=%v", rec, ok)
+			}
+			if row := h.row(id); !row.Hosted || !row.HostStopped || row.HostExitReason != stoppedRow.HostExitReason || row.HostPID != 0 || row.EndedAt != closed.ClosedAt {
+				t.Fatalf("registration after close = %+v", row)
+			}
+			// Closing leaves the sidecar untouched so ReopenHidden continues to work;
+			// classification still places EndedAt ahead of Hidden.
+			if hidden, err := wsdashboard.ReadSessionHidden(h.dir, id); err != nil || !hidden {
+				t.Fatalf("visibility sidecar = %v, %v", hidden, err)
+			}
+			if got := decodeState(t, h.route(localBrowser, http.MethodGet, "/agents/"+id, nil)); got.Status != StatusClosed || got.ClosedAt != closed.ClosedAt || got.Lifecycle != wsdashboard.SessionPendingDeletion {
+				t.Fatalf("GET closed archived lead = %+v", got)
+			}
+
+			h.restart()
+			if got := decodeState(t, h.route(localBrowser, http.MethodGet, "/agents/"+id, nil)); got.Status != StatusClosed || got.ClosedAt != closed.ClosedAt || got.Lifecycle != wsdashboard.SessionPendingDeletion {
+				t.Fatalf("GET closed archived lead after restart = %+v", got)
+			}
+			if row := h.row(id); row.EndedAt != closed.ClosedAt || !row.HostStopped || row.HostExitReason != stoppedRow.HostExitReason {
+				t.Fatalf("registration after restart = %+v", row)
+			}
+		})
+	}
+}
+
 func TestArchiveRoutesAreTrustedAndHostedOnly(t *testing.T) {
 	h := newLeadHarness(t).start()
 	id := h.lead(BackendClaude, LeadOptions{}).ID

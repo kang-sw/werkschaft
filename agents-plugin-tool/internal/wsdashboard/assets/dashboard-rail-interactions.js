@@ -93,6 +93,12 @@
       if (WsRail.botWatch) WsRail.botWatch(botBarEl);
     }
     if (window.WsHoldConfirm) {
+      window.WsHoldConfirm.delegate(railEl, ".d-rarchive-trash", {
+        mode: "radial",
+        canStart: function (el) { return !el.disabled && !closeArchiveBusy && !archBusy && root.hasAttribute("data-sysopen"); },
+        onConfirm: function (el) { railArchiveClose(el); railRelease(); },
+        onCancel: function () { railRelease(); }
+      });
       window.WsHoldConfirm.delegate(railEl, ".drstop", {
         mode: "radial",
         shouldHold: function (el) { return el.getAttribute("data-safe") !== "1"; },

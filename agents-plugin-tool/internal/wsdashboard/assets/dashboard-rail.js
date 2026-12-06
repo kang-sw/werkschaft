@@ -153,6 +153,7 @@
     railSettingsMark();
     if (memoPad) memoPad.sync(rid);
     WsRail.markRevive(q(".rs", r), revBusy);
+    q(".d-rarchive-trash", r).forEach(function (b) { b.disabled = !!closeArchiveBusy || !!archBusy; });
     q(".drarch", r).forEach(function (b) {
       var row = b.closest(".rs");
       b.classList.toggle("busy", !!archBusy && !!row && row.getAttribute("data-rid") === archBusy);
@@ -273,7 +274,7 @@
   // railRefocus puts it back on the new row after the swap, unless the
   // focus went elsewhere meanwhile. A keyboard move (Alt and an arrow)
   // lands its swap on the row it moved, so the next key still finds it.
-  var RAIL_FOCUS = [".r-config-gear", ".rl", ".conv-reveal-jump", ".kidtog", ".rc-rail-more", ".drren", ".drcopy", ".drstop", ".drarch", ".rrev"];
+  var RAIL_FOCUS = [".r-config-gear", ".rl", ".conv-reveal-jump", ".kidtog", ".rc-rail-more", ".drren", ".drcopy", ".drstop", ".drarch", ".d-rarchive-trash", ".rrev"];
   var railRefocusPending = null;
   function railFocus() {
     // Carry focus through consecutive swaps that land before the read phase.
