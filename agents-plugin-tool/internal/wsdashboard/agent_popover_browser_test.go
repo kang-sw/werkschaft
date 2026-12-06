@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -314,6 +315,24 @@ func runHUDOrgChartBrowser(t *testing.T, tierOnly bool) {
 		switch r.URL.Query().Get("s") {
 		case "depth":
 			next = depth
+		case "depth-siblings":
+			next = depth
+			next.Agents = append([]wslive.Agent(nil), depth.Agents[:3]...)
+			for _, side := range []string{"left", "right"} {
+				id := "boundary-" + side
+				a := mk(id, "d3", id, "claude", wslive.StatusFailed, "", "claude-opus-4-6", "high", "", 30000, false, true)
+				a.ReplyID = "tierchild" + side
+				if r.URL.Query().Get("state") == "permission" {
+					a.Status = wslive.StatusRunning
+					a.Permission = &wslive.Permission{ToolName: "bash", ArgsPreview: "fixture"}
+				}
+				next.Agents = append(next.Agents, a)
+				if side == "right" || r.URL.Query().Get("both") == "true" {
+					for i := 0; i < 123; i++ {
+						next.Agents = append(next.Agents, mk(fmt.Sprintf("%s-child-%d", id, i), id, "capped-child", "codex", wslive.StatusRunning, wslive.PhaseTool, "fixture-model", "high", "", 10000, false, true))
+					}
+				}
+			}
 		case "fanout":
 			next = fanout
 		case "idle":
