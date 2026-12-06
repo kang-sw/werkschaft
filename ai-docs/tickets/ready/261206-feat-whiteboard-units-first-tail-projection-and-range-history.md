@@ -132,6 +132,12 @@ Eliminate aggregate full-board HTML and O(total history) cloning/scanning from l
 - Incremental board digest & topic `data-th` hashes match expected values; legacy SSE full-region fallback and `BoardDB.ExportArchive` ZIP backup round-trip pass unchanged.
 - `go test -race ./internal/wswhiteboard/... ./internal/mcp/... ./internal/wsdashboard/...` (targeted + full affected suites) and `GOOS=windows go vet ./...` PASS.
 
+### Result (e9349afd7) - 2026-12-06
+
+- Landed `a7a9d6586..e9349afd7`: `BoardDisplayProjection` (`projection.go`; `ProjectState`/`BuildProjectedView` share one fact-consuming builder with `BuildView`); bounded BoardDB cold open (`board_db_display.go`, `board_db_seek.go`: `DisplayProjection`, `DisplayTopics`, `TopicEntryRange`, `CountTopicEntries`, `LookupEntries`) over a disposable `display_summary` side table stamped `{Generation, Format}`; MCP live pages on the projection; units-first `RenderUnits` with a lazy themed region (streaming digest, direct frame windows, deferred legacy SSE serializer, per-topic `VisitLinkTargets` for `ReadOutsideLinks`).
+- Decisions: visible rows = current agent line + latest `Entry.Seq` batch ∩ last 50 by `entry_seq` + that batch's cap-displaced newest panel versions; lazy gaps carry exclusive `data-after`/`data-before`. Session-index fingerprint (`index_persistence.go:80,125`), search, `whiteboard.query`, legacy `/topic` (until Phase 3) and background `PeekNotify` stay full-load.
+- Verification: 5,580-entry BoardDB 692 cold rows, warm 0 rows/0 allocs; 5,520-entry MCP page 648 cold rows, warm 0, no snapshot; 5,520-entry MCP→daemon frame/fragment/topics/SSE zero aggregate serializations; live 1,195,136 vs 1,866,360 B/op; oracle byte-equality (units, `data-th`, shell, legacy SSE); stale/absent/corrupt stamp → one rebuild; real `v0.55.1` interop; `GOOS=windows go vet ./...` and timer ratchet PASS. Full suites fail only on failures reproduced before this phase (2 MCP profile tests, listed browser/node fixtures); the full dashboard package exceeds 40m.
+
 ### Phase 2: Incremental `/topic` range endpoint and `stream.js` gap insertion
 
 Build on Phase 1's `entry_seq` gap cursors and per-entry units-first renderer to make `▲ 위쪽 더 불러오기` strictly incremental over the wire and DOM:
