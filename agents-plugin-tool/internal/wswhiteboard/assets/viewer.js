@@ -58,6 +58,8 @@
     var snapshot = message.snapshot;
     if (!snapshot || !Number.isInteger(snapshot.diagramIndex) || snapshot.diagramIndex < 0 ||
         !Number.isInteger(message.requestId) || !source.hasAttribute("srcdoc") || !source.hasAttribute("sandbox")) return;
+    var panel = source.closest("details.entry-panel"), entry = source.closest("[data-panel]"), topic = source.closest("section.topic");
+    var identity = panel && entry && topic ? { topic: topic.getAttribute("data-topic"), panel: entry.getAttribute("data-panel"), history: panel.getAttribute("data-key").endsWith(":history") ? panel.getAttribute("data-key") : null, index: Array.prototype.indexOf.call(panel.querySelectorAll("iframe.doc-frame"), source) } : null;
     var key = source.getAttribute("data-doc-key");
     if (!key || message.docKey !== key) return;
     // Ack before constructing/loading the fresh frame: its render can take much
@@ -97,7 +99,29 @@
     // Child-list records alone do not imply teardown: retained frames survive
     // unrelated updates and synchronous DOM moves within this document.
     modal.sourceObserver = new MutationObserver(function () {
-      if (!source.isConnected) closeDiagram(false);
+      var currentPanel = modal.source.closest("details.entry-panel");
+      if (modal.source.isConnected && (!identity || identity.history || currentPanel && !currentPanel.getAttribute("data-key").endsWith(":history"))) return;
+      var replacement = null;
+      if (identity) Array.prototype.some.call(d.querySelectorAll("section.topic"), function (sec) {
+        if (sec.getAttribute("data-topic") !== identity.topic) return false;
+        return Array.prototype.some.call(sec.querySelectorAll("details.entry-panel"), function (p) {
+          var e = p.closest("[data-panel]"), k = p.getAttribute("data-key");
+          if (!e || e.getAttribute("data-panel") !== identity.panel || (identity.history ? k !== identity.history : k.endsWith(":history"))) return false;
+          replacement = p.querySelectorAll("iframe.doc-frame")[identity.index];
+          return !!replacement;
+        });
+      });
+      if (!replacement) { closeDiagram(false); return; }
+      // A retained history document still owns the acknowledged request.
+      // Release it before following the current version so its zoom can reopen.
+      if (modal.source.isConnected) modal.source.contentWindow.postMessage({
+        wbDoc: "diagram-closed", docKey: modal.key, requestId: modal.requestId, refocus: false
+      }, "*");
+      modal.requestId = null;
+      modal.source = replacement;
+      modal.key = replacement.getAttribute("data-doc-key");
+      modal.initialized = false;
+      modal.frame.setAttribute("srcdoc", replacement.getAttribute("srcdoc"));
     });
     modal.sourceObserver.observe(d.body, { childList: true, subtree: true });
     diagramModal = modal;

@@ -304,7 +304,11 @@
     // target. Its bytes may follow the stream; topic cards and every other
     // exposed panel remain blockers so their scroll/input protections stay put.
     var exposed = boardLivePanels(live).filter(function (p) {
-      return boardExposed(p) && !boardFullscreenPanel(p);
+      var max = live.querySelector("details.entry-panel[data-max]"), owner = p.closest("[data-panel]");
+      // A repost changes version counts and prior links on the same panel's
+      // history rows too; those rows must follow its fullscreen current version.
+      var samePanel = max && owner && max.closest("[data-panel]").getAttribute("data-panel") === owner.getAttribute("data-panel");
+      return boardExposed(p) && !boardFullscreenPanel(p) && !samePanel;
     });
     if (!incoming) {
       var allExposed = boardLivePanels(live).some(boardExposed);
