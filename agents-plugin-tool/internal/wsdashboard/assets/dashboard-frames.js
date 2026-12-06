@@ -553,6 +553,7 @@
   function frameLink(m) {
     var kind = str(m.kind), href = str(m.href);
     if (kind === "url") { if (!/^https?:\/\//i.test(href)) return null; }
+    else if (kind === "attachment") { if (!/^\/s\/[a-z0-9]{1,64}\/attachment\/[0-9a-f]{16}-[1-9][0-9]?\.(png|jpg|gif|webp|txt)$/.test(href)) return null; }
     else if (kind === "file") { if (!/^\/[^\/\\\x00-\x20\x7f][^\\\x00-\x20\x7f]*$/.test(href)) href = ""; }
     else return null;
     var a = doc.createElement("a");
@@ -572,6 +573,7 @@
   function relayHref(list, href) {
     var pre = "/s/" + rid + "/image?path=", path, name;
     if (!rid || !href || typeof href !== "string" || (" " + list + " ").indexOf(" " + href + " ") < 0) return "";
+    if (/^\/s\/[a-z0-9]{1,64}\/attachment\/[0-9a-f]{16}-[1-9][0-9]?\.(png|jpg|gif|webp)$/.test(href)) return href;
     name = href.replace(/&v=[0-9a-z.]+$/, "");
     if (name.indexOf(pre) !== 0 || /[\s&#]/.test(name)) return "";
     try { path = decodeURIComponent(name.slice(pre.length).replace(/\+/g, " ")); } catch (x) { return ""; }

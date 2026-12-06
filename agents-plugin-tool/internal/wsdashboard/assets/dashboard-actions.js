@@ -439,6 +439,7 @@
       if (dirLoc) {
         if (canOpenDir()) items.push([wsT("js.menu.preview"), function () { window.WsFiles.open(dirLoc); }]);
       } else {
+        if (kind === "attachment" && window.WsPreview && cardBoard) items.push([wsT("js.menu.preview"), function () { window.WsPreview.open(href); }]);
         if (previews(a)) items.push([wsT("js.menu.preview"), function () { previewOpen(a, rel, false); }]);
         else if (outsideOpens(a)) {
           items.push([wsT("js.menu.preview"), function () { previewOpen(a, abs, true); }]);
@@ -451,16 +452,16 @@
       // url link to the system-open route (the default browser), a file or
       // folder (an .app bundle included) to fs/act's open, by its own path.
       var hostAt = kind === "file" && sys ? hostPath(abs) : null;
-      if (kind === "url" && href && sys) {
+      if ((kind === "url" || kind === "attachment") && href && sys) {
         items.push([wsT("js.menu.sysopen"), function () {
-          post("open", { target: url }, function (ok, v) { toast(ok ? wsT("js.toast.opened") : wsT("js.toast.openfail", v)); });
+          post("open", { target: kind === "attachment" ? href : url }, function (ok, v) { toast(ok ? wsT("js.toast.opened") : wsT("js.toast.openfail", v)); });
         }]);
       } else if (hostAt) {
         items.push([wsT("js.menu.sysopen"), function () {
           post("fs/act", { path: hostAt.name, action: "open", root: hostAt.dir }, function (ok, v) { toast(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v)); });
         }]);
       }
-      if (kind === "url") items.push([wsT("js.menu.copyurl"), function () { copyText(url); }]);
+      if (kind === "url" || kind === "attachment") items.push([wsT("js.menu.copyurl"), function () { copyText(url); }]);
       else {
         if (rel) items.push([wsT("js.menu.copyrel"), function () { copyText(rel); }]);
         if (abs) items.push([wsT("js.menu.copyabs"), function () { copyText(abs); }]);
@@ -532,7 +533,7 @@
   }, true);
   doc.addEventListener("contextmenu", function (e) {
     var a = e.target && e.target.closest && e.target.closest("a[data-wl]");
-    if (!a || !(previews(a) || outsideOpens(a) || webLink(a))) return;
+    if (!a || !(a.getAttribute("data-wl") === "attachment" || previews(a) || outsideOpens(a) || webLink(a))) return;
     e.preventDefault();
     openLinkMenu(a, e.clientX, e.clientY);
   });

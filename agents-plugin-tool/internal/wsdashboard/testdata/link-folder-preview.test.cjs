@@ -494,3 +494,29 @@ test('preview.js renders distinct js.preview.protected (403) vs gone/missing (40
   assert.equal(noteText(cMissIn), 'js.preview.missing');
   assert.equal(noteText(cFailIn), 'js.preview.failed');
 });
+
+
+test('attachment menu keeps URL targets out of filesystem routes', async () => {
+  const h = makeActionsHarness();
+  const href = '/s/abc123/attachment/0123456789abcdef-1.png';
+  const a = h.mkLink({ 'data-wl': 'attachment', href });
+  const menu = () => h.doc.dispatchEvent({ type: 'contextmenu', target: a, clientX: 10, clientY: 10 });
+  menu();
+  assert.deepEqual(h.menuLabels(), ['js.menu.preview', 'js.menu.newtab', 'js.menu.sysopen', 'js.menu.copyurl']);
+  h.clickMenuLabel('js.menu.preview');
+  assert.equal(h.previewOpens[0].path, href);
+  menu(); h.clickMenuLabel('js.menu.sysopen');
+  assert.deepEqual(plain(h.posts[0]), { route: 'open', payload: { target: href } });
+  assert.equal(h.fetches.length, 0);
+});
+
+test('attachment previews fetch the clean route with same-origin credentials', async () => {
+  for (const ext of ['png', 'txt']) {
+    const href = '/s/abc123/attachment/0123456789abcdef-1.' + ext;
+    const h = makePreviewHarness(() => ({ ok: true, text: async () => 'attachment text' }));
+    h.win.WsPreview.open(href);
+    await h.flush();
+    assert.equal(h.fetches[0].url, href);
+    assert.equal(h.fetches[0].init.credentials, 'same-origin');
+  }
+});

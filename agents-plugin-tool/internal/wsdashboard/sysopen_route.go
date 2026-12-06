@@ -3,10 +3,13 @@ package wsdashboard
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"io"
 	"net/http"
 	"net/url"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 )
 
@@ -130,7 +133,7 @@ func (d *Daemon) handleSystemOpen(w http.ResponseWriter, r *http.Request, replyI
 		http.NotFound(w, r)
 		return
 	}
-	if !sameOrigin(r) {
+	if !sameOrigin(r) || crossSiteFetch(r) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
@@ -157,10 +160,31 @@ func (d *Daemon) handleSystemOpen(w http.ResponseWriter, r *http.Request, replyI
 			return
 		}
 	case req.Native == "":
-		target, ok = openTarget(req.Target, replyID, r.Host)
-		if !ok {
-			http.Error(w, "target must be an http(s) URL or this session's file view", http.StatusBadRequest)
-			return
+		if attachmentID, name, valid := wswhiteboard.ParseAttachmentURL(req.Target); valid {
+			if _, exists := d.index.Session(attachmentID); !exists {
+				http.NotFound(w, r)
+				return
+			}
+			target = filepath.Join(wsinbox.AttachmentsDir(sessionInbox(d.dir, attachmentID)), name)
+			deny, status := attachmentAccess(target)
+			if status != http.StatusOK || deny == nil || !deny.attachmentTarget(target, target) {
+				http.NotFound(w, r)
+				return
+			}
+			f, _, valid := openAttachment(target)
+			if !valid {
+				http.NotFound(w, r)
+				return
+			}
+			defer f.Close()
+			target = deny.attachment.real
+			ok = true
+		} else {
+			target, ok = openTarget(req.Target, replyID, r.Host)
+			if !ok {
+				http.Error(w, "target must be an http(s) URL or this session's file view", http.StatusBadRequest)
+				return
+			}
 		}
 	default:
 		http.Error(w, "set target or native, not both", http.StatusBadRequest)

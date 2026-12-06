@@ -44,7 +44,7 @@ func attachmentAccess(path string) (*denySet, int) {
 	}
 	tail := parts[len(parts)-5:]
 	if tail[0] != "sessions" || !ValidReplyID(tail[1]) || tail[2] != "inbox" ||
-		tail[3] != "attachments" || !wsinbox.ValidAttachmentName(tail[4]) {
+		tail[3] != "attachments" || !(wsinbox.ValidAttachmentName(tail[4]) || wsinbox.ValidTextAttachmentName(tail[4])) {
 		return nil, 0
 	}
 	dashboard, err := Dir("")

@@ -506,6 +506,15 @@ func (t target) isAction() bool { return t.action.Href != "" || t.action.Abs != 
 // is a fragment or a daemon path, with the name and path for its marks;
 // every other wiki: destination renders as text.
 func (p *pageData) resolveTarget(dest string, image bool) (target, bool) {
+	if strings.HasPrefix(dest, "/s/") && strings.Contains(dest, "/attachment/") {
+		if _, _, ok := ParseAttachmentURL(dest); !ok {
+			return target{}, false
+		}
+		if image && p.framing {
+			return target{text: dest, relay: p.recordImageRelay(dest)}, true
+		}
+		return target{href: dest}, true
+	}
 	dest = strings.TrimSpace(dest)
 	switch {
 	case dest == "":
@@ -853,6 +862,9 @@ func (r *mdRenderer) writeAnchorOpen(w util.BufWriter, t target, title []byte) {
 // reaches every link either one resolves.
 func (p *pageData) linkAttrs(href string) [][2]string {
 	attrs := [][2]string{{"href", string(util.URLEscape([]byte(href), false))}}
+	if _, _, ok := ParseAttachmentURL(href); ok && p.linkActions() {
+		return append(attrs, [2]string{"data-wl", "attachment"})
+	}
 	if strings.HasPrefix(href, "http://") || strings.HasPrefix(href, "https://") {
 		// Leaving the board in place would drop an answer in progress.
 		attrs = append(attrs, [2]string{"target", "_blank"}, [2]string{"rel", "noopener noreferrer"})
