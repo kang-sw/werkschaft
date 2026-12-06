@@ -235,27 +235,27 @@ test("runtime spawn sink receives full shape once per id/seq and explicit Studio
   }
 });
 
-test("spawn stub has the fixed API, a bounded diagnostic ring, no frame work and lifecycle resets", () => {
+// Renderer behavior is covered by internal/wsdashboard/frontend-companion-vrm-spawn.test.js;
+// this pins the seam the stage integration relies on.
+test("spawn renderer keeps the fixed API and stays inert without THREE or a warmed rig", () => {
   const { C, globals } = realm();
   runInNewContext(source("vrm-spawn"), globals);
   const owner = () => "base";
-  const stub = C.vrmSpawn.create({ getOwner: owner });
-  for (let i = 0; i < 25; i++) stub.spawn([{ ...rawSpawn, id: String(i) }], owner);
-  stub.fromMixer({ ...rawSpawn, seq: 1 });
-  assert.equal(stub.pop({ id: "sparkle" }), null);
-  const before = stub.debugState();
-  assert.equal(before.recent.length, 16);
-  assert.equal(before.entries, 25);
-  assert.equal(before.mixer, 1);
-  assert.equal(before.pops, 1);
-  assert.equal(before.recent.at(-2).owner, owner);
-  for (let i = 0; i < 100; i++) stub.frame(.016);
-  assert.deepEqual(stub.debugState(), before);
-  assert.equal(stub.animating(), false);
-  stub.clear("sm"); assert.equal(stub.debugState().recent.length, 0);
-  stub.reset(); stub.dispose(); stub.spawn(rawSpawn, owner);
-  assert.equal(stub.debugState().disposed, true);
-  assert.equal(stub.debugState().recent.length, 0);
+  const spawner = C.vrmSpawn.create({ getOwner: owner, getThree: () => null, anchorInto: () => false });
+  assert.deepEqual(Object.keys(spawner).sort(),
+    ["animating", "clear", "debugState", "dispose", "frame", "fromMixer", "pop", "reset", "spawn"]);
+  for (let i = 0; i < 25; i++) spawner.spawn([{ ...rawSpawn, id: String(i) }], owner);
+  spawner.fromMixer({ ...rawSpawn, seq: 1 });
+  assert.equal(spawner.pop({ id: "sparkle" }), null);
+  const before = spawner.debugState();
+  assert.equal(before.received, 26);
+  assert.equal(before.live, 0);
+  for (let i = 0; i < 100; i++) spawner.frame(.016);
+  assert.deepEqual(spawner.debugState(), before);
+  assert.equal(spawner.animating(), false);
+  spawner.clear("sm"); spawner.reset(); spawner.dispose(); spawner.spawn(rawSpawn, owner);
+  assert.equal(spawner.debugState().disposed, true);
+  assert.equal(spawner.debugState().received, 26);
 });
 
 test("classic scenario projection carries spawn entries with isolated copies", () => {

@@ -797,7 +797,7 @@
       getCharacterBounds: vp.getCharacterBounds,
       getHeadAnchor: vp.getHeadAnchor,
       getLaptopBounds: vp.getLaptopBounds,
-      pause() { S.paused = true; setScrollBounce(0); },
+      pause() { S.paused = true; setScrollBounce(0); S.spawns?.clear("hide"); },
       resume() { S.paused = false; },
       isContextLost() { return S.contextLost; },
       isClipOneShotActive() { return !!(clipRt?.isOneShotActive?.() || avatar.isVrmaOneShotActive() || S.spawns?.animating?.()); },
