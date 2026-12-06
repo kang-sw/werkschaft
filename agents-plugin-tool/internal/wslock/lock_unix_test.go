@@ -1,0 +1,140 @@
+//go:build darwin || linux
+
+package wslock
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// The grandchild creates a new process group, as a shell with job control does.
+// It deliberately retains the supervisor's session; arbitrary setsid escape is
+// outside a Unix session's containment guarantee and is not claimed by this test.
+func TestUnixEscapeFixture(t *testing.T) {
+	role := os.Getenv("WSLOCK_ESCAPE")
+	if role == "" {
+		return
+	}
+	if role == "child" {
+		fmt.Println("READY")
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+		os.Exit(0)
+	}
+	if err := initializeSupervisor(); err != nil {
+		os.Exit(2)
+	}
+	fmt.Println("READY")
+	scanner := bufio.NewScanner(os.Stdin)
+	if !scanner.Scan() {
+		os.Exit(3)
+	}
+	child := exec.Command(os.Args[0], "-test.run=^TestUnixEscapeFixture$")
+	child.Env = append(os.Environ(), "WSLOCK_ESCAPE=child")
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	child.Stdin = os.Stdin
+	output, err := child.StdoutPipe()
+	if err != nil {
+		os.Exit(4)
+	}
+	if err = child.Start(); err != nil {
+		os.Exit(5)
+	}
+	line, err := bufio.NewReader(output).ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != "READY" {
+		os.Exit(6)
+	}
+	fmt.Printf("CHILD %d\n", child.Process.Pid)
+	// EOF is an event, not an elapsed-time fixture. The parent holds the pipe
+	// until it kills this supervisor, leaving the grandchild alive in the SID.
+	_ = scanner.Scan()
+	os.Exit(0)
+}
+
+func TestDeadSupervisorDrainsBackgroundProcessGroup(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestUnixEscapeFixture$")
+	cmd.Env = append(os.Environ(), "WSLOCK_ESCAPE=supervisor")
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	d, err := startDomain(cmd, uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &supervisor{domain: d, cmd: cmd, input: input, output: bufio.NewReader(output)}
+	t.Cleanup(func() { _ = d.Fence(context.Background()); _ = input.Close(); _ = cmd.Wait(); _ = d.Close() })
+	if line := s.line(t); line != "READY" {
+		t.Fatal(line)
+	}
+	holder := testLock(t, t.TempDir(), Options{Heartbeat: time.Hour})
+	lease, err := holder.Acquire(testContext(t), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.send(t, "SPAWN")
+	line := s.line(t)
+	fields := strings.Fields(line)
+	if len(fields) != 2 || fields[0] != "CHILD" {
+		t.Fatal(line)
+	}
+	childPID, err := strconv.Atoi(fields[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	wstestutil.Wait(t, "supervisor exit notification", func() (bool, string) { state := d.Probe(); return state == Dead, fmt.Sprint(state) })
+	empty, err := d.Empty()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty {
+		t.Fatal("domain empty while background child can execute")
+	}
+	reaped := 0
+	observer := testLock(t, holder.dir, Options{Event: func(e Event) {
+		if e.Kind == "Reaped" {
+			reaped++
+		}
+	}})
+	_, removed, err := observer.inspect(testContext(t), lease.entry)
+	if err != nil || !removed || reaped != 1 {
+		t.Fatalf("reap removed=%v events=%d err=%v", removed, reaped, err)
+	}
+	empty, err = d.Empty()
+	if err != nil || !empty {
+		t.Fatal("descendant survived domain fence", empty, err)
+	}
+	t.Logf("SIGKILL supervisor pid=%d; drained background process-group child pid=%d before G3", d.Identity().PID, childPID)
+	if err = lease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	// Verify a fresh domain can acquire after cleanup.
+	next := newFake(observer)
+	a, err := observer.Acquire(testContext(t), next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.empty = true
+	if err = a.Release(); err != nil {
+		t.Fatal(err)
+	}
+}

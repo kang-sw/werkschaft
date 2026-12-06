@@ -1,0 +1,777 @@
+//go:build darwin
+
+package wslock
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// macOS <sys/proc.h> SZOMB: process has exited and cannot execute code,
+// awaiting waitpid collection by its parent or launchd.
+const (
+	darwinSZOMB                   = 5
+	darwinSnapshotInterval        = 250 * time.Millisecond
+	darwinMaxTrackedDescendants   = 1024
+	darwinMaxEmptySnapshotRetries = 16
+)
+
+func gateScans() int { return 2 }
+
+func initializeSupervisor() error { return nil }
+
+// monotonicNow uses CLOCK_UPTIME_RAW, which is monotonic, immune to wall-clock
+// adjustments, and does not advance while the machine sleeps.
+func monotonicNow() time.Duration {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_UPTIME_RAW, &ts); err != nil {
+		return 0
+	}
+	return time.Duration(ts.Sec)*time.Second + time.Duration(ts.Nsec)
+}
+
+func readBootIdentity() (string, uint64, error) {
+	if raw, err := unix.Sysctl("kern.bootsessionuuid"); err == nil && strings.TrimSpace(raw) != "" {
+		boot, err := sanitizeBootID(raw)
+		if err != nil {
+			return "", 0, err
+		}
+		return boot, 0, nil
+	}
+	tv, err := unix.SysctlTimeval("kern.boottime")
+	if err != nil {
+		return "", 0, err
+	}
+	return fmt.Sprintf("boot%d%06d", tv.Sec, tv.Usec), 0, nil
+}
+
+func localFilesystemStat(existingPath, resolvedPath string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(existingPath, &st); err != nil {
+		return err
+	}
+	fsType := unix.ByteSliceToString(st.Fstypename[:])
+	mountPoint := unix.ByteSliceToString(st.Mntonname[:])
+	return validateDarwinFS(fsType, st.Flags, mountPoint, resolvedPath)
+}
+
+func validateDarwinFS(fsType string, flags uint32, mountPoint, resolvedPath string) error {
+	kind := strings.ToLower(strings.TrimSpace(fsType))
+	if flags&unix.MNT_LOCAL == 0 {
+		return fmt.Errorf("wslock: refusing non-local filesystem %q at %q", kind, mountPoint)
+	}
+	if isCloudSyncPath(mountPoint) || isCloudSyncPath(resolvedPath) {
+		return fmt.Errorf("wslock: refusing cloud-synced mount %q", mountPoint)
+	}
+	switch kind {
+	case "apfs", "hfs":
+		return nil
+	default:
+		return fmt.Errorf("wslock: refusing unsupported filesystem %q at %q", kind, mountPoint)
+	}
+}
+
+func touchFile(file *os.File) error {
+	if file == nil {
+		return errors.New("wslock: nil file")
+	}
+	rc, err := file.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var sysErr error
+	if err := rc.Control(func(fd uintptr) {
+		for {
+			sysErr = unix.Futimes(int(fd), nil)
+			if !errors.Is(sysErr, unix.EINTR) {
+				return
+			}
+		}
+	}); err != nil {
+		return err
+	}
+	return sysErr
+}
+
+// directoryNames rewinds the held directory descriptor and enumerates entry
+// names without opening or stat'ing individual entries.
+func directoryNames(file *os.File) ([]string, error) {
+	if file == nil {
+		return nil, errors.New("wslock: nil directory file")
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return file.Readdirnames(-1)
+}
+
+func darwinStartTime(tv unix.Timeval) uint64 {
+	if tv.Sec < 0 || tv.Usec < 0 {
+		return 0
+	}
+	return uint64(tv.Sec)*1_000_000 + uint64(tv.Usec)
+}
+
+type darwinDomain struct {
+	identity     Identity
+	mu           sync.Mutex
+	kq           int
+	dead         bool
+	uncertain    bool
+	uncertainErr error
+	closed       bool
+
+	// tracked records exact raw (pid -> P_starttime) pairs observed in the
+	// supervisor's descendant tree via periodic syscall-only kern.proc.all
+	// snapshots. This catches descendants observed before a setsid(2) escape;
+	// a descendant that forks and calls setsid(2) between ticks can still
+	// escape observation (inherent Unix session limitation).
+	tracked   map[int]uint64
+	watchStop chan struct{}
+	watchDone chan struct{}
+	watchOnce sync.Once
+}
+
+func startDomain(cmd *exec.Cmd, id string) (Domain, error) {
+	if cmd == nil {
+		return nil, errors.New("wslock: nil command")
+	}
+	if id == "" {
+		return nil, errors.New("wslock: empty domain id")
+	}
+	boot, ns, err := bootIdentity()
+	if err != nil {
+		return nil, err
+	}
+	prepareSessionCmd(cmd, nil)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	pid := cmd.Process.Pid
+	kq, err := registerDarwinExitWatch(pid)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("wslock: watch supervisor pid %d: %w", pid, err)
+	}
+	kp, err := queryDarwinProc(pid)
+	if err != nil {
+		_ = unix.Close(kq)
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("wslock: inspect supervisor pid %d: %w", pid, err)
+	}
+	start := darwinStartTime(kp.Proc.P_starttime)
+	if start == 0 {
+		_ = unix.Close(kq)
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("wslock: zero start time for supervisor pid %d", pid)
+	}
+	d := &darwinDomain{
+		identity: Identity{
+			PID:       pid,
+			Start:     start,
+			Boot:      boot,
+			Namespace: ns,
+			Domain:    id,
+		},
+		kq:      kq,
+		tracked: make(map[int]uint64),
+	}
+	if kp.Proc.P_stat == darwinSZOMB {
+		_ = unix.Close(d.kq)
+		d.kq = -1
+		d.dead = true
+	} else {
+		d.startDescendantWatcher()
+	}
+	return d, nil
+}
+
+func openDomain(identity Identity) (Domain, error) {
+	if identity.PID <= 0 || identity.Domain == "" {
+		return nil, ErrProtocol
+	}
+	boot, ns, err := bootIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if identity.Namespace != ns {
+		return nil, ErrNamespace
+	}
+	if identity.Boot != boot {
+		return &darwinDomain{identity: identity, kq: -1, dead: true}, nil
+	}
+
+	// Register EVFILT_PROC NOTE_EXIT before checking process identity so an
+	// exit between identity verification and watch setup cannot be missed.
+	kq, err := registerDarwinExitWatch(identity.PID)
+	if errors.Is(err, unix.ESRCH) {
+		return &darwinDomain{identity: identity, kq: -1, dead: true}, nil
+	}
+	if err != nil {
+		return &darwinDomain{
+			identity:     identity,
+			kq:           -1,
+			uncertain:    true,
+			uncertainErr: fmt.Errorf("%w: %v", errDomainUnknown, err),
+		}, nil
+	}
+
+	kp, err := queryDarwinProc(identity.PID)
+	if errors.Is(err, os.ErrNotExist) {
+		_ = unix.Close(kq)
+		return &darwinDomain{identity: identity, kq: -1, dead: true}, nil
+	}
+	if err != nil {
+		_ = unix.Close(kq)
+		return &darwinDomain{
+			identity:     identity,
+			kq:           -1,
+			uncertain:    true,
+			uncertainErr: fmt.Errorf("%w: %v", errDomainUnknown, err),
+		}, nil
+	}
+
+	gotStart := darwinStartTime(kp.Proc.P_starttime)
+	if gotStart != identity.Start {
+		// Fail closed on PID/SID reuse: never watch or fence an unrelated process.
+		_ = unix.Close(kq)
+		return &darwinDomain{
+			identity:     identity,
+			kq:           -1,
+			uncertain:    true,
+			uncertainErr: fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, identity.PID, identity.Start, gotStart),
+		}, nil
+	}
+	if kp.Proc.P_stat == darwinSZOMB {
+		_ = unix.Close(kq)
+		return &darwinDomain{identity: identity, kq: -1, dead: true}, nil
+	}
+	d := &darwinDomain{
+		identity: identity,
+		kq:       kq,
+		tracked:  make(map[int]uint64),
+	}
+	d.startDescendantWatcher()
+	return d, nil
+}
+
+func (d *darwinDomain) startDescendantWatcher() {
+	d.watchStop = make(chan struct{})
+	d.watchDone = make(chan struct{})
+	go d.descendantWatchLoop()
+}
+
+func (d *darwinDomain) stopWatcherAsync() {
+	if d.watchStop == nil {
+		return
+	}
+	d.watchOnce.Do(func() { close(d.watchStop) })
+}
+
+func (d *darwinDomain) descendantWatchLoop() {
+	defer close(d.watchDone)
+	ticker := time.NewTicker(darwinSnapshotInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-d.watchStop:
+			return
+		case <-ticker.C:
+			if !d.snapshotDescendants() {
+				return
+			}
+		}
+	}
+}
+
+// snapshotDescendants performs one syscall-only kern.proc.all pass (zero file
+// I/O) to record live descendant (pid, rawStart) identities in memory. Returns
+// false once the supervisor is no longer live or has mismatched identity.
+func (d *darwinDomain) snapshotDescendants() bool {
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return true
+	}
+	children := make(map[int][]int, len(procs))
+	liveStart := make(map[int]uint64, len(procs))
+	leaderAlive := false
+	for i := range procs {
+		kp := &procs[i]
+		pid := int(kp.Proc.P_pid)
+		if pid <= 0 {
+			continue
+		}
+		start := darwinStartTime(kp.Proc.P_starttime)
+		if pid == d.identity.PID {
+			if start != d.identity.Start {
+				d.markUncertain(fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, d.identity.PID, d.identity.Start, start))
+				return false
+			}
+			if kp.Proc.P_stat != darwinSZOMB {
+				leaderAlive = true
+			}
+			continue
+		}
+		if kp.Proc.P_stat == darwinSZOMB {
+			continue
+		}
+		liveStart[pid] = start
+		ppid := int(kp.Eproc.Ppid)
+		children[ppid] = append(children[ppid], pid)
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed || d.uncertain || d.dead {
+		return false
+	}
+	if d.tracked == nil {
+		d.tracked = make(map[int]uint64)
+	}
+	// Prune tracked entries that exited or whose PID was recycled to a new start time.
+	queue := make([]int, 0, len(d.tracked)+1)
+	if leaderAlive {
+		queue = append(queue, d.identity.PID)
+	}
+	for pid, wantStart := range d.tracked {
+		if curStart, ok := liveStart[pid]; ok && curStart == wantStart {
+			queue = append(queue, pid)
+		} else {
+			delete(d.tracked, pid)
+		}
+	}
+	// BFS over atomic ppid edges inside the single kern.proc.all snapshot.
+	visited := make(map[int]struct{}, len(queue))
+	for _, root := range queue {
+		visited[root] = struct{}{}
+	}
+	for len(queue) > 0 && len(d.tracked) < darwinMaxTrackedDescendants {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, child := range children[cur] {
+			if _, seen := visited[child]; seen {
+				continue
+			}
+			visited[child] = struct{}{}
+			if start, ok := liveStart[child]; ok && start != 0 {
+				if len(d.tracked) < darwinMaxTrackedDescendants {
+					d.tracked[child] = start
+				}
+				queue = append(queue, child)
+			}
+		}
+	}
+	return leaderAlive
+}
+
+func (d *darwinDomain) trackedCopy() map[int]uint64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.tracked) == 0 {
+		return nil
+	}
+	cp := make(map[int]uint64, len(d.tracked))
+	for k, v := range d.tracked {
+		cp[k] = v
+	}
+	return cp
+}
+
+func registerDarwinExitWatch(pid int) (int, error) {
+	kq, err := unix.Kqueue()
+	if err != nil {
+		return -1, err
+	}
+	unix.CloseOnExec(kq)
+	change := unix.Kevent_t{
+		Ident:  uint64(pid),
+		Filter: unix.EVFILT_PROC,
+		Flags:  unix.EV_ADD | unix.EV_ONESHOT,
+		Fflags: unix.NOTE_EXIT,
+	}
+	for {
+		_, err = unix.Kevent(kq, []unix.Kevent_t{change}, nil, nil)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			_ = unix.Close(kq)
+			return -1, err
+		}
+		return kq, nil
+	}
+}
+
+func queryDarwinProc(pid int) (*unix.KinfoProc, error) {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err == nil {
+		return kp, nil
+	}
+	if errors.Is(err, unix.ESRCH) || errors.Is(err, unix.ENOENT) {
+		return nil, os.ErrNotExist
+	}
+	// SysctlKinfoProc reports EIO when sysctl returns an empty buffer (n == 0).
+	// Require the kernel's ESRCH proof before treating the process as absent.
+	if errors.Is(err, unix.EIO) && errors.Is(unix.Kill(pid, 0), unix.ESRCH) {
+		return nil, os.ErrNotExist
+	}
+	return nil, err
+}
+
+func (d *darwinDomain) Identity() Identity { return d.identity }
+
+func (d *darwinDomain) Probe() Liveness {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.uncertain {
+		return Unknown
+	}
+	if d.dead {
+		return Dead
+	}
+	if d.closed || d.kq < 0 {
+		return Unknown
+	}
+	var ev [1]unix.Kevent_t
+	var zero unix.Timespec
+	for {
+		n, err := unix.Kevent(d.kq, nil, ev[:], &zero)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return Unknown
+		}
+		if n == 0 {
+			return Alive
+		}
+		if ev[0].Flags&unix.EV_ERROR != 0 {
+			return Unknown
+		}
+		if ev[0].Filter == unix.EVFILT_PROC && ev[0].Fflags&unix.NOTE_EXIT != 0 {
+			_ = unix.Close(d.kq)
+			d.kq = -1
+			d.dead = true
+			d.stopWatcherAsync()
+			return Dead
+		}
+		return Alive
+	}
+}
+
+func (d *darwinDomain) Empty() (bool, error) {
+	d.mu.Lock()
+	if d.uncertain {
+		err := d.uncertainErr
+		d.mu.Unlock()
+		return false, err
+	}
+	d.mu.Unlock()
+
+	switch d.Probe() {
+	case Alive:
+		return false, nil
+	case Unknown:
+		return false, errDomainUnknown
+	}
+
+	members, err := darwinSessionMembers(d.identity.PID, d.identity.Start, d.trackedCopy(), true)
+	if err != nil {
+		if errors.Is(err, errIdentityMismatch) {
+			d.markUncertain(err)
+		}
+		return false, err
+	}
+	return len(members) == 0, nil
+}
+
+func (d *darwinDomain) Fence(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	d.mu.Lock()
+	if d.uncertain {
+		err := d.uncertainErr
+		d.mu.Unlock()
+		return err
+	}
+	d.mu.Unlock()
+
+	for attempt := 0; ; attempt++ {
+		members, err := darwinSessionMembers(d.identity.PID, d.identity.Start, d.trackedCopy(), true)
+		if err != nil {
+			if errors.Is(err, errIdentityMismatch) {
+				d.markUncertain(err)
+			}
+			return err
+		}
+		if len(members) == 0 {
+			d.markDead()
+			return nil
+		}
+		signalUnixMembers(members, func(m unixProcMember) error {
+			return darwinKillVerifiedMember(d.identity.PID, m)
+		})
+		if err := unixFenceBackoff(ctx, attempt); err != nil {
+			return err
+		}
+	}
+}
+
+// darwinKillVerifiedMember re-verifies the target process's exact raw start
+// time (and session membership for non-cached session members) immediately
+// before sending SIGKILL so a recycled PID or process group is never signaled.
+// Because macOS has no pidfd_send_signal, a narrow userspace window remains
+// between sysctl verification and kill(2).
+func darwinKillVerifiedMember(targetSID int, m unixProcMember) error {
+	kp, err := queryDarwinProc(m.pid)
+	if err != nil || kp.Proc.P_stat == darwinSZOMB {
+		return nil
+	}
+	if darwinStartTime(kp.Proc.P_starttime) != m.start {
+		return nil
+	}
+	if !m.fromCache {
+		sid, err := unix.Getsid(m.pid)
+		if err != nil || sid != targetSID {
+			return nil
+		}
+	}
+	err = unix.Kill(m.pid, unix.SIGKILL)
+	if errors.Is(err, unix.ESRCH) {
+		return nil
+	}
+	return err
+}
+
+func (d *darwinDomain) Close() error {
+	d.stopWatcherAsync()
+	if d.watchDone != nil {
+		<-d.watchDone
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.closed = true
+	if d.kq >= 0 {
+		err := unix.Close(d.kq)
+		d.kq = -1
+		return err
+	}
+	return nil
+}
+
+func (d *darwinDomain) markDead() {
+	d.mu.Lock()
+	d.dead = true
+	if d.kq >= 0 {
+		_ = unix.Close(d.kq)
+		d.kq = -1
+	}
+	d.mu.Unlock()
+	d.stopWatcherAsync()
+}
+
+func (d *darwinDomain) markUncertain(err error) {
+	d.mu.Lock()
+	d.uncertain = true
+	d.uncertainErr = err
+	if d.kq >= 0 {
+		_ = unix.Close(d.kq)
+		d.kq = -1
+	}
+	d.mu.Unlock()
+	d.stopWatcherAsync()
+}
+
+// darwinSessionMembers enumerates live (non-zombie) processes in session
+// targetSID plus any still-live exact (pid, rawStart) entries from tracked.
+//
+// On modern macOS XNU, KinfoProc.Eproc.Sess is redacted to 0x0 for KASLR and
+// KERN_PROC_SESSION returns ENOENT, leaving getsid(2) as the sole kernel SID
+// query. To prevent a process P in snapshot S1 from forking C and exiting before
+// getsid(P) runs (causing ESRCH to mask C), requireStableEmpty demands that no
+// candidate process vanishes (ESRCH) and confirms via a second atomic
+// kern.proc.all snapshot S2 that every checked same-UID process retained the
+// identical (pid, P_starttime) across the getsid pass, retrying up to a bound
+// and failing closed if the process table does not stabilize.
+func darwinSessionMembers(targetSID int, leaderStart uint64, tracked map[int]uint64, requireStableEmpty bool) ([]unixProcMember, error) {
+	selfUID := os.Getuid()
+	selfEUID := os.Geteuid()
+
+	for attempt := 0; attempt < darwinMaxEmptySnapshotRetries; attempt++ {
+		s1, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+		if err != nil {
+			return nil, err
+		}
+		members, checkedStarts, sawVanished, err := scanDarwinSnapshot(s1, targetSID, leaderStart, tracked, selfUID, selfEUID)
+		if err != nil {
+			return nil, err
+		}
+		if len(members) > 0 || !requireStableEmpty {
+			return members, nil
+		}
+		if sawVanished {
+			continue
+		}
+
+		// Confirm via a second atomic kern.proc.all snapshot S2 that no checked
+		// same-UID process exited or recycled between S1 and getsid, and that no
+		// newly visible process belongs to targetSID or tracked.
+		s2, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+		if err != nil {
+			return nil, err
+		}
+		s2Starts := make(map[int]uint64, len(s2))
+		s2Restart := false
+		for i := range s2 {
+			kp := &s2[i]
+			pid := int(kp.Proc.P_pid)
+			if pid <= 0 {
+				continue
+			}
+			start := darwinStartTime(kp.Proc.P_starttime)
+			if pid == targetSID {
+				if start != leaderStart {
+					return nil, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, start)
+				}
+				if kp.Proc.P_stat != darwinSZOMB {
+					s2Restart = true
+					break
+				}
+				continue
+			}
+			if kp.Proc.P_stat == darwinSZOMB {
+				continue
+			}
+			s2Starts[pid] = start
+			if int(kp.Eproc.Pgid) == targetSID {
+				s2Restart = true
+				break
+			}
+			if wantStart, ok := tracked[pid]; ok && wantStart == start {
+				s2Restart = true
+				break
+			}
+			if _, wasChecked := checkedStarts[pid]; !wasChecked {
+				// Process appeared after S1: check if it belongs to targetSID.
+				sid, err := unix.Getsid(pid)
+				if errors.Is(err, unix.ESRCH) || (err == nil && sid == targetSID) {
+					s2Restart = true
+					break
+				}
+			}
+		}
+		if s2Restart {
+			continue
+		}
+		stable := true
+		for pid, start1 := range checkedStarts {
+			if start2, ok := s2Starts[pid]; !ok || start2 != start1 {
+				stable = false
+				break
+			}
+		}
+		if stable {
+			return nil, nil
+		}
+	}
+	return nil, errUnstableSnapshot
+}
+
+func scanDarwinSnapshot(procs []unix.KinfoProc, targetSID int, leaderStart uint64, tracked map[int]uint64, selfUID, selfEUID int) (members []unixProcMember, checkedSameUID map[int]uint64, sawVanished bool, err error) {
+	checkedSameUID = make(map[int]uint64, len(procs))
+	seen := make(map[int]struct{})
+	for i := range procs {
+		kp := &procs[i]
+		pid := int(kp.Proc.P_pid)
+		if pid <= 0 {
+			continue
+		}
+		start := darwinStartTime(kp.Proc.P_starttime)
+		if pid == targetSID {
+			if start != leaderStart {
+				return nil, nil, false, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, start)
+			}
+			if kp.Proc.P_stat == darwinSZOMB {
+				continue
+			}
+			seen[pid] = struct{}{}
+			members = append(members, unixProcMember{
+				pid:   pid,
+				pgid:  int(kp.Eproc.Pgid),
+				start: start,
+			})
+			continue
+		}
+		if kp.Proc.P_stat == darwinSZOMB {
+			continue
+		}
+		// Fast atomic membership check inside kern.proc.all for primary pgrp
+		// and exact tracked descendant identities.
+		if int(kp.Eproc.Pgid) == targetSID {
+			if _, dup := seen[pid]; !dup {
+				seen[pid] = struct{}{}
+				members = append(members, unixProcMember{
+					pid:   pid,
+					pgid:  int(kp.Eproc.Pgid),
+					start: start,
+				})
+			}
+			continue
+		}
+		if wantStart, ok := tracked[pid]; ok && wantStart == start {
+			if _, dup := seen[pid]; !dup {
+				seen[pid] = struct{}{}
+				members = append(members, unixProcMember{
+					pid:       pid,
+					pgid:      int(kp.Eproc.Pgid),
+					start:     start,
+					fromCache: true,
+				})
+			}
+			continue
+		}
+
+		sameUID := selfEUID == 0 || int(kp.Eproc.Pcred.P_ruid) == selfUID || int(kp.Eproc.Ucred.Uid) == selfEUID
+		sid, sidErr := unix.Getsid(pid)
+		if errors.Is(sidErr, unix.ESRCH) {
+			if sameUID {
+				sawVanished = true
+			}
+			continue
+		}
+		if errors.Is(sidErr, unix.EPERM) {
+			if !sameUID {
+				continue
+			}
+			return nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
+		}
+		if sidErr != nil {
+			return nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, sidErr)
+		}
+		if sid == targetSID {
+			if _, dup := seen[pid]; !dup {
+				seen[pid] = struct{}{}
+				members = append(members, unixProcMember{
+					pid:   pid,
+					pgid:  int(kp.Eproc.Pgid),
+					start: start,
+				})
+			}
+			continue
+		}
+		if sameUID {
+			checkedSameUID[pid] = start
+		}
+	}
+	return members, checkedSameUID, sawVanished, nil
+}
