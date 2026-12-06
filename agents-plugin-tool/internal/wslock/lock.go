@@ -1,6 +1,10 @@
-// Package wslock is an isolated pre-verification prototype, not a daemon lock.
-// Records are type-5 interprocess protocol files, not daemon mutable state:
-// atomic filename publication is the coordination mechanism under test.
+// Package wslock coordinates folder-queue locks in a per-lane directory.
+// Records are type-5 interprocess protocol files published atomically as
+// v1_<boot>_<ticket:020d>_<uuid>_<generation:020d>_<phase>, containing JSON
+// {version:1, identity}. Controllers hold records and cache peer identities;
+// steady-state scans never reopen known records.
+// Use one Lock instance per attempt: a second Acquire while it owns an
+// attempt returns ErrBusy by design.
 package wslock
 
 import (
@@ -25,6 +29,7 @@ var (
 	ErrProtocol       = errors.New("wslock: incompatible or malformed protocol")
 	ErrNamespace      = errors.New("wslock: foreign process namespace")
 	ErrDomainNotEmpty = errors.New("wslock: domain is not proven empty")
+	ErrAccessDenied   = errors.New("wslock: access denied while fencing domain")
 	ErrBusy           = errors.New("wslock: controller already has an attempt")
 )
 
@@ -63,9 +68,10 @@ type Lock struct {
 	busy      bool
 }
 type peer struct {
-	identity  Identity
-	domain    Domain
-	suspicion suspicion
+	suspicionMu sync.Mutex
+	identity    Identity
+	domain      Domain
+	suspicion   suspicion
 }
 type record struct {
 	Version  int      `json:"version"`
@@ -103,11 +109,11 @@ func parseEntry(name string) (entry, error) {
 }
 
 // New opens one held directory handle. An empty path selects the OS user root;
-// explicit paths are for isolated prototype instances and tests.
+// explicit paths select a lane directory (see LaneDir).
 func New(dir string, options Options) (*Lock, error) {
 	if dir == "" {
 		var err error
-		dir, err = defaultRoot()
+		dir, err = Root()
 		if err != nil {
 			return nil, err
 		}
@@ -314,7 +320,9 @@ func (l *Lock) inspect(ctx context.Context, e entry) (suspected, removed bool, e
 	if err != nil {
 		return false, false, err
 	}
+	p.suspicionMu.Lock()
 	suspected = p.suspicion.sample(l.options.Now(), info.ModTime().UnixNano(), l.options.SuspectAfter)
+	p.suspicionMu.Unlock()
 	if suspected && e.phase != "waiting" {
 		l.event("SuspectedAlive", e.id, p.identity)
 	}
@@ -605,15 +613,41 @@ func (a *Lease) Release() error {
 
 // Fence is explicit operator authority. Automatic fencing uses inspect's
 // proven-dead branch exclusively; a stale heartbeat is insufficient.
-func (l *Lock) Fence(ctx context.Context, id string) error {
+func (l *Lock) Fence(ctx context.Context, id string) (result error) {
+	defer func() { result = classifyAccessDenied(result) }()
 	l.peersMu.Lock()
 	p := l.peers[id]
 	l.peersMu.Unlock()
 	if p == nil {
-		return os.ErrNotExist
+		if _, err := l.Snapshot(ctx); err != nil {
+			return err
+		}
+		l.peersMu.Lock()
+		p = l.peers[id]
+		l.peersMu.Unlock()
+		if p == nil {
+			// Snapshot may retain an unreadable attempt as Unknown. Do not
+			// misreport that attempt as absent or fence an unverified identity.
+			entries, err := l.list()
+			if err != nil {
+				return err
+			}
+			for _, e := range entries {
+				if e.id == id {
+					p, err = l.loadPeer(e)
+					if err != nil {
+						return classifyAccessDenied(err)
+					}
+					break
+				}
+			}
+			if p == nil {
+				return fmt.Errorf("wslock: attempt %s: %w", id, os.ErrNotExist)
+			}
+		}
 	}
 	if err := p.domain.Fence(ctx); err != nil {
-		return err
+		return classifyAccessDenied(err)
 	}
 	empty, err := p.domain.Empty()
 	if err != nil || !empty {

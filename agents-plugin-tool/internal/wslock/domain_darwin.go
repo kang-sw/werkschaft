@@ -221,7 +221,7 @@ func openDomain(identity Identity) (Domain, error) {
 			identity:     identity,
 			kq:           -1,
 			uncertain:    true,
-			uncertainErr: fmt.Errorf("%w: %v", errDomainUnknown, err),
+			uncertainErr: fmt.Errorf("%w: %w", errDomainUnknown, err),
 		}, nil
 	}
 
@@ -236,7 +236,7 @@ func openDomain(identity Identity) (Domain, error) {
 			identity:     identity,
 			kq:           -1,
 			uncertain:    true,
-			uncertainErr: fmt.Errorf("%w: %v", errDomainUnknown, err),
+			uncertainErr: fmt.Errorf("%w: %w", errDomainUnknown, err),
 		}, nil
 	}
 
@@ -494,7 +494,8 @@ func (d *darwinDomain) Empty() (bool, error) {
 	return len(members) == 0, nil
 }
 
-func (d *darwinDomain) Fence(ctx context.Context) error {
+func (d *darwinDomain) Fence(ctx context.Context) (result error) {
+	defer func() { result = classifyAccessDenied(result) }()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -518,9 +519,11 @@ func (d *darwinDomain) Fence(ctx context.Context) error {
 			d.markDead()
 			return nil
 		}
-		signalUnixMembers(members, func(m unixProcMember) error {
+		if err := signalUnixMembers(members, func(m unixProcMember) error {
 			return darwinKillVerifiedMember(d.identity.PID, m)
-		})
+		}); err != nil {
+			return err
+		}
 		if err := unixFenceBackoff(ctx, attempt); err != nil {
 			return err
 		}
@@ -534,6 +537,9 @@ func (d *darwinDomain) Fence(ctx context.Context) error {
 // between sysctl verification and kill(2).
 func darwinKillVerifiedMember(targetSID int, m unixProcMember) error {
 	kp, err := queryDarwinProc(m.pid)
+	if errors.Is(err, unix.EPERM) {
+		return err
+	}
 	if err != nil || kp.Proc.P_stat == darwinSZOMB {
 		return nil
 	}
@@ -542,6 +548,9 @@ func darwinKillVerifiedMember(targetSID int, m unixProcMember) error {
 	}
 	if !m.fromCache {
 		sid, err := unix.Getsid(m.pid)
+		if errors.Is(err, unix.EPERM) {
+			return err
+		}
 		if err != nil || sid != targetSID {
 			return nil
 		}

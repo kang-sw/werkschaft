@@ -318,7 +318,7 @@ func openDomain(identity Identity) (Domain, error) {
 			identity:     identity,
 			pidfd:        -1,
 			uncertain:    true,
-			uncertainErr: fmt.Errorf("%w: pidfd_open(%d): %v", errDomainUnknown, identity.PID, err),
+			uncertainErr: fmt.Errorf("%w: pidfd_open(%d): %w", errDomainUnknown, identity.PID, err),
 		}, nil
 	}
 
@@ -333,7 +333,7 @@ func openDomain(identity Identity) (Domain, error) {
 			identity:     identity,
 			pidfd:        -1,
 			uncertain:    true,
-			uncertainErr: fmt.Errorf("%w: %v", errDomainUnknown, err),
+			uncertainErr: fmt.Errorf("%w: %w", errDomainUnknown, err),
 		}, nil
 	}
 	if st.start != identity.Start {
@@ -420,7 +420,8 @@ func (d *linuxDomain) Empty() (bool, error) {
 	return len(members) == 0, nil
 }
 
-func (d *linuxDomain) Fence(ctx context.Context) error {
+func (d *linuxDomain) Fence(ctx context.Context) (result error) {
+	defer func() { result = classifyAccessDenied(result) }()
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -431,7 +432,10 @@ func (d *linuxDomain) Fence(ctx context.Context) error {
 		return err
 	}
 	if d.pidfd >= 0 {
-		_ = unix.PidfdSendSignal(d.pidfd, unix.SIGKILL, nil, 0)
+		if err := unix.PidfdSendSignal(d.pidfd, unix.SIGKILL, nil, 0); errors.Is(err, unix.EPERM) {
+			d.mu.Unlock()
+			return err
+		}
 	}
 	d.mu.Unlock()
 
@@ -447,9 +451,11 @@ func (d *linuxDomain) Fence(ctx context.Context) error {
 			d.markDead()
 			return nil
 		}
-		signalUnixMembers(members, func(m unixProcMember) error {
+		if err := signalUnixMembers(members, func(m unixProcMember) error {
 			return linuxKillVerifiedMember(d.identity.PID, m)
-		})
+		}); err != nil {
+			return err
+		}
 		if err := unixFenceBackoff(ctx, attempt); err != nil {
 			return err
 		}
@@ -469,6 +475,9 @@ func linuxKillVerifiedMember(targetSID int, m unixProcMember) error {
 	}
 	defer unix.Close(pfd)
 	st, err := linuxReadProcStat(m.pid)
+	if errors.Is(err, unix.EPERM) {
+		return err
+	}
 	if err != nil || st.isDead() || st.start != m.start || st.sid != targetSID {
 		return nil
 	}

@@ -62,12 +62,16 @@ func unixFenceBackoff(ctx context.Context, attempt int) error {
 // signalUnixMembers signals each live member through an identity-verified
 // per-PID callback rather than an unchecked negative-pgid kill, avoiding
 // signaling a reused process group after snapshot time.
-func signalUnixMembers(members []unixProcMember, killVerified func(unixProcMember) error) {
+func signalUnixMembers(members []unixProcMember, killVerified func(unixProcMember) error) error {
+	var denied error
 	selfPID := os.Getpid()
 	for _, m := range members {
 		if m.pid <= 1 || m.pid == selfPID {
 			continue
 		}
-		_ = killVerified(m)
+		if err := classifyAccessDenied(killVerified(m)); errors.Is(err, ErrAccessDenied) {
+			denied = errors.Join(denied, err)
+		}
 	}
+	return denied
 }

@@ -43,19 +43,24 @@ func sanitizeBootID(raw string) (string, error) {
 	return cleaned, nil
 }
 
-// defaultRoot resolves the OS user home from passwd before falling back to
-// os.UserHomeDir so arbitrary XDG_STATE_HOME or HOME overrides cannot split
-// contenders onto different lock directories.
-func defaultRoot() (string, error) {
-	if u, err := user.Current(); err == nil && u.HomeDir != "" {
-		return filepath.Join(u.HomeDir, ".ws", "locks"), nil
+// currentUser is injectable so both anchored paths fail closed on lookup errors.
+var currentUser = user.Current
+
+func anchoredHome() (string, error) {
+	u, err := currentUser()
+	if err != nil {
+		return "", fmt.Errorf("wslock: resolve OS user home: %w", err)
 	}
-	home, err := os.UserHomeDir()
+	if u == nil || u.HomeDir == "" {
+		return "", errors.New("wslock: empty OS user home")
+	}
+	return u.HomeDir, nil
+}
+
+func defaultRoot() (string, error) {
+	home, err := anchoredHome()
 	if err != nil {
 		return "", err
-	}
-	if home == "" {
-		return "", errors.New("wslock: empty user home directory")
 	}
 	return filepath.Join(home, ".ws", "locks"), nil
 }

@@ -1120,7 +1120,8 @@ func (d *windowsDomain) Fence(ctx context.Context) error {
 
 // fence keeps the kernel operations injectable so both rundown orderings can
 // be exercised deterministically without changing process identity state.
-func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle, uint32) error, emptyJob func() (bool, error)) error {
+func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle, uint32) error, emptyJob func() (bool, error)) (result error) {
+	defer func() { result = classifyAccessDenied(result) }()
 	if ctx == nil {
 		ctx = context.Background()
 	}

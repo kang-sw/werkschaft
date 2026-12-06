@@ -242,6 +242,8 @@ func (s *supervisor) send(t *testing.T, line string) {
 
 func TestProcessFixture(t *testing.T) {
 	switch os.Getenv("WSLOCK_FIXTURE") {
+	case "gate-supervisor":
+		runGatedFixture()
 	case "supervisor":
 		if err := initializeSupervisor(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
