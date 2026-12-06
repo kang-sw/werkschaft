@@ -7257,7 +7257,7 @@
   "js.settings.account.binary_suffix_missing": "누락",
   "js.settings.account.binary_suffix_custom": "직접 지정",
   "js.settings.account.binary_source_path": "PATH",
-  "js.settings.account.binary_source_registry_path": "Registry PATH",
+  "js.settings.account.binary_source_registry_path": "레지스트리 PATH",
   "js.settings.account.binary_source_heuristic": "자동 탐색",
   "js.settings.account.binary_source_explicit": "지정 경로",
   "js.settings.account.binary_not_found_detail": "PATH 및 기본 설치 위치에서 찾지 못했습니다",
@@ -7283,7 +7283,7 @@
   "js.onboarding.harness.rescan_none": "새로 발견된 CLI가 없습니다.",
   "js.onboarding.harness.rescan_failed": "다시 탐색하지 못했습니다. 다시 시도하세요.",
   "js.onboarding.harness.source_path": "PATH",
-  "js.onboarding.harness.source_registry_path": "Registry PATH",
+  "js.onboarding.harness.source_registry_path": "레지스트리 PATH",
   "js.onboarding.harness.source_heuristic": "자동 탐색",
   "js.onboarding.harness.source_explicit": "지정 경로"
 }

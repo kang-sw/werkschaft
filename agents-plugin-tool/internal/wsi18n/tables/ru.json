@@ -7257,7 +7257,7 @@
   "js.settings.account.binary_suffix_missing": "Отсутствует",
   "js.settings.account.binary_suffix_custom": "Свой путь",
   "js.settings.account.binary_source_path": "PATH",
-  "js.settings.account.binary_source_registry_path": "Registry PATH",
+  "js.settings.account.binary_source_registry_path": "PATH из реестра",
   "js.settings.account.binary_source_heuristic": "Автопоиск",
   "js.settings.account.binary_source_explicit": "Заданный путь",
   "js.settings.account.binary_not_found_detail": "Не найден в PATH и стандартных каталогах установки",
@@ -7283,7 +7283,7 @@
   "js.onboarding.harness.rescan_none": "Новых доступных CLI не найдено.",
   "js.onboarding.harness.rescan_failed": "Повторный поиск не удался. Попробуйте снова.",
   "js.onboarding.harness.source_path": "PATH",
-  "js.onboarding.harness.source_registry_path": "Registry PATH",
+  "js.onboarding.harness.source_registry_path": "PATH из реестра",
   "js.onboarding.harness.source_heuristic": "Автопоиск",
   "js.onboarding.harness.source_explicit": "Заданный путь"
 }

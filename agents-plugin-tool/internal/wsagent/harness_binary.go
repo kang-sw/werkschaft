@@ -71,6 +71,7 @@ func InvalidateHarnessBinaries() {
 	binaryOverrides.Lock()
 	clear(binaryOverrides.values)
 	binaryOverrides.Unlock()
+	clearAgySessionChoices()
 	binaryGeneration.Add(1)
 }
 
@@ -89,6 +90,7 @@ func configuredHarnessBinary(cfg wsconfig.Options, key string) string {
 	if previous, ok := binaryOverrides.values[cacheKey]; ok && previous.value != value {
 		// External edits have no write hook. Expiry must refresh choices too,
 		// rather than retaining the previous binary's model listing.
+		clearAgySessionChoices()
 		binaryGeneration.Add(1)
 	}
 	if len(binaryOverrides.values) >= 64 {
@@ -199,8 +201,9 @@ func dashboardBinaryTraits(name string, reg BackendRegistration, cfg wsconfig.Op
 
 var binaryVersions = struct {
 	sync.Mutex
-	values map[string]string
-}{values: map[string]string{}}
+	values   map[string]string
+	inflight map[string]bool
+}{values: map[string]string{}, inflight: map[string]bool{}}
 
 func candidateBinaryIdentity(name, path string) string {
 	prog, pre, err := harnessCommand(path, name)
@@ -262,10 +265,18 @@ func probeHarnessBinaryVersion(ctx context.Context, name, path string) {
 		return
 	}
 	binaryVersions.Lock()
-	defer binaryVersions.Unlock()
-	if _, ok := binaryVersions.values[identity]; ok {
+	_, cached := binaryVersions.values[identity]
+	if cached || binaryVersions.inflight[identity] {
+		binaryVersions.Unlock()
 		return
 	}
+	binaryVersions.inflight[identity] = true
+	binaryVersions.Unlock()
+	defer func() {
+		binaryVersions.Lock()
+		delete(binaryVersions.inflight, identity)
+		binaryVersions.Unlock()
+	}()
 	res, err := harnessBinaryResolver.Resolve(wsexec.HarnessOptions{Command: name, Override: path})
 	if err != nil {
 		return
@@ -278,6 +289,7 @@ func probeHarnessBinaryVersion(ctx context.Context, name, path string) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, prog, append(pre, "--version")...)
 	cmd.Env = harnessBinaryEnvironment(os.Environ(), res)
+	cmd.WaitDelay = time.Second
 	// A version probe is explicit user work, never an interactive status read.
 	out := &oneShotBuffer{remaining: 4096, onOverflow: cancel}
 	cmd.Stdout, cmd.Stderr = out, out
@@ -287,6 +299,8 @@ func probeHarnessBinaryVersion(ctx context.Context, name, path string) {
 	if err != nil || overflow {
 		version = ""
 	}
+	binaryVersions.Lock()
+	defer binaryVersions.Unlock()
 	if len(binaryVersions.values) >= 192 {
 		clear(binaryVersions.values)
 	}

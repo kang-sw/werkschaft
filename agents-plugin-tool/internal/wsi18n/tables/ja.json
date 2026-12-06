@@ -7257,7 +7257,7 @@
   "js.settings.account.binary_suffix_missing": "見つかりません",
   "js.settings.account.binary_suffix_custom": "カスタム",
   "js.settings.account.binary_source_path": "PATH",
-  "js.settings.account.binary_source_registry_path": "Registry PATH",
+  "js.settings.account.binary_source_registry_path": "レジストリの PATH",
   "js.settings.account.binary_source_heuristic": "自動検出",
   "js.settings.account.binary_source_explicit": "カスタムパス",
   "js.settings.account.binary_not_found_detail": "PATH や標準インストール先で見つかりませんでした",
@@ -7283,7 +7283,7 @@
   "js.onboarding.harness.rescan_none": "新しく利用可能な CLI は見つかりませんでした。",
   "js.onboarding.harness.rescan_failed": "再スキャンに失敗しました。もう一度お試しください。",
   "js.onboarding.harness.source_path": "PATH",
-  "js.onboarding.harness.source_registry_path": "Registry PATH",
+  "js.onboarding.harness.source_registry_path": "レジストリの PATH",
   "js.onboarding.harness.source_heuristic": "自動検出",
   "js.onboarding.harness.source_explicit": "カスタムパス"
 }
