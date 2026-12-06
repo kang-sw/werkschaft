@@ -54,7 +54,10 @@ Runs between **Route** and **Review** in the Worker Protocol below:
    difficulty. A leaf whose primary deliverable is UI, visual, or interactive
    behavior (including a mixed leaf where that behavior dominates) renders
    `delegate-implementer:design:<size>`; logic, backend, and data leaves keep
-   the default group. Spawn by {{.SpawnIdiom}} using
+   the default group. Bounded reader-facing prose leaves render
+   `prose-writer:<size>` (split mixed code-and-prose work into separate code
+   and prose leaves; never assign a code phase to `prose-writer`). Spawn by
+   {{.SpawnIdiom}} using
    the rendered path and the tier and bindings the render returns:
    `recommended-tier:` passed as returned, plus `recommended-model:` /
    `recommended-reasoning-effort:` where the spawn idiom takes a model.

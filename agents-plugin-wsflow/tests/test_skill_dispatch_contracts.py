@@ -105,10 +105,49 @@ class SkillDispatchContractsTest(unittest.TestCase):
         for banned in ("config.resolve_agent", "hard core", "runs direct", "work stays with you"):
             self.assertNotIn(banned, elevated)
         lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
-        mutation = lead.split("- Hand edits of source, tests, docs, or configuration", 1)[1].split("- Anything else", 1)[0]
+        mutation = lead.split("- Hand edits of source, tests, mechanical docs, or configuration", 1)[1].split("- Anything else", 1)[0]
         for anchor in ("delegate-implementer:<size>", "delegate-implementer:design:<size>", "`recommended-tier:` passed as returned",
                        "`recommended-model:` / `recommended-reasoning-effort:`"):
             self.assertIn(anchor, mutation)
+
+    def test_bounded_prose_dispatch_preserves_write_and_return_boundaries(self):
+        def body(name):
+            return (RSRC_DIR / name / f"{name}.md").read_text(encoding="utf-8")
+
+        contracts = {
+            "lead-workflow-manual": (
+                "`prose-writer[:<size>]` via the same bundled launch and write authority",
+                "Keep code, tests, and mechanical edits on implementation playbooks.",
+            ),
+            "lead-delegate": (
+                "`prose-writer[:<size>]` via the manual's",
+                "bundled launch with write authority. Split mixed code-and-prose tasks:",
+                "code first (`delegate-implementer`), then prose against the landed change.",
+            ),
+            "ticket-worker": (
+                "and spawn `prose-writer:<size>` by {{.SpawnIdiom}} with write access",
+                "code, tests, integration, verification, commit, and `### Result` with you.",
+                "Never send mixed code-and-prose work to `prose-writer`.",
+            ),
+            "ticket-worker-elevated": (
+                "`prose-writer:<size>` (split mixed code-and-prose work into separate code",
+                "and prose leaves; never assign a code phase to `prose-writer`). Spawn by",
+            ),
+            "lead-ship": (
+                "Resolves: <follow-up ids> | none. Lead steps: <step names> | none.",
+                'there, run `prose-writer` in the release checkout (`authority: "workdir-write"`)',
+                "and return the result to resume the handler.",
+            ),
+        }
+        for name, phrases in contracts.items():
+            for phrase in phrases:
+                with self.subTest(name=name, phrase=phrase):
+                    self.assertIn(phrase, body(name))
+        ship = body("lead-ship")
+        self.assertLess(ship.index("Lead steps: <step names> | none."),
+                        ship.index("and return the result to resume the handler."))
+        self.assertNotIn("Lead steps", body("ship-handler"))
+        self.assertIn("delegates: false", body("ship-handler").split("---", 2)[1])
 
     def test_command_delegation_routes_before_hand_edits_with_write_authority(self):
         lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")

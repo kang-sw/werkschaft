@@ -237,10 +237,12 @@ func TestProjectDanglingLegacyGroupBundleIsolation(t *testing.T) {
 
 // Adding a packaged role must not make previously valid stored bundles unreadable.
 func TestLegacyBundleNamedAfterNewRole(t *testing.T) {
-	for _, role := range []string{"playbook-web-research", "ops-runner"} {
+	for _, role := range []string{"playbook-web-research", "ops-runner", "prose-writer"} {
 		parent := ""
 		if role == "ops-runner" {
 			parent = "ops:*"
+		} else if role == "prose-writer" {
+			parent = "design:*"
 		}
 		roles := []TierRole{{Name: role, Parent: parent, Size: "small"}}
 		for shape, bundle := range legacyBundleShapes {
@@ -265,8 +267,8 @@ func TestLegacyBundleNamedAfterNewRole(t *testing.T) {
 				if err != nil || res.Bundle != "" || !res.CallerFallthrough {
 					t.Fatalf("role = %+v, %v", res, err)
 				}
-				if role == "ops-runner" && res.Trace() != "ops-runner:small -> ops:small -> small -> codex.small" {
-					t.Fatalf("packaged ops parent = %q", res.Trace())
+				if parent != "" && res.Trace() != role+":small -> "+strings.TrimSuffix(parent, "*")+"small -> small -> codex.small" {
+					t.Fatalf("packaged parent = %q", res.Trace())
 				}
 				if res := mustResolve(t, g, "mine:small", "codex"); res.Bundle != role {
 					t.Fatalf("stored pointer = %+v", res)
