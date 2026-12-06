@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 6b87178aa3b0d085
+completed: 2026-12-06
 ---
 
 # Add the `prose-writer` playbook and widen the `design` group to "Design & writing"
@@ -529,6 +530,80 @@ Verification:
   "prose-writer:medium")` traces through `design:medium`
 - Visual check: the onboarding routing step shows the widened `design` pill without truncation or overflow in `en`, `de`, and `ko`. Settings currently displays the raw group name `design`, not an onboarding translation key (agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings-tiers-graph.js#L30-L36). Confirm it still shows `design` with `prose-writer` attached as a role node ((2649)). Record both observations in the Result.
 
+
+### Result (f35540b49) - 2026-12-06
+
+Implemented the exact 1,106-byte Contract §1 resource and generated manifest
+registration. The role is a non-delegating implementer, defaults to medium,
+includes delegate-report, and inherits design:*. Inventories now account for
+29 roles, 25 routed roles, and the same eight groups. All 11 locale tables
+carry the widened onboarding pill/note and the localized role description;
+the existing fall-through sentence is preserved.
+
+Compatibility remains T0 in both directions. No stored keys, serialized shape,
+or resolver algorithms change. At the assigned base and this head,
+agents-plugin-tool/internal/wsconfig/tier_routing.go:364-395 builds packaged
+roles and treats an unknown stored slug as a user node. Lines 385-390 remove
+the packaged parent for a previously stored newly added role. Registering the
+slug in tier_routing_compat.go:22-24 also preserves legacy bundle validation
+(lines 37-53) and dangling project bundle references (lines 177-202).
+TestLegacyBundleNamedAfterNewRole covers both bundle shapes and save
+round-trips; TestLegacyProseWriterNodeKeepsUserFallthrough compares old-role
+and current-role graphs at every size for Codex/Pi callers;
+TestProseWriterOverridesAreIndependentAndOldReaderLoads verifies the older
+inventory loads the new user node without moving mockup-writer or ticket-worker.
+Unstored roles retain the design parent.
+
+Verification (commands run from agents-plugin-tool/ unless stated):
+
+- WSRSRC_REGEN=1 go test ./internal/wsrsrc -count=1 -run TestGenerateRealManifest:
+  PASS.
+- python3 scripts/generate-package-assets.py and its --check mode: PASS.
+  Generated assets remain ignored.
+- env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/wsrsrc/...
+  ./internal/wsi18n/... ./internal/wsconfig/...: PASS.
+- env -u WS_MCP_NAMESPACE go test -race -count=1 ./internal/mcp -run
+  'TierGroups|TierRole|Playbook|Manifest|AgentPlaybook|PiMCPOnly|HarnessWording|MockupBaseContract|SpawnIdiom':
+  PASS.
+- Additional MCP -race selection
+  'PackagedTierGroupOverrides|ConfigTuneKeepsALegacyGroupBundleThroughUnrelatedSaves'
+  and wsconfig -race selection 'ProseWriter': PASS.
+- TestAgentPlaybookProseWriterRenderAndRouting calls playbook.render and
+  config.resolve_agent: strict hosted rendering returns recommended-tier:
+  prose-writer:medium; default trace is prose-writer:medium -> design:medium
+  -> medium -> codex.medium, and a design override routes through Claude.
+  Native rendering retains medium.
+- Full Contract §1 byte comparison: PASS at repository root using
+  python3 -c 'from pathlib import Path; t=Path("ai-docs/tickets/ready/261206-feat-prose-writer-playbook-and-design-group-expansion.md").read_text(); assert Path("agents-plugin-wsflow/rsrc/prose-writer/prose-writer.md").read_bytes()==t.split("~~~markdown\n",1)[1].split("~~~",1)[0].encode()'.
+  This compares the entire fence body, including its single trailing LF.
+- node frontend/build.mjs --install: PASS, 33 ignored bundles built.
+  npm run --prefix frontend typecheck and
+  node --test --test-reporter=dot 'frontend/src/**/*.test.ts': PASS.
+- env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...: PASS.
+- TestProseWriterRoutingBrowser: PASS against a disposable production daemon
+  with cached Chromium. English, German and Korean onboarding pills fit at
+  1440 and 1024 pixels without truncation or overflow. Settings retains raw
+  design with prose-writer attached. Captures:
+  /private/tmp/prose-writer-261206-shots/{en,de,ko}-{1440,1024}.png and
+  {en,de,ko}-settings.png. Inspected the three 1024 captures and
+  en-settings.png; labels are readable and the role edge is visible.
+- LF-only changed files, authored code below 40,960 bytes, zero added
+  time.Sleep/time.After, git diff --check, and TestTestwaitRatchet: PASS.
+  Largest changed authored code: playbook_golden_test.go, 38,473 bytes.
+
+Decisions: used existing strict hosted recommendation mode to check the role
+token. Compatibility recommendation mode and native behavior are unchanged.
+Native fixtures clear hosted forwarding credentials. Browser locale contexts
+reuse authenticated cookies because the fixture login link is single-use.
+
+Independent code-review-lite over
+98f732ff3f155a19a4f6721de0bc4330493d00e3..f35540b49c7b88568806480583a40f97ff22001a:
+CLEAN, no Critical or Important findings. Full report:
+/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/02f68c26-01-findings.md
+
+Unresolved: none. Omitted: no frontend graph-model fixture edit was needed;
+the real Settings renderer and production backend provide acceptance coverage.
+
 ### Phase 2: Dispatch boundaries route bounded prose leaves to `prose-writer`
 
 Depends on Phase 1 (the role must render). Steps 1–5 apply the Contract
@@ -596,3 +671,46 @@ Verification:
   - the `ops-runner` bullet that §2 relies on for `workdir-write` is
     unchanged
   - the rendered text has no repository-specific paths ((2646))
+
+
+### Result (f35540b49) - 2026-12-06
+
+Applied Contract §2-§5 verbatim to the workflow manual, lead-delegate,
+ordinary/elevated ticket workers, and lead-ship. Bounded reader-facing prose
+uses the new leaf; code and mechanical work retain their existing executor
+and mixed work is split. The ship task block carries Lead steps, and the
+lead resumes the same handler after writing release prose.
+ship-handler.md is byte-unchanged and remains non-delegating.
+
+Verification:
+
+- From agents-plugin-wsflow/, uv run --offline --with pytest python -m pytest
+  tests/test_skill_dispatch_contracts.py: PASS, 15 tests. Default Python
+  lacks pytest; cached uv supplies it.
+- At repository root, python3 -m unittest discover -s agents-plugin-wsflow/tests:
+  PASS, 208 tests with three existing skips.
+- From agents-plugin-tool/, WS_REGEN_HARNESS_WORDING_GOLDEN=1 go test
+  ./internal/mcp -count=1 -run TestHarnessWordingGolden: PASS. Reviewed all
+  three golden diffs: only the approved three-line prose dispatch bullet changes.
+- The combined MCP -race command recorded in Phase 1 passed all required
+  harness wording, print/render goldens, mockup base, spawn idiom and
+  Pi MCP-only contracts.
+- TestPlaybookProseDispatchRendersHostedAndNative checks all five edited
+  playbooks through hosted and native renders, resolves template variables,
+  and rejects repository-specific paths. Python contracts pin mixed-work
+  boundaries, write authority, task-block ordering, unchanged ship-handler,
+  and the return-to-handler sentence.
+- Source diff and independent review confirm every added Contract §2-§5 line
+  matches exactly and the preceding ops-runner authority bullet is unchanged.
+  No additional launch boilerplate was introduced.
+- Package-assets --check, LF/code-size/timer checks, and git diff --check:
+  PASS, as recorded above.
+
+Independent review: CLEAN, same exact base/head range and full report as
+Phase 1. Its fresh-reader audit found the new prose leaf understandable;
+assignment-supplied inputs and the compact included report are intentional
+under approved decision (2651), with no implementation drift.
+
+Decisions: none beyond the approved contract.
+Unresolved: none. Omitted: push, merge, release and worktree release remain
+with the lead, as assigned.
