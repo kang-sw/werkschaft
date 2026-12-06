@@ -7,12 +7,14 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsremote"
+	"github.com/kang-sw/devenv/internal/wswake"
 )
 
 // remoteMailbox is constructed before either producer. Its immutable facade
@@ -296,5 +298,13 @@ func (m *remoteMailbox) MeshPeers(owner string) []wsremote.MeshPeerView {
 	if s := m.store.Load(); s != nil {
 		return s.MeshPeers(owner)
 	}
+	return nil
+}
+
+func (m *remoteMailbox) PostMeshNotice(id, text string) error {
+	if err := (wsmailbox.Paths{}).Store().PostSystem(id, "remote-mesh", text, time.Now()); err != nil {
+		return err
+	}
+	wswake.Mailbox.Wake()
 	return nil
 }

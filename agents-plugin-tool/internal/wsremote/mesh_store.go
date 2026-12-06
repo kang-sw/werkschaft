@@ -17,15 +17,16 @@ type meshAdmission struct {
 	CreatedAt      time.Time
 }
 type meshStore struct {
-	context     MeshContext
-	gate        MeshGate
-	directory   []MeshPeerSession
-	peers       map[string]meshPeer
-	admissions  map[string]meshAdmission
-	outbox      map[int64]MeshOutboxRow
-	hops        map[string]int64
-	signal      chan struct{}
-	maintenance uint64
+	epoch, pauseSeq uint64
+	context         MeshContext
+	gate            MeshGate
+	directory       []MeshPeerSession
+	peers           map[string]meshPeer
+	admissions      map[string]meshAdmission
+	outbox          map[int64]MeshOutboxRow
+	hops            map[string]int64
+	signal          chan struct{}
+	maintenance     uint64
 }
 
 const meshSchema = `
@@ -115,6 +116,9 @@ func (s *Store) restoreMesh() error {
 		s.mesh.outbox[r.Seq] = r
 	}
 	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if err := s.restoreMeshEngine(); err != nil {
 		return err
 	}
 	return s.meshWrite(nil, nil, true)

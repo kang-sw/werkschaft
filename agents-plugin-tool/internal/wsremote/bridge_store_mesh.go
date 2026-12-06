@@ -33,6 +33,7 @@ type MeshPeerDirectory struct {
 	UpdatedAt time.Time
 }
 type bridgeMeshState struct {
+	binding   meshBinding
 	enabled   bool
 	pause     *account.SignedMeshPause
 	pauseRow  bool
@@ -42,6 +43,9 @@ type bridgeMeshState struct {
 
 func (s *BridgeStore) restoreMesh(boundAccountID string) error {
 	s.mesh = bridgeMeshState{cursors: map[string]uint64{}, directory: map[string]MeshPeerDirectory{}}
+	if err := s.restoreMeshBinding(); err != nil {
+		return err
+	}
 	ctx := context.Background()
 	s.reads.Add(1)
 	err := s.conn.QueryRowContext(ctx, "SELECT mesh_enabled FROM bridge_mesh_config WHERE id=1").Scan(&s.mesh.enabled)
@@ -147,6 +151,9 @@ func (s *BridgeStore) HeldMeshPause(boundAccountID string) (account.SignedMeshPa
 // SetHeldMeshPause stores a record already verified by the engine's roster.
 // Replayed or stale generations are no-ops; authentication remains the caller's job.
 func (s *BridgeStore) SetHeldMeshPause(boundAccountID string, pause account.SignedMeshPause) error {
+	return s.setHeldMeshPause(boundAccountID, pause, nil)
+}
+func (s *BridgeStore) setHeldMeshPause(boundAccountID string, pause account.SignedMeshPause, expected *meshBinding) error {
 	if pause.Record.AccountID != boundAccountID {
 		return errors.New("wsremote: mesh pause account mismatch")
 	}
@@ -158,6 +165,9 @@ func (s *BridgeStore) SetHeldMeshPause(boundAccountID string, pause account.Sign
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
+	}
+	if expected != nil && s.mesh.binding != *expected {
+		return meshAccountError("not_member")
 	}
 	if s.mesh.pause != nil && s.mesh.pause.Record.AccountID == boundAccountID && pause.Record.PauseSeq <= s.mesh.pause.Record.PauseSeq {
 		return nil
@@ -185,6 +195,9 @@ func (s *BridgeStore) MeshCursors() map[string]uint64 {
 	return out
 }
 func (s *BridgeStore) AdvanceMeshCursor(srcHostID string, seq uint64) error {
+	return s.advanceMeshCursor(srcHostID, seq, nil)
+}
+func (s *BridgeStore) advanceMeshCursor(srcHostID string, seq uint64, expected *meshBinding) error {
 	if !meshHostPattern.MatchString(srcHostID) {
 		return errors.New("wsremote: invalid mesh cursor host")
 	}
@@ -192,6 +205,9 @@ func (s *BridgeStore) AdvanceMeshCursor(srcHostID string, seq uint64) error {
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
+	}
+	if expected != nil && s.mesh.binding != *expected {
+		return meshAccountError("not_member")
 	}
 	if seq <= s.mesh.cursors[srcHostID] {
 		return nil
@@ -226,6 +242,9 @@ func (s *BridgeStore) MeshPeerDirectories() []MeshPeerDirectory {
 	return out
 }
 func (s *BridgeStore) PutMeshPeerDirectory(peer MeshPeerDirectory) error {
+	return s.putMeshPeerDirectory(peer, nil)
+}
+func (s *BridgeStore) putMeshPeerDirectory(peer MeshPeerDirectory, expected *meshBinding) error {
 	if !meshHostPattern.MatchString(peer.HostID) || !validMeshEntries(peer.Entries) {
 		return errMeshPayload
 	}
@@ -238,6 +257,9 @@ func (s *BridgeStore) PutMeshPeerDirectory(peer MeshPeerDirectory) error {
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
+	}
+	if expected != nil && s.mesh.binding != *expected {
+		return meshAccountError("not_member")
 	}
 	if old, ok := s.mesh.directory[peer.HostID]; ok && old.HostLabel == peer.HostLabel && reflect.DeepEqual(old.Entries, peer.Entries) {
 		return nil
@@ -255,10 +277,16 @@ func (s *BridgeStore) PutMeshPeerDirectory(peer MeshPeerDirectory) error {
 	return nil
 }
 func (s *BridgeStore) DeleteMeshPeerDirectory(hostID string) error {
+	return s.deleteMeshPeerDirectory(hostID, nil)
+}
+func (s *BridgeStore) deleteMeshPeerDirectory(hostID string, expected *meshBinding) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
+	}
+	if expected != nil && s.mesh.binding != *expected {
+		return meshAccountError("not_member")
 	}
 	if _, ok := s.mesh.directory[hostID]; !ok {
 		return nil

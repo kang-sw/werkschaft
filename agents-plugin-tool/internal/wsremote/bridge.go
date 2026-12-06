@@ -37,6 +37,7 @@ type BridgeOptions struct {
 	RetryInitial  time.Duration
 	RetryMax      time.Duration
 	AckTimeout    time.Duration
+	MeshNotice    func(string, string) error
 }
 
 type ServeStatusView struct {
@@ -110,6 +111,7 @@ type Bridge struct {
 	pairing                        *PairingManager
 	deploy                         *CFDeployRunner
 	account                        *AccountManager
+	mesh                           *MeshEngine
 	ctx                            context.Context
 	cancel                         context.CancelFunc
 	done                           chan struct{}
@@ -189,6 +191,7 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	if err := b.initAccount(); err != nil {
 		return nil, err
 	}
+	b.initMesh()
 	return b, nil
 }
 
@@ -226,6 +229,11 @@ func (b *Bridge) Start(ctx context.Context) error {
 	go b.run()
 	b.workers.Add(1)
 	go func() { defer b.workers.Done(); b.account.Run(b.ctx) }()
+	if b.mesh != nil {
+		b.mesh.started.Store(true)
+		b.workers.Add(1)
+		go func() { defer b.workers.Done(); b.mesh.run(b.ctx) }()
+	}
 	return nil
 }
 
@@ -429,7 +437,12 @@ func signalBridge(ch chan struct{}) {
 
 func (b *Bridge) LocalTransport() *LocalDirectTransport { return b.local }
 func (b *Bridge) NotifyLocalAttached()                  { signalBridge(b.localWake) }
-func (b *Bridge) NotifyDirectoryChanged()               { signalBridge(b.directoryWake) }
+func (b *Bridge) NotifyDirectoryChanged() {
+	signalBridge(b.directoryWake)
+	if b.mesh != nil {
+		signalBridge(b.mesh.wake)
+	}
+}
 func (b *Bridge) NotifyTurnState(replyID, turnState string) {
 	if turnState != "busy" && turnState != "idle" && turnState != "stopped" {
 		return

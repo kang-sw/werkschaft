@@ -37,6 +37,9 @@ func accountErrorCode(err error) string {
 	}
 	var e *account.Error
 	if errors.As(err, &e) {
+		if e.Code == "stale_pause" || e.Code == "relay_unavailable" {
+			return e.Code
+		}
 		if e.Code == "move_not_available" {
 			return e.Code
 		}

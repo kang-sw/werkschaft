@@ -208,6 +208,9 @@ func (s *BridgeStore) saveAccount(a accountStored, serve *ServeConfig) error {
 		return errors.New("wsremote: invalid account state")
 	}
 	if err = s.delta(func(tx *sql.Tx) error {
+		if err := s.writeMeshBinding(tx, a); err != nil {
+			return err
+		}
 		if _, e := tx.Exec("INSERT INTO bridge_account VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET value=excluded.value", string(raw)); e != nil {
 			return e
 		}
@@ -247,6 +250,7 @@ func (s *BridgeStore) saveAccount(a accountStored, serve *ServeConfig) error {
 	}); err != nil {
 		return err
 	}
+	s.publishMeshBinding(a)
 	s.account = cloneAccountState(a)
 	s.serve = c
 	return nil

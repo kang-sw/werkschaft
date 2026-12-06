@@ -360,6 +360,8 @@ the sender label `remote-mesh`, followed by a wake.
     notice with reason `peer_unavailable`.
   - On `mesh_paused`, the pause path applies.
 - **Pause.**
+  - A discard transition transiently closes the gate at the new generation
+    before persisting and discarding; notices precede reopening on a resume.
   - The engine holds the highest verified pause record, persisted.
   - `mesh_paused` and `mesh_resumed` frames, and
     `GET /v1/account/mesh-pause` at startup, are verified with the client
@@ -370,7 +372,7 @@ the sender label `remote-mesh`, followed by a wake.
     affected session.
   - **Missed transitions.** Applying any record whose `pause_seq` is above
     the held value + 1 also discards every outbox row, and posts the same
-    notice before the gate state changes. Such a gap means at least one
+    notice before the gate reopens. Such a gap means at least one
     record, possibly a pause, was missed while disconnected.
     - Example: a sender is offline across a pause and a resume, and its
       `accepted` was lost. It reconnects, receives only the resume, and
@@ -392,6 +394,11 @@ the sender label `remote-mesh`, followed by a wake.
   stops and clears its state; this covers Leave, forced Leave, and a bound
   account_id or relay_url that differs. A same-account leave and rejoin is
   handled the same way.
+  - An additive binding epoch changes in the account transaction on membership,
+    account ID or relay URL transitions, clearing bridge mesh state while
+    retaining the host preference. The mailbox records its last applied epoch
+    only after discarding old outbox rows and posting notices; a restart between
+    these commits repeats an empty discard before connecting.
   - Cleared in one bridge-store transaction: `bridge_mesh_pause`,
     `bridge_mesh_cursors` and `bridge_mesh_directory`.
   - The Store's mesh directory is emptied.
