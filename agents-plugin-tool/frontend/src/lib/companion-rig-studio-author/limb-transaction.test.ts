@@ -188,3 +188,35 @@ test("overlapping own weighted tracks prefer the Wave 1 active cue, otherwise la
   const sample = sampleTrack(own.source.tracks[0]!, context.host);
   assert.equal(sample?.kind, "ik"); if (sample?.kind === "ik") assert.deepEqual(chosen.position, sample.point);
 });
+
+
+test("mixed own-cue retarget survives opposite transient arm conversion exactly", async () => {
+  for (const palmBinding of [false, true]) {
+    const f = await limbFixture([["ik", "hand_l", ["rel", "hips", .65, .4, .15], {
+      dur: 0, pole: ["rel", "hips", .4, .25, .25],
+      palm_index: ["rel", "hips", .7, .4, .2], palm_little: ["rel", "hips", .7, .4, .1],
+    }]]);
+    f.workspace.selectGizmoTarget!("ik");
+    f.limbs.setAutoClavicle(true);
+    const original = structuredClone(f.overlay().steps.find(s => s[0] === "ik"));
+    for (const id of ["wrist:left", "elbow:left", "palm:left", "wrist:right"] as const)
+      assert.equal(f.limbs.begin(id), true);
+    f.limbs.move("wrist:left", { position: [.73, 1.5, .18] });
+    f.limbs.move("elbow:left", { position: [.4, 1.3, .3] });
+    f.limbs.move("palm:left", { rotation: eulerXYZ([15, 20, 10]) });
+    f.limbs.move("wrist:right", { position: [-.7, 1.55, .2] });
+    f.limbs.end(true);
+    const preview = structuredClone(f.overlay().steps.find(s => s[0] === "ik"));
+    assert.notDeepEqual(preview, original);
+    assert.ok(bones(f.overlay().steps).some(name => arm("right").includes(name)));
+    assert.equal(f.limbs.commitAsIKCue("right", { palmBinding }), true);
+    assert.equal(json(f.overlay().steps.find(s => s[0] === "ik" && s[1] === "hand_l")), json(preview));
+    assert.equal(f.overlay().steps.filter(s => s[0] === "ik" && s[1] === "hand_r").length, 1);
+    assert.ok(bones(f.overlay().steps).every(name => ![...arm("right"), "rightShoulder"].includes(name)));
+    validateClipV2(json(f.overlay()));
+    const doc = structuredClone(f.overlay()), pose = f.pose();
+    f.workspace.commitDraftPose!();
+    assert.equal(json(f.item.clip), json(doc));
+    nearPose(pose, f.playbackPose(doc));
+  }
+});
