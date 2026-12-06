@@ -172,3 +172,42 @@ for (const activeTab of ["calibration", "sm"] as const) for (const earlyChoice o
     assert.equal(drawer.dataset.drawerMode, "timeline-v2", "hydration only applies once");
   });
 }
+
+for (const [suffix, bootTab, expected] of [
+  ["#tab=sm", "", "sm"],
+  ["#tab=calibration", "", "calibration"],
+  ["?tab=sm", "sm", "sm"],
+  ["?tab=calibration#tab=sm", "calibration", "sm"],
+  ["?tab=bogus", "", "timeline"],
+  ["#tab=bogus", "", "timeline"],
+  ["?tab=sm#tab=bogus", "sm", "timeline"],
+  ["?tab=simulator", "sm", "sm"],
+  ["#tab=SM", "", "sm"],
+] as const) {
+  test("URL tab precedence and early persistence: " + suffix, () => {
+    const storage = memory();
+    saveLayout(() => storage, { ...sample, activeTab: "timeline" });
+    const view = Object.assign(new EventTarget(), {
+      innerWidth: 1200, localStorage: storage,
+      location: { href: "https://studio.test/companion/studio" + suffix },
+    });
+    const drawer = { dataset: { drawerMode: "timeline-v2" }, classList: { contains: () => false } };
+    let savedClicks = 0;
+    const doc = {
+      defaultView: view,
+      getElementById: (id: string) => id === "studioDrawer" ? drawer : null,
+      querySelector: () => ({ click() { savedClicks++; drawer.dataset.drawerMode = "timeline-v2"; } }),
+    } as unknown as Document;
+    // bootTab is already normalized by the server, exactly as workspace.pack receives it.
+    const mounted = mountStudioLayout(doc, bootTab);
+    view.dispatchEvent(new Event("pagehide"));
+    assert.equal(readLayout(() => storage, 1200)?.activeTab, expected);
+    // Delayed pack applies resolveInitialTab before it calls restoreTab.
+    drawer.dataset.drawerMode = expected === "timeline" ? "timeline-v2" : expected;
+    mounted.restoreTab();
+    assert.equal(savedClicks, expected === "timeline" ? 1 : 0);
+    assert.equal(drawer.dataset.drawerMode, expected === "timeline" ? "timeline-v2" : expected);
+    view.dispatchEvent(new Event("pagehide"));
+    assert.equal(readLayout(() => storage, 1200)?.activeTab, expected);
+  });
+}

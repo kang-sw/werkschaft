@@ -1,3 +1,4 @@
+import { resolveInitialTab } from "./pack-sync.ts";
 import { BACKDROP_ORDER, studioBackdrop } from "./backdrop.ts";
 import type { BackgroundId } from "./backdrop.ts";
 
@@ -42,7 +43,7 @@ export function saveLayout(storage: () => StoragePort, layout: StudioLayout): vo
 }
 
 /** Reads existing UI state; restores through controls so rendering state stays authoritative. */
-export function mountStudioLayout(doc: Document = document) {
+export function mountStudioLayout(doc: Document = document, bootTab?: string) {
   const view = doc.defaultView;
   if (!view) return { restoreTab() {} };
   const storage = () => view.localStorage;
@@ -68,7 +69,10 @@ export function mountStudioLayout(doc: Document = document) {
   }
   // Model loading may delay pack/tab hydration indefinitely. Early chrome saves
   // and pagehide must retain the saved tab until hydration or an explicit choice.
-  let pendingTab = saved?.activeTab;
+  // Use the same server-normalized query token and fragment parser as pack().
+  const initialTab = resolveInitialTab(bootTab, new URL(view.location.href).hash);
+  const explicitTab = initialTab === "timeline" || initialTab === "calibration" || initialTab === "sm" ? initialTab : undefined;
+  let pendingTab = explicitTab ?? saved?.activeTab;
   let tabRestored = false;
   let last = "";
   const persist = () => {
@@ -109,7 +113,7 @@ export function mountStudioLayout(doc: Document = document) {
   return { restoreTab() {
     if (tabRestored) return;
     tabRestored = true;
-    if (saved && !new URL(view.location.href).searchParams.has("tab")) doc.querySelector<HTMLElement>('[data-drawer-tab="' + saved.activeTab + '"]')?.click();
+    if (saved && !explicitTab) doc.querySelector<HTMLElement>('[data-drawer-tab="' + saved.activeTab + '"]')?.click();
     pendingTab = undefined;
     persist();
   } };

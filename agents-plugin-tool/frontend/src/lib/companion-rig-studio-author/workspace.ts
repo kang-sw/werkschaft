@@ -699,7 +699,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   });
 
   mountStudioChatPane();
-  const layout = mountStudioLayout();
+  const layout = mountStudioLayout(document, state.boot.initialTab);
 
   return {
     pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,
