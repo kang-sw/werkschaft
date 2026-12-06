@@ -306,3 +306,51 @@ Depends on Phase 2 landing. Adds an explicit opt-in configuration switch to disa
    - Recorded live probe of the installed Claude and Pi tool lists with the flag ON (Decision 14), naming the verified versions.
    - MCP projection tests verifying `fs.read`/`fs.grep`/`fs.list`/`fs.glob` appear in direct `tools/list` when cutover is ON and stay `ws/do` + `ws/doc` only when OFF.
    - Config registry, manifest, and `wsi18n` 11-locale consistency tests (`go test ./internal/wsi18n/... ./internal/mcp/... ./internal/wsagent/... ./internal/wsdashboard/...`) plus `GOOS=windows go vet ./...`.
+
+### Result (472a5bbf4) - 2026-12-06
+
+Landed in `bf38e3b21..472a5bbf4` (two commits):
+
+- `0136f0f3b`, configuration surface (Decision 9, T0): `wsconfig.ItemFSNativeToolRemoval` (`fs.native_tool_removal`) sits beside `ItemExecNativeToolRemoval`. It has global scope with the bare key, `.all`, and the `claude` / `codex` / `pi` / `pi-rpc` / `agy` / `werk` buckets. The `internal/mcp/config_registry.go` entry is default off; its help text names the removed tools, requires a verified harness version, and says that Codex, AGY, and Werk are unaffected. The change also covers `server_config.go`, the portable category in `wsconfigservice/transfer_portability.go`, the dashboard settings catalog, all 11 `wsi18n` tables, and the `scope_more_test.go` / `config_transfer_audit_test.go` pins.
+- `472a5bbf4`, harness wiring (Decisions 11, 14):
+  - `BackendRegistration.FSCutover *FSCutoverSupport{Since, Tools}` is registered only for `claude` (`Since: "2.1.337"`, `Read,Write,Edit,Grep,Glob,MultiEdit`) and `pi-rpc` (`Since: "1.5.2"`, `read,edit,write,grep,find,ls`). Codex, AGY, Werk, and legacy Pi stay nil.
+  - `internal/wsagent/fs_cutover.go` `fsCutoverFor` requires, in order:
+    - the switch on (bucket → `all` → bare; unset, invalid, or unreadable config means off, read at process start);
+    - the version and launch-binary gate, now shared with exec cutover through `cutoverVersionFor`;
+    - a trusted ws-mcp token binding;
+    - not Rig Studio;
+    - a resolved launch permission level;
+    - for workers, an allowlist holding `fs.read` / `fs.grep` / `fs.list` / `fs.glob`, plus `fs.edit` / `fs.write` when write-capable;
+    - for write-capable launches, an admitted daemon write path (`Lifecycle.FileWriteTools` and a bound `FileWriteSession` admitting a write level).
+  - Launch: `decideFSCutover` runs on first start for leads and workers. The worker's `bindMCPFileWrites` moves ahead of it so the decision sees the binding. `StartSpec.FSCutover` feeds:
+    - Claude `claudeRemovedTools` → `--disallowedTools`, also filtered out of the worker `--tools` bases and `claudeAllowedRules`, so `checkClaudeInit` expects the same removed set and sees no capability mismatch;
+    - Pi `--exclude-tools`, joined with exec cutover's `bash` into one comma list (read-only `-nbt` is unchanged).
+  - Projection reuses Phase 2's immutable `NativeReadsRemovedHolder` launch fact: `nativeReadsRemovedForStart` is `FSCutover || read-only native-read removal`. Rejoin restores `FSCutover` only from the matching holder (`rejoinFSCutover`), never from live permission or a new flag build.
+
+Live probes (Decision 14), recorded before wiring:
+- `internal/wsagent/testdata/claude-2.1.337-native-fs-tools.jsonl`: four Claude Code 2.1.337 `system/init` tool lists, one per combination of FS removal off/on and exec removal off/on.
+  - Runs used an empty temp cwd, `--setting-sources "" --strict-mcp-config`, and one trivial haiku prompt each, because `initialize` alone emits no init. Each PID was stopped after init.
+  - FS removal drops `Edit,Read,Write`. Exec-only removal adds `Glob,Grep`, and the combined run lists neither, so all six names are removed together. `MultiEdit` is unknown to 2.1.337 and accepted by the denylist.
+- `internal/wsagent/testdata/pi-1.5.2-native-fs-tools.jsonl`: six Pi 1.5.2 RPC `session_start` `getActiveTools` rows, captured by a temporary probe extension with no model request.
+  - Native: `[read,bash,edit,write]`. FS exclusion leaves `[bash]`; combined exclusion leaves `[]`.
+  - Optional `grep,find,ls`, explicitly enabled, are also removed by the exclusion.
+- Both fixtures hold only tool names, versions, and the command lines, and are pinned by `TestFSCutoverProbeFixtures`. No older version floor is claimed.
+
+Decisions:
+- No `agents-plugin-wsflow/*config-manifest.json` change: the core registry owns the key, and no plugin manifest declares an `exec.native_tool_removal` sibling. Its only mention is inside the `claude.exec_cutover_enabled` description.
+- A worker integration fixture first failed closed on an unresolved launch authority. That was correct production behavior. The fixture now uses the existing production `writeGenericPermissionSelection` after Create and before Send; no production guard was relaxed and no test-only API added. A separate case asserts that an unresolved worker gets no cutover and no daemon write authority.
+- Pi read-only launches keep `-nbt` (all built-ins off), so the FS removal does not change their flags.
+- Compatibility: `FSCutoverSupport`, `StartSpec.FSCutover`, and the config key are T0 additive. No new persisted record field; the existing `native_reads_removed_holder_id` carries the fact.
+
+Verification:
+- New tests `TestFSCutoverAdapterFlagsAndWorkerInit`, `TestFSCutoverSwitchAndSafetyGates`, `TestFSCutoverLeadLaunchFactAndRejoin`, and `TestFSCutoverWorkerLaunchUsesBoundReplacement` cover:
+  - Claude and Pi flags off/on × exec off/on, Rig Studio kept, and the worker init check accepting the removal while rejecting a retained `Read`;
+  - switch precedence, the `pi-rpc` bucket, and invalid or unreadable config;
+  - unknown, older, or changed-binary versions, an untrusted binding, and a worker lacking a replacement, each keeping native tools;
+  - unregistered backends staying unaffected;
+  - lead launch fact and rejoin.
+- `internal/mcp/fs_projection_test.go` adds Claude and Pi FS-cutover leads and workers: reads are direct when removed and stay `ws/do` + `ws/doc` only otherwise, and a lead lowering keeps the projection.
+- P3-A: `go test` over `internal/wsconfig/...`, `internal/wsi18n/...`, `internal/wsdashboard/...`, and the transfer tests pass. Build and asset parity pass.
+- P3-B: `env -u WS_MCP_NAMESPACE go test -short -count=1 -timeout 25m ./internal/wsagent/ ./internal/mcp/ ./cmd/ws-mcp/ ./internal/wsconfig/...`. `cmd/ws-mcp` and `wsconfig` pass. `wsagent` and `mcp` fail only the pre-existing `TestCommonCodeHasNoHarnessNameBranch` (`plan_usage_insights.go`), `TestPermissionAttachAdmissionAdvisories`, and `TestConfigRegisteredAgentProfile*`.
+- `TestIntakeStopsWithinRecheckOfARemovedKey` hit one TempDir cleanup failure during P3-A and passed in isolation.
+- `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...`: pass. `go build ./...` and `git diff --check`: pass.
