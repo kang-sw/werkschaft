@@ -46,7 +46,7 @@ func (s closedSummary) record() Record {
 		Model: st.Model, Provider: st.Provider, Effort: st.Effort, WSKey: s.wsKey,
 		CompanionRole: s.companionRole, HolderID: s.holderID, HostPID: s.hostPID,
 		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly,
-		ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
+		ComputerUseAccess: st.ComputerUseAccess, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
 		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
 		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActiveMs: st.ActiveMs,
 		AccountSlotID: st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness}

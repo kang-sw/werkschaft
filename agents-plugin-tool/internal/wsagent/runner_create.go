@@ -76,6 +76,8 @@ type LeadOptions struct {
 	AccountSlotID string
 	// ConvHistoryAccess opts the new lead into conv.* MCP tools. Additive T0.
 	ConvHistoryAccess bool
+	// ComputerUseAccess opts only a new top-level lead into desktop control.
+	ComputerUseAccess bool
 	ExtChatAccess     []string
 	// WhiteboardFirst initializes the new lead's sticky WhiteboardOnly state at
 	// creation so pre-chat wake turns run in whiteboard-only mode. Nil
@@ -365,11 +367,13 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		rec.WhiteboardOnly = lead.WhiteboardFirst == nil || *lead.WhiteboardFirst
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
+		rec.ComputerUseAccess = rec.Parent == nil && lead.ComputerUseAccess
 		rec.DashboardControlAccess = lead.DashboardControlAccess
 		if lead.CompanionRole != "" {
 			rec.Listed = false
 			rec.WhiteboardOnly = false
 			rec.ConvHistoryAccess = false
+			rec.ComputerUseAccess = false
 			rec.DashboardControlAccess = false
 			rec.CompanionRole = lead.CompanionRole
 			rec.CompanionSystemPrompt = lead.CompanionSystemPrompt
@@ -488,6 +492,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	unlockBound()
 	if spawn != nil {
 		return r.spawned(c, spawn.Prompt)
+	}
+	if rec.ComputerUseAccess {
+		r.prepareComputerUse()
 	}
 	return c.state(), nil
 }

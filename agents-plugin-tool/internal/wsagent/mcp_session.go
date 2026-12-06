@@ -118,6 +118,7 @@ type mcpToken struct {
 	nativeReadsRemoved     bool
 	extChatAccess          []string
 	convHistoryAccess      bool
+	computerUseAccess      bool
 	dashboardControlAccess bool
 	fileWrites             *wsfs.FileWriteSession
 	recordExecLaunch       func(context.Context, execjob.ModelLaunch) (bool, error)
@@ -744,6 +745,7 @@ func (r *Runner) resolveMCPTokenContext(ctx context.Context, token string, conne
 	hello.NativeReadsRemoved = t.nativeReadsRemoved
 	hello.ExtChatAccess = slices.Clone(t.extChatAccess)
 	hello.ConvHistoryAccess = t.convHistoryAccess
+	hello.ComputerUseAccess = t.computerUseAccess
 	hello.DashboardControlAccess = t.dashboardControlAccess
 	hello.FileWrites = t.fileWrites
 	hello.RecordExecLaunch = t.recordExecLaunch
@@ -921,6 +923,7 @@ func mcpSessionEnv(env []string, session *MCPSession) []string {
 // forgetMCP clears the record's ws-mcp session (Record.MCPToken).
 func (rec *Record) forgetMCP() {
 	rec.MCPExtChatAccess = nil
+	rec.MCPComputerUseAccess = false
 	rec.MCPToken, rec.MCPURL, rec.MCPEnv, rec.MCPHolder, rec.MCPConvHistoryAccess, rec.MCPDashboardControl = "", "", nil, "", false, false
 	rec.MCPToolset = ""
 }

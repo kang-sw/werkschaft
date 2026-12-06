@@ -1,10 +1,19 @@
 package wsagent
 
-import "github.com/kang-sw/devenv/internal/wsinbox"
+import (
+	"fmt"
+
+	"github.com/kang-sw/devenv/internal/wsinbox"
+)
 
 // finishClose is the rest of a close, once the conversation is marked
 // closed. It runs in the loop.
 func (c *conv) finishClose() {
+	if c.rec.Lead && c.rec.Parent == nil {
+		if err := c.r.computerUse.CloseConversation(c.rec.ReplyID, c.r.opts.Dir); err != nil {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: computer use cleanup: %v\n", c.rec.ReplyID, err)
+		}
+	}
 	c.r.cascadeGrantsLater(c.rec.ReplyID)
 	if c.rec.Lead && c.rec.Parent == nil && !c.replaying && c.r.opts.OnLeadClosed != nil {
 		c.r.opts.OnLeadClosed(c.rec.ReplyID)
