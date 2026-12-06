@@ -1,0 +1,237 @@
+{
+  "version": "v0.55.2",
+  "date": "2026-12-06",
+  "locales": {
+    "en": {
+      "subtitle": "Grounded Insights reports, skeletal trace captures, and meeting minutes",
+      "items": [
+        {"category": "new", "title": "Insights reports", "body": "Generate grounded editorial reports from your workspace, then read them in a sandboxed viewer from the Insights gallery."},
+        {"category": "new", "title": "Meeting minutes", "body": "Record diarized meetings that stay in memory and feed hosted leads, with a recording indicator on desktop."},
+        {"category": "new", "title": "Skeletal trace captures", "body": "Rig Studio captures skeletal traces, multiframe contact sheets, and four-view attachments in chat."},
+        {"category": "new", "title": "Scoped child capabilities", "body": "Grant child agents scoped capabilities that the daemon enforces live and keeps across restarts."},
+        {"category": "new", "title": "180-day retention", "body": "Sessions are kept for 180 days by default, and daily usage rolls up by project."},
+        {"category": "improved", "title": "Single-row Rig Studio toolbar", "body": "Rig Studio uses one toolbar row with a shared popover layer and a cleaner timeline."},
+        {"category": "improved", "title": "One harness selector", "body": "The composer, Tracker, and session composers share one harness and model selector."},
+        {"category": "improved", "title": "Companion sky and weather", "body": "The Companion shares compact sky and weather lighting, with steadier arm motion."},
+        {"category": "improved", "title": "Subagents by default", "body": "Leads prefer subagents for delegated work, and delegation guidance is clearer."},
+        {"category": "improved", "title": "Rig Studio direct manipulation", "body": "Rig Studio gains unified selection, rotation and translation gizmos, a pole handle, and cleaner Esc behavior. Layout, view and backdrop persist between sessions."},
+        {"category": "improved", "title": "Richer Companion scenery", "body": "Sky and scenery render through one unified buffer with organic cirrus clouds, and the Companion Brain shows three-phase activity with a steadier watermark."},
+        {"category": "improved", "title": "Leaner doc lookups", "body": "The ws/doc tool returns the same documentation in 32-38% less text."},
+        {"category": "fixed", "title": "Fullscreen panels stay put", "body": "Whiteboard panels keep their fullscreen state across new versions, and selection actions stay above them."},
+        {"category": "fixed", "title": "Protected paths stay private", "body": "Protected paths no longer reveal their existence through symlinks, aliases, or credential links."},
+        {"category": "fixed", "title": "Reconnects and sign-ins hold", "body": "Idle hosted leads and half-open browser sockets recover, and Claude default-slot sign-ins are kept."},
+        {"category": "fixed", "title": "Accurate open asks", "body": "The session rail no longer counts answered or held inbox items as open asks."}
+      ]
+    },
+    "de": {
+      "subtitle": "Fundierte Insights-Berichte, Skelett-Trace-Aufnahmen und Besprechungsprotokolle",
+      "items": [
+        {"category": "new", "title": "Insights-Berichte", "body": "Erstelle fundierte redaktionelle Berichte aus deinem Arbeitsbereich und lies sie in einer abgeschirmten Ansicht in der Insights-Galerie."},
+        {"category": "new", "title": "Besprechungsprotokolle", "body": "Zeichne Besprechungen mit Sprecherzuordnung auf, die nur im Speicher bleiben und gehostete Leads speisen, mit Aufnahmeanzeige auf dem Desktop."},
+        {"category": "new", "title": "Skelett-Trace-Aufnahmen", "body": "Rig Studio erfasst Skelett-Traces, Multiframe-Kontaktbögen und Vier-Ansicht-Anhänge direkt im Chat."},
+        {"category": "new", "title": "Abgegrenzte Kind-Berechtigungen", "body": "Gewähre Kind-Agenten abgegrenzte Berechtigungen, die der Daemon live durchsetzt und über Neustarts hinweg beibehält."},
+        {"category": "new", "title": "180 Tage Aufbewahrung", "body": "Sitzungen werden standardmäßig 180 Tage aufbewahrt, und die tägliche Nutzung wird nach Projekt zusammengefasst."},
+        {"category": "improved", "title": "Einzeilige Rig-Studio-Leiste", "body": "Rig Studio nutzt eine einzige Werkzeugzeile mit gemeinsamer Popover-Ebene und einer übersichtlicheren Zeitleiste."},
+        {"category": "improved", "title": "Ein Harness-Auswahlmenü", "body": "Eingabefeld, Tracker und Sitzungseingaben teilen sich eine Harness- und Modellauswahl."},
+        {"category": "improved", "title": "Himmel und Wetter des Companion", "body": "Der Companion nutzt kompakte Himmels- und Wetterbeleuchtung sowie ruhigere Armbewegungen."},
+        {"category": "improved", "title": "Standardmäßig Subagenten", "body": "Leads bevorzugen Subagenten für delegierte Aufgaben, und die Delegationshinweise sind klarer."},
+        {"category": "improved", "title": "Direkte Bearbeitung in Rig Studio", "body": "Rig Studio bietet einheitliche Auswahl, Rotations- und Verschiebe-Gizmos, einen Pol-Griff und saubereres Esc-Verhalten. Layout, Ansicht und Hintergrund bleiben zwischen Sitzungen erhalten."},
+        {"category": "improved", "title": "Reichhaltigere Companion-Kulisse", "body": "Himmel und Kulisse werden über einen einheitlichen Puffer mit organischen Cirruswolken gerendert, und das Companion-Gehirn zeigt dreiphasige Aktivität mit stabilerem Wasserstand."},
+        {"category": "improved", "title": "Schlankere Doku-Abfragen", "body": "Das Tool ws/doc liefert dieselbe Dokumentation mit 32–38 % weniger Text."},
+        {"category": "fixed", "title": "Vollbildpanels bleiben stabil", "body": "Whiteboard-Panels behalten ihren Vollbildzustand bei neuen Versionen, und Auswahlaktionen bleiben darüber."},
+        {"category": "fixed", "title": "Geschützte Pfade bleiben privat", "body": "Geschützte Pfade verraten ihre Existenz nicht mehr über Symlinks, Aliasse oder Zugangsdaten-Links."},
+        {"category": "fixed", "title": "Verbindungen und Anmeldungen halten", "body": "Inaktive gehostete Leads und halb offene Browser-Sockets erholen sich, und Claude-Standardslot-Anmeldungen bleiben erhalten."},
+        {"category": "fixed", "title": "Korrekte offene Anfragen", "body": "Die Sitzungsleiste zählt beantwortete oder zurückgestellte Posteingangseinträge nicht mehr als offene Anfragen."}
+      ]
+    },
+    "es": {
+      "subtitle": "Informes de Insights fundamentados, capturas de trazas esqueléticas y actas de reuniones",
+      "items": [
+        {"category": "new", "title": "Informes de Insights", "body": "Genera informes editoriales fundamentados a partir de tu espacio de trabajo y léelos en un visor aislado desde la galería de Insights."},
+        {"category": "new", "title": "Actas de reuniones", "body": "Registra reuniones con identificación de hablantes que solo se guardan en memoria y alimentan a los leads alojados, con indicador de grabación en el escritorio."},
+        {"category": "new", "title": "Capturas de trazas esqueléticas", "body": "Rig Studio captura trazas esqueléticas, hojas de contacto multicuadro y adjuntos de cuatro vistas en el chat."},
+        {"category": "new", "title": "Capacidades secundarias acotadas", "body": "Concede a los agentes hijos capacidades acotadas que el daemon aplica en vivo y mantiene tras los reinicios."},
+        {"category": "new", "title": "Retención de 180 días", "body": "Las sesiones se conservan 180 días de forma predeterminada, y el uso diario se agrupa por proyecto."},
+        {"category": "improved", "title": "Barra de Rig Studio en una fila", "body": "Rig Studio usa una sola fila de herramientas con una capa de ventanas emergentes compartida y una línea de tiempo más limpia."},
+        {"category": "improved", "title": "Un único selector de arnés", "body": "El compositor, Tracker y los compositores de sesión comparten un mismo selector de arnés y modelo."},
+        {"category": "improved", "title": "Cielo y clima del compañero", "body": "El compañero comparte iluminación compacta de cielo y clima, con movimientos de brazo más estables."},
+        {"category": "improved", "title": "Subagentes por defecto", "body": "Los leads prefieren subagentes para el trabajo delegado, y las indicaciones de delegación son más claras."},
+        {"category": "improved", "title": "Manipulación directa en Rig Studio", "body": "Rig Studio incorpora selección unificada, gizmos de rotación y traslación, un control de polo y un comportamiento de Esc más limpio. El diseño, la vista y el fondo se conservan entre sesiones."},
+        {"category": "improved", "title": "Escenario del compañero más rico", "body": "El cielo y el escenario se renderizan en un único búfer con cirros orgánicos, y el cerebro del compañero muestra actividad en tres fases con una marca de agua más estable."},
+        {"category": "improved", "title": "Consultas de documentación más ligeras", "body": "La herramienta ws/doc devuelve la misma documentación con entre un 32 % y un 38 % menos de texto."},
+        {"category": "fixed", "title": "Los paneles a pantalla completa se mantienen", "body": "Los paneles de la pizarra conservan su estado de pantalla completa al añadir versiones, y las acciones de selección quedan por encima."},
+        {"category": "fixed", "title": "Las rutas protegidas siguen privadas", "body": "Las rutas protegidas ya no revelan su existencia mediante enlaces simbólicos, alias o enlaces de credenciales."},
+        {"category": "fixed", "title": "Reconexiones e inicios de sesión estables", "body": "Los leads alojados inactivos y los sockets semiabiertos del navegador se recuperan, y se conservan los inicios de sesión del slot predeterminado de Claude."},
+        {"category": "fixed", "title": "Solicitudes abiertas precisas", "body": "La barra de sesiones ya no cuenta como abiertas las solicitudes del buzón ya respondidas o en espera."}
+      ]
+    },
+    "fr": {
+      "subtitle": "Rapports Insights fondés, captures de traces squelettiques et comptes rendus de réunions",
+      "items": [
+        {"category": "new", "title": "Rapports Insights", "body": "Générez des rapports éditoriaux fondés sur votre espace de travail et consultez-les dans une visionneuse isolée depuis la galerie Insights."},
+        {"category": "new", "title": "Comptes rendus de réunion", "body": "Enregistrez des réunions avec identification des intervenants, conservées en mémoire et transmises aux leads hébergés, avec un indicateur d'enregistrement sur le bureau."},
+        {"category": "new", "title": "Captures de traces squelettiques", "body": "Rig Studio capture des traces squelettiques, des planches de contact multi-images et des pièces jointes à quatre vues dans le chat."},
+        {"category": "new", "title": "Capacités enfant délimitées", "body": "Accordez aux agents enfants des capacités délimitées, appliquées en direct par le démon et conservées après redémarrage."},
+        {"category": "new", "title": "Conservation de 180 jours", "body": "Les sessions sont conservées 180 jours par défaut, et l'usage quotidien est agrégé par projet."},
+        {"category": "improved", "title": "Barre Rig Studio sur une seule ligne", "body": "Rig Studio utilise une seule ligne d'outils avec une couche de popovers partagée et une chronologie plus épurée."},
+        {"category": "improved", "title": "Un seul sélecteur de harnais", "body": "Le compositeur, Tracker et les compositeurs de session partagent un même sélecteur de harnais et de modèle."},
+        {"category": "improved", "title": "Ciel et météo du compagnon", "body": "Le compagnon partage un éclairage compact du ciel et de la météo, avec des mouvements de bras plus stables."},
+        {"category": "improved", "title": "Sous-agents par défaut", "body": "Les leads privilégient les sous-agents pour le travail délégué, et les consignes de délégation sont plus claires."},
+        {"category": "improved", "title": "Manipulation directe dans Rig Studio", "body": "Rig Studio gagne une sélection unifiée, des manipulateurs de rotation et de translation, une poignée de pôle et un comportement d'Échap plus net. La mise en page, la vue et l'arrière-plan persistent entre les sessions."},
+        {"category": "improved", "title": "Décor du compagnon plus riche", "body": "Le ciel et le décor passent par un tampon unifié avec des cirrus organiques, et le cerveau du compagnon affiche une activité en trois phases avec un repère plus stable."},
+        {"category": "improved", "title": "Consultations de documentation plus légères", "body": "L'outil ws/doc renvoie la même documentation avec 32 à 38 % de texte en moins."},
+        {"category": "fixed", "title": "Les panneaux plein écran restent en place", "body": "Les panneaux du tableau blanc conservent leur plein écran lors des nouvelles versions, et les actions de sélection restent au-dessus."},
+        {"category": "fixed", "title": "Les chemins protégés restent privés", "body": "Les chemins protégés ne révèlent plus leur existence via les liens symboliques, les alias ou les liens d'identifiants."},
+        {"category": "fixed", "title": "Reconnexions et connexions stables", "body": "Les leads hébergés inactifs et les sockets semi-ouverts du navigateur se rétablissent, et les connexions du slot Claude par défaut sont conservées."},
+        {"category": "fixed", "title": "Demandes ouvertes exactes", "body": "La barre de sessions ne compte plus comme ouvertes les demandes de la boîte de réception déjà traitées ou mises en attente."}
+      ]
+    },
+    "it": {
+      "subtitle": "Report Insights fondati, catture di tracce scheletriche e verbali delle riunioni",
+      "items": [
+        {"category": "new", "title": "Report Insights", "body": "Genera report editoriali basati sul tuo spazio di lavoro e leggili in un visualizzatore isolato dalla galleria Insights."},
+        {"category": "new", "title": "Verbali delle riunioni", "body": "Registra riunioni con identificazione dei relatori, conservate solo in memoria e inviate ai lead ospitati, con indicatore di registrazione sul desktop."},
+        {"category": "new", "title": "Catture di tracce scheletriche", "body": "Rig Studio cattura tracce scheletriche, fogli di contatto multi-fotogramma e allegati a quattro viste direttamente in chat."},
+        {"category": "new", "title": "Capacità figlie con ambito", "body": "Concedi agli agenti figli capacità con ambito, applicate in tempo reale dal daemon e mantenute dopo i riavvii."},
+        {"category": "new", "title": "Conservazione di 180 giorni", "body": "Le sessioni vengono conservate per 180 giorni per impostazione predefinita e l'uso giornaliero viene riepilogato per progetto."},
+        {"category": "improved", "title": "Barra degli strumenti di Rig Studio su una riga", "body": "Rig Studio usa un'unica riga di strumenti con un livello di popover condiviso e una timeline più ordinata."},
+        {"category": "improved", "title": "Un solo selettore di harness", "body": "Il compositore, Tracker e i compositori di sessione condividono un unico selettore di harness e modello."},
+        {"category": "improved", "title": "Cielo e meteo del companion", "body": "Il companion condivide un'illuminazione compatta di cielo e meteo, con movimenti del braccio più stabili."},
+        {"category": "improved", "title": "Sottoagenti per impostazione predefinita", "body": "I lead preferiscono i sottoagenti per il lavoro delegato e le indicazioni di delega sono più chiare."},
+        {"category": "improved", "title": "Manipolazione diretta in Rig Studio", "body": "Rig Studio aggiunge selezione unificata, gizmo di rotazione e traslazione, una maniglia del polo e un comportamento di Esc più pulito. Layout, vista e sfondo persistono tra le sessioni."},
+        {"category": "improved", "title": "Scenario del companion più ricco", "body": "Cielo e scenario vengono resi con un unico buffer con cirri organici, e il cervello del companion mostra un'attività in tre fasi con un indicatore più stabile."},
+        {"category": "improved", "title": "Consultazioni della documentazione più leggere", "body": "Lo strumento ws/doc restituisce la stessa documentazione con il 32-38% di testo in meno."},
+        {"category": "fixed", "title": "I pannelli a schermo intero restano stabili", "body": "I pannelli della lavagna mantengono lo schermo intero quando arrivano nuove versioni, e le azioni di selezione restano sopra di essi."},
+        {"category": "fixed", "title": "I percorsi protetti restano riservati", "body": "I percorsi protetti non rivelano più la propria esistenza tramite link simbolici, alias o link alle credenziali."},
+        {"category": "fixed", "title": "Riconnessioni e accessi affidabili", "body": "I lead ospitati inattivi e i socket semiaperti del browser si ripristinano, e gli accessi dello slot predefinito di Claude vengono conservati."},
+        {"category": "fixed", "title": "Richieste aperte accurate", "body": "La barra delle sessioni non conta più come aperte le richieste della posta in arrivo già risolte o in sospeso."}
+      ]
+    },
+    "ja": {
+      "subtitle": "根拠に基づくInsightsレポート、スケルトントレースのキャプチャ、会議の議事録",
+      "items": [
+        {"category": "new", "title": "Insightsレポート", "body": "ワークスペースから根拠に基づく編集レポートを生成し、Insightsギャラリーのサンドボックス化されたビューアで閲覧できます。"},
+        {"category": "new", "title": "会議の議事録", "body": "話者を識別した会議をメモリ上のみに保持してホストされたリードに渡せます。デスクトップでは録音インジケーターが表示されます。"},
+        {"category": "new", "title": "スケルトントレースのキャプチャ", "body": "Rig Studioがスケルトントレース、マルチフレームのコンタクトシート、4ビュー添付をチャットでキャプチャします。"},
+        {"category": "new", "title": "子エージェントへのスコープ付き権限", "body": "子エージェントに範囲を限定した権限を付与でき、デーモンがリアルタイムで適用し、再起動後も維持されます。"},
+        {"category": "new", "title": "180日間の保持", "body": "セッションはデフォルトで180日間保持され、日次の利用状況がプロジェクトごとに集計されます。"},
+        {"category": "improved", "title": "1行のRig Studioツールバー", "body": "Rig Studioは共有のポップオーバー層を備えた1行のツールバーを使い、タイムラインもすっきりしました。"},
+        {"category": "improved", "title": "統一されたハーネス選択", "body": "コンポーザー、Tracker、セッションのコンポーザーが同じハーネスとモデルの選択を共有します。"},
+        {"category": "improved", "title": "コンパニオンの空と天候", "body": "コンパニオンがコンパクトな空と天候の照明を共有し、腕の動きがより安定しました。"},
+        {"category": "improved", "title": "デフォルトでサブエージェントを優先", "body": "リードは委任作業にサブエージェントを優先し、委任の指示もより明確になりました。"},
+        {"category": "improved", "title": "Rig Studioでの直接操作", "body": "Rig Studioに統一された選択、回転・移動ギズモ、ポールハンドルが加わり、Escキーの挙動もすっきりしました。レイアウト、ビュー、背景はセッションをまたいで保持されます。"},
+        {"category": "improved", "title": "より豊かなコンパニオンの背景", "body": "空と背景は統一バッファで描画され、有機的な巻雲が加わりました。コンパニオンのブレインは3段階のアクティビティ表示とより安定したウォーターマークを備えます。"},
+        {"category": "improved", "title": "より軽量なドキュメント参照", "body": "ws/docツールは同じドキュメントを32〜38%少ないテキストで返します。"},
+        {"category": "fixed", "title": "全画面パネルの維持", "body": "ホワイトボードのパネルは新しいバージョンが追加されても全画面表示を維持し、選択操作はパネルより前面に表示されます。"},
+        {"category": "fixed", "title": "保護されたパスの非公開性", "body": "保護されたパスは、シンボリックリンク、エイリアス、認証情報リンクを通じて存在を明かさなくなりました。"},
+        {"category": "fixed", "title": "再接続とサインインの安定化", "body": "アイドル状態のホストリードや半開きのブラウザソケットが復旧し、Claudeのデフォルトスロットのサインインも維持されます。"},
+        {"category": "fixed", "title": "正確な未回答リクエスト", "body": "セッションレールが、回答済みまたは保留中の受信トレイ項目を未回答リクエストとして数えなくなりました。"}
+      ]
+    },
+    "ko": {
+      "subtitle": "근거 기반 Insights 보고서, 스켈레톤 트레이스 캡처, 회의록",
+      "items": [
+        {"category": "new", "title": "Insights 보고서", "body": "작업 공간을 바탕으로 근거 있는 편집 보고서를 생성하고, Insights 갤러리에서 격리된 뷰어로 읽을 수 있습니다."},
+        {"category": "new", "title": "회의록", "body": "화자를 구분한 회의를 메모리에만 보관하며 호스팅된 리드에 전달합니다. 데스크톱에서는 녹음 표시가 나타납니다."},
+        {"category": "new", "title": "스켈레톤 트레이스 캡처", "body": "Rig Studio가 채팅에서 스켈레톤 트레이스, 다중 프레임 컨택트 시트, 4면 첨부를 캡처합니다."},
+        {"category": "new", "title": "하위 에이전트 범위 권한", "body": "하위 에이전트에 범위가 정해진 권한을 부여하면 데몬이 실시간으로 적용하고 재시작 후에도 유지합니다."},
+        {"category": "new", "title": "180일 보관", "body": "세션은 기본적으로 180일 동안 보관되며, 일별 사용량이 프로젝트별로 집계됩니다."},
+        {"category": "improved", "title": "한 줄 Rig Studio 도구 모음", "body": "Rig Studio는 공유 팝오버 계층과 더 정돈된 타임라인을 갖춘 한 줄 도구 모음을 사용합니다."},
+        {"category": "improved", "title": "하나의 하네스 선택기", "body": "작성기, Tracker, 세션 작성기가 하나의 하네스 및 모델 선택기를 공유합니다."},
+        {"category": "improved", "title": "컴패니언의 하늘과 날씨", "body": "컴패니언이 간결한 하늘 및 날씨 조명을 공유하고 팔 움직임이 더 안정적으로 바뀌었습니다."},
+        {"category": "improved", "title": "기본적으로 하위 에이전트 사용", "body": "리드가 위임 작업에 하위 에이전트를 우선 사용하며, 위임 안내 문구도 더 명확해졌습니다."},
+        {"category": "improved", "title": "Rig Studio 직접 조작", "body": "Rig Studio에 통합 선택, 회전 및 이동 기즈모, 폴 핸들이 추가되었고 Esc 동작도 더 깔끔해졌습니다. 레이아웃, 보기, 배경은 세션 간에 유지됩니다."},
+        {"category": "improved", "title": "더 풍성한 컴패니언 배경", "body": "하늘과 배경이 통합 버퍼로 렌더링되어 유기적인 새털구름이 표현되며, 컴패니언 브레인은 3단계 활동 표시와 더 안정적인 워터마크를 제공합니다."},
+        {"category": "improved", "title": "더 가벼운 문서 조회", "body": "ws/doc 도구가 같은 문서를 32~38% 적은 텍스트로 반환합니다."},
+        {"category": "fixed", "title": "전체 화면 패널 유지", "body": "화이트보드 패널은 새 버전이 추가되어도 전체 화면 상태를 유지하며, 선택 작업이 패널 위에 표시됩니다."},
+        {"category": "fixed", "title": "보호된 경로는 비공개로 유지", "body": "보호된 경로가 심볼릭 링크, 별칭, 자격 증명 링크를 통해 존재를 드러내지 않습니다."},
+        {"category": "fixed", "title": "재연결과 로그인 안정화", "body": "유휴 상태의 호스팅 리드와 반쯤 열린 브라우저 소켓이 복구되며, Claude 기본 슬롯 로그인도 유지됩니다."},
+        {"category": "fixed", "title": "정확한 미해결 요청", "body": "세션 레일이 이미 답변했거나 보류 중인 받은편지함 항목을 미해결 요청으로 세지 않습니다."}
+      ]
+    },
+    "pt-BR": {
+      "subtitle": "Relatórios do Insights fundamentados, capturas de traço esquelético e atas de reunião",
+      "items": [
+        {"category": "new", "title": "Relatórios do Insights", "body": "Gere relatórios editoriais fundamentados no seu espaço de trabalho e leia-os em um visualizador isolado a partir da galeria do Insights."},
+        {"category": "new", "title": "Atas de reunião", "body": "Registre reuniões com identificação de falantes que ficam apenas na memória e alimentam os leads hospedados, com indicador de gravação no desktop."},
+        {"category": "new", "title": "Capturas de traço esquelético", "body": "O Rig Studio captura traços esqueléticos, folhas de contato multiquadro e anexos de quatro vistas diretamente no chat."},
+        {"category": "new", "title": "Capacidades de filhos com escopo", "body": "Conceda a agentes filhos capacidades com escopo, aplicadas em tempo real pelo daemon e mantidas após reinícios."},
+        {"category": "new", "title": "Retenção de 180 dias", "body": "As sessões são mantidas por 180 dias por padrão, e o uso diário é consolidado por projeto."},
+        {"category": "improved", "title": "Barra do Rig Studio em uma linha", "body": "O Rig Studio usa uma única linha de ferramentas com uma camada de popovers compartilhada e uma linha do tempo mais limpa."},
+        {"category": "improved", "title": "Um seletor de harness", "body": "O compositor, o Tracker e os compositores de sessão compartilham um único seletor de harness e modelo."},
+        {"category": "improved", "title": "Céu e clima do companion", "body": "O companion compartilha uma iluminação compacta de céu e clima, com movimentos de braço mais estáveis."},
+        {"category": "improved", "title": "Subagentes por padrão", "body": "Os leads preferem subagentes para trabalho delegado, e as orientações de delegação ficaram mais claras."},
+        {"category": "improved", "title": "Manipulação direta no Rig Studio", "body": "O Rig Studio ganha seleção unificada, gizmos de rotação e translação, uma alça de polo e um comportamento de Esc mais limpo. Layout, visualização e plano de fundo persistem entre sessões."},
+        {"category": "improved", "title": "Cenário do companion mais rico", "body": "O céu e o cenário são renderizados em um único buffer com cirros orgânicos, e o cérebro do companion mostra atividade em três fases com uma marca d'água mais estável."},
+        {"category": "improved", "title": "Consultas de documentação mais enxutas", "body": "A ferramenta ws/doc retorna a mesma documentação com 32% a 38% menos texto."},
+        {"category": "fixed", "title": "Painéis em tela cheia estáveis", "body": "Os painéis do quadro branco mantêm a tela cheia ao receber novas versões, e as ações de seleção ficam acima deles."},
+        {"category": "fixed", "title": "Caminhos protegidos continuam privados", "body": "Caminhos protegidos não revelam mais sua existência por links simbólicos, aliases ou links de credenciais."},
+        {"category": "fixed", "title": "Reconexões e logins mais confiáveis", "body": "Leads hospedados inativos e sockets semiabertos do navegador se recuperam, e os logins do slot padrão do Claude são preservados."},
+        {"category": "fixed", "title": "Pedidos abertos corretos", "body": "A barra de sessões não conta mais como abertos os itens da caixa de entrada já respondidos ou em espera."}
+      ]
+    },
+    "ru": {
+      "subtitle": "Обоснованные отчёты Insights, захват скелетных трасс и протоколы встреч",
+      "items": [
+        {"category": "new", "title": "Отчёты Insights", "body": "Создавайте обоснованные редакционные отчёты по вашему рабочему пространству и читайте их в изолированном просмотрщике из галереи Insights."},
+        {"category": "new", "title": "Протоколы встреч", "body": "Записывайте встречи с разметкой говорящих, которые хранятся только в памяти и передаются размещённым лидам; на рабочем столе есть индикатор записи."},
+        {"category": "new", "title": "Захват скелетных трасс", "body": "Rig Studio захватывает скелетные трассы, многокадровые контактные листы и вложения из четырёх видов прямо в чате."},
+        {"category": "new", "title": "Ограниченные права дочерних агентов", "body": "Выдавайте дочерним агентам права с ограниченной областью действия: демон применяет их сразу и сохраняет после перезапуска."},
+        {"category": "new", "title": "Хранение 180 дней", "body": "Сессии хранятся 180 дней по умолчанию, а ежедневное использование суммируется по проектам."},
+        {"category": "improved", "title": "Однострочная панель Rig Studio", "body": "Rig Studio использует одну строку инструментов с общим слоем всплывающих окон и более аккуратной шкалой времени."},
+        {"category": "improved", "title": "Единый выбор харнесса", "body": "Редактор, Tracker и редакторы сессий используют общий выбор харнесса и модели."},
+        {"category": "improved", "title": "Небо и погода компаньона", "body": "Компаньон использует компактное освещение неба и погоды, а движения руки стали плавнее."},
+        {"category": "improved", "title": "Субагенты по умолчанию", "body": "Лиды предпочитают субагентов для делегированной работы, а инструкции по делегированию стали понятнее."},
+        {"category": "improved", "title": "Прямое управление в Rig Studio", "body": "В Rig Studio появились единое выделение, гизмо вращения и перемещения, маркер полюса и более аккуратное поведение Esc. Раскладка, вид и фон сохраняются между сессиями."},
+        {"category": "improved", "title": "Более богатый фон компаньона", "body": "Небо и фон рисуются через единый буфер с естественными перистыми облаками, а мозг компаньона показывает трёхфазную активность с более устойчивой отметкой."},
+        {"category": "improved", "title": "Более компактные запросы документации", "body": "Инструмент ws/doc возвращает ту же документацию, используя на 32–38 % меньше текста."},
+        {"category": "fixed", "title": "Полноэкранные панели остаются на месте", "body": "Панели доски сохраняют полноэкранный режим при появлении новых версий, а действия выделения остаются поверх них."},
+        {"category": "fixed", "title": "Защищённые пути остаются закрытыми", "body": "Защищённые пути больше не раскрывают своё существование через символические ссылки, алиасы или ссылки на учётные данные."},
+        {"category": "fixed", "title": "Стабильные переподключения и входы", "body": "Неактивные размещённые лиды и полуоткрытые сокеты браузера восстанавливаются, а входы в слот Claude по умолчанию сохраняются."},
+        {"category": "fixed", "title": "Точные открытые запросы", "body": "Панель сессий больше не считает открытыми запросы из входящих, на которые уже ответили или которые отложены."}
+      ]
+    },
+    "zh-Hans": {
+      "subtitle": "有据可依的 Insights 报告、骨骼轨迹捕捉与会议纪要",
+      "items": [
+        {"category": "new", "title": "Insights 报告", "body": "基于你的工作区生成有据可依的编辑报告，并在 Insights 画廊中通过隔离的查看器阅读。"},
+        {"category": "new", "title": "会议纪要", "body": "记录带说话人区分的会议，内容仅保存在内存中并提供给托管的 Lead；桌面端会显示录制指示。"},
+        {"category": "new", "title": "骨骼轨迹捕捉", "body": "Rig Studio 可在聊天中捕捉骨骼轨迹、多帧接触表和四视图附件。"},
+        {"category": "new", "title": "限定范围的子代理权限", "body": "可为子代理授予限定范围的权限，守护进程实时执行，并在重启后保留。"},
+        {"category": "new", "title": "180 天保留", "body": "会话默认保留 180 天，每日用量按项目汇总。"},
+        {"category": "improved", "title": "单行 Rig Studio 工具栏", "body": "Rig Studio 使用单行工具栏、共享弹出层，时间线也更加清爽。"},
+        {"category": "improved", "title": "统一的 Harness 选择器", "body": "输入框、Tracker 和会话输入框共享同一个 Harness 与模型选择器。"},
+        {"category": "improved", "title": "伙伴的天空与天气", "body": "伙伴共享紧凑的天空与天气光照，手臂动作更加稳定。"},
+        {"category": "improved", "title": "默认使用子代理", "body": "Lead 在委派工作时优先使用子代理，委派说明也更清晰。"},
+        {"category": "improved", "title": "Rig Studio 直接操控", "body": "Rig Studio 新增统一选择、旋转与平移控件、极点手柄，并让 Esc 行为更清晰。布局、视图和背景会在会话之间保留。"},
+        {"category": "improved", "title": "更丰富的伙伴场景", "body": "天空与场景通过统一缓冲渲染，并带有自然的卷云；伙伴大脑以三阶段显示活动，水位标记也更稳定。"},
+        {"category": "improved", "title": "更精简的文档查询", "body": "ws/doc 工具以少 32%–38% 的文本返回相同的文档。"},
+        {"category": "fixed", "title": "全屏面板保持稳定", "body": "白板面板在新增版本时保持全屏状态，选择操作也会显示在面板之上。"},
+        {"category": "fixed", "title": "受保护路径保持私密", "body": "受保护路径不再通过符号链接、别名或凭据链接泄露其存在。"},
+        {"category": "fixed", "title": "重连与登录更可靠", "body": "空闲的托管 Lead 和半开的浏览器套接字可以恢复，Claude 默认槽位的登录也会保留。"},
+        {"category": "fixed", "title": "准确的待办请求", "body": "会话栏不再把已回复或已搁置的收件箱条目计为待处理请求。"}
+      ]
+    },
+    "zh-Hant": {
+      "subtitle": "有依據的 Insights 報告、骨架軌跡擷取與會議紀要",
+      "items": [
+        {"category": "new", "title": "Insights 報告", "body": "根據你的工作區產生有依據的編輯報告，並在 Insights 畫廊中透過隔離的檢視器閱讀。"},
+        {"category": "new", "title": "會議紀要", "body": "記錄含講者辨識的會議，內容僅保存在記憶體中並提供給託管的 Lead；桌面版會顯示錄製指示。"},
+        {"category": "new", "title": "骨架軌跡擷取", "body": "Rig Studio 可在對話中擷取骨架軌跡、多影格接觸表與四視圖附件。"},
+        {"category": "new", "title": "限定範圍的子代理權限", "body": "可為子代理授予限定範圍的權限，守護程序即時執行，並在重新啟動後保留。"},
+        {"category": "new", "title": "180 天保留", "body": "工作階段預設保留 180 天，每日用量依專案彙總。"},
+        {"category": "improved", "title": "單列 Rig Studio 工具列", "body": "Rig Studio 使用單列工具列與共用的彈出層，時間軸也更加清爽。"},
+        {"category": "improved", "title": "統一的 Harness 選擇器", "body": "輸入框、Tracker 與工作階段輸入框共用同一個 Harness 與模型選擇器。"},
+        {"category": "improved", "title": "夥伴的天空與天氣", "body": "夥伴共用精簡的天空與天氣光照，手臂動作更加穩定。"},
+        {"category": "improved", "title": "預設使用子代理", "body": "Lead 委派工作時優先使用子代理，委派說明也更清楚。"},
+        {"category": "improved", "title": "Rig Studio 直接操控", "body": "Rig Studio 新增統一選取、旋轉與平移控制項、極點把手，並讓 Esc 行為更清楚。版面、檢視與背景會在工作階段之間保留。"},
+        {"category": "improved", "title": "更豐富的夥伴場景", "body": "天空與場景透過統一緩衝區繪製，並帶有自然的卷雲；夥伴大腦以三階段顯示活動，水位標記也更穩定。"},
+        {"category": "improved", "title": "更精簡的文件查詢", "body": "ws/doc 工具以少 32%–38% 的文字回傳相同的文件。"},
+        {"category": "fixed", "title": "全螢幕面板保持穩定", "body": "白板面板在新增版本時維持全螢幕狀態，選取操作也會顯示在面板之上。"},
+        {"category": "fixed", "title": "受保護路徑保持私密", "body": "受保護路徑不再透過符號連結、別名或憑證連結洩露其存在。"},
+        {"category": "fixed", "title": "重新連線與登入更可靠", "body": "閒置的託管 Lead 與半開的瀏覽器通訊端可以復原，Claude 預設槽位的登入也會保留。"},
+        {"category": "fixed", "title": "準確的待處理請求", "body": "工作階段列不再把已回覆或已擱置的收件匣項目計為待處理請求。"}
+      ]
+    }
+  }
+}
