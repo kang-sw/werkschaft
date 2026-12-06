@@ -16,7 +16,7 @@ import (
 // what the session page shows, so it takes the page's own access rule. The
 // answer is revalidated by ETag and gzip-compressed when large.
 func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, replyID string) {
-	tw, tr, finish := beginServerTiming(w, r, "lock cadence render select total")
+	tw, tr, finish := beginServerTiming(w, r, "lock cadence render select compress total")
 	w, r = tw, tr
 	defer finish()
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -40,8 +40,8 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 	d.cache.release(src.key, page)
 	timing := requestTiming(r)
 	started := timing.Start()
-	defer func() { timing.End("select", started, "") }()
 	status, raw := boardTopicsAnswer(pr, names)
+	timing.End("select", started, "")
 	switch status {
 	case http.StatusOK:
 		serveRevalidatedJSON(w, r, raw)

@@ -39,7 +39,7 @@ func TestServerTimingHandlers(t *testing.T) {
 			req := httptest.NewRequest("GET", "/s/livesession"+path, nil)
 			req.Header.Set("Accept-Encoding", encoding)
 			w := httptest.NewRecorder()
-			names := "lock cadence render select total"
+			names := "lock cadence render select compress total"
 			if path == "/fragment" {
 				names = "lock meta board conv theme window envelope compress total"
 				f.d.handleSessionFragment(w, req, "livesession")
@@ -127,4 +127,64 @@ func TestServerTimingNilAndNoFileIO(t *testing.T) {
 			t.Fatalf("extra file IO at %s: %d", site, n-before[site])
 		}
 	}
+}
+
+// Capture the request collector at the page-source boundary, then inspect it
+// when response assembly first asks for headers, before gzip starts.
+type timingCaptureSource struct {
+	SessionSource
+	capture **ServerTiming
+}
+
+func (s timingCaptureSource) ReadPageLangTiming(reg Registration, lang string, timing *ServerTiming) (PageContent, bool, error) {
+	*s.capture = timing
+	return s.SessionSource.(PageSource).ReadPage(reg)
+}
+
+type timingInspectWriter struct {
+	*httptest.ResponseRecorder
+	inspect func()
+}
+
+func (w timingInspectWriter) Header() http.Header {
+	w.inspect()
+	return w.ResponseRecorder.Header()
+}
+func TestServerTimingBoardTopicsSelectEndsBeforeCompression(t *testing.T) {
+	var timing *ServerTiming
+	f := frameWindowFixture(t, func(o *DaemonOptions) {
+		o.Sessions = timingCaptureSource{SessionSource: o.Sessions, capture: &timing}
+	})
+	inspected := false
+	w := timingInspectWriter{ResponseRecorder: httptest.NewRecorder(), inspect: func() {
+		if inspected {
+			return
+		}
+		inspected = true
+		if timing == nil {
+			t.Fatal("page source did not capture collector")
+		}
+		var selected, compressed time.Duration
+		for _, metric := range timing.metrics {
+			if metric.name == "select" {
+				selected = metric.duration
+			}
+			if metric.name == "compress" {
+				compressed = metric.duration
+			}
+		}
+		if selected <= 0 || compressed != 0 {
+			t.Fatalf("before response assembly: select=%s compress=%s", selected, compressed)
+		}
+	}}
+	r := httptest.NewRequest("GET", "/s/livesession/board/topics?name=topic-000", nil)
+	r.Header.Set("Accept-Encoding", "gzip")
+	f.d.handleBoardTopics(w, r, "livesession")
+	if !inspected {
+		t.Fatal("response assembly did not inspect headers")
+	}
+	if w.Result().Header.Get("Content-Encoding") != "gzip" {
+		t.Fatal("expected gzip response")
+	}
+	assertServerTiming(t, w.Result().Header, "select compress total")
 }
