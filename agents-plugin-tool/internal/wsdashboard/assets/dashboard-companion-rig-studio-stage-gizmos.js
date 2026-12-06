@@ -35,6 +35,9 @@
     let boneMaterial = null, selectedMaterial = null, boneContext = null;
     // Joint dots are an opt-in View overlay; the selected bone keeps its marker and gizmo.
     let jointDotsVisible = false;
+    // Direct manipulation: limb handles (TS layer, null = not built yet, undefined = unsupported THREE)
+    // and camera-plane drags of the attached object while translate TransformControls stay hidden.
+    let limbView = null, limbDriven = false, directPress = null, heldAxis = null, axesShown = false;
 
     function ensureAuthorStage() {
       if (!gizmos.look || !transform) return;
@@ -49,8 +52,33 @@
       return authorStage;
     }
 
+    function ensureLimbView() {
+      if (limbView !== null || !boneContext) return limbView;
+      const make = ensureAuthorStage()?.limbViewport;
+      if (!make) return null;
+      limbView = make({ THREE: boneContext.THREE, group: gizmos.group, disposables: boneContext.disposables,
+        limbs: () => C._rigStudio?.author?.limbs, requestRender: opts.requestRender,
+        visible: () => helpersVisible && !limbDriven && canEditBone() && !authorStage?.enabled(),
+        host: () => boundCanvas?.closest?.("#vp") || boundCanvas?.parentElement }) || undefined;
+      syncHelpers();
+      return limbView;
+    }
+
+    // Extension handle: the cue pole handle sits beyond the pole along pole - elbow (stage.ts poleExtension).
+    function extendPole(pole) {
+      const m = /^(hand|foot)_([lr])$/.exec(poleEffector || "");
+      if (!m || !authorStage?.poleExtension) return;
+      const side = m[2] === "l" ? "left" : "right";
+      const pts = (m[1] === "hand" ? ["UpperArm", "LowerArm", "Hand"] : ["UpperLeg", "LowerLeg", "Foot"])
+        .map(name => opts.boneWorld(side + name)?.slice());
+      if (pts.every(Boolean)) gizmos.authorPole.position.fromArray(authorStage.poleExtension(pole, pts[1], pts[0], pts[2]));
+    }
+
     function syncPoleTether(pole, effector) {
-      if (arguments.length) poleEffector = pole ? effector : null;
+      if (arguments.length) {
+        poleEffector = pole ? effector : null;
+        if (pole) extendPole(pole);
+      }
       const joint = poleEffector && /^(hand|foot)_[lr]$/.test(poleEffector) && opts.boneWorld((poleEffector.endsWith("_l") ? "left" : "right")
         + (poleEffector.startsWith("hand") ? "LowerArm" : "LowerLeg"));
       if (!joint || !gizmos.authorPole.visible) {
@@ -72,10 +100,16 @@
       gizmos.tether.visible = true;
     }
 
+    // Translate TC is replaced by direct drag when the limb layer exists; T (axes) brings it back.
+    function tcDecluttered() { return !!limbView && !axesShown && transform?.mode === "translate"; }
+
     function syncHelpers() {
       if (gizmos.group) gizmos.group.visible = helpersVisible;
-      if (tcRoot) tcRoot.visible = helpersVisible && !!transform?.object;
-      if (transform) transform.enabled = helpersVisible && altTransformPriorEnabled === null;
+      const hide = tcDecluttered();
+      if (tcRoot) tcRoot.visible = helpersVisible && !!transform?.object && !hide;
+      if (!transform) return;
+      transform.enabled = helpersVisible && altTransformPriorEnabled === null && !hide;
+      if (hide && !gizmoDragging) transform.axis = null;
     }
 
     function focusSelection() {
@@ -147,6 +181,7 @@
       transform.setMode(selectedBone && selectedBone !== "hips" ? "rotate"
         : selectedBone ? transformMode || "translate" : "translate");
       transform.setSpace(transformSpace);
+      syncHelpers();
       opts.requestRender();
     }
 
@@ -343,6 +378,7 @@
         enterAltInputGuard();
       } else if (!ev.altKey) {
         restoreAltInputGuard();
+        if (helpersVisible && ev.button === 0 && !gizmoDragging && !directPress && beginDirectPress(ev)) return;
         if (helpersVisible && ev.button === 0 && !gizmoDragging && transform?.object) {
           const hit = pickHandle(ev);
           if (hit && hit.object !== transform.object) {
@@ -353,7 +389,86 @@
       }
     }
 
+    // Capture-phase press: limb handles first, then (translate TC hidden) classic handles. TC keeps
+    // priority whenever it is enabled and hovering an axis.
+    function beginDirectPress(ev) {
+      if (!limbView || ev.ctrlKey || ev.metaKey || transform?.enabled && transform.axis ||
+          !gizmos.raycaster || !boundCamera || !setNdcFromClient(ev.clientX, ev.clientY)) return false;
+      const limb = limbView.pick(gizmos.raycaster), hit = limb || !tcDecluttered() ? null : pickHandle(ev);
+      if (!limb && !hit) return false;
+      directPress = { x: ev.clientX, y: ev.clientY, lx: ev.clientX, ly: ev.clientY, pointerId: ev.pointerId, limb,
+        hit: hit?.object || null, ray: limbView.ray(gizmos.raycaster), started: false, object: null, session: null, start: null };
+      if (limb) limbView.press(limb, gizmos.raycaster, boundCamera);
+      enterAltInputGuard();
+      try { boundCanvas.setPointerCapture?.(ev.pointerId); } catch (_) {}
+      return true;
+    }
+
+    // The object a direct press may translate: the attached handle, or the hips proxy via its marker.
+    function directTarget(hit) {
+      if (!hit || !transform?.object || !tcDecluttered()) return null;
+      if (hit === transform.object) return hit;
+      return transform.object === boneProxy && hit === boneMarkers.get(selectedBone) ? boneProxy : null;
+    }
+
+    function directMove(ev) {
+      const p = directPress;
+      if (!p || ev && p.pointerId !== undefined && ev.pointerId !== undefined && ev.pointerId !== p.pointerId) return false;
+      if (ev) { p.lx = ev.clientX; p.ly = ev.clientY; }
+      if (!setNdcFromClient(p.lx, p.ly)) return true;
+      const moved = Math.hypot(p.lx - p.x, p.ly - p.y), lock = limbView.lock(heldAxis?.key, !!heldAxis?.shift);
+      if (p.limb) { limbView.drag(gizmos.raycaster, lock, moved); return true; }
+      if (!p.started) {
+        if (moved < 3) return true;
+        p.started = true;
+        p.object = directTarget(p.hit);
+        if (!p.object) return true;
+        onTcDragState(true);
+        p.start = p.object.position.toArray();
+        p.session = limbView.beginObject(p.start, p.ray, limbView.forward(boundCamera));
+      }
+      if (!p.object) return true;
+      p.object.position.fromArray(limbView.objectTo(p.session, limbView.ray(gizmos.raycaster), lock));
+      p.object.updateMatrixWorld?.(true);
+      onTcObjectChange();
+      limbView.setStatus("object", lock);
+      return true;
+    }
+
+    // Pointer up commits; Esc, pointercancel and blur cancel (limb transaction end(false) / restore).
+    function directEnd(commit) {
+      const p = directPress;
+      if (!p) return;
+      directPress = null;
+      try { boundCanvas?.releasePointerCapture?.(p.pointerId); } catch (_) {}
+      if (p.limb) limbView.release(commit);
+      else if (p.object) {
+        if (!commit) { p.object.position.fromArray(p.start); p.object.updateMatrixWorld?.(true); onTcObjectChange(); }
+        limbView.setStatus(null);
+        onTcDragState(false);
+      }
+      restoreAltInputGuard();
+      if (p.limb && p.started) syncGizmoPositions();
+      opts.requestRender();
+    }
+
+    function onDocKey(ev) {
+      const down = ev.type === "keydown", axis = /^Key([XYZ])$/.exec(ev.code || "")?.[1];
+      if (axis) {
+        if (ev.target?.closest?.("input, textarea, select, [contenteditable]")) return;
+        if (down) heldAxis = { key: axis.toLowerCase(), shift: !!ev.shiftKey };
+        else if (heldAxis?.key === axis.toLowerCase()) heldAxis = null;
+      } else if (/^Shift/.test(ev.code || "") && heldAxis) heldAxis.shift = down;
+      else if (down && ev.code === "Escape" && directPress?.started) {
+        ev.preventDefault(); ev.stopImmediatePropagation?.(); directEnd(false); return;
+      } else return;
+      if (directPress?.started) { ev.preventDefault(); directMove(null); }
+    }
+
+    function onWindowBlur() { heldAxis = null; directEnd(false); }
+
     function onDocPointerEnd(ev) {
+      directEnd(ev?.type !== "pointercancel");
       restoreAltInputGuard();
       pickThroughPress = false;
       if (altPivotPress && (ev?.pointerId === undefined || altPivotPress.pointerId === undefined || ev.pointerId === altPivotPress.pointerId)) {
@@ -365,7 +480,8 @@
       if (altPivotPress && ev && (ev.pointerId === undefined || altPivotPress.pointerId === undefined || ev.pointerId === altPivotPress.pointerId)) {
         if (Math.hypot(ev.clientX - altPivotPress.x, ev.clientY - altPivotPress.y) >= 5) altPivotPress.moved = true;
       }
-      if (!ev?.altKey && !altPivotPress && !pickThroughPress) restoreAltInputGuard();
+      if (!ev?.altKey && !altPivotPress && !pickThroughPress && !directPress) restoreAltInputGuard();
+      if (directPress && directMove(ev)) return;
       if (!transform || !transform.object || gizmoDragging || opts.isPlaying()) return;
       const ax = transform.axis || null;
       if (ax !== lastHoverAxis) {
@@ -411,8 +527,9 @@
         return;
       }
       altPivotPress = null;
-      if (!pickThroughPress) restoreAltInputGuard();
-      if (transform?.axis && !pickThroughPress) return;
+      if (directPress?.limb) return;
+      if (!pickThroughPress && !directPress) restoreAltInputGuard();
+      if (transform?.axis && !pickThroughPress && !directPress) return;
       const chosen = pickHandle(ev);
       if (!chosen) return;
       if (isAuthorHit(chosen)) {
@@ -459,6 +576,10 @@
 
     function syncGizmoPositions() {
       syncBonePositions();
+      // Poses evaluated inside the render loop (playback, simulator frame driver) hide the limb layer
+      // so its full FK sample never runs per frame; an idle pose change re-samples it once.
+      limbDriven = !!opts.isInLoop?.();
+      if (!limbView?.dragging?.()) ensureLimbView()?.sync();
       if (selectedBone) {
         for (const mesh of [gizmos.ikLeft, gizmos.ikRight, gizmos.poleLeft, gizmos.poleRight, gizmos.look, gizmos.prop]) {
           if (mesh) mesh.visible = false;
@@ -513,6 +634,30 @@
       }
     }
 
+    function onTcDragState(d) {
+      if (!d) gizmoDragging = false;
+      const orbit = getOrbit();
+      if (orbit) orbit.enabled = !d;
+      authorStage?.drag(d);
+      opts.onGizmoDragState?.(d);
+      if (d) {
+        syncGizmoPositions();
+        gizmoDragging = true;
+        if (transform.object) transform._positionStart?.copy?.(transform.object.position);
+      }
+      if (!d) syncGizmoAttachment(false);
+      opts.requestRender();
+    }
+
+    function onTcObjectChange() {
+      if (!gizmoDragging) return;
+      if (selectedBone) handleBoneDrag();
+      else if (authorStage?.enabled()) opts.onGizmoDrag?.({ kind: "v2" });
+      else handleTransformDrag();
+      syncPoleTether();
+      opts.requestRender();
+    }
+
     function init(ctx) {
       const { THREE, TransformControls, scene, camera, canvas, disposables } = ctx;
       boundCanvas = canvas;
@@ -523,29 +668,8 @@
       transform = new TransformControls(camera, canvas);
       transform.setMode("translate");
       transform.setSize(0.68);
-      transform.addEventListener("dragging-changed", ev => {
-        const d = !!ev.value;
-        if (!d) gizmoDragging = false;
-        const orbit = getOrbit();
-        if (orbit) orbit.enabled = !d;
-        authorStage?.drag(d);
-        opts.onGizmoDragState?.(d);
-        if (d) {
-          syncGizmoPositions();
-          gizmoDragging = true;
-          if (transform.object) transform._positionStart?.copy?.(transform.object.position);
-        }
-        if (!d) syncGizmoAttachment(false);
-        opts.requestRender();
-      });
-      transform.addEventListener("objectChange", () => {
-        if (!gizmoDragging) return;
-        if (selectedBone) handleBoneDrag();
-        else if (authorStage?.enabled()) opts.onGizmoDrag?.({ kind: "v2" });
-        else handleTransformDrag();
-        syncPoleTether();
-        opts.requestRender();
-      });
+      transform.addEventListener("dragging-changed", ev => onTcDragState(!!ev.value));
+      transform.addEventListener("objectChange", onTcObjectChange);
       transform.addEventListener("change", () => {
         if (gizmoDragging || opts.isInLoop() || !transform?.object) return;
         opts.requestRender();
@@ -582,6 +706,9 @@
       boundDoc?.addEventListener?.("pointerdown", onDocPointerDownCapture, true);
       boundDoc?.addEventListener?.("pointerup", onDocPointerEnd);
       boundDoc?.addEventListener?.("pointercancel", onDocPointerEnd);
+      boundDoc?.addEventListener?.("keydown", onDocKey, true);
+      boundDoc?.addEventListener?.("keyup", onDocKey, true);
+      boundDoc?.defaultView?.addEventListener?.("blur", onWindowBlur);
       syncGizmoAttachment();
     }
 
@@ -595,8 +722,12 @@
     }
 
     function screenPoint(object) {
-      if (!object || !boundCamera || !boundCanvas) return null;
-      const point = object.getWorldPosition(object.position.clone()).project(boundCamera);
+      return object ? projectPoint(object.getWorldPosition(object.position.clone())) : null;
+    }
+
+    function projectPoint(world) {
+      if (!world || !boundCamera || !boundCanvas) return null;
+      const point = world.project(boundCamera);
       const rect = boundCanvas.getBoundingClientRect();
       return { x: rect.left + (point.x + 1) * rect.width / 2,
         y: rect.top + (1 - point.y) * rect.height / 2 };
@@ -630,6 +761,11 @@
       boundDoc?.removeEventListener?.("pointerdown", onDocPointerDownCapture, true);
       boundDoc?.removeEventListener?.("pointerup", onDocPointerEnd);
       boundDoc?.removeEventListener?.("pointercancel", onDocPointerEnd);
+      boundDoc?.removeEventListener?.("keydown", onDocKey, true);
+      boundDoc?.removeEventListener?.("keyup", onDocKey, true);
+      boundDoc?.defaultView?.removeEventListener?.("blur", onWindowBlur);
+      directEnd(false);
+      limbView?.dispose?.();
       boundDoc = null;
       boundCanvas = null;
       boundCamera = null;
@@ -639,9 +775,11 @@
     return {
       init,
       setViewport,
-      setRenderCamera(camera) {
+      // heightPx: CSS height of the pane about to render; limb handles stay screen-constant per pane.
+      setRenderCamera(camera, heightPx) {
         if (transform) transform.camera = camera;
         tcRoot?.updateMatrixWorld(true);
+        limbView?.setRenderCamera(camera, heightPx || boundCanvas?.clientHeight || 1);
       },
       syncGizmoPositions,
       syncGizmoAttachment,
@@ -672,13 +810,18 @@
       authorMethods: () => ({
         getAuthorBasis: binding => authorStage?.basis(binding),
         getAuthorEdit: () => authorStage?.edit(),
-        getAuthorLimbContext: () => ensureAuthorStage()?.limbContext()
+        getAuthorLimbContext: () => ensureAuthorStage()?.limbContext(),
+        // T: show the translate TransformControls axes that direct drag otherwise replaces.
+        setTransformAxesVisible(on) { axesShown = !!on; syncHelpers(); opts.requestRender(); },
+        isTransformAxesVisible: () => axesShown
       }),
-      isDragging: () => gizmoDragging,
+      isDragging: () => gizmoDragging || !!limbView?.dragging?.(),
       isAuthoring: () => !!authorStage?.enabled(),
       getAttachedGizmo: () => transform?.object === gizmos.authorPole ? "pole"
         : authorStage?.enabled() && transform?.object === gizmos.look ? "target" : transform?.object?.userData?.gizmo || null,
-      getDebugState: () => ({ targetScreen: screenPoint(gizmos.look), tetherVisible: helpersVisible && !!gizmos.tether?.visible, helpersVisible, poleHandle: { visible: helpersVisible && !!gizmos.authorPole?.visible }, tcMode: transform?.mode || null }),
+      getDebugState: () => ({ targetScreen: screenPoint(gizmos.look), tetherVisible: helpersVisible && !!gizmos.tether?.visible, helpersVisible, poleHandle: { visible: helpersVisible && !!gizmos.authorPole?.visible }, tcMode: transform?.mode || null,
+        transformAxes: { shown: axesShown, visible: !!tcRoot?.visible, enabled: !!transform?.enabled }, directDrag: !!limbView,
+        limbHandles: limbView?.debug(p => projectPoint(new boneContext.THREE.Vector3().fromArray(p))) || null }),
       getGroup: () => gizmos.group,
       getTcRoot: () => tcRoot,
       dispose

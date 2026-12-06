@@ -12,6 +12,8 @@ import type { StudioAsset } from "./asset.ts";
 import { limbBaseline } from "./limb-baseline.ts";
 import type { LimbNode } from "./limb-baseline.ts";
 import type { LimbContext } from "./limb-context.ts";
+import { createLimbViewport } from "./limb-viewport.ts";
+import { extensionHandle } from "./limb-handle-math.ts";
 
 interface Mesh {
   visible: boolean;
@@ -102,6 +104,9 @@ export function createStudioStageAuthoring(options: StageOptions) {
   return {
     set,
     hipsPosition,
+    /** Classic stage entry points for the Phase 3 direct-manipulation layer. */
+    limbViewport: createLimbViewport,
+    poleExtension: extensionHandle,
     limbContext(): LimbContext | undefined {
       const humanoid = options.humanoid?.(), frame = options.getFrame(), asset = options.asset();
       if (!humanoid || !frame || !asset) return;

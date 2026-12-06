@@ -156,6 +156,9 @@ export interface StudioBridge {
     /** H: hides gizmo/helper rendering and picking without changing selection. */
     setHelpersVisible?(on: boolean): void;
     isHelpersVisible?(): boolean;
+    /** T: show the translate TransformControls axes that camera-plane direct drag replaces by default. */
+    setTransformAxesVisible?(on: boolean): void;
+    isTransformAxesVisible?(): boolean;
     /** F: re-centers the orbit pivot on the attached handle or selected bone; false when nothing is selected. */
     focusSelection?(): boolean;
     getAuthorBasis(binding: GizmoBinding): GizmoTransform | undefined;

@@ -352,13 +352,14 @@
           const r = p.rect;
           renderer.setViewport(r.x, height - r.y - r.h, r.w, r.h);
           renderer.setScissor(r.x, height - r.y - r.h, r.w, r.h);
-          opts.gizmos.setRenderCamera(p.camera);
+          opts.gizmos.setRenderCamera(p.camera, r.h);
           renderer.render(scene, p.camera);
         }
-        opts.gizmos.setRenderCamera(active.camera);
+        opts.gizmos.setRenderCamera(active.camera, active.rect?.h || height);
       } else {
         renderer.setViewport(0, 0, width, height);
         renderer.setScissor(0, 0, width, height);
+        opts.gizmos.setRenderCamera(camera, height);
         renderer.render(scene, camera);
       }
     }
