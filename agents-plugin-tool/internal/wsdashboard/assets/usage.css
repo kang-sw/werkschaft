@@ -435,7 +435,6 @@ a.up-pill.fail:hover { background: color-mix(in srgb, var(--wb-fail) 24%, var(--
 .up-rm-iconbtn{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;background:0;color:var(--wb-muted-fg)}
 .up-rm-iconbtn:hover:not(:disabled){background:var(--wb-wash);color:var(--wb-fg)}
 .up-rm-iconbtn:disabled,.up-rm-redeem:disabled{opacity:.5;cursor:default}
-.up-rm-iconbtn.spinning .up-ic{animation:spin 1s linear infinite}
 .up-rm-body{flex:1;min-height:0;overflow-y:auto;padding:11px 13px 13px;gap:8px}
 .up-rm-msg{padding:7px 9px;border-radius:8px;font-size:11.5px;background:color-mix(in srgb,var(--mc,var(--wb-muted)) 15%,var(--wb-card));color:var(--mi,inherit)}
 .up-rm-msg.ok{--mc:var(--wb-ok);--mi:var(--wb-ok)}

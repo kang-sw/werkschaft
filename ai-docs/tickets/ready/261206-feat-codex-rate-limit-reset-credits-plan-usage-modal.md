@@ -112,3 +112,17 @@ Deliver end-to-end read and hold-to-confirm redeem integration for Codex `rate-l
    - `go test -race -count=1 ./internal/wsi18n/...` (all 11 locales).
    - Headless Chromium browser test covering single-slot and multi-slot Codex rows: opening resets modal, deterministic early-release cancellation (no `POST` sent), full 1.5 s hold completing `POST /rail/usage/codex-resets/consume` with explicit `slot_id` + `credit_id`, UI updating credit status + parent usage percentages, and non-200 / `nothingToReset` error feedback with button re-enable.
    - `TestCSSClassesDoNotCollideAcrossModules`, targeted `go test -race ./internal/wsdashboard ./internal/wscred`, and `GOOS=windows go vet ./internal/wsdashboard/... ./internal/wscred/...`.
+
+## Execution Checkpoint — 2026-12-06
+
+Phase 1 implementation is retained on `impl/develop/yoga-runt-uncle`; completion is blocked by the worker non-convergence rule, so no phase Result or closure is claimed.
+
+- Backend: `7240d075`; frontend and 11 locales: `1b973b17`.
+- Exact-base independent lite review: `3d720ba5e3323d4b5c701ebd32afdad076560ae8..1b973b17fc2f6bebfbd178b7e774097981744494`; artifact `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/1ae0f812-01-findings.md`. Zero Critical, three Important; all fixed in `9cf89e1d` with channel-controlled race tests and direct early-release/full-hold Chromium coverage. Lite policy permits no second review.
+- Review fixes fence pre-invalidation GET coalescing/publication, fingerprint credentials when account_id is absent, and defer hold-hint redraw until the hold ends.
+- Passed: targeted Codex reset `go test -race -count=1 -run TestCodexReset ./internal/wsdashboard`; reset-modal Chromium suite after fixes; original popover Chromium and 55 Node usage tests before fixes; frontend build and verify (1785 pass, 3 existing skips); full Windows amd64 `go vet ./...` after review fixes; wsi18n race and wscred race.
+- Full `go test -race -count=1 ./internal/wsdashboard ./internal/wscred ./internal/wsi18n/...` failed: inherited Composer fixtures lack the Computer Use interceptor, new spinner violates infinite-animation budget, and default 10-minute package timeout expired while TestSessionFragmentTree was running. Removed the new spinner animation and repaired the shared composerToastPrelude plus close-request VM test fixtures; no production Computer Use fallback was added.
+- Retry command `go test -race -count=1 -run 'TestComposer|TestConversationSendRearmsBottomFollow|TestCloseRequestComposerLifecycle|TestCSSInfiniteAnimationBudget|TestCodexReset|TestCSSClassesDoNotCollideAcrossModules' ./internal/wsdashboard` failed in TestComposerTextRefsBehavior / testdata/textrefs.test.cjs with the same `ReferenceError: composerComputerUseIntercept is not defined`. This second failure with the same inherited test-harness root cause triggers mandatory blocked/next:retry. No further repair attempted.
+- Continuation: repair remaining isolated send fixtures' missing sibling/stub; run full affected race suite with a larger bounded package timeout, final Windows vet/frontend/browser/mechanical checks, then append Phase 1 Result and close via tickets.close/verify. The overlapping race rerun was stopped before it completed, not claimed as passing.
+- Compatibility remains T0: reset snapshots and bindings stay RAM-only; plan-usage.json serialization is unchanged.
+- omitted: phase Result and closure pending verification; no push, merge, release, or worktree release.
