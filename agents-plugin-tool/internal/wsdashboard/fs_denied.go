@@ -367,7 +367,13 @@ func (s *denySet) denied(path string) bool {
 			target, err := os.Readlink(prefix)
 			if err == nil {
 				if !filepath.IsAbs(target) {
-					target = filepath.Join(filepath.Dir(prefix), target)
+					// Readlink follows parent aliases. Resolve that parent before
+					// cleaning ".." in a relative target.
+					parent, err := filepath.EvalSymlinks(filepath.Dir(prefix))
+					if err != nil {
+						return false
+					}
+					target = filepath.Join(parent, target)
 				}
 				suffix, err := filepath.Rel(prefix, path)
 				if err != nil {

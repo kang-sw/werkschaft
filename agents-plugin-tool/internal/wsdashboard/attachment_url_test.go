@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSysOpenAttachmentURL(t *testing.T) {
@@ -13,10 +14,18 @@ func TestSysOpenAttachmentURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The fixture daemon normally uses a private dashboard directory.
-	o.d.dir = dashboard
+	// Start with the attachment dashboard directory: changing dir after
+	// startup races the conversation backfill reader.
+	register(t, dashboard, "livesession", o.project, time.Now())
 	rec := &openRecorder{}
-	o.d.openSystem = rec.open
+	d := startIndexedDaemon(t, dashboard, o.src, time.Hour, lanMode,
+		func(opts *DaemonOptions) { opts.openSystem = rec.open })
+	waitFor(t, "attachment session indexed", func() bool {
+		_, ok := d.Index().Session("livesession")
+		return ok
+	})
+	o.d = d
+	o.local, o.lan = fsViewers(t, &pageFixture{d: d, dir: dashboard})
 	url := "/s/livesession/attachment/" + testAttachmentName
 	path := filepath.Join(dashboard, "sessions/livesession/inbox/attachments", testAttachmentName)
 	request := func(target string) int {
@@ -34,14 +43,15 @@ func TestSysOpenAttachmentURL(t *testing.T) {
 	}
 
 	for _, viewer := range []struct {
-		peer, origin string
-		code         int
+		peer, origin, cookie string
+		code                 int
 	}{
-		{o.lan.peer, "http://" + o.local.host, 401},
-		{o.local.peer, "http://evil.example", 403},
-		{o.local.peer, "", 403},
+		{o.lan.peer, "http://" + o.local.host, o.lan.cookie, 404},
+		{o.lan.peer, "http://" + o.local.host, "", 401},
+		{o.local.peer, "http://evil.example", "", 403},
+		{o.local.peer, "", "", 403},
 	} {
-		if r := openRequestAs(o.d, http.MethodPost, viewer.peer, o.local.host, viewer.origin, o.lan.cookie, openBody(url)); r.Code != viewer.code {
+		if r := openRequestAs(o.d, http.MethodPost, viewer.peer, o.local.host, viewer.origin, viewer.cookie, openBody(url)); r.Code != viewer.code {
 			t.Fatalf("guard=%d want %d", r.Code, viewer.code)
 		}
 	}

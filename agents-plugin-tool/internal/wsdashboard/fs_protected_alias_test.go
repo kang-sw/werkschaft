@@ -179,6 +179,16 @@ func TestFSProtectedDanglingLeafAliases(t *testing.T) {
 	link("a", "b")
 	link("directory", "../.ssh")
 	link("indirect", "directory/missing-parent/leaf")
+	nested := filepath.Join(o.home, "nested")
+	if err := os.MkdirAll(nested, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, leaf := range []string{"existing", "missing"} {
+		if err := os.Symlink("../.ssh/"+leaf, filepath.Join(nested, leaf)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("d", nested)
 	link("broken", "missing")
 	link("loop1", "loop2")
 	link("loop2", "loop1")
@@ -186,7 +196,7 @@ func TestFSProtectedDanglingLeafAliases(t *testing.T) {
 	o.d.hostFiles = host.host("linux", false)
 	for _, route := range []string{"fs/stat", "fs/outside", "fs/act"} {
 		var protectedBody string
-		for _, name := range []string{"existing", "absolute", "relative", "a", "b", "directory/missing", "indirect", "broken", "loop1"} {
+		for _, name := range []string{"existing", "absolute", "relative", "a", "b", "directory/missing", "indirect", "d/existing", "d/missing", "broken", "loop1"} {
 			t.Run(route+"/"+name, func(t *testing.T) {
 				method, body, target := http.MethodPost, "", "/s/livesession/"+route
 				path := filepath.Join(public, filepath.FromSlash(name))
