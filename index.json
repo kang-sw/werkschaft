@@ -495,7 +495,14 @@
       "registered_at": "2026-12-06T08:18:21Z"
     },
     "261206-feat-rig-studio-active-channels-and-semantic-cue-editor-wave2": {
-      "registered_at": "2026-12-06T05:43:02Z"
+      "registered_at": "2026-12-06T05:43:02Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T20:19:02Z"
+      }
     },
     "261206-feat-rig-studio-fk-ik-snap-world-pin-and-surface-snap": {
       "registered_at": "2026-12-06T06:29:48Z"
