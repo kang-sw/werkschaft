@@ -555,18 +555,35 @@ test("nonempty initial history hydration schedules a bottom scroll", async (t) =
   assert.equal((node as unknown as HTMLElement).scrollTop, 1000);
 });
 
-test("standalone chat exposes reconnect for active hosts", async (t) => {
-  const f = await fixture(t, "mobile", false, {}, true, true);
+for (const mode of ["mobile", "desktop"] as const) test(mode + " chat integrates status and reconnect", async (t) => {
+  const f = await fixture(t, mode, false, {}, true, true);
   let calls = 0;
   const adapter = { connectionState: "connected", reconnectNow() { calls++; } };
   f.broker.getAdapter = () => adapter as unknown as import("./adapters.ts").HostAdapter;
   f.view.focusLatestUnread();
-  const reconnect = all(f.element).find((n) => n.localName === "button" && n.textContent === "재연결");
-  assert.ok(reconnect); reconnect.dispatchEvent(new Event("click")); assert.equal(calls, 1);
-  for (const [state, label] of [["connected", "연결됨"], ["reconnecting", "재연결 중"], ["disconnected", "연결 끊김"]]) {
+  const header = find(f.element, ".rc-chat-header");
+  assert.equal(all(header).some((n) => n.className === "rc-row"), false);
+  const dot = find(find(header, ".rc-chat-hd-row"), ".rc-connection-dot");
+  const reconnect = labeled(find(header, ".rc-chat-hd-actions"), "재연결");
+  assert.equal(reconnect.hidden, false);
+  assert.equal(reconnect.title, "재연결");
+  reconnect.click(); assert.equal(calls, 1);
+  for (const [state, label] of [["connected", "연결됨"], ["connecting", "재연결 중"], ["reconnecting", "재연결 중"], ["disconnected", "연결 끊김"]]) {
     adapter.connectionState = state!; f.view.focusLatestUnread();
-    assert.ok(f.element.textContent.includes(label!));
+    assert.equal(dot.hidden, false);
+    assert.equal(dot.dataset.state, state === "connecting" ? "reconnecting" : state);
+    assert.equal(dot.getAttribute("role"), "status");
+    assert.equal(dot.getAttribute("aria-label"), label);
+    assert.equal(dot.title, label);
   }
+  labeled(header, "대화 옵션").click();
+  labeled(find(f.element, ".rc-modal-card"), "재연결").click();
+  assert.equal(calls, 2);
+  assert.equal(all(f.element).some((n) => n.className === "rc-modal-card"), false);
   f.broker.listHosts = () => [{host_id: "pc", status: "revoked"} as import("./types.ts").HostRecord];
-  reconnect.dispatchEvent(new Event("click")); assert.equal(calls, 1);
+  f.view.focusLatestUnread();
+  assert.equal(dot.hidden, true); assert.equal(reconnect.hidden, true);
+  reconnect.click(); assert.equal(calls, 2);
+  labeled(header, "대화 옵션").click();
+  assert.equal(all(find(f.element, ".rc-modal-card")).some((n) => n.textContent === "재연결"), false);
 });
