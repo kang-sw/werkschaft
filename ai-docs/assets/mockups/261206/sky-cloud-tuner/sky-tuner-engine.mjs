@@ -1,3 +1,4 @@
+// GENERATED from agents-plugin-tool/frontend/src/scenery with esbuild; source logic is unmodified.
 // agents-plugin-tool/frontend/src/scenery/init-tasks.ts
 var InitCancelled = class extends Error {
   constructor() {
@@ -1357,8 +1358,6 @@ uniform vec4 uField;
 uniform vec3 uSunW;
 uniform float uTheta;
 uniform float uSunScale;
-uniform vec4 uTune;
-uniform vec3 uTuneExtra;
 
 vec3 localNormalF(vec3 p, float fp, float edge) {
   float e = max(30.0, fp * 1.5);
@@ -1407,12 +1406,12 @@ void main() {
 
   float rStart = uRings[0].x;
   float rEnd = uRings[0].y;
-  float rFadeIn = uRings[0].w * uTune.y;
-  float rFadeOut = uRings[0].w * uTune.y;
+  float rFadeIn = uRings[0].w;
+  float rFadeOut = uRings[0].w;
   for (int j = 1; j < MAX_RINGS; ++j) {
     if (j < uRingCount) {
       rEnd = uRings[j].y;
-      rFadeOut = uRings[j].w * uTune.y;
+      rFadeOut = uRings[j].w;
     }
   }
   // Wrap-seamless polar horizontal coordinates: exact 1:1 world-meter azimuthal scale at every radius,
@@ -1455,17 +1454,15 @@ void main() {
     float wr = smoothstep(rStart, rStart + rFadeIn, rh) * (1.0 - smoothstep(rEnd - rFadeOut, rEnd, rh));
     vec2 pXZ = r2 * (rh * kRad);
     float big = textureLod(uNoise, vec3(pXZ.x * 0.000032 + 0.37 + uSeedOffset.z, uField.w + uSeedOffset.y * 0.25, pXZ.y * 0.000032 + uSeedOffset.x), 1.0).b;
-    float warpedRh = rh + (big - 0.5) * uTune.z * rFadeOut * 2.0;
-    wr = smoothstep(rStart, rStart + rFadeIn, warpedRh) * (1.0 - smoothstep(rEnd - rFadeOut, rEnd, warpedRh));
     float bigMask = mix(smoothstep(0.36, 0.62, big), smoothstep(0.06, 0.36, big), uMacroParams.z);
     // Keep shape continuous; the radial window belongs to optical density below.
     gLocalScale = mix(1.0, bigMask, mix(0.80, 0.38, uMacroParams.z));
     vec3 pf = vec3(pXZ.x * fs + uField.y, uLocal.x + (y - uLocal.x) * fs, pXZ.y * fs + uField.z);
-    float edgeF = edge * fs * (1.0 + uTune.w * 2.0);
+    float edgeF = edge * fs;
     float hf;
     float d = localSDF(pf, fp * fs, fine, edgeF, hf);
     // Fade extinction directly: coalesced cells can stay dense at tiny radii.
-    float dens = clamp(-d / edgeF, 0.0, 1.0) * wr * uTuneExtra.x * (1.0 - uTune.w * smoothstep(slabTop - 500.0, slabTop, y));
+    float dens = clamp(-d / edgeF, 0.0, 1.0) * wr;
     if (dens > 0.003) {
       float ds = clamp(edge * 0.7 + run * 0.2, 18.0 / fs, 420.0 / fs);
       if (!haveN && dens > 0.18) {
@@ -1481,7 +1478,6 @@ void main() {
       }
       float g = clamp(0.62 * smoothstep(0.0, 0.8, hf) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
       float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);
-      sunT *= mix(uSunScale, 1.0, uTune.x * smoothstep(rEnd - rFadeOut, rEnd, rh));
       vec4 S = vec4(sunT, g, rim, 1.0) * exp(-hazeOD(t, dir.y));
       float a = 1.0 - exp(-dens * uOptics.z * ds);
       acc += T * a * S;
@@ -1502,7 +1498,7 @@ void main() {
     acc += T * lastS * lastWr;
     T *= 1.0 - lastWr;
   }
-  acc *= uTuneExtra.y;
+  acc.r *= uSunScale;
   outColor = clamp(acc * (uAlphaScale * topFade()), 0.0, 1.0);
 }`;
 var CIRRUS_FRAGMENT = `#version 300 es
@@ -2337,9 +2333,6 @@ function createSkyBakeSetup(gl, ctx) {
       const cfg = PUFF_LAYERS[i];
       const prog = ctx.res.puff, u = prog.u;
       const P = setCommon(prog, unit, snap, q);
-      const t = globalThis.skyTune;
-      gl.uniform4f(u.uTune, i === 3 ? t.sunBlend : 0, t.fadeScale, t.noiseWarp, t.softness);
-      gl.uniform3f(u.uTuneExtra, t.density, i === 3 ? t.balance : 2 - t.balance, 0);
       const pOff = i === 2 ? sOff.puff2 : sOff.puff3;
       const effCov = clamp(snap.coverage * cfg.cov * lerp(0.88, 1.3, tr.coalesce), 0, 1);
       if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, effCov);
@@ -2349,7 +2342,7 @@ function createSkyBakeSetup(gl, ctx) {
       if (u.uField) gl.uniform4f(u.uField, cfg.fs, cfg.seed[0] + pOff[0], cfg.seed[1] + pOff[1], cfg.slice);
       if (u.uSunW) gl.uniform3fv(u.uSunW, snap.sunW);
       if (u.uTheta) gl.uniform1f(u.uTheta, snap.theta);
-      if (u.uSunScale) gl.uniform1f(u.uSunScale, i === 3 ? globalThis.skyTune.nearSun : 1);
+      if (u.uSunScale) gl.uniform1f(u.uSunScale, i === 3 ? P.nearSun : 1);
     } else if (i === 0) {
       const prog = ctx.res.cirrus, u = prog.u;
       const P = setCommon(prog, unit, snap, q);
@@ -3440,7 +3433,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     compositionDirty = true;
     return params.seed;
   }
-  function applyWeatherState2(payload) {
+  function applyWeatherState(payload) {
     const { quality, morphTickMode, cloudsEnabled, precipEnabled, refAltitudeM } = params;
     Object.assign(params, defaults, { seed: userSeed, quality, morphTickMode, cloudsEnabled, precipEnabled, refAltitudeM });
     palette = null;
@@ -3656,7 +3649,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   setParams({ ...options, instantStyle: true });
   if (options.weather || options.season || options.tod || options.wmoCode !== void 0) {
     const { seed: optionSeed, ...weatherOptions } = options;
-    applyWeatherState2({ ...weatherOptions, ...optionSeed !== void 0 ? { seed: normalizeSeed(optionSeed) } : {}, instantStyle: true });
+    applyWeatherState({ ...weatherOptions, ...optionSeed !== void 0 ? { seed: normalizeSeed(optionSeed) } : {}, instantStyle: true });
   }
   updateWind();
   function frameDelta(dtSec, nowSec) {
@@ -3913,54 +3906,6 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     pxHead = (pxHead + 1) % STATS_WINDOW;
     pxFilled = Math.min(pxFilled + 1, STATS_WINDOW);
   }
-  const baselinePuff = res.puff;
-  let tunedPuff = res.puff;
-  globalThis.skyTuner = { debug: () => res.units.map((u) => u && [u.index, u.w, u.h]), fingerprint() {
-    const saved = saveGL(gl);
-    try {
-      return res.units.filter((u) => u && (u.index === 2 || u.index === 3)).map((u) => {
-        gl.bindFramebuffer(gl.FRAMEBUFFER, u.B.fbo);
-        const p = new Uint8Array(u.w * u.h * 4);
-        gl.readPixels(0, 0, u.w, u.h, gl.RGBA, gl.UNSIGNED_BYTE, p);
-        let hash = 2166136261, nonzero = 0;
-        for (const v of p) {
-          hash = Math.imul(hash ^ v, 16777619);
-          if (v) nonzero++;
-        }
-        return { hash: hash >>> 0, nonzero };
-      });
-    } finally {
-      restoreGL(gl, saved);
-    }
-  }, source: PUFF_FRAGMENT, bakeMs: 0, revision: 0, compile(source) {
-    const next = runInitSync(compileProgramSteps(gl, FULLSCREEN_VERTEX, source, "PUFF_FRAGMENT"));
-    const old = tunedPuff;
-    tunedPuff = next;
-    res.programs.push(next);
-    if (old !== baselinePuff) {
-      res.programs.splice(res.programs.indexOf(old), 1);
-      gl.deleteProgram(old.program);
-    }
-    this.rebake();
-  }, rebake() {
-    res.puff = globalThis.skyTune.baseline ? baselinePuff : tunedPuff;
-    const saved = saveGL(gl), start = performance.now();
-    try {
-      for (const c of SAVE_CAPS) gl.disable(gl[c]);
-      gl.colorMask(true, true, true, true);
-      gl.bindVertexArray(res.vao);
-      bindNoise();
-      for (const u of res.units) if (u && (u.index === 2 || u.index === 3)) {
-        previewUnit(u);
-        u.stage = null;
-      }
-      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
-      this.bakeMs = performance.now() - start;
-      this.revision++;
-    } finally {
-      restoreGL(gl, saved);
-    }
-  } };
   function stepBake(dtSec, nowSec) {
     const started = nowMs();
     bakePxThisFrame = 0;
@@ -4198,7 +4143,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   return {
     setRuntimeBlend,
     setParams,
-    applyWeatherState: applyWeatherState2,
+    applyWeatherState,
     setSeed,
     randomizeSeed,
     stepBake,
@@ -6658,7 +6603,7 @@ function mount(options) {
     if (yaw !== targetYaw) yaw = dampAngle(yaw, targetYaw, dt);
     if (pitch !== targetPitch) pitch = dampAngle(pitch, targetPitch, dt);
     const base = ground.getCameraDefaults();
-    const camera = buildCamera({ ...base, yaw: globalThis.skyTune.yaw * DEG, pitch: globalThis.skyTune.pitch * DEG, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * 0.42) * 0.025), base.eye[2]], width: canvas.width, height: canvas.height, near: 0.35, far: 2e4 });
+    const camera = buildCamera({ ...base, yaw: (base.yaw ?? 0) + yaw, pitch: (base.pitch ?? 0) + pitch, eye: [base.eye[0], base.eye[1] + (reduced ? 0 : Math.sin(elapsed * 0.42) * 0.025), base.eye[2]], width: canvas.width, height: canvas.height, near: 0.35, far: 2e4 });
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(0.05, 0.07, 0.11, 1);
@@ -6688,7 +6633,7 @@ function mount(options) {
     const env = sky?.getEnvironmentFrame();
     const held = Math.abs(targetYaw - yaw) > 1e-4 || Math.abs(targetPitch - pitch) > 1e-4 || sky?.isTransitioning() || !!(env?.precipEnabled && env.precipType > 0 && env.precipIntensity > 0.01);
     idle = !held && (options.isIdle ? options.isIdle() : time - lastActivityMs >= (options.idleAfterMs ?? 5e3));
-    const mode = globalThis.skyTune.fps, slot = Math.floor(time * mode / 1e3 + 1e-7);
+    const mode = idle ? 6 : 30, slot = Math.floor(time * mode / 1e3 + 1e-7);
     const wall = performance.now();
     if (drewLastTick && wall - lastDrawWallMs >= 50) {
       drewLastTick = false;
