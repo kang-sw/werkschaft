@@ -84,6 +84,9 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	if reflect.DeepEqual(b.state, work) && len(bundles) == 0 {
 		return nil
 	}
+	// Preserve the existing detached-callback contract before sharing selected
+	// payloads with the immutable projection and generation lookup.
+	work = work.clone()
 	beforeRows, err := boardRows(b.state, b.topicDirs, b.nextTopic, nil)
 	if err != nil {
 		return err
@@ -159,7 +162,7 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 			}
 		}
 	}
-	b.state = work.clone()
+	b.state = work
 	b.display, b.displayProjection = display, nil
 	b.displayRead.Store(nil)
 	b.inputTopics = display.inputTopics

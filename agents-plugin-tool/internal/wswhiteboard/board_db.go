@@ -384,6 +384,8 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 	if dir == "" || initial == nil {
 		return nil, fmt.Errorf("whiteboard board DB: directory and initial state are required")
 	}
+	// The cached selection shares payloads only with this owned generation.
+	initial = initial.clone()
 	bundleMap := mockupBundleMap(bundles)
 	f := FolderStore{Dir: dir}
 	var b *BoardDB
@@ -437,7 +439,7 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 			cleanup()
 			return err
 		}
-		b.state, b.generation, b.nextTopic, b.topicDirs = initial.clone(), 1, rows.NextTopic, rows.Dirs
+		b.state, b.generation, b.nextTopic, b.topicDirs = initial, 1, rows.NextTopic, rows.Dirs
 		b.full = true
 		b.setMockupIndexLocked(rows, bundleMap)
 		if err := b.writeSentinel(f); err != nil {

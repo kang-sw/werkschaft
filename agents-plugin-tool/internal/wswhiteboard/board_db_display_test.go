@@ -529,3 +529,44 @@ func BenchmarkBoardDBDisplayProjection(b *testing.B) {
 		b.ReportMetric(float64(rows)/float64(b.N), "entry-rows/op")
 	})
 }
+
+func TestBoardDBDisplayOwnsSelectedPayloads(t *testing.T) {
+	s := displayDBFixture(false)
+	b, err := CreateBoardDB(t.TempDir(), &s, BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close() })
+	initial := append([]byte(nil), s.Topics[1].Entries[0].Inputs...)
+	s.Topics[1].Entries[0].Inputs[0] = 'x'
+	p, _, _ := b.DisplayProjection()
+	for _, topic := range p.topics {
+		if topic.Metadata.Name == "b" && !bytes.Equal(topic.Entries[0].Inputs, initial) {
+			t.Fatal("Create selected payload aliases caller state")
+		}
+	}
+	var retained *State
+	var id string
+	if err := b.Update(func(work *State) error {
+		retained = work
+		work.Seq++
+		work.appendEntry("a", Entry{Kind: EntryAgent, Text: "owned", Inputs: json.RawMessage(`[{"excerpt":"owned input"}]`)}, stateNow)
+		id = work.Topics[0].Entries[len(work.Topics[0].Entries)-1].ID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	expected := append([]byte(nil), retained.Topics[0].Entries[len(retained.Topics[0].Entries)-1].Inputs...)
+	retained.Topics[0].Entries[len(retained.Topics[0].Entries)-1].Inputs[0] = 'x'
+	p, _, _ = b.DisplayProjection()
+	for _, topic := range p.topics {
+		for _, entry := range topic.Entries {
+			if entry.ID == id && !bytes.Equal(entry.Inputs, expected) {
+				t.Fatal("Update selected payload aliases callback state")
+			}
+		}
+	}
+	if target := p.lookup([]string{id})[id]; !bytes.Equal(target.Entry.Inputs, expected) {
+		t.Fatal("point lookup aliases callback state")
+	}
+}

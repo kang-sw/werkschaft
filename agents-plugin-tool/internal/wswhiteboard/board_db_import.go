@@ -13,6 +13,7 @@ import (
 )
 
 func (b *BoardDB) importState(state *State, meta *folderSession, legacy FolderStore) error {
+	state = state.clone()
 	known := make(map[string]string, len(meta.Topics))
 	for _, ref := range meta.Topics {
 		known[ref.Key] = ref.Dir
@@ -75,7 +76,7 @@ func (b *BoardDB) importState(state *State, meta *folderSession, legacy FolderSt
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	b.state = state.clone()
+	b.state = state
 	b.full = true
 	b.display = display
 	b.generation = meta.Generation
