@@ -183,7 +183,86 @@
       postToBrainFrame({ wsShell: "theme", theme: next });
     }
 
+    const INPUT_SOURCES = { browser: true, desktop: true, none: true };
+    const VOICE_STAGES = { idle: true, recording: true, transcribing: true, refining: true };
+    const compactInputState = {
+      voiceActive: false, voiceSource: "none", voiceSurface: "none",
+      typingActive: false, typingLastMs: 0, typingSource: "none", typingSurface: "none"
+    };
+
+    function cleanInputEnum(v, allowed, fb) {
+      return typeof v === "string" && Object.prototype.hasOwnProperty.call(allowed, v) ? v : fb;
+    }
+    function cleanCompactVoice(raw) {
+      const r = raw && typeof raw === "object" ? raw : {};
+      const stage = cleanInputEnum(r.stage, VOICE_STAGES, "idle");
+      const active = stage !== "idle" && r.active === true;
+      return {
+        active,
+        stage: active ? stage : "idle",
+        source: cleanInputEnum(r.source, INPUT_SOURCES, "none"),
+        surface: r.surface === "companion-messenger" ? "companion-messenger" : "none"
+      };
+    }
+    function cleanCompactTyping(raw) {
+      const r = raw && typeof raw === "object" ? raw : {};
+      const n = Number(r.lastTypedMs);
+      return {
+        active: r.active === true,
+        lastTypedMs: Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), Number.MAX_SAFE_INTEGER) : 0,
+        source: cleanInputEnum(r.source, INPUT_SOURCES, "none"),
+        surface: r.surface === "companion-messenger" ? "companion-messenger" : "none"
+      };
+    }
+    function forwardCompactInput(data) {
+      const sm = global.WsCompanion?.stateMachine;
+      if (!data || typeof data.input !== "object" || !data.input) return;
+      const patch = {};
+      if (data.input.voice !== undefined) {
+        patch.voice = cleanCompactVoice(data.input.voice);
+        compactInputState.voiceActive = patch.voice.active;
+        compactInputState.voiceSource = patch.voice.source;
+        compactInputState.voiceSurface = patch.voice.surface;
+      }
+      if (data.input.typing !== undefined) {
+        patch.typing = cleanCompactTyping(data.input.typing);
+        compactInputState.typingActive = patch.typing.active;
+        compactInputState.typingLastMs = patch.typing.lastTypedMs;
+        compactInputState.typingSource = patch.typing.source;
+        compactInputState.typingSurface = patch.typing.surface;
+      }
+      const events = [];
+      if (Array.isArray(data.events)) {
+        for (const ev of data.events.slice(0, 8)) {
+          if (!ev || (ev.kind !== "user:voice_activity" && ev.kind !== "user:typing_activity")) continue;
+          events.push({
+            kind: ev.kind,
+            payload: ev.kind === "user:voice_activity" ? cleanCompactVoice(ev.payload) : cleanCompactTyping(ev.payload)
+          });
+        }
+      }
+      sm?.reportInput?.(patch, { emit: true, events });
+    }
+    function clearCompactInput() {
+      if (!compactInputState.voiceActive && !compactInputState.typingActive) return;
+      const sm = global.WsCompanion?.stateMachine;
+      const patch = {}, events = [];
+      if (compactInputState.voiceActive) {
+        const v = { active: false, stage: "idle", source: compactInputState.voiceSource, surface: compactInputState.voiceSurface };
+        patch.voice = v;
+        events.push({ kind: "user:voice_activity", payload: v });
+      }
+      if (compactInputState.typingActive) {
+        const t = { active: false, lastTypedMs: compactInputState.typingLastMs, source: compactInputState.typingSource, surface: compactInputState.typingSurface };
+        patch.typing = t;
+        events.push({ kind: "user:typing_activity", payload: t });
+      }
+      compactInputState.voiceActive = compactInputState.typingActive = false;
+      sm?.reportInput?.(patch, { emit: true, events });
+    }
+
     function syncBrainVisibility(shown) {
+      if (!shown) clearCompactInput();
       if (!S.brainFrame) return;
       if (!shown && typeof S.brainFrame.contentWindow?.wsHideFrame === "function") {
         try { S.brainFrame.contentWindow.wsHideFrame(); } catch (_) { /* best effort */ }
@@ -292,6 +371,7 @@
     }
 
     function showBrainClosed() {
+      clearCompactInput();
       clearBrainControls();
       S.brainFrame?.remove();
       S.brainFrame = null;
@@ -699,6 +779,9 @@
           if (S.opts?.reflex !== false) global.WsCompanion?.reflex?.onUserSend?.(data);
           S.opts?.onUserSend?.(data);
         }
+        if (data.wsShell === "companion-input") {
+          forwardCompactInput(data);
+        }
       }, sig);
 
       if (global.wsCompanionPhoneState && typeof global.wsCompanionPhoneState === "object") {
@@ -711,7 +794,7 @@
     }
 
     return {
-      clearBrainControls, mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged,
+      clearCompactInput, clearBrainControls, mount, open, close, toggle, keyboardToggle, applySnapshot, syncTheme, syncAppearance, syncMessengerTheme, onBrainChanged,
       beginSettings, endSettings, syncSettings, settingsShortcut, settingsFocus, releaseSettingsPopup
     };
   }

@@ -53,7 +53,8 @@ or `event`; `studio.sm.focus` takes optional `event`/`state`; and
 `studio.export.open` opens the checklist. Canonical simulator event IDs are
 `lead_thinking`, `lead_tool`, `lead_replying`, `lead_idle`, `approval`, `error`,
 `turn_done`, `subagent_spawn`, `subagent_return`, `unread_mail`, `other_done`,
-`scroll`, `hover`, `window_mode`, `morning`, `afternoon`, `evening`, and `night`.
+`scroll`, `hover`, `window_mode`, `morning`, `afternoon`, `evening`, `night`,
+`voice_on`, `voice_transcribing`, `voice_off`, `typing_on`, and `typing_off`.
 The iframe sends `wsHostAction: "invoke"` with a request ID; Studio accepts only
 its own same-origin chat frame and synchronously acknowledges before preview
 loading. All `studio.*` requests are handled, with invalid targets reported by
@@ -75,6 +76,15 @@ explicit user operations.
 - Upload captures to `POST /api/companion/studio/capture` as multipart form data with fields `pack_id`, optional `reply_id`, `capture_id`, `hide_props`, and `focus_source`, plus the PNG file field `image`. Raw `image/png` bodies with the same metadata in query parameters are also supported. The endpoint validates same-origin access, the active Studio binding, PNG bytes, and payload size. An MCP upload must claim its active `capture_id` waiter before writing; duplicate, unknown, and timed-out IDs write nothing. Manual `4-View` uploads omit `capture_id`. Stored images use standard session attachment names and URLs; the active `last_capture` stays pinned during normal attachment sweeps until superseded and aged out.
 - Capture, Keyframe Lock, and normal chat send are independent controls. Manual `4-View` stages an attachment ref in open Studio chat without sending; with chat unavailable it offers PNG preview/download. Captures do not lock keys or dispatch an AI turn.
 - The separate namespace is T0 for ordinary downgrade and re-upgrade. Key-creating routes reject v1/v2 collisions, and the loader selects v2 if an older writer created a colliding v1 key. The same-ID install guard protects packs containing authored clips. See scenario 33 in the release compatibility manual for the downgrade-only reinstall case.
+
+State-machine scripts receive `user:voice_activity` on voice active/stage changes
+and `user:typing_activity` on typing active edges. Optional `ctx.input.voice`
+and `ctx.input.typing` expose bounded activity metadata; `ctx.ui.composerTyping`
+reflects main-composer typing. Typing clears immediately on empty input or blur,
+and after 2500 ms without input; IME composition holds active until commit,
+cancel, or blur. Payloads carry only source/surface/stage enums, active booleans,
+and bounded timestamps. Scripts running on older daemons must tolerate
+`ctx.input === undefined`.
 
 ### Runtime Playback, Isolation & Live Refresh
 

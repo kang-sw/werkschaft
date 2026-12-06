@@ -39,6 +39,15 @@
     }
     function notifyFields() { hub.fields.slice().forEach(function (field) { field.notify(); }); }
     hub.controller = voice.createController({
+      window: win,
+      document: doc,
+      resolveTarget: function () { return hub.active ? (hub.active.el || hub.active.button) : null; },
+      resolveSurface: function () {
+        if (!hub.active) return "none";
+        if (hub.active.surface) return hub.active.surface;
+        var tgt = hub.active.el || hub.active.button;
+        return voice.detectVoiceSurface ? voice.detectVoiceSurface(tgt, { window: win, document: doc }) : "none";
+      },
       onCapabilities: function () { notifyFields(); },
       onStateChange: function (state, detail) {
         var field = hub.active, span = activeSpan();
@@ -145,7 +154,7 @@
     var doc = el && el.ownerDocument;
     var hub = doc && hubFor(doc);
     if (!hub || !el || !hub.win.WsVoicePTT) return null;
-    var field = { el: el, hub: hub, ptt: null, span: null, cap: null, locked: false, wasDisabled: false };
+    var field = { el: el, button: opts.button || null, surface: opts.surface || "", hub: hub, ptt: null, span: null, cap: null, locked: false, wasDisabled: false };
     function callback(name, args) {
       if (typeof opts[name] === "function") {
         try { opts[name].apply(null, args); } catch (e) { /* host callbacks must not break voice */ }

@@ -8,16 +8,19 @@
 // only as enum members or as short identifier-shaped values.
 
 import {
-  API_VERSION, EVENT_PAYLOAD_KEYS, HOVER_ZONES, LEAD_PHASES, TOOL_KINDS,
+  API_VERSION, EVENT_PAYLOAD_KEYS, HOVER_ZONES, INPUT_SOURCES, INPUT_SURFACES, LEAD_PHASES, TOOL_KINDS, VOICE_STAGES,
 } from "./types.ts";
 import type {
-  HoverZone, LeadPhase, StateMachineContext, StateMachineEvent, StateMachineEventKind, TimeOfDay, ToolKind,
+  HoverZone, InputActivityContext, InputSource, InputSurface, LeadPhase, StateMachineContext, StateMachineEvent,
+  StateMachineEventKind, TimeOfDay, ToolKind, VoiceStage,
 } from "./types.ts";
 
 /** Upper bound for every count in ctx and event payloads. */
 export const COUNT_MAX = 9999;
 /** Upper bound for millisecond quantities (idleMs, dtMs): 2^31 - 1. */
 export const MS_MAX = 2_147_483_647;
+/** Upper bound for non-negative millisecond timestamps (lastTypedMs). */
+export const TIMESTAMP_MAX = Number.MAX_SAFE_INTEGER;
 /** Catalog lists keep at most this many entries. */
 export const CATALOG_MAX = 256;
 export const SCROLL_VELOCITY_MAX = 100;
@@ -66,6 +69,11 @@ export function count(value: unknown): number {
 
 function millis(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(MS_MAX, Math.max(0, Math.floor(value))) : 0;
+}
+
+/** A finite non-negative integer timestamp bounded by TIMESTAMP_MAX; anything else is 0. */
+export function timestamp(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(TIMESTAMP_MAX, Math.max(0, Math.floor(value))) : 0;
 }
 
 function velocity(value: unknown): number {
@@ -128,6 +136,25 @@ export function normalizeRelayTokens(tokens: unknown): { openAsks: number; pendi
   return { openAsks: count(asks), pendingApprovals: count(perms) };
 }
 
+function buildInputContext(rawInput: unknown): InputActivityContext | undefined {
+  if (!isRecord(rawInput)) return undefined;
+  const voice = own(rawInput, "voice"), typing = own(rawInput, "typing");
+  return {
+    voice: {
+      active: own(voice, "active") === true,
+      stage: member<VoiceStage>(own(voice, "stage"), VOICE_STAGES, "idle"),
+      source: member<InputSource>(own(voice, "source"), INPUT_SOURCES, "none"),
+      surface: member<InputSurface>(own(voice, "surface"), INPUT_SURFACES, "none"),
+    },
+    typing: {
+      active: own(typing, "active") === true,
+      lastTypedMs: timestamp(own(typing, "lastTypedMs")),
+      source: member<InputSource>(own(typing, "source"), INPUT_SOURCES, "none"),
+      surface: member<InputSurface>(own(typing, "surface"), INPUT_SURFACES, "none"),
+    },
+  };
+}
+
 /**
  * Builds a fresh, structured-cloneable StateMachineContext from loosely typed
  * host inputs. Raw shape (every field optional):
@@ -135,14 +162,17 @@ export function normalizeRelayTokens(tokens: unknown): { openAsks: number; pendi
  *   inactive, lastToolKind }, rail: { pendingApprovals, failures, completions,
  *   activeSessions }, ui: { composerTyping, scrollVelocity, windowMode,
  *   clockMs, hover }, messenger: { unreadCount }, catalog: { clips,
- *   expressions, gestures }, rngSeed, relayTokens }.
+ *   expressions, gestures }, input: { voice: { active, stage, source, surface },
+ *   typing: { active, lastTypedMs, source, surface } }, rngSeed, relayTokens }.
  * relayTokens, when present, supplies lead.openAsks and rail.pendingApprovals.
- * ui.timeOfDay derives from the local hour of ui.clockMs. Unknown keys and
- * functions are never copied; ctx.builtin is never set here.
+ * ui.timeOfDay derives from the local hour of ui.clockMs. input is emitted only
+ * when raw.input is an object. Unknown keys and functions are never copied;
+ * ctx.builtin is never set here.
  */
 export function buildContext(raw: unknown): StateMachineContext {
   const lead = own(raw, "lead"), rail = own(raw, "rail"), ui = own(raw, "ui");
   const messenger = own(raw, "messenger"), catalog = own(raw, "catalog");
+  const input = buildInputContext(own(raw, "input"));
   const tokens = own(raw, "relayTokens");
   const relay = tokens === undefined ? null : normalizeRelayTokens(tokens);
   const clockMs = clock(own(ui, "clockMs"));
@@ -180,6 +210,7 @@ export function buildContext(raw: unknown): StateMachineContext {
       gestures: catalogList(own(catalog, "gestures")),
     },
     rngSeed: typeof seed === "number" && Number.isFinite(seed) ? Math.floor(Math.abs(seed)) % 4294967296 : 0,
+    ...(input ? { input } : {}),
   };
 }
 
@@ -193,6 +224,7 @@ function enumField(list: readonly string[]): FieldCheck {
 }
 const countField: FieldCheck = value => typeof value === "number" && Number.isFinite(value) ? okv(count(value)) : fail;
 const msField: FieldCheck = value => typeof value === "number" && Number.isFinite(value) ? okv(millis(value)) : fail;
+const timestampField: FieldCheck = value => typeof value === "number" && Number.isFinite(value) ? okv(timestamp(value)) : fail;
 const boolField: FieldCheck = value => typeof value === "boolean" ? okv(value) : fail;
 
 /** Per-field type check and normalizer, keyed by payload field name. */
@@ -210,6 +242,11 @@ const FIELD_CHECKS: { [field: string]: { check: FieldCheck; fallback: unknown } 
   scrollVelocity: { check: value => typeof value === "number" && Number.isFinite(value) ? okv(velocity(value)) : fail, fallback: 0 },
   hover: { check: enumField(HOVER_ZONES), fallback: "none" },
   idleMs: { check: msField, fallback: 0 },
+  active: { check: boolField, fallback: false },
+  stage: { check: enumField(VOICE_STAGES), fallback: "idle" },
+  source: { check: enumField(INPUT_SOURCES), fallback: "none" },
+  surface: { check: enumField(INPUT_SURFACES), fallback: "none" },
+  lastTypedMs: { check: timestampField, fallback: 0 },
   unreadCount: { check: countField, fallback: 0 },
   dtMs: { check: msField, fallback: 0 },
 };

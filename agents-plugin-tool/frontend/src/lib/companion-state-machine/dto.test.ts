@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  buildContext, CATALOG_MAX, COUNT_MAX, localHour, normalizeRelayTokens, sanitizeEvent, timeOfDay,
+  buildContext, CATALOG_MAX, COUNT_MAX, localHour, normalizeRelayTokens, sanitizeEvent, timeOfDay, TIMESTAMP_MAX,
 } from "./dto.ts";
-import { EVENT_PAYLOAD_KEYS } from "./types.ts";
+import { EVENT_PAYLOAD_KEYS, INPUT_SOURCES, INPUT_SURFACES, VOICE_STAGES } from "./types.ts";
 import type { StateMachineEventKind } from "./types.ts";
 
 const SECRET = "SECRET";
@@ -136,6 +136,8 @@ const SAMPLE_PAYLOADS: { [K in StateMachineEventKind]: { [key: string]: unknown 
   "ui:scroll": { scrollVelocity: 12.5 },
   "ui:pointer": { hover: "composer" },
   "ui:idle": { idleMs: 45000 },
+  "user:voice_activity": { active: true, stage: "recording", source: "browser", surface: "main-composer" },
+  "user:typing_activity": { active: true, lastTypedMs: 1000, source: "desktop", surface: "whiteboard" },
   "messenger:unread": { unreadCount: 4 },
   "timer:tick": { dtMs: 250 },
 };
@@ -170,4 +172,147 @@ test("sanitizeEvent rejects unknown kinds and wrong-typed fields, defaults missi
     { kind: "ui:scroll", atMs: 2, payload: { scrollVelocity: 100 } });
   assert.deepEqual(sanitizeEvent({ kind: "lead:tool_activity", atMs: 3, payload: { runningSubagents: -2, toolKind: "mcp" } }),
     { kind: "lead:tool_activity", atMs: 3, payload: { toolKind: "mcp", runningSubagents: 0 } });
+});
+
+test("buildContext omits ctx.input unless an object is given and enforces privacy allowlist", () => {
+  for (const input of [undefined, null, "SECRET", 42, ["voice"]]) {
+    const ctx = buildContext({ input });
+    assert.equal("input" in ctx, false);
+    assert.equal(ctx.input, undefined);
+  }
+  const inherited = Object.create({ input: { voice: { active: true, stage: "recording" } } });
+  assert.equal("input" in buildContext(inherited), false);
+
+  assert.deepEqual(buildContext({ input: {} }).input, {
+    voice: { active: false, stage: "idle", source: "none", surface: "none" },
+    typing: { active: false, lastTypedMs: 0, source: "none", surface: "none" },
+  });
+
+  const protoVoice = Object.create({ active: true, stage: "recording", source: "browser", surface: "main-composer" });
+  const now = new Date(2026, 11, 6, 16, 30).getTime();
+  const sanitized = buildContext({
+    input: {
+      voice: {
+        active: "yes",
+        stage: "invalid-stage",
+        source: "cli",
+        surface: "terminal",
+        transcript: SECRET + " spoken words",
+        audio: [1, 2, 3],
+      },
+      typing: {
+        active: true,
+        lastTypedMs: now,
+        source: "desktop",
+        surface: "companion-messenger",
+        draft: SECRET + " typed prose",
+      },
+      extra: SECRET,
+    },
+  });
+  assert.deepEqual(sanitized.input, {
+    voice: { active: false, stage: "idle", source: "none", surface: "none" },
+    typing: { active: true, lastTypedMs: now, source: "desktop", surface: "companion-messenger" },
+  });
+  assert.equal(JSON.stringify(sanitized).includes(SECRET), false);
+  assert.deepEqual(structuredClone(sanitized), sanitized);
+  assert.deepEqual(buildContext({ input: { voice: protoVoice } }).input?.voice, {
+    active: false, stage: "idle", source: "none", surface: "none",
+  });
+
+  for (const stage of VOICE_STAGES) {
+    for (const source of INPUT_SOURCES) {
+      for (const surface of INPUT_SURFACES) {
+        const ctx = buildContext({
+          input: {
+            voice: { active: true, stage, source, surface },
+            typing: { active: 1, lastTypedMs: -5, source, surface },
+          },
+        });
+        assert.deepEqual(ctx.input, {
+          voice: { active: true, stage, source, surface },
+          typing: { active: false, lastTypedMs: 0, source, surface },
+        });
+      }
+    }
+  }
+
+  assert.equal(buildContext({ input: { typing: { lastTypedMs: 1234.9 } } }).input?.typing.lastTypedMs, 1234);
+  assert.equal(buildContext({ input: { typing: { lastTypedMs: 1e20 } } }).input?.typing.lastTypedMs, TIMESTAMP_MAX);
+  for (const bad of [NaN, Infinity, -Infinity, "1000", null]) {
+    assert.equal(buildContext({ input: { typing: { lastTypedMs: bad } } }).input?.typing.lastTypedMs, 0);
+  }
+});
+
+test("sanitizeEvent validates user:voice_activity and user:typing_activity strictly", () => {
+  assert.deepEqual(sanitizeEvent({ kind: "user:voice_activity", atMs: 10 }), {
+    kind: "user:voice_activity",
+    atMs: 10,
+    payload: { active: false, stage: "idle", source: "none", surface: "none" },
+  });
+  assert.deepEqual(sanitizeEvent({ kind: "user:typing_activity", atMs: 20 }), {
+    kind: "user:typing_activity",
+    atMs: 20,
+    payload: { active: false, lastTypedMs: 0, source: "none", surface: "none" },
+  });
+
+  const now = new Date(2026, 11, 6, 16, 30).getTime();
+  assert.deepEqual(
+    sanitizeEvent({
+      kind: "user:voice_activity",
+      atMs: 30,
+      payload: { active: true, stage: "transcribing", source: "browser", surface: "whiteboard", transcript: SECRET },
+    }),
+    {
+      kind: "user:voice_activity",
+      atMs: 30,
+      payload: { active: true, stage: "transcribing", source: "browser", surface: "whiteboard" },
+    },
+  );
+  assert.deepEqual(
+    sanitizeEvent({
+      kind: "user:typing_activity",
+      atMs: 40,
+      payload: { active: true, lastTypedMs: now, source: "desktop", surface: "main-composer", text: SECRET },
+    }),
+    {
+      kind: "user:typing_activity",
+      atMs: 40,
+      payload: { active: true, lastTypedMs: now, source: "desktop", surface: "main-composer" },
+    },
+  );
+  assert.deepEqual(
+    sanitizeEvent({ kind: "user:typing_activity", atMs: 41, payload: { lastTypedMs: -25 } }),
+    { kind: "user:typing_activity", atMs: 41, payload: { active: false, lastTypedMs: 0, source: "none", surface: "none" } },
+  );
+  assert.deepEqual(
+    sanitizeEvent({ kind: "user:typing_activity", atMs: 42, payload: { lastTypedMs: 1e20 } }),
+    { kind: "user:typing_activity", atMs: 42, payload: { active: false, lastTypedMs: TIMESTAMP_MAX, source: "none", surface: "none" } },
+  );
+  assert.deepEqual(
+    sanitizeEvent({ kind: "user:typing_activity", atMs: 43, payload: { lastTypedMs: 99.8 } }),
+    { kind: "user:typing_activity", atMs: 43, payload: { active: false, lastTypedMs: 99, source: "none", surface: "none" } },
+  );
+
+  for (const badPayload of [
+    { active: "true" },
+    { active: 1 },
+    { stage: "listening" },
+    { stage: 2 },
+    { source: "cli" },
+    { surface: "terminal" },
+  ]) {
+    assert.equal(sanitizeEvent({ kind: "user:voice_activity", atMs: 50, payload: badPayload }), null);
+  }
+  for (const badPayload of [
+    { active: "yes" },
+    { lastTypedMs: "1000" },
+    { lastTypedMs: NaN },
+    { lastTypedMs: Infinity },
+    { lastTypedMs: -Infinity },
+    { source: "other" },
+    { surface: "other" },
+  ]) {
+    assert.equal(sanitizeEvent({ kind: "user:typing_activity", atMs: 51, payload: badPayload }), null);
+  }
 });

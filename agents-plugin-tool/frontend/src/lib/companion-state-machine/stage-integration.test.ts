@@ -9,10 +9,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { STATE_MACHINE_CHANNEL, studioCatalog } from "../companion-rig-studio-author/sm-session.ts";
-import { BEAT_FIELDS, mergeScenarioTable } from "./builtin.ts";
+import { BEAT_FIELDS, createBuiltinEngine, mergeScenarioTable } from "./builtin.ts";
 import { scriptCatalog } from "./catalog.ts";
 import { CLASSIC_EVENT_MAP, createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds } from "./classic-map.ts";
-import { buildContext, sanitizeEvent } from "./dto.ts";
+import { buildContext, sanitizeEvent, TIMESTAMP_MAX } from "./dto.ts";
 import { shouldDropScriptIntent, validateIntent } from "./intent.ts";
 import type { BuiltinScenarioTable, StateMachineModule } from "./types.ts";
 
@@ -543,4 +543,71 @@ test("parity: with the reference script the wrapped runner plays what the classi
   }
   assert.ok(compared >= 30, "compared " + compared);
   assert.ok(scripted >= 10, "script-chosen beats " + scripted);
+});
+
+test("wrapper: classic user.typing passthrough stays isolated while user:voice_activity and user:typing_activity flow through moduleHost", async () => {
+  const { C } = realm();
+  const S = stageOf(C);
+  const plain = C.scenarioRunner();
+  const seen: Array<{ kind: string; payload: unknown; input: unknown }> = [];
+  const host = moduleHost({
+    onEvent(event, ctx) {
+      seen.push({ kind: event.kind, payload: event.payload, input: ctx.input });
+      if (event.kind === "user:voice_activity" && event.payload.stage === "recording") {
+        return { id: "voice_listen", priority: 25, steps: [{ ms: 500, pose: "stand", expression: "oo" }] };
+      }
+      if (event.kind === "user:typing_activity" && event.payload.active) {
+        return { id: "typing_focus", priority: 20, expression: "focused", durationMs: 400 };
+      }
+      return null;
+    },
+    tick() { return null; },
+  });
+  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host, table: TABLE });
+
+  // Classic user.typing remains passthrough and never reaches the script host.
+  S.runner.fire("user.typing", 100, GUARDS);
+  plain.fire("user.typing", 100, GUARDS);
+  await flush();
+  assert.deepEqual(playingOf(S.runner), playingOf(plain));
+  assert.equal(seen.length, 0);
+
+  // Built-in engine ignores the new T0 additive events gracefully.
+  const builtin = createBuiltinEngine(TABLE);
+  const voiceRes = await host.onEvent(
+    {
+      kind: "user:voice_activity",
+      atMs: 200,
+      payload: { active: true, stage: "recording", source: "browser", surface: "main-composer", transcript: "SECRET" },
+    },
+    {
+      input: {
+        voice: { active: true, stage: "recording", source: "browser", surface: "main-composer", transcript: "SECRET" },
+        typing: { active: false, lastTypedMs: 1e20, source: "bad", surface: "bad", draft: "SECRET" },
+      },
+    },
+  );
+  assert.deepEqual(voiceRes.intent, { id: "voice_listen", priority: 25, steps: [{ ms: 500, pose: "stand", expression: "oo" }] });
+  assert.equal(builtin.onEvent(sanitizeEvent({ kind: "user:voice_activity", atMs: 200 })!, buildContext({})), null);
+
+  const typingRes = await host.onEvent(
+    {
+      kind: "user:typing_activity",
+      atMs: 300,
+      payload: { active: true, lastTypedMs: 1234.8, source: "desktop", surface: "whiteboard", text: "SECRET" },
+    },
+    { input: { typing: { active: true, lastTypedMs: 1234.8, source: "desktop", surface: "whiteboard" } } },
+  );
+  assert.deepEqual(typingRes.intent, { id: "typing_focus", priority: 20, expression: "focused", durationMs: 400 });
+  assert.equal(builtin.onEvent(sanitizeEvent({ kind: "user:typing_activity", atMs: 300 })!, buildContext({})), null);
+
+  assert.equal(seen.length, 2);
+  assert.equal(JSON.stringify(seen).includes("SECRET"), false);
+  assert.deepEqual(seen[0]!.input, {
+    voice: { active: true, stage: "recording", source: "browser", surface: "main-composer" },
+    typing: { active: false, lastTypedMs: TIMESTAMP_MAX, source: "none", surface: "none" },
+  });
+  assert.deepEqual(seen[1]!.payload, { active: true, lastTypedMs: 1234, source: "desktop", surface: "whiteboard" });
+  assert.equal(S.runner.inject(voiceRes.intent!.steps!, 200, voiceRes.intent!.priority!, voiceRes.intent!.id!), true);
+  assert.equal(playingOf(S.runner).id, "voice_listen");
 });

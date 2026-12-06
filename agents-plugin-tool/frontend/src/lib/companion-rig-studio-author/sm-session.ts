@@ -542,6 +542,7 @@ export function createSimSession(deps: SimDeps): SimSession {
         }
         const raw = presetEvent(preset, deps.now());
         if (!raw || !sanitizeEvent(raw)) return;
+        if (raw.kind === "user:typing_activity") patch({ input: { typing: raw.payload } });
         await call(preset.id, play, (h, ctx) => h.onEvent(raw, ctx));
       });
     },

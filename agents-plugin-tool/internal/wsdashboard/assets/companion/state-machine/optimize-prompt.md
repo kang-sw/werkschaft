@@ -10,11 +10,36 @@ export type LeadPhase = "thinking" | "tool" | "replying" | "permission" | "error
 export type ToolKind = "none" | "read" | "edit" | "exec" | "search" | "mcp" | "other";
 export type HoverZone = "none" | "stage" | "rail" | "composer" | "whiteboard";
 export type TimeOfDay = "morning" | "afternoon" | "evening" | "night";
+export type InputSource = "browser" | "desktop" | "none";
+export type InputSurface = "main-composer" | "companion-messenger" | "whiteboard" | "none";
+export type VoiceStage = "idle" | "recording" | "transcribing" | "refining";
 
 export const LEAD_PHASES: readonly LeadPhase[] = ["thinking", "tool", "replying", "permission", "error", "idle"];
 export const TOOL_KINDS: readonly ToolKind[] = ["none", "read", "edit", "exec", "search", "mcp", "other"];
 export const HOVER_ZONES: readonly HoverZone[] = ["none", "stage", "rail", "composer", "whiteboard"];
 export const TIMES_OF_DAY: readonly TimeOfDay[] = ["morning", "afternoon", "evening", "night"];
+export const INPUT_SOURCES: readonly InputSource[] = ["browser", "desktop", "none"];
+export const INPUT_SURFACES: readonly InputSurface[] = ["main-composer", "companion-messenger", "whiteboard", "none"];
+export const VOICE_STAGES: readonly VoiceStage[] = ["idle", "recording", "transcribing", "refining"];
+
+export type VoiceActivityState = {
+  active: boolean;
+  stage: VoiceStage;
+  source: InputSource;
+  surface: InputSurface;
+};
+
+export type TypingActivityState = {
+  active: boolean;
+  lastTypedMs: number;
+  source: InputSource;
+  surface: InputSurface;
+};
+
+export type InputActivityContext = {
+  voice: VoiceActivityState;
+  typing: TypingActivityState;
+};
 
 export type CompanionPropSpec = {
   id: string;
@@ -88,6 +113,7 @@ export type StateMachineContext = {
     gestures: string[];
   };
   rngSeed: number;
+  input?: InputActivityContext;
   builtin?: StateMachineModule;
 };
 
@@ -102,6 +128,8 @@ export type StateMachineEvent =
   | { kind: "ui:scroll"; atMs: number; payload: { scrollVelocity: number } }
   | { kind: "ui:pointer"; atMs: number; payload: { hover: HoverZone } }
   | { kind: "ui:idle"; atMs: number; payload: { idleMs: number } }
+  | { kind: "user:voice_activity"; atMs: number; payload: VoiceActivityState }
+  | { kind: "user:typing_activity"; atMs: number; payload: TypingActivityState }
   | { kind: "messenger:unread"; atMs: number; payload: { unreadCount: number } }
   | { kind: "timer:tick"; atMs: number; payload: { dtMs: number } };
 ```
