@@ -32,8 +32,8 @@ import (
 //go:embed assets/page*.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
-// The dashboard and topic-body frames use this same byte-for-byte stylesheet
-// assembly, preserving its cascade and frame hashes.
+// Dashboard and topic-body frames share this byte-exact stylesheet assembly,
+// preserving its cascade and frame hashes.
 var pageStyleFiles = []string{
 	"page.css",
 	"page-items.css",
@@ -45,10 +45,11 @@ var pageStyleFiles = []string{
 	"page-bpc.css",
 }
 
-// The page and dashboard use this same ordered stream-script assembly.
+// The page and dashboard share this ordered stream assembly.
 var pageStreamFiles = []string{
 	"stream.js",
 	"stream-navigation.js",
+	"stream-range.js",
 	"stream-view.js",
 	"stream-panels.js",
 	"stream-events.js",

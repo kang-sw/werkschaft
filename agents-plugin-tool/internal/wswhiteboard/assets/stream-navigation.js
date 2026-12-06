@@ -455,6 +455,7 @@
         }
         var gap = button.closest('.history-gap'), direction = button.getAttribute('data-load');
         if (lazy(gap)) {
+          if (typeof rangeLoad === 'function' && rangeLoad(h, gap, direction)) return;
           var epoch = historyEpoch;
           hydrateTopic(h.closest('.topic')).then(function () {
             if (epoch !== historyEpoch) return;

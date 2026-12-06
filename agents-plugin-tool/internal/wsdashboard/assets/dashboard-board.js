@@ -26,6 +26,15 @@
       return r.json();
     }).then(function (res) { return res && Array.isArray(res.topics) ? res.topics : []; });
   };
+  // A lazy gap's explicit load (stream-range.js) reads one bounded page:
+  // "name=...&before=N|after=N&limit=K" answers one TopicRange object.
+  window.wbHistoryRange = function (query) {
+    if (!rid || !window.fetch) return Promise.resolve(null);
+    return fetch("/s/" + rid + "/topic?" + query, { credentials: "same-origin", cache: "no-cache" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+  };
   // Hydrated history kept in the top shell's memory (shellMemo), across
   // frames and their eviction: one entry per topic answer, keyed by
   // everything the answer depends on that the page can see — the session,

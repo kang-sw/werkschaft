@@ -239,13 +239,7 @@ function buildBootstrapScript(savedCards) {
   assert.ok(boardItemMatch, 'production boardItem found');
   assert.ok(applySentMatch, 'production applySent found');
   const answerFns = readAsset(WSD, 'dashboard.js').match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
-  const streamBundle = [
-    readAsset(WSW, 'stream.js'),
-    readAsset(WSW, 'stream-navigation.js'),
-    readAsset(WSW, 'stream-view.js'),
-    readAsset(WSW, 'stream-panels.js'),
-    readAsset(WSW, 'stream-events.js'),
-  ].join('\n');
+  const streamBundle = ['', '-navigation', '-range', '-view', '-panels', '-events'].map(s => readAsset(WSW, `stream${s}.js`)).join('\n');
 
   return [
     readAsset(WSW, 'board-popup-composer.js'),
