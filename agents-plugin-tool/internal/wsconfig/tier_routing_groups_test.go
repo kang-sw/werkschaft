@@ -18,6 +18,7 @@ var groupTierRoles = []TierRole{
 	{Name: "reviewer", Parent: "review:*", Size: "large"},
 	{Name: "code-review-fit", Parent: "critique:*", Size: "medium"},
 	{Name: "mockup-writer", Parent: "design:*", Size: "medium"},
+	{Name: "prose-writer", Parent: "design:*", Size: "medium"},
 	{Name: "ops-runner", Parent: "ops:*", Size: "small"},
 }
 

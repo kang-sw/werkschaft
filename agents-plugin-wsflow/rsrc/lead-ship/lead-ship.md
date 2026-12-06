@@ -94,13 +94,16 @@ review-track tip to the candidate SHA before starting a review.
 
    ```text
    Config: <path>. Pinned gate SHA: <sha> | none. Cut point: <sha> | none.
-   Resolves: <follow-up ids> | none.
+   Resolves: <follow-up ids> | none. Lead steps: <step names> | none.
    ```
 
    It runs the config's steps in the config's order and returns version,
    tag, and each command's full output. `blocked` on a step that needs a
    capability only you hold, such as a lead-only tool → run that step, send
    its output to the same agent, and it continues from there.
+   List any reader-facing release prose step in `Lead steps:`; when `blocked`
+   there, run `prose-writer` in the release checkout (`authority: "workdir-write"`)
+   and return the result to resume the handler.
 2. For a gated release, compare the prepared head with the pinned SHA. Review
    any post-cut source or behavior delta, including integration conflict
    resolutions, before declaring the publish SHA. Confirm the version, tag,

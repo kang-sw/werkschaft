@@ -35,3 +35,7 @@ Runs between **Route** and **Review** in the Worker Protocol below:
 2. Edit and verify using the project's build and test commands (from project
    docs, cited manuals, or build configuration). Resolve every warning your
    change introduces.
+3. For a bounded reader-facing prose deliverable (when you can spawn), render
+   and spawn `prose-writer:<size>` by {{.SpawnIdiom}} with write access; keep
+   code, tests, integration, verification, commit, and `### Result` with you.
+   Never send mixed code-and-prose work to `prose-writer`.
