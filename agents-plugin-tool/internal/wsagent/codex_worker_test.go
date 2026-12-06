@@ -169,7 +169,7 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 				t.Fatalf("report: %+v", report)
 			}
 			rec := h.record(id)
-			if rec.Lead || rec.HolderID != "" || rec.MCPToken != "" || rec.Capability != "" || rec.Backend != BackendCodex || rec.Profile != AgentWorkerProfile(BackendCodex) || rec.Model == "" || rec.SessionID != "codex-worker-session" {
+			if rec.Lead || rec.ComputerUseAccess || rec.MCPComputerUseAccess || rec.HolderID != "" || rec.MCPToken != "" || rec.Capability != "" || rec.Backend != BackendCodex || rec.Profile != AgentWorkerProfile(BackendCodex) || rec.Model == "" || rec.SessionID != "codex-worker-session" {
 				t.Fatalf("worker record: %+v", rec)
 			}
 			if st := h.state(id); len(st.Approvals) != 0 || st.Error != "" || st.Capabilities == nil || st.Capabilities.Grade(ItemApproval) != GradeSubstitute {
@@ -178,7 +178,7 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 			mu.Lock()
 			hello := hellos[0]
 			mu.Unlock()
-			if hello.OwnerPID <= 0 || hello.Env[EnvHostedSession] != "" || hello.Env[EnvAgentSessionKey] != rec.WSKey || hello.Env[EnvAllowedTools] != strings.Join(AgentWSTools, ",") || hello.Env[EnvPermissionLevel] != tc.authority {
+			if hello.ComputerUseAccess || hello.OwnerPID <= 0 || hello.Env[EnvHostedSession] != "" || hello.Env[EnvAgentSessionKey] != rec.WSKey || hello.Env[EnvAllowedTools] != strings.Join(AgentWSTools, ",") || hello.Env[EnvPermissionLevel] != tc.authority {
 				t.Fatalf("worker's MCP context: %+v", hello)
 			}
 			first := agyWorkerLog(t, path)[0]
@@ -198,7 +198,7 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 				!strings.Contains(string(config), `"enabled":false`) || !strings.Contains(string(config), server.URL) {
 				t.Fatalf("thread/start: %v", params)
 			}
-			assertCodexWorkerSafeTools(t, "thread/start", params)
+			assertCodexWorkerSafeTools(t, "thread/start", params, PermissionLevel(tc.authority))
 			text, _ := params["developerInstructions"].(string)
 			for _, want := range []string{"WORKER-SPINE", "spawn_agent", "agent.spawn", rec.WSKey} {
 				if !strings.Contains(text, want) {
@@ -241,28 +241,42 @@ func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
 			if report := got.list()[1]; report.Result.Status != TurnDone || report.Result.Message != "worker complete" {
 				t.Fatalf("report after cold resume without turn history: %+v", report)
 			}
-			assertCodexWorkerSafeTools(t, "thread/resume", resumed[0])
+			assertCodexWorkerSafeTools(t, "thread/resume", resumed[0], PermissionLevel(tc.authority))
 		})
 	}
 }
 
-func assertCodexWorkerSafeTools(t *testing.T, method string, params map[string]any) {
+func assertCodexWorkerSafeTools(t *testing.T, method string, params map[string]any, level PermissionLevel) {
 	t.Helper()
 	cfg, _ := params["config"].(map[string]any)
 	servers, _ := cfg["mcp_servers"].(map[string]any)
 	ws, _ := servers["ws"].(map[string]any)
 	tools, _ := ws["tools"].(map[string]any)
-	if len(tools) != len(ChildSafeWSTools) {
-		t.Fatalf("%s ws.tools len = %d, want %d", method, len(tools), len(ChildSafeWSTools))
+	want := slices.Clone(ChildSafeWSTools)
+	if level == PermissionWorkdirWrite || level == PermissionFull {
+		// Admitted filesystem writes skip the native approval prompt; the
+		// daemon still enforces the worker's live authority and grants.
+		want = append(want, "fs.edit", "fs.write")
 	}
-	for _, name := range ChildSafeWSTools {
+	slices.Sort(want)
+	var names []string
+	for name := range tools {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, want) {
+		t.Fatalf("%s ws.tools at %s = %q, want %q", method, level, names, want)
+	}
+	for _, name := range want {
 		entry, _ := tools[name].(map[string]any)
 		if entry["approval_mode"] != "approve" {
 			t.Errorf("%s ws.tools[%q] = %v, want approval_mode=approve", method, name, tools[name])
 		}
 	}
-	if _, ok := tools["git.commit"]; ok {
-		t.Errorf("%s ws.tools must exclude mutating tool git.commit", method)
+	for _, name := range []string{"git.commit", "computer_use"} {
+		if _, ok := tools[name]; ok {
+			t.Errorf("%s ws.tools must exclude %s", method, name)
+		}
 	}
 }
 
