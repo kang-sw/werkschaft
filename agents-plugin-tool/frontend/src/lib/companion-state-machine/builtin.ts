@@ -106,13 +106,14 @@ export function scenarioSteps(data: BuiltinScenario): CompanionIntentStep[] | nu
       if (field === "prop") step.prop = cloneProp(value as CompanionProp);
       else step[field] = value as string;
     }
+    if (beat["spawn"] !== undefined) step.spawn = structuredClone(beat["spawn"]) as CompanionIntentStep["spawn"];
     out.push(step);
   }
   return out;
 }
 
 function cloneSteps(steps: CompanionIntentStep[]): CompanionIntentStep[] {
-  return steps.map(step => step.prop === undefined ? { ...step } : { ...step, prop: cloneProp(step.prop) });
+  return steps.map(step => ({ ...step, ...(step.prop === undefined ? {} : { prop: cloneProp(step.prop) }), ...(step.spawn === undefined ? {} : { spawn: structuredClone(step.spawn) }) }));
 }
 
 function num(value: unknown): number | undefined {

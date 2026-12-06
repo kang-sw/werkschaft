@@ -64,6 +64,7 @@
     }
     for (const list of registry.values()) list.sort((a, b) => b.priority - a.priority);
 
+    const hooks = {};
     const history = new Map();
     const starts = new Map();
     let playing = null;
@@ -109,6 +110,7 @@
       }
       starts.set(entry.id, now);
       playing = { entry, index: 0, start: now, beat: entry.beats[0], count: 1, signal };
+      hooks.onStep?.(playing.beat, playing);
     }
 
     // A state-machine script's beats enter the same arbitration as fire():
@@ -134,6 +136,7 @@
       directed = null;
       starts.set(id, now);
       playing = { entry: { id, priority, cooldown: 0, beats }, index: 0, start: now, beat: beats[0], count: 1, signal: signal || null };
+      hooks.onStep?.(playing.beat, playing);
       return true;
     }
 
@@ -146,6 +149,7 @@
         current.start += current.beat.ms;
         current.beat = next;
         current.index++;
+        hooks.onStep?.(current.beat, current);
       }
       return current;
     }
@@ -168,11 +172,12 @@
       const ttl = C.clamp(Number.isFinite(ttlMs) ? ttlMs : 0, directedTTL.min, directedTTL.max);
       const entry = { id, priority: directedPriority, cooldown: 0, beats };
       directed = { entry, index: 0, start: now, beat: beats[0], count: 1, until: now + ttl, partial };
+      hooks.onStep?.(directed.beat, directed);
       return true;
     }
 
     return {
-      fire, inject, tick, direct, acceptsDirect,
+      fire, inject, tick, direct, acceptsDirect, hooks,
       ruleBeat() { return playing; },
       scenario(id) {
         for (const list of registry.values()) {

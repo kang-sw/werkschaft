@@ -59,7 +59,7 @@
     let clipRig, clipContext;
     const clipFrameHooks = { onMark: options.onClipMark, legacy: { resolveFingers: undefined } };
     const exprCtrl = new VrmExpressionController(pack?.expressionMap);
-    const silentSample = C.vrmSpeech?.SILENT_SAMPLE || { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0, speaking: false, boundary: "" };
+    const speech = C.vrmSpeech.createHost({ exprCtrl, options, getElapsed: () => S.elapsed });
 
     const S = {
       pack,
@@ -114,6 +114,10 @@
       headCrown: null // { node, local, scratch, source, samples } per VRM load
     };
 
+    let spawnBase = null, spawnOwnerKey = null;
+    S.spawns = C.vrmSpawn?.create({ getThree: () => S.runtime?.THREE, getScene: () => S.scene, getCamera: () => S.camera, getPack: () => S.pack, anchorInto: (n, p, q) => !!clipRig?.anchorInto?.(n, p, q), getOwner: () => spawnOwnerKey, wake: () => C.wakeStage?.() });
+    clipRt?.setSpawnSink?.(e => { C.stateMachine?.recordSpawn?.(e, "mixer"); S.spawns?.fromMixer(e); });
+
     let cachedModel = null; // { key, buffer } retained across WebGL context loss
     let modelFetchPromise = null, loadEpoch = 0;
     let modelFetchCount = 0, framesRendered = 0;
@@ -123,9 +127,6 @@
     let pendingOrder = 0, pendingGestureOrder = 0, pendingPhoneOrder = 0;
     let pendingInitialRid = "", pendingSessionSwitch = null, pendingUpdatePathActive = null, pendingSessionSwitchCb = null;
     let ridObserver = null;
-    let speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
-    let lastSpeechSample = silentSample;
-    let speechMouthOnly = false;
     let listenersCancel = null;
     let visDocRef = null;
 
@@ -142,30 +143,6 @@
       }
     }
     let lightingFrame = 0;
-
-    function safeIsSpeaking() {
-      if (!speechDriver) return false;
-      try {
-        return !!(typeof speechDriver.isActive === "function" ? speechDriver.isActive() : lastSpeechSample.speaking);
-      } catch (_) {
-        return false;
-      }
-    }
-
-    function sampleSpeechDriver(dt) {
-      if (!speechDriver || typeof speechDriver.sample !== "function") {
-        lastSpeechSample = silentSample;
-        exprCtrl.setSpeechSample(lastSpeechSample, speechMouthOnly);
-        return;
-      }
-      try {
-        const raw = speechDriver.sample(dt, S.elapsed * 1000);
-        lastSpeechSample = C.vrmSpeech?.normalizeMouthSample ? C.vrmSpeech.normalizeMouthSample(raw) : (raw || silentSample);
-      } catch (_) {
-        lastSpeechSample = silentSample;
-      }
-      exprCtrl.setSpeechSample(lastSpeechSample, speechMouthOnly);
-    }
 
     function bufferGesture(name) {
       pendingGesture = name;
@@ -210,6 +187,7 @@
     }
 
     function disposeRendererOnly(forceLoss) {
+      S.spawns?.reset();
       if (lightingFrame) cancelAnimationFrame(lightingFrame);
       lightingFrame = 0;
       disposeVrmOnly();
@@ -292,7 +270,7 @@
         getProps: () => S.coLead?.getPropObjects?.(),
         getPropRestWorld: name => S.coLead?.getPropRestWorld?.(name),
         phoneScale: () => S.coLead?.getPhoneScale?.(),
-        propPoint: (id, anchor) => S.coLead?.getPropAnchorWorld?.(THREE, id, anchor),
+        propPoint: (id, anchor, out) => S.coLead?.getPropAnchorWorld?.(THREE, id, anchor, out),
         framing: avatar.getCameraFraming,
         pose: bones => S.clipBase.follow(bones),
         afterPose(pose) {
@@ -301,7 +279,7 @@
         expressions(amounts, reflexes) {
           exprCtrl.setClipTargets(amounts.size ? Object.fromEntries(amounts) : null);
           exprCtrl.setClipReflexes(reflexes);
-          sampleSpeechDriver(clipContext.dt);
+          speech.sample(clipContext.dt);
           exprCtrl.update(clipContext.dt);
         },
         spring(step) {
@@ -340,8 +318,8 @@
           targets: S.clipBase.targets, total: S.elapsed, dt,
           signals: {
             "mood.energy": Number.isFinite(coState?.mood?.energy) ? coState.mood.energy : 0,
-            "speech.amp": lastSpeechSample.amp || 0,
-            "speech.env": lastSpeechSample.envelope || 0,
+            "speech.amp": speech.getSample().amp || 0,
+            "speech.env": speech.getSample().envelope || 0,
             "rail.vel": velocity,
             "rail.vel.smooth": extra?.railVelocitySmooth || velocity,
             "working.weight": coState?.keyboardW || 0
@@ -394,7 +372,7 @@
         if (held) S.coLead.syncPhoneToHand(S.palmSampler);
         const look = S.vrm.lookAt;
         const rawHead = held && look?.autoUpdate && S.vrm.humanoid?.getRawBoneNode?.("head");
-        sampleSpeechDriver(clampedDt);
+        speech.sample(clampedDt);
         exprCtrl.update(clampedDt);
         if (rawHead && avatar.aimAtPhone(coState.phoneGazeW)) {
           // VRM.update transfers the posed normalized bones to the raw rig. LookAt
@@ -412,6 +390,7 @@
         exprCtrl.applyEyeSmile();
         if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       }
+      S.spawns?.frame(clampedDt);
       phaseAt = slowPhase("render.vrm", phaseAt);
       const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
       phaseAt = slowPhase("render.scissor", phaseAt);
@@ -726,7 +705,15 @@
       setUpdatePathActive(flag) { pendingUpdatePathActive = flag === true; S.coLead?.setUpdatePathActive?.(pendingUpdatePathActive); },
       setSessionSwitchCallback(fn) { pendingSessionSwitchCb = typeof fn === "function" ? fn : null; S.coLead?.setSessionSwitchCallback?.(pendingSessionSwitchCb); },
       commitLaptopSwap(epoch) { return S.coLead?.commitLaptopSwap?.(epoch) ?? false; },
-      setMixerState(state) { S.mixerState = state && typeof state === "object" ? state : null; clipRt?.setMixerState?.(S.mixerState); },
+      setMixerState(state) {
+        S.mixerState = state && typeof state === "object" ? state : null;
+        const base = S.mixerState?.base || null;
+        if (base !== spawnBase) { spawnBase = base; spawnOwnerKey = base ? [base.clip, base.section, base.startSec, base.endSec, base.seq].join("|") : null; }
+        clipRt?.setMixerState?.(S.mixerState);
+      },
+      spawn(e, o) { S.spawns?.spawn(e, o); },
+      pop(s) { return S.spawns?.pop(s) ?? null; },
+      clearSpawns(r) { S.spawns?.clear(r); },
       setClipMarkCallback(fn) { clipRt?.setMarkCallback?.(fn); },
       setCoLeadBeat(beat) {
         pendingCoLeadBeat = beat;
@@ -813,44 +800,12 @@
       pause() { S.paused = true; setScrollBounce(0); },
       resume() { S.paused = false; },
       isContextLost() { return S.contextLost; },
-      isClipOneShotActive() { return !!(clipRt?.isOneShotActive?.() || avatar.isVrmaOneShotActive()); },
-      setSpeechMouthDriver(driver) {
-        try { speechDriver?.stop?.(); } catch (_) { /* ignore */ }
-        speechMouthOnly = false;
-        lastSpeechSample = silentSample;
-        exprCtrl.setSpeechSample(lastSpeechSample);
-        if (driver == null) {
-          speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
-          return speechDriver;
-        }
-        if (C.vrmSpeech?.isValidMouthDriver ? C.vrmSpeech.isValidMouthDriver(driver) : typeof driver.sample === "function") {
-          speechDriver = driver;
-          return speechDriver;
-        }
-        return null;
-      },
-      getSpeechMouthDriver() {
-        return speechDriver;
-      },
-      startSpeech(text, speechOpts) {
-        if (!speechDriver) speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
-        if (!speechDriver) return false;
-        try { speechDriver.start?.(text, speechOpts); } catch (_) { return false; }
-        speechMouthOnly = speechOpts?.mouthOnly === true;
-        const active = safeIsSpeaking();
-        if (active) options.onSpeechStart?.();
-        return active;
-      },
-      stopSpeech() {
-        try { speechDriver?.stop?.(); } catch (_) { /* ignore */ }
-        speechMouthOnly = false;
-        lastSpeechSample = silentSample;
-        exprCtrl.setSpeechSample(lastSpeechSample);
-        options.onSpeechStop?.();
-      },
-      isSpeaking() {
-        return safeIsSpeaking();
-      },
+      isClipOneShotActive() { return !!(clipRt?.isOneShotActive?.() || avatar.isVrmaOneShotActive() || S.spawns?.animating?.()); },
+      setSpeechMouthDriver: speech.setSpeechMouthDriver,
+      getSpeechMouthDriver: speech.getSpeechMouthDriver,
+      startSpeech: speech.startSpeech,
+      stopSpeech: speech.stopSpeech,
+      isSpeaking: speech.isSpeaking,
       setPreset() {},
       setWardrobe() {},
       wardrobe() { return null; },
@@ -869,11 +824,12 @@
           activeVrmaKey: av.activeVrmaKey,
           activeClip,
           layers: activeClip?.layers || [],
+          spawns: S.spawns?.debugState(),
           activeSentinel: av.activeSentinel,
           surprisedStrategy: exprCtrl.surprisedStrategy,
           speech: {
-            speaking: safeIsSpeaking(),
-            driverName: speechDriver?.name || "custom",
+            speaking: speech.isSpeaking(),
+            driverName: speech.getSpeechMouthDriver()?.name || "custom",
             visemes: exprCtrl.getVisemeWeights(),
             attenuation: exprCtrl.lastVisemeAttenuation,
             speechBlink: exprCtrl.lastSpeechBlink,
@@ -921,6 +877,7 @@
         S.docHidden = false;
         ridObserver?.disconnect();
         ridObserver = null;
+        S.spawns?.dispose();
         clipRt?.dispose?.();
         disposeRendererOnly(true);
         cachedModel = null;

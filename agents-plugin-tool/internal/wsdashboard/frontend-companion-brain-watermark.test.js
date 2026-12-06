@@ -181,7 +181,7 @@ function loadIntegratedRuntime({ fetchImpl } = {}) {
     pairs: { observe() { return false; }, clear() {} },
     runner: null
   };
-  const origRunner = { fire() {}, reset() {}, clear() {}, endReply() {}, inject() { return true; }, tick() { return null; } };
+  const origRunner = { hooks: {}, fire() {}, reset() {}, clear() {}, endReply() {}, inject() { return true; }, tick() { return null; } };
   S.runner = origRunner;
   const lib = {
     URGENT_CLASSIC_KINDS: ["ask.open", "session.error"],

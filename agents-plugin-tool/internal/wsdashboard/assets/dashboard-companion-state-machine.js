@@ -176,6 +176,12 @@
   let channel = null;
   let last = { packId: "", status: "none", reason: "" };
   let liveSignals = null;
+  const spawnStats = { intent: 0, mixer: 0, last: null };
+  function recordSpawn(entries, path = "intent") {
+    const list = Array.isArray(entries) ? entries : [entries];
+    for (const entry of list) if (entry) { spawnStats[path]++; spawnStats.last = entry; }
+  }
+
   let queuedMetadata = {};
   function isUpdateActive() { return !!(current?.wrap && host?.isUpdateActive()); }
   function syncVisibility(S) {
@@ -434,7 +440,8 @@
     const catalog = lib.scriptCatalog({
       clipCatalog: C.clipV2?.catalog?.(pack?.manifest),
       expressions: [...Object.keys(vocab.expressions || {}), ...Object.keys(pack?.expressionMap || {})],
-      gestures: Object.keys(vocab.gestures || {})
+      gestures: Object.keys(vocab.gestures || {}),
+      stickers: pack?.manifest?.stickers
     }, table);
     return { catalog, clipKeys: new Set(catalog.clips) };
   }
@@ -469,7 +476,24 @@
     const inputTracker = createInputTracker();
     let epoch = 0;
     let replyEpoch = 0;
-    let live = true;
+    let live = true, pendingBeats = null, pendingTopSpawn = null, scriptEntry = null;
+    const previousStep = runner.hooks.onStep;
+    // The entry lasts across all timeline steps; ruleBeat excludes directed holds.
+    const owner = () => live && S.runner === runner && runner.ruleBeat()?.entry === scriptEntry ? scriptEntry : null;
+    function spawn(entries, token) {
+      if (!entries || blocked()) return;
+      recordSpawn(entries);
+      S.rig?.spawn?.(entries, token);
+      opts.wake?.();
+    }
+    runner.hooks.onStep = (beat, record) => {
+      previousStep?.(beat, record);
+      if (!live || S.runner !== runner || sandbox.contract() !== "legacy") return;
+      if (pendingBeats && record.entry.beats[0] === pendingBeats[0]) scriptEntry = record.entry;
+      if (record.entry !== scriptEntry || !beat.spawn || beat.spawn === pendingTopSpawn) return;
+      spawn(beat.spawn, scriptEntry.beats.some(b => b.gesture || b.clip) ? owner : null);
+    };
+
 
     function ctx() {
       const counts = translator.counters();
@@ -510,8 +534,9 @@
       for (const field of BEAT) if (intent[field] !== undefined) top[field] = intent[field];
       const steps = Array.isArray(intent.steps) && intent.steps.length ? intent.steps
         : Object.keys(top).length ? [{ ms: intent.durationMs ?? 1000 }] : [];
-      return steps.map(step => {
+      return steps.map((step, index) => {
         const beat = { ...top, ...step };
+        if (index === 0 && beat.spawn === undefined && intent.spawn) beat.spawn = intent.spawn;
         if (beat.clip !== undefined) {
           if (!beat.gesture && opts.clipKeys?.has(beat.clip)) beat.gesture = beat.clip;
           else warnOnce("clip \"" + beat.clip + "\" has no stage hook" + (beat.gesture ? " beside a gesture" : "") + "; ignored");
@@ -522,9 +547,14 @@
     }
 
     function apply(intent, now, kind, signal) {
+      if (blocked()) return false;
       const beats = beatsOf(intent);
-      const accepted = beats.length > 0 &&
-        runner.inject(beats, now, intent.priority, intent.id || "script", kind || undefined, signal);
+      pendingBeats = beats; pendingTopSpawn = intent.spawn;
+      let accepted;
+      try {
+        accepted = beats.length > 0 && runner.inject(beats, now, intent.priority, intent.id || "script", kind || undefined, signal);
+      } finally { pendingBeats = pendingTopSpawn = null; }
+      spawn(intent.spawn, accepted && beats.some(b => b.gesture || b.clip) ? owner : null);
       const ms = beats.reduce((total, beat) => total + (beat.ms || 0), 0) || intent.durationMs || 0;
       // Speech-only intents obey the same holder rule as inject: never over a
       // directed (62) or higher-priority beat.
@@ -613,12 +643,23 @@
 
     return {
       fire, ctx, apply, translator,
+      deliverMark(ev) {
+        if (!live || S.runner !== runner || opts.isLive?.() === false ||
+            sandbox.contract() !== "legacy" || sandbox.state().status !== "active") return;
+        const at = epoch;
+        sandbox.onEvent(ev, ctx()).then(result => {
+          if (live && at === epoch && S.runner === runner && opts.isLive?.() !== false &&
+              sandbox.contract() === "legacy" && sandbox.state().status === "active" &&
+              result?.intent && !result.fallback && !blocked()) apply(result.intent, S.now, null, null);
+        }, () => {});
+      },
       onTick(intent) {
         if (live && S.runner === runner && !blocked()) apply(intent, S.now, null, null);
       },
       unwrap() {
         if (!live) return;
         live = false;
+        runner.hooks.onStep = previousStep;
         Object.assign(runner, orig);
       }
     };
@@ -659,6 +700,7 @@
     const att = current;
     if (!att || diagnostic.packId !== att.pack.id || diagnostic.etag !== revOf(att)) return;
     if (diagnostic.kind === "fallback") {
+      att.S.rig?.clearSpawns?.("sm");
       att.S.rig?.setUpdatePathActive?.(false);
       att.S.rig?.setMixerState?.(null);
       att.S.mixerState = null;
@@ -669,6 +711,7 @@
   }
 
   function stop(att) {
+    att.S.rig?.clearSpawns?.("sm");
     att.S.rig?.setUpdatePathActive?.(false);
     att.S.rig?.setMixerState?.(null);
     att.S.rig?.setSessionSwitchCallback?.(null);
@@ -737,7 +780,11 @@
       host = lib.createSandboxHost();
       host.onDiagnostic(onDiagnostic);
     }
-    liveSignals = lib.createLiveSignals(event => host.queueEvent(event), () => Date.now());
+    liveSignals = lib.createLiveSignals(event => {
+      if (current !== att) return;
+      if (host.contract() === "update") host.queueEvent(event);
+      else if (event.kind === "clip:mark") att.wrap?.deliverMark(event);
+    }, () => Date.now());
     for (const [topic, data] of Object.entries(queuedMetadata)) liveSignals.report(topic, data);
     queuedMetadata = {};
     att.stopSignals = lib.bindLiveProducers(C, att.S);
@@ -749,6 +796,7 @@
     }
     att.stopMixer = host.onMixerState(state => {
       if (current !== att) return;
+      if (state?.fallback) att.S.rig?.clearSpawns?.("sm");
       att.S.mixerState = state?.fallback ? null : state;
       syncAuthority();
       att.S.rig?.setMixerState?.(att.S.mixerState);
@@ -759,7 +807,7 @@
     att.S.rig?.setClipMarkCallback?.((name, clip, timeSec, frameToken) =>
       liveSignals.clipMark({ mark: name, clip, timeSec }, frameToken));
     att.wrap = wrapRunner(att.S, att.runner, {
-      lib, host, table, catalog, clipKeys,
+      lib, host, table, catalog, clipKeys, isLive: () => current === att,
       speak: (text, ms) => speak(att.S, text, ms),
       wake: () => wake(att.S)
     });
@@ -912,6 +960,7 @@
     reportBrain, resetBrain, reportMetadata, reportSignal, isUpdateActive, composeBeat, syncVisibility,
     brain() { return getBrainContext(); },
     status() { return { ...last }; },
+    recordSpawn, diagnostics() { return { spawns: { ...spawnStats }, signals: liveSignals?.diagnostics() || null }; },
     CHANNEL, PREF
   };
 })();

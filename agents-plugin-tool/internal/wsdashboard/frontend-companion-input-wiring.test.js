@@ -276,6 +276,7 @@ function createStateMachineFixture(opts = {}) {
     guards: {},
     state: { activity: "idle" },
     runner: {
+      hooks: {},
       fire(kind, now, guards, signal) { firedOriginal.push({ kind, now, signal }); },
       reset() {},
       clear() {},

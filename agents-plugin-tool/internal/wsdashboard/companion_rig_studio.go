@@ -47,6 +47,7 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-clip-v2.js",
 	"dashboard-companion-vrm-clip-solvers.js",
 	"dashboard-companion-vrm-clip-rig.js",
+	"dashboard-companion-vrm-spawn.js",
 	"dashboard-companion-vrm-phone-tap.js",
 	"dashboard-companion-rig-studio-pip.js",
 	"dashboard-companion-rig-studio-preview.js",
