@@ -1,9 +1,13 @@
 import {
-  buildPairingClientBlob, decodeBase64URL, deriveDirectionalKeys, encodeBase64URL,
-  encodeWsAuthProtocol, generateX25519KeyPair, normalizeWireEnvelopeId,
-  openEnvelope, openPairingHostReply, parsePairURI, sealEnvelope, validateRelayURL,
+  decodeBase64URL, deriveDirectionalKeys, encodeBase64URL,
+  encodeWsAuthProtocol, normalizeWireEnvelopeId,
+  openEnvelope, parsePairURI, sealEnvelope, validateRelayURL,
 } from "./crypto.ts";
 import type { DirectionalKeys } from "./crypto.ts";
+import { buildAccountPairingClientBlob, openAccountPairingHostReply } from "./account-grant.ts";
+import { movedHost } from "./account-relay-move.ts";
+import { AccountService } from "./account-service.ts";
+import { IndexedDBStore } from "./storage.ts";
 import { LocalAccountAPI } from "./adapters-account.ts";
 import type {
   BindingMode, CFDeployStatus, DeviceEnvelope, HostEnvelope, HostRecord,
@@ -481,10 +485,14 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         const bytes = openEnvelope(keys.h2d, this.hostId, c.slot, "h2d", frame.envelope_id, frame.ciphertext);
         const envelope = hostEnvelope(JSON.parse(decoder.decode(bytes)));
         await this.emit({ ...envelope, fromFlush: this.flushing.has(socket), relaySeq: seq });
-        const next = { ...this.host, last_seq: seq, updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };
+        const moved = movedHost(this.host, envelope);
+        const next = { ...(moved ?? this.host), last_seq: moved ? 0 : seq, updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };
         await this.remoteOptions.persistHost?.(next);
         this.host = next;
-        if (this.socket === socket) await this.ack("", seq);
+        if (moved) {
+          if (this.socket === socket) this.write({ type: "ack", up_to_seq: seq }, socket);
+          this.reconnectNow();
+        } else if (this.socket === socket) await this.ack("", seq);
         return;
       }
       case "flush_complete":
@@ -608,6 +616,7 @@ async function requestJSON<T>(fetcher: typeof globalThis.fetch, url: URL, init: 
 
 export interface RedeemPairingOptions {
   deviceLabel: string;
+  accountService?: AccountService;
   deviceKind?: "pwa" | "desktop";
   fetch?: typeof globalThis.fetch;
   signal?: AbortSignal;
@@ -620,7 +629,10 @@ export interface RedeemPairingOptions {
 /** Browser CORS flow: redeem once, poll with the redeem ticket in Authorization. */
 export async function redeemPairingURI(uri: string, options: RedeemPairingOptions): Promise<HostRecord> {
   const pair = parsePairURI(uri);
-  const device = generateX25519KeyPair();
+  const accounts = options.accountService ?? new AccountService({ hosts: new IndexedDBStore(), fetch: options.fetch });
+  const identity = await accounts.identity();
+  const device = { privateKey: decodeBase64URL(identity.x25519_private_key, 32), publicKey: decodeBase64URL(identity.x25519_public_key, 32) };
+  const deviceEd = decodeBase64URL(identity.ed25519_public_key, 32);
   const nonce = encodeBase64URL(crypto.getRandomValues(new Uint8Array(16)));
   const timers = options.timers ?? browserTimers;
   const controller = new AbortController();
@@ -631,8 +643,8 @@ export async function redeemPairingURI(uri: string, options: RedeemPairingOption
   const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
   try {
     controller.signal.throwIfAborted();
-    const client_blob = await buildPairingClientBlob(pair.hostPublicKey, pair.hostID, pair.pairingCode, {
-      devicePublicKey: device.publicKey, deviceLabel: options.deviceLabel, deviceKind: options.deviceKind ?? "pwa", nonce,
+    const client_blob = await buildAccountPairingClientBlob(pair.hostPublicKey, pair.hostID, pair.pairingCode, {
+      deviceEd25519PublicKey: deviceEd, devicePublicKey: device.publicKey, deviceLabel: options.deviceLabel, deviceKind: options.deviceKind ?? "pwa", nonce,
     });
     controller.signal.throwIfAborted();
     const base = `/v1/hosts/${encodeURIComponent(pair.hostID)}/pair/`;
@@ -653,11 +665,17 @@ export async function redeemPairingURI(uri: string, options: RedeemPairingOption
       controller.signal.throwIfAborted();
       if (status.status === "approved") {
         if (typeof status.host_reply_blob !== "string") throw new Error("Invalid pairing approval");
-        const reply = await openPairingHostReply(device.privateKey, pair.hostPublicKey, pair.hostID, pair.pairingCode, nonce, status.host_reply_blob);
+        const reply = await openAccountPairingHostReply(device.privateKey, pair.hostPublicKey, pair.hostID, pair.pairingCode, nonce, status.host_reply_blob, deviceEd);
         if (status.slot_id !== reply.slotID) throw new Error("Pairing slot mismatch");
         controller.signal.throwIfAborted();
         const now = options.now?.() ?? new Date().toISOString();
+        let account_id: string | undefined;
+        if (reply.account) {
+          try { account_id = await accounts.acceptPairing(reply.account, controller.signal); }
+          catch { /* An unverified account must never discard host-scoped credentials. */ }
+        }
         return {
+          ...(account_id ? { account_id } : {}),
           host_id: reply.hostID, host_name: reply.hostName, relay_url: pair.relayURL,
           host_public_key: encodeBase64URL(pair.hostPublicKey), device_private_key: encodeBase64URL(device.privateKey),
           device_public_key: encodeBase64URL(device.publicKey), slot_id: reply.slotID, slot_token: reply.slotToken,

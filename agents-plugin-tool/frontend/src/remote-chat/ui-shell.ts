@@ -1,3 +1,4 @@
+import { watchAccountDiscovery } from "./account-runtime.ts";
 import { RemoteRelayHostAdapter } from "./adapters.ts";
 import { createChat, createConversationList } from "./ui-chat.ts";
 import { createDirectory } from "./ui-directory.ts";
@@ -304,6 +305,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     if (change.type === "adapter" && change.event.type === "error") report(change.event.message ?? change.event.code);
     queueRender();
   });
+  const stopAccounts = watchAccountDiscovery(broker, doc, report);
   const listeners = new AbortController(); const signal = listeners.signal;
   function setRailDragState(payload: DragPayload | null) {
     drag = capabilities.railDragDrop && payload ? parseDragPayload(JSON.stringify(payload)) : null; dragging = !!drag;
@@ -378,7 +380,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       if (viewportFrame !== undefined) doc.defaultView?.cancelAnimationFrame(viewportFrame);
       doc.defaultView?.removeEventListener?.("popstate", popstate);
       chat.destroy();
-      stop(); listeners.abort(); media?.removeEventListener("change", onResize);
+      stopAccounts(); stop(); listeners.abort(); media?.removeEventListener("change", onResize);
       modals.close(); serve?.destroy(); broker.setActiveConversation(); root.remove();
       delete element.dataset.remoteChatMode; delete element.dataset.remoteChatLayout; delete element.dataset.hasClose;
     },

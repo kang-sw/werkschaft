@@ -1,8 +1,11 @@
+import { AccountService } from "./account-service.ts";
+import { MemoryAccountStore } from "./account-storage.ts";
+import { MemoryStore as PairingStore } from "./storage.ts";
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import {
-  LocalDaemonHostAdapter, LocalRemoteAPI, RemoteRelayHostAdapter, RemoteRequestError, redeemPairingURI,
+  LocalDaemonHostAdapter, LocalRemoteAPI, RemoteRelayHostAdapter, RemoteRequestError, redeemPairingURI as redeemWithAccount,
 } from "./adapters.ts";
 import type { AdapterEvent, AdapterSocket, AdapterTimers, SocketFactory } from "./adapters.ts";
 import {
@@ -648,3 +651,7 @@ test("local directory accepts legacy entries and preserves optional tree metadat
   assert.deepEqual((await received as { entries: SessionDirectoryEntry[] }).entries, entries);
   adapter.disconnect();
 });
+
+function redeemPairingURI(uri: string, options: Parameters<typeof redeemWithAccount>[1]) {
+  return redeemWithAccount(uri, { ...options, accountService: new AccountService({ hosts: new PairingStore(), accounts: new MemoryAccountStore(), fetch: options.fetch }) });
+}

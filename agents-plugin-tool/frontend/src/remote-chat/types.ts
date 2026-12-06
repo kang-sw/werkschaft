@@ -117,6 +117,7 @@ export interface DirectoryDeltaEnvelope {
   type: "directory_delta";
   upsert: SessionDirectoryEntry[];
   remove: string[];
+  relay_moved?: { relay_url: string };
   ts: string;
 }
 
@@ -200,6 +201,8 @@ export interface HostRecord {
   host_id: string;
   host_name: string;
   relay_url: string;
+  account_id?: string;
+  grant_id?: string;
   host_public_key?: string;
   device_private_key?: string;
   device_public_key?: string;
@@ -270,7 +273,7 @@ export interface VapidKeyRecord {
   created_at: string;
 }
 
-export type BackupHost = Pick<HostRecord, "host_id" | "host_name" | "relay_url" | "is_local" | "updated_at">;
+export type BackupHost = Pick<HostRecord, "host_id" | "host_name" | "relay_url" | "is_local" | "updated_at" | "account_id" | "grant_id">;
 
 export interface ZeroSecretBackupV1 {
   v: 1;
