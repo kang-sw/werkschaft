@@ -204,8 +204,25 @@ func TestInsightsRegistrationAndAgentAttribution(t *testing.T) {
 		{"terminal", "/terminal", "claude", "lead", false}, {"worker", "/worker", "pi-rpc", "worker", false}, {"lead", "/fallback", "werk", "lead", false}, {"child", "/child", "codex", "worker", true},
 	} {
 		s := d.insightsSession(h, tc.id)
-		if s.Workspace != tc.workspace || s.Harness != tc.harness || s.Role != tc.role || s.IsChild != tc.child {
+		// Workspaces are native-cleaned: "/terminal" is `\terminal` on Windows.
+		if s.Workspace != filepath.Clean(tc.workspace) || s.Harness != tc.harness || s.Role != tc.role || s.IsChild != tc.child {
 			t.Fatalf("%s attribution=%+v", tc.id, s)
 		}
+	}
+}
+
+// A registration spelled with forward slashes or unclean elements still
+// aliases its worktree once its workspace is native-cleaned.
+func TestInsightsWorkspaceNativeCleanAlias(t *testing.T) {
+	h := &insightsHost{resolveWorkspace: func(s string) string { return s }, projects: newInsightsProjects(), registrations: map[string]Registration{
+		"wt": {Project: "/repo/./wt/", GitCommonDir: "/repo/.git", Harness: "claude"},
+	}}
+	s := (&Daemon{}).insightsSession(h, "wt")
+	workspace, root := filepath.Clean("/repo/wt"), filepath.Clean("/repo")
+	if s.Workspace != workspace {
+		t.Fatalf("workspace = %q, want %q", s.Workspace, workspace)
+	}
+	if got := h.projects.aliases[workspace]; got != root {
+		t.Fatalf("alias[%q] = %q, want %q (aliases %v)", workspace, got, root, h.projects.aliases)
 	}
 }
