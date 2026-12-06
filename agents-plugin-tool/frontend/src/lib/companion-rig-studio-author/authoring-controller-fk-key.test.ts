@@ -190,3 +190,44 @@ test("S42-F1: edit -> undo-to-null -> selected-bone Key clears stale draft redo"
   assert.equal(f.controller.redoDraft(), false);
   assert.equal(JSON.stringify(f.get().clip), keyed);
 });
+
+test("empty nonzero timestamp anchors clean Key, dirty FK, pose actions and hips edits", async () => {
+  for (const action of ["key", "rotation", "reset", "hips"] as const) {
+    const f = await draftFixture([["at", 0], ["mark", "start"], ["at", 1], ["at", 2], ["mark", "end"]]);
+    f.state.playTime = 1; f.controller.sync(); f.setBone("head");
+    if (action === "key") f.controller.actions.key();
+    else {
+      if (action === "rotation") f.controller.actions.rotation(0, 45);
+      if (action === "reset") f.controller.poseAction("reset");
+      if (action === "hips") { f.setBone("hips"); f.controller.actions.position(0, .25); }
+      f.controller.actions.key();
+    }
+    const frames = (await import("./timeline-ops.ts")).readKeyframes(f.get().clip!);
+    assert.deepEqual(json(frames.find(f => f.atS === 0)!.steps), [["mark", "start"]]);
+    const target = frames.find(f => f.atS === 1)!.steps;
+    assert.equal(target.length, 1, action);
+    assert.equal(target[0]![0], action === "hips" ? "hips" : "bone");
+    assert.deepEqual(json(frames.find(f => f.atS === 2)!.steps), [["mark", "end"]]);
+  }
+});
+
+test("instant FK keeps its own timing while untouched pose ASTs and options survive", async () => {
+  const { sampleTrack } = await import("../companion-clip-v2/track.ts");
+  for (const action of ["key", "rotation"] as const) {
+    const breathing = [["osc", 2, 1], 0, 0];
+    const original = ["pose", { spine: breathing, [finger]: [5, 0, 0] }, { dur: 1, ease: "ease_in" }];
+    const f = await draftFixture([["at", 0], ["bone", finger, 0, 0, 0, { dur: 0 }], ["at", 1], original]);
+    f.state.playTime = 1; f.controller.sync(); f.setBone(finger);
+    if (action === "rotation") f.controller.actions.rotation(0, 45);
+    f.controller.actions.key();
+    const expected = action === "key" ? [15, 20, 30] : [45, 0, 0];
+    assert.deepEqual(json(f.get().clip!.steps.find(s => s[0] === "pose")),
+      ["pose", { spine: breathing }, { dur: 1, ease: "ease_in" }]);
+    const playback = engine.createPlayback(f.get().v2Asset!.program);
+    const frame = playback.eval(1, { anchor: () => undefined }, { scrub: true });
+    const channels = frame.sources.flatMap(source => source.tracks.map(track => sampleTrack(track, {})));
+    const channel = channels.find(c => c?.kind === "bone" && c.name === finger);
+    assert.ok(channel?.kind === "bone");
+    assert.deepEqual(channel.rotation, engine.eulerXYZ(expected as [number, number, number]));
+  }
+});

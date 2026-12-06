@@ -270,18 +270,25 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
 
     // Merge only authored bone keys. Keep every other pose value (including expression ASTs).
     const next = structuredClone(base);
-    let scanAt = 0;
+    let scanAt = 0, insertionAnchor = -1;
     const indices: number[] = [];
     next.steps.forEach((step, i) => {
       if (step[0] === "at" && typeof step[1] === "number") scanAt = step[1];
-      if (scanAt === time && step[0] !== "at") indices.push(i);
+      if (scanAt === time) {
+        insertionAnchor = i;
+        if (step[0] !== "at") indices.push(i);
+      }
     });
     const pending: unknown[][] = [];
     for (const cue of cues) {
       const bones = cue[0] === "bone" ? { [String(cue[1])]: cue.slice(2, 5) }
         : cue[0] === "pose" ? cue[1] as Record<string, unknown> : null;
       if (bones) {
-        const poseIndex = indices.findLast(i => next.steps[i]![0] === "pose");
+        const cueOptions = cue[cue[0] === "bone" ? 5 : 2] ?? { dur: 0 };
+        // A pose shares timing across all its bones. Merge only when options match;
+        // otherwise retain untouched timing and emit a separate targeted bone cue.
+        const poseIndex = indices.findLast(i => next.steps[i]![0] === "pose"
+          && JSON.stringify(next.steps[i]![2]) === JSON.stringify(cueOptions));
         for (const [bone, value] of Object.entries(bones)) {
           for (const i of indices) {
             const step = next.steps[i]!;
@@ -290,7 +297,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
           }
           if (poseIndex !== undefined) {
             (next.steps[poseIndex]![1] as Record<string, unknown>)[bone] = structuredClone(value);
-          } else pending.push(["bone", bone, ...value as unknown[], { dur: 0 }]);
+          } else pending.push(["bone", bone, ...value as unknown[], structuredClone(cueOptions)]);
         }
       } else {
         const matches = indices.filter(i => stepChannel(next.steps[i]!) === stepChannel(cue));
@@ -300,7 +307,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
         } else pending.push(structuredClone([...cue]));
       }
     }
-    next.steps.splice((indices.at(-1) ?? 0) + 1, 0, ...pending);
+    next.steps.splice(insertionAnchor + 1, 0, ...pending);
     next.steps = next.steps.filter(step => step.length && (step[0] !== "pose" || Object.keys(step[1] as object).length));
     return validateClipV2(JSON.stringify(next), base.key).document;
   }
