@@ -314,20 +314,21 @@ func serveNoStoreJSON(w http.ResponseWriter, r *http.Request, status int, raw []
 	h.Set("Vary", "Accept-Encoding")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Type", "application/json")
+	body := timingBodyWriter{writer: w, timing: timing}
 	if len(raw) < topicHistoryGzipMin || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 		h.Set("Content-Length", strconv.Itoa(len(raw)))
 		w.WriteHeader(status)
-		_, _ = w.Write(raw)
+		_, _ = body.Write(raw)
 		return
 	}
 	h.Set("Content-Encoding", "gzip")
 	w.WriteHeader(status)
 	started := timing.Start()
 	zw := topicHistoryGzip.Get().(*gzip.Writer)
-	zw.Reset(w)
+	zw.Reset(&body)
 	_, _ = zw.Write(raw)
 	_ = zw.Close()
 	zw.Reset(nil)
 	topicHistoryGzip.Put(zw)
-	timing.End("compress", started, "")
+	body.endCompression(started)
 }

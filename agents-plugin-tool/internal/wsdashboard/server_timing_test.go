@@ -20,7 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-var serverTimingEntryPattern = regexp.MustCompile(`^([a-z]+);dur=([0-9]+\.[0-9]{2})(?:;desc="((?:[^"\\\r\n]|\\["\\])*)")?$`)
+var serverTimingEntryPattern = regexp.MustCompile(`^([a-z][a-z_]*);dur=([0-9]+\.[0-9]{2})(?:;desc="((?:[^"\\\r\n]|\\["\\])*)")?$`)
 
 type parsedTimingMetric struct {
 	name string
@@ -389,7 +389,7 @@ func runRepresentativeFragmentTiming(t *testing.T) []representativeFragmentTimin
 			encoding, totalDur, renderDur, leafSumDur, unaccounted, resp.Header.Get("Server-Timing"))
 
 		// Every active representative leaf must be populated.
-		requiredPositive := []string{"meta", "contacts", "mailbox", "board", "conv", "regions", "tree", "split", "theme", "window", "envelope"}
+		requiredPositive := []string{"meta", "contacts", "mailbox", "board", "conv", "regions", "tree", "split", "theme", "window", "envelope", "body_write"}
 		if encoding == "gzip" {
 			requiredPositive = append(requiredPositive, "compress")
 		}
@@ -690,5 +690,61 @@ func TestRenderSessionRegionsDoesNotMutateSharedViewSlices(t *testing.T) {
 	}
 	if origEntries[0].Rendered != "" {
 		t.Fatalf("shared Entries slice mutated: rendered=%q", origEntries[0].Rendered)
+	}
+}
+
+// Both route writers must time every buffered body write, with gzip writes
+// attributed to body_write rather than also remaining inside compress.
+func TestServerTimingBufferedBodyWrites(t *testing.T) {
+	for _, route := range []string{"fragment", "topics"} {
+		for _, encoding := range []string{"", "gzip"} {
+			t.Run(route+"/"+encoding, func(t *testing.T) {
+				recorder := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodGet, "/", nil)
+				req.Header.Set("Accept-Encoding", encoding)
+				names := fragmentServerTimingNames
+				if route == "topics" {
+					names = boardTopicsServerTimingNames
+				}
+				out, req, finish := beginServerTiming(recorder, req, names)
+				timing := requestTiming(req)
+				raw := []byte(strings.Repeat("buffered JSON body ", 8192))
+				if route == "fragment" {
+					serveNoStoreJSON(out, req, http.StatusOK, raw)
+				} else {
+					serveRevalidatedJSON(out, req, raw)
+				}
+				if timingMetricDuration(timing, "body_write") <= 0 {
+					t.Fatalf("missing buffered write span: %s", timing)
+				}
+				if encoding == "gzip" {
+					if timingMetricDuration(timing, "compress") <= 0 {
+						t.Fatal("gzip work was not measured")
+					}
+				} else if timingMetricDuration(timing, "compress") != 0 {
+					t.Fatal("plain response counted gzip work")
+				}
+				finish()
+				assertServerTiming(t, recorder.Header(), names)
+				if leaves, total := timingMetricSum(timing, "render", "total"), timingMetricDuration(timing, "total"); leaves > total {
+					t.Fatalf("body write overlapped compression: leaves=%s total=%s", leaves, total)
+				}
+				got := recorder.Body.Bytes()
+				if encoding == "gzip" {
+					zr, err := gzip.NewReader(strings.NewReader(string(got)))
+					if err != nil {
+						t.Fatal(err)
+					}
+					got, err = io.ReadAll(zr)
+					_ = zr.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if string(got) != string(raw) {
+					t.Fatal("body changed while timing buffered writes")
+				}
+			})
+		}
 	}
 }
