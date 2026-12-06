@@ -530,6 +530,64 @@ one `clip:mark` call per forwarded mark, an `update` script gets them only
 in its batch, and scrub forwards none. `npm --prefix
 agents-plugin-tool/frontend run verify` passes.
 
+### Result (a361de8a7) - 2026-12-07
+
+Commits `e2b536868`, `e63f2a357`, `a361de8a7`.
+
+- **Spawn contract.** New `companion-state-machine/spawn.ts` holds
+  `validateSpawn`, `validateSpawns`, `SPAWN_PRESET_IDS` (the 14 (2532) IDs),
+  `SPAWN_DEFAULT_ANCHORS` ((2586) defaults) and `SPAWN_ENTRIES_MAX = 4`, and is
+  now the shared home of `Violation`.
+  - `intent.ts` accepts `spawn` on the intent and on steps, as one object or
+    an array, and normalizes it to an array. A spawn-only intent is valid.
+  - `mixer-state.ts` validates `spawns[]` with the full validator plus `seq`.
+    The 16-entry cap is unchanged.
+  - `scriptCatalog` and `buildContext` expose `catalog.stickers` (manifest map
+    keys) and `catalog.particles`.
+  - `clip:mark` `timeSec` is bounded to `0..600` and rounded to the
+    millisecond.
+- **Legacy delivery.** The single live mark producer routes by contract.
+  `update` scripts keep batch `queueEvent`. Legacy scripts get one
+  `clip:mark` `onEvent` call per forwarded mark through `wrapRunner.deliverMark`,
+  applied only while the attachment is live and not blocked. The built-in engine
+  ignores marks.
+- **Spawn seam.** New `dashboard-companion-vrm-spawn.js` provides
+  `C.vrmSpawn.create(deps)` with the full public API as a bounded no-render
+  stub. It adds an optional `deps.getOwner()` for mixer base ownership.
+  - Its `vrm.js` one-line delegations are: spawn/pop/clearSpawns, frame after
+    `renderClip`, reset on renderer dispose, dispose, the cadence check via
+    `isClipOneShotActive`, and `propPoint` passing an out vector.
+  - `clip-v2.js` routes the layered mixer's `onSpawn` to `setSpawnSink`, and
+    explicit Studio callbacks keep precedence.
+- **Ownership (2579).**
+  - The legacy owner token is the injected rule-entry identity. It stays the
+    same across timeline steps, is not affected by directed overlays, and
+    becomes null when the intent ends or is superseded.
+  - The mixer owner is `clip|section|startSec|endSec|seq`, cached by base
+    identity.
+  - Step-level spawns use the new runner `hooks.onStep(beat, record)`.
+  - `stop()` and fallback call `clearSpawns("sm")`.
+- **Size.** The speech-driver hosting moved into `dashboard-companion-vrm-speech.js`
+  (`createHost`). `dashboard-companion-vrm.js` went from 40,997 B to 39,736 B,
+  and `dashboard-companion-state-machine.js` is 39,458 B. All files are LF-only.
+- **Verification.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify`;
+    `node agents-plugin-tool/frontend/build.mjs` and `--check`; the new
+    `stage-spawn-integration.test.ts` (10/10).
+  - Passed: `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard` (599 s) and
+    `./cmd/ws-mcp` (244 s, after `scripts/generate-package-assets.py` created
+    the gitignored inventory).
+  - The classic `frontend-companion*.test.js` suite has 5 failures. All 5 are
+    reproduced with the pre-Leaf-B asset bytes, so they predate this work:
+    - the Brain Escape relay;
+    - two OrbitControls tests that need `Vector.sub`;
+    - the FX test with no `setTimeout` mock;
+    - the `celebrate_done` `wave` expectation, which no longer matches the
+      built-ins.
+  - The optional Chromium `TestCompanionClipV2Browser` failed: the directed
+    `wave` gesture never activated. The rig stayed healthy (no page errors).
+    Phase 2 owns the investigation.
+
 ### Phase 2: anchors, renderer, `pop()`, and manifest `stickers`
 
 Depends on Phase 1's spawn seam.
