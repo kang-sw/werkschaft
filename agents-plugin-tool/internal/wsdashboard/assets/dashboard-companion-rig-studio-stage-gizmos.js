@@ -597,6 +597,14 @@
       syncHelpers();
     }
 
+    function screenPoint(object) {
+      if (!object || !boundCamera || !boundCanvas) return null;
+      const point = object.getWorldPosition(object.position.clone()).project(boundCamera);
+      const rect = boundCanvas.getBoundingClientRect();
+      return { x: rect.left + (point.x + 1) * rect.width / 2,
+        y: rect.top + (1 - point.y) * rect.height / 2 };
+    }
+
     function dispose() {
       altPivotPress = null;
       restoreAltInputGuard();
@@ -646,7 +654,7 @@
       isAuthoring: () => !!authorStage?.enabled(),
       getAttachedGizmo: () => transform?.object === gizmos.authorPole ? "pole"
         : authorStage?.enabled() && transform?.object === gizmos.look ? "target" : transform?.object?.userData?.gizmo || null,
-      getDebugState: () => ({ helpersVisible, poleHandle: { visible: helpersVisible && !!gizmos.authorPole?.visible }, tcMode: transform?.mode || null }),
+      getDebugState: () => ({ targetScreen: screenPoint(gizmos.look), tetherVisible: helpersVisible && !!gizmos.tether?.visible, helpersVisible, poleHandle: { visible: helpersVisible && !!gizmos.authorPole?.visible }, tcMode: transform?.mode || null }),
       getGroup: () => gizmos.group,
       getTcRoot: () => tcRoot,
       dispose
