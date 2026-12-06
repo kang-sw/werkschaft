@@ -6,7 +6,7 @@
   var API = window.MockRigApi, P = API.Preview;
   var $ = function (id) { return document.getElementById(id); };
   var S = { clip: null, clips: [], t: 0.6, fps: 30, sel: null, selEff: null, pulse: null, playing: false, raf: 0, last: 0,
-    expanded: false, filter: '', anFilter: 'all', onion: { on: false, n: 1, stride: 6 }, mm: false };
+    compact: false, scope: 'all', filter: '', anFilter: 'all', onion: { on: false, n: 1, stride: 6 }, mm: false };
   var toastTimer = 0, pulseTimer = 0, lane = {};
 
   function f2(x) { return x.toFixed(2); }
@@ -77,8 +77,8 @@
     // expanded 8-lane grid
     clip.lanes.forEach(function (l) {
       lane[l.id] = l;
-      var lab = node('div', 'w2-lab', l.label); lab.style.setProperty('--chc', l.color); labs.appendChild(lab);
-      var row = node('div', 'w2-lane'); row.dataset.lane = l.id; row.style.setProperty('--chc', l.color);
+      var lab = node('div', 'w2-lab', l.label); lab.dataset.laneId = l.id; lab.style.setProperty('--chc', l.color); labs.appendChild(lab);
+      var row = node('div', 'w2-lane'); row.dataset.lane = l.id; row.dataset.laneId = l.id; row.style.setProperty('--chc', l.color);
       clip.cues.filter(function (c) { return c.lane === l.id; }).forEach(function (c) {
         if (!c.span) { var h = node('span', 'w2-hold'); h.dataset.cue = c.id; h.style.left = pct(c.at); h.style.width = ((c.end - c.at) / clip.dur * 100) + '%'; row.appendChild(h); }
         var el;
@@ -107,15 +107,23 @@
       var c = cue(n.dataset.cue);
       n.classList.toggle('act', !!on[c.id]); n.classList.toggle('sel', n.classList.contains('w2-cue') && c.id === S.sel); n.classList.toggle('dim', !matches(c));
     });
+    var laneOn = {}; act.items.forEach(function (i) { laneOn[i.cue.lane] = 1; }); if (S.sel && cue(S.sel)) laneOn[cue(S.sel).lane] = 1;
+    document.querySelectorAll('#w2Grid [data-lane-id]').forEach(function (n) { n.classList.toggle('w2-off', S.scope === 'active' && !laneOn[n.dataset.laneId]); });
     document.querySelectorAll('#lane .rs-kfc').forEach(function (n) { n.classList.toggle('rs-sel', S.sel && cue(S.sel) && String(cue(S.sel).at) === n.dataset.at); });
     document.querySelectorAll('#w2Snap [data-fps]').forEach(function (b) { b.setAttribute('aria-pressed', String(+b.dataset.fps === S.fps)); });
   }
-  function setExpanded(on) {
-    S.expanded = on;
-    $('track').hidden = on; $('w2Timeline').hidden = !on; $('drawerV2Body').hidden = on;
-    $('studioDrawer').classList.toggle('rs-drawer-tall', on);
-    $('btnLanes').setAttribute('aria-pressed', String(on));
-    if (S.mm) setTimeout(mmDraw, 220);
+  function setCompact(on) { // opt-in 1-row summary fallback; multi-row lanes are the default
+    S.compact = on;
+    $('track').hidden = !on; $('w2Timeline').hidden = on; $('drawerV2Body').hidden = !on;
+    $('btnCompact').setAttribute('aria-pressed', String(on)); $('btnCompact').querySelector('.rs-lbl').textContent = on ? '레인' : '컴팩트';
+    $('btnCompact').title = on ? '멀티 행 레인으로 돌아가기' : '1행 요약 트랙으로 접기 (선택 사항)';
+    $('btnLaneScope').hidden = on; $('drawerTrackWrap').classList.toggle('w2-compact', on);
+    if (S.mm) setTimeout(mmDraw, 50);
+  }
+  function setScope(s) {
+    S.scope = s; $('btnLaneScope').setAttribute('aria-pressed', String(s === 'active'));
+    $('laneScopeLbl').textContent = s === 'active' ? '활성 레인만' : '전체 8레인';
+    $('w2Grid').classList.toggle('w2-scope-active', s === 'active');
   }
   function seekFrom(e, el) { var r = el.getBoundingClientRect(); S.t = P.snap((e.clientX - r.left) / r.width * S.clip.dur, S.fps); update(); }
 
@@ -139,7 +147,7 @@
   var KLAB = { editable: '편집 가능', inherited: '유지', dur: 'dur', lock: '잠금', osc: 'osc', overridden: '가려짐', json: 'JSON', none: '큐 없음' };
   function jumpToCue(c) { // read-only: highlight + move playhead to owning cue (never edits)
     S.t = P.snap(c.at, S.fps); select(c, true);
-    if (!S.expanded) setExpanded(true);
+    if (S.compact) setCompact(false);
     update();
     var n = document.querySelector('.w2-cue[data-cue="' + c.id + '"]'); if (n && n.scrollIntoView) n.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     toast('소유 큐: ' + c.label + ' · ' + at(c.at));
@@ -239,8 +247,8 @@
     });
 
     // Mount A
-    $('btnLanes').addEventListener('click', function () { setExpanded(!S.expanded); });
-    $('w2Collapse').addEventListener('click', function () { setExpanded(false); });
+    $('btnCompact').addEventListener('click', function () { setCompact(!S.compact); });
+    $('btnLaneScope').addEventListener('click', function () { setScope(S.scope === 'all' ? 'active' : 'all'); update(); });
     group('w2Snap', 'data-fps', function (b) { S.fps = +b.dataset.fps; S.t = P.snap(S.t, S.fps); update(); });
     $('w2Filter').addEventListener('input', function (e) { S.filter = e.target.value; update(); });
     var drag = null;
@@ -292,8 +300,8 @@
   var MM = [
     { sel: function () { return $('drawerTrackWrap'); }, color: '#fb923c', pos: 'above',
       t: 'A · Bottom Drawer — #drawerTrackWrap',
-      l: ['companion-rig-studio.tmpl L204: section#studioDrawer.rs-drawer > .rs-drawer-body > .rs-track-wrap#drawerTrackWrap', '컴팩트 .rs-track#track 은 그대로 두고 형제로 .w2-tl 추가 · #btnLanes(.rs-drawer-bar, ⋯ 왼쪽)로 전환', 'CSS: dashboard-companion-rig-studio.css .rs-track/.rs-drawer(.rs-drawer-tall 320px) · wave2.css .w2-*'] },
-    { sel: function () { return $('btnLanes'); }, color: '#fb923c', pos: 'above-left', t: null },
+      l: ['companion-rig-studio.tmpl L204: section#studioDrawer.rs-drawer > .rs-drawer-body > .rs-track-wrap#drawerTrackWrap', '#drawerTrackWrap 이 1행 트랙 + 하단 빈 공간을 대체: 기존 #studioDrawer 높이(232px) 안에 기본값으로 멀티 행 레인 타임라인(ruler + 8 lanes + 연속 playhead) 배치', '선택 사항: #btnCompact(.rs-drawer-bar, ⋯ 왼쪽)로 1행 컴팩트 트랙 fallback · #btnLaneScope 칩으로 전체 8레인 ⇄ 활성 레인만', 'CSS: .rs-drawer 높이 불변 · wave2.css .w2-*'] },
+    { sel: function () { return $('btnCompact'); }, color: '#fb923c', pos: 'above-left', t: null },
     { sel: function () { return $('w2ActiveNow'); }, color: '#22d3ee', pos: 'left',
       t: 'B · Inspector — #studioInspectorProperties',
       l: ['tmpl L175: aside#studioInspectorPane > .rs-inspector-scroll > section.rs-inspector-properties#studioInspectorProperties', '기존 .rs-insp-sec 카드들 뒤에 section.rs-insp-sec 하나 추가 (읽기 전용, 입력 폼 없음)', 'CSS: layout.css .rs-insp-sec/.rs-sec-t/.rs-lock-badge 재사용'] },
@@ -324,7 +332,7 @@
     API.loadClip({ fail: fail }).then(function (res) {
       if (!res.ok) { toast(res.error.message + ' (' + res.error.code + ') — 재시도'); setTimeout(function () { boot(false); }, 1300); return; }
       S.clip = res.data.clip; S.clips = res.data.clips;
-      renderDeck(); buildTimeline(); S.sel = null; update();
+      renderDeck(); buildTimeline(); setCompact(false); setScope('all'); S.sel = null; update();
     });
   }
   wire();
@@ -335,7 +343,8 @@
     setTimeout(function () {
       m[1].split(',').forEach(function (v) {
         if (v === 'notrans') { var st = document.createElement('style'); st.textContent = '*{transition:none!important}'; document.head.appendChild(st); }
-        else if (v === 'lanes') setExpanded(true);
+        else if (v === 'compact') setCompact(true);
+        else if (v === 'active') setScope('active');
         else if (v === 'onion') { S.onion.on = true; syncOnion(); }
         else if (v === 'mm') $('btnMountMap').click();
         else if (v === 'light') $('btnThemeToggle').click();

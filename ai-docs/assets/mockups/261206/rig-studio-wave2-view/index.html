@@ -148,8 +148,9 @@
             <button class="rs-btn rs-tog" id="btnSpeed" type="button" title="Speed" aria-label="Speed"><span id="speedLabel">1.0×</span> ▾</button>
           </div>
           <span class="rs-grow"></span>
-          <!-- ▼ Mount point A (toggle) — lane expand button, left of ⋯ in .rs-drawer-bar -->
-          <button class="rs-btn rs-tog" id="btnLanes" type="button" aria-pressed="false" data-w2="A" title="8-Lane 읽기 전용 타임라인 펼치기"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M1.5 3h11M1.5 5.7h11M1.5 8.3h11M1.5 11h11"/></svg><span class="rs-lbl">8 Lanes</span></button>
+          <!-- ▼ Mount point A (toggle) — lane scope chip + optional compact fallback, left of ⋯ in .rs-drawer-bar -->
+          <button class="rs-btn rs-tog" id="btnLaneScope" type="button" aria-pressed="false" data-w2="A" title="전체 8레인 ⇄ 지금 활성인 레인만"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M1.5 3h11M1.5 5.7h11M1.5 8.3h11M1.5 11h11"/></svg><span class="rs-lbl" id="laneScopeLbl">전체 8레인</span></button>
+          <button class="rs-btn rs-tog" id="btnCompact" type="button" aria-pressed="false" title="1행 요약 트랙으로 접기 (선택 사항)"><span class="rs-lbl">컴팩트</span></button>
           <!-- ▲ -->
           <button class="rs-ib" id="btnDrawerMore" type="button" title="More" aria-label="More">⋯</button>
         </div>
@@ -157,17 +158,16 @@
         <div class="rs-drawer-body">
           <!-- ▼ Mount point A — #drawerTrackWrap: compact production track (default) ⇄ Wave 2 8-lane read-only grid -->
           <div class="rs-track-wrap" id="drawerTrackWrap" data-w2="A">
-            <div class="rs-track" id="track">
+            <div class="rs-track" id="track" hidden>
               <div class="rs-ruler" id="ruler"></div>
               <div class="rs-lane" id="lane"></div>
               <div class="rs-playhead" id="playhead"></div>
             </div>
-            <div class="w2-tl" id="w2Timeline" hidden>
+            <div class="w2-tl" id="w2Timeline">
               <div class="w2-tl-bar">
                 <div class="rs-seg" id="w2Snap" role="group" aria-label="Frame snap"><button type="button" data-fps="0" aria-pressed="false">Snap off</button><button type="button" data-fps="30" aria-pressed="true">30fps</button><button type="button" data-fps="60" aria-pressed="false">60fps</button></div>
                 <input class="w2-filter" id="w2Filter" type="search" placeholder="큐 필터 / 검색 (lane, label)" aria-label="Filter cues">
                 <span class="w2-key"><i class="d"></i>at <i class="b"></i>dur <i class="o"></i>osc <i class="l"></i>lock</span>
-                <button class="rs-btn" id="w2Collapse" type="button" title="컴팩트 트랙으로 접기">▴ 접기</button>
               </div>
               <div class="w2-grid" id="w2Grid">
                 <div class="w2-labels" id="w2Labels"></div>
@@ -176,7 +176,7 @@
             </div>
           </div>
           <!-- ▲ end mount point A -->
-          <div class="rs-drawer-panel rs-drawer-v2" id="drawerV2Body"><div class="rs-v2-chips" id="inspBody"></div></div>
+          <div class="rs-drawer-panel rs-drawer-v2" id="drawerV2Body" hidden><div class="rs-v2-chips" id="inspBody"></div></div>
         </div>
       </section>
     </main>
