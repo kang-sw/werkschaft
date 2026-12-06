@@ -3,13 +3,17 @@ package wsremote
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wssqlite"
 )
 
 type meshTestGate struct {
@@ -392,24 +396,76 @@ func TestMeshSendSizeFailureAndTransientCommit(t *testing.T) {
 	assertMeshTablesIsolated(t, f.s)
 }
 
-// The older reader knows schema 1 and only its three original mailbox tables.
+// The older reader knows schema 1 and only its original mailbox tables.
 // Running its unchanged restore against mesh-populated state preserves all rows.
 func TestMeshLegacyRestoreLeavesAdditions(t *testing.T) {
 	f := newMeshFixture(t, ManualPoll)
 	meshAdmit(t, f.s, meshReq())
-	before := meshRows(t, f.s)
-	legacy := &Store{conn: f.s.conn, opts: f.opts, bindings: map[string]BindingRecord{}, peers: map[string]PeerRecord{},
+	if err := f.s.SendReply("local", f.s.MeshPeers("local")[0].Address, "new mesh outbox"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.setMeshEngineMarker(7, 17); err != nil {
+		t.Fatal(err)
+	}
+	// Seed real legacy traffic alongside every mesh table before downgrading.
+	browser := admit(t, f.s, request("local", "browser-conv", "browser-event"))
+	if err := f.s.SendReply("local", browser.Handle, "browser reply"); err != nil {
+		t.Fatal(err)
+	}
+	tables := []string{"remote_mesh_peers", "remote_mesh_dedupe", "remote_mesh_outbox", "remote_mesh_engine"}
+	before := meshDowngradeRows(t, f.s.conn, tables...)
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	old, err := sql.Open("sqlite", wssqlite.FileURI(filepath.Join(f.dir, DBName)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	conn, err := old.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var version int
+	if err := conn.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		t.Fatalf("older schema reader refused version %d: %v", version, err)
+	}
+	// restore is the unchanged pre-mesh reader: no mesh initialization runs.
+	legacy := &Store{conn: conn, opts: f.opts, bindings: map[string]BindingRecord{}, peers: map[string]PeerRecord{},
 		active: map[string]string{}, admissions: map[string]admission{}, correlation: map[string]string{}, pending: map[int64]OutboxRow{}}
 	if err := legacy.restore(); err != nil {
 		t.Fatal(err)
 	}
-	if len(legacy.peers) != 0 || len(legacy.admissions) != 0 || len(legacy.pending) != 0 {
-		t.Fatal("legacy saw mesh")
+	if len(legacy.peers) != 1 || len(legacy.admissions) != 1 || len(legacy.pending) != 2 || legacy.peers[browser.Handle].ConvKind != DirectMessage {
+		t.Fatal("legacy failed to load browser traffic or saw mesh rows")
 	}
-	if !reflect.DeepEqual(before, meshRows(t, f.s)) {
-		t.Fatal("legacy mutated mesh")
+	if err := legacy.SetBinding("oldersession", LocalOnly); err != nil {
+		t.Fatal(err)
 	}
-	assertMeshTablesIsolated(t, f.s)
+	if err := legacy.SendReply("local", browser.Handle, "reply after downgrade"); err != nil {
+		t.Fatal(err)
+	}
+	if got := meshDowngradeRows(t, conn, tables...); !reflect.DeepEqual(before, got) {
+		t.Fatal("older reader/writer mutated mesh additions")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.s = openTest(t, f.dir, f.opts)
+	f.configure()
+	if got := meshDowngradeRows(t, f.s.conn, tables...); !reflect.DeepEqual(before, got) {
+		t.Fatal("mesh additions lost after re-upgrade")
+	}
+	if binding, err := f.s.GetBinding("oldersession"); err != nil || binding != LocalOnly {
+		t.Fatal("older binding write did not survive re-upgrade")
+	}
+	if rows := pending(t, f.s, "dev-test"); len(rows) != 3 {
+		t.Fatalf("older browser reply lost after re-upgrade: %+v", rows)
+	}
 }
 
 // Keep the delta failure fixture SQL transactional and explicit.

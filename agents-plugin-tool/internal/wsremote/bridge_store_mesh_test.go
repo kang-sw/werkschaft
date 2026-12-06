@@ -273,7 +273,12 @@ func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	host, serve := current.HostIdentity(), current.ServeConfig()
+	if err = current.saveAccount(accountStored{State: "enrolling", AccountID: meshTestAccountID, RelayURL: "https://relay.example"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	seedBridgeMesh(t, current)
+	tables := []string{"bridge_mesh_config", "bridge_mesh_pause", "bridge_mesh_cursors", "bridge_mesh_directory", "bridge_mesh_binding"}
+	meshBefore := meshDowngradeRows(t, current.conn, tables...)
 	if !reflect.DeepEqual(host, current.HostIdentity()) || serve != current.ServeConfig() || current.Watermark("legacy") != 42 {
 		t.Fatal("mesh changed legacy data")
 	}
@@ -306,6 +311,26 @@ func TestBridgeStoreMeshOlderReaderTablesUntouched(t *testing.T) {
 	var label, hostID string
 	if err = old.QueryRow("SELECT host_id,host_name FROM bridge_host WHERE singleton=1").Scan(&hostID, &label); err != nil || label != "Legacy" || hostID != "host-legacy" {
 		t.Fatal("legacy host changed")
+	}
+	if _, err = old.Exec("INSERT OR REPLACE INTO bridge_watermarks VALUES('legacy','43')"); err != nil {
+		t.Fatal(err)
+	}
+	if got := meshDowngradeRows(t, old, tables...); !reflect.DeepEqual(got, meshBefore) {
+		t.Fatal("older positional writers changed additive mesh tables")
+	}
+	if err = old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	newAgain, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newAgain.Close()
+	if newAgain.Watermark("legacy") != 43 || newAgain.meshBinding().Epoch != 1 {
+		t.Fatal("old writes or new binding metadata did not survive reopen")
+	}
+	if got := meshDowngradeRows(t, newAgain.conn, tables...); !reflect.DeepEqual(got, meshBefore) {
+		t.Fatal("re-upgrade changed retained mesh rows")
 	}
 }
 func TestBridgeStoreMeshClosedAndInvalidWrites(t *testing.T) {
