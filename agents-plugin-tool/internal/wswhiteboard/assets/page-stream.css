@@ -154,7 +154,7 @@
 .entry-panel { container-type: inline-size; background: transparent; min-width: 0; }
 /* Native maximize reuses this shell; transparent renderer bodies need a sheet. */
 .entry-panel[data-max] { background: var(--wb-bg); }
-.entry-panel > summary { position: relative; list-style: none; display: grid; --pcol: var(--h-av, 18px); grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto; column-gap: 6px; row-gap: 3px; align-items: start; min-height: 24px; padding: 0; cursor: pointer; }
+.entry-panel > summary { position: relative; list-style: none; display: grid; --pcol: var(--h-av, 18px); grid-template-columns: var(--pcol) minmax(0, 1fr) auto auto; column-gap: 4px; row-gap: 3px; align-items: start; min-height: 24px; padding: 0; cursor: pointer; }
 /* Standalone whiteboard pages have no dashboard sheet sprite; dashboard-board.css
    re-enables .d-max and swaps to .d-min/.sheet-width when maximized. */
 :where(.entry-panel > summary > button) { display: none; }
@@ -206,7 +206,7 @@
 .entry-panel[data-max]:not(.msg) > summary { border-left: 0; border-radius: 0; border-bottom: 1px solid var(--wb-line); }
 .entry-panel[data-max] > .entry-body.doc-body { margin: 6px 0 0 18px; padding: 0 0 1px 12px; border-left: 1px solid var(--wb-line); border-radius: 0; }
 .historical .entry-recap { font-weight: 400; }
-.entry-panel > summary > .pfmention { display: inline-flex; align-items: center; justify-content: center; margin-right: -6px; grid-column: -3 / -2; grid-row: 1; }
+.entry-panel > summary > .pfmention { display: inline-flex; align-items: center; justify-content: center; margin-right: -4px; grid-column: -3 / -2; grid-row: 1; }
 .entry-panel.msg > summary > .pfmention, .entry-panel[data-max] > summary > .pfmention { grid-column: -2 / -1; margin-right: 0; }
 /* panel versions, each at its own write position: the bound name, a vN
    badge, and an earlier version's newer-version and exact links */
@@ -364,7 +364,7 @@ details.entry-panel[open]:not([data-max]) > summary.wb-panel-stuck {
 .wb-panel-stuck > .entry-recap { order: 2; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-panel-stuck .ppin { order: 3; }
 .wb-panel-stuck .d-max { order: 4; }
-.wb-panel-stuck .pfmention { order: 5; }
+.entry-panel > summary.wb-panel-stuck > .pfmention { order: 5; margin-right: -6px; }
 .wb-panel-stuck > .pchev { order: 7; }
 .wb-panel-stuck .ppin, .wb-panel-stuck .d-max, .wb-panel-stuck .pfmention,
 .wb-panel-stuck > .pchev { flex-shrink: 0; }

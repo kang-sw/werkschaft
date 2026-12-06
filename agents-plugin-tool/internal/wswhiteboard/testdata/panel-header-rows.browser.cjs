@@ -35,12 +35,30 @@ async function mountFramesAndFoldSecondPanel(page) {
   await page.waitForTimeout(350);
 }
 
+async function settlePanelHeader(page) {
+  await page.locator('#p1 > summary').evaluate(async sum => {
+    const chev = sum.querySelector('.pchev');
+    await Promise.all(chev.getAnimations().map(a => a.finished.catch(() => {})));
+    // Reopening restores the two-row header before the rail compacts it.
+    // Mouse coordinates must come from the settled compact header.
+    let last = '', stable = 0;
+    for (let i = 0; i < 120; i++) {
+      await new Promise(requestAnimationFrame);
+      const r = sum.getBoundingClientRect();
+      const key = [r.x, r.y, r.width, r.height, sum.classList.contains('wb-panel-stuck')].join(',');
+      stable = key === last ? stable + 1 : 0;
+      if (stable >= 3) return;
+      last = key;
+    }
+    throw new Error('panel header did not settle');
+  });
+}
+
 async function assertPencilOrder(page, label) {
+  await settlePanelHeader(page);
   assert.equal(await page.locator('.pflink, .pfmenu').count(), 0, label + ': copy-link removed');
   const checks = await page.locator('details.entry-panel:not(.msg) > summary').evaluateAll(sums => sums.map(sum => {
     const pen = sum.querySelector('.pfmention'), chev = sum.querySelector('.pchev');
-    // Fold rotation changes the bounding box during its transition.
-    for (const animation of chev.getAnimations()) animation.finish();
     const p = pen.getBoundingClientRect(), c = chev.getBoundingClientRect();
     const controls = [...sum.querySelectorAll('.ppin,.d-max,.d-min,.d-zoom-grp')].map(el => el.getBoundingClientRect()).filter(r => r.width > 0);
     return { adjacent: pen.nextElementSibling === chev, visible: p.width > 0,
@@ -349,6 +367,7 @@ async function assertStickyPanel(page, label) {
     await page.mouse.click(point.x, point.y);
     assert.equal(await page.locator('#p1').evaluate(p => p.open), true, `${label}: sticky action ${point.name} preserves panel`);
   }
+  await settlePanelHeader(page);
   const visibleTitlePoint = await page.locator('#p1 > summary .entry-recap').evaluate(recap => {
     const box = recap.getBoundingClientRect();
     const range = document.createRange(); range.selectNodeContents(recap);
@@ -365,6 +384,7 @@ async function assertStickyPanel(page, label) {
   assert.equal(await page.locator('#p1').evaluate(p => p.open), false, `${label}: visible clipped sticky title folds`);
   await page.locator('#p1 > summary .pchev').click();
   for (const target of ['.entry-recap', '.ptime', ':scope']) {
+    await settlePanelHeader(page);
     const sum = page.locator('#p1 > summary');
     const point = await sum.evaluate((sum, target) => {
       const node = target === ':scope' ? sum : sum.querySelector(target);
