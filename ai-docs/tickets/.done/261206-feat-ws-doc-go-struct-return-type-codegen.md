@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 1b4f37f2bf83c836
+completed: 2026-12-06
 ---
 
 # ws/doc Single-Tool Return Shapes from Go Structs (toolgen AST Codegen plus Explicit Map/Union Declarations)
@@ -296,6 +297,61 @@ Verification:
   bytes for a populated sample.
 - `go test ./internal/mcp/... ./cmd/ws-toolgen/...` passes.
 
+### Result (ee947eab) - 2026-12-06
+
+Implemented in `7eba35de`, with review repairs in `4fca22df` and the
+verification cleanup fix in `ee947eab`.
+
+- Added lazy, offline module-relative AST extraction, deterministic root-first
+  named definitions, JSON field dominance/embedding, custom marshaler handling,
+  special types, recursion, collision namespaces, and explicit nullable roots.
+  Unsupported/ambiguous bindings fail generation. No dependency or runtime
+  reflection was added; `GenerateDir` and `ReturnType` remain unchanged.
+- Added all 61 Go bindings and byte-identical named compact/deprecation wrappers.
+  Single-tool text appends the return section after the existing compact detail.
+  The exact-base fixture pins all 168 current tools' prior return strings,
+  brief catalog, old detail fields, and old text; the historical census had 166.
+- Lead-approved factual corrections: `conv.workspace` binds the actual
+  `mcp.convWorkspacePeek`, and empty `mailbox.recv` explicitly declares
+  `wsmailbox.Envelope[] | null`. Neither changes runtime bytes or the 61 count.
+- Review fixed `omitempty` removal of reachable inner nulls. Compiled fixture
+  declarations and actual JSON cover omitted outer pointers, nonnil pointers
+  to nil slice/map/byte/pointer referents, and populated referents.
+
+Verification:
+- `go test -race -count=1 ./internal/mcp/toolgen ./cmd/ws-toolgen`: PASS
+  (2.374s / 1.795s), including field-edit freshness and nullable boundaries.
+- Affected MCP `-race` Doc/Catalog/Golden/Freshness/DoAutoInject/Compact/
+  deprecated-alias coverage: PASS (29.112s).
+- `GOOS=windows go vet ./internal/mcp/...`, `ws-toolgen -check`, and
+  `git diff --check`: PASS. Authored code files are below 40,960 bytes,
+  LF-only, with zero new `time.Sleep`/`time.After` calls.
+- Full `go test -count=1 -timeout=30m ./internal/mcp/... ./cmd/ws-toolgen/...`
+  completed in 22m32s: every feature assertion passed; its sole failure was
+  pre-existing `TestHostedLiveUnservedDirStaysDirect` TempDir cleanup racing
+  an in-flight direct snapshot. The test now joins existing effect completion
+  channels before cleanup; `go test -race -count=1 ./internal/mcp -run
+  ^TestHostedLive` passed (4.348s). The lead explicitly accepted this completed
+  broad run plus focused repair verification on 2026-12-06 at 14:54:05Z and
+  directed skipping the redundant broad rerun; that job was stopped.
+- Package assets were generated with the canonical
+  `scripts/generate-package-assets.py` prerequisite before the completed broad
+  run; the earlier unprepared run's missing inventory and default timeout are
+  not claimed as passes.
+
+Independent exact-base review:
+- Initial report `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/88212b12-01-findings.md`
+  raised two Important findings; both were fixed.
+- CLEAN feature re-review:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/33ea9061-01-findings.md`.
+- CLEAN final cleanup-delta review:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/b8d9ddc0-01-findings.md`.
+  Exact candidate range: `758bf92316f7c32413f503a32f7949faa85ab4d0..ee947eab5e3728b322d5fc971fcd21a094b96cb2`.
+
+omitted: independent reviewer execution (worker-owned verification above);
+redundant broad rerun skipped by explicit lead direction. No implementation
+deliverables remain.
+
 ### Phase 2: explicit map/union return shapes, JSON-mode `returns`, and serialized-vs-documented contract tests
 
 Depends on Phase 1 (`ReturnShape` field, rendering, extractor).
@@ -319,3 +375,38 @@ Verification:
   test fail.
 - `ws/doc` JSON mode includes `returns` only for shaped tools, and every
   pre-existing key is unchanged (golden).
+
+### Result (ee947eab) - 2026-12-06
+
+- Added 26 explicit map/union declarations, for exactly 87 shaped tools
+  (61 Go-backed plus 26 explicit). JSON detail includes `returns` only when a
+  shape exists; the text and JSON forms use the same generated metadata.
+- All 87 tools now have actual successful handler or production result-builder
+  contract samples. The exact 61 Go-bound census, populated nested data, every
+  root union branch, and all lease status alternatives are checked. Zero and
+  populated production-type samples remain supplemental field coverage.
+  Negative checks reject extra emitted keys, missing required fields, and
+  wrong kinds; an actual `runtimeInfo` map mutation proves drift detection.
+- Lead-approved `config.tune` exception documents its existing plain-text
+  branch as `string | { ... }`, testing the actual text directly. Empty,
+  populated, and drained `mailbox.recv` handlers prove the nullable root.
+- T0: prior JSON keys and the overview remain unchanged
+  (`doc_tool.go:95-128,168-186`); `ReturnType` still exclusively drives brief
+  signatures and `ws/do` auto-injection (`tool_catalog.go:277-308`,
+  unchanged `do_tool.go:38-40,62-67`). Wrapper byte-parity tests pass.
+
+Verification:
+- `go test -race ./internal/mcp -run ^TestReturnShape -count=1`: PASS
+  (15.826s), including all 87 handler/builder contracts, all root branches,
+  wrapper byte parity, actual mailbox nil roots, and negative validation.
+- Exact-base brief/168-return-string/old-JSON/text-prefix goldens, conditional
+  `returns` handler tests, and overview preservation pass in the affected race
+  suite. Windows vet, generator freshness, and source constraints pass as
+  recorded in Phase 1.
+- Independent reviews are CLEAN at `4fca22df` and `ee947eab`; report paths
+  and the explicitly accepted broad-suite cleanup exception are recorded in
+  Phase 1.
+
+decisions: retain the three lead-approved factual corrections without runtime
+payload changes. unresolved: none. omitted: none beyond Phase 1's stated
+verification provenance and explicitly skipped redundant rerun.
