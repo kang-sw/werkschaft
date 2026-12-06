@@ -26,6 +26,8 @@ export interface CaptureObject {
 export interface CaptureCamera {
   position: CaptureVector;
   up: CaptureVector;
+  top?: number; bottom?: number; left?: number; right?: number;
+  near?: number; far?: number; zoom?: number;
   fov?: number;
   aspect?: number;
   /** Column-major Three.js matrices, current after updateMatrixWorld/updateProjectionMatrix (skeletal_trace projection). */
@@ -76,6 +78,7 @@ export interface CaptureThree {
   MathUtils: { degToRad(value: number): number };
 }
 export interface QuadCaptureInputs {
+  quadCameras?: Readonly<Record<"perspective" | "front" | "right" | "top", CaptureCamera>> | null;
   THREE: CaptureThree;
   renderer: CaptureRenderer;
   scene: CaptureObject;
@@ -183,7 +186,7 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
   try {
     restoreCapture = saveCaptureState(input, !!options.hideProps);
     const samples = trace?.sample(0);
-    const focus = captureFocus(input); focusSource = focus.source;
+    const focus = input.quadCameras ? null : captureFocus(input); focusSource = focus?.source ?? "fallback";
     const [perspective, ...orthographic] = captureCameras(input, focus, tile, imageHeight);
     paintBackdrop(context, size, size, background);
     caption((options.clipKey || "—") + " · " + (samples ? traceIntervalText(samples.interval) + " · skeletal_trace · " + trace!.steps + " steps"
@@ -197,7 +200,7 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
       renderer.setRenderTarget(target);
       renderer.setClearColor(0, 0);
       renderer.clear();
-      if (index === 0) {
+      if (index === 0 && !input.quadCameras) {
         const aspect = camera.aspect ?? tile / imageHeight;
         const width = Math.min(tile, imageHeight * aspect), height = Math.min(imageHeight, tile / aspect);
         target.viewport.set((tile - width) / 2, (imageHeight - height) / 2, width, height);
@@ -207,7 +210,7 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
       readCaptureTile(renderer, target, tile, imageHeight, pixels, image, pixels2d);
       const x = index % 2 * tile, y = header + Math.floor(index / 2) * 488;
       caption(options.labels[index]!, x + 12, y + 17, "500 14px system-ui");
-      if (samples) drawTraceTile(content, { image: scratch, x, y: y + 24, width: tile, height: imageHeight, index, aspect: camera.aspect, camera: view, light: background.ink === "#1b1d22", samples });
+      if (samples) drawTraceTile(content, { image: scratch, x, y: y + 24, width: tile, height: imageHeight, index, aspect: input.quadCameras ? tile / imageHeight : camera.aspect, camera: view, light: background.ink === "#1b1d22", samples });
       else content.drawImage(scratch, x, y + 24);
     }
   } finally {
@@ -219,8 +222,24 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
   return { blob, foreground, captions, width: size, height: size, hideProps: !!options.hideProps, focusSource };
 }
 
-export function captureCameras(input: QuadCaptureInputs, focus: ReturnType<typeof captureFocus>, tile: number, imageHeight: number): [CaptureCamera, ...CaptureCamera[]] {
+export function captureCameras(input: QuadCaptureInputs, focus: ReturnType<typeof captureFocus> | null, tile: number, imageHeight: number): [CaptureCamera, ...CaptureCamera[]] {
   const { camera, THREE } = input;
+  if (input.quadCameras) {
+    const aspect = tile / imageHeight;
+    const views = (["perspective", "front", "right", "top"] as const).map(key => {
+      // Three.clone preserves pose (including quaternion), clipping planes and zoom.
+      const view = input.quadCameras![key].clone();
+      if (key === "perspective") view.aspect = aspect;
+      else {
+        const cx = (view.left! + view.right!) / 2, halfH = (view.top! - view.bottom!) / 2;
+        view.left = cx - halfH * aspect; view.right = cx + halfH * aspect;
+      }
+      view.updateProjectionMatrix(); view.updateMatrixWorld(true);
+      return view;
+    });
+    return views as [CaptureCamera, ...CaptureCamera[]];
+  }
+  if (!focus) throw new Error("Capture focus unavailable");
   const perspective = camera.clone();
   // Keep the exact camera pose and field of view; letterbox its live aspect below.
   perspective.updateMatrixWorld(true);

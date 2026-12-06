@@ -219,6 +219,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
       return serial(async () => {
         if (!valid() || !packId) return;
         await options.prepare(); if (!valid()) return;
+        // Forward the complete stage snapshot, including live quad cameras.
         const input = S.stage?.getCaptureInputs?.();
         if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
         const result = await captureSequence(input, { evaluator: options.evaluator?.(), packId, hideProps: false, document: doc,
@@ -244,6 +245,7 @@ export function mountStudioCapture(S: StudioBridge, options: {
       try {
         await options.prepare();
         if (!valid()) return;
+        // Forward the complete stage snapshot, including live quad cameras.
         const input = S.stage?.getCaptureInputs?.();
         if (!input) throw new Error(studioText(CAPTURE_TEXT.unavailable));
         const labels = captureLabels();

@@ -364,6 +364,7 @@
     }
     return {
       resize, tick, render, reset, view, pivot, state, setEnabled,
+      getCaptureCameras: () => enabled ? Object.fromEntries(panes.map(p => [p.id, p.camera.clone()])) : null,
       enabled: () => enabled,
       orbit: () => active.orbit,
       perspective: () => enabled ? panes[0] : single,

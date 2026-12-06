@@ -726,7 +726,7 @@
       init,
       getCaptureInputs() {
         if (!vrm || !renderer || !scene || !camera || !orbit || disposed) return;
-        return { THREE: runtime.THREE, renderer, scene, camera: cameras.perspective().camera, orbit: cameras.perspective().orbit, model: vrm.scene, humanoid: vrm.humanoid,
+        return { quadCameras: cameras.getCaptureCameras(), THREE: runtime.THREE, renderer, scene, camera: cameras.perspective().camera, orbit: cameras.perspective().orbit, model: vrm.scene, humanoid: vrm.humanoid,
           props: [...(props?.getPropObjects() || []), ...(badge?.getPropObjects() || [])],
           helpers: [grid, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot()].filter(Boolean) };
       },
