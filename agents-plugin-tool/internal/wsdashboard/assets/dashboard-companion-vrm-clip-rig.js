@@ -36,17 +36,45 @@
     };
     const clockRates = { typing: 6.2, breath: 1.42, idle: 0.48 };
     let cup, baseTargets, worldHips, signalValues, time, phases, propObjects;
-    let clipOwnsPhone = false, headLook, posed;
+    let clipOwnsPhone = false, headLook, posed, inFrame = false;
+    const matrixNodes = new Set(), worldScale = new Vector3();
+    // Only normalized bones and their ancestors are needed for clip solving.
+    // updateMatrixWorld(false) still descends through every mesh/spring chain
+    // when matrixAutoUpdate is on; refresh each required node exactly once.
+    function syncNode(node) {
+      if (!node || matrixNodes.has(node)) return;
+      syncNode(node.parent);
+      node.updateWorldMatrix(false, false);
+      matrixNodes.add(node);
+    }
+    function syncBones() {
+      matrixNodes.clear();
+      for (const node of bones.values()) syncNode(node);
+    }
 
     function toVrm1(quaternion) {
       return isVrm0 ? [-quaternion[0], quaternion[1], -quaternion[2], quaternion[3]] : quaternion;
     }
     function transform(node, basis) {
       if (!node) return undefined;
-      node.getWorldQuaternion(q);
+      if (!inFrame) matrixNodes.clear();
+      syncNode(node);
+      node.matrixWorld.decompose(v, q, worldScale);
       if (basis) q.multiply(basis);
-      return { position: node.getWorldPosition(v).toArray(), rotation: q.toArray() };
+      return { position: v.toArray(), rotation: q.toArray() };
     }
+    function worldPosition(node, target) {
+      if (!inFrame) matrixNodes.clear();
+      syncNode(node);
+      return target.setFromMatrixPosition(node.matrixWorld);
+    }
+    function worldQuaternion(node, target) {
+      if (!inFrame) matrixNodes.clear();
+      syncNode(node);
+      node.matrixWorld.decompose(worldAt, target, worldScale);
+      return target;
+    }
+    const worldAt = new Vector3();
     function cupModel() {
       if (cup) return cup;
       const { Group, CylinderGeometry, TorusGeometry, Mesh, MeshStandardMaterial } = THREE;
@@ -98,7 +126,7 @@
     function palmFrame(side, wristPosition) {
       const i = bones.get(side + "IndexProximal"), m = bones.get(side + "MiddleProximal"), l = bones.get(side + "LittleProximal");
       return !!(i && m && l && C.vrmCoLeadPose?.computePalmFrame(
-        wristPosition, i.getWorldPosition(px), m.getWorldPosition(py), l.getWorldPosition(pz), side, palm
+        wristPosition, worldPosition(i, px), worldPosition(m, py), worldPosition(l, pz), side, palm
       ));
     }
 
@@ -131,9 +159,9 @@
         if (match[1] === "shoulder") {
           const result = transform(upper, boneBasis), chest = bones.get("chest") || bones.get("spine");
           if (!result || !lower || !wrist || !chest) return result;
-          lower.getWorldPosition(v);
-          const length = v.distanceTo(tmp.fromArray(result.position)) + v.distanceTo(wrist.getWorldPosition(tmp));
-          return { ...result, relativeScale: length, relativeRotation: chest.getWorldQuaternion(q).multiply(boneBasis).toArray() };
+          worldPosition(lower, v);
+          const length = v.distanceTo(tmp.fromArray(result.position)) + v.distanceTo(worldPosition(wrist, tmp));
+          return { ...result, relativeScale: length, relativeRotation: worldQuaternion(chest, q).multiply(boneBasis).toArray() };
         }
         const result = transform(wrist, boneBasis);
         if (match[1] !== "palm" || !result) return result;
@@ -157,7 +185,7 @@
       const object = propObject(part);
       if (part === "laptop" && sub === "keyboard") {
         const point = options.propPoint?.(part, sub);
-        if (point && object) return { position: point.toArray(), rotation: object.getWorldQuaternion(q).toArray(),
+        if (point && object) return { position: point.toArray(), rotation: worldQuaternion(object, q).toArray(),
           relativeScale: object.getWorldScale(v).x };
       }
       const at = transform(object);
@@ -176,7 +204,7 @@
       else for (const [name, value] of result.bones) bones.get(name)?.quaternion.fromArray(value);
       if (hipsRest && result.hips) hips.position.copy(hips.parent.worldToLocal(v.fromArray(result.hips)));
       posed = result;
-      vrm.scene.updateMatrixWorld(true);
+      syncBones();
     }
 
     function legacy(sample, weight, mode, basePose) {
@@ -222,7 +250,8 @@
       object.quaternion.copy(saved.quaternion);
       object.scale.copy(saved.scale);
       object.visible = saved.visible;
-      object.updateWorldMatrix(false, true);
+      object.updateWorldMatrix(false, false);
+      matrixNodes.clear();
       object.userData.wsClipOwned = false;
       propBaselines.delete(object);
       restWorld.delete(object);
@@ -260,7 +289,7 @@
         // Fit size to the palm; authored transforms already place the handset.
         const side = target.socket === "palm_l" ? "left" : "right";
         const wrist = target.socket?.startsWith("palm") && bones.get(side + "Hand");
-        const held = !!(wrist && phoneGrip && palmFrame(side, wrist.getWorldPosition(wristAt)));
+        const held = !!(wrist && phoneGrip && palmFrame(side, worldPosition(wrist, wristAt)));
         let next = restScale;
         if (held) {
           next = phoneGrip.solve(palm, options.phoneScale?.() ?? 1, solved);
@@ -282,7 +311,8 @@
       }
       object.position.lerp(v, blend);
       object.quaternion.slerp(q, blend);
-      object.updateWorldMatrix(false, true);
+      object.updateWorldMatrix(false, false);
+      matrixNodes.clear();
     }
     const qParent = new Quaternion();
 
@@ -322,16 +352,18 @@
         if (captureTargets) captureTargets[target.effector] = target;
         solvers.arm(target, weight, target.solver === "phone_tap" || target.blendFrom ? anchor("phone#screen") : undefined,
           state || frameStates[target.effector]);
+        matrixNodes.clear();
       },
       head(target, weight) {
         if (captureTargets) captureTargets[target.effector] = target;
         solvers.head(target, weight);
+        matrixNodes.clear();
       },
       expressions(amounts, reflexes) {
         // IK staging validates its samples and completes touched before the
         // procedural gates run. Replay overrides this presentation hook.
         options.afterPose?.(posed);
-        vrm.scene.updateMatrixWorld(true);
+        syncBones();
         options.expressions?.(amounts, reflexes, time);
       },
       spring: step => options.spring?.(step),
@@ -351,7 +383,8 @@
     }
     const fresh = pair(), head = pair(), peek = pair(), carry = pair(), loopStart = pair(), loopEnd = pair();
     let frameStates = peek, replaying = false, headStep = -1, spacing = checkpointEvery;
-    let trajectoryKey, trajectoryInputs, trajectoryRest, trajectoryVersion, windingReady = false;
+    let trajectoryKey, trajectoryInputs, trajectoryRest, trajectoryVersion, trajectoryScrub, windingReady = false;
+    let seeking = false;
     const winding = { hand_l: 0, hand_r: 0 }, checkpoints = new Map();
     const replayTime = { total: 0, dt: step, scrub: true };
     const noop = () => {};
@@ -359,7 +392,7 @@
       pose(result) {
         for (const [name, value] of result.bones) bones.get(name)?.quaternion.fromArray(value);
         if (hipsRest && result.hips) hips.position.copy(hips.parent.worldToLocal(v.fromArray(result.hips)));
-        vrm.scene.updateMatrixWorld(true);
+        syncBones();
       },
       expressions: noop, spring: noop, eyes: noop, baseEyes: noop,
       convergence: noop, eyeSmile: noop, releaseProp: noop
@@ -422,7 +455,7 @@
         for (const saved of batchState.bones) {
           saved.object.position.fromArray(saved.position); saved.object.quaternion.fromArray(saved.rotation);
         }
-        vrm.scene.updateMatrixWorld(true);
+        syncBones();
         time = savedTime; gripped = savedGrip; restScale = savedScale;
         clipOwnsPhone = savedPhone; headLook = savedLook;
         stagedProps.clear(); for (const object of savedStaged) stagedProps.add(object);
@@ -433,7 +466,8 @@
     function restoreObject(object) {
       const saved = batchState.props.get(object);
       object.position.fromArray(saved.position); object.quaternion.fromArray(saved.rotation); object.scale.fromArray(saved.scale);
-      object.visible = saved.visible; object.updateWorldMatrix(false, true);
+      object.visible = saved.visible; object.updateWorldMatrix(false, false);
+      matrixNodes.clear();
     }
     function solveAt(descriptor, total, states) {
       frameStates = states;
@@ -457,7 +491,12 @@
       if (Math.abs(tick - nearest) <= 1e-6) cueTime = nearest / 1000;
       const key = effector + ":" + cueTime + ":" + name + ":" + tip;
       let captures = pinCaptures.get(owner);
-      if (!captures) pinCaptures.set(owner, captures = new Map());
+      if (!captures) {
+        // Crossfading slots have separate owners; retired slots must not retain
+        // captures forever even when the active live trajectory never resets.
+        if (pinCaptures.size >= 32) pinCaptures.delete(pinCaptures.keys().next().value);
+        pinCaptures.set(owner, captures = new Map());
+      }
       if (captures.has(key)) return captures.get(key);
       // Pending captures are cache hits too: ancestry or anchor re-entry must
       // never start the same boundary replay before its first solve completes.
@@ -466,8 +505,9 @@
       try { replayBatch(() => {
         const states = pair();
         const k = preceding(cueTime);
-        let best = -1;
-        if (owner === continuity.key) {
+        let best = seeking ? -1 : k;
+        if (!seeking) copyPair(states, carry);
+        if (seeking && owner === continuity.key) {
           if (headStep <= k) { best = headStep; copyPair(states, head); }
           for (const [index, saved] of checkpoints) if (index <= k && index > best) {
             best = index; copyPair(states, saved);
@@ -509,8 +549,8 @@
       if (at && tip === "index" && effector !== "head") {
         const distal = bones.get(side + "IndexDistal"), intermediate = bones.get(side + "IndexIntermediate");
         if (distal) {
-          distal.getWorldPosition(v);
-          if (intermediate) v.addScaledVector(tmp.subVectors(v, intermediate.getWorldPosition(tmp)), 0.65);
+          worldPosition(distal, v);
+          if (intermediate) v.addScaledVector(tmp.subVectors(v, worldPosition(intermediate, tmp)), 0.65);
           at.position = v.toArray();
         }
       }
@@ -541,15 +581,26 @@
         }
       }
     }
-    function canonical(descriptor) {
-      const inputsKey = descriptor.inputs ?? baseInputKey();
-      if (trajectoryKey !== descriptor.key || trajectoryInputs !== inputsKey ||
+    function prepareTrajectory(descriptor) {
+      // Procedural breathing/gaze is a live input, never a seek-cache revision.
+      // Studio supplies an authored identity (or compares authored targets).
+      const inputsKey = descriptor.inputs ?? (seeking ? baseInputKey() : null);
+      if (trajectoryKey !== descriptor.key || trajectoryInputs !== inputsKey || trajectoryScrub !== seeking ||
           trajectoryRest !== solvers.restSignature || trajectoryVersion !== C.clipSolverVersion) {
+        const resetCaptures = seeking || trajectoryScrub !== seeking || trajectoryInputs !== inputsKey ||
+          trajectoryRest !== solvers.restSignature || trajectoryVersion !== C.clipSolverVersion;
         trajectoryKey = descriptor.key; trajectoryInputs = inputsKey;
         trajectoryRest = solvers.restSignature; trajectoryVersion = C.clipSolverVersion;
-        headStep = -1; spacing = checkpointEvery; checkpoints.clear(); pinCaptures.clear(); captureRevision++;
-        copyPair(head, fresh); windingReady = false;
+        headStep = -1; spacing = checkpointEvery; checkpoints.clear();
+        // An outgoing slot still owns its entry grip during a live crossfade.
+        // Its owner-keyed captures expire under the same bounded cache policy.
+        if (resetCaptures) { pinCaptures.clear(); captureRevision++; }
+        copyPair(head, fresh); windingReady = false; trajectoryScrub = seeking;
+        return true;
       }
+      return false;
+    }
+    function canonical(descriptor) {
       const total = Math.max(0, descriptor.time), loop = descriptor.periodic === false ? null : descriptor.loop;
       let local = descriptor.loop && !loop ? total : Math.min(total, descriptor.duration);
       replayBatch(() => {
@@ -576,28 +627,53 @@
       frameStates = peek;
     }
 
+    function live(descriptor, changed) {
+      if (changed) copyPair(carry, fresh);
+      // Periodic winding is a property of one finite authored cycle. An intro
+      // may enter that cycle many frames after the trajectory first starts.
+      // Live non-periodic clips never bootstrap from 0..elapsed.
+      if (descriptor.periodic && descriptor.loop && !windingReady && descriptor.time >= descriptor.loop[0]) {
+        seeking = true;
+        try { canonical(descriptor); } finally { seeking = false; }
+        copyPair(carry, peek);
+        const [a, b] = descriptor.loop;
+        const cycles = Math.max(0, Math.floor((descriptor.time - a) / (b - a)));
+        for (const name of effectors) carry[name].twist += cycles * winding[name];
+      }
+      for (const name of effectors) {
+        const loop = descriptor.periodic && descriptor.loop;
+        carry[name].twistBias = loop && windingReady
+          ? winding[name] * Math.max(0, (descriptor.time - loop[0]) / (loop[1] - loop[0])) : 0;
+      }
+      frameStates = carry;
+    }
+
     return {
       authorFrame() { return { host, total: time?.total || 0 }; },
       frame(evaluate, config) {
         time = config;
-        baseTargets = config.targets;
-        signalValues = config.signals;
-        phases = C.vrmCoLeadPose?.phasesFor?.(baseTargets);
-        propObjects = options.getProps?.() || [];
-        stagedProps.clear();
-        clipOwnsPhone = false;
-        headLook = undefined;
-        worldHips = hipsRest ? hips.parent.localToWorld(v.copy(hipsRest)).toArray() : undefined;
-        const sources = evaluate(host);
-        continuity = config.continuity;
-        if (continuity) canonical(continuity);
-        else if (config.scrub) { copyPair(peek, fresh); frameStates = peek; }
-        else frameStates = carry;
+        inFrame = true; matrixNodes.clear();
         try {
-          const result = mixer.frame(sources, config);
-          if (config.continuity && !config.scrub) copyPair(carry, peek);
-          return result;
-        } finally { continuity = undefined; }
+          seeking = config.scrub === true;
+          baseTargets = config.targets;
+          signalValues = config.signals;
+          phases = C.vrmCoLeadPose?.phasesFor?.(baseTargets);
+          propObjects = options.getProps?.() || [];
+          stagedProps.clear();
+          clipOwnsPhone = false;
+          headLook = undefined;
+          worldHips = hipsRest ? hips.parent.localToWorld(v.copy(hipsRest)).toArray() : undefined;
+          const sources = evaluate(host);
+          continuity = config.continuity;
+          if (continuity) {
+            const changed = prepareTrajectory(continuity);
+            if (seeking) canonical(continuity);
+            else live(continuity, changed);
+          }
+          else if (config.scrub) { copyPair(peek, fresh); frameStates = peek; }
+          else frameStates = carry;
+          return mixer.frame(sources, config);
+        } finally { continuity = undefined; inFrame = false; }
       },
       dispose() {
         for (const object of propBaselines.keys()) restoreProp(object);

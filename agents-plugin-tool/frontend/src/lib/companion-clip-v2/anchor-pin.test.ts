@@ -24,7 +24,11 @@ async function fixture(metaVersion = "1") {
     tracked[name] = class extends THREE[name] { constructor(...args: any[]) { super(...args); allocations++; } };
   }
   const C: any = {};
-  const ctx = createContext({ window: { WsCompanion: C } });
+  const maps: Map<unknown, unknown>[] = [];
+  class ObservedMap extends Map<unknown, unknown> {
+    constructor(entries?: Iterable<readonly [unknown, unknown]> | null) { super(entries); maps.push(this); }
+  }
+  const ctx = createContext({ window: { WsCompanion: C }, Map: ObservedMap });
   for (const suffix of ["solvers", "rig"]) runInContext(readFileSync(new URL(
     "dashboard-companion-vrm-clip-" + suffix + ".js", assets), "utf8"), ctx);
   const scene = new THREE.Scene(), avatar = new THREE.Group(), nodes: any = {};
@@ -85,7 +89,7 @@ async function fixture(metaVersion = "1") {
       rotation: laptop.getWorldQuaternion(new THREE.Quaternion()).toArray() as Quat,
       relativeScale: laptop.getWorldScale(new THREE.Vector3()).x };
   }
-  return { THREE, C, nodes, scene, vrm, rig, hand, frame, anchor, quats, allocations: () => allocations, replayCount: () => replaySteps };
+  return { THREE, C, nodes, scene, vrm, rig, laptop, maps, hand, frame, anchor, quats, allocations: () => allocations, replayCount: () => replaySteps };
 }
 function near(a: readonly number[], b: readonly number[], epsilon = 1e-8) {
   assert.ok(Math.hypot(...a.map((v, i) => v - b[i]!)) < epsilon, JSON.stringify({ a, b }));
@@ -392,18 +396,18 @@ test("outgoing player clip pins use their own replay closure during an active cl
   live.rig.dispose();
 });
 
-test("pin memories and entry caches invalidate together for changed inputs and solver versions", async () => {
+test("Studio pin memories and entry caches invalidate together for changed inputs and solver versions", async () => {
   const p = await program(pins()), f = await fixture(), playback = engine.createPlayback(p);
   const targets = { chest: [0, 0, 0] };
-  f.frame(playback, .4, false, targets, false);
+  f.frame(playback, .4, true, targets, false);
   const initial = f.hand("left").position;
   targets.chest[0] = .07;
-  f.frame(playback, .4, false, targets, false);
-  const cold = await fixture(); cold.frame(engine.createPlayback(p), .4, false, targets, false);
+  f.frame(playback, .4, true, targets, false);
+  const cold = await fixture(); cold.frame(engine.createPlayback(p), .4, true, targets, false);
   samePose(f.quats(), cold.quats());
   assert.notDeepEqual(f.hand("left").position, initial);
   const before = f.replayCount(); f.C.clipSolverVersion++;
-  f.frame(playback, .4, false, targets, false);
+  f.frame(playback, .4, true, targets, false);
   assert.ok(f.replayCount() > before, "solver revision rebuilds canonical states");
   samePose(f.quats(), cold.quats());
   f.rig.dispose(); cold.rig.dispose();
@@ -434,4 +438,110 @@ test("same-time named and legacy pins replace earlier cues without recursive ent
       live.rig.dispose();
     }
   }
+});
+
+test("live pins retain their exact boundary grip through breathing, prop movement, solver switch and release", async () => {
+  for (const tip of ["wrist", "index"]) {
+    const steps = [desk("hand_l"), desk("hand_r"), ["at", .04],
+      ...["hand_l", "hand_r"].map(side => ["ik", side, ["pin", "laptop#keyboard"], { tip, dur: .1 }]),
+      ["at", .75], ...["hand_l", "hand_r"].map(side => ["ik", side, ["pos_of", "laptop#keyboard"], { solver: "desk_reach", dur: .1 }]),
+      ["at", .9], ["ik_off", "hand_l", { dur: .05 }], ["ik_off", "hand_r", { dur: .05 }]];
+    const p = await program(steps), f = await fixture(), playback = engine.createPlayback(p);
+    const entryTargets = { chest: [.015, 0, 0] };
+    const outgoing = await fixture();
+    outgoing.frame(engine.createPlayback(await program([desk("hand_l"), desk("hand_r")])), .04, true, entryTargets);
+    f.frame(playback, .02, false, { chest: [.01, 0, 0] }, false);
+    f.frame(playback, .04, false, entryTargets, false);
+    const a = f.anchor(), captured = ["left", "right"].map(side => outgoing.hand(side, tip));
+    const local = captured.map(h => ({
+      position: scale(rotate(sub(h.position, a.position), inverse(a.rotation)), 1 / a.relativeScale),
+      rotation: multiply(inverse(a.rotation), h.rotation)
+    }));
+    const captures = f.replayCount();
+    for (let i = 1; i <= 60; i++) {
+      const time = .14 + i / 100;
+      // External detach/reattach and session placement may change the prop's
+      // ancestors without an explicit matrix dirty/version API.
+      if (i === 20) {
+        const parent = new f.THREE.Group(); parent.position.set(.003, .002, 0);
+        parent.rotation.y = .04; f.scene.add(parent); parent.add(f.laptop);
+      }
+      f.laptop.rotation.z = .005 * Math.sin(i / 12);
+      f.frame(playback, time, false, { chest: [.015 + .04 * Math.sin(i / 21), .01 * Math.sin(i / 17), 0] }, false);
+      const now = f.anchor();
+      for (const [index, side] of ["left", "right"].entries()) {
+        near(f.hand(side, tip).position, add(now.position,
+          rotate(scale(local[index]!.position, now.relativeScale), now.rotation)), 1e-6);
+        near(f.hand(side, tip).rotation, multiply(now.rotation, local[index]!.rotation), 1e-7);
+      }
+      assert.equal(f.replayCount(), captures, "breathing does not recapture a held pin");
+    }
+    f.frame(playback, .75, false, entryTargets, false);
+    const before = f.quats();
+    f.frame(playback, .751, false, entryTargets, false);
+    const delta = Math.max(...f.quats().map((q, i) => Math.hypot(...q.map((v, j) => v - before[i]![j]!))));
+    assert.ok(delta < .005, "pin -> desk_reach starts continuously");
+    f.frame(playback, .851, false, entryTargets, false);
+    f.frame(playback, .9, false, entryTargets, false);
+    f.frame(playback, .96, false, entryTargets, false);
+    // A later Studio seek reconstructs the same authored pose in either direction.
+    const cold = await fixture();
+    f.laptop.parent.remove(f.laptop); f.scene.add(f.laptop);
+    f.laptop.position.copy(cold.laptop.position); f.laptop.quaternion.copy(cold.laptop.quaternion);
+    f.frame(playback, .4, true, entryTargets, false);
+    cold.frame(engine.createPlayback(p), .4, true, entryTargets, false); samePose(f.quats(), cold.quats());
+    f.frame(playback, .96, true, entryTargets, false);
+    f.frame(playback, .4, true, entryTargets, false); samePose(f.quats(), cold.quats());
+    f.rig.dispose(); outgoing.rig.dispose(); cold.rig.dispose();
+  }
+});
+
+test("non-periodic looping pin boundary work and captures stay bounded after 400 cycles", async () => {
+  const doc = JSON.parse(raw([...pins(), ["at", .75], desk("hand_l"), desk("hand_r"),
+    ["at", .9], ["ik_off", "hand_l"], ["ik_off", "hand_r"],
+    ["bone", "head", ["osc", 1.8, .625, .2], 0, 0]]));
+  doc.loop = true;
+  const p = engine.compileClosure(await engine.loadClipClosure("probe", () => JSON.stringify(doc)));
+  const playback = engine.createPlayback(p), f = await fixture();
+  assert.equal(playback.periodic, false);
+  let maxBoundarySteps = 0;
+  for (let cycle = 0; cycle < 400; cycle++) {
+    for (const local of [.01, .04, .3, .76, .96]) {
+      const before = f.replayCount();
+      f.frame(playback, cycle + local, false, { chest: [.02 * Math.sin(cycle / 11), 0, 0] }, false);
+      const steps = f.replayCount() - before;
+      maxBoundarySteps = Math.max(maxBoundarySteps, steps);
+      assert.ok(steps <= 8, "bounded exact-boundary solves at " + cycle + ": " + steps);
+      assert.ok(f.maps.every(map => map.size <= 256), "all capture/checkpoint maps capped");
+    }
+  }
+  assert.ok(maxBoundarySteps > 0, "exercise boundary captures");
+  f.rig.dispose();
+});
+
+test("already-held outgoing pins keep their historical grip across a clip switch with new breathing targets", async () => {
+  const oldProgram = await program(pins()), nextProgram = await program([["bone", "head", 10, 0, 0]]);
+  const f = await fixture(), player = engine.createPlayer();
+  const captures: any[] = [];
+  const host = f.rig.authorFrame().host, capture = host.capturePin;
+  host.capturePin = (...args: any[]) => {
+    const value = capture(...args);
+    if (args[0] === "hand_l" && args[2] === "laptop#keyboard" && value) captures.push(structuredClone(value));
+    return value;
+  };
+  player.play(oldProgram, { immediate: true });
+  function tick(dt: number, targets: object) {
+    const config: any = { total: 0, dt, targets };
+    f.rig.frame((inputs: any) => {
+      const sources = player.frame(dt, inputs); config.continuity = player.continuity(); return sources;
+    }, config);
+  }
+  tick(.02, {}); tick(.14, {});
+  const held = captures.at(-1); assert.ok(held);
+  player.play(nextProgram);
+  tick(.01, { chest: [.1, 0, 0] });
+  // Playback memory can request the capture again; the rig must return the
+  // same world entry frame, rather than sampling it against the new targets.
+  assert.deepEqual(captures.at(-1), held);
+  f.rig.dispose();
 });
