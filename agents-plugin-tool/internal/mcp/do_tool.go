@@ -448,6 +448,13 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	result := wsdo.CallResult{Value: text, Summary: doPreview(text, callerKey, innerKey)}
 	if !failed {
 		warning := doWarningSummary(resp, text)
+		if canonical == "mailbox.send" && args["format"] == "text" {
+			for _, line := range strings.Split(text, "\n") {
+				if strings.HasPrefix(line, "failed ") {
+					warning = strings.TrimSpace(warning + "\n" + line)
+				}
+			}
+		}
 		if canonical == "config.get" && args["keys"] != nil && args["format"] == "text" {
 			if bulkWarning := doConfigBulkTextWarnings(text); bulkWarning != "" {
 				warning = strings.TrimSpace(warning + "\n" + bulkWarning)
@@ -491,7 +498,12 @@ func doWarningSummary(resp response, text string) string {
 				}
 			}
 		}
-		for _, key := range []string{"warning", "warnings", "diagnostics"} {
+		// Tracker sync has a documented nested diagnostic envelope; do not
+		// recursively scan arbitrary user values.
+		if sync, ok := fields["sync"].(map[string]any); ok {
+			collect(map[string]any{"wikiWarnings": sync["wikiWarnings"]})
+		}
+		for _, key := range []string{"warning", "warnings", "diagnostics", "failed", "wikiWarnings"} {
 			value := fields[key]
 			present := false
 			switch v := value.(type) {
@@ -512,12 +524,25 @@ func doWarningSummary(resp response, text string) string {
 	if json.Unmarshal([]byte(text), &decoded) == nil {
 		collect(decoded)
 	} else {
+		heading := ""
 		for _, line := range strings.Split(text, "\n") {
 			line = strings.TrimSpace(line)
+			if heading != "" && strings.HasPrefix(line, "- ") {
+				// Implement routing prints an explicit empty-section sentinel.
+				if !strings.EqualFold(line, "- none") {
+					warnings = append(warnings, heading+" "+line)
+				}
+				continue
+			}
+			heading = ""
 			lower := strings.ToLower(line)
-			for _, prefix := range []string{"warning:", "warnings:", "diagnostic:", "diagnostics:"} {
-				if strings.HasPrefix(lower, prefix) && strings.TrimSpace(line[len(prefix):]) != "" {
-					warnings = append(warnings, line)
+			for _, prefix := range []string{"warning:", "warnings:", "diagnostic:", "diagnostics:", "summary warnings:"} {
+				if strings.HasPrefix(lower, prefix) {
+					if strings.TrimSpace(line[len(prefix):]) != "" {
+						warnings = append(warnings, line)
+					} else {
+						heading = line
+					}
 					break
 				}
 			}

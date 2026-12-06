@@ -60,19 +60,90 @@
     }).filter(function (c) { return c.lines.length; });
   }
   // Topic identity stays in the store even while its board card is unmounted.
-  function boardNoteKey(name) {
-    var match = /^(.*)#(p[0-9]+)$/.exec(name);
-    return match ? "panel:" + match[1] + ":" + match[2] : "topic:" + name;
+  function hasBoardTopicSection(name) {
+    return !!(name && boardQ("section.topic[data-topic]").some(function (el) {
+      return el.getAttribute("data-topic") === name;
+    }));
   }
-  function topicNote(name) {
-    return window.WsBoardNotes ? window.WsBoardNotes.get(boardNoteKey(name)) : null;
+  function parseTypedNoteKey(key) {
+    if (typeof key !== "string" || !key) return null;
+    if (key.indexOf("topic:") === 0) {
+      var topic = key.slice(6);
+      return { key: key, kind: "topic", topic: topic, id: "", wireTopic: topic };
+    }
+    if (key.indexOf("panel:") === 0) {
+      var split = key.lastIndexOf(":");
+      if (split > 6) {
+        var panelTopic = key.slice(6, split), panelId = key.slice(split + 1);
+        return { key: key, kind: "panel", topic: panelTopic, id: panelId, wireTopic: panelTopic + "#" + panelId };
+      }
+    }
+    if (key.indexOf("item:") === 0) {
+      return { key: key, kind: "item", topic: "", id: key.slice(5), wireTopic: "" };
+    }
+    return null;
+  }
+  function boardNoteMeta(ref) {
+    if (ref && typeof ref === "object") {
+      if (typeof ref.key === "string" && ref.key) {
+        var objParsed = parseTypedNoteKey(ref.key);
+        if (objParsed) return objParsed;
+      }
+      if (ref.kind === "panel" && ref.boardTopic && ref.id) {
+        return { key: "panel:" + ref.boardTopic + ":" + ref.id, kind: "panel", topic: ref.boardTopic, id: ref.id, wireTopic: ref.boardTopic + "#" + ref.id };
+      }
+      ref = (typeof ref.boardTopic === "string" && ref.boardTopic) || (typeof ref.topic === "string" && ref.topic) || "";
+    }
+    var name = typeof ref === "string" ? ref : "";
+    if (!name) return { key: "", kind: "", topic: "", id: "", wireTopic: "" };
+    var store = window.WsBoardNotes;
+    var typed = parseTypedNoteKey(name);
+    if (typed) {
+      if ((!store || !store.get(typed.key)) && (hasBoardTopicSection(name) || (store && store.get("topic:" + name)))) {
+        return { key: "topic:" + name, kind: "topic", topic: name, id: "", wireTopic: name };
+      }
+      return typed;
+    }
+    var match = /^(.*)#(p[0-9]+)$/.exec(name);
+    if (match && match[1] && !hasBoardTopicSection(name) && !(store && store.get("topic:" + name))) {
+      return { key: "panel:" + match[1] + ":" + match[2], kind: "panel", topic: match[1], id: match[2], wireTopic: name };
+    }
+    return { key: "topic:" + name, kind: "topic", topic: name, id: "", wireTopic: name };
+  }
+  function boardNoteKey(ref) {
+    return boardNoteMeta(ref).key;
+  }
+  function topicNote(ref) {
+    var key = boardNoteKey(ref);
+    return key && window.WsBoardNotes ? window.WsBoardNotes.get(key) : null;
+  }
+  function topicNoteEntries() {
+    return window.WsBoardNotes ? window.WsBoardNotes.entries().filter(function (entry) {
+      return (entry.key.indexOf("topic:") === 0 || entry.key.indexOf("panel:") === 0) && entry.text.trim();
+    }).map(function (entry) {
+      var isPanel = entry.key.indexOf("panel:") === 0, split = isPanel ? entry.key.lastIndexOf(":") : -1;
+      var boardTopic = entry.topic || (isPanel && split > 6 ? entry.key.slice(6, split) : entry.key.slice(6));
+      var id = entry.id || (isPanel && split > 6 ? entry.key.slice(split + 1) : "");
+      return { key: entry.key, kind: isPanel ? "panel" : "topic", topic: isPanel ? boardTopic + "#" + id : boardTopic, boardTopic: boardTopic, id: id, value: entry.text, voiceInput: !!entry.voiceInput };
+    }) : [];
+  }
+  function wireTopicNotes(list) {
+    var out = [], byTopic = Object.create(null);
+    (list || []).forEach(function (n) {
+      var note = String(n && (n.value !== undefined ? n.value : n.note) || "").trim();
+      if (!n || !n.topic || !note) return;
+      if (Object.prototype.hasOwnProperty.call(byTopic, n.topic)) out[byTopic[n.topic]].note += "\n" + note;
+      else { byTopic[n.topic] = out.length; out.push({ topic: n.topic, note: note }); }
+    });
+    return out;
   }
   function syncBoardNote(target, change) {
     change = change || {};
     var board = region("board"), section = target && target.closest("section.topic[data-topic]");
     var item = target && target.closest(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
-    var topic = change.topic || section && section.getAttribute("data-topic") || "";
-    var itemId = change.itemId || item && item.getAttribute("data-id") || "";
+    var parsed = change.key ? parseTypedNoteKey(change.key) : null;
+    var topic = change.topic || (parsed && parsed.topic) || section && section.getAttribute("data-topic") || "";
+    var itemId = change.itemId || (parsed && parsed.kind === "item" ? parsed.id : "") || item && item.getAttribute("data-id") || "";
     var key = change.key || (itemId ? "item:" + itemId : topic ? "topic:" + topic : "");
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(board);
     var fire = target || (topic && boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === topic; })[0]) || board;
@@ -81,12 +152,14 @@
     }));
     if (window.wbBuildReply) window.wbBuildReply();
   }
-  function clearTopicNote(name) {
+  function clearTopicNote(ref) {
+    var meta = boardNoteMeta(ref);
+    if (!meta.key) return;
     var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     var target = popup && popup.currentTarget();
-    if (target && target.key === boardNoteKey(name)) popup.close("removed");
-    if (window.WsBoardNotes) window.WsBoardNotes.delete(boardNoteKey(name));
-    syncBoardNote(null, { topic: name, reason: "clear" });
+    if (target && target.key === meta.key) popup.close("removed");
+    if (window.WsBoardNotes) window.WsBoardNotes.delete(meta.key);
+    syncBoardNote(null, { key: meta.key, topic: meta.topic, reason: "clear" });
   }
   // Closing preserves the topic draft and releases deferred board replacement.
   function closeTopicNotes() {
@@ -95,9 +168,10 @@
     if (target && (target.kind === "topic" || target.kind === "panel")) popup.close("topic-notes");
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(region("board"));
   }
-  function focusTopicNote(name) {
-    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { focusTopicNote(name); })) return;
-    var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === name.replace(/#p[0-9]+$/, ""); })[0] || null;
+  function focusTopicNote(ref) {
+    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { focusTopicNote(ref); })) return;
+    var meta = boardNoteMeta(ref);
+    var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === meta.topic; })[0] || null;
     if (!topic) return;
     if (live && !tabShown("board")) setTab("board");
     if (window.WsCards && window.WsCards.activate) window.WsCards.activate(topic);
@@ -106,7 +180,7 @@
     if (card) anchor.select(card, { smooth: false });
     else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
     if (window.BoardPopupComposer) ensureBoardPopup();
-    var pen = boardNoteKey(name).indexOf("panel:") === 0 ? Array.from(topic.querySelectorAll("button.pfmention")).find(function (el) { return el.getAttribute("data-bpc-key") === boardNoteKey(name); }) : topic.querySelector(".tnote-toggle");
+    var pen = meta.kind === "panel" ? Array.from(topic.querySelectorAll("button.pfmention")).find(function (el) { return el.getAttribute("data-bpc-key") === meta.key; }) : topic.querySelector(".tnote-toggle");
     if (pen) pen.click();
     else { topic.setAttribute("tabindex", "-1"); topic.focus({ preventScroll: true }); }
   }

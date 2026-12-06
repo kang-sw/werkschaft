@@ -112,7 +112,7 @@ function queueDraft(){}
 function capsuleTopics(q,done){done([]);}
 ` + selectionImagesSource(t) + `
 function chipList(){return [];}
-function topicNotes(){return [];}
+function topicNotes(){return [];}function topicNoteEntries(){return [];}
 ` + functions + `
 window.WsCards.mount(region('board'),{key:'chip-fixture',column:$('bcol'),load:function(){return null;},save:function(){}});
 doc.addEventListener('click',function(e){var t=e.target,u;if(!t||!t.closest)return;

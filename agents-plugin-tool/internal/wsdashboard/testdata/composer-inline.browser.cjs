@@ -25,7 +25,6 @@ assert(listener.includes('e.detail.removed'));
       var ctext = document.getElementById('ctext'), chips = {}, chipOrder = [], bselections = [], syncingInline = false, restoringInlineBack = false;
       var q = (s, root) => Array.from(root.querySelectorAll(s));
       var boardItem = id => document.querySelector('.card[data-id="' + id + '"]');
-      var topicNote = name => WsBoardNotes.get('topic:' + name);
       var boardQ = s => Array.from(document.querySelectorAll('#board ' + s));
       var region = () => document.getElementById('board');
       var queueDraft = () => {}, renderChips = () => {}, setCheckNo = () => {}, dropSelection = () => {};
@@ -33,12 +32,20 @@ assert(listener.includes('e.detail.removed'));
       var inlineRows = kind => ctext.wsc.ordered().filter(r => r.kind === kind);
       var windowComposer = window.WsComposer || {};
       WsCapsules.attach(ctext);
+      ${fn('hasBoardTopicSection')}
+      ${fn('parseTypedNoteKey')}
+      ${fn('boardNoteMeta')}
+      ${fn('boardNoteKey')}
+      ${fn('topicNote')}
+      ${fn('topicNoteEntries')}
       ${fn('topicNotes')}
       ${fn('syncBoardNote')}
       ${fn('wbTopicTarget')}
       ${source.match(/  var chipNavigation = new WeakMap\(\);/)[0]}
       ${fn('answerNav')}
       ${fn('answerCapsule')}
+      ${fn('topicNoteCapsuleKey')}
+      ${fn('capsuleNoteRef')}
       ${fn('topicNoteCapsule')}
       ${fn('syncInlineTopics')}
       ${fn('clearTopicNote')}
@@ -125,6 +132,41 @@ assert(listener.includes('e.detail.removed'));
     await page.evaluate(() => { const ticket = ctext.wsc.ordered().find(r => r.kind === 'ticket'); ctext.focus(); ctext.setSelectionRange(ticket.start, ticket.start); });
     await page.keyboard.press('Delete');
     assert.equal(await page.evaluate(() => ctext.wsc.ordered().some(r => r.kind === 'ticket')), false, 'forward Delete removes a ticket atomically');
+    await page.evaluate(() => {
+      const board = document.getElementById('board');
+      ['review#p1', 'review'].forEach(t => {
+        const sec = document.createElement('section');
+        sec.className = 'topic';
+        sec.setAttribute('data-topic', t);
+        board.appendChild(sec);
+      });
+      WsBoardNotes.set('topic:review#p1', { note: 'stemless inline' });
+      WsBoardNotes.set('panel:review:p1', { note: 'panel inline' });
+      syncBoardNote(null, { key: 'topic:review#p1', topic: 'review#p1' });
+      syncBoardNote(null, { key: 'panel:review:p1', topic: 'review' });
+      syncInlineTopics();
+    });
+    state = await page.evaluate(() => ({
+      rows: ctext.wsc.ordered().filter(r => r.kind === 'topic-note').map(r => [r.key, r.payload.noteKey, r.payload.boardTopic, r.payload.note]).sort((a, b) => a[0].localeCompare(b[0])),
+      reply: document.getElementById('reply-text').value
+    }));
+    assert.deepEqual(state.rows, [
+      ['panel:review:p1', 'panel:review:p1', 'review', 'panel inline'],
+      ['review#p1', 'topic:review#p1', 'review#p1', 'stemless inline']
+    ], 'Chromium inline editor keeps topic:review#p1 and panel:review:p1 capsules distinct');
+    assert.equal(state.reply, '<wb:answers>\n[review#p1]^stemless inline\\npanel inline\n</wb:answers>', 'Chromium wbAnswers merges colliding wire topics without data loss');
+    await page.evaluate(() => {
+      const cap = ctext.wsc.ordered().find(r => r.kind === 'topic-note' && r.key === 'review#p1');
+      ctext.focus(); ctext.setSelectionRange(cap.end, cap.end);
+    });
+    await page.keyboard.press('Backspace');
+    assert.deepEqual(await page.evaluate(() => ({
+      entries: topicNoteEntries().map(e => [e.key, e.value]),
+      rows: ctext.wsc.ordered().filter(r => r.kind === 'topic-note').map(r => r.key)
+    })), {
+      entries: [['panel:review:p1', 'panel inline']],
+      rows: ['panel:review:p1']
+    }, 'Chromium atomic Backspace deletes only topic:review#p1 and keeps panel:review:p1');
     assert.deepEqual(pageErrors, [], 'real board note listeners never throw');
     console.log('composer inline browser: saved caret, board answer/note update and deletion, panel/ticket, cut/paste metadata passed');
   } finally { await browser.close(); }

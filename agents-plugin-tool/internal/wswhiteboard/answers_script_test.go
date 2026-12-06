@@ -66,3 +66,31 @@ process.stdout.write(bad.join("\n"));`
 		t.Errorf("answers.js and wsinbox.AnswerBlock disagree:\n%s", s)
 	}
 }
+
+func TestAnswersScriptMergesCollidingTopicNotes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	js, err := embeddedAsset("answers.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; answer block collision case not executed")
+	}
+	script := "var window = {};\n" + string(js) + `
+var got = window.wbAnswers.block([], [
+  { topic: "review#p1", note: "stemless note" },
+  { topic: "review#p1", note: "panel note" }
+]);
+var want = "<wb:answers>\n[review#p1]^stemless note\\npanel note\n</wb:answers>";
+if (got !== want) {
+  process.stderr.write("got " + JSON.stringify(got) + ", want " + JSON.stringify(want) + "\n");
+  process.exit(1);
+}
+`
+	if out, err := nodeScript(node, script).CombinedOutput(); err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+}
