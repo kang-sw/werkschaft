@@ -27,6 +27,10 @@ func accountErrorCode(err error) string {
 	if err == nil {
 		return ""
 	}
+	var member *AccountMemberError
+	if errors.As(err, &member) {
+		return "account_member"
+	}
 	var leave *AccountLeaveError
 	if errors.As(err, &leave) {
 		return "needs_approver_revoke"

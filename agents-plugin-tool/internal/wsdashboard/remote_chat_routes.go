@@ -419,6 +419,9 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view, err := b.UpdateServeConfig(r.Context(), req)
+		if remoteAccountTypedError(w, err) {
+			return
+		}
 		if errors.Is(err, wsremote.ErrDeployRunning) {
 			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")
 			return
@@ -463,6 +466,9 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		status, err := b.StartCFDeploy(req.AccountID)
+		if remoteAccountTypedError(w, err) {
+			return
+		}
 		if errors.Is(err, wsremote.ErrDeployRunning) {
 			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")
 			return
@@ -496,6 +502,9 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		view, err := b.DisconnectRemote(r.Context())
+		if remoteAccountTypedError(w, err) {
+			return
+		}
 		switch {
 		case errors.Is(err, wsremote.ErrDeployRunning):
 			remoteChatError(w, 409, "deploy_running", "a Cloudflare deployment is already running")

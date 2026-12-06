@@ -17,6 +17,8 @@ import (
 // history. Reads use RAM and a mutation appends only its new suffix in one WAL
 // commit on the bridge store's held connection. user_version remains 1.
 const bridgeAccountSchema = `
+CREATE TABLE IF NOT EXISTS bridge_account_bootstrap_installed (
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), token TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bridge_account (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS bridge_account_keys (
@@ -28,20 +30,21 @@ CREATE TABLE IF NOT EXISTS bridge_account_roster (
 `
 
 type accountStored struct {
-	EnrollmentPosted bool                `json:"enrollment_posted"`
-	State            string              `json:"state"`
-	AccountID        string              `json:"account_id"`
-	RootPub          string              `json:"root_pub"`
-	RelayURL         string              `json:"relay_url"`
-	EnrollmentID     string              `json:"enrollment_id"`
-	Enrollment       *account.Enrollment `json:"enrollment,omitempty"`
-	ExpiresAt        time.Time           `json:"expires_at"`
-	OwnCertID        string              `json:"own_cert_id"`
-	Head             account.Head        `json:"head"`
-	ApproverPrivate  ed25519.PrivateKey  `json:"-"`
-	RootPrivate      ed25519.PrivateKey  `json:"-"`
-	BootstrapToken   string              `json:"-"`
-	Entries          []account.Entry     `json:"-"`
+	BootstrapInstalled bool                `json:"-"`
+	EnrollmentPosted   bool                `json:"enrollment_posted"`
+	State              string              `json:"state"`
+	AccountID          string              `json:"account_id"`
+	RootPub            string              `json:"root_pub"`
+	RelayURL           string              `json:"relay_url"`
+	EnrollmentID       string              `json:"enrollment_id"`
+	Enrollment         *account.Enrollment `json:"enrollment,omitempty"`
+	ExpiresAt          time.Time           `json:"expires_at"`
+	OwnCertID          string              `json:"own_cert_id"`
+	Head               account.Head        `json:"head"`
+	ApproverPrivate    ed25519.PrivateKey  `json:"-"`
+	RootPrivate        ed25519.PrivateKey  `json:"-"`
+	BootstrapToken     string              `json:"-"`
+	Entries            []account.Entry     `json:"-"`
 }
 
 func (accountStored) String() string     { return "accountStored{credentials redacted}" }
@@ -95,6 +98,9 @@ func (s *BridgeStore) restoreAccountStore() error {
 	s.reads.Add(1)
 	err := s.conn.QueryRowContext(ctx, "SELECT value FROM bridge_account WHERE singleton=1").Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
+		if _, err = s.conn.ExecContext(ctx, "DELETE FROM bridge_account_roster"); err != nil {
+			return err
+		}
 		s.account = a
 		return nil
 	}
@@ -107,6 +113,20 @@ func (s *BridgeStore) restoreAccountStore() error {
 	s.reads.Add(1)
 	if err = s.conn.QueryRowContext(ctx, "SELECT approver_private,root_private,bootstrap_token FROM bridge_account_keys WHERE singleton=1").Scan(&a.ApproverPrivate, &a.RootPrivate, &a.BootstrapToken); err != nil {
 		return err
+	}
+	s.reads.Add(1)
+	var installed string
+	err = s.conn.QueryRowContext(ctx, "SELECT token FROM bridge_account_bootstrap_installed WHERE singleton=1").Scan(&installed)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	a.BootstrapInstalled = a.BootstrapToken != "" && installed == a.BootstrapToken
+	if a.State != "member" {
+		if _, err = s.conn.ExecContext(ctx, "DELETE FROM bridge_account_roster"); err != nil {
+			return err
+		}
+		s.account = a
+		return nil
 	}
 	s.reads.Add(1)
 	rows, err := s.conn.QueryContext(ctx, "SELECT value FROM bridge_account_roster WHERE account_id=? ORDER BY seq", a.AccountID)
@@ -140,8 +160,8 @@ func (s *BridgeStore) accountState() accountStored {
 }
 
 // saveAccount atomically checkpoints the root pin, enrollment/keys and optional
-// serve credential transition. Old roster rows are immutable and retained even
-// on Leave; clearing an account removes only singleton state and private keys.
+// serve credential transition. Leave deletes its roster in the same transaction;
+// rejoining verifies the complete history against the account ID again.
 func (s *BridgeStore) saveAccount(a accountStored, serve *ServeConfig) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -195,6 +215,18 @@ func (s *BridgeStore) saveAccount(a accountStored, serve *ServeConfig) error {
 		if _, e := tx.Exec("INSERT INTO bridge_account_keys VALUES(1,?,?,?) ON CONFLICT(singleton) DO UPDATE SET approver_private=excluded.approver_private,root_private=excluded.root_private,bootstrap_token=excluded.bootstrap_token",
 			append([]byte{}, a.ApproverPrivate...), append([]byte{}, a.RootPrivate...), a.BootstrapToken); e != nil {
 			return e
+		}
+		if a.BootstrapInstalled {
+			if _, e := tx.Exec("INSERT INTO bridge_account_bootstrap_installed VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET token=excluded.token", a.BootstrapToken); e != nil {
+				return e
+			}
+		} else if _, e := tx.Exec("DELETE FROM bridge_account_bootstrap_installed"); e != nil {
+			return e
+		}
+		if a.State == "none" {
+			if _, e := tx.Exec("DELETE FROM bridge_account_roster WHERE account_id=?", s.account.AccountID); e != nil {
+				return e
+			}
 		}
 		for _, entry := range a.Entries {
 			if entry.Seq <= prefix {

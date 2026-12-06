@@ -82,7 +82,7 @@ func (m *AccountManager) Bootstrap(ctx context.Context, relayURL, bootstrapToken
 			return err
 		}
 		a = accountStored{State: "unclaimed", AccountID: e.AccountID, RootPub: base64.RawURLEncoding.EncodeToString(pub),
-			RelayURL: relayURL, Enrollment: &e, ApproverPrivate: priv, RootPrivate: root, BootstrapToken: bootstrapToken, Head: account.Head{Hash: account.ZeroHash}}
+			RelayURL: relayURL, Enrollment: &e, ApproverPrivate: priv, RootPrivate: root, BootstrapToken: bootstrapToken, BootstrapInstalled: a.BootstrapInstalled && a.BootstrapToken == bootstrapToken, Head: account.Head{Hash: account.ZeroHash}}
 		c := m.opts.Store.ServeConfig()
 		c.PendingHostToken = token
 		if err = m.save(a, &c); err != nil {
@@ -355,7 +355,7 @@ func (m *AccountManager) DirectURL(ctx context.Context, relayURL, token, hostLab
 	defer m.op.Unlock()
 	a := m.opts.Store.accountState()
 	if a.State == "member" || a.State == "enrolling" {
-		return errors.New("wsremote: leave account before changing relay")
+		return &AccountMemberError{}
 	}
 	cfg := m.opts.Store.ServeConfig()
 	if token == "" && relayOrigin(cfg.RelayURL) != relayOrigin(relayURL) {

@@ -198,25 +198,31 @@ func (r *CFDeployRunner) deployShared(ctx context.Context, accountID, hostLabel 
 	// Keep shared deployment metadata separate from legacy ownership and pending
 	// credentials. Account state persists its URL; per-host metadata is untouched.
 	a := manager.opts.Store.accountState()
-	if a.RelayURL == relayURL && a.BootstrapToken != "" && (!h.AccountClaimed || a.RootPub != "") {
+	if a.RelayURL == relayURL && a.BootstrapToken != "" && a.BootstrapInstalled && (!h.AccountClaimed || a.RootPub != "") {
 		r.progress(func(s *CFDeployStatus) { s.Step = DeployBootstrap })
 		return r.sharedAccountResult(DeployBootstrap, manager.Bootstrap(ctx, relayURL, a.BootstrapToken, hostLabel))
 	}
 	if h.AccountClaimed {
 		return r.sharedEnroll(ctx, relayURL, hostLabel, manager)
 	}
-	if exists && !finishSetup {
+	if exists && !finishSetup && a.BootstrapToken == "" {
 		return r.sharedAccountResult(DeployBootstrap, manager.Enroll(ctx, relayURL, hostLabel))
 	}
 	// Check immediately before any secret write. No CLI call or network mutation
 	// intervenes between this health decision and secret put.
-	var tokenBytes [32]byte
-	if _, err = rand.Read(tokenBytes[:]); err != nil {
-		return sharedDeployFailure(DeploySecret, "deploy_failed", "Could not generate the bootstrap credential.")
+	token := a.BootstrapToken
+	if a.RelayURL != relayURL {
+		token = ""
 	}
-	token := base64.RawURLEncoding.EncodeToString(tokenBytes[:])
-	if err = manager.stageSharedBootstrap(relayURL, token); err != nil {
-		return r.sharedAccountResult(DeployBootstrap, err)
+	if token == "" {
+		var tokenBytes [32]byte
+		if _, err = rand.Read(tokenBytes[:]); err != nil {
+			return sharedDeployFailure(DeploySecret, "deploy_failed", "Could not generate the bootstrap credential.")
+		}
+		token = base64.RawURLEncoding.EncodeToString(tokenBytes[:])
+		if err = manager.stageSharedBootstrap(relayURL, token); err != nil {
+			return r.sharedAccountResult(DeployBootstrap, err)
+		}
 	}
 	r.progress(func(s *CFDeployStatus) { s.Step = DeploySecret })
 	h, err = CheckRelayHealth(ctx, r.opts.HTTPClient, relayURL, "", "")
@@ -229,6 +235,9 @@ func (r *CFDeployRunner) deployShared(ctx context.Context, accountID, hostLabel 
 	_, err = r.command(ctx, dir, accountID, []string{"secret", "put", "ACCOUNT_BOOTSTRAP_TOKEN"}, strings.NewReader(token+"\n"), false)
 	if err != nil {
 		return sharedDeployFailure(DeploySecret, "deploy_failed", "Could not set the bootstrap credential. Retry setup.")
+	}
+	if err = manager.markSharedBootstrapInstalled(token); err != nil {
+		return r.sharedAccountResult(DeploySecret, err)
 	}
 	r.progress(func(s *CFDeployStatus) { s.Step = DeployBootstrap })
 	return r.sharedAccountResult(DeployBootstrap, manager.Bootstrap(ctx, relayURL, token, hostLabel))

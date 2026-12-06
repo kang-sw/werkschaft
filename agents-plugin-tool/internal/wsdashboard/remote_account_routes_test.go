@@ -59,6 +59,21 @@ func TestRemoteAccountMembershipRoutes(t *testing.T) {
 	if err = b.bridge.Account().PollActivation(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	for _, path := range []string{"serve/disconnect", "serve/config", "serve/cf-deploy/start"} {
+		body := "{}"
+		method := "POST"
+		if path == "serve/config" {
+			method = "PUT"
+			body = `{"transport_kind":"direct_relay_ws","relay_url":"https://other.example","host_token":"replacement"}`
+		}
+		remoteError(t, remoteRequest(t, b.d, method, path, body), 409, "account_member")
+	}
+	if b.bridge.Account().Status().State != "member" {
+		t.Fatal("legacy mutation changed membership")
+	}
+	if err = b.bridge.Account().Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	remoteError(t, accountRoute(t, b, "leave", `{"force":false}`), 409, "needs_approver_revoke")
 	remoteError(t, remoteRequest(t, b.d, "POST", "serve/cf-deploy/teardown", `{}`), 409, "needs_approver_revoke")
 	remoteObject(t, accountRoute(t, b, "leave", `{"force":true}`), 200, "still_active", "remote_revoked")

@@ -472,6 +472,9 @@ func writeBridgeConfig(tx *sql.Tx, c ServeConfig) error {
 }
 
 func (s *BridgeStore) setConfigLocked(c ServeConfig) error {
+	if err := accountCredentialGuard(s.account.State); err != nil {
+		return err
+	}
 	if s.closed {
 		return ErrClosed
 	}
@@ -524,6 +527,9 @@ func (s *BridgeStore) SetPendingHostToken(token string) error {
 func (s *BridgeStore) PromotePendingHostToken(kind TransportKind, relayURL string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := accountCredentialGuard(s.account.State); err != nil {
+		return err
+	}
 	if s.serve.PendingHostToken == "" {
 		return errors.New("wsremote: no pending host token")
 	}
@@ -565,6 +571,9 @@ func (s *BridgeStore) PromotePendingHostToken(kind TransportKind, relayURL strin
 func (s *BridgeStore) DisconnectServeConfig() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := accountCredentialGuard(s.account.State); err != nil {
+		return err
+	}
 	if s.closed {
 		return ErrClosed
 	}
@@ -602,6 +611,9 @@ func (s *BridgeStore) DisconnectServeConfig() error {
 func (s *BridgeStore) ResetAfterCFTeardown(purgeServe bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := accountCredentialGuard(s.account.State); err != nil {
+		return err
+	}
 	if s.closed {
 		return ErrClosed
 	}

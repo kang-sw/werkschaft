@@ -23,6 +23,11 @@ func remoteAccountTypedError(w http.ResponseWriter, err error) bool {
 		return false
 	}
 	status, code := 400, "account_failed"
+	var member *wsremote.AccountMemberError
+	if errors.As(err, &member) {
+		remoteChatError(w, 409, "account_member", "leave the account first")
+		return true
+	}
 	var leave *wsremote.AccountLeaveError
 	var wire *wsremote.AccountHTTPError
 	var local *account.Error

@@ -1051,6 +1051,9 @@ func relayOrigin(raw string) string {
 	return u.Scheme + "://" + host + ":" + port
 }
 func (b *Bridge) UpdateServeConfig(ctx context.Context, u ServeConfigUpdate) (ServeStatusView, error) {
+	if err := accountCredentialGuard(b.opts.Store.accountState().State); err != nil {
+		return b.ServeStatus(), err
+	}
 	release, err := b.deploy.TryBeginOperation()
 	if err != nil {
 		return b.ServeStatus(), err
@@ -1089,6 +1092,9 @@ func (b *Bridge) CheckServeHealth(ctx context.Context, relayURL, hostToken strin
 	return CheckRelayHealth(ctx, b.opts.HTTPClient, relayURL, b.opts.Store.HostIdentity().HostID, hostToken)
 }
 func (b *Bridge) StartCFDeploy(accountID string) (CFDeployStatus, error) {
+	if err := accountCredentialGuard(b.opts.Store.accountState().State); err != nil {
+		return CFDeployStatus{}, err
+	}
 	b.mu.RLock()
 	ready := b.started && !b.closed
 	b.mu.RUnlock()

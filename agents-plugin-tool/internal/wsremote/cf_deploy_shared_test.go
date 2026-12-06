@@ -32,6 +32,7 @@ type sharedTestCommands struct {
 	token       atomic.Value
 	probeOutput string
 	probeErr    error
+	failSecret  atomic.Bool
 }
 
 func (*sharedTestCommands) LookPath(s string) (string, error) { return s, nil }
@@ -69,6 +70,9 @@ func (c *sharedTestCommands) Run(ctx context.Context, s CommandSpec, out func(st
 		c.exists.Store(true)
 		out("Uploaded ws-remote-relay\nPublished " + sharedTestURL + "\n")
 	case "secret put ACCOUNT_BOOTSTRAP_TOKEN":
+		if c.failSecret.Swap(false) {
+			return errors.New("secret failed")
+		}
 		if !strings.HasSuffix(input, "\n") || len(strings.TrimSpace(input)) != 43 {
 			return errors.New("invalid secret stdin")
 		}
@@ -459,6 +463,9 @@ func TestCFSharedRestartsBeforeBootstrapAndRecoversLostClaim(t *testing.T) {
 		if err := f.manager.stageSharedBootstrap(sharedTestURL, token); err != nil {
 			t.Fatal(err)
 		}
+		if err := f.manager.markSharedBootstrapInstalled(token); err != nil {
+			t.Fatal(err)
+		}
 		status := f.start(t, false)
 		if status.State != DeploySucceeded || f.commands.count("secret") != 0 || f.manager.Status().State != "member" {
 			t.Fatalf("restart status=%+v secret writes=%d", status, f.commands.count("secret"))
@@ -531,5 +538,73 @@ func TestCFSharedDeleteKeepsItsCloudflareAccountSelection(t *testing.T) {
 		if strings.Contains(env, "legacy-account") {
 			t.Fatal("legacy CF account borrowed after restart")
 		}
+	}
+}
+
+func reopenAccountFixStore(t *testing.T, s *BridgeStore) *BridgeStore {
+	t.Helper()
+	var seq int
+	var name, path string
+	if err := s.conn.QueryRowContext(context.Background(), "PRAGMA database_list").Scan(&seq, &name, &path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := OpenBridgeStore(path, BridgeStoreOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = next.Close() })
+	return next
+}
+
+func TestCFSharedStagedSecretRetry(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(strconv.FormatBool(restart), func(t *testing.T) {
+			f := sharedTestSetup(t, false, false, false)
+			f.commands.failSecret.Store(true)
+			if status := f.start(t, false); status.State != DeployFailed {
+				t.Fatalf("first=%+v", status)
+			}
+			token := f.store.accountState().BootstrapToken
+			if token == "" || f.store.accountState().BootstrapInstalled {
+				t.Fatal("staging not retained")
+			}
+			if restart {
+				f.store = reopenAccountFixStore(t, f.store)
+				f.manager.opts.Store = f.store
+				f.runner.opts.Store = f.store
+			}
+			if status := f.start(t, true); status.State != DeploySucceeded {
+				t.Fatalf("retry=%+v", status)
+			}
+			f.commands.mu.Lock()
+			defer f.commands.mu.Unlock()
+			writes := 0
+			for _, call := range f.commands.calls {
+				if strings.HasPrefix(strings.Join(call.spec.Args[2:], " "), "secret ") {
+					writes++
+					if strings.TrimSpace(call.input) != token {
+						t.Fatal("retry changed token")
+					}
+				}
+			}
+			if writes != 2 {
+				t.Fatalf("writes=%d", writes)
+			}
+		})
+	}
+}
+func TestCFSharedStagedRetryClaimLost(t *testing.T) {
+	f := sharedTestSetup(t, true, true, true)
+	if err := f.manager.stageSharedBootstrap(sharedTestURL, strings.Repeat("x", 43)); err != nil {
+		t.Fatal(err)
+	}
+	if status := f.start(t, true); status.State != DeploySucceeded {
+		t.Fatalf("retry=%+v", status)
+	}
+	if f.commands.count("secret") != 0 || f.manager.Status().State != "enrolling" {
+		t.Fatal("claimed retry wrote secret")
 	}
 }
