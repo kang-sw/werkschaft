@@ -204,7 +204,7 @@
       if (!topic) { stray.push("[" + tn.topic + "] " + note); return; }
       var cur = n ? n.text.trim() : "";
       if (cur === note || cur.indexOf(note) >= 0) return;
-      window.WsBoardNotes.set(boardNoteKey(tn.topic), { kind: /#p[0-9]+$/.test(tn.topic) ? "panel" : "topic", topic: tn.topic.replace(/#p[0-9]+$/, ""), id: (tn.topic.match(/#(p[0-9]+)$/) || [,""])[1], note: cur ? cur + "\n" + note : note, voiceInput: !!(tn.voiceInput || n && n.voiceInput) });
+      window.WsBoardNotes.set(boardNoteKey(tn.topic), { note: cur ? cur + "\n" + note : note, voiceInput: !!(tn.voiceInput || n && n.voiceInput) });
       syncBoardNote(topic);
     });
     return stray;

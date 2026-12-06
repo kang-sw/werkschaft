@@ -21,7 +21,8 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
         popup.getTextarea().value = 'panel memo';
         popup.apply();
       });
-      assert.equal(await page.locator('.bpc-pending-pill').count(), 2);
+      // Stream initialization retires the historical version from the live card.
+      assert.equal(await details.locator('.bpc-pending-pill').count(), 1);
       assert.equal(await page.evaluate(() => WsBoardNotes.topics()[0].topic), 'auth-profile#p1');
       await pen.click();
       assert.equal(await page.evaluate(() => BoardPopupComposer.shared().getValue()), 'panel memo');

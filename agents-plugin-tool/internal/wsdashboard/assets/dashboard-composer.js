@@ -229,7 +229,7 @@
         }
         if (r.kind === "topic-note" && r.payload && r.payload.note) {
           if (window.WsBoardNotes) {
-            window.WsBoardNotes.set(boardNoteKey(r.key), { kind: /#p[0-9]+$/.test(r.key) ? "panel" : "topic", topic: r.key.replace(/#p[0-9]+$/, ""), id: (r.key.match(/#(p[0-9]+)$/) || [,""])[1], note: r.payload.note });
+            window.WsBoardNotes.set(boardNoteKey(r.key), { note: r.payload.note });
             syncBoardNote(null, { topic: r.key });
           }
         }
