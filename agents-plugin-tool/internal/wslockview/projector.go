@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslock"
 )
 
+// WakeMeta carries controller transition details joined to observed records by domain.
 type WakeMeta struct {
 	Domain  string          `json:"domain"`
 	Lane    string          `json:"lane"`
@@ -25,6 +26,9 @@ type WakeMeta struct {
 	Notice  string          `json:"notice,omitempty"`
 	Remote  json.RawMessage `json:"remote,omitempty"`
 }
+
+// Attempt joins protocol metadata with hosted ownership and controller wake details.
+// Owner identifies the hosted session; unmatched records are labeled unknown external.
 type Attempt struct {
 	wslock.Attempt
 	Domain   string          `json:"domain"`
@@ -37,11 +41,15 @@ type Attempt struct {
 	External bool            `json:"external"`
 	Remote   json.RawMessage `json:"remote,omitempty"`
 }
+
+// Lane contains an observed lane with holders and waiters in protocol order.
 type Lane struct {
 	Name    string    `json:"name"`
 	Holders []Attempt `json:"holders"`
 	Waiters []Attempt `json:"waiters"`
 }
+
+// State is a caller-owned snapshot of nonempty lanes and their view revision.
 type State struct {
 	Revision uint64 `json:"revision"`
 	Lanes    []Lane `json:"lanes"`
@@ -51,6 +59,10 @@ type observer interface {
 	ReapIfDead(context.Context, string) (bool, error)
 	Close() error
 }
+
+// Projector owns a memory-only view and held root and lane observer handles.
+// Track, Untrack, Wake, Refresh, State and Status trigger snapshots; no background
+// work runs. Concurrent calls are serialized, and Close releases all handles.
 type Projector struct {
 	mu        sync.Mutex
 	root      string
@@ -65,6 +77,8 @@ type Projector struct {
 
 var _ execjob.LockProjector = (*Projector)(nil)
 
+// New opens the projection root; an empty root selects the OS-anchored wslock.Root.
+// The caller owns the returned Projector and must close it.
 func New(root string) (*Projector, error) {
 	var err error
 	if root == "" {
@@ -86,6 +100,8 @@ func New(root string) (*Projector, error) {
 	}
 	return &Projector{root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), wakes: make(map[string]WakeMeta), state: State{Lanes: []Lane{}}}, nil
 }
+
+// Close releases the held root and lane observers. Repeated calls are harmless.
 func (p *Projector) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -99,6 +115,8 @@ func (p *Projector) Close() error {
 	}
 	return errors.Join(err, p.directory.Close())
 }
+
+// Track records hosted job and owner-session metadata, then refreshes the view.
 func (p *Projector) Track(domain string, meta execjob.LockMeta) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -115,7 +133,9 @@ func (p *Projector) Track(domain string, meta execjob.LockMeta) {
 	p.lastErr = p.refresh()
 }
 
-// Untrack never fences a live or uncertain domain. ReapIfDead owns that proof.
+// Untrack discovers lanes and calls ReapIfDead before forgetting domain metadata,
+// then refreshes. ReapIfDead requires OS-proven death and domain emptiness for
+// cleanup; Alive and Unknown domains are never automatically fenced.
 func (p *Projector) Untrack(domain string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -133,6 +153,9 @@ func (p *Projector) Untrack(domain string) {
 	delete(p.wakes, domain)
 	p.lastErr = errors.Join(err, p.refresh())
 }
+
+// Wake copies controller details into the domain cache and refreshes the view.
+// A successful snapshot drops wake metadata for domains no longer observed.
 func (p *Projector) Wake(meta WakeMeta) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -149,12 +172,17 @@ func (p *Projector) Wake(meta WakeMeta) error {
 	p.lastErr = p.refresh()
 	return p.lastErr
 }
+
+// Refresh explicitly snapshots lanes and advances the revision only when the view changes.
 func (p *Projector) Refresh() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastErr = p.refresh()
 	return p.lastErr
 }
+
+// State refreshes and returns a deep copy owned by the caller. On refresh failure,
+// it returns the last successful view together with the error.
 func (p *Projector) State() (State, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -176,6 +204,10 @@ func clone(s State) State {
 	}
 	return result
 }
+
+// Status refreshes and returns running or queued with the waiter position.
+// An absent domain returns an empty state and zero position; a refresh error
+// leaves the previous successful view available for this lookup.
 func (p *Projector) Status(lane, domain string) (string, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -201,6 +233,9 @@ func (p *Projector) Status(lane, domain string) (string, int) {
 	}
 	return "", 0
 }
+
+// Counts reads cached memory without refreshing: n is lanes with non-dead holders,
+// k is lanes with an Alive attempt, and q is non-dead waiters.
 func (p *Projector) Counts() (n, k, q int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -232,6 +267,8 @@ func (p *Projector) Counts() (n, k, q int) {
 	}
 	return
 }
+
+// Revision reads the cached view revision without refreshing or touching files.
 func (p *Projector) Revision() uint64 { p.mu.Lock(); defer p.mu.Unlock(); return p.state.Revision }
 
 func (p *Projector) refresh() error {
