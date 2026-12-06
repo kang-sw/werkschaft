@@ -318,6 +318,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	var convHistoryEffective bool
 	if attach {
 		spec.ExecCutover = c.rejoinExecCutover(rec)
+		spec.FSCutover = c.rejoinFSCutover(rec)
 		if durable {
 			// Durable leads always mint a fresh in-daemon MCP session (never persist MCPToken).
 			convHistoryEffective = rec.Lead && rec.ConvHistoryAccess
@@ -364,6 +365,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		} else {
 			spec.PermissionLevel = ""
 		}
+	}
+	if !attach {
+		c.decideFSCutover(rec, def, &spec, level)
 	}
 	nativeReadsRemoved = c.nativeReadsRemovedForStart(spec)
 	proc, err := c.startBackend(spec)

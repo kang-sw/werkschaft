@@ -21,6 +21,11 @@ func TestFSProjectionDirectAndInner(t *testing.T) {
 	}{
 		{name: "Claude lead", backend: wsagent.BackendClaude},
 		{name: "Claude worker", backend: wsagent.BackendClaude, worker: true},
+		{name: "Claude FS cutover lead", backend: wsagent.BackendClaude, removed: true, directReads: true},
+		{name: "Claude FS cutover worker", backend: wsagent.BackendClaude, worker: true, removed: true, directReads: true},
+		{name: "Claude read-only FS cutover", backend: wsagent.BackendClaude, worker: true, readOnly: true, removed: true, directReads: true},
+		{name: "Pi FS cutover lead", backend: wsagent.BackendPiRPC, removed: true, directReads: true},
+		{name: "Pi FS cutover worker", backend: wsagent.BackendPiRPC, worker: true, removed: true, directReads: true},
 		{name: "Codex worker", backend: wsagent.BackendCodex, worker: true},
 		{name: "AGY worker", backend: wsagent.BackendAgy, worker: true},
 		{name: "Pi worker", backend: wsagent.BackendPiRPC, worker: true},
@@ -151,23 +156,28 @@ func TestFSProjectionDirectAndInner(t *testing.T) {
 }
 
 func TestFSProjectionLeadLoweringKeepsDirectReads(t *testing.T) {
-	s, f := hostedBackendConnection(t, wsagent.BackendClaude, wsagent.BuiltinBackendRegistrations())
-	enableCatalogMode(t, s, f.hosted)
-	level := wsfs.AuthorityWorkdirWrite
-	s.fileWrites = &FileWriteSession{Root: f.root, PerCallAuthority: func(bool) (wsfs.Authority, func()) { return level, func() {} }}
-	for _, wantWrites := range []bool{true, false} {
-		names := codeModeListedNames(t, s)
-		for _, name := range fsReadToolNames {
-			if names[name] {
-				t.Fatalf("permission change promoted direct %s", name)
+	for _, removed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("removed=%v", removed), func(t *testing.T) {
+			s, f := hostedBackendConnection(t, wsagent.BackendClaude, wsagent.BuiltinBackendRegistrations())
+			s.nativeReadsRemoved = removed
+			enableCatalogMode(t, s, f.hosted)
+			level := wsfs.AuthorityWorkdirWrite
+			s.fileWrites = &FileWriteSession{Root: f.root, PerCallAuthority: func(bool) (wsfs.Authority, func()) { return level, func() {} }}
+			for _, wantWrites := range []bool{true, false} {
+				names := codeModeListedNames(t, s)
+				for _, name := range fsReadToolNames {
+					if names[name] != removed {
+						t.Fatalf("permission change altered direct %s: listed=%v removed=%v", name, names[name], removed)
+					}
+				}
+				for _, name := range []string{"fs.edit", "fs.write"} {
+					if names[name] != wantWrites {
+						t.Fatalf("%s listed=%v want %v", name, names[name], wantWrites)
+					}
+				}
+				level = wsfs.AuthorityReadOnly
 			}
-		}
-		for _, name := range []string{"fs.edit", "fs.write"} {
-			if names[name] != wantWrites {
-				t.Fatalf("%s listed=%v want %v", name, names[name], wantWrites)
-			}
-		}
-		level = wsfs.AuthorityReadOnly
+		})
 	}
 }
 

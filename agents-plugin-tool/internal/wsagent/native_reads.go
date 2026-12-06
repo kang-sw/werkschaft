@@ -8,11 +8,11 @@ func readOnlyLaunch(spec StartSpec) bool {
 
 // nativeReadsRemovedForStart prepares direct daemon read discovery before the
 // backend can publish Started. A held process keeps its actual launch fact,
-// regardless of its current selected permission. Future native FS cutover can
-// set this same fact without adding another MCP discovery channel.
+// regardless of its current selected permission. FS cutover sets the same fact
+// without adding another MCP discovery channel.
 func (c *conv) nativeReadsRemovedForStart(spec StartSpec) bool {
 	rec := c.record()
-	on := c.r.lifecycle(rec.Backend).ReadOnlyRemovesNativeReads && readOnlyLaunch(spec)
+	on := spec.FSCutover || (c.r.lifecycle(rec.Backend).ReadOnlyRemovesNativeReads && readOnlyLaunch(spec))
 	if spec.Holder != nil && spec.Holder.id != "" {
 		on = nativeReadsRemovedForRecord(rec)
 	}
