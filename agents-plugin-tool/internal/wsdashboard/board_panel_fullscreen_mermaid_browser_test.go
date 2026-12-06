@@ -58,11 +58,12 @@ Trailing beat text stays visible.
 </v:article>
 </ws:view>`
 	updatedPanelMarkdown := strings.Replace(panelMarkdown, "A[Start] --> B[End]", "A[Updated] --> B[End]", 1)
-	updatedPanelMarkdown = strings.Replace(updatedPanelMarkdown, "Surrounding beat prose after diagram.", "Updated panel marker stays live.", 1)
-	popupPanelMarkdown := strings.Replace(updatedPanelMarkdown, "Updated panel marker stays live.", "Updated panel marker stays live again.", 1)
+	updatedPanelMarkdown = strings.Replace(updatedPanelMarkdown, "Surrounding beat prose after diagram.", "Surrounding beat prose after diagram.\n\nUpdated panel marker stays live.", 1)
+	popupPanelMarkdown := strings.Replace(updatedPanelMarkdown, "Updated panel marker stays live.", "Updated panel marker stays live.\n\nUpdated panel marker stays live again.", 1)
 	deferredPanelMarkdown := strings.Replace(updatedPanelMarkdown, "Updated panel marker stays live.", "Deferred panel marker stays pending.", 1)
 	topicCardPanelMarkdown := strings.Replace(updatedPanelMarkdown, "Updated panel marker stays live.", "Topic card update remains pending.", 1)
-	panelUpdates := []string{updatedPanelMarkdown, popupPanelMarkdown, deferredPanelMarkdown, topicCardPanelMarkdown}
+	diagramPanelMarkdown := strings.Replace(popupPanelMarkdown, `for="A" title="Start"`, `for="A" title="RefreshedDiagram"`, 1)
+	panelUpdates := []string{updatedPanelMarkdown, popupPanelMarkdown, diagramPanelMarkdown, deferredPanelMarkdown, topicCardPanelMarkdown}
 
 	st := &wswhiteboard.State{
 		Seq: 1,
@@ -189,8 +190,30 @@ Trailing beat text stays visible.
 		}
 		st.Seq++
 		st.Topics[0].Changed = st.Seq
-		st.Topics[0].Entries[0].Text = panelUpdates[updateIndex]
-		updateIndex++
+		switch r.URL.Query().Get("action") {
+		case "unrelated":
+			st.Topics = append(st.Topics, wswhiteboard.TopicDoc{Name: "unrelated", Body: "Other topic", Changed: st.Seq})
+		case "sibling":
+			st.Topics[0].Entries = append(st.Topics[0].Entries, wswhiteboard.Entry{ID: fmt.Sprintf("e%d", st.Seq), Kind: wswhiteboard.EntryPanel, PanelID: "p2", Text: "Sibling update"})
+		case "inplace":
+			st.Topics[0].Entries[len(st.Topics[0].Entries)-1].Text = panelUpdates[updateIndex]
+			updateIndex++
+		case "remove":
+			var retained []wswhiteboard.Entry
+			for _, entry := range st.Topics[0].Entries {
+				if entry.PanelID != "p1" {
+					retained = append(retained, entry)
+				}
+			}
+			st.Topics[0].Entries = retained
+		default:
+			// Reposts append versions, as wb:panel does; never mutate the old entry.
+			st.Topics[0].Entries = append(st.Topics[0].Entries, wswhiteboard.Entry{
+				ID: fmt.Sprintf("e%d", st.Seq), Kind: wswhiteboard.EntryPanel,
+				PanelID: "p1", Recap: "Article with Mermaid", Text: panelUpdates[updateIndex],
+			})
+			updateIndex++
+		}
 		region, err := renderBoard()
 		if err == nil {
 			next := splitBoardTopics(string(region.HTML))
