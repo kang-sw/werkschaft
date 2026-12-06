@@ -51,6 +51,12 @@
     </div>
   </div>
 
+  <div class="rs-banner" id="studioBanner" role="status" aria-live="polite" hidden>
+    <span id="studioBannerText"></span>
+    <button class="rs-tbtn" id="studioBannerReload" type="button" hidden>{{t "js.companion.rig_studio.reload_pack"}}</button>
+    <button class="rs-tbtn" id="studioBannerDismiss" type="button">×</button>
+  </div>
+
   <!-- ══ 4-Pane Workbench ══ -->
   <div class="rs-work" id="studioWork">
     <!-- Pane ① Left AI Asset Deck -->
@@ -134,11 +140,6 @@
           <div class="rs-vp-banner" id="vpSentinelBanner" hidden>
             <span id="vpSentinelBannerText"></span>
             <button class="rs-tbtn rs-primary" id="btnVpCreateOverride" type="button">{{t "js.companion.rig_studio.create_override"}}</button>
-          </div>
-          <div class="rs-banner" id="studioBanner" role="status" aria-live="polite" hidden>
-            <span id="studioBannerText"></span>
-            <button class="rs-tbtn" id="studioBannerReload" type="button" hidden>{{t "js.companion.rig_studio.reload_pack"}}</button>
-            <button class="rs-tbtn" id="studioBannerDismiss" type="button">×</button>
           </div>
           <div class="rs-hint" id="vpHint">{{t "js.companion.rig_studio.hint.ik"}}</div>
         </div>

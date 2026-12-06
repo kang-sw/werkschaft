@@ -245,6 +245,32 @@ async function card(page, value, label) {
   const page = await context.newPage();
   observe(page);
   try {
+    // Exercise the actual retry path before a valid pack has ever booted.
+    await page.goto(base + '/companion/studio?pack=missing-regression-pack');
+    await page.locator('#studioError').waitFor({ state: 'visible' });
+    assert.equal(await page.locator('#studioWork').evaluate(n => n.hidden), true);
+    const failCatalog = route => route.fulfill({ status: 503, body: 'catalog unavailable' });
+    await page.route('**/api/companion/packs', failCatalog);
+    await page.locator('#errPackList button').first().click();
+    await page.locator('#studioBanner').waitFor({ state: 'visible' });
+    const failedBanner = await page.locator('#studioBanner').evaluate(n => {
+      const r = n.getBoundingClientRect();
+      return { width: r.width, height: r.height, display: getComputedStyle(n).display };
+    });
+    assert.ok(failedBanner.width > 0 && failedBanner.height > 0);
+    assert.notEqual(failedBanner.display, 'none');
+    assert.equal(await page.locator('#studioWork').evaluate(n => n.hidden), true);
+    await page.locator('#studioBannerReload').evaluate(n => n.addEventListener('click', () => { n.dataset.clicked = 'yes'; }));
+    await page.locator('#studioBannerReload').click();
+    assert.equal(await page.locator('#studioBannerReload').getAttribute('data-clicked'), 'yes');
+    await page.unroute('**/api/companion/packs', failCatalog);
+    assert.equal(problems.filter(p => p.startsWith('http 503: GET ') && p.includes('/api/companion/packs')).length, 1);
+    problems.splice(problems.findIndex(p => p.startsWith('http 503: GET ')), 1);
+    // Chromium logs the deliberately refused request as a resource error.
+    for (let i = problems.length - 1; i >= 0; i--) {
+      if (problems[i].startsWith('console.error: Failed to load resource:') && problems[i].includes('503')) problems.splice(i, 1);
+    }
+    console.log('Error-screen catalog retry banner visible; Reload received pointer click');
     await page.goto(base + '/companion/studio?pack=' + vrm1);
     await ready(page);
     await page.evaluate(async ({ id, clip }) => {
