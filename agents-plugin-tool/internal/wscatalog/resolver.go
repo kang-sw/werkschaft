@@ -450,6 +450,11 @@ func (r *Resolver) scanRoot(boundary, dir, provenance, root, identity string, in
 		inv.Errors = append(inv.Errors, err.Error())
 		return nil
 	}
+	boundary, err = catalogRealPath(boundary)
+	if err != nil {
+		inv.Errors = append(inv.Errors, err.Error())
+		return nil
+	}
 	var all []Entry
 	manifestPath := filepath.Join(safe, "ws-package.json")
 	if _, err := wsstate.Lstat(manifestPath); err == nil {
@@ -505,6 +510,11 @@ func (r *Resolver) scanDir(boundary, dir string, kind Kind, provenance, root, id
 		return nil
 	}
 	safe, err := containedPath(boundary, filepath.ToSlash(rel))
+	if err != nil {
+		inv.Errors = append(inv.Errors, err.Error())
+		return nil
+	}
+	boundary, err = catalogRealPath(boundary)
 	if err != nil {
 		inv.Errors = append(inv.Errors, err.Error())
 		return nil
@@ -581,12 +591,7 @@ func (r *Resolver) entry(boundary, p string, kind Kind, provenance, root, identi
 	}
 	if kind == Extensions || kind == Avatars || kind == Shaders {
 		marker := map[Kind]string{Extensions: "ws-extension.json", Avatars: "pack.json", Shaders: "shader-pack.json"}[kind]
-		checked := p
-		if kind != Extensions {
-			checked = filepath.Join(p, marker)
-		} else {
-			checked = safe
-		}
+		checked := filepath.Join(p, marker)
 		checkRel, _ := filepath.Rel(boundary, checked)
 		if _, err = containedPath(boundary, filepath.ToSlash(checkRel)); err != nil {
 			return Entry{}, err

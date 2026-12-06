@@ -475,3 +475,44 @@ func TestRepoMCPNeutralDirectorySymlinkRecheck(t *testing.T) {
 		t.Fatal("neutral cwd retargeted inside root")
 	}
 }
+
+func TestCatalogConfiguredRootAliases(t *testing.T) {
+	r, root, home, config := catalogFixture(t)
+	writeBundleFile(t, home, ".werkschaft/agents/helper.md", "body")
+	writeBundleFile(t, home, ".werkschaft/mcp/remote.json", `{"transport":"http","url":"https://example.test"}`)
+	writeBundleFile(t, config, "extensions/installed/ws-extension.json", `{"id":"installed","runtime":"exec","command":["tool"]}`)
+	writeBundleFile(t, config, "companions/avatar/pack.json", "{}")
+	writeBundleFile(t, config, "scenery-packs/scene/shader-pack.json", "{}")
+	homeAlias := filepath.Join(filepath.Dir(home), "home-alias")
+	configAlias := filepath.Join(filepath.Dir(config), "config-alias")
+	mustSymlink(t, home, homeAlias)
+	mustSymlink(t, config, configAlias)
+	r.opts.Home = homeAlias
+	r.opts.ConfigDir = configAlias
+	r.receipts = NewReceiptStore(filepath.Join(configAlias, "trust-receipts.json"))
+	inv := catalogSnapshot(t, r, root)
+	if len(inv.Errors) != 0 {
+		t.Fatal(inv.Errors)
+	}
+	for kind, id := range map[Kind]string{Agents: "helper", Extensions: "installed", Avatars: "avatar", Shaders: "scene"} {
+		catalogEntry(t, inv, kind, id)
+	}
+	e := catalogEntry(t, inv, MCP, "remote")
+	if err := r.Grant(root, MCP, "remote", e.Hash, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PrepareLaunch(root, MCP, "remote"); err != nil {
+		t.Fatal(err)
+	}
+	local := makeBundleDir(t, home, "development")
+	writeBundleFile(t, local, "ws-extension.json", `{"id":"local","runtime":"exec","command":["tool"]}`)
+	r.opts.Legacy = []Source{{Provenance: "legacy", Paths: map[Kind][]string{Extensions: {filepath.Join(homeAlias, "development")}}}}
+	if err := r.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	inv = catalogSnapshot(t, r, root)
+	if len(inv.Errors) != 0 {
+		t.Fatal(inv.Errors)
+	}
+	catalogEntry(t, inv, Extensions, "local")
+}
