@@ -166,7 +166,7 @@ test("four scissor passes restore active transform camera and reassert capture-m
   } finally { f.dispose(); }
 });
 
-test("preset regions fit orthographic axes, focus targets all panes, pivot only active; model reset refreshes saved pose", async () => {
+test("preset regions fit orthographic axes, focus targets all panes, pivot shares target; model reset refreshes saved pose", async () => {
   const f = await fixture();
   try {
     f.quad.setEnabled(true);
@@ -176,12 +176,12 @@ test("preset regions fit orthographic axes, focus targets all panes, pivot only 
     const top = fitted.panes[0], front = fitted.panes[2], right = fitted.panes[3];
     assert.equal(front.span, 3 * 1.18);
     assert.equal(right.span, 3 * 1.18);
-    assert.equal(top.span, 1.5 * 1.18);
+    assert.equal(top.span, 3 * 1.18);
     f.doc.emit("pointermove", f.event("right"), true);
     f.quad.pivot([1, 2, 3]); f.quad.tick(200);
     const pivoted = f.debug();
     assert.deepEqual(pivoted.panes[3].target, [1, 2, 3]);
-    assert.deepEqual(pivoted.panes[0].target, fitted.panes[0].target);
+    near(pivoted.panes[0].target, [1, 2, 3]);
     f.quad.pivot([2, 3, 4], "focus"); f.quad.tick(200);
     // OrbitControls.update normalizes/rescales target via clampLength even with
     // unbounded target radii; [2, 3, 4] can differ by ~2e-16 afterward.
@@ -225,14 +225,14 @@ test("orthographic preset fit keeps the whole region visible when the toolbar re
   } finally { f.dispose(); }
 });
 
-test("orthographic wheel zoom changes frustum zoom and settles the demand render gate; overlays clip per pane", async () => {
+test("orthographic wheel zoom normalizes shared span and settles the demand render gate; overlays clip per pane", async () => {
   const f = await fixture();
   try {
     f.quad.setEnabled(true);
     const event = f.event("front");
     f.doc.emit("wheel", event, true);
     event.target.emit("wheel", { deltaY: -100, deltaMode: 0, clientX: 200, clientY: 300 });
-    assert.ok(f.debug().panes[2].zoom > 1);
+    assert.equal(f.debug().panes[2].zoom, 1);
     for (let i = 0; i < 200 && f.quad.busy(); i++) f.quad.tick(i * 16);
     assert.equal(f.quad.busy(), false);
     f.quad.drawOverlay("dark", f.camera.position.clone(), [{ slot: "hand_l", space: "world", from: [0, 1, 0], to: [.1, 1, 0] }]);
@@ -242,5 +242,133 @@ test("orthographic wheel zoom changes frustum zoom and settles the demand render
       assert.equal(svg.getAttribute("width"), "320");
       assert.equal(svg.getAttribute("height"), "240");
     }
+  } finally { f.dispose(); }
+});
+
+test("bidirectional shared targets and spans survive damping, uneven resize, reset and focus", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true); f.quad.resize(801, 503);
+    const check = () => {
+      const ps = f.debug().panes, o = f.quad.perspective();
+      const span = 2 * o.camera.position.distanceTo(o.orbit.target) *
+        Math.tan(o.camera.fov * Math.PI / 360) / o.camera.zoom;
+      for (const p of ps.filter(p => p.orthographic)) {
+        near(p.target, ps[1].target); near([p.span / p.zoom], [span]);
+        assert.equal(p.zoom, 1);
+      }
+      return span;
+    };
+    const perspective = f.quad.perspective();
+    perspective.camera.fov = 39; perspective.camera.zoom = 1.3;
+    perspective.orbit.target.set(.4, .8, -.2);
+    perspective.camera.position.set(1, 2, 4);
+    perspective.orbit.update(); check();
+    const previous = check();
+    const event = f.event("top");
+    f.doc.emit("wheel", event, true);
+    event.target.emit("wheel", { deltaY: -100, deltaMode: 0, clientX: 200, clientY: 100 });
+    assert.ok(check() < previous);
+    f.doc.emit("pointermove", f.event("front"), true);
+    const front = f.quad.orbit();
+    front.dispatchEvent({ type: "start" });
+    front.dispatchEvent({ type: "end" });
+    front.target.set(2, 3, 4); front.object.position.addScalar(.1); front.update();
+    check();
+    for (let i = 0; i < 200; i++) { f.quad.tick(i * 16); check(); }
+    for (const zoom of [1e30, 1e-30, NaN]) {
+      front.object.zoom = zoom; front.dispatchEvent({ type: "change" });
+      check();
+      const distance = perspective.camera.position.distanceTo(perspective.orbit.target);
+      assert.ok(distance >= .45 - 1e-8 && distance <= 25 + 1e-8);
+    }
+    f.quad.resize(903, 601); check();
+    f.quad.reset(); check();
+    f.quad.pivot([1, 2, 3], "focus"); f.quad.tick(200); check();
+    f.quad.view({ position: [1, 2, 6], target: [1, 2, 3] }); check();
+  } finally { f.dispose(); }
+});
+
+test("passive synced controls dispatch no changes; damping handoff preserves the shared pose", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true);
+    const controls = new Map(), counts = new Map();
+    for (const id of ["top", "perspective", "front", "right"]) {
+      f.doc.emit("pointermove", f.event(id), true);
+      const o = f.quad.orbit(), original = o.dispatchEvent;
+      controls.set(id, o); counts.set(id, 0);
+      o.dispatchEvent = function(event) {
+        if (event.type === "change") counts.set(id, counts.get(id) + 1);
+        return original.call(this, event);
+      };
+    }
+    for (const id of ["perspective", "top", "front", "perspective"]) {
+      f.doc.emit("pointermove", f.event(id), true);
+      const o = controls.get(id), before = f.debug().panes;
+      o.dispatchEvent({ type: "start" });
+      f.debug().panes.forEach((p, i) => {
+        near(p.target, before[i].target); near(p.position, before[i].position);
+      });
+      for (const key of counts.keys()) counts.set(key, 0);
+      o._pan(45, 20); o.update();
+      o.dispatchEvent({ type: "end" });
+      const firstTarget = f.debug().panes[1].target;
+      for (let frame = 0; frame < 8; frame++) f.quad.tick(frame * 16);
+      assert.ok(counts.get(id) > 1, id + " continues damping");
+      assert.notDeepEqual(f.debug().panes[1].target, firstTarget);
+      for (const [other, count] of counts) {
+        if (other !== id) assert.equal(count, 0, other + " passive change dispatches");
+      }
+      const target = f.debug().panes[1].target;
+      for (const p of f.debug().panes) near(p.target, target);
+    }
+    // Once the new driver stops, the old controls cannot resume their velocity.
+    for (let frame = 0; frame < 300; frame++) f.quad.tick(frame * 16);
+    assert.equal(f.quad.busy(), false);
+    const settled = f.debug();
+    for (let frame = 0; frame < 8; frame++) f.quad.tick(5000 + frame * 16);
+    assert.deepEqual(f.debug(), settled);
+    for (const key of counts.keys()) counts.set(key, 0);
+    f.quad.pivot([2, 3, 4], "focus");
+    for (let frame = 0; frame < 12; frame++) f.quad.tick(frame * 16);
+    for (const [id, count] of counts) {
+      if (id !== "perspective") assert.equal(count, 0, id + " passive pivot dispatches");
+    }
+  } finally { f.dispose(); }
+});
+
+test("focus pivot supersedes Top residual pan before the next tick", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true);
+    f.doc.emit("pointermove", f.event("top"), true);
+    const top = f.quad.orbit();
+    top.dispatchEvent({ type: "start" });
+    top._pan(45, 20); top.update();
+    top.dispatchEvent({ type: "end" });
+    f.quad.tick(16);
+    assert.equal(f.quad.busy(), true);
+    assert.ok(top._panOffset.lengthSq() > 0, "real residual pan remains");
+    const before = f.debug().panes;
+    const target = [1, 2, 3];
+    f.quad.pivot(target, "focus");
+    f.debug().panes.forEach((p, i) => {
+      near(p.position, before[i].position); near(p.target, before[i].target);
+    });
+    const changes = [];
+    for (const id of ["top", "front", "right"]) {
+      f.doc.emit("pointermove", f.event(id), true);
+      const o = f.quad.orbit(), original = o.dispatchEvent;
+      o.dispatchEvent = function(event) {
+        if (event.type === "change") changes.push(id);
+        return original.call(this, event);
+      };
+    }
+    for (const now of [32, 64, 96, 128, 160, 192, 224]) f.quad.tick(now);
+    for (const p of f.debug().panes) near(p.target, target);
+    assert.deepEqual(changes, [], "no passive sibling dispatches during focus ease");
+    assert.equal(f.quad.busy(), false);
+    assert.equal(top._panOffset.lengthSq(), 0);
   } finally { f.dispose(); }
 });
