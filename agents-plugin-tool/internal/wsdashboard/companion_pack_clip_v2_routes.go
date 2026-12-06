@@ -29,8 +29,7 @@ func (d *Daemon) handleCompanionClipV2(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.serveCompanionPackData(w, r, "application/json", true, func(pack *companionPack) ([]byte, bool) {
-			data, ok := pack.clips[companionClipV2File(key)]
-			return data, ok
+			return resolveEffectiveClipV2(pack, key)
 		})
 		return
 	case http.MethodPut, http.MethodDelete:
@@ -152,10 +151,14 @@ func planCompanionClipV2Put(key string, body []byte) (func(*companionPack) (*com
 		}
 		change := &companionClipChange{v2: &companionClipV2Mutation{key: key}}
 		previous, loaded := pack.clips[entry.File]
+		submitted := data
+		if !loaded && submitted == nil {
+			submitted, _ = resolveEffectiveClipV2(pack, key)
+		}
 		switch {
-		case data != nil && !bytes.Equal(previous, data):
-			change.write, change.data = entry.File, data
-		case data == nil && !loaded:
+		case submitted != nil && (!loaded || !bytes.Equal(previous, submitted)):
+			change.write, change.data = entry.File, submitted
+		case submitted == nil && !loaded:
 			return nil, companionClipRefuse(http.StatusBadRequest, "clip is required: this key has no loaded v2 clip")
 		}
 		updated, err := companionSetEntry(v2, key, entryRaw)

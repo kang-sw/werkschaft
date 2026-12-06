@@ -162,7 +162,7 @@ func attachCompanionV2Clips(pack *companionPack, budget int, std map[string][]by
 	load := func(entry *companionClipEntry) {
 		pending := 0
 		sources, err := walkCompanionClipV2(entry.Key, func(ref string) (companionClipV2Source, error) {
-			return resolveCompanionClipV2(ref, cat.owns, std, func(file string) ([]byte, error) {
+			return resolveCompanionPackClipV2(pack, ref, std, func(file string) ([]byte, error) {
 				if data, ok := pack.clips[file]; ok {
 					return data, nil
 				}
@@ -231,6 +231,7 @@ func attachCompanionV2Clips(pack *companionPack, budget int, std map[string][]by
 		revisionFiles = rejected
 	}
 	pack.info.Rev = companionPackRevision(pack.manifest, pack.files, pack.assets, revisionFiles)
+	prepareCompanionEffective(pack)
 	return failed
 }
 
@@ -287,7 +288,7 @@ func loadCompanionLocalV2Clips(open companionPackOpen, dir companionPackFile, pa
 		}
 		dir, err := openV1()
 		if err != nil {
-			return nil, errors.New("clips directory is missing or not a plain directory")
+			return nil, fmt.Errorf("clips directory is missing or not a plain directory: %w", err)
 		}
 		return readCompanionLocalFile(open, dir, base, limit)
 	})

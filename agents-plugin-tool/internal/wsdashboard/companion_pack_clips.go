@@ -768,10 +768,11 @@ func attachCompanionClips(pack *companionPack, budget int, read func(base string
 
 // companionPackRevision hashes the raw manifest, then each flat asset in the
 // validator's order, then, only when clips loaded, each clip under its
-// clips/-prefixed name. A pack without clips keeps the pre-clip revision.
+// clips/-prefixed name. VRM revisions also cover the embedded base digest.
 func companionPackRevision(raw []byte, files []string, assets, clips map[string][]byte) string {
 	revision := sha256.New()
 	hashCompanionPart(revision, raw)
+	hashCompanionBaseRevision(revision, raw)
 	for _, name := range files {
 		hashCompanionPart(revision, []byte(name))
 		hashCompanionPart(revision, assets[name])
