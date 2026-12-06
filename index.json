@@ -492,7 +492,14 @@
       "registered_at": "2026-12-06T13:57:05Z"
     },
     "261206-feat-companion-clip-mark-animnotify-spawn": {
-      "registered_at": "2026-12-06T08:18:21Z"
+      "registered_at": "2026-12-06T08:18:21Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T20:19:11Z"
+      }
     },
     "261206-feat-rig-studio-active-channels-and-semantic-cue-editor-wave2": {
       "registered_at": "2026-12-06T05:43:02Z",
