@@ -198,7 +198,7 @@ func TestFSReadJSONRefusalsAndTextParity(t *testing.T) {
 	}
 	// JSON is parsed for code mode only when explicitly requested.
 	args := map[string]any{"session_key": fx.key, "path": "a.txt", "format": "json"}
-	got := fx.s.invokeDoTool(context.Background(), json.RawMessage("1"), nil, fx.key, 1, "fs.read", args, wsdo.CallRequest{Step: 1, PauseTimer: func() {}, ResumeTimer: func() {}})
+	got := fx.s.invokeDoTool(context.Background(), json.RawMessage("1"), nil, fx.key, 1, "fs.read", args, wsdo.CallRequest{Step: 1, PauseTimer: func() {}, ResumeTimer: func() {}}, nil)
 	object, ok := got.Value.(map[string]any)
 	if got.Err != nil || !ok || object["content"] != "a界\r\nb\n" {
 		t.Fatalf("code mode JSON: %+v", got)

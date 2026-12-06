@@ -21,6 +21,7 @@ type dispatchOptions struct {
 	doInner           bool
 	suppressPiggyback bool
 	inner             *wsdo.CallRequest
+	doCall            *doCallState
 }
 
 // preDispatchCheck never observes/registers a harness, asks for approval,
@@ -434,7 +435,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	case "fs.read", "fs.grep", "fs.list", "fs.glob":
 		return s.callFS(req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.edit", "fs.write":
-		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta)
+		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)
 	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool, studioCaptureTool, studioViewAttachmentTool:
 		return s.callStudio(ctx, req.ID, params.Name, params.Arguments)
 	case "web.fetch":

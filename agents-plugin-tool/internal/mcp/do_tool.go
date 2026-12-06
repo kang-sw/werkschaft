@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdo"
@@ -23,6 +24,13 @@ import (
 )
 
 var doExecutionSeq atomic.Uint64
+
+// doCallState belongs to one serialized ws/do invocation and is never persisted.
+type doCallState struct {
+	id, script string
+	approved   bool
+	refusal    error
+}
 
 // doUnknown marks statically named properties whose values need runtime checks.
 type doUnknown struct{}
@@ -284,6 +292,12 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	if !ok {
 		return toolErrorTextResponse(id, "do: code must be a string")
 	}
+	seq := doExecutionSeq.Add(1)
+	outerID, _ := meta[mcpframe.ToolCallIDMeta].(string)
+	if strings.TrimSpace(outerID) == "" {
+		outerID = fmt.Sprintf("do-%d", seq)
+	}
+	callState := &doCallState{id: outerID, script: code}
 	var blobs map[string]string
 	if raw, present := args["blobs"]; present {
 		values, ok := raw.(map[string]any)
@@ -316,7 +330,6 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	if callerFound && strings.TrimSpace(callerKey) != "" {
 		stateBridge = &doStateBridge{server: s, callerKey: callerKey, caller: caller}
 	}
-	seq := doExecutionSeq.Add(1)
 	images := &doImages{}
 	result := wsdo.Run(ctx, wsdo.RunOptions{
 		Code: code, Blobs: blobs, ToolPaths: paths, StateBridge: stateBridge,
@@ -343,7 +356,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 		Invoke: func(ctx context.Context, req wsdo.CallRequest) wsdo.CallResult {
 			canonical := canonicalCodeModeToolName(descriptor.aliases.canonical(req.Path))
 			inner := doArguments(canonical, req.Args, callerKey)
-			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, images)
+			return s.invokeDoTool(ctx, id, meta, callerKey, seq, canonical, inner, req, callState, images)
 		},
 	})
 	if result.StaticRefused {
@@ -371,7 +384,7 @@ func doPreview(text string, keys ...string) string {
 	return text
 }
 
-func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest, collectors ...*doImages) wsdo.CallResult {
+func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[string]any, callerKey string, seq uint64, canonical string, args map[string]any, req wsdo.CallRequest, state *doCallState, collectors ...*doImages) wsdo.CallResult {
 	started := time.Now()
 	callID := fmt.Sprintf("do-%d-%d", seq, req.Step)
 	innerKey, _ := args["session_key"].(string)
@@ -394,6 +407,9 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 		ev, _ := wsaudit.NewEnvelope(session, harness, time.Now(), kind)
 		ev.Subkind, ev.CallID = canonical, callID
 		ev.Meta = map[string]any{"parent_tool": "do", "line": req.Line, "step": req.Step, "finally": req.Finally}
+		if isFSWriteTool(canonical) && state != nil {
+			ev.Meta["mutation_id"] = fmt.Sprintf("%s#%d", state.id, req.Step)
+		}
 		if kind == wsaudit.KindToolCall {
 			ev.In = preview
 		} else {
@@ -406,7 +422,7 @@ func (s *Server) invokeDoTool(ctx context.Context, id json.RawMessage, meta map[
 	}
 	audit(wsaudit.KindToolCall, "", true)
 	s.debugEvent("do.inner_call", map[string]any{"tool": canonical, "line": req.Line, "step": req.Step, "finally": req.Finally, "call_id": callID})
-	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req})
+	resp := s.callToolInternal(ctx, doRequest(id, canonical, args, meta), dispatchOptions{doInner: true, suppressPiggyback: true, inner: &req, doCall: state})
 	for _, images := range collectors {
 		images.collect(resp)
 	}

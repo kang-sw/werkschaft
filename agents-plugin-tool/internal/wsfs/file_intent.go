@@ -14,11 +14,22 @@ import (
 	"path/filepath"
 )
 
+// FileCallOuter identifies the outer ws/do invocation of an inner file call.
+// It is set only for an inner ws/do call, whose FileCall.ID is
+// Outer.ID + "#" + strconv.Itoa(Outer.Seq). Script is the outer ws/do code
+// shown by the single approval prompt.
+type FileCallOuter struct {
+	ID     string
+	Seq    int
+	Script string
+}
+
 // FileCall correlates the daemon's recovery evidence with the model request
 // that authorized the mutation. Only the intent is retained on disk.
 type FileCall struct {
 	ID, Tool  string
 	Arguments json.RawMessage
+	Outer     *FileCallOuter
 	Authority Authority
 	Intent    FileIntent
 }

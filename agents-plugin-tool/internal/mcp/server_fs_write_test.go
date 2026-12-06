@@ -424,7 +424,7 @@ func TestModelFileWriteHoldsPostureThroughPrepareAndApply(t *testing.T) {
 			s := &Server{fileWrites: binding}
 			args := map[string]any{"path": target, "content": "admitted"}
 			meta := map[string]any{mcpframe.ToolCallIDMeta: "mutation"}
-			res := s.callFSWrite(context.Background(), json.RawMessage("21"), "fs.write", args, meta)
+			res := s.callFSWrite(context.Background(), json.RawMessage("21"), "fs.write", args, meta, dispatchOptions{})
 			<-downgraded
 			if got, _ := json.Marshal(res); !strings.Contains(string(got), "created") {
 				t.Fatalf("write admitted before downgrade = %s", got)
@@ -477,7 +477,7 @@ func TestModelFileWriteRechecksPostureAfterOperatorGrant(t *testing.T) {
 			s := &Server{fileWrites: binding}
 			args := map[string]any{"path": target, "content": "admitted"}
 			meta := map[string]any{mcpframe.ToolCallIDMeta: "mutation"}
-			res := s.callFSWrite(context.Background(), json.RawMessage("21"), "fs.write", args, meta)
+			res := s.callFSWrite(context.Background(), json.RawMessage("21"), "fs.write", args, meta, dispatchOptions{})
 			data, err := os.ReadFile(target)
 			wantWrite := tc.after == wsfs.AuthorityWorkdirWrite
 			if !approved || recorded != wantWrite || (wantWrite && (err != nil || string(data) != "admitted")) ||
