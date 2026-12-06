@@ -185,3 +185,46 @@ Depends on Phases 1 and 2.
 - **Behavior (Chromium, new `testdata/shader-pack.browser.cjs` + Go wrapper):** scroll breach in both inline `bottom` and pinned `scene-front` modes on a short (1-screen) and a long (≥ 50 screens) chat; 30 FPS during breach/wet glass and 6 FPS when idle and dry; zero sim passes and water uploads on dry glass; Dev live reload swapping a GLSL edit without resetting scroll/breach state; a broken GLSL edit keeping the last revision and showing the error overlay with the right line; context lose/restore recovery; watchdog quarantine via an injected slow-frame hook; a gallery fixture pack rendering through `renderFrame`; the Settings row registering a fixture Dev folder that shadows `midwater` (and one shadowing `moraine`), the mounted slot switching to it without a page reload and back after removal, with an invalid path showing the route error; zero console/GL errors.
 - `go test ./internal/wsi18n ./internal/wsdashboard -run 'I18n|Settings|Appearance'` from `agents-plugin-tool/` passes with the new strings in every locale table.
 - `git diff --stat` shows zero edits under the non-touch paths; every touched file < 40,960 B and LF-only.
+
+### Result (c48690a07) - 2026-12-06
+
+- Official pack (8ea1b6d47): `assets/scenery-packs/official/midwater/` passes the Go validator through the official-pack embedded FS. It has 3 persistent FBOs (scene, field, trail) and 7 passes.
+- Stage (4de76821f, 0b44505e4): `companion-stage/pack-host.ts` hosts packs lazily, and the legacy `shader-midwater.ts` and its `renderer.ts` case are gone. The classic `sync()` resolves the feed after its existing gate. A pack scene takes the `legacy` backend through `mount(opts, null)` + `setShaderPack`; an id, layer, or pack/legacy change remounts, while a rev change only rebinds. `midwater` shows the tint fallback until the first catalog. Under reduced motion, rAF keeps running while a compile is pending, because `KHR_parallel_shader_compile` only advances when the engine renders.
+- Feed (8006a78f8, 070dd1729, 86f468b03, c48690a07): `dashboard-shader-pack-feed.js` is shared through `window.top`. Events now arrive over a WebSocket upgrade on `/api/scenery/packs/events` (page-stream `{event, data}` frames, ping/pong, origin check); SSE is still served, and the page avoids it because of the six-connection HTTP/1.1 budget.
+  - A revision is published only after the authoritative catalog that holds it has been applied.
+  - Catalog invalidations that overtake an in-flight fetch chain a fresh request.
+  - `load()` identity is id + layer + rev + sorted file inventory.
+- Gallery (cfda36808): `scenery/ground-shader-pack.ts` mounts gallery-slot packs; the registry ground stays warm as the safe scene.
+- Dev overlay, banner, and Settings row (091ed9449): `window.WsShaderPackOverlay` (line-numbered error card, quarantine reload banner) and `window.WsSettingsAppearanceShaderDev`; `dashboard-settings-appearance.js` gains only the two hook calls. Adds 9 `js.shader_pack.overlay.*` and 21 `js.settings.appearance.shader_dev.*` keys in all 11 locale tables.
+- Acceptance (570956bae, 6e20bded6):
+  - Browser fixtures: `testdata/shader-pack.browser.cjs` + `shader_pack_browser_test.go` (behavior), `shader-pack-visual.cjs` + `shader_pack_visual_test.go` (opt-in pixel lane), and `shader-pack-legacy.{cjs,py}` (legacy T0 capture).
+  - Production fixes found by acceptance:
+    - a byte-identical Dev copy of an official pack now mounts (the cache key includes the layer);
+    - deleted-program `useProgram` cleanup;
+    - closing a WebSocket that is still connecting no longer logs a console error;
+    - capture poses reset live breach seeds and hold the sky and precipitation clock;
+    - pack-mode `uProjection` no longer carries the legacy inline offset (the raw offset stays in `uScroll.w`).
+- Review fix (86f468b03): `target:<name>:prev` binds the previous promotion for consumers. A writer never samples its own framebuffer surface, and a tiled bake in progress falls back to the promoted image.
+- Verification:
+  - `npm run verify` pass (1,617 pass, 2 pre-existing skips, 0 fail); `node build.mjs --check` pass (32 bundles).
+  - `go test ./internal/wsdashboard/ -count=1 -timeout 30m`: only the three known failures that exist without this branch (`TestCloseRequestComposerLifecycle`, `TestCompanionPhoneParityNodeSuite`, `TestRigStudioClassicNodeSuites`). `go test ./internal/wsi18n ./internal/wsdashboard -run 'I18n|Settings|Appearance'` pass.
+  - `TestShaderPackBrowser` passed twice in a row (66.7 s, 54.5 s) with zero console, page, and GL errors.
+  - `TestCompanionWindowModesBrowser` and `TestGalleryLaunchBrowser` pass.
+  - Visual reference: 7 of 9 pairs are exact (mean, p99, and max all 0). The other two: emerge 1.5 s has 2 pixels (max 4) and emerge 3.5 s has 1 channel of 1 pixel (max 1). Inline vs pinned at meniscus matches exactly over visible rows [0, 240). Pairs, metrics, and method are in `ai-docs/tickets/assets/261206-feat-shader-pack-v1-core-live-reload-and-midwater-v3/`.
+  - Legacy T0: ocean, cloud, meadow, city, forest, earth, colosseum, and moraine at 335×335, 500×320, and 360×720 have max channel difference 0 against base `0ac3a1b9b`.
+  - Non-touch `git diff --stat 0ac3a1b9b..HEAD` over the protected paths is empty.
+- Decisions:
+  - The quarantine banner shows on every layer, per `(2466)`. The error card is Dev-only and also appears on a first-load Dev error. Hosts expose `quarantined()` because engine quarantine survives new loads.
+  - `renderFrame(camera, sky, input?)` takes an optional third argument carrying the raw pointer (0..1, bottom-left); the engine owns gallery damping and bob.
+  - The mockup has no night + rain preset. The capture holds the storm preset at 23:00 through a fixture-only clock override, and production weather and time match it exactly.
+  - Browser fixture allowances:
+    - exactly one expected `POST /api/scenery/packs/dev` 400 diagnostic;
+    - `GPU stall due to ReadPixels` performance warnings are counted (zero JS `readPixels` calls);
+    - a fixture `isIdle () => true` stands in for the hidden avatar;
+    - GPU elapsed-query results are normalized to 1 ms. Raw SwiftShader frame times vary by machine (first frames 2.5 s, 1.9 s, 0.28 s); the fixture asserts that real queries are issued and read back, and the injected 250 ms frame cost still trips the production watchdog.
+  - The ticket file itself, a workflow record already over 40,960 B, is outside the file-size cap.
+- Unresolved:
+  - Stale assertions in `TestCompanionStageWindowBrowser` that predate this branch, all reproduced with the branch's assets restored: VRM scroll bounce (removed in ee844fdf99), absolute floor 375 vs 403, one-draw-per-frame assumptions, legacy ocean reference RGB drift ~24, and a 1.2 ms legacy GPU threshold.
+  - Hiding the avatar leaves the stage `isIdle` false, so it never drops to idle FPS. This predates the branch (`dashboard-companion-stage.js` at `0ac3a1b9b`).
+  - Sparse wet-lens residual in the emerge pairs (1–4 pixels, max 18 between runs). It looks like GPU rounding; camera precision was ruled out.
+  - Minor: the public `refresh()` still joins an in-flight catalog fetch that was started before the caller's write.
