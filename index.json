@@ -524,7 +524,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-06T06:08:49Z"
+        "touched_at": "2026-12-06T06:09:46Z",
+        "impl": {
+          "branch": "impl/develop/whiny-take-roast"
+        }
       }
     },
     "261206-feat-shader-pack-v1-core-live-reload-and-midwater-v3": {
