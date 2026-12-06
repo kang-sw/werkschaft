@@ -102,6 +102,11 @@ code{background:var(--wb-muted);border-radius:6px;padding:1px 6px;font-size:12px
       <button data-v="B">B안 크림 팝 스티커</button>
       <button data-v="C">C안 하이브리드</button>
     </div>
+    <div class="seg" id="lenSeg"><span class="chip" style="background:none">꼬리 길이 비교 (Tail Length)</span>
+      <button data-l="short" class="on">짧고 통통 (v2 기본·추천)</button>
+      <button data-l="mini">초단 꼬리 (미니 뿔)</button>
+      <button data-l="v1">v1 기존 꼬리 (대조용)</button>
+    </div>
     <div class="seg" id="modeSeg" hidden>
       <button data-m="unified">14종 전원 통일 말풍선</button>
       <button data-m="mixed" class="on">알림·감정 10종 말풍선 + 앰비언트 4종 자유 부유</button>
@@ -228,10 +233,26 @@ function icon(id,k){
   }
   return '';
 }
+/* v2 chibi pip: len factor vs v1 protrusion (short .55 = ~45% shorter, mini .35 = ~65% shorter) */
+const LEN={short:.55,mini:.35,v1:1};
+const TH={right:56.7,left:123.3,center:90},PROT={right:32.6,left:32.6,center:23};
+const rad=d=>d*Math.PI/180;
+const pt=(a,r)=>[64+r*Math.cos(rad(a)),54+r*Math.sin(rad(a))];
+function tipOf(tail,len){const f=LEN[len||st.len],d=44+PROT[tail]*f;
+  if(len==='v1'||st.len==='v1'&&!len){return tail==='right'?[106,118]:tail==='left'?[22,118]:[64,121];}
+  return pt(TH[tail]+(tail==='center'?0:(tail==='right'?-5:5)),d);}
+function pip(tail,f){
+  const s=f<.5?27:24,th=TH[tail],d=44+PROT[tail]*f,sw=tail==='center'?0:(tail==='right'?-5:5);
+  const A=pt(th-s,42.5),B=pt(th+s,42.5),T=pt(th+sw,d);
+  const rc=44+(d-44)*.5+3,C1=pt(th-s*.75,rc),C2=pt(th+s*.75,rc);
+  const r=n=>n.toFixed(1);
+  return `<path d="M${r(A[0])},${r(A[1])} Q${r(C1[0])},${r(C1[1])} ${r(T[0])},${r(T[1])} Q${r(C2[0])},${r(C2[1])} ${r(B[0])},${r(B[1])}Z"/>`;
+}
 function shapes(v,tail){
   const body=v==='B'?'<ellipse cx="64" cy="55" rx="48" ry="42" transform="rotate(-3 64 55)"/>':'<circle cx="64" cy="54" r="44"/>';
   let t;
-  if(tail==='center')t=v==='B'?'<path transform="rotate(10 64 100)" d="M48,84 Q60,106 64,121 Q74,102 80,84Z"/>':'<path d="M50,84 Q58,104 64,121 Q70,104 78,84Z"/>';
+  if(st.len!=='v1')t=pip(tail,LEN[st.len]);
+  else if(tail==='center')t=v==='B'?'<path transform="rotate(10 64 100)" d="M48,84 Q60,106 64,121 Q74,102 80,84Z"/>':'<path d="M50,84 Q58,104 64,121 Q70,104 78,84Z"/>';
   else{const p=v==='B'?'M38,80 Q40,108 16,114 Q52,120 68,90Z':'M40,76 Q38,104 22,118 Q54,114 66,90Z';
     t=tail==='left'?`<path d="${p}"/>`:`<path transform="translate(128 0) scale(-1 1)" d="${p}"/>`;}
   return body+t;
@@ -252,7 +273,7 @@ function sprite(id,o){
   return wrap(out);
 }
 /* ---- state ---- */
-const st={speed:'normal',v:'A',mode:'mixed',sel:'mail_new',bg:'',anchor:'side'};
+var st={speed:'normal',v:'A',mode:'mixed',sel:'mail_new',bg:'',anchor:'side',len:'short'};
 const $=s=>document.querySelector(s);
 const opt=(o={})=>Object.assign({variant:st.v,mode:st.mode},o);
 
@@ -292,7 +313,8 @@ function pop(id){
   const a=p.g===1?ANCH.laptop:(st.anchor==='top'?ANCH.top:ANCH.sideR);
   const label=p.g===1?'laptop#top':(st.anchor==='top'?'head#top':'head#side');
   const el=document.createElement('div');el.className='pop';
-  if(p.g===1){el.style.left=(a[0]-71)+'px';el.style.top=(a[1]-79)+'px';el.style.transformOrigin='81% 90%';}else{el.style.left=(a[0]-44)+'px';el.style.top=(a[1]-80)+'px';}
+  if(p.g===1){const tp=tipOf('right'),k=88/136,tx=(tp[0]+4)*k,ty=(tp[1]+4)*k;
+    el.style.left=(a[0]+1-tx)+'px';el.style.top=(a[1]+1-ty)+'px';el.style.transformOrigin=`${tx}px ${ty}px`;}else{el.style.left=(a[0]-44)+'px';el.style.top=(a[1]-80)+'px';}
   el.innerHTML=sprite(id,opt({size:88,tail:a[2]}));
   $('#stage').appendChild(el);
   let anim;
@@ -323,6 +345,7 @@ $('#demo').onclick=async()=>{const b=$('#demo');b.disabled=true;for(const id of 
 /* ---- wiring ---- */
 function seg(sel,attr,fn){document.querySelectorAll(sel+' button').forEach(b=>b.onclick=()=>{document.querySelectorAll(sel+' button').forEach(x=>x.classList.remove('on'));b.classList.add('on');fn(b.dataset[attr]);});}
 seg('#variantSeg','v',v=>{st.v=v;$('#modeSeg').hidden=v!=='C';renderAll();});
+seg('#lenSeg','l',l=>{st.len=l;renderAll();pop(st.sel);});
 seg('#modeSeg','m',m=>{st.mode=m;renderAll();});
 seg('#bgSeg','b',b=>{st.bg=b;$('#stage').className='stage '+b;});
 seg('#anchorSeg','a',a=>{st.anchor=a;});
