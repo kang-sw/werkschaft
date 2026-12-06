@@ -37,8 +37,9 @@
 </article>{{if .HasRuntime}}<script type="module" nonce="{{.Nonce}}">{{.Runtime}}</script>{{end}}</body></html>
 
 
-{{define "passage"}}<div class="d-ir-passage" {{if .FullOnly}}data-variant="full-only"{{end}}><p>{{.Text}}</p>{{if .Cites}}<small>{{range .Cites}}<span class="d-ir-citation">{{.}}</span>{{end}}</small>{{end}}</div>{{end}}
-{{define "editorial-item"}}<div class="d-ir-editorial-item"><h3 {{if .Title.FullOnly}}data-variant="full-only"{{end}}>{{.Title.Text}}</h3>{{template "passage" .Body}}
+{{define "numeric-warning"}}{{if .Warning}}<small class="d-ir-number-warning">{{.Warning}}</small>{{end}}{{end}}
+{{define "passage"}}<div class="d-ir-passage" {{if .FullOnly}}data-variant="full-only"{{end}}><p>{{.Text}}</p>{{template "numeric-warning" .}}{{if .Cites}}<small>{{range .Cites}}<span class="d-ir-citation">{{.}}</span>{{end}}</small>{{end}}</div>{{end}}
+{{define "editorial-item"}}<div class="d-ir-editorial-item"><h3 {{if .Title.FullOnly}}data-variant="full-only"{{end}}>{{.Title.Text}}</h3><div {{if .Title.FullOnly}}data-variant="full-only"{{end}}>{{template "numeric-warning" .Title}}</div>{{template "passage" .Body}}
 {{range .Figures}}<span class="d-ir-chip" data-metric-key="{{.MetricKey}}">{{.Label}} <b>{{.Value}}</b></span>{{end}}
 {{if .Quote}}<blockquote data-variant="full-only">{{.Quote}}<cite>{{.Source}}</cite></blockquote>{{end}}
-{{if .Code}}<div {{if .Code.FullOnly}}data-variant="full-only"{{end}}>{{if .HasRuntime}}<div class="d-ir-copy-action"><button type="button" data-report-copy="{{.CopyID}}">{{.CopyLabel}}</button><span data-copy-status role="status" aria-live="polite"></span></div>{{end}}<pre id="{{.CopyID}}">{{.Code.Text}}</pre></div>{{end}}</div>{{end}}
+{{if .Code}}<div {{if .Code.FullOnly}}data-variant="full-only"{{end}}>{{if .HasRuntime}}<div class="d-ir-copy-action"><button type="button" data-report-copy="{{.CopyID}}">{{.CopyLabel}}</button><span data-copy-status role="status" aria-live="polite"></span></div>{{end}}<pre id="{{.CopyID}}">{{.Code.Text}}</pre>{{template "numeric-warning" .Code}}</div>{{end}}</div>{{end}}

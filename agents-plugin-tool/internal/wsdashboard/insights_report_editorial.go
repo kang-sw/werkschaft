@@ -42,8 +42,15 @@ type insightsEvidencePack struct {
 	Metrics  map[string]string  `json:"metrics"`
 }
 type insightsPassage struct {
-	Text  string   `json:"text"`
-	Cites []string `json:"cites"`
+	Text     string                   `json:"text"`
+	Warnings []insightsNumericWarning `json:"warnings,omitempty"`
+	Cites    []string                 `json:"cites"`
+}
+
+// Additive T0 diagnostics, computed by the validator rather than trusted from the model.
+type insightsNumericWarning struct {
+	Code  string `json:"code"`
+	Token string `json:"token"`
 }
 type insightsEditorialQuote struct {
 	Text       string `json:"text"`
@@ -91,6 +98,7 @@ func decodeInsightsEditorial(raw string, pack insightsEvidencePack) (*insightsEd
 	if err := reply.validate(pack); err != nil {
 		return nil, err
 	}
+	reply.annotateNumbers(pack)
 	return &reply, nil
 }
 
@@ -180,7 +188,7 @@ func (e insightsEditorial) validate(pack insightsEvidencePack) error {
 // Keep signs, fractional prefixes and exponents in the same numeric claim as
 // grouping/decimal punctuation and date/time separators. Only exact renderer
 // values qualify; alternative numeric representations are not inferred.
-var insightsNumber = regexp.MustCompile(`[+\-−＋－]?(?:[\p{N}]+|[.,][\p{N}]+)(?:[.,:/–-][\p{N}]+)*(?:[eE][+\-−]?[\p{N}]*)?(?:%|％)?`)
+var insightsNumber = regexp.MustCompile(`[+\-−＋－]?(?:[\p{N}]+|[.,][\p{N}]+)(?:[.,:/–-][\p{N}]+)*(?:[eE][+\-−]?[\p{N}]+)?(?:%|％)?`)
 var insightsQuotedSpan = regexp.MustCompile("\"[^\"]+\"|“[^”]+”|„[^“]+“|«[^»]+»|‘[^’]+’|「[^」]+」|『[^』]+』")
 
 // ASCII apostrophes inside words are prose, while paired single quotes use
@@ -249,11 +257,7 @@ func validateInsightsPassage(p insightsPassage, cap int, snapshot InsightsOvervi
 			return fmt.Errorf("quoted span is not in cited evidence")
 		}
 	}
-	for _, number := range insightsNumber.FindAllString(text, -1) {
-		if !allowed[number] {
-			return fmt.Errorf("unverified number %q; cite its formatted metric or evidence date/time", number)
-		}
-	}
+
 	return nil
 }
 func validateInsightsQuote(text, id string, evidence map[string]insightsEvidence) error {
