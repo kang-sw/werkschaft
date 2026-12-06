@@ -85,7 +85,7 @@ func Validate(code string, check StaticCheckFunc, limits Limits) (ValidatedScrip
 		if c.site.ArgError != "" {
 			v.ds = append(v.ds, Diagnostic{Line: c.site.Line, Message: c.site.ArgError})
 		}
-		if check != nil && !isStatePath(c.site.Path) {
+		if check != nil && c.site.Path != "blob" && !isStatePath(c.site.Path) {
 			for _, message := range check(c.site) {
 				v.ds = append(v.ds, Diagnostic{Line: c.site.Line, Message: message})
 			}
@@ -417,7 +417,17 @@ func (v *preflight) inspect(n ast.Node) {
 	case *ast.CallExpression:
 		if path, root, ok := wsPath(t.Callee); ok && path != "" {
 			v.allowedWS[root] = true
-			v.calls = append(v.calls, positionedCall{pos: t.Idx0(), site: callSite(path, v.line(t.Idx0()), t.ArgumentList)})
+			site := callSite(path, v.line(t.Idx0()), t.ArgumentList)
+			if path == "blob" {
+				site.ArgError = ""
+				site.LiteralProps = nil
+				if len(t.ArgumentList) == 1 {
+					if key, ok := stringKey(t.ArgumentList[0]); ok {
+						site.LiteralProps = map[string]any{"key": key}
+					}
+				}
+			}
+			v.calls = append(v.calls, positionedCall{pos: t.Idx0(), site: site})
 		}
 		if (isObjectMethod(t.Callee, "defineProperty") || isObjectMethod(t.Callee, "defineProperties")) && len(t.ArgumentList) > 0 && builtInPrototype(t.ArgumentList[0]) {
 			v.refuse(t, "defining properties on protected objects or prototypes is forbidden")

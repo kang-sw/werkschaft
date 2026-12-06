@@ -15,6 +15,10 @@ import (
 // Heap sampling is process-wide defense in depth, not a per-VM memory quota.
 // Now and ReadHeapObjects must be safe for concurrent watchdog calls.
 type Limits struct {
+	MaxBlobBytes       int
+	MaxBlobTotalBytes  int
+	MaxBlobEntries     int
+	MaxBlobKeyBytes    int
 	MaxScriptBytes     int
 	MaxCallStack       int
 	MaxMainCalls       int
@@ -38,7 +42,7 @@ type Limits struct {
 
 // DefaultLimits returns the production budgets for one script.
 func DefaultLimits() Limits {
-	return Limits{MaxScriptBytes: 32768, MaxCallStack: 256, MaxMainCalls: 32,
+	return Limits{MaxBlobBytes: 262144, MaxBlobTotalBytes: 1048576, MaxBlobEntries: 64, MaxBlobKeyBytes: StateMaxKeyBytes, MaxScriptBytes: 32768, MaxCallStack: 256, MaxMainCalls: 32,
 		MaxCleanupCalls: 8, MaxStateOps: 128, MaxCleanupStateOps: 16, SoftDeadline: 110 * time.Second, HardDeadline: 120 * time.Second,
 		CleanupGrace: 10 * time.Second, CPUSliceLimit: 2 * time.Second,
 		HeapSamplePeriod: 50 * time.Millisecond, HeapGrowthLimit: 128 << 20,
@@ -131,6 +135,7 @@ type TraceEntry struct {
 // RunOptions supplies script source, bindable dotted tool paths, and host hooks.
 // ToolPaths may contain aliases; StaticCheck must apply caller policy to both.
 type RunOptions struct {
+	Blobs       map[string]string
 	StateBridge StateBridge
 	Code        string
 	ToolPaths   []string

@@ -284,6 +284,21 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	if !ok {
 		return toolErrorTextResponse(id, "do: code must be a string")
 	}
+	var blobs map[string]string
+	if raw, present := args["blobs"]; present {
+		values, ok := raw.(map[string]any)
+		if !ok {
+			return toolErrorTextResponse(id, "do: blobs must be an object of strings")
+		}
+		blobs = make(map[string]string, len(values))
+		for key, value := range values {
+			text, ok := value.(string)
+			if !ok {
+				return toolErrorTextResponse(id, "do: blobs value must be a string: "+key)
+			}
+			blobs[key] = text
+		}
+	}
 	paths := make([]string, 0, len(toolCatalog))
 	for _, entry := range toolCatalog {
 		paths = append(paths, entry.Name)
@@ -304,7 +319,7 @@ func (s *Server) handleDo(ctx context.Context, id json.RawMessage, args, meta ma
 	seq := doExecutionSeq.Add(1)
 	images := &doImages{}
 	result := wsdo.Run(ctx, wsdo.RunOptions{
-		Code: code, ToolPaths: paths, StateBridge: stateBridge,
+		Code: code, Blobs: blobs, ToolPaths: paths, StateBridge: stateBridge,
 		StaticCheck: func(site wsdo.ToolCallSite) []string {
 			if site.ArgShape == wsdo.ArgInvalidLiteral {
 				return []string{site.ArgError}
