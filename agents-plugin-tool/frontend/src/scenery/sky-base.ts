@@ -983,6 +983,8 @@ get ready() {return ready;}, get contextDirty() {return contextDirty;}, get laye
     randomizeSeed,
     stepBake,
     bindSamplers,
+    // Read-only access to the existing bake volume for shared pack samplers.
+    getPackNoiseTexture: () => !disposed && !contextDirty && res ? res.noise : null,
     drawSkyBackdrop,
     drawPrecipitation,
     drawLayerMapsDebug,
