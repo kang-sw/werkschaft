@@ -126,6 +126,7 @@ export interface StudioBridge {
   stage?: {
     getVrmaDuration?(): number;
     seekVrma?(time: number): void;
+    setFrameDriver?(fn: ((nowMs: number) => void) | null): void;
     setPlaying?(flag: boolean, kind?: string): void;
     applyClipV2?(asset: StudioAsset, time: number, dt: number): void;
     applyClipSample?(sample: unknown, keyframe: unknown, editable: boolean): void;

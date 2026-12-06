@@ -4,7 +4,7 @@ import * as clipEngine from "../../companion-clip-v2.ts";
 import type { Program } from "../companion-clip-v2/compile.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { StudioAsset } from "./asset.ts";
-import { createStudioMixerDriver } from "./sm-stage-driver.ts";
+import { createStageFrameScheduler, createStudioMixerDriver } from "./sm-stage-driver.ts";
 import type { LayeredMixerPreviewAsset, MixerFrameScheduler, StudioMixerSurface } from "./sm-stage-driver.ts";
 
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -205,4 +205,58 @@ test("in-memory dirty Program from programOf overrides cached cold program", asy
   assert.equal(h.marks[0]!.name, "edited_mark", "dirty in-memory program takes precedence");
   const state = h.driver.mixerState();
   assert.equal(state?.layers[0]?.loop, false);
+});
+
+test("createStageFrameScheduler drives mixer frames through the single stage rAF hook without starting a second loop", () => {
+  const idle = makeAsset("idle", { loop: true });
+  const owner = { selectedKey: "mine", playTime: 0.75, v2Total: 1.5, playing: true };
+  let registeredDriver: ((nowMs: number) => void) | null = null;
+  let setCalls = 0;
+  let clearCalls = 0;
+  let previews = 0;
+  let transportSuspended: boolean | null = null;
+  let restored = 0;
+
+  const fakeStage = {
+    setFrameDriver(fn: ((nowMs: number) => void) | null) {
+      registeredDriver = fn;
+      if (fn) setCalls++;
+      else clearCalls++;
+    },
+  };
+
+  const driver = createStudioMixerDriver({
+    has: key => key === "idle",
+    programOf: key => key === "idle" ? idle.program : null,
+    loadAsset: async () => null,
+    engine: () => clipEngine,
+    busy: () => false,
+    applyPreview(asset, _elapsed, dt) {
+      previews++;
+      asset.frame(dt, { anchor: () => undefined }, { scrub: false });
+    },
+    suspendStageTransport(on) { transportSuspended = on; },
+    restorePreview() { restored++; },
+  }, (_ms, fn) => { fn(); return () => undefined; }, createStageFrameScheduler(() => fakeStage, () => 100));
+
+  driver.setMixerState({ base: { clip: "idle", loop: true } });
+  assert.equal(typeof registeredDriver, "function", "registers frame driver on the single stage rAF");
+  assert.equal(setCalls, 1);
+  assert.equal(transportSuspended, true);
+
+  // Two ticks from the stage's single rAF advance the mixer and keep re-arming the same hook.
+  registeredDriver!(100);
+  assert.equal(previews, 1);
+  assert.equal(typeof registeredDriver, "function", "re-arms stage frame driver for next single-rAF tick");
+  registeredDriver!(150);
+  assert.equal(previews, 2);
+  assert.ok((driver.mixerState()?.layers[0]?.time ?? 0) > 0.05, "stage rAF ticks advance mixer clock");
+
+  // Stopping detaches the stage frame driver, restores owner preview, and leaves owner state untouched.
+  driver.stop();
+  assert.equal(registeredDriver, null, "stop detaches stage frame driver");
+  assert.ok(clearCalls >= 1);
+  assert.equal(restored, 1);
+  assert.equal(transportSuspended, false);
+  assert.deepEqual(owner, { selectedKey: "mine", playTime: 0.75, v2Total: 1.5, playing: true });
 });

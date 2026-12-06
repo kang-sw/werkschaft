@@ -32,7 +32,7 @@ import type { DrawerMode, StudioBridge, StudioItem, StudioClipAPI, StudioSelectO
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
 import { SIM_PRESETS } from "./sm-presets.ts";
-import { createStudioMixerDriver } from "./sm-stage-driver.ts";
+import { createStageFrameScheduler, createStudioMixerDriver } from "./sm-stage-driver.ts";
 import { createIntentPlayer } from "./sm-stage-player.ts";
 import { createSentinelSeeder } from "./sentinel-seeding.ts";
 import { mountStudioDeck } from "./deck.ts";
@@ -80,7 +80,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     restorePreview() { S.evaluateCurrentPose(); },
     onMark: (name, clipKey, timeSec, frameToken) => { simulator.session.clipMark(name, clipKey, timeSec, frameToken); },
     onDiagnostic: message => { simulator.session.mixerDiagnostic(message); },
-  }, (ms, fn) => { const timer = window.setTimeout(fn, ms); return () => window.clearTimeout(timer); });
+  }, (ms, fn) => { const timer = window.setTimeout(fn, ms); return () => window.clearTimeout(timer); },
+  createStageFrameScheduler(() => S.stage));
   const player = createIntentPlayer(mixerDriver.deps);
   const simulator = mountStudioSimulator({ ...browserSimDeps(), player, mixer: mixerDriver });
 

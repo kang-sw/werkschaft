@@ -48,14 +48,16 @@ const studioMixerWaveOverlayClip = `{
 
 const studioMixerUpdateScript = `let initialized = false;
 let overlaySeq = 0;
+let mode = "base";
+let expr = "relaxed";
 
 export function update(dtMs, events, ctx) {
   let dirty = false;
-  let mode = null;
   for (const ev of events) {
     if (ev.kind === "lead:tool_activity") {
       overlaySeq++;
       mode = "overlay";
+      expr = "happy";
       dirty = true;
     } else if (ev.kind === "lead:state_change" && ev.payload && ev.payload.phase === "replying") {
       mode = "section";
@@ -63,10 +65,13 @@ export function update(dtMs, events, ctx) {
     } else if (ev.kind === "session:switch" && ev.payload && ev.payload.changed) {
       if (ctx.pendingLaptopSwap) ctx.swapLaptop();
       mode = "base";
+      expr = "relaxed";
       dirty = true;
     } else if (ev.kind === "clip:mark" && ev.payload && ev.payload.mark === "wave_peak") {
-      mode = "marked";
-      dirty = true;
+      if (mode === "overlay") {
+        expr = "surprised";
+        dirty = true;
+      }
     }
   }
   if (!initialized) {
@@ -78,20 +83,13 @@ export function update(dtMs, events, ctx) {
     return {
       base: { clip: "desk_loop", loop: true },
       overlays: [{ id: "greet", clip: "wave_hi", seq: overlaySeq, fadeInMs: 80, fadeOutMs: 80 }],
-      expression: "happy",
+      expression: expr,
     };
   }
   if (mode === "section") {
     return { base: { clip: "desk_loop", section: "groove", loop: true, crossfadeMs: 120 } };
   }
-  if (mode === "marked") {
-    return {
-      base: { clip: "desk_loop", loop: true },
-      overlays: [{ id: "greet", clip: "wave_hi", seq: overlaySeq, fadeInMs: 80, fadeOutMs: 80 }],
-      expression: "surprised",
-    };
-  }
-  return { base: { clip: "desk_loop", loop: true }, expression: "relaxed" };
+  return { base: { clip: "desk_loop", loop: true }, expression: expr };
 }
 `
 

@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
+const { pathToFileURL } = require("node:url");
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [base, packID, shots] = process.argv.slice(2);
@@ -115,6 +116,9 @@ async function shot(page, name) {
 }
 
 (async () => {
+  const { SMOKE_SEQUENCE } = await import(pathToFileURL(path.resolve(__dirname, "../../../frontend/src/lib/companion-rig-studio-author/sm-smoke.ts")).href);
+  const { EVENT_PAYLOAD_KEYS } = await import(pathToFileURL(path.resolve(__dirname, "../../../frontend/src/lib/companion-state-machine/types.ts")).href);
+  const expectedEventKinds = Object.keys(EVENT_PAYLOAD_KEYS).sort();
   const browser = await chromium.launch({ headless: true, args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   const errors = [];
   const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: "dark" });
@@ -170,8 +174,8 @@ async function shot(page, name) {
     await page.locator('[data-sim-action="sequence"]').click();
     await page.waitForFunction(() => document.querySelector(".rsa-sim-verdict")?.dataset.ok === "true");
     const kinds = await page.locator(".rsa-sim-table tbody tr").evaluateAll(rows => rows.map(row => row.dataset.kind));
-    assert.equal(kinds.length, 20);
-    assert.equal(new Set(kinds.filter(kind => kind !== "tick")).size, 14, "every event kind");
+    assert.equal(kinds.length, SMOKE_SEQUENCE.length);
+    assert.deepEqual([...new Set(kinds.filter(kind => kind !== "tick"))].sort(), expectedEventKinds, "every event kind");
     await shot(page, "studio-sim-dark");
     console.log("simulator: presets, custom JSON, sequence table verified on the built-in engine");
 
@@ -191,7 +195,7 @@ async function shot(page, name) {
     assert.equal(first.status, 204);
     assert.equal(first.body.ok, true, "the reference passes its smoke run: " + JSON.stringify(first.body.errors));
     assert.equal(first.body.packId, packID);
-    assert.equal(first.body.steps.length, 21);
+    assert.equal(first.body.steps.length, SMOKE_SEQUENCE.length);
     await waitSim(page, "script", "yes");
     await waitSim(page, "status", "active");
     assert.equal(await page.locator('[data-sim-action="start-builtin"]').isVisible(), false);

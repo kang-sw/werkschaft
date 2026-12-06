@@ -97,6 +97,8 @@ async function readMixer(page) {
       const base = window.WsCompanion?._rigStudio?.author?.getSimulatorMixerState?.()?.layers?.find(l => l.id === "base");
       return base && base.time !== prev;
     }, t0, { timeout: 5_000 });
+    const stageWhileRunning = await page.evaluate(() => window.WsRigStudio?.getStageDebug?.() || null);
+    assert.equal(stageWhileRunning?.frameDriverActive, true, "simulator mixer drives frames through the single stage rAF");
 
     // Hold check: across >=1s of steady hold (proven by an alive ack), ZERO update-result messages arrive.
     const holdStart = await page.evaluate(() => ({ ...window.__smStats }));
@@ -158,6 +160,8 @@ async function readMixer(page) {
     await page.locator('[data-sim-action="stop"]').click();
     await waitSim(page, "playback", "idle");
     assert.equal(await readMixer(page), null, "stopping clears simulator mixer lanes");
+    const stageAfterStop = await page.evaluate(() => window.WsRigStudio?.getStageDebug?.() || null);
+    assert.equal(stageAfterStop?.frameDriverActive, false, "stopping detaches stage frame driver");
     assert.deepEqual(await readOwnerState(page), beforePaused, "owner state untouched after stopping simulator");
 
     // Second check: when owner clip is already playing (state.playing === true), simulator suspends

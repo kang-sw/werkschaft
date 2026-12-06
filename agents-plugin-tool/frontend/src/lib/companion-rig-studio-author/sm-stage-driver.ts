@@ -30,10 +30,15 @@ export interface LayeredMixerPreviewAsset {
   gaze(): string | null;
 }
 
-/** Injectable frame scheduler (defaults to browser requestAnimationFrame). */
+/** Injectable frame scheduler (production binds to the Studio stage's single rAF via createStageFrameScheduler). */
 export interface MixerFrameScheduler {
   now(): number;
   requestFrame(cb: (nowMs: number) => void): () => void;
+}
+
+/** Stage handle exposing the single rAF frame-driver callback hook. */
+export interface StageFrameDriverHost {
+  setFrameDriver?(fn: ((nowMs: number) => void) | null): void;
 }
 
 /** The slice of Rig Studio the mixer driver touches: read-only clip access + preview render. */
@@ -83,16 +88,39 @@ const EMPTY_INPUTS: ValueInputs = { anchor: () => undefined };
 const EMPTY_SOURCES: FrameSource[] = [];
 const LIVE_FRAME_HOOKS: LayeredFrameHooks = Object.freeze({ scrub: false });
 
-function browserFrameScheduler(): MixerFrameScheduler {
+function manualFrameScheduler(): MixerFrameScheduler {
   return {
     now: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
+    requestFrame: () => () => undefined,
+  };
+}
+
+/**
+ * Schedules simulator mixer frames through the Studio stage's existing single
+ * requestAnimationFrame loop (no second rAF loop is created).
+ */
+export function createStageFrameScheduler(
+  getStage: () => StageFrameDriverHost | null | undefined,
+  now: () => number = () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
+): MixerFrameScheduler {
+  return {
+    now,
     requestFrame(cb) {
-      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-        const id = window.requestAnimationFrame(cb);
-        return () => window.cancelAnimationFrame(id);
-      }
-      const id = setTimeout(() => cb(Date.now()), 16);
-      return () => clearTimeout(id);
+      const stage = getStage();
+      if (!stage?.setFrameDriver) return () => undefined;
+      let active = true;
+      const tick = (nowMs: number) => {
+        if (!active) return;
+        active = false;
+        getStage()?.setFrameDriver?.(null);
+        cb(nowMs);
+      };
+      stage.setFrameDriver(tick);
+      return () => {
+        if (!active) return;
+        active = false;
+        getStage()?.setFrameDriver?.(null);
+      };
     },
   };
 }
@@ -100,7 +128,7 @@ function browserFrameScheduler(): MixerFrameScheduler {
 export function createStudioMixerDriver(
   surface: StudioMixerSurface,
   after: PlayerDeps["after"],
-  scheduler: MixerFrameScheduler = browserFrameScheduler(),
+  scheduler: MixerFrameScheduler = manualFrameScheduler(),
 ): StudioMixerDriver {
   const cache = new Map<string, Program>();
   const inflight = new Map<string, Promise<Program | null>>();
