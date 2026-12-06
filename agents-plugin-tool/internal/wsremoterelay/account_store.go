@@ -64,6 +64,9 @@ type DirectoryChange struct {
 	RevokeSlotIDs     []string
 }
 
+// Root pins, enrollments, grants and nonces are Type 2 small mutable state;
+// the roster is Type 4 structured history queried by sequence and issuer.
+// Both use the held SQLite connection and delta commits beside v1 queues.
 const directorySchema = `
  CREATE TABLE IF NOT EXISTS relay_account_records (
  kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,id));

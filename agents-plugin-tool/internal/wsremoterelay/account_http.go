@@ -1,7 +1,6 @@
 package wsremoterelay
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -20,11 +19,6 @@ func accountCORS(path string) bool {
 		return true
 	}
 	return false
-}
-func strictJSON(body []byte, v any) bool {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	return dec.Decode(v) == nil && dec.Decode(new(any)) == io.EOF
 }
 func accountFailure(w http.ResponseWriter, code string) { httpError(w, account.Status(code), code) }
 
