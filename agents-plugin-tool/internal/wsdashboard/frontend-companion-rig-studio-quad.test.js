@@ -201,6 +201,30 @@ test("preset regions fit orthographic axes, focus targets all panes, pivot only 
   } finally { f.dispose(); }
 });
 
+test("orthographic preset fit keeps the whole region visible when the toolbar reserve shifts the shared target", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true);
+    // Full preset, bounds Y=[0,2], width 1.7, depth .6, aspect 4/3, toolbar inset .25.
+    const target = [0, 1.393333, 0], regionCenter = [0, 1, 0], region = [1.7, 2, .6];
+    f.quad.view({ preset: "full", target, position: [0, target[1], 6], region, regionCenter });
+    const corners = [];
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) {
+      corners.push([x, y, z].map((s, i) => regionCenter[i] + s * region[i] / 2));
+    }
+    for (const p of f.debug().panes.filter(p => p.orthographic)) {
+      assert.deepEqual(p.target, target, p.id + " keeps the shared target");
+      // Screen axes per pane: Top x/-z, Front x/y, Right -z/y (resize frustum).
+      const [h, v] = p.id === "top" ? [0, 2] : p.id === "right" ? [2, 1] : [0, 1];
+      const halfV = p.span / 2 / p.zoom, halfH = halfV * p.rect.w / p.rect.h;
+      for (const c of corners) {
+        assert.ok(Math.abs(c[v] - p.target[v]) <= halfV + 1e-9, `${p.id} clips ${JSON.stringify(c)} vertically (half ${halfV})`);
+        assert.ok(Math.abs(c[h] - p.target[h]) <= halfH + 1e-9, `${p.id} clips ${JSON.stringify(c)} horizontally (half ${halfH})`);
+      }
+    }
+  } finally { f.dispose(); }
+});
+
 test("orthographic wheel zoom changes frustum zoom and settles the demand render gate; overlays clip per pane", async () => {
   const f = await fixture();
   try {

@@ -199,10 +199,13 @@
           p.camera.updateProjectionMatrix();
         } else {
           const distance = new THREE.Vector3().fromArray(view.position).distanceTo(new THREE.Vector3().fromArray(view.target));
-          const size = view.region;
+          const size = view.region, center = valid(view.regionCenter) ? view.regionCenter : view.target;
           const aspect = p.rect.w / p.rect.h;
           const axes = p.id === "top" ? [0, 2] : p.id === "right" ? [2, 1] : [0, 1];
-          p.span = size ? Math.max(size[axes[1]], size[axes[0]] / aspect, .05) * 1.18
+          // The shared target may sit off the region center (toolbar reserve):
+          // widen each axis so the whole region stays inside the frustum.
+          const extent = i => size[i] + 2 * Math.abs(center[i] - view.target[i]);
+          p.span = size ? Math.max(extent(axes[1]), extent(axes[0]) / aspect, .05) * 1.18
             : 2 * distance * Math.tan(26 * Math.PI / 360);
           p.camera.zoom = 1; pose(p, view.target, distance);
         }
