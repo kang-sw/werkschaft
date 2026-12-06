@@ -483,17 +483,7 @@
       "registered_at": "2026-12-05T13:44:13Z"
     },
     "261206-feat-rig-studio-skeletal-trace-capture": {
-      "registered_at": "2026-12-06T00:07:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T00:30:23Z",
-        "impl": {
-          "branch": "impl/develop/sleep-sage-afoot"
-        }
-      }
+      "registered_at": "2026-12-06T00:07:51Z"
     }
   }
 }
