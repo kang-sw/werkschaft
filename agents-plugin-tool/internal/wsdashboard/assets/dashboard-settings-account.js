@@ -4,7 +4,7 @@
 
   function create({
     el, button, append, svgIcon, request, showTiers, onChange, endpointSpec,
-    openVoice, isVoiceOpenRouterShared, onStatusChange, onConfigSnapshot
+    openVoice, isVoiceOpenRouterShared, onStatusChange, onConfigSnapshot, onBinaryChange
   }) {
     const shared = window.WsSettingsAccountShared;
     const t = window.wsT;
@@ -45,6 +45,36 @@
     }
 
     let harnessGroup, runtimeGroup, pirpcGroup;
+
+    function applyExternalStatus(result, notifyBinary) {
+      if (!result || typeof result !== "object") return;
+      const before = nav.status;
+      nav.status = result;
+      nav.error = false;
+      harnessGroup.applyStatus(before, result);
+      runtimeGroup.applyStatus(before, result);
+      if (pirpcGroup) pirpcGroup.applyStatus(before, result);
+      if (typeof onStatusChange === "function" &&
+          (JSON.stringify(before?.voice_keys) !== JSON.stringify(result.voice_keys) ||
+           JSON.stringify(before?.openrouter) !== JSON.stringify(result.openrouter))) {
+        onStatusChange(result);
+      }
+      if (notifyBinary) {
+        if (window.WsSettingsCombobox && typeof window.WsSettingsCombobox.invalidateChoices === "function") {
+          window.WsSettingsCombobox.invalidateChoices();
+        }
+        if (typeof window.dispatchEvent === "function" && typeof CustomEvent === "function") {
+          window.dispatchEvent(new CustomEvent("ws-harness-binary-changed", {detail: {status: result}}));
+        }
+        try {
+          if (window.parent && window.parent.document && typeof CustomEvent === "function") {
+            window.parent.document.dispatchEvent(new CustomEvent("ws-account-changed"));
+          }
+        } catch (_) {}
+        if (typeof onBinaryChange === "function") onBinaryChange(result);
+      }
+      onChange();
+    }
 
     function refreshStatus() {
       if (statusLoad) return statusLoad;
@@ -101,7 +131,7 @@
       accountRequest: shared.accountRequest,
       pending: shared.pending,
       showTiers, openVoice, isVoiceOpenRouterShared, onStatusChange,
-      refreshStatus, loadEndpoints, onChange
+      applyExternalStatus, refreshStatus, loadEndpoints, onChange
     };
 
     harnessGroup = window.WsSettingsAccountHarness.create(ctx);

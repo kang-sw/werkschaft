@@ -15,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+ "github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
@@ -711,6 +712,16 @@ func writeOverrides(t *testing.T, path string, values map[string]string) {
 func TestHarnessBinaryResolvesABareCommandOnPath(t *testing.T) {
 	originalPath := os.Getenv("PATH")
 	dir := t.TempDir()
+	// This fixture verifies PATH identity and missing identity. Keep real
+	// machine installations outside the resolver's filesystem view.
+	oldResolver := harnessBinaryResolver
+	harnessBinaryResolver = wsexec.NewHarnessResolver(wsexec.HarnessResolverConfig{
+		Stat:func(path string)(os.FileInfo,error){
+			if strings.HasPrefix(path,dir+string(filepath.Separator)){return os.Stat(path)}
+			return nil,os.ErrNotExist
+		},
+	})
+	t.Cleanup(func(){harnessBinaryResolver=oldResolver})
 	bin := filepath.Join(dir, "codex")
 	if runtime.GOOS == "windows" {
 		bin += ".exe"

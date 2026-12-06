@@ -36,6 +36,7 @@ type harnessAuthProvider struct {
 // SlotID names the account slot the status describes ("default" for the
 // implicit Keychain account), empty for providers without slots.
 type harnessAuthSnapshot struct {
+	HarnessBinaryStatus
 	Harness      string                  `json:"harness"`
 	Label        string                  `json:"label"`
 	SingleSlot   bool                    `json:"single_slot"`
@@ -128,9 +129,7 @@ func (d *Daemon) findHarnessAuthProvider(harness string) (harnessAuthProvider, b
 
 func (d *Daemon) harnessAuthSnapshots() []harnessAuthSnapshot {
 	providers := d.harnessAuthProviders()
-	if len(providers) == 0 {
-		return nil
-	}
+
 	out := make([]harnessAuthSnapshot, 0, len(providers))
 	for _, p := range providers {
 		snap := p.state()
@@ -140,7 +139,7 @@ func (d *Daemon) harnessAuthSnapshots() []harnessAuthSnapshot {
 		snap.SignIn = d.harnessAuth.statusFor(p.harness)
 		out = append(out, snap)
 	}
-	return out
+	return d.withHarnessBinaryStatus(out)
 }
 
 func (d *Daemon) handleAccountHarnessAuth(w http.ResponseWriter, r *http.Request, action string) {
@@ -246,6 +245,7 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 	if body.CopyOnly {
 		openFn = nil
 	}
+	env = d.binaryEnvironment(harness, env)
 	go d.runHarnessAuth(ctx, attempt, provider, exe, args, env, openFn)
 	writeJSON(w, http.StatusAccepted, resp)
 }

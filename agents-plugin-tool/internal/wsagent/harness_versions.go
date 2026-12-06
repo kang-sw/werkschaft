@@ -158,7 +158,14 @@ func harnessBinaryOf(reg BackendRegistration) string {
 	if exe == "" {
 		return "-"
 	}
-	prog, pre, err := harnessCommand(exe, exe)
+	name := exe
+	for _, named := range builtinRegistrations() {
+		if named.reg.Binary != nil && reg.Binary != nil && named.reg.Binary.ConfigKey == reg.Binary.ConfigKey {
+			name = named.name
+			break
+		}
+	}
+	prog, pre, _, err := registeredHarnessCommand(exe, name)
 	if err != nil {
 		return harnessUnresolved + exe
 	}
@@ -169,6 +176,10 @@ func harnessBinaryOf(reg BackendRegistration) string {
 			return harnessUnresolved + exe
 		}
 	}
+	return harnessBinaryFingerprint(prog, pre)
+}
+
+func harnessBinaryFingerprint(prog string, pre []string) string {
 	parts := make([]string, 0, 1+len(pre))
 	for _, p := range append([]string{prog}, pre...) {
 		if !filepath.IsAbs(p) {
@@ -187,7 +198,7 @@ func harnessBinaryOf(reg BackendRegistration) string {
 		parts = append(parts, fmt.Sprintf("%s|%d|%d", real, info.Size(), info.ModTime().UnixNano()))
 	}
 	if len(parts) == 0 {
-		return harnessUnresolved + exe
+		return harnessUnresolved + prog
 	}
 	return strings.Join(parts, ";")
 }

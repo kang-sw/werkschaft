@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 // piShimScript is where the fixture shim's script resolves, relative to the
@@ -50,8 +52,19 @@ func readClaudeShim(t *testing.T) string {
 func setLookPath(t *testing.T, f func(string) (string, error)) {
 	t.Helper()
 	old := lookPath
+	oldResolver := harnessBinaryResolver
 	lookPath = f
-	t.Cleanup(func() { lookPath = old })
+	goos := "linux"
+	if hostWindows {
+		goos = "windows"
+	}
+	harnessBinaryResolver = wsexec.NewHarnessResolver(wsexec.HarnessResolverConfig{
+		GOOS: goos, Lookup: func(command string, _ []string) (string, error) { return f(command) },
+		// Keep host installations out of a lookup stub's fixture.
+		Stat:             func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+		ReadRegistryPath: func() ([]string, error) { return nil, nil },
+	})
+	t.Cleanup(func() { lookPath = old; harnessBinaryResolver = oldResolver })
 }
 
 // setHostWindows replaces hostWindows for the test.
