@@ -126,14 +126,22 @@ export function present(win: Window, d: Descriptor, closed: () => void): Present
 /** Lift geometry in place: moving a live iframe would reload its browsing context. */
 export function expandFrame(frame: HTMLIFrameElement, closed: () => void): Presentation {
   const doc = frame.ownerDocument, focus = doc.activeElement as HTMLElement | null;
+  const expanded = frame.getAttribute("data-ws-overlay-expanded");
+  const layer = Math.max(70, Number.parseInt(getComputedStyle(doc.documentElement).getPropertyValue("--z-modal")) || 0);
   const saved: Array<[HTMLElement, string | null]> = [];
   const retain = (n: HTMLElement) => saved.push([n, n.getAttribute("style")]);
   for (let n = frame.parentElement; n; n = n.parentElement) {
     retain(n);
-    for (const [k, v] of Object.entries({ transform: "none", filter: "none", perspective: "none", contain: "none", "content-visibility": "visible", overflow: "visible", "clip-path": "none", isolation: "auto", "z-index": "auto" })) n.style.setProperty(k, v, "important");
+    const computed = getComputedStyle(n);
+    // Fixed ancestors remain stacking contexts even at z-index:auto. Lift them
+    // to the shell modal layer, below native caption controls (modal + 10).
+    if (computed.position !== "static" || computed.zIndex !== "auto") {
+      n.style.setProperty("z-index", String(Math.max(layer, Number.parseInt(computed.zIndex) || 0)), "important");
+    }
+    for (const [k, v] of Object.entries({ transform: "none", filter: "none", perspective: "none", contain: "none", "content-visibility": "visible", overflow: "visible", "clip-path": "none", isolation: "auto" })) n.style.setProperty(k, v, "important");
   }
   retain(frame);
-  for (const [k, v] of Object.entries({ position: "fixed", inset: "0", width: "100vw", height: "100vh", "max-width": "none", "max-height": "none", margin: "0", border: "0", "z-index": "2147483000" })) frame.style.setProperty(k, v, "important");
+  for (const [k, v] of Object.entries({ position: "fixed", inset: "0", width: "100vw", height: "100vh", "max-width": "none", "max-height": "none", margin: "0", border: "0", "z-index": String(layer) })) frame.style.setProperty(k, v, "important");
   frame.setAttribute("data-ws-overlay-expanded", "");
   const inert: HTMLElement[] = [];
   for (let n: HTMLElement = frame; n.parentElement; n = n.parentElement) {
@@ -150,7 +158,8 @@ export function expandFrame(frame: HTMLIFrameElement, closed: () => void): Prese
   observer.observe(doc.body, { attributes: true, childList: true, subtree: true, attributeFilter: ["hidden", "class", "aria-hidden", "style"] });
   return { close() {
     observer.disconnect(); frame.removeEventListener("load", loaded);
-    frame.removeAttribute("data-ws-overlay-expanded");
+    if (expanded === null) frame.removeAttribute("data-ws-overlay-expanded");
+    else frame.setAttribute("data-ws-overlay-expanded", expanded);
     saved.reverse().forEach(([n, style]) => { if (style === null) n.removeAttribute("style"); else n.style.cssText = style; });
     inert.forEach(n => { n.inert = false; }); focus?.focus({ preventScroll: true });
   } };

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, updates] = process.argv.slice(2);
 const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
-const viewport = { width: 1440, height: 960 };
+const viewport = { width: 1680, height: 960 };
 async function content(locator) { return (await locator.elementHandle()).contentFrame(); }
 async function whole(locator) {
   assert.deepEqual(await locator.boundingBox(), { x: 0, y: 0, ...viewport });
@@ -28,6 +28,14 @@ async function whole(locator) {
    await tab.route('**/api/companion/studio/events', route => route.fulfill({contentType: 'text/event-stream', body: ': ready\n\n'}));
    await tab.goto(base + (kind === 'studio' ? '/companion/studio?pack=overlay-broker-no-pack' : kind === 'shell' ? '/s/livesession' : '/'));
    await tab.waitForFunction(() => !!window.WsOverlayBroker && !!window.WsWhiteboardViewer);
+   let shellStyles;
+   if (kind === 'shell') {
+     await tab.locator('#rail').waitFor({state: 'visible'});
+     const rail = await tab.locator('#rail').boundingBox();
+     assert(rail.x >= 0 && rail.x < 40 && rail.width >= 200 && rail.x + rail.width > 120 && rail.y < 200 && rail.y + rail.height > 200, JSON.stringify(rail));
+     assert(await tab.evaluate(() => !!document.elementFromPoint(120, 200)?.closest('#rail')), 'wide rail is docked and painted');
+     shellStyles = await tab.locator('#frames').getAttribute('style');
+   }
    let hostFrame;
    if (kind === 'shell') hostFrame = tab.locator('iframe.sframe.on');
    else {
@@ -53,6 +61,7 @@ async function whole(locator) {
      Object.assign(image.style, { width: '60px', height: '60px' }); const link = document.createElement('a'); link.href = location.origin + '/original.png'; link.append(image); box.append(link);
      Object.assign(box.style, { position: 'fixed', left: '8px', top: '50px', zIndex: '100' }); document.body.append(box);
    }, pixel);
+   if (kind === 'shell') await session.locator('#broker-image').evaluate(el => { el.style.left = '340px'; });
    await session.locator('#broker-image img').evaluate(async img => { await img.decode(); });
    await session.locator('#broker-image img').click();
    await tab.locator('.wbv:not([hidden])').waitFor(); await whole(tab.locator('.wbv'));
@@ -116,6 +125,10 @@ async function whole(locator) {
     await hostFrame.waitFor({ state: 'visible' });
     await tab.waitForFunction(() => document.querySelector('[data-ws-overlay-expanded]'));
     await whole(hostFrame);
+    if (kind === 'shell') {
+      assert(await hostFrame.evaluate(el => document.elementFromPoint(120, 200) === el), 'fullscreen paints above docked rail');
+      assert.equal(await tab.locator('#frames').evaluate(el => getComputedStyle(el).zIndex), '70');
+    }
     assert(await session.evaluate(() => window.brokerLive === window.brokerSavedLive), 'maximize preserves L1 context');
     if (kind === 'shell') {
       const source = await content(panel.locator('iframe.doc-frame:not(.doc-frame-next)').first());
@@ -150,11 +163,20 @@ async function whole(locator) {
       await tab.locator('[data-ws-overlay-expanded]').focus();
       await tab.keyboard.press('Escape');
       await tab.waitForFunction(() => !document.querySelector('[data-ws-overlay-expanded]'));
+      if (kind === 'shell') {
+        await tab.waitForFunction(() => !!document.elementFromPoint(120, 200)?.closest('#rail'));
+        assert.equal((await tab.locator('#frames').getAttribute('style')) || '', shellStyles || '');
+        assert.equal(await tab.locator('#frames').evaluate(el => getComputedStyle(el).zIndex), '0');
+        console.log('PASS wide 1680px docked rail: fullscreen hit-test and collapse restoration');
+      }
       try { await session.waitForFunction(() => document.activeElement.matches('.bc-max')); } catch(e) {console.error('CARD FOCUS',type,await session.evaluate(()=>({active:document.activeElement.outerHTML.slice(0,400),max:document.querySelector('[data-max]')?.className,buttons:[...document.querySelectorAll('.bc-max')].map(b=>({rect:b.getBoundingClientRect().toJSON(),hidden:b.hidden,html:b.outerHTML.slice(0,200)}))})));throw e;}
     }
     console.log('PASS', kind, 'legacy SVG, panel/code/diff in-place maximize, continuity, collapse');
    }
-   await require('./overlay-broker-maximize.cjs')({tab,session,hostFrame,whole,content,kind});
+   // The remaining locality fixture places controls at the narrow layout's left edge.
+   await tab.setViewportSize({width: 1440, height: viewport.height});
+   const narrowWhole = async locator => assert.deepEqual(await locator.boundingBox(), {x: 0, y: 0, width: 1440, height: viewport.height});
+   await require('./overlay-broker-maximize.cjs')({tab,session,hostFrame,whole: narrowWhole,content,kind});
    assert.deepEqual(errors, [], kind + ' console/page errors');
    assert.deepEqual(requests, [], kind + ' failed network requests');
    await tab.close();
