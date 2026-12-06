@@ -484,6 +484,9 @@
     },
     "261206-feat-account-shared-relay-mobile-approver-and-agent-mesh": {
       "registered_at": "2026-12-06T02:15:22Z"
+    },
+    "261206-feat-code-mode-shared-fs-and-raw-blobs": {
+      "registered_at": "2026-12-06T02:31:56Z"
     }
   }
 }
