@@ -86,6 +86,57 @@ cancel, or blur. Payloads carry only source/surface/stage enums, active booleans
 and bounded timestamps. Scripts running on older daemons must tolerate
 `ctx.input === undefined`.
 
+#### Clip V2 `ik` palm options and validation
+
+The `ik` cue can bind a native four-point Arm/Palm constraint. Each point is a
+single Point, so it may use the normal Point grammar, including prop or socket
+anchors.
+
+| Constraint point | Option |
+|---|---|
+| Elbow | `pole` |
+| Wrist | `ik` target with `tip:"wrist"` |
+| Index MCP | `palm_index` |
+| Little MCP | `palm_little` |
+
+- `palm_index` and `palm_little` must appear together. When both are present,
+  the palm frame (Wrist, Index MCP, Little MCP) fully determines hand
+  orientation and overrides `rot`, `rot_of`, and `aim` in readers that support
+  palm options.
+- Authoring writes `rot` set to the solved hand orientation, so a reader that
+  ignores the palm options keeps the authored orientation and runs the cue as
+  plain wrist IK.
+- Hand-size retargeting keeps the authored MCP midpoint as contact and shifts
+  the wrist along the palm axis for differently sized hands.
+- Hard errors: only one of `palm_index`/`palm_little`; palm options with
+  `tip:"index"`, with a solver other than `two_bone`, with a `["pin"]` target,
+  or on the `head` effector; and a palm Point anchored to the cue's own IK
+  owner (for example `palm_l`, `leftHand`, or a left finger bone on `hand_l`).
+- Anchor cycles across multiple cues are rejected when the clip compiles. At
+  runtime, a cycle formed across blended clips drops only the palm anchors, so
+  the cue plays as plain wrist IK with its written `rot`.
+
+**Forward-tolerant validation.** The TypeScript and Go validators agree on
+this scope. Unknown data warns and is ignored; the raw `steps` AST and stored
+bytes stay untouched, so supported rewrites keep it.
+
+- Warn and ignore: unknown header fields; unknown opcodes; unknown operand
+  literals of known opcodes (reserved or unknown `ik` effectors such as
+  `foot_l`/`foot_r`, unknown reflex channel or state, unknown prop placement
+  kind); unknown option names; unknown literals of known enum options (the
+  option is dropped and its default applies); unknown mask members (dropped).
+  An unknown string mask becomes an empty mask.
+- An ignored step contributes no cue, duration, or loop span.
+- Still hard errors: unknown humanoid bone names in `bone` steps and `pose`
+  keys; wrong arity or value type for a known opcode or option; duplicate or
+  inherited keys; the existing mutual-exclusion rules; and the palm rules above.
+- Warnings return as an optional `warnings` list on clip PUT, unpack,
+  `studio.unpack`, `studio.inspect`, and Studio events. MCP text adds a
+  warnings line only when the list is nonempty.
+- Cost (T1 display-degraded): 0.55.0 and 0.55.1 readers still hard-reject clips
+  that use palm options. Authoring writes the palm options only when the user
+  applies a four-point palm binding.
+
 ### Runtime Playback, Isolation & Live Refresh
 
 - Runtime resolution uses the requested beat or gesture. A matching v2 entry takes precedence over the legacy entry. Legacy resolution checks sentinel overrides, actions, and binary animations. For each sentinel, selection follows pack `clips_v2.sentinels` → pack legacy v1/VRMA sentinel entry → `std:motion/<key>` → procedural motion. Every bundled sentinel default is an overlay: a pack pose/gesture VRMA animation keeps priority over it. An explicit pack sentinel entry wins. Missing, failed, or cold clip playback uses the procedural base. Laptop swap and additive breathing, sway, gaze, blink, FX and breakout layers remain procedural. Procedural arm/hand writes yield only on bones owned by the active sample; a clip prop opcode owns its prop transform until release.
