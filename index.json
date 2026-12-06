@@ -488,37 +488,11 @@
     "261206-feat-command-search-and-mini-assistant-chat": {
       "registered_at": "2026-12-06T10:38:34Z"
     },
-    "261206-feat-companion-animgraph-montage-declarative-mixer": {
-      "registered_at": "2026-12-06T08:51:12Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T13:27:10Z",
-        "impl": {
-          "branch": "impl/develop/mace-stock-colt"
-        }
-      }
-    },
     "261206-feat-companion-body-asset-director-and-pop-command": {
       "registered_at": "2026-12-06T13:57:05Z"
     },
     "261206-feat-companion-clip-mark-animnotify-spawn": {
       "registered_at": "2026-12-06T08:18:21Z"
-    },
-    "261206-feat-prose-writer-playbook-and-design-group-expansion": {
-      "registered_at": "2026-12-06T09:28:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T14:04:16Z",
-        "impl": {
-          "branch": "impl/develop/carve-clip-rack"
-        }
-      }
     },
     "261206-feat-rig-studio-active-channels-and-semantic-cue-editor-wave2": {
       "registered_at": "2026-12-06T05:43:02Z"
@@ -563,7 +537,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-06T13:54:36Z",
         "impl": {
           "branch": "impl/develop/smirk-haste-thaw"
