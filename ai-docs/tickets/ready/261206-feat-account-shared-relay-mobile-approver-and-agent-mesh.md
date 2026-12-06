@@ -829,3 +829,78 @@ Verification:
 - Downgrade check: an older-binary fixture opening the new `remote-mailbox.sqlite`
   and `remote-bridge.sqlite` still loads (user_version 1, unknown tables
   ignored).
+
+### Result (4ebe5d207) - 2026-12-06
+
+Landed on `impl/develop/lingo-other-pond` (`6468e2464..4ebe5d207`):
+- Spine: relay README `## Mesh pause records` / `## Agent mesh` and daemon
+  contract `internal/wsremote/mesh.md` (`b6b2e6779`, review fixes
+  `4ee78b1e0`).
+- Relay: signed `mesh_pause` record with `testdata/mesh_pause_vectors.json`
+  (11 cases) in `wsremoteaccount`; Go relay `/v1/mesh/ws`, per-(dst,src)
+  inboxes, pause endpoints with purge-then-broadcast, v2 vector cases
+  (`6468e2464..3a387c9ff`); CF parity `src/mesh*.js` on the same vectors
+  (`..993d081c8`).
+- Daemon units: per-pair key derivation and AAD vectors, payload wire, loop
+  detector, bridge mesh tables (`..de82bd01b`). Store/MCP:
+  `remote_mesh_peers`/`dedupe`/`outbox`, `MeshGate`, `AdmitMesh`, mesh branches
+  in `ValidatePeer`/`SendReply`, `remote` at every relation site, discovery
+  `remote_mesh`, `remember` (`..d5c11bb98`).
+- Mesh engine: transport, directory exchange, mail and receipts,
+  `roster_head`, pause verify/sign/apply, binding epoch, notices
+  (`b317899a8..b6a84b942`); dashboard `serve/mesh*` routes (`260516c5e`,
+  fixture fix `67d0a7daf`).
+- TypeScript: pause canonical/sign/verify on the shared vectors, AccountService
+  pause API, `mesh_notice` broker events, Serve mesh API (`..35bc40a67`);
+  Serve mesh section, PWA pause/resume and loop-breaker notices, 35 i18n keys
+  in all 11 tables (`..b0d3ef2ee`).
+- Tests: three-host integration over the Go relay, relay-key trust and
+  stale-pause, MCP authority, downgrade fixtures over all 9 additive tables
+  (`..5f6d377c1`).
+- Phase 1/2 regression fixed here: 90 remote UI keys were missing from the
+  `wsi18n` tables; added in all 11 locales (`b317899a8`).
+- Lite review (0 Critical, 2 Important) fixed: durable discard-notice intents
+  with retry (`79956b4e5`, Decision 18); Serve-card copy stating the breaker
+  catches fast repetitive loops only and slow varied exchanges need Pause
+  (`4ebe5d207`).
+
+Verification:
+- `go test -race -count=1 ./internal/wsremote/`: PASS (56 s at 3E; PASS again
+  after the review fix). `go test -race -count=1 ./internal/wsremote/
+  ./internal/wsremoterelay/... ./internal/wsremoteaccount/... ./cmd/ws-mcp/
+  ./internal/mcp/ -run 'Mesh|Remote|Account|Downgrade|ThreeHost'`: PASS.
+  `go test -race -count=1 ./internal/wsmailbox/`: PASS.
+- `npm test` in `deploy/cf-remote-relay`: 191/191.
+- `npm run verify` in `frontend`: 1527 pass / 2 skipped (pre-existing), PASS
+  again after the review fix; `npm run build`: 32 bundles.
+- `go test ./internal/wsi18n/`, `go test ./internal/wsdashboard/ -run
+  'RemoteChat|Asset|Bundle|Serve|RemoteMesh'`, `TestTestwaitRatchet`: PASS.
+- `GOOS=windows go vet` (wsremote, ws-mcp, wsmailbox), `gofmt -l`,
+  `git diff --check`: clean. Source and test files stay under 40,960 B;
+  `bridge_test.go` and `cf_deploy_test.go` are unchanged.
+- All 24 Verification clauses map to named tests, among them
+  `TestMeshThreeHostIntegration` (9 distinct hops, pair-scoped ping-pong,
+  pause across three hosts with one discard notice each),
+  `TestMeshEngineRejectsRelaySuppliedUnsignedKeys`,
+  `TestMeshEnginePauseEventDropsNextEnvelopeAndIgnoresStaleResume`,
+  `TestMailboxMeshMatchingLocalPeerLabelKeepsRemoteRelation`,
+  `TestMeshLegacyRestoreLeavesAdditions` and
+  `TestBridgeStoreMeshOlderReaderTablesUntouched`.
+- Full-suite failures outside this phase are pre-existing as in Phases 1-2
+  (dashboard Node fixtures; `-race` first-paint timeout under load).
+
+Decisions:
+- Relay mesh state uses a separate `relay_mesh_records` table behind an
+  optional `MeshStore`.
+- JSON test fixtures are exempt from the 40,960 B size cap.
+- A discard transition first closes the gate at the new generation, and
+  `SendReply` holds `Store.mu` across its gate check and write, so no
+  old-generation row lands after the discard.
+- Membership, account and relay changes bump a durable binding epoch; the
+  mailbox applies its cleanup before connecting.
+- Same-account rejoin is tested through the real path (approver retire, then
+  re-enroll); `subject_conflict` on a plain rejoin is by design.
+- `MeshGate.LocalAllowed` checks membership and `mesh_enabled` before pause.
+- Serve Pause has no confirmation dialog; Resume is offered whenever paused.
+- Not done: UI screenshots (no browser capture tooling); QR scan of the
+  enrollment fingerprint stays unimplemented (Phase 2).
