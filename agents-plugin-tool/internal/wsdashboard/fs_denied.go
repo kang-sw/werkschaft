@@ -391,16 +391,22 @@ func (s *denySet) deniedPartial(path string) bool {
 				if os.IsNotExist(err) {
 					missingDepth = depth
 				} else if err != nil {
+					// Other Lstat errors (e.g. EACCES) leave the component's
+					// identity unknowable, so fail open as non-denied; the later
+					// open fails on the same error, so nothing is disclosed.
 					return false
 				} else if info.Mode()&os.ModeSymlink != 0 {
 					// A protected spelling is denied even when it is a dangling link.
 					if s.lexical(cur) || s.identityAtOrAbove(cur) {
 						return true
 					}
-					if hops == 40 {
+					// Same budget as filepath.EvalSymlinks (255 expansions, the
+					// 256th fails), so chains resolve identically whether or not
+					// the protected target exists.
+					hops++
+					if hops > 255 {
 						return false
 					}
-					hops++
 					target, err := os.Readlink(cur)
 					if err != nil || networkPath(target) {
 						return false
