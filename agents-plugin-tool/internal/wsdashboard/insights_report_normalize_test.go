@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -150,6 +151,39 @@ func TestInsightsEditorialOverlappingQuotes(t *testing.T) {
 	}
 	if _, err := decodeInsightsEditorial(`{"sections":[{"id":"03","loop":[{}]}]}`, insightsEvidencePack{}); err == nil {
 		t.Fatal("empty loop accepted")
+	}
+}
+
+func TestInsightsQuoteRangesRepeatedQuotePayload(t *testing.T) {
+	const repetitions = 4096
+	payload := "Keep " + strings.Repeat("'x' ", repetitions)
+
+	var ranges [][2]int
+	allocs := testing.AllocsPerRun(3, func() {
+		ranges = insightsQuoteRanges(payload)
+	})
+	if allocs > 20000 {
+		t.Fatalf("repeated quotes used %.0f allocations", allocs)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	ranges = insightsQuoteRanges(payload)
+	runtime.ReadMemStats(&after)
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 32<<20 {
+		t.Fatalf("repeated quotes allocated %d bytes", allocated)
+	}
+	if len(ranges) != repetitions {
+		t.Fatalf("got %d quote ranges, want %d", len(ranges), repetitions)
+	}
+	for i, r := range ranges {
+		start := 5 + i*4
+		if r != [2]int{start, start + 3} {
+			t.Fatalf("range %d = %v, want [%d %d]", i, r, start, start+3)
+		}
+	}
+	figures := normalizeInsightsFigures([]insightsReportFigure{{MetricKey: "metrics.sessions", Label: payload}}, reportTestDocument().Snapshot, 1)
+	if len(figures) != 1 || figures[0].Label != "Keep" {
+		t.Fatalf("normalized repeated quote payload = %+v", figures)
 	}
 }
 
