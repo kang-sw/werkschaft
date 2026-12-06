@@ -479,6 +479,7 @@ void main() {
   float run = 0.0;
   vec4 lastS = vec4(0.0);
   bool inCloud = false;
+  float lastWr = 0.0;
   for (int it = 0; it < MAX_STEPS; ++it) {
     if (it >= uQuality.x || t > tOut || T < 0.015) break;
     float fp = max(5.0, t * uTexelRad);
@@ -496,12 +497,14 @@ void main() {
     vec2 pXZ = r2 * (rh * kRad);
     float big = textureLod(uNoise, vec3(pXZ.x * 0.000032 + 0.37 + uSeedOffset.z, uField.w + uSeedOffset.y * 0.25, pXZ.y * 0.000032 + uSeedOffset.x), 1.0).b;
     float bigMask = mix(smoothstep(0.36, 0.62, big), smoothstep(0.06, 0.36, big), uMacroParams.z);
-    gLocalScale = wr * mix(1.0, bigMask, mix(0.80, 0.38, uMacroParams.z));
+    // Keep shape continuous; the radial window belongs to optical density below.
+    gLocalScale = mix(1.0, bigMask, mix(0.80, 0.38, uMacroParams.z));
     vec3 pf = vec3(pXZ.x * fs + uField.y, uLocal.x + (y - uLocal.x) * fs, pXZ.y * fs + uField.z);
     float edgeF = edge * fs;
     float hf;
     float d = localSDF(pf, fp * fs, fine, edgeF, hf);
-    float dens = clamp(-d / edgeF, 0.0, 1.0);
+    // Fade extinction directly: coalesced cells can stay dense at tiny radii.
+    float dens = clamp(-d / edgeF, 0.0, 1.0) * wr;
     if (dens > 0.003) {
       float ds = clamp(edge * 0.7 + run * 0.2, 18.0 / fs, 420.0 / fs);
       if (!haveN && dens > 0.18) {
@@ -524,6 +527,7 @@ void main() {
       run += ds;
       t += ds;
       lastS = S;
+      lastWr = wr;
       inCloud = true;
     } else {
       run = 0.0;
@@ -532,8 +536,9 @@ void main() {
     }
   }
   if (inCloud && T > 0.015 && t <= tOut) {
-    acc += T * lastS;
-    T = 0.0;
+    // Preserve the radial dissolve when the march exhausts its step budget.
+    acc += T * lastS * lastWr;
+    T *= 1.0 - lastWr;
   }
   acc.r *= uSunScale;
   outColor = clamp(acc * (uAlphaScale * topFade()), 0.0, 1.0);
