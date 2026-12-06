@@ -133,6 +133,7 @@ uniform vec4 uGroundFog;          // rgb: linear fog/haze color, w: base aerial 
 uniform vec4 uSkyTint;            // rgb: sky ambient tint, w: exposure
 uniform float uHaze;              // atmospheric haze multiplier (0.2..2.2, default 1.0)
 uniform vec3 uStyleWeights;       // x: realistic, y: dramatic, z: painterly (sum = 1)
+uniform float uOverheadSpread;
 uniform vec3 uV5;
 uniform vec2 uV4;
 uniform vec4 uFix;
@@ -1168,6 +1169,7 @@ uniform vec4 uField;
 uniform vec3 uSunW;
 uniform float uTheta;
 uniform float uSunScale;
+uniform float uOverheadSpread;
 uniform vec3 uV5;
 uniform vec2 uV4;
 uniform vec4 uFix;
@@ -1240,7 +1242,10 @@ void main() {
   vec3 sFieldA = vec3((t2.x * sLA.x + r2.x * kRad * sLA.z) * fs, sLA.y * fs, (t2.y * sLA.x + r2.y * kRad * sLA.z) * fs);
   vec3 sFieldB = vec3((t2.x * sLB.x + r2.x * kRad * sLB.z) * fs, sLB.y * fs, (t2.y * sLB.x + r2.y * kRad * sLB.z) * fs);
 
-  float slabTop = uLocal.x + (uLocal.y * mix(1.0,1.65,mix(uMacroParams.z,min(uMacroParams.z,0.30),uSculpt)) * uLocal.z + uOptics.y * 0.6) / fs;
+  float elevSpread = smoothstep(0.16, 0.68, dir.y) * (1.0 - 0.45 * smoothstep(0.84, 0.99, dir.y));
+  float ovBoost = (unified ? clamp(uOverheadSpread, 0.0, 1.5) : 0.0) * elevSpread;
+  float ovLift = 1.0 + 0.12 * ovBoost * smoothstep(0.25, 0.65, dir.y);
+  float slabTop = uLocal.x + (uLocal.y * ovLift * mix(1.0,1.65,mix(uMacroParams.z,min(uMacroParams.z,0.30),uSculpt)) * uLocal.z + uOptics.y * 0.6) / fs;
   float tIn = max(tAtAltitude(uLocal.x - 20.0, dir.y), (rStart <= 0.0 ? 0.0 : rStart / max(ce, 1e-7)));
   float tOut = min(tAtAltitude(slabTop, dir.y), rEnd / ce);
 
@@ -1287,15 +1292,16 @@ void main() {
     if(overhead) wr = 1.0 - smoothstep(rEnd-rFadeOut,rEnd,warpedRh);
     if(unified) wr=1.0-smoothstep(32000.0,50000.0,t);
     float bigMask = mix(smoothstep(0.36, 0.62, big), smoothstep(0.06, 0.36, big), uMacroParams.z);
+    bigMask = mix(bigMask, smoothstep(0.15, 0.44, big), clamp(0.75 * ovBoost, 0.0, 0.92));
     // Keep shape continuous; the radial window belongs to optical density below.
     gLocalScale = mix(1.0, bigMask, mix(0.80, 0.38, uMacroParams.z));
     vec3 pf = vec3(pXZ.x * fs + uField.y, uLocal.x + (y - uLocal.x) * fs, pXZ.y * fs + uField.z);
     if(unified || overhead) { sFieldA = uSunW * fs; sFieldB = sFieldA; wB = 0.0; muA = dot(dir,uSunW); }
-    float edgeF = edge * fs * (1.0 + uTune.w * 2.0);
+    float edgeF = edge * fs * (1.0 + uTune.w * 2.0) * mix(1.0, 1.28, clamp(0.75 * ovBoost, 0.0, 1.0));
     float hf;
     float d = localSDF(pf, fp * fs, fine, edgeF, hf);
     // Fade extinction directly: coalesced cells can stay dense at tiny radii.
-    float dens = clamp(-d / edgeF, 0.0, 1.0) * wr * uTuneExtra.x * (1.0 - uTune.w * smoothstep(slabTop - 500.0, slabTop, y));
+    float dens = clamp(-d / edgeF, 0.0, 1.0) * wr * mix(1.0, 1.28, clamp(0.75 * ovBoost, 0.0, 1.0)) * uTuneExtra.x * (1.0 - uTune.w * smoothstep(slabTop - 500.0, slabTop, y));
     if (dens > 0.003) {
       float ds = unified ? 2.0*(nextT-t) : clamp(edge * 0.7 + run * 0.2, 18.0 / fs, 420.0 / fs);
       if (uFix.z > 0.5 && !unified) ds = min(ds, max(0.0,tOut-t));
@@ -1339,6 +1345,7 @@ void main() {
 }`;
 var CIRRUS_FRAGMENT = `#version 300 es
 ${FIELD}
+uniform float uOverheadSpread;
 uniform vec3 uV5;
 uniform vec4 uCirrus;
 
@@ -1365,11 +1372,16 @@ void main() {
   float a = smoothstep(mix(0.55, 0.44, clamp(cBoost - 1.0, 0.0, 1.0)), 0.82, strands)
           * smoothstep(mix(0.44, 0.30, clamp(cBoost - 1.0, 0.0, 1.0)), 0.62, field) * uCirrus.x * cBoost;
   if(organic) {
-    float cluster=textureLod(uNoise,vec3(X*0.5+uSeedOffset.x,0.37,r/18000.0+uSeedOffset.z),1.0).b;
+    vec2 mw = vec2(
+      textureLod(uNoise, vec3(X * 0.22, 0.11, r / 26000.0), 1.0).b,
+      textureLod(uNoise, vec3(X * 0.31 + 4.7, 0.67, r / 23000.0 + 2.3), 1.0).b
+    ) - 0.5;
+    float cluster = textureLod(uNoise, vec3(X * 0.5 + mw.x * 0.95 + uSeedOffset.x, 0.37, r / 18000.0 + mw.y * 0.95 + uSeedOffset.z), 1.0).b;
+    field = textureLod(uNoise, vec3(X + mw.x * 0.7 + 0.3 + uSeedOffset.x * 0.7, 0.41, r / 60000.0 + mw.y * 0.7 + uSeedOffset.z * 0.7), 2.0).b;
     float sparse=uV5.z;
     a=smoothstep(mix(0.48,0.70,sparse),0.88,strands)
       *smoothstep(mix(0.40,0.64,sparse),0.82,field)
-      *smoothstep(0.30,0.64,cluster)*uCirrus.x*0.85*uV5.y;
+      *smoothstep(0.22,0.76,cluster)*uCirrus.x*0.85*uV5.y;
   }
   a = clamp(a * smoothstep(0.025, 0.16, sy), 0.0, 0.86) * uAlphaScale * topFade();
   outColor = vec4(0.30, 0.88, 0.45, 1.0) * a;
@@ -4135,6 +4147,8 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
     const v4 = gl.getUniformLocation(program, "uV4");
     if (v4) gl.uniform2f(v4, on && t.horizonDissolve ? 1 : 0, on && t.overcastSculpt ? 1 : 0);
+    const spread = gl.getUniformLocation(program, "uOverheadSpread");
+    if (spread) gl.uniform1f(spread, on ? (t.overheadSpread || 0) : 0);
     const v5 = gl.getUniformLocation(program, "uV5");
     if (v5) gl.uniform3f(v5, on && t.unifiedCloudFbo ? 1 : 0, on && t.cirrusRefactor ? t.cirrusAmount : 0, on && t.cirrusRefactor ? t.cirrusSparsity : 0);
     const u = gl.getUniformLocation(program, "uFix");
