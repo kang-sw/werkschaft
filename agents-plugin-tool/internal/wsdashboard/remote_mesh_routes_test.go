@@ -46,6 +46,7 @@ func TestRemoteMeshRoutes(t *testing.T) {
 func TestRemoteMeshErrors(t *testing.T) {
 	for code, status := range map[string]int{"not_member": 409, "not_approver": 403, "stale_pause": 409, "relay_unavailable": 502} {
 		w := httptest.NewRecorder()
+		w.Header().Set("Cache-Control", "no-store")
 		remoteMeshError(w, fmt.Errorf("wrapped: %w", &account.Error{Code: code}))
 		remoteError(t, w, status, code)
 	}
