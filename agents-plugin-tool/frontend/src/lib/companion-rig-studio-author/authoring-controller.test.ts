@@ -163,8 +163,8 @@ test("Auto-Key bone gesture coalesces multiple pointer updates into the caller's
   assert.equal(f.counters().installs, 1);
   assert.equal(f.controller.getDraftPoseState().dirty, false);
   assert.equal(f.controller.getDraftPoseState().auto_key, true);
-  const head = readKeyframes(f.get().clip!).find(frame => frame.atS === 0)!.steps.find(step => step[0] === "bone");
-  assert.equal(head?.[2], 90);
+  const head = readKeyframes(f.get().clip!).find(frame => frame.atS === 0)!.steps.find(step => step[0] === "pose");
+  assert.equal((head?.[1] as HumanoidPose).head?.[0], 90);
   f.undo(); assert.equal(JSON.stringify(f.get().clip), before);
 });
 
@@ -330,7 +330,8 @@ test("workspace remembers an OFF partial loop through a Key mutation and classic
   const partial: ClipV2Document = { ...original.clip!, loop: [.5, 1.5] };
   original.v2Asset = recompileStudioAsset(original.v2Asset!, partial);
   original.clip = original.v2Asset.document;
-  f.S.stage!.getHumanoidPose = () => ({ head: [10, 20, 30] });
+  f.S.stage!.getSelectedAuthorBone = () => "head";
+  f.S.stage!.getAuthorBoneEdit = () => ({ bone: "head", rotation: [10, 20, 30] });
   f.workspace.toggleLoop!();
   assert.equal(f.get().clip!.loop, false);
   f.workspace.commitDraftPose!();
@@ -393,16 +394,16 @@ test("repeated hips bone-drag updates replace spatial cues and commit exactly on
     assert.equal(f.controller.boneMove(), true);
     const steps = readKeyframes(f.controller.getDocument()!).find(frame => frame.atS === 0)!.steps;
     assert.equal(steps.filter(step => step[0] === "hips").length, 1);
-    assert.equal(steps.filter(step => step[0] === "bone" && step[1] === "hips").length, 1);
+    assert.equal(steps.filter(step => step[0] === "pose" && (step[1] as HumanoidPose).hips).length, 1);
     engine.validateClipV2(JSON.stringify(f.controller.getDocument()));
     assert.equal(JSON.stringify(f.get().clip), before, "pointer previews leave committed bytes intact");
   }
   f.controller.endEdit(); f.controller.boneDrag(false); f.history.commitTx();
   const steps = readKeyframes(f.get().clip!).find(frame => frame.atS === 0)!.steps;
   assert.equal(steps.filter(step => step[0] === "hips").length, 1);
-  assert.equal(steps.filter(step => step[0] === "bone").length, 1);
+  assert.equal(steps.filter(step => step[0] === "pose").length, 1);
   assert.deepEqual(json(steps.find(step => step[0] === "hips")), ["hips", [.3, .2, .3], { dur: 0 }]);
-  assert.deepEqual(json(steps.find(step => step[0] === "bone")), ["bone", "hips", 30, 20, 30, { dur: 0 }]);
+  assert.deepEqual(json((steps.find(step => step[0] === "pose")![1] as HumanoidPose).hips), [30, 20, 30]);
   engine.validateClipV2(JSON.stringify(f.get().clip));
   assert.equal(f.history.getDebugState().undoCount, 1);
   assert.equal(f.counters().installs, 1);
@@ -444,14 +445,12 @@ test("pose copy/paste, mirror and selected/full reset preserve normalized hips v
   f.pose(mirrored); hips = [-.2, .3, .4];
   f.actions.selectBone("head"); action("reset");
   assert.deepEqual(offset(), [-.2, .3, .4], "resetting a non-hips bone preserves translation");
-  assert.deepEqual(json(steps().find(step => step[0] === "bone" && step[1] === "head")),
-    ["bone", "head", 0, 0, 0, { dur: 0 }]);
+  assert.deepEqual(json((steps().find(step => step[0] === "pose")![1] as HumanoidPose).head), [0, 0, 0]);
   const remainingPose = steps().find(step => step[0] === "pose")![1] as HumanoidPose;
   assert.deepEqual(remainingPose.hips, [5, -6, -7], "non-hips reset preserves other rotations");
   f.actions.selectBone("hips"); action("reset");
   assert.deepEqual(offset(), [0, 0, 0], "selected hips reset clears translation");
-  assert.deepEqual(json(steps().find(step => step[0] === "bone" && step[1] === "hips")),
-    ["bone", "hips", 0, 0, 0, { dur: 0 }]);
+  assert.deepEqual(json((steps().find(step => step[0] === "pose")![1] as HumanoidPose).hips), [0, 0, 0]);
   f.pose(copiedPose); hips = [.5, .6, .7]; f.actions.selectBone(null);
   action("reset");
   assert.deepEqual(offset(), [0, 0, 0], "full reset clears translation");

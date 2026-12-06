@@ -284,7 +284,7 @@ test("Key after undo to a null overlay clears draft redo and preserves the keyed
   const keyed = structuredClone(f.get().clip!);
   const atIndex = keyed.steps.findIndex(step => step[0] === "at" && step[1] === .5);
   assert.ok(atIndex >= 0);
-  assert.deepEqual(keyed.steps[atIndex + 1], ["pose", { head: [10, 20, 30] }, { dur: 0 }]);
+  assert.deepEqual(keyed.steps[atIndex + 1], ["bone", "head", 15, 20, 30, { dur: 0 }]);
   assert.equal(c.redoDraft(), false);
   c.sync();
   assert.deepEqual(json(c.getDocument()), json(keyed));
