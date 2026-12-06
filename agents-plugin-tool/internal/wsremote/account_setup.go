@@ -82,7 +82,7 @@ func (m *AccountManager) Bootstrap(ctx context.Context, relayURL, bootstrapToken
 			return err
 		}
 		a = accountStored{State: "unclaimed", AccountID: e.AccountID, RootPub: base64.RawURLEncoding.EncodeToString(pub),
-			RelayURL: relayURL, Enrollment: &e, ApproverPrivate: priv, RootPrivate: root, BootstrapToken: bootstrapToken, BootstrapInstalled: a.BootstrapInstalled && a.BootstrapToken == bootstrapToken, Head: account.Head{Hash: account.ZeroHash}}
+			RelayURL: relayURL, HostToken: token, Enrollment: &e, ApproverPrivate: priv, RootPrivate: root, BootstrapToken: bootstrapToken, BootstrapInstalled: a.BootstrapInstalled && a.BootstrapToken == bootstrapToken, Head: account.Head{Hash: account.ZeroHash}}
 		c := m.opts.Store.ServeConfig()
 		c.PendingHostToken = token
 		if err = m.save(a, &c); err != nil {
@@ -188,7 +188,7 @@ func (m *AccountManager) enrollLocked(ctx context.Context, relayURL, hostLabel s
 		return err
 	}
 	a = accountStored{State: "enrolling", AccountID: h.AccountID, RelayURL: relayURL, Enrollment: &e,
-		EnrollmentID: id, ApproverPrivate: priv, ExpiresAt: m.opts.Now().Add(10 * time.Minute)}
+		HostToken: token, EnrollmentID: id, ApproverPrivate: priv, ExpiresAt: m.opts.Now().Add(10 * time.Minute)}
 	cfg := m.opts.Store.ServeConfig()
 	cfg.PendingHostToken = token
 	// Persist before the request; identical retry has the same enrollment ID.
@@ -270,10 +270,7 @@ func (m *AccountManager) syncRosterLocked(ctx context.Context) error {
 		return &account.Error{Code: "not_member"}
 	}
 	cfg := m.opts.Store.ServeConfig()
-	token := cfg.HostToken
-	if a.State != "member" {
-		token = cfg.PendingHostToken
-	}
+	token := a.HostToken
 	c, err := m.client(a, token)
 	if err != nil {
 		return err
@@ -339,7 +336,11 @@ func (m *AccountManager) syncRosterLocked(ctx context.Context) error {
 		cfg.TransportKind = TransportDirectRelayWS
 		cfg.RelayURL = a.RelayURL
 		cfg.HostID = host.HostID
-		cfg.HostToken = cfg.PendingHostToken
+		cfg.HostToken = a.HostToken
+		cfg.PendingHostToken = ""
+	}
+	if wasMember && a.HostToken != "" {
+		cfg.TransportKind, cfg.RelayURL, cfg.HostToken = TransportDirectRelayWS, a.RelayURL, a.HostToken
 		cfg.PendingHostToken = ""
 	}
 	a.OwnCertID = ownAccountCert(r, accountPublic(a.ApproverPrivate))

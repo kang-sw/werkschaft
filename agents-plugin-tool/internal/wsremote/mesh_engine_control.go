@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsmailbox"
-	"github.com/kang-sw/devenv/internal/wswake"
-
 	account "github.com/kang-sw/devenv/internal/wsremoteaccount"
 )
 
@@ -202,11 +199,7 @@ func (e *MeshEngine) postNotice(session, text string) {
 	notice := e.notice
 	if notice == nil {
 		notice = func(id, text string) error {
-			if err := (wsmailbox.Paths{}).Store().PostSystem(id, "remote-mesh", text, e.bridge.opts.Now()); err != nil {
-				return err
-			}
-			wswake.Mailbox.Wake()
-			return nil
+			return PostMeshNotice(id, text, e.bridge.opts.Now())
 		}
 	}
 	if err := notice(session, text); err != nil {

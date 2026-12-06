@@ -2730,7 +2730,7 @@
   "js.remote.text.메시로 연결된 다른 서버가 없습니다": "No hay otros servidores conectados mediante la malla",
   "js.remote.text.연결된 서버": "Servidores conectados",
   "js.remote.text.루프 차단기로 멈춘 세션 쌍": "Pares de sesiones detenidos por el cortacircuitos de bucles",
-  "js.remote.text.루프 차단기는 빠르게 반복되는 루프만 감지합니다. 느리고 다양한 대화는 계정 전체 일시정지로 멈추세요.": "El detector de bucles solo detecta bucles rápidos y repetitivos. Detén los intercambios lentos y variados con el botón de pausa de toda la cuenta.",
+  "js.remote.text.루프 차단기는 빠르게 반복되는 루프만 감지합니다. 느리고 다양한 대화는 계정 전체 일시정지로 멈추세요.": "El cortacircuitos de bucles solo detiene bucles rápidos y repetitivos. Detén los intercambios lentos y variados con el botón de pausa de toda la cuenta.",
   "js.remote.text.차단 중인 세션 쌍이 없습니다": "No hay pares de sesiones bloqueados",
   "js.remote.text.모두 해제": "Restablecer todos",
   "js.remote.text.차단 해제": "Restablecer",

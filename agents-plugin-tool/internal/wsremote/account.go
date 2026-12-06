@@ -147,7 +147,7 @@ func (m *AccountManager) memberClient() (*AccountClient, error) {
 	if a.State != "member" || m.roster == nil {
 		return nil, &account.Error{Code: "not_member"}
 	}
-	return m.client(a, m.opts.Store.ServeConfig().HostToken)
+	return m.client(a, a.HostToken)
 }
 func (m *AccountManager) connect(ctx context.Context) error {
 	if m.opts.OnConnect != nil {
