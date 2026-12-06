@@ -83,7 +83,7 @@
       if (!obj || !boneContext || !opts.onCameraPivot) return false;
       obj.updateWorldMatrix?.(true, false);
       const p = obj.getWorldPosition(new boneContext.THREE.Vector3());
-      opts.onCameraPivot([p.x, p.y, p.z]);
+      opts.onCameraPivot([p.x, p.y, p.z], "focus");
       return true;
     }
 
@@ -447,6 +447,7 @@
     }
 
     function onCanvasPointerCancel() {
+      if (gizmoDragging) transform.pointerUp({ button: 0 });
       altPivotPress = null;
       restoreAltInputGuard();
     }
@@ -577,11 +578,7 @@
       gizmos.pointer = new THREE.Vector2();
       scene.add(gizmos.group);
 
-      canvas.addEventListener("pointerdown", onCanvasPointerDown);
-      canvas.addEventListener("pointermove", onCanvasPointerMove);
-      canvas.addEventListener("pointerleave", onCanvasPointerLeave);
-      canvas.addEventListener("pointerup", onCanvasPointerUp);
-      canvas.addEventListener("pointercancel", onCanvasPointerCancel);
+      listenCanvas(canvas, true);
       boundDoc?.addEventListener?.("pointerdown", onDocPointerDownCapture, true);
       boundDoc?.addEventListener?.("pointerup", onDocPointerEnd);
       boundDoc?.addEventListener?.("pointercancel", onDocPointerEnd);
@@ -605,14 +602,31 @@
         y: rect.top + (1 - point.y) * rect.height / 2 };
     }
 
+    function listenCanvas(element, on) {
+      const method = on ? "addEventListener" : "removeEventListener";
+      for (const [type, fn] of [
+        ["pointerdown", onCanvasPointerDown], ["pointermove", onCanvasPointerMove],
+        ["pointerleave", onCanvasPointerLeave], ["pointerup", onCanvasPointerUp],
+        ["pointercancel", onCanvasPointerCancel]
+      ]) element?.[method](type, fn);
+    }
+
+    function setViewport(camera, element) {
+      if (!transform || gizmoDragging || element === boundCanvas && camera === boundCamera) return;
+      restoreAltInputGuard();
+      listenCanvas(boundCanvas, false);
+      transform.disconnect();
+      boundCamera = camera; boundCanvas = element;
+      transform.camera = camera;
+      transform.connect(element);
+      transform.axis = null;
+      listenCanvas(element, true);
+    }
+
     function dispose() {
       altPivotPress = null;
       restoreAltInputGuard();
-      boundCanvas?.removeEventListener("pointerdown", onCanvasPointerDown);
-      boundCanvas?.removeEventListener("pointermove", onCanvasPointerMove);
-      boundCanvas?.removeEventListener("pointerleave", onCanvasPointerLeave);
-      boundCanvas?.removeEventListener("pointerup", onCanvasPointerUp);
-      boundCanvas?.removeEventListener("pointercancel", onCanvasPointerCancel);
+      listenCanvas(boundCanvas, false);
       boundDoc?.removeEventListener?.("pointerdown", onDocPointerDownCapture, true);
       boundDoc?.removeEventListener?.("pointerup", onDocPointerEnd);
       boundDoc?.removeEventListener?.("pointercancel", onDocPointerEnd);
@@ -624,6 +638,11 @@
 
     return {
       init,
+      setViewport,
+      setRenderCamera(camera) {
+        if (transform) transform.camera = camera;
+        tcRoot?.updateMatrixWorld(true);
+      },
       syncGizmoPositions,
       syncGizmoAttachment,
       setAuthorGizmo,

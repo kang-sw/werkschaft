@@ -135,6 +135,7 @@ test("rigStudioStage hides legacy handles and attaches/drags prop gizmo only for
 
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-preview.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-gizmos.js"), "utf8"), context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), context);
   const canvasNode = {
     addEventListener(ev, fn) { (canvasListeners[ev] ||= []).push(fn); },

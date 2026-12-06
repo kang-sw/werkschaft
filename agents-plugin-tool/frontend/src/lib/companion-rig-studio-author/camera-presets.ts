@@ -9,7 +9,7 @@ export interface HumanoidFramingPoints {
   min?: StudioPoint;
   max?: StudioPoint;
 }
-export interface CameraView { preset?: string; position: StudioPoint; target: StudioPoint }
+export interface CameraView { preset?: string; position: StudioPoint; target: StudioPoint; region?: StudioPoint }
 export interface CameraState extends CameraView { preset: string }
 
 const valid = (p: StudioPoint | undefined): p is StudioPoint => !!p && p.length === 3 && p.every(Number.isFinite);
@@ -55,5 +55,5 @@ export function cameraPresetView(preset: CameraPreset, points: HumanoidFramingPo
   // Reserve the toolbar's screen band by shifting the fitted subject down,
   // keeping camera and target parallel to the original front view.
   target = [target[0], target[1] + (distance - depth / 2) * tangent * inset, target[2]];
-  return { preset, target, position: [target[0], target[1], target[2] + distance] };
+  return { preset, target, region: [width, span, depth], position: [target[0], target[1], target[2] + distance] };
 }

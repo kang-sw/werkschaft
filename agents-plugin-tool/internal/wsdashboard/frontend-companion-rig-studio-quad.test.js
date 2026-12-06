@@ -1,0 +1,215 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+class Element {
+  constructor(doc) {
+    this.ownerDocument = doc; this.style = {}; this.dataset = {};
+    this.children = []; this.attributes = {}; this.listeners = new Map();
+    this.clientWidth = 640; this.clientHeight = 480;
+  }
+  addEventListener(type, fn, options) {
+    const list = this.listeners.get(type) || [];
+    list.push({ fn, capture: typeof options === "boolean" ? options : !!options?.capture });
+    this.listeners.set(type, list);
+  }
+  removeEventListener(type, fn) {
+    this.listeners.set(type, (this.listeners.get(type) || []).filter(l => l.fn !== fn));
+  }
+  emit(type, event = {}, capture) {
+    event = { type, preventDefault() {}, stopPropagation() {}, ...event };
+    for (const l of [...(this.listeners.get(type) || [])]) if (capture === undefined || l.capture === capture) l.fn(event);
+  }
+  appendChild(el) { this.children.push(el); el.parent = this; return el; }
+  setAttribute(k, v) { this.attributes[k] = String(v); }
+  getAttribute(k) { return this.attributes[k]; }
+  contains(el) { return el === this || this.children.some(c => c.contains(el)); }
+  getBoundingClientRect() {
+    return { left: +(this.style.left || "0").replace("px", ""), top: +(this.style.top || "0").replace("px", ""),
+      width: +(this.style.width || "640").replace("px", ""), height: +(this.style.height || "480").replace("px", "") };
+  }
+  getRootNode() { return this.ownerDocument; }
+  setPointerCapture(id) { this.captured = id; }
+  releasePointerCapture() { this.captured = null; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(e => e !== this); }
+}
+
+async function fixture() {
+  const runtime = await import("./assets/companion-rig-studio-runtime.mjs");
+  const { THREE, OrbitControls, TransformControls } = runtime;
+  const doc = new Element(null);
+  doc.ownerDocument = doc;
+  doc.createElement = () => new Element(doc);
+  doc.createElementNS = () => new Element(doc);
+  doc.getElementById = () => ({ dataset: { labelTop: "Top", labelPerspective: "Perspective",
+    labelFront: "Front", labelRight: "Right", labelActive: "Active pane" } });
+  const canvas = new Element(doc), viewportEl = new Element(doc), svg = new Element(doc);
+  const camera = new THREE.PerspectiveCamera(26, 4 / 3, .05, 30);
+  camera.position.set(.2, 1.2, 2.5);
+  const orbit = new OrbitControls(camera, canvas); orbit.target.set(.1, 1.1, .1); orbit.update();
+  const C = { rigStudioPreview: { syncLegacyGizmoPositions() {} } };
+  const context = vm.createContext({ window: { WsCompanion: C }, document: doc, performance: { now: () => 0 } });
+  for (const name of ["pip", "stage-gizmos", "stage-quad"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-" + name + ".js"), "utf8"), context);
+  }
+  let quad, currentTc, renderRequests = 0;
+  const gizmos = C.rigStudioStageGizmos.createController({
+    getVrm: () => null, getProps: () => null, getRuntime: () => runtime, isPlaying: () => false,
+    isInLoop: () => false, markActive() {}, requestRender() {}
+  });
+  quad = C.rigStudioQuad.createController({
+    ...runtime, camera, orbit, canvas, viewportEl, overlaySvg: svg,
+    gizmos, isInLoop: () => true, requestRender: () => renderRequests++,
+    getFraming: () => ({ centerX: .3, headZ: .1, targetY: 1.2, bustSpan: .27, cameraZ: 2.2, fov: 26 })
+  });
+  class CountingTransform extends TransformControls { constructor(...a) { super(...a); currentTc = this; } }
+  const scene = new THREE.Scene();
+  gizmos.init({ THREE, TransformControls: CountingTransform, camera, canvas, scene, disposables: [],
+    getOrbit: () => quad.orbit() });
+  quad.resize(640, 480);
+  const debug = () => JSON.parse(JSON.stringify(quad.debug()));
+  const elements = () => viewportEl.children[0].children;
+  const event = (id, pointerId = 1) => ({ target: elements().find(e => e.dataset.quadPane === id), pointerId, button: 0 });
+  return { quad, gizmos, scene, camera, orbit, svg, doc, debug, elements, event,
+    tc: () => currentTc, requests: () => renderRequests,
+    dispose() { quad.dispose(); gizmos.dispose(); orbit.dispose(); } };
+}
+const near = (a, b) => { a.forEach((n, i) => assert.ok(Math.abs(n - b[i]) < 1e-8, JSON.stringify([a, b]))); };
+
+test("real bundled controls: four pane geometry, fixed world axes, one transform owner and exact single restoration", async () => {
+  const f = await fixture();
+  try {
+    const initial = JSON.parse(JSON.stringify(f.quad.state()));
+    f.quad.setEnabled(true);
+    const d = f.debug();
+    assert.deepEqual(d.panes.map(p => p.id), ["top", "perspective", "front", "right"]);
+    for (const p of d.panes) assert.deepEqual([p.rect.w, p.rect.h], [320, 240]);
+    assert.deepEqual(d.panes.map(p => p.rotate), [false, true, false, false]);
+    for (const p of d.panes.filter(p => p.id !== "perspective")) {
+      const dir = p.position.map((v, i) => v - p.target[i]), length = Math.hypot(...dir);
+      near(dir.map(v => v / length), p.id === "top" ? [0, 1, 0] : p.id === "front" ? [0, 0, 1] : [1, 0, 0]);
+      assert.deepEqual(p.up, p.id === "top" ? [0, 0, -1] : [0, 1, 0]);
+    }
+    const tc = f.tc();
+    for (const id of ["front", "right", "top", "perspective"]) {
+      const event = f.event(id);
+      f.doc.emit("pointermove", event, true);
+      assert.equal(f.debug().active, id);
+      assert.equal(f.tc(), tc, "no duplicate TransformControls");
+      assert.equal(tc.domElement, event.target);
+      assert.equal(tc.camera, f.quad.orbit().object);
+      assert.equal(event.target.getAttribute("aria-current"), "true");
+      assert.match(event.target.getAttribute("aria-label"), /Active pane/);
+    }
+    f.quad.view({ preset: "face", target: [1, 2, 3], position: [1, 2, 5], region: [.3, .4, .2] });
+    assert.equal(f.quad.state().preset, "face");
+    f.quad.reset();
+    f.quad.setEnabled(false);
+    assert.deepEqual(JSON.parse(JSON.stringify(f.quad.state())), initial);
+    assert.equal(tc.domElement.ownerDocument, f.doc);
+    assert.equal(tc.camera, f.camera);
+    assert.equal(f.orbit.enabled, true);
+  } finally { f.dispose(); }
+});
+
+test("pointer capture locks pane and orbit for crossing drags; cancel releases binding", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true);
+    f.doc.emit("pointerdown", f.event("front", 7), true);
+    const startOrbit = f.quad.orbit();
+    assert.equal(f.debug().locked, true);
+    assert.equal(f.event("front").target.captured, 7);
+    f.doc.emit("pointermove", f.event("right", 7), true);
+    assert.equal(f.debug().active, "front");
+    assert.equal(f.quad.orbit(), startOrbit);
+    assert.equal(f.quad.setEnabled(false), true, "toggle cannot tear down an active gesture");
+    f.doc.emit("pointerup", f.event("right", 8), false);
+    assert.equal(f.debug().locked, true);
+    f.doc.emit("pointercancel", f.event("front", 7), false);
+    assert.equal(f.debug().locked, false);
+    f.doc.emit("pointermove", f.event("right"), true);
+    assert.equal(f.debug().active, "right");
+    f.tc().dispatchEvent({ type: "dragging-changed", value: true });
+    assert.equal(f.quad.orbit().enabled, false, "gizmo disables the active pane orbit");
+    f.tc().dispatchEvent({ type: "dragging-changed", value: false });
+    assert.equal(f.quad.orbit().enabled, true);
+  } finally { f.dispose(); }
+});
+
+test("four scissor passes restore active transform camera and reassert capture-mutated renderer state", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true); f.quad.resize(801, 501);
+    f.doc.emit("pointermove", f.event("top"), true);
+    const calls = [];
+    const renderer = Object.fromEntries(["setScissorTest", "setViewport", "setScissor", "render"].map(name =>
+      [name, (...a) => calls.push([name, ...a])]));
+    f.quad.render(renderer, f.scene);
+    assert.deepEqual(calls.filter(c => c[0] === "setViewport").map(c => c.slice(1)), [
+      [0, 251, 400, 250], [400, 251, 401, 250], [0, 0, 400, 251], [400, 0, 401, 251]
+    ]);
+    assert.equal(calls.filter(c => c[0] === "render").length, 4);
+    assert.equal(f.tc().camera, f.quad.orbit().object);
+    calls.length = 0;
+    renderer.setScissorTest(false); renderer.setViewport(99, 99, 99, 99);
+    calls.length = 0;
+    f.quad.render(renderer, f.scene);
+    assert.deepEqual(calls[0], ["setScissorTest", true]);
+    assert.equal(calls.filter(c => c[0] === "setScissor").length, 4);
+    f.quad.setEnabled(false); calls.length = 0;
+    f.quad.render(renderer, f.scene);
+    assert.deepEqual(calls[0], ["setScissorTest", false]);
+    assert.deepEqual(calls[1], ["setViewport", 0, 0, 801, 501]);
+  } finally { f.dispose(); }
+});
+
+test("preset regions fit orthographic axes, focus targets all panes, pivot only active; model reset refreshes saved pose", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true);
+    f.quad.view({ preset: "full", target: [0, 1, 0], position: [0, 1, 4], region: [2, 3, .5] });
+    const fitted = f.debug();
+    for (const p of fitted.panes) assert.deepEqual(p.target, [0, 1, 0]);
+    const top = fitted.panes[0], front = fitted.panes[2], right = fitted.panes[3];
+    assert.equal(front.span, 3 * 1.18);
+    assert.equal(right.span, 3 * 1.18);
+    assert.equal(top.span, 1.5 * 1.18);
+    f.doc.emit("pointermove", f.event("right"), true);
+    f.quad.pivot([1, 2, 3]); f.quad.tick(200);
+    const pivoted = f.debug();
+    assert.deepEqual(pivoted.panes[3].target, [1, 2, 3]);
+    assert.deepEqual(pivoted.panes[0].target, fitted.panes[0].target);
+    f.quad.pivot([2, 3, 4], "focus"); f.quad.tick(200);
+    for (const p of f.debug().panes) assert.deepEqual(p.target, [2, 3, 4]);
+    f.quad.reset(true);
+    const reset = f.debug();
+    for (const p of reset.panes) assert.deepEqual(p.target, reset.panes[0].target);
+    f.quad.setEnabled(false);
+    assert.equal(f.quad.state().preset, "reset");
+    assert.notDeepEqual(JSON.parse(JSON.stringify(f.quad.state().target)), [.1, 1.1, .1]);
+    assert.equal(f.quad.busy(), false);
+  } finally { f.dispose(); }
+});
+
+test("orthographic wheel zoom changes frustum zoom and settles the demand render gate; overlays clip per pane", async () => {
+  const f = await fixture();
+  try {
+    f.quad.setEnabled(true);
+    const event = f.event("front");
+    f.doc.emit("wheel", event, true);
+    event.target.emit("wheel", { deltaY: -100, deltaMode: 0, clientX: 200, clientY: 300 });
+    assert.ok(f.debug().panes[2].zoom > 1);
+    for (let i = 0; i < 200 && f.quad.busy(); i++) f.quad.tick(i * 16);
+    assert.equal(f.quad.busy(), false);
+    f.quad.drawOverlay("dark", f.camera.position.clone(), [{ slot: "hand_l", space: "world", from: [0, 1, 0], to: [.1, 1, 0] }]);
+    assert.equal(f.svg.children.length, 4);
+    for (const svg of f.svg.children) {
+      assert.equal(svg.style.overflow, "hidden");
+      assert.equal(svg.getAttribute("width"), "320");
+      assert.equal(svg.getAttribute("height"), "240");
+    }
+  } finally { f.dispose(); }
+});

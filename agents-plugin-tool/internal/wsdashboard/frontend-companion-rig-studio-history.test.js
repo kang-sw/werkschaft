@@ -243,7 +243,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
       PerspectiveCamera: class extends Object3D { constructor() { super(); this.fov = 26; this.aspect = 1; } updateProjectionMatrix() {} },
       WebGLRenderer: class {
         constructor(o) { webglOpts = o; this.shadowMap = {}; }
-        setClearColor() {} setPixelRatio() {} setSize() {} render() {} dispose() {}
+        setClearColor() {} setPixelRatio() {} setSize() {} setScissorTest() {} setScissor() {} setViewport() {} render() {} dispose() {}
       },
       OctahedronGeometry: class { dispose() {} }, BoxGeometry: class { dispose() {} }, SphereGeometry: class { dispose() {} },
       MeshBasicMaterial: class { dispose() {} },
@@ -343,6 +343,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
     context,
     { filename: "dashboard-companion-rig-studio-stage-gizmos.js" }
   );
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage-quad.js"), "utf8"), context);
   vm.runInContext(
     fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"),
     context,
