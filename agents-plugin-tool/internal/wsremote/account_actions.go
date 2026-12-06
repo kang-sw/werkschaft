@@ -124,7 +124,9 @@ func (m *AccountManager) Affected(key, mode string, sinceLogSeq uint64) []Accoun
 	out := []AccountSubjectView{}
 	if m.roster != nil {
 		for _, s := range m.roster.Affected(key, mode, sinceLogSeq) {
-			out = append(out, accountSubjectView(s))
+			view := accountSubjectView(s)
+			view.LastAppendedSeq = m.roster.LastAppendedSeq(s.Ed25519Pub)
+			out = append(out, view)
 		}
 	}
 	return out
@@ -239,6 +241,9 @@ func (m *AccountManager) Leave(ctx context.Context, force bool) (result AccountL
 		return result, err
 	}
 	m.historyErr = nil
+	if err = m.opts.Store.endRelayMove(); err != nil {
+		return result, err
+	}
 	if err = m.connect(ctx); err != nil {
 		return result, err
 	}

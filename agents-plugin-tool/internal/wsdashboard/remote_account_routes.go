@@ -12,7 +12,7 @@ import (
 // Only protocol codes with a public meaning may cross the dashboard boundary.
 func remoteAccountCode(code string) string {
 	switch code {
-	case "invalid_record", "unauthorized", "stale_request", "replayed_request", "unknown_issuer", "invalid_signature", "issuer_invalid", "unknown_subject", "account_mismatch", "revoked_subject", "subject_conflict", "token_conflict", "head_mismatch", "unclaimed", "already_claimed", "rate_limited", "unconfigured", "store_error", "invalid_body", "unknown_device", "host_mismatch", "slot_exists", "enrollment_expired", "sas_mismatch", "v2_required", "finish_setup_needed", "not_member", "subject_active", "not_approver":
+	case "invalid_record", "unauthorized", "stale_request", "replayed_request", "unknown_issuer", "invalid_signature", "issuer_invalid", "unknown_subject", "account_mismatch", "revoked_subject", "subject_conflict", "token_conflict", "head_mismatch", "unclaimed", "already_claimed", "rate_limited", "unconfigured", "store_error", "invalid_body", "unknown_device", "host_mismatch", "slot_exists", "enrollment_expired", "sas_mismatch", "v2_required", "finish_setup_needed", "not_member", "subject_active", "not_approver", "move_not_available":
 		return code
 	}
 	return "account_failed"
@@ -49,7 +49,7 @@ func remoteAccountTypedError(w http.ResponseWriter, err error) bool {
 			status = 403
 		case "unknown_subject":
 			status = 404
-		case "subject_active", "not_member", "account_mismatch", "revoked_subject", "subject_conflict", "token_conflict", "head_mismatch", "unclaimed", "already_claimed", "slot_exists", "enrollment_expired", "finish_setup_needed":
+		case "subject_active", "not_member", "account_mismatch", "revoked_subject", "subject_conflict", "token_conflict", "head_mismatch", "unclaimed", "already_claimed", "slot_exists", "enrollment_expired", "finish_setup_needed", "move_not_available":
 			status = 409
 		}
 	default:
@@ -102,7 +102,7 @@ func (d *Daemon) handleRemoteAccount(w http.ResponseWriter, r *http.Request, b *
 	switch path {
 	case "status", "enrollments":
 		method = http.MethodGet
-	case "deploy", "finish-setup", "join", "approve", "revoke", "affected", "sync", "leave", "delete-shared-worker", "recertify":
+	case "deploy", "finish-setup", "join", "approve", "revoke", "affected", "sync", "leave", "delete-shared-worker", "recertify", "move", "legacy-relay/delete":
 	default:
 		remoteChatError(w, 404, "not_found", "unknown account route")
 		return
@@ -120,6 +120,9 @@ func (d *Daemon) handleRemoteAccount(w http.ResponseWriter, r *http.Request, b *
 			wsremote.AccountStatus
 			SharedDeploy wsremote.CFDeployStatus `json:"shared_deploy"`
 		}{m.Status(), b.SharedCFDeployStatus()})
+		return
+	case "move", "legacy-relay/delete":
+		d.handleRemoteAccountMove(w, r, b, path)
 		return
 	case "deploy", "finish-setup":
 		var req struct {

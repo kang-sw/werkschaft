@@ -20,25 +20,29 @@ type AccountOptions struct {
 	Sleep          func(context.Context, time.Duration) error
 	OnConnect      func(context.Context, ServeConfig) error
 	OnRevokeDevice func(context.Context, PairedDevice) error
+	OnMigration    func(context.Context) error
 }
 type AccountSubjectView struct {
-	SubjectID  string `json:"subject_id"`
-	Ed25519Pub string `json:"ed25519_pub"`
-	Label      string `json:"label"`
-	Kind       string `json:"kind"`
-	Approver   bool   `json:"approver"`
-	Status     string `json:"status"`
+	SubjectID       string `json:"subject_id"`
+	Ed25519Pub      string `json:"ed25519_pub"`
+	Label           string `json:"label"`
+	Kind            string `json:"kind"`
+	Approver        bool   `json:"approver"`
+	Status          string `json:"status"`
+	LastAppendedSeq uint64 `json:"last_appended_seq"`
 }
 type AccountStatus struct {
-	State        string               `json:"state"`
-	AccountID    string               `json:"account_id"`
-	RelayURL     string               `json:"relay_url"`
-	EnrollmentID string               `json:"enrollment_id,omitempty"`
-	SAS          string               `json:"sas,omitempty"`
-	ExpiresAt    *time.Time           `json:"expires_at,omitempty"`
-	Subjects     []AccountSubjectView `json:"subjects"`
-	AuthLost     bool                 `json:"auth_lost"`
-	LastError    string               `json:"last_error"`
+	State        string                  `json:"state"`
+	AccountID    string                  `json:"account_id"`
+	RelayURL     string                  `json:"relay_url"`
+	EnrollmentID string                  `json:"enrollment_id,omitempty"`
+	SAS          string                  `json:"sas,omitempty"`
+	ExpiresAt    *time.Time              `json:"expires_at,omitempty"`
+	Subjects     []AccountSubjectView    `json:"subjects"`
+	AuthLost     bool                    `json:"auth_lost"`
+	LastError    string                  `json:"last_error"`
+	HeadSeq      uint64                  `json:"head_seq"`
+	Migration    *AccountMigrationStatus `json:"migration,omitempty"`
 }
 type AccountManager struct {
 	op         sync.Mutex
@@ -71,6 +75,7 @@ func (m *AccountManager) Status() AccountStatus {
 	defer m.mu.RUnlock()
 	s := m.status
 	s.Subjects = append([]AccountSubjectView{}, s.Subjects...)
+	s.Migration = m.opts.Store.migrationStatus()
 	if s.ExpiresAt != nil {
 		t := *s.ExpiresAt
 		s.ExpiresAt = &t
@@ -85,7 +90,7 @@ func accountSubjectView(s account.Subject) AccountSubjectView {
 	if s.Revoked {
 		status = "revoked"
 	}
-	return AccountSubjectView{s.SubjectID, s.Ed25519Pub, s.Label, s.Kind, s.Approver, status}
+	return AccountSubjectView{SubjectID: s.SubjectID, Ed25519Pub: s.Ed25519Pub, Label: s.Label, Kind: s.Kind, Approver: s.Approver, Status: status}
 }
 func (m *AccountManager) publish(err error) {
 	a := m.opts.Store.accountState()
@@ -99,8 +104,11 @@ func (m *AccountManager) publish(err error) {
 		}
 	}
 	if m.roster != nil {
+		s.HeadSeq = m.roster.Head().Seq
 		for _, sub := range m.roster.Subjects() {
-			s.Subjects = append(s.Subjects, accountSubjectView(sub))
+			view := accountSubjectView(sub)
+			view.LastAppendedSeq = m.roster.LastAppendedSeq(sub.Ed25519Pub)
+			s.Subjects = append(s.Subjects, view)
 		}
 	}
 	// Refusal is an availability signal. Only verified signed records establish
@@ -156,7 +164,11 @@ func (m *AccountManager) Run(ctx context.Context) {
 	// A persisted member reconciles even if its first network sync is unavailable.
 	m.op.Lock()
 	if m.opts.Store.accountState().State == "member" {
-		m.publish(m.reconcileSlotsLocked(ctx))
+		err := m.reconcileSlotsLocked(ctx)
+		if err == nil {
+			err = m.reconcileMigrationLocked(ctx)
+		}
+		m.publish(err)
 	}
 	m.op.Unlock()
 	for ctx.Err() == nil {

@@ -105,6 +105,7 @@ type Bridge struct {
 	opts                           BridgeOptions
 	local                          *LocalDirectTransport
 	remote                         RemoteTransport
+	migration                      bridgeMigration
 	relay                          *RelayHTTPClient
 	pairing                        *PairingManager
 	deploy                         *CFDeployRunner
@@ -325,7 +326,7 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 		b.pairing.account = b.account
 	}
 	b.mu.Unlock()
-	return nil
+	return b.resetLegacyRemote()
 }
 
 func bridgeNonzeroTime(at, fallback time.Time) time.Time {
@@ -349,6 +350,7 @@ func bridgeWatermarkKey(c ServeConfig) string {
 func (b *Bridge) run() {
 	defer close(b.done)
 	defer func() {
+		b.closeLegacyRemote()
 		if b.remote != nil {
 			_ = b.remote.Close()
 		}
@@ -377,13 +379,20 @@ func (b *Bridge) run() {
 			b.localEvent(ev)
 		case ev, ok := <-frames:
 			if ok {
-				b.remoteEvent(ev)
+				b.accountRemoteEvent(ev)
 			} else {
 				b.mu.Lock()
 				b.remote = nil
 				b.online = map[string]bool{}
 				b.mu.Unlock()
 				b.flights = map[string]bridgeFlight{}
+				b.restoreLegacyOnline()
+			}
+		case ev, ok := <-b.legacyFrames():
+			if ok {
+				b.legacyRemoteEvent(ev)
+			} else {
+				b.closeLegacyRemote()
 			}
 		case <-outbox:
 		case <-b.wake:
@@ -399,6 +408,7 @@ func (b *Bridge) run() {
 			}
 		}
 		b.processInbound()
+		b.processLegacyInbound()
 		b.drain()
 		b.flushPush()
 	}
@@ -576,7 +586,8 @@ func (b *Bridge) sendEphemeral(d PairedDevice, raw []byte) error {
 	return b.sendEncrypted(d, id, raw)
 }
 func (b *Bridge) sendEncrypted(d PairedDevice, id string, raw []byte) error {
-	if b.remote == nil {
+	remote := b.transportForSlot(d.SlotID)
+	if remote == nil {
 		return errors.New("wsremote: remote transport unavailable")
 	}
 	h := b.opts.Store.HostIdentity()
@@ -588,7 +599,7 @@ func (b *Bridge) sendEncrypted(d PairedDevice, id string, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	return b.remote.Send(b.ctx, TransportEnvelope{Kind: TransportSendEnvelope, SlotID: d.SlotID, EnvelopeID: id, Ciphertext: ct})
+	return remote.Send(b.ctx, TransportEnvelope{Kind: TransportSendEnvelope, SlotID: d.SlotID, EnvelopeID: id, Ciphertext: ct})
 }
 
 func (b *Bridge) remoteEvent(ev TransportEvent) {
@@ -873,7 +884,7 @@ func (b *Bridge) drain() {
 			b.localSent[row.Seq] = true
 		}
 	}
-	if b.remote == nil || b.remote.Status().State != ConnConnected {
+	if !b.anyRemoteConnected() {
 		return
 	}
 	for _, d := range b.opts.Store.ListDevices() {

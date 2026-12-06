@@ -149,6 +149,10 @@ func (m *AccountManager) Enroll(ctx context.Context, relayURL, hostLabel string)
 			m.signal()
 		}
 	}()
+	return m.enrollLocked(ctx, relayURL, hostLabel)
+}
+
+func (m *AccountManager) enrollLocked(ctx context.Context, relayURL, hostLabel string) (err error) {
 	h, err := m.health(ctx, relayURL)
 	if err != nil {
 		return err
@@ -249,7 +253,10 @@ func (m *AccountManager) syncLocked(ctx context.Context) error {
 	if err := m.syncRosterLocked(ctx); err != nil {
 		return err
 	}
-	return m.reconcileSlotsLocked(ctx)
+	if err := m.reconcileSlotsLocked(ctx); err != nil {
+		return err
+	}
+	return m.reconcileMigrationLocked(ctx)
 }
 
 // Pairing runs on the bridge actor and must never call back into that actor.

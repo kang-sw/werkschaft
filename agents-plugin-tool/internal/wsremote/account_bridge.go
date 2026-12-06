@@ -16,6 +16,7 @@ func (b *Bridge) initAccount() error {
 	cf := b.deploy.opts
 	b.account, err = NewAccountManager(AccountOptions{Store: b.opts.Store, HTTPClient: b.opts.HTTPClient,
 		VerifyBudget: cf.VerifyBudget, Now: cf.Now, Sleep: cf.Sleep,
+		OnMigration: b.migrationReady,
 		OnRevokeDevice: func(ctx context.Context, d PairedDevice) error {
 			return b.call(ctx, func() error { return b.deletePairedDevice(d) })
 		}, OnConnect: func(ctx context.Context, c ServeConfig) error {

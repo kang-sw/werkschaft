@@ -37,6 +37,9 @@ func accountErrorCode(err error) string {
 	}
 	var e *account.Error
 	if errors.As(err, &e) {
+		if e.Code == "move_not_available" {
+			return e.Code
+		}
 		switch e.Code {
 		case "invalid_record", "unauthorized", "stale_request", "replayed_request", "unknown_issuer", "invalid_signature", "issuer_invalid", "unknown_subject", "account_mismatch", "revoked_subject", "subject_conflict", "token_conflict", "head_mismatch", "unclaimed", "already_claimed", "rate_limited", "unconfigured", "store_error", "invalid_body", "unknown_device", "host_mismatch", "slot_exists", "enrollment_expired", "sas_mismatch", "v2_required", "finish_setup_needed", "not_member", "subject_active", "not_approver":
 			return e.Code
