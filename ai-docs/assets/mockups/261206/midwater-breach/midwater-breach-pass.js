@@ -8,24 +8,33 @@
 // Porting checklist (zero-distortion):
 //  1. shader-midwater.ts      <- midwater-breach-shader.js (+ midwater-breach-lens.js)
 //  2. midwater-breach-state.ts <- midwater-breach-state.js (pure, no DOM/GL)
+//     midwater-breach-sim.ts   <- midwater-breach-sim.js (pure lens-water physics)
+//     shader-midwater-water.ts <- midwater-breach-water.js (field + trail targets)
 //  3. sky-adapter.ts          skyProfileKey(): midwater -> "ground" (the mockup
 //     aliases midwater to meadow below because it cannot edit the engine).
 //  4. renderer.ts             build("midwater") draws into the scene target, then
 //     the lens pass resolves to the canvas (see `PORT: scene target`/`PORT: lens`).
-//     needsActiveCadence() ORs breach.isActive(), so companion-stage-window's
-//     activeFPS() runs 30 FPS only while a breach effect decays, 6 FPS when idle.
+//     needsActiveCadence() ORs breach.isActive() and the lens water's isWet(),
+//     so companion-stage-window's activeFPS() runs 30 FPS only while a breach
+//     effect decays or water is still on the glass, 6 FPS when idle; a dry
+//     glass skips the sim and both offscreen water passes entirely.
 import { createStageSky, stageWeatherBinder, stageLighting, precipitationActive } from "./engine/companion-stage/sky-adapter.js";
 import { createStagePrecip } from "./engine/companion-stage/sky-precip.js";
 import { FS_QUAD_VERT } from "./engine/companion-stage/shader-common.js";
 import { BREACH_SCENE_FRAG, BREACH_OCCLUDER_FRAG, FISH_VERT, FISH_FRAG, fishGeometry } from "./midwater-breach-shader.js";
 import { BREACH_LENS_FRAG } from "./midwater-breach-lens.js";
 import { createBreachState, LENS_R } from "./midwater-breach-state.js";
+import { createLensWaterSim, ISO, HAZE_T } from "./midwater-breach-sim.js";
+import { createLensWaterGL } from "./midwater-breach-water.js";
 
 // MOCKUP SHIM: the real skyProfileKey() still maps midwater -> null. Any ground
 // preset yields the identical "ground" rail-compact sky (all 5 baked layers).
 const MOCKUP_PROFILE_ALIAS = { midwater: "meadow" };
 
 const triangle = new Float32Array([-1, -1, 3, -1, -1, 3]);
+const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+// Mean waterline on the glass in pane heights (the shader adds the wave shape).
+const lineOf = (camY) => 0.5 - 0.5 * camY / LENS_R;
 
 function compile(gl, type, source) {
   const shader = gl.createShader(type);
@@ -53,6 +62,10 @@ export function createMidwaterBreachRenderer(gl, options = {}) {
   let previousTime;
   // PORT: scene target (tonemapped RGBA8 + depth for the fish / precipitation).
   const target = { fbo: null, tex: null, depth: null, w: 0, h: 0 };
+  // PORT: lens water (physics + offscreen metaball field / wet-trail targets).
+  const water = createLensWaterSim();
+  const waterGL = createLensWaterGL(gl);
+  const lw = { emergeAge: 1e3, plungeAge: 1e3, poseKey: "", on: false };   // 1e3 = "never" (state timers)
 
   function bind(t, data) {
     const existing = buffers.get(data);
@@ -114,6 +127,7 @@ export function createMidwaterBreachRenderer(gl, options = {}) {
     const glow = uniform("uGlow"), amb = uniform("uAmb"), misc = uniform("uMisc");
     // PORT: breach uniforms
     const uBreach = uniform("uBreach"), uBreachT = uniform("uBreachT"), uCam = uniform("uCam"), uScene = uniform("uScene");
+    const uField = uniform("uField"), uTrail = uniform("uTrail"), uWater = uniform("uWater"), uWaterTex = uniform("uWaterTex");
 
     return (frame) => {
       const tp = lighting ?? frame.tp;
@@ -145,6 +159,14 @@ export function createMidwaterBreachRenderer(gl, options = {}) {
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, target.tex);
         gl.uniform1i(uScene, 0);
+      }
+      if (uField && frame.water) {
+        const [fieldTex, trailTex] = waterGL.textures;
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fieldTex); gl.uniform1i(uField, 1);
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, trailTex); gl.uniform1i(uTrail, 2);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.uniform4f(uWater, ...frame.water);
+        gl.uniform4f(uWaterTex, ...frame.waterTex);
       }
       gl.bindVertexArray(vao);
       if (indices) gl.drawElementsInstanced(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0, instances);
@@ -188,7 +210,31 @@ export function createMidwaterBreachRenderer(gl, options = {}) {
     const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     if (status !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`breach scene target incomplete: 0x${status.toString(16)}`);
-    target.w = w; target.h = h;
+    target.w = w; target.h = h; target.mip = false;
+  }
+
+  // PORT: lens water lifecycle. An emerge crossing (emergeAge restarts) seeds
+  // the sim; a plunge or a submerged lens washes it off. Held poses replay the
+  // physics deterministically from the crossing to emergeAge in 16 ms steps.
+  function updateWater(u, dt, hold, aspect) {
+    const eAge = u.timers[0], pAge = u.timers[1], line = lineOf(u.camY);
+    if (hold) {
+      const key = eAge < 100 && u.camY > 0 ? `${eAge}|${u.timers[2]}|${aspect.toFixed(4)}|${line.toFixed(4)}` : "";
+      if (key !== lw.poseKey) {
+        lw.poseKey = key;
+        if (key) water.advanceTo(eAge, u.timers[2], aspect, line, u.breach[1] > 0 ? 1 : 0);
+        else water.clear();
+        waterGL.restampAll();
+      }
+    } else {
+      lw.poseKey = "";
+      if (pAge < lw.plungeAge || u.camY < -0.05) water.clear();
+      else if (eAge < lw.emergeAge) { water.reset(u.timers[2], aspect, Math.max(0.62, u.breach[1])); waterGL.clearTrail(); }
+      else water.step(dt, line);
+    }
+    lw.emergeAge = eAge; lw.plungeAge = pAge;
+    lw.on = water.isWet();
+    return line;
   }
 
   const profilePreset = (preset) => MOCKUP_PROFILE_ALIAS[preset] ?? preset;
@@ -198,7 +244,8 @@ export function createMidwaterBreachRenderer(gl, options = {}) {
     applyWeatherState: sky.applyWeatherState,
     setRuntimeBlend: sky.setRuntimeBlend,
     // PORT: cadence hook — breach decay needs 30 FPS, otherwise the sky decides.
-    needsActiveCadence: () => breach.isActive() || sky.needsActiveCadence(),
+    needsActiveCadence: () => breach.isActive() || water.isWet() || sky.needsActiveCadence(),
+    water, // mockup inspection only (sim stats)
     getProfileKey: sky.getProfileKey,
     getEnvironment: () => environment, // mockup inspection only
     skyBusy: () => sky.needsActiveCadence(), // mockup capture hook: sky bake still refining
@@ -214,6 +261,17 @@ export function createMidwaterBreachRenderer(gl, options = {}) {
       frame.breach = u.breach; frame.breachT = u.timers; frame.cam = u.camera;
       scene ??= build();
       const camY = u.camY;
+
+      // PORT: lens water — offscreen field + trail, skipped while the glass is dry.
+      const line = updateWater(u, dt, frame.hold, frame.w / frame.h);
+      waterGL.ensure(frame.w, frame.h);   // allocation only (no-op unless resized)
+      if (lw.on) {
+        waterGL.render(water, line);
+        const t = water.time;
+        const info = waterGL.info();
+        frame.water = [t, 1, 0.8 * (1 - ss(0.15, HAZE_T, t)), info[2]];
+        frame.waterTex = [info[0], info[1], ISO, info[3]];
+      } else frame.water = [0, 0, 0, 1], frame.waterTex = [1, 1, ISO, 1];
 
       ensureTarget(frame.w, frame.h);
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo); // PORT: scene target
@@ -244,12 +302,20 @@ export function createMidwaterBreachRenderer(gl, options = {}) {
 
       // PORT: lens — resolve the scene target through the glass to the canvas.
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      // Lens water samples a minified scene: mipmaps only while the glass is wet.
+      if (lw.on || target.mip) {
+        gl.bindTexture(gl.TEXTURE_2D, target.tex);
+        if (lw.on) gl.generateMipmap(gl.TEXTURE_2D);
+        if (lw.on !== target.mip) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, lw.on ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+        target.mip = lw.on;
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
       gl.viewport(0, frame.y, frame.w, frame.rows);
       gl.scissor(0, frame.y, frame.w, frame.rows);
       scene.lens(frame);
-      gl.bindTexture(gl.TEXTURE_2D, null);
+      for (const unit of [gl.TEXTURE2, gl.TEXTURE1, gl.TEXTURE0]) { gl.activeTexture(unit); gl.bindTexture(gl.TEXTURE_2D, null); }
       gl.bindVertexArray(null);
       gl.depthMask(true);
       gl.disable(gl.SCISSOR_TEST);
@@ -258,6 +324,8 @@ export function createMidwaterBreachRenderer(gl, options = {}) {
       sky.dispose();
       precip?.dispose();
       precip = null;
+      waterGL.dispose();
+      water.clear();
       gl.useProgram(null);
       for (const vao of arrays) gl.deleteVertexArray(vao);
       for (const buffer of buffers.values()) gl.deleteBuffer(buffer);
