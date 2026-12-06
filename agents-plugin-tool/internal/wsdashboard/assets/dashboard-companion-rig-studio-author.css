@@ -346,9 +346,9 @@
   filter: drop-shadow(0 0 1px var(--wb-card));
 }
 
-/* Contextual strip: compact tonal HUD under the toolbar's top-left corner, clear of the figure. */
+/* Contextual strip: compact tonal HUD under the toolbar's top-right corner, clear of the figure. */
 .rsa-strip {
-  position: absolute; top: 48px; left: 8px; z-index: 11; max-width: calc(100% - 16px);
+  position: absolute; top: 48px; right: 8px; left: auto; z-index: 11; box-sizing: border-box; max-width: calc(100% - 16px);
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 6px;
   border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow);
   color: var(--wb-fg); font: 12px/1 var(--wb-sans); font-variant-numeric: tabular-nums;
