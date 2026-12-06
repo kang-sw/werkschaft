@@ -1,4 +1,4 @@
-import { add, inverse, multiply, rotate, scale, sub, IDENTITY } from "../companion-clip-v2/math.ts";
+import { add, inverse, multiply, rotate, scale, sub } from "../companion-clip-v2/math.ts";
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { captureBaseline, FINGERS, fingerBones } from "./fk-baseline.ts";
@@ -112,7 +112,9 @@ export function createLimbTransactionController(host: LimbTransactionHost): Limb
       const index = sample?.palmIndex ?? b.bones[side + "IndexProximal"]?.worldPosition;
       const little = sample?.palmLittle ?? b.bones[side + "LittleProximal"]?.worldPosition;
       const palm = index && little ? scale(add(index, little), .5) : wrist;
-      const rotation = sample?.rotation ? multiply(sample.rotation, b.vrm0 ? [0, 1, 0, 0] : IDENTITY) : hand?.worldRotation;
+      // Palm Points can override the sampled fallback rot; display and gesture deltas
+      // share the evaluated physical hand frame. Cue-space rotation stays in tx.samples.
+      const rotation = hand?.worldRotation;
       const base = { side, owner: owner ? "cue" as const : "transient" as const,
         ...(owner ? { ownerLabel: host.ownerLabel(owner) } : {}),
         suspended: ownership[side].weight > 0, available: !!(upper && lower && hand), elbow: lower?.worldPosition, shoulder: upper?.worldPosition };

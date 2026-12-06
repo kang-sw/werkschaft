@@ -26,7 +26,8 @@ export async function limbFixture(steps: unknown[][] = [], references: Record<st
   const head = new THREE.Bone(); head.position.set(0, .3, 0); nodes.upperChest.add(head); nodes.head = head;
   const humanoid = { humanBones: nodes, getNormalizedBoneNode: (name: string) => nodes[name] };
   const vrm = { scene: root, update() {}, meta: { metaVersion: "1" }, humanoid };
-  const options = { THREE, scene, vrm, getProps: () => [] };
+  const props: any[] = [];
+  const options = { THREE, scene, vrm, getProps: () => props };
   const preview = C.rigStudioPreview.createClip(options);
   const raw = (key: string, entries: unknown[][]) => JSON.stringify({ schema: "ws-companion-clip/v2", key, dur: 2, steps: entries });
   const closure = await engine.loadClipClosure("limbs", async (_source, key) => raw(key, key === "limbs" ? steps : references[key]!));
@@ -54,7 +55,7 @@ export async function limbFixture(steps: unknown[][] = [], references: Record<st
   f.S.stage!.getAuthorBoneEdit = () => selectedBone ? stage.boneEdit(selectedBone) : undefined;
   f.S.evaluateCurrentPose(); f.workspace.selection(); f.history.recordSavedItem(item);
   const pose = () => Object.fromEntries(Object.entries(nodes).map(([name, node]) => [name, node.quaternion.toArray()]));
-  return { ...f, item, nodes, humanoid, stage, limbs: f.workspace.limbs!, pose,
+  return { ...f, item, nodes, humanoid, stage, props, limbs: f.workspace.limbs!, pose,
     overlay: () => f.workspace.getPreviewAsset!(item)?.document ?? item.clip,
     evaluated: () => evaluated!,
     playbackPose(document: ClipV2Document) {
