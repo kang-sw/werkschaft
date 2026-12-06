@@ -313,8 +313,27 @@ func loadCompanionPackWithValidator(
 		return nil, companionManifestName, err
 	}
 	pack := &companionPack{manifest: raw, assets: make(map[string][]byte, len(files)), size: len(raw), files: files}
+	stickerFiles := map[string]bool{}
+	for _, sticker := range manifest.Stickers {
+		stickerFiles[sticker.File] = true
+	}
+	// A shared thumbnail remains required even when its sticker use is dropped.
+	if obj, err := parseCompanionObject(raw); err == nil {
+		var thumbnail string
+		_ = obj.field("thumbnail", &thumbnail)
+		delete(stickerFiles, thumbnail)
+	}
 	for _, name := range files {
 		data, err := readWithinBudget(name, companionAssetCapFor(name), pack.size)
+		if stickerFiles[name] {
+			if err == nil {
+				err = checkCompanionStickerRaster(name, data)
+			}
+			if err != nil {
+				manifest.Warnings = append(manifest.Warnings, fmt.Sprintf("stickers.%s: %v; dropped", name, err))
+				continue
+			}
+		}
 		if err != nil {
 			return nil, name, err
 		}
@@ -358,6 +377,7 @@ func loadCompanionPackWithValidator(
 	if obj, err := parseCompanionObject(raw); err == nil {
 		pack.catalog, pack.info.ClipWarnings = parseCompanionClipCatalog(obj)
 	}
+	pack.info.ClipWarnings = append(pack.info.ClipWarnings, manifest.Warnings...)
 	prepareCompanionEffective(pack)
 	return pack, "", nil
 }
