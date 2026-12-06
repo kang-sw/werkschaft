@@ -130,3 +130,39 @@ func TestFsMkdirRequestLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestFsMkdirRootErrorEnvelope(t *testing.T) {
+	home := t.TempDir()
+	sandboxHome(t, home)
+	rig := newWriteRig(t)
+	for _, rid := range []string{LocalBrowseAnchor, "livesession"} {
+		for _, tc := range []struct {
+			root    string
+			status  int
+			message string
+		}{
+			{filepath.Join(home, ".ssh"), 403, "protected system or credential folder path is blocked"},
+			{filepath.Join(home, "missing"), 400, "folder does not exist (or its link or volume is unavailable)"},
+			{"relative", 400, "root must be an absolute folder path"},
+		} {
+			raw, _ := json.Marshal(fsMkdirRequest{Root: tc.root, Name: "new-folder"})
+			res := dragRequestAs(rig.f.d, rid+"/fs/mkdir", "127.0.0.1:50000", rig.local, "http://"+rig.local, "", "", string(raw))
+			if res.Code != tc.status {
+				t.Fatalf("%s %q: %d %s", rid, tc.root, res.Code, res.Body.String())
+			}
+			if ct := res.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+				t.Fatalf("Content-Type = %q", ct)
+			}
+			var got struct {
+				Code  string `json:"code"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Code != "invalid_root" || got.Error != tc.message {
+				t.Fatalf("%s %q: %+v, want invalid_root / %q", rid, tc.root, got, tc.message)
+			}
+		}
+	}
+}

@@ -543,7 +543,7 @@
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     }).then(function (r) {
       if (r.ok) return;
-      return r.text().then(function (t) { var v; try { v = JSON.parse(t); } catch (e) {} throw { status: r.status, message: v && v.error || t.trim() }; });
+      return r.text().then(function (t) { var v; try { v = JSON.parse(t); } catch (e) {} throw { status: r.status, message: v ? (typeof v.error === "string" ? v.error : "") : t.trim() }; });
     }).then(function () {
       if (!current()) return;
       return listDir(parent).then(function (a) {
