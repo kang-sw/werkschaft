@@ -102,6 +102,7 @@ type BridgeStore struct {
 	pwaOrigin     string
 	cfDeploy      CFDeployMetadata
 	account       accountStored
+	mesh          bridgeMeshState
 	legacyRelay   legacyRelay
 	movedSlots    map[string]bool
 	pairingScopes map[string]pairingChoice
@@ -180,7 +181,7 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	// This table is additive and must also be created when opening a v1 store
 	// created by an older binary. Keep user_version and bridge_serve unchanged.
 	if err = s.delta(func(tx *sql.Tx) error {
-		_, e := tx.Exec(bridgeCFDeploySchema + bridgePWASchema + bridgeAccountSchema + bridgePairingScopeSchema + bridgeSlotGrantSchema + bridgeMigrationSchema)
+		_, e := tx.Exec(bridgeCFDeploySchema + bridgePWASchema + bridgeAccountSchema + bridgePairingScopeSchema + bridgeSlotGrantSchema + bridgeMigrationSchema + bridgeMeshSchema)
 		return e
 	}); err != nil {
 		return nil, err
@@ -189,6 +190,9 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 		return nil, err
 	}
 	if err = s.restoreAccountStore(); err != nil {
+		return nil, err
+	}
+	if err = s.restoreMesh(s.account.AccountID); err != nil {
 		return nil, err
 	}
 	if err = s.restorePairingScopes(); err != nil {
