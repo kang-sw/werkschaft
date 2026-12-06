@@ -102,10 +102,10 @@ code{background:var(--wb-muted);border-radius:6px;padding:1px 6px;font-size:12px
       <button data-v="B">B안 크림 팝 스티커</button>
       <button data-v="C">C안 하이브리드</button>
     </div>
-    <div class="seg" id="lenSeg"><span class="chip" style="background:none">꼬리 길이 비교 (Tail Length)</span>
-      <button data-l="short" class="on">짧고 통통 (v2 기본·추천)</button>
-      <button data-l="mini">초단 꼬리 (미니 뿔)</button>
-      <button data-l="v1">v1 기존 꼬리 (대조용)</button>
+    <div class="seg" id="lenSeg"><span class="chip" style="background:none">꼬리 형태 비교 (Tail Shape)</span>
+      <button data-l="short" class="on">짧고 뾰족 (v3 기본 · 추천)</button>
+      <button data-l="mini">초단 뾰족 (미니 샤프)</button>
+      <button data-l="classic">클래식 뾰족 (0.72×)</button>
     </div>
     <div class="seg" id="modeSeg" hidden>
       <button data-m="unified">14종 전원 통일 말풍선</button>
@@ -233,29 +233,33 @@ function icon(id,k){
   }
   return '';
 }
-/* v2 chibi pip: len factor vs v1 protrusion (short .55 = ~45% shorter, mini .35 = ~65% shorter) */
-const LEN={short:.55,mini:.35,v1:1};
-const TH={right:56.7,left:123.3,center:90},PROT={right:32.6,left:32.6,center:23};
+/* v3 sharp thorn: explicit ink silhouette (miter, acute tip ~35deg) + inset white wedge.
+   protrusion factor vs v1: short .52, mini .38, classic .72. Ink tip D = 51 + 30.4*f (51 = outer ink radius of body). */
+const LEN={short:.52,mini:.38,classic:.72};
+const TH={right:56.7,left:123.3,center:90},SW={right:-5,left:5,center:0};
 const rad=d=>d*Math.PI/180;
-const pt=(a,r)=>[64+r*Math.cos(rad(a)),54+r*Math.sin(rad(a))];
-function tipOf(tail,len){const f=LEN[len||st.len],d=44+PROT[tail]*f;
-  if(len==='v1'||st.len==='v1'&&!len){return tail==='right'?[106,118]:tail==='left'?[22,118]:[64,121];}
-  return pt(TH[tail]+(tail==='center'?0:(tail==='right'?-5:5)),d);}
-function pip(tail,f){
-  const s=f<.5?27:24,th=TH[tail],d=44+PROT[tail]*f,sw=tail==='center'?0:(tail==='right'?-5:5);
-  const A=pt(th-s,42.5),B=pt(th+s,42.5),T=pt(th+sw,d);
-  const rc=44+(d-44)*.5+3,C1=pt(th-s*.75,rc),C2=pt(th+s*.75,rc);
-  const r=n=>n.toFixed(1);
-  return `<path d="M${r(A[0])},${r(A[1])} Q${r(C1[0])},${r(C1[1])} ${r(T[0])},${r(T[1])} Q${r(C2[0])},${r(C2[1])} ${r(B[0])},${r(B[1])}Z"/>`;
+const TAN=d=>Math.tan(rad(d));
+const AX=64,AY=54;
+const AXIS=tail=>rad(TH[tail]+SW[tail]);
+/* thorn in axis frame: base half-width w at u=ub, concave quad to tip at u=D with half-angle alpha */
+function thorn(tail,ub,w,D,alpha){
+  const a=AXIS(tail),ux=Math.cos(a),uy=Math.sin(a),vx=-uy,vy=ux;
+  const uc=D-(D-ub)*.5,vc=(D-uc)*TAN(alpha);
+  const P=(u,v)=>[AX+u*ux+v*vx,AY+u*uy+v*vy];
+  return {B1:P(ub,-w),C1:P(uc,-vc),T:P(D,0),C2:P(uc,vc),B2:P(ub,w),alpha};
 }
+const inkD=f=>51+30.4*f;
+function thornPaths(tail,f){
+  const r=n=>n.toFixed(2),q=(p)=>r(p[0])+','+r(p[1]);
+  const mk=g=>'M'+q(g.B1)+' Q'+q(g.C1)+' '+q(g.T)+' Q'+q(g.C2)+' '+q(g.B2)+'Z';
+  const D=inkD(f),ink=thorn(tail,42,17,D,17.5),wh=thorn(tail,40,10,D-10,16);
+  return {ink:mk(ink),white:mk(wh),tip:ink.T,geo:{ink,wh}};
+}
+function tipOf(tail,len){return thornPaths(tail,LEN[len||st.len]).tip;}
 function shapes(v,tail){
   const body=v==='B'?'<ellipse cx="64" cy="55" rx="48" ry="42" transform="rotate(-3 64 55)"/>':'<circle cx="64" cy="54" r="44"/>';
-  let t;
-  if(st.len!=='v1')t=pip(tail,LEN[st.len]);
-  else if(tail==='center')t=v==='B'?'<path transform="rotate(10 64 100)" d="M48,84 Q60,106 64,121 Q74,102 80,84Z"/>':'<path d="M50,84 Q58,104 64,121 Q70,104 78,84Z"/>';
-  else{const p=v==='B'?'M38,80 Q40,108 16,114 Q52,120 68,90Z':'M40,76 Q38,104 22,118 Q54,114 66,90Z';
-    t=tail==='left'?`<path d="${p}"/>`:`<path transform="translate(128 0) scale(-1 1)" d="${p}"/>`;}
-  return body+t;
+  const t=thornPaths(tail,LEN[st.len]);
+  return {body,ink:'<path d="'+t.ink+'" stroke-width="1.5"/>',white:'<path d="'+t.white+'"/>'};
 }
 function sprite(id,o){
   const v=o.variant||'A',tail=o.tail||'center',px=o.size||96,k=INK[v];
@@ -264,9 +268,9 @@ function sprite(id,o){
   if(free)return wrap(`<g filter="url(#outl)"><g transform="translate(12 12) scale(1.6)">${icon(id,k)}</g></g>`);
   const T=v==='B'?8:7,fill=v==='B'?'#FFFDF5':'#FFFFFF',sh=shapes(v,tail);
   const s=v==='B'?1.04:.95;
-  let out=`<g transform="translate(4 5)" fill="${k}" stroke="${k}" stroke-width="${T*2}" stroke-linejoin="round" opacity=".28">${sh}</g>`
-   +`<g fill="${k}" stroke="${k}" stroke-width="${T*2}" stroke-linejoin="round">${sh}</g>`
-   +`<g fill="${fill}">${sh}</g>`;
+  const inkG=`<g fill="${k}" stroke="${k}" stroke-linejoin="miter" stroke-miterlimit="8" data-ink><g stroke-width="${T*2}">${sh.body}</g>${sh.ink}</g>`;
+  let out=`<g transform="translate(4 5)" opacity=".28">${inkG}</g>`+inkG
+   +`<g fill="${fill}">${sh.body}${sh.white}</g>`;
   if(v==='B')out+=`<ellipse cx="64" cy="55" rx="41" ry="35" transform="rotate(-3 64 55)" fill="none" stroke="#FFE7B0" stroke-width="3.5" stroke-dasharray="120 300" stroke-linecap="round"/>`;
   out+=`<g transform="translate(${64-32*s} ${54-32*s}) scale(${s})">${icon(id,k)}</g>`;
   if(v==='B')out+=`<ellipse cx="42" cy="30" rx="4" ry="2.6" fill="#fff" transform="rotate(-35 42 30)"/><circle cx="50" cy="25" r="1.8" fill="#fff"/>`;
