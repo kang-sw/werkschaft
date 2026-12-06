@@ -300,6 +300,11 @@ func TestProcessFixture(t *testing.T) {
 		if err := s.cmd.Wait(); err != nil {
 			t.Fatal(err)
 		}
+		// Reap descendants and await job accounting rundown before dropping
+		// ownership, even when the supervisor exited gracefully.
+		if err := s.domain.Fence(testContext(t)); err != nil {
+			t.Fatal(err)
+		}
 		if err := a.Release(); err != nil {
 			t.Fatal(err)
 		}

@@ -1115,6 +1115,12 @@ func (d *windowsDomain) Empty() (bool, error) {
 }
 
 func (d *windowsDomain) Fence(ctx context.Context) error {
+	return d.fence(ctx, windows.TerminateJobObject, d.Empty)
+}
+
+// fence keeps the kernel operations injectable so both rundown orderings can
+// be exercised deterministically without changing process identity state.
+func (d *windowsDomain) fence(ctx context.Context, terminate func(windows.Handle, uint32) error, emptyJob func() (bool, error)) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1136,38 +1142,50 @@ func (d *windowsDomain) Fence(ctx context.Context) error {
 		}
 		return fmt.Errorf("wslock: cannot fence domain %s without job handle: %w", d.identity.Domain, ErrDomainNotEmpty)
 	}
-	termErr := windows.TerminateJobObject(d.job, 1)
+	termErr := terminate(d.job, 1)
 	d.mu.Unlock()
 
 	if termErr != nil {
-		empty, emptyErr := d.Empty()
-		if emptyErr == nil && empty {
-			return nil
+		empty, emptyErr := emptyJob()
+		if emptyErr != nil || !empty {
+			return fmt.Errorf("wslock: terminate job %s: %w", d.identity.Domain, termErr)
 		}
-		return fmt.Errorf("wslock: terminate job %s: %w", d.identity.Domain, termErr)
 	}
 
-	// Verify ActiveProcesses == 0 from the kernel before returning.
-	if empty, err := d.Empty(); err != nil {
-		return err
-	} else if empty {
-		return nil
-	}
-
+	// Job accounting and process signaling can settle in either order. Verify
+	// both on held handles; zero accounting alone does not prove Probe is Dead.
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		empty, err := emptyJob()
+		if err != nil {
+			return err
+		}
+		d.mu.Lock()
+		if d.closed {
+			d.mu.Unlock()
+			return os.ErrClosed
+		}
+		exited := true
+		if d.proc != 0 {
+			state, waitErr := windows.WaitForSingleObject(d.proc, 0)
+			if waitErr != nil {
+				d.mu.Unlock()
+				return waitErr
+			}
+			exited = state == windows.WAIT_OBJECT_0
+		}
+		d.mu.Unlock()
+		if empty && exited {
+			return nil
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			empty, err := d.Empty()
-			if err != nil {
-				return err
-			}
-			if empty {
-				return nil
-			}
 		}
 	}
 }

@@ -4,12 +4,14 @@ package wslock
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf16"
 	"unsafe"
@@ -582,5 +584,85 @@ func TestWindowsParseFullDirInfoBuffer(t *testing.T) {
 
 	if _, err := parseFullDirInfoBuffer(buf[:4], nil); err == nil {
 		t.Fatal("expected error for truncated buffer")
+	}
+}
+
+// fenceBoundaryContext exposes the first blocking select, after Fence has
+// checked both kernel states. It establishes ordering without a timing window.
+type fenceBoundaryContext struct {
+	context.Context
+	once   sync.Once
+	atWait func()
+}
+
+func (c *fenceBoundaryContext) Done() <-chan struct{} {
+	c.once.Do(c.atWait)
+	return c.Context.Done()
+}
+
+func TestWindowsFenceWaitsForSupervisorSignal(t *testing.T) {
+	for _, termErr := range []error{nil, windows.ERROR_ACCESS_DENIED} {
+		name := "normal"
+		if termErr != nil {
+			name = "already_empty_access_denied"
+		}
+		t.Run(name, func(t *testing.T) {
+			// A manual-reset event has the same wait states as a process handle,
+			// allowing zero job accounting before process signaling.
+			proc, err := windows.CreateEvent(nil, 1, 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer windows.CloseHandle(proc)
+			d := &windowsDomain{job: 1, proc: proc}
+			reached := false
+			ctx := &fenceBoundaryContext{Context: testContext(t), atWait: func() {
+				reached = true
+				if d.Probe() != Alive {
+					t.Fatal("supervisor must still be unsignaled at wait boundary")
+				}
+				if err := windows.SetEvent(proc); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			err = d.fence(ctx, func(windows.Handle, uint32) error { return termErr },
+				func() (bool, error) { return true, nil })
+			if err != nil || !reached || d.Probe() != Dead {
+				t.Fatalf("Fence = %v, waited = %v, Probe = %v", err, reached, d.Probe())
+			}
+		})
+	}
+}
+
+func TestWindowsFenceRequiresDescendantDrainAndRespectsCancellation(t *testing.T) {
+	for _, supervisorExited := range []bool{false, true} {
+		name := "supervisor_alive"
+		if supervisorExited {
+			name = "descendant_survives"
+		}
+		t.Run(name, func(t *testing.T) {
+			initial := uint32(0)
+			if supervisorExited {
+				initial = 1
+			}
+			proc, err := windows.CreateEvent(nil, 1, initial, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer windows.CloseHandle(proc)
+			d := &windowsDomain{job: 1, proc: proc}
+			base, cancel := context.WithCancel(testContext(t))
+			defer cancel()
+			reached := false
+			ctx := &fenceBoundaryContext{Context: base, atWait: func() {
+				reached = true
+				cancel()
+			}}
+			err = d.fence(ctx, func(windows.Handle, uint32) error { return nil },
+				func() (bool, error) { return !supervisorExited, nil })
+			if !errors.Is(err, context.Canceled) || !reached {
+				t.Fatalf("Fence = %v, waited = %v", err, reached)
+			}
+		})
 	}
 }
