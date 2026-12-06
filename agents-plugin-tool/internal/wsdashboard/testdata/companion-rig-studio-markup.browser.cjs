@@ -549,6 +549,12 @@ async function zoomTo200ByWheel(page) {
     phase = 'attach-upload';
     const stageBeforeAttach = await snapshotStage(page);
     const uploadsBeforeAttach = capturePosts.length;
+    // Keep the parked child session's composer available while its process is stopped.
+    await page.evaluate(() => {
+      const status = document.querySelector('#studioAgentStatus');
+      status.dataset.state = 'stopped';
+    });
+    await page.waitForFunction(() => document.querySelector('#studioAgentStatus').dataset.state === 'stopped');
     await page.locator('[data-markup="backdrop"]').click();
     await settle(page);
     assert.equal(await page.locator('#btnStudioBackdrop').getAttribute('data-background-id'), 'mid-gray');
@@ -566,6 +572,7 @@ async function zoomTo200ByWheel(page) {
     assert.equal(capturePosts.length, uploadsBeforeAttach + 1, 'exactly one capture POST on attach');
     assert.equal(await page.locator('#studioMarkupZoom').isVisible(), false, 'zoom resets on attach exit');
     assert.deepEqual(await snapshotStage(page), stageBeforeAttach, 'attach leaves stage unchanged');
+    assert.equal(await page.locator('#studioCapturePreview').count(), 0, 'stopped chat attaches without fallback preview');
 
     const pngResp = await page.request.get(new URL(uploadJson.attachment_url, page.url()).href);
     assert.equal(pngResp.status(), 200);

@@ -1,7 +1,8 @@
 import { studioBackdrop, resolveBackdrop } from "./backdrop.ts";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mountStudioCapture, createCaptureCommandGuard, uploadStudioCapture, studioChatAvailable, showCapturePreview } from './capture-controller.ts';
+import { CAPTURE_TEXT, mountStudioCapture, createCaptureCommandGuard, uploadStudioCapture, studioChatAvailable, showCapturePreview } from './capture-controller.ts';
+import type { StudioCaptureMetadata } from './studio-context-chip.ts';
 import { STUDIO_PREVIEW_MAX_AGE_MS } from './preview.ts';
 const result = { blob: new Blob(['raw PNG'], { type: 'image/png' }), width: 1024, height: 1024, hideProps: true, focusSource: 'raycast' as const };
 test('guard validates freshness, malformed commands, defaults and capture ID dedupe before async work', () => {
@@ -67,7 +68,7 @@ test('preview opens dialog with PNG download and revokes its URL once on close, 
   }
   assert.deepEqual(revoked, ['blob:capture', 'blob:capture', 'blob:capture']);
 });
-test('chat requires live same-origin frame, composer, reply and expanded running UI', t => {
+test('chat requires same-origin frame, composer, reply and expanded UI, but accepts stopped chat', t => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
   Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'https://studio.test' } });
   t.after(() => { if (previous) Object.defineProperty(globalThis, 'location', previous); else Reflect.deleteProperty(globalThis, 'location'); });
@@ -76,11 +77,36 @@ test('chat requires live same-origin frame, composer, reply and expanded running
   const doc = { getElementById: (id: string) => id === 'studioChat' ? frame : id === 'studioAgentStatus' ? { dataset: { state: status } } : { classList: { contains: () => collapsed } } } as unknown as Document;
   assert.equal(studioChatAvailable(doc, 'reply'), frame);
   assert.equal(studioChatAvailable(doc, ''), undefined);
-  for (const state of ['connecting', 'fork', 'stopped', 'closed', 'handed-off']) { status = state; assert.equal(studioChatAvailable(doc, 'reply'), undefined); }
+  for (const state of ['connecting', 'fork', 'closed', 'handed-off']) { status = state; assert.equal(studioChatAvailable(doc, 'reply'), undefined); }
+  status = 'stopped'; assert.equal(studioChatAvailable(doc, 'reply'), frame);
   status = 'running'; collapsed = true; assert.equal(studioChatAvailable(doc, 'reply'), undefined);
   collapsed = false; composer = false; assert.equal(studioChatAvailable(doc, 'reply'), undefined);
   composer = true; frame.hidden = true; assert.equal(studioChatAvailable(doc, 'reply'), undefined);
   frame.hidden = false; frame.src = 'https://other.test/chat'; assert.equal(studioChatAvailable(doc, 'reply'), undefined);
+});
+
+test('stopped chat receives manual capture attach-ref without preview fallback', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { origin: 'https://studio.test' } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'location', previous); else Reflect.deleteProperty(globalThis, 'location'); });
+  const f = captureFixture();
+  const posts: unknown[] = [];
+  const frame = { hidden: false, src: 'https://studio.test/chat', contentWindow: { postMessage: (message: unknown) => posts.push(message) },
+    getAttribute: () => frame.src, contentDocument: { getElementById: () => ({}) } };
+  const status = { dataset: { state: 'stopped' } };
+  const doc = Object.assign(new EventTarget(), f.doc, { getElementById: (id: string) => id === 'studioChat' ? frame : id === 'studioAgentStatus' ? status : null }) as unknown as Document;
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ captured: true, filename: '0123456789abcdef-1.png', attachment_url: '/attachment' }) }));
+  const bridge = { state: { packInfo: { id: 'p' }, playTime: .5 }, getSelectedItem: () => null,
+    stage: { getCaptureInputs: () => f.input } } as unknown as StudioBridge;
+  let captured!: StudioCaptureMetadata;
+  const controller = mountStudioCapture(bridge, { replyId: () => 'r', prepare: async () => {},
+    captured: metadata => { captured = metadata; }, error: error => { throw error; } }, doc);
+  await controller.manual(true);
+  assert.equal(captured.filename, '0123456789abcdef-1.png');
+  assert.deepEqual(posts, [{ wsCompanionCompact: 'attach-ref', filename: captured.filename, url: '/attachment',
+    views: [CAPTURE_TEXT.current, CAPTURE_TEXT.front, CAPTURE_TEXT.side, CAPTURE_TEXT.top] }]);
+  assert.equal((doc as unknown as { getElementById(id: string): Element | null }).getElementById('studioCapturePreview'), null);
+  f.restored();
 });
 
 test("sequence guard validates optional fields and view caps before claiming IDs", () => {
