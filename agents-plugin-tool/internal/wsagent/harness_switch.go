@@ -409,6 +409,9 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.rec.SessionID = ""
 	c.rec.SessionFile = ""
 	c.rec.PermissionMode = ""
+	if c.rec.CompanionRole == companionRoleRigStudio {
+		c.rec.PermissionMode = c.r.permissionPolicy(target.backend).RigStudioMode
+	}
 	c.rec.AccountSlotID = s.targetSlotID
 	c.rec.PendingAccountSlotID = ""
 	c.rec.stampAccountSlot(s.targetSlotCursor.rev)
@@ -547,6 +550,9 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.rec.SessionID = ""
 	c.rec.SessionFile = ""
 	c.rec.PermissionMode = ""
+	if c.rec.CompanionRole == companionRoleRigStudio {
+		c.rec.PermissionMode = c.r.permissionPolicy(target.backend).RigStudioMode
+	}
 	c.rec.AccountSlotID = s.targetSlotID
 	c.rec.PendingAccountSlotID = ""
 	c.rec.stampAccountSlot(s.targetSlotCursor.rev)

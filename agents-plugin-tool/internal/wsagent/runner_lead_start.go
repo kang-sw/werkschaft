@@ -31,8 +31,8 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		if attach && (rec.PermissionMode != mode || rec.AgyBypass) {
 			return fmt.Errorf("rig-studio holder has an unsafe permission mode; close and reopen Studio")
 		}
-		rec.PermissionMode, rec.AgyBypass = mode, false
-		c.update(func(r *Record) { r.PermissionMode, r.AgyBypass = mode, false })
+		rec.PermissionMode, rec.AgyBypass, rec.Cwd = mode, false, ""
+		c.update(func(r *Record) { r.PermissionMode, r.AgyBypass, r.Cwd = mode, false, "" })
 	}
 	c.installedWhiteboardGuidance = false
 	guidance := false

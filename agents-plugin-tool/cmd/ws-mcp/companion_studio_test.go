@@ -69,11 +69,11 @@ func TestCompanionStudioRuntimeLaunchReuseReattachCrash(t *testing.T) {
 	}
 	reattached.OnCompanionClose(mcp.CompanionRoleRigStudio, s.ReplyID, s.SessionKey, "crash")
 	replacement, err := reattached.StudioSession("pack", root)
-	if err != nil || replacement.ReplyID == s.ReplyID {
-		t.Fatalf("crash replacement %+v %v", replacement, err)
+	if err != nil || replacement.ReplyID != s.ReplyID {
+		t.Fatalf("crash repair %+v %v", replacement, err)
 	}
-	if f.agents.IsConversationOpen(s.ReplyID) {
-		t.Fatal("stale session left open")
+	if !f.agents.IsConversationOpen(s.ReplyID) {
+		t.Fatal("repaired session closed")
 	}
 }
 
@@ -123,7 +123,7 @@ func TestCompanionStudioRuntimeClosedMarkersConsumed(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		f.rt.OnCompanionClose(mcp.CompanionRoleRigStudio, s.ReplyID, s.SessionKey, "crash")
 		next, err := f.rt.StudioSession("pack", root)
-		if err != nil || next.ReplyID == s.ReplyID {
+		if err != nil || next.ReplyID != s.ReplyID {
 			t.Fatalf("replacement %d: %+v %v", i, next, err)
 		}
 		f.rt.mu.Lock()
@@ -235,4 +235,29 @@ func TestCompanionStudioPromptNavigation(t *testing.T) {
 			t.Errorf("shipped prompt leak: %s", leak)
 		}
 	}
+}
+
+func TestCompanionStudioRefreshPreservesSelectedHarnessAndHistory(t *testing.T) {
+	f := newCompanionFixture(t, "rules")
+	root := t.TempDir()
+	// Simulate a persisted switched Studio: refresh must use its backend rather
+	// than pickLaunchSpec's default.
+	st, err := f.agents.CreateLead(wsagent.BackendCodex, root, wsagent.LeadOptions{CompanionRole: mcp.CompanionRoleRigStudio})
+	if err != nil {
+		t.Fatal(err)
+	}
+	companionStartProcess(t, f, st.ID)
+	brainChat(t, f, st.ID, "keep studio history", 2)
+	before := brainRecords(t, f, st.ID)
+	f.rt.OnCompanionClose(mcp.CompanionRoleRigStudio, st.ID, "", "crash")
+	session, err := f.rt.StudioSession("pack", root)
+	if err != nil || session.ReplyID != st.ID {
+		t.Fatalf("refresh: %+v %v", session, err)
+	}
+	rec, _ := f.agents.CompanionRecord(st.ID)
+	mode, _ := f.agents.RigStudioPermissionMode(wsagent.BackendCodex)
+	if rec.Backend != wsagent.BackendCodex || rec.PermissionMode != mode {
+		t.Fatalf("refresh record: %+v", rec)
+	}
+	assertCompanionHistoryRetained(t, before, brainRecords(t, f, st.ID))
 }

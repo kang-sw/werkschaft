@@ -61,13 +61,21 @@ func (r *companionRuntime) StudioSession(packID, root string) (wsdashboard.Compa
 		if r.agents.IsConversationLive(rec.ReplyID) && !r.agents.HasUsableHarness(rec.WSKey) {
 			closed = true
 		}
-		if selected.ReplyID == "" && !closed && modeErr == nil && rec.PermissionMode == mode && !rec.AgyBypass && rec.Cwd == "" && r.agents.IsConversationOpen(rec.ReplyID) {
-			selected = rec
+		if selected.ReplyID != "" || !r.agents.IsConversationOpen(rec.ReplyID) {
 			continue
 		}
-		if _, err := r.agents.CloseConversation(rec.ReplyID); err != nil {
-			return wsdashboard.CompanionStudioSession{}, fmt.Errorf("close stale rig-studio session: %w", err)
+		if modeErr != nil {
+			return wsdashboard.CompanionStudioSession{}, modeErr
 		}
+		if closed || rec.PermissionMode != mode || rec.AgyBypass || rec.Cwd != "" {
+			// Restart normalizes Studio policy before launching; retain the ring,
+			// pending input and the user's selected harness on this conversation.
+			if _, err := r.agents.Restart(rec.ReplyID); err != nil {
+				return wsdashboard.CompanionStudioSession{}, fmt.Errorf("repair rig-studio session: %w", err)
+			}
+			rec, _ = r.agents.CompanionRecord(rec.ReplyID)
+		}
+		selected = rec
 		r.mu.Lock()
 		delete(r.studioClosed, rec.ReplyID)
 		r.mu.Unlock()
@@ -155,9 +163,20 @@ func (r *companionRuntime) StopStudioSession(replyID string) {
 	if replyID == "" || r.agents == nil {
 		return
 	}
+	r.stopStudioSessionGuarded(replyID, func(stop func()) { stop() })
+}
+
+// StopStudioSessionGuarded checks viewer ownership when the queued job executes.
+func (r *companionRuntime) StopStudioSessionGuarded(replyID string, guard func(func())) {
+	r.stopStudioSessionGuarded(replyID, guard)
+}
+
+func (r *companionRuntime) stopStudioSessionGuarded(replyID string, guard func(func())) {
 	r.spawn(func() {
-		if _, err := r.agents.Stop(replyID); err != nil {
-			fmt.Fprintf(r.logw, "companion runtime: stop rig-studio %s: %v\n", replyID, err)
-		}
+		guard(func() {
+			if _, err := r.agents.Stop(replyID); err != nil {
+				fmt.Fprintf(r.logw, "companion runtime: stop rig-studio %s: %v\n", replyID, err)
+			}
+		})
 	})
 }

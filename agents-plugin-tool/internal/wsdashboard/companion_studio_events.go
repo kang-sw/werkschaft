@@ -274,6 +274,16 @@ func (d *Daemon) stopDisconnectedCompanionStudio(id string, h *companionStudioEv
 		return
 	default:
 	}
+	if hook := d.companionStudioGuardedStopHook.Load(); hook != nil && *hook != nil && replyID != "" {
+		(*hook)(replyID, func(stop func()) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.clients == 0 && h.disconnectGen == gen {
+				stop()
+			}
+		})
+		return
+	}
 	if hook := d.companionStudioStopHook.Load(); hook != nil && *hook != nil && replyID != "" {
 		(*hook)(replyID)
 	}
