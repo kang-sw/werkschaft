@@ -144,6 +144,19 @@ func (m *Manager) stopEntry(e *entry, op *stopOp, desc Descriptor, client *Clien
 		}
 		return err
 	}
+	// A detached locked controller must still receive its normal TERM grace:
+	// its Setsid supervisor is outside the holder group killed below.
+	if lockedSession(desc.Session) && clock.now().Before(gracefulDeadline) {
+		if err := terminateHolder(desc.PID); err == nil && m.waitGoneUntil(desc, gracefulDeadline, clock, true) {
+			return m.cleanupEntry(e, desc, "stop")
+		}
+		if err := m.sameProcess(desc); err != nil {
+			if !m.opts.alive(desc.PID) {
+				return m.cleanupEntry(e, desc, "stop")
+			}
+			return err
+		}
+	}
 	if err := m.opts.kill(desc.PID); err != nil {
 		m.logf("kill holder %s (pid %d): %v", desc.ID, desc.PID, err)
 	}
@@ -200,14 +213,16 @@ func (m *Manager) stopViaProtocol(client *Client, desc Descriptor, gracefulDeadl
 // it stopped the ones it knew.
 const stopAllRounds = 3
 
-// StopFailure is a holder StopAll left running, and why.
+// StopFailure is a holder or containment domain StopAll left running, and why.
 type StopFailure struct {
 	Info
 	Error string `json:"error"`
+	// LockDomain identifies a surviving locked-job domain, even after its holder ended.
+	LockDomain string `json:"lock_domain,omitempty"`
 }
 
 // StopAllResult is StopAll's outcome: the holders it ended, and every
-// holder whose process still runs afterwards. An empty Remaining is a
+// holder or tracked lock domain still running afterwards. An empty Remaining is a
 // complete stop.
 type StopAllResult struct {
 	Stopped   []string      `json:"stopped"`
@@ -291,7 +306,16 @@ func (m *Manager) stopAll(keepFence bool) StopAllResult {
 		}
 	}
 	result := StopAllResult{Stopped: []string{}, Remaining: []StopFailure{}}
+	m.mu.Lock()
+	probe := m.domainSurvivors
+	m.mu.Unlock()
+	if probe != nil {
+		result.AddDomainSurvivors(probe())
+	}
 	left := map[string]bool{}
+	for _, failure := range result.Remaining {
+		left[failure.ID] = true
+	}
 	for _, info := range m.survivors() {
 		failure := StopFailure{Info: info, Error: "the holder still runs after the stop"}
 		if err := tried[info.ID]; err != nil {

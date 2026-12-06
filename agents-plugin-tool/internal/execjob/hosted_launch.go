@@ -213,7 +213,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			return h.failStart(j, "", fmt.Errorf("record the model call's job: %w", err))
 		}
 	}
-	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: id, Owner: owner.ID})
+	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: id, Owner: owner.ID, LockDomain: j.row.LockDomain, LockLane: j.row.LockLane})
 	exitCopy := h.exitCopyPath(id)
 	if retained, ok := h.opts.Holders.(interface{ RetainsExits() bool }); ok && retained.RetainsExits() {
 		exitCopy = ""

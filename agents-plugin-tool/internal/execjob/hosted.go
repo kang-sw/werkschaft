@@ -26,6 +26,8 @@ type Hosted struct {
 	rings       *OutputRings
 	lockMu      sync.Mutex
 	lockTracked map[string]LockMeta
+	// lockOrphans retains unowned holder identities until their domains are empty.
+	lockOrphans map[string]HostedJobRow
 
 	mu       sync.Mutex
 	endSeq   uint64
@@ -243,6 +245,11 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 		}
 		h.jobs[row.ID] = j
 	}
+	if registrar, ok := opts.Holders.(interface {
+		SetDomainSurvivors(func() []wsholder.StopFailure)
+	}); ok {
+		registrar.SetDomainSurvivors(h.LockSurvivors)
+	}
 	return h, nil
 }
 
@@ -345,6 +352,7 @@ func (h *Hosted) Start() {
 		h.mu.Unlock()
 		switch {
 		case !owned:
+			h.rememberOrphanLock(info)
 			// Launched and never recorded (a crash between the holder's
 			// start and the first row), or of a job this daemon pruned.
 			h.logf("stopping exec holder %s: no job owns it", info.ID)
@@ -696,7 +704,7 @@ func (h *Hosted) stopGone(holder string) error {
 	if err := h.opts.Holders.Stop(holder); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
 		return err
 	}
-	return nil
+	return h.reapHolderLocks(holder)
 }
 
 // retireRetryMin and retireRetryMax are the default bounds of the delay
