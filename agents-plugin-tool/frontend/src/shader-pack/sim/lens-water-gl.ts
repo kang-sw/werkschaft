@@ -1,9 +1,8 @@
+import { MAX_KERNELS, MAX_SEGS, FILM_END, TIME_NORM } from "./lens-water-sim.ts";
 import type { LensWaterSim } from "./lens-water-sim.ts";
 
 interface Target { tex: WebGLTexture | null; fbo: WebGLFramebuffer | null }
 interface Program { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
-
-import { MAX_KERNELS, FILM_END, TIME_NORM } from "./lens-water-sim.ts";
 
 export const FIELD8_SCALE = 0.25;
 const FIELD_MAX = 512;
@@ -135,7 +134,8 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
   const floatOk = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
   let half = floatOk;
   const field: Target = { tex: null, fbo: null }, trail: Target = { tex: null, fbo: null };
-  let fw = 0, fh = 0, aspect = 1, drained = 0;
+  let fw = 0, fh = 0, aspect = 1, drained = 0, lastW = 0, lastH = 0;
+  const textures: [WebGLTexture | null, WebGLTexture | null] = [null, null];
   let progs: { splat: Program; film: Program; trail: Program } | null = null;
   const infoData: [number, number, number, number] = [1, 1, half ? 1 : FIELD8_SCALE, TIME_NORM];
   const kernelData = new Float32Array(MAX_KERNELS * 6);
@@ -160,6 +160,7 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
 
   // Half-res, capped at FIELD_MAX on the long side, square texels in G.
   function ensure(w: number, h: number) {
+    lastW = w; lastH = h;
     const s = Math.min(0.5, FIELD_MAX / Math.max(w, h));
     const nw = Math.max(8, Math.round(w * s)), nh = Math.max(8, Math.round(h * s));
     aspect = w / h;
@@ -184,6 +185,8 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
     sVao = gl.createVertexArray();
     gl.bindVertexArray(sVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, sBuf);
+    // Reserve the complete bounded trail stream before live frames.
+    gl.bufferData(gl.ARRAY_BUFFER, MAX_SEGS * 8 * Float32Array.BYTES_PER_ELEMENT, gl.STREAM_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(0, 1);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(1, 1);
     quadVao = gl.createVertexArray();
@@ -193,7 +196,9 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
 
   return {
     ensure,
-    get textures(): [WebGLTexture | null, WebGLTexture | null] { return [field.tex, trail.tex]; },
+    get textures(): [WebGLTexture | null, WebGLTexture | null] {
+      textures[0] = field.tex; textures[1] = trail.tex; return textures;
+    },
     // Lens-composite uniforms: [1/fw, 1/fh, decode scale, TIME_NORM].
     info: () => infoData,
     restampAll() { drained = 0; },
@@ -245,7 +250,7 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
         gl.useProgram(t.p);
         gl.uniform1f(t.u.uAspect!, aspect); gl.uniform1f(t.u.uMinR!, 2.0 / fh);
         gl.bindBuffer(gl.ARRAY_BUFFER, sBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, sim.segments, gl.STREAM_DRAW, drained * 8, (total - drained) * 8);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, sim.segments, drained * 8, (total - drained) * 8);
         gl.bindVertexArray(sVao);
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, total - drained);
         drained = total;
@@ -263,6 +268,7 @@ export function createLensWaterGL(gl: WebGL2RenderingContext) {
     },
     onContextRestored() {
       half = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+      if (lastW && lastH) ensure(lastW, lastH);
     },
     estimateBytes(w: number, h: number) { return estimateLensWaterBytes(w, h, half ? "RGBA16F" : "RGBA8"); },
     dispose() {

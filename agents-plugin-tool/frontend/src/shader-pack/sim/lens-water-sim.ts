@@ -16,11 +16,11 @@ export const R_NORM = 0.04;      // thickness-weight normaliser shared with the 
 export const FILM_END = 0.7;     // s, the draining sheet has fully dewetted
 export const TRAIL_T = 3.2;      // s, one wiped-track stamp dries out
 export const HAZE_T = 3.4;       // s, damp-glass soft focus is gone
-export const DRY_T = [3.0, 4.6]; // s, the whole pane dries (trails fade globally)
+export const DRY_T = [3.0, 4.6] as const; // s, the whole pane dries (trails fade globally)
 export const TIME_NORM = 10;     // s, trail stamp time encoding range
 export const MAX_DROPS = 340;
 export const MAX_KERNELS = MAX_DROPS * 6;
-const MAX_SEGS = 40000;
+export const MAX_SEGS = 40000;
 const HARD_END = 7.0;            // s, safety: nothing outlives this
 
 const GRAV = 0.95;               // G/s^2, effective gravity along the glass
@@ -82,32 +82,33 @@ export function createLensWaterSim() {
     while (used[slot] && keys[slot] !== key) slot = (slot + 1) & 1023;
     return slot;
   }
+  let spareWet: Float32Array<ArrayBuffer> = new Float32Array(0);
   function prepare(aspect: number): void {
     const size = (Math.ceil(Math.max(0.2, aspect) / WET_CELL) + 1) * (Math.ceil(1 / WET_CELL) + 1);
-    if (S.wet.length !== size) S.wet = new Float32Array(size);
+    if (S.wet.length !== size && spareWet.length !== size) spareWet = new Float32Array(size);
   }
 
   function alloc() { for (let i = 0; i < N; i++) if (state[i]! === 0) return i; return -1; }
   function add(px: number, py: number, pr: number, st: number) {
     const i = alloc();
     if (i < 0) return -1;
-    x[i]! = px; y[i]! = py; vx[i]! = vy[i]! = 0; r[i]! = pr; wob[i]! = 0; ph[i]! = S.rng() * 6.283; shed[i]! = 0; sh[i]! = S.rng();
-    sx[i]! = px; sy[i]! = py; state[i]! = st; moving[i]! = 0;
+    x[i] = px; y[i] = py; vx[i] = vy[i] = 0; r[i] = pr; wob[i] = 0; ph[i] = S.rng() * 6.283; shed[i] = 0; sh[i] = S.rng();
+    sx[i] = px; sy[i] = py; state[i] = st; moving[i] = 0;
     return i;
   }
   function seg(x0: number, y0: number, x1: number, y1: number, rad: number) {
     if (S.segCount >= MAX_SEGS) return;
     const o = S.segCount++ * 8;
-    segs[o]! = x0; segs[o + 1]! = y0; segs[o + 2]! = x1; segs[o + 3]! = y1;
-    segs[o + 4]! = rad * 1.05; segs[o + 5]! = rad * 0.42; segs[o + 6]! = (S.t + 0.05) / TIME_NORM; segs[o + 7]! = 0.9 / TIME_NORM;
+    segs[o] = x0; segs[o + 1] = y0; segs[o + 2] = x1; segs[o + 3] = y1;
+    segs[o + 4] = rad * 1.05; segs[o + 5] = rad * 0.42; segs[o + 6] = (S.t + 0.05) / TIME_NORM; segs[o + 7] = 0.9 / TIME_NORM;
     S.lastSeg = S.t;
   }
   function flushSeg(i: number) {
     const d = Math.hypot(x[i]! - sx[i]!, y[i]! - sy[i]!);
     if (d > 1e-4) seg(sx[i]!, sy[i]!, x[i]!, y[i]!, r[i]!);
-    sx[i]! = x[i]!; sy[i]! = y[i]!;
+    sx[i] = x[i]!; sy[i] = y[i]!;
   }
-  function kill(i: number) { if (moving[i]!) flushSeg(i); state[i]! = 0; moving[i]! = 0; }
+  function kill(i: number) { if (moving[i]!) flushSeg(i); state[i] = 0; moving[i] = 0; }
 
   function clear() {
     state.fill(0); moving.fill(0);
@@ -121,7 +122,11 @@ export function createLensWaterSim() {
     rng.state = S.seed ^ 0x9e3779b9;
     S.aspect = Math.max(0.2, aspect);
     S.ww = Math.ceil(S.aspect / WET_CELL) + 1; S.wh = Math.ceil(1 / WET_CELL) + 1;
-    if (S.wet.length !== S.ww * S.wh) S.wet = new Float32Array(S.ww * S.wh);
+    if (S.wet.length !== S.ww * S.wh) {
+      const old = S.wet;
+      S.wet = spareWet.length === S.ww * S.wh ? spareWet : new Float32Array(S.ww * S.wh);
+      spareWet = old;
+    }
     S.wet.fill(-1e9);
     S.live = true;
     const count = Math.round(Math.min(200, Math.max(44, 98 * S.aspect)) * (0.7 + 0.3 * Math.min(1, amp)));
@@ -152,7 +157,7 @@ export function createLensWaterSim() {
     for (let i = 0; i < N; i++) {
       if (state[i]! === 1) {
         if (y[i]! < lineY + 0.025) continue;   // still under the waterline
-        state[i]! = 2; sx[i]! = x[i]!; sy[i]! = y[i]!;
+        state[i] = 2; sx[i] = x[i]!; sy[i] = y[i]!;
       }
       if (state[i]! !== 2) continue;
       // Evaporation: dr/dt const => relative loss ~ 1/r (tiny beads go first).
@@ -174,7 +179,7 @@ export function createLensWaterSim() {
       const sp = Math.hypot(vx[i]!, vy[i]!);
       if (!moving[i]!) {
         if (drive <= pinS) continue;
-        moving[i]! = 1; sx[i]! = x[i]!; sy[i]! = y[i]!; shed[i]! = 0;
+        moving[i] = 1; sx[i] = x[i]!; sy[i] = y[i]!; shed[i] = 0;
       }
       const ux = sp > 1e-5 ? vx[i]! / sp : 0, uy = sp > 1e-5 ? vy[i]! / sp : -1;
       const fk = pinS * KINETIC;
@@ -182,18 +187,18 @@ export function createLensWaterSim() {
       vy[i]! += (dy - uy * fk - vy[i]! * VISC / ri) * h;
       const sp2 = Math.hypot(vx[i]!, vy[i]!);
       if (sp2 < 0.012 && drive < pinS * 0.98) {   // caught on a rough patch: stick
-        vx[i]! = vy[i]! = 0; flushSeg(i); moving[i]! = 0; continue;
+        vx[i] = vy[i] = 0; flushSeg(i); moving[i] = 0; continue;
       }
       x[i]! += vx[i]! * h; y[i]! += vy[i]! * h;
-      if (wi >= 0) S.wet[wi]! = t;
+      if (wi >= 0) S.wet[wi] = t;
       // Mass shedding: a fast runner leaves residual beads on the glass.
       shed[i]! += sp2 * h;
       if (sp2 > 0.11 && ri > 0.0075 && shed[i]! > ri * (3.2 + 2.8 * S.rng())) {
-        shed[i]! = 0;
+        shed[i] = 0;
         const rb = ri * (0.15 + 0.15 * S.rng());
         const back = (ri + rb) * 1.05, lat = (S.rng() - 0.5) * ri * 0.8;
         const j = add(x[i]! - (vx[i]! / sp2) * back + (-vy[i]! / sp2) * lat, y[i]! - (vy[i]! / sp2) * back + (vx[i]! / sp2) * lat, rb, 2);
-        if (j >= 0) r[i]! = Math.cbrt(ri * ri * ri - rb * rb * rb);
+        if (j >= 0) r[i] = Math.cbrt(ri * ri * ri - rb * rb * rb);
       }
       if (Math.hypot(x[i]! - sx[i]!, y[i]! - sy[i]!) > Math.max(0.35 * r[i]!, 0.003)) flushSeg(i);
       if (y[i]! < -0.06 || x[i]! < -0.06 || x[i]! > A + 0.06) kill(i);
@@ -224,11 +229,11 @@ export function createLensWaterSim() {
           const p = r[i]! >= r[j]! ? i : j, q = p === i ? j : i;
           const mp = r[p]! ** 3, mq = r[q]! ** 3, m = mp + mq;
           if (moving[p]!) flushSeg(p);
-          x[p]! = (x[p]! * mp + x[q]! * mq) / m; y[p]! = (y[p]! * mp + y[q]! * mq) / m;
-          vx[p]! = (vx[p]! * mp + vx[q]! * mq) / m; vy[p]! = (vy[p]! * mp + vy[q]! * mq) / m;
-          r[p]! = Math.cbrt(m);
-          wob[p]! = Math.min(1.2, wob[p]! + 0.45 + 0.9 * mq / mp);
-          sx[p]! = x[p]!; sy[p]! = y[p]!;
+          x[p] = (x[p]! * mp + x[q]! * mq) / m; y[p] = (y[p]! * mp + y[q]! * mq) / m;
+          vx[p] = (vx[p]! * mp + vx[q]! * mq) / m; vy[p] = (vy[p]! * mp + vy[q]! * mq) / m;
+          r[p] = Math.cbrt(m);
+          wob[p] = Math.min(1.2, wob[p]! + 0.45 + 0.9 * mq / mp);
+          sx[p] = x[p]!; sy[p] = y[p]!;
           kill(q); alive--;
           if (p !== i) break;
         }
@@ -245,12 +250,14 @@ export function createLensWaterSim() {
     return S.alive > 0 || (t < DRY_T[1] && t - S.lastSeg < TRAIL_T) || t < Math.max(FILM_END, HAZE_T) || (t < 1.5 && hasPending());
   }
 
-  let kernelCount = 0, kernelOut = new Float32Array(0);
+  let kernelCount = 0;
+  let kernelOut: Float32Array = new Float32Array(0);
   const put = (px: number, py: number, pr: number, amp: number) => {
-        if (kernelCount >= MAX_KERNELS) return;
-        const o = kernelCount++ * 6;
-        kernelOut[o]! = px; kernelOut[o + 1]! = py; kernelOut[o + 2]! = pr * KS; kernelOut[o + 3]! = amp; kernelOut[o + 4]! = pr / R_NORM; kernelOut[o + 5]! = 0;
-      };
+    if (kernelCount >= MAX_KERNELS) return;
+    const o = kernelCount++ * 6;
+    kernelOut[o] = px; kernelOut[o + 1] = py; kernelOut[o + 2] = pr * KS;
+    kernelOut[o + 3] = amp; kernelOut[o + 4] = pr / R_NORM; kernelOut[o + 5] = 0;
+  };
 
   return {
     reset, clear, isWet, prepare,

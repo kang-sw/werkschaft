@@ -25,6 +25,7 @@ export const LENS_R = 0.5;
 export const EMERGE_DECAY = 2.2;  // s, upward breach: sheet runoff + droplets
 export const PLUNGE_DECAY = 1.8;  // s, downward breach: bubble burst + shockwave
 export const ACTIVE_EPS = 0.001;
+export const ZONES = Object.freeze({ underwater: [0, 0.08], meniscus: [0.08, 0.28], ocean: [0.3, 1] });
 
 export function zoneOf(camY: number): "underwater" | "meniscus" | "ocean" {
   return camY < -LENS_R ? "underwater" : camY <= LENS_R ? "meniscus" : "ocean";
