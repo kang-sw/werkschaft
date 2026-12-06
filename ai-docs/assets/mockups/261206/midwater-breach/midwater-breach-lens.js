@@ -5,10 +5,14 @@
 // live sky, ocean and water behind it:
 //   * the optical meniscus where the wave meets the glass (refractive rim with
 //     curved thickness, chromatic dispersion, specular sky rim, dark under-lip)
-//   * emerge (uBreach.y): a draining wavy refraction sheet, gravity-driven
-//     teardrop rivulets (wiped clear tracks, thinning wet streaks, pinched-off
-//     beads), edge-weighted condensation beads, a damp-glass soft-focus haze
-//     that dries to zero distortion, white-water edge on the line
+//   * lens water (uWater): NO drawn drop shapes. The simulated water
+//     (midwater-breach-sim.js) is splatted into a metaball heightfield
+//     (midwater-breach-water.js); here its iso-surface becomes a contact-angle
+//     dome h, and the normal N = normalize(-dh/dx, -dh/dy, 1) from a Sobel
+//     finite difference alone drives refraction, rim dispersion, grazing
+//     Fresnel and key-light glints. A damp-glass soft focus clears inside the
+//     water and along the wiped tracks and dries to zero.
+//   * emerge (uBreach.y): white-water lace on the descending line
 //   * plunge (uBreach.z): multi-scale rising refractive air bubbles, turbulent
 //     aeration cloud, a lens shockwave with a chromatic pulse
 //   * production finish(): pane-glued vignette and dither (moved here from the
@@ -17,124 +21,6 @@
 // PORT: change the import paths to "./shader-common.ts" / "./shader-midwater.ts".
 import { GL3_COMMON_HEADER, GL3_FRAG_HELPERS } from "./engine/companion-stage/shader-common.js";
 import { BREACH_UNIFORMS, BREACH_WAVES } from "./midwater-breach-shader.js";
-
-const DROPS = `
-// Lens water in glass space G (pane heights on both axes, so drops keep their
-// shape on any aspect). No outlines anywhere: water shows itself only by
-// refracting the scene, a soft clear (unhazed) footprint, a sky glint and the
-// light it focuses into its lower rim.
-//   W.xy = refraction offset (G)   W.z = clear mask   W.w = glint
-//   C.xy = chromatic offset (G)    C.z = caustic      C.w = (unused)
-void bwLens(vec2 q, float r, float k, float fov, float a, inout vec4 W, inout vec4 C){
-  float rr = length(q);
-  if (rr >= 1.0 || a <= 0.0) return;
-  float edge = ss(1.0, 0.72, rr);   // offset fades to zero at the rim: no seam, no ring
-  // Plano-convex drop: a minified, inverted wide-angle image (fov in pane
-  // heights, so even small drops hold a tiny upside-down horizon); the soft
-  // rim compresses the surroundings instead of drawing a border.
-  W.xy += -q * (r * k + fov) * (0.70 + 0.30 * rr * rr) * edge * a;
-  W.z = max(W.z, ss(1.0, 0.80, rr) * a);
-  // Small soft glint up-left (sky reflection) + faint sheen along the top rim.
-  float g = ss(0.34, 0.0, length((q - vec2(-0.28, 0.44)) * vec2(1.0, 1.3)));
-  float big = mix(0.18, 1.0, ss(0.003, 0.016, r));   // specks barely glint
-  W.w += (g * g * 0.65 + ss(0.82, 0.97, rr) * ss(0.25, 0.95, q.y) * edge * 0.06) * a * big;
-  C.xy += q * (r + fov * 0.10) * 0.12 * ss(0.35, 1.0, rr) * edge * a;   // 1-2 px dispersion
-  C.z += (ss(0.20, 0.90, rr) * ss(0.10, -0.90, q.y) * 0.22 + 0.10) * edge * a;  // focused light + gathered sky
-}
-
-// Teardrop frame: plump bottom pulled by gravity, tapered neck above, lean.
-vec2 bwTear(vec2 d, float r, float stretch, float lean){
-  vec2 q = d / r;
-  q.x -= lean * q.y;
-  if (q.y > 0.0) { q.y /= stretch; q.x *= 1.0 + 1.1 * q.y * q.y; }
-  else { q.y *= 0.88; q.x *= 0.96; }
-  return q;
-}
-
-float bwTrack(float y, float bx, float cw, float ph){
-  return bx + cw * (0.075 * sin(y * 17.0 + ph) + 0.035 * sin(y * 43.0 + ph * 1.7));
-}
-
-// One gravity-driven rivulet per column: the head breaks free after a short
-// delay, accelerates (stick-slip), meanders, and leaves a tapering wet streak,
-// a wiped clear track and pinched-off beads that evaporate behind it.
-void bwRivulet(vec2 G, float cw, float seed, float t, float life, float front, float dens,
-               float rMin, float rMax, float acc, float k, float fov, inout vec4 W, inout vec4 C){
-  float col = floor(G.x / cw);
-  float h0 = hash21(vec2(col, seed));
-  if (h0 > dens) return;
-  float h1 = hash21(vec2(col, seed + 1.7)), h2 = hash21(vec2(col, seed + 3.1)), h3 = hash21(vec2(col, seed + 5.3));
-  float r = mix(rMin, rMax, h1 * h1);
-  float y0 = mix(0.42, 1.08, h2);
-  float s = max(t - (0.03 + 0.30 * h3), 0.0);
-  float a = acc * (0.55 + 0.9 * h1);                 // heavier drops accelerate harder
-  float v0 = 0.035 + 0.05 * h3;
-  float sl = s + 0.035 * sin(s * 13.0 + h0 * 6.0);   // stick-slip, still monotonic
-  float hy = y0 - (v0 * sl + 0.5 * a * sl * sl);
-  float spd = v0 + a * sl;
-  float bx = (col + 0.5) * cw + (h2 - 0.5) * cw * 0.28;
-  float ph = h0 * 40.0;
-  float vis = life * ss(front - 0.01, front + 0.05, hy);   // emerges from the draining sheet
-  if (vis <= 0.0) return;
-  float re = r * (0.45 + 0.55 * life);
-  // Head.
-  vec2 d = vec2(G.x - bwTrack(hy, bx, cw, ph), G.y - hy);
-  if (abs(d.x) < re * 1.1 && d.y > -re * 1.1 && d.y < re * 3.0) {
-    float stretch = 1.45 + min(spd * 2.2, 1.0);
-    bwLens(bwTear(d, re, stretch, (h3 - 0.5) * 0.35), re, k, fov, vis, W, C);
-  }
-  // Trail above the head, back to where it broke free.
-  float dy = G.y - hy, len = y0 - hy;
-  if (dy <= re * 0.4 || dy > len + re) return;
-  float dx = G.x - bwTrack(G.y, bx, cw, ph);
-  float pass = (sqrt(v0 * v0 + 2.0 * a * max(y0 - G.y, 0.0)) - v0) / a;  // when the head was here
-  float tau = max(s - pass, 0.0);
-  float u = clamp(dy / max(len, 1e-3), 0.0, 1.0);
-  float top = ss(len + re, len - re * 1.5, dy);
-  // Wiped track: the head swept the mist away, so the glass reads sharp here.
-  float wW = re * (1.05 - 0.35 * u);
-  W.z = max(W.z, ss(1.0, 0.45, abs(dx) / wW) * top * life * (1.0 - 0.6 * ss(0.8, 2.2, tau)));
-  // Wet streak: a thin cylindrical lens that thins and evaporates with age.
-  float wT = re * 0.36 * (1.0 - 0.6 * u) * (1.0 - ss(0.20, 1.20, tau)) * top;
-  if (wT > 2e-4 && abs(dx) < wT) {
-    float tx = dx / wT, cyl = sqrt(1.0 - tx * tx);
-    W.xy += vec2(-tx * (wT * 2.2 + fov * 0.16) * cyl, 0.0) * vis;
-    W.w += ss(0.55, 0.0, abs(tx + 0.35)) * 0.03 * vis;
-    C.x += tx * wT * 0.25 * vis;
-  }
-  // Pinched-off beads, anchored to the glass where the head left them.
-  float qc = re * 0.95;
-  float cy = floor(G.y / qc);
-  float hb = hash21(vec2(col * 1.31 + cy * 0.73, seed + 7.7));
-  if (hb < 0.62) {
-    float yc = (cy + 0.5 + 0.25 * (hash21(vec2(cy, col + seed)) - 0.5)) * qc;
-    float pb = (sqrt(v0 * v0 + 2.0 * a * max(y0 - yc, 0.0)) - v0) / a;
-    float tb = s - pb;
-    if (yc > hy + re * 1.4 && yc < y0 && tb > 0.0) {
-      float rb = re * mix(0.12, 0.30, hb / 0.62) * (1.0 - ss(0.35, 1.6, tb)) * ss(0.0, 0.10, tb);
-      vec2 cb = vec2(bwTrack(yc, bx, cw, ph) + (hash21(vec2(col, cy + seed)) - 0.5) * re * 0.7, yc);
-      if (rb > 1e-4) bwLens((G - cb) / rb, rb, 2.6, fov * 0.22, vis, W, C);
-    }
-  }
-}
-
-// Fine condensation beads (round is right at this size), weighted toward the
-// pane edges and lower two thirds, each evaporating at its own moment.
-void bwBeads(vec2 G, float cell, float seed, float dens, float aspect, float t, float life,
-             inout vec4 W, inout vec4 C){
-  vec2 c = floor(G / cell), f = fract(G / cell);
-  vec2 gc = (c + 0.5) * cell;
-  float wgt = max(ss(0.80, 0.18, gc.y), ss(0.26, 0.50, abs(gc.x / aspect - 0.5)));
-  float h = hash21(c + seed);
-  if (h > dens * mix(0.12, 1.0, wgt)) return;
-  vec2 ctr = 0.30 + 0.40 * vec2(hash21(c + seed + 1.1), hash21(c + seed + 2.3));
-  float dry = 0.7 + 1.3 * hash21(c + seed + 4.9);
-  float rad = mix(0.10, 0.26, hash21(c + seed + 3.7)) * (1.0 - ss(dry - 0.5, dry, t)) * life;
-  if (rad < 0.03) return;
-  float a = 1.0 - W.z;   // a passing rivulet already swept this spot
-  bwLens((f - ctr) / rad, rad * cell, 2.4, 0.008, a, W, C);
-}
-`;
 
 const BUBBLES = `
 // Rising air bubbles (diverging lenses): an upright minified image, a bright
@@ -165,10 +51,44 @@ void bwBubbles(vec2 G, float cell, float seed, float age, float dens, float rise
 }
 `;
 
-export const BREACH_LENS_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + BREACH_UNIFORMS + BREACH_WAVES + DROPS + BUBBLES + `
+export const BREACH_LENS_FRAG = GL3_COMMON_HEADER + GL3_FRAG_HELPERS + BREACH_UNIFORMS + BREACH_WAVES + BUBBLES + `
 uniform sampler2D uScene;
+uniform sampler2D uField;   // R: metaball sum, G: radius-weighted sum (x R_NORM)
+uniform sampler2D uTrail;   // R: wipe stamp time, G: sheen stamp time (/ TIME_NORM)
+uniform vec4 uWater;        // x: sim time s, y: wet (0 = skip), z: damp haze, w: field decode scale
+uniform vec4 uWaterTex;     // xy: field texel (uv), z: iso, w: TIME_NORM
 out vec4 fragColor;
+// Cubic B-spline field fetch (4 bilinear taps): a C2 field, so the finite
+// differences below give crease-free normals even under a drop's strong
+// minification (plain bilinear taps would print texel-diagonal starbursts).
+vec2 lwTex(vec2 fuv){
+  vec2 sz = 1.0 / uWaterTex.xy, st = fuv * sz - 0.5, i = floor(st), f = st - i;
+  vec2 f2 = f * f, f3 = f2 * f;
+  vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0, w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  vec2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0, w3 = f3 / 6.0;
+  vec2 s0 = w0 + w1, s1 = w2 + w3;
+  vec2 c0 = (i - 0.5 + w1 / s0) / sz, c1 = (i + 1.5 + w3 / s1) / sz;
+  vec2 t = s0.y * (s0.x * texture(uField, c0).rg + s1.x * texture(uField, vec2(c1.x, c0.y)).rg)
+         + s1.y * (s0.x * texture(uField, vec2(c0.x, c1.y)).rg + s1.x * texture(uField, c1).rg);
+  return t / uWater.w;
+}
+// Contact-angle dome over the iso-surface; height scales with the local drop
+// radius, so every drop keeps the same contact angle at any size.
+float lwH(vec2 fuv, out float F, out float rl){
+  vec2 t = lwTex(fuv);
+  F = t.x;
+  rl = t.x > 1e-3 ? t.y * 0.04 / t.x : 0.0;
+  float iso = uWaterTex.z;
+  // Saturating profile: where kernels overlap (lobes, tails, merges) the dome
+  // tops out smoothly instead of stacking bumps, so one drop is one lens.
+  float fn = max(t.x - iso, 0.0) / max(1e-4, 1.0 - iso);
+  return pow(1.0 - exp(-1.7 * fn), 0.6) * rl * 0.85;
+}
+float lwH(vec2 fuv){ float F, rl; return lwH(fuv, F, rl); }
 vec3 scn(vec2 uv){ return texture(uScene, clamp(uv, 0.5 / uRes, 1.0 - 0.5 / uRes)).rgb; }
+// Lens-water minification: the scene target carries mipmaps while the glass is
+// wet, so a tiny inverted image is filtered instead of aliasing (lod 0 = scn).
+vec3 scnL(vec2 uv, float lod){ return textureLod(uScene, clamp(uv, 0.5 / uRes, 1.0 - 0.5 / uRes), lod).rgb; }
 vec3 toneL(vec3 c){ c = aces(max(c, vec3(0.0)) * 0.95); return pow(c, vec3(0.92)) * 0.9; }
 void main(){
   vec2 uv = gl_FragCoord.xy / uRes;
@@ -224,62 +144,62 @@ void main(){
   float film = exp(-max(dL - W, 0.0) / 9.0) * above * lineVisible;
   off.x += film * 0.0025 * sin(G.y * 140.0 + G.x * 25.0 + uTime * 2.0);
 
-  // ---- emerge: draining refraction sheet, rivulets, damp-glass haze ----
-  float haze = 0.0, wClear = 0.0, cau = 0.0, glint = 0.0;
-  vec3 glintCol = vec3(0.0);
+  // ---- emerge: white-water lace riding the descending line ----
   if (emerge > 0.001) {
-    float m = ss(1.0, 4.0, dL);                   // only the glass above the waterline
-    float front = 1.08 - pow(eAge, 0.85) * 1.75;
-    // Draining film front: gravity fingers (irregular, sharper downward lobes).
-    float fsd = uBreachT.z * 13.0;
-    float fing = vn(vec2(G.x * 11.0, fsd)) * 0.6 + vn(vec2(G.x * 27.0, fsd + 3.0)) * 0.4;
-    front -= 0.09 * pow(fing, 2.2) * min(eAge * 2.5, 1.0);
-    front += 0.012 * (vn(vec2(G.x * 60.0, fsd + 9.0)) - 0.5);
-    float sheetFade = (1.0 - ss(0.6, 1.5, eAge)) * min(emerge * 1.6, 1.0);
-    float sheet = ss(0.0, 0.05, front - G.y) * above * sheetFade;
-    if (sheet > 0.0) {
-      // Still-flowing film: wavy, downward-drifting lens distortion + soft sheen.
-      vec2 fp = vec2(G.x * 22.0, G.y * 4.0 + eAge * 7.0);
-      vec2 fw = vec2(vn(fp), vn(fp + vec2(5.2, 1.3))) - 0.5;
-      float n0 = vn(fp + fw * 1.5), nx = vn(fp + fw * 1.5 + vec2(0.3, 0.0)), ny = vn(fp + fw * 1.5 + vec2(0.0, 0.3));
-      off += vec2(nx - n0, (ny - n0) * 0.25) * 0.026 * sheet;
-      hi += ss(0.60, 1.0, vn(fp * vec2(1.1, 0.7) + fw * 2.0 + 7.0)) * 0.014 * sheet;
-    }
-    // The film's leading edge: a purely refractive cylindrical kink (no line).
-    float eU = (G.y - front) / 0.006;
-    float edgeA = above * sheetFade * (1.0 - ss(0.5, 1.2, eAge)) * (0.35 + 0.65 * ss(0.35, 0.7, vn(vec2(G.x * 7.0, fsd + 5.0))));
-    off.y += -0.006 * eU * exp(-eU * eU * 0.5) * edgeA;
-    hi += exp(-pow(eU - 0.8, 2.0) * 0.7) * 0.02 * edgeA;
-
-    float life = sqrt(ss(0.0, 0.45, emerge));
-    float s = uBreachT.z * 31.0;
-    vec4 wv = vec4(0.0), cv = vec4(0.0);
-    // (a) heavy hero rivulets, (b) medium slower streaks, (c) condensation beads.
-    bwRivulet(G, 0.16, s + 1.0, eAge, life, front, 0.55, 0.020, 0.034, 0.55, 2.0, 0.065, wv, cv);
-    bwRivulet(G + vec2(0.031, 0.0), 0.075, s + 2.0, eAge, life, front, 0.45, 0.010, 0.016, 0.22, 2.0, 0.038, wv, cv);
-    bwRivulet(G + vec2(0.017, 0.0), 0.052, s + 3.0, eAge * 0.85, life, front, 0.32, 0.006, 0.010, 0.10, 2.0, 0.03, wv, cv);
-    float dryT = eAge * (1.0 + 0.3 * vn(G * 6.0 + s));
-    bwBeads(G, 0.026, s + 4.0, 0.38, aspect, dryT, life * ss(front, front + 0.05, G.y), wv, cv);
-    bwBeads(G + 0.007, 0.013, s + 5.0, 0.55, aspect, dryT * 1.15, life * ss(front, front + 0.03, G.y), wv, cv);
-    off += wv.xy * m;
-    chroma += cv.xy * m;
-    wClear = wv.z * m;
-    glint = wv.w * m;
-    cau = cv.z * m;
-    glintCol = mix(hiCol, toneL(uKeyCol * 2.2 + uAmb * 0.6), 0.55) * (0.55 + 0.45 * keyLum);
-    // Damp-glass haze: soft focus everywhere wet, sharp where water wiped it.
-    float wet = ss(0.0, 0.75, emerge) * (0.80 + 0.20 * vn(G * 3.0 + s));
-    haze = max(wet * 0.78, sheet * 0.9) * (1.0 - wClear) * m;
-    // Micro-roughness of the misted film (sub-pixel ripple, not visible grain).
-    vec2 mq = G * 90.0 + s;
-    off += (vec2(vn(mq), vn(mq + 3.7)) - 0.5) * 0.0016 * haze;
-
-    // White-water lace riding the descending line.
     float lace = fbm4(vec2(G.x * 14.0 - uTime * 0.4, dL * 0.08 + uTime * 0.9));
     float laceBand = exp(-pow((dL - 0.6 * W) / (2.2 * W), 2.0)) * lineVisible;
     add += hiCol * ss(0.52, 0.78, lace) * laceBand * emerge * 0.85;
     float spray = step(0.985, hash21(floor(gl_FragCoord.xy / (2.0 * uDpr)) + floor(eAge * 14.0)));
     add += hiCol * spray * ss(4.0 * W, 0.0, dL) * above * emerge * ss(0.0, 0.2, 1.0 - eAge) * 0.8;
+  }
+
+  // ---- lens water: pure grad(h) optics of the simulated heightfield ----
+  float haze = 0.0, fres = 0.0, glint = 0.0, wLod = 0.0, sheen = 0.0;
+  vec3 glintCol = vec3(0.0);
+  if (uWater.y > 0.5) {
+    float m = ss(1.0, 4.0, dL);                   // only the glass above the waterline
+    vec2 tx = uWaterTex.xy;
+    vec2 tr = texture(uTrail, uv).rg * uWaterTex.w;
+    float now = uWater.x + 0.05, dry = 1.0 - ss(3.0, 4.6, uWater.x);
+    float wipe = tr.x > 0.0 ? (1.0 - ss(0.0, 3.2, now - tr.x)) * dry : 0.0;
+    // Residual film behind a slide: microns thick, so it bends nothing; it
+    // only glazes the clean track with a faint sky sheen (stamp edges are
+    // "older", so the glaze has a soft profile and narrows as it dries).
+    sheen = tr.y > 0.0 ? (1.0 - ss(0.0, 2.2, now - tr.y)) * dry * m : 0.0;
+    float F0 = lwTex(uv).x, body = 0.0;
+    vec3 N = vec3(0.0, 0.0, 1.0);
+    if (F0 > 0.004) {                           // dry glass skips the stencil
+      float rl0;
+      lwH(uv, F0, rl0);
+      // 3x3 Sobel finite difference of h over one field texel.
+      float a00 = lwH(uv + vec2(-tx.x, -tx.y)), a10 = lwH(uv + vec2(0.0, -tx.y)), a20 = lwH(uv + vec2(tx.x, -tx.y));
+      float a01 = lwH(uv + vec2(-tx.x, 0.0)), a21 = lwH(uv + vec2(tx.x, 0.0));
+      float a02 = lwH(uv + vec2(-tx.x, tx.y)), a12 = lwH(uv + vec2(0.0, tx.y)), a22 = lwH(uv + vec2(tx.x, tx.y));
+      vec2 dG = vec2(tx.x * aspect, tx.y);        // one field texel in glass units
+      float gx = ((a20 + 2.0 * a21 + a22) - (a00 + 2.0 * a01 + a02)) / (8.0 * dG.x);
+      float gy = ((a02 + 2.0 * a12 + a22) - (a00 + 2.0 * a10 + a20)) / (8.0 * dG.y);
+      N = normalize(vec3(-gx, -gy, 1.0));
+      float tilt = length(N.xy);
+      body = ss(uWaterTex.z, uWaterTex.z * 2.5, F0);   // inside the water
+      // Refraction: a plano-convex drop shows a minified, inverted scene.
+      vec2 wOff = -N.xy * (0.045 + 1.5 * rl0) * m;
+      off += wOff;
+      vec2 wq = (uv + vec2(wOff.x / aspect, wOff.y)) * uRes;   // water-only sample point (px)
+      wLod = clamp(0.5 * log2(max(dot(dFdx(wq), dFdx(wq)), dot(dFdy(wq), dFdy(wq)))) - 0.25, 0.0, 3.0);
+      // <= 1 px dispersion, steepest rims only (the image inside is minified).
+      vec2 wc = wOff * 0.02 * ss(0.6, 0.95, tilt);
+      chroma += wc * min(1.0, uDpr / uRes.y / max(length(wc), 1e-6));
+      // Grazing Schlick Fresnel (sky) and a crisp key-light glint, only where N tilts.
+      fres = 0.98 * pow(1.0 - N.z, 5.0) * m;
+      vec3 L = normalize(vec3(-0.45 + 0.5 * clamp(uKeyDir.x, -1.0, 1.0), 0.5 + 0.3 * max(uKeyDir.y, 0.0), 0.62));
+      float nh = max(dot(N, normalize(L + vec3(0.0, 0.0, 1.0))), 0.0);
+      glint = (pow(nh, 1100.0) * 0.9 + pow(nh, 90.0) * 0.03) * ss(0.05, 0.2, tilt) * m;
+      glintCol = mix(vec3(1.0), toneL(uKeyCol * 2.4 + uAmb * 0.5), 0.5) * (0.30 + 0.70 * keyLum);
+    }
+    // Damp glass: soft focus everywhere wet, crisp inside water and wiped tracks.
+    haze = uWater.z * (1.0 - body) * (1.0 - wipe) * m;
+    vec2 mq = G * 130.0;
+    off += (vec2(vn(mq), vn(mq + 3.7)) - 0.5) * 0.0012 * haze;
   }
 
   // ---- plunge: bubble burst + aeration cloud ----
@@ -305,21 +225,22 @@ void main(){
   // ---- resolve: refracted scene with dispersion ----
   vec2 offUv = vec2(off.x / aspect, off.y);
   vec2 p = uv + offUv;
-  vec3 col = vec3(scn(p + vec2(chroma.x / aspect, chroma.y)).r, scn(p).g, scn(p - vec2(chroma.x / aspect, chroma.y)).b);
+  vec2 cq = vec2(chroma.x / aspect, chroma.y);
+  vec3 col = vec3(scnL(p + cq, wLod).r, scnL(p, wLod).g, scnL(p - cq, wLod).b);
   if (haze > 0.003) {
     // 9-tap golden-angle disc blur of the scene target (damp-glass soft focus).
-    vec2 rad = (1.2 + 3.4 * haze) * uDpr / uRes;
+    vec2 rad = (0.8 + 2.2 * haze) * uDpr / uRes;
     vec3 b = col * 0.16;
     for (int i = 0; i < 8; i++) {
       float fi = float(i);
       float ang = fi * 2.39996 + 0.6;
       b += scn(p + vec2(cos(ang), sin(ang)) * sqrt((fi + 0.5) / 8.0) * rad) * 0.105;
     }
-    col = mix(col, b, ss(0.0, 0.6, haze));
-    col = mix(col, col * 0.96 + hiCol * 0.05, haze * 0.6);   // scattered veil
+    col = mix(col, b, ss(0.0, 0.5, haze));
+    col = mix(col, col * 0.97 + hiCol * 0.04, haze * 0.5);   // scattered veil
   }
+  col += hiCol * (clamp(fres * 0.22, 0.0, 0.26) + 0.035 * sheen * sheen) + glintCol * glint;   // reflection only adds light
   col *= 1.0 - clamp(dark, 0.0, 0.85);
-  col += col * cau * 0.55 + glintCol * (cau * 0.06 + glint);
   col += hiCol * hi + col * glow * 0.6 + add;
   if (plunge > 0.001) {
     vec3 airLight = toneL(uAmb * 1.5 + uKeyCol * 0.35 + vec3(0.03));

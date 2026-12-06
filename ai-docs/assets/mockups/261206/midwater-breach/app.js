@@ -270,8 +270,12 @@ window.__breach = {
     return { view: state.view, frame: state.frame, preset: state.preset, elev: state.elev, camY: snap?.camY, zone: snap?.zone,
       breach: snap ? [...snap.breach] : null, timers: snap ? [...snap.timers] : null, camera: snap ? [...snap.camera] : null,
       frames: v?.frames, size: v?.size, dpr: v?.dpr, lastMs: v?.lastMs, glErrors: v?.glErrors, failed: v?.failed,
-      active: breach()?.isActive() ?? false, skyBusy: v?.skyBusy() ?? false, errors: [...errors] };
+      active: breach()?.isActive() ?? false, busy: v?.busy() ?? false, water: v?.water?.stats() ?? null,
+      skyBusy: v?.skyBusy() ?? false, errors: [...errors] };
   },
 };
+// Same hooks under the mockup-wide name: pose({ emergeAge }) replays the lens
+// water physics from the crossing (t = 0) to emergeAge in fixed 16 ms steps.
+window.__midwaterMockup = window.__breach;
 
 init().catch((error) => { errors.push(String(error)); console.error("[midwater-breach] init failed", error); });

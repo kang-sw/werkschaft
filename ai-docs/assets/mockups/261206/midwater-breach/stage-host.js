@@ -49,6 +49,7 @@ export function createStageView({ canvas, pane, kind, onError }) {
   return {
     kind,
     breach: renderer.breach ?? null,
+    water: renderer.water ?? null, // lens-water sim (inspection only)
     get frames() { return frames; },
     get lastMs() { return lastMs; },
     get dpr() { return state.dpr; },
