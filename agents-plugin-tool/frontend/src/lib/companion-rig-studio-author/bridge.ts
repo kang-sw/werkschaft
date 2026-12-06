@@ -1,3 +1,4 @@
+import type { OnionHost } from "./onion.ts";
 import type { QuadCaptureInputs } from "./quad-capture.ts";
 import type { PoseDraftState } from "./pose-draft.ts";
 import type { HumanoidPose, BoneGizmoEdit } from "./bone-gizmo.ts";
@@ -132,6 +133,7 @@ export interface StudioBridge {
     setPlaying?(flag: boolean, kind?: string): void;
     applyClipV2?(asset: StudioAsset, time: number, dt: number): void;
     applyClipSample?(sample: unknown, keyframe: unknown, editable: boolean): void;
+    getOnionHost?(): OnionHost | undefined;
     getCaptureInputs?(): QuadCaptureInputs | undefined;
     getHumanoidPose?(): HumanoidPose;
     selectAuthorBone?(name: string | null): boolean;
@@ -193,6 +195,8 @@ export interface StudioBridge {
 }
 
 export interface StudioWorkspace {
+  /** Frame grid applies only to free scrubbing, never authored-time navigation. */
+  snapTime?(time: number, duration: number): number;
   /** Stable controller for classic limb handles; state is sampled live from evaluated FK. */
   readonly limbs?: LimbTransactionController;
   getPreviewAsset?(item: StudioItem): StudioAsset | undefined;

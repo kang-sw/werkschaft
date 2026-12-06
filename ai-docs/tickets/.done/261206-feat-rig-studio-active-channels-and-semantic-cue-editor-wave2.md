@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 38745b36d3f2ee15
 sage-review-design-reviewed: 38745b36d3f2ee15
+completed: 2026-12-07
 ---
 
 # Rig Studio View and Pose Feedback: Active-Channel Summary, Timeline Lanes, and Live Onion-Skin (Wave 2)
@@ -120,6 +121,54 @@ Mount `#w2ActiveNow` in `#studioInspectorProperties`. Derive the read-only summa
 
 Verify empty and loaded clips, overlapping channels and duration boundaries, inherited cues away from their authored timestamp, locks/read-only/blocked states, authored-time navigation, handle focus, frame snapping, filters and compact switching. Check that, with snapping on, a diamond or @t jump to an off-grid key (for example 0.35 s at 30 fps) lands exactly on that key, selects that group, and creates no keyframe on a later handle drag. Check the lane assignment of each opcode in (2556), the simulator notice in (2555), and loading saved layouts with and without the (2560) fields. Update suites that rely on `#lane [data-at]` per (2557). Assert view interactions preserve clip bytes/dirty state and Wave 1 selection/capability behavior. Add meaningful focused frontend tests at the existing author timeline/selection/inspector boundaries and localize Phase 1 controls as they are introduced. Phase 2 builds on this timeline/playhead projection.
 
+### Result (56d03699b) - 2026-12-07
+
+Landed in 4a4b1dd51, 089ed5bc8, b9d2b65ec, ad68fad9d, 8828b5270, 51561a2bc, 1467a0448, 03fd8e0d7, 56d03699b:
+
+- `companion-clip-v2/compile.ts` attaches a non-enumerable, in-memory `StepSource {step, atS}` to track cues, blend instances, blend stop controls and marks (2558). It is never serialized, and the engine tests stay green. `value.ts` adds an optional `ValueProgram.timeVarying` flag (set by osc/pulse/noise/clock/sig, including nested programs) so fixed-frequency oscillators show as interpolating. `dynamic` is unchanged.
+- Pure projections live in `companion-rig-studio-author/`:
+  - `lanes.ts`: the (2556) mapping and grouped diamonds carrying dur/locked/dynamic.
+  - `active-now.ts`: `activeAt` uses `latestAt` per track. Reasons are authored, inherited, interpolating, locked, read-only and blocked; blocked comes from the `ik-ownership.ts` rule. `ik_off` releases after its duration, blends stay active until stop tick + stop duration, and marks are active only at their tick.
+  - `frame-snap.ts`: off/30/60.
+- `wave2.ts` + `wave2-timeline.ts` draw the default eight-lane grid inside `#drawerTrackWrap` of the 232px drawer:
+  - Contents: ruler, continuous playhead, diamonds, labeled dur bars, dotted holds and a four-token legend.
+  - Drawer bar: `#btnLaneScope` (All 8 / Active only) and `#btnCompact` sit before More.
+  - Compact mode keeps the existing `#lane` strip and drag-retime (2557).
+  - Snapping applies only to free scrub, ruler clicks, playback display and frame stepping. Diamond and @t jumps land exactly (2554).
+  - `layout.ts` persists laneScope, compact, snapFps, onionCount and onionStride (2560).
+  - `workspace.ts` adds only one mount call plus sync/time hooks. The classic transport snaps through the optional `S.author.snapTime`.
+- `active-now-panel.ts` mounts the read-only `#w2ActiveNow` card first in `#studioInspectorProperties`, with owner chips, reasons, @t links and focus links only for real 3D handles.
+  - During playback it refreshes in ~4 Hz frame buckets, including IK ownership. The timeline never samples the limb context.
+  - While the simulator drives the preview, a localized notice replaces the diagnostics. The card stays visible in the simulator drawer and returns to Properties when the simulator stops (2555).
+- 70 new keys localized in all 11 locale tables.
+
+Decisions:
+
+- Snapping uses `Math.round` (0.35 s at 30 fps → 11/30) and applies to free movement only.
+- Added `timeVarying` instead of widening `dynamic`, so playback semantics stay unchanged.
+- Duration boundaries:
+  - t == tick: authored.
+  - tick < t < tick+dur: interpolating, with a fraction.
+  - t ≥ end: inherited.
+  - Dynamic or time-varying cues: interpolating for the whole hold.
+- Global read-only and locks apply to every item. Intrinsic transform-capability read-only applies only to bone/ik/look/hips/prop.
+- Blend stop provenance tells a replacing blend apart from an explicit `blend_off`. A child's done flag does not retire an instance.
+- wave2 watches `#studioSim` `data-playback` because the simulator status callback reports only badge transitions.
+- The v2.1 mockup's cue filter is not implemented. It is not among the approved additions, and semantic browsing is Studio agent work (2541).
+- Lite review found one Important issue: playback-time diagnostics skipped IK ownership, so FK cues overridden by IK showed as held. Fixed in 56d03699b, which adds a paused → playing → paused regression asserting the blocked reason, blockedBy link and owner row.
+
+Verification (full outputs read; integrated runs are in the Phase 2 Result):
+
+- Focused node tests for lanes/active-now/frame-snap/wave2/active-now-panel/layout pass (27/27 for active-now-panel/wave2/active-now after 56d03699b).
+- Integrated Chromium Wave 2 acceptance passes:
+  - Under Snap 30, diamond and Active Now @t jumps to the off-grid 0.35 s key land exactly and select that group. A later real handle drag makes a dirty draft at 0.35 s and adds no timestamp.
+  - Free scrub, Snap 30 arrow steps, Active only and compact keep time and selection.
+  - Lanes follow (2556).
+  - Shown reasons include inherited, interpolating, locked, read-only and FK blocked by hand IK.
+  - The simulator notice appears and diagnostics resume after it stops.
+  - Old and new saved layouts load.
+  - View operations preserve clip bytes and dirty state.
+
 ### Phase 2: Lightweight Default-OFF Live Onion-Skin, 11-Locale Parity, and Visual Verification
 
 Add `#w2OnionGroup` to the actual viewport toolbar and options to `#studioPopLayer`, matching approved v2.1. Render previous/next skeleton or wireframe ghosts with distinct reference colors and neighboring-frame controls; keep at most two samples per side, clamped to valid clip times. Respect the reference's spacing options without treating them as new clip fields. Reuse the real evaluated pose path and preserve current pose, playhead, draft and selection after sampling. Handle clip switching, disabled state, missing rig/evaluable clip and disposal without leaked resources or duplicated skinned meshes. Suspend the onion while the simulator drives the preview (2555). Keep ghosts out of agent captures and the PiP pass, and do not resample while a capture moves the playhead (2559).
@@ -131,3 +180,81 @@ Complete 11-locale parity and exercise the integrated UI in Chromium using the e
 - Run `npm run --prefix frontend verify` and `node frontend/build.mjs --check` from `agents-plugin-tool/`, plus focused Rig Studio frontend/browser regressions for changed behavior. Use event-driven browser readiness and the testing manual's bounded waits for any Go support changes.
 - From `agents-plugin-tool/`, run `go test ./internal/wsi18n -run 'TestEveryUsedKeyIsInTheEnglishTable|TestEveryEnglishKeyIsUsed' -count=1` and check all eleven locale tables have the new keys. Verify labels, diagnostics, accessible names and fallback states in Chromium.
 - Reopen existing clip/v2 fixtures and legacy read-only clips successfully; verify unchanged schema/MCP/store contracts. Record LF checks and per-file byte sizes against the 40,960 B soft limit. Separate pre-existing failures from regressions with evidence.
+
+### Result (72a26aa7c) - 2026-12-07
+
+Landed in 28bfbaebd, cf11b75cc, 229b5ea64, 72a26aa7c (the Phase 1 fixes 1467a0448, 03fd8e0d7 and 56d03699b were verified together with this phase):
+
+- `onion.ts` + `onion-control.ts` add a default-OFF skeleton onion.
+  - `#w2OnionGroup` sits in `.rs-vp-bar`; its options are in `#studioPopLayer`.
+  - Ghosts are previous (cyan) and next (amber) line skeletons, at most two per side, clamped to valid clip times.
+  - Count and stride persist; ON never does.
+  - It samples the real preview asset and restores the live pose through `evaluateCurrentPose`. Sampling is frame-keyed and runs at most 4 Hz during playback.
+  - While the simulator runs, the toggle is disabled with a localized reason (2555).
+  - The stage hook in `dashboard-companion-rig-studio-stage.js` (+457 B) exposes `getOnionHost()` and a `ws-onion` scene group. That group is hidden around the PiP pass and is part of the capture helpers.
+  - `capture-busy.ts` suspends sampling while an agent capture moves the playhead (2559).
+  - No skinned meshes are copied.
+- Browser coverage:
+  - New `companion-rig-studio-wave2.browser.cjs` plus Go wrapper: integrated acceptance, with optional captures via `WS_RIG_STUDIO_QA_SHOTS`.
+  - New `companion-rig-studio-onion.browser.cjs` plus Go wrapper.
+  - The layout/markup/phase2/phase3/clip-v2/phone-parity/coauthor suites no longer rely on `#lane [data-at]` (2557).
+  - The classic Node Three.js stubs now model `dispatchEvent`.
+
+Decisions:
+
+- Onion and springs: paused sampling reuses the existing dt=0 scrub spring settle. Resampling during playback (at most 4 Hz) re-settles springs; there is no private spring snapshot. This is accepted as T1 cosmetic behavior behind a default-OFF toggle.
+- Explained differences from the v2.1 mockup:
+  - No cue filter (see Phase 1).
+  - Compact keeps the existing timestamp chips instead of a new compact variant.
+  - The onion popover uses production anchoring and translated frame labels, without the mockup-only hint text.
+  - The desktop shell clips at 390px. This predates the ticket: the grid at `dashboard-companion-rig-studio.css:244-246` is untouched by this branch, and the new legend and rows fit inside the existing drawer.
+  - The real VRM, fixtures and live chat differ from the mock content.
+
+Verification (full outputs read):
+
+- `npm run --prefix frontend verify`: pass at 72a26aa7c (lead rerun) and again at 56d03699b.
+- `node frontend/build.mjs --install` then `--check`: pass, 37 bundles.
+- `go test ./internal/wsi18n -count=1`: pass.
+  - 70 scoped keys × 11 tables with equal placeholder sets (/private/tmp/wave2-visual/locale-parity.tsv).
+  - ko-KR, ja-JP and de-DE labels, aria, fallback and bounds checked in Chromium at 1440/1120/960 and phone widths, dark and light.
+- `go vet ./internal/wsdashboard ./internal/wsi18n`, `gofmt -l` and `git diff --check`: pass.
+- `go test ./internal/wsdashboard -count=1 -timeout=20m` without the browser env: pass (709 s).
+- Chromium `CompanionRigStudio|CompanionClipV2` full selector: only the four pre-existing failures listed below.
+  - Passing: layout, selection, onion, limb, quad, mixer, coauthor, phone and Wave 2.
+  - After 56d03699b, the Wave 2 and Onion wrappers pass again (61.4 s).
+- Visual comparison. References are Chromium captures of the approved v2.1 mockup; the implementation uses real fixtures. Both at t=0.60, 30 fps, matching viewport and theme. Every pair was inspected as PNGs.
+  - compared /private/tmp/wave2-visual/impl-default.png vs /private/tmp/wave2-visual/ref-default.png: match
+  - compared /private/tmp/wave2-visual/impl-active.png vs /private/tmp/wave2-visual/ref-active.png: match
+  - compared /private/tmp/wave2-visual/impl-compact.png vs /private/tmp/wave2-visual/ref-compact.png: mismatch (explained: existing compact chips)
+  - compared /private/tmp/wave2-visual/impl-onion.png vs /private/tmp/wave2-visual/ref-onion.png: match
+  - compared /private/tmp/wave2-visual/impl-options.png vs /private/tmp/wave2-visual/ref-options.png: mismatch (explained: production popover anchoring, translated labels, no mockup hint)
+  - compared /private/tmp/wave2-visual/impl-light.png vs /private/tmp/wave2-visual/ref-light.png: match
+  - compared /private/tmp/wave2-visual/impl-narrow1120.png vs /private/tmp/wave2-visual/ref-narrow1120.png: match
+  - compared /private/tmp/wave2-visual/impl-narrow960.png vs /private/tmp/wave2-visual/ref-narrow960.png: match
+  - Also inspected: narrow light, ja/de at 1440, and ko/ja/de phone dark/light captures in the same directory.
+- Onion acceptance:
+  - Defaults OFF and stays OFF after reload.
+  - Samples track scrubbing and playback; boundary times are safe.
+  - OFF restores normal rendering, and a missing rig falls back cleanly.
+  - No skinned-mesh duplication, and no mutation of clips, drafts, locks, selection or stores.
+  - Disabled while the simulator runs, resumes afterward.
+  - No ghosts in agent captures or PiP.
+- Bytes and LF:
+  - 56 files, +3779/−43. All 45 authored code files are under 40,960 B and LF-only.
+  - Largest: `workspace.ts` 39,522 B. Others near the limit: `dashboard-companion-rig-studio.js` 38,686 B, `companion-rig-studio.tmpl` 37,778 B, `dashboard-companion-rig-studio-stage.js` 36,574 B.
+  - The 11 locale JSON tables already exceeded the limit at base (/private/tmp/wave2-visual/byte-lf.tsv).
+  - No new `time.Sleep`/`time.After` in Go tests.
+- Compatibility T0: no Clip V2 schema, MCP, daemon-store or session-store change. Std, v2 and legacy read-only clips reopen unchanged.
+
+Pre-existing failures (reproduced at 089ed5bc8, not regressions):
+
+- ClipV2 motion, cjs 152/256.
+- Classic Studio, cjs 228.
+- Markup busy-upload, cjs 496.
+- 4-pane followups, cjs 198. With that step skipped locally, the baseline also times out at `action():355` after `studio.sm.focus` with `frameDriverActive=true` (/private/tmp/wave2-visual/baseline-4pane-focus.log).
+- `companion-stage-window-pending.test.ts:86`: a minute-boundary timer flake in files this branch does not touch; a rerun passes.
+
+
+## Resolution (2026-12-07)
+
+Phase 1 eight-lane timeline + Active Now and Phase 2 onion/locale parity/visual verification landed; lite review Important fixed.

@@ -79,9 +79,48 @@ async function shot(page, name) {
       const manifest = await (await fetch("/api/companion/packs/" + s.packInfo.id + "/pack.json?rev=" + s.rev)).json();
       if (!manifest.clips_v2.actions.every(entry => entry.expose === false)) throw new Error("unpack must default expose:false");
     });
-    await page.locator('[data-at="0.42"]').click();
+    await page.locator('#w2Lanes .w2-dia[data-at="0.42"][data-lane="ik"]').click();
     assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), 0.42);
     await page.locator("#btnInspectorToggle").click();
+    await page.locator("#w2ActiveNow").waitFor({ state: "visible" });
+    await page.waitForFunction(() => document.querySelector("#w2AnList .w2-row"));
+    assert.equal(await page.locator("#studioInspectorProperties > :first-child").getAttribute("id"), "w2ActiveNow");
+    assert.equal(await page.locator("#w2ActiveNow input, #w2ActiveNow select, #w2ActiveNow textarea").count(), 0);
+    const activeBefore = await page.evaluate(() => {
+      const item = window.WsCompanion._rigStudio.getSelectedItem();
+      return { clip: JSON.stringify(item.clip), dirty: !!item.dirty };
+    });
+    await page.locator("#w2Snap30").click();
+    await page.evaluate(() => {
+      const S = window.WsCompanion._rigStudio;
+      S.state.playTime = S.state.v2Total = .6; S.evaluateCurrentPose(); S.author.time();
+    });
+    await page.locator('#w2AnList .w2-row[data-lane="ik"] .w2-at[data-at="0.42"]').first().click();
+    assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), .42);
+    assert.equal(await page.evaluate(() => window.WsCompanion._rigStudio.author.getSelection().cueKey.atS), .42);
+    await page.locator('#w2AnFilter [data-f="handles"]').click();
+    assert.ok(await page.locator("#w2AnList .w2-row").evaluateAll(rows =>
+      rows.every(row => ["ik", "look", "head", "motion"].includes(row.dataset.lane))));
+    await page.locator('#w2AnFilter [data-f="all"]').click();
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
+      assert.ok(await page.locator("#w2ActiveNow").evaluate(card => {
+        const box = card.getBoundingClientRect();
+        return card.scrollWidth <= card.clientWidth + 1 && [...card.querySelectorAll("button:not([hidden])")]
+          .every(button => { const b = button.getBoundingClientRect(); return !b.width || b.right <= box.right + 1; });
+      }), "Active Now fits the narrow inspector in " + theme);
+      assert.ok(await page.locator("#w2Why.editable").evaluate(why => {
+        const style = getComputedStyle(why);
+        return style.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+          style.color === getComputedStyle(document.querySelector(".w2-chip.authored")).color;
+      }), "authored summary and chips share a visible semantic color in " + theme);
+      await shot(page, "active-now-" + theme);
+    }
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    assert.deepEqual(await page.evaluate(() => {
+      const item = window.WsCompanion._rigStudio.getSelectedItem();
+      return { clip: JSON.stringify(item.clip), dirty: !!item.dirty };
+    }), activeBefore, "Active Now navigation and filters do not mutate or dirty the clip");
     const propCue = page.locator(".rsa-cue").filter({ has: page.locator(".rsa-cue-title", { hasText: /^prop/ }) }).first();
     const propChev = propCue.locator(".rsa-cue-chev");
     const propWrap = propCue.locator(".rsa-chip-wrap");
@@ -216,7 +255,7 @@ async function shot(page, name) {
     });
     assert.equal(entry.duration_s, 3); assert.equal(entry.loop, true); assert.equal(entry.expose, false);
     await selected(page, "phone_check");
-    await page.locator('[data-at="0.42"]').click();
+    await page.locator('#w2Lanes .w2-dia[data-at="0.42"][data-lane="ik"]').click();
     assert.equal(await page.evaluate(() => window.WsRigStudio.getState().playTime), 0.42);
     await page.mouse.move(300, 150);
     await chat.waitForFunction(() => !document.querySelector(".wstoast"), null, { timeout: 10000 });

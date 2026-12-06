@@ -286,6 +286,7 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
     await page.keyboard.press('Escape');
     await composerEditor.fill('');
     await page.locator('#studioAuthoringBone').selectOption('');
+    if (await page.locator('#btnCompact').getAttribute('aria-pressed') !== 'true') await page.locator('#btnCompact').click();
     await page.locator('#lane [data-at="0"]').click();
     await page.locator('#btnInspectorClose').click();
     for (const theme of ['dark','light']) {

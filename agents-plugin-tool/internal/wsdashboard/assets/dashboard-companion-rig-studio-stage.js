@@ -32,7 +32,7 @@
     let camera = null;
     let orbit = null;
     let studioLighting = null;
-    let grid = null, gridVisible = true;
+    let grid = null, gridVisible = true, onionRoot = null;
     let cameras = null, quadRequested = false;
     let props = null, badge = null;
     let vrm = null;
@@ -169,6 +169,7 @@
       if (disposed) return null;
       const { THREE, OrbitControls, TransformControls } = runtime;
       scene = new THREE.Scene();
+      onionRoot = new THREE.Group(); onionRoot.name = "ws-onion"; scene.add(onionRoot);
       grid = new THREE.GridHelper(6, 30, 0x777b84, 0x777b84);
       grid.visible = gridVisible;
       grid.material.transparent = true;
@@ -274,6 +275,7 @@
       badge?.detach();
       if (vrm && scene) { try { scene.remove(vrm.scene); runtime?.VRMUtils?.deepDispose?.(vrm.scene); } catch (_) {} }
       vrm = null;
+      onionRoot?.dispatchEvent({ type: "onion-reset" });
       exprAvailable.clear();
     }
 
@@ -686,8 +688,9 @@
         // The grid belongs to the editor, not the Live slot reference or its
         // alpha-based headroom calibration.
         if (grid) grid.visible = false;
+        const onionVisible = onionRoot.visible; onionRoot.visible = false;
         try { referenceRendered = !!pip?.renderPass(renderer, scene, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot(), calibFrames > 0); }
-        finally { if (grid) grid.visible = gridVisible; }
+        finally { if (grid) grid.visible = gridVisible; onionRoot.visible = onionVisible; }
         if (viewportEl) {
           overlay?.(vpWidth, vpHeight, theme, camera, scratchVec.b, cameras.enabled() ? [] : lastTethers);
           cameras.drawOverlay(theme, scratchVec.b, lastTethers);
@@ -724,11 +727,15 @@
 
     return {
       init,
+      getOnionHost() {
+        if (!onionRoot || disposed) return;
+        return { THREE: runtime.THREE, root: onionRoot, humanoid: vrm?.humanoid, requestRender };
+      },
       getCaptureInputs() {
         if (!vrm || !renderer || !scene || !camera || !orbit || disposed) return;
         return { quadCameras: cameras.getCaptureCameras(), THREE: runtime.THREE, renderer, scene, camera: cameras.perspective().camera, orbit: cameras.perspective().orbit, model: vrm.scene, humanoid: vrm.humanoid,
           props: [...(props?.getPropObjects() || []), ...(badge?.getPropObjects() || [])],
-          helpers: [grid, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot()].filter(Boolean) };
+          helpers: [grid, onionRoot, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot()].filter(Boolean) };
       },
       setAuthorGizmo: gizmoCtrl.setAuthorGizmo,
       setHelpersVisible: gizmoCtrl.setHelpersVisible,

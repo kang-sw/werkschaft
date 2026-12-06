@@ -867,7 +867,7 @@
     const rect = box.getBoundingClientRect();
     const ratio = clamp((clientX - rect.left) / Math.max(1, rect.width), 0, 1);
     const dur = getItemDuration(getSelectedItem());
-    state.playTime = ratio * dur;
+    state.playTime = S.author?.snapTime?.(ratio * dur, dur) ?? ratio * dur;
     state.v2Total = state.playTime;
     S.author?.clearPreviewCue?.();
     setPlaying(false);

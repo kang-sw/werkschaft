@@ -26,6 +26,9 @@ export class Element {
   private handlers = new Map<string, Set<(event: unknown) => void>>();
   contentWindow = { postMessage: (data: unknown) => { this.messages.push(data); } }; messages: unknown[] = [];
   constructor(tag = "div") { this.tagName = tag.toUpperCase(); }
+  get ownerDocument() { return document; }
+  clientWidth = 600;
+  getBoundingClientRect() { return { left: 0, top: 0, width: this.clientWidth, height: 17 }; }
   get valueAsNumber() { return this.value.trim() ? Number(this.value) : NaN; }
   get firstChild(): Element | null { return this.children[0] ?? null; }
   get nextSibling(): Element | null { return this.parentNode?.children[this.parentNode.children.indexOf(this) + 1] ?? null; }
@@ -70,6 +73,7 @@ export class Element {
     this.children.splice(next ? this.children.indexOf(next) : this.children.length, 0, node); node.parentNode = this;
     return node;
   }
+  before(...nodes: Element[]) { for (const node of nodes) this.parentNode?.insertBefore(node, this); }
   after(...nodes: Element[]) { const next = this.nextSibling; for (const node of nodes) this.parentNode?.insertBefore(node, next); }
   remove() {
     if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
@@ -126,16 +130,20 @@ export async function fixture() {
   const node = (id: string) => {
     const existing = allNodes().find(element => element.id === id);
     if (existing) { nodes.set(id, existing); return existing; }
-    if (!nodes.has(id)) { const element = new Element(); element.id = id; nodes.set(id, element); }
+    if (!nodes.has(id)) { const element = new Element(); element.id = id;
+      if (id === "btnLaneScope" || id === "btnCompact") element.setAttribute("aria-pressed", "false");
+      nodes.set(id, element); }
     return nodes.get(id)!;
   };
   const timers = new Map<number, () => void>(); let timer = 0;
+  const stored = new Map<string, string>();
   const doc = { body: new Element("body"), activeElement: null as Element | null, getElementById: node, createElement: (tag: string) => new Element(tag),
     createElementNS: (_ns: string, tag: string) => new Element(tag),
     querySelectorAll: (selector: string) => allNodes().filter(element => element.matches(selector)),
     querySelector: (selector: string) => allNodes().find(element => element.matches(selector)) ?? null,
     addEventListener() {}, removeEventListener() {} };
   Object.assign(globalThis, { requestAnimationFrame: (fn: FrameRequestCallback) => { fn(0); return 0; }, document: doc, location: { origin: "http://studio.test" }, EventSource: Events,
+    sessionStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value) },
     CSS: { escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, char => "\\" + char.codePointAt(0)!.toString(16) + " ") },
     clearTimeout: (id: number) => timers.delete(id),
     window: { addEventListener: (name: string, fn: (event: unknown) => void) => messages.set(name, fn), setTimeout: (fn: () => void) => { timers.set(++timer, fn); return timer; } } });
