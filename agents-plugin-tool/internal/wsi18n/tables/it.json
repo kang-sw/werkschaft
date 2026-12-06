@@ -2699,6 +2699,7 @@
   "js.remote.text.메시로 연결된 다른 서버가 없습니다": "Nessun altro server è collegato tramite il mesh",
   "js.remote.text.연결된 서버": "Server collegati",
   "js.remote.text.루프 차단기로 멈춘 세션 쌍": "Coppie di sessioni fermate dall'interruttore di loop",
+  "js.remote.text.루프 차단기는 빠르게 반복되는 루프만 감지합니다. 느리고 다양한 대화는 계정 전체 일시정지로 멈추세요.": "Il blocco dei cicli rileva solo cicli rapidi e ripetitivi. Ferma gli scambi lenti e vari con il pulsante di pausa dell'intero account.",
   "js.remote.text.차단 중인 세션 쌍이 없습니다": "Nessuna coppia di sessioni è bloccata",
   "js.remote.text.모두 해제": "Reimposta tutti",
   "js.remote.text.차단 해제": "Reimposta",

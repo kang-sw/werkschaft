@@ -2699,6 +2699,7 @@
   "js.remote.text.메시로 연결된 다른 서버가 없습니다": "Aucun autre serveur n'est connecté via le maillage",
   "js.remote.text.연결된 서버": "Serveurs connectés",
   "js.remote.text.루프 차단기로 멈춘 세션 쌍": "Paires de sessions arrêtées par le coupe-boucle",
+  "js.remote.text.루프 차단기는 빠르게 반복되는 루프만 감지합니다. 느리고 다양한 대화는 계정 전체 일시정지로 멈추세요.": "Le coupe-boucle ne détecte que les boucles rapides et répétitives. Arrêtez les échanges lents et variés avec le bouton de pause de tout le compte.",
   "js.remote.text.차단 중인 세션 쌍이 없습니다": "Aucune paire de sessions n'est bloquée",
   "js.remote.text.모두 해제": "Tout réinitialiser",
   "js.remote.text.차단 해제": "Réinitialiser",

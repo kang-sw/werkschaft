@@ -29,7 +29,7 @@ const status = (over: Partial<MeshStatus> = {}): MeshStatus => ({
   peers: [{ host_id: "h2", host_label: "Laptop", sessions: 2 }], breakers: [], roster_warnings: [], ...over,
 });
 
-function fixture(t: TestContext, initial: MeshStatus) {
+function fixture(t: TestContext, initial: MeshStatus, locale?: string) {
   const doc = Object.assign(new EventTarget(), { hidden: false, createElement: (tag: string) => new Fx(tag) });
   let current = initial; let fail: Error | undefined; let failStatus: Error | undefined;
   const calls: { name: string; args: unknown[] }[] = [];
@@ -43,7 +43,7 @@ function fixture(t: TestContext, initial: MeshStatus) {
     setMeshPaused: (paused: boolean) => answer("paused", [paused], () => { current = { ...current, paused, paused_by: paused ? "Desk" : "" }; }),
     resetMeshBreakers: (pairId?: string) => answer("reset", [pairId], () => { current = { ...current, breakers: pairId === undefined ? [] : current.breakers.filter((b) => b.pair_id !== pairId) }; }),
   };
-  const section = createMeshSection({ doc: doc as unknown as Document, t: translator({}), api, signal: new AbortController().signal,
+  const section = createMeshSection({ doc: doc as unknown as Document, t: translator({ locale }), api, signal: new AbortController().signal,
     run: (task) => { tasks.push(task()); }, fallbackError: formatAccountError });
   t.after(() => section.destroy());
   const root = section.element as unknown as Fx;
@@ -151,4 +151,21 @@ test("polls only while visible, at the account cadence", async (t) => {
   timers[0]!.fn(); await f.flush();
   assert.equal(f.named("get").length, 2);
   assert.equal(timers.length, 2, "the next tick is scheduled after a poll");
+});
+
+test("breaker limits stay beside the controls even with no blocked pairs, with an English fallback", async (t) => {
+  const key = "루프 차단기는 빠르게 반복되는 루프만 감지합니다. 느리고 다양한 대화는 계정 전체 일시정지로 멈추세요.";
+  for (const locale of ["ko", "en"]) {
+    const f = fixture(t, status(), locale);
+    await f.section.refresh();
+    const heading = f.cls("rc-acct-label").find((n) => n.textContent === translator({ locale })("루프 차단기로 멈춘 세션 쌍"));
+    assert.ok(heading);
+    const hint = heading.nextSibling;
+    assert.ok(hint);
+    assert.ok(hint.className.split(" ").includes("rc-acct-hint"), "muted helper text beside breaker controls");
+    assert.equal(hint.textContent, translator({ locale })(key));
+    if (locale === "en") assert.equal(hint.textContent, "The loop breaker only catches fast, repetitive loops. Stop slow, varied exchanges with the account Pause switch.");
+    assert.equal(hint.hidden, false, "limits remain visible without any open breaker");
+    assert.equal(hint.nextSibling?.className, "rc-mesh-list");
+  }
 });

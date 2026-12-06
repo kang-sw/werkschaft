@@ -16,6 +16,7 @@ export const meshEnglish: Record<string, string> = {
   "메시로 연결된 다른 서버가 없습니다": "No other servers are connected through the mesh",
   "연결된 서버": "Connected servers",
   "루프 차단기로 멈춘 세션 쌍": "Session pairs stopped by the loop breaker",
+  "루프 차단기는 빠르게 반복되는 루프만 감지합니다. 느리고 다양한 대화는 계정 전체 일시정지로 멈추세요.": "The loop breaker only catches fast, repetitive loops. Stop slow, varied exchanges with the account Pause switch.",
   "차단 중인 세션 쌍이 없습니다": "No session pairs are blocked",
   "모두 해제": "Reset all",
   "차단 해제": "Reset",

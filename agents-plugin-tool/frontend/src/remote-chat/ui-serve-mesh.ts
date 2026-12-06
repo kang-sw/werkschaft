@@ -36,12 +36,13 @@ export function createMeshSection(deps: MeshSectionDeps) {
   const peers = el(doc, "div", "rc-mesh-list");
   const peersEmpty = el(doc, "p", "rc-acct-hint rc-acct-empty", t("메시로 연결된 다른 서버가 없습니다"));
   const breakersHead = el(doc, "div", "rc-acct-label", t("루프 차단기로 멈춘 세션 쌍"));
+  const breakerHint = el(doc, "p", "rc-acct-hint", t("루프 차단기는 빠르게 반복되는 루프만 감지합니다. 느리고 다양한 대화는 계정 전체 일시정지로 멈추세요."));
   const breakers = el(doc, "div", "rc-mesh-list");
   const breakersEmpty = el(doc, "p", "rc-acct-hint rc-acct-empty", t("차단 중인 세션 쌍이 없습니다"));
   const resetAll = button(doc, t("모두 해제"), () => act(() => api.resetMeshBreakers(undefined, signal)), "rc-chip-btn");
   const warnHead = el(doc, "div", "rc-acct-label", t("명부 경고"));
   const warnings = el(doc, "div", "rc-mesh-list");
-  element.append(err, intro, toggleLabel, stateLine, pauseHint, pauseBtn, connLine, peersHead, peers, peersEmpty, breakersHead, breakers, breakersEmpty, resetAll, warnHead, warnings);
+  element.append(err, intro, toggleLabel, stateLine, pauseHint, pauseBtn, connLine, peersHead, peers, peersEmpty, breakersHead, breakerHint, breakers, breakersEmpty, resetAll, warnHead, warnings);
 
   toggle.addEventListener("change", () => { const enabled = toggle.checked; act(() => api.setMeshEnabled(enabled, signal)); });
   /** Every action re-renders from the status the daemon answers with; a failure restores the controls from the last status. */
