@@ -82,11 +82,11 @@ func fsWriteRoot(w http.ResponseWriter, deny *denySet, project, raw string) (str
 	if raw == "" {
 		return project, true
 	}
-	root, ok := browseRootParam(deny, raw)
-	if !ok {
-		http.Error(w, "root must be an absolute folder", http.StatusBadRequest)
+	root, problem := validateBrowseRoot(deny, raw)
+	if problem != nil {
+		http.Error(w, problem.message, problem.status)
 	}
-	return root, ok
+	return root, problem == nil
 }
 
 // fsWriteDest is writeDest answering its refusal, with the write's startup

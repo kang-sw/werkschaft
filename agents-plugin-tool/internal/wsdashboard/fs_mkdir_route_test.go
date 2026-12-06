@@ -98,7 +98,11 @@ func TestFsMkdirDeniedPaths(t *testing.T) {
 		} {
 			raw, _ := json.Marshal(req)
 			res := dragRequestAs(rig.f.d, rid+"/fs/mkdir", "127.0.0.1:50000", rig.local, "http://"+rig.local, "", "", string(raw))
-			if res.Code != 400 {
+			want := 400
+			if req.Root == filepath.Join(home, ".ssh") {
+				want = 403
+			}
+			if res.Code != want {
 				t.Errorf("%s %+v = %d %s", rid, req, res.Code, res.Body.String())
 			}
 		}

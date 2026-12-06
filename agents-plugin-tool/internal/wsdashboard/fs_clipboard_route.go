@@ -132,9 +132,9 @@ func (d *Daemon) hostFileTargets(w http.ResponseWriter, r *http.Request, replyID
 	}
 	deny := newDenySet()
 	if req.Root != "" || replyID == LocalBrowseAnchor {
-		var found bool
-		if root, found = browseRootParam(deny, req.Root); !found {
-			http.Error(w, "root must be an absolute folder", http.StatusBadRequest)
+		var problem *rootProblem
+		if root, problem = validateBrowseRoot(deny, req.Root); problem != nil {
+			http.Error(w, problem.message, problem.status)
 			return t, false
 		}
 	}

@@ -534,7 +534,7 @@
     function failed(err) {
       if (!current()) return;
       mkdirBusy = false; ui.mkdirName.disabled = ui.mkdirSubmit.disabled = false;
-      ui.mkdirError.textContent = wsT(err && err.status === 409 ? "js.files.mkdir.exists" : err && err.status === 400 ? "js.files.mkdir.invalid" : err && err.status === 403 ? "js.files.mkdir.refused" : "js.files.failed");
+      ui.mkdirError.textContent = (err && err.message) || wsT(err && err.status === 409 ? "js.files.mkdir.exists" : err && err.status === 400 ? "js.files.mkdir.invalid" : err && err.status === 403 ? "js.files.mkdir.refused" : "js.files.failed");
       ui.mkdirName.focus();
     }
     var body = { dir: parent, name: name }; if (root) body.root = root;
@@ -543,7 +543,7 @@
       headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
     }).then(function (r) {
       if (r.ok) return;
-      return r.text().then(function (t) { throw { status: r.status }; });
+      return r.text().then(function (t) { var v; try { v = JSON.parse(t); } catch (e) {} throw { status: r.status, message: v && v.error || t.trim() }; });
     }).then(function () {
       if (!current()) return;
       return listDir(parent).then(function (a) {
