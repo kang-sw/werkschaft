@@ -241,7 +241,7 @@ func (d *Daemon) handleFSAct(w http.ResponseWriter, r *http.Request, replyID str
 		http.Error(w, "path must name an entry inside the root", http.StatusBadRequest)
 		return
 	}
-	if rel, ok := relativeInside(root, req.Path); ok && deny.lexical(filepath.Join(root, rel)) {
+	if deny.deniedEntry(root, req.Path) {
 		http.Error(w, "root_protected: protected system or credential path is blocked", http.StatusForbidden)
 		return
 	}

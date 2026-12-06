@@ -320,6 +320,22 @@ func (s *denySet) aboveDenied(path string, bases []os.FileInfo) bool {
 	return denied
 }
 
+// deniedEntry checks a lexically contained, local candidate before callers
+// require it to exist. identityAtOrAbove follows existing ancestor identities
+// even when the final child is missing, so credential aliases cannot reveal
+// existence through different protected/missing responses.
+func (s *denySet) deniedEntry(root, path string) bool {
+	if len(path) > openTargetMax || strings.ContainsRune(path, 0) || networkPath(path) {
+		return false
+	}
+	rel, ok := relativeInside(root, path)
+	if !ok {
+		return false
+	}
+	full, ok := outsidePath(filepath.Join(root, rel))
+	return ok && s.denied(full)
+}
+
 // denied is alwaysDenied under this set: the lexical check, then the identity
 // of the path resolved through its symlinks and of each ancestor.
 func (s *denySet) denied(path string) bool {

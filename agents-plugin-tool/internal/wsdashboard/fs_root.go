@@ -94,6 +94,11 @@ func validateBrowseRoot(deny *denySet, raw string) (string, *rootProblem) {
 	}
 	real, err := filepath.EvalSymlinks(clean)
 	if err != nil {
+		// A missing descendant of an existing credential alias is protected,
+		// just like an existing descendant, including when selected as a root.
+		if deny.denied(clean) {
+			return protected()
+		}
 		return "", rootOSFailure(err)
 	}
 	if networkPath(real) || deviceElement(real) {

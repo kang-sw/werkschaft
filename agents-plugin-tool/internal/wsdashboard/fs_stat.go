@@ -3,7 +3,6 @@ package wsdashboard
 import (
 	"net/http"
 	"os"
-	"path/filepath"
 )
 
 // GET /s/<id>/fs/stat?root=...&path=... is an on-demand local link probe.
@@ -60,7 +59,7 @@ func (d *Daemon) handleFSStat(w http.ResponseWriter, r *http.Request, replyID st
 			return
 		}
 	}
-	if rel, ok := relativeInside(root, path); ok && deny.lexical(filepath.Join(root, rel)) {
+	if deny.deniedEntry(root, path) {
 		http.Error(w, "root_protected: protected system or credential path is blocked", http.StatusForbidden)
 		return
 	}
