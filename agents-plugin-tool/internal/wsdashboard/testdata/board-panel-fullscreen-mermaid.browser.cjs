@@ -124,6 +124,8 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
 
     await assertMermaidArticleState(frame, 'during-max', { expectMax: true, minWidth: 900 });
 
+    await frame.locator('[data-cam="zoom"]').first().click();
+    await page.locator('.wsv-fullscreen').waitFor();
     // A live board update replaces the fullscreen panel without waiting for
     // the update pill and keeps the Mermaid frame in its maximized size.
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
@@ -133,6 +135,14 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').filter({ hasText: 'Updated panel marker stays live.' }).waitFor({ state: 'attached' });
     await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
     const updatedFrame = await (await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle()).contentFrame();
+    await page.locator('.wsv-fullscreen-frame').contentFrame().locator('.wsv-focused-diagram').waitFor();
+    await page.locator('.wsv-fullscreen-close').click();
+    // The old source survives as history and must receive diagram-closed.
+    assert.equal(await frame.frameElement().then(el => el.evaluate(f => f.isConnected)), true);
+    await frame.locator('[data-cam="zoom"]').first().evaluate(btn => btn.click());
+    await page.locator('.wsv-fullscreen').waitFor();
+    await page.locator('.wsv-fullscreen-frame').contentFrame().getByText('Start', { exact: true }).first().waitFor();
+    await page.locator('.wsv-fullscreen-close').click();
     frame = updatedFrame;
     await updatedFrame.waitForFunction(() => document.documentElement.hasAttribute('data-wb-max'));
     await updatedFrame.waitForFunction(() => document.body.textContent.includes('Updated panel marker stays live.'));
@@ -171,9 +181,10 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     assert.equal(popupBefore.text, 'fullscreen draft with mention');
     assert.equal(popupBefore.mentions.length, 1);
     assert.equal(popupBefore.focused, true);
-    assert.equal(await page.evaluate(() => fetch('/s/wbfull/update?action=inplace', { method: 'POST' }).then(r => r.status)), 204);
+    assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
     await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').filter({hasText:'Updated panel marker stays live again.'}).waitFor({ state: 'attached' });
     await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
+    await page.waitForFunction(() => document.querySelector('details.entry-panel#p1')?.dataset.key === 'entry:e3');
     const popupAfter = await page.evaluate(() => {
       const p = window.BoardPopupComposer.shared(), h = p.getEditorHandle(), e = p.getEditorElement();
       return { open: p.isOpen(), text: p.getValue(), mentions: h.getMentions(), focused: e === document.activeElement || e.contains(document.activeElement), max: !!document.querySelector('details.entry-panel#p1[data-max]') };

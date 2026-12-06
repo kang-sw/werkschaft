@@ -195,9 +195,6 @@ Trailing beat text stays visible.
 			st.Topics = append(st.Topics, wswhiteboard.TopicDoc{Name: "unrelated", Body: "Other topic", Changed: st.Seq})
 		case "sibling":
 			st.Topics[0].Entries = append(st.Topics[0].Entries, wswhiteboard.Entry{ID: fmt.Sprintf("e%d", st.Seq), Kind: wswhiteboard.EntryPanel, PanelID: "p2", Text: "Sibling update"})
-		case "inplace":
-			st.Topics[0].Entries[len(st.Topics[0].Entries)-1].Text = panelUpdates[updateIndex]
-			updateIndex++
 		case "remove":
 			var retained []wswhiteboard.Entry
 			for _, entry := range st.Topics[0].Entries {

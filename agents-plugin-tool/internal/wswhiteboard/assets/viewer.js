@@ -112,6 +112,12 @@
         });
       });
       if (!replacement) { closeDiagram(false); return; }
+      // A retained history document still owns the acknowledged request.
+      // Release it before following the current version so its zoom can reopen.
+      if (modal.source.isConnected) modal.source.contentWindow.postMessage({
+        wbDoc: "diagram-closed", docKey: modal.key, requestId: modal.requestId, refocus: false
+      }, "*");
+      modal.requestId = null;
       modal.source = replacement;
       modal.key = replacement.getAttribute("data-doc-key");
       modal.initialized = false;
