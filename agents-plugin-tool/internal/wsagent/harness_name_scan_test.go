@@ -154,8 +154,6 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsagent/builtin.go", "lead-codex", 1, classDeclarative, "built-in profile row name", leadRows),
 		site("internal/wsagent/builtin.go", "agent-worker-agy", 1, classDeclarative, "built-in profile row name", "TestBuiltinAgentWorkerProfiles"),
 		site("internal/wsagent/builtin.go", "agent-worker-codex", 1, classDeclarative, "built-in profile row name", "TestBuiltinAgentWorkerProfiles"),
-		site("internal/wsagent/catalog.go", "claude.compaction_advisory_percent", 1, classPersisted, "legacy config key a user's config may still hold", compactKeys),
-		site("internal/wsagent/catalog.go", "claude.compaction_advisory_enabled", 1, classPersisted, "config key a user's config may hold", compactKeys),
 		site("internal/wsagent/children.go", "WS_MCP_PI_TOKEN", 1, classExternal, "environment variable the bundled Pi extension reads", piChild),
 		site("internal/wsagent/children.go", "WS_MCP_PI_ENDPOINT", 1, classExternal, "environment variable the bundled Pi extension reads", piChild),
 		site("internal/wsagent/record.go", "AgentKindPi", 1, classPersisted, "a Pi child row's agent kind, the persisted marker of a row the daemon's runner owns", "TestLiveWriterEndAgentsLeavesPiChildRows"),
