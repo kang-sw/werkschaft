@@ -311,4 +311,3 @@ export function createAlertSynthesizer(options: AlertSynthesizerOptions = {}): A
     dispose,
   };
 }
-
