@@ -9,6 +9,8 @@ import { defaultAccountStore } from "./account-storage.ts";
 import type { AccountIdentity, AccountStore, StoredAccount } from "./account-storage.ts";
 import type { RemoteChatStore } from "./storage.ts";
 import type { HostRecord } from "./types.ts";
+import { AccountMeshPause } from "./account-mesh-service.ts";
+import type { SignedMeshPause } from "./mesh-pause.ts";
 
 export class AccountServiceError extends Error {
   readonly code: string;
@@ -41,6 +43,16 @@ export class AccountService {
   private loaded?: Promise<void>;
   private identityPromise?: Promise<AccountIdentity>;
   private tails = new Map<string, Promise<unknown>>();
+  private mesh = new AccountMeshPause({
+    identity: () => this.identity(), roster: id => this.state(id).roster,
+    request: (id, path, method, body) => this.request(this.state(id).stored.relay_url, path, method, body),
+    syncRoster: async id => {
+      const state = this.state(id), roster = await this.fetchRoster(state.stored, state.roster);
+      const stored = { ...state.stored, head: roster.head(), entries: roster.entries(), synced_at: new Date(this.now()).toISOString() };
+      if (stored.head.hash !== state.stored.head.hash) await this.storage.putAccount(stored);
+      this.states.set(id, { stored, roster });
+    },
+  });
   constructor(options: AccountServiceOptions) { this.options = options; this.storage = options.accounts ?? defaultAccountStore(); }
   identity(): Promise<AccountIdentity> { return this.identityPromise ??= this.storage.identity(); }
   private now(): number { return this.options.now?.() ?? Date.now(); }
@@ -189,6 +201,21 @@ export class AccountService {
   async isApprover(id: string): Promise<boolean> {
     const status = await this.status(id);
     return !!status.own?.active && status.own.approver && !status.own.revoked;
+  }
+  async canPauseMesh(id: string): Promise<boolean> {
+    await this.load(); return this.serial(id, () => this.mesh.canPause(id));
+  }
+  async canResumeMesh(id: string): Promise<boolean> {
+    await this.load(); return this.serial(id, () => this.mesh.canResume(id));
+  }
+  async meshPauseState(id: string): Promise<SignedMeshPause | null> {
+    await this.load(); return this.serial(id, () => this.mesh.state(id));
+  }
+  async pauseMesh(id: string): Promise<SignedMeshPause> {
+    await this.load(); return this.serial(id, () => this.mesh.setPaused(id, true));
+  }
+  async resumeMesh(id: string): Promise<SignedMeshPause> {
+    await this.load(); return this.serial(id, () => this.mesh.setPaused(id, false));
   }
   private async approver(id: string): Promise<{ state: State; identity: AccountIdentity }> {
     const identity = await this.identity(), state = this.state(id);

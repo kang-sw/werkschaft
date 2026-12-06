@@ -1,5 +1,7 @@
 import { AccountService } from "./account-service.ts";
 import { connectAccountHost } from "./account-runtime.ts";
+import { parseMeshNotice } from "./mesh-notice.ts";
+import type { MeshNotice } from "./mesh-notice.ts";
 import type { AccountStore } from "./account-storage.ts";
 import type { AdapterEvent, HostAdapter } from "./adapters.ts";
 import { encodeBase64URL, generateVapidKeyPair } from "./crypto.ts";
@@ -31,6 +33,7 @@ export type BrokerChange =
   | { type: "message"; message: ChatMessage }
   | { type: "conversation"; conversation: ConversationRecord }
   | { type: "directory"; hostId: string; contacts: ContactSession[] }
+  | { type: "mesh_notice"; hostId: string; notice: MeshNotice }
   | { type: "host"; host: HostRecord }
   | { type: "adapter"; hostId: string; event: AdapterEvent }
   | { type: "error"; error: unknown }
@@ -332,6 +335,10 @@ export class RemoteChatBroker {
       }
       for (const entry of entries) await this.saveContact({ ...entry, host_id: hostId });
       this.emit({ type: "directory", hostId, contacts: this.listContacts().filter((c) => c.host_id === hostId) });
+      if (event.type === "directory_delta" && entries.length === 0 && remove.length === 0) {
+        const notice = parseMeshNotice(event.mesh_notice);
+        if (notice) this.emit({ type: "mesh_notice", hostId, notice });
+      }
       for (const room of this.conversations.values()) if (this.waves.has(room.conv_id)) await this.scheduleWave(room);
       return;
     }

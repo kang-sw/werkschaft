@@ -118,6 +118,7 @@ export interface DirectoryDeltaEnvelope {
   upsert: SessionDirectoryEntry[];
   remove: string[];
   relay_moved?: { relay_url: string };
+  mesh_notice?: import("./mesh-notice.ts").MeshNotice;
   ts: string;
 }
 

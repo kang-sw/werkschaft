@@ -9,6 +9,8 @@ import { movedHost } from "./account-relay-move.ts";
 import { AccountService } from "./account-service.ts";
 import { IndexedDBStore } from "./storage.ts";
 import { LocalAccountAPI } from "./adapters-account.ts";
+import { ServeMeshAPI } from "./serve-mesh-api.ts";
+import { parseMeshNotice } from "./mesh-notice.ts";
 import type { PairingScopeInput } from "./adapters-account.ts";
 import type {
   BindingMode, CFDeployStatus, DeviceEnvelope, HostEnvelope, HostRecord,
@@ -113,6 +115,11 @@ function hostEnvelope(value: unknown): HostEnvelope {
   } else if (frame.type === "directory_delta") {
     directoryEntries(frame.upsert);
     if (!Array.isArray(frame.remove) || frame.remove.some((id) => typeof id !== "string")) throw new Error("Invalid directory removals");
+    if (frame.mesh_notice !== undefined) {
+      const notice = (frame.upsert as unknown[]).length === 0 && frame.remove.length === 0 ? parseMeshNotice(frame.mesh_notice) : undefined;
+      if (notice) frame.mesh_notice = notice;
+      else delete frame.mesh_notice;
+    }
   } else {
     // Global turn events deliberately carry an empty conv_id.
     stringFields(frame, ["event_id", "conv_id", "session_reply_id"]);
@@ -523,10 +530,12 @@ export class LocalRemoteAPI {
   private readonly baseURL: string;
   private readonly fetcher: typeof globalThis.fetch;
   readonly account: LocalAccountAPI;
+  readonly mesh: ServeMeshAPI;
   constructor(options: Pick<LocalAdapterOptions, "baseURL" | "fetch"> = {}) {
     this.baseURL = options.baseURL ?? globalThis.location?.origin ?? "http://127.0.0.1";
     this.fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.account = new LocalAccountAPI((path, method, body, signal) => this.request(path, method, body, signal));
+    this.mesh = new ServeMeshAPI((path, method, body, signal) => this.request(path, method, body, signal));
   }
   private async request<T>(path: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
     return requestJSON<T>(this.fetcher, new URL("/api/remote/" + path, this.baseURL), {
