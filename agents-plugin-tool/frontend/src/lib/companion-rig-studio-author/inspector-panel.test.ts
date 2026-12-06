@@ -59,8 +59,10 @@ function fixture(shell = true) {
   const state = { drawerMode: "timeline-v2" }; let kind = "clip-v2";
   const S = { state, ui: { inspBody: root }, getSelectedItem: () => ({ kind }) } as unknown as StudioBridge;
   const doc = { getElementById: (id: string) => shell ? nodes.get(id) ?? null : null } as unknown as Document;
+  let selected = false;
+  S.author = { getSelection: () => ({ kind: selected ? "bone" : "none" }) } as unknown as NonNullable<StudioBridge["author"]>;
   const panel = mountStudioInspectorPanel(S, doc);
-  return { panel, nodes, drawer, root, tail, state, setKind: (value: string) => { kind = value; } };
+  return { panel, nodes, drawer, root, tail, state, select: (value: boolean) => { selected = value; }, setKind: (value: string) => { kind = value; } };
 }
 
 test("inspector starts collapsed, keeps the same inspection root, toggles ARIA, and closes with focus restoration", () => {
@@ -71,7 +73,13 @@ test("inspector starts collapsed, keeps the same inspection root, toggles ARIA, 
   let edits = 0; f.root.addEventListener("edit", () => edits++);
   toggle.fire("click"); f.root.fire("edit");
   assert.equal(edits, 1); assert.equal(pane.hidden, false); assert.equal(toggle.attributes.get("aria-expanded"), "true");
-  let prevented = false; pane.fire("keydown", { key: "Escape", preventDefault() { prevented = true; } });
+  f.select(true);
+  pane.fire("keydown", { code: "Escape", preventDefault() { throw new Error("selected pane must stay open"); } });
+  assert.equal(pane.hidden, false);
+  f.select(false);
+  pane.fire("keydown", { code: "Escape", defaultPrevented: true, preventDefault() { throw new Error("overlay handled Escape"); } });
+  assert.equal(pane.hidden, false);
+  let prevented = false; pane.fire("keydown", { code: "Escape", preventDefault() { prevented = true; } });
   assert.equal(prevented, true); assert.equal(pane.hidden, true); assert.equal(toggle.focused, true);
   toggle.fire("click"); f.nodes.get("btnInspectorClose")!.fire("click"); assert.equal(pane.hidden, true);
   f.panel.dispose(); assert.deepEqual(f.drawer.children, [f.root, f.tail]); assert.equal(toggle.listeners.size, 0);

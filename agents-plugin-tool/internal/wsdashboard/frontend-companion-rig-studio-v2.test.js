@@ -86,7 +86,7 @@ async function mountStudio(options = {}) {
       loadVrm: async () => { if (options.fail === "model") throw Error("model unavailable"); return null; },
       applyClipSample() {},
       applyClipV2: (...args) => previews.push(args),
-      setTheme() {}, setSlot() {}, setMode() {}, setProp() {}, setPlaying() {}, stopVrma() {}
+      setTheme() {}, setSlot() {}, setProp() {}, setPlaying() {}, stopVrma() {}
     };
   } };
 

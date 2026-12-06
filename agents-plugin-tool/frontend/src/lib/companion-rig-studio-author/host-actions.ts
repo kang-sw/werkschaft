@@ -1,5 +1,6 @@
 import type { DrawerMode, StudioBridge } from "./bridge.ts";
 import type { GizmoSlot } from "./gizmo.ts";
+import { stepOptions } from "./ast.ts";
 import { groupTimeline } from "./timeline.ts";
 import { studioText } from "./inspector.ts";
 import { SIM_PRESETS } from "./sm-presets.ts";
@@ -18,7 +19,7 @@ const record = (v: unknown): Record<string, unknown> => v !== null && typeof v =
 const text = (v: unknown): string => typeof v === "string" ? v.trim() : "";
 const number = (v: unknown): number => typeof v === "number" || (typeof v === "string" && v.trim() !== "") ? Number(v) : NaN;
 const validNumber = (v: unknown) => Number.isFinite(number(v)) && number(v) >= 0;
-const gizmos = ["ik", "look", "pole", "prop"];
+const gizmos = ["ik", "look", "pole", "prop", "hips"];
 const aliases: Record<string, string> = { r_hand: "rightHand", hand_r: "rightHand", l_hand: "leftHand", hand_l: "leftHand" };
 const canonical = (v: string) => aliases[v] ?? v;
 
@@ -63,14 +64,15 @@ export function createStudioHostActions(S: StudioBridge, ui: HostActionUI) {
       if (!gizmo && !target) return toast();
       if (target && propOK(target)) {
         ui.drawer("calibration"); ui.calibration(target);
-        if (gizmo) S.setGizmoMode?.(gizmo);
         return;
       }
       const item = S.getSelectedItem();
       const groups = item?.kind === "clip-v2" && item.clip ? groupTimeline(item.clip) : [];
       const matches = groups.flatMap(g => g.cues.map(c => ({ g, c }))).filter(({ c }) => {
         const s = item!.clip!.steps[c.stepIndex]!;
-        if (!target) return s[0] === (gizmo === "pole" ? "ik" : gizmo);
+        if (gizmo && (s[0] !== (gizmo === "pole" ? "ik" : gizmo) ||
+          gizmo === "pole" && !Object.hasOwn(stepOptions(s)?.value ?? {}, "pole"))) return false;
+        if (!target) return true;
         return (typeof s[1] === "string" && canonical(s[1]) === canonical(target)) || s[0] === target || target === "head" && s[0] === "look";
       });
       const match = matches.find(({ g }) => g.atS === state.playTime) ?? matches[0];
@@ -80,8 +82,6 @@ export function createStudioHostActions(S: StudioBridge, ui: HostActionUI) {
         ui.drawer("timeline-v2"); ui.seek(match.g.atS);
         ui.cue(match.c.stepIndex, gizmo === "pole" ? "pole" : "target");
       }
-      // Cue selection clears the humanoid bone and may reset the stage mode.
-      if (gizmo) S.setGizmoMode?.(gizmo);
     } else if (action === "studio.tab.open") {
       const tab = p.tab === "simulator" ? "sm" : p.tab;
       if (!["timeline", "calibration", "sm"].includes(String(tab))) return toast();

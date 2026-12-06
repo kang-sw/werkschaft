@@ -97,7 +97,7 @@ async function shot(page, name) {
       const d = window.WsRigStudio.getStageDebug();
       return d.selectedBone === null && d.attachedGizmo !== null;
     }), true, "clicking collapsed cue row immediately selects stage gizmo");
-    assert.equal(await propCue.getAttribute("data-selected"), "true");
+    assert.equal(await propCue.evaluate(node => node.classList.contains("rsa-cue-active")), true);
     assert.equal(await propChev.getAttribute("aria-expanded"), "false");
     await propChev.click();
     assert.equal(await propChev.getAttribute("aria-expanded"), "true");

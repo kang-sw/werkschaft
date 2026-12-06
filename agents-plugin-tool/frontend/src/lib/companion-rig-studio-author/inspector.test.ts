@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderStudioInspector } from "./inspector.ts";
+import { createSelectionController } from "./selection-controller.ts";
+import { cueIdentityOf } from "./gizmo.ts";
+import { renderStudioInspector, syncInspectorSelection } from "./inspector.ts";
 import { groupTimeline } from "./timeline.ts";
 import { patchNumericLiteral } from "./numbers.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
@@ -42,8 +44,9 @@ class Element {
       current.listeners.get("click")?.(event);
     }
   }
-  emit(name: string, key?: string) { this.listeners.get(name)?.({ key, preventDefault() {} }); }
+  emit(name: string, key?: string) { this.listeners.get(name)?.({ key, code: key, stopPropagation() {}, preventDefault() {} }); }
   emitEvent(name: string, event: Record<string, unknown>) { this.listeners.get(name)?.({ preventDefault() {}, ...event }); }
+  querySelectorAll(selector: string): Element[] { return this.children.flatMap(node => node.findAll(selector.slice(1))); }
   find(cls: string): Element | undefined { return this.classList.contains(cls) ? this : this.children.map(node => node.find(cls)).find(Boolean); }
   findAll(cls: string): Element[] {
     return [...(this.classList.contains(cls) ? [this] : []), ...this.children.flatMap(node => node.findAll(cls))];
@@ -82,7 +85,13 @@ test("numeric inline DOM editor cancels blank/nonfinite/Escape without starting 
   });
   for (const [value, event, key] of [["", "blur"], ["  ", "keydown", "Enter"], ["invalid", "blur"], ["Infinity", "keydown", "Enter"], ["0", "keydown", "Escape"]]) {
     root.find("rsa-chip")!.emit("dblclick");
-    const input = root.find("rsa-number-input")!; input.value = value!; input.emit(event!, key);
+    const input = root.find("rsa-number-input")!; input.value = value!;
+    if (key === "Escape") {
+      let stopped = false;
+      input.emitEvent("keydown", { code: "Escape", stopPropagation() { stopped = true; } });
+      assert.equal(stopped, true);
+      assert.equal(root.find("rsa-number-input"), undefined);
+    } else input.emit(event!, key);
     assert.equal(doc.steps[0]![2], .5);
     assert.deepEqual(calls, [], "cancel must not dirty history or schedule an autosave");
   }
@@ -107,6 +116,8 @@ test("compact inspector collapses cue rows by default, selects gizmos on row cli
   };
   const root = new Element();
   const events: string[] = [];
+  const selection = createSelectionController();
+  selection.subscribe(next => syncInspectorSelection(root as unknown as HTMLElement, next));
   const render = (atIndex = 0) => renderStudioInspector(
     root as unknown as HTMLElement,
     doc,
@@ -120,11 +131,11 @@ test("compact inspector collapses cue rows by default, selects gizmos on row cli
       number(chip, value) { doc = patchNumericLiteral(doc, chip.path, value); events.push("number"); },
       end() { events.push("end"); render(atIndex); },
       async source() {},
-      cue(index, slot) { events.push(`cue:${index}:${slot ?? "target"}`); },
+      cue(index, slot) { events.push(`cue:${index}:${slot ?? "target"}`); selection.selectCue(cueIdentityOf(doc, index)!, index, slot); },
       metadata() {},
       error(error) { throw error; },
     },
-    { compact: true },
+    { compact: true, selection: selection.get },
   );
   render(0);
 
@@ -145,7 +156,7 @@ test("compact inspector collapses cue rows by default, selects gizmos on row cli
   // Row summary / title click selects gizmo immediately without expanding accordion.
   cues[1]!.find("rsa-cue-summary")!.click();
   assert.deepEqual(events, ["cue:1:target"]);
-  assert.equal(cues[1]!.dataset.selected, "true");
+  assert.equal(cues[1]!.classList.contains("rsa-cue-active"), true);
   assert.equal(cues[1]!.find("rsa-cue-chev")!.getAttribute("aria-expanded"), "false");
   assert.equal(cues[1]!.find("rsa-cue-chev-glyph")!.textContent, "▸");
 
@@ -169,7 +180,7 @@ test("compact inspector collapses cue rows by default, selects gizmos on row cli
   assert.equal(updatedCues[1]!.dataset.expanded, "true");
   assert.equal(updatedCues[1]!.find("rsa-cue-chev-glyph")!.textContent, "▾");
   assert.equal(updatedCues[1]!.find("rsa-chip-wrap")!.hidden, false);
-  assert.equal(updatedCues[1]!.dataset.selected, "true");
+  assert.equal(updatedCues[1]!.classList.contains("rsa-cue-active"), true);
 
   // Expanding and editing the 'at' cue shifts group.atS while preserving expanded rows for this group.
   updatedCues[0]!.find("rsa-cue-chev")!.click();

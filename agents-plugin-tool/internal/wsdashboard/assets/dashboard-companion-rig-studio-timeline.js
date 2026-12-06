@@ -66,10 +66,18 @@
         nextHint = tr("js.companion.rig_studio.hint.readonly_vrma");
       } else if (item.kind === "clip") {
         nextHint = tr("js.companion.rig_studio.hint.readonly_v1");
-      } else if (state.mode === "bone") {
-        nextHint = tr("js.companion.rig_studio.hint.bone");
       } else {
-        nextHint = tr("js.companion.rig_studio.hint." + (state.mode || "ik"));
+        // Literal keys keep this derived family visible to the i18n usage scan.
+        const hints = {
+          bone: "js.companion.rig_studio.hint.bone",
+          ik: "js.companion.rig_studio.hint.ik",
+          pole: "js.companion.rig_studio.hint.pole",
+          look: "js.companion.rig_studio.hint.look",
+          prop: "js.companion.rig_studio.hint.prop_cue",
+          hips: "js.companion.rig_studio.hint.hips",
+          none: "js.companion.rig_studio.hint.none"
+        };
+        nextHint = tr(hints[state.mode] || hints.none);
       }
       if (ui.vpHint && nextHint !== lastHintText) {
         lastHintText = nextHint;
@@ -79,37 +87,14 @@
     }
 
     function syncStageMode() {
-      const item = getSelectedItem();
-      const authorable = !!isPackAuthorable(state.packInfo).ok;
       const isCal = state.drawerMode === "calibration";
-      const isV2Editable = !isCal && item?.kind === "clip-v2" && !item.readOnly && !!S.author;
-      const propAllowed = isCal ? (authorable && state.calibrationTarget !== "ci_badge")
-        : (authorable && !(item?.kind === "clip-v2" && item.readOnly));
-
-      if (ui.segModes) {
-        for (const btn of ui.segModes.querySelectorAll("button[data-mode]")) {
-          const m = btn.dataset.mode;
-          const allow = m === "prop" ? propAllowed : isV2Editable;
-          btn.disabled = !allow;
-          btn.classList.toggle("rs-on", allow && state.mode === m);
-        }
-      }
-
       if (S.stage) {
         S.stage.setClipEditable?.(false);
         if (isCal) {
           S.stage.setAuthorGizmo?.(null);
           S.stage.setCalibrationProp?.(state.calibrationTarget || "laptop");
-          S.stage.setMode?.(propAllowed ? "prop" : "");
         } else {
           S.stage.setCalibrationProp?.("");
-          if (isV2Editable) {
-            S.stage.setMode?.(state.mode || "ik");
-          } else if (propAllowed && state.mode === "prop") {
-            S.stage.setMode?.("prop");
-          } else {
-            S.stage.setMode?.("");
-          }
         }
       }
       updateHint();

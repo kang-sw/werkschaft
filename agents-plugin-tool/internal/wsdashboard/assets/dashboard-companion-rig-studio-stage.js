@@ -56,7 +56,6 @@
     let pipCollapsed = false;
     let armChains = { left: null, right: null };
     let calibration = { props: {} };
-    let activeMode = "ik"; // "ik" | "pole" | "look" | "prop"
     let activeSide = "right"; // "left" | "right"
     let activePropId = "none"; // "none" | "smartphone" | "laptop" | "both"
     let calibrationPropId = "";
@@ -120,8 +119,6 @@
       getFraming: () => framing,
       getArmChains: () => armChains,
       getCalibration: () => calibration,
-      getActiveMode: () => activeMode,
-      setActiveMode: mode => { activeMode = mode; },
       getActiveSide: () => activeSide,
       setActiveSide: side => { activeSide = side; },
       getActivePropId: () => activePropId,
@@ -842,6 +839,9 @@
           helpers: [grid, gizmoCtrl.getGroup(), gizmoCtrl.getTcRoot()].filter(Boolean) };
       },
       setAuthorGizmo: gizmoCtrl.setAuthorGizmo,
+      setHelpersVisible: gizmoCtrl.setHelpersVisible,
+      isHelpersVisible: gizmoCtrl.isHelpersVisible,
+      focusSelection: gizmoCtrl.focusSelection,
       selectAuthorBone: gizmoCtrl.selectAuthorBone,
       getSelectedAuthorBone: gizmoCtrl.getSelectedAuthorBone,
       setAuthorBoneEditable: gizmoCtrl.setAuthorBoneEditable,
@@ -865,7 +865,6 @@
         clipEditable = next;
         syncGizmoAttachment();
       },
-      setMode(mode) { activeMode = mode; syncGizmoAttachment(); },
       setSide(side) { activeSide = side === "left" ? "left" : "right"; syncGizmoAttachment(); },
       setSlot(px) { slotPx = Number(px) || 240;
         if (vrm) { vrm.scene.position.y += framing.avatarSinkY || 0; computeBustFraming(vrm, false); }
@@ -931,6 +930,7 @@
       markActive,
       getDebugState() {
         return {
+          ...gizmoCtrl.getDebugState(),
           orbit: camera ? { position: [camera.position.x, camera.position.y, camera.position.z],
             target: orbit ? [orbit.target.x, orbit.target.y, orbit.target.z] : null } : null,
           camera: getCameraState(), gridVisible,
@@ -940,7 +940,6 @@
           framing,
           calibration: { framesPending: calibFrames, passes: calibPasses },
           chains: armChains,
-          activeMode,
           activeSide,
           slotPx,
           theme,
