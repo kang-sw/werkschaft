@@ -8,6 +8,8 @@ import type { LayeredMixerState } from "../companion-clip-v2/layered-mixer.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { GizmoBinding, GizmoEdit, GizmoSlot, GizmoTransform } from "./gizmo.ts";
 import type { StudioSelection, TransformMode, TransformSpace } from "./selection-controller.ts";
+import type { LimbContext } from "./limb-context.ts";
+import type { LimbTransactionController } from "./limb-transaction.ts";
 
 export type DrawerMode = "timeline-v2" | "timeline-v1" | "calibration" | "sm";
 
@@ -154,10 +156,14 @@ export interface StudioBridge {
     /** H: hides gizmo/helper rendering and picking without changing selection. */
     setHelpersVisible?(on: boolean): void;
     isHelpersVisible?(): boolean;
+    /** T: show the translate TransformControls axes that camera-plane direct drag replaces by default. */
+    setTransformAxesVisible?(on: boolean): void;
+    isTransformAxesVisible?(): boolean;
     /** F: re-centers the orbit pivot on the attached handle or selected bone; false when nothing is selected. */
     focusSelection?(): boolean;
     getAuthorBasis(binding: GizmoBinding): GizmoTransform | undefined;
     getAuthorEdit(): GizmoEdit | undefined;
+    getAuthorLimbContext?(): LimbContext | undefined;
     setCalibration?(cal: StudioCalibration): void;
     setCalibrationProp?(propId: string): void;
     getDebugState?(): { badge?: { attached?: boolean; fallback?: boolean; mode?: string }; [key: string]: unknown };
@@ -187,6 +193,8 @@ export interface StudioBridge {
 }
 
 export interface StudioWorkspace {
+  /** Stable controller for classic limb handles; state is sampled live from evaluated FK. */
+  readonly limbs?: LimbTransactionController;
   getPreviewAsset?(item: StudioItem): StudioAsset | undefined;
   getPreviewTime?(item: StudioItem, total: number): number;
   clearPreviewCue?(): void;
@@ -206,7 +214,7 @@ export interface StudioWorkspace {
   restore(): void;
   flush(scope?: StudioSaveScope): Promise<void>;
   release(): void;
-  gizmoState(dragging: boolean): void;
+  gizmoState(dragging: boolean, commit?: boolean): void;
   gizmoMove(): void;
   /** Classic onGizmoSelect bridge: a user pick of a cue handle or bone marker in the viewport. */
   gizmoSelect?(pick: StageGizmoPick): void;

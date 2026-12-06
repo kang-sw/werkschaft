@@ -23,6 +23,7 @@ type companionUnpackResult struct {
 	Unpacked []string              `json:"unpacked"`
 	Skipped  []companionUnpackSkip `json:"skipped"`
 	Catalog  []json.RawMessage     `json:"catalog"`
+	Warnings []string              `json:"warnings,omitempty"`
 	Pack     companionPackInfo     `json:"pack"`
 }
 
@@ -79,7 +80,7 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 	result := companionUnpackResult{Unpacked: []string{}, Skipped: []companionUnpackSkip{}, Catalog: []json.RawMessage{}}
 	seen := map[string]bool{}
 	for _, ref := range req.Refs {
-		key, reason, gone := d.companionStudioUnpackRefAs(id, ref, req.Sentinel, req.Overwrite, seen, req.Sentinel != "")
+		key, reason, gone, warnings := d.companionStudioUnpackRefAs(id, ref, req.Sentinel, req.Overwrite, seen, req.Sentinel != "")
 		if gone {
 			companionWriteError(w, 409, "pack disappeared during unpack")
 			return
@@ -89,6 +90,7 @@ func (d *Daemon) handleCompanionPackUnpack(w http.ResponseWriter, r *http.Reques
 			continue
 		}
 		result.Unpacked = append(result.Unpacked, key)
+		result.Warnings = append(result.Warnings, warnings...)
 	}
 	// A concurrent uninstall can land after the last per-ref check.
 	pack = d.companionPacks.active.Load().byID[id]
@@ -119,7 +121,8 @@ const companionSentinelSeedError = "sentinel requires its single std seed ref"
 // non-empty targetKey renames the local key; reason reports a refused ref and
 // gone a pack that disappeared mid-transaction.
 func (d *Daemon) companionStudioUnpackRef(id, ref, targetKey string, overwrite bool, seen map[string]bool) (key, reason string, gone bool) {
-	return d.companionStudioUnpackRefAs(id, ref, targetKey, overwrite, seen, false)
+	key, reason, gone, _ = d.companionStudioUnpackRefAs(id, ref, targetKey, overwrite, seen, false)
+	return
 }
 
 // Every sentinel can seed its matching bundled motion.
@@ -130,17 +133,19 @@ func companionSentinelSeedValid(sentinel, ref string) bool {
 // companionStudioUnpackRefAs is companionStudioUnpackRef; sentinel seeds the
 // override clips-v2/<sentinel>.clip2.json (targetKey) and binds
 // clips_v2.sentinels[<sentinel>] instead of an action.
-func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite bool, seen map[string]bool, sentinel bool) (key, reason string, gone bool) {
+func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite bool, seen map[string]bool, sentinel bool) (key, reason string, gone bool, warnings []string) {
 	if sentinel && !companionSentinelSeedValid(targetKey, ref) {
-		return targetKey, companionSentinelSeedError, false
+		return targetKey, companionSentinelSeedError, false, warnings
 	}
 	_, key, _ = strings.Cut(strings.TrimPrefix(ref, "std:"), "/")
 	data := companionClipV2Std()[ref]
 	if data == nil {
-		return key, "unknown std clip ref", false
+		return key, "unknown std clip ref", false, warnings
 	}
-	if _, err := validateCompanionClipV2(data, ""); err != nil {
-		return key, err.Error(), false
+	checked, err := validateCompanionClipV2(data, "")
+	warnings = checked.Warnings
+	if err != nil {
+		return key, err.Error(), false, warnings
 	}
 	// Embedded ref names may use hyphens; the validated document owns
 	// the portable local key. Keep its source bytes unchanged.
@@ -149,57 +154,57 @@ func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite
 	key = document.Key
 	if targetKey != "" && targetKey != key {
 		if !validCompanionClipKey(targetKey) {
-			return targetKey, "invalid target_key", false
+			return targetKey, "invalid target_key", false, warnings
 		}
 		renamed, err := companionStudioRekey(data, key, targetKey)
 		if err != nil {
-			return targetKey, err.Error(), false
+			return targetKey, err.Error(), false, warnings
 		}
 		data, key = renamed, targetKey
 	}
 	if seen[key] {
-		return key, "duplicate key from a higher-precedence ref", false
+		return key, "duplicate key from a higher-precedence ref", false, warnings
 	}
 	seen[key] = true
 	pack := d.companionPacks.active.Load().byID[id]
 	if pack == nil {
-		return key, "", true
+		return key, "", true, warnings
 	}
 	if !overwrite && pack.catalog.v2.owns(key) {
-		return key, companionUnpackExistsReason, false
+		return key, companionUnpackExistsReason, false, warnings
 	}
 	if sentinel {
 		// overwrite must never clobber a same-named v2 action's file.
 		for _, action := range pack.catalog.v2.actions {
 			if action.Key == key {
-				return key, "a v2 action already uses this key", false
+				return key, "a v2 action already uses this key", false, warnings
 			}
 		}
 	}
 	obj, err := companionManifestObject(pack)
 	if err != nil {
-		return key, err.Error(), false
+		return key, err.Error(), false, warnings
 	}
 	v2, err := companionClipV2Object(obj)
 	if err != nil {
-		return key, err.Error(), false
+		return key, err.Error(), false, warnings
 	}
 	isSentinel, err := companionEntrySentinel(v2, key)
 	if err != nil {
-		return key, err.Error(), false
+		return key, err.Error(), false, warnings
 	}
 	if isSentinel != sentinel {
-		return key, "sentinel keys cannot be unpacked into actions", false
+		return key, "sentinel keys cannot be unpacked into actions", false, warnings
 	}
 	// Observe an explicitly overwritten uncatalogued file before invoking
 	// the ordinary pinned transaction. Its exact bytes remain drift-checked.
 	if overwrite && pack.catalog.v2.files[key+companionClipV2Ext] {
 		if err := d.companionPacks.observeCompanionStudioTarget(d.companionOptions(), id, key); err != nil {
-			return key, err.Error(), false
+			return key, err.Error(), false, warnings
 		}
 		pack = d.companionPacks.active.Load().byID[id]
 		if pack == nil {
-			return key, "", true
+			return key, "", true, warnings
 		}
 	}
 	plan, err := planCompanionClipV2Put(key, companionStudioPutBody(data, companionStudioEntry(key, data)))
@@ -234,10 +239,10 @@ func (d *Daemon) companionStudioUnpackRefAs(id, ref, targetKey string, overwrite
 		_, err = d.companionPacks.editPack(d.companionOptions(), id, pack.info.Rev, plan)
 	}
 	if err != nil {
-		return key, err.Error(), false
+		return key, err.Error(), false, warnings
 	}
 	d.companionStudioSaved(id, key, "unpack")
-	return key, "", false
+	return key, "", false, warnings
 }
 
 // companionStudioRekey renames a clip's top-level key while keeping the

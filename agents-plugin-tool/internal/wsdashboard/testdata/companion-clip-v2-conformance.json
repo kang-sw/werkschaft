@@ -106,7 +106,7 @@
     {
       "name": "unknown header",
       "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"duration_s\":1}",
-      "error": "unknown header field"
+      "warnings": ["unknown header field \"duration_s\"; ignored"]
     },
     {
       "name": "null steps",
@@ -116,7 +116,7 @@
     {
       "name": "mask member must be known",
       "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[],\"mask\":[\"wing_root\"]}",
-      "error": "unknown mask member"
+      "warnings": ["unknown mask member \"wing_root\"; ignored"]
     },
     {
       "name": "array masks must be strings",
@@ -161,7 +161,7 @@
     {
       "name": "relative at rejected",
       "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"+\",0.2]]}",
-      "error": "unknown opcode"
+      "warnings": ["steps[0]: unknown opcode \"+\"; step ignored"]
     },
     {
       "name": "at must be non-decreasing",
@@ -361,7 +361,7 @@
     {
       "name": "IK foot effector reserved",
       "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"ik\",\"foot_l\",[\"pos_of\",\"desk#spot\"]]]}",
-      "error": "reserved"
+      "warnings": ["steps[0]: effector \"foot_l\" is reserved; step ignored"]
     },
     {
       "name": "rot_of and aim exclusive",
@@ -381,12 +381,12 @@
     {
       "name": "unknown option",
       "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"bone\",\"head\",0,0,0,{\"w\":1}]]}",
-      "error": "unknown option"
+      "warnings": ["steps[0]: unknown option \"w\" for bone; ignored"]
     },
     {
       "name": "prototype property is an unknown own option",
       "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"expr\",\"smile\",1,{\"__proto__\":{}}]]}",
-      "error": "unknown option"
+      "warnings": ["steps[0]: unknown option \"__proto__\" for expr; ignored"]
     },
     {
       "name": "speed must be literal",
@@ -411,7 +411,7 @@
     {
       "name": "reflex channel must be known",
       "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"reflex\",\"wind\",\"on\"]]}",
-      "error": "unknown reflex channel"
+      "warnings": ["steps[0]: unknown reflex channel \"wind\"; step ignored"]
     },
     {
       "name": "traversal in blend ref",
@@ -544,12 +544,12 @@
       "root": "root",
       "v2": {
         "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"same\",{\"id\":\"layer_0\"}]],\"dur\":1}",
-        "same": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"same\",\"steps\":[[\"bogus\"]]}"
+        "same": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"same\",\"steps\":[[\"bone\",\"head\",0,0]]}"
       },
       "v1": {
         "same": "{\"schema\":\"ws-companion-clip/v1\",\"key\":\"same\",\"duration_s\":1.5,\"loop\":false,\"keyframes\":[{\"t\":0},{\"t\":1.5,\"head\":{\"yaw_deg\":10}}]}"
       },
-      "error": "unknown opcode"
+      "error": "invalid arity for bone"
     },
     {
       "name": "unresolved std reference",

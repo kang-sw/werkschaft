@@ -52,7 +52,7 @@ async function fixture(scale = 1, vrm0 = false) {
 
 test("state factories copy deeply, stateless equals fresh, signature uses immutable rest offsets", async () => {
   const f = await fixture(), { solver, target, reset, world, C } = f;
-  assert.equal(C.clipSolverVersion, 3);
+  assert.equal(C.clipSolverVersion, 4);
   const state = solver.createArmState(), copy = solver.createArmState();
   const signature = solver.restSignature;
   target.rotation = new f.THREE.Quaternion().setFromEuler(new f.THREE.Euler(.2, .3, -.4)).toArray();

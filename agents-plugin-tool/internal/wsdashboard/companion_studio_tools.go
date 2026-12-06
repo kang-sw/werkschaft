@@ -26,11 +26,12 @@ type CompanionStudioStdClip struct {
 
 // CompanionStudioUnpackResult reports one studio.unpack copy.
 type CompanionStudioUnpackResult struct {
-	Ref         string `json:"ref"`
-	Key         string `json:"key"`
-	Path        string `json:"path"`
-	Overwritten bool   `json:"overwritten"`
-	PackRev     string `json:"pack_rev"`
+	Warnings    []string `json:"warnings,omitempty"`
+	Ref         string   `json:"ref"`
+	Key         string   `json:"key"`
+	Path        string   `json:"path"`
+	Overwritten bool     `json:"overwritten"`
+	PackRev     string   `json:"pack_rev"`
 }
 
 // CompanionStudioSelection is the last browser-reported Studio selection.
@@ -66,6 +67,7 @@ type CompanionStudioInspect struct {
 	BrowserConnected bool                            `json:"browser_connected"`
 	Selection        CompanionStudioSelection        `json:"selection"`
 	VRM              *companionStudioVRM             `json:"vrm"`
+	Warnings         []string                        `json:"warnings,omitempty"`
 	FileErrors       []string                        `json:"file_validation_errors"`
 }
 
@@ -191,7 +193,7 @@ func (d *Daemon) CompanionStudioUnpack(replyID, ref, targetKey, sentinel string,
 		want = doc.Key
 	}
 	existed := pack.catalog != nil && pack.catalog.v2.owns(want)
-	key, reason, gone := d.companionStudioUnpackRefAs(session.PackID, ref, targetKey, overwrite, map[string]bool{}, sentinel != "")
+	key, reason, gone, warnings := d.companionStudioUnpackRefAs(session.PackID, ref, targetKey, overwrite, map[string]bool{}, sentinel != "")
 	switch {
 	case gone:
 		return CompanionStudioUnpackResult{}, errors.New("pack disappeared during unpack")
@@ -201,7 +203,7 @@ func (d *Daemon) CompanionStudioUnpack(replyID, ref, targetKey, sentinel string,
 		}
 		return CompanionStudioUnpackResult{}, errors.New(reason)
 	}
-	result := CompanionStudioUnpackResult{Ref: ref, Key: key, Path: companionClipV2File(key), Overwritten: existed}
+	result := CompanionStudioUnpackResult{Ref: ref, Key: key, Path: companionClipV2File(key), Overwritten: existed, Warnings: warnings}
 	if pack, err := d.companionStudioPack(session.PackID); err == nil {
 		result.PackRev = pack.info.Rev
 	}
@@ -249,6 +251,7 @@ func (d *Daemon) CompanionStudioInspect(replyID string) (CompanionStudioInspect,
 	}
 	out := CompanionStudioInspect{
 		LastCapture: d.companionStudioLastCapture(replyID),
+		Warnings:    slices.Clone(pack.info.ClipWarnings),
 		PackID:      session.PackID, PackDir: session.Cwd, PackRev: pack.info.Rev,
 		LocalClips: companionStudioLocalClips(pack), CatalogActions: []string{},
 		StateMachineJS:   slices.Contains(pack.files, "state-machine.js") || pack.assets["state-machine.js"] != nil,

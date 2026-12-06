@@ -346,6 +346,15 @@
   filter: drop-shadow(0 0 1px var(--wb-card));
 }
 
+/* Direct-drag status: names the dragged handle and the held axis/plane lock; never takes input. */
+.rsa-direct-chip {
+  position: absolute; left: 8px; bottom: 8px; z-index: 11; pointer-events: none; max-width: calc(100% - 16px);
+  padding: 4px 10px; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow);
+  color: var(--wb-fg); font: 500 12px/1.3 var(--wb-sans); font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rsa-direct-chip[hidden] { display: none; }
+
 /* Contextual strip: compact tonal HUD under the toolbar's top-right corner, clear of the figure. */
 .rsa-strip {
   position: absolute; top: 48px; right: 8px; left: auto; z-index: 11; box-sizing: border-box; max-width: calc(100% - 16px);

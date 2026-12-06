@@ -172,12 +172,15 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 			disk.v1Dir.Close()
 		}
 	}()
+	warnings := map[string][]string{}
 	for _, key := range sortedCompanionKeys(files) {
 		if !changed[key] || readErrors[key] != "" {
 			continue
 		}
 		data := files[key].data
-		if _, err := validateCompanionClipV2(data, key); err != nil {
+		checked, err := validateCompanionClipV2(data, key)
+		warnings[key] = checked.Warnings
+		if err != nil {
 			readErrors[key] = err.Error()
 			continue
 		}
@@ -257,7 +260,7 @@ func (d *Daemon) NotifyCompanionStudioFiles(replyID string) error {
 		if errText == "" && clip == nil {
 			errText = "invalid clip or blend closure"
 		}
-		event := companionStudioEvent{PackID: id, Key: key, ETag: next.info.Rev, Source: "agent", Clip: clip}
+		event := companionStudioEvent{PackID: id, Key: key, ETag: next.info.Rev, Source: "agent", Clip: clip, Warnings: warnings[key]}
 		if errText != "" {
 			event.Clip = nil
 			event.Path = companionClipV2File(key)

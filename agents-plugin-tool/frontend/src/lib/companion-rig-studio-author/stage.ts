@@ -9,6 +9,11 @@ import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import type { AuthorGizmoView } from "./bridge.ts";
 import type { GizmoBinding, GizmoEdit, GizmoTransform } from "./gizmo.ts";
 import type { StudioAsset } from "./asset.ts";
+import { limbBaseline } from "./limb-baseline.ts";
+import type { LimbNode } from "./limb-baseline.ts";
+import type { LimbContext } from "./limb-context.ts";
+import { createLimbViewport } from "./limb-viewport.ts";
+import { extensionHandle } from "./limb-handle-math.ts";
 
 interface Mesh {
   visible: boolean;
@@ -23,7 +28,7 @@ interface StageOptions {
   getFrame(): { host: ValueInputs & CaptureInputs & { base?(): { hips?: Vec3; hipsHeightRatio?: number } }; total: number } | undefined;
   asset(): StudioAsset | undefined;
   active(): void;
-  humanoid?(): NormalizedHumanoid<{ quaternion: { toArray(): number[] } }> | undefined;
+  humanoid?(): NormalizedHumanoid<LimbNode> | undefined;
   vrm0?(): boolean;
   hipsWorld?(): [number, number, number] | undefined;
 }
@@ -99,6 +104,20 @@ export function createStudioStageAuthoring(options: StageOptions) {
   return {
     set,
     hipsPosition,
+    /** Classic stage entry points for the Phase 3 direct-manipulation layer. */
+    limbViewport: createLimbViewport,
+    poleExtension: extensionHandle,
+    limbContext(): LimbContext | undefined {
+      const humanoid = options.humanoid?.(), frame = options.getFrame(), asset = options.asset();
+      if (!humanoid || !frame || !asset) return;
+      const clip = asset.program.clips.get(asset.program.closure.root);
+      if (!clip) return;
+      const sources = asset.engine.createPlayback(asset.program).eval(frame.total, frame.host, { scrub: true }).sources;
+      const source = sources[0];
+      if (!source) return;
+      return { baseline: limbBaseline(humanoid, options.vrm0?.()), host: frame.host, sources,
+        own: { source, clip, document: asset.document } };
+    },
     boneNames: HUMANOID_BONES,
     boneQuaternion: localBoneQuaternion,
     humanoidPose(): HumanoidPose {

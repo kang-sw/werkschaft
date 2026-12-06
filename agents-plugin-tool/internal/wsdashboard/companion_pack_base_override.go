@@ -227,8 +227,8 @@ func resolveCompanionPackClipV2(pack *companionPack, ref string, std map[string]
 			if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errCompanionClipUntracked) {
 				return local, err
 			}
-			refs, err := validateCompanionClipV2(data, ref)
-			return companionClipV2Source{data: data, refs: refs}, err
+			checked, err := validateCompanionClipV2(data, ref)
+			return companionClipV2Source{data: data, refs: checked.Refs, warnings: checked.Warnings}, err
 		}
 	}
 	return resolveCompanionClipV2(ref, pack.catalog.v2.owns, std, read)

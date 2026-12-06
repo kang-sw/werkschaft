@@ -63,7 +63,7 @@ func TestCompanionStudioSyncValidationRevisionAndRepair(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			oldRev := f.rev(t)
 			seq, _, _ := f.d.companionStudioHub("studio").since(0)
-			companionStudioWriteClip(t, f, key, `{"schema":"ws-companion-clip/v2","key":"`+key+`","steps":[["invalid"]]}`)
+			companionStudioWriteClip(t, f, key, `{"schema":"ws-companion-clip/v2","key":"`+key+`","steps":[["bone","head"]]}`)
 			clear(ops)
 			if err := f.d.NotifyCompanionStudioFiles(session.ReplyID); err == nil {
 				t.Fatal("invalid file accepted")

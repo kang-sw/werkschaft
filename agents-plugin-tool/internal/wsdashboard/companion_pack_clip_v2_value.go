@@ -27,22 +27,28 @@ type clipV2Value struct {
 type clipV2Expr struct {
 	nodes    int
 	waveform bool
+	anchors  []string
 }
 
 func (c *clipV2Check) value(raw any, types ...clipV2ValueType) error {
+	_, err := c.readValue(raw, types...)
+	return err
+}
+
+func (c *clipV2Check) readValue(raw any, types ...clipV2ValueType) ([]string, error) {
 	var expr clipV2Expr
 	value, err := expr.read(raw)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !slices.Contains(types, value.kind) {
 		if len(types) == 1 {
-			return fmt.Errorf("expected %s, got %s", types[0], value.kind)
+			return nil, fmt.Errorf("expected %s, got %s", types[0], value.kind)
 		}
-		return fmt.Errorf("expected %s or %s, got %s", types[0], types[1], value.kind)
+		return nil, fmt.Errorf("expected %s or %s, got %s", types[0], types[1], value.kind)
 	}
 	c.hasWaveform = c.hasWaveform || expr.waveform
-	return nil
+	return expr.anchors, nil
 }
 
 func (e *clipV2Expr) read(raw any) (clipV2Value, error) {
@@ -226,6 +232,9 @@ func (e *clipV2Expr) namedOp(op string, args []any) (clipV2Value, error) {
 			return clipV2Value{}, errors.New("unknown signal")
 		}
 		kind = clipV2Scalar
+	}
+	if clipV2OneOf(op, "pos_of", "uv_of", "rel", "local") {
+		e.anchors = append(e.anchors, args[0].(string))
 	}
 	return clipV2Value{kind: kind}, nil
 }

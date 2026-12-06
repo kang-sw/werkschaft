@@ -3,7 +3,7 @@ import { IDENTITY, add, inverse, normalize, rotate, scale } from "../companion-c
 import type { Quat, Vec3 } from "../companion-clip-v2/math.ts";
 import { compileValue } from "../companion-clip-v2/value.ts";
 import { checkValue } from "../companion-clip-v2/validate-value.ts";
-import { validateClipV2 } from "../companion-clip-v2/validate.ts";
+import { interpretClipStep, validateClipV2 } from "../companion-clip-v2/validate.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { nodeAt, replaceAt, replaceStep, stepOptions } from "./ast.ts";
 import type { ASTPath } from "./ast.ts";
@@ -110,6 +110,11 @@ function literalRel(node: unknown): node is [string, string, number, number, num
 export function bindGizmo(document: ClipV2Document, stepIndex: number, slot: GizmoSlot = "target"): GizmoBinding {
   const step = document.steps[stepIndex];
   if (!step) throw new Error("Unknown cue step");
+  if (!interpretClipStep(step)) {
+    return Object.freeze({ stepIndex, slot, mode: "readonly",
+      path: Object.freeze(["steps", stepIndex]), basis: Object.freeze({ kind: "world" }),
+      reason: "Cue has no directly editable target" });
+  }
   const op = step[0];
   const options = stepOptions(step);
   let path: ASTPath = ["steps", stepIndex, op === "ik" || op === "prop" ? 2 : 1];

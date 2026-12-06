@@ -265,7 +265,10 @@
       const clavicle = node(side + "Shoulder");
       const upper = node(side + "UpperArm"), lower = node(side + "LowerArm"), hand = node(side + "Hand");
       if (!upper?.parent || !lower || !hand) continue;
-      for (const bone of [upper, lower, hand]) signature.push(side, ...bone.position.toArray());
+      const indexMCP = node(side + "IndexProximal"), littleMCP = node(side + "LittleProximal");
+      for (const bone of [upper, lower, hand, indexMCP, littleMCP]) {
+        if (bone) signature.push(side, ...bone.position.toArray());
+      }
       const upperAxis = v().copy(lower.position).normalize(), lowerAxis = v().copy(hand.position).normalize();
       const upperBend = v().crossVectors(upperAxis, forward);
       if (upperBend.lengthSq() < 1e-12) upperBend.crossVectors(upperAxis, restCross.set(0, 1, 0));
@@ -276,7 +279,7 @@
       const lowerRest = q().setFromRotationMatrix(restMatrix.makeBasis(lowerAxis, lowerBend,
         restCross.crossVectors(lowerAxis, lowerBend))).invert();
       arms[side === "left" ? "hand_l" : "hand_r"] = {
-        clavicle, upper, lower, hand, upperAxis, lowerAxis, upperRest, lowerRest,
+        side, clavicle, upper, lower, hand, indexMCP, littleMCP, upperAxis, lowerAxis, upperRest, lowerRest,
         distal: node(side + "IndexDistal"), intermediate: node(side + "IndexIntermediate"),
         blendBones: [clavicle, upper, lower, hand].filter(Boolean).map(bone => ({
           bone, baseline: q(), outgoing: q()
@@ -292,6 +295,9 @@
     const upperSwing = q(), local = q(), twist = q(), lowerFK = q(), previousQ = q();
     const fallback = v(), anatomical = v(), prior = v(), projected = v(), hinge = v(), cross = v();
     const frame = new THREE.Matrix4();
+    const palmX = v(), palmY = v(), palmZ = v(), palmAcross = v();
+    const palmIndex = v(), palmLittle = v();
+    const desiredPalm = q(), avatarPalm = q(), palmHand = q();
     const restSignature = signature.join(":");
     const deskReach = createKeyboardReach(THREE, vrm.humanoid);
     const deskLock = createDeskArmLock(THREE, vrm.humanoid);
@@ -384,6 +390,46 @@
       return true;
     }
 
+    // Three-point form of computePalmFrame: MCP midpoint replaces middle MCP.
+    // Scratch is shared by the desired world frame and the avatar's own frame.
+    function finitePoint(point) {
+      return Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+    }
+    function palmBasis(wrist, index, little, side, rotation) {
+      if (!finitePoint(wrist) || !finitePoint(index) || !finitePoint(little)) return 0;
+      palmY.addVectors(index, little).multiplyScalar(0.5).sub(wrist);
+      palmAcross.subVectors(index, little);
+      const length = palmY.length(), width = palmAcross.length();
+      if (!Number.isFinite(length) || !Number.isFinite(width) || length < 1e-5 || width < 1e-5) return 0;
+      palmY.multiplyScalar(1 / length); palmAcross.multiplyScalar(1 / width);
+      palmZ.crossVectors(palmY, palmAcross).multiplyScalar(side === "right" ? -1 : 1);
+      if (palmZ.lengthSq() < 1e-10) return 0;
+      palmZ.normalize();
+      palmX.crossVectors(palmY, palmZ).normalize();
+      palmY.crossVectors(palmZ, palmX);
+      rotation.setFromRotationMatrix(frame.makeBasis(palmX, palmY, palmZ));
+      return length;
+    }
+
+    function orientPalm(bound, target) {
+      if (!target.palmIndex || !target.palmLittle || target.pinned ||
+          (target.tip && target.tip !== "wrist") || (target.solver && target.solver !== "two_bone") ||
+          !bound.indexMCP || !bound.littleMCP) return false;
+      palmIndex.fromArray(target.palmIndex); palmLittle.fromArray(target.palmLittle);
+      const authoredLength = palmBasis(point, palmIndex, palmLittle, bound.side, desiredPalm);
+      if (!authoredLength) return false;
+      bound.indexMCP.getWorldPosition(palmIndex); bound.littleMCP.getWorldPosition(palmLittle);
+      const avatarLength = palmBasis(wrist, palmIndex, palmLittle, bound.side, avatarPalm);
+      if (!avatarLength) return false;
+      bound.hand.getWorldQuaternion(palmHand);
+      // Keep the authored MCP midpoint as contact, without resizing the avatar.
+      // The phone grip scales its prop instead, so its offset constants do not apply.
+      point.addScaledVector(palmY.set(0, 1, 0).applyQuaternion(desiredPalm), authoredLength - avatarLength);
+      // avatarLocalFrame = inverse(handWorld) * avatarWorldFrame.
+      palmHand.premultiply(avatarPalm.invert()).premultiply(desiredPalm);
+      return true;
+    }
+
     function solveArm(target, weight, phoneFrame, state) {
       const bound = arms[target.effector];
       if (!bound) return;
@@ -401,6 +447,7 @@
       point.fromArray(target.point);
       const reach = shoulder.distanceTo(elbow) + elbow.distanceTo(wrist);
       if (reach < 1e-5) return;
+      const palm = orientPalm(bound, target);
 
       if (clavicle && shoulder.distanceTo(point) > reach * 0.86) {
         const travel = clamp((shoulder.distanceTo(point) / reach - 0.86) * 1.1, 0, 0.27);
@@ -421,7 +468,8 @@
       const armLength = l1 + l2;
       hand.getWorldQuaternion(qHand);
       const index = target.tip === "index" && orientIndex(bound, point, target.solver === "phone_tap" ? phoneFrame : undefined);
-      if (target.rotation) qHand.fromArray(target.rotation).multiply(boneBasis);
+      if (palm) qHand.copy(palmHand);
+      else if (target.rotation) qHand.fromArray(target.rotation).multiply(boneBasis);
       if (index) point.sub(tipLocal.applyQuaternion(qHand));
 
       const distance = dir.subVectors(point, shoulder).length();
@@ -455,7 +503,7 @@
       lower.getWorldQuaternion(lowerFK);
       frames(bound, pole, l1, cos, d);
       rememberFrame(state, pole, qUpper, qLower);
-      if (!target.rotation && !index) qHand.premultiply(local.copy(lowerFK).invert()).premultiply(qLower);
+      if (!target.rotation && !index && !palm) qHand.premultiply(local.copy(lowerFK).invert()).premultiply(qLower);
       else shareTwist(qLower, qHand, bound.lowerAxis, state, local, twist);
 
       setWorld(upper, qUpper, weight);
@@ -522,5 +570,5 @@
 
   C.vrmDeskMotion = { createKeyboardReach, createDeskArmLock };
   C.createClipWorldSolvers = createWorldSolvers;
-  C.clipSolverVersion = 3;
+  C.clipSolverVersion = 4;
 })(window.WsCompanion);

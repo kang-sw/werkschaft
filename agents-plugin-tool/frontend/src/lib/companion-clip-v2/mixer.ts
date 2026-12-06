@@ -3,7 +3,7 @@ import type { LegacySample } from "./legacy-sample.ts";
 import { add, clamp, IDENTITY, lerp, mirrorRotation, mixVec, multiply, scale, slerp, toVrm0, ZERO } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
 import type { FrameSource } from "./playback.ts";
-import { planStages, anchorOwner, stageAnchors } from "./stage-plan.ts";
+import { planRuntimeStages, anchorOwner, stageAnchors } from "./stage-plan.ts";
 import type { StageNode } from "./stage-plan.ts";
 import { samplePreviousProp, sampleTrack } from "./track.ts";
 import type { CaptureInputs, Channel, EyeTarget, IKTarget, PropTarget, TrackSample, Transform } from "./track.ts";
@@ -53,6 +53,7 @@ interface Planned {
   cue: Cue;
   previous?: Cue;
   mirrorIK: boolean;
+  omitPalm?: boolean;
 }
 
 const rank: Record<ReflexState, number> = { auto: 0, on: 1, off: 2 };
@@ -154,7 +155,7 @@ function stageChannel(
     return;
   }
   for (const item of node.items) {
-    const sample = sampleTrack(withAnchors(item, lookup), host, item.name as Effector, item.mirrorIK);
+    const sample = sampleTrack(withAnchors(item, lookup), host, item.name as Effector, item.mirrorIK, item.omitPalm);
     if (sample?.kind !== "ik" || sample.weight <= 0) continue;
     if (node.stage === 1) host.head?.(sample, sample.weight);
     else {
@@ -259,7 +260,7 @@ export function createMixer(host: MixerHost) {
       const touched = new Set<string>();
       let hips = base.hips;
       const plan = createPlan(sources);
-      const stages = planStages(plan);
+      const stages = planRuntimeStages(plan);
       const legacyExpressions = new Map<string, number>();
       let look: EyeTarget | undefined;
       let lookWeight = 0;

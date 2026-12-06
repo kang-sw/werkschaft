@@ -119,12 +119,14 @@ func planCompanionClipV2Put(key string, body []byte) (func(*companionPack) (*com
 	if err := companionDescriptionText(entry.Description); err != nil {
 		return nil, companionClipRefuse(http.StatusBadRequest, "entry: %s", err)
 	}
+	var checked companionClipV2Validation
 	data := req["clip"]
 	if data != nil {
 		if len(data) > companionClipFileCap {
 			return nil, companionClipRefuse(http.StatusRequestEntityTooLarge, "clip exceeds the %s limit", companionByteSize(companionClipFileCap))
 		}
-		if _, err := validateCompanionClipV2(data, key); err != nil {
+		checked, err = validateCompanionClipV2(data, key)
+		if err != nil {
 			return nil, companionClipRefuse(http.StatusBadRequest, "clip: %s", err)
 		}
 	}
@@ -149,11 +151,25 @@ func planCompanionClipV2Put(key string, body []byte) (func(*companionPack) (*com
 				return nil, companionClipRefuse(http.StatusBadRequest, "entry: %s", err)
 			}
 		}
-		change := &companionClipChange{v2: &companionClipV2Mutation{key: key}}
+		change := &companionClipChange{v2: &companionClipV2Mutation{key: key}, warnings: checked.Warnings}
 		previous, loaded := pack.clips[entry.File]
 		submitted := data
 		if !loaded && submitted == nil {
 			submitted, _ = resolveEffectiveClipV2(pack, key)
+		}
+		// An entry-only PUT reports warnings for the clip bytes it keeps or inherits.
+		if data == nil {
+			kept := submitted
+			if loaded {
+				kept = previous
+			}
+			if kept != nil {
+				checked, err := validateCompanionClipV2(kept, key)
+				if err != nil {
+					return nil, companionClipRefuse(http.StatusBadRequest, "clip: %s", err)
+				}
+				change.warnings = checked.Warnings
+			}
 		}
 		switch {
 		case submitted != nil && (!loaded || !bytes.Equal(previous, submitted)):

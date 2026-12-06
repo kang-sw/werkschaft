@@ -2,6 +2,8 @@ import type {} from "../../ws-overlay-broker.ts";
 import { mountStudioLayout } from "./layout.ts";
 import type { StudioAsset } from "./asset.ts";
 import { createStudioAuthoringController } from "./authoring-controller.ts";
+import { createWorkspaceLimbs } from "./workspace-limbs.ts";
+import { mountLimbPanel } from "./limb-panel.ts";
 import { renderAuthoringTimeline } from "./authoring-timeline.ts";
 import { mountStudioInspectorPanel } from "./inspector-panel.ts";
 import { mountStudioToolbar } from "./toolbar.ts";
@@ -87,6 +89,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   const selectionController = createSelectionController();
+  let dragDraft: ClipV2Document | null = null;
   let displayedGroup = "", gesture = false, drag: GizmoDrag | undefined, lastEdit: GizmoEdit | undefined;
   let gestureItem: StudioItem | undefined, gestureBase: ClipV2Document | undefined, dragItem: StudioItem | undefined;
   let gestureStep: readonly unknown[] | undefined, gestureAtS = 0;
@@ -212,6 +215,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     selected: () => { const s = selectionController.get(); return s.kind === "cue" && s.cueKey ? { cueKey: s.cueKey, stepIndex: s.stepIndex, slot: s.slot } : null; },
     editTarget: () => selectionController.get().editTarget,
   });
+  const limbs = createWorkspaceLimbs(S, authoring, { begin, end,
+    activeCue: () => selectionController.get().kind === "cue" ? selectionController.get().cueKey : null });
+  const limbPanel = mountLimbPanel(S, limbs);
   mountViewportShortcuts(S, selectionController, { seek, previous: authoring.actions.previous, next: authoring.actions.next, pose });
   const live = (item: StudioItem) => authoring.getDocument() ?? item.clip;
   const reporter = createWorkspaceContext(S, authoring, { selectedStep: () => selectionController.get().stepIndex, tweaks, errors,
@@ -235,10 +241,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     history.beginTx({ kind: "item", key: item.key });
     authoring.beginEdit();
   }
-  function end() {
+  function end(commit = true) {
     if (!gesture) return;
     gesture = false;
-    authoring.endEdit();
+    authoring.endEdit(commit);
     if (gestureBase && gestureItem?.clip) {
       const before = new Map(extractNumericLiterals(gestureBase).map(chip => [formatASTPath(chip.path), chip.value]));
       for (const chip of extractNumericLiterals(gestureItem.clip)) {
@@ -313,6 +319,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         },
         metadata: updateItemMetadata,
       }, { compact: true, selection: selectionController.get });
+    limbPanel.sync();
     displayedGroup = item.key + ":" + group?.atS;
     drawerUi.sync();
   }
@@ -331,6 +338,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   function time() {
     authoring.sync();
+    limbPanel.sync();
     chip.sync();
     const item = current(), doc = item ? live(item) : null;
     const previousSelection = selectionController.get();
@@ -366,6 +374,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (state.drawerMode !== "calibration" && gesture) return;
     authoring.sync();
     selectionSync.pose();
+    limbPanel.sync();
   }
 
   function selection() {
@@ -671,6 +680,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const layout = mountStudioLayout(document, state.boot.initialTab);
 
   return {
+    limbs,
     pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,
     getSelection: selectionController.get,
     getSimulatorMixerState: () => mixerDriver.mixerState(),
@@ -719,7 +729,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (errors.size) showError([...errors].map(([k, err]) => k + ": " + err).join("; "));
       else if (banner) banner.hidden = true;
     },
-    gizmoState(dragging) {
+    gizmoState(dragging, commit = true) {
       const item = dragging ? current() : dragItem;
       if (!dragging && item && current() !== item) {
         drag = undefined; dragItem = undefined; authoring.boneDrag(false); authoring.clear("selection"); end(); pose(); return;
@@ -728,7 +738,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       const bone = dragging ? authoring.boneDrag(true) : selectionController.get().kind === "bone";
       if (!item?.clip || item.readOnly || (dragging && !bone && !selectionSync.canDragCue())) return;
       if (dragging) {
-        dragItem = item;
+        dragItem = item; dragDraft = authoring.getDraftDocument();
         if (!bone) {
           const doc = authoring.getDocument() ?? item.clip;
           const { stepIndex, slot } = selectionController.get();
@@ -739,9 +749,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         }
         lastEdit = undefined; begin();
       } else {
-        if (drag && lastEdit) { const result = drag.finish(lastEdit); if (result.ok) authoring.previewCueDocument(result.document, drag.binding.stepIndex); else showError(result.error); }
+        if (!commit) authoring.restoreDraftDocument(dragDraft);
+        else if (drag && lastEdit) { const result = drag.finish(lastEdit); if (result.ok) authoring.previewCueDocument(result.document, drag.binding.stepIndex); else showError(result.error); }
         authoring.boneDrag(false);
-        drag = undefined; dragItem = undefined; end(); pose();
+        drag = undefined; dragItem = undefined; dragDraft = null; end(commit); pose();
       }
     },
     gizmoMove() {

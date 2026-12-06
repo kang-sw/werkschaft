@@ -76,6 +76,7 @@ type companionClipChange struct {
 	remove   []string
 	v2       *companionClipV2Mutation
 	v1Key    string
+	warnings []string
 }
 
 type companionClipResult struct {
@@ -706,6 +707,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	if err != nil {
 		return result, err
 	}
+	result.Warnings = append(result.Warnings, change.warnings...)
 	noChange := change.manifest == nil && change.write == "" && len(change.remove) == 0
 	if noChange && change.v2 == nil {
 		result.Pack = pack.info

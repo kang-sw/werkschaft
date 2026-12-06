@@ -71,9 +71,10 @@ const (
 )
 
 type companionClipV2Source struct {
-	refs []string
-	file string // empty for embedded assets
-	data []byte
+	refs     []string
+	warnings []string
+	file     string // empty for embedded assets
+	data     []byte
 }
 
 // Walk every instance, even when the referenced file was already read. The
@@ -123,6 +124,7 @@ func walkCompanionClipV2(root string, resolve func(string) (companionClipV2Sourc
 func resolveCompanionClipV2(ref string, v2 func(string) bool, std map[string][]byte, read func(string) ([]byte, error)) (companionClipV2Source, error) {
 	var source companionClipV2Source
 	var err error
+	var checked companionClipV2Validation
 	switch {
 	case strings.HasPrefix(ref, "std:"):
 		data, ok := std[ref]
@@ -130,14 +132,14 @@ func resolveCompanionClipV2(ref string, v2 func(string) bool, std map[string][]b
 			return source, errors.New("unknown std clip")
 		}
 		source.data = data
-		source.refs, err = validateCompanionClipV2(data, "")
+		checked, err = validateCompanionClipV2(data, "")
 	case !validCompanionClipKey(ref):
 		return source, errors.New("invalid local clip key")
 	case v2(ref):
 		source.file = companionClipV2File(ref)
 		source.data, err = read(source.file)
 		if err == nil {
-			source.refs, err = validateCompanionClipV2(source.data, ref)
+			checked, err = validateCompanionClipV2(source.data, ref)
 		}
 	default:
 		source.file = companionClipFile(ref, companionClipKindClip)
@@ -146,6 +148,7 @@ func resolveCompanionClipV2(ref string, v2 func(string) bool, std map[string][]b
 			_, err = validateCompanionClip(source.data, ref)
 		}
 	}
+	source.refs, source.warnings = checked.Refs, checked.Warnings
 	return source, err
 }
 
@@ -189,7 +192,15 @@ func attachCompanionV2Clips(pack *companionPack, budget int, std map[string][]by
 			pack.clips = map[string][]byte{}
 		}
 		files := map[string][]byte{}
-		for _, source := range sources {
+		for _, ref := range sortedCompanionKeys(sources) {
+			source := sources[ref]
+			for _, warning := range source.warnings {
+				name := source.file
+				if name == "" {
+					name = ref
+				}
+				warn.add("%s: %s", name, warning)
+			}
 			if source.file != "" {
 				files[source.file] = source.data
 				pack.clips[source.file] = source.data

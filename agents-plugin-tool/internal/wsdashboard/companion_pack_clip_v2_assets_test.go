@@ -46,10 +46,14 @@ func TestCompanionClipV2BundledAssets(t *testing.T) {
 		t.Run(ref, func(t *testing.T) {
 			// References use the embedded filename; clip headers use pack-safe keys.
 			key := strings.ReplaceAll(path.Base(ref), "-", "_")
-			if _, err := validateCompanionClipV2(std[ref], key); err != nil {
+			checked, err := validateCompanionClipV2(std[ref], key)
+			if err != nil {
 				t.Fatal(err)
 			}
-			_, err := walkCompanionClipV2(ref, func(child string) (companionClipV2Source, error) {
+			if len(checked.Warnings) != 0 {
+				t.Fatalf("legacy fixture warnings = %q", checked.Warnings)
+			}
+			_, err = walkCompanionClipV2(ref, func(child string) (companionClipV2Source, error) {
 				return resolveCompanionClipV2(child, func(string) bool { return false }, std, func(string) ([]byte, error) {
 					return nil, os.ErrNotExist
 				})
