@@ -9,6 +9,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const {
+  verifyLiveBackdropCycle,
+  verifyMarkupLayersAndBackdrop,
+  verifyZoom1PanBounds,
+  verifyCaptureSrgbParity,
+} = require('./companion-rig-studio-markup-backdrop.cjs');
 
 const [base, vrm0, vrm1, envShots] = process.argv.slice(2);
 const defaultShotsDir = process.platform === 'win32'
@@ -136,9 +142,13 @@ async function enterMarkup(page) {
   await page.locator('#btnStudioMarkup').click();
   await page.locator('#studioMarkup').waitFor({ state: 'visible', timeout: 15000 });
   await page.waitForFunction(() => {
+    const bg = document.querySelector('#studioMarkupBackground');
     const snap = document.querySelector('#studioMarkupSnapshot');
     const ink = document.querySelector('#studioMarkupInk');
-    return snap && ink && snap.width === 1024 && snap.height === 1024 && ink.width === 1024 && ink.height === 1024;
+    return bg && snap && ink &&
+      bg.width === 1024 && bg.height === 1024 &&
+      snap.width === 1024 && snap.height === 1024 &&
+      ink.width === 1024 && ink.height === 1024;
   });
 }
 
@@ -275,7 +285,11 @@ async function zoomTo200ByWheel(page) {
     await page.locator('[data-xform-mode="translate"]').click();
     assert.equal(await page.locator('[data-xform-mode="translate"]').getAttribute('aria-pressed'), 'true');
 
-    // 1. Entry, 1024x1024 snapshot + ink layers, real pixel draw/erase/undo/clear, Dark/Light 1280x800 shots.
+    // 0. Live #btnStudioBackdrop cycle, theme follow, and shared markup [data-markup=backdrop] sync.
+    phase = 'backdrop-live';
+    await verifyLiveBackdropCycle(page, { setTheme, enterMarkup, settle });
+
+    // 1. Entry, 1024x1024 bg + snapshot + ink layers, real pixel draw/erase/undo/clear, backdrop pixels, Dark/Light 1280x800 shots.
     phase = 'draw-erase-shots';
     await enterMarkup(page);
     assert.ok(await snapshotDistinctColors(page) >= 10, 'frozen 4-View snapshot must contain rendered scene');
@@ -319,6 +333,10 @@ async function zoomTo200ByWheel(page) {
     assert.ok((await inkStats(page)).nonZeroAlpha > 0, 'undo restores cleared ink');
     await page.locator('[data-markup="pencil"]').click();
     assert.equal(await page.locator('[data-markup="pencil"]').getAttribute('aria-pressed'), 'true');
+
+    // Verify 3-layer stack, gradient/solid background pixels, theme-follow, and full ink hash preservation.
+    phase = 'backdrop-markup';
+    await verifyMarkupLayersAndBackdrop(page, { setTheme, settle, inkStats });
 
     // Capture Dark & Light 1280x800 live markup screenshots.
     await setTheme(page, 'dark');
@@ -367,8 +385,9 @@ async function zoomTo200ByWheel(page) {
     assert.deepEqual(await snapshotStage(page), stageBeforeKeys, 'E/W/K/I/R/redo/save chords under markup leave editor state untouched');
     assert.equal(savePosts.length, savesBeforeKeys, 'Ctrl/Cmd+S under markup does not trigger save requests');
 
-    // 3. Zoom buttons, ctrlKey wheel to 200% (split across successive <=0.3 steps), Space pan, mapped drawing, 0 reset.
+    // 3. Zoom=1 50% pan bounds, zoom buttons, ctrlKey wheel to 200% (split across successive <=0.3 steps), Space pan, mapped drawing, 0 reset.
     phase = 'zoom-pan-map';
+    await verifyZoom1PanBounds(page, { drawLine, settle });
     await page.locator('[data-markup="zoom-in"]').click();
     assert.equal(await page.locator('#studioMarkupZoom').isVisible(), true);
     await waitZoomSettle(page, 1.25);
@@ -526,10 +545,13 @@ async function zoomTo200ByWheel(page) {
       await page.locator('#studioBannerDismiss').click();
     }
 
-    // 7. Attach via Enter sends 1 actual 1024x1024 PNG upload with ink pixels, adds removable thumbnail, stage unchanged.
+    // 7. Attach via Enter sends 1 actual 1024x1024 PNG upload with chosen backdrop + ink pixels, adds removable thumbnail, stage unchanged.
     phase = 'attach-upload';
     const stageBeforeAttach = await snapshotStage(page);
     const uploadsBeforeAttach = capturePosts.length;
+    await page.locator('[data-markup="backdrop"]').click();
+    await settle(page);
+    assert.equal(await page.locator('#btnStudioBackdrop').getAttribute('data-background-id'), 'mid-gray');
     const uploadDone = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/studio/capture') && r.request().method() === 'POST');
     await page.keyboard.press('Enter');
     const uploadResp = await uploadDone;
@@ -552,7 +574,7 @@ async function zoomTo200ByWheel(page) {
     assert.equal(pngBytes.readUInt32BE(16), 1024);
     assert.equal(pngBytes.readUInt32BE(20), 1024);
 
-    // Decode the uploaded PNG in Chromium to confirm composite contains our blue ink at (failCx, failCy).
+    // Decode the uploaded PNG in Chromium to confirm composite contains our blue ink at (failCx, failCy) and mid-gray backdrop.
     const uploadedBlue = await page.evaluate(async ({ b64, cx, cy }) => {
       const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
       const bmp = await createImageBitmap(new Blob([bin], { type: 'image/png' }));
@@ -569,11 +591,18 @@ async function zoomTo200ByWheel(page) {
       for (let i = 0; i < d.length; i += 4) {
         if (d[i + 3] > 180 && d[i + 2] > 190 && d[i] < 110) blue++;
       }
-      return { w: cv.width, h: cv.height, blue };
+      const corner = Array.from(ctx.getImageData(1012, 16, 1, 1).data);
+      return { w: cv.width, h: cv.height, blue, corner };
     }, { b64: pngBytes.toString('base64'), cx: failCx, cy: failCy });
     assert.equal(uploadedBlue.w, 1024);
     assert.equal(uploadedBlue.h, 1024);
     assert.ok(uploadedBlue.blue > 0, 'uploaded PNG pixels contain drawn blue ink: ' + JSON.stringify(uploadedBlue));
+    for (const [i, ch] of [71, 76, 88].entries()) {
+      assert.ok(Math.abs(uploadedBlue.corner[i] - ch) <= 3,
+        'uploaded PNG header corner matches mid-gray radial gradient: ' + JSON.stringify(uploadedBlue.corner));
+    }
+    for (let i = 0; i < 3; i++) await page.locator('#btnStudioBackdrop').click();
+    assert.equal(await page.locator('#btnStudioBackdrop').getAttribute('data-background-id'), 'viewport');
 
     const chatFrame = page.frameLocator('#studioChat');
     await chatFrame.locator('#cimgs .ichip.iquad').waitFor({ state: 'visible' });
@@ -584,7 +613,11 @@ async function zoomTo200ByWheel(page) {
       return doc.querySelectorAll('#cimgs .ichip').length === 0 && !/\[Image #\d+\]/.test(doc.querySelector('#ctext').value);
     });
 
-    // 8. Pack change guard exits markup without uploading.
+    // 8. Controlled opaque + translucent MeshBasicMaterial swatch sRGB brightness parity with live WebGL.
+    phase = 'srgb-parity';
+    await verifyCaptureSrgbParity(page, { enterMarkup, settle, snapshotStage });
+
+    // 9. Pack change guard exits markup without uploading.
     phase = 'pack-change-guard';
     const uploadsBeforePackSwitch = capturePosts.length;
     await enterMarkup(page);

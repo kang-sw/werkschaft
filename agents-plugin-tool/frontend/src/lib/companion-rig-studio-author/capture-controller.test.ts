@@ -1,3 +1,4 @@
+import { studioBackdrop, resolveBackdrop } from "./backdrop.ts";
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mountStudioCapture, createCaptureCommandGuard, uploadStudioCapture, studioChatAvailable, showCapturePreview } from './capture-controller.ts';
@@ -111,6 +112,7 @@ for (const request of [{}, { view: "front" }, { frames: 2 }, { frames: 2, view: 
     forms.push(init.body as FormData); return { ok: true, json: async () => ({ captured: true, filename: "0123456789abcdef-1.png" }) };
   });
   const doc = Object.assign(new EventTarget(), f.doc, { getElementById: () => null }) as unknown as Document;
+  const backdrop = studioBackdrop(doc); backdrop.cycle();
   const bridge = { state: { packInfo: { id: "p" }, playTime: .5 }, getSelectedItem: () => null,
     stage: { getCaptureInputs: () => f.input } } as unknown as StudioBridge;
   const controller = mountStudioCapture(bridge, { replyId: () => "r", prepare: async () => {},
@@ -124,5 +126,6 @@ for (const request of [{}, { view: "front" }, { frames: 2 }, { frames: 2, view: 
   assert.equal(forms[0]!.get("mode"), multi ? "sequence" : "single");
   assert.equal(forms[0]!.get("view"), view); assert.equal(forms[0]!.get("frame_count"), multi ? "2" : "1");
   assert.deepEqual(sampled, multi ? [0, 2] : []);
+  assert.deepEqual(f.gradients[0], resolveBackdrop("mid-gray").stops, "SSE capture uses active Studio backdrop without wire arguments");
   f.restored();
 });

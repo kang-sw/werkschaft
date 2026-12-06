@@ -1,3 +1,7 @@
+import { paintBackdrop, resolveBackdrop } from "./backdrop.ts";
+import type { BackgroundSpec } from "./backdrop.ts";
+import { readSrgbForeground } from "./srgb-composite.ts";
+
 /** Structural Three.js boundary: the stage supplies its already-loaded runtime. */
 export interface CaptureVector {
   x: number; y: number; z: number;
@@ -28,7 +32,7 @@ export interface CaptureCamera {
   updateMatrixWorld(force: boolean): void;
 }
 interface Rectangle { x: number; y: number; z: number; w: number }
-interface Target { viewport: Rectangle & { set(x: number, y: number, width: number, height: number): void }; dispose(): void }
+export interface Target { isXRRenderTarget?: boolean; texture: { colorSpace: string; internalFormat?: string | null }; viewport: Rectangle & { set(x: number, y: number, width: number, height: number): void }; dispose(): void }
 interface Color {}
 export interface CaptureRenderer {
   autoClear: boolean;
@@ -62,7 +66,8 @@ export interface CaptureThree {
     intersectObjects(meshes: CaptureObject[], recursive: boolean): { distance: number; point: CaptureVector }[];
   };
   OrthographicCamera: new (left: number, right: number, top: number, bottom: number, near: number, far: number) => CaptureCamera;
-  WebGLRenderTarget: new (width: number, height: number) => Target;
+  SRGBColorSpace: string;
+  WebGLRenderTarget: new (width: number, height: number, options?: { samples: number }) => Target;
   MathUtils: { degToRad(value: number): number };
 }
 export interface QuadCaptureInputs {
@@ -76,6 +81,9 @@ export interface QuadCaptureInputs {
   helpers: readonly CaptureObject[];
 }
 export interface QuadCaptureOptions {
+  background?: BackgroundSpec;
+  /** Keep the transparent sRGB foreground for the markup layer. */
+  foreground?: boolean;
   hideProps?: boolean;
   clipKey?: string;
   playheadS?: number;
@@ -83,7 +91,10 @@ export interface QuadCaptureOptions {
   labels: readonly [string, string, string, string, string];
   document?: Pick<Document, "createElement">;
 }
+export interface CaptureCaption { text: string; x: number; y: number; font: string; maxWidth?: number }
 export interface QuadCaptureResult {
+  captions?: CaptureCaption[];
+  foreground?: HTMLCanvasElement;
   blob: Blob;
   width: number;
   height: number;
@@ -143,24 +154,34 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
   const scratch = doc.createElement("canvas"); scratch.width = tile; scratch.height = imageHeight;
   const pixels2d = scratch.getContext("2d");
   if (!context || !pixels2d) throw new Error("2D capture canvas unavailable");
+  const background = options.background ?? resolveBackdrop("dark");
+  const foreground = options.foreground ? doc.createElement("canvas") : undefined;
+  if (foreground) foreground.width = foreground.height = size;
+  const front = foreground?.getContext("2d");
+  if (foreground && !front) throw new Error("2D capture canvas unavailable");
+  const captions: CaptureCaption[] = [];
+  const caption = (text: string, x: number, y: number, font: string, maxWidth?: number) => {
+    captions.push({ text, x, y, font, maxWidth });
+  };
+  // Only avatar pixels go into the transparent foreground.
+  const content = front ?? context;
   const restoreCapture = saveCaptureState(input, !!options.hideProps);
   let target: Target | undefined;
   let focusSource: QuadCaptureResult["focusSource"] = "fallback";
   try {
     const focus = captureFocus(input); focusSource = focus.source;
     const [perspective, ...orthographic] = captureCameras(input, focus, tile, imageHeight);
-    context.fillStyle = "#16181d"; context.fillRect(0, 0, size, size);
-    context.fillStyle = "#e7e7e4"; context.font = "600 18px system-ui";
-    context.fillText((options.clipKey || "—") + " · " + (options.playheadS ?? 0).toFixed(2) + "s" +
-      (options.hideProps ? " · " + options.labels[4] : ""), 16, 29, size - 32);
-    target = new THREE.WebGLRenderTarget(tile, imageHeight);
+    paintBackdrop(context, size, size, background);
+    caption((options.clipKey || "—") + " · " + (options.playheadS ?? 0).toFixed(2) + "s" +
+      (options.hideProps ? " · " + options.labels[4] : ""), 16, 29, "600 18px system-ui", size - 32);
+    target = createCaptureTarget(input, tile, imageHeight);
     const pixels = new Uint8Array(tile * imageHeight * 4);
     const image = pixels2d.createImageData(tile, imageHeight);
     renderer.autoClear = true; renderer.setScissorTest(false);
     for (const [index, view] of [perspective, ...orthographic].entries()) {
       target.viewport.set(0, 0, tile, imageHeight);
       renderer.setRenderTarget(target);
-      renderer.setClearColor(0x16181d, 1);
+      renderer.setClearColor(0, 0);
       renderer.clear();
       if (index === 0) {
         const aspect = camera.aspect ?? tile / imageHeight;
@@ -171,16 +192,17 @@ export async function captureQuad(input: QuadCaptureInputs, options: QuadCapture
       renderer.render(scene, view);
       readCaptureTile(renderer, target, tile, imageHeight, pixels, image, pixels2d);
       const x = index % 2 * tile, y = header + Math.floor(index / 2) * 488;
-      context.fillStyle = "#a2a6ad"; context.font = "500 14px system-ui";
-      context.fillText(options.labels[index]!, x + 12, y + 17);
-      context.drawImage(scratch, x, y + 24);
+      caption(options.labels[index]!, x + 12, y + 17, "500 14px system-ui");
+      content.drawImage(scratch, x, y + 24);
     }
   } finally {
     restoreCapture();
     target?.dispose();
   }
+  if (foreground) context.drawImage(foreground, 0, 0);
+  paintCaptureCaptions(context, captions, background.ink);
   const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("PNG encoding failed")), "image/png"));
-  return { blob, width: size, height: size, hideProps: !!options.hideProps, focusSource };
+  return { blob, foreground, captions, width: size, height: size, hideProps: !!options.hideProps, focusSource };
 }
 
 export function captureCameras(input: QuadCaptureInputs, focus: ReturnType<typeof captureFocus>, tile: number, imageHeight: number): [CaptureCamera, ...CaptureCamera[]] {
@@ -221,14 +243,34 @@ export function saveCaptureState(input: QuadCaptureInputs, hideProps: boolean) {
   };
 }
 
-export function flipCaptureRows(pixels: Uint8Array, image: ImageData, width: number, height: number) {
-  const stride = width * 4;
-  for (let y = 0; y < height; y++) image.data.set(pixels.subarray(y * stride, (y + 1) * stride), (height - y - 1) * stride);
+/** Match the live sRGB framebuffer's shader transfer AND alpha blending.
+ * Three r187 emits display color only for the default/XR target paths. This
+ * target flag selects that output path without enabling renderer.xr. RGBA8
+ * avoids sRGB attachment decoding, which would blend overlapping hair/eye
+ * layers in linear space instead of matching the live canvas. Keep this
+ * pinned-runtime adapter covered by the overlapping-alpha browser probes. */
+export function createCaptureTarget(input: QuadCaptureInputs, width: number, height: number): Target {
+  const { THREE } = input;
+  const target = new THREE.WebGLRenderTarget(width, height, { samples: 4 });
+  target.texture.colorSpace = THREE.SRGBColorSpace;
+  target.texture.internalFormat = "RGBA8";
+  target.isXRRenderTarget = true;
+  // The display path preserves the stage's NoToneMapping without mutating it.
+  return target;
 }
 
 export function readCaptureTile(renderer: CaptureRenderer, target: Target, width: number, height: number,
   pixels: Uint8Array, image: ImageData, context: CanvasRenderingContext2D) {
   renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
-  flipCaptureRows(pixels, image, width, height);
+  readSrgbForeground(pixels, image.data, width, height);
   context.putImageData(image, 0, 0);
+}
+
+export function paintCaptureCaptions(context: CanvasRenderingContext2D, captions: readonly CaptureCaption[], ink: string) {
+  context.fillStyle = ink;
+  for (const caption of captions) {
+    context.font = caption.font;
+    if (caption.maxWidth === undefined) context.fillText(caption.text, caption.x, caption.y);
+    else context.fillText(caption.text, caption.x, caption.y, caption.maxWidth);
+  }
 }
