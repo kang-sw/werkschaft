@@ -15,12 +15,12 @@
   } catch (_) {}
 
   var listeners = new Set(), snapshot = null, flight = null, loads = new Map();
-  var acquired = 0, channel = null, stream = null, broadcastPending = false;
+  var acquired = 0, channel = null, stream = null, broadcastPending = false, catalogEpoch = 0;
   function notify(value) {
     listeners.forEach(function (listener) { try { listener(value); } catch (_) {} });
   }
-  function backgroundRefresh() { fetchCatalog(false).catch(function () {}); }
-  function ensureCatalog() { if (!snapshot) backgroundRefresh(); }
+  function backgroundRefresh() { catalogEpoch++; fetchCatalog(false).catch(function () {}); }
+  function ensureCatalog() { if (!snapshot) fetchCatalog(false).catch(function () {}); }
   function newChannel() {
     try { if (W && W.BroadcastChannel) return new W.BroadcastChannel("ws-shader-pack-catalog"); } catch (_) {}
     return null;
@@ -83,6 +83,7 @@
       if (message.event === "scenery-pack") {
         // Revision files are a delta, never an inventory. Keep the old snapshot
         // on failure; a later catalog event or reconnect reconciles it.
+        catalogEpoch++;
         fetchCatalog(false).then(function (catalog) {
           if (catalog.packs.some(function (entry) {
             return entry.id === event.id && entry.rev === event.rev && entry.layer === event.layer;
@@ -110,17 +111,27 @@
   function fetchCatalog(publicRefresh) {
     if (publicRefresh) broadcastPending = true;
     if (flight) return flight;
-    flight = Promise.resolve().then(function () {
-      return W.fetch("/api/scenery/packs", {cache:"no-store"});
-    }).then(function (response) { return responseOK(response); }).then(function (response) {
-      return response.json();
-    }).then(function (catalog) {
-      snapshot = catalog;
-      reconcileStream();
-      notify({type:"catalog", catalog:catalog});
-      if (broadcastPending) broadcast();
-      return catalog;
-    }).finally(function () { flight = null; broadcastPending = false; });
+    function request() {
+      var epoch = catalogEpoch;
+      return Promise.resolve().then(function () {
+        return W.fetch("/api/scenery/packs", {cache:"no-store"});
+      }).then(function (response) { return responseOK(response); }).then(function (response) {
+        return response.json();
+      }).then(function (catalog) {
+        // An event can overtake an in-flight response. Keep the shared flight,
+        // but fetch again before publishing so its waiters see fresh inventory.
+        if (epoch !== catalogEpoch) return request();
+        snapshot = catalog;
+        reconcileStream();
+        notify({type:"catalog", catalog:catalog});
+        if (broadcastPending) broadcast();
+        return catalog;
+      }, function (error) {
+        if (epoch !== catalogEpoch) return request();
+        throw error;
+      });
+    }
+    flight = request().finally(function () { flight = null; broadcastPending = false; });
     return flight;
   }
   function decodeImage(blob) {

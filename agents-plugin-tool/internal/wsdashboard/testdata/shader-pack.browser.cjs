@@ -9,7 +9,7 @@ const stageCanvas = '.rail-companion-window canvas:not(.rail-window-fallback)';
 let invalidPathStep = false;
 
 function instrument() {
-  const qa = window.packQA = { gl: new Map(), errors: [], draws: 0, windows: [], config: false, samples: [] };
+  const qa = window.packQA = { gl: new Map(), errors: [], draws: 0, windows: [], config: false, samples: [], gpuTiming: { issued: 0, samples: 0, maxMs: 0, first: [] } };
   if (self === top) {
     // Keep the avatar hidden while exercising the independently mounted scenery.
     localStorage.setItem('ws.companion.characterHidden', '1');
@@ -31,6 +31,25 @@ function instrument() {
     const gl = get.call(this, type, ...args);
     if (gl && type === 'webgl2' && !qa.gl.has(gl)) qa.gl.set(gl, { canvas: this, uniforms: {}, draws: 0 });
     return gl;
+  };
+  // SwiftShader wall-clock cost depends on the machine and its cold compiler.
+  // Real-time measurement is opt-in per ai-docs/manuals/testing.md; this fixture
+  // tests correctness without incidental three-frame >200 ms streaks.
+  // Keep real query readiness and draws, but make elapsed cost deterministic.
+  // The canvas frame-cost hook still adds 250 ms in recovery(), so the actual
+  // production watchdog must quarantine and recover through the reload banner.
+  const elapsedQueries = new WeakSet(), beginQuery = proto.beginQuery, queryParameter = proto.getQueryParameter;
+  proto.beginQuery = function (target, query) {
+    if (target === 0x88BF) { elapsedQueries.add(query); qa.gpuTiming.issued++; } // TIME_ELAPSED_EXT
+    return beginQuery.call(this, target, query);
+  };
+  proto.getQueryParameter = function (query, parameter) {
+    const value = queryParameter.call(this, query, parameter);
+    if (parameter !== this.QUERY_RESULT || !elapsedQueries.has(query)) return value;
+    const ms = Number(value) / 1e6, timing = qa.gpuTiming;
+    timing.samples++; timing.maxMs = Math.max(timing.maxMs, ms);
+    if (timing.first.length < 8) timing.first.push(ms);
+    return 1e6; // One healthy millisecond, in the API's nanoseconds.
   };
   const locations = new WeakMap(), location = proto.getUniformLocation;
   proto.getUniformLocation = function (program, name) {
@@ -351,6 +370,9 @@ async function galleryPack(page) {
     assert.ok(httpDiagnostics.length <= 1, 'at most one expected invalid-path resource diagnostic');
     console.log('ok zero console errors, page errors and GL errors; expected HTTP 400 diagnostics: ' + httpDiagnostics.length
       + '; browser-internal readback performance warnings: ' + readbackWarnings.length);
+    const timing = await page.evaluate(() => packQA.gpuTiming);
+    assert.ok(timing.issued > 0 && timing.samples > 0, 'real elapsed queries are issued and read back');
+    console.log('GPU timing fixture: ' + JSON.stringify(timing));
     await context.close();
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exit(1); });

@@ -399,3 +399,47 @@ test('failed revision catalog leaves old inventory until a later catalog reconci
   assert.equal(h.feed.resolve('companionStage', 'midwater').rev, 'b');
   assert.deepEqual(seen, ['catalog']); release(); off();
 });
+
+test('revision during a stale catalog flight waits for fresh inventory before publishing', async () => {
+  const h = boot(); h.setCatalog(catalog(1));
+  const release = h.feed.acquire(); await h.feed.refresh();
+  const stale = deferred(), fresh = deferred(), seen = [];
+  let requests = 0;
+  h.setHandler(() => ++requests === 1 ? stale.promise : fresh.promise);
+  const off = h.feed.subscribe(value => seen.push(value));
+  const flight = h.feed.refresh();
+  await Promise.resolve();
+  const revision = {id:'midwater', rev:'b', layer:'official', files:['new.glsl']};
+  h.streams[0].emit('scenery-pack', revision);
+  h.streams[0].emit('scenery-pack-catalog', {rev:'changed'});
+  stale.resolve(response(catalog(1)));
+  await settle();
+  assert.equal(requests, 2, 'event must not deduplicate onto a pre-event response');
+  assert.equal(h.feed.resolve('companionStage', 'midwater').rev, 'a');
+  assert.equal(seen.length, 0, 'do not publish the stale response');
+  const next = catalog(1, [entry('b', {files:['shader-pack.json', 'new.glsl']})]);
+  fresh.resolve(response(next));
+  await flight; await settle();
+  assert.deepEqual(seen.map(value => value.type), ['catalog', 'revision']);
+  assert.equal(seen[0].catalog, next);
+  assert.deepEqual(plain(seen[1].event), revision);
+  assert.deepEqual(plain(h.feed.resolve('companionStage', 'midwater').files), next.packs[0].files);
+  release(); off();
+});
+
+test('catalog invalidation during a failed flight retries and applies removal', async () => {
+  const h = boot(); h.setCatalog(catalog(1));
+  const release = h.feed.acquire(); await h.feed.refresh();
+  const stale = deferred(), next = catalog(0, []);
+  let requests = 0;
+  h.setHandler(() => ++requests === 1 ? stale.promise : Promise.resolve(response(next)));
+  const flight = h.feed.refresh();
+  await Promise.resolve();
+  h.streams[0].emit('scenery-pack-catalog', {rev:'removed'});
+  stale.reject(new Error('old request disconnected'));
+  assert.equal(await flight, next);
+  assert.equal(requests, 2);
+  assert.equal(h.feed.resolve('companionStage', 'midwater'), null);
+  assert.equal(h.streams[0].closed, true);
+  release();
+});
