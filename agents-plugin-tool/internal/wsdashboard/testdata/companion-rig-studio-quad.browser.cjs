@@ -225,7 +225,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
 
     // Verify exactly one WebGL canvas and one WebGL context.
     const glMeta = await page.evaluate(() => ({
-      canvasCount: document.querySelectorAll('#studioViewport canvas').length,
+      canvasCount: document.querySelectorAll('#vp canvas').length,
       studioCanvasCount: document.querySelectorAll('#studioCanvas').length,
       contexts: (window.__wsWebglContexts || []).map(c => ({ id: c.id, kind: c.kind })),
       quadInitial: window.WsCompanion._rigStudio.stage.isQuadView(),
@@ -404,9 +404,9 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     const frontBeforePan = (await stage()).quad.panes.find(p => p.id === 'front');
     const frontSafeBg = await safePointInPane(page, 'front', 0.85, 0.85);
     await page.mouse.move(frontSafeBg.x, frontSafeBg.y);
-    await page.mouse.down();
+    await page.mouse.down({ button: 'right' });
     await page.mouse.move(frontSafeBg.x - 40, frontSafeBg.y - 25, { steps: 5 });
-    await page.mouse.up();
+    await page.mouse.up({ button: 'right' });
     await waitIdle(page, 'front ortho pan');
     const frontAfterPan = (await stage()).quad.panes.find(p => p.id === 'front');
     assert.ok(dist(frontAfterPan.target, frontBeforePan.target) > 0.01, 'ortho drag pans target');
@@ -418,6 +418,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     await waitIdle(page, 'preset face');
     const facePanes = (await stage()).quad.panes;
     assert.ok(dist(facePanes[0].target, topAfterZoom.target) > 0.01, 'preset reframes panes');
+    await page.locator('#btnCamMenu').click();
     await page.locator('#btnCamReset').click();
     await waitIdle(page, 'camera reset');
     const resetPanes = (await stage()).quad.panes;
@@ -447,7 +448,8 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     const singleAfter = await camState();
     assert.ok(closeArr(singleAfter.position, singleBefore.position, 1e-4), `single pos mismatch: ${JSON.stringify({ singleBefore, singleAfter })}`);
     assert.ok(closeArr(singleAfter.target, singleBefore.target, 1e-4), `single target mismatch: ${JSON.stringify({ singleBefore, singleAfter })}`);
-    assert.equal(await page.locator('.rs-quad-pane').count(), 0);
+    assert.equal(await page.locator('.rs-quad-pane').count(), 4);
+    assert.equal(await page.locator('.rs-quad-layer').isVisible(), false);
 
     // Toggle back on: slot framing updates all panes AND replaces saved single pose.
     await page.locator('#btnQuadView').click();
@@ -506,7 +508,7 @@ async function safePointInPane(page, id, fracX = 0.72, fracY = 0.62) {
     assert.ok((await stage()).renderCount > rendersBeforeFollowup, 'quad keeps rendering interactively after capture');
 
     // Switch pack / model in place while quad view is active.
-    await page.locator('#btnPackPicker').click();
+    await page.locator('#packPill').click();
     await page.locator(`#packMenuList [data-pack-id="${altPackId}"]`).click();
     await page.waitForFunction(want => {
       const s = window.WsCompanion?._rigStudio?.stage?.getDebugState?.();

@@ -183,7 +183,14 @@ test("preset regions fit orthographic axes, focus targets all panes, pivot only 
     assert.deepEqual(pivoted.panes[3].target, [1, 2, 3]);
     assert.deepEqual(pivoted.panes[0].target, fitted.panes[0].target);
     f.quad.pivot([2, 3, 4], "focus"); f.quad.tick(200);
-    for (const p of f.debug().panes) assert.deepEqual(p.target, [2, 3, 4]);
+    // OrbitControls.update normalizes/rescales target via clampLength even with
+    // unbounded target radii; [2, 3, 4] can differ by ~2e-16 afterward.
+    // Focus is a numerical position contract; single-camera restoration stays exact.
+    for (const p of f.debug().panes) {
+      assert.equal(p.target.length, 3);
+      p.target.forEach((n, i) => assert.ok(Math.abs(n - [2, 3, 4][i]) < 1e-12,
+        p.id + " focus target: " + JSON.stringify(p.target)));
+    }
     f.quad.reset(true);
     const reset = f.debug();
     for (const p of reset.panes) assert.deepEqual(p.target, reset.panes[0].target);

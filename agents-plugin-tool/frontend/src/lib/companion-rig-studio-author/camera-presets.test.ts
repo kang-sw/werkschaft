@@ -66,7 +66,9 @@ test("full-body framing reserves toolbar space above the visible model", () => {
 
 test("camera fits expose ephemeral region extents for all orthographic pane axes", () => {
   const full = cameraPresetView("full", model);
-  assert.deepEqual(full.region, [1.7, 2, .6000000000000001]);
+  assert.equal(full.region!.length, 3);
+  // Bounds subtraction rounds (e.g. .9 - -.8); pin each physical extent.
+  full.region!.forEach((n, i) => assert.ok(Math.abs(n - [1.7, 2, .6][i]!) < 1e-12));
   const face = cameraPresetView("face", model);
   assert.deepEqual(face.region, [.38, .46, .3]);
   assert.ok(face.region!.every(n => n > 0));
