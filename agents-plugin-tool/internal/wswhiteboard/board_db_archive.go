@@ -80,6 +80,9 @@ func (b *BoardDB) LoadArchive(zipPath string, now time.Time) (backup string, top
 	if b.closed {
 		return "", 0, fmt.Errorf("whiteboard board DB is closed")
 	}
+	if err := b.ensureFullLocked(); err != nil {
+		return "", 0, err
+	}
 	next.Seq = max(next.Seq, b.state.Seq+1)
 	next.MetadataRevision = max(next.MetadataRevision, b.state.MetadataRevision)
 	if next.StaleNudgeRevision == "" {
@@ -133,6 +136,10 @@ func (b *BoardDB) LoadArchive(zipPath string, now time.Time) (backup string, top
 	if _, err := tx.Exec(`INSERT INTO load_floors(generation,loaded_at) VALUES(?,?)`, b.generation+1, next.LoadedAt); err != nil {
 		return backup, 0, err
 	}
+	display := buildBoardDisplay(next, nil, nil)
+	if err := writeBoardDisplay(tx, display, nil, rows.Dirs, b.generation+1); err != nil {
+		return backup, 0, err
+	}
 	if err := b.hit("transaction-before-commit"); err != nil {
 		return backup, 0, err
 	}
@@ -148,6 +155,10 @@ func (b *BoardDB) LoadArchive(zipPath string, now time.Time) (backup string, top
 	b.nextTopic = rows.NextTopic
 	b.topicDirs = rows.Dirs
 	b.state = next.clone()
+	b.full = true
+	b.display, b.displayProjection = display, nil
+	b.displayRead.Store(nil)
+	b.entryLookup, b.entryIndex, b.inputTopics = nil, nil, nil
 	b.holds = map[int]boardItemHold{}
 	b.setMockupIndexLocked(rows, bundles)
 	b.armCheckpointLocked()
@@ -340,6 +351,9 @@ func boardLegacyNames(files map[string][]byte) []string {
 // floors live in the reserved log so older State serializers can omit LoadedAt
 // without losing it. The caller holds b.mu and f points at an empty directory.
 func (b *BoardDB) legacyIntentLocked(f FolderStore) (*folderIntent, error) {
+	if err := b.ensureFullLocked(); err != nil {
+		return nil, err
+	}
 	state := b.state.clone()
 	state.LoadedAt = ""
 	intent, err := f.plan(nil, nil, state)

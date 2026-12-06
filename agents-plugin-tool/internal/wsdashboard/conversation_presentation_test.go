@@ -51,12 +51,13 @@ func TestConversationBoardNavigationAttribution(t *testing.T) {
 		t.Fatal("held attribution missing")
 	}
 	key := entryCacheKey(e)
-	e.BoardTargets = map[string]string{"item-44": boardTopicTarget("moved")}
+	e.BoardTargets = BoardTargetMap{"item-44": boardTopicTarget("moved")}
 	if entryCacheKey(e) == key {
 		t.Fatal("moved/deleted reference retained stale entry cache")
 	}
-	e.BoardTargets = BoardNavigationTargets(state)
-	e.BoardTargets["item-100"] = boardTopicTarget("unrelated")
+	extraTargets := BoardNavigationTargets(state)
+	extraTargets["item-100"] = boardTopicTarget("unrelated")
+	e.BoardTargets = extraTargets
 	if entryCacheKey(e) != key {
 		t.Fatal("unrelated board item invalidated entry cache")
 	}
@@ -79,7 +80,7 @@ func TestConversationBadgeNavigationNode(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	targets := map[string]string{"item-44": boardTopicTarget("plan"), "item-45": boardTopicTarget("other"), "item-46": boardTopicTarget("plan"), "item-51": boardTopicTarget("other"), "item-58": boardTopicTarget("plan"), "e8": boardTopicTarget("other")}
+	targets := BoardTargetMap{"item-44": boardTopicTarget("plan"), "item-45": boardTopicTarget("other"), "item-46": boardTopicTarget("plan"), "item-51": boardTopicTarget("other"), "item-58": boardTopicTarget("plan"), "e8": boardTopicTarget("other")}
 	e := ConvEntry{Answers: []wsinbox.AnswerLine{{IDs: "44..46,51", Value: "ok"}}, Mentions: []wsinbox.Mention{{Topic: "plan", ID: "44", Entry: "e8", Text: "selected board text"}}, BoardTargets: targets}
 	card := effectPresentation(t, wswhiteboard.Effect{Kind: "log", Topic: "plan", EntryID: "e7", Field: "text", After: `<script>x</script> <ws:wref q="58"/> <ws:wref q="999"/> {{x}}`})
 	card.BoardTargets = targets

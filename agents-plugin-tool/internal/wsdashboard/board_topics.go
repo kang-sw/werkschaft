@@ -15,6 +15,9 @@ type boardTopics struct {
 	order  []string
 	topics map[string]boardTopic
 	shell  string
+	// gaps holds the bytes before, between and after structured units.
+	// nil retains the custom-source parser fallback.
+	gaps []string
 }
 
 type boardTopic struct {
@@ -115,5 +118,5 @@ func (s *boardTopicState) event(region renderedRegion, next *boardTopics) (strin
 		}
 		return "board-topics", e
 	}
-	return "region", regionEvent{Name: regionBoard, Hash: region.Hash, HTML: string(region.HTML)}
+	return "region", regionEvent{Name: regionBoard, Hash: region.Hash, HTML: string(region.content())}
 }

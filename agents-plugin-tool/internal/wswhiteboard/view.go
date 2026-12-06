@@ -133,6 +133,8 @@ type FileAction struct {
 
 // TopicView is one topic block.
 type TopicView struct {
+	counts *streamCounts
+
 	// Name is the topic's key (its stem, else its label), which page-to-lead
 	// lines carry (data-topic) so the lead can address the topic with it;
 	// Label is the name the page shows.
@@ -560,6 +562,8 @@ func withActions(panels []Panel, fileActions func(string) FileAction) []Panel {
 
 // ViewInput is what BuildView needs beyond the State.
 type ViewInput struct {
+	// Observe receives optional per-request render work counters.
+	Observe func(stage string)
 	Layout  Layout
 	ReplyID string
 	Panels  []Panel
@@ -595,8 +599,19 @@ type ClosedWindow struct {
 
 // BuildView derives a page view from state.
 func BuildView(state *State, in ViewInput) View {
+	observeView(in, "build-view/full")
+	return buildViewTail(state, in, DisplayTail)
+}
+
+func buildViewTail(state *State, in ViewInput, tail int) View {
+	return buildViewFacts(state, in, collectTopicFactsTail(state, tail), NewReferenceLookup(state))
+}
+
+// buildViewFacts consumes board metadata, selected entries, and complete-history
+// facts. Only the full-state adapter above performs history folds.
+func buildViewFacts(state *State, in ViewInput, facts map[string]topicFacts, references ReferenceLookup, context ...*State) View {
 	view := View{
-		References:   NewReferenceLookup(state),
+		References:   references,
 		Layout:       in.Layout,
 		ReplyID:      in.ReplyID,
 		Seq:          state.Seq,
@@ -611,25 +626,37 @@ func BuildView(state *State, in ViewInput) View {
 		MockupSrc:    in.MockupSrc,
 		LazyHistory:  in.LazyHistory,
 	}
-	for _, doc := range state.Topics {
-		for _, entry := range doc.Entries {
-			if entry.Kind == EntryPanel {
-				view.StoredPanels[entry.PanelID] = true
-			}
+	global := state
+	if len(context) > 0 {
+		global = context[0]
+	}
+	for _, ref := range references {
+		if ref.Kind == "p" {
+			view.StoredPanels[ref.ID] = true
+		}
+	}
+	for _, f := range facts {
+		for id := range f.Stream.Panels {
+			view.StoredPanels[id] = true
 		}
 	}
 	if in.FileActions != nil && in.FileText != nil {
 		view.Panels = withActions(in.Panels, in.FileActions)
 	}
-	for _, item := range state.Items {
+	for _, item := range global.Items {
 		view.Stored[item.ID] = true
 	}
 	expanded := map[int]bool{}
-	for _, id := range recentSettled(state) {
+	for _, id := range recentSettled(global) {
 		expanded[id] = true
 	}
 
-	topicStates := state.TopicStates()
+	topicStates := map[string]TopicStateView{}
+	declarations := map[string]waitingDeclaration{}
+	for name, f := range facts {
+		topicStates[name] = f.State
+		declarations[name] = f.Waiting
+	}
 	var order []string
 	blocks := map[string]*TopicView{}
 	itemsChanged := map[string]int{}        // newest Item.Changed per topic
@@ -680,8 +707,9 @@ func BuildView(state *State, in ViewInput) View {
 	ticketStatus := map[string]string{}
 	for _, doc := range state.Topics {
 		block := blockOf(doc.Name)
-		block.Agents = agentBadges(doc, in.Agents)
-		block.RelatedTopics = topicRelations(doc)
+		f := facts[doc.Name]
+		block.Agents = agentBadgesFor(f.Agents, in.Agents)
+		block.RelatedTopics = slices.Clone(f.Relations)
 		for i := range block.RelatedTopics {
 			block.RelatedTopics[i].Label = state.TopicLabel(block.RelatedTopics[i].Topic)
 		}
@@ -689,7 +717,7 @@ func BuildView(state *State, in ViewInput) View {
 		block.Live = slices.ContainsFunc(block.Tickets, TicketBadge.live)
 		block.HasOpenTickets = slices.ContainsFunc(block.Tickets, TicketBadge.isOpenNonResearch)
 		block.Doc = doc.Body
-		if _, migrated := doc.legacyContentPanel(); migrated {
+		if f.LegacyContent {
 			// Body is retained for old callers, not a duplicate rendering surface.
 			block.Doc = ""
 		}
@@ -697,11 +725,10 @@ func BuildView(state *State, in ViewInput) View {
 		block.BodyUpdatedAt = doc.validatedBodyTime()
 		block.DocStale = itemsChanged[doc.Name] > doc.Changed
 		block.Recap = doc.Recap
-		block.Head = doc.LatestSummary()
-		if latest, ok := doc.LatestAgent(); ok {
-			block.LatestAgent = &latest
-		}
-		block.PanelRecaps, block.Stream, block.Older = streamView(doc, block.Closed, in.Location, historyItems[doc.Name])
+		block.Head = f.Head
+		block.LatestAgent = f.Stream.LatestAgent
+		block.counts = &streamCounts{f.Stream.Total, f.Stream.Lines, f.Stream.PanelVersions}
+		block.PanelRecaps, block.Stream, block.Older = streamViewFacts(doc, block.Closed, in.Location, historyItems[doc.Name], f.Stream)
 	}
 	// Legacy item-only topics have no TopicDoc/event ledger. They still get
 	// the same history component, with explicitly unknown event times.
@@ -711,12 +738,18 @@ func BuildView(state *State, in ViewInput) View {
 			block.PanelRecaps, block.Stream, block.Older = streamView(TopicDoc{Name: name}, block.Closed, in.Location, items)
 		}
 	}
-	inputs := boardInputs(state)
+	inputs := map[int][]inputHeader{}
+	// Preserve topic order when two records stamp the same batch.
+	for _, doc := range state.Topics {
+		for seq, headers := range facts[doc.Name].Inputs {
+			inputs[seq] = headers
+		}
+	}
 	for _, name := range order {
 		block := blocks[name]
-		block.Timeline, block.Asks = timelineView(*block, state.Items, inputs, in.Location, heldSet)
+		block.Timeline, block.Asks = timelineViewFacts(*block, state.Items, inputs, in.Location, heldSet, facts[name].Timeline)
 	}
-	stampUpdated(state, blocks, in.Location)
+	stampUpdatedFacts(state, blocks, in.Location, facts)
 
 	settledOrder := map[int]int{}
 	for _, item := range state.Items {
@@ -789,7 +822,7 @@ func BuildView(state *State, in ViewInput) View {
 	end := min(from+n, len(capped))
 	shown = append(shown, capped[from:end]...)
 	view.ClosedNext, view.ClosedMore = end, len(capped)-end
-	waiting := state.WaitingTopics(in.Tickets)
+	waiting := state.waitingTopicsFrom(in.Tickets, topicStates, declarations)
 	loaded := map[string]bool{}
 	for _, name := range shown {
 		loaded[name] = true
@@ -877,6 +910,10 @@ func bumpRank(state *State, activity map[string]int) map[string]int {
 // (the latest agent log or panel recap, else the legacy recap); a time that does
 // not parse (a store written before change times) counts as none.
 func stampUpdated(state *State, blocks map[string]*TopicView, loc *time.Location) {
+	stampUpdatedFacts(state, blocks, loc, collectTopicFacts(state))
+}
+
+func stampUpdatedFacts(state *State, blocks map[string]*TopicView, loc *time.Location, facts map[string]topicFacts) {
 	if loc == nil {
 		loc = time.Local
 	}
@@ -892,13 +929,9 @@ func stampUpdated(state *State, blocks map[string]*TopicView, loc *time.Location
 	for _, doc := range state.Topics {
 		touch(doc.Name, doc.ChangedAt)
 		touch(doc.Name, doc.RecapAt)
-		for _, entry := range doc.Entries {
-			if !staleReceipt(entry) && !internalRevisionMarker(entry) {
-				touch(doc.Name, entry.At)
-			}
-		}
+		touch(doc.Name, facts[doc.Name].UpdatedAt)
 		at, summary := doc.RecapAt, doc.Recap
-		if head := doc.LatestSummary(); head != nil {
+		if head := facts[doc.Name].Head; head != nil {
 			at, summary = head.At, head.Summary()
 		}
 		if t, err := time.Parse(time.RFC3339Nano, at); err == nil && summary != "" {

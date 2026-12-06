@@ -55,7 +55,7 @@ func (src *DashboardSessionSource) ReadPageLang(reg wsdashboard.Registration, la
 // mailbox, board prep and board memo decisions) without overlap.
 func (src *DashboardSessionSource) ReadPageLangTiming(reg wsdashboard.Registration, lang string, timing *wsdashboard.ServerTiming) (wsdashboard.PageContent, bool, error) {
 	started := timing.Start()
-	key, _, record, ok, err := src.lookupRecord(reg)
+	key, _, record, ok, err := src.lookupRecordMode(reg, boardReadDisplay, true, false)
 	timing.End("meta", started, "")
 	if !ok || err != nil {
 		return wsdashboard.PageContent{}, false, err
@@ -67,7 +67,7 @@ func (src *DashboardSessionSource) ReadPageLangTiming(reg wsdashboard.Registrati
 	started = timing.Start()
 	mailBodies, mailDesc := src.readMailBodiesMemo(key)
 	var pre boardMailInput
-	if record.Whiteboard != nil {
+	if record.boardDisplay != nil {
 		var printDesc string
 		pre.print, pre.marker, pre.hasMarker, printDesc = src.sessionMailStateMemo(reg.ReplyID, key)
 		pre.ready = true
@@ -81,25 +81,20 @@ func (src *DashboardSessionSource) ReadPageLangTiming(reg wsdashboard.Registrati
 		Contacts:   contacts,
 		MailBodies: mailBodies,
 	}
-	if record.Whiteboard == nil {
+	if record.boardDisplay == nil {
 		return page, true, nil
 	}
 	started = timing.Start()
 	page.HasBoard = true
-	page.Seq = record.Whiteboard.Seq
-	page.BoardIncarnation = record.Whiteboard.LoadedAt
-	page.Reasked = record.Whiteboard.ReaskTimes()
-	page.BoardItemStates = wsdashboard.BoardItemStates(record.Whiteboard)
-	page.BoardTargets = wsdashboard.BoardNavigationTargets(record.Whiteboard)
-	page.References = wswhiteboard.NewReferenceLookup(record.Whiteboard)
-	page.SystemEntries = map[string]wswhiteboard.Entry{}
-	for _, topic := range record.Whiteboard.Topics {
-		for _, entry := range topic.Entries {
-			if entry.Kind == wswhiteboard.EntrySystem {
-				page.SystemEntries[entry.ID] = entry
-			}
-		}
-	}
+	meta := record.boardDisplay.Metadata()
+	page.Seq = meta.Seq
+	page.BoardIncarnation = meta.LoadedAt
+	page.Reasked = meta.ReaskTimes()
+	page.BoardItemStates = wsdashboard.BoardItemStates(meta)
+	page.BoardTargets = wsdashboard.ProjectedBoardNavigation(record.boardDisplay)
+	page.References = record.boardDisplay.ReferenceLookup(wswhiteboard.ViewInput{})
+	page.ResolveReferences = record.boardDisplay.ReferencesFor
+	page.SystemEntries = wsdashboard.ProjectedSystemEntries(record.boardDisplay)
 	timing.End("board", started, "")
 	board, ok := src.renderBoardTimingWithMail(key, record, reg.ReplyID, lang, page.Reasked, pre, timing)
 	if !ok {
@@ -290,7 +285,8 @@ func boardMemoBase(key string, record sessionRecord, lang string, reasked map[in
 func boardMemoBaseWithMarker(record sessionRecord, lang string, reasked map[int]int64, replies string, marker wsmailbox.ListeningMarker, hasMarker bool) string {
 	h := sha256.New()
 	fmt.Fprint(h, boardMemoSharedBaseWithMarker(record, lang, reasked, replies, marker, hasMarker))
-	fmt.Fprintf(h, "seq\x00%d\x00", record.Whiteboard.Seq)
+	fmt.Fprintf(h, "seq\x00%d\x00", record.boardMetadata().Seq)
+	fmt.Fprintf(h, "instance\x00%d\x00", record.boardInstance)
 	// Board writes can change content without advancing the render sequence.
 	fmt.Fprintf(h, "board\x00%d\x00", record.boardRevision)
 	// Hold writes do not bump generation/boardRevision; fold sorted held IDs
@@ -402,14 +398,19 @@ func (src *DashboardSessionSource) renderBoardTopicsWithMail(key string, record 
 	} else if marker, ok, _ := wsmailbox.ReadListeningMarker(key); ok {
 		out.pids = []int{marker.PID}
 	}
-	view := wswhiteboard.BuildView(record.Whiteboard, in)
+	var view wswhiteboard.View
+	if record.boardDisplay != nil {
+		view = wswhiteboard.BuildProjectedView(record.boardDisplay, in)
+	} else {
+		view = wswhiteboard.BuildView(record.Whiteboard, in)
+	}
 	out.agents, out.agentStamp = agents.captured()
 	view.Lang = lang
 	var topicReuse wswhiteboard.TopicReuse
 	if reuse != nil {
 		topicReuse = reuse(&out)
 	}
-	regions, units, err := wswhiteboard.RenderRegionsWithTopics(view, topicReuse)
+	regions, units, err := wswhiteboard.RenderUnits(view, topicReuse)
 	if err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 		return boardRender{}, false
@@ -418,11 +419,7 @@ func (src *DashboardSessionSource) renderBoardTopicsWithMail(key string, record 
 	// client uses this deterministic stamp to refresh retained image frames,
 	// including after reconnecting to a replacement daemon.
 	marker := template.HTML(fmt.Sprintf(`<template data-history-images="%s"></template>`, boardWatchStamp(images)))
-	regions.Board += marker
-	if units != nil {
-		units.Board = regions.Board
-		units.Shell += marker
-	}
+	units.Shell += marker
 	out.regions = regions
 	out.units = wsdashboard.NewBoardUnits(units)
 	return out, true
@@ -434,7 +431,7 @@ func (src *DashboardSessionSource) renderBoardTopicsWithMail(key string, record 
 // renders nothing. A session without a board answers an empty value and
 // true; false when the session is gone.
 func (src *DashboardSessionSource) BoardItems(reg wsdashboard.Registration) (wsdashboard.BoardItems, bool) {
-	_, _, record, ok, err := src.lookupRecord(reg)
+	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadMetadata, true, false)
 	if !ok || err != nil {
 		return wsdashboard.BoardItems{}, false
 	}
@@ -459,14 +456,14 @@ var _ wsdashboard.ClosedTopicsSource = (*DashboardSessionSource)(nil)
 // past its cap, from index from, under the served page's link rule; false
 // when the session is gone or has no board.
 func (src *DashboardSessionSource) ReadClosedTopics(reg wsdashboard.Registration, lang string, from, n int) (template.HTML, bool) {
-	_, _, record, ok, err := src.lookupRecord(reg)
-	if !ok || err != nil || record.Whiteboard == nil {
+	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadDisplay, true, false)
+	if !ok || err != nil || record.boardDisplay == nil {
 		return "", false
 	}
 	in := servedViewInput(record, reg.ReplyID)
 	in.Agents = src.boardAgents(reg.ReplyID)
 	in.Closed = &wswhiteboard.ClosedWindow{From: from, N: n}
-	view := wswhiteboard.BuildView(record.Whiteboard, in)
+	view := wswhiteboard.BuildProjectedView(record.boardDisplay, in)
 	view.Lang = lang
 	html, err := wswhiteboard.RenderClosedTopics(view)
 	if err != nil {
@@ -525,7 +522,7 @@ func (src *DashboardSessionSource) SetBoardHold(reg wsdashboard.Registration, it
 	}
 	// If the session's board still lives only in a legacy record, import it
 	// once before reporting no board.
-	if _, _, record, ok, lerr := src.lookupRecord(reg); !ok || lerr != nil || record.Whiteboard == nil {
+	if _, _, record, ok, lerr := src.lookupRecordMode(reg, boardReadMetadata, true, false); !ok || lerr != nil || record.Whiteboard == nil {
 		return nil, false, lerr
 	}
 	return run()
@@ -598,7 +595,7 @@ var _ wsdashboard.OutsideLinkSource = (*DashboardSessionSource)(nil)
 // the page's own links carry. It runs on a click, not on a page render, and
 // inlines no image. false when the session is gone.
 func (src *DashboardSessionSource) ReadOutsideLinks(reg wsdashboard.Registration) ([]string, bool) {
-	_, _, record, ok, err := src.lookupRecord(reg)
+	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadFull, true, false)
 	if !ok || err != nil {
 		return nil, false
 	}
@@ -611,11 +608,11 @@ func (src *DashboardSessionSource) ReadOutsideLinks(reg wsdashboard.Registration
 	// Every link counts, including those in history the page fetches later.
 	in.LazyHistory = false
 	in.FileActions, in.OutsideImage = wsdashboard.RecordOutsideLinks(in.FileActions, in.OutsideImage, func(abs string) { links = append(links, abs) })
-	if _, err := wswhiteboard.RenderRegions(wswhiteboard.BuildView(record.Whiteboard, in)); err != nil {
+	if err := wswhiteboard.VisitLinkTargets(wswhiteboard.BuildView(record.Whiteboard, in), false); err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 	}
 	in.Closed = &wswhiteboard.ClosedWindow{From: wswhiteboard.ClosedCap, N: len(record.Whiteboard.ClosedTopics)}
-	if _, err := wswhiteboard.RenderClosedTopics(wswhiteboard.BuildView(record.Whiteboard, in)); err != nil {
+	if err := wswhiteboard.VisitLinkTargets(wswhiteboard.BuildView(record.Whiteboard, in), true); err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 	}
 	return links, true
@@ -819,7 +816,7 @@ func (src *DashboardSessionSource) SetBoardHolds(reg wsdashboard.Registration, i
 	}
 	// If the session's board still lives only in a legacy record, import it
 	// once before reporting no board.
-	if _, _, record, ok, lerr := src.lookupRecord(reg); !ok || lerr != nil || record.Whiteboard == nil {
+	if _, _, record, ok, lerr := src.lookupRecordMode(reg, boardReadMetadata, true, false); !ok || lerr != nil || record.Whiteboard == nil {
 		return nil, nil, false, lerr
 	}
 	return run()

@@ -22,7 +22,7 @@ import (
 // served page's topic-body frames run, the image viewer script, and the icon
 // sprite.
 //
-//go:embed assets/page.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
+//go:embed assets/page*.tmpl assets/page.css assets/page-*.css assets/stream.js assets/stream-*.js assets/chg.js assets/panel-diff.js assets/answers.js assets/board-popup-composer.js assets/form.js assets/topic-close.js assets/code.js assets/pill.js assets/rail.js assets/ago.js assets/deps.js assets/card-find.js assets/mermaid-init.js assets/math-init.js assets/ws-view.css assets/doc-frame.js assets/viewer.js assets/viewer.css assets/svg-view.js assets/select-all.js assets/sprite.svg
 var assetFS embed.FS
 
 // The dashboard and topic-body frames use this same byte-for-byte stylesheet
@@ -42,6 +42,7 @@ var pageStyleFiles = []string{
 var pageStreamFiles = []string{
 	"stream.js",
 	"stream-navigation.js",
+	"stream-range.js",
 	"stream-view.js",
 	"stream-panels.js",
 	"stream-events.js",
@@ -290,7 +291,7 @@ func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]by
 	for _, lang := range wsi18n.Languages() {
 		a.frameI18nFiles[lang.Code] = newFrameFile("js", string(wsi18n.SubsetScript(lang.Code, frameKeyPrefix)))
 	}
-	source := get("page.tmpl")
+	source := get("page.tmpl") + get("page-history.tmpl") + get("page-board.tmpl")
 	if err != nil {
 		return nil, err
 	}

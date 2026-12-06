@@ -21,7 +21,7 @@ import (
 // host adapter drains it at the end of a turn, or at the next tool boundary
 // once promoted to steering, and can be cancelled until then.
 type HeldView struct {
-	BoardTargets map[string]string
+	BoardTargets BoardTargetResolver
 	// ID is the inbox entry's ID, which the cancel and steer controls name.
 	ID string
 	// Steer is set once the user promoted the message to steering; the
@@ -157,12 +157,6 @@ func textFileViews(files []wsinbox.TextFile, attachDir, replyID string) []TextFi
 	return out
 }
 
-// AllImages returns every attached image for the held message, combining
-// selection-owned images and loose images without duplicates.
-func (h HeldView) AllImages() []AttachmentView {
-	return collectBubbleImages(h.Content, h.Images)
-}
-
 // Hydrated projects inline anchor-matched capsules inside Parts/Content and
 // deduplicates matched items from the header chip strip.
 func (h HeldView) Hydrated() hydratedUserMessage {
@@ -239,7 +233,7 @@ func singleLinePreview(s string) string {
 type inlineHydrator struct {
 	lang       string
 	mailboxCtx mailboxContext
-	targets    map[string]string
+	targets    BoardTargetResolver
 	answers    []conversationChip
 	mentions   []conversationChip
 	picks      []wsinbox.Pick
@@ -252,7 +246,7 @@ type inlineHydrator struct {
 	usedCon    []bool
 }
 
-func newInlineHydrator(lang string, mailboxCtx mailboxContext, answers []wsinbox.AnswerLine, mentions []wsinbox.Mention, picks []wsinbox.Pick, consoles []wsinbox.Console, textRefs []TextRefView, textFiles []TextFileView, targets map[string]string) *inlineHydrator {
+func newInlineHydrator(lang string, mailboxCtx mailboxContext, answers []wsinbox.AnswerLine, mentions []wsinbox.Mention, picks []wsinbox.Pick, consoles []wsinbox.Console, textRefs []TextRefView, textFiles []TextFileView, targets BoardTargetResolver) *inlineHydrator {
 	ac := answerChips(answers, targets)
 	mc := mentionChips(mentions, targets)
 	var trMap map[int]TextRefView
@@ -658,7 +652,7 @@ func trimSelectionSeparator(s string, prevSel, nextSel bool) string {
 	return s
 }
 
-func renderSelectionInlineHTML(lang string, s *SelectionView, targets map[string]string) template.HTML {
+func renderSelectionInlineHTML(lang string, s *SelectionView, targets BoardTargetResolver) template.HTML {
 	if s == nil || len(s.Mentions) == 0 {
 		return ""
 	}
@@ -732,7 +726,7 @@ func renderSelectionInlineHTML(lang string, s *SelectionView, targets map[string
 	return template.HTML(b.String())
 }
 
-func hydrateUserMessage(lang string, mailboxCtx mailboxContext, answers []wsinbox.AnswerLine, mentions []wsinbox.Mention, closeReqs []wsinbox.CloseRequest, picks []wsinbox.Pick, consoles []wsinbox.Console, textRefs []TextRefView, textFiles []TextFileView, targets map[string]string, text string, parts []string, content []SelectionContentPart) hydratedUserMessage {
+func hydrateUserMessage(lang string, mailboxCtx mailboxContext, answers []wsinbox.AnswerLine, mentions []wsinbox.Mention, closeReqs []wsinbox.CloseRequest, picks []wsinbox.Pick, consoles []wsinbox.Console, textRefs []TextRefView, textFiles []TextFileView, targets BoardTargetResolver, text string, parts []string, content []SelectionContentPart) hydratedUserMessage {
 	h := newInlineHydrator(lang, mailboxCtx, answers, mentions, picks, consoles, textRefs, textFiles, targets)
 	out := hydratedUserMessage{CloseRequests: closeReqs}
 	if len(content) > 0 {

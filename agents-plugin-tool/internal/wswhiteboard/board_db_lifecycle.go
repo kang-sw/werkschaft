@@ -177,6 +177,7 @@ func (b *BoardDB) Close() error {
 		return nil
 	}
 	b.closed = true
+	b.displayRead.Store(nil)
 	if b.checkpointTimer != nil {
 		b.checkpointTimer.Stop()
 	}

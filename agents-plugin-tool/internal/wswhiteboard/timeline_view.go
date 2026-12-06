@@ -38,10 +38,11 @@ type timelineRow struct {
 func (r timelineRow) Count() int { return max(1, r.Page.Count) }
 
 type timelinePart struct {
-	Rows       []timelineRow
-	Gap, Above bool
-	Count      int
-	From, To   string
+	Rows          []timelineRow
+	Gap, Above    bool
+	Count         int
+	From, To      string
+	After, Before int
 }
 
 // openAsk is one item still waiting on the owner. Its card stacks at the
@@ -97,13 +98,6 @@ func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *
 	if loc == nil {
 		loc = time.Local
 	}
-	clock := func(at string) string {
-		v, err := time.Parse(time.RFC3339Nano, at)
-		if err != nil {
-			return ""
-		}
-		return v.In(loc).Format("15:04")
-	}
 	byID := map[int]Item{}
 	for _, item := range items {
 		if item.Topic == t.Name {
@@ -115,31 +109,37 @@ func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *
 		all = append(all, timelineEntries(t.Older[i])...)
 	}
 	all = append(all, timelineEntries(t.Stream)...)
-	firstAsk, lastAnswer := map[int]string{}, map[int]string{}
-	comments := map[int]EntryView{}
-	changed := map[int]bool{}
-	createdAt := map[string][]int{}
+	facts := collectTimelineFacts(all, byID)
+	doc := TopicDoc{Name: t.Name}
 	for _, e := range all {
-		createdAt[e.ID] = timelineCreated(e, byID)
-		for _, id := range createdAt[e.ID] {
-			if firstAsk[id] == "" {
-				firstAsk[id] = e.ID
-			}
-		}
-		if e.OwnerAnswer() {
-			delete(comments, e.ItemID)
-			if e.CommentQuote() != "" {
-				comments[e.ItemID] = e
-			}
-			lastAnswer[e.ItemID] = e.ID
-		}
-		if e.Kind == EntryAgent || e.Kind == EntryPanel || e.ItemID > 0 || len(createdAt[e.ID]) > 0 {
-			changed[e.Seq] = true
+		if e.Kind != "item" {
+			doc.Entries = append(doc.Entries, e.Entry)
 		}
 	}
+	facts.Anchors = liveAnchors(doc, collectStreamFacts(doc), DisplayTail)
+	facts.Spans = timelineSpans(all, byID, facts)
+	return timelineViewFacts(t, items, inputs, loc, held, facts)
+}
+
+func timelineViewFacts(t TopicView, items []Item, inputs map[int][]inputHeader, loc *time.Location, held map[int]bool, facts timelineFacts) ([]timelinePart, []askGroup) {
+	if loc == nil {
+		loc = time.Local
+	}
+	clock := func(at string) string { return displayClock(at, loc) }
+	byID := map[int]Item{}
+	for _, item := range items {
+		if item.Topic == t.Name {
+			byID[item.ID] = item
+		}
+	}
+	var all []EntryView
+	for i := len(t.Older) - 1; i >= 0; i-- {
+		all = append(all, timelineEntries(t.Older[i])...)
+	}
+	all = append(all, timelineEntries(t.Stream)...)
+	firstAsk, lastAnswer, comments, changed, createdAt := facts.FirstAsk, facts.LastAnswer, facts.Comments, facts.Changed, facts.CreatedAt
 	var rows []timelineRow
 	var asks []openAsk
-	anchors := map[string]bool{}
 	// Converted items deliberately have no synthetic add event or clock; an
 	// open one has no ask-time line and shows only in the bottom stack.
 	for _, item := range items {
@@ -165,7 +165,7 @@ func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *
 			continue
 		}
 		r := timelineRow{Key: e.ID, From: e.Clock, To: e.Clock, Page: EntryPage{Count: 1, Runs: []EntryRun{{Entry: e}}}}
-		if !seenBatch[e.Seq] && e.Seq > 0 {
+		if !seenBatch[e.Seq] && e.Seq > 0 && facts.FirstBatch[e.Seq] == e.ID {
 			seenBatch[e.Seq] = true
 			for _, input := range inputs[e.Seq] {
 				h := input
@@ -251,47 +251,12 @@ func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *
 				}
 			}
 		}
-		if e.Current {
-			anchors[e.ID] = true
-		}
 		if e.Kind == EntrySystem && e.Item == nil && !r.Ask && !r.Answer && !e.OwnerAnswer() {
 			r.Page.Runs = []EntryRun{{Systems: []EntryView{e}}}
 		}
 		rows = append(rows, r)
 	}
-	// Only the latest batch (one entry for legacy) joins the anchors by
-	// default. Hidden history remains inert regardless of the 50-entry seam.
-	if len(all) > 0 {
-		last := all[len(all)-1]
-		for _, e := range all {
-			if (last.Seq > 0 && e.Seq == last.Seq) || e.ID == last.ID {
-				anchors[e.ID] = true
-			}
-		}
-	}
-	var out []timelinePart
-	for _, r := range rows {
-		gap := !anchors[r.Key]
-		if len(out) == 0 || out[len(out)-1].Gap != gap {
-			out = append(out, timelinePart{Gap: gap, Above: len(out) > 0, From: r.From})
-		}
-		p := &out[len(out)-1]
-		merged := false
-		if len(p.Rows) > 0 && len(r.Inputs) == 0 && len(r.Page.Runs) > 0 && len(r.Page.Runs[0].Systems) > 0 {
-			prev := &p.Rows[len(p.Rows)-1]
-			if len(prev.Page.Runs) > 0 && len(prev.Page.Runs[0].Systems) > 0 {
-				prev.Page.Runs[0].Systems = append(prev.Page.Runs[0].Systems, r.Page.Runs[0].Systems...)
-				prev.Page.Count += r.Count()
-				prev.To = r.To
-				merged = true
-			}
-		}
-		if !merged {
-			p.Rows = append(p.Rows, r)
-		}
-		p.Count += r.Count()
-		p.To = r.To
-	}
+	out := assembleTimeline(rows, facts, clock)
 	var groups []askGroup
 	for _, a := range asks {
 		kind := askKind(byID[a.Item.ID])
@@ -299,7 +264,7 @@ func timelineView(t TopicView, items []Item, inputs map[int][]inputHeader, loc *
 			groups = append(groups, askGroup{Kind: kind})
 		}
 		if e, ok := comments[a.Item.ID]; ok && a.Reasked != "" {
-			a.PreviousID, a.PreviousQuote, a.PreviousClock = e.ID, e.CommentQuote(), clock(e.At)
+			a.PreviousID, a.PreviousQuote, a.PreviousClock = e.ID, e.Quote, clock(e.At)
 		}
 		g := &groups[len(groups)-1]
 		g.Asks = append(g.Asks, a)

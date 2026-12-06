@@ -92,7 +92,7 @@ func TestDashboardReadPageServesTheBoard(t *testing.T) {
 
 	// No board yet: the session still reads, with no board.
 	page := readPageOK(t, src, reg)
-	if page.HasBoard || page.Board.Board != "" || page.Board.Panels != "" {
+	if page.HasBoard || pageBoardHTML(page) != "" || page.Board.Panels != "" {
 		t.Fatalf("a session without a board = %+v", page)
 	}
 
@@ -102,10 +102,10 @@ func TestDashboardReadPageServesTheBoard(t *testing.T) {
 	f.call(t, "todo.add", map[string]any{"key": "step", "title": "a step"})
 	f.update(t, `<wb:topic name="t"><wb:add class="technical"><wb:title>a question</wb:title><wb:why>plain reason</wb:why></wb:add></wb:topic>`)
 	page = readPageOK(t, src, reg)
-	if !page.HasBoard || page.Seq == 0 || page.Board.Board == "" || page.Board.Panels == "" {
+	if !page.HasBoard || page.Seq == 0 || pageBoardHTML(page) == "" || page.Board.Panels == "" {
 		t.Fatalf("board page = %+v", page)
 	}
-	servedBoard := string(page.Board.Board)
+	servedBoard := string(pageBoardHTML(page))
 	imageStamp := `<template data-history-images="` + boardWatchStamp(nil) + `"></template>`
 	if !strings.HasSuffix(servedBoard, imageStamp) {
 		t.Fatal("served board lacks the empty history image stamp")
@@ -127,7 +127,7 @@ func TestDashboardReadPageServesTheBoard(t *testing.T) {
 	outside := filepath.ToSlash(filepath.Join(t.TempDir(), "out.png"))
 	f.update(t, fmt.Sprintf(`<wb:topic name="t"><wb:add class="policy"><wb:title>files</wb:title><wb:option>a</wb:option><wb:option>b</wb:option><wb:why>see [the plan](./ai-docs/plan.md) and [inside](%s) and ![shot](shots/a.png) and ![away](%s)</wb:why></wb:add></wb:topic>`, inside, outside))
 	page = readPageOK(t, src, reg)
-	html := string(page.Board.Board) + string(page.Board.Panels)
+	html := string(pageBoardHTML(page)) + string(page.Board.Panels)
 	for _, want := range []string{
 		`<a href="/s/` + reg.ReplyID + `/file?path=ai-docs%2Fplan.md" data-wl="file" data-rel="ai-docs/plan.md" data-abs="` + filepath.Join(f.root, "ai-docs", "plan.md") + `" title="ai-docs/plan.md">the plan</a>`,
 		`<a href="/s/` + reg.ReplyID + `/file?path=docs%2Finside.md" data-wl="file" data-rel="docs/inside.md" data-abs="` + filepath.Join(f.root, "docs", "inside.md") + `" title="docs/inside.md">inside</a>`,
@@ -194,7 +194,7 @@ func TestDashboardServedPageRendersTopicBodyInAFrame(t *testing.T) {
 	f.update(t, "<wb:topic name=\"Rollout\"><wb:add class=\"technical\"><wb:title>an item</wb:title></wb:add></wb:topic>\n"+
 		"<wb:topic name=\"Rollout\"><wb:body>\n## 배경\n본문 body-marker <details><summary>more</summary>raw</details>\n\n![shot](shots/a.png) ![away]("+outside+")\n</wb:body></wb:topic>\n"+
 		"<wb:topic name=\"Body only\"><wb:body>\nsecond-marker\n</wb:body></wb:topic>")
-	html := string(readPageOK(t, src, reg).Board.Board)
+	html := string(pageBoardHTML(readPageOK(t, src, reg)))
 
 	if strings.Contains(html, `id="wb-now"`) || strings.Contains(html, `class="now`) {
 		t.Errorf("the served board carries a Now slot:\n%.600s", html)
@@ -703,14 +703,14 @@ func TestDashboardReadPageLangTranslatesBoardAndPanelText(t *testing.T) {
 	if !ok {
 		t.Fatal("ReadPageLang found no session")
 	}
-	if plain := readPageOK(t, src, reg); plain.Board != en.Board {
+	if plain := readPageOK(t, src, reg); plain.Board != en.Board || pageBoardHTML(plain) != pageBoardHTML(en) {
 		t.Fatal("ReadPage is not the English ReadPageLang")
 	}
 	ko, ok, err := src.ReadPageLang(reg, "ko")
 	if err != nil || !ok {
 		t.Fatalf("ReadPageLang: found=%v err=%v", ok, err)
 	}
-	enHTML, koHTML := string(en.Board.Board)+string(en.Board.Panels), string(ko.Board.Board)+string(ko.Board.Panels)
+	enHTML, koHTML := string(pageBoardHTML(en))+string(en.Board.Panels), string(pageBoardHTML(ko))+string(ko.Board.Panels)
 	for _, want := range []string{"Todos", "Agenda"} {
 		if !strings.Contains(enHTML, want) {
 			t.Errorf("English page lacks %q", want)
@@ -803,7 +803,7 @@ func TestDashboardReadClosedTopicsPastTheCap(t *testing.T) {
 	f.update(t, cmds.String())
 
 	page := readPageOK(t, src, reg)
-	board := string(page.Board.Board)
+	board := string(pageBoardHTML(page))
 	live := strings.SplitN(board, `<template data-history-topic=`, 2)[0]
 	if !strings.Contains(live, `<button class="btn closed-more" data-closed-next="30"`) || strings.Contains(live, `title="c2"`) || !strings.Contains(board, `<template data-history-topic="c2" data-lazy></template>`) {
 		t.Errorf("the served board must cap live topics and retain lazy navigation targets")
@@ -1109,63 +1109,6 @@ func TestDashboardReadSessionCountsOpenAskItems(t *testing.T) {
 	}
 	if page := readPageOK(t, src, reg); page.Board.CountPolicy != data.CountPolicy {
 		t.Fatalf("the rendered board counts %d, ReadSession %d", page.Board.CountPolicy, data.CountPolicy)
-	}
-}
-
-// TestDashboardReadOutsideLinksListsTheBoardsTargetsOutsideTheRoot pins the
-// list the dashboard's outside-link route checks a click against: the
-// absolute path of every file target outside the session root that the
-// board links, from a topic body, an item, an image, and a closed topic
-// past the board's cap, each as the page's own link carries it (data-abs);
-// a target inside the root, a URL, and a path the board only carries inside
-// a code span (no link on the page) are not on it; a session without a board lists nothing, and an
-// unknown session is not read.
-func TestDashboardReadOutsideLinksListsTheBoardsTargetsOutsideTheRoot(t *testing.T) {
-	f := newWhiteboardFixture(t)
-	src := dashboardPageSource(t, nil, f.s.sessions.boards)
-	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
-	if _, ok := src.ReadOutsideLinks(wsdashboard.Registration{ReplyID: "nosuchsession", Project: f.root}); ok {
-		t.Fatal("ReadOutsideLinks read an unknown reply-id")
-	}
-	if links, ok := src.ReadOutsideLinks(reg); !ok || len(links) != 0 {
-		t.Fatalf("a session without a board = %v %v, want an empty list", links, ok)
-	}
-
-	away := t.TempDir()
-	abs := func(name string) string { return filepath.Join(away, name) }
-	slash := func(name string) string { return filepath.ToSlash(abs(name)) }
-	var cmds strings.Builder
-	fmt.Fprintf(&cmds, `<wb:topic name="t"><wb:body>a [report](%s) and [inside](./docs/in.md) and [site](https://example.com/x.html), not `+"`cat %s`"+`</wb:body>`, slash("report.html"), slash("mentioned.txt"))
-	fmt.Fprintf(&cmds, `<wb:add class="policy"><wb:title>q</wb:title><wb:option>a</wb:option><wb:option>b</wb:option><wb:why>see [notes](%s), ![shot](%s), and [up](../sibling/up.md)</wb:why></wb:add></wb:topic>`, slash("notes.md"), slash("shot.png"))
-	// 31 closed topics: the oldest closed one falls past the board's cap.
-	for i := 1; i <= wswhiteboard.ClosedCap+1; i++ {
-		fmt.Fprintf(&cmds, `<wb:topic name="c%d"><wb:body>old [log](%s)</wb:body></wb:topic><wb:topic name="c%d"><wb:close result="Done."/></wb:topic>`, i, slash(fmt.Sprintf("log%d.txt", i)), i)
-	}
-	f.update(t, cmds.String())
-
-	links, ok := src.ReadOutsideLinks(reg)
-	if !ok {
-		t.Fatal("ReadOutsideLinks found no session")
-	}
-	got := map[string]bool{}
-	for _, l := range links {
-		got[l] = true
-	}
-	want := []string{abs("report.html"), abs("notes.md"), abs("shot.png"), filepath.Join(filepath.Dir(f.root), "sibling", "up.md"), abs("log1.txt"), abs(fmt.Sprintf("log%d.txt", wswhiteboard.ClosedCap+1))}
-	for _, w := range want {
-		if !got[w] {
-			t.Errorf("the list lacks %s: %v", w, links)
-		}
-	}
-	for l := range got {
-		if strings.HasPrefix(l, f.root+string(filepath.Separator)) || strings.Contains(l, "mentioned") || strings.Contains(l, "example.com") {
-			t.Errorf("the list holds %s", l)
-		}
-	}
-	// The list is the page's own: each path is one a served link carries.
-	page := readPageOK(t, src, reg)
-	if board := string(page.Board.Board); !strings.Contains(board, `data-abs="`+abs("notes.md")+`"`) {
-		t.Errorf("the served board does not carry the listed path as a link's data-abs:\n%.600s", board)
 	}
 }
 

@@ -200,7 +200,7 @@ func TestWhiteboardStreamMetadataMatchesDBAuthority(t *testing.T) {
 	}
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}
 	servedSrc := dashboardPageSource(t, nil, f.s.sessions.boards)
-	served := string(readPageOK(t, servedSrc, reg).Board.Board)
+	served := string(pageBoardHTML(readPageOK(t, servedSrc, reg)))
 	// An earlier panel version's frame comes with the topic's lazy history.
 	history, _ := servedSrc.ReadTopicHistory(reg, "", []string{"versions"}, "")
 	if len(history) != 1 {

@@ -123,7 +123,7 @@ func TestWrefDashboardSystemProvenance(t *testing.T) {
 		for _, state := range []string{"retained", "missing-target", "no-metadata", "wrong-source", "authored-kind"} {
 			e := effectPresentation(t, effect)
 			e.References = lookup
-			e.SystemEntries = map[string]wswhiteboard.Entry{"e9": actual}
+			e.SystemEntries = SystemEntryMap{"e9": actual}
 			switch state {
 			case "missing-target":
 				e.References = nil
@@ -132,11 +132,11 @@ func TestWrefDashboardSystemProvenance(t *testing.T) {
 			case "wrong-source":
 				a := actual
 				a.Text += "changed"
-				e.SystemEntries["e9"] = a
+				e.SystemEntries.(SystemEntryMap)["e9"] = a
 			case "authored-kind":
 				a := actual
 				a.Kind = wswhiteboard.EntryAgent
-				e.SystemEntries["e9"] = a
+				e.SystemEntries.(SystemEntryMap)["e9"] = a
 			}
 			out := renderNamed(t, "whiteboardentry", e)
 			projected := state == "retained" || state == "missing-target"
@@ -209,7 +209,7 @@ func TestWrefDashboardCacheRefreshAndIsolation(t *testing.T) {
 	effect := wswhiteboard.Effect{Kind: "log", Topic: "plan", EntryID: "e9", Field: "text", After: "Item {{42}} added [technical]: title"}
 	sys := effectPresentation(t, effect)
 	key = entryCacheKey(sys)
-	sys.SystemEntries = map[string]wswhiteboard.Entry{"e9": {ID: "e9", Kind: wswhiteboard.EntrySystem, ItemID: 42, Text: effect.After}}
+	sys.SystemEntries = SystemEntryMap{"e9": {ID: "e9", Kind: wswhiteboard.EntrySystem, ItemID: 42, Text: effect.After}}
 	if entryCacheKey(sys) == key {
 		t.Fatal("provenance missing from key")
 	}

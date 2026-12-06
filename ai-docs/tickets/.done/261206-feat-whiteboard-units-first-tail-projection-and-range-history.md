@@ -3,6 +3,7 @@ title: "화이트보드 유닛 우선 SSR · tail-bound 프로젝션 · ▲ 더 
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: e28b8853b075398b
+completed: 2026-12-07
 ---
 
 # Whiteboard Units-First Live SSR, Tail-Bound Projection, and Incremental Range History Loading
@@ -132,6 +133,12 @@ Eliminate aggregate full-board HTML and O(total history) cloning/scanning from l
 - Incremental board digest & topic `data-th` hashes match expected values; legacy SSE full-region fallback and `BoardDB.ExportArchive` ZIP backup round-trip pass unchanged.
 - `go test -race ./internal/wswhiteboard/... ./internal/mcp/... ./internal/wsdashboard/...` (targeted + full affected suites) and `GOOS=windows go vet ./...` PASS.
 
+### Result (e9349afd7) - 2026-12-06
+
+- Landed `a7a9d6586..e9349afd7`: `BoardDisplayProjection` (`projection.go`; `ProjectState`/`BuildProjectedView` share one fact-consuming builder with `BuildView`); bounded BoardDB cold open (`board_db_display.go`, `board_db_seek.go`: `DisplayProjection`, `DisplayTopics`, `TopicEntryRange`, `CountTopicEntries`, `LookupEntries`) over a disposable `display_summary` side table stamped `{Generation, Format}`; MCP live pages on the projection; units-first `RenderUnits` with a lazy themed region (streaming digest, direct frame windows, deferred legacy SSE serializer, per-topic `VisitLinkTargets` for `ReadOutsideLinks`).
+- Decisions: visible rows = current agent line + latest `Entry.Seq` batch ∩ last 50 by `entry_seq` + that batch's cap-displaced newest panel versions; lazy gaps carry exclusive `data-after`/`data-before`. Session-index fingerprint (`index_persistence.go:80,125`), search, `whiteboard.query`, legacy `/topic` (until Phase 3) and background `PeekNotify` stay full-load.
+- Verification: 5,580-entry BoardDB 692 cold rows, warm 0 rows/0 allocs; 5,520-entry MCP page 648 cold rows, warm 0, no snapshot; 5,520-entry MCP→daemon frame/fragment/topics/SSE zero aggregate serializations; live 1,195,136 vs 1,866,360 B/op; oracle byte-equality (units, `data-th`, shell, legacy SSE); stale/absent/corrupt stamp → one rebuild; real `v0.55.1` interop; `GOOS=windows go vet ./...` and timer ratchet PASS. Full suites fail only on failures reproduced before this phase (2 MCP profile tests, listed browser/node fixtures); the full dashboard package exceeds 40m.
+
 ### Phase 2: Incremental `/topic` range endpoint and `stream.js` gap insertion
 
 Build on Phase 1's `entry_seq` gap cursors and per-entry units-first renderer to make `▲ 위쪽 더 불러오기` strictly incremental over the wire and DOM:
@@ -150,6 +157,11 @@ Build on Phase 1's `entry_seq` gap cursors and per-entry units-first renderer to
 - Go HTTP/handler tests (`-race`): `before` / `after` / `limit` pagination walks a multi-page topic without duplicates or gaps, returns `400` on ambiguous params, clamps `limit`, invalidates cache cleanly on board update/incarnation change, and keeps legacy no-range `/topic` responses identical.
 - Browser E2E test (Playwright/Chromium via existing `wsdashboard` browser harness): clicking `▲ 위쪽 더 불러오기` on a multi-page topic fetches only the bounded `before` slice (assert wire payload contains only slice rows, not full topic), prepends cleanly without duplicate rows, maintains scroll anchor on the first previously visible row, handles concurrent live board updates without corrupting the gap, and removes the button when exhausted.
 - Full verification: `go test -race ./internal/wswhiteboard/... ./internal/mcp/... ./internal/wsdashboard/...`, frontend build+verify (if frontend touched), `wsi18n`, and `GOOS=windows go vet ./...` PASS.
+
+### Result (0c324a1f1) - 2026-12-07
+- Landed `645feb5bd..0c324a1f1`: optional `TopicRangeSource`; `BoardDB.TopicRange` and `RenderRangeRows`; a dependency-validated range memo; `summaryFormat` 2 stores per-entry facts in `$range:eN` rows. Client `stream-range.js` drives explicit ▲/▼.
+- Decisions: `remaining` counts raw stored rows, so labels keep `data-count`. `revision` is `State.Seq` and is never gated on. Pages are strictly bounded; system runs fold per page, and the client merges seam folds.
+- Verification: a limit-17 miss reads 17 rows, 17 facts and 1 point (5,580 entries; zero full loads; warm 0 SQLite). Page walks equal eager gap rows (en/ko). Chromium `TestTopicRangeGapBrowser` (light/dark, two layouts) PASS. Build, vet, Windows vet and timer ratchet PASS. MCP full suite fails only its 2 known tests. Other full-suite failures reproduce pre-change.
 
 ### Phase 3: Bounded automatic hydration, topic-scoped `/topic` projection, and singleflight
 
@@ -183,3 +195,13 @@ Apply owner decision `(2620)=a`: no session switch triggers an unbounded `/topic
   Report per-request server time and response bytes against the `PID 4056 @ 14379319a` baseline (`1.09s`, `1.11s`, `837ms`).
 - Browser E2E: opening an earlier panel version fetches only `entry=`; revealing a deferred closed topic fetches only `tail=`; explicit `target` jump, remote panel card, and Ctrl+K search still return complete results.
 - Full verification: `go test -race ./internal/wswhiteboard/... ./internal/mcp/... ./internal/wsdashboard/...`, frontend build+verify (if frontend touched), `wsi18n`, and `GOOS=windows go vet ./...` PASS.
+
+### Result (1c7061b17) - 2026-12-07
+- Landed `a6ee5869b..1c7061b17`: every `/topic` mode reads scoped topics with no full board load (dependency memo; panic-safe singleflight); `tail`/`entry` modes; automatic client flows use `tail`, one `before` page, or `entry`; the history memo stores only full answers. Review fixes: overlapping folds split by entry; full rebuilds clear derived keys (`summaryFormat` 4).
+- Verification: switch waterfall (7,200 entries, real MCP source, Chromium, cold/warm, no ▲): every automatic `/topic` bounded; 0 snapshots/full loads/full views; 8 concurrent misses → 1 build; median 30 ms, max 130 ms (baseline 0.84–1.11 s). Legacy answers byte-identical. Full suites: only baselines fail; dashboard exceeds 40m in companion tests.
+- Open: post-write index refresh takes a full board snapshot.
+
+
+## Resolution (2026-12-07)
+
+All 3 phases landed on impl/develop/trout-tulip-arson. Changes: units-first live SSR with a tail-bound projection; bounded /topic range paging; scoped /topic for every mode with singleflight; bounded automatic hydration. code-review-lite raised 2 Important findings, both fixed.

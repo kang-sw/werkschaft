@@ -41,6 +41,14 @@ func TestFrontendLoafPhase2Contracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-loaf-phase2.test.js")
 }
 
+func TestFrontendHistoryBoundedContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "frontend-history-bounded.test.js")
+}
+
 func TestFrontendComposerSleepContracts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")

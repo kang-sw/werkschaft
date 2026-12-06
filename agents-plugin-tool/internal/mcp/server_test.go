@@ -31,7 +31,8 @@ import (
 // real config just the same. Tests that need a config home set their own.
 func TestMain(m *testing.M) {
 	if os.Getenv("WS_TEST_INHERITED_ENV_SCRUBBED") != "1" {
-		scrubInheritedWSEnv("WS_TEST_EMBEDDED_PACKAGES")
+		// WS_PLAYWRIGHT_MODULE names a browser driver, not session state.
+		scrubInheritedWSEnv("WS_TEST_EMBEDDED_PACKAGES", "WS_PLAYWRIGHT_MODULE")
 		_ = os.Setenv("WS_TEST_INHERITED_ENV_SCRUBBED", "1")
 	}
 	checkout, err := filepath.Abs(filepath.Join("..", "..", ".."))

@@ -196,7 +196,12 @@ var mailboxTextEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&g
 func (SessionView) LabelMax() int { return maxLabelRunes }
 
 // ThemedBoard is Board with its topic-body frames pinned to Theme.
-func (v SessionView) ThemedBoard() template.HTML { return wswhiteboard.ThemeFrames(v.Board, v.Theme) }
+func (v SessionView) ThemedBoard() template.HTML {
+	if v.BoardUnits != nil {
+		return v.BoardUnits.HTML(v.Theme)
+	}
+	return wswhiteboard.ThemeFrames(v.Board, v.Theme)
+}
 
 // Mode is the live, saved-history, or board-only page layout.
 func (v SessionView) Mode() string {

@@ -361,7 +361,7 @@ func TestWhiteboardDBChangeInvalidatesDashboardWithoutSeqChange(t *testing.T) {
 		t.Fatal("DB change kept dashboard fingerprint")
 	}
 	next := readPageOK(t, src, reg)
-	if next.Seq != first.Seq || !strings.Contains(string(next.Board.Board), "after-marker") || boardRenders(src) != beforeRenders+1 {
+	if next.Seq != first.Seq || !strings.Contains(string(pageBoardHTML(next)), "after-marker") || boardRenders(src) != beforeRenders+1 {
 		t.Fatalf("equal-sequence DB change did not invalidate dashboard memo: seq %d, renders %d", next.Seq, boardRenders(src))
 	}
 }

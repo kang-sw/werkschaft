@@ -14,7 +14,7 @@ var _ wsdashboard.TicketIdeasSource = (*DashboardSessionSource)(nil)
 // ReadTicketIdeas is the drawer's demand-only ticket read. The live panel
 // deliberately never lists or watches idea/.
 func (src *DashboardSessionSource) ReadTicketIdeas(reg wsdashboard.Registration) ([]wsdashboard.IdeaTicket, bool, error) {
-	_, _, record, ok, err := src.lookupRecord(reg)
+	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadNone, true, false)
 	if !ok || err != nil {
 		return nil, false, err
 	}

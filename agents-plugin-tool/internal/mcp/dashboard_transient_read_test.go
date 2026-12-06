@@ -56,7 +56,7 @@ func TestDashboardDrainingBoardRetainsIndexAndCaches(t *testing.T) {
 	if !ok || !got.Live {
 		t.Fatalf("recovery lost session: %+v %v", got, ok)
 	}
-	if recovered, ok, err := src.ReadPage(reg); !ok || err != nil || recovered.Seq != page.Seq || recovered.Board.Board != page.Board.Board {
+	if recovered, ok, err := src.ReadPage(reg); !ok || err != nil || recovered.Seq != page.Seq || pageBoardHTML(recovered) != pageBoardHTML(page) {
 		t.Fatalf("recovery lost page content: found=%v err=%v", ok, err)
 	}
 	// A readable identity mismatch removes the session.

@@ -60,7 +60,7 @@ func (f *whiteboardFixture) servedPage(t *testing.T) string {
 		t.Fatalf("session refresh: %v", err)
 	}
 	page := readPageOK(t, f.source, reg)
-	return string(page.Board.Board) + string(page.Board.Panels)
+	return string(pageBoardHTML(page)) + string(page.Board.Panels)
 }
 
 func writeTicket(t *testing.T, root, status, stem, title string) {

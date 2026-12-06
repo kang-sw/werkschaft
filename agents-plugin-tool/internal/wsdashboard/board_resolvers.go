@@ -1,0 +1,100 @@
+package wsdashboard
+
+import (
+	"html/template"
+	"strconv"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
+)
+
+// BoardTargetResolver resolves one item, entry or panel anchor.
+type BoardTargetResolver interface{ Resolve(string) string }
+
+// BoardTargetMap adapts complete-state and custom page sources.
+type BoardTargetMap map[string]string
+
+func (m BoardTargetMap) Resolve(id string) string { return m[id] }
+
+type boardTargetFunc func(string) string
+
+func (f boardTargetFunc) Resolve(id string) string { return f(id) }
+
+func resolveBoardTarget(r BoardTargetResolver, id string) string {
+	if r == nil {
+		return ""
+	}
+	return r.Resolve(id)
+}
+
+// SystemEntryResolver retrieves authority only for a referenced system entry.
+type SystemEntryResolver interface {
+	Lookup(string) (wswhiteboard.Entry, bool)
+}
+type SystemEntryMap map[string]wswhiteboard.Entry
+
+func (m SystemEntryMap) Lookup(id string) (wswhiteboard.Entry, bool) { e, ok := m[id]; return e, ok }
+
+type systemEntryFunc func(string) (wswhiteboard.Entry, bool)
+
+func (f systemEntryFunc) Lookup(id string) (wswhiteboard.Entry, bool) { return f(id) }
+
+// ProjectedBoardNavigation retains only metadata destinations. Historical entry
+// IDs resolve through the projection's generation-bound point cache.
+func ProjectedBoardNavigation(p *wswhiteboard.BoardDisplayProjection) BoardTargetResolver {
+	targets := BoardNavigationTargets(p.Metadata())
+	for _, ref := range p.ReferenceLookup(wswhiteboard.ViewInput{}) {
+		if ref.Kind == "p" {
+			targets[ref.ID] = ref.Topic
+		}
+	}
+	return boardTargetFunc(func(id string) string {
+		if target := targets[id]; target != "" {
+			return target
+		}
+		if !conversationEntryID.MatchString(id) {
+			return ""
+		}
+		if target, ok := p.LookupEntries([]string{id})[id]; ok {
+			return boardTopicTarget(target.Topic)
+		}
+		return ""
+	})
+}
+
+func ProjectedSystemEntries(p *wswhiteboard.BoardDisplayProjection) SystemEntryResolver {
+	return systemEntryFunc(func(id string) (wswhiteboard.Entry, bool) {
+		if !conversationEntryID.MatchString(id) {
+			return wswhiteboard.Entry{}, false
+		}
+		target, ok := p.LookupEntries([]string{id})[id]
+		return target.Entry, ok && target.Entry.Kind == wswhiteboard.EntrySystem
+	})
+}
+
+// pageReplyMarkdown resolves only tokens appearing in the requested reply.
+func pageReplyMarkdown(root, replyID string, page PageContent) replyRender {
+	if page.ResolveReferences == nil {
+		return replyMarkdown(root, replyID, page.References)
+	}
+	return replyRender{
+		finished: func(s, salt, viewKey, lang string) template.HTML {
+			return replyMarkdown(root, replyID, page.ResolveReferences(s)).finished(s, salt, viewKey, lang)
+		},
+		streaming: func(s, salt string) template.HTML {
+			return replyMarkdown(root, replyID, page.ResolveReferences(s)).streaming(s, salt)
+		},
+	}
+}
+
+func (e ConvEntry) referenceLookup(source string) wswhiteboard.ReferenceLookup {
+	if e.ResolveReferences != nil {
+		return e.ResolveReferences(source)
+	}
+	return e.References
+}
+
+// Keep token construction in one place for the reference preview's fallback.
+func entryReferenceToken(id string) string {
+	return "<ws:wref e=" + strconv.Quote(strings.TrimPrefix(id, "e:")) + "/>"
+}
