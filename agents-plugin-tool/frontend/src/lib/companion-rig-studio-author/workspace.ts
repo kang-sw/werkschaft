@@ -2,6 +2,8 @@ import type {} from "../../ws-overlay-broker.ts";
 import { mountStudioLayout } from "./layout.ts";
 import type { StudioAsset } from "./asset.ts";
 import { createStudioAuthoringController } from "./authoring-controller.ts";
+import { createWorkspaceLimbs } from "./workspace-limbs.ts";
+import { mountLimbPanel } from "./limb-panel.ts";
 import { renderAuthoringTimeline } from "./authoring-timeline.ts";
 import { mountStudioInspectorPanel } from "./inspector-panel.ts";
 import { mountStudioToolbar } from "./toolbar.ts";
@@ -212,6 +214,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     selected: () => { const s = selectionController.get(); return s.kind === "cue" && s.cueKey ? { cueKey: s.cueKey, stepIndex: s.stepIndex, slot: s.slot } : null; },
     editTarget: () => selectionController.get().editTarget,
   });
+  const limbs = createWorkspaceLimbs(S, authoring, { begin, end,
+    activeCue: () => selectionController.get().kind === "cue" ? selectionController.get().cueKey : null });
+  const limbPanel = mountLimbPanel(S, limbs);
   mountViewportShortcuts(S, selectionController, { seek, previous: authoring.actions.previous, next: authoring.actions.next, pose });
   const live = (item: StudioItem) => authoring.getDocument() ?? item.clip;
   const reporter = createWorkspaceContext(S, authoring, { selectedStep: () => selectionController.get().stepIndex, tweaks, errors,
@@ -235,10 +240,10 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     history.beginTx({ kind: "item", key: item.key });
     authoring.beginEdit();
   }
-  function end() {
+  function end(commit = true) {
     if (!gesture) return;
     gesture = false;
-    authoring.endEdit();
+    authoring.endEdit(commit);
     if (gestureBase && gestureItem?.clip) {
       const before = new Map(extractNumericLiterals(gestureBase).map(chip => [formatASTPath(chip.path), chip.value]));
       for (const chip of extractNumericLiterals(gestureItem.clip)) {
@@ -313,6 +318,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
         },
         metadata: updateItemMetadata,
       }, { compact: true, selection: selectionController.get });
+    limbPanel.sync();
     displayedGroup = item.key + ":" + group?.atS;
     drawerUi.sync();
   }
@@ -331,6 +337,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
 
   function time() {
     authoring.sync();
+    limbPanel.sync();
     chip.sync();
     const item = current(), doc = item ? live(item) : null;
     const previousSelection = selectionController.get();
@@ -366,6 +373,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     if (state.drawerMode !== "calibration" && gesture) return;
     authoring.sync();
     selectionSync.pose();
+    limbPanel.sync();
   }
 
   function selection() {
@@ -671,6 +679,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const layout = mountStudioLayout(document, state.boot.initialTab);
 
   return {
+    limbs,
     pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,
     getSelection: selectionController.get,
     getSimulatorMixerState: () => mixerDriver.mixerState(),

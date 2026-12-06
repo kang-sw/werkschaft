@@ -669,6 +669,11 @@
       getAuthorBoneEdit: () => selectedBone ? ensureAuthorStage()?.boneEdit(selectedBone, transform?.mode === "translate") : undefined,
       getAuthorBasis: binding => authorStage?.basis(binding),
       getAuthorEdit: () => authorStage?.edit(),
+      authorMethods: () => ({
+        getAuthorBasis: binding => authorStage?.basis(binding),
+        getAuthorEdit: () => authorStage?.edit(),
+        getAuthorLimbContext: () => ensureAuthorStage()?.limbContext()
+      }),
       isDragging: () => gizmoDragging,
       isAuthoring: () => !!authorStage?.enabled(),
       getAttachedGizmo: () => transform?.object === gizmos.authorPole ? "pole"

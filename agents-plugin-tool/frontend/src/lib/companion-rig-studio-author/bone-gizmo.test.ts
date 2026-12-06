@@ -318,7 +318,8 @@ test("preview asset replacement and draft discard use the loaded rig rest, inclu
   const C = {
     rigStudioStage: undefined as unknown as { createStage(options: unknown): {
       __primeTest(vrm: unknown): void; applyClipV2(asset: unknown, total: number): void } },
-    rigStudioStageGizmos: { createController: () => ({ isDragging: () => false, syncGizmoAttachment() {} }) },
+    rigStudioStageGizmos: { createController: () => ({ isDragging: () => false, syncGizmoAttachment() {},
+      authorMethods: () => ({ getAuthorBasis() {}, getAuthorEdit() {}, getAuthorLimbContext() {} }) }) },
     rigStudioPreview: {
       createExpressions: () => () => {},
       createClip: () => ({

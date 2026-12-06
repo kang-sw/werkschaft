@@ -8,6 +8,8 @@ import type { LayeredMixerState } from "../companion-clip-v2/layered-mixer.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { GizmoBinding, GizmoEdit, GizmoSlot, GizmoTransform } from "./gizmo.ts";
 import type { StudioSelection, TransformMode, TransformSpace } from "./selection-controller.ts";
+import type { LimbContext } from "./limb-context.ts";
+import type { LimbTransactionController } from "./limb-transaction.ts";
 
 export type DrawerMode = "timeline-v2" | "timeline-v1" | "calibration" | "sm";
 
@@ -158,6 +160,7 @@ export interface StudioBridge {
     focusSelection?(): boolean;
     getAuthorBasis(binding: GizmoBinding): GizmoTransform | undefined;
     getAuthorEdit(): GizmoEdit | undefined;
+    getAuthorLimbContext?(): LimbContext | undefined;
     setCalibration?(cal: StudioCalibration): void;
     setCalibrationProp?(propId: string): void;
     getDebugState?(): { badge?: { attached?: boolean; fallback?: boolean; mode?: string }; [key: string]: unknown };
@@ -187,6 +190,8 @@ export interface StudioBridge {
 }
 
 export interface StudioWorkspace {
+  /** Stable controller for classic limb handles; state is sampled live from evaluated FK. */
+  readonly limbs?: LimbTransactionController;
   getPreviewAsset?(item: StudioItem): StudioAsset | undefined;
   getPreviewTime?(item: StudioItem, total: number): number;
   clearPreviewCue?(): void;

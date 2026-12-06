@@ -46,6 +46,7 @@ interface DraftHistoryHost {
 /** Owns only authoring state. Persisted mutations all use the classic history manager. */
 export function createStudioAuthoringController(S: StudioBridge, options: AuthoringOptions) {
   let previewAsset: StudioAsset | undefined;
+  let preparedPreview: StudioAsset | undefined;
   let clipboard: HumanoidPose | undefined, clipboardHips: [number, number, number] | undefined;
   let locks: KeyframeLocks | undefined, identity = "";
   let lastSyncedClip: ClipV2Document | undefined;
@@ -162,7 +163,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     },
     preview(next) {
       const asset = item()?.v2Asset;
-      previewAsset = next && asset ? recompileStudioAsset(asset, next) : undefined;
+      previewAsset = next && asset ? preparedPreview ?? recompileStudioAsset(asset, next) : undefined;
       S.evaluateCurrentPose(); panel?.sync(); options.changed?.();
     },
     notice: () => panel?.notice(studioText(AUTHORING_TEXT.draft_discarded)),
@@ -403,7 +404,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     draftHistory.begin(draft.getOverlayDocument());
     syncTopBar();
   }
-  function endEdit() {
+  function endEdit(commit = true) {
     if (editDepth === 0) return;
     editDepth--;
     if (editDepth > 0) {
@@ -413,7 +414,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     editing = false;
     const restoreAuto = autoAfterEdit;
     autoAfterEdit = false;
-    if (restoreAuto) draft.commit();
+    if (restoreAuto && commit) draft.commit();
     draftHistory.end(draft.getOverlayDocument());
     draft.setAutoKey(restoreAuto);
     const pending = pendingCueRebind;
@@ -513,6 +514,19 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     get selected_cue() { const selected = options.selected?.(); return selected ? { ...selected.cueKey, slot: selected.slot, stepIndex: selected.stepIndex } : null; },
     getPreviewAsset(current: StudioItem) { return current === item() ? previewAsset : undefined; },
     getDocument: document,
+    getDraftDocument: draft.getOverlayDocument,
+    previewDocument(next: ClipV2Document) {
+      // Compile dependency/cycle guards before Draft replaces its valid overlay.
+      // The preview callback consumes this asset, so a limb move compiles only once.
+      try {
+        const asset = item()?.v2Asset;
+        if (!asset) return false;
+        preparedPreview = recompileStudioAsset(asset, next);
+        return edit(next);
+      } catch (error) { notify(error); return false; }
+      finally { preparedPreview = undefined; }
+    },
+    restoreDraftDocument: applyDraftSnapshot,
     sync() {
       ensureLocks();
       const scope = scopeIdentity(), time = at();
