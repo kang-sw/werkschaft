@@ -10,6 +10,8 @@ import (
 )
 
 func TestWindowsNativeStandardGitFallbackAndExplicitIsolation(t *testing.T) {
+	isolateDefaultWindowsRegistryPath(t)
+
 	tempProgramFiles := t.TempDir()
 	tempLocalAppData := t.TempDir()
 	gitCmdDir := filepath.Join(tempProgramFiles, "Git", "cmd")
