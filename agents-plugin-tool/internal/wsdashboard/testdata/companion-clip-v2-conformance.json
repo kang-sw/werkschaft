@@ -544,12 +544,12 @@
       "root": "root",
       "v2": {
         "root": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"root\",\"steps\":[[\"blend\",\"same\",{\"id\":\"layer_0\"}]],\"dur\":1}",
-        "same": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"same\",\"steps\":[[\"bogus\"]]}"
+        "same": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"same\",\"steps\":[[\"bone\",\"head\",0,0]]}"
       },
       "v1": {
         "same": "{\"schema\":\"ws-companion-clip/v1\",\"key\":\"same\",\"duration_s\":1.5,\"loop\":false,\"keyframes\":[{\"t\":0},{\"t\":1.5,\"head\":{\"yaw_deg\":10}}]}"
       },
-      "error": "unknown opcode"
+      "error": "invalid arity for bone"
     },
     {
       "name": "unresolved std reference",

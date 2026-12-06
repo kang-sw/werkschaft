@@ -1,0 +1,1866 @@
+[
+  {
+    "name": "legacy 0.55.0 and 0.55.1 grammar",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "pole": [
+              "pos_of",
+              "desk#elbow"
+            ],
+            "rot": [
+              0,
+              0,
+              0
+            ],
+            "split": 0.4,
+            "dur": 0.1
+          }
+        ],
+        [
+          "pose",
+          {
+            "neck": [
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "prop",
+          "phone",
+          [
+            "attach",
+            "palm_l"
+          ],
+          {
+            "pos": [
+              0,
+              0,
+              0
+            ],
+            "show": true
+          }
+        ],
+        [
+          "look",
+          "camera"
+        ],
+        [
+          "expr",
+          "smile",
+          0.5
+        ],
+        [
+          "reflex",
+          "blink",
+          "auto"
+        ],
+        [
+          "blend",
+          "std:hand/phone-grip",
+          {
+            "mode": "add",
+            "side": "left",
+            "dur": 0.1
+          }
+        ],
+        [
+          "at",
+          0.2
+        ],
+        [
+          "prop",
+          "phone",
+          [
+            "world",
+            [
+              "pos_of",
+              "desk#rest"
+            ]
+          ],
+          {
+            "dur": 0.1
+          }
+        ]
+      ],
+      "dur": 1,
+      "loop": [
+        0,
+        1
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": null,
+      "duration": 1000
+    }
+  },
+  {
+    "name": "unknown header retained",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ]
+      ],
+      "future_header": {
+        "duration": 500
+      }
+    },
+    "expect": {
+      "warnings": [
+        "unknown header field \"future_header\"; ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown opcode skips duration and options",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "future_move",
+          {
+            "dur": 500,
+            "ease": 42
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: unknown opcode \"future_move\"; step ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown IK effector",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik",
+          "tail",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "dur": 500,
+            "ease": 42
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: unknown IK effector \"tail\"; step ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "reserved left foot",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik",
+          "foot_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "dur": 500,
+            "ease": 42
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: effector \"foot_l\" is reserved; step ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "reserved right foot off",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik_off",
+          "foot_r",
+          {
+            "dur": 500
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: effector \"foot_r\" is reserved; step ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown IK off effector",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik_off",
+          "tail",
+          {
+            "dur": 500
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: unknown IK effector \"tail\"; step ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown reflex channel",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "reflex",
+          "wind",
+          "on",
+          {
+            "dur": 500,
+            "w": {}
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: unknown reflex channel \"wind\"; step ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown reflex state",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "reflex",
+          "blink",
+          "future",
+          {
+            "dur": 500,
+            "w": {}
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: unknown reflex state \"future\"; step ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown prop placement",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "prop",
+          "phone",
+          [
+            "orbit",
+            42
+          ],
+          {
+            "dur": 500,
+            "rot": {}
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: unknown prop placement \"orbit\"; step ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown option skips its value",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "future_option": {
+              "dur": 500
+            },
+            "dur": 0.1
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: unknown option \"future_option\" for ik; ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown tip uses default",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "tip": "future",
+            "dur": 0.1
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: option tip: unknown literal \"future\"; using default"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown solver uses default",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "solver": "future",
+            "dur": 0.1
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: option solver: unknown literal \"future\"; using default"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown ease uses default",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "ease": "future",
+            "dur": 0.1
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: option ease: unknown literal \"future\"; using default"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown mode uses default",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "blend",
+          "std:hand/phone-grip",
+          {
+            "mode": "future",
+            "dur": 0.1
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: option mode: unknown literal \"future\"; using default"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown side uses default",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "blend",
+          "std:hand/phone-grip",
+          {
+            "side": "future",
+            "dur": 0.1
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: option side: unknown literal \"future\"; using default"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown mask member narrows",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ]
+      ],
+      "mask": [
+        "head",
+        "wing"
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "unknown mask member \"wing\"; ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unknown string mask narrows to empty",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ]
+      ],
+      "mask": "future"
+    },
+    "expect": {
+      "warnings": [
+        "unknown mask \"future\"; using an empty mask"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "valid four point palm",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ],
+            "dur": 0.1,
+            "rot": [
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "palm defaults after unknown enums",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ],
+            "tip": "future",
+            "solver": "future",
+            "dur": 0.1
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: option solver: unknown literal \"future\"; using default",
+        "steps[1]: option tip: unknown literal \"future\"; using default"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "unpaired palm_index",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm_index and palm_little must appear together",
+      "duration": null
+    }
+  },
+  {
+    "name": "unpaired palm_little",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm_index and palm_little must appear together",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm forbids index tip",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ],
+            "tip": "index"
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm options require tip \"wrist\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm forbids phone_tap",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ],
+            "solver": "phone_tap"
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm options require solver \"two_bone\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm forbids desk_reach",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ],
+            "solver": "desk_reach"
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm options require solver \"two_bone\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm forbids desk_lock",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ],
+            "solver": "desk_lock"
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm options require solver \"two_bone\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm forbids pin",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pin"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm options cannot use a pin target",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm forbids pin desk",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pin",
+            "desk"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm options cannot use a pin target",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm forbids head",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "head",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm options require a hand effector",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm rejects own palm_l",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "pos_of",
+              "palm_l"
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm option references its own IK owner: \"palm_l\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm rejects own leftIndexProximal",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "pos_of",
+              "leftIndexProximal"
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm option references its own IK owner: \"leftIndexProximal\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm rejects own leftHand",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "pos_of",
+              "leftHand"
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm option references its own IK owner: \"leftHand\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm rejects own leftLittleDistal#tip",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "pos_of",
+              "leftLittleDistal#tip"
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm option references its own IK owner: \"leftLittleDistal#tip\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm rejects nested own local anchor",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "rel",
+              "desk#index",
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "add",
+              [
+                "pos_of",
+                "desk#wrist"
+              ],
+              [
+                "local",
+                "leftHand",
+                0,
+                0,
+                0
+              ]
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm option references its own IK owner: \"leftHand\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "right palm rejects own anchor",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_r",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "uv_of",
+              "palm_r",
+              0.5,
+              0.5
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: palm option references its own IK owner: \"palm_r\"",
+      "duration": null
+    }
+  },
+  {
+    "name": "palm allows other hand",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              "pos_of",
+              "palm_r"
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ],
+            "dur": 0.1
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "palm Point syntax remains hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "palm_index": [
+              0,
+              0,
+              0
+            ],
+            "palm_little": [
+              "pos_of",
+              "desk#little"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: option palm_index: expected Point, got Vec3",
+      "duration": null
+    }
+  },
+  {
+    "name": "unknown bone stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "wing",
+          0,
+          0,
+          0
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: unknown humanoid bone",
+      "duration": null
+    }
+  },
+  {
+    "name": "unknown pose bone stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "pose",
+          {
+            "wing": [
+              0,
+              0,
+              0
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: unknown humanoid bone",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong tip type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "tip": 42
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: option tip: invalid literal value",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong solver type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "solver": 42
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: option solver: invalid literal value",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong ease type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "ease": 42
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: option ease: invalid literal value",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong mode type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "blend",
+          "std:hand/phone-grip",
+          {
+            "mode": false
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: option mode: invalid literal value",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong side type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "blend",
+          "std:hand/phone-grip",
+          {
+            "side": false
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: option side: invalid literal value",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong IK effector type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          42,
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {}
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: IK effector must be a string",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong reflex channel type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "reflex",
+          42,
+          "on"
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: reflex channel must be a string",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong reflex state type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "reflex",
+          "blink",
+          42
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: reflex state must be a string",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong prop placement type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "prop",
+          "phone",
+          [
+            42
+          ]
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: invalid prop placement",
+      "duration": null
+    }
+  },
+  {
+    "name": "wrong mask member type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ]
+      ],
+      "mask": [
+        42
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "unknown mask member",
+      "duration": null
+    }
+  },
+  {
+    "name": "arity checked before unknown operand",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "tail"
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: invalid arity for ik",
+      "duration": null
+    }
+  },
+  {
+    "name": "known option type stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "avoid": 42
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: option avoid: invalid literal value",
+      "duration": null
+    }
+  },
+  {
+    "name": "mutual exclusion stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "rot_of": "desk",
+            "aim": [
+              "pos_of",
+              "desk#wrist"
+            ]
+          }
+        ]
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: rot_of and aim are mutually exclusive",
+      "duration": null
+    }
+  },
+  {
+    "name": "known additive forbidden stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {}
+        ]
+      ],
+      "blend": "add"
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: ik is forbidden with blend add",
+      "duration": null
+    }
+  },
+  {
+    "name": "unknown additive opcode ignored",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "future_ik",
+          {
+            "dur": 500
+          }
+        ]
+      ],
+      "blend": "add"
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: unknown opcode \"future_ik\"; step ignored"
+      ],
+      "error": null,
+      "duration": 100
+    }
+  },
+  {
+    "name": "ignored step does not cross loop",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "bone",
+          "head",
+          0,
+          0,
+          0,
+          {
+            "dur": 0.1
+          }
+        ],
+        [
+          "ik",
+          "tail",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "dur": 500,
+            "ease": 42
+          }
+        ]
+      ],
+      "loop": [
+        0,
+        0.2
+      ]
+    },
+    "expect": {
+      "warnings": [
+        "steps[1]: unknown IK effector \"tail\"; step ignored"
+      ],
+      "error": null,
+      "duration": 200
+    }
+  },
+  {
+    "name": "known loop crossing stays hard",
+    "clip": {
+      "schema": "ws-companion-clip/v2",
+      "key": "relax",
+      "steps": [
+        [
+          "ik",
+          "hand_l",
+          [
+            "pos_of",
+            "desk#wrist"
+          ],
+          {
+            "dur": 0.3
+          }
+        ]
+      ],
+      "loop": [
+        0,
+        0.2
+      ]
+    },
+    "expect": {
+      "warnings": [],
+      "error": "steps[0]: cue crosses loop end",
+      "duration": null
+    }
+  }
+]

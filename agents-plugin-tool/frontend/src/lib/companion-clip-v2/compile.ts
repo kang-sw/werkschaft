@@ -4,7 +4,7 @@ import type { ClipMarker, Loop } from "./clock.ts";
 import type { ClipClosure, ResolvedClip } from "./closure.ts";
 import { compileValue } from "./value.ts";
 import type { AnchorReference, ValueProgram } from "./value.ts";
-import type { ClipV2Document } from "./validate.ts";
+import { clipMask, interpretClipStep, type ClipV2Document } from "./validate.ts";
 import { inferValueType } from "./validate-value.ts";
 
 export type Mode = "override" | "add";
@@ -46,7 +46,7 @@ export type Look = "camera" | { yaw: ValueProgram; pitch: ValueProgram } | Value
 export type Cue = CueOptions & (
   | { kind: "bone"; name: string; angles: ValueProgram }
   | { kind: "hips"; position: ValueProgram; relative: boolean }
-  | { kind: "ik"; effector: Effector; target: ValueProgram | PinTarget; pole?: ValueProgram; split?: ValueProgram; tip: Tip; solver: Solver; avoid: boolean }
+  | { kind: "ik"; effector: Effector; target: ValueProgram | PinTarget; pole?: ValueProgram; palmIndex?: ValueProgram; palmLittle?: ValueProgram; palmAnchors?: readonly AnchorReference[]; split?: ValueProgram; tip: Tip; solver: Solver; avoid: boolean }
   | { kind: "ik_off"; effector: Effector }
   | { kind: "prop"; name: string; placement: Placement; authoredTransform?: boolean; show?: boolean }
   | { kind: "look"; target: Look }
@@ -94,7 +94,6 @@ export interface Program {
 }
 
 type Options = Record<string, unknown>;
-const empty: Options = Object.create(null);
 
 function reactiveCue(cue: Cue): boolean {
   const values = [cue.weight, cue.rotation, cue.aim, cue.arc, cue.via, cue.offset];
@@ -102,7 +101,7 @@ function reactiveCue(cue: Cue): boolean {
     case "bone": values.push(cue.angles); break;
     case "hips": values.push(cue.position); break;
     case "ik":
-      values.push(isPin(cue.target) ? undefined : cue.target, cue.pole, cue.split);
+      values.push(isPin(cue.target) ? undefined : cue.target, cue.pole, cue.split, cue.palmIndex, cue.palmLittle);
       break;
     case "prop":
       if (cue.placement.kind === "attach") values.push(cue.placement.position);
@@ -162,7 +161,7 @@ function fade(document: ClipV2Document): CompiledClip["fade"] {
 
 function targetMask(asset: ResolvedClip): string {
   if (asset.source === "v1") return "touched";
-  const mask = asset.document.mask ?? "touched";
+  const mask = clipMask(asset.document.mask);
   return Array.isArray(mask) ? JSON.stringify([...mask].sort()) : mask;
 }
 
@@ -187,8 +186,10 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
     current.delete(instance);
   }
 
-  for (const step of document.steps) {
-    const [op, ...args] = step;
+  for (const raw of document.steps) {
+    const step = interpretClipStep(raw);
+    if (!step) continue;
+    const { op, args, options } = step;
     if (op === "at") {
       tick = milliseconds(args[0] as number);
       continue;
@@ -198,11 +199,6 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
       last = Math.max(last, tick);
       continue;
     }
-    // The pose object is itself an operand. Each form has at least one operand
-    // before an optional trailing object.
-    const tail = args.at(-1);
-    const options = args.length > 1 && tail !== null && typeof tail === "object" && !Array.isArray(tail)
-      ? args.pop() as Options : empty;
     const cue = compileOptions(options, tick);
     const name = args[0] as string;
     last = Math.max(last, tick + cue.duration);
@@ -229,8 +225,12 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
         const target = raw[0] === "pin" ? (raw.length === 1 ? "pin" : { kind: "pin" as const, anchor: raw[1] as string }) : compileValue(raw);
         const pole = optionValue(options, "pole");
         const split = optionValue(options, "split");
+        const palmIndex = optionValue(options, "palm_index");
+        const palmLittle = optionValue(options, "palm_little");
+        const palmAnchors = [palmIndex, palmLittle].flatMap(node => node?.anchors ?? []);
         insert(`ik:${name}`, {
-          ...uses(cue, isPin(target) ? (target === "pin" ? undefined : target.anchor) : target, pole, split), kind: "ik", effector, target, pole,
+          ...uses(cue, isPin(target) ? (target === "pin" ? undefined : target.anchor) : target, pole, split, palmIndex, palmLittle), kind: "ik", effector, target, pole,
+          palmIndex, palmLittle, palmAnchors,
           split, tip: (options.tip as Tip | undefined) ?? "wrist",
           solver: (options.solver as Solver | undefined) ?? "two_bone", avoid: options.avoid !== false,
         });
@@ -325,7 +325,7 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
     }
   }
   return {
-    key: document.key, duration, loop: bounds(document.loop, duration), mask: document.mask ?? "touched",
+    key: document.key, duration, loop: bounds(document.loop, duration), mask: clipMask(document.mask),
     reactive: [...tracks.values()].some(track => track.some(reactiveCue)) || blends.some(blend => blend.weight?.dynamic),
     mode: document.blend ?? "override", fade: fade(document), tracks, marks, blends,
   };
@@ -335,10 +335,12 @@ function directDuration(document: ClipV2Document): number {
   if (document.dur !== undefined) return milliseconds(document.dur);
   let tick = 0;
   let duration = Array.isArray(document.loop) ? milliseconds(document.loop[1]) : 0;
-  for (const step of document.steps) {
-    if (step[0] === "at") tick = milliseconds(step[1] as number);
+  for (const raw of document.steps) {
+    const step = interpretClipStep(raw);
+    if (!step) continue;
+    if (step.op === "at") tick = milliseconds(step.args[0] as number);
     else {
-      const dur = (step.at(-1) as Options | undefined)?.dur;
+      const dur = step.options.dur;
       duration = Math.max(duration, tick + (typeof dur === "number" ? milliseconds(dur) : 0));
     }
   }

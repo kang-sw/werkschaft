@@ -4,6 +4,7 @@ import { validateClipV2 } from "../companion-clip-v2/validate.ts";
 import { eulerXYZ, IDENTITY } from "../companion-clip-v2/math.ts";
 import { bindGizmo, createGizmoDrag, cueIdentityOf, rebindCueStep } from "./gizmo.ts";
 import type { GizmoResult } from "./gizmo.ts";
+import { cueTransformCapability } from "./transform-capability.ts";
 
 function doc(step: unknown[], loop: boolean | number[] = [0, 2]) {
   return validateClipV2(JSON.stringify({ schema: "ws-companion-clip/v2", key: "drag", dur: 2, loop,
@@ -144,4 +145,23 @@ test("cueIdentityOf and rebindCueStep track (opcode, target) across duplicate co
   assert.equal(rebindCueStep(after, hipsId, 2), 1, "rebinds past look now occupying old index 2");
   assert.equal(rebindCueStep(after, ikId, 4), 3);
   assert.equal(rebindCueStep(after, cueIdentityOf(before, 6)!, 6), 5);
+});
+
+test("unknown and ignored cue steps bind read-only without reading missing operands", () => {
+  for (const step of [
+    ["future_move"], ["future_move", { arbitrary: true }],
+    ["ik", "tail", null, { dur: "future" }],
+    ["prop", "phone", ["future_placement"], { offset: "future" }],
+  ]) {
+    const base = doc(step);
+    const before = JSON.stringify(base);
+    const binding = bindGizmo(base, 2);
+    assert.equal(binding.mode, "readonly");
+    assert.ok(Object.isFrozen(binding));
+    assert.equal(cueTransformCapability(base, 2, "target", false).translate, false);
+    const result = createGizmoDrag(base, 2).finish(move(0.1));
+    assert.equal(result.ok, false);
+    assert.equal(result.document, base);
+    assert.equal(JSON.stringify(base), before);
+  }
 });

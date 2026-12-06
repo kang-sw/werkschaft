@@ -1,6 +1,7 @@
 import type { Cue } from "./compile.ts";
 import { anchorName } from "./value.ts";
-import { isHumanoidBone } from "./validate.ts";
+import { anchorOwner } from "./validate.ts";
+export { anchorOwner } from "./validate.ts";
 
 export interface StageInput {
   cue: Cue;
@@ -21,15 +22,6 @@ export interface StageNode<T> {
 export function stageAnchors(item: StageInput): Cue["anchors"] {
   const { cue, previous } = item;
   return cue.kind === "ik_off" ? (previous?.kind === "ik" ? previous.anchors : []) : cue.anchors;
-}
-
-export function anchorOwner(anchor: string): string {
-  const id = anchor.split("#", 1)[0]!;
-  const alias = /^(?:palm|hand|shoulder)_([lr])$/.exec(id);
-  if (alias) return `ik:hand_${alias[1]}`;
-  const arm = isHumanoidBone(id) && /^(left|right)(?:Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/.exec(id);
-  if (arm) return arm[1] === "left" ? "ik:hand_l" : "ik:hand_r";
-  return id === "head" || id === "neck" ? "ik:head" : `prop:${id}`;
 }
 
 export function planStages<T extends StageInput>(inputs: readonly T[]): {

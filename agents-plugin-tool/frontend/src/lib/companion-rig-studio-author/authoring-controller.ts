@@ -1,6 +1,6 @@
 import type { AuthorGizmoView, StudioBridge, StudioItem } from "./bridge.ts";
 import type { StudioAsset } from "./asset.ts";
-import { validateClipV2, type ClipV2Document } from "../companion-clip-v2/validate.ts";
+import { interpretClipStep, validateClipV2, type ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { NumericLiteral } from "./numbers.ts";
 import { patchNumericLiteral } from "./numbers.ts";
 import { recompileStudioAsset } from "./asset.ts";
@@ -284,7 +284,8 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
           } else pending.push(["bone", bone, ...value as unknown[], structuredClone(cueOptions)]);
         }
       } else {
-        const matches = indices.filter(i => stepChannel(next.steps[i]!) === stepChannel(cue));
+        const matches = interpretClipStep(cue)
+          ? indices.filter(i => interpretClipStep(next.steps[i]) && stepChannel(next.steps[i]!) === stepChannel(cue)) : [];
         if (matches.length) {
           next.steps[matches[0]!] = structuredClone([...cue]);
           for (const i of matches.slice(1)) next.steps[i] = [];
@@ -517,12 +518,12 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       return true;
     }
     const op = String(edited[0]), drop = new Set<number>();
-    if (!["at", "mark", "bone", "pose"].includes(op)) {
+    if (interpretClipStep(edited) && !["at", "mark", "bone", "pose"].includes(op)) {
       const channel = stepChannel(edited);
       let time = 0;
       next.steps.forEach((entry, i) => {
         if (entry[0] === "at" && typeof entry[1] === "number") { time = entry[1]; return; }
-        if (time === sourceTime && stepChannel(entry) === channel && i !== step) drop.add(i);
+        if (time === sourceTime && i !== step && interpretClipStep(entry) && stepChannel(entry) === channel) drop.add(i);
       });
     }
     const targetDoc = drop.size ? { ...next, steps: next.steps.filter((_, i) => !drop.has(i)) } : next;
