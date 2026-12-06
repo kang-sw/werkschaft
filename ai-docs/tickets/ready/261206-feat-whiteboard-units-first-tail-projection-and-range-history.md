@@ -157,6 +157,11 @@ Build on Phase 1's `entry_seq` gap cursors and per-entry units-first renderer to
 - Browser E2E test (Playwright/Chromium via existing `wsdashboard` browser harness): clicking `▲ 위쪽 더 불러오기` on a multi-page topic fetches only the bounded `before` slice (assert wire payload contains only slice rows, not full topic), prepends cleanly without duplicate rows, maintains scroll anchor on the first previously visible row, handles concurrent live board updates without corrupting the gap, and removes the button when exhausted.
 - Full verification: `go test -race ./internal/wswhiteboard/... ./internal/mcp/... ./internal/wsdashboard/...`, frontend build+verify (if frontend touched), `wsi18n`, and `GOOS=windows go vet ./...` PASS.
 
+### Result (0c324a1f1) - 2026-12-07
+- Landed `645feb5bd..0c324a1f1`: optional `TopicRangeSource`; `BoardDB.TopicRange` and `RenderRangeRows`; a dependency-validated range memo; `summaryFormat` 2 stores per-entry facts in `$range:eN` rows. Client `stream-range.js` drives explicit ▲/▼.
+- Decisions: `remaining` counts raw stored rows, so labels keep `data-count`. `revision` is `State.Seq` and is never gated on. Pages are strictly bounded; system runs fold per page, and the client merges seam folds.
+- Verification: a limit-17 miss reads 17 rows, 17 facts and 1 point (5,580 entries; zero full loads; warm 0 SQLite). Page walks equal eager gap rows (en/ko). Chromium `TestTopicRangeGapBrowser` (light/dark, two layouts) PASS. Build, vet, Windows vet and timer ratchet PASS. MCP full suite fails only its 2 known tests. Other full-suite failures reproduce pre-change.
+
 ### Phase 3: Bounded automatic hydration, topic-scoped `/topic` projection, and singleflight
 
 Apply owner decision `(2620)=a`: no session switch triggers an unbounded `/topic` fetch, and no `/topic` miss clones or views the whole board. `(2626)` A separate phase after Phase 2 over folding this into it - it reuses Phase 2's range mode and cursors, and touches the legacy miss path and four automatic client flows that Phase 2's `▲` work leaves alone, so each phase stays independently reviewable.
