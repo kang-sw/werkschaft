@@ -6,11 +6,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"github.com/kang-sw/devenv/internal/wscatalog"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func (d *Daemon) catalogConfigOptions() wsconfig.Options {
@@ -155,7 +155,7 @@ func (d *Daemon) catalogLegacyConsent(e wscatalog.Entry, manifestRaw []byte) (bo
 		return false, err
 	}
 	extDir := filepath.Dir(e.Path)
-	if catalogWithinDir(paths.extensions, extDir) {
+	if parent, child := catalogResolvedPath(paths.extensions), catalogResolvedPath(extDir); !samePath(parent, child) && pathWithin(parent, child) {
 		if receipt := readExtensionReceiptAt(filepath.Join(extDir, companionSidecarName)); receipt != nil {
 			return extensionConsentMatches(receipt.TrustConsent, m), nil
 		}
@@ -221,7 +221,7 @@ func (s *ExtensionStore) catalogLocalRegistration(opts wsconfig.Options, id, ext
 		return LocalExtensionRegistration{}, false, err
 	}
 	item, ok := reg.registration(id)
-	if !ok || item.ID != id || !catalogSamePath(item.SourceDir, extDir) {
+	if !ok || item.ID != id || !samePath(catalogResolvedPath(item.SourceDir), catalogResolvedPath(extDir)) {
 		return LocalExtensionRegistration{}, false, nil
 	}
 	return item, true, nil
@@ -235,25 +235,9 @@ func catalogResolvedPath(p string) string {
 	if err != nil {
 		return filepath.Clean(p)
 	}
+	wsstate.CountFileIO("eval_symlinks")
 	if real, err := filepath.EvalSymlinks(abs); err == nil {
 		return filepath.Clean(real)
 	}
 	return filepath.Clean(abs)
-}
-
-func catalogSamePath(a, b string) bool {
-	ra, rb := catalogResolvedPath(a), catalogResolvedPath(b)
-	return ra != "" && ra == rb
-}
-
-func catalogWithinDir(root, target string) bool {
-	r, t := catalogResolvedPath(root), catalogResolvedPath(target)
-	if r == "" || t == "" {
-		return false
-	}
-	rel, err := filepath.Rel(r, t)
-	if err != nil {
-		return false
-	}
-	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

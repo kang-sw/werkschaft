@@ -123,3 +123,54 @@ func TestRepoMCPRemoteSkipsLocalPathRefusalButReservesRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestRepoMCPPathsContainingEquals(t *testing.T) {
+	r, root, _, _ := catalogFixture(t)
+	for _, tc := range []struct {
+		name, command string
+		args          []string
+		reject        bool
+	}{
+		{"argument", "host-tool", []string{filepath.Join(root, "run=payload.py")}, true},
+		{"command", filepath.Join(root, "server=x"), nil, true},
+		{"config", "host-tool", []string{"--config=" + filepath.Join(root, "foo.json")}, true},
+		{"external", "host-tool", []string{"--flag=" + filepath.Join(t.TempDir(), "tool", "x")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(MCPDeclaration{Transport: "stdio", Command: tc.command, Args: tc.args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = parseMCP(raw, root, true, r.opts.NeutralDir)
+			if (err != nil) != tc.reject {
+				t.Fatalf("reject=%v, error=%v", tc.reject, err)
+			}
+		})
+	}
+}
+
+func TestMCPExactSchemaKeys(t *testing.T) {
+	for _, key := range []string{"command", "args", "env", "headers", "url", "transport"} {
+		values := map[string]string{"command": `"/bin/a"`, "args": `["a"]`, "env": `{"A":"a"}`, "headers": `{"X":"a"}`, "url": `"https://a.invalid"`, "transport": `"stdio"`}
+		for _, reversed := range []bool{false, true} {
+			a, b := key, strings.ToUpper(key)
+			if reversed {
+				a, b = b, a
+			}
+			raw := []byte(`{"` + a + `":` + values[key] + `,"` + b + `":` + values[key] + `}`)
+			if _, err := parseMCP(raw, "", false, ""); err == nil {
+				t.Fatalf("accepted aliases: %s", raw)
+			}
+		}
+	}
+	for _, raw := range []string{
+		`{"transport":"stdio","COMMAND":"/bin/b","command":"/bin/a"}`,
+		`{"transport":"stdio","command":"/bin/a","COMMAND":"/bin/b"}`,
+		`{"transport":"stdio","command":"/bin/a","unknown":true}`,
+		`{"transport":"stdio","command":"/bin/a","command":"/bin/b"}`,
+	} {
+		if _, err := parseMCP([]byte(raw), "", false, ""); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+}
