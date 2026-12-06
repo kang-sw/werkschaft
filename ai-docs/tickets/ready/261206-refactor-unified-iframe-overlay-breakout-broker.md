@@ -1,5 +1,12 @@
 ---
 title: "임베디드 채팅·ws:view 통합 다단 오버레이 탈출(Breakout) 브로커 리팩터링"
+sage-review-design: completed
+sage-review-completeness: completed
+related:
+  261206-feat-rig-studio-unified-selection-gizmos-and-ux-wave1: "shares the Rig Studio top-document Escape chain; the second to land registers broker overlays as a step-1 modal in it"
+  261115-feat-ws-whiteboard-agent-card: "adds a nested session iframe inside a board card; the second to land registers card iframes as broker child frames"
+sage-review-design-reviewed: 8211105c9b5c44ef
+sage-review-completeness-reviewed: 8211105c9b5c44ef
 ---
 
 # Unified Multi-Hop Iframe Overlay Breakout Broker (`WsOverlayBroker`)
@@ -10,10 +17,12 @@ Werkschaft hosts session conversations inside compact/embedded iframes across mu
 
 ```text
 Top Host (Rig Studio / Companion Messenger / Dashboard Shell / Standalone Dashboard)
-  └─ L1: Session conversation iframe (/s/<reply-id>?frame=1&compact=1[&studio=1])
+  └─ L1: Session conversation iframe (/s/<reply-id>?frame=1[&compact=1][&studio=1])
        └─ L2: Opaque-origin sandboxed document / <ws:view> iframe
               (sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox")
 ```
+
+Dashboard Shell uses framed sessions without requiring compact mode; Companion Messenger adds compact mode (agents-plugin-tool/internal/wsdashboard/page_routes.go#L393-L418; agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-messenger-control.js#L388-L388).
 
 Currently, overlay breakout is fragmented by feature:
 - **Images** already traverse `L2 -> L1 -> Top`: `doc-frame.js` posts `wbDoc: "view", kind: "img"`, `viewer.js` (`requestImage`) posts `wsImageViewer: "open"` up to `window.parent` with a 150ms local fallback, and each host (`studioImageViewer` in Rig Studio, `dashboard-companion-messenger-control.js` in Companion Messenger, `dashboard-shell-bridge.js` in Dashboard Shell) wires its own image-only listener.
@@ -32,7 +41,7 @@ Adding one-off per-feature `postMessage` relays (`wsDiagramViewer`, `wsSvgViewer
   4. Framed card/code/diff/board-panel/HTML-mockup-panel maximize overlays (`cards-sheet.js` `data-max` / panel fullscreen, `.fpane[data-max]`, Git diff window) when triggered inside an embedded session iframe.
 - **Explicitly Out of Scope (Stay Local):**
   - **Category B (Modal Dialogs):** Native `<dialog>.showModal()` surfaces (`confirm.js`, slash-command argument dialog, lead permission dialog) stay local in this ticket to avoid coupling live form state across cross-frame messaging.
-  - **Category C (Anchored Menus & Inline Disclosures):** Slash/mention popovers (`.wsm-pop`), harness/model pickers, attachment capsules (`.icapsule-pop`), HUD tooltips, voice meeting menu, `<v:drawer>`, inline `<v:term>`, and inline `<v:popover>` remain local with viewport-aware placement.
+  - **Category C (Anchored Menus & Inline Disclosures):** Slash/mention popovers (`.wsm-pop`), harness/model pickers, attachment capsules (`.icapsule-pop`), HUD tooltips, voice meeting menu, `<v:drawer>`, inline `<v:term>`, and inline `<v:popover>` remain local, keeping their existing in-document placement unchanged.
 - **Rejected Alternatives:**
   - *Category A + B together:* Broadens risk into interactive form-bound `<dialog>` flows; deferred unless compact dialog clipping requires its own ticket.
   - *Broker + only Image/Diagram/SVG in Phase 1 while deferring card/diff/panel to a separate future ticket:* Leaves framed card/diff/panel surfaces trapped and continues whack-a-mole across tickets.
@@ -49,6 +58,7 @@ Adding one-off per-feature `postMessage` relays (`wsDiagramViewer`, `wsSvgViewer
     - Live `<ws:view>` diagram overlays continue to render inside a fresh opaque-origin sandboxed iframe (`c2acc9e11`; modal view state remains a snapshot session without reverse state sync).
     - Fullscreen persistence across appended panel versions and cleanup on rebind (`4f90ad8fa`, `5ddef8c95`) remain intact.
     - Active `<dialog>` top-layer mounting (`viewer.js` modal dialog host check) remains intact when an overlay opens above an active native dialog.
+  - **Module placement:** The broker is a new independent module, so it is TypeScript ESM under `agents-plugin-tool/frontend/src/` compiled into `generated/` (`frontend-typescript.md`). Classic-script consumers (`viewer.js`, the concatenated `cards-sheet.js` IIFE fragment kept intact per `261127-refactor-split-oversized-multi-responsibility-files`, `dashboard-shell-bridge.js`, the Messenger control) reach it through a `window.WsOverlayBroker` global the module publishes, looked up when the triggering event fires rather than at script load. When the global is absent (deferred module not yet loaded, or a page that does not load it), the caller renders locally exactly as today.
   - **Retire obsolete host boilerplate:** Remove the bespoke image-only host adapters (`studioImageViewer` in Rig Studio, image-only branch in `dashboard-companion-messenger-control.js`, image-only branch in `dashboard-shell-bridge.js`) once all hosts register through `WsOverlayBroker`, keeping any additive backward-compatible receiver shim only where needed for T0 safety.
 
 ### D3. Security Boundary for Sandboxed (`L2`) Content
@@ -56,14 +66,25 @@ Adding one-off per-feature `postMessage` relays (`wsDiagramViewer`, `wsSvgViewer
   - The immediate `L1` parent verifies `event.source` against its own registered `iframe.doc-frame` elements, reads the authoritative `srcdoc` and `sandbox` attribute from the DOM element itself, validates bounded payload size/kind, and forwards a typed descriptor (`kind: "diagram"` / `"sandbox-doc"`) up the authenticated same-origin `L1 -> Top` broker chain.
   - Every `L1 -> Top` hop verifies exact `event.origin === window.location.origin` and exact `event.source` membership in the host's registered child frame set.
   - The top-level renderer ALWAYS mounts `diagram` / `sandbox-doc` descriptors inside a fresh opaque-origin sandboxed iframe (`sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"`, without `allow-same-origin`) and renders images strictly as validated `<img>` elements — never injecting child-provided HTML/SVG into privileged host DOM.
+  - The exact-origin rule governs broker hops only. The fresh opaque modal frame the host itself mounts posts `diagram-ready` / `diagram-close` (and its Escape-to-close) with origin `"null"`; the mounting host keeps the existing dedicated channel check (`event.source === modal.frame.contentWindow` plus `docKey`, as `viewer.js` does today) for it, and forwards the L2-supplied `snapshot` (diagram index, title, view) into `diagram-init`, which is safe because it only enters the sandbox.
+  - `frame-expand` (D6) carries no content or geometry from the child: a hop acts only on the iframe element it verified as `event.source`, and only same-origin registered L1 frames may send it (an L2 opaque-origin frame cannot).
 
 ### D4. Compatibility Tier (`T0`)
 - **Decision:** **T0 (Transparent)** across daemon/plugin versions.
   - All `wsOverlay` messages are transient browser-runtime `postMessage` frames between loaded pages; no MCP tool schema, `/mcp` hello, on-disk store, tracker event, or config manifest field changes.
   - If a framed child sends a `wsOverlay` request to an older host that does not recognize it, the child's bounded timeout falls back cleanly to local rendering (existing behavior).
+  - Images break out on older hosts today, so the image path keeps that: when a framed image request gets no `accepted` within the routing window, the child sends the legacy `wsImageViewer: "open"` request with its existing bounded fallback before rendering locally. Diagram, SVG, and maximize surfaces render locally in L1 today, so local fallback on an older host is unchanged behavior.
 
 ### D5. Execution Track (`(2527)=a`)
 - **Decision:** Land via a formal `ready/` ticket executed through `/lead-run` (cross-module refactor spanning `wswhiteboard`, `wsdashboard`, Rig Studio TypeScript frontend, and L2->L1->Top Chromium E2E).
+
+### D6. Live Card / Panel / File / Diff Maximize Breaks Out by Host-Side Frame Expansion
+- **Decision:** The live L1-owned maximize surfaces (card sheet, board/HTML-mockup panel, `.fpane[data-max]`, Git diff window) break out with a content-free `wsOverlay` descriptor `kind: "frame-expand"`. The L1 document keeps its existing in-place `[data-max]` rendering (`cards-sheet.js`: "Nothing is moved, so a frame or a video keeps running"); each receiving hop, after the D3 origin/source checks, expands the verified source `iframe` element itself to its own full viewport without moving it in the DOM, then forwards `frame-expand` to its own parent when framed, so the whole chain up to the topmost eligible host is expanded. Close/`Escape`/unmaximize in L1 sends the matching collapse back up the chain, and each hop restores the frame's prior geometry and focus. Live controllers, frames, and video keep their single owner in L1.
+  - **Geometry:** L1 sizes the sheet immediately as today, then re-runs its sheet sizing (`sizeSheet` / `sheetWidth`, retaking the terminal sheet's one-time width snapshot) after the `opened` outcome or the resulting resize, so the final sheet matches the expanded frame. On `rejected` or timeout (older host, no expansion) the immediate sizing is final.
+  - **Scope inside the sheet:** The floating toolbar explorer (`data-float`) is column-anchored chrome, not a large preview, and stays local without `frame-expand`; an explicit explorer/file-pane maximize does expand.
+  - **Continuity:** Switching directly from one maximized surface to another keeps the chain expanded; collapse is sent only when nothing in L1 is maximized.
+  - **Stale expansion:** A host collapses an expanded registered frame on that frame's `load` (navigation or reload), on unregister, and when the host hides it, so a reloading L1 never leaves the host stuck expanded.
+- **Rejected:** *Cross-document re-rendering of card/file/diff content at the top host* - duplicates every live controller as a snapshot, loses running frame/video and editor state, and needs a per-surface serializer (the whack-a-mole D1 removes). *Moving the live node or iframe to the top document* - reloads the browsing context (`c2acc9e11`).
 
 ## Constraints
 
@@ -76,7 +97,17 @@ Adding one-off per-feature `postMessage` relays (`wsDiagramViewer`, `wsSvgViewer
   - `ai-docs/manuals/shipped-surface-boundary.md` (downstream-neutral shipped text/assets)
 - **File Discipline:** Keep every hand-written source file LF-only and under `40,960` bytes; never edit `.gitattributes`.
 - **Zero Regression on Standalone & Existing Hosts:** Standalone `/s/<id>` conversations, standalone whiteboard pages, Dashboard Shell, Companion Messenger, and Rig Studio compact chat must all continue working without console errors or duplicate overlays.
+- **Neighbouring Tickets (whichever lands second owns the integration):**
+  - `261206-feat-rig-studio-unified-selection-gizmos-and-ux-wave1` §4 defines the Rig Studio top-document Escape priority chain (popover / context chip / modal / markup session first, then viewport deselect). A broker overlay mounted in that document is a step-1 modal in that chain, so one `Escape` closes the overlay and never also deselects; no independently ordered broker `keydown` listener may run alongside it.
+  - `261115-feat-ws-whiteboard-agent-card` embeds `/s/<child>?frame=1` inside a board card (Top -> session L1 -> card L1 -> L2). The session L1 registers those card iframes as trusted broker child frames so bubbling and D6 `frame-expand` traverse the extra hop.
 - **Cross-Platform Build:** `GOOS=windows go vet ./...` and frontend `npm test` / `npm run typecheck` / `npm run build` must pass cleanly.
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for `agents-plugin-wsflow/`, `agents-plugin-tool/`)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for `agents-plugin-tool/internal/`)
+- Convention: ai-docs/manuals/performance.md (declared for `agents-plugin-tool/`)
+- Convention: ai-docs/manuals/testing.md (declared for `agents-plugin-tool/`)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for `agents-plugin-tool/internal/wsdashboard/assets/`, `agents-plugin-tool/internal/wswhiteboard/assets/`, `ai-docs/assets/mockups/`)
+- Convention: ai-docs/manuals/frontend-typescript.md (declared for `agents-plugin-tool/frontend/`, `agents-plugin-tool/internal/wsdashboard/assets/generated/`, `agents-plugin-tool/internal/wsdashboard/generated_assets.go`)
 
 ## Prior Art
 
@@ -87,6 +118,30 @@ Adding one-off per-feature `postMessage` relays (`wsDiagramViewer`, `wsSvgViewer
   - Companion Messenger: `agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-messenger-control.js`.
   - Dashboard Shell: `agents-plugin-tool/internal/wsdashboard/assets/dashboard-shell-host.js`, `dashboard-shell-bridge.js`.
 - Framed card/panel/file/diff maximize surfaces: `agents-plugin-tool/internal/wsdashboard/assets/cards-sheet.js`, `dashboard-layout.css` (`.fpane[data-max]`), `dashboard-git.css`.
+
+## Prior Decisions
+
+- 5ddef8c95 (2026-12-06, commit): "A later diff-bearing current frame is replaced when its historical document changes" — bearing: constrains
+- 4f90ad8fa (2026-12-06, commit): "Current panels follow new versions; explicit historical panels remain bound to their entry key." — bearing: constrains
+- 261201-feat-ws-board-single-scroll-controller (2026-12-02, commit): "Keep admitted content live during gestures; defer correction and project retained anchors through one cached layout write." — bearing: constrains
+- 261127-refactor-split-oversized-multi-responsibility-files (2026-11-29, commit): "Preserved single-IIFE closure semantics by joining filesScriptFiles and cardsScriptFiles" — bearing: constrains
+- c2acc9e11 (2026-12-03, commit): "Copying the source srcdoc and exact sandbox retains the opaque-origin boundary; reparenting the source iframe was rejected because it reloads live state" — bearing: supports
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | agents-plugin-tool/internal/wswhiteboard/assets/viewer.js, doc-frame.js; agents-plugin-tool/internal/wsdashboard/assets/cards-sheet.js and host bridges; agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/workspace.ts |
+| scope.surface | cross-module | WsOverlayBroker joins wswhiteboard, wsdashboard and Rig Studio frontend across iframe boundaries. |
+| scope.new_public_symbol | yes | WsOverlayBroker and registerFrame / unregisterFrame are proposed shared browser integration symbols in Phase 1. |
+| scope.new_type_contract | yes | D2 introduces wsOverlay v1 descriptors and accepted / opened / rejected lifecycle messages. |
+| scope.test_surface | existing | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/image-viewer.test.ts; agents-plugin-tool/internal/wsdashboard/testdata/ and internal/wswhiteboard/testdata/ browser suites; new test filenames are unspecified. |
+| complexity.reuse_points | confirmed | Read viewer.js requestImage/openDiagram, doc-frame.js wbDocExpandDiagram, cards-sheet.js maximize and both host image handlers. |
+| complexity.side_effect_risk | high | Cross-frame close, focus, inert state and scroll ownership can affect multiple hosts (viewer.js#L40-L55, cards-sheet.js#L88-L177). |
+| risk.correctness | high | Multi-hop acceptance and terminal outcome must avoid duplicate overlays while preserving retained-frame rebind (viewer.js#L100-L127, #L312-L334). |
+| risk.fit | high | D1 includes live card/file/diff surfaces whose existing maximize retains nodes in place (cards-sheet.js#L1-L6); adapter state ownership needs resolution. |
+| risk.test | high | Phase 2 requires three-host Chromium geometry, cleanup and focus checks across sandbox boundaries; existing viewer tests cover local rendering. |
+| risk.security_or_contract | high | D3 crosses opaque-origin and trusted same-origin boundaries carrying srcdoc; existing viewer verifies iframe source and copies DOM sandbox (viewer.js#L57-L90, #L467-L482). |
 
 ## Phases
 
@@ -112,11 +167,11 @@ Implement the shared `WsOverlayBroker` module and migrate the first three Catego
 
 Complete Category A unification for remaining large-preview/maximize surfaces and add full end-to-end headless Chromium verification across all three outer hosts:
 1. **Remaining Category A Breakout Adapters:**
-   - Route framed board/code/diff card sheet maximize (`cards-sheet.js`), board/HTML-mockup panel fullscreen, file pane maximize (`.fpane[data-max]`), and Git diff window breakout through `WsOverlayBroker` when invoked inside a framed session (`window.parent !== window`), preserving standalone direct rendering when unframed.
+   - Route framed board/code/diff card sheet maximize (`cards-sheet.js`), board/HTML-mockup panel fullscreen, file pane maximize (`.fpane[data-max]`), and Git diff window breakout through `WsOverlayBroker` as D6 `frame-expand` requests when invoked inside a framed session (`window.parent !== window`), keeping the in-place L1 `[data-max]` rendering and preserving standalone direct rendering when unframed.
    - Verify no regressions for Category C local anchored menus/popovers (`.wsm-pop`, `.icapsule-pop`, harness/model pickers, `<v:drawer>`, `<v:term>`).
 2. **Headless Chromium E2E Verification (`L2 -> L1 -> Top`):**
    - Add automated Chromium E2E coverage proving overlays mount in the **topmost host viewport** (bounding box matches outer viewport, NOT clipped to the narrow L1 compact iframe) and clean up on `Escape`/close button with focus return across:
      - **Rig Studio** compact chat iframe: image lightbox + live `<ws:view>` Mermaid diagram fullscreen (including interactive pan/zoom & detail side-sheet/popover inside the expanded viewport) + legacy SVG + card/diff/panel maximize.
      - **Companion Messenger** conversation iframe: image + live `<ws:view>` Mermaid diagram fullscreen.
-     - **Dashboard Shell** framed session: image + live `<ws:view>` Mermaid diagram fullscreen + live panel append persistence (`source-replaced`).
+     - **Dashboard Shell** framed session: image + live `<ws:view>` Mermaid diagram fullscreen + live panel append persistence (`source-replaced`) + at least one card or file-pane `frame-expand` (D6) geometry, collapse, and focus-return check.
    - Verify zero console errors, zero uncaught page errors, zero failed network requests, and full Go + frontend + `GOOS=windows go vet ./...` gates.
