@@ -1,3 +1,4 @@
+import { mountStudioLayout } from "./layout.ts";
 import type { StudioAsset } from "./asset.ts";
 import { studioImageViewer } from "./image-viewer.ts";
 import { createStudioAuthoringController } from "./authoring-controller.ts";
@@ -517,6 +518,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       if (tab === "calibration") state.drawerMode = "calibration";
       else if (tab === "sm") state.drawerMode = "sm";
     }
+    layout.restoreTab();
     if (state.drawerMode === "calibration" || state.drawerMode === "sm") setDrawerMode(state.drawerMode);
     else { drawerUi.sync(); deck.render(); }
 
@@ -697,6 +699,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   });
 
   mountStudioChatPane();
+  const layout = mountStudioLayout(document, state.boot.initialTab);
 
   return {
     pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,

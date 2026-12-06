@@ -1,3 +1,4 @@
+import { clampChatWidth } from "./layout.ts";
 import { createStudioAgentControls, requestStudioAgent } from "./agent-controls.ts";
 import type { StudioAgentDisplayState } from "./agent-controls.ts";
 import { studioText } from "./inspector.ts";
@@ -85,7 +86,7 @@ export function mountStudioChatPane(doc: Document = document, width = typeof inn
   const resize = byId("studioChatResize");
   resize?.addEventListener("pointerdown", event => {
     resize.setPointerCapture?.(event.pointerId);
-    const move = (ev: PointerEvent) => byId("studioApp")?.style.setProperty("--chat-w", Math.max(280, Math.min(480, innerWidth - ev.clientX)) + "px");
+    const move = (ev: PointerEvent) => byId("studioApp")?.style.setProperty("--chat-w", clampChatWidth(innerWidth - ev.clientX, innerWidth) + "px");
     const done = () => { resize.removeEventListener?.("pointermove", move); resize.removeEventListener?.("pointerup", done); };
     resize.addEventListener("pointermove", move); resize.addEventListener("pointerup", done);
   });
