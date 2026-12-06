@@ -531,19 +531,6 @@
         }
       }
     },
-    "261206-feat-ws-doc-go-struct-return-type-codegen": {
-      "registered_at": "2026-12-06T09:07:51Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T13:54:36Z",
-        "impl": {
-          "branch": "impl/develop/smirk-haste-thaw"
-        }
-      }
-    },
     "261206-refactor-unified-iframe-overlay-breakout-broker": {
       "registered_at": "2026-12-06T07:41:51Z",
       "lease": {
@@ -556,6 +543,9 @@
           "branch": "impl/develop/fling-curse-dress"
         }
       }
+    },
+    "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
+      "registered_at": "2026-12-06T15:16:30Z"
     }
   }
 }
