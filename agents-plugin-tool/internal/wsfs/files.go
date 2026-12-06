@@ -4,6 +4,7 @@ package wsfs
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,6 +128,9 @@ func (f *Files) writable(path string, protection FileProtection) (string, error)
 	if err != nil {
 		return "", err
 	}
+	if err := checkGitMetadata(p); err != nil {
+		return "", err
+	}
 	if protection != nil {
 		if err := protection.CheckPath(p); err != nil {
 			return "", err
@@ -135,6 +139,9 @@ func (f *Files) writable(path string, protection FileProtection) (string, error)
 	realTarget, err := realPath(p)
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %v", path, err)
+	}
+	if err := checkGitMetadata(realTarget); err != nil {
+		return "", err
 	}
 	if protection != nil && realTarget != p {
 		if err := protection.CheckPath(realTarget); err != nil {
@@ -190,17 +197,46 @@ func IsBinary(b []byte) bool {
 	return bytes.IndexByte(head, 0) >= 0
 }
 
+func checkGitMetadata(path string) error {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		if strings.EqualFold(part, ".git") {
+			return fmt.Errorf("%s is inside Git metadata (.git); fs.write/fs.edit never modify it", path)
+		}
+	}
+	return nil
+}
+
+func checkExpectedHash(expected *string, data []byte, exists bool) error {
+	if expected == nil {
+		return nil
+	}
+	actual := fmt.Sprintf("%x", sha256.Sum256(data))
+	if !exists {
+		return fmt.Errorf("conflict: expected sha256 %s, actual missing target", *expected)
+	}
+	if !strings.EqualFold(*expected, actual) {
+		return fmt.Errorf("conflict: expected sha256 %s, actual %s", *expected, actual)
+	}
+	return nil
+}
+
 // Edit applies unique, non-overlapping replacements to one text file.
 func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 	var a struct {
-		Path  string `json:"path"`
-		Edits []struct {
-			Old string  `json:"oldText"`
-			New *string `json:"newText"`
+		Path     string  `json:"path"`
+		Expected *string `json:"expected_sha256"`
+		Format   string  `json:"format"`
+		Edits    []struct {
+			Old        string  `json:"oldText"`
+			ReplaceAll bool    `json:"replace_all"`
+			New        *string `json:"newText"`
 		} `json:"edits"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return "", fmt.Errorf("edit arguments: %v", err)
+	}
+	if a.Format != "" && a.Format != "text" && a.Format != "json" {
+		return "", errors.New("format must be text or json")
 	}
 	if len(a.Edits) == 0 {
 		return "", errors.New("edits is empty")
@@ -214,6 +250,9 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := checkExpectedHash(a.Expected, data, prior.info != nil); err != nil {
+		return "", err
+	}
 	if prior.info == nil {
 		return "", &os.PathError{Op: "read", Path: target.path, Err: fs.ErrNotExist}
 	}
@@ -222,8 +261,8 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 	}
 	orig := string(data)
 	text, crlfOffsets := editMatchText(orig)
-	type span struct{ start, end int }
-	spans := make([]span, len(a.Edits))
+	type span struct{ start, end, edit int }
+	var spans []span
 	for i, e := range a.Edits {
 		if e.New == nil {
 			return "", fmt.Errorf("edit %d: newText is required", i+1)
@@ -239,10 +278,21 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 		if at < 0 {
 			return "", fmt.Errorf("edit %d: oldText was not found in %s; it must match the file exactly, whitespace included", i+1, a.Path)
 		}
-		if n := countMatches(text[at:], old); n > 1 {
+		if n := countMatches(text[at:], old); !e.ReplaceAll && n > 1 {
 			return "", fmt.Errorf("edit %d: oldText matches %d places in %s; add surrounding text so it matches exactly one", i+1, n, a.Path)
 		}
-		spans[i] = span{at, at + len(old)}
+		for {
+			spans = append(spans, span{at, at + len(old), i})
+			if !e.ReplaceAll {
+				break
+			}
+			next := at + len(old)
+			n := strings.Index(text[next:], old)
+			if n < 0 {
+				break
+			}
+			at = next + n
+		}
 	}
 	order := make([]int, len(spans))
 	for i := range order {
@@ -251,7 +301,7 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 	sort.Slice(order, func(x, y int) bool { return spans[order[x]].start < spans[order[y]].start })
 	for k := 1; k < len(order); k++ {
 		if spans[order[k]].start < spans[order[k-1]].end {
-			return "", fmt.Errorf("edits %d and %d overlap; merge them into one edit", order[k-1]+1, order[k]+1)
+			return "", fmt.Errorf("edits %d and %d overlap; merge them into one edit", spans[order[k-1]].edit+1, spans[order[k]].edit+1)
 		}
 	}
 	var out strings.Builder
@@ -261,7 +311,7 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 		start := match.start + sort.SearchInts(crlfOffsets, match.start)
 		end := match.end + sort.SearchInts(crlfOffsets, match.end)
 		out.WriteString(orig[last:start])
-		replacement := *a.Edits[i].New
+		replacement := *a.Edits[match.edit].New
 		if len(crlfOffsets) != 0 {
 			replacement = strings.ReplaceAll(replacement, "\r\n", "\n")
 			if replacement == text[match.start:match.end] {
@@ -278,6 +328,16 @@ func (f *Files) Edit(ctx context.Context, raw json.RawMessage) (string, error) {
 	diff := unifiedDiff(a.Path, orig, result)
 	if err := f.commitFile(ctx, target, prior, []byte(result)); err != nil {
 		return "", err
+	}
+	if a.Format == "json" {
+		raw, err := json.Marshal(struct {
+			Path         string `json:"path"`
+			Changed      bool   `json:"changed"`
+			Replacements int    `json:"replacements"`
+			SHA256       string `json:"sha256"`
+			Diff         string `json:"diff"`
+		}{a.Path, orig != result, len(spans), fmt.Sprintf("%x", sha256.Sum256([]byte(result))), diff})
+		return string(raw), err
 	}
 	if diff == "" {
 		return fmt.Sprintf("edited %s (no change)", a.Path), nil
@@ -332,8 +392,10 @@ func countMatches(text, match string) int {
 // Write creates or replaces one file, creating missing parent directories.
 func (f *Files) Write(ctx context.Context, raw json.RawMessage) (string, error) {
 	var a struct {
-		Path    string `json:"path"`
-		Content string `json:"content"`
+		Path     string  `json:"path"`
+		Content  string  `json:"content"`
+		Expected *string `json:"expected_sha256"`
+		Format   string  `json:"format"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return "", fmt.Errorf("write arguments: %v", err)
@@ -343,12 +405,27 @@ func (f *Files) Write(ctx context.Context, raw json.RawMessage) (string, error) 
 		return "", err
 	}
 	defer target.close()
-	prior, _, err := target.inspect(false, protection)
+	prior, data, err := target.inspect(a.Expected != nil, protection)
 	if err != nil {
+		return "", err
+	}
+	if a.Format != "" && a.Format != "text" && a.Format != "json" {
+		return "", errors.New("format must be text or json")
+	}
+	if err := checkExpectedHash(a.Expected, data, prior.info != nil); err != nil {
 		return "", err
 	}
 	if err := f.commitFile(ctx, target, prior, []byte(a.Content)); err != nil {
 		return "", err
+	}
+	if a.Format == "json" {
+		raw, err := json.Marshal(struct {
+			Path    string `json:"path"`
+			Created bool   `json:"created"`
+			Bytes   int    `json:"bytes"`
+			SHA256  string `json:"sha256"`
+		}{a.Path, prior.info == nil, len(a.Content), fmt.Sprintf("%x", sha256.Sum256([]byte(a.Content)))})
+		return string(raw), err
 	}
 	verb := "created"
 	if prior.info != nil {

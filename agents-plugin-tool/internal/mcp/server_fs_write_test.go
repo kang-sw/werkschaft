@@ -486,3 +486,23 @@ func TestModelFileWriteRechecksPostureAfterOperatorGrant(t *testing.T) {
 		})
 	}
 }
+
+func TestFSEditJSONPassthrough(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, root, "file", "old")
+	s := NewServerWithOptions(ServerOptions{
+		Root: root, Version: "test", Env: []string{}, Conversation: "bound", ExecCutover: wsagent.BackendWerk,
+		FileWrites: &FileWriteSession{Root: root, Authority: wsfs.AuthorityFull, Record: func(context.Context, FileWriteCall) error { return nil }},
+	})
+	text, failed := rawCorrelatedToolCall(t, s, "fs.edit", "edit-json", map[string]any{"path": "file", "format": "json", "edits": []map[string]string{{"oldText": "old", "newText": "new"}}})
+	var got struct {
+		Path         string
+		Changed      bool
+		Replacements int
+		SHA256       string
+		Diff         string
+	}
+	if failed || json.Unmarshal([]byte(text), &got) != nil || got.Path != "file" || !got.Changed || got.Replacements != 1 || len(got.SHA256) != 64 || !strings.Contains(got.Diff, "+new") {
+		t.Fatalf("%v %s", failed, text)
+	}
+}

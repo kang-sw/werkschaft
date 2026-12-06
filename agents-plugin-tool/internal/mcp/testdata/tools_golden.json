@@ -957,6 +957,10 @@
               "oldText": {
                 "description": "Text to replace, occurring exactly once in the original file.",
                 "type": "string"
+              },
+              "replace_all": {
+                "description": "Replace every non-overlapping occurrence; at least one is required. Defaults to false (exactly one match).",
+                "type": "boolean"
               }
             },
             "required": [
@@ -967,6 +971,18 @@
           },
           "minItems": 1,
           "type": "array"
+        },
+        "expected_sha256": {
+          "description": "Expected SHA-256 of the existing full file bytes (case-insensitive hex); a missing target or mismatch fails with conflict and writes nothing.",
+          "type": "string"
+        },
+        "format": {
+          "description": "Defaults to text. format: \"json\" returns a JSON object string { path, changed, replacements, sha256, diff }.",
+          "enum": [
+            "text",
+            "json"
+          ],
+          "type": "string"
         },
         "path": {
           "description": "File to edit, absolute or relative to your working directory.",
@@ -987,6 +1003,18 @@
       "properties": {
         "content": {
           "description": "Complete file contents.",
+          "type": "string"
+        },
+        "expected_sha256": {
+          "description": "Expected SHA-256 of the existing full file bytes (case-insensitive hex); a missing target or mismatch fails with conflict and writes nothing.",
+          "type": "string"
+        },
+        "format": {
+          "description": "Defaults to text. format: \"json\" returns a JSON object string { path, created, bytes, sha256 }.",
+          "enum": [
+            "text",
+            "json"
+          ],
           "type": "string"
         },
         "path": {

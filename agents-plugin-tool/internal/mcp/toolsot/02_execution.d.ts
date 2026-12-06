@@ -335,7 +335,19 @@ declare namespace ws {
          * Replacement text.
          */
         newText: string;
+        /**
+         * Replace every non-overlapping occurrence; at least one is required. Defaults to false (exactly one match).
+         */
+        replace_all?: boolean;
       }>;
+      /**
+       * Expected SHA-256 of the existing full file bytes (case-insensitive hex); a missing target or mismatch fails with conflict and writes nothing.
+       */
+      expected_sha256?: string;
+      /**
+       * Defaults to text. format: "json" returns a JSON object string { path, changed, replacements, sha256, diff }.
+       */
+      format?: "text" | "json";
     }): string;
   }
 }
@@ -356,6 +368,14 @@ declare namespace ws {
        * Complete file contents.
        */
       content: string;
+      /**
+       * Expected SHA-256 of the existing full file bytes (case-insensitive hex); a missing target or mismatch fails with conflict and writes nothing.
+       */
+      expected_sha256?: string;
+      /**
+       * Defaults to text. format: "json" returns a JSON object string { path, created, bytes, sha256 }.
+       */
+      format?: "text" | "json";
     }): string;
   }
 }
