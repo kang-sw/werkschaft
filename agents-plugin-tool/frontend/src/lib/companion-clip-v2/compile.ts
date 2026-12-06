@@ -42,7 +42,7 @@ export type Cue = CueOptions & (
   | { kind: "hips"; position: ValueProgram; relative: boolean }
   | { kind: "ik"; effector: Effector; target: ValueProgram | "pin"; pole?: ValueProgram; split?: ValueProgram; tip: Tip; solver: Solver; avoid: boolean }
   | { kind: "ik_off"; effector: Effector }
-  | { kind: "prop"; name: string; placement: Placement; show?: boolean }
+  | { kind: "prop"; name: string; placement: Placement; authoredTransform?: boolean; show?: boolean }
   | { kind: "look"; target: Look }
   | { kind: "expr"; name: string; amount: ValueProgram }
   | { kind: "reflex"; channel: Reflex; state: ReflexState }
@@ -243,7 +243,9 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
           anchors = uses(cue, placement.point);
         }
         insert(`prop:${name}`, {
-          ...anchors, kind: "prop", name, placement, show: options.show as boolean | undefined,
+          ...anchors, kind: "prop", name, placement,
+          authoredTransform: form === "attach" && ["pos", "rot", "rot_of", "offset", "aim", "arc", "via"].some(key => Object.hasOwn(options, key)),
+          show: options.show as boolean | undefined,
         });
         break;
       }

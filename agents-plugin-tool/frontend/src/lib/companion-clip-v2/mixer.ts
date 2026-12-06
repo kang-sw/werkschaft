@@ -140,7 +140,7 @@ function stageChannel(
       if (!target || sample.visible && !owners) target = sample;
       else if (sample.visible) {
         const u = sample.weight / (weight + sample.weight);
-        target = { ...sample, transform: {
+        target = { ...sample, authoredTransform: !!(target.authoredTransform || sample.authoredTransform), transform: {
           position: mixVec(target.transform.position, sample.transform.position, u),
           rotation: slerp(target.transform.rotation, sample.transform.rotation, u),
         } };
@@ -334,7 +334,7 @@ export function createMixer(host: MixerHost) {
       for (const [name, target] of activeProps) {
         if (props.has(name)) continue;
         if (host.releaseProp) host.releaseProp(name);
-        else host.prop?.({ ...target, visible: false }, 0, 0);
+        else host.prop?.({ ...target, authoredTransform: false, visible: false }, 0, 0);
         activeProps.delete(name);
       }
       const amounts = legacyExpressions;
