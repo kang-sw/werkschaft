@@ -13,7 +13,8 @@ events. Deploy behind HTTPS/WSS for remote use.
 
 | Field | Meaning |
 |---|---|
-| HostToken | Required shared deployment secret authorizing host operations |
+| HostToken | Legacy shared deployment secret authorizing host operations; required unless AccountBootstrapToken is set |
+| AccountBootstrapToken | One-time secret that may claim an empty account directory (v2); optional |
 | Store | Exclusive server-owned Store; nil creates a MemoryStore |
 | Now | Concurrent-safe protocol clock; nil uses time.Now |
 | MaxEnvelopeBytes | Decoded ciphertext limit; zero defaults to 65,536, valid range 1..65,536 |
@@ -210,6 +211,274 @@ Additional tests gate persistence/replay boundaries to force both race orderings
 exercise concurrent allocation/dedupe, reject failed SQLite writes without cache
 publication, and join concurrent Close calls.
 
+# ws-remote-relay/v2 (account directory)
+
+v2 is additive. Every v1 route, frame and vector above is unchanged. A relay
+that implements v2 hosts one account directory beside its per-host relay
+objects. The directory holds the account roster, per-host token hashes,
+pending host enrollments, opaque slot grants and replay nonces. The relay is
+untrusted for authenticity: it checks signatures only to gate authorization,
+and every client re-verifies the roster against its pinned root key. Relay
+code redeploys cannot change any credential, because credentials live in
+storage and not in deployment secrets.
+
+## Capability gate
+
+`GET /v1/health` keeps `status` and `protocol` and adds:
+
+```json
+{"status":"ok","protocol":"ws-remote-relay/v1","protocols":["ws-remote-relay/v1","ws-remote-relay/v2"],"relay_version":2,"account_claimed":false}
+```
+
+`relay_version` is an integer that increases with each relay code release. A
+client uses `/v1/account/*` only when `protocols` contains
+`ws-remote-relay/v2`.
+
+## Encodings
+
+- Keys and signatures: unpadded base64url. Ed25519 and X25519 public keys are
+  32 bytes; Ed25519 signatures are 64 bytes. Decoders reject padding,
+  non-canonical encodings and wrong lengths.
+- Hashes: lowercase hexadecimal SHA-256 (64 characters). `token_hash` is the
+  SHA-256 of the host token's UTF-8 bytes, the same construction as
+  `slot_token_hash`. Uppercase input is refused in signed records.
+- Canonical JSON: compact (no whitespace), members in exactly the order listed
+  below for that object, integers as decimal digits without sign, leading
+  zeros or exponent (range 0..2^53-1), booleans as `true`/`false`, strings as
+  UTF-8 with only `"` and `\` escaped (as `\"` and `\\`). Every string in a
+  canonical object must be valid UTF-8 and must not contain U+0000..U+001F,
+  U+007F, U+2028 or U+2029. Under that restriction Go's `json.Encoder` with
+  `SetEscapeHTML(false)` and JavaScript's `JSON.stringify` on an object built
+  in member order produce identical bytes. Records with unknown, missing or
+  wrongly typed members are refused. Wire member order is irrelevant: the
+  verifier rebuilds canonical bytes from the parsed members.
+- `account_id`: lowercase hex of the first 16 bytes of SHA-256 of the Account
+  Root Ed25519 public key (32 characters).
+- `device_id`: `dev-` followed by the first 16 hex characters of SHA-256 of
+  the device's Ed25519 public key. A device certificate's `subject_id` must
+  equal this derivation.
+- Account slot ID for a device: `acct-` followed by the first 16 hex
+  characters of SHA-256 of the device's Ed25519 public key.
+- Labels: 1..128 UTF-8 bytes.
+
+## Records
+
+A signed record travels as `{"record":{...},"sig":"<base64url>"}`. The
+signature is Ed25519 over the UTF-8 bytes `ws-remote-account-v1/record\n`
+followed by the record's canonical bytes. `record_id` is the hex SHA-256 of
+the canonical record bytes alone (no prefix, no signature), so a second valid
+signature over the same record is the same record.
+
+`issuer` is `root:<base64url root public key>` for the Account Root Key, or
+`cert:<record_id>` naming the issuer's certificate record. The signing key is
+the root key or that certificate's `ed25519_pub`. A certificate whose
+`ed25519_pub` equals the root key is malformed.
+
+Certificate, members in order:
+
+| Member | Value |
+|---|---|
+| v | 1 |
+| type | `"cert"` |
+| account_id | account ID |
+| kind | `"host"` or `"device"` |
+| subject_id | host: host ID (`[a-z0-9_-]{8,64}`); device: derived `device_id` |
+| label | host or device label |
+| x25519_pub | subject X25519 public key |
+| ed25519_pub | subject Ed25519 public key (the subject's ApproverKey when approver) |
+| approver | boolean; true lets the subject certify, revoke and resume |
+| token_hash | host: host token hash; device: `""` |
+| issuer | issuer reference |
+
+Revocation, members in order: `v` (1), `type` (`"revoke"`), `account_id`,
+`subject_ed25519_pub`, `mode` (`"retire"` or `"compromised"`),
+`since_log_seq` (integer; must be 0 for `retire`), `issuer`.
+
+Enrollment (unsigned; its canonical bytes feed the enrollment ID and SAS),
+members in order: `v` (1), `type` (`"enroll"`), `account_id`, `host_id`,
+`host_label`, `x25519_pub`, `ed25519_pub`, `token_hash`. `enrollment_id` is
+the hex SHA-256 of these canonical bytes. The 6-digit SAS is the first four
+bytes of that SHA-256 read as a big-endian unsigned integer, modulo
+1,000,000, zero-padded to six digits. Both sides compute it locally; the relay
+never returns a SAS.
+
+## Roster log
+
+The roster is an append-only, hash-chained log. Wire entry:
+`{"seq":N,"prev_hash":"<hex>","record":{...},"sig":"<base64url>"}`. Seq starts
+at 1. The entry hash is the hex SHA-256 of canonical
+`{"seq":N,"prev_hash":"<hex>","record_id":"<hex>"}`. Entry 1 has a
+`prev_hash` of 64 zeros; every later entry's `prev_hash` is the previous entry
+hash. The head is `{"seq","hash"}` of the last entry; an empty log's head is
+seq 0 with the zero hash. Clients verify the chain on every sync and refuse a
+roster that does not extend their last verified head.
+
+Validity is a pure function of the pinned root key and the log; relay and
+clients apply the same rule from the shared vectors:
+
+- `rev_first(k)`: the lowest seq of a revocation whose subject is key k, or
+  infinity. `rev_since(k)`: the lowest `since_log_seq` among `compromised`
+  revocations of k, or infinity. Accepted revocations are permanent.
+- `issuer_ok(e)` for an entry e at seq s: issuer `root:R` holds when R is the
+  pinned root key. Issuer `cert:X` holds when X is a certificate entry with
+  seq below s, X has `approver: true`, `chain_ok(X)` holds, and for
+  X's key k: s < `rev_first(k)` and s ≤ `rev_since(k)`.
+- `chain_ok(c)` for a certificate c is `issuer_ok(c)`.
+- `valid(c)` is `chain_ok(c)` and c's `ed25519_pub` has no revocation.
+- A subject (its Ed25519 key) is active when it has at least one valid
+  certificate. Its label, X25519 key and token hash come from its valid
+  certificate with the highest seq; it is an approver when any valid
+  certificate says so. A host subject with certificates, none valid, and an
+  unrevoked key is inactive: its token hash stays in its certificates but
+  authorizes nothing until a later valid certificate reactivates it.
+
+Consequences: `retire` invalidates only the subject; certificates it appended
+earlier stay valid. `compromised` also invalidates every certificate the key
+appended after `since_log_seq`, transitively through what those certify. The
+rule applies per issuer link, so a certificate issued by a still-valid
+subject after another key's revocation is unaffected by that key. Ordering is
+always the log seq, never a claimed time.
+
+## Account endpoints
+
+Account routes are absolute paths under `/v1/account/`. JSON body, response,
+`Cache-Control` and error conventions follow v1.
+
+Host token authentication on an account route: the bearer's token hash equals
+the token hash of an active host subject; the request is then authenticated
+as that host. A legacy HOST_TOKEN never authenticates an account route.
+
+Device-signed requests carry four headers: `X-WS-Device` (device ID),
+`X-WS-Timestamp` (decimal Unix seconds), `X-WS-Nonce` (base64url, 16..64
+characters of `[A-Za-z0-9_-]`) and `X-WS-Signature`. The signature is Ed25519
+by the device's active certificate key over `ws-remote-account-v1/request\n`
+followed by canonical
+`{"method":"GET","path":"<path and query as sent>","body_sha256":"<hex>","ts":N,"nonce":"..."}`
+(`body_sha256` of the exact body bytes; empty body for GET). The relay checks,
+in order: the device is active and the signature verifies (else 401
+`unauthorized`); `ts` lies within ±120 s of the relay clock (else 401
+`stale_request`); the nonce was not accepted for that device within the last
+300 s (else 401 `replayed_request`). Only a successful request records its
+nonce; nonces older than 300 s are pruned.
+
+| Method / path | Auth | Request / response |
+|---|---|---|
+| POST /v1/account/bootstrap | Bearer ACCOUNT_BOOTSTRAP_TOKEN | Body `{"root_pub","host_cert":{"record","sig"}}`; 201 `{"account_id","record_id","seq":1,"head":{"seq","hash"}}` |
+| POST /v1/account/enroll | None, rate limited | Body `{"account_id","host_id","host_label","x25519_pub","ed25519_pub","token_hash"}`; 202 `{"enrollment_id","expires_at"}` |
+| GET /v1/account/enrollments | Host token or device-signed | 200 `{"enrollments":[{"enrollment_id","expires_at","host_id","host_label","x25519_pub","ed25519_pub","token_hash"}]}` sorted by enrollment ID, unexpired only |
+| POST /v1/account/certs | Signature only | Body signed certificate; 201 new or 200 already present: `{"record_id","seq","head":{"seq","hash"}}` |
+| POST /v1/account/revocations | Signature only | Body signed revocation; 201 new or 200 already present: `{"record_id","seq","head":{"seq","hash"}}` |
+| GET /v1/account/roster?after_seq=N | Host token or device-signed | 200 `{"account_id","root_pub","head":{"seq","hash"},"entries":[...]}` with entries of seq > N ascending; default N is 0 |
+| POST /v1/account/grants | Host token | Body `{"grant_id","host_id","device_id","slot_id","nonce","sealed"}`; 201 `{"status":"stored"}` |
+| GET /v1/account/grants | Device-signed | 200 `{"grants":[...]}`: only the caller's grants, sorted by host ID |
+| POST /v1/hosts/{hostId}/slots/import | Host route auth | Body `{"slot_id","slot_token_hash"}`; 201 `{"status":"imported"}` |
+
+Bootstrap checks, in order: bootstrap bucket (429 `rate_limited`); no
+bootstrap token configured (503 `unconfigured`); bearer mismatch (401
+`unauthorized`); directory already claimed (409 `already_claimed`); malformed
+body or a certificate that is not a host certificate issued by
+`root:<root_pub>` (400 `invalid_record`); certificate `account_id` not derived
+from `root_pub` (409 `account_mismatch`); bad signature (403
+`invalid_signature`). Success pins the root key, appends the certificate as
+seq 1 and activates that host's token hash. A claimed directory never accepts
+the bootstrap token again.
+
+Enroll checks, in order: enroll bucket (429 `rate_limited`); unclaimed
+directory (409 `unclaimed`); malformed body (400 `invalid_record`); wrong
+`account_id` (409 `account_mismatch`); revoked key (409 `revoked_subject`);
+host ID bound to another unrevoked key (409 `subject_conflict`); more than 128
+unexpired pending enrollments (429 `rate_limited`). A pending enrollment
+expires 10 minutes after creation. Re-posting identical unexpired fields
+returns the same ID and original expiry. Accepting a certificate for that
+host ID and key removes its pending enrollments.
+
+Certificate and revocation posts need no bearer; any presented bearer is
+ignored. Checks, in order: unclaimed (409 `unclaimed`); malformed record (400
+`invalid_record`); wrong account (409 `account_mismatch`); unknown issuer
+certificate (403 `unknown_issuer`); bad signature by the issuer key (403
+`invalid_signature`); a record ID already in the log returns 200 with its
+original seq and the current head and changes nothing; issuer authority
+evaluated as if appended at head seq + 1 (403 `issuer_invalid`). For a
+certificate: revoked subject key (409 `revoked_subject`); key already
+certified under another kind or subject ID, or subject ID held by another
+unrevoked key (409 `subject_conflict`). For a revocation: key never certified
+(404 `unknown_subject`); `since_log_seq` above the current head seq (400
+`invalid_record`). Then the record is appended and its effects applied before
+the response.
+
+Effects after every append are computed from the change in active subjects:
+
+- A host becoming active, or changing token hash, makes that token hash
+  authorize only that host ID. A host becoming inactive or revoked closes its
+  host sockets with 4001; its hash no longer authorizes. A revoked host also
+  loses every slot of its relay object (device sockets close with 4001,
+  queues purged, watermarks kept).
+- A device becoming inactive or revoked loses its account slot on every host
+  of the account (device socket 4001, queues purged) and its grants.
+
+Grant post checks: host token (401); `host_id` differs from the authenticated
+host (403 `host_mismatch`); malformed (400 `invalid_body`: `grant_id` and
+`slot_id` match the v1 ID pattern, `nonce` is 16 base64url bytes, `sealed` is
+base64url of at most 8 KiB); `device_id` not an active device (404
+`unknown_device`). A grant replaces any earlier grant for the same host and
+device. The relay never interprets `sealed`.
+
+Slot import registers `{slot_id, slot_token_hash}` exactly like a pairing
+approval but without a pairing record: 400 `invalid_body`, 409 `slot_exists`
+for an active slot ID. Re-issue is DELETE then import.
+
+## Host route authentication in v2
+
+Every host-authenticated v1 route and `/ws/host` accept either the legacy
+HOST_TOKEN (when configured) or a token whose hash is the active token hash of
+that route's host ID, compared in constant time. A per-host token never
+authorizes another host ID. 503 `unconfigured` is returned only when no legacy
+HOST_TOKEN is configured and the host ID has no certificate with an unrevoked
+key; otherwise a mismatch is 401 `unauthorized`. Tokens and hashes are never
+logged, echoed in errors or attached to hibernating sockets.
+
+## Rate limits and CORS
+
+Bootstrap and enroll each use one account-wide token bucket of 10 tokens
+refilling at 10 per minute, consumed by every attempt. Account routes used by
+browsers (`enrollments`, `roster`, `certs`, `revocations`, `grants`) answer
+OPTIONS preflight and carry the v1 CORS headers;
+`Access-Control-Allow-Headers` is
+`Content-Type, Authorization, X-WS-Device, X-WS-Timestamp, X-WS-Nonce, X-WS-Signature`
+on every CORS response.
+
+## Persistence
+
+The root pin, roster log, pending enrollments, grants and recorded nonces
+survive SQLite reopen and Durable Object eviction. Effects are applied in the
+same commit as the append or are re-derivable from the log on load; a crash
+never leaves a token authorizing a subject that the log makes inactive.
+
+## Shared executable vectors (version 2)
+
+`testdata/protocol_vectors_v2.json` uses the version 1 runner semantics with
+these additive fields:
+
+- File and case `config`: `{"host_token": string|null,
+  "account_bootstrap_token": string|null}`; a case value overrides the file
+  value, null means not configured.
+- File `keys`: name to 64-hex 32-byte seed. A seed is an Ed25519 private key
+  seed and, separately, an X25519 private scalar (RFC 7748 clamping).
+- `http` steps accept `headers` (object of strings).
+- Constructors, expanded after `${...}` interpolation, innermost first:
+  `{"$ed25519_pub":"name"}`, `{"$x25519_pub":"name"}`,
+  `{"$account_id":"name"}` (root key name), `{"$device_id":"name"}`,
+  `{"$sha256":"text"}` (hex of UTF-8 bytes),
+  `{"$record_id":{record}}`, `{"$sign":{"key":"name","record":{record}}}`
+  (expands to the signed wire form), and
+  `{"$device_auth":{"key":"name","method":"GET","path":"...","ts":N,"nonce":"..."}}`
+  (expands to the four device headers with an empty body).
+
+The cross-runtime record vectors in
+`internal/wsremoteaccount/testdata/account_vectors.json` pin canonical bytes,
+record IDs, signatures, entry hashes, SAS values and validity outcomes for Go,
+the Cloudflare template and the browser client.
+
 ## CLI
 
 Build/run `go build -o /tmp/ws-remote-relay ./cmd/ws-remote-relay` from the Go
@@ -218,7 +487,8 @@ module directory. Configure:
 | Environment | Flag | Default |
 |---|---|---|
 | LISTEN_ADDR | -listen | :8080 |
-| HOST_TOKEN | -host-token | Required; prefer environment to command-line exposure |
+| HOST_TOKEN | -host-token | Required unless an account bootstrap token is set; prefer environment to command-line exposure |
+| ACCOUNT_BOOTSTRAP_TOKEN | -account-bootstrap-token | Optional; enables claiming the v2 account directory |
 | DB_PATH | -db | relay.sqlite |
 | MAX_ENVELOPE_BYTES | -max-envelope-bytes | 65536 |
 
