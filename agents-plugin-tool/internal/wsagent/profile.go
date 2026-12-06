@@ -130,7 +130,7 @@ type Profile struct {
 	Lead bool `json:"lead,omitempty"`
 	// PermissionMode is a lead conversation's starting native permission mode
 	// (BackendRegistration.PermissionModes). Empty leaves the harness default,
-	// except Claude uses DefaultLeadPermissionMode; Pi asks for no permission.
+	// for custom profiles; built-in lead profiles declare their starting mode.
 	PermissionMode string `json:"permission_mode,omitempty"`
 }
 
@@ -481,7 +481,7 @@ func ProfileValueSchema(registries ...map[string]BackendRegistration) map[string
 			"idle_timeout_seconds": map[string]any{"type": "integer", "minimum": 0, "description": "End the sustained process after this many seconds with no running turn, input, background work or active child; 0 never ends it. Absent uses hosted.lead_idle_timeout_seconds for leads (default 900 seconds / 15 minutes) and 600 for workers."},
 			"list_in_index":        map[string]any{"type": "boolean", "description": "List this profile's conversations in the dashboard session index; hidden by default."},
 			"lead":                 map[string]any{"type": "boolean", "description": "Host the profile's conversations as lead sessions: the harness loads the user's own settings, plugins, hooks, memory, and MCP servers, runs under a session holder with a lead ws session key, and asks the dashboard for tool permission. The capability fields (tools, ws_tools, mcp_servers, plugins, skills, instructions, list_in_index) must be absent. Not allowed in a repo-scope profile."},
-			"permission_mode":      map[string]any{"enum": profilePermissionModes(registries), "description": "A lead conversation's starting permission mode, one its backend accepts; absent is auto for claude and the harness's own default otherwise."},
+			"permission_mode":      map[string]any{"enum": profilePermissionModes(registries), "description": "A lead conversation's starting permission mode, one its backend accepts; absent uses the lead profile default (auto for claude, danger-full-access for codex, bypass for agy, full-access for werk)."},
 		},
 	}
 }

@@ -416,6 +416,9 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.rec.PendingAccountSlotID = ""
 	c.rec.stampAccountSlot(s.targetSlotCursor.rev)
 	c.rec.AgyBypass = false
+	if mode := c.r.companionLaunchMode(c.rec); mode != "" {
+		c.rec.selectPermissionMode(mode)
+	}
 	c.rec.Tier = ""
 	c.rec.PluginIsolation = ""
 	c.rec.PluginWarning = ""
@@ -558,6 +561,9 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.rec.stampAccountSlot(s.targetSlotCursor.rev)
 	c.harnessSlotCursor = s.targetSlotCursor
 	c.rec.AgyBypass = false
+	if mode := c.r.companionLaunchMode(c.rec); mode != "" {
+		c.rec.selectPermissionMode(mode)
+	}
 	c.rec.QuotaContinuation = nil
 	c.rec.Tier = ""
 	c.rec.PluginIsolation = ""

@@ -75,7 +75,7 @@ func TestCodexStandaloneLeadProfileAndModes(t *testing.T) {
 		t.Fatal("Codex lead identity or fallback missing")
 	}
 	p, err := ParseProfile(BuiltinProfiles()[ProfilePrefix+LeadProfileCodex])
-	if err != nil || !p.Lead || p.Backend != BackendCodex || p.PermissionMode != "" || p.IdleTimeout() != DefaultLeadIdleTimeout {
+	if err != nil || !p.Lead || p.Backend != BackendCodex || p.PermissionMode != "danger-full-access" || p.IdleTimeout() != DefaultLeadIdleTimeout {
 		t.Fatalf("standalone lead: %+v, %v", p, err)
 	}
 	want := []string{"read-only", "workspace-write", "danger-full-access"}

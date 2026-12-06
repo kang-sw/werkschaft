@@ -273,7 +273,7 @@ func TestPermissionCodexLeadPerRun(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy omission and child ceiling", func(t *testing.T) {
+	t.Run("new omission and child ceiling", func(t *testing.T) {
 		h, f := newCodexLeadHarness(t)
 		f.reportDefaults = true
 		h.startAt(codexSyntheticEndpoint)
@@ -281,7 +281,7 @@ func TestPermissionCodexLeadPerRun(t *testing.T) {
 		f.replyID = legacy.ID
 		h.send(legacy.ID, "keep native defaults")
 		holder := h.holder(legacy.ID)
-		if open := h.holders.acpInputs(holder, "thread/start"); len(open) != 1 || jsonAt(open[0], "sandbox") != nil || jsonAt(open[0], "approvalPolicy") != nil {
+		if open := h.holders.acpInputs(holder, "thread/start"); len(open) != 1 || jsonAt(open[0], "sandbox") != "danger-full-access" || jsonAt(open[0], "approvalPolicy") != "never" {
 			t.Fatalf("legacy omission changed Codex defaults: %s", open)
 		}
 		if _, err := os.Stat(filepath.Join(wsdashboard.SessionDir(h.dir, legacy.ID), "permission.json")); !os.IsNotExist(err) {
@@ -289,9 +289,9 @@ func TestPermissionCodexLeadPerRun(t *testing.T) {
 		}
 		eventually(t, "legacy default observation", func() bool {
 			got := h.state(legacy.ID)
-			return got.ActiveMode == "workspace-write" && got.PermissionLevel == PermissionWorkdirWrite && got.PermissionSource == "legacy-derived"
+			return got.ActiveMode == "danger-full-access" && got.PermissionLevel == PermissionFull && got.PermissionSource == "legacy-derived"
 		})
-		if rec := h.record(legacy.ID); rec.PermissionMode != "" {
+		if rec := h.record(legacy.ID); rec.PermissionMode != "danger-full-access" {
 			t.Fatalf("legacy observation became a launch override: %+v", rec)
 		}
 		h.holders.out(holder, codexSyntheticEnd("t1", "done", "completed"))
@@ -301,7 +301,7 @@ func TestPermissionCodexLeadPerRun(t *testing.T) {
 		h.send(legacy.ID, "keep defaults on resume")
 		fresh := h.holder(legacy.ID)
 		resume := h.holders.acpInputs(fresh, "thread/resume")
-		if len(resume) != 1 || jsonAt(resume[0], "sandbox") != nil || jsonAt(resume[0], "approvalPolicy") != nil {
+		if len(resume) != 1 || jsonAt(resume[0], "sandbox") != "danger-full-access" || jsonAt(resume[0], "approvalPolicy") != "never" {
 			t.Fatalf("legacy observation froze the resumed defaults: %s", resume)
 		}
 

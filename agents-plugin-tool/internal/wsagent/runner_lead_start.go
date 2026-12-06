@@ -22,6 +22,16 @@ import (
 // reads it early waits rather than misreading an older PID.
 func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	c.sessionConfirmed, c.resumeInputs = false, nil
+	if mode := c.r.companionLaunchMode(rec); mode != "" {
+		// A held process cannot consume corrected launch flags. As with Studio,
+		// refuse an unsafe holder rather than attaching with widened authority.
+		if attach && (rec.PermissionMode != mode || rec.AgyBypass) {
+			return fmt.Errorf("companion holder has an unsafe permission mode; close and reopen the companion")
+		}
+		rec.PermissionMode, rec.AgyBypass = mode, false
+		c.update(func(r *Record) { r.PermissionMode, r.AgyBypass = mode, false })
+	}
+
 	if rec.CompanionRole == companionRoleRigStudio {
 		mode, err := c.r.RigStudioPermissionMode(rec.Backend)
 		if err != nil {
@@ -332,6 +342,13 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	}
 	if !attach {
 		c.permissionNudge(level, false, "")
+	}
+
+	launchRec := rec
+	launchRec.PermissionMode = spec.Lead.PermissionMode
+	if mode := c.r.companionLaunchMode(launchRec); mode != "" {
+		spec.Lead.PermissionMode = mode
+		spec.PermissionLevel = c.r.permissionPolicy(rec.Backend).legacyLevel(mode)
 	}
 	if rec.CompanionRole == companionRoleRigStudio {
 		// Studio policy wins over explicit selections and exec-cutover preferences.

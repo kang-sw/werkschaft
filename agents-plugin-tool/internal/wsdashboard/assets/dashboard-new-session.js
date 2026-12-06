@@ -64,8 +64,9 @@
       return v && typeof v === "object" && !Array.isArray(v) ? v : {};
     }
     function defaultMode(k) {
-      var modes = leadModes(k);
-      return k === "claude" && modes.indexOf("auto") >= 0 ? "auto" : modes[0] || "";
+      var modes = leadModes(k), h = supHarness(k) || {};
+      var preferred = h.default_permission_mode || { claude: "auto", codex: "danger-full-access", agy: "bypass", werk: "full-access" }[k];
+      return modes.indexOf(preferred) >= 0 ? preferred : modes[0] || "";
     }
     function setValues(k, v) {
       var modes = leadModes(k);

@@ -58,7 +58,7 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 	b.openAIWindows = new(atomic.Pointer[map[string]int64])
 	b.localWindows = newLocalWindowCache()
 	b.efforts = newWerkEffortCache()
-	lead := leadBuiltinProfile(LeadProfileWerk, BackendWerk, "")
+	lead := leadBuiltinProfile(LeadProfileWerk, BackendWerk, werkModeFullAccess)
 	worker := agentWorkerBuiltinProfile(BackendWerk, nil)
 	worker.Definition.WSTools = append(slices.Clone(worker.Definition.WSTools), "fs.edit", "fs.write", "web.fetch", "web.research")
 	return BackendWerk, BackendRegistration{

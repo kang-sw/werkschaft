@@ -123,8 +123,8 @@ func TestBuiltinLeadProfilesResolve(t *testing.T) {
 		t.Fatal("LeadProfileFor should name no profile for an unknown harness")
 	}
 	claude, codex := builtinProfile(t, LeadProfileClaude), builtinProfile(t, LeadProfileCodex)
-	if claude.PermissionMode != DefaultLeadPermissionMode || codex.PermissionMode != "" {
-		t.Fatalf("permission modes = %q, %q; want the default for claude and none for codex", claude.PermissionMode, codex.PermissionMode)
+	if claude.PermissionMode != DefaultLeadPermissionMode || codex.PermissionMode != "danger-full-access" {
+		t.Fatalf("permission modes = %q, %q; want the declared defaults for claude and codex", claude.PermissionMode, codex.PermissionMode)
 	}
 	// Both lead backends default to fifteen minutes before idle parking.
 	if claude.IdleTimeout() != DefaultLeadIdleTimeout || codex.IdleTimeout() != DefaultLeadIdleTimeout {
@@ -212,5 +212,26 @@ func TestSupportConversationComposesBuiltinText(t *testing.T) {
 	}
 	if spec.WSMCP == nil || !slices.Contains(spec.Profile.WSTools, "tracker.show") {
 		t.Fatalf("the support profile attaches ws-mcp with its ws tools: %+v", spec)
+	}
+}
+
+func TestLeadDefaultPermissionModes(t *testing.T) {
+	for name, want := range map[string]string{LeadProfileClaude: "auto", LeadProfileCodex: "danger-full-access", LeadProfileAgy: "bypass", LeadProfileWerk: "full-access", LeadProfilePiRPC: ""} {
+		if got := builtinProfile(t, name).PermissionMode; got != want {
+			t.Errorf("%s mode = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestCodexOmittedLeadModeOnlyDefaultsNewSessions(t *testing.T) {
+	for _, session := range []string{"", "saved"} {
+		sandbox, policy, err := codexStartMode(StartSpec{Lead: &LeadSpec{}, SessionID: session})
+		wantSandbox, wantPolicy := "danger-full-access", "never"
+		if session != "" {
+			wantSandbox, wantPolicy = "", ""
+		}
+		if err != nil || sandbox != wantSandbox || policy != wantPolicy {
+			t.Fatalf("session %q: %q %q %v", session, sandbox, policy, err)
+		}
 	}
 }

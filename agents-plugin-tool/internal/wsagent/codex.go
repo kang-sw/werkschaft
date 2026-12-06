@@ -71,7 +71,7 @@ func (b CodexBackend) registration() (string, BackendRegistration) {
 		},
 		Profiles: []BuiltinProfileRegistration{
 			agentWorkerBuiltinProfile(BackendCodex, nil),
-			leadBuiltinProfile(LeadProfileCodex, BackendCodex, ""),
+			leadBuiltinProfile(LeadProfileCodex, BackendCodex, "danger-full-access"),
 		},
 	}
 }
@@ -679,7 +679,7 @@ func codexWorkerMode(level PermissionLevel) (sandbox, policy string, err error) 
 
 // codexStartMode is the sandbox and approval policy a start opens with: a
 // lead's transient common selection or native permission mode, and a worker's
-// authority. A lead with neither keeps Codex's own settings.
+// authority. A new lead with neither uses full access; resumed sessions keep native settings.
 func codexStartMode(spec StartSpec) (sandbox, policy string, err error) {
 	if spec.Lead == nil {
 		return codexWorkerMode(spec.PermissionLevel)
@@ -688,6 +688,9 @@ func codexStartMode(spec StartSpec) (sandbox, policy string, err error) {
 		return codexMode(codexPermissionPolicy().nativeMode(spec.PermissionLevel))
 	}
 	if spec.Lead.PermissionMode == "" {
+		if spec.SessionID == "" {
+			return codexMode("danger-full-access")
+		}
 		return "", "", nil
 	}
 	return codexMode(spec.Lead.PermissionMode)

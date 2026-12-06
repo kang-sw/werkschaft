@@ -45,4 +45,6 @@ func (AgyBackend) admitNativeMode(rec Record, mode string, user bool) error {
 	return nil
 }
 
-func agyPermissionPolicy() PermissionPolicy { return PermissionPolicy{RigStudioMode: "default"} }
+func agyPermissionPolicy() PermissionPolicy {
+	return PermissionPolicy{CompanionMode: "default", RigStudioMode: "default"}
+}
