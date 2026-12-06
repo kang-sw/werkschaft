@@ -13,7 +13,7 @@
   var d = document, ov = null, stage, content, pct, orig, btns = {};
   var st = { w: 0, h: 0, s: 1, x: 0, y: 0, fit: 1, min: .1, max: 8, svg: false };
   var opener = null, prevFocus = null, urls = [], token = 0, ptrs = {}, drag = null, pinch = null, lastMoved = false;
-  var diagramModal = null;
+  var diagramModal = null, remoteDiagram = null, remotePreview = null;
   function viewerClosed() { d.dispatchEvent(new Event("wbviewerclose")); }
 
   function diagramPost(modal, message) {
@@ -55,6 +55,15 @@
     viewerClosed();
   }
   function openDiagram(source, message) {
+    var broker = window.WsOverlayBroker;
+    if (broker) {
+      var handle = broker.openDiagram(source, message);
+      if (handle) {
+        remoteDiagram = { handle: handle, source: source, key: message.docKey, requestId: message.requestId };
+        source.contentWindow.postMessage({ wbDoc: "diagram-ack", requestId: message.requestId, docKey: message.docKey }, "*");
+        return;
+      }
+    }
     var snapshot = message.snapshot;
     if (!snapshot || !Number.isInteger(snapshot.diagramIndex) || snapshot.diagramIndex < 0 ||
         !Number.isInteger(message.requestId) || !source.hasAttribute("srcdoc") || !source.hasAttribute("sandbox")) return;
@@ -313,6 +322,16 @@
     var src = spec && safeImage(spec.src);
     if (!src) return false;
     var image = { src: src, alt: typeof spec.alt === "string" ? spec.alt.slice(0, 500) : "" };
+    if (window.WsOverlayBroker) {
+      remotePreview = window.WsOverlayBroker.request({ kind: "image", src: src, alt: image.alt }, {
+        fallback: function () { legacyImage(spec, image); },
+        closed: function () { if (spec.opener && spec.opener.isConnected) spec.opener.focus({ preventScroll: true }); }
+      });
+      return true;
+    }
+    return legacyImage(spec, image);
+  }
+  function legacyImage(spec, image) {
     if (window.parent && window.parent !== window) {
       if (pendingImage) clearTimeout(pendingImage.timer);
       var id = ++imageRequest;
@@ -411,7 +430,18 @@
     // The live page holds a board change that arrived meanwhile until now.
     if (wasOpen) viewerClosed();
   }
-  window.WsWhiteboardViewer = { open: requestImage, reset: function () { closeDiagram(false); close(false); }, close: function () { closeDiagram(); close(); } };
+  function resetBroker() {
+    if (remoteDiagram) { var handle = remoteDiagram.handle; remoteDiagram = null; handle.close(); }
+    if (remotePreview) { var preview = remotePreview; remotePreview = null; preview.close(); }
+  }
+  function requestSvg(spec) {
+    if (!window.WsOverlayBroker) { open(spec); return; }
+    remotePreview = window.WsOverlayBroker.request({ kind: "svg", svg: spec.svg }, {
+      closed: function () { if (spec.opener && spec.opener.isConnected) spec.opener.focus({ preventScroll: true }); },
+      fallback: function () { open(spec); }
+    });
+  }
+  window.WsWhiteboardViewer = { open: requestImage, local: function (spec) { open(spec); return true; }, reset: function () { resetBroker(); closeDiagram(false); close(false); }, close: function () { closeDiagram(); close(); } };
   if (typeof onSessionReset === "function") onSessionReset(window.WsWhiteboardViewer.reset);
 
   var IMG = ".md img, .doc-body img, .thumbs img, .bub img, .icapsule-pop-img";
@@ -449,7 +479,7 @@
     // Ahead of the click behavior of whatever holds the image: a link
     // follows, an option picks, a card confirms.
     e.preventDefault(); e.stopPropagation();
-    if (v.svg) open(v); else requestImage(v);
+    if (v.svg) requestSvg(v); else requestImage(v);
   }, true);
 
   window.addEventListener("message", function (e) {
@@ -469,6 +499,9 @@
     if (!f) return;
     if (m.wbDoc === "diagram-open") { openDiagram(f, m); return; }
     if (m.wbDoc === "diagram-cancel") {
+      if (remoteDiagram && remoteDiagram.source === f && remoteDiagram.key === m.docKey && remoteDiagram.requestId === m.requestId) {
+        var pending = remoteDiagram; remoteDiagram = null; pending.handle.close();
+      }
       if (diagramModal && diagramModal.source === f && diagramModal.key === m.docKey && diagramModal.requestId === m.requestId) closeDiagram(false);
       return;
     }
@@ -478,11 +511,14 @@
       requestImage({ src: s(m.src), alt: s(m.alt).slice(0, 500), href: /^https?:\/\//i.test(s(m.href)) ? s(m.href) : "", opener: f });
     } else if (m.kind === "svg") {
       if (!/^<svg[\s>]/.test(s(m.svg)) || s(m.svg).length > 30000000) return;
-      open({ svg: s(m.svg), opener: f });
+      requestSvg({ svg: s(m.svg), opener: f });
     }
   });
 
   d.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && window.WsOverlayBroker && window.WsOverlayBroker.closeTop()) {
+      e.preventDefault(); e.stopImmediatePropagation(); return;
+    }
     if (diagramModal) {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeDiagram(); }
       return;

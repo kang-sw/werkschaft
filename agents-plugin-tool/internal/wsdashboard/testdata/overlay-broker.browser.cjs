@@ -1,0 +1,141 @@
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const [base, updates] = process.argv.slice(2);
+const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+const viewport = { width: 1440, height: 960 };
+async function content(locator) { return (await locator.elementHandle()).contentFrame(); }
+async function whole(locator) {
+  assert.deepEqual(await locator.boundingBox(), { x: 0, y: 0, ...viewport });
+}
+(async () => {
+ const browser = await chromium.launch({ headless: true });
+ try {
+  for (const kind of ['studio', 'messenger', 'shell']) {
+   const tab = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+   tab.setDefaultTimeout(20000);
+   const errors = [], requests = [];
+   tab.on('pageerror', e => errors.push(e.message));
+   tab.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+   tab.on('requestfailed', r => { if (r.failure()?.errorText !== 'net::ERR_ABORTED') requests.push(r.url() + ': ' + r.failure()?.errorText); });
+   await tab.goto(base + (kind === 'studio' ? '/companion/studio' : kind === 'shell' ? '/s/livesession' : '/'));
+   await tab.waitForFunction(() => !!window.WsOverlayBroker && !!window.WsWhiteboardViewer);
+   let hostFrame;
+   if (kind === 'shell') hostFrame = tab.locator('iframe.sframe.on');
+   else {
+    // Use the actual host page/bundle. Mount a conversation as the production
+    // host controller does; the fixture has no hosted Brain/Studio agent.
+    await tab.evaluate(({ kind }) => {
+      const frame = document.createElement('iframe');
+      frame.id = 'broker-fixture-child';
+      frame.className = kind === 'studio' ? 'rsa-chat-frame' : 'ws-cm-frame';
+      Object.assign(frame.style, { position: 'fixed', left: '30px', top: '80px', width: '330px', height: '630px', zIndex: '100' });
+      frame.src = '/s/livesession?frame=1&compact=1';
+      document.body.append(frame); window.WsOverlayBroker.registerFrame(frame);
+    }, { kind });
+    hostFrame = tab.locator('#broker-fixture-child');
+   }
+   let session = await content(hostFrame);
+   await session.waitForURL(url => url.pathname === '/s/livesession');
+   try { await session.waitForFunction(() => !!window.WsOverlayBroker && !!window.WsCards, null, {polling: 100}); }
+   catch (e) { console.error('INIT', kind, session.url(), errors, await session.locator('body').innerText()); throw e; }
+   await session.evaluate(src => {
+     const box = document.createElement('div'); box.className = 'bub'; box.id = 'broker-image';
+     const image = document.createElement('img'); image.src = src; image.tabIndex = 0;
+     Object.assign(image.style, { width: '60px', height: '60px' }); box.append(image);
+     Object.assign(box.style, { position: 'fixed', left: '8px', top: '50px', zIndex: '100' }); document.body.append(box);
+   }, pixel);
+   await session.locator('#broker-image img').evaluate(async img => { await img.decode(); img.focus(); img.click(); });
+   await tab.locator('.wbv:not([hidden])').waitFor(); await whole(tab.locator('.wbv'));
+   assert.equal(await session.locator('.wbv:visible').count(), 0);
+   await tab.keyboard.press('Escape'); await tab.locator('.wbv:visible').waitFor({ state: 'hidden' });
+   await session.waitForFunction(() => document.activeElement === document.querySelector('#broker-image img'));
+   // Actual opaque ws:view document -> framed conversation -> host viewport.
+   if (kind === 'shell' && !(await session.locator('#convo').isVisible())) await session.locator('[data-tab="chat"]').first().click();
+   const inlineLocator = session.locator('#r-entries iframe.doc-frame').first();
+   const inline = await content(inlineLocator);
+   await inline.locator('[data-cam="zoom"]').waitFor();
+   await inline.evaluate(() => { window.brokerSentinel = {}; window.brokerSavedSentinel = window.brokerSentinel; });
+   await inline.locator('[data-wsv-target="Alice"]').dispatchEvent('click');
+   await inline.locator('[data-cam="zoom"]').click();
+   const overlay = tab.locator('.wsv-fullscreen');
+   await overlay.waitFor(); await whole(overlay);
+   assert.equal(await session.locator('.wsv-fullscreen').count(), 0);
+   const modalLocator = overlay.locator('iframe'), modal = await content(modalLocator);
+   assert.equal(await modalLocator.getAttribute('sandbox'), 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+   await modal.waitForFunction(() => document.documentElement.classList.contains('wsv-focused'));
+   await modal.locator('.wsv-side-sheet').filter({ hasText: 'Full viewport detail.' }).waitFor();
+   const world = modal.locator('.wsv-cam-world').first();
+   const initial = await world.getAttribute('style');
+   await modal.locator('[data-cam="in"]').click();
+   await modal.waitForFunction(before => document.querySelector('.wsv-cam-world').getAttribute('style') !== before, initial);
+   const rect = await modal.locator('.wsv-canvas-shell:visible').boundingBox();
+   assert(rect.width > 1200 && rect.height > 700, JSON.stringify(rect));
+   await modal.locator('[data-wsv-target="Bob"]').dispatchEvent('click');
+   assert(await inline.evaluate(() => window.brokerSentinel === window.brokerSavedSentinel), 'inline context survives');
+   await overlay.locator('.wsv-fullscreen-close').click(); await overlay.waitFor({ state: 'detached' });
+   await inline.waitForFunction(() => document.activeElement.matches('[data-cam="zoom"]'));
+   console.log('PASS', kind, 'L2->L1->Top image + live sequence, detail, zoom, focus, cleanup');
+   if (kind !== 'messenger') {
+    // Legacy SVG follows the safe image renderer, including an attempted script.
+    await inline.evaluate(() => parent.postMessage({ wbDoc: 'view', kind: 'svg', svg: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><script>top.__unsafeSVG=true<\\/script><rect width="100" height="100" fill="red"/></svg>' }, '*'));
+    await tab.locator('.wbv:not([hidden])').waitFor(); await whole(tab.locator('.wbv'));
+    assert.equal(await tab.evaluate(() => window.__unsafeSVG), undefined);
+    await tab.keyboard.press('Escape');
+    await tab.locator('.wbv:visible').waitFor({ state: 'hidden' });
+    // Use a noncompact live session for board/file/card owners.
+    if (kind === 'studio') {
+      await hostFrame.evaluate(el => { el.src = '/s/livesession?frame=1'; });
+      session = await content(hostFrame);
+      await session.waitForURL(url => url.search === '?frame=1');
+      await session.waitForFunction(() => !!window.WsCards && !!window.WsOverlayBroker);
+    }
+    await session.evaluate(() => { window.brokerLive = {}; window.brokerSavedLive = window.brokerLive; });
+    const panel = session.locator('details.entry-panel[data-key]').filter({ has: session.locator('.d-max') }).first();
+    await panel.locator('.d-max').evaluate(b => b.click());
+    await hostFrame.waitFor({ state: 'visible' });
+    await tab.waitForFunction(() => document.querySelector('[data-ws-overlay-expanded]'));
+    await whole(hostFrame);
+    assert(await session.evaluate(() => window.brokerLive === window.brokerSavedLive), 'maximize preserves L1 context');
+    if (kind === 'shell') {
+      const source = await content(panel.locator('iframe.doc-frame:not(.doc-frame-next)').first());
+      await source.locator('[data-cam="zoom"]').click();
+      await tab.locator('.wsv-fullscreen').waitFor();
+      assert.equal((await fetch(updates)).status, 204);
+      await session.waitForFunction(() => document.querySelector('#p1')?.dataset.key === 'entry:e2' ||
+        [...document.querySelectorAll('.wb-oq-top .oq-updates')].some(b => !b.hidden));
+      await session.locator('.wb-oq-top .oq-updates:visible').evaluateAll(buttons => buttons.forEach(b => b.click()));
+      await session.waitForFunction(() => document.querySelector('#p1')?.dataset.key === 'entry:e2' && !document.querySelector('.doc-frame-next'));
+      const rebound = await content(tab.locator('.wsv-fullscreen-frame'));
+      await rebound.getByText('AppendedVersion', {exact: true}).waitFor();
+      await tab.locator('.wsv-fullscreen-close').click();
+      await tab.locator('.wsv-fullscreen').waitFor({state: 'detached'});
+      console.log('PASS Shell live append source-replaced retains top fullscreen');
+    }
+    await tab.route('**/fs/preview?**', route => {
+      const diff = new URL(route.request().url()).searchParams.get('path').endsWith('.diff');
+      return route.fulfill({json: diff ? {kind: 'diff', diff: [{path: 'live.js', hunks: []}]} : {kind: 'text', text: 'const live = true;', lang: 'js'}});
+    });
+    // Maximize real preview cards. The first transition replaces the panel
+    // owner synchronously and must keep the outer frame expanded throughout.
+    for (const type of ['code', 'diff']) {
+      await session.evaluate(type => window.WsCards.open('preview', {path: type === 'code' ? 'live.js' : 'live.diff'}), type);
+      const card = session.locator('.bcard[data-preview-kind="' + type + '"]');
+      await card.waitFor({state: 'attached'});
+      await card.locator('.bc-max').evaluate(b => b.click());
+      if (type === 'code') assert.equal(await hostFrame.getAttribute('data-ws-overlay-expanded'), '', 'panel to card continuity');
+      await tab.waitForFunction(() => document.querySelector('[data-ws-overlay-expanded]'));
+      await whole(hostFrame);
+      assert(await session.evaluate(() => window.brokerLive === window.brokerSavedLive));
+      await tab.locator('[data-ws-overlay-expanded]').focus();
+      await tab.keyboard.press('Escape');
+      await tab.waitForFunction(() => !document.querySelector('[data-ws-overlay-expanded]'));
+      await session.waitForFunction(() => document.activeElement.matches('.bc-max'));
+    }
+    console.log('PASS', kind, 'legacy SVG, panel/code/diff in-place maximize, continuity, collapse');
+   }
+   assert.deepEqual(errors, [], kind + ' console/page errors');
+   assert.deepEqual(requests, [], kind + ' failed network requests');
+   await tab.close();
+  }
+ } finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; });

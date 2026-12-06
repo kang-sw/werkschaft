@@ -84,6 +84,13 @@
     c.widthBtn.setAttribute("aria-label", label);
   }
   window.addEventListener("resize", function () { sizeSheet(maxed); });
+  window.addEventListener("wsoverlayopened", function () {
+    if (!maxed) return;
+    // Frame expansion changes the original terminal width snapshot as well.
+    maxed.normalWidth = sheetWidth(maxed);
+    sizeSheet(maxed);
+    if (maxed instanceof Card) maxed.sized();
+  });
   function maximize(c, floating) {
     var scrollOwner = window.WsBoardScroll, scrollUpdate = scrollOwner && scrollOwner.beginUpdate("maximize");
     try {

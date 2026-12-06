@@ -1,6 +1,6 @@
+import type {} from "../../ws-overlay-broker.ts";
 import { mountStudioLayout } from "./layout.ts";
 import type { StudioAsset } from "./asset.ts";
-import { studioImageViewer } from "./image-viewer.ts";
 import { createStudioAuthoringController } from "./authoring-controller.ts";
 import { renderAuthoringTimeline } from "./authoring-timeline.ts";
 import { mountStudioInspectorPanel } from "./inspector-panel.ts";
@@ -634,9 +634,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     export: () => modals.openExportModal(), flash: key => deck.flashItem(key),
   });
 
+  if (frame) window.WsOverlayBroker?.registerFrame(frame);
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== frame?.contentWindow) return;
-    if (studioImageViewer(event, frame?.contentWindow, location.origin, (window as Window & { WsWhiteboardViewer?: { open(image: unknown): boolean } }).WsWhiteboardViewer)) return;
     if (hostAction(event.data, ack => frame?.contentWindow?.postMessage(ack, location.origin))) return;
     const data = event.data as Record<string, unknown> | null; if (!data) return;
     if (data.wsCompanionCompact === "before-send" && typeof data.reqId === "string") {

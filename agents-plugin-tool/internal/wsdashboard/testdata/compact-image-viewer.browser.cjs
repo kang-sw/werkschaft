@@ -6,11 +6,8 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const wb = n => fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets', n), 'utf8');
 const dash = n => fs.readFileSync(path.join(__dirname, '../assets', n), 'utf8');
 const img = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
-const scripts = '<script>' + wb('svg-view.js') + wb('viewer.js') + '</script>';
-const bridgeSource = dash('dashboard-shell-bridge.js');
-const begin = bridgeSource.indexOf('if (e.origin !== location.origin) return;');
-const end = bridgeSource.indexOf('var m = window.WsShell.message', begin);
-const bridge = '<script>function shEnt(source) { return [...document.querySelectorAll(".sframe")].find(f => f.contentWindow === source); } window.addEventListener("message", function(e) {' + bridgeSource.slice(begin, end) + '});</script>';
+const scripts = '<script>' + dash('generated/ws-overlay-broker-classic.mjs') + wb('svg-view.js') + wb('viewer.js') + '</script>';
+const bridge = ''; // Production broker registers .sframe once at every host hop.
 const body = '<div class="bub"><img id="sent" src="' + img + '"></div><span class="ichip" data-icapsule tabindex="0"><img src="' + img + '"><button id="remove" onclick="this.parentNode.remove()">×</button></span><img class="icapsule-pop-img" src="' + img + '">';
 function html(content) { return '<!doctype html><meta charset="utf-8"><style>img { width:64px;height:64px; } ' + wb('page-sticky.css') + wb('viewer.css') + '</style><body>' + content + scripts; }
 (async () => {
