@@ -650,6 +650,92 @@ mockup `ai-docs/assets/mockups/261206/companion-pop-stickers/index.html`
 (silhouette, tail direction, icon motif, placement), recorded in the
 Result. `go test ./internal/wsdashboard` and the frontend verify pass.
 
+### Result (d0a28dc8e) - 2026-12-07
+
+Commits `92440318b`, `cf5f98437`, `541747cde`, `d0a28dc8e`.
+
+- **Go manifest `stickers`.** Parsed by the new `companion_vrm_stickers.go`.
+  - It enforces the key pattern, `.png`/`.webp` top-level files, the 2 MiB and
+    1024 px caps (checked from the header only), `size_m`/`pivot`/`layer`
+    defaults, and the 32-entry cap.
+  - Parsing is lenient: a bad entry drops with a pack diagnostic.
+  - Sticker files join `files`/`pack.assets`.
+  - The browser `pack.json` serves the normalized effective manifest. The raw
+    `pack.manifest` member is preserved byte-for-byte on Studio writes and ZIP
+    export, and export-check accepts the files.
+  - `notifications.auto_cues` keeps booleans. An invalid value is dropped with
+    a diagnostic, and absence means on.
+- **Anchors.** The clip rig gains `anchorInto(name, outPos, outQuat)`, which
+  writes into the caller's objects and returns false when unresolved.
+  - `head#top` = head + 0.55·bustSpan up.
+  - `head#side` = camera-right 0.48·bustSpan + 0.12·bustSpan up, carrying head
+    rotation.
+  - `laptop#top` = lid crown + 0.03 m clearance in laptop-local space, routed
+    through `propPoint`. It is unresolved while the laptop is absent, has
+    `visible=false` (the Studio selector mask), or `isLaptopHidden()` is true.
+  - `getPropRestWorld` gained optional out params so `desk#laptop` allocates
+    nothing. The `vrm.js` change is a one-line forward.
+- **Renderer.** `dashboard-companion-vrm-spawn.js` (22,680 B) replaces the stub
+  with the same API. The new `dashboard-companion-vrm-spawn-atlas.js`
+  (11,258 B) holds the (2585) S2 tile and the 14 icon motifs.
+  - Lifecycle: caps of 8 stickers and 4 presets with oldest-of-kind eviction,
+    TTL with a ≤150 ms fade, and owner capture on the first frame per (2579).
+  - Anchors resolve through `anchorInto` only. A midpoint uses the average
+    position and the first anchor's rotation.
+  - Sprites: stickers render with their `layer`. Presets use pooled sprites
+    without depth test.
+  - Atlas: one lazily baked atlas per (preset, tail). There is no UV-flip
+    reuse, because a flip would mirror asymmetric icons.
+  - Motion: pop-in 0→1.16→1.0 within 200 ms, float, and fade. Under reduced
+    motion everything is static.
+  - `pop()` follows (2578): pack sticker first, the aliases, `head#top`
+    fallback, `pop:<id>` replacement, and null before warm-up or for an unknown
+    ID.
+  - Sticker textures load once per pack revision through `C.fetchPackAsset`.
+  - Cleanup: `pause()` (companion hide) now clears with reason `"hide"`. A pack
+    change rebuilds the rig, and a pack id/rev mismatch flushes the cache.
+  - Power cadence: `animating()` stays true while a preset is alive or any
+    instance is fading.
+  - `vrm.js` is 39,769 B.
+- **Browser.** The new `TestCompanionClipV2BrowserSpawn` passes:
+  - a `palm_r` scene sticker follows the right hand and is depth-tested;
+  - a `["midpoint","palm_l","palm_r"]` sparkle follows the palm midpoint and is
+    not depth-tested;
+  - both spawns are owner-despawned when the base swaps;
+  - `pop()` returns `pop:sparkle` for a known ID and `null` for an unknown one;
+  - a pop leaves the clip and pose unchanged.
+
+  The old `TestCompanionClipV2Browser` failed on the directed `wave` because
+  of harness drift. Packs now inherit the default `update` script, and
+  `stage.js` replaces a gesture-only directed beat with `ruleBeat()`, which
+  predates this ticket. The fix: its `activate()` opts into the built-in engine
+  through `localStorage`, so that test covers the built-in directed path again.
+- **Visual comparison.** The QA shots in `/tmp/261206-clip-mark-qa` are not
+  committed.
+  - compared `/tmp/261206-clip-mark-qa/capture-sheet-dark.png` vs
+    `ai-docs/assets/mockups/261206/companion-pop-stickers/index.html`
+    (`mockup.png`, side by side in `side-by-side.png`): match.
+  - compared `capture-sheet-light.png` vs the same mockup: match.
+  - The per-criterion results are:
+    - Silhouette: the S2 white bubble, ink outline and short hooked tail match.
+    - Tails: Group 1 at `laptop#top` points down-right, Group 2 at `head#side`
+      points down-left, and `head#top` is centred.
+    - Icons: all 14 motifs match.
+    - Placement: Group 1 sits up-left of the lid top, Group 2 sits on the
+      head's screen-right, and `head#top` sits above the crown.
+  - Docked mode shows no clipping. Bleed mode was not captured.
+- **Verification.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify` (2305 tests,
+    0 failures); `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard
+    -timeout 20m` (697 s); the new spawn unit tests (17/17, including a
+    120-frame zero-allocation check and one fetch per sticker).
+  - The classic `frontend-companion*.test.js` suite: 514 of 519 pass, and the
+    5 failures are the ones that predate this work.
+  - The Chromium browser tests both pass without QA shots. With
+    `WS_CLIP_V2_QA_SHOTS` set, the old harness's coffee-prop visibility
+    assertion fails for vrm0, because the cup sits below the docked frame at
+    1.2 s. This is QA-only and predates this ticket.
+
 ### Phase 3: body-less built-in notification cues
 
 Depends on Phase 2's `pop()`.
