@@ -315,3 +315,112 @@ test("higher-cost base, async-warmed base, and reordered overlays evict last ove
   assert.equal(m3.state()!.key, "heavy");
   assert.ok(diagnostics.some(text => text.includes("32")));
 });
+
+test("chained >8 overlay ID transitions recycle oldest retiring lanes without double-stepping", async () => {
+  const p = await fixture("a", { loop: true, fade: [0, 0.4] });
+  const m = createLayeredClipMixer(() => p);
+  const batch = (prefix: number) =>
+    [0, 1, 2, 3].map(i => ({ id: `ov_${prefix + i}`, clip: "a", fadeOutMs: 400 }));
+  const assertUniqueLayers = () => {
+    const layers = m.state()!.layers;
+    const ids = layers.map(l => l.id);
+    assert.equal(new Set(ids).size, ids.length, `duplicate layer ids in state(): ${ids.join(",")}`);
+    return layers;
+  };
+
+  // Wave 1 (IDs 0..3): 4 active lanes.
+  m.setState({ overlays: batch(0) });
+  assert.equal(m.frame(0.05, inputs).length, 4);
+  assert.deepEqual(assertUniqueLayers().map(l => l.id), ["ov_0", "ov_1", "ov_2", "ov_3"]);
+
+  // Wave 2 (IDs 4..7): all 8 pool lanes occupied (4 active + 4 retiring).
+  m.setState({ overlays: batch(4) });
+  assert.equal(m.frame(0.05, inputs).length, 8);
+  assert.deepEqual(
+    assertUniqueLayers().map(l => l.id),
+    ["ov_4", "ov_5", "ov_6", "ov_7", "ov_0", "ov_1", "ov_2", "ov_3"],
+  );
+
+  // Wave 3 (IDs 8..11): recycles oldest retiring (0..3), keeps newest retiring (4..7) fading out.
+  m.setState({ overlays: batch(8) });
+  const wave3Sources = m.frame(0.05, inputs);
+  assert.equal(wave3Sources.length, 8, "recycled lanes must not remain in retiringOverlays");
+  const wave3Layers = assertUniqueLayers();
+  assert.deepEqual(
+    wave3Layers.map(l => l.id),
+    ["ov_8", "ov_9", "ov_10", "ov_11", "ov_4", "ov_5", "ov_6", "ov_7"],
+  );
+  for (let i = 0; i < 4; ++i) {
+    close(wave3Layers[i]!.time, 0.05);
+    assert.equal(wave3Layers[i]!.fadingOut, false);
+  }
+  for (let i = 4; i < 8; ++i) {
+    close(wave3Layers[i]!.time, 0.1);
+    assert.equal(wave3Layers[i]!.fadingOut, true);
+  }
+
+  // Wave 4 (IDs 12, 5, 13, 14): re-introducing retiring ov_5 while pool is full keeps its crossfade
+  // and recycles oldest retiring lanes (ov_4, ov_6, ov_7) instead of stealing ov_5.
+  m.setState({
+    overlays: [
+      { id: "ov_12", clip: "a", fadeOutMs: 400 },
+      { id: "ov_5", clip: "a", fadeOutMs: 400 },
+      { id: "ov_13", clip: "a", fadeOutMs: 400 },
+      { id: "ov_14", clip: "a", fadeOutMs: 400 },
+    ],
+  });
+  const wave4Sources = m.frame(0.05, inputs);
+  // 4 active + 1 outgoing on re-claimed ov_5 + 4 retiring (ov_8..ov_11) = 9 sources.
+  assert.equal(wave4Sources.length, 9);
+  const wave4Layers = assertUniqueLayers();
+  assert.deepEqual(
+    wave4Layers.map(l => l.id),
+    ["ov_12", "ov_5", "ov_13", "ov_14", "ov_8", "ov_9", "ov_10", "ov_11"],
+  );
+  for (let i = 0; i < 4; ++i) close(wave4Layers[i]!.time, 0.05);
+  for (let i = 4; i < 8; ++i) close(wave4Layers[i]!.time, 0.1);
+
+  // After fade-out completes, only the 4 active overlays remain.
+  for (let n = 0; n < 8; ++n) m.frame(0.05, inputs);
+  assert.equal(m.frame(0.05, inputs).length, 4);
+  assert.deepEqual(assertUniqueLayers().map(l => l.id), ["ov_12", "ov_5", "ov_13", "ov_14"]);
+});
+
+test("duplicate or empty overlay IDs are dropped with diagnostic while keeping strict max-4 cap", async () => {
+  const a = await fixture("a", { loop: true });
+  const b = await fixture("b", { loop: true });
+  const diagnostics: string[] = [];
+  const m = createLayeredClipMixer(key => key === "a" ? a : b, { onDiagnostic: msg => diagnostics.push(msg) });
+
+  // Fresh state with duplicate IDs keeps first entry and steps it once.
+  m.setState({ overlays: [{ id: "hand", clip: "a" }, { id: "hand", clip: "b" }] });
+  assert.equal(m.frame(0.1, inputs).length, 1);
+  assert.equal(m.state()!.layers.length, 1);
+  assert.equal(m.state()!.layers[0]!.id, "hand");
+  assert.equal(m.state()!.layers[0]!.clip, "a");
+  close(m.state()!.layers[0]!.time, 0.1);
+  assert.ok(diagnostics.some(msg => msg.includes("duplicate") && msg.includes("hand")));
+
+  // Re-submitting duplicate ID while already active neither crossfades nor double-steps.
+  m.setState({ overlays: [{ id: "hand", clip: "a" }, { id: "hand", clip: "b" }] });
+  assert.equal(m.frame(0.1, inputs).length, 1);
+  assert.equal(m.state()!.layers[0]!.clip, "a");
+  close(m.state()!.layers[0]!.time, 0.2);
+
+  // Strict max-4 cap still applies before dedupe (5th overlay is not promoted), and empty id is dropped.
+  diagnostics.length = 0;
+  m.setState({
+    overlays: [
+      { id: "hand", clip: "a" },
+      { id: "hand", clip: "b" },
+      { id: "", clip: "b" },
+      { id: "face", clip: "b" },
+      { id: "fifth", clip: "b" },
+    ],
+  });
+  assert.equal(m.frame(0.1, inputs).length, 2);
+  assert.deepEqual(m.state()!.layers.map(l => l.id), ["hand", "face"]);
+  assert.ok(diagnostics.some(msg => msg.includes("at most 4")));
+  assert.ok(diagnostics.some(msg => msg.includes("duplicate")));
+  assert.ok(diagnostics.some(msg => msg.includes("missing a valid id")));
+});

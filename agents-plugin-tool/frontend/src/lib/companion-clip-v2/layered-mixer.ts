@@ -86,6 +86,7 @@ interface LayerLane {
   speedDuration: number;
   lastFadeOutMs?: number;
   lastEase?: string;
+  retireOrder: number;
 }
 
 function createLane(id: string, isBase: boolean): LayerLane {
@@ -94,6 +95,7 @@ function createLane(id: string, isBase: boolean): LayerLane {
     activeClipKey: "", outgoingClipKey: "", pending: false, finished: false, budgetDiagnosed: false,
     currentWeight: 1, fromWeight: 1, targetWeight: 1, weightElapsed: 0, weightDuration: 0,
     currentSpeed: 1, fromSpeed: 1, targetSpeed: 1, speedElapsed: 0, speedDuration: 0,
+    retireOrder: 0,
   };
 }
 
@@ -124,6 +126,7 @@ function resetLane(lane: LayerLane): void {
   lane.speedDuration = 0;
   lane.lastFadeOutMs = undefined;
   lane.lastEase = undefined;
+  lane.retireOrder = 0;
 }
 
 function finiteMs(value: number | undefined): number | undefined {
@@ -259,6 +262,23 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
   const retiringOverlays: LayerLane[] = [];
   const output: FrameSource[] = [];
   const lastSpawnSeq = new Map<string, number>();
+  let retireSeq = 0;
+
+  function removeRetiringAt(index: number): LayerLane {
+    const lane = retiringOverlays[index]!;
+    for (let i = index + 1; i < retiringOverlays.length; ++i) {
+      retiringOverlays[i - 1] = retiringOverlays[i]!;
+    }
+    retiringOverlays.length -= 1;
+    return lane;
+  }
+
+  function hasActiveOverlayId(id: string): boolean {
+    for (let i = 0; i < activeOverlays.length; ++i) {
+      if (activeOverlays[i]!.id === id) return true;
+    }
+    return false;
+  }
 
   let suspended = false;
   let suspendedEntry: string | undefined;
@@ -345,7 +365,12 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
       lane.outgoingClipKey = "";
     }
     for (let i = retiringOverlays.length - 1; remaining > 0 && i >= 0; --i) {
-      remaining -= dropLane(retiringOverlays[i]!, false);
+      const target = retiringOverlays[i]!;
+      remaining -= dropLane(target, false);
+      if (!target.active && !target.outgoing) {
+        resetLane(target);
+        removeRetiringAt(i);
+      }
     }
     for (let i = activeOverlays.length - 1; remaining > 0 && i > laneIndex; --i) {
       remaining -= dropLane(activeOverlays[i]!, true);
@@ -412,6 +437,7 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
         resetLane(lane);
         return;
       }
+      const wasActive = lane.desired !== undefined;
       const wasLegacy = lane.isBase && lane.legacyOptions !== undefined;
       lane.desired = undefined;
       lane.legacyOptions = undefined;
@@ -424,7 +450,11 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
       if (lane.active) {
         releaseLaneActive(lane, !wasLegacy);
       }
-      if (!lane.isBase && !lane.active && !lane.outgoing) resetLane(lane);
+      if (!lane.isBase && !lane.active && !lane.outgoing) {
+        resetLane(lane);
+      } else if (!lane.isBase && wasActive) {
+        lane.retireOrder = ++retireSeq;
+      }
       return;
     }
 
@@ -489,6 +519,7 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
     lane.finished = false;
     lane.finishedMeta = undefined;
     lane.budgetDiagnosed = false;
+    lane.retireOrder = 0;
     lane.lastFadeOutMs = finiteMs(layer.fadeOutMs) ?? crossfadeMs;
     lane.lastEase = layer.ease;
     if (activate) tryActivateLane(lane);
@@ -512,14 +543,21 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
       }
     }
     // Pool full only if >4 retiring overlays are still fading simultaneously; recycle oldest retiring lane.
-    for (let i = 0; i < overlayPool.length; ++i) {
-      const lane = overlayPool[i]!;
-      if (!lane.desired) {
-        resetLane(lane);
-        lane.inUse = true;
-        lane.id = id;
-        return lane;
+    if (retiringOverlays.length > 0) {
+      let oldestIdx = 0;
+      let oldestOrder = retiringOverlays[0]!.retireOrder;
+      for (let i = 1; i < retiringOverlays.length; ++i) {
+        const order = retiringOverlays[i]!.retireOrder;
+        if (order < oldestOrder) {
+          oldestOrder = order;
+          oldestIdx = i;
+        }
       }
+      const lane = removeRetiringAt(oldestIdx);
+      resetLane(lane);
+      lane.inUse = true;
+      lane.id = id;
+      return lane;
     }
     const extra = createLane(id, false);
     extra.inUse = true;
@@ -612,7 +650,8 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
         if (!lane.inUse) continue;
         let kept = false;
         for (let j = 0; j < overlayCount; ++j) {
-          if (rawOverlays![j]!.id === lane.id) { kept = true; break; }
+          const overlay = rawOverlays![j];
+          if (overlay && typeof overlay.id === "string" && overlay.id === lane.id) { kept = true; break; }
         }
         if (!kept) {
           reconcileLane(lane, undefined);
@@ -624,7 +663,15 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
       reconcileLane(baseLane, nextBase, legacyPlayOptions, false);
       activeOverlays.length = 0;
       for (let j = 0; j < overlayCount; ++j) {
-        const overlay = rawOverlays![j]!;
+        const overlay = rawOverlays![j];
+        if (!overlay || typeof overlay.id !== "string" || !overlay.id) {
+          diagnose("layered mixer overlay is missing a valid id; ignoring entry");
+          continue;
+        }
+        if (hasActiveOverlayId(overlay.id)) {
+          diagnose(`layered mixer received duplicate overlay id "${overlay.id}"; ignoring duplicate entry`);
+          continue;
+        }
         const lane = findOverlayLane(overlay.id) ?? allocateOverlayLane(overlay.id);
         reconcileLane(lane, overlay, undefined, false);
         activeOverlays.push(lane);

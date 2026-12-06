@@ -89,6 +89,33 @@ test("empty pack clip catalog still drops unknown/legacy/non-motion/unknown-std 
   assert.equal(bad.warnings.length, 5);
 });
 
+test("duplicate overlay IDs drop later entries with a warning while keeping type checks and 4-overlay cap", () => {
+  const deduped = valid({
+    overlays: [
+      { id: "fx", clip: "absent" },
+      { id: "fx", clip: "wave", seq: 1 },
+      { id: "fx", clip: "idle", seq: 2 },
+      { id: "other", clip: "idle", seq: 3 },
+    ],
+  });
+  assert.deepEqual(deduped.state, {
+    overlays: [
+      { id: "fx", clip: "wave", speed: 1, weight: 1, ease: "linear", seq: 1 },
+      { id: "other", clip: "idle", speed: 1, weight: 1, ease: "linear", seq: 3 },
+    ],
+  });
+  assert.equal(deduped.warnings.length, 2);
+  assert.ok(deduped.warnings.some(w => /duplicates/.test(w)));
+  // Type errors on a duplicate entry still fail validation as a Violation.
+  assert.equal(validateMixerState({
+    overlays: [{ id: "fx", clip: "wave" }, { id: "fx", clip: "idle", speed: NaN }],
+  }, catalog).ok, false);
+  // Five overlays still violate even when IDs duplicate.
+  assert.equal(validateMixerState({
+    overlays: [0, 1, 2, 3, 4].map(() => ({ id: "fx", clip: "wave" })),
+  }, catalog).ok, false);
+});
+
 test("STD_MOTION_KEYS matches bundled clip-std/motion assets", () => {
   const dir = new URL("../../../../internal/wsdashboard/assets/companion/clip-std/motion/", import.meta.url);
   const disk = readdirSync(dir)

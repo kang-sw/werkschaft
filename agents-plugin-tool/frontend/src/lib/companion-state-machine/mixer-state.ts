@@ -213,6 +213,7 @@ function validate(raw: unknown, catalog: MixerCatalog, warnings: string[]): Mixe
       throw new Violation("mixer.overlays holds more than " + MIXER_OVERLAYS_MAX + " layers");
     }
     const overlays: MixerOverlay[] = [];
+    const seenIds = new Set<string>();
     for (let i = 0; i < rawOverlays.length; i++) {
       const item = rawOverlays[i];
       const where = "mixer.overlays[" + i + "]";
@@ -224,7 +225,13 @@ function validate(raw: unknown, catalog: MixerCatalog, warnings: string[]): Mixe
         warn(where + ".id is not a valid ID; overlay dropped");
         continue;
       }
-      if (layer) overlays.push({ id: rawId, ...layer });
+      if (!layer) continue;
+      if (seenIds.has(rawId)) {
+        warn(where + ".id \"" + rawId + "\" duplicates an earlier overlay; dropped");
+        continue;
+      }
+      seenIds.add(rawId);
+      overlays.push({ id: rawId, ...layer });
     }
     state.overlays = overlays;
   }
