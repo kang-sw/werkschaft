@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -26,6 +27,12 @@ func requestTiming(r *http.Request) *ServerTiming {
 	t, _ := r.Context().Value(timingKey{}).(*ServerTiming)
 	return t
 }
+
+const (
+	fragmentServerTimingNames    = "lock flight cadence stamp meta contacts mailbox board conv regions tree split theme window envelope compress body_write render total"
+	boardTopicsServerTimingNames = "lock flight cadence stamp meta contacts mailbox board conv regions tree split theme select compress body_write render total"
+)
+
 func (t *ServerTiming) Start() time.Time {
 	if t == nil {
 		return time.Time{}
@@ -33,7 +40,7 @@ func (t *ServerTiming) Start() time.Time {
 	return time.Now()
 }
 func (t *ServerTiming) End(name string, start time.Time, desc string) {
-	if t != nil {
+	if t != nil && !start.IsZero() {
 		t.Add(name, time.Since(start), desc)
 	}
 }
@@ -78,6 +85,33 @@ func (t *ServerTiming) header() string {
 	return b.String()
 }
 
+// timingBodyWriter separates buffered body copies from gzip work. Its write
+// duration is subtracted from the enclosing compression span, so the leaves
+// remain exclusive even when gzip flushes several chunks.
+type timingBodyWriter struct {
+	writer  io.Writer
+	timing  *ServerTiming
+	written time.Duration
+}
+
+func (w *timingBodyWriter) Write(p []byte) (int, error) {
+	if w.timing == nil {
+		return w.writer.Write(p)
+	}
+	started := w.timing.Start()
+	n, err := w.writer.Write(p)
+	elapsed := time.Since(started)
+	w.written += elapsed
+	w.timing.Add("body_write", elapsed, "")
+	return n, err
+}
+
+func (w *timingBodyWriter) endCompression(started time.Time) {
+	if w.timing != nil && !started.IsZero() {
+		w.timing.Add("compress", max(0, time.Since(started)-w.written), "")
+	}
+}
+
 // Buffer only these JSON endpoints so timings, including gzip Close,
 // are available before the first response byte. total excludes socket delivery.
 type timingResponse struct {
@@ -111,6 +145,9 @@ func beginServerTiming(w http.ResponseWriter, r *http.Request, names string) (*t
 		if out.status == 0 {
 			out.status = 200
 		}
+		// HTTP requires headers before response bytes: final socket delivery
+		// necessarily follows Server-Timing header finalization. total and
+		// body_write cover handler preparation, excluding this socket write.
 		w.WriteHeader(out.status)
 		_, _ = w.Write(out.body.Bytes())
 	}

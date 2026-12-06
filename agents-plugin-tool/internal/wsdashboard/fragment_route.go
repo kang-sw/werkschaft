@@ -48,7 +48,7 @@ var fragmentSlots = []string{"wpsession", "composer-harness", "wbonly", "wb-item
 // diagnostic. A session the daemon does not know is 404 (the page then
 // loads the frame, which waits for it), a failed read 503.
 func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, replyID string) {
-	tw, tr, finish := beginServerTiming(w, r, "lock meta board conv theme window envelope compress total")
+	tw, tr, finish := beginServerTiming(w, r, fragmentServerTimingNames)
 	w, r = tw, tr
 	defer finish()
 	if !ValidReplyID(replyID) {
@@ -68,10 +68,13 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "unknown session", status)
 		return
 	}
+	timing := requestTiming(r)
 	if k := r.URL.Query().Get("kind"); k != "" && k != page.Kind {
+		started := timing.Start()
 		raw, _ := json.Marshal(struct {
 			Kind string `json:"kind"`
 		}{page.Kind})
+		timing.End("envelope", started, "")
 		serveNoStoreJSON(w, r, http.StatusConflict, raw)
 		return
 	}
@@ -79,7 +82,6 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
-	timing := requestTiming(r)
 	started := timing.Start()
 	page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
 	timing.End("window", started, "")
@@ -97,9 +99,13 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 // serveTreeFragment answers ?regions=tree from the shared render, as
 // handleBoardTopics reads it: no store read while the page's stream is open.
 func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, replyID string) {
+	timing := requestTiming(r)
+	started := timing.Start()
 	lang, _ := requestLang(r)
-	src := d.sessionPageSourceWith(replyID, lang, requestTheme(r), false, requestTiming(r))
-	page := d.cache.acquire(src.key, requestTiming(r))
+	theme := requestTheme(r)
+	timing.End("theme", started, "")
+	src := d.sessionPageSourceWith(replyID, lang, theme, false, timing)
+	page := d.cache.acquire(src.key, timing)
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)
 	tree, held := pr.regions[regionTree]
@@ -109,10 +115,12 @@ func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, reply
 	case !pr.ok || !held:
 		http.Error(w, "unknown session", http.StatusNotFound)
 	default:
+		envStart := timing.Start()
 		raw, _ := json.Marshal(struct {
 			V       int                       `json:"v"`
 			Regions map[string]fragmentRegion `json:"regions"`
 		}{fragmentVersion, map[string]fragmentRegion{regionTree: {tree.Hash, string(tree.HTML)}}})
+		timing.End("envelope", envStart, "")
 		serveNoStoreJSON(w, r, http.StatusOK, raw)
 	}
 }
@@ -129,8 +137,8 @@ func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, p
 	lang, pref := requestLang(r)
 	theme := requestTheme(r)
 	timing.End("theme", started, "")
-	src := d.sessionPageSourceWith(replyID, lang, theme, true, requestTiming(r))
-	held := d.cache.acquire(src.key, requestTiming(r))
+	src := d.sessionPageSourceWith(replyID, lang, theme, true, timing)
+	held := d.cache.acquire(src.key, timing)
 	pr := d.cache.renderFresh(held, src)
 	if pr.err != nil || !pr.ok || pr.view == nil {
 		d.cache.release(src.key, held)
@@ -139,6 +147,7 @@ func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, p
 		}
 		return sessionPageData{}, pr, http.StatusNotFound
 	}
+	metaStart := timing.Start()
 	d.cache.holdFor(src.key, held, pageHandoffHold)
 	view := *pr.view
 	view.Lang, view.LangPref, view.Theme = lang, pref, theme
@@ -152,6 +161,7 @@ func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, p
 		page.Terminal, _ = XtermAsset()
 	}
 	page.Kind = frameKind(page)
+	timing.End("meta", metaStart, "")
 	return page, pr, 0
 }
 
@@ -294,28 +304,31 @@ func splitFramedPage(doc string) (fragmentAnswer, error) {
 // serveNoStoreJSON answers raw with status, never cached (no-store), with a
 // diagnostic ETag over its bytes, gzip-compressed when large.
 func serveNoStoreJSON(w http.ResponseWriter, r *http.Request, status int, raw []byte) {
+	timing := requestTiming(r)
+	envStart := timing.Start()
 	sum := sha256.Sum256(raw)
+	timing.End("envelope", envStart, "")
 	h := w.Header()
 	h.Set("ETag", `W/"`+hex.EncodeToString(sum[:16])+`"`)
 	h.Set("Cache-Control", "no-store")
 	h.Set("Vary", "Accept-Encoding")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Type", "application/json")
+	body := timingBodyWriter{writer: w, timing: timing}
 	if len(raw) < topicHistoryGzipMin || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 		h.Set("Content-Length", strconv.Itoa(len(raw)))
 		w.WriteHeader(status)
-		_, _ = w.Write(raw)
+		_, _ = body.Write(raw)
 		return
 	}
 	h.Set("Content-Encoding", "gzip")
 	w.WriteHeader(status)
-	timing := requestTiming(r)
 	started := timing.Start()
 	zw := topicHistoryGzip.Get().(*gzip.Writer)
-	zw.Reset(w)
+	zw.Reset(&body)
 	_, _ = zw.Write(raw)
 	_ = zw.Close()
 	zw.Reset(nil)
 	topicHistoryGzip.Put(zw)
-	timing.End("compress", started, "")
+	body.endCompression(started)
 }
