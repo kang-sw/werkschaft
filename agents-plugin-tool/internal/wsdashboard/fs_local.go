@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsfs"
 )
 
 // homePath is expanded only by local request handlers, never while rendering
@@ -73,10 +75,23 @@ func openLocalContained(root, path string) (*os.File, string, os.FileInfo, bool)
 // itself is checked by identity on the opened handle, which needs no path
 // syscall and sees the file actually read.
 func (s *denySet) openLocal(root, path string) (*os.File, string, os.FileInfo, bool) {
-	return openContainedVia(root, path, func(full, resolved string) bool {
+	f, rel, info, ok := openContainedVia(root, path, func(full, resolved string) bool {
+		if s.attachment != nil {
+			if !s.attachmentTarget(resolved, full) {
+				return false
+			}
+		}
 		return !networkPath(resolved) && driveOrRootPath(resolved) && !deviceElement(resolved) &&
 			!s.lexical(full) && !s.lexical(resolved) && !s.identityAtOrAbove(filepath.Dir(resolved))
 	}, s.opened)
+	if ok && s.attachment != nil {
+		multiple, err := wsfs.HasMultipleLinks(f, info)
+		if err != nil || multiple {
+			f.Close()
+			return nil, "", nil, false
+		}
+	}
+	return f, rel, info, ok
 }
 
 // ReadWorktreeTextFiles returns whole UTF-8 files from one worktree. A fresh

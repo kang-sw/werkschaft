@@ -1,0 +1,160 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// Existing and missing children of a credential alias must yield the same
+// protected response. Check both session and host-anchor probes and the
+// sibling host-action and outside-preview routes.
+func TestFSProtectedAliasDoesNotRevealChildExistence(t *testing.T) {
+	o := startOutsideFixture(t)
+	secret := o.write(t, o.home, ".ssh/id_rsa", "SECRET-CONTENT")
+	alias := filepath.Join(o.home, "key-alias")
+	if err := os.Symlink(filepath.Dir(secret), alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	host := &hostRecorder{}
+	o.d.hostFiles = host.host("linux", false)
+	for _, rid := range []string{"livesession", LocalBrowseAnchor} {
+		for _, root := range []string{"~", o.home} {
+			var first string
+			for _, child := range []string{"id_rsa", "missing-key", "missing-parent/missing-key"} {
+				query := url.Values{"root": {root}, "path": {"key-alias/" + child}}.Encode()
+				r := serve(o.d, o.local, http.MethodGet, "/s/"+rid+"/fs/stat?"+query, "")
+				if r.Code != 403 || !strings.Contains(r.Body.String(), "root_protected") || strings.Contains(r.Body.String(), "SECRET-CONTENT") {
+					t.Errorf("probe %s root=%q child=%q = %d %s", rid, root, child, r.Code, r.Body.String())
+				}
+				if first == "" {
+					first = r.Body.String()
+				} else if r.Body.String() != first {
+					t.Errorf("probe leaks existence through response body: %q vs %q", first, r.Body.String())
+				}
+			}
+		}
+	}
+	for _, route := range []string{"fs/act", "fs/outside"} {
+		var first string
+		for _, child := range []string{"id_rsa", "missing-key", "missing-parent/missing-key"} {
+			body := actBody("key-alias/"+child, "open", "~")
+			if route == "fs/outside" {
+				raw, _ := json.Marshal(fsOutsideRequest{Path: filepath.Join(alias, filepath.FromSlash(child))})
+				body = string(raw)
+			}
+			r := serve(o.d, o.local, http.MethodPost, "/s/livesession/"+route, body)
+			if r.Code != 403 || !strings.Contains(r.Body.String(), "root_protected") || strings.Contains(r.Body.String(), "SECRET-CONTENT") {
+				t.Errorf("%s child=%q = %d %s", route, child, r.Code, r.Body.String())
+			}
+			if first == "" {
+				first = r.Body.String()
+			} else if r.Body.String() != first {
+				t.Errorf("%s leaks existence through response body: %q vs %q", route, first, r.Body.String())
+			}
+		}
+	}
+	if commands := host.take(); len(commands) != 0 {
+		t.Fatalf("protected alias ran host command: %q", commands)
+	}
+	// The root itself can be a missing descendant of the alias, too.
+	query := url.Values{"root": {"~/key-alias/missing-parent"}, "path": {"key"}}.Encode()
+	if r := serve(o.d, o.local, http.MethodGet, "/s/"+LocalBrowseAnchor+"/fs/stat?"+query, ""); r.Code != 403 || !strings.Contains(r.Body.String(), "root_protected") {
+		t.Errorf("missing root under alias = %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestFSProtectedEntryPreflightRejectsNonLocalSyntax(t *testing.T) {
+	deny := newDenySet()
+	for _, path := range []string{"//server/share/key", `\\server\share\key`, "bad\x00path", strings.Repeat("x", openTargetMax+1)} {
+		if deny.deniedEntry(filepath.VolumeName(t.TempDir())+string(filepath.Separator), path) {
+			t.Errorf("invalid path reached protection lookup: %q", path)
+		}
+	}
+	if deny.loaded || deny.statted {
+		t.Fatal("invalid paths built filesystem deny identities")
+	}
+}
+
+// Exercise the actual HTTP order with a valid explicit root. A deny-set build
+// would prove root/attachment authorization ran before the syntax rejection;
+// those are the handlers' first filesystem authorization paths.
+func TestFSEndpointInvalidEntrySyntaxDoesNotInspectRoot(t *testing.T) {
+	o := startOutsideFixture(t)
+	host := &hostRecorder{}
+	o.d.hostFiles = host.host("linux", false)
+	cases := []struct{ name, path string }{
+		{"NUL", "bad\x00path"},
+		{"UNC", `\\server\share\file`},
+		{"network", "//server/share/file"},
+		{"device namespace", `\\.\NUL`},
+		{"extended device namespace", `\\?\GLOBALROOT\Device\NamedPipe\test`},
+		{"oversize", strings.Repeat("x", openTargetMax+1)},
+	}
+	if runtime.GOOS == "windows" {
+		cases = append(cases, struct{ name, path string }{"reserved device", "NUL"},
+			struct{ name, path string }{"nested reserved device", "docs/CON.txt"})
+	}
+	for _, c := range cases {
+		for _, rid := range []string{"livesession", LocalBrowseAnchor} {
+			for _, route := range []string{"fs/stat", "fs/act"} {
+				t.Run(c.name+"/"+rid+"/"+route, func(t *testing.T) {
+					method, body, target := http.MethodGet, "", "/s/"+rid+"/"+route
+					if route == "fs/stat" {
+						target += "?" + url.Values{"root": {o.home}, "path": {c.path}}.Encode()
+					} else {
+						method, body = http.MethodPost, actBody(c.path, "open", o.home)
+					}
+					before := deniedBasePathBuilds.Load()
+					r := serve(o.d, o.local, method, target, body)
+					if r.Code != http.StatusBadRequest {
+						t.Errorf("invalid entry = %d %s, want400", r.Code, r.Body.String())
+					}
+					if builds := deniedBasePathBuilds.Load() - before; builds != 0 {
+						t.Errorf("invalid request inspected filesystem deny identities: builds=%d", builds)
+					}
+				})
+			}
+		}
+	}
+	if commands := host.take(); len(commands) != 0 {
+		t.Fatalf("invalid request ran host command: %q", commands)
+	}
+	// Empty paths still select a valid root rather than becoming syntax errors.
+	for _, route := range []string{"fs/stat", "fs/act"} {
+		method, body, target := http.MethodGet, "", "/s/"+LocalBrowseAnchor+"/"+route
+		want := http.StatusOK
+		if route == "fs/stat" {
+			target += "?" + url.Values{"root": {o.home}, "path": {""}}.Encode()
+		} else {
+			method, body, want = http.MethodPost, actBody("", "open", o.home), http.StatusNoContent
+		}
+		if r := serve(o.d, o.local, method, target, body); r.Code != want {
+			t.Errorf("empty path %s = %d %s", route, r.Code, r.Body.String())
+		}
+	}
+}
+
+// Windows device recognition expects a cleaned spelling; a normal relative
+// path that collapses back inside the root must retain its prior behavior.
+func TestFSEntrySyntaxPreservesInRootNormalization(t *testing.T) {
+	o := startOutsideFixture(t)
+	o.write(t, o.home, "notes.txt", "NOTES")
+	host := &hostRecorder{}
+	o.d.hostFiles = host.host("linux", false)
+	path := "docs/../notes.txt"
+	if !validEntrySyntax(path) {
+		t.Fatal("normalizable local path rejected")
+	}
+	if r := statRequest(o, o.home, path); r.Code != 200 {
+		t.Errorf("normalized stat = %d %s", r.Code, r.Body.String())
+	}
+	if r := actRequestAs(o.d, http.MethodPost, o.local.peer, o.local.host, "http://"+o.local.host, "", actBody(path, "open", o.home)); r.Code != 204 {
+		t.Errorf("normalized act = %d %s", r.Code, r.Body.String())
+	}
+}

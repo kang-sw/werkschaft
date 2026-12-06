@@ -101,8 +101,8 @@ func (o *outsideFixture) linked(t *testing.T, path string) fsOutsideAnswer {
 func (o *outsideFixture) refused(t *testing.T, why, path string) {
 	t.Helper()
 	o.src.link("livesession", path)
-	if code, a := o.open(t, o.local, path); code != http.StatusNotFound {
-		t.Errorf("%s: mint %s = %d %+v, want 404", why, path, code, a)
+	if code, a := o.open(t, o.local, path); code != http.StatusForbidden {
+		t.Errorf("%s: mint %s = %d %+v, want 403", why, path, code, a)
 	}
 }
 

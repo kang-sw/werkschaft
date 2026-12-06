@@ -2322,6 +2322,7 @@
   "js.preview.none": "このファイルはここでは表示できません: {0}",
   "js.preview.openext": "既定のアプリで開く",
   "js.preview.pdf.open": "PDF を開く / ダウンロード",
+  "js.preview.protected": "保護されたシステムまたは認証情報のパスは開けません",
   "js.preview.reload": "再読み込み",
   "js.preview.sandbox": "ダッシュボードから隔離されたサンドボックスで実行されます",
   "js.preview.source.note": "ソースとして表示しています。HTML と SVG はセッションルート内でのみレンダリングされます",

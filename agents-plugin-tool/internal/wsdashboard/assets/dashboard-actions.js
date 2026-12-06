@@ -70,14 +70,16 @@
   // machine), and a data-out link opens at all only there; the daemon checks
   // both again. The markup is the same for every viewer: entries render once
   // for all of them.
-  var lmenu = null, lmenuFrom = null, linkEpoch = 0;
+  var lmenu = null, lmenuFrom = null, linkEpoch = 0, linkProbeSeq = 0;
   if (typeof onSessionReset === "function") onSessionReset(function () {
     linkEpoch++;
+    linkProbeSeq++;
     closeLinkMenu(false);
     // The shared whiteboard viewer runs outside this bundle's private scope.
     if (window.WsWhiteboardViewer && window.WsWhiteboardViewer.reset) window.WsWhiteboardViewer.reset();
   });
   function closeLinkMenu(refocus) {
+    linkProbeSeq++;
     if (!lmenu) return;
     lmenu.parentNode.removeChild(lmenu);
     lmenu = null;
@@ -265,6 +267,44 @@
     var h = region("head");
     if (h && h.contains(e.target)) labelClick(e.target);
   });
+  // runLinkProbe asks fs/stat on demand (click/menu ONLY, never on render)
+  // whether a local viewer's marked file link points to a directory, calling
+  // done(dirLoc) with WsFiles.open({ root, dir }) args or null on file/error.
+  function runLinkProbe(a, done) {
+    if (!a || a.getAttribute("data-wl") !== "file" || !root.hasAttribute("data-sysopen")) return false;
+    var f = (window && typeof window.fetch === "function" && window.fetch.bind(window)) || (typeof fetch === "function" ? fetch : null);
+    if (!f) return false;
+    var rel = a.getAttribute("data-rel"), abs = a.getAttribute("data-abs"), out = a.hasAttribute("data-out");
+    var wt = typeof worktree === "string" ? worktree : "";
+    var spec = null;
+    if (rel && !out) {
+      var cleanRel = rel.replace(/\/+$/, "");
+      spec = { rid: wt ? "host0" : rid, root: wt, path: cleanRel, open: { root: wt, dir: cleanRel } };
+    } else if (abs) {
+      var at = hostPath(abs);
+      if (!at) return false;
+      spec = { rid: wt ? "host0" : rid, root: at.dir, path: at.name, open: { root: at.dir, dir: at.name } };
+    }
+    if (!spec || !spec.rid) return false;
+    var epoch = linkEpoch, probe = ++linkProbeSeq;
+    var url = "/s/" + encodeURIComponent(spec.rid) + "/fs/stat?path=" + encodeURIComponent(spec.path);
+    if (spec.root) url += "&root=" + encodeURIComponent(spec.root);
+    f(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+      if (!r || !r.ok) {
+        if (epoch === linkEpoch && probe === linkProbeSeq) done(null);
+        return;
+      }
+      return r.json().then(function (v) {
+        if (epoch !== linkEpoch || probe !== linkProbeSeq) return;
+        done(v && v.is_dir === true ? spec.open : null);
+      }, function () {
+        if (epoch === linkEpoch && probe === linkProbeSeq) done(null);
+      });
+    }, function () {
+      if (epoch === linkEpoch && probe === linkProbeSeq) done(null);
+    });
+    return true;
+  }
   // linkOpens reports whether this page can open a marked link's href: a
   // data-out link only on a data-sysopen page.
   function linkOpens(a) {
@@ -281,10 +321,24 @@
     var n = window.navigator;
     return !!n && /\bWerkschaft\//.test(n.userAgent || "");
   }
+  function canOpenDir() {
+    return !!(window.WsFiles && window.WsFiles.open && cardBoard && root.hasAttribute("data-sysopen") &&
+      (!window.WsFiles.ready || window.WsFiles.ready()));
+  }
   // desktopPreview previews a file link the preview card can show, in the
   // desktop app only, and reports whether it did.
   function desktopPreview(a) {
     if (!desktopShell()) return false;
+    if (typeof runLinkProbe === "function" && (canOpenDir() || previews(a) || outsideOpens(a)) && runLinkProbe(a, function (dirLoc) {
+      if (dirLoc) {
+        if (canOpenDir()) { window.WsFiles.open(dirLoc); return; }
+      } else {
+        if (previews(a)) { previewOpen(a, a.getAttribute("data-rel"), false); return; }
+        if (outsideOpens(a)) { previewOpen(a, a.getAttribute("data-abs"), true); return; }
+      }
+      var r = a.getBoundingClientRect();
+      openLinkMenu(a, r.left, r.bottom, true, dirLoc);
+    })) return true;
     if (previews(a)) previewOpen(a, a.getAttribute("data-rel"), false);
     else if (outsideOpens(a)) previewOpen(a, a.getAttribute("data-abs"), true);
     else return false;
@@ -332,14 +386,15 @@
     var epoch = linkEpoch;
     var w = window.open("", "_blank");
     if (w) w.opener = null;
-    post("fs/outside", { path: abs }, function (ok, v) {
+    post("fs/outside", { path: abs }, function (ok, v, netErr, status) {
       if (epoch !== linkEpoch) { if (w) w.close(); return; }
       var view = ok && v && typeof v.view === "string" && v.view.indexOf("/s/" + rid + "/fs/oview/") === 0 ? v.view : "";
       if (view && w) w.location.replace(view);
       else if (view) window.open(view, "_blank", "noopener");
       else {
         if (w) w.close();
-        toast(wsT("js.preview.gone"));
+        var isProtected = !ok && (status === 403 || (typeof v === "string" && v.indexOf("root_protected:") === 0));
+        toast(wsT(isProtected ? "js.preview.protected" : "js.preview.gone"));
       }
     });
   }
@@ -351,12 +406,17 @@
     if (origin) o.origin = origin;
     if (out || origin) window.WsPreview.open(path, o); else window.WsPreview.open(path);
   }
-  // hostPath splits abs, an absolute path as the daemon's host spells it
-  // (data-abs), into its parent folder and its name, the root and path
-  // fs/act takes; null for anything else. A backslash separates only in a
-  // drive-letter path, since a POSIX name may hold one.
+  // hostPath splits abs, an absolute or ~/-rooted path as the daemon's host
+  // spells it (data-abs), into its parent folder and its name, the root and
+  // path fs/act and fs/stat take; null for anything else. A backslash separates
+  // only in a drive-letter path, since a POSIX name may hold one.
   function hostPath(abs) {
     if (!abs) return null;
+    if (abs === "~" || abs.indexOf("~/") === 0) {
+      if (abs === "~") return { dir: "~", name: "" };
+      var j = abs.lastIndexOf("/");
+      return { dir: abs.slice(0, j), name: abs.slice(j + 1) };
+    }
     var win = /^[A-Za-z]:[\\\/]/.test(abs);
     if (!win && abs.charAt(0) !== "/") return null;
     var i = win ? Math.max(abs.lastIndexOf("/"), abs.lastIndexOf("\\")) : abs.lastIndexOf("/");
@@ -366,57 +426,67 @@
     return { dir: dir, name: name };
   }
   function openLinkMenu(a, x, y) {
+    var resolved = arguments.length > 3 && arguments[3], resolvedDir = arguments.length > 4 ? arguments[4] : null;
     closeLinkMenu(false);
     var epoch = linkEpoch;
-    var kind = a.getAttribute("data-wl"), href = a.getAttribute("href");
-    var rel = a.getAttribute("data-rel"), abs = a.getAttribute("data-abs"), url = a.href;
-    var sys = root.hasAttribute("data-sysopen"), out = a.hasAttribute("data-out");
-    var items = [];
-    if (webLink(a)) items.push([wsT("js.web.menu.open"), function () { window.WsWeb.open({ url: url }); }]);
-    if (previews(a)) items.push([wsT("js.menu.preview"), function () { previewOpen(a, rel, false); }]);
-    else if (outsideOpens(a)) {
-      items.push([wsT("js.menu.preview"), function () { previewOpen(a, abs, true); }]);
-      if (/\.html?$/i.test(abs)) items.push([wsT("js.menu.newtab"), function () { openOutsideTab(abs); }]);
+    function show(dirLoc) {
+      if (epoch !== linkEpoch) return;
+      var kind = a.getAttribute("data-wl"), href = a.getAttribute("href");
+      var rel = a.getAttribute("data-rel"), abs = a.getAttribute("data-abs"), url = a.href;
+      var sys = root.hasAttribute("data-sysopen"), out = a.hasAttribute("data-out");
+      var items = [];
+      if (webLink(a)) items.push([wsT("js.web.menu.open"), function () { window.WsWeb.open({ url: url }); }]);
+      if (dirLoc) {
+        if (canOpenDir()) items.push([wsT("js.menu.preview"), function () { window.WsFiles.open(dirLoc); }]);
+      } else {
+        if (previews(a)) items.push([wsT("js.menu.preview"), function () { previewOpen(a, rel, false); }]);
+        else if (outsideOpens(a)) {
+          items.push([wsT("js.menu.preview"), function () { previewOpen(a, abs, true); }]);
+          if (/\.html?$/i.test(abs)) items.push([wsT("js.menu.newtab"), function () { openOutsideTab(abs); }]);
+        }
+        if (webFile(a)) items.push([wsT("js.web.menu.open"), function () { window.WsWeb.open({ path: rel }); }]);
+        if (linkOpens(a)) items.push([wsT("js.menu.newtab"), function () { window.open(url, "_blank", "noopener"); }]);
+      }
+      // "Open with system" hands the target to the host's default handler: a
+      // url link to the system-open route (the default browser), a file or
+      // folder (an .app bundle included) to fs/act's open, by its own path.
+      var hostAt = kind === "file" && sys ? hostPath(abs) : null;
+      if (kind === "url" && href && sys) {
+        items.push([wsT("js.menu.sysopen"), function () {
+          post("open", { target: url }, function (ok, v) { toast(ok ? wsT("js.toast.opened") : wsT("js.toast.openfail", v)); });
+        }]);
+      } else if (hostAt) {
+        items.push([wsT("js.menu.sysopen"), function () {
+          post("fs/act", { path: hostAt.name, action: "open", root: hostAt.dir }, function (ok, v) { toast(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v)); });
+        }]);
+      }
+      if (kind === "url") items.push([wsT("js.menu.copyurl"), function () { copyText(url); }]);
+      else {
+        if (rel) items.push([wsT("js.menu.copyrel"), function () { copyText(rel); }]);
+        if (abs) items.push([wsT("js.menu.copyabs"), function () { copyText(abs); }]);
+      }
+      if (!items.length) return;
+      var m = doc.createElement("div");
+      m.className = "lmenu";
+      m.setAttribute("role", "menu");
+      items.forEach(function (it) {
+        var b = doc.createElement("button");
+        b.type = "button";
+        b.setAttribute("role", "menuitem");
+        b.textContent = it[0];
+        b.addEventListener("click", function (e) { e.stopPropagation(); if (epoch !== linkEpoch) return; closeLinkMenu(true); it[1](); });
+        m.appendChild(b);
+      });
+      doc.body.appendChild(m);
+      var w = m.offsetWidth, h = m.offsetHeight;
+      m.style.left = Math.max(4, Math.min(x, window.innerWidth - w - 4)) + "px";
+      m.style.top = Math.max(4, y + h + 4 > window.innerHeight ? y - h - 4 : y + 4) + "px";
+      lmenu = m;
+      lmenuFrom = a;
+      m.firstChild.focus();
     }
-    if (webFile(a)) items.push([wsT("js.web.menu.open"), function () { window.WsWeb.open({ path: rel }); }]);
-    if (linkOpens(a)) items.push([wsT("js.menu.newtab"), function () { window.open(url, "_blank", "noopener"); }]);
-    // "Open with system" hands the target to the host's default handler: a
-    // url link to the system-open route (the default browser), a file or
-    // folder (an .app bundle included) to fs/act's open, by its own path.
-    var hostAt = kind === "file" && sys ? hostPath(abs) : null;
-    if (kind === "url" && href && sys) {
-      items.push([wsT("js.menu.sysopen"), function () {
-        post("open", { target: url }, function (ok, v) { toast(ok ? wsT("js.toast.opened") : wsT("js.toast.openfail", v)); });
-      }]);
-    } else if (hostAt) {
-      items.push([wsT("js.menu.sysopen"), function () {
-        post("fs/act", { path: hostAt.name, action: "open", root: hostAt.dir }, function (ok, v) { toast(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v)); });
-      }]);
-    }
-    if (kind === "url") items.push([wsT("js.menu.copyurl"), function () { copyText(url); }]);
-    else {
-      if (rel) items.push([wsT("js.menu.copyrel"), function () { copyText(rel); }]);
-      if (abs) items.push([wsT("js.menu.copyabs"), function () { copyText(abs); }]);
-    }
-    if (!items.length) return;
-    var m = doc.createElement("div");
-    m.className = "lmenu";
-    m.setAttribute("role", "menu");
-    items.forEach(function (it) {
-      var b = doc.createElement("button");
-      b.type = "button";
-      b.setAttribute("role", "menuitem");
-      b.textContent = it[0];
-      b.addEventListener("click", function (e) { e.stopPropagation(); if (epoch !== linkEpoch) return; closeLinkMenu(true); it[1](); });
-      m.appendChild(b);
-    });
-    doc.body.appendChild(m);
-    var w = m.offsetWidth, h = m.offsetHeight;
-    m.style.left = Math.max(4, Math.min(x, window.innerWidth - w - 4)) + "px";
-    m.style.top = Math.max(4, y + h + 4 > window.innerHeight ? y - h - 4 : y + 4) + "px";
-    lmenu = m;
-    lmenuFrom = a;
-    m.firstChild.focus();
+    if (!resolved && typeof runLinkProbe === "function" && runLinkProbe(a, function (dirLoc) { show(dirLoc); })) return;
+    show(resolvedDir || null);
   }
   // linkAt opens the menu for a marked link: at the pointer, or below the
   // link for a keyboard activation.
@@ -447,6 +517,15 @@
     // right click and on the keyboard activation (a click event with no
     // detail).
     if (e.detail !== 0 && webLink(a)) { window.WsWeb.open({ url: a.href }); return; }
+    if (e.detail !== 0 && typeof runLinkProbe === "function" && runLinkProbe(a, function (dirLoc) {
+      if (dirLoc) {
+        if (canOpenDir()) { window.WsFiles.open(dirLoc); return; }
+      } else {
+        if (previews(a)) { previewOpen(a, a.getAttribute("data-rel"), false); return; }
+        if (outsideOpens(a)) { previewOpen(a, a.getAttribute("data-abs"), true); return; }
+      }
+      openLinkMenu(a, e.clientX, e.clientY, true, dirLoc);
+    })) return;
     if (e.detail !== 0 && previews(a)) { previewOpen(a, a.getAttribute("data-rel"), false); return; }
     if (e.detail !== 0 && outsideOpens(a)) { previewOpen(a, a.getAttribute("data-abs"), true); return; }
     linkAt(a, e);

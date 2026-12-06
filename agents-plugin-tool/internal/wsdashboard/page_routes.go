@@ -87,6 +87,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "terminals" || strings.HasPrefix(sub, "terminals/") {
 		d.handleTerminals(w, r, replyID, strings.TrimPrefix(sub, "terminals"))
 		return
+	} else if sub == "fs/stat" {
+		d.handleFSStat(w, r, replyID)
+		return
 	} else if sub == "fs/act" {
 		d.handleFSAct(w, r, replyID)
 		return

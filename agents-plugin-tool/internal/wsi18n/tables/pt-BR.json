@@ -2322,6 +2322,7 @@
   "js.preview.none": "Este arquivo não pode ser exibido aqui: {0}",
   "js.preview.openext": "Abrir no aplicativo padrão",
   "js.preview.pdf.open": "Abrir / baixar PDF",
+  "js.preview.protected": "Não é possível abrir um caminho protegido do sistema ou de credenciais",
   "js.preview.reload": "Recarregar",
   "js.preview.sandbox": "Executa em um ambiente isolado do painel",
   "js.preview.source.note": "Exibido como código-fonte: HTML e SVG só são renderizados sob a raiz da sessão",

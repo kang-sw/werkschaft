@@ -2322,6 +2322,7 @@
   "js.preview.none": "此文件无法在此显示：{0}",
   "js.preview.openext": "用默认应用打开",
   "js.preview.pdf.open": "打开 / 下载 PDF",
+  "js.preview.protected": "无法打开受保护的系统或凭据路径",
   "js.preview.reload": "重新加载",
   "js.preview.sandbox": "在与仪表板隔离的沙箱中运行",
   "js.preview.source.note": "以源码显示：HTML 和 SVG 仅在会话根目录内渲染",
