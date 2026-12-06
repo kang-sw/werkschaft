@@ -1,110 +1,229 @@
 <!DOCTYPE html>
-<html lang="ko" data-mode="rig-studio" data-theme="dark">
+<html lang="ko" data-mode="rig-studio" data-lang="ko" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rig Studio Wave 2 · 뷰 전용 목업 · Werkschaft</title>
-<link rel="stylesheet" href="./styles.css">
+<title>Rig Studio · Wave 2 view-only (v2, production shell) · Werkschaft</title>
+<link rel="stylesheet" href="./rig-shell.css">
+<link rel="stylesheet" href="./wave2.css">
 </head>
 <body>
-<div class="rs-app" id="app" data-theme="dark">
+<!-- DOM below mirrors agents-plugin-tool/internal/wsdashboard/assets/companion-rig-studio.tmpl (same ids/classes).
+     Elements tagged data-w2="A|B|C" are the ONLY Wave 2 additions. Everything else is the shipped shell. -->
+<div class="rs-app" id="studioApp" data-theme="dark">
+  <!-- ══ Topbar (40px, single row) ══ -->
   <header class="rs-top">
-    <span class="rs-pack-pill"><span class="rs-live-dot rs-live-on"></span><span class="rs-pack-name">desk-companion</span><span class="rs-pack-badge">vrm</span><span class="rs-chev">▾</span></span>
-    <span class="rs-ctx"><span class="rs-focus-name">desk_reach_laptop</span><span class="rs-fmt">clip/v2</span></span>
-    <span class="rs-note">Wave 2 · 뷰/포즈 피드백 전용 — 속성 폼·CRUD 없음 (AI 에이전트가 JSON 편집)</span>
+    <button class="rs-pack-pill" id="packPill" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="packMenu">
+      <span class="rs-live-dot rs-live-on" id="packDot" aria-hidden="true"></span>
+      <span class="rs-pack-name" id="packName">werk-companion</span>
+      <span class="rs-pack-badge" id="packBadge">vrm</span>
+      <span class="rs-chev" aria-hidden="true">▾</span>
+    </button>
+    <span class="rs-ctx" id="vpFocusPill">
+      <span class="rs-focus-name" id="vpFocusName">desk_reach_laptop</span>
+      <span class="rs-fmt rs-fmt-v2" id="vpFocusBadge">clip/v2</span>
+    </span>
     <div class="rs-grow"></div>
-    <button class="rs-ib" id="btnTheme" type="button" title="테마 전환 (다크/라이트)" aria-label="테마 전환">◐</button>
+    <button class="rs-tbtn w2-mm-pill" id="btnMountMap" type="button" aria-pressed="false" title="Wave 2 결합 가이드: 실제 Rig Studio DOM/CSS 삽입 지점 표시 (mockup 전용)">🔍 결합 가이드 / Mount Map</button>
+    <div class="rs-hist-grp" role="group" aria-label="History">
+      <button class="rs-ib" id="btnUndo" type="button" disabled title="Undo" aria-label="Undo">↶</button>
+      <button class="rs-ib" id="btnRedo" type="button" disabled title="Redo" aria-label="Redo">↷</button>
+    </div>
+    <button class="rs-ib" id="btnThemeToggle" type="button" aria-pressed="false" title="테마 전환" aria-label="테마 전환"><span aria-hidden="true">◐</span></button>
+    <button class="rs-tbtn rs-save" id="btnSave" type="button" disabled><span id="saveLabel">Save pack</span></button>
+    <button class="rs-ib rs-on" id="studioChatToggle" type="button" aria-pressed="true" aria-controls="studioChatPane" title="Agent chat" aria-label="Agent chat"><span aria-hidden="true">✦</span></button>
   </header>
 
-  <div class="w2-loading" id="loading" role="status">클립 불러오는 중…</div>
-  <div class="w2-error" id="error" role="alert" hidden><span id="errText"></span><button class="rs-btn" id="btnRetry" type="button">다시 시도</button></div>
+  <!-- ══ 4-Pane Workbench ══ -->
+  <div class="rs-work" id="studioWork">
+    <!-- Pane ① Left AI Asset Deck -->
+    <aside class="rs-rail" id="studioRail" aria-label="AI Asset Deck">
+      <div class="rs-rail-h">
+        <div class="rs-rail-htop"><span class="rs-rail-title">AI Asset Deck</span><span class="rs-deck-pill" id="deckCountPill">4</span></div>
+        <button class="rs-tbtn rs-primary rs-btn-full" id="btnNewV2Clip" type="button">＋ New clip/v2</button>
+      </div>
+      <div class="rs-rail-scroll" id="railScroll"></div>
+      <details class="rs-explorer" id="studioExplorer">
+        <summary class="rs-explorer-sum"><span>Pack Explorer</span><span class="rs-deck-pill" id="explorerSummaryCount">std</span></summary>
+      </details>
+      <button class="rs-drop-zone" id="vrmDropZone" type="button"><span class="rs-drop-title">.vrm 아바타 가져오기</span><span class="rs-drop-sub">Drop a .vrm here or click to import</span></button>
+    </aside>
 
-  <main class="w2-main" id="main" hidden>
-    <div class="w2-vprow">
-      <section class="w2-viewport" id="vp" aria-label="3D 뷰포트 (시뮬레이션)">
-        <div class="rs-vp-bar" role="toolbar" aria-label="뷰포트 도구">
-          <div class="rs-seg" role="group" aria-label="변환">
-            <button type="button" aria-pressed="true">회전<kbd>E</kbd></button>
-            <button type="button" aria-pressed="false">이동<kbd>W</kbd></button>
-          </div>
-          <button class="rs-btn" type="button">로컬</button>
-          <span class="rs-grow"></span>
-          <div class="w2-onion" id="onion" role="group" aria-label="어니언스킨">
-            <button class="rs-btn rs-tog" id="onionToggle" type="button" aria-pressed="true" title="어니언스킨 켜기/끄기">
-              <svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true"><circle cx="5" cy="7" r="3.2"/><circle cx="9" cy="7" r="3.2"/></svg>
-              <span class="rs-lbl">어니언스킨</span>
-            </button>
-            <div class="rs-seg" id="onionPreset" role="group" aria-label="어니언스킨 프리셋">
-              <button type="button" data-p="off">OFF</button>
-              <button type="button" data-p="pm1">±1f</button>
-              <button type="button" data-p="pm2">±2f</button>
-              <button type="button" data-p="prev">이전만</button>
+    <!-- Center Column: Pane ② Viewport (+ Inspector) + Pane ③ Bottom Drawer -->
+    <main class="rs-center">
+      <div class="rs-vp-row">
+        <div class="rs-viewport" id="vp">
+          <svg class="rs-stage-svg" id="studioCanvas" viewBox="0 -8 480 456" preserveAspectRatio="xMidYMid meet" aria-label="3D stage stand-in"></svg>
+          <svg class="rs-vp-crosshair" id="studioViewportCrosshair" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M.5 8H5.5M10.5 8H15.5M8 .5V5.5M8 10.5V15.5"/></svg>
+
+          <div class="rs-vp-bar" id="studioViewportToolbar" role="toolbar" aria-label="Viewport toolbar">
+            <button class="rs-btn" id="btnCamMenu" type="button" data-pop="popCamera" title="Camera"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M1.5 4.5h2l1-1.5h3l1 1.5h2v6h-9z"/><circle cx="7" cy="7.5" r="2"/></svg><span class="rs-lbl" id="camMenuLabel">Camera</span><span class="rs-chev" aria-hidden="true">▾</span></button>
+            <div class="rs-seg" id="segXformMode" role="group" aria-label="Transform">
+              <button type="button" data-xform-mode="rotate" aria-pressed="true" title="Rotate">Rotate<kbd>E</kbd></button>
+              <button type="button" data-xform-mode="translate" aria-pressed="false" title="Move">Move<kbd>W</kbd></button>
             </div>
-            <label class="w2-range" title="불투명도"><span>투명도</span><input id="onionOpacity" type="range" min="10" max="90" value="50"><b id="onionOpVal">50%</b></label>
-            <div class="rs-seg" id="onionStep" role="group" aria-label="프레임 간격">
-              <button type="button" data-s="1">×1</button>
-              <button type="button" data-s="3">×3</button>
-              <button type="button" data-s="6">×6</button>
-            </div>
+            <button class="rs-btn" id="btnXformSpace" type="button" data-xform-space="local" title="Space">Local</button>
+            <span class="rs-grow"></span>
+            <button class="rs-btn" id="btnPoseMenu" type="button" data-pop="popPose" title="Pose"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><circle cx="7" cy="2.8" r="1.5"/><path d="M7 4.5v4M3.5 6l3.5-1 3.5 1M7 8.5l-2 4M7 8.5l2 4"/></svg><span class="rs-lbl">Pose</span><span class="rs-chev" aria-hidden="true">▾</span></button>
+            <button class="rs-btn" id="btnViewMenu" type="button" data-pop="popView" title="View"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M1 7s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z"/><circle cx="7" cy="7" r="1.8"/></svg><span class="rs-lbl">View</span><span class="rs-chev" aria-hidden="true">▾</span></button>
+            <span class="rs-grow"></span>
+            <!-- ▼ Mount point C — Wave 2 Onion Skin pill (default OFF), sits between View menu and the backdrop swatch -->
+            <span class="rsa-capture-split w2-onion" id="w2OnionGroup" data-w2="C">
+              <button class="rs-btn rs-tog" id="btnOnion" type="button" aria-pressed="false" title="어니언스킨 (표시 전용 · 기본 OFF)"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><circle cx="5" cy="7" r="3.6"/><circle cx="9" cy="7" r="3.6" stroke-dasharray="2 1.6"/></svg><span class="rs-lbl">어니언스킨</span></button>
+              <button class="rs-btn rs-chev-btn" id="btnOnionMenu" type="button" data-pop="popOnion" aria-haspopup="menu" aria-expanded="false" aria-controls="popOnion" aria-label="어니언스킨 옵션" title="±1f / ±2f">▾</button>
+            </span>
+            <!-- ▲ end mount point C -->
+            <button class="rs-btn rsa-backdrop" type="button" id="btnStudioBackdrop" data-background-id="viewport" title="Backdrop" aria-label="Backdrop"></button>
+            <span class="rsa-capture-split">
+              <button class="rs-btn" type="button" id="btnQuadCapture" title="Quad capture"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="11" height="11" rx="2"/><path d="M7 1.5v11M1.5 7h11"/></svg><span class="rs-lbl">Quad</span></button>
+              <button class="rs-btn rs-chev-btn" type="button" id="btnQuadCaptureMenu" aria-label="Capture options" title="Capture options">▾</button>
+            </span>
+            <button class="rs-btn" type="button" id="btnStudioMarkup" title="Markup"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M9.8 2.2l2 2L4.8 11.2 2 12l.8-2.8z"/><path d="M8.3 3.7l2 2"/></svg><span class="rs-lbl">Markup</span></button>
+            <button class="rs-btn rs-tog" type="button" id="btnInspectorToggle" aria-expanded="true" aria-controls="studioInspectorPane" title="Inspector"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><rect x="1.5" y="2" width="11" height="10" rx="2"/><path d="M8.5 2v10"/></svg><span class="rs-lbl">Inspector</span></button>
           </div>
+
+          <div class="rsa-strip" id="studioContextStrip" role="toolbar" aria-label="Selection strip">
+            <span class="rsa-strip-id" id="stripIdentity">R손 · IK</span>
+            <div class="rs-seg" id="stripSlot" role="group" aria-label="Handle">
+              <button type="button" data-strip-slot="target" aria-pressed="true">Target</button>
+              <button type="button" data-strip-slot="pole" aria-pressed="false">Pole</button>
+            </div>
+            <div class="rs-seg" id="stripXform" role="group" aria-label="Transform">
+              <button type="button" data-strip-mode="translate" aria-pressed="true">Move<kbd>W</kbd></button>
+              <button type="button" data-strip-mode="rotate" aria-pressed="false">Rotate<kbd>E</kbd></button>
+            </div>
+            <span class="rsa-strip-hint" id="stripHint">Wave 1 선택 SoT · 키 시점에서만 핸들 편집</span>
+          </div>
+
+          <div class="w2-legend" id="w2OnionLegend" hidden><i class="p"></i>이전 <i class="n"></i>다음 · 표시 전용</div>
+
+          <div class="rs-pip-card rs-collapsed" id="pipCard">
+            <div class="rs-pip-h" id="pipHead"><span class="rs-pip-title">Live PiP</span><span class="rs-pip-meta" id="pipCaption">240×280</span><button class="rs-pip-btn" id="btnPipToggle" type="button" aria-expanded="false" aria-label="expand">▸</button></div>
+            <div class="rs-pip-body" id="pipBody"><div class="rs-pip-view" id="pipView"></div></div>
+          </div>
+          <div class="rs-f-b"><div class="rs-hint" id="vpHint">3D 핸들을 잡아 포징 (K로 키 기록)</div></div>
+          <div class="rs-toast" id="toast" role="status" aria-live="polite"></div>
         </div>
-        <svg class="w2-stage" id="stage" viewBox="0 0 480 440" preserveAspectRatio="xMidYMid meet" aria-label="포즈 미리보기"></svg>
-        <div class="w2-legend" id="legend" aria-hidden="true"><i class="past"></i>이전 포즈 <i class="next"></i>다음 포즈 <i class="hdl"></i>IK 핸들</div>
-        <div class="rs-hint" id="hint"></div>
-        <div class="rs-toast" id="toast" role="status" aria-live="polite"></div>
+
+        <aside class="rs-inspector-pane" id="studioInspectorPane" data-collapsed="false" aria-labelledby="studioInspectorTitle">
+          <header class="rs-inspector-header"><h2 id="studioInspectorTitle">Inspector</h2><button class="rs-tbtn" id="btnInspectorClose" type="button" aria-label="Close inspector">×</button></header>
+          <div class="rs-inspector-scroll">
+            <div id="studioSkeletonPicker" aria-label="Skeleton">
+              <div class="rs-inspector-label">Skeleton</div>
+              <select aria-label="Skeleton"><option>VRM humanoid (55 bones)</option></select>
+            </div>
+            <section class="rs-inspector-properties" id="studioInspectorProperties" aria-label="Properties" style="margin-top:12px">
+              <div class="rs-insp-sec" id="w2Selection">
+                <div class="rs-insp-sec-h"><span class="rs-sec-t">Selection</span><span class="rs-lock-badge" id="w2SelBadge">—</span></div>
+                <div class="rs-insp-empty" id="w2SelText">핸들 또는 큐를 선택하세요</div>
+              </div>
+              <!-- ▼ Mount point B — Wave 2 read-only Active Now card, first/second .rs-insp-sec inside #studioInspectorProperties -->
+              <section class="rs-insp-sec" id="w2ActiveNow" data-w2="B" aria-label="Active Now (read-only)">
+                <div class="rs-insp-sec-h"><span class="rs-sec-t">Active Now</span><span class="rs-lock-badge" title="편집 폼 없음 — 편집은 3D 핸들 또는 Studio Agent">읽기 전용</span></div>
+                <div class="w2-an-time" id="w2AnTime">@0.60s · f18</div>
+                <div class="w2-why" id="w2Why"></div>
+                <div class="rs-seg rs-seg-full" id="w2AnFilter" role="group" aria-label="Filter"><button type="button" data-f="all" aria-pressed="true">전체</button><button type="button" data-f="own" aria-pressed="false">IK·Osc·Look</button></div>
+                <div class="w2-own" id="w2Own" aria-label="핸들 소유권"></div>
+                <div class="w2-an-list" id="w2AnList"></div>
+              </section>
+              <!-- ▲ end mount point B -->
+            </section>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Pane ③ Context-Aware Bottom Drawer -->
+      <section class="rs-drawer" id="studioDrawer" data-drawer-mode="timeline-v2" aria-label="Timeline drawer">
+        <div class="rs-drawer-bar">
+          <div class="rs-seg rs-drawer-tabs" id="drawerTabs" role="tablist">
+            <button type="button" role="tab" data-drawer-tab="timeline" aria-selected="true" class="rs-on">Timeline</button>
+            <button type="button" role="tab" data-drawer-tab="calibration" aria-selected="false">Calibration</button>
+            <button type="button" role="tab" data-drawer-tab="sm" aria-selected="false">State machine</button>
+          </div>
+          <span class="rs-grow"></span>
+          <div class="rs-drawer-transport" id="drawerTransport">
+            <button class="rs-ib rs-play" id="btnPlay" type="button" title="Play / Pause" aria-label="Play / Pause">▶</button>
+            <button class="rs-ib" id="btnLoop" type="button" title="Loop" aria-label="Loop">↻</button>
+            <span class="rs-tl-time" id="tlTime"><b>0.00</b> / 2.00s</span>
+            <button class="rs-btn rs-tog" id="btnSpeed" type="button" title="Speed" aria-label="Speed"><span id="speedLabel">1.0×</span> ▾</button>
+          </div>
+          <span class="rs-grow"></span>
+          <!-- ▼ Mount point A (toggle) — lane expand button, left of ⋯ in .rs-drawer-bar -->
+          <button class="rs-btn rs-tog" id="btnLanes" type="button" aria-pressed="false" data-w2="A" title="8-Lane 읽기 전용 타임라인 펼치기"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M1.5 3h11M1.5 5.7h11M1.5 8.3h11M1.5 11h11"/></svg><span class="rs-lbl">8 Lanes</span></button>
+          <!-- ▲ -->
+          <button class="rs-ib" id="btnDrawerMore" type="button" title="More" aria-label="More">⋯</button>
+        </div>
+
+        <div class="rs-drawer-body">
+          <!-- ▼ Mount point A — #drawerTrackWrap: compact production track (default) ⇄ Wave 2 8-lane read-only grid -->
+          <div class="rs-track-wrap" id="drawerTrackWrap" data-w2="A">
+            <div class="rs-track" id="track">
+              <div class="rs-ruler" id="ruler"></div>
+              <div class="rs-lane" id="lane"></div>
+              <div class="rs-playhead" id="playhead"></div>
+            </div>
+            <div class="w2-tl" id="w2Timeline" hidden>
+              <div class="w2-tl-bar">
+                <div class="rs-seg" id="w2Snap" role="group" aria-label="Frame snap"><button type="button" data-fps="0" aria-pressed="false">Snap off</button><button type="button" data-fps="30" aria-pressed="true">30fps</button><button type="button" data-fps="60" aria-pressed="false">60fps</button></div>
+                <input class="w2-filter" id="w2Filter" type="search" placeholder="큐 필터 / 검색 (lane, label)" aria-label="Filter cues">
+                <span class="w2-key"><i class="d"></i>at <i class="b"></i>dur <i class="o"></i>osc <i class="l"></i>lock</span>
+                <button class="rs-btn" id="w2Collapse" type="button" title="컴팩트 트랙으로 접기">▴ 접기</button>
+              </div>
+              <div class="w2-grid" id="w2Grid">
+                <div class="w2-labels" id="w2Labels"></div>
+                <div class="w2-area" id="w2Area"><div class="w2-ruler" id="w2Ruler"></div><div class="w2-lanes" id="w2Lanes"></div><div class="w2-ph" id="w2Playhead"><span id="w2Flag">@0.00</span></div></div>
+              </div>
+            </div>
+          </div>
+          <!-- ▲ end mount point A -->
+          <div class="rs-drawer-panel rs-drawer-v2" id="drawerV2Body"><div class="rs-v2-chips" id="inspBody"></div></div>
+        </div>
       </section>
+    </main>
 
-      <aside class="w2-insp" id="insp" aria-label="Active Now (읽기 전용)">
-        <header class="w2-insp-h">
-          <h2>Active Now</h2><span class="w2-ro">읽기 전용</span>
-          <span class="rs-grow"></span>
-          <span class="w2-tchip" id="inspTime">@0.00s</span>
-        </header>
-        <div class="w2-insp-scroll" id="inspBody"></div>
-        <footer class="w2-insp-f">속성 값·큐 추가/삭제는 우측 에이전트 채팅에서 요청하세요. 여기서는 3D 핸들 포징만 합니다.</footer>
-      </aside>
+    <!-- Pane ④ Right Embedded Studio Agent Chat (production: iframe#studioChat; static stand-in here) -->
+    <aside class="rsa-chat-pane" id="studioChatPane" aria-label="Studio Agent">
+      <div class="rsa-resize" id="studioChatResize" role="separator" aria-orientation="vertical"></div>
+      <div class="rsa-chat-head"><span class="rsa-chat-title">Studio Agent</span><span class="rsa-status" id="studioAgentStatus" data-state="idle">idle</span><button class="rs-tbtn rs-tbtn-icon" id="studioChatCollapse" type="button" title="Collapse chat" aria-label="Collapse chat">▸</button></div>
+      <div class="rsa-context"><button type="button" class="rsa-context-chip" id="studioAmbient" aria-expanded="false"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><path d="M5 2.5a2 2 0 00-2 2 2 2 0 00-1 3.5 2 2 0 002 2.5 2 2 0 004 0 2 2 0 002-2.5 2 2 0 00-1-3.5 2 2 0 00-2-2A2 2 0 007 3.5 2 2 0 005 2.5zM7 3.5v8"/></svg><span class="rsa-context-label">Context</span></button></div>
+      <div class="rsa-chat-frame" id="studioChat">
+        <div class="rsa-msg me">R손을 노트북까지 뻗는 큐를 0.6s에 추가해줘</div>
+        <div class="rsa-msg">큐 <code>i2</code> (R손 → 노트북, dur 0.5s)를 추가했어요. 시선 osc가 겹치는 구간은 Active Now에서 확인할 수 있어요.</div>
+        <div class="rsa-compose">Studio Agent에게 메시지…</div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ══ Shared popover layer ══ -->
+  <div class="rs-pop-layer" id="studioPopLayer">
+    <div class="rs-pop" id="popCamera" role="group" aria-label="Camera" hidden>
+      <button class="rs-mi" type="button" aria-pressed="true">Full</button><button class="rs-mi" type="button" aria-pressed="false">Upper</button><button class="rs-mi" type="button" aria-pressed="false">Face</button>
+      <button class="rs-mi" type="button" aria-pressed="false">L hand</button><button class="rs-mi" type="button" aria-pressed="false">R hand</button>
+      <div class="rs-pop-div" aria-hidden="true"></div><button class="rs-mi" type="button">Reset camera</button>
     </div>
+    <div class="rs-pop" id="popPose" role="group" aria-label="Pose" hidden>
+      <button class="rs-mi" type="button">Reset</button><button class="rs-mi" type="button">Mirror</button><div class="rs-pop-div" aria-hidden="true"></div><button class="rs-mi" type="button">Copy</button><button class="rs-mi" type="button">Paste</button>
+    </div>
+    <div class="rs-pop rs-pop-wide" id="popView" role="group" aria-label="View" hidden>
+      <div class="rs-pop-t">Scene</div>
+      <label class="rs-row-sw"><span>Grid</span><button class="rs-switch" type="button" role="switch" aria-checked="true"></button></label>
+      <label class="rs-row-sw"><span>Joint dots</span><button class="rs-switch" type="button" role="switch" aria-checked="false"></button></label>
+    </div>
+    <!-- Mount point C popover: ±1f/±2f chips + stride (display-only options) -->
+    <div class="rs-pop rs-pop-wide" id="popOnion" role="group" aria-label="어니언스킨" hidden data-w2="C">
+      <div class="rs-pop-t">어니언스킨 · 표시 전용</div>
+      <label class="rs-row-sw"><span>켜기 (기본 OFF)</span><button class="rs-switch" id="onionSwitch" type="button" role="switch" aria-checked="false"></button></label>
+      <div class="rs-pop-t">이웃 프레임</div>
+      <div class="rs-seg rs-seg-full" id="onionN" role="group" aria-label="Neighbours"><button type="button" data-n="1" aria-pressed="true">±1f</button><button type="button" data-n="2" aria-pressed="false">±2f</button></div>
+      <div class="rs-pop-t">간격</div>
+      <div class="rs-seg rs-seg-full" id="onionStride" role="group" aria-label="Stride"><button type="button" data-s="1" aria-pressed="false">1f</button><button type="button" data-s="3" aria-pressed="false">3f</button><button type="button" data-s="6" aria-pressed="true">6f</button></div>
+      <div class="w2-pop-note">cyan = 이전 · amber = 다음. 와이어프레임만, 스킨 메시 복제 없음.</div>
+    </div>
+  </div>
 
-    <section class="w2-drawer" id="drawer" aria-label="타임라인 드로어">
-      <div class="rs-drawer-bar">
-        <div class="rs-seg" role="tablist">
-          <button type="button" role="tab" aria-selected="true" class="rs-on">타임라인</button>
-          <button type="button" role="tab" aria-selected="false" disabled>캘리브레이션</button>
-          <button type="button" role="tab" aria-selected="false" disabled>상태머신</button>
-        </div>
-        <span class="rs-grow"></span>
-        <div class="rs-transport">
-          <button class="rs-ib rs-play" id="btnPlay" type="button" title="재생/일시정지 (Space)" aria-label="재생/일시정지">▶</button>
-          <button class="rs-ib" id="btnPrev" type="button" title="이전 프레임 (←)" aria-label="이전 프레임">⏴</button>
-          <button class="rs-ib" id="btnNext" type="button" title="다음 프레임 (→)" aria-label="다음 프레임">⏵</button>
-          <span class="rs-tl-time" id="tlTime"></span>
-        </div>
-        <span class="rs-grow"></span>
-        <div class="rs-seg" id="snapSeg" role="group" aria-label="프레임 스냅">
-          <span class="rs-seg-lbl">스냅</span>
-          <button type="button" data-fps="30">30fps</button>
-          <button type="button" data-fps="60">60fps</button>
-          <button type="button" data-fps="0">자유</button>
-        </div>
-      </div>
-      <div class="w2-tl" id="tl">
-        <div class="w2-tl-labels" id="tlLabels"></div>
-        <div class="w2-grid" id="grid">
-          <div class="w2-ruler" id="ruler"></div>
-          <div class="w2-lanes" id="lanes"></div>
-          <div class="w2-playhead" id="playhead"><span class="w2-flag" id="flag"></span></div>
-        </div>
-      </div>
-      <div class="w2-key" aria-hidden="true">
-        <span><i class="k-dia"></i>시작 키프레임</span>
-        <span><i class="k-dur"></i>dur 구간 (끝 = 이징 꼬리)</span>
-        <span><i class="k-hold"></i>꺼질 때까지 유지</span>
-        <span><i class="k-osc"></i>osc 구동</span>
-        <span><i class="k-lock"></i>상위 잠금</span>
-      </div>
-    </section>
-  </main>
+  <div class="w2-mm-layer" id="mmLayer" aria-hidden="true"></div>
 </div>
+
 <script src="./mock-api.js"></script>
 <script src="./stage.js"></script>
 <script src="./app.js"></script>
