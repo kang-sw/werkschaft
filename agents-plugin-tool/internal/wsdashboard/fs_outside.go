@@ -202,19 +202,28 @@ func wideFolder(dir string, homes []string) bool {
 	return false
 }
 
+// outsidePath checks local path syntax before any filesystem resolution.
+func outsidePath(abs string) (string, bool) {
+	if abs == "" || len(abs) > openTargetMax || strings.ContainsRune(abs, 0) || networkPath(abs) {
+		return "", false
+	}
+	native := filepath.FromSlash(abs)
+	if !filepath.IsAbs(native) || !driveOrRootPath(native) {
+		return "", false
+	}
+	clean := filepath.Clean(native)
+	if deviceElement(clean) {
+		return "", false
+	}
+	return clean, true
+}
+
 // grantOutside is what a link to the absolute path abs opens (see the file
 // comment); false when it opens nothing: no plain absolute path, an
 // always-denied one, or no regular file.
 func grantOutside(deny *denySet, abs string) (outsideGrant, bool) {
-	if abs == "" || len(abs) > openTargetMax || strings.ContainsRune(abs, 0) || networkPath(abs) {
-		return outsideGrant{}, false
-	}
-	native := filepath.FromSlash(abs)
-	if !filepath.IsAbs(native) || !driveOrRootPath(native) {
-		return outsideGrant{}, false
-	}
-	clean := filepath.Clean(native)
-	if deviceElement(clean) || deny.lexical(clean) {
+	clean, ok := outsidePath(abs)
+	if !ok || deny.lexical(clean) {
 		return outsideGrant{}, false
 	}
 	real, err := filepath.EvalSymlinks(clean)
@@ -325,8 +334,8 @@ type fsOutsideAnswer struct {
 }
 
 // handleFSOutside serves the mint route of one session (see the file
-// comment). Past the Origin check every refusal answers the same 404, so
-// the route tells nothing about which paths exist.
+// comment). Authenticated local viewers receive 403 for protected paths and
+// 404 for missing files. Remote viewers learn neither.
 func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID string) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -354,8 +363,30 @@ func (d *Daemon) handleFSOutside(w http.ResponseWriter, r *http.Request, replyID
 		http.Error(w, "malformed request", http.StatusBadRequest)
 		return
 	}
+	clean, valid := outsidePath(homePath(req.Path))
+	if !valid {
+		fsNotFound(w)
+		return
+	}
 	deny := newDenySet()
-	g, ok := grantOutside(deny, homePath(req.Path))
+	attachment := false
+	if allowed, status := attachmentAccess(req.Path); status == http.StatusOK {
+		deny, attachment = allowed, true
+	} else if status == http.StatusNotFound {
+		fsNotFound(w)
+		return
+	} else if status == http.StatusForbidden {
+		http.Error(w, "root_protected: unsafe attachment path", http.StatusForbidden)
+		return
+	}
+	if !attachment && deny.denied(clean) {
+		http.Error(w, "root_protected: protected system or credential path is blocked", http.StatusForbidden)
+		return
+	}
+	g, ok := grantOutside(deny, clean)
+	if attachment {
+		g.Only = true
+	}
 	if !ok {
 		fsNotFound(w)
 		return
@@ -449,6 +480,11 @@ func (d *Daemon) handleFSOutsideCapability(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	deny := newDenySet()
+	if g.Only && path == g.Name {
+		if allowed, ok := attachmentDenySet(entrySpelling(g.Root, path)); ok {
+			deny = allowed
+		}
+	}
 	f, rel, info, ok := deny.openLocal(g.Root, path)
 	if !ok {
 		fsNotFound(w)

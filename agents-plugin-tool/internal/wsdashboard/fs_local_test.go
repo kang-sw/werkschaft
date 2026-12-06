@@ -182,6 +182,8 @@ func TestFSLocalOutsideAndDeniedFilesRequireLogin(t *testing.T) {
 					want = http.StatusNotFound
 					if c.allowed {
 						want = http.StatusOK
+					} else if route.target == "/s/livesession/fs/outside" {
+						want = http.StatusForbidden
 					}
 				}
 				if r.Code != want || (want != http.StatusOK && strings.Contains(r.Body.String(), content)) {
@@ -269,8 +271,12 @@ func TestFSLocalDenylistAcrossReadRoutes(t *testing.T) {
 			dirs = append(dirs, alias)
 		}
 		for _, path := range paths {
-			if code, _ := o.open(t, o.local, path); code != 404 {
-				t.Errorf("deny mint %s = %d", path, code)
+			want := http.StatusNotFound // Relative paths are not valid outside targets.
+			if filepath.IsAbs(path) || strings.HasPrefix(path, "~/") {
+				want = http.StatusForbidden
+			}
+			if code, _ := o.open(t, o.local, path); code != want {
+				t.Errorf("deny mint %s = %d, want %d", path, code, want)
 			}
 			for _, route := range []string{"file", "image", "fs/preview", "fs/raw"} {
 				target := "/s/livesession/" + route + "?path=" + url.QueryEscape(path)

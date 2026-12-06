@@ -2322,6 +2322,7 @@
   "js.preview.none": "이 파일은 여기서 볼 수 없습니다: {0}",
   "js.preview.openext": "기본 앱에서 열기",
   "js.preview.pdf.open": "PDF 열기 / 다운로드",
+  "js.preview.protected": "보호된 시스템 또는 자격 증명 경로는 열 수 없습니다",
   "js.preview.reload": "새로고침",
   "js.preview.sandbox": "대시보드와 격리된 샌드박스에서 실행됩니다",
   "js.preview.source.note": "소스로 표시합니다. HTML과 SVG는 세션 루트 안에서만 렌더링됩니다",

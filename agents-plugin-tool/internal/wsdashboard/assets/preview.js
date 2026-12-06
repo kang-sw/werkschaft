@@ -503,7 +503,7 @@
     }, function (status) {
       if (!epochOk(card, epoch) || card.turn !== turn) return;
       head(card, "file", "");
-      note(card, status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
+      note(card, status === 403 ? wsT("js.preview.protected") : status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });
   }
   function isDocked(card) { return !!(card.pinned || card.convo); }

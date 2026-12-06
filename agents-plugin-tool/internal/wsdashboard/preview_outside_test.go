@@ -62,8 +62,8 @@ function wsT(k) { return k; }
 // installed: an outside card's record is the absolute path and the out
 // mark, never a capability URL; every load, the first and a restored
 // card's, posts the path to the outside-link route and draws its answer,
-// so each load shows a freshly minted capability; a refusal shows the "no
-// longer available" note, where a file missing under the root keeps its
+// so each load shows a freshly minted capability; a protected refusal and a
+// missing outside file have distinct notes, while a missing in-root file keeps its
 // own; a file inside the root still asks the preview route by GET; and the
 // card's open-in-default-app action names the file by its folder and name.
 func TestOutsidePreviewCardRemintsOnEveryLoad(t *testing.T) {
@@ -178,7 +178,7 @@ function settle() { return new Promise(function (r) { setTimeout(r, 0); }); }
   answers.push({ status: 403 });
   kinds.preview.open(card);
   await settle();
-  check("a failed mint", card.body.textContent, "js.preview.failed");
+  check("a protected mint", card.body.textContent, "js.preview.protected");
   calls = [];
   answers.push({ status: 404 });
   window.WsPreview.open("docs/a.md");

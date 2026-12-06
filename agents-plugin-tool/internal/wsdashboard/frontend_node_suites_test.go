@@ -74,3 +74,10 @@ func TestFrontendCompanionFrameCostContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-companion-frame-cost.test.js")
 	runNodeTestSuite(t, "frontend-companion-pass-through.test.js")
 }
+
+func TestFrontendLinkFolderPreviewContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	runNodeTestSuite(t, "testdata/link-folder-preview.test.cjs")
+}
