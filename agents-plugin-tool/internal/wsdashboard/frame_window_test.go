@@ -313,7 +313,7 @@ func TestFrameWindowPage(t *testing.T) {
 	win := frameWindowRegions(pr.regions, pr.entries, pr.board, "")
 	before := after
 	for _, name := range []string{regionBoard, regionEntries} {
-		w, full := string(win[name].HTML), string(pr.regions[name].HTML)
+		w, full := string(win[name].content()), string(pr.regions[name].content())
 		if w == full || !strings.Contains(after, w) || win[name].Hash != pr.regions[name].Hash {
 			t.Fatalf("region %s is not windowed in the page", name)
 		}
