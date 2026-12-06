@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c4e16d24767a4595
 sage-review-completeness-reviewed: c4e16d24767a4595
+completed: 2026-12-06
 ---
 
 # Rig Studio Agent Interval Skeletal Motion-Ribbon Capture (`skeletal_trace`)
