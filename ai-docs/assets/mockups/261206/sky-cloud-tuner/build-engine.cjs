@@ -59,4 +59,38 @@ if(name==='sky-base.ts') {
  s=s.replace('if(u && (u.index===2 || u.index===3)) {previewUnit(u); u.stage=null;}', `if(u) { const snap=makeSnap(u.index,params.quality,0); setupUnit(u,snap,QUALITY[params.quality] || QUALITY.balanced); drawTiles(u,u.B,0,u.tiles); u.snap=snap; u.fade=1; u.stage=null; } cold=false; presetChanged=false; compositionDirty=false; pendingPreviews=[]; ready=true;`);
 
 }
+
+if(name==='sky-base.ts') s=s.replace("const u=gl.getUniformLocation(program,'uFix');", "const sculpt=gl.getUniformLocation(program,'uSculpt'); if(sculpt) {const c=globalThis.skyCoverage||0;gl.uniform1f(sculpt,on&&t.overcastSculpt ? ((x)=>x*x*(3-2*x))(Math.max(0,Math.min(1,(c-0.50)/0.45))) : 0);} const v4=gl.getUniformLocation(program,'uV4'); if(v4) gl.uniform2f(v4,on&&t.horizonDissolve?1:0,on&&t.overcastSculpt?1:0); const u=gl.getUniformLocation(program,'uFix');");
+if(name==='sky-shaders-contract.ts') {
+ s=s.replace('uniform vec4 uFix;', 'uniform vec2 uV4;\nuniform vec4 uFix;');
+ s=s.replace('float cov = uCloudMacro.x;', 'float cov = uCloudMacro.x;\n  float sculpt = uV4.y * smoothstep(0.50,0.95,cov);\n  vec3 aerial = col;');
+ s=s.replaceAll('float realW = uStyleWeights.x;', 'float sculptLight = uV4.y * smoothstep(0.50,0.95,uCloudMacro.x);\n  float realW = uStyleWeights.x;');
+ s=s.replace('vec3 amb = mix(ambBot, ambTop, g)', 'ambBot *= mix(vec3(1.0),vec3(0.52,0.65,0.85),sculptLight);\n  vec3 amb = mix(ambBot, ambTop, g)');
+ s=s.replace('mix(1.0, 0.36, uAtmosphereExt.y)', 'mix(1.0,mix(0.36,0.92,sculptLight),uAtmosphereExt.y)').replace('mix(1.0, 0.32, uAtmosphereExt.y)', 'mix(1.0,mix(0.32,0.85,sculptLight),uAtmosphereExt.y)');
+ s=s.replace('vec2 warp = vec2(', 'domeP *= mix(1.0,1.65,sculpt);\n    vec2 warp = vec2(');
+ s=s.replace('float dy = max(d.y, 0.042);', 'float dy = mix(max(d.y,0.042),sqrt(d.y*d.y+0.13),sculpt);');
+ s=s.replace('float softEdge =', 'thresh = mix(thresh,0.43,sculpt);\n    billow += sculpt*(0.12*(1.0-abs(midM*2.0-1.0))-0.10);\n    float softEdge =');
+ s=s.replace('smoothstep(-0.02, 0.055, d.y)', 'mix(smoothstep(-0.02,0.055,d.y),smoothstep(0.0087,0.131,d.y),uV4.x)');
+ s=s.replace('vec3 ambTop = uCloudAmbTop * (1.12 + 0.16 * paintW);', 'ambBot *= mix(vec3(1.0),vec3(0.66,0.76,0.91),sculpt);\n    vec3 ambTop = uCloudAmbTop * (1.12 + 0.16 * paintW);');
+ s=s.replace('mix(1.0, 0.28, ovc)', 'mix(1.0,mix(0.28,0.82,sculpt),ovc)').replace('mix(0.88, 0.18, ovc)', 'mix(0.88,mix(0.18,0.82,sculpt),ovc)');
+ s=s.replace('col = mix(col, deckCol, deckAlpha);','deckCol = mix(deckCol,aerial,uV4.x*(1.0-smoothstep(0.0087,0.131,d.y)));\n    col = mix(col, deckCol, deckAlpha);');
+ s=s.replace('s *= layerFade;', 's *= mix(layerFade,1.0,sculpt);\n    s *= mix(1.0,smoothstep(-0.012,0.115,d.y),uV4.x);');
+}
+if(name==='sky-shaders-bake.ts') {
+ s=s.replaceAll('uniform float uBank;', 'uniform vec2 uV4;\nuniform float uBank;');
+ s=s.replace('el > 0.05','el > mix(0.05,0.14,uV4.x)').replace('dir.y < 0.025','dir.y < mix(0.025,0.001,uV4.x)');
+ s=s.replace('float aa = 0.0026;', 'float aa = mix(0.0026,0.015,uV4.x);').replace('smoothstep(0.025, 0.16, dir.y)','smoothstep(mix(0.025,0.001,uV4.x),0.16,dir.y)');
+ s=s.replace('float coalesce = uMacroParams.z;', 'float coalesce = mix(uMacroParams.z,min(uMacroParams.z,0.35),uSculpt);');
+ s=s.replace('uniform vec4 uMacroParams;', 'uniform float uSculpt;\nuniform vec4 uMacroParams;');
+ let i=s.indexOf('export const PUFF_FRAGMENT'),j=s.indexOf('export const CIRRUS_FRAGMENT'),p=s.slice(i,j);
+ p=p.replace('mix(1.0, 1.65, uMacroParams.z)', 'mix(1.0,1.65,mix(uMacroParams.z,min(uMacroParams.z,0.30),uSculpt))');
+ p=p.replace('uniform vec4 uFix;','uniform vec2 uV4;\nuniform vec4 uFix;');
+ p=p.replace('float coalesce = uMacroParams.z;', 'float coalesce = mix(uMacroParams.z,min(uMacroParams.z,0.35),uV4.y*uTuneExtra.z);');
+ s=s.slice(0,i)+p+s.slice(j);
+}
+if(name==='sky-bake-setup.ts') {
+ s=s.replace('const P = setCommon(prog, unit, snap, q);','globalThis.skyCoverage=snap.coverage; const P = setCommon(prog, unit, snap, q);');
+ s=s.replace('t.balance, 0)', 't.balance, smoothstep(0.50,0.95,snap.coverage))');
+ s=s.replace('gl.uniform4fv(u.uRings!, cfg.ringData!)', 'gl.uniform4fv(u.uRings!, (i===2 && globalThis.skyTune.horizonDissolve && !globalThis.skyTune.baseline) ? new Float32Array(Array.from(cfg.ringData!, (v,k)=>k%4===1?50000:k%4===3?16000:v)) : cfg.ringData!)');
+}
 return {contents:s,loader:'ts'};});}}]});

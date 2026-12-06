@@ -133,6 +133,7 @@ uniform vec4 uGroundFog;          // rgb: linear fog/haze color, w: base aerial 
 uniform vec4 uSkyTint;            // rgb: sky ambient tint, w: exposure
 uniform float uHaze;              // atmospheric haze multiplier (0.2..2.2, default 1.0)
 uniform vec3 uStyleWeights;       // x: realistic, y: dramatic, z: painterly (sum = 1)
+uniform vec2 uV4;
 uniform vec4 uFix;
 uniform float uCloudsEnabled;     // 1.0 active, 0.0 hidden
 uniform float uCloudDeckEnabled;  // 1.0 ground low-cloud deck active, 0.0 cirrus-only above-cloud-sea
@@ -177,6 +178,7 @@ float cloudShafts(vec3 d, float mu) {
 // Style-modulated Rayleigh/Mie analytic sky gradient (linear HDR).
 vec3 cloudSkyGradient(vec3 d, float mu) {
   float y = max(d.y, 0.0);
+  float sculptLight = uV4.y * smoothstep(0.50,0.95,uCloudMacro.x);
   float realW = uStyleWeights.x;
   float dramW = uStyleWeights.y;
   float paintW = uStyleWeights.z;
@@ -282,6 +284,7 @@ vec4 cloudLayerSample(int i, float az, float el) {
 }
 
 vec3 cloudShade(vec4 s, float phase, float silver, float gain) {
+  float sculptLight = uV4.y * smoothstep(0.50,0.95,uCloudMacro.x);
   float realW = uStyleWeights.x;
   float dramW = uStyleWeights.y;
   float paintW = uStyleWeights.z;
@@ -290,16 +293,17 @@ vec3 cloudShade(vec4 s, float phase, float silver, float gain) {
   // Dramatic deepens cloud undersides and sharpens sunlit crests; Painterly lifts warm bounce & silver rims.
   vec3 ambBot = uCloudAmbBottom * (0.95 * realW + 0.56 * dramW + 1.18 * paintW);
   vec3 ambTop = uCloudAmbTop * (0.96 * realW + 0.88 * dramW + 1.12 * paintW);
+  ambBot *= mix(vec3(1.0),vec3(0.52,0.65,0.85),sculptLight);
   vec3 amb = mix(ambBot, ambTop, g) * (0.62 + 0.38 * g)
            + uCloudBounce * ((1.0 - g) * (1.0 - g)) * (0.9 * realW + 0.65 * dramW + 1.35 * paintW);
 
   float ph = mix(0.42, phase, gain);
   // Soft-compress extreme forward-scattering spikes near the sun so sunset clouds keep sculpted golden relief instead of clipping flat white.
   ph = ph / (1.0 + 0.28 * max(ph, 0.0));
-  float sunBoost = (0.90 * realW + 1.16 * dramW + 1.04 * paintW) * mix(1.0, 0.36, uAtmosphereExt.y);
+  float sunBoost = (0.90 * realW + 1.16 * dramW + 1.04 * paintW) * mix(1.0,mix(0.36,0.92,sculptLight),uAtmosphereExt.y);
   float direct = s.r * (0.52 + 0.96 * ph) * sunBoost;
   direct = mix(direct, pow(max(direct, 0.0), 1.14) * 1.10, dramW);
-  float rimTerm = s.b * (silver * gain) * (0.68 * realW + 1.08 * dramW + 1.45 * paintW) * mix(1.0, 0.32, uAtmosphereExt.y);
+  float rimTerm = s.b * (silver * gain) * (0.68 * realW + 1.08 * dramW + 1.45 * paintW) * mix(1.0,mix(0.32,0.85,sculptLight),uAtmosphereExt.y);
   rimTerm = rimTerm / (1.0 + 0.45 * max(rimTerm, 0.0));
   vec3 sunTint = mix(uCloudSunColor, uCloudSunColor * vec3(1.04, 1.00, 0.93), paintW);
   return sunTint * (direct + rimTerm) + amb * s.a;
@@ -318,6 +322,8 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
   float T = 1.0;
   float ovc = uAtmosphereExt.y;
   float cov = uCloudMacro.x;
+  float sculpt = uV4.y * smoothstep(0.50,0.95,cov);
+  vec3 aerial = col;
   float deckBoost = uCloudMacro.y;
   // Seeded domain-warped 3D-lit macro cloud-continent ceiling:
   // - Low coverage: transparent (pure azure + sculpted isolated clouds).
@@ -325,8 +331,9 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
   float covDeck = smoothstep(0.42, 0.96, cov);
   float deckPresence = uCloudDeckEnabled * clamp(covDeck * 0.96 + deckBoost * (0.28 + 0.58 * cov) + ovc * 0.92, 0.0, 1.0);
   if (deckPresence > 0.01 && d.y > -0.02) {
-    float dy = max(d.y, 0.042);
+    float dy = mix(max(d.y,0.042),sqrt(d.y*d.y+0.13),sculpt);
     vec2 domeP = d.xz / (dy + 0.15) * 1.24 - uWindVec.xy * (uWindVec.w * 0.0014) + uCloudMacro.zw;
+    domeP *= mix(1.0,1.65,sculpt);
     vec2 warp = vec2(
       skyFbm2(domeP * 0.55 + vec2(4.1, -3.3)),
       skyFbm2(domeP * 0.55 + vec2(-6.7, 8.2))
@@ -339,9 +346,11 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
     // Lower threshold smoothly as coverage rises so cloud continents coalesce wall-to-wall while keeping sculpted sunlit breaks!
     float fillDrive = clamp(cov * 0.80 + deckBoost * 0.22 + ovc * 0.40, 0.0, 1.0);
     float thresh = mix(0.62, mix(0.24, 0.11, ovc), fillDrive);
+    thresh = mix(thresh,0.43,sculpt);
+    billow += sculpt*(0.12*(1.0-abs(midM*2.0-1.0))-0.10);
     float softEdge = mix(0.20, 0.15, ovc);
     float mask = smoothstep(thresh, thresh + softEdge, billow);
-    float deckAlpha = clamp(mask * deckPresence * smoothstep(-0.02, 0.055, d.y), 0.0, mix(0.95, 0.98, ovc));
+    float deckAlpha = clamp(mask * deckPresence * mix(smoothstep(-0.02,0.055,d.y),smoothstep(0.0087,0.131,d.y),uV4.x), 0.0, mix(0.95, 0.98, ovc));
 
     // Analytic 3D sun-direction gradient lighting across cloud continents (creamy sunlit crests vs cool shadowed bellies).
     vec2 sunStep = uSunDir.xz * 0.22;
@@ -353,11 +362,12 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
     float paintW = uStyleWeights.z;
 
     vec3 ambBot = uCloudAmbBottom * (0.86 + 0.22 * paintW - 0.30 * dramW);
+    ambBot *= mix(vec3(1.0),vec3(0.66,0.76,0.91),sculpt);
     vec3 ambTop = uCloudAmbTop * (1.12 + 0.16 * paintW);
     vec3 deckCol = mix(ambBot, ambTop, mix(0.18, 0.96, slopeLit * (1.0 - thickness * 0.38)));
 
     // Direct sunlit billows on top/facing flanks (compressed softly so bright clouds never clip flat white).
-    float directAmt = (0.22 + 0.78 * slopeLit) * (0.34 + 0.66 * (1.0 - thickness * 0.46)) * mix(1.0, 0.28, ovc);
+    float directAmt = (0.22 + 0.78 * slopeLit) * (0.34 + 0.66 * (1.0 - thickness * 0.46)) * mix(1.0,mix(0.28,0.82,sculpt),ovc);
     float phSoft = phase / (1.0 + 0.35 * max(phase, 0.0));
     deckCol += uCloudSunColor * (directAmt * (0.42 + 0.32 * phSoft) * (0.95 + 0.24 * dramW));
 
@@ -366,7 +376,7 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
                   * (1.0 - smoothstep(thresh + 0.09, thresh + 0.26, billow));
     float backRim = 0.48 + 1.35 * pow(max(mu, 0.0), 3.0) + 0.24 * cloudHg(mu, 0.66);
     backRim = backRim / (1.0 + 0.38 * backRim);
-    deckCol += uCloudSunColor * (crevice * backRim * mix(0.88, 0.18, ovc) * (0.95 + 0.25 * paintW + 0.20 * dramW));
+    deckCol += uCloudSunColor * (crevice * backRim * mix(0.88,mix(0.18,0.82,sculpt),ovc) * (0.95 + 0.25 * paintW + 0.20 * dramW));
 
     // Soft diffused sun patch peeking subtly through thinner cloud strata in overcast.
     float sunGlowPatch = pow(max(mu, 0.0), 4.0) * (1.0 - ovc * 0.62) * 0.34;
@@ -379,6 +389,7 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
       deckCol += vec3(0.75, 0.86, 1.15) * (flash * (0.55 + 1.45 * flashFocus) * (0.45 + 0.55 * billow));
     }
     deckCol = mix(deckCol, uCloudHaze, exp(-max(d.y, 0.0) * 10.5) * 0.68);
+    deckCol = mix(deckCol,aerial,uV4.x*(1.0-smoothstep(0.0087,0.131,d.y)));
     col = mix(col, deckCol, deckAlpha);
     T *= (1.0 - deckAlpha * 0.85);
   }
@@ -388,7 +399,8 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
     if (s.a <= 1e-4) continue;
     // Soften discrete cumulus lobes into the continuous stratocumulus ceiling during heavy overcast/rain/snow.
     float layerFade = mix(1.0, i == 0 ? mix(0.85, 0.25, uCloudDeckEnabled) : 0.62, ovc);
-    s *= layerFade;
+    s *= mix(layerFade,1.0,sculpt);
+    s *= mix(1.0,smoothstep(-0.012,0.115,d.y),uV4.x);
     vec3 cs = cloudShade(s, phase, silver, CLOUD_LAYER_PHASE[i]);
     if (uWeatherEnv.w > 0.001) {
       cs += vec3(0.55, 0.68, 0.95) * (uWeatherEnv.w * (0.35 + 0.65 * s.b) * s.a);
@@ -463,6 +475,7 @@ vec3 softKneeHDR(vec3 x) {
 
 vec3 skyGrade(vec3 hdr) {
   vec3 x = softKneeHDR(max(hdr * uSkyTint.w, vec3(0.0)));
+  float sculptLight = uV4.y * smoothstep(0.50,0.95,uCloudMacro.x);
   float realW = uStyleWeights.x;
   float dramW = uStyleWeights.y;
   float paintW = uStyleWeights.z;
@@ -834,6 +847,7 @@ uniform float uHazePerM;
 uniform float uAlphaScale;
 uniform float uTexelRad;
 uniform vec4 uSeedOffset;  // xyz: seeded 3D noise UV shift (0..1), w: angular phase
+uniform float uSculpt;
 uniform vec4 uMacroParams; // x: coverage (0..1), y: deckBoost (0..1), z: coalesce (0..1), w: cirrusBoost
 out vec4 outColor;
 
@@ -866,7 +880,7 @@ float billow(vec3 np, vec4 w, float fp, bool fine, float sc, out float wisp) {
 float localSDF(vec3 pf, float fp, bool fine, float edge, out float hfrac) {
   vec3 c = pf * 0.00025;
   // Seeded domain-warped macro cloud-mass field ahead of cell detail so high coverage coalesces into cloud continents!
-  float coalesce = uMacroParams.z;
+  float coalesce = mix(uMacroParams.z,min(uMacroParams.z,0.35),uSculpt);
   vec2 warp = vec2(
     textureLod(uNoise, vec3(c.x * 0.28 + uSeedOffset.x, 0.23 + uSeedOffset.y * 0.4, c.z * 0.28 + uSeedOffset.z), 2.0).b,
     textureLod(uNoise, vec3(c.x * 0.28 + uSeedOffset.z + 0.41, 0.71, c.z * 0.28 + uSeedOffset.x + 0.19), 2.0).b
@@ -935,6 +949,7 @@ uniform vec3 uHeroSun[MAX_HEROES];
 uniform vec4 uLobes[MAX_LOBES];
 uniform vec4 uVeil;
 uniform float uVeilY;
+uniform vec2 uV4;
 uniform float uBank;
 
 const vec4 HERO_W = vec4(0.62, 0.30, 0.16, 0.08);
@@ -999,7 +1014,7 @@ float heroLight(int i, vec3 q, vec3 sH, float fp) {
   return od * uOptics.w;
 }
 vec4 horizonBank(float az, float el) {
-  if (uBank <= 0.0 || el > 0.05) return vec4(0.0);
+  if (uBank <= 0.0 || el > mix(0.05,0.14,uV4.x)) return vec4(0.0);
   float ang = az * (6.2831853 / uPeriod) + uSeedOffset.w;
   float rr = 0.85 * uPeriod / 6.2831853;
   vec3 ring = vec3(cos(ang), sin(ang), 0.0);
@@ -1010,14 +1025,14 @@ vec4 horizonBank(float az, float el) {
             + 0.0035 * dome(nB.r) + 0.0018 * dome(nB.g));
   float e = max(el, 0.0);
   float inside = top - e;
-  float aa = 0.0026;
+  float aa = mix(0.0026,0.015,uV4.x);
   float a = smoothstep(-aa * 0.6, aa * 0.9, inside) * uBank * 0.78;
   float h = clamp(e / max(top, 1e-4), 0.0, 1.0);
   float rim = 1.0 - smoothstep(0.0, aa * 2.5, inside);
   return vec4(0.08 + 0.16 * h, 0.24 + 0.5 * smoothstep(0.1, 1.0, h), 0.2 + 0.6 * rim, 1.0) * a;
 }
 vec4 veilSheet(vec3 dir, float az, float ce) {
-  if (uVeil.w <= 0.0 || dir.y < 0.025) return vec4(0.0);
+  if (uVeil.w <= 0.0 || dir.y < mix(0.025,0.001,uV4.x)) return vec4(0.0);
   float rho = heroRho(uVeil.xy, az);
   vec2 dH = vec2(sin(az - rho) * ce, -cos(az - rho) * ce);
   float tv = (uVeilY - uRefAltitude) / dir.y;
@@ -1029,7 +1044,7 @@ vec4 veilSheet(vec3 dir, float az, float ce) {
   float n2 = textureLod(uNoise, vec3(p.x / 10500.0, 0.57, p.y / 1750.0), lod + 0.5).b;
   float strands = n1 * 0.62 + n2 * 0.38;
   float a = (1.0 - smoothstep(0.35, 1.0, dv)) * (0.35 + 0.65 * smoothstep(0.38, 0.72, strands)) * uVeil.w;
-  a = clamp(a * smoothstep(0.025, 0.16, dir.y), 0.0, 0.8);
+  a = clamp(a * smoothstep(mix(0.025,0.001,uV4.x),0.16,dir.y), 0.0, 0.8);
   return vec4(0.30, 0.88, 0.40, 1.0) * a;
 }
 
@@ -1151,6 +1166,7 @@ uniform vec4 uField;
 uniform vec3 uSunW;
 uniform float uTheta;
 uniform float uSunScale;
+uniform vec2 uV4;
 uniform vec4 uFix;
 uniform vec4 uTune;
 uniform vec3 uTuneExtra;
@@ -1220,7 +1236,7 @@ void main() {
   vec3 sFieldA = vec3((t2.x * sLA.x + r2.x * kRad * sLA.z) * fs, sLA.y * fs, (t2.y * sLA.x + r2.y * kRad * sLA.z) * fs);
   vec3 sFieldB = vec3((t2.x * sLB.x + r2.x * kRad * sLB.z) * fs, sLB.y * fs, (t2.y * sLB.x + r2.y * kRad * sLB.z) * fs);
 
-  float slabTop = uLocal.x + (uLocal.y * mix(1.0, 1.65, uMacroParams.z) * uLocal.z + uOptics.y * 0.6) / fs;
+  float slabTop = uLocal.x + (uLocal.y * mix(1.0,1.65,mix(uMacroParams.z,min(uMacroParams.z,0.30),uSculpt)) * uLocal.z + uOptics.y * 0.6) / fs;
   float tIn = max(tAtAltitude(uLocal.x - 20.0, dir.y), (rStart <= 0.0 ? 0.0 : rStart / max(ce, 1e-7)));
   float tOut = min(tAtAltitude(slabTop, dir.y), rEnd / ce);
 
@@ -2476,6 +2492,7 @@ function createSkyBakeSetup(gl, ctx) {
     const tr = snap.traits;
     if (i === 1) {
       const prog = ctx.res.hero, u = prog.u;
+      globalThis.skyCoverage = snap.coverage;
       const P = setCommon(prog, unit, snap, q);
       const c = ctx.compFor(snap);
       if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, snap.coverage);
@@ -2501,12 +2518,12 @@ function createSkyBakeSetup(gl, ctx) {
       const P = setCommon(prog, unit, snap, q);
       const t = globalThis.skyTune;
       if (u.uTune) gl.uniform4f(u.uTune, i === 3 ? t.sunBlend : 0, t.fadeScale, t.noiseWarp, t.softness);
-      if (u.uTuneExtra) gl.uniform3f(u.uTuneExtra, t.density, i === 3 ? t.balance : 2 - t.balance, 0);
+      if (u.uTuneExtra) gl.uniform3f(u.uTuneExtra, t.density, i === 3 ? t.balance : 2 - t.balance, smoothstep(0.5, 0.95, snap.coverage));
       const pOff = i === 2 ? sOff.puff2 : sOff.puff3;
       const effCov = clamp(snap.coverage * cfg.cov * lerp(0.88, 1.3, tr.coalesce), 0, 1);
       if (u.uLocal) gl.uniform4f(u.uLocal, snap.base, P.puffRadius, P.aspect, effCov);
       if (u.uAlphaScale) gl.uniform1f(u.uAlphaScale, 1);
-      if (u.uRings) gl.uniform4fv(u.uRings, cfg.ringData);
+      if (u.uRings) gl.uniform4fv(u.uRings, i === 2 && globalThis.skyTune.horizonDissolve && !globalThis.skyTune.baseline ? new Float32Array(Array.from(cfg.ringData, (v, k) => k % 4 === 1 ? 5e4 : k % 4 === 3 ? 16e3 : v)) : cfg.ringData);
       if (u.uRingCount) gl.uniform1i(u.uRingCount, cfg.rings.length);
       if (u.uField) gl.uniform4f(u.uField, cfg.fs, cfg.seed[0] + pOff[0], cfg.seed[1] + pOff[1], cfg.slice);
       if (u.uSunW) gl.uniform3fv(u.uSunW, snap.sunW);
@@ -4082,6 +4099,13 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     nativeUse(program);
     if (!program) return;
     const t = globalThis.skyTune, on = !t.baseline;
+    const sculpt = gl.getUniformLocation(program, "uSculpt");
+    if (sculpt) {
+      const c = globalThis.skyCoverage || 0;
+      gl.uniform1f(sculpt, on && t.overcastSculpt ? ((x) => x * x * (3 - 2 * x))(Math.max(0, Math.min(1, (c - 0.5) / 0.45))) : 0);
+    }
+    const v4 = gl.getUniformLocation(program, "uV4");
+    if (v4) gl.uniform2f(v4, on && t.horizonDissolve ? 1 : 0, on && t.overcastSculpt ? 1 : 0);
     const u = gl.getUniformLocation(program, "uFix");
     if (u) gl.uniform4f(u, on && t.fixZenithCap ? 1 : 0, on && t.fixOverheadVolume ? 1 : 0, on && t.fixMarchBounds ? 1 : 0, on && t.fixSunBalance ? 1 : 0);
   };
