@@ -43,3 +43,6 @@ body:has(#d-report-shareable:checked) [data-variant="full-only"],[data-report-pr
 .d-ir-copy-action{display:flex;justify-content:flex-end;align-items:center;gap:8px;font-size:11px}
 @media(max-width:760px){.d-ir-header{display:block}.d-ir-actions{align-items:flex-start;margin-top:14px;max-width:none}.d-ir-editorial-grid{grid-template-columns:1fr}}
 @media print{.d-ir-actions>div,.d-ir-copy-action{display:none}}
+
+:root{--wb-warn-ink:#e0a36c}:root[data-theme="light"]{--wb-warn-ink:#a35f00}
+.d-ir-number-warning{display:inline-block;border:0;border-radius:6px;padding:3px 8px;color:var(--wb-warn-ink);background:color-mix(in srgb,var(--wb-warn-ink) 12%,var(--wb-card));font-size:11.5px;overflow-wrap:anywhere}

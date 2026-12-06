@@ -31,7 +31,8 @@ Use empty items when evidence is insufficient; never invent an incident.
 Figures contain metric_key and a short prose caption, without quotations or numeric values.
 The pack.metrics map contains the exact renderer-formatted metric values.
 A numeric token in narrative must equal an entire formatted value of a cited
-metric, or an entire date or time field of a cited evidence item. A citation
+metric, an entire date or time field, or a verbatim number in cited evidence.
+Structural ordinals and code/model/version identifiers are not metric claims. A citation
 does not license an approximate value, a new calculation or a fragment of a
 formatted value. Prefer prose without digits when a metric cannot express it.
 Quoted text must be a whitespace-normalized substring of the evidence quote.
@@ -41,5 +42,6 @@ Source refs identify retained excerpts, not executable commands or links.
 Limits: eight items per section, eight underused items, eight loop entries,
 four figures per item, twelve citations per passage, 160 Unicode characters
 per title or loop label, 1600 per other passage, 480 per quote, 64 KiB total.
-Unknown fields, unknown citations, unsupported figures, invented numeric claims,
-bad quotations and exceeded limits cause rejection with no automatic retry.
+Unknown fields, unknown citations, unsupported figures, bad quotations and
+exceeded limits cause rejection with no automatic retry. Unverified numeric
+claims receive visible verification warnings; keep all metric claims grounded.

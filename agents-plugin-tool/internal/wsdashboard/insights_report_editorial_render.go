@@ -9,6 +9,7 @@ import (
 )
 
 type insightsEditorialPassageView struct {
+	Warning  string
 	Text     string
 	Cites    []string
 	FullOnly bool
@@ -29,8 +30,19 @@ type insightsEditorialSectionView struct {
 	Glance, Style, Friction bool
 }
 
-func insightsPassageView(p insightsPassage, evidence map[string]insightsEvidence) insightsEditorialPassageView {
+func insightsPassageView(p insightsPassage, evidence map[string]insightsEvidence, locale ...string) insightsEditorialPassageView {
 	v := insightsEditorialPassageView{Text: p.Text, FullOnly: len(insightsQuotedSpans(p.Text)) > 0}
+	lang := "en"
+	if len(locale) > 0 {
+		lang = locale[0]
+	}
+	if len(p.Warnings) > 0 {
+		tokens := []string{}
+		for _, w := range p.Warnings {
+			tokens = append(tokens, w.Token)
+		}
+		v.Warning = wsi18n.T(lang, "js.insights.report.unverified_numbers") + ": " + strings.Join(tokens, ", ")
+	}
 	for _, cite := range p.Cites {
 		if ev, ok := evidence[cite]; ok {
 			v.Cites = append(v.Cites, ev.Workspace+" · "+ev.Date+" "+ev.Time+" UTC · "+ev.SourceRef)
@@ -68,11 +80,11 @@ func insightsEditorialViews(doc insightsReportDocument, hasRuntime bool) []insig
 		if !selected[section.ID] {
 			continue
 		}
-		s := insightsEditorialSectionView{ID: section.ID, Heading: headings[i], FullOnly: section.ID == "08", Summary: insightsPassageView(section.Summary, evidence), Glance: section.ID == "01", Style: section.ID == "03", Friction: section.ID == "05"}
+		s := insightsEditorialSectionView{ID: section.ID, Heading: headings[i], FullOnly: section.ID == "08", Summary: insightsPassageView(section.Summary, evidence, doc.Locale), Glance: section.ID == "01", Style: section.ID == "03", Friction: section.ID == "05"}
 		items := func(src []insightsEditorialItem, suffix string) []insightsEditorialItemView {
 			result := []insightsEditorialItemView{}
 			for j, item := range src {
-				v := insightsEditorialItemView{Title: insightsPassageView(item.Title, evidence), Body: insightsPassageView(item.Body, evidence), HasRuntime: hasRuntime, CopyLabel: wsi18n.T(doc.Locale, "js.insights.report.copy"), CopyID: fmt.Sprintf("d-ir-copy-%s-%s-%d", section.ID, suffix, j)}
+				v := insightsEditorialItemView{Title: insightsPassageView(item.Title, evidence, doc.Locale), Body: insightsPassageView(item.Body, evidence, doc.Locale), HasRuntime: hasRuntime, CopyLabel: wsi18n.T(doc.Locale, "js.insights.report.copy"), CopyID: fmt.Sprintf("d-ir-copy-%s-%s-%d", section.ID, suffix, j)}
 				for _, f := range item.Figures {
 					value, _ := insightsReportMetric(doc.Snapshot, f.MetricKey)
 					v.Figures = append(v.Figures, wsmeta.InsightsReportTile{MetricKey: f.MetricKey, Label: f.Label, Value: value})
@@ -83,7 +95,7 @@ func insightsEditorialViews(doc insightsReportDocument, hasRuntime bool) []insig
 					v.Source = strings.Join([]string{ev.Workspace, ev.Date + " " + ev.Time + " UTC", ev.SourceRef}, " · ")
 				}
 				if item.Code != nil {
-					code := insightsPassageView(*item.Code, evidence)
+					code := insightsPassageView(*item.Code, evidence, doc.Locale)
 					v.Code = &code
 				}
 				result = append(result, v)
@@ -93,7 +105,7 @@ func insightsEditorialViews(doc insightsReportDocument, hasRuntime bool) []insig
 		s.Items = items(section.Items, "item")
 		s.Underused = items(section.Underused, "underused")
 		for _, p := range section.Loop {
-			s.Loop = append(s.Loop, insightsPassageView(p, evidence))
+			s.Loop = append(s.Loop, insightsPassageView(p, evidence, doc.Locale))
 		}
 		out = append(out, s)
 	}

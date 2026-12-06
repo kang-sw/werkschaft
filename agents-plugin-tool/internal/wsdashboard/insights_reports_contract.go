@@ -100,7 +100,11 @@ package wsdashboard
 // passage list; underused (06 only) is an item list. Unknown JSON keys fail.
 // Figure labels are short captions: quote-bearing labels are rejected.
 // Figure values come only from metric keys; complete narrative numbers (sign,
-// exponent, decimals and separators included) must equal a cited metric's renderer-formatted value or complete evidence date/time.
+// exponent, decimals and separators included) are checked against cited formatted
+// metrics, complete evidence date/time and verbatim evidence numbers. Structural
+// numbering and identifiers are excluded. Remaining tokens populate additive
+// passage warnings [{code:"unverified_number",token}] (omitempty), rendered as
+// localized non-fatal notices; otherwise valid reports still complete.
 // Quoted spans, including paired ASCII single quotes but excluding prose
 // apostrophes, must be whitespace-normalized substrings of cited evidence.
 // Unknown ids/keys, overlong fields and oversized collections fail.
