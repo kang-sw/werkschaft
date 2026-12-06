@@ -13,7 +13,8 @@ import (
 const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir TEXT PRIMARY KEY, payload BLOB NOT NULL)`
 
 // Bump whenever the selected facts or their interpretation changes.
-const summaryFormat = 3
+// Format 4 rebuilds format-3 caches that may retain facts from an old archive.
+const summaryFormat = 4
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection
@@ -139,7 +140,15 @@ func buildBoardDisplay(state *State, prior *boardDisplayCache, changed map[strin
 }
 
 func writeBoardDisplay(tx *sql.Tx, next, prior *boardDisplayCache, dirs map[string]string, generation int) error {
-	// Removing stale keys also handles topic renames and archive replacement.
+	// A full rebuild owns every disposable key, including sparse facts whose
+	// entry IDs survive an archive replacement but no longer have facts.
+	// Clear before stamping, in the same transaction as the authority write.
+	if prior == nil {
+		if _, err := tx.Exec(`DELETE FROM display_summary`); err != nil {
+			return err
+		}
+	}
+	// Incremental cleanup also handles topic renames and removed entries.
 	if _, err := tx.Exec(`DELETE FROM display_summary WHERE topic_dir NOT GLOB '$range:*' AND topic_dir NOT GLOB '$tail:*' AND topic_dir NOT IN ('', '$stamp') AND topic_dir NOT IN (SELECT topic_dir FROM topics)`); err != nil {
 		return err
 	}
@@ -206,9 +215,6 @@ func (b *BoardDB) openDisplayLocked() error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM display_summary`); err != nil {
-		return err
-	}
 	if err := writeBoardDisplay(tx, next, nil, b.topicDirs, b.generation); err != nil {
 		return err
 	}
