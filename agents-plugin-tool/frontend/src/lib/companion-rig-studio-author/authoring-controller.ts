@@ -16,7 +16,7 @@ import type { HumanoidPose } from "./bone-gizmo.ts";
 import { mountAuthoringPanel, AUTHORING_TEXT } from "./authoring-panel.ts";
 import { bindGizmo, cueIdentityOf, rebindCueStep } from "./gizmo.ts";
 import type { CueIdentity, GizmoSlot } from "./gizmo.ts";
-import { groupTimeline } from "./timeline.ts";
+import { writeCues, stepChannel } from "./cue-writes.ts";
 import type { PoseAction } from "./toolbar.ts";
 import { studioText } from "./inspector.ts";
 
@@ -42,9 +42,6 @@ interface DraftHistoryHost {
   syncTopBar?(): void;
   renderInspector?(): void;
 }
-const TARGETED_CHANNEL_OPS = new Set(["ik", "ik_off", "prop", "expr", "bone", "blend", "blend_off"]);
-const stepChannel = (step: readonly unknown[]) =>
-  `${String(step[0])}:${TARGETED_CHANNEL_OPS.has(String(step[0])) ? String(step[1]) : ""}`;
 
 /** Owns only authoring state. Persisted mutations all use the classic history manager. */
 export function createStudioAuthoringController(S: StudioBridge, options: AuthoringOptions) {
@@ -247,55 +244,6 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
   }
   const undoDraft = () => applyDraftHistoryStep(true);
   const redoDraft = () => applyDraftHistoryStep(false);
-  function writeCues(base: ClipV2Document, cues: readonly (readonly unknown[])[]) {
-    // Patch existing steps in-place within the target timestamp group (including split/implicit-0 blocks).
-    const time = at();
-    if (!groupTimeline(base).some(group => group.atS === time)) return insertKeyframe(base, time, cues);
-
-    // Merge only authored bone keys. Keep every other pose value (including expression ASTs).
-    const next = structuredClone(base);
-    let scanAt = 0, insertionAnchor = -1;
-    const indices: number[] = [];
-    next.steps.forEach((step, i) => {
-      if (step[0] === "at" && typeof step[1] === "number") scanAt = step[1];
-      if (scanAt === time) {
-        insertionAnchor = i;
-        if (step[0] !== "at") indices.push(i);
-      }
-    });
-    const pending: unknown[][] = [];
-    for (const cue of cues) {
-      const bones = cue[0] === "bone" ? { [String(cue[1])]: cue.slice(2, 5) }
-        : cue[0] === "pose" ? cue[1] as Record<string, unknown> : null;
-      if (bones) {
-        const cueOptions = cue[cue[0] === "bone" ? 5 : 2] ?? { dur: 0 };
-        // A pose shares timing across all its bones. Merge only when options match;
-        // otherwise retain untouched timing and emit a separate targeted bone cue.
-        const poseIndex = indices.findLast(i => next.steps[i]![0] === "pose"
-          && JSON.stringify(next.steps[i]![2]) === JSON.stringify(cueOptions));
-        for (const [bone, value] of Object.entries(bones)) {
-          for (const i of indices) {
-            const step = next.steps[i]!;
-            if (step[0] === "pose") delete (step[1] as Record<string, unknown>)[bone];
-            if (step[0] === "bone" && step[1] === bone) next.steps[i] = [];
-          }
-          if (poseIndex !== undefined) {
-            (next.steps[poseIndex]![1] as Record<string, unknown>)[bone] = structuredClone(value);
-          } else pending.push(["bone", bone, ...value as unknown[], structuredClone(cueOptions)]);
-        }
-      } else {
-        const matches = interpretClipStep(cue)
-          ? indices.filter(i => interpretClipStep(next.steps[i]) && stepChannel(next.steps[i]!) === stepChannel(cue)) : [];
-        if (matches.length) {
-          next.steps[matches[0]!] = structuredClone([...cue]);
-          for (const i of matches.slice(1)) next.steps[i] = [];
-        } else pending.push(structuredClone([...cue]));
-      }
-    }
-    next.steps.splice(insertionAnchor + 1, 0, ...pending);
-    next.steps = next.steps.filter(step => step.length && (step[0] !== "pose" || Object.keys(step[1] as object).length));
-    return validateClipV2(JSON.stringify(next), base.key).document;
-  }
 
   function cue(step: readonly unknown[], base = document()) {
     const lengths: Record<string, number> = { bone: 5, pose: 2, hips: 2, ik: 3, ik_off: 2, prop: 3, look: 2, expr: 3 };
@@ -303,7 +251,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     const last = step.at(-1);
     const instantaneous = minimum === undefined ? step : step.length > minimum && last && typeof last === "object" && !Array.isArray(last)
       ? [...step.slice(0, -1), { ...last, dur: 0 }] : [...step, { dur: 0 }];
-    return !!base && edit(writeCues(base, [instantaneous]));
+    return !!base && edit(writeCues(base, [instantaneous], at()));
   }
   function poseAction(action: PoseAction) {
     const pose = S.stage?.getHumanoidPose?.() ?? {};
@@ -324,7 +272,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       : action === "mirror" && hips ? [-hips[0], hips[1], hips[2]] : action === "paste" ? clipboardHips : undefined;
     if (nextHips && JSON.stringify(nextHips) !== JSON.stringify(hips)) cues.push(["hips", nextHips, { dur: 0 }]);
     if (!cues.length) return;
-    edit(writeCues(base, cues)); panel?.sync();
+    edit(writeCues(base, cues, at())); panel?.sync();
   }
 
   function key() {
@@ -335,7 +283,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       const change = S.stage?.getSelectedAuthorBone?.() ? S.stage?.getAuthorBoneEdit?.() : undefined;
       const cues: unknown[][] = change ? [["bone", change.bone, ...change.rotation, { dur: 0 }]] : [];
       if (change?.bone === "hips" && change.position) cues.push(["hips", change.position, { dur: 0 }]);
-      if (base && cues.length && install(writeCues(base, cues))) {
+      if (base && cues.length && install(writeCues(base, cues, at()))) {
         clearDraftHistory();
         options.refresh();
       }
@@ -630,7 +578,7 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
       const base = document(); if (!base) return false;
       const cues: unknown[][] = [["bone", change.bone, ...change.rotation, { dur: 0 }]];
       if (change.position) cues.push(["hips", change.position, { dur: 0 }]);
-      edit(writeCues(base, cues)); panel?.sync(); return true;
+      edit(writeCues(base, cues, at())); panel?.sync(); return true;
     },
     undoDraft, redoDraft,
     canUndoDraft: () => writable() && editDepth === 0 && draftHistory.canUndo(),
