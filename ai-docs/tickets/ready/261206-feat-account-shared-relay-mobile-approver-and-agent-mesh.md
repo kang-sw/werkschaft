@@ -60,7 +60,8 @@ zero open policy questions.
 
 Decisions 1-5 are owner whiteboard settlements relayed by the lead on
 2026-12-06; Decisions 6-16 are handler-drafted technical or announced choices
-reported to the lead with this ticket; Decision 17 is the owner's (2471)=c.
+reported to the lead with this ticket; Decision 17 is the owner's (2471)=c; Decision 18 is the lead's Phase 3
+review-fix settlement relayed on 2026-12-06.
 
 1. **(2460)=a — One account, one shared relay with an account directory.**
    New and upgraded enrollments use a single account-wide Worker named exactly
@@ -291,6 +292,33 @@ Technical decisions (chosen on technical grounds; reasoning stated):
     - Rejected: (a) full cascade — revoking a lost phone would take every server
       it approved offline; (b) subject-only as the sole mode — a thief's
       pre-revocation certificates would survive.
+
+18. **Phase 3 discard notices are durable; delivery does not hold the gate.**
+    `remote_mesh_notices` is an additive Type 3 SQLite queue in
+    `remote-mailbox.sqlite`, with `user_version` still 1. Pause/gap-resume and
+    account-epoch cleanup record one intent per affected session (mail rows
+    only) in the outbox deletion transaction. The applied generation may
+    advance and a gap-resume may reopen once those intents are durable.
+    Delivery retries on engine start, reconnect, later transitions and the
+    existing one-second tick. Stable random notice IDs key senderless
+    `PostSystemOnce(remote-mesh)` admission witnesses and hard wakes; a durable
+    `posted` checkpoint precedes witness finalization and intent deletion.
+    This covers crashes after mailbox claims and during cleanup without
+    duplicate delivery or orphaned witnesses. Rejected: logging failed posts
+    after deleting the only source rows; waiting for delivery before reopening.
+    **T0 both ways:** the new writer adds only the notice table
+    (`mesh_store.go:46-47`, `mesh_outbox.go:167-186`); the schema-1 opener
+    accepts version 1 and restores named tables (`store.go:92-108`), and the
+    older `restore`/browser writers leave additions untouched, as exercised by
+    `TestMeshLegacyRestoreLeavesAdditions`. Re-upgrade restores remaining
+    intents from `mesh_notices.go:42-56` and retries them. Mailbox witnesses
+    reuse existing queue maps (`wsmailbox/remote_admission.go:24-62`).
+    Reads use memory and unchanged/empty retries perform no SQL; each new intent
+    shares the discard WAL commit, with one posted update and one delete on
+    successful delivery. No new process, file handle or polling sleep is added.
+    Windows scanner file-operation/latency measurement is unavailable in this
+    macOS run; transaction boundaries and memory-only reads are covered by
+    failure/reopen tests.
 
 ## Constraints
 

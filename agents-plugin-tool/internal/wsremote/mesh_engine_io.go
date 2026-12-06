@@ -81,6 +81,7 @@ func (e *MeshEngine) connect(ctx context.Context) error {
 	e.socketCancel = stop
 	e.flushed = false
 	e.state = ConnConnected
+	e.retryNotices()
 	e.nextPing = time.Now().Add(25 * time.Second)
 	e.backoff = e.bridge.opts.RetryInitial
 	e.readers.Add(1)

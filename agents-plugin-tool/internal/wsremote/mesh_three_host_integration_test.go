@@ -6,18 +6,39 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsremoterelay"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	"github.com/kang-sw/devenv/internal/wswake"
 )
 
 type meshThreeHost struct {
 	*meshEngineFixture
 	mail  wsmailbox.Store
 	label string
+}
+
+type meshThreeNotices struct {
+	mail    wsmailbox.Store
+	notices *meshEngineNotices
+}
+
+func (s meshThreeNotices) Post(key, id, text string, at time.Time) error {
+	if err := s.mail.PostSystemOnce(key, id, "remote-mesh", text, at); err != nil {
+		return err
+	}
+	wswake.Mailbox.Wake()
+	return s.notices.Post(key, id, text, at)
+}
+func (s meshThreeNotices) Finalize(key string) error {
+	if err := s.mail.FinalizeRemote(key); err != nil {
+		return err
+	}
+	return s.notices.Finalize(key)
 }
 
 func newMeshThreeHosts(t *testing.T) []*meshThreeHost {
@@ -61,6 +82,7 @@ func newMeshThreeHosts(t *testing.T) []*meshThreeHost {
 			}
 			return f.notices.post(id, text)
 		}
+		f.opts.MeshNotices = meshThreeNotices{mail, f.notices}
 		// The engine captured the original callback at construction.
 		if err := f.bridge.Close(); err != nil {
 			t.Fatal(err)

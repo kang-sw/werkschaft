@@ -212,7 +212,8 @@ Every behavior below is additive:
     `consumed` receipt that follows `delivered`.
   - `QueueMeshBreaker(peerHostID, breaker)` writes a `breaker` row.
   - `DiscardMeshOutbox(peerHostID string /* "" = all */)` deletes and
-    returns rows of every kind. Notices count only `mail` rows.
+    returns rows of every kind. Its engine sibling records one durable notice
+    intent per affected session in the same transaction, counting only `mail` rows.
   - Accepted `mail` rows older than 7 days are deleted silently, matching the
     relay TTL.
   - The outbox drains whatever `mesh_enabled` says, so a host with mesh OFF
@@ -361,18 +362,20 @@ the sender label `remote-mesh`, followed by a wake.
   - On `mesh_paused`, the pause path applies.
 - **Pause.**
   - A discard transition transiently closes the gate at the new generation
-    before persisting and discarding; notices precede reopening on a resume.
+    before persisting and discarding; notices are recorded durably in the
+    discard transaction and delivered with retry, so a resume may reopen once
+    the intents are durable.
   - The engine holds the highest verified pause record, persisted.
   - `mesh_paused` and `mesh_resumed` frames, and
     `GET /v1/account/mesh-pause` at startup, are verified with the client
     rule. A record whose `pause_seq` is not above the held one is ignored.
   - Applying `paused:true` takes effect within the same event: the gate
     reports paused before the next envelope is processed. Every outbox row
-    is discarded through `DiscardMeshOutbox("")`, with one discard notice per
-    affected session.
+    is discarded through the outbox discard transaction, with one notice
+    intent per affected session.
   - **Missed transitions.** Applying any record whose `pause_seq` is above
-    the held value + 1 also discards every outbox row, and posts the same
-    notice before the gate reopens. Such a gap means at least one
+    the held value + 1 also discards every outbox row and durably records the
+    same notice intent before the gate reopens. Such a gap means at least one
     record, possibly a pause, was missed while disconnected.
     - Example: a sender is offline across a pause and a resume, and its
       `accepted` was lost. It reconnects, receives only the resume, and
@@ -397,12 +400,13 @@ the sender label `remote-mesh`, followed by a wake.
   - An additive binding epoch changes in the account transaction on membership,
     account ID or relay URL transitions, clearing bridge mesh state while
     retaining the host preference. The mailbox records its last applied epoch
-    only after discarding old outbox rows and posting notices; a restart between
-    these commits repeats an empty discard before connecting.
+    only after discarding old outbox rows; notices are recorded durably in the
+    discard transaction and delivered with retry, so a restart between these
+    commits repeats an empty discard before connecting.
   - Cleared in one bridge-store transaction: `bridge_mesh_pause`,
     `bridge_mesh_cursors` and `bridge_mesh_directory`.
   - The Store's mesh directory is emptied.
-  - `DiscardMeshOutbox("")` runs, posting this notice once per session with
+  - The outbox discard transaction records this notice once per session with
     discarded mail rows:
 
     ```text
@@ -416,6 +420,18 @@ the sender label `remote-mesh`, followed by a wake.
     only through `PeerAllowed` under the current verified roster, and dedupe
     keys carry random mail IDs.
   - `mesh_enabled` is a per-host preference and survives the change.
+
+### Durable discard notices (remote-mailbox.sqlite, additive)
+
+`remote_mesh_notices(id PK, session_reply_id, kind, count, created_at, posted)`
+holds `pause_discard` and `account_left` intents; `user_version` stays 1.
+The queue is restored once and read from memory, with delta WAL writes.
+The engine retries at startup, reconnect, later transitions and the existing
+one-second maintenance tick. Each ID keys a senderless `PostSystemOnce`
+(`remote-mesh`) admission plus hard wake. A successful post is checkpointed
+with `posted=1` before its mailbox witness is finalized and its intent deleted,
+so a crash during cleanup neither repeats a claimed notice nor leaks a witness.
+Delivery failures leave the gate governed by the durable transition marker.
 
 ### Bridge store tables (remote-bridge.sqlite, additive)
 

@@ -140,6 +140,10 @@ func (s *Store) QueueMeshBreaker(peerHostID string, b MeshBreaker) error {
 	return s.meshWrite(nil, []MeshOutboxRow{row}, false)
 }
 func (s *Store) DiscardMeshOutbox(peerHostID string) ([]MeshOutboxRow, error) {
+	return s.discardMeshOutbox(peerHostID, "")
+}
+
+func (s *Store) discardMeshOutbox(peerHostID, noticeKind string) ([]MeshOutboxRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -156,7 +160,16 @@ func (s *Store) DiscardMeshOutbox(peerHostID string) ([]MeshOutboxRow, error) {
 		return out, nil
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	notices, err := s.meshDiscardIntents(out, noticeKind)
+	if err != nil {
+		return nil, err
+	}
 	if err := s.meshWrite(func(tx *sql.Tx) error {
+		for _, n := range notices {
+			if _, err := tx.Exec("INSERT INTO remote_mesh_notices(id,session_reply_id,kind,count,created_at) VALUES(?,?,?,?,?)", n.ID, n.SessionReplyID, n.Kind, n.Count, stamp(n.CreatedAt)); err != nil {
+				return err
+			}
+		}
 		for _, r := range out {
 			if _, err := tx.Exec("DELETE FROM remote_mesh_outbox WHERE seq=?", r.Seq); err != nil {
 				return err
@@ -168,6 +181,9 @@ func (s *Store) DiscardMeshOutbox(peerHostID string) ([]MeshOutboxRow, error) {
 	}
 	for _, r := range out {
 		delete(s.mesh.outbox, r.Seq)
+	}
+	for _, n := range notices {
+		s.mesh.notices[n.ID] = n
 	}
 	return out, nil
 }

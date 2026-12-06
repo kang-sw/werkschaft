@@ -38,6 +38,7 @@ type BridgeOptions struct {
 	RetryMax      time.Duration
 	AckTimeout    time.Duration
 	MeshNotice    func(string, string) error
+	MeshNotices   MeshNoticeSink
 }
 
 type ServeStatusView struct {

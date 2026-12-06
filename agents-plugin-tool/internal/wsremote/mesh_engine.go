@@ -106,6 +106,7 @@ type MeshEngine struct {
 	flights         map[string]MeshOutboxRow
 	nextRetry       time.Time
 	nextPing        time.Time
+	nextNoticeRetry time.Time
 	backoff         time.Duration
 	state           ConnectionState
 }
@@ -257,6 +258,7 @@ func (e *MeshEngine) run(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	outbox := e.store.SubscribeMeshOutbox()
+	e.retryNotices()
 	for ctx.Err() == nil {
 		if err := e.refresh(); err != nil {
 			e.failed()
@@ -275,6 +277,7 @@ func (e *MeshEngine) run(ctx context.Context) {
 			if err == nil {
 				err = c.fn(c.ctx)
 			}
+			e.retryNotices()
 			e.publishStatus()
 			c.done <- err
 		case <-e.wake:
@@ -297,6 +300,9 @@ func (e *MeshEngine) run(ctx context.Context) {
 				e.failed()
 			}
 		case <-ticker.C:
+			if !time.Now().Before(e.nextNoticeRetry) {
+				e.retryNotices()
+			}
 			if e.ws != nil && !time.Now().Before(e.nextPing) {
 				if e.write(meshFrame{Type: "ping"}) != nil {
 					e.failed()
@@ -337,11 +343,11 @@ func (e *MeshEngine) refresh() error {
 	}
 	epoch, _ := e.store.meshEngineMarker()
 	if epoch != binding.Epoch {
-		rows, err := e.store.DiscardMeshOutbox("")
+		_, err := e.store.discardMeshOutbox("", "account_left")
 		if err != nil {
 			return err
 		}
-		e.discardNotices(rows, false)
+		defer e.retryNotices()
 		if err = e.store.setMeshEngineMarker(binding.Epoch, 0); err != nil {
 			return err
 		}

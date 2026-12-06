@@ -57,7 +57,7 @@ func (e *MeshEngine) applyPause(ctx context.Context, p account.SignedMeshPause) 
 	if discard {
 		// Close before taking Store.mu: an old in-flight send commits first and
 		// is discarded; all later sends fail without writing. Gap resumes use
-		// the same temporary closure and reopen only after their notices.
+		// the same temporary closure and reopen once notice intents are durable.
 		e.paused = true
 		e.pauseSeq = p.Record.PauseSeq
 		e.publishGate()
@@ -88,12 +88,12 @@ func (e *MeshEngine) restorePause(p account.SignedMeshPause) error {
 	return e.finishPause(p, discard)
 }
 func (e *MeshEngine) finishPause(p account.SignedMeshPause, discard bool) error {
+	defer e.retryNotices()
 	if discard {
-		rows, err := e.store.DiscardMeshOutbox("")
+		_, err := e.store.discardMeshOutbox("", "pause_discard")
 		if err != nil {
 			return err
 		}
-		e.discardNotices(rows, true)
 		e.flights = map[string]MeshOutboxRow{}
 	}
 	if err := e.store.setMeshEngineMarker(e.binding.Epoch, p.Record.PauseSeq); err != nil {
@@ -198,21 +198,6 @@ func meshPauseAPIError(err error) error {
 	}
 }
 
-func (e *MeshEngine) discardNotices(rows []MeshOutboxRow, pause bool) {
-	counts := map[string]int{}
-	for _, r := range rows {
-		if r.Kind == "mail" {
-			counts[r.SessionReplyID]++
-		}
-	}
-	for session, n := range counts {
-		text := fmt.Sprintf("[ws note: agent mesh stopped because this server left its account; %d outgoing mesh message(s) not yet confirmed were discarded.]", n)
-		if pause {
-			text = fmt.Sprintf("[ws note: agent mesh paused for this account; %d outgoing mesh message(s) not yet confirmed were discarded by mesh pause.]", n)
-		}
-		e.postNotice(session, text)
-	}
-}
 func (e *MeshEngine) postNotice(session, text string) {
 	notice := e.notice
 	if notice == nil {

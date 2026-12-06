@@ -407,12 +407,18 @@ func TestMeshLegacyRestoreLeavesAdditions(t *testing.T) {
 	if err := f.s.setMeshEngineMarker(7, 17); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := f.s.discardMeshOutbox("", "pause_discard"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.SendReply("local", f.s.MeshPeers("local")[0].Address, "retained mesh outbox"); err != nil {
+		t.Fatal(err)
+	}
 	// Seed real legacy traffic alongside every mesh table before downgrading.
 	browser := admit(t, f.s, request("local", "browser-conv", "browser-event"))
 	if err := f.s.SendReply("local", browser.Handle, "browser reply"); err != nil {
 		t.Fatal(err)
 	}
-	tables := []string{"remote_mesh_peers", "remote_mesh_dedupe", "remote_mesh_outbox", "remote_mesh_engine"}
+	tables := []string{"remote_mesh_peers", "remote_mesh_dedupe", "remote_mesh_outbox", "remote_mesh_engine", "remote_mesh_notices"}
 	before := meshDowngradeRows(t, f.s.conn, tables...)
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)

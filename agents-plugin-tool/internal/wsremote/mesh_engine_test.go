@@ -18,6 +18,7 @@ import (
 type meshEngineNotices struct {
 	mu    sync.Mutex
 	texts map[string][]string
+	keys  map[string]bool
 }
 
 func (n *meshEngineNotices) post(id, text string) error {
@@ -41,6 +42,29 @@ func (n *meshEngineNotices) matching(id, part string) []string {
 	return out
 }
 
+func (n *meshEngineNotices) Post(key, id, text string, _ time.Time) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.keys == nil {
+		n.keys = map[string]bool{}
+	}
+	if n.keys[key] {
+		return nil
+	}
+	if n.texts == nil {
+		n.texts = map[string][]string{}
+	}
+	n.texts[id] = append(n.texts[id], text)
+	n.keys[key] = true
+	return nil
+}
+func (n *meshEngineNotices) Finalize(key string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	delete(n.keys, key)
+	return nil
+}
+
 type meshEngineFixture struct {
 	*bridgeTestFixture
 	notices *meshEngineNotices
@@ -53,6 +77,7 @@ func newMeshEngineHost(t *testing.T, server *httptest.Server) *meshEngineFixture
 	f.opts.HTTPClient = server.Client()
 	f.opts.RemoteFactory = nil
 	f.opts.MeshNotice = n.post
+	f.opts.MeshNotices = n
 	f.opts.RetryInitial = time.Second
 	f.opts.RetryMax = time.Second
 	f.opts.CFDeploy.Now = f.now

@@ -24,6 +24,7 @@ type meshStore struct {
 	peers           map[string]meshPeer
 	admissions      map[string]meshAdmission
 	outbox          map[int64]MeshOutboxRow
+	notices         map[string]meshNotice
 	hops            map[string]int64
 	signal          chan struct{}
 	maintenance     uint64
@@ -42,11 +43,13 @@ CREATE TABLE IF NOT EXISTS remote_mesh_outbox(
  session_reply_id TEXT NOT NULL, peer_host_id TEXT NOT NULL, peer_session_id TEXT NOT NULL, payload_json TEXT NOT NULL,
  state TEXT NOT NULL, pause_gen INTEGER NOT NULL, created_at TEXT NOT NULL, accepted_at TEXT,
  UNIQUE(kind,peer_host_id,mail_id));
+CREATE TABLE IF NOT EXISTS remote_mesh_notices(
+ id TEXT PRIMARY KEY, session_reply_id TEXT NOT NULL, kind TEXT NOT NULL, count INTEGER NOT NULL, created_at TEXT NOT NULL, posted INTEGER NOT NULL DEFAULT 0);
 `
 
 func (s *Store) restoreMesh() error {
 	s.mesh = meshStore{peers: map[string]meshPeer{}, admissions: map[string]meshAdmission{},
-		outbox: map[int64]MeshOutboxRow{}, hops: map[string]int64{}, signal: make(chan struct{}, 1)}
+		outbox: map[int64]MeshOutboxRow{}, notices: map[string]meshNotice{}, hops: map[string]int64{}, signal: make(chan struct{}, 1)}
 	ctx := context.Background()
 	if _, err := s.conn.ExecContext(ctx, meshSchema); err != nil {
 		return err
@@ -116,6 +119,9 @@ func (s *Store) restoreMesh() error {
 		s.mesh.outbox[r.Seq] = r
 	}
 	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if err := s.restoreMeshNotices(); err != nil {
 		return err
 	}
 	if err := s.restoreMeshEngine(); err != nil {
