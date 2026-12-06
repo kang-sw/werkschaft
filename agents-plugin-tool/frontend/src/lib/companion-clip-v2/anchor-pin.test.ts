@@ -545,3 +545,50 @@ test("already-held outgoing pins keep their historical grip across a clip switch
   assert.deepEqual(captures.at(-1), held);
   f.rig.dispose();
 });
+
+test("periodic live pins capture actual entry targets, independently of winding bootstrap and previous cycles", async () => {
+  for (const outgoingDesk of [true, false]) {
+    const before = outgoingDesk ? [desk("hand_l"), desk("hand_r")] : [];
+    const doc = JSON.parse(raw([...before, ["at", .4],
+      ...["hand_l", "hand_r"].map(side => ["ik", side, ["pin", "laptop#keyboard"], { dur: 0 }])]));
+    doc.loop = true;
+    const p = engine.compileClosure(await engine.loadClipClosure("probe", () => JSON.stringify(doc)));
+    const playback = engine.createPlayback(p), f = await fixture(), prior = await fixture();
+    const outgoing = engine.createPlayback(await program(before));
+    assert.equal(playback.periodic, true);
+    let firstEntry: Vec3 | undefined;
+    for (let cycle = 0; cycle < 300; cycle++) {
+      // Startup visits the whole cycle solely to measure winding. The actual
+      // pin entry later sees different breathing/gaze and must capture it.
+      f.frame(playback, cycle + .1, false, { chest: [0, 0, 0] }, false);
+      const entryTargets = { chest: [.08 * Math.cos(cycle / 3), .02 * Math.sin(cycle / 7), 0] };
+      prior.frame(outgoing, .4, true, entryTargets, false);
+      const expected = ["left", "right"].map(side => prior.hand(side));
+      f.frame(playback, cycle + .4, false, entryTargets, false);
+      const at = f.anchor();
+      for (const [i, side] of ["left", "right"].entries()) {
+        const actual = f.hand(side);
+        near(actual.position, expected[i]!.position, 1e-6);
+        near(actual.rotation, expected[i]!.rotation, 1e-7);
+      }
+      if (cycle === 0) firstEntry = f.hand("left").position;
+      if (cycle === 3) assert.ok(Math.hypot(...f.hand("left").position.map((x, i) => x - firstEntry![i]!)) > .001,
+        "later cycle captures the changed outgoing pose");
+      const local = expected.map(h => ({
+        position: scale(rotate(sub(h.position, at.position), inverse(at.rotation)), 1 / at.relativeScale),
+        rotation: multiply(inverse(at.rotation), h.rotation)
+      }));
+      const boundaryWork = f.replayCount();
+      f.frame(playback, cycle + .6, false, { chest: [-.07, .03, 0] }, false);
+      const heldAt = f.anchor();
+      for (const [i, side] of ["left", "right"].entries()) {
+        near(f.hand(side).position, add(heldAt.position,
+          rotate(scale(local[i]!.position, heldAt.relativeScale), heldAt.rotation)), 1e-6);
+        near(f.hand(side).rotation, multiply(heldAt.rotation, local[i]!.rotation), 1e-7);
+      }
+      assert.equal(f.replayCount(), boundaryWork, "held entry does not recapture");
+      assert.ok(f.maps.every(map => map.size <= 256), "periodic live and seek capture maps stay capped");
+    }
+    f.rig.dispose(); prior.rig.dispose();
+  }
+});

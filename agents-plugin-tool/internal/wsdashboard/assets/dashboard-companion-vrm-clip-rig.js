@@ -404,7 +404,7 @@
     replayCup.parent = scene;
     const batches = [];
     let batchDepth = 0, batchState;
-    const pinCaptures = new Map();
+    const pinCaptures = new Map(), seekPinCaptures = new Map();
     let continuity, captureTargets, captureRevision = 0;
     const baseInputValues = new Map();
     let baseInputRevision = 0;
@@ -483,19 +483,22 @@
         return at && captured ? { effector: captured, anchor: at } : undefined;
       }
       const owner = valueFrame?.timelineKey || continuity.key;
-      if (owner === continuity.key && continuity.periodic !== false && continuity.loop && cueTime >= continuity.loop[1]) {
+      if (seeking && owner === continuity.key && continuity.periodic !== false && continuity.loop && cueTime >= continuity.loop[1]) {
         const [a, b] = continuity.loop;
         cueTime = a + (cueTime - a) % (b - a);
       }
       const tick = cueTime * 1000, nearest = Math.round(tick);
       if (Math.abs(tick - nearest) <= 1e-6) cueTime = nearest / 1000;
       const key = effector + ":" + cueTime + ":" + name + ":" + tip;
-      let captures = pinCaptures.get(owner);
+      // Canonical replay may visit future cues while measuring winding.
+      // Those synthetic entries must never seed an actual live grip.
+      const owners = seeking ? seekPinCaptures : pinCaptures;
+      let captures = owners.get(owner);
       if (!captures) {
         // Crossfading slots have separate owners; retired slots must not retain
         // captures forever even when the active live trajectory never resets.
-        if (pinCaptures.size >= 32) pinCaptures.delete(pinCaptures.keys().next().value);
-        pinCaptures.set(owner, captures = new Map());
+        if (owners.size >= 32) owners.delete(owners.keys().next().value);
+        owners.set(owner, captures = new Map());
       }
       if (captures.has(key)) return captures.get(key);
       // Pending captures are cache hits too: ancestry or anchor re-entry must
@@ -594,6 +597,7 @@
         headStep = -1; spacing = checkpointEvery; checkpoints.clear();
         // An outgoing slot still owns its entry grip during a live crossfade.
         // Its owner-keyed captures expire under the same bounded cache policy.
+        seekPinCaptures.clear();
         if (resetCaptures) { pinCaptures.clear(); captureRevision++; }
         copyPair(head, fresh); windingReady = false; trajectoryScrub = seeking;
         return true;
