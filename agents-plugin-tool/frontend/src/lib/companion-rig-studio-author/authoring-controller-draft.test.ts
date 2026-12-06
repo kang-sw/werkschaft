@@ -259,3 +259,34 @@ test("isActive stays true when mutate clears draftHistory mid-beginEdit, range s
   f.get().readOnly = false;
   assert.equal(f.bridge.draftHistory.undo(), true);
 });
+
+test("Key after undo to a null overlay clears draft redo and preserves the keyed pose", async () => {
+  const f = await draftFixture();
+  const c = f.controller;
+  c.actions.autoKey(false);
+  f.state.playTime = .5;
+  c.sync();
+  c.beginEdit();
+  c.actions.rotation(0, 45);
+  c.endEdit();
+  assert.equal(c.getDraftPoseState().dirty, true);
+  assert.equal(c.undoDraft(), true);
+  assert.equal(c.getDraftPoseState().dirty, false);
+  assert.equal(c.canUndoDraft(), false);
+  assert.equal(c.canRedoDraft(), true);
+  assert.deepEqual(c.getDocument(), f.get().clip, "undo restores the persisted baseline");
+
+  c.key();
+  assert.equal(c.canRedoDraft(), false);
+  assert.equal(c.canUndoDraft(), false);
+  assert.equal(c.getDraftPoseState().dirty, false);
+  assert.equal(f.get().dirty, true, "the new key remains an unsaved AST change");
+  const keyed = structuredClone(f.get().clip!);
+  const atIndex = keyed.steps.findIndex(step => step[0] === "at" && step[1] === .5);
+  assert.ok(atIndex >= 0);
+  assert.deepEqual(keyed.steps[atIndex + 1], ["pose", { head: [10, 20, 30] }, { dur: 0 }]);
+  assert.equal(c.redoDraft(), false);
+  c.sync();
+  assert.deepEqual(json(c.getDocument()), json(keyed));
+  assert.deepEqual(json(f.get().clip), json(keyed));
+});

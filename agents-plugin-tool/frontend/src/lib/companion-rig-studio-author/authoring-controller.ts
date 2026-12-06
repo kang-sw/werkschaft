@@ -351,7 +351,10 @@ export function createStudioAuthoringController(S: StudioBridge, options: Author
     if (!draft.commit()) {
       if (draft.getDraftPoseState().dirty) return;
       const base = document();
-      if (base && install(insertKeyframe(base, at(), [["pose", S.stage?.getHumanoidPose?.() ?? {}, { dur: 0 }]]))) options.refresh();
+      if (base && install(insertKeyframe(base, at(), [["pose", S.stage?.getHumanoidPose?.() ?? {}, { dur: 0 }]]))) {
+        clearDraftHistory();
+        options.refresh();
+      }
     }
     panel?.sync();
   }
