@@ -5,8 +5,8 @@ related:
   261206-feat-rig-studio-unified-selection-gizmos-and-ux-wave1: "sequencing only: Phase 3 edits the Rig Studio workspace and stage after Wave 1's Selection SoT lands; not a schema blocker"
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-design-reviewed: 0d0cdd7342a89065
-sage-review-completeness-reviewed: 0d0cdd7342a89065
+sage-review-design-reviewed: e40734ce2de027ce
+sage-review-completeness-reviewed: e40734ce2de027ce
 ---
 
 # Companion Unreal-style AnimGraph/Montage architecture: single host authority, 20 Hz declarative mixer, layers, crossfades, and section playback
@@ -73,6 +73,26 @@ under `agents-plugin-tool/internal/wsdashboard/assets/`, `companion-*/` under
   through `S.selectClip(key, { fromSimulator: true })` and
   `state.selectedKey` (`workspace.ts:30-31,56-64`). The Studio preview
   evaluates one selected asset per frame (`dashboard-companion-rig-studio-preview.js:66-146`).
+- **Session switch swaps the laptop procedurally (verified at `bb0e48f9e`).**
+  `onSessionSwitch()` sets the target accent and laptop seed and calls
+  `beginSwap()` directly, or starts the rapid-switch dizzy spell after
+  `DIZZY_TRIGGER_COUNT = 4` switches within `DIZZY_WINDOW_SEC = 2.8`
+  (`dashboard-companion-vrm-colead.js:346-395,409-423`;
+  constants `dashboard-companion-vrm-colead-state.js:26-27`); no SM event is
+  fired. The dizzy branch commits the accent at once (`colead.js:372-380`)
+  and its recovery calls `beginSwap()` (`:156-161`). The swap commits
+  `props.applyAccentVisuals(S.accentHex, false)` and
+  `props.applyLaptopVariant(S.laptopSeed)` at the trough
+  `S.swapElapsed >= S.swapOutDuration` (`:173-182`;
+  `SWAP_OUT_DURATION = 0.62`, the whole swap `0.62 + 0.42 + 0.30 = 1.34 s`),
+  and the co-lead frame applies a pending variant when
+  `props.isLaptopHidden()` (`dashboard-companion-vrm-colead-frame.js:180-181`,
+  `dashboard-companion-vrm-props.js:176-181`). `options.onClipMark` is
+  forwarded to the runtime's `onMark`, but no production caller passes it
+  (`dashboard-companion-vrm.js:347-348`; `playback.ts:143-163`). The
+  browser test harness does pass it through `C.makeVrmRig`
+  (`internal/wsdashboard/testdata/companion-clip-v2.browser.cjs:104-109`),
+  which is a ready seam for `clip:mark` browser tests.
 
 ## Decisions
 
@@ -119,7 +139,13 @@ under `agents-plugin-tool/internal/wsdashboard/assets/`, `companion-*/` under
   `{ fallback: true }`, throws, returns an unclonable value, or ran past the
   5 ms self budget (it reports its own duration, which the host counts as a
   strike), plus one `alive` reply to an update flagged `ack` once per second.
-  `alive` carries the longest `update` duration since the previous `ack`.
+  Per (2569), an `update` that called `ctx.swapLaptop()` and returned
+  cleanly also replies on a hold: a reply with only the `swapLaptop` flag
+  (with its echoed pending epoch, (2564)) and no `MixerState`, so the
+  previous state holds. Any other reply it
+  makes carries the same flag. A throw or an unclonable return discards the
+  flag. Replies of this kind happen only on a call, so the standing traffic
+  is unchanged. `alive` carries the longest `update` duration since the previous `ack`.
   An `ack` with no reply within `HARD_STALL_MS` (250 ms) is a hard stall and
   ends the generation. Rejected: a reply to every tick (contradicts (2535)
   hold), and no liveness at all (a looping script would burn a core forever,
@@ -142,7 +168,8 @@ under `agents-plugin-tool/internal/wsdashboard/assets/`, `companion-*/` under
   `dtMs` (clamped like `tick`, `host.ts:582-583`); this differs on purpose
   from the legacy ticker's reset, which stays as is for legacy scripts.
 - **Complete metadata-only frontend signal dump (owner question relayed by
-  the lead, 2026-12-06; confirmed).** Today the script sees 14 event kinds
+  the lead, 2026-12-06; confirmed).** Today the script sees 15 event kinds (at `bb0e48f9e`; 14
+  at `14379319a`, before `brain:phase` landed)
   and a partial `ctx` (companion-state-machine/types.ts#L94-L168), with `ui.windowMode` hardcoded to
   `"docked"` (dashboard-companion-state-machine.js#L315-L316) and no live
   producer for `ui:pointer`, `ui:scroll`, or `ui:window_mode`. Phase 1 adds:
@@ -170,7 +197,8 @@ under `agents-plugin-tool/internal/wsdashboard/assets/`, `companion-*/` under
     `session:streaming`, `mail:sent`, `daemon:reloaded`; the reflex
     triggers as `user:message_send { surface }` and `brain:state { state }`
     with `state ∈ work_start | subagent | idle`. `user.typing` stays covered
-    by `user:typing_activity`. Existing mail/compaction and streaming edges
+    by `user:typing_activity`. `session:switch` joins them per (2563).
+    Existing mail/compaction and streaming edges
     are in dashboard-companion-relay.js#L556-L573;
     daemon restart detection compares boot IDs in dashboard-stream.js#L732-L742
     and reaches the assets handler at dashboard-stream.js#L1170-L1176.
@@ -185,7 +213,12 @@ under `agents-plugin-tool/internal/wsdashboard/assets/`, `companion-*/` under
     number, or a boolean on the `dto.ts` allowlist (`dto.ts:1-7`, sanitizer
     `dto.ts:258-285`). No prose, prompt, user or agent message text, alert
     title, topic, or message string, file content, or opaque token crosses
-    into the Worker; unit tests pin the allowlist.
+    into the Worker; unit tests pin the allowlist. The one exception is
+    `clip:mark` (2564): its `clip` and `mark` are pack-authored identifiers,
+    the same kind of value as the `ctx.catalog.clips` keys the script
+    already sees. They are admitted only as timing-ID shaped strings of at
+    most 64 characters per the sibling's field checks, and a mark failing
+    the check is not forwarded.
   - Each kind gets `EVENT_PAYLOAD_KEYS` and field checks in `types.ts` /
     `dto.ts`.
 - **Delivery and rate of the new signals.** New `ctx` members are built by
@@ -322,9 +355,130 @@ under `agents-plugin-tool/internal/wsdashboard/assets/`, `companion-*/` under
   clocks frozen) and a diagnostic is logged once per entry; it resumes when
   VRMA ends. `MixerState` cannot name VRMA. Rejected: converting VRMA to
   clip sources (a format port).
+- **(2563) Session-switch laptop swap under `update` (owner, 2026-12-06,
+  `a`: a T0 surgical addendum to this ticket, within the max-T1 cosmetic
+  policy).** Rejected: `b`, deferring both gaps to a separate follow-up
+  ticket. The addendum closes two gaps found while authoring a clip-driven
+  `laptop_swap.clip2.json` under the single-authority `update` protocol.
+  - Trigger event: `session:switch` is added to the `StateMachineEvent`
+    union, `EVENT_PAYLOAD_KEYS`, the field checks, and the `update` event
+    contract; like the other new kinds it reaches only `update` scripts.
+    While the `update` path is active, `onSessionSwitch()` does not start
+    the procedural `beginSwap()` / `evalSwapBeat()` dive: it records the
+    pending `{ targetAccentHex, laptopSeed }` on the host, keeps the
+    current laptop appearance visible, and enqueues `session:switch` for
+    the next 20 Hz update. It skips the whole procedural tail of
+    `onSessionSwitch()` (`colead.js:369-394`): the dizzy trigger, and the
+    `swapBlocked()` branch's `parkSwap()`. Without that, a parked
+    `S.swapDeferred` would later reach `beginSwap()` at `:166-168` and
+    would block the hidden-laptop check at `colead-frame.js:181`. Legacy
+    (non-`update`) packs keep today's procedural `beginSwap()` /
+    `evalSwapBeat()` path unchanged.
+  - Entering the `update` path (pack activation, or a `MixerState` after
+    `{ fallback: true }`) cancels any in-flight or parked procedural swap
+    (clearing `S.swapActive` and `S.swapDeferred`). Its not-yet-applied
+    target becomes the pending appearance, with a fresh deadline. A dizzy
+    spell already running plays out, so the body does not snap. On the
+    `update` path, though, neither its sway-to-recover accent commit
+    (`colead.js:146-149`) nor its recovery `beginSwap()` (`:156-161`) runs,
+    so the accent and the laptop variant change only together through the
+    pending-appearance commit.
+  - Commit seam: superseded by (2564) below. The owner's first draft, a
+    host intercept of a reserved `["mark", "swap_laptop"]` clip mark, is
+    rejected there.
+  - Safe fallback: so a pack that ignores `session:switch`, plays no swap
+    clip, or never calls `ctx.swapLaptop()` never keeps stale stickers or
+    accent, a pending appearance also commits as soon as
+    `props.isLaptopHidden()` is true, or once `1500 ms` have passed since the
+    `onSessionSwitch()` that set it (just above the `1.34 s` procedural
+    swap). Both checks run in the existing co-lead frame step, so no new
+    timer or frame loop is added (performance constraint). Every commit path
+    is idempotent: the first commit clears the pending state, and a later
+    one is a no-op.
+- **(2564) Explicit `ctx.swapLaptop()` with generic `clip:mark` (owner,
+  2026-12-06, `a`).** The host learns no mark name. Clips belong to the
+  pack, so the pack picks its own AnimNotify mark name (for example one
+  authored at the hidden under-desk trough, about `t = 0.62 s` in
+  `laptop_swap.clip2.json`). It reacts to that mark's `clip:mark` event by
+  calling a host helper.
+  - Generic marks: every clip mark fired during live playback, from the
+    base or any overlay layer, is queued as a `clip:mark` event for the next
+    `update`. The host does no string matching on mark names. The shape and
+    bounds are those settled in
+    `261206-feat-companion-clip-mark-animnotify-spawn`:
+    `{ clip, mark, timeSec }`, its field checks, at most 4 per frame and 16
+    per second per stage, with the excess dropped and counted. Scrub never
+    fires marks.
+  - `ctx.pendingLaptopSwap: boolean` (built by `buildContext`) is true while
+    a session-switch appearance is pending. `ctx.swapLaptop(): void` exists
+    only on the `update` context.
+  - Tick-deferred commit: calling `ctx.swapLaptop()` only flags the
+    request. If `update` returns cleanly (no throw, and a clonable value),
+    the host commits the pending appearance through
+    `props.applyAccentVisuals()` and `props.applyLaptopVariant()` and clears
+    `pendingLaptopSwap`. Otherwise the request is discarded and nothing is
+    committed. Each pending appearance gets a host-side monotonic epoch. The
+    update message carries the epoch current at post time in its envelope
+    (not in the script-visible `ctx`), and the Worker echoes it beside the
+    `swapLaptop` flag. The host decides at reply time: it commits only when
+    the echoed epoch equals the current pending epoch. A stale flag (the
+    fallback already committed it, or a newer switch replaced it), repeated
+    calls in one update, and calls while nothing is pending are no-ops.
+  - Rig Studio simulator parity (Phase 3): the simulator context also
+    provides `ctx.pendingLaptopSwap` and `ctx.swapLaptop()`. A simulated
+    `session:switch` sets the pending flag; a call clears it and is
+    recorded in the simulator log.
+  - Rejected: a host-intercepted magic mark string (`swap_laptop`), which
+    puts a pack's clip vocabulary into the host and breaks the
+    single-source-of-truth split; and an imperative `seq`-style
+    `MixerState` field (for example `laptopSwapSeq`), which adds
+    idempotency boilerplate to every pack for a one-shot host effect.
+- **Session-switch details (lead digest, 2026-12-06, confirmed).**
+  - (2565) The `session:switch` payload is `{ changed: boolean }`, with
+    `EVENT_PAYLOAD_KEYS["session:switch"] = ["changed"]`. `changed` is true
+    when the switch made a new appearance pending, meaning the accent or the
+    laptop seed differs from the visible one. The host enqueues only on an
+    actual switch: the same ID and the initial sync return early
+    (`colead.js:346-358`). Rejected: `{ sessionId, changed }`. The privacy
+    boundary bars opaque tokens from new payloads, the script already reads
+    `ctx.lead.sessionId`, and a "session changed" flag would always be true.
+  - (2566) On the `update` path, `onSessionSwitch()` also skips the
+    rapid-switch dizzy trigger and its immediate accent commit
+    (`colead.js:372-387`). A pack can count `session:switch` events by
+    `atMs` and play its own dizzy clip. Rejected: keeping the dizzy spell as
+    a co-lead procedural beat. It commits the accent at once and its
+    recovery calls `beginSwap()` (`:156-161`), which contradicts (2563) and
+    (2535).
+  - (2567) "The `update` path is active" means an `update` script holds the
+    stage. After `{ fallback: true }` or a generation fallback,
+    `onSessionSwitch()` runs the procedural swap, and an appearance still
+    pending at that moment commits through the (2563) fallback. This
+    follows from (2535) and the reversible-fallback decision.
+  - (2568) The `1500 ms` bound counts from the switch that first made an
+    appearance pending. A later switch while one is pending replaces the
+    target (new epoch) but keeps the deadline. A switch back to the
+    still-visible appearance (X→Y→X before the commit) clears the pending
+    state, and its event carries `changed: false`. Rejected: restarting the deadline on
+    every switch, which lets rapid switching defer the commit
+    indefinitely.
+  - (2569) `ctx.swapLaptop()` is a Worker-local helper on the `update` view
+    (like `ctx.builtin`, `worker-main.ts:117`), never cloned. Its request
+    reaches the host as a `swapLaptop` reply flag, per the hold decision and
+    the Sandbox boundary constraint.
+  - (2570) The Rig Studio has no laptop prop (no `applyLaptopVariant` or
+    `laptopSeed` in `dashboard-companion-rig-studio*.js` or
+    `companion-rig-studio-author/*.ts`). Simulator parity therefore records
+    the pending flag and a log entry per call, and queues `clip:mark` from
+    the simulator's mixer playback (scrub stays silent). It adds no laptop
+    mesh.
+  - (2571) This ticket adds `clip:mark` for `update` scripts only, under the
+    Delivery decision. Delivery to legacy `onEvent` scripts and spawns stay
+    with `261206-feat-companion-clip-mark-animnotify-spawn`, and whichever
+    ticket lands second adapts the other's seam (Sequencing constraint).
 - **Obsolete code to retire.** For `update` scripts: the urgent and
   null-intent replays in `wrapRunner.fire`, the urgent-posture drop, the
-  `apply()` 55 cap, and the reflex gesture calls. In the VRM player: the
+  `apply()` 55 cap, the reflex gesture calls, and the procedural
+  session-switch swap per (2563). In the VRM player: the
   single-root `clipRt.sync(action, sentinel)` selection, replaced by the
   layered mixer fed from the adapter or the script. In Rig Studio: the
   intent player's beat-to-`selectClip` hard swap and the stage driver's
@@ -371,7 +525,10 @@ under `agents-plugin-tool/internal/wsdashboard/assets/`, `companion-*/` under
   `stage` beats are not part of `update` here; a pack that needs quips keeps
   the legacy contract. A speech impulse is an additive follow-up.
 - **Sandbox boundary unchanged.** No THREE, DOM, URL, or timer reaches the
-  script; `ctx` stays `buildContext` output.
+  script. `ctx` stays `buildContext` output plus Worker-local helpers that
+  never cross `postMessage`: `ctx.builtin` for legacy calls
+  (`worker-main.ts:117`), and `ctx.swapLaptop()` for `update` calls, which
+  only sets a flag reported in the reply (2569).
 - **`ctx.brain` sequencing.** The owner's `ctx.brain` item (2530) has no
   ticket; it landed on `develop` as commits `6d8d8b301` ("expose Brain
   activity phases to pack state machines") and `81608c9cc` ("add ctx.brain
@@ -421,6 +578,14 @@ under `agents-plugin-tool/internal/wsdashboard/assets/`, `companion-*/` under
   `-rig-studio-timeline.js`; `sm-stage-player.ts`, `sm-stage-driver.ts`,
   `sm-presets.ts`; `reference.js`, `optimize-prompt.md`; the rigging manual)
   had at least 7,700 bytes of headroom.
+
+  The (2563) targets, measured at `bb0e48f9e` (zero CR):
+
+  | Edit target (under `agents-plugin-tool/internal/wsdashboard/assets/`) | Bytes | Headroom | Flag |
+  |---|---:|---:|---|
+  | `dashboard-companion-vrm.js` | 39,202 | 1,758 | forwarding only; mark queuing lives elsewhere |
+  | `dashboard-companion-vrm-colead.js` | 31,062 | 9,898 | pending state and commit |
+  | `dashboard-companion-vrm-colead-frame.js` | 20,994 | 19,966 | fallback check |
 
 ## Prior Decisions
 
@@ -487,13 +652,39 @@ scripts are unaffected.
 - `dashboard-companion-reflex.js`: with an `update` script active, emit
   `user:message_send` and `brain:state` instead of calling
   `triggerGesture`, and arm no reflex lease (the Puppeteer hold stays).
+- Session-switch swap ((2563), (2564)): `session:switch` and `clip:mark`
+  in `types.ts` / `dto.ts`, and `ctx.pendingLaptopSwap` in `buildContext`.
+  On the `update` path ((2567)), `onSessionSwitch()` records the pending
+  appearance and enqueues the event instead of calling `beginSwap()` or
+  starting the dizzy spell ((2565), (2566)). The live
+  `onClipMark` wiring queues every mark as `clip:mark` with the sibling's
+  bounds; in the interim single-root runtime that is the base clip's marks.
+  `worker-main.ts` adds the Worker-local `ctx.swapLaptop()` to the `update`
+  view. It reports a request, echoing the envelope's pending epoch, only
+  after `update` returns cleanly; the host then commits on an epoch match.
+  The co-lead frame runs the `isLaptopHidden()` / `1500 ms` fallback, with
+  the deadline set by the first pending switch (2568).
+  Co-lead to SM seam: the SM stage integration reaches the rig only through
+  `S.rig`, and `onSessionSwitch` arrives through `rigApi`
+  (`dashboard-companion-vrm.js:551-555,698-712`). Add four entry points:
+  - an "`update` path active" setter, driven by the update-script status
+    and the fallback state;
+  - a switch callback into the SM event queue carrying `changed`;
+  - pending state and epoch exposure for `buildContext` (for example via
+    `getCoLeadState()`);
+  - a commit-by-epoch entry point for the reply flag.
+
+  In `dashboard-companion-vrm.js` these stay one-line `rigApi` delegations
+  (1,758 bytes of headroom), with the logic in `colead.js` or a new module.
 - Interim rendering until Phase 2: the desired state's base clip, expression,
   and gaze drive the existing single-root runtime (clip default fades);
   overlays, sections, and spawns are validated, held, and reported in SM
   diagnostics as not yet rendered.
 - Docs: `reference.js` and `optimize-prompt.md` document `update`, the
-  return semantics, the events, the dual-export advice, and that
-  `ctx.builtin` is absent under `update`.
+  return semantics, the events (including `session:switch` and
+  `clip:mark`), `ctx.pendingLaptopSwap` and `ctx.swapLaptop()` with the
+  automatic fallback, the dual-export advice, and that `ctx.builtin` is
+  absent under `update`.
 
 Verification: new `node --test` files for the validator (each field, clamps,
 the 4-overlay `Violation`, exclusive `section`/`startSec`, catalog drops),
@@ -508,11 +699,38 @@ gestures, and a legacy script still gets today's replays and clamp. Signal
 tests: `dto` cases for every new kind and `ctx` member (accept, strip
 unknown keys, reject out-of-range values and non-enum strings); a privacy
 test that feeds producers inputs carrying alert titles, message text, and
-tokens and asserts that no string outside the enums reaches the posted
+tokens and asserts that no string outside the enums (and the timing-ID
+shaped `clip:mark` identifiers, whose malformed names are dropped) reaches the posted
 payload; producer tests for change-only emission, per-batch coalescing of
 `ui:pointer` / `ui:scroll`, the `routeKind` precedence, `armedCount` after
 the alarm reload, the `weatherKind` `unknown` fallback, the real `windowMode`,
 and that a legacy script receives none of the new event streams.
+Session-switch tests ((2563), (2564)):
+- (a) With an `update` pack, a switch enqueues `session:switch` and does
+  not run `beginSwap()`, and the previous accent and laptop variant stay
+  applied. With a new appearance, `changed` is true and
+  `ctx.pendingLaptopSwap` is set. When the accent and seed match, `changed`
+  is false and nothing is pending. A switch back to the visible appearance
+  (X→Y→X) clears the pending state. Four switches within `2.8 s` start no
+  dizzy spell. A switch while `swapBlocked()` is true parks nothing, and no
+  later `beginSwap()` runs once the knock or phone beat clears. Entering
+  the `update` path mid-swap cancels the procedural swap and leaves its
+  target pending. Entering it mid-dizzy lets the spell finish without
+  changing the accent alone and without a later `beginSwap()`.
+- (b) A custom-named clip mark arrives as `clip:mark`. An `update` that
+  calls `ctx.swapLaptop()` and returns cleanly, including a hold return,
+  commits `applyAccentVisuals` and `applyLaptopVariant` together and clears
+  the flag. One that calls it and then throws commits nothing. Repeated
+  calls, or calls with nothing pending, are no-ops. A flag whose echoed
+  epoch is stale, because the fallback committed A and a new switch made B
+  pending before the reply arrived, does not commit B.
+- (c) With no call, the pending appearance commits when `isLaptopHidden()`
+  turns true, or at the `1500 ms` bound counted from the first pending
+  switch: a second switch at `1000 ms` still commits its target at
+  `1500 ms`. After `{ fallback: true }`, a switch runs the procedural swap
+  again.
+- (d) A legacy pack's switch still runs the procedural `beginSwap()` /
+  `evalSwapBeat()` swap and its trough commit unchanged.
 `npm --prefix agents-plugin-tool/frontend run verify` passes.
 
 ### Phase 2: Shared layered clip mixer (`createLayeredClipMixer`)
@@ -539,6 +757,8 @@ Depends on Phase 1's validated desired state.
   script's desired state or from the legacy adapter (classic runner beat,
   directed beat, or passive sentinel selection), retiring the single-root
   `sync()` selection; `base: null` yields the procedural targets alone.
+  Marks from every active layer (base and overlays) are queued as
+  `clip:mark` per (2564), each reporting its own layer's clip key.
 - `legacy-adapter.ts`: beat to `MixerState` with an injected clip resolver,
   shared by the live host and Studio: the live resolver per the Legacy
   adapter decision; the Studio resolver is the `clipNames` order moved out
@@ -555,7 +775,9 @@ same output array), adapter equivalence with the live resolver (a legacy
 beat sequence renders the same weights over time as today's `createPlayer`
 with clip-default fades; a `pose: "stand"` beat with no clip or gesture
 yields no base layer, so the passive sentinel and desk reach stay), a VRMA
-entry suspending and resuming the layers, and spawn dedupe. Existing Clip V2 tests (`engine`, `scrub-determinism`,
+entry suspending and resuming the layers, spawn dedupe, and marks from base
+and overlay layers queued as `clip:mark` with each layer's clip key
+(2564). Existing Clip V2 tests (`engine`, `scrub-determinism`,
 `ownership-runtime`, `std-sentinel`) stay green.
 
 ### Phase 3: Rig Studio simulator parity and integrated verification
@@ -567,7 +789,11 @@ Depends on Phase 2's mixer and adapter, and on Wave 1 having merged.
   legacy intents through the adapter with the Studio resolver. The
   simulator presets (`sm-presets.ts`) and the canonical simulator event IDs
   gain the Phase 1 event kinds (alerts, messenger, `ui:*`, lifecycle,
-  `user:message_send`, `brain:state`) with enum pickers, also accepted in
+  `user:message_send`, `brain:state`, `session:switch`) with enum pickers,
+  and the simulator context provides `ctx.pendingLaptopSwap` and
+  `ctx.swapLaptop()` per (2564) and (2570), recording rather than
+  rendering, and queues `clip:mark` from its mixer playback. These are
+  also accepted in
   `studio.tab.open` / `studio.sm.focus` `event` parameters beside the
   sibling ticket's `clip_mark`. The simulator never changes
   `state.selectedKey`, the playhead, or the play state: the selection stays
@@ -583,7 +809,10 @@ Depends on Phase 2's mixer and adapter, and on Wave 1 having merged.
   compatibility) and the release-compatibility row.
 
 Verification: Studio unit tests proving each new event kind is a preset
-and an accepted `event` parameter, and that the simulator leaves
+and an accepted `event` parameter; that a simulated `session:switch` sets
+`ctx.pendingLaptopSwap`, `ctx.swapLaptop()` clears it and is logged, and
+marks from the simulator's mixer playback queue `clip:mark` while scrub
+stays silent (2570); and that the simulator leaves
 `selectedKey`, playhead, and play state untouched and that a scripted state
 renders the same layer weights in Studio as in the live mixer for the same
 inputs (shared module, same fake clock); a headless Chromium test on the

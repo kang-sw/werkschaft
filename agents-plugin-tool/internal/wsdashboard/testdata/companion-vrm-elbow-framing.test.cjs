@@ -87,6 +87,15 @@ function layout(THREE, vrm, aspect, renderer) {
   assert.deepEqual(props.projectLaptopBounds(camera, slot, slot, false), laptopBounds);
   snapshot.seatedElbowPct = props.getMetrics().elbowViewportPct;
   assert.equal(stage.children.filter(obj => obj.isMesh).length, 0, "the card border supplies the desk edge");
+  const laptop = props.getLaptopObject();
+  props.setCalibration({ laptop: { offset: [.02, -.03, .04], rotation_deg: [4, 5, 6], scale: 1 } });
+  stage.position.set(.2, .3, .4); stage.rotation.y = .25; stage.updateMatrixWorld(true);
+  const rest = props.getPropRestWorld("laptop");
+  assert.ok(new THREE.Vector3().fromArray(rest.pos).distanceTo(laptop.getWorldPosition(new THREE.Vector3())) < 1e-10);
+  assert.ok(new THREE.Quaternion().fromArray(rest.quat).angleTo(laptop.getWorldQuaternion(new THREE.Quaternion())) < 1e-7);
+  laptop.position.y -= .34; laptop.rotation.x += .5;
+  assert.deepEqual(props.getPropRestWorld("laptop"), rest);
+  assert.equal(props.getPropRestWorld("smartphone"), null);
   props.dispose();
   assert.equal(stage.children.length, 0);
   return snapshot;

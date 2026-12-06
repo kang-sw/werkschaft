@@ -10,7 +10,7 @@ func TestGalleryLaunchSceneryManager(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed; run testdata/scenery-manager.test.cjs locally")
 	}
-	out, err := exec.Command(node, "--test", "testdata/scenery-manager.test.cjs").CombinedOutput()
+	out, err := exec.Command(node, "--test", "testdata/scenery-manager.test.cjs", "testdata/scenery-manager-pack.test.cjs").CombinedOutput()
 	if err != nil {
 		t.Fatalf("scenery manager contracts: %v\n%s", err, out)
 	}

@@ -31,14 +31,21 @@ module.exports = async function verifyVisual({ page, browser, dir, select, floor
   async function capture(preset, elev, localHour) {
     await page.clock.setFixedTime(hour(localHour));
     await select(page, preset);
+    await page.waitForFunction(preset => {
+      const stats = document.querySelector('.rail-companion-window canvas')?.__wsCompanionStageStats;
+      return preset === 'midwater' ? stats?.pack?.id === 'midwater' && stats.pack.layer === 'official' : stats?.preset === preset;
+    }, preset);
     await floor(page, elev);
-    return page.evaluate(() => {
+    return page.evaluate(({ preset, elev }) => {
       // Trigger a new static frame after setting the clock, even at an
       // unchanged scroll position. Capture inside the same browser task.
+      if (preset === 'midwater') stageProbe.gl.canvas.__wsShaderPackPose({ elevation: elev, time: 0 });
       document.dispatchEvent(new Event('visibilitychange'));
       const { gl, win } = stageProbe;
-      return { win, height: gl.canvas.height, dpr: Math.min(devicePixelRatio, 1.25), clip: Array.from(gl.getParameter(gl.SCISSOR_BOX)), png: gl.canvas.toDataURL() };
-    });
+      return { win, altitude: stageProbe.altitude, pack: gl.canvas.__wsCompanionStageStats.pack,
+        height: gl.canvas.height, dpr: Math.min(devicePixelRatio, 1.25),
+        clip: Array.from(gl.getParameter(gl.SCISSOR_BOX)), png: gl.canvas.toDataURL() };
+    }, { preset, elev });
   }
 
   function save(name, png) {
@@ -116,35 +123,24 @@ module.exports = async function verifyVisual({ page, browser, dir, select, floor
 
   const water = [];
   for (const localHour of [12, 23]) {
-    let previous = 0;
-    for (const elev of [0, 0.3, 0.6, 1]) {
+    const underwater = await capture('midwater', 0, localHour);
+    assert.equal(underwater.pack.id, 'midwater');
+    assert.equal(underwater.pack.layer, 'official');
+    assert.equal(underwater.altitude, -1.6, 'elevation zero rests fully underwater');
+    await save('midwater-' + localHour + '-underwater', underwater.png);
+    for (const elev of [0.18, 0.6]) {
       const live = await capture('midwater', elev, localHour);
       assert.ok(Math.abs(live.win[3] - elev) < 0.005, JSON.stringify(live.win));
-      const name = 'midwater-' + localHour + '-' + elev;
-      await save(name, live.png);
-      if (elev === 0 || elev === 0.6) await page.locator('#rail').screenshot({ path: path.join(dir, name + '-rail.png') });
-      const { rows } = await inspect(live.png, null, live.clip);
-      const coverage = rows.map((_, i) => i / (rows.length - 1));
-      const band = (channel, start, end) => {
-        const values = rows.filter((_, i) => coverage[i] >= start && coverage[i] <= end);
-        return values.reduce((acc, row) => acc + row[channel], 0) / values.length;
-      };
-      const separation = Math.hypot(band(0, 0, 0.12) - band(0, 0.88, 1), band(1, 0, 0.12) - band(1, 0.88, 1));
-      const lineInPane = (0.46 + 0.525 * elev + 0.04 * elev * (1 - elev)) * live.height;
-      const expectedLine = 1 - (lineInPane - live.clip[1]) / live.clip[3];
-      let line = 0, edge = -1;
-      for (let i = 2; i < rows.length - 2; i++) {
-        if (Math.abs(coverage[i] - expectedLine) > 0.10) continue;
-        const strength = Math.abs(rows[i + 2][0] - rows[i - 2][0]) + Math.abs(rows[i + 2][1] - rows[i - 2][1]);
-        if (strength > edge) { edge = strength; line = coverage[i]; }
+      await save('midwater-' + localHour + '-' + elev, live.png);
+      const { rgbDifference } = await inspect(live.png, underwater.png, live.clip);
+      if (elev === 0.6) {
+        assert.ok(live.altitude > 1.5, 'above-water pose clears the surface');
+        assert.ok(rgbDifference > 5, 'above-water pose differs from underwater rest');
       }
-      const below = 1 - line;
-      water.push({ localHour, elev, separation: +separation.toFixed(2), below: +below.toFixed(3), edge: +edge.toFixed(2) });
-      assert.ok(separation >= 5 && edge >= 2 && below > previous, JSON.stringify(water.at(-1)));
-      previous = below;
+      water.push({ localHour, elev, altitude: live.altitude, rgbDifference });
     }
   }
-  console.log('Stage midwater separation and underwater fraction', JSON.stringify(water));
+  console.log('Stage midwater v3 poses', JSON.stringify(water));
 
   const fullWater = await capture('midwater', 0, 12);
   await page.locator('#rlist').evaluate((list, height) => {
@@ -160,8 +156,9 @@ module.exports = async function verifyVisual({ page, browser, dir, select, floor
 
   const still = await capture('midwater', 0.3, 12);
   await page.waitForTimeout(1100);
-  assert.equal(await page.evaluate(() => stageProbe.gl.canvas.toDataURL()), still.png, 'reduced motion held the static local-time frame');
+  assert.equal(await page.evaluate(() => stageProbe.gl.canvas.toDataURL()), still.png, 'the deterministic pack pose holds the engine clock');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => stageProbe.gl.canvas.__wsShaderPackPose(null));
   const moving = await page.evaluate(() => stageProbe.gl.canvas.toDataURL());
   await page.waitForTimeout(1100);
   assert.notEqual(await page.evaluate(() => stageProbe.gl.canvas.toDataURL()), moving, 'live water and fish animate');
@@ -170,7 +167,7 @@ module.exports = async function verifyVisual({ page, browser, dir, select, floor
   await page.evaluate(() => {
     document.documentElement.style.setProperty('--rail-w', '335px');
   });
-  for (const preset of [...presets, 'midwater']) {
+  for (const preset of presets) {
     await select(page, preset);
     await page.locator('.rail-companion-window').evaluate(bay => { bay.style.height = '335px'; });
     await floor(page);

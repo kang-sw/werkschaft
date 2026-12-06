@@ -1,0 +1,613 @@
+{
+  "cases": [
+    {
+      "dir": "valid/minimal",
+      "valid": true
+    },
+    {
+      "dir": "valid/gallery",
+      "valid": true
+    },
+    {
+      "dir": "valid/unknown-members",
+      "valid": true
+    },
+    {
+      "dir": "valid/draw-blocks",
+      "valid": true
+    },
+    {
+      "dir": "valid/canonical-a",
+      "valid": true
+    },
+    {
+      "dir": "valid/canonical-b",
+      "valid": true
+    },
+    {
+      "dir": "valid/indexed",
+      "valid": true
+    },
+    {
+      "dir": "valid/sim-sky",
+      "valid": true
+    },
+    {
+      "dir": "valid/sky-screen",
+      "valid": true
+    },
+    {
+      "dir": "invalid/json-syntax",
+      "valid": false,
+      "code": "json"
+    },
+    {
+      "dir": "invalid/json-not-object",
+      "valid": false,
+      "code": "json"
+    },
+    {
+      "dir": "invalid/schema",
+      "valid": false,
+      "code": "schema"
+    },
+    {
+      "dir": "invalid/id",
+      "valid": false,
+      "code": "id"
+    },
+    {
+      "dir": "invalid/reserved-id",
+      "valid": false,
+      "code": "reserved_id"
+    },
+    {
+      "dir": "invalid/name",
+      "valid": false,
+      "code": "name"
+    },
+    {
+      "dir": "invalid/slots",
+      "valid": false,
+      "code": "slots"
+    },
+    {
+      "dir": "invalid/slots-duplicate",
+      "valid": false,
+      "code": "slots"
+    },
+    {
+      "dir": "invalid/slots-unknown",
+      "valid": false,
+      "code": "slots"
+    },
+    {
+      "dir": "invalid/params-type",
+      "valid": false,
+      "code": "params"
+    },
+    {
+      "dir": "invalid/params-default",
+      "valid": false,
+      "code": "params"
+    },
+    {
+      "dir": "invalid/param-name",
+      "valid": false,
+      "code": "name"
+    },
+    {
+      "dir": "invalid/param-collision",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/camera",
+      "valid": false,
+      "code": "camera"
+    },
+    {
+      "dir": "invalid/camera-knots",
+      "valid": false,
+      "code": "camera"
+    },
+    {
+      "dir": "invalid/camera-clamp",
+      "valid": false,
+      "code": "camera"
+    },
+    {
+      "dir": "invalid/targets",
+      "valid": false,
+      "code": "targets"
+    },
+    {
+      "dir": "invalid/targets-format",
+      "valid": false,
+      "code": "targets"
+    },
+    {
+      "dir": "invalid/targets-null",
+      "valid": false,
+      "code": "targets"
+    },
+    {
+      "dir": "invalid/textures",
+      "valid": false,
+      "code": "textures"
+    },
+    {
+      "dir": "invalid/signals-type",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signals-forward",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signals-self",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signals-collision",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signals-sim-reserved",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signals-epoch-collision",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signals-duplicate",
+      "valid": false,
+      "code": "name"
+    },
+    {
+      "dir": "invalid/cadence",
+      "valid": false,
+      "code": "cadence"
+    },
+    {
+      "dir": "invalid/passes-empty",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/pass-type",
+      "valid": false,
+      "code": "pass_type"
+    },
+    {
+      "dir": "invalid/pass-id",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/lifecycle",
+      "valid": false,
+      "code": "lifecycle"
+    },
+    {
+      "dir": "invalid/lifecycle-interval",
+      "valid": false,
+      "code": "lifecycle"
+    },
+    {
+      "dir": "invalid/lifecycle-on-change",
+      "valid": false,
+      "code": "lifecycle"
+    },
+    {
+      "dir": "invalid/watch-reference",
+      "valid": false,
+      "code": "reference"
+    },
+    {
+      "dir": "invalid/invalidate-reference",
+      "valid": false,
+      "code": "reference"
+    },
+    {
+      "dir": "invalid/expr-call",
+      "valid": false,
+      "code": "expr"
+    },
+    {
+      "dir": "invalid/expr-member",
+      "valid": false,
+      "code": "expr"
+    },
+    {
+      "dir": "invalid/expr-identifier",
+      "valid": false,
+      "code": "expr"
+    },
+    {
+      "dir": "invalid/expr-index",
+      "valid": false,
+      "code": "expr"
+    },
+    {
+      "dir": "invalid/expr-length",
+      "valid": false,
+      "code": "expr"
+    },
+    {
+      "dir": "invalid/input-reference",
+      "valid": false,
+      "code": "reference"
+    },
+    {
+      "dir": "invalid/input-sim-undeclared",
+      "valid": false,
+      "code": "reference"
+    },
+    {
+      "dir": "invalid/input-syntax",
+      "valid": false,
+      "code": "reference"
+    },
+    {
+      "dir": "invalid/input-uniform",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/composite-target",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/depth",
+      "valid": false,
+      "code": "reference"
+    },
+    {
+      "dir": "invalid/file-missing",
+      "valid": false,
+      "code": "file_missing"
+    },
+    {
+      "dir": "invalid/file-role",
+      "valid": false,
+      "code": "file_name"
+    },
+    {
+      "dir": "invalid/file-name-ref",
+      "valid": false,
+      "code": "file_name"
+    },
+    {
+      "dir": "invalid/sim-preset",
+      "valid": false,
+      "code": "sim_preset"
+    },
+    {
+      "dir": "invalid/duplicate-pass",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/duplicate-sim",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/precip-order",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/budget",
+      "valid": false,
+      "code": "budget"
+    },
+    {
+      "dir": "invalid/prev-ping-pong",
+      "valid": false,
+      "code": "reference"
+    },
+    {
+      "dir": "invalid/tiled-ping-pong",
+      "valid": false,
+      "code": "reference"
+    },
+    {
+      "dir": "invalid/mesh-grid",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/mesh-instances",
+      "valid": false,
+      "code": "budget"
+    },
+    {
+      "dir": "invalid/mesh-required-params",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/indexed-data-widths",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/indexed-data-records",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/indexed-data-index",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/indexed-data-triangle",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/indexed-instance-records",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/data-json",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/file-name",
+      "valid": false,
+      "code": "file_name"
+    },
+    {
+      "dir": "invalid/file-name-length",
+      "valid": false,
+      "code": "file_name"
+    },
+    {
+      "dir": "invalid/file-type",
+      "valid": false,
+      "code": "file_type"
+    },
+    {
+      "dir": "invalid/signal-latch-zero",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signal-latch-cap",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signal-spring-zero",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signal-spring-damping",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/signal-edge-direction",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "valid/lifecycle-signal-bounds",
+      "valid": true
+    },
+    {
+      "dir": "invalid/watch-epsilon",
+      "valid": false,
+      "code": "lifecycle"
+    },
+    {
+      "dir": "invalid/expr-vector-param",
+      "valid": false,
+      "code": "expr"
+    },
+    {
+      "dir": "invalid/expr-sim-undeclared",
+      "valid": false,
+      "code": "expr"
+    },
+    {
+      "dir": "invalid/signal-param-collision",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/target-filter",
+      "valid": false,
+      "code": "targets"
+    },
+    {
+      "dir": "invalid/target-wrap",
+      "valid": false,
+      "code": "targets"
+    },
+    {
+      "dir": "invalid/target-depth",
+      "valid": false,
+      "code": "targets"
+    },
+    {
+      "dir": "invalid/target-mipmap-expr",
+      "valid": false,
+      "code": "expr"
+    },
+    {
+      "dir": "invalid/target-fixed-integer",
+      "valid": false,
+      "code": "targets"
+    },
+    {
+      "dir": "invalid/camera-knots-length",
+      "valid": false,
+      "code": "camera"
+    },
+    {
+      "dir": "invalid/camera-pointer",
+      "valid": false,
+      "code": "camera"
+    },
+    {
+      "dir": "invalid/camera-idle-bob",
+      "valid": false,
+      "code": "camera"
+    },
+    {
+      "dir": "invalid/camera-eye",
+      "valid": false,
+      "code": "camera"
+    },
+    {
+      "dir": "invalid/camera-source",
+      "valid": false,
+      "code": "camera"
+    },
+    {
+      "dir": "invalid/cadence-active",
+      "valid": false,
+      "code": "cadence"
+    },
+    {
+      "dir": "invalid/param-color",
+      "valid": false,
+      "code": "params"
+    },
+    {
+      "dir": "invalid/param-bool",
+      "valid": false,
+      "code": "params"
+    },
+    {
+      "dir": "invalid/param-vector",
+      "valid": false,
+      "code": "params"
+    },
+    {
+      "dir": "invalid/depth-mode",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/blend-mode",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/cull-mode",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/clear-color",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/clear-depth",
+      "valid": false,
+      "code": "reference"
+    },
+    {
+      "dir": "invalid/shader-required",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/sky-profile",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/mesh-sphere",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/mesh-cylinder",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/mesh-points",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/mesh-blade",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/mesh-ribbon",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "invalid/indexed-attributes",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/indexed-width-integral",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/indexed-uint16",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/indexed-index-integral",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/indexed-data-number",
+      "valid": false,
+      "code": "data_file"
+    },
+    {
+      "dir": "invalid/params-count",
+      "valid": false,
+      "code": "params"
+    },
+    {
+      "dir": "invalid/signals-count",
+      "valid": false,
+      "code": "signals"
+    },
+    {
+      "dir": "invalid/textures-count",
+      "valid": false,
+      "code": "textures"
+    },
+    {
+      "dir": "invalid/passes-count",
+      "valid": false,
+      "code": "passes"
+    },
+    {
+      "dir": "valid/numeric-boundaries",
+      "valid": true
+    }
+  ]
+}

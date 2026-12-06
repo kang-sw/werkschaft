@@ -79,7 +79,13 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
     prototype.getUniformLocation = function (program, name) {
       const location = uniformLocation.call(this, program, name);
       if (this === p.gl && location && name === 'uWin') winLocations.add(location);
+      if (this === p.gl && location && name === 'uAltitude') p.altitudeLocation = location;
       return location;
+    };
+    const uniform1f = prototype.uniform1f;
+    prototype.uniform1f = function (location, value) {
+      if (location && location === p.altitudeLocation) p.altitude = value;
+      return uniform1f.call(this, location, value);
     };
     const uniform = prototype.uniform4f;
     prototype.uniform4f = function (location, ...v) {
@@ -343,7 +349,7 @@ async function verifyInertia(page, list) {
     assert.ok(clip[1] > 0 && clip[3] < geometry.dpr * (await bay.boundingBox()).height, clip);
     await floor(page);
 
-    for (const preset of ['midwater', 'meadow', 'city', 'cloud', 'forest', 'earth', 'ocean']) {
+    for (const preset of ['meadow', 'city', 'cloud', 'forest', 'earth', 'ocean']) {
       const previous = await page.evaluate(() => [stageProbe.draws, stageProbe.instances]);
       await select(page, preset);
       await page.waitForFunction(draws => stageProbe.draws > draws, previous[0]);
@@ -354,6 +360,27 @@ async function verifyInertia(page, list) {
       assert.equal(await page.locator('.rail-window-fallback').count(), 0, preset);
     }
     assert.equal(await page.evaluate(() => stageProbe.contexts), 1);
+
+    // The retired preset is now served by the real embedded pack routes.
+    const catalog = await (await page.request.get(base + '/api/scenery/packs')).json();
+    assert.ok(catalog.packs.some(pack => pack.id === 'midwater' && pack.layer === 'official'));
+    await select(page, 'midwater');
+    await page.waitForFunction(() => {
+      const stats = document.querySelector('.rail-companion-window canvas')?.__wsCompanionStageStats;
+      return stats?.pack?.id === 'midwater' && stats.pack.layer === 'official' && stats.frames > 0;
+    });
+    assert.equal(await page.evaluate(() => stageProbe.gl.getError()), 0, 'midwater pack');
+    assert.equal(await page.locator('.rail-window-fallback').count(), 0);
+    assert.deepEqual(await page.evaluate(() => {
+      const stats = stageProbe.gl.canvas.__wsCompanionStageStats;
+      stageProbe.gl.canvas.__wsShaderPackPose({ elevation: 0, time: 0 });
+      return [stats.preset, stats.profileKey, stats.pack.id, stats.pack.layer];
+    }), [null, null, 'midwater', 'official']);
+    console.log('Midwater official pack: real catalog, null legacy preset/profile, deterministic pose and zero GL errors verified');
+    // Returning to a legacy preset replaces its pack context once.
+    await select(page, 'ocean');
+    await page.waitForFunction(() => stageProbe.gl.canvas.__wsCompanionStageStats?.preset === 'ocean');
+    assert.equal(await page.evaluate(() => stageProbe.contexts), 3);
 
     const waitForIdleTimer = () => page.waitForFunction(() => WsCompanion.debugStage()?.vrmIdleMode &&
       stageProbe.timers.size === 1 && stageProbe.timerDelay > 70, null, { timeout: 10000 })
@@ -485,9 +512,9 @@ async function verifyInertia(page, list) {
       await fallbackCanvas.waitFor();
       const first = await fallbackCanvas.evaluate(canvas => canvas.toDataURL());
       await select(fallback, 'earth');
-      const second = await fallbackCanvas.evaluate(canvas => canvas.toDataURL());
+      const second = await fallback.locator('.rail-window-fallback').evaluate(canvas => canvas.toDataURL());
       assert.notEqual(first, second);
-      assert.equal(await fallback.evaluate(() => stageProbe.contexts), Number(moduleAvailable));
+      assert.equal(await fallback.evaluate(() => stageProbe.contexts), 2 * Number(moduleAvailable));
       await paused(fallback, 'Canvas2D fallback');
       await fallback.close();
     }

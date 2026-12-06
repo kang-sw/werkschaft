@@ -1,0 +1,122 @@
+[
+  {
+    "name": "underwater",
+    "mean": 0,
+    "p99": 0,
+    "max": 0,
+    "changedPixels": 0,
+    "differences": []
+  },
+  {
+    "name": "meniscus",
+    "mean": 0,
+    "p99": 0,
+    "max": 0,
+    "changedPixels": 0,
+    "differences": []
+  },
+  {
+    "name": "above",
+    "mean": 0,
+    "p99": 0,
+    "max": 0,
+    "changedPixels": 0,
+    "differences": []
+  },
+  {
+    "name": "emerge-0.4",
+    "mean": 0,
+    "p99": 0,
+    "max": 0,
+    "changedPixels": 0,
+    "differences": []
+  },
+  {
+    "name": "emerge-1.5",
+    "mean": 0.000020833333333333333,
+    "p99": 0,
+    "max": 4,
+    "changedPixels": 2,
+    "differences": [
+      {
+        "x": 61,
+        "y": 297,
+        "a": [
+          31,
+          120,
+          135
+        ],
+        "b": [
+          32,
+          121,
+          135
+        ]
+      },
+      {
+        "x": 399,
+        "y": 309,
+        "a": [
+          43,
+          113,
+          130
+        ],
+        "b": [
+          47,
+          115,
+          132
+        ]
+      }
+    ]
+  },
+  {
+    "name": "emerge-3.5",
+    "mean": 0.0000020833333333333334,
+    "p99": 0,
+    "max": 1,
+    "changedPixels": 1,
+    "differences": [
+      {
+        "x": 331,
+        "y": 261,
+        "a": [
+          42,
+          123,
+          144
+        ],
+        "b": [
+          41,
+          123,
+          144
+        ]
+      }
+    ]
+  },
+  {
+    "name": "plunge-0.3",
+    "mean": 0,
+    "p99": 0,
+    "max": 0,
+    "changedPixels": 0,
+    "differences": []
+  },
+  {
+    "name": "night-rain",
+    "mean": 0,
+    "p99": 0,
+    "max": 0,
+    "changedPixels": 0,
+    "differences": []
+  },
+  {
+    "name": "inline-pinned-meniscus",
+    "mean": 0,
+    "p99": 0,
+    "max": 0,
+    "changedPixels": 0,
+    "differences": [],
+    "clip": {
+      "top": 0,
+      "bottom": 240
+    }
+  }
+]

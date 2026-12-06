@@ -189,7 +189,8 @@ func (d *Daemon) insightsSession(h *insightsHost, id string) wsinsights.Session 
 	if info.Workspace != "" {
 		info.Workspace = filepath.Clean(info.Workspace)
 	}
-	if h.projects != nil && reg.GitCommonDir != "" && reg.Project == info.Workspace {
+	// Workspace is native-cleaned ("/p" is `\p` on Windows); compare likewise.
+	if h.projects != nil && reg.GitCommonDir != "" && reg.Project != "" && filepath.Clean(reg.Project) == info.Workspace {
 		if root := railRepoRoot(reg); root != "" {
 			h.projects.mu.Lock()
 			h.projects.aliases[info.Workspace] = root

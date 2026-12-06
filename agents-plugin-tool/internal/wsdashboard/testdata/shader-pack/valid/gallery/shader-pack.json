@@ -1,0 +1,1 @@
+{"schema":"ws-shader-pack/v1","id":"gallery","name":"Sample","slots":["gallery"],"passes":[{"id":"out","type":"composite","frag":"main.glsl"}],"camera":{"gallery":{"eye":[1,2,3],"yawDeg":20,"pitchDeg":-8,"fovYDeg":120,"pointerYawDeg":30,"pointerPitchDeg":0,"idleBobMeters":1}}}

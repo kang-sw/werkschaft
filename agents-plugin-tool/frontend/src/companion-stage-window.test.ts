@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRenderer, type Preset, type Frame } from "./companion-stage/renderer.ts";
+import { createRenderer, type Frame } from "./companion-stage/renderer.ts";
 import { createStageSky, stageLighting } from "./companion-stage/sky-adapter.ts";
 import { evaluateRuntimeBlend } from "./scenery/runtime-blend.ts";
 import { palette } from "./companion-stage/palette.ts";
-import { mount } from "./companion-stage-window.ts";
+import { mount, type StageScene } from "./companion-stage-window.ts";
+import type { ShaderPackStats, ShaderPackPose, ShaderPackEngineEvent } from "./shader-pack/engine-types.ts";
+import { pack } from "./shader-pack/testing/engine-fixtures.ts";
+import { recordingGL } from "./shader-pack/testing/recording-gl.ts";
+import { recordingSkyGL } from "./shader-pack/testing/sky-gl.ts";
 import { projection, type WindowMode } from "./companion-stage/window-geometry.ts";
 
 type GLCall = { name: string; args: unknown[]; program: object | null; depth: boolean };
@@ -60,7 +64,7 @@ function stageGL(overrides: Record<string, (...args: never[]) => unknown> = {}) 
 
 // Drives the real mount() frame loop on virtual time. rAF fires on rounded 60 Hz
 // boundaries like a browser; a Proxy GL context counts draws through uTime.
-function harness(idle: boolean, hz = 60, preset: Preset = "earth") {
+function harness(idle: boolean, hz = 60, preset: StageScene = "earth", config: { bind?: boolean; gl?: WebGL2RenderingContext; reduced?: boolean } = {}) {
   let now = 1000, id = 0;
   const tasks = new Map<number, { at: number; run: (timestamp?: number) => void }>();
   const frames = new Set<number>();
@@ -73,7 +77,8 @@ function harness(idle: boolean, hz = 60, preset: Preset = "earth") {
       times.push(value);
     },
   });
-  const gl = fake.gl;
+  let contexts = 0;
+  const gl = config.gl ?? fake.gl;
   const listRect = { top: 0, bottom: 200, width: 300, height: 200 };
   const bayRect = { top: 0, bottom: 200, width: 300, height: 200 };
   const list = {
@@ -83,13 +88,14 @@ function harness(idle: boolean, hz = 60, preset: Preset = "earth") {
   let railOpen = false, wideMatches = true;
   const doc = { hidden: false, documentElement: { classList: { contains: (c: string) => c === "rail-open" && railOpen } }, addEventListener() {} };
   const bay = { ownerDocument: doc, getBoundingClientRect: () => bayRect };
-  const canvas = { width: 0, height: 0, getContext: () => gl, addEventListener() {} };
+  const canvas = Object.assign(new EventTarget(), { width: 0, height: 0, getContext: () => { contexts++; return gl; } });
+  const fallbacks: boolean[] = [];
   const visibilityEvents: boolean[] = [];
   const enqueue = (at: number, run: (timestamp?: number) => void) => {
     const key = ++id; tasks.set(key, { at, run }); return key;
   };
   const stubs = {
-    matchMedia: (query: string) => ({ get matches() { return query.includes("min-width") ? wideMatches : false; }, addEventListener() {} }),
+    matchMedia: (query: string) => ({ get matches() { return query.includes("min-width") ? wideMatches : !!config.reduced; }, addEventListener() {} }),
     ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
     MutationObserver: class { observe() {} disconnect() {} },
     IntersectionObserver: class { observe() {} disconnect() {} },
@@ -122,12 +128,12 @@ function harness(idle: boolean, hz = 60, preset: Preset = "earth") {
   let passes = 0;
   try {
     stage = mount({
-      bay: bay as never, canvas: canvas as never, fallback() {}, isIdle: () => idleNow, activity() {},
+      bay: bay as never, canvas: canvas as never, fallback: enabled => fallbacks.push(enabled), isIdle: () => idleNow, activity() {},
       onVisibility: v => visibilityEvents.push(v),
     }, preset);
-    stage.bind(list as never);
+    if (config.bind !== false) stage.bind(list as never);
     passes = uniformCalls;
-    assert.ok(passes > 0, "bind draws the first frame");
+    if (preset && config.bind !== false) assert.ok(passes > 0, "bind draws the first frame");
   } catch (error) {
     restore();
     throw error;
@@ -143,9 +149,11 @@ function harness(idle: boolean, hz = 60, preset: Preset = "earth") {
     now = Math.max(now, end);
   }
   return {
-    advance, stage, fake, visibilityEvents, bayRect,
+    advance, stage, fake, visibilityEvents, bayRect, list, canvas, fallbacks,
+    get contexts() { return contexts; },
+    pose: (pose: ShaderPackPose | null) => (canvas as unknown as { __wsShaderPackPose: (pose: ShaderPackPose | null) => void }).__wsShaderPackPose(pose),
     setNarrowRail: (narrow: boolean, open: boolean) => { wideMatches = !narrow; railOpen = open; stage.refresh(); },
-    stats: () => (canvas as unknown as { __wsCompanionStageStats: { frames: number; fpsMode: number; preset: string; profileKey: string | null; weatherActive: boolean } }).__wsCompanionStageStats,
+    stats: () => (canvas as unknown as { __wsCompanionStageStats: { frames: number; fpsMode: number; preset: string | null; profileKey: string | null; weatherActive: boolean; pack: { id: string; layer: string; rev: string } | null; shaderPack: ShaderPackStats | null } }).__wsCompanionStageStats,
     pending: () => ({ timers: tasks.size - frames.size, frames: frames.size }),
     stop: () => stage.bind(null),
     refresh: () => stage.refresh(true),
@@ -454,9 +462,9 @@ test("cloud allocates only four cirrus targets; ground scenes allocate five laye
   const runtime = evaluateRuntimeBlend(new Date(2024, 0, 15, 22), 0, weather);
   sky.applyWeatherState(weather);
   sky.setRuntimeBlend(runtime);
-  for (const preset of ["cloud", "ocean", "meadow", "city", "forest", "cloud", "midwater", "earth", "ocean"] as const) {
+  for (const preset of ["cloud", "ocean", "meadow", "city", "forest", "cloud", "earth", "ocean"] as const) {
     sky.setPreset(preset);
-    if (preset === "midwater" || preset === "earth") {
+    if (preset === "earth") {
       assert.equal(sky.update(1), null);
       assert.equal(fake.live.get("Texture")?.size ?? 0, 0);
       assert.equal(fake.live.get("Framebuffer")?.size ?? 0, 0);
@@ -486,7 +494,7 @@ test("cloud allocates only four cirrus targets; ground scenes allocate five laye
 });
 
 test("excluded presets allocate no sky resources and keep the palette lighting uploads", () => {
-  for (const preset of ["midwater", "earth"] as const) {
+  for (const preset of ["earth"] as const) {
     const fake = stageGL(), renderer = createRenderer(fake.gl), frame = sampleFrame();
     renderer.applyWeatherState({ weather: "snow", season: "winter" });
     renderer.render(preset, frame);
@@ -554,7 +562,7 @@ test("mounted terrestrial stage blends calendar seasons with null weather and ke
     h.stage.applyWeatherState(null);
     assert.deepEqual(tint(), expected.seasonTintRgb);
     assert.equal(h.stats().weatherActive, false);
-    h.stage.setPreset("midwater");
+    h.stage.setPreset("earth");
     assert.equal(h.stats().profileKey, null);
     assert.equal(h.stats().fpsMode, 6);
     const stopped = h.draws();
@@ -595,4 +603,221 @@ test("onVisibility and isVisible track offscreen clipping, collapsed narrow rail
   }
   assert.equal(h.stage.isVisible(), false);
   assert.equal(h.visibilityEvents.at(-1), false);
+});
+
+function cameraPack() {
+  return pack({ camera: { companionStage: { source: "screens", altitudeKnots: [[0, 0], [1, 1]] } },
+    cadence: { activeWhen: "uAltitude > 0", activeFps: 30, idleFps: 6 } }, {
+    "out.glsl": "#include <ws/env.glsl>\nout vec4 o; void main(){o=vec4(uAltitude+uSeason+uTime);}",
+  });
+}
+function uniform(r: { calls: { name: string; args: unknown[] }[] }, name: string) {
+  const call = r.calls.filter(c => c.name.startsWith("uniform") && (c.args[0] as { name?: string })?.name === name).at(-1);
+  return call && /^uniform[234]f$/.test(call.name) ? call.args.slice(1) : call?.args[1];
+}
+
+test("pack mount waits for a visible render, applies only the latest queued source and hides fallback on commit", async () => {
+  const r = recordingSkyGL(), h = harness(true, 60, null, { bind: false, gl: r.gl });
+  try {
+    const events: ShaderPackEngineEvent[] = [];
+    const unsubscribe = h.stage.onShaderPackEvent(e => events.push(e));
+    assert.equal(h.stats().shaderPack, null);
+    const first = h.stage.setShaderPack(pack());
+    const source = cameraPack(), second = h.stage.setShaderPack(source);
+    assert.deepEqual(await first, { ok: false, superseded: true });
+    assert.equal(h.contexts, 0);
+    assert.equal(r.calls.length, 0, "deferred loads make no GL calls");
+    h.bayRect.top = 300; h.bayRect.bottom = 500;
+    h.stage.bind(h.list as never);
+    assert.equal(h.contexts, 0, "binding an offscreen bay stays lazy");
+    h.bayRect.top = 0; h.bayRect.bottom = 200;
+    h.stage.refresh();
+    assert.deepEqual(await second, { ok: true, id: source.id, layer: source.layer, rev: source.rev });
+    assert.equal(h.contexts, 1);
+    assert.deepEqual(h.fallbacks, [false]);
+    assert.equal(h.stats().preset, null); assert.equal(h.stats().profileKey, null);
+    assert.deepEqual(h.stats().pack, { id: source.id, layer: source.layer, rev: source.rev });
+    assert.equal(h.stats().shaderPack?.rev, source.rev);
+    assert.deepEqual(events.map(e => e.type), ["committed"]);
+    h.stage.setPreset("earth");
+    assert.equal(h.stats().preset, null, "setPreset is inert on a pack mount");
+    unsubscribe();
+    await h.stage.setShaderPack(null);
+    assert.equal(h.stats().pack, null); assert.equal(h.stats().shaderPack?.id, null);
+    assert.equal(events.length, 1);
+  } finally { h.dispose(); }
+});
+
+test("first-load failure shows fallback; a failed reload retains the committed revision and keeps drawing", async () => {
+  const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl });
+  try {
+    const events: ShaderPackEngineEvent[] = [];
+    h.stage.onShaderPackEvent(e => events.push(e));
+    r.options.failCompile = "FAIL";
+    const bad = pack({}, { "out.glsl": "FAIL" }); bad.rev = "bad";
+    assert.equal((await h.stage.setShaderPack(bad))?.ok, false);
+    assert.equal(h.fallbacks.at(-1), true); assert.equal(h.stats().pack, null);
+    const source = cameraPack();
+    assert.equal((await h.stage.setShaderPack(source))?.ok, true);
+    assert.equal(h.fallbacks.at(-1), false);
+    assert.equal((await h.stage.setShaderPack(bad))?.ok, false);
+    assert.equal(h.fallbacks.at(-1), false, "reload errors keep the previous scene visible");
+    assert.equal(h.stats().pack?.rev, source.rev);
+    const before = h.stats().shaderPack!.frames;
+    h.advance(1000);
+    assert.ok(h.stats().shaderPack!.frames > before);
+    assert.deepEqual(events.map(e => e.type), ["error", "committed", "error"]);
+    h.stage.clearQuarantine();
+    assert.equal(h.stats().pack?.rev, source.rev, "rebuilding after a failed reload retains committed metadata");
+  } finally { h.dispose(); }
+});
+
+test("quarantine shows fallback, cancels all scheduling and clearQuarantine rebuilds and resumes", async () => {
+  const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl });
+  try {
+    const events: ShaderPackEngineEvent[] = [];
+    h.stage.onShaderPackEvent(e => events.push(e));
+    await h.stage.setShaderPack(cameraPack());
+    const loss = () => h.canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    loss();
+    assert.deepEqual(h.pending(), { timers: 0, frames: 0 });
+    h.canvas.dispatchEvent(new Event("webglcontextrestored"));
+    assert.equal(h.fallbacks.at(-1), false);
+    loss(); h.canvas.dispatchEvent(new Event("webglcontextrestored"));
+    assert.equal(h.stats().shaderPack?.quarantined, true);
+    assert.equal(h.fallbacks.at(-1), true); assert.equal(h.stats().fpsMode, 0);
+    assert.deepEqual(h.pending(), { timers: 0, frames: 0 });
+    const before = h.draws(); h.advance(2000); h.refresh();
+    assert.equal(h.draws(), before);
+    assert.ok(events.some(e => e.type === "quarantine" && e.reason === "context-loss"));
+    h.stage.clearQuarantine();
+    assert.equal(h.stats().shaderPack?.quarantined, false);
+    assert.equal(h.fallbacks.at(-1), false);
+    h.advance(1000); assert.ok(h.draws() > before);
+  } finally { h.dispose(); }
+});
+
+test("pack cadence holds 30 fps when active and 6 when idle and dry; pending loads remain active", async () => {
+  const r = recordingGL({ parallel: true }), h = harness(true, 60, null, { gl: r.gl });
+  try {
+    const events: ShaderPackEngineEvent[] = [];
+    h.stage.onShaderPackEvent(e => events.push(e));
+    const first = h.stage.setShaderPack(cameraPack());
+    assert.equal(h.stats().shaderPack?.pending, true);
+    assert.equal(h.stats().fpsMode, 30);
+    const next = cameraPack(); next.rev = "two";
+    const second = h.stage.setShaderPack(next);
+    assert.deepEqual(await first, { ok: false, superseded: true });
+    r.parallelComplete = true; h.advance(100);
+    assert.equal((await second)?.ok, true);
+    assert.equal(h.stats().fpsMode, 6);
+    let before = h.draws(); h.advance(10000);
+    assert.ok(Math.abs(h.draws() - before - 60) <= 2);
+    h.pose({ elevation: .5 });
+    assert.equal(h.stats().fpsMode, 30);
+    before = h.draws(); h.advance(10000);
+    assert.ok(Math.abs(h.draws() - before - 300) <= 2);
+    assert.ok(events.some(e => e.type === "quality"), "governor events reach overlay subscribers");
+    h.pose(null); h.setIdle(false); h.refresh();
+    assert.equal(h.stats().fpsMode, 30, "host activity still wakes a dry pack");
+  } finally { h.dispose(); }
+});
+
+test("pack camera reads CSS scroll distance, range and aperture; pinned uses panorama-limited win height", async () => {
+  const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl });
+  try {
+    h.list.scrollHeight = 1200; h.list.scrollTop = 900;
+    await h.stage.setShaderPack(cameraPack());
+    assert.deepEqual(uniform(r, "uScroll"), [Math.fround(.1), .5, 0, 100]);
+    assert.deepEqual(uniform(r, "uWin"), [300, 200, 0, .5]);
+    assert.deepEqual(uniform(r, "uResolution"), [300, 200]);
+    const compat = cameraPack();
+    compat.text["out.glsl"] = "#include <ws/stage-compat.glsl>\nout vec4 o; void main(){o=vec4(1);}";
+    await h.stage.setShaderPack(compat);
+    assert.deepEqual(uniform(r, "uProjection"), [1.6, 2.4, 0, 184 / 200 - 1]);
+    h.bayRect.height = 600; h.bayRect.bottom = 600;
+    h.stage.setOptions({ mode: "scene-front" });
+    const scroll = uniform(r, "uScroll") as number[];
+    assert.equal(scroll[0], Math.fround(.1));
+    assert.equal(scroll[1], Math.fround(100 / 240));
+    assert.equal(scroll[3], 0);
+    assert.deepEqual(uniform(r, "uWin"), [300, 240, 0, Math.fround(.1)]);
+    assert.ok(r.calls.some(c => c.name === "scissor" && c.args[1] === 400 && c.args[3] === 200));
+  } finally { h.dispose(); }
+});
+
+test("pack weather runs only for declared sky or precipitation and season follows payload or local calendar", async () => {
+  const savedNow = Date.now;
+  Date.now = () => new Date(2024, 0, 15, 12).getTime();
+  const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl });
+  try {
+    await h.stage.setShaderPack(cameraPack());
+    const textures = r.calls.filter(c => c.name === "createTexture").length;
+    h.stage.applyWeatherState({ weather: "rain", season: "summer", seed: 817 });
+    assert.equal(h.stats().weatherActive, false);
+    assert.equal(uniform(r, "uSeason"), 1);
+    assert.equal(r.calls.filter(c => c.name === "createTexture").length, textures);
+    for (const type of ["ws-sky", "ws-precip"] as const) {
+      const source = cameraPack(); source.rev = type;
+      source.manifest.passes.unshift(type === "ws-sky"
+        ? { id: "weather", type, profile: "rail-compact", layers: "ground" }
+        : { id: "weather", type, target: "screen" });
+      if (type === "ws-precip") source.manifest.passes.unshift({ id: "sky", type: "ws-sky", profile: "rail-compact", layers: "ground" });
+      source.manifestText = JSON.stringify(source.manifest);
+      const outcome = await h.stage.setShaderPack(source);
+      assert.equal(outcome?.ok, true, JSON.stringify(outcome));
+      assert.equal(h.stats().weatherActive, true);
+      assert.equal(uniform(r, "uSeason"), 1);
+      const weather = uniform(r, "uWeather") as number[];
+      assert.ok(weather[0]! > 0, "the retained rain payload reaches the newly selected sky");
+      assert.equal(weather[1], 0);
+    }
+    h.stage.applyWeatherState(null);
+    assert.equal(h.stats().weatherActive, false);
+    assert.equal(uniform(r, "uSeason"), 3);
+  } finally { h.dispose(); Date.now = savedNow; }
+});
+
+test("capture pose holds time and altitude until release; reduced motion passes zero host time", async () => {
+  for (const reduced of [false, true]) {
+    const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl, reduced });
+    try {
+      h.pose({ elevation: .4, time: 12 });
+      await h.stage.setShaderPack(cameraPack());
+      assert.equal(uniform(r, "uTime"), 12); assert.equal(uniform(r, "uAltitude"), .4);
+      h.advance(1000); h.refresh();
+      assert.equal(uniform(r, "uTime"), 12);
+      h.pose(null); h.advance(1000); h.refresh();
+      assert.equal(uniform(r, "uAltitude"), 0);
+      assert.equal(Number(uniform(r, "uTime")) > 0, !reduced);
+    } finally { h.dispose(); }
+  }
+});
+
+test("legacy mounts ignore the pack handle and capture hook and never construct an engine", async () => {
+  const h = harness(true);
+  try {
+    const calls = h.fake.calls.length, draws = h.draws();
+    assert.equal(await h.stage.setShaderPack(cameraPack()), null);
+    h.pose({ elevation: .5, time: 10 }); h.pose(null); h.stage.clearQuarantine();
+    assert.equal(h.fake.calls.length, calls); assert.equal(h.draws(), draws);
+    assert.equal(h.stats().pack, null); assert.equal(h.stats().shaderPack, null);
+    assert.ok(!h.fake.calls.some(c => c.name === "getExtension" && c.args[0] === "EXT_disjoint_timer_query_webgl2"));
+  } finally { h.dispose(); }
+});
+
+test("pack capture clock also holds the runtime sky blend", async () => {
+  const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl });
+  try {
+    const source = cameraPack();
+    source.manifest.passes.unshift({ id: "sky", type: "ws-sky", profile: "rail-compact", layers: "ground" });
+    source.manifestText = JSON.stringify(source.manifest);
+    h.pose({ elevation: .4, time: 6 });
+    await h.stage.setShaderPack(source);
+    const wind = uniform(r, "uWindVec");
+    h.advance(2000); h.stage.applyWeatherState(null); h.refresh();
+    assert.deepEqual(uniform(r, "uWindVec"), wind);
+    h.pose(null); h.advance(2000); h.stage.applyWeatherState(null); h.refresh();
+    assert.notDeepEqual(uniform(r, "uWindVec"), wind);
+  } finally { h.dispose(); }
 });

@@ -333,6 +333,7 @@ type Daemon struct {
 	companionRemoteMu              sync.Mutex
 	remoteConnID                   atomic.Uint64
 	companionPacks                 CompanionPackStore
+	sceneryPacks                   SceneryPackStore
 	companionStudio                companionStudioState
 	companionStudioStopHook        atomic.Pointer[func(replyID string)]
 	companionStudioGuardedStopHook atomic.Pointer[func(string, func(func()))]

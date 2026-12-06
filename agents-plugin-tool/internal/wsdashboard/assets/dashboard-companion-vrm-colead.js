@@ -601,7 +601,7 @@
       getPhoneScreenWorld: props.getPhoneScreenWorld, getPhoneScale: props.getPhoneScale, offsetHeldPhone: props.offsetHeldPhone,
       readKeyboardWorld: props.readKeyboardWorld,
       getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,
-      getPropObjects: props.getPropObjects, getCoLeadState, debugState: getCoLeadState, dispose: props.dispose
+      getPropRestWorld: props.getPropRestWorld, getPropObjects: props.getPropObjects, getCoLeadState, debugState: getCoLeadState, dispose: props.dispose
     };
   }
 
