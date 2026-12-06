@@ -298,9 +298,11 @@
       loader.register(parser => new VRMAnimationLoaderPlugin(parser));
       // Same S.scene can host overlapping parses; a counter orders them.
       const sceneAtStart = S.scene;
-      const seq = S.parseSeq = (S.parseSeq || 0) + 1;
+      let seq = S.parseSeq = (S.parseSeq || 0) + 1;
+      const isStale = () => S.disposed || S.contextLost || S.loadCancel.signal.aborted ||
+        !S.scene || S.scene !== sceneAtStart || S.parseSeq !== seq;
       const gltf = await loader.parseAsync(buffer.slice(0), "");
-      if (S.disposed || !S.scene || S.scene !== sceneAtStart || S.parseSeq !== seq) {
+      if (isStale()) {
         disposeVrmScene(gltf?.scene, VRMUtils);
         return;
       }
@@ -310,12 +312,20 @@
         throw new Error("Asset does not contain a valid VRM payload");
       }
 
-      C.vrmTextures?.downscaleVrmTextures(gltf.scene, { vrm: loaded });
+      const jank = window.WsJank?.mode?.() !== "none" ? window.WsJank : null;
+      jank?.crumb("vrm.parseDone", { generation: seq });
+      const reduceStart = jank ? performance.now() : 0;
+      const textureCount = await C.vrmTextures?.reduceVrmTextures(gltf.scene, { vrm: loaded, isStale });
+      if (isStale()) { disposeVrmScene(gltf.scene, VRMUtils); return; }
+      if (jank) jank.stage("vrm.reduceTextures", { count: textureCount, generation: seq }, reduceStart, performance.now() - reduceStart);
       VRMUtils.removeUnnecessaryVertices(gltf.scene);
       VRMUtils.combineSkeletons(gltf.scene);
       VRMUtils.rotateVRM0(loaded);
 
       deps.disposeVrmOnly();
+      // Replacing the old rig invalidates its parses, then transfers ownership
+      // to this candidate before the next asynchronous boundary.
+      seq = S.parseSeq;
       loaded.scene.traverse(obj => { obj.frustumCulled = false; });
       materialStats = C.vrmStudio.normalizeDockedVrmMaterials(THREE, loaded.scene, S.renderer);
       vrmBasePos = { x: loaded.scene.position?.x || 0, y: loaded.scene.position?.y || 0, z: loaded.scene.position?.z || 0 };
@@ -341,8 +351,34 @@
       S.badge?.attach(loaded);
       S.studio?.attachPropEnvironment(S.badge?.getPropObjects());
       S.vp.invalidateBounds();
+      // Compile while detached: the animation loop cannot upload the new VRM
+      // ahead of this yield, and stale parses never dispose a successor's rig.
+      S.scene.remove(loaded.scene);
+      S.vrm = null;
+      const discardStale = () => {
+        if (!isStale()) return false;
+        disposeVrmScene(loaded.scene, VRMUtils);
+        return true;
+      };
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (discardStale()) return;
+      const compileStart = jank ? performance.now() : 0;
+      try {
+        if (typeof S.renderer?.compileAsync === "function") {
+          await S.renderer.compileAsync(loaded.scene, S.camera, S.scene);
+          if (discardStale()) return;
+        }
+      } catch (_) {
+        if (discardStale()) return;
+        // Older drivers retain the ordinary first-draw compilation fallback.
+      }
+      if (jank) jank.stage("vrm.compileAsync", { generation: seq }, compileStart, performance.now() - compileStart);
+      S.scene.add(loaded.scene);
+      S.vrm = loaded;
       deps.setOverlay("");
+      const drawStart = jank ? performance.now() : 0;
       deps.renderTick(0.016, S.gaze, null, S.activeBeatMeta);
+      if (jank) jank.stage("vrm.firstDraw", { generation: seq }, drawStart, performance.now() - drawStart);
       S.options.onReady?.();
     }
 

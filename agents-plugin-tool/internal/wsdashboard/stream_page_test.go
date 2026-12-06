@@ -176,6 +176,13 @@ var companionUpdates = [], companion = {enabled: true, director: "rules", pack: 
 doc.addEventListener("ws-companion-config", function (e) { companionUpdates.push(e.detail); });
 sockets[3].msg("companion", companion);
 check("the shell publishes the live companion settings", [window.wsCompanionConfig, companionUpdates], [companion, [companion]]);
+sockets[3].msg("companion", Object.fromEntries(Object.entries(companion).reverse()));
+check("reordered duplicate companion config is ignored", companionUpdates.length, 1);
+sockets[3].msg("companion", Object.assign({}, companion, {pack: "changed"}));
+check("changed companion config dispatches", companionUpdates.length, 2);
+sockets[3].msg("companion", companion);
+check("returning to previous config dispatches", companionUpdates.length, 3);
+companionUpdates = [companion];
 var companionCommands = [], directed = {sessionId: "rid1", expression: "happy", quip: "hi", ttl_ms: 3000};
 doc.addEventListener("ws-companion-command", function (e) { companionCommands.push(e.detail); });
 sockets[3].msg("companion-command", directed);
@@ -205,6 +212,14 @@ companionRelay = null;
 worktree = "/fixture";
 connect();
 check("worktree excludes tree rows", sockets[5].url, "ws://localhost:1234/events?h=" + encodeURIComponent("board.3,head.4") + "&frame=1&topics=1&itemstates=1&display=1");
+// Reopening the shell stream must dedupe config while delivering a fresh focus token.
+shell = true; framed = false;
+connect();
+var reconnectSocket = sockets[sockets.length - 1];
+reconnectSocket.msg("companion", companion);
+reconnectSocket.msg("companion-focus", {token: "reconnected"});
+check("reconnect dedupes config", companionUpdates, [companion]);
+check("reconnect still delivers focus", companionFocus, ["abc123", "reconnected"]);
 process.stdout.write(bad.join("\n"));
 })();
 `)

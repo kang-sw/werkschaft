@@ -513,6 +513,7 @@
 
     async function mount(targetContainer, mountOptions = {}) {
       if (S.disposed || S.mounted) return;
+      if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("vrm.mount", { reason: "mount" });
       S.mounted = true;
       S.container = targetContainer;
       vp.initMountViewport(mountOptions);
@@ -581,6 +582,7 @@
 
       async function loadAndParse(isRestore) {
         const myEpoch = ++loadEpoch;
+        if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("vrm.loadStart", { reason: isRestore ? "contextRestored" : "mount", generation: myEpoch });
         try {
           if (!S.runtime) S.runtime = await loadVrmRuntime();
           if (S.disposed || S.contextLost || myEpoch !== loadEpoch) return;
@@ -609,12 +611,15 @@
       visDocRef = visDoc;
       S.canvas.addEventListener("webglcontextlost", event => {
         event.preventDefault();
+        if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("vrm.contextLost", "webglcontextlost");
+        S.parseSeq = (S.parseSeq || 0) + 1;
         S.contextLost = true;
         setOverlay("Paused");
         options.onContextLost?.();
       }, sig);
       S.canvas.addEventListener("webglcontextrestored", () => {
         if (S.disposed) return;
+        if (window.WsJank?.mode?.() !== "none") window.WsJank?.crumb("vrm.contextRestored", "webglcontextrestored");
         S.contextLost = false;
         setOverlay("");
         options.onContextRestored?.();

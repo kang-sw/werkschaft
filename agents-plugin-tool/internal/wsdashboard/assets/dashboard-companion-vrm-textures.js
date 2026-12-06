@@ -190,5 +190,22 @@
     return resized.size;
   }
 
-  C.vrmTextures = { MAX_TEXTURE_DIM, downscaleVrmTextures };
+  // Group aliases before yielding: no live texture may reference a closed bitmap.
+  async function reduceVrmTextures(scene, opts = {}) {
+    const groups = new Map();
+    for (const tex of collectTextures(scene)) {
+      if (!isScalable(tex)) continue;
+      if (!groups.has(tex.image)) groups.set(tex.image, []);
+      groups.get(tex.image).push(tex);
+    }
+    let count = 0;
+    for (const textures of groups.values()) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (opts.isStale?.()) return count;
+      count += downscaleVrmTextures({ traverse(fn) { fn({ material: textures.map(map => ({ map })) }); } }, opts);
+    }
+    return count;
+  }
+
+  C.vrmTextures = { MAX_TEXTURE_DIM, downscaleVrmTextures, reduceVrmTextures };
 })(window.WsCompanion);

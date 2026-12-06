@@ -269,3 +269,23 @@ test("fully opaque textures keep canvas directly without returning ImageData", (
   assert.equal(t.image.width, tw);
   assert.equal(t.image.height, th);
 });
+
+
+test("async reduction yields per source image, reuses aliases, and cancels before the next image", async () => {
+  const e = env(), turns = [], T = load({ ...e, setTimeout: fn => turns.push(fn) });
+  const img = bitmap(2048, 2048), next = bitmap(2048, 2048);
+  const a = tex(img), alias = tex(img), b = tex(next);
+  let stale = false;
+  const pending = T.reduceVrmTextures(scene({ map: a, normalMap: alias }, { map: b }), { isStale: () => stale });
+  assert.equal(e.draws.length, 0);
+  turns.shift()();
+  await Promise.resolve();
+  assert.equal(e.draws.length, 1);
+  assert.equal(a.image, alias.image);
+  assert.equal(img.closed, 1);
+  stale = true;
+  turns.shift()();
+  assert.equal(await pending, 1);
+  assert.equal(b.image, next);
+  assert.equal(next.closed, 0);
+});

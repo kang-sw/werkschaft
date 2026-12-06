@@ -308,9 +308,17 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       };
     }
 
+    let resolveReady;
+    let ready = new Promise(resolve => { resolveReady = resolve; });
+    if (!useFakeAdapter) {
+      const makeRig = C.makeVrmRig;
+      C.makeVrmRig = (pack, opts) => makeRig(pack, { ...opts, onReady() { opts.onReady?.(); resolveReady(); } });
+    }
     const stage = C.mount({ pack: "auto", preset: "" }, () => {});
     assert.equal(menuOptions.getActiveVrmPackId(), "");
     for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
+
+    if (!useFakeAdapter) await ready;
 
     const step = (dt = 40) => {
       const fn = raf;
@@ -433,8 +441,9 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       const rendersBefore = fakeThree.stats.renders;
       step();
       assert.equal(fakeThree.stats.renders, rendersBefore, "contextLost must not render");
+      ready = new Promise(resolve => { resolveReady = resolve; });
       vrmCanvas.dispatchEvent({ type: "webglcontextrestored" });
-      for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
+      await ready;
       assert.equal(stage.debugState().vrm.contextLost, false);
       assert.notEqual(raf, null, "context restore must resume the stage rAF loop");
       assert.equal(fakeThree.stats.contextLossForced, 0, "context restore must not call forceContextLoss on restored canvas");
@@ -564,7 +573,10 @@ test("VRM adapter recovers from webglcontextlost during initial .vrm fetch and g
     createElement: tag => makeFakeElement(tag, doc),
     addEventListener() {}
   };
-  let resolveFetch = null;
+  let resolveFetch = null, fetchEntered;
+  const fetching = new Promise(resolve => { fetchEntered = resolve; });
+  let resolveReady;
+  const ready = new Promise(resolve => { resolveReady = resolve; });
   let fetchCalls = [];
   const fakeThree = makeFakeVrmRuntime("1");
   const { C } = loadCompanion({
@@ -573,6 +585,7 @@ test("VRM adapter recovers from webglcontextlost during initial .vrm fetch and g
     fetch: url => {
       fetchCalls.push(url);
       return new Promise(resolve => {
+        fetchEntered();
         resolveFetch = () => resolve({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer });
       });
     }
@@ -587,11 +600,11 @@ test("VRM adapter recovers from webglcontextlost during initial .vrm fetch and g
   const rig = C.makeVrmRig(pack, {
     onContextLost: () => { lostCount++; },
     onContextRestored: () => { restoredCount++; },
-    onReady: () => { readyCount++; }
+    onReady: () => { readyCount++; resolveReady(); }
   });
   const container = makeFakeElement("div", doc);
   const mountPromise = rig.mount(container, { width: 240, height: 280, dpr: 1 });
-  for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r));
+  await fetching;
   assert.equal(fetchCalls.length, 1, "initial .vrm fetch should be in flight");
 
   // Lose and restore WebGL context BEFORE the .vrm fetch completes.
@@ -609,7 +622,7 @@ test("VRM adapter recovers from webglcontextlost during initial .vrm fetch and g
 
   resolveFetch();
   await mountPromise;
-  for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
+  await ready;
 
   assert.equal(rig.debugState().loaded, true, "rig must finish loading after mid-fetch context restore");
   assert.equal(rig.debugState().modelFetchCount, 1, "in-flight fetch must be reused without refetching");
