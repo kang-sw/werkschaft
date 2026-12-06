@@ -62,6 +62,18 @@ async function resolvedTokenColor(page, token) {
     });
     await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'en', url: base }]);
     const page = await ctx.newPage();
+    // Count at the synchronous fetch boundary; canceled holds cannot queue a
+    // close before the assertion, independently of Playwright request delivery.
+    await page.addInitScript(() => {
+      window.archiveTrashCloseCalls = 0;
+      const fetch = window.fetch;
+      window.fetch = function (url, opts) {
+        if (opts?.method === 'POST' && /\/agents\/[^/]+\/close$/.test(String(url))) {
+          window.archiveTrashCloseCalls++;
+        }
+        return fetch.apply(this, arguments);
+      };
+    });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
@@ -139,8 +151,7 @@ async function resolvedTokenColor(page, token) {
 
     // 2. Short click sends NO POST /agents/archptr/close.
     await ptrTrash.click();
-    await page.waitForTimeout(250);
-    assert.equal(closeRequests.length, 0, 'short click must not POST /close');
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), 0, 'short click must not POST /close');
     assert.equal(await where(page, 'archptr'), 'arch', 'short click keeps row in arch');
 
     // 3. Pointer cancellations (early release, pointer leave, Escape) send NO POST /close.
@@ -149,20 +160,26 @@ async function resolvedTokenColor(page, token) {
     const px = ptrBox.x + ptrBox.width / 2;
     const py = ptrBox.y + ptrBox.height / 2;
 
-    // 3a. Early release (< 1500ms).
-    await page.mouse.move(px, py);
-    await page.mouse.down();
-    await ptrRow.locator('.d-rarchive-trash[data-hold-state="holding"].d-hold-active').waitFor();
-    assert.equal(await ptrRow.evaluate((e) => e.classList.contains('d-holding')), true, 'row marks .d-holding while held');
-    assert.equal(await ptrTrash.evaluate((e) => e.classList.contains('d-hold-ready')), false, 'not ready immediately');
-    await page.waitForTimeout(300);
-    await page.mouse.up();
-    await until(page, 'early release clears hold state', async () =>
-      (await ptrTrash.getAttribute('data-hold-state')) === null &&
-      !(await ptrTrash.evaluate((e) => e.classList.contains('d-hold-active')))
-    );
-    await page.waitForTimeout(150);
-    assert.equal(closeRequests.length, 0, 'early release must not POST /close');
+    // Down and up share one browser task: the real hold timer cannot fire
+    // between them even when the test runner or browser is heavily loaded.
+    const earlyPointer = await ptrTrash.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const init = { bubbles: true, button: 0, isPrimary: true, pointerId: 1,
+        clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
+      el.dispatchEvent(new PointerEvent('pointerdown', init));
+      const holding = el.getAttribute('data-hold-state');
+      const rowHolding = el.closest('.rs').classList.contains('d-holding');
+      const ready = el.classList.contains('d-hold-ready');
+      el.dispatchEvent(new PointerEvent('pointerup', init));
+      el.click(); // exercise suppression of the trailing click
+      return { holding, rowHolding, ready, cleared: !el.hasAttribute('data-hold-state'),
+        active: el.classList.contains('d-hold-active') };
+    });
+    assert.deepEqual(earlyPointer,
+      { holding: 'holding', rowHolding: true, ready: false, cleared: true, active: false });
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), 0,
+      'early release must not reach close fetch');
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), 0, 'early release must not POST /close');
     assert.equal(await where(page, 'archptr'), 'arch');
 
     // 3b. Pointer leave cancels hold.
@@ -174,8 +191,7 @@ async function resolvedTokenColor(page, token) {
       (await ptrTrash.getAttribute('data-hold-state')) === null
     );
     await page.mouse.up();
-    await page.waitForTimeout(150);
-    assert.equal(closeRequests.length, 0, 'pointer leave cancel must not POST /close');
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), 0, 'pointer leave cancel must not POST /close');
     assert.equal(await where(page, 'archptr'), 'arch');
 
     // 3c. Escape cancels hold without closing the fold popup.
@@ -189,7 +205,7 @@ async function resolvedTokenColor(page, token) {
     );
     await page.mouse.up();
     assert.equal(await page.locator(POP).count(), 1, 'Escape during hold cancels hold only, keeps fold popup open');
-    assert.equal(closeRequests.length, 0, 'Escape cancel must not POST /close');
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), 0, 'Escape cancel must not POST /close');
 
     // 4. Long hold (1500ms ready) then release POSTs /agents/archptr/close and normal SSE rail refresh moves Archive -> Deleted.
     await ptrRow.hover();
@@ -197,7 +213,7 @@ async function resolvedTokenColor(page, token) {
     await page.mouse.down();
     await ptrRow.locator('.d-rarchive-trash[data-hold-state="holding"].d-hold-active').waitFor();
     await ptrRow.locator('.d-rarchive-trash[data-hold-state="ready"].d-hold-ready').waitFor({ timeout: 5000 });
-    assert.equal(closeRequests.length, 0, 'ready state waits for release before POSTing /close');
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), 0, 'ready state waits for release before POSTing /close');
     assert.equal(
       await ptrTrash.evaluate((e) => getComputedStyle(e).color),
       cardColor,
@@ -247,8 +263,7 @@ async function resolvedTokenColor(page, token) {
     // 5a. Short Space press sends no POST.
     const countBeforeKbd = closeRequests.length;
     await page.keyboard.press('Space');
-    await page.waitForTimeout(200);
-    assert.equal(closeRequests.length, countBeforeKbd, 'short Space press must not POST /close');
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), countBeforeKbd, 'short Space press must not POST /close');
 
     // 5b. Keyboard Enter hold + Escape cancel.
     await page.keyboard.down('Enter');
@@ -259,25 +274,27 @@ async function resolvedTokenColor(page, token) {
     );
     await page.keyboard.up('Enter');
     assert.equal(await page.locator(POP).count(), 1, 'Escape during keyboard hold keeps popup open');
-    assert.equal(closeRequests.length, countBeforeKbd, 'Escape cancel during Enter hold sends no POST');
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), countBeforeKbd, 'Escape cancel during Enter hold sends no POST');
 
-    // 5c. Keyboard Enter early release (< 1500ms) cancels.
-    await page.keyboard.down('Enter');
-    await kbdRow.locator('.d-rarchive-trash[data-hold-state="holding"]').waitFor();
-    await page.waitForTimeout(300);
-    await page.keyboard.up('Enter');
-    await until(page, 'early Enter keyup clears hold', async () =>
-      (await kbdTrash.getAttribute('data-hold-state')) === null
-    );
-    await page.waitForTimeout(150);
-    assert.equal(closeRequests.length, countBeforeKbd, 'early Enter keyup sends no POST');
+    // 5c. Enter down/up share one browser task, before any timer callback.
+    const earlyEnter = await kbdTrash.evaluate((el) => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      const holding = el.getAttribute('data-hold-state');
+      const ready = el.classList.contains('d-hold-ready');
+      el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+      return { holding, ready, cleared: !el.hasAttribute('data-hold-state') };
+    });
+    assert.deepEqual(earlyEnter, { holding: 'holding', ready: false, cleared: true });
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), countBeforeKbd,
+      'early Enter keyup must not reach close fetch');
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), countBeforeKbd, 'early Enter keyup sends no POST');
     assert.equal(await where(page, 'archkbd'), 'arch');
 
     // 5d. Keyboard Space hold until 1500ms ready then keyup confirms and moves Archive -> Deleted.
     await page.keyboard.down('Space');
     await kbdRow.locator('.d-rarchive-trash[data-hold-state="holding"].d-hold-active').waitFor();
     await kbdRow.locator('.d-rarchive-trash[data-hold-state="ready"].d-hold-ready').waitFor({ timeout: 5000 });
-    assert.equal(closeRequests.length, countBeforeKbd, 'keyboard ready waits for keyup before POSTing /close');
+    assert.equal(await page.evaluate(() => window.archiveTrashCloseCalls), countBeforeKbd, 'keyboard ready waits for keyup before POSTing /close');
 
     const closeKbdRespP = page.waitForResponse(
       (r) => r.url().endsWith('/agents/archkbd/close') && r.request().method() === 'POST'
