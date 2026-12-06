@@ -533,7 +533,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-06T22:06:41Z"
+        "touched_at": "2026-12-06T22:07:24Z",
+        "impl": {
+          "branch": "impl/develop/john-blast-easel"
+        }
       }
     },
     "261206-feat-werkschaft-custom-agents-and-cross-harness-skills": {
