@@ -518,7 +518,14 @@
       "registered_at": "2026-12-06T05:43:02Z"
     },
     "261206-feat-rig-studio-unified-selection-gizmos-and-ux-wave1": {
-      "registered_at": "2026-12-06T05:42:56Z"
+      "registered_at": "2026-12-06T05:42:56Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-06T06:08:49Z"
+      }
     },
     "261206-feat-shader-pack-v1-core-live-reload-and-midwater-v3": {
       "registered_at": "2026-12-06T02:38:34Z",
