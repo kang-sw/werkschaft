@@ -446,3 +446,47 @@ func TestInlinePlaybookWebResearchSandbox(t *testing.T) {
 		}
 	}
 }
+
+// The new bundled leaf uses an implementer credential and the existing
+// design route. Strict hosted callers keep the role token; native callers
+// retain their normal host-specific tier recommendation.
+func TestAgentPlaybookProseWriterRenderAndRouting(t *testing.T) {
+	useResourceFixture(t, "../../../agents-plugin-wsflow/rsrc")
+	f := daemonRenderFixture(t)
+	setGlobalConfigForTest(t, f.s, f.leadKey, wsconfig.ItemAgentRejectBareSpawnTier, "true")
+	lines := renderResponse(t, f.s, f.leadKey, "prose-writer", codexInitDaemon, nil)
+	if !strings.Contains(metadata(lines), "recommended-tier: prose-writer:medium") {
+		t.Fatalf("hosted role recommendation: %v", lines)
+	}
+	body, err := os.ReadFile(lines[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "# Prose Writer") || !strings.Contains(string(body), "omitted:") {
+		t.Fatalf("missing playbook/report: %s", body)
+	}
+	roles, err := packagedTierRoles(os.DirFS("../../../agents-plugin-wsflow/rsrc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := wsconfig.NewTierGraph(roles, wsconfig.TierRouting{}, nil, nil)
+	route, err := g.Resolve("prose-writer:medium", "codex")
+	if err != nil || route.Trace() != "prose-writer:medium -> design:medium -> medium -> codex.medium" {
+		t.Fatalf("default route: %+v, %v", route, err)
+	}
+	got := resolveAgent(t, f, 12, "prose-writer:medium", "codex")
+	if got.Trace != route.Trace() {
+		t.Fatalf("config.resolve_agent: %+v", got)
+	}
+	setRouting(t, f.s, `{"nodes":{"design":{"*":"claude.*"}}}`)
+	got = resolveAgent(t, f, 13, "prose-writer:medium", "codex")
+	if got.Backend != "claude" || got.Trace != "prose-writer:medium -> design:medium -> claude.medium" {
+		t.Fatalf("design override: %+v", got)
+	}
+	// Forwarding credentials would keep this caller in hosted mode.
+	f.s.env = newProcEnv(append(f.s.environ(), wsagent.EnvPiToken+"=", wsagent.EnvPiEndpoint+"="))
+	lines = renderResponse(t, f.s, f.leadKey, "prose-writer", codexInitNative, nil)
+	if !strings.Contains(metadata(lines), "recommended-tier: medium") {
+		t.Fatalf("native recommendation: %v", lines)
+	}
+}

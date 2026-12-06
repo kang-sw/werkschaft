@@ -9,6 +9,8 @@ import "strings"
 // a record, profile, config, or history file. The zero value is a harness
 // with nothing special.
 type HarnessTraits struct {
+	// Binary is backend-owned CLI discovery; nil keeps managed/HTTP runtimes.
+	Binary *HarnessBinaryTraits
 	// PushesClaudeUsage marks a harness whose live snapshots feed the Claude
 	// account slot of the plan-usage store (pushClaude): the snapshot's limits
 	// overwrite the cache and history kept under the "claude" provider and

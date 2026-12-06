@@ -280,6 +280,11 @@ func (s *Store) Deliveries() []Delivery {
 	for _, a := range s.admissions {
 		out = append(out, a.Delivery)
 	}
+	for _, a := range s.mesh.admissions {
+		if a.Status != "refused" {
+			out = append(out, a.Delivery)
+		}
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out
 }
@@ -292,6 +297,11 @@ func (s *Store) CompletedDeliveries() []Delivery {
 	defer s.mu.Unlock()
 	var out []Delivery
 	for _, a := range s.admissions {
+		if a.Status == "delivered" {
+			out = append(out, a.Delivery)
+		}
+	}
+	for _, a := range s.mesh.admissions {
 		if a.Status == "delivered" {
 			out = append(out, a.Delivery)
 		}
@@ -321,7 +331,7 @@ func (s *Store) Reconcile(ctx context.Context) error {
 	for _, d := range completed {
 		s.finalize(ctx, d)
 	}
-	var errs []error
+	errs := []error{s.reconcileMesh(ctx)}
 	for _, r := range requests {
 		if _, err := s.AdmitInbound(ctx, r); err != nil {
 			errs = append(errs, err)

@@ -1,4 +1,8 @@
 import { RemoteRequestError } from "./adapters.ts";
+import { accountEnglish } from "./ui-strings-account.ts";
+import { approverEnglish } from "./ui-strings-approver.ts";
+import { meshEnglish } from "./ui-strings-mesh.ts";
+import { moveEnglish } from "./ui-strings-move.ts";
 import type { BootstrapErrorKind, ContactSession, ConversationRecord, HostRecord, MemberRef, MountOptions, SessionDirectoryEntry } from "./types.ts";
 
 const english: Record<string, string> = {
@@ -149,7 +153,7 @@ const connectionStrings: Record<string, string[]> = {
 export function translator(options: Pick<MountOptions, "locale" | "strings">): (key: string) => string {
   const locale = options.locale?.toLowerCase() ?? "ko";
   const connection = connectionStrings[locale] ?? connectionStrings[locale.split("-")[0]!] ?? connectionStrings.en!;
-  return (key) => options.strings?.[key] ?? connection[connectionStrings.ko!.indexOf(key)] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? english[key] : undefined) ?? key;
+  return (key) => options.strings?.[key] ?? connection[connectionStrings.ko!.indexOf(key)] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? (english[key] ?? accountEnglish[key] ?? approverEnglish[key] ?? moveEnglish[key] ?? meshEnglish[key]) : undefined) ?? key;
 }
 export type Translate = ReturnType<typeof translator>;
 export function formatRemoteError(cause: unknown, t: Translate): string {

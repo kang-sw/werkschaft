@@ -59,6 +59,8 @@ persistOutbox = function (done) { done(true); };
 // interrupt paths read: a recording toast stack, a post whose answer each
 // case sets, and no-op composer helpers.
 const composerToastPrelude = `
+// This isolated send fixture has no Computer Use picker or local command.
+function composerComputerUseIntercept() { return false; }
 // The outbox arms real 30s wait/linger timers; unref them so a pending timer
 // never keeps node alive once the script's checks have run.
 var setTimeout = (function (real) { return function (fn, ms) { var h = real(fn, ms); if (h && typeof h.unref === "function") h.unref(); return h; }; })(globalThis.setTimeout);

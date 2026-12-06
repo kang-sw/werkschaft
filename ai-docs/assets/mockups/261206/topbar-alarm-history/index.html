@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Topbar 알람 이력 — interactive mock</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+
+<!-- ===== Preview controls (mockup only) ===== -->
+<div class="pv-bar" role="toolbar" aria-label="미리보기 컨트롤">
+  <div class="pv-grp"><span class="pv-lbl">테마</span>
+    <div class="pv-seg" data-ctl="theme"><button type="button" data-v="dark" aria-pressed="true">다크</button><button type="button" data-v="light" aria-pressed="false">라이트</button></div></div>
+  <div class="pv-grp"><span class="pv-lbl">너비</span>
+    <div class="pv-seg" data-ctl="vp"><button type="button" data-v="wide" aria-pressed="true">와이드 1200</button><button type="button" data-v="medium" aria-pressed="false">노트북 900</button><button type="button" data-v="narrow" aria-pressed="false">좁은 화면 560</button></div></div>
+  <div class="pv-grp"><span class="pv-lbl">모드</span>
+    <div class="pv-seg" data-ctl="mode"><button type="button" data-v="desktop" aria-pressed="true">Desktop (Electron)</button><button type="button" data-v="web" aria-pressed="false">Web</button></div></div>
+  <div class="pv-grp"><span class="pv-lbl">시나리오</span>
+    <div class="pv-seg" data-ctl="scn"><button type="button" data-v="live" aria-pressed="true">실시간 피드</button><button type="button" data-v="burst" aria-pressed="false">긴급 알람 폭주</button><button type="button" data-v="calm" aria-pressed="false">일반만</button><button type="button" data-v="empty" aria-pressed="false">빈 상태</button></div></div>
+  <div class="pv-grp">
+    <button type="button" class="pv-btn" id="pv-inject-n">+ 일반 알림 수신</button>
+    <button type="button" class="pv-btn warn" id="pv-inject-a">+ 긴급 알림 수신 (SSE)</button>
+    <button type="button" class="pv-btn" id="pv-fail">다음 요청 오류</button>
+    <button type="button" class="pv-btn" id="pv-drag" aria-pressed="false">드래그존 표시</button>
+  </div>
+</div>
+<div class="pv-note" id="pv-note"></div>
+
+<div class="pv-canvas">
+  <div class="win" id="win" data-vp="wide" data-mode="desktop" data-dragdbg="0">
+    <div class="dwrap" id="dwrap">
+      <!-- Production shell topbar: top-start(top-left + tb-drag) | top-center | top-end(tb-drag + inset + top-right) | caption inset.
+           Only the two EMPTY .tb-drag siblings are drag regions; the bell lives inside .top-center next to #tkqs. -->
+      <div class="top">
+        <div class="top-start">
+          <div class="top-left" id="slot-top-left">
+            <button type="button" class="desktop-logo" aria-label="세션"><svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><path d="M4 5l4 14 4-9 4 9 4-14"/></svg></button>
+            <button type="button" class="desktop-menu" aria-label="Application menu"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+            <a class="back" href="#" aria-label="세션 목록" onclick="return false"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></a>
+            <span class="tph-id">서브 리드 <small>/ plan-usage-slot</small></span>
+          </div>
+          <div class="tb-drag" aria-hidden="true"></div>
+        </div>
+
+        <div class="top-center" id="slot-top-center">
+          <span class="qsslot" id="qsslot"><button type="button" class="tkqs-btn" id="tkqs" title="검색 (Ctrl+K)" aria-label="검색"><svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span class="tkqs-ph">검색</span><kbd class="tkqs-kbd">⌘K</kbd></button></span>
+          <!-- NEW: Alarm & Alert History trigger -->
+          <button type="button" class="ah-btn" id="ah-btn" data-state="none" aria-haspopup="dialog" aria-controls="ah-pop" aria-expanded="false" title="알람 이력" aria-label="알람 이력">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+            <span class="ah-armed" id="ah-armed" hidden title="예약된 알람 있음"></span>
+            <span class="ah-badge" id="ah-badge" hidden>0</span>
+          </button>
+        </div>
+
+        <div class="top-end">
+          <div class="tb-drag" aria-hidden="true"></div>
+          <div class="tb-frame-inset" aria-hidden="true"></div>
+          <div class="top-right" id="slot-top-right"><div id="rc-trigger-wrap"><button type="button" class="rc-trigger-btn" id="rc-trigger-btn" title="원격 채팅" aria-label="원격 채팅"><svg class="i" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></button></div></div>
+        </div>
+        <div class="tb-caption-inset" aria-hidden="true"></div>
+      </div>
+
+      <div class="dbody">
+        <aside class="rail" aria-label="세션 레일"><div class="rs">리드</div><div class="rs cur">서브 리드</div><div class="rs">워커 #3</div><div class="rs">문서 정리</div></aside>
+        <main class="stage"><div class="ph" style="width:46%"></div><div class="ph" style="width:78%"></div><div class="ph" style="width:64%"></div><div class="ph" style="width:70%"></div></main>
+      </div>
+      <footer class="shell-bottom">상태 표시줄</footer>
+
+      <!-- Popover (anchored under bell, clamped inside the window) -->
+      <section class="ah-pop" id="ah-pop" role="dialog" aria-label="알람 이력" tabindex="-1" hidden>
+        <header class="ah-hd">
+          <div class="ah-row">
+            <span class="ah-title">알람 이력</span>
+            <span class="ah-pill zero" id="ah-unread-pill">0 미확인</span>
+            <span class="ah-pill armed" id="ah-armed-pill" hidden></span>
+            <span class="ah-sp"></span>
+            <button type="button" class="ah-act" id="ah-readall">모두 읽음</button>
+          </div>
+          <div class="ah-filters" role="group" aria-label="필터">
+            <button type="button" class="ah-f" data-f="all" aria-pressed="true">전체</button>
+            <button type="button" class="ah-f" data-f="unread" aria-pressed="false">미확인</button>
+            <button type="button" class="ah-f" data-f="alarm" aria-pressed="false">긴급(alarm)</button>
+            <button type="button" class="ah-f" data-f="scheduled" aria-pressed="false">예약 알람</button>
+          </div>
+        </header>
+        <div class="ah-list" id="ah-list" role="list" aria-live="polite"></div>
+        <footer class="ah-ft">
+          <span id="ah-ret">최근 200건 · 30일 보관</span>
+          <span class="ah-sp"></span>
+          <button type="button" class="ah-act" id="ah-hide-read">읽은 항목 숨기기</button>
+          <button type="button" class="ah-act danger" id="ah-clear">이력 비우기</button>
+        </footer>
+      </section>
+      <div class="ah-toast" id="ah-toast" role="status" aria-live="polite" hidden></div>
+    </div>
+  </div>
+</div>
+
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

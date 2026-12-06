@@ -252,11 +252,13 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Lead-only --no-ff merge; clean index. Leaves target checked out on conflict. Deletes impl/* and goal/* sources. Require mode gates overdue review-track debt; commit a sweep/reset stamp or approve watermark_override. Relay size advisories.
+     * Clean index. Conflicts retain target; deletes impl/*, goal/* sources. Review debt: stamp or watermark_override.
      * @tier 1
-     * @brief Land reviewed branches with workflow context and ticket updates; lead-only.
+     * @brief Land reviewed branches (lead).
      */
     function merge(args: {
+      /** --no-ff (default) or non-release linear docs. Discover support. */
+      strategy?: "merge" | "linear_docs";
       /**
        * Title.
        */
@@ -294,7 +296,7 @@ declare namespace ws {
        */
       reason?: string;
       /**
-       * Required for main/master; both OIDs. Separate from watermark.
+       * main/master approval + both OIDs; separate watermark gate.
        * @default false
        */
       release_target_override?: boolean;
@@ -307,7 +309,7 @@ declare namespace ws {
        */
       updated_tickets?: Array<string>;
       /**
-       * Explicit user approval for one merge; reason and both OIDs.
+       * User approval for one merge; reason + both OIDs.
        * @default false
        */
       watermark_override?: boolean;

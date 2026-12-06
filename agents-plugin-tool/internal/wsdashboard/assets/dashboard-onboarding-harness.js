@@ -21,7 +21,14 @@
   var CHIP = {
     ready: "js.onboarding.harness.chip.ready",
     signin: "js.onboarding.harness.chip.signin",
+    missing_override: "js.onboarding.harness.chip.missing_override",
     missing: "js.onboarding.harness.chip.missing"
+  };
+  var SOURCE_KEY = {
+    path: "js.onboarding.harness.source_path",
+    registry_path: "js.onboarding.harness.source_registry_path",
+    heuristic: "js.onboarding.harness.source_heuristic",
+    explicit: "js.onboarding.harness.source_explicit"
   };
   var POLL_MS = 900;
   var FRESH_MS = 3000;
@@ -42,12 +49,19 @@
     var hs = list(choices && choices.harnesses), auths = list(status && status.harness_auth);
     var harnesses = PRIMARY.map(function (p) {
       var c = find(hs, p.id), a = find(auths, p.id);
-      var state = !c || !c.available ? "missing" : a && a.auth_required ? "signin" : "ready";
+      var state = (a && a.binary_source === "missing_override") ? "missing_override"
+        : !c || !c.available ? "missing"
+        : a && a.auth_required ? "signin"
+        : "ready";
       var attempt = a && a.sign_in && a.sign_in.state && a.sign_in.state !== "idle" ? a.sign_in : null;
       return {
         id: p.id, name: p.name, glyph: p.glyph, state: state,
         error: (c && c.error) || "", lead: !!(c && c.lead),
-        auth: a, canSignIn: !!(a && a.auth_required && a.available !== false), attempt: attempt
+        auth: a, canSignIn: !!(a && a.auth_required && a.available !== false), attempt: attempt,
+        binaryPath: (a && typeof a.binary_path === "string" && a.binary_path.trim()) || "",
+        binarySource: (a && typeof a.binary_source === "string" && a.binary_source.trim()) || "",
+        configuredOverride: (a && typeof a.configured_override === "string" && a.configured_override.trim()) || "",
+        version: (a && typeof a.version === "string" && a.version.trim()) || ""
       };
     });
     var pi = (status && status.pi_runtime) || null;
@@ -71,7 +85,7 @@
   function mount(ctx, host) {
     var t = ctx.t, el = ctx.el, button = ctx.button;
     var st = {
-      disposed: false, poll: 0, inflight: false, busy: "", attempt: null, msg: null,
+      disposed: false, poll: 0, inflight: false, busy: "", attempt: null, msg: null, rescanMsg: null,
       raw: ctx.state.harnessRaw || null, data: null, paste: null, pasteFor: "",
       tierOpen: null, tierHarness: "", tierCtrl: null
     };
@@ -137,6 +151,35 @@
         apply(raw);
         adoptAttempt();
         render();
+      });
+    }
+    function rescan() {
+      var prevAvailable = st.data ? st.data.harnesses.filter(function (h) { return h.state === "ready" || h.state === "signin"; }).length : 0;
+      st.busy = "rescan";
+      st.rescanMsg = null;
+      render();
+      var req = typeof ctx.postJson === "function"
+        ? ctx.postJson("/api/account/harness-binary/rescan", {})
+        : Promise.resolve({ ok: true, status: 200 });
+      return req.then(function (r) {
+        if (st.disposed) return;
+        if (!r.ok && r.status !== 404) {
+          st.busy = "";
+          st.rescanMsg = { kind: "err", text: t("js.onboarding.harness.rescan_failed") };
+          render();
+          return;
+        }
+        return load(ctx.api).then(function (raw) {
+          if (st.disposed) return;
+          st.busy = "";
+          apply(raw);
+          adoptAttempt();
+          var nextAvailable = st.data ? st.data.harnesses.filter(function (h) { return h.state === "ready" || h.state === "signin"; }).length : 0;
+          st.rescanMsg = nextAvailable > prevAvailable
+            ? { kind: "ok", text: t("js.onboarding.harness.rescan_found") }
+            : { kind: "", text: t("js.onboarding.harness.rescan_none") };
+          render();
+        });
       });
     }
     function seen() { return typeof ctx.seen !== "function" || ctx.seen(); }
@@ -217,7 +260,7 @@
 
     function chip(state) {
       var c = el("span", "wob-chip", t(CHIP[state]));
-      c.setAttribute("data-tone", state === "ready" ? "ok" : state === "signin" ? "warn" : "muted");
+      c.setAttribute("data-tone", state === "ready" ? "ok" : (state === "signin" || state === "missing_override") ? "warn" : "muted");
       return c;
     }
     // attemptPanel keeps one paste input per attempt so a re-render while the
@@ -269,7 +312,20 @@
       head.appendChild(el("span", "wob-card-name", t(h.name)));
       head.appendChild(chip(h.state));
       c.appendChild(head);
-      var note = h.state === "missing" ? t("js.onboarding.harness.missing_hint")
+      if (h.state === "ready" && h.binaryPath) {
+        var found = el("div", "wob-found");
+        var pNode = el("span", "wob-bin-path", h.binaryPath);
+        pNode.title = h.binaryPath;
+        found.appendChild(pNode);
+        var meta = el("div", "wob-bin-meta");
+        var srcKey = SOURCE_KEY[h.binarySource];
+        if (srcKey) meta.appendChild(el("span", "wob-bin-pill", t(srcKey)));
+        if (h.version) meta.appendChild(el("span", "wob-bin-pill mono", h.version));
+        if (meta.children.length) found.appendChild(meta);
+        c.appendChild(found);
+      }
+      var note = h.state === "missing_override" ? t("js.onboarding.harness.missing_override_hint", h.configuredOverride)
+        : h.state === "missing" ? t("js.onboarding.harness.missing_hint")
         : h.state === "signin" ? t(h.canSignIn ? "js.onboarding.harness.signin_here" : "js.onboarding.harness.signin_hint") : "";
       if (note) c.appendChild(el("p", "wob-card-note", note));
       if (T) {
@@ -293,10 +349,24 @@
         var s = button("wob-btn wob-primary", t("js.onboarding.harness.sign_in"), function () { startSignIn(h); });
         s.disabled = !!st.busy || !!st.attempt;
         acts.appendChild(s);
-      } else if (h.state === "signin") {
-        acts.appendChild(button("wob-btn wob-ghost", t("js.onboarding.harness.open_account"), function () { ctx.openSettings("/settings?section=account"); }));
+      } else if (h.state === "signin" || h.state === "missing_override") {
+        var openAcc = button("wob-btn wob-ghost", t("js.onboarding.harness.open_account"), function () {
+          ctx.openSettings(h.state === "missing_override" ? "/settings?section=account&provider=" + h.id : "/settings?section=account");
+        });
+        if (h.state === "missing_override") openAcc.setAttribute("data-onboarding-open-account", h.id);
+        acts.appendChild(openAcc);
       }
-      if (h.state !== "ready") {
+      if (h.state === "missing") {
+        var isRescanning = st.busy === "rescan";
+        var rs = button("wob-btn wob-primary wob-recheck", "", rescan);
+        rs.disabled = !!st.busy;
+        rs.setAttribute("data-onboarding-rescan", h.id);
+        var ico = isRescanning ? el("span", "wob-spin") : el("span", "wob-rescan-ico", "↻");
+        ico.setAttribute("aria-hidden", "true");
+        rs.appendChild(ico);
+        rs.appendChild(el("span", "", t(isRescanning ? "js.onboarding.harness.rescanning" : "js.onboarding.harness.rescan")));
+        acts.appendChild(rs);
+      } else if (h.state === "signin") {
         var re = button("wob-btn wob-ghost wob-recheck", t("js.onboarding.harness.recheck"), refresh);
         re.disabled = st.busy === "recheck";
         acts.appendChild(re);
@@ -346,6 +416,13 @@
       var cards = el("div", "wob-cards");
       st.data.harnesses.forEach(function (h) { cards.appendChild(card(h)); });
       root.appendChild(cards);
+      if (st.rescanMsg) {
+        var rm = el("p", "wob-feedback", st.rescanMsg.text);
+        rm.setAttribute("role", "status");
+        rm.setAttribute("data-onboarding-rescan-status", st.rescanMsg.kind || "info");
+        if (st.rescanMsg.kind) rm.setAttribute("data-kind", st.rescanMsg.kind);
+        root.appendChild(rm);
+      }
       if (NS.tiers && st.tierOpen) {
         var tierSlot = el("div", "wob-tiers-slot");
         root.appendChild(tierSlot);

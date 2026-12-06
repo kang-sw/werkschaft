@@ -21,6 +21,15 @@ var (
 
 func (s *Store) validatePeer(sessionReplyID, handle string) (PeerRecord, error) {
 	p, ok := s.peers[handle]
+	if !ok {
+		if _, mesh := s.resolveMeshPeer(sessionReplyID, handle); mesh {
+			mesh, err := s.validateMeshPeer(sessionReplyID, handle)
+			if err != nil {
+				return PeerRecord{}, err
+			}
+			return mesh.record(), nil
+		}
+	}
 	if !ok || p.SessionReplyID != sessionReplyID || !p.RevokedAt.IsZero() ||
 		s.active[peerKey(p)] != handle || !bindingAllows(s.binding(sessionReplyID), p.TrustedLocal) {
 		return PeerRecord{}, refusal(PeerUnavailable, "remote peer is unknown, revoked, unbound or owned by another session")
@@ -118,6 +127,9 @@ func (s *Store) Claimed(sessionReplyID string, envelopes []wsmailbox.Envelope) e
 	if s.closed {
 		return ErrClosed
 	}
+	if err := s.claimMeshLocked(sessionReplyID, envelopes); err != nil {
+		return err
+	}
 	updates := map[string]admission{}
 	var rows []OutboxRow
 	for _, e := range envelopes {
@@ -201,7 +213,7 @@ func (s *Store) EndTurn(sessionReplyID string) error {
 			continue
 		}
 		p, err := s.validatePeer(sessionReplyID, handle)
-		if err != nil {
+		if err != nil || p.ConvKind != DirectMessage {
 			continue
 		}
 		// Status is per turn, so a fresh ID is needed if the same handle enters
@@ -241,9 +253,30 @@ func (s *Store) SystemNotice(sessionReplyID, handle, content string) error {
 }
 func (s *Store) send(sessionReplyID, handle, content, kind string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var trip *MeshTrip
+	var onTrip func(MeshTrip)
+	defer func() {
+		s.mu.Unlock()
+		if trip != nil && onTrip != nil {
+			onTrip(*trip)
+		}
+	}()
 	if s.closed {
 		return ErrClosed
+	}
+	_, browser := s.peers[handle]
+	_, mesh := s.resolveMeshPeer(sessionReplyID, handle)
+	if !browser && mesh {
+		if kind == "system_notice" {
+			if s.opts.Logf != nil {
+				s.opts.Logf("remote mesh system notice suppressed")
+			}
+			return nil
+		}
+		var err error
+		onTrip = s.mesh.context.OnTrip
+		trip, err = s.sendMeshLocked(sessionReplyID, handle, content, kind)
+		return err
 	}
 	p, err := s.validatePeer(sessionReplyID, handle)
 	if err != nil {

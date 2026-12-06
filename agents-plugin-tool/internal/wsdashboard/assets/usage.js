@@ -248,6 +248,63 @@
     })(root);
     return out;
   }
+  function wsHC() { return typeof window !== "undefined" ? window.WsHoldConfirm : null; }
+  function rmJsonFetch(url, opts, errFn) {
+    return window.fetch(url, Object.assign({ credentials: "same-origin", cache: "no-store" }, opts || {})).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (b) {
+        if (!r.ok) { var e = new Error(errFn(b && b.error, (b && b.status_code) || r.status)); e.errCode = b && b.error; throw e; }
+        return b;
+      });
+    });
+  }
+  function wireResetModal(doc, ui, st, tr, onRender, onConsume, onClose) {
+    var hc = wsHC(), hd = null;
+    if (hc && typeof hc.delegate === "function") {
+      hd = hc.delegate(ui.body, ".up-rm-redeem", {
+        duration: 1500, mode: "bar",
+        canStart: function (b) { return !!(st.open && !st.consumingCreditId && b && !b.disabled); },
+        shouldHold: function () { return true; },
+        onStart: function () { if (st.feedback && st.feedback.isHoldHint) { st.feedback = null; onRender(); } },
+        onCancel: function (_, r) {
+          var needRender = !!st.deferredRender;
+          st.deferredRender = false;
+          if (r === "early-release" && st.open && !st.consumingCreditId) { st.feedback = { tone: "warn", text: tr("js.usage.rst_hold_short"), isHoldHint: true }; needRender = true; }
+          if (needRender && st.open) onRender();
+        },
+        onConfirm: function (b) { st.deferredRender = false; var cid = b && b.getAttribute("data-credit-id"); if (cid) onConsume(st.slotId, cid); }
+      });
+    }
+    ui.backdrop.addEventListener("click", function (ev) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      if (!ev || ev.target !== ui.backdrop) return;
+      var h = wsHC();
+      if (h && ((h.isHolding && h.isHolding()) || (h.wasJustCancelled && h.wasJustCancelled()))) return;
+      onClose();
+    });
+    ui.backdrop.addEventListener("keydown", function (ev) {
+      if (!ev || !st.open) return;
+      if (ev.key === "Escape") {
+        var h = wsHC(); if (h && h.isHolding && h.isHolding()) return;
+        if (ev.preventDefault) ev.preventDefault(); if (ev.stopPropagation) ev.stopPropagation();
+        onClose(); return;
+      }
+      if (ev.key === "Tab") {
+        var fList = [];
+        (function walk(n) {
+          for (var i = 0; n && n.children && i < n.children.length; i++) {
+            var ch = n.children[i];
+            if (ch.tagName && String(ch.tagName).toLowerCase() === "button" && !ch.disabled && !ch.hidden) fList.push(ch);
+            walk(ch);
+          }
+        })(ui.dialog);
+        if (!fList.length) { if (ev.preventDefault) ev.preventDefault(); ui.dialog.focus(); return; }
+        var idx = fList.indexOf(doc.activeElement);
+        if (ev.shiftKey && idx <= 0) { if (ev.preventDefault) ev.preventDefault(); fList[fList.length - 1].focus(); }
+        else if (!ev.shiftKey && (idx === -1 || idx >= fList.length - 1)) { if (ev.preventDefault) ev.preventDefault(); fList[0].focus(); }
+      }
+    });
+    return hd;
+  }
   var chartSerial = 0;
   window.WsUsage = { sorted: sorted, level: level, age: age, active: active, trend: trend, weeklyAxis: weeklyAxis, sevenDayProgressAxis: sevenDayProgressAxis, mount: function (doc, host, opts) {
     var switcherOn = !!(opts && opts.accountSwitcher);

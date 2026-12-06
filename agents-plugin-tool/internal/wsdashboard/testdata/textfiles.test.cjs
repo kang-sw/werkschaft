@@ -363,6 +363,7 @@ function buildFullFixture(opts) {
 
   const ctx = vm.createContext({ commitOpenMention() {}, boardPopup: null, composerVoiceInput: false, voiceInputDismissed: false, recomputeVoiceInput() { ctx.voiceInput = !ctx.voiceInputDismissed && !!ctx.composerVoiceInput; },
     window: windowObj,
+    composerComputerUseIntercept: () => false,
     document: doc,
     doc,
     root,

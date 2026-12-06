@@ -49,12 +49,21 @@ interface State {
   pooled?: PooledState;
 }
 
-interface Scope {
+interface Scope extends Pick<ValueFrame, "timelineKey" | "timelineReplay"> {
+  timelineRate?: number;
+  timelineOffset?: number;
   mode: Mode;
   weight: number;
   side?: Side;
   mirror: boolean;
   overrideGroup?: object;
+}
+
+function copyTimeline(target: Pick<ValueFrame, "timelineKey" | "timelineReplay" | "timelineRate" | "timelineOffset">, source: Scope | ValueFrame): void {
+  target.timelineKey = source.timelineKey;
+  target.timelineReplay = source.timelineReplay;
+  target.timelineRate = source.timelineRate;
+  target.timelineOffset = source.timelineOffset;
 }
 
 function newState(): State {
@@ -120,13 +129,16 @@ function selectTrack(
         if (!rf) {
           rf = {
             cue: prior, previous: track[i - 1], fraction,
-            frame: { total: before.total / 1000, scrub: true, inputs: valueFrame.inputs, phases: valueFrame.phases },
+            totalAtCue: Math.max(0, before.total - (before.cue - prior.tick)) / 1000,
+            frame: { ...valueFrame, total: before.total / 1000, scrub: true },
           };
           pooled.releaseFroms.set(key, rf);
         } else {
           rf.cue = prior;
           rf.previous = track[i - 1];
           rf.fraction = fraction;
+          rf.totalAtCue = Math.max(0, before.total - (before.cue - prior.tick)) / 1000;
+          copyTimeline(rf.frame, valueFrame);
           rf.frame.total = before.total / 1000;
           rf.frame.scrub = true;
           rf.frame.inputs = valueFrame.inputs;
@@ -136,6 +148,7 @@ function selectTrack(
       } else {
         releaseFrom = {
           cue: prior, previous: track[i - 1], fraction,
+          totalAtCue: Math.max(0, before.total - (before.cue - prior.tick)) / 1000,
           frame: { ...valueFrame, total: before.total / 1000, scrub: true },
         };
       }
@@ -145,6 +158,7 @@ function selectTrack(
   let frame: ValueFrame;
   if (view === clock) frame = valueFrame;
   else if (pooled) {
+    copyTimeline(pooled.beforeValueFrame, valueFrame);
     pooled.beforeValueFrame.total = view.total / 1000;
     pooled.beforeValueFrame.scrub = valueFrame.scrub;
     pooled.beforeValueFrame.inputs = valueFrame.inputs;
@@ -368,6 +382,8 @@ export function createPlayback(program: Program) {
       tracks = [];
     }
 
+    copyTimeline(frame, scope);
+    copyTimeline(childScope, scope);
     for (const [key, track] of clip.tracks) {
       const sample = selectTrack(key, track, clock, before, loop, frame, state.tracks, childScope, clip.mask, pool);
       if (sample) tracks.push(sample);
@@ -395,7 +411,7 @@ export function createPlayback(program: Program) {
       // Child phase follows the parent total clock throughout loop cycles.
       const start = release !== undefined && clock.released && loop && instance.tick >= loop[1]
         ? release + instance.tick - loop[1] : instance.tick;
-      const elapsed = safeClock(Math.max(0, total - start) * instance.speed);
+      const elapsed = safeClock(milliseconds(Math.max(0, total - start) / 1000 * instance.speed));
       const side = instance.side ?? scope.side;
       const mode = childScope.mode === "add" ? "add" : instance.mode;
       let overrideGroup = scope.overrideGroup;
@@ -403,9 +419,14 @@ export function createPlayback(program: Program) {
         overrideGroup = state.groups.get(instance.overrideSlot);
         if (!overrideGroup) state.groups.set(instance.overrideSlot, overrideGroup = {});
       }
+      const timelineRate = (scope.timelineRate ?? 1) * instance.speed;
+      const timelineOffset = (scope.timelineOffset ?? 0) + start / 1000 / (scope.timelineRate ?? 1);
       if (pooled) {
         const childPool = ensurePooled(child, inputs);
         const nextScope = childPool.childScope;
+        copyTimeline(nextScope, scope);
+        nextScope.timelineRate = timelineRate;
+        nextScope.timelineOffset = timelineOffset;
         nextScope.mode = mode;
         nextScope.weight = weight;
         nextScope.side = side;
@@ -423,6 +444,7 @@ export function createPlayback(program: Program) {
       } else {
         evaluate(instance.ref, elapsed, child, inputs, { ...options, release: undefined, range: undefined, loop: undefined }, {
           mode, weight, side, overrideGroup, mirror: scope.mirror !== instance.mirror,
+          timelineKey: scope.timelineKey, timelineReplay: scope.timelineReplay, timelineRate, timelineOffset,
         }, sources, instance.loop, false, false);
       }
     }
@@ -461,6 +483,8 @@ export function createPlayback(program: Program) {
       } } : options;
       const done = evaluate(root, elapsed, frameState, inputs, hooks, {
         mode: "override", mirror: false, weight: clamp(options.weight ?? 1),
+        timelineKey: this,
+        timelineReplay: (at, host) => this.eval(at, host, { ...options, scrub: true, onMark: undefined }).sources,
       }, sources, undefined, true, false);
       return { sources, done };
     },
@@ -482,6 +506,11 @@ export function createPlayback(program: Program) {
       pooledRootScope.weight = clamp(options.weight ?? 1);
       pooledRootScope.side = undefined;
       pooledRootScope.overrideGroup = undefined;
+      pooledRootScope.timelineKey = this;
+      pooledRootScope.timelineRate = undefined;
+      pooledRootScope.timelineOffset = undefined;
+      const replayOptions = { ...options, scrub: true, onMark: undefined };
+      pooledRootScope.timelineReplay = (at, host) => this.eval(at, host, replayOptions).sources;
       try {
         return evaluate(root, elapsed, frameState, inputs, pooledRootHooks, pooledRootScope, out, undefined, true, !scrub);
       } finally {

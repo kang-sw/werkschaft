@@ -136,7 +136,9 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .hud-badge { position: absolute; top: -3px; right: -3px; z-index: 4; width: 11px; height: 11px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font: 900 8px/1 var(--wb-sans); color: #fff; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
 .hud-badge.perm { background: var(--ring-perm); color: #18181b; }
 .hud-badge.fail { background: var(--ring-fail); }
-.hud-overflow { position: absolute; right: -5px; bottom: -3px; z-index: 4; height: 12px; min-width: 14px; padding: 0 3px; border-radius: 999px; background: var(--wb-primary); color: var(--wb-primary-fg); font: 800 8px/12px var(--wb-mono); text-align: center; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
+/* Depth-capped leaves reserve space below the tile for their counter and halo. */
+.node-slot:has(> .hud-overflow) { margin-bottom: 20px; }
+.hud-overflow { position: absolute; top: calc(100% + 5px); left: 50%; transform: translateX(-50%); right: auto; bottom: auto; z-index: 4; height: 12px; min-width: 14px; padding: 0 3px; border-radius: 999px; background: var(--wb-primary); color: var(--wb-primary-fg); font: 800 8px/12px var(--wb-mono); text-align: center; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
 .hud-folded { height: 24px; min-width: 24px; padding: 0 6px; border-radius: 7px; flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; cursor: pointer; background: color-mix(in srgb, var(--wb-card) 72%, transparent); border: 1.5px solid color-mix(in srgb, var(--wb-muted-fg) 42%, transparent); color: var(--wb-muted-fg); font: 800 10px/1 var(--wb-mono); font-variant-numeric: tabular-nums; opacity: .72; transition: transform .12s ease, opacity .15s ease; }
 .hud-folded:hover, .hud-folded:focus-visible, .hud-folded.is-hovered { opacity: 1; transform: translateY(-1px); outline: none; }
 .hud-folded:focus-visible { box-shadow: 0 0 0 1.5px var(--wb-primary); }
@@ -226,3 +228,11 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
   .hud-node[data-state="permission"] .ws-ring-trk,
   .tt-cmp .d-now::before { animation-play-state: paused !important; }
 }
+
+/* Option D: pips and star medal; 2px overhang within the 6px sibling gap. */
+.hud-node, .node-slot { overflow: visible; }
+.hud-tier-insignia { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; z-index: 3; pointer-events: none; display: block; overflow: visible; }
+.hud-tier-halo { fill: var(--wb-card); stroke: var(--wb-card); stroke-width: 3; stroke-linejoin: round; }
+.hud-tier-body { fill: #0e0f12; }
+:root[data-theme="light"] .hud-tier-body { fill: #17181c; }
+.hud-tier-glyph { font: 800 7px/1 var(--wb-sans); text-anchor: middle; }

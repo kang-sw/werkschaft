@@ -2053,7 +2053,7 @@
     "name": "git.merge_plan"
   },
   {
-    "description": "Lead-only --no-ff merge; clean index. Leaves target checked out on conflict. Deletes impl/* and goal/* sources. Require mode gates overdue review-track debt; commit a sweep/reset stamp or approve watermark_override. Relay size advisories.",
+    "description": "Clean index. Conflicts retain target; deletes impl/*, goal/* sources. Review debt: stamp or watermark_override.",
     "inputSchema": {
       "properties": {
         "ai_context": {
@@ -2089,11 +2089,19 @@
         },
         "release_target_override": {
           "default": false,
-          "description": "Required for main/master; both OIDs. Separate from watermark.",
+          "description": "main/master approval + both OIDs; separate watermark gate.",
           "type": "boolean"
         },
         "session_key": {
           "description": "Your ws session key.",
+          "type": "string"
+        },
+        "strategy": {
+          "description": "--no-ff (default) or non-release linear docs. Discover support.",
+          "enum": [
+            "merge",
+            "linear_docs"
+          ],
           "type": "string"
         },
         "target": {
@@ -2113,7 +2121,7 @@
         },
         "watermark_override": {
           "default": false,
-          "description": "Explicit user approval for one merge; reason and both OIDs.",
+          "description": "User approval for one merge; reason + both OIDs.",
           "type": "boolean"
         }
       },

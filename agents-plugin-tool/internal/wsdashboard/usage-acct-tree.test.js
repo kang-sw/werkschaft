@@ -13,18 +13,22 @@ const win = (p5, p7, asOf) => [
 ];
 const slot = (harness, id, active, label) => ({ id, harness, label: label || id, active, implicit: id === 'default' });
 
-async function setup({ slots, entries, slotPreviews, harnessAuth, locale = 'en' }) {
+async function setup({ slots, entries, slotPreviews, harnessAuth, codexResets, extraFetch, locale = 'en' }) {
   const env = environment(AT, locale);
   let clock = AT;
-  const rafs = [], winEvents = {}, posts = [], fetches = [];
+  const rafs = [], winEvents = {}, posts = [], fetches = [], resetCalls = [];
   env.window.requestAnimationFrame = fn => { rafs.push({ fn, cancelled: false, ran: false }); return rafs.length; };
   env.window.cancelAnimationFrame = id => { if (rafs[id - 1]) rafs[id - 1].cancelled = true; };
   env.window.addEventListener = (k, fn) => { (winEvents[k] = winEvents[k] || []).push(fn); };
   const status = { loopback_peer: true, slots, harness_auth: harnessAuth || [], conversations: [] };
-  env.set({ entries, slotPreviews: slotPreviews || {} });
+  env.set({ entries, slotPreviews: slotPreviews || {}, ...(codexResets ? { codex_reset_credits: codexResets } : {}) });
   const baseFetch = env.window.fetch;
   env.window.fetch = (url, options = {}) => {
     fetches.push(url);
+    if (extraFetch) {
+      const handled = extraFetch(url, options, resetCalls);
+      if (handled) return handled;
+    }
     if (url === '/api/account/status') return Promise.resolve({ ok: true, json: () => Promise.resolve(status) });
     if (url === '/api/account/slots/switch') {
       const body = JSON.parse(options.body || '{}');
@@ -40,7 +44,7 @@ async function setup({ slots, entries, slotPreviews, harnessAuth, locale = 'en' 
   pop.open();
   await flush();
   return {
-    env, pop, rafs, winEvents, posts, fetches,
+    env, pop, rafs, winEvents, posts, fetches, resetCalls,
     at(ms) { clock = AT + ms; env.now(clock); },
     frame() { rafs.filter(r => !r.cancelled && !r.ran).forEach(r => { r.ran = true; r.fn(clock); }); },
     liveRafs() { return rafs.filter(r => !r.cancelled && !r.ran).length; },
@@ -390,5 +394,133 @@ test('Pi account rows never carry data-k nor drive preview/focus, yet switch by 
   down(rows[1]);
   s.at(750); up(rows[1]); await flush();
   assert.deepEqual(s.posts, [{ harness: 'pi-rpc', slot_id: 'work-pi' }]);
+  s.pop.close();
+});
+
+test('Codex reset triggers: single-account fallback and sole named slot_id plus manual refresh header', async () => {
+  const resetHandler = (url, options, resetCalls) => {
+    if (url.startsWith('/rail/usage/codex-resets?')) {
+      resetCalls.push({ url, headers: options.headers || {} });
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ slot_id: 'default', available_count: 1, fetched_at: String(AT), credits: [{ credit_id: 'c1', status: 'available', title: 'Bonus Reset', granted_at: AT - 3600000, expires_at: String(AT + 86400000), windows_reset: [{ window: 'five_hour' }, 'seven_day'] }] })
+      });
+    }
+  };
+  // No configured Codex slot -> falls back to "default"
+  const s1 = await setup({
+    entries: [{ harness: 'codex', source: 'Codex CLI', asOf: AT, windows: win(55, 42, AT) }],
+    extraFetch: resetHandler
+  });
+  const btn1 = nodes(s1.pop.el, '.up-rst-btn');
+  assert.equal(btn1.length, 1);
+  assert.equal(btn1[0].attributes['data-resets-slot-id'], 'default');
+  btn1[0].emit('click', { stopPropagation() {} });
+  await flush();
+  assert.equal(s1.resetCalls[0].url, '/rail/usage/codex-resets?slot_id=default');
+  const modal1 = s1.pop.el.querySelector('.up-rm-backdrop');
+  assert.ok(modal1 && !modal1.hidden);
+  assert.ok(modal1.textContent.includes('5h limit') && modal1.textContent.includes('Weekly limit'));
+  const refBtn = modal1.querySelector('.up-rm-refresh');
+  refBtn.emit('click');
+  await flush();
+  assert.equal(s1.resetCalls[1].url, '/rail/usage/codex-resets?slot_id=default&refresh=1');
+  assert.equal(s1.resetCalls[1].headers['X-WS-Usage-Refresh'], '1');
+  assert.equal(btn1[0].attributes['data-resets-count'], '1');
+  s1.pop.close();
+
+  // Sole configured non-default slot -> uses exact sole slot.id ("solo-work")
+  const s2 = await setup({
+    slots: { codex: [slot('codex', 'solo-work', true, 'Solo Work')] },
+    entries: [{ harness: 'codex', source: 'Codex CLI', asOf: AT, windows: win(30, 20, AT) }],
+    extraFetch: resetHandler
+  });
+  const btn2 = nodes(s2.pop.el, '.up-rst-btn');
+  assert.equal(btn2.length, 1);
+  assert.equal(btn2[0].attributes['data-resets-slot-id'], 'solo-work');
+  btn2[0].emit('click', { stopPropagation() {} });
+  await flush();
+  assert.equal(s2.resetCalls[0].url, '/rail/usage/codex-resets?slot_id=solo-work');
+  s2.pop.close();
+});
+
+test('Codex reset triggers: multi-slot explicit slot_id (including unprobed nocache) and error/outcome mapping', async () => {
+  const f = claudeCodexFixture();
+  const s = await setup({
+    ...f,
+    codexResets: { team: { available_count: 2, fetched_at: AT } },
+    extraFetch: (url, options, resetCalls) => {
+      if (!url.startsWith('/rail/usage/codex-resets?')) return;
+      resetCalls.push({ url, headers: options.headers || {} });
+      if (url.includes('slot_id=spare')) {
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: () => Promise.resolve({ slot_id: 'spare', available_count: 0, error_code: 'auth_expired', status_code: 401, credits: [] })
+        });
+      }
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: () => Promise.resolve({ slot_id: 'team', available_count: 2, fetched_at: AT, credits: [] })
+      });
+    }
+  });
+  const spareRow = s.row('codex', 'spare');
+  const nocache = spareRow.querySelector('.up-acct-nocache');
+  assert.equal(nocache.textContent, 'Unprobed · refreshes on switch', 'nocache label stays verbatim outside button');
+  const teamBtn = s.row('codex', 'team').querySelector('.up-rst-btn');
+  const spareBtn = spareRow.querySelector('.up-rst-btn');
+  assert.equal(teamBtn.attributes['data-resets-count'], '2', 'initial summary count populates badge');
+  assert.equal(spareBtn.attributes['data-resets-slot-id'], 'spare');
+  spareBtn.emit('click', { stopPropagation() {} });
+  await flush();
+  assert.equal(s.resetCalls[0].url, '/rail/usage/codex-resets?slot_id=spare');
+  assert.equal(s.posts.length, 0, 'opening reset modal never triggers account switch');
+  const banner = s.pop.el.querySelector('.up-rm-msg');
+  assert.ok(banner && banner.textContent.includes('Codex session expired'));
+  s.pop.close();
+});
+
+test('Codex redemption retires a delayed refresh before cache, badge and modal updates', async () => {
+  const available = { slot_id: 'default', available_count: 1, credits: [{ credit_id: 'credit-1', status: 'available', title: 'Bonus Reset' }] };
+  const redeemed = { ...available, available_count: 0, credits: [{ ...available.credits[0], status: 'redeemed' }] };
+  const reply = body => ({ ok: true, json: () => Promise.resolve(body) });
+  let release, hold, consumes = 0;
+  const s = await setup({
+    entries: [{ harness: 'codex', source: 'Codex CLI', asOf: AT, windows: win(55, 42, AT) }],
+    extraFetch(url, options) {
+      if (url.endsWith('/codex-resets/consume')) {
+        consumes++;
+        assert.deepEqual(JSON.parse(options.body), { slot_id: 'default', credit_id: 'credit-1' });
+        return Promise.resolve(reply({ outcome: 'success', resets: redeemed, usage: { entries: [] } }));
+      }
+      if (url.includes('/codex-resets?')) {
+        if (url.includes('refresh=1')) return new Promise(resolve => { release = () => resolve(reply(available)); });
+        return Promise.resolve(reply(available));
+      }
+    }
+  });
+  // Drive the hold-confirm contract directly; request ordering uses explicit promises.
+  s.env.window.WsHoldConfirm = {
+    delegate(body, selector, options) { hold = options; return { destroy() {} }; },
+    isHolding() { return false; }, cancelAll() {}
+  };
+  const trigger = () => nodes(s.pop.el, '.up-rst-btn')[0];
+  trigger().emit('click', { stopPropagation() {} }); await flush();
+  const modal = s.pop.el.querySelector('.up-rm-backdrop');
+  assert.equal(trigger().attributes['data-resets-count'], '1');
+  modal.querySelector('.up-rm-refresh').emit('click');
+  assert.equal(typeof release, 'function', 'old GET is held in flight');
+  const redeem = modal.querySelector('.up-rm-redeem');
+  assert.ok(hold.canStart(redeem));
+  assert.equal(hold.duration, 1500);
+  hold.onConfirm(redeem); await flush();
+  assert.equal(consumes, 1);
+  const freshText = modal.textContent;
+  assert.equal(trigger().attributes['data-resets-count'], undefined);
+  release(); await flush();
+  assert.equal(trigger().attributes['data-resets-count'], undefined, 'old GET cannot restore badge');
+  assert.equal(modal.textContent, freshText, 'old GET cannot repaint redeemed credit');
+  assert.ok(nodes(modal, '.up-rm-redeem').every(b => b.disabled), 'no available redeem action');
   s.pop.close();
 });

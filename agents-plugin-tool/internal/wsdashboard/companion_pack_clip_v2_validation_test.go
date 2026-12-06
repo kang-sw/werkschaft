@@ -64,3 +64,34 @@ func TestCompanionClipV2ValidationRejectsInvalidUTF8(t *testing.T) {
 		t.Fatalf("error = %v, want UTF-8 error", err)
 	}
 }
+
+func TestCompanionPackClipV2ValidationIKPin(t *testing.T) {
+	cases := []struct {
+		name    string
+		target  string
+		wantErr string
+	}{
+		{name: "legacy_pin", target: `["pin"]`},
+		{name: "anchor_pin", target: `["pin","laptop#keyboard"]`},
+		{name: "empty_anchor", target: `["pin",""]`, wantErr: "non-empty anchor name"},
+		{name: "number_anchor", target: `["pin",123]`, wantErr: "non-empty anchor name"},
+		{name: "null_anchor", target: `["pin",null]`, wantErr: "non-empty anchor name"},
+		{name: "expr_anchor", target: `["pin",["pos_of","laptop#keyboard"]]`, wantErr: "non-empty anchor name"},
+		{name: "too_many_args", target: `["pin","laptop#keyboard","extra"]`, wantErr: "invalid arity for pin"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte(`{"schema":"ws-companion-clip/v2","key":"typing","steps":[["ik","hand_r",` + tc.target + `]]}`)
+			_, err := validateCompanionClipV2(data, "")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}

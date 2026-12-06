@@ -615,7 +615,7 @@ h.content.querySelectorAll(".subgroup-block").map(n => n.dataset.subgroup),
 h.content.querySelectorAll(".subtab")[2].click();
 assert.deepEqual(
 h.content.querySelectorAll(".subgroup-block").map(n => n.dataset.subgroup),
-["dash-net", "dash-notify", "dash-audit"]
+["dash-net", "dash-notify", "dash-audit", "dash-harness"]
 );
 // Obsolete section === "profiles" branch is removed from dashboard-settings-extras.js
 assert.doesNotMatch(readAsset("dashboard-settings-extras.js"), /section === "profiles"/);

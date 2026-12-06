@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash, createPrivateKey, createPublicKey, sign } from "node:crypto";
+import { AccountDirectoryDO } from "../src/account.js";
 import { DatabaseSync } from "node:sqlite";
 import worker, { RemoteRelayDO } from "../src/worker.js";
 
@@ -184,7 +186,8 @@ class WorkerResponse extends NativeResponse {
 }
 
 class MockContext {
-  constructor(env) {
+  constructor(env, Runtime = RemoteRelayDO) {
+    this.Runtime = Runtime;
     this.env = env;
     this.storage = new MockStorage();
     this.sockets = new Set();
@@ -192,7 +195,7 @@ class MockContext {
     this.messages = 0;
     this.autoResponses = 0;
   }
-  runtime() { return this.instance ??= new RemoteRelayDO(this, this.env); }
+  runtime() { return this.instance ??= new this.Runtime(this, this.env); }
   getWebSockets() { return [...this.sockets].filter(ws => ws.readyState === 1); }
   acceptWebSocket(ws) { ws.ctx = this; this.sockets.add(ws); }
   setWebSocketAutoResponse(pair) { this.autoResponse = pair; }
@@ -200,12 +203,21 @@ class MockContext {
 }
 
 export class Harness {
-  constructor(t, initialTime = "2030-01-01T00:00:00Z") {
+  constructor(t, initialTime = "2030-01-01T00:00:00Z", config = {}) {
     this.now = Date.parse(initialTime);
     this.contexts = new Map();
     this.routes = [];
     this.env = {
-      HOST_TOKEN: "host-secret",
+      HOST_TOKEN: Object.hasOwn(config, "host_token") ? config.host_token : "host-secret",
+      ACCOUNT_BOOTSTRAP_TOKEN: config.account_bootstrap_token,
+      ACCOUNT_DIR: {
+        idFromName: name => "account:" + name,
+        get: id => {
+          assert.equal(id, "account:account");
+          const ctx = this.accountContext();
+          return { fetch: (request, init) => ctx.runtime().fetch(new Request(request, init)) };
+        },
+      },
       RELAY_DO: {
         idFromName: host => { this.routes.push(host); return "id:" + host; },
         get: id => {
@@ -213,7 +225,7 @@ export class Harness {
           const host = id.slice(3);
           let ctx = this.contexts.get(host);
           if (!ctx) { ctx = new MockContext(this.env); this.contexts.set(host, ctx); }
-          return { fetch: request => ctx.runtime().fetch(request) };
+          return { fetch: (request, init) => ctx.runtime().fetch(new Request(request, init)) };
         },
       },
     };
@@ -222,11 +234,13 @@ export class Harness {
     globalThis.WebSocketPair = MockPair;
     globalThis.WebSocketRequestResponsePair = MockAutoResponse;
     t.after(() => {
-      for (const ctx of this.contexts.values()) ctx.storage.sql.db.close();
+      for (const ctx of this.allContexts()) ctx.storage.sql.db.close();
       delete globalThis.WebSocketPair;
       delete globalThis.WebSocketRequestResponsePair;
     });
   }
+  accountContext() { return this.directoryContext ??= new MockContext(this.env, AccountDirectoryDO); }
+  allContexts() { return [...this.contexts.values(), ...(this.directoryContext ? [this.directoryContext] : [])]; }
   ctx(host = "hostaaaa") { return this.contexts.get(host); }
   async request(path, { method = "GET", token, body, headers = {} } = {}) {
     if (token !== undefined) headers = { ...headers, Authorization: "Bearer " + token };
@@ -265,20 +279,22 @@ export class Harness {
     return { pairing_code, ticket: redeemed.body.redeem_ticket };
   }
   async sweep() {
-    for (const ctx of this.contexts.values()) {
+    for (const ctx of this.allContexts()) {
       // Cloudflare consumes a fired alarm before calling the handler.
       ctx.storage.alarm = null;
       await ctx.runtime().alarm();
     }
   }
   async hibernate() {
-    for (const ctx of this.contexts.values()) {
+    for (const ctx of this.allContexts()) {
+      await ctx.runtime().meshTail;
       await ctx.runtime().tail;
       ctx.instance = null; // SQL, attachments, and auto-response timestamps remain.
     }
   }
   async reopen() {
-    for (const ctx of this.contexts.values()) {
+    for (const ctx of this.allContexts()) {
+      await ctx.runtime().meshTail;
       for (const ws of ctx.getWebSockets()) await ws.peer.close();
       await ctx.runtime().tail;
       ctx.instance = null;
@@ -301,16 +317,17 @@ export function matchSubset(want, got) {
 }
 
 export class VectorRunner {
-  constructor(harness, variables) {
+  constructor(harness, variables, keys = {}) {
     this.h = harness;
     this.vars = { ...variables };
+    this.keys = keys;
     this.sockets = new Map();
   }
   expand(value) {
     if (typeof value === "string") {
       const variable = key => {
         assert.ok(Object.hasOwn(this.vars, key), "unknown variable " + key);
-        return this.vars[key];
+        return this.expand(this.vars[key]);
       };
       const exact = /^\$\{([^}]+)\}$/.exec(value);
       if (exact) return variable(exact[1]);
@@ -320,9 +337,36 @@ export class VectorRunner {
     if (value !== null && typeof value === "object") {
       if (Object.keys(value).length === 1 && "$bytes" in value) return Buffer.alloc(value.$bytes).toString("base64url");
       if (Object.keys(value).length === 1 && "$text" in value) return "x".repeat(value.$text);
+      if (Object.keys(value).length === 1) {
+        const [constructor, raw] = Object.entries(value)[0];
+        const arg = this.expand(raw);
+        if (constructor === "$ed25519_pub") return this.publicKey(arg, "ed25519");
+        if (constructor === "$x25519_pub") return this.publicKey(arg, "x25519");
+        if (constructor === "$account_id") return digest(Buffer.from(this.publicKey(arg, "ed25519"), "base64url")).slice(0, 32);
+        if (constructor === "$device_id") return "dev-" + digest(Buffer.from(this.publicKey(arg, "ed25519"), "base64url")).slice(0, 16);
+        if (constructor === "$sha256") return digest(arg);
+        if (constructor === "$record_id") return digest(canonicalRecord(arg));
+        if (constructor === "$sign") return { record: arg.record, sig: this.signature(arg.key, "record", canonicalRecord(arg.record)) };
+        if (constructor === "$device_auth") {
+          const request = JSON.stringify({ method: arg.method, path: arg.path, body_sha256: digest(""), ts: arg.ts, nonce: arg.nonce });
+          return { "X-WS-Device": this.expand({ $device_id: arg.key }), "X-WS-Timestamp": String(arg.ts),
+            "X-WS-Nonce": arg.nonce, "X-WS-Signature": this.signature(arg.key, "request", request) };
+        }
+      }
       return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, this.expand(item)]));
     }
     return value;
+  }
+  privateKey(name, algorithm) {
+    assert.ok(Object.hasOwn(this.keys, name), "unknown key " + name);
+    const prefix = algorithm === "ed25519" ? "302e020100300506032b657004220420" : "302e020100300506032b656e04220420";
+    return createPrivateKey({ key: Buffer.concat([Buffer.from(prefix, "hex"), Buffer.from(this.keys[name], "hex")]), format: "der", type: "pkcs8" });
+  }
+  publicKey(name, algorithm) {
+    return createPublicKey(this.privateKey(name, algorithm)).export({ format: "der", type: "spki" }).subarray(-32).toString("base64url");
+  }
+  signature(name, domain, canonical) {
+    return sign(null, Buffer.from("ws-remote-account-v1/" + domain + "\n" + canonical), this.privateKey(name, "ed25519")).toString("base64url");
   }
   check(step, got) {
     if ("expect" in step) matchSubset(step.expect, got);
@@ -389,7 +433,8 @@ export class VectorRunner {
           for (const ctx of this.h.contexts.values()) {
             const devices = ctx.getWebSockets().filter(ws => ws.deserializeAttachment()?.role === "device");
             active += devices.length;
-            assert.equal(ctx.storage.alarm !== null, devices.length > 0 || ctx.runtime().store.nextPairExpiry() !== null, "device or pair maintenance alarm");
+            assert.equal(ctx.storage.alarm !== null, devices.length > 0 || ctx.runtime().store.nextPairExpiry() !== null ||
+              ctx.runtime().store.meshExpiry() !== Infinity, "device, pair or mesh maintenance alarm");
           }
           assert.equal(active, step.active_devices);
           break;
@@ -402,4 +447,13 @@ export class VectorRunner {
       }
     }
   }
+}
+
+const digest = value => createHash("sha256").update(value).digest("hex");
+function canonicalRecord(record) {
+  const fields = record.type === "cert"
+    ? ["v", "type", "account_id", "kind", "subject_id", "label", "x25519_pub", "ed25519_pub", "approver", "token_hash", "issuer"]
+    : record.type === "mesh_pause" ? ["v", "type", "account_id", "pause_seq", "paused", "issuer"]
+    : ["v", "type", "account_id", "subject_ed25519_pub", "mode", "since_log_seq", "since_hash", "issuer"];
+  return JSON.stringify(Object.fromEntries(fields.map(key => [key, record[key]])));
 }

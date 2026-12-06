@@ -813,7 +813,8 @@ func cmdShimArgv(shim, text string, exists func(string) bool) (string, []string,
 	script := filepath.Join(dir, filepath.FromSlash(strings.ReplaceAll(m[1], `\`, "/")))
 	node := filepath.Join(dir, "node.exe")
 	if !exists(node) {
-		path, err := lookPath("node")
+		resolved, err := harnessBinaryResolver.ResolveNode(nil)
+		path := resolved.Path
 		if err != nil {
 			return "", nil, fmt.Errorf("%s runs node, which is not beside it or on PATH: %w", shim, err)
 		}

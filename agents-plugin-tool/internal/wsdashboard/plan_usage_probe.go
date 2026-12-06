@@ -2,15 +2,18 @@ package wsdashboard
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -157,20 +160,85 @@ func (s *planUsageStore) query(ctx context.Context, force bool) {
 		}
 	} else {
 		s.gpt = entry
-		now := time.Now().UnixMilli()
-		var shared, codex5h []planUsageSample
-		for _, sample := range usageSamplesWithSlot(entry, slotID) {
-			if s.harnesses.separateFiveHour(sample.Harness) && sample.Kind == wslive.LimitFiveHour {
-				codex5h = append(codex5h, sample)
-			} else {
-				shared = append(shared, sample)
-			}
-		}
-		s.appendHistoryLocked(shared, now)
-		s.appendHistoryFileLocked(&s.codexHist, codexFiveHourHistorySpec, codex5h, now)
+		s.recordCodexSamplesLocked(entry, slotID, time.Now().UnixMilli())
 	}
 	s.saveLocked()
 	s.lastQuery = time.Now()
+}
+
+func (s *planUsageStore) recordCodexSamplesLocked(entry planUsageEntry, slotID string, now int64) {
+	var shared, codex5h []planUsageSample
+	for _, sample := range usageSamplesWithSlot(entry, slotID) {
+		if s.harnesses.separateFiveHour(sample.Harness) && sample.Kind == wslive.LimitFiveHour {
+			codex5h = append(codex5h, sample)
+		} else {
+			shared = append(shared, sample)
+		}
+	}
+	s.appendHistoryLocked(shared, now)
+	s.appendHistoryFileLocked(&s.codexHist, codexFiveHourHistorySpec, codex5h, now)
+}
+
+// reprobeCodexSlotBypassDebounce immediately probes usage for slotID's home,
+// bypassing the 5-second forced debounce, and updates either the active gpt
+// snapshot or the inactive slot's preview snapshot.
+func (s *planUsageStore) reprobeCodexSlotBypassDebounce(ctx context.Context, slotID string) bool {
+	if s == nil {
+		return false
+	}
+	s.queryMu.Lock()
+	defer s.queryMu.Unlock()
+	s.mu.Lock()
+	_, configDir, err := s.resolveCodexSlotHome(slotID)
+	creds, authErr := s.loadCodexAuthCredentials(configDir)
+	generation := s.detectGeneration
+	closed := s.closed
+	s.mu.Unlock()
+	if closed || err != nil || authErr != "" {
+		return false
+	}
+
+	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	entry, err := s.queryCodexWithCredentials(probeCtx, creds)
+	if err != nil {
+		return false
+	}
+
+	var regActive string
+	if s.accountSlots != nil {
+		regActive = s.accountSlots.ActiveSlot("codex").ID
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Slot invalidation and publication share mu: an old response must never
+	// resurrect a removed preview or append samples for its replacement.
+	_, currentDir, slotErr := s.resolveCodexSlotHome(slotID)
+	currentCreds, currentAuthErr := s.loadCodexAuthCredentials(currentDir)
+	if s.closed || generation != s.detectGeneration || slotErr != nil ||
+		currentDir != configDir || currentAuthErr != "" || currentCreds.MatchToken != creds.MatchToken {
+		return false
+	}
+	activeSlot := s.gptSlotID
+	if activeSlot == "" {
+		if regActive != "" {
+			activeSlot = regActive
+		} else {
+			activeSlot = wscred.DefaultAccountSlotID
+		}
+	}
+	now := s.nowTime().UnixMilli()
+	if slotID == activeSlot {
+		s.gpt = entry
+		s.detected = usageDetectMemo{}
+		s.recordCodexSamplesLocked(entry, slotID, now)
+		s.saveLocked()
+		s.lastQuery = time.Now()
+	} else {
+		s.stashSlotSnapshotLocked(slotKey{harness: "codex", slotID: slotID}, entry)
+		s.recordCodexSamplesLocked(entry, slotID, now)
+	}
+	return true
 }
 
 type codexUsageWindow struct {
@@ -218,7 +286,17 @@ func codexUsageEntry(limits codexUsageLimits, source string) (planUsageEntry, er
 	return e, nil
 }
 
-func (s *planUsageStore) queryCodex(ctx context.Context) (planUsageEntry, error) {
+type codexAuthCredentials struct {
+	AccessToken string
+	AccountID   string
+	MatchToken  string
+	ConfigDir   string
+}
+
+func (s *planUsageStore) loadCodexAuthCredentials(configDir string) (codexAuthCredentials, string) {
+	if strings.TrimSpace(configDir) == "" {
+		return codexAuthCredentials{}, "auth_missing"
+	}
 	// File selection stays narrower than the CLI's full auth resolver. Never
 	// borrow an API key, refresh/login, or switch providers after selection.
 	var auth struct {
@@ -229,26 +307,61 @@ func (s *planUsageStore) queryCodex(ctx context.Context) (planUsageEntry, error)
 			Account string `json:"account_id"`
 		} `json:"tokens"`
 	}
-	if !readUsageJSON(filepath.Join(s.configHome("CODEX_HOME", ".codex"), "auth.json"), &auth) ||
-		(auth.Mode != "chatgpt" && auth.Mode != "") ||
-		(auth.Mode == "" && len(auth.APIKey) > 0 && string(auth.APIKey) != "null") ||
-		strings.TrimSpace(auth.Tokens.Access) == "" ||
-		!validUsageHeaderValue("Bearer "+auth.Tokens.Access) ||
-		!validUsageHeaderValue(auth.Tokens.Account) || expiredUsageAccess(auth.Tokens.Access) {
-		return planUsageEntry{}, errPlanUsage
+	if !readUsageJSON(filepath.Join(configDir, "auth.json"), &auth) {
+		return codexAuthCredentials{}, "auth_missing"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.usageURL, nil)
-	if err != nil {
-		return planUsageEntry{}, errPlanUsage
+	if auth.Mode != "chatgpt" && auth.Mode != "" {
+		return codexAuthCredentials{}, "api_key_mode"
 	}
-	req.Header.Set("Authorization", "Bearer "+auth.Tokens.Access)
-	if auth.Tokens.Account != "" {
-		req.Header.Set("ChatGPT-Account-Id", auth.Tokens.Account)
+	if auth.Mode == "" && len(auth.APIKey) > 0 && string(auth.APIKey) != "null" {
+		return codexAuthCredentials{}, "api_key_mode"
+	}
+	if strings.TrimSpace(auth.Tokens.Access) == "" {
+		return codexAuthCredentials{}, "auth_missing"
+	}
+	if !validUsageHeaderValue("Bearer "+auth.Tokens.Access) || !validUsageHeaderValue(auth.Tokens.Account) {
+		return codexAuthCredentials{}, "unavailable"
+	}
+	if expiredUsageAccess(auth.Tokens.Access) {
+		return codexAuthCredentials{}, "auth_expired"
+	}
+	return codexAuthCredentials{
+		AccessToken: auth.Tokens.Access,
+		AccountID:   auth.Tokens.Account,
+		MatchToken:  codexCredentialIdentity(auth.Tokens.Account, auth.Tokens.Access),
+		ConfigDir:   configDir,
+	}, ""
+}
+
+func setCodexOAuthHeaders(req *http.Request, creds codexAuthCredentials) {
+	req.Header.Set("Authorization", "Bearer "+creds.AccessToken)
+	if creds.AccountID != "" {
+		req.Header.Set("ChatGPT-Account-Id", creds.AccountID)
 	}
 	req.Header.Set("User-Agent", "ws-dashboard")
 	// Retained name check: the provider's usage endpoint headers
 	// (TestPlanUsageCodexRESTWindows).
 	req.Header.Set("originator", "codex_cli_rs")
+}
+
+func (s *planUsageStore) queryCodex(ctx context.Context) (planUsageEntry, error) {
+	return s.queryCodexForDir(ctx, s.configHome("CODEX_HOME", ".codex"))
+}
+
+func (s *planUsageStore) queryCodexForDir(ctx context.Context, configDir string) (planUsageEntry, error) {
+	creds, errCode := s.loadCodexAuthCredentials(configDir)
+	if errCode != "" {
+		return planUsageEntry{}, errPlanUsage
+	}
+	return s.queryCodexWithCredentials(ctx, creds)
+}
+
+func (s *planUsageStore) queryCodexWithCredentials(ctx context.Context, creds codexAuthCredentials) (planUsageEntry, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.usageURL, nil)
+	if err != nil {
+		return planUsageEntry{}, errPlanUsage
+	}
+	setCodexOAuthHeaders(req, creds)
 	body, err := s.readUsageResponse(req)
 	if err != nil {
 		return planUsageEntry{}, err
@@ -329,4 +442,13 @@ func (s *planUsageStore) readUsageResponse(req *http.Request) (usageHTTPResponse
 		return usageHTTPResponse{}, errPlanUsage
 	}
 	return body, nil
+}
+
+// Without an upstream account ID, bind RAM-only reset state to the credential
+// bytes. This fingerprint is never serialized or used as a credential.
+func codexCredentialIdentity(account, access string) string {
+	if account != "" {
+		return wscred.AccountMatchToken(account)
+	}
+	return fmt.Sprintf("credential:%x", sha256.Sum256([]byte(access)))
 }

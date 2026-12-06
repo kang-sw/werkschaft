@@ -14,7 +14,7 @@
     if (response.status === 204) return;
     const result = await response.json().catch(() => ({}));
     if (response.ok) return result;
-    throw Object.assign(new Error(), {code: result.error});
+    throw Object.assign(new Error(result.message || ""), {code: result.error, detail: result.message || ""});
   }
 
   function createHelpers({el, button, append, svgIcon, t}) {
@@ -149,7 +149,10 @@
         login_in_progress: "js.settings.account.pi_login_in_progress",
         invalid_provider: "js.settings.account.pi_invalid_provider",
         unmanaged_slot_unsupported: "js.settings.account.slot_unmanaged_unsupported",
-        sign_in_in_progress: "js.settings.account.slot_sign_in_in_progress"
+        sign_in_in_progress: "js.settings.account.slot_sign_in_in_progress",
+        binary_path_invalid: "js.settings.account.binary_err_invalid",
+        harness_binary_unsupported: "js.settings.account.binary_err_unsupported",
+        binary_config_failed: "js.settings.account.binary_err_config_failed"
       };
       return t(Object.hasOwn(errors, code) ? errors[code] : fallback);
     }

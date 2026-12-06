@@ -11,5 +11,13 @@ class_name = "RemoteRelayDO"
 tag = "v1"
 new_sqlite_classes = ["RemoteRelayDO"]
 
+[[durable_objects.bindings]]
+name = "ACCOUNT_DIR"
+class_name = "AccountDirectoryDO"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["AccountDirectoryDO"]
+
 [observability]
 enabled = false

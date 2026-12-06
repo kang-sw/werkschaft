@@ -1,4 +1,7 @@
+import { watchAccountDiscovery } from "./account-runtime.ts";
 import { RemoteRelayHostAdapter } from "./adapters.ts";
+import { createAccountApprover } from "./ui-account-approver.ts";
+import { createMeshNotices } from "./ui-mesh-controls.ts";
 import { createChat, createConversationList } from "./ui-chat.ts";
 import { createDirectory } from "./ui-directory.ts";
 import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
@@ -49,6 +52,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const gaps = new Map<string, number>();
   const notice = el(doc, "div", "rc-toast"); notice.hidden = true; notice.setAttribute("role", "status");
   const noticeText = el(doc, "span"); notice.append(noticeText, iconButton(doc, "close", t("닫기"), () => { notice.hidden = true; }));
+  const meshNotices = createMeshNotices({ doc, t });
   function report(cause: unknown) { if (!destroyed) { setText(noticeText, formatRemoteError(cause, t)); notice.hidden = false; } }
   function run(task: () => Promise<unknown>) { void task().catch(report); }
   function syncActive() {
@@ -210,6 +214,17 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   backupCard.append(el(doc, "p", "rc-diag", t("비밀키와 토큰은 백업에 포함되지 않습니다. 새 기기에서는 PC를 다시 페어링하세요.")),
     button(doc, t("백업/가져오기"), () => modals.backup()));
   if (capabilities.deviceKind === "pwa") nav("백업/가져오기", "backup", railBottom, () => modals.backup());
+  // Account approval lives in Settings (mobile) and behind a rail button (tablet hides Settings); both hide until an account is pinned.
+  let approver: ReturnType<typeof createAccountApprover> | undefined;
+  if (capabilities.deviceKind === "pwa") {
+    const approverCard = settingsCard(t("계정 · 서버와 기기 관리")); approverCard.hidden = true;
+    const approverRail = nav("계정 · 서버와 기기 관리", "lock", railBottom, () => {
+      const panel = createAccountApprover({ doc, t, accounts: broker.accounts, run });
+      modals.panel(t("계정 · 서버와 기기 관리"), panel.element, () => panel.destroy()); run(panel.refresh);
+    }); approverRail.hidden = true;
+    approver = createAccountApprover({ doc, t, accounts: broker.accounts, run, onAccounts: (count) => { approverCard.hidden = approverRail.hidden = !count; } });
+    approverCard.append(approver.element); run(approver.refresh);
+  }
   if (options.swRegistrationError && capabilities.deviceKind === "pwa") {
     const inline = el(doc, "div", "rc-sw-notice rc-tablet-sw-notice");
     inline.append(el(doc, "span", "", swNoticeText), iconButton(doc, "close", t("닫기"), () => { inline.hidden = true; }));
@@ -218,7 +233,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const close = button(doc, "×", () => { broker.setActiveConversation(); modals.close(); serve?.setVisible(false); options.onClose?.(); }, "rc-drawer-close");
   close.title = t("닫기"); close.setAttribute("aria-label", close.title);
   shell.append(rail, middle, chat.element); if (serve) shell.append(serve.element);
-  root.append(shell, notice); if (capabilities.closeDrawer) root.append(close);
+  root.append(shell, notice, meshNotices.element); if (capabilities.closeDrawer) root.append(close);
   element.append(root); element.dataset.remoteChatMode = mode;
   root.dataset.hasClose = element.dataset.hasClose = capabilities.closeDrawer ? "true" : "false";
   function openTab(next: typeof tab, resetPane = true) {
@@ -234,6 +249,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       serve.element.hidden = serve.sidebarElement.hidden = tab !== "serve"; serve.setVisible(visible && tab === "serve");
       if (changed && tab === "serve") run(serve.refresh);
     }
+    if (changed && tab === "settings" && approver) run(approver.refresh);
     navButtons.forEach((btn, key) => btn.setAttribute("aria-pressed", String(key === tab)));
     mobileNav.forEach((btn, key) => btn.setAttribute("aria-pressed", String(key === tab)));
     syncActive();
@@ -286,6 +302,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   }
   const stop = broker.subscribe((change) => {
     if (change.type === "message") messages.set(change.message.event_id, change.message);
+    if (change.type === "mesh_notice") meshNotices.show(change.notice);
     if (change.type === "unread") options.onUnreadChange?.(change.total);
     if (change.type === "directory" && change.hostId === options.localAdapter?.hostId) options.onLocalDirectoryChange?.(change.contacts.filter((c) => c.host_id === change.hostId));
     if (change.type === "adapter" && change.event.type === "gap_detected") {
@@ -299,11 +316,14 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       run(async () => { if (await options.pushController!.isEnabled()) await options.pushController!.sync?.(); });
     }
     if (change.type === "host" && change.host.last_seq === 0) gaps.delete(change.host.host_id);
+    // The first account host reveals the approver entry points without a reload.
+    if (change.type === "host" && change.host.account_id && approver && !approver.count()) run(approver.refresh);
     if (change.type === "reload") run(() => loadMessages(true));
     if (change.type === "error") report(change.error);
     if (change.type === "adapter" && change.event.type === "error") report(change.event.message ?? change.event.code);
     queueRender();
   });
+  const stopAccounts = watchAccountDiscovery(broker, doc, report);
   const listeners = new AbortController(); const signal = listeners.signal;
   function setRailDragState(payload: DragPayload | null) {
     drag = capabilities.railDragDrop && payload ? parseDragPayload(JSON.stringify(payload)) : null; dragging = !!drag;
@@ -378,8 +398,8 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       if (viewportFrame !== undefined) doc.defaultView?.cancelAnimationFrame(viewportFrame);
       doc.defaultView?.removeEventListener?.("popstate", popstate);
       chat.destroy();
-      stop(); listeners.abort(); media?.removeEventListener("change", onResize);
-      modals.close(); serve?.destroy(); broker.setActiveConversation(); root.remove();
+      stopAccounts(); stop(); listeners.abort(); media?.removeEventListener("change", onResize);
+      modals.close(); serve?.destroy(); approver?.destroy(); broker.setActiveConversation(); root.remove();
       delete element.dataset.remoteChatMode; delete element.dataset.remoteChatLayout; delete element.dataset.hasClose;
     },
   };

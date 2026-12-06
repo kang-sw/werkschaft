@@ -1,3 +1,4 @@
+import type { FrameSource } from "./playback.ts";
 import { add, clamp, lerp, mixVec, rotate, scale, sub } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
 import { isHumanoidBone } from "./validate.ts";
@@ -42,6 +43,10 @@ export type ValueProgram = {
 };
 
 export interface ValueFrame {
+  timelineKey?: object;
+  timelineReplay?(total: number, inputs: ValueInputs): FrameSource[];
+  timelineRate?: number;
+  timelineOffset?: number;
   total: number;
   scrub: boolean;
   inputs: ValueInputs;

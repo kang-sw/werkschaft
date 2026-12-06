@@ -1139,6 +1139,7 @@ var WsJank = (function () {
     scrim.hidden = true;
 
     var dialog = el(doc, "div", "d-jank-modal");
+    dialog.hidden = true;
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");
     dialog.setAttribute("aria-labelledby", "d-jank-title");
@@ -1412,13 +1413,17 @@ var WsJank = (function () {
     if (!m) return;
     modalOpen = true;
     m.scrim.hidden = false;
+    m.dialog.hidden = false;
     renderModal();
     if (typeof m.dialog.focus === "function") m.dialog.focus();
   }
 
   function closeModal() {
     modalOpen = false;
-    if (modalEls) modalEls.scrim.hidden = true;
+    if (modalEls) {
+      modalEls.scrim.hidden = true;
+      modalEls.dialog.hidden = true;
+    }
     if (prevFocus && prevFocus.isConnected !== false && typeof prevFocus.focus === "function") {
       try { prevFocus.focus(); } catch (x) {}
     }

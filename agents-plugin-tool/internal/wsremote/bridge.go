@@ -37,6 +37,8 @@ type BridgeOptions struct {
 	RetryInitial  time.Duration
 	RetryMax      time.Duration
 	AckTimeout    time.Duration
+	MeshNotice    func(string, string) error
+	MeshNotices   MeshNoticeSink
 }
 
 type ServeStatusView struct {
@@ -105,9 +107,12 @@ type Bridge struct {
 	opts                           BridgeOptions
 	local                          *LocalDirectTransport
 	remote                         RemoteTransport
+	migration                      bridgeMigration
 	relay                          *RelayHTTPClient
 	pairing                        *PairingManager
 	deploy                         *CFDeployRunner
+	account                        *AccountManager
+	mesh                           *MeshEngine
 	ctx                            context.Context
 	cancel                         context.CancelFunc
 	done                           chan struct{}
@@ -184,6 +189,10 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 		return b.call(ctx, func() error { return b.resetRemote(c) })
 	}
 	b.deploy = NewCFDeployRunner(cf)
+	if err := b.initAccount(); err != nil {
+		return nil, err
+	}
+	b.initMesh()
 	return b, nil
 }
 
@@ -219,6 +228,13 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.workers.Add(1)
 	go b.pushWorker()
 	go b.run()
+	b.workers.Add(1)
+	go func() { defer b.workers.Done(); b.account.Run(b.ctx) }()
+	if b.mesh != nil {
+		b.mesh.started.Store(true)
+		b.workers.Add(1)
+		go func() { defer b.workers.Done(); b.mesh.run(b.ctx) }()
+	}
 	return nil
 }
 
@@ -316,9 +332,10 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 	if relay != nil {
 		b.pairing = NewPairingManager(b.opts.Store, relay)
 		b.pairing.warn = b.warn
+		b.pairing.account = b.account
 	}
 	b.mu.Unlock()
-	return nil
+	return b.resetLegacyRemote()
 }
 
 func bridgeNonzeroTime(at, fallback time.Time) time.Time {
@@ -342,6 +359,7 @@ func bridgeWatermarkKey(c ServeConfig) string {
 func (b *Bridge) run() {
 	defer close(b.done)
 	defer func() {
+		b.closeLegacyRemote()
 		if b.remote != nil {
 			_ = b.remote.Close()
 		}
@@ -370,13 +388,20 @@ func (b *Bridge) run() {
 			b.localEvent(ev)
 		case ev, ok := <-frames:
 			if ok {
-				b.remoteEvent(ev)
+				b.accountRemoteEvent(ev)
 			} else {
 				b.mu.Lock()
 				b.remote = nil
 				b.online = map[string]bool{}
 				b.mu.Unlock()
 				b.flights = map[string]bridgeFlight{}
+				b.restoreLegacyOnline()
+			}
+		case ev, ok := <-b.legacyFrames():
+			if ok {
+				b.legacyRemoteEvent(ev)
+			} else {
+				b.closeLegacyRemote()
 			}
 		case <-outbox:
 		case <-b.wake:
@@ -392,6 +417,7 @@ func (b *Bridge) run() {
 			}
 		}
 		b.processInbound()
+		b.processLegacyInbound()
 		b.drain()
 		b.flushPush()
 	}
@@ -412,7 +438,12 @@ func signalBridge(ch chan struct{}) {
 
 func (b *Bridge) LocalTransport() *LocalDirectTransport { return b.local }
 func (b *Bridge) NotifyLocalAttached()                  { signalBridge(b.localWake) }
-func (b *Bridge) NotifyDirectoryChanged()               { signalBridge(b.directoryWake) }
+func (b *Bridge) NotifyDirectoryChanged() {
+	signalBridge(b.directoryWake)
+	if b.mesh != nil {
+		signalBridge(b.mesh.wake)
+	}
+}
 func (b *Bridge) NotifyTurnState(replyID, turnState string) {
 	if turnState != "busy" && turnState != "idle" && turnState != "stopped" {
 		return
@@ -569,7 +600,8 @@ func (b *Bridge) sendEphemeral(d PairedDevice, raw []byte) error {
 	return b.sendEncrypted(d, id, raw)
 }
 func (b *Bridge) sendEncrypted(d PairedDevice, id string, raw []byte) error {
-	if b.remote == nil {
+	remote := b.transportForSlot(d.SlotID)
+	if remote == nil {
 		return errors.New("wsremote: remote transport unavailable")
 	}
 	h := b.opts.Store.HostIdentity()
@@ -581,7 +613,7 @@ func (b *Bridge) sendEncrypted(d PairedDevice, id string, raw []byte) error {
 	if err != nil {
 		return err
 	}
-	return b.remote.Send(b.ctx, TransportEnvelope{Kind: TransportSendEnvelope, SlotID: d.SlotID, EnvelopeID: id, Ciphertext: ct})
+	return remote.Send(b.ctx, TransportEnvelope{Kind: TransportSendEnvelope, SlotID: d.SlotID, EnvelopeID: id, Ciphertext: ct})
 }
 
 func (b *Bridge) remoteEvent(ev TransportEvent) {
@@ -866,7 +898,7 @@ func (b *Bridge) drain() {
 			b.localSent[row.Seq] = true
 		}
 	}
-	if b.remote == nil || b.remote.Status().State != ConnConnected {
+	if !b.anyRemoteConnected() {
 		return
 	}
 	for _, d := range b.opts.Store.ListDevices() {
@@ -1045,6 +1077,9 @@ func relayOrigin(raw string) string {
 	return u.Scheme + "://" + host + ":" + port
 }
 func (b *Bridge) UpdateServeConfig(ctx context.Context, u ServeConfigUpdate) (ServeStatusView, error) {
+	if err := accountCredentialGuard(b.opts.Store.accountState().State); err != nil {
+		return b.ServeStatus(), err
+	}
 	release, err := b.deploy.TryBeginOperation()
 	if err != nil {
 		return b.ServeStatus(), err
@@ -1083,6 +1118,9 @@ func (b *Bridge) CheckServeHealth(ctx context.Context, relayURL, hostToken strin
 	return CheckRelayHealth(ctx, b.opts.HTTPClient, relayURL, b.opts.Store.HostIdentity().HostID, hostToken)
 }
 func (b *Bridge) StartCFDeploy(accountID string) (CFDeployStatus, error) {
+	if err := accountCredentialGuard(b.opts.Store.accountState().State); err != nil {
+		return CFDeployStatus{}, err
+	}
 	b.mu.RLock()
 	ready := b.started && !b.closed
 	b.mu.RUnlock()
@@ -1116,12 +1154,15 @@ func (b *Bridge) DisconnectRemote(ctx context.Context) (ServeStatusView, error) 
 	return b.ServeStatus(), err
 }
 
-func (b *Bridge) TeardownCFWorker(ctx context.Context, accountID string) (ServeStatusView, error) {
+func (b *Bridge) TeardownCFWorker(ctx context.Context, accountID string, force ...bool) (ServeStatusView, error) {
 	b.mu.RLock()
 	ready := b.started && !b.closed
 	b.mu.RUnlock()
 	if !ready {
 		return b.ServeStatus(), errors.New("wsremote: bridge is not started")
+	}
+	if state := b.account.Status().State; state == "member" || state == "enrolling" {
+		return b.leaveSharedCF(ctx, len(force) > 0 && force[0])
 	}
 	err := b.deploy.Teardown(ctx, accountID, func(cbCtx context.Context) error {
 		return b.call(cbCtx, func() error {
@@ -1164,14 +1205,17 @@ func (b *Bridge) TeardownCFWorker(ctx context.Context, accountID string) (ServeS
 
 func (b *Bridge) CFDeployStatus() CFDeployStatus { return b.deploy.Status() }
 func (b *Bridge) CancelCFDeploy() bool           { return b.deploy.Cancel() }
-func (b *Bridge) CreatePairing(ctx context.Context) (PairingCreateResult, error) {
+func (b *Bridge) CreatePairing(ctx context.Context, options ...PairingCreateOptions) (PairingCreateResult, error) {
 	var result PairingCreateResult
+	if _, _, err := (&PairingManager{account: b.account}).choosePairingScope(options); err != nil {
+		return result, err
+	}
 	err := b.call(ctx, func() error {
 		if b.pairing == nil {
-			return errors.New("wsremote: relay is not configured")
+			return &APIError{StatusCode: 409, Code: "relay_not_configured"}
 		}
 		var err error
-		result, err = b.pairing.Create(ctx)
+		result, err = b.pairing.Create(ctx, options...)
 		return err
 	})
 	return result, err
@@ -1207,32 +1251,7 @@ func (b *Bridge) RevokeDevice(ctx context.Context, deviceID string) error {
 				return err
 			}
 		}
-		if err := b.opts.Mailbox.RevokeClient(deviceID); err != nil {
-			return err
-		}
-		rows, err := b.opts.Mailbox.ListPendingOutbox(deviceID, 0)
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			if err := b.opts.Mailbox.AckOutbox(row.Seq); err != nil {
-				return err
-			}
-			delete(b.retries, row.Seq)
-			delete(b.pushed, row.Seq)
-		}
-		if err := b.opts.Store.DeleteDevice(deviceID); err != nil {
-			return err
-		}
-		b.mu.Lock()
-		delete(b.online, d.SlotID)
-		b.mu.Unlock()
-		for key, flight := range b.flights {
-			if flight.row.ClientID == deviceID {
-				delete(b.flights, key)
-			}
-		}
-		return nil
+		return b.deletePairedDevice(d)
 	})
 }
 
