@@ -42,6 +42,7 @@ export type Channel = (Pose | IKTarget | PropTarget | EyeTarget
 export interface CaptureInputs {
   captureEffector?(effector: Effector, cueTime: number): Transform | undefined;
   captureProp?(name: string, cueTime: number): Transform | undefined;
+  capturePropRest?(name: string, cueTime: number): Transform | null | undefined;
   camera?(): Vec3 | undefined;
 }
 
@@ -50,6 +51,7 @@ export interface TrackMemory {
   last?: Channel;
   from?: Channel;
   pin?: Transform;
+  propRest?: Transform;
 }
 
 export interface TrackSample {
@@ -175,7 +177,8 @@ function evaluate(
         const point = vector(placement.point, frame);
         if (point) transform = { position: point, rotation: IDENTITY };
       } else {
-        transform = memory.from?.kind === "prop" ? memory.from.transform : host.captureProp?.(cue.name, time);
+        transform = memory.from?.kind === "prop" ? memory.from.transform
+          : (memory.propRest ??= host.capturePropRest?.(cue.name, time) ?? host.captureProp?.(cue.name, time));
       }
       if (!transform) return undefined;
       const position = shift(transform.position, cue, frame, transform.rotation);
@@ -291,6 +294,7 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: 
     }
     memory.cue = cue;
     memory.pin = undefined;
+    memory.propRest = undefined;
   }
   const u = track.fraction >= 1 ? 1 : ease(track.fraction, cue.ease);
   let next: Channel | undefined;
