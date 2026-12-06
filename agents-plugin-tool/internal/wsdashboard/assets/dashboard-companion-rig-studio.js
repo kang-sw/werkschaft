@@ -19,6 +19,19 @@
   const BROADCAST_CHANNEL = "ws-companion-packs";
   const boot = window.WsRigStudioBoot || {};
 
+  const selectionStorageKey = "ws.rig-studio.last-selection.v1";
+  function readSelection() {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(selectionStorageKey));
+      return saved && typeof saved === "object" ? saved : {};
+    } catch (_) { return {}; }
+  }
+  function rememberSelection(clipKey = "") {
+    try {
+      window.localStorage.setItem(selectionStorageKey, JSON.stringify({ packId: state.packInfo.id, clipKey }));
+    } catch (_) {}
+  }
+
   function tr(key, ...args) {
     if (typeof window.wsT === "function") return window.wsT(key, ...args);
     let out = key;
@@ -256,6 +269,7 @@
   const S = C._rigStudio = C._rigStudio || {};
   Object.assign(S, {
     state,
+    rememberSelection,
     ui,
     tr,
     el,
@@ -712,8 +726,9 @@
       const vrmPacks = state.packs.filter(p => p.renderer === "vrm" && !p.builtin);
       const searchStr = typeof location !== "undefined" && typeof location.search === "string" ? location.search : "";
       const urlPack = requestedId || boot.packId || new URLSearchParams(searchStr).get("pack") || "";
+      const remembered = readSelection();
       let chosen = urlPack ? state.packs.find(p => p.id === urlPack) : null;
-      if (!chosen && !urlPack) chosen = vrmPacks.find(p => p.id === state.activePackId) || vrmPacks[0] || null;
+      if (!chosen && !urlPack) chosen = vrmPacks.find(p => p.id === remembered.packId) || vrmPacks.find(p => p.id === state.activePackId) || vrmPacks[0] || null;
       if (!chosen) {
         if (ui.vpLoading) ui.vpLoading.hidden = true;
         showErrorScreen(tr("js.companion.rig_studio.error_title"),
@@ -731,6 +746,7 @@
 
       hideErrorScreen();
       state.packInfo = chosen;
+      rememberSelection();
       state.rev = chosen.rev || "";
       state.revEpoch = (state.revEpoch || 0) + 1;
       state.items.clear();
@@ -794,7 +810,21 @@
         if (gen !== bootGen) return;
       }
       S.stage = stage;
-      if (firstKey) await selectClip(firstKey);
+      const explicitClip = new URLSearchParams(searchStr).get("clip") || "";
+      const savedClip = remembered.packId === chosen.id && typeof remembered.clipKey === "string" ? remembered.clipKey : "";
+      let key = explicitClip || savedClip;
+      if (!state.items.has(key) && boot.stdRefs?.includes(key) && C.clipV2?.open) {
+        try {
+          const asset = await C.clipV2.open({ id: chosen.id, rev: state.rev, manifest: state.manifest }, key);
+          if (gen !== bootGen) return;
+          state.items.set(key, { key, kind: "clip-v2", clip: asset.document, v2Asset: asset, stdRef: key, readOnly: true });
+        } catch (err) {
+          if (explicitClip) throw err;
+        }
+      }
+      if (gen !== bootGen) return;
+      if (!state.items.has(key)) key = firstKey;
+      if (key) await selectClip(key);
       else { renderRail(); renderTimeline(); syncTopBar(); }
     } catch (err) {
       if (gen !== bootGen) return;

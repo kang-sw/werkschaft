@@ -295,6 +295,7 @@
     async function selectClip(key, opts) {
       const item = state.items.get(key);
       if (!item) return;
+      let loaded = true;
       const gen = ++selectGen;
       try { selectAbort?.abort?.(); } catch (_) {}
       selectAbort = typeof AbortController === "function" ? new AbortController() : null;
@@ -326,6 +327,7 @@
           history.recordSavedItem(item);
         } catch (err) {
           if (gen !== selectGen || err?.name === "AbortError") return;
+          loaded = false;
           showBanner(tr("js.companion.rig_studio.err.load_clip", key), { error: true });
         }
       } else if (item.kind === "clip" && !item.clip && item.saved && state.packInfo && C.fetchPackClip) {
@@ -346,6 +348,7 @@
             item.clip = undefined;
             item.v2Asset = null;
             item.readOnly = true;
+            loaded = false;
             showBanner(tr("js.companion.rig_studio.err.load_clip", key), { error: true });
           } else if (fetched?.json) {
             item.clip = fetched.json;
@@ -353,6 +356,7 @@
           }
         } catch (err) {
           if (gen !== selectGen) return;
+          loaded = false;
           showBanner(tr("js.companion.rig_studio.err.load_clip", key), { error: true });
         }
       } else if (item.kind === "vrma" && state.packInfo && S.stage?.loadVrmaBuffer) {
@@ -374,6 +378,7 @@
           }
         } catch (err) {
           if (gen !== selectGen || err?.name === "AbortError") return;
+          loaded = false;
           showBanner(tr("js.companion.rig_studio.err.load_clip", item.key), { error: true });
         }
       }
@@ -384,6 +389,7 @@
       evaluateCurrentPose();
       S.author?.selection?.(opts);
       syncTopBar();
+      if (loaded) S.rememberSelection?.(key);
     }
 
     return {
