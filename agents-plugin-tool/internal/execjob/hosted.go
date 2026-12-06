@@ -701,7 +701,10 @@ func (h *Hosted) retireOld(execID, holder string) {
 
 // stopGone stops holder; one already gone counts as stopped.
 func (h *Hosted) stopGone(holder string) error {
-	if err := h.opts.Holders.Stop(holder); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	if err := h.opts.Holders.Stop(holder); err != nil &&
+		(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
+		// Only a complete census proves absence. Retain the retirement pin and
+		// domain identity when an unreadable registration may hide a live holder.
 		return err
 	}
 	return h.reapHolderLocks(holder)
