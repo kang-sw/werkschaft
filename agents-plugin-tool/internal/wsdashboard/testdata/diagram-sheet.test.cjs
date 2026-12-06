@@ -21,6 +21,7 @@ function fixture() {
     appendChild(n) { this.children.push(n); n.parentNode = this; }
     remove() { this.parentNode.children = this.parentNode.children.filter(n => n !== this); }
     addEventListener(k, fn) { this.handlers[k] = fn; }
+    closest() { return null; }
     focus() { doc.activeElement = this; }
   }
   const source = new Node('iframe');

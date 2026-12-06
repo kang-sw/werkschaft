@@ -61,7 +61,7 @@ if (bad.length) console.log(bad.join("\n"));
 	}
 	for _, want := range []string{
 		`if (e.detail !== 0 && webLink(a)) { window.WsWeb.open({ url: a.href }); return; }`,
-		`if (!a || !(previews(a) || outsideOpens(a) || webLink(a))) return;`,
+		`if (!a || !(a.getAttribute("data-wl") === "attachment" || previews(a) || outsideOpens(a) || webLink(a))) return;`,
 		`if (webLink(a) && act && act.isActive) { window.WsWeb.open({ url: a.href }); return; }`,
 	} {
 		if !strings.Contains(js, want) {

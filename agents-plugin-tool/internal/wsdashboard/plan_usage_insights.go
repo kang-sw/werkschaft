@@ -4,6 +4,8 @@ import "github.com/kang-sw/devenv/internal/wsmeta"
 
 var _ InsightsDailyUsageSource = (*planUsageStore)(nil)
 
+// Retained name check: provider daily rows project the persisted harness label
+// used by normalized telemetry (TestInsightsDailyPlanUsageRetainedOverviewAndZeroIO).
 // InsightsDailyUsage freezes the daily rows and their workspace attribution
 // under the same owner lock. Every call copies current RAM, including deltas
 // recorded since startup; neither requests nor project refresh read recovery
@@ -28,7 +30,7 @@ func (s *planUsageStore) InsightsDailyUsage() InsightsDailyUsageSnapshot {
 		// Werk emits both provider usage and normalized harness telemetry for
 		// the same response. Prefer matching provider rows, retaining historical
 		// harness-only rows when no provider row exists.
-		if normalizeTokenMatrixHarness(row.Harness) == "werk" && werkKeys[row.Key()] {
+		if werkKeys[row.Key()] {
 			continue
 		}
 		snapshot.Rows = append(snapshot.Rows, InsightsDailyUsageRow{
