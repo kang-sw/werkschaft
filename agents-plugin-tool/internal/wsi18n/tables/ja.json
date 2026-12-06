@@ -2054,7 +2054,7 @@
   "js.onboarding.unit.lines": "行",
   "js.onboarding.unit.merges": "回",
   "js.onboarding.view_in_settings": "設定で開く",
-  "js.onboarding.vrm.agents_default_hint": "自動ではハーネスの既定モデルを使用します。エージェント設定でティアの上書きを定義できます。",
+  "js.onboarding.vrm.agents_default_hint": "自動ではハーネスの既定モデルを使用します。ティア設定で上書きを指定してください。",
   "js.onboarding.vrm.avatar_active": "アバター段階が有効",
   "js.onboarding.vrm.avatar_note": "アバター段階を選びました。下で公式キャストか .vrm ファイルを選ぶとステップ 2 が完了します。",
   "js.onboarding.vrm.avatar_optional": "任意 (アバター段階で開きます)",

@@ -406,7 +406,7 @@ test("missing bindings remain selectable with unavailable and fallback readbacks
   noBrainOrSoul(p);
 });
 
-test("auto-only default-model guidance follows role availability and links Agents settings", async () => {
+test("auto-only default-model guidance follows role availability and links Tiers settings", async () => {
   for (const available of [true, false]) {
     const p = agentPage({ data: agentData({ work: resolution({ available, model: "", fallback_reason: available ? "" : "not authenticated" }), options: [{ value: "auto", kind: "auto" }] }) });
     await flush();
@@ -415,7 +415,7 @@ test("auto-only default-model guidance follows role availability and links Agent
     if (available) {
       assert.match(readback(p).text(), /claude · js.settings.companion.agents.default_model/);
       q(p, "[data-onboarding-agent-settings]").click();
-      assert.equal(p.opened(), "/settings?section=agents");
+      assert.equal(p.opened(), "/settings?section=tiers");
     } else {
       assert.equal(readback(p).classList.contains("fail"), true);
       assert.match(q(p, "[data-companion-agent-fallback]").text(), /not authenticated/);

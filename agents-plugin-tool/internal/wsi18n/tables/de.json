@@ -2054,7 +2054,7 @@
   "js.onboarding.unit.lines": "Zeilen",
   "js.onboarding.unit.merges": "Merges",
   "js.onboarding.view_in_settings": "In Einstellungen öffnen",
-  "js.onboarding.vrm.agents_default_hint": "Auto nutzt das Standardmodell des Harness. Tier-Überschreibungen lassen sich in den Agenten-Einstellungen festlegen.",
+  "js.onboarding.vrm.agents_default_hint": "Automatisch verwendet das Standardmodell des Harness. Lege Überschreibungen unter Leistungsstufen fest.",
   "js.onboarding.vrm.avatar_active": "Avatar-Stufe aktiv",
   "js.onboarding.vrm.avatar_note": "Avatar-Stufe gewählt. Wähle unten die offizielle Besetzung oder eine .vrm-Datei, um Schritt 2 abzuschließen.",
   "js.onboarding.vrm.avatar_optional": "Optional (öffnet sich auf der Avatar-Stufe)",

@@ -613,7 +613,7 @@ var wsSettingsChoiceLabels = {
     activeSection = name;
     view.classList.toggle("appearance-active", name === "appearance");
     window.WsShell.settingsSelect(selection, name, send);
-    if (name !== "agents") focusedTierProvider = "";
+    if (name !== "tiers") focusedTierProvider = "";
     view.querySelectorAll("[data-settings-section]").forEach(function (item) {
       item.setAttribute("aria-current", String(item.dataset.settingsSection === name));
     });
@@ -850,7 +850,7 @@ var wsSettingsChoiceLabels = {
     if (activeSection === "workflow" && scope === "global") content.append(window.WsSettingsNav.syncCard(moduleCtx));
     content.append(heading);
     if (activeSection === "appearance") return;
-    if (activeSection === "agents" && account) content.append(append(el("p", "info-note account-tier-note"),
+    if (activeSection === "tiers" && account) content.append(append(el("p", "info-note account-tier-note"),
       tr("js.settings.account.tiers_note"), " ", accountLink("js.settings.account.manage", function () { selectSection("account"); })));
     if (activeSection === "tier_routing") {
       var aliasesBanner = tierMatrix.tierAliasesBanner();

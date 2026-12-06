@@ -2054,7 +2054,7 @@
   "js.onboarding.unit.lines": "righe",
   "js.onboarding.unit.merges": "merge",
   "js.onboarding.view_in_settings": "Apri in Impostazioni",
-  "js.onboarding.vrm.agents_default_hint": "Auto usa il modello predefinito dell’harness. Definisci le sostituzioni dei livelli nelle impostazioni Agenti.",
+  "js.onboarding.vrm.agents_default_hint": "Auto usa il modello predefinito del harness. Definisci le personalizzazioni nelle impostazioni Livelli.",
   "js.onboarding.vrm.avatar_active": "Livello Avatar attivo",
   "js.onboarding.vrm.avatar_note": "Livello Avatar scelto. Scegli il cast ufficiale o un file .vrm qui sotto per completare il passo 2.",
   "js.onboarding.vrm.avatar_optional": "Facoltativo (si apre al livello Avatar)",

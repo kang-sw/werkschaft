@@ -2054,7 +2054,7 @@
   "js.onboarding.unit.lines": "行",
   "js.onboarding.unit.merges": "次合并",
   "js.onboarding.view_in_settings": "在设置中打开",
-  "js.onboarding.vrm.agents_default_hint": "自动模式使用运行器的默认模型。可在智能体设置中配置层级覆盖。",
+  "js.onboarding.vrm.agents_default_hint": "自动使用运行环境的默认模型。请在“层级”设置中指定覆盖值。",
   "js.onboarding.vrm.avatar_active": "头像级别已启用",
   "js.onboarding.vrm.avatar_note": "已选择头像级别。在下方选择官方角色或 .vrm 文件即可完成第 2 步。",
   "js.onboarding.vrm.avatar_optional": "可选（选择头像级别后展开）",

@@ -141,7 +141,7 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     await settingsBtn.click();
     await page.locator('#workflow-settings[open] iframe').waitFor();
     const settingsSrc = await page.locator('#workflow-settings iframe').getAttribute('src');
-    assert.match(settingsSrc || '', /\/settings\?section=agents\b/, 'All agent settings opens /settings?section=agents');
+    assert.match(settingsSrc || '', /\/settings\?section=tiers\b/, 'All agent settings opens /settings?section=tiers');
     await page.evaluate(() => document.getElementById('workflow-settings').dispatchEvent(new Event('cancel', { cancelable: true })));
     await page.waitForFunction(() => !document.getElementById('workflow-settings').open && location.pathname === '/');
     await home.locator('[data-onboarding-tier-drawer="claude"]').waitFor();

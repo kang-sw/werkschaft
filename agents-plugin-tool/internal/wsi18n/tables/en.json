@@ -2054,7 +2054,7 @@
   "js.onboarding.unit.lines": "lines",
   "js.onboarding.unit.merges": "merges",
   "js.onboarding.view_in_settings": "Open in Settings",
-  "js.onboarding.vrm.agents_default_hint": "Auto uses the harness default model. Define tier overrides in Agents settings.",
+  "js.onboarding.vrm.agents_default_hint": "Auto uses the harness default model. Define tier overrides in Tiers settings.",
   "js.onboarding.vrm.avatar_active": "Avatar level on",
   "js.onboarding.vrm.avatar_note": "Avatar level selected. Pick the official cast or a .vrm file below to finish step 2.",
   "js.onboarding.vrm.avatar_optional": "Optional (opens at the Avatar level)",

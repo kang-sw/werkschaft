@@ -2054,7 +2054,7 @@
   "js.onboarding.unit.lines": "строк",
   "js.onboarding.unit.merges": "слияний",
   "js.onboarding.view_in_settings": "Открыть в Настройках",
-  "js.onboarding.vrm.agents_default_hint": "Авто использует модель harness по умолчанию. Переопределения уровней задаются в настройках агентов.",
+  "js.onboarding.vrm.agents_default_hint": "Авто использует модель среды выполнения по умолчанию. Задайте переопределения в настройках «Уровни».",
   "js.onboarding.vrm.avatar_active": "Уровень «Аватар» включён",
   "js.onboarding.vrm.avatar_note": "Выбран уровень «Аватар». Выберите официальный состав или файл .vrm ниже, чтобы завершить шаг 2.",
   "js.onboarding.vrm.avatar_optional": "Необязательно (открывается на уровне «Аватар»)",

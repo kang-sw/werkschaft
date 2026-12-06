@@ -2054,7 +2054,7 @@
   "js.onboarding.unit.lines": "行",
   "js.onboarding.unit.merges": "次合併",
   "js.onboarding.view_in_settings": "在設定中開啟",
-  "js.onboarding.vrm.agents_default_hint": "自動模式使用執行器的預設模型。可在代理設定中設定層級覆寫。",
+  "js.onboarding.vrm.agents_default_hint": "自動使用執行環境的預設模型。請在「層級」設定中指定覆寫值。",
   "js.onboarding.vrm.avatar_active": "頭像級別已啟用",
   "js.onboarding.vrm.avatar_note": "已選擇頭像級別。在下方選擇官方角色或 .vrm 檔案即可完成第 2 步。",
   "js.onboarding.vrm.avatar_optional": "可選（選擇頭像級別後展開）",
