@@ -14,6 +14,7 @@ export function normalizeAlertAddress(obj: Record<string, unknown>): AlertAddres
     const value = obj[key];
     if (typeof value === "string" && value.trim()) address[key] = value.trim();
   }
+  if (address.worktree === address.workspace) delete address.worktree;
   return address;
 }
 
@@ -152,4 +153,3 @@ export function buildAlertItem(
   item.appendChild(actions);
   return item;
 }
-
