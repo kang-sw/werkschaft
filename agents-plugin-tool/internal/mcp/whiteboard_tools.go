@@ -199,6 +199,12 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		}
 		commands = str
 	}
+	var sourceResolver func(string) (string, string, func(), error)
+	if strings.Contains(commands, "src") {
+		if rec, readErr := s.sessions.readStateWithError(key, partKey); readErr == nil {
+			sourceResolver = s.panelSourceResolver(key, rec.Root)
+		}
+	}
 	var (
 		problems []string
 		outcome  wswhiteboard.Outcome
@@ -213,7 +219,8 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 			RelatableAgent: s.relatableAgent(key),
 			// wb:panel src reads inside the session's project root, the root
 			// board images resolve against.
-			SourceRoot: rec.Root,
+			SourceRoot:         rec.Root,
+			ResolvePanelSource: sourceResolver,
 		}
 		if sublead != nil {
 			env.StatusAuthor = sublead.author

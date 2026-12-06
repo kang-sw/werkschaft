@@ -15,6 +15,7 @@ import (
 )
 
 type implMergeAcknowledgement struct {
+	Strategy              string
 	ReleaseTargetOverride bool
 	WatermarkOverride     bool
 	Reason                string
@@ -40,6 +41,7 @@ type implMergeReviewEvidence struct {
 }
 
 type implMergeResult struct {
+	Strategy      string                   `json:"strategy"`
 	Branch        string                   `json:"branch"`
 	Target        string                   `json:"target"`
 	Status        string                   `json:"status"`
@@ -53,7 +55,8 @@ type implMergeResult struct {
 }
 
 func (r implMergeResult) text() string {
-	text := fmt.Sprintf("status: %s\nbranch: %s\ntarget: %s\ncommit: %s\nbranch_deleted: %t\nadvisory: %s\n", r.Status, r.Branch, r.Target, r.Commit, r.BranchDeleted, r.Advisory)
+	text := "strategy: " + r.Strategy + "\n"
+	text += fmt.Sprintf("status: %s\nbranch: %s\ntarget: %s\ncommit: %s\nbranch_deleted: %t\nadvisory: %s\n", r.Status, r.Branch, r.Target, r.Commit, r.BranchDeleted, r.Advisory)
 	if r.SourceOID != "" || r.TargetOID != "" {
 		text += fmt.Sprintf("source_oid: %s\ntarget_oid: %s\n", r.SourceOID, r.TargetOID)
 	}
@@ -76,7 +79,14 @@ func (r implMergeResult) text() string {
 }
 
 func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, branch, target string, message wsgit.CommitOptions, acknowledgement implMergeAcknowledgement, poolRoots []string, sizeGuard mergeSizeGuard, policyLookups ...wsreview.PolicyLookup) (implMergeResult, error) {
-	result := implMergeResult{}
+	strategy := acknowledgement.Strategy
+	if strategy == "" {
+		strategy = "merge"
+	}
+	result := implMergeResult{Strategy: strategy}
+	if strategy != "merge" && strategy != "linear_docs" {
+		return result, fmt.Errorf("unknown git.merge strategy %q; want merge or linear_docs", strategy)
+	}
 	run := func(args ...string) (string, error) {
 		out, err := runner.RunGit(ctx, root, args...)
 		return strings.TrimSpace(string(out)), err
@@ -337,6 +347,34 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 	if watermarkDue && !acknowledgement.WatermarkOverride {
 		add("review_watermark", watermark.NudgeText, watermarkMergeResolution(watermark, result.TargetOID))
 	}
+	var linearTree string
+	if strategy == "linear_docs" {
+		if releaseTarget {
+			add("linear_docs_target", "linear_docs requires a non-release target", "Use strategy merge for release promotion.")
+		}
+
+		for _, pin := range []struct{ got, want string }{{result.SourceOID, acknowledgement.ExpectedSourceOID}, {result.TargetOID, acknowledgement.ExpectedTargetOID}} {
+			if pin.want != "" && pin.want != pin.got {
+				add("linear_docs_stale_oid", "linear_docs expected OID does not match inspected tip", "Inspect the fresh tips before retrying.")
+			}
+		}
+		policy := wsreview.ReadAgentsReviewPolicy(root)
+		if policy.ReleaseBoundary == wsreview.ReleaseBoundaryPresent {
+			if release, err := wsreview.ResolveTrackFallbackWith(ctx, runner, root); err == nil && release == mergeRoot && release != policy.ReviewTrack {
+				add("linear_docs_target", "linear_docs refuses the release-boundary target", "Use strategy merge for release promotion.")
+			}
+		}
+		if len(result.Diagnostics) == 0 {
+			if result.SourceOID != "" && result.TargetOID != "" && !releaseTarget {
+				var err error
+				linearTree, err = inspectLinearDocs(ctx, root, runner, result.TargetOID, result.SourceOID)
+				if err != nil {
+					add("linear_docs_ineligible", err.Error(), "Use strategy merge or correct the documentation-only candidate.")
+				}
+			}
+		}
+
+	}
 	if len(result.Diagnostics) > 0 {
 		return blocked()
 	}
@@ -394,7 +432,15 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 	// directoryRenames=false: moving the last file out of a status directory
 	// (ready/ -> .done/) reads as a whole-directory rename and would drag the
 	// target's new files along; ticket moves are always explicit.
-	if _, err := run("-c", "merge.directoryRenames=false", "merge", "--no-ff", "--no-squash", "--commit", "-m", wsgit.CommitMessage(message), result.SourceOID); err != nil {
+	mergeArgs := []string{"-c", "merge.directoryRenames=false", "merge", "--no-ff", "--no-squash", "--commit", "-m", wsgit.CommitMessage(message), result.SourceOID}
+	if strategy == "linear_docs" {
+		commit, createErr := run("commit-tree", linearTree, "-p", result.TargetOID, "-m", wsgit.CommitMessage(message))
+		if createErr != nil {
+			return result, createErr
+		}
+		mergeArgs = []string{"merge", "--ff-only", commit}
+	}
+	if _, err := run(mergeArgs...); err != nil {
 		unmerged, checkErr := run("diff", "--name-only", "--diff-filter=U")
 		if checkErr == nil && unmerged != "" {
 			result.Status = "conflict"
@@ -436,7 +482,17 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 		return result, nil
 	}
 	result.Diagnostics = append(result.Diagnostics, mergeSizeWarnings(ctx, root, runner, sizeGuard, result.TargetOID, result.SourceOID, result.Commit)...)
-	if _, err := run("branch", "-d", "--", branch); err != nil {
+	deleteFlag := "-d"
+	if strategy == "linear_docs" {
+		tree, treeErr := run("rev-parse", result.Commit+"^{tree}")
+		source, sourceErr := run("rev-parse", "refs/heads/"+branch)
+		if treeErr != nil || sourceErr != nil || tree != linearTree || source != result.SourceOID {
+			result.Diagnostics = append(result.Diagnostics, implMergeDiagnostic{Code: "cleanup_failed", Classification: "advisory", Reason: "Landed tree or source tip changed; source branch retained.", Resolution: "Inspect the source branch before deleting it."})
+			return result, nil
+		}
+		deleteFlag = "-D"
+	}
+	if _, err := run("branch", deleteFlag, "--", branch); err != nil {
 		// The merge itself succeeded, so this is not a fatal error and status
 		// stays "merged" — converting it would misreport a landed merge. But a
 		// bare advisory string is too quiet: a swallowed cleanup failure leaves

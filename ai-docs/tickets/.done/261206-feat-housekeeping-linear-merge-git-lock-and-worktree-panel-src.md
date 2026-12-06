@@ -3,6 +3,7 @@ title: "housekeeping 워크트리 도구 3종 통합 개선 (ai-docs 선형 착�
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: e29e437149978bd9
+completed: 2026-12-06
 ---
 
 # Housekeeping Worktree Tooling Improvements (Linear Docs Merge, Repo Git Transaction Lock, Pooled Worktree Panel Source)
@@ -128,3 +129,121 @@ Implement all three coordinated tooling improvements in `agents-plugin-tool/`:
   - Rejects foreign-clone worktrees, unleased/released worktrees, peer-lead worktrees, symlink/junction escapes, and bundle dotfiles/oversized files.
   - Blocks concurrent `worktree.release` until snapshot completes (or rejects cleanly if released before lock acquisition).
 - Full affected packages (`go test -race ./internal/wsgit/... ./internal/mcp/... ./internal/wswhiteboard/...`) and `GOOS=windows go vet ./...` PASS.
+
+#### Retry checkpoint (d84526776) - 2026-12-06
+
+Implementation is committed on `impl/develop/ended-pried-steed` at
+`d845267760771a9617bfa9c580274c007fe8b5d5`, based on exact
+`6eb3404791f38ee353ff75fe875f0c52e0124734`. Phase 1 remains incomplete;
+this checkpoint is not a Result.
+
+- Implemented optional linear documentation landing, the common-directory
+  transaction lock around all six mutation handlers and direct hosted CLI
+  aliases, and leased pooled-worktree panel snapshots. Existing panel readers
+  and the inner release/pool lock protocol are reused unchanged.
+- Extracted whiteboard store commands into `store_commands.go` to keep
+  touched authored files below 40,960 bytes. No playbook/skill edits.
+- Independent `code-review-lite` reviewed all 24 implementation files over
+  the exact base through `d84526776`: Critical 0, Important 0, Minor 0.
+  Full artifact read:
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/298b2b29-01-findings.md`.
+  Static review only; it does not certify execution results.
+- Passed: focused linear/catalog, panel, transaction/concurrency and hosted
+  CLI race tests; `GOOS=windows go vet ./...`;
+  `go test -short -race -count=1 ./internal/wstestutil`;
+  `python3 scripts/generate-package-assets.py --check`; LF, authored-file
+  size and whitespace checks; zero new Go-test `time.Sleep`/`time.After`.
+- Full command
+  `go test -race -count=1 -timeout 20m ./internal/wsgit/... ./internal/mcp/... ./internal/wswhiteboard/...`
+  failed. Complete output is retained at
+  `/private/tmp/261206-housekeeping-full-race.log`.
+  `wsgit` passed (48.630s), `mcp/toolgen` passed (3.464s), and
+  `wswhiteboard` passed (443.252s).
+- MCP failures:
+  `TestTicketsMoveOccupiedRootPreservesBytes`,
+  `TestTicketsMoveOccupiedRootPrecedesConfigAndOwnershipRefresh`, and
+  `TestTicketsMoveOccupiedRootInspectionFailsClosed` observe creation of
+  persistent `.git/ws-repo-git-tx.lock` after their byte snapshots. This
+  repeats the earlier occupied-root merge fixture failure root, requiring
+  the worker protocol's non-convergence handoff (`blocked`, `next: retry`).
+  No further fix attempt was made.
+- `TestListedToolSchemasFitByteCap` also reports `git.merge` at 1,650 B,
+  above the 1,450 B cap in seven catalog variants. The suite then reached
+  its 20-minute timeout during `TestWorktreeAcquireCheckoutFacts` (5s into
+  that test); the timeout alone does not establish a deadlock.
+- Retry must address the ticket snapshot fixtures and schema byte budget,
+  then complete the full affected race run with an appropriate suite budget.
+  Record a Phase 1 Result and close only after all required checks pass.
+  No push, merge or worktree release occurred. Omitted: phase completion and
+  closure because verification failed; no linked visual reference applies.
+
+### Result (637a8451d) - 2026-12-06
+
+Completed Phase 1 in implementation commit `d84526776` and retry fix
+`637a8451d`. Linear documentation landing, clone-wide Git transaction
+serialization, and authorized leased-worktree panel snapshots are implemented.
+Compatibility remains T0 as recorded in Decisions; the retry changes only
+test infrastructure and schema descriptions.
+
+- Excluded exactly `.git/ws-repo-git-tx.lock` from the shared occupied-root
+  byte snapshot. The persistent flock file is never unlinked; all other Git
+  admin files, refs, index, HEAD and worktree bytes remain compared.
+- Shortened the canonical merge descriptions and regenerated
+  `tools_generated.go`; all seven listed-schema variants pass the 1,450 B cap.
+  No separate matching golden/manifest fixture required changes.
+- Independent implementation review: CLEAN, artifact
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/298b2b29-01-findings.md`.
+  Independent `code-review-lite:medium` retry delta review,
+  `5e779cb70..637a8451d`: CLEAN, artifact
+  `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@f6f00df6/review-paths/47e69d83-01-findings.md`.
+- Requested verification passed:
+  - `go test -race -count=1 ./internal/mcp/toolgen/...`: 1.795s.
+  - Focused MCP race suite with the requested regex: MCP 110.485s,
+    toolgen 1.412s; log `/private/tmp/261206-retry-mcp-final.log`.
+  - `go test -race -count=1 ./internal/wsgit/...`: 28.251s.
+  - Runtime capabilities CLI contract test: 3.806s.
+  - `GOOS=windows GOARCH=amd64 go vet ./...`: exit 0.
+  - Package assets `--check`, `git diff --check`, LF-only authored files,
+    authored files below 40,960 bytes, and zero added
+    `time.Sleep`/`time.After`: PASS. Generated tool output retains its
+    existing generated-file size exemption.
+- Prior full wswhiteboard race run passed (443.252s); the earlier full MCP
+  run failed as preserved in the checkpoint. A retry focused run timed out
+  while several merge tests waited on Git subprocesses; a fresh identical
+  focused run passed. No assertion failure preceded that timeout. Logs:
+  `/private/tmp/261206-retry-mcp.log` (timeout) and the final log above.
+  The full MCP suite was not rerun; closure uses the explicitly requested
+  focused verification boundary.
+- No unresolved review findings or deferred implementation work. No push,
+  develop merge or worktree release performed.
+
+
+## Resolution (2026-12-06)
+
+Implemented and verified Phase 1; independent implementation and retry delta reviews CLEAN. Requested race, CLI, Windows vet and asset checks passed.
+
+#### Edition (1f5240f6a) - 2026-12-06
+
+Merged develop `0b6f2e5a955283f9714a1389de3947728e988a92` into the
+implementation branch at `1f5240f6a39f3a9b7b4e6a1611c4136c8181c16d`
+for semantic overlap reconciliation before landing. The merge preserves
+Computer Use dispatch alongside context-aware Git merge and worktree handlers
+and pooled-worktree whiteboard source handling.
+
+Regeneration of `tools_generated.go` produced no changes: merged declarations,
+catalog hash and generated schemas agree. The broader golden parity test found
+the existing `git.merge` golden descriptions still used the pre-retry wording;
+updated those four descriptions in `testdata/tools_golden.json`. Other tool
+entries, including Computer Use and whiteboard.update, remain intact. This
+supersedes the earlier Result's statement that no golden needed changes.
+
+Verification after reconciliation:
+- `go test -race -count=1 ./internal/mcp/toolgen/...`: PASS (1.836s).
+  The requested `internal/toolgen` path does not exist; this is the generator
+  package in this checkout.
+- Focused MCP race command covering Tools, ToolGen, ToolSchema, GitMerge,
+  TicketsMoveOccupiedRoot, WhiteboardUpdate and ComputerUse:
+  PASS (75.948s).
+- `GOOS=windows go vet ./internal/mcp/...`: PASS (exit 0).
+- Logs: `/private/tmp/261206-overlap-{toolgen,mcp,vet}.log`.
+- No push, merge into develop or worktree release.

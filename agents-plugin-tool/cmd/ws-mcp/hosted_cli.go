@@ -423,6 +423,11 @@ func (c *hostedCLI) gitCommand(args []string) int {
 			}
 			*description = string(raw)
 		}
+		unlock, err := wsgit.LockGitTransaction(c.ctx, c.runner(), c.root(*root))
+		if err != nil {
+			return c.failed(command, err)
+		}
+		defer unlock()
 		result, err := client.Commit(c.ctx, c.root(*root), wsgit.CommitOptions{Paths: paths, Title: *title, Description: *description, ExpectedBranch: *branch, AIContext: aiContext, UpdatedTickets: tickets})
 		return c.output(command, *format, result, mcp.FormatGitCommit(result), err)
 	}
@@ -496,6 +501,13 @@ func (c *hostedCLI) ticketsCommand(args []string) int {
 		var err error
 		verb := "closed"
 		plain := wsstate.IsPlainFolder(c.env, c.root(*root))
+		if !plain {
+			unlock, lockErr := wsgit.LockGitTransaction(c.ctx, c.runner(), c.root(*root))
+			if lockErr != nil {
+				return c.failed(command, lockErr)
+			}
+			defer unlock()
+		}
 		if args[0] == "close" {
 			result, err = wsdoc.TicketsClose(c.root(*root), c.runner(), wsdoc.TicketCloseOptions{TicketStem: *stem, Status: status, Resolution: resolution, Today: time.Now().Format("2006-01-02"), Env: c.env, Plain: plain})
 		} else {
