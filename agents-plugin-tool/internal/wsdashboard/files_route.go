@@ -394,11 +394,26 @@ func listAbsDir(q string) (string, []fileItem, bool) {
 // because filepath.IsLocal in recent Go releases follows Windows 11, where
 // "con.txt" is an ordinary name, while older Windows still opens the device.
 func deviceElement(clean string) bool {
+	return windowsDeviceElement(clean, false)
+}
+
+// deviceElementBeforeClean is deviceElement for a raw path that
+// filepath.Clean resolves next. A ".." element is traversal, not a device
+// name (filepath.IsLocal refuses both), so the cleaned path's own checks
+// decide it, as on Unix. Every other element keeps the device refusal.
+func deviceElementBeforeClean(raw string) bool {
+	return windowsDeviceElement(raw, true)
+}
+
+func windowsDeviceElement(path string, skipParent bool) bool {
 	if runtime.GOOS != "windows" {
 		return false
 	}
-	rest := strings.TrimPrefix(clean, filepath.VolumeName(clean))
+	rest := strings.TrimPrefix(path, filepath.VolumeName(path))
 	for _, e := range strings.FieldsFunc(rest, func(r rune) bool { return r == '\\' || r == '/' }) {
+		if skipParent && e == ".." {
+			continue
+		}
 		if !filepath.IsLocal(e) {
 			return true
 		}
