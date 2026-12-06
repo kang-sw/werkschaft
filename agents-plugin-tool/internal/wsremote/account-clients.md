@@ -52,8 +52,9 @@ When the code's scope is `account` and the client sent `device_ed25519_pub`:
    (`wsremoteaccount.AccountSlotID`). An existing paired record with that slot
    ID and the same X25519 key is reused. Otherwise a fresh token is issued for
    that slot ID. The record is persisted before any relay call, as today. On
-   409 `slot_exists` with no matching local record, the host deletes the slot
-   and approves again.
+   409 `slot_exists`, with or without a matching local record, the host mints
+   a fresh token for the same slot ID, persists it, deletes the relay slot
+   (404 is fine), and approves again once. The reply carries the fresh token.
 2. The host signs a device certificate with its account Ed25519 key, with
    members in this order:
    - `v`: 1

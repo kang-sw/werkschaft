@@ -560,7 +560,7 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]bool{"cancelled": b.CancelCFDeploy()})
 	case "pair/create":
-		var req struct{}
+		var req wsremote.PairingCreateOptions
 		if !remoteChatBody(w, r, &req, true) {
 			return
 		}
@@ -569,7 +569,7 @@ func (d *Daemon) handleRemoteChat(w http.ResponseWriter, r *http.Request) {
 			remoteChatError(w, 409, "relay_not_configured", "relay is not configured")
 			return
 		}
-		result, err := b.CreatePairing(r.Context())
+		result, err := b.CreatePairing(r.Context(), req)
 		if err != nil {
 			remotePairError(w, err)
 			return
@@ -658,6 +658,12 @@ func remotePairError(w http.ResponseWriter, err error) {
 			return
 		case "rate_limited":
 			remoteChatError(w, 429, api.Code, "relay pairing rate limit reached")
+			return
+		case "account_pairing_unavailable":
+			remoteChatError(w, 409, api.Code, "account pairing is unavailable")
+			return
+		case "invalid_request":
+			remoteChatError(w, 400, api.Code, "invalid pairing options")
 			return
 		case "relay_not_configured":
 			remoteChatError(w, 409, api.Code, "relay is not configured")

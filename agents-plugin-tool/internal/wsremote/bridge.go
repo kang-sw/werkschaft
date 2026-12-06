@@ -322,6 +322,7 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 	if relay != nil {
 		b.pairing = NewPairingManager(b.opts.Store, relay)
 		b.pairing.warn = b.warn
+		b.pairing.account = b.account
 	}
 	b.mu.Unlock()
 	return nil
@@ -1179,14 +1180,14 @@ func (b *Bridge) TeardownCFWorker(ctx context.Context, accountID string, force .
 
 func (b *Bridge) CFDeployStatus() CFDeployStatus { return b.deploy.Status() }
 func (b *Bridge) CancelCFDeploy() bool           { return b.deploy.Cancel() }
-func (b *Bridge) CreatePairing(ctx context.Context) (PairingCreateResult, error) {
+func (b *Bridge) CreatePairing(ctx context.Context, options ...PairingCreateOptions) (PairingCreateResult, error) {
 	var result PairingCreateResult
 	err := b.call(ctx, func() error {
 		if b.pairing == nil {
 			return errors.New("wsremote: relay is not configured")
 		}
 		var err error
-		result, err = b.pairing.Create(ctx)
+		result, err = b.pairing.Create(ctx, options...)
 		return err
 	})
 	return result, err
