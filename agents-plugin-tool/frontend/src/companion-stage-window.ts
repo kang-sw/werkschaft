@@ -214,7 +214,9 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
 
   function schedule() {
     if (lifetime.signal.aborted || !visible || lost || unavailable || pack?.quarantined() || frame || timer) return;
-    if (motion.matches) {
+    // Parallel compilation only advances when the engine renders. Poll it at
+    // the active cadence even when reduced motion otherwise holds a still frame.
+    if (motion.matches && !pack?.stats()?.pending) {
       timer = window.setTimeout(() => {
         timer = 0;
         render(performance.now());

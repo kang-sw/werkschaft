@@ -10,7 +10,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer, weatherFeed } = {}) {
+function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer, weatherFeed, shaderFeed } = {}) {
   let windowMode = "bottom";
   let preset = "off", tod = "auto", quality = "balanced", view = "", paints = 0, contexts = 0, runtimes = 0;
   const imports = [], mounts = [], lighting = [];
@@ -40,7 +40,9 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
   rail.querySelector = () => list;
   const THREE = {};
   const makeHandle = () => ({
-    binds: [], presets: [], options: [], weather: [], disposed: 0,
+    binds: [], presets: [], options: [], weather: [], packs: [], packListeners: new Set(), disposed: 0,
+    async setShaderPack(source) { this.packs.push(source); return { ok: true }; },
+    onShaderPackEvent(listener) { this.packListeners.add(listener); return () => this.packListeners.delete(listener); },
     applyWeatherState(payload) { this.weather.push(payload); },
     bind(list) { this.binds.push(list); },
     setPreset(id) { this.presets.push(id); },
@@ -63,7 +65,7 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
     vrmExprInternals: { loadVrmRuntime: async () => { runtimes++; return { THREE }; } }
   };
   vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-stage-window.js", "utf8"), {
-    window: { WsCompanion: C, wsCompanionStageWindow: "legacy", wsCompanionSceneModules: urls, WsWeatherFeed: weatherFeed },
+    window: { WsCompanion: C, wsCompanionStageWindow: "legacy", wsCompanionSceneModules: urls, WsWeatherFeed: weatherFeed, WsShaderPackFeed: shaderFeed },
     MutationObserver: class { observe() {} disconnect() {} }
   });
   const stage = C.stageWindow(rail, () => preset, () => false, () => {}, {
@@ -318,8 +320,10 @@ function mockWeatherFeed() {
   };
 }
 
-test("Left subscribes only on mounted terrestrial scenes and releases the feed on every excluded scene, off and dock-off", async () => {
-  const feed = mockWeatherFeed(), f = fixture({ weatherFeed: feed });
+test("Left subscribes on terrestrial scenes and weather packs, releasing on excluded scenes, off and dock-off", async () => {
+  const feed = mockWeatherFeed(), packs = mockShaderFeed();
+  packs.publish([packEntry("midwater")]);
+  const f = fixture({ weatherFeed: feed, shaderFeed: packs });
   for (const preset of ["cloud", "ocean", "meadow", "city", "forest"]) {
     f.select(preset);
     await flush();
@@ -329,7 +333,9 @@ test("Left subscribes only on mounted terrestrial scenes and releases the feed o
     feed.emit({ adapted: payload });
     assert.equal(handle.weather.at(-1), payload);
   }
-  for (const preset of ["midwater", "earth", "colosseum", "moraine", "off"]) {
+  f.select("midwater"); await flush();
+  assert.equal(feed.count(), 1, "midwater pack declares ws-sky");
+  for (const preset of ["earth", "colosseum", "moraine", "off"]) {
     f.select("ocean"); await flush();
     assert.equal(feed.count(), 1);
     f.select(preset);
@@ -474,4 +480,215 @@ test("Left unsubscribes from WsWeatherFeed when bay scrolls offscreen or narrow 
 
   f.stage.dispose();
   assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
+});
+
+function packEntry(id, rev = "r1", layer = "official") {
+  return { id, rev, layer, slots: ["companionStage"], files: ["shader-pack.json"] };
+}
+function mockShaderFeed() {
+  let entries, subscriptions = 0, resolves = 0, acquired = 0;
+  const listeners = new Set(), loads = [];
+  const feed = {
+    resolve(slot, scene) { resolves++; return entries?.find(entry => entry.id === scene && entry.slots.includes(slot)) ?? (entries ? null : undefined); },
+    subscribe(listener) { subscriptions++; listeners.add(listener); return () => listeners.delete(listener); },
+    acquire() { acquired++; return () => acquired--; },
+    async load(entry) {
+      loads.push({ ...entry });
+      return { ...entry, manifest: { passes: [{ type: "ws-sky" }] }, text: {}, images: {} };
+    },
+    publish(next) { entries = next; for (const fn of listeners) fn({ type: "catalog" }); },
+    revision(rev) { entries[0].rev = rev; for (const fn of listeners) fn({ type: "revision", event: entries[0] }); },
+    get count() { return listeners.size; }, get subscriptions() { return subscriptions; },
+    get resolves() { return resolves; }, get acquired() { return acquired; }, loads
+  };
+  return feed;
+}
+
+test("pre-catalog midwater paints tints without importing; first catalog mounts a pack host", async () => {
+  const feed = mockShaderFeed(), f = fixture({ shaderFeed: feed });
+  f.select("midwater"); await flush();
+  assert.equal(f.paints, 1);
+  assert.deepEqual(f.imports, []);
+  assert.equal(f.mounts.length, 0);
+  assert.equal(feed.acquired, 0);
+  assert.equal(feed.count, 1);
+  feed.publish([packEntry("midwater")]);
+  assert.equal(feed.acquired, 1, "held during mount");
+  await flush();
+  assert.deepEqual(f.imports, ["legacy"]);
+  assert.equal(f.mounts[0].options, null);
+  assert.equal(f.mounts[0].handle.packs[0].id, "midwater");
+  assert.equal(f.stage.debugState().pack.rev, "r1");
+  assert.equal(feed.acquired, 1);
+  f.stage.dispose();
+  assert.equal(feed.acquired, 0);
+  assert.equal(feed.count, 0);
+});
+
+test("catalog shadowing remounts a legacy scene into a pack and back; layers are identities", async () => {
+  const feed = mockShaderFeed(), f = fixture({ shaderFeed: feed });
+  f.select("ocean"); await flush();
+  const legacy = f.mounts[0].handle;
+  feed.publish([packEntry("ocean")]); await flush();
+  assert.equal(legacy.disposed, 1);
+  assert.equal(f.mounts[1].options, null);
+  assert.equal(feed.acquired, 1);
+  feed.publish([packEntry("ocean", "r1", "dev")]); await flush();
+  assert.equal(f.mounts[1].handle.disposed, 1);
+  assert.equal(f.stage.debugState().pack.layer, "dev");
+  feed.publish([]); await flush();
+  assert.equal(f.mounts[2].handle.disposed, 1);
+  assert.equal(f.mounts[3].options, "ocean");
+  assert.equal(f.stage.debugState().pack, null);
+  assert.equal(feed.acquired, 0);
+  f.stage.dispose();
+});
+
+test("a colosseum pack uses the legacy module and clears 3D lighting", async () => {
+  const feed = mockShaderFeed(), f = fixture({ shaderFeed: feed });
+  feed.publish([packEntry("colosseum")]);
+  f.select("colosseum"); await flush();
+  assert.deepEqual(f.imports, ["legacy"]);
+  assert.equal(f.runtimes, 0);
+  assert.equal(f.mounts[0].options, null);
+  assert.equal(f.lighting.at(-1), null);
+  f.stage.dispose();
+});
+
+test("catalog and revision changes reload in place and ignore stale revision loads", async () => {
+  const feed = mockShaderFeed(), f = fixture({ shaderFeed: feed });
+  feed.publish([packEntry("midwater")]);
+  f.select("midwater"); await flush();
+  const canvas = f.canvas, handle = f.mounts[0].handle;
+  const gate = deferred(), load = feed.load;
+  feed.load = entry => entry.rev === "r2" ? gate.promise : load(entry);
+  feed.revision("r2");
+  feed.publish([packEntry("midwater", "r3")]); await flush();
+  gate.resolve({ id: "midwater", rev: "r2" }); await flush();
+  assert.deepEqual(handle.packs.map(source => source.rev), ["r1", "r3"]);
+  assert.equal(f.mounts.length, 1);
+  assert.equal(f.canvas, canvas);
+  assert.equal(f.stage.debugState().pack.rev, "r3");
+  assert.equal(feed.acquired, 1);
+  f.stage.dispose();
+  assert.equal(handle.packListeners.size, 0);
+});
+
+test("off, dock-off and empty slots never resolve or subscribe to the pack feed", async () => {
+  const feed = mockShaderFeed(), f = fixture({ shaderFeed: feed });
+  f.select("off");
+  f.rail.dataset.companionDock = "off"; f.select("midwater");
+  f.rail.dataset.companionDock = "rail-slot";
+  f.rail.style.getPropertyValue = () => "0px"; f.stage.sync();
+  assert.equal(feed.resolves, 0);
+  assert.equal(feed.subscriptions, 0);
+  f.rail.style.getPropertyValue = () => "280px"; f.stage.sync();
+  assert.equal(feed.count, 1);
+  f.select("off");
+  assert.equal(feed.count, 0);
+  assert.equal(feed.acquired, 0);
+  f.stage.dispose();
+});
+
+test("pack load starts alongside import and stale generations never apply it or paint fallback", async () => {
+  const feed = mockShaderFeed(), sourceGate = deferred(), importGate = deferred();
+  feed.publish([packEntry("midwater")]);
+  let loadStarted = false;
+  feed.load = () => { loadStarted = true; return sourceGate.promise; };
+  const f = fixture({ shaderFeed: feed, importer: (url, mount) => {
+    assert.equal(loadStarted, true, "pack fetch starts before waiting on the module import");
+    return importGate.promise.then(() => ({ mount }));
+  } });
+  f.select("midwater");
+  assert.equal(feed.acquired, 1);
+  f.select("off");
+  assert.equal(feed.acquired, 0);
+  sourceGate.reject(Error("stale")); importGate.resolve(); await flush();
+  assert.equal(f.mounts.length, 0);
+  assert.equal(f.paints, 0);
+  f.stage.dispose();
+});
+
+for (const failure of ["load", "first outcome"]) test("pack " + failure + " paints fallback without resetting the stage", async () => {
+  const feed = mockShaderFeed(); feed.publish([packEntry("midwater")]);
+  if (failure === "load") feed.load = async () => { throw Error("load"); };
+  const f = fixture({ shaderFeed: feed, mount: (args, opts, handle) => {
+    if (failure !== "load") handle.setShaderPack = async () => ({ ok: false });
+    return handle;
+  } });
+  f.select("midwater"); const canvas = f.canvas; await flush();
+  assert.equal(f.paints, 1);
+  assert.equal(f.canvas, canvas);
+  assert.equal(f.mounts[0].handle.disposed, 0);
+  assert.equal(f.stage.debugState().pending, false);
+  f.stage.dispose();
+});
+
+test("a pre-catalog retired scene disposes a live legacy renderer instead of setting an invalid preset", async () => {
+  const feed = mockShaderFeed(), f = fixture({ shaderFeed: feed });
+  f.select("ocean"); await flush();
+  const handle = f.mounts[0].handle;
+  f.select("midwater"); await flush();
+  assert.equal(handle.disposed, 1);
+  assert.deepEqual(handle.presets, []);
+  assert.equal(f.mounts.length, 1);
+  assert.equal(f.paints, 1);
+  f.stage.dispose();
+});
+
+test("pack weather follows committed manifests and remains released while invisible", async () => {
+  const feed = mockShaderFeed(), weather = mockWeatherFeed();
+  feed.publish([packEntry("ocean")]);
+  const load = feed.load;
+  feed.load = async entry => {
+    const source = await load(entry);
+    source.manifest.passes = entry.rev === "r1" ? [] : [{ type: "ws-precip" }];
+    return source;
+  };
+  const f = fixture({ shaderFeed: feed, weatherFeed: weather });
+  f.select("ocean"); await flush();
+  assert.equal(weather.count(), 0, "a shadowing pack does not inherit the legacy weather profile");
+  feed.revision("r2"); await flush();
+  assert.equal(weather.count(), 1);
+  f.mounts[0].args.onVisibility(false);
+  assert.equal(weather.count(), 0, "invisible packs release synchronously");
+  f.mounts[0].args.onVisibility(true);
+  assert.equal(weather.count(), 1);
+  feed.publish([]); await flush();
+  assert.equal(weather.count(), 1, "legacy ocean restores its terrestrial profile");
+  f.stage.dispose();
+  assert.equal(weather.count(), 0);
+});
+
+test("stale pack loads after mount cannot apply or paint over the next scene", async () => {
+  const feed = mockShaderFeed(), gate = deferred();
+  feed.publish([packEntry("midwater")]);
+  feed.load = () => gate.promise;
+  const f = fixture({ shaderFeed: feed });
+  f.select("midwater"); await flush();
+  const old = f.mounts[0].handle;
+  f.select("earth"); await flush();
+  gate.resolve({ id: "midwater", rev: "r1" }); await flush();
+  assert.equal(old.disposed, 1);
+  assert.deepEqual(old.packs, []);
+  assert.equal(f.paints, 0);
+  assert.equal(feed.acquired, 0);
+  assert.equal(f.stage.debugState().pack, null);
+  f.stage.dispose();
+});
+
+test("a failed reload keeps the committed pack weather and canvas", async () => {
+  const feed = mockShaderFeed(), weather = mockWeatherFeed();
+  feed.publish([packEntry("midwater")]);
+  const f = fixture({ shaderFeed: feed, weatherFeed: weather });
+  f.select("midwater"); await flush();
+  const canvas = f.canvas, handle = f.mounts[0].handle;
+  handle.setShaderPack = async () => ({ ok: false });
+  feed.revision("r2"); await flush();
+  assert.equal(f.canvas, canvas);
+  assert.equal(handle.disposed, 0);
+  assert.equal(f.paints, 0);
+  assert.equal(weather.count(), 1);
+  assert.equal(f.stage.debugState().pack.rev, "r1");
+  f.stage.dispose();
 });

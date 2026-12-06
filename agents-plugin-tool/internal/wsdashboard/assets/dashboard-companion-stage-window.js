@@ -2,6 +2,7 @@
   "use strict";
 
   const TERRESTRIAL = new Set(["cloud", "ocean", "meadow", "city", "forest"]);
+  const LEGACY = new Set([...TERRESTRIAL, "earth", "colosseum", "moraine"]);
 
   const tints = {
     ocean: ["#507fa1", "#102d48"], midwater: ["#7399ac", "#0d3948"],
@@ -19,13 +20,16 @@
     let bay, canvas, fallbackCanvas, list, stage, preset, pending, scrim = null;
     let fallbackSize = null;
     let weatherUnsubscribe = null;
+    let feedUnsubscribe = null, releasePack = null, packUnsubscribe = null;
+    let pack = null, packSource = null, packFlight = null;
     let stageVisible = false;
     function stopWeather() {
       weatherUnsubscribe?.();
       weatherUnsubscribe = null;
     }
     function syncWeather() {
-      if (doc.hidden || !stage || !stageVisible || backend !== "legacy" || !TERRESTRIAL.has(preset)) { stopWeather(); return; }
+      const eligible = pack ? packSource?.manifest.passes.some(pass => pass.type === "ws-sky" || pass.type === "ws-precip") : TERRESTRIAL.has(preset);
+      if (doc.hidden || !stage || !stageVisible || backend !== "legacy" || !eligible) { stopWeather(); return; }
       if (weatherUnsubscribe) return;
       stage.applyWeatherState?.(null);
       if (!window.WsWeatherFeed?.subscribe) return;
@@ -78,6 +82,11 @@
       stageVisible = false;
       generation++;
       pending = null;
+      packUnsubscribe?.();
+      packUnsubscribe = null;
+      releasePack?.();
+      releasePack = null;
+      pack = packSource = packFlight = null;
       stage?.dispose();
       stage = null;
       extra.setLighting?.(null);
@@ -93,6 +102,8 @@
 
     function clear() {
       delete rail.dataset.companionWindowMode;
+      feedUnsubscribe?.();
+      feedUnsubscribe = null;
       resetStage();
       if (list) delete list.dataset.companionWindow;
       list = null;
@@ -131,6 +142,45 @@
       return { moved: listChanged, modeChanged };
     }
 
+    // Event plumbing is shared by feed errors and engine diagnostics; the Dev
+    // overlay attaches here when it is available.
+    function onPackEvent(_event) {}
+
+    function startPackLoad(feed, entry) {
+      const flight = { entry: { ...entry }, result: null };
+      // Attach rejection handling immediately, including while the module import
+      // is pending. A stale flight must never become an unhandled rejection.
+      try {
+        flight.result = Promise.resolve(feed.load(flight.entry)).then(
+          source => ({ source }), error => ({ error })
+        );
+      } catch (error) {
+        flight.result = Promise.resolve({ error });
+      }
+      packFlight = flight;
+      return flight;
+    }
+
+    async function applyPack(flight, ticket, handle) {
+      const current = () => ticket === generation && flight === packFlight && handle === stage;
+      const result = await flight.result;
+      if (!current()) return;
+      if ("error" in result) { onPackEvent(result.error); fallback(true); return; }
+      try {
+        const outcome = await handle.setShaderPack(result.source);
+        if (!current()) return;
+        // null means the host queued the source until WebGL becomes visible.
+        if (outcome && !outcome.ok) {
+          if (!packSource && !outcome.superseded) fallback(true);
+          return;
+        }
+        packSource = result.source;
+        syncWeather();
+      } catch (error) {
+        if (current()) { onPackEvent(error); fallback(true); }
+      }
+    }
+
     function sync() {
       const next = scene();
       const target = rail.querySelector("#rlist");
@@ -143,9 +193,27 @@
       const asked = extra.windowMode?.();
       const nextMode = MODES.includes(asked) ? asked : "bottom";
       rail.dataset.companionWindowMode = nextMode;
-      const nextBackend = is3d(next) ? "3d" : "legacy";
-      if (bay && (backend !== nextBackend || (nextBackend === "3d" && (stage || pending) && !urls[next]))) resetStage();
+      const feed = window.WsShaderPackFeed;
+      const entry = feed?.resolve("companionStage", next);
+      if (!feedUnsubscribe && feed) feedUnsubscribe = feed.subscribe(event => {
+        if (event.type === "catalog" || (event.type === "revision" && event.event.id === pack?.id)) sync();
+        else if (event.type === "error") onPackEvent(event);
+      });
+      const nextPack = entry ? { id: entry.id, layer: entry.layer, rev: entry.rev } : null;
+      const identityChanged = pack?.id !== nextPack?.id || pack?.layer !== nextPack?.layer;
+      const nextBackend = entry ? "legacy" : is3d(next) ? "3d" : "legacy";
+      const missingPath = (stage || pending) && (!entry && !LEGACY.has(next) || nextBackend === "3d" && !urls[next]);
+      if (bay && (identityChanged || missingPath || backend !== nextBackend)) resetStage();
+      const revisionChanged = nextPack && pack?.rev !== nextPack.rev;
+      pack = nextPack;
       backend = nextBackend;
+      if (pack) {
+        extra.setLighting?.(null);
+        if (revisionChanged && (stage || pending)) {
+          const flight = startPackLoad(feed, entry);
+          if (stage) void applyPack(flight, generation, stage);
+        }
+      }
       const changed = preset !== next;
       preset = next;
       const nextTod = extra.tod?.() || "auto", nextQuality = extra.quality?.() || "balanced";
@@ -174,14 +242,21 @@
       else if (placed.modeChanged) stage?.setOptions?.({ mode });
       syncWeather();
       if (stage || pending) return;
+      // A retired scene has no procedural renderer, even before the catalog
+      // arrives or after its pack disappears.
+      if (!pack && !LEGACY.has(preset)) { fallback(true); return; }
       // Retry a fallback only when the selected scene changes.
-      if (fallbackCanvas && !changed) return;
+      if (fallbackCanvas && !changed && !identityChanged) return;
       if ((backend === "3d" && (!urls.engine || !urls[preset])) || (backend === "legacy" && !moduleURL)) {
         if (!fallbackCanvas) fallback(true);
         return;
       }
       fallback(false);
-      const ticket = generation, mountedBackend = backend;
+      if (pack) {
+        if (!releasePack) releasePack = feed.acquire();
+        if (!packFlight) startPackLoad(feed, entry);
+      }
+      const ticket = generation, mountedBackend = backend, mountedPack = pack;
       let mountedPreset = preset, mountedTod, mountedQuality, mountedView, mountedMode = mode;
       const mountBay = bay, mountCanvas = canvas;
       const guardedFallback = enabled => { if (ticket === generation) fallback(enabled); };
@@ -215,11 +290,12 @@
             };
             handle = await module.mount({
               bay: mountBay, canvas: mountCanvas, fallback: guardedFallback, isIdle, activity, mode: mountedMode, onVisibility
-            }, mountedPreset);
+            }, mountedPack ? null : mountedPreset);
           }
           if (ticket !== generation) { handle?.dispose(); return; }
           stage = handle;
-          if (preset !== mountedPreset) stage.setPreset(preset);
+          if (!mountedPack && preset !== mountedPreset) stage.setPreset(preset);
+          if (mountedPack) packUnsubscribe = stage.onShaderPackEvent(onPackEvent);
           // A mode switch during the async mount already moved the bay; catch up.
           if (mountedBackend === "3d" && (tod !== mountedTod || quality !== mountedQuality || view !== mountedView || mode !== mountedMode)) stage.setOptions({ tod, quality, view, mode });
           else if (mode !== mountedMode) stage.setOptions?.({ mode });
@@ -228,6 +304,7 @@
             stageVisible = typeof stage.isVisible === "function" ? !!stage.isVisible() : true;
           }
           syncWeather();
+          if (mountedPack) await applyPack(packFlight, ticket, stage);
         } catch (_) {
           if (ticket === generation) {
             resetStage();
@@ -245,7 +322,7 @@
     return {
       sync,
       debugState() {
-        return { ...stage?.debugState?.(), backend, scene: preset, canvasSwaps, pending: !!pending };
+        return { ...stage?.debugState?.(), backend, scene: preset, pack: packSource ? { id: packSource.id, layer: packSource.layer, rev: packSource.rev } : pack, canvasSwaps, pending: !!pending };
       },
       refresh() { stage?.refresh(); },
       wake() { stage?.wake(); },
