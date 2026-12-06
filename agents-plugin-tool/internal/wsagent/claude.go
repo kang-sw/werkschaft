@@ -27,6 +27,7 @@ type ClaudeBackend struct {
 
 func (b ClaudeBackend) registration() (string, BackendRegistration) {
 	return BackendClaude, BackendRegistration{
+		Binary:           &HarnessBinaryRegistration{ConfigKey: "dashboard.harness_binary_claude", Directories: []string{"%USERPROFILE%/.claude/local", "~/.claude/local"}},
 		WebResearch:      WebResearchPolicy{Priority: 1},
 		Backend:          b,
 		LeadProfile:      LeadProfileClaude,
@@ -682,7 +683,7 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 		spec.audit = nil
 		spec.Profile = Profile{}
 	}
-	command, pre, err := harnessCommand(b.Command, "claude")
+	command, pre, resolvedBinary, err := registeredHarnessCommand(b.Command, "claude")
 	if err != nil {
 		return nil, fmt.Errorf("claude backend: %w", err)
 	}
@@ -719,6 +720,7 @@ func (b ClaudeBackend) Start(ctx context.Context, spec StartSpec) (Process, erro
 		}
 	}
 	cmd.Env = mcpSessionEnv(cmd.Env, spec.MCPSession)
+	cmd.Env = harnessBinaryEnvironment(cmd.Env, resolvedBinary)
 	p, err := startChild(spec, cmd, newClaudeMapper(spec), claudeProtocol{})
 	if err != nil {
 		return nil, err

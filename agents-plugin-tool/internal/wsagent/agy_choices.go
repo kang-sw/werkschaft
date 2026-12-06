@@ -25,11 +25,11 @@ func (b AgyBackend) hostedChoices(ctx context.Context) ([]ModelChoice, []string,
 	if len(models) > 0 {
 		return models, efforts, nil
 	}
-	command, pre, err := harnessCommand(b.Command, "agy")
+	command, pre, resolvedBinary, err := registeredHarnessCommand(b.Command, "agy")
 	if err != nil {
 		return nil, efforts, fmt.Errorf("agy models: %w", err)
 	}
-	out, err := runListing(ctx, command, append(pre, "models"), agyEnv(StartSpec{Env: environ()}))
+	out, err := runListing(ctx, command, append(pre, "models"), harnessBinaryEnvironment(agyEnv(StartSpec{Env: environ()}), resolvedBinary))
 	// A session may have reported while the listing was running, even if
 	// that listing failed. Its report wins without waiting out a cache TTL.
 	if reported, levels := b.sessionChoices(); len(reported) > 0 {

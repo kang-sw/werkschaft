@@ -438,6 +438,27 @@
       "enum": [
         "open-meteo"
       ]
+    },
+    {
+      "key": "dashboard.harness_binary_claude",
+      "type": "string",
+      "default": "",
+      "default_scope": "global",
+      "description": "Absolute executable path for claude CLI. Empty uses Auto discovery (process PATH, live Windows Registry Path, then installation directories). An unavailable explicit path never falls back to Auto."
+    },
+    {
+      "key": "dashboard.harness_binary_codex",
+      "type": "string",
+      "default": "",
+      "default_scope": "global",
+      "description": "Absolute executable path for codex CLI. Empty uses Auto discovery (process PATH, live Windows Registry Path, then installation directories). An unavailable explicit path never falls back to Auto."
+    },
+    {
+      "key": "dashboard.harness_binary_agy",
+      "type": "string",
+      "default": "",
+      "default_scope": "global",
+      "description": "Absolute executable path for agy CLI. Empty uses Auto discovery (process PATH, live Windows Registry Path, then installation directories). An unavailable explicit path never falls back to Auto."
     }
   ]
 }

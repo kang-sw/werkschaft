@@ -144,8 +144,9 @@ type Support struct {
 
 	// choicesMu guards cache; a listing runs under it, so concurrent
 	// requests share one.
-	choicesMu sync.Mutex
-	cache     map[string]cachedChoices
+	binarySeen uint64 // guarded by choicesMu
+	choicesMu  sync.Mutex
+	cache      map[string]cachedChoices
 
 	// pickerMu guards pickerCache and pickerBusy: the picker harnesses' listings
 	// run in the background, never under choicesMu, so a slow public endpoint
@@ -156,10 +157,11 @@ type Support struct {
 }
 
 type cachedChoices struct {
-	revision uint64
-	at       time.Time
-	models   []ModelChoice
-	efforts  []string
+	binaryGeneration uint64
+	revision         uint64
+	at               time.Time
+	models           []ModelChoice
+	efforts          []string
 	// err is a failed listing's message; such an entry answers for
 	// choicesFailTTL only.
 	err string
@@ -408,7 +410,20 @@ func supportBackendAvailability(name string, backend Backend) (bool, string) {
 
 func choiceExecutableError(lister ChoiceLister) string {
 	if exe := lister.Executable(); exe != "" {
-		if _, err := lookPath(exe); err != nil {
+		var err error
+		if registered, ok := lister.(interface {
+			registration() (string, BackendRegistration)
+		}); ok {
+			name, reg := registered.registration()
+			if reg.Binary != nil && exe == name {
+				_, _, _, err = registeredHarnessCommand(exe, name)
+			} else {
+				_, err = lookPath(exe)
+			}
+		} else {
+			_, err = lookPath(exe)
+		}
+		if err != nil {
 			return fmt.Sprintf("%s is not installed: %v", exe, err)
 		}
 	}
@@ -446,6 +461,10 @@ func (s *Support) InvalidateChoices(harness string) {
 func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending bool) {
 	s.choicesMu.Lock()
 	defer s.choicesMu.Unlock()
+	if generation := binaryGeneration.Load(); s.binarySeen != generation {
+		clear(s.cache)
+		s.binarySeen = generation
+	}
 	for i := range hs {
 		h := &hs[i]
 		backend := s.opts.Runner.opts.Backends[h.Harness].Backend
@@ -804,15 +823,16 @@ func (s *Support) pickerListing(name string, lister ChoiceLister) (cachedChoices
 	if source, ok := lister.(interface{ choiceRevision() uint64 }); ok {
 		revision = source.choiceRevision()
 	}
+	generation := binaryGeneration.Load()
 	c, have := s.pickerCache[name]
-	have = have && c.revision == revision
+	have = have && c.revision == revision && c.binaryGeneration == generation
 	if (!have || !c.fresh(s.opts.Now())) && !s.pickerBusy[name] {
 		s.pickerBusy[name] = true
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), choicesTimeout)
 			models, efforts, err := lister.Choices(ctx)
 			cancel()
-			entry := cachedChoices{at: s.opts.Now(), models: models, efforts: efforts, revision: revision}
+			entry := cachedChoices{at: s.opts.Now(), models: models, efforts: efforts, revision: revision, binaryGeneration: generation}
 			if err != nil {
 				entry.err = err.Error()
 			}

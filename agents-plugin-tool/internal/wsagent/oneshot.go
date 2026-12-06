@@ -125,7 +125,7 @@ func runOneShot(ctx context.Context, reg BackendRegistration, harness, model, ef
 	if !ok {
 		return "", fmt.Errorf("%w: %q has no executable", ErrNoOneShot, harness)
 	}
-	command, pre, err := harnessCommand(exe.Executable(), harness)
+	command, pre, resolvedBinary, err := registeredHarnessCommand(exe.Executable(), harness)
 	if err != nil {
 		return "", fmt.Errorf("%s one-shot: %w", harness, err)
 	}
@@ -147,6 +147,7 @@ func runOneShot(ctx context.Context, reg BackendRegistration, harness, model, ef
 	if b, ok := reg.Backend.(oneShotEnvBinder); ok {
 		cmd.Env = b.bindOneShotEnv(cmd.Env)
 	}
+	cmd.Env = harnessBinaryEnvironment(cmd.Env, resolvedBinary)
 	cmd.Stdin = strings.NewReader(prompt)
 	configureOneShotCmd(cmd)
 	cmd.Cancel = func() error {
