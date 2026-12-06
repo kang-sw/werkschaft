@@ -209,15 +209,16 @@ export function mountActiveNowPanel(S: StudioBridge, context: ActiveNowPanelCont
     if (root.hidden || !simulator && properties!.hidden || pane!.hidden || doc.hidden) { lastKey = ""; return; }
     const asset = context.asset(), clip = context.compiled(), selection = context.getSelection();
     const playing = !!S.state.playing, t = S.state.playTime, fps = context.fps();
-    // Hidden inspectors do no projection/sampling. Playback refreshes on coarse frame buckets
-    // (~4 Hz) without evaluating the limb context; stop/seek/scrub immediately samples ownership.
+    // Hidden inspectors and simulator-owned poses do no projection/sampling. Playback samples
+    // limb ownership once per coarse frame bucket (~4 Hz), keeping blocked diagnostics accurate.
+    // Stop/seek/scrub refresh immediately; timeline highlights never request limb ownership.
     const frameBucket = Math.floor(frameIndex(t, fps) / Math.ceil((fps || 30) / 4));
     const key = JSON.stringify([playing ? frameBucket : t, context.locks(), !!S.getSelectedItem()?.readOnly,
       context.simulatorActive(), selection.kind === "cue" ? selection.stepIndex : -1, playing, fps]);
     if (asset === lastAsset && clip === lastClip && key === lastKey) return;
     lastAsset = asset; lastClip = clip; lastKey = key;
     suspended = context.simulatorActive();
-    data = suspended ? null : context.active(t, !playing);
+    data = suspended ? null : context.active(t, true);
     draw();
   }
   const Observer = doc.defaultView?.MutationObserver;

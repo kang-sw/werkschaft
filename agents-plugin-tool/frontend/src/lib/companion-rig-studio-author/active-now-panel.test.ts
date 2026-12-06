@@ -197,24 +197,64 @@ test("simulator replaces diagnostics without sampling and resumes automatically 
   f.unchanged();
 });
 
-test("time during playback never samples limb per frame; coarse card refresh, stop, seek and hidden-pane cache policy", async () => {
-  const f = await fixture([ik()], .35); f.open();
+test("time during playback samples ownership only at the coarse card cadence; timeline and hidden views never sample", async () => {
+  const f = await fixture([ik()], .35);
+  f.S.state.playing = true;
+  for (let i = 0; i < 120; i++) f.time(i / 120);
+  assert.equal(f.samples(), 0, "timeline updates never sample limb while the inspector is closed");
+  f.S.state.playing = false; f.time(.35); f.open();
   let projections = 0;
   const project = f.mount.context.active;
   f.mount.context.active = (...args) => { projections++; return project(...args); };
   const samples = f.samples();
   f.S.state.playing = true;
   for (let i = 0; i < 120; i++) f.time(i / 120);
-  assert.equal(f.samples(), samples, "neither timeline activity nor playing diagnostics evaluates the limb context");
-  assert.ok(projections <= 5, String(projections));
+  const playbackSamples = f.samples() - samples;
+  assert.ok(playbackSamples > 0 && playbackSamples <= 5, String(playbackSamples));
+  assert.equal(playbackSamples, projections, "each cached card refresh samples ownership exactly once; timeline adds none");
   f.S.state.playing = false; f.mount.time();
-  assert.equal(f.samples(), samples + 1, "stop samples ownership once");
-  f.mount.time(); assert.equal(f.samples(), samples + 1);
-  f.time(.35); assert.equal(f.samples(), samples + 2, "scrub immediately samples");
+  const stoppedSamples = f.samples();
+  assert.equal(stoppedSamples, samples + playbackSamples + 1, "stop samples ownership once");
+  f.mount.time(); assert.equal(f.samples(), stoppedSamples);
+  f.time(.35); assert.equal(f.samples(), stoppedSamples + 1, "scrub immediately samples");
   f.controller.selectCue({ atS: 0, opcode: "ik", target: "hand_l", slot: "target" }, 0);
-  f.mount.time(); assert.equal(f.samples(), samples + 3, "selection step invalidates");
+  f.mount.time(); assert.equal(f.samples(), stoppedSamples + 2, "selection step invalidates");
   f.inspector.setOpen(false); f.time(.6); f.lock(0);
-  assert.equal(f.samples(), samples + 3);
-  f.open(); assert.equal(f.samples(), samples + 4);
+  assert.equal(f.samples(), stoppedSamples + 2);
+  f.open(); assert.equal(f.samples(), stoppedSamples + 3);
+  Object.defineProperty(document, "hidden", { value: true, configurable: true });
+  f.time(.8); assert.equal(f.samples(), stoppedSamples + 3, "hidden documents never sample");
+  Object.defineProperty(document, "hidden", { value: false, configurable: true });
+  f.mount.time(); assert.equal(f.samples(), stoppedSamples + 4);
+  f.unchanged();
+});
+
+test("FK blocked by positive hand IK retains its owner diagnostics through paused, playing and paused states", async () => {
+  const f = await fixture([["at", .35],
+    ["pose", { leftHand: [0, 0, 0], leftUpperArm: [0, 0, 0] }], ik()], .7);
+  f.open();
+  const hand = row(f, "leftHand"), ownerRow = row(f, "hand_l");
+  for (const [playing, t] of [[false, .7], [true, .8], [false, 1]] as const) {
+    f.S.state.playing = playing; f.time(t);
+    for (const bone of ["leftHand", "leftUpperArm"]) {
+      const fk = row(f, bone);
+      assert.ok(fk.classList.contains("blocked"), bone + " at " + t);
+      assert.match(contents(fk), /Owned by Left hand at @0.35s/);
+      const blockedBy = fk.querySelectorAll(".w2-at")[1]!;
+      assert.equal(blockedBy.hidden, false);
+      assert.equal(blockedBy.dataset.at, "0.35");
+      assert.match(blockedBy.getAttribute("aria-label")!, /Jump to @0.35s.*Left hand/);
+    }
+    assert.equal(row(f, "leftHand"), hand, "FK diagnostic row stays mounted");
+    assert.equal(row(f, "hand_l"), ownerRow, "IK owner row stays mounted");
+    assert.equal(ownerRow.dataset.step, "2");
+    assert.ok(ownerRow.classList.contains("inherited"));
+    assert.equal(ownerRow.querySelector(".w2-at")!.dataset.at, "0.35");
+    assert.match(contents(f.node("w2Own").children[1]!), /Left hand.*Held/);
+  }
+  click(hand.querySelectorAll(".w2-at")[1]!);
+  assert.equal(f.S.state.playTime, .35);
+  assert.equal(f.controller.get().stepIndex, 2);
+  assert.equal(f.controller.get().cueKey?.target, "hand_l");
   f.unchanged();
 });
