@@ -2,6 +2,10 @@
 title: "Rig Studio 조작 체계 통합 · 소품/IK 회전 · 폴 뷰포트 조작 · ESC 해제 및 UX Quick Wins (Wave 1)"
 related:
   261206-feat-rig-studio-active-channels-and-semantic-cue-editor-wave2: follow-up Wave 2 (active-channel inspector, semantic cue editor, timeline lanes, live onion-skin)
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-completeness-reviewed: d72b28b6aafff8f8
+sage-review-design-reviewed: d72b28b6aafff8f8
 ---
 
 # Rig Studio Unified Selection, Viewport Gizmos, Rotation, Pole Manipulation, ESC Deselect, and UX Quick Wins (Wave 1)
@@ -12,10 +16,10 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
 
 1. **Eight disconnected selection/mode state stores with no single source of truth (SoT)**:
    - Classic page `state.mode` (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio.js:105-113`),
-   - Stage `activeMode` (`dashboard-companion-rig-studio-stage.js:60,124-126`),
+   - Stage `activeMode` (`dashboard-companion-rig-studio-stage.js:59,123-124`),
    - Workspace `selectedStep`/`selectedSlot` (`agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/workspace.ts:78-79`),
-   - Inspector private WeakMap `selected={cueKey,slot}` (`inspector.ts:22-29`),
-   - Authoring controller `activeCue` (`authoring-controller.ts:100-105`),
+   - Inspector private WeakMap `selected={cueKey,slot}` (`inspector.ts:22-30`),
+   - Authoring controller `activeCue` (`authoring-controller.ts:60-61`),
    - Stage gizmos `selectedBone`/`transformMode`/`authorBinding` (`dashboard-companion-rig-studio-stage-gizmos.js:24-39`),
    - Stage V2 authoring (`stage.ts:27-30`),
    - Toolbar private `mode="rotate"` (`toolbar.ts:35-49`).
@@ -31,7 +35,7 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
    - Pressing `ESC` has no viewport deselect handler (`none` selection state that survives `pose()` without clearing Draft edits), so an active gizmo keeps intercepting raycasts (`stage-gizmos.js:369-375`).
    - Seeking to another timestamp group does not reset `selectedSlot`, letting `"pole"` leak onto an auto-selected `prop`/`look` cue (`workspace.ts:330-348`).
    - When the playhead differs from the selected cue's timestamp, numeric chip edits patch the original cue (`authoring-controller.ts:561-591`) while viewport gizmo drags insert/rebind a new cue at the current playhead (`authoring-controller.ts:595-628`).
-   - Inspector chips display raw relative AST paths (`[2][1][2]`, `[3].rot[0]` via `numbers.ts:23-42`) without semantic labels/units or `Shift`/`Alt` scrub modifiers, and toolbar button focus suppresses `W`/`E`/`K`/`C` shortcuts (`shortcuts.ts:5`) while `Space` lacks an `e.repeat` guard and numeric-input `ESC` can bubble into Inspector close (`inspector.ts:235` -> `inspector-panel.ts:21`).
+   - Inspector chips display raw relative AST paths (`[2][1][2]`, `[3].rot[0]` via `numbers.ts:23-42`) without semantic labels/units or `Shift`/`Alt` scrub modifiers, and toolbar button focus suppresses `W`/`E`/`K`/`C` shortcuts (`shortcuts.ts:5`) while `Space` lacks an `e.repeat` guard and numeric-input `ESC` can bubble into Inspector close (`inspector.ts:236` -> `inspector-panel.ts:21`).
 
 ## Decisions
 
@@ -47,13 +51,42 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
   - Wave 2 (active-channel Inspector across earlier timestamps, semantic cue editors for `expr`/`prop`/`reflex`/`blend` + per-cue CRUD, timeline channel lanes, live viewport onion-skin) is captured separately in `261206-feat-rig-studio-active-channels-and-semantic-cue-editor-wave2`.
   - *Rejected*: (b) Minimal manipulation-only slice deferring labels/scrub/shortcuts; (c) Single monolithic epic combining Wave 1 and Wave 2.
 - **(2504) Edit-away-from-cue-time unification — Default edits the selected source cue; explicit key/toggle creates a new cue at current playhead**:
-  - Both Inspector numeric chip edits and 3D viewport gizmo drags MUST obey the same rule when playhead time != selected cue timestamp: by default, both edit the selected source cue in place (preventing accidental duplicate keyframe proliferation), and when the user explicitly toggles `[Key at Playhead]` (or presses `K` / activates Auto-Key), both insert/rebind a cue at the current playhead timestamp.
+  - Both Inspector numeric chip edits and 3D viewport gizmo drags MUST obey the same rule when playhead time != selected cue timestamp: by default, both edit the selected source cue in place (preventing accidental duplicate keyframe proliferation), and when the user explicitly toggles `[Key at Playhead]`, both insert/rebind a cue at the current playhead timestamp. `K` / Auto-Key act as commit triggers under that targeting, as Decision (2511) specifies.
   - Display a clear target-time badge in the contextual bar / Inspector header showing whether edits target `Source @ t=0.00s` or `New key @ t=1.20s`.
   - *Rejected*: (b) Always auto-inserting a new cue at playhead on any edit; (c) Keeping the current numeric-vs-gizmo asymmetry with a warning badge only.
 - **Compatibility tier (T0 frontend-only)**:
   - Zero Clip V2 schema, MCP tool, Go API, or persisted store format changes. Existing Clip V2 JSON documents (`rot`, `rot_of`, `aim`, `pole`, `prop`, `ik`, etc.) remain 100% unchanged and backward-compatible.
+- **(2511) Targeting switch vs. commit triggers — a sticky `[Key at Playhead]` toggle is the sole targeting switch; `K` and Auto-Key stay commit triggers**:
+  - This decision states how (2504)'s "`K` / Auto-Key" clause works under the existing Draft commit contract (`1e671dc71`: every numeric and gizmo cue edit enters the in-memory Draft overlay in `pose-draft.ts`, and only `key()` or Auto-Key commits it, through the classic history manager).
+  - Targeting state `editTarget: "source" | "playhead"` lives in the Selection SoT and defaults to `"source"`. The sticky `[Key at Playhead]` toggle on the target-time pill is the only control that changes it. Auto-Key does not change it, and neither does `K`.
+  - `K` (and Auto-Key at gesture end) commits the dirty Draft wherever it targets: the selected source cue at `t0` in `edit-source`, the playhead `t` in `key-at-playhead`. Commits keep going through the classic history manager.
+  - `K` with no dirty Draft keys **only the currently selected FK bone** via the stage bone controller's `getAuthorBoneEdit()` (a single `bone` cue, plus a `hips` position cue when `hips` is selected) at the playhead. With no bone selected it is a no-op. It MUST NEVER call `getHumanoidPose()` or write a full 54-bone `pose` cue, and it must not wipe existing `pose` ASTs. This matches the P0 fix to `authoring-controller.ts` `function key` that the main lead is landing on `develop` ahead of Wave 1; rebase onto that fix rather than reintroducing the full-pose fallback. Pre-implementation check: if `grep -n getHumanoidPose agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/authoring-controller.ts` still shows the call inside `function key` on the implementation base, stop and report to the lead instead of reimplementing the P0 fix in parallel. At promotion time (`7294b8171` lineage) the fallback is still present.
+  - *Rejected*: (b) Literal reading where `K`/Auto-Key force playhead targeting and source edits bypass the Draft (loses Draft preview/undo for source edits and leaves edit-source without a Draft commit path); (c) `K` forces playhead targeting plus a separate "Apply to source" verb (a second commit verb and shortcut).
+- **(2512) Eye-mode retirement inventory — delete the legacy mode store outright over keeping a hidden compatibility mode**:
+  - Retire together: `#segModes` markup in `companion-rig-studio.tmpl` (`grep -n segModes`), classic `ui.segModes` lookup, its click listener and `setGizmoMode()` in `dashboard-companion-rig-studio.js`, the `segModes` button loop in `syncStageMode()` (`dashboard-companion-rig-studio-timeline.js`), the stage `activeMode` variable with `getActiveMode`/`setActiveMode` (`dashboard-companion-rig-studio-stage.js`) and their readers in `dashboard-companion-rig-studio-stage-gizmos.js`, plus the now-unused i18n keys `js.companion.rig_studio.gizmo_modes` and `js.companion.rig_studio.mode.{ik,pole,look,prop}` from all 11 locale tables (confirm each key has no remaining reader first).
+  - Classic `state.mode` survives only as a read-only value derived from the Selection SoT (so `window.WsRigStudio.getState().mode` and hint lookups keep a defined value for existing browser tests); nothing writes it from the Eye popover or `onGizmoSelect`.
+  - Prop calibration keeps working only through the calibration drawer (`kind: "calibration"`), which already bypasses mode routing (`onGizmoDragState` `(1994)` branch). The non-calibration `state.mode === "prop"` legacy branch in `syncStageMode()`/`onGizmoDragState` is removed.
+  - Stage `activeMode` readers to retire or re-derive (`grep -n "activeMode\|ActiveMode\|setMode(mode"` across `dashboard-companion-rig-studio-stage.js`, `-stage-gizmos.js`, `-preview.js`): stage `setMode(mode)` and the `getDebugState` `activeMode` field; the stage-gizmos legacy attach/drag branches keyed on `activeMode`; and `syncLegacyGizmoPositions({ activeMode })` in `dashboard-companion-rig-studio-preview.js`. `dashboard-companion-vrm-colead-frame.js` has an unrelated local `activeMode` and stays untouched.
+  - The legacy `ik`/`pole`/`look` gizmo visibility, attachment and drag branches are deleted, not derived. They only run when `clipEditable` is true, and its sole caller (`syncStageMode()` in `dashboard-companion-rig-studio-timeline.js`) always passes `false`. The legacy `prop` gizmo visibility and attachment stay, but are driven by Selection SoT `kind === "calibration"` (with the existing `setCalibrationProp` target) instead of `activeMode === "prop"`, so calibration-drawer prop editing keeps working.
+  - Update the obsolete `segModes` -> `popView` assertion in `internal/wsdashboard/companion_rig_studio_phase1_test.go` (`grep -n segModes`), plus every reference to the retired symbols in the classic JS tests (`grep -ln "activeMode\|ActiveMode\|segModes\|setMode" internal/wsdashboard/frontend-companion-rig-studio*.test.js`; at review time: `-gizmos-pivot`, `-history`, `-joint-dots`, `-pip`, `-v2`, and the base `frontend-companion-rig-studio.test.js`). Keep assertions that test TransformControls `setMode`. The `-pip` test's `applyClipSample(..., true)` cases (production never passes `editable: true`) that exercise legacy `ik`/`pole`/`look` gizmos are deleted along with those branches. Any calibration prop-gizmo assertion is preserved or re-pointed to the `kind === "calibration"` drive so that coverage is not lost.
+  - *Rejected*: Keeping `activeMode` as a hidden fallback store — it would reintroduce a second selection source of truth, which (2502) removes.
+- **(2513) Byte-budget placement — new behavior lives in new TS modules and new test files over extending near-limit files**:
+  - `workspace.test.ts` (40,415 bytes) and `authoring-controller.test.ts` (40,490 bytes) have under 550 bytes of headroom: new tests go into new focused files (for example `selection-controller.test.ts`, `rotation-writeback.test.ts`, `edit-target.test.ts`, `cue-field-labels.test.ts`, `viewport-shortcuts.test.ts`). Existing test files receive only deletions or minimal assertion updates.
+  - The classic `dashboard-companion-rig-studio.js` (2,526 bytes headroom) receives only the Eye-wiring deletions, the `Space` `e.repeat` guard, and at most a thin bridge call. The new `,`/`.`/`F`/`H` shortcuts, the `Escape` priority chain, and the contextual strip are implemented in TS modules under `companion-rig-studio-author/`.
+  - *Rejected*: Raising or bypassing the 40,960-byte limit, or splitting existing test files as a side refactor.
+- **(2514) Frame-step and shortcut key matching — `,`/`.` step ±1/30 s, `Shift+,`/`Shift+.` jump to the previous/next key, matched by `event.code` over `event.key`**:
+  - `,`/`.` seek ±1/30 s, clamped to `[0, duration]` through the existing seek path. `Shift+,`/`Shift+.` reuse the existing `actions.previous()`/`actions.next()` keyframe navigation. Matching uses `event.code` (`Comma`/`Period`, `KeyF`, `KeyH`) because `Shift+,` yields `<` in `event.key` on US layouts. All new shortcuts go through `canUseStudioShortcut()`.
+  - `H` hides gizmo/helper rendering and picking without changing the Selection SoT. `F` frames the selected handle or bone, or the full body when the selection is `none`.
+  - *Rejected*: Treating the ticket's "frame step *or* previous/next key" wording as a single overloaded key.
 
 ## Constraints
+
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/frontend-typescript.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/generated/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
 
 - **Implementation Conventions manuals (read before editing matching paths)**:
   - `ai-docs/manuals/shipped-surface-boundary.md`
@@ -65,8 +98,26 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
 - **40,960-byte single-file source limit & LF-only line endings**:
   - `agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js` is currently **40,355 bytes** (only **605 bytes** headroom) and `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/workspace.ts` is **38,299 bytes** (only **2,661 bytes** headroom).
   - Do NOT bloat `stage.js` or `workspace.ts`. Put the new unified Selection & Gizmo Controller, rotation gizmo adapter, semantic label mapper, and contextual viewport strip into dedicated focused TypeScript modules under `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/` (and keep every touched file strictly `< 40,960` bytes, LF-only, never editing `.gitattributes`).
+  - Source-byte audit (2026-12-06; raw file bytes, all 13 files have zero CR bytes). Headroom is distance to 40,960; strict compliance permits one fewer added byte. “Little” means less than 4,096 bytes (10% of the limit).
+
+  | Edit target | Bytes | Headroom | Flag |
+  |---|---:|---:|---|
+  | agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js | 40,355 | 605 | little headroom |
+  | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/workspace.ts | 38,299 | 2,661 | little headroom |
+  | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/inspector.ts | 15,357 | 25,603 | below limit |
+  | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/authoring-controller.ts | 30,731 | 10,229 | below limit |
+  | agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage-gizmos.js | 27,642 | 13,318 | below limit |
+  | agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-timeline.js | 16,042 | 24,918 | below limit |
+  | agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio.js | 38,434 | 2,526 | little headroom |
+  | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/gizmo.ts | 10,804 | 30,156 | below limit |
+  | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/stage.ts | 5,864 | 35,096 | below limit |
+  | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/toolbar.ts | 6,263 | 34,697 | below limit |
+  | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/shortcuts.ts | 786 | 40,174 | below limit |
+  | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/numbers.ts | 5,905 | 35,055 | below limit |
+  | agents-plugin-tool/internal/wsdashboard/assets/companion-rig-studio.tmpl | 34,736 | 6,224 | below limit |
+
 - **Expression-valued `rot` / `aim` safety**:
-  - For `prop` and `ik` rotation writeback, compute local Euler XYZ `rot` from `inverse(baseRotation) * desiredWorldRotation` where `baseRotation` matches Clip V2 playback (`companion-clip-v2/track.ts:82-97,164-183`: socket orientation for attached props, `rot_of` orientation when present, `aim` basis when present, else identity).
+  - For `prop` and `ik` rotation writeback, compute local Euler XYZ `rot` from `inverse(baseRotation) * desiredWorldRotation` where `baseRotation` matches Clip V2 playback (`companion-clip-v2/track.ts:82-97,164-183`: attached socket or captured/inherited prop orientation, pinned IK orientation, then `rot_of` override and finally `aim` override, else identity; agents-plugin-tool/frontend/src/lib/companion-clip-v2/track.ts#L82-L97, agents-plugin-tool/frontend/src/lib/companion-clip-v2/track.ts#L147-L181).
   - When `rot` is a non-literal expression or `aim` prevents unambiguous static Euler writeback, do NOT silently overwrite the expression; mark rotation readonly and surface an explicit reason in the contextual strip.
 - **Draft preservation on `ESC` deselect**:
   - Clearing selection (`kind: "none"`) MUST preserve uncommitted Draft edits (never call `authoring.clear()`).
@@ -82,7 +133,28 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
 - Existing Clip V2 playback rotation composition: `agents-plugin-tool/frontend/src/lib/companion-clip-v2/track.ts:82-97,147-183`.
 - Existing IK-over-FK raycast hit preference and Alt+Click orbit pivot: `agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage-gizmos.js:278-356`.
 - Existing gesture transaction and cue-identity preservation: `agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/workspace.ts:744-773` and `authoring-controller.ts:594-649`.
-- Existing Escape handling hierarchy: `popover.ts:52-57`, `inspector-panel.ts:20-27`, `inspector.ts:234-235`, `pack-modals.ts:320-325`, `studio-context-chip.ts:85`, `markup-controller.ts:239-249`.
+- Existing Escape handling hierarchy: `popover.ts:52-57`, `inspector-panel.ts:20-27`, `inspector.ts:235-236`, `pack-modals.ts:320-325`, `studio-context-chip.ts:85`, `markup-controller.ts:239-249`.
+
+## Prior Decisions
+
+- 52a5f8618 (2026-12-06, commit): "Draft overlays drive inspector and gizmo selection; native cue identity rebinding avoids DOM click workarounds and stale committed-document indices." — bearing: constrains
+- 1e671dc71 (2026-12-05, commit): "Use the existing classic history manager for Key, Auto-Key gestures, all timeline mutations, and lock restoration. Locks remain session sidecars and never enter the v2 AST." — bearing: constrains (contradiction candidate resolved by Decision (2511))
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/, agents-plugin-tool/internal/wsdashboard/assets/companion-rig-studio.tmpl and classic JS assets, agents-plugin-tool/internal/wsi18n/tables/*.json |
+| scope.surface | cross-module | Selection state crosses TypeScript authoring and classic stage/toolbar bridges; no new external API planned |
+| scope.new_public_symbol | no | Decisions exclude MCP, Go API and Clip V2 schema changes |
+| scope.new_type_contract | yes | New internal canonical selection shape and rotation GizmoEdit channel replace the current translation/direction union in agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/gizmo.ts#L20-L28 |
+| scope.test_surface | existing | agents-plugin-tool/frontend/src/lib/companion-rig-studio-author/authoring-controller.test.ts, workspace-gesture.test.ts, gizmo.test.ts; agents-plugin-tool/internal/wsdashboard/companion_rig_studio_4pane_browser_test.go |
+| complexity.reuse_points | confirmed | Read workspace pose/gesture flow, stage authoring adapter, gizmo edit union, playback orientation(), toolbar and shortcut guard |
+| complexity.side_effect_risk | high | Rebinding selection and edit timestamps changes draft/history behavior across numeric and viewport edits |
+| risk.correctness | high | Quaternion composition, expression preservation, cue identity and source/playhead targeting must agree |
+| risk.fit | high | Unified state replaces eight distributed stores across classic JS and TypeScript while preserving calibration and overlay behavior |
+| risk.test | high | WebGL picking/rotation, event propagation, drafts, 11 locales and Chromium interaction coverage span runtimes |
+| risk.security_or_contract | moderate | Serialized schema stays fixed but rotation writes and K/Auto-Key must preserve expressions, locks and existing draft commit contracts |
 
 ## Phases
 
@@ -97,7 +169,7 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
   - `transformMode`: `"translate" | "rotate"` (clamped to the active target's real capability set so `W`/`E` toolbar state NEVER disagrees with `TransformControls`)
   - `space`: `"local" | "world"`
   - `explicitNone`: boolean flag set by `ESC` / empty-click deselect so `pose()` refreshes do NOT auto-reselect another cue until the user explicitly selects a cue/bone or switches clips.
-- Retire the dead `IK / Pole / Look / Prop` (`segModes`) buttons from the Eye popover (`agents-plugin-tool/internal/wsdashboard/assets/companion-rig-studio.tmpl:283-307` and its classic JS wiring in `dashboard-companion-rig-studio.js`). Keep grid, joint dots, prop preview, slot framing, and PiP intact.
+- Retire the dead `IK / Pole / Look / Prop` (`segModes`) buttons from the Eye popover (`agents-plugin-tool/internal/wsdashboard/assets/companion-rig-studio.tmpl:283-307` and its classic JS wiring in `dashboard-companion-rig-studio.js`), deleting the full inventory in Decision (2512). Keep grid, joint dots, prop preview, slot framing, and PiP intact.
 - Remove the forced `{ mode: "ik", bone: null }` side effect when clearing bone selection (`dashboard-companion-rig-studio-stage-gizmos.js:117-130`); derive viewport hints (`dashboard-companion-rig-studio-timeline.js:54-78`) directly from the unified selection state.
 - Make selection bidirectional across Inspector and Viewport:
   - Clicking a `bone` cue row in Inspector selects that FK bone in the viewport (and highlights the row).
@@ -125,27 +197,28 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
 #### 4. `ESC` Priority Chain & Clean Deselect
 - Establish a deterministic, non-leaking `Escape` handling order:
   1. Active popover / context chip / modal / markup session -> closes that overlay and stops propagation.
-  2. Active inline numeric input in Inspector -> cancels edit, restores prior value, calls `e.stopPropagation()` so it does NOT accidentally close the Inspector drawer (`inspector.ts:235` vs `inspector-panel.ts:21`).
+  2. Active inline numeric input in Inspector -> cancels edit, restores prior value, calls `e.stopPropagation()` so it does NOT accidentally close the Inspector drawer (`inspector.ts:236` vs `inspector-panel.ts:21`).
   3. Active Rig Studio viewport selection (`kind !== "none"`) -> clears selection to `{ kind: "none", explicitNone: true }`, detaches `TransformControls`, clears Inspector row highlight, preserves any uncommitted Draft edits, and keeps the Inspector drawer open.
   4. Only when selection is already `none` (and focus is inside the Inspector drawer) may `ESC` close the Inspector drawer.
 
 #### 5. Unified Edit-Away-From-Cue-Time Policy (`(2504)=a`)
 - Unify `authoring-controller.ts:561-628` so Inspector numeric edits and 3D viewport gizmo drags follow the exact same timestamp targeting mode:
   - **Default (`edit-source` mode)**: when playhead `t` differs from the selected cue's group timestamp `t0`, both numeric chip edits AND viewport gizmo drags modify the selected cue at `t0` in place (with live pose re-evaluation at the playhead).
-  - **Explicit new-key mode (`key-at-playhead` / `K` / Auto-Key toggle)**: both numeric chip edits AND viewport gizmo drags insert/rebind the cue at the current playhead `t`.
-  - Surface the active mode clearly via the target-time badge (`Source @ t=0.00s` vs `Key @ t=1.20s`) with a one-click toggle and `K` shortcut support.
+  - **Explicit new-key mode (`key-at-playhead`, set only by the sticky `[Key at Playhead]` toggle per Decision (2511))**: both numeric chip edits AND viewport gizmo drags insert/rebind the cue at the current playhead `t`.
+  - Surface the active mode clearly via the target-time badge (`Source @ t=0.00s` vs `Key @ t=1.20s`); clicking the badge toggles `[Key at Playhead]`.
+  - Commit semantics per Decision (2511): `K` and Auto-Key commit the dirty Draft to whichever target it currently has. `K` with a clean Draft keys only the selected FK bone via `getAuthorBoneEdit()` (no-op when no bone is selected), and never calls `getHumanoidPose()` or writes a full-body `pose`.
 
 #### 6. Wave 1 UX Quick Wins (Inspector Labels, Precision Scrub, Keyboard Hygiene)
 - **Semantic numeric chip labels & units** (`numbers.ts`, `inspector.ts` or new helper `cue-field-labels.ts`):
   - Map common Clip V2 numeric paths to concise human labels with units instead of raw AST indices like `[2][1][2]` or `[3].rot[0]`: e.g., `X`/`Y`/`Z` (`m`) for `pos`/`rel`/`offset`/`pole`/`via`, `Rx`/`Ry`/`Rz` (`°`) for `rot`/`bone`/`pose` angles, `Yaw`/`Pitch` (`°`) for `look dir`, `dur` (`s`), `w`, `arc`, `split`. Keep the full AST path in a secondary tooltip for power users/debugging.
 - **Modifier scrubbing** (`inspector.ts:207-221`):
-  - `Shift` + drag / arrow / stepper = fine precision (`0.1×` step, e.g., `0.1°`, `0.001 m`, `0.005 s`).
-  - `Alt` + drag / arrow / stepper = coarse precision (`5×` or `10×` step, e.g., `10°`, `0.05 m`, `0.25 s`).
-  - Default drag/arrow/stepper keeps existing baseline step.
+  - `Shift` + drag / arrow / stepper = fine precision: a single constant `0.1×` of the chip's baseline `chip.step` (`numbers.ts` unit increments).
+  - `Alt` + drag / arrow / stepper = coarse precision: a single constant `10×` of the chip's baseline `chip.step`.
+  - Default drag/arrow/stepper keeps the existing baseline `chip.step`. The multipliers are exported constants covered by the new scrub test; per-unit example values follow from the baseline increments and are not separate rules.
 - **Keyboard & focus hygiene** (`shortcuts.ts`, `toolbar.ts`, `dashboard-companion-rig-studio.js`):
   - Blur non-text toolbar toggle buttons after pointer activation (or refine `shortcuts.ts` guard) so `W`, `E`, `K`, `C` keep working right after clicking toolbar controls.
   - Add `if (e.repeat) return;` guard on `Space` play/pause (`dashboard-companion-rig-studio.js:915-924`).
-  - Add standard Rig Studio shortcuts (guarded against text inputs/modals/IME):
+  - Add standard Rig Studio shortcuts (guarded against text inputs/modals/IME; key matching and semantics per Decision (2514)):
     - `,` / `.` (step backward/forward 1 frame, e.g. `1/30 s`, or previous/next key with `Shift+,` / `Shift+.`),
     - `F` (focus camera orbit target on the currently selected handle/bone, falling back to full-body framing when `none`),
     - `H` (toggle 3D gizmo/helper visibility cleanly without losing selection).
@@ -155,7 +228,7 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
   - `npm --prefix agents-plugin-tool/frontend run verify` and `npm --prefix agents-plugin-tool/frontend test`:
     - Selection SoT state transitions (cue <-> pole <-> bone <-> `none`, `explicitNone` surviving `pose()`, `selectedSlot` reset on group change).
     - `prop` and `ik` rotation writeback math (`rot_of`, socket orientation, `aim`, readonly expression guard).
-    - Unified edit-away-from-cue-time tests proving numeric edit and gizmo drag produce identical timestamp targeting in both `edit-source` and `key-at-playhead` modes.
+    - Unified edit-away-from-cue-time tests proving numeric edit and gizmo drag produce identical timestamp targeting in both `edit-source` and `key-at-playhead` modes; `K` and Auto-Key commit a source-targeted Draft to the source cue and a playhead-targeted Draft to the playhead without changing `editTarget`; `K` with a clean Draft writes only the selected bone's cue (no-op with no bone selected), and no `pose` cue with every humanoid bone appears.
     - Semantic label mapping (`[2][1][2]` -> `X`, `[3].rot[0]` -> `Rx`, etc.), `Shift`/`Alt` scrub step scaling, and `ESC` priority order (numeric input cancel does not close Inspector; viewport `ESC` sets `none` while preserving Draft).
 - **Go & i18n gates**:
   - `go test ./internal/wsi18n/...` (all 11 locale tables pass).
@@ -164,4 +237,4 @@ Live user dogfooding on `avatarsample_m2` (post-`ca8e911c8`) revealed that Rig S
 - **Headless Chromium E2E**:
   - Verify live Rig Studio DOM + WebGL2 behavior: Eye popover has no dead `IK/Pole/Look/Prop` buttons; selecting `ik:hand_l` displays contextual strip + co-rendered pole handle + tether; clicking `[Pole]` or viewport pole handle switches slot cleanly; selecting `prop:phone` and pressing `E` switches TransformControls to `rotate` and mutates `rot`; pressing `ESC` clears selection (`none`) without discarding Draft edits; Inspector chips show semantic `X/Y/Z` & `Rx/Ry/Rz` labels.
 - **Byte-limit check**:
-  - Verify `wc -c` of every modified/added source file is strictly `< 40,960` bytes and LF-only.
+  - Verify `wc -c` of every modified/added source and test file is strictly `< 40,960` bytes and LF-only. New tests go into new files per Decision (2513).
