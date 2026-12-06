@@ -242,7 +242,7 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
     await page.waitForFunction(()=>!window.WsCompanion._rigStudio.state.playing);
     assert.ok((await snapshot()).playhead>0);
     await trace('overlay=skeletal_trace','single','quad',1,1024,1024);
-    console.log('PASS skeletal_trace capture: front_side key / current full 6 steps / non-zero single quad; per-tile cyan + amber and faint ghost decoded; state and playback restored');
+    console.log('PASS skeletal_trace capture: front_side key / current full 6 steps / non-zero single quad; cyan + amber per tile (side tiles: near-side palette) and faint ghost decoded; state and playback restored');
     await page.locator('#btnPlay').click();
     await page.waitForFunction(()=>window.WsCompanion._rigStudio.state.playing);
     const liveBefore=await page.evaluate(()=>window.WsCompanion._rigStudio.state.playTime);
