@@ -515,7 +515,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-06T04:30:45Z"
+        "touched_at": "2026-12-06T04:31:24Z",
+        "impl": {
+          "branch": "impl/develop/shale-swell-jeep"
+        }
       }
     },
     "261206-feat-unified-three-tier-marketplace-and-asset-packs": {
