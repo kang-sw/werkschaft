@@ -283,12 +283,13 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       baselines.get(item.key) ?? doc, item.description ?? "", !!item.expose_to_agent, {
         begin, end, source, error: showError,
         cue(index, slot = "target") { selectionSync.selectCue(index, slot); pose(); time(); },
+        bone(name) { selectionSync.selectBone(name); pose(); time(); },
         number(chip, value) {
           if (!item.clip || item.readOnly) return;
           authoring.number(chip, value);
         },
         metadata: updateItemMetadata,
-      }, { compact: true });
+      }, { compact: true, selection: selectionController.get });
     displayedGroup = item.key + ":" + group?.atS;
     drawerUi.sync();
   }

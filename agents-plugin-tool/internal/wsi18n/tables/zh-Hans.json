@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "提示点",
   "js.companion.rig_studio.author.description": "动作描述",
   "js.companion.rig_studio.author.expose": "向代理公开",
+  "js.companion.rig_studio.author.field.pitch": "俯仰",
+  "js.companion.rig_studio.author.field.yaw": "偏航",
   "js.companion.rig_studio.author.fork": "派生为本地资源包",
   "js.companion.rig_studio.author.fork_banner": "只读资源包 · 派生一个本地副本以协作创作剪辑。",
   "js.companion.rig_studio.author.interrupt": "中断",

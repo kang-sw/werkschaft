@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "cue",
   "js.companion.rig_studio.author.description": "Descrizione dell'azione",
   "js.companion.rig_studio.author.expose": "Esponi all'agente",
+  "js.companion.rig_studio.author.field.pitch": "Beccheggio",
+  "js.companion.rig_studio.author.field.yaw": "Imbardata",
   "js.companion.rig_studio.author.fork": "Fork in pacchetto locale",
   "js.companion.rig_studio.author.fork_banner": "Pacchetto di sola lettura · Crea un fork locale per co-creare le clip.",
   "js.companion.rig_studio.author.interrupt": "Interrompi",

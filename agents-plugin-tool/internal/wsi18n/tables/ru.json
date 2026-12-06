@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "метки",
   "js.companion.rig_studio.author.description": "Описание действия",
   "js.companion.rig_studio.author.expose": "Показать агенту",
+  "js.companion.rig_studio.author.field.pitch": "Тангаж",
+  "js.companion.rig_studio.author.field.yaw": "Рыскание",
   "js.companion.rig_studio.author.fork": "Форк в локальный пакет",
   "js.companion.rig_studio.author.fork_banner": "Пакет только для чтения · Сделайте локальный форк, чтобы создавать клипы вместе.",
   "js.companion.rig_studio.author.interrupt": "Прервать",

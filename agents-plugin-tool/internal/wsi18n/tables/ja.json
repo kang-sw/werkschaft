@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "キュー",
   "js.companion.rig_studio.author.description": "アクションの説明",
   "js.companion.rig_studio.author.expose": "エージェントに公開",
+  "js.companion.rig_studio.author.field.pitch": "ピッチ",
+  "js.companion.rig_studio.author.field.yaw": "ヨー",
   "js.companion.rig_studio.author.fork": "ローカルパックにフォーク",
   "js.companion.rig_studio.author.fork_banner": "読み取り専用パック · ローカルコピーをフォークしてクリップを共同作成します。",
   "js.companion.rig_studio.author.interrupt": "中断",

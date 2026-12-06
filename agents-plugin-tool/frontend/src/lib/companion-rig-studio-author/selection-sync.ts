@@ -3,6 +3,7 @@ import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { SelectionController, StudioSelection } from "./selection-controller.ts";
 import { bindGizmo, cueIdentityOf } from "./gizmo.ts";
 import type { CueIdentity, GizmoSlot } from "./gizmo.ts";
+import { syncInspectorSelection } from "./inspector.ts";
 import { stepOptions } from "./ast.ts";
 import { groupTimeline, selectTimelineGroup } from "./timeline.ts";
 import { boneTransformCapability, cueTransformCapability } from "./transform-capability.ts";
@@ -24,7 +25,10 @@ export function selectionMode(selection: StudioSelection): string {
 /** Projects the workspace's controller onto stage adapters; it owns no selection state. */
 export function createSelectionSync(S: StudioBridge, controller: SelectionController, options: SelectionSyncOptions) {
   const hint = S as StudioBridge & { updateHint?(): void };
-  const project = () => { S.state.mode = selectionMode(controller.get()); hint.updateHint?.(); };
+  const project = () => {
+    S.state.mode = selectionMode(controller.get()); hint.updateHint?.();
+    syncInspectorSelection(S.ui.inspBody, controller.get());
+  };
   controller.subscribe(project);
   project();
 
@@ -79,12 +83,13 @@ export function createSelectionSync(S: StudioBridge, controller: SelectionContro
     const doc = options.document(), id = doc ? cueIdentityOf(doc, step, slot ?? controller.get().slot) : null;
     controller.rebind(step, slot, cueKey ?? id ?? undefined);
   }
+  function selectBone(bone: string): void {
+    S.stage?.selectAuthorBone?.(bone);
+    controller.selectBone(bone);
+  }
   function pick(pick: StageGizmoPick): void {
     if (pick.kind === "cue") controller.setSlot(pick.slot);
-    else {
-      S.stage?.selectAuthorBone?.(pick.bone);
-      controller.selectBone(pick.bone);
-    }
+    else selectBone(pick.bone);
   }
   function selectTarget(target: string): boolean {
     const doc = options.document();
@@ -101,5 +106,5 @@ export function createSelectionSync(S: StudioBridge, controller: SelectionContro
     return selection.kind === "cue" && selection.stepIndex >= 0 && !options.readOnly() &&
       selection.capability[selection.transformMode];
   }
-  return { pose, rebindPlayhead, syncBone, view, selectCue, rebindCue, pick, selectTarget, canDragCue };
+  return { pose, rebindPlayhead, syncBone, view, selectCue, selectBone, rebindCue, pick, selectTarget, canDragCue };
 }

@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "repères",
   "js.companion.rig_studio.author.description": "Description de l'action",
   "js.companion.rig_studio.author.expose": "Exposer à l'agent",
+  "js.companion.rig_studio.author.field.pitch": "Tangage",
+  "js.companion.rig_studio.author.field.yaw": "Lacet",
   "js.companion.rig_studio.author.fork": "Forker en pack local",
   "js.companion.rig_studio.author.fork_banner": "Pack en lecture seule · Forkez une copie locale pour co-créer des clips.",
   "js.companion.rig_studio.author.interrupt": "Interrompre",

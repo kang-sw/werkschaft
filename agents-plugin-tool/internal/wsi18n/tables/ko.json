@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "큐",
   "js.companion.rig_studio.author.description": "액션 설명",
   "js.companion.rig_studio.author.expose": "에이전트에 노출",
+  "js.companion.rig_studio.author.field.pitch": "피치",
+  "js.companion.rig_studio.author.field.yaw": "요",
   "js.companion.rig_studio.author.fork": "로컬 팩으로 포크",
   "js.companion.rig_studio.author.fork_banner": "읽기 전용 팩 · 로컬 사본을 포크해 클립을 함께 작성하세요.",
   "js.companion.rig_studio.author.interrupt": "중단",

@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "marcas",
   "js.companion.rig_studio.author.description": "Descripción de la acción",
   "js.companion.rig_studio.author.expose": "Exponer al agente",
+  "js.companion.rig_studio.author.field.pitch": "Cabeceo",
+  "js.companion.rig_studio.author.field.yaw": "Guiñada",
   "js.companion.rig_studio.author.fork": "Fork a paquete local",
   "js.companion.rig_studio.author.fork_banner": "Paquete de solo lectura · Haz un fork local para cocrear clips.",
   "js.companion.rig_studio.author.interrupt": "Interrumpir",

@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "Cues",
   "js.companion.rig_studio.author.description": "Aktionsbeschreibung",
   "js.companion.rig_studio.author.expose": "Für Agenten freigeben",
+  "js.companion.rig_studio.author.field.pitch": "Nicken",
+  "js.companion.rig_studio.author.field.yaw": "Gieren",
   "js.companion.rig_studio.author.fork": "Als lokales Paket forken",
   "js.companion.rig_studio.author.fork_banner": "Schreibgeschütztes Paket · Forke eine lokale Kopie, um Clips gemeinsam zu erstellen.",
   "js.companion.rig_studio.author.interrupt": "Unterbrechen",

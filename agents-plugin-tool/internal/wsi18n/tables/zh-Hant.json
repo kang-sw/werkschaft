@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "提示點",
   "js.companion.rig_studio.author.description": "動作描述",
   "js.companion.rig_studio.author.expose": "向代理公開",
+  "js.companion.rig_studio.author.field.pitch": "俯仰",
+  "js.companion.rig_studio.author.field.yaw": "偏航",
   "js.companion.rig_studio.author.fork": "分支為本機資源包",
   "js.companion.rig_studio.author.fork_banner": "唯讀資源包 · 分支一個本機副本以協作創作片段。",
   "js.companion.rig_studio.author.interrupt": "中斷",

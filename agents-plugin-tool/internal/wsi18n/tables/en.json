@@ -735,6 +735,8 @@
   "js.companion.rig_studio.author.cues": "cues",
   "js.companion.rig_studio.author.description": "Action description",
   "js.companion.rig_studio.author.expose": "Expose to agent",
+  "js.companion.rig_studio.author.field.pitch": "Pitch",
+  "js.companion.rig_studio.author.field.yaw": "Yaw",
   "js.companion.rig_studio.author.fork": "Fork to Local Pack",
   "js.companion.rig_studio.author.fork_banner": "Read-only pack · Fork a local copy to co-author clips.",
   "js.companion.rig_studio.author.interrupt": "Interrupt",

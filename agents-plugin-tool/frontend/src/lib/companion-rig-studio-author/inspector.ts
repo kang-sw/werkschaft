@@ -2,6 +2,8 @@ import { extractNumericLiterals, formatASTPath } from "./numbers.ts";
 import type { NumericLiteral } from "./numbers.ts";
 import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import type { TimelineGroup } from "./timeline.ts";
+import type { StudioSelection } from "./selection-controller.ts";
+import { cueFieldLabel } from "./cue-field-labels.ts";
 /** Page text from the dashboard's i18n table; a host without one sees the key. */
 export function studioText(key: string, ...args: (string | number)[]) {
   const wsT = (globalThis as { window?: { wsT?: (key: string, ...args: (string | number)[]) => string } }).window?.wsT;
@@ -24,7 +26,6 @@ interface CompactInspectorState {
   groupAtS: number;
   preserveAtShiftFrom?: number;
   expanded: Set<string>;
-  selected?: { cueKey: string; slot: "target" | "pole" };
 }
 const compactStates = new WeakMap<HTMLElement, CompactInspectorState>();
 function compactValueSummary(value: unknown, depth = 0): string {
@@ -50,13 +51,33 @@ export interface InspectorActions {
   end(): void;
   source(raw: string): Promise<void>;
   cue(index: number, slot?: "target" | "pole"): void;
+  bone?(name: string): void;
   metadata(description: string, expose: boolean): void;
   error(error: unknown): void;
 }
-/** DOM is rebuilt only on selection/group changes; pointer frames patch one number. */
+export const FINE_SCRUB_MULTIPLIER = 0.1;
+export const COARSE_SCRUB_MULTIPLIER = 10;
+function scrubMultiplier(event?: { shiftKey?: boolean; altKey?: boolean }): number {
+  return event?.shiftKey ? FINE_SCRUB_MULTIPLIER : event?.altKey ? COARSE_SCRUB_MULTIPLIER : 1;
+}
+
+/** Class-only projection: never rebuilds rows, chips, focus, or accordion state. */
+export function syncInspectorSelection(root: HTMLElement, selection: StudioSelection): void {
+  for (const cue of root.querySelectorAll<HTMLElement>(".rsa-cue")) {
+    const active = selection.kind === "cue" ? Number(cue.dataset.step) === selection.stepIndex
+      : selection.kind === "bone" && cue.dataset.bone === selection.bone;
+    cue.classList.toggle("rsa-cue-active", active);
+    for (const button of cue.querySelectorAll<HTMLElement>(".rsa-cue-title")) {
+      const pole = button.classList.contains("rsa-cue-pole");
+      button.classList.toggle("rsa-cue-slot-active", active && pole === (selection.slot === "pole"));
+    }
+  }
+}
+
+/** DOM is rebuilt only on document/group changes; pointer frames patch one number. */
 export function renderStudioInspector(root: HTMLElement, document: ClipV2Document, group: TimelineGroup | undefined,
   readOnly: boolean, baseline: ClipV2Document, description: string, expose: boolean, actions: InspectorActions,
-  options?: { compact?: boolean }) {
+  options?: { compact?: boolean; selection?(): StudioSelection }) {
   const compact = !!options?.compact;
   const atS = group?.atS ?? 0;
   let state = compact ? compactStates.get(root) : undefined;
@@ -69,7 +90,6 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
       state.preserveAtShiftFrom = undefined;
     } else if (Math.abs(atS - state.groupAtS) > 1e-6) {
       state.expanded.clear();
-      state.selected = undefined;
       state.groupAtS = atS;
     }
   }
@@ -88,7 +108,6 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
   const base = new Map(extractNumericLiterals(baseline).map(chip => [formatASTPath(chip.path), chip.value]));
   const indices = new Set([...(group?.atStepIndices ?? []), ...(group?.cues.map(cue => cue.stepIndex) ?? [])]);
   const counts = new Map<string, number>();
-  const rowRefs: { cue: HTMLElement; key: string; titleBtn: HTMLButtonElement; poleBtn?: HTMLButtonElement }[] = [];
   for (const index of indices) {
     const step = document.steps[index]!;
     const op = String(step[0]);
@@ -100,21 +119,12 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
     const cue = studioNode("section", "rsa-cue");
     cue.dataset.step = String(index);
     cue.dataset.op = op;
-    cue.dataset.cueKey = cueKey;
+    if (op === "bone" && target) cue.dataset.bone = target;
     const hasPole = op === "ik" && step.some(value => value && typeof value === "object" && !Array.isArray(value) && "pole" in value);
     const titleLabel = target ? `${op}  ${target}` : op;
     const selectCue = (slot: "target" | "pole" = "target", event?: { stopPropagation?: () => void }) => {
       event?.stopPropagation?.();
-      if (state) {
-        state.selected = { cueKey, slot };
-        for (const entry of rowRefs) {
-          const active = entry.key === cueKey;
-          entry.cue.classList.toggle("rsa-cue-active", active);
-          entry.cue.dataset.selected = active ? "true" : "false";
-          entry.titleBtn.classList.toggle("rsa-cue-slot-active", active && slot === "target");
-          entry.poleBtn?.classList.toggle("rsa-cue-slot-active", active && slot === "pole");
-        }
-      }
+      if (op === "bone" && target) { actions.bone?.(target); return; }
       if (slot === "pole") actions.cue(index, "pole");
       else actions.cue(index);
     };
@@ -123,7 +133,6 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
     const poleBtn = hasPole
       ? studioButton(studioText("js.companion.rig_studio.author.pole"), event => selectCue("pole", event), "rsa-cue-title rsa-cue-pole") as HTMLButtonElement
       : undefined;
-    rowRefs.push({ cue, key: cueKey, titleBtn, poleBtn });
     const content = studioNode("div", "rsa-chip-wrap");
     if (compact) {
       cue.dataset.compact = "true";
@@ -147,12 +156,6 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
         content.hidden = !open;
       };
       applyExpanded(expanded);
-      const active = state!.selected?.cueKey === cueKey;
-      const activeSlot = state!.selected?.slot;
-      cue.classList.toggle("rsa-cue-active", active);
-      cue.dataset.selected = active ? "true" : "false";
-      titleBtn.classList.toggle("rsa-cue-slot-active", active && activeSlot === "target");
-      poleBtn?.classList.toggle("rsa-cue-slot-active", active && activeSlot === "pole");
       chev.addEventListener("click", event => {
         (event as { stopPropagation?: () => void })?.stopPropagation?.();
         applyExpanded(!state!.expanded.has(cueKey));
@@ -176,7 +179,9 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
       const wrap = studioNode("span", "rsa-number");
       wrap.title = key;
       wrap.dataset.path = key;
-      const label = studioNode("span", "rsa-number-label", chip.label || op);
+      const label = studioNode("span", "rsa-number-label", cueFieldLabel(document, chip,
+        direction => direction === "Yaw" ? studioText("js.companion.rig_studio.author.field.yaw")
+          : studioText("js.companion.rig_studio.author.field.pitch")));
       const value = studioButton(Number(chip.value.toFixed(4)).toString(), () => {}, "rsa-chip");
       value.setAttribute("aria-label", key);
       value.disabled = readOnly;
@@ -209,7 +214,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
         if (event.pointerId !== pointer) return;
         const delta = Math.round((event.clientX - startX) / 4);
         moved ||= delta !== 0;
-        next = Number((start + delta * chip.step).toFixed(6));
+        next = Number((start + delta * chip.step * scrubMultiplier(event)).toFixed(6));
         if (!raf) raf = requestAnimationFrame(update);
       });
       value.addEventListener("pointerup", finish);
@@ -218,7 +223,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
       value.addEventListener("keydown", event => {
         if (readOnly || !["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"].includes(event.key)) return;
         event.preventDefault(); actions.begin();
-        next = current + (["ArrowLeft", "ArrowDown"].includes(event.key) ? -1 : 1) * chip.step;
+        next = current + (["ArrowLeft", "ArrowDown"].includes(event.key) ? -1 : 1) * chip.step * scrubMultiplier(event);
         update(); endEdit();
       });
       value.addEventListener("dblclick", () => {
@@ -235,9 +240,11 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
         input.addEventListener("blur", () => accept());
         input.addEventListener("keydown", event => { if (event.key === "Enter") accept(); if (event.key === "Escape") accept(true); });
       });
-      const adjust = (sign: number) => { actions.begin(); next = current + sign * chip.step; update(); endEdit(); };
-      const minus = studioButton("−", () => adjust(-1), "rsa-step");
-      const plus = studioButton("+", () => adjust(1), "rsa-step");
+      const adjust = (sign: number, event?: MouseEvent) => {
+        actions.begin(); next = current + sign * chip.step * scrubMultiplier(event); update(); endEdit();
+      };
+      const minus = studioButton("−", event => adjust(-1, event as MouseEvent), "rsa-step");
+      const plus = studioButton("+", event => adjust(1, event as MouseEvent), "rsa-step");
       minus.disabled = plus.disabled = readOnly;
       wrap.append(label, minus, value, plus);
       numbers.set(key, wrap);
@@ -267,6 +274,7 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
   }
   if (compact) {
     root.replaceChildren(header, body);
+    if (options?.selection) syncInspectorSelection(root, options.selection());
     return;
   }
   const source = studioNode("details", "rsa-source"); source.append(studioNode("summary", "", studioText("js.companion.rig_studio.author.json_source")));
@@ -281,4 +289,5 @@ export function renderStudioInspector(root: HTMLElement, document: ClipV2Documen
   desc.addEventListener("change", saveMeta); check.addEventListener("change", saveMeta);
   meta.append(desc, label);
   root.replaceChildren(header, body, source, meta);
+  if (options?.selection) syncInspectorSelection(root, options.selection());
 }
