@@ -206,6 +206,13 @@ func (a *dashboardAssets) buildFrameFiles() {
 	d.SettingsI18nFiles = map[string]string{}
 	d.TierRoutingI18nFiles = map[string]string{}
 	shared := settingsSharedI18nKeys(string(d.ShellScript), string(d.SettingsScript))
+	// The Computer Use panel loads as a separate ES module, so its key literals
+	// are absent from SettingsScript's shared-key scan.
+	for key := range wsi18n.ClientTable(wsi18n.Default) {
+		if strings.HasPrefix(key, "js.computer_use.") {
+			shared = append(shared, key)
+		}
+	}
 	trExact := tierRoutingI18nExactKeys(a.tierRoutingScript)
 	for _, lang := range wsi18n.Languages() {
 		d.FrameI18nFiles[lang.Code] = add(string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes)), "js")
