@@ -55,7 +55,7 @@ async function open(page) {
   phase = was + ' reloaded';
   await ready(page);
   await page.locator('[data-deck-key="' + key + '"]').click({ timeout: 30000 });
-  await page.waitForFunction(() => window.WsCompanion._rigStudio.getSelectedItem()?.v2Asset && document.querySelector('#lane [data-at]'));
+  await page.waitForFunction(() => window.WsCompanion._rigStudio.getSelectedItem()?.v2Asset && document.querySelector('#w2Lanes .w2-dia[data-at]'));
 }
 // Rotation numbers fit "-180.000"; a longer probe proves the overflow measure is live.
 async function rotationFits(page, label) {
@@ -209,7 +209,7 @@ async function errorToast(page, label) {
   await ready(page);
   assert.equal(await page.locator('#studioWork').evaluate(n => n.getBoundingClientRect().top), before, label + ' recovery causes 0px shift');
   await page.locator('[data-deck-key="' + key + '"]').click();
-  await page.waitForFunction(() => document.querySelector('#lane [data-at]'));
+  await page.waitForFunction(() => document.querySelector('#w2Lanes .w2-dia[data-at]'));
 }
 async function card(page, value, label) {
   await page.waitForFunction(() => document.querySelector('#studioChat').contentDocument.querySelector('#cimgs .ichip.iquad'));
@@ -337,7 +337,7 @@ async function card(page, value, label) {
         await bars(page, label);
         const drawer = () => page.locator('#studioDrawer').evaluate(n => { const b = n.getBoundingClientRect(); return { w: b.width, h: b.height }; });
         const before = await drawer();
-        await page.locator('#lane [data-at]').first().click();
+        await page.locator('#w2Lanes .w2-dia[data-at]').first().click();
         assert.equal(await page.locator('#studioInspectorPane').evaluate(n => n.hidden), true, label + ' keyframe keeps Inspector closed');
         assert.equal(await page.locator('#btnInspectorToggle').getAttribute('aria-expanded'), 'false');
         await page.locator('#btnInspectorToggle').click();

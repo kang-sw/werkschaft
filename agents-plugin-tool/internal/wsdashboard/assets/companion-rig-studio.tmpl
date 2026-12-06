@@ -197,12 +197,15 @@
           <span class="rs-grow"></span>
           <button class="rs-btn rs-accent" id="btnAddKey" type="button" hidden title="{{t "js.companion.rig_studio.authoring.key"}} (K)">＋ <span class="rs-lbl">{{t "js.companion.rig_studio.drawer.key_short"}}</span> <kbd>K</kbd></button>
           <button class="rs-btn rs-tog" id="btnLockKey" type="button" hidden aria-pressed="false" title="{{t "js.companion.rig_studio.authoring.lock"}}"><svg class="rs-ic" viewBox="0 0 14 14" aria-hidden="true" focusable="false"><rect x="2.5" y="6" width="9" height="6" rx="1.5"/><path d="M4.5 6V4.5a2.5 2.5 0 015 0V6"/></svg><span class="rs-lbl">{{t "js.companion.rig_studio.authoring.lock"}}</span></button>
+          <button class="rs-btn rs-tog" id="btnLaneScope" type="button" aria-pressed="false" hidden><span aria-hidden="true">☷</span><span class="rs-lbl">{{t "js.companion.rig_studio.drawer.lane_scope_all"}}</span></button>
+          <button class="rs-btn rs-tog" id="btnCompact" type="button" aria-pressed="false" hidden><span aria-hidden="true">▤</span><span class="rs-lbl">{{t "js.companion.rig_studio.drawer.compact"}}</span></button>
           <button class="rs-ib" id="btnDrawerMore" type="button" title="{{t "js.companion.rig_studio.drawer.more"}}" aria-label="{{t "js.companion.rig_studio.drawer.more"}}">⋯</button>
         </div>
 
         <div class="rs-drawer-body">
           <!-- Shared Timeline Track (Modes A & B) -->
           <div class="rs-track-wrap" id="drawerTrackWrap">
+            <div id="w2Timeline" hidden></div>
             <div class="rs-track" id="track">
               <div class="rs-ruler" id="ruler"></div>
               <div class="rs-lane" id="lane"></div>

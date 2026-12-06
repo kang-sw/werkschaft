@@ -1,4 +1,4 @@
-/* class prefix: rs */
+/* class prefix: rs, w2 */
 /* Rig Studio clean-v2 shell: 40px topbar, single-row viewport toolbar, the shared
  * #studioPopLayer popovers, and the viewport-local inspector shell. Mirrors
  * ai-docs/assets/mockups/261205/rig-studio-clean-v2 (borderless tonal surfaces;
@@ -244,3 +244,44 @@ html[data-theme="light"] .rs-insp-sec { background: var(--wb-muted); }
 /* Deck row ⋯: revealed on hover like the mockup's clip rows. */
 .rs-deck-more { width: 22px; height: 22px; opacity: 0; }
 .rs-deck-item:hover .rs-deck-more, .rs-deck-more:focus-visible, .rs-deck-more[aria-expanded="true"] { opacity: 1; }
+
+/* Wave 2 drawer: the production shell owns height and tokens. */
+#drawerTrackWrap.w2-expanded { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 6px 10px 8px; }
+.w2-tl { display: flex; flex-direction: column; gap: 4px; flex: 1 1 auto; min-height: 0; }
+.w2-tl[hidden], .w2-off { display: none !important; }
+.w2-tl-bar { display: flex; align-items: center; gap: 8px; flex: none; height: 24px; }
+.w2-tl-bar .rs-seg { height: 24px; }
+.w2-tl-bar .rs-seg button { height: 20px; padding: 0 8px; font-size: 11px; }
+.w2-grid { --lh: 17px; --rh: 14px; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 84px minmax(0, 1fr); align-content: start; border-radius: 8px; background: var(--wb-well); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+.w2-grid:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1.5px; }
+.w2-grid.w2-scope-active { --lh: 22px; }
+.w2-labels { padding-top: var(--rh); }
+.w2-lab { height: var(--lh); display: flex; align-items: center; gap: 5px; padding: 0 8px; color: var(--wb-muted-fg); font: 600 10.5px var(--wb-sans); white-space: nowrap; }
+.w2-lab::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--w2-channel); flex: none; }
+.w2-lab, .w2-lane { --w2-channel: var(--wb-muted-fg); }
+.w2-grid [data-lane="ik"] { --w2-channel: var(--rs-ok); }
+.w2-grid [data-lane="look"] { --w2-channel: var(--rs-c-pole); }
+.w2-grid [data-lane="head"] { --w2-channel: var(--rs-accent); }
+.w2-grid [data-lane="face"] { --w2-channel: var(--rs-c-look); }
+.w2-grid [data-lane="voice"] { --w2-channel: var(--rs-warn); }
+.w2-grid [data-lane="motion"] { --w2-channel: var(--rs-c-r); }
+.w2-grid [data-lane="props"] { --w2-channel: var(--rs-c-prop); }
+.w2-area { position: relative; cursor: ew-resize; user-select: none; touch-action: none; min-width: 0; }
+.w2-ruler { position: sticky; top: 0; z-index: 6; height: var(--rh); margin: 0 8px; pointer-events: none; }
+.w2-ruler::before { content: ""; position: absolute; inset: 0 -8px; background: var(--wb-well); }
+.w2-ruler span { position: absolute; top: 2px; transform: translateX(-50%); font: 500 9px/1 var(--wb-mono); color: var(--wb-dim); }
+.w2-lanes { position: relative; margin: 0 8px; }
+.w2-lane { position: relative; height: var(--lh); }
+.w2-lane:nth-child(odd)::before { content: ""; position: absolute; inset: 0 -8px; background: var(--wb-wash); opacity: .55; }
+.w2-dia { position: absolute; top: calc(50% - 4.5px); width: 9px; height: 9px; margin-left: -4.5px; padding: 0; border: 0; background: var(--w2-channel); transform: rotate(45deg) scale(.85); border-radius: 2px; cursor: pointer; z-index: 2; }
+.w2-dia:hover, .w2-dia.sel { transform: rotate(45deg) scale(1.1); }
+.w2-span { position: absolute; top: 2px; bottom: 2px; min-width: 2px; border-radius: 4px; pointer-events: none; z-index: 1; background: color-mix(in srgb, var(--w2-channel) 30%, var(--wb-well)); }
+.w2-span.osc, .w2-dia.osc { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--w2-channel) 60%, var(--wb-well)) 0 3px, color-mix(in srgb, var(--w2-channel) 25%, var(--wb-well)) 3px 6px); }
+.w2-span.lock, .w2-dia.lock { box-shadow: inset 0 0 0 1.5px var(--rs-warn); }
+.w2-dia.act { box-shadow: 0 0 0 2px color-mix(in srgb, var(--w2-channel) 45%, transparent); }
+.w2-span.act { box-shadow: inset 0 0 0 1px var(--w2-channel); }
+.w2-cue.sel, .w2-cue:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.w2-ph { position: absolute; top: 0; bottom: 0; width: 2px; left: 8px; margin-left: -1px; background: var(--rs-accent); pointer-events: none; z-index: 7; will-change: transform; }
+.w2-ph::before { content: ""; position: absolute; top: 0; left: -4px; width: 10px; height: 8px; border-radius: 0 0 4px 4px; background: var(--rs-accent); }
+.w2-ph span { position: absolute; top: 9px; left: 5px; padding: 1px 5px; border-radius: 4px; background: var(--rs-accent); color: var(--wb-primary-fg); font: 600 9.5px/1.3 var(--wb-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.w2-ph .w2-flag-end { left: auto; right: 5px; }

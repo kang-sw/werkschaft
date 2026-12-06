@@ -193,6 +193,8 @@ export interface StudioBridge {
 }
 
 export interface StudioWorkspace {
+  /** Frame grid applies only to free scrubbing, never authored-time navigation. */
+  snapTime?(time: number, duration: number): number;
   /** Stable controller for classic limb handles; state is sampled live from evaluated FK. */
   readonly limbs?: LimbTransactionController;
   getPreviewAsset?(item: StudioItem): StudioAsset | undefined;

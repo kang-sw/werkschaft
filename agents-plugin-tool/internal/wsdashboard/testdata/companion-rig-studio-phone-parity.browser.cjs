@@ -66,7 +66,7 @@ async function stage(page, id, clipDocument = clip) {
       await studio.waitForFunction(() => !document.getElementById('btnPlay').disabled);
       await viewPick(studio, '#segProp button[data-prop="both"]');
       for (const time of times) {
-        const lane = await studio.locator('#lane').boundingBox();
+        const lane = await studio.locator('#w2Lanes').boundingBox();
         await studio.mouse.click(lane.x + lane.width * (time / dur), lane.y + lane.height / 2);
         // Event-driven: wait (bounded) until the scrubbed pose shows the phone.
         await studio.waitForFunction(() => {

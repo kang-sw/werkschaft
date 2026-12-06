@@ -6,7 +6,8 @@ import { BACKDROP_ORDER, mountStudioBackdrop, resolveBackdrop, studioBackdrop } 
 
 const sample: StudioLayout = { version: 1, chatWidth: 420, chatCollapsed: true,
   inspectorOpen: true, drawerExpanded: true, activeTab: "sm", explorerOpen: true,
-  pipVisible: false, pipCollapsed: true, grid: false, jointDots: true, quadView: false, background: "mid-gray" };
+  pipVisible: false, pipCollapsed: true, grid: false, jointDots: true, quadView: false, background: "mid-gray",
+  laneScope: "all", compact: false, snapFps: 0, onionCount: 1, onionStride: 6 };
 function memory() {
   const values = new Map<string, string>();
   return { getItem: (key: string) => values.get(key) ?? null,
