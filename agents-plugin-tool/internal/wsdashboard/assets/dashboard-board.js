@@ -191,6 +191,8 @@
               if (stageJank) stageMark("morph");
               var ovLive = window.WsOverview && window.WsOverview.previewNode ? window.WsOverview.previewNode() : null;
               ins = morphBoard(el, html, boardPrev);
+              var incarnation = el.querySelector('template[data-history-images][data-board-incarnation]');
+              if (incarnation) root.setAttribute("data-board-incarnation", incarnation.getAttribute("data-board-incarnation"));
               if (ovLive && ovLive.isConnected) patchOverviewPreview(html, boardPrev);
               if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
               ins.forEach(bandBoard);

@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,6 +35,25 @@ func (p *pageFake) ReadTopicRange(reg Registration, lang, name string, q TopicRa
 	}
 	meta := rows.Metadata()
 	return TopicRange{Topic: name, RowsHTML: html, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}, true
+}
+
+func (p *pageFake) ReadTopicEntry(reg Registration, lang, name, entry string) (TopicEntry, bool) {
+	p.mu.Lock()
+	db := p.ranges[reg.ReplyID]
+	p.mu.Unlock()
+	if db == nil {
+		return TopicEntry{}, false
+	}
+	rows, _, _, err := db.TopicEntryBody(name, entry)
+	if err != nil || rows == nil {
+		return TopicEntry{}, false
+	}
+	body, err := wswhiteboard.RenderEntryBody(rows, wswhiteboard.ViewInput{ReplyID: reg.ReplyID}, lang)
+	if err != nil {
+		return TopicEntry{}, false
+	}
+	meta := rows.Metadata()
+	return TopicEntry{Topic: name, Entry: entry, BodyHTML: body, Incarnation: meta.LoadedAt, Revision: meta.Seq}, true
 }
 
 // rangeTopicBoard is one topic of 186 entries: a leading lazy gap e1..e140
@@ -85,7 +105,39 @@ func rangeTopicPage(t *testing.T, st *wswhiteboard.State, incarnation string) Pa
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Match the production board shell, including the live-load boundary.
+	topics.Shell += template.HTML(`<template data-history-images="fixture" data-board-incarnation="` + template.HTMLEscapeString(incarnation) + `"></template>`)
 	return PageContent{HasBoard: true, Seq: st.Seq, BoardIncarnation: incarnation, Board: regions, BoardUnits: NewBoardUnits(topics)}
+}
+
+func rangeRegressionBoard(finding string, reloaded bool) *wswhiteboard.State {
+	st := rangeTopicBoard(reloaded)
+	if reloaded {
+		st.LoadedAt = "2026-12-07T01:00:00.000Z"
+	}
+	doc := &st.Topics[0]
+	if finding == "F1" {
+		// A single click must cross more hidden rows than two old raw pages.
+		entries := append([]wswhiteboard.Entry(nil), doc.Entries[:140]...)
+		for n := 141; n <= 360; n++ {
+			entries = append(entries, wswhiteboard.Entry{ID: fmt.Sprint("e", n), Seq: 700, Kind: wswhiteboard.EntrySystem,
+				Text: "Stale topic nudge sent", BoardNotice: []byte(`{"stale_revision":"old"}`)})
+		}
+		for n, e := range doc.Entries[140:] {
+			e.ID = fmt.Sprint("e", n+361)
+			entries = append(entries, e)
+		}
+		doc.Entries, st.EntrySeq = entries, 406
+	}
+	if finding == "F3" {
+		st.PanelCounter = 1
+		for _, i := range []int{184, 185} {
+			e := &doc.Entries[i]
+			e.Kind, e.PanelID, e.PanelName = wswhiteboard.EntryPanel, "p1", "incarnation panel"
+			e.Text = fmt.Sprintf("Panel body version %d", i)
+		}
+	}
+	return st
 }
 
 // TestTopicRangeGapBrowser drives explicit lazy-gap loads in Chromium against
@@ -144,5 +196,52 @@ func TestTopicRangeGapBrowser(t *testing.T) {
 				}
 			})
 		}
+	}
+	for _, finding := range []string{"F1", "F2", "F3", "F5", "F9"} {
+		t.Run("regression-"+finding, func(t *testing.T) {
+			f := startPageFixture(t)
+			install := func(st *wswhiteboard.State) {
+				db, err := wswhiteboard.CreateBoardDB(t.TempDir(), st, wswhiteboard.BoardDBOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { db.Close() })
+				f.src.mu.Lock()
+				f.src.boards["boardsession"] = st
+				f.src.ranges = map[string]*wswhiteboard.BoardDB{"boardsession": db}
+				f.src.mu.Unlock()
+				f.src.setPage("boardsession", rangeTopicPage(t, st, st.LoadedAt))
+				f.d.index.Nudge("boardsession", f.project)
+				f.d.index.Settle()
+			}
+			install(rangeRegressionBoard(finding, false))
+			// Prepare the replacement off the HTTP handler: failures and cleanup
+			// belong to the test goroutine, not a server goroutine.
+			reloaded := rangeRegressionBoard(finding, true)
+			reloadDB, err := wswhiteboard.CreateBoardDB(t.TempDir(), reloaded, wswhiteboard.BoardDBOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { reloadDB.Close() })
+			reloadPage := rangeTopicPage(t, reloaded, reloaded.LoadedAt)
+			updates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				f.src.mu.Lock()
+				f.src.boards["boardsession"] = reloaded
+				f.src.ranges["boardsession"] = reloadDB
+				f.src.mu.Unlock()
+				f.src.setPage("boardsession", reloadPage)
+				f.d.index.Nudge("boardsession", f.project)
+				f.d.index.Settle()
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			defer updates.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, node, "testdata/topic-range-regressions.browser.cjs", f.base, updates.URL, finding).CombinedOutput()
+			t.Log(string(out))
+			if err != nil {
+				t.Fatalf("Chromium %s: %v", finding, err)
+			}
+		})
 	}
 }

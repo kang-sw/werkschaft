@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 574c65dc3d3557cf
 sage-review-design-reviewed: 574c65dc3d3557cf
+completed: 2026-12-07
 ---
 
 # Whiteboard History Gap Load-More Intermittently Unresponsive or Permanently Locked
@@ -175,3 +176,45 @@ Verification (per `testing.md`: event-driven waits, no new timer debt):
 - Chromium (`wsdashboard/topic_range_browser_test.go` / `testdata/topic-range.browser.cjs`, extended): F1 hidden-run click, F2 collapse/hydrate then click, F3 SSE `whiteboard.load` then click, F5 click during an automatic page, F9 border click.
 - `node --check` on every edited asset. `go build`/`go vet` (including `GOOS=windows`), `TestTestwaitRatchet`, and targeted `-race` runs of `wswhiteboard`, `wsdashboard` (`TestTopicRangeGapBrowser`), and `mcp` (`TestDashboardHistoryWaterfallBrowser`, so that the bounded-hydration request counts stay unchanged).
 - Every edited file stays at or below 40,960 bytes, as recorded in the Result.
+
+### Result (69836b4f3) - 2026-12-07
+
+What landed (`62dbfd960..69836b4f3`):
+- `0321a4922` F1 server: `TopicRange` keeps its first read at `limit` raw rows; only when that page holds hidden entries does it read further raw chunks (up to `RangeLimitMax` each) until `limit` renderable entries, range exhaustion, or `rangeScanBudget = 4 * RangeLimitMax` (800 raw rows per request). The span is trimmed right after the limit-th renderable entry; `first_seq`/`last_seq`/`remaining`/`atStart` describe the whole scanned raw span, which is kept so the rendered HTML matches eager history. A shared seek `Observe("entry-range-read")` hook shows an all-renderable page does exactly one raw read in both SQLite and `full` modes.
+- `3c9e58aff` F4a + F3 server: `liveAnchors` and `retargetTimeline` always anchor the last renderable entry; `historyTailLocked` and `ProjectState` load it (one extra indexed point lookup); `summaryFormat` 4 -> 5 (disposable rebuild). The board shell marker `template[data-history-images]` carries the HTML-escaped `data-board-incarnation` (`LoadedAt`), omitted when unknown. The `TopicRangeQuery` doc now says `limit` caps rendered entries. Two existing board tests moved to `mcp/dashboard_page_board_test.go` so `dashboard_page_test.go` (48,968 B) drops under the guard.
+- `387248d09`, `b8e8cbefe`, `69836b4f3` client F1/F4b/F5/F6/F7/F8 (`stream-range.js`):
+  - F1: an explicit click makes at most `RANGE_ASKS = 2` requests, i.e. 2 x 800 = 1,600 hidden raw rows per click, which meets the (2743) floor of at least 1,000.
+  - F4b: `rangeFillGap` accepts the 0/0 item-only gap.
+  - F5: one last-click-wins intent per gap, replayed on settle.
+  - F6: an image-stamp-only change re-issues the query once. An explicit page whose gap was detached re-queries an exact or containing live gap on the same board. Since `69836b4f3`, a click queued on an automatic flight also hands off, as a `RANGE_PAGE` page in the click's direction.
+  - F7: `resume(h, action, force)` / `forceResume()`. Forced work keeps its rAF frame when the page is visible and uses a microtask only while `pagePaused()`. Busy state and `data-loading` are released on every settle path, including `rangeReset`.
+  - F8: one `console.warn` per refusal. An explicit refusal marks the gap and routes it to the shared `gapFallback` (`hydrateTopic`). Automatic refusals only warn.
+- `347bd584a` F2/F3 client/F9:
+  - F2: `progressBatch`/`resume` finish ops of detached histories (done, removed, pin ended). New hook `window.wbHistory.releasePending(root)` tolerates non-element roots. `virtualCollapse` calls it only for children it removes, and guards hosts that lack it. A second explicit click re-progresses an idle stale op and admits an unready row at its measured height (or 0). A first click still waits on unknown height.
+  - F3: `dashboard-board.js` copies the marker incarnation to `<html data-board-incarnation>` after the morph and before sweep/init/restore. A marker without the attribute leaves the root unchanged. `dashboard.js` is untouched.
+  - F9: a click on a two-sided gap that misses both buttons picks the button band containing, or nearest to, the pointer's `clientY`.
+- `47f76d45f` Chromium: new `TestTopicRangeGapBrowser` regression subtests F1/F2/F3/F5/F9 (`testdata/topic-range-regressions.browser.cjs`). F2 uses real `WsBoardVirtual` collapse/hydrate. F3 publishes a real SSE replacement board with a new marker, then checks range and `entry=` answers. The test's existing fixed 1,500 ms sleep became a readiness predicate.
+
+Decisions:
+- The F2 hook is named `releasePending(root)`, not `release(root)`: `wbHistory.release` already exists as `releaseRow` (used by `cards-sheet.js`) since the fullscreen-retention ticket. This is a cosmetic adaptation; `releaseRow` is unchanged.
+- Raw-scan budget 800 = 4 x `RangeLimitMax`. Continuation chunks are 200 rows, so a request does at most 1 + 4 seeks over at most 800 decoded rows. Paired with 2 client asks this gives a 1,600-row per-click product.
+- F7 scheduling: forced actions run as a microtask only while paused. A first all-microtask version broke two LoAF owner-promise geometry contracts and was replaced in `b8e8cbefe`.
+- T0 confirmed: the range envelope is unchanged, the marker attribute is additive, and `summaryFormat` is disposable display data (schema and archive unchanged).
+
+Sizes (bytes, all < 40,960): `stream.js` 39,403; `stream-navigation.js` 38,071; `stream-range.js` 31,638; `stream-panels.js` 14,283; `dashboard-board.js` 36,537; `dashboard-board-virtual.js` 25,830; `range_rows.go` 8,767; `board_db_seek.go` 8,239; `history_spans.go` 3,618; `timeline_facts.go` 3,490; `history_topics.go` 5,531; `projection.go` 9,159; `board_db_display.go` 15,312; `mcp/dashboard_page.go` 33,398; `mcp/dashboard_page_test.go` 38,977; `frontend-loaf-phase1.test.js` 37,226; `frontend-history-gap-click.test.js` 24,120.
+
+Verification (w5090 unless noted; full outputs read):
+- On `47f76d45f`: `go vet ./...` and `GOOS=windows go vet ./...` passed. `go test ./internal/wswhiteboard/ -skip TestPanelHeaderRowsBrowser` passed (388.7 s). `-race -run 'Range|History|Summary' ./internal/wswhiteboard/` passed. `-race -run 'TestDashboardHistoryWaterfallBrowser|DashboardPage|DashboardReadPage' ./internal/mcp/` passed (bounded-hydration request counts unchanged). `TestTestwaitRatchet` passed.
+- `-race -run TestTopicRangeGapBrowser` passed, all 9 cases ran. Revert-bite: F1, F3 and F9 each fail with only their fix removed.
+- Local Node: history, LoAF, and virtualize suites 101/101. The `69836b4f3` regression fails against the prior asset and passes with the fix.
+- Full `go test ./internal/wsdashboard/` hits its 25 min timeout with many browser failures. A controlled baseline run (`62dbfd960` tree, same slot, `-run '^(TestBoard|TestPinnedCards|TestCenterNavigation|TestChatBlockActions|TestChatViewProduction|TestArticleMath|TestHUDOrgChart|TestBgExecMonitor)'`) fails every one of those same tests, so they are pre-existing w5090 environment failures. The companion, audit and compact browser failures are in code this ticket does not touch.
+
+Residual: `TestPanelHeaderRowsBrowser` (300 s), `TestBoardToolbarCollapseBrowser` (120 s internal) and the Board/SnapDeck browser set fail identically at baseline on w5090. The `frontend-perf-switch-scroll` Node harness has two pre-existing `ReferenceError`s. Tool surprise: `sys_lock remote` truncates commands longer than ~8 KB.
+
+#### Edition (3a11906e5) - 2026-12-07
+
+- The HEAD gate on `69836b4f3` ran on w5090:
+  - `-race -run 'TopicRangeGapBrowser|TopicHydration|Frontend|AssetSource' ./internal/wsdashboard/` passed (97.9 s).
+  - `-run 'AssetSource|Stream|History|Range' -skip TestPanelHeaderRowsBrowser ./internal/wswhiteboard/` passed (102.9 s).
+  - The baseline browser set failed the same tests as at baseline, plus `TestBoardHistoryHooksSurroundSSESwap`. That one was a harness gap: its fake board box had no `querySelector`, which the F3 marker copy calls. `3a11906e5` stubs it in `whiteboard_bridge_test.go`; production code is unchanged.
+- After that fix, `go test -skip Browser ./internal/wsdashboard/` passes except `TestCompanionMotionPoseFeedbackContracts`. That test is in companion code this branch does not touch.

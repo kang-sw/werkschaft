@@ -450,18 +450,13 @@
         } else {
           var hit = e.target.closest && e.target.closest('.history-gap');
           if (!hit || hit.closest('.wb-history') !== h) return;
-          var visible = Array.from(hit.querySelectorAll('[data-load]')).filter(function (b) { return !b.hidden; });
-          if (visible.length !== 1) return;
-          button = visible[0];
+          button = gapButtonAt(hit, e.clientY);
+          if (!button) return;
         }
         var gap = button.closest('.history-gap'), direction = button.getAttribute('data-load');
         if (lazy(gap)) {
           if (typeof rangeLoad === 'function' && rangeLoad(h, gap, direction)) return;
-          var epoch = historyEpoch;
-          hydrateTopic(h.closest('.topic')).then(function () {
-            if (epoch !== historyEpoch) return;
-            resume(h, function () { if (!lazy(gap) && gap.isConnected) load(h, gap, direction, null, true); });
-          });
+          gapFallback(h, gap, direction);
           return;
         }
         load(h, gap, direction, null, true);
