@@ -375,6 +375,9 @@ func (e *MeshEngine) drain() error {
 			}
 			continue
 		}
+		if e.roomAttachmentBlocked(r) {
+			continue
+		}
 		// Sequence identifies immutable payload rows across reconnect/restart.
 		// A consumed receipt replaces delivered with a fresh sequence.
 		sum := sha256.Sum256([]byte(fmt.Sprintf("ws-mesh-outbox-v1/%s/%d/%d/%s", e.binding.AccountID, e.binding.Epoch, r.Seq, r.MailID)))

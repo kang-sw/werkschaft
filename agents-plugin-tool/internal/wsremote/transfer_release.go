@@ -127,6 +127,9 @@ func (s *Store) ReleaseTransfer(ctx context.Context, id string) error {
 		onTrip(*trip)
 	}
 	if terminal {
+		if t.Route == "room" {
+			err = errors.Join(err, s.finishRoomSend())
+		}
 		err = errors.Join(err, s.purgeTransfer(id))
 	}
 	return err

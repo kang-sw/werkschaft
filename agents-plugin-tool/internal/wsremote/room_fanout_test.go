@@ -890,7 +890,7 @@ func TestRoomFanoutAttachmentAtomicRefusalRemoteVsLocal(t *testing.T) {
 
 	// Remote non-muted member present -> atomic refusal before any write or hop advance.
 	assertRoomErr(t, f.s.SendReply("alpha", h, `here is <ws:attach id="a1"/>`),
-		InvalidRequest, "attachments are not yet supported in daemon-driven group rooms with members on other servers")
+		AttachmentUnavailable, "use attachment-aware delivery for room attachments")
 	if len(f.roomMeshEvents(t)[rfHostB]) != 0 || len(f.roomSyncEvents(t, "dev-one")) != 0 || len(f.mb.deliveriesFor("beta")) != 0 {
 		t.Fatal("attachment refusal was not atomic")
 	}

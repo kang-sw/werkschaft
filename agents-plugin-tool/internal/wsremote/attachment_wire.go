@@ -65,7 +65,16 @@ func roomEventWireMembers(raw json.RawMessage) []string {
 		if !attachmentListMembers(attachments) {
 			return nil
 		}
-		names = append(names, "attachments")
+		var recipients []json.RawMessage
+		if json.Unmarshal(obj["attachment_recipients"], &recipients) != nil || len(recipients) == 0 {
+			return nil
+		}
+		for _, r := range recipients {
+			if !meshRequired(r, "host_id", "session_reply_id") {
+				return nil
+			}
+		}
+		names = append(names, "attachments", "attachment_recipients")
 	}
 	return names
 }

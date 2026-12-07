@@ -366,7 +366,7 @@ func (s *Store) AdmitRoomControl(srcHost string, c RoomControl) error {
 // room, resets room hop accounting and loop state, and echoes a display-only
 // human sync event to every owner slot except fromSlot.
 func (s *Store) RoomHumanMessage(fromSlot string, m MessageEnvelope) error {
-	if !roomIDPattern.MatchString(m.EventID) || !roomIDPattern.MatchString(m.ConvID) ||
+	if !validOptionalAttachments(m.Attachments) || !roomIDPattern.MatchString(m.EventID) || !roomIDPattern.MatchString(m.ConvID) ||
 		!utf8.ValidString(m.Sender) || !utf8.ValidString(m.Text) ||
 		(m.ConvKind != "" && m.ConvKind != Group) {
 		return refusal(InvalidRequest, "invalid room human message")
@@ -407,6 +407,7 @@ func (s *Store) RoomHumanMessage(fromSlot string, m MessageEnvelope) error {
 		CreatedAt:     now,
 	}
 	syncRows, err := s.roomEventSync(next, RoomSyncEventEnvelope{
+		Attachments:    m.Attachments,
 		OriginEventID:  m.EventID,
 		ConvID:         m.ConvID,
 		Role:           "human",

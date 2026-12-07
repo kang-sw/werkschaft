@@ -24,6 +24,7 @@ func TestAttachmentMeshWire(t *testing.T) {
 	attach := attachmentWirePayload()
 	room := roomTestPayloads()[2]
 	room.RoomEvent.Attachments = attach.AttachMail.Attachments
+	room.RoomEvent.AttachmentRecipients = []RoomAttachmentRecipient{{"host_one", "alpha"}}
 	for _, p := range []MeshPayload{attach, room} {
 		wire, err := EncodeMeshPayload(p)
 		if err != nil {
@@ -51,9 +52,6 @@ func TestAttachmentMeshWire(t *testing.T) {
 			}
 		}
 		for key := range nested {
-			if key == "attachments" && p.Kind == "room_event" {
-				continue
-			}
 			obj := map[string]json.RawMessage{}
 			for k, v := range nested {
 				obj[k] = v

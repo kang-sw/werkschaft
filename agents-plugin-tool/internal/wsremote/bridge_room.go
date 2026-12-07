@@ -219,7 +219,12 @@ func (b *Bridge) drainRoomSync() {
 			if retry := b.roomSync.retries[row.Seq]; b.opts.Now().Before(retry.next) {
 				continue
 			}
-			if err := b.sendEncrypted(d, NormalizeWireEnvelopeID(row.EventID), row.PayloadJSON); err != nil {
+			payload, err := b.roomAttachmentPayload(row)
+			if err != nil {
+				b.retryRoomSync(row.Seq)
+				continue
+			}
+			if err := b.sendEncrypted(d, NormalizeWireEnvelopeID(row.EventID), payload); err != nil {
 				b.retryRoomSync(row.Seq)
 				continue
 			}

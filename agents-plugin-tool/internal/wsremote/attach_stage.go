@@ -53,6 +53,9 @@ func (b *Bridge) attachmentJobWorker(s *Store) {
 }
 
 func (b *Bridge) processAttachmentJob(s *Store, j attachJob) error {
+	if j.Source == attachJobRoom {
+		return b.processRoomAttachmentJob(s, j)
+	}
 	if !j.Request.Ready {
 		c := s.attachmentContext()
 		session := j.Request.Device.SessionReplyID

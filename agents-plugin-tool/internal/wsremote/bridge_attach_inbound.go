@@ -64,7 +64,7 @@ func (b *Bridge) startAttachmentJobs() {
 }
 
 // completeDeviceAttachment runs only on the bridge actor. No downloaded local
-// path or descriptor is copied into the room echo (room carriage owns that).
+// path is copied into the room echo; the original descriptors remain opaque.
 func (b *Bridge) completeDeviceAttachment(j attachJob, admissionErr error) error {
 	m := j.Request.Device
 	var refused *Error
@@ -76,7 +76,6 @@ func (b *Bridge) completeDeviceAttachment(j attachJob, admissionErr error) error
 			}
 		}
 	}
-	m.Attachments = nil
 	m.Text = wsattach.Rewrite(m.Text, func(wsattach.Tag) string { return "" })
 	if !b.admitRoomHuman(j.Request.SlotID, m) {
 		return errors.New("wsremote: room human echo pending")

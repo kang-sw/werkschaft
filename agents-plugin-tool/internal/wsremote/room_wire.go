@@ -2,10 +2,11 @@ package wsremote
 
 import (
 	"encoding/json"
-	"github.com/kang-sw/devenv/internal/wsattach"
-	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"regexp"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsattach"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 const (
@@ -38,16 +39,22 @@ type RoomManifest struct {
 	HopBudget       int64        `json:"hop_budget"`
 	Paused          bool         `json:"paused"`
 }
+type RoomAttachmentRecipient struct {
+	HostID         string `json:"host_id"`
+	SessionReplyID string `json:"session_reply_id"`
+}
+
 type RoomEvent struct {
-	Attachments   []wsattach.Descriptor `json:"attachments,omitempty"`
-	OriginEventID string                `json:"origin_event_id"`
-	ConvID        string                `json:"conv_id"`
-	FromSession   string                `json:"from_session"`
-	FromLabel     string                `json:"from_label"`
-	Text          string                `json:"text"`
-	Hop           int64                 `json:"hop"`
-	ResetEventID  string                `json:"reset_event_id"`
-	Manifest      RoomManifest          `json:"manifest"`
+	AttachmentRecipients []RoomAttachmentRecipient `json:"attachment_recipients,omitempty"`
+	Attachments          []wsattach.Descriptor     `json:"attachments,omitempty"`
+	OriginEventID        string                    `json:"origin_event_id"`
+	ConvID               string                    `json:"conv_id"`
+	FromSession          string                    `json:"from_session"`
+	FromLabel            string                    `json:"from_label"`
+	Text                 string                    `json:"text"`
+	Hop                  int64                     `json:"hop"`
+	ResetEventID         string                    `json:"reset_event_id"`
+	Manifest             RoomManifest              `json:"manifest"`
 }
 type RoomControl struct {
 	ConvID    string       `json:"conv_id"`
@@ -88,7 +95,7 @@ func RoomManifestNewer(a, b RoomManifest) bool {
 	return a.ManifestRev > b.ManifestRev || (a.ManifestRev == b.ManifestRev && a.UpdatedByDevice > b.UpdatedByDevice)
 }
 func (e RoomEvent) Validate() error {
-	if !validOptionalAttachments(e.Attachments) {
+	if !validOptionalAttachments(e.Attachments) || !e.validAttachmentRecipients() {
 		return errMeshPayload
 	}
 	if !roomIDPattern.MatchString(e.OriginEventID) || !roomIDPattern.MatchString(e.ConvID) || !wsmailbox.IsValidReplyID(e.FromSession) || !roomLabel(e.FromLabel) || !utf8.ValidString(e.Text) || e.Hop < 1 || (e.ResetEventID != "" && !roomIDPattern.MatchString(e.ResetEventID)) || e.Manifest.ConvID != e.ConvID {

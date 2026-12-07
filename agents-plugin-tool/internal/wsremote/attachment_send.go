@@ -37,7 +37,7 @@ func (s *Store) SendReplyAttachments(req AttachSendRequest) (AttachSendResult, e
 	state, room := s.rooms.manifests[peer.ConvID]
 	if room && state.Manifest.FanoutMode == RoomFanoutDaemon || peer.ClientID == RoomClientID {
 		s.mu.Unlock()
-		return result, s.SendReply(req.SessionReplyID, req.Handle, req.Content)
+		return s.sendRoomAttachments(req)
 	}
 	c, dir := s.attachments, s.dir
 	s.mu.Unlock()

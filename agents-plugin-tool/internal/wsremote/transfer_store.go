@@ -84,6 +84,9 @@ func (s *Store) restoreTransfers() error {
 	if err = rows.Close(); err != nil {
 		return err
 	}
+	if err := s.restoreRoomTransferResults(); err != nil {
+		return err
+	}
 	return s.restoreTransferNotices()
 }
 func (s *Store) attachmentOwnerSlots() []RoomOwnerSlot {

@@ -29,6 +29,10 @@ CREATE TABLE IF NOT EXISTS remote_attach_jobs(
 `
 
 type attachJobRequest struct {
+	Room             RoomEvent
+	RoomHost         string
+	RoomText         map[string]string
+	RoomResults      map[string][]string
 	Device           MessageEnvelope
 	ClientID, SlotID string
 	Mesh             MeshInbound
@@ -90,6 +94,10 @@ func (s *Store) queueAttachJob(j attachJob) error {
 			if a.Request.ClientID == r.ClientID && a.Request.ConvID == r.ConvID && a.Request.EventID == r.EventID {
 				return nil
 			}
+		}
+	case attachJobRoom:
+		if _, ok := s.rooms.events[j.ID]; ok {
+			return nil
 		}
 	case attachJobMesh:
 		if _, ok := s.mesh.admissions[meshDeliveryKey(j.Request.Mesh)]; ok {
@@ -175,6 +183,18 @@ func (s *Store) nextAttachJob() (attachJob, bool, time.Duration) {
 	}
 	// The worker owns a copy; only save publishes changes to the RAM mirror.
 	j.Request.Results = append([]string(nil), j.Request.Results...)
+	if j.Request.RoomText != nil {
+		texts := map[string]string{}
+		for session, text := range j.Request.RoomText {
+			texts[session] = text
+		}
+		j.Request.RoomText = texts
+		results := map[string][]string{}
+		for session, values := range j.Request.RoomResults {
+			results[session] = append([]string(nil), values...)
+		}
+		j.Request.RoomResults = results
+	}
 	return j, true, 0
 }
 

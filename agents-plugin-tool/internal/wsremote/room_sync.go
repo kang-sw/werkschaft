@@ -175,12 +175,34 @@ func (s *Store) roomEventSync(st roomState, env RoomSyncEventEnvelope, excludeSl
 	if env.TS == "" {
 		env.TS = stamp(now)
 	}
-	raw, err := MarshalRoomSyncEvent(env)
-	if err != nil {
-		return nil, err
-	}
 	rows := make([]RoomSyncRow, 0, len(targets))
+	attachmentSlots := map[string]bool{}
+	for _, slot := range s.attachmentOwnerSlots() {
+		attachmentSlots[tuple(slot.DeviceID, slot.SlotID)] = true
+	}
 	for _, slot := range targets {
+		copy := env
+		copy.Attachments = append(copy.Attachments[:0:0], env.Attachments...)
+		copy.Text = roomAttachmentPlaceholders(env.Text, env.Attachments)
+		if !attachmentSlots[tuple(slot.DeviceID, slot.SlotID)] {
+			copy.Attachments = nil
+		}
+		raw, err := MarshalRoomSyncEvent(copy)
+		if err != nil {
+			return nil, err
+		}
+		if !envelopePayloadFits(len(raw)) {
+			for i := range copy.Attachments {
+				copy.Attachments[i].ThumbB64 = ""
+			}
+			raw, err = MarshalRoomSyncEvent(copy)
+			if err != nil {
+				return nil, err
+			}
+			if !envelopePayloadFits(len(raw)) {
+				return nil, refusal(AttachmentRejected, "message too large")
+			}
+		}
 		rows = append(rows, RoomSyncRow{
 			DeviceID:    slot.DeviceID,
 			SlotID:      slot.SlotID,

@@ -176,7 +176,7 @@ path-free details naming the display name (`outside the allowed folders`,
 | device→host `message` | optional `attachments`; PWA text has no tags |
 | host→device `room_sync_event` | optional `attachments`, only to attachment owner slots; text has placeholders for every slot |
 | mesh `attach_mail` (new kind) | nested `attach_mail`: `mail_id, from_session, from_label, to_session, text, hops, transfer_id, attachments` (all required; 1..8) |
-| mesh `room_event` | optional member `attachments` (present only when non-empty; decoder accepts 8 or 9 members) — sent only to hosts advertising `attachments` |
+| mesh `room_event` | optional paired members `attachments` and `attachment_recipients` (both present only when attachments are non-empty; decoder accepts exactly 8 or 10 members) — sent only to hosts advertising `attachments` |
 | host→device `transfer_approval_request` | see below |
 | device→host `transfer_approval_decision` | see below |
 | host→device `transfer_approval_status` | see below |
@@ -340,8 +340,29 @@ including after restart.
   same-host members and owner copies always receive the release; gated
   forwarding still ends `delivered` with skipped recipients and
   `stop_reason` in the sender's notice. Denial/expiry releases to no one.
-- Receivers stage `room_event` attachments through the job queue, keeping
-  room provenance and `origin_event_id` dedupe.
+- Attachment-bearing `room_event` includes `attachment_recipients`:
+  `[{host_id, session_reply_id}]`, the bound set intersected with current
+  non-muted membership and the hosts that passed release gates. Each host's
+  frame lists only its approved sessions. This list is required exactly when
+  `attachments` is present (10 nested members; plain events retain 8).
+  Receivers deliver the whole message only to listed local sessions; a newer
+  manifest cannot widen it. The previously drafted 9-member form never shipped.
+- Receivers stage `room_event` attachments through the job queue, once per
+  target session's own inbox, keeping room provenance and `origin_event_id`
+  dedupe. Receiver hosts emit no owner copies (`rooms.md`).
+- Human room messages keep the PWA's existing per-host `message` delivery
+  path; the daemon never re-fans them out as mesh `room_event`. The human
+  echo uses the original tag-free device text and opaque descriptors, without
+  re-upload: other attachment owner slots receive descriptors on
+  `room_sync_event`, while every owner echo appends one placeholder line per
+  descriptor.
+- Terminal skipped results survive status outbox draining and restart in the
+  additive Type 2 table `remote_room_transfer_results(transfer_id PRIMARY KEY,
+  skipped_json)`, committed with the room release. The transfer's existing
+  `reason` retains the stop reason; a repeated decision re-sends both values.
+- Drains recheck attachment capabilities for queued room frames. A room mesh
+  row stays pending while its peer lacks attachment support; an owner device
+  that lost the feature receives its queued echo with descriptors omitted.
 
 ## PWA (Phase 2)
 
