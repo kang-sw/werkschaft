@@ -196,11 +196,6 @@ func TestResolveSymlinksAndHardlinks(t *testing.T) {
 	secret := filepath.Join(base, ".ssh", "secret")
 	writeTestFile(t, secret, nil)
 	link := filepath.Join(root, "hardlink")
-	if err := os.Link(secret, link); err != nil {
-		t.Fatal(err)
-	}
-	// The shared list protects the credential directory, while a separately
-	// named credential file protects hardlinks by identity.
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", secret)
+	hardlinkFile(t, secret, link)
 	requireRejected(t, link, []string{root}, "protected location")
 }

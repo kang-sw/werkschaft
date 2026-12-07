@@ -109,7 +109,7 @@ func Resolve(path string, roots []string) (res Resolved, err error) {
 	if resolveErr != nil || again != real {
 		return fail("outside the allowed folders")
 	}
-	if deny.blocked(real, opened) {
+	if deny.blocked(real, opened) || !singleLink(f, opened) && deny.hardlinkBlocked(opened) {
 		return fail("protected location")
 	}
 	if opened.Size() > MaxPlaintext {
