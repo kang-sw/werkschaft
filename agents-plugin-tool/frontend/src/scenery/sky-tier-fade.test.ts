@@ -407,6 +407,17 @@ test('native and custom sampler layouts bind B/current, A/previous and per-unit 
   sky.dispose();
 });
 
+test('frozen-clock zero-dt frames settle completed bursts and fades without stalling isTransitioning', () => {
+  const {gl} = fakeGL();
+  const sky = createSkyBase(gl, {profile: 'rail-compact', enabledLayers: ['cirrus', 'hero', 'near', 'shadow']});
+  for (let i = 0; i < 20; i++) sky.stepBake(1 / 30, i / 30);
+  assert.equal(sky.isTransitioning(), true);
+  // Freeze simulation time (e.g., ShaderPack pose capture): bursts finish and fades snap instead of wedging busy.
+  for (let i = 0; i < 60 && sky.isTransitioning(); i++) sky.stepBake(0, 42);
+  assert.equal(sky.isTransitioning(), false);
+  sky.dispose();
+});
+
 test('single-tap shader contract exposes previous samplers and skips previous fetches at full fade', () => {
   for (const name of ['uCloudPrev0', 'uCloudPrev1', 'uCloudPrev3', 'uCloudShadowPrev', 'uCloudFade'])
     assert.ok(SNIPPET_UNIFORMS.includes(name));

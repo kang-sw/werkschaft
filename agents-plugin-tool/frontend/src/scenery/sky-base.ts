@@ -476,7 +476,9 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     bakePxThisFrame += warmUpUnit(gl, unit, profile, snap, setupUnit);
     unit.snap = { ...snap, quality: 'preview' };
     unit.fade = 1;
+    unit.burstFade = false;
     unit.stage = null;
+    unit.pendingBurst = false;
     unit.pendingPromote = false;
     unit.pendingSnap = null;
     fades.startStage(unit, true);

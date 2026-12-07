@@ -54,13 +54,13 @@ export function createSkyFade(ctx: FadeContext) {
     unit.stage = {snap: ctx.makeSnap(unit.index, ctx.params.quality, lead), q, done: 0, burst, lead};
   }
 
-  function promote(unit: SkyUnit) {
+  function promote(unit: SkyUnit, snap = reducedMotion) {
     const oldA = unit.A;
     unit.A = unit.B; unit.B = unit.S; unit.S = oldA;
     unit.snap = unit.pendingSnap;
     unit.fadeDur = unit.pendingFadeDur;
-    unit.fade = reducedMotion ? 1 : 0;
-    unit.burstFade = unit.pendingBurst;
+    unit.fade = snap ? 1 : 0;
+    unit.burstFade = !snap && unit.pendingBurst;
     unit.pendingBurst = false;
     unit.pendingPromote = false;
     unit.pendingSnap = null;
@@ -128,10 +128,12 @@ export function createSkyFade(ctx: FadeContext) {
 
   /** Fades are scalar state only; consumers mix A/B directly in their shader. */
   function updateFades(dt: number) {
+    const snap = reducedMotion || dt <= 0;
     for (const unit of ctx.units) {
       if (!unit) continue;
-      if (unit.fade < 1) unit.fade = reducedMotion ? 1 : Math.min(1, unit.fade + dt / unit.fadeDur);
-      if (unit.fade >= 1 && unit.pendingPromote) promote(unit);
+      if (unit.fade < 1) unit.fade = snap ? 1 : Math.min(1, unit.fade + dt / unit.fadeDur);
+      if (unit.fade >= 1) unit.burstFade = false;
+      if (unit.fade >= 1 && unit.pendingPromote) promote(unit, snap);
     }
   }
 
