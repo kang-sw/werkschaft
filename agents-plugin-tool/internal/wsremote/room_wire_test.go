@@ -190,3 +190,89 @@ func TestRoomHostEnvelopeShape(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestRoomHopResetMetadataKeepsLegacyEnvelopeShape(t *testing.T) {
+	f := newRoomFanoutFixture(t)
+	st := roomState{Manifest: roomTestManifest(), ResetEventID: "reset-one"}
+	rows, err := f.s.roomEventSync(st, RoomSyncEventEnvelope{
+		OriginEventID: "origin-one", Role: "agent", SessionReplyID: "alpha",
+		SenderLabel: "Alpha", Text: "stop", Hop: 13, ForwardingStopped: true, StopReason: RoomStopHopLimit,
+	}, "")
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rows[0].PayloadJSON, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) != 17 {
+		t.Fatalf("legacy event shape changed: %s", rows[0].PayloadJSON)
+	}
+	var env RoomSyncEventEnvelope
+	if err := json.Unmarshal(rows[0].PayloadJSON, &env); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(env.EventID, ":hop-reset:WzAsInJlc2V0LW9uZSIsIiJd") {
+		t.Fatalf("missing causal reset: %s", env.EventID)
+	}
+	if rows[0].EventID != NormalizeWireEnvelopeID("room-sync:origin-one") {
+		t.Fatal("transport ID changed")
+	}
+}
+
+func TestRoomResetSyncNotifiesClientsWithCausalToken(t *testing.T) {
+	f := newRoomFanoutFixture(t)
+	st := roomState{Manifest: roomTestManifest(), ResetEventID: "reset-one"}
+	rows, err := f.s.roomResetSync(st)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	for _, row := range rows {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(row.PayloadJSON, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) != 5 {
+			t.Fatalf("legacy manifest shape changed: %s", row.PayloadJSON)
+		}
+		var env RoomSyncManifestEnvelope
+		if err := json.Unmarshal(row.PayloadJSON, &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.EventID != row.EventID+":hop-reset:WzAsInJlc2V0LW9uZSIsIiJd" {
+			t.Fatalf("reset metadata: %+v", env)
+		}
+	}
+}
+
+func TestRoomManifestHydratesCurrentResetGeneration(t *testing.T) {
+	f := newRoomFanoutFixture(t)
+	st := roomState{Manifest: roomTestManifest(), ResetEventID: "R7", ResetSeq: 7}
+	f.s.mu.Lock()
+	f.s.rooms.manifests[st.Manifest.ConvID] = st
+	rows, err := f.s.roomManifestSync(st.Manifest, f.s.roomOwnerSlots(), "")
+	f.s.mu.Unlock()
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	var env RoomSyncManifestEnvelope
+	if err := json.Unmarshal(rows[0].PayloadJSON, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.EventID != rows[0].EventID+":hop-reset:WzcsIlI3IiwiIl0" {
+		t.Fatalf("joining client did not learn current generation: %s", env.EventID)
+	}
+}
+
+func TestOrderedRoomResetControlCannotRegress(t *testing.T) {
+	st := roomState{ResetSeq: 2, ResetEventID: "R2:rs:2"}
+	if roomResetNewer(st, "R1:rs:1") || roomResetNewer(st, "R1:rs:2") {
+		t.Fatal("older or losing concurrent reset advanced generation")
+	}
+	if !roomResetNewer(st, "R3:rs:3") || !roomResetNewer(st, "R3:rs:2") {
+		t.Fatal("newer or winning concurrent reset rejected")
+	}
+	if nextRoomResetSeq(2, "legacy-reset") != 3 {
+		t.Fatal("legacy reset must still advance generation")
+	}
+}

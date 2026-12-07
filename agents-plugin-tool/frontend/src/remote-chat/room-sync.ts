@@ -280,8 +280,13 @@ export class RoomSync {
 
   resetTraffic(room: ConversationRecord): RoomTraffic {
     const { account, slot, hosts } = this.authority(room);
+    const previous = room.daemon_hop_reset_id;
+    room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), ...(previous === undefined ? [] : [previous])])];
+    room.daemon_hop_reset_seq = (room.daemon_hop_reset_seq ?? 0) + 1;
+    room.daemon_hop_reset_parents = previous === undefined ? [] : [previous];
+    room.daemon_hop_reset_id = this.context.newId() + ":rs:" + room.daemon_hop_reset_seq;
     return { hosts, account_id: account, slot_id: slot, envelope: { v: 1, type: "room_control", conv_id: room.conv_id,
-      action: "reset_hops", control_id: this.context.newId(), ts: this.context.stamp() } };
+      action: "reset_hops", control_id: room.daemon_hop_reset_id, ts: this.context.stamp() } };
   }
 
   async reconcile(hostId: string): Promise<void> {
@@ -365,7 +370,7 @@ export class RoomSync {
       } else delete next.daemon_account_id;
       return next;
     };
-    await this.context.store.commitEvent(event.event_id, { conversation: apply(current), room_manifest: true });
+    await this.context.store.commitEvent(event.event_id, { conversation: apply(current), room_manifest: true, ...hopResetMetadata(event.event_id) });
     const room = await this.context.store.getConversation(m.conv_id);
     if (room) this.context.publish(room);
   }
@@ -379,12 +384,16 @@ export class RoomSync {
       host_id: event.origin_host_id, session_reply_id: event.session_reply_id,
     }] : [];
     const accountId = current ? undefined : this.pairedAccountHost(hostId, await this.context.store.getHost(hostId) ?? this.context.host(hostId))?.account_id;
+    const reset = hopResetMetadata(event.event_id);
     const hopPaused = event.forwarding_stopped && event.stop_reason === "hop_limit";
     const room: ConversationRecord = current ?? {
       conv_id: event.conv_id, conv_kind: "group", room_title: "", members,
       fanout_mode: "daemon", manifest_rev: 0, updated_by_device: "",
       ...(accountId ? { daemon_account_id: accountId } : {}),
       daemon_hop_event_ts: event.ts,
+      ...(reset.hop_reset_id === undefined ? {} : { daemon_hop_reset_id: reset.hop_reset_id, daemon_hop_reset_seq: reset.hop_reset_seq,
+        daemon_hop_reset_parents: reset.hop_reset_prev === undefined || reset.hop_reset_prev === reset.hop_reset_id ? [] : [reset.hop_reset_prev],
+        daemon_hop_retired_resets: reset.hop_reset_prev === undefined || reset.hop_reset_prev === reset.hop_reset_id ? [] : [reset.hop_reset_prev] }),
       hop_count: 0, hop_budget: 12, hop_paused: hopPaused, muted: false, auto_flush: false,
       pending_flush_event_ids: [], forward_pending_event_ids: [], created_at: event.ts, updated_at: event.ts,
     };
@@ -394,6 +403,7 @@ export class RoomSync {
       display_only: true, role: event.role, sender_label: event.sender_label, text: event.text,
       host_id: event.origin_host_id, session_reply_id: event.session_reply_id, ts: event.ts, updated_at: event.ts,
       forwarding_stopped: event.forwarding_stopped, stop_reason: event.stop_reason,
+      ...hopResetMetadata(event.event_id),
       skipped_hosts: [...event.skipped_hosts], receipts: [],
     };
     const updated = { ...room, updated_at: Date.parse(event.ts) > Date.parse(room.updated_at) ? event.ts : room.updated_at };
@@ -418,4 +428,20 @@ export class RoomSync {
       }
     }
   }
+}
+
+// Optional metadata in the opaque ID preserves legacy exact-key readers.
+function hopResetMetadata(id: string): { hop_reset_id?: string; hop_reset_seq?: number; hop_reset_prev?: string } {
+  const marker = ":hop-reset:", at = id.lastIndexOf(marker);
+  if (at < 0) return {};
+  try {
+    const raw = id.slice(at + marker.length).replace(/-/g, "+").replace(/_/g, "/");
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(raw), c => c.charCodeAt(0)));
+    if (decoded.startsWith("[")) {
+      const value: unknown = JSON.parse(decoded);
+      if (!Array.isArray(value) || (value.length !== 2 && value.length !== 3) || !Number.isSafeInteger(value[0]) || value[0] < 0 || typeof value[1] !== "string" || (value.length === 3 && typeof value[2] !== "string")) return {};
+      return { hop_reset_seq: value[0], hop_reset_id: value[1], ...(value.length === 3 ? { hop_reset_prev: value[2] as string } : {}) };
+    }
+    return { hop_reset_id: decoded };
+  } catch { return {}; }
 }

@@ -66,7 +66,7 @@ func (s *Store) syncRoomBindingLocked() error {
 	defer tx.Rollback()
 	// Unscoped pre-upgrade room rows cannot establish account ownership. Owners
 	// resynchronize their retained manifests rather than adopting ambiguous data.
-	_, err = tx.Exec(`DELETE FROM remote_room_manifests;
+	_, err = tx.Exec(`DELETE FROM remote_room_manifests; DELETE FROM remote_room_reset_order;
 DELETE FROM remote_room_events;
 DELETE FROM remote_room_sync_outbox;
 DELETE FROM inbound_dedupe WHERE client_id='ws-room' OR json_extract(delivery_json,'$.Handle') IN (SELECT handle FROM remote_room_handles);

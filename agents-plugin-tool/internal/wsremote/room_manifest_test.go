@@ -319,8 +319,8 @@ func TestRoomControlsPauseResumeResetHops(t *testing.T) {
 	if st.HopCount != 0 || st.ResetEventID != "c-reset-1" || roomOpenBreakers(f.s, "room:ctrl") != 0 {
 		t.Fatalf("reset_hops state: %+v breakers=%d", st, roomOpenBreakers(f.s, "room:ctrl"))
 	}
-	if len(syncRows(t, f.s, "dev-a"))+len(syncRows(t, f.s, "dev-b")) != beforeSync {
-		t.Fatal("reset_hops emitted unexpected sync rows")
+	if len(syncRows(t, f.s, "dev-a"))+len(syncRows(t, f.s, "dev-b")) != beforeSync+2 {
+		t.Fatal("reset_hops must notify both clients")
 	}
 	mRows = meshRows(t, f.s)
 	if len(mRows) != 1 || mRows[0].Kind != "room_control" || meshPayload(t, mRows[0]).Control.Manifest.ManifestRev != 3 {
@@ -362,7 +362,7 @@ func TestRoomControlsPauseResumeResetHops(t *testing.T) {
 		t.Fatal("unauthorized mesh control applied")
 	}
 
-	// Mesh AdmitRoomControl reset_hops with equal manifest: resets hops & breaker, no mesh re-replication, no spurious sync echo.
+	// Mesh AdmitRoomControl reset_hops with equal manifest: resets hops and breaker, notifies clients, and does not re-replicate.
 	openTestRoomBreaker(f.s, "room:ctrl")
 	beforeSync = len(syncRows(t, f.s, "dev-a")) + len(syncRows(t, f.s, "dev-b"))
 	if err := f.s.AdmitRoomControl("host_beta", RoomControl{ConvID: "room:ctrl", Action: "reset_hops", ControlID: "c-reset-mesh", Manifest: m3}); err != nil {
@@ -374,8 +374,8 @@ func TestRoomControlsPauseResumeResetHops(t *testing.T) {
 	if st.HopCount != 0 || st.ResetEventID != "c-reset-mesh" || roomOpenBreakers(f.s, "room:ctrl") != 0 || len(meshRows(t, f.s)) != 0 {
 		t.Fatalf("mesh reset_hops failed: %+v mesh=%d", st, len(meshRows(t, f.s)))
 	}
-	if len(syncRows(t, f.s, "dev-a"))+len(syncRows(t, f.s, "dev-b")) != beforeSync {
-		t.Fatal("equal-manifest mesh reset_hops spuriously echoed sync manifest")
+	if len(syncRows(t, f.s, "dev-a"))+len(syncRows(t, f.s, "dev-b")) != beforeSync+2 {
+		t.Fatal("mesh reset_hops must notify both clients")
 	}
 
 	// Mesh AdmitRoomControl whose newer manifest removes srcHost: persists manifest, refuses control side-effect.

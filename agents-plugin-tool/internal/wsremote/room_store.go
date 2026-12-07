@@ -48,11 +48,13 @@ type roomStore struct {
 }
 
 type roomState struct {
-	Manifest     RoomManifest
-	HopCount     int64
-	ResetEventID string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	Manifest         RoomManifest
+	HopCount         int64
+	ResetEventID     string
+	PrevResetEventID string
+	ResetSeq         int64
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type roomEventRow struct {
@@ -65,6 +67,9 @@ type roomEventRow struct {
 
 // Additive T0 schema; PRAGMA user_version stays 1 so older binaries ignore these tables.
 const roomSchema = `
+CREATE TABLE IF NOT EXISTS remote_room_reset_order(
+ conv_id TEXT PRIMARY KEY, reset_seq INTEGER NOT NULL,
+ reset_event_id TEXT NOT NULL DEFAULT '', prev_reset_event_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS remote_room_manifests(
  conv_id TEXT PRIMARY KEY, manifest_rev INTEGER NOT NULL, updated_by_device TEXT NOT NULL,
  title TEXT NOT NULL, fanout_mode TEXT NOT NULL, members_json TEXT NOT NULL,
@@ -99,20 +104,32 @@ func (s *Store) restoreRooms() error {
 	if _, err := s.conn.ExecContext(ctx, roomSchema); err != nil {
 		return err
 	}
+	if err := s.ensureRoomResetOrder(); err != nil {
+		return err
+	}
 	if err := s.restoreRoomBinding(); err != nil {
 		return err
 	}
-	rows, err := s.conn.QueryContext(ctx, "SELECT conv_id,manifest_rev,updated_by_device,title,fanout_mode,members_json,hop_budget,paused,hop_count,reset_event_id,created_at,updated_at FROM remote_room_manifests")
+	rows, err := s.conn.QueryContext(ctx, `SELECT m.conv_id,manifest_rev,updated_by_device,title,fanout_mode,members_json,
+ hop_budget,paused,hop_count,m.reset_event_id,created_at,updated_at,
+ COALESCE(o.reset_seq,0),COALESCE(o.reset_event_id,''),COALESCE(o.prev_reset_event_id,'')
+ FROM remote_room_manifests m LEFT JOIN remote_room_reset_order o ON o.conv_id=m.conv_id`)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var st roomState
-		var membersJSON, created, updated string
+		var membersJSON, created, updated, orderResetID string
 		if err = rows.Scan(&st.Manifest.ConvID, &st.Manifest.ManifestRev, &st.Manifest.UpdatedByDevice,
 			&st.Manifest.Title, &st.Manifest.FanoutMode, &membersJSON, &st.Manifest.HopBudget,
-			&st.Manifest.Paused, &st.HopCount, &st.ResetEventID, &created, &updated); err != nil {
+			&st.Manifest.Paused, &st.HopCount, &st.ResetEventID, &created, &updated, &st.ResetSeq, &orderResetID, &st.PrevResetEventID); err != nil {
 			break
+		}
+		// A room-capable older writer preserves the order table but may change
+		// the manifest token. Reconcile that write as a causal successor.
+		if st.ResetEventID != orderResetID {
+			st.ResetSeq++
+			st.PrevResetEventID = orderResetID
 		}
 		if err = json.Unmarshal([]byte(membersJSON), &st.Manifest.Members); err != nil {
 			break
@@ -235,6 +252,12 @@ ON CONFLICT(conv_id) DO UPDATE SET
 		state.Manifest.Title, state.Manifest.FanoutMode, string(membersJSON),
 		state.Manifest.HopBudget, state.Manifest.Paused, state.HopCount,
 		state.ResetEventID, stamp(state.CreatedAt), stamp(state.UpdatedAt))
+	if err == nil && state.ResetSeq > 0 {
+		_, err = tx.Exec(`INSERT INTO remote_room_reset_order(conv_id,reset_seq,reset_event_id,prev_reset_event_id) VALUES(?,?,?,?)
+ ON CONFLICT(conv_id) DO UPDATE SET reset_seq=excluded.reset_seq,reset_event_id=excluded.reset_event_id,prev_reset_event_id=excluded.prev_reset_event_id
+ WHERE excluded.reset_seq >= reset_seq AND (excluded.reset_seq != reset_seq OR excluded.reset_event_id != reset_event_id OR excluded.prev_reset_event_id != prev_reset_event_id)`,
+			state.Manifest.ConvID, state.ResetSeq, state.ResetEventID, state.PrevResetEventID)
+	}
 	return err
 }
 

@@ -1,3 +1,7 @@
+import { createChat } from "./ui-chat.ts";
+import { documentFixture, find, visible } from "./ui-fixture.test.ts";
+import { translator } from "./ui-strings.ts";
+import type { FixtureNode } from "./ui-fixture.test.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { indexedDBFixture } from "./account-idb-fixture.test.ts";
@@ -463,5 +467,112 @@ test("I6: daemon hop_limit ordering ignores browser clock skew and offline local
   assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, false);
   await f.adapters[0]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "skew-hop-3", hop: 13,
     forwarding_stopped: true, stop_reason: "hop_limit", ts: "2026-01-01T00:03:00.000Z" }));
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+});
+
+test("causal hop stops survive cross-host skew and backward clocks; Continue rejects pre-reset backlog", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const room = await f.broker.createConversation(members);
+  const emit = async (host: number, id: string, token: string, time: string, stopped: boolean) => {
+    await f.adapters[host]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: id,
+      event_id: id + ":hop-reset:" + btoa(token).replace(/=/g, ""),
+      origin_host_id: host ? "host_two" : "host_one", ts: time,
+      forwarding_stopped: stopped, stop_reason: stopped ? "hop_limit" : "" }));
+  };
+  await emit(0, "ahead", "", "2026-01-01T00:05:00.000Z", false);
+  await emit(1, "behind-stop", "", "2026-01-01T00:00:00.000Z", true);
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+  const doc = documentFixture();
+  const chat = createChat(doc.doc, f.broker, translator({ locale: "en" }), { back() {}, add() {}, run(task) { void task(); } });
+  chat.update(f.broker.getConversation(room.conv_id)!, [], { contacts: [], hosts: [] });
+  assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
+
+  await f.broker.continueHops(room.conv_id);
+  const reset = f.adapters[0]!.sent.findLast(e => e.type === "room_control") as RoomControlEnvelope;
+  await emit(1, "stale-future-stop", "", "2026-01-01T01:00:00.000Z", true);
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, false);
+  await emit(1, "backward-stop", reset.control_id, "2025-12-31T23:59:00.000Z", true);
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+  await emit(0, "late-running", reset.control_id, "2026-01-01T00:06:00.000Z", false);
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+});
+
+test("legacy hop events compare time only within their origin", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const room = await f.broker.createConversation(members);
+  await f.adapters[0]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "legacy-a", origin_host_id: "host_one",
+    ts: "2026-01-01T00:05:00.000Z" }));
+  await f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "legacy-b", origin_host_id: "host_two",
+    forwarding_stopped: true, stop_reason: "hop_limit", ts: "2026-01-01T00:00:00.000Z" }));
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+});
+
+test("another client's reset notification fences backlog even with the same manifest revision", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const room = await f.broker.createConversation(members);
+  const token = (id: string) => ":hop-reset:" + btoa(id).replace(/=/g, "");
+  await f.adapters[0]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "remote-stop", event_id: "stop" + token(""),
+    forwarding_stopped: true, stop_reason: "hop_limit" }));
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+  await f.adapters[1]!.emit({ v: 1, type: "room_sync_manifest", event_id: "reset" + token("other-reset"),
+    manifest: manifest({ conv_id: room.conv_id }), ts });
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, false);
+  await f.adapters[0]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "late-stop", event_id: "late" + token(""),
+    forwarding_stopped: true, stop_reason: "hop_limit" }));
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, false);
+  await f.adapters[0]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "new-stop", event_id: "new" + token("other-reset"),
+    forwarding_stopped: true, stop_reason: "hop_limit" }));
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+});
+
+test("unseen delayed reset manifest and human event cannot roll back an ordered generation", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const room = await f.broker.createConversation(members);
+  const suffix = (seq: number, id: string) => ":hop-reset:" + btoa(JSON.stringify([seq, id])).replace(/=/g, "");
+  const notify = (seq: number, id: string) => f.adapters[1]!.emit({ v: 1, type: "room_sync_manifest",
+    event_id: "notify-" + id + suffix(seq, id), manifest: manifest({ conv_id: room.conv_id }), ts });
+  const stop = (id: string) => f.adapters[0]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: id,
+    event_id: id + suffix(2, "R2"), forwarding_stopped: true, stop_reason: "hop_limit" }));
+  await notify(2, "R2");
+  await stop("R2-stop");
+  await notify(1, "R1");
+  await f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "R1-human",
+    event_id: "human" + suffix(1, "R1"), origin_host_id: "host_two", role: "human", session_reply_id: "", hop: 0 }));
+  assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, "R2");
+  assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_seq, 2);
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+  await stop("R2-stop-again");
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+  // Equal-generation concurrent resets use the same deterministic token ordering.
+  await notify(2, "R1");
+  assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, "R2");
+});
+
+test("lagging legacy running events never clear a modern hop-limit latch", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const room = await f.broker.createConversation(members);
+  const suffix = ":hop-reset:" + btoa(JSON.stringify([1, "R"])).replace(/=/g, "");
+  await f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: "reset" + suffix,
+    manifest: manifest({ conv_id: room.conv_id }), ts });
+  await f.adapters[0]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "modern-stop",
+    event_id: "stop" + suffix, forwarding_stopped: true, stop_reason: "hop_limit", ts: "2026-01-01T00:05:00.000Z" }));
+  for (const [id, time] of [["legacy-first", "2026-01-01T00:00:00.000Z"], ["legacy-newer", "2026-01-01T00:01:00.000Z"]]) {
+    await f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: id,
+      origin_host_id: "host_two", ts: time }));
+    assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+  }
+  await f.broker.continueHops(room.conv_id);
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, false);
+});
+
+test("same reset identity accepts another host's stop despite a lagging legacy-derived sequence", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const room = await f.broker.createConversation(members);
+  const suffix = (seq: number) => ":hop-reset:" + btoa(JSON.stringify([seq, "shared-human-reset"])).replace(/=/g, "");
+  await f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: "reset" + suffix(4),
+    manifest: manifest({ conv_id: room.conv_id }), ts });
+  await f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "lagging-stop",
+    event_id: "stop" + suffix(3), origin_host_id: "host_two", forwarding_stopped: true, stop_reason: "hop_limit" }));
+  assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_seq, 4);
   assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
 });
