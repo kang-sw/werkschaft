@@ -223,7 +223,7 @@ func TestMiniTierCatalogResidentResolution(t *testing.T) {
 // A real hosted mini turn settles with AgentTurnReporter installed. Joining
 // the runner establishes that no deferred report can post after assertions.
 func TestMiniAssistantPureLookupHasNoOwnerMailOrHolds(t *testing.T) {
-	s, ownerKey := doTestServer(t)
+	s, _ := doTestServer(t)
 	dir, err := wsdashboard.Dir("")
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +236,16 @@ func TestMiniAssistantPureLookupHasNoOwnerMailOrHolds(t *testing.T) {
 	r := wsagent.NewRunner(wsagent.Options{Dir: dir, Keys: NewAgentKeyStore(), LeadKeys: NewAgentKeyStore(), Holders: lifecycleHolders{}, Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg}, WSMCP: func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil }, Report: func(rep wsagent.TurnReport) { reports.Add(1); report(rep) }})
 	r.Start(nil)
 	t.Cleanup(r.Close)
-	owner := s.mailboxReplyID(ownerKey)
+	ownerState, err := r.CreateLead(wsagent.BackendClaude, s.root, wsagent.LeadOptions{Model: "fixture-small"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := ownerState.ID
+	mailbox := (wsmailbox.Paths{}).Store()
+	before, err := mailbox.LoadReply()
+	if err != nil || len(before.Queues[owner]) != 0 {
+		t.Fatalf("owner queue was not empty before lookup: %+v %v", before.Queues[owner], err)
+	}
 	st, err := r.CreateLead(wsagent.BackendClaude, s.root, wsagent.LeadOptions{CompanionRole: CompanionRoleMiniAssistant, MiniOwnerReplyID: owner, Model: "fixture-small"})
 	if err != nil {
 		t.Fatal(err)
@@ -261,9 +270,15 @@ func TestMiniAssistantPureLookupHasNoOwnerMailOrHolds(t *testing.T) {
 	if reports.Load() != 0 {
 		t.Fatalf("mini reported %d times", reports.Load())
 	}
-	received := callToolWithKey(t, s, 100, ownerKey, "mailbox.recv", nil)
-	if strings.Contains(received, "branch") || strings.Contains(received, "agent:") {
-		t.Fatalf("lookup posted owner mail: %s", received)
+	// Read the raw store, including held messages, rather than matching report
+	// wording or consuming a filtered mailbox view. No source may post anything.
+	after, err := mailbox.LoadReply()
+	if err != nil || len(after.Queues[owner]) != 0 {
+		t.Fatalf("lookup posted owner mail: %+v %v", after.Queues[owner], err)
+	}
+	ownerRecord, ok := r.RecordByReplyID(owner)
+	if !ok || len(ownerRecord.PendingReports) != 0 || r.CollectionRestoreState(owner) != "" {
+		t.Fatalf("lookup left owning lead quota/collection holds: %+v", ownerRecord)
 	}
 }
 
