@@ -72,7 +72,7 @@ test('cloud normals ramp continuously after both density captures', () => {
     assert.match(fragment, /smoothstep\(0.0, 0.25, opacity - edgeOpacity\)/);
     assert.match(fragment, /smoothstep\(0.0, 0.35, opacity - coreOpacity\)/);
     assert.match(fragment, /N = mix\(N, coreN, coreWeight\)/);
-    assert.match(fragment, /rimF = pow\(1.0 - clamp\(dot\(N,/);
+    assert.match(fragment, /rimF = edgeWeight \* pow\(1.0 - clamp\(dot\(N,/);
   }
   assert.ok(HERO_FRAGMENT.includes('exp(-max(hazeOD(t, dir.y), t / 18000.0))'));
   assert.match(PUFF_FRAGMENT, /float dens = clamp\(-d \/ edgeF, 0.0, 1.0\) \* wr/);
