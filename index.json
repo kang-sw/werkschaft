@@ -539,7 +539,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-07T07:55:12Z"
+        "touched_at": "2026-12-07T07:57:54Z",
+        "impl": {
+          "branch": "impl/develop/heap-frail-antsy"
+        }
       }
     },
     "261207-feat-ws-exec-locked-wave2-nslots-qos-remote-hold-prune": {
