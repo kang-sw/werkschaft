@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>멀티 호스트 실행 슬롯 9시간 타임라인 모달 — Werkschaft Interactive Mockup v2</title>
+  <title>멀티 호스트 실행 슬롯 9시간 타임라인 모달 — Werkschaft Interactive Mockup v3</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -11,7 +11,7 @@
     <!-- Top Mockup Demo Toolbar (outside simulated Werkschaft shell) -->
     <header class="mockup-bar" aria-label="목업 시나리오 및 뷰 컨트롤">
       <div class="mockup-brand">
-        <span class="mockup-tag">MOCKUP v2</span>
+        <span class="mockup-tag">MOCKUP v3</span>
         <strong class="mockup-title">exec.locked · 멀티 호스트 9시간 타임라인</strong>
       </div>
 
@@ -77,7 +77,7 @@
               <div class="sim-msg sim-msg-lead">
                 <div class="sim-mh"><b>Lead</b> · <span class="sim-mono">ws/exec.locked</span> · <span>15:05</span></div>
                 <div class="sim-bub">
-                  <p>호스트별 독립 슬롯 풀(<code>Local PC</code> 2슬롯, <code>w5090</code> 4슬롯)과 최근 9시간 실행 이력을 통합 타임라인 모달에서 확인할 수 있습니다. 실행 중인 바에만 라이브 세션 주소가 표시되며, 하단 인스펙터에서 <code>WsHoldConfirm</code>(1.5초)으로 안전하게 강제 해제할 수 있습니다.</p>
+                  <p>호스트별 독립 슬롯 풀(<code>Local PC</code> 2슬롯, <code>w5090</code> 4슬롯)과 최근 9시간 실행 이력을 통합 타임라인 모달에서 확인할 수 있습니다. 실행 중인 바는 실제 <code>startTime</code>에 엄격히 정렬되어 <code>NOW</code> 기준선을 가로질러 실선·점선 하이브리드 캡슐로 표시되며, 우측 컴팩트 대기열 항목을 클릭해 상세 확인 및 취소할 수 있습니다.</p>
                 </div>
               </div>
               <div class="sim-toast" id="sim-toast" role="status" aria-live="polite" hidden></div>
@@ -124,7 +124,7 @@
                     </span>
                     <h1 class="lk-mhd-title" id="lk-modal-title">실행 슬롯 타임라인</h1>
                     <span class="lk-mhd-sub">exec.locked</span>
-                    <span class="lk-mhd-summary" id="lk-mhd-summary">5/6 슬롯 활성 · 대기 3</span>
+                    <span class="lk-mhd-summary" id="lk-mhd-summary">5/6 슬롯 활성 · 대기 5</span>
                   </div>
 
                   <div class="lk-mhd-actions">
@@ -262,7 +262,7 @@
               <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
               </svg>
-              <span class="lk-label" id="lk-pill-label">Lock 5/6 · +3</span>
+              <span class="lk-label" id="lk-pill-label">Lock 5/6 · +5</span>
             </button>
 
             <button type="button" class="hd-trigger" id="holders-trigger" data-state="ok" title="프로세스 홀더" aria-label="프로세스 홀더">
