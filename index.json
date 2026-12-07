@@ -513,6 +513,9 @@
     "261206-feat-werkschaft-mcp-proxy-ws-do-and-playbook-grants": {
       "registered_at": "2026-12-06T03:37:15Z"
     },
+    "261207-bug-agent-card-spinner-dot-alignment": {
+      "registered_at": "2026-12-07T02:52:55Z"
+    },
     "261207-bug-companion-state-machine-single-authority-and-transitions": {
       "registered_at": "2026-12-07T01:08:03Z",
       "lease": {
