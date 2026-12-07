@@ -93,11 +93,13 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     await query('>');
     await result.locator('.ucmd-list > .uc-item.ucmd-card > .uc-row > .uc-body').first().waitFor();
     assert(await result.locator('.ucmd-acts').count() > 0);
-    await query('> appearance', 'Appearance');
-    console.log('SETTINGS candidates', await result.locator('.cq-row').allTextContents());
-    await result.locator('.cq-row').filter({ hasText: 'Appearance' }).first().locator('.uc-body').click();
-    console.log('SETTINGS mount', await page.evaluate(() => ({ dialog: !!document.querySelector('#workflow-settings'), frames: Array.from(document.querySelectorAll('iframe')).map(f => f.getAttribute('src')), host: !!window.WsShellHost?.openSettings })));
-    await page.waitForFunction(() => !!document.querySelector('#settings-frame, iframe[src*="settings"]'));
+    await query('> appearance', 'Appearance & Fonts');
+    await result.locator('.cq-row').filter({ has: page.getByText('Appearance & Fonts', { exact: true }) }).first().locator('.uc-body').click();
+    await page.waitForFunction(() => !!document.querySelector('#workflow-settings[open] iframe[src*="settings"], #settings-frame, iframe[src*="settings"]'));
+    await page.evaluate(() => {
+      const dlg = document.querySelector('#workflow-settings');
+      if (dlg && typeof dlg.close === 'function' && dlg.open) dlg.close();
+    });
     await switchLead(cfg.leadA);
     console.log('PASS all 8 help insertions, real command cards and settings action');
 
