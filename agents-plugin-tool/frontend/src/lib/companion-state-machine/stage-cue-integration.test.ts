@@ -3,6 +3,7 @@ import test from "node:test";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
 import * as lib from "./index.ts";
+import type { BuiltinScenarioTable } from "./types.ts";
 type Any = any;
 const assets = new URL("../../../../internal/wsdashboard/assets/",import.meta.url);
 for (const mode of ["none","legacy-null","legacy-body","update"]) {
@@ -12,13 +13,17 @@ for (const mode of ["none","legacy-null","legacy-body","update"]) {
    const globals={window:{WsCompanion:C},Date,console,performance,AbortController};
    for(const name of ["builtins","scenarios","state-machine","stage-signals"]) runInNewContext(readFileSync(new URL("dashboard-companion-"+name+".js",assets),"utf8"),globals);
    const pops:Any[]=[],events:Any[]=[],batches:Any[]=[];
-   const runner=C.scenarioRunner(gate==="disabled"?{mail_send:{disabled:true}}:{});
+   const overrides:BuiltinScenarioTable=gate==="disabled"?{mail_send:{disabled:true}}:{};
+   const table=lib.mergeScenarioTable((globals.window as Any).WsCompanionBuiltins.scenarios,overrides);
+   assert.equal(table["mail_send"]?.disabled,gate==="disabled"?true:undefined);
+   const runner=C.scenarioRunner(overrides);
    const mixer={base:{clip:"wave",seq:1}};
    let applied: Any = null;
    const mixerCalls: Any[] = [];
    const S:Any={runner,now:1,guards:{},state:{routeKind:"session"},posture:{activity:"idle"},lastBusy:0,view:{pose:"stand"},model:{manifest:{notifications:{auto_cues:gate!=="off"}}},rig:{pop:(p:Any)=>pops.push({...p}), setMixerState:(state:Any)=>{applied=state;mixerCalls.push(state);}},pairs:C.signalPairs(),doc:{},mixer};
    const host={contract:()=>mode==="update"?"update":"legacy",state:()=>({status:"active"}),isUpdateActive:()=>mode==="update",queueEvent:(e:Any)=>batches.push(e),async onEvent(e:Any){events.push(e);return {intent:mode==="legacy-body"?{pose:"stand",priority:20,durationMs:1000}:null};}};
-   const wrap=mode!=="none"?C.stateMachine.wrapRunner(S,runner,{lib,host,table:{},catalog:lib.scriptCatalog({}, {})}):null;
+   const wrap=mode!=="none"?C.stateMachine.wrapRunner(S,runner,{lib,host,table,catalog:lib.scriptCatalog({}, {})}):null;
+   if(wrap) assert.deepEqual(Array.from(wrap.ctx().notifications.disabled),gate==="disabled"?["mail_sent"]:[]);
    S.rig.setMixerState(mixer);
    const signals=C.stageSignals.create(S,{isVrm:()=>false,markVrmActivity(){},schedule(){}});
    for(const kind of ["mail.send","mail.recv","subagent.spawn","subagent.done"]) signals.receiveSignal({kind,source:"brain"});

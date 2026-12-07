@@ -139,7 +139,7 @@ test("live attachment wires desired state, visibility, switches and marks throug
   const code = source("dashboard-companion-scenarios.js") + source("dashboard-companion-state-machine.js");
   assert.ok(code.includes(importText));
   runInNewContext(code.replace(importText, "Promise.resolve(testLib)"), {
-    testLib, window: { WsCompanion: C }, Date, console, performance,
+    testLib, window: { WsCompanion: C, WsCompanionBuiltins: { scenarios: {}, fx: {} } }, Date, console, performance,
     fetch: async () => ({ ok: true, text: async () => "export function update() {}" }),
     queueMicrotask,
   });
