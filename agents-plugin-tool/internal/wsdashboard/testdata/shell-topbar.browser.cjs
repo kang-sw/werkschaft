@@ -41,7 +41,8 @@ function geometry(page) {
     const rail = document.querySelector('#rail');
     return { vw: innerWidth, vh: innerHeight, top: box(top), left: box(left), center: box(center), padR: parseFloat(cs.paddingRight), cls: top.className,
       rail: box(rail), railZ: getComputedStyle(rail).zIndex, railbtn: box(document.querySelector('#railbtn')),
-      search: box(document.querySelector('#qsslot #tkqs')),
+      search: box(document.querySelector('#qsslot #tkqs')), qs: box(document.querySelector('#qsslot')), bell: box(document.querySelector('#ah-btn')),
+      cc: center && (b => { const s = getComputedStyle(center); return { l: b.left + parseFloat(s.paddingLeft), r: b.right - parseFloat(s.paddingRight) }; })(center.getBoundingClientRect()),
       usage: box(document.querySelector('.usage-toggle')), sse: box(document.querySelector('.top #sse')),
       items, handles, open: document.documentElement.classList.contains('rail-open') };
   });
@@ -63,6 +64,11 @@ function checkStrip(label, g) {
   if (g.search) {
     assert.ok(g.search.t >= 0 && g.search.b <= 36.5, `${label}: centered search stays inside 36px strip`);
     for (const h of g.handles) assert.ok(g.search.r <= h.l + 0.5, `${label}: centered search (${g.search.r}) collides with right-end handle at ${h.l}`);
+  }
+  if (g.bell) {
+    assert.ok(g.bell.t >= 0 && g.bell.b <= 36.5, `${label}: bell stays inside 36px strip`);
+    assert.ok(g.qs && Math.abs(g.bell.l - g.qs.r - 6) <= 0.5, `${label}: bell sits 6px right of #qsslot (${g.qs && g.qs.r} -> ${g.bell.l})`);
+    for (const h of g.handles) assert.ok(g.bell.r <= h.l + 0.5, `${label}: bell (${g.bell.r}) collides with right-end handle at ${h.l}`);
   }
 }
 
@@ -389,6 +395,7 @@ async function fallbackTitlebars(page, route, theme, report) {
       await page.waitForFunction(() => document.querySelector('.dwrap > .top').style.minHeight !== '');
       await page.frameLocator('.sframe.on').locator('#grid').waitFor();
       await page.locator('.usage-number').first().waitFor();
+      await page.locator('#ah-btn').waitFor({ state: 'visible' });
       await page.waitForTimeout(300);
 
       if (titlebarOnly) {
@@ -552,7 +559,9 @@ async function fallbackTitlebars(page, route, theme, report) {
       assert.equal(Math.round(g.top.l), 0, `${theme}/1920: full-width topbar starts at x=0`);
       assert.equal(Math.round(g.top.w), g.vw, `${theme}/1920: full-width topbar spans viewport`);
       assert.equal(g.railbtn, null, `${theme}/1920: docked rail hides its redundant toggle`);
-      assert.ok(g.search && Math.abs((g.search.l + g.search.r) / 2 - g.vw / 2) <= 2, `${theme}/1920: search pill is centered at vw/2`);
+      // D9: the centered group (search pill + bell) is .top-center's content box.
+      assert.ok(g.cc && Math.abs((g.cc.l + g.cc.r) / 2 - g.vw / 2) <= 2, `${theme}/1920: .top-center content box is centered at vw/2`);
+      assert.ok(g.search && g.bell, `${theme}/1920: search pill and alarm-history bell show`);
       assert.equal(await page.locator('#shell-bottom').evaluate(el => el.classList.contains('bu')), false, `${theme}/1920: plan usage shows in full in bottom bar`);
       // The badge mark and its stale clock stay clear of the columns inside the bottom bar.
       const marks = await page.evaluate(() => [...document.querySelectorAll('#shell-bottom .usage-harness')].map(h => {
@@ -579,6 +588,18 @@ async function fallbackTitlebars(page, route, theme, report) {
       await shot(page, `${theme}-wide-usage`);
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'hidden' });
+      // The alarm-history popover opens under the bell, clamped, with its rows; Escape returns focus.
+      assert.equal(await page.locator('#ah-btn').getAttribute('data-state'), 'alarm', `${theme}: urgent unread paints the bell amber`);
+      await page.locator('#ah-btn').click();
+      const ahPop = page.locator('#ah-pop');
+      await ahPop.waitFor({ state: 'visible' });
+      const ah = await ahPop.boundingBox(), bellBox = await page.locator('#ah-btn').boundingBox();
+      assert.ok(ah.y >= bellBox.y + bellBox.height && ah.x >= 8 && ah.x + ah.width <= g.vw - 7, `${theme}: alarm-history popover sits under the bell, clamped`);
+      assert.equal(await page.locator('#ah-list .ah-li').count(), 2, `${theme}: popover lists the seeded history`);
+      await shot(page, `${theme}-wide-alert-history`);
+      await page.keyboard.press('Escape');
+      await ahPop.waitFor({ state: 'hidden' });
+      assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'ah-btn', `${theme}: Escape returns focus to the bell`);
 
       if (theme === 'dark') {
         // From 1600px the rail stays permanently docked (never evicted on pin).
@@ -659,7 +680,7 @@ async function fallbackTitlebars(page, route, theme, report) {
             const clip = e => e.scrollWidth > e.clientWidth + 0.5;
             return { tch: top.classList.contains('tch'), clipped: clip(id) || [...id.querySelectorAll('.snm, .tph-r1')].some(clip) };
           });
-          for (const [name, b] of [['railbtn', g.railbtn], ['usage', g.usage], ['sse', g.sse]]) {
+          for (const [name, b] of [['railbtn', g.railbtn], ['usage', g.usage], ['sse', g.sse], ['bell', g.bell]]) {
             assert.ok(b && b.w > 0 && b.l >= 0 && b.r <= g.vw, `dark/760/step${step}: ${name} shows unclipped`);
           }
           await shot(page, `dark-760-step${step}-strip`, { clip: { x: 0, y: 0, width: 760, height: 60 } });

@@ -290,6 +290,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-titlebar.css",
 	"dashboard-remote-chat.css",
 	"dashboard-topbar-git-diff.css",
+	"dashboard-alert-history.css",
 	"dashboard-holders.css",
 	"dashboard-ephemeral.css",
 	"dashboard-audit.css",
@@ -546,6 +547,7 @@ type pageAssetsData struct {
 	RemoteChatFile     string
 	UserAlertFile      string
 	AlarmCommandFile   string
+	AlertHistoryFile   string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
 	// led by its paged docking gallery's pure model (gallery.js,
@@ -694,6 +696,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	remoteChatName, _ := remoteChatAsset()
 	userAlertName, _ := userAlertAsset()
 	alarmCommandName, _ := alarmCommandAsset()
+	alertHistoryName, _ := alertHistoryAsset()
 	wrefHoverName, _ := wrefHoverAsset()
 	topbarGitDiffName, _ := topbarGitDiffAsset()
 	boardAuditName, _ := boardAuditAsset()
@@ -806,6 +809,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			RemoteChatFile:      remoteChatName,
 			UserAlertFile:       userAlertName,
 			AlarmCommandFile:    alarmCommandName,
+			AlertHistoryFile:    alertHistoryName,
 			WrefHoverFile:       wrefHoverName,
 			TopbarGitDiffFile:   topbarGitDiffName,
 			BoardAuditFile:      boardAuditName,

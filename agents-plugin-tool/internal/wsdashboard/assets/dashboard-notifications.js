@@ -236,6 +236,24 @@
       fetch("/api/alerts/" + encodeURIComponent(id) + "/dismiss", { method: "POST", credentials: "same-origin" }).catch(function () {});
     }
   }
+  // --- topbar alarm history (shell bell) --------------------------------------
+  // The shell stream's alert-history {rev} lazy-loads the bell module once and
+  // then wakes it; the module refetches only on a new revision.
+  var alertHistoryApi = null, alertHistoryLoading = false, alertHistoryRev = null;
+  function alertHistoryWake(rev) {
+    alertHistoryRev = rev;
+    if (alertHistoryApi) { alertHistoryApi.wake(rev); return; }
+    var src = root.getAttribute("data-alert-history-module"), btn = doc.getElementById("ah-btn");
+    if (alertHistoryLoading || !shell || !src || !btn) return;
+    alertHistoryLoading = true;
+    import(src).then(function (mod) {
+      if (!mod || typeof mod.mountAlertHistory !== "function") return;
+      alertHistoryApi = mod.mountAlertHistory({ doc: doc, button: btn, navigate: userAlertGo, translate: wsT });
+      alertHistoryApi.wake(alertHistoryRev);
+    }).catch(function () {
+      alertHistoryLoading = false;
+    });
+  }
   userAlertBindNativeClick();
   if (!framed && window.werkschaftSecondary !== true && !userAlertClickBound) {
     window.addEventListener("load", userAlertBindNativeClick, { once: true });

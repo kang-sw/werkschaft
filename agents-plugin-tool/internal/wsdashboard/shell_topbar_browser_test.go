@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsalerthistory"
 )
 
 // The shell's header strip and rail on real pages, in Chromium: the 34px
@@ -59,6 +61,17 @@ func runShellTopbarBrowser(t *testing.T, unified bool) {
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
 	})
+	// The alarm-history bell shows only after an OK history load: seed one
+	// urgent call and one fired alarm so the badge and popover have rows.
+	history := bindTestAlertHistory(t, f.d)
+	for _, e := range []wsalerthistory.Entry{
+		{Kind: wsalerthistory.KindAlarmFired, ReplyID: "livesession", SessionLabel: "livesession", Title: "CI is green", Condition: "ci passes on main", AlarmID: "al1"},
+		{Kind: wsalerthistory.KindCallUser, Urgency: "alarm", ReplyID: "livesession", SessionLabel: "livesession", Topic: "release", Title: "Review the release notes", Message: "The draft is ready for a final look."},
+	} {
+		if _, _, err := history.Record(e); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	titlebarMockup, err := filepath.Abs(filepath.Join("..", "..", "..", "ai-docs", "assets", "mockups", "261202", "electron-unified-titlebar", "index.html"))
