@@ -98,6 +98,15 @@ interface HostWindow extends Window {
       doc: Document,
       opts?: {
         placeholder?: string;
+        toolbar?: {
+          mic?: boolean;
+          harness?: boolean;
+          model?: boolean;
+          effort?: boolean;
+          ctx?: boolean;
+          stop?: boolean;
+          agents?: boolean;
+        };
         onSend?: () => void;
         onStop?: () => void;
         onPick?: (kind: string) => void;
@@ -936,6 +945,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     if (win.WsCompactComposer && typeof win.WsCompactComposer.create === "function") {
       composer = win.WsCompactComposer.create(doc, {
         placeholder: tr("js.cq.input.placeholder"),
+        toolbar: { stop: true },
         onSend: () => {
           const parsed = parseCommandInput(inputValue());
           if (parsed.mode === "hybrid") void submitChatPrompt(parsed.query);
