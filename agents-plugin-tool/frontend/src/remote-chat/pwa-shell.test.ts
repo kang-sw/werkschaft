@@ -26,10 +26,11 @@ test("relative installable shell and branded icon dimensions", () => {
   const html = read("index.html");
   for (const text of ['href="./manifest.webmanifest"', "scope: './'", "import('./app.mjs')", 'viewport-fit=cover', 'apple-mobile-web-app-capable', 'apple-mobile-web-app-status-bar-style', 'apple-mobile-web-app-title', '--wb-bg:', '--wb-card:', '100dvh', 'safe-area-inset-top', 'prefers-color-scheme']) assert.ok(html.includes(text), text);
 });
-function worker() {
+function worker(navigator: any = {}) {
   const scope = "https://example.org/project/remote/";
   const handlers: Record<string, (event: any) => void> = {};
   const entries = new Map<string, Response>(); const deleted: string[] = []; const notices: unknown[] = [];
+  const displayed = new Map<string, any>();
   const key = (value: any) => new URL(typeof value === "string" ? value : value.url, scope).href;
   let skipped = false, claimed = false; let windows: any[] = []; const opened: string[] = [];
   const cache = {
@@ -41,8 +42,8 @@ function worker() {
   runInNewContext(read("sw.js"), { URL, Response,
     fetch: async () => { if (!online) throw Error("offline"); return new Response("fresh"); },
     caches: { open: async () => cache, keys: async () => ["ws-remote-shell-v0", "ws-remote-shell-v1", "ws-remote-shell-v2", "other"], delete: async (name: string) => { deleted.push(name); } },
-    self: { addEventListener: (type: string, handler: any) => { handlers[type] = handler; },
-      skipWaiting: async () => { skipped = true; }, registration: { scope, showNotification: async (...args: unknown[]) => { notices.push(args); } },
+    self: { navigator, addEventListener: (type: string, handler: any) => { handlers[type] = handler; },
+      skipWaiting: async () => { skipped = true; }, registration: { scope, showNotification: async (...args: unknown[]) => { notices.push(args); const options = args[1] as any; displayed.set(options.tag, options); }, getNotifications: async () => [...displayed.values()] },
       clients: { claim: async () => { claimed = true; }, matchAll: async (options: any) => { assert.equal(options.type, "window"); assert.equal(options.includeUncontrolled, true); return windows; }, openWindow: async (url: string) => { opened.push(url); } },
     },
   });
@@ -51,12 +52,12 @@ function worker() {
     handlers[type]!({ ...fields, waitUntil: (promise: Promise<any>) => { result = promise; }, respondWith: (promise: Promise<any>) => { result = promise; } });
     return await result;
   }
-  return { scope, dispatch, entries, deleted, notices, opened, setWindows: (value: any[]) => { windows = value; }, online: () => { online = true; }, skipped: () => skipped, claimed: () => claimed };
+  return { displayed, scope, dispatch, entries, deleted, notices, opened, setWindows: (value: any[]) => { windows = value; }, online: () => { online = true; }, skipped: () => skipped, claimed: () => claimed };
 }
 test("worker precaches, prunes only stale shells, serves offline navigation and refreshes network cache", async () => {
   const w = worker(); await w.dispatch("install"); assert.ok(w.skipped());
   assert.deepEqual([...w.entries.keys()].map((url) => url.replace(w.scope, "./")), ["./", "./index.html", "./manifest.webmanifest", "./app.mjs", "./icon.svg", "./icon-192.png", "./icon-512.png"]);
-  await w.dispatch("activate"); assert.ok(w.claimed()); assert.deepEqual(w.deleted, ["ws-remote-shell-v0", "ws-remote-shell-v1"]);
+  await w.dispatch("activate"); assert.ok(w.claimed()); assert.deepEqual(w.deleted, ["ws-remote-shell-v0", "ws-remote-shell-v1", "ws-remote-shell-v2"]);
   for (const [path, mode, expected] of [["app.mjs", "cors", "./app.mjs"], ["room", "navigate", "./index.html"]]) {
     const response = await w.dispatch("fetch", { request: { url: w.scope + path, method: "GET", mode } }); assert.equal(await response.text(), expected);
   }
@@ -64,12 +65,12 @@ test("worker precaches, prunes only stale shells, serves offline navigation and 
   w.online(); assert.equal(await (await w.dispatch("fetch", { request: { url: w.scope + "app.mjs", method: "GET" } })).text(), "fresh");
   assert.equal(await w.entries.get(w.scope + "app.mjs")!.text(), "fresh");
 });
-test("push payload never reaches lock screen and click focuses or opens scoped app", async () => {
+test("legacy push stays neutral and click focuses or opens scoped app", async () => {
   const w = worker();
   for (const data of [undefined, { json: () => { throw Error("bad"); } }, { json: () => ({ v: 1, kind: "remote_activity", prompt: "SECRET", code: "PRIVATE" }) }]) await w.dispatch("push", { data });
   assert.equal(w.notices.length, 3); assert.equal(JSON.stringify(w.notices[0]), JSON.stringify(w.notices[2]));
   assert.equal(JSON.stringify(w.notices).includes("SECRET"), false);
-  assert.deepEqual(JSON.parse(JSON.stringify(w.notices[0])), ["Werkschaft Remote", { body: "New remote activity. Open Werkschaft to view it.", icon: "./icon-192.png", badge: "./icon-192.png", tag: "ws-remote-activity", renotify: true, data: { url: "./?focus=latest" } }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(w.notices[0])), ["Werkschaft Remote", { body: "New remote activity. Open Werkschaft to view it.", icon: "./icon-192.png", badge: "./icon-192.png", tag: "ws-remote-activity", renotify: true, data: { conv_id: "", url: "./?focus=latest" } }]);
   let focused = false, closed = 0; const messages: unknown[] = [];
   w.setWindows([{ url: "https://elsewhere.org/" }, { url: w.scope, focus: async () => { focused = true; }, postMessage: (message: unknown) => messages.push(message) }]);
   await w.dispatch("notificationclick", { notification: { close: () => closed++ } });
@@ -133,4 +134,92 @@ test("shell scrubs pairing before network work and preserves it for localized re
   assert.ok(html.includes("meta.removeAttribute('media')"));
   assert.ok(html.includes("metas.forEach((extra) => extra.remove())"));
   assert.ok(html.includes("meta.content = theme === 'dark' ? '#111216' : '#e7e7e2'"));
+});
+
+test("rich push redaction variants, malformed fallbacks, and title composition", async () => {
+  const w = worker();
+  const push = async (payload: unknown) => {
+    await w.dispatch("push", { data: { json: () => payload } });
+    return JSON.parse(JSON.stringify(w.notices.at(-1)));
+  };
+  const full = { kind: "reply", conv_id: "room /?#한", room_title: "Team", sender_label: "Alice", host_label: "Laptop", preview: "Hello" };
+  const [title, options] = await push(full);
+  assert.equal(title, "Team · Laptop"); assert.equal(options.body, "Alice: Hello");
+  assert.equal(options.tag, "ws-conv:room /?#한");
+  assert.deepEqual(options.data, { conv_id: full.conv_id, url: "./?conv=" + encodeURIComponent(full.conv_id) });
+  assert.equal(options.renotify, true); assert.equal(options.silent, undefined);
+  assert.equal((await push({ ...full, preview: undefined }))[1].body, "New message");
+  assert.equal((await push({ ...full, preview: undefined, kind: "turn_ended_no_reply" }))[1].body, "Finished without a reply");
+  const generic = await push({ kind: "reply", conv_id: "private" });
+  assert.equal(generic[0], "Werkschaft Remote");
+  assert.equal(generic[1].body, "New remote activity. Open Werkschaft to view it.");
+  assert.equal(generic[1].tag, "ws-conv:private");
+  assert.deepEqual(generic[1].data, { conv_id: "private", url: "./?conv=private" });
+  for (const payload of [null, [], "text", 42, {}, { v: 1, kind: "remote_activity" }, { room_title: 3, sender_label: {}, host_label: [], preview: true, conv_id: 5 }]) {
+    const [title, notice] = await push(payload);
+    assert.equal(title, "Werkschaft Remote"); assert.equal(notice.body, generic[1].body);
+    assert.equal(notice.tag, "ws-remote-activity");
+    assert.deepEqual(notice.data, { conv_id: "", url: "./?focus=latest" });
+  }
+  for (const [payload, expected] of [[{ sender_label: "Alice" }, "Alice"], [{ host_label: "Laptop" }, "Laptop"], [{ room_title: "Team" }, "Team"]]) {
+    assert.equal((await push(payload))[0], expected);
+  }
+  assert.equal((await push({ sender_label: "Alice", room_title: "Alice", preview: "Hi" }))[1].body, "Hi");
+  assert.equal((await push({ sender_label: "Alice", kind: "future_kind" }))[1].body, "New message");
+});
+
+test("quiet push replaces the same conversation and badge hands off to displayed count", async () => {
+  let badge = 19;
+  const w = worker({ setAppBadge: async (n: number) => { badge = n; }, clearAppBadge: async () => { badge = 0; } });
+  const push = (payload: any) => w.dispatch("push", { data: { json: () => payload } });
+  await push({ conv_id: "a", preview: "first" }); assert.equal(badge, 1);
+  await push({ conv_id: "a", preview: "new", quiet: true });
+  const options = JSON.parse(JSON.stringify(w.notices.at(-1)))[1];
+  assert.equal(options.tag, "ws-conv:a"); assert.equal(options.body, "new");
+  assert.equal(options.renotify, false); assert.equal(options.silent, true);
+  assert.equal(w.displayed.size, 1); assert.equal(badge, 1);
+  await push({ conv_id: "b" }); assert.equal(badge, 2);
+  await push({}); assert.equal(badge, 2);
+  w.displayed.clear(); await push({}); assert.equal(badge, 0);
+  for (const navigator of [{}, { setAppBadge: async () => { throw Error("denied"); } }, { clearAppBadge: async () => { throw Error("denied"); } }]) {
+    const other = worker(navigator);
+    await other.dispatch("push", { data: { json: () => ({ conv_id: "a" }) } });
+    await other.dispatch("push");
+  }
+});
+
+test("conversation click posts additive legacy message or opens encoded deep link", async () => {
+  const w = worker(); const messages: unknown[] = [];
+  w.setWindows([{ url: w.scope, focus: async () => {}, postMessage: (m: unknown) => messages.push(m) }]);
+  for (const conv_id of ["room /?#한", "", 12, undefined]) {
+    await w.dispatch("notificationclick", { notification: { close() {}, data: { conv_id } } });
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(messages)), [
+    { type: "remote_focus_latest", conv_id: "room /?#한" },
+    { type: "remote_focus_latest" }, { type: "remote_focus_latest" }, { type: "remote_focus_latest" },
+  ]);
+  w.setWindows([]);
+  await w.dispatch("push", { data: { json: () => ({ conv_id: "room /?#한" }) } });
+  const data = JSON.parse(JSON.stringify(w.notices.at(-1)))[1].data;
+  await w.dispatch("notificationclick", { notification: { close() {}, data } });
+  assert.deepEqual(w.opened, [new URL(data.url, w.scope).href]);
+});
+
+test("push body locale selection and English fallback", async () => {
+  for (const [language, message, finished] of [
+    ["ko-KR", "새 메시지", "답장 없이 완료됨"],
+    ["zh-TW", "新訊息", "已完成，未回覆"], ["zh-HK", "新訊息", "已完成，未回覆"],
+    ["zh-Hant-TW", "新訊息", "已完成，未回覆"], ["zh-CN", "新消息", "已完成，未回复"],
+    ["pt-PT", "Nova mensagem", "Concluído sem resposta"], ["xx-ZZ", "New message", "Finished without a reply"],
+  ]) {
+    const w = worker({ language });
+    for (const [kind, expected] of [["future_kind", message], ["turn_ended_no_reply", finished]]) {
+      await w.dispatch("push", { data: { json: () => ({ kind, sender_label: "Alice" }) } });
+      assert.equal(JSON.parse(JSON.stringify(w.notices.at(-1)))[1].body, expected);
+    }
+    await w.dispatch("push");
+    const body = JSON.parse(JSON.stringify(w.notices.at(-1)))[1].body;
+    assert.ok(body.length > 0);
+    if (language === "xx-ZZ") assert.equal(body, "New remote activity. Open Werkschaft to view it.");
+  }
 });
