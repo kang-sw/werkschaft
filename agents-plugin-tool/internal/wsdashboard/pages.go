@@ -427,6 +427,7 @@ func sessionRegions(mode string) []string {
 }
 
 type dashboardAssets struct {
+	generation uint64
 	// tmpl is the default language's template set; tmpls holds one per
 	// language, each parsed with the translation funcs bound to it, since a
 	// parsed set's FuncMap is fixed (templateFor picks).
@@ -797,6 +798,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	}
 	script := string(scriptBytes)
 	a := &dashboardAssets{
+		generation:        snap.Gen,
 		wbFormParts:       wbFormParts,
 		wbViewerParts:     wbViewerParts,
 		trackerParts:      trackerParts,
