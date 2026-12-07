@@ -287,6 +287,25 @@ test("preset motion: elastic pop-in 0 -> 1.16 -> 1.0 within 200 ms, +Y float, an
   assert.equal(t.S.animating(), false);
 });
 
+test("notification cues default to 75% size and lift while emotion presets stay full-size", async () => {
+  const cue = await setup();
+  cue.S.pop({ id: "agent_spawn" });
+  cue.frames(1, 0.4);
+  near(cue.sprites()[0].scale.y, 0.16 * 0.75);
+  const cueLift = cue.inst("pop:agent_spawn").lift;
+
+  const emotion = await setup();
+  emotion.S.pop({ id: "sparkle", ttlMs: 1200 });
+  emotion.frames(1, 0.4);
+  near(emotion.sprites()[0].scale.y, 0.16);
+  near(cueLift, emotion.inst("pop:sparkle").lift * 0.75);
+
+  const explicit = await setup();
+  explicit.S.pop({ id: "agent_done", scale: 1.25 });
+  explicit.frames(1, 0.4);
+  near(explicit.sprites()[0].scale.y, 0.16 * 1.25);
+});
+
 test("reduced motion shows every spawn static for its TTL and drops without a fade", async () => {
   const t = await setup({ reduced: true });
   t.S.pop({ id: "agent_done" });

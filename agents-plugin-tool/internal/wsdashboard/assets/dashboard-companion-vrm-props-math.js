@@ -290,7 +290,7 @@
       if (anchor === "screen") v.set(0, 0, 0.016);
       else v.set(0, 0, 0);
     } else {
-      if (anchor === "top") v.set(0, 0.346, 0.013); // Raw lid-local crown + 0.03 clearance; localToWorld applies tilt once.
+      if (anchor === "top") v.set(-0.48, 0.346, 0.013); // Raw lid-local top-left + 0.03 clearance; localToWorld applies tilt once.
       else if (anchor === "keyboard") v.set(0, KEYBOARD_Y, KEYBOARD_Z);
       else v.set(0, 0, -0.02);
     }
