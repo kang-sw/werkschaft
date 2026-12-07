@@ -155,7 +155,7 @@ func (s *Store) uploadTransfer(ctx context.Context, t transferRecord, c Attachme
 		d.AttachID = a.AttachID
 		for attempt := 0; attempt < 3; attempt++ {
 			err = c.BlobStore.Put(ctx, d.BlobID, f, wsblob.SealedSize(d.Size))
-			if err == nil || ctx.Err() != nil {
+			if err == nil || ctx.Err() != nil || errors.Is(err, wsblob.ErrBlobExists) {
 				break
 			}
 		}

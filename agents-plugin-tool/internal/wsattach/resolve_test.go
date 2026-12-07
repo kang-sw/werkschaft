@@ -73,6 +73,66 @@ func TestResolveContainment(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestResolveCaseVariantSibling(t *testing.T) {
+	base := t.TempDir()
+	homeEnv(t, filepath.Join(base, "home"))
+	root, sibling := filepath.Join(base, "Project"), filepath.Join(base, "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(sibling, 0700); err != nil {
+		if os.IsExist(err) {
+			t.Skip("temp filesystem cannot create distinct case-variant directories")
+		}
+		t.Fatal(err)
+	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	siblingInfo, err := os.Stat(sibling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(rootInfo, siblingInfo) {
+		t.Skip("temp filesystem aliases case-variant directories")
+	}
+	path := filepath.Join(sibling, "private.txt")
+	writeTestFile(t, path, []byte("outside"))
+	requireRejected(t, path, []string{root}, "outside the allowed folders")
+}
+
+func TestResolveCaseInsensitiveRoot(t *testing.T) {
+	base := t.TempDir()
+	homeEnv(t, filepath.Join(base, "home"))
+	root := filepath.Join(base, "X")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "x")
+	aliasInfo, err := os.Stat(alias)
+	if os.IsNotExist(err) {
+		t.Skip("temp filesystem is case-sensitive")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(rootInfo, aliasInfo) {
+		t.Fatal("case variant does not identify the created root")
+	}
+	path := filepath.Join(root, "nested", "inside.txt")
+	writeTestFile(t, path, []byte("inside"))
+	r, err := Resolve(path, []string{alias})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+}
+
 func TestResolveSensitiveHomeRelative(t *testing.T) {
 	home := t.TempDir()
 	homeEnv(t, home)

@@ -67,18 +67,20 @@ func Resolve(path string, roots []string) (res Resolved, err error) {
 	if gitComponent(real) || deny.blocked(real, nil) {
 		return fail("protected location")
 	}
-	allowed := false
+	rootIDs := make([]os.FileInfo, 0, len(roots))
 	for _, root := range roots {
 		if !filepath.IsAbs(root) {
 			continue
 		}
 		r, err := filepath.EvalSymlinks(root)
-		if err == nil && inside(real, r, runtime.GOOS == "windows" || runtime.GOOS == "darwin") {
-			allowed = true
-			break
+		if err != nil {
+			continue
+		}
+		if id, err := os.Stat(r); err == nil && id.IsDir() {
+			rootIDs = append(rootIDs, id)
 		}
 	}
-	if !allowed {
+	if !containedBy(real, rootIDs) {
 		return fail("outside the allowed folders")
 	}
 	info, err := os.Lstat(real)
@@ -114,6 +116,27 @@ func Resolve(path string, roots []string) (res Resolved, err error) {
 		return fail("too large (max 25 MiB)")
 	}
 	return Resolved{Path: real, Name: name, File: f, Size: opened.Size()}, nil
+}
+
+// Directory identity honors the actual volume's case rules. Lexical folding
+// would grant access to a distinct case-variant sibling on sensitive volumes.
+func containedBy(path string, roots []os.FileInfo) bool {
+	for p := path; ; p = filepath.Dir(p) {
+		info, err := os.Stat(p)
+		if err != nil {
+			return false
+		}
+		if info.IsDir() {
+			for _, root := range roots {
+				if os.SameFile(info, root) {
+					return true
+				}
+			}
+		}
+		if filepath.Dir(p) == p {
+			return false
+		}
+	}
 }
 
 type sensitivePaths struct {

@@ -1,6 +1,7 @@
 package wsblob
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -84,10 +85,12 @@ func RequestTimeout(size int64) time.Duration {
 
 // request retries at most three times (250ms, 500ms, 1s), only before returning
 // a successful response body. Upload attempts reconstruct their section reader.
-func (c *Client) request(ctx context.Context, method, path string, body io.ReaderAt, size int64, success int) (*http.Response, error) {
+// The boolean records whether a PUT attempt may have committed without an ACK.
+func (c *Client) request(ctx context.Context, method, path string, body io.ReaderAt, size int64, success int) (*http.Response, bool, error) {
+	ambiguous := false
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, ambiguous, err
 		}
 		attemptCtx, cancel := context.WithTimeout(ctx, RequestTimeout(size))
 		var reader io.Reader
@@ -97,7 +100,7 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 		req, err := http.NewRequestWithContext(attemptCtx, method, c.base+path, reader)
 		if err != nil {
 			cancel()
-			return nil, err
+			return nil, ambiguous, err
 		}
 		req.Header.Set("Authorization", "Bearer "+c.credentials.Token)
 		req.Header.Set("X-WS-Host", c.credentials.HostID)
@@ -111,7 +114,10 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 		resp, err := c.http.Do(req)
 		if err == nil && resp.StatusCode == success {
 			resp.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancel}
-			return resp, nil
+			return resp, ambiguous, nil
+		}
+		if method == http.MethodPut && (err != nil || resp != nil && resp.StatusCode >= 500) {
+			ambiguous = true
 		}
 		retry := err != nil
 		if resp != nil {
@@ -131,10 +137,10 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 		}
 		cancel()
 		if !retry || attempt == 3 {
-			return nil, err
+			return nil, ambiguous, err
 		}
 		if err = c.sleep(ctx, 250*time.Millisecond*time.Duration(1<<attempt)); err != nil {
-			return nil, err
+			return nil, ambiguous, err
 		}
 	}
 }
@@ -147,7 +153,7 @@ type cancelBody struct {
 func (b *cancelBody) Close() error { err := b.ReadCloser.Close(); b.cancel(); return err }
 
 func (c *Client) Health(ctx context.Context) (blobs bool, maxBlobBytes int64, err error) {
-	resp, err := c.request(ctx, http.MethodGet, "/v1/health", nil, 0, http.StatusOK)
+	resp, _, err := c.request(ctx, http.MethodGet, "/v1/health", nil, 0, http.StatusOK)
 	if err != nil {
 		return false, 0, err
 	}
@@ -172,11 +178,45 @@ func (c *Client) Put(ctx context.Context, blobID string, body io.ReaderAt, size 
 	if size < TagSize || body == nil {
 		return ErrLength
 	}
-	resp, err := c.request(ctx, http.MethodPut, "/v1/blobs/"+blobID, body, size, http.StatusCreated)
+	resp, ambiguous, err := c.request(ctx, http.MethodPut, "/v1/blobs/"+blobID, body, size, http.StatusCreated)
 	if err != nil {
+		// A retry can collide with this call's own committed upload. Only
+		// identical ciphertext proves completion; an initial collision stays
+		// an error even if it happens to contain identical bytes.
+		if errors.Is(err, ErrBlobExists) && ambiguous && c.matchesCiphertext(ctx, blobID, body, size) {
+			return nil
+		}
 		return err
 	}
 	return resp.Body.Close()
+}
+
+func (c *Client) matchesCiphertext(ctx context.Context, blobID string, local io.ReaderAt, size int64) (matches bool) {
+	remote, err := c.Get(ctx, blobID, size)
+	if err != nil {
+		return false
+	}
+	defer func() {
+		if remote.Close() != nil {
+			matches = false
+		}
+	}()
+	var got, want [32 * 1024]byte
+	for offset := int64(0); offset < size; {
+		n := min(int64(len(got)), size-offset)
+		if _, err := io.ReadFull(remote, got[:n]); err != nil {
+			return false
+		}
+		read, err := local.ReadAt(want[:n], offset)
+		if int64(read) != n || err != nil && err != io.EOF || !bytes.Equal(got[:n], want[:n]) {
+			return false
+		}
+		offset += n
+	}
+	// Get's length checker must also see EOF, including chunked responses
+	// whose length was not declared in the headers.
+	n, err := remote.Read(got[:1])
+	return n == 0 && err == io.EOF
 }
 
 // Get returns a length-checking stream. Close it even if reading fails. No
@@ -191,7 +231,7 @@ func (c *Client) Get(ctx context.Context, blobID string, expectedLen int64) (io.
 	if expectedLen > MaxBlobBytes {
 		return nil, ErrTooLarge
 	}
-	resp, err := c.request(ctx, http.MethodGet, "/v1/blobs/"+blobID, nil, expectedLen, http.StatusOK)
+	resp, _, err := c.request(ctx, http.MethodGet, "/v1/blobs/"+blobID, nil, expectedLen, http.StatusOK)
 	if err != nil {
 		return nil, err
 	}
