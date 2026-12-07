@@ -117,6 +117,10 @@ func startCompanionVrmBrowserFixture(t *testing.T, prefix string, configure ...f
 		o.WorkspacesFile = wsFile
 		o.Tracker = &fakeTracker{stores: []TrackerStore{}}
 	})
+	// The shell topbar's alarm-history bell fetches /api/alerts/history on
+	// load; without a bound store it answers 503 and every companion page
+	// check fails on that unrelated resource error.
+	bindTestAlertHistory(t, f.d)
 	now := time.Now()
 	for i := 1; i <= 5; i++ {
 		rid := fmt.Sprintf("alpha%02d", i)
