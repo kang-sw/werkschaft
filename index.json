@@ -506,6 +506,9 @@
     "261207-feat-remote-daemon-group-room-fanout-and-owner-sync": {
       "registered_at": "2026-12-07T12:33:34Z"
     },
+    "261207-feat-remote-pwa-attachments-ws-attach-and-approved-transfers": {
+      "registered_at": "2026-12-07T12:33:54Z"
+    },
     "261207-feat-runtime-live-dev-source-swap-and-ems-recovery": {
       "registered_at": "2026-12-07T05:58:38Z",
       "lease": {
