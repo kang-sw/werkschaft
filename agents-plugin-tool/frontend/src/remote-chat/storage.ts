@@ -7,6 +7,7 @@ import type {
 
 export interface EventPatch {
   append_reply?: boolean;
+  room_manifest?: boolean;
   message?: ChatMessage;
   conversation?: ConversationRecord;
   forward_deliveries?: ForwardDelivery[];
@@ -16,9 +17,14 @@ export interface EventPatch {
 // Reply ingestion merges only its new source ID into the transaction's current
 // room. Cached tab snapshots cannot restore consumed IDs or reset HOP/modes.
 function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): ConversationRecord | undefined {
+  if (patch.room_manifest && current?.manifest_rev && patch.conversation) {
+    const next = patch.conversation;
+    if ((next.manifest_rev ?? 0) < current.manifest_rev || (next.manifest_rev === current.manifest_rev
+      && (next.updated_by_device ?? "") <= (current.updated_by_device ?? ""))) return current;
+  }
   if (!patch.append_reply || !current || !patch.message) return patch.conversation;
   const room = structuredClone(current);
-  if (room.conv_kind === "group") {
+  if (room.conv_kind === "group" && room.fanout_mode !== "daemon" && !patch.message.display_only) {
     const field = patch.message.fromFlush ? "pending_flush_event_ids" : "forward_pending_event_ids";
     room[field] = [...new Set([...(room[field] ?? []), patch.message.event_id])];
   }
@@ -63,7 +69,7 @@ export function contactKey(hostId: string, sessionId: string): string {
 }
 
 function chronological(a: ChatMessage, b: ChatMessage): number {
-  return a.ts.localeCompare(b.ts) || a.event_id.localeCompare(b.event_id);
+  return Date.parse(a.ts) - Date.parse(b.ts) || a.event_id.localeCompare(b.event_id);
 }
 
 export class MemoryStore implements RemoteChatStore {
@@ -289,7 +295,10 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
     })),
     conversations: conversations.map((c) => ({
       conv_id: c.conv_id, conv_kind: c.conv_kind, room_title: c.room_title,
-      members: c.members.map((m) => ({ host_id: m.host_id, session_reply_id: m.session_reply_id, muted: m.muted })),
+      members: c.members.map((m) => ({ host_id: m.host_id, session_reply_id: m.session_reply_id, muted: m.muted, ...(m.label === undefined ? {} : { label: m.label }) })),
+      ...(c.fanout_mode === undefined ? {} : { fanout_mode: c.fanout_mode }),
+      ...(c.manifest_rev === undefined ? {} : { manifest_rev: c.manifest_rev }),
+      ...(c.updated_by_device === undefined ? {} : { updated_by_device: c.updated_by_device }),
       ...(c.auto_flush_preference === undefined ? {} : { auto_flush_preference: c.auto_flush_preference }),
       ...(c.hop_unlimited === undefined ? {} : { hop_unlimited: c.hop_unlimited }),
       ...(c.forwarding_stopped === undefined ? {} : { forwarding_stopped: c.forwarding_stopped }),
@@ -300,6 +309,13 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
       event_id: m.event_id, conv_id: m.conv_id, role: m.role, text: m.text, ts: m.ts, updated_at: m.updated_at,
       host_id: m.host_id, session_reply_id: m.session_reply_id, fromFlush: m.fromFlush,
       forwarded_event_ids: m.forwarded_event_ids ? [...m.forwarded_event_ids] : undefined,
+      ...(m.origin_event_id === undefined ? {} : { origin_event_id: m.origin_event_id }),
+      ...(m.display_only === undefined ? {} : { display_only: m.display_only }),
+      ...(m.sender_label === undefined ? {} : { sender_label: m.sender_label }),
+      ...(m.forwarding_stopped === undefined ? {} : { forwarding_stopped: m.forwarding_stopped }),
+      ...(m.stop_reason === undefined ? {} : { stop_reason: m.stop_reason }),
+      ...(m.skipped_hosts === undefined ? {} : { skipped_hosts: [...m.skipped_hosts] }),
+      ...(m.marker === undefined ? {} : { marker: m.marker }),
       receipts: m.receipts.map((r) => ({ host_id: r.host_id, session_reply_id: r.session_reply_id, status: r.status, reason: r.reason, updated_at: r.updated_at })),
     })),
     seen_events,
@@ -338,6 +354,7 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
     const local = await store.getMessage(message.event_id);
     if (!local || local.updated_at < message.updated_at) await store.putMessage(message);
     await store.markSeen(message.event_id);
+    if (message.origin_event_id) await store.markSeen(message.origin_event_id);
   }
   for (const id of backup.seen_events) await store.markSeen(id);
 }
