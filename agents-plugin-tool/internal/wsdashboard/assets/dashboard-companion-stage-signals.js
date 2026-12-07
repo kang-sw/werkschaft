@@ -535,8 +535,8 @@
       S.guards.routeKind = S.state.routeKind;
       S.guards.pose = S.view?.pose || "stand";
       S.guards.idleMs = S.posture.activity === "idle" ? S.now - S.lastBusy : 0;
-      // Host overlays run before the script wrapper can consume the event.
-      if (S.model?.manifest?.notifications?.auto_cues !== false) {
+      // Legacy notification overlays run before script routing.
+      if (!C.stateMachine?.isUpdateActive?.() && S.model?.manifest?.notifications?.auto_cues !== false) {
         S.runner.cue(kind, S.now, S.guards, popCue);
       }
       S.runner.fire(kind, S.now, S.guards, signal);

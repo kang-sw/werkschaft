@@ -444,3 +444,46 @@ test("batched classified pokes all retain their authored reaction in order", () 
   assert.deepEqual(f.inspect("state.queue.map(step => step.clip)"),
     ["knock_startle", "annoyed_tap", "wakeup_jolt", "phone_browse"]);
 });
+
+
+test("notification cues survive body arbitration, drain once and honor opt-outs", () => {
+  for (const phase of ["idle", "working"]) {
+    const f = fixture(phase);
+    for (const [kind, payload, assetId] of [
+      ["lead:tool_activity", {runningSubagents: 1}, "agent_spawn"],
+      ["lead:tool_activity", {runningSubagents: 0}, "agent_done"],
+      ["mail:received", {}, "mail_new"], ["mail:sent", {}, "mail_sent"],
+    ]) {
+      const out = f.send(kind, payload);
+      const cues = out.spawns.filter(s => s.id.startsWith("cue_"));
+      assert.equal(cues.length, 1);
+      assert.equal(cues[0].assetId, assetId);
+      assert.equal(cues[0].anchor, "laptop#top");
+      assert.equal(cues[0].ttlMs, 1200);
+      assert.equal(cues[0].scale, undefined);
+      const count = f.emissions.length;
+      f.tick(1);
+      assert.ok(f.emissions.slice(count).every(s => !s.spawns?.some(e => e.id.startsWith("cue_"))));
+    }
+    f.send("messenger:unread", { unreadCount: 1 });
+    assert.equal(f.inspect("state.pendingCues.length"), 0);
+    for (const notifications of [{autoCues:false}, {disabled:["mail_new"]}]) {
+      f.ctx.notifications = notifications;
+      const count = f.emissions.length;
+      f.send("mail:received", {});
+      assert.ok(f.emissions.slice(count).every(s => !s.spawns?.some(e => e.assetId === "mail_new")));
+    }
+  }
+});
+
+test("pending cue survives missing base and batches respect the spawn cap", () => {
+  const f = fixture();
+  f.run('state.queue = []; queueCue("mail_sent", {});');
+  assert.equal(f.run('buildMixerState()'), null);
+  assert.equal(f.inspect('state.pendingCues.length'), 1);
+  f.run('state.queue = [loopStep("idle_relaxed")]; for(let i=0;i<20;i++) queueCue("mail_new", {});');
+  const first = JSON.parse(JSON.stringify(f.run('buildMixerState()')));
+  assert.equal(first.spawns.length, 16);
+  const second = JSON.parse(JSON.stringify(f.run('buildMixerState()')));
+  assert.equal(second.spawns.length, 5);
+});

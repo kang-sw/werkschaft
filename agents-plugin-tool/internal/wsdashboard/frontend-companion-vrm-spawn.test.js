@@ -535,3 +535,17 @@ test("legacy arrival captures its intent before the next intent and first frame"
   t.frames(10);
   assert.equal(t.inst("early"), undefined);
 });
+
+
+test("mixer cue without scale matches pop defaults", async () => {
+  const t = await setup();
+  t.S.pop({ id: "agent_spawn" });
+  t.S.fromMixer({ id: "cue", kind: "particle", assetId: "agent_spawn", anchor: "laptop#top", ttlMs: 1200, seq: 1 });
+  t.frames(1, 0.4);
+  const sprites = t.sprites();
+  near(sprites[0].scale.y, sprites[1].scale.y);
+  assert.deepEqual(sprites[0].position.toArray(), sprites[1].position.toArray());
+  t.frames(1, 1);
+  assert.equal(t.inst("cue"), undefined);
+  assert.equal(t.inst("pop:agent_spawn"), undefined);
+});

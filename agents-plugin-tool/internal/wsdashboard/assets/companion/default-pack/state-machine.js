@@ -96,6 +96,8 @@ const state = {
   breakout: null,
   breakoutSeq: 0,
   sleepSpawn: null,
+  cueSeq: 0,
+  pendingCues: [],
   sleepSpawnSeq: 0,
   nextSleepSpawnMs: 0,
   wasAsleep: false,
@@ -753,6 +755,18 @@ function declareRailAlert() {
     durationMs: 2600, seq: ++state.breakoutSeq };
 }
 
+function queueCue(assetId, ctx) {
+  if (ctx?.notifications?.autoCues === false || ctx?.notifications?.disabled?.includes(assetId)) return;
+  state.pendingCues.push({ id: "cue_" + assetId, kind: "particle", assetId,
+    anchor: "laptop#top", ttlMs: 1200, seq: ++state.cueSeq });
+}
+
+function cueSpawns() {
+  const spawns = state.pendingCues.splice(0, state.sleepSpawn ? 15 : 16);
+  if (state.sleepSpawn) spawns.unshift(state.sleepSpawn);
+  return spawns;
+}
+
 function buildMixerState() {
   const cur = state.queue[0];
   if (!cur) return null;
@@ -766,7 +780,7 @@ function buildMixerState() {
     state.sleepSpawn = { id: "sleep_zzz", action: "despawn", seq: ++state.sleepSpawnSeq };
   }
   state.wasAsleep = state.asleep;
-  const faceKey = `${expression}|${state.asleep}|${state.sleepSpawnSeq}|${state.breakoutSeq}`;
+  const faceKey = `${expression}|${state.asleep}|${state.sleepSpawnSeq}|${state.breakoutSeq}|${state.pendingCues.map(c => c.seq).join(",")}`;
 
   if (ADDITIVE_CLIPS.has(cur.clip)) {
     const steady = state.brainPhase === "working" ? loopStep("phone_browse") : laptopSteadyStep();
@@ -797,7 +811,7 @@ function buildMixerState() {
     if (cur.gaze) out.gaze = cur.gaze;
     if (expression) out.expression = expression;
     if (state.asleep) out.reflex = { blink: "off" };
-    if (state.sleepSpawn) out.spawns = [state.sleepSpawn];
+    if (state.sleepSpawn || state.pendingCues.length) out.spawns = cueSpawns();
     if (state.breakout) out.breakout = state.breakout;
     return out;
   }
@@ -822,7 +836,7 @@ function buildMixerState() {
   if (cur.gaze) out.gaze = cur.gaze;
   if (expression) out.expression = expression;
   if (state.asleep) out.reflex = { blink: "off" };
-  if (state.sleepSpawn) out.spawns = [state.sleepSpawn];
+  if (state.sleepSpawn || state.pendingCues.length) out.spawns = cueSpawns();
   if (state.breakout) out.breakout = state.breakout;
   return out;
 }
@@ -973,9 +987,12 @@ export function update(dtMs, events, ctx) {
       }
       case "lead:tool_activity": {
         const delta = moved(state.seen?.running, payload.runningSubagents);
+        if (delta) queueCue(delta > 0 ? "agent_spawn" : "agent_done", ctx);
         consider(handleSubagentDelta(delta));
         break;
       }
+      case "mail:received": { queueCue("mail_new", ctx); break; }
+      case "mail:sent": { queueCue("mail_sent", ctx); break; }
       case "messenger:unread": {
         if (moved(state.seen?.unread, payload.unreadCount) > 0) {
           consider(handleUnreadMail());

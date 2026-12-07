@@ -57,7 +57,7 @@ export type SimDeps = {
   player?: Pick<IntentPlayer, "play" | "stop">;
   /** Applies declarative MixerStates to the shared layered mixer preview; absent, only reports them. */
   mixer?: SimMixer;
-  cue?(presetId: string, pack: SimPack): void;
+  cue?(presetId: string, pack: SimPack, updateActive: boolean): void;
   clearSpawns?(): void;
 };
 
@@ -191,6 +191,14 @@ async function responseError(response: Response): Promise<string> {
 }
 
 const IDLE_PLAYBACK: SimPlayback = { mode: "idle", row: null, step: 0, total: 0 };
+
+function studioNotifications(manifest: Rec) {
+  const scenarios = manifest["scenarios"] as Record<string, { disabled?: boolean }> | undefined;
+  const notifications = manifest["notifications"] as { auto_cues?: boolean } | undefined;
+  const cues = { subagent_dispatch: "agent_spawn", subagent_return: "agent_done", mail_send: "mail_sent", mailbox_bonk: "mail_new" };
+  return { autoCues: notifications?.auto_cues !== false,
+    disabled: Object.entries(cues).filter(([id]) => scenarios?.[id]?.disabled === true).map(([, id]) => id) };
+}
 
 const freshCtx = (): Rec => ({
   lead: { phase: "idle", openAsks: 0, runningSubagents: 0, inactive: false, lastToolKind: "none" },
@@ -565,6 +573,7 @@ export function createSimSession(deps: SimDeps): SimSession {
       settledEtag = "";
       wantedEtag = info?.rev ?? "";
       sim = freshCtx();
+      sim["notifications"] = studioNotifications(info?.manifest ?? {});
       clockOverride = null;
       pendingLaptopSwap = false;
       pendingSwapEpoch = 0;
@@ -657,7 +666,7 @@ export function createSimSession(deps: SimDeps): SimSession {
         rejection = null;
         const prevBrain = sim["brain"] !== undefined ? buildContext({ brain: sim["brain"] }).brain?.phase : undefined;
         patch(preset.ctx);
-        if (pack) deps.cue?.(preset.id, pack);
+        if (pack) deps.cue?.(preset.id, pack, isUpdateHost());
         if (preset.clockHour !== undefined) {
           clockOverride = clockAtHour(deps.now(), preset.clockHour);
           if (isUpdateHost()) {
