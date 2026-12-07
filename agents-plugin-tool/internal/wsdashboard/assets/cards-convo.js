@@ -109,7 +109,7 @@
     cv = next; cvPaint(); cvPersist();
     // The page now in view sizes its cards (a held terminal starts its replay).
     cards.forEach(function (c) { if (c.convo && G.cvTabOf(cv, refOf(c)) === cv.active) c.sized(); });
-    cvNotify();
+    viewFlush(); cvNotify();
     return true;
   }
   function cvStep(dir) {

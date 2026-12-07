@@ -368,7 +368,7 @@
     if (m) {
       m.card.disposed = true;
       var ad = globalKinds[m.kind];
-      if (m.handle && ad && typeof ad.unmount === "function") { try { ad.unmount(m.handle, m.card); } catch (e) {} }
+      viewUnmountGlobal(m, ad);
       delete globalMounts[id];
     }
     if (removePage && globalPageEls[id]) {
@@ -389,19 +389,19 @@
       viewEl.insertBefore(pg, firstSys && firstSys.parentNode === viewEl ? firstSys : null);
       m = globalMounts[panel.id] = { card: built.card, handle: null, kind: panel.kind, unavail: unavail, panel: panel };
       if (unavail) renderUnavailableGlobal(m.card, panel);
-      else if (ad && typeof ad.mount === "function") { m.card.data = Object.assign({}, panel.data || {}); m.handle = ad.mount(m.card, panel); }
+      else if (ad && typeof ad.mount === "function") { m.card.data = Object.assign({}, panel.data || {}); viewRestoreGlobal(m.card); m.handle = ad.mount(m.card, panel); }
       return;
     }
     m.panel = panel;
     if (m.card.menuBtn) m.card.menuBtn.hidden = !canOpenCardMenu({ kind: "global", panel: panel });
     if (m.card.closeBtn) m.card.closeBtn.hidden = !globalWritable;
     if (unavail !== m.unavail) {
-      if (m.handle && ad && typeof ad.unmount === "function") { try { ad.unmount(m.handle, m.card); } catch (e) {} }
+      viewUnmountGlobal(m, ad);
       m.handle = null; m.unavail = unavail;
       if (unavail) renderUnavailableGlobal(m.card, panel);
       else {
         m.card.body.textContent = ""; m.card.data = Object.assign({}, panel.data || {});
-        if (ad && typeof ad.mount === "function") m.handle = ad.mount(m.card, panel);
+        if (ad && typeof ad.mount === "function") { viewRestoreGlobal(m.card); m.handle = ad.mount(m.card, panel); }
       }
       return;
     }

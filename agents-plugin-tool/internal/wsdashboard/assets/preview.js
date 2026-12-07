@@ -150,7 +150,27 @@
   function fill(card, node) {
     card.body.textContent = "";
     card.body.appendChild(node);
-    card.body.scrollTop = 0;
+    card._previewFilled = true;
+    if (!card._previewScroll) card.body.scrollTop = card.body.scrollLeft = 0;
+    resumeView(card);
+  }
+  function viewState(card) {
+    if (card._previewScroll || !card._previewFilled || !cards.viewLive(card.body)) return null;
+    return { scrollTop: card.body.scrollTop, scrollLeft: card.body.scrollLeft,
+      zoom: card._previewZoom || 1, zoomRaw: card._previewZoomRaw || 1 };
+  }
+  function restoreView(card, state) {
+    card._previewFilled = false; card._previewScroll = state;
+    if (!state) return;
+    card._previewZoomKey = previewKey(card.data);
+    card._previewZoom = normPreviewZoom(state.zoom);
+    card._previewZoomRaw = state.zoomRaw || card._previewZoom;
+  }
+  function resumeView(card) {
+    var state = card._previewScroll;
+    if (!state || !card._previewFilled || !cards.viewLive(card.body)) return;
+    card.body.scrollTop = state.scrollTop || 0; card.body.scrollLeft = state.scrollLeft || 0;
+    card._previewScroll = null;
   }
   function note(card, text, offerOpen) {
     var box = mk("div", "pv-none");
@@ -166,6 +186,7 @@
 
   // jump scrolls a text view to line and marks it.
   function jump(card, box, line) {
+    card._previewScroll = null;
     var mark = mk("div", "pv-mark");
     mark.style.top = (line - 1) * LINE + "px";
     box.appendChild(mark);
@@ -417,6 +438,7 @@
         if (card._previewZoomStep) card._previewZoomStep(dir);
       });
       function setFrameZoom(nextZ, nextRaw) {
+        card._previewScroll = null;
         curZ = card._previewZoom = normPreviewZoom(nextZ);
         curRaw = card._previewZoomRaw = (typeof nextRaw === "number" && isFinite(nextRaw) && nextRaw > 0)
           ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextRaw))
@@ -431,7 +453,9 @@
         var rawNext = wheelPreviewZoomVal(curRaw, deltaY, deltaMode);
         setFrameZoom(Math.round(rawNext * 100) / 100, rawNext);
       };
+      var pendingScroll = card._previewScroll;
       setFrameZoom(curZ, curRaw);
+      card._previewScroll = pendingScroll;
       cap.appendChild(zoomGrp);
       box.appendChild(cap);
       box.appendChild(stage);
@@ -554,6 +578,7 @@
     clearBody(card);
   }
   cards.register(KIND, {
+    viewState: viewState, restoreView: restoreView, sized: resumeView,
     open: function (card) {
       card._previewClosed = false;
       // The flag and state label never enter card.data or the stored record.
@@ -622,7 +647,7 @@
     globalPreviews.push(card);
     load(card);
     return {
-      card: card,
+      card: card, shown: function () { resumeView(card); },
       reload: function () { load(card); },
       update: function (data) { return updateGlobal(card, data); },
       unmount: function () { return unmountGlobal(card); }
@@ -647,6 +672,7 @@
       answers = new WeakMap();
       hooks = {};
     },
+    viewState: viewState, restoreView: restoreView, resumeView: resumeView,
     mountGlobal: mountGlobal,
     unmountGlobal: unmountGlobal,
     updateGlobal: updateGlobal,
@@ -694,6 +720,7 @@
           view.data = { path: p };
           if (o && o.root) view.data.root = o.root;
           if (o && o.line) view.data.line = o.line;
+          restoreView(view, o && o.scrollTop != null ? o : null);
           if (o && o.zoom > 0) {
             view._previewZoomKey = previewKey(view.data);
             view._previewZoom = normPreviewZoom(o.zoom);
@@ -730,6 +757,12 @@
           if (opts.onClose) opts.onClose(previous, hadFocus, silent);
           return previous;
         },
+        viewState: function () {
+          if (!current) return undefined;
+          var state = viewState(view);
+          return state && Object.assign({ path: current.path, root: view.data.root || "", line: view.data.line }, state);
+        },
+        resumeView: function () { resumeView(view); },
         current: function () { return current; },
         destroy: function () {
           if (destroyed) return;

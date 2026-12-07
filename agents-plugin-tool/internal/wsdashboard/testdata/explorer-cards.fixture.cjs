@@ -31,7 +31,7 @@ function fixture(store) {
     state: () => '', open() {},
     createPane(el) {
       el.hidden = true;
-      return { open() {}, close() { return null; }, current() { return null; }, destroy() {} };
+      return { viewState() {}, resumeView() {}, open() {}, close() { return null; }, current() { return null; }, destroy() {} };
     }
   };
   win.ResizeObserver = class { observe() {} disconnect() {} };

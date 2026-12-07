@@ -441,7 +441,7 @@
     away(rail && narrow && pos >= 0);
     homeWheel(rail && narrow);
     if (window.WsGalPreview && window.WsGalPreview.sync) window.WsGalPreview.sync();
-    cvPaintStrip();
+    cvPaintStrip(); viewFlush();
   }
   // away stands the narrow view's Main Board (Page 0) off the view while a
   // docked page shows over it, as slide does an inactive page: the root's

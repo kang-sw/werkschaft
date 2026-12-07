@@ -125,6 +125,7 @@
     var first = body.firstChild;
     before.forEach(function (x) { put(body, x, first); });
     after.forEach(function (x) { put(body, x, null); });
+    viewRestoreBody(body, "t:" + topicName(sec));
     return body;
   }
   function unwrapTopic(sec) {
@@ -514,7 +515,7 @@
     });
   };
   Card.prototype.save = function () { if (!this.disposed) persist(); };
-  Card.prototype.sized = function () { if (!this.disposed && this.k.sized) this.k.sized(this); };
+  Card.prototype.sized = function () { if (!this.disposed) { viewResume(this); if (this.k.sized) this.k.sized(this); } };
   Card.prototype.fold = function (on) {
     if (this.disposed) return;
     foldUnit(this, on);

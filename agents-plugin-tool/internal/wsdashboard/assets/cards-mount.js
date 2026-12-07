@@ -50,6 +50,7 @@
     if (!openTick) { openTick = {}; Promise.resolve().then(function () { openTick = null; }); }
     c.openTick = openTick;
     cards.push(c);
+    viewRestoreCard(c);
     c.k.open(c);
     c.paint();
     return c;
@@ -178,6 +179,7 @@
   var mountEpoch = 0;
   function unmount() {
     if (!opt) return;
+    viewSnapshot();
     auditStop();
     mountEpoch++;
     // Disposal is not a user close: never persist a progressively emptied
@@ -247,6 +249,9 @@
   }
 
   window.WsCards = {
+    snapshotView: viewSnapshot,
+    viewLive: viewLive,
+    explorerViewState: explorerViewState, restoreExplorerView: restoreExplorerView, restoreInlineView: restoreInlineView,
     icon: licon,
     cursor: function () { return G.normCursor(galCursor); },
     convo: convoAPI,
@@ -272,6 +277,7 @@
       var first = !toolbar;
       board = el;
       opt = o;
+      viewMount();
       overviewOn = false;
       board.inert = false;
       if (first) {
