@@ -21,7 +21,7 @@ type roomOnlyBridgeMailbox struct {
 
 type roomRuntimePush struct{ sent chan struct{} }
 
-func (p *roomRuntimePush) Send(context.Context, DevicePushRecord) (bool, error) {
+func (p *roomRuntimePush) Send(context.Context, DevicePushRecord, WebPushPayload) (bool, error) {
 	p.sent <- struct{}{}
 	return false, nil
 }

@@ -274,5 +274,5 @@ func (b *Bridge) queueRoomPush(d PairedDevice, row RoomSyncRow) {
 	// Share the existing push worker/subscription lifecycle, but never its
 	// seq-indexed dedupe map: browser and room outbox sequences can collide.
 	b.roomSync.pushed[row.Seq] = true
-	b.pushPending = append(b.pushPending, bridgePush{d, row.Seq})
+	b.pushPending = append(b.pushPending, bridgePush{device: d, seq: row.Seq})
 }

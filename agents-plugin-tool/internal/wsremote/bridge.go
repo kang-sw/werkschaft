@@ -21,7 +21,7 @@ type BridgeMailbox interface {
 }
 
 type WebPushDelivery interface {
-	Send(context.Context, DevicePushRecord) (expired bool, err error)
+	Send(context.Context, DevicePushRecord, WebPushPayload) (expired bool, err error)
 }
 
 type BridgeOptions struct {
@@ -91,8 +91,9 @@ type bridgeRetry struct {
 	delay time.Duration
 }
 type bridgePush struct {
-	device PairedDevice
-	seq    int64
+	device  PairedDevice
+	seq     int64
+	payload WebPushPayload
 }
 type bridgePushResult struct {
 	job     bridgePush
@@ -1007,7 +1008,7 @@ func (b *Bridge) queuePush(d PairedDevice, row OutboxRow) {
 		}
 	}
 	b.pushed[row.Seq] = true
-	b.pushPending = append(b.pushPending, bridgePush{d, row.Seq})
+	b.pushPending = append(b.pushPending, bridgePush{device: d, seq: row.Seq})
 }
 func (b *Bridge) flushPush() {
 	for len(b.pushPending) > 0 {
@@ -1030,7 +1031,7 @@ func (b *Bridge) pushWorker() {
 			if !ok || !reflect.DeepEqual(current.Push, job.device.Push) {
 				continue
 			}
-			expired, _ := b.opts.PushSender.Send(b.ctx, *job.device.Push)
+			expired, _ := b.opts.PushSender.Send(b.ctx, *job.device.Push, job.payload)
 			select {
 			case b.pushResults <- bridgePushResult{job, expired}:
 			case <-b.ctx.Done():
