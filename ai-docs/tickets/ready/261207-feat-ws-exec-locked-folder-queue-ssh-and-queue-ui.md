@@ -301,6 +301,12 @@ Land the Stage 2 verified `internal/wslock` folder-queue engine onto `develop`, 
 - Trailing-dot lanes are rejected: Win32 strips trailing dots, so `heavy.` would alias `heavy`.
 - The full `internal/wsdashboard` suite showed a load-only flake (`TestBoardItemStatesEventsTouchNoFiles` passes 3/3 in isolation). Phase 3 re-verifies that suite with a longer `-timeout`.
 
+#### Edition (119cc9c42) - 2026-12-07
+
+- Hosted lock wiring from this phase disabled all hosted exec when the lock root or projection failed to open. On native Windows this made `TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement` fail.
+- `119cc9c42` corrects this: only `exec.locked` and the projection degrade. Hosted exec stays available, with a logged notice.
+- Covered by `TestHostedExecOpensWithoutLockProjection`.
+
 ### Phase 2: Global-Only Remote SSH Profiles, Single-Session Remote Worker & `sync_dirs`/`fetch_paths`
 
 Extend `ws/exec.locked` (when `profile` is set) to execute against named machine-local SSH hosts using a single SSH session, the built-in Go remote worker (no shell scripts), and `rsync`-first incremental directory sync with SSH-piped tar/hash-delta fallback.
@@ -329,6 +335,121 @@ Extend `ws/exec.locked` (when `profile` is set) to execute against named machine
 - `cd agents-plugin-tool && go test -race ./internal/wsconfig/... ./internal/wslock/... ./internal/execjob/... ./internal/mcp/... ./internal/wsi18n/... ./cmd/ws-mcp/...`
 - `GOOS=windows go vet ./...`
 - Native remote acceptance (recorded in the Result, because loopback and fake-SSH tests cannot establish it): over real SSH from a macOS or Linux controller to a stock Windows OpenSSH remote, and to a Unix remote, demonstrate binary bootstrap, the `rsync` path where available and the `tar`/hash-delta fallback on Windows, cancellation while queued and while running, controller disconnect mid-run (remote domain fenced and lane released), and `fetch_paths` retrieval.
+
+### Result (119cc9c42) - 2026-12-07
+
+**Landed** (`ff1538089..119cc9c42`):
+
+- `0d4f20558`: global-only `exec.lock_profiles`.
+  - A JSON map of named profiles stored as a string in `Overrides`.
+  - Fields: `host`, `user`, `port`, `identity_file`, `remote_root`, `keepalive_sec` (default 60), `remote_bin_path`, `sync_excludes`, `os_hint`.
+  - Writes to repo, project, and worktree scope are refused.
+  - Argv fields refuse shell metacharacters. `host`, `user`, and `identity_file` refuse a leading `-`, and `--` always precedes the SSH destination.
+  - Settings catalog, config routes, and all 11 locales updated.
+  - The key is excluded from config transfer.
+  - T0 round trip: the pre-change `Overrides map[string]string` decoder loads the key and keeps it on save.
+- `450dd8899`: framed transport in the new `internal/wslockremote` package.
+  - A nonce-framed mux over one connection: control, output, and multiplexed byte sub-channels.
+  - Noisy stdout and stderr before the nonce are tolerated.
+  - The `ws-mcp lock-bridge --socket S --token T` sub-channel bridge.
+  - (2705) spike: `rsync -e "<ws-mcp> lock-bridge …"` passed on macOS and native Windows controllers, so no revise was triggered.
+- `3cb71cb32` and `951174e0b`: confined sync and fetch engine.
+  - Transfers: `rsync` sub-channel, or `tar` plus a content-hash delta manifest (`tar_push`). Fetch always uses `tar_pull`.
+  - On both sides it rejects absolute paths, `..`, escaping symlinks, escaping archive entries, and absolute symlink targets. Symlink targets travel in slash form.
+  - Parity tests cover rsync vs fallback for adds, edits, deletes, excludes, and fetch.
+- `b9e569ab0`: `ws-mcp lock-remote-worker`.
+  - Acquires the lane on the remote, reading the remote host's own `sys_lock_profile.json` and relaying its clamp notice.
+  - Uses the (2708)/(2709) layout: `<remote_root>/Projects/<proj>/<WorktreeKey>__<lane>` and `<remote_root>/Common/<proj>`. `WorktreeKey` is the sanitized basename plus 8 hex digits of the path hash.
+  - Injects `WS_SYS_LOCK_CACHE_PATH`, `WS_SYS_LOCK_COMMON_DIR`, and `WS_SYS_LOCK_WORK_DIR`.
+  - Runs sync and fetch inside the critical section.
+  - The silence watchdog fences and releases on cancel or disconnect.
+- `7b210cd3e`: controller `ws-mcp lock --profile P --project X [--worktree] [--cwd] [--sync]… [--fetch]… [--shell] [--lane] [--eta] -- payload` over one SSH session.
+  - Exit codes: payload passthrough; 2 usage; 3 connection or protocol; signal 128+N.
+- `c68505abc` and `2f01abcd7`: hash-verified bootstrap.
+  - Probes the remote OS and arch.
+  - Downloads `ws-mcp-<os>-<arch>` from release tag `v<controller version>`, or from the `WS_MCP_RELEASE_BASE_URL` mirror, and checks it against `SHA256SUMS`.
+  - Copies with `scp -O` to a temp file, re-hashes on the remote (`sha256sum` / `certutil`), then renames into the remote user cache.
+  - A dev or unreleased controller fails with `remote_bin_path` guidance.
+  - Machine-local host-platform hint cache.
+- `1ed37538c` and `3dbd00b05`: hosted remote wiring.
+  - MCP `exec.locked` accepts `profile`, `sync_dirs`, and `fetch_paths`, validated before approval. The schema stays under 1450 B; generated files were regenerated.
+  - `LockSpec` gains Sync, Fetch, Project, Worktree, RemoteCwd, and Shell.
+  - `POST /locks/wake` (endpoint bearer, loopback, no Origin, 1 MiB bound, old bodies accepted) landed here, ahead of Phase 3.
+  - The projector gains `State.Remote` (per-profile lanes and attempts). Its status values are queued(pos), syncing, running, and fetching.
+  - `Daemon.LockService()` gains `RemoteFence` and `RemoteSnapshot`. `wslockremote.ErrAccessDenied` exists so Phase 3 can map it.
+- `65f225cb4` (Windows fix): bootstrap caches and `file://` mirrors are read by OS path. `lockFileURLPath` handles drive and UNC forms. Test: `TestLockBootstrapFileURLPaths`.
+- `119cc9c42` (fix to Phase 1 wiring): hosted exec stays available when the lock root or projection cannot open; only `exec.locked` and the projection degrade.
+  - Found on native Windows, where `TestWerkRejoinsAuthenticatedExecAcrossDaemonReplacement` failed at head but passed at base.
+  - New test: `TestHostedExecOpensWithoutLockProjection`.
+
+**Verification** (full output read):
+
+- `go test -race` per package:
+
+  | Package | Result |
+  |---|---|
+  | execjob | 51.6 s |
+  | wslockremote | 6.8 s |
+  | wsconfig | 30.9 s |
+  | wsi18n | 82.6 s (11-locale parity) |
+  | wslockview | 1.6 s |
+  | wsdashboard `Lock\|Remote\|Wake\|Exec` | 74.7 s |
+  | cmd/ws-mcp | 316.7 s |
+  | full `./internal/mcp/...` | 900.0 s |
+
+  All PASS after mechanical refreshes of stale `exec.locked` description fixtures.
+- At `119cc9c42`, these re-ran race and PASS: `TestHostedExecOpensWithoutLockProjection`, `TestWerkRejoins…`, `TestHostedExecLinkAcks`, and the bootstrap tests.
+- Other gates, all PASS:
+  - `ws-toolgen -check` / `go generate` zero diff.
+  - `GOOS=windows go vet ./...`, native vet, and build.
+  - `wstestutil` timer-debt guard with CI unset and `CI=1`; zero new `time.Sleep`/`time.After`.
+  - `scripts/ci-test-shard.sh verify` (87 packages).
+  - LF-only; every authored file under 40,960 B. Generated `tools_generated.go` and `tools_golden.json` are exempt.
+  - `git diff --check`.
+- Native Windows (ThinkPad, Windows 10.0.26200, Go 1.26.2, isolated scratch directories):
+  - `wslockremote` spike, parity, and overlapped-pipe tests PASS at `951174e0b`. The worker passed at `b9e569ab0` and the controller at `7b210cd3e`.
+  - At `65f225cb4`: `wslockremote`, `wslockview`, wsdashboard lock/remote/wake/exec tests, and MCP `ExecLocked` PASS.
+  - At `119cc9c42`: `TestWerkRejoins…` and `TestHostedExecOpensWithoutLockProjection` PASS.
+  - Two remaining failures also fail at base `50b52ac78` and are not caused by this branch:
+    - `TestWindowsScriptStdinAndParameters`: the host environment has no `/bin/bash`.
+    - `TestSmokeCommandRunsExecutableChecksInOneProcess`: the test archive lacks `ai-docs/AGENTS.md`.
+- Native remote acceptance, over real SSH from a macOS controller:
+  - Controller built with `-X main.version=0.0.1-canary.77`, using a `file://` release mirror with `SHA256SUMS` and an isolated `WS_CONFIG_HOME`.
+  - **Unix remote** (user-mode OpenSSH sshd on loopback):
+    - Bootstrap ran probe → download and verify `ws-mcp-darwin-arm64` → `mkdir` → `scp -O` → remote `sha256sum` → `chmod`/rename → worker.
+    - Sync took the `rsync` path (`rsync -a --delete -e '<ws-mcp> lock-bridge --socket … --token …' ./src/ wslock:src/`) on the same session.
+    - Layout `Projects/accproj/wt-<hash>__acc` plus `Common/accproj` was created, and the three `WS_SYS_LOCK_*` variables were correct.
+    - The relative symlink was preserved, and `fetch_paths` returned `out/result.txt`.
+    - Steady state: one ssh session per run.
+    - Cancellation:
+      - Queued run, SIGINT: exit 130; the payload never ran.
+      - Running run, SIGTERM: exit 143; the remote heartbeat file stopped growing, and no remote payload process remained.
+      - The next run on the lane acquired in 0 s.
+    - Disconnect: `kill -9` of the ssh child mid-run gave exit 3 (`remote worker connection lost`). The remote payload stopped, and the next run acquired in 0 s (domain fenced, lane released).
+  - **Stock Windows OpenSSH remote** (AMD64, cmd.exe shell):
+    - Bootstrap ran probe → download and verify `ws-mcp-windows-amd64.exe` → `if not exist … mkdir` → `scp -O` → `certutil -hashfile` → `move /Y` → worker. The worker was cached under `%LOCALAPPDATA%\werkschaft\ws-mcp\<version>\`.
+    - The `tar`/hash-delta fallback ran, with 0 rsync invocations.
+    - Layout and `WS_SYS_LOCK_*` were correct, the symlink resolved, and `fetch_paths` returned `out\result.txt`.
+    - Steady state: one session.
+    - Cancellation:
+      - Queued run, SIGINT: 130; never ran.
+      - Running run, SIGTERM: 143; the heartbeat stopped.
+    - Disconnect: exit 3; the remote payload stopped, and the next run acquired in 1 s. No `ws-mcp.exe` or payload process survived.
+  - All scratch caches, host hints, and remote directories were removed afterwards.
+
+**Decisions:**
+
+- Remote code lives in a dedicated `internal/wslockremote` package. The existing `wsremote` package is unrelated.
+- New locale strings went into a supplemental i18n file instead of `tables/*.json`. This is a cosmetic deviation; 11-locale parity is enforced.
+- `fetch_paths` always uses `tar_pull`; `rsync` is used only for pushing `sync_dirs`.
+- Windows remotes never advertise `rsync`, so they always use `tar_push`. MSYS2/Cygwin `rsync` cannot create a symlink before its target and exits 23.
+- The release tag `v<controller version>` takes precedence over `runtime.json` `release_tag` when choosing the bootstrap asset.
+- If lock setup fails, only `exec.locked` and the lock projection degrade; hosted exec stays available (`119cc9c42`).
+
+**Unresolved (minor):**
+
+- First contact without `os_hint`: the first attempt runs the Unix cache path before probing, and the remote shell's error leaks to stderr (zsh "no such file", or localized cmd.exe "not recognized"). The run then proceeds normally. This is cosmetic.
+- Native Windows `TestHostedLockedStopAllReportsDomainSurvivor` failed once under cold-start load (8.08 s). It passed on a full rerun and at `-count=8`, so it is a load flake.
 
 ### Phase 3: Bottom-Right `#slot-bot-right` Lock Queue Drawer UI, 1-Click Manual Fencing & Session Exec HUD
 
