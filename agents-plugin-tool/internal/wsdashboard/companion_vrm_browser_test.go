@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -45,7 +46,7 @@ func TestCompanionVrmBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", cfgHome)
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled:              false,
@@ -160,7 +161,7 @@ func TestCompanionVrmRailDockBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", cfgHome)
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled:              false,
@@ -327,7 +328,7 @@ func TestCompanionVrmCoLeadBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", cfgHome)
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled:              false,
@@ -473,7 +474,7 @@ func TestCompanionVrmSwapDizzyBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", cfgHome)
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled:              false,
@@ -623,7 +624,7 @@ func TestCompanionVrmStep4Phase1Browser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", cfgHome)
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled:              false,
@@ -883,26 +884,26 @@ func buildSyntheticRig(vrm1, spring bool) []byte {
 	}
 
 	nodes := []any{
-		map[string]any{"name": "root", "children": []int{1}},                                                                          // 0
-		map[string]any{"name": "hips", "translation": []float32{0, 0.90, 0}, "children": []int{2, 13, 16}},                            // 1
-		map[string]any{"name": "spine", "translation": []float32{0, 0.10, 0}, "children": []int{3}},                                   // 2
-		map[string]any{"name": "chest", "translation": []float32{0, 0.15, 0}, "mesh": 0, "children": []int{4}},                        // 3
-		map[string]any{"name": "upperChest", "translation": []float32{0, 0.10, 0}, "children": []int{5, 7, 10}},                       // 4
-		map[string]any{"name": "neck", "translation": []float32{0, 0.10, 0}, "children": []int{6}},                                    // 5
-		map[string]any{"name": "head", "translation": []float32{0, 0.08, 0}, "mesh": 1, "children": []int{19}},                        // 6
-		map[string]any{"name": "leftUpperArm", "translation": []float32{lSign * 0.16, 0.04, 0}, "mesh": 3, "children": []int{8}},      // 7
-		map[string]any{"name": "leftLowerArm", "translation": []float32{lSign * 0.18, 0, 0}, "mesh": 3, "children": []int{9}},         // 8
-		map[string]any{"name": "leftHand", "translation": []float32{lSign * 0.16, 0, 0}},                                              // 9
-		map[string]any{"name": "rightUpperArm", "translation": []float32{-lSign * 0.16, 0.04, 0}, "mesh": 3, "children": []int{11}},   // 10
-		map[string]any{"name": "rightLowerArm", "translation": []float32{-lSign * 0.18, 0, 0}, "mesh": 3, "children": []int{12}},      // 11
-		map[string]any{"name": "rightHand", "translation": []float32{-lSign * 0.16, 0, 0}},                                            // 12
-		map[string]any{"name": "leftUpperLeg", "translation": []float32{lSign * 0.09, -0.05, 0}, "children": []int{14}},               // 13
-		map[string]any{"name": "leftLowerLeg", "translation": []float32{0, -0.40, 0}, "children": []int{15}},                          // 14
-		map[string]any{"name": "leftFoot", "translation": []float32{0, -0.40, 0}},                                                     // 15
-		map[string]any{"name": "rightUpperLeg", "translation": []float32{-lSign * 0.09, -0.05, 0}, "children": []int{17}},             // 16
-		map[string]any{"name": "rightLowerLeg", "translation": []float32{0, -0.40, 0}, "children": []int{18}},                         // 17
-		map[string]any{"name": "rightFoot", "translation": []float32{0, -0.40, 0}},                                                    // 18
-		map[string]any{"name": "hairCap", "mesh": 2},                                                                                  // 19
+		map[string]any{"name": "root", "children": []int{1}},                                                                        // 0
+		map[string]any{"name": "hips", "translation": []float32{0, 0.90, 0}, "children": []int{2, 13, 16}},                          // 1
+		map[string]any{"name": "spine", "translation": []float32{0, 0.10, 0}, "children": []int{3}},                                 // 2
+		map[string]any{"name": "chest", "translation": []float32{0, 0.15, 0}, "mesh": 0, "children": []int{4}},                      // 3
+		map[string]any{"name": "upperChest", "translation": []float32{0, 0.10, 0}, "children": []int{5, 7, 10}},                     // 4
+		map[string]any{"name": "neck", "translation": []float32{0, 0.10, 0}, "children": []int{6}},                                  // 5
+		map[string]any{"name": "head", "translation": []float32{0, 0.08, 0}, "mesh": 1, "children": []int{19}},                      // 6
+		map[string]any{"name": "leftUpperArm", "translation": []float32{lSign * 0.16, 0.04, 0}, "mesh": 3, "children": []int{8}},    // 7
+		map[string]any{"name": "leftLowerArm", "translation": []float32{lSign * 0.18, 0, 0}, "mesh": 3, "children": []int{9}},       // 8
+		map[string]any{"name": "leftHand", "translation": []float32{lSign * 0.16, 0, 0}},                                            // 9
+		map[string]any{"name": "rightUpperArm", "translation": []float32{-lSign * 0.16, 0.04, 0}, "mesh": 3, "children": []int{11}}, // 10
+		map[string]any{"name": "rightLowerArm", "translation": []float32{-lSign * 0.18, 0, 0}, "mesh": 3, "children": []int{12}},    // 11
+		map[string]any{"name": "rightHand", "translation": []float32{-lSign * 0.16, 0, 0}},                                          // 12
+		map[string]any{"name": "leftUpperLeg", "translation": []float32{lSign * 0.09, -0.05, 0}, "children": []int{14}},             // 13
+		map[string]any{"name": "leftLowerLeg", "translation": []float32{0, -0.40, 0}, "children": []int{15}},                        // 14
+		map[string]any{"name": "leftFoot", "translation": []float32{0, -0.40, 0}},                                                   // 15
+		map[string]any{"name": "rightUpperLeg", "translation": []float32{-lSign * 0.09, -0.05, 0}, "children": []int{17}},           // 16
+		map[string]any{"name": "rightLowerLeg", "translation": []float32{0, -0.40, 0}, "children": []int{18}},                       // 17
+		map[string]any{"name": "rightFoot", "translation": []float32{0, -0.40, 0}},                                                  // 18
+		map[string]any{"name": "hairCap", "mesh": 2},                                                                                // 19
 	}
 
 	boneIdx := map[string]int{

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"html/template"
 	"slices"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // TopicEntryBody resolves exactly one panel ID. A missing panel or a panel
@@ -45,6 +47,11 @@ func (b *BoardDB) TopicEntryBody(topic, id string) (*TopicRangeRows, uint64, []i
 // It shares panelHTML (including historical/current diff and frame behavior),
 // and never prepares a topic's other panel or document bodies.
 func RenderEntryBody(rows *TopicRangeRows, in ViewInput, lang string) (template.HTML, error) {
+	return RenderEntryBodyFor(wsdevassets.Current(), rows, in, lang)
+}
+
+// RenderEntryBodyFor uses the captured source for every asset in this render.
+func RenderEntryBodyFor(snap *wsdevassets.Snapshot, rows *TopicRangeRows, in ViewInput, lang string) (template.HTML, error) {
 	if rows == nil || rows.FirstSeq == nil {
 		return "", nil
 	}
@@ -52,7 +59,7 @@ func RenderEntryBody(rows *TopicRangeRows, in ViewInput, lang string) (template.
 	if h := rows.projection.history; h != nil && h.observe != nil {
 		h.observe("render-entry-body")
 	}
-	a, err := loadAssets()
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return "", err
 	}
@@ -87,6 +94,11 @@ func RenderEntryBody(rows *TopicRangeRows, in ViewInput, lang string) (template.
 // RenderTopicTailFragmentsReuse renders lazy topic sections, including capped
 // closed topics, with the same template and revision rules as live SSR.
 func RenderTopicTailFragmentsReuse(view View, names []string, reuse FragmentReuse) ([]TopicFragment, error) {
+	return RenderTopicTailFragmentsReuseFor(wsdevassets.Current(), view, names, reuse)
+}
+
+// RenderTopicTailFragmentsReuseFor uses the captured source for every asset in this render.
+func RenderTopicTailFragmentsReuseFor(snap *wsdevassets.Snapshot, view View, names []string, reuse FragmentReuse) ([]TopicFragment, error) {
 	view.LazyHistory = true
-	return renderTopicFragmentsReuse(view, names, reuse)
+	return renderTopicFragmentsReuse(snap, view, names, reuse)
 }

@@ -37,8 +37,8 @@ func devSource(t *testing.T) (dashboard func(name string) string, whiteboard fun
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetDevAssets(src)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Swap(src)
+	t.Cleanup(func() { wsdevassets.Revert() })
 	return func(name string) string { return filepath.Join(dash, name) }, func(name string) string { return filepath.Join(wb, name) }
 }
 
@@ -70,7 +70,7 @@ func TestDevAssetsOffServesTheEmbeddedPages(t *testing.T) {
 	if _, body := get(t, f.base+"/s/livesession"); !strings.Contains(body, "devmark") {
 		t.Fatal("dev assets on did not serve the edit")
 	}
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	if _, body := get(t, f.base+"/s/livesession"); strings.Contains(body, "devmark") {
 		t.Error("turning dev assets off still serves the working tree")
 	}
@@ -189,21 +189,21 @@ func TestDevAssetsRefuseASymlinkOutTheRoot(t *testing.T) {
 }
 
 func TestEnableDevAssets(t *testing.T) {
-	t.Cleanup(func() { SetDevAssets(nil) })
+	t.Cleanup(func() { wsdevassets.Revert() })
 	if root, err := EnableDevAssets(""); root != nil || err != nil {
 		t.Errorf("empty source = %v, %v; want off", root, err)
 	}
-	if devAssets.Load() != nil {
+	if wsdevassets.Current().Root != nil {
 		t.Error("an empty source turned dev assets on")
 	}
 	if _, err := EnableDevAssets(filepath.Join(t.TempDir(), "missing")); err == nil || !strings.Contains(err.Error(), DevSourceEnv) {
 		t.Errorf("a missing source root = %v, want an error naming %s", err, DevSourceEnv)
 	}
-	if devAssets.Load() != nil {
+	if wsdevassets.Current().Root != nil {
 		t.Error("a failed enable left dev assets on")
 	}
 	root, err := EnableDevAssets("../..")
-	if err != nil || root == nil || devAssets.Load() == nil {
+	if err != nil || root == nil || wsdevassets.Current().Root == nil {
 		t.Fatalf("the real source root = %v, %v", root, err)
 	}
 	var log strings.Builder

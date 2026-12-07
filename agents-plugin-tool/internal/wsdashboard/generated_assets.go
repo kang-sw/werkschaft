@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
@@ -45,18 +46,35 @@ var generatedModuleName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.mjs$`)
 // "format-bytes.mjs"). With dev assets on it reads only the dev source root, so
 // a `node build.mjs --watch` rebuild shows on the next request and a module
 // missing there is an error, with no fallback to the embedded copy; otherwise
-// it reads the embedded copy. A missing module reports fs.ErrNotExist. Each
+// it reads the embedded copy. A module absent from both sources reports fs.ErrNotExist. Each
 // call returns a fresh copy of the bytes: consumers cache them.
 func generatedAsset(name string) ([]byte, error) {
-	return generatedAssetFrom(devAssets.Load(), name)
+	return generatedAssetFor(wsdevassets.Current(), name)
+}
+
+func generatedAssetFor(snap *wsdevassets.Snapshot, name string) ([]byte, error) {
+	return generatedAssetFrom(snap.Root, name)
 }
 
 func generatedAssetFrom(root *wsdevassets.Root, name string) ([]byte, error) {
+	return readGeneratedAsset(root, name, func(name string) ([]byte, error) {
+		return generatedFS.ReadFile("assets/" + generatedAssetDir + "/" + name)
+	})
+}
+
+func readGeneratedAsset(root *wsdevassets.Root, name string, embedded func(string) ([]byte, error)) ([]byte, error) {
 	if !generatedModuleName.MatchString(name) {
 		return nil, fmt.Errorf("generated asset %q: %w", name, fs.ErrInvalid)
 	}
 	if root != nil {
-		return root.ReadFile(devAssetDir + "/" + generatedAssetDir + "/" + name)
+		raw, err := root.ReadFile(devAssetDir + "/" + generatedAssetDir + "/" + name)
+		if errors.Is(err, fs.ErrNotExist) {
+			if _, embeddedErr := embedded(name); embeddedErr == nil {
+				// Do not wrap ErrNotExist: optional-module callers must surface a broken live tree.
+				return nil, fmt.Errorf("live generated module %q is missing: %v", name, err)
+			}
+		}
+		return raw, err
 	}
-	return generatedFS.ReadFile("assets/" + generatedAssetDir + "/" + name)
+	return embedded(name)
 }

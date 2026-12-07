@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // dashboardTestAsset reads logical sources as the renderer does. Individual
@@ -87,7 +89,7 @@ func TestCompanionPreviewCSSIsSettingsOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read preview CSS: %v", err)
 	}
-	a, err := buildDashboardAssets(embeddedDashboardAsset)
+	a, err := buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)
 	if err != nil {
 		t.Fatalf("buildDashboardAssets: %v", err)
 	}

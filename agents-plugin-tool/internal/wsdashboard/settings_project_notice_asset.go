@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 const settingsProjectNoticeModule = "settings-project-notice.mjs"
 
@@ -10,9 +14,14 @@ var settingsProjectNoticeOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func settingsProjectNoticeAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(settingsProjectNoticeModule)
-		return hashFrontendModule("settings-project-notice", body, err)
+	name, data, _ := settingsProjectNoticeAssetFor(wsdevassets.Current())
+	return name, data
+}
+func settingsProjectNoticeAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, settingsProjectNoticeModule)
+		return liveFrontendModule("settings-project-notice", body, err)
 	}
-	return settingsProjectNoticeOnce()
+	name, data := settingsProjectNoticeOnce()
+	return name, data, nil
 }

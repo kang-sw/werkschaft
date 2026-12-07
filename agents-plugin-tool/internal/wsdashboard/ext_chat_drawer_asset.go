@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 const extChatDrawerModule = "ext-chat-drawer.mjs"
 
@@ -10,9 +14,14 @@ var extChatDrawerOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func extChatDrawerAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(extChatDrawerModule)
-		return hashFrontendModule("ext-chat-drawer", body, err)
+	name, data, _ := extChatDrawerAssetFor(wsdevassets.Current())
+	return name, data
+}
+func extChatDrawerAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, extChatDrawerModule)
+		return liveFrontendModule("ext-chat-drawer", body, err)
 	}
-	return extChatDrawerOnce()
+	name, data := extChatDrawerOnce()
+	return name, data, nil
 }

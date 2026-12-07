@@ -1037,8 +1037,8 @@ func TestDashboardBoardMemoOffWithDevAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wswhiteboard.SetDevAssets(root)
-	t.Cleanup(func() { wswhiteboard.SetDevAssets(nil) })
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
 	readPageOK(t, src, reg)
 	readPageOK(t, src, reg)
 	before := boardRenders(src)

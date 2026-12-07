@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 // railFolderDropModule is the session rail OS folder drag-and-drop module
 // (frontend/src/rail-folder-drop.ts): it mounts the rail drop overlay,
@@ -14,9 +18,14 @@ var railFolderDropOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func railFolderDropAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(railFolderDropModule)
-		return hashFrontendModule("rail-folder-drop", body, err)
+	name, data, _ := railFolderDropAssetFor(wsdevassets.Current())
+	return name, data
+}
+func railFolderDropAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, railFolderDropModule)
+		return liveFrontendModule("rail-folder-drop", body, err)
 	}
-	return railFolderDropOnce()
+	name, data := railFolderDropOnce()
+	return name, data, nil
 }

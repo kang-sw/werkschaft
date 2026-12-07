@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 const alarmCommandModule = "alarm-command.mjs"
 
@@ -10,9 +14,14 @@ var alarmCommandOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func alarmCommandAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(alarmCommandModule)
-		return hashFrontendModule("alarm-command", body, err)
+	name, data, _ := alarmCommandAssetFor(wsdevassets.Current())
+	return name, data
+}
+func alarmCommandAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, alarmCommandModule)
+		return liveFrontendModule("alarm-command", body, err)
 	}
-	return alarmCommandOnce()
+	name, data := alarmCommandOnce()
+	return name, data, nil
 }

@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 // alertHistoryModule is the topbar alarm-history bell and popover
 // (frontend/src/alert-history.ts). The shell loads it on its page stream's
@@ -14,9 +18,14 @@ var alertHistoryOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func alertHistoryAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(alertHistoryModule)
-		return hashFrontendModule("alert-history", body, err)
+	name, data, _ := alertHistoryAssetFor(wsdevassets.Current())
+	return name, data
+}
+func alertHistoryAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, alertHistoryModule)
+		return liveFrontendModule("alert-history", body, err)
 	}
-	return alertHistoryOnce()
+	name, data := alertHistoryOnce()
+	return name, data, nil
 }

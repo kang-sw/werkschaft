@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -31,7 +32,7 @@ func TestBoardHoldHeaderOverviewRailBrowser(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	b1 := newTestBoardDB(t, `
 <wb:topic name="design">

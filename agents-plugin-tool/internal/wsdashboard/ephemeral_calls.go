@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 const (
@@ -18,11 +20,16 @@ var ephemeralAuditOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func ephemeralAuditAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(ephemeralAuditModule)
-		return hashFrontendModule("ephemeral-audit", body, err)
+	name, data, _ := ephemeralAuditAssetFor(wsdevassets.Current())
+	return name, data
+}
+func ephemeralAuditAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, ephemeralAuditModule)
+		return liveFrontendModule("ephemeral-audit", body, err)
 	}
-	return ephemeralAuditOnce()
+	name, data := ephemeralAuditOnce()
+	return name, data, nil
 }
 
 // EphemeralCallFlags summarizes redaction, truncation, and schema-rejection

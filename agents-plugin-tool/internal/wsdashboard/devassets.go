@@ -26,7 +26,7 @@ func EnableDevAssets(source string) (*wsdevassets.Root, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", DevSourceEnv, err)
 	}
-	SetDevAssets(root)
+	wsdevassets.Swap(root)
 	return root, nil
 }
 

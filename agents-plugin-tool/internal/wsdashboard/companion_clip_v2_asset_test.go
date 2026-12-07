@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"os"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 func TestCompanionClipV2ModuleRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := companionClipV2Asset()
 	if name == "" {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {

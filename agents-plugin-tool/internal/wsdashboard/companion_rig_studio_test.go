@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 const expectedPreTicketVrmRuntimeSHA256 = "5145d8be88c31867819dfba084ccee1308e4bc93f2f69eb3cc84194af5309b75"
@@ -85,7 +87,7 @@ func TestCompanionRigStudioBundleIsolationAndCaps(t *testing.T) {
 }
 
 func TestCompanionRigStudioRouteSecurityAndRendering(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	// 0. companionRigStudioScriptFiles includes pip.js before stage.js and every listed script exists in dashboardFS.
 	pipIdx, stageIdx := -1, -1
@@ -278,7 +280,7 @@ func TestCompanionRigStudioSentinelScriptFollowsTimeline(t *testing.T) {
 }
 
 func TestCompanionRigStudioInitialTabAndActivePack(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := newCompanionClipFixture(t, "")
 	// Use the same in-memory global config snapshot as the dashboard shell.
 	for _, selector := range []string{companionClipTestPack, "auto", "", "missing"} {

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"html/template"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // topicRevision hashes the complete projected topic, including derived
@@ -152,12 +154,17 @@ func RenderTopicFragments(view View, names []string) ([]TopicFragment, error) {
 // fragment reuse: a hit skips the topic's markdown, panel diffs, and
 // template.
 func RenderTopicFragmentsReuse(view View, names []string, reuse FragmentReuse) ([]TopicFragment, error) {
-	view.LazyHistory = false
-	return renderTopicFragmentsReuse(view, names, reuse)
+	return RenderTopicFragmentsReuseFor(wsdevassets.Current(), view, names, reuse)
 }
 
-func renderTopicFragmentsReuse(view View, names []string, reuse FragmentReuse) ([]TopicFragment, error) {
-	a, err := loadAssets()
+// RenderTopicFragmentsReuseFor uses the captured source for every asset in this render.
+func RenderTopicFragmentsReuseFor(snap *wsdevassets.Snapshot, view View, names []string, reuse FragmentReuse) ([]TopicFragment, error) {
+	view.LazyHistory = false
+	return renderTopicFragmentsReuse(snap, view, names, reuse)
+}
+
+func renderTopicFragmentsReuse(snap *wsdevassets.Snapshot, view View, names []string, reuse FragmentReuse) ([]TopicFragment, error) {
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return nil, fmt.Errorf("whiteboard page assets: %w", err)
 	}

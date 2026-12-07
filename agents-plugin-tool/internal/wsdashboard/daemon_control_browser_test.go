@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -58,7 +59,7 @@ func TestDaemonControlBrowser(t *testing.T) {
 	// Keep Tier B unconfigured initially so Tier C dom_fallback is verified first;
 	// Part 5 enables ScreenshotPlaywrightModule explicitly via /ctrl/screenshot-module.
 	t.Setenv(DaemonScreenshotPlaywrightModuleEnv, "")
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.Port = 0

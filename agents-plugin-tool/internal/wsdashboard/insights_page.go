@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -32,11 +33,16 @@ var insightsPageModuleOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func insightsPageAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(insightsPageModule)
-		return hashFrontendModule("insights-page", body, err)
+	name, data, _ := insightsPageAssetFor(wsdevassets.Current())
+	return name, data
+}
+func insightsPageAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, insightsPageModule)
+		return liveFrontendModule("insights-page", body, err)
 	}
-	return insightsPageModuleOnce()
+	name, data := insightsPageModuleOnce()
+	return name, data, nil
 }
 
 // insightsPageShell is everything a page request needs except the per-request
@@ -49,17 +55,21 @@ type insightsPageShell struct {
 	moduleURL string
 }
 
-var insightsPageShellOnce = sync.OnceValues(loadInsightsPageShell)
+var insightsPageShellOnce = sync.OnceValues(func() (insightsPageShell, error) { return loadInsightsPageShellFor(wsdevassets.Embedded()) })
 
 func insightsShell() (insightsPageShell, error) {
-	if devAssets.Load() != nil {
-		return loadInsightsPageShell()
+	snap := wsdevassets.Current()
+	if snap.Root != nil {
+		return loadInsightsPageShellFor(snap)
 	}
 	return insightsPageShellOnce()
 }
 
 func readInsightsAsset(name string) ([]byte, error) {
-	if root := devAssets.Load(); root != nil {
+	return readInsightsAssetFor(wsdevassets.Current(), name)
+}
+func readInsightsAssetFor(snap *wsdevassets.Snapshot, name string) ([]byte, error) {
+	if root := snap.Root; root != nil {
 		return root.ReadFile(devAssetDir + "/" + name)
 	}
 	if name == "insights.tmpl" {
@@ -69,7 +79,10 @@ func readInsightsAsset(name string) ([]byte, error) {
 }
 
 func loadInsightsPageShell() (insightsPageShell, error) {
-	raw, err := readInsightsAsset("insights.tmpl")
+	return loadInsightsPageShellFor(wsdevassets.Current())
+}
+func loadInsightsPageShellFor(snap *wsdevassets.Snapshot) (insightsPageShell, error) {
+	raw, err := readInsightsAssetFor(snap, "insights.tmpl")
 	if err != nil {
 		return insightsPageShell{}, fmt.Errorf("read insights template: %w", err)
 	}
@@ -77,15 +90,15 @@ func loadInsightsPageShell() (insightsPageShell, error) {
 	if err != nil {
 		return insightsPageShell{}, fmt.Errorf("parse insights template: %w", err)
 	}
-	board, err := wswhiteboard.PageAssets()
+	board, err := wswhiteboard.PageAssetsFor(snap)
 	if err != nil {
 		return insightsPageShell{}, fmt.Errorf("read whiteboard tokens: %w", err)
 	}
-	dash, err := readInsightsAsset("dashboard.css")
+	dash, err := readInsightsAssetFor(snap, "dashboard.css")
 	if err != nil {
 		return insightsPageShell{}, fmt.Errorf("read dashboard tokens: %w", err)
 	}
-	own, err := readInsightsAsset("dashboard-insights.css")
+	own, err := readInsightsAssetFor(snap, "dashboard-insights.css")
 	if err != nil {
 		return insightsPageShell{}, fmt.Errorf("read insights css: %w", err)
 	}
@@ -93,7 +106,11 @@ func loadInsightsPageShell() (insightsPageShell, error) {
 	// theme without inheriting either stylesheet's element or class rules.
 	css := cssRootRules(string(board.CSS)) + "\n" + cssRootRules(string(dash)) + "\n" + string(own)
 	shell := insightsPageShell{tmpl: tmpl, css: template.CSS(css)}
-	if name, _ := insightsPageAsset(); name != "" {
+	name, _, moduleErr := insightsPageAssetFor(snap)
+	if moduleErr != nil {
+		return insightsPageShell{}, moduleErr
+	}
+	if name != "" {
 		shell.moduleURL = "/s/" + name
 	}
 	return shell, nil

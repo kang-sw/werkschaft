@@ -308,7 +308,7 @@ func TestTopbarGitDiffModuleDevRoot(t *testing.T) {
 // TestTopbarGitDiffAssetRoute: the session page loads the content-hashed
 // module, which the session routes serve to an authenticated page only.
 func TestTopbarGitDiffAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := topbarGitDiffAsset()
 	if name == "" {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {

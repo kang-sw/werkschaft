@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // TestAssetIDFollowsAssetContent pins the identity's input: the same assets
@@ -22,7 +24,7 @@ func TestAssetIDFollowsAssetContent(t *testing.T) {
 	}
 	build := func(edit string) string {
 		t.Helper()
-		a, err := buildDashboardAssets(func(name string) ([]byte, error) {
+		a, err := buildDashboardAssets(wsdevassets.Embedded(), func(name string) ([]byte, error) {
 			raw, err := embeddedDashboardAsset(name)
 			if name == edit {
 				raw = append(append([]byte{}, raw...), "\n/*edit*/"...)

@@ -32,8 +32,8 @@ func devTree(t *testing.T) func(name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetDevAssets(src)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Swap(src)
+	t.Cleanup(func() { wsdevassets.Revert() })
 	return func(name string) string { return filepath.Join(wb, name) }
 }
 
@@ -69,7 +69,7 @@ func TestDevAssetsOffServesEmbeddedRegions(t *testing.T) {
 	if string(dev.Board) != string(embedded.Board) || string(dev.Panels) != string(embedded.Panels) {
 		t.Error("dev assets over an unchanged tree render differently from the embedded copy")
 	}
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	if again, _ := RenderRegions(devView()); string(again.Board) != string(embedded.Board) || string(again.Panels) != string(embedded.Panels) {
 		t.Error("turning dev assets off does not restore the embedded page")
 	}
