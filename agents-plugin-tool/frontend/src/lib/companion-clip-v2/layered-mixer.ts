@@ -1,7 +1,7 @@
 import type { CompiledClip, Program } from "./compile.ts";
 import { clamp, lerp } from "./math.ts";
 import type { EvaluateOptions, FrameSource } from "./playback.ts";
-import { createSlot, releaseSlot, slotContinuity, slotLooping, slotState, slotTime, stepSlot } from "./player-slot.ts";
+import { createSlot, releaseSlot, slotEnvelope, slotContinuity, slotLooping, slotState, slotTime, stepSlot } from "./player-slot.ts";
 import type { PlayerSlot, PlayOptions, SlotOptions } from "./player-slot.ts";
 import type { ValueInputs } from "./value.ts";
 import type { MixerLayer, MixerOverlay, MixerSpawn, MixerState } from "../companion-state-machine/types.ts";
@@ -310,9 +310,14 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
     return total;
   }
 
-  function releaseLaneActive(lane: LayerLane, forceFade: boolean, fadeOutMs?: number, ease?: string): void {
+  function releaseLaneActive(lane: LayerLane, forceFade: boolean, fadeOutMs?: number, ease?: string, reanchorFade = false): void {
     const slot = lane.active;
     if (!slot) return;
+    if (reanchorFade && slot.fadeOutAt !== undefined && (fadeOutMs !== undefined || ease !== undefined)) {
+      const prevExit = slot.options.fadeOutMs ?? (slot.playback.info.fade[1] === "hold" ? 220 : slot.playback.info.fade[1]);
+      if (prevExit > 0) slot.exitWeight = slotEnvelope(slot);
+      slot.fadeOutAt = slot.age;
+    }
     if (fadeOutMs !== undefined) slot.options.fadeOutMs = fadeOutMs;
     else if (lane.lastFadeOutMs !== undefined) slot.options.fadeOutMs = lane.lastFadeOutMs;
     if (ease !== undefined) slot.options.ease = ease;
@@ -404,7 +409,7 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
     if (lane.isBase && lane.active) {
       const crossfadeMs = finiteMs(layer.crossfadeMs);
       releaseLaneActive(lane, !lane.activeWasLegacy || crossfadeMs !== undefined,
-        crossfadeMs, crossfadeMs !== undefined ? layer.ease : undefined);
+        crossfadeMs, crossfadeMs !== undefined ? layer.ease : undefined, true);
     }
     const overflow = totalExpandedInstances() + cost - MAX_EXPANDED_INSTANCES;
     if (overflow > 0 && !evictLowerPriority(lane, overflow)) {
@@ -489,6 +494,9 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
       && lane.activeIdentityKey === nextKey && lane.activeToken === nextToken
       && lane.activeWasLegacy === (legacyOpts !== undefined);
     if (revertToActive) {
+      if (lane.active!.holding && !(lane.active!.options.holdLast || lane.active!.playback.info.fade[1] === "hold")) {
+        lane.active!.holding = false;
+      }
       lane.identityKey = nextKey;
       lane.token = nextToken;
       lane.pending = false;
@@ -633,7 +641,7 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
       updateLaneParams(lane, dt);
       markClipKey = markClipId(lane.activeClipKey);
       stepHooks.onMark = hasMarks ? dispatchMark : undefined;
-      if (stepSlot(lane.active, dt, inputs, stepHooks, output, true)) {
+      if (stepSlot(lane.active, dt, inputs, stepHooks, output, true, lane.isBase && lane.pending)) {
         const doneSlot = lane.active;
         lane.active = undefined;
         if (lane.desired && !lane.pending) {
