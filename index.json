@@ -553,7 +553,14 @@
       }
     },
     "261207-bug-ws-view-article-math-xml-entity-decoding": {
-      "registered_at": "2026-12-07T02:23:48Z"
+      "registered_at": "2026-12-07T02:23:48Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-07T02:25:47Z"
+      }
     },
     "261207-feat-rail-os-folder-drag-drop-workspace-admission": {
       "registered_at": "2026-12-07T01:54:37Z",
