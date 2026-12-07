@@ -1,36 +1,18 @@
 package execjob
 
-// CheckRemoteReadOnly applies the same syntactic program and shell policy as
-// local read-only launches, without resolving target executables on this host.
+// CheckRemoteReadOnly refuses read-only remote exec.locked launches until
+// read-only policy is enforced on the target host.
 func CheckRemoteReadOnly(req *HostedLaunch, reach Reach) error {
-	if len(req.Env) > 0 {
+	if req != nil && req.Lock != nil {
+		if len(req.Lock.Sync) > 0 {
+			return refuse("remote sync_dirs is not permitted in read-only mode")
+		}
+		if len(req.Lock.Fetch) > 0 {
+			return refuse("remote fetch_paths is not permitted in read-only mode")
+		}
+	}
+	if req != nil && len(req.Env) > 0 {
 		return refuse("an environment override (env) can run programs")
 	}
-	if req.Lock.Shell {
-		segs, err := parseReadOnlyLine(req.Command)
-		if err != nil {
-			return err
-		}
-		for _, seg := range segs {
-			argv := make([]string, len(seg.words))
-			for i, w := range seg.words {
-				argv[i] = w.text
-			}
-			if assignmentWord.MatchString(argv[0]) {
-				return refuse("variable assignment before the command: %q", argv[0])
-			}
-			if err := checkReadOnlyArgvReach(argv, reach.Programs); err != nil {
-				return err
-			}
-			req.requestedPrograms = append(req.requestedPrograms, argv[0])
-		}
-	} else {
-		if err := checkReadOnlyArgvReach(req.Argv, reach.Programs); err != nil {
-			return err
-		}
-		req.requestedPrograms = []string{req.Argv[0]}
-	}
-	req.ReadOnly = true
-	req.Environ = readOnlyEnvironment(req.Environ)
-	return nil
+	return refuse("remote exec.locked launches are disabled in read-only mode until target-enforced read-only policy is supported")
 }

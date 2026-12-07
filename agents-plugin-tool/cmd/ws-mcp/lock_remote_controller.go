@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"slices"
@@ -27,6 +28,7 @@ type lockRemoteControllerDeps struct {
 	Keepalive   time.Duration
 	LookRsync   func() string
 	Started     func(*exec.Cmd)
+	SendControl func(*wslockremote.Conn, wslockremote.Control) error
 	Wakes       func(lockControllerOptions) *lockWakes
 	CacheMiss   *bool
 	Outcome     *string
@@ -68,12 +70,15 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	stopSignals := stops
+	cancelCh := opts.Remote.Cancel
 	go func() {
 		select {
 		case sig, ok := <-stopSignals:
 			if ok {
 				cancel(lockStopped{sig})
 			}
+		case <-cancelCh:
+			cancel(lockStopped{os.Interrupt})
 		case <-ctx.Done():
 		}
 	}()
@@ -294,12 +299,22 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	writes := make(chan wslockremote.Control, 4)
 	writeCtx, stopWrites := context.WithCancel(context.Background())
 	writeDone := make(chan struct{})
+	writeErrs := make(chan error, 1)
+	sendControl := deps.SendControl
+	if sendControl == nil {
+		sendControl = (*wslockremote.Conn).SendControl
+	}
 	go func() {
 		defer close(writeDone)
 		for {
 			select {
 			case m := <-writes:
-				if c.SendControl(m) != nil {
+				if err := sendControl(c, m); err != nil {
+					select {
+					case writeErrs <- err:
+					default:
+					}
+					_ = c.Close()
 					return
 				}
 			case <-writeCtx.Done():
@@ -308,7 +323,12 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		}
 	}()
 	defer func() { stopWrites(); _ = c.Close(); <-writeDone }()
-	send := func(m wslockremote.Control) { writes <- m }
+	send := func(m wslockremote.Control) {
+		select {
+		case writes <- m:
+		case <-writeDone:
+		}
+	}
 	helloTimer := time.NewTimer(budget)
 	defer helloTimer.Stop()
 	var helloDeadline <-chan time.Time = helloTimer.C
@@ -326,6 +346,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	remoteCancelled := false
 	remoteOutcome := ""
 	payloadCode := 0
+	payloadNativeCode := 0
 	payloadEnded := false
 	fetchStatus := wslock.FetchStatus{State: wslock.FetchSkipped}
 	result := func() string {
@@ -401,9 +422,29 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				continue
 			}
 			send(wslockremote.Control{Type: result.next})
+		case err := <-writeErrs:
+			if phase == "fetching" && len(start.Fetch) > 0 {
+				fetchStatus.State = wslock.FetchFailed
+				fetchStatus.Error = fmt.Sprintf("remote fetch connection lost: %v", err)
+				wakes.notice(fetchStatus.Error)
+				lockError(opts.Stderr, 0, errors.New(fetchStatus.Error))
+			}
+			if payloadEnded {
+				wakes.fetch(fetchStatus)
+				if remoteOutcome == "" {
+					remoteOutcome = wslock.OutcomeFromExit(payloadCode)
+				}
+				wakes.result(result(), payloadNativeCode, lockSignal(ctx))
+				wakes.send("fetching")
+				return payloadCode
+			}
+			if stopped {
+				return stopResult(wslockremote.Control{})
+			}
+			return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
 		case m, ok := <-c.Controls():
 			if !ok {
-				if phase == "hello" && profile.RemoteBinPath == "" && deps.CacheMiss != nil {
+				if !stopped && phase == "hello" && profile.RemoteBinPath == "" && deps.CacheMiss != nil {
 					*deps.CacheMiss = true
 					return 3
 				}
@@ -415,12 +456,22 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				if payloadEnded {
 					wakes.fetch(fetchStatus)
-					wakes.result(result(), payloadCode, lockSignal(ctx))
-					wakes.remote("released", wslockremote.Control{State: "released"})
+					if remoteOutcome == "" {
+						remoteOutcome = wslock.OutcomeFromExit(payloadCode)
+					}
+					wakes.result(result(), payloadNativeCode, lockSignal(ctx))
+					wakes.send("fetching")
 					return payloadCode
 				}
 				if stopped {
 					return stopResult(wslockremote.Control{})
+				}
+				select {
+				case werr := <-writeErrs:
+					if werr != nil {
+						return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", werr))
+					}
+				default:
 				}
 				return lost()
 			}
@@ -451,6 +502,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				rsync := look()
 				start.Transport = wslockremote.ChooseTransport(rsync, m.HasRsync)
+				if err := validateLockRemoteStartFrame(start); err != nil {
+					return lockError(opts.Stderr, 2, err)
+				}
 				send(start)
 			case wslockremote.ControlNotice:
 				wakes.notice(m.Text)
@@ -493,11 +547,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						}()
 					}
 				case "fetching":
-					if n, ok := m.Code.(float64); ok && n >= -1 && n <= 255 && float64(int(n)) == n {
-						payloadCode = int(n)
-						if payloadCode < 0 {
-							payloadCode = 1
-						}
+					if native, portable, ok := parseRemoteExitCode(m.Code); ok {
+						payloadCode = portable
+						payloadNativeCode = int(native)
 						payloadEnded = true
 					}
 					if wslock.ValidOutcome(m.Outcome) {
@@ -527,24 +579,33 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if m.Signal == "canceled" || stopped && (remoteOutcome == "" || remoteOutcome == wslock.OutcomeStopped || remoteOutcome == wslock.OutcomeCancelled) {
 					return stopResult(m)
 				}
-				code, ok := m.Code.(float64)
-				if !ok || code < -1 || code > 255 || float64(int(code)) != code {
+				native, portable, ok := parseRemoteExitCode(m.Code)
+				if !ok {
 					return lockError(opts.Stderr, 3, errors.New("invalid remote exit code"))
 				}
 				m.State = "released"
 				if remoteOutcome == "" {
-					remoteOutcome = wslock.OutcomeFromExit(int(code))
-				}
-				if code < 0 {
-					code = 1
+					remoteOutcome = wslock.OutcomeFromExit(portable)
 				}
 				wakes.fetch(fetchStatus)
-				wakes.result(remoteOutcome, int(code), "")
+				wakes.result(remoteOutcome, int(native), "")
 				wakes.remote("released", m)
-				return int(code)
+				return portable
 			default:
 				return lockError(opts.Stderr, 3, fmt.Errorf("unexpected remote control %q", m.Type))
 			}
 		}
 	}
+}
+
+func parseRemoteExitCode(raw any) (native int64, portable int, ok bool) {
+	f, isFloat := raw.(float64)
+	if !isFloat || !(f >= math.MinInt32 && f <= math.MaxUint32) || math.Trunc(f) != f {
+		return 0, 0, false
+	}
+	native = int64(f)
+	if native >= 0 && native <= 255 {
+		return native, int(native), true
+	}
+	return native, 1, true
 }

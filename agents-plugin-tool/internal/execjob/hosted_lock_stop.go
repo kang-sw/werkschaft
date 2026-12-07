@@ -25,7 +25,7 @@ func (h *Hosted) rememberOrphanLock(info wsholder.Info) {
 	if h.lockOrphans == nil {
 		h.lockOrphans = map[string]HostedJobRow{}
 	}
-	h.lockOrphans[info.ID] = HostedJobRow{ID: s.ExecID, Owner: s.Owner, HolderID: info.ID, LockDomain: s.LockDomain, LockLane: s.LockLane}
+	h.lockOrphans[info.ID] = HostedJobRow{ID: s.ExecID, Owner: s.Owner, HolderID: info.ID, LockDomain: s.LockDomain, LockLane: s.LockLane, LockProfile: s.LockProfile}
 	h.mu.Unlock()
 }
 
@@ -50,7 +50,15 @@ func (h *Hosted) lockFailure(row HostedJobRow) *wsholder.StopFailure {
 	probe, ok := h.opts.Locks.(LockDomainProbe)
 	var empty bool
 	var err error
-	if ok {
+	if row.LockProfile != "" {
+		if remote, supported := h.opts.Locks.(interface {
+			DomainEmptyProfile(profile, lane, domain string) (bool, error)
+		}); supported {
+			empty, err = remote.DomainEmptyProfile(row.LockProfile, row.LockLane, row.LockDomain)
+		} else {
+			err = fmt.Errorf("remote profile %q cleanup has not been acknowledged", row.LockProfile)
+		}
+	} else if ok {
 		empty, err = probe.DomainEmpty(row.LockLane, row.LockDomain)
 	} else {
 		err = errors.New("lock domain emptiness probe is unavailable")
@@ -62,7 +70,7 @@ func (h *Hosted) lockFailure(row HostedJobRow) *wsholder.StopFailure {
 	if err != nil {
 		message += ": " + err.Error()
 	}
-	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: row.ID, Owner: row.Owner, LockDomain: row.LockDomain, LockLane: row.LockLane})
+	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: row.ID, Owner: row.Owner, LockDomain: row.LockDomain, LockLane: row.LockLane, LockProfile: row.LockProfile})
 	return &wsholder.StopFailure{Info: wsholder.Info{ID: row.HolderID, Session: session}, LockDomain: row.LockDomain, Error: message}
 }
 

@@ -34,6 +34,9 @@ func ValidateProfileName(name string) error {
 	if !profileName.MatchString(name) {
 		return fmt.Errorf("invalid profile name %q: expected a safe token of 1..64 characters", name)
 	}
+	if strings.EqualFold(name, "local") {
+		return fmt.Errorf("invalid profile name %q: %q is reserved", name, "local")
+	}
 	return nil
 }
 
@@ -163,8 +166,12 @@ func (p Profile) validate() error {
 
 // EffectiveTimeoutSec is the single invocation/profile precedence rule. Hosted
 // launch stores its result before constructing argv; standalone preparation
-// uses it before creating the start message and lifecycle wakes.
-func (p Profile) EffectiveTimeoutSec(invocation int) int {
+// uses it before creating the start message and lifecycle wakes. When
+// explicitSet is true, invocation (including 0) overrides DefaultTimeoutSec.
+func (p Profile) EffectiveTimeoutSec(invocation int, explicitSet ...bool) int {
+	if len(explicitSet) > 0 && explicitSet[0] {
+		return invocation
+	}
 	if invocation > 0 {
 		return invocation
 	}

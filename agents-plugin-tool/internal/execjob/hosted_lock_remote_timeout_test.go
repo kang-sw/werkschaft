@@ -22,22 +22,28 @@ func TestHostedRemoteProfileTimeoutAndFetchResult(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, sec := range []int{0, 5} {
-		t.Run(fmt.Sprint(sec), func(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sec  int
+		set  bool
+		want int
+	}{
+		{"omitted", 0, false, 3},
+		{"legacy-nonzero", 5, false, 5},
+		{"explicit-zero", 0, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			fx := newHostedFixture(t, time.Hour)
 			defer fx.h.Close()
-			v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", Profile: "builder", Project: "project", TimeoutSec: sec, Fetch: []string{"logs"}})
-			want := 3
-			if sec > 0 {
-				want = sec
-			}
+			v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", Profile: "builder", Project: "project", TimeoutSec: tc.sec, TimeoutSet: tc.set, Fetch: []string{"logs"}})
+			want := tc.want
 			if v.LockTimeoutSec != want {
 				t.Fatalf("view=%+v", v)
 			}
 			argv := fx.holders.spawnOf(v.HolderID).Argv
 			found := false
 			for i, arg := range argv {
-				if arg == "--timeout" && i+1 < len(argv) && argv[i+1] == fmt.Sprintf("%ds", want) {
+				if arg == "--timeout-sec" && i+1 < len(argv) && argv[i+1] == fmt.Sprint(want) {
 					found = true
 				}
 			}

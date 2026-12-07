@@ -224,7 +224,19 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 			return h.failStart(j, "", fmt.Errorf("record the model call's job: %w", err))
 		}
 	}
-	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: id, Owner: owner.ID, LockDomain: j.row.LockDomain, LockLane: j.row.LockLane})
+	if remote {
+		address, token, err := newRemoteCancelEndpoint()
+		if err != nil {
+			h.mu.Lock()
+			j.holderPinned = false
+			h.mu.Unlock()
+			return h.failStart(j, "", fmt.Errorf("prepare remote cancellation: %w", err))
+		}
+		h.mu.Lock()
+		j.remoteCancelAddress, j.remoteCancelToken = address, token
+		h.mu.Unlock()
+	}
+	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: id, Owner: owner.ID, LockDomain: j.row.LockDomain, LockLane: j.row.LockLane, LockProfile: j.row.LockProfile, CancelAddress: j.remoteCancelAddress, CancelToken: j.remoteCancelToken})
 	exitCopy := h.exitCopyPath(id)
 	if retained, ok := h.opts.Holders.(interface{ RetainsExits() bool }); ok && retained.RetainsExits() {
 		exitCopy = ""
@@ -347,6 +359,9 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	launchRow := j.row
 	h.mu.Unlock()
 	argv = h.lockedArgv(launchRow, argv, req.Lock)
+	if remote {
+		argv = append(argv[:2:2], append([]string{"--cancel-address", j.remoteCancelAddress, "--cancel-token", j.remoteCancelToken}, argv[2:]...)...)
+	}
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
