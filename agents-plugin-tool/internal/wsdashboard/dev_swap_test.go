@@ -1,0 +1,300 @@
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
+
+const devSwapRoute = "/api/dev/live-source/swap"
+
+func writeSwapOverride(t *testing.T, home, raw string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, "config.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDevSwapAllowed(t *testing.T) {
+	home := t.TempDir()
+	cfg := &ConfigBackend{Options: wsconfig.Options{ConfigHome: home}}
+	for _, raw := range []string{"", "false", "true", "TRUE", " true "} {
+		data, _ := json.Marshal(map[string]any{"overrides": map[string]string{"dashboard.dev_source_swap_enabled": raw}})
+		writeSwapOverride(t, home, string(data))
+		for _, version := range []string{"0.55.4-dev", "0.55.4", "0.55.4-canary.1", "0.55.4-dev.1"} {
+			want := version == "0.55.4-dev" || raw == "true"
+			got, reason := swapAllowed(version, cfg)
+			if got != want || (got && reason != "") || (!got && reason != devSwapRefusal) {
+				t.Errorf("version=%q override=%q: %v %q; want %v", version, raw, got, reason, want)
+			}
+		}
+	}
+	for _, raw := range []string{"{}", "{", `{"overrides":{"dashboard.dev_source_swap_enabled":true}}`} {
+		writeSwapOverride(t, home, raw)
+		if allowed, _ := swapAllowed("0.55.4", cfg); allowed {
+			t.Errorf("invalid/unset config enabled swap: %s", raw)
+		}
+	}
+	if err := os.Remove(filepath.Join(home, "config.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, backend := range []*ConfigBackend{nil, cfg} {
+		if allowed, _ := swapAllowed("0.55.4", backend); allowed {
+			t.Fatal("nil/missing config enabled release swap")
+		}
+		if allowed, _ := swapAllowed("0.55.4-dev", backend); !allowed {
+			t.Fatal("dev build needs no config")
+		}
+	}
+}
+
+func makeSwapTree(t *testing.T, root string) string {
+	t.Helper()
+	for _, sub := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(root, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func swapBody(path string) string {
+	raw, _ := json.Marshal(map[string]string{"path": path})
+	return string(raw)
+}
+
+func TestDevSwapPathNormalizationAndCase(t *testing.T) {
+	repo := t.TempDir()
+	tool := makeSwapTree(t, filepath.Join(repo, "agents-plugin-tool"))
+	real, err := filepath.EvalSymlinks(tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{repo, tool} {
+		got, err := normalizeDevSource(input)
+		if err != nil || got != real {
+			t.Fatalf("normalize %s = %s, %v; want %s", input, got, err, real)
+		}
+	}
+	// Plain paths and registered worktrees use the same normalization.
+	plain := makeSwapTree(t, t.TempDir())
+	if got, err := normalizeDevSource(plain); err != nil || admissionPathKey(got) != admissionPathKey(plain) {
+		t.Fatalf("plain source = %q, %v", got, err)
+	}
+	old := foldWorkspacePaths
+	foldWorkspacePaths = true
+	t.Cleanup(func() { foldWorkspacePaths = old })
+	if !devSourceWithin(strings.ToUpper(repo), strings.ToLower(tool)) {
+		t.Fatal("Windows path identity refused a differently cased allowed root")
+	}
+	if devSourceWithin(repo, repo+"-outside") || devSourceWithin(tool, repo) {
+		t.Fatal("path comparison admitted a sibling or parent")
+	}
+}
+
+func TestDevSwapRouteGatesAndAdmission(t *testing.T) {
+	home := t.TempDir()
+	writeSwapOverride(t, home, `{"overrides":{"dashboard.dev_source_swap_enabled":"true"}}`)
+	f := startPageFixture(t, withWorkspaces(t), func(o *DaemonOptions) {
+		o.Version = "0.55.4"
+		o.LAN = true
+		o.Config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: home}}
+	})
+	t.Cleanup(func() { wsdevassets.Revert() })
+	local := viewer{peer: "127.0.0.1:55000", host: "localhost:29417", localCookie: true}
+	lan := viewer{peer: "192.168.7.30:55000", host: "dev.example:29417", cookie: readLANToken(t, f.dir)}
+	tool := makeSwapTree(t, filepath.Join(f.project, "agents-plugin-tool"))
+	if w := serve(f.d, lan, http.MethodPost, devSwapRoute, swapBody(tool)); w.Code != 404 {
+		t.Fatalf("LAN = %d %s", w.Code, w.Body.String())
+	}
+	if w := serve(f.d, local, http.MethodGet, devSwapRoute, ""); w.Code != 405 {
+		t.Fatalf("GET = %d", w.Code)
+	}
+	for _, origin := range []string{"", "null"} {
+		r := httptest.NewRequest(http.MethodPost, "http://"+local.host+devSwapRoute, strings.NewReader(swapBody(tool)))
+		r.RemoteAddr = local.peer
+		r.AddCookie(localhostTestCookie(t, f.d))
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		f.d.Handler().ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Errorf("Origin %q = %d", origin, w.Code)
+		}
+	}
+	tok, revoke, err := f.d.screenshotAuth.mint(time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer revoke()
+	r := httptest.NewRequest(http.MethodPost, "http://"+local.host+devSwapRoute, strings.NewReader(swapBody(tool)))
+	r.RemoteAddr = local.peer
+	r.Header.Set("Origin", "http://"+local.host)
+	r.AddCookie(&http.Cookie{Name: daemonScreenshotCookieName, Value: tok})
+	w := httptest.NewRecorder()
+	f.d.Handler().ServeHTTP(w, r)
+	if w.Code < 400 || f.d.screenshotRenderAuthenticated(r) {
+		t.Fatalf("screenshot cookie POST admitted: %d", w.Code)
+	}
+	for _, body := range []string{"", "{", "null", "{}", `{"path":""}`, `{"path":"relative"}`, `{"path":"/","extra":1}`, swapBody(tool) + "{}", swapBody(tool) + strings.Repeat(" ", 4096)} {
+		w := serve(f.d, local, http.MethodPost, devSwapRoute, body)
+		if w.Code != 400 {
+			t.Errorf("invalid body %.80q = %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	outside := makeSwapTree(t, t.TempDir())
+	if w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(outside)); w.Code != 403 {
+		t.Fatalf("outside = %d %s", w.Code, w.Body.String())
+	}
+	if w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(t.TempDir())); w.Code != 400 {
+		t.Fatalf("missing assets = %d %s", w.Code, w.Body.String())
+	}
+	t.Run("symlink escape", func(t *testing.T) {
+		link := filepath.Join(f.project, "escape")
+		if err := os.Symlink(outside, link); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+		if w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(link)); w.Code != 403 {
+			t.Fatalf("symlink escape = %d %s", w.Code, w.Body.String())
+		}
+	})
+	// Release config is read anew on every request, without a daemon restart.
+	for _, enabled := range []bool{false, true, false} {
+		raw, _ := json.Marshal(map[string]any{"overrides": map[string]string{"dashboard.dev_source_swap_enabled": "false"}})
+		if enabled {
+			raw = []byte(`{"overrides":{"dashboard.dev_source_swap_enabled":"true"}}`)
+		}
+		writeSwapOverride(t, home, string(raw))
+		w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(tool))
+		want := 403
+		if enabled {
+			want = 200
+		}
+		if w.Code != want || (!enabled && !strings.Contains(w.Body.String(), devSwapRefusal)) {
+			t.Fatalf("override %v = %d %s", enabled, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
+	f := startPageFixture(t, withWorkspaces(t), func(o *DaemonOptions) {
+		o.Version = "0.55.4-dev"
+		o.refreshInterval = time.Hour
+		o.keepAlive = time.Hour
+	})
+	dash, _ := devSource(t)
+	oldRoot := wsdevassets.Current().Root.Dir()
+	wsdevassets.Revert()
+	tool := filepath.Join(f.project, "agents-plugin-tool")
+	if err := os.Rename(oldRoot, tool); err != nil {
+		t.Fatal(err)
+	}
+	dash = func(name string) string { return filepath.Join(tool, devAssetDir, name) }
+	editFile(t, dash("dashboard.tmpl"), `{{define "index"}}`, `{{define "index"}}<span>leaf-d-live-marker</span>`)
+	local := viewer{peer: "127.0.0.1:55000", host: "localhost:29417", localCookie: true}
+	events := openSSE(t, f.base+"/events")
+	embeddedID := nextDevAssetID(t, events)
+	nextDevEvent(t, events, "region")
+	before := wsdevassets.Current().Gen
+	inputs := []string{f.project, tool}
+	if runtime.GOOS == "windows" {
+		inputs = append(inputs, strings.ToUpper(f.project))
+	}
+	for _, input := range inputs {
+		w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(input))
+		if w.Code != 200 {
+			t.Fatalf("swap %s = %d %s", input, w.Code, w.Body.String())
+		}
+		var state map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
+			t.Fatal(err)
+		}
+		snap := wsdevassets.Current()
+		if snap.Gen != before+1 || len(state) != 8 || state["active"] != true || state["path"] != snap.Root.Dir() || state["generation"] != float64(snap.Gen) || state["build"] != "dev" || state["swap_allowed"] != true || state["swap_refusal"] != "" || state["ems_url"] != "/dev/ems" {
+			t.Fatalf("swap status = %s", w.Body.String())
+		}
+		if _, present := state["last_error"]; !present {
+			t.Fatal("missing last_error")
+		}
+		before = snap.Gen
+		liveID := nextDevAssetID(t, events)
+		if liveID == embeddedID || strings.HasPrefix(liveID, "dev-error-") {
+			t.Fatalf("swap id = %s", liveID)
+		}
+		w = serve(f.d, local, http.MethodGet, "/?frame=1", "")
+		if w.Code != 200 || !strings.Contains(w.Body.String(), "leaf-d-live-marker") || dataAssets(t, w.Body.String()) != liveID {
+			t.Fatalf("swapped page = %d; marker=%v", w.Code, strings.Contains(w.Body.String(), "leaf-d-live-marker"))
+		}
+		status := serve(f.d, local, http.MethodGet, "/api/dev/live-source", "")
+		var statusState map[string]any
+		if err := json.Unmarshal(status.Body.Bytes(), &statusState); err != nil || !reflect.DeepEqual(state, statusState) {
+			t.Fatalf("swap/status shapes differ: %s versus %s (%v)", w.Body.String(), status.Body.String(), err)
+		}
+	}
+	// A registered worktree (rather than only a workspace) is also admitted.
+	worktree := t.TempDir()
+	f.addSession(t, "swaptree", worktree, "swap")
+	waitFor(t, "worktree in rail inventory", func() bool {
+		_, trees, _ := f.d.settingsTargets()
+		for _, tree := range trees {
+			if admissionPathKey(tree.path) == admissionPathKey(worktree) {
+				return true
+			}
+		}
+		return false
+	})
+	worktreeTool := filepath.Join(worktree, "agents-plugin-tool")
+	if err := os.Rename(tool, worktreeTool); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := normalizeDevSource(worktree); err != nil || admissionPathKey(got) != admissionPathKey(worktreeTool) || !admittedDevSource(got, f.d.devSourceRoots()) {
+		t.Fatalf("worktree normalization/admission = %s, %v", got, err)
+	}
+	if w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(worktree)); w.Code != 200 {
+		t.Fatalf("worktree swap = %d %s", w.Code, w.Body.String())
+	}
+	if got := nextDevAssetID(t, events); got == embeddedID || strings.HasPrefix(got, "dev-error-") {
+		t.Fatalf("worktree swap id = %s", got)
+	}
+	w := serve(f.d, local, http.MethodPost, "/dev/ems/revert", "")
+	if w.Code != 303 || wsdevassets.Current().Root != nil {
+		t.Fatalf("revert = %d", w.Code)
+	}
+	if got := nextDevAssetID(t, events); got != embeddedID {
+		t.Fatalf("revert id %s, want %s", got, embeddedID)
+	}
+}
+
+func TestDaemonCurlDevSwapBoundary(t *testing.T) {
+	f := startPageFixture(t)
+	for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+		_, err := f.d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: method, Path: devSwapRoute})
+		if control, ok := IsDaemonControlError(err); !ok || control.Code != "forbidden_path" {
+			t.Fatalf("%s swap = %v", method, err)
+		}
+	}
+	if isDaemonCurlForbiddenPath("/dev/ems/revert") || isDaemonCurlForbiddenPath("/api/dev/live-source") {
+		t.Fatal("recovery or status classified forbidden")
+	}
+	_, err := f.d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: "POST", Path: "/dev/ems/revert"})
+	if control, ok := IsDaemonControlError(err); !ok || control.Code != "no_active_tab" {
+		t.Fatalf("revert did not reach confirmation gate: %v", err)
+	}
+	status, err := f.d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: "GET", Path: "/api/dev/live-source"})
+	if err != nil || status.Status != 200 {
+		t.Fatalf("status curl = %#v, %v", status, err)
+	}
+}

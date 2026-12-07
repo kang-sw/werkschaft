@@ -75,6 +75,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/dev/ems", d.handleDevEMS)
 	mux.HandleFunc("/dev/ems/revert", d.handleDevRevert)
 	mux.HandleFunc("/api/dev/live-source", d.handleDevLiveSource)
+	mux.HandleFunc("/api/dev/live-source/swap", d.handleDevLiveSourceSwap)
 	mux.HandleFunc(insightsPageRoute, d.handleInsightsPage)
 	mux.HandleFunc(companionRigStudioRoute, d.handleCompanionRigStudio)
 	mux.HandleFunc("/overlay-sandbox", d.handleOverlaySandbox)

@@ -80,7 +80,7 @@ func TestDevRecoveryRoutes(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
 		t.Fatal(err)
 	}
-	if w.Code != 200 || status["active"] != true || status["build"] != "dev" || status["swap_allowed"] != false || status["swap_refusal"] != "not implemented" || status["ems_url"] != "/dev/ems" || status["generation"] != float64(wsdevassets.Current().Gen) {
+	if w.Code != 200 || status["active"] != true || status["build"] != "dev" || status["swap_allowed"] != true || status["swap_refusal"] != "" || status["ems_url"] != "/dev/ems" || status["generation"] != float64(wsdevassets.Current().Gen) {
 		t.Fatalf("status = %d %s", w.Code, w.Body.String())
 	}
 	for _, method := range []string{http.MethodPost, http.MethodPut} {

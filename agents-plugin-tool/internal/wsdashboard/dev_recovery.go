@@ -82,9 +82,9 @@ func devBuildKind(version string) string {
 	return "release"
 }
 
-// Phase 2 fills this gate; configuration reads belong only here and on swap.
+// Only explicit status and swap requests read the opt-in; page renders do not.
 func (d *Daemon) devSwapGate() (allowed bool, refusal string) {
-	return false, "not implemented"
+	return swapAllowed(d.endpoint.Version, d.config)
 }
 
 // writeDevLiteralPage is independent of every asset loader and template.
@@ -168,16 +168,19 @@ func (d *Daemon) handleDevLiveSource(w http.ResponseWriter, r *http.Request) {
 	if !readMethod(w, r) {
 		return
 	}
-	snap := wsdevassets.Current()
+	allowed, refusal := d.devSwapGate()
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, d.devLiveSourceStatus(wsdevassets.Current(), allowed, refusal))
+}
+
+func (d *Daemon) devLiveSourceStatus(snap *wsdevassets.Snapshot, allowed bool, refusal string) map[string]any {
 	path := ""
 	if snap.Root != nil {
 		path = snap.Root.Dir()
 	}
-	allowed, refusal := d.devSwapGate()
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"active": snap.Root != nil, "path": path, "generation": snap.Gen,
 		"build": devBuildKind(d.endpoint.Version), "swap_allowed": allowed,
 		"swap_refusal": refusal, "last_error": lastLiveBuildError(), "ems_url": "/dev/ems",
-	})
+	}
 }
