@@ -13,7 +13,7 @@ module.exports = async function lifecycle(ctx) {
     const composer = await page.locator('.cq-top').boundingBox();
     const picker = await page.locator('.cq-hpick').boundingBox();
     assert(picker.y >= composer.y + composer.height, 'picker opens downward');
-    await page.locator('.cq-hpick-opt').filter({ hasText: harness }).first().click();
+    await page.locator('.cq-hpick-opt').filter({ has: page.locator('.cq-hpick-name', { hasText: new RegExp(`^${harness}$`) }) }).click();
   };
   // Observe native sockets without replacing their transport or responses.
   // The daemon restart below reloads all documents with this observer installed.
@@ -43,10 +43,12 @@ module.exports = async function lifecycle(ctx) {
   assert.equal(await frame.getByText('mini-private-phrase', { exact: false }).count(), 0);
   await pick('claude');
   await page.locator('.cq-hpick').waitFor({ state: 'hidden' });
+  assert.equal((await state(cfg.leadB)).explicit.harness, 'claude');
   await switchLead(cfg.leadA);
   assert.equal((await state(cfg.leadA)).explicit.harness, 'codex');
+  await page.goto('about:blank');
   await control('restart');
-  await page.reload();
+  await page.goto(`${cfg.base}/s/${cfg.leadA}`);
   await page.waitForFunction(() => !!window.WsCommandModal);
   await open();
   for (const [lead, mini, harness, privateText] of [
@@ -133,8 +135,8 @@ module.exports = async function lifecycle(ctx) {
   const views = await frame.locator('#r-entries iframe.doc-frame').count();
   await input.fill('Reconnect lookup');
   await input.press('Enter');
-  await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
   await control('stream', { rid: cfg.miniA, text: 'Reconnect streaming marker' });
+  await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
   await frame.locator('#r-convlive').filter({ hasText: 'Reconnect streaming marker' }).waitFor();
   await control('settle', { rid: cfg.miniA, text: 'Reconnect settled marker' });
   await frame.locator('#r-entries').filter({ hasText: 'Reconnect settled marker' }).waitFor();
@@ -164,6 +166,7 @@ module.exports = async function lifecycle(ctx) {
   assert.equal((await (await control('mail-count')).json()).count, 1);
   await input.fill('running stop acceptance');
   await input.press('Enter');
+  await control('stream', { rid: cfg.miniA, text: 'Stop acceptance running marker' });
   await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
   await page.locator('.cq .cc-stop').click();
   await page.waitForFunction(() => document.querySelector('.cq .ccomp')?.dataset.running !== 'true');

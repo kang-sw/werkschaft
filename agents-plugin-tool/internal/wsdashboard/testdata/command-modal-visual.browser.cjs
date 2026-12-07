@@ -71,6 +71,8 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await reference.locator('#cc-in').press('Enter');
       await reference.locator('#cc-send.is-stop').waitFor();
       await reference.waitForFunction(() => typeof window.__visualRelease === 'function');
+      await input.fill('Streaming read-only context lookup');
+      await input.press('Enter');
       await control('stream', { rid: cfg.miniA, text: 'Streaming read-only context lookup' });
       await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
       const frame = await miniFrame();

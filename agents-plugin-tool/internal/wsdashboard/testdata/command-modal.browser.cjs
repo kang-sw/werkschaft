@@ -167,7 +167,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     await input.press('Enter');
     await page.waitForFunction(() => document.querySelector('.cq .ccomp')?.dataset.running === 'true');
     await control('settle', { rid: cfg.miniA, text: 'lookup answer no automail' });
-    await (await miniFrame()).getByText('lookup answer no automail', { exact: false }).waitFor();
+    await (await miniFrame()).locator('.conv .bub').filter({ hasText: 'lookup answer no automail' }).first().waitFor();
     await input.fill('zzzznomatchesqzx');
     assert.equal(await quick.locator('.cq-qitem').count(), 0);
     await input.press('Enter');
