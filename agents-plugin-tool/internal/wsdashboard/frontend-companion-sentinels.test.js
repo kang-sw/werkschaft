@@ -9,7 +9,7 @@ function load() {
     console, performance: { now: () => 0 } });
   for (const name of ["builtins", "packs", "vrm-fx", "vrm-motion", "vrm-actuators", "vrm-props-paint", "vrm-props-stickers",
     "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik",
-    "vrm-clip", "clip-v2", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "rig-studio-model"])
+    "vrm-clip", "clip-v2", "vrm-colead", "rig-studio-model"])
     vm.runInContext(read(name), context);
   return context.window.WsCompanion;
 }
@@ -37,45 +37,9 @@ test("runtime and Studio share all 15 sentinel defaults and std seeds", () => {
     assert.equal(clip.loop, loop, key);
   }
 });
-test("forced full state walk selects sentinels and swaps and buzz remain procedural", () => {
-  const C = load();
-  const co = C.createVrmCoLead({});
-  for (const [beat, sentinel] of [["reading-left", "idle"], ["working", "laptop_work"],
-    ["phone-pickup", "phone_hold"], ["phone-typing", "phone_typing"], ["phone-browse", "phone_browse"],
-    ["phone-putdown", "phone_putdown"], ["phone-facedown-merong", "phone_facedown_merong"],
-    ["knock-startle", "knock_startle"], ["annoyed-tap", "annoyed_tap"], ["wakeup-jolt", "wakeup_jolt"],
-    ["sleepy", "sleepy"], ["dizzy", "dizzy"], ["dizzy-shake", "dizzy_shake"],
-    ["dizzy-recover", "dizzy_recover"], ["reaction", "reaction"], ["phone-buzz", ""],
-    ["swap-out", ""], ["swap-in", ""]]) {
-    co.setCoLeadBeat(beat === "reaction" ? "auto" : beat);
-    const state = co.step({ dt: 0.1, elapsed: 1, expression: beat === "reaction" ? "oo" : beat === "sleepy" ? "idle_doze" : "idle" });
-    assert.equal(state.activeSentinel, sentinel, beat);
-    const choice = C.clipV2.selection({}, C.clipV2.catalog({}), "", sentinel);
-    assert.equal(choice?.ref || "", sentinel ? "std:motion/" + sentinel : "", beat);
-  }
-});
-test("automatic interruption gives dizzy then knock then phone priority", () => {
-  const C = load(), co = C.createVrmCoLead({});
-  co.triggerGesture("phone_typing"); co.triggerGesture("annoyed_tap");
-  assert.equal(co.step({ dt: 0.05, elapsed: 1, expression: "focused" }).activeSentinel, "annoyed_tap");
-  // Five rapid session switches enter the dizzy sway, interrupting both beats.
-  co.syncInitialSession("first");
-  for (let i = 0; i < 8; i++) co.onSessionSwitch("session" + i, { nowMs: 10000 + i * 100 });
-  assert.equal(co.step({ dt: 0.05, elapsed: 2, expression: "focused" }).activeSentinel, "dizzy");
-});
-test("new one-shot duration overrides drive CoLead while dizzy split stays fixed", () => {
-  const C = load();
-  for (const [gesture, sentinel] of [["annoyed_tap", "annoyed_tap"], ["phone_merong_facedown", "phone_facedown_merong"]]) {
-    const co = C.createVrmCoLead({});
-    co.setSentinelDurations({ [sentinel]: 2.5, dizzy_shake: 20, dizzy_recover: 20 });
-    co.triggerGesture(gesture);
-    let state;
-    for (let i = 0; i < 21; i++) state = co.step({ dt: 0.1, elapsed: i / 10, expression: "idle" });
-    assert.equal(state.activeSentinel, sentinel);
-    for (let i = 0; i < 6; i++) state = co.step({ dt: 0.1, elapsed: 2.1 + i / 10, expression: "idle" });
-    assert.notEqual(state.activeSentinel, sentinel);
-  }
-});
+
+
+
 test("old JS key set ignores new v2 sentinel entries and falls through procedurally", () => {
   const C = load();
   const old = ["idle", "laptop_work", "phone_hold", "phone_typing", "phone_putdown", "knock_startle", "wakeup_jolt"];

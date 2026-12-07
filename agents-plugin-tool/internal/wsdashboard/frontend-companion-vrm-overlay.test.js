@@ -111,7 +111,8 @@ test("getCharacterBounds projects vrm.scene character meshes only (excluding sce
 });
 
 test("VRM rail dock disables dragging, zeroes vertical lift/hop, survives rail DOM swaps, and renders FX inside viewport bounds", async () => {
-  let now = 0, raf = null, rafId = 0;
+  let now = 0, raf = null, rafId = 0, timerId = 0;
+  const timers = new Map();
   let mutationCb = null;
   const storage = new Map();
   const docListeners = {};
@@ -166,6 +167,8 @@ test("VRM rail dock disables dragging, zeroes vertical lift/hop, survives rail D
       observe(target) { if (target === railEl) mutationCb = this.cb; }
       disconnect() {}
     },
+    setTimeout: (fn, ms) => { timers.set(++timerId, { fn, at: now + ms }); return timerId; },
+    clearTimeout: id => timers.delete(id),
     performance: { now: () => now },
     wsT: k => k,
     requestAnimationFrame: fn => { raf = fn; return ++rafId; },
@@ -188,7 +191,11 @@ test("VRM rail dock disables dragging, zeroes vertical lift/hop, survives rail D
 
   const stage = C.mount({ pack: "vrm1", preset: "" }, () => {});
   for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
-  const step = (dt = 40) => { const fn = raf; raf = null; if (fn) { now += dt; fn(now); } };
+  const step = (dt = 40) => {
+    now += dt;
+    for (const [id, t] of [...timers]) if (t.at <= now) { timers.delete(id); t.fn(); }
+    const fn = raf; raf = null; if (fn) fn(now);
+  };
   step();
 
   const rootNode = doc.body.children[0];
@@ -359,7 +366,7 @@ test("Phase 1 overlay: modular contracts, pixel-continuous asymmetric frustum, z
   assert.ok(bleedMetrics.scissorRect.top + bleedMetrics.scissorRect.height <= 960 - 26,
     `bleed scissor bottom must clamp above .shell-bottom: ${JSON.stringify(bleedMetrics.scissorRect)}`);
   assert.equal(bleedMetrics.scissorRect.width, 280 + 48);
-  assert.equal(rig.getCoLeadState().breakoutActive, true);
+  assert.equal(rig.getBreakoutState().active, true);
 
   rig.setRenderMode("roam");
   rig.view("stand", null, "idle", []).render(0.15, { x: 0, y: 0 }, null, {});
@@ -375,7 +382,7 @@ test("Phase 1 overlay: modular contracts, pixel-continuous asymmetric frustum, z
   assert.equal(dockedMetrics.mode, "docked");
   assert.equal(container.dataset.renderMode, "docked");
   assert.ok(dockedMetrics.shrinkClearCount > shrinkBefore, "shrinking from roam back to docked must clear prevR");
-  assert.equal(rig.getCoLeadState().breakoutActive, false);
+  assert.equal(rig.getBreakoutState().active, false);
 
   // Assert exact GL ordering & y-flipped coordinates: clear(prevR) strictly BEFORE render(dockedR).
   const clearIdx = glOps.findIndex(op => op.op === "clear");
@@ -465,8 +472,7 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   let setViewportCalls = 0;
   let anchorUpdates = 0;
   let knockCalls = 0;
-  const classify = C.vrmActuators.classifyKnock;
-  C.vrmActuators.classifyKnock = opts => { knockCalls++; return classify(opts); };
+
   let messengerToggles = 0;
   const raycastCalls = [];
   let raycastNextHit = true;
@@ -488,7 +494,9 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
     setRenderMode(m) { renderMode = m === "bleed" || m === "roam" ? m : "docked"; return renderMode; },
     getRenderMode() { return renderMode; },
     getRenderMetrics() { return { mode: renderMode, overlayMode: true }; },
-    getCoLeadState() { return { breakoutActive: renderMode !== "docked", knockActive: false, swapActive: false, dizzyActive: false, phoneMode: "desk" }; },
+    getCoLeadState() { return null; },
+    getBreakoutState() { return { active: renderMode !== "docked" }; },
+    isClipOneShotActive() { return false; },
     getCharacterBounds() {
       return renderMode === "roam"
         ? { ...roamBounds }
@@ -541,6 +549,9 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
     clearTimeout: () => { pendingTimer = null; },
     fetch: async () => ({ ok: true, status: 200, json: async () => ({}) })
   });
+  const classify = C.vrmActuators.classifyKnock;
+  C.vrmActuators.classifyKnock = opts => { knockCalls++; return classify(opts); };
+
   C.packLoader = onReady => ({
     load() {
       Promise.resolve().then(() => onReady({

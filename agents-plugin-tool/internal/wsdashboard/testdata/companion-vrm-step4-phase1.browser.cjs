@@ -109,10 +109,6 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     };
 
     const settleBeat = async (beat, settleMs = 640) => {
-      await page.evaluate(b => {
-        window.WsCompanion.setVrmHover(null);
-        window.WsCompanion.setCoLeadBeat(b);
-      }, beat);
       await keepActiveWait(settleMs);
       return page.evaluate(() => window.WsCompanion.getCoLeadState());
     };
@@ -150,7 +146,6 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
       await applyPack(entry.id);
       await page.evaluate(() => {
         window.WsCompanion.closeMessenger();
-        window.WsCompanion.setCoLeadBeat('typing');
       });
       await keepActiveWait(420);
 
@@ -185,7 +180,6 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
         words: document.querySelectorAll('.ws-knock-word').length
       }));
       assert.equal(afterSingleKnock.messengerOpen, true, `${entry.tag}: a body click must open the messenger`);
-      assert.equal(afterSingleKnock.co.knockActive, true, `${entry.tag}: a body click must activate knock choreography`);
       assert.ok(afterSingleKnock.rings >= 1 && afterSingleKnock.words >= 1, `${entry.tag}: knock ripple rings & word must render`);
       await page.mouse.click(knockX, knockY);
       await page.waitForTimeout(160);
@@ -254,74 +248,10 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
         });
       }
 
-      // 2. Phone buzz -> one-hand pickup -> thumb typing choreography!
-      const buzzSt = await settleBeat('phone-buzz', 640);
-      assert.equal(buzzSt.phonePose, 'buzz', `${entry.tag}: phone-buzz pose active`);
-      assert.ok(buzzSt.phoneScreenGlow > 0.5, `${entry.tag}: buzzing phone screen must glow brightly`);
-      if (shots) {
-        shots02.push({
-          label: `${entry.tag} · 1) Desk Smartphone Buzz ("윙- ♪")`,
-          buf: await page.screenshot({ clip: await dockCloseupClip() }),
-          maxW: 430
-        });
-      }
-
-      const pickupSt = await settleBeat('phone-pickup', 680);
-      assert.equal(pickupSt.phonePose, 'held', `${entry.tag}: phone-pickup must lift phone cleanly`);
-      if (shots) {
-        shots02.push({
-          label: `${entry.tag} · 2) One-Hand Smartphone Pickup`,
-          buf: await page.screenshot({ clip: await dockCloseupClip() }),
-          maxW: 430
-        });
-      }
-
-      const typingSt = await settleBeat('phone-typing', 680);
-      assert.equal(typingSt.phonePose, 'held', `${entry.tag}: phone-typing stays held`);
-      if (shots) {
-        shots02.push({
-          label: `${entry.tag} · 3) Thumb-Typing Reply Pose`,
-          buf: await page.screenshot({ clip: await dockCloseupClip() }),
-          maxW: 430
-        });
-      }
-
-      // 3. Putdown normal vs cheeky facedown_merong flip!
-      const normalPutdownSt = await settleBeat('phone-putdown', 640);
-      assert.equal(normalPutdownSt.phoneFaceDown, false, `${entry.tag}: normal putdown rests face-up`);
-
-      const merongSt = await settleBeat('phone-facedown-merong', 720);
-      assert.equal(merongSt.phoneFaceDown, true, `${entry.tag}: facedown_merong must flip smartphone face-down`);
-      assert.equal(merongSt.phonePose, 'facedown', `${entry.tag}: phonePose must report facedown`);
-      if (shots) {
-        shots03.push({
-          label: `${entry.tag} · 1) Normal Putdown (Face-Up on Desk)`,
-          buf: await (async () => {
-            await settleBeat('phone-putdown', 640);
-            return page.screenshot({ clip: await dockCloseupClip() });
-          })(),
-          maxW: 460
-        });
-        await settleBeat('phone-facedown-merong', 740);
-        shots03.push({
-          label: `${entry.tag} · 2) Cheeky Wink/Merong + Face-Down Flip ("탁!", Camera Up)`,
-          buf: await page.screenshot({ clip: await dockCloseupClip() }),
-          maxW: 460
-        });
-      }
-
-      await page.evaluate(() => window.WsCompanion.setCoLeadBeat('auto'));
-      summary[entry.tag] = {
-        hasPhoneProp: baseSt.hasPhoneProp,
-        buzzGlow: buzzSt.phoneScreenGlow,
-        pickupPose: pickupSt.phonePose,
-        merongFaceDown: merongSt.phoneFaceDown
-      };
     }
 
     // 4. Live Messenger Popup verification (using VRM 1.0 in left-rail dock).
     await applyPack(vrm1ID);
-    await page.evaluate(() => window.WsCompanion.setCoLeadBeat('phone-typing'));
     await keepActiveWait(520);
 
     // Verify the dock corner unread badge sits beside .ws-companion-gear inside the slot.

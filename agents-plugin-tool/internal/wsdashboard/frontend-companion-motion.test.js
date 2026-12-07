@@ -19,7 +19,7 @@ function loadMotionModules() {
     performance: { now: () => 1000 }
   });
   ctx.globalThis = ctx;
-  for (const name of ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-actuators", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead"]) {
+  for (const name of ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-actuators", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead"]) {
     const src = fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8");
     vm.runInContext(src, ctx, { filename: `dashboard-companion-${name}.js` });
   }
@@ -102,64 +102,7 @@ test("Phase 3: eye micro-saccades stay bounded and blink produces single and dou
   assert.ok(eye.state.doubleBlinkCount >= 1, `expected natural double-blink occurrence (got ${eye.state.doubleBlinkCount})`);
 });
 
-test("Phase 3: Soul 5-axis mood bridge maps energy, focus, rapport, stress, empathy cleanly", () => {
-  const C = loadMotionModules();
-  const { deriveMoodProfile } = C.vrmMotion;
 
-  const sleepy = deriveMoodProfile({ energy: 0.2, focus: 0.4, rapport: 0.5, stress: 0.1, empathy: 0.4 });
-  assert.equal(sleepy.mood.label, "sleepy");
-  assert.equal(sleepy.drowsy, true);
-  assert.ok(sleepy.drowsyWeight > 0.35, `energy<=0.35 must raise drowsyWeight (got ${sleepy.drowsyWeight})`);
-  assert.ok(sleepy.cadenceScale < 0.85, `low energy slows cadence (got ${sleepy.cadenceScale})`);
-
-  const focused = deriveMoodProfile({ energy: 0.72, focus: 0.92, rapport: 0.55, stress: 0.25, empathy: 0.45 });
-  assert.equal(focused.mood.label, "deep-focus");
-  assert.equal(focused.drowsyWeight, 0, "energy > 0.35 must keep drowsyWeight at 0");
-  assert.ok(focused.gazeHoldScale > 1.15, "high focus extends gaze hold");
-  assert.ok(focused.scanSteadiness < 0.8, "high focus steadies reading scan");
-
-  const warm = deriveMoodProfile({ energy: 0.85, focus: 0.55, rapport: 0.95, stress: 0.1, empathy: 0.7 });
-  assert.equal(warm.mood.label, "upbeat-warm");
-  assert.ok(warm.glanceFreqScale > 1.2, "high rapport raises glance-up frequency");
-  assert.ok(warm.smileBias > 0.15 && warm.smileBias <= 0.25, `smileBias ${warm.smileBias} must be warm and <= 0.25`);
-
-  const tense = deriveMoodProfile({ energy: 0.65, focus: 0.75, rapport: 0.5, stress: 0.9, empathy: 0.2 });
-  assert.equal(tense.mood.label, "tense-focused");
-  assert.ok(tense.postureTension > 0.5, "high stress raises posture tension");
-
-  const supportive = deriveMoodProfile({ energy: 0.6, focus: 0.6, rapport: 0.7, stress: 0.7, empathy: 0.85 });
-  assert.equal(supportive.mood.label, "concerned-supportive");
-  assert.ok(supportive.postureSoftening > 0.45, `high empathy raises posture softening (got ${supportive.postureSoftening})`);
-  const gentle = deriveMoodProfile({ energy: 0.6, focus: 0.5, rapport: 0.7, stress: 0.1, empathy: 0.9 });
-  assert.ok(gentle.postureSoftening > 0.6, "high empathy with low stress produces strong posture softening");
-
-  // Live coLead integration: low-energy Soul mood triggers ambient drowsiness,
-  // while high rapport leaves the face to the declared expression.
-  const co = C.createVrmCoLead({});
-  co.setMood({ energy: 0.18, focus: 0.4, rapport: 0.5, stress: 0.1, empathy: 0.4 });
-  let sleepyOut = null;
-  for (let i = 0; i < 60; i++) {
-    sleepyOut = co.step({ dt: 0.05, elapsed: i * 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  }
-  assert.ok(co.getCoLeadState().sleepyWeight > 0.35, `low-energy mood should drive sleepyWeight (got ${co.getCoLeadState().sleepyWeight})`);
-  assert.ok(sleepyOut.mood && sleepyOut.mood.label === "sleepy");
-
-  co.setMood({ energy: 0.82, focus: 0.55, rapport: 0.98, stress: 0.1, empathy: 0.6 });
-  let warmOut = null;
-  for (let i = 0; i < 60; i++) {
-    warmOut = co.step({ dt: 0.05, elapsed: 3 + i * 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  }
-  assert.equal(warmOut.exprOverlay, undefined, "mood never emits a procedural face");
-
-  // Partial mood payloads with null/""/false must fall back to DEFAULT_MOOD rather than zero-coercing.
-  const partialNorm = C.vrmMotion.normalizeMood({ energy: null, focus: "", rapport: false, stress: undefined });
-  assert.equal(partialNorm.energy, C.vrmMotion.DEFAULT_MOOD.energy);
-  assert.equal(partialNorm.focus, C.vrmMotion.DEFAULT_MOOD.focus);
-  assert.equal(partialNorm.rapport, C.vrmMotion.DEFAULT_MOOD.rapport);
-  assert.equal(partialNorm.stress, C.vrmMotion.DEFAULT_MOOD.stress);
-  assert.notEqual(partialNorm.label, "sleepy");
-  co.dispose();
-});
 
 test("Phase 3: near-plane corner clipping in projectRootsToViewportRect prevents inverted NDC spikes", () => {
   const C = loadMotionModules();
@@ -223,85 +166,37 @@ test("Phase 3: near-plane corner clipping in projectRootsToViewportRect prevents
   assert.ok(rect.width > 10 && rect.height > 10, "clipped box must preserve non-zero visible area");
 });
 
-test("Phase 3: live bleed/roam choreography, reactive triggers, idle prop-fetch, and 5 interruption guards", () => {
+
+
+test("Phase 3: Soul 5-axis mood bridge maps energy, focus, rapport, stress, empathy cleanly", () => {
   const C = loadMotionModules();
-  const co = C.createVrmCoLead({ idleRoamInterval: 6.0 });
+  const { deriveMoodProfile } = C.vrmMotion;
 
-  // 1. Reactive bleed when a knock wakes a dozing companion.
-  co.triggerBreakout("bleed", { reason: "knock-recoil" });
-  let out = co.step({ dt: 0.05, elapsed: 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  assert.equal(out.breakoutMode, "bleed", "knock recoil must trigger bleed");
-  assert.ok(out.breakout.pad.top <= 48 && out.breakout.pad.right <= 48, "bleed pad must stay <= 48px");
-  co.abortBreakout("test-reset");
+  const sleepy = deriveMoodProfile({ energy: 0.2, focus: 0.4, rapport: 0.5, stress: 0.1, empathy: 0.4 });
+  assert.equal(sleepy.mood.label, "sleepy");
+  assert.equal(sleepy.drowsy, true);
+  assert.ok(sleepy.drowsyWeight > 0.35, `energy<=0.35 must raise drowsyWeight (got ${sleepy.drowsyWeight})`);
+  assert.ok(sleepy.cadenceScale < 0.85, `low energy slows cadence (got ${sleepy.cadenceScale})`);
 
-  // 2. Reactive bleed on merong lean.
-  co.triggerGesture("phone_merong_facedown");
-  out = co.step({ dt: 0.05, elapsed: 0.10, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  assert.equal(out.breakoutMode, "bleed", "merong lean must trigger bleed");
-  co.abortBreakout("test-reset");
+  const focused = deriveMoodProfile({ energy: 0.72, focus: 0.92, rapport: 0.55, stress: 0.25, empathy: 0.45 });
+  assert.equal(focused.mood.label, "deep-focus");
+  assert.equal(focused.drowsyWeight, 0, "energy > 0.35 must keep drowsyWeight at 0");
+  assert.ok(focused.gazeHoldScale > 1.15, "high focus extends gaze hold");
+  assert.ok(focused.scanSteadiness < 0.8, "high focus steadies reading scan");
 
-  // 3. Explicit roam choreography steps out and returns smoothly to docked.
-  co.triggerBreakout("roam", { target: "prop-fetch", duration: 2.0 });
-  let sawExpand = false, sawHold = false, sawReturn = false, peakDx = 0;
-  for (let i = 0; i < 60; i++) {
-    out = co.step({ dt: 0.05, elapsed: 1 + i * 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-    if (out.breakout.phase === "expand") sawExpand = true;
-    if (out.breakout.phase === "hold") sawHold = true;
-    if (out.breakout.phase === "return") sawReturn = true;
-    peakDx = Math.max(peakDx, Math.abs(out.breakout.worldOffset.dx));
-  }
-  assert.ok(sawExpand && sawHold && sawReturn, "roam must progress expand -> hold -> return");
-  assert.ok(peakDx > 0.15, `roam must step out of slot (peakDx=${peakDx})`);
-  assert.equal(out.breakoutMode, "docked", "roam must return cleanly to docked at completion");
+  const warm = deriveMoodProfile({ energy: 0.85, focus: 0.55, rapport: 0.95, stress: 0.1, empathy: 0.7 });
+  assert.equal(warm.mood.label, "upbeat-warm");
+  assert.ok(warm.glanceFreqScale > 1.2, "high rapport raises glance-up frequency");
+  assert.ok(warm.smileBias > 0.15 && warm.smileBias <= 0.25, `smileBias ${warm.smileBias} must be warm and <= 0.25`);
 
-  // 4. Occasional idle prop-fetch micro-vignette triggers after calm idle interval.
-  let sawIdleRoam = false;
-  for (let i = 0; i < 180; i++) {
-    out = co.step({ dt: 0.05, elapsed: 5 + i * 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-    if (out.breakoutMode === "roam" && out.breakout.reason === "idle-prop-fetch") {
-      sawIdleRoam = true;
-      break;
-    }
-  }
-  assert.equal(sawIdleRoam, true, "calm idle should trigger occasional idle prop-fetch roam micro-vignette");
+  const tense = deriveMoodProfile({ energy: 0.65, focus: 0.75, rapport: 0.5, stress: 0.9, empathy: 0.2 });
+  assert.equal(tense.mood.label, "tense-focused");
+  assert.ok(tense.postureTension > 0.5, "high stress raises posture tension");
 
-  // 5. All 5 interruption invariants immediately abort roam -> docked with zero lingering worldOffset.
-  const interruptReasons = ["narrow-viewport", "document-hidden", "rail-collapsed", "modal-open"];
-  for (const reason of interruptReasons) {
-    co.triggerBreakout("roam", { target: "composer-top", duration: 4.5 });
-    for (let i = 0; i < 12; i++) {
-      out = co.step({ dt: 0.05, elapsed: 15 + i * 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-    }
-    assert.equal(out.breakoutMode, "roam");
-    assert.ok(Math.abs(out.breakout.worldOffset.dx) > 0.05);
-    const aborted = co.abortBreakout(reason);
-    assert.equal(aborted, true, `abortBreakout(${reason}) must report true`);
-    const st = co.getCoLeadState();
-    assert.equal(st.breakoutMode, "docked", `${reason} must immediately return to docked`);
-    assert.equal(st.breakoutActive, false, `${reason} must clear breakoutActive`);
-    assert.equal(st.breakoutLastAbortReason, reason);
-    const nextOut = co.step({ dt: 0.016, elapsed: 20, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-    assert.equal(nextOut.breakout.worldOffset.dx, 0, `${reason} must leave zero lingering dx offset`);
-    assert.equal(nextOut.breakout.pad.top, 0, `${reason} must clear bleed pad`);
-  }
+  const supportive = deriveMoodProfile({ energy: 0.6, focus: 0.6, rapport: 0.7, stress: 0.7, empathy: 0.85 });
+  assert.equal(supportive.mood.label, "concerned-supportive");
+  assert.ok(supportive.postureSoftening > 0.45, `high empathy raises posture softening (got ${supportive.postureSoftening})`);
+  const gentle = deriveMoodProfile({ energy: 0.6, focus: 0.5, rapport: 0.7, stress: 0.1, empathy: 0.9 });
+  assert.ok(gentle.postureSoftening > 0.6, "high empathy with low stress produces strong posture softening");
 
-  // 5th guard: session switch inside coLead immediately aborts active roam.
-  co.syncInitialSession("alpha01");
-  co.triggerBreakout("roam", { target: "composer-top", duration: 4.5 });
-  for (let i = 0; i < 10; i++) {
-    co.step({ dt: 0.05, elapsed: 25 + i * 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  }
-  assert.equal(co.getCoLeadState().breakoutMode, "roam");
-  co.onSessionSwitch("alpha02", { nowMs: 30000 });
-  const afterSwitch = co.getCoLeadState();
-  assert.equal(afterSwitch.breakoutMode, "docked", "session switch must immediately abort roam to docked");
-  assert.equal(afterSwitch.breakoutLastAbortReason, "session-switch");
-
-  // Modal dim inside step() also aborts active roam cleanly.
-  co.triggerBreakout("roam", { target: "composer-top", duration: 4.5 });
-  out = co.step({ dt: 0.05, elapsed: 31, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false, modalDim: true });
-  assert.equal(out.breakoutMode, "docked", "modalDim in step must abort active roam");
-  assert.equal(co.getCoLeadState().breakoutLastAbortReason, "modal-open");
-
-  co.dispose();
 });

@@ -7,7 +7,7 @@ const vm = require("node:vm");
 
 const assets = path.join(__dirname, "..", "assets");
 const read = name => fs.readFileSync(path.join(assets, name), "utf8");
-const MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
+const MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
 
 function companion() {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController });
@@ -33,20 +33,6 @@ test("compact CSS overlays the motion canvas over the flex column without :has("
   }
   // the full-page rule is untouched
   assert.match(read("dashboard-conv-motion.css"), /grid-area:\s*convo/);
-});
-
-test("stage gates awayDoze and dozing on an active phone (real source lines)", () => {
-  const src = read("dashboard-companion-stage.js");
-  const a = src.match(/const phoneBusy = [^\n]*\n\s*const awayDoze = [^\n]*/);
-  const d = src.match(/S\.dozing = [^\n]*/);
-  assert.ok(a && d, "the doze lines are found");
-  const run = (co, S) => JSON.parse(vm.runInNewContext(`${a[0]}\n${d[0]}\nJSON.stringify({ phoneBusy, awayDoze, dozing: S.dozing })`, { co, S, idleMs: 0 }));
-  const base = () => ({ userAway: true, now: 10000, dozeWakeUntil: 0, dozing: true, posture: { activity: "idle" } });
-  assert.deepEqual(run({ phoneMode: "typing" }, base()), { phoneBusy: true, awayDoze: false, dozing: false });
-  assert.deepEqual(run({ phoneMode: "pickup" }, base()), { phoneBusy: true, awayDoze: false, dozing: false });
-  assert.deepEqual(run({ phoneMode: "desk" }, base()), { phoneBusy: false, awayDoze: true, dozing: true });
-  assert.deepEqual(run(null, base()), { phoneBusy: false, awayDoze: true, dozing: true }, "no co-lead state stays safe");
-  assert.deepEqual(run(undefined, base()), { phoneBusy: false, awayDoze: true, dozing: true });
 });
 
 test("phoneWake resets busy/idle timers and extends the wake window", () => {

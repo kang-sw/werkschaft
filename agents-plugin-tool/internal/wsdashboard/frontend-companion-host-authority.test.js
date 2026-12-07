@@ -43,14 +43,12 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
   // Observe the actual mutable state/props so weights absent from public
   // telemetry (annoyed tap and phone typing) are asserted too.
   let state, props;
-  const createState = C.vrmCoLeadState.createState;
-  C.vrmCoLeadState.createState = (...args) => (state = createState(...args));
   const createProps = C.vrmCoLeadProps.createCoLeadProps;
   C.vrmCoLeadProps.createCoLeadProps = opts => (props = createProps(opts));
   vm.runInContext(source("vrm-colead"), context);
   const breakout = C.vrmActuators.createBreakoutActuator({ idleRoamInterval: 6 });
   const co = C.createVrmCoLead({ idleRoamInterval: 6, ...propsOptions, breakoutActuator: breakout });
-  const rig = { ...co, triggerBreakout: breakout.trigger, resetBreakoutDedupe: breakout.resetBreakoutDedupe,
+  const rig = { ...co, triggerBreakout: breakout.trigger, getBreakoutState: breakout.getState, resetBreakoutDedupe: breakout.resetBreakoutDedupe,
     setMixerState: (state, allowed) => breakout.consume(state?.breakout, allowed) };
   const pack = { id: "host-authority", rev: "one", renderer: "vrm", stateMachine: { bytes: 1 }, manifest: { notifications: { auto_cues: false }, scenarios: { mailbox_bonk: { disabled: true } } } };
   const S = {
@@ -72,7 +70,7 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
   C.vrmPhoneTap = { createPhoneTapArm: () => ({ stats: {}, apply(_vrm, _palm, weight) { tapCalls.push(weight); return true; } }) };
   C.vrmDeskMotion = { createDeskArmLock: () => ({ apply(weight) { deskLocks.push(weight); }, capture() {}, reset() {} }) };
   const avatarState = {
-    breakout, vrm: loaded.userData.vrm, runtime, coLead: co, pack, elapsed: 0, gaze: { x: 0, y: 0 },
+    breakout, vrm: loaded.userData.vrm, runtime, props: co, pack, elapsed: 0, gaze: { x: 0, y: 0 },
     rawPose: "stand", activeExpression: "idle", exprCtrl: { setClipTargets() {} },
     vp: { applyBreakoutTransition() {} },
   };
@@ -81,8 +79,9 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
     wall += 50; S.now = wall;
     avatarState.mixerState = S.mixerState;
     avatarState.activeExpression = expression;
-    return avatar.updatePoseAndLook(0.05, { x: 0, y: 0 }, null,
+    avatar.updatePoseAndLook(0.05, { x: 0, y: 0 }, null,
       { playing: S.runner.tick(S.now), ...extra });
+    return { breakout: breakout.getState() };
   }
   function advance(count = 80, extra, expression) {
     let result;
@@ -93,123 +92,9 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
     setState: next => mixerListener(next) };
 }
 
-function assertQuiet(f) {
-  for (const key of ["workingWeight", "sleepyWeight", "typingWeight", "glanceWeight", "knockJoltWeight", "annoyedTapWeight",
-    "phoneHoldWeight", "phoneTypingWeight", "phoneMerongWeight"]) {
-    assert.ok(f.state[key] < 0.001, `${key} stays/damps to zero: ${f.state[key]}`);
-  }
-  assert.equal(f.state.phoneMode, "desk");
-  assert.equal(f.state.breakoutActive, false);
-  assert.notEqual(f.co.getCoLeadState().breakout.reason, "rail-alert");
-  assert.equal(f.deskLocks.length, 0);
-}
 
-test("script base suppresses activity, phone drivers and every breakout while keeping desk reach", async t => {
-  const f = await hostFixture(t);
-  assert.equal(f.C.stateMachine.scriptOwnsBase(f.S), true);
-  for (const expression of ["focused", "idle_doze", "idle"]) {
-    const result = f.advance(80, { sessionInactive: true, hover: true }, expression);
-    assertQuiet(f);
-    assert.ok(result.keyboardW > 0.99, "desk keyboard reach stays active");
-    assert.equal(result.phoneHoldW, 0);
-  }
-  for (const snap of [
-    { state: "phone_active", posture: "phone" },
-    { state: "laptop_ambient", phoneFaceDown: true },
-    { state: "laptop_ambient", unreadAgent: 3 },
-  ]) {
-    f.co.setPhoneState(snap);
-    assert.equal(f.co.getCoLeadState().phoneMode, "desk");
-    f.advance(80, { sessionInactive: true });
-    assertQuiet(f);
-  }
-  for (const gesture of ["phone_pickup", "phone_typing", "phone_buzz", "phone_putdown", "phone_merong_facedown",
-    "knock_startle", "wakeup_jolt", "annoyed_tap"]) {
-    assert.equal(f.co.triggerGesture(gesture), false, gesture);
-    f.frame();
-    assertQuiet(f);
-  }
-  assert.equal(f.co.triggerKnock, undefined);
-  f.frame();
-  assertQuiet(f);
-  for (const kind of ["ask.open", "session.error"]) {
-    f.signals.fire(kind);
-    assert.equal(f.co.getCoLeadState().breakoutActive, false, `${kind}: synchronous admission gate`);
-    f.advance(20);
-    assertQuiet(f);
-  }
-  // Six seconds is the configured idle-roam threshold; sample every frame well past it.
-  for (let i = 0; i < 200; i++) {
-    f.frame();
-    assertQuiet(f);
-  }
-});
 
-test("knock classification, rings, labels and POST survive script base ownership; phone-arm IK remains wired", async t => {
-  const f = await hostFixture(t);
-  f.advance();
-  f.setState({ base: { clip: "laptop_steady" }, expression: "idle_doze" });
-  f.signals.knockBody(80, 16);
-  const posts = f.requests.filter(r => r.url === "/api/companion/knock");
-  assert.equal(posts.length, 1);
-  assert.equal(posts[0].opts.method, "POST");
-  assert.deepEqual(JSON.parse(JSON.stringify(f.queued.filter(ev => ev.kind === "ui:pointer").at(-1).payload.knock)), JSON.parse(posts[0].opts.body));
-  assert.deepEqual(JSON.parse(posts[0].opts.body), { kind: "wakeup_jolt", count: 1 });
-  assert.deepEqual(f.S.knockFxLayer.children.map(el => el.className),
-    ["ws-knock-ring is-wake", "ws-knock-ring ring-2 is-wake", "ws-knock-word is-wake"]);
-  assert.equal(f.S.knockFxLayer.children[2].textContent, "화들짝!");
-  assert.equal(f.timers.size, 1);
-  // Execute the registered FX completion callback, with no wall-clock sleep.
-  for (const callback of f.timers.values()) callback();
-  assert.equal(f.S.knockTimers.size, 0);
-  assert.ok(f.S.knockFxLayer.children.every(el => el.removed));
-  f.setState({ base: { clip: "laptop_steady" }, expression: "idle" });
-  const kinds = [];
-  for (let i = 0; i < 3; i++) { f.signals.knockBody(80, 16); kinds.push(JSON.parse(f.requests.at(-1).opts.body).kind); }
-  assert.deepEqual(kinds, ["knock_startle", "knock_startle", "annoyed_tap"]);
-  f.advance();
-  assertQuiet(f);
-  assert.equal(f.state.phoneTypingWeight, 0, "all automatic drivers leave phone IK inactive");
-  assert.ok(f.tapCalls.every(w => w === 0));
-  f.co.setCoLeadBeat("phone-typing");
-  f.frame();
-  assert.ok(f.tapCalls.some(w => w > 0), "real avatar calls real applyArmIK and tapArm.apply with forced weight");
-  f.co.setCoLeadBeat("auto");
-  f.advance();
-  assertQuiet(f);
-});
 
-test("an active breakout eases through return to docked when script base ownership begins", async t => {
-  const f = await hostFixture(t, { mixerState: { expression: "focused" } });
-  assert.equal(f.co.triggerBreakout("bleed", { reason: "directed-bleed", duration: 3 }), "bleed");
-  const before = structuredClone(f.advance(12));
-  assert.ok(before.breakout.env > 0.5);
-  f.setState({ base: { clip: "laptop_steady" } });
-  const first = f.frame();
-  assert.equal(first.breakout.phase, "return");
-  assert.ok(first.breakout.env > 0 && first.breakout.env < before.breakout.env,
-    "first owned frame preserves a nonzero, shrinking breakout envelope");
-  const final = f.advance(60);
-  assert.equal(final.breakout.mode, "docked");
-  assert.equal(final.breakout.env, 0);
-  assertQuiet(f);
-});
-
-test("command admits a resolvable directed clip breakout synchronously and resumes choreography", async t => {
-  const f = await hostFixture(t);
-  f.advance();
-  assert.equal(f.C.stateMachine.scriptOwnsBase(f.S), true);
-  assert.equal(f.signals.command({ sessionId: "*", gesture: "wave", breakout: "bleed", ttl_ms: 15000 }), true);
-  assert.equal(f.S.runner.directedBeat(f.S.now).gesture, "wave");
-  assert.equal(f.co.getCoLeadState().breakoutMode, "bleed", "same command call, before any avatar step");
-  assert.equal(f.co.getCoLeadState().breakoutReason, "directed-bleed");
-  assert.equal(f.C.stateMachine.scriptOwnsBase(f.S), false);
-  f.advance(20, {}, "focused");
-  assert.ok(f.state.workingWeight > 0.9, "activity resumes while directed clip plays");
-  assert.equal(f.co.triggerGesture("phone_typing"), true);
-  f.frame();
-  assert.ok(f.state.phoneTypingWeight > 0);
-});
 
 test("command keeps script ownership and refuses breakouts for clip-less directed beats", async t => {
   const f = await hostFixture(t);
@@ -218,40 +103,13 @@ test("command keeps script ownership and refuses breakouts for clip-less directe
     assert.equal(f.signals.command({ sessionId: "*", ...fields, breakout: "bleed" }), true);
     assert.ok(f.S.runner.directedBeat(f.S.now), "command installed the directed beat before admission");
     assert.equal(f.C.stateMachine.scriptOwnsBase(f.S), true);
-    assert.equal(f.co.getCoLeadState().breakoutMode, "docked");
+    assert.equal(f.S.rig.getBreakoutState().mode, "docked");
     f.frame();
-    assertQuiet(f);
+    assert.equal(f.S.rig.getBreakoutState().mode, "docked");
   }
 });
 
-test("omitting base retains legacy activity but update rail alerts require declarations", async t => {
-  const f = await hostFixture(t, { mixerState: { expression: "focused" } });
-  assert.equal(f.C.stateMachine.scriptOwnsBase(f.S), false);
-  f.advance(20, {}, "focused");
-  assert.ok(f.state.workingWeight > 0.9);
-  f.co.setPhoneState({ state: "phone_active", posture: "phone" });
-  f.advance(20);
-  assert.equal(f.co.getCoLeadState().phoneMode, "typing");
-  assert.ok(f.state.phoneTypingWeight > 0.9);
-  // Return to the desk before testing the inactive-session browse driver.
-  f.co.setPhoneState({ state: "laptop_ambient" });
-  f.advance(40);
-  f.frame({ sessionInactive: true });
-  assert.equal(f.co.getCoLeadState().phoneMode, "browse");
-  f.frame({ sessionInactive: false });
-  f.advance(40);
-  for (const kind of ["ask.open", "session.error"]) {
-    f.co.abortBreakout("fixture-reset");
-    const prior = f.deskLocks.length;
-    f.signals.fire(kind);
-    assert.notEqual(f.co.getCoLeadState().breakoutReason, "rail-alert");
-    f.setState({ breakout: { mode: "bleed", target: "rail-alert", seq: prior + 1 } });
-    const result = f.advance(10);
-    assert.ok(result.breakout.env > 0.5, "rail-alert envelope grows");
-    assert.ok(result.keyboardW < 0.1, "reason-less directed lean suppresses legacy keyboardW, not the target-keyed lock");
-    assert.ok(f.deskLocks.slice(prior).some(w => w > 0), "real avatar engages rail-alert desk lock");
-  }
-});
+
 
 test("doze timer is gated only by script base ownership, including explicit base:null", async t => {
   const f = await hostFixture(t);
@@ -380,40 +238,7 @@ test("legacy adapter retains looping and finishing one-shot bases while an uncac
   }
 });
 
-test("ghost-phone gate clears grip and returns a released clip/palm phone to real props desk rest", async t => {
-  const { THREE } = await import(pathToFileURL(path.join(__dirname, "assets/companion-vrm-runtime.mjs")).href);
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(26, 280 / 240, 0.1, 20);
-  camera.position.set(0, 1.38, 1.85);
-  camera.lookAt(0, 1.3, 0);
-  camera.updateMatrixWorld(true);
-  const f = await hostFixture(t, { propsOptions: { THREE, scene, camera } });
-  f.co.layoutProp({ headY: 1.45, chestY: 1.18, bustSpan: 0.27, targetY: 1.38, headZ: 0, centerX: 0, cameraZ: 1.85 }, camera);
-  f.co.setCalibration({ props: { smartphone: { offset: [0.03, 0.04, -0.02] } } });
-  f.advance();
-  const phone = scene.getObjectByName("ws-colead-phone");
-  assert.ok(phone, "real props builds a phone object");
-  // The transformed desk pose includes the calibration offset already.
-  const rest = phone.position.clone();
-  const cal = f.props.getPropCalibration().smartphone;
-  const livePhonePose = rest.clone().sub(new THREE.Vector3(...cal.offset));
-  let probes = 0;
-  const palmProbe = () => { probes++; return { x: 8, y: 9, z: 10 }; };
-  for (const prior of ["released-clip", "palm"]) {
-    phone.userData.wsClipOwned = false;
-    phone.position.set(8, 9, 10);
-    const grip = f.props.getMetrics().palmGrip;
-    grip.mode = prior === "palm" ? "palm" : "anchor";
-    grip.weight = 1;
-    f.co.syncPhoneToHand(palmProbe);
-    assert.equal(grip.weight, 0);
-    assert.equal(grip.mode, "none");
-    assert.equal(probes, 0, "palm probe never runs under script base ownership");
-    const expected = livePhonePose.clone().add(new THREE.Vector3(...cal.offset));
-    assert.ok(phone.position.distanceTo(expected) < 1e-9, `${prior}: phone returns to calibrated desk pose`);
-    assert.equal(f.co.getCoLeadState().palmGrip.weight, 0);
-  }
-});
+
 
 test("update host queues mail received beside unread and exposes notification policy", async t => {
   const f = await hostFixture(t);

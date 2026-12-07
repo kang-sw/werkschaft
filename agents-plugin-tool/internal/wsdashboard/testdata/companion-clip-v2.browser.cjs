@@ -162,7 +162,6 @@ async function motion(page, id, key, schema, time, ttl = 7500) {
   if (shots && (key === 'phone_check' || key === 'coffee')) {
     const state = await page.evaluate(() => ({
       clip: window.WsCompanion.debugStage().vrm.activeClip,
-      phoneMode: window.WsCompanion.debugStage().vrm.coLead.phoneMode,
       rig: window.clipTrace.inspect?.(),
     }));
     const prop = key === 'phone_check' ? state.rig.phone : state.rig.cup;
@@ -259,11 +258,8 @@ async function studio(context, pack, original, errors) {
       await activate(page, pack.id);
       await capture(page.locator('#rail-companion-slot'), pack.id, 'idle');
       const schema = 'ws-companion-clip/v2';
-      await page.evaluate(() => window.WsCompanion.setCoLeadBeat('typing'));
-      await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.coLead?.typing);
       await motion(page, pack.id, 'wave', schema, 0.46, 2500);
       await page.evaluate(() => {
-        window.WsCompanion.setCoLeadBeat('auto');
         window.clipTrace.marks.length = 0;
         window.clipTrace.watch = { key: 'phone_check', wrap: 2.2 };
       });
@@ -274,12 +270,11 @@ async function studio(context, pack, original, errors) {
       assert.deepEqual(await page.evaluate(() => window.clipTrace.watch.weights), [1], pack.id + ' phone loop wrap');
       await page.evaluate(() => {
         window.clipTrace.watch = { key: 'laptop_work', wrap: 2.4 };
-        window.WsCompanion.setCoLeadBeat('working');
+        document.dispatchEvent(new CustomEvent('ws-companion-command', { detail: { sessionId: '*', gesture: 'laptop_work', ttl_ms: 6500 } }));
       });
       await page.waitForFunction(() => window.clipTrace.watch.weights, null, { timeout: 25_000 });
       assert.deepEqual(await page.evaluate(() => window.clipTrace.watch.weights), [1, 1], pack.id + ' laptop loop wrap');
       await capture(page.locator('#rail-companion-slot'), pack.id, 'laptop_work');
-      await page.evaluate(() => window.WsCompanion.setCoLeadBeat('auto'));
       await motion(page, pack.id, 'coffee', schema, 1.15, 3300);
       await motion(page, pack.id, 'headrub', schema, 0.95);
       await motion(page, pack.id, v1Key, v1.schema, 0.55);

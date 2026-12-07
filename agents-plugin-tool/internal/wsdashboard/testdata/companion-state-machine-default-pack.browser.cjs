@@ -132,7 +132,8 @@ async function frames(page, count) {
       rows.push({
         rendered: d.framesRendered, layers: d.layers, expression: d.expression,
         blink: d.speech.blinkWeight, eyes: window.defaultPackProbe.eyes, sentinel: d.activeSentinel,
-        mode: d.coLead.mode, phone: d.coLead.phoneMode,
+        phone: window.defaultPackProbe.options.getProps().filter(p => p.name === 'ws-colead-phone')
+          .map(p => ({ visible: p.visible, owned: p.userData.wsClipOwned })),
         // The passive badge is a DOM decoration; script spawns are also checked.
         zzz: [...document.querySelectorAll('.ws-companion-fx')].some(el =>
           !el.hidden && el.getClientRects().length && /zzz|💤|z{2,}/i.test(el.textContent))
@@ -228,6 +229,7 @@ async function checkBrain(page) {
   const rows = await frames(page, 12);
   assert.ok(rows.length >= 12);
   for (const row of rows) {
+    assert.ok(row.phone.some(p => p.visible && p.owned), 'clip-driven phone missing: ' + JSON.stringify(row));
     assert.ok(!row.layers.some(l => l.key === 'phone_putdown'), JSON.stringify(row));
     assert.ok(row.layers.some(l => l.id === 'base' && /^phone_(browse|typing|hold)$/.test(l.key) && l.weight > 0),
       'phone base flicker: ' + JSON.stringify(row));
@@ -275,8 +277,7 @@ async function checkIdle(page) {
     assert.notEqual(row.expression, 'idle_doze', JSON.stringify(row));
     assert.ok(row.blink < 0.85, 'held-shut eyes: ' + JSON.stringify(row));
     assert.ok(!row.zzz, 'zzz badge visible');
-    assert.notEqual(row.mode, 'sleepy');
-    assert.equal(row.phone, 'desk');
+    assert.ok(row.phone.every(p => !p.visible), 'phone hidden at desk: ' + JSON.stringify(row));
   }
   console.log('idle: ' + JSON.stringify(witness) + '; hover, open eyes and desk phone verified');
 }

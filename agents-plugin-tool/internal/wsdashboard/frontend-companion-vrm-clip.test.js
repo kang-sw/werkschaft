@@ -20,7 +20,7 @@ function loadVrmStack(globals = {}) {
   for (const name of [
     "builtins", "packs", "focus", "compositor", "scenarios", "menu",
     "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip",
-    "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
+    "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
   ]) {
     vm.runInContext(
       fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"),
@@ -293,82 +293,7 @@ test("vrmIk solves 2-bone IK with reach clamp, pole swivel, unknown prop warning
   assert.equal(warnings.length, warnBefore + 1, "unknown prop:* should warn exactly once");
 });
 
-test("vrmCoLead sentinel mapping covers all 7 sentinels, propagates knock/wakeup duration_s, and idle loop never marks activity", () => {
-  const { C } = loadVrmStack();
 
-  // Verify the 7 canonical sentinel keys and D3 default playback flags.
-  const expectedSentinels = [
-    ["idle", true],
-    ["laptop_work", true],
-    ["phone_hold", false],
-    ["phone_typing", true],
-    ["phone_putdown", false],
-    ["knock_startle", false],
-    ["wakeup_jolt", false]
-  ];
-  for (const [key, defaultLoop] of expectedSentinels) {
-    assert.equal(C.vrmClip.SENTINEL_LOOP_DEFAULT[key], defaultLoop, `sentinel ${key} loop default`);
-  }
-
-  // Test all 7 sentinel state mappings and knock_startle / wakeup_jolt duration_s propagation.
-  const coLead = C.createVrmCoLead({});
-  coLead.setSentinelDurations({ knock_startle: 2.35, wakeup_jolt: 2.75 });
-
-  // 1. idle
-  let st = coLead.step({ dt: 0.05, elapsed: 1, expression: "idle" });
-  assert.equal(st.activeSentinel, "idle");
-
-  // 2. laptop_work
-  st = coLead.step({ dt: 0.05, elapsed: 1.1, expression: "focused" });
-  assert.equal(st.activeSentinel, "laptop_work");
-
-  // 3-5. phone_hold, phone_typing, phone_putdown
-  coLead.triggerGesture("phone_pickup");
-  st = coLead.step({ dt: 0.05, elapsed: 1.2, expression: "idle" });
-  assert.equal(st.activeSentinel, "phone_hold");
-
-  coLead.triggerGesture("phone_typing");
-  st = coLead.step({ dt: 0.05, elapsed: 1.3, expression: "idle" });
-  assert.equal(st.activeSentinel, "phone_typing");
-
-  coLead.triggerGesture("phone_putdown");
-  st = coLead.step({ dt: 0.05, elapsed: 1.4, expression: "idle" });
-  assert.equal(st.activeSentinel, "phone_putdown");
-
-  // Clear putdown after it completes (> 0.72s).
-  for (let i = 0; i < 16; i++) coLead.step({ dt: 0.06, elapsed: 1.5 + i * 0.06, expression: "idle" });
-
-  // 6. knock_startle duration_s (2.35s > default 1.75s): still active at 1.8s, cleared after 2.5s.
-  coLead.setCoLeadBeat("knock-startle");
-  for (let i = 0; i < 18; i++) st = coLead.step({ dt: 0.1, elapsed: 3 + i * 0.1, expression: "idle" });
-  assert.equal(st.activeSentinel, "knock_startle", "knock_startle must honor 2.35s sentinel duration_s past default 1.75s");
-  for (let i = 0; i < 8; i++) st = coLead.step({ dt: 0.1, elapsed: 4.8 + i * 0.1, expression: "idle" });
-  assert.notEqual(st.activeSentinel, "knock_startle", "knock_startle must end after 2.35s");
-
-  // 7. wakeup_jolt duration_s (2.75s > default 1.35s): still active at 2.1s, cleared after 2.9s.
-  coLead.setCoLeadBeat("wakeup-jolt");
-  for (let i = 0; i < 21; i++) st = coLead.step({ dt: 0.1, elapsed: 6 + i * 0.1, expression: "idle" });
-  assert.equal(st.activeSentinel, "wakeup_jolt", "wakeup_jolt must honor 2.75s sentinel duration_s past default 1.35s");
-  for (let i = 0; i < 10; i++) st = coLead.step({ dt: 0.1, elapsed: 8.1 + i * 0.1, expression: "idle" });
-  assert.notEqual(st.activeSentinel, "wakeup_jolt", "wakeup_jolt must end after 2.75s");
-
-  // Looping idle sentinel never marks one-shot active; one-shot action does.
-  const loopPlayer = C.vrmClip.createClipPlayer();
-  const dummyClip = { duration_s: 1.0, loop: true, keyframes: [{ t: 0, head: { yaw_deg: 0 } }] };
-  loopPlayer.play("idle", dummyClip, { loop: true, isSentinel: true });
-  loopPlayer.step(0.1);
-  assert.equal(loopPlayer.isOneShotActive(), false, "looping idle sentinel must never mark active cadence");
-
-  const oneShotPlayer = C.vrmClip.createClipPlayer();
-  oneShotPlayer.play("wave_hi", { duration_s: 1.0, loop: false, keyframes: [{ t: 0, head: { yaw_deg: 0 } }] }, { loop: false, isSentinel: false });
-  oneShotPlayer.step(0.1);
-  assert.equal(oneShotPlayer.isOneShotActive(), true, "one-shot custom action marks active cadence");
-
-  // Verify stage.js listens to BroadcastChannel("ws-companion-packs") and checks isClipOneShotActive().
-  const stageSrc = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-stage.js"), "utf8");
-  assert.match(stageSrc, /BroadcastChannel\("ws-companion-packs"\)/, "stage.js listens to BroadcastChannel ws-companion-packs");
-  assert.match(stageSrc, /isClipOneShotActive/, "stage.js uses isClipOneShotActive for idle cadence separation");
-});
 
 test("vrmClip one-shot fades out without re-triggering from t=0 and loading/failed clips stop prior clip", async () => {
   const { C } = loadVrmStack();

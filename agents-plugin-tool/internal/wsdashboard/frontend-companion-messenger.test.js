@@ -145,7 +145,7 @@ function loadCompanionWithMessenger(globals = {}) {
   });
   // Keep globalThis aliases consistent with browser window.
   context.globalThis = context;
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "messenger-host", "stage-signals", "stage-geometry", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "messenger-host", "stage-signals", "stage-geometry", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, M: context.window.WsCompanionMessenger, context };
@@ -171,62 +171,9 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake glance, 3+ rapid a
     C.vrmDizzyFx.drawActionFx(fakeCtx, { ...viewport, kind });
     assert.ok(fills + strokes + texts > before, `drawActionFx(${kind}) must draw visible vector & badge FX`);
   }
-  co.dispose();
 });
 
-test("Step 4 Phase 1: 3D desk smartphone posture choreography (buzz -> pickup -> typing -> normal putdown & facedown_merong)", () => {
-  const { C } = loadCompanionWithMessenger();
-  const co = C.createVrmCoLead({});
 
-  // Initial desk state.
-  assert.equal(co.getCoLeadState().phonePose, "desk");
-  assert.equal(co.getCoLeadState().phoneFaceDown, false);
-
-  // 1. Incoming user message -> phone_buzz.
-  co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 1, phoneFaceDown: false });
-  let t = 0.05;
-  let out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  assert.equal(out.phonePose, "buzz");
-  assert.equal(out.actionFxKind, "phone-buzz");
-  assert.ok(co.getCoLeadState().phoneScreenGlow > 0.25, "buzzing phone screen must brighten");
-
-  // 2. Companion picks up phone -> phone_active / held posture.
-  co.setPhoneState({ state: "phone_active", posture: "phone", unreadAgent: 0, phoneFaceDown: false });
-  for (let i = 0; i < 16; i++) {
-    t += 0.05;
-    out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  }
-  assert.equal(out.phonePose, "held");
-  assert.equal(out.phoneFaceDown, false);
-  // Phase 2 palm grip: elbow stays tucked at the side while the forearm folds up
-  // and twists so the palm (phone screen) faces the face at upper-chest height.
-  assert.ok(out.boneTargets.leftUpperArm[1] > 0.4, `phone-side upper arm should swing the elbow in (got y=${out.boneTargets.leftUpperArm[1]})`);
-  assert.ok(out.boneTargets.leftLowerArm[1] < -1.6, `phone-side forearm should fold up toward the chest (got y=${out.boneTargets.leftLowerArm[1]})`);
-  assert.ok(out.boneTargets.leftLowerArm[0] > 0.9, `phone-side forearm should twist the palm toward the face (got x=${out.boneTargets.leftLowerArm[0]})`);
-
-  // 3. Normal putdown -> returns smoothly to desk face-up.
-  co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 0, phoneFaceDown: false });
-  for (let i = 0; i < 24; i++) {
-    t += 0.05;
-    out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  }
-  assert.equal(out.phonePose, "desk");
-  assert.equal(out.phoneFaceDown, false);
-
-  // 4. Cheeky facedown_merong putdown persists phoneFaceDown.
-  co.triggerGesture("phone_merong_facedown");
-  t += 0.05;
-  out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  assert.equal(out.mode, "phone-facedown-merong");
-  assert.equal(out.actionFxKind, "phone-facedown-merong");
-  for (let i = 0; i < 40; i++) {
-    t += 0.05;
-    out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  }
-  assert.equal(out.phoneFaceDown, true, "facedown_merong must leave smartphone face-down on desk");
-  assert.equal(out.phonePose, "facedown");
-  co.dispose();
-});
 
 test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread rides the laptop pop and narrow entry", async () => {
   let now = 0, raf = null, rafId = 0;
@@ -254,8 +201,6 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
   railEl.querySelectorAll = sel => sel.includes("#rail-companion-slot") ? [slotEl] : [];
 
   const knockCalls = [];
-  const classify = C.vrmActuators.classifyKnock;
-  C.vrmActuators.classifyKnock = opts => { knockCalls.push(opts); return classify(opts); };
   const knockPosts = [];
   const phoneCalls = [];
   const { C, M } = loadCompanionWithMessenger({
@@ -294,6 +239,9 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
       return { ok: true, json: async () => ({}) };
     }
   });
+  const classify = C.vrmActuators.classifyKnock;
+  C.vrmActuators.classifyKnock = opts => { knockCalls.push(opts); return classify(opts); };
+
 
   C.quickMenu = () => ({ rebuild() {}, measure() {}, place() {}, close() {} });
   C.makeVrmAdapter = () => {
@@ -617,8 +565,6 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
 
   let currentBounds = { x: 90, y: 30, width: 160, height: 200 };
   const knockCalls = [];
-  const classify = C.vrmActuators.classifyKnock;
-  C.vrmActuators.classifyKnock = opts => { knockCalls.push(opts); return classify(opts); };
   const knockFetches = [];
   // The ko table for the body's toggle label; every other key echoes.
   const koT = k => ({ "js.companion.messenger.body_open": "메신저 열기", "js.companion.messenger.body_close": "메신저 닫기" })[k] || k;

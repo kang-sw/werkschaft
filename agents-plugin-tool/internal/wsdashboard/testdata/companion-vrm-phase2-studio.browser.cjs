@@ -160,10 +160,6 @@ async function analyzeMask(analysisPage, withBuf, withoutBuf) {
     };
 
     const settleBeat = async (beat, settleMs = 700) => {
-      await page.evaluate(b => {
-        window.WsCompanion.setVrmHover(null);
-        window.WsCompanion.setCoLeadBeat(b);
-      }, beat);
       const steps = Math.max(3, Math.ceil(settleMs / 120));
       for (let i = 0; i < steps; i++) {
         await page.mouse.move(900 + (i % 3) * 14, 180 + (i % 2) * 10);
@@ -329,38 +325,7 @@ async function analyzeMask(analysisPage, withBuf, withoutBuf) {
           }
         }
 
-        // Held phone: palm grip at the middle rail width (every width with pngDir).
-        for (const pw of pngDir ? WIDTHS : [280]) {
-          await setWidth(pw);
-          const ph = await settleBeat('phone-typing', 1100);
-          const grip = ph.coLead.palmGrip;
-          const pl = `${entry.tag} ${theme} ${pw}px`;
-          check(grip && grip.weight > 0.95, `${pl}: phone must be held (${JSON.stringify(grip)})`);
-          if (fingers >= 9) {
-            checkEq(grip.mode, 'palm', `${pl}: finger rigs grip the phone with the palm frame`);
-            check(grip.screenFacing > 0.2, `${pl}: phone screen must face the avatar (${grip.screenFacing})`);
-          } else {
-            checkEq(grip.mode, 'anchor', `${pl}: finger-less rigs fall back to the knuckle anchor`);
-          }
-          const sp = ph.slotPoints || {};
-          inFrame(sp.phone, `${pl} phone`);
-          inFrame(sp.leftHand, `${pl} held hand`);
-          const clip = (shots || pngDir) ? await anchorClip() : null;
-          const buf = clip ? await page.screenshot({ clip }) : null;
-          if (pngDir) fs.writeFileSync(pngPath(entry.tag, theme, pw, 'phone_hold'), buf);
-          if (pw !== 280) continue;
-          summary[entry.tag][`phone-${theme}`] = { mode: grip.mode, screenFacing: Number((grip.screenFacing || 0).toFixed(3)), phoneUpDot: Number((grip.phoneUpDot || 0).toFixed(3)), phone: sp.phone };
-          if (shots) {
-            phoneShots.push({
-              label: `${entry.tag} ${theme} · held phone (${grip.mode}, facing ${(grip.screenFacing || 0).toFixed(2)})`,
-              buf,
-              maxW: 420
-            });
-          }
-        }
-        await page.evaluate(() => window.WsCompanion.setCoLeadBeat('typing'));
       }
-      await page.evaluate(() => window.WsCompanion.setCoLeadBeat('auto'));
     }
 
     if (shots) {

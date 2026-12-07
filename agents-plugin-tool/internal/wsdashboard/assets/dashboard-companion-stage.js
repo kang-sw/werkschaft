@@ -700,7 +700,7 @@
       const clipOneShot = !!S.rig?.isClipOneShotActive?.();
       const speaking = !!S.rig?.isSpeaking?.();
       const urgent = S.posture.activity === "permission" || S.posture.activity === "error" || S.now < S.alertUntil;
-      const activeNow = clipOneShot || speaking || !!S.rig?.getCoLeadState?.().pendingLaptopSwap ||
+      const activeNow = clipOneShot || speaking || !!S.rig?.getCoLeadState?.()?.pendingLaptopSwap ||
         S.knockFxLayer.children.length > 0;
       if (activeNow) markVrmActivity();
       else if (S.wasVrmSpeaking && !speaking) S.lastVrmActivityAt = performance.now() - VRM_IDLE_AFTER_MS;
@@ -728,7 +728,7 @@
       const rawPlaying = S.runner.tick(S.now, false);
       const playing = C.stateMachine?.isUpdateActive() && rawPlaying?.entry.priority !== 62 ? null : rawPlaying;
       const beats = S.timing.passive;
-      S.dozing = signals.computeDozing(null, false, false, playing);
+      S.dozing = signals.computeDozing(null, false, S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error" && S.now >= S.dozeWakeUntil, playing);
       const passive = S.dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
       const basePlaying = playing?.partial ? S.runner.ruleBeat() : playing;
       let next = basePlaying?.beat || passive;

@@ -168,15 +168,16 @@ async function checkDefault(page, label) {
 }
 
 const RUNTIME_SCRIPT = `
-let yielding = false, received = false;
+let yielding = false, received = false, omitBase = false;
 export function update(dtMs, events, ctx) {
   for (const event of events) {
     if (event.kind === "lead:state_change" && event.payload.phase === "tool") yielding = true;
     if (event.kind === "mail:received") received = true;
+    if (event.kind === "lead:state_change") omitBase = event.payload.phase === "thinking";
     if (event.kind === "lead:state_change" && event.payload.phase === "replying") yielding = false;
   }
   return yielding ? { fallback: true } : {
-    base: { clip: "idle", loop: true, seq: received ? 1 : 100 },
+    ...(omitBase ? {} : { base: { clip: "idle", loop: true, seq: received ? 1 : 100 } }),
     expression: received ? "happy" : "annoyed"
   };
 }
@@ -197,6 +198,20 @@ async function checkRuntimeFallback(page) {
     channel.close();
   }, { packID, etag: saved.etag });
   await waitFace(page, 'annoyed');
+  await page.waitForFunction(() => {
+    const d = window.WsCompanion.debugStage().vrm;
+    return d.activeSentinel === '' && d.layers.some(l => l.id === 'base' && l.key === 'idle' && l.weight > .99);
+  });
+  await signal(page, 'lead:state_change', { phase: 'thinking', inactive: false });
+  await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.activeSentinel === 'idle');
+  const omitted = await page.evaluate(() => window.WsCompanion.debugStage().vrm);
+  assert.ok(omitted.layers.some(l => l.id === 'base' && l.key === 'idle'), 'omitted base selects the idle sentinel clip');
+  for (const field of ['weights', 'mode', 'phoneMode', 'sleepyWeight', 'readingWeight', 'thinkingWeight']) {
+    assert.equal(Object.hasOwn(omitted.coLead, field), false, 'retired co-lead field: ' + field);
+  }
+  await signal(page, 'lead:state_change', { phase: 'replying', inactive: false });
+  await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.activeSentinel === '');
+  console.log('v3 base authority: explicit idle clip and omitted-base static sentinel without co-lead weights');
   await signal(page, 'lead:state_change', { phase: 'tool', inactive: false });
   await waitEngine(page, 'fallback');
   await waitFace(page, 'focused');

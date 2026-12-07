@@ -651,8 +651,6 @@ async function checkNarrowEntry(ctx, label, panels) {
         '(1826)=a body hover pill (ko): the docked body names its toggle', pillPanels);
     }
     // Explicit doze exercises the localized wake cue with the real rig.
-    await ko.page.evaluate(() => window.WsCompanion.setCoLeadBeat('sleepy'));
-    await ko.page.waitForFunction(() => window.WsCompanion.getCoLeadState().activity === 'sleepy');
     n = ko.knocks.length;
     const wakeWord = await ko.page.evaluate(() => {
       document.querySelector('.ws-companion-character').click();

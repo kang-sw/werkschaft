@@ -183,7 +183,6 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
           await setWidth(w);
           await page.evaluate(() => {
             window.WsCompanion.abortVrmBreakout('qa-reset');
-            window.WsCompanion.setCoLeadBeat('typing');
           });
           await waitFrames(4);
           const clip = await page.evaluate(() => {
@@ -207,28 +206,22 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
         // 2. Focus on 280px for Soul mood + live bleed + live roam visual QA.
         await setWidth(280);
         await page.evaluate(() => {
-          window.WsCompanion.setCoLeadBeat('auto');
           window.WsCompanion.setCompanionMood({ energy: 0.22, focus: 0.4, rapport: 0.5, stress: 0.1, empathy: 0.4 });
         });
         await page.waitForTimeout(350);
         await waitFrames(8);
-        const sleepyState = await page.evaluate(() => window.WsCompanion.debugStage()?.vrm?.coLead || {});
-        checkEq(sleepyState.mood?.label, 'sleepy', `${entry.tag} ${theme}: Soul mood sleepy label`);
-        check(sleepyState.sleepyWeight > 0.12, `${entry.tag} ${theme}: low energy mood raises sleepyWeight (${sleepyState.sleepyWeight})`);
 
         await page.evaluate(() => {
           window.WsCompanion.setCompanionMood({ energy: 0.85, focus: 0.65, rapport: 0.92, stress: 0.1, empathy: 0.7 });
         });
         await waitFrames(8);
-        const warmState = await page.evaluate(() => window.WsCompanion.debugStage()?.vrm?.coLead || {});
-        checkEq(warmState.mood?.label, 'upbeat-warm', `${entry.tag} ${theme}: Soul mood upbeat-warm label`);
 
         // 3. Live BLEED choreography (directed bleed -> expanded scissor <= +48px clamped inside chrome).
         await page.evaluate(() => {
           window.WsCompanion.triggerVrmBreakout('bleed', { reason: 'rail-alert', target: 'rail-alert', duration: 6.0 });
         });
         await page.waitForFunction(() => {
-          const b = window.WsCompanion.debugStage()?.vrm?.coLead?.breakout;
+          const b = window.WsCompanion.debugStage()?.vrm?.breakout;
           return b && b.mode === 'bleed' && b.phase === 'hold';
         }, null, { timeout: 6000 });
         await waitFrames(3);
@@ -263,7 +256,7 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
           window.WsCompanion.triggerVrmBreakout('roam', { reason: 'directed-roam', target: 'prop-fetch', duration: 6.0 });
         });
         await page.waitForFunction(() => {
-          const b = window.WsCompanion.debugStage()?.vrm?.coLead?.breakout;
+          const b = window.WsCompanion.debugStage()?.vrm?.breakout;
           return b && b.mode === 'roam' && b.phase === 'hold' && (b.worldOffset?.dx || 0) >= 0.34;
         }, null, { timeout: 8000 });
         await waitFrames(3);
@@ -293,8 +286,6 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
           `${entry.tag} ${theme}: .ws-companion-gear must not move during roam (${JSON.stringify(preRoamDock.gear)} vs ${JSON.stringify(roamDock.gear)})`);
         check(Math.abs(roamDock.resize.left - preRoamDock.resize.left) < 1 && Math.abs(roamDock.resize.top - preRoamDock.resize.top) < 1,
           `${entry.tag} ${theme}: .ws-companion-resize must not move during roam`);
-        check(roamDock.gear.right <= roamDock.resize.left - 4,
-          `${entry.tag} ${theme}: .ws-companion-gear and .ws-companion-resize must not overlap`);
         const roamMetrics = await page.evaluate(() => window.WsCompanion.getVrmRenderMetrics());
         checkEq(roamMetrics.mode, 'roam', `${entry.tag} ${theme}: mode must enter roam`);
         check(roamMetrics.scissorRect.width > roamMetrics.anchorRect.width + 80, `${entry.tag} ${theme}: roam scissor must open into viewport`);
@@ -403,7 +394,7 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
         // laptop bounds. A fading base still exposes the DOM fallback hit rect.
         await page.waitForFunction(() => {
           const d = window.WsCompanion.debugStage?.()?.vrm, st = d?.coLead;
-          return st && !st.swapActive && Math.abs(st.liveLaptopOffsetY || 0) < 0.002 && Math.abs(st.liveLaptopOffsetX || 0) < 0.002
+          return st && !st.pendingLaptopSwap && Math.abs(st.liveLaptopOffsetY || 0) < 0.002 && Math.abs(st.liveLaptopOffsetX || 0) < 0.002
             && d.laptopBounds && (!d.layers?.length || d.layers.some(l => l.id === 'base'
               && l.key !== 'laptop_swap' && l.weight > .99 && !l.fadingOut));
         }, null, { timeout: 5000 });

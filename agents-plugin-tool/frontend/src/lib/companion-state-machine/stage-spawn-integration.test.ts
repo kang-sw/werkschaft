@@ -201,6 +201,6 @@ test("VRM rig supplies the lazy resolver, cached script-base owner, cadence and 
   rig.spawn(rawSpawn, null); assert.equal(rig.pop({ id: "sparkle" }), null);
   rig.clearSpawns("sm"); assert.deepEqual(clears, ["sm"]);
   assert.equal(rig.isClipOneShotActive(), false);
-  animating = true; assert.equal(rig.isClipOneShotActive(), true);
+  animating = true; assert.equal(rig.isClipOneShotActive(), false, "spawn animation alone keeps the idle FPS tier");
   rig.dispose(); assert.equal(disposed, 1); assert.equal(resets, 1);
 });

@@ -213,10 +213,7 @@ test("same-binary daemon restart with new epoch accepts seq=1 for companion-comm
   assert.equal(h.reflex.isPhoneHoldActive(), false);
 });
 
-test("colead PHONE_UNCONFIRMED_GRACE 4s revert is suppressed while C.reflex.isPhoneHoldActive() is true", () => {
-  const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-vrm-colead.js"), "utf8");
-  assert.match(src, /S\.phoneSnapHeld === false && \(S\.phoneMode === "pickup" \|\| S\.phoneMode === "typing"\) && !C\.reflex\?\.isPhoneHoldActive\?\.\(\)/);
-});
+
 
 test("stage quip enforces textContent-only XSS safety, 140-rune clamp, head-relative clamping, and steady-state zero layout reads", () => {
   const quipMod = loadQuip();
