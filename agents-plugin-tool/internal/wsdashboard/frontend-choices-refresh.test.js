@@ -319,6 +319,86 @@ test("New Session invalidates closed cache and live-reloads open modal on accoun
   assert.equal(lpCtx.supChoices.wsStale, true);
 });
 
+test("Tracker and lead choices discard reversed pre-account-change responses", () => {
+  const trackerRequests = [];
+  let trackerRedraws = 0;
+  const tracker = vm.createContext({
+    wsT: k => k,
+    harnessPopoverPlace() {},
+    harnessPopoverDraw() { trackerRedraws++; },
+    tkErrText: (status, value) => value && value.error || String(status),
+    tkFetch(path, options, done) {
+      assert.equal(path, "/support/choices");
+      trackerRequests.push(done);
+    }
+  });
+  vm.runInContext(readAsset("dashboard-tracker-support.js"), tracker);
+  const oldTracker = { harness: "codex", models: [{ id: "old-model" }] };
+  const newTracker = { harness: "codex", models: [{ id: "new-model" }] };
+  const chat = { id: "store", loaded: true, pop: true, selecting: false, conv: null, sel: null };
+  tracker.supChats = { store: chat };
+  tracker.supChoices = { harnesses: [oldTracker] };
+  tracker.supDraw = () => { trackerRedraws++; };
+  tracker.trackerHarnessAdapter(chat).load(() => { trackerRedraws++; });
+  tracker.supAccountChanged();
+  assert.equal(trackerRequests.length, 2);
+  trackerRequests[1](200, { harnesses: [newTracker] });
+  const redrawsAfterNew = trackerRedraws;
+  trackerRequests[0](200, { harnesses: [oldTracker] });
+  assert.deepEqual(tracker.supChoices.harnesses[0].models, [{ id: "new-model" }]);
+  assert.equal(tracker.supChoicesBusy, false);
+  assert.equal(trackerRedraws, redrawsAfterNew, "stale Tracker response does not redraw the picker");
+  tracker.trackerHarnessAdapter(chat).load(() => { trackerRedraws++; });
+  tracker.supAccountChanged();
+  assert.equal(trackerRequests.length, 4);
+  const redrawsBeforeStaleBusy = trackerRedraws;
+  trackerRequests[2](200, { harnesses: [oldTracker] });
+  assert.equal(tracker.supChoicesBusy, true, "stale Tracker response cannot release the replacement request");
+  assert.equal(trackerRedraws, redrawsBeforeStaleBusy);
+  trackerRequests[3](200, { harnesses: [newTracker] });
+  assert.equal(tracker.supChoicesBusy, false);
+
+  const leadRequests = [];
+  let leadDone = 0;
+  let leadRefreshes = 0;
+  let leadAccountChanged = 0;
+  const lead = vm.createContext({
+    mode: "index",
+    root: { hasAttribute: () => false },
+    supChoices: { harnesses: [oldTracker] },
+    supChoicesGen: 0,
+    supAccountChanged() { lead.supChoicesGen++; leadAccountChanged++; },
+    doc: {
+      body: { appendChild() {} },
+      addEventListener(type, fn) { if (type === "ws-account-changed") lead.accountChanged = fn; }
+    },
+    rp: { P: { permSync(on) { if (on) lead.startReplacement(); } } },
+    supHarness: () => null,
+    tkFetch(path, options, done) {
+      assert.equal(path, "/support/choices");
+      leadRequests.push(done);
+    },
+    wsT: k => k,
+    mk: () => ({ appendChild() {}, setAttribute() {}, classList: { toggle() {} }, style: {}, addEventListener() {} }),
+    rpBtn: () => ({ addEventListener() {} }),
+    rpId: () => "id"
+  });
+  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lead);
+  lead.startReplacement = () => lead.leadChoices(() => { leadDone++; }, () => { leadRefreshes++; }, () => true);
+  lead.leadChoices(() => { leadDone++; }, () => { leadRefreshes++; }, () => true);
+  assert.equal(leadRequests.length, 1);
+  lead.accountChanged({});
+  assert.equal(leadAccountChanged, 1);
+  assert.equal(leadRequests.length, 2);
+  leadRequests[1](200, { harnesses: [newTracker] });
+  const leadRefreshesAfterNew = leadRefreshes;
+  const leadDoneAfterNew = leadDone;
+  leadRequests[0](200, { harnesses: [oldTracker] });
+  assert.deepEqual(lead.supChoices.harnesses[0].models, [{ id: "new-model" }]);
+  assert.equal(leadRefreshes, leadRefreshesAfterNew, "stale lead response does not refresh the picker");
+  assert.equal(leadDone, leadDoneAfterNew, "stale lead response does not complete the pending read");
+});
+
 test("Onboarding harness step reloads choices on ws-account-changed and harness-auth completion", async () => {
   const { doc } = createFakeDOM();
   const en = readLocale("en");
