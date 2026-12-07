@@ -114,7 +114,7 @@ test("hidden character receives rail asks without pills or breakout and restores
   const S = {
     characterHidden: true, vrmRailVisible: true, doc: { hidden: false },
     guards: {}, state: { routeKind: "session" }, posture: { activity: "idle" }, now: 0,
-    runner: { cue() {}, fire() {},  }, pairs: { observe: () => false },
+    runner: { fire() {} }, pairs: { observe: () => false },
     rig: { triggerBreakout() { breakouts++; } },
     alertCtrl: {
       show(signal) { shows++; visible = true; current = signal; return true; },
@@ -135,5 +135,5 @@ test("hidden character receives rail asks without pills or breakout and restores
   assert.equal(shows, 1);
   assert.equal(visible, true);
   assert.equal(S.alertUntil, S.now + 9000, "restored alerts retain their bounded lifetime");
-  assert.equal(breakouts, 1);
+  assert.equal(breakouts, 0, "restored alerts leave breakout choreography to the conductor");
 });

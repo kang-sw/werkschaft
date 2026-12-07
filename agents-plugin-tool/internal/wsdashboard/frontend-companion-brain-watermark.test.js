@@ -402,7 +402,7 @@ test("GET activity_seq=0 and SSE seq=0 watermarks reject stale zero and accept a
   assert.equal(h.stateMachine.brain().phase, "idle");
 });
 
-test("SSE ring signals and phone releases are not swallowed when GET activity_seq already consumed the seq", async () => {
+test("SSE ring and conductor input signals survive GET activity_seq watermarks", async () => {
   const h = loadIntegratedRuntime({
     fetchImpl: async url => {
       if (url === "/api/companion/brain") {
@@ -445,7 +445,7 @@ test("SSE ring signals and phone releases are not swallowed when GET activity_se
   assert.equal(h.stateMachine.brain().phase, "waiting_subagent");
   assert.deepEqual(h.otherSignals, [{ kind: "subagent.spawn", token: "subagent.spawn:brain-1:sub-1", rid: "brain-1", source: "brain" }]);
 
-  // Same for brain_work_start phone hold release when GET consumed seq=11.
+  // Brain work input still reaches the conductor when GET consumed seq=11.
   assert.equal(h.stateMachine.reportBrain({
     epoch: "e1",
     replyId: "brain-1",
@@ -454,8 +454,10 @@ test("SSE ring signals and phone releases are not swallowed when GET activity_se
     runningSubagents: 0,
     runningExecJobs: 0
   }), true);
+  const inputs = [];
+  h.stateMachine.reportSignal = (kind, payload) => inputs.push(plain({ kind, payload }));
   h.reflex.onUserSend();
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
+  assert.equal(h.reflex.isPhoneHoldActive(), false);
   assert.equal(h.reflex.onBrainState({
     epoch: "e1",
     kind: "brain_work_start",
@@ -466,7 +468,11 @@ test("SSE ring signals and phone releases are not swallowed when GET activity_se
     runningExecJobs: 0
   }), true);
   assert.equal(h.reflex.isPhoneHoldActive(), false);
-  assert.equal(h.triggered.at(-1), "phone_putdown");
+  assert.deepEqual(inputs, [
+    { kind: "user:message_send", payload: { surface: "companion-messenger" } },
+    { kind: "brain:state", payload: { state: "work_start" } }
+  ]);
+  assert.deepEqual(h.triggered, []);
   assert.equal(h.stateMachine.brain().phase, "working");
 });
 

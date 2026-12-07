@@ -97,7 +97,7 @@ test("every built-in scenario is selected with its beats, id and native priority
       engine.reset();
       const intent = engine.selectClassic(kind, 1000, ctx);
       if (CUE_IDS.has(id)) {
-        assert.equal(intent, null, id + " is rendered by the host cue pass");
+        assert.equal(intent, null, id + " stays in the Studio cue vocabulary");
         assertCue(classicRunner(undefined, {hour: 12}), kind, 1000);
         continue;
       }
@@ -194,7 +194,7 @@ test("step merging and the flat durationMs override follow the runner", () => {
   assert.equal((createBuiltinEngine(merged).selectClassic("subagent.spawn", 0, ctx)!.steps![0]!.prop as { id: string }).id, "drone");
 });
 
-test("guards the DTO cannot judge defer to the classic runner", () => {
+test("standalone engine rejects guards missing from the DTO", () => {
   const engine = createBuiltinEngine(mergeScenarioTable(TABLE, {
     home_only: { on: "session.replying", priority: 30, when: { routeKind: "home" }, durationMs: 400, pose: "stand" },
     sit_only: { on: "session.thinking", priority: 30, when: { pose: "perched" }, durationMs: 400, pose: "stand" },

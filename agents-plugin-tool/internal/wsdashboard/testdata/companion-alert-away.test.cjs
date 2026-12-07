@@ -208,7 +208,7 @@ test("rail ask.open winners carry the source session title and reason", () => {
   assert.equal(done, null);
 });
 
-test("a sustained permission wait is calm and the ask.open startle stays brief", () => {
+test("permission vocabulary has no passive face and its directed startle stays brief", () => {
   const { C } = companion();
   const passive = C.timing().passive.permission;
   assert.equal(passive.expression, undefined);
@@ -222,9 +222,10 @@ test("a sustained permission wait is calm and the ask.open startle stays brief",
   assert.ok(attention.durationMs >= 2200 && attention.durationMs <= 2800, "startle " + attention.durationMs + "ms");
 
   const runner = C.scenarioRunner();
-  runner.fire("ask.open", 0, { routeKind: "session", pose: "stand", idleMs: 0 }, { source: "rail", rid: "bg" });
+  const command = C.directedCommand({ scenario: "attention_point", ttl_ms: attention.durationMs }, null, runner);
+  runner.direct(command.beats, 0, command.ttl, command.id);
   assert.equal(runner.tick(100).beat.expression, undefined);
-  assert.equal(runner.tick(attention.durationMs + 1), null, "the startle ends and the passive posture takes over");
+  assert.equal(runner.tick(attention.durationMs + 1), null, "the directed startle expires");
 });
 
 function fakeFocusEnv(opts = {}) {
