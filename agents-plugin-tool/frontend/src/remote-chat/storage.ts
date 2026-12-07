@@ -13,6 +13,7 @@ export interface EventPatch {
 }
 
 export interface RemoteChatStore {
+  updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined>;
   listForwardDeliveries(): Promise<ForwardDelivery[]>;
   putForwardDelivery(delivery: ForwardDelivery): Promise<void>;
   deleteForwardDelivery(id: string): Promise<void>;
@@ -52,6 +53,15 @@ function chronological(a: ChatMessage, b: ChatMessage): number {
 }
 
 export class MemoryStore implements RemoteChatStore {
+  async updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined> {
+    const room = structuredClone(this.conversations.get(id));
+    const patch = room && build(room);
+    if (!patch) return undefined;
+    if (patch.conversation) this.conversations.set(id, structuredClone(patch.conversation));
+    if (patch.message) this.messages.set(patch.message.event_id, structuredClone(patch.message));
+    for (const row of patch.forward_deliveries ?? []) this.deliveries.set(row.id, structuredClone(row));
+    return patch;
+  }
   private deliveries = new Map<string, ForwardDelivery>();
   async listForwardDeliveries(): Promise<ForwardDelivery[]> { return structuredClone([...this.deliveries.values()]); }
   async putForwardDelivery(delivery: ForwardDelivery): Promise<void> { this.deliveries.set(delivery.id, structuredClone(delivery)); }
@@ -157,6 +167,28 @@ export class IndexedDBStore implements RemoteChatStore {
     });
   }
 
+  // Claim pending source IDs and increment HOP in the same serialized transaction.
+  // No Web Locks dependency: this also arbitrates separate tabs on older browsers.
+  async updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined> {
+    const db = await this.database;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(["conversations", "messages", "vapid"], "readwrite");
+      let patch: EventPatch | undefined;
+      const rooms = tx.objectStore("conversations");
+      const request = rooms.get(id);
+      request.onsuccess = () => {
+        if (!request.result) return;
+        patch = build(request.result);
+        if (!patch) return;
+        if (patch.conversation) rooms.put(patch.conversation);
+        if (patch.message) tx.objectStore("messages").put(patch.message);
+        for (const delivery of patch.forward_deliveries ?? []) tx.objectStore("vapid").put({ id: "forward:" + delivery.id, delivery });
+      };
+      tx.oncomplete = () => resolve(patch);
+      tx.onabort = () => reject(tx.error ?? new Error("Forward claim aborted"));
+      tx.onerror = () => reject(tx.error);
+    });
+  }
   async listForwardDeliveries(): Promise<ForwardDelivery[]> {
     const rows = await this.read<Array<{ id: string; delivery?: ForwardDelivery }>>("vapid", s => s.getAll());
     return rows.flatMap(row => row.id.startsWith("forward:") && row.delivery ? [row.delivery] : []);

@@ -1,21 +1,23 @@
-import { forwardDeliveries, forwardDeliveryId, messageEnvelope, retryForwardDeliveries, sanitizeAttribution, setUnlimitedForwarding, setAutoFlushPreference } from "./forwarding.ts";
-export { sanitizeAttribution } from "./forwarding.ts";
-import { validHostColor } from "./host-colors.ts";
-import type { HostColors } from "./host-colors.ts";
-import { AccountService } from "./account-service.ts";
 import { connectAccountHost } from "./account-runtime.ts";
-import { parseMeshNotice } from "./mesh-notice.ts";
-import type { MeshNotice } from "./mesh-notice.ts";
+import { AccountService } from "./account-service.ts";
 import type { AccountStore } from "./account-storage.ts";
 import type { AdapterEvent, HostAdapter } from "./adapters.ts";
 import { ensureDeviceVapidKey, syncRemotePushSubscription, unsubscribeRemotePush } from "./broker-push.ts";
 import { mergeTurnStatusContact } from "./broker-turn.ts";
+import { claimForwardWave } from "./forwarding-claim.ts";
+import { forwardDeliveryId, messageEnvelope, retryForwardDeliveries, sanitizeAttribution, setUnlimitedForwarding, setAutoFlushPreference } from "./forwarding.ts";
+import { validHostColor } from "./host-colors.ts";
+import type { HostColors } from "./host-colors.ts";
+import { parseMeshNotice } from "./mesh-notice.ts";
+import type { MeshNotice } from "./mesh-notice.ts";
 import { contactKey } from "./storage.ts";
 import type { RemoteChatStore } from "./storage.ts";
 import type {
   ChatMessage, ContactSession, ConversationRecord, DragPayload, HostRecord, MemberReceipt, MemberRef,
   MessageEnvelope, ReceiptEnvelope, SessionDirectoryEntry, VapidKeyRecord,
 } from "./types.ts";
+
+export { sanitizeAttribution } from "./forwarding.ts";
 
 export interface BrokerClock {
   now(): number;
@@ -595,30 +597,14 @@ export class RemoteChatBroker {
     this.clearWaveTimers(wave);
     const room = this.room(convId);
     if (room.muted || room.hop_paused || room.forwarding_stopped || this.forwardingStops.has(room.conv_id)) return;
-    if (!room.hop_unlimited && room.hop_count >= room.hop_budget) { room.hop_paused = true; await this.saveRoom(room); return; }
     const events = new Set(wave.eventIds);
     const replies = (await this.store.listMessages(convId)).filter((m) => events.has(m.event_id) && m.role === "agent");
-    // Unknown recipients stay queued for their fresh directory; ready peers proceed.
-    const recipients = room.members.filter(m => this.forwardingEligibility(room, m) !== false).filter((member) => replies.some((m) => m.host_id !== member.host_id || m.session_reply_id !== member.session_reply_id));
-    if (recipients.length === 0) {
-      room.pending_flush_event_ids = room.pending_flush_event_ids.filter(id => !events.has(id));
-      room.forward_pending_event_ids = room.forward_pending_event_ids?.filter(id => !events.has(id));
-      this.waves.delete(convId);
-      await this.saveRoom(room);
-      return;
-    }
-    const ts = this.stamp();
-    const message: ChatMessage = { event_id: this.newId(), conv_id: convId, role: "forward", text: "", ts, updated_at: ts,
-      forwarded_event_ids: replies.map((r) => r.event_id), receipts: recipients.map((m) => ({ ...m, status: "queued", updated_at: ts })) };
-    const deliveries = forwardDeliveries(room, message, replies, recipients, m => this.memberLabel(m));
-    room.hop_count++;
-    room.hop_paused = !room.hop_unlimited && room.hop_count >= room.hop_budget;
-    room.pending_flush_event_ids = room.pending_flush_event_ids.filter((id) => !events.has(id));
-    room.forward_pending_event_ids = room.forward_pending_event_ids?.filter(id => !events.has(id));
-    room.updated_at = ts;
-    await this.store.commitEvent(message.event_id, { message, conversation: room, forward_deliveries: deliveries });
-    this.conversations.set(convId, room);
+    const patch = await claimForwardWave(this.store, convId, replies, this.stamp(), () => this.newId(),
+      (room, member) => this.forwardingEligibility(room, member) !== false, m => this.memberLabel(m));
     this.waves.delete(convId);
+    if (!patch?.conversation) return;
+    Object.assign(room, patch.conversation);
+    this.conversations.set(convId, room);
     this.emit({ type: "conversation", conversation: room });
     await this.retryForwardingNow();
   }

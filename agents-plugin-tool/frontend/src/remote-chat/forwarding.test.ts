@@ -116,6 +116,7 @@ test("unlimited replay auto-flush is scoped; normal rooms keep their confirmatio
   await f.remote.emit({ v: 1, type: "reply", event_id: "normal-replay", conv_id: normal.conv_id, session_reply_id: "c", handle: "", text: "normal", ts: "", fromFlush: true });
   await f.clock.advance(2000, f.broker); assert.equal(f.local.messages().length, 0);
   await f.remote.emit({ type: "flush_complete", headSeq: 2 }); await f.clock.advance(1500, f.broker);
+  assert.ok(f.local.messages().length > 0);
   assert.ok(f.local.messages().every(m => m.conv_id === f.room.conv_id));
   assert.deepEqual(f.broker.getConversation(normal.conv_id)!.pending_flush_event_ids, ["normal-replay"]);
   assert.equal(f.broker.getConversation(normal.conv_id)!.auto_flush, false);
