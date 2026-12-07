@@ -2292,6 +2292,12 @@ function restoreGL(gl, s) {
   gl.depthFunc(s.depthFunc);
   SAVE_CAPS.forEach((c, i) => s.caps[i] ? gl.enable(gl[c]) : gl.disable(gl[c]));
 }
+function dropDeletedTextureBindings(s, deleted) {
+  for (const pair of s.tex) {
+    if (pair[0] && deleted.has(pair[0])) pair[0] = null;
+    if (pair[1] && deleted.has(pair[1])) pair[1] = null;
+  }
+}
 
 // src/scenery/sky-profile.ts
 var DEG3 = Math.PI / 180;
@@ -3960,9 +3966,11 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     if (next.tier === profile.tier) return;
     if (res && !contextDirty && !gl.isContextLost()) {
       const saved = saveGL(gl);
+      const doomed = new Set(res.targets.map((t) => t.tex));
       try {
         gl.activeTexture(gl.TEXTURE0);
         reallocateUnitTargets(gl, res, next);
+        dropDeletedTextureBindings(saved, doomed);
       } finally {
         restoreGL(gl, saved);
       }

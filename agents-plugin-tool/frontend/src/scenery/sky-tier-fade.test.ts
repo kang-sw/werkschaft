@@ -90,6 +90,39 @@ test('tier switches replace only A/B/S, retain noise/programs, and release each 
   rail.dispose();
 });
 
+test('setTier never rebinds deleted sky textures and keeps unrelated bindings', () => {
+  const {gl, calls} = fakeGL({trackTextures: true});
+  const sky = createSkyBase(gl, {morphTickMode: 'off'});
+  sky.stepBake(0, 0);
+  const skyTargets = calls.filter(c => c.name === 'texStorage2D').map(c => c.texture!);
+  assert.ok(skyTargets.length >= 2);
+  const external = gl.createTexture()!;
+  // A host that just drew the sky leaves its textures bound on units 0/1;
+  // the unrelated texture stands in for any external binding on those units.
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, skyTargets[0]!);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, skyTargets[1]!);
+  gl.bindTexture(gl.TEXTURE_3D, external);
+  assert.equal(gl.getError(), gl.NO_ERROR);
+  calls.length = 0;
+  sky.setTier(2);
+  assert.equal(sky.getProfile().tier, 2);
+  const deleted = new Set(calls.filter(c => c.name === 'deleteTexture').map(c => c.args[0] as WebGLTexture));
+  assert.ok(deleted.has(skyTargets[0]!) && deleted.has(skyTargets[1]!));
+  // No deleted texture is rebound, and no error is left behind for the next
+  // getError() reader (a shader pack upload) to misread as its own failure.
+  assert.deepEqual(calls.filter(c => c.name === 'bindTexture' && deleted.has(c.args[1] as WebGLTexture)), []);
+  assert.equal(gl.getError(), gl.NO_ERROR);
+  // The deleted sky bindings were nulled, the unrelated binding survived.
+  gl.activeTexture(gl.TEXTURE0);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), null);
+  gl.activeTexture(gl.TEXTURE1);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), null);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_3D), external);
+  sky.dispose();
+});
+
 test('sync and async tier-2 cold starts allocate once and warm up with baseline LOD before LINEAR upscale', async () => {
   for (const create of [createSkyBase, createSkyBaseAsync]) {
     const {gl, calls} = fakeGL();
