@@ -229,6 +229,7 @@ function buildBootstrapScript(savedCards) {
     'dashboard-board-mount.js',
     'dashboard-board-export.js',
     'dashboard-board-staging.js',
+    'dashboard-board-sheetkeep.js',
   ].map(f => readAsset(WSD, f)).join('');
   const convoJs = readAsset(WSD, 'dashboard-conv-navigation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker-palette.js');
@@ -239,7 +240,7 @@ function buildBootstrapScript(savedCards) {
   assert.ok(boardItemMatch, 'production boardItem found');
   assert.ok(applySentMatch, 'production applySent found');
   const answerFns = readAsset(WSD, 'dashboard.js').match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
-  const streamBundle = ['', '-navigation', '-range', '-view', '-panels', '-events'].map(s => readAsset(WSW, `stream${s}.js`)).join('\n');
+  const streamBundle = readAssetSource('wswhiteboard', 'stream.js');
 
   return [
     readAsset(WSW, 'board-popup-composer.js'),
@@ -249,6 +250,7 @@ function buildBootstrapScript(savedCards) {
     overviewJs,
     streamBundle,
     `(function () {
+      function onSessionReset() {}
       var doc = document, root = doc.documentElement, rid = "t0512", mode = "live", live = true, worktree = "", layoutMode = "", framed = false, shell = false;
       var shHidden = false, sseOn = true, cchips = null, ctext = null, mpend = null, tkApi = null, slash = null, railGate = null;
       var filesSheet = null, filesTab = null, fpane = null, chead = null, convo = $("convo"), grid = $("grid");

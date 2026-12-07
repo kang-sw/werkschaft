@@ -157,12 +157,15 @@ async function checkMentionRelease(browser) {
     const select = card => card.evaluate(el => window.WsBoardAnchor.select(el, { smooth: false }));
     const frame = source.frameLocator('.tdoc iframe.doc-frame');
     await select(source);
-    await frame.getByText('Topic body text').evaluate(() => {
-      const docKey = document.querySelector('meta[name="wb-doc-key"]').content;
-      parent.postMessage({ wbDoc: 'sel', docKey, text: 'Topic body text', x: 30, y: 30 }, '*');
+    await frame.getByText('Topic body text').evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
     });
-    const popover = page.locator('[data-wbmention-pop]');
-    const note = popover.getByRole('textbox');
+    await page.locator('.wbsel-chip').waitFor({ state: 'visible' });
+    await page.locator('[data-wbsel-memo]').dispatchEvent('click');
+    const popover = page.locator('.bpc-pop');
+    const note = popover.locator('.wsc-editor, textarea:visible').first();
     await note.focus();
     assert.equal(await note.evaluate(el => el === document.activeElement), true, 'the visible composer editor takes focus');
     await select(far);

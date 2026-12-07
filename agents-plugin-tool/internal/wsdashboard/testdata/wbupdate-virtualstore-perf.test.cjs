@@ -9,7 +9,7 @@ const boardSrc = [
   'dashboard-board.js',
   'dashboard-board-mount.js',
   'dashboard-board-export.js',
-  'dashboard-board-staging.js',
+  'dashboard-board-staging.js', 'dashboard-board-sheetkeep.js',
 ].map(f => readAssetSource('wsdashboard', f)).join('');
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const deliverySrc = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');

@@ -54,6 +54,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-board-mount.js",
 	"dashboard-board-export.js",
 	"dashboard-board-staging.js",
+	"dashboard-board-sheetkeep.js",
 	"dashboard-board-virtual.js",
 	"dashboard-board-stub.js",
 	"dashboard-board-gesture.js",

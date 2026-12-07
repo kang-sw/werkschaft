@@ -110,6 +110,20 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    // Sandbox documents cannot be inspected from their parent. Sample their
+    // rendered focused SVG each animation frame and identify the sender by its
+    // WindowProxy in the parent; staged and ordinary source frames are ignored.
+    await context.addInitScript(() => {
+      if (window === window.top) return;
+      function sample() {
+        const focused = document.querySelector('.wsv-focused-diagram');
+        const svg = focused && focused.querySelector('svg');
+        const r = svg && svg.getBoundingClientRect();
+        parent.postMessage({ modalPaintSample: true, rendered: !!r && r.width > 0 && r.height > 0 }, '*');
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
@@ -118,7 +132,8 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     await page.goto(base + '/s/wbfull');
     await page.waitForSelector('details.entry-panel#p1 iframe.doc-frame');
 
-    let frame = await (await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle()).contentFrame();
+    const originalFrame = await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle();
+    let frame = await originalFrame.contentFrame();
     await frame.waitForFunction(() => document.querySelectorAll('.wsv-mmd-svg svg').length === 2);
 
     await assertMermaidArticleState(frame, 'before-max', { expectMax: false, minWidth: 400 });
@@ -136,22 +151,54 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
 
     await frame.locator('[data-cam="zoom"]').first().click();
     await page.locator('.wsv-fullscreen').waitFor();
+    await page.locator('.wsv-fullscreen-frame:not([data-wsv-staged])').contentFrame().locator('.wsv-focused-diagram').waitFor();
+    await page.evaluate(() => {
+      window.modalSamples = [];
+      window.sampleModal = true;
+      window.modalPaintSamples = [];
+      window.addEventListener('message', e => {
+        if (!window.sampleModal || !e.data?.modalPaintSample) return;
+        const f = document.querySelector('.wsv-fullscreen-frame:not([data-wsv-staged])');
+        if (f && e.source === f.contentWindow) window.modalPaintSamples.push(e.data.rendered);
+      });
+      window.beforeModalFrame = document.querySelector('.wsv-fullscreen-frame');
+      function sample() {
+        if (!window.sampleModal) return;
+        const f = document.querySelector('.wsv-fullscreen-frame:not([data-wsv-staged])');
+        const r = f && f.getBoundingClientRect();
+        window.modalSamples.push(document.querySelectorAll('.wsv-fullscreen-frame:not([data-wsv-staged])').length === 1 && !!r && r.width > 0 && r.height > 0);
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
     // A live board update replaces the fullscreen panel without waiting for
     // the update pill and keeps the Mermaid frame in its maximized size.
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
     await page.waitForFunction(() => document.querySelector('details.entry-panel#p1[data-max]'));
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').waitFor({ state: 'attached' });
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').waitFor({ state: 'visible' });
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').filter({ hasText: 'Updated panel marker stays live.' }).waitFor({ state: 'attached' });
-    await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
+    await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 && document.querySelector('#p1[data-max] iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e2');
     const updatedFrame = await (await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle()).contentFrame();
-    await page.locator('.wsv-fullscreen-frame').contentFrame().locator('.wsv-focused-diagram').waitFor();
+    await page.waitForFunction(() => {
+      const f = document.querySelector('.wsv-fullscreen-frame:not([data-wsv-staged])');
+      return f && f !== window.beforeModalFrame && f.srcdoc.includes('A[Updated]') &&
+        document.querySelectorAll('.wsv-fullscreen-frame').length === 1;
+    });
+    await page.locator('.wsv-fullscreen-frame:not([data-wsv-staged])').contentFrame().locator('.wsv-focused-diagram .wsv-mmd-svg svg').first().waitFor();
+    assert(await page.evaluate(() => {
+      window.sampleModal = false;
+      return window.modalSamples.length > 0 && window.modalSamples.every(Boolean) &&
+        window.modalPaintSamples.length > 0 && window.modalPaintSamples.every(Boolean);
+    }), 'every animation frame retains a visible modal box and rendered focused diagram');
+    assert.equal(await page.evaluate(() => window.beforeModalFrame.isConnected), false, 'promoted document removes the original modal iframe');
+    console.log('diagram modal: live update retains painted focused diagram through promotion');
     await page.locator('.wsv-fullscreen-close').click();
-    // The old source survives as history and must receive diagram-closed.
-    assert.equal(await frame.frameElement().then(el => el.evaluate(f => f.isConnected)), true);
-    await frame.locator('[data-cam="zoom"]').first().evaluate(btn => btn.click());
+    // The old document remains available through the history row's own frame.
+    assert.equal(await originalFrame.evaluate(f => f.isConnected), false, 'the superseded iframe is removed on reveal');
+    const history = page.locator('details[data-key="entry:e1:history"]');
+    await history.evaluate(d => { d.open = true; d.dispatchEvent(new Event('toggle', { bubbles: true })); });
+    const historyFrame = history.frameLocator('iframe:not(.doc-frame-next)');
+    await historyFrame.locator('[data-cam="zoom"]').first().evaluate(btn => btn.click());
     await page.locator('.wsv-fullscreen').waitFor();
-    await page.locator('.wsv-fullscreen-frame').contentFrame().getByText('Start', { exact: true }).first().waitFor();
+    await page.locator('.wsv-fullscreen-frame:not([data-wsv-staged])').contentFrame().getByText('Start', { exact: true }).first().waitFor();
     await page.locator('.wsv-fullscreen-close').click();
     frame = updatedFrame;
     await updatedFrame.waitForFunction(() => document.documentElement.hasAttribute('data-wb-max'));
@@ -192,9 +239,7 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     assert.equal(popupBefore.mentions.length, 1);
     assert.equal(popupBefore.focused, true);
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').filter({hasText:'Updated panel marker stays live again.'}).waitFor({ state: 'attached' });
-    await page.waitForFunction(() => !document.querySelector('.doc-frame-next'));
-    await page.waitForFunction(() => document.querySelector('details.entry-panel#p1')?.dataset.key === 'entry:e3');
+    await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 && document.querySelector('#p1[data-max] iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e3');
     const popupAfter = await page.evaluate(() => {
       const p = window.BoardPopupComposer.shared(), h = p.getEditorHandle(), e = p.getEditorElement();
       return { open: p.isOpen(), text: p.getValue(), mentions: h.getMentions(), focused: e === document.activeElement || e.contains(document.activeElement), max: !!document.querySelector('details.entry-panel#p1[data-max]') };
@@ -207,10 +252,10 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
     await frame.locator('[data-cam="zoom"]').first().click();
     await page.locator('.wsv-fullscreen').waitFor();
     assert.equal(await page.evaluate(() => fetch('/s/wbfull/update', { method: 'POST' }).then(r => r.status)), 204);
-    await page.frameLocator('details.entry-panel#p1 iframe.doc-frame').locator('body').filter({ hasText: 'Updated panel marker stays live again.' }).waitFor({state:'attached'});
+    await page.waitForFunction(() => document.querySelectorAll('#p1 iframe').length === 1 && document.querySelector('#p1[data-max] iframe:not(.doc-frame-next)')?.dataset.docKey === 'entry:e4');
     await page.locator('.wsv-fullscreen').waitFor();
-    await page.locator('.wsv-fullscreen-frame').contentFrame().locator('.wsv-focused-diagram').waitFor();
-    await page.locator('.wsv-fullscreen-frame').contentFrame().getByText('RefreshedDiagram', {exact:true}).waitFor();
+    await page.locator('.wsv-fullscreen-frame:not([data-wsv-staged])').contentFrame().locator('.wsv-focused-diagram').waitFor();
+    await page.locator('.wsv-fullscreen-frame:not([data-wsv-staged])').contentFrame().getByText('RefreshedDiagram', {exact:true}).waitFor();
     await page.locator('.wsv-fullscreen-close').click();
     frame = await (await page.locator('details.entry-panel#p1 iframe.doc-frame').elementHandle()).contentFrame();
 
@@ -245,6 +290,55 @@ async function assertMermaidArticleState(frame, label, { expectMax, minWidth, ma
       await page.evaluate(action => fetch('/s/wbfull/update?action=' + action, { method: 'POST' }), action);
       await page.waitForFunction(() => !!document.querySelector('details.entry-panel[data-max]'));
     }
+    const source = page.locator('#p1 iframe.doc-frame:not(.doc-frame-next)');
+    await source.contentFrame().locator('[data-cam="zoom"]').first().evaluate(b => b.click());
+    await page.locator('.wsv-fullscreen-frame:not([data-wsv-staged])').contentFrame().locator('.wsv-focused-diagram').waitFor();
+    // Admit the second source only after the first staged frame is connected,
+    // in the mutation delivery before any paint or ready message can reveal it.
+    await source.evaluate(f => {
+      const original = f.srcdoc, key = f.dataset.docKey;
+      const replace = label => {
+        const n = f.cloneNode(false);
+        n.dataset.docKey = label;
+        n.srcdoc = original.replaceAll(key, label).replaceAll('Entry node', label);
+        f.replaceWith(n);
+        f = n;
+      };
+      const observer = new MutationObserver(() => {
+        const staged = document.querySelector('[data-wsv-staged]');
+        if (!staged) return;
+        observer.disconnect();
+        window.supersededModalFrame = staged;
+        window.retainedModalFrame = document.querySelector('.wsv-fullscreen-frame:not([data-wsv-staged])');
+        replace('LatestDiagram');
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      replace('IntermediateDiagram');
+    });
+    await page.locator('.wsv-fullscreen-frame:not([data-wsv-staged])').contentFrame().getByText('LatestDiagram', { exact: true }).first().waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.wsv-fullscreen-frame').length === 1);
+    assert(await page.evaluate(() => window.supersededModalFrame &&
+      !window.supersededModalFrame.isConnected && !window.retainedModalFrame.isConnected &&
+      document.querySelector('.wsv-fullscreen-frame').srcdoc.includes('LatestDiagram')),
+    'in-flight first stage discarded; only latest document promoted');
+    console.log('diagram modal: in-flight supersession settles to exactly one latest frame');
+    await source.evaluate(f => {
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('[data-wsv-staged]')) return;
+        observer.disconnect();
+        window.closingModalStage = document.querySelector('[data-wsv-staged]');
+        document.querySelector('.wsv-fullscreen-close').click();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      const n = f.cloneNode(false);
+      n.dataset.docKey = 'ClosingDiagram';
+      n.srcdoc = f.srcdoc.replaceAll(f.dataset.docKey, 'ClosingDiagram');
+      f.replaceWith(n);
+    });
+    await page.waitForFunction(() => !document.querySelector('.wsv-fullscreen-frame'));
+    assert(await page.evaluate(() => window.closingModalStage && !window.closingModalStage.isConnected),
+      'closing during stage discards the pending iframe');
+    console.log('diagram modal: close mid-stage leaves no frame');
     await page.evaluate(() => fetch('/s/wbfull/update?action=remove', { method: 'POST' }));
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max'));
     assert.deepEqual(errors, [], 'unexpected console/page errors: ' + JSON.stringify(errors));

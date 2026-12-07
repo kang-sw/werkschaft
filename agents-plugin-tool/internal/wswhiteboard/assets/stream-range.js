@@ -288,6 +288,8 @@
     }
     list.forEach(function (row) {
       if (refused || !row.matches('.timeline-row')) return;
+      var held = heldCopy(row, h);
+      if (held) { arriveRow(row, held); return; }
       var key = row.getAttribute('data-row') || '';
       var ids = Array.from(row.querySelectorAll('.wb-entry[data-entry]')).map(function (e) { return e.getAttribute('data-entry'); });
       if (!ids.length) {

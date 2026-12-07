@@ -246,6 +246,7 @@ function buildBootstrapScript(opts = {}) {
     'dashboard-board-mount.js',
     'dashboard-board-export.js',
     'dashboard-board-staging.js',
+    'dashboard-board-sheetkeep.js',
   ].map(f => readAsset(WSD, f)).join('');
 
   const answerFns = readAsset(WSD, 'dashboard.js').match(/\n  function pickKey[\s\S]*?\n  \/\/ A board swap waits while the user is typing/)[0];
