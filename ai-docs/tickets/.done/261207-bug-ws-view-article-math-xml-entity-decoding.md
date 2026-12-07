@@ -1,5 +1,6 @@
 ---
 title: "ws:view v:article 수식 내 XML 이스케이프(&lt;/&gt;/&amp;) 이중 이스케이프 및 KaTeX 렌더링 오류 수정"
+completed: 2026-12-07
 ---
 
 # Fix XML entity double-escaping in ws:view v:article LaTeX math
@@ -43,3 +44,8 @@ Extend `v:article` XML entity decoding to cover `$...$` and `$$...$$` math spans
 3. `agents-plugin-tool/internal/wsdoc/conventions/ws-view.md`: Update lines 28–29 to document that `$...$` / `$$...$$` math spans inside `<v:article>` share the same single-pass `&lt;` / `&gt;` / `&quot;` / `&amp;` decoding rule as code spans and fenced code blocks.
 
 **Verification:** Run targeted Go tests on `w5090` for `./internal/wswhiteboard/...` and `./internal/wsdoc/...` and confirm all tests pass.
+
+
+## Resolution (2026-12-07)
+
+Merged into develop (d4842f3185194facd89b917fad9834f8b1d872c3) with single-pass XML entity decoding in v:article math spans, hardened independent escaped/raw/multiline/non-view regression tests, ws-view.md convention update, and clean code-review-lite (a531c0e6-01-findings.md).
