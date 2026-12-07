@@ -492,7 +492,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-07T00:28:40Z"
+        "touched_at": "2026-12-07T00:31:21Z",
+        "impl": {
+          "branch": "impl/develop/dude-gooey-aged"
+        }
       }
     },
     "261206-feat-companion-body-asset-director-and-pop-command": {
