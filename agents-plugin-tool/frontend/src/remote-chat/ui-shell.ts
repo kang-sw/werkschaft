@@ -124,7 +124,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     button(doc, t("PC 추가"), () => modals.pair(), "rc-primary"),
     button(doc, t("주소록"), () => openTab("addressbook")));
   listPane.append(drop, list.element, listEmpty);
-  const directory = createDirectory(doc, layout, t, (contact) => run(async () => { const room = await broker.openOrCreateDM(contact); select(room.conv_id, true); }));
+  const directory = createDirectory(doc, layout, t, (contact) => run(async () => { const room = await broker.openOrCreateDM(contact); select(room.conv_id, true); }), { get: () => broker.getHostColors(), save: (id, color) => run(() => broker.setHostColor(id, color)) });
   const serveDot = el(doc, "span", "rc-serve-dot"); serveDot.hidden = true;
   const serve = capabilities.serve ? createServe(root, resolvedOptions, t, run, (status) => { serveDot.hidden = status.connection_state !== "connected"; }) : undefined;
   const settings = el(doc, "div", "rc-settings");
@@ -260,7 +260,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     const previousSelection = selected;
     if (selected && !rooms.some((c) => c.conv_id === selected)) { selected = undefined; shell.dataset.pane = "list"; }
     if (!selected && layout === "tablet") selected = rooms[0]?.conv_id;
-    const data = { contacts: broker.listContacts(), hosts: broker.listHosts() };
+    const data = { contacts: broker.listContacts(), hosts: broker.listHosts(), colors: broker.getHostColors() };
     const previews = new Map<string, string>(); const timeline: ChatMessage[] = [];
     for (const message of [...messages.values()].sort((a, b) => a.ts.localeCompare(b.ts) || a.event_id.localeCompare(b.event_id))) {
       if (message.role === "forward") continue;

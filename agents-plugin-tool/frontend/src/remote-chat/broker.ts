@@ -1,3 +1,5 @@
+import { validHostColor } from "./host-colors.ts";
+import type { HostColors } from "./host-colors.ts";
 import { AccountService } from "./account-service.ts";
 import { connectAccountHost } from "./account-runtime.ts";
 import { parseMeshNotice } from "./mesh-notice.ts";
@@ -76,6 +78,7 @@ export class RemoteChatBroker {
   private maxWaitMs: number;
   private maxHops: number;
   private newId: () => string;
+  private colors: HostColors = {};
   private hosts = new Map<string, HostRecord>();
   private contacts = new Map<string, ContactSession>();
   private conversations = new Map<string, ConversationRecord>();
@@ -102,9 +105,10 @@ export class RemoteChatBroker {
   }
 
   private async restore(clearLocalContacts = false): Promise<void> {
-    const [hosts, contacts, conversations] = await Promise.all([
-      this.store.listHosts(), this.store.listContacts(), this.store.listConversations(),
+    const [hosts, contacts, conversations, colors] = await Promise.all([
+      this.store.listHosts(), this.store.listContacts(), this.store.listConversations(), this.store.getHostColors(),
     ]);
+    this.colors = colors;
     this.hosts.clear();
     this.contacts.clear();
     this.conversations.clear();
@@ -175,6 +179,18 @@ export class RemoteChatBroker {
     for (const adapter of this.adapters.values()) adapter.disconnect();
     this.unsubscribe.clear();
     this.observers.clear();
+  }
+
+  getHostColors(): HostColors { return structuredClone(this.colors); }
+  setHostColor(hostId: string, color?: string): Promise<void> {
+    return this.enqueue(async () => {
+      if (color !== undefined && !validHostColor(color)) throw new Error("Invalid host color");
+      const colors = { ...this.colors };
+      if (color === undefined) delete colors[hostId];
+      else Object.defineProperty(colors, hostId, { value: color, enumerable: true, writable: true, configurable: true });
+      await this.store.putHostColors(colors); this.colors = colors;
+      const host = this.hosts.get(hostId); if (host) this.emit({ type: "host", host });
+    });
   }
 
   listHosts(): HostRecord[] { return structuredClone([...this.hosts.values()]); }

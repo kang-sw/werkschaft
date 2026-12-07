@@ -1,3 +1,5 @@
+import type { HostColors } from "./host-colors.ts";
+import { validHostColor } from "./host-colors.ts";
 import type {
   ChatMessage, ContactSession, ConversationRecord, HostRecord, VapidKeyRecord, ZeroSecretBackupV1,
 } from "./types.ts";
@@ -8,6 +10,8 @@ export interface EventPatch {
 }
 
 export interface RemoteChatStore {
+  getHostColors(): Promise<HostColors>;
+  putHostColors(colors: HostColors): Promise<void>;
   listHosts(): Promise<HostRecord[]>;
   getHost(id: string): Promise<HostRecord | undefined>;
   putHost(host: HostRecord): Promise<void>;
@@ -42,6 +46,9 @@ function chronological(a: ChatMessage, b: ChatMessage): number {
 }
 
 export class MemoryStore implements RemoteChatStore {
+  private colors: HostColors = {};
+  async getHostColors(): Promise<HostColors> { return structuredClone(this.colors); }
+  async putHostColors(colors: HostColors): Promise<void> { this.colors = structuredClone(colors); }
   private hosts = new Map<string, HostRecord>();
   private contacts = new Map<string, ContactSession>();
   private conversations = new Map<string, ConversationRecord>();
@@ -137,6 +144,13 @@ export class IndexedDBStore implements RemoteChatStore {
     });
   }
 
+  // Keep schema v1: older clients only access the "device" key in this id-keyed
+  // auxiliary store and preserve all other rows when updating their VAPID key.
+  async getHostColors(): Promise<HostColors> {
+    const row = await this.read<{ id: string; colors: HostColors } | undefined>("vapid", s => s.get("prefs:host-colors"));
+    return row?.colors ?? {};
+  }
+  putHostColors(colors: HostColors): Promise<void> { return this.write("vapid", s => { s.put({ id: "prefs:host-colors", colors }); }); }
   listHosts(): Promise<HostRecord[]> { return this.read("hosts", (s) => s.getAll()); }
   getHost(id: string): Promise<HostRecord | undefined> { return this.read("hosts", (s) => s.get(id)); }
   putHost(host: HostRecord): Promise<void> { return this.write("hosts", (s) => { s.put(host); }); }
@@ -190,7 +204,7 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
   ]);
   // Allowlist metadata: future credential fields must never join a backup by spread.
   return {
-    v: 1, exported_at: now.toISOString(),
+    v: 1, exported_at: now.toISOString(), host_colors: Object.fromEntries(Object.entries(await store.getHostColors()).filter(([, color]) => validHostColor(color))),
     hosts: hosts.map((h) => ({ host_id: h.host_id, host_name: h.host_name, relay_url: h.relay_url, is_local: h.is_local, updated_at: h.updated_at,
       ...(h.account_id === undefined ? {} : { account_id: h.account_id }), ...(h.grant_id === undefined ? {} : { grant_id: h.grant_id }) })),
     contacts: contacts.map((c) => ({
@@ -218,6 +232,11 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
   if (backup.v !== 1 || !Array.isArray(backup.hosts) || !Array.isArray(backup.contacts) || !Array.isArray(backup.conversations) || !Array.isArray(backup.messages) || !Array.isArray(backup.seen_events)) {
     throw new Error("Unsupported remote chat backup");
   }
+  const colors = await store.getHostColors();
+  for (const [id, color] of Object.entries(backup.host_colors ?? {})) {
+    if (!Object.hasOwn(colors, id) && validHostColor(color)) Object.defineProperty(colors, id, { value: color, enumerable: true, writable: true, configurable: true });
+  }
+  await store.putHostColors(colors);
   for (const host of backup.hosts) {
     if (!await store.getHost(host.host_id)) {
       // Imported records always require pairing on this device; metadata confers no trust.

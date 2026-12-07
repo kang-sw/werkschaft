@@ -281,6 +281,7 @@ export type BackupHost = Pick<HostRecord, "host_id" | "host_name" | "relay_url" 
 export interface ZeroSecretBackupV1 {
   v: 1;
   exported_at: string;
+  host_colors?: Record<string, string>;
   hosts: BackupHost[];
   contacts: ContactSession[];
   conversations: ConversationRecord[];

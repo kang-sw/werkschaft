@@ -4,6 +4,21 @@ import { approverCSS } from "./ui-styles-approver.ts";
 import { meshCSS } from "./ui-styles-mesh.ts";
 
 export const css = `
+.rc-avatar[data-host-colored="true"],.rc-badge[data-host-colored="true"],.rc-member-pill .rc-hb {background:color-mix(in srgb,var(--rc-host-color) 20%,var(--wb-card));color:var(--wb-fg)}
+.rc-member-pill[data-host-colored="true"] {background:color-mix(in srgb,var(--rc-host-color) 14%,var(--wb-card))}
+.rc-msg-row[data-host-colored="true"]::before,.rc-ab-host[data-host-colored="true"] .rc-ab-toggle {color:color-mix(in srgb,var(--rc-host-color) 65%,var(--wb-fg))}
+.rc-member-spinner {width:11px;height:11px;flex:none;border-radius:50%;border:2px solid color-mix(in srgb,var(--rc-host-color) 25%,transparent);border-top-color:var(--wb-fg);animation:rc-member-spin 1s linear infinite;contain:layout style;will-change:transform}
+@keyframes rc-member-spin {to {transform:rotate(1turn)}}
+.rc-root[data-motion-paused="true"] .rc-member-spinner {animation-play-state:paused}
+@media(prefers-reduced-motion:reduce) {.rc-member-spinner {animation:none}}
+.rc-host-colors {padding:0 10px 8px;font-size:11px}
+.rc-host-colors summary {cursor:pointer;color:var(--wb-muted-fg)}
+.rc-color-swatches {display:flex;flex-wrap:wrap;gap:5px;padding:8px 0}
+.rc-root .rc-color-swatch {width:22px;height:22px;border-radius:50%;background:var(--rc-swatch)}
+.rc-color-swatch[aria-pressed="true"] {box-shadow:0 0 0 2px var(--wb-fg)}
+.rc-color-custom {display:flex;align-items:center;gap:6px}
+.rc-color-custom input {width:32px;height:25px;padding:0;border:0}
+
 .rc-root,[data-theme="dark"] .rc-root,.rc-root[data-theme="dark"] {
  --wb-bg:#141518;--wb-surface-0:#111216;--wb-surface-1:#1e2024;--wb-surface-2:#24262b;--wb-surface-3:#2b2d32;--wb-surface-4:#32353d;
  --wb-fg:#e7e7e4;--wb-muted-fg:#a2a6ad;--wb-subtle-fg:#767b84;--wb-accent:#7aa2ff;--wb-accent-fg:#0c1424;--wb-danger:#f0797e;--wb-success:#6cc39a;--wb-primary:#7aa2ff;--wb-primary-fg:#0c1424;--wb-ok:#6cc39a;--wb-fail:#f0797e;--wb-warn:#e0a36c;
