@@ -14,6 +14,7 @@ import (
 type UserAlarmService interface {
 	OpenHostedLead(string) error
 	List(string) ([]wsalarm.Alarm, int64, error)
+	ListAll() []wsalarm.Alarm
 	Add(string, string) (wsalarm.Alarm, []wsalarm.Alarm, int64, error)
 	Cancel(string, string) (bool, []wsalarm.Alarm, int64, error)
 	CancelAll(string) (int, int64, error)
@@ -28,6 +29,7 @@ func (d *Daemon) SetUserAlarms(svc UserAlarmService) {
 	d.userAlarms.Store(&svc)
 }
 func (d *Daemon) UserAlarmsChanged(replyID string) {
+	d.AlertHistoryChanged()
 	if d.broker != nil {
 		d.broker.signalAll()
 	}

@@ -30,6 +30,7 @@ type WatcherOptions struct {
 	ActiveChildren               func(string) []ChildSummary
 	HostedExecCount              func(string) int
 	RunStage1                    func(context.Context, string, string, string, string, string, json.RawMessage) (string, error)
+	OnPurged                     func(replyID string, purged []Alarm)
 	DeliverCheck                 func(string, uint64, string) error
 	DebounceDelay, Stage1Timeout time.Duration
 	AfterFunc                    func(time.Duration, func()) func()
@@ -373,7 +374,11 @@ func (w *Watcher) OnLeadClosed(id string) {
 		w.wg.Add(1)
 		go func() {
 			defer w.wg.Done()
-			if _, err := w.opts.Store.PurgeSession(id); err != nil && w.opts.Log != nil {
+			removed, err := w.opts.Store.PurgeSessionRemoved(id)
+			if err == nil && len(removed) > 0 && w.opts.OnPurged != nil {
+				w.opts.OnPurged(id, removed)
+			}
+			if err != nil && w.opts.Log != nil {
 				w.mu.Lock()
 				fmt.Fprintf(w.opts.Log, "alarm purge: %v\n", err)
 				w.mu.Unlock()

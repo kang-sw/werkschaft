@@ -325,7 +325,9 @@ func (d *Daemon) DispatchUserAlert(ctx context.Context, alert UserAlert) (AlertD
 	if err != nil {
 		return result, err
 	}
+	condition := ""
 	if alert.AlarmID != "" && (result.Status == "delivered" || result.Status == "queued") {
+		condition = d.alertAlarmCondition(alert.ReplyID, alert.AlarmID)
 		if disarm := d.alarmDisarmer.Load(); disarm != nil {
 			result.AlarmDisarmed, err = (*disarm)(alert.ReplyID, alert.AlarmID)
 		}
@@ -334,6 +336,7 @@ func (d *Daemon) DispatchUserAlert(ctx context.Context, alert UserAlert) (AlertD
 			fmt.Fprintf(d.log, "dashboard: disarm user alarm %s: %v\n", alert.AlarmID, err)
 		}
 	}
+	d.recordDispatchedAlert(alert, result, condition)
 	return result, nil
 }
 

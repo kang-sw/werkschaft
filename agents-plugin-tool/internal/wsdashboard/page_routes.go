@@ -307,6 +307,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "alert-history-") {
+		if name, data := alertHistoryAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "ephemeral-audit-") {
 		if name, data := ephemeralAuditAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)

@@ -93,6 +93,8 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(DaemonGrantsPath, d.handleDaemonGrants)
 	mux.HandleFunc(DaemonGrantsRevokePath, d.handleDaemonGrantsRevoke)
 	mux.HandleFunc("/api/alerts/", d.handleUserAlertDismiss)
+	mux.HandleFunc("/api/alerts/history", d.handleAlertHistory)
+	mux.HandleFunc("/api/alerts/read", d.handleAlertRead)
 	mux.HandleFunc("/internal/user-alert", d.handleInternalUserAlert)
 	d.registerCompanionPackRoutes(mux)
 	d.registerCatalogRoutes(mux)
@@ -172,7 +174,8 @@ func (d *Daemon) handleUserAlertDismiss(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "non-empty alert ID required", http.StatusBadRequest)
 		return
 	}
-	d.LocalAlertSink().Dismiss(id)
+	removed := d.LocalAlertSink().Dismiss(id)
+	d.dismissAlertHistory(id, removed)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "alert_id": id})
 }
 

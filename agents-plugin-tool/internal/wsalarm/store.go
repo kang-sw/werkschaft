@@ -333,53 +333,70 @@ func (s *Store) Disarm(reply, id string) (bool, error) {
 	return ok, err
 }
 func (s *Store) CancelAll(reply string) (n int, rev int64, err error) {
+	removed, rev, err := s.CancelAllRemoved(reply)
+	return len(removed), rev, err
+}
+
+// CancelAllRemoved returns only alarms deleted by this call. The removal set
+// is captured under the same lock as the delete so a racing Disarm cannot
+// appear in cancellation history.
+func (s *Store) CancelAllRemoved(reply string) (removed []Alarm, rev int64, err error) {
 	s.mu.Lock()
 	defer func() {
 		s.mu.Unlock()
-		if n > 0 && err == nil {
+		if len(removed) > 0 && err == nil {
 			s.notify(reply)
 		}
 	}()
 	if s.closed {
-		return 0, 0, ErrStoreClosed
+		return nil, 0, ErrStoreClosed
 	}
 	v := s.sessions[reply]
 	if v == nil {
 		return
 	}
 	if len(v.Alarms) == 0 {
-		return 0, v.Rev, nil
+		return nil, v.Rev, nil
 	}
+	snapshot := append([]Alarm(nil), v.Alarms...)
 	if err = s.write("DELETE FROM user_alarms WHERE reply_id=?", reply); err != nil {
-		return 0, v.Rev, err
+		return nil, v.Rev, err
 	}
-	n = len(v.Alarms)
+	removed = snapshot
 	v.Alarms = nil
 	clear(v.Rejections)
 	v.EvalPending = false
 	v.Rev++
-	return n, v.Rev, nil
+	return removed, v.Rev, nil
 }
 func (s *Store) PurgeSession(reply string) (n int, err error) {
+	removed, err := s.PurgeSessionRemoved(reply)
+	return len(removed), err
+}
+
+// PurgeSessionRemoved captures the committed removal set under the delete
+// lock, including each alarm's condition for post-purge history recording.
+func (s *Store) PurgeSessionRemoved(reply string) (removed []Alarm, err error) {
 	s.mu.Lock()
 	defer func() {
 		s.mu.Unlock()
-		if n > 0 && err == nil {
+		if len(removed) > 0 && err == nil {
 			s.notify(reply)
 		}
 	}()
 	if s.closed {
-		return 0, ErrStoreClosed
+		return nil, ErrStoreClosed
 	}
 	v := s.sessions[reply]
 	if v == nil {
 		return
 	}
-	n = len(v.Alarms)
-	if n > 0 {
+	if len(v.Alarms) > 0 {
+		snapshot := append([]Alarm(nil), v.Alarms...)
 		if err = s.write("DELETE FROM user_alarms WHERE reply_id=?", reply); err != nil {
-			return 0, err
+			return nil, err
 		}
+		removed = snapshot
 		v.Rev++
 	}
 	delete(s.sessions, reply)

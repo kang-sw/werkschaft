@@ -636,6 +636,14 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				return
 			}
 		}
+		var historyWake <-chan struct{}
+		if localStream && (src.key.kind == regionRail || !framedRequest(r)) && r.URL.Query().Get("regions") == "" {
+			var ok bool
+			historyWake, ok = d.sendAlertHistory(sink)
+			if !ok {
+				return
+			}
+		}
 		var alertWake <-chan struct{}
 		var alertSeq uint64
 		alertSink := d.LocalAlertSink()
@@ -991,6 +999,13 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-globalPanelsWake:
 				if !sendGlobalPanels() {
+					return
+				}
+				continue
+			case <-historyWake:
+				var ok bool
+				historyWake, ok = d.sendAlertHistory(sink)
+				if !ok {
 					return
 				}
 				continue

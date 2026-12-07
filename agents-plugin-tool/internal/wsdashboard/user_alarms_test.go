@@ -18,6 +18,14 @@ type alarmTestService struct {
 	gate  error
 }
 
+func (s *alarmTestService) ListAll() []wsalarm.Alarm {
+	alarms := []wsalarm.Alarm{}
+	for _, id := range s.store.Sessions() {
+		alarms = append(alarms, s.store.SnapshotForSession(id).Alarms...)
+	}
+	return alarms
+}
+
 func (s *alarmTestService) OpenHostedLead(string) error { return s.gate }
 func (s *alarmTestService) List(r string) ([]wsalarm.Alarm, int64, error) {
 	a, v := s.store.List(r)
