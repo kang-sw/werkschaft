@@ -115,11 +115,16 @@
     f.remove();
   }
   function boardSheetWatch(f, panel) {
-    var shell = new MutationObserver(check), tree = new MutationObserver(check);
+    var pinned = true, shell = new MutationObserver(check), tree = new MutationObserver(check);
     function stop() { shell.disconnect(); tree.disconnect(); }
     function check() {
       if (!f.wbNext) { stop(); f.wbSheetWatch = null; f.style.width = ""; return; }
-      if (!f.isConnected || !panel.isConnected || !panel.hasAttribute("data-max")) boardSheetCancel(f);
+      if (!f.isConnected || !panel.isConnected) { boardSheetCancel(f); return; }
+      // Leaving the sheet changes geometry, not the admitted document.
+      // Keep its load/paint promotion and original bounded fallback alive.
+      if (pinned && !panel.hasAttribute("data-max")) {
+        pinned = false; f.style.width = ""; f.style.height = "";
+      }
     }
     shell.observe(panel, { attributes: true, attributeFilter: ["data-max"] });
     tree.observe(doc.body, { childList: true, subtree: true });

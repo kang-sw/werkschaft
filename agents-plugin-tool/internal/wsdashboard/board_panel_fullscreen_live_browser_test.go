@@ -59,7 +59,7 @@ func TestBoardPanelFullscreenLiveBrowser(t *testing.T) {
 		pages = append(pages, PageContent{HasBoard: true, Seq: st.Seq, Board: regions})
 	}
 	render()
-	actions := []string{"log", "sibling", "panel", "panel", "panel", "sibling-held", "remove"}
+	actions := []string{"log", "sibling", "panel", "panel", "panel", "sibling-held", "panel", "panel", "remove"}
 	for _, action := range actions {
 		st.Seq++
 		st.Topics[0].Changed = st.Seq

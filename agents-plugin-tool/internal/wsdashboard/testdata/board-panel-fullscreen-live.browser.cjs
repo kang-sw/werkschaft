@@ -143,6 +143,64 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
     assert.equal(await page.evaluate(() => sheetProbe.shell === document.querySelector('#p1')), true);
     console.log('changed exposed sibling remains deferred until explicit apply');
 
+    for (const [version, exit] of [[8, 'button'], [9, 'Escape']]) {
+      // Pause the staged frame at its actual load event. Its production
+      // fallback keeps the original deadline when the gate is released.
+      await page.evaluate(() => {
+        const gate = window.exitGate = { timer: window.setTimeout, frames: [], timers: [] };
+        gate.load = e => {
+          const f = e.target;
+          if (f.tagName !== 'IFRAME' || !f.wbNext || !f.closest('#p1')) return;
+          e.stopImmediatePropagation();
+          gate.frames.push(f);
+        };
+        document.addEventListener('load', gate.load, true);
+        window.setTimeout = function (fn, ms, ...args) {
+          if (String(fn).includes('frameReveal(nf)')) {
+            gate.timers.push({ fn, deadline: performance.now() + ms, args });
+            return 0;
+          }
+          return gate.timer.call(window, fn, ms, ...args);
+        };
+      });
+      await update('panel');
+      await page.waitForFunction(v => {
+        const p = document.querySelector('#p1'), f = p?.querySelector('.doc-frame-next');
+        return p?.dataset.key === 'entry:e' + v && exitGate.frames.includes(f);
+      }, version);
+      const stage = await panel.locator('.doc-frame-next').elementHandle();
+      const old = await panel.locator('iframe:not(.doc-frame-next)').elementHandle();
+      const pair = await stage.evaluate(f => ({ key: f.dataset.docKey, srcdoc: f.dataset.srcdoc }));
+      assert.equal(await stage.evaluate(f => !f.wbShowing && f.wbNext), true, 'load gate precedes reveal');
+      if (exit === 'Escape') await page.locator('#p1 > summary .d-min').press('Escape');
+      else await page.locator('#p1 > summary .d-min').click();
+      await page.waitForFunction(() => !document.querySelector('#p1').hasAttribute('data-max'));
+      assert.equal(await stage.evaluate(f => f.isConnected && f.wbNext), true, exit + ' keeps the admitted replacement pending');
+      assert.equal(await stage.evaluate(f => f.style.width), '', 'exit releases fullscreen width before reveal');
+      await page.evaluate(() => {
+        const gate = exitGate;
+        document.removeEventListener('load', gate.load, true);
+        window.setTimeout = gate.timer;
+        for (const t of gate.timers) gate.timer.call(window, t.fn, Math.max(0, t.deadline - performance.now()), ...t.args);
+        for (const f of gate.frames) if (f.isConnected) f.dispatchEvent(new Event('load'));
+      });
+      await page.waitForFunction(v => {
+        const frames = document.querySelectorAll('#p1 iframe');
+        return frames.length === 1 && frames[0].dataset.docKey === 'entry:e' + v && !frames[0].classList.contains('doc-frame-next');
+      }, version);
+      assert.equal(await old.evaluate(f => f.isConnected), false, 'exit promotion removes the superseded iframe');
+      assert.deepEqual(await panel.locator('iframe').evaluate(f => ({ key: f.dataset.docKey, srcdoc: f.dataset.srcdoc })), pair, 'ordinary panel shows the admitted identity pair');
+      const promoted = await (await panel.locator('iframe').elementHandle()).contentFrame();
+      assert.ok((await promoted.locator('body').innerText()).startsWith('Version ' + version + '.'), 'ordinary panel shows the new document');
+      await panel.locator('summary > .d-max').click();
+      await page.waitForFunction(() => document.querySelector('#p1').hasAttribute('data-max'));
+      assert.equal(await stage.evaluate(f => f.isConnected && !f.classList.contains('doc-frame-next')), true, 'reopen without a board event keeps the promoted iframe');
+      assert.equal(await panel.locator('iframe').count(), 1);
+      assert.equal(await panel.locator('.doc-frame-next').count(), 0);
+      assert.deepEqual(await panel.locator('iframe').evaluate(f => ({ key: f.dataset.docKey, srcdoc: f.dataset.srcdoc })), pair, 'reopened sheet still shows the admitted identity pair');
+      console.log(exit + ' during staged load settles and reopens version ' + version + ' without another board event');
+    }
+
     await update('remove');
     await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max'));
     assert.equal(await page.locator('.doc-frame-next').count(), 0, 'removal leaves no staged frame');
