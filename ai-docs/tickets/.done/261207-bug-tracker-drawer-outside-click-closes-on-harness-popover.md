@@ -1,5 +1,6 @@
 ---
 title: "트래커 드로워 모드에서 하네스·모델 팝업 조작 시 드로워 전체 닫힘 수정"
+completed: 2026-12-07
 ---
 
 # Fix Tracker Drawer Closing on Harness Popover and Mention Autocomplete Clicks
@@ -49,3 +50,8 @@ This does not occur in full-page mode (`#tkpage`, where `ui.open` is `null`).
   - `go test -v -run TestTrackerHarnessPopoverBrowser ./internal/wsdashboard/...`
 - Run `internal/wsdashboard` asset and unit tests:
   - `go test ./internal/wsdashboard/...`
+
+
+## Resolution (2026-12-07)
+
+Merged fix commit d9a29d57d via 3cad9017d4498bf7c2ac1b3ee93b794f1258f69e into develop: exempted harness popover portal descendants from capture-phase outside-click drawer collapse in tracker-mount.js and added real WsTracker Chromium regression in tracker-harness.browser.cjs (w5090 build/Chromium/GOOS=windows vet exit 0, code-review-lite 1b112893-01-findings.md 0 code/test defects).
