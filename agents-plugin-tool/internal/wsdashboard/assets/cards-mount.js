@@ -478,6 +478,7 @@
     applyZoomTarget: applyZoomToTarget,
     normZoom: normZoom,
     stepZoom: stepZoomValue,
+    wheelZoom: wheelZoomValue,
     getMockupZoom: getMockupZoom,
     setMockupZoom: setMockupZoom,
     stepMockupZoom: stepMockupZoom,

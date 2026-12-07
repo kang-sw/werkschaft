@@ -236,11 +236,14 @@
     return MIN_ZOOM;
   }
   function wheelPreviewZoomVal(cur, deltaY, deltaMode) {
+    if (cards.wheelZoom) return cards.wheelZoom(cur, deltaY, deltaMode);
     var n = Number(cur);
     var base = isFinite(n) && n > 0 ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, n)) : 1;
     var dy = Number(deltaY);
     if (!isFinite(dy) || !dy) return base;
-    dy = Math.max(-320, Math.min(320, dy * (deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1)));
+    // Discrete notch (line/page mode or >=48px, cf. gallery.js RAIL_WHEEL_MOUSE_PX) steps one
+    // ZOOM_STEPS notch; a smooth trackpad pinch (<48px, pixel mode) stays continuous.
+    if (deltaMode !== 0 || Math.abs(dy) >= 48) return stepPreviewZoomVal(base, dy < 0 ? 1 : -1);
     return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, base * Math.exp(-dy * 0.008)));
   }
   function previewZoomSvg(pathD) {
