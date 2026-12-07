@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 4fc82ed784bc341a
 sage-review-design-reviewed: 4fc82ed784bc341a
+completed: 2026-12-07
 ---
 
 # Companion Clip V2 AnimNotify (`clip:mark`) bridge with bone/midpoint-anchored 2D stickers and particle spawns
@@ -530,6 +531,64 @@ one `clip:mark` call per forwarded mark, an `update` script gets them only
 in its batch, and scrub forwards none. `npm --prefix
 agents-plugin-tool/frontend run verify` passes.
 
+### Result (a361de8a7) - 2026-12-07
+
+Commits `e2b536868`, `e63f2a357`, `a361de8a7`.
+
+- **Spawn contract.** New `companion-state-machine/spawn.ts` holds
+  `validateSpawn`, `validateSpawns`, `SPAWN_PRESET_IDS` (the 14 (2532) IDs),
+  `SPAWN_DEFAULT_ANCHORS` ((2586) defaults) and `SPAWN_ENTRIES_MAX = 4`, and is
+  now the shared home of `Violation`.
+  - `intent.ts` accepts `spawn` on the intent and on steps, as one object or
+    an array, and normalizes it to an array. A spawn-only intent is valid.
+  - `mixer-state.ts` validates `spawns[]` with the full validator plus `seq`.
+    The 16-entry cap is unchanged.
+  - `scriptCatalog` and `buildContext` expose `catalog.stickers` (manifest map
+    keys) and `catalog.particles`.
+  - `clip:mark` `timeSec` is bounded to `0..600` and rounded to the
+    millisecond.
+- **Legacy delivery.** The single live mark producer routes by contract.
+  `update` scripts keep batch `queueEvent`. Legacy scripts get one
+  `clip:mark` `onEvent` call per forwarded mark through `wrapRunner.deliverMark`,
+  applied only while the attachment is live and not blocked. The built-in engine
+  ignores marks.
+- **Spawn seam.** New `dashboard-companion-vrm-spawn.js` provides
+  `C.vrmSpawn.create(deps)` with the full public API as a bounded no-render
+  stub. It adds an optional `deps.getOwner()` for mixer base ownership.
+  - Its `vrm.js` one-line delegations are: spawn/pop/clearSpawns, frame after
+    `renderClip`, reset on renderer dispose, dispose, the cadence check via
+    `isClipOneShotActive`, and `propPoint` passing an out vector.
+  - `clip-v2.js` routes the layered mixer's `onSpawn` to `setSpawnSink`, and
+    explicit Studio callbacks keep precedence.
+- **Ownership (2579).**
+  - The legacy owner token is the injected rule-entry identity. It stays the
+    same across timeline steps, is not affected by directed overlays, and
+    becomes null when the intent ends or is superseded.
+  - The mixer owner is `clip|section|startSec|endSec|seq`, cached by base
+    identity.
+  - Step-level spawns use the new runner `hooks.onStep(beat, record)`.
+  - `stop()` and fallback call `clearSpawns("sm")`.
+- **Size.** The speech-driver hosting moved into `dashboard-companion-vrm-speech.js`
+  (`createHost`). `dashboard-companion-vrm.js` went from 40,997 B to 39,736 B,
+  and `dashboard-companion-state-machine.js` is 39,458 B. All files are LF-only.
+- **Verification.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify`;
+    `node agents-plugin-tool/frontend/build.mjs` and `--check`; the new
+    `stage-spawn-integration.test.ts` (10/10).
+  - Passed: `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard` (599 s) and
+    `./cmd/ws-mcp` (244 s, after `scripts/generate-package-assets.py` created
+    the gitignored inventory).
+  - The classic `frontend-companion*.test.js` suite has 5 failures. All 5 are
+    reproduced with the pre-Leaf-B asset bytes, so they predate this work:
+    - the Brain Escape relay;
+    - two OrbitControls tests that need `Vector.sub`;
+    - the FX test with no `setTimeout` mock;
+    - the `celebrate_done` `wave` expectation, which no longer matches the
+      built-ins.
+  - The optional Chromium `TestCompanionClipV2Browser` failed: the directed
+    `wave` gesture never activated. The rig stayed healthy (no page errors).
+    Phase 2 owns the investigation.
+
 ### Phase 2: anchors, renderer, `pop()`, and manifest `stickers`
 
 Depends on Phase 1's spawn seam.
@@ -592,6 +651,123 @@ mockup `ai-docs/assets/mockups/261206/companion-pop-stickers/index.html`
 (silhouette, tail direction, icon motif, placement), recorded in the
 Result. `go test ./internal/wsdashboard` and the frontend verify pass.
 
+### Result (d0a28dc8e) - 2026-12-07
+
+Commits `92440318b`, `cf5f98437`, `541747cde`, `d0a28dc8e`.
+
+- **Go manifest `stickers`.** Parsed by the new `companion_vrm_stickers.go`.
+  - It enforces the key pattern, `.png`/`.webp` top-level files, the 2 MiB and
+    1024 px caps (checked from the header only), `size_m`/`pivot`/`layer`
+    defaults, and the 32-entry cap.
+  - Parsing is lenient: a bad entry drops with a pack diagnostic.
+  - Sticker files join `files`/`pack.assets`.
+  - The browser `pack.json` serves the normalized effective manifest. The raw
+    `pack.manifest` member is preserved byte-for-byte on Studio writes and ZIP
+    export, and export-check accepts the files.
+  - `notifications.auto_cues` keeps booleans. An invalid value is dropped with
+    a diagnostic, and absence means on.
+- **Anchors.** The clip rig gains `anchorInto(name, outPos, outQuat)`, which
+  writes into the caller's objects and returns false when unresolved.
+  - `head#top` = head + 0.55·bustSpan up.
+  - `head#side` = camera-right 0.48·bustSpan + 0.12·bustSpan up, carrying head
+    rotation.
+  - `laptop#top` = lid crown + 0.03 m clearance in laptop-local space, routed
+    through `propPoint`. It is unresolved while the laptop is absent, has
+    `visible=false` (the Studio selector mask), or `isLaptopHidden()` is true.
+  - `getPropRestWorld` gained optional out params so `desk#laptop` allocates
+    nothing. The `vrm.js` change is a one-line forward.
+- **Renderer.** `dashboard-companion-vrm-spawn.js` (22,680 B) replaces the stub
+  with the same API. The new `dashboard-companion-vrm-spawn-atlas.js`
+  (11,258 B) holds the (2585) S2 tile and the 14 icon motifs.
+  - Lifecycle: caps of 8 stickers and 4 presets with oldest-of-kind eviction,
+    TTL with a ≤150 ms fade, and owner capture on the first frame per (2579).
+  - Anchors resolve through `anchorInto` only. A midpoint uses the average
+    position and the first anchor's rotation.
+  - Sprites: stickers render with their `layer`. Presets use pooled sprites
+    without depth test.
+  - Atlas: one lazily baked atlas per (preset, tail). There is no UV-flip
+    reuse, because a flip would mirror asymmetric icons.
+  - Motion: pop-in 0→1.16→1.0 within 200 ms, float, and fade. Under reduced
+    motion everything is static.
+  - `pop()` follows (2578): pack sticker first, the aliases, `head#top`
+    fallback, `pop:<id>` replacement, and null before warm-up or for an unknown
+    ID.
+  - Sticker textures load once per pack revision through `C.fetchPackAsset`.
+  - Cleanup: `pause()` (companion hide) now clears with reason `"hide"`. A pack
+    change rebuilds the rig, and a pack id/rev mismatch flushes the cache.
+  - Power cadence: `animating()` stays true while a preset is alive or any
+    instance is fading.
+  - `vrm.js` is 39,769 B.
+- **Browser.** The new `TestCompanionClipV2BrowserSpawn` passes:
+  - a `palm_r` scene sticker follows the right hand and is depth-tested;
+  - a `["midpoint","palm_l","palm_r"]` sparkle follows the palm midpoint and is
+    not depth-tested;
+  - both spawns are owner-despawned when the base swaps;
+  - `pop()` returns `pop:sparkle` for a known ID and `null` for an unknown one;
+  - a pop leaves the clip and pose unchanged.
+
+  The old `TestCompanionClipV2Browser` failed on the directed `wave` because
+  of harness drift. Packs now inherit the default `update` script, and
+  `stage.js` replaces a gesture-only directed beat with `ruleBeat()`, which
+  predates this ticket. The fix: its `activate()` opts into the built-in engine
+  through `localStorage`, so that test covers the built-in directed path again.
+- **Visual comparison.** The QA shots in `/tmp/261206-clip-mark-qa` are not
+  committed.
+  - compared `/tmp/261206-clip-mark-qa/capture-sheet-dark.png` vs
+    `ai-docs/assets/mockups/261206/companion-pop-stickers/index.html`
+    (`mockup.png`, side by side in `side-by-side.png`): match.
+  - compared `capture-sheet-light.png` vs the same mockup: match.
+  - The per-criterion results are:
+    - Silhouette: the S2 white bubble, ink outline and short hooked tail match.
+    - Tails: Group 1 at `laptop#top` points down-right, Group 2 at `head#side`
+      points down-left, and `head#top` is centred.
+    - Icons: all 14 motifs match.
+    - Placement: Group 1 sits up-left of the lid top, Group 2 sits on the
+      head's screen-right, and `head#top` sits above the crown.
+  - Docked mode shows no clipping. Bleed mode was not captured.
+- **Verification.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify` (2305 tests,
+    0 failures); `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard
+    -timeout 20m` (697 s); the new spawn unit tests (17/17, including a
+    120-frame zero-allocation check and one fetch per sticker).
+  - The classic `frontend-companion*.test.js` suite: 514 of 519 pass, and the
+    5 failures are the ones that predate this work.
+  - The Chromium browser tests both pass without QA shots. With
+    `WS_CLIP_V2_QA_SHOTS` set, the old harness's coffee-prop visibility
+    assertion fails for vrm0, because the cup sits below the docked frame at
+    1.2 s. This is QA-only and predates this ticket.
+
+#### Edition (6e091604a) - 2026-12-07
+
+The lite review raised two Important findings, fixed in `3c3f3044d` and
+`6e091604a`.
+
+- **Owner capture at arrival (2579).** The renderer now reads the owner
+  identity once, when it accepts the spawn. It no longer waits for the first
+  frame, and each frame only compares the current owner against the captured
+  one. Two state applications before the first frame (A→null, A→B) now
+  despawn the spawn instead of handing it to TTL or to B.
+  - Rig Studio's mixer driver now runs `onState` before `mixer.setState`, so
+    the owner is in place before the synchronous spawn emission.
+  - The dashboard mixer, legacy intent, step-hook and Studio legacy paths were
+    already in the right order.
+- **ZIP sticker tolerance.** ZIP preparation now treats raster names declared
+  by any `stickers` entry, including dropped ones, as referenced. Two such
+  packs now import instead of being refused: one with invalid sticker metadata,
+  one with a raster wider than 1024 px. The bad entry is dropped with a
+  warning, and its bytes are not stored. An undeclared raster is still
+  rejected.
+- **Verification at `6e091604a`.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify` (2310 pass,
+    3 skipped); `node agents-plugin-tool/frontend/build.mjs --check` (37
+    bundles).
+  - Passed: the full `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard
+    -count=1 -timeout 20m` (591 s).
+  - Passed: `TestCompanionClipV2Browser` (103 s),
+    `TestCompanionClipV2BrowserSpawn` (22 s) and
+    `TestCompanionRigStudioSpawnBrowser` (19 s).
+  - The classic suite: 519 of 524 pass, and the 5 failures predate this work.
+
 ### Phase 3: body-less built-in notification cues
 
 Depends on Phase 2's `pop()`.
@@ -633,6 +809,62 @@ still receives the event and whose `MixerState` is untouched; none with
 browser check that an SSE `brain_mail_recv` pops `mail_new` above the lid
 with no pose change.
 
+### Result (9aa50610c) - 2026-12-07
+
+Commits `ee9026b4d`, `9aa50610c`.
+
+- **Built-ins.** `subagent_dispatch`, `subagent_return`, `mail_send` and
+  `mailbox_bonk` are now body-less cue entries per (2576). They keep their IDs,
+  `on` kinds and cooldowns, and pop the (2575) icons at `laptop`. The shipped
+  SM `reference.js` mirrors them, as its parity tests require.
+- **Runner.** `fire()` considers only entries with body fields. `durationMs`
+  and `spawn` count as body, so a flat pack override like `mail_send` with
+  `durationMs` keeps its body beat.
+  - `cue(event, now, state, onCue)` has its own `cueStarts` and history, so a
+    cue's cooldown never blocks `fire()` and vice versa.
+  - The `mail.recv` repeat-count branch is retired.
+  - `C.directedCommand` lives in `dashboard-companion-scenarios.js`, not
+    `stage-signals` as the ticket says. A cue-only directed scenario returns a
+    pop with zero beats and takes no directed slot; one with body fields takes
+    the slot and also pops.
+  - The TypeScript built-in engine skips body-less entries.
+- **Stage wiring (2577).** The cue pass runs in `stage-signals` `fire()` before
+  `S.runner.fire`, and `onCue` calls `S.rig.pop`. Every arrival of the four
+  kinds passes there on every script path:
+  - no script;
+  - a legacy script, whether its intent is null (falls through) or not
+    (injects after the cue);
+  - an `update` script, which queues the event and returns after the cue,
+    without mutating `MixerState`.
+
+  `notifications.auto_cues: false` skips the pass, and
+  `scenarios.<id>.disabled` removes that cue. `stage.js`,
+  `state-machine.js`, the director and the puppeteer are untouched.
+- **Tests.** The old-body runner tests moved to `frontend-companion-cues.test.js`.
+  The pre-existing oversized `frontend-companion.test.js` only shrank, from
+  68,721 B to 67,484 B.
+  - The new `stage-cue-integration.test.ts` covers the (2577) gating.
+  - Parity tests now list the exact expectations instead of loose floors: 18
+    body events, plus 9 host pops from 12 cue arrivals, where 3 repeats fall
+    inside the 500 ms cooldown.
+  - The Go `companion_cue_builtins_test.go` checks that the built-in scenario
+    IDs are unchanged.
+  - The browser spawn harness checks that a real SSE `brain_mail_recv` pops
+    `mail_new` at a resolved `laptop#top` above the lid, with the pose and clip
+    layers unchanged.
+- **Verification.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify` (2306 pass,
+    3 skipped); `node agents-plugin-tool/frontend/build.mjs --check`.
+  - Passed: both `TestCompanionClipV2Browser` and
+    `TestCompanionClipV2BrowserSpawn` (126 s). One earlier run hit an
+    intermittent vrm1 coffee timeout in the old harness; it did not recur.
+  - Passed: `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard -timeout
+    20m` (606 s), with `PATH` selecting Homebrew Python 3.15. One launcher test
+    fails under the old system Python; that is an environment issue outside
+    this ticket.
+  - The classic `frontend-companion*.test.js` suite: 516 of 521 pass, and the
+    5 failures are the ones that predate this work.
+
 ### Phase 4: Rig Studio simulator, Clip V2 preview, and docs
 
 Depends on Phase 2's renderer.
@@ -667,3 +899,69 @@ Studio check that playing a clip with marks spawns the scripted sticker
 while scrubbing across the mark does not. Every touched file is under
 40,960 bytes and LF-only; `go test ./internal/wsdashboard -run
 "TestCompanionRigStudio|TestRigStudio"` and the frontend verify pass.
+
+### Result (49f96714f) - 2026-12-07
+
+Commits `bf6d43d6f` (Studio), `49f96714f` (docs).
+
+- **Studio renderer.** Rig Studio hosts the same `C.vrmSpawn` renderer as the
+  dashboard, fed with Studio's Three, scene, camera, pack, owner and
+  `clipPreview.anchorInto`.
+  - It frames after pose evaluation in the existing stage rAF, resets on model
+    load and on SM reload, stop or fallback, and disposes with the stage.
+  - Prop anchor and rest adapters now forward their optional output objects.
+  - The renderer gained an additive `active()` query. Static stickers and
+    reduced-motion pops still need TTL frames while `animating()` is false.
+- **`clip_mark` simulator.** The new `sm-clip-mark-controls.ts` adds a Mode D
+  row with clip and mark pickers fed from compiled root marks, including
+  unsaved drafts. The selected clip is the default, and cold loads leave the
+  editor selection and playhead alone.
+  - Firing delivers one `clip:mark` with the compiled `timeSec`, to legacy
+    `onEvent` or to the `update` event batch.
+  - Playback marks keep their bounds; scrubbing stays silent.
+  - Legacy top-level and step spawns, and validated mixer spawns, reach the
+    shared renderer through `sm-spawn-preview.ts`.
+  - The simulator notification events run the shared `scenarioRunner.cue`
+    whatever the script contract. They respect `notifications.auto_cues:
+    false` and scenario overrides.
+  - The canonical `clip_mark` preset, the shipped `cmd/ws-mcp` list and the
+    `studio.tab.open` / `studio.sm.focus` validators already accepted
+    `clip_mark`. They are verified unchanged, so `cmd/ws-mcp` has no edit.
+- **Docs.** The detailed contract went to a new sibling manual,
+  `ai-docs/manuals/companion-spawn-stickers.md`, because
+  `companion-pet-rigging.md` had only about 7 KB of headroom.
+  - Its sections: `clip:mark`, `spawn` and `MixerState.spawns[]`, anchors, the
+    14 presets, cues, manifest `stickers`, `pop()`, caps and lifecycle, and the
+    Studio preview.
+  - The rigging manual gained `stickers` and `notifications` manifest rows,
+    `clip_mark` in the simulator list, and links to the sibling manual. Its
+    stale wording that spawns only log until a renderer exists was replaced.
+  - The shipped SM `optimize-prompt.md` gained the spawn types, the catalog
+    members, the `clip:mark` union member and paragraphs on spawn, delivery and
+    cues. `reference.js` gained comments only.
+  - `release-compatibility.md` row 42 carries the T1 verdict with source
+    citations, per (2518) and `policy.cosmetic-avatar-max-t1`. The
+    `companion-spawn-stickers.md` `summary:` frontmatter feeds the generated
+    manual index, so `AGENTS.md` has no edit.
+- **Size decision.** Every authored file is LF-only and under 40,960 B except
+  `release-compatibility.md`. That shared compatibility ledger was already
+  85,948 B on the base; the required row 42 adds about 3.6 KB.
+- **Verification.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify` (2310 pass,
+    3 skipped); `node agents-plugin-tool/frontend/build.mjs --check`.
+  - Passed: the new Studio TS tests (4/4) and the focused runtime and
+    integration tests (26/26).
+  - Passed: the new `TestCompanionRigStudioSpawnBrowser`, initially and on two
+    contextual reruns. It covers compiled pickers, one mark firing one visible
+    pack sticker, playback spawning while scrubbing stays silent, the shown and
+    hidden laptop with its `head#top` fallback, three notification cue pops,
+    and reduced-motion TTL.
+  - Passed: the full `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard
+    -count=1 -timeout 20m` (688 s).
+  - Studio bundle budget: gzip 259,720 / 368,640 B; shared playback 24,360 /
+    24,576 B.
+  - The broad Studio browser run has four failures that reproduce exactly on a
+    clean `fc73e30be` base archive: 4Pane Q5 conflict inline, live `wave_qa`
+    timeout, Markup upload failure, and Quad slot saved pose. One new spawn
+    test timeout in that broad run did not recur.
+  - The classic suite: 516 of 521 pass, and the 5 failures predate this work.

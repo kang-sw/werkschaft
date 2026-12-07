@@ -57,6 +57,8 @@ export type SimDeps = {
   player?: Pick<IntentPlayer, "play" | "stop">;
   /** Applies declarative MixerStates to the shared layered mixer preview; absent, only reports them. */
   mixer?: SimMixer;
+  cue?(presetId: string, pack: SimPack): void;
+  clearSpawns?(): void;
 };
 
 /** What is playing on the stage: one intent, a sequence walk, or a live update script. */
@@ -126,7 +128,7 @@ export type SimSession = {
   stopPlayback(): void;
   /** Mode D panel visibility: enables the live 20 Hz update ticker only while active. */
   setActive(on: boolean): void;
-  /** Forwards a clip mark fired by the simulator's layered mixer into an update script (4/frame, 16/sec bounded). */
+  /** Forwards a clip mark fired by the simulator's layered mixer into its script contract (4/frame, 16/sec bounded). */
   clipMark(name: string, clipKey: string, timeSec: number, frameToken?: number): void;
   /** Surfaces a layered mixer diagnostic (spawn fallback, budget, VRMA suspend) in the simulator log. */
   mixerDiagnostic(message: string): void;
@@ -141,7 +143,7 @@ export type SimSession = {
  */
 export function studioCatalog(clipCatalog: unknown, manifest: Rec, table: BuiltinScenarioTable): SimCatalog {
   const map = manifest["expressionMap"];
-  return scriptCatalog({ clipCatalog, expressions: map !== null && typeof map === "object" ? Object.keys(map) : [] }, table);
+  return scriptCatalog({ clipCatalog, stickers: manifest["stickers"], expressions: map !== null && typeof map === "object" ? Object.keys(map) : [] }, table);
 }
 
 function errorText(error: unknown): string {
@@ -235,8 +237,15 @@ export function createSimSession(deps: SimDeps): SimSession {
 
   function newMarkSignals() {
     return createLiveSignals(event => {
-      if (!host || host.contract() !== "update") return;
-      const queued = host.queueEvent(event);
+      if (!host) return;
+      const queued = host.contract() === "update" ? host.queueEvent(event) : true;
+      if (host.contract() !== "update") {
+        const gen = generation;
+        void queue(async () => {
+          if (gen !== generation || !panelActive || dryRunning) return;
+          await call("clip:mark", playGen, (h, ctx) => h.onEvent(event, ctx));
+        });
+      }
       if (queued) {
         const p = event.payload as { clip: string; mark: string; timeSec: number };
         noteText("info", "clip:mark " + p.clip + ":" + p.mark + " @" + p.timeSec.toFixed(2) + "s");
@@ -272,6 +281,7 @@ export function createSimSession(deps: SimDeps): SimSession {
       host?.setPaused(true);
       deps.player?.stop();
       deps.mixer?.stop();
+      deps.clearSpawns?.();
     }
     if (playback.mode !== "idle") {
       playback = { ...IDLE_PLAYBACK };
@@ -337,6 +347,7 @@ export function createSimSession(deps: SimDeps): SimSession {
   function onDiagnostic(diagnostic: SandboxDiagnostic): void {
     if (!pack || diagnostic.packId !== pack.id) return;
     if (diagnostic.kind === "fallback") {
+      deps.clearSpawns?.();
       note("fallback", "js.companion.rig_studio.author.sim.log_fallback", diagnostic.message);
       if (playback.mode === "update") {
         deps.mixer?.stop();
@@ -355,6 +366,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     if ("fallback" in update || !active) {
       last = { source: "update", intent: null, mixer: update, durationMs: 0, warnings: [], fallback: true };
       deps.mixer?.stop();
+      deps.clearSpawns?.();
       if (playback.mode === "update") playback = { ...IDLE_PLAYBACK };
       note("fallback", "js.companion.rig_studio.author.sim.log_fallback", "reversible fallback");
       changed();
@@ -441,6 +453,7 @@ export function createSimSession(deps: SimDeps): SimSession {
 
   async function load(gen: number, etag: string, declared = true): Promise<string | null> {
     if (!pack) return null;
+    deps.clearSpawns?.();
     const id = pack.id;
     const got = declared ? await fetchScript(id, etag) : { text: "", rev: etag, digest: "" };
     if (gen !== generation || !pack || pack.id !== id) return null;
@@ -643,6 +656,7 @@ export function createSimSession(deps: SimDeps): SimSession {
         rejection = null;
         const prevBrain = sim["brain"] !== undefined ? buildContext({ brain: sim["brain"] }).brain?.phase : undefined;
         patch(preset.ctx);
+        if (pack) deps.cue?.(preset.id, pack);
         if (preset.clockHour !== undefined) {
           clockOverride = clockAtHour(deps.now(), preset.clockHour);
           if (isUpdateHost()) {
@@ -694,6 +708,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     retry() {
       return queue(async () => {
         if (!host || !pack) return;
+        deps.clearSpawns?.();
         note("info", "js.companion.rig_studio.author.sim.log_retry");
         const state = await host.retry();
         if (state.status === "fallback") note("fallback", "js.companion.rig_studio.author.sim.log_fallback", state.reason);
@@ -761,7 +776,7 @@ export function createSimSession(deps: SimDeps): SimSession {
     },
 
     clipMark(name, clipKey, timeSec, frameToken) {
-      if (dryRunning || !panelActive || !pack || !host || host.contract() !== "update") return;
+      if (dryRunning || !panelActive || !pack || !host) return;
       const token = frameToken ?? ++fallbackMarkFrame;
       const prevDropped = markSignals.diagnostics().droppedMarks;
       markSignals.clipMark({ clip: clipKey, mark: name, timeSec }, token);

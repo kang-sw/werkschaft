@@ -50,6 +50,7 @@ function makeFakeThree({ onIntersect } = {}) {
       if (item) item.parent = null;
     }
     traverse(fn) { fn(this); for (const c of this.children) c.traverse?.(fn); }
+    dispatchEvent() {}
     updateMatrixWorld() {}
     updateWorldMatrix() {}
     getWorldPosition(out) { return out.copy(this.position); }

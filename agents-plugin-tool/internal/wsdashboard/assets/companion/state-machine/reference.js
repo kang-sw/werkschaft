@@ -51,8 +51,25 @@
 // including hold. A stale reply cannot commit a newer switch. Hidden laptop or
 // 1500ms from the first pending switch commits automatically. Studio logs the
 // same helper and pending flag without adding a laptop mesh.
-// spawns require id and seq and dedupe by that pair; until a spawn renderer is
-// available they produce diagnostics only.
+// spawns require id and seq and dedupe by that pair (at most 16 per state).
+//
+// Spawns and clip:mark
+//   clip:mark { clip, mark, timeSec } fires when playback passes a Clip V2
+//   ["mark", name] cue. update scripts get it in their event batch; legacy
+//   onEvent scripts get one call per mark. This starter returns null for it.
+//   Older hosts never send it, so treat it as optional.
+//   A spawn is a host-rendered 2D accent:
+//     { id, kind: "sticker"|"particle", assetId, anchor?, offset?, scale?,
+//       ttlMs, action?: "spawn"|"despawn" }
+//   assetId is ctx.catalog.stickers (pack stickers) for a sticker, or
+//   ctx.catalog.particles (14 built-in comic-bubble presets) for a particle;
+//   both lists may be absent on older hosts. anchor is a bone or socket name
+//   (palm_r, head#top, head#side, laptop#top, ...) or ["midpoint", a, b];
+//   camera is refused. An omitted anchor takes the preset default. offset is
+//   metres clamped to +-0.5, scale 0.25..4, ttlMs 100..10000 (required for
+//   spawn). Legacy intents take spawn (one entry or up to 4) on the intent or
+//   a step; update scripts use spawns[]. A spawn despawns at its ttlMs or when
+//   the base layer changes. Older hosts ignore the intent field.
 //
 // Editing
 //   Each SCENARIOS entry is one reaction. `on` names its trigger (see
@@ -137,59 +154,39 @@ export const SCENARIOS = {
     fx: "sparkle",
   },
   subagent_dispatch: {
-    on: "subagent.spawn",
-    priority: 55,
-    cooldownMs: 500,
-    durationMs: 2400,
-    pose: "stand",
-    gesture: "cup_hands",
-    expression: "oo",
-    stage: "anticipate-launch",
-    gaze: "prop:drone",
-    prop: { id: "drone", motion: "hand-liftoff", action: "launch", from: "hand", to: "hud-roster" },
+    "on": "subagent.spawn",
+    "priority": 55,
+    "cooldownMs": 500,
+    "pop": {
+      "id": "agent_spawn",
+      "at": "laptop"
+    }
   },
   subagent_return: {
-    on: "subagent.done",
-    priority: 56,
-    cooldownMs: 500,
-    steps: [
-      {
-        ms: 2200,
-        pose: "stand",
-        gesture: "cup_hands",
-        expression: "oo",
-        gaze: "prop:drone",
-        prop: { id: "drone", motion: "hand-liftoff", action: "return", from: "hud-roster", to: "hand" },
-      },
-      {
-        ms: 280,
-        pose: "stand",
-        gesture: "cup_hands",
-        expression: "happy",
-        stage: "settle-sigh",
-      },
-    ],
+    "on": "subagent.done",
+    "priority": 56,
+    "cooldownMs": 500,
+    "pop": {
+      "id": "agent_done",
+      "at": "laptop"
+    }
   },
   // Host-only trigger: the session sent mail.
   mail_send: {
-    on: "mail.send",
-    priority: 54,
-    durationMs: 2000,
-    pose: "stand",
-    gesture: "cup_hands",
-    expression: "oo",
-    stage: "anticipate-launch",
-    gaze: "prop:mail",
-    prop: { id: "mail", motion: "hand-liftoff", from: "hand", to: "hud-roster" },
+    "on": "mail.send",
+    "priority": 54,
+    "pop": {
+      "id": "mail_sent",
+      "at": "laptop"
+    }
   },
   mailbox_bonk: {
-    on: "mail.recv",
-    priority: 57,
-    durationMs: 2000,
-    pose: "stand",
-    expression: "oo",
-    gaze: "prop:mail",
-    prop: { id: "mail", motion: "bonk-from-edge" },
+    "on": "mail.recv",
+    "priority": 57,
+    "pop": {
+      "id": "mail_new",
+      "at": "laptop"
+    }
   },
   global_session_done: {
     on: "global.session_done",
@@ -285,6 +282,8 @@ const streakLimit = new Map();
 for (const id of Object.keys(SCENARIOS)) {
   const data = SCENARIOS[id];
   if (!data || data.disabled) continue;
+  // Notification pops are rendered by the host before script routing.
+  if (data.pop && !["pose", "gesture", "expression", "gaze", "stage", "prop", "fx", "steps", "durationMs"].some(k => Object.hasOwn(data, k))) continue;
   const entry = { id, priority: data.priority ?? 0, cooldown: data.cooldownMs ?? 0, when: data.when, steps: stepsOf(data) };
   for (const trigger of Array.isArray(data.on) ? data.on : [data.on]) {
     if (!trigger) continue;

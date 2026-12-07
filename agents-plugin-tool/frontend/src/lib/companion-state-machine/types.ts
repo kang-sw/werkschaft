@@ -40,7 +40,18 @@ export type MixerLayer = {
 };
 export type MixerOverlay = MixerLayer & { id: string };
 /** Identity-only seam until the spawn renderer is installed. */
-export type MixerSpawn = { id: string; seq: number };
+export type SpawnAnchor = string | ["midpoint", string, string];
+export type CompanionSpawn = {
+  id: string;
+  action?: "spawn" | "despawn";
+  kind?: "sticker" | "particle";
+  assetId?: string;
+  anchor?: SpawnAnchor;
+  offset?: [number, number, number];
+  scale?: number;
+  ttlMs?: number;
+};
+export type MixerSpawn = CompanionSpawn & { seq: number };
 export type MixerState = {
   base?: MixerLayer | null;
   overlays?: MixerOverlay[];
@@ -114,6 +125,8 @@ export type CompanionIntentStep = {
   clip?: string;
   stage?: string;
   prop?: CompanionProp;
+  /** Input accepts one spawn object or an array; validated output is always an array. */
+  spawn?: CompanionSpawn[];
 };
 
 export type CompanionIntent = {
@@ -137,6 +150,8 @@ export type CompanionIntent = {
   priority?: number;
   stage?: string;
   prop?: CompanionProp;
+  /** Input accepts one spawn object or an array; validated output is always an array. */
+  spawn?: CompanionSpawn[];
   steps?: CompanionIntentStep[];
 };
 
@@ -184,6 +199,8 @@ export type StateMachineContext = {
     clips: string[];
     expressions: string[];
     gestures: string[];
+    stickers?: string[];
+    particles?: string[];
   };
   rngSeed: number;
   brain?: BrainContext;
@@ -274,6 +291,8 @@ export type BuiltinScenario = {
   fx?: string;
   stage?: string;
   prop?: CompanionProp;
+  /** Input accepts one spawn object or an array; validated output is always an array. */
+  spawn?: CompanionSpawn[];
   steps?: Array<Partial<CompanionIntentStep> & { ms: number }>;
 };
 export type BuiltinScenarioTable = { [id: string]: BuiltinScenario };

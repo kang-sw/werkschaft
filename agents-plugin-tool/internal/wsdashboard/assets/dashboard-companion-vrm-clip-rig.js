@@ -96,7 +96,8 @@
     function propObject(id) {
       if (id === "coffee") return cup || (replaying ? replayCup : undefined);
       const label = id === "phone" || id === "smartphone" ? "phone" : id;
-      return propObjects?.find(obj => obj.name === "ws-colead-" + label);
+      const target = "ws-colead-" + label;
+      if (propObjects) for (const object of propObjects) if (object.name === target) return object;
     }
 
     function propAnchor(id, name, at) {
@@ -176,6 +177,10 @@
       if (bone) {
         const result = transform(bone, boneBasis);
         if (part !== "head" || !sub) return result;
+        if (sub === "top" || sub === "side") {
+          anchorInto(name, tmp, q);
+          return { ...result, position: tmp.toArray() };
+        }
         const span = options.framing?.().bustSpan || 0.3;
         tmp.set(sub === "cheek" ? -span * 0.23 : 0, -span * (sub === "chin" ? 0.12 : 0.01), span * 0.17)
           .applyQuaternion(q.fromArray(result.rotation)).add(v.fromArray(result.position));
@@ -183,13 +188,96 @@
       }
 
       const object = propObject(part);
-      if (part === "laptop" && sub === "keyboard") {
+      if (part === "laptop" && (sub === "keyboard" || sub === "top")) {
         const point = options.propPoint?.(part, sub);
         if (point && object) return { position: point.toArray(), rotation: worldQuaternion(object, q).toArray(),
           relativeScale: object.getWorldScale(v).x };
       }
+      if (part === "laptop" && sub === "top") return undefined;
       const at = transform(object);
       return at && propAnchor(part, name, at);
+    }
+
+    // Caller-owned output and rig-owned scratch keep spawn frames allocation-free.
+    const anchorRight = new Vector3(), anchorRotation = new Quaternion();
+    const emptyFraming = {};
+    const palmAcross = new Vector3(), palmMiddle = new Vector3();
+    function palmInto(side, outPos, outQuat) {
+      const i = bones.get(side + "IndexProximal"), m = bones.get(side + "MiddleProximal"), l = bones.get(side + "LittleProximal");
+      if (!i || !m || !l) return false;
+      worldPosition(m, palmMiddle);
+      py.copy(palmMiddle).sub(outPos);
+      worldPosition(i, palmAcross); worldPosition(l, px); palmAcross.sub(px);
+      if (py.length() < 1e-5 || palmAcross.length() < 1e-5) return false;
+      py.normalize(); palmAcross.normalize();
+      pz.crossVectors(py, palmAcross).multiplyScalar(side === "right" ? -1 : 1);
+      if (pz.length() < 1e-5) return false;
+      pz.normalize(); px.crossVectors(py, pz).normalize(); py.crossVectors(pz, px).normalize();
+      basis.makeBasis(px, py, pz);
+      outPos.lerp(palmMiddle, 0.55); outQuat.setFromRotationMatrix(basis);
+      return true;
+    }
+    function anchorInto(name, outPos, outQuat) {
+      if (typeof name !== "string") return false;
+      if (name === "desk#laptop") {
+        const canonical = options.getPropRestWorld?.("laptop", outPos, outQuat);
+        if (canonical) {
+          // Legacy adapters can ignore the optional outputs and return arrays.
+          if (Array.isArray(canonical.pos)) { outPos.fromArray(canonical.pos); outQuat.fromArray(canonical.quat); }
+          return true;
+        }
+        const object = propObject("laptop"), rest = restWorld.get(object);
+        if (rest) { outPos.fromArray(rest.position); outQuat.fromArray(rest.rotation); return true; }
+        if (!object) return false;
+        worldPosition(object, outPos); worldQuaternion(object, outQuat);
+        return true;
+      }
+      if (name === "desk#spot" || name === "desk#surface") {
+        const f = options.framing?.() || emptyFraming, span = f.bustSpan || 0.3;
+        const chest = bones.get("chest") || bones.get("spine") || hips;
+        if (chest) worldPosition(chest, outPos); else outPos.set(0, 0, 0);
+        outPos.set((f.centerX ?? outPos.x) + span * 0.67, (f.chestY ?? outPos.y) - span * 0.52,
+          (f.headZ ?? outPos.z) + span * 0.91);
+        if (name === "desk#spot") outQuat.setFromEuler(e.set(-0.7, -0.18, -0.08, "XYZ"));
+        else outQuat.set(0, 0, 0, 1);
+        return true;
+      }
+      const hash = name.indexOf("#"), part = hash < 0 ? name : name.slice(0, hash), sub = hash < 0 ? "" : name.slice(hash + 1);
+      let node = name === "camera" ? camera : bones.get(part), side, palmAnchor = false;
+      if (part === "hand_l" || part === "palm_l" || part === "shoulder_l") side = "left";
+      if (part === "hand_r" || part === "palm_r" || part === "shoulder_r") side = "right";
+      if (side) { palmAnchor = part.startsWith("palm"); node = bones.get(side + (part.startsWith("shoulder") ? "UpperArm" : "Hand")); }
+      if (node) {
+        worldPosition(node, outPos); worldQuaternion(node, outQuat);
+        if (name !== "camera") outQuat.multiply(boneBasis);
+        if (palmAnchor) palmInto(side, outPos, outQuat);
+        else if (part === "head" && sub) {
+          const span = options.framing?.()?.bustSpan || 0.3;
+          if (sub === "top") outPos.y += span * 0.55;
+          else if (sub === "side") {
+            if (camera) worldQuaternion(camera, anchorRotation); else anchorRotation.set(0, 0, 0, 1);
+            outPos.add(anchorRight.set(1, 0, 0).applyQuaternion(anchorRotation).multiplyScalar(span * 0.48));
+            outPos.y += span * 0.12;
+          } else outPos.add(anchorRight.set(sub === "cheek" ? -span * 0.23 : 0,
+            -span * (sub === "chin" ? 0.12 : 0.01), span * 0.17).applyQuaternion(outQuat));
+        }
+        return true;
+      }
+      const object = propObject(part);
+      if (!object) return false;
+      if (part === "laptop" && (sub === "top" || sub === "keyboard")) {
+        const point = options.propPoint?.(part, sub, outPos);
+        if (point) { outPos.copy(point); worldQuaternion(object, outQuat); return true; }
+        if (sub === "top") return false;
+      }
+      worldPosition(object, outPos); worldQuaternion(object, outQuat);
+      if ((part === "phone" || part === "smartphone") && sub === "screen") {
+        object.getWorldScale(worldScale);
+        outPos.add(anchorRight.set(0, 0, 0.016 * worldScale.z).applyQuaternion(outQuat));
+      } else if (part === "coffee" && sub === "grip") {
+        outPos.add(anchorRight.set(0.047, 0, 0).applyQuaternion(outQuat));
+      }
+      return true;
     }
 
     function base() {
@@ -332,7 +420,7 @@
     }
 
     const host = {
-      vrm0: isVrm0, anchor, base, pose, legacy, prop, propAnchor,
+      vrm0: isVrm0, anchor, anchorInto, base, pose, legacy, prop, propAnchor,
       releaseProp(name) {
         const object = propObject(name);
         if (stagedProps.has(object)) return;
@@ -653,6 +741,7 @@
     }
 
     return {
+      anchorInto,
       authorFrame() { return { host, total: time?.total || 0 }; },
       frame(evaluate, config) {
         time = config;

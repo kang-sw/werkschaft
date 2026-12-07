@@ -6,9 +6,15 @@ Export update(dtMs, events, ctx) for declarative control, preferred over onEvent
 
 The update return is a replacement desired state: { base?, overlays?, gaze?, expression?, spawns?, nextTickMs? }. null/undefined holds it without a result message; { fallback: true } temporarily yields to built-ins. The host posts updates at 20 Hz, or a nextTickMs hint clamped to 50..1000, and pauses while hidden/collapsed. Wake carries elapsed dtMs and queued events (at most 32, oldest dropped). Liveness replies occur at 1 Hz. Keep update under 5ms; three strikes or a hard stall ends that script generation.
 
-A layer names clip (catalog Clip V2 or std:motion/<key>), optional section or startSec/endSec, loop, speed (0..4, zero freezes), weight (0..1), crossfadeMs/fadeInMs/fadeOutMs (0..5000), ease (linear|in|out|inOut) and seq. overlays require an id and allow four layers. Unchanged identity (id, clip, section/range, seq) keeps the clock; increment seq to retrigger a finished one-shot. Weight/speed ease over crossfadeMs or 200ms. Named sections run from their mark to the next mark/end; ranged loop:true wraps inside the range. Clip masks/blend modes remain authored. Omitted base delegates to passive selection; base:null uses procedural neutral. Omitted overlays fade out. spawns require id and seq and dedupe by the pair; without a renderer they log diagnostics.
+A layer names clip (catalog Clip V2 or std:motion/<key>), optional section or startSec/endSec, loop, speed (0..4, zero freezes), weight (0..1), crossfadeMs/fadeInMs/fadeOutMs (0..5000), ease (linear|in|out|inOut) and seq. overlays require an id and allow four layers. Unchanged identity (id, clip, section/range, seq) keeps the clock; increment seq to retrigger a finished one-shot. Weight/speed ease over crossfadeMs or 200ms. Named sections run from their mark to the next mark/end; ranged loop:true wraps inside the range. Clip masks/blend modes remain authored. Omitted base delegates to passive selection; base:null uses procedural neutral. Omitted overlays fade out. spawns require id and seq and dedupe by the pair (full shape below).
 
-Only update scripts receive new events: alert:fired {urgency,activeCount}, alert:dismissed {activeCount}, alarm:state {armedCount}, messenger:open/close {}, messenger:read {unreadCount}, ui:route_change {routeKind}, ui:focus_change {focused}, session:compacted/streaming {}, mail:sent {}, daemon:reloaded {}, user:message_send {surface}, brain:state {state:work_start|subagent|idle}, session:switch {changed}, clip:mark {clip,mark,timeSec}. Live ui:pointer adds action (hover|click|poke). ui:pointer/scroll are change-only and coalesced per update. ctx adds alerts {activeCount,activeAlarmCount,urgentActive,lastUrgency}, messenger.open, ui {routeKind,focused,visible,away}, and scenery {sceneKind,weatherKind,cloudCover,precipitation,timeOfDayPreset}. These values are enums, booleans or bounded numbers; clip/mark identifiers are timing IDs of at most 64 characters. Marks are limited to four per frame and sixteen per second, and scrub emits none.
+Only update scripts receive these new events: alert:fired {urgency,activeCount}, alert:dismissed {activeCount}, alarm:state {armedCount}, messenger:open/close {}, messenger:read {unreadCount}, ui:route_change {routeKind}, ui:focus_change {focused}, session:compacted/streaming {}, mail:sent {}, daemon:reloaded {}, user:message_send {surface}, brain:state {state:work_start|subagent|idle}, session:switch {changed}. clip:mark {clip,mark,timeSec} reaches update scripts and, as one onEvent call per mark, legacy scripts. Live ui:pointer adds action (hover|click|poke). ui:pointer/scroll are change-only and coalesced per update. ctx adds alerts {activeCount,activeAlarmCount,urgentActive,lastUrgency}, messenger.open, ui {routeKind,focused,visible,away}, and scenery {sceneKind,weatherKind,cloudCover,precipitation,timeOfDayPreset}. These values are enums, booleans or bounded numbers; clip/mark identifiers are timing IDs of at most 64 characters. Marks are limited to four per frame and sixteen per second, and scrub emits none.
+
+Spawns are host-rendered 2D accents; the script sends data only and never sees a texture, DOM node or file name. A spawn is { id, kind: "sticker"|"particle", assetId, anchor?, offset?, scale?, ttlMs, action?: "spawn"|"despawn" }. id is a timing ID; a spawn with a live id replaces it, and action "despawn" needs only id. assetId is a ctx.catalog.stickers entry for a sticker, or a ctx.catalog.particles entry for a particle (14 built-in comic-bubble presets: mail_sent, mail_new, agent_spawn, agent_done, sparkle, hearts, sweat, zzz, steam, confetti, exclaim, question, music_notes, anger_vein). Unknown IDs drop the entry with a warning; both catalog lists may be absent on older hosts. anchor is a bone or socket name (hand_l|r, palm_l|r, shoulder_l|r, head, head#cheek|chin, head#top, head#side, chest, or <prop>#<anchor> such as laptop#keyboard or laptop#top) or ["midpoint", a, b]. camera is refused, and an anchor that does not resolve skips the spawn. An omitted anchor takes the preset default (laptop#top for the first four presets, head#side for the rest); a sticker needs an anchor. offset is [x,y,z] metres clamped to ±0.5, scale is clamped to 0.25..4, and ttlMs (required for spawn) to 100..10000. Legacy intents take spawn (one entry or an array of at most 4) at the top level or on a step; update scripts return up to 16 in spawns, each with a seq. The host keeps at most 8 stickers and 4 preset bubbles and evicts the oldest of a kind. A script spawn despawns, fading within 150ms, when the base layer's identity (clip, section/range, seq) changes or the base clears, at its ttlMs, on pack change and on script reload; with no base it lives for its ttlMs. A wrong-typed field rejects the intent or state; an unknown key is dropped with a warning, so older hosts ignore spawn. Under reduced motion spawns appear static. Spawns never move the body.
+
+clip:mark {clip,mark,timeSec} fires when playback passes a Clip V2 ["mark", name] cue; clip is the emitting layer's clip key. update scripts receive it in their event batch and legacy onEvent scripts get one call per forwarded mark; the built-in behavior ignores it. Use it to answer a clip moment with a spawn, for example a heart at palm_r or a sparkle at ["midpoint", "palm_l", "palm_r"]. Treat it as optional: older hosts never send it.
+
+The host also pops a body-less icon bubble above the laptop on mail and helper-agent notifications, whatever the script does. A pack manifest notifications.auto_cues: false turns that off, after which the script may spawn its own icon at laptop#top.
 
 ctx.pendingLaptopSwap indicates a pending session appearance. update-only ctx.swapLaptop() requests its atomic accent+variant commit after a clean, clonable return, including hold; thrown/unclonable returns discard the request and stale replies cannot commit a newer switch. Call it on a clip:mark of your choice at the hidden trough. The host also commits when hidden or 1500ms after the first pending switch. Studio records the flag and helper call in its log. ctx.builtin is absent in update; speech/fx/stage remain legacy-only.
 
@@ -58,6 +64,18 @@ export type CompanionPropSpec = {
 };
 export type CompanionProp = string | CompanionPropSpec;
 
+export type SpawnAnchor = string | ["midpoint", string, string];
+export type CompanionSpawn = {
+  id: string;
+  kind: "sticker" | "particle";
+  assetId: string;
+  anchor?: SpawnAnchor;
+  offset?: [number, number, number];
+  scale?: number;
+  ttlMs: number;
+  action?: "spawn" | "despawn";
+};
+
 export type CompanionIntentStep = {
   ms: number;
   pose?: string;
@@ -68,6 +86,7 @@ export type CompanionIntentStep = {
   clip?: string;
   stage?: string;
   prop?: CompanionProp;
+  spawn?: CompanionSpawn | CompanionSpawn[];
 };
 
 export type CompanionIntent = {
@@ -84,6 +103,7 @@ export type CompanionIntent = {
   stage?: string;
   prop?: CompanionProp;
   steps?: CompanionIntentStep[];
+  spawn?: CompanionSpawn | CompanionSpawn[];
 };
 
 export type BrainPhase = "working" | "waiting_subagent" | "bg_job" | "idle";
@@ -124,6 +144,8 @@ export type StateMachineContext = {
     clips: string[];
     expressions: string[];
     gestures: string[];
+    stickers?: string[];
+    particles?: string[];
   };
   rngSeed: number;
   brain?: { phase: BrainPhase; runningSubagents: number; runningExecJobs: number };
@@ -146,7 +168,8 @@ export type StateMachineEvent =
   | { kind: "user:voice_activity"; atMs: number; payload: VoiceActivityState }
   | { kind: "user:typing_activity"; atMs: number; payload: TypingActivityState }
   | { kind: "messenger:unread"; atMs: number; payload: { unreadCount: number } }
-  | { kind: "timer:tick"; atMs: number; payload: { dtMs: number } };
+  | { kind: "timer:tick"; atMs: number; payload: { dtMs: number } }
+  | { kind: "clip:mark"; atMs: number; payload: { clip: string; mark: string; timeSec: number } };
 ```
 
 Brain activity is separate from the workspace lead. `working` means the Brain

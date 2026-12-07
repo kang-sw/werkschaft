@@ -164,6 +164,12 @@ func validateCompanionVRMManifest(obj companionObject, id string) (companionMani
 			files[file] = struct{}{}
 		}
 	}
+	m.Stickers, m.Warnings = parseCompanionStickers(obj)
+	_, warnings := parseCompanionNotifications(obj)
+	m.Warnings = append(m.Warnings, warnings...)
+	for _, sticker := range m.Stickers {
+		files[sticker.File] = struct{}{}
+	}
 	return m, sortedCompanionKeys(files), nil
 }
 

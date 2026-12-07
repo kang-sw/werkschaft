@@ -9,7 +9,7 @@ export function mountSimEventControls(session: SimSession): HTMLElement {
   root.append(studioNode("summary", "", "Event fields"));
   const choose = studioNode("select") as HTMLSelectElement;
   choose.setAttribute("aria-label", "Event preset");
-  const presets = SIM_PRESETS.filter(p => p.event);
+  const presets = SIM_PRESETS.filter(p => p.event && p.id !== "clip_mark");
   for (const preset of presets) {
     const option = studioNode("option", "", preset.event!.kind + " · " + preset.id) as HTMLOptionElement;
     option.value = preset.id;
