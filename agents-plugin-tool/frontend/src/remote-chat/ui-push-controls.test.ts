@@ -101,6 +101,32 @@ test("a failed save restores the stored mode and reports the error", async () =>
   assert.equal(find(root, 'button[aria-checked="true"]').dataset.mode, "full");
 });
 
+test("a connected sync failure after persist keeps the persisted mode and surfaces the error in UI paths", async () => {
+  const f = documentFixture(); const errors: unknown[] = []; let stored: PushPreviewMode = "full";
+  const broker = { getPushPrefs: async () => ({ preview_mode: stored }),
+    putPushPrefs: async (prefs: { preview_mode: PushPreviewMode }) => { stored = prefs.preview_mode; },
+    syncPushPrefs: async () => { throw new Error("offline"); } } as unknown as RemoteChatBroker;
+  const selector = createPushPreviewSelector(f.doc, broker, translator({ locale: "en" }), (task) => { void task().catch((e) => errors.push(e)); });
+  const root = selector.element as unknown as FixtureNode;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  find(root, 'button[data-mode="generic"]').click();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(stored, "generic");
+  assert.equal(errors.length, 1);
+  assert.equal(find(root, 'button[aria-checked="true"]').dataset.mode, "generic");
+
+  const chatErrors: unknown[] = [];
+  const chatBroker = { getRoomFanoutEligibility: () => ({ eligible: false }), getAdapter: () => undefined,
+    setPushMuted: async () => {}, syncPushPrefs: async () => { throw new Error("offline"); } } as unknown as RemoteChatBroker;
+  const chat = createChat(f.doc, chatBroker, translator({ locale: "en" }), {
+    back() {}, add() {}, run(task) { void task().catch((e) => chatErrors.push(e)); },
+  });
+  chat.update(dm(), [], data);
+  all(chat.element as unknown as FixtureNode).find((n) => n.localName === "button" && n.getAttribute("aria-label") === "Mute notifications")!.click();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(chatErrors.length, 1);
+});
+
 test("mobile Settings push card shows the selector defaulting to full and saving to the store", async (t) => {
   const f = await fixture(t, "mobile", false, { locale: "en" });
   f.view.openTab("settings");
