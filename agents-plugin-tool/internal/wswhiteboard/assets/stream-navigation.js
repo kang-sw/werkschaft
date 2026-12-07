@@ -499,6 +499,8 @@
     if (!h._wbHistoryOut || !h.isConnected) return;
     var live = h.querySelector('.history-live'), topic = h.closest('.topic'), a = document.activeElement;
     if (!live || !topic || topic.hasAttribute('data-max')) return;
+    // Consume this exit: focusout and idle retries must wait for the next one.
+    if (foldProtected(topic)) { h._wbHistoryOut = false; return; }
     var rows = Array.from(live.children).filter(function (n) { return loadedRows.has(n); });
     if (!rows.length) return;
     // Focus inside a row the fold would detach, or an answer in progress,
@@ -533,7 +535,7 @@
   // the run's own gap was exhausted.
   function refold(h) {
     var live = h.querySelector('.history-live'), kids = Array.from(live.children);
-    function foldable(n) { return loadedRows.has(n) || n.matches('.history-gap'); }
+    function foldable(n) { return !foldProtected(n) && (loadedRows.has(n) || n.matches('.history-gap')); }
     for (var i = 0; i < kids.length;) {
       if (!foldable(kids[i])) { i++; continue; }
       var run = [];

@@ -113,6 +113,8 @@
         !Number.isInteger(message.requestId) || !source.hasAttribute("srcdoc") || !source.hasAttribute("sandbox")) return;
     var panel = source.closest("details.entry-panel"), entry = source.closest("[data-panel]"), topic = source.closest("section.topic");
     var identity = panel && entry && topic ? { topic: topic.getAttribute("data-topic"), panel: entry.getAttribute("data-panel"), history: panel.getAttribute("data-key").endsWith(":history") ? panel.getAttribute("data-key") : null, index: Array.prototype.indexOf.call(panel.querySelectorAll("iframe.doc-frame"), source) } : null;
+    var cardBody = source.closest('.bcard[data-kind="panel"] .doc-body.panel-card-doc');
+    if (cardBody) identity = { card: cardBody.closest('.bcard').getAttribute('data-card'), index: Array.prototype.indexOf.call(cardBody.querySelectorAll('iframe.doc-frame'), source) };
     var key = source.getAttribute("data-doc-key");
     if (!key || message.docKey !== key) return;
     // Ack before constructing/loading the fresh frame: its render can take much
@@ -153,9 +155,15 @@
     // unrelated updates and synchronous DOM moves within this document.
     modal.sourceObserver = new MutationObserver(function () {
       var currentPanel = modal.source.closest("details.entry-panel");
-      if (modal.source.isConnected && (!identity || identity.history || currentPanel && !currentPanel.getAttribute("data-key").endsWith(":history"))) return;
+      if (modal.source.isConnected && (!identity || identity.card || identity.history || currentPanel && !currentPanel.getAttribute("data-key").endsWith(":history"))) return;
       var replacement = null;
-      if (identity) Array.prototype.some.call(d.querySelectorAll("section.topic"), function (sec) {
+      if (identity && identity.card) {
+        var card = Array.prototype.find.call(d.querySelectorAll('.bcard[data-kind="panel"]'), function (c) { return c.getAttribute('data-card') === identity.card; });
+        if (!card || card.querySelector('.panel-card-empty')) { closeDiagram(false); return; }
+        replacement = card.querySelectorAll('.doc-body.panel-card-doc iframe.doc-frame')[identity.index];
+        // Body mounting may finish in a later mutation delivery.
+        if (!replacement) return;
+      } else if (identity) Array.prototype.some.call(d.querySelectorAll("section.topic"), function (sec) {
         if (sec.getAttribute("data-topic") !== identity.topic) return false;
         return Array.prototype.some.call(sec.querySelectorAll("details.entry-panel"), function (p) {
           var e = p.closest("[data-panel]"), k = p.getAttribute("data-key");
@@ -477,6 +485,10 @@
     if (remoteDiagram) { var handle = remoteDiagram.handle; remoteDiagram = null; handle.close(); }
     if (remotePreview) { var preview = remotePreview; remotePreview = null; preview.close(); }
   }
+  function diagramSource() {
+    if (diagramModal) return diagramModal.source;
+    return remoteDiagram ? remoteDiagram.handle.source() : null;
+  }
   function requestSvg(spec) {
     if (!window.WsOverlayBroker) { open(spec); return; }
     remotePreview = window.WsOverlayBroker.request({ kind: "svg", svg: spec.svg }, {
@@ -484,7 +496,7 @@
       fallback: function () { open(spec); }
     });
   }
-  window.WsWhiteboardViewer = { open: requestImage, local: function (spec) { open(spec); return true; }, reset: function () { resetBroker(); closeDiagram(false); close(false); }, close: function () { closeDiagram(); close(); } };
+  window.WsWhiteboardViewer = { open: requestImage, local: function (spec) { open(spec); return true; }, diagramSource: diagramSource, reset: function () { resetBroker(); closeDiagram(false); close(false); }, close: function () { closeDiagram(); close(); } };
   if (typeof onSessionReset === "function") onSessionReset(window.WsWhiteboardViewer.reset);
 
   var IMG = ".md img, .doc-body img, .thumbs img, .bub img, .icapsule-pop-img";
