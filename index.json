@@ -526,17 +526,7 @@
       "registered_at": "2026-12-07T03:11:01Z"
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
-      "registered_at": "2026-12-06T15:16:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T07:57:54Z",
-        "impl": {
-          "branch": "impl/develop/heap-frail-antsy"
-        }
-      }
+      "registered_at": "2026-12-06T15:16:30Z"
     },
     "261207-feat-ws-exec-locked-wave2-nslots-qos-remote-hold-prune": {
       "registered_at": "2026-12-07T07:24:44Z"
