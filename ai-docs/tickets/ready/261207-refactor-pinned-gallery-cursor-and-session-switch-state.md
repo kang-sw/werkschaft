@@ -412,6 +412,30 @@ Verification:
   a card while a global page is shown shows the card's new session page
   (2782).
 
+### Result (60f90ed58) - 2026-12-07
+
+- Landed (78f351c6b..60f90ed58: d27c539b8, 60f90ed58):
+  - The pure cursor model `G.normCursor` / `parseCursor` / `cursorFromLegacy` / `cursorPos` lives in `gallery.js`.
+  - The new `cards-gallery-cursor.js` holds:
+    - the cursor mirror (`galCursor`, `loadCursor`, `setCursor`, `curPos`), persisted as `ws.dashboard.bgal.cursor`;
+    - a one-time read of the legacy `bgal.global` / `bgal.sys` keys, which are never written or deleted;
+    - the global-panels snapshot memo `ws.gallery.global-panels`, which seeds cold loads before paint.
+  - `WsCards.cursor()` returns a copy of the cursor.
+  - `galSet(g, moved, nav)` switches the cursor only on an explicit navigation flag passed by its dock, place, append and swap callers (2782).
+  - Mount keeps `lay` and session `gal.active` and performs no persistence (2767).
+  - `data-session-hold` is scoped to session-owned slides, and the outgoing session's dots stay until the repaint.
+- Decisions:
+  - `dashboard-lifecycle.js` gains a `sessionBooted` closure flag that separates cold boot from a warm swap; `swapBoot` is also true during the initial boot, so it could not serve.
+  - A warm swap keeps the narrow `board` tab unless the destination carries an `#entry` / `#ws-topic` hash.
+  - The saved-draft tab semantics are unchanged.
+  - Existing tests that encoded write-on-mount, the full-gallery hold, or cleared legacy keys were updated to the (2767), (2768) item 1 and (2771) contracts. `TestGalleryGlobalPanelsBrowser` binds the alert-history store.
+- Verification (w5090, frontend built inside the test command):
+  - `TestGalleryCursorBrowser` PASS (a)-(h) at widths 2560 and 700, skipped 0.
+  - PASS: `TestGalleryBrowser` 112.79s, `TestSessionSwapBrowser` 67.92s (1/280/1000 topics), `TestGalleryGlobalPanelsBrowser` 59.04s, `TestAlertHistoryBrowser` 10.04s.
+  - PASS: model, contract, assembly and source-map tests.
+  - `go test ./internal/wsdashboard -short` ok 100.194s; `go vet` clean.
+  - The full browser suite outside `-short` is red at base too: 41 unrelated tests reproduced as failing at base 78f351c6b and were not touched, including `TestGalleryLaunchBrowser`, `TestSessionSwapCancelFallback`, `TestWhiteboardEffectsViewPreviewBrowser` and `TestLinkFolderBrowser`.
+
 ### Phase 2: Reading-state store and preview response cache
 
 Depends on Phase 1 (the cursor decides which global slide is shown, and
@@ -490,3 +514,40 @@ Verification:
   outside an active zoom gesture.
 - Go tests for the global-panels update keeping `data.zoom` on a preview
   panel (`global_panels` test family).
+
+### Result (c88a4084f) - 2026-12-07
+
+- Landed (60f90ed58..c88a4084f: 0f61073d8, 4685101d3, bb14b7158, 0cb733bf5, 2c25a0162, c88a4084f):
+  - The new `cards-view-state.js` keeps reading state in two memos:
+    - `ws.gallery.view` (64 sessions, one `cardIdentity` table each, entries `c:` / `p:` / `z:`);
+    - `ws.gallery.global-view` (maxEntries 1).
+  - Entries left at their defaults are deleted.
+  - Kinds expose `viewState` / `restoreView`, and `restoreView` runs before `k.open`. They cover:
+    - preview scroll, zoom and raw zoom;
+    - the explorer inline preview `{path, root, line, scrollTop, zoom}`;
+    - docked `.gal-pbody` scroll;
+    - mockup `zoomByKey` / `wheelRawByKey`.
+  - Zoom is persisted to `card.data.zoom` (session) and to the global-panels `update` with `data.zoom`; `normGlobalData` keeps `zoom`. A wheel burst writes once at its end through one timer armed only while the gesture runs (2774).
+  - The `/fs/preview` cache `ws.preview.answers` (16 entries, 2 Mi units) is stale-while-revalidate (2769). It skips `none` and failed answers, honors a `frame` answer's ttl, and the reload action bypasses it.
+  - No listeners, no idle timers, and no swap- or scroll-time `localStorage` writes.
+- Lead decisions, each a deviation from or refinement of the phase text:
+  - **Snapshot entry point:**
+    - `WsCards.snapshotView()` runs first in `resetBoardCards()`, ahead of the WsTerm / WsWeb / WsPreview teardown, which would otherwise clear pane state before `unmount` ran. The existing teardown order is kept.
+    - `wsSaveSessionView` also snapshots the mounted global panels for the cold path.
+    - `WsCards.unmount()` keeps a guarded snapshot for its direct callers.
+  - **Docked card bodies:** `.gal-pane > .bcard > .bc-in > .bc-body` and `.gal-global-page > .bcard > .bc-in > .bc-body` opt out of `content-visibility: auto` (precedent: the `.gal-pbody` rule). Chromium's skip/unskip natively reset scroll even within one session, and a temporary synchronous reveal was tried and failed. Board cards keep `auto`.
+  - **Topic pending scroll:**
+    - It is kept until the body has enough scroll range and is replayed from the existing decorate/wrap hooks.
+    - When the history fill completes with the range still short, it is applied clamped, once.
+    - An explicit wheel or scroll key drops it.
+  - **Cache value and key:** the value is `<fetchedAtMs>\n<answer JSON>` in one memo, so the frame ttl survives a cold reload without a second LRU drifting out of step. The key appends the answer-affecting `text=1` variant.
+  - **Interrupted wheel burst:** a burst cut off by a session swap is not persisted durably. The warm memo keeps it, and (g) forbids swap-time writes.
+  - **Test change:** `TestGalleryInlinePreviewBrowser` now expects the open inline file to reopen on a same-id warm remount; its disposal assertions are kept.
+- Review (code-review-lite, one pass): 1 Important, fixed in c88a4084f. A changed cache revalidation overwrote a pending hidden scroll restore; it now keeps the pending state, and a chained regression test covers it.
+- Verification (w5090, frontend built inside the test command):
+  - `TestGalleryViewStateBrowser` PASS (a)-(g) plus the wheel case, skipped 0.
+  - `TestGalleryViewStateHelpers` 11/11, skipped 0.
+  - PASS: `TestHTMLPreviewZoomContracts` 8/8 and `TestGlobalPanelsPreviewUpdateKeepsZoom`.
+  - Regression browsers PASS: Gallery, Cursor, GlobalPanels, InlinePreview, SessionSwap, FileCardThreeState, FSPDF, explorer and jank/frame.
+  - `-short` ok 94.364s; `go vet` clean.
+  - Sizes: `preview.js` 40212 B; `files-dom.js` 41409 B, below its base of 41560; `cards-toolbar.js` and `dashboard-shell-host.js` unchanged.
