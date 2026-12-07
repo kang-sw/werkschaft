@@ -550,7 +550,7 @@
         else memo.delete(key);
       }
       if (text !== cached) {
-        if (cached) card._previewScroll = { scrollTop: card.body.scrollTop, scrollLeft: card.body.scrollLeft };
+        if (cached && !card._previewScroll) card._previewScroll = viewState(card);
         draw(card, v);
       }
     }, function (status) {

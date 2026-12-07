@@ -7,12 +7,13 @@ const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), '
 test('preview cache keys, frame expiry, bypass, failures and budget use the real load path', async () => {
   const shell=runtime(), preview=asset('preview.js');let now=1000,worktree=null;
   const c=vm.createContext({window:{WsShell:{memo:shell.memo}},root:{hasAttribute:()=>worktree!==null,getAttribute:()=>worktree},
-    Date:{now:()=>now},rid:()=> 'session',attachmentURL:/^\/s\/.*\/attachment\//,answers:new WeakMap(),
+    Date:{now:()=>now},rid:()=> 'session',attachmentURL:/^\/s\/.*\/attachment\//,answers:new WeakMap(),cards:{viewLive:()=>true},
     Promise,JSON,Math,wsT:k=>k,guess:()=>'',head:()=>{},isActive:()=>true,epochOf:()=>0,epochOk:()=>true,
     draws:[],draw:(card,v)=>{c.draws.push(v);card.body.content=v;},note:(card,text)=>{card.body.content=text;}});
   vm.runInContext(preview.slice(preview.indexOf('  function shellMemo('),preview.indexOf('  // Explorer preflight'))+
+    preview.slice(preview.indexOf('  function viewState('),preview.indexOf('  function note('))+
     preview.slice(preview.indexOf('  function load('),preview.indexOf('  function isDocked(')),c);
-  const d={path:'file.html',root:'/root'}, card={data:d,body:{scrollTop:7,scrollLeft:3}};
+  const d={path:'file.html',root:'/root'}, card={data:d,_previewFilled:true,body:{scrollTop:7,scrollLeft:3}};
   const m=shell.memo('ws.preview.answers',16,2*1024*1024),key='session\n/root\nfile.html';
   const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
   const run=async(value,reload=false)=>{c.ask=()=>Promise.resolve({ok:true,json:()=>Promise.resolve(value)});c.load(card,reload);await settle();};
@@ -39,6 +40,25 @@ test('preview cache keys, frame expiry, bypass, failures and budget use the real
   await run({kind:'text',text:'x'.repeat(2*1024*1024)});assert.equal(m.get(key),undefined);
   await run({kind:'text',text:'outside'},true);card.data={...d,out:true};await run({kind:'text',text:'excluded'});
   assert.ok(m.get(key).includes('outside'),'outside answer never replaces inside cache entry');
+});
+test('changed cache revalidation keeps hidden pending scroll until reveal', async () => {
+  const shell=runtime(), {makeDomEnv}=require('./html-preview-zoom-dom.cjs'), {win,doc}=makeDomEnv();
+  win.WsShell={memo:shell.memo};
+  const m=shell.memo('ws.preview.answers',16,2*1024*1024);
+  m.set('s1\n\ncached.txt',Date.now()+'\n'+JSON.stringify({kind:'text',text:'cached'}));
+  let answer;win.fetch=()=>new Promise(resolve=>{answer=resolve;});
+  const el=doc.body.appendChild(doc.createElement('section')), pane=win.WsPreview.createPane(el);
+  const body=el.querySelector('.file-preview-body');body.clientHeight=0;
+  pane.open('cached.txt',{scrollTop:123,scrollLeft:8,zoom:1});
+  assert.equal(body.querySelector('pre').textContent,'cached','cache hit draws before network response');
+  assert.equal(pane.viewState(),null,'hidden cache draw leaves restore pending');
+  answer({ok:true,json:()=>Promise.resolve({kind:'text',text:'changed'})});
+  for(let i=0;i<12;i++)await Promise.resolve();
+  assert.equal(body.querySelector('pre').textContent,'changed','changed response redraws while hidden');
+  assert.equal(pane.viewState(),null,'redraw keeps restore pending');
+  body.clientHeight=480;pane.resumeView();
+  assert.equal(body.scrollTop,123);assert.equal(body.scrollLeft,8);
+  assert.equal(pane.viewState().scrollTop,123);
 });
 function runtime() {
   const shell = asset('shell.js'), start = shell.indexOf('  var memos = {}'), end = shell.indexOf('\n  }\n', shell.indexOf('  function memo(')) + 5;
