@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -117,37 +118,59 @@ func lockReleaseBase() (string, error) {
 	return "https://github.com/" + c.Repository + "/releases/download/" + c.Tag, nil
 }
 func lockFetch(ctx context.Context, location string, limit int64) ([]byte, error) {
-	var r io.ReadCloser
 	u, err := url.Parse(location)
 	if err != nil {
 		return nil, err
 	}
 	if u.Scheme == "file" {
-		r, err = os.Open(u.Path)
-	} else {
-		var req *http.Request
-		req, err = http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
-		if err == nil {
-			var res *http.Response
-			res, err = (&http.Client{Timeout: 2 * time.Minute}).Do(req)
-			if err == nil {
-				if res.StatusCode != http.StatusOK {
-					res.Body.Close()
-					return nil, fmt.Errorf("download %s: HTTP %d", location, res.StatusCode)
-				}
-				r = res.Body
-			}
-		}
+		return lockReadFile(lockFileURLPath(u, runtime.GOOS), limit)
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, location, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close()
+	res, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("download %s: HTTP %d", location, res.StatusCode)
+	}
+	return lockReadBounded(res.Body, location, limit)
+}
+
+// lockReadFile reads a local path directly; building a file URL from a
+// Windows path would not round-trip through url.Parse.
+func lockReadFile(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return lockReadBounded(f, path, limit)
+}
+func lockReadBounded(r io.Reader, location string, limit int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("download %s exceeds %d bytes", location, limit)
 	}
 	return data, err
+}
+
+// lockFileURLPath maps file:///C:/dir and file://server/share to Windows
+// paths; other systems use the URL path as is.
+func lockFileURLPath(u *url.URL, goos string) string {
+	if goos != "windows" {
+		return u.Path
+	}
+	p := u.Path
+	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	} else if u.Host != "" && u.Host != "localhost" {
+		p = "//" + u.Host + p
+	}
+	return strings.ReplaceAll(p, "/", `\`)
 }
 func lockDownload(ctx context.Context, base, asset string) (string, string, error) {
 	sums, err := lockFetch(ctx, base+"/SHA256SUMS", 1<<20)
@@ -180,7 +203,7 @@ func lockDownload(ctx context.Context, base, asset string) (string, string, erro
 	}
 	dir := filepath.Join(cache, "werkschaft", "ws-mcp", version)
 	dest := filepath.Join(dir, asset+"-"+expected)
-	if b, e := lockFetch(ctx, (&url.URL{Scheme: "file", Path: dest}).String(), 256<<20); e == nil && fmt.Sprintf("%x", sha256.Sum256(b)) == expected {
+	if b, e := lockReadFile(dest, 256<<20); e == nil && fmt.Sprintf("%x", sha256.Sum256(b)) == expected {
 		return dest, expected, nil
 	}
 	b, err := lockFetch(ctx, base+"/"+asset, 256<<20)

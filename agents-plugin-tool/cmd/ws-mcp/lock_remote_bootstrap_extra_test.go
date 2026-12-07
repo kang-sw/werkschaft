@@ -6,8 +6,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -138,5 +140,34 @@ func TestLockBootstrapReleaseOverrides(t *testing.T) {
 	base, e = lockReleaseBase()
 	if e != nil || base != "file:///fixture" {
 		t.Fatalf("%s %v", base, e)
+	}
+}
+
+// A Windows controller must read file:///C:/... release mirrors and its own
+// cache paths; url.Path keeps a leading slash before the drive letter.
+func TestLockBootstrapFileURLPaths(t *testing.T) {
+	for _, c := range []struct{ raw, goos, want string }{
+		{"file:///C:/mirror/SHA256SUMS", "windows", `C:\mirror\SHA256SUMS`},
+		{"file://server/share/SHA256SUMS", "windows", `\\server\share\SHA256SUMS`},
+		{"file:///srv/mirror/SHA256SUMS", "linux", "/srv/mirror/SHA256SUMS"},
+	} {
+		u, e := url.Parse(c.raw)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if got := lockFileURLPath(u, c.goos); got != c.want {
+			t.Fatalf("%s on %s: %q, want %q", c.raw, c.goos, got, c.want)
+		}
+	}
+	dir := t.TempDir()
+	if e := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte("sums"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	base := "file://" + filepath.ToSlash(dir)
+	if runtime.GOOS == "windows" {
+		base = "file:///" + filepath.ToSlash(dir)
+	}
+	if b, e := lockFetch(context.Background(), base+"/SHA256SUMS", 16); e != nil || string(b) != "sums" {
+		t.Fatalf("%q %v", b, e)
 	}
 }
