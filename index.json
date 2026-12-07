@@ -514,17 +514,7 @@
       "registered_at": "2026-12-06T03:37:15Z"
     },
     "261207-bug-whiteboard-history-gap-load-more-unresponsive": {
-      "registered_at": "2026-12-07T01:42:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T02:05:44Z",
-        "impl": {
-          "branch": "impl/develop/nag-utter-snide"
-        }
-      }
+      "registered_at": "2026-12-07T01:42:30Z"
     },
     "261207-feat-runtime-live-dev-source-swap-and-ems-recovery": {
       "registered_at": "2026-12-07T05:58:38Z",
@@ -533,7 +523,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-07T06:37:34Z"
+        "touched_at": "2026-12-07T06:41:11Z",
+        "impl": {
+          "branch": "impl/develop/shrug-scope-petal"
+        }
       }
     },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
