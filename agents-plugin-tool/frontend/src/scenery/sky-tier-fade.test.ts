@@ -104,6 +104,14 @@ test('setTier never rebinds deleted sky textures and keeps unrelated bindings', 
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, skyTargets[1]!);
   gl.bindTexture(gl.TEXTURE_3D, external);
+  // Each unit holds its OWN binding. This guards the fixture's contiguous
+  // TEXTUREn constants: if TEXTURE1 collapsed onto unit 0, the bind above would
+  // have overwritten unit 0's 2D slot and this assertion would fail.
+  gl.activeTexture(gl.TEXTURE0);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), skyTargets[0]);
+  gl.activeTexture(gl.TEXTURE1);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), skyTargets[1]);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_3D), external);
   assert.equal(gl.getError(), gl.NO_ERROR);
   calls.length = 0;
   sky.setTier(2);
@@ -114,7 +122,8 @@ test('setTier never rebinds deleted sky textures and keeps unrelated bindings', 
   // getError() reader (a shader pack upload) to misread as its own failure.
   assert.deepEqual(calls.filter(c => c.name === 'bindTexture' && deleted.has(c.args[1] as WebGLTexture)), []);
   assert.equal(gl.getError(), gl.NO_ERROR);
-  // The deleted sky bindings were nulled, the unrelated binding survived.
+  // BOTH saved units were sanitized: the deleted sky bindings are nulled on
+  // unit 0 AND unit 1, while the unrelated binding survived on its unit.
   gl.activeTexture(gl.TEXTURE0);
   assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), null);
   gl.activeTexture(gl.TEXTURE1);

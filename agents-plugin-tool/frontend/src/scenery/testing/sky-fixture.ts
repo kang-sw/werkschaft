@@ -11,6 +11,12 @@ export function fakeGL(options: { trackTextures?: boolean } = {}) {
   // flag so tests can assert on what a tier switch leaves behind.
   const track = options.trackTextures === true;
   const enums = new Map<string, number>();
+  // WebGL texture-unit constants are contiguous (TEXTURE0..TEXTURE15 = 0x84C0+n).
+  // Pre-seed them so unit arithmetic — both production's `gl.TEXTURE0 + unit` and
+  // a test's direct `gl.TEXTURE1` — maps to the right unit regardless of the order
+  // properties are first accessed. Lazy allocation would otherwise let an intervening
+  // enum (e.g. TEXTURE_2D) push TEXTURE1 to TEXTURE0 + 2, collapsing it onto unit 0.
+  for (let unit = 0; unit < 16; unit++) enums.set(`TEXTURE${unit}`, 0x84c0 + unit);
   const enumValue = (name: string) => {
     if (!enums.has(name)) enums.set(name, enums.size + 1);
     return enums.get(name)!;
