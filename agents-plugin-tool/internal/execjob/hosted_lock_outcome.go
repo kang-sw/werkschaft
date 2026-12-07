@@ -1,0 +1,113 @@
+package execjob
+
+import (
+	"encoding/json"
+	"strconv"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslock"
+)
+
+// LockOutcomeSource is an optional memory-only projection capability. LockOutcome
+// returns the daemon's attributed outcome for this attempt, or empty when none.
+// Like LockProjector, implementations must not call back into Hosted.
+type LockOutcomeSource interface {
+	LockOutcome(domain string) string
+}
+
+// LockFinish is a persisted locked job's completion. Sync and Fetch retain the
+// declared launch paths across daemon replacement.
+type LockFinish struct {
+	ExecID, Owner, Domain, Lane, Profile, Outcome string
+	ExitCode                                      *int
+	Signal, Command, Cwd                          string
+	StartedAt, FinishedAt                         time.Time
+	TimeoutSec                                    int
+	Sync, Fetch                                   []string
+	FetchStatus                                   *wslock.FetchStatus
+}
+
+// captureLockStopLocked samples the projection before stopping or terminal
+// state can hide whether this attempt ever acquired its lane. h.mu is held.
+func (h *Hosted) captureLockStopLocked(j *hostedJob) {
+	if j.row.LockDomain == "" || j.stopping {
+		return
+	}
+	j.lockStopOutcome = wslock.OutcomeCancelled
+	v := h.lockView(HostedView{HostedJobRow: j.row})
+	if !j.starting && (v.LockState == "running" || v.LockState == "syncing" || v.LockState == "fetching") {
+		j.lockStopOutcome = wslock.OutcomeStopped
+	}
+}
+
+// settleLockOutcomeLocked is shared by every terminal settlement path. It runs
+// before runningChanged untracks the attempt. h.mu is held.
+func (h *Hosted) settleLockOutcomeLocked(j *hostedJob) {
+	if j.row.LockDomain == "" {
+		return
+	}
+	row := &j.row
+	outcome := row.LockOutcome
+	if row.ExitCode != nil {
+		if reported, fetch, ok := wslock.ParseResult(j.out.Tail(StreamStderr, int(h.opts.JobBytes)).Data, row.LockDomain, *row.ExitCode); ok {
+			outcome = wslock.MergeOutcome(outcome, reported)
+			if fetch != nil {
+				raw, err := json.Marshal(fetch)
+				if err == nil {
+					row.LockFetchStatus = string(raw)
+				}
+			}
+		}
+	}
+	if row.State == HostedStopped && j.lockStopOutcome != "" {
+		outcome = wslock.MergeOutcome(outcome, j.lockStopOutcome)
+	}
+	if row.ExitCode != nil {
+		outcome = wslock.MergeOutcome(outcome, wslock.OutcomeFromExit(*row.ExitCode))
+	} else {
+		outcome = wslock.MergeOutcome(outcome, wslock.OutcomeFail)
+	}
+	row.LockOutcome = h.lockOutcome(row.LockDomain, outcome)
+}
+
+func (h *Hosted) lockOutcome(domain, outcome string) string {
+	if source, ok := h.opts.Locks.(LockOutcomeSource); ok {
+		outcome = wslock.MergeOutcome(outcome, source.LockOutcome(domain))
+	}
+	return outcome
+}
+
+func lockFetchStatus(raw string) *wslock.FetchStatus {
+	if raw == "" {
+		return nil
+	}
+	var status wslock.FetchStatus
+	if err := json.Unmarshal([]byte(raw), &status); err != nil || status.State == "" {
+		return nil
+	}
+	return &status
+}
+
+func lockFinish(row HostedJobRow, syncPaths, fetchPaths []string) LockFinish {
+	f := LockFinish{
+		ExecID: row.ID, Owner: row.Owner, Domain: row.LockDomain, Lane: row.LockLane,
+		Profile: row.LockProfile, Outcome: row.LockOutcome,
+		Command: displayCommand(row), Cwd: row.Cwd, TimeoutSec: row.LockTimeoutSec,
+		Sync: append([]string(nil), syncPaths...), Fetch: append([]string(nil), fetchPaths...),
+		FetchStatus: lockFetchStatus(row.LockFetchStatus),
+	}
+	if row.ExitCode != nil {
+		code := *row.ExitCode
+		f.ExitCode = &code
+	}
+	if row.Signal != nil {
+		f.Signal = strconv.Itoa(*row.Signal)
+	}
+	if row.StartedAt != 0 {
+		f.StartedAt = time.UnixMilli(row.StartedAt)
+	}
+	if row.EndedAt != 0 {
+		f.FinishedAt = time.UnixMilli(row.EndedAt)
+	}
+	return f
+}

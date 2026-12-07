@@ -156,6 +156,9 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 		j.row = HostedJobRow{ID: id, Legacy: req.Legacy, Owner: owner.ID, Gen: owner.Gen, Tool: req.Tool, Root: filepath.Clean(req.Root), Cwd: req.Cwd, RealRoot: realRoot, RealCwd: realCwd, Argv: argv, Command: req.Command, Shell: req.Shell, State: HostedRunning, StdinBytes: int64(len(req.Stdin)), Notify: req.Async}
 		if req.Lock != nil {
 			j.row.LockDomain, j.row.LockLane = domain, req.Lock.Lane
+			j.row.LockTimeoutSec = req.Lock.TimeoutSec
+			j.row.LockSync = append([]string(nil), req.Lock.Sync...)
+			j.row.LockFetch = append([]string(nil), req.Lock.Fetch...)
 			j.row.LockProfile, j.row.LockETA, j.row.LockNotice = req.Lock.Profile, req.Lock.ETA, req.Lock.Notice
 		}
 		err = h.admit(j)

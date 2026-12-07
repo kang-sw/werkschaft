@@ -68,6 +68,11 @@ type HostedJobRow struct {
 	// Lock fields are additive start metadata. Argv and Command always name
 	// the payload, never the lock controller used to launch it.
 	LockDomain, LockLane, LockProfile, LockETA, LockNotice string
+	LockTimeoutSec                                         int
+	LockOutcome                                            string
+	// LockFetchStatus is compact JSON; empty means no reported fetch status.
+	LockFetchStatus     string
+	LockSync, LockFetch []string
 	// HolderID is the job's holder; PID its process.
 	HolderID string
 	PID      int

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslock"
 )
 
 // Hosted runs the exec jobs of hosted sessions: one holder per job, so a
@@ -79,9 +80,13 @@ type HostedOptions struct {
 	// LockSSHProgram overrides SSH only for controller integration fixtures.
 	LockSSHProgram string
 	Locks          LockProjector
-	Holders        HostedHolders
-	Store          HostedStore
-	Sessions       HostedSessions
+	// LockFinished runs once after a locked job's terminal row is persisted,
+	// with no Hosted mutex held. It must return promptly. Restored terminal
+	// rows have already finished and are not emitted again.
+	LockFinished func(LockFinish)
+	Holders      HostedHolders
+	Store        HostedStore
+	Sessions     HostedSessions
 	// ExitDir holds each job holder's exit copy (wsholder.LaunchSpec.ExitCopy),
 	// one file per job, named by its exec id.
 	ExitDir string
@@ -140,6 +145,8 @@ type hostedJob struct {
 	// stopping: exec.stop or an interrupt asked for the end; the end is
 	// then HostedStopped and sends no completion notice.
 	stopping bool
+	// lockStopOutcome captures queued/running before stop changes the state.
+	lockStopOutcome string
 	// origin is who launched the job (OriginUser, or "" for an agent's); in
 	// memory only, set at admission.
 	origin string
@@ -747,6 +754,7 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held.
 func (h *Hosted) endLocked(j *hostedJob) {
+	h.settleLockOutcomeLocked(j)
 	if j.scriptPath != "" {
 		_ = os.Remove(j.scriptPath)
 		j.scriptPath = ""
@@ -803,7 +811,13 @@ func (h *Hosted) snapLocked(j *hostedJob) (HostedJobRow, uint64) {
 // job's end can reach save after the end's row did.
 func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	j.saveMu.Lock()
-	defer j.saveMu.Unlock()
+	var finish *LockFinish
+	defer func() {
+		j.saveMu.Unlock()
+		if finish != nil && h.opts.LockFinished != nil {
+			h.opts.LockFinished(*finish)
+		}
+	}()
 	if rev <= j.saved {
 		return j.saveErr
 	}
@@ -816,6 +830,10 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	j.saveErr = nil
 	if row.Terminal() && !j.endStored {
 		j.endStored = true
+		if row.LockDomain != "" {
+			f := lockFinish(row, row.LockSync, row.LockFetch)
+			finish = &f
+		}
 		if j.exitCopyOwed {
 			j.exitCopyOwed = false
 			h.removeExitCopy(row.ID)
@@ -1032,6 +1050,7 @@ type HostedView struct {
 	Outcome       HostedOutcome
 	LockState     string
 	QueuePosition int
+	FetchStatus   *wslock.FetchStatus
 }
 
 // ErrExecNotFound answers an exec id the caller cannot see.

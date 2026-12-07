@@ -17,7 +17,7 @@ func TestHostedRemoteLockStoreT0OldReaderSettles(t *testing.T) {
 	}
 	defer store.Close()
 	root := t.TempDir()
-	r := HostedJobRow{ID: "exec_old-reader-contract", Owner: "lead", Gen: 3, Tool: "exec.locked", Root: root, Cwd: root, RealRoot: root, RealCwd: root, Argv: []string{"echo", "payload"}, HolderID: "h000000000001", State: HostedRunning, LockDomain: uuid.NewString(), LockLane: "build", LockProfile: "builder", LockETA: "1m", LockNotice: "notice"}
+	r := HostedJobRow{ID: "exec_old-reader-contract", Owner: "lead", Gen: 3, Tool: "exec.locked", Root: root, Cwd: root, RealRoot: root, RealCwd: root, Argv: []string{"echo", "payload"}, HolderID: "h000000000001", State: HostedRunning, LockDomain: uuid.NewString(), LockLane: "build", LockProfile: "builder", LockETA: "1m", LockNotice: "notice", LockSync: []string{"src"}, LockFetch: []string{"logs"}, LockTimeoutSec: 1, LockOutcome: "timeout", LockFetchStatus: `{"state":"partial","fetched":["logs"],"missing":["coverage"]}`}
 	if err = store.Put(r); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestHostedRemoteLockStoreT0OldReaderSettles(t *testing.T) {
 	if err != nil || len(newRows) != 1 {
 		t.Fatalf("new reopen=%+v %v", newRows, err)
 	}
-	if got := newRows[0]; got.LockDomain != r.LockDomain || got.LockProfile != r.LockProfile || got.LockLane != r.LockLane || got.LockETA != r.LockETA || got.LockNotice != r.LockNotice || got.State != HostedExited {
+	if got := newRows[0]; got.LockDomain != r.LockDomain || got.LockProfile != r.LockProfile || got.LockLane != r.LockLane || got.LockETA != r.LockETA || got.LockNotice != r.LockNotice || got.LockTimeoutSec != r.LockTimeoutSec || got.LockOutcome != r.LockOutcome || got.LockFetchStatus != r.LockFetchStatus || !reflect.DeepEqual(got.LockSync, r.LockSync) || !reflect.DeepEqual(got.LockFetch, r.LockFetch) || got.State != HostedExited {
 		t.Fatalf("T0 round trip=%+v", got)
 	}
 }

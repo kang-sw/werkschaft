@@ -18,6 +18,7 @@ type LockSpec struct {
 	Sync, Fetch                  []string
 	Project, Worktree, RemoteCwd string
 	Shell                        bool
+	TimeoutSec                   int
 }
 
 // LockMeta joins a hosted job with an independently owned lock attempt.
@@ -49,6 +50,9 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 		return "", errors.New("exec.locked: a legacy launch cannot request a lock")
 	}
 	spec := *req.Lock
+	if err := wslock.ValidateTimeoutSec(int64(spec.TimeoutSec)); err != nil {
+		return "", err
+	}
 	lane, err := wslock.NormalizeLane(spec.Lane)
 	if err != nil {
 		return "", fmt.Errorf("exec.locked: %w", err)
@@ -106,6 +110,9 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 		return payload
 	}
 	argv := []string{h.opts.LockBinary, "lock", "--domain", row.LockDomain, "--lane", row.LockLane}
+	if row.LockTimeoutSec > 0 {
+		argv = append(argv, "--timeout", fmt.Sprintf("%ds", row.LockTimeoutSec))
+	}
 	if row.LockETA != "" {
 		argv = append(argv, "--eta", row.LockETA)
 	}
@@ -169,6 +176,22 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 	if v.LockDomain == "" {
 		return v
 	}
+	v.FetchStatus = lockFetchStatus(v.LockFetchStatus)
+	if v.Terminal() && v.LockOutcome == "" {
+		// Older terminal rows retain stderr but have no outcome column.
+		if v.ExitCode != nil {
+			v.LockOutcome = wslock.OutcomeFromExit(*v.ExitCode)
+			if outcome, fetch, ok := wslock.ParseResult(v.Tails[StreamStderr], v.LockDomain, *v.ExitCode); ok {
+				v.LockOutcome, v.FetchStatus = outcome, fetch
+			}
+		} else {
+			v.LockOutcome = wslock.OutcomeFail
+		}
+		if v.State == HostedStopped {
+			v.LockOutcome = wslock.MergeOutcome(v.LockOutcome, wslock.OutcomeStopped)
+		}
+	}
+	v.LockOutcome = h.lockOutcome(v.LockDomain, v.LockOutcome)
 	switch {
 	case !v.Terminal():
 		if notices, ok := h.opts.Locks.(interface{ Notice(string) string }); ok && v.LockProfile != "" {
