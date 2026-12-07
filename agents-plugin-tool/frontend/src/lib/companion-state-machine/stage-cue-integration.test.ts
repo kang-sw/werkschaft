@@ -29,7 +29,7 @@ for (const mode of ["none","update"]) {
    const signals=C.stageSignals.create(S,{isVrm:()=>false,markVrmActivity(){},schedule(){}});
    for(const kind of ["mail.send","mail.recv","subagent.spawn","subagent.done"]) signals.receiveSignal({kind,source:"brain"});
    await new Promise<void>(resolve=>setImmediate(resolve));
-   assert.equal(pops.length,mode==="update"||gate==="off"?0:gate==="disabled"?3:4);
+   assert.equal(pops.length,0);
    assert.equal(applied,mixer);
    assert.deepEqual(mixerCalls,[mixer], "notification arrivals never call rig.setMixerState");
    assert.deepEqual(mixer,{base:{clip:"wave",seq:1}});

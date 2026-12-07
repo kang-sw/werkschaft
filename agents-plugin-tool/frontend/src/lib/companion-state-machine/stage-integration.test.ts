@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { STATE_MACHINE_CHANNEL, studioCatalog } from "../companion-rig-studio-author/sm-session.ts";
-import { BEAT_FIELDS, createBuiltinEngine, mergeScenarioTable } from "./builtin.ts";
+import { createBuiltinEngine } from "./builtin.ts";
 import { scriptCatalog } from "./catalog.ts";
-import { CLASSIC_EVENT_MAP, createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds } from "./classic-map.ts";
+import { createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds } from "./classic-map.ts";
 import { buildContext, sanitizeEvent, TIMESTAMP_MAX } from "./dto.ts";
 import { shouldDropScriptIntent, validateIntent } from "./intent.ts";
 import type { BuiltinScenarioTable, StateMachineModule } from "./types.ts";
@@ -66,20 +66,6 @@ function realm(storage: { [key: string]: string } = {}, globals: { [key: string]
   return { C, clock, storage };
 }
 
-/** A beat as the stage consumes it, as plain JSON of this realm. */
-function project(beat: Any) {
-  const plain = JSON.parse(JSON.stringify(beat));
-  const step: { [key: string]: unknown } = { ms: plain.ms };
-  for (const field of BEAT_FIELDS) if (plain[field] !== undefined) step[field] = plain[field];
-  return step;
-}
-
-function playingOf(runner: Any) {
-  const playing = runner.ruleBeat();
-  if (!playing) return null;
-  return JSON.parse(JSON.stringify({ id: playing.entry.id, priority: playing.entry.priority, start: playing.start, steps: playing.entry.beats.map(project) }));
-}
-
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 type Reply = { intent: Any; fallback?: boolean };
@@ -117,78 +103,6 @@ function stageOf(C: Any, overrides?: BuiltinScenarioTable) {
   return { runner, posture: { activity: "idle" }, now: 0, alertUntil: 0, sessionInactive: false, activeRid: "r1", node: { dataset: {} as { [key: string]: string } } };
 }
 
-function spyFire(runner: Any) {
-  const calls: Any[] = [];
-  const fire = runner.fire;
-  runner.fire = (...args: Any[]) => { calls.push(args); return fire(...args); };
-  return calls;
-}
-
-// inject ---------------------------------------------------------------------
-
-test("inject: plays on an empty stage, is refused below the playing priority, accepted at equal", () => {
-  const { C } = realm();
-  const runner = C.scenarioRunner();
-  assert.equal(runner.inject([{ ms: 300, gesture: "wave" }], 0, 5, "script_wave"), true);
-  assert.deepEqual(playingOf(runner), { id: "script_wave", priority: 5, start: 0, steps: [{ ms: 300, gesture: "wave" }] });
-  runner.fire("session.replying", 10, GUARDS);
-  assert.equal(playingOf(runner).id, "working_tatata");
-  assert.equal(runner.inject([{ ms: 300, expression: "happy" }], 20, 9, "low"), false, "below working_tatata (10)");
-  assert.equal(playingOf(runner).id, "working_tatata");
-  assert.equal(runner.inject([{ ms: 300, expression: "happy" }], 30, 10, "equal"), true, "max(playing, directed) <= priority");
-  assert.equal(playingOf(runner).id, "equal");
-  assert.equal(runner.inject([], 40, 50, "empty"), false, "no beats");
-  assert.equal(runner.inject([{ gesture: "wave" }], 40, 50, "no_ms"), false, "a beat without ms");
-});
-
-test("inject: hard cap at 55 keeps urgent kinds above the script band", () => {
-  const { C } = realm();
-  const runner = C.scenarioRunner();
-  assert.equal(runner.inject([{ ms: 5000, gesture: "wave" }], 0, 1000, "greedy"), true);
-  assert.equal(playingOf(runner).priority, 55);
-  runner.fire("ask.open", 10, GUARDS);
-  assert.equal(playingOf(runner).id, "attention_point", "65 displaces the capped script beat");
-  assert.equal(runner.inject([{ ms: 300, gesture: "wave" }], 20, 1000, "again"), false, "and the script cannot take it back");
-});
-
-test("inject: a directed (62) Puppeteer beat is never displaced, and inject clears directed like fire", () => {
-  const { C } = realm();
-  const runner = C.scenarioRunner();
-  assert.equal(runner.direct([{ ms: 2000, expression: "happy" }], 0, 2000, "directed"), true);
-  assert.equal(runner.inject([{ ms: 300, gesture: "wave" }], 10, 55, "script"), false);
-  assert.equal(runner.tick(20).entry.id, "directed");
-  assert.equal(runner.tick(20).entry.priority, 62);
-  // Once the directed beat expires, inject plays and the slot is free.
-  assert.equal(runner.inject([{ ms: 300, gesture: "wave" }], 3000, 55, "script"), true);
-  assert.equal(runner.tick(3010).entry.id, "script");
-});
-
-test("inject: endReply still clears an injected working_tatata", () => {
-  const { C } = realm();
-  const runner = C.scenarioRunner();
-  assert.equal(runner.inject([{ ms: 1800, pose: "stand" }], 0, 10, "working_tatata"), true);
-  runner.endReply();
-  assert.equal(runner.ruleBeat(), null);
-  assert.equal(runner.inject([{ ms: 1800, pose: "stand" }], 10, 10, "other"), true);
-  runner.endReply();
-  assert.equal(playingOf(runner).id, "other", "only working_tatata ends with the reply");
-});
-
-test("inject: records the start for cooldowns and keeps the frame/rail twin rule", () => {
-  const { C } = realm();
-  const runner = C.scenarioRunner();
-  assert.equal(runner.inject([{ ms: 1000, pose: "stand" }], 0, 5, "idle_roam"), true);
-  runner.clear();
-  runner.fire("session.idle", 100, GUARDS);
-  assert.equal(runner.ruleBeat(), null, "idle_roam's 5000 ms cooldown counts the injected start");
-  runner.fire("session.idle", 5000, GUARDS);
-  assert.equal(playingOf(runner).id, "idle_roam");
-  runner.clear();
-  assert.equal(runner.inject([{ ms: 1000, pose: "stand" }], 6000, 20, "twin", "session.replying", { source: "frame", token: "t" }), true);
-  assert.equal(runner.inject([{ ms: 1000, pose: "stand" }], 6100, 20, "twin", "session.replying", { source: "rail", token: "t" }), false,
-    "the rail twin of a frame signal inside 300 ms does not restart it");
-});
-
 test("wrapper: ctx counters follow the stage's unread count and rail tally, down to 0", async () => {
   const { C } = realm();
   const S: Any = stageOf(C);
@@ -203,6 +117,7 @@ test("wrapper: ctx counters follow the stage's unread count and rail tally, down
   assert.deepEqual(host.events.find((e: Any) => e.kind === "messenger:unread").payload, { unreadCount: 2 });
   let ctx = wrap.ctx();
   assert.deepEqual([ctx.messenger.unreadCount, ctx.lead.openAsks, ctx.rail.pendingApprovals], [2, 3, 1]);
+  assert.deepEqual({ autoCues: ctx.notifications.autoCues, disabled: [...ctx.notifications.disabled] }, { autoCues: true, disabled: [] });
   S.unreadCount = 0;
   rail = { openAsks: 0, pendingApprovals: 0 };
   ctx = wrap.ctx();
@@ -308,7 +223,8 @@ test("wrapper: classic user.typing passthrough stays isolated while user:voice_a
   S.runner.fire("user.typing", 100, GUARDS);
   plain.fire("user.typing", 100, GUARDS);
   await flush();
-  assert.equal(playingOf(S.runner), null);
+  assert.equal(S.runner.tick(100), null);
+  assert.equal(plain.tick(100), null);
   assert.equal(seen.length, 0);
 
   // Built-in engine ignores the new T0 additive events gracefully.
@@ -347,8 +263,11 @@ test("wrapper: classic user.typing passthrough stays isolated while user:voice_a
     typing: { active: false, lastTypedMs: TIMESTAMP_MAX, source: "none", surface: "none" },
   });
   assert.deepEqual(seen[1]!.payload, { active: true, lastTypedMs: 1234, source: "desktop", surface: "whiteboard" });
-  assert.equal(S.runner.inject(voiceRes.intent!.steps!, 200, voiceRes.intent!.priority!, voiceRes.intent!.id!), true);
-  assert.equal(playingOf(S.runner).id, "voice_listen");
+  assert.deepEqual(validateIntent(voiceRes.intent, buildContext({}).catalog), {
+    ok: true,
+    intent: { id: "voice_listen", priority: 25, steps: [{ ms: 500, pose: "stand", expression: "oo" }] },
+    warnings: [],
+  });
 });
 
 test("wrapper: brain:phase and ctx.brain flow through moduleHost while built-in and reference ignore them", async () => {

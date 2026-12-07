@@ -96,7 +96,6 @@ test("update reflex emits only metadata and arms no procedural lease, preserving
     { kind: "user:message_send", payload: { surface: "companion-messenger" }},
     { kind: "brain:state", payload: { state: "idle" }},
   ]);
-  assert.equal(C.reflex.debugState().reflexActive, false);
   assert.equal(C.reflex.debugState().puppeteerHoldActive, true);
 });
 

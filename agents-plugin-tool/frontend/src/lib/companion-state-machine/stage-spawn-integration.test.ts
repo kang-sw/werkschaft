@@ -33,19 +33,23 @@ function realm() {
   return { C, globals };
 }
 
-test("runner hook reports fire, inject, direct and each advance only after acceptance", () => {
+test("runner hook reports direct and each advance only after acceptance", () => {
   const { C } = realm();
-  const r = C.scenarioRunner({ custom: { on: "custom", priority: 30, steps: [{ ms: 10 }, { ms: 10 }] } });
+  const r = C.scenarioRunner();
   const seen: Any[] = [];
   r.hooks.onStep = (beat: Any, record: Any) => seen.push([beat, record.entry]);
   r.fire("custom", 0, {});
+  assert.equal(seen.length, 0);
+  assert.equal(r.direct([], 0, 1000), false);
+  assert.equal(seen.length, 0);
+  assert.equal(r.direct([{ ms: 10, gesture: "wave" }, { ms: 10, expression: "happy" }], 0, 1000), true);
   assert.equal(seen.length, 1);
-  assert.equal(r.inject([{ ms: 10 }], 1, 1), false);
-  assert.equal(seen.length, 1);
-  r.tick(10); r.tick(11);
+  r.tick(10);
   assert.equal(seen.length, 2);
   assert.equal(seen[0][1], seen[1][1]);
-  r.direct([{ ms: 100 }], 11, 1000);
+  r.tick(11);
+  assert.equal(seen.length, 2);
+  assert.equal(r.direct([{ ms: 100 }], 11, 1000), true);
   assert.equal(seen.length, 3);
 });
 

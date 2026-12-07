@@ -258,8 +258,6 @@ test("dashboard-companion-stage-signals.js reports unreadCount direction and kno
 
   const S = {
     now: 500,
-    dozeWakeUntil: 0,
-    dozing: false,
     beat: { expression: "idle" },
     hit: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) },
     rig: {},
