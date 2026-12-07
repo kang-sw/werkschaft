@@ -52,12 +52,24 @@ function probeRig(C) {
   };
 }
 
+function probeExpressions(C) {
+  const proto = C.VrmExpressionController.prototype;
+  const update = proto.update;
+  proto.update = function(dt) {
+    update.call(this, dt);
+    (window.defaultPackProbe ||= {}).eyes = {
+      reflex: this.resolvedReflex('blink'), pulse: this.blinkPulse,
+      clipBlink: this.clipTargets?.blink,
+    };
+  };
+}
+
 async function installProbes(page) {
   // Hook exports in memory: fulfilling a navigation response changes Chromium's
   // local-network address-space checks and can break the fixture's WebSockets.
-  function install(signals, rig) {
+  function install(signals, rig, expressions) {
     const C = window.WsCompanion ||= {};
-    for (const [key, probe] of [['stageSignals', signals], ['createClipRig', rig]]) {
+    for (const [key, probe] of [['stageSignals', signals], ['createClipRig', rig], ['VrmExpressionController', expressions]]) {
       Object.defineProperty(C, key, {
         configurable: true,
         set(value) {
@@ -67,7 +79,7 @@ async function installProbes(page) {
       });
     }
   }
-  await page.addInitScript('(' + install.toString() + ')(' + probeSignals.toString() + ',' + probeRig.toString() + ')');
+  await page.addInitScript('(' + install.toString() + ')(' + probeSignals.toString() + ',' + probeRig.toString() + ',' + probeExpressions.toString() + ')');
 }
 
 // Use the session frame's genuine relay message to establish an idle lead, rather
@@ -119,7 +131,7 @@ async function frames(page, count) {
       if (last !== d.framesRendered) { last = d.framesRendered; rendered++; }
       rows.push({
         rendered: d.framesRendered, layers: d.layers, expression: d.expression,
-        blink: d.speech.blinkWeight, sentinel: d.activeSentinel,
+        blink: d.speech.blinkWeight, eyes: window.defaultPackProbe.eyes, sentinel: d.activeSentinel,
         mode: d.coLead.mode, phone: d.coLead.phoneMode,
         // The passive badge is a DOM decoration; script spawns are also checked.
         zzz: [...document.querySelectorAll('.ws-companion-fx')].some(el =>
@@ -199,13 +211,25 @@ async function checkSleep(page) {
   await signal(page, 'ui:idle', { idleMs: 210000 });
   await page.waitForFunction(() => {
     const d = window.WsCompanion.debugStage().vrm;
-    return d.expression === 'idle_doze' && d.speech.blinkWeight > 0.99
+    return d.expression === 'idle_doze' && d.speech.blinkWeight >= 0.55
       && d.spawns?.instances?.some(s => s.assetId === 'zzz' && s.visible);
-  }, null, { timeout: 25000 });
+  }, null, { timeout: 25000 }).catch(async error => {
+    console.error('Sleep diagnostic:', JSON.stringify(await page.evaluate(() => {
+      const d = window.WsCompanion.debugStage().vrm;
+      return { expression: d.expression, speech: d.speech, spawns: d.spawns,
+        mixer: window.defaultPackProbe.stage.mixerState };
+    })));
+    throw error;
+  });
   const rows = await frames(page, 12);
   for (const row of rows) {
     assert.equal(row.expression, 'idle_doze');
-    assert.ok(row.blink > 0.99, JSON.stringify(row));
+    // The unchanged sleepy clip authors lid weights 0.56..0.92. Its expr
+    // track overrides the preset's 1.0, while reflex off suppresses pulses.
+    assert.ok(row.blink >= 0.55 && row.blink <= 0.93, JSON.stringify(row));
+    assert.equal(row.eyes.reflex, 'off');
+    assert.equal(row.eyes.pulse, 0);
+    assert.ok(row.eyes.clipBlink >= 0.55 && row.eyes.clipBlink <= 0.93);
   }
   assert.equal(await page.evaluate(() => window.defaultPackProbe.stage.mixerState.reflex.blink), 'off');
   await signal(page, 'user:message_send', {});
