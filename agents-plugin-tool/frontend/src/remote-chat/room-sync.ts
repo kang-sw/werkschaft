@@ -280,9 +280,14 @@ export class RoomSync {
 
   resetTraffic(room: ConversationRecord): RoomTraffic {
     const { account, slot, hosts } = this.authority(room);
-    room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), ...(room.daemon_hop_reset_id === undefined ? [] : [room.daemon_hop_reset_id])])];
+    const previous = room.daemon_hop_reset_id;
+    room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), ...(previous === undefined ? [] : [previous])])];
+    room.daemon_hop_reset_seq = (room.daemon_hop_reset_seq ?? 0) + 1;
+    room.daemon_hop_candidate_seq = room.daemon_hop_reset_seq;
+    room.daemon_hop_reset_parents = previous === undefined ? [] : [previous];
+    room.daemon_hop_reset_id = this.context.newId() + ":rs:" + room.daemon_hop_reset_seq;
     return { hosts, account_id: account, slot_id: slot, envelope: { v: 1, type: "room_control", conv_id: room.conv_id,
-      action: "reset_hops", control_id: (room.daemon_hop_reset_id = this.context.newId() + ":rs:" + (room.daemon_hop_reset_seq = (room.daemon_hop_reset_seq ?? 0) + 1)), ts: this.context.stamp() } };
+      action: "reset_hops", control_id: room.daemon_hop_reset_id, ts: this.context.stamp() } };
   }
 
   async reconcile(hostId: string): Promise<void> {
@@ -387,7 +392,8 @@ export class RoomSync {
       fanout_mode: "daemon", manifest_rev: 0, updated_by_device: "",
       ...(accountId ? { daemon_account_id: accountId } : {}),
       daemon_hop_event_ts: event.ts,
-      ...(reset.hop_reset_id === undefined ? {} : { daemon_hop_reset_id: reset.hop_reset_id, daemon_hop_reset_seq: reset.hop_reset_seq,
+      ...(reset.hop_reset_id === undefined ? {} : { daemon_hop_reset_id: reset.hop_reset_id, daemon_hop_reset_seq: reset.hop_reset_seq, daemon_hop_candidate_seq: reset.hop_reset_seq,
+        daemon_hop_reset_parents: reset.hop_reset_prev === undefined || reset.hop_reset_prev === reset.hop_reset_id ? [] : [reset.hop_reset_prev],
         daemon_hop_retired_resets: reset.hop_reset_prev === undefined || reset.hop_reset_prev === reset.hop_reset_id ? [] : [reset.hop_reset_prev] }),
       hop_count: 0, hop_budget: 12, hop_paused: hopPaused, muted: false, auto_flush: false,
       pending_flush_event_ids: [], forward_pending_event_ids: [], created_at: event.ts, updated_at: event.ts,
