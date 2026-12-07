@@ -542,6 +542,9 @@
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
       "registered_at": "2026-12-06T15:16:30Z"
     },
+    "261207-feat-ws-exec-locked-wave2-nslots-qos-remote-hold-prune": {
+      "registered_at": "2026-12-07T07:24:44Z"
+    },
     "261207-refactor-companion-v3-full-authority-and-colead-retirement": {
       "registered_at": "2026-12-07T01:31:36Z",
       "lease": {
