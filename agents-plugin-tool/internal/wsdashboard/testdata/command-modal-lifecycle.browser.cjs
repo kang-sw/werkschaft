@@ -264,7 +264,9 @@ module.exports = async function lifecycle(ctx) {
     await page.unroute(stateRoute);
     await page.evaluate(() => window.WsCommandModal.close());
     await open();
-    await (await miniFrame()).locator('#r-entries .d-turn:not([hidden])').first().waitFor();
+    // Fresh framed loads render the newest frameEntryFirst (12) rows first;
+    // assert the latest persisted reply bubble is visible on recovery.
+    await (await miniFrame()).locator('#r-entries .bub').filter({ hasText: 'Reconnect settled marker' }).first().waitFor();
     assert.equal((await state(cfg.leadA)).explicit.harness, 'codex', 'state errors preserve persisted harness');
   }
   console.log('PASS explicit 404/503 mini state compatibility with real search and recovery');
