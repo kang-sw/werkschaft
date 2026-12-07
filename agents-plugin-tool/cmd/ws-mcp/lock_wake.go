@@ -217,3 +217,11 @@ func (w *lockWakes) close() {
 	case <-timer.C:
 	}
 }
+
+// remoteNeverStarted is emitted only by a controller that sent no start frame.
+func (w *lockWakes) remoteNeverStarted(event string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.body.Remote = json.RawMessage(`{"cleanup_state":"never_started"}`)
+	w.publishLocked(event)
+}

@@ -70,6 +70,9 @@ type HostedJobRow struct {
 	LockDomain, LockLane, LockProfile, LockETA, LockNotice string
 	LockTimeoutSec                                         int
 	LockOutcome                                            string
+	// RemoteCleanupState is empty without proof; only acked or never_started
+	// certifies a terminal remote domain across daemon replacement.
+	RemoteCleanupState string
 	// LockFetchStatus is compact JSON; empty means no reported fetch status.
 	LockFetchStatus     string
 	LockSync, LockFetch []string

@@ -34,12 +34,37 @@ type Ticker interface {
 	C() <-chan time.Time
 	Stop()
 }
+
+// Timer abstracts time.Timer for deterministic controller deadline tests.
+type Timer interface {
+	C() <-chan time.Time
+	Stop() bool
+	Reset(time.Duration) bool
+}
+
+// TimerClock optionally extends Clock with deterministic one-shot timers.
+type TimerClock interface {
+	Clock
+	NewTimer(time.Duration) Timer
+}
+
 type realClock struct{}
 type realTicker struct{ *time.Ticker }
+type realTimer struct{ *time.Timer }
 
 func (realClock) Now() time.Time                   { return time.Now() }
 func (realClock) NewTicker(d time.Duration) Ticker { return realTicker{time.NewTicker(d)} }
 func (t realTicker) C() <-chan time.Time           { return t.Ticker.C }
+func (realClock) NewTimer(d time.Duration) Timer   { return realTimer{time.NewTimer(d)} }
+func (t realTimer) C() <-chan time.Time            { return t.Timer.C }
+
+// NewTimer creates a timer using c when it implements TimerClock, else real time.
+func NewTimer(c Clock, d time.Duration) Timer {
+	if tc, ok := c.(TimerClock); ok {
+		return tc.NewTimer(d)
+	}
+	return realClock{}.NewTimer(d)
+}
 
 type ConnOptions struct {
 	Keepalive time.Duration

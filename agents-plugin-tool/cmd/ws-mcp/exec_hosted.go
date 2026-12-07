@@ -32,6 +32,7 @@ type hostedExecLink struct {
 	hosted       atomic.Pointer[execjob.Hosted]
 	locks        atomic.Pointer[wslockview.Projector]
 	lockFinished func(execjob.LockFinish)
+	locksReady   func()
 	// unavailable is set once the hosted exec jobs failed to open: no store
 	// will ever take a Core exec exit, so onExit acknowledges it instead of
 	// failing forever (which would leave the child unacknowledged and keep a
@@ -127,6 +128,9 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 	}
 	if projector != nil {
 		link.locks.Store(projector)
+		if link.locksReady != nil {
+			link.locksReady()
+		}
 	}
 	link.hosted.Store(hosted)
 	hosted.Start()

@@ -23,6 +23,8 @@ import (
 // copied outside the holder's directory (ExitDir), so it survives an older
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
+	remoteCleanupMu sync.Mutex // Serializes cleanup-proof persistence and retry.
+
 	opts        HostedOptions
 	rings       *OutputRings
 	lockMu      sync.Mutex
@@ -120,6 +122,8 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
+	remoteCleanupPending bool // Late proof is census-ineligible until its store write succeeds.
+
 	remoteCancelAddress, remoteCancelToken string
 	lastOutputAt                           int64 // Memory-only activity time; restored jobs fall back to their start.
 	// endSeq is the order the jobs ended in this daemon (0 for a restored
@@ -260,6 +264,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	}); ok {
 		registrar.SetDomainSurvivors(h.LockSurvivors)
 	}
+	h.syncRemoteCleanupProofs()
 	return h, nil
 }
 
@@ -762,6 +767,9 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held.
 func (h *Hosted) endLocked(j *hostedJob) {
+	if j.starting && j.row.LockProfile != "" {
+		j.row.RemoteCleanupState = RemoteCleanupNeverStarted
+	}
 	h.settleLockOutcomeLocked(j)
 	if j.scriptPath != "" {
 		_ = os.Remove(j.scriptPath)

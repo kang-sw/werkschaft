@@ -74,6 +74,7 @@ var hostedStoreAddedColumns = []struct{ name, sql string }{
 	{"lock_fetch_status", `lock_fetch_status TEXT NOT NULL DEFAULT ''`},
 	{"lock_sync", `lock_sync TEXT NOT NULL DEFAULT ''`},
 	{"lock_fetch", `lock_fetch TEXT NOT NULL DEFAULT ''`},
+	{"remote_cleanup_state", `remote_cleanup_state TEXT NOT NULL DEFAULT ''`},
 }
 
 const hostedStoreColumns = `id, legacy, owner, gen, tool, root, cwd, argv, command, shell,
@@ -81,10 +82,10 @@ const hostedStoreColumns = `id, legacy, owner, gen, tool, root, cwd, argv, comma
 	notify, notice, stdin_bytes, written_combined, written_stdout,
 	written_stderr, tail_combined, tail_stdout, tail_stderr, real_root, real_cwd,
 	lock_domain, lock_lane, lock_profile, lock_eta, lock_notice,
-	lock_timeout_sec, lock_outcome, lock_fetch_status, lock_sync, lock_fetch`
+	lock_timeout_sec, lock_outcome, lock_fetch_status, lock_sync, lock_fetch, remote_cleanup_state`
 
 const hostedStorePut = `INSERT INTO exec_jobs (` + hostedStoreColumns + `)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	legacy = excluded.legacy, owner = excluded.owner, gen = excluded.gen,
 	tool = excluded.tool, root = excluded.root, cwd = excluded.cwd,
@@ -104,7 +105,8 @@ ON CONFLICT(id) DO UPDATE SET
 	lock_eta = excluded.lock_eta, lock_notice = excluded.lock_notice,
 	lock_timeout_sec = excluded.lock_timeout_sec, lock_outcome = excluded.lock_outcome,
 	lock_fetch_status = excluded.lock_fetch_status,
-	lock_sync = excluded.lock_sync, lock_fetch = excluded.lock_fetch`
+	lock_sync = excluded.lock_sync, lock_fetch = excluded.lock_fetch,
+	remote_cleanup_state = excluded.remote_cleanup_state`
 
 // SQLiteHostedStore is the HostedStore over one SQLite database the daemon
 // holds open for its life (performance.md storage type 2, Rule 4): each Put
@@ -255,7 +257,7 @@ func scanHostedRow(rows *sql.Rows) (HostedJobRow, error) {
 		&r.StdinBytes, &r.Written[StreamCombined], &r.Written[StreamStdout],
 		&r.Written[StreamStderr], &tailC, &tailO, &tailE, &r.RealRoot, &r.RealCwd,
 		&r.LockDomain, &r.LockLane, &r.LockProfile, &r.LockETA, &r.LockNotice,
-		&r.LockTimeoutSec, &r.LockOutcome, &r.LockFetchStatus, &lockSync, &lockFetch); err != nil {
+		&r.LockTimeoutSec, &r.LockOutcome, &r.LockFetchStatus, &lockSync, &lockFetch, &r.RemoteCleanupState); err != nil {
 		return HostedJobRow{}, err
 	}
 	if err := json.Unmarshal([]byte(argv), &r.Argv); err != nil {
@@ -335,7 +337,7 @@ func (s *SQLiteHostedStore) Put(row HostedJobRow) error {
 			hostedBlob(row.Tails[StreamStdout]), hostedBlob(row.Tails[StreamStderr]),
 			row.RealRoot, row.RealCwd,
 			row.LockDomain, row.LockLane, row.LockProfile, row.LockETA, row.LockNotice,
-			row.LockTimeoutSec, row.LockOutcome, row.LockFetchStatus, string(lockSync), string(lockFetch))
+			row.LockTimeoutSec, row.LockOutcome, row.LockFetchStatus, string(lockSync), string(lockFetch), row.RemoteCleanupState)
 		return err
 	})
 	if err != nil {
