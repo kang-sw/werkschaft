@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,24 @@ import (
 // worker through private pipes. Killing this process closes the worker's input
 // rather than leaving the worker holding the controller's original SSH pipe.
 func init() {
+	if v := os.Getenv("LOCK_BOOTSTRAP_RELEASE"); v != "" {
+		version = v
+	}
+	if os.Getenv("LOCK_BOOTSTRAP_HOME") != "" && len(os.Args) > 1 && os.Args[1] == "-O" {
+		a := os.Args
+		src, dst := a[len(a)-2], a[len(a)-1]
+		_, dst, _ = strings.Cut(dst, ":")
+		dst = strings.ReplaceAll(dst, "~/", os.Getenv("LOCK_BOOTSTRAP_HOME")+"/")
+		b, e := os.ReadFile(src)
+		if e == nil {
+			e = os.WriteFile(dst, b, 0600)
+		}
+		if e != nil {
+			os.Exit(91)
+		}
+		os.Exit(0)
+	}
+
 	if os.Getenv("LOCK_CONTROLLER_FAKE_SSH") != "1" || len(os.Args) < 2 || os.Args[1] != "-T" {
 		return
 	}
@@ -33,7 +52,7 @@ func init() {
 	for len(argv) > 0 && argv[0] != "--" {
 		argv = argv[1:]
 	}
-	if len(argv) < 4 {
+	if len(argv) < 3 {
 		os.Exit(80)
 	}
 	argv = argv[2:] // --, host
@@ -43,6 +62,28 @@ func init() {
 	}
 	_, _ = fmt.Fprintln(f, os.Getpid())
 	_ = f.Close()
+	if home := os.Getenv("LOCK_BOOTSTRAP_HOME"); home != "" {
+		if len(argv) == 1 {
+			command := strings.ReplaceAll(argv[0], "~/", home+"/")
+			if strings.HasPrefix(command, "echo %OS%") {
+				fmt.Fprintln(os.Stdout, runtime.GOOS+" "+runtime.GOARCH)
+				os.Exit(0)
+			}
+			if os.Getenv("LOCK_BOOTSTRAP_BAD_HASH") == "1" && strings.HasPrefix(command, "sha256sum") {
+				fmt.Fprintln(os.Stdout, strings.Repeat("0", 64)+"  binary")
+				os.Exit(0)
+			}
+			c := exec.Command("sh", "-c", command)
+			c.Stdout = os.Stdout
+			c.Stderr = os.Stderr
+			if c.Run() != nil {
+				os.Exit(92)
+			}
+			os.Exit(0)
+		}
+		argv[0] = strings.ReplaceAll(argv[0], "~/", home+"/")
+	}
+
 	if os.Getenv("LOCK_CONTROLLER_FREEZE") == "1" {
 		fmt.Fprintln(os.Stderr, "FROZEN")
 		// Parent-driven stdin closure terminates this deterministic frozen peer.
@@ -186,7 +227,7 @@ type controllerAttempt struct {
 
 func (f *controllerFixture) start(t *testing.T, opts lockControllerOptions, deps lockRemoteControllerDeps) *controllerAttempt {
 	t.Helper()
-	a := &controllerAttempt{done: make(chan struct{}), opts: opts, out: newControllerCapture(), stderr: newControllerCapture(), result: make(chan int, 1), stop: make(chan os.Signal, 1), ssh: make(chan *exec.Cmd, 1)}
+	a := &controllerAttempt{done: make(chan struct{}), opts: opts, out: newControllerCapture(), stderr: newControllerCapture(), result: make(chan int, 1), stop: make(chan os.Signal, 1), ssh: make(chan *exec.Cmd, 8)}
 	opts.Stdout, opts.Stderr = a.out, a.stderr
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
 	a.cancel = cancel

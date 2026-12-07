@@ -39,6 +39,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&opts.Remote.Worktree, "worktree", "", "source worktree (default current directory)")
 	fs.StringVar(&opts.Cwd, "cwd", "", "relative remote working directory")
 	fs.StringVar(&opts.Remote.SSHProgram, "ssh-program", "", "")
+	fs.StringVar(&opts.Remote.SCPProgram, "scp-program", "", "")
 	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
 	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory to sync (repeatable)")
 	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
@@ -69,7 +70,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		remoteFlag := false
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "profile", "project", "worktree", "cwd", "ssh-program", "shell", "sync", "fetch":
+			case "profile", "project", "worktree", "cwd", "ssh-program", "scp-program", "shell", "sync", "fetch":
 				remoteFlag = true
 			}
 		})

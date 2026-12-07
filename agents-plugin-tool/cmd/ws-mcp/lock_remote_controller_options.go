@@ -15,7 +15,10 @@ import (
 )
 
 type lockRemoteOptions struct {
+	SCPProgram                             string
+	Platform                               lockPlatformHint
 	Profile, Project, Worktree, SSHProgram string
+	Binary                                 string
 	Shell                                  bool
 	Sync, Fetch                            []string
 }
@@ -25,13 +28,15 @@ type lockPathFlags []string
 func (s *lockPathFlags) String() string     { return strings.Join(*s, ",") }
 func (s *lockPathFlags) Set(v string) error { *s = append(*s, v); return nil }
 
-// resolveLockRemoteBinary is the bootstrap extension point. Until bootstrap is
-// available an explicit target-native path is required; never push our binary.
+// resolveLockRemoteBinary preserves explicit target-native overrides.
 func resolveLockRemoteBinary(p wslockremote.Profile) (string, error) {
-	if p.RemoteBinPath == "" {
-		return "", errors.New("set remote_bin_path in the remote profile (automatic bootstrap is not available)")
+	if p.RemoteBinPath != "" {
+		return p.RemoteBinPath, nil
 	}
-	return p.RemoteBinPath, nil
+	if !lockPublishedVersion(version) {
+		return "", errors.New("unreleased controller build: set remote_bin_path in the remote profile to a target-native ws-mcp")
+	}
+	return lockCachePath(p.OSHint), nil
 }
 
 func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wslockremote.Control, error) {

@@ -26,6 +26,7 @@ type lockRemoteControllerDeps struct {
 	LookRsync func() string
 	Started   func(*exec.Cmd)
 	Wakes     func(lockControllerOptions) *lockWakes
+	CacheMiss *bool
 }
 
 type lockRemoteWriter struct {
@@ -44,6 +45,31 @@ func runLockRemoteController(parent context.Context, opts lockControllerOptions,
 }
 
 func runLockRemoteControllerWith(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, deps lockRemoteControllerDeps) int {
+	profile, _, err := prepareLockRemote(&opts)
+	if err != nil {
+		return lockError(opts.Stderr, 2, err)
+	}
+	if profile.RemoteBinPath == "" {
+		opts.Remote.Platform = lockReadPlatform(profile)
+		if profile.OSHint != "" {
+			opts.Remote.Platform.OS = profile.OSHint
+		}
+		opts.Remote.Binary = lockCachePath(opts.Remote.Platform.OS)
+	}
+	miss := false
+	deps.CacheMiss = &miss
+	code := attemptLockRemoteController(parent, opts, stops, deps)
+	if !miss {
+		return code
+	}
+	if err = bootstrapLockRemote(parent, &opts, profile); err != nil {
+		return lockError(opts.Stderr, 3, err)
+	}
+	deps.CacheMiss = nil
+	return attemptLockRemoteController(parent, opts, stops, deps)
+}
+
+func attemptLockRemoteController(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, deps lockRemoteControllerDeps) int {
 	// SSH warnings and payload stderr share a writer; arbitrary io.Writers need
 	// serialization (including buffers supplied by embedded callers).
 	mu := &sync.Mutex{}
@@ -54,6 +80,9 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 		return lockError(opts.Stderr, 2, err)
 	}
 	bin, err := resolveLockRemoteBinary(profile)
+	if opts.Remote.Binary != "" {
+		bin = opts.Remote.Binary
+	}
 	if err != nil {
 		return lockError(opts.Stderr, 2, err)
 	}
@@ -282,6 +311,10 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 					}
 					return lockStopCode(ctx)
 				}
+				if phase == "hello" && profile.RemoteBinPath == "" && deps.CacheMiss != nil {
+					*deps.CacheMiss = true
+					return 3
+				}
 				return lost()
 			}
 			if router.Route(m) {
@@ -289,7 +322,11 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 			}
 			switch m.Type {
 			case wslockremote.ControlHello:
-				if phase != "hello" || m.Version != wslockremote.ProtocolVersion {
+				if phase != "hello" || m.Version != wslockremote.ProtocolVersion || profile.RemoteBinPath == "" && (m.Release != version || opts.Remote.Platform.OS != "" && m.OS != opts.Remote.Platform.OS || opts.Remote.Platform.Arch != "" && m.Arch != opts.Remote.Platform.Arch) {
+					if phase == "hello" && profile.RemoteBinPath == "" && deps.CacheMiss != nil {
+						*deps.CacheMiss = true
+						return 3
+					}
 					return lockError(opts.Stderr, 3, errors.New("remote worker protocol mismatch; set remote_bin_path to an upgraded compatible ws-mcp"))
 				}
 				helloDeadline = nil
