@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e371c59199473a85
 sage-review-completeness-reviewed: e371c59199473a85
+completed: 2026-12-07
 ---
 
 # Settings tier routing: bundle editor modal and Global bundles matrix UX overhaul
@@ -493,3 +494,37 @@ Verification:
   `TestSettingsTierRoutingBundleRenameReferences`.
 - `python agents-plugin-tool/scripts/generate-package-assets.py --check` and `GOOS=windows go vet` for
   touched packages.
+
+### Result (2598a4153) - 2026-12-07
+
+Implemented Phase 1 across commits `09cfd37ad..2598a4153` on branch `impl/develop/scope-wispy-gloss` while preserving T0 compatibility (no persisted schema changes and no backend API changes):
+
+- **Pure operations & combobox (`09cfd37ad`):**
+  - Added `agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings-tiers-bundle-ops.js` (`window.WsTierBundleOps`) covering `SIZES`, `isMulti`, `cleanSlot`, `emptySlots`, `fromPersisted`, `toPersisted`, `configuredSizes`, `defaultKeepTier`, `swap`, `copyTo`, `fillAll`, `clear`, `nearestConfigured`, `toMulti`, `toSingle`, `cloneName`, `validate`, `rewriteBundleRefs`, `applyRenameToRouting`, `applyRenameState`, `dropRenameOnDelete`, and `invertForSave`.
+  - Added opt-in `opts.popupMinWidth` in `dashboard-settings-combobox.js` (`positionPopup()`), keeping the 176px default unchanged for all other callers while clamping to viewport width.
+  - Added `testdata/tier-routing-bundle-ops.test.cjs` registered via `TestTierRoutingBundleOps` in `settings_bundle_client_test.go`.
+- **Bundle matrix, native modal, scoped CSS, wiring, & i18n (`90f0f35cf`, `f8cdfe408`):**
+  - Added `dashboard-settings-tiers-bundle-matrix.js` (`window.WsTierBundleMatrix`, 7-column matrix `Bundle | S | M | L | XL | Refs | Action`, canonical `.hb.sm[data-h]`, `.tag.bundle`/`.tag.mine`, `.tag.caller-pill`, neutral `.tag` effort, dedicated `.bm-refs-tip` hover/focus popover, Edit/View & Clone actions, shadow & staged-rename indicators).
+  - Added `dashboard-settings-tiers-bundle-modal.js` (`window.WsTierBundleModal = { create, buildSlotControls }`, native `<dialog class="bm-dialog">` inside `.tr-card`, 840px centered, header inline rename, mode switch + inline confirm preselecting `large` else first configured S..XL, `popupMinWidth: 380`, top-layer `.bm-copy-pop` mounted inside `<dialog>`, `WsHoldConfirm.attach` delete disabled with reason when referenced, innermost-first Esc layering, modal-local edits + atomic Apply/Cancel + staged single rename, read-only Project mode + `Edit in Global` jump, legacy Project delete).
+  - Added `.tr-card`-scoped `dashboard-settings-tiers-bundle.css` (borderless Material tonal surfaces, self-contained `.tr-card .d-hold-btn` for Home Chapter 4 without `dashboard-settings.css`, finite reduced-motion-gated animations, zero `.bm-chip`/`.bm-effort-pill`).
+  - Retired `bundlePanel`, `slotRow`, `slotFields`, `slotChip`, `slotSummary`, `bundleMatrix` (from `dashboard-settings-tiers-graph.js`), `.bm-chip`, `S.bundleDraft`, `newBundle`, `renameBundle`, `newbundle`, and `{type:"bundle"}` selection paths; registered the new assets in identical relative order across `tierRoutingScript`, `tierRoutingCSS`, `SettingsScript`, and `SettingsCSS` in `pages.go`.
+  - Updated all 11 locale tables under `agents-plugin-tool/internal/wsi18n/tables/` (+43 keys, -5 retired keys, full parity).
+  - Switched `.tr-card .tag.bundle` in `dashboard-settings-tiers.css` from `--wb-technical` (dark container fill `#26385e`) to dual-theme `--tr-d-bundle` with `--wb-primary` fallback after dark-mode visual comparison revealed low dark contrast.
+- **Tests, real-browser fixes, & review follow-up (`a7ff930d5`, `a12c26959`, `2598a4153`):**
+  - Extended `testdata/tier-routing-ui-harness.cjs` with `HTMLDialogElement` `showModal`/`close`, capture+bubble dispatch, and explicit `WsHoldConfirm` stub; updated `tier-routing-ui.test.cjs` (78 tests), `tier-routing-scope-ui.test.cjs` (9 tests), `frontend-choices-refresh.test.js`, `frontend-settings.test.js`, `settings_test.go` (scoping + Decision 2803 4-assembly parity), `tier-routing-browser-helpers.cjs`, `tier-routing.browser.cjs`, `onboarding.browser.cjs`, and `settings-combobox.browser.cjs`.
+  - Fixed a real Chromium interaction bug in `dashboard-settings-tiers-bundle-modal.js` where clicking `Apply` from a focused inline rename input triggered `blur -> renderHeader()` and shifted the centered `<dialog>` between `pointerdown` and `click`; excluded footer targets from the blur redraw and verified direct focused-input Apply in Chromium.
+  - Addressed the single Important finding from `code-review-lite` (`C:\Users\user\.cache\ws@kang-sw-devenv\proj\de04b4ac@2bdeb1a2\review-paths\97fbdc9e-01-findings.md`): reserved `global.pendingRename.from` in `dashboard-settings-tiers-inspector.js` `slug()` so Add Group cannot collide with a staged bundle rename's save-time inverted key, with chained rename -> Add Group -> Save regression test in `tier-routing-ui.test.cjs`.
+
+Verification (all Go/Playwright runs on `w5090` via `sys_lock.sh remote w5090 parallel-run`, zero skips):
+
+- `node --test testdata/tier-routing-bundle-ops.test.cjs testdata/tier-routing-model.test.cjs testdata/tier-routing-ui.test.cjs testdata/tier-routing-scope-ui.test.cjs frontend-choices-refresh.test.js`: 122 pass / 0 fail / 0 skipped.
+- `go test -v -count=1 ./internal/wsi18n -run "TestEveryUsedKeyIsInTheEnglishTable|TestEveryEnglishKeyIsUsed|Test.*Locale|Test.*Table"`: 11/11 top-level PASS (22 incl. subtests), 0 FAIL, 0 SKIP (4.126s).
+- `go test -v -count=1 ./internal/wsdashboard -run "^TestTierRoutingBundleOps$|^TestTierRoutingModel$|^TestTierRoutingUI$|^TestTierRoutingScopeUI$|^TestTierRoutingStylesAreScoped$|^TestTierRoutingAssetAssembly|^TestSettingsTierRouting|^TestCSSInfiniteAnimationBudget$|^TestSettingsComboboxBrowser$|^TestTierRoutingScopeBrowser$|^TestOnboardingWizardBrowser$|^TestOnboardingProjectDegradationBrowser$"`: 16/16 PASS, 0 FAIL, 0 SKIP (52.475s; embedded Node tier tests 116/116 pass, 0 skipped; `TestSettingsComboboxBrowser` PASS 11.28s; `TestTierRoutingScopeBrowser` PASS 12.19s; `TestOnboardingWizardBrowser` PASS 22.79s; `TestOnboardingProjectDegradationBrowser` PASS 2.60s).
+- `TestTierRoutingUIBrowser` (`WS_TIER_ROUTING_SHOTS`, `w5090`): logged `acceptance: all bundle/modal/matrix, graph interactions, picker, overflow and console checks passed` (single/multi persistence, row ops, top-layer copy menu, combobox `>= 380px`, non-truncation, hold-delete, staged rename 409/discard/200/2-project-refs, legacy Project hold-delete, picker, `errors=[]`, `overflowCases=[]`), failing only on the pre-existing out-of-scope Linux-font graph-column assertion at `tier-routing.browser.cjs:876` (`ticket-reviewer-completeness` `scrollWidth=201 > clientWidth=187` inside the Option A 232px column, which `## Constraints` excludes from scope and `settings_test.go:127` locks to `232px`).
+- Broad `wsdashboard` run (`a12c26959`) also showed 6 unrelated pre-existing Settings browser failures (`TestSettingsGearScopeBrowser`, `TestSettingsSideChatBrowser/messenger`, `TestSettingsAndEmptyRootBrowser`, `TestSettingsInteractionBrowser`, `TestSettingsProductionBrowser`, `TestSettingsIAReorgBrowser`) and 2 unrelated pre-existing companion assertions in direct `frontend-settings.test.js` (47 pass / 2 fail / 0 skipped); none were skipped or weakened.
+- `python3 scripts/generate-package-assets.py --check`: exit 0.
+- `GOOS=windows go vet ./internal/wsdashboard ./internal/wsi18n ./internal/wspackage`: exit 0.
+- Visual comparison (side-by-side in dark and light themes; temporary captures under `D:/Temp/tier-router-bundle-editor/` deleted after inspection):
+  - compared `prod-matrix-dark.png` & `prod-matrix-light.png` (`WS_TIER_ROUTING_SHOTS`) vs `ai-docs/assets/mockups/261207/tier-router-bundle-editor/index.html` (`matrix` preset, dark & light): match (canonical `.hb.sm[data-h]` and `.tag.*` badges per Decisions 2799/2800; `.tag.bundle` contrast fixed in `f8cdfe408`).
+  - compared `prod-modal-single-dark.png` & `prod-modal-single-light.png` (`WS_TIER_ROUTING_SHOTS`) vs `ai-docs/assets/mockups/261207/tier-router-bundle-editor/index.html` (`edit-single` preset, dark & light): match.
+  - compared `prod-modal-multi-copy-dark.png` & `prod-modal-multi-copy-light.png` (`WS_TIER_ROUTING_SHOTS`) vs `ai-docs/assets/mockups/261207/tier-router-bundle-editor/index.html` (`edit-multi` + open `.bm-copy-pop`, dark & light): match.
