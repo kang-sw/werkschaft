@@ -59,6 +59,7 @@ const (
 
 // workspaceRoutes registers the routes on mux.
 func (d *Daemon) workspaceRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /rail/workspaces/drop", d.handleWorkspaceDrop)
 	mux.HandleFunc(workspacePreviewRoute, d.handleWorkspacePreview)
 	mux.HandleFunc(workspaceAddRoute, d.handleWorkspaceAdd)
 	mux.HandleFunc(workspaceForgetRoute, d.handleWorkspaceForget)

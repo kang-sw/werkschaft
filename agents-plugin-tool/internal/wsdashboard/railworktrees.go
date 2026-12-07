@@ -228,6 +228,22 @@ func railRepoKeys[V any](m map[string]V, repo string) []string {
 	return keys
 }
 
+// cachedRepoPools returns only a completed read, without scheduling Git work.
+// Clone Pools so callers cannot mutate the lister's cached configuration.
+func (l *railLister) cachedRepoPools(repo string) ([]string, bool) {
+	if l == nil {
+		return nil, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, key := range railRepoKeys(l.repos, repo) {
+		if r := l.repos[key]; r.Read {
+			return append([]string(nil), r.Pools...), true
+		}
+	}
+	return nil, false
+}
+
 // dropWorktree removes one deleted worktree from repo's cached list in memory
 // so an immediate rail render shows no stale row while reread runs.
 func (l *railLister) dropWorktree(repo, path, realPath string) {
