@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // The companion's gear, quick menu, Dashboard Settings /settings?section=companion

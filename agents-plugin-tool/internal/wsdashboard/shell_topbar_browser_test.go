@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsalerthistory"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // The shell's header strip and rail on real pages, in Chromium: the 34px

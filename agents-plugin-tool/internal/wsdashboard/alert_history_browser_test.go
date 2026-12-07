@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsalarm"
 	"github.com/kang-sw/devenv/internal/wsalerthistory"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // browserAlarmService serves real armed alarms from two leads and records

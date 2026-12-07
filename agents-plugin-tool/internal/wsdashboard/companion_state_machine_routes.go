@@ -15,8 +15,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 const (
