@@ -24,6 +24,8 @@ const paths = {
   hold: "M8 4v16M16 4v16",
   forward: "m14 5 7 7-7 7M3 12h18",
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7",
+  subagents: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
+  bgtasks: "m12 2 10 5-10 5-10-5 10-5ZM2 12l10 5 10-5M2 17l10 5 10-5",
 } as const;
 export type RemoteIcon = keyof typeof paths;
 

@@ -181,6 +181,9 @@ func (d *Daemon) refreshAccountView() {
 // from the localhost-only job route). It fires on every job start and end
 // and when a user stop's notice outcome is recorded.
 func (d *Daemon) ExecJobsChanged() {
+	if b := d.remoteBridge.Load(); b != nil {
+		b.NotifyDirectoryChanged()
+	}
 	if d.broker == nil {
 		return
 	}

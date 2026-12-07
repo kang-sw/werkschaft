@@ -234,6 +234,8 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
       host_id: c.host_id, session_reply_id: c.session_reply_id, session_label: c.session_label, dir_name: c.dir_name,
       branch_name: c.branch_name, harness: c.harness, hosted: c.hosted, binding_mode: c.binding_mode,
       delivery_mode: c.delivery_mode, turn_state: c.turn_state, status: c.status, updated_at: c.updated_at,
+      ...(c.subagent_count === undefined ? {} : { subagent_count: c.subagent_count }),
+      ...(c.background_task_count === undefined ? {} : { background_task_count: c.background_task_count }),
     })),
     conversations: conversations.map((c) => ({
       conv_id: c.conv_id, conv_kind: c.conv_kind, room_title: c.room_title,
