@@ -30,6 +30,7 @@ func (h *userAlarmsHost) open(dir string, daemon *wsdashboard.Daemon, agents *ws
 	daemon.SetUserAlarms(alarms)
 	daemon.SetAlarmDisarmer(alarms.Disarm)
 	// A forgotten notice during open had no bound store to clean up yet.
+	defer daemon.AlertHistoryChanged()
 	if _, err := alarms.reconcile(); err != nil {
 		fmt.Fprintf(logw, "dashboard: alarm reconciliation: %v\n", err)
 	}

@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
+	"net/http"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -255,6 +258,46 @@ func TestUserAlarmHistoryCleanupWhileFireRecordingPending(t *testing.T) {
 				t.Fatalf("missing terminal entries %+v", want)
 			}
 			assertAlarmSchemaV1(t, f.dir)
+		})
+	}
+}
+
+func TestUserAlarmHistoryStartupBindingRevisions(t *testing.T) {
+	for _, failAlarms := range []bool{false, true} {
+		t.Run(fmt.Sprint("alarms-fail=", failAlarms), func(t *testing.T) {
+			f := newAlarmE2E(t)
+			revision := func() uint64 {
+				var payload struct {
+					Rev uint64 `json:"rev"`
+				}
+				f.decode(f.http(http.MethodGet, "/api/alerts/history", "", true), &payload, http.StatusOK)
+				return payload.Rev
+			}
+			before := revision()
+			dir := t.TempDir()
+			if failAlarms {
+				if err := os.Mkdir(filepath.Join(dir, wsalarm.StoreName), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			host := &userAlarmsHost{}
+			t.Cleanup(func() { host.close(io.Discard) })
+			host.open(dir, f.daemon, f.runner, f.boards, f.pool, nil, io.Discard)
+			if host.history.Load() == nil {
+				t.Fatal("history should bind independently of alarms")
+			}
+			want := before + 3 // history binding, alarm binding, completed reconciliation
+			if failAlarms {
+				want = before + 1
+				if host.alarms.Load() != nil {
+					t.Fatal("expected alarm open failure")
+				}
+			} else if host.alarms.Load() == nil {
+				t.Fatal("alarms did not bind")
+			}
+			if after := revision(); after != want {
+				t.Fatalf("startup revision=%d want %d", after, want)
+			}
 		})
 	}
 }

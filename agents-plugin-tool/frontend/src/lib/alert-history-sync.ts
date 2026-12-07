@@ -44,8 +44,9 @@ export function createHistorySync(opts: HistorySyncOptions): HistorySync {
           opts.apply(payload);
         } else {
           opts.fail?.(res.ok ? 0 : res.status);
-          // A failed load does not loop on its own; the next wake retries.
-          return;
+          // Honor a wake received during a failed startup request. Without a
+          // new wake, failure still stops here and never starts a retry timer.
+          if (!again) return;
         }
       } while (again && wanted !== null && wanted !== applied && !stopped);
     })();

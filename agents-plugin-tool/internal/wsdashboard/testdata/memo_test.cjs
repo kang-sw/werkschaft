@@ -375,6 +375,29 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
   assert.equal(toggleTaskItem(fencedSample, 0.5), null, 'non-integer index returns null');
   assert.equal(toggleTaskItem(null, 0), null, 'non-string input returns null');
 
+  // Hold A's response across a stale unrelated SSE, then write B before A's echo.
+  for (const editing of [false, true]) {
+    remote = [{ id: 'overlap', text: '- [ ] A\n- [ ] B' }, { id: 'editor', text: 'draft' }];
+    memo.open(true, false); await flush();
+    if (editing) ids['memo-list'].querySelector('[data-memo-id="editor"] .memo-text').fire('click');
+    let held;
+    writeHook = (req, apply) => new Promise(resolve => { held = { req, apply, resolve }; });
+    const a = ids['memo-list'].querySelector('[data-memo-id="overlap"] [data-task-idx="0"]');
+    a.checked = true; a.fire('change');
+    assert.equal(held.req.text, '- [x] A\n- [ ] B');
+    memo.receive({ memos: remote.map(m => ({ ...m, text: m.id === 'editor' ? 'unrelated SSE' : m.text })) });
+    held.resolve(held.apply());
+    await flush();
+    writeHook = null;
+    const b = ids['memo-list'].querySelector('[data-memo-id="overlap"] [data-task-idx="1"]');
+    assert.equal(b.disabled, false, 'settled toggle allows the next task');
+    b.checked = true; b.fire('change');
+    await flush();
+    assert.equal(remote[0].text, '- [x] A\n- [x] B', 'B preserves A before A echo, editing=' + editing);
+    memo.receive({ memos: remote.map(m => ({ ...m })) });
+    if (editing) ids['memo-list'].querySelector('textarea').fire('keydown', { key: 'Escape' });
+  }
+
   // Toggle lifecycle: held POST, no edit open, disabled controls on toggling memo only,
   // #memo-input stays enabled with draft, second toggle on same memo ignored, toggle on other memo proceeds,
   // masonry columns unchanged after settle, focus restored.

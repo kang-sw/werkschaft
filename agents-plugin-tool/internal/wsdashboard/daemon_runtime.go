@@ -35,6 +35,8 @@ func (d *Daemon) sessionChanged(replyID string) {
 				d.planUsage.pushClaude(d.snapshots.snapshotWithoutObserved(d.dir, replyID))
 			}
 		} else {
+			// Retained history rows depend on membership even with no armed alarms.
+			d.AlertHistoryChanged()
 			d.entries.drop(replyID)
 			d.entryFiles.drop(replyID)
 			d.railMsgs.drop(replyID)

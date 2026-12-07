@@ -54,6 +54,7 @@ type pendingAlertDismissals struct {
 
 func (d *Daemon) SetAlertHistory(h *wsalerthistory.Store) {
 	d.alertHistory.Store(h)
+	d.AlertHistoryChanged()
 }
 
 func (d *Daemon) AlertHistoryChanged() { d.alertHistoryHub.bump() }
