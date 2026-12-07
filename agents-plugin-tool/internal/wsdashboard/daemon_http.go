@@ -141,6 +141,9 @@ func (d *Daemon) Handler() http.Handler {
 		mux.HandleFunc("/holders", d.handleHolders)
 		mux.HandleFunc("/holders/", d.handleHolders)
 	}
+	mux.HandleFunc("/api/locks", d.handleLocks)
+	mux.HandleFunc("/api/locks/fence", d.handleLocks)
+	mux.HandleFunc("/api/locks/cancel", d.handleLocks)
 	mux.HandleFunc(ephemeralCallsRoute, d.handleEphemeralCalls)
 	mux.HandleFunc(ephemeralCallsRoute+"/", d.handleEphemeralCalls)
 	if d.pprof {

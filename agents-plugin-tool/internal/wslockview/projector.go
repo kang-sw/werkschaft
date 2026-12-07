@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wslock"
@@ -32,6 +33,7 @@ type WakeMeta struct {
 type Attempt struct {
 	wslock.Attempt
 	Domain   string          `json:"domain"`
+	SeenAt   int64           `json:"seen_at"`
 	ExecID   string          `json:"exec_id,omitempty"`
 	Owner    string          `json:"owner"`
 	Lane     string          `json:"lane"`
@@ -57,6 +59,7 @@ type State struct {
 }
 type observer interface {
 	Snapshot(context.Context) (wslock.Snapshot, error)
+	Fence(context.Context, string) error
 	ReapIfDead(context.Context, string) (bool, error)
 	Close() error
 }
@@ -76,6 +79,9 @@ type Projector struct {
 	state     State
 	closed    bool
 	lastErr   error
+	changed   chan struct{}
+	now       func() time.Time
+	seenAt    map[attemptPhase]int64
 }
 
 var _ execjob.LockProjector = (*Projector)(nil)
@@ -101,7 +107,7 @@ func New(root string) (*Projector, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Projector{root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), wakes: make(map[string]WakeMeta), wakeSeq: make(map[string]uint64), state: State{Lanes: []Lane{}}}, nil
+	return &Projector{changed: make(chan struct{}), now: time.Now, seenAt: make(map[attemptPhase]int64), root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), wakes: make(map[string]WakeMeta), wakeSeq: make(map[string]uint64), state: State{Lanes: []Lane{}}}, nil
 }
 
 // Close releases the held root and lane observers. Repeated calls are harmless.
@@ -112,6 +118,8 @@ func (p *Projector) Close() error {
 		return nil
 	}
 	p.closed = true
+	close(p.changed)
+	p.changed = nil
 	var err error
 	for _, l := range p.lanes {
 		err = errors.Join(err, l.Close())
@@ -239,6 +247,10 @@ func (p *Projector) Status(lane, domain string) (string, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastErr = p.refresh()
+	return p.cachedStatus(lane, domain)
+}
+
+func (p *Projector) cachedStatus(lane, domain string) (string, int) {
 	lane, err := wslock.NormalizeLane(lane)
 	if err != nil {
 		return "", 0
@@ -273,6 +285,10 @@ func (p *Projector) Status(lane, domain string) (string, int) {
 func (p *Projector) Counts() (n, k, q int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.counts()
+}
+
+func (p *Projector) counts() (n, k, q int) {
 	for _, l := range p.state.Lanes {
 		live := false
 		held := false
@@ -373,6 +389,7 @@ func (p *Projector) refresh() error {
 		}
 	}
 	next.Remote = p.remoteState()
+	p.observePhases(&next)
 	for domain := range p.wakes {
 		if meta, own := p.own[domain]; !seen[domain] && (!own || meta.Profile == "") {
 			delete(p.wakes, domain)
@@ -382,6 +399,8 @@ func (p *Projector) refresh() error {
 	if !reflect.DeepEqual(next.Lanes, p.state.Lanes) || !reflect.DeepEqual(next.Remote, p.state.Remote) {
 		next.Revision = p.state.Revision + 1
 		p.state = next
+		close(p.changed)
+		p.changed = make(chan struct{})
 	}
 	return nil
 }

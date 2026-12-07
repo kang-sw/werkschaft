@@ -42,7 +42,8 @@ func (f *fakeObserver) ReapIfDead(_ context.Context, id string) (bool, error) {
 	f.attempts = kept
 	return dead, nil
 }
-func (f *fakeObserver) Close() error { return nil }
+func (f *fakeObserver) Close() error                        { return nil }
+func (f *fakeObserver) Fence(context.Context, string) error { return nil }
 func fixture(t *testing.T) (*Projector, *fakeObserver) {
 	t.Helper()
 	root := t.TempDir()
