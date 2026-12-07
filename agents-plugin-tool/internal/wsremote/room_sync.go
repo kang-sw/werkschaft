@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"sort"
+	"strconv"
+	"strings"
 )
 
 func (s *Store) SubscribeRoomSync() <-chan struct{} {
@@ -190,7 +192,7 @@ func (s *Store) roomEventSync(st roomState, env RoomSyncEventEnvelope, excludeSl
 	}
 	wireID := env.EventID
 	// Legacy clients require exact envelope keys; event_id is opaque.
-	env.EventID += ":hop-reset:" + base64.RawURLEncoding.EncodeToString([]byte(st.ResetEventID))
+	env.EventID += ":hop-reset:" + roomResetMetadata(st)
 	raw, err := MarshalRoomSyncEvent(env)
 	if err != nil {
 		return nil, err
@@ -296,7 +298,7 @@ func (s *Store) roomResetSync(st roomState) ([]RoomSyncRow, error) {
 		if err := json.Unmarshal(rows[i].PayloadJSON, &env); err != nil {
 			return nil, err
 		}
-		env.EventID += ":hop-reset:" + base64.RawURLEncoding.EncodeToString([]byte(st.ResetEventID))
+		env.EventID += ":hop-reset:" + roomResetMetadata(st)
 		raw, err := MarshalRoomSyncManifest(env)
 		if err != nil {
 			return nil, err
@@ -304,4 +306,26 @@ func (s *Store) roomResetSync(st roomState) ([]RoomSyncRow, error) {
 		rows[i].PayloadJSON = raw
 	}
 	return rows, nil
+}
+
+// Ordered reset IDs from clients carry a Lamport generation in the existing
+// opaque control ID. Plain legacy IDs advance the local durable generation.
+func nextRoomResetSeq(current int64, id string) int64 {
+	at := strings.LastIndex(id, ":rs:")
+	if at >= 0 {
+		n, err := strconv.ParseInt(id[at+4:], 10, 64)
+		if err == nil && n > 0 {
+			return n
+		}
+	}
+	return current + 1
+}
+func roomResetMetadata(st roomState) string {
+	raw, _ := json.Marshal([]any{st.ResetSeq, st.ResetEventID})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func roomResetNewer(st roomState, id string) bool {
+	n := nextRoomResetSeq(st.ResetSeq, id)
+	return n > st.ResetSeq || (n == st.ResetSeq && id > st.ResetEventID)
 }

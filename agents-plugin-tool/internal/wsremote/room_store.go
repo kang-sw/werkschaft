@@ -51,6 +51,7 @@ type roomState struct {
 	Manifest     RoomManifest
 	HopCount     int64
 	ResetEventID string
+	ResetSeq     int64
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
@@ -65,6 +66,8 @@ type roomEventRow struct {
 
 // Additive T0 schema; PRAGMA user_version stays 1 so older binaries ignore these tables.
 const roomSchema = `
+CREATE TABLE IF NOT EXISTS remote_room_reset_order(
+ conv_id TEXT PRIMARY KEY, reset_seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS remote_room_manifests(
  conv_id TEXT PRIMARY KEY, manifest_rev INTEGER NOT NULL, updated_by_device TEXT NOT NULL,
  title TEXT NOT NULL, fanout_mode TEXT NOT NULL, members_json TEXT NOT NULL,
@@ -102,7 +105,7 @@ func (s *Store) restoreRooms() error {
 	if err := s.restoreRoomBinding(); err != nil {
 		return err
 	}
-	rows, err := s.conn.QueryContext(ctx, "SELECT conv_id,manifest_rev,updated_by_device,title,fanout_mode,members_json,hop_budget,paused,hop_count,reset_event_id,created_at,updated_at FROM remote_room_manifests")
+	rows, err := s.conn.QueryContext(ctx, "SELECT conv_id,manifest_rev,updated_by_device,title,fanout_mode,members_json,hop_budget,paused,hop_count,reset_event_id,created_at,updated_at,COALESCE((SELECT reset_seq FROM remote_room_reset_order o WHERE o.conv_id=remote_room_manifests.conv_id),0) FROM remote_room_manifests")
 	if err != nil {
 		return err
 	}
@@ -111,7 +114,7 @@ func (s *Store) restoreRooms() error {
 		var membersJSON, created, updated string
 		if err = rows.Scan(&st.Manifest.ConvID, &st.Manifest.ManifestRev, &st.Manifest.UpdatedByDevice,
 			&st.Manifest.Title, &st.Manifest.FanoutMode, &membersJSON, &st.Manifest.HopBudget,
-			&st.Manifest.Paused, &st.HopCount, &st.ResetEventID, &created, &updated); err != nil {
+			&st.Manifest.Paused, &st.HopCount, &st.ResetEventID, &created, &updated, &st.ResetSeq); err != nil {
 			break
 		}
 		if err = json.Unmarshal([]byte(membersJSON), &st.Manifest.Members); err != nil {
@@ -235,6 +238,9 @@ ON CONFLICT(conv_id) DO UPDATE SET
 		state.Manifest.Title, state.Manifest.FanoutMode, string(membersJSON),
 		state.Manifest.HopBudget, state.Manifest.Paused, state.HopCount,
 		state.ResetEventID, stamp(state.CreatedAt), stamp(state.UpdatedAt))
+	if err == nil && state.ResetSeq > 0 {
+		_, err = tx.Exec("INSERT INTO remote_room_reset_order VALUES(?,?) ON CONFLICT(conv_id) DO UPDATE SET reset_seq=excluded.reset_seq WHERE excluded.reset_seq > reset_seq", state.Manifest.ConvID, state.ResetSeq)
+	}
 	return err
 }
 

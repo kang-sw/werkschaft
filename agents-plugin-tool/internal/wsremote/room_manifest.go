@@ -78,6 +78,7 @@ func (s *Store) UpsertRoomManifest(fromSlot string, m RoomManifest) error {
 	if exists {
 		next.HopCount = cur.HopCount
 		next.ResetEventID = cur.ResetEventID
+		next.ResetSeq = cur.ResetSeq
 		next.CreatedAt = cur.CreatedAt
 		hosts = roomRemoteHosts(s.roomHostID(), cur.Manifest, next.Manifest)
 	} else {
@@ -153,6 +154,7 @@ func (s *Store) AdmitRoomManifest(srcHost string, m RoomManifest) error {
 	if exists {
 		next.HopCount = cur.HopCount
 		next.ResetEventID = cur.ResetEventID
+		next.ResetSeq = cur.ResetSeq
 		next.CreatedAt = cur.CreatedAt
 	}
 	return s.roomWrite(&next, nil, nil, nil)
@@ -201,12 +203,13 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 		if !exists {
 			return nil
 		}
-		if cur.ResetEventID == c.ControlID {
+		if cur.ResetEventID == c.ControlID || !roomResetNewer(cur, c.ControlID) {
 			return nil
 		}
 		next := cloneRoomState(cur)
 		next.HopCount = 0
 		next.ResetEventID = c.ControlID
+		next.ResetSeq = nextRoomResetSeq(cur.ResetSeq, c.ControlID)
 		next.UpdatedAt = now
 		hosts := roomRemoteHosts(s.roomHostID(), next.Manifest)
 		meshRows := make([]MeshOutboxRow, 0, len(hosts))
@@ -256,6 +259,7 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 	if exists {
 		next.HopCount = cur.HopCount
 		next.ResetEventID = cur.ResetEventID
+		next.ResetSeq = cur.ResetSeq
 		next.CreatedAt = cur.CreatedAt
 		hosts = roomRemoteHosts(s.roomHostID(), cur.Manifest, next.Manifest)
 	} else {
@@ -348,9 +352,10 @@ func (s *Store) AdmitRoomControl(srcHost string, c RoomControl) error {
 	if roomContainsHost(next.Manifest, srcHost) {
 		switch c.Action {
 		case "reset_hops":
-			if next.ResetEventID != c.ControlID {
+			if next.ResetEventID != c.ControlID && roomResetNewer(next, c.ControlID) {
 				next.HopCount = 0
 				next.ResetEventID = c.ControlID
+				next.ResetSeq = nextRoomResetSeq(cur.ResetSeq, c.ControlID)
 				next.UpdatedAt = now
 				stateChanged = true
 				resetLoop = true
@@ -420,6 +425,7 @@ func (s *Store) RoomHumanMessage(fromSlot string, m MessageEnvelope) error {
 	next := cloneRoomState(cur)
 	next.HopCount = 0
 	next.ResetEventID = m.EventID
+	next.ResetSeq = cur.ResetSeq + 1
 	next.UpdatedAt = now
 	host := s.roomHostID()
 	ev := roomEventRow{

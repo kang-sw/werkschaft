@@ -116,6 +116,7 @@ func TestRoomStoreRestoreAndLegacyT0(t *testing.T) {
 	st := f.s.rooms.manifests["room:one"]
 	st.HopCount = 5
 	st.ResetEventID = "reset-1"
+	st.ResetSeq = 7
 	evPending := roomEventRow{
 		OriginEventID: "ev-pending", ConvID: "room:one", OriginHostID: "host_beta",
 		OriginSession: "beta", Role: "agent", Hop: 5, Status: "delivered",
@@ -162,7 +163,7 @@ func TestRoomStoreRestoreAndLegacyT0(t *testing.T) {
 	restoredPending := f.s.rooms.events["ev-pending"]
 	restoredDone := f.s.rooms.events["ev-done"]
 	f.s.mu.Unlock()
-	if !reflect.DeepEqual(restoredState.Manifest, m) || restoredState.HopCount != 5 || restoredState.ResetEventID != "reset-1" {
+	if !reflect.DeepEqual(restoredState.Manifest, m) || restoredState.HopCount != 5 || restoredState.ResetEventID != "reset-1" || restoredState.ResetSeq != 7 {
 		t.Fatalf("restored state: %+v", restoredState)
 	}
 	if !reflect.DeepEqual(restoredPending.Pending, []InboundRequest{pendingReq}) || len(restoredDone.Pending) != 0 || restoredDone.StopReason != RoomStopPeerUnsupported {
@@ -175,7 +176,7 @@ func TestRoomStoreRestoreAndLegacyT0(t *testing.T) {
 	// Verify legacy pre-room reader/writer (T0) leaves all room tables intact and user_version == 1.
 	bind(t, f.s, "local", RemoteBound)
 	browser := admit(t, f.s, request("local", "browser-conv", "browser-ev"))
-	tables := []string{"remote_room_manifests", "remote_room_events", "remote_room_sync_outbox"}
+	tables := []string{"remote_room_manifests", "remote_room_events", "remote_room_sync_outbox", "remote_room_reset_order"}
 	before := meshDowngradeRows(t, f.s.conn, tables...)
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)

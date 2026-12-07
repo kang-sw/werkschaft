@@ -212,7 +212,7 @@ func TestRoomHopResetMetadataKeepsLegacyEnvelopeShape(t *testing.T) {
 	if err := json.Unmarshal(rows[0].PayloadJSON, &env); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(env.EventID, ":hop-reset:cmVzZXQtb25l") {
+	if !strings.HasSuffix(env.EventID, ":hop-reset:WzAsInJlc2V0LW9uZSJd") {
 		t.Fatalf("missing causal reset: %s", env.EventID)
 	}
 	if rows[0].EventID != NormalizeWireEnvelopeID("room-sync:origin-one") {
@@ -239,8 +239,21 @@ func TestRoomResetSyncNotifiesClientsWithCausalToken(t *testing.T) {
 		if err := json.Unmarshal(row.PayloadJSON, &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.EventID != row.EventID+":hop-reset:cmVzZXQtb25l" {
+		if env.EventID != row.EventID+":hop-reset:WzAsInJlc2V0LW9uZSJd" {
 			t.Fatalf("reset metadata: %+v", env)
 		}
+	}
+}
+
+func TestOrderedRoomResetControlCannotRegress(t *testing.T) {
+	st := roomState{ResetSeq: 2, ResetEventID: "R2:rs:2"}
+	if roomResetNewer(st, "R1:rs:1") || roomResetNewer(st, "R1:rs:2") {
+		t.Fatal("older or losing concurrent reset advanced generation")
+	}
+	if !roomResetNewer(st, "R3:rs:3") || !roomResetNewer(st, "R3:rs:2") {
+		t.Fatal("newer or winning concurrent reset rejected")
+	}
+	if nextRoomResetSeq(2, "legacy-reset") != 3 {
+		t.Fatal("legacy reset must still advance generation")
 	}
 }

@@ -328,6 +328,7 @@ export interface ConversationRecord {
   daemon_hop_event_ts?: string;
   daemon_hop_origin_ts?: Record<string, string>;
   daemon_hop_reset_id?: string;
+  daemon_hop_reset_seq?: number;
   daemon_hop_retired_resets?: string[];
   pending_room_sync?: PendingRoomSync[];
   conv_id: string;
@@ -356,6 +357,7 @@ export interface MemberReceipt extends MemberRef {
 
 export interface ChatMessage {
   hop_reset_id?: string;
+  hop_reset_seq?: number;
   origin_event_id?: string;
   display_only?: boolean;
   sender_label?: string;
