@@ -3,9 +3,9 @@
   // The compact pill shows only the active numeric count; its status dot and
   // accessible title carry the queue/error context without adding visible text.
   //
-  // The /rail/events "locks" event carries only a revision; a new revision
-  // reads GET /api/locks once (coalesced while a read is in flight), which
-  // syncs the pill and, while open, the timeline modal. Nothing polls.
+  // The initial page load and /rail/events "locks" events read GET /api/locks
+  // once (coalesced while a read is in flight), which syncs the pill and,
+  // while open, the timeline modal. Nothing polls.
   //
   // The modal (dashboard-locks-view.js) is built on first open. One 1 s timer
   // patches only live texts ([data-lk-*]) and runs only while the modal is
@@ -108,7 +108,7 @@
   }
   // --- end lk pure helpers
 
-  var lkTrig = shell && botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
+  var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
   var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, hours: 9, pan: 0, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "" };
 
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
@@ -257,6 +257,7 @@
 
   if (lkTrig) {
     lkTrigSync();
+    lkLoad();
     lkTrig.addEventListener("click", function (e) {
       e.preventDefault();
       if (lk.open) lkClose(false); else lkOpen();

@@ -78,7 +78,15 @@ async function openPage(browser, { theme, vp, idle }) {
 const label = page => page.locator('#lk-pill-label').textContent();
 async function waitLabel(page, want, msg) {
   try { await page.waitForFunction(w => document.querySelector('#lk-pill-label').textContent === w, want, { timeout: 10000 }); } catch (e) {
-    assert.fail(`${msg}: label ${JSON.stringify(await label(page))}, want ${JSON.stringify(want)}`);
+    assert.fail(msg + ': label ' + JSON.stringify(await label(page)) + ', want ' + JSON.stringify(want));
+  }
+}
+async function waitSummary(page, counts, msg) {
+  const want = await page.evaluate(c => window.wsT('js.lk.sum', c.active, c.remote, c.queued), counts);
+  try {
+    await page.waitForFunction(w => (document.querySelector('#locks-trigger').getAttribute('aria-label') || '').endsWith(' — ' + w), want, { timeout: 10000 });
+  } catch (e) {
+    assert.fail(msg + ': aria-label ' + JSON.stringify(await page.locator('#locks-trigger').getAttribute('aria-label')) + ', want summary ' + JSON.stringify(want));
   }
 }
 const rect = (page, sel) => page.evaluate(s => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; }, sel);
@@ -117,7 +125,7 @@ async function checkPlacement(page, vp, tag) {
       return { sw: l.scrollWidth, cw: l.clientWidth, ins: ins ? getComputedStyle(ins).display : 'none', text: l.textContent };
     });
     assert.equal(m.ins, 'none', `${tag}: .d-ins-entry hides beside a visible #talert`);
-    assert.ok(m.sw <= m.cw + 1 && /^Lock /.test(m.text), `${tag}: the full label survives #talert (${JSON.stringify(m)})`);
+    assert.ok(m.sw <= m.cw + 1 && /^\d+$/.test(m.text), `${tag}: the numeric label survives #talert (${JSON.stringify(m)})`);
     for (const id of ['holders-trigger', 'ephemeral-trigger']) {
       const r = await rect(page, '#' + id);
       if (r && r.w) assert.ok(!overlap(await rect(page, '#locks-trigger'), r), `${tag}: no overlap with #${id} under #talert`);
@@ -155,7 +163,8 @@ async function checkWindows(page, tag) {
 async function staticRun(browser, theme, vp) {
   const tag = `${theme}/${vp}`, { context, page, errors } = await openPage(browser, { theme, vp });
   try {
-    await waitLabel(page, 'Lock 3 · R2 +2', tag);
+    await waitLabel(page, '3', tag);
+    await waitSummary(page, { active: 3, remote: 2, queued: 2 }, `${tag} summary`);
     assert.equal(await page.locator('#locks-trigger').getAttribute('data-state'), 'warn', `${tag}: queued work warns`);
     await checkPlacement(page, vp, tag);
     await openModal(page);
@@ -170,7 +179,8 @@ async function staticRun(browser, theme, vp) {
 async function idleRun(browser) {
   const tag = 'dark/desktop/idle', { context, page, errors } = await openPage(browser, { theme: 'dark', vp: 'desktop', idle: true });
   try {
-    await waitLabel(page, 'Lock 0', tag);
+    await waitLabel(page, '0', tag);
+    await waitSummary(page, { active: 0, remote: 0, queued: 0 }, `${tag} idle summary`);
     const st = await page.evaluate(() => {
       const t = document.querySelector('#locks-trigger'), probe = document.createElement('span');
       probe.style.color = 'color-mix(in srgb, var(--wb-muted-fg) 78%, transparent)';
@@ -180,7 +190,7 @@ async function idleRun(browser) {
       return { state: t.dataset.state, color: getComputedStyle(t).color, want };
     });
     assert.equal(st.state, 'idle', `${tag}: idle trigger state`);
-    assert.equal(st.color, st.want, `${tag}: "Lock 0" is muted`);
+    assert.equal(st.color, st.want, `${tag}: numeric zero is muted`);
     await openModal(page);
     const q = await page.evaluate(() => [...document.querySelectorAll('.lk-host-qbadge')].map(b => ({ empty: b.dataset.empty, sup: b.querySelector('.lk-qb-sup').textContent, wait: b.querySelector('.lk-qb-wait').textContent, color: getComputedStyle(b.querySelector('.lk-qb-wait')).color })));
     const muted = await page.evaluate(() => { const p = document.createElement('span'); p.style.color = 'var(--wb-muted-fg)'; document.querySelector('#lk-modal').appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; });
@@ -196,7 +206,8 @@ async function liveRun(browser) {
   const tag = 'dark/desktop/live', { context, page, errors, posts, reads, T } = await openPage(browser, { theme: 'dark', vp: 'desktop' });
   try {
     const ids = await step('calls');
-    await waitLabel(page, 'Lock 3 · R2 +2', tag);
+    await waitLabel(page, '3', tag);
+    await waitSummary(page, { active: 3, remote: 2, queued: 2 }, `${tag} summary`);
     await checkPlacement(page, 'desktop', tag);
 
     // Idle: no lock timer and no polling while the modal is closed.
@@ -283,10 +294,11 @@ async function liveRun(browser) {
     await page.locator(`.lk-qrow[data-lk-id="${ids.q1}"]`).click();
     assert.equal(await page.locator('.lk-inspector .lk-act-btn').isDisabled(), true, `${tag}: remote hosted waiter is not dequeueable`);
     assert.equal(posts.filter(p => p.path === '/api/locks/cancel').length, 0);
-    assert.deepEqual((await step('calls')).canceled, [], `${tag}: no remote controller was stopped`);
+    assert.deepEqual((await step('calls')).canceled || [], [], `${tag}: no remote controller was stopped`);
     await step('remote-dequeue');
     await page.waitForFunction(sel => document.querySelector(sel + ' .lk-qb-sup').textContent === '1', qb);
-    await waitLabel(page, 'Lock 3 · R2 +1', `${tag} remote dequeue`);
+    await waitLabel(page, '3', `${tag} remote dequeue`);
+    await waitSummary(page, { active: 3, remote: 2, queued: 1 }, `${tag} remote dequeue summary`);
     // Escape is tested against an open popover.
     if (await page.locator('.lk-q-popover').isHidden()) await page.locator(qb).click();
     await page.locator('.lk-q-popover:not([hidden])').waitFor();
@@ -296,16 +308,19 @@ async function liveRun(browser) {
 
     // Live stream: enqueue, acquire, release reach the trigger and the modal.
     const live = (await step('enqueue')).live;
-    await waitLabel(page, 'Lock 3 · R2 +2', `${tag} enqueue`);
+    await waitLabel(page, '3', `${tag} enqueue`);
+    await waitSummary(page, { active: 3, remote: 2, queued: 2 }, `${tag} enqueue summary`);
     try { await page.waitForFunction(sel => document.querySelector(sel + ' .lk-qb-sup').textContent === '2', qb, { timeout: 10000 }); } catch (e) {
       const st = await page.evaluate(sel => ({ open: !document.querySelector('#lk-backdrop, .lk-backdrop').hidden, sups: [...document.querySelectorAll('.lk-qb-sup')].map(s => s.textContent), badge: (document.querySelector(sel) || {}).outerHTML, summary: (document.querySelector('.lk-mhd-summary') || {}).textContent }), qb);
       assert.fail(`${tag} enqueue badge: ${JSON.stringify(st)} errors=${JSON.stringify(errors)}`);
     }
     await step('acquire');
-    await waitLabel(page, 'Lock 4 · R3 +1', `${tag} acquire`);
+    await waitLabel(page, '4', `${tag} acquire`);
+    await waitSummary(page, { active: 4, remote: 3, queued: 1 }, `${tag} acquire summary`);
     await page.locator(`.lk-slot-row[data-slot="lane-05"] .lk-bar.is-running[data-lk-id="${live}"]`).waitFor();
     await step('release');
-    await waitLabel(page, 'Lock 3 · R2 +1', `${tag} release`);
+    await waitLabel(page, '3', `${tag} release`);
+    await waitSummary(page, { active: 3, remote: 2, queued: 1 }, `${tag} release summary`);
     await page.locator(`.lk-slot-row[data-slot="lane-05"] .lk-bar.is-hist.out-pass[data-lk-id="${live}"]`).waitFor();
 
     // Fence: a click only explains; a 1.5 s hold sends, through a stream re-read.
