@@ -48,6 +48,10 @@ On Overview / topic-card active agent ribbons (for example, running / "사고 �
    - On `.d-ov-status-dot[data-spinning="true"]::after`: set `inset: -4px;`.
    - Preserve existing pause/reduced-motion rules (`dashboard-overview-agents.css#L128-L136`, `dashboard-motion.css#L71`).
 
+### Result (f56ae6ccb) - 2026-12-07
+
+Merged to develop in f56ae6ccb873c017568fca9d369e91e9e7e5f99a. The spinner alignment fix passed code-review-lite (d11cf7ac-01-findings.md) and w5090 Chromium DPR 1/1.25 pixel-alignment verification, as recorded in the resolution below.
+
 ## Verification
 
 - Run targeted `w5090` checks on `internal/wsdashboard`, including CSS collision/lint tests.

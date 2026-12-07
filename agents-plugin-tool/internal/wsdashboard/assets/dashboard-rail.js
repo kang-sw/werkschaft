@@ -194,7 +194,15 @@
     admissionSync(true);
     railPopSync(true);
     railRevealApply(r, !!(railRevealState && !railRevealState.scrolled));
-    if (railDropAfterSwap) railDropAfterSwap(r);
+    if (railDropAfterSwap) {
+      // The swap schedules scroll restoration after marks. Reveal on the
+      // following frame so even an instant reduced-motion reveal wins.
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          if (railDropAfterSwap) railDropAfterSwap(region("rail"));
+        });
+      });
+    }
   }
   // conv-reveal highlight state: survives rail swaps for ~12s (or until click),
   // expands collapsed workspace/parent ancestors, scrolls the row into view,
