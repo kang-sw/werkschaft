@@ -2,7 +2,10 @@ package wsremote
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsattach"
 )
 
 type PushPrefsUpsertEnvelope struct {
@@ -109,6 +112,31 @@ func (b *Bridge) roomPushRequest(row RoomSyncRow, env RoomSyncEventEnvelope) web
 	return webPushRequest{Kind: WebPushKindRoomSyncEvent, ConvID: env.ConvID,
 		RoomTitle: b.cachedPushRoomTitle(env.ConvID), SenderLabel: env.SenderLabel,
 		HostLabel: host, Preview: env.Text, TS: row.CreatedAt}
+}
+
+func (b *Bridge) approvalPushRequest(row RoomSyncRow) webPushRequest {
+	var env TransferApprovalRequest
+	if json.Unmarshal(row.PayloadJSON, &env) != nil {
+		// A malformed retained row must still alert, without partially decoded metadata.
+		env = TransferApprovalRequest{}
+	}
+	convID := row.ConvID
+	if convID == "" {
+		convID = env.ConvID
+	}
+	host := env.SenderHostLabel
+	if host == "" {
+		host = b.opts.Store.HostIdentity().HostName
+	}
+	names := make([]string, 0, len(env.Attachments))
+	for _, attachment := range env.Attachments {
+		// Strip markup before taking the display basename, including private tag paths.
+		name := sanitizePushText(attachment.Name, 255)
+		names = append(names, wsattach.SanitizeName(name))
+	}
+	return webPushRequest{Kind: WebPushKindTransferApprovalRequest, Urgent: true, ConvID: convID,
+		RoomTitle: b.cachedPushRoomTitle(convID), SenderLabel: env.SenderLabel,
+		HostLabel: host, Preview: strings.Join(names, ", "), TS: row.CreatedAt}
 }
 
 // Reply and room-event metadata must not reconcile a changed account binding on

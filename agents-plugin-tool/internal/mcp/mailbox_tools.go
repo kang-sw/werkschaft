@@ -8,6 +8,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsremote"
 )
 
 // mailbox_tools.go implements the host-neutral MCP tools
@@ -83,10 +84,11 @@ func (s *Server) handleMailboxSend(id json.RawMessage, args map[string]any) resp
 		"to": to, "sent_at": now, "your_reply_id": wsmailbox.ReplyIDPrefix + replyID,
 		"stamp": stampLabel, "stamp_value": stampValue,
 	}
+	addMailboxTransfer(result, d.transfer)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, nil)
 	}
-	return toolTextResponse(id, fmt.Sprintf("sent to %s\n%s: %s\nyour_reply_id: %s%s\n", to, stampLabel, stampValue, wsmailbox.ReplyIDPrefix, replyID), nil)
+	return toolTextResponse(id, fmt.Sprintf("sent to %s\n%s: %s\nyour_reply_id: %s%s\n", to, stampLabel, stampValue, wsmailbox.ReplyIDPrefix, replyID)+mailboxTransferText(d.transfer), nil)
 }
 
 // mailboxSendIdentity is what a send may claim for its sender: the named
@@ -115,6 +117,7 @@ func (s *Server) mailboxSendIdentity(sessionKey string, entry sessionEntry) mail
 // mailboxDelivery is one enqueued copy: the stamps it carried and the
 // sender's history entry recorded with it.
 type mailboxDelivery struct {
+	transfer      wsremote.AttachSendResult
 	held          bool
 	from, replyTo string
 	history       []mailboxHistoryEntry
@@ -222,9 +225,12 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 	if werr != nil {
 		return mailboxDelivery{}, werr
 	}
+	var transfer wsremote.AttachSendResult
 	if addr.Kind == wsmailbox.RemotePeer {
 		// Store.Update has released its mutex before the sidecar writes.
-		if err := s.remotePeers.SendReply(s.mailboxReplyID(sessionKey), counterparty, remoteReplyContent(content)); err != nil {
+		var err error
+		transfer, err = s.sendRemoteAttachments(sessionKey, entry, counterparty, remoteReplyContent(content))
+		if err != nil {
 			return mailboxDelivery{}, err
 		}
 	}
@@ -235,7 +241,7 @@ func (s *Server) deliverMailboxCopyAt(sessionKey string, entry sessionEntry, sen
 			runner.DrainDeadBindingMail(addr.ReplyID)
 		}
 	}
-	return mailboxDelivery{from: from, replyTo: replyTo, history: sent[:len(historyNames)], historyNames: historyNames, held: addr.Kind == wsmailbox.RemotePeer || hold.Captured()}, nil
+	return mailboxDelivery{transfer: transfer, from: from, replyTo: replyTo, history: sent[:len(historyNames)], historyNames: historyNames, held: addr.Kind == wsmailbox.RemotePeer || hold.Captured()}, nil
 }
 
 func (s *Server) handleMailboxRecv(id json.RawMessage, args map[string]any) response {

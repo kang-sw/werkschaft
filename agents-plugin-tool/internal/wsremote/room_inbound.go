@@ -12,6 +12,13 @@ func (s *Store) AdmitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent
 	if !meshHostPattern.MatchString(srcHost) || ev.Validate() != nil {
 		return refusal(InvalidRequest, "invalid room event")
 	}
+	if len(ev.Attachments) > 0 {
+		return s.queueRoomAttachments(srcHost, ev)
+	}
+	return s.admitRoomEvent(ctx, srcHost, ev, nil)
+}
+
+func (s *Store) admitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent, staged map[string]string) error {
 	key := "room-event:" + ev.OriginEventID
 	if err := s.acquire(ctx, key); err != nil {
 		return err
@@ -69,6 +76,14 @@ func (s *Store) AdmitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent
 			if member.Muted || member.HostID != s.roomHostID() || member.HostID == srcHost && member.SessionReplyID == ev.FromSession {
 				continue
 			}
+			if len(ev.Attachments) > 0 && !roomAttachmentTarget(ev, s.roomHostID(), member.SessionReplyID) {
+				continue
+			}
+			if staged != nil {
+				if _, ok := staged[member.SessionReplyID]; !ok {
+					continue
+				}
+			}
 			edge := s.roomEdge(srcHost, ev.FromSession, member)
 			observations = append(observations, edge)
 			if err := s.roomLocalAllowed(member.SessionReplyID); err != nil {
@@ -83,7 +98,11 @@ func (s *Store) AdmitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent
 				continue
 			}
 			sender := s.roomHostLabel(srcHost) + " / " + ev.FromLabel
-			event.Pending = append(event.Pending, roomDelivery(state.Manifest, ev.OriginEventID, sender, ev.Text, member.SessionReplyID))
+			text := ev.Text
+			if staged != nil {
+				text = staged[member.SessionReplyID]
+			}
+			event.Pending = append(event.Pending, roomDelivery(state.Manifest, ev.OriginEventID, sender, text, member.SessionReplyID))
 		}
 		if len(event.Pending) > 0 {
 			event.Status = "delivered"

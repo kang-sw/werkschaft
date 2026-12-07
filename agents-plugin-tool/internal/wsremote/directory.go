@@ -2,6 +2,7 @@ package wsremote
 
 import (
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wsattach"
 	"sort"
 	"time"
 )
@@ -68,17 +69,18 @@ func DiffSessionDirectories(before, after []SessionDirectoryEntry) (upsert []Ses
 }
 
 type MessageEnvelope struct {
-	V              int              `json:"v"`
-	Type           string           `json:"type"`
-	EventID        string           `json:"event_id"`
-	ConvID         string           `json:"conv_id"`
-	ConvKind       ConversationKind `json:"conv_kind"`
-	SessionReplyID string           `json:"session_reply_id"`
-	RoomTitle      string           `json:"room_title"`
-	Sender         string           `json:"sender"`
-	Members        string           `json:"members"`
-	Text           string           `json:"text"`
-	TS             string           `json:"ts"`
+	Attachments    []wsattach.Descriptor `json:"attachments,omitempty"`
+	V              int                   `json:"v"`
+	Type           string                `json:"type"`
+	EventID        string                `json:"event_id"`
+	ConvID         string                `json:"conv_id"`
+	ConvKind       ConversationKind      `json:"conv_kind"`
+	SessionReplyID string                `json:"session_reply_id"`
+	RoomTitle      string                `json:"room_title"`
+	Sender         string                `json:"sender"`
+	Members        string                `json:"members"`
+	Text           string                `json:"text"`
+	TS             string                `json:"ts"`
 }
 
 type PushSubscription struct {
@@ -109,15 +111,16 @@ type PushUnsubscribeEnvelope struct {
 }
 
 type ReplyEnvelope struct {
-	V              int    `json:"v"`
-	Type           string `json:"type"`
-	EventID        string `json:"event_id"`
-	ConvID         string `json:"conv_id"`
-	Handle         string `json:"handle"`
-	SessionReplyID string `json:"session_reply_id"`
-	Text           string `json:"text"`
-	TS             string `json:"ts"`
-	Seq            int64  `json:"seq,omitempty"`
+	Attachments    []wsattach.Descriptor `json:"attachments,omitempty"`
+	V              int                   `json:"v"`
+	Type           string                `json:"type"`
+	EventID        string                `json:"event_id"`
+	ConvID         string                `json:"conv_id"`
+	Handle         string                `json:"handle"`
+	SessionReplyID string                `json:"session_reply_id"`
+	Text           string                `json:"text"`
+	TS             string                `json:"ts"`
+	Seq            int64                 `json:"seq,omitempty"`
 }
 
 type ReceiptEnvelope struct {

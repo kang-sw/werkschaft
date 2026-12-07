@@ -3,6 +3,7 @@ import { watchAccountDiscovery } from "./account-runtime.ts";
 import { RemoteRelayHostAdapter } from "./adapters.ts";
 import { createAccountApprover } from "./ui-account-approver.ts";
 import { createMeshNotices } from "./ui-mesh-controls.ts";
+import { createAttachmentUI } from "./ui-attachments-mount.ts";
 import { createChat, createConversationList } from "./ui-chat.ts";
 import { createDirectory } from "./ui-directory.ts";
 import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
@@ -85,7 +86,9 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     syncActive(); render(); chat.scrollToBottom(); chat.input.focus();
   }
   const modals = createModals(root, resolvedOptions, mode, t, select);
+  const attachmentUI = createAttachmentUI(doc, t, broker, modals);
   const chat = createChat(doc, broker, t, {
+    attachments: attachmentUI.chat,
     back() {
       try { if (layout === "mobile" && history?.state?.rcView === "chat") { history.back(); return; } } catch { /* Fall back to the list. */ }
       showList();
@@ -128,7 +131,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     el(doc, "p", "", t("주소록에서 세션을 선택하거나 PC를 추가하세요.")),
     button(doc, t("PC 추가"), () => modals.pair(), "rc-primary"),
     button(doc, t("주소록"), () => openTab("addressbook")));
-  listPane.append(drop, list.element, listEmpty);
+  listPane.append(attachmentUI.listBanner, drop, list.element, listEmpty);
   const directory = createDirectory(doc, layout, t, (contact) => run(async () => { const room = await broker.openOrCreateDM(contact); select(room.conv_id, true); }), { get: () => broker.getHostColors(), save: (id, color) => run(() => broker.setHostColor(id, color)) });
   const serveDot = el(doc, "span", "rc-serve-dot"); serveDot.hidden = true;
   const serve = capabilities.serve ? createServe(root, resolvedOptions, t, run, (status) => { serveDot.hidden = status.connection_state !== "connected"; }) : undefined;
@@ -402,6 +405,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       visible = value; serve?.setVisible(visible && tab === "serve"); syncActive();
     },
     refreshServe: async () => { await serve?.refresh(); },
+    openApprovals() { if (!destroyed) attachmentUI.approvals.open(); },
     focusConversation(convId: string) {
       if (!broker.listConversations().some(room => room.conv_id === convId)) return false;
       select(convId); return true;
@@ -419,7 +423,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       doc.removeEventListener("visibilitychange", resumeForwarding);
       for (const event of ["online", "pageshow", "focus"]) doc.defaultView?.removeEventListener(event, retryForwarding);
       stopAccounts(); stop(); listeners.abort(); media?.removeEventListener("change", onResize);
-      modals.close(); serve?.destroy(); approver?.destroy(); broker.setActiveConversation(); root.remove();
+      modals.close(); attachmentUI.destroy(); serve?.destroy(); approver?.destroy(); broker.setActiveConversation(); root.remove();
       delete element.dataset.remoteChatMode; delete element.dataset.remoteChatLayout; delete element.dataset.hasClose;
     },
   };

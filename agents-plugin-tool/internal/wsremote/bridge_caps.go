@@ -12,10 +12,11 @@ import (
 
 type RoomOwnerSlot struct{ DeviceID, SlotID string }
 type roomSlotSnapshot struct {
-	binding meshBinding
-	devices map[string]string
-	account map[string]bool
-	owners  []RoomOwnerSlot
+	binding     meshBinding
+	devices     map[string]string
+	account     map[string]bool
+	owners      []RoomOwnerSlot
+	attachments []RoomOwnerSlot
 }
 type bridgeRoomCapabilities struct {
 	slots atomic.Pointer[roomSlotSnapshot]
@@ -78,6 +79,7 @@ func (b *Bridge) publishOwnerSlotsLocked() {
 			continue
 		}
 		v.account[d.SlotID] = true
+		v.attachments = appendAttachmentOwner(v.attachments, d, s.deviceFeatures[d.SlotID])
 		v.devices[d.DeviceID] = d.SlotID
 		for _, f := range s.deviceFeatures[d.SlotID] {
 			if f == "room_sync" {

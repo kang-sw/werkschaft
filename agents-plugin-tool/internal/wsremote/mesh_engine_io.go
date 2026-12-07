@@ -199,7 +199,7 @@ func (e *MeshEngine) frame(ctx context.Context, f meshFrame) error {
 			return nil
 		}
 		if f.Code == "not_member" {
-			if row.Kind == "mail" {
+			if isMeshMailKind(row.Kind) {
 				removed, err := e.store.MeshReceipt(row.PeerHostID, row.MailID, "delivered", "")
 				if err != nil {
 					return err
@@ -259,6 +259,8 @@ func (e *MeshEngine) applyInbound(ctx context.Context, f meshFrame) (bool, error
 		return false, e.roomAdmission(e.store.AdmitRoomEvent(ctx, f.SrcHost, *p.RoomEvent))
 	case "room_control":
 		return false, e.roomAdmission(e.store.AdmitRoomControl(f.SrcHost, *p.Control))
+	case "attach_mail":
+		return false, e.store.admitMeshAttachments(ctx, f.SrcHost, peer.label, *p.AttachMail)
 	case "mail":
 		m := p.Mail
 		_, err = e.store.AdmitMesh(ctx, MeshInbound{SrcHostID: f.SrcHost, SrcHostLabel: peer.label, MailID: m.MailID,
@@ -379,7 +381,7 @@ func (e *MeshEngine) drain() error {
 	}
 	for _, r := range rows {
 		if _, ok := e.peers[r.PeerHostID]; !ok {
-			if r.Kind == "mail" {
+			if isMeshMailKind(r.Kind) {
 				removed, err := e.store.MeshReceipt(r.PeerHostID, r.MailID, "delivered", "")
 				if err != nil {
 					return err
@@ -390,6 +392,9 @@ func (e *MeshEngine) drain() error {
 			} else if err = e.store.MeshAccepted(r.Seq); err != nil {
 				return err
 			}
+			continue
+		}
+		if e.roomAttachmentBlocked(r) {
 			continue
 		}
 		// Sequence identifies immutable payload rows across reconnect/restart.
@@ -407,10 +412,7 @@ func (e *MeshEngine) drain() error {
 	return nil
 }
 func (e *MeshEngine) sendSnapshot(host string) error {
-	features := []string{}
-	if e.enabled {
-		features = []string{"daemon_room_fanout"}
-	}
+	features := e.attachmentHostFeatures()
 	if err := e.sendPayload(host, MeshPayload{Kind: "host_capabilities", Features: features}); err != nil {
 		return err
 	}

@@ -89,6 +89,7 @@ func (s *Store) SetRoomContext(c RoomContext) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rooms.context = c
+	s.roomTransferRelease = s.releaseRoomTransferLocked
 }
 
 func (s *Store) restoreRooms() error {

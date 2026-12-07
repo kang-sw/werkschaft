@@ -345,6 +345,7 @@ func (e *MeshEngine) run(ctx context.Context) {
 			e.publishStatus()
 			c.done <- err
 		case <-e.wake:
+			e.refreshAttachmentCapabilities()
 		case <-outbox:
 		case r := <-e.reads:
 			if r.connection != e.ws {

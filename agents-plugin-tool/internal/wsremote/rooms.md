@@ -101,6 +101,10 @@ type RoomControl struct {
 // Control *RoomControl `json:"control,omitempty"`.
 ```
 
+Attachment-bearing `room_event` also has the paired `attachments` and
+`attachment_recipients` members described in `attachments.md`; plain events
+retain the eight-member contract above.
+
 - `room_event.hop` ≥ 1; `text` valid UTF-8; `from_label` 1..128 bytes;
   `manifest.conv_id` == `conv_id`; `room_control.manifest.conv_id` == `conv_id`.
 - A sealed room payload that would not fit `MeshSealedPayloadFits` is refused
@@ -306,10 +310,11 @@ handle without a daemon manifest is refused (`peer_unavailable`,
 
 1. The sender must be a member (this host, `session`) of the manifest, else
    `peer_unavailable` / `this session is not a member of the daemon-driven room`.
-2. Attachment guard (`(2563)`): content containing `<ws:attach` with any
-   non-muted recipient on another host → `invalid_request` /
-   `attachments are not yet supported in daemon-driven group rooms with members on other servers`.
-   Nothing is written.
+2. Attachment sends use the approval and carriage path in
+   `attachments.md` (`Group rooms`): one held message binds all remote
+   recipients, then release re-evaluates the current forwarding gates.
+   Raw tagged remote replies without the attachment-aware send seam are
+   refused before any write (`attachment_unavailable`).
 3. `origin_event_id = NewMeshMailID()`; gating in order: `paused`
    (manifest) or mesh paused → `paused`; `LocalAllowed(session)` fails for a
    room with remote recipients → remote recipients skipped,

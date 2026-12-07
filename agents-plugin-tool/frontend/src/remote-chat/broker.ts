@@ -1,3 +1,6 @@
+import { AttachmentUploads } from "./attachments-transfer.ts";
+import { BrokerMessages } from "./broker-messages.ts";
+import { TransferApprovals } from "./transfer-approvals.ts";
 import { sendPushPrefs } from "./push-prefs.ts";
 import { BrokerRoomWrites } from "./broker-room-writes.ts";
 import { prepareConversationMembers } from "./broker-members.ts";
@@ -10,7 +13,7 @@ import { RoomSync } from "./room-sync.ts";
 import type { RoomFanoutEligibility } from "./room-sync.ts";
 import { mergeTurnStatusContact } from "./broker-turn.ts";
 import { claimForwardWave } from "./forwarding-claim.ts";
-import { forwardDeliveryId, messageEnvelope, retryForwardDeliveries, sanitizeAttribution } from "./forwarding.ts";
+import { retryForwardDeliveries } from "./forwarding.ts";
 import { validHostColor } from "./host-colors.ts";
 import type { HostColors } from "./host-colors.ts";
 import { parseMeshNotice } from "./mesh-notice.ts";
@@ -18,7 +21,7 @@ import type { MeshNotice } from "./mesh-notice.ts";
 import { contactKey } from "./storage.ts";
 import type { RemoteChatStore } from "./storage.ts";
 import type {
-  ChatMessage, ContactSession, ConversationRecord, DragPayload, FanoutMode, HostRecord, MemberReceipt, MemberRef,
+  AttachmentDescriptor, ChatMessage, ContactSession, ConversationRecord, DragPayload, FanoutMode, HostRecord, MemberRef,
   MessageEnvelope, ReceiptEnvelope, SessionDirectoryEntry, VapidKeyRecord,
 } from "./types.ts";
 
@@ -76,9 +79,12 @@ function sameMember(a: MemberRef, b: MemberRef): boolean {
 }
 
 export class RemoteChatBroker {
+  readonly attachments: AttachmentUploads;
+  readonly approvals: TransferApprovals;
   readonly store: RemoteChatStore;
   readonly ready: Promise<void>;
   readonly accounts: AccountService;
+  private messages: BrokerMessages;
   private roomSync: RoomSync;
   private roomWrites: BrokerRoomWrites;
   private clock: BrokerClock;
@@ -121,6 +127,17 @@ export class RemoteChatBroker {
       clock: this.clock, schedule: (fn, ms) => this.timer(fn, ms), onPending: () => this.scheduleRetry(),
     });
     this.roomWrites = new BrokerRoomWrites(this.store, this.roomSync, () => this.stamp(), room => this.publishRoom(room), () => this.scheduleRetry());
+    this.attachments = new AttachmentUploads({ host: id => !this.directoryHosts.has(id) || this.adapters.get(id)?.isLocal ? undefined : this.hosts.get(id), conversation: id => this.getConversation(id),
+      send: (id, text, descriptors) => this.sendHumanMessage(id, text, descriptors) });
+    this.approvals = new TransferApprovals({ store: this.store, now: () => this.clock.now(),
+      send: async (id, envelope) => { const adapter = this.adapters.get(id); if (!adapter || adapter.isLocal) throw new Error("Host unavailable"); await adapter.send(envelope); } });
+    this.messages = new BrokerMessages({
+      store: this.store, maxHops: this.maxHops, room: id => this.room(id), activeMembers: room => this.activeMembers(room),
+      canUpload: room => this.attachments.canUpload(room), stamp: () => this.stamp(), newId: () => this.newId(),
+      publishRoom: room => this.publishRoom(room), message: message => this.emit({ type: "message", message }),
+      host: id => this.hosts.get(id), contact: member => this.contact(member), adapter: id => this.adapters.get(id),
+      scheduleWave: async room => { if (this.waves.has(room.conv_id)) await this.scheduleWave(room); },
+    });
     this.ready = this.restore(true);
   }
 
@@ -211,6 +228,7 @@ export class RemoteChatBroker {
 
   close(): void {
     this.closed = true;
+    this.approvals.destroy();
     this.roomSync.close();
     for (const wave of this.waves.values()) this.clearWaveTimers(wave);
     this.waves.clear();
@@ -370,10 +388,18 @@ export class RemoteChatBroker {
   }
 
   private async receiveEvent(hostId: string, event: AdapterEvent): Promise<void> {
+    if (event.type === "transfer_approval_request" || event.type === "transfer_approval_status") { await this.approvals.receive(hostId, event); return; }
     if (event.type === "room_sync_manifest") { await this.roomSync.manifest(hostId, event); return; }
     if (event.type === "room_sync_event") { await this.roomSync.event(hostId, event); return; }
     if (event.type === "directory_snapshot" || event.type === "directory_delta") {
       const reconcile = this.roomSync.capability(hostId, event.daemon_room_fanout, event.type === "directory_snapshot");
+      if (event.type === "directory_snapshot" || event.attachments !== undefined) {
+        const host = this.hosts.get(hostId);
+        if (host) {
+          host.attachments = !host.is_local && event.attachments === true;
+          await this.store.putHost(host); this.emit({ type: "host", host });
+        }
+      }
       this.directoryHosts.add(hostId);
       const entries = event.type === "directory_snapshot" ? event.entries : event.upsert;
       const remove = event.type === "directory_snapshot"
@@ -395,6 +421,7 @@ export class RemoteChatBroker {
       return;
     }
     if (event.type === "state") {
+      if (event.state !== "connected") { const host = this.hosts.get(hostId); if (host) host.attachments = false; }
       if (!this.adapters.get(hostId)?.isLocal && event.state === "connected") this.flushingHosts.add(hostId);
       if (event.state !== "connected") { this.flushingHosts.delete(hostId); this.roomSync.disconnected(hostId); }
       this.emit({ type: "adapter", hostId, event });
@@ -468,6 +495,7 @@ export class RemoteChatBroker {
       event_id: event.event_id, conv_id: event.conv_id, role: event.type === "reply" ? "agent" : "system", text: event.text,
       host_id: hostId, session_reply_id: event.session_reply_id, ts: event.ts, updated_at: event.ts, receipts: [],
       fromFlush: event.type === "reply" ? event.fromFlush : undefined,
+      ...(event.type === "reply" && event.attachments ? { attachments: structuredClone(event.attachments) } : {}),
     };
     if (event.type === "reply" && room.fanout_mode !== "daemon" && room.conv_kind === "group" && !event.fromFlush) {
       room.forward_pending_event_ids = [...new Set([...(room.forward_pending_event_ids ?? []), event.event_id])];
@@ -486,26 +514,7 @@ export class RemoteChatBroker {
   }
 
   private async receiveReceipt(hostId: string, event: ReceiptEnvelope): Promise<void> {
-    const message = await this.store.getMessage(event.orig_event_id);
-    if (!message || message.conv_id !== event.conv_id) { await this.store.markSeen(event.event_id); return; }
-    const index = message.receipts.findIndex((r) => r.host_id === hostId && r.session_reply_id === event.session_reply_id);
-    const prior = message.receipts[index];
-    if (!prior) { await this.store.markSeen(event.event_id); return; }
-    const terminal = prior.status === "consumed_by_cli" || prior.status === "rejected";
-    const receipt: MemberReceipt = terminal ? prior : { ...prior, status: event.status, reason: event.reason, updated_at: event.ts };
-    message.receipts[index] = receipt;
-    message.updated_at = this.stamp();
-    // Wave receipts also update the original visible replies, excluding self-fanout.
-    for (const id of message.forwarded_event_ids ?? []) {
-      const source = await this.store.getMessage(id);
-      if (!source || (source.host_id === hostId && source.session_reply_id === event.session_reply_id)) continue;
-      const i = source.receipts.findIndex((r) => sameMember(r, receipt));
-      if (i < 0) source.receipts.push(receipt); else source.receipts[i] = receipt;
-      source.updated_at = this.stamp();
-      await this.store.putMessage(source);
-      this.emit({ type: "message", message: source });
-    }
-    if (await this.store.commitEvent(event.event_id, { message, completed_forward_ids: [forwardDeliveryId(event.orig_event_id, { host_id: hostId, session_reply_id: event.session_reply_id })] })) this.emit({ type: "message", message });
+    if (!await this.messages.receiveReceipt(hostId, event)) return;
     if (!(await this.store.listForwardDeliveries()).length && !(await this.roomSync.hasPending()) && this.retryTimer !== undefined) { this.clock.clearTimeout(this.retryTimer); this.retryTimer = undefined; }
   }
 
@@ -532,47 +541,11 @@ export class RemoteChatBroker {
     return structuredClone(room);
   }
 
-  sendHumanMessage(convId: string, text: string): Promise<ChatMessage> {
-    return this.enqueue(async () => {
-      const room = this.room(convId);
-      const recipients = this.activeMembers(room);
-      if (recipients.length === 0) throw new Error("Conversation is read-only");
-      room.hop_count = 0;
-      if (room.fanout_mode !== "daemon") room.hop_budget = this.maxHops;
-      room.hop_paused = false;
-      const ts = this.stamp();
-      const message: ChatMessage = { event_id: this.newId(), conv_id: convId, role: "human", text, ts, updated_at: ts,
-        receipts: recipients.map((m) => ({ ...m, status: "queued", updated_at: ts })) };
-      room.updated_at = ts;
-      await this.store.commitEvent(message.event_id, { message, conversation: room, reset_hops: true });
-      Object.assign(room, await this.store.getConversation(convId));
-      this.publishRoom(room);
-      this.emit({ type: "message", message });
-      for (const member of recipients) await this.sendTo(room, member, message, text, "Human");
-      if (this.waves.has(convId)) await this.scheduleWave(room);
-      return message;
-    });
+  sendHumanMessage(convId: string, text: string, attachments?: AttachmentDescriptor[]): Promise<ChatMessage> {
+    return this.enqueue(() => this.messages.sendHumanMessage(convId, text, attachments));
   }
 
-  private memberLabel(member: MemberRef): string {
-    const host = this.hosts.get(member.host_id)?.host_name ?? member.host_id;
-    return `${sanitizeAttribution(host)}/${sanitizeAttribution(this.contact(member)?.session_label ?? member.session_reply_id)}`;
-  }
-
-  private async sendTo(room: ConversationRecord, member: MemberRef, message: ChatMessage, text: string, sender: string): Promise<void> {
-    const envelope = messageEnvelope(room, member, message, text, sender, m => this.memberLabel(m));
-    try {
-      const adapter = this.adapters.get(member.host_id);
-      if (!adapter) throw new Error("Host unavailable");
-      await adapter.send(envelope);
-    } catch (error) {
-      if (error instanceof Error && error.message === "Host is disconnected") this.adapters.get(member.host_id)?.reconnectNow?.();
-      const receipt = message.receipts.find((r) => sameMember(r, member));
-      if (receipt) { receipt.status = "rejected"; receipt.reason = "transport_unavailable"; receipt.updated_at = this.stamp(); }
-      await this.store.putMessage(message);
-      this.emit({ type: "message", message });
-    }
-  }
+  private memberLabel(member: MemberRef): string { return this.messages.memberLabel(member); }
 
   private async bufferWave(room: ConversationRecord, eventIds: string[]): Promise<void> {
     if (this.closed || room.fanout_mode === "daemon") return;

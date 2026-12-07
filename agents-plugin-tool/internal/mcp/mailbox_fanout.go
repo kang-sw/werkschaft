@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsremote"
 )
 
 // mailbox_fanout.go is mailbox.send's explicit multi-recipient path: an
@@ -160,11 +161,13 @@ func composeMailboxFanOutBody(content, marker string, topLevelLead bool, harness
 
 // mailboxFanOutResult is one recipient's outcome in the sender's receipt.
 type mailboxFanOutResult struct {
-	Address    string `json:"address"`
-	Role       string `json:"role"`
-	Stamp      string `json:"stamp,omitempty"`
-	StampValue string `json:"stamp_value,omitempty"`
-	Error      string `json:"error,omitempty"`
+	TransferID     string `json:"transfer_id,omitempty"`
+	TransferStatus string `json:"transfer_status,omitempty"`
+	Address        string `json:"address"`
+	Role           string `json:"role"`
+	Stamp          string `json:"stamp,omitempty"`
+	StampValue     string `json:"stamp_value,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 // resolveMailboxFanOutPaths resolves each named recipient's store path once,
@@ -214,7 +217,7 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 		}
 		wake = wake || !d.held
 		label, value := d.stamp()
-		delivered = append(delivered, mailboxFanOutResult{Address: r.address, Role: r.role, Stamp: label, StampValue: value})
+		delivered = append(delivered, mailboxFanOutResult{TransferID: d.transfer.TransferID, TransferStatus: d.transfer.TransferStatus, Address: r.address, Role: r.role, Stamp: label, StampValue: value})
 		history = append(history, d.history...)
 		historyNames = append(historyNames, d.historyNames...)
 	}
@@ -250,6 +253,7 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 func writeMailboxFanOutResults(b *strings.Builder, delivered, failed []mailboxFanOutResult) {
 	for _, r := range delivered {
 		fmt.Fprintf(b, "delivered %s [%s] %s: %s\n", r.Address, r.Role, r.Stamp, r.StampValue)
+		b.WriteString(mailboxTransferText(wsremote.AttachSendResult{TransferID: r.TransferID, TransferStatus: r.TransferStatus}))
 	}
 	for _, r := range failed {
 		fmt.Fprintf(b, "failed %s [%s]: %s\n", r.Address, r.Role, r.Error)

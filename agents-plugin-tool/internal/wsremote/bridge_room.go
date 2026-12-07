@@ -224,7 +224,12 @@ func (b *Bridge) drainRoomSync() {
 			if retry := b.roomSync.retries[row.Seq]; b.opts.Now().Before(retry.next) {
 				continue
 			}
-			if err := b.sendEncrypted(d, NormalizeWireEnvelopeID(row.EventID), row.PayloadJSON); err != nil {
+			payload, err := b.roomAttachmentPayload(row)
+			if err != nil {
+				b.retryRoomSync(row.Seq)
+				continue
+			}
+			if err := b.sendEncrypted(d, NormalizeWireEnvelopeID(row.EventID), payload); err != nil {
 				b.retryRoomSync(row.Seq)
 				continue
 			}
@@ -253,7 +258,11 @@ func (b *Bridge) roomSyncOwner(d PairedDevice, row RoomSyncRow) bool {
 	if d.SlotID != row.SlotID || row.Binding != b.opts.Store.meshBinding() {
 		return false
 	}
-	for _, owner := range b.RoomOwnerSlots() {
+	owners := b.RoomOwnerSlots()
+	if row.Kind == "transfer_approval_request" || row.Kind == "transfer_approval_status" {
+		owners = b.AttachOwnerSlots()
+	}
+	for _, owner := range owners {
 		if owner.DeviceID == d.DeviceID && owner.SlotID == d.SlotID {
 			return true
 		}
@@ -262,15 +271,22 @@ func (b *Bridge) roomSyncOwner(d PairedDevice, row RoomSyncRow) bool {
 }
 
 func (b *Bridge) queueRoomPush(d PairedDevice, row RoomSyncRow) {
-	if b.isOnline(d.SlotID) || d.Push == nil || b.roomSync.pushed[row.Seq] || row.Kind != "room_sync_event" {
+	if b.isOnline(d.SlotID) || d.Push == nil || b.roomSync.pushed[row.Seq] {
 		return
 	}
 	var env RoomSyncEventEnvelope
-	if json.Unmarshal(row.PayloadJSON, &env) != nil || env.Role != "agent" {
+	approval := row.Kind == "transfer_approval_request" || row.Kind == "transfer_approval_status"
+	if !approval && (row.Kind != "room_sync_event" || json.Unmarshal(row.PayloadJSON, &env) != nil || env.Role != "agent") {
 		return
 	}
 	// Share the existing push worker/subscription lifecycle, but never its
 	// seq-indexed dedupe map: browser and room outbox sequences can collide.
 	b.roomSync.pushed[row.Seq] = true
-	b.enqueueWebPush(d, row.Seq, b.roomPushRequest(row, env))
+	req := webPushRequest{Kind: WebPushKindRemoteActivity, ConvID: row.ConvID, TS: row.CreatedAt}
+	if !approval {
+		req = b.roomPushRequest(row, env)
+	} else if row.Kind == "transfer_approval_request" {
+		req = b.approvalPushRequest(row)
+	}
+	b.enqueueWebPush(d, row.Seq, req)
 }

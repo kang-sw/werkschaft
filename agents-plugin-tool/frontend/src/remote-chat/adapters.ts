@@ -1,3 +1,5 @@
+import { parseOptionalAttachments } from "./attachments-model.ts";
+import { attachmentWirePayload, validateTransferEnvelope } from "./adapters-attachments.ts";
 import { parseHostJSON, roomTrafficWireSeed, validateRoomHostEnvelope } from "./room-wire.ts";
 import {
   decodeBase64URL, deriveDirectionalKeys, encodeBase64URL,
@@ -71,9 +73,8 @@ export interface AdapterOptions {
   retryInitialMs?: number;
   retryMaxMs?: number;
 }
-const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
-const hostTypes = new Set(["directory_snapshot", "directory_delta", "reply", "receipt", "turn_status", "system_notice", "room_sync_manifest", "room_sync_event"]);
+const hostTypes = new Set(["directory_snapshot", "directory_delta", "reply", "receipt", "turn_status", "system_notice", "room_sync_manifest", "room_sync_event", "transfer_approval_request", "transfer_approval_status"]);
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid remote frame");
@@ -122,6 +123,13 @@ function hostEnvelope(value: unknown): HostEnvelope {
   if (frame.v !== 1 || typeof frame.type !== "string" || !hostTypes.has(frame.type) || typeof frame.ts !== "string") {
     throw new Error("Invalid host envelope");
   }
+  if (frame.type === "transfer_approval_request" || frame.type === "transfer_approval_status") {
+    validateTransferEnvelope(frame);
+    return frame as unknown as HostEnvelope;
+  }
+  if (frame.type === "reply" || frame.type === "room_sync_event") parseOptionalAttachments(frame);
+  if ((frame.type === "directory_snapshot" || frame.type === "directory_delta")
+    && frame.attachments !== undefined && typeof frame.attachments !== "boolean") throw new Error("Invalid attachment capability");
   if (frame.type === "room_sync_manifest" || frame.type === "room_sync_event") {
     validateRoomHostEnvelope(frame);
     return frame as unknown as HostEnvelope;
@@ -479,7 +487,7 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
   }
   protected override onOpen(socket: AdapterSocket): void {
     this.flushing.add(socket);
-    void this.send({ v: 1, type: "device_capabilities", features: ["room_sync"] }).catch(() => {
+    void this.send({ v: 1, type: "device_capabilities", features: ["room_sync", "attachments"] }).catch(() => {
       if (this.socket === socket) this.reconnectNow();
     });
   }
@@ -499,7 +507,7 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         ? roomTrafficWireSeed(envelope)
         : crypto.randomUUID();
     const id = await normalizeWireEnvelopeId(seed);
-    const ciphertext = sealEnvelope(keys.d2h, this.hostId, c.slot, "d2h", id, encoder.encode(JSON.stringify(envelope)));
+    const ciphertext = sealEnvelope(keys.d2h, this.hostId, c.slot, "d2h", id, attachmentWirePayload(envelope));
     this.write({ type: "send", envelope_id: id, ciphertext }, socket);
   }
   async ack(_convId: string, seq: number): Promise<void> {
@@ -523,7 +531,9 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         const envelope = hostEnvelope(parseHostJSON(decoder.decode(bytes)));
         await this.emit({ ...envelope, fromFlush: this.flushing.has(socket), relaySeq: seq });
         const moved = movedHost(this.host, envelope);
-        const next = { ...(moved ?? this.host), last_seq: moved ? 0 : seq, updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };
+        const capability = envelope.type === "directory_snapshot" ? { attachments: envelope.attachments ?? false }
+          : envelope.type === "directory_delta" && envelope.attachments !== undefined ? { attachments: envelope.attachments } : {};
+        const next = { ...(moved ?? this.host), ...capability, last_seq: moved ? 0 : seq, updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };
         await this.remoteOptions.persistHost?.(next);
         this.host = next;
         if (moved) {

@@ -45,9 +45,10 @@ func (r *remoteBridge) open(dir string, d *wsdashboard.Daemon, mail *remoteMailb
 	}
 	bridge, err := wsremote.NewBridge(wsremote.BridgeOptions{
 		Store: store, Mailbox: mb, Directory: d.RemoteSessionDirectory(mail.classify),
-		MeshNotice: mail.PostMeshNotice,
-		CFDeploy:   wsremote.CFDeployOptions{WorkDir: filepath.Join(dir, "cf-remote-relay")},
-		Logf:       func(format string, args ...any) { fmt.Fprintf(r.log, format+"\n", args...) },
+		MeshNotice:   mail.PostMeshNotice,
+		SessionInbox: remoteSessionInbox(dir, d),
+		CFDeploy:     wsremote.CFDeployOptions{WorkDir: filepath.Join(dir, "cf-remote-relay")},
+		Logf:         func(format string, args ...any) { fmt.Fprintf(r.log, format+"\n", args...) },
 	})
 	if err != nil {
 		return errors.Join(err, store.Close())

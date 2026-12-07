@@ -97,8 +97,10 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
     mounted = mountRemoteChat(element, { ...config, initialPairPayload, broker, localAdapter: local, pushController }, mode);
     const view = mounted;
     const query = new URL(element.ownerDocument.location.href).searchParams;
+    const approvalsRequested = mode === "mobile" && query.get("approvals") === "1";
+    if (approvalsRequested) view.openApprovals();
     let pendingConv = mode === "mobile" ? query.get("conv") || undefined : undefined;
-    let focusRequested = !!pendingConv || query.get("focus") === "latest";
+    let focusRequested = !!pendingConv || query.get("focus") === "latest" || approvalsRequested;
     function focus() {
       if (!focusRequested || !broker.listConversations().length) return;
       const convId = pendingConv;
@@ -123,6 +125,7 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
       reconnect();
       pendingConv = typeof event.data.conv_id === "string" && event.data.conv_id.length ? event.data.conv_id : undefined;
       focusRequested = true; focus();
+      if (event.data.approvals === true) view.openApprovals();
     };
     cleanups.push(watchConnectionRecovery(element.ownerDocument, win, reconnect));
     serviceWorker?.addEventListener("message", onMessage);

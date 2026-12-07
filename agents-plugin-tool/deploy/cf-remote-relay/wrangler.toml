@@ -19,5 +19,12 @@ class_name = "AccountDirectoryDO"
 tag = "v2"
 new_sqlite_classes = ["AccountDirectoryDO"]
 
+# Optional encrypted attachments: first create the bucket and its 7-day
+# lifecycle rule as documented in README.md, then uncomment this binding.
+# Wrangler deployment fails if the named bucket does not exist.
+# [[r2_buckets]]
+# binding = "BLOBS_R2"
+# bucket_name = "ws-remote-blobs"
+
 [observability]
 enabled = false

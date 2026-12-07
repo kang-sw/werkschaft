@@ -3,6 +3,8 @@ import type { HostColors } from "./host-colors.ts";
 import type { ConversationView, RemoteChatBroker } from "./broker.ts";
 import type { ChatMessage, ContactSession, ConversationRecord, HostRecord, MemberRef, RemoteLayoutMode, RemoteHostCapabilities } from "./types.ts";
 import { createActivityBadges, sumActivityCounts } from "./ui-activity.ts";
+import type { AttachmentCards } from "./ui-attachments.ts";
+import type { ChatAttachmentHooks } from "./ui-attachments-mount.ts";
 import type { ActivityCounts } from "./ui-activity.ts";
 import { setConversationPushMuted } from "./push-prefs.ts";
 import { icon, iconButton } from "./ui-icons.ts";
@@ -41,7 +43,7 @@ export function receiptText(message: ChatMessage, contacts: ContactSession[], t:
 }
 
 /** Both bulk hydration and single receipt changes use this same keyed patch path. */
-export function createTimeline(doc: Document, t: Translate) {
+export function createTimeline(doc: Document, t: Translate, cards?: AttachmentCards) {
   const element = el(doc, "div", "rc-messages");
   element.setAttribute("role", "log"); element.setAttribute("aria-live", "polite");
   let frame: number | undefined;
@@ -82,10 +84,12 @@ export function createTimeline(doc: Document, t: Translate) {
         else if (row.dataset.markdown !== message.text) {
           row.textContent = ""; row.append(markdown(doc, message.text)); row.dataset.markdown = message.text;
         }
+        cards?.render(row, message);
         if (status) { const badge = el(doc, "span", "rc-msg-badge", status); badges.set(row, badge); row.append(badge); }
         row.dataset.receipt = receipt;
         row.setAttribute("aria-label", `${row.dataset.meta}\n${row.textContent}\n${receipt}`);
       });
+      cards?.sweep(element);
       if (stick) scrollToBottom();
     },
   };
@@ -140,6 +144,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   pair?(): void; addressbook?(): void; serve?(): void; options?(id: string): void;
   dismissGap?(): void; syncGap?(): void;
   capabilities?: Pick<RemoteHostCapabilities, "serve" | "railDragDrop">;
+  attachments?: ChatAttachmentHooks;
 }) {
   const element = el(doc, "section", "rc-chat-col"); element.setAttribute("aria-label", t("채팅"));
   const header = el(doc, "header", "rc-chat-header"); const titleBox = el(doc, "div", "rc-chat-heading");
@@ -186,7 +191,8 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const loop = el(doc, "div", "rc-loop-banner");
   loop.append(el(doc, "span", "rc-loop-title", t("연속 응답 일시정지")), button(doc, t("+4 hops 계속"), () => { if (current) actions.run(() => broker.continueHops(current!.conv_id)); }),
     button(doc, t("음소거"), () => { if (current) actions.run(() => broker.setMuted(current!.conv_id, true)); }));
-  const timeline = createTimeline(doc, t);
+  const timeline = createTimeline(doc, t, actions.attachments?.cards);
+  const files = actions.attachments?.composer;
   const working = el(doc, "div", "rc-working", "Working");
   working.hidden = true; working.setAttribute("role", "status"); working.setAttribute("aria-live", "polite");
   const dots = el(doc, "span", "rc-working-dots", "•••"); dots.setAttribute("aria-hidden", "true"); working.append(dots);
@@ -196,12 +202,14 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const send = iconButton(doc, "send", t("전송"), () => submit(), "rc-send-btn");
   let sending = false;
   function submit() {
-    if (!current || current.read_only || !input.value.trim() || sending) return;
+    const attaching = !!current && !!files?.count(current.conv_id);
+    if (!current || current.read_only || (!input.value.trim() && !attaching) || sending) return;
     const id = current.conv_id; const text = input.value;
     sending = true; send.disabled = true;
     actions.run(async () => {
       try {
-        await broker.sendHumanMessage(id, text);
+        if (!attaching) await broker.sendHumanMessage(id, text);
+        else if (!await files!.send(id, text)) return;
         if (current?.conv_id === id) timeline.scrollToBottom();
         if (drafts.get(id) === text) drafts.delete(id);
         if (current?.conv_id === id && input.value === text) { input.value = ""; grow(); }
@@ -216,6 +224,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   input.addEventListener("input", () => { if (current) drafts.set(current.conv_id, input.value); grow(); });
   input.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); } });
   composer.addEventListener("submit", (event) => { event.preventDefault(); submit(); }); const well = el(doc, "div", "rc-composer-well"); well.append(input, send); composer.append(well);
+  if (files) { well.insertBefore(files.button, input); composer.insertBefore(files.tray, well); composer.insertBefore(files.picker, well); files.bind(element, input); }
   const empty = el(doc, "div", "rc-empty");
   const emptyCard = el(doc, "div", "rc-empty-card");
   const emblem = el(doc, "div", "rc-empty-emblem"); emblem.append(icon(doc, "chat"));
@@ -228,6 +237,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   if (actions.capabilities?.railDragDrop) emptyCard.append(el(doc, "p", "rc-empty-footnote", t("왼쪽 세션 레일에서 세션을 끌어와 대화를 열 수 있습니다.")));
   empty.append(emptyCard);
   element.append(header, gap, flush, loop, empty, timeline.element, working, composer);
+  if (actions.attachments?.banner) element.insertBefore(actions.attachments.banner, gap);
   const pillViews = new WeakMap<HTMLElement, { badge: HTMLElement; label: HTMLElement; spinner: HTMLElement; remove: HTMLButtonElement }>();
   return { element, input,
     destroy() { timeline.destroy(); },
@@ -237,7 +247,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     update(room: ConversationView | undefined, messages: ChatMessage[], data: ChatData) {
     if (current?.conv_id !== room?.conv_id) { if (current) drafts.set(current.conv_id, input.value); input.value = room ? drafts.get(room.conv_id) ?? "" : ""; grow(); }
     const stick = timeline.nearBottom();
-    current = room;
+    current = room; files?.update(room, !!room?.read_only);
     working.hidden = !room || !room.members.some((m) => memberContact(m, data.contacts)?.turn_state === "busy");
     if (!working.hidden && stick) timeline.scrollToBottom();
     header.hidden = !room; composer.hidden = !room; timeline.element.hidden = !room; empty.hidden = !!room;

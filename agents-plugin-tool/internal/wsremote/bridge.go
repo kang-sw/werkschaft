@@ -25,6 +25,7 @@ type WebPushDelivery interface {
 }
 
 type BridgeOptions struct {
+	SessionInbox  func(string) (string, bool)
 	Store         *BridgeStore
 	Mailbox       BridgeMailbox
 	Directory     SessionDirectoryProvider
@@ -104,6 +105,7 @@ type bridgePushResult struct {
 // Bridge owns transport lifecycle and serializes admission, revocation, cursors,
 // and outbox ACKs. Stores belong to the caller and outlive Close.
 type Bridge struct {
+	attachment                     bridgeAttachmentCapabilities
 	room                           bridgeRoomCapabilities
 	roomSync                       bridgeRoomSync
 	onRoomSyncGained               func(RoomOwnerSlot)
@@ -204,6 +206,7 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	b.initRoomCapabilities()
 	b.initMesh()
 	b.initRoomSync()
+	b.initAttachmentContext()
 	return b, nil
 }
 
@@ -238,6 +241,8 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.lastDirectory = b.ListSessions()
 	b.workers.Add(1)
 	go b.pushWorker()
+	b.startAttachmentJobs()
+	b.startTransfers()
 	go b.run()
 	b.workers.Add(1)
 	go func() { defer b.workers.Done(); b.account.Run(b.ctx) }()
@@ -270,6 +275,7 @@ func (b *Bridge) Close() error {
 	} else {
 		err = errors.Join(err, b.local.Close())
 	}
+	b.clearAttachmentRelay()
 	return err
 }
 
@@ -303,6 +309,7 @@ func (b *Bridge) call(ctx context.Context, fn func() error) error {
 }
 
 func (b *Bridge) resetRemote(c ServeConfig) error {
+	b.clearAttachmentRelay()
 	var remote RemoteTransport
 	var relay *RelayHTTPClient
 	var err error
@@ -346,6 +353,7 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 		b.pairing.account = b.account
 	}
 	b.mu.Unlock()
+	b.resetAttachmentRelay(c)
 	return b.resetLegacyRemote()
 }
 
@@ -425,6 +433,7 @@ func (b *Bridge) run() {
 			b.completePush(result)
 		case <-ticker.C:
 			b.expireFlights()
+			b.wakeTransfers()
 			if b.recoverPairs {
 				b.recoverPairing()
 			}
@@ -539,11 +548,12 @@ func (b *Bridge) SetSessionBinding(replyID string, mode BindingMode) (SessionDir
 }
 
 func (b *Bridge) InitialLocalSnapshot() ([]byte, error) {
-	return json.Marshal(DirectorySnapshotEnvelope{1, "directory_snapshot", b.ListSessions(), stamp(b.opts.Now())})
+	return b.attachmentSnapshot(b.ListSessions(), true)
 }
 
 func (b *Bridge) publishDirectory() {
 	b.publishRoomCapability()
+	b.publishAttachmentCapability()
 	entries := b.ListSessions()
 	b.publishDelta(b.lastDirectory, entries, false)
 	b.publishDelta(FilterRemoteSessions(b.lastDirectory), FilterRemoteSessions(entries), true)
@@ -634,6 +644,8 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 	b.roomSyncEvent(ev)
 	switch ev.Kind {
 	case TransportEventConnected:
+		c := b.opts.Store.ServeConfig()
+		b.refreshAttachmentHealth(b.ctx, c.RelayURL, c.HostToken)
 		b.flights = map[string]bridgeFlight{}
 		b.mu.Lock()
 		b.online = map[string]bool{}
@@ -653,7 +665,7 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 			b.online[ev.SlotID] = true
 			b.mu.Unlock()
 			entries := FilterRemoteSessions(b.ListSessions())
-			raw, _ := json.Marshal(RoomDirectorySnapshotEnvelope{DirectorySnapshotEnvelope{1, "directory_snapshot", entries, stamp(b.opts.Now())}, b.daemonRoomFanout()})
+			raw, _ := b.attachmentSnapshot(entries, false)
 			_ = b.sendEphemeral(d, raw)
 		}
 	case TransportEventDeviceOffline:
@@ -817,6 +829,8 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 		return true
 	}
 	switch header.Type {
+	case "transfer_approval_decision":
+		return b.admitTransferDecision(d.SlotID, raw)
 	case "push_prefs_upsert":
 		return b.admitPushPrefs(d, raw)
 	case "device_capabilities":
@@ -827,6 +841,9 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 		var m MessageEnvelope
 		if json.Unmarshal(raw, &m) != nil {
 			return true
+		}
+		if len(m.Attachments) > 0 {
+			return b.admitDeviceAttachments(d, m)
 		}
 		_, err = b.opts.Mailbox.AdmitInbound(b.ctx, inboundMessage(m, d.DeviceID, false))
 		if err != nil {
@@ -987,7 +1004,7 @@ func encodeOutbox(row OutboxRow, local bool) ([]byte, error) {
 	ts := stamp(bridgeNonzeroTime(row.CreatedAt, time.Time{}))
 	switch row.Kind {
 	case "reply":
-		return json.Marshal(ReplyEnvelope{1, "reply", row.EventID, conv, row.Handle, p.SessionReplyID, p.Content, ts, seq})
+		return encodeAttachmentReply(row, local, conv, p.SessionReplyID, p.Content, ts, seq)
 	case "receipt":
 		return json.Marshal(ReceiptEnvelope{1, "receipt", row.EventID, p.EventID, conv, p.SessionReplyID, p.Status, p.Reason, ts, seq})
 	case "turn_status":
@@ -1142,7 +1159,9 @@ func (b *Bridge) UpdateServeConfig(ctx context.Context, u ServeConfigUpdate) (Se
 	return b.ServeStatus(), err
 }
 func (b *Bridge) CheckServeHealth(ctx context.Context, relayURL, hostToken string) (TransportHealth, error) {
-	return CheckRelayHealth(ctx, b.opts.HTTPClient, relayURL, b.opts.Store.HostIdentity().HostID, hostToken)
+	health, err := CheckRelayHealth(ctx, b.opts.HTTPClient, relayURL, b.opts.Store.HostIdentity().HostID, hostToken)
+	b.refreshAttachmentHealth(ctx, relayURL, hostToken)
+	return health, err
 }
 func (b *Bridge) StartCFDeploy(accountID string) (CFDeployStatus, error) {
 	if err := accountCredentialGuard(b.opts.Store.accountState().State); err != nil {

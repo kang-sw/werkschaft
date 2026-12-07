@@ -106,6 +106,67 @@ with 1001. Exactly 90 seconds stays live. The last device leaving deletes the
 alarm. Hibernation recovers identities from socket attachments and rate
 buckets, slots, pairing, envelopes and sequence watermarks from SQLite.
 
+## Blobs
+
+Encrypted attachments use an optional private R2 bucket. To enable them, create
+the bucket and add a lifecycle rule, then uncomment the BLOBS_R2 binding in
+wrangler.toml (use the same bucket name):
+
+```sh
+npx wrangler r2 bucket create ws-remote-blobs
+npx wrangler r2 bucket lifecycle add ws-remote-blobs attachments-seven-days --expire-days 7
+```
+
+These are operator setup commands; local verification makes no Cloudflare
+changes. Keep the binding commented until the bucket exists: Wrangler rejects
+deployment when a configured bucket is missing. Keep the bucket private and
+dedicated to this relay account. See the
+[Wrangler lifecycle reference](https://developers.cloudflare.com/r2/reference/wrangler-commands/#r2-bucket-lifecycle-add).
+
+Health always includes blobs: false when BLOBS_R2 is absent, and blob requests
+return 501 blobs_unavailable. When bound, health includes blobs: true and
+max_blob_bytes: 26220800. Existing health fields and chat routes keep their
+meaning (T0). Clients should enable attachments only when blobs is true.
+
+| Method | Route | Behavior |
+|---|---|---|
+| PUT | /v1/blobs/{blob_id} | Stream ciphertext into a new object; 201 with status, blob_id and size |
+| GET | /v1/blobs/{blob_id} | Stream ciphertext; missing or older than 7 days returns 404 not_found |
+| OPTIONS | /v1/blobs/{blob_id} | Unauthenticated CORS preflight; 204 |
+
+blob_id is exactly 32 lowercase hexadecimal characters (128 random bits).
+Both PUT and GET require Authorization: Bearer <token> and X-WS-Host: <host_id>.
+Without X-WS-Slot, the token is that host's account credential or the legacy
+HOST_TOKEN. With X-WS-Slot: <slot_id>, it is the device token registered in that
+host's slot; unknown or revoked slots return 401, as do bad or missing
+credentials. Account host tokens cannot authenticate another host. A deployment
+holds one account: any authenticated principal may download any blob there,
+including an object uploaded by another host or slot.
+
+Blob responses include Access-Control-Allow-Origin: *; preflights allow
+GET, PUT, OPTIONS and Authorization, Content-Type, X-WS-Host, X-WS-Slot.
+PUT requires Content-Length (411 if missing), from 16 through 26,220,800 bytes
+inclusive (400 invalid_body below 16 or on a streamed length mismatch;
+413 blob_too_large above the cap). This ciphertext cap is derived from
+25 MiB plaintext plus one 16-byte tag per 65,536-byte chunk (at least one
+chunk). Existing IDs return 409 blob_exists, including concurrent creates.
+GET sets Content-Type: application/octet-stream, Content-Length,
+Cache-Control: private, no-store and X-Content-Type-Options: nosniff.
+
+Per-principal buckets in the host DO are blob-put/<principal> (burst 32,
+refill 0.5/second) and blob-get/<principal> (burst 120, refill 2/second);
+exhaustion returns 429 rate_limited. They are independent of each other and
+the WebSocket chat buckets. Only credential checks and bucket updates enter
+the DO; the Worker streams blob bytes directly to/from R2 outside DO serial().
+
+This is zero-knowledge storage: senders encrypt before upload. R2 keys contain
+only blob IDs, and customMetadata contains only owner (principal ID) and
+uploaded_at (milliseconds). No plaintext filename, MIME type, content hash or
+encryption key is stored in headers or metadata. Upload Content-Type and other
+client metadata are ignored. The lifecycle rule removes objects after 7 days;
+GET also checks R2's upload time and lazily deletes objects older than 7 days,
+returning 404 even before the lifecycle sweep removes them.
+
 ## Account directory
 
 Account routes use canonical signed certificates and revocations, verified with
