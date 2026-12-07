@@ -8,6 +8,7 @@
   // stage-integration.test.ts pins all three copies together.
   const CHANNEL = "ws-companion-state-machine";
   const PREF = "ws.companion.stateMachine.builtin.";
+  const RECOVERY_DELAYS_MS = [1000, 4000];
   const BRAIN_PHASES = new Set(["working", "waiting_subagent", "bg_job", "idle"]);
   const BRAIN_COUNT_MAX = 9999;
 
@@ -433,10 +434,12 @@
     report(att.S, att.pack.id, "fallback", reason);
   }
 
-  function staticFallback(att, run, reason) {
+  function staticFallback(att, run, reason, recoverable) {
     if (!alive(att, run) || run.defaultFailed) return;
     run.defaultFailed = true;
+    run.defaultPermanentFailure = !recoverable;
     run.failureReason = reason;
+    const isFallbackTarget = !!run.fallback;
     const target = run.fallback || run;
     target.stopTicker?.();
     target.stopTicker = null;
@@ -445,6 +448,37 @@
     target.host = null;
     switchAuthority(att, "static");
     reportFallback(att, run, reason);
+    if (recoverable) {
+      scheduleRecovery(att, run, isFallbackTarget && !run.hostDisposed ? "fallback" : "primary");
+    }
+  }
+
+  function clearRecoveryTimer(att) {
+    if (!att || att.recoveryTimer === null || att.recoveryTimer === undefined) return;
+    clearTimeout(att.recoveryTimer);
+    att.recoveryTimer = null;
+  }
+
+  function scheduleRecovery(att, run, kind) {
+    if (!alive(att, run) || att.S.cancel?.signal?.aborted) return false;
+    if (att.recoveryTimer !== null) return false;
+    if (att.recoveryCount >= RECOVERY_DELAYS_MS.length) return false;
+    const delayMs = RECOVERY_DELAYS_MS[att.recoveryCount++];
+    att.recoveryTimer = setTimeout(() => {
+      att.recoveryTimer = null;
+      if (current !== att || att.S.cancel?.signal?.aborted) return;
+      if (kind === "fallback" && att.run === run && run.host && !run.hostDisposed) {
+        run.defaultFailed = false;
+        run.defaultPermanentFailure = false;
+        run.failureReason = "";
+        run.fallback = null;
+        fallbackSandbox(att, run, run.fallbackReason || "");
+        return;
+      }
+      stop(att);
+      start(att);
+    }, delayMs);
+    return true;
   }
 
   function releaseFallback(att, run) {
@@ -458,6 +492,7 @@
   }
 
   function stop(att) {
+    clearRecoveryTimer(att);
     const run = att.run;
     att.run = null;
     if (run) {
@@ -513,18 +548,26 @@
   }
 
   // One page request, shared by every attachment and fallback sandbox. The
-  // digest is the immutable revision; rejected requests stay cached too.
+  // digest is the immutable revision; rejected requests are evicted so recovery
+  // retries or later attachments can fetch again.
   let defaultScriptPromise = null;
   const defaultScripts = new Map();
   function fetchDefaultScript() {
-    if (!defaultScriptPromise) defaultScriptPromise = (async () => {
-      const response = await fetch("/api/companion/default-pack/state-machine", { credentials: "same-origin" });
-      if (!response.ok) throw new Error("the default conductor could not be fetched (HTTP " + response.status + ")");
-      const rev = response.headers.get("X-Companion-Script-Digest") || response.headers.get("ETag")?.replace(/^"|"$/g, "");
-      if (!rev) throw new Error("the default conductor has no revision");
-      if (!defaultScripts.has(rev)) defaultScripts.set(rev, { text: await response.text(), rev });
-      return defaultScripts.get(rev);
-    })();
+    if (!defaultScriptPromise) {
+      const pending = (async () => {
+        const response = await fetch("/api/companion/default-pack/state-machine", { credentials: "same-origin" });
+        if (!response.ok) throw new Error("the default conductor could not be fetched (HTTP " + response.status + ")");
+        const rev = response.headers.get("X-Companion-Script-Digest") || response.headers.get("ETag")?.replace(/^"|"$/g, "");
+        if (!rev) throw new Error("the default conductor has no revision");
+        if (!defaultScripts.has(rev)) defaultScripts.set(rev, { text: await response.text(), rev });
+        return defaultScripts.get(rev);
+      })();
+      const wrapped = pending.catch(error => {
+        if (defaultScriptPromise === wrapped) defaultScriptPromise = null;
+        throw error;
+      });
+      defaultScriptPromise = wrapped;
+    }
     return defaultScriptPromise;
   }
 
@@ -564,34 +607,44 @@
       reportFallback(att, run, run.failureReason);
       return;
     }
+    run.fallbackReason = reason;
     const target = run.fallback = { host: run.lib.createSandboxHost(), events: run.recent.splice(0), ready: false };
     switchAuthority(att, target.host);
     reportFallback(att, run, reason);
     target.host.onDiagnostic(d => {
-      if (alive(att, run) && run.fallback === target && target.ready && d.kind === "fallback") staticFallback(att, run, d.message);
+      if (alive(att, run) && run.fallback === target && target.ready && d.kind === "fallback") {
+        staticFallback(att, run, d.message, d.recoverable === true);
+      }
     });
     target.host.onMixerState(state => {
       if (!alive(att, run) || run.fallback !== target || run.defaultFailed) return;
-      if (state?.fallback) staticFallback(att, run, "the default conductor requested fallback");
+      if (state?.fallback) staticFallback(att, run, "the default conductor requested fallback", false);
       else applyMixer(att, state);
     });
     target.host.onSwapLaptop(epoch => {
       if (alive(att, run) && run.fallback === target) att.S.rig?.commitLaptopSwap?.(epoch);
     });
+    let script;
     try {
-      const script = await fetchDefaultScript();
-      if (!alive(att, run) || run.fallback !== target) return;
+      script = await fetchDefaultScript();
+    } catch (error) {
+      staticFallback(att, run, String(error?.message || error), true);
+      return;
+    }
+    if (!alive(att, run) || run.fallback !== target) return;
+    try {
       const result = await target.host.load({ packId: att.pack.id, etag: script.rev,
         scriptText: script.text, builtinScenarios: run.table, ctx: getCtx(att, run) });
       if (!alive(att, run) || run.fallback !== target) return;
       if (result.status !== "active" || target.host.contract() !== "update" || run.defaultFailed) {
-        staticFallback(att, run, result.reason || "the default conductor did not load");
+        const recoverable = result.status === "fallback" && result.recoverable === true;
+        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable);
         return;
       }
       target.ready = true;
       for (const event of target.events.splice(0)) target.host.queueEvent(event);
       startTicker(att, run, target);
-    } catch (error) { staticFallback(att, run, String(error?.message || error)); }
+    } catch (error) { staticFallback(att, run, String(error?.message || error), false); }
   }
 
   async function loadConductor(att, run, script, useDefault) {
@@ -603,9 +656,21 @@
       scriptText: script.text, builtinScenarios: run.table, ctx: getCtx(att, run) });
     if (!alive(att, run)) return;
     if (result.status !== "active" || primary.contract() !== "update") {
-      if (useDefault) staticFallback(att, run, result.reason || "the default conductor did not load");
-      else if (result.status === "active") await replaceWithDefault(att, run, "");
-      else await replaceWithDefault(att, run, result.reason || "the script did not load");
+      if (useDefault) {
+        const recoverable = result.status === "fallback" && result.recoverable === true;
+        staticFallback(att, run, result.reason || "the default conductor did not load", recoverable);
+      } else {
+        const recoverable = result.status === "fallback" && result.recoverable === true;
+        const why = result.status === "active" ? "" : (result.reason || "the script did not load");
+        if (!recoverable || att.recoveryCount >= RECOVERY_DELAYS_MS.length) {
+          att.packFailed = true;
+          att.packReason = why;
+        }
+        await replaceWithDefault(att, run, why);
+        if (recoverable && alive(att, run) && !run.defaultFailed) {
+          scheduleRecovery(att, run, "primary");
+        }
+      }
       return;
     }
     run.ready = true;
@@ -624,31 +689,51 @@
     run.defaultMode = true;
     run.host.dispose();
     run.host = null;
+    run.hostDisposed = true;
     run.host = host = createPrimary(att, run);
     switchAuthority(att, run.host);
+    let script;
     try {
-      const script = await fetchDefaultScript();
+      script = await fetchDefaultScript();
+    } catch (error) {
+      staticFallback(att, run, String(error?.message || error), true);
+      return;
+    }
+    try {
       if (alive(att, run)) await loadConductor(att, run, script, true);
-    } catch (error) { staticFallback(att, run, String(error?.message || error)); }
+    } catch (error) { staticFallback(att, run, String(error?.message || error), false); }
   }
 
   function createPrimary(att, run) {
     const primary = run.lib.createSandboxHost();
-    primary.onDiagnostic(d => {
+    primary.onDiagnostic(async d => {
       if (!alive(att, run) || run.host !== primary) return;
       if (d.kind === "fallback" && run.ready) {
-        if (run.defaultMode) staticFallback(att, run, d.message);
-        else fallbackSandbox(att, run, d.message);
+        if (run.defaultMode) {
+          staticFallback(att, run, d.message, d.recoverable === true);
+        } else {
+          run.hostDisposed = true;
+          const recoverable = d.recoverable === true;
+          if (!recoverable || att.recoveryCount >= RECOVERY_DELAYS_MS.length) {
+            att.packFailed = true;
+            att.packReason = d.message || "";
+          }
+          await fallbackSandbox(att, run, d.message);
+          if (recoverable && alive(att, run) && !run.defaultFailed) {
+            scheduleRecovery(att, run, "primary");
+          }
+        }
       } else if (d.kind !== "ready" && d.message) warnOnce(d.kind + ": " + d.message);
     });
     primary.onMixerState(state => {
       if (!alive(att, run) || run.host !== primary) return;
       if (state?.fallback) {
-        if (run.defaultMode) staticFallback(att, run, "the default conductor requested fallback");
+        if (run.defaultMode) staticFallback(att, run, "the default conductor requested fallback", false);
         else fallbackSandbox(att, run, "the script requested fallback");
         return;
       }
       if (run.defaultMode && run.defaultFailed) return;
+      if (!run.defaultMode && !run.hostDisposed) clearRecoveryTimer(att);
       releaseFallback(att, run);
       run.recent.length = 0;
       if (run.fallbackReported) {
@@ -664,11 +749,13 @@
   }
 
   async function start(att) {
-    const run = att.run = { host: null, fallback: null, recent: [], defaultFailed: false,
-      status: prefersBuiltin(att.pack.id) ? "builtin" : !eligible(att.pack) && !att.etag ? "none" : "" };
+    const forcedFallback = att.packFailed && !prefersBuiltin(att.pack.id);
+    const run = att.run = { host: null, fallback: null, recent: [], defaultFailed: false, defaultPermanentFailure: false, hostDisposed: false,
+      status: prefersBuiltin(att.pack.id) ? "builtin" : !eligible(att.pack) && !att.etag ? "none" : forcedFallback ? "fallback" : "",
+      reason: forcedFallback ? att.packReason : "" };
     att.updateAuthority = true;
     switchAuthority(att, run);
-    if (run.status) report(att.S, att.pack.id, run.status, "");
+    if (run.status && run.status !== "fallback") report(att.S, att.pack.id, run.status, "");
     else report(att.S, att.pack.id, "loading", "");
     try {
       run.lib = await loadLib();
@@ -695,7 +782,12 @@
         let script;
         try { script = await fetchScript(att.pack.id, revOf(att), att.S.cancel?.signal); }
         catch (error) {
-          if (alive(att, run)) await replaceWithDefault(att, run, String(error?.message || error));
+          if (alive(att, run)) {
+            const why = String(error?.message || error);
+            att.packFailed = true;
+            att.packReason = why;
+            await replaceWithDefault(att, run, why);
+          }
           return;
         }
         if (!alive(att, run)) return;
@@ -703,7 +795,7 @@
         switchAuthority(att, run.host);
         await loadConductor(att, run, script, false);
       }
-    } catch (error) { staticFallback(att, run, String(error?.message || error)); }
+    } catch (error) { staticFallback(att, run, String(error?.message || error), true); }
   }
 
   function detachInternal(preserveBrain) {
@@ -730,6 +822,9 @@
       if (revOf(att) === etag) return;
       att.etag = etag;
       if (prefersBuiltin(packId)) return;
+      att.recoveryCount = 0;
+      att.packFailed = false;
+      att.packReason = "";
       stop(att);
       start(att);
     } else if (dormant && dormant.pack.id === packId && dormant.S.model === dormant.pack && !dormant.S.cancel?.signal?.aborted) {
@@ -766,13 +861,17 @@
 
   function activate(S, pack, etag) {
     dormant = null;
-    const att = current = { S, pack, runner: S.runner, wrap: null, stopTicker: null, etag };
+    const att = current = { S, pack, runner: S.runner, wrap: null, stopTicker: null, etag,
+      recoveryCount: 0, recoveryTimer: null, packFailed: false, packReason: "" };
     start(att);
   }
 
   function engineChanged(packId, builtin) {
     const att = current;
     if (!att || att.pack.id !== packId) return;
+    att.recoveryCount = 0;
+    att.packFailed = false;
+    att.packReason = "";
     if (builtin) {
       stop(att);
       disposeHost();
@@ -783,10 +882,17 @@
     }
   }
 
+  // Manual retry clears any pending recovery timer and makes one fresh attempt
+  // (including transient default/builtin faults), preserving the per-revision
+  // automatic recoveryCount budget; permanent default failures stay blocked.
   function retry(packId) {
     const att = current;
-    if (!att || att.pack.id !== packId || prefersBuiltin(packId)) return;
-    if (att.run?.defaultFailed) return;
+    if (!att || att.pack.id !== packId) return;
+    att.S.rig?.retryClipMixer?.();
+    if (att.run?.defaultPermanentFailure) return;
+    if (prefersBuiltin(packId) && !att.run?.defaultFailed) return;
+    att.packFailed = false;
+    att.packReason = "";
     stop(att);
     start(att);
   }

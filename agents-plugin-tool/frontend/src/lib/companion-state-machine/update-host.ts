@@ -24,10 +24,11 @@ export type UpdateHostDeps = {
   nextSeq(): number;
   clearTimers(timers: TimerHandle[]): void;
   deadline(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void;
+  responsiveDeadline?(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void;
   emit(kind: SandboxDiagnostic["kind"], message: string, durationMs?: number): void;
   strike(why: string, durationMs?: number): void;
   resetStrikes(): void;
-  fallBack(why: string): void;
+  fallBack(why: string, recoverable?: boolean): void;
 };
 
 type UpdateTickerState = {
@@ -229,11 +230,11 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
       const timers: TimerHandle[] = [];
       const ackRecord = { seq, timers };
       pendingAck = ackRecord;
-      deps.deadline(
+      (deps.responsiveDeadline ?? deps.deadline)(
         timers,
         HARD_STALL_MS,
         () => pendingAck === ackRecord && deps.isActive() && deps.generationId() === generation,
-        () => deps.fallBack("the state machine stalled for " + HARD_STALL_MS + " ms"),
+        () => deps.fallBack("the state machine stalled for " + HARD_STALL_MS + " ms", true),
       );
     }
 
@@ -397,11 +398,11 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
           timers,
         };
         pendingUpdates.set(seq, record);
-        deps.deadline(
+        (deps.responsiveDeadline ?? deps.deadline)(
           timers,
           HARD_STALL_MS,
           () => pendingUpdates.get(seq) === record && deps.isActive() && deps.generationId() === generation,
-          () => deps.fallBack("the state machine stalled for " + HARD_STALL_MS + " ms"),
+          () => deps.fallBack("the state machine stalled for " + HARD_STALL_MS + " ms", true),
         );
         const msg: Extract<HostToBridge, { type: "update" }> = {
           type: "update", generationId: generation, seq, dtMs: dt, events, ctx, ack: true,
@@ -449,7 +450,7 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
       if (typeof seq !== "number") return;
       const durationMs = data["durationMs"];
       if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) {
-        deps.fallBack("protocol violation: the reply carries no duration");
+        deps.fallBack("protocol violation: the reply carries no duration", false);
         return;
       }
       if (pendingAck && seq >= pendingAck.seq) clearAck();
@@ -481,7 +482,7 @@ export function createUpdateController(deps: UpdateHostDeps): UpdateController {
 
       const protocolError = data["protocolError"];
       if (protocolError !== undefined) {
-        deps.fallBack("protocol violation: " + String(protocolError));
+        deps.fallBack("protocol violation: " + String(protocolError), false);
         finish(null, [], true, false);
         return;
       }

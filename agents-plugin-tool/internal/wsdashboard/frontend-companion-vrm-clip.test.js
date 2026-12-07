@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const test = require("node:test");
 const vm = require("node:vm");
 
@@ -647,4 +648,699 @@ test("vrmCoLeadProps calibration scale upper clamp matches backend 4.0 limit", (
   const cal = props.getPropCalibration();
   assert.equal(cal.laptop.scale, 3.8, "scale 3.8 must not be clamped to 3.0");
   assert.equal(cal.smartphone.scale, 4.0, "scale > 4.0 must clamp at 4.0");
+});
+
+const clipV2TsEntry = pathToFileURL(path.join(__dirname, "../../frontend/src/companion-clip-v2.ts")).href;
+const clipV2Schema = "ws-companion-clip/v2";
+const clipV2Doc = (key, steps = [["bone", "head", 12, 0, 0]], extra = {}) =>
+  JSON.stringify({ schema: clipV2Schema, key, dur: 1, fade: [0, 0], ...extra, steps });
+const clipV1Doc = (key) => JSON.stringify({
+  schema: "ws-companion-clip/v1",
+  key,
+  duration_s: 1.0,
+  loop: false,
+  keyframes: [{ t: 0, head: { yaw_deg: 0 } }, { t: 1.0, head: { yaw_deg: 10 } }]
+});
+const httpResp = (status, body = "") => ({ status, ok: status === 200, text: async () => body });
+const flushMicrotasks = () => new Promise(resolve => setImmediate(resolve));
+
+function loadClipV2Stack(globals = {}) {
+  const warnings = [];
+  const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
+  const context = vm.createContext({
+    window: { WsCompanion: C },
+    AbortController,
+    URLSearchParams,
+    console: { ...console, warn: (...args) => warnings.push(args.join(" ")) },
+    ...globals
+  });
+  for (const name of ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2"]) {
+    const file = path.join(__dirname, "assets", `dashboard-companion-${name}.js`);
+    vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+  }
+  return { C, warnings };
+}
+
+test("clipV2.open preserves error category and status while keeping optional 404 v2->v1 fallback", async () => {
+  const engine = await import(clipV2TsEntry);
+  const pack = {
+    id: "p-open",
+    rev: "r1",
+    manifest: { clips_v2: { actions: [{ key: "declared_missing" }] } }
+  };
+
+  // 1. Optional 404 on undeclared v2 falls back to v1 and succeeds.
+  {
+    const seen = [];
+    const { C } = loadClipV2Stack({
+      fetch: async url => {
+        seen.push(url);
+        if (url.includes("/clips-v2/")) return httpResp(404);
+        if (url.includes("/clips/fallback.clip.json")) return httpResp(200, clipV1Doc("fallback"));
+        return httpResp(404);
+      }
+    });
+    const loaded = await C.clipV2.open(pack, "fallback", undefined, engine);
+    assert.equal(loaded.document.schema, "ws-companion-clip/v1");
+    assert.deepEqual(seen, [
+      "/api/companion/packs/p-open/clips-v2/fallback.clip2.json?rev=r1",
+      "/api/companion/packs/p-open/clips/fallback.clip.json?rev=r1"
+    ]);
+  }
+
+  // 2. Optional 404 on both v2 and v1 rejects with status=404, category="permanent".
+  {
+    const { C } = loadClipV2Stack({ fetch: async () => httpResp(404) });
+    await assert.rejects(
+      C.clipV2.open(pack, "absent_both", undefined, engine),
+      err => {
+        assert.equal(err.status, 404);
+        assert.equal(err.category, "permanent");
+        return /missing local clip/.test(err.message);
+      }
+    );
+  }
+
+  // 3. Declared v2 clip returning 404 does not probe v1 and preserves status=404, category="permanent".
+  {
+    const seen = [];
+    const { C } = loadClipV2Stack({
+      fetch: async url => { seen.push(url); return httpResp(404); }
+    });
+    await assert.rejects(
+      C.clipV2.open(pack, "declared_missing", undefined, engine),
+      err => {
+        assert.equal(err.status, 404);
+        assert.equal(err.category, "permanent");
+        return /Clip request failed \(404\)/.test(err.message);
+      }
+    );
+    assert.equal(seen.length, 1);
+  }
+
+  // 4. Optional v2 404 followed by invalid v1 JSON must NOT be mislabeled status=404.
+  {
+    const { C } = loadClipV2Stack({
+      fetch: async url => url.includes("/clips-v2/") ? httpResp(404) : httpResp(200, "{bad json")
+    });
+    await assert.rejects(
+      C.clipV2.open(pack, "bad_v1", undefined, engine),
+      err => {
+        assert.equal(err.status, undefined);
+        assert.equal(err.category, "permanent");
+        return true;
+      }
+    );
+  }
+
+  // 5. Transient HTTP statuses (503, 429, 408) and network TypeError preserve category="transient".
+  for (const status of [503, 429, 408]) {
+    const { C } = loadClipV2Stack({ fetch: async () => httpResp(status) });
+    await assert.rejects(
+      C.clipV2.open(pack, "declared_missing", undefined, engine),
+      err => {
+        assert.equal(err.status, status);
+        assert.equal(err.category, "transient");
+        return true;
+      }
+    );
+  }
+  {
+    const { C } = loadClipV2Stack({ fetch: async () => { throw new TypeError("network down"); } });
+    await assert.rejects(
+      C.clipV2.open(pack, "declared_missing", undefined, engine),
+      err => {
+        assert.equal(err.status, undefined);
+        assert.equal(err.category, "transient");
+        return true;
+      }
+    );
+  }
+
+  // 6. Non-transient 4xx (e.g. 400, 409) preserves status and category="permanent".
+  for (const status of [400, 409]) {
+    const { C } = loadClipV2Stack({ fetch: async () => httpResp(status) });
+    await assert.rejects(
+      C.clipV2.open(pack, "declared_missing", undefined, engine),
+      err => {
+        assert.equal(err.status, status);
+        assert.equal(err.category, "permanent");
+        return true;
+      }
+    );
+  }
+
+  // 7. Aborted requests preserve category="aborted".
+  {
+    const ac = new AbortController();
+    const { C } = loadClipV2Stack({
+      fetch: async () => {
+        ac.abort();
+        const err = new Error("Aborted");
+        err.name = "AbortError";
+        throw err;
+      }
+    });
+    await assert.rejects(
+      C.clipV2.open(pack, "declared_missing", ac.signal, engine),
+      err => err.category === "aborted"
+    );
+  }
+});
+
+test("clipV2.createRuntime enforces demand-only exponential backoff (1/2/4/8/16/30s), dirty on success, stale async guards, and warning rate limits", async () => {
+  const engine = await import(clipV2TsEntry);
+  let nowMs = 1000;
+  let mode = "503";
+  const fetchCalls = [];
+  const { C, warnings } = loadClipV2Stack({
+    performance: { now: () => nowMs },
+    fetch: async url => {
+      fetchCalls.push({ url, t: nowMs });
+      if (url.includes("perm404")) return httpResp(404);
+      if (mode === "200") return httpResp(200, clipV2Doc("wave"));
+      return httpResp(503);
+    }
+  });
+  C.loadClipEngine = async () => engine;
+
+  const pack = {
+    id: "p-backoff",
+    rev: "r1",
+    manifest: { clips_v2: { actions: [{ key: "perm404" }] } }
+  };
+  const ac = new AbortController();
+  const rt = C.clipV2.createRuntime(pack, ac.signal);
+  await rt.warm();
+
+  // Permanent 404 is never retried across advancing time and warns once.
+  rt.setMixerState({ base: { clip: "perm404" } });
+  await flushMicrotasks();
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(warnings.length, 1);
+  nowMs += 60000;
+  rt.sync("", "");
+  rt.frame(0.016, { anchor() {} });
+  await flushMicrotasks();
+  assert.equal(fetchCalls.length, 1, "permanent 404 must not retry");
+  assert.equal(warnings.length, 1);
+
+  // Transient 503 uses demand-only exponential backoff: 1, 2, 4, 8, 16, 30s cap, and NEVER sets cached.failed=true.
+  const trackedDownloads = [];
+  const origMapSet = Map.prototype.set;
+  const CtxMap = class extends Map {
+    set(k, v) {
+      if (typeof k === "string" && k.includes("std:motion/wave") && v && Object.hasOwn(v, "failures")) {
+        trackedDownloads.push(v);
+      }
+      return origMapSet.call(this, k, v);
+    }
+  };
+  const { C: CTransient, warnings: wTransient } = loadClipV2Stack({
+    Map: CtxMap,
+    performance: { now: () => nowMs },
+    fetch: async () => (mode === "200" ? httpResp(200, clipV2Doc("wave")) : httpResp(503))
+  });
+  CTransient.loadClipEngine = async () => engine;
+  const rtTransient = CTransient.clipV2.createRuntime(pack, ac.signal);
+  await rtTransient.warm();
+
+  fetchCalls.length = 0;
+  nowMs = 10000;
+  mode = "503";
+  rtTransient.setMixerState({ base: { clip: "std:motion/wave" } });
+  await flushMicrotasks();
+  assert.equal(wTransient.length, 1);
+  assert.equal(trackedDownloads.length, 1);
+  assert.equal(trackedDownloads[0].transient, true);
+  assert.equal(trackedDownloads[0].failed, false, "transient failure must NOT set cached.failed=true");
+  assert.equal(trackedDownloads[0].status, 503);
+  assert.equal(trackedDownloads[0].category, "transient");
+
+  // Also test legacy/sentinel path stays non-stuck AND preserves retained playing base clip during cooldown.
+  rtTransient.setMixerState(null);
+  assert.equal(rtTransient.sync("wave", "", undefined, 1, false)?.clipEntry?.ref, "std:motion/wave");
+  assert.equal(rtTransient.isOneShotActive(), false, "transient cooldown must not leave pending oneShot active");
+  rtTransient.dispose();
+
+  // Retained playing clip stays alive during transient cooldown, and sync()-only advances demand retry.
+  let waveMode = "503";
+  let waveFetches = 0;
+  let idleMode = "200";
+  const { C: CRetain } = loadClipV2Stack({
+    performance: { now: () => nowMs },
+    fetch: async url => {
+      if (url.includes("/idle.clip2.json") && idleMode === "200") {
+        return httpResp(200, clipV2Doc("idle", undefined, { loop: true }));
+      }
+      if (url.includes("/wave.clip2.json")) {
+        waveFetches++;
+        return waveMode === "200" ? httpResp(200, clipV2Doc("wave")) : httpResp(503);
+      }
+      return httpResp(404);
+    }
+  });
+  CRetain.loadClipEngine = async () => engine;
+  const rtRetain = CRetain.clipV2.createRuntime(pack, ac.signal);
+  await rtRetain.warm();
+  nowMs = 5000;
+  rtRetain.sync("", "idle");
+  await flushMicrotasks();
+  rtRetain.sync("", "idle");
+  assert.equal(rtRetain.frame(0.05, { anchor() {} }).length, 1);
+  assert.equal(rtRetain.getState()?.key, "idle");
+
+  // Switch to transient-failing one-shot "wave": retained "idle" must NOT be stopped during 503 cooldown.
+  rtRetain.sync("wave", "idle", undefined, 2, false);
+  await flushMicrotasks();
+  assert.equal(waveFetches, 1);
+  nowMs = 5500; // within 1000ms cooldown
+  rtRetain.sync("wave", "idle", undefined, 2, false);
+  assert.equal(waveFetches, 1);
+  assert.equal(rtRetain.isOneShotActive(), false, "cooldown must clear pending flag");
+  assert.equal(rtRetain.frame(0.05, { anchor() {} }).length, 1, "retained base clip must keep playing during cooldown");
+  assert.equal(rtRetain.getState()?.key, "idle");
+
+  // sync()-only demand retry on script mixerState + retry success dirty flag (without calling frame()).
+  rtRetain.setMixerState({ base: { clip: "std:motion/wave" } });
+  nowMs = 5999;
+  rtRetain.sync("", "");
+  await flushMicrotasks();
+  assert.equal(waveFetches, 1, "sync before nextRetryAt must stay in cooldown");
+  waveMode = "200";
+  nowMs = 6000;
+  rtRetain.sync("", "");
+  await flushMicrotasks();
+  assert.equal(waveFetches, 2, "sync() at nextRetryAt must trigger demand retry even without frame()");
+  rtRetain.sync("", "");
+  assert.ok(rtRetain.frame(0.05, { anchor() {} }).length >= 1);
+  assert.equal(rtRetain.frame(0.2, { anchor() {} }).length, 1, "crossfade completes onto recovered wave clip");
+  assert.equal(rtRetain.getState()?.key, "wave");
+  rtRetain.dispose();
+
+  fetchCalls.length = 0;
+  warnings.length = 0;
+  nowMs = 10000;
+  mode = "503";
+  rt.setMixerState({ base: { clip: "std:motion/wave" } });
+  await flushMicrotasks();
+  assert.equal(fetchCalls.length, 1); // attempt 1 at 10000 -> fails, nextRetryAt = 11000
+  assert.equal(warnings.length, 1);
+
+  // Before 1000ms elapsed: demand calls do NOT fetch (no timers, no storm).
+  nowMs = 10999;
+  rt.sync("", "");
+  rt.frame(0.016, { anchor() {} });
+  await flushMicrotasks();
+  assert.equal(fetchCalls.length, 1);
+
+  const expectedSteps = [1000, 2000, 4000, 8000, 16000, 30000];
+  let expectedT = 10000;
+  for (let i = 0; i < expectedSteps.length; i++) {
+    expectedT += expectedSteps[i];
+    nowMs = expectedT - 1;
+    rt.frame(0.016, { anchor() {} });
+    await flushMicrotasks();
+    assert.equal(fetchCalls.length, i + 1, `must not retry before +${expectedSteps[i]}ms`);
+
+    nowMs = expectedT;
+    if (i === expectedSteps.length - 1) mode = "200";
+    rt.frame(0.016, { anchor() {} });
+    await flushMicrotasks();
+    assert.equal(fetchCalls.length, i + 2, `must retry on demand at +${expectedSteps[i]}ms`);
+  }
+
+  // On success after backoff, scriptStateDirty triggers re-sync and playback activates cleanly.
+  const syncRes = rt.sync("", "");
+  assert.equal(syncRes?.clipEntry?.ref, "std:motion/wave");
+  assert.equal(rt.frame(0.05, { anchor() {} }).length, 1);
+  assert.equal(rt.getState()?.key, "wave");
+  // Warnings over the first 1s+2s (<5s) were rate-limited, while later >=5s retries warned again.
+  assert.ok(warnings.length >= 2 && warnings.length < expectedSteps.length, `expected rate-limited warnings, got ${warnings.length}`);
+
+  // Initial load success must NOT mark scriptStateDirty (no redundant mixer.setState after preload).
+  const initialEngineStates = [];
+  const spyEngine = {
+    ...engine,
+    createLayeredClipMixer(resolveProgram, opts) {
+      const inner = engine.createLayeredClipMixer(resolveProgram, opts);
+      return {
+        ...inner,
+        setState(state, stOpts) {
+          initialEngineStates.push(state);
+          return inner.setState(state, stOpts);
+        }
+      };
+    }
+  };
+  const { C: CInit } = loadClipV2Stack({
+    performance: { now: () => nowMs },
+    fetch: async () => httpResp(200, clipV2Doc("wave"))
+  });
+  CInit.loadClipEngine = async () => spyEngine;
+  const rtInit = CInit.clipV2.createRuntime(pack, ac.signal);
+  await rtInit.warm();
+  rtInit.setMixerState({ base: { clip: "std:motion/wave" } });
+  await flushMicrotasks();
+  assert.equal(initialEngineStates.length, 1);
+  rtInit.sync("", "", undefined, 1, false);
+  rtInit.frame(0.05, { anchor() {} });
+  assert.equal(initialEngineStates.length, 1, "initial preload settle must not trigger redundant mixer.setState");
+  rtInit.dispose();
+
+  // Stale revision guard: response/rejection from old rev after pack.rev changes is ignored.
+  let settleRev1;
+  const { C: C2, warnings: w2 } = loadClipV2Stack({
+    performance: { now: () => nowMs },
+    fetch: () => new Promise(res => { settleRev1 = res; })
+  });
+  C2.loadClipEngine = async () => engine;
+  const mutablePack = {
+    id: "p-stale",
+    rev: "r1",
+    sentinels: { idle: { key: "idle", kind: "clip-v2" } },
+    manifest: { clips_v2: { sentinels: { idle: {} } } }
+  };
+  const rt2 = C2.clipV2.createRuntime(mutablePack);
+  await rt2.warm();
+  let durationUpdates = 0;
+  rt2.sync("", "idle", () => { durationUpdates++; }, 1, false);
+  mutablePack.rev = "r2";
+  settleRev1(httpResp(503));
+  await flushMicrotasks();
+  assert.equal(w2.length, 0, "stale rev failure must not warn or poison cache");
+  assert.equal(durationUpdates, 0);
+
+  // Dispose stale guard: late rejection after dispose() does not warn or mutate state.
+  let rejectLate;
+  const { C: C3, warnings: w3 } = loadClipV2Stack({
+    performance: { now: () => nowMs },
+    fetch: () => new Promise((_res, rej) => { rejectLate = rej; })
+  });
+  C3.loadClipEngine = async () => engine;
+  const rt3 = C3.clipV2.createRuntime({ id: "p-disp", rev: "r1" });
+  await rt3.warm();
+  rt3.setMixerState({ base: { clip: "std:motion/wave" } });
+  rt3.dispose();
+  rejectLate(new TypeError("late fail"));
+  await flushMicrotasks();
+  assert.equal(w3.length, 0, "disposed runtime must suppress late async errors/warnings");
+
+  rt.dispose();
+  rt2.dispose();
+});
+
+test("renderClip cleans up on throw even when onClipError throws, latches mixer fault until rev/sig/manual retry, and rate-limits warnings 5s", async () => {
+  const engine = await import(clipV2TsEntry);
+  let nowMs = 1000;
+  const files = {
+    "/api/companion/clips-v2/std/motion/wave.clip2.json": clipV2Doc("wave"),
+    "/api/companion/clips-v2/std/motion/cheer.clip2.json": clipV2Doc("cheer")
+  };
+  const { C, context, warnings } = loadVrmStack({
+    performance: { now: () => nowMs },
+    fetch: async url => (Object.hasOwn(files, url) ? httpResp(200, files[url]) : httpResp(404))
+  });
+  for (const name of ["vrm-clip", "clip-v2"]) {
+    const file = path.join(__dirname, "assets", `dashboard-companion-${name}.js`);
+    vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+  }
+  C.loadClipEngine = async () => engine;
+
+  class Vector3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+    clone() { return new Vector3(this.x, this.y, this.z); }
+  }
+  class Quaternion {
+    constructor(x = 0, y = 0, z = 0, w = 1) { this.x = x; this.y = y; this.z = z; this.w = w; }
+    set(x, y, z, w) { this.x = x; this.y = y; this.z = z; this.w = w; return this; }
+    copy(q) { this.x = q.x; this.y = q.y; this.z = q.z; this.w = q.w; return this; }
+    normalize() { return this; }
+    lengthSq() { return 1; }
+  }
+  class Euler {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    setFromQuaternion() { return this; }
+  }
+  class Object3D {
+    constructor() {
+      this.position = new Vector3();
+      this.rotation = { x: 0, y: 0, z: 0, order: "XYZ", set(x, y, z, o) { this.x = x; this.y = y; this.z = z; if (o) this.order = o; } };
+      this.quaternion = new Quaternion();
+      this.scale = new Vector3(1, 1, 1);
+      this.children = [];
+    }
+    add(...items) { this.children.push(...items); }
+    remove(item) { this.children = this.children.filter(c => c !== item); }
+    traverse(fn) { fn(this); this.children.forEach(c => c.traverse?.(fn)); }
+    updateMatrixWorld() {}
+    getWorldPosition(t) { return t.copy(this.position); }
+  }
+  const bones = new Map();
+  for (const [name, y] of [["hips", 0.9], ["spine", 1], ["chest", 1.15], ["upperChest", 1.24], ["neck", 1.38], ["head", 1.48],
+    ["jaw", 1.42], ["leftEye", 1.49], ["rightEye", 1.49], ["leftUpperLeg", 0.8],
+    ["leftUpperArm", 1.3], ["leftLowerArm", 1.1], ["leftHand", 0.9], ["rightUpperArm", 1.3], ["rightLowerArm", 1.1], ["rightHand", 0.9]]) {
+    const b = new Object3D();
+    b.position.set(0, y, 0);
+    bones.set(name, b);
+  }
+  bones.get("hips").position.set(0.05, 0.9, -0.02);
+  bones.get("hips").quaternion.set(0, 0.1, 0, 0.995);
+  bones.get("jaw").quaternion.set(0.02, 0, 0, 0.9998);
+  bones.get("leftEye").quaternion.set(0, 0.03, 0, 0.9995);
+  bones.get("rightEye").quaternion.set(0, -0.03, 0, 0.9995);
+  bones.get("leftUpperLeg").quaternion.set(0.04, 0, 0, 0.9992);
+  const fakeLookTarget = { name: "stale-look-target" };
+  let lastVrm = null;
+  const fakeRuntime = {
+    THREE: {
+      Vector3, Quaternion, Euler, Object3D, Scene: Object3D,
+      PerspectiveCamera: class extends Object3D { constructor() { super(); } lookAt() {} updateProjectionMatrix() {} },
+      DirectionalLight: Object3D, HemisphereLight: Object3D,
+      Box3: class { constructor() { this.min = new Vector3(); this.max = new Vector3(0, 1.5, 0); } isEmpty() { return false; } union() { return this; } },
+      AnimationMixer: class { update() {} stopAllAction() {} },
+      WebGLRenderer: class {
+        constructor() { this.shadowMap = {}; this.info = { render: { calls: 1, triangles: 1 } }; }
+        setClearColor() {} setPixelRatio() {} setSize() {} setViewport() {} setScissor() {} setScissorTest() {} clear() {} render() {} dispose() {} forceContextLoss() {}
+      },
+      SRGBColorSpace: 0, NoToneMapping: 0
+    },
+    GLTFLoader: class {
+      register() {}
+      async parseAsync() {
+        lastVrm = {
+          meta: { metaVersion: "1" },
+          scene: new Object3D(),
+          humanoid: {
+            humanBones: Object.fromEntries(Array.from(bones.keys(), k => [k, {}])),
+            getNormalizedBoneNode: n => bones.get(n) || null
+          },
+          expressionManager: {
+            presetExpressionMap: { neutral: {}, blink: {}, relaxed: {}, angry: {}, sad: {}, happy: {}, surprised: {} },
+            customExpressionMap: {},
+            expressions: [{ expressionName: "neutral" }, { expressionName: "blink" }, { expressionName: "happy" }],
+            setValue() {}
+          },
+          lookAt: { target: null, autoUpdate: true, update() {} },
+          update() {}
+        };
+        return { scene: lastVrm.scene, userData: { vrm: lastVrm } };
+      }
+    },
+    VRMLoaderPlugin: class {},
+    VRMAnimationLoaderPlugin: class {},
+    VRMUtils: { removeUnnecessaryVertices() {}, combineSkeletons() {}, rotateVRM0() {}, deepDispose() {} }
+  };
+  C.vrmExprInternals.loadVrmRuntime = async () => fakeRuntime;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-vrm.js"), "utf8"), context, { filename: "dashboard-companion-vrm.js" });
+  C.fetchPackAsset = async () => ({ buffer: new ArrayBuffer(8), rev: "r1" });
+
+  let rigCreatedCount = 0;
+  let rigDisposedCount = 0;
+  let frameEvalCount = 0;
+  let shouldThrow = true;
+  let activeRigInstance = null;
+  let clipReflexObserved = null;
+  C.createClipRig = (_eng, rigOpts) => {
+    rigCreatedCount++;
+    const rigObj = {
+      frame(evaluate) {
+        frameEvalCount++;
+        evaluate({ anchor() {} });
+        rigOpts.expressions(new Map([["happy", 0.9]]), new Map([["blink", "off"], ["saccade", "off"]]));
+        bones.get("hips").position.set(1.2, 0.4, 2.3);
+        bones.get("hips").quaternion.set(0.5, 0.5, 0, 0.707);
+        bones.get("jaw").quaternion.set(0.4, 0, 0, 0.916);
+        bones.get("leftEye").quaternion.set(0.2, 0.3, 0, 0.932);
+        bones.get("rightEye").quaternion.set(-0.2, 0.3, 0, 0.932);
+        bones.get("leftUpperLeg").quaternion.set(0.6, 0, 0, 0.8);
+        lastVrm.lookAt.target = fakeLookTarget;
+        lastVrm.lookAt.autoUpdate = false;
+        if (shouldThrow) throw new Error("clip rig eval boom");
+      },
+      dispose() {
+        rigDisposedCount++;
+        if (activeRigInstance === rigObj) activeRigInstance = null;
+      }
+    };
+    activeRigInstance = rigObj;
+    return rigObj;
+  };
+
+  const makeEl = () => ({
+    className: "", hidden: false, textContent: "", width: 240, height: 280, dataset: {},
+    style: { setProperty() {}, removeProperty() {} },
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    setAttribute() {}, removeAttribute() {}, getAttribute() { return ""; },
+    addEventListener() {}, removeEventListener() {}, append() {}, replaceChildren() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 240, height: 280 }),
+    getContext: () => null, closest: () => null
+  });
+  const doc = {
+    hidden: false,
+    createElement: () => makeEl(),
+    documentElement: { dataset: {}, getAttribute: () => "" },
+    addEventListener() {}, removeEventListener() {}
+  };
+  const container = makeEl();
+  container.ownerDocument = doc;
+
+  const pack = { id: "p-fault", rev: "r1", modelFile: "a.vrm", manifest: {} };
+  const clipErrors = [];
+  const rig = C.makeVrmRig(pack, {
+    onClipError: err => {
+      clipErrors.push(err.message);
+      throw new Error("onClipError callback exploded");
+    }
+  });
+  // Spy on exprCtrl reflexes by wrapping update on VrmExpressionController prototype in context.
+  const origSetReflex = context.window.WsCompanion.VrmExpressionController.prototype.setClipReflexes;
+  context.window.WsCompanion.VrmExpressionController.prototype.setClipReflexes = function (r) {
+    clipReflexObserved = r;
+    return origSetReflex.call(this, r);
+  };
+
+  shouldThrow = false;
+  await rig.mount(container, { width: 240, height: 280 });
+  shouldThrow = true;
+
+  rig.setMixerState({ base: { clip: "std:motion/wave" } });
+  await flushMicrotasks();
+
+  // Frame 1: clipRig.frame throws AND onClipError throws -> render() must not throw and must clean up everything.
+  const view = rig.view("stand", null, "idle", []);
+  view.render(1.0, { x: 0, y: 0 }, null, {});
+  assert.equal(clipErrors.length, 1);
+  assert.equal(rigDisposedCount, 1, "clipRig.dispose() must run even when onClipError throws");
+  assert.equal(activeRigInstance, null, "clipRig reference must be nulled");
+  assert.equal(rig.debugState().activeClip, null, "clipRt.stop(true) must clear active clip");
+  assert.notEqual(lastVrm.lookAt.target, fakeLookTarget, "lookAt.target must be restored to rig lookTarget");
+  assert.equal(lastVrm.lookAt.autoUpdate, true, "lookAt.autoUpdate must be restored");
+  assert.equal(clipReflexObserved, null, "clip reflexes must be cleaned up");
+  assert.deepEqual([bones.get("hips").position.x, bones.get("hips").position.y, bones.get("hips").position.z], [0.05, 0.9, -0.02], "hips.position must restore neutral baseline");
+  assert.deepEqual([bones.get("hips").quaternion.x, bones.get("hips").quaternion.y, bones.get("hips").quaternion.z, bones.get("hips").quaternion.w], [0, 0.1, 0, 0.995]);
+  assert.deepEqual([bones.get("jaw").quaternion.x, bones.get("jaw").quaternion.y, bones.get("jaw").quaternion.z, bones.get("jaw").quaternion.w], [0.02, 0, 0, 0.9998]);
+  assert.deepEqual([bones.get("leftEye").quaternion.x, bones.get("leftEye").quaternion.y, bones.get("leftEye").quaternion.z, bones.get("leftEye").quaternion.w], [0, 0.03, 0, 0.9995]);
+  assert.deepEqual([bones.get("rightEye").quaternion.x, bones.get("rightEye").quaternion.y, bones.get("rightEye").quaternion.z, bones.get("rightEye").quaternion.w], [0, -0.03, 0, 0.9995]);
+  assert.deepEqual([bones.get("leftUpperLeg").quaternion.x, bones.get("leftUpperLeg").quaternion.y, bones.get("leftUpperLeg").quaternion.z, bones.get("leftUpperLeg").quaternion.w], [0.04, 0, 0, 0.9992]);
+  assert.ok(rig.debugState().mixerFault, "mixerFault latch must be retained");
+  const evalCountAfterFault = frameEvalCount;
+  const warnCountAfterFault = warnings.filter(w => w.includes("clip rig eval boom")).length;
+  assert.equal(warnCountAfterFault, 1);
+
+  // Subsequent frames with identical mixerState stay latched and do not re-enter clipRig.frame.
+  rig.setMixerState({ base: { clip: "std:motion/wave" } });
+  view.render(1.02, { x: 0, y: 0 }, null, {});
+  view.render(1.04, { x: 0, y: 0 }, null, {});
+  assert.equal(frameEvalCount, evalCountAfterFault, "latched fault must prevent re-entering clipRig.frame");
+  assert.equal(clipErrors.length, 1);
+  assert.equal(warnings.filter(w => w.includes("clip rig eval boom")).length, 1);
+
+  // Manual retry within 5s clears the latch, re-evaluates, and suppresses duplicate warning via 5s fingerprint cooldown.
+  nowMs = 3000;
+  assert.equal(rig.retryClipMixer(), true);
+  assert.equal(rig.retryClipMixer(), false);
+  view.render(1.06, { x: 0, y: 0 }, null, {});
+  assert.equal(frameEvalCount, evalCountAfterFault + 1);
+  assert.equal(clipErrors.length, 2);
+  assert.equal(warnings.filter(w => w.includes("clip rig eval boom")).length, 1, "same fault within 5s must be rate-limited");
+
+  // Manual retry after >= 5s warns again and includes the suppressed count.
+  nowMs = 6500;
+  assert.equal(rig.retryClipMixer(), true);
+  view.render(1.08, { x: 0, y: 0 }, null, {});
+  assert.equal(clipErrors.length, 3);
+  const boomWarnings = warnings.filter(w => w.includes("clip rig eval boom"));
+  assert.equal(boomWarnings.length, 2, "same fault after 5s must warn again");
+  assert.match(boomWarnings[1], /1 suppressed/, "warning after cooldown must include suppressed count");
+
+  // Changing clip signature clears the latch and allows recovery.
+  shouldThrow = false;
+  rig.setMixerState({ base: { clip: "std:motion/cheer" } });
+  await flushMicrotasks();
+  assert.equal(rig.debugState().mixerFault, null, "signature change must clear mixerFault latch");
+  view.render(1.10, { x: 0, y: 0 }, null, {});
+  assert.equal(frameEvalCount, evalCountAfterFault + 3);
+  assert.equal(rig.debugState().mixerFault, null);
+
+  // Latch again, then verify pack revision change clears the latch.
+  shouldThrow = true;
+  view.render(1.12, { x: 0, y: 0 }, null, {});
+  assert.ok(rig.debugState().mixerFault);
+  shouldThrow = false;
+  pack.rev = "r2";
+  const evalBeforeRev = frameEvalCount;
+  view.render(1.14, { x: 0, y: 0 }, null, {});
+  assert.equal(frameEvalCount, evalBeforeRev + 1, "revision change must clear mixerFault latch");
+  assert.equal(rig.debugState().mixerFault, null);
+
+  rig.dispose();
+
+  // Verify latch blocks setMixerState and clipRt.sync BEFORE renderClip, and reflex/spawns/fade changes clear it.
+  const origClipCreate = C.clipV2.createRuntime;
+  const spiedRtCalls = { setMixerState: 0, sync: 0 };
+  C.clipV2.createRuntime = (...args) => {
+    const inner = origClipCreate(...args);
+    return {
+      ...inner,
+      setMixerState(st) { spiedRtCalls.setMixerState++; return inner.setMixerState(st); },
+      sync(...a) { spiedRtCalls.sync++; return inner.sync(...a); }
+    };
+  };
+  pack.rev = "r1";
+  const rigSpied = C.makeVrmRig(pack, { onClipError: () => {} });
+  shouldThrow = false;
+  await rigSpied.mount(container, { width: 240, height: 280 });
+  shouldThrow = true;
+  rigSpied.setMixerState({ base: { clip: "std:motion/wave" } });
+  await flushMicrotasks();
+  const spiedView = rigSpied.view("stand", null, "idle", []);
+  spiedView.render(2.0, { x: 0, y: 0 }, null, {});
+  assert.ok(rigSpied.debugState().mixerFault);
+  const setCallsAtFault = spiedRtCalls.setMixerState;
+  const syncCallsAtFault = spiedRtCalls.sync;
+  rigSpied.setMixerState({ base: { clip: "std:motion/wave" } });
+  spiedView.render(2.02, { x: 0, y: 0 }, null, {});
+  assert.equal(spiedRtCalls.setMixerState, setCallsAtFault, "latch must block identical setMixerState before render");
+  assert.equal(spiedRtCalls.sync, syncCallsAtFault, "latch must block clipRt.sync before renderClip");
+  shouldThrow = false;
+  let sigProbeReads = 0;
+  const probedReflex = {};
+  Object.defineProperty(probedReflex, "probe", { enumerable: true, get() { sigProbeReads++; return "ok"; } });
+  rigSpied.setMixerState({ base: { clip: "std:motion/wave", fadeInMs: 120 }, reflex: probedReflex, spawns: [{ id: "spark", seq: 1 }] });
+  assert.equal(rigSpied.debugState().mixerFault, null, "reflex/spawns/fade change must clear fault latch");
+  assert.equal(spiedRtCalls.setMixerState, setCallsAtFault + 1, "cleared latch must forward new mixerState");
+  const readsAtSync = sigProbeReads;
+  for (let i = 0; i < 5; i++) {
+    spiedView.render(2.04 + i * 0.02, { x: 0, y: 0 }, null, {});
+  }
+  assert.equal(sigProbeReads, readsAtSync, "healthy renderClip frames must not compute fault signature");
+  shouldThrow = true;
+  spiedView.render(2.20, { x: 0, y: 0 }, null, {});
+  assert.ok(rigSpied.debugState().mixerFault);
+  assert.equal(sigProbeReads, readsAtSync + 1, "fault signature must be computed only in catch");
+  rigSpied.dispose();
+  C.clipV2.createRuntime = origClipCreate;
 });

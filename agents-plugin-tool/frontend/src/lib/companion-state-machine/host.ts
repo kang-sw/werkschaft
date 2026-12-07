@@ -23,14 +23,19 @@
 // - Watchdog: 200 ms for init, 50 ms per call, 250 ms hard stall. Before any
 //   deadline counts, the host yields one macrotask so a reply that was
 //   already queued behind the timer (a main-thread stall delays both) is
-//   delivered first; a timer that fires over 10 ms late (a busy main thread)
-//   re-arms the window instead of charging it. A 50 ms miss resolves the caller with no intent and is
-//   a strike; a self-measured duration over 5 ms or a thrown handler is a
-//   strike; a clean reply resets the count. Three consecutive strikes, a
-//   hard stall, an init timeout or failure, or a protocol violation (an
-//   intent validateIntent rejects, or one the Worker could not clone) end
-//   the generation: the frame is removed, which kills its Worker, and the
-//   host falls back. Unknown catalog names are warnings only.
+//   delivered first; a call timer that fires over 10 ms late (a busy main
+//   thread) re-arms the window instead of charging it. Init and hard-stall
+//   watchdogs measure responsive time in 100 ms slices and invalidate their
+//   window across document visibility changes so main-thread stalls and
+//   background throttling are never charged to the script. A 50 ms miss
+//   resolves the caller with no intent and is a strike; a self-measured
+//   duration over 5 ms or a thrown handler is a strike; a clean reply resets
+//   the count. Three consecutive strikes, a hard stall, an init timeout or
+//   failure, or a protocol violation (an intent validateIntent rejects, or one
+//   the Worker could not clone) end the generation: the frame is removed, which
+//   kills its Worker, and the host falls back (classifying startup/hard-stall
+//   timeouts as recoverable and script/protocol failures as non-recoverable).
+//   Unknown catalog names are warnings only.
 // - Fallback means "no script opinion": calls resolve with intent null and
 //   fallback true, and the classic scenario runner (the arbitration
 //   authority, which already runs the built-in table) decides. Fallback is
@@ -101,7 +106,7 @@ export type SandboxResult = {
 export type SandboxState =
   | { status: "idle" }
   | { status: "loading" | "active"; packId: string; etag: string; generationId: number }
-  | { status: "fallback"; packId: string; etag: string; reason: string };
+  | { status: "fallback"; packId: string; etag: string; reason: string; recoverable?: boolean };
 
 export type SandboxDiagnostic = {
   kind: "ready" | "strike" | "fallback" | "warning";
@@ -111,6 +116,7 @@ export type SandboxDiagnostic = {
   message: string;
   strikes: number;
   durationMs?: number;
+  recoverable?: boolean;
 };
 
 export type SandboxHost = {
@@ -224,6 +230,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   let status: SandboxState["status"] = "idle";
   let current: Current | null = null;
   let reason = "";
+  let recoverableFallback = false;
   let lastGeneration = 0;
   let generationId = 0;
   let frame: FrameHandle | null = null;
@@ -235,11 +242,14 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   let nextSeq = 1;
   let inflight: Call | null = null;
   const queue: Call[] = [];
-  /** packId -> the revision whose generation fell back, and why. */
-  const failed = new Map<string, { etag: string; reason: string }>();
+  /** packId -> the revision whose generation fell back, why, and whether it is recoverable. */
+  const failed = new Map<string, { etag: string; reason: string; recoverable: boolean }>();
   let waiters: Array<(state: SandboxState) => void> = [];
   const listeners = new Set<(diagnostic: SandboxDiagnostic) => void>();
   let disposed = false;
+  let visibilityEpoch = 0;
+  const visibilityWaiters = new Set<() => void>();
+  const timerCleanups = new WeakMap<TimerHandle[], Set<() => void>>();
 
   const updates = createUpdateController({
     env,
@@ -249,6 +259,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     nextSeq: () => nextSeq++,
     clearTimers,
     deadline,
+    responsiveDeadline,
     emit,
     strike,
     resetStrikes: () => { strikes = 0; },
@@ -256,18 +267,23 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   });
 
   const unlisten = env.listen(receive);
+  const unlistenVisibility = env.onVisibilityChange(() => {
+    visibilityEpoch++;
+    for (const notify of [...visibilityWaiters]) notify();
+  });
 
   function state(): SandboxState {
     if (status === "idle" || !current) return { status: "idle" };
-    if (status === "fallback") return { status, packId: current.packId, etag: current.etag, reason };
+    if (status === "fallback") return { status, packId: current.packId, etag: current.etag, reason, recoverable: recoverableFallback };
     return { status, packId: current.packId, etag: current.etag, generationId };
   }
 
-  function emit(kind: SandboxDiagnostic["kind"], message: string, durationMs?: number): void {
+  function emit(kind: SandboxDiagnostic["kind"], message: string, durationMs?: number, recoverable?: boolean): void {
     const diagnostic: SandboxDiagnostic = {
       kind, packId: current?.packId ?? "", etag: current?.etag ?? "", generationId, message, strikes,
     };
     if (durationMs !== undefined) diagnostic.durationMs = durationMs;
+    if (recoverable !== undefined) diagnostic.recoverable = recoverable;
     for (const listener of [...listeners]) {
       try {
         listener(diagnostic);
@@ -286,8 +302,26 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   }
 
   function clearTimers(timers: TimerHandle[]): void {
+    const cleanups = timerCleanups.get(timers);
+    if (cleanups) {
+      timerCleanups.delete(timers);
+      for (const cleanup of [...cleanups]) cleanup();
+    }
     for (const handle of timers) env.clearTimer(handle);
     timers.length = 0;
+  }
+
+  function registerCleanup(timers: TimerHandle[], cleanup: () => void): () => void {
+    let cleanups = timerCleanups.get(timers);
+    if (!cleanups) {
+      cleanups = new Set();
+      timerCleanups.set(timers, cleanups);
+    }
+    cleanups.add(cleanup);
+    return () => {
+      cleanups.delete(cleanup);
+      if (cleanups.size === 0) timerCleanups.delete(timers);
+    };
   }
 
   /** Runs check after ms, then once more after a yielded macrotask so an already-queued reply lands first. */
@@ -301,40 +335,151 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   }
 
   /**
-   * deadline for a call's reply window. The reply crosses the Worker and the
-   * bridge frame, two message hops that share the page's main thread; a timer
-   * that fires more than STALL_SLACK_MS late means the thread was busy (a
-   * stage render, a model compile), so the reply may still be queued behind
-   * it. That window is not charged: it re-arms, bounded by the hard stall.
+   * Shared visibility-aware watchdog harness: clears its own timer on
+   * completion or clearTimers(), tracks visibilityEpoch, and calls onArm()
+   * whenever the document is visible and stillMissing() holds.
    */
-  function stallTolerantDeadline(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void {
-    const at = env.now();
-    timers.push(env.setTimer(() => {
-      if (!stillMissing()) return;
-      if (env.now() - at - ms > STALL_SLACK_MS) stallTolerantDeadline(timers, ms, stillMissing, expire);
-      else deadline(timers, 0, stillMissing, expire);
-    }, ms));
+  function watchVisibility(
+    timers: TimerHandle[],
+    stillMissing: () => boolean,
+    onInvalidate: () => void,
+    run: (controls: {
+      schedule: (fn: () => void, delay: number) => void;
+      finish: () => void;
+      isDone: () => boolean;
+      epoch: () => number;
+    }) => void,
+  ): void {
+    let activeHandle: TimerHandle | null = null;
+    let done = false;
+
+    const clearActive = (): void => {
+      if (activeHandle === null) return;
+      env.clearTimer(activeHandle);
+      const idx = timers.indexOf(activeHandle);
+      if (idx >= 0) timers.splice(idx, 1);
+      activeHandle = null;
+    };
+
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      clearActive();
+      visibilityWaiters.delete(onVisibility);
+      unregisterCleanup();
+    };
+
+    const schedule = (fn: () => void, delay: number): void => {
+      clearActive();
+      const handle = env.setTimer(() => {
+        if (activeHandle === handle) {
+          const idx = timers.indexOf(handle);
+          if (idx >= 0) timers.splice(idx, 1);
+          activeHandle = null;
+        }
+        fn();
+      }, delay);
+      activeHandle = handle;
+      timers.push(handle);
+    };
+
+    const controls = {
+      schedule,
+      finish,
+      isDone: () => done,
+      epoch: () => visibilityEpoch,
+    };
+
+    const onVisibility = (): void => {
+      if (done) return;
+      if (!stillMissing()) {
+        finish();
+        return;
+      }
+      clearActive();
+      onInvalidate();
+      if (!env.hidden()) run(controls);
+    };
+
+    const unregisterCleanup = registerCleanup(timers, finish);
+    visibilityWaiters.add(onVisibility);
+    if (!env.hidden()) run(controls);
   }
 
   /**
-   * deadline for the startup clock, counted in STARTUP_SLICE_MS slices of
-   * responsive time: a slice that fired late (the main thread, which the
-   * same-origin bridge frame shares, was busy elsewhere) counts only its
-   * scheduled length, so a page busy parsing a model is not charged.
+   * deadline for a call's reply window. The reply crosses the Worker and the
+   * bridge frame, two message hops that share the page's main thread; a timer
+   * that fires more than STALL_SLACK_MS late (or across a visibility change)
+   * means the thread was busy or hidden, so the reply may still be queued
+   * behind it. That window is not charged: it re-arms, bounded by the hard stall.
+   */
+  function stallTolerantDeadline(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void {
+    const arm = (c: Parameters<Parameters<typeof watchVisibility>[3]>[0]): void => {
+      if (c.isDone() || !stillMissing()) { c.finish(); return; }
+      if (env.hidden()) return;
+      const at = env.now();
+      const armedEpoch = c.epoch();
+      c.schedule(() => {
+        if (c.isDone() || !stillMissing()) { c.finish(); return; }
+        if (env.hidden() || c.epoch() !== armedEpoch || env.now() - at - ms > STALL_SLACK_MS) {
+          if (!env.hidden()) arm(c);
+          return;
+        }
+        const yieldEpoch = c.epoch();
+        c.schedule(() => {
+          if (c.isDone() || !stillMissing()) { c.finish(); return; }
+          if (env.hidden() || c.epoch() !== yieldEpoch) {
+            if (!env.hidden()) arm(c);
+            return;
+          }
+          c.finish();
+          expire();
+        }, 0);
+      }, ms);
+    };
+    watchVisibility(timers, stillMissing, () => {}, arm);
+  }
+
+  /**
+   * Responsive-time deadline counted in STARTUP_SLICE_MS slices: a slice that
+   * fired late (main thread busy) counts only its scheduled length, and any
+   * visibility change invalidates accumulated responsive time and pauses while
+   * the document is hidden.
    */
   function responsiveDeadline(timers: TimerHandle[], ms: number, stillMissing: () => boolean, expire: () => void): void {
     let spent = 0;
-    const slice = (): void => {
+    const arm = (c: Parameters<Parameters<typeof watchVisibility>[3]>[0]): void => {
+      if (c.isDone() || !stillMissing()) { c.finish(); return; }
+      if (env.hidden()) { spent = 0; return; }
       const length = Math.min(STARTUP_SLICE_MS, ms - spent);
       const at = env.now();
-      timers.push(env.setTimer(() => {
-        if (!stillMissing()) return;
+      const sliceEpoch = c.epoch();
+      c.schedule(() => {
+        if (c.isDone() || !stillMissing()) { c.finish(); return; }
+        if (env.hidden() || c.epoch() !== sliceEpoch) {
+          spent = 0;
+          if (!env.hidden()) arm(c);
+          return;
+        }
         spent += Math.min(Math.max(env.now() - at, 0), length);
-        if (spent < ms) slice();
-        else deadline(timers, 0, stillMissing, expire);
-      }, length));
+        if (spent < ms) {
+          arm(c);
+          return;
+        }
+        const yieldEpoch = c.epoch();
+        c.schedule(() => {
+          if (c.isDone() || !stillMissing()) { c.finish(); return; }
+          if (env.hidden() || c.epoch() !== yieldEpoch) {
+            spent = 0;
+            if (!env.hidden()) arm(c);
+            return;
+          }
+          c.finish();
+          expire();
+        }, 0);
+      }, length);
     };
-    slice();
+    watchVisibility(timers, stillMissing, () => { spent = 0; }, arm);
   }
 
   function dropFrame(): void {
@@ -364,13 +509,14 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
   }
 
   /** Ends the generation and falls back for the current revision. */
-  function fallBack(why: string): void {
+  function fallBack(why: string, recoverable = false): void {
     if (!current || status === "fallback") return;
     dropFrame();
     status = "fallback";
     reason = why;
-    failed.set(current.packId, { etag: current.etag, reason: why });
-    emit("fallback", why);
+    recoverableFallback = recoverable;
+    failed.set(current.packId, { etag: current.etag, reason: why, recoverable });
+    emit("fallback", why, undefined, recoverable);
     drain(true, "");
     settle();
   }
@@ -381,6 +527,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     drain(false, "superseded by a new state machine load");
     status = "loading";
     reason = "";
+    recoverableFallback = false;
     strikes = 0;
     generationId = ++lastGeneration;
     const generation = generationId;
@@ -391,7 +538,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       () => generationId === generation && status === "loading" && !booted,
       () => fallBack(initPosted
         ? "the sandbox Worker did not start within " + BRIDGE_STARTUP_TIMEOUT_MS + " ms"
-        : "the sandbox bridge did not load within " + BRIDGE_STARTUP_TIMEOUT_MS + " ms"));
+        : "the sandbox bridge did not load within " + BRIDGE_STARTUP_TIMEOUT_MS + " ms", true));
   }
 
   function postInit(): void {
@@ -409,15 +556,15 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
     booted = true;
     clearTimers(lifecycleTimers);
     const generation = generationId;
-    deadline(lifecycleTimers, INIT_TIMEOUT_MS,
+    responsiveDeadline(lifecycleTimers, INIT_TIMEOUT_MS,
       () => generationId === generation && status === "loading",
-      () => fallBack("the state machine did not initialize within " + INIT_TIMEOUT_MS + " ms"));
+      () => fallBack("the state machine did not initialize within " + INIT_TIMEOUT_MS + " ms", false));
   }
 
   function strike(why: string, durationMs?: number): void {
     strikes++;
     emit("strike", why, durationMs);
-    if (strikes >= STRIKE_LIMIT) fallBack(STRIKE_LIMIT + " consecutive strikes; last: " + why);
+    if (strikes >= STRIKE_LIMIT) fallBack(STRIKE_LIMIT + " consecutive strikes; last: " + why, false);
   }
 
   function pump(): void {
@@ -434,8 +581,8 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       call.resolve(none(false, ["the state machine missed its " + CALL_TIMEOUT_MS + " ms reply window"]), null);
       strike("no reply within " + CALL_TIMEOUT_MS + " ms");
     });
-    deadline(call.timers, HARD_STALL_MS, missing,
-      () => fallBack("the state machine stalled for " + HARD_STALL_MS + " ms"));
+    responsiveDeadline(call.timers, HARD_STALL_MS, missing,
+      () => fallBack("the state machine stalled for " + HARD_STALL_MS + " ms", true));
   }
 
   function finish(call: Call, result: SandboxResult, probe?: WorkerProbe | null): void {
@@ -608,6 +755,7 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
         // Fallback persists for this revision until retry() or a new etag.
         status = "fallback";
         reason = remembered.reason;
+        recoverableFallback = remembered.recoverable;
         settle();
         return Promise.resolve(state());
       }
@@ -654,9 +802,13 @@ export function createSandboxHost(options: SandboxHostOptions = {}): SandboxHost
       drain(true, "");
       status = "idle";
       current = null;
+      reason = "";
+      recoverableFallback = false;
       settle();
       disposed = true;
       unlisten();
+      unlistenVisibility();
+      visibilityWaiters.clear();
       listeners.clear();
     },
 

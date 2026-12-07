@@ -54,8 +54,49 @@
 
   function makeVrmRig(pack, options = {}) {
     const loadCancel = new AbortController();
-    const clipRt = C.clipV2?.createRuntime(pack, loadCancel.signal, options) || C.vrmClip?.createPackClipRuntime(pack, loadCancel.signal) || null;
-    let clipRig, clipContext;
+    const rawClipRt = C.clipV2?.createRuntime(pack, loadCancel.signal, options) || C.vrmClip?.createPackClipRuntime(pack, loadCancel.signal) || null;
+    const clipRt = rawClipRt ? {
+      ...rawClipRt,
+      sync(...args) {
+        if (syncMixerFaultLatch()) return null;
+        return rawClipRt.sync(...args);
+      },
+      setMixerState(state) {
+        if (syncMixerFaultLatch()) return;
+        return rawClipRt.setMixerState?.(state);
+      }
+    } : null;
+    let clipRig, clipContext, clipBoneBaseline = null;
+    function captureClipBoneBaseline(vrm) {
+      if (!vrm?.humanoid) return null;
+      const poseSet = new Set(C.vrmAvatar?.POSE_BONES || []);
+      const names = new Set(["hips", "spine", "chest", "upperChest", "neck", "head", "jaw", "leftEye", "rightEye"]);
+      for (const name of Object.keys(vrm.humanoid.humanBones || {})) names.add(name);
+      const entries = [];
+      for (const name of names) {
+        const node = vrm.humanoid.getNormalizedBoneNode?.(name);
+        if (!node) continue;
+        const pos = name === "hips" && node.position ? [node.position.x, node.position.y, node.position.z] : null;
+        const quat = !poseSet.has(name) && node.quaternion ? [node.quaternion.x, node.quaternion.y, node.quaternion.z, node.quaternion.w] : null;
+        if (pos || quat) entries.push({ node, pos, quat });
+      }
+      return entries;
+    }
+    function restoreClipBoneBaseline() {
+      if (!clipBoneBaseline) return;
+      for (let i = 0; i < clipBoneBaseline.length; i++) {
+        const { node, pos, quat } = clipBoneBaseline[i];
+        if (pos && node.position) node.position.set(pos[0], pos[1], pos[2]);
+        if (quat && node.quaternion) node.quaternion.set(quat[0], quat[1], quat[2], quat[3]);
+      }
+      clipBoneBaseline = null;
+    }
+    function disposeClipRig() {
+      try { clipRig?.dispose?.(); } catch (_) { /* ignore */ }
+      clipRig = null;
+      clipContext = null;
+      restoreClipBoneBaseline();
+    }
     const clipFrameHooks = { onMark: options.onClipMark, legacy: { resolveFingers: undefined } };
     const exprCtrl = new VrmExpressionController(pack?.expressionMap);
     const speech = C.vrmSpeech.createHost({ exprCtrl, options, getElapsed: () => S.elapsed });
@@ -125,6 +166,92 @@
     let ridObserver = null;
     let listenersCancel = null;
     let visDocRef = null;
+    const CLIP_WARN_COOLDOWN_MS = 5000;
+    const CLIP_WARN_MAX_ENTRIES = 64;
+    const clipWarnAt = new Map();
+    let mixerFault = null;
+
+    function nowMs() {
+      return typeof performance !== "undefined" && typeof performance.now === "function"
+        ? performance.now()
+        : Date.now();
+    }
+
+    function warnClipWithCooldown(fingerprint, prefix, error) {
+      const now = nowMs();
+      const prev = clipWarnAt.get(fingerprint);
+      if (prev !== undefined && now - prev.at < CLIP_WARN_COOLDOWN_MS) {
+        prev.suppressed++;
+        return false;
+      }
+      const suppressed = prev ? prev.suppressed : 0;
+      if (clipWarnAt.size >= CLIP_WARN_MAX_ENTRIES) {
+        for (const [k, entry] of clipWarnAt) {
+          if (now - entry.at >= CLIP_WARN_COOLDOWN_MS) clipWarnAt.delete(k);
+        }
+        if (clipWarnAt.size >= CLIP_WARN_MAX_ENTRIES) clipWarnAt.delete(clipWarnAt.keys().next().value);
+      }
+      clipWarnAt.set(fingerprint, { at: now, suppressed: 0 });
+      const msg = error instanceof Error ? (error.message || String(error)) : String(error);
+      const suffix = suppressed > 0 ? " (" + suppressed + " suppressed)" : "";
+      if (typeof console !== "undefined") (console.warn || console.debug)?.call(console, prefix + suffix, msg, error);
+      return true;
+    }
+
+    function stableValueSignature(val, seen) {
+      if (val === null) return "null";
+      const t = typeof val;
+      if (t === "undefined") return "undef";
+      if (t === "boolean" || t === "number" || t === "string") {
+        if (t === "number" && Object.is(val, -0)) return "-0";
+        return JSON.stringify(val);
+      }
+      if (t !== "object") return "[" + t + "]";
+      if (!seen) seen = new Set();
+      if (seen.has(val)) return "[cycle]";
+      seen.add(val);
+      try {
+        if (Array.isArray(val)) {
+          let out = "[";
+          for (let i = 0; i < val.length; i++) {
+            if (i > 0) out += ",";
+            out += stableValueSignature(val[i], seen);
+          }
+          return out + "]";
+        }
+        const keys = Object.keys(val).sort();
+        let out = "{";
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i];
+          if (i > 0) out += ",";
+          out += JSON.stringify(k) + ":" + stableValueSignature(val[k], seen);
+        }
+        return out + "}";
+      } finally {
+        seen.delete(val);
+      }
+    }
+
+    function currentClipFaultSignature() {
+      const beat = S.activeBeatMeta?.playing?.entry?.priority === 62 ? S.activeBeatMeta.playing.beat : null;
+      return [
+        S.pack?.id || "",
+        S.mixerState ? stableValueSignature(S.mixerState) : "classic",
+        S.activeGesture || "",
+        S.activePose || "",
+        S.clipTriggerSeq || 0,
+        beat ? stableValueSignature(beat) : ""
+      ].join("|");
+    }
+
+    function syncMixerFaultLatch() {
+      if (!mixerFault) return false;
+      if (mixerFault.rev !== (S.pack?.rev || "") || mixerFault.sig !== currentClipFaultSignature()) {
+        mixerFault = null;
+        return false;
+      }
+      return true;
+    }
 
     // Hidden tabs draw nothing; on wake the next render must not see a huge dt.
     function onVisibilityChange() {
@@ -161,8 +288,7 @@
     function disposeVrmOnly() {
       S.parseSeq = (S.parseSeq || 0) + 1;
       setScrollBounce(0);
-      clipRig?.dispose();
-      clipRig = null;
+      disposeClipRig();
       springSnapshots.length = 0;
       avatar.disposeVrmState();
       // Unparent the CI pin first so deepDispose never frees its GPU resources.
@@ -255,53 +381,67 @@
       if (!S.clipBase || !engine || !C.createClipRig) return false;
       const { THREE } = S.runtime;
       const look = S.vrm.lookAt;
+      const prevLookAuto = look?.autoUpdate;
+      if (syncMixerFaultLatch()) {
+        disposeClipRig();
+        try { S.clipBase.fallback(); } catch (_) { /* ignore */ }
+        S.clipBase = null;
+        try { clipRt?.stop?.(true); } catch (_) { /* ignore */ }
+        if (look) look.target = S.lookTarget;
+        exprCtrl.setClipTargets(null);
+        exprCtrl.setClipReflexes(null);
+        return false;
+      }
       clipContext = { dt, kick };
-      clipRig ||= C.createClipRig(engine, {
-        THREE, vrm: S.vrm, scene: S.scene, camera: S.camera, lookTarget: S.lookTarget,
-        getProps: () => S.props?.getPropObjects?.(),
-        getPropRestWorld: (n, p, q) => S.props?.getPropRestWorld?.(n, p, q),
-        phoneScale: () => S.props?.getPhoneScale?.(),
-        propPoint: (id, anchor, out) => S.props?.getPropAnchorWorld?.(THREE, id, anchor, out),
-        framing: avatar.getCameraFraming,
-        pose: bones => S.clipBase.follow(bones),
-        afterPose(pose, deskIK) {
-          S.clipBase.afterPose(pose, deskIK);
-        },
-        expressions(amounts, reflexes) {
-          exprCtrl.setClipTargets(amounts.size ? Object.fromEntries(amounts) : null);
-          exprCtrl.setClipReflexes(reflexes);
-          avatar.stepEyeReflexes(clipContext.dt);
-          speech.sample(clipContext.dt);
-          exprCtrl.update(clipContext.dt);
-        },
-        spring(step) {
-          const lookAt = S.vrm.lookAt;
-          const auto = lookAt?.autoUpdate;
-          if (lookAt) lookAt.autoUpdate = false;
-          try {
-            if (step.state === "off") {
-              S.vrm.humanoid?.update?.();
-              S.vrm.nodeConstraintManager?.update?.();
-              S.vrm.expressionManager?.update?.();
-            } else updateVrm(step.dt, clipContext.kick);
-          } finally { if (lookAt) lookAt.autoUpdate = auto; }
-        },
-        baseEyes() {
-          avatar.applyEyeTarget(clipContext.dt);
-        },
-        eyes() {
-          if (!S.vrm.lookAt?.autoUpdate) return;
-          S.vrm.humanoid?.getRawBoneNode?.("head")?.updateWorldMatrix(true, false);
-          S.lookTarget?.updateMatrixWorld(true);
-          S.vrm.lookAt.update(clipContext.dt);
-        },
-        convergence(target, ownsPhone) {
-          if (ownsPhone && target) avatar.convergePhoneEyes(1);
-          S.vrm.lookAt?.applier?.expressions?.update();
-        },
-        eyeSmile: () => exprCtrl.applyEyeSmile()
-      });
       try {
+        if (!clipRig) {
+          clipBoneBaseline ||= captureClipBoneBaseline(S.vrm);
+          clipRig = C.createClipRig(engine, {
+          THREE, vrm: S.vrm, scene: S.scene, camera: S.camera, lookTarget: S.lookTarget,
+          getProps: () => S.props?.getPropObjects?.(),
+          getPropRestWorld: (n, p, q) => S.props?.getPropRestWorld?.(n, p, q),
+          phoneScale: () => S.props?.getPhoneScale?.(),
+          propPoint: (id, anchor, out) => S.props?.getPropAnchorWorld?.(THREE, id, anchor, out),
+          framing: avatar.getCameraFraming,
+          pose: bones => S.clipBase.follow(bones),
+          afterPose(pose, deskIK) {
+            S.clipBase.afterPose(pose, deskIK);
+          },
+          expressions(amounts, reflexes) {
+            exprCtrl.setClipTargets(amounts.size ? Object.fromEntries(amounts) : null);
+            exprCtrl.setClipReflexes(reflexes);
+            avatar.stepEyeReflexes(clipContext.dt);
+            speech.sample(clipContext.dt);
+            exprCtrl.update(clipContext.dt);
+          },
+          spring(step) {
+            const lookAt = S.vrm.lookAt;
+            const auto = lookAt?.autoUpdate;
+            if (lookAt) lookAt.autoUpdate = false;
+            try {
+              if (step.state === "off") {
+                S.vrm.humanoid?.update?.();
+                S.vrm.nodeConstraintManager?.update?.();
+                S.vrm.expressionManager?.update?.();
+              } else updateVrm(step.dt, clipContext.kick);
+            } finally { if (lookAt) lookAt.autoUpdate = auto; }
+          },
+          baseEyes() {
+            avatar.applyEyeTarget(clipContext.dt);
+          },
+          eyes() {
+            if (!S.vrm.lookAt?.autoUpdate) return;
+            S.vrm.humanoid?.getRawBoneNode?.("head")?.updateWorldMatrix(true, false);
+            S.lookTarget?.updateMatrixWorld(true);
+            S.vrm.lookAt.update(clipContext.dt);
+          },
+          convergence(target, ownsPhone) {
+            if (ownsPhone && target) avatar.convergePhoneEyes(1);
+            S.vrm.lookAt?.applier?.expressions?.update();
+          },
+          eyeSmile: () => exprCtrl.applyEyeSmile()
+        });
+        }
         clipFrameHooks.legacy.resolveFingers = C.vrmIk?.resolveFingerSpec;
         const config = {
           targets: S.clipBase.targets, total: S.elapsed, dt,
@@ -324,10 +464,25 @@
         }, config);
         return true;
       } catch (error) {
-        options.onClipError?.(error);
-        clipRt.stop(true);
-        S.clipBase.fallback();
-        if (look) look.target = S.lookTarget;
+        const rev = S.pack?.rev || "";
+        const sig = currentClipFaultSignature();
+        const msg = error instanceof Error ? (error.message || String(error)) : String(error);
+        mixerFault = { rev, sig, message: msg, at: nowMs() };
+        warnClipWithCooldown("clip-fault|" + rev + "|" + sig + "|" + msg, "[companion-vrm] renderClip fault:", error);
+        disposeClipRig();
+        try { clipRt?.stop?.(true); } catch (_) { /* ignore */ }
+        try { S.clipBase?.fallback?.(); } catch (_) { /* ignore */ }
+        S.clipBase = null;
+        if (look) {
+          look.target = S.lookTarget;
+          if (prevLookAuto !== undefined) look.autoUpdate = prevLookAuto;
+        }
+        exprCtrl.setClipTargets(null);
+        exprCtrl.setClipReflexes(null);
+        try { options.onClipError?.(error); } catch (cbError) {
+          const cbMsg = cbError instanceof Error ? (cbError.message || String(cbError)) : String(cbError);
+          warnClipWithCooldown("clip-error-cb|" + cbMsg, "[companion-vrm] onClipError callback failed:", cbError);
+        }
         return false;
       }
     }
@@ -599,6 +754,7 @@
         S.activePose = resolved.pose;
         S.activeGesture = resolved.gesture;
         S.activeExpression = resolved.expression;
+        syncMixerFaultLatch();
         exprCtrl.setState(S.activeExpression);
         viewObj.pose = S.activePose;
         viewObj.gesture = S.activeGesture;
@@ -656,11 +812,18 @@
       setMixerState(state, breakoutAllowed = true) {
         if (!state) S.breakout.resetBreakoutDedupe();
         S.mixerState = state && typeof state === "object" ? state : null;
+        if (syncMixerFaultLatch()) return;
         S.breakout.consume(S.mixerState?.breakout, breakoutAllowed && !S.paused && !S.docHidden);
         exprCtrl.setMixerReflex(S.mixerState?.reflex);
         const base = S.mixerState?.base || null;
         if (base !== spawnBase) { spawnBase = base; spawnOwnerKey = base ? [base.clip, base.section, base.startSec, base.endSec, base.seq].join("|") : null; }
-        clipRt?.setMixerState?.(S.mixerState);
+        rawClipRt?.setMixerState?.(S.mixerState);
+      },
+      retryClipMixer() {
+        const hadFault = !!mixerFault;
+        mixerFault = null;
+        if (hadFault && S.mixerState) rawClipRt?.setMixerState?.(S.mixerState);
+        return hadFault;
       },
       spawn(e, o) { S.spawns?.spawn(e, o); },
       pop(s) { return S.spawns?.pop(s) ?? null; },
@@ -712,6 +875,7 @@
           activeVrmaKey: av.activeVrmaKey,
           activeClip,
           layers: activeClip?.layers || [],
+          mixerFault: mixerFault ? { ...mixerFault } : null,
           spawns: S.spawns?.debugState(),
           activeSentinel: av.activeSentinel,
           surprisedStrategy: exprCtrl.surprisedStrategy,
@@ -769,6 +933,8 @@
         ridObserver = null;
         S.spawns?.dispose();
         clipRt?.dispose?.();
+        mixerFault = null;
+        clipWarnAt.clear();
         disposeRendererOnly(true);
         cachedModel = null;
         modelFetchPromise = null;
