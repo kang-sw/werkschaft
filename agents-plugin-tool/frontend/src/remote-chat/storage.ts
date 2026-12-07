@@ -7,6 +7,7 @@ import type {
 
 export interface EventPatch {
   append_reply?: boolean;
+  reset_hops?: boolean;
   room_manifest?: boolean;
   message?: ChatMessage;
   conversation?: ConversationRecord;
@@ -22,17 +23,34 @@ function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): 
     if ((next.manifest_rev ?? 0) < current.manifest_rev || (next.manifest_rev === current.manifest_rev
       && (next.updated_by_device ?? "") <= (current.updated_by_device ?? ""))) return current;
   }
-  if (!patch.append_reply || !current || !patch.message) return patch.conversation;
+  if (patch.room_manifest && current && patch.conversation) {
+    const next = patch.conversation;
+    return { ...current, conv_kind: next.conv_kind, room_title: next.room_title, members: next.members,
+      fanout_mode: next.fanout_mode, manifest_rev: next.manifest_rev, updated_by_device: next.updated_by_device,
+      hop_unlimited: next.hop_unlimited, hop_budget: next.hop_budget, forwarding_stopped: next.forwarding_stopped,
+      hop_paused: false, pending_flush_event_ids: [], forward_pending_event_ids: [], updated_at: next.updated_at };
+  }
+  if ((!patch.append_reply && !patch.reset_hops) || !current || !patch.message) return patch.conversation;
   const room = structuredClone(current);
-  if (room.conv_kind === "group" && room.fanout_mode !== "daemon" && !patch.message.display_only) {
+  if (patch.append_reply && patch.message.role === "agent" && room.conv_kind === "group" && room.fanout_mode !== "daemon" && !patch.message.display_only) {
     const field = patch.message.fromFlush ? "pending_flush_event_ids" : "forward_pending_event_ids";
     room[field] = [...new Set([...(room[field] ?? []), patch.message.event_id])];
+  }
+  if (patch.reset_hops) {
+    room.hop_count = 0;
+    room.hop_paused = false;
+    if (room.fanout_mode !== "daemon") room.hop_budget = patch.conversation?.hop_budget ?? room.hop_budget;
   }
   room.updated_at = patch.conversation?.updated_at ?? room.updated_at;
   return room;
 }
 
+export type ConversationMutation = (current: ConversationRecord | undefined) => ConversationRecord | undefined;
+
 export interface RemoteChatStore {
+  // Synchronous mutations run on a clone inside one readwrite transaction.
+  // Returning undefined leaves the row unchanged; return its committed value.
+  updateConversation(id: string, mutate: ConversationMutation): Promise<ConversationRecord | undefined>;
   updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined>;
   listForwardDeliveries(): Promise<ForwardDelivery[]>;
   putForwardDelivery(delivery: ForwardDelivery): Promise<void>;
@@ -73,6 +91,12 @@ function chronological(a: ChatMessage, b: ChatMessage): number {
 }
 
 export class MemoryStore implements RemoteChatStore {
+  async updateConversation(id: string, mutate: ConversationMutation): Promise<ConversationRecord | undefined> {
+    const current = structuredClone(this.conversations.get(id));
+    const next = mutate(current);
+    if (next) this.conversations.set(id, structuredClone(next));
+    return structuredClone(this.conversations.get(id));
+  }
   async updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined> {
     const room = structuredClone(this.conversations.get(id));
     const patch = room && build(room);
@@ -183,6 +207,32 @@ export class IndexedDBStore implements RemoteChatStore {
       run(tx.objectStore(table));
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error ?? new Error("Storage write aborted"));
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async updateConversation(id: string, mutate: ConversationMutation): Promise<ConversationRecord | undefined> {
+    const db = await this.database;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("conversations", "readwrite");
+      const rooms = tx.objectStore("conversations");
+      const request = rooms.get(id);
+      let committed: ConversationRecord | undefined;
+      let failed = false, failure: unknown;
+      request.onsuccess = () => {
+        try {
+          committed = structuredClone(request.result);
+          const next = mutate(request.result);
+          if (next) committed = structuredClone(next);
+          if (next) rooms.put(next);
+        } catch (error) {
+          // No writes precede the synchronous mutation, so a rejected guard
+          // leaves this read-only transaction body unchanged.
+          failed = true; failure = error;
+        }
+      };
+      tx.oncomplete = () => failed ? reject(failure) : resolve(structuredClone(committed));
+      tx.onabort = () => reject(tx.error ?? new Error("Conversation update aborted"));
       tx.onerror = () => reject(tx.error);
     });
   }
@@ -345,10 +395,10 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
     if (!contacts.has(contactKey(contact.host_id, contact.session_reply_id))) await store.putContact(contact);
   }
   for (const conversation of backup.conversations) {
-    if (!await store.getConversation(conversation.conv_id)) {
-      // History import must not wake live agents or resume another device's pending wave.
-      await store.putConversation({ ...conversation, hop_paused: true, pending_flush_event_ids: [], ...(conversation.forward_pending_event_ids === undefined ? {} : { forward_pending_event_ids: [] }) });
-    }
+    // Check absence and create atomically: an import cannot replace a room
+    // another tab created while backup metadata was being restored.
+    await store.updateConversation(conversation.conv_id, current => current ? undefined :
+      { ...conversation, hop_paused: true, pending_flush_event_ids: [], ...(conversation.forward_pending_event_ids === undefined ? {} : { forward_pending_event_ids: [] }) });
   }
   for (const message of backup.messages) {
     const local = await store.getMessage(message.event_id);

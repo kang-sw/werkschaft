@@ -18,7 +18,6 @@ interface RoomSyncContext {
   adapter(id: string): HostAdapter | undefined;
   rooms(): ConversationRecord[];
   label(member: MemberRef): string;
-  save(room: ConversationRecord): Promise<void>;
   publish(room: ConversationRecord): void;
   message(message: ChatMessage): void;
   emit(change: BrokerChange): void;
@@ -58,12 +57,11 @@ export class RoomSync {
       && host.account_id && host.slot_id && host.relay_url ? host : undefined;
   }
 
-  private async author(room: ConversationRecord, prior?: ConversationRecord): Promise<RoomManifest> {
-    const current = await this.context.store.getConversation(room.conv_id);
+  private author(room: ConversationRecord, prior?: ConversationRecord): RoomManifest {
     const hosts = [...room.members, ...(prior?.members ?? [])].map(m => this.ownerHost(m.host_id)).filter(h => h !== undefined);
     const slot = hosts[0]?.slot_id;
     if (!slot || hosts.some(h => h.slot_id !== slot)) throw new Error("Room requires this device's account slot");
-    room.manifest_rev = Math.max(room.manifest_rev ?? 0, current?.manifest_rev ?? 0, prior?.manifest_rev ?? 0) + 1;
+    room.manifest_rev = Math.max(room.manifest_rev ?? 0, prior?.manifest_rev ?? 0) + 1;
     room.updated_by_device = slot;
     const manifest: RoomManifest = {
       conv_id: room.conv_id, manifest_rev: room.manifest_rev, updated_by_device: slot, title: room.room_title,
@@ -89,13 +87,13 @@ export class RoomSync {
   }
 
   /** Called only for local mutations. Runtime capability loss never authors a downgrade. */
-  async prepare(room: ConversationRecord, prior?: ConversationRecord): Promise<RoomTraffic | undefined> {
+  prepare(room: ConversationRecord, prior?: ConversationRecord): RoomTraffic | undefined {
     if (!prior && this.eligibility(room).eligible) { room.fanout_mode = "daemon"; room.hop_budget = 12; }
     if (prior?.fanout_mode === "daemon" && room.members.some(m => !prior.members.some(p => p.host_id === m.host_id && p.session_reply_id === m.session_reply_id))
       && !this.eligibility(room).eligible) room.fanout_mode = "pwa";
     if (room.fanout_mode !== "daemon" && prior?.fanout_mode !== "daemon") return;
     if (prior && content(room) === content(prior)) return;
-    const manifest = await this.author(room, prior);
+    const manifest = this.author(room, prior);
     room.pending_flush_event_ids = [];
     room.forward_pending_event_ids = [];
     const paused = prior && room.forwarding_stopped !== prior.forwarding_stopped;
@@ -105,33 +103,20 @@ export class RoomSync {
     } : { v: 1, type: "room_manifest_upsert", manifest, ts: this.context.stamp() });
   }
 
-  async setMode(room: ConversationRecord, mode: FanoutMode): Promise<ConversationRecord> {
+  changeMode(room: ConversationRecord, prior: ConversationRecord | undefined, mode: FanoutMode): RoomTraffic {
     if (mode !== "daemon" && mode !== "pwa") throw new Error("Invalid room fanout mode");
     const eligibility = this.eligibility(room);
     if (mode === "daemon" && !eligibility.eligible) throw new Error("Room is ineligible: " + eligibility.reason);
-    const prior = structuredClone(room);
     room.fanout_mode = mode;
-    const manifest = await this.author(room, prior);
+    const manifest = this.author(room, prior);
     room.pending_flush_event_ids = [];
     room.forward_pending_event_ids = [];
-    await this.context.save(room);
-    await this.send(this.traffic(room, prior, { v: 1, type: "room_manifest_upsert", manifest, ts: this.context.stamp() }));
-    return structuredClone(room);
+    return this.traffic(room, prior, { v: 1, type: "room_manifest_upsert", manifest, ts: this.context.stamp() });
   }
 
-  async unlimited(room: ConversationRecord, enabled: boolean): Promise<void> {
-    const prior = structuredClone(room);
-    room.hop_unlimited = enabled;
-    const traffic = await this.prepare(room, prior);
-    await this.context.save(room);
-    await this.send(traffic);
-  }
-  async reset(room: ConversationRecord): Promise<void> {
-    room.hop_count = 0;
-    room.hop_paused = false;
-    await this.context.save(room);
-    await this.send(this.traffic(room, undefined, { v: 1, type: "room_control", conv_id: room.conv_id,
-      action: "reset_hops", control_id: this.context.newId(), ts: this.context.stamp() }));
+  resetTraffic(room: ConversationRecord): RoomTraffic {
+    return this.traffic(room, undefined, { v: 1, type: "room_control", conv_id: room.conv_id,
+      action: "reset_hops", control_id: this.context.newId(), ts: this.context.stamp() });
   }
 
   async manifest(event: RoomSyncManifestEnvelope): Promise<void> {
