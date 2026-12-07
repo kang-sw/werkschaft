@@ -112,9 +112,9 @@ test('visibility gates stop scheduling and resume only when every condition hold
   assert.equal(f.pending.size, 0); assert.equal(f.losses, 1); assert.equal(f.disposed, 1);
   f.notify(); assert.equal(f.pending.size, 0);
 });
-test('reduced motion renders once per visibility transition or explicit change and reseed changes archetype', () => {
+test('reduced motion starts settling immediately and reseed changes archetype', () => {
   applyWeatherState(null); const f = fixture(true), h = mount(f.options);
-  assert.equal(f.draws, 1); assert.equal(f.pending.size, 0); f.notify(); assert.equal(f.draws, 1);
+  assert.equal(f.draws, 1); assert.equal(f.pending.size, 1); f.notify(); assert.equal(f.draws, 1);
   const seed = f.canvas.attrs.get('data-scenery-seed'), arch = f.canvas.attrs.get('data-scenery-archetype');
   const next = h.reseed(); assert.notEqual(String(next), seed); assert.notEqual(f.canvas.attrs.get('data-scenery-archetype'), arch);
   assert.equal(f.draws, 2); h.applyWeatherState({ weather: 'rain' }); assert.equal(f.draws, 3);
@@ -227,15 +227,15 @@ test('live prefers-reduced-motion changes stop continuous rAF, resume when clear
   assert.equal(f.pending.size, 1);
   mql.matches = true;
   for (const fn of mqlListeners) fn({ matches: true } as MediaQueryListEvent);
+  assert.equal(f.pending.size, 1);
+  for (let i = 1; i <= 1000 && f.pending.size; i++) f.frame(i * 200);
   assert.equal(f.pending.size, 0);
-  f.notify();
-  assert.equal(f.pending.size, 0);
-  assert.equal(f.draws, 2);
+  const settledDraws = f.draws; f.notify(); assert.equal(f.draws, settledDraws);
   mql.matches = false;
   for (const fn of mqlListeners) fn({ matches: false } as MediaQueryListEvent);
   assert.equal(f.pending.size, 1);
   f.frame();
-  assert.equal(f.draws, 3);
+  assert.equal(f.draws, settledDraws + 1);
   h.dispose();
   assert.equal(mqlListeners.size, 0);
 });
@@ -326,7 +326,9 @@ test('reduced motion attaches no parallax listeners and disposal removes every l
       target.addEventListener = (name, fn, opts) => { if (fn) attached.add(fn); if (name === 'pointermove') pointerAdds++; add(name, fn, opts); };
       target.removeEventListener = (name, fn, opts) => { if (fn) attached.delete(fn); remove(name, fn, opts); };
     }
-    const h = mount(f.options); f.frame(0); const initial = f.draws; move(f, 1, 1); settle(f);
+    const h = mount(f.options); f.frame(0);
+    if (reduced) for (let i = 1; i <= 1000 && f.pending.size; i++) f.frame(i * 200);
+    const initial = f.draws; move(f, 1, 1); settle(f);
     if (reduced) assert.equal(f.draws, initial);
     assert.equal(pointerAdds, reduced ? 1 : 2);
     if (reduced) { assert.equal(f.camera.yaw, 0); assert.equal(f.camera.pitch, 0); assert.equal(f.pending.size, 0); }
@@ -428,11 +430,13 @@ test('external reduced motion reveals one frame and pointer input never wakes re
   const f = fixture(true), h = mount({ ...f.options, externalPresentation: true });
   assert.equal(f.draws, 0);
   h.setPresentation({ visible: true, width: 400, height: 200 }); assert.equal(f.draws, 1);
-  h.setPointer(1, 1); assert.equal(f.draws, 1); assert.equal(f.pending.size, 0);
-  h.setPresentation({ visible: true }); assert.equal(f.draws, 1);
-  h.setPresentation({ visible: false }); h.setPresentation({ visible: true }); assert.equal(f.draws, 2);
+  h.setPointer(1, 1); assert.equal(f.draws, 1); assert.equal(f.pending.size, 1);
+  for (let i = 1; i <= 1000 && f.pending.size; i++) f.frame(i * 200);
+  assert.equal(f.pending.size, 0); const settledDraws = f.draws;
+  h.setPresentation({ visible: true }); assert.equal(f.draws, settledDraws);
+  h.setPresentation({ visible: false }); h.setPresentation({ visible: true }); assert.equal(f.draws, settledDraws + 1);
   h.setPresentation({ visible: true, dragging: true }); h.setPointer(-1, 1);
-  assert.equal(f.draws, 2); assert.equal(f.pending.size, 0);
+  assert.equal(f.draws, settledDraws + 1); assert.equal(f.pending.size, 0);
   h.dispose();
 });
 
@@ -746,7 +750,8 @@ test('cached sizing and stats render without layout reads or attribute mutations
   resized([{ target: f.canvas, contentRect: { width: 400, height: 300 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
   f.frame(400); assert.equal(h.getStats().width, 400); assert.equal(h.getStats().height, 300); assert.equal(reads, 1);
   resized([{ target: f.canvas, borderBoxSize: [{ inlineSize: 4000, blockSize: 3000 }] }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
-  f.frame(450); assert.ok(f.canvas.width * f.canvas.height <= 2_100_000);
+  f.frame(450); assert.equal(h.getStats().tier, 1); // Fixture lacks hi-res GL capability.
+  assert.ok(f.canvas.width * f.canvas.height <= 2_100_000);
   h.dispose(); assert.equal(disconnected, true); assert.equal(h.getStats().fpsMode, 0);
 });
 test('idle slots downshift after five seconds and activity wakes immediately', () => {

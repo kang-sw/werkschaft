@@ -13,6 +13,15 @@ import { WS_SKY_UNITS } from "./sky-samplers.ts";
 import type { PackTarget, TargetSet } from "./targets.ts";
 import type { MeshBuffers } from "./topology.ts";
 
+/** Setup-only hardware limit; minimal contexts use the WebGL2 minimum. */
+export function passInputOverflow(gl: WebGL2RenderingContext, spec: PassSpec): string | null {
+  const reported = Number(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS));
+  const maxUnits = Number.isFinite(reported) && reported > 0 ? reported : 16;
+  const available = Math.max(0, maxUnits - WS_SKY_UNITS.count);
+  const count = "inputs" in spec ? Object.keys(spec.inputs ?? {}).length : 0;
+  return count > available ? `Pass ${spec.id} quarantined: ${count} inputs exceed ${available} available texture units` : null;
+}
+
 // Retained target identity also survives transactional executor replacement.
 const partialBakes = new WeakSet<PackTarget>();
 
@@ -54,6 +63,14 @@ export function createPassExecutor(gl: WebGL2RenderingContext, spec: PassSpec, b
   options: { program?: WebGLProgram; frag?: ResolvedShader; vert?: ResolvedShader; mesh?: MeshBuffers; layout: UniformLayout }): PassExecutor {
   const lifecycle = new PassLifecycle(bank, spec.type, spec.lifecycle);
   const result = { drawCalls: 0, complete: true };
+  const overflow = passInputOverflow(gl, spec);
+  if (overflow) {
+    const empty = new Float32Array(16);
+    return { spec, lifecycle, inputSignature: JSON.stringify("inputs" in spec ? spec.inputs : {}),
+      execute: () => result, reset() { lifecycle.invalidate(); },
+      snapshotState: () => ({ tile: 0, previousMatrix: empty.slice(), bakingMatrix: empty.slice() }),
+      restoreState() {} };
+  }
   const draw = "frag" in spec ? spec : null;
   const program = options.program;
   if (draw && !program) throw new Error("Drawing pass requires a program: " + spec.id);

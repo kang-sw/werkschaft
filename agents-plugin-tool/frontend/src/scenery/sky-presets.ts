@@ -360,13 +360,13 @@ for (const [index, cfg] of Object.entries(PUFF_LAYERS)) {
 export const QUALITY = { lite: [52, 5, 1], balanced: [68, 7, 1], high: [86, 8, 1] };
 export const PREVIEW_QUALITY = [28, 3, 0];
 export const MORPH_MODES = ['slow', 'normal', 'off'];
-export const TILE_W = 128;
+export const TILE_W = 64;
 export const TILE_H = 64;
 export const SHADOW_UNIT = 4;
 export const BURST_TILES = 12;
 export const BURST_ORDER = [1, 2, 3, 0, SHADOW_UNIT];
 export const ROUND_ROBIN = [1, SHADOW_UNIT, 2, 0, 3];
-export const MORPH_FADE = { slow: 2.4, normal: 1.2, off: 1.2 };
+export const MORPH_FADE = { slow: 5.0, normal: 4.0, off: 4.0 } as const;
 export const BURST_FADE = 0.3;
 export const SWEEP_REF_M = 1000;
 export const RISE_SPEED = 5.0;

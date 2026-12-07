@@ -2,13 +2,14 @@ import type { ShaderPackSkyBinding } from "./frame-data.ts";
 import { uniformLocations } from "./glsl-uniforms.ts";
 
 /** Reserved in every program, even without ws-sky: native layers 0..3, shadow 4,
- * blue noise 5, noise volume 6. Pack target/texture/sim inputs start at 7.
- * uWsSkyAtlas aliases the first native cloud layer (not a flattened sky);
- * sampleWsSky composites all four layers through the production sky function.
+ * blue noise 5, noise volume 6. Pack target/texture/sim inputs start at 11; previous layers/shadow occupy 7..10.
+ * uWsSkyAtlas / uCloudLayer0 exposes the current target.
+ * sampleWsSky / cloudLayerFetch provides the crossfaded path.
  */
-export const WS_SKY_UNITS = { first: 0, atlas: 0, shadow: 4, blueNoise: 5, noise3D: 6, count: 7 } as const;
+export const WS_SKY_UNITS = { first: 0, atlas: 0, shadow: 4, blueNoise: 5, noise3D: 6, prevFirst: 7, count: 11 } as const;
 const SAMPLERS = ["uCloudLayer0", "uCloudLayer1", "uCloudLayer2", "uCloudLayer3",
-  "uCloudShadowMap", "uWsBlueNoise", "uWsNoise3D"] as const;
+  "uCloudShadowMap", "uWsBlueNoise", "uWsNoise3D",
+  "uCloudPrev0", "uCloudPrev1", "uCloudPrev3", "uCloudShadowPrev"] as const;
 interface Textures { dummy2D: WebGLTexture; dummy3D: WebGLTexture; blueNoise: WebGLTexture }
 const contexts = new WeakMap<WebGL2RenderingContext, Textures>();
 
@@ -101,20 +102,26 @@ export function disposeSkySamplerTextures(gl: WebGL2RenderingContext): void {
 }
 
 /** Program must be current. Caches locations and creates fallback textures once.
- * A sky callback must bind all five native units and must not allocate input units.
+ * A sky callback must bind the current and previous native units and must not allocate input units.
  */
 export function createSkySamplerBinder(gl: WebGL2RenderingContext, program: WebGLProgram) {
   const t = textures(gl);
   const locations = uniformLocations(gl, program, SAMPLERS);
   const enabled = gl.getUniformLocation(program, "uWsSkyEnabled");
   const clouds = gl.getUniformLocation(program, "uCloudsEnabled");
+  const fade = gl.getUniformLocation(program, "uCloudFade");
   return (sky: ShaderPackSkyBinding | null): void => {
     // Always replace old slot textures, including when a live reload removes ws-sky.
     for (let unit = 0; unit < 5; unit++) {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, t.dummy2D);
     }
-    sky?.bindSamplers(program, WS_SKY_UNITS.first);
+    for (let unit = WS_SKY_UNITS.prevFirst; unit < WS_SKY_UNITS.count; unit++) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, t.dummy2D);
+    }
+    sky?.bindSamplers(program, WS_SKY_UNITS.first, WS_SKY_UNITS.prevFirst);
+    if (!sky && fade !== null) gl.uniform4f(fade, 1, 1, 1, 1);
     gl.activeTexture(gl.TEXTURE0 + WS_SKY_UNITS.blueNoise);
     gl.bindTexture(gl.TEXTURE_2D, t.blueNoise);
     gl.activeTexture(gl.TEXTURE0 + WS_SKY_UNITS.noise3D);

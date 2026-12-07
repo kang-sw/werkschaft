@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c455df61eee5064e
 sage-review-completeness-reviewed: c455df61eee5064e
+completed: 2026-12-07
 ---
 
 # New-tab volumetric sky: viewport-adaptive high-res tier, finer tiling, and horizon extinction
@@ -353,6 +354,20 @@ Verification:
   long-animation-frame trace showing no switch frame above the current cold
   preview's.
 
+### Result (3a18d272b) - 2026-12-07
+
+Landed in `197280236`, `796bd8a58`, `ae34a2cd9`, `5166defa2`, `9d9deecea`, `7d5a889d7`, `3a18d272b` (plus frozen-clock fade settling fix `40541f628`):
+
+- **Three-target engine & module split.** Dropped target `D` (`TARGETS_PER_UNIT = 3`, removed `MIX_FRAGMENT` blits), split tier/target reallocation (`scenery/sky-tier.ts`), fade/cadence scheduler (`scenery/sky-fade.ts`), and GL resource setup (`scenery/sky-resources.ts`), bringing `scenery/sky-base.ts` from 38,370 B down to 28,530 B. Direct A/B crossfade runs in `cloudLayerFetch` and `sampleCloudShadow` with `uCloudPrev0/1/3`, `uCloudShadowPrev`, and `uCloudFade`; promotion waits in `S` while fading and bursts shorten active fades to `BURST_FADE`.
+- **Viewport-adaptive tier, hysteresis & reduced motion.** Added `SkyTier = 1 | 2` on `FULL_SKY_PROFILE` (1× ≈ 19.9 MiB; 2× ≈ 64.9 MiB with 4096×1024 hero, 2048×512 near, 1024×256 cirrus, `maxDpr: 1.5`, `maxBackingPixels: 4_000_000`), leaving `RAIL_COMPACT_SKY_PROFILE` decoupled at ≤ 12 MiB and ignoring tier requests. `scenery-host.ts` reads `maxDpr`/`maxBackingPixels` from `sky.getProfile()`, selects initial tier from raw physical pixels without hold before allocating targets, gates 2× on `MAX_TEXTURE_SIZE >= 4096` and `MAX_VIEWPORT_DIMS >= 4096`, enforces 2.9 M / 2.4 M px hysteresis with an independent 1,500 ms hold timeout, and settles reduced-motion bursts at 6 fps with `dt = 0` until `!isTransitioning()`.
+- **64×64 tiling, cadence, warm-up & weather.** Switched to `TILE_W = TILE_H = 64`, frame-counted bursts (4/2 tiles/frame), time-driven ambient debt (24/48 full, 12/24 rail), `MORPH_FADE = { slow: 5.0, normal: 4.0, off: 4.0 }`, widened `frameDelta` clamp for 6 fps, corrected `stageLead` with `remainingFade`, 2× baseline-LOD warm-up into `S` + `LINEAR` `blitFramebuffer` into `B`, weather invalidation limited to seed/resolved-archetype changes (`differs` compares `params.weather`), and frozen-clock zero-`dt` fade snapping (`40541f628`) so `pose({ time: 42 })` settles cleanly.
+- **ShaderPack 11-unit ABI & overflow guard.** Expanded `WS_SKY_UNITS` (`prevFirst: 7`, `count: 11`), forwarded native previous samplers on units 5–8 and pack previous samplers on 7–10, updated comments in `sky-samplers.ts` and `contract-types.ts`, retained the 3-texture fallback trio, and added load-time per-pass input overflow quarantine (`> MAX_TEXTURE_IMAGE_UNITS - 11`) while valid passes continue running.
+- **Verification (w5090):**
+  - `npm run verify`: 2,443/2,443 pass at `3a18d272b` (and 2,448/2,448 pass, 0 fail, 0 skipped at final HEAD `df8c3bc78`); `build.mjs --install` built 39 bundles in 157 ms.
+  - Playwright 1920×1080 DPR 1: `canvas: 1920x1080`, `tier: 1`, `transitioning: false`, `fbCreates: 13`, `maxLoaf: 115`.
+  - Playwright 2560×1440 DPR 1: `canvas: 2560x1440` (vs `1932x1086` baseline), `tier: 2`, `transitioning: false`, `fbCreates: 13` (single cold allocation), `coldMaxLoaf: 113`; hysteresis band (`1650x1650`, `1600x1550`, `1700x1650`) `deltaFb: 0`; tier switch demote (`1600x900`) `tier: 1`, `switchLoafs: []`; promote (`2560x1440`) `tier: 2`, `switchLoafs: []`.
+  - Go browser tests on w5090: `TestSceneryPortalBrowser` PASS (170.62 s); `TestShaderPackBrowser` passed all 11 behavioral assertions including wet/breach 30 fps -> idle dry 6 fps and `glErrors: []` (only 2 unrelated SwiftShader console entries at line 369: `/api/alerts/history` 503 and `THREE.WebGLRenderer: KHR_parallel_shader_compile`). `TestCompanionStageWindowBrowser` timed out on w5090 SwiftShader in `verifyInertia:195` (scene-off VRM inertia before `companion-stage-window.mjs` is imported; `moduleRequests.length === 0`, `contexts === 0`).
+
 ### Phase 2: Bicubic sampling, smooth normals and horizon extinction
 
 Goal: the shader side of (2765) parts 4–5, built on Phase 1's two-texture
@@ -381,3 +396,15 @@ Verification:
   side: cloud edges free of 64-texel stair-steps, layers fading into haze
   between elevation 0.004 and the `horizonVis` upper bound, ridges unchanged,
   and the companion-stage meadow horizon matching.
+
+### Result (df8c3bc78) - 2026-12-07
+
+Landed in `72899e482` and `df8c3bc78`:
+
+- **Bicubic sampling (`scenery/sky-shaders-contract.ts`).** Added `cloudFetchBicubic` implementing the 5-tap corner-dropped Catmull-Rom filter with horizontal wrap, vertical half-texel clamp, weight renormalization, `[0, 1]` clamp, and premultiplied `c.rgb = min(c.rgb, vec3(c.a))` guard, applied to both current (`uCloudLayer0/1/3`) and previous (`uCloudPrev0/1/3`) fetches while keeping the `f >= 0.999` single-bank fast path.
+- **Smooth normals & HERO attenuation (`scenery/sky-shaders-bake.ts`).** Removed the binary `dens > 0.18` latch in both `HERO_FRAGMENT` and `PUFF_FRAGMENT`, blending up to two normal evaluations (`dens > 0.04` edge and `dens > 0.30` core) continuously by accumulated opacity and weighting `rimF` by `edgeWeight` (`df8c3bc78`) to eliminate wispy outer-edge haloing caught during visual inspection. Preserved PUFF unjittered contract (`/uRings|jitter|lastS|rFade|uSunScale/`) and radial windowing (`wr`). Updated HERO distance attenuation to `exp(-max(hazeOD(t, dir.y), t / 18000.0))`.
+- **Horizon extinction & companion-stage meadow (`scenery/sky-shaders-contract.ts`, `companion-stage/shader-meadow.ts`).** Applied `horizonVis = smoothstep(0.004, mix(0.085, 0.13, clamp(uHaze * 0.5, 0.0, 1.0)), el)` to cloud layers in `sampleBakedSkyRGBA`, strengthened the localized low-haze floor (`horizonMist` 32% at default haze with `exp(-max(d.y, 0.0) * 32.0)` combined with `valleyMist`) without altering `applyAerialPerspective` or alpine ridges, and harmonized `MEADOW_BASE_FRAG` sky-horizon fog with `stageHaze(rd)` / `uGroundFog.rgb` over the same extinction band.
+- **Verification (w5090) & review:**
+  - `npm run verify` on w5090 at `df8c3bc78`: `tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test "src/**/*.test.ts"` — 2,448 tests, 2,448 pass, 0 fail, 0 skipped, 0 todo (15,949.7 ms); `build.mjs --install` built 39 bundles in 157 ms.
+  - Side-by-side visual comparison (Playwright on w5090 at 2560×1440 DPR 1 and companion-stage meadow, seed `4242`, `cumulus_street`, `coverage: 0.55`, `tod: "day"`, baseline `78f351c6` vs branch; temporary PNGs in `D:/Temp/volumetric-sky/` inspected and deleted): blocky 64-texel cloud stair-steps eliminated, clouds fade smoothly into haze across the `horizonVis` band, alpine ridges (`el >= 0.12`) unchanged, and companion-stage meadow horizon blends seamlessly without dark cloud-base cutoffs.
+  - Independent `code-review-lite` over `78f351c6..df8c3bc78` returned clean with no findings (`cc9357d6-01-findings.md`). All touched production modules remain ≤ 28,680 B (< 40,960 B merge guard).

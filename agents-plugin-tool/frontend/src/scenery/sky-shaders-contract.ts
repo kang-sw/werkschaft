@@ -46,6 +46,11 @@ uniform sampler2D uCloudLayer1;   // hero cumulonimbus
 uniform sampler2D uCloudLayer2;   // reserved legacy Bank slot
 uniform sampler2D uCloudLayer3;   // unified volumetric clouds
 uniform sampler2D uCloudShadowMap;
+uniform sampler2D uCloudPrev0;
+uniform sampler2D uCloudPrev1;
+uniform sampler2D uCloudPrev3;
+uniform sampler2D uCloudShadowPrev;
+uniform vec4 uCloudFade;
 
 uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
 uniform vec3 uMoonDir;
@@ -158,11 +163,47 @@ vec3 cloudSkyGradient(vec3 d, float mu) {
   return col;
 }
 
+// Corner-dropped Catmull-Rom: combine the positive middle pair into bilinear taps.
+vec4 cloudFetchBicubic(sampler2D tex, vec2 uv) {
+  vec2 res = vec2(textureSize(tex, 0));
+  vec2 p = uv * res - 0.5;
+  vec2 f = fract(p), base = floor(p);
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  vec2 w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 wm = w1 + w2;
+  vec2 mid = base + w2 / wm + 0.5;
+  vec2 lo = (base - 0.5) / res, hi = (base + 2.5) / res;
+  mid /= res;
+  vec2 vBounds = vec2(0.5 / res.y, 1.0 - 0.5 / res.y);
+  lo.y = clamp(lo.y, vBounds.x, vBounds.y);
+  hi.y = clamp(hi.y, vBounds.x, vBounds.y);
+  mid.y = clamp(mid.y, vBounds.x, vBounds.y);
+  float center = wm.x * wm.y;
+  vec4 c = textureLod(tex, vec2(fract(mid.x), mid.y), 0.0) * center;
+  c += textureLod(tex, vec2(fract(lo.x), mid.y), 0.0) * (w0.x * wm.y);
+  c += textureLod(tex, vec2(fract(hi.x), mid.y), 0.0) * (w3.x * wm.y);
+  c += textureLod(tex, vec2(fract(mid.x), lo.y), 0.0) * (wm.x * w0.y);
+  c += textureLod(tex, vec2(fract(mid.x), hi.y), 0.0) * (wm.x * w3.y);
+  c = clamp(c / (center + (w0.x + w3.x) * wm.y + wm.x * (w0.y + w3.y)), 0.0, 1.0);
+  c.rgb = min(c.rgb, vec3(c.a));
+  return c;
+}
+
 vec4 cloudLayerFetch(int i, vec2 uv) {
-  if (i == 0) return textureLod(uCloudLayer0, uv, 0.0);
-  if (i == 1) return textureLod(uCloudLayer1, uv, 0.0);
-  if (i == 2) return vec4(0.0);
-  return textureLod(uCloudLayer3, uv, 0.0);
+  if (i == 2) return texture(uCloudLayer2, uv);
+  float f = i == 0 ? uCloudFade.x : (i == 1 ? uCloudFade.y : uCloudFade.z);
+  vec4 current;
+  if (i == 0) current = cloudFetchBicubic(uCloudLayer0, uv);
+  else if (i == 1) current = cloudFetchBicubic(uCloudLayer1, uv);
+  else current = cloudFetchBicubic(uCloudLayer3, uv);
+  if (f >= 0.999) return current;
+  vec4 previous;
+  if (i == 0) previous = cloudFetchBicubic(uCloudPrev0, uv);
+  else if (i == 1) previous = cloudFetchBicubic(uCloudPrev1, uv);
+  else previous = cloudFetchBicubic(uCloudPrev3, uv);
+  return mix(previous, current, f);
 }
 
 vec4 cloudLayerSample(int i, float az, float el) {
@@ -214,6 +255,7 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
   vec3 col = cloudSkyGradient(d, mu);
   if (uCloudsEnabled < 0.5 || d.y <= -0.0299) return vec4(col, 0.0);
   float el = asin(clamp(d.y, -1.0, 1.0));
+  float horizonVis = smoothstep(0.004, mix(0.085, 0.13, clamp(uHaze * 0.5, 0.0, 1.0)), el);
   float az = length(d.xz) < 1e-5 ? 0.0 : atan(d.x, -d.z);
   float phase = 0.72 * cloudHg(mu, 0.72) * uCloudLook.x + 0.28 * cloudHg(mu, -0.25);
   float silver = 0.045 * uCloudLook.x * cloudHg(mu, 0.83);
@@ -227,7 +269,7 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
     if (s.a <= 1e-4) continue;
     // Soften discrete cumulus lobes into the continuous stratocumulus ceiling during heavy overcast/rain/snow.
     float layerFade = mix(1.0, i == 0 ? mix(0.85, 0.25, uCloudDeckEnabled) : 0.62, ovc);
-    s *= mix(layerFade, 1.0, sculpt);
+    s *= mix(layerFade, 1.0, sculpt) * horizonVis;
     vec3 cs = cloudShade(s, phase, silver, CLOUD_LAYER_PHASE[i]);
     if (uWeatherEnv.w > 0.001) {
       cs += vec3(0.55, 0.68, 0.95) * (uWeatherEnv.w * (0.35 + 0.65 * s.b) * s.a);
@@ -236,8 +278,11 @@ vec4 sampleBakedSkyRGBA(vec3 dir) {
     T *= 1.0 - s.a;
   }
   // Harmonize low-elevation sky haze with valley fog so misty mountains merge smoothly into the horizon (no paper cutout!).
-  float lowHaze = clamp((uHaze - 0.85) * 0.35 + uAtmosphereExt.x * 0.92, 0.0, 0.96)
-                * exp(-max(d.y, 0.0) * mix(16.0, 3.2, uAtmosphereExt.x));
+  float horizonMist = 0.32 * smoothstep(0.55, 1.0, uHaze)
+                    * exp(-max(d.y, 0.0) * 32.0);
+  float valleyMist = clamp(uAtmosphereExt.x * 0.92, 0.0, 0.96)
+                   * exp(-max(d.y, 0.0) * mix(16.0, 3.2, uAtmosphereExt.x));
+  float lowHaze = min(0.96, 1.0 - (1.0 - horizonMist) * (1.0 - valleyMist));
   col = mix(col, uGroundFog.rgb, lowHaze);
   return vec4(col, 1.0 - T);
 }
@@ -252,6 +297,12 @@ float sampleCloudShadow(vec2 worldXZ) {
   float r = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[0]!)} + uCloudShadowShift[0]), 0.0).r;
   float g = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[1]!)} + uCloudShadowShift[1]), 0.0).g;
   float b = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[2]!)} + uCloudShadowShift[2]), 0.0).b;
+  float f = uCloudFade.w;
+  if (f < 0.999) {
+    r = mix(textureLod(uCloudShadowPrev, fract(worldXZ / ${glf(SHADOW_SCALES[0]!)} + uCloudShadowShift[0]), 0.0).r, r, f);
+    g = mix(textureLod(uCloudShadowPrev, fract(worldXZ / ${glf(SHADOW_SCALES[1]!)} + uCloudShadowShift[1]), 0.0).g, g, f);
+    b = mix(textureLod(uCloudShadowPrev, fract(worldXZ / ${glf(SHADOW_SCALES[2]!)} + uCloudShadowShift[2]), 0.0).b, b, f);
+  }
   float tr = clamp(r * g * b, 0.0, 1.0);
   // Dramatic mode deepens sweeping ground cloud shadows; overcast softens shadow contrast naturally.
   float floorVal = 0.24 * uStyleWeights.x + 0.10 * uStyleWeights.y + 0.30 * uStyleWeights.z;
@@ -342,6 +393,7 @@ vec3 skyGrade(vec3 hdr) {
 
 export const SNIPPET_UNIFORMS = [
   'uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap',
+  'uCloudPrev0', 'uCloudPrev1', 'uCloudPrev3', 'uCloudShadowPrev', 'uCloudFade',
   'uLayerShift', 'uSunDir', 'uMoonDir', 'uMoonColor', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
   'uStyleWeights', 'uCloudsEnabled', 'uCloudDeckEnabled',
   'uCloudZenith', 'uCloudMid', 'uCloudHorizon', 'uCloudHaze', 'uCloudSunColor',
@@ -389,18 +441,6 @@ void main() {
   vec3 dir = normalize(uCamForward + uCamRight * (vNdc.x * uCamTan.x) + uCamUp * (vNdc.y * uCamTan.y));
   vec3 hdr = sampleBakedSky(dir);
   oFrag = vec4(skyGrade(hdr), 1.0);
-}`;
-
-// Periodic 64^3 3D Worley + gradient FBM volume.
-export const MIX_FRAGMENT = `#version 300 es
-precision highp float;
-uniform sampler2D uA;
-uniform sampler2D uB;
-uniform float uMix;
-out vec4 outColor;
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
-  outColor = mix(texelFetch(uA, p, 0), texelFetch(uB, p, 0), uMix);
 }`;
 
 export const DEBUG_LAYER_FRAGMENT = `#version 300 es
