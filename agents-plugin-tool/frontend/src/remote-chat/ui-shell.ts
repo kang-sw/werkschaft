@@ -1,3 +1,4 @@
+import { dismissConversationNotifications } from "./notifications.ts";
 import { watchAccountDiscovery } from "./account-runtime.ts";
 import { RemoteRelayHostAdapter } from "./adapters.ts";
 import { createAccountApprover } from "./ui-account-approver.ts";
@@ -55,9 +56,12 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const meshNotices = createMeshNotices({ doc, t });
   function report(cause: unknown) { if (!destroyed) { setText(noticeText, formatRemoteError(cause, t)); notice.hidden = false; } }
   function run(task: () => Promise<unknown>) { void task().catch(report); }
+  function activeConversation() {
+    return visible && !doc.hidden && selected && tab !== "serve" && (layout === "tablet" || shell.dataset.pane === "chat") ? selected : undefined;
+  }
   function syncActive() {
     root.dataset.motionPaused = String(!visible || doc.hidden);
-    broker.setActiveConversation(visible && !doc.hidden && selected && tab !== "serve" && (layout === "tablet" || shell.dataset.pane === "chat") ? selected : undefined);
+    broker.setActiveConversation(activeConversation());
   }
   function showList() { shell.dataset.pane = "list"; syncActive(); }
   function readHistory(): History | undefined {
@@ -379,9 +383,13 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     run(async () => { const room = await broker.handleRailDrop(payload, target.dataset.dropConv); select(room.conv_id); });
   }, { signal });
   doc.addEventListener("dragend", () => setRailDragState(null), { signal });
-  doc.addEventListener("visibilitychange", () => {
+  function resumeActive() {
     syncActive();
-  }, { signal });
+    const active = activeConversation();
+    if (active) void dismissConversationNotifications(active);
+  }
+  doc.addEventListener("visibilitychange", resumeActive, { signal });
+  doc.defaultView?.addEventListener("focus", resumeActive, { signal });
   const onResize = (event: MediaQueryListEvent) => applyLayout(event.matches ? "tablet" : "mobile");
   media?.addEventListener("change", onResize);
   applyLayout(layout);
@@ -392,6 +400,10 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       visible = value; serve?.setVisible(visible && tab === "serve"); syncActive();
     },
     refreshServe: async () => { await serve?.refresh(); },
+    focusConversation(convId: string) {
+      if (!broker.listConversations().some(room => room.conv_id === convId)) return false;
+      select(convId); return true;
+    },
     focusLatestUnread() {
       const rooms = broker.listConversations(); const room = rooms.find((c) => broker.getUnreadCount(c.conv_id) > 0) ?? rooms[0];
       if (room) select(room.conv_id);

@@ -431,6 +431,7 @@ export interface MountedRemoteChat {
   dropRailPointer(x: number, y: number): boolean;
   setVisible(visible: boolean): void;
   focusLatestUnread(): void;
+  focusConversation(convId: string): boolean;
   openTab(tab: "chats" | "addressbook" | "serve" | "settings"): void;
   refreshServe(): Promise<void>;
   destroy(): void;

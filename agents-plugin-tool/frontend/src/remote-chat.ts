@@ -17,6 +17,7 @@ import { RemoteChatBroker } from "./remote-chat/broker.ts";
 import { decodeBase64URL } from "./remote-chat/crypto.ts";
 import { IndexedDBStore } from "./remote-chat/storage.ts";
 import { watchConnectionRecovery } from "./remote-chat/recovery.ts";
+import { dismissConversationNotifications, watchNotifications } from "./remote-chat/notifications.ts";
 import { mountRemoteChat } from "./remote-chat/ui-shell.ts";
 
 export function mountDesktopDrawer(element: HTMLElement, options: MountOptions): MountedRemoteChat {
@@ -85,7 +86,7 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
     }
     const pushController = config.pushController ?? (mode === "mobile" && !config.swRegistrationError && typeof navigator !== "undefined" && "serviceWorker" in navigator
       ? createBrowserPushController(broker, config.registration ?? navigator.serviceWorker.ready) : undefined);
-    if (mode === "mobile") cleanups.push(watchPushPrefs(broker));
+    if (mode === "mobile") cleanups.push(watchPushPrefs(broker), watchNotifications(broker));
     for (const host of await store.listHosts()) {
       if (host.is_local || host.status !== "paired") continue;
       const adapterOptions: RemoteAdapterOptions = { ...config.remoteOptions, persistHost: (record) => store.putHost(record) };
@@ -95,12 +96,21 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
     element.textContent = "";
     mounted = mountRemoteChat(element, { ...config, initialPairPayload, broker, localAdapter: local, pushController }, mode);
     const view = mounted;
-    let focusRequested = new URL(element.ownerDocument.location.href).searchParams.get("focus") === "latest";
+    const query = new URL(element.ownerDocument.location.href).searchParams;
+    let pendingConv = mode === "mobile" ? query.get("conv") || undefined : undefined;
+    let focusRequested = !!pendingConv || query.get("focus") === "latest";
     function focus() {
-      focusRequested = true;
-      if (broker.listConversations().length) { focusRequested = false; view.focusLatestUnread(); }
+      if (!focusRequested || !broker.listConversations().length) return;
+      const convId = pendingConv;
+      // Selection emits unread synchronously; consume the request before selecting.
+      focusRequested = false; pendingConv = undefined;
+      if (convId) {
+        void dismissConversationNotifications(convId);
+        if (view.focusConversation(convId)) return;
+      }
+      view.focusLatestUnread();
     }
-    cleanups.push(broker.subscribe(() => { if (focusRequested && broker.listConversations().length) focus(); }));
+    cleanups.push(broker.subscribe(() => { if (focusRequested) focus(); }));
     const serviceWorker = element.ownerDocument.defaultView?.navigator?.serviceWorker;
     const reconnect = () => {
       for (const host of broker.listHosts()) {
@@ -108,7 +118,12 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
         if (host.status !== "revoked" && adapter instanceof RemoteRelayHostAdapter) adapter.probeOrReconnect();
       }
     };
-    const onMessage = (event: MessageEvent) => { if (event.data?.type === "remote_focus_latest") { reconnect(); focus(); } };
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type !== "remote_focus_latest") return;
+      reconnect();
+      pendingConv = typeof event.data.conv_id === "string" && event.data.conv_id.length ? event.data.conv_id : undefined;
+      focusRequested = true; focus();
+    };
     cleanups.push(watchConnectionRecovery(element.ownerDocument, win, reconnect));
     serviceWorker?.addEventListener("message", onMessage);
     cleanups.push(() => serviceWorker?.removeEventListener("message", onMessage));
