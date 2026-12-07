@@ -151,4 +151,3 @@ test("approved typing uses a moving screen index target with avoidance disabled"
   assert.notDeepEqual(points[0], points[1], "screen tap target moves across the authored surface");
   assert.notDeepEqual(points[1], points[2]);
 });
-
