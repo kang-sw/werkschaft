@@ -99,6 +99,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let miniStateGen = 0;
   let miniResetEpoch = 0;
   let miniResetSeq = 0;
+  let resetSettlement: { promise: Promise<void>; resolve: () => void } | null = null;
   let cachedUcmds: UcmdItem[] = [];
   let ucmdLeadRid = "";
 
@@ -158,6 +159,32 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     });
   }
 
+  function beginPendingReset(): { promise: Promise<void>; resolve: () => void } {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    const entry = {
+      promise,
+      resolve: () => {
+        if (resetSettlement === entry) resetSettlement = null;
+        resolve();
+      },
+    };
+    resetSettlement = entry;
+    return entry;
+  }
+
+  function settlePendingReset(): void {
+    resetSettlement?.resolve();
+  }
+
+  async function waitForPendingReset(): Promise<void> {
+    while (resetPending && resetSettlement) {
+      await resetSettlement.promise;
+    }
+  }
+
   function syncResetButtonState(): void {
     if (!els) return;
     els.resetBtn.disabled = !isResettable();
@@ -200,6 +227,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   function syncComposerFromState(): void {
     if (els) {
       els.digestBtn.hidden = !activeLeadRid || !miniState?.mini_reply_id || Boolean(miniState?.unsupported);
+      els.digestBtn.disabled = resetPending;
       syncResetButtonState();
     }
     if (!composer) return;
@@ -307,9 +335,11 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
     try {
       const state = await miniClient.getState(leadRid);
+      await waitForPendingReset();
       if (leadRid !== activeLeadRid || gen !== miniStateGen || epoch !== miniResetEpoch || resetPending) return;
       applyMiniState(state);
     } catch {
+      await waitForPendingReset();
       if (leadRid !== activeLeadRid || gen !== miniStateGen || epoch !== miniResetEpoch || resetPending) return;
       applyMiniState(null);
     }
@@ -353,6 +383,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     syncResetButtonState();
     try {
       const res = await miniClient.setHarness(lead, sel);
+      await waitForPendingReset();
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
       if (res.ok && res.state) {
         chatError = "";
@@ -436,6 +467,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       if (!miniState?.mini_reply_id) {
         miniStateGen++;
         const ensured = await miniClient.ensure(lead);
+        await waitForPendingReset();
         if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
         if (!ensured.ok) {
           showSendFailure(lead, prompt, ensured);
@@ -446,6 +478,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
       miniStateGen++;
       const sent = await miniClient.send(lead, prompt);
+      await waitForPendingReset();
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
       if (!sent.ok) {
         showSendFailure(lead, prompt, sent);
@@ -458,6 +491,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       if (sent.state) applyMiniState(sent.state);
       else void refreshMiniStateForLead(lead);
     } catch (err) {
+      await waitForPendingReset();
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
       const msg = err instanceof Error && err.message ? err.message : "";
       showSendFailure(lead, prompt, { error: msg });
@@ -478,6 +512,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     syncResetButtonState();
     try {
       const res = await miniClient.stop(lead);
+      await waitForPendingReset();
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
       if (res.ok && res.state) {
         applyMiniState(res.state);
@@ -494,36 +529,48 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     if (!els || !isResettable()) return;
     const lead = activeLeadRid;
     const seq = ++miniResetSeq;
-    miniResetEpoch++;
-    miniStateGen++;
-    pendingChatOps = 0;
     resetPending = true;
+    const settlement = beginPendingReset();
     syncComposerFromState();
 
-    const res = await miniClient.reset(lead);
-    if (lead !== activeLeadRid || seq !== miniResetSeq) return;
-    resetPending = false;
-
-    if (!res.ok) {
-      chatError = res.unavailable?.message || res.error || tr("js.cq.error");
-      syncComposerFromState();
-      syncChatStageVisibility();
-      announce(chatError);
-      focusInput();
-      return;
+    let res: Awaited<ReturnType<typeof miniClient.reset>>;
+    try {
+      res = await miniClient.reset(lead);
+    } catch (err) {
+      res = { ok: false, error: err instanceof Error && err.message ? err.message : "", status: 0 };
     }
 
-    destroyMiniBridge();
-    chatError = "";
-    closePicker();
-    closeDigestPreview();
-    clearDigestConfirmed();
-    draftStore.clearDraft(lead);
-    setInputValue("", false);
-    applyMiniState(res.state ?? fallbackMiniState(lead));
-    handleInputChange(true);
-    announce(tr("js.cq.reset.done"));
-    focusInput();
+    try {
+      if (lead !== activeLeadRid || seq !== miniResetSeq) return;
+      resetPending = false;
+
+      if (!res.ok) {
+        chatError = res.unavailable?.message || res.error || tr("js.cq.error");
+        syncComposerFromState();
+        syncChatStageVisibility();
+        announce(chatError);
+        focusInput();
+        return;
+      }
+
+      miniResetEpoch++;
+      miniStateGen++;
+      pendingChatOps = 0;
+      digestSending = false;
+      destroyMiniBridge();
+      chatError = "";
+      closePicker();
+      closeDigestPreview();
+      clearDigestConfirmed();
+      draftStore.clearDraft(lead);
+      setInputValue("", false);
+      applyMiniState(res.state ?? fallbackMiniState(lead));
+      handleInputChange(true);
+      announce(tr("js.cq.reset.done"));
+      focusInput();
+    } finally {
+      settlement.resolve();
+    }
   }
 
   async function openDigestPreview(): Promise<void> {
@@ -532,6 +579,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     digestSending = false;
     digestError = "";
     const lead = activeLeadRid;
+    const epoch = miniResetEpoch;
     const seq = ++digestReqSeq;
     renderDigestPreview(els, {
       initialText: digestDraft,
@@ -544,7 +592,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     syncResetButtonState();
     if (!digestDraft) {
       const hist = await miniClient.getHistory(lead);
-      if (lead !== activeLeadRid || !digestPreviewOpen || seq !== digestReqSeq) return;
+      await waitForPendingReset();
+      if (lead !== activeLeadRid || epoch !== miniResetEpoch || !digestPreviewOpen || seq !== digestReqSeq || resetPending) return;
       const typed = els.digestHost.querySelector<HTMLTextAreaElement>(".cq-digest-input")?.value ?? "";
       if (typed) return;
       const lastAssistant = [...hist.messages].reverse().find(
@@ -595,6 +644,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     const epoch = miniResetEpoch;
     digestSending = true;
     digestError = "";
+    pendingChatOps++;
     renderDigestPreview(els, {
       initialText: trimmed,
       sending: true,
@@ -605,26 +655,39 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     });
     syncResetButtonState();
 
-    const res = await miniClient.sendDigest(lead, trimmed);
-    if (lead !== activeLeadRid || epoch !== miniResetEpoch) return;
-    digestSending = false;
-    // Render sent-confirmation card ONLY after confirmed HTTP 200 { ok: true }.
-    if (res.ok) {
-      digestDraft = "";
-      closeDigestPreview();
-      showDigestConfirmed({ to: res.to, sent_at: res.sent_at });
-      announce(tr("js.cq.digest.sent"));
-    } else {
-      digestError = res.error || tr("js.cq.error");
-      renderDigestPreview(els, {
-        initialText: trimmed,
-        sending: false,
-        errorText: digestError,
-        tr,
-        onSend: (t) => void sendDigest(t),
-        onCancel: () => closeDigestPreview(),
-      });
-      syncResetButtonState();
+    try {
+      let res: Awaited<ReturnType<typeof miniClient.sendDigest>>;
+      try {
+        res = await miniClient.sendDigest(lead, trimmed);
+      } catch (err) {
+        res = { ok: false, error: err instanceof Error && err.message ? err.message : "" };
+      }
+      await waitForPendingReset();
+      if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
+      digestSending = false;
+      // Render sent-confirmation card ONLY after confirmed HTTP 200 { ok: true }.
+      if (res.ok) {
+        digestDraft = "";
+        closeDigestPreview();
+        showDigestConfirmed({ to: res.to, sent_at: res.sent_at });
+        announce(tr("js.cq.digest.sent"));
+      } else {
+        digestError = res.error || tr("js.cq.error");
+        renderDigestPreview(els, {
+          initialText: trimmed,
+          sending: false,
+          errorText: digestError,
+          tr,
+          onSend: (t) => void sendDigest(t),
+          onCancel: () => closeDigestPreview(),
+        });
+        syncResetButtonState();
+      }
+    } finally {
+      if (lead === activeLeadRid && epoch === miniResetEpoch) {
+        pendingChatOps = Math.max(0, pendingChatOps - 1);
+        syncResetButtonState();
+      }
     }
   }
 
@@ -1037,6 +1100,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       miniResetSeq++;
       resetPending = false;
       pendingChatOps = 0;
+      settlePendingReset();
       chatError = "";
       digestDraft = "";
       closePicker();

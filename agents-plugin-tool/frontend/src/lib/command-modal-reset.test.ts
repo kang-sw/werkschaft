@@ -348,6 +348,13 @@ function setupModalHarness(opts: {
     getFrameHost: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-frame-host"))!,
     getStatusLive: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-sr"))!,
     getUnavailableHost: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-banner-slot"))!,
+    getBannerMsg: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-banner-msg")),
+    getDigestHost: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-digest-slot"))!,
+    getDigestConfirmHost: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-confirm-slot"))!,
+    getDigestInput: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-digest-input")),
+    getDigestSendBtn: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-digest-acts"))?.children[1],
+    getDigestCancelBtn: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-digest-acts"))?.children[0],
+    getDigestErr: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-digest-err")),
   };
 }
 
@@ -638,4 +645,334 @@ test("reset failure keeps modal open, surfaces error, preserves bridge, and re-e
   assert.equal(env.getUnavailableHost().hidden, false, "error banner shown");
   assert.equal(env.getResetBtn().disabled, false, "reset button re-enabled after failure");
   assert.equal(env.doc.activeElement, env.getInput(), "input stays focused");
+});
+
+function setupDeferredResetEnv(opts: { miniReplyId?: string; harnesses?: string[]; historyPreview?: string }) {
+  type Gate = ReturnType<typeof deferred<Response>>;
+  const makeQueue = () => {
+    const queue: Gate[] = [];
+    let calls = 0;
+    return {
+      next() {
+        calls++;
+        const g = deferred<Response>();
+        queue.push(g);
+        return g;
+      },
+      gate: (i = 0) => queue[i]!,
+      calls: () => calls,
+    };
+  };
+  const ensure = makeQueue();
+  const send = makeQueue();
+  const harness = makeQueue();
+  const reset = makeQueue();
+  const digest = makeQueue();
+  const pending = {
+    ensure: [] as Gate[],
+    send: [] as Gate[],
+    harness: [] as Gate[],
+    reset: [] as Gate[],
+    digest: [] as Gate[],
+  };
+  const env = setupModalHarness({
+    fetchImpl: async (url, init) => {
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/mini-chat") && method === "GET") {
+        return jsonResp({
+          lead_reply_id: "lead-a",
+          mini_reply_id: opts.miniReplyId ?? "",
+          iframe_url: opts.miniReplyId ? `/s/${opts.miniReplyId}` : "",
+          active: false,
+          running: false,
+          ...(opts.harnesses ? { available_harnesses: opts.harnesses, resolved: { harness: opts.harnesses[0] } } : {}),
+        });
+      }
+      if (url.endsWith("/mini-chat/history")) {
+        return jsonResp({
+          mini_reply_id: opts.miniReplyId ?? "mini-1",
+          messages: opts.historyPreview ? [{ entry_id: "e1", kind: "reply", preview: opts.historyPreview }] : [],
+          has_more: false,
+        });
+      }
+      const route = url.endsWith("/mini-chat/ensure") ? ["ensure", ensure] as const
+        : url.endsWith("/mini-chat/send") ? ["send", send] as const
+        : url.endsWith("/mini-chat/harness") ? ["harness", harness] as const
+        : url.endsWith("/mini-chat/reset") ? ["reset", reset] as const
+        : url.endsWith("/mini-chat/digest") ? ["digest", digest] as const
+        : null;
+      if (!route) return jsonResp({}, 404);
+      const g = route[1].next();
+      pending[route[0]].push(g);
+      return g.promise;
+    },
+  });
+  return {
+    env,
+    calls: {
+      ensure: () => ensure.calls(),
+      send: () => send.calls(),
+      harness: () => harness.calls(),
+      reset: () => reset.calls(),
+      digest: () => digest.calls(),
+    },
+    gate: {
+      ensure: (i = 0) => pending.ensure[i]!,
+      send: (i = 0) => pending.send[i]!,
+      harness: (i = 0) => pending.harness[i]!,
+      reset: (i = 0) => pending.reset[i]!,
+      digest: (i = 0) => pending.digest[i]!,
+    },
+  };
+}
+
+test("failed reset holds pending digest settled before reset fails, then applies ok/error and clears sending", async () => {
+  const ctx = setupDeferredResetEnv({ miniReplyId: "mini-1", historyPreview: "draft 1" });
+  const { env } = ctx;
+
+  env.api.open();
+  await flushMicrotasks();
+
+  env.getDigestBtn().click();
+  await flushMicrotasks();
+  assert.equal(env.getDigestInput()?.value, "draft 1");
+  env.getDigestSendBtn()!.click();
+  assert.equal(env.getDigestSendBtn()?.disabled, true);
+  assert.equal(env.getDigestSendBtn()?.textContent, "js.cq.digest.sending");
+
+  env.getResetBtn().click();
+  assert.equal(env.getResetBtn().disabled, true);
+  assert.equal(env.getDigestBtn().disabled, true);
+
+  ctx.gate.digest(0).resolve(jsonResp({ ok: true, to: "id:lead-a", sent_at: "2026-12-08T00:00:00Z" }));
+  await flushMicrotasks();
+  assert.equal(env.getDigestHost().hidden, false, "digest outcome held while reset pending");
+  assert.equal(env.getDigestSendBtn()?.disabled, true);
+  assert.equal(env.getDigestConfirmHost().hidden, true);
+
+  ctx.gate.reset(0).resolve(jsonResp({ error: "daemon busy" }, 500));
+  await flushMicrotasks();
+  assert.equal(env.getBannerMsg()?.textContent, "daemon busy");
+  assert.equal(env.getResetBtn().disabled, false);
+  assert.equal(env.getDigestBtn().disabled, false);
+  assert.equal(env.getDigestHost().hidden, true, "digest preview closes after reset fails and ok applies");
+  assert.equal(env.getDigestConfirmHost().hidden, false, "digest confirmation renders after reset fails");
+
+  // Digest error settled while reset is pending -> held until reset fails, then retryable (not stuck sending).
+  env.getDigestBtn().click();
+  await flushMicrotasks();
+  env.getDigestInput()!.value = "draft 2";
+  env.getDigestSendBtn()!.click();
+  env.getResetBtn().click();
+
+  ctx.gate.digest(1).resolve(jsonResp({ error: "digest failed" }, 500));
+  await flushMicrotasks();
+  assert.equal(env.getDigestErr(), undefined, "digest error held while reset pending");
+  assert.equal(env.getDigestSendBtn()?.disabled, true);
+
+  ctx.gate.reset(1).resolve(jsonResp({ error: "daemon busy 2" }, 500));
+  await flushMicrotasks();
+  assert.equal(env.getBannerMsg()?.textContent, "daemon busy 2");
+  assert.equal(env.getDigestErr()?.textContent, "digest failed");
+  assert.equal(env.getDigestSendBtn()?.disabled, false, "digest send button re-enabled after failure");
+  assert.equal(env.getDigestSendBtn()?.textContent, "js.cq.digest.retry");
+  assert.equal(env.getDigestCancelBtn()?.disabled, false);
+
+  env.getDigestSendBtn()!.click();
+  ctx.gate.digest(2).resolve(jsonResp({ ok: true, to: "id:lead-a", sent_at: "2026-12-08T00:01:00Z" }));
+  await flushMicrotasks();
+  assert.equal(env.getDigestHost().hidden, true);
+  assert.equal(env.getDigestConfirmHost().hidden, false);
+});
+
+test("failed reset applies pending digest settled after reset fails and clears sending", async () => {
+  const ctx = setupDeferredResetEnv({ miniReplyId: "mini-1", historyPreview: "after reset" });
+  const { env } = ctx;
+
+  env.api.open();
+  await flushMicrotasks();
+
+  env.getDigestBtn().click();
+  await flushMicrotasks();
+  env.getDigestSendBtn()!.click();
+  env.getResetBtn().click();
+
+  ctx.gate.reset(0).resolve(jsonResp({ error: "daemon busy" }, 500));
+  await flushMicrotasks();
+  assert.equal(env.getBannerMsg()?.textContent, "daemon busy");
+  assert.equal(env.getResetBtn().disabled, false);
+  assert.equal(env.getDigestHost().hidden, false);
+  assert.equal(env.getDigestSendBtn()?.disabled, true, "digest still sending while request in flight");
+
+  ctx.gate.digest(0).resolve(jsonResp({ error: "digest failed" }, 500));
+  await flushMicrotasks();
+  assert.equal(env.getDigestErr()?.textContent, "digest failed");
+  assert.equal(env.getDigestSendBtn()?.disabled, false, "digest sending cleared after reset failure");
+  assert.equal(env.getDigestSendBtn()?.textContent, "js.cq.digest.retry");
+
+  env.getDigestSendBtn()!.click();
+  env.getResetBtn().click();
+  ctx.gate.reset(1).resolve(jsonResp({ error: "daemon busy 2" }, 500));
+  await flushMicrotasks();
+  ctx.gate.digest(1).resolve(jsonResp({ ok: true, to: "id:lead-a", sent_at: "2026-12-08T00:02:00Z" }));
+  await flushMicrotasks();
+  assert.equal(env.getDigestHost().hidden, true);
+  assert.equal(env.getDigestConfirmHost().hidden, false);
+});
+
+test("failed reset holds first ensure settled before reset fails, preserves pending count, and continues send", async () => {
+  const ctx = setupDeferredResetEnv({ harnesses: ["claude", "codex"] });
+  const { env } = ctx;
+
+  env.api.open();
+  await flushMicrotasks();
+
+  env.getInput().parentNode!.children[2]!.click();
+  env.doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-hpick-opt"))!.click();
+  env.typeText("hello first");
+  env.submitInput();
+  await flushMicrotasks();
+  assert.equal(ctx.calls.ensure(), 1);
+  assert.equal(ctx.calls.send(), 0);
+  assert.equal(env.getResetBtn().disabled, false);
+
+  env.getResetBtn().click();
+  assert.equal(env.getResetBtn().disabled, true);
+  assert.equal(env.composerState.sendDisabled, true);
+  env.typeText("blocked send");
+  env.submitInput();
+  env.getResetBtn().click();
+  assert.equal(ctx.calls.ensure(), 1, "new send blocked while reset pending");
+  assert.equal(ctx.calls.reset(), 1, "duplicate reset blocked while reset pending");
+
+  ctx.gate.ensure(0).resolve(jsonResp({ error: "ensure boom" }, 500));
+  await flushMicrotasks();
+  assert.equal(env.getUnavailableHost().hidden, true, "ensure error held while reset pending");
+
+  ctx.gate.reset(0).resolve(jsonResp({ error: "reset boom" }, 500));
+  await flushMicrotasks();
+  assert.equal(env.getBannerMsg()?.textContent, "ensure boom");
+  assert.equal(env.getInput().value, "blocked send", "user typing preserved on failure");
+  assert.equal(env.getResetBtn().disabled, false, "pending harness op keeps reset enabled (count 2 -> 1)");
+
+  ctx.gate.harness(0).resolve(jsonResp({ error: "harness boom" }, 503));
+  await flushMicrotasks();
+  assert.equal(env.getResetBtn().disabled, true, "exact pending count drops 1 -> 0 with no session");
+
+  // First ensure succeeding before reset fails -> continues to send only after reset fails.
+  const ctx2 = setupDeferredResetEnv({});
+  ctx2.env.api.open();
+  await flushMicrotasks();
+  ctx2.env.typeText("hello ok");
+  ctx2.env.submitInput();
+  await flushMicrotasks();
+
+  ctx2.env.getResetBtn().click();
+  ctx2.gate.ensure(0).resolve(jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-1", iframe_url: "/s/mini-1", active: false, running: false }));
+  await flushMicrotasks();
+  assert.equal(ctx2.env.bridgeEvents.created.length, 0, "ensure success held while reset pending");
+  assert.equal(ctx2.calls.send(), 0, "send does not start while reset pending");
+
+  ctx2.gate.reset(0).resolve(jsonResp({ error: "reset failed" }, 500));
+  await flushMicrotasks();
+  assert.deepEqual(ctx2.env.bridgeEvents.created, ["mini-1"], "ensure state applied after reset fails");
+  assert.equal(ctx2.calls.send(), 1, "send continues after reset fails");
+
+  ctx2.gate.send(0).resolve(jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-1", iframe_url: "/s/mini-1", active: true, running: true }));
+  await flushMicrotasks();
+  assert.equal(ctx2.env.storageMap.has("ws.command_modal.draft.lead-a"), false);
+  assert.equal(ctx2.env.getUnavailableHost().hidden, true);
+});
+
+test("failed reset preserves first ensure settled after reset fails and keeps exact pending count", async () => {
+  const ctx = setupDeferredResetEnv({ harnesses: ["claude", "codex"] });
+  const { env } = ctx;
+
+  env.api.open();
+  await flushMicrotasks();
+
+  env.getInput().parentNode!.children[2]!.click();
+  env.doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-hpick-opt"))!.click();
+  env.typeText("late ensure");
+  env.submitInput();
+  await flushMicrotasks();
+
+  env.getResetBtn().click();
+  ctx.gate.reset(0).resolve(jsonResp({ error: "daemon busy" }, 500));
+  await flushMicrotasks();
+  assert.equal(env.getBannerMsg()?.textContent, "daemon busy");
+  assert.equal(env.getResetBtn().disabled, false, "reset stays enabled while ops remain pending");
+  assert.equal(env.composerState.sendDisabled, false);
+
+  ctx.gate.harness(0).resolve(jsonResp({ error: "harness err" }, 503));
+  await flushMicrotasks();
+  assert.equal(env.getResetBtn().disabled, false, "exact count preserves remaining ensure op (2 -> 1)");
+
+  ctx.gate.ensure(0).resolve(jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-2", iframe_url: "/s/mini-2", active: false, running: false }));
+  await flushMicrotasks();
+  assert.deepEqual(env.bridgeEvents.created, ["mini-2"]);
+  assert.equal(ctx.calls.send(), 1, "ensure continues to send after reset fails");
+
+  ctx.gate.send(0).resolve(jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-2", iframe_url: "/s/mini-2", active: true, running: true }));
+  await flushMicrotasks();
+  assert.equal(env.getUnavailableHost().hidden, true);
+  assert.equal(env.storageMap.has("ws.command_modal.draft.lead-a"), false);
+});
+
+test("successful reset suppresses held first ensure without continuing send and suppresses held/late digest", async () => {
+  const ctx1 = setupDeferredResetEnv({});
+  ctx1.env.api.open();
+  await flushMicrotasks();
+  ctx1.env.typeText("abort before send");
+  ctx1.env.submitInput();
+  await flushMicrotasks();
+  ctx1.env.getResetBtn().click();
+
+  ctx1.gate.ensure(0).resolve(jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-stale", iframe_url: "/s/mini-stale", active: false, running: false }));
+  await flushMicrotasks();
+  assert.equal(ctx1.calls.send(), 0, "send blocked while reset pending");
+  assert.equal(ctx1.env.bridgeEvents.created.length, 0);
+
+  ctx1.gate.reset(0).resolve(jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "", iframe_url: "", active: false, running: false }));
+  await flushMicrotasks();
+  assert.equal(ctx1.calls.send(), 0, "successful reset prevents first ensure from continuing to send");
+  assert.equal(ctx1.env.bridgeEvents.created.length, 0);
+  assert.equal(ctx1.env.getInput().value, "");
+  assert.equal(ctx1.env.storageMap.has("ws.command_modal.draft.lead-a"), false);
+  assert.equal(ctx1.env.getResetBtn().disabled, true);
+
+  const ctx2 = setupDeferredResetEnv({ miniReplyId: "mini-1", historyPreview: "digest text" });
+  ctx2.env.api.open();
+  await flushMicrotasks();
+  ctx2.env.getDigestBtn().click();
+  await flushMicrotasks();
+  ctx2.env.getDigestSendBtn()!.click();
+  ctx2.env.getResetBtn().click();
+
+  ctx2.gate.digest(0).resolve(jsonResp({ ok: true, to: "id:lead-a", sent_at: "2026-12-08T00:00:00Z" }));
+  await flushMicrotasks();
+  assert.equal(ctx2.env.getDigestConfirmHost().hidden, true);
+
+  ctx2.gate.reset(0).resolve(jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "", iframe_url: "", active: false, running: false }));
+  await flushMicrotasks();
+  assert.equal(ctx2.env.getDigestConfirmHost().hidden, true, "held digest confirmation suppressed on reset success");
+  assert.equal(ctx2.env.getDigestHost().hidden, true);
+  assert.equal(ctx2.env.getDigestBtn().hidden, true);
+  assert.equal(ctx2.env.getResetBtn().disabled, true);
+
+  ctx2.env.api.close();
+  ctx2.env.api.open();
+  await flushMicrotasks();
+  ctx2.env.getDigestBtn().click();
+  await flushMicrotasks();
+  ctx2.env.getDigestSendBtn()!.click();
+  ctx2.env.getResetBtn().click();
+
+  ctx2.gate.reset(1).resolve(jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "", iframe_url: "", active: false, running: false }));
+  await flushMicrotasks();
+  ctx2.gate.digest(1).resolve(jsonResp({ ok: true, to: "id:lead-a", sent_at: "2026-12-08T00:01:00Z" }));
+  await flushMicrotasks();
+  assert.equal(ctx2.env.getDigestConfirmHost().hidden, true, "late digest confirmation suppressed after reset success");
+  assert.equal(ctx2.env.getDigestHost().hidden, true);
+  assert.equal(ctx2.env.getResetBtn().disabled, true);
 });
