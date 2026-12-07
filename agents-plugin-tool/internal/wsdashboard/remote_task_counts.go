@@ -32,6 +32,11 @@ func remoteProjectedTaskCounts(self string, snapshot func(string) *wslive.Snapsh
 	if snap := snapshot(self); snap != nil {
 		direct = subagentCounts(self, snap.Agents, sessionLookup{}, time.Time{}).Direct
 	}
+	// Worker harness counts live on the parent Agent row; subleads can also
+	// publish the same tasks in their own Host. Reconcile by session identity
+	// after traversal so tree ordering cannot count either representation twice.
+	tasks := map[string]int{}
+	nativeTasks := map[struct{ parent, id string }]int{}
 	seen := map[string]bool{"": true}
 	pending := []string{self}
 	for _, node := range nodes {
@@ -47,11 +52,25 @@ func remoteProjectedTaskCounts(self string, snapshot func(string) *wslive.Snapsh
 		background += max(0, owned[id])
 		if snap := snapshot(id); snap != nil {
 			bg, mon := taskBadgeCounts(snap)
-			background += bg + mon
+			tasks[id] = max(tasks[id], bg+mon)
 			for _, agent := range snap.Agents {
-				pending = append(pending, agent.ReplyID)
+				if agent.ReplyID != "" {
+					if agent.ReplyID != self {
+						tasks[agent.ReplyID] = max(tasks[agent.ReplyID], agent.BackgroundTasks)
+					}
+					pending = append(pending, agent.ReplyID)
+				} else {
+					key := struct{ parent, id string }{id, agent.ID}
+					nativeTasks[key] = max(nativeTasks[key], agent.BackgroundTasks)
+				}
 			}
 		}
+	}
+	for _, count := range tasks {
+		background += count
+	}
+	for _, count := range nativeTasks {
+		background += count
 	}
 	return
 }
