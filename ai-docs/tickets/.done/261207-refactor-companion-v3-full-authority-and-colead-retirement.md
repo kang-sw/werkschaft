@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 5e47bbec6b76310c
 sage-review-design-reviewed: 5e47bbec6b76310c
+completed: 2026-12-08
 ---
 
 # Companion v3 state machine: full authority, no host expression control, declarative bleed/reflex, and legacy co-lead retirement
@@ -1114,3 +1115,8 @@ Depends on Phase 3.
   - RigStudioLayout 409: unresolved. It passes at db4dc22cb and 093291486
     and fails from 405601041; no production diff explains it, and the
     initiator is unproven.
+
+
+## Resolution (2026-12-08)
+
+All four phases landed: pack-owned faces/reflex/breakout/knock/cues, default conductor across fallback paths, co-lead behavior and S.dozing retired with the breakout foundation preserved.
