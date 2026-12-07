@@ -42,7 +42,7 @@ func TestUnixEscapeFixture(t *testing.T) {
 	child := exec.Command(os.Args[0], "-test.run=^TestUnixEscapeFixture$")
 	child.Env = append(os.Environ(), "WSLOCK_ESCAPE=child")
 	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	child.Stdin = os.Stdin
+	child.Stdin = os.NewFile(3, "child-lifetime")
 	output, err := child.StdoutPipe()
 	if err != nil {
 		os.Exit(4)
@@ -55,8 +55,8 @@ func TestUnixEscapeFixture(t *testing.T) {
 		os.Exit(6)
 	}
 	fmt.Printf("CHILD %d\n", child.Process.Pid)
-	// EOF is an event, not an elapsed-time fixture. The parent holds the pipe
-	// until it kills this supervisor, leaving the grandchild alive in the SID.
+	// The supervisor waits for a command or EOF. The grandchild waits on a
+	// separate pipe held by the test, so killing this supervisor leaves it alive.
 	_ = scanner.Scan()
 	os.Exit(0)
 }
@@ -68,6 +68,14 @@ func TestDeadSupervisorDrainsBackgroundProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// This pipe belongs to the test, so cmd.Wait cannot close its writer.
+	childInput, childHold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer childInput.Close()
+	defer childHold.Close()
+	cmd.ExtraFiles = []*os.File{childInput}
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +95,7 @@ func TestDeadSupervisorDrainsBackgroundProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = d.Fence(context.Background()); _ = lease.Release() }()
 	s.send(t, "SPAWN")
 	line := s.line(t)
 	fields := strings.Fields(line)

@@ -298,3 +298,18 @@ func TestDaemonCurlDevSwapBoundary(t *testing.T) {
 		t.Fatalf("status curl = %#v, %v", status, err)
 	}
 }
+
+func TestDevSwapAdmissionSymlinkIdentity(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if admissionPathKey(alias) != admissionPathKey(root) {
+		t.Fatal("symlink identity differs")
+	}
+	missing := filepath.Join(root, "missing")
+	if admissionPathKey(missing) != devSourcePathKey(missing) {
+		t.Fatal("missing path lost lexical identity")
+	}
+}
