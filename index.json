@@ -523,7 +523,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-07T18:38:36Z"
+        "touched_at": "2026-12-07T18:39:15Z",
+        "impl": {
+          "branch": "impl/develop/slurp-grew-blimp"
+        }
       }
     },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
