@@ -167,7 +167,7 @@ func (d *Daemon) locksView(s wslockview.State, err error) locksView {
 		if state == "queued" && a.EnqueuedAt == 0 {
 			a.EnqueuedAt = seenAt
 		}
-		if projector != nil && projector.LockOutcome(domain) == wslock.OutcomeFenced {
+		if projector != nil && projector.Fencing(domain) {
 			a.State = "fencing"
 			v.Summary.HasFencing = true
 		}

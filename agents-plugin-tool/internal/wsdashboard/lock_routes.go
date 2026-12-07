@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockremote"
@@ -155,7 +156,20 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 				fmt.Fprintf(d.log, "dashboard: fenced history: %v\n", recordErr)
 			}
 		}
-		p.EndFence(body.Domain, err == nil)
+		d.finishLockFence(body.Domain, err == nil)
+		if err == nil {
+			if committer, ok := svc.(interface {
+				CommitLockFence(string) (*execjob.LockFinish, error)
+			}); ok {
+				finish, commitErr := committer.CommitLockFence(body.Domain)
+				if finish != nil {
+					d.RecordLockFinished(*finish)
+				}
+				if commitErr != nil && d.log != nil {
+					fmt.Fprintf(d.log, "dashboard: fenced hosted row: %v\n", commitErr)
+				}
+			}
+		}
 		if err != nil {
 			writeLockFenceError(w, err)
 			return

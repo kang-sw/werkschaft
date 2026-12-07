@@ -29,7 +29,7 @@ func lockHistoryFixture(t *testing.T) (*Daemon, *wslockview.Projector, *wslockhi
 	}
 	d := &Daemon{endpoint: Endpoint{Token: "secret"}}
 	d.SetLockService(wakeLockService{p})
-	h, err := wslockhistory.Open(filepath.Join(t.TempDir(), wslockhistory.StoreName), wslockhistory.WithOnChange(d.LockHistoryChanged))
+	h, err := wslockhistory.Open(filepath.Join(root, wslockhistory.StoreName), wslockhistory.WithOnChange(d.LockHistoryChanged))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestLockStandaloneDelayedReleaseKeepsFenceHistory(t *testing.T) {
 	original := localLockFence
 	t.Cleanup(func() { localLockFence = original })
 	localLockFence = func(ctx context.Context, projector *wslockview.Projector, lane, domain string) error {
-		if domain != id || p.LockOutcome(id) != "fenced" {
+		if domain != id || !p.Fencing(id) {
 			t.Fatal("missing mark")
 		}
 		return original(ctx, projector, lane, domain)
@@ -231,7 +231,7 @@ func TestLockFenceAttributionPrecedesWakeAndRollsBackFailure(t *testing.T) {
 	original := localLockFence
 	t.Cleanup(func() { localLockFence = original })
 	localLockFence = func(_ context.Context, _ *wslockview.Projector, _ string, domain string) error {
-		if p.LockOutcome(domain) != "fenced" {
+		if !p.Fencing(domain) {
 			t.Fatal("fence invoked before attribution")
 		}
 		w := releaseLockWake(t, d, fmtLockWake(domain, "released", ",\"exit_code\":137"))
@@ -256,5 +256,128 @@ func TestLockFenceAttributionPrecedesWakeAndRollsBackFailure(t *testing.T) {
 	assertLockCode(t, w, 409, "uac_elevation_required")
 	if p.LockOutcome(failed) != "" {
 		t.Fatal("failed fence retained attribution")
+	}
+}
+
+// These terminal-row fixtures never launch holders or consult session authority.
+// Embedded interfaces make any unexpected dependency call fail the test.
+type fenceRowHolders struct{ execjob.HostedHolders }
+type fenceRowSessions struct{ execjob.HostedSessions }
+type fenceRowService struct {
+	wakeLockService
+	hosted *execjob.Hosted
+}
+
+func (s *fenceRowService) CommitLockFence(domain string) (*execjob.LockFinish, error) {
+	return s.hosted.CommitLockFence(domain)
+}
+
+// Completion is synchronous inside the OS callback: no scheduler timing decides
+// whether the release and direct Hosted completion see provisional attribution.
+func TestLockFenceCompletionDuringAction(t *testing.T) {
+	for _, success := range []bool{false, true} {
+		t.Run(map[bool]string{false: "denied", true: "success"}[success], func(t *testing.T) {
+			d, p, h, root := lockHistoryFixture(t)
+			holder, _ := publishDashboardHolder(t, root, "heavy")
+			id := holder.Identity().Domain
+			p.Track(id, execjob.LockMeta{ExecID: "exec_pending", Owner: "lead", Lane: "heavy"})
+			service := &fenceRowService{wakeLockService: wakeLockService{p}}
+			d.SetLockService(service)
+			hostedPath := filepath.Join(t.TempDir(), "hosted.db")
+			store, err := execjob.OpenHostedStore(hostedPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			original := localLockFence
+			t.Cleanup(func() { localLockFence = original })
+			localLockFence = func(context.Context, *wslockview.Projector, string, string) error {
+				if !p.Fencing(id) || p.LockOutcome(id) != "" {
+					t.Fatal("provisional outcome exposed")
+				}
+				state, err := p.State()
+				view := d.locksView(state, err)
+				if !view.Summary.HasFencing || len(view.Active) != 1 || view.Active[0].State != "fencing" {
+					t.Fatal(view)
+				}
+				w := releaseLockWake(t, d, fmtLockWake(id, "released", `,"exit_code":0`))
+				if w.Code != 204 {
+					t.Fatal(w.Code, w.Body.String())
+				}
+				code := 0
+				// Direct LockFinish plus a persisted Hosted row models settlement here;
+				// execjob's companion test drives the actual holder exit path.
+				row := execjob.HostedJobRow{ID: "exec_pending", Owner: "lead", Tool: "exec.locked", State: execjob.HostedExited, LockDomain: id, LockLane: "heavy", LockOutcome: "pass", ExitCode: &code, EndedAt: time.Now().UnixMilli()}
+				if err := store.Put(row); err != nil {
+					t.Fatal(err)
+				}
+				hosted, err := execjob.NewHosted(execjob.HostedOptions{Store: store, Holders: fenceRowHolders{}, Sessions: fenceRowSessions{}, Locks: p})
+				if err != nil {
+					t.Fatal(err)
+				}
+				service.hosted = hosted
+				t.Cleanup(func() { _ = hosted.Close() })
+				d.RecordLockFinished(execjob.LockFinish{Domain: id, Lane: "heavy", ExecID: "exec_pending", Outcome: "pass", ExitCode: &code, FinishedAt: time.Now()})
+				if rows := h.Snapshot().Entries; len(rows) != 1 || rows[0].Outcome != "pass" {
+					t.Fatal(rows)
+				}
+				if !success {
+					return wslock.ErrAccessDenied
+				}
+				return nil
+			}
+			w := lockRequest(d, http.MethodPost, "/api/locks/fence", lockActionJSON(id, ""), "127.0.0.1:12", "http://127.0.0.1")
+			want := "fenced"
+			if !success {
+				want = "pass"
+				assertLockCode(t, w, 409, "uac_elevation_required")
+			} else if w.Code != 204 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			rows := h.Snapshot().Entries
+			if len(rows) != 1 || rows[0].Outcome != want {
+				t.Fatal(rows)
+			}
+			got, err := service.hosted.Get("lead", "exec_pending")
+			if err != nil || got.LockOutcome != want {
+				t.Fatal(got, err)
+			}
+			stored, err := store.Load()
+			if err != nil || len(stored) != 1 || stored[0].LockOutcome != want {
+				t.Fatal(stored, err)
+			}
+			if err := service.hosted.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			store, err = execjob.OpenHostedStore(hostedPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recoveredHosted, err := execjob.NewHosted(execjob.HostedOptions{Store: store, Holders: fenceRowHolders{}, Sessions: fenceRowSessions{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer recoveredHosted.Close()
+			got, err = recoveredHosted.Get("lead", "exec_pending")
+			if err != nil || got.LockOutcome != want {
+				t.Fatal(got, err)
+			}
+			// Recovery reads the persisted outcome, rather than a surviving projector.
+			path := filepath.Join(root, wslockhistory.StoreName)
+			if err := h.Close(); err != nil {
+				t.Fatal(err)
+			}
+			recovered, err := wslockhistory.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer recovered.Close()
+			if got := recovered.Snapshot().Entries; len(got) != 1 || got[0].Outcome != want {
+				t.Fatal(got)
+			}
+		})
 	}
 }

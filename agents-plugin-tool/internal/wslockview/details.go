@@ -54,15 +54,21 @@ var _ execjob.LockOutcomeSource = (*Projector)(nil)
 func (p *Projector) LockOutcome(domain string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, ok := p.fenced[domain]; ok {
+	if inflight, ok := p.fenced[domain]; ok && !inflight {
 		return wslock.OutcomeFenced
 	}
 	return ""
 }
 
-// BeginFence publishes attribution BEFORE any OS/SSH fence. In-flight marks
-// survive projection refreshes during that fence. The route always calls
-// EndFence, which rolls attribution back on failure.
+// Fencing reports a pending operator action for display only.
+func (p *Projector) Fencing(domain string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.fenced[domain]
+}
+
+// BeginFence publishes display state before OS/SSH work. EndFence commits
+// attribution only after success.
 func (p *Projector) BeginFence(domain string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -86,14 +92,14 @@ func (p *Projector) EndFence(domain string, success bool) {
 	if p.closed {
 		return
 	}
-	_, marked := p.fenced[domain]
+	inflight, marked := p.fenced[domain]
 	if !success {
 		delete(p.fenced, domain)
 	} else if _, ok := p.fenced[domain]; ok {
 		p.fenced[domain] = false
 	}
 	p.forgetFences(p.state)
-	if _, remains := p.fenced[domain]; marked && !remains {
+	if _, remains := p.fenced[domain]; marked && (inflight || !remains) {
 		p.bump()
 	}
 }

@@ -9,3 +9,11 @@ func (l *hostedExecLink) CancelLock(domain string) error {
 	}
 	return execjob.ErrExecNotFound
 }
+
+// CommitLockFence reconciles Hosted rows after a successful operator action.
+func (l *hostedExecLink) CommitLockFence(domain string) (*execjob.LockFinish, error) {
+	if h := l.hosted.Load(); h != nil {
+		return h.CommitLockFence(domain)
+	}
+	return nil, nil
+}

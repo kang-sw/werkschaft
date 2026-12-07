@@ -111,3 +111,37 @@ func lockFinish(row HostedJobRow, syncPaths, fetchPaths []string) LockFinish {
 	}
 	return f
 }
+
+// CommitLockFence durably attributes a successful operator fence, including
+// jobs that settled while the OS/SSH action was pending. It never calls the
+// completion sink twice; the daemon reconciles history separately.
+func (h *Hosted) CommitLockFence(domain string) (*LockFinish, error) {
+	h.mu.Lock()
+	for _, j := range h.jobs {
+		if j.row.LockDomain != domain {
+			continue
+		}
+		if j.row.LockOutcome == wslock.OutcomeFenced {
+			var finish *LockFinish
+			if j.row.Terminal() {
+				f := lockFinish(j.row, j.row.LockSync, j.row.LockFetch)
+				finish = &f
+			}
+			h.mu.Unlock()
+			return finish, nil
+		}
+		j.row.LockOutcome = wslock.OutcomeFenced
+		row, rev := h.snapLocked(j)
+		h.mu.Unlock()
+		err := h.save(j, row, rev)
+		h.runningChanged()
+		var finish *LockFinish
+		if row.Terminal() {
+			f := lockFinish(row, row.LockSync, row.LockFetch)
+			finish = &f
+		}
+		return finish, err
+	}
+	h.mu.Unlock()
+	return nil, nil
+}

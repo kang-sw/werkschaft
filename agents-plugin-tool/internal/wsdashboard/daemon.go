@@ -586,6 +586,7 @@ type Daemon struct {
 	execRev        atomic.Int64
 	lockService    atomic.Pointer[LockService]
 	lockHistory    atomic.Pointer[wslockhistory.Store]
+	lockHistoryMu  sync.Mutex
 	lockProfiles   atomic.Pointer[[]string]
 	trackerData    atomic.Int64
 	trackerAnswers trackerAnswers

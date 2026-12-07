@@ -365,3 +365,45 @@ func assertLockFinishUnlocked(t *testing.T, fx *hostedFixture, f LockFinish) {
 		t.Errorf("callback Get: %v", err)
 	}
 }
+
+func TestHostedLockFenceReconcilesSettledRow(t *testing.T) {
+	for _, success := range []bool{false, true} {
+		t.Run(map[bool]string{false: "denied", true: "success"}[success], func(t *testing.T) {
+			fx := newHostedFixture(t, time.Hour)
+			defer fx.h.Close()
+			p := &outcomeProjector{}
+			fx.h.opts.Locks = p
+			v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build"})
+			// Pending projection attribution is empty while completion settles exit 0.
+			fx.holders.exit(v.HolderID, 0)
+			got, err := fx.h.Get("lead", v.ID)
+			if err != nil || got.LockOutcome != "pass" {
+				t.Fatal(got, err)
+			}
+			want := "pass"
+			if success {
+				want = "fenced"
+				finish, err := fx.h.CommitLockFence(v.LockDomain)
+				if err != nil || finish == nil || finish.Outcome != want {
+					t.Fatal(finish, err)
+				}
+			}
+			got, err = fx.h.Get("lead", v.ID)
+			row, ok := fx.store.row(v.ID)
+			if err != nil || got.LockOutcome != want || !ok || row.LockOutcome != want {
+				t.Fatal(got, row, err)
+			}
+			// The persisted row alone must retain attribution after projection loss.
+			p.outcomeMu.Lock()
+			p.outcome = ""
+			p.outcomeMu.Unlock()
+			fx.h.mu.Lock()
+			fx.h.jobs[v.ID].row = row
+			fx.h.mu.Unlock()
+			got, err = fx.h.Get("lead", v.ID)
+			if err != nil || got.LockOutcome != want {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}

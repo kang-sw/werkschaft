@@ -24,6 +24,12 @@ func (d *Daemon) LockHistoryChanged() {
 	}
 }
 func (d *Daemon) recordLockHistory(e wslockhistory.Entry) error {
+	d.lockHistoryMu.Lock()
+	defer d.lockHistoryMu.Unlock()
+	return d.recordLockHistoryLocked(e)
+}
+
+func (d *Daemon) recordLockHistoryLocked(e wslockhistory.Entry) error {
 	if h := d.lockHistory.Load(); h != nil {
 		if svc := d.LockService(); svc != nil {
 			if p := svc.LockProjection(); p != nil {
@@ -86,4 +92,28 @@ func (d *Daemon) loadLockProfiles() {
 		names = append(names, name)
 	}
 	d.SetLockProfiles(names)
+}
+
+// finishLockFence serializes the attribution commit with history insertion,
+// including a completion that sampled its outcome before the fence returned.
+func (d *Daemon) finishLockFence(domain string, success bool) {
+	d.lockHistoryMu.Lock()
+	defer d.lockHistoryMu.Unlock()
+	if svc := d.LockService(); svc != nil {
+		svc.LockProjection().EndFence(domain, success)
+	}
+	if !success {
+		return
+	}
+	if h := d.lockHistory.Load(); h != nil {
+		for _, e := range h.Snapshot().Entries {
+			if e.AttemptID == domain {
+				e.Outcome = wslock.OutcomeFenced
+				if _, _, err := h.Record(e); err != nil && d.log != nil {
+					fmt.Fprintf(d.log, "dashboard: fenced history: %v\n", err)
+				}
+				break
+			}
+		}
+	}
 }
