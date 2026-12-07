@@ -916,9 +916,9 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       if (ev.key === "Tab") {
         const focusables = Array.from(
           els!.dialog.querySelectorAll<HTMLElement>(
-            'button:not([disabled]):not([hidden]), textarea:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            'button:not([disabled]):not([hidden]), textarea:not([disabled]), select:not([disabled]), input:not([disabled]), [contenteditable="true"], [tabindex]:not([tabindex="-1"])',
           ),
-        ).filter((n) => !n.closest("[hidden]"));
+        ).filter((n) => !n.closest("[hidden]") && n.getClientRects().length > 0);
         if (focusables.length === 0) return;
         const first = focusables[0]!;
         const last = focusables[focusables.length - 1]!;

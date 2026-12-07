@@ -21,6 +21,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -54,6 +55,7 @@ func newCommandModalFixture(t *testing.T) *commandModalFixture {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
+	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
 	f := &commandModalFixture{root: t.TempDir(), dir: t.TempDir()}
 	f.source = newCommandModalBoardSource(t)
 	// A plain project avoids invoking Git while keeping the real root resolver.
@@ -146,11 +148,15 @@ func (f *commandModalFixture) start(t *testing.T, port int) {
 			return wsagent.MCPCommand{Command: "/unused/ws-mcp", Env: map[string]string{}}, nil
 		},
 	})
+	config, err := mcp.DashboardConfigBackend("ws", wsconfig.Options{}, mcp.NewDashboardSessionSource(), nil, nil, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var snap *wsmeta.Snapshot
 	var userRegistry *wsusercmd.Registry
 	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 		Dir: f.dir, Home: f.root, Port: port, Version: "0.55.3",
-		Log: io.Discard, Agents: f.runner, Sessions: f.source,
+		Log: io.Discard, Agents: f.runner, Sessions: f.source, Config: config,
 		PollInterval: time.Hour, Tracker: commandModalTracker(t),
 		BeforeUnlock: func() {
 			if userRegistry != nil {
@@ -586,7 +592,7 @@ type commandModalBoardSource struct {
 
 func newCommandModalBoardSource(t *testing.T) *commandModalBoardSource {
 	t.Helper()
-	s := &commandModalBoardSource{state: wswhiteboard.State{Seq: 100, Counter: 2541, EntrySeq: 8000, PanelCounter: 2,
+	s := &commandModalBoardSource{state: wswhiteboard.State{Seq: 100, Counter: 2542, EntrySeq: 8000, PanelCounter: 2,
 		Labels: map[string]string{"alpha-architecture": "Alpha architecture", "alpha-release": "Alpha release", "alpha-context": "Alpha context", "alpha-regression": "Alpha regression"},
 	}}
 	at := time.Now().UTC().Format(time.RFC3339Nano)
@@ -596,20 +602,30 @@ func newCommandModalBoardSource(t *testing.T) *commandModalBoardSource {
 		})
 	}
 	old := wswhiteboard.TopicDoc{Name: "OlderArchive", Changed: 90}
+	// Item cards require immutable system transitions; an agent ItemID alone
+	// does not establish a canonical item row in the rendered history.
 	old.Entries = append(old.Entries,
-		wswhiteboard.Entry{ID: "e100", Kind: wswhiteboard.EntryPanel, PanelID: "p1", PanelName: "LegacyPanel", Recap: "LegacyPanel", Text: "LegacyPanel ancient panel context.", At: at, Seq: 1},
-		wswhiteboard.Entry{ID: "e101", Kind: wswhiteboard.EntryAgent, Recap: "AncientEntry", Text: "AncientEntry old lookup history.", At: at, Seq: 2})
+		wswhiteboard.Entry{ID: "e98", Kind: wswhiteboard.EntrySystem, ItemID: 2542, Text: "Item {{2542}} added [policy]: item2542 Older archive decision", At: at, Seq: 1},
+		wswhiteboard.Entry{ID: "e99", Kind: wswhiteboard.EntrySystem, ItemID: 2542, Text: "Item {{2542}} answered [policy]: Preserved", At: at, Seq: 2},
+		wswhiteboard.Entry{ID: "e100", Kind: wswhiteboard.EntryPanel, PanelID: "p1", PanelName: "LegacyPanel", Recap: "LegacyPanel", Text: "LegacyPanel ancient panel context.", At: at, Seq: 3},
+		wswhiteboard.Entry{ID: "e101", Kind: wswhiteboard.EntryAgent, Recap: "AncientEntry", Text: "AncientEntry old lookup history.", At: at, Seq: 4})
 	for i := 0; i < wswhiteboard.DisplayTail+20; i++ {
 		old.Entries = append(old.Entries, wswhiteboard.Entry{ID: fmt.Sprintf("e%d", 102+i), Kind: wswhiteboard.EntryAgent,
-			Text: fmt.Sprintf("Archive continuation %d.", i), At: at, Seq: 3 + i})
+			Text: fmt.Sprintf("Archive continuation %d.", i), At: at, Seq: 5 + i})
 	}
 	s.state.Topics = append(s.state.Topics, old)
 	s.state.Topics = append(s.state.Topics, wswhiteboard.TopicDoc{Name: "ClosedArchive", Changed: 1, Entries: []wswhiteboard.Entry{
-		{ID: "e7656", Kind: wswhiteboard.EntryPanel, PanelID: "p2", PanelName: "ClosedPanel", Recap: "ClosedPanel", Text: "ClosedPanel retained archive panel.", At: at, Seq: 1},
-		{ID: "e7657", Kind: wswhiteboard.EntryAgent, ItemID: 2541, Recap: "ClosedEntry", Text: "ClosedEntry retained answer for item2541 and e7657.", At: at, Seq: 2},
+		{ID: "e7655", Kind: wswhiteboard.EntrySystem, ItemID: 2541, Text: "Item {{2541}} added [policy]: item2541 Closed archive decision", At: at, Seq: 1},
+		{ID: "e7656", Kind: wswhiteboard.EntryPanel, PanelID: "p2", PanelName: "ClosedPanel", Recap: "ClosedPanel", Text: "ClosedPanel retained archive panel.", At: at, Seq: 2},
+		{ID: "e7657", Kind: wswhiteboard.EntryAgent, Recap: "ClosedEntry", Text: "ClosedEntry retained answer for item2541 and e7657.", At: at, Seq: 3},
+		{ID: "e7658", Kind: wswhiteboard.EntrySystem, ItemID: 2541, Text: "Item {{2541}} answered [policy]: Retained", At: at, Seq: 4},
 	}})
-	s.state.Items = []wswhiteboard.Item{{ID: 2541, Topic: "ClosedArchive", Class: wswhiteboard.ClassPolicy,
-		Title: "item2541 Closed archive decision", Status: wswhiteboard.StatusAnswered, Answer: "Retained", Settled: 1, Changed: 2}}
+	s.state.Items = []wswhiteboard.Item{
+		{ID: 2541, Topic: "ClosedArchive", Class: wswhiteboard.ClassPolicy,
+			Title: "item2541 Closed archive decision", Status: wswhiteboard.StatusAnswered, Answer: "Retained", Settled: 1, Changed: 2},
+		{ID: 2542, Topic: "OlderArchive", Class: wswhiteboard.ClassPolicy,
+			Title: "item2542 Older archive decision", Status: wswhiteboard.StatusAnswered, Answer: "Preserved", Settled: 2, Changed: 2},
+	}
 	s.state.ClosedTopics = append(s.state.ClosedTopics, "ClosedArchive")
 	for i := 0; i < wswhiteboard.ClosedCap+5; i++ {
 		name := fmt.Sprintf("Closed filler %02d", i)
@@ -649,17 +665,15 @@ func (s *commandModalBoardSource) ReadPage(reg wsdashboard.Registration) (wsdash
 		BoardUnits: wsdashboard.NewBoardUnits(units), BoardTargets: wsdashboard.ProjectedBoardNavigation(s.projection),
 		ResolveReferences: s.projection.ReferencesFor, SystemEntries: wsdashboard.ProjectedSystemEntries(s.projection)}, true, err
 }
-func (s *commandModalBoardSource) ReadClosedTopics(reg wsdashboard.Registration, _ string, from, n int) (template.HTML, bool) {
+func (s *commandModalBoardSource) ReadClosedTopics(reg wsdashboard.Registration, lang string, from, n int) (template.HTML, bool) {
 	if !s.owns(reg) {
 		return "", false
 	}
 	view := wswhiteboard.BuildProjectedView(s.projection, wswhiteboard.ViewInput{ReplyID: reg.ReplyID,
 		Closed: &wswhiteboard.ClosedWindow{From: from, N: n}, LazyHistory: false})
-	_, units, err := wswhiteboard.RenderUnits(view, nil)
-	if err != nil {
-		return "", false
-	}
-	return units.Serialize(), true
+	view.Lang = lang
+	html, err := wswhiteboard.RenderClosedTopics(view)
+	return html, err == nil
 }
 func (s *commandModalBoardSource) ReadTopicHistory(reg wsdashboard.Registration, _ string, names []string, target string) ([]wswhiteboard.TopicFragment, bool) {
 	if !s.owns(reg) {

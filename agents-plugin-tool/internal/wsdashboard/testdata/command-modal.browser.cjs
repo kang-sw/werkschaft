@@ -47,6 +47,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     }
     async function query(text, needle) {
       await input.fill(text);
+      assert.equal(await page.locator('.cq .cc-input').inputValue(), text, 'canonical shared input mirrors visible editing');
       if (needle) await result.getByText(needle, { exact: false }).first().waitFor();
     }
     async function miniFrame() {
@@ -105,7 +106,8 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
 
     // Completeness is checked against a genuinely projected initial board,
     // closed-page route and unbounded explicit history route, never fake rows.
-    for (const term of ['OlderArchive', 'LegacyPanel', 'AncientEntry', 'ClosedArchive', 'ClosedPanel', 'ClosedEntry', '2541']) {
+    for (const term of ['OlderArchive', 'LegacyPanel', 'AncientEntry', '2542', 'ClosedArchive', 'ClosedPanel', 'ClosedEntry', '2541']) {
+      console.log('BOARD query', term);
       await query(`@ ${term}`, term);
       await input.fill(term);
       await quick.getByText(term, { exact: false }).first().waitFor();
@@ -184,6 +186,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     console.log('PASS TestCommandModalBrowser: zero unexpected console/page/HTTP/request errors');
   } catch (error) {
     console.error(JSON.stringify({ errors, httpErrors, failed, url: page?.url(), requests: requests.slice(-15) }));
+    if (page) console.error('STATE', await page.evaluate(() => ({ value: document.querySelector('.cq .cc-input')?.value, editor: document.querySelector('.cq .wsc-editor')?.textContent, board: window.WsShellHost?.activeLead()?.win?.WsBoardPaletteBridge?.rows().filter(r => (r.topic || '').includes('ClosedArchive')) })));
     if (page) console.error((await page.locator('body').innerText()).slice(0, 4000));
     throw error;
   } finally {

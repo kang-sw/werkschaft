@@ -83,8 +83,10 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await reference.locator('#cc-send:not(.is-stop)').waitFor();
     }
     await page.setViewportSize({ width: 540, height: 760 });
+    await reference.setViewportSize({ width: 540, height: 760 });
     await open();
     await input.fill('Alpha');
+    await reference.locator('#cc-in').fill('rig');
     const bounds = async () => page.locator('.cq-modal, .cq-hpick:not([hidden])').evaluateAll(nodes => nodes.map(node => {
       const rect = node.getBoundingClientRect();
       return { left: rect.left, right: rect.right, bottom: rect.bottom, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth };
@@ -97,9 +99,14 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
     };
     await check();
     await save(page, 'impl-narrow.png');
+    await save(reference, 'ref-narrow.png');
     await page.locator('.cq .cc-harness').click();
+    await reference.locator('#cc-harness').click();
+    await page.locator('.cq-hpick').waitFor({ state: 'visible' });
+    await reference.locator('#cc-pick').waitFor({ state: 'visible' });
     await check();
     await save(page, 'impl-narrow-picker.png');
+    await save(reference, 'ref-narrow-picker.png');
     console.log(`PASS visual captures and narrow geometry: ${cfg.visualDir}`);
   } finally {
     await reference.close();

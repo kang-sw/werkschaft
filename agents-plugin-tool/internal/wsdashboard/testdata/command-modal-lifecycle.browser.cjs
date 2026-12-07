@@ -278,9 +278,11 @@ module.exports = async function lifecycle(ctx) {
     await page.locator('.cq-modal').waitFor({ state: 'visible' });
     await input.fill('');
     assert(await page.locator('.cq-chat-stage').isVisible(), `${chord} opens default chat`);
-    for (let i = 0; i < 18; i++) {
-      await page.keyboard.press(i % 2 ? 'Shift+Tab' : 'Tab');
-      assert(await page.evaluate(() => !!document.activeElement?.closest('.cq-modal')), 'Tab focus contained');
+    for (const direction of ['Tab', 'Shift+Tab']) {
+      for (let i = 0; i < 30; i++) {
+        await page.keyboard.press(direction);
+        assert(await page.evaluate(() => !!document.activeElement?.closest('.cq-modal')), `${direction} focus contained`);
+      }
     }
     await input.press('Escape');
     await page.waitForFunction(() => document.activeElement?.id === 'command-modal-focus-trigger');
