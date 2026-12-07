@@ -44,6 +44,7 @@ var pageStreamFiles = []string{
 	"stream-navigation.js",
 	"stream-range.js",
 	"stream-view.js",
+	"stream-hold.js",
 	"stream-panels.js",
 	"stream-events.js",
 }

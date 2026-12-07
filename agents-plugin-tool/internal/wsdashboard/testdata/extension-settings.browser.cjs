@@ -127,6 +127,20 @@ const [base, cookieVal, sourceURL] = process.argv.slice(2);
     const pemVal = "-----BEGIN TEST-----\nBROWSER_PEM_SECRET\n-----END TEST-----";
     await card.locator('[data-ext-config-field="endpoint"]').fill("https://api.example.org");
     await card.locator('[data-ext-config-field="workspace"]').fill("ws-alpha");
+
+    // Height regression: .ext-field is a flex column, so the flex-basis on
+    // .ext-input/.ext-textarea used to apply to the vertical axis and inflate
+    // every single-line config input to ~220px+. They must render compact;
+    // the multiline_secret textarea keeps a reasonable editable height.
+    for (const key of ["endpoint", "workspace"]) {
+      const box = await card.locator(`[data-ext-config-field="${key}"]`).boundingBox();
+      assert.ok(box && box.height > 0 && box.height < 44,
+        `config input "${key}" height should be compact, got ${box && box.height}px`);
+    }
+    const pemBox = await card.locator('[data-ext-config-field="private_pem"]').boundingBox();
+    assert.ok(pemBox && pemBox.height >= 44 && pemBox.height < 200,
+      `multiline_secret textarea height out of reasonable range, got ${pemBox && pemBox.height}px`);
+
     await card.locator('[data-ext-config-field="api_key"]').fill(secretVal);
     await card.locator('[data-ext-config-field="private_pem"]').fill(pemVal);
     await card.locator('[data-ext-config-save="hook-ext"]').click();
@@ -143,6 +157,17 @@ const [base, cookieVal, sourceURL] = process.argv.slice(2);
     for (const raw of apiBodies) {
       assert.ok(!raw.includes(secretVal), "raw secret must never appear in API responses");
       assert.ok(!raw.includes("BROWSER_PEM_SECRET"), "raw multiline secret must never appear in API responses");
+    }
+
+    // Config feedback survives refresh and offers working inline lifecycle actions.
+    await panel.locator(".ext-banner").filter({hasText: "restarted automatically"}).waitFor();
+    for (const action of ["restart_required", "retry_recommended"]) {
+      await card.locator('[data-ext-config-field="workspace"]').fill("config-" + action);
+      await card.locator('[data-ext-config-save="hook-ext"]').click();
+      const banner = card.locator('[data-ext-config-apply="' + action + '"]');
+      await banner.waitFor();
+      await banner.locator("button").click();
+      await banner.waitFor({state: "detached"});
     }
 
     // 7. Test connection -> reauth_required status badge + challenge_asset_blob_id image renders!

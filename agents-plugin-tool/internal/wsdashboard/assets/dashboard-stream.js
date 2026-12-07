@@ -909,7 +909,7 @@
         trackerLost();
         retry(connect, 3000);
       },
-      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alarms": onUserAlarms, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
+      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, "board-topics": onBoardTopics, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, gone: onGone }
     });
     mainStream = st;
     function onOpenAIConsent(event) {
@@ -961,6 +961,10 @@
     function onUserAlarms(event) {
       if (!current() || !event || typeof event.rev !== "number" || !rid) return;
       if (typeof userAlarmsWake === "function") userAlarmsWake(event.rev);
+    }
+    function onAlertHistory(event) {
+      if (!shell || !current() || !event || typeof event.rev !== "number") return;
+      if (typeof alertHistoryWake === "function") alertHistoryWake(event.rev);
     }
     function companionSignature(value) {
       if (Array.isArray(value)) return "[" + value.map(companionSignature).join(",") + "]";

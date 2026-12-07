@@ -27,3 +27,5 @@ export { BEAT_FIELDS, createBuiltinEngine, mergeScenarioTable, scenarioSteps } f
 export { scriptCatalog } from "./catalog.ts";
 export type { ScriptCatalog, ScriptCatalogSources } from "./catalog.ts";
 export type { BuiltinEngine } from "./builtin.ts";
+
+export { SPAWN_PRESET_IDS, SPAWN_DEFAULT_ANCHORS, SPAWN_ENTRIES_MAX, validateSpawn, validateSpawns } from "./spawn.ts";

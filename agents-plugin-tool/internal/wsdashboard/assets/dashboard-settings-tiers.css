@@ -1,5 +1,5 @@
 /* Tier routing editor (agent.tier_routing): the card, slim header, controls, inspector, dock and toast. Borderless Material tonal surfaces (ai-docs/manuals/dashboard-style.md): --wb-card -> --wb-muted, hairlines only on floating popovers. Every selector below is scoped under .tr-card (enforced by TestTierRoutingStylesAreScoped); the graph and drag rules live in dashboard-settings-tiers-graph.css. */
-.tr-card.tr-card { --tr-well: color-mix(in srgb, var(--wb-bg) 72%, var(--wb-card)); --tr-hover: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); --tr-dim: color-mix(in srgb, var(--wb-muted-fg) 72%, transparent); --dock-h: 84px; position: relative; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 0; min-width: 0; overflow-x: clip; container-type: inline-size; container-name: tr-card; }
+.tr-card.tr-card { --tr-well: color-mix(in srgb, var(--wb-bg) 72%, var(--wb-card)); --tr-hover: color-mix(in srgb, var(--wb-fg) 7%, var(--wb-card)); --tr-dim: color-mix(in srgb, var(--wb-muted-fg) 72%, transparent); --dock-h: 84px; position: relative; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 0; min-width: 0; overflow: clip; container-type: inline-size; container-name: tr-card; }
 .tr-card .tr-head { display: flex; flex-direction: column; gap: 8px; }
 .tr-card .tr-slim-head { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; min-width: 0; min-height: 28px; }
 .tr-card .tr-head-acts { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
@@ -40,7 +40,7 @@
 .tr-card .tag.mine { background: color-mix(in srgb, var(--wb-warn) 15%, var(--wb-card)); color: var(--wb-warn-ink); }
 .tr-card .tag.caller-pill { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); color: var(--wb-warn-ink); font-family: var(--wb-mono); }
 .tr-card .tag.fall { background: color-mix(in srgb, var(--wb-warn) 15%, var(--wb-card)); color: var(--wb-warn-ink); }
-.tr-card .tag.bundle { background: color-mix(in srgb, var(--wb-technical) 16%, var(--wb-card)); color: var(--wb-technical); }
+.tr-card .tag.bundle { background: color-mix(in srgb, var(--tr-d-bundle, var(--wb-primary)) 16%, var(--wb-card)); color: var(--tr-d-bundle, var(--wb-primary)); }
 .tr-card .tag.proj { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
 .tr-card .sz { flex: none; font: 700 9.5px var(--wb-mono); line-height: 15px; min-width: 20px; text-align: center; padding: 0 4px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-muted-fg); }
 .tr-card .sz.big { line-height: 22px; min-width: 26px; font-size: 11px; }
@@ -110,7 +110,10 @@
 .tr-card .x:hover { background: var(--wb-muted); color: var(--wb-fg); }
 .tr-card .x[hidden] { display: none; }
 /* trace and dock */
-.tr-card .dock { position: sticky; bottom: 0; z-index: 30; margin: 0 -14px; padding: 8px 14px 9px; border-radius: 0 0 var(--wb-radius, 12px) var(--wb-radius, 12px); background: color-mix(in srgb, var(--wb-card) 92%, var(--wb-bg)); box-shadow: 0 -6px 14px rgb(0 0 0 / .16); display: flex; flex-direction: column; gap: 6px; }
+.tr-card .dock { position: static; display: flex; pointer-events: none; margin: 0 -14px; padding: 0 14px 10px; background: transparent; box-shadow: none; }
+/* Dirty + the card bottom still below the .scontent fold: the transparent wrapper sticks and the .dirty.on capsule floats centered (sticky stays inside .tr-card, so scrolling past the card carries the bar out of view with it). */
+.tr-card .dock.tr-dock-float { position: sticky; bottom: 14px; z-index: 30; }
+.tr-card .tr-dock-sentinel { position: absolute; bottom: 0; left: 0; right: 0; height: 1px; pointer-events: none; }
 .tr-card .trace { display: flex; align-items: flex-start; gap: 8px; height: 56px; flex: none; overflow-y: auto; font-size: 11.5px; min-width: 0; flex-wrap: wrap; }
 .tr-card .tlbl { font-weight: 700; color: var(--wb-muted-fg); white-space: nowrap; line-height: 22px; }
 .tr-card .tlines { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 3px 14px; min-width: 0; flex: 1; }
@@ -125,12 +128,14 @@
 .tr-card .binding { font: 500 10.5px var(--wb-mono); color: var(--wb-muted-fg); }
 .tr-card .err { color: var(--wb-fail); font-weight: 600; }
 .tr-card .unknown { color: var(--wb-muted-fg); font-style: italic; }
-.tr-card .dirty { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 26px; font-size: 12px; }
+.tr-card .dirty { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 26px; font-size: 12px; flex: 1 1 auto; min-width: 0; pointer-events: auto; }
 .tr-card .dinfo { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 180px; overflow: hidden; white-space: nowrap; }
 .tr-card .dinfo b { color: var(--wb-warn-ink); }
 .tr-card .dl { overflow: hidden; text-overflow: ellipsis; }
 .tr-card .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--wb-warn); background: var(--ws-sp8); mask: radial-gradient(farthest-side, transparent 55%, #000 60%); -webkit-mask: radial-gradient(farthest-side, transparent 55%, #000 60%); border: 0; border-radius: 50%; animation: ws-step-rot var(--T8, 1s) steps(8, end) infinite; flex: none;  color: var(--wb-warn);}
 .tr-card .dirty .sp { display: none; }
+/* The dirty capsule keeps one height floating and docked, so the sentinel handoff never jumps the scroll (0-dH). */
+.tr-card .dirty.on { flex: 0 0 auto; margin-inline: auto; width: fit-content; max-width: calc(100% - 24px); pointer-events: auto; border-radius: 999px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 42%, transparent); padding: 6px 8px 6px 14px; }
 .tr-card .toast { position: fixed; left: 50%; bottom: calc(var(--dock-h) + 16px); transform: translate(-50%, 14px); max-width: min(560px, calc(100vw - 24px)); display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; border-radius: 10px; background: color-mix(in srgb, var(--wb-card) 86%, var(--wb-fg)); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); font-size: 12px; opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; z-index: 80; }
 .tr-card .toast.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 .tr-card .toast.ok { color: var(--wb-ok); }
@@ -159,64 +164,13 @@
 @container tr-card (max-width: 640px) {
   .tr-card .bare-rows { grid-template-columns: 1fr; }
   .tr-card .bar { gap: 6px 8px; }
-  .tr-card .bm-preview-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .tr-card * { animation: none !important; transition: none !important; }
 }
 
-/* Bundle matrix and inline slot editor. */
-.tr-card .bm-card { margin-top: 10px; padding: 8px 10px; background: var(--tr-well); border-radius: 10px; }
-.tr-card .bm-hd, .tr-card .bm-meta-bar, .tr-card .bm-model-cell { display: flex; align-items: center; gap: 6px; }
-.tr-card .bm-hd { padding-bottom: 6px; flex-wrap: wrap; }
-.tr-card .bm-scroll, .tr-card .bm-edit-wrap { overflow-x: auto; }
-.tr-card .bm-tbl, .tr-card .bm-edit-tbl { width: 100%; border-collapse: separate; border-spacing: 0 3px; }
-.tr-card .bm-tbl { table-layout: fixed; min-width: 480px; }
-.tr-card .bm-tbl th:first-child { width: 24%; }
-.tr-card .bm-tbl th:last-child { width: 48px; }
-.tr-card .bm-tbl th, .tr-card .bm-edit-tbl thead th { color: var(--wb-muted-fg); font-size: 11px; text-align: left; font-weight: 600; }
-.tr-card .bm-tbl th, .tr-card .bm-tbl td, .tr-card .bm-edit-tbl th, .tr-card .bm-edit-tbl td { padding: 3px 5px; }
-.tr-card .bm-row { cursor: pointer; background: var(--wb-card); }
-.tr-card .bm-row:hover, .tr-card .bm-row.bm-selected { background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card)); }
-.tr-card .bm-row td:first-child, .tr-card .bm-slot th { border-radius: 6px 0 0 6px; }
-.tr-card .bm-row td:last-child, .tr-card .bm-slot td:last-child { border-radius: 0 6px 6px 0; }
-.tr-card .bm-selected td:first-child { box-shadow: inset 3px 0 0 var(--wb-primary); }
-.tr-card .bm-name-cell { display: flex; align-items: center; gap: 4px; }
-.tr-card .bm-name-cell .bm-name { flex: none; max-width: 70%; padding: 0; min-height: 0; display: inline-block; overflow: hidden; text-overflow: ellipsis; }
-.tr-card .bm-name-cell .tag { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.tr-card .bm-cell { display: flex; align-items: center; gap: 4px; min-width: 0; font: 500 11px var(--wb-mono); }
-.tr-card .bm-single-span { display: inline-flex; max-width: 100%; padding: 2px 8px; border-radius: 5px; background: color-mix(in srgb, var(--wb-warn) 10%, var(--tr-well)); }
-.tr-card .bm-tbl th:last-child, .tr-card .bm-row td:last-child { text-align: right; }
-.tr-card .bm-cell-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tr-card .bm-chip { display: inline-grid; place-items: center; flex: none; min-width: 20px; height: 18px; padding: 0 2px; border-radius: 4px; background: color-mix(in srgb, var(--bm-tint, var(--wb-primary)) 20%, var(--wb-card)); font: 600 10px var(--wb-mono); }
-.tr-card .bm-chip[data-harness="claude"] { --bm-tint: var(--wb-warn); }
-.tr-card .bm-chip[data-harness="codex"] { --bm-tint: var(--wb-ok); }
-.tr-card .bm-chip[data-harness="agy"] { --bm-tint: var(--wb-ask); }
-.tr-card .bm-chip[data-harness="werk"] { --bm-tint: var(--wb-technical); }
-.tr-card .is-sink, .tr-card .tr-warning { color: var(--wb-warn-ink); }
+.tr-card .tr-warning { color: var(--wb-warn-ink); }
 .tr-card .tr-dangling .sel[aria-invalid="true"] { color: var(--wb-fail); }
-.tr-card .bm-meta-bar { flex-wrap: wrap; }
-.tr-card .bm-meta-bar .inp { flex: 1 1 100px; min-width: 0; }
-.tr-card .bm-mode { margin-left: auto; }
-.tr-card .bm-edit-tbl { min-width: 365px; table-layout: fixed; }
-.tr-card .bm-tier-col { width: 29px; }
-.tr-card .bm-harness-col { width: 73px; }
-.tr-card .bm-effort-col { width: 73px; }
-.tr-card .bm-action-col { width: 59px; }
-.tr-card .bm-slot { background: var(--tr-well); }
-.tr-card .bm-slot .is-sink { font-size: 11px; }
-.tr-card .bm-slot .sel, .tr-card .bm-slot .inp { min-width: 0; padding: 3px 4px; }
-.tr-card .bm-model-cell > :last-child { flex: 1; min-width: 0; }
-.tr-card .bm-model-cell .tr-bundle-provider { max-width: 49%; }
-.tr-card .bm-model-cell .scb .inp { padding-right: 21px; }
-.tr-card .bm-slot-action .btn { padding-inline: 2px; }
-.tr-card .bm-slot-action { white-space: nowrap; text-align: right; }
-.tr-card .bm-preview-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-.tr-card .bm-preview-cell { display: grid; justify-items: start; align-content: start; gap: 3px; min-width: 0; padding: 4px; border-radius: 5px; background: var(--wb-card); }
-.tr-card .bm-preview-sink { background: color-mix(in srgb, var(--wb-warn) 10%, var(--wb-card)); }
-.tr-card .bm-preview-cell .bm-cell-txt { max-width: 100%; }
-.tr-card .bm-preview-cell .is-sink { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
-.tr-card .insp[data-tier-inspector="bundle"], .tr-card .insp[data-tier-inspector="newbundle"] { width: min(460px, calc(100vw - 16px)); }
 
 /* Playbook help stays outside the pointer path used by routing ports. */
 .tr-card .playbook-description { margin: 0; padding: 12px 14px; background: var(--wb-muted); color: var(--wb-fg); font-size: 12px; line-height: 1.6; }

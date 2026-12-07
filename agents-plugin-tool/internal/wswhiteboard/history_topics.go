@@ -96,6 +96,13 @@ func (b *BoardDB) historyTailLocked(name string, summary *topicDisplaySummary, t
 			ids = append(ids, id)
 		}
 	}
+	shells, err := b.tailShellsLocked(name, summary)
+	if err != nil {
+		return nil, err
+	}
+	if len(shells) > 0 {
+		add(shells[len(shells)-1].ID)
+	}
 	f := summary.Facts
 	if f.Head != nil {
 		add(f.Head.ID)

@@ -16,6 +16,25 @@
   // in over the page, and Esc, the scrim, or picking a session closes it.
   // The arrow stays a link to the sessions index for a modified click.
   var railEl = $("rail"), railBtn = $("railbtn"), rscrim = $("rscrim"), WsRail = window.WsRail;
+  var railDropAfterSwap = null;
+  if (framed) window.WsRailDropHost = {
+    framed: true,
+    postFrameDrag: function (active, native) { if (typeof shPost === "function") shPost("rail-drop-drag", { active: !!active, native: !!native }); }
+  };
+  else if (railEl) window.WsRailDropHost = {
+    framed: false,
+    openDrawer: function () { railOpen(true); },
+    isWide: railWide,
+    isIdeCollapsed: function () { return !!(shell && railWide() && ideRailCollapsed); },
+    expandIdeRail: function () { if (shell && railWide() && ideRailCollapsed) ideRailToggleCollapse(); },
+    showToast: function (lines, ok) { railToast(lines, ok); },
+    onAfterSwap: function (fn) { railDropAfterSwap = typeof fn === "function" ? fn : null; },
+    revealRow: function (el) {
+      if (!el) return;
+      railRevealExpand(region("rail"), el);
+      el.scrollIntoView({ block: "nearest", behavior: typeof reducedMotion === "function" && reducedMotion() ? "instant" : "smooth" });
+    }
+  };
   var railHoverUpdates = region("rail") && WsRail ? WsRail.hoverUpdates(region("rail")) : null;
   var railRendered = null; // last applied canonical server input, not client-marked DOM
   var railAttention = WsRail ? WsRail.attention({ paused: docHidden() || shHidden }) : null;
@@ -175,6 +194,15 @@
     admissionSync(true);
     railPopSync(true);
     railRevealApply(r, !!(railRevealState && !railRevealState.scrolled));
+    if (railDropAfterSwap) {
+      // The swap schedules scroll restoration after marks. Reveal on the
+      // following frame so even an instant reduced-motion reveal wins.
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          if (railDropAfterSwap) railDropAfterSwap(region("rail"));
+        });
+      });
+    }
   }
   // conv-reveal highlight state: survives rail swaps for ~12s (or until click),
   // expands collapsed workspace/parent ancestors, scrolls the row into view,
@@ -504,6 +532,9 @@
     if (n.reject) lines.push(wsT(copied ? "js.admission.toast.rejected" : "js.admission.toast.rejectfail", n.reject));
     if (n.approve) lines.push(wsT("js.admission.toast.approved", n.approve));
     if (n.undo) lines.push(wsT("js.admission.toast.undone", n.undo));
+    railToast(lines, !n.reject);
+  }
+  function railToast(lines, ok) {
     if (!lines.length || !railEl) return;
     var r = region("rail"), anchor = null;
     ["admission-feedback", "rcap", "rfoot", "rail-companion-slot"].some(function (c) {
@@ -520,7 +551,7 @@
     if (rtoastEl.parentNode !== railEl) railEl.appendChild(rtoastEl);
     rtoastEl.textContent = lines[0];
     lines.slice(1).forEach(function (x) { rtoastEl.appendChild(mk("small", "", x)); });
-    rtoastEl.className = "rtoast" + (n.reject ? "" : " ok");
+    rtoastEl.className = "rtoast" + (ok ? " ok" : "");
     rtoastEl.style.bottom = bottom;
     void rtoastEl.offsetWidth;
     rtoastEl.classList.add("on");

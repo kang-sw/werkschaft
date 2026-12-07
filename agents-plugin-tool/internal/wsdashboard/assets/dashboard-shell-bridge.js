@@ -263,6 +263,9 @@
       var ent = shEnt(e.source), on = !!ent && ent === shOn;
       if (!ent) return;
       switch (m.wsShell) {
+        case "rail-drop-drag":
+          if (on) window.WsRailFolderDrop?.onFrameDrag?.(m.active, m.native);
+          break;
         case "ready":
           ent.ready = true;
           if (on) shCommandFallback();

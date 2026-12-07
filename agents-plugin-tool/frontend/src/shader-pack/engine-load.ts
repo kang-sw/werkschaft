@@ -1,3 +1,4 @@
+import { passInputOverflow } from "./engine-passes.ts";
 import type { ShaderPackSource } from "./contract-types.ts";
 import type { ShaderPackIssue } from "./engine-types.ts";
 import type { UniformLayout } from "./frame-data.ts";
@@ -57,7 +58,7 @@ export function prepareLoad(gl: WebGL2RenderingContext, input: ShaderPackSource,
   const layout: UniformLayout = { params: source.manifest.params, simUniforms: sim ? SIM_PRESETS[sim.preset].uniforms : [] };
   const programs = new Map<string, EngineProgram>(), units: ProgramUnit[] = [];
   for (const pass of source.manifest.passes) {
-    if (!("frag" in pass)) continue;
+    if (!("frag" in pass) || passInputOverflow(gl, pass)) continue;
     const program: ShaderProgramIncludes = {};
     const vert = pass.vert ? resolveShader(pass.vert, source.text, { ...layout, stage: "vertex", program }) : undefined;
     if (vert && !("source" in vert)) throw new EngineLoadError([{ code: "include", pass: pass.id, ...vert }]);

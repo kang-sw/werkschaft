@@ -1,16 +1,15 @@
-// Tier routing editor: anchored floating inspectors and creation forms.
+// Tier routing editor: anchored floating inspectors and group creation form.
 // A node shows its default pointer and one row per size exception (a pointer whose options
 // that would close a cycle or pass the hop limit are disabled), its live
-// trace, and, for your own groups, delete. A bundle edits its harness,
-// provider, model and effort through the settings combobox. Every change is
-// an edit of the draft through the host; nothing here writes or resolves.
+// trace, and, for your own groups, delete. Every change is an edit of the
+// draft through the host; nothing here writes or resolves.
 (function () {
   "use strict";
 
   const M = window.WsTierModel;
   const G = window.WsTierGraph;
   const tr = (...args) => window.wsT(...args);
-  const el = G.el, btn = G.btn, matrixText = G.matrixText;
+  const el = G.el, btn = G.btn;
   const RETIRED = "pi";
 
   function option(value, text) {
@@ -24,6 +23,8 @@
     if (!M.SLUG.test(name)) return tr("js.settings.tier_routing.name.hint");
     if (M.RESERVED_TIERS && M.RESERVED_TIERS.indexOf(name) >= 0) return tr("js.settings.tier_routing.name_reserved", name);
     if (M.findNode(view, name) || M.findBundle(view, name)) return tr("js.settings.tier_routing.name_taken", name);
+    const pr = host.S.scope === "global" && host.S.scopes && host.S.scopes.global ? host.S.scopes.global.pendingRename : null;
+    if (pr && pr.from === name) return tr("js.settings.tier_routing.modal.pending_rename_from_taken", name);
     return "";
   }
 
@@ -108,7 +109,7 @@
     const edge = node.edges.find(function (e) { return e.selector === selector && e.dangling; });
     if (edge) {
       row.classList.add("tr-dangling");
-      target.title = matrixText("dangling", edge.target || edge.to);
+      target.title = tr("js.settings.tier_routing.matrix.dangling", edge.target || edge.to);
       target.setAttribute("aria-invalid", "true");
     }
     if (primary ? noneOk : true) row.title = tr("js.settings.tier_routing.dynamic.bare_hint");
@@ -200,290 +201,6 @@
     box.append(foot);
   }
 
-  function slotFields(slot, size, readOnly, update) {
-    const cb = window.WsSettingsCombobox;
-    const harness = el("select", "sel mono tr-bundle-harness");
-    const provider = el("select", "sel mono tr-bundle-provider");
-    const effort = el("select", "sel mono tr-bundle-effort");
-    const model = el("input", "inp mono tr-bundle-model");
-    const modelCell = el("div", "bm-model-cell");
-    const label = (key) => tr("js.settings.tier_routing." + key) + (size ? " " + M.sh(size) : "");
-    [[harness, "harness"], [provider, "provider"], [effort, "effort"], [model, "model"]].forEach(function ([control, key]) {
-      control.setAttribute("aria-label", label(key));
-      control.disabled = readOnly;
-    });
-    M.PALETTE.concat(slot.harness === RETIRED ? [RETIRED] : []).forEach(function (h) {
-      harness.append(option(h, h === RETIRED ? retiredLabel() : h));
-    });
-    harness.value = slot.harness;
-    model.value = harness.value === "werk" && cb ? cb.modelKey(slot.model, slot.provider) : slot.model;
-    function choices(select, values, selected, defaultLabel) {
-      select.replaceChildren(option("", defaultLabel));
-      Array.from(new Set(values.filter(Boolean).concat(selected ? [selected] : []))).forEach(function (value) {
-        select.append(option(value, value));
-      });
-      select.value = selected || "";
-    }
-    function sync(p, e) {
-      provider.hidden = harness.value !== "werk";
-      choices(provider, cb ? cb.providerOptions("werk") : [], p, tr("js.settings.tier_routing.provider.default"));
-      choices(effort, cb ? cb.effortOptions(harness.value, model.value.trim(), provider.value).map(function (v) { return v.id; }) : [], e, "—");
-    }
-    sync(slot.provider, slot.effort);
-    const modelCtl = cb && !readOnly ? cb.attach(model, { getOptions: function () {
-      return cb.modelOptions(harness.value).filter(function (opt) {
-        return harness.value !== "werk" || !provider.value || cb.modelSelection(opt.id, "").provider === provider.value;
-      });
-    } }) : null;
-    modelCell.append(provider, modelCtl ? modelCtl.node : model);
-    if (cb && !readOnly) {
-      cb.loadChoices().then(function () {
-        if (harness.isConnected) sync(provider.value, effort.value);
-      });
-      if (typeof cb.subscribe === "function") {
-        let seenHarness = false;
-        cb.subscribe(function () {
-          if (harness.isConnected) sync(provider.value, effort.value);
-        }, function () {
-          if (harness.isConnected) seenHarness = true;
-          return seenHarness && !harness.isConnected;
-        });
-      }
-    }
-    function commit() {
-      const typed = model.value.trim();
-      if (!typed) return;
-      const picked = harness.value === "werk" && cb ? cb.modelSelection(typed, provider.value) : { model: typed, provider: "" };
-      if (!picked.model) return;
-      const value = { harness: harness.value, model: picked.model };
-      if (picked.provider) value.provider = picked.provider;
-      if (effort.value) value.effort = effort.value;
-      update(value);
-    }
-    model.addEventListener("change", function () {
-      sync(provider.value, effort.value);
-      commit();
-    });
-    effort.addEventListener("change", commit);
-    provider.addEventListener("change", function () {
-      if (cb && model.value.trim()) model.value = cb.modelKey(cb.modelSelection(model.value.trim(), "").model, provider.value);
-      sync(provider.value, effort.value);
-      if (modelCtl) modelCtl.refresh();
-      commit();
-    });
-    let previous = harness.value;
-    harness.addEventListener("change", function () {
-      if (previous === "werk" && cb) model.value = cb.modelSelection(model.value.trim(), "").model;
-      previous = harness.value;
-      sync("", "");
-      if (modelCtl) modelCtl.refresh();
-      commit();
-    });
-    return [harness, modelCell, effort];
-  }
-
-  function slotRow(size, slot, fallback, readOnly, canClear, update) {
-    const row = el("tr", "bm-slot");
-    row.dataset.bundleSlot = size || "*";
-    const tier = el("th", "mono", M.sh(size || "*"));
-    tier.scope = "row";
-    row.append(tier);
-    const action = el("td", "bm-slot-action");
-    function active(value) {
-      row.replaceChildren(tier);
-      slotFields(value, size, readOnly, function (updated) { slot = updated; update(updated); }).forEach(function (control) {
-        const td = el("td");
-        td.append(control);
-        row.append(td);
-      });
-      action.replaceChildren();
-      if (size && !readOnly) {
-        const reset = btn("x", "×", function () {
-          if (slot) update(null);
-          slot = null;
-          unset();
-        }, matrixText("reset", M.sh(size)));
-        reset.disabled = Boolean(slot) && !canClear;
-        action.append(reset);
-      }
-      row.append(action);
-    }
-    function unset() {
-      const sink = el("td", "is-sink mono", matrixText("caller_default", size));
-      sink.colSpan = 3;
-      action.replaceChildren();
-      if (!readOnly) action.append(btn("btn ghost", matrixText("assign"), function () {
-        active({ harness: fallback, model: "" });
-        row.querySelector(".tr-bundle-model").focus();
-      }));
-      row.replaceChildren(tier, sink, action);
-    }
-    if (slot) active(slot); else unset();
-    return row;
-  }
-
-  function bundlePanel(host, box, head, close, isNew) {
-    const S = host.S, view = S.view, selected = S.selected;
-    const seedHarness = (view.harnesses && view.harnesses[0]) || M.PALETTE[0];
-    const legacyProject = Boolean(selected.legacy);
-    const bundle = isNew ? S.bundleDraft : legacyProject ? M.findBundle(view, selected.name) : M.findGlobalBundle(view, selected.name);
-    if (!bundle) return;
-    box.setAttribute("aria-label", isNew ? tr("js.settings.tier_routing.kind.bundle") : tr("js.settings.tier_routing.modal.bundle", bundle.name));
-    const readOnly = !host.editable || S.scope === "project" || bundle.read_only;
-    const multi = Boolean(bundle.slots);
-    head.append(el("b", "mono iname", isNew ? tr("js.settings.tier_routing.modal.new_bundle") : bundle.name),
-      el("span", "tag " + (multi ? "bundle" : "mine"), matrixText(multi ? "multi" : "legacy")), el("span", "sp"));
-    if (S.scope === "project" && !legacyProject && host.canEditGlobal) {
-      const jump = btn("btn ghost", matrixText("edit_global"), function () { host.editGlobal(bundle.name); });
-      jump.classList.add("bm-jump");
-      head.append(jump);
-    }
-    head.append(close);
-    box.append(head);
-
-    const body = el("div", "insp-body");
-    const err = el("p", "ierr");
-    err.hidden = true;
-    err.setAttribute("role", "alert");
-    function fail(text) { err.textContent = text; err.hidden = !text; }
-    const meta = el("div", "bm-meta-bar");
-    const name = el("input", "inp mono");
-    name.value = bundle.name;
-    name.disabled = readOnly;
-    name.setAttribute("aria-label", tr("js.settings.tier_routing.name"));
-    name.addEventListener("input", function () { if (isNew) bundle.name = name.value; });
-    meta.append(name);
-    if (!readOnly && !isNew) {
-      const rename = btn("btn ghost", matrixText("rename"), function () {
-        const next = name.value.trim();
-        if (next === bundle.name) return;
-        const why = slug(host, next);
-        if (why) { fail(why); return; }
-        host.renameBundle(bundle.name, next);
-      });
-      meta.append(rename);
-    }
-    function store(value, rebuild) {
-      if (isNew) {
-        if (rebuild) {
-          S.bundleDraft = Object.assign({ name: name.value }, value);
-          host.select(selected);
-        } else {
-          Object.assign(bundle, value);
-          renderPreview();
-        }
-      } else {
-        host.edit(tr("js.settings.tier_routing.edit.edit_bundle", bundle.name), function (routing) {
-          routing.bundles = routing.bundles || {};
-          routing.bundles[bundle.name] = typeof value === "function" ? value(routing.bundles[bundle.name]) : value;
-        });
-      }
-    }
-    function singleSlot() {
-      const { harness, model, provider, effort } = bundle;
-      const value = { harness: harness || seedHarness, model: model || "" };
-      if (provider) value.provider = provider;
-      if (effort) value.effort = effort;
-      return value;
-    }
-    if (!readOnly) {
-      const modes = el("div", "seg bm-mode");
-      [true, false].forEach(function (nextMulti) {
-        const mode = btn(nextMulti === multi ? "on" : "", matrixText(nextMulti ? "multi" : "legacy"), function () {
-          if (nextMulti === multi) return;
-          if (nextMulti) {
-            const slot = singleSlot();
-            store({ slots: slot.model ? { large: slot } : {} }, true);
-          } else store(bundle.slots.large || M.SIZES.map(function (size) { return bundle.slots[size]; }).find(Boolean) || { harness: seedHarness, model: "" }, true);
-        });
-        mode.setAttribute("aria-pressed", String(nextMulti === multi));
-        modes.append(mode);
-      });
-      meta.append(modes);
-    } else meta.append(el("span", "tag", matrixText("read_only")));
-    body.append(meta);
-
-    const scroll = el("div", "bm-edit-wrap"), table = el("table", "bm-edit-tbl");
-    const thead = el("thead"), header = el("tr"), tbody = el("tbody");
-    [matrixText("tier"), tr("js.settings.tier_routing.harness"), tr("js.settings.tier_routing.model"),
-      tr("js.settings.tier_routing.effort"), matrixText("action")].forEach(function (text) {
-      const th = el("th", "", text);
-      th.scope = "col";
-      header.append(th);
-    });
-    thead.append(header);
-    const columns = el("colgroup");
-    ["bm-tier-col", "bm-harness-col", "", "bm-effort-col", "bm-action-col"].forEach(function (className) {
-      columns.append(el("col", className));
-    });
-    table.append(columns, thead, tbody);
-    (multi ? M.SIZES : [""]).forEach(function (size) {
-      tbody.append(slotRow(size, multi ? bundle.slots[size] : singleSlot(), seedHarness, readOnly,
-        isNew || !multi || Object.keys(bundle.slots).length > 1, function (slot) {
-          if (!multi) { store(slot); return; }
-          function setSlot(current) {
-            const slots = Object.assign({}, current.slots);
-            if (slot) slots[size] = slot; else if (isNew || Object.keys(slots).length > 1) delete slots[size];
-            return { slots: slots };
-          }
-          store(isNew ? setSlot(bundle) : setSlot);
-        }));
-    });
-    scroll.append(table);
-    body.append(scroll, err);
-    const preview = el("div", "itrace bm-preview");
-    const previewCells = el("div", "bm-preview-strip");
-    preview.append(el("b", "", matrixText("preview")), previewCells);
-    function renderPreview() {
-      previewCells.replaceChildren();
-      M.SIZES.forEach(function (size) {
-        const slot = multi ? bundle.slots[size] : singleSlot();
-        const route = isNew ? (slot?.model ? slot : {}) : (bundle.routes || []).find(function (r) { return r.size === size; }) || bundle.route || {};
-        const sink = route.caller_sink || (multi && !slot) || M.isDynamicRoute(route);
-        const cell = el("div", "bm-preview-cell" + (sink ? " bm-preview-sink" : ""));
-        cell.append(el("b", "sz", M.sh(size)));
-        if (sink) {
-          const caller = el("span", "is-sink mono", "caller." + size);
-          caller.title = caller.textContent;
-          cell.append(caller);
-        }
-        if (!sink && route.harness) cell.append(G.slotChip(route));
-        const summary = route.error || route.binding_error || (sink ? "" : G.slotSummary(route));
-        if (summary) {
-          const result = el("span", "bm-cell-txt mono", summary);
-          result.title = summary;
-          cell.append(result);
-        }
-        previewCells.append(cell);
-      });
-    }
-    renderPreview();
-    body.append(preview);
-    const refs = bundle.inbound || [];
-    if (refs.length) body.append(el("p", "hint tr-inbound", tr("js.settings.tier_routing.inbound", M.refsText(refs))));
-    box.append(body);
-
-    const foot = el("div", "insp-foot");
-    if (isNew) {
-      foot.append(btn("btn pri tr-save", tr("js.settings.tier_routing.bundle.add"), function () {
-        const nm = name.value.trim(), why = slug(host, nm);
-        if (why) { fail(why); return; }
-        const value = multi ? { slots: bundle.slots } : singleSlot();
-        if (multi ? !Object.keys(value.slots).length : !value.model) { fail(tr("js.settings.tier_routing.bundle.model_required")); return; }
-        S.bundleDraft = null;
-        S.selected = { type: "bundle", name: nm };
-        host.edit(tr("js.settings.tier_routing.edit.add_bundle", nm), function (r) { r.bundles = r.bundles || {}; r.bundles[nm] = value; });
-      }));
-    } else if (!readOnly || (host.editable && legacyProject && S.scope === "project")) {
-      foot.append(btn("btn danger tr-delete", matrixText("remove"), function () {
-        if (!legacyProject && (bundle.refs || refs.length)) { fail(tr("js.settings.tier_routing.refused_delete", M.refsText(refs))); return; }
-        host.select(null);
-        host.edit(tr("js.settings.tier_routing.edit.delete_bundle", bundle.name), function (r) { delete r.bundles[bundle.name]; });
-      }));
-    }
-    box.append(foot);
-  }
-
   function groupPanel(host, box, head, close) {
     head.append(el("b", "iname", tr("js.settings.tier_routing.group.new")), el("span", "sp"), close);
     box.append(head);
@@ -554,8 +271,7 @@
       const node = M.findNode(S.view, S.selected.name);
       if (node) nodePanel(host, box, head, close, node);
     } else if (S.selected.type === "newgroup") groupPanel(host, box, head, close);
-    else bundlePanel(host, box, head, close, S.selected.type === "newbundle");
-    if (!host.editable) box.querySelectorAll("select, input, button:not(.close):not(.bm-jump)").forEach(function (c) { c.disabled = true; });
+    if (!host.editable) box.querySelectorAll("select, input, button:not(.close)").forEach(function (c) { c.disabled = true; });
     return box;
   }
 
@@ -567,12 +283,8 @@
       const sel = host.S.selected;
       if (!sel) return null;
       if (sel.type === "newgroup") return host.root.querySelector(".tr-add-group");
-      if (sel.type === "newbundle") return host.root.querySelector(".addb");
+      if (sel.type !== "node") return null;
       const key = sel.name.replace(/["\\]/g, "\\$&");
-      if (sel.type === "bundle") {
-        const scoped = sel.legacy ? '[data-bundle-matrix="legacy"] ' : "";
-        return host.root.querySelector(scoped + '[data-bundle="' + key + '"]') || host.root.querySelector('[data-bundle="' + key + '"]');
-      }
       return host.root.querySelector('[data-node="' + key + '"]');
     }
     function position() {
@@ -595,7 +307,7 @@
       if (!box) return;
       // Transfer opens beside a live draft and refreshes it without replacing
       // unfinished inputs. Its triggers and modal must not dismiss the inspector.
-      if (e.target.closest && e.target.closest(".scb-pop, [data-tier-transfer], [data-settings-transfer], dialog.settings-transfer")) return;
+      if (e.target.closest && e.target.closest(".scb-pop, [data-tier-transfer], [data-settings-transfer], dialog.settings-transfer, dialog.bm-dialog")) return;
       const target = anchor();
       if (!box.contains(e.target) && !(target && target.contains(e.target))) host.select(null);
     }

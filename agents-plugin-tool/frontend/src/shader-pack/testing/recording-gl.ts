@@ -2,7 +2,7 @@
 export interface GLCall { name: string; args: unknown[] }
 interface Handle { kind: string; id: number; type?: number; source?: string; shaders?: Handle[]; uniforms?: string[] }
 export interface RecordingOptions {
-  float?: boolean; rejectHalf?: boolean; parallel?: boolean;
+  float?: boolean; rejectHalf?: boolean; parallel?: boolean; maxTextureImageUnits?: number;
   failCompile?: string; failLink?: string; compileLog?: string; linkLog?: string;
 }
 export interface RecordingGL {
@@ -21,17 +21,17 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
     "TEXTURE_2D", "TEXTURE_3D", "RGBA16F", "R16F", "RGBA8", "RGBA", "RED", "R8", "HALF_FLOAT", "UNSIGNED_BYTE",
     "TEXTURE_MIN_FILTER", "NEAREST", "LINEAR", "NEAREST_MIPMAP_NEAREST", "LINEAR_MIPMAP_LINEAR",
     "TEXTURE_MAG_FILTER", "TEXTURE_WRAP_S", "CLAMP_TO_EDGE", "REPEAT", "TEXTURE_WRAP_T", "TEXTURE_WRAP_R",
-    "FRAMEBUFFER", "COLOR_ATTACHMENT0", "FRAMEBUFFER_COMPLETE", "FRAMEBUFFER_INCOMPLETE_ATTACHMENT",
+    "FRAMEBUFFER", "READ_FRAMEBUFFER", "DRAW_FRAMEBUFFER", "COLOR_ATTACHMENT0", "FRAMEBUFFER_COMPLETE", "FRAMEBUFFER_INCOMPLETE_ATTACHMENT",
     "RENDERBUFFER", "DEPTH_COMPONENT24", "DEPTH_ATTACHMENT", "COLOR_BUFFER_BIT", "DEPTH_BUFFER_BIT", "ARRAY_BUFFER",
     "ELEMENT_ARRAY_BUFFER", "STATIC_DRAW", "DYNAMIC_DRAW", "FLOAT", "UNSIGNED_SHORT", "UNSIGNED_INT", "DEPTH_TEST", "SCISSOR_TEST",
     "CULL_FACE", "BLEND", "FUNC_ADD", "ONE", "ZERO", "SRC_ALPHA", "ONE_MINUS_SRC_ALPHA", "LEQUAL", "ALWAYS", "LESS", "FRONT", "BACK", "NO_ERROR",
     "POINTS", "TRIANGLES", "TRIANGLE_STRIP", "MAX", "STREAM_DRAW", "CURRENT_PROGRAM", "COMPLETION_STATUS_KHR",
-    "TEXTURE0", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "TEXTURE_BINDING_3D", "MAX_VERTEX_ATTRIBS",
+    "TEXTURE0", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "TEXTURE_BINDING_3D", "MAX_VERTEX_ATTRIBS", "MAX_TEXTURE_IMAGE_UNITS", "MAX_TEXTURE_SIZE", "MAX_VIEWPORT_DIMS",
   ];
   names.forEach((name, index) => { constants[name] = index + 1; });
   const voidMethods = new Set([
     "bindTexture", "texImage2D", "texImage3D", "texStorage2D", "texStorage3D", "texParameteri", "generateMipmap",
-    "bindFramebuffer", "framebufferTexture2D", "bindRenderbuffer", "renderbufferStorage", "framebufferRenderbuffer",
+    "bindFramebuffer", "blitFramebuffer", "framebufferTexture2D", "bindRenderbuffer", "renderbufferStorage", "framebufferRenderbuffer",
     "clearColor", "clear", "shaderSource", "compileShader", "attachShader", "detachShader", "deleteShader", "linkProgram",
     "bindVertexArray", "bindBuffer", "bufferData", "bufferSubData", "enableVertexAttribArray", "vertexAttribPointer",
     "vertexAttribDivisor", "disable", "viewport", "scissor", "enable", "blendEquation", "blendFunc", "useProgram",
@@ -81,6 +81,9 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
         if (args[0] === constants.ACTIVE_TEXTURE) return activeTexture;
         if (args[0] === constants.TEXTURE_BINDING_2D || args[0] === constants.TEXTURE_BINDING_3D) return boundTexture;
         if (args[0] === constants.MAX_VERTEX_ATTRIBS) return 16;
+        if (args[0] === constants.MAX_TEXTURE_IMAGE_UNITS) return options.maxTextureImageUnits ?? 16;
+        if (args[0] === constants.MAX_TEXTURE_SIZE) return 4096;
+        if (args[0] === constants.MAX_VIEWPORT_DIMS) return new Int32Array([4096, 4096]);
         throw new Error("unsupported recording GL parameter: " + args[0]);
       }
       if (name === "bindTexture") boundTexture = args[1];

@@ -83,6 +83,15 @@
     const exprMap = Object.create(null);
     const previewExpressions = C.rigStudioPreview?.createExpressions(exprAvailable, exprMap);
     let clipPreview, authorAsset, restHips;
+    let spawnContext = null;
+    const spawns = C.vrmSpawn?.create({
+      getThree: () => runtime?.THREE,
+      getScene: () => scene, getCamera: () => camera,
+      anchorInto: (name, pos, quat) => clipPreview?.anchorInto(name, pos, quat) || false,
+      getPack: () => spawnContext?.getPack(),
+      getOwner: () => spawnContext?.getOwner(),
+      wake: requestRender
+    });
     const restRotations = new Map();
     const disposables = [];
     const scratchVec = { a: null, b: null, head: null };
@@ -96,10 +105,10 @@
       camera: null,
       chains: armChains,
       headPos: rigCtxHeadPos,
-      getPropAnchorWorld: (propId, anchor) => {
+      getPropAnchorWorld: (propId, anchor, outVec) => {
         if (!props || !runtime) return null;
         if (propId !== "smartphone" && propId !== "laptop") return null;
-        return props.getPropAnchorWorld(runtime.THREE, propId, anchor);
+        return props.getPropAnchorWorld(runtime.THREE, propId, anchor, outVec);
       }
     };
     const poseTargets = Object.create(null);
@@ -369,6 +378,7 @@
     }
 
     async function loadVrm(modelUrl, manifestExprMap, packCalibration) {
+      spawns?.reset();
       const token = ++vrmLoadToken;
       await init();
       if (disposed || token !== vrmLoadToken) return null;
@@ -534,7 +544,7 @@
       clipPreview ||= C.rigStudioPreview?.createClip({
         vrm, THREE: runtime.THREE, scene, camera, lookTarget,
         getProps: () => props?.getPropObjects(),
-        getPropRestWorld: name => props?.getPropRestWorld?.(name),
+        getPropRestWorld: (name, pos, quat) => props?.getPropRestWorld?.(name, pos, quat),
         phoneScale: () => props?.getPhoneScale?.(),
         propPoint: rigCtx.getPropAnchorWorld,
         framing: () => framing,
@@ -683,6 +693,7 @@
             opts.onPlayStep?.(dt);
           }
         }
+        spawns?.frame(dt);
         renderRequested = false;
         cameras.render(renderer, scene);
         // The grid belongs to the editor, not the Live slot reference or its
@@ -720,13 +731,22 @@
       }
 
       if (!rafId && !disposed && !(typeof document !== "undefined" && document.hidden) &&
-          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || typeof frameDriver === "function" || gizmoCtrl.isDragging() || cameras.busy() || renderRequested)) {
+          ((referenceRendered && !pipCollapsed && calibFrames > 0) || isPlaying || typeof frameDriver === "function" || gizmoCtrl.isDragging() || cameras.busy() || spawns?.active() || renderRequested)) {
         rafId = requestAnimationFrame(loop);
       }
     }
 
     return {
       init,
+      setSpawnContext(context) { spawnContext = context; },
+      spawn: (entries, owner) => spawns?.spawn(entries, owner),
+      spawnFromMixer: entry => spawns?.fromMixer(entry),
+      pop: spec => spawns?.pop(spec) ?? null,
+      clearSpawns(reason) {
+        const changed = spawns?.active();
+        spawns?.clear(reason);
+        if (changed) requestRender();
+      },
       getOnionHost() {
         if (!onionRoot || disposed) return;
         return { THREE: runtime.THREE, root: onionRoot, humanoid: vrm?.humanoid, requestRender };
@@ -841,6 +861,7 @@
           orbit: camera ? { position: [camera.position.x, camera.position.y, camera.position.z],
             target: orbit ? [orbit.target.x, orbit.target.y, orbit.target.z] : null } : null,
           camera: getCameraState(), gridVisible, quad: cameras?.debug() || null,
+          spawns: spawns?.debugState() || null,
           ready: !!vrm,
           isVrm0,
           metaVersion: vrm ? String(vrm.meta?.metaVersion ?? "1") : "",
@@ -870,6 +891,7 @@
       },
       dispose() {
         disposed = true;
+        spawns?.dispose();
         frameDriver = null;
         stopLoop();
         resizeObserver?.disconnect?.();

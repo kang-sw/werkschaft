@@ -623,3 +623,21 @@ test("settings avatar hero state-machine button follows studio eligibility and s
     assert.ok(keywords.includes("js.settings.companion.open_studio_sm"));
   }
 });
+
+
+test("Studio spawn clear schedules a frame only when instances exist", () => {
+  let live = false, frames = 0, clears = 0;
+  const C = {
+    rigStudioStageGizmos: { createController: () => ({ authorMethods: () => ({}) }) },
+    vrmSpawn: { create: () => ({ active: () => live, clear() { clears++; live = false; } }) }
+  };
+  const context = vm.createContext({ window: { WsCompanion: C }, document: { hidden: false },
+    performance: { now: () => 0 }, requestAnimationFrame: () => ++frames });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-rig-studio-stage.js"), "utf8"), context);
+  const stage = C.rigStudioStage.createStage({});
+  stage.clearSpawns("reset"); stage.clearSpawns("reset");
+  assert.equal(clears, 2);
+  assert.equal(frames, 0, "empty simulator stop stays frame-free");
+  live = true; stage.clearSpawns("reset");
+  assert.equal(frames, 1, "removing a visible instance redraws the stage");
+});

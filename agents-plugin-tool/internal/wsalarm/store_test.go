@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -333,5 +334,105 @@ func TestFirstMutationSchemaRollsBackTogether(t *testing.T) {
 	addTest(t, s, "x")
 	if s.schemaPending || s.Ops() != 1 {
 		t.Fatal("first add did not commit")
+	}
+}
+
+func TestRemovedAlarmsExcludeDisarmed(t *testing.T) {
+	for _, purge := range []bool{false, true} {
+		t.Run(map[bool]string{false: "cancel_all", true: "purge"}[purge], func(t *testing.T) {
+			var s *Store
+			calls := 0
+			s = newTestStore(t, WithOnChange(func(id string) { s.List(id); calls++ }))
+			if removed, rev, err := s.CancelAllRemoved("unknown"); len(removed) != 0 || rev != 0 || err != nil {
+				t.Fatalf("unknown cancel = %+v %d %v", removed, rev, err)
+			}
+			if removed, err := s.PurgeSessionRemoved("unknown"); len(removed) != 0 || err != nil {
+				t.Fatalf("unknown purge = %+v %v", removed, err)
+			}
+			if calls != 0 || s.Ops() != 0 {
+				t.Fatal("unknown removal notified or wrote")
+			}
+			a, b := addTest(t, s, "lead"), addTest(t, s, "lead")
+			if found, err := s.Disarm("lead", a.ID); !found || err != nil {
+				t.Fatal(found, err)
+			}
+			var removed []Alarm
+			var err error
+			if purge {
+				removed, err = s.PurgeSessionRemoved("lead")
+			} else {
+				var rev int64
+				removed, rev, err = s.CancelAllRemoved("lead")
+				if rev != 4 {
+					t.Fatalf("cancel revision = %d, want 4", rev)
+				}
+			}
+			if err != nil || !reflect.DeepEqual(removed, []Alarm{b}) || calls != 4 {
+				t.Fatalf("removed = %+v, want %+v; calls=%d err=%v", removed, b, calls, err)
+			}
+			ops := s.Ops()
+			wantRev := int64(4)
+			if purge {
+				wantRev = 0
+			}
+			if removed, rev, err := s.CancelAllRemoved("lead"); len(removed) != 0 || rev != wantRev || err != nil {
+				t.Fatalf("empty cancel = %+v %d %v", removed, rev, err)
+			}
+			if removed, err := s.PurgeSessionRemoved("lead"); len(removed) != 0 || err != nil {
+				t.Fatalf("empty purge = %+v %v", removed, err)
+			}
+			if calls != 4 || s.Ops() != ops {
+				t.Fatal("empty removal notified or wrote")
+			}
+			addTest(t, s, "wrapper")
+			addTest(t, s, "wrapper")
+			if n, rev, err := s.CancelAll("wrapper"); n != 2 || rev != 3 || err != nil {
+				t.Fatalf("cancel wrapper = %d %d %v", n, rev, err)
+			}
+			if n, rev, err := s.CancelAll("wrapper"); n != 0 || rev != 3 || err != nil {
+				t.Fatalf("empty cancel wrapper = %d %d %v", n, rev, err)
+			}
+			addTest(t, s, "wrapper")
+			addTest(t, s, "wrapper")
+			if n, err := s.PurgeSession("wrapper"); n != 2 || err != nil {
+				t.Fatalf("purge wrapper = %d %v", n, err)
+			}
+			if n, err := s.PurgeSession("wrapper"); n != 0 || err != nil {
+				t.Fatalf("empty purge wrapper = %d %v", n, err)
+			}
+		})
+	}
+}
+
+func TestRemovedAlarmsFailedCommitAndClosedStore(t *testing.T) {
+	calls := 0
+	s := newTestStore(t, WithOnChange(func(string) { calls++ }))
+	addTest(t, s, "lead")
+	before := s.SnapshotForSession("lead")
+	ops := s.Ops()
+	if err := s.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if removed, rev, err := s.CancelAllRemoved("lead"); len(removed) != 0 || rev != before.Rev || err == nil {
+		t.Fatalf("failed cancel = %+v %d %v", removed, rev, err)
+	}
+	if removed, err := s.PurgeSessionRemoved("lead"); len(removed) != 0 || err == nil {
+		t.Fatalf("failed purge = %+v %v", removed, err)
+	}
+	if n, rev, err := s.CancelAll("lead"); n != 0 || rev != before.Rev || err == nil {
+		t.Fatalf("failed cancel wrapper = %d %d %v", n, rev, err)
+	}
+	if n, err := s.PurgeSession("lead"); n != 0 || err == nil {
+		t.Fatalf("failed purge wrapper = %d %v", n, err)
+	}
+	if !reflect.DeepEqual(s.SnapshotForSession("lead"), before) || s.Ops() != ops || calls != 1 {
+		t.Fatal("failed removal changed memory, wrote or notified")
+	}
+	_ = s.Close()
+	if removed, rev, err := s.CancelAllRemoved("lead"); len(removed) != 0 || rev != 0 || !errors.Is(err, ErrStoreClosed) {
+		t.Fatalf("closed cancel = %+v %d %v", removed, rev, err)
+	}
+	if removed, err := s.PurgeSessionRemoved("lead"); len(removed) != 0 || !errors.Is(err, ErrStoreClosed) {
+		t.Fatalf("closed purge = %+v %v", removed, err)
 	}
 }

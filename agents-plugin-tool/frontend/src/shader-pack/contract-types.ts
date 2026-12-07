@@ -151,6 +151,8 @@ export interface WsShaderPackFeed {
 //   uniform mat4  uViewProj, uInvViewProj;
 //   uniform vec4  uWin;         // stage window vector; packs always see uWin.z = 0
 //   uniform sampler2D uWsSkyAtlas, uWsCloudShadow, uWsBlueNoise;
+//   Raw uWsSkyAtlas / uCloudLayer0 exposes the current target;
+//   sampleWsSky / cloudLayerFetch provides crossfaded sampling.
 //   uniform highp sampler3D uWsNoise3D;
 //   vec3 sampleWsSky(vec3 dir);  // black when the pack declares no ws-sky
 //   uniform <type> uParam_<name>;  // one per declared param

@@ -45,7 +45,9 @@ func MermaidWarnings(source string) []string {
 		return ast.WalkContinue, nil
 	})
 	for _, m := range mermaidViewPattern.FindAllStringSubmatch(string(src), -1) {
-		diagrams = append(diagrams, mermaidAnnotations.ReplaceAllString(m[1], ""))
+		diagrams = append(diagrams, mermaidAnnotations.ReplaceAllStringFunc(m[1], func(annotation string) string {
+			return strings.Repeat("\n", strings.Count(annotation, "\n"))
+		}))
 	}
 	var warnings []string
 	for i, d := range diagrams {
@@ -61,17 +63,18 @@ func MermaidWarnings(source string) []string {
 
 func lintMermaid(source string) string {
 	lines := strings.Split(strings.TrimSpace(source), "\n")
-	var meaningful []string
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "%%") {
-			meaningful = append(meaningful, line)
+	headerAt := -1
+	for i, line := range lines {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "%%") {
+			headerAt = i
+			break
 		}
 	}
-	if len(meaningful) == 0 {
+	if headerAt < 0 {
 		return "empty body"
 	}
-	header := strings.Fields(meaningful[0])[0]
+	headerLine := strings.TrimSpace(lines[headerAt])
+	header := strings.Fields(headerLine)[0]
 	recognized := false
 	for _, kind := range strings.Fields("flowchart graph sequenceDiagram classDiagram stateDiagram stateDiagram-v2 erDiagram journey gantt pie quadrantChart requirementDiagram gitGraph C4Context C4Container C4Component C4Dynamic C4Deployment mindmap timeline zenuml sankey-beta xyChart xychart-beta block-beta packet-beta architecture-beta kanban radar-beta treemap-beta") {
 		if header == kind {
@@ -82,73 +85,47 @@ func lintMermaid(source string) string {
 	if !recognized {
 		return "unrecognized diagram header " + conciseMermaidError(header)
 	}
-	if len(meaningful) == 1 {
-		if header == "graph" || header == "flowchart" {
-			if _, body, ok := strings.Cut(meaningful[0], ";"); ok && strings.TrimSpace(body) != "" {
-				if unbalancedMermaidLine(body) {
-					return "flowchart has unbalanced quotes or brackets"
-				}
-				return ""
+	var blocks mermaidBlocks
+	hasBody := false
+	for i := headerAt; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if i == headerAt {
+			if header != "graph" && header != "flowchart" {
+				continue
 			}
+			_, body, ok := strings.Cut(line, ";")
+			if !ok {
+				continue
+			}
+			line = strings.TrimSpace(body)
 		}
+		if line == "" || strings.HasPrefix(line, "%%") {
+			continue
+		}
+		hasBody = true
+		if mermaidSkipLine(line) {
+			continue
+		}
+		var issue string
+		switch header {
+		case "graph", "flowchart":
+			issue = blocks.flow(line, i+1)
+		case "sequenceDiagram":
+			issue = blocks.sequence(line, i+1)
+		case "stateDiagram", "stateDiagram-v2", "erDiagram":
+			issue = blocks.braces(header, line, i+1)
+		}
+		if issue != "" {
+			return issue
+		}
+	}
+	if !hasBody {
 		return "diagram has no body"
 	}
-	for i, line := range meaningful[1:] {
-		if header == "sequenceDiagram" && (strings.Contains(line, ":") || strings.HasPrefix(line, "participant ") || strings.HasPrefix(line, "actor ")) {
-			if regexpEntity.MatchString(line) {
-				return fmt.Sprintf("sequence line %d contains HTML entities (use Mermaid source characters)", i+2)
-			}
-			if strings.Contains(line, ";") {
-				return fmt.Sprintf("sequence line %d contains a semicolon (use a newline)", i+2)
-			}
-		}
-		if (header == "flowchart" || header == "graph") && unbalancedMermaidLine(line) {
-			return fmt.Sprintf("flowchart line %d has unbalanced quotes or brackets", i+2)
-		}
-	}
-	return ""
+	return blocks.unfinished(header)
 }
 
 var regexpEntity = regexp.MustCompile(`&(?:lt|gt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);`)
-
-func unbalancedMermaidLine(line string) bool {
-	if strings.HasPrefix(line, "%%") {
-		return false
-	}
-	var stack []rune
-	quoted, escaped := false, false
-	for _, c := range line {
-		if escaped {
-			escaped = false
-			continue
-		}
-		if c == '\\' {
-			escaped = true
-			continue
-		}
-		if c == '"' {
-			quoted = !quoted
-			continue
-		}
-		if quoted {
-			continue
-		}
-		switch c {
-		case '[', '(', '{':
-			stack = append(stack, c)
-		case ']', ')', '}':
-			if len(stack) == 0 {
-				return true
-			}
-			want := map[rune]rune{']': '[', ')': '(', '}': '{'}[c]
-			if stack[len(stack)-1] != want {
-				return true
-			}
-			stack = stack[:len(stack)-1]
-		}
-	}
-	return quoted || len(stack) > 0
-}
 
 func changedMermaidWarnings(before, after *State) []string {
 	return changedWarnings(before, after, MermaidWarnings)

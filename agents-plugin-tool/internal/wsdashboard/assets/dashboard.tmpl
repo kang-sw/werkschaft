@@ -105,6 +105,7 @@ window.wbKatexFile = {{.Assets.KaTeXFile}};</script>
 {{if .Assets.WrefHoverFile}}<script type="module" src="/s/{{.Assets.WrefHoverFile}}"></script>{{end}}
 {{with .Assets.TopbarGitDiffFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if .Frame}}<script src="/s/{{.Assets.ScriptFile}}"></script>{{else}}<script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>{{end}}
+{{with .Assets.RailFolderDropFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if and .SysOpen .Assets.ExtChatFile}}<script type="module" src="/s/{{.Assets.ExtChatFile}}"></script>{{end}}
 </body></html>
 {{end}}
@@ -114,7 +115,7 @@ against placeholders (railph, data-frame) and hand their head to the shell.
 Before first paint the inline rail.js marks pass restores state and removes
 data-premark to reveal the rows. */}}
 {{define "shell"}}<!DOCTYPE html>
-<html{{if .Agents}} data-agents="1"{{else}} data-agents="0"{{end}} data-mode="shell"{{if .Assets.GallerySceneryFile}} data-gallery-scenery-module="/s/{{.Assets.GallerySceneryFile}}"{{end}} data-shell="1" data-scenery-portal-support="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
+<html{{if .Agents}} data-agents="1"{{else}} data-agents="0"{{end}} data-mode="shell"{{if .Assets.GallerySceneryFile}} data-gallery-scenery-module="/s/{{.Assets.GallerySceneryFile}}"{{end}}{{if .Assets.AlertHistoryFile}} data-alert-history-module="/s/{{.Assets.AlertHistoryFile}}"{{end}} data-shell="1" data-scenery-portal-support="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="ws-unified-titlebar" content="1"><script>{{.Assets.CaptureScript}}</script>{{template "appearance-fonts" .}}{{firstPaint}}{{pwa .Theme}}
 <title>{{.Title}}</title>
 <style>{{.Assets.WhiteboardCSS}}</style>
@@ -124,7 +125,7 @@ data-premark to reveal the rows. */}}
 <script>{{.Assets.RailScript}}</script></head>
 <body class="dash live shell"><div class="rc-scrim" id="rc-scrim" hidden></div><aside class="rc-drawer" id="rc-drawer" role="dialog" aria-label="{{t "remote.drawer.title"}}" hidden><div class="rc-drawer-host" id="rc-drawer-host"></div></aside>{{.Assets.WhiteboardSprite}}{{.Assets.Sprite}}{{.Assets.LucideSprite}}<div class="stage-well-bg" id="stage-well-bg" aria-hidden="true"></div><div class="frames" id="frames"><iframe class="sframe on" src="{{.Src}}" title="{{.Title}}"></iframe></div>
 <div class="dwrap">
-<div class="top{{if .OwnHead}} sh-own{{end}}"><div class="top-start"><div class="top-left" id="slot-top-left"><button type="button" class="desktop-logo" id="desktop-home" aria-label="{{t "nav.sessions"}}">{{.Assets.TitlebarLogo}}</button><button type="button" class="desktop-menu" id="desktop-menu" aria-label="Application menu">{{icon "menu"}}</button>{{template "railbtn"}}{{region . "head"}}{{template "sse"}}</div><div class="tb-drag" aria-hidden="true"></div></div><div class="top-center" id="slot-top-center">{{template "shellqs"}}</div><div class="top-end"><div class="tb-drag" aria-hidden="true"></div><div class="tb-frame-inset" aria-hidden="true"></div><div class="top-right" id="slot-top-right"><div id="rc-trigger-wrap"{{if .RemoteBridge}} data-remote-bridge="1"{{end}}><button type="button" class="rc-trigger-btn" id="rc-trigger-btn" aria-haspopup="dialog" aria-controls="rc-drawer" aria-expanded="false" title="{{t "remote.drawer.title"}}" aria-label="{{t "remote.drawer.title"}}">{{icon "chat"}}<span class="rc-trigger-badge" id="rc-trigger-badge" hidden>0</span></button></div></div></div><div class="tb-caption-inset" aria-hidden="true"></div></div>
+<div class="top{{if .OwnHead}} sh-own{{end}}"><div class="top-start"><div class="top-left" id="slot-top-left"><button type="button" class="desktop-logo" id="desktop-home" aria-label="{{t "nav.sessions"}}">{{.Assets.TitlebarLogo}}</button><button type="button" class="desktop-menu" id="desktop-menu" aria-label="Application menu">{{icon "menu"}}</button>{{template "railbtn"}}{{region . "head"}}{{template "sse"}}</div><div class="tb-drag" aria-hidden="true"></div></div><div class="top-center" id="slot-top-center">{{template "shellqs"}}<button type="button" class="ah-btn" id="ah-btn" data-state="none" hidden aria-haspopup="dialog" aria-controls="ah-pop" aria-expanded="false" title="{{t "js.alerthist.title"}}" aria-label="{{t "js.alerthist.title"}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="ah-armed" hidden></span><span class="ah-badge" hidden></span></button></div><div class="top-end"><div class="tb-drag" aria-hidden="true"></div><div class="tb-frame-inset" aria-hidden="true"></div><div class="top-right" id="slot-top-right"><div id="rc-trigger-wrap"{{if .RemoteBridge}} data-remote-bridge="1"{{end}}><button type="button" class="rc-trigger-btn" id="rc-trigger-btn" aria-haspopup="dialog" aria-controls="rc-drawer" aria-expanded="false" title="{{t "remote.drawer.title"}}" aria-label="{{t "remote.drawer.title"}}">{{icon "chat"}}<span class="rc-trigger-badge" id="rc-trigger-badge" hidden>0</span></button></div></div></div><div class="tb-caption-inset" aria-hidden="true"></div></div>
 {{template "account-consent"}}
 {{template "daemon-confirm"}}
 <div class="banner" id="dash-banner" role="status" aria-live="polite" hidden></div>
@@ -180,6 +181,7 @@ window.wbKatexFile = "/s/{{.Assets.KaTeXFile}}";</script>
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
 <script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
+{{with .Assets.RailFolderDropFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 </body></html>
 {{end}}
 
@@ -194,7 +196,7 @@ shell's own rail. */}}
 {{define "railph"}}<aside class="rail rail-ph" aria-hidden="true"></aside>{{end}}
 
 {{/* The workspace memo pad beside the rail (memo.js). */}}
-{{define "memopad"}}<aside id="memo-pad" class="memo-pad" aria-label="Memos" aria-hidden="true"><header><span class="memo-ic" aria-hidden="true">▤</span><b>Memos</b><span id="memo-workspace" class="memo-ws"></span><span id="memo-n" class="memo-n"></span><span class="memo-sp"></span><button type="button" id="memo-close" aria-label="Close memos">✕</button></header><div class="memo-add"><textarea id="memo-input" rows="1" maxlength="8000" aria-label="New memo" aria-description="Enter to save, Shift+Enter for a newline" placeholder="Add a memo…"></textarea><div class="memo-hint" aria-hidden="true"><span><kbd>Enter</kbd> save</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> newline</span></div></div><p id="memo-status" role="status"></p><div id="memo-list" class="memo-list"></div><div id="memo-undo" hidden><span>Memo deleted.</span><button type="button">Undo</button></div></aside>{{end}}
+{{define "memopad"}}<aside id="memo-pad" class="memo-pad" aria-label="Memos" aria-hidden="true"><header><span class="memo-ic" aria-hidden="true">▤</span><b>Memos</b><span id="memo-workspace" class="memo-ws"></span><span id="memo-n" class="memo-n"></span><span class="memo-sp"></span><button type="button" id="memo-close" aria-label="Close memos">✕</button></header><div class="memo-add"><textarea id="memo-input" rows="1" maxlength="8000" aria-label="New memo" aria-description="Ctrl+Enter (⌘+Enter on Mac) to save, Enter for a newline" placeholder="Add a memo…"></textarea><div class="memo-hint" aria-hidden="true"><span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> save</span><span><kbd>Enter</kbd> newline</span></div></div><p id="memo-status" role="status"></p><div id="memo-list" class="memo-list"></div><div id="memo-undo" hidden><span>Memo deleted.</span><button type="button">Undo</button></div></aside>{{end}}
 
 {{/* The search-palette button slot. Its modal mounts in the body, outside
 header stacking contexts (dashboard.js mounts the tracker renderer). */}}
@@ -543,6 +545,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};{{if and (not .Frame) .Assets.UserAlertFile}}window.wsUserAlertModule = "/s/{{.Assets.UserAlertFile}}";{{end}}window.wsI18nLanguages = {{langsJSON}};window.wsTierRoutingAssets = {css:"/s/{{.Assets.TierRoutingCSSFile}}",js:"/s/{{.Assets.TierRoutingScriptFile}}",i18n:"/s/{{index .Assets.TierRoutingI18nFiles lang}}"};</script>
 <script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
+{{with .Assets.RailFolderDropFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if and .Local .Assets.ExtChatFile}}<script type="module" src="/s/{{.Assets.ExtChatFile}}"></script>{{end}}
 </body></html>
 {{end}}

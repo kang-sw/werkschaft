@@ -47,6 +47,7 @@ func TestFrontendHistoryBoundedContracts(t *testing.T) {
 	}
 
 	runNodeTestSuite(t, "frontend-history-bounded.test.js")
+	runNodeTestSuite(t, "frontend-history-gap-click.test.js")
 }
 
 func TestFrontendComposerSleepContracts(t *testing.T) {
@@ -81,6 +82,11 @@ func TestFrontendRailLayoutContracts(t *testing.T) {
 func TestFrontendCompanionFrameCostContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-companion-frame-cost.test.js")
 	runNodeTestSuite(t, "frontend-companion-pass-through.test.js")
+}
+
+func TestFrontendCompanionAuthorityContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-companion-default-pack-authority.test.js")
+	runNodeTestSuite(t, "frontend-companion-host-authority.test.js")
 }
 
 func TestFrontendLinkFolderPreviewContracts(t *testing.T) {

@@ -406,6 +406,28 @@
       return true;
     }
 
+    function easeOut(easeReason = "script-owned") {
+      if (mode === "docked") return false;
+      const wasManual = manualOverride;
+      if (wasManual) {
+        manualOverride = false;
+        duration = mode === "roam" ? 1.8 : 0.9;
+      }
+      const roam = mode === "roam";
+      const totalDur = Math.max(roam ? 1.0 : 0.4, duration);
+      const expandT = Math.min(roam ? 0.75 : 0.42, totalDur * (roam ? 0.28 : 0.24));
+      const returnT = Math.min(roam ? 0.80 : 0.55, totalDur * (roam ? 0.28 : 0.26));
+      const holdEnd = Math.max(expandT, totalDur - returnT);
+      if (wasManual) elapsed = totalDur - returnT;
+      else if (elapsed >= holdEnd) return true;
+      else if (elapsed < expandT) {
+        const u = clamp(elapsed / Math.max(0.05, expandT), 0, 1);
+        elapsed = totalDur - u * returnT;
+      } else elapsed = holdEnd;
+      phase = "return";
+      return true;
+    }
+
     function abortBreakout(abortReason = "interrupted") {
       const wasActive = mode !== "docked";
       mode = "docked";
@@ -641,6 +663,7 @@
       setManualMode,
       triggerBleed,
       triggerRoam,
+      easeOut,
       abortBreakout,
       step,
       getState

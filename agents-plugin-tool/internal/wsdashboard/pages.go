@@ -54,6 +54,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-board-mount.js",
 	"dashboard-board-export.js",
 	"dashboard-board-staging.js",
+	"dashboard-board-sheetkeep.js",
 	"dashboard-board-virtual.js",
 	"dashboard-board-stub.js",
 	"dashboard-board-gesture.js",
@@ -204,6 +205,8 @@ var companionScriptFiles = []string{
 	"dashboard-companion-clip-v2.js",
 	"dashboard-companion-vrm-clip-solvers.js",
 	"dashboard-companion-vrm-clip-rig.js",
+	"dashboard-companion-vrm-spawn-atlas.js",
+	"dashboard-companion-vrm-spawn.js",
 	"dashboard-companion-vrm-phone-tap.js",
 	"dashboard-companion-vrm-colead-state.js",
 	"dashboard-companion-vrm-colead-frame.js",
@@ -291,6 +294,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-titlebar.css",
 	"dashboard-remote-chat.css",
 	"dashboard-topbar-git-diff.css",
+	"dashboard-alert-history.css",
 	"dashboard-holders.css",
 	"dashboard-ephemeral.css",
 	"dashboard-audit.css",
@@ -366,7 +370,7 @@ var usageScriptFiles = []string{
 var cardsScriptFiles = []string{
 	"cards.js",
 	"cards-toolbar.js",
-	"cards-gallery.js",
+	"cards-gallery.js", "cards-gallery-cursor.js", "cards-view-state.js",
 	"cards-gallery-nav.js",
 	"cards-gallery-global.js",
 	"cards-zoom.js",
@@ -543,11 +547,13 @@ type pageAssetsData struct {
 	TextFileFile       string
 	WrefHoverFile      string
 	TopbarGitDiffFile  string
+	RailFolderDropFile string
 	BoardAuditFile     string
 	GallerySceneryFile string
 	RemoteChatFile     string
 	UserAlertFile      string
 	AlarmCommandFile   string
+	AlertHistoryFile   string
 	EphemeralAuditFile string
 	// CardsScript is the board card framework (cards.js, window.WsCards),
 	// led by its paged docking gallery's pure model (gallery.js,
@@ -696,8 +702,10 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	remoteChatName, _ := remoteChatAsset()
 	userAlertName, _ := userAlertAsset()
 	alarmCommandName, _ := alarmCommandAsset()
+	alertHistoryName, _ := alertHistoryAsset()
 	wrefHoverName, _ := wrefHoverAsset()
 	topbarGitDiffName, _ := topbarGitDiffAsset()
+	railFolderDropName, _ := railFolderDropAsset()
 	boardAuditName, _ := boardAuditAsset()
 	gallerySceneryName, _ := gallerySceneryAsset()
 	settingsTransferName, _ := settingsTransferAsset()
@@ -781,8 +789,8 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		cardsParts:        cardsParts,
 		filesParts:        filesParts,
 		webParts:          webParts,
-		tierRoutingCSS:    get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css"),
-		tierRoutingScript: get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js"),
+		tierRoutingCSS:    get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css"),
+		tierRoutingScript: get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-ops.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-matrix.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-modal.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js"),
 		data: pageAssetsData{
 			CSS:                 template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
 			Script:              template.JS(script),
@@ -812,16 +820,18 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			RemoteChatFile:      remoteChatName,
 			UserAlertFile:       userAlertName,
 			AlarmCommandFile:    alarmCommandName,
+			AlertHistoryFile:    alertHistoryName,
 			WrefHoverFile:       wrefHoverName,
 			TopbarGitDiffFile:   topbarGitDiffName,
+			RailFolderDropFile:  railFolderDropName,
 			BoardAuditFile:      boardAuditName,
 			GallerySceneryFile:  gallerySceneryName,
 			TransferFile:        settingsTransferName,
 			AppearanceFontsFile: appearanceFontsName,
 			LegacyNoticeFile:    settingsLegacyNoticeName,
 			ExtChatFile:         extChatName,
-			SettingsCSS:         template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
-			SettingsScript:      template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + harnessBinaryPickerScript + "\n;\n" + get("dashboard-settings-account-binary.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-appearance-messenger.js") + "\n;\n" + get("dashboard-settings-weather.js") + "\n;\n" + get("dashboard-shader-pack-feed.js") + "\n;\n" + get("dashboard-settings-appearance-shader-dev.js") + "\n;\n" + get("dashboard-settings-appearance.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings-search.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsCSS:         template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
+			SettingsScript:      template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-ops.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-matrix.js") + "\n;\n" + get("dashboard-settings-tiers-bundle-modal.js") + "\n;\n" + get("dashboard-settings-tiers-tip.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + harnessBinaryPickerScript + "\n;\n" + get("dashboard-settings-account-binary.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-companion-scenes.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-vrm-discovery.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-extensions.js") + "\n;\n" + get("dashboard-settings-appearance-messenger.js") + "\n;\n" + get("dashboard-settings-weather.js") + "\n;\n" + get("dashboard-shader-pack-feed.js") + "\n;\n" + get("dashboard-settings-appearance-shader-dev.js") + "\n;\n" + get("dashboard-settings-appearance.js") + "\n;\n" + get("dashboard-numeric-input.js") + "\n;\n" + get("dashboard-compaction-widget.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings-search.js") + "\n;\n" + get("dashboard-settings.js")),
 			SettingsCatalog:     template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:      template.JS(overviewJoined),
 			CardsScript:         template.JS(cardsJoined),

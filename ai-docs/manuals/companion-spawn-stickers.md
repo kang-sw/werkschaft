@@ -1,0 +1,192 @@
+---
+summary: Companion clip:mark events, spawn intents and MixerState.spawns, manifest stickers, built-in comic-bubble presets and cues, anchors, pop(), caps, lifecycle, and the Rig Studio preview.
+---
+
+# Companion Clip Marks, Spawns, Stickers and Cues
+
+Detail contract for the cosmetic accent layer of `ws-companion-vrm/v1` packs.
+The pack and Studio overview lives in
+[VRM rigging](companion-pet-rigging.md); this manual holds the exact limits.
+The layer is data-only for scripts: the host resolves anchors and renders;
+no THREE object, DOM node, URL, file name, or texture reaches the Worker.
+Release tier: see the matching row in
+[release compatibility](release-compatibility.md) (T1 at most, cosmetic).
+
+## `clip:mark` event
+
+A Clip V2 `["mark", name]` cue becomes the event
+`{ kind: "clip:mark", atMs, payload: { clip, mark, timeSec } }`.
+
+- `clip` is the clip key of the mixer layer that emitted the mark (base or
+  overlay); `mark` is the mark name; `timeSec` is that layer's playhead,
+  rounded to the millisecond, in `0..600`. `clip` and `mark` are timing IDs of
+  at most 64 characters; a mark whose name fails the check is not forwarded.
+- Bounds: at most 4 forwarded per frame and 16 per second per stage; the
+  excess is dropped and counted in the SM diagnostics.
+  Scrubbing never fires marks, so Studio scrubbing emits nothing.
+- Delivery: `update` scripts receive it in their event batch; legacy scripts
+  get one `onEvent` call per forwarded mark. The built-in engine ignores it
+  (returns `null`). Older hosts never emit it, so scripts treat it as optional.
+
+## `spawn` intent field and `MixerState.spawns[]`
+
+Legacy intents (and intent steps) take `spawn?: CompanionSpawn | CompanionSpawn[]`
+(at most 4 entries; a spawn-only intent is valid). `update` scripts return the
+same entries as `MixerState.spawns[]` (at most 16) with a required
+`seq`; each `(id, seq)` fires once. Both paths share one validator
+(`frontend/src/lib/companion-state-machine/spawn.ts`).
+
+`CompanionSpawn`: `{ id, kind, assetId, anchor?, offset?, scale?, ttlMs, action? }`.
+
+| Field | Rule |
+|---|---|
+| `id` | Timing-ID instance key. A `spawn` with a live `id` replaces that instance. |
+| `action` | `"spawn"` (default) or `"despawn"`; `despawn` needs only `id`. |
+| `kind` | `"sticker"` or `"particle"`. Omitted with a preset `assetId` means `particle`. Every preset renders as one comic-bubble sprite. |
+| `assetId` | A manifest `stickers` key for `sticker`; a built-in preset ID for `particle`. Unknown IDs drop the entry with a warning. |
+| `anchor` | Anchor name or `["midpoint", a, b]` (see Anchors). Omitted takes the preset default; a sticker with no same-ID preset needs one or the entry drops. |
+| `offset` | `[x, y, z]` metres in anchor-local space, each clamped to `±0.5`. |
+| `scale` | Clamped to `0.25..4`, default `1`. |
+| `ttlMs` | Required for `spawn`; clamped to `100..10000`. |
+
+A wrong field type is a `Violation` (the intent or state is rejected); an
+invalid ID, unknown action, or unknown key drops that entry or field with a
+warning. `ctx.catalog.stickers` (manifest IDs) and `ctx.catalog.particles`
+(the 14 preset IDs) list valid `assetId` values; both are optional on older
+hosts.
+
+## Anchors
+
+Anchors are resolved by the host through the clip rig's allocation-free
+`anchorInto`. Names: humanoid bone names, `hand_l|r`, `palm_l|r`,
+`shoulder_l|r`, `head`, `head#cheek|chin`, `chest`, and prop anchors in
+`<prop>#<anchor>` form (`smartphone#screen`, `laptop#keyboard`, `coffee#grip`).
+`camera` is refused. Three anchors were added:
+
+- `laptop#top`: lid top-left at local `(-0.48, 0.346, 0.013)`, including 0.03 m
+  clearance in laptop-local space, routed through `propPoint`. Unresolved while
+  the laptop is absent, not visible (including the Studio prop-selector mask),
+  or in the swap trough.
+- `head#top`: head position plus `0.55 * bustSpan` along world up.
+- `head#side`: `0.48 * bustSpan` along the camera's right axis plus
+  `0.12 * bustSpan` up, carrying the head rotation.
+
+`["midpoint", a, b]` takes the average position and the first anchor's
+rotation. An anchor that does not resolve skips that instance with a warning
+(a spawn before the clip engine warms up skips too).
+
+## Built-in presets
+
+Fourteen presets, all Canvas2D comic bubbles baked lazily into one cached
+atlas per (preset, tail); no image asset ships. A pack sticker with the same
+ID overrides the preset and renders with its own manifest `layer`.
+
+| Group | IDs | Default anchor |
+|---|---|---|
+| 1, notification cues | `mail_sent`, `mail_new`, `agent_spawn`, `agent_done` | `laptop#top` |
+| 2, emotion and accent | `sparkle`, `hearts`, `sweat`, `zzz`, `steam`, `confetti`, `exclaim`, `question`, `music_notes`, `anger_vein` | `head#side` |
+
+Look (S2): a white circular bubble with a bold `#15171C` outline and a short
+concave hook tail ending in a sharp miter tip, 128x128 tile. Tail direction:
+Group 1 at `laptop#top` points down-right; Group 2 at `head#side` points
+down-left; every other anchor, any midpoint, and a cue's `head#top` fallback
+use a bottom-centre tail. Presets draw without depth test.
+Motion: elastic pop-in over 200 ms (scale `0 -> 1.16 -> 1.0`), a gentle upward
+float, and a smooth opacity fade across the TTL. Pops never move the body.
+Notification cues in Group 1 default to `0.75` scale, including their vertical
+float lift; Group 2 presets remain at `1`. An explicit `scale` on `pop()` wins.
+
+## Notification cues
+
+`mail.send`, `mail.recv`, `subagent.spawn`, and `subagent.done` (and the
+matching 0-token SSE kinds) pop `mail_sent`, `mail_new`, `agent_spawn`, and
+`agent_done` at `laptop#top`, default TTL 1,200 ms, with no body, posture,
+expression, gaze, or beat change. The built-in scenarios `mail_send`,
+`mailbox_bonk`, `subagent_dispatch`, and `subagent_return` are body-less cue
+entries (a `pop` member). The cue pass runs on every arrival of those kinds
+before routing, on every script path (no script, legacy, or an active
+`update` script, whose `MixerState` stays untouched).
+
+- Pack opt-out: `notifications: { auto_cues: false }` skips the cue pass
+  (the pack can spawn its own icon). `auto_cues` is boolean, default `true`;
+  another type is ignored with a pack diagnostic. `scenarios.<id>.disabled: true`
+  disables one cue; a same-ID `stickers` entry restyles it.
+- A pack override of a cue scenario with body fields (`pose`, `gesture`,
+  `durationMs`, `steps`, `spawn`, and so on) keeps its body beat through the
+  normal arbitration and also pops through the cue pass. A cue-only directed
+  scenario pops and takes no directed slot.
+
+## Manifest `stickers`
+
+`pack.json` member `stickers`: a map of at most 32 entries from an ID
+(`^[a-z][a-z0-9_]{0,31}$`) to `{ file, size_m?, pivot?, layer? }`.
+
+| Field | Rule |
+|---|---|
+| `file` | Plain top-level `.png` or `.webp` filename (`validCompanionRaster`), at most 2 MiB and 1024 px per side (read from the header only). |
+| `size_m` | World height in metres, `0.01..0.5`, default `0.08`. |
+| `pivot` | `[u, v]` in `0..1`, default `[0.5, 0.5]`. |
+| `layer` | `"scene"` (default, depth-tested so a hand can occlude it) or `"overlay"` (no depth test, drawn last). |
+
+Parsing is lenient (`wsdashboard/companion_vrm_stickers.go`): a malformed
+entry, bad key, over-cap entry, or missing file drops that entry with a pack
+diagnostic and the pack still loads. Sticker files join the manifest `files`
+set, so they load into `pack.assets` and are served by the existing asset
+route; the browser `pack.json` shows the normalized effective manifest. Studio
+writes preserve the raw member byte-for-byte, and ZIP export and export-check
+include the referenced files. Textures decode lazily on first spawn, are cached
+per pack revision, and are disposed on pack change or stage dispose.
+
+## `pop()`
+
+The stage exposes `pop({ id, at?, ttlMs?, scale? })` (used by cues and by
+other host code; scripts cannot call it).
+
+- `id`: the active pack's sticker ID first, then a built-in preset ID;
+  anything else returns `null` and spawns nothing.
+- `at`: aliases `head` -> `head#top`, `side` -> `head#side`, `laptop` ->
+  `laptop#top`, or any non-`camera` anchor name. Omitted `at` takes the preset
+  default (`laptop#top` Group 1, `head#side` Group 2 and pack stickers). An
+  unknown or unresolved `at`, including `laptop#top` with the laptop hidden,
+  falls back to `head#top`.
+- `ttlMs` defaults to 1,200 ms for cues and 2,000 ms otherwise, clamped like
+  a spawn; `scale` is clamped to `0.25..4` and defaults to `0.75` for Group 1
+  notification cues or `1` for other presets and stickers.
+- Returns the instance key `pop:<id>` (a repeat pop of the same ID replaces
+  the live one) or `null` (unknown ID, or before the clip engine warms up).
+
+## Caps and lifecycle
+
+- Caps per stage: 8 active stickers and 4 active preset instances; overflow
+  evicts the oldest instance of that kind.
+- Each instance is re-anchored every frame. A despawn fades over at most
+  150 ms. Instances end at TTL, when the owner stops or is superseded, on pack
+  change or revision refresh, on SM reload or fallback, on companion hide
+  (a hidden stage drops instead of fading), and on stage dispose.
+- Owner rule: a script spawn belongs to the identity of the script's declared
+  base (`clip`, section or range, `seq`) in effect after the carrying state or
+  intent applies; it despawns when that identity changes or the base clears.
+  With no base it is TTL-owned. A step-level `spawn` fires when the step
+  begins. Directed beats do not change ownership. `pop()` instances are
+  TTL-owned.
+- Reduced motion (`prefers-reduced-motion: reduce`, read once and on change):
+  every instance shows static at its anchor for its TTL, with no pop-in,
+  float, or fade, and is released at once on despawn.
+- Power cadence: stickers ride the stage tick. While a preset bubble is
+  animating or any instance is fading, the stage requests frames (bounded by
+  a TTL of at most 10 s), then returns to the idle cadence.
+- Performance: steady-state frames allocate nothing (pooled sprites and
+  scratch vectors); no file operation or network request happens per spawn,
+  pop, or frame.
+
+## Rig Studio preview
+
+The Event Simulator (Mode D) has a manual `clip_mark` event: clip and mark
+pickers are fed from the selected clip's compiled marks, including unsaved
+drafts, and fire the `clip:mark` payload above. Spawns and pops render in the
+Studio viewport through the same renderer. `laptop` pops land on the Studio
+laptop while it is shown and fall back to `head#top` while the prop selector
+hides it. The notification events `unread_mail`, `subagent_spawn`, and
+`subagent_return` run the cue pass (honoring `auto_cues: false`). `clip_mark`
+is also a valid `event` for `studio.tab.open` and `studio.sm.focus`. Playing a
+clip with marks spawns its scripted accents; scrubbing across a mark does not.

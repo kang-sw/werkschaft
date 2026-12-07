@@ -829,7 +829,7 @@ test("memo.js with real WsInput: cross-frame providers, stale-session drop, list
   delayedFiles([{ path: "src/stale.go", dir: false }]);
   assert.equal(input.wsInput.getPopups().mention.pop.hidden, true, "stale cross-frame file candidates dropped");
 
-  // Restore matching session and verify Shift+Enter list continuation + Enter save
+  // Restore matching session and verify mod-send keymap: Enter/Shift+Enter newline + list continuation, Ctrl+Enter saves
   memo.sync("session");
   for (let i = 0; i < 10; i++) await Promise.resolve();
   input.focus();
@@ -839,33 +839,92 @@ test("memo.js with real WsInput: cross-frame providers, stale-session drop, list
   flushTimers();
   assert.ok(input.wsc.editor.querySelector(".wsmd-strong"), "memo-input renders structured markdown DOM");
 
-  const shiftEnter = new FakeEvent("keydown", { bubbles: true, cancelable: true });
-  shiftEnter.key = "Enter";
-  shiftEnter.shiftKey = true;
-  input.dispatchEvent(shiftEnter);
-  assert.equal(remote.length, 0, "Shift+Enter continues list without saving");
+  // Plain Enter on a list line continues the list without saving
+  const plainEnter = new FakeEvent("keydown", { bubbles: true, cancelable: true });
+  plainEnter.key = "Enter";
+  input.dispatchEvent(plainEnter);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(remote.length, 0, "plain Enter continues list without saving");
   assert.equal(input.value, "- **memo item**\n- ");
 
-  const enter = new FakeEvent("keydown", { bubbles: true, cancelable: true });
-  enter.key = "Enter";
-  input.dispatchEvent(enter);
-  for (let i = 0; i < 15; i++) await Promise.resolve();
-  assert.equal(remote.length, 1, "Enter saves memo");
-  assert.equal(remote[0].text, "- **memo item**\n-");
+  // Plain Enter on a task line continues with - [ ] without saving
+  input.value = "- **memo item**\n- [ ] task";
+  input.setSelectionRange(input.value.length, input.value.length);
+  const taskEnter = new FakeEvent("keydown", { bubbles: true, cancelable: true });
+  taskEnter.key = "Enter";
+  input.dispatchEvent(taskEnter);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(remote.length, 0, "plain Enter on task line does not save");
+  assert.equal(input.value, "- **memo item**\n- [ ] task\n- [ ] ");
 
-  // Inline edit attaches WsInput and sweeps cleanly when closed
+  // Shift+Enter on a non-list line inserts a newline path without saving (not prevented)
+  input.value = "plain paragraph";
+  input.setSelectionRange(input.value.length, input.value.length);
+  const shiftPlain = new FakeEvent("keydown", { bubbles: true, cancelable: true });
+  shiftPlain.key = "Enter";
+  shiftPlain.shiftKey = true;
+  input.dispatchEvent(shiftPlain);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(remote.length, 0, "Shift+Enter on non-list line does not save");
+  assert.equal(shiftPlain.defaultPrevented, false, "Shift+Enter on non-list line allows native newline");
+
+  // Shift+Enter on a list line continues the list like plain Enter without saving
+  input.value = "- **memo item**";
+  input.setSelectionRange(input.value.length, input.value.length);
+  const shiftList = new FakeEvent("keydown", { bubbles: true, cancelable: true });
+  shiftList.key = "Enter";
+  shiftList.shiftKey = true;
+  input.dispatchEvent(shiftList);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(remote.length, 0, "Shift+Enter on list line continues list without saving");
+  assert.equal(input.value, "- **memo item**\n- ");
+
+  // Ctrl+Enter saves once and the saved card renders a strong element
+  const ctrlEnter = new FakeEvent("keydown", { bubbles: true, cancelable: true });
+  ctrlEnter.key = "Enter";
+  ctrlEnter.ctrlKey = true;
+  input.dispatchEvent(ctrlEnter);
+  for (let i = 0; i < 15; i++) await Promise.resolve();
+  assert.equal(remote.length, 1, "Ctrl+Enter saves memo once");
+  assert.equal(remote[0].text, "- **memo item**\n-");
   const textEl = ids["memo-list"].querySelector(".memo-text");
   assert.ok(textEl, "rendered memo text element");
+  assert.ok(textEl.querySelector("strong"), "saved card renders a strong element");
+  assert.equal(textEl.querySelector("strong").textContent, "memo item");
+
+  // Inline edit attaches WsInput, ignores plain Enter for save, saves on Ctrl+Enter, and sweeps cleanly on Esc
   textEl.dispatchEvent(new FakeEvent("click", { bubbles: true }));
   const editArea = ids["memo-list"].querySelector("textarea");
   assert.ok(editArea && editArea.wsInput, "inline memo-note attached WsInput");
   const editPop = editArea.wsInput.getPopups().mention.pop;
   assert.ok(editPop.parentNode, "inline edit popup mounted");
 
+  editArea.value = "- **edited item**";
+  editArea.setSelectionRange(editArea.value.length, editArea.value.length);
+  const editPlainEnter = new FakeEvent("keydown", { bubbles: true, cancelable: true });
+  editPlainEnter.key = "Enter";
+  editArea.dispatchEvent(editPlainEnter);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(remote[0].text, "- **memo item**\n-", "plain Enter in inline editor does not save");
+  assert.equal(editArea.value, "- **edited item**\n- ");
+
+  const editCtrlEnter = new FakeEvent("keydown", { bubbles: true, cancelable: true });
+  editCtrlEnter.key = "Enter";
+  editCtrlEnter.ctrlKey = true;
+  editArea.dispatchEvent(editCtrlEnter);
+  for (let i = 0; i < 15; i++) await Promise.resolve();
+  assert.equal(remote[0].text, "- **edited item**\n-", "Ctrl+Enter in inline editor saves");
+  assert.equal(editPop.parentNode, null, "saving inline edit sweeps previous WsInput popup");
+
+  // Re-open inline edit and verify Esc sweeps cleanly
+  ids["memo-list"].querySelector(".memo-text").dispatchEvent(new FakeEvent("click", { bubbles: true }));
+  const editArea2 = ids["memo-list"].querySelector("textarea");
+  const editPop2 = editArea2.wsInput.getPopups().mention.pop;
+  assert.ok(editPop2.parentNode, "second inline edit popup mounted");
   const esc = new FakeEvent("keydown", { bubbles: true, cancelable: true });
   esc.key = "Escape";
-  editArea.dispatchEvent(esc);
-  assert.equal(editPop.parentNode, null, "sweeping memo-list detaches inline WsInput popup");
+  editArea2.dispatchEvent(esc);
+  assert.equal(editPop2.parentNode, null, "sweeping memo-list detaches inline WsInput popup");
 });
 
 test("draft values preserve raw @mentions across re-renders and stripMentions strips @ only at submit", () => {

@@ -43,6 +43,9 @@
     return beats;
   }
 
+  const bodyFields = ["pose", "gesture", "expression", "gaze", "stage", "prop", "fx", "steps", "durationMs", "spawn"];
+  function hasBody(data) { return bodyFields.some(field => Object.hasOwn(data, field)); }
+
   function scenarioRunner(overrides) {
     const registry = new Map();
     const streakLimit = new Map();
@@ -53,7 +56,7 @@
       const patch = C.own(overrides, id);
       if (patch && Object.hasOwn(patch, "durationMs") && !Object.hasOwn(patch, "steps")) delete data.steps;
       const beats = data.steps?.map(step => ({ ...data, ...step })) || [{ ...data, ms: data.durationMs ?? 1000 }];
-      const entry = { id, priority: data.priority ?? 0, cooldown: data.cooldownMs ?? 0, when: data.when, beats };
+      const entry = { id, priority: data.priority ?? 0, cooldown: data.cooldownMs ?? 0, when: data.when, beats, body: hasBody(data), pop: data.pop };
       const events = Array.isArray(data.on) ? data.on : [data.on];
       for (const event of events) {
         if (!event) continue;
@@ -64,8 +67,11 @@
     }
     for (const list of registry.values()) list.sort((a, b) => b.priority - a.priority);
 
+    const hooks = {};
     const history = new Map();
     const starts = new Map();
+    const cueStarts = new Map();
+    const cueHistory = new Map();
     let playing = null;
     let directed = null;
     let isDragging = false;
@@ -84,8 +90,26 @@
       return true;
     }
 
+    function cue(event, now, state, onCue) {
+      const list = registry.get(event);
+      if (!list) return;
+      let samples = cueHistory.get(event);
+      const limit = streakLimit.get(event);
+      if (limit) {
+        if (!samples) cueHistory.set(event, samples = []);
+        samples.push(now);
+        if (samples.length > limit) samples.shift();
+      }
+      for (const entry of list) {
+        if (!entry.pop || now - (cueStarts.get(entry.id) ?? -Infinity) < entry.cooldown ||
+            !matches(entry.when, samples, now, state)) continue;
+        cueStarts.set(entry.id, now);
+        onCue(entry.pop);
+      }
+    }
+
     function fire(event, now, state, signal) {
-      if (!registry.has(event)) return;
+      if (!registry.get(event)?.some(entry => entry.body)) return;
       let samples = history.get(event);
       const limit = streakLimit.get(event);
       if (limit) {
@@ -96,19 +120,16 @@
       tick(now, state.dragging);
       const simultaneous = playing?.signal && now - playing.start < 300;
       const entry = registry.get(event).find(choice =>
-        Math.max(playing?.entry.priority ?? -Infinity, directed?.entry.priority ?? -Infinity) <= choice.priority &&
+        choice.body && Math.max(playing?.entry.priority ?? -Infinity, directed?.entry.priority ?? -Infinity) <= choice.priority &&
         !(simultaneous && signal?.source === "rail" && playing.signal.source === "frame" && playing.entry.priority === choice.priority) &&
         (now - (starts.get(choice.id) ?? -Infinity) >= choice.cooldown ||
           simultaneous && signal?.source === "frame" && playing.signal.source === "rail" && playing.entry === choice) &&
         matches(choice.when, samples, now, state));
       if (!entry) return;
       directed = null;
-      if (playing?.entry === entry && event === "mail.recv") {
-        ++playing.count;
-        return;
-      }
       starts.set(entry.id, now);
       playing = { entry, index: 0, start: now, beat: entry.beats[0], count: 1, signal };
+      hooks.onStep?.(playing.beat, playing);
     }
 
     // A state-machine script's beats enter the same arbitration as fire():
@@ -134,6 +155,7 @@
       directed = null;
       starts.set(id, now);
       playing = { entry: { id, priority, cooldown: 0, beats }, index: 0, start: now, beat: beats[0], count: 1, signal: signal || null };
+      hooks.onStep?.(playing.beat, playing);
       return true;
     }
 
@@ -146,6 +168,7 @@
         current.start += current.beat.ms;
         current.beat = next;
         current.index++;
+        hooks.onStep?.(current.beat, current);
       }
       return current;
     }
@@ -168,12 +191,18 @@
       const ttl = C.clamp(Number.isFinite(ttlMs) ? ttlMs : 0, directedTTL.min, directedTTL.max);
       const entry = { id, priority: directedPriority, cooldown: 0, beats };
       directed = { entry, index: 0, start: now, beat: beats[0], count: 1, until: now + ttl, partial };
+      hooks.onStep?.(directed.beat, directed);
       return true;
     }
 
     return {
-      fire, inject, tick, direct, acceptsDirect,
+      fire, cue, inject, tick, direct, acceptsDirect, hooks,
       ruleBeat() { return playing; },
+      directedBeat(now) {
+        if (!directed) return null;
+        if (Number.isFinite(now) && now >= directed.until) return null;
+        return directed.beat || null;
+      },
       scenario(id) {
         for (const list of registry.values()) {
           const entry = list.find(choice => choice.id === id);
@@ -186,7 +215,7 @@
       },
       endReply() { if (playing?.entry.id === "working_tatata") playing = null; },
       clear() { playing = directed = null; },
-      reset() { playing = directed = null; isDragging = false; history.clear(); starts.clear(); }
+      reset() { playing = directed = null; isDragging = false; history.clear(); starts.clear(); cueHistory.clear(); cueStarts.clear(); }
     };
   }
 
@@ -317,8 +346,8 @@
     const visual = scenario || Object.keys(patch).length;
     if (!visual && !quip) return null;
     const ttl = C.clamp(Number.isFinite(command.ttl_ms) ? command.ttl_ms : 0, directedTTL.min, directedTTL.max);
-    const beats = scenario ? scenario.beats.map(step => ({ ...step, ...patch })) : visual ? [patch] : [];
-    return { id: scenario?.id || "directed", ttl, quip, breakout, breakoutTarget, beats, partial: !scenario };
+    const beats = scenario && (scenario.body || Object.keys(patch).length) ? scenario.beats.map(step => ({ ...step, ...patch })) : Object.keys(patch).length ? [patch] : [];
+    return { id: scenario?.id || "directed", ttl, quip, breakout, breakoutTarget, beats, pop: scenario?.pop, partial: !scenario };
   }
 
   Object.assign(C, { scenarioRunner, timing, directedCommand, fxDefaults });

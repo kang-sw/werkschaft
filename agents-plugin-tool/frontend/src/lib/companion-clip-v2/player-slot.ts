@@ -89,11 +89,21 @@ export function releaseSlot(clip: PlayerSlot, forceFade = false): void {
 /** Appends slot samples and returns true once the slot's exit envelope ends. */
 export function stepSlot(
   slot: PlayerSlot, dt: number, inputs: ValueInputs, hooks: EvaluateOptions,
-  sources: FrameSource[], pooled = false,
+  sources: FrameSource[], pooled = false, holdWhilePending = false,
 ): boolean {
   slot.elapsed += dt * slot.speed;
   slot.age += dt;
   slot.enterTime += dt;
+  if (holdWhilePending && slot.fadeOutAt !== undefined) {
+    const exit = slot.options.fadeOutMs ?? (slot.playback.info.fade[1] === "hold" ? 220 : slot.playback.info.fade[1]);
+    if (exit === 0 && slot.released === undefined) {
+      slot.fadeOutAt = undefined;
+      slot.exitWeight = undefined;
+      slot.holding = true;
+    } else {
+      slot.fadeOutAt += dt;
+    }
+  }
   const env = slotEnvelope(slot);
   if (env <= 0 && slot.fadeOutAt !== undefined) return true;
   const weight = env * slot.weightScale;
@@ -116,8 +126,11 @@ export function stepSlot(
     done = frame.done;
   }
   if (done && slot.fadeOutAt === undefined) {
-    if (slot.released === undefined && (slot.options.holdLast || slot.playback.info.fade[1] === "hold")) slot.holding = true;
-    else fadeSlot(slot);
+    if (holdWhilePending || (slot.released === undefined && (slot.options.holdLast || slot.playback.info.fade[1] === "hold"))) slot.holding = true;
+    else {
+      slot.holding = false;
+      fadeSlot(slot);
+    }
   }
   return false;
 }

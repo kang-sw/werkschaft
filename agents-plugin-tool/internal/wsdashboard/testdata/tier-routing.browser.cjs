@@ -42,6 +42,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
       await settle(400);
     }
     async function openEditor(selector) {
+      if (await modal.count()) await modal.locator('.bm-cancel-btn').click();
       const current = card.locator('[data-tier-inspector]');
       if (await current.count()) await current.locator('.close').click();
       await card.locator(selector).click();
@@ -53,7 +54,27 @@ const plain = value => JSON.parse(JSON.stringify(value));
     const panel = card.locator('[data-tier-inspector]');
     const bundle = name => matrix.locator('[data-bundle="' + name + '"]');
     const matrixRow = name => matrix.locator('tbody tr:has([data-bundle="' + name + '"])');
-    const slot = size => panel.locator('[data-bundle-slot="' + size + '"]');
+    const modal = card.locator('dialog.bm-dialog[open]');
+    const slot = size => modal.locator('[data-editor-row="' + size + '"]');
+    const apply = async () => {
+      assert.equal(await modal.locator('.bm-apply-btn').isEnabled(), true, await modal.textContent());
+      const preview = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing/preview' && r.request().method() === 'POST');
+      await modal.locator('.bm-apply-btn').click();
+      assert.equal((await preview).status(), 200);
+      await modal.waitFor({ state: 'hidden' });
+      await dirtyOn().waitFor();
+      // The daemon preview replaces the matrix and its reference metadata.
+      await card.locator('.dock .tr-save:enabled').waitFor();
+    };
+    async function holdDelete(button) {
+      const box = await button.boundingBox();
+      assert.ok(box, 'delete button is visible');
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      // Exercise the real 1500ms hold threshold in Chromium.
+      await page.waitForTimeout(1650);
+      await page.mouse.up();
+    }
     const closePanel = () => panel.locator('.close').click();
     async function captureComparison(name) {
       if (!shots) return;
@@ -74,7 +95,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
     }
     await page.route('**/support/choices', route => route.fulfill({ json: { harnesses: [
       { harness: 'claude', available: true, models: [{ id: 'haiku' }, { id: 'claude-sonnet-4-6' }, { id: 'opus' }], efforts: ['low', 'medium', 'high', 'max'] },
-      { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }], efforts: ['medium'] }
+      { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }, { id: 'openai-codex/gpt-5.6-luna' }], efforts: ['low', 'medium', 'high'] },
+      { harness: 'pi-rpc', available: true, models: [{ id: 'openai-codex/gpt-5.6-luna' }], efforts: ['low', 'medium', 'high'] },
+      { harness: 'werk', available: true, models: [{ id: 'openrouter/openai/gpt-6-luna-pro' }], efforts: ['low', 'medium', 'high'] }
     ] } }));
     await openSettings();
     // Force horizontal overflow so this interaction remains deterministic on
@@ -247,31 +270,132 @@ const plain = value => JSON.parse(JSON.stringify(value));
       assert.equal(await card.locator('[data-node="' + name + '"]').count(), 1);
       assert.equal(await matrix.locator('[data-bundle="' + name + '-bundle"]').count(), 1);
     }
-    assert.deepEqual(await matrix.locator('thead th').allTextContents(), ['Bundle', 'S', 'M', 'L', 'XL', 'Refs']);
-    assert.match(await matrixRow('cost-saver').locator('.is-sink').textContent(), /caller/i);
+    assert.deepEqual(await matrix.locator('thead th').allTextContents(), ['Bundle', 'S', 'M', 'L', 'XL', 'Refs', 'Action']);
+    assert.match(await matrixRow('cost-saver').locator('.tag.caller-pill').textContent(), /caller/i);
     assert.equal(await matrixRow('opus-max').locator('td[colspan="4"]').count(), 1);
-    await captureComparison('global-matrix.png');
+    assert.ok(await matrix.locator('.hb.sm[data-h]').count());
+    for (const cls of ['.tag.bundle', '.tag.mine', '.tag.caller-pill']) assert.ok(await matrix.locator(cls).count(), cls);
+    assert.match(await matrixRow('cost-saver').locator('.tag').allTextContents().then(xs => xs.join(' ')), /low|medium|high/);
+    assert.equal(await frame.locator('.bm-chip, .bm-effort-pill').count(), 0);
     await bundle('cost-saver').click();
-    assert.deepEqual(await panel.locator('[data-bundle-slot]').evaluateAll(rows => rows.map(row => row.dataset.bundleSlot)), SIZES);
-    assert.equal(await panel.locator('.bm-preview-cell').count(), 4);
-    assert.equal(await panel.locator('.bm-preview-cell .is-sink').textContent(), 'caller.large');
+    await modal.waitFor();
+    assert.deepEqual(await modal.locator('[data-editor-row]').evaluateAll(rows => rows.map(row => row.dataset.editorRow)), SIZES);
+    assert.match(await slot('large').locator('.tag.caller-pill').textContent(), /caller/i);
+    assert.ok(await modal.locator('.tag.bundle').count());
+    assert.equal(await modal.locator('.tr-delete').isDisabled(), true);
+    assert.match(await modal.locator('.bm-delete-reason').textContent(), /referenc|budget-review/i);
     assert.match(traceOf(await view('global'), 'budget-review', 'large'), /claude\.large \[caller_sink\]/);
-    await captureComparison('global-multi-editor.png');
-    await closePanel();
+    await modal.locator('.bm-cancel-btn').click();
     await bundle('opus-max').click();
     assert.equal(await slot('*').locator('.tr-bundle-model').inputValue(), 'opus');
-    await captureComparison('global-legacy-editor.png');
-    await closePanel();
+    assert.equal(await modal.locator('.bm-single-preview').isVisible(), true);
+    assert.ok(await modal.locator('.hb.sm[data-h]').count());
+    assert.ok(await modal.locator('.tag.mine').count());
+    assert.match(await modal.locator('.bm-single-preview .tag').allTextContents().then(xs => xs.join(' ')), /high/);
+    await modal.locator('.bm-cancel-btn').click();
     await matrix.locator('.addb').click();
-    assert.equal(await panel.locator('[data-bundle-slot]').count(), 4);
-    assert.equal(await panel.locator('[data-bundle-slot] .is-sink').count(), 4);
-    await captureComparison('global-new-editor.png');
-    await slot('small').getByRole('button', { name: '+ Assign', exact: true }).click();
-    const newHarness = slot('small').locator('.tr-bundle-harness');
-    assert.equal(await newHarness.locator('option[value=pi-rpc]').count(), 1, 'a new bundle slot offers pi-rpc');
-    assert.equal(await newHarness.locator('option[value=pi]').count(), 0, 'a new bundle slot excludes retired pi');
-    await closePanel();
-    await card.screenshot({ path: shot('global-light.png') });
+    const newHarness = slot('*').locator('.tr-bundle-harness');
+    assert.equal(await newHarness.locator('option[value=pi-rpc]').count(), 1, 'New offers pi-rpc');
+    assert.equal(await newHarness.locator('option[value=pi]').count(), 0, 'New excludes retired pi');
+    await modal.locator('.bm-cancel-btn').click();
+
+    // Capture clean seeded states before any bundle mutations.
+    if (shots) {
+      for (const mode of ['light', 'dark']) {
+        await theme(mode);
+        await matrix.screenshot({ path: shot('prod-matrix-' + mode + '.png'), animations: 'disabled' });
+        await bundle('opus-max').click();
+        await modal.waitFor();
+        await page.locator('#workflow-settings').screenshot({ path: shot('prod-modal-single-' + mode + '.png'), animations: 'disabled' });
+        await modal.locator('.bm-cancel-btn').click();
+        await bundle('pi-fast-mix').click();
+        await slot('small').locator('.bm-copy-btn').click();
+        await modal.locator('.bm-copy-pop').waitFor();
+        await page.locator('#workflow-settings').screenshot({ path: shot('prod-modal-multi-copy-' + mode + '.png'), animations: 'disabled' });
+        await modal.locator('.bm-cancel-btn').click();
+      }
+      await theme('light');
+    }
+
+    // Modal-local edits become one page draft on Apply, then real persisted
+    // single/multi shapes survive Save and a full browser reload.
+    await bundle('opus-max').click();
+    await slot('*').locator('.tr-bundle-model').fill('claude-sonnet-4-6');
+    await slot('*').locator('.tr-bundle-effort').selectOption('medium');
+    assert.equal((await view('global')).stored.bundles['opus-max'].model, 'opus', 'typing stays modal-local');
+    await apply();
+    await save();
+    const singleSaved = { harness: 'claude', model: 'claude-sonnet-4-6', effort: 'medium' };
+    assert.deepEqual((await view('global')).stored.bundles['opus-max'], singleSaved);
+    assert.equal((await view('global')).stored.bundles['opus-max'].slots, undefined);
+
+    await bundle('cost-saver').click();
+    await slot('small').locator('.tr-bundle-harness').selectOption('codex');
+    const longModel = 'openai-codex/gpt-5.6-luna';
+    await slot('small').locator('.tr-bundle-model').fill('openai-codex');
+    const popup = modal.locator('.scb-pop:not([hidden])');
+    const longOption = popup.locator('.scb-opt-id', { hasText: longModel });
+    await longOption.waitFor();
+    assert.ok(await popup.evaluate(el => el.getBoundingClientRect().width) >= 380, 'model popup is at least 380px wide');
+    assert.equal(await longOption.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'long model ID is not truncated');
+    await longOption.click();
+    await slot('small').locator('.tr-bundle-effort').selectOption('high');
+    await slot('medium').locator('.tr-bundle-effort').selectOption('low');
+    await slot('small').locator('.bm-copy-btn').click();
+    const copyMenu = modal.locator('.bm-copy-pop');
+    assert.equal(await copyMenu.evaluate(el => el.parentElement.matches('dialog.bm-dialog[open]')), true, 'copy menu is in the dialog top layer');
+    await copyMenu.getByRole('button', { name: /Copy to tier below/ }).click();
+    assert.equal(await slot('medium').locator('.tr-bundle-model').inputValue(), longModel);
+    assert.equal(await slot('medium').locator('.tr-bundle-effort').inputValue(), 'high');
+    await slot('medium').locator('.tr-bundle-model').fill('gpt-5.6-luna');
+    await slot('medium').locator('.tr-bundle-effort').selectOption('low');
+    await slot('small').getByRole('button', { name: 'Swap S down', exact: true }).click();
+    assert.equal(await slot('small').locator('.tr-bundle-model').inputValue(), 'gpt-5.6-luna');
+    assert.equal(await slot('medium').locator('.tr-bundle-model').inputValue(), longModel);
+    await slot('medium').getByRole('button', { name: 'Swap M up', exact: true }).click();
+    assert.equal(await slot('small').locator('.tr-bundle-model').inputValue(), longModel);
+    await slot('small').locator('.bm-copy-btn').click();
+    await copyMenu.getByRole('button', { name: /models only/i }).click();
+    for (const size of SIZES) assert.equal(await slot(size).locator('.tr-bundle-model').inputValue(), longModel);
+    assert.equal(await slot('medium').locator('.tr-bundle-effort').inputValue(), 'low', 'models-only fill keeps supported target effort');
+    assert.equal(await slot('large').locator('.tr-bundle-effort').inputValue(), '', 'newly filled tier has no effort');
+    await slot('small').locator('.bm-copy-btn').click();
+    await copyMenu.getByRole('button', { name: /including effort/i }).click();
+    for (const size of SIZES) assert.equal(await slot(size).locator('.tr-bundle-effort').inputValue(), 'high');
+    await slot('large').getByRole('button', { name: /Reset .* to caller/ }).click();
+    assert.equal(await slot('large').locator('.tag.caller-pill').isVisible(), true);
+    await slot('large').getByRole('button', { name: /\+ Copy from/i }).click();
+    assert.equal(await slot('large').locator('.tr-bundle-model').inputValue(), longModel);
+    await slot('large').getByRole('button', { name: /Reset .* to caller/ }).click();
+    await slot('large').getByRole('button', { name: '+ Assign', exact: true }).click();
+    await slot('large').locator('.tr-bundle-model').fill(longModel);
+    await slot('large').locator('.tr-bundle-effort').selectOption('high');
+    await apply();
+    await save();
+    const multiSaved = { slots: Object.fromEntries(SIZES.map(size => [size, { harness: 'codex', model: longModel, effort: 'high' }])) };
+    assert.deepEqual((await view('global')).stored.bundles['cost-saver'], multiSaved);
+    assert.equal((await view('global')).stored.bundles['cost-saver'].harness, undefined);
+    assert.equal((await view('global')).stored.bundles['cost-saver'].model, undefined);
+    await page.reload();
+    await openSettings();
+    assert.deepEqual((await view('global')).stored.bundles['opus-max'], singleSaved);
+    assert.deepEqual((await view('global')).stored.bundles['cost-saver'], multiSaved);
+    assert.equal(await frame.locator('.bm-chip, .bm-effort-pill').count(), 0);
+
+    await bundle('opus-max').click();
+    await modal.locator('.bm-clone-btn').click();
+    assert.equal(await modal.locator('.bm-name-input').inputValue(), 'opus-max-copy');
+    await apply();
+    await bundle('opus-max-copy').waitFor();
+    await bundle('opus-max-copy').click();
+    assert.equal(await modal.locator('.tr-delete').isEnabled(), true);
+    await holdDelete(modal.locator('.tr-delete'));
+    await modal.waitFor({ state: 'hidden' });
+    await bundle('opus-max-copy').waitFor({ state: 'detached' });
+    // Delete removes the draft bundle, without silently saving other edits.
+    assert.equal((await view('global')).stored.bundles['opus-max-copy'], undefined);
+    assert.equal(await card.locator('.tr-discard').isDisabled(), true, 'adding then deleting a draft clone returns to saved state');
+    console.log('bundles: exact single/multi save-reload shapes, copy/move/fill/clear/assign, long models, refused deletion and real hold deletion');
 
     // 1. Layout: the cards are one line each and nothing overflows sideways,
     // on desktop and a narrow viewport; retired pi stays hidden.
@@ -345,29 +469,31 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await card.screenshot({ path: shot('project-inherit-light.png') });
     assert.equal(await matrix.locator('.addb').count(), 0);
     await bundle('cost-saver').click();
-    assert.equal(await slot('small').locator('.tr-bundle-model').isDisabled(), true);
-    assert.equal(await slot('small').locator('.tr-bundle-harness').isDisabled(), true);
-    assert.equal(await panel.locator('.bm-mode, .tr-delete, .bm-slot-action button').count(), 0);
-    await captureComparison('project-read-only.png');
-    await panel.locator('.bm-jump').click();
-    await panel.locator('.bm-mode').waitFor();
+    await modal.waitFor();
+    assert.equal(await modal.locator('input:enabled, select:enabled').count(), 0);
+    assert.equal(await modal.locator('.bm-apply-btn, .bm-clone-btn, .tr-delete').count(), 0);
+    await modal.locator('.bm-jump').click();
+    await modal.locator('.bm-rename-trigger').waitFor();
+    await card.locator('[data-tier-scope-ident=global]').waitFor();
+    assert.equal(await modal.locator('.bm-modal-title').textContent(), 'cost-saver');
+    assert.equal(await slot('small').locator('.tr-bundle-model').isEnabled(), true);
     assert.equal(await badge(), null);
+    await slot('small').locator('.tr-bundle-harness').selectOption('claude');
     const model = slot('small').locator('.tr-bundle-model');
-    const options = frame.locator('.scb-pop:visible .scb-opt-id');
+    const options = modal.locator('.scb-pop:visible .scb-opt-id');
     await model.fill('clson46');
     await options.first().waitFor();
     assert.deepEqual(await options.allTextContents(), ['claude-sonnet-4-6']);
     await model.press('ArrowDown');
     await model.press('Enter');
-    await dirtyOn().waitFor();
+    await apply();
     await save();
     assert.equal((await view('global')).stored.bundles['cost-saver'].slots.small.model, 'claude-sonnet-4-6');
-    // Saving clicks outside the floating inspector and dismisses it.
     await bundle('cost-saver').click();
-    await slot('small').locator('.bm-slot-action .x').click();
-    await panel.locator('.bm-preview-cell').first().locator('.is-sink').waitFor();
-    assert.equal(await panel.locator('.bm-preview-cell').first().locator('.is-sink').textContent(), 'caller.small');
-    await card.locator('.tr-discard').click();
+    await slot('small').getByRole('button', { name: /Reset .* to caller/ }).click();
+    assert.match(await slot('small').locator('.tag.caller-pill').textContent(), /caller/i);
+    await modal.locator('.bm-cancel-btn').click();
+    assert.equal(await dirtyOn().count(), 0, 'Cancel leaves page draft unchanged');
     await setScope('project');
     console.log('scope: global has no bare card; project inherits and shows it with the precedence tooltip');
 
@@ -535,12 +661,14 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await openEditor('[data-node=project-budget]');
     assert.equal(await panel.locator('[data-exception=medium] select').last().inputValue(), 'small');
     await openEditor('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]');
-    const bh = panel.locator('.tr-bundle-harness');
+    const bh = modal.locator('.tr-bundle-harness');
     await bh.waitFor();
     assert.equal(await bh.inputValue(), 'pi');
     assert.equal(await bh.isDisabled(), true);
     assert.match(await bh.locator('option[value=pi]').textContent(), /^pi \(.+\)$/);
-    assert.equal(await panel.locator('.tr-delete').isEnabled(), true);
+    assert.equal(await modal.locator('.tr-delete').isDisabled(), true, 'pi-user reference prevents deletion');
+    assert.match(await bh.locator('option[value=pi]').textContent(), /pi \(retired → werk\)/);
+    assert.equal(await modal.locator('input:enabled, select:enabled, .bm-apply-btn, .bm-clone-btn').count(), 0);
     // A stored pi pointer keeps its labelled retired option; other nodes never get one.
     await openEditor('[data-node=review]');
     const primary = card.locator('[data-tier-inspector] .prow select').first();
@@ -558,46 +686,52 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.deepEqual(plain(proj.stored.bundles['pi-bundle']), { harness: 'pi', model: 'pi-model' }, 'the legacy bundle survives a pointer save');
     assert.deepEqual(plain(proj.stored.nodes['pi-user']), { '*': 'pi-bundle' });
     assert.equal(await card.locator('[data-id="h:pi"] [data-tier-retired=pi]').count(), 1);
-    // Rename commits immediately. Global references are rewritten and the
+    // Rename is staged until Apply + Save. Global references are rewritten and the
     // loaded Project references remain visible as dangling pointers.
     await setScope('global');
     await openEditor('[data-bundle-matrix=global] [data-bundle=cost-saver]');
     const globalBeforeRename = await view('global');
     const concurrent = plain(globalBeforeRename.stored);
-    concurrent.bundles['opus-max'].effort = 'medium';
+    concurrent.bundles['opus-max'].effort = 'high';
     const otherWrite = await page.request.post(origin + '/api/config/set', {
       headers: { Origin: origin },
       data: { scope: 'global', key: 'agent.tier_routing', selectors: {}, revision: globalBeforeRename.revision, value: concurrent }
     });
     assert.equal(otherWrite.status(), 200, await otherWrite.text());
     async function renameBudget() {
-      await panel.locator('.bm-meta-bar input').fill('budget-mix');
+      await modal.locator('.bm-rename-trigger').click();
+      await modal.locator('.bm-name-input').fill('budget-mix');
+      assert.equal(await modal.locator('.bm-name-input').evaluate(el => el === document.activeElement), true, 'Apply is clicked directly from the focused rename input');
+      await apply();
+      await bundle('budget-mix').waitFor();
+      assert.equal((await view('global')).stored.bundles['budget-mix'], undefined, 'Apply does not persist rename');
       const reply = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
-      await panel.locator('.bm-meta-bar').getByRole('button', { name: 'Rename bundle', exact: true }).click();
+      await card.locator('.dock .tr-save').click();
       return reply;
     }
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const refused = await renameBudget();
-      assert.equal(refused.status(), 409, await refused.text());
-      assert.equal(refused.request().postDataJSON().revision, globalBeforeRename.revision);
-      await card.locator('.note[role=alert]').waitFor();
-    }
-    assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'medium');
+    const refused = await renameBudget();
+    assert.equal(refused.status(), 409, await refused.text());
+    assert.equal(refused.request().postDataJSON().revision, globalBeforeRename.revision);
+    assert.deepEqual(refused.request().postDataJSON().bundle_rename, { from: 'cost-saver', to: 'budget-mix' });
+    await card.locator('.note[role=alert]').waitFor();
+    await dirtyOn().waitFor();
+    assert.equal(await bundle('budget-mix').count(), 1, 'conflict keeps staged renamed draft');
+    assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'high');
     await card.locator('.tr-discard').click();
     await card.locator('.note[role=alert]').waitFor({ state: 'hidden' });
-    assert.equal(await panel.count(), 0, 'Discard dismisses the inspector through outside pointerdown');
+    assert.equal(await modal.count(), 0, 'Discard leaves no open bundle dialog');
+    await bundle('cost-saver').waitFor();
     await openEditor('[data-bundle-matrix=global] [data-bundle=cost-saver]');
     const renamed = await renameBudget();
     assert.equal(renamed.status(), 200, await renamed.text());
-    assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'medium');
+    assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'high');
     assert.equal((await renamed.json()).project_references_left.length, 2);
     await bundle('budget-mix').waitFor();
     assert.equal((await view('global')).stored.nodes['budget-review']['*'], 'budget-mix:*');
     assert.equal((await view('project')).stored.nodes['project-budget'].medium, 'cost-saver:small');
     // A new bundle never offers pi, even with stored pi routes around.
     await openEditor('.addb');
-    await slot('small').getByRole('button', { name: '+ Assign', exact: true }).click();
-    const nh = card.locator('.tr-bundle-harness');
+    const nh = modal.locator('.tr-bundle-harness');
     await nh.waitFor();
     assert.equal(await nh.locator('option[value=pi]').count(), 0, 'a new bundle does not offer pi');
     assert.equal(await nh.locator('option[value=pi-rpc]').count(), 1, 'a new bundle offers pi-rpc');
@@ -612,7 +746,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await openEditor('[data-node=pi-user]');
     await panel.locator('.tr-delete').click();
     await openEditor('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]');
-    await panel.locator('.tr-delete').click();
+    assert.equal(await modal.locator('.tr-delete').isEnabled(), true);
+    await holdDelete(modal.locator('.tr-delete'));
+    await modal.waitFor({ state: 'hidden' });
     await save();
     assert.equal(await card.locator('[data-bundle-matrix=legacy]').count(), 0);
     console.log('Project legacy, shadow, dangling, and Global rename cases passed');
@@ -678,6 +814,110 @@ const plain = value => JSON.parse(JSON.stringify(value));
     for (const name of ['caller', 'lead']) assert.deepEqual(v.stored.bundles[name], {harness:'claude',model:'sonnet'});
     console.log('namespace: ordinary caller/lead nodes and bundles survive real saves');
 
+    // 9a. The dirty save bar floats as a centered Material pill while the card
+    // bottom stays below the .scontent fold, the 1px sentinel docks it flat
+    // again with zero height jump (0-dH), and leaving the card carries it away.
+    await page.setViewportSize({ width: 1440, height: 640 });
+    await settle(250);
+    const dockBox = () => card.evaluate(el => {
+      const dock = el.querySelector('.dock');
+      const on = el.querySelector('.dirty.on');
+      const sentinel = el.querySelector('.tr-dock-sentinel');
+      const scontent = el.closest('.scontent');
+      const r = n => { const b = n.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.height }; };
+      const sr = scontent.getBoundingClientRect(), ds = getComputedStyle(dock);
+      return {
+        float: dock.classList.contains('tr-dock-float'), position: ds.position, stickyBottom: ds.bottom,
+        dockPointer: ds.pointerEvents, onPointer: on ? getComputedStyle(on).pointerEvents : null,
+        dockBg: ds.backgroundColor, dockShadow: ds.boxShadow,
+        card: r(el), scontent: { top: sr.top, bottom: sr.bottom, left: sr.left, right: sr.right, height: sr.height },
+        sentinel: r(sentinel), dock: r(dock), on: on && r(on),
+      };
+    });
+    const scrollToTop = () => frame.locator('.scontent').evaluate(el => { el.scrollTop = 0; });
+    const scrollToBottom = () => frame.locator('.scontent').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    // Precondition: the tall graph card overflows the settings scrollport.
+    let m = await dockBox();
+    assert.ok(m.card.height > m.scontent.height, 'the tier card is taller than the scrollport: ' + JSON.stringify(m.card) + ' vs ' + m.scontent.height);
+    // Clean: flat at the card bottom, never floating, even with the fold above it.
+    assert.equal(m.float, false, 'a clean bar never floats');
+    assert.equal(m.position, 'static');
+    assert.equal(await card.locator('.dirty.on').count(), 0, 'the clean bar shows the saved state');
+    assert.match(await card.locator('.dock .dinfo').textContent(), /Saved/);
+    assert.equal(await card.locator('.dock .tr-save').isEnabled(), false, 'clean Save is disabled');
+    assert.ok(Math.abs(m.dock.bottom - (m.card.bottom - 1)) <= 2, 'the clean dock rests flat at the card bottom: ' + JSON.stringify(m.dock) + ' vs ' + JSON.stringify(m.card));
+    // Dirty: change the first node editor's pointer to dirty the bar.
+    const nodeNames = await card.locator('.node[data-node]').evaluateAll(ns => ns.map(n => n.getAttribute('data-node')));
+    let edited = false;
+    for (const name of nodeNames) {
+      await openEditor(`[data-node="${name}"]`);
+      const sel = panel.locator('.prow select').first();
+      if (!await sel.count()) continue;
+      const cur = await sel.inputValue();
+      const opts = await sel.locator('option').evaluateAll(os => os.map(o => o.value));
+      const alt = opts.find(v => v && v !== cur);
+      if (!alt) continue;
+      await sel.selectOption(alt);
+      edited = true;
+      break;
+    }
+    assert.ok(edited, 'a graph editor pointer changed to dirty the bar');
+    await settle(300);
+    await dirtyOn().waitFor();
+    // Dirty + mid-section: the transparent wrapper sticks and the capsule floats.
+    await scrollToTop();
+    await settle(300);
+    m = await dockBox();
+    assert.equal(m.float, true, 'a dirty bar floats while the card bottom is below the fold');
+    assert.equal(m.position, 'sticky');
+    assert.equal(m.stickyBottom, '14px');
+    assert.equal(m.dockPointer, 'none', 'the wrapper side margins stay click-through');
+    assert.equal(m.onPointer, 'auto', 'the capsule takes pointer events');
+    assert.equal(m.dockBg, 'rgba(0, 0, 0, 0)', 'the floating wrapper is transparent');
+    assert.equal(m.dockShadow, 'none');
+    assert.ok(m.on && m.on.width < m.card.width - 40, 'the pill is narrower than the card: ' + JSON.stringify(m.on) + ' vs ' + m.card.width);
+    const centerX = (m.scontent.left + m.scontent.right) / 2;
+    assert.ok(Math.abs((m.on.left + m.on.right) / 2 - centerX) <= 2, 'the pill floats centered in the scrollport');
+    assert.ok(m.dock.bottom <= m.scontent.bottom + 1 && m.dock.bottom >= m.scontent.top, 'the floating bar stays inside the scrollport');
+    assert.ok(m.sentinel.top >= m.scontent.bottom - 1, 'the sentinel is still below the fold while floating');
+    // Clickability: the capsule hit-tests to itself, the wrapper margin does not.
+    const hit = await card.evaluate(el => {
+      const on = el.querySelector('.dirty.on'), dock = el.querySelector('.dock');
+      const ob = on.getBoundingClientRect(), db = dock.getBoundingClientRect();
+      const at = (x, y) => { const n = document.elementFromPoint(x, y); return { inOn: !!(n && n.closest('.dirty.on')), inDock: !!(n && n.closest('.dock')) }; };
+      return { capsule: at((ob.left + ob.right) / 2, ob.bottom - 4), margin: at(db.left + 6, (ob.top + ob.bottom) / 2) };
+    });
+    assert.equal(hit.capsule.inOn, true, 'the floating capsule hit-tests to itself');
+    assert.equal(hit.margin.inDock, false, 'the wrapper side margin is click-through');
+    const floatPillHeight = m.on.height, floatDockHeight = m.dock.height;
+    // Dirty + sentinel visible: the bar docks flat in its natural bottom slot.
+    await scrollToBottom();
+    await settle(300);
+    m = await dockBox();
+    assert.equal(m.float, false, 'the visible sentinel docks the bar flat');
+    assert.equal(m.position, 'static');
+    assert.ok(m.sentinel.top < m.scontent.bottom && m.sentinel.bottom > m.scontent.top, 'the sentinel is visible when docked');
+    assert.ok(Math.abs(m.dock.bottom - (m.card.bottom - 1)) <= 2, 'the dirty bar docks flat at the card bottom');
+    assert.ok(Math.abs(m.on.height - floatPillHeight) <= 1, '0-dH: the capsule height is identical floating and docked (' + floatPillHeight + ' vs ' + m.on.height + ')');
+    assert.ok(Math.abs(m.dock.height - floatDockHeight) <= 1, '0-dH: the dock height is identical floating and docked');
+    assert.equal(m.onPointer, 'auto', 'the docked capsule stays clickable');
+    // Leaving the card: max scroll carries the bar out of view with .tr-card.
+    if (m.card.bottom <= m.scontent.top + 1) {
+      assert.ok(m.dock.bottom <= m.scontent.top + 1, 'the bar scrolls out of view with the card');
+      console.log('sticky bar: the card scrolled fully out and the bar left with it');
+    } else {
+      assert.ok(Math.abs(m.dock.bottom - (m.card.bottom - 1)) <= 2, 'the bar never leaves the card bounds at max scroll');
+      console.log('sticky bar: card is the section tail; the bar stays bound to its bottom');
+    }
+    // Cleanup: discard the draft so the section stays clean for what follows.
+    await card.locator('.tr-discard').click();
+    await settle(300);
+    assert.equal(await card.locator('.dirty.on').count(), 0, 'discard restores the clean docked bar');
+    assert.equal((await dockBox()).float, false, 'the cleaned bar never floats');
+    await page.setViewportSize({ width: 1440, height: 1800 });
+    await settle(200);
+    console.log('sticky bar: clean docked, dirty floating pill, sentinel docking 0-dH, card-bounds exit');
+
     // 9b. Builtin read-only view exposes + Group and jumps into Global group creation.
     await frame.locator('[data-settings-precedence] [data-settings-scope=builtin]').click();
     await card.locator('.tr-add-group-ro').waitFor();
@@ -735,8 +975,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
     console.log('picker: saved bundles fill harness/model/effort; launch stays concrete');
 
     assert.deepEqual(overflowCases, [], 'horizontal overflow stays in graph scroller');
-    assert.deepEqual(visualTruncations, [], 'zero truncated names in every width and theme');
     assert.deepEqual(errors, []);
+    console.log('acceptance: all bundle/modal/matrix, graph interactions, picker, overflow and console checks passed');
+    assert.deepEqual(visualTruncations, [], 'zero truncated names in every width and theme');
     console.log('tier routing UI cases passed');
   } finally {
     await browser.close();

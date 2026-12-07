@@ -10,7 +10,9 @@ export function openSourceDiagram(win: Window, frame: HTMLIFrameElement, message
   let source = frame, requestId = message.requestId;
   const panel = frame.closest("details.entry-panel"), topic = frame.closest("section.topic"), entry = frame.closest("[data-panel]");
   const key = panel?.getAttribute("data-key") || "";
-  const identity = panel && topic && entry ? { topic: topic.getAttribute("data-topic"), panel: entry.getAttribute("data-panel"),
+  const cardBody = frame.closest('.bcard[data-kind="panel"] .doc-body.panel-card-doc');
+  const identity = cardBody ? { card: cardBody.closest(".bcard")!.getAttribute("data-card"),
+    index: [...cardBody.querySelectorAll("iframe.doc-frame")].indexOf(frame) } : panel && topic && entry ? { topic: topic.getAttribute("data-topic"), panel: entry.getAttribute("data-panel"),
     history: key.endsWith(":history") ? key : null, index: [...panel.querySelectorAll("iframe.doc-frame")].indexOf(frame) } : null;
   const release = (refocus: boolean) => {
     if (source.isConnected) {
@@ -18,18 +20,24 @@ export function openSourceDiagram(win: Window, frame: HTMLIFrameElement, message
       source.contentWindow?.postMessage({ wbDoc: "diagram-closed", docKey: source.getAttribute("data-doc-key"), requestId, refocus }, "*");
     }
   };
-  let handle: Handle;
+  let handle: Handle, active = true;
   let last = source.getAttribute("srcdoc");
   const observer = new MutationObserver(() => {
     const current = source.closest("details.entry-panel");
-    if (source.isConnected && (!identity || identity.history || current && !current.getAttribute("data-key")?.endsWith(":history"))) {
+    if (source.isConnected && (!identity || "card" in identity || identity.history || current && !current.getAttribute("data-key")?.endsWith(":history"))) {
       if (last !== source.getAttribute("srcdoc")) {
         const next = make(source); if (next) { last = source.getAttribute("srcdoc"); handle.replace(next); }
       }
       return;
     }
     let replacement: HTMLIFrameElement | undefined;
-    if (identity) for (const sec of win.document.querySelectorAll("section.topic")) {
+    if (identity && "card" in identity) {
+      const card = [...win.document.querySelectorAll('.bcard[data-kind="panel"]')].find(c => c.getAttribute("data-card") === identity.card);
+      if (!card || card.querySelector(".panel-card-empty")) { handle.close(); return; }
+      replacement = card.querySelectorAll<HTMLIFrameElement>(".doc-body.panel-card-doc iframe.doc-frame")[identity.index];
+      // Body mounting may finish in a later mutation delivery.
+      if (!replacement) return;
+    } else if (identity) for (const sec of win.document.querySelectorAll("section.topic")) {
       if (sec.getAttribute("data-topic") !== identity.topic) continue;
       for (const p of sec.querySelectorAll("details.entry-panel")) {
         const k = p.getAttribute("data-key") || "";
@@ -44,7 +52,7 @@ export function openSourceDiagram(win: Window, frame: HTMLIFrameElement, message
     const next = make(source); if (next) handle.replace(next); else handle.close();
   });
   // Construction is synchronous, so no observer callback can precede handle.
-  handle = request(initial, { closed() { observer.disconnect(); release(true); } });
+  handle = request(initial, { closed() { active = false; observer.disconnect(); release(true); } });
   observer.observe(win.document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["srcdoc"] });
-  return handle;
+  return { ...handle, source: () => active ? source : null };
 }

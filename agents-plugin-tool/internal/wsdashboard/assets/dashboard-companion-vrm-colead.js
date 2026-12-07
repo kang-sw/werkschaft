@@ -58,7 +58,18 @@
       props.layoutProp(framing, camOverride, { accentHex: S.accentHex, phoneFaceDown: S.phoneFaceDown });
     }
 
+    function isScriptBaseOwned() {
+      if (typeof opts?.isScriptOwningBase === "function") return !!opts.isScriptOwningBase();
+      const live = C.stateMachine?.scriptOwnsBase?.();
+      return live === null || live === undefined ? S.scriptOwnsBase : !!live;
+    }
+
     function syncPhoneToHand(palmProbeOrHandPos) {
+      if (isScriptBaseOwned()) {
+        props.syncPhoneToHand(null, 0);
+        props.applyPhoneTransform?.();
+        return;
+      }
       const input = typeof palmProbeOrHandPos === "function" ? (S.phoneHoldWeight > 0.01 ? palmProbeOrHandPos() : null) : palmProbeOrHandPos;
       props.syncPhoneToHand(input, S.phoneHoldWeight);
     }
@@ -73,6 +84,10 @@
       const dt = Number.isFinite(ctx.dt) && ctx.dt > 0 ? Math.min(ctx.dt, 0.2) : 0.016;
       const elapsed = Number.isFinite(ctx.elapsed) ? ctx.elapsed : 0;
       const hovered = S.explicitHover !== null ? S.explicitHover : !!ctx.hover;
+      const scriptOwnsBase = ctx.scriptOwnsBase !== undefined ? !!ctx.scriptOwnsBase : isScriptBaseOwned();
+      S.scriptOwnsBase = scriptOwnsBase;
+      const suppressChoreography = scriptOwnsBase && S.overrideBeat === "auto";
+      if (scriptOwnsBase && S.breakoutActive) breakout.easeOut?.("script-owned");
       if (ctx.modalDim && S.breakoutMode !== "docked") abortBreakout("modal-open");
 
       S.simClockSec += dt;
@@ -90,7 +105,13 @@
       else if (S.overrideBeat === "sleepy") activity = "sleepy";
       else if (S.overrideBeat !== "auto") activity = "idle";
 
-      if (S.overrideBeat === "auto") {
+      if (suppressChoreography) {
+        S.knockKind = "";
+        S.knockElapsed = S.knockDuration = 0;
+        S.phoneMode = "desk";
+        S.phoneAnimElapsed = S.phoneUnconfirmedElapsed = 0;
+        resetBrowseTimelines();
+      } else if (S.overrideBeat === "auto") {
         if (S.knockKind) {
           S.knockElapsed += dt;
           if (S.knockElapsed >= S.knockDuration) {
@@ -207,54 +228,64 @@
       const forcedPhoneMerong = S.overrideBeat === "phone-facedown-merong";
       const forcedPhoneBrowse = S.overrideBeat === "phone-browse";
 
-      const inDizzySway = forcedDizzy || (S.overrideBeat === "auto" && S.dizzyPhase === "sway");
-      const inDizzyShake = forcedDizzyShake || (S.overrideBeat === "auto" && S.dizzyPhase === "recover" && S.dizzyElapsed < DIZZY_RECOVER_DURATION * 0.48);
-      const inDizzyRecover = forcedDizzyRecover || (S.overrideBeat === "auto" && S.dizzyPhase === "recover" && S.dizzyElapsed >= DIZZY_RECOVER_DURATION * 0.48);
-      const inAnyDizzy = inDizzySway || inDizzyShake || inDizzyRecover;
+      let inDizzySway = forcedDizzy || (S.overrideBeat === "auto" && S.dizzyPhase === "sway");
+      let inDizzyShake = forcedDizzyShake || (S.overrideBeat === "auto" && S.dizzyPhase === "recover" && S.dizzyElapsed < DIZZY_RECOVER_DURATION * 0.48);
+      let inDizzyRecover = forcedDizzyRecover || (S.overrideBeat === "auto" && S.dizzyPhase === "recover" && S.dizzyElapsed >= DIZZY_RECOVER_DURATION * 0.48);
+      let inAnyDizzy = inDizzySway || inDizzyShake || inDizzyRecover;
 
-      const activeKnockKind = forcedKnockStartle ? "knock-startle"
+      let activeKnockKind = forcedKnockStartle ? "knock-startle"
         : forcedWakeupJolt ? "wakeup-jolt"
           : forcedAnnoyedTap ? "annoyed-tap"
             : (S.overrideBeat === "auto" ? S.knockKind : "");
-      const inAnyKnock = !inAnyDizzy && !!activeKnockKind;
-      const gentleKnock = inAnyKnock && activeKnockKind === "knock-startle";
-      const bodyKnock = inAnyKnock && !gentleKnock;
+      let inAnyKnock = !inAnyDizzy && !!activeKnockKind;
+      let gentleKnock = inAnyKnock && activeKnockKind === "knock-startle";
+      let bodyKnock = inAnyKnock && !gentleKnock;
 
-      const activePhoneStage = forcedPhoneBuzz ? "buzz"
+      let activePhoneStage = forcedPhoneBuzz ? "buzz"
         : forcedPhonePickup ? "pickup"
           : forcedPhoneTyping ? "typing"
             : forcedPhonePutdown ? "putdown"
               : forcedPhoneMerong ? "facedown-merong"
                 : forcedPhoneBrowse ? "browse"
                   : (S.overrideBeat === "auto" ? S.phoneMode : "desk");
-      const inPhoneAction = !inAnyDizzy && !bodyKnock && activePhoneStage !== "desk";
-      const inSwap = !inAnyDizzy && !bodyKnock && !inPhoneAction && (forcedSwapOut || forcedSwapIn || (S.overrideBeat === "auto" && S.swapActive));
+      let inPhoneAction = !inAnyDizzy && !bodyKnock && activePhoneStage !== "desk";
+      let inSwap = !inAnyDizzy && !bodyKnock && !inPhoneAction && (forcedSwapOut || forcedSwapIn || (S.overrideBeat === "auto" && S.swapActive));
 
-      if (!inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap) {
+      if (!suppressChoreography && !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap) {
         advanceRhythm(dt, activity, hovered);
       }
 
-      const wantPhoneHold = !inAnyDizzy && !bodyKnock && (
+      let wantPhoneHold = !inAnyDizzy && !bodyKnock && (
         activePhoneStage === "pickup" || activePhoneStage === "typing" || activePhoneStage === "browse" ||
         (activePhoneStage === "facedown-merong" && !forcedPhoneMerong && S.phoneAnimElapsed < (sentinelDurations.phone_facedown_merong || PHONE_MERONG_DURATION) * 0.48)
       );
-      const wantPhoneTyping = !inAnyDizzy && !bodyKnock && activePhoneStage === "typing";
-      const wantPhoneMerong = !inAnyDizzy && !bodyKnock && activePhoneStage === "facedown-merong";
-      const wantKnockJolt = inAnyKnock && activeKnockKind === "wakeup-jolt";
-      const wantAnnoyedTap = activeKnockKind === "annoyed-tap";
+      let wantPhoneTyping = !inAnyDizzy && !bodyKnock && activePhoneStage === "typing";
+      let wantPhoneMerong = !inAnyDizzy && !bodyKnock && activePhoneStage === "facedown-merong";
+      let wantKnockJolt = inAnyKnock && activeKnockKind === "wakeup-jolt";
+      let wantAnnoyedTap = activeKnockKind === "annoyed-tap";
 
-      const wantGlance = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && (S.overrideBeat === "glance-up" || (S.overrideBeat === "auto" && activity === "idle" && (hovered || S.phase === "glance-up")));
-      const wantSleepy = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && activity === "sleepy";
-      const wantReaction = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && activity === "reaction";
-      const wantWorking = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && activity === "working";
-      const wantTyping = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && !wantGlance && !wantSleepy && !wantReaction && (
+      let wantGlance = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && (S.overrideBeat === "glance-up" || (S.overrideBeat === "auto" && activity === "idle" && (hovered || S.phase === "glance-up")));
+      let wantSleepy = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && activity === "sleepy";
+      let wantReaction = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && activity === "reaction";
+      let wantWorking = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && activity === "working";
+      let wantTyping = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && !wantGlance && !wantSleepy && !wantReaction && (
         S.overrideBeat === "typing" ||
         S.overrideBeat === "working" ||
         (S.overrideBeat === "auto" && S.phase === "typing")
       );
 
-      const moodDrowsyTarget = (!inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && S.overrideBeat === "auto" && (activity === "idle" || activity === "working") && !hovered && S.moodProfile.drowsy)
+      let moodDrowsyTarget = (!inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && S.overrideBeat === "auto" && (activity === "idle" || activity === "working") && !hovered && S.moodProfile.drowsy)
         ? S.moodProfile.drowsyWeight * (activity === "idle" ? 0.78 : 0.48) : 0;
+
+      if (suppressChoreography) {
+        inDizzySway = inDizzyShake = inDizzyRecover = inAnyDizzy = false;
+        inAnyKnock = gentleKnock = bodyKnock = inPhoneAction = inSwap = false;
+        wantPhoneHold = wantPhoneTyping = wantPhoneMerong = wantKnockJolt = wantAnnoyedTap = false;
+        wantGlance = wantSleepy = wantReaction = wantWorking = wantTyping = false;
+        moodDrowsyTarget = 0;
+        activeKnockKind = "";
+        activePhoneStage = "desk";
+      }
 
       S.typingWeight = damp(S.typingWeight, wantTyping ? 1 : 0, wantTyping ? 6.5 : 10.0, dt);
       S.glanceWeight = damp(S.glanceWeight, wantGlance ? 1 : 0, wantGlance ? 5.8 : 5.2, dt);
@@ -262,7 +293,7 @@
       S.reactionWeight = damp(S.reactionWeight, wantReaction ? 1 : 0, 8.0, dt);
       S.workingWeight = damp(S.workingWeight, wantWorking ? 1 : 0, 5.2, dt);
       S.swapWeight = damp(S.swapWeight, inSwap ? 1 : 0, inSwap ? 11.0 : 8.5, dt);
-      const isWorking = S.overrideBeat === "auto" && activity === "working";
+      const isWorking = !suppressChoreography && S.overrideBeat === "auto" && activity === "working";
       if (isWorking && !S.dirWasWorking && !S.dirFresh && !inSwap) S.workingDir = V.variantDir(dirBag.next());
       if (isWorking && !inSwap) S.dirFresh = false;
       S.dirWasWorking = isWorking;
@@ -373,6 +404,7 @@
 
     function setUpdatePathActive(active) {
       active = active === true;
+      if (!active) S.scriptOwnsBase = false;
       if (S.updatePathActive === active) return;
       S.updatePathActive = active;
       if (!active) return;
@@ -533,6 +565,7 @@
 
     function triggerKnock(opts = {}) {
       const nowSec = currentClockSec(opts?.nowMs);
+      const scriptOwned = isScriptBaseOwned();
       while (knockTimestamps.length && nowSec - knockTimestamps[0] > KNOCK_WINDOW_SEC) knockTimestamps.shift();
       const isSleepy = opts?.sleepy ?? (S.overrideBeat === "sleepy" || S.lastActivity === "sleepy");
       if (S.overrideBeat === "sleepy") S.overrideBeat = "auto";
@@ -542,21 +575,27 @@
       if (isSleepy) {
         knockTimestamps.length = 0; S.knockCount = 1; S.sleepyWeight = 0;
         S.lastActivity = "idle";
-        S.knockKind = "wakeup-jolt"; S.knockElapsed = 0;
-        S.knockDuration = sentinelDurations.wakeup_jolt || KNOCK_WAKEUP_DURATION;
+        if (!scriptOwned) {
+          S.knockKind = "wakeup-jolt"; S.knockElapsed = 0;
+          S.knockDuration = sentinelDurations.wakeup_jolt || KNOCK_WAKEUP_DURATION;
+        }
         if (!S.breakoutActive) triggerBreakout("bleed", { reason: "knock-recoil", duration: S.knockDuration });
         return { kind: "wakeup_jolt", count: 1, wokeFromSleepy: true };
       }
       S.knockJoltWeight = 0;
       if (knockTimestamps.length >= KNOCK_ANNOYED_COUNT) {
         knockTimestamps.length = 0;
-        S.knockKind = "annoyed-tap"; S.knockElapsed = 0; S.knockDuration = sentinelDurations.annoyed_tap || KNOCK_ANNOYED_DURATION;
+        if (!scriptOwned) {
+          S.knockKind = "annoyed-tap"; S.knockElapsed = 0; S.knockDuration = sentinelDurations.annoyed_tap || KNOCK_ANNOYED_DURATION;
+        }
         return { kind: "annoyed_tap", count: S.knockCount, wokeFromSleepy: false };
       }
-      S.knockKind = "knock-startle"; S.knockElapsed = 0;
-      S.knockX = Number.isFinite(opts?.dirX) ? clamp(opts.dirX, -1, 1) : undefined;
-      S.knockY = Number.isFinite(opts?.dirY) ? clamp(opts.dirY, -1, 1) : 0;
-      S.knockDuration = sentinelDurations.knock_startle || KNOCK_STARTLE_DURATION;
+      if (!scriptOwned) {
+        S.knockKind = "knock-startle"; S.knockElapsed = 0;
+        S.knockX = Number.isFinite(opts?.dirX) ? clamp(opts.dirX, -1, 1) : undefined;
+        S.knockY = Number.isFinite(opts?.dirY) ? clamp(opts.dirY, -1, 1) : 0;
+        S.knockDuration = sentinelDurations.knock_startle || KNOCK_STARTLE_DURATION;
+      }
       return { kind: "knock_startle", count: S.knockCount, wokeFromSleepy: false };
     }
 
@@ -569,6 +608,7 @@
     }
 
     function triggerGesture(gestureName) {
+      if (isScriptBaseOwned()) return false;
       const g = typeof gestureName === "string" ? gestureName.trim().toLowerCase() : "";
       if (!g) return false;
       if (g === "phone_buzz") { S.phoneFaceDown = false; S.phoneMode = "buzz"; S.phoneAnimElapsed = 0; return true; }
@@ -596,6 +636,7 @@
 
     function triggerBreakout(mode, spec = {}) {
       const norm = mode === "roam" ? "roam" : (mode === "bleed" ? "bleed" : "docked");
+      if (norm !== "docked" && isScriptBaseOwned()) return "docked";
       if (norm === "docked") { abortBreakout(spec?.reason || "docked"); return "docked"; }
       if (norm === "roam") breakout.triggerRoam(spec);
       else breakout.triggerBleed(spec);
@@ -622,6 +663,10 @@
       S.phoneUnreadAgent = unread; S.phoneFaceDown = faceDown; S.phoneLastSnapState = nextState;
       S.phoneSnapHeld = nextState === "phone_active" || nextPosture === "phone";
       S.phoneUnconfirmedElapsed = 0;
+      if (isScriptBaseOwned()) {
+        S.phoneMode = "desk";
+        return getCoLeadState();
+      }
 
       if (S.phoneSnapHeld) {
         if (S.phoneMode !== "pickup" && S.phoneMode !== "typing") { S.phoneMode = "pickup"; S.phoneAnimElapsed = 0; }

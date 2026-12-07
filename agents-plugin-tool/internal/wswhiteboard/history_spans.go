@@ -60,6 +60,7 @@ func retargetTimeline(f timelineFacts, shells []timelineShell, entries []Entry, 
 	}
 	if len(shells) > 0 {
 		last := shells[len(shells)-1]
+		anchors[last.ID] = true
 		for _, e := range entries {
 			if !(last.Seq > 0 && e.Seq == last.Seq || e.ID == last.ID) {
 				continue

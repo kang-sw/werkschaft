@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tier Router Bundle Editor &amp; Global Bundles Matrix — Interactive Mockup</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="mockup-shell">
+    <!-- Top Mockup Controls Bar -->
+    <header class="mockup-bar" aria-label="목업 미리보기 컨트롤">
+      <div class="mockup-bar-brand">
+        <span class="mockup-pill">MOCKUP CONTROLS</span>
+        <span class="mockup-title">Tier Router Bundle Editor &amp; Global Matrix</span>
+      </div>
+
+      <nav class="mockup-states" aria-label="빠른 상태 전환">
+        <button type="button" class="mctrl-btn" data-preset="matrix">매트릭스 기본</button>
+        <button type="button" class="mctrl-btn" data-preset="edit-single">단일 모델 편집: local-qwen-4-a3b</button>
+        <button type="button" class="mctrl-btn" data-preset="edit-multi">티어별 편집: hybrid-local-cloud</button>
+        <button type="button" class="mctrl-btn" data-preset="new-bundle">+ 새 번들</button>
+      </nav>
+
+      <div class="mockup-bar-right">
+        <div class="seg theme-seg" role="group" aria-label="테마 전환">
+          <button type="button" data-theme-btn="dark" aria-pressed="true">Dark</button>
+          <button type="button" data-theme-btn="light" aria-pressed="false">Light</button>
+        </div>
+        <button type="button" class="mctrl-btn ghost" id="btn-reset-fixtures" title="시드 데이터로 초기화">초기화</button>
+      </div>
+    </header>
+
+    <!-- Settings Stage Surface (Production Tier Routing Surface Context) -->
+    <main class="settings-stage" id="settings-stage">
+      <section class="sgroup tr-card" aria-label="티어 라우팅 설정">
+        <!-- Slim Section Header -->
+        <div class="tr-head">
+          <div class="tr-slim-head">
+            <div class="tr-scope-ident">
+              <span class="tr-title">티어 라우팅</span>
+              <code class="skey">agent.tier_routing</code>
+              <span class="scope-target-pill">전역 설정 <code>~/.ws/config.json</code></span>
+            </div>
+            <div class="tr-head-acts">
+              <button type="button" class="btn ghost" id="btn-sim-graph-edit" title="관련 없는 그래프 변경을 시뮬레이션하여 드래프트 격리 검증">
+                그래프 변경 시뮬레이션
+              </button>
+            </div>
+          </div>
+
+          <!-- Unified Destination Harness Legend -->
+          <div class="bar legend-bar" aria-label="하네스 색상 범례">
+            <span class="blbl">대상 하네스</span>
+            <div class="dlegend">
+              <span class="dlg d-claude"><i></i>claude</span>
+              <span class="dlg d-codex"><i></i>codex</span>
+              <span class="dlg d-agy"><i></i>agy</span>
+              <span class="dlg d-werk"><i></i>werk</span>
+              <span class="dlg d-pi-rpc"><i></i>pi-rpc</span>
+              <span class="dlg d-bundle"><i></i>bundle</span>
+              <span class="dlg dash d-caller"><i></i>caller</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Compact Top DAG-Context Preview Strip -->
+        <section class="dag-strip" aria-label="라우팅 그래프 컨텍스트">
+          <div class="dag-strip-hd">
+            <span class="dag-strip-title">라우팅 그래프 컨텍스트</span>
+            <span class="hint">노드에서 연결된 번들 칩을 클릭해도 동일한 번들 편집 모달이 열립니다.</span>
+          </div>
+          <div class="dag-nodes" id="dag-nodes"></div>
+        </section>
+
+        <!-- Bottom Global Bundles Matrix -->
+        <section class="bm-card" data-bundle-matrix="global" aria-label="전역 번들 매트릭스">
+          <div class="bm-hd">
+            <div class="bm-hd-title">
+              <b>전역 번들</b>
+              <span class="bm-count" id="bm-count"></span>
+            </div>
+            <span class="hint">행을 클릭하여 번들을 편집하거나, 호버/끝 액션으로 빠르게 복제할 수 있습니다.</span>
+            <span class="sp"></span>
+            <button type="button" class="btn pri addb" id="btn-new-bundle">+ 새 번들</button>
+          </div>
+          <div class="bm-scroll">
+            <table class="bm-tbl" id="bm-table">
+              <thead>
+                <tr>
+                  <th scope="col">번들</th>
+                  <th scope="col">S</th>
+                  <th scope="col">M</th>
+                  <th scope="col">L</th>
+                  <th scope="col">XL</th>
+                  <th scope="col">참조</th>
+                  <th scope="col">작업</th>
+                </tr>
+              </thead>
+              <tbody id="bm-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Sticky Settings Save Dock -->
+        <div class="dock" id="settings-dock" hidden>
+          <div class="dirty">
+            <span class="pulse" aria-hidden="true"></span>
+            <span class="dinfo">
+              <b>미저장 드래프트</b>
+              <span class="dl" id="dock-summary"></span>
+            </span>
+            <span class="sp"></span>
+            <button type="button" class="btn ghost" id="btn-dock-discard">변경 취소</button>
+            <button type="button" class="btn pri" id="btn-dock-save">저장</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Wide Centered Bundle Editor Modal -->
+    <div class="bm-modal-backdrop" id="bundle-modal-backdrop" hidden>
+      <section
+        class="bm-modal"
+        id="bundle-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bm-modal-title"
+      >
+        <header class="bm-modal-hd">
+          <div class="bm-modal-title-wrap" id="bm-modal-title-wrap"></div>
+          <div class="bm-modal-hd-right">
+            <div class="seg bm-mode-seg" id="bm-mode-seg" role="group" aria-label="번들 모드"></div>
+            <button type="button" class="x bm-modal-close" id="bm-modal-close" aria-label="모달 닫기" title="닫기 (Esc)">×</button>
+          </div>
+        </header>
+
+        <!-- Inline Mode-Switch Confirmation (Multi -> Single when >1 slot configured) -->
+        <div class="bm-inline-confirm" id="bm-mode-confirm" hidden></div>
+
+        <!-- Modal Body -->
+        <div class="bm-modal-body" id="bm-modal-body"></div>
+
+        <!-- Modal Footer -->
+        <footer class="bm-modal-foot" id="bm-modal-foot"></footer>
+      </section>
+    </div>
+
+    <!-- Non-blocking Refs Hover Popover -->
+    <div class="tr-tip" id="refs-tip" hidden role="tooltip"></div>
+
+    <!-- Toast Notification -->
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

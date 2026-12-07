@@ -578,9 +578,11 @@
       else if (S.activeExpression === "focused") headPitchCue = 0.02;
 
       const directedBeat = extra?.playing?.entry?.priority === 62 ? extra.playing.beat : null;
-      const scriptOwnsBase = !!S.mixerState && !directedBeat && S.mixerState.base !== undefined;
-      const scriptOwnsExpr = !!(S.mixerState && !directedBeat && S.mixerState.expression);
-      const scriptOwnsGaze = !!(S.mixerState && !directedBeat && S.mixerState.gaze);
+      const directedOwnsBase = !!(directedBeat && (S.clipRt?.hasDirectedClip
+        ? S.clipRt.hasDirectedClip(directedBeat) : C.clipV2?.hasDirectedClip?.(S.pack, directedBeat)));
+      const scriptOwnsBase = !!S.mixerState && !directedOwnsBase && S.mixerState.base !== undefined;
+      const scriptOwnsExpr = !!(S.mixerState && S.mixerState.expression && directedBeat?.expression === undefined);
+      const scriptOwnsGaze = !!(S.mixerState && S.mixerState.gaze && directedBeat?.gaze === undefined);
       S.scriptOwnsGaze = scriptOwnsGaze;
 
       if (S.coLead) {
@@ -589,7 +591,7 @@
           dt, elapsed: S.elapsed, expression: S.activeExpression, rawPose: S.rawPose, rawGesture: S.rawGesture,
           scenarioId: extra?.playing?.entry?.id || "", beat: extra?.beat || null,
           gazeX: gx, gazeY: gy, headPitchCue, hover: domHover, modalDim: !!extra?.modalDim,
-          sessionInactive: extra?.sessionInactive === true, urgent: !!extra?.urgent, speaking: !!extra?.speaking
+          sessionInactive: extra?.sessionInactive === true, urgent: !!extra?.urgent, speaking: !!extra?.speaking, scriptOwnsBase
         });
         const br = coState?.breakout;
         if (br) S.vp.applyBreakoutTransition(br);

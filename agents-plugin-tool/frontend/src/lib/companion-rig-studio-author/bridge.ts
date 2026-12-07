@@ -127,6 +127,11 @@ export interface StudioBridge {
     recordSavedCalibration?(cal: StudioCalibration): void;
   };
   stage?: {
+    setSpawnContext?(context: { getPack(): unknown; getOwner(): unknown }): void;
+    spawn?(entries: import("../companion-state-machine/types.ts").CompanionSpawn | import("../companion-state-machine/types.ts").CompanionSpawn[], owner?: () => unknown): void;
+    spawnFromMixer?(entry: import("../companion-state-machine/types.ts").CompanionSpawn): void;
+    pop?(spec: { id: string; at?: string; ttlMs?: number; scale?: number }): string | null;
+    clearSpawns?(reason?: string): void;
     getVrmaDuration?(): number;
     seekVrma?(time: number): void;
     setFrameDriver?(fn: ((nowMs: number) => void) | null): void;

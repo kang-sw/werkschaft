@@ -82,7 +82,7 @@ async function checkFloatingInspectors(ctx) {
       }
     });
     const surfaces = ['[data-node=implementer]', '[data-node=review]',
-      '[data-node=lead-explore]', '.term[data-bundle=deep-design]', '.tr-add-group', '.addb'];
+      '[data-node=lead-explore]', '.tr-add-group'];
     async function metrics(selector) {
       return card.evaluate((el, selector) => {
         const r = n => { const b = n.getBoundingClientRect(); return {left:b.left, right:b.right, top:b.top, bottom:b.bottom, width:b.width, height:b.height}; };
@@ -139,7 +139,7 @@ async function checkFloatingInspectors(ctx) {
         }
         await insp.locator('.close').click();
       }
-      console.log('floating: full canvas width and below-anchor alignment for six surfaces at ' + width);
+      console.log('floating: full canvas width and below-anchor alignment for four surfaces at ' + width);
     }
 
     // A real viewport resize leaves only a little room below a tall inspector.
@@ -156,44 +156,36 @@ async function checkFloatingInspectors(ctx) {
     await insp.locator('.close').click();
     await page.setViewportSize({width:1440, height:1800});
 
-    // Nested menus are fixed siblings of the panel at z-index 4000. Pointer
-    // selection and Escape each operate on only one layer.
+    // Bundle editors use the native dialog top layer. Its nested combobox
+    // consumes the first Escape; the second closes only the bundle dialog.
     await openEditor('.addb');
-    await slot('small').getByRole('button', { name: '+ Assign', exact: true }).click();
-    await insp.locator('.tr-bundle-model').fill('sonnet');
-    const menu = frame.locator('.scb-pop:not([hidden])');
+    const dialog = card.locator('dialog.bm-dialog[open]');
+    await dialog.waitFor();
+    const model = dialog.locator('.tr-bundle-model');
+    await dialog.locator('.tr-bundle-harness').selectOption('claude');
+    await model.fill('sonnet');
+    const menu = dialog.locator('.scb-pop:not([hidden])');
     await menu.locator('.scb-opt').first().waitFor();
-    assert.equal(await menu.evaluate(el => getComputedStyle(el).zIndex), '4000');
+    assert.equal(await menu.evaluate(el => el.closest('dialog').matches('.bm-dialog[open]')), true);
     await menu.locator('.scb-opt').first().click();
-    assert.equal(await insp.count(), 1, 'model suggestion keeps bundle popover open');
-    assert.equal(await insp.locator('.tr-bundle-model').inputValue(), 'claude-sonnet-4-6');
-    await insp.locator('.tr-bundle-effort').selectOption('high');
-    assert.equal(await insp.count(), 1, 'effort selection keeps bundle popover open');
-    await insp.locator('.tr-bundle-model').fill('sonnet');
+    assert.equal(await dialog.count(), 1, 'model suggestion keeps bundle dialog open');
+    assert.equal(await model.inputValue(), 'claude-sonnet-4-6');
+    await dialog.locator('.tr-bundle-effort').selectOption('high');
+    assert.equal(await dialog.count(), 1, 'effort selection keeps bundle dialog open');
+    await model.fill('sonnet');
     await menu.waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await menu.count(), 0);
-    assert.equal(await insp.count(), 1, 'first Escape closes only combobox');
+    assert.equal(await dialog.count(), 1, 'first Escape closes only combobox');
     await page.keyboard.press('Escape');
-    assert.equal(await insp.count(), 0, 'second Escape closes popover');
+    assert.equal(await dialog.count(), 0, 'second Escape closes bundle dialog');
     assert.equal(await page.locator('#workflow-settings[open]').count(), 1, 'Escape preserves Settings');
     await openEditor('.tr-add-group');
     await card.locator('.title-line').click();
     assert.equal(await insp.count(), 0, 'outside pointer closes creator');
-    // Re-acquire a horizontally panned bundle anchor after an async preview.
-    // Anchor high: a low one makes the panel flip above.
-    await park('.term[data-bundle=deep-design]');
-    await openEditor('.term[data-bundle=deep-design]');
-    const bundleBefore = await metrics('.term[data-bundle=deep-design]');
-    await insp.locator('.tr-bundle-effort').selectOption('max');
-    await settle(250);
-    const bundleAfter = await metrics('.term[data-bundle=deep-design]');
-    near(bundleAfter.pop.top, bundleAfter.anchor.bottom + 6, 'preview anchor reacquired');
-    near(bundleAfter.canvas.width, bundleBefore.canvas.width, 'preview preserves canvas');
     await card.screenshot({path:shot('inspector-floating-light.png')});
-    console.log('floating: flip, height clamp, nested menus, Escape, outside dismissal and preview anchors');
+    console.log('floating: flip, height clamp, dialog nested menus, Escape and outside dismissal');
 
-    await insp.locator('.close').click();
     // Exercise the production Settings chat dock, including the resulting
     // iframe resize. The fixture mounts the regular messenger without a runner.
     await page.evaluate(() => {
@@ -201,6 +193,7 @@ async function checkFloatingInspectors(ctx) {
       window.WsCompanionMessenger.syncSettings();
     });
     await page.locator('#workflow-settings[data-settings-chat]').waitFor();
+    await park('[data-node=review]');
     const chatBefore = await metrics('[data-node=review]');
     await openEditor('[data-node=review]');
     await settle(100);
@@ -316,7 +309,7 @@ async function checkVisualGraph(ctx) {
         if (width === 780) assert.equal(metrics.scrolls, true);
         await page.mouse.move(0, 0);
         await captureComparison(width === 1440 ? 'live-global-' + mode + '.png' : 'live-global-narrow-780-' + mode + '.png');
-        console.log('visual: ' + width + ' ' + mode + ' ' + metrics.truncated.length + ' / ' + metrics.count + ' truncated names across ' + metrics.levels + ' levels');
+        console.log('visual: ' + width + ' ' + mode + ' ' + metrics.truncated.length + ' / ' + metrics.count + ' truncated names across ' + metrics.levels + ' levels' + (metrics.truncated.length ? ': ' + JSON.stringify(metrics.truncated) : ''));
       }
     }
     await page.setViewportSize({ width: 1440, height: 1800 });
@@ -340,7 +333,7 @@ async function checkVisualGraph(ctx) {
     assert.ok(Math.abs(bounds.tip.left - Math.max(8, Math.min(bounds.node.left + 14, bounds.vw - bounds.tip.width - 8))) <= 1, JSON.stringify(bounds));
     assert.ok(Math.abs(bounds.tip.top - bounds.node.bottom - 6) <= 1, JSON.stringify(bounds));
     assert.equal(bounds.pointer, 'none');
-    await neutral(card.locator('.dock .trace'));
+    await neutral(card.locator('.trace'));
     assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1, 'node hover includes full upstream chain');
     assert.equal(await card.locator('.term[data-id="@lead"].lit').count(), 1, 'node hover includes downstream terminal');
     await page.locator('#workflow-settings').screenshot({ path: shot('live-hover-tip-dark.png') });

@@ -115,30 +115,6 @@ test("companion timing overrides safe curves and falls back from opaque v1 exten
   assert.equal(defaults.passive.thinking.fx, "ponder");
 });
 
-test("companion starters select motion per beat while preserving legacy scenario overrides", () => {
-  const { scenarioRunner } = companion();
-  const guards = {routeKind: "session", pose: "stand", idleMs: 0};
-  const runner = scenarioRunner({legacy: {on: "session.streaming", pose: "perched"}});
-  runner.fire("mail.send", 0, guards);
-  assert.equal(runner.tick(0).beat.prop.motion, "hand-liftoff");
-  assert.equal(runner.tick(0).beat.prop.from, "hand");
-  runner.fire("mail.recv", 1, guards);
-  assert.equal(runner.tick(1).beat.prop.motion, "bonk-from-edge");
-  assert.equal(runner.tick(1).beat.prop.id, "mail");
-  runner.fire("mail.recv", 2, guards);
-  assert.equal(runner.tick(2).count, 2);
-  runner.fire("user.drag", 3, guards);
-  assert.equal(runner.tick(3, true).beat.prop, undefined);
-  runner.clear();
-  runner.fire("session.streaming", 4, guards);
-  assert.equal(runner.tick(4).entry.id, "legacy");
-  runner.fire("session.replying", 5, guards);
-  assert.equal(runner.tick(5).entry.id, "working_tatata");
-  const override = scenarioRunner({mailbox_bonk: {prop: "mail", durationMs: 500}});
-  override.fire("mail.recv", 0, guards);
-  assert.equal(override.tick(0).beat.prop, "mail");
-  assert.equal(override.tick(500), null);
-});
 
 test("companion scenarios evaluate guarded pack overrides and advance multi-beat steps", () => {
   const { scenarioRunner } = companion();

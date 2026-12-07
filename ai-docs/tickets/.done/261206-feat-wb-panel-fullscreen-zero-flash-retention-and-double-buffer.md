@@ -6,6 +6,7 @@ blocked-by: 261206-feat-whiteboard-units-first-tail-projection-and-range-history
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: c3df15b3f2af2fc2
+completed: 2026-12-07
 ---
 
 # Whiteboard Panel Fullscreen: Zero-Flash Retention, Double-Buffered Swap, and Missed Close Paths
@@ -127,6 +128,37 @@ Eliminate visible fullscreen flashes during live whiteboard updates across both 
      - **Existing fullscreen & CSS suites**: pass `board-panel-fullscreen-mermaid.browser.cjs` and `TestCSSClassesDoNotCollideAcrossModules`.
    - Run targeted `go test -race ./internal/wsdashboard ./internal/wswhiteboard` and `GOOS=windows go vet ./internal/wsdashboard/... ./internal/wswhiteboard/...`.
 
+### Result (a1260da9c) - 2026-12-07
+
+Commits: 842e774bf, 53bffc85b, eb9ff8cf3, ac512ac56, a1260da9c.
+
+**What landed**
+- New dashboard fragment `D/dashboard-board-sheetkeep.js` (9,451 B), listed after `dashboard-board-staging.js` and wired into `morphBoard`. It grafts the maximized panel's path into the retained topic section:
+  - (U) Same identity pair: the `details[data-max]` and its iframe are untouched. No removal, reparent, attribute write or load event.
+  - (C) Changed identity: the shell (data-max, open, `--sheet-*` style, width button) is kept and its metadata updated in place. The replacement frame is mounted sandbox-first and staged with `frameNext`/`frameReveal` (load + 2 rAF, 1500 ms bound). Cancellation is monotonic: a newer update discards the pending frame.
+  - `Element.moveBefore` relocates the shell. Without it, the graft applies only when child order already matches.
+- `frameKeep` and the board-render blockers exclude the maximized subtree. Open-idempotence guards in `dashboard.js`, `stream-panels.js` and `stream-navigation.js` stop redundant `open` writes.
+- The diagram modal has a double buffer on both owners:
+  - Broker path (`frontend/src/lib/overlay-presentation.ts` `present().replace`): staged iframe, full bootstrap/srcdoc handshake, `diagram-focused` + 2 rAF promotion, 1500 ms fallback, monotonic cancel, staged teardown on close.
+  - `W/viewer.js` non-broker fallback: same semantics. Superseded source requests are still released (`5ddef8c95`).
+- Review fix (a1260da9c): leaving fullscreen while a (C) frame is staged unpins the staged geometry and lets it promote in the normal layout, instead of cancelling it. The panel and a reopened sheet show the latest admitted document. Cancellation happens only on disconnect or supersession.
+
+**Verification**
+- `go test -race -run 'BoardPanelFullscreen|TestCSSClassesDoNotCollideAcrossModules' ./internal/wsdashboard` (Chromium; WS_PLAYWRIGHT_MODULE set): PASS at a1260da9c, all 5 browser tests + CSS.
+  - Live driver: U zero-mutation, C per-rAF single visible iframe with scrim continuity, 3-version settle to 1 iframe, minimize/Escape mid-stage.
+  - Mermaid driver: broker promotion with version-distinguishing srcdoc, old frame disconnected, in-flight supersession, close mid-stage.
+  - General driver.
+- `npm run --prefix frontend verify`: PASS (2290 pass, 3 skip, 0 fail).
+- `go test -race ./internal/wswhiteboard`: PASS.
+- `GOOS=windows go vet ./internal/wsdashboard/... ./internal/wswhiteboard/...`: PASS.
+- Broad `go test -race -run 'CSS|Asset|Board|Fullscreen|Script|Pinned' ./internal/wsdashboard` at 2808a89bc: 16 browser failures. The same 16 fail identically at base 3b2db3654 in a pooled baseline worktree, so all are pre-existing: BulkHold, ChatSmallUX, HoldHeaderOverviewRail, HoldPill, HoldScroll, ScrollUpdateBoundary, SnapDeck0512, ScrollP1Fixes, SnapDeckFeel (Part 3 idle rAF and 8488≠8508 only; the sheet Part 4 passes), SnapDeckP3, SnapDeckP4, StateFilter, PinnedCardsIgnoreBoardFilter, TopicMaximize, NoteTyping, OverviewTranslucentOverlay.
+
+**Decisions**
+- The modal double buffer lands in the overlay broker as well as `W/viewer.js`. Reason: `viewer.js:102` delegates to `WsOverlayBroker`, so the ticket's cited `viewer.js:101-124` is the fallback only. No protocol, descriptor or wire change (T0).
+- Item 2's "clean teardown if the user closes fullscreen" means no orphan frame: the staged frame finishes promoting into the panel rather than being discarded (review finding).
+- Existing fullscreen drivers were migrated to the C semantics: key-specific settled waits, old iframe disconnected on reveal. The general driver's mention check now follows the unified `.wbsel-chip` → `[data-wbsel-memo]` → `.bpc-pop` flow.
+- Already-oversized harnesses (board-snap-deck-0512/-p3/-p4, overview-translucent-overlay) received only the fragment enumeration entry, or a net-shrinking edit.
+
 ### Phase 2: Missed fullscreen close paths
 
 Depends on Phase 1 (in-place retention and the double-buffered panel and modal swaps). Close the three paths in Background items 4-6 so a maximized panel or diagram modal stays open through live updates and closes only when its target is confirmed gone. Rebase line evidence onto the prerequisite's landed code before editing.
@@ -148,3 +180,50 @@ Depends on Phase 1 (in-place retention and the double-buffered panel and modal s
    - A held target whose confirming fetch fails stays maximized (no close on uncertainty), per Decision (2653).
    - Per Decision (2659), the gap scenarios feed board HTML that places the target row in an empty lazy gap directly, independent of the server projection.
    - Rerun `board-panel-fullscreen-mermaid.browser.cjs`, the Phase 1 scenarios, `TestCSSClassesDoNotCollideAcrossModules`, `go test -race ./internal/wsdashboard ./internal/wswhiteboard`, and `GOOS=windows go vet ./internal/wsdashboard/... ./internal/wswhiteboard/...`.
+
+### Result (2808a89bc) - 2026-12-07
+
+Commits: 9ebbc6d07, 41df63e62, 882d4706e, 2808a89bc.
+
+**What landed**
+- New whiteboard fragment `W/stream-hold.js` (2,855 B). It adds `wbHistory.hold(row, {arrive})`, `release(row)` and `target(id)`, and the fold-guard helper:
+  - `target(id)` is read-only over loadTarget's pending record and resolves `found`, `absent` or `unknown`. Unknown means a fetch failure or an epoch change.
+  - Hooks: `stream.js` `find` skips held rows, `take` dedupes against them, and `hydrateTarget` failure marking. `stream-range.js` `rangeRows` dedupes a held copy before its live-ID filter. `stream-navigation.js` has small collapse/refold hooks.
+- `boardSheetMissing` (H) keeps the old row in the retained `.history-live`, before the first incoming row that followed it, then holds it. This happens only when the incoming section has an empty lazy gap, or a non-lazy copy:
+  - A non-lazy copy dedupes immediately and keeps the same node.
+  - A complete render without the target is confirmed absence, and follow closes.
+  - `arrive` swaps a differing identity through the Phase 1 (C) path.
+- `D/cards-sheet.js` records the confirm id at grow time: pN, the `.wb-entry` eN, or the details id for standalone panels.
+  - follow never calls `maximize(null)` while a hold or lookup is pending, and issues one `loadTarget` + `target` per hold. Absent closes the sheet and removes the held row. Unknown and found keep it.
+  - Exit releases the hold into an ordinary loaded row.
+  - Explicit historical targets get exact-key template materialization.
+- `D/cards-unit.js` scoped decoration follows when the scope contains the maximized details.
+- Fold guard: collapse/refold skip `[data-max]`, `[data-has-panel-max]`, held rows and the live diagram source. The protected exit is consumed, with no retry timer.
+- `WsWhiteboardViewer.diagramSource()` reads the broker result's live `source()` accessor (`overlay-source.ts`) or the fallback `modal.source`. It returns null after close.
+- Pinned-card modal identity `{card: data-card, index}` lives in `overlay-source.ts` and the `viewer.js` fallback. It rebinds through the modal double buffer and closes when the card is gone or shows `.panel-card-empty`.
+
+**Verification**
+- `board-panel-fullscreen-hold.browser.cjs` (20 cases), all with real lazy-gap board HTML (Decision 2659):
+  - current and exact-key historical targets surviving `wb:log`/`wb:panel` with `===` shell/frame, per-rAF scrim continuity, one deduped row and iframe;
+  - found, absent and fetch-failure outcomes; deleted topic; unrelated topic (zero hydration);
+  - release, epoch reset, non-lazy dedupe, changed hydration.
+- `board-panel-fullscreen-identity.browser.cjs` (8 cases): broker and fallback × sheet fold, diagram-source fold, pinned close, pinned unavailable. It uses real board scrolling for viewport exits.
+  - Pinned live update promotes the new document and disconnects the old.
+  - Unrelated update leaves both the sheet and the modal untouched.
+- All 5 `TestBoardPanelFullscreen*` browser tests + `TestCSSClassesDoNotCollideAcrossModules` with -race: PASS at a1260da9c. `TestBoardCenterAnchorBrowser` -race: PASS.
+- `go test -race ./internal/wswhiteboard`: PASS (335 s).
+- `npm run --prefix frontend verify`: PASS.
+- `GOOS=windows go vet` for both packages: PASS.
+- Broad dashboard suite: only the 16 base-identical pre-existing failures listed in the Phase 1 Result.
+
+**Decisions**
+- `stream-hold.js` is assembled before `stream-panels.js`, not after, because `stream-panels.js` closes the shared history closure. Every assembler, including partial harnesses, uses the canonical order.
+- A hold is created only when there is something to confirm: an empty lazy gap, or a non-lazy copy. A complete server render is authoritative, and the board, `target=` and range responses are all themed server-side (`pageview.go` ThemedBoard, `topic_history_route.go`), so the identity comparison needs no theme normalization.
+- The confirming lookup is triggered by scoped decoration (`cards-unit.js`), not `WsCards.settle`. This corrects the plan's assumption.
+- The unavailable-card scenario reproduces `showUnavailable`'s exact output. The `panelcard.js` card-retention policy (mounted cards keep content on a source miss) is unchanged.
+- The `board-snap-deck-0512` harness now uses the canonical asset-source reader plus an `onSessionReset` no-op stub. Those call sites pre-exist at base, and the file shrank (66,205 → 66,171 B).
+
+
+## Resolution (2026-12-07)
+
+Both phases landed: zero-flash fullscreen retention/double buffer (board + broker/fallback diagram modal) and held-row confirmed-absence close, fold guard, pinned-card modal identity.

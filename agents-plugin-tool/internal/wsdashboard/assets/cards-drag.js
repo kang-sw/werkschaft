@@ -28,7 +28,7 @@
         if (topic) u.bar = topicAt(u.el);
       }
     }
-    galSet(g, u);
+    galSet(g, u, !!to.pin);
   }
   // galDrop docks u where a drag let it go on the gallery: to.gal "dock" on
   // a new page, "append" below what the page at to.pos holds, "place" at
@@ -46,12 +46,12 @@
     if (!isCard(u.el)) u.at = 0;
     if (to.gal === "home") {
       if (isCard(u.el) && u.k && u.k.unpinCloses) { u.close(); show(-1, 0); return; }
-      galSet(G.activate(G.undock(gal, ref), -1, true), u);
+      galSet(G.activate(G.undock(gal, ref), -1, true), u, true);
     } else if (to.gal === "unpin") {
       if (isCard(u.el) && u.k && u.k.unpinCloses) { u.close(); return; }
       galSet(G.undock(gal, ref), u);
-    } else if (to.gal === "place") galSet(G.place(gal, ref, to.target, to.zone), u);
-    else galSet(to.gal === "append" ? G.append(gal, ref, to.pos) : G.dock(gal, ref), u);
+    } else if (to.gal === "place") galSet(G.place(gal, ref, to.target, to.zone), u, true);
+    else galSet(to.gal === "append" ? G.append(gal, ref, to.pos) : G.dock(gal, ref), u, true);
   }
 
   // A page dot carries its tree through every body and cross-zone drop.
@@ -71,7 +71,7 @@
       to.gal === "append" ? G.appendTree(gal, root, to.pos) : G.dockTree(gal, root);
     if (next === gal) return;
     units.forEach(function (u) { delete u.rank; if (!isCard(u.el)) u.at = 0; });
-    galSet(next, units);
+    galSet(next, units, true);
   }
   function globalDotPress(e, dot, id) {
     var panel = globalById(id), mounted = globalMounts[id], el = globalPageEls[id];
@@ -338,7 +338,7 @@
       if (to.refuse) cvGuard(G.CV_MAIN);
       else if (to.gal === "movePage") {
         var id = d.pageDrag.pageId, g = G.movePage(gal, G.pageIndex(gal, id), to.to);
-        galSet(G.activate(g, G.pageIndex(g, id), !!(lay && lay.narrow), globalCount()), null);
+        galSet(G.activate(g, G.pageIndex(g, id), !!(lay && lay.narrow), globalCount()), null, true);
       }
       else if (to.gal === "moveGlobal") reorderGlobalPanels(globalIndex(d.pageDrag.pageId), to.to);
       else if (to.convo === "move") cvMoveTo(d.tab, to.idx);

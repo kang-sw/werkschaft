@@ -6,7 +6,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { runSafetyScenarios } = require('./gallery-global-panels-safety.browser.cjs');
 const [base, lanBase, webBase, projectDir] = process.argv.slice(2);
 const capturesDir = process.env.WS_GALLERY_GLOBAL_CAPTURES || '';
-const GLOBAL_KEY = 'ws.dashboard.bgal.global';
+const { runSelectionScenarios } = require('./gallery-global-cursor.browser.cjs');
 const STORE_PREFIX = 'ws.dashboard.cards.';
 const TID = 'term-gal-global-1';
 const BASELINE = /favicon|\/tracker\/stores|\/tickets\/graph|\/api\/voice\/capabilities|frame-ancestors.*\[::1\]/;
@@ -157,70 +157,8 @@ async function capture(tab, name) {
       passed.push('1. 3-section rail DOM ordering (wide, empty global drop slot, narrow)');
       await ctx.close();
     }
-    {
-      let gpId = '';
-      {
-        const prep = await newCtx(browser);
-        const { page } = await openShell(prep, base, 'livesession');
-        await clearDaemonState(page);
-        gpId = (await apiPost(page, { action: 'add', kind: 'scratchpad', title: 'PrecPanel', data: { text: 'prec' } })).body.panel.id;
-        await prep.close();
-      }
-      const emptyStore = { cards: [], topics: [], gallery: { v: 1, active: null, pages: [], rev: 1 } };
-      const topicStore = topic => ({ cards: [], topics: [{ n: topic, p: 1, a: 0, b: 0 }], gallery: { v: 1, active: 'p1', pages: [{ id: 'p1', root: { topic } }], rev: 1 } });
-      {
-        const ctx = await newCtx(browser);
-        await seedStorage(ctx, { [GLOBAL_KEY]: gpId, [STORE_PREFIX + 'livesession']: emptyStore });
-        const { page, errors } = await openShell(ctx, base, 'livesession');
-        await waitCount(page.locator(`.gal-global-page[data-global="${gpId}"][data-active]`), 1, '2a wide cold mount restores global');
-        assert.equal(await page.locator(`.gal-dot.global[data-global="${gpId}"].active`).count(), 1);
-        assert.deepEqual(errors, [], '2a zero errors');
-        await ctx.close();
-      }
-      {
-        const ctx = await newCtx(browser);
-        await seedStorage(ctx, { [GLOBAL_KEY]: gpId, [STORE_PREFIX + 'livesession']: topicStore('alpha') });
-        const { page, errors } = await openShell(ctx, base, 'livesession');
-        await waitCount(gDot(page, gpId), 1, '2b global loaded');
-        assert.equal(await page.locator('#bgal').getAttribute('data-pos'), '0', '2b session page p1 wins');
-        assert.equal(await page.locator(`.gal-global-page[data-global="${gpId}"][data-active]`).count(), 0);
-        await gDot(page, gpId).click();
-        await waitCount(page.locator(`.gal-global-page[data-global="${gpId}"][data-active]`), 1, '2b click switches to global');
-        assert.equal(await page.evaluate(k => localStorage.getItem(k), GLOBAL_KEY), gpId);
-        await sDots(page).first().click();
-        await waitPos(page, 0, '2b click switches back to session');
-        assert.equal(await page.evaluate(k => localStorage.getItem(k), GLOBAL_KEY), null);
-        assert.deepEqual(errors, [], '2b zero errors');
-        await ctx.close();
-      }
-      {
-        const ctx = await newCtx(browser, 960, 800);
-        await seedStorage(ctx, { [GLOBAL_KEY]: gpId, [STORE_PREFIX + 'livesession']: emptyStore });
-        const { page, errors } = await openShell(ctx, base, 'livesession');
-        await waitCount(mirror(page, `.gal-dot.global[data-global="${gpId}"]`), 1, '2c global loaded in the one-column strip');
-        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#bgal > .gal-rail')).display), 'none', '2c one column hides the rail');
-        assert.equal(await page.locator('#bgal').getAttribute('data-pos'), '-1', '2c narrow opens on Home');
-        assert.equal(await page.locator('#bgal .gal-dot.main.active').count(), 1);
-        assert.deepEqual(errors, [], '2c zero errors');
-        await ctx.close();
-      }
-      {
-        const ctx = await newCtx(browser);
-        await seedStorage(ctx, { [STORE_PREFIX + 'livepeer']: topicStore('Plan') });
-        const { tab, page, errors } = await openShell(ctx, base, 'livesession');
-        await waitCount(gDot(page, gpId), 1, '2d global loaded');
-        await gDot(page, gpId).click();
-        await waitCount(page.locator(`.gal-global-page[data-global="${gpId}"][data-active]`), 1, '2d global active');
-        await page.evaluate(() => { window.__warmMarker = 'keep'; });
-        await swapToSession(tab, page, 'livepeer');
-        assert.equal(await page.evaluate(() => window.__warmMarker), 'keep', '2d warm swap kept document');
-        await waitCount(page.locator(`.gal-global-page[data-global="${gpId}"][data-active]`), 1, '2d global stays active across warm swap');
-        assert.equal(await sDots(page).count(), 1, '2d livepeer retains own session page');
-        assert.deepEqual(errors, [], '2d zero errors');
-        await ctx.close();
-      }
-      passed.push('2. Session<->Global switching & (2276) active-page precedence (wide/narrow/warm-swap)');
-    }
+    await runSelectionScenarios(browser, { base, newCtx, openShell, clearDaemonState, apiPost, seedStorage, waitCount, gDot, sDots, waitPos, mirror, swapToSession });
+    passed.push('2. Cursor migration and session/global switching (wide/narrow/warm)');
     let webId = '', expId = '', prevId = '', spId = '';
     {
       const ctx = await newCtx(browser);

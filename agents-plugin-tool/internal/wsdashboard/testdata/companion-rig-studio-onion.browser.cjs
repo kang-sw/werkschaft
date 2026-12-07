@@ -33,6 +33,9 @@ const [base, pack] = process.argv.slice(2);
   try {
     await page.goto(base + '/companion/studio?pack=' + pack);
     await ready();
+    // PiP calibration translates the avatar after its alpha probe. Wait for that
+    // world-space change before comparing the exact gaze/pose across onion sampling.
+    await page.waitForFunction(() => window.WsRigStudio.getStageDebug().calibration.framesPending === 0);
     assert.equal(await page.locator('#btnOnion').getAttribute('aria-pressed'), 'false');
     assert.equal((await ghosts()).count, 0);
     await page.evaluate(async () => {

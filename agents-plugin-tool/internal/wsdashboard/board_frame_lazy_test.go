@@ -103,6 +103,7 @@ El.prototype = {
 };
 function walk(root, out) { root.childNodes.forEach(function (c) { out.push(c); walk(c, out); }); return out; }
 var SEL = {
+  "details.entry-panel[data-max]": function (n) { return n.tagName === "DETAILS" && n.classList.contains("entry-panel") && n.hasAttribute("data-max"); },
   ".tophead": function (n) { return n.classList.contains("tophead"); },
   ":scope > .tophead": function (n) { return n.classList.contains("tophead"); },
   "div.doc-frame[data-srcdoc]": function (n) { return n.tagName === "DIV" && n.classList.contains("doc-frame") && n.hasAttribute("data-srcdoc"); },

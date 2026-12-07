@@ -35,9 +35,16 @@
     var scale = deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1;
     return Math.max(-320, Math.min(320, dy * scale));
   }
+  // A discrete mouse-wheel notch (line/page deltaMode, or >= WHEEL_MOUSE_PX in pixel mode)
+  // steps one ZOOM_STEPS notch like the toolbar +/- ladder; a smooth trackpad pinch
+  // (< WHEEL_MOUSE_PX in pixel mode) stays continuous. Mirrors gallery.js RAIL_WHEEL_MOUSE_PX.
+  var WHEEL_MOUSE_PX = 48;
   function wheelZoomValue(cur, deltaY, deltaMode) {
     var n = Number(cur);
     var base = isFinite(n) && n > 0 ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, n)) : 1;
+    var rawDy = Number(deltaY);
+    if (!isFinite(rawDy) || !rawDy) return base;
+    if (deltaMode !== 0 || Math.abs(rawDy) >= WHEEL_MOUSE_PX) return stepZoomValue(base, rawDy < 0 ? 1 : -1);
     var dy = wheelDeltaPx(deltaY, deltaMode);
     if (!dy) return base;
     return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, base * Math.exp(-dy * 0.008)));
@@ -149,6 +156,7 @@
     syncWrapAndChrome(wrap, getMockupZoom(key));
   }
   function applyMockupZoom(key, z) {
+    viewZoomKeys.add(key);
     if (z === 1) zoomByKey.delete(key); else zoomByKey.set(key, z);
     var seen = [];
     function checkWrap(w) {

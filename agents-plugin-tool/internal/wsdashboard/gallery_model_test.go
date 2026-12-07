@@ -21,6 +21,7 @@ func TestGalleryModel(t *testing.T) {
 	}
 	out, err := exec.Command(node, "--test",
 		"testdata/gallery-state.test.cjs",
+		"testdata/gallery-cursor.test.cjs",
 		"testdata/gallery-convo.test.cjs",
 		"testdata/gallery-tree.test.cjs",
 		"testdata/gallery-wheel.test.cjs",

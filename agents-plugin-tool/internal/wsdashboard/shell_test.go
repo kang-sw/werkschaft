@@ -208,9 +208,12 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 	// smartphone/embodiment snapshot (event "companion-phone", commit
 	// b326952ee), the initial Companion Brain state/activity snapshot (event
 	// "companion-brain-state", one per stream), and the initial Companion Brain
-	// unread count (event "companion-brain-unread", one per stream); any other
+	// unread count (event "companion-brain-unread", one per stream), and the
+	// alarm-history revision the shell's topbar bell loads from (event
+	// "alert-history", one per stream, ticket
+	// 261206-feat-topbar-alarm-history-and-durable-alert-store); any other
 	// non-rail event is a leak.
-	sawRail, focusTokens, brainState, brainUnread := false, 0, 0, 0
+	sawRail, focusTokens, brainState, brainUnread, historyRevs := false, 0, 0, 0, 0
 	for _, ev := range first {
 		switch ev.Name {
 		case regionRail:
@@ -223,12 +226,17 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 			brainState++
 		case "event:" + companionBrainUnreadEvent:
 			brainUnread++
+		case "event:alert-history":
+			historyRevs++
 		default:
 			t.Errorf("the rail stream sent %s", ev.Name)
 		}
 	}
 	if !sawRail {
 		t.Error("the rail stream sent no rail region")
+	}
+	if historyRevs != 1 {
+		t.Errorf("the rail stream sent %d alert-history revisions, want 1", historyRevs)
 	}
 	if focusTokens != 1 {
 		t.Errorf("the rail stream sent %d companion focus tokens, want 1", focusTokens)
@@ -270,6 +278,10 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 // order, and the backdrop alpha.
 const shellJSCases = `
 var S = window.WsShell, O = "http://h:1";
+check("rail drop booleans", !!S.message({ wsShell: "rail-drop-drag", active: true, native: false }), true);
+[{}, {active:true}, {native:false}, {active:1,native:false}, {active:true,native:"false"}].forEach(function (fields) {
+  check("rail drop rejects invalid fields", S.message(Object.assign({wsShell:"rail-drop-drag"},fields)), null);
+});
 function U(s) { return new URL(s, O); }
 check("a known kind with its fields", !!S.message({ wsShell: "head", html: "<b>", qs: "", pad: 0, top: 50 }), true);
 check("a nullable field takes null", !!S.message({ wsShell: "head", html: null, qs: "", pad: 0, top: 50 }), true);

@@ -282,3 +282,26 @@ test("changed input invalidates an otherwise identical bake and signal state sur
   await e.setShaderPack(reload(a, { "a.glsl": a.text["a.glsl"]! + "\n// producer changed" }));
   r.reset(); e.render(f); assert.equal(count(r, "drawArrays"), 3); e.dispose();
 });
+
+
+test("overflow quarantines only the offending pass before compilation", async () => {
+  for (const maxTextureImageUnits of [16, 20, 12, 0, NaN]) {
+    const r = recordingGL({ maxTextureImageUnits }), engine = createShaderPackEngine(r.gl, { slot: "gallery" });
+    const slots = Number.isFinite(maxTextureImageUnits) && maxTextureImageUnits > 0 ? Math.max(0, maxTextureImageUnits - 11) : 5;
+    const inputs = Object.fromEntries(Array.from({ length: slots + 1 }, (_, i) => ["uInput" + i, "target:scene"]));
+    const validInputs = Object.fromEntries(Array.from({ length: Math.min(2, slots) }, (_, i) => ["uValid" + i, "target:scene"]));
+    const source = pack({ targets: { scene: { size: [2, 2] } }, passes: [
+      { id: "overflow", type: "buffer", target: "scene", frag: "bad.glsl", inputs },
+      { id: "valid", type: "composite", frag: "out.glsl", inputs: validInputs },
+    ] }, { "bad.glsl": "#include <missing.glsl>" });
+    assert.equal((await engine.setShaderPack(source)).ok, true);
+    assert.equal(engine.stats().quarantined, false);
+    assert.equal(engine.stats().issues.length, 1);
+    assert.equal(engine.stats().issues[0]!.pass, "overflow");
+    r.reset(); engine.render(hostFrame());
+    assert.equal(engine.stats().drawCalls, 1);
+    assert.equal(r.calls.filter(c => c.name === "drawArrays").length, 1);
+    assert.ok(!r.calls.some(c => c.name === "activeTexture" && Number(c.args[0]) >= r.gl.TEXTURE0 + (maxTextureImageUnits > 0 ? maxTextureImageUnits : 16)));
+    engine.dispose();
+  }
+});

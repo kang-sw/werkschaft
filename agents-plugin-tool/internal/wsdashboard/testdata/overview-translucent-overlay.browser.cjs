@@ -97,6 +97,7 @@ function buildBootstrapScript(topicCount = 24) {
     readAssetSource('wsdashboard', 'dashboard-board-mount.js'),
     readAssetSource('wsdashboard', 'dashboard-board-export.js'),
     readAssetSource('wsdashboard', 'dashboard-board-staging.js'),
+    readAssetSource('wsdashboard', 'dashboard-board-sheetkeep.js'),
   ].join('\n');
 
   const resetJs = readAssetSource('wsdashboard', 'dashboard-session-reset.js');

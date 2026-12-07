@@ -17,8 +17,51 @@
   function viewerClosed() { d.dispatchEvent(new Event("wbviewerclose")); }
 
   function diagramPost(modal, message) {
-    message.docKey = modal.key;
+    message.docKey = modal.liveKey || modal.key;
     modal.frame.contentWindow.postMessage(message, "*");
+  }
+  function discardDiagramStage(modal) {
+    var pending = modal.pending;
+    if (!pending) return;
+    modal.pending = null;
+    clearTimeout(pending.timer);
+    pending.frame.remove();
+  }
+  function stageDiagram(modal, source) {
+    discardDiagramStage(modal);
+    var frame = d.createElement("iframe");
+    frame.className = "wsv-fullscreen-frame";
+    frame.title = modal.frame.title;
+    frame.setAttribute("data-wsv-staged", "");
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.setAttribute("sandbox", source.getAttribute("sandbox"));
+    frame.setAttribute("srcdoc", source.getAttribute("srcdoc"));
+    var pending = { frame: frame, key: modal.key, initialized: false };
+    modal.pending = pending;
+    pending.init = function () {
+      if (diagramModal !== modal || modal.pending !== pending || pending.initialized) return;
+      pending.initialized = true;
+      frame.contentWindow.postMessage({ wbDoc: "diagram-init", docKey: pending.key,
+        snapshot: modal.snapshot, theme: diagramTheme() }, "*");
+    };
+    pending.swap = function () {
+      if (diagramModal !== modal || modal.pending !== pending) return;
+      clearTimeout(pending.timer);
+      var old = modal.frame;
+      modal.frame = frame;
+      modal.liveKey = pending.key;
+      modal.initialized = pending.initialized;
+      modal.pending = null;
+      frame.removeAttribute("data-wsv-staged");
+      frame.removeAttribute("aria-hidden");
+      frame.removeAttribute("tabindex");
+      old.remove();
+      diagramPost(modal, { wbDoc: "theme", theme: diagramTheme() });
+    };
+    frame.addEventListener("load", pending.init);
+    pending.timer = setTimeout(pending.swap, 1500);
+    modal.sheet.appendChild(frame);
   }
   function diagramTheme() { return d.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark"; }
   function initDiagram(modal) {
@@ -41,6 +84,7 @@
     var modal = diagramModal;
     if (!modal) return;
     diagramModal = null;
+    discardDiagramStage(modal);
     modal.themeObserver.disconnect();
     modal.sourceObserver.disconnect();
     modal.overlay.remove();
@@ -69,6 +113,8 @@
         !Number.isInteger(message.requestId) || !source.hasAttribute("srcdoc") || !source.hasAttribute("sandbox")) return;
     var panel = source.closest("details.entry-panel"), entry = source.closest("[data-panel]"), topic = source.closest("section.topic");
     var identity = panel && entry && topic ? { topic: topic.getAttribute("data-topic"), panel: entry.getAttribute("data-panel"), history: panel.getAttribute("data-key").endsWith(":history") ? panel.getAttribute("data-key") : null, index: Array.prototype.indexOf.call(panel.querySelectorAll("iframe.doc-frame"), source) } : null;
+    var cardBody = source.closest('.bcard[data-kind="panel"] .doc-body.panel-card-doc');
+    if (cardBody) identity = { card: cardBody.closest('.bcard').getAttribute('data-card'), index: Array.prototype.indexOf.call(cardBody.querySelectorAll('iframe.doc-frame'), source) };
     var key = source.getAttribute("data-doc-key");
     if (!key || message.docKey !== key) return;
     // Ack before constructing/loading the fresh frame: its render can take much
@@ -97,7 +143,7 @@
     frame.setAttribute("sandbox", source.getAttribute("sandbox"));
     frame.setAttribute("srcdoc", source.getAttribute("srcdoc"));
     sheet.appendChild(frame);
-    var modal = { overlay: overlay, sheet: sheet, widthBtn: widthBtn, extended: false, frame: frame, source: source, key: key,
+    var modal = { overlay: overlay, sheet: sheet, widthBtn: widthBtn, extended: false, frame: frame, source: source, key: key, liveKey: key,
       requestId: message.requestId, snapshot: snapshot, initialized: false, inert: [],
       bodyOverflow: d.body.style.overflow, rootOverflow: d.documentElement.style.overflow };
     modal.themeObserver = new MutationObserver(function () {
@@ -109,9 +155,15 @@
     // unrelated updates and synchronous DOM moves within this document.
     modal.sourceObserver = new MutationObserver(function () {
       var currentPanel = modal.source.closest("details.entry-panel");
-      if (modal.source.isConnected && (!identity || identity.history || currentPanel && !currentPanel.getAttribute("data-key").endsWith(":history"))) return;
+      if (modal.source.isConnected && (!identity || identity.card || identity.history || currentPanel && !currentPanel.getAttribute("data-key").endsWith(":history"))) return;
       var replacement = null;
-      if (identity) Array.prototype.some.call(d.querySelectorAll("section.topic"), function (sec) {
+      if (identity && identity.card) {
+        var card = Array.prototype.find.call(d.querySelectorAll('.bcard[data-kind="panel"]'), function (c) { return c.getAttribute('data-card') === identity.card; });
+        if (!card || card.querySelector('.panel-card-empty')) { closeDiagram(false); return; }
+        replacement = card.querySelectorAll('.doc-body.panel-card-doc iframe.doc-frame')[identity.index];
+        // Body mounting may finish in a later mutation delivery.
+        if (!replacement) return;
+      } else if (identity) Array.prototype.some.call(d.querySelectorAll("section.topic"), function (sec) {
         if (sec.getAttribute("data-topic") !== identity.topic) return false;
         return Array.prototype.some.call(sec.querySelectorAll("details.entry-panel"), function (p) {
           var e = p.closest("[data-panel]"), k = p.getAttribute("data-key");
@@ -129,8 +181,7 @@
       modal.requestId = null;
       modal.source = replacement;
       modal.key = replacement.getAttribute("data-doc-key");
-      modal.initialized = false;
-      modal.frame.setAttribute("srcdoc", replacement.getAttribute("srcdoc"));
+      stageDiagram(modal, replacement);
     });
     modal.sourceObserver.observe(d.body, { childList: true, subtree: true });
     diagramModal = modal;
@@ -434,6 +485,10 @@
     if (remoteDiagram) { var handle = remoteDiagram.handle; remoteDiagram = null; handle.close(); }
     if (remotePreview) { var preview = remotePreview; remotePreview = null; preview.close(); }
   }
+  function diagramSource() {
+    if (diagramModal) return diagramModal.source;
+    return remoteDiagram ? remoteDiagram.handle.source() : null;
+  }
   function requestSvg(spec) {
     if (!window.WsOverlayBroker) { open(spec); return; }
     remotePreview = window.WsOverlayBroker.request({ kind: "svg", svg: spec.svg }, {
@@ -441,7 +496,7 @@
       fallback: function () { open(spec); }
     });
   }
-  window.WsWhiteboardViewer = { open: requestImage, local: function (spec) { open(spec); return true; }, reset: function () { resetBroker(); closeDiagram(false); close(false); }, close: function () { closeDiagram(); close(); } };
+  window.WsWhiteboardViewer = { open: requestImage, local: function (spec) { open(spec); return true; }, diagramSource: diagramSource, reset: function () { resetBroker(); closeDiagram(false); close(false); }, close: function () { closeDiagram(); close(); } };
   if (typeof onSessionReset === "function") onSessionReset(window.WsWhiteboardViewer.reset);
 
   var IMG = ".md img, .doc-body img, .thumbs img, .bub img, .icapsule-pop-img";
@@ -488,8 +543,18 @@
     if (m.wsImageViewer === "ack" && e.origin === location.origin && e.source === window.parent && pendingImage && m.requestId === pendingImage.id) {
       clearTimeout(pendingImage.timer); pendingImage = null; return;
     }
+    var pending = diagramModal && diagramModal.pending;
+    if (pending && e.source === pending.frame.contentWindow) {
+      if (m.docKey !== pending.key) return;
+      if (m.wbDoc === "diagram-ready") pending.init();
+      else if (m.wbDoc === "diagram-focused") requestAnimationFrame(function () {
+        requestAnimationFrame(pending.swap);
+      });
+      else if (m.wbDoc === "diagram-close") closeDiagram(false);
+      return;
+    }
     if (diagramModal && e.source === diagramModal.frame.contentWindow) {
-      if (m.docKey !== diagramModal.key) return;
+      if (m.docKey !== diagramModal.liveKey) return;
       if (m.wbDoc === "diagram-ready") initDiagram(diagramModal);
       else if (m.wbDoc === "diagram-close") closeDiagram();
       return;

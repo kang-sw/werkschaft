@@ -1,9 +1,10 @@
-import type { SkyQualityProfileId, SkyQualityProfile, SkyLayerName, ResolvedSkyProfile } from './sky-profile.ts';
+import type { SkyTier, SkyQualityProfileId, SkyQualityProfile, SkyLayerName, ResolvedSkyProfile } from './sky-profile.ts';
 import type { SkyLayer } from './sky-shaders-contract.ts';
 import type { WeatherStatePayload, SkyPalette, Vec3, RgbTuple } from './types.ts';
 import type { seedOffsetsFor, archetypeTraits } from './sky-presets.ts';
 export interface SkyOptions extends Omit<WeatherStatePayload, 'seed'> {
   seed?: number | string;
+  tier?: SkyTier;
   profile?: SkyQualityProfileId | Partial<SkyQualityProfile>;
   enabledLayers?: readonly SkyLayerName[];
   preset?: string;
@@ -79,15 +80,20 @@ export interface SkyUnit {
   h:number;
   cols:number;
   rows:number;
-  tiles:number;
+  totalTiles:number;
+  texelRad:number;
   A:SkyTarget;
   B:SkyTarget;
   S:SkyTarget;
-  D:SkyTarget;
   fade:number;
   fadeDur:number;
-  stage:{snap:SkySnapshot;q:number[];done:number;burst:boolean} | null;
+  stage:{snap:SkySnapshot;q:number[];done:number;burst:boolean;lead:number} | null;
   snap:SkySnapshot | null;
+  pendingPromote:boolean;
+  pendingBurst:boolean;
+  burstFade:boolean;
+  pendingFadeDur:number;
+  pendingSnap:SkySnapshot | null;
 }
 
 export interface SkyResources {
@@ -108,7 +114,6 @@ export interface SkyResources {
   puff:SkyProgram;
   cirrus:SkyProgram;
   shadow:SkyProgram;
-  mix:SkyProgram;
   backdrop:SkyProgram;
   debug:SkyProgram;
   precip:SkyProgram;

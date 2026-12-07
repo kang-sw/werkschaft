@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/gofrs/flock"
+	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"github.com/kang-sw/devenv/internal/wscatalog"
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wsconvidx"
@@ -421,6 +422,9 @@ type Daemon struct {
 	localAlertSink  *LocalDashboardSink
 	alarmDisarmer   atomic.Pointer[AlarmDisarmer]
 	userAlarms      atomic.Pointer[UserAlarmService]
+	alertHistory    atomic.Pointer[wsalerthistory.Store]
+	alertHistoryHub alertHistoryHub
+	alertDismissals pendingAlertDismissals
 	// convIdx is the daemon's held Type 4 SQLite FTS5 conversation index
 	// (conv_host.go), opened under dashboard.lock and closed before unlock.
 	convIdx                 *wsconvidx.Store

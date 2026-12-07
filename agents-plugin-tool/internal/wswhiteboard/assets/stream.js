@@ -21,7 +21,7 @@
   function find(root, id) {
     if (!valid(id)) return null;
     var node = root.querySelector('[id="' + id + '"]');
-    if (!node) return null;
+    if (!node || node.closest('[data-wb-held]')) return null;
     if (id[0] === 'e') return node.matches('.wb-entry[data-entry="' + id + '"]') ? node : null;
     if (id[0] === 'p') return node.matches('.entry-panel') && node.closest('.wb-entry[data-panel="' + id + '"]') ? node : null;
     return node.closest('.topic') || root.nodeType === 11 ? node : null;
@@ -67,6 +67,12 @@
   function take(gap, direction) {
     if (!gap) return null;
     var list = payload(gap).children, row = direction === 'up' ? list[list.length - 1] : list[0];
+    while (row) {
+      var held = heldCopy(row, gap.closest('.wb-history'));
+      if (!held) break;
+      arriveRow(row, held);
+      row = direction === 'up' ? list[list.length - 1] : list[0];
+    }
     if (!row) return null;
     gap.parentElement.insertBefore(row, direction === 'up' ? gap.nextElementSibling : gap);
     return row;
@@ -95,10 +101,12 @@
   // Hydration promises and visibility observers only enqueue work. Geometry
   // resumes in a later frame, sharing the round across all revealed histories.
   // Action promises settle on reset too, so a navigation waiter cannot hang.
-  function resume(h, action) {
+  function resume(h, action, force) {
+    if (h && h.isConnected === false) releasePending(h);
     var result;
     if (action) result = new Promise(function (resolve, reject) { resumeActions.push({ h: h, run: action, resolve: resolve, reject: reject }); });
     else if (h) resumeHistories.add(h);
+    if (force && action) { forceResume(h, action); return result; }
     if (resumeFrame || pagePaused()) return result;
     resumeFrame = true;
     resumeEpoch = historyEpoch;
@@ -107,12 +115,19 @@
       if (epoch !== historyEpoch) return;
       resumeRafId = 0;
       resumeFrame = false;
-      if (pagePaused()) return;
-      var list = Array.from(resumeHistories).filter(function (h) { return h.isConnected !== false; });
+      if (pagePaused()) {
+        if (resumeActions.some(function (item) { return item.force; })) forceResume();
+        return;
+      }
+      var list = Array.from(resumeHistories).filter(function (h) {
+        if (h.isConnected !== false) return true;
+        releasePending(h); return false;
+      });
       var actions = resumeActions.splice(0);
       resumeHistories.clear();
       actions.forEach(function (item) {
-        try { item.resolve(item.h.isConnected === false ? null : item.run()); }
+        if (item.h.isConnected === false) releasePending(item.h);
+        try { item.resolve(!item.force && item.h.isConnected === false ? null : item.run()); }
         catch (e) { item.reject(e); }
       });
       initialOps = [];
@@ -137,13 +152,17 @@
     progressBatch([{ h: h, op: op }]);
   }
   function progressBatch(items) {
-    items = (items || []).filter(function (item) { return item && item.h && item.op && !item.op.busy && !item.op.done && item.h.isConnected !== false; });
+    items = (items || []).filter(function (item) {
+      if (!item || !item.h || !item.op) return false;
+      if (item.h.isConnected === false) { releasePending(item.h); return false; }
+      return !item.op.busy && !item.op.done;
+    });
     if (!items.length) return;
     var needsSnap = items.some(function (item) { return !item.op.loaded; });
     var snap = needsSnap && kit.snapshot ? kit.snapshot() : null;
     var runnable = [];
     items.forEach(function (item) {
-      if (!item.op.loaded && !topicVisible(item.h, snap)) {
+      if (!item.op.explicit && !item.op.loaded && !topicVisible(item.h, snap)) {
         item.h._wbHistoryPending = item.h._wbHistoryPending.filter(function (p) { return p !== item.op; });
         item.h._wbHistoryFilling = true;
         fillLater(item.h);
@@ -180,7 +199,12 @@
           item.pending = pending;
         });
         // One read phase for the entire revealed batch: at most one layout per round.
-        active.forEach(function (item) { item.heights = item.rows.map(readyHeight); });
+        active.forEach(function (item) {
+          item.heights = item.rows.map(function (row) {
+            var height = readyHeight(row);
+            return height === null && item.op.explicit ? row.getBoundingClientRect().height || 0 : height;
+          });
+        });
         active = active.filter(function (item) {
           var op = item.op, used = 0, waiting = false;
           while (used < item.rows.length && op.height < WINDOW_PX) {
@@ -247,7 +271,11 @@
     }
   }
   function load(h, gap, direction, fallback, pinned) {
-    if (h._wbHistoryPending.some(function (p) { return p.gap === gap || p.fallback === gap; })) return;
+    var pending = h._wbHistoryPending.find(function (p) { return p.gap === gap || p.fallback === gap; });
+    if (pending) {
+      if (pinned && !pending.busy) { pending.explicit = true; progress(h, pending); }
+      return;
+    }
     // An owner load re-arms the fold: it runs only after the card has been
     // in view since this load and then fully left it.
     h._wbHistoryOut = false;

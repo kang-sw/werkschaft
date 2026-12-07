@@ -426,10 +426,29 @@ func TestIdeShellPhase3AssetsAndTopbarJS(t *testing.T) {
 		`id="tkqs-kbd"`,
 		`class="tph tph-branch"`,
 		`class="worktree-branch"`,
+		// The alarm-history bell sits right after the search pill inside
+		// .top-center, hidden until its first history load.
+		`<div class="top-center" id="slot-top-center">{{template "shellqs"}}<button type="button" class="ah-btn" id="ah-btn" data-state="none" hidden aria-haspopup="dialog" aria-controls="ah-pop" aria-expanded="false"`,
+		`{{if .Assets.AlertHistoryFile}} data-alert-history-module="/s/{{.Assets.AlertHistoryFile}}"{{end}}`,
 	} {
 		if !strings.Contains(tmpl, want) {
 			t.Errorf("dashboard.tmpl lacks Phase 3 markup %q", want)
 		}
+	}
+	ahCSS := mustAsset(t, "dashboard-alert-history.css")
+	for _, want := range []string{
+		":root[data-shell] .top-center .ah-btn {",
+		":root[data-shell] .top-center .ah-btn[hidden] { display: none; }",
+		// The user-opened popover stacks above the user-alert banner stack
+		// (.d-ualert-stack sits at --z-modal + 6).
+		"z-index: calc(var(--z-modal, 70) + 7);",
+	} {
+		if !strings.Contains(ahCSS, want) {
+			t.Errorf("dashboard-alert-history.css lacks %q", want)
+		}
+	}
+	if strings.Contains(ahCSS, "infinite") || strings.Contains(ahCSS, "no-drag") {
+		t.Error("dashboard-alert-history.css must hold no infinite animation and no no-drag rule")
 	}
 
 	// Verify git-backed vs non-git session header rendering: .worktree-branch

@@ -282,12 +282,16 @@
     const T = threeArg || THREE;
     const group = propId === "laptop" ? laptopGroup : (propId === "smartphone" ? phoneGroup : null);
     if (!group || !T || typeof T.Vector3 !== "function") return null;
+    if (propId === "laptop" && anchor === "top") {
+      for (let node = group; node; node = node.parent) if (node.visible === false) return null;
+    }
     const v = outVec || new T.Vector3();
     if (propId === "smartphone") {
       if (anchor === "screen") v.set(0, 0, 0.016);
       else v.set(0, 0, 0);
     } else {
-      if (anchor === "keyboard") v.set(0, KEYBOARD_Y, KEYBOARD_Z);
+      if (anchor === "top") v.set(-0.48, 0.346, 0.013); // Raw lid-local top-left + 0.03 clearance; localToWorld applies tilt once.
+      else if (anchor === "keyboard") v.set(0, KEYBOARD_Y, KEYBOARD_Z);
       else v.set(0, 0, -0.02);
     }
     // Object3D.localToWorld refreshes this node and its ancestors, without

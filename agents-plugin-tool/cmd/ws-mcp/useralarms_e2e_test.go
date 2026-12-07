@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsalarm"
+	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -97,25 +98,25 @@ func (c *alarmE2EClock) flush() {
 func (c *alarmE2EClock) count() int { c.mu.Lock(); defer c.mu.Unlock(); return len(c.timers) }
 
 type alarmE2EFixture struct {
-	t                         *testing.T
-	root, id, key, ring, base string
-	runner                    *wsagent.Runner
-	backend                   *companionTestBackend
-	proc                      *companionTestProc
-	boards                    *mcp.WhiteboardStores
-	alarms                    *userAlarms
-	host                      *userAlarmsHost
-	daemon                    *wsdashboard.Daemon
-	server                    *mcp.Server
-	keys                      *mcp.AgentKeyStore
-	pool                      *alarmE2EPool
-	clock                     *alarmE2EClock
-	idle                      chan wsagent.LeadIdleSnapshot
-	settled                   chan wsagent.LeadTurnSnapshot
-	busy                      chan struct{}
-	sends                     chan string
-	cookie                    *http.Cookie
-	client                    *http.Client
+	t                              *testing.T
+	root, id, key, ring, base, dir string
+	runner                         *wsagent.Runner
+	backend                        *companionTestBackend
+	proc                           *companionTestProc
+	boards                         *mcp.WhiteboardStores
+	alarms                         *userAlarms
+	host                           *userAlarmsHost
+	daemon                         *wsdashboard.Daemon
+	server                         *mcp.Server
+	keys                           *mcp.AgentKeyStore
+	pool                           *alarmE2EPool
+	clock                          *alarmE2EClock
+	idle                           chan wsagent.LeadIdleSnapshot
+	settled                        chan wsagent.LeadTurnSnapshot
+	busy                           chan struct{}
+	sends                          chan string
+	cookie                         *http.Cookie
+	client                         *http.Client
 }
 
 func alarmE2EReceive[T any](t *testing.T, what string, ch <-chan T) T {
@@ -138,6 +139,7 @@ func newAlarmE2E(t *testing.T) *alarmE2EFixture {
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_CONFIG_HOME", config)
 	f := &alarmE2EFixture{t: t, root: root, backend: &companionTestBackend{}, boards: mcp.NewWhiteboardStores(dir, io.Discard), host: &userAlarmsHost{}, pool: &alarmE2EPool{reply: `{"suspected":[]}`}, clock: &alarmE2EClock{now: time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)}, idle: make(chan wsagent.LeadIdleSnapshot, 32), settled: make(chan wsagent.LeadTurnSnapshot, 32), busy: make(chan struct{}, 32), sends: make(chan string, 32)}
+	f.dir = dir
 	f.keys = mcp.NewAgentKeyStore(f.boards)
 	cfg := wsconfig.Options{ConfigHome: config, CacheHome: cache}
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(cfg, "small", "", "test-small", wsagent.BackendClaude, "low"); err != nil {
@@ -199,7 +201,13 @@ func newAlarmE2E(t *testing.T) *alarmE2EFixture {
 			t.Error(err)
 		}
 	})
-	f.alarms, err = openUserAlarms(dir, alarmTargets{f.runner}, f.boards, f.daemon.UserAlarmsChanged, io.Discard)
+	history, err := wsalerthistory.Open(filepath.Join(dir, wsalerthistory.StoreName), wsalerthistory.WithOnChange(f.daemon.AlertHistoryChanged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.host.history.Store(history)
+	f.daemon.SetAlertHistory(history)
+	f.alarms, err = openUserAlarms(dir, alarmTargets{f.runner}, f.boards, f.daemon.UserAlarmsChanged, f.daemon.RecordAlarmsCancelled, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +221,9 @@ func newAlarmE2E(t *testing.T) *alarmE2EFixture {
 		t.Fatal(err)
 	}
 	f.alarms.watcher = wsalarm.NewWatcher(wsalarm.WatcherOptions{Store: f.alarms.store, AfterFunc: f.clock.after, BoardVersion: f.boards.AuditVersion,
+		OnPurged: func(id string, purged []wsalarm.Alarm) {
+			f.alarms.recordCancelled(id, wsalerthistory.ReasonSessionClosed, purged)
+		},
 		BoardSnapshot: func(root, id string) ([]byte, error) {
 			b, _, e := f.boards.AuditSnapshotNoActivity(root, id, "")
 			return b, e

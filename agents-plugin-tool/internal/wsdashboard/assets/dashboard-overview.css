@@ -8,6 +8,8 @@
 .d-ov-panel { position: fixed; left: var(--ov-left, 16px); top: var(--ov-top, 64px); width: var(--ov-width, 520px); height: var(--ov-height, 420px); box-sizing: border-box; pointer-events: auto; display: flex; flex-direction: column; border-radius: var(--wb-radius); background: light-dark(color-mix(in srgb, var(--wb-bg) 86%, transparent), color-mix(in srgb, var(--wb-bg) 82%, transparent)); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: var(--wb-shadow-hi); overflow: hidden; }
 .d-ov-scroll { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 10px 16px; scrollbar-width: thin; }
 .d-ov-list { display: flex; flex-direction: column; gap: 6px; }
+/* Boundary hairline between active topics and the trailing closed-topic block. */
+.d-ov-closed-sep { flex: none; height: 1px; margin: 8px 0; background: var(--wb-line); }
 .d-ov-empty { padding: 24px 16px; text-align: center; font-size: 12.5px; color: var(--wb-muted-fg); }
 .d-ov-card { position: relative; display: flex; flex-direction: column; gap: 4px; width: 100%; box-sizing: border-box; padding: 9px 12px; border: 0; border-radius: var(--wb-radius); background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); cursor: pointer; text-align: left; font: inherit; outline: none; }
 .d-ov-card:hover { background: color-mix(in srgb, var(--wb-fg) 4%, var(--wb-card)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 65%, transparent), var(--wb-shadow); }
@@ -25,6 +27,7 @@
 .d-ov-dot[data-ov-state="awaiting-confirmation"] { --ov-state-ink: light-dark(#145d38, #7fd6a8); }
 .d-ov-card.d-ov-quiet .d-ov-dot { color: color-mix(in srgb, var(--ov-state-ink) 55%, var(--wb-fg)); }
 .d-ov-title { flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 700; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-ov-head > .d-ov-ago { flex: none; min-inline-size: 0; font-size: 11.5px; color: var(--wb-muted-fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .d-ov-badges { flex: none; min-width: 0; max-width: 65%; display: inline-flex; align-items: center; gap: 4px; overflow: hidden; }
 .d-ov-badge { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; gap: 3px; box-sizing: border-box; height: 20px; min-width: 20px; padding: 0 6px; border: 0; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); font: 700 11px/1 var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .d-ov-badge[hidden] { display: none; }

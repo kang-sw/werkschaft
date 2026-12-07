@@ -24,7 +24,7 @@
 //   __werkschaftNotifyResult, __werkschaftSpeechEvent) are not exposed: the
 //   main process answers through IPC instead of page evaluation.
 // - A callback passed twice is two proxies, so a Set no longer dedupes it.
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const CHANNELS = Object.freeze({
   TITLEBAR_ANCHOR: 'ws:titlebar:anchor',
@@ -328,6 +328,17 @@ function installTheme() {
   report();
 }
 
+function installFolderDrop() {
+  contextBridge.exposeInMainWorld('werkschaftFolderDrop', Object.freeze({
+    pathFor(file) {
+      try {
+        const p = webUtils.getPathForFile(file);
+        return typeof p === 'string' ? p : '';
+      } catch { return ''; }
+    },
+  }));
+}
+
 function installAll(init) {
   const caps = installCaps(init.caps);
   // The update bridge first: the daemon notice offers its check.
@@ -336,6 +347,7 @@ function installAll(init) {
   installCapture();
   installDrag();
   installBrowser();
+  if (caps.features.includes('folder-drop.v1')) installFolderDrop();
   if (caps.features.includes('speech.v1')) installSpeech();
   if (caps.features.includes('audio-duck.v1')) installAudioDuck();
   if (caps.features.includes('meeting-recording.v1')) installMeetingRecording();

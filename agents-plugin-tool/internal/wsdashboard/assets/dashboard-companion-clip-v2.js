@@ -94,6 +94,20 @@
     return null;
   }
 
+  function resolveDirectedClip(pack, entries, beat, engine) {
+    const dirKey = typeof engine?.liveBeatActionKey === "function" ? engine.liveBeatActionKey(beat)
+      : (typeof beat.clip === "string" && beat.clip.length > 0 ? beat.clip
+        : (typeof beat.gesture === "string" && beat.gesture.length > 0 ? beat.gesture : ""));
+    if (!dirKey) return null;
+    return dirKey.startsWith("std:")
+      ? { key: dirKey.slice(11) || dirKey, ref: dirKey, kind: "clip-v2", source: "builtins" }
+      : selection(pack, entries, dirKey, "");
+  }
+
+  function hasDirectedClip(pack, beat, engine) {
+    return !!(beat && resolveDirectedClip(pack, catalog(pack?.manifest), beat, engine));
+  }
+
   function createRuntime(pack, signal, runtimeOpts) {
     const legacy = C.vrmClip?.createPackClipRuntime(pack, signal);
     const entries = catalog(pack?.manifest);
@@ -101,8 +115,10 @@
     const downloads = new Map();
     let engine, mixer, pending = false, chosen = null, token, removed = false;
     let triggerSeq, classicSeq = 0, baseIsSentinel = false, directedActive = false;
+    let pendingToken = null, pendingEntry = null, pendingOpts = null, pendingSentinel = false, pendingHadOverlays = false;
     let mixerState = null, suspended = false, suspendedEntry = "";
-    let markCallback = null, frameOnMark = null, frameToken = 0;
+    let scriptStateDirty = false, lastScriptSyncResult = null;
+    let markCallback = null, frameOnMark = null, frameToken = 0, spawnSink = null;
     const frameHooks = { scrub: false, legacy: undefined };
 
     function markClipId(clipKey) {
@@ -143,9 +159,31 @@
       return cached;
     }
 
+    function fillLegacyOpts(opts, asset, entry, isSentinel) {
+      const { document } = asset;
+      const loop = document.schema === v2Schema ? undefined : entry.loop ?? document.loop ?? !!C.vrmClip?.SENTINEL_LOOP_DEFAULT[entry.key];
+      opts.loop = loop;
+      opts.holdLast = isSentinel && entry.key === "phone_hold" && !loop;
+    }
+
+    function clearPendingLegacy() {
+      pending = false;
+      pendingToken = null;
+      pendingEntry = null;
+      pendingOpts = null;
+      pendingSentinel = false;
+      pendingHadOverlays = false;
+    }
+
     function resolveProgram(ref) {
       const asset = resolveAsset(ref);
-      if (asset) return asset.program;
+      if (asset) {
+        if (pendingOpts && pendingEntry?.ref === ref) {
+          fillLegacyOpts(pendingOpts, asset, pendingEntry, pendingSentinel);
+          clearPendingLegacy();
+        }
+        return asset.program;
+      }
       if (ref && engine && !removed) preload(ref);
       return undefined;
     }
@@ -170,14 +208,16 @@
 
     function applyScriptOwnedState() {
       if (!mixer || !mixerState) return null;
+      if (!scriptStateDirty) return lastScriptSyncResult;
       const overlays = normalizeOverlays(mixerState.overlays);
       const spawns = mixerState.spawns;
       const baseLayer = mixerState.base === null ? null : normalizeLayer(mixerState.base);
       chosen = null;
-      pending = false;
+      clearPendingLegacy();
       baseIsSentinel = false;
       mixer.setState({ base: baseLayer, overlays, spawns });
-      return baseLayer
+      scriptStateDirty = false;
+      return lastScriptSyncResult = baseLayer
         ? { clipEntry: { key: mixerState.base.clip, ref: baseLayer.clip, kind: "clip-v2", source: "script" }, isSentinel: false }
         : null;
     }
@@ -193,8 +233,12 @@
         mixer = engine.createLayeredClipMixer(resolveProgram, {
           onDiagnostic: runtimeOpts?.onDiagnostic || runtimeOpts?.onClipDiagnostic || defaultDiagnostic,
           onMark: dispatchMark,
-          onSpawn: runtimeOpts?.onSpawn || runtimeOpts?.onClipSpawn
+          onSpawn: runtimeOpts?.onSpawn || runtimeOpts?.onClipSpawn || (entry => {
+            if (spawnSink) spawnSink(entry);
+            else (runtimeOpts?.onDiagnostic || runtimeOpts?.onClipDiagnostic || defaultDiagnostic)('spawn "' + entry.id + '" (seq ' + entry.seq + ') skipped: no spawn renderer installed');
+          })
         });
+        scriptStateDirty = true;
         if (suspended) mixer.suspend(true, suspendedEntry);
         if (mixerState) {
           if (!directedActive && mixerState.base !== undefined) applyScriptOwnedState();
@@ -209,6 +253,8 @@
 
     function setMixerState(nextState) {
       mixerState = nextState && typeof nextState === "object" ? nextState : null;
+      scriptStateDirty = true;
+      if (!mixerState) lastScriptSyncResult = null;
       if (!mixer || !mixerState) return;
       if (!directedActive && mixerState.base !== undefined) applyScriptOwnedState();
       else {
@@ -222,25 +268,30 @@
     }
 
     function suspend(flag, entry) {
-      suspended = !!flag;
-      suspendedEntry = suspended ? (entry || "vrma") : "";
+      const next = !!flag, nextEntry = next ? (entry || "vrma") : "";
+      if (suspended === next && suspendedEntry === nextEntry) return;
+      if (suspended && !next) scriptStateDirty = true;
+      suspended = next;
+      suspendedEntry = nextEntry;
       mixer?.suspend(suspended, suspended ? suspendedEntry : undefined);
     }
 
     function applyLegacyBase(beat, entry, isSentinel, onDuration, nextTrigger, overlays, spawns, hasOverlays) {
+      scriptStateDirty = true;
       if (chosen?.ref !== entry?.ref || nextTrigger !== triggerSeq) {
         token = {};
         classicSeq++;
         chosen = entry;
         triggerSeq = nextTrigger;
       }
-      pending = false;
       baseIsSentinel = isSentinel;
       if (!entry) {
+        clearPendingLegacy();
         mixer.setState(hasOverlays ? { base: null, overlays, spawns } : { base: null });
         return null;
       }
       if (entry.kind === "vrma") {
+        clearPendingLegacy();
         if (!mixerState) mixer.stop(true);
         else suspend(true, entry.key);
         return { vrmaEntry: entry, isSentinel };
@@ -252,28 +303,43 @@
           onDuration?.(durations);
         }
       });
+      const adapted = engine.adaptLegacyBeat(
+        isSentinel ? null : (beat || { gesture: entry.key }),
+        () => (isSentinel ? null : entry.ref),
+        { seq: classicSeq, passiveClip: isSentinel ? entry.ref : null }
+      );
+      const desired = hasOverlays ? { ...adapted, overlays, spawns } : adapted;
       if (cached.asset) {
-        const { document } = cached.asset;
-        const loop = document.schema === v2Schema ? undefined : entry.loop ?? document.loop ?? !!C.vrmClip?.SENTINEL_LOOP_DEFAULT[entry.key];
-        const holdLast = isSentinel && entry.key === "phone_hold" && !loop;
-        const adapted = engine.adaptLegacyBeat(
-          isSentinel ? null : (beat || { gesture: entry.key }),
-          () => (isSentinel ? null : entry.ref),
-          { seq: classicSeq, passiveClip: isSentinel ? entry.ref : null }
-        );
-        const desired = hasOverlays ? { ...adapted, overlays, spawns } : adapted;
-        mixer.setState(desired, { token, loop, duration_s: entry.duration_s, holdLast });
-      } else {
-        pending = !cached.failed;
+        clearPendingLegacy();
+        const opts = { token, duration_s: entry.duration_s };
+        fillLegacyOpts(opts, cached.asset, entry, isSentinel);
+        mixer.setState(desired, opts);
+      } else if (cached.failed) {
+        clearPendingLegacy();
         if (hasOverlays) mixer.setState({ base: null, overlays, spawns }, { immediate: true });
         else mixer.stop(true);
+      } else {
+        pending = true;
+        if (pendingToken !== token || hasOverlays || pendingHadOverlays) {
+          if (pendingToken !== token) {
+            pendingToken = token;
+            pendingEntry = entry;
+            pendingSentinel = isSentinel;
+            pendingOpts = { token, duration_s: entry.duration_s };
+          }
+          pendingHadOverlays = hasOverlays;
+          mixer.setState(desired, pendingOpts);
+        }
       }
       return { clipEntry: entry, isSentinel };
     }
 
     function sync(action, sentinel, onDuration, nextTrigger, hasLegacyAnimation, opts) {
       const directedBeat = opts?.directedBeat || null;
-      directedActive = !!directedBeat;
+      const dirEntry = directedBeat && mixerState ? resolveDirectedClip(pack, entries, directedBeat, engine) : null;
+      const prevDirected = directedActive;
+      directedActive = !!dirEntry;
+      if (prevDirected !== directedActive) scriptStateDirty = true;
       if (!mixer) {
         const selected = selection(pack, entries, action, sentinel);
         const entry = selected?.overlay && hasLegacyAnimation ? null : selected;
@@ -290,17 +356,11 @@
         const isSentinel = entry?.source === "sentinels";
         return applyLegacyBase(action ? { gesture: action } : null, entry, isSentinel, onDuration, nextTrigger, undefined, undefined, false);
       }
+      if (!dirEntry && mixerState.base !== undefined) return applyScriptOwnedState();
       const overlays = normalizeOverlays(mixerState.overlays);
       const spawns = mixerState.spawns;
       const hasOverlays = !!(overlays?.length || spawns?.length);
-      if (directedBeat) {
-        const dirKey = engine.liveBeatActionKey(directedBeat);
-        let dirEntry = null;
-        if (dirKey) {
-          dirEntry = dirKey.startsWith("std:")
-            ? { key: dirKey.slice(11) || dirKey, ref: dirKey, kind: "clip-v2", source: "builtins" }
-            : selection(pack, entries, dirKey, "");
-        }
+      if (dirEntry) {
         return applyLegacyBase(directedBeat, dirEntry, false, onDuration, nextTrigger, overlays, spawns, hasOverlays);
       }
       if (mixerState.base === undefined) {
@@ -327,9 +387,11 @@
 
     return {
       warm, sync, frame, setMixerState, setMarkCallback, suspend,
+      hasDirectedClip: beat => !!(beat && resolveDirectedClip(pack, entries, beat, engine)),
+      setSpawnSink(fn) { spawnSink = typeof fn === "function" ? fn : null; },
       continuity: () => mixer?.continuity() || null,
       step: dt => mixer ? null : legacy?.step(dt),
-      stop(immediate) { pending = false; mixer?.stop(immediate); legacy?.stop(immediate); },
+      stop(immediate) { scriptStateDirty = true; clearPendingLegacy(); mixer?.stop(immediate); legacy?.stop(immediate); },
       mixerEngine: () => mixer ? engine : null,
       isOneShotActive: () => mixer ? (mixer.oneShot() || pending) : !!legacy?.isOneShotActive(),
       getDurations: () => durations,
@@ -342,8 +404,8 @@
       },
       dispose() {
         removed = true;
-        pending = false;
-        markCallback = null;
+        clearPendingLegacy();
+        markCallback = spawnSink = null;
         mixer?.stop(true);
         legacy?.dispose();
         downloads.clear();
@@ -352,6 +414,6 @@
   }
 
   C.loadClipEngine = loadClipEngine;
-  Object.assign(api, { catalog, open, createRuntime, selection, motionKeys, liveMotionKeys, schema: v2Schema });
+  Object.assign(api, { catalog, open, createRuntime, selection, resolveDirectedClip, hasDirectedClip, motionKeys, liveMotionKeys, schema: v2Schema });
   C.clipV2 = api;
 })();

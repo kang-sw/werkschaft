@@ -250,6 +250,14 @@
       S.dozeWakeUntil = Math.max(S.dozeWakeUntil || 0, S.now + 3000);
     }
 
+    function computeDozing(co, phoneBusy, awayDoze, playing) {
+      const dBeat = playing?.entry?.priority === 62 ? playing.beat : null;
+      if (C.stateMachine?.scriptOwnsBase?.(S, dBeat)) return false;
+      const idleMs = S.now - S.lastBusy;
+      return !phoneBusy && (awayDoze || co?.phoneMode !== "browse" && !S.sessionInactive &&
+        S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
+    }
+
     function knockBody(fxX, fxY) {
       const co = S.rig?.getCoLeadState?.();
       const sleepy = co?.overrideBeat === "sleepy" || (S.now >= S.dozeWakeUntil && (
@@ -473,6 +481,7 @@
       const hasMood = C.record(payload.mood);
       if (hasMood) setMood(payload.mood);
       const directed = C.directedCommand(payload, S.model, S.runner);
+      const popped = directed?.pop && S.rig?.pop?.(directed.pop);
       const spoken = speak(directed?.quip, directed?.ttl);
       const gesture = typeof payload.gesture === "string" ? payload.gesture.trim().toLowerCase() : "";
       const visual = (directed?.beats.length || gesture) && S.runner.acceptsDirect();
@@ -498,7 +507,7 @@
           });
         }
       }
-      if (!visual && !spoken && !hasMood) return false;
+      if (!visual && !spoken && !hasMood && !popped) return false;
       deps.markVrmActivity();
       deps.schedule();
       return true;
@@ -521,10 +530,16 @@
       S.posture = next;
     }
 
+    function popCue(cue) { S.rig?.pop?.(cue); }
+
     function fire(kind, signal) {
       S.guards.routeKind = S.state.routeKind;
       S.guards.pose = S.view?.pose || "stand";
       S.guards.idleMs = S.posture.activity === "idle" ? S.now - S.lastBusy : 0;
+      // Host overlays run before the script wrapper can consume the event.
+      if (S.model?.manifest?.notifications?.auto_cues !== false) {
+        S.runner.cue(kind, S.now, S.guards, popCue);
+      }
       S.runner.fire(kind, S.now, S.guards, signal);
       if (!S.characterHidden && deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
         S.rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
@@ -810,7 +825,7 @@
     return {
       setMood,
       replayPhoneToRig,
-      knockBody,
+      knockBody, computeDozing,
       phoneWake,
       syncUnread,
       brainUnread,

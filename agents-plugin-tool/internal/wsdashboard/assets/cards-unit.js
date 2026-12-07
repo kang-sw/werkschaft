@@ -74,7 +74,7 @@
       var inGal = !!((galEl && (scope === galEl || galEl.contains(scope))) || cvHit);
       if (scope.matches && scope.matches("section.topic[data-topic]")) {
         decorateTopic(scope, inGal);
-        if (maxed && !maxed.files && !(maxed instanceof Card) && maxed.el === scope) follow(maxed);
+        if (maxed && !maxed.files && !(maxed instanceof Card) && (maxed.el === scope || scope.contains(maxed.el))) follow(maxed);
       } else {
         var secs = scope.querySelectorAll ? scope.querySelectorAll("section.topic[data-topic]") : [];
         if (secs.length) {
@@ -86,10 +86,11 @@
           var owner = scope.closest && scope.closest("section.topic[data-topic]");
           if (owner) {
             decorateTopic(owner, inGal);
-            if (maxed && !maxed.files && !(maxed instanceof Card) && maxed.el === owner) follow(maxed);
+            if (maxed && !maxed.files && !(maxed instanceof Card) && (maxed.el === owner || owner.contains(maxed.el))) follow(maxed);
           }
         }
       }
+      viewFinish(scope);
       return;
     }
     [board, galEl, cvPages].forEach(function (box) {
@@ -125,6 +126,7 @@
     var first = body.firstChild;
     before.forEach(function (x) { put(body, x, first); });
     after.forEach(function (x) { put(body, x, null); });
+    viewRestoreBody(body, "t:" + topicName(sec));
     return body;
   }
   function unwrapTopic(sec) {
@@ -168,7 +170,7 @@
     var r = topicRec(name);
     r.el = sec;
     r.at = 0;
-    galSet(on ? G.dock(gal, refOf(r)) : G.undock(gal, refOf(r)), r);
+    galSet(on ? G.dock(gal, refOf(r)) : G.undock(gal, refOf(r)), r, on);
   }
 
   // Shared actions adopt the renderer's topic node rather than wrapping or
@@ -196,7 +198,7 @@
     if (u.convo) { cvActivate(G.cvTabOf(cv, refOf(u))); return; }
     if (u.pinned) {
       var g = G.movePage(gal, G.pageOf(gal, refOf(u)), 0);
-      galSet(G.activate(g, 0, !!(lay && lay.narrow), globalCount()), null);
+      galSet(G.activate(g, 0, !!(lay && lay.narrow), globalCount()), null, true);
       return;
     }
     u.at = headTime();
@@ -514,7 +516,7 @@
     });
   };
   Card.prototype.save = function () { if (!this.disposed) persist(); };
-  Card.prototype.sized = function () { if (!this.disposed && this.k.sized) this.k.sized(this); };
+  Card.prototype.sized = function () { if (!this.disposed) { viewResume(this); if (this.k.sized) this.k.sized(this); } };
   Card.prototype.fold = function (on) {
     if (this.disposed) return;
     foldUnit(this, on);
@@ -525,7 +527,7 @@
   Card.prototype.pin = function (on) {
     if (this.disposed) return;
     if (!on && this.k.unpinCloses) { this.close(); return; }
-    galSet(on ? G.dock(gal, refOf(this)) : G.undock(gal, refOf(this)), this);
+    galSet(on ? G.dock(gal, refOf(this)) : G.undock(gal, refOf(this)), this, on);
   };
   // bump counts as an open: the card moves to the head of the unpinned
   // flow. A pinned card stays where it is.

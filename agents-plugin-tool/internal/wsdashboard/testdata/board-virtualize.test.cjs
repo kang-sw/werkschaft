@@ -334,3 +334,24 @@ test('virtualCollapse, virtualStashUpdate, and virtualHydrate preserve details[o
   assert.equal(nodes[1].hasAttribute('data-wb-virtual'), true, 'far topic t0 collapsed after moving to t6');
   assert.equal(nodes[2].hasAttribute('data-wb-virtual'), true, 'far topic t1 collapsed after moving to t6');
 });
+
+test('virtualCollapse releases only removed children before storing and tolerates older history hosts', () => {
+  for (const hook of ['present', 'missing-method', 'missing-host']) {
+    const sec = makeTopic('pending', { withAsk: true });
+    const { ctx } = loadVirtualWorld([sec]);
+    const [head, body, ask] = sec.children;
+    const released = [];
+    if (hook === 'present') ctx.wbHistory.releasePending = child => {
+      assert.equal(child.parentNode, null, 'hook sees the removed child');
+      assert.equal(ctx.virtualStore.has('pending'), false, 'cleanup precedes storage');
+      released.push(child);
+    };
+    if (hook === 'missing-host') delete ctx.wbHistory;
+    assert.equal(ctx.virtualCollapse(sec), true);
+    assert.deepEqual(sec.children, [head, ask], 'ask-item child stays attached');
+    assert.deepEqual(released, hook === 'present' ? [body] : []);
+    assert.equal(ctx.virtualStore.get('pending').children.includes(body), true);
+    assert.equal(ctx.virtualHydrate(sec), true);
+    assert.equal(body.parentNode, sec, 'the same cleaned child reattaches');
+  }
+});

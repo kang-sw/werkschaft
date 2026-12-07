@@ -6,11 +6,12 @@ import type { ParamSpec } from "./manifest-types.ts";
 export type ParamValue = number | boolean | readonly number[] | Float32Array;
 export type StageLighting = ReturnType<typeof stageLighting>;
 
-/** Sky slot adapter. Native sky samplers occupy firstUnit..firstUnit+4.
+/** Sky slot adapter. Current samplers occupy firstUnit..firstUnit+4; previous
+ * samplers occupy prevUnit..prevUnit+3 (default firstUnit+5).
  * getNoiseTexture exposes the existing bake volume; no new volume is created.
  */
 export interface ShaderPackSkyBinding {
-  bindSamplers(program: WebGLProgram, firstUnit: number): void;
+  bindSamplers(program: WebGLProgram, firstUnit?: number, prevUnit?: number): void | number;
   getNoiseTexture(): WebGLTexture | null;
 }
 

@@ -79,6 +79,60 @@ function matchSelector(node, selector) {
   });
 }
 
+// Model capture and bubble phases so window guards run before dialog handlers.
+function eventTarget(target) {
+  target.listeners = {};
+  const captures = {};
+  target.addEventListener = function (type, fn, options) {
+    const capture = options === true || !!(options && options.capture);
+    const list = this.listeners[type] ||= [];
+    const cap = captures[type] ||= new Set();
+    if (!list.includes(fn)) list.push(fn);
+    if (capture) cap.add(fn);
+  };
+  target.removeEventListener = function (type, fn, options) {
+    const capture = options === true || !!(options && options.capture);
+    if (!!captures[type]?.has(fn) !== capture) return;
+    this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn);
+    captures[type]?.delete(fn);
+  };
+  target._fire = function (event, capture) {
+    for (const fn of [...(this.listeners[event.type] || [])]) {
+      if (!!captures[event.type]?.has(fn) === capture) fn(event);
+      if (event._immediateStopped) break;
+    }
+  };
+  target.dispatchEvent = function (evt) {
+    const event = Object.assign({target: this, bubbles: !this.tagName, defaultPrevented: false}, evt);
+    const prevent = evt.preventDefault, stop = evt.stopPropagation;
+    event.preventDefault = function () { this.defaultPrevented = true; if (prevent) prevent.call(this); };
+    event.stopPropagation = function () { this.cancelBubble = true; if (stop) stop.call(this); };
+    event.stopImmediatePropagation = function () { this._immediateStopped = true; this.stopPropagation(); };
+    const path = [];
+    for (let cur = event.target || this; cur; cur = cur.parentNode) path.push(cur);
+    if (!path.includes(this)) path.push(this);
+    const fire = (node, capture, phase) => {
+      event.currentTarget = node;
+      event.eventPhase = phase;
+      if (node._fire) node._fire(event, capture);
+    };
+    for (let i = path.length - 1; i > 0; i--) {
+      fire(path[i], true, 1);
+      if (event.cancelBubble) return !event.defaultPrevented;
+    }
+    fire(path[0], true, 2);
+    if (!event._immediateStopped) fire(path[0], false, 2);
+    if (event.bubbles && !event.cancelBubble) {
+      for (let i = 1; i < path.length; i++) {
+        fire(path[i], false, 3);
+        if (event.cancelBubble) break;
+      }
+    }
+    return !event.defaultPrevented;
+  };
+  return target;
+}
+
 function makeFakeDoc() {
   let activeElement = null;
   function makeNode(tag) {
@@ -126,7 +180,7 @@ function makeFakeDoc() {
       get textContent() {
         if (el.tagName === '#TEXT') return el._text;
         if (!el.children.length) return el._text;
-        return el.children.map(c => c.textContent).join('');
+        return el._text + el.children.map(c => c.textContent).join('');
       },
       set textContent(v) {
         detachChildren();
@@ -167,6 +221,7 @@ function makeFakeDoc() {
       },
       setAttribute(k, v) {
         if (k === 'class') el._className = String(v);
+        else if (k.startsWith('data-')) el.dataset[k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase())] = String(v);
         else el.attrs[k] = String(v);
       },
       getAttribute(k) {
@@ -191,22 +246,19 @@ function makeFakeDoc() {
         el._text = '';
         el.append(...nodes);
       },
-      addEventListener(type, fn) { (el.listeners[type] ||= []).push(fn); },
-      removeEventListener(type, fn) {
-        if (!el.listeners[type]) return;
-        el.listeners[type] = el.listeners[type].filter(f => f !== fn);
-      },
-      dispatchEvent(evt) {
-        const event = Object.assign({ target: el, preventDefault() {}, stopPropagation() {} }, evt);
-        let cur = el;
-        while (cur) {
-          for (const fn of (cur.listeners && cur.listeners[event.type]) || []) fn(event);
-          if (!event.bubbles) break;
-          cur = cur.parentNode;
+      click() { if (!el.disabled) el.dispatchEvent({ type: 'click', bubbles: true }); },
+      appendChild(node) { el.append(node); return node; },
+      removeChild(node) { if (node.parentNode === el) node.remove(); return node; },
+      insertBefore(node, ref) {
+        add(node);
+        if (ref && el.children.includes(ref)) {
+          el.children.pop();
+          el.children.splice(el.children.indexOf(ref), 0, node);
         }
-        return true;
+        return node;
       },
-      click() { el.dispatchEvent({ type: 'click', bubbles: true }); },
+      matches(selector) { return matchSelector(el, selector); },
+      select() {},
       contains(other) {
         return el === other || el.children.some(c => typeof c.contains === 'function' && c.contains(other));
       },
@@ -232,6 +284,16 @@ function makeFakeDoc() {
       querySelector(selector) { return el.querySelectorAll(selector)[0] || null; },
       focus() { activeElement = el; }
     };
+    eventTarget(el);
+    if (el.tagName === 'DIALOG') {
+      el.open = false;
+      el.showModal = () => { el.open = true; el.attrs.open = ''; };
+      el.close = () => {
+        el.open = false;
+        delete el.attrs.open;
+        el.dispatchEvent({type: 'close'});
+      };
+    }
     return el;
   }
   const doc = {
@@ -242,15 +304,15 @@ function makeFakeDoc() {
     createElement: makeNode,
     createTextNode: text => { const node = makeNode('#text'); node.textContent = text; return node; },
     createElementNS: (_, tag) => makeNode(tag),
-    listeners: {},
-    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-    removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); },
-    dispatchEvent(e) { for (const fn of [...(this.listeners[e.type] || [])]) fn(e); }
   };
+  eventTarget(doc);
+  doc.documentElement.append(doc.body);
+  doc.documentElement.parentNode = doc;
+
   return { doc, makeNode };
 }
 
-function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarness = callerHarness, unavailable = {}) {
+function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarness = callerHarness, unavailable = {}, globalRouting = routing, projectRouting = scope === 'project' ? routing : null) {
   const storedNodes = (routing && routing.nodes) || {};
   const defaultsByNode = {
     explore: {},
@@ -285,9 +347,16 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
       overrides: ov
     };
   }
-  const bundles = Object.entries((routing && routing.bundles) || {}).map(([name, b]) => ({
-    name, ...b, inbound: [], route: { token: name, harness: b.harness, model: b.model }
+  const bundleList = (value, legacy = false) => Object.entries(value?.bundles || {}).map(([name, b]) => ({
+    name, ...b, mode: b.slots ? 'multi' : 'legacy', legacy_project: legacy,
+    shadows_global_bundle: legacy && !!globalRouting?.bundles?.[name], read_only: scope === 'project',
+    inbound: [], route: {token: name, harness: b.harness, model: b.model}
   }));
+  const globalBundles = bundleList(globalRouting);
+  const legacyBundles = scope === 'project' ? bundleList(routing, true) : [];
+  const bundles = scope === 'project'
+    ? [...globalBundles.filter(b => !legacyBundles.some(l => l.name === b.name)), ...legacyBundles]
+    : globalBundles;
 
   function resolve(name, size) {
     let cur = name;
@@ -390,7 +459,21 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     return route;
   }
   nodes.forEach(n => n.routes.forEach(availability));
-  bundles.forEach(b => {
+  [...new Set([...bundles, ...globalBundles])].forEach(b => {
+    const references = (value, refScope) => {
+      const refs = [];
+      for (const [node, pointers] of [...Object.entries(value?.nodes || {}), ['', value?.bare || {}]]) {
+        for (const [selector, target] of Object.entries(pointers)) {
+          if (target === b.name || target.startsWith(b.name + ':')) refs.push({scope: refScope, node, selector, target});
+        }
+      }
+      return refs;
+    };
+    b.references = b.legacy_project ? references(projectRouting, 'project') : references(globalRouting, 'global');
+    const shadowed = projectRouting?.bundles?.[b.name] || projectRouting?.nodes?.[b.name];
+    if (!b.legacy_project && !shadowed) b.references.push(...references(projectRouting, 'project'));
+    b.inbound = b.references.map(ref => (ref.node || 'bare') + ' ' + ref.selector);
+    b.refs = b.references.length;
     b.route = availability(b.route);
     if (b.slots) b.routes = ['small', 'medium', 'large', 'xlarge'].map(size => {
       const slot = b.slots[size];
@@ -422,11 +505,12 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     revision: 'rev-1',
     collisions: [],
     nodes,
+    global_bundles: globalBundles,
     bundles
   };
 }
 
-async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath } = {}) {
+async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller, 'ws.settings.tierLead': storedLead});
@@ -436,21 +520,38 @@ async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}
   const requests = [];
   const requestUrls = [];
   const previews = [];
+  const saves = [];
+  const holdHandles = [];
   const scopeRequests = [];
   const leadRequests = [];
   const mutationObservers = [];
+  const ioObservers = [];
   const win = {
     wsT: trFrom(table),
     innerWidth: 1440, innerHeight: 1000,
-    listeners: {},
-    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-    removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); },
-    dispatchEvent(e) { for (const fn of [...(this.listeners[e.type] || [])]) fn(e); },
     localStorage,
     sessionStorage,
     requestAnimationFrame(fn) { fn(); }
   };
+  eventTarget(win);
   win.window = win;
+  doc.parentNode = win;
+  win.document = doc;
+  win.WsHoldConfirm = {
+    attach(el, opts) {
+      const handle = {
+        sync() {},
+        cancel(reason) { if (opts.onCancel) opts.onCancel(el, reason); },
+        destroy() { const i = holdHandles.indexOf(handle); if (i >= 0) holdHandles.splice(i, 1); delete el._holdConfirm; }
+      };
+      el._holdConfirm = {
+        confirm() { if (!el.disabled && holdHandles.includes(handle)) opts.onConfirm(el); },
+        cancel: handle.cancel
+      };
+      holdHandles.push(handle);
+      return handle;
+    }
+  };
 
   const sandbox = {
     window: win,
@@ -458,10 +559,18 @@ async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}
     localStorage,
     sessionStorage,
     URLSearchParams,
+    Event: class { constructor(type, options = {}) { Object.assign(this, {type}, options); } },
     setTimeout: fn => { fn(); return 1; },
     clearTimeout() {},
     requestAnimationFrame(fn) { fn(); },
     ResizeObserver: undefined,
+    IntersectionObserver: class {
+      constructor(fn, opts) { this.fn = fn; this.opts = opts; this.targets = []; this.disconnected = false; ioObservers.push(this); }
+      observe(t) { this.targets.push(t); }
+      unobserve(t) { const i = this.targets.indexOf(t); if (i >= 0) this.targets.splice(i, 1); }
+      disconnect() { this.disconnected = true; this.targets = []; }
+      fire(isIntersecting) { this.fn([{ isIntersecting: !!isIntersecting, target: this.targets[0] || null, intersectionRatio: isIntersecting ? 1 : 0 }], this); }
+    },
     MutationObserver: class {
       constructor(fn) { this.fn = fn; mutationObservers.push(this); }
       observe() { this.active = true; }
@@ -469,6 +578,30 @@ async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}
     },
     CSS: { escape: s => s },
     fetch: async (url, opts) => {
+      if (url === '/support/choices' || url === '/api/config/tier-choices') {
+        return {ok: true, status: 200, json: async () => choices};
+      }
+      if (url === '/api/config/set' || url === '/api/config/reset') {
+        const body = JSON.parse(opts.body);
+        saves.push(body);
+        let value = url.endsWith('/reset') ? null : body.value;
+        if (body.scope === 'global' && body.bundle_rename) {
+          const {from, to} = body.bundle_rename;
+          assert.ok(value.bundles[from], 'rename source exists in posted value');
+          assert.equal(value.bundles[to], undefined, 'rename target is not already stored');
+          value = JSON.parse(JSON.stringify(value));
+          value.bundles[to] = value.bundles[from];
+          delete value.bundles[from];
+          for (const pointers of [...Object.values(value.nodes || {}), value.bare || {}]) {
+            for (const [selector, pointer] of Object.entries(pointers)) {
+              if (pointer === from || pointer.startsWith(from + ':')) pointers[selector] = to + pointer.slice(from.length);
+            }
+          }
+        }
+        if (body.scope === 'project') storedProject = value;
+        else storedGlobal = value;
+        return {ok: true, status: 200, json: async () => ({revision: 'rev-next', project_references_left: []})};
+      }
       if (url.startsWith('/api/config/tier-routing?')) {
         requestUrls.push(url);
         const u = new URL('http://localhost' + url);
@@ -482,8 +615,8 @@ async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}
         requests.push(requested);
         leadRequests.push(u.searchParams.get("lead_harness"));
         const h = ['claude', 'codex', 'agy', 'werk'].includes(requested) ? requested : 'claude';
-        const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
-        const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h, unavailable);
+        const stored = sc === 'project' ? (storedProject || {nodes: storedGlobal?.nodes}) : storedGlobal;
+        const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h, unavailable, sc === 'project' ? storedGlobal : stored, storedProject);
         v.error = viewError;
         v.path = viewPath || (sc === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
         if (sc === 'global') v.project_override = projectOverride !== undefined ? !!projectOverride : !!storedProject;
@@ -497,7 +630,7 @@ async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}
       if (url === '/api/config/tier-routing/preview') {
         const body = JSON.parse(opts.body);
         previews.push(body);
-        const v = buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude', unavailable);
+        const v = buildView(body.value, body.scope, body.harness || 'claude', body.lead_harness || body.harness || 'claude', unavailable, body.scope === 'project' ? storedGlobal : body.value, body.scope === 'project' ? body.value : storedProject);
         v.path = viewPath || (body.scope === 'project' ? '/ws/alpha/project.json' : '/home/.config/ws/config.json');
         return { ok: true, status: 200, json: async () => v };
       }
@@ -506,8 +639,12 @@ async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}
   };
   vm.createContext(sandbox);
   for (const name of [
+    'dashboard-settings-combobox.js',
     'dashboard-settings-tiers-model.js',
+    'dashboard-settings-tiers-bundle-ops.js',
     'dashboard-settings-tiers-graph.js',
+    'dashboard-settings-tiers-bundle-matrix.js',
+    'dashboard-settings-tiers-bundle-modal.js',
     'dashboard-settings-tiers-tip.js',
     'dashboard-settings-tiers-drag.js',
     'dashboard-settings-tiers-inspector.js',
@@ -516,6 +653,9 @@ async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}
     vm.runInContext(fs.readFileSync(path.join(assetsDir, name), 'utf8'), sandbox, { filename: name });
   }
 
+  let state;
+  const createModal = win.WsTierBundleModal.create;
+  win.WsTierBundleModal.create = host => { state = host.S; return createModal(host); };
   const effectiveSelection = selection || (scope === 'project'
     ? { scope: 'project', target: 'ws-1', context: { worktree: 'wt-1' } }
     : { scope, context: {} });
@@ -538,7 +678,7 @@ async function mountEditor({ unavailable = {}, viewError = '', descriptions = {}
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests,
+  return { card, win, doc, state, saves, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests, ioObservers,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }

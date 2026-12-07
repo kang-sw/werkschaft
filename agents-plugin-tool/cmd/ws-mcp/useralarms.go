@@ -9,6 +9,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsalarm"
+	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -32,27 +33,27 @@ func (r alarmTargets) Exists(id string) bool {
 }
 
 type userAlarms struct {
-	watcher *wsalarm.Watcher
-	store   *wsalarm.Store
-	runner  userAlarmRunner
-	boards  alarmBoardVersions
-	logw    io.Writer
+	watcher   *wsalarm.Watcher
+	store     *wsalarm.Store
+	runner    userAlarmRunner
+	boards    alarmBoardVersions
+	logw      io.Writer
+	cancelled func(replyID, reason string, alarms []wsalarm.Alarm)
 }
 
 var _ wsdashboard.UserAlarmService = (*userAlarms)(nil)
 
-func openUserAlarms(dir string, runner userAlarmRunner, boards alarmBoardVersions, changed func(string), logw io.Writer) (*userAlarms, error) {
+func openUserAlarms(dir string, runner userAlarmRunner, boards alarmBoardVersions, changed func(string), cancelled func(string, string, []wsalarm.Alarm), logw io.Writer) (*userAlarms, error) {
 	store, err := wsalarm.Open(filepath.Join(dir, wsalarm.StoreName), wsalarm.WithOnChange(changed))
 	if err != nil {
 		return nil, err
 	}
-	if len(store.Sessions()) != 0 {
-		if _, err := store.Reconcile(runner.Exists); err != nil {
-			_ = store.Close()
-			return nil, err
-		}
+	u := &userAlarms{store: store, runner: runner, boards: boards, logw: logw, cancelled: cancelled}
+	if _, err := u.reconcile(); err != nil {
+		_ = store.Close()
+		return nil, err
 	}
-	return &userAlarms{store: store, runner: runner, boards: boards, logw: logw}, nil
+	return u, nil
 }
 
 func (u *userAlarms) fingerprint(root, ringDir, replyID string) wsalarm.ActivityFingerprint {
@@ -71,6 +72,14 @@ func (u *userAlarms) OpenHostedLead(replyID string) error {
 		return wsalarm.ErrNotHostedTopLevelLead
 	}
 	return nil
+}
+
+func (u *userAlarms) ListAll() []wsalarm.Alarm {
+	alarms := []wsalarm.Alarm{}
+	for _, id := range u.store.Sessions() {
+		alarms = append(alarms, u.store.SnapshotForSession(id).Alarms...)
+	}
+	return alarms
 }
 
 func (u *userAlarms) List(replyID string) ([]wsalarm.Alarm, int64, error) {
@@ -93,20 +102,64 @@ func (u *userAlarms) Cancel(replyID, alarmID string) (bool, []wsalarm.Alarm, int
 	if err := u.OpenHostedLead(replyID); err != nil {
 		return false, nil, 0, err
 	}
-	return u.store.Cancel(replyID, alarmID)
+	snapshot := u.store.SnapshotForSession(replyID).Alarms
+	found, list, rev, err := u.store.Cancel(replyID, alarmID)
+	if found && err == nil {
+		alarm := wsalarm.Alarm{ID: alarmID, ReplyID: replyID}
+		for _, a := range snapshot {
+			if a.ID == alarmID {
+				alarm = a
+				break
+			}
+		}
+		u.recordCancelled(replyID, wsalerthistory.ReasonUser, []wsalarm.Alarm{alarm})
+	}
+	return found, list, rev, err
 }
 
 func (u *userAlarms) CancelAll(replyID string) (int, int64, error) {
 	if err := u.OpenHostedLead(replyID); err != nil {
 		return 0, 0, err
 	}
-	return u.store.CancelAll(replyID)
+	removed, rev, err := u.store.CancelAllRemoved(replyID)
+	if len(removed) > 0 && err == nil {
+		u.recordCancelled(replyID, wsalerthistory.ReasonUser, removed)
+	}
+	return len(removed), rev, err
 }
 
 func (u *userAlarms) Rev(replyID string) int64 { return u.store.Rev(replyID) }
 
 func (u *userAlarms) Disarm(replyID, alarmID string) (bool, error) {
 	return u.store.Disarm(replyID, alarmID)
+}
+
+func (u *userAlarms) recordCancelled(replyID, reason string, alarms []wsalarm.Alarm) {
+	if u.cancelled != nil {
+		u.cancelled(replyID, reason, alarms)
+	}
+}
+
+func (u *userAlarms) reconcile() (int, error) {
+	sessions := u.store.Sessions()
+	if len(sessions) == 0 {
+		return 0, nil
+	}
+	total := 0
+	for _, id := range sessions {
+		if u.runner.Exists(id) {
+			continue
+		}
+		removed, err := u.store.PurgeSessionRemoved(id)
+		total += len(removed)
+		if err != nil {
+			return total, err
+		}
+		if len(removed) > 0 {
+			u.recordCancelled(id, wsalerthistory.ReasonSessionClosed, removed)
+		}
+	}
+	return total, nil
 }
 
 func (u *userAlarms) sessionForgotten(replyID string) {
@@ -119,7 +172,11 @@ func (u *userAlarms) sessionForgotten(replyID string) {
 				u.watcher.OnLeadClosed(replyID)
 				return
 			}
-			if _, err := u.store.PurgeSession(replyID); err != nil && !errors.Is(err, wsalarm.ErrStoreClosed) && u.logw != nil {
+			removed, err := u.store.PurgeSessionRemoved(replyID)
+			if err == nil && len(removed) > 0 {
+				u.recordCancelled(replyID, wsalerthistory.ReasonSessionClosed, removed)
+			}
+			if err != nil && !errors.Is(err, wsalarm.ErrStoreClosed) && u.logw != nil {
 				fmt.Fprintf(u.logw, "dashboard: alarm cleanup: %v\n", err)
 			}
 		}
@@ -135,7 +192,10 @@ func (u *userAlarms) Close() error {
 
 // The index hook is installed before startup can open the store under the
 // singleton lock. Reconciliation after binding covers notices from that gap.
-type userAlarmsHost struct{ alarms atomic.Pointer[userAlarms] }
+type userAlarmsHost struct {
+	alarms  atomic.Pointer[userAlarms]
+	history atomic.Pointer[wsalerthistory.Store]
+}
 
 func (h *userAlarmsHost) sessionForgotten(replyID string) {
 	if u := h.alarms.Load(); u != nil {
@@ -147,6 +207,11 @@ func (h *userAlarmsHost) close(logw io.Writer) {
 	if u := h.alarms.Load(); u != nil {
 		if err := u.Close(); err != nil {
 			fmt.Fprintf(logw, "dashboard: alarms close: %v\n", err)
+		}
+	}
+	if history := h.history.Load(); history != nil {
+		if err := history.Close(); err != nil {
+			fmt.Fprintf(logw, "dashboard: alert history close: %v\n", err)
 		}
 	}
 }

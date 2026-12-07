@@ -153,7 +153,7 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
     ConvoScroll: { pinPhased: nop, reset: nop },
     BoardViewport: { reset: nop },
     setLayout: nop, setInput: nop, setExtraMotion: nop, setTab: nop, setCtab: nop,
-    gmenu: null, live: true, cardBoard: false, INPUT_KEY: 'in', EXTRA_MOTION_KEY: 'em',
+    gmenu: null, live: true, sessionBooted: true, cardBoard: false, INPUT_KEY: 'in', EXTRA_MOTION_KEY: 'em',
     syncChead: () => {}, shStaged: false, swapBoot: false, swapGen: 0, swapping: false, swapReset: false, modeHash: '', hiddenRegions: {},
     SWAP_ROOT: ['data-rid', 'data-board-incarnation', 'data-can-edit-settings', 'data-handed'], compact: false,
     boardReleaseFrame: 0, swapDotFrame: 0, boardReleaseTimer: 0, swapDotTimer: 0, boardReturnTimer: 0,
