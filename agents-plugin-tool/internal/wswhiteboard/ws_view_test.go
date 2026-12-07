@@ -632,7 +632,25 @@ func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
       &amp;lt;
       ` + "```" + `
 
-      Inline math $A &gt; B$, $A &lt; B$, $A &amp; B$, $A &amp;= B$, $A \&amp; B$, $A &= B$, $A \& B$, $A &amp;lt; B$, $A < B$, and $A > B$.
+      Inline math $Igt &gt; Igt$, $Ilt &lt; Ilt$, $Iamp &amp; Iamp$, $IampEq &amp;= IampEq$, $IescAmp \&amp; IescAmp$, $IrawEq &= IrawEq$, $IrawEsc \& IrawEsc$, $Idouble &amp;lt; Idouble$, $IrawLt < IrawLt$, $IrawGt > IrawGt$, and $Iquote &quot; Iquote$.
+      $$Bgt &gt; Bgt$$
+      $$Blt &lt; Blt$$
+      $$Bamp &amp; Bamp$$
+      $$BampEq &amp;= BampEq$$
+      $$BescAmp \&amp; BescAmp$$
+      $$BrawEq &= BrawEq$$
+      $$BrawEsc \& BrawEsc$$
+      $$Bdouble &amp;lt; Bdouble$$
+      $$BrawLt < BrawLt$$
+      $$BrawGt > BrawGt$$
+      $$Bquote &quot; Bquote$$
+      $$
+      \begin{aligned}
+      MampEq &amp;= N \\
+      Mlt &lt; Mgt &gt; N
+      \end{aligned}
+      $$
+      Legacy math $A &gt; B$, $A &lt; B$, $A &amp; B$, $A &amp;= B$, $A \&amp; B$, $A &= B$, $A \& B$, $A &amp;lt; B$, $A < B$, and $A > B$.
       $$A &gt; B$$
       $$A &lt; B$$
       $$A &amp; B$$
@@ -669,6 +687,13 @@ func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
 	}
 	replyGot := capturedView(t, frames[0]["data-srcdoc"])
 
+	inlineMath := func(tex string) string {
+		return `<span class="ws-math ws-math-inline" data-ws-math="inline">` + tex + `</span>`
+	}
+	blockMath := func(tex string) string {
+		return `<div class="ws-math ws-math-block" data-ws-math="block">` + tex + `</div>`
+	}
+
 	for _, tc := range []struct {
 		name string
 		got  string
@@ -685,6 +710,32 @@ func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
 				`Prose Vec&lt;T&gt; and &amp;lt; stay unchanged.`,
 				"<pre><code class=\"language-go\">after_seq=&lt;N&gt;\nraw := &quot;&lt;conv-id&gt;&quot;\n</code></pre>",
 				"<pre><code>&amp;lt;\n</code></pre>",
+				inlineMath(`Igt &gt; Igt`),
+				inlineMath(`Ilt &lt; Ilt`),
+				inlineMath(`Iamp &amp; Iamp`),
+				inlineMath(`IampEq &amp;= IampEq`),
+				inlineMath(`IescAmp \&amp; IescAmp`),
+				inlineMath(`IrawEq &amp;= IrawEq`),
+				inlineMath(`IrawEsc \&amp; IrawEsc`),
+				inlineMath(`Idouble &amp;lt; Idouble`),
+				inlineMath(`IrawLt &lt; IrawLt`),
+				inlineMath(`IrawGt &gt; IrawGt`),
+				inlineMath(`Iquote &quot; Iquote`),
+				blockMath(`Bgt &gt; Bgt`),
+				blockMath(`Blt &lt; Blt`),
+				blockMath(`Bamp &amp; Bamp`),
+				blockMath(`BampEq &amp;= BampEq`),
+				blockMath(`BescAmp \&amp; BescAmp`),
+				blockMath(`BrawEq &amp;= BrawEq`),
+				blockMath(`BrawEsc \&amp; BrawEsc`),
+				blockMath(`Bdouble &amp;lt; Bdouble`),
+				blockMath(`BrawLt &lt; BrawLt`),
+				blockMath(`BrawGt &gt; BrawGt`),
+				blockMath(`Bquote &quot; Bquote`),
+				blockMath(`\begin{aligned}
+MampEq &amp;= N \\
+Mlt &lt; Mgt &gt; N
+\end{aligned}`),
 				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &gt; B</span>`,
 				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &lt; B</span>`,
 				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &amp; B</span>`,
@@ -707,11 +758,22 @@ func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
 	}
 
 	// Non-<ws:view> regular Markdown stays 100% unchanged.
-	plainMD := "Regular `id:remote-&lt;conv-id&gt;` and\n\n```\nafter_seq=&lt;N&gt;\n```"
+	plainMD := "Regular `id:remote-&lt;conv-id&gt;` and\n\n```\nafter_seq=&lt;N&gt;\n```\n\nMath $Pgt &gt; Pgt$, $Plt &lt; Plt$, $PampEq &amp;= PampEq$, $PescAmp \\&amp; PescAmp$, $Pdouble &amp;lt; Pdouble$, $PrawEq &= PrawEq$, $PrawEsc \\& PrawEsc$, $PrawLt < PrawLt$, $PrawGt > PrawGt$, and $Pquote &quot; Pquote$."
 	plainPanel := string((&pageData{}).renderPanel(EntryView{Entry: Entry{ID: "plain", Text: plainMD}}))
 	plainReply := string(RenderText(plainMD, TextTargets{HTML: true, ViewKey: "reply:plain:0"}))
 	for _, out := range []string{plainPanel, plainReply} {
-		wantAll(t, out, `<code>id:remote-&amp;lt;conv-id&amp;gt;</code>`, `after_seq=&amp;lt;N&amp;gt;`)
+		wantAll(t, out, `<code>id:remote-&amp;lt;conv-id&amp;gt;</code>`, `after_seq=&amp;lt;N&amp;gt;`,
+			inlineMath(`Pgt &amp;gt; Pgt`),
+			inlineMath(`Plt &amp;lt; Plt`),
+			inlineMath(`PampEq &amp;amp;= PampEq`),
+			inlineMath(`PescAmp \&amp;amp; PescAmp`),
+			inlineMath(`Pdouble &amp;amp;lt; Pdouble`),
+			inlineMath(`PrawEq &amp;= PrawEq`),
+			inlineMath(`PrawEsc \&amp; PrawEsc`),
+			inlineMath(`PrawLt &lt; PrawLt`),
+			inlineMath(`PrawGt &gt; PrawGt`),
+			inlineMath(`Pquote &amp;quot; Pquote`),
+		)
 	}
 }
 
