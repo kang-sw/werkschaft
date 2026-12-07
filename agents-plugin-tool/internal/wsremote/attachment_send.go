@@ -32,7 +32,7 @@ func (s *Store) SendReplyAttachments(req AttachSendRequest) (AttachSendResult, e
 	}
 	if peer.ConvKind == Mesh {
 		s.mu.Unlock()
-		return result, refusal(AttachmentUnavailable, "attachments to remote agents require owner approval support")
+		return s.requestMeshTransfer(req)
 	}
 	state, room := s.rooms.manifests[peer.ConvID]
 	if room && state.Manifest.FanoutMode == RoomFanoutDaemon || peer.ClientID == RoomClientID {

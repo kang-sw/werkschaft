@@ -248,7 +248,11 @@ func (b *Bridge) roomSyncOwner(d PairedDevice, row RoomSyncRow) bool {
 	if d.SlotID != row.SlotID {
 		return false
 	}
-	for _, owner := range b.RoomOwnerSlots() {
+	owners := b.RoomOwnerSlots()
+	if row.Kind == "transfer_approval_request" || row.Kind == "transfer_approval_status" {
+		owners = b.AttachOwnerSlots()
+	}
+	for _, owner := range owners {
 		if owner.DeviceID == d.DeviceID && owner.SlotID == d.SlotID {
 			return true
 		}
@@ -257,13 +261,13 @@ func (b *Bridge) roomSyncOwner(d PairedDevice, row RoomSyncRow) bool {
 }
 
 func (b *Bridge) queueRoomPush(d PairedDevice, row RoomSyncRow) {
-	if b.isOnline(d.SlotID) || d.Push == nil || b.roomSync.pushed[row.Seq] || row.Kind != "room_sync_event" {
+	if b.isOnline(d.SlotID) || d.Push == nil || b.roomSync.pushed[row.Seq] {
 		return
 	}
 	var env struct {
 		Role string `json:"role"`
 	}
-	if json.Unmarshal(row.PayloadJSON, &env) != nil || env.Role != "agent" {
+	if row.Kind != "transfer_approval_request" && row.Kind != "transfer_approval_status" && (row.Kind != "room_sync_event" || json.Unmarshal(row.PayloadJSON, &env) != nil || env.Role != "agent") {
 		return
 	}
 	// Share the existing push worker/subscription lifecycle, but never its

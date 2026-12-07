@@ -67,7 +67,7 @@ func (s *Store) MeshAccepted(seq int64) error {
 	}
 	at := s.opts.Now()
 	if err := s.meshWrite(func(tx *sql.Tx) error {
-		if r.Kind != "mail" {
+		if !isMeshMailKind(r.Kind) {
 			_, err := tx.Exec("DELETE FROM remote_mesh_outbox WHERE seq=?", seq)
 			return err
 		}
@@ -76,7 +76,7 @@ func (s *Store) MeshAccepted(seq int64) error {
 	}, nil, false); err != nil {
 		return err
 	}
-	if r.Kind == "mail" {
+	if isMeshMailKind(r.Kind) {
 		r.State, r.AcceptedAt = "accepted", at
 		s.mesh.outbox[seq] = r
 	} else {
@@ -95,7 +95,7 @@ func (s *Store) MeshReceipt(peerHostID, mailID, status, reason string) (*MeshOut
 		return nil, ErrClosed
 	}
 	for seq, r := range s.mesh.outbox {
-		if r.Kind != "mail" || r.PeerHostID != peerHostID || r.MailID != mailID {
+		if !isMeshMailKind(r.Kind) || r.PeerHostID != peerHostID || r.MailID != mailID {
 			continue
 		}
 		if err := s.meshWrite(func(tx *sql.Tx) error {

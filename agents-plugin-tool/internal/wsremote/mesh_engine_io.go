@@ -193,7 +193,7 @@ func (e *MeshEngine) frame(ctx context.Context, f meshFrame) error {
 			return nil
 		}
 		if f.Code == "not_member" {
-			if row.Kind == "mail" {
+			if isMeshMailKind(row.Kind) {
 				removed, err := e.store.MeshReceipt(row.PeerHostID, row.MailID, "delivered", "")
 				if err != nil {
 					return err
@@ -362,7 +362,7 @@ func (e *MeshEngine) drain() error {
 	}
 	for _, r := range rows {
 		if _, ok := e.peers[r.PeerHostID]; !ok {
-			if r.Kind == "mail" {
+			if isMeshMailKind(r.Kind) {
 				removed, err := e.store.MeshReceipt(r.PeerHostID, r.MailID, "delivered", "")
 				if err != nil {
 					return err

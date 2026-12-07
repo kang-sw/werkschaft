@@ -299,6 +299,35 @@ CREATE TABLE IF NOT EXISTS remote_file_transfers(
 - Restart: `approved` rows resume release; overdue `pending_approval` rows
   expire. Tests drive `ExpireTransfers(now)` and release directly.
 
+Terminal notices use a separate additive Type 3 queue, committed in the same
+transaction as the terminal transfer and owner statuses:
+
+```sql
+CREATE TABLE IF NOT EXISTS remote_transfer_notices(
+ id TEXT PRIMARY KEY, session_reply_id TEXT NOT NULL, text TEXT NOT NULL,
+ created_at TEXT NOT NULL, posted INTEGER NOT NULL DEFAULT 0);
+```
+
+The worker uses the existing idempotent local mailbox notice sink: post once,
+checkpoint `posted`, finalize the witness, then delete the intent. This queue
+must remain separate from `remote_mesh_notices`: older mesh notice readers
+interpret unknown kinds as account-leave notices and would retire them with
+the wrong text. Older binaries ignore both new transfer tables; `user_version`
+remains 1.
+
+The route seam is `requestTransfer(req, transferRecord, validateLocked)` for
+snapshot preparation and request admission. The callback checks the current
+route and all bound remote targets with `s.mu` held, before and after snapshots.
+For `route: room`, `Store.roomTransferRelease` runs under `s.mu` after background
+upload. It fills the record's `Skipped` and `Reason` (`reason` carries the room
+`stop_reason`, without a new wire member), then calls `transferWriteLocked`
+with the room mesh/owner rows and SQL delta. That one transaction commits room
+state, transfer outcome, approval status and terminal notice; the hook publishes
+room RAM only after success. The delivered notice names skipped recipients
+and `stop_reason` explicitly. Install the hook on room context initialization,
+including after restart.
+
+
 ### Group rooms (Phase 2, Decisions 8–10)
 
 - The `(2563)` guard in the room send is replaced by this path.

@@ -236,6 +236,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.workers.Add(1)
 	go b.pushWorker()
 	b.startAttachmentJobs()
+	b.startTransfers()
 	go b.run()
 	b.workers.Add(1)
 	go func() { defer b.workers.Done(); b.account.Run(b.ctx) }()
@@ -426,6 +427,7 @@ func (b *Bridge) run() {
 			b.completePush(result)
 		case <-ticker.C:
 			b.expireFlights()
+			b.wakeTransfers()
 			if b.recoverPairs {
 				b.recoverPairing()
 			}
@@ -820,6 +822,8 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 		return true
 	}
 	switch header.Type {
+	case "transfer_approval_decision":
+		return b.admitTransferDecision(d.SlotID, raw)
 	case "device_capabilities":
 		return b.admitDeviceCapabilities(d, raw)
 	case "room_manifest_upsert", "room_control":

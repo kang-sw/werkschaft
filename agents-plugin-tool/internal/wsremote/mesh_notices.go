@@ -76,7 +76,7 @@ func (s *Store) meshDiscardIntents(rows []MeshOutboxRow, kind string) ([]meshNot
 	}
 	counts := map[string]int{}
 	for _, r := range rows {
-		if r.Kind == "mail" {
+		if isMeshMailKind(r.Kind) {
 			counts[r.SessionReplyID]++
 		}
 	}

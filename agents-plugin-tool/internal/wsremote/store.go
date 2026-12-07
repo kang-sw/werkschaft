@@ -31,30 +31,36 @@ type admission struct {
 // Store holds one Type 3 SQLite connection for recovery and serves all reads
 // from memory. No mailbox operation runs with mu or a DB transaction held.
 type Store struct {
-	mu             sync.Mutex
-	db             *sql.DB
-	conn           *sql.Conn
-	opts           Options
-	closed         bool
-	bindings       map[string]BindingRecord
-	bindingTargets map[string]string
-	peers          map[string]PeerRecord
-	active         map[string]string
-	admissions     map[string]admission
-	correlation    map[string]string
-	pending        map[int64]OutboxRow
-	flights        map[string]chan struct{}
-	turns          map[string]map[string]bool
-	signal         chan struct{}
-	lastStamp      int64
-	maintenance    uint64
-	inputs         map[inputKey]stagedInput
-	mesh           meshStore
-	rooms          roomStore
-	attachments    AttachmentContext
-	attachJobs     map[string]attachJob
-	attachWake     chan struct{}
-	dir            string
+	mu                  sync.Mutex
+	db                  *sql.DB
+	conn                *sql.Conn
+	opts                Options
+	closed              bool
+	bindings            map[string]BindingRecord
+	bindingTargets      map[string]string
+	peers               map[string]PeerRecord
+	active              map[string]string
+	admissions          map[string]admission
+	correlation         map[string]string
+	pending             map[int64]OutboxRow
+	flights             map[string]chan struct{}
+	turns               map[string]map[string]bool
+	signal              chan struct{}
+	lastStamp           int64
+	maintenance         uint64
+	inputs              map[inputKey]stagedInput
+	mesh                meshStore
+	rooms               roomStore
+	attachments         AttachmentContext
+	attachJobs          map[string]attachJob
+	attachWake          chan struct{}
+	transfers           map[string]transferRecord
+	transferWake        chan struct{}
+	transferFlights     map[string]bool
+	transferCleanup     map[string]bool
+	transferNotices     map[string]transferNoticeRecord
+	roomTransferRelease roomTransferReleaseFunc
+	dir                 string
 }
 
 func Open(dir string, opts Options) (*Store, error) {
@@ -117,6 +123,9 @@ func Open(dir string, opts Options) (*Store, error) {
 	}
 	if err == nil {
 		err = s.restoreAttachJobs()
+	}
+	if err == nil {
+		err = s.restoreTransfers()
 	}
 	if err != nil {
 		_ = s.Close()

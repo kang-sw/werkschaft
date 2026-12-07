@@ -45,6 +45,7 @@ func (b *Bridge) attachmentCapable() bool { return b.attachment.capable.Load() }
 func (b *Bridge) setAttachmentCapable(capable bool) {
 	if b.attachment.capable.Swap(capable) != capable {
 		signalBridge(b.directoryWake)
+		b.wakeTransfers()
 		b.attachment.meshDirty.Store(true)
 		if b.mesh != nil {
 			signalBridge(b.mesh.wake)
