@@ -158,15 +158,15 @@ async function checkSpawns(page) {
     const beforeCue = await snapshot();
     assert.equal((await fetch(control)).status, 204);
     await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.spawns.instances
-      .some(i => i.key === 'pop:mail_new' && i.visible && i.resolved), null, { timeout: 10_000 });
+      .some(i => i.key === 'cue_mail_new' && i.visible && i.resolved), null, { timeout: 10_000 });
     const mail = await page.evaluate(() => ({
-      instance: window.WsCompanion.debugStage().vrm.spawns.instances.find(i => i.key === 'pop:mail_new'),
+      instance: window.WsCompanion.debugStage().vrm.spawns.instances.find(i => i.key === 'cue_mail_new'),
       top: window.qa.laptop()
     }));
     assert.equal(mail.instance.anchor, 'laptop#top');
     assert.ok(mail.instance.position[1] >= mail.top[1], 'mail bubble sits above the lid-top anchor');
     assert.deepEqual(await snapshot(), beforeCue, 'SSE cue preserves the body pose and clip layers');
-    console.log('SSE brain_mail_recv pops mail_new at resolved laptop#top without body changes');
+    console.log('SSE brain_mail_recv spawns cue_mail_new at resolved laptop#top without body changes');
     if (shots) {
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('ws-companion-config', { detail: { enabled: false } })));
       await activate(page, packID, false);
