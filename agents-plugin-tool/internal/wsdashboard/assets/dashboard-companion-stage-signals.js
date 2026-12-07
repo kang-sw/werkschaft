@@ -250,6 +250,14 @@
       S.dozeWakeUntil = Math.max(S.dozeWakeUntil || 0, S.now + 3000);
     }
 
+    function computeDozing(co, phoneBusy, awayDoze, playing) {
+      const dBeat = playing?.entry?.priority === 62 ? playing.beat : null;
+      if (C.stateMachine?.scriptOwnsBase?.(S, dBeat)) return false;
+      const idleMs = S.now - S.lastBusy;
+      return !phoneBusy && (awayDoze || co?.phoneMode !== "browse" && !S.sessionInactive &&
+        S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
+    }
+
     function knockBody(fxX, fxY) {
       const co = S.rig?.getCoLeadState?.();
       const sleepy = co?.overrideBeat === "sleepy" || (S.now >= S.dozeWakeUntil && (
@@ -817,7 +825,7 @@
     return {
       setMood,
       replayPhoneToRig,
-      knockBody,
+      knockBody, computeDozing,
       phoneWake,
       syncUnread,
       brainUnread,

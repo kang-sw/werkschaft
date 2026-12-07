@@ -282,7 +282,7 @@
       eyeYaw += eyeState.saccadeYaw;
       eyePitch += eyeState.saccadePitch;
 
-      const allowIdleRoam = S.overrideBeat === "auto" && activity === "idle" && !hovered &&
+      const allowIdleRoam = !S.scriptOwnsBase && S.overrideBeat === "auto" && activity === "idle" && !hovered &&
         !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !ctx.modalDim && !ctx.disableIdleRoam;
       const br = breakout.step(dt, { allowIdleRoam, clockDt: wallDt, duckDy: -Math.max(0, S.duckWeight) * baseVisH * DUCK_DROP, duckDz: -S.duckWeight * baseScale * 0.15 });
       S.breakoutMode = br.mode;

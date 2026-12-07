@@ -735,8 +735,7 @@
       const rawPlaying = S.runner.tick(S.now, false);
       const playing = C.stateMachine?.isUpdateActive() && rawPlaying?.entry.priority !== 62 ? null : rawPlaying;
       const beats = S.timing.passive;
-      const idleMs = S.now - S.lastBusy;
-      S.dozing = !phoneBusy && (awayDoze || co?.phoneMode !== "browse" && !S.sessionInactive && S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
+      S.dozing = signals.computeDozing(co, phoneBusy, awayDoze, playing);
       const passive = S.dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
       const basePlaying = playing?.partial ? S.runner.ruleBeat() : playing;
       let next = basePlaying?.beat || passive;
