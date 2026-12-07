@@ -119,7 +119,8 @@
 }
 .ah-pop .ah-pill[hidden] { display: none; }
 .ah-pop .ah-pill[data-tone="alarm"] { background: color-mix(in srgb, var(--wb-warn) 20%, transparent); color: var(--wb-warn-ink); }
-.ah-pop .ah-pill[data-tone="armed"] { background: color-mix(in srgb, var(--wb-warn) 12%, transparent); color: var(--wb-warn-ink); }
+.ah-pop .ah-pill[data-tone="armed"] { gap: 4px; background: color-mix(in srgb, var(--wb-warn) 12%, transparent); color: var(--wb-warn-ink); }
+.ah-pop .ah-pill[data-tone="armed"]::before { content: "\23F1\FE0E"; }
 .ah-pop .ah-pill[data-tone="zero"] { background: var(--wb-wash); color: var(--wb-muted-fg); }
 .ah-pop .ah-sp { flex: 1; }
 .ah-pop .ah-act {
@@ -206,7 +207,8 @@
 .ah-pop .ah-it[data-type="entry"][data-unread="0"]::before { opacity: .35; }
 .ah-pop .ah-it[data-tone="alarm"][data-unread="1"] { background: color-mix(in srgb, var(--wb-warn) 8%, transparent); }
 .ah-pop .ah-it[data-tone="alarm"][data-unread="1"]:hover { background: color-mix(in srgb, var(--wb-warn) 14%, transparent); }
-.ah-pop .ah-it[data-type="armed"] { padding-right: 72px; }
+/* The armed row's cancel pill sits bottom-right; only its chip line makes room. */
+.ah-pop .ah-it[data-type="armed"] .ah-l3 { margin-right: 56px; }
 .ah-pop .ah-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ah-pop .ah-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-primary); }
 .ah-pop .ah-it[data-tone="alarm"] .ah-dot { background: var(--wb-warn); }
@@ -234,13 +236,15 @@
   padding: 1px 7px;
   border-radius: 999px;
   font: 700 10px/1.5 var(--wb-sans);
+  letter-spacing: .04em;
+  text-transform: uppercase;
   white-space: nowrap;
   background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
   color: var(--wb-primary);
 }
 .ah-pop .ah-tag[data-tone="alarm"],
-.ah-pop .ah-tag[data-tone="fired"],
-.ah-pop .ah-tag[data-tone="armed"] { background: color-mix(in srgb, var(--wb-warn) 22%, transparent); color: var(--wb-warn-ink); }
+.ah-pop .ah-tag[data-tone="fired"] { background: color-mix(in srgb, var(--wb-warn) 24%, transparent); color: var(--wb-warn-ink); }
+.ah-pop .ah-tag[data-tone="armed"],
 .ah-pop .ah-tag[data-tone="cancelled"] { background: var(--wb-wash); color: var(--wb-muted-fg); }
 .ah-pop .ah-msg {
   margin: 2px 0 0;
@@ -268,6 +272,7 @@
   white-space: nowrap;
   vertical-align: top;
 }
+.ah-pop .ah-cond::before { content: "\23F1\FE0E\00A0"; }
 .ah-pop .ah-l3 { display: flex; align-items: center; gap: 5px; margin: 5px 0 0 13px; min-width: 0; flex-wrap: wrap; }
 .ah-pop .ah-chip {
   flex: none;
@@ -282,8 +287,8 @@
   white-space: nowrap;
 }
 .ah-pop .ah-chip-s { color: var(--wb-fg); font-weight: 700; max-width: 22ch; }
-.ah-pop .ah-chip-b { font-family: var(--wb-mono); font-size: 10.5px; max-width: 26ch; }
-.ah-pop .ah-chip-t { border-radius: 999px; background: var(--wb-muted); padding: 0 8px; }
+.ah-pop .ah-chip-b { font-family: var(--wb-mono); font-size: 10.5px; max-width: 19ch; }
+.ah-pop .ah-chip-t { border-radius: 999px; background: var(--wb-muted); padding: 0 8px; display: inline-flex; align-items: center; gap: 3px; }
 .ah-pop .ah-chip-t::before { content: "#"; opacity: .6; }
 .ah-pop .ah-hint {
   display: block;
@@ -294,7 +299,7 @@
 .ah-pop .ah-cancel {
   position: absolute;
   right: 12px;
-  top: 8px;
+  bottom: 9px;
   height: 20px;
   padding: 0 8px;
   border: 0;
