@@ -503,19 +503,6 @@
     "261207-bug-companion-v3-springbone-lag-spike-substep-and-reset": {
       "registered_at": "2026-12-07T11:34:33Z"
     },
-    "261207-feat-remote-pwa-attachments-ws-attach-and-approved-transfers": {
-      "registered_at": "2026-12-07T12:33:54Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T17:16:16Z",
-        "impl": {
-          "branch": "impl/develop/zips-cover-scarf"
-        }
-      }
-    },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
       "registered_at": "2026-12-07T03:11:01Z"
     },
