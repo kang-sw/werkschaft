@@ -2,8 +2,10 @@ import { LAYERS, SHADOW_EXTENT_M, SHADOW_TEX_SIZE, NOISE_SIZE } from './sky-shad
 import type { SkyLayer } from './sky-shaders-contract.ts';
 
 const DEG = Math.PI / 180;
-const TARGETS_PER_UNIT = 4; // A, B, S, D RGBA8 render targets per active layer/shadow unit
+export const TARGETS_PER_UNIT = 3; // A, B, S RGBA8 render targets per active layer/shadow unit
 const BYTES_PER_RGBA8 = 4;
+
+export type SkyTier = 1 | 2;
 
 export type SkyQualityProfileId = 'full' | 'rail-compact';
 export type CloudLayerName = 'cirrus' | 'hero' | 'bank' | 'near';
@@ -22,6 +24,8 @@ export const ABOVE_CLOUD_SEA_ENABLED_LAYERS: readonly SkyLayerName[] = ['cirrus'
 
 export interface SkyQualityProfile {
   readonly id: SkyQualityProfileId;
+  readonly tier: SkyTier;
+  readonly ambientTilesPerSec: { readonly slow: number; readonly normal: number };
   readonly layers: readonly SkyLayer[];
   readonly shadowSize: number;
   readonly shadowExtentM: number;
@@ -67,11 +71,13 @@ function cloneLayer(layer: SkyLayer, scale = 1): SkyLayer {
 
 export const FULL_SKY_PROFILE: SkyQualityProfile = {
   id: 'full',
+  tier: 1,
+  ambientTilesPerSec: {slow: 24, normal: 48},
   layers: LAYERS.map(layer => cloneLayer(layer, 1)),
   shadowSize: SHADOW_TEX_SIZE,
   shadowExtentM: SHADOW_EXTENT_M,
   noiseSize: NOISE_SIZE,
-  burstTiles: 2,
+  burstTiles: 4,
   maxFadesPerFrame: 5,
   amortizePreview: false,
   precipCount: 2800,
@@ -79,14 +85,24 @@ export const FULL_SKY_PROFILE: SkyQualityProfile = {
   maxBackingPixels: 2_100_000,
 };
 
+export const FULL_SKY_PROFILE_2X: SkyQualityProfile = {
+  ...FULL_SKY_PROFILE,
+  tier: 2,
+  layers: LAYERS.map((layer, i) => cloneLayer(layer, i === 0 ? 1 : 2)),
+  maxDpr: 1.5,
+  maxBackingPixels: 4_000_000,
+};
+
 export const RAIL_COMPACT_SKY_PROFILE: SkyQualityProfile = {
   id: 'rail-compact',
+  tier: 1,
+  ambientTilesPerSec: {slow: 12, normal: 24},
   layers: LAYERS.map(layer => cloneLayer(layer, 0.5)),
   shadowSize: Math.max(64, Math.round(SHADOW_TEX_SIZE * 0.5)),
   shadowExtentM: SHADOW_EXTENT_M,
   noiseSize: Math.max(16, Math.round(NOISE_SIZE * 0.5)),
-  burstTiles: 1,
-  maxFadesPerFrame: 2,
+  burstTiles: 2,
+  maxFadesPerFrame: 5,
   amortizePreview: true,
   precipCount: 900,
   maxDpr: 1.25,
@@ -158,13 +174,17 @@ export function estimateSkyVramBytes(
 
 export function resolveSkyProfile(
   profile?: SkyQualityProfileId | Partial<SkyQualityProfile>,
+  tierOrLayers: SkyTier | readonly SkyLayerName[] = 1,
   enabledLayers?: readonly SkyLayerName[],
 ): ResolvedSkyProfile {
+  const tier = typeof tierOrLayers === 'number' ? tierOrLayers : 1;
+  if (typeof tierOrLayers !== 'number') enabledLayers = tierOrLayers;
   const baseId: SkyQualityProfileId = typeof profile === 'string'
     ? (profile === 'rail-compact' ? 'rail-compact' : 'full')
     : (profile?.id === 'rail-compact' ? 'rail-compact' : 'full');
-  const base = SKY_QUALITY_PROFILES[baseId];
-  const overrides = typeof profile === 'object' && profile ? profile : undefined;
+  const base = baseId === 'full' && tier === 2 ? FULL_SKY_PROFILE_2X : SKY_QUALITY_PROFILES[baseId];
+  const builtin = profile === FULL_SKY_PROFILE || profile === FULL_SKY_PROFILE_2X || profile === RAIL_COMPACT_SKY_PROFILE;
+  const overrides = typeof profile === 'object' && profile && !builtin ? profile : undefined;
   const layers: SkyLayer[] = (overrides?.layers ?? base.layers).map(layer => ({
     ...layer,
     el: [layer.el[0], layer.el[1]] as [number, number],
@@ -172,6 +192,8 @@ export function resolveSkyProfile(
   }));
   const merged: SkyQualityProfile = {
     id: baseId,
+    tier: base.tier,
+    ambientTilesPerSec: overrides?.ambientTilesPerSec ?? base.ambientTilesPerSec,
     layers,
     shadowSize: Math.max(32, Math.floor(overrides?.shadowSize ?? base.shadowSize)),
     shadowExtentM: Math.max(500, Number(overrides?.shadowExtentM ?? base.shadowExtentM)),

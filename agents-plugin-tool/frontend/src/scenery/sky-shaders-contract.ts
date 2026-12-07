@@ -46,6 +46,11 @@ uniform sampler2D uCloudLayer1;   // hero cumulonimbus
 uniform sampler2D uCloudLayer2;   // reserved legacy Bank slot
 uniform sampler2D uCloudLayer3;   // unified volumetric clouds
 uniform sampler2D uCloudShadowMap;
+uniform sampler2D uCloudPrev0;
+uniform sampler2D uCloudPrev1;
+uniform sampler2D uCloudPrev3;
+uniform sampler2D uCloudShadowPrev;
+uniform vec4 uCloudFade;
 
 uniform vec4 uLayerShift;         // per-layer u offset (frame-rate UV sweep)
 uniform vec3 uMoonDir;
@@ -159,10 +164,18 @@ vec3 cloudSkyGradient(vec3 d, float mu) {
 }
 
 vec4 cloudLayerFetch(int i, vec2 uv) {
-  if (i == 0) return textureLod(uCloudLayer0, uv, 0.0);
-  if (i == 1) return textureLod(uCloudLayer1, uv, 0.0);
-  if (i == 2) return vec4(0.0);
-  return textureLod(uCloudLayer3, uv, 0.0);
+  if (i == 2) return texture(uCloudLayer2, uv);
+  float f = i == 0 ? uCloudFade.x : (i == 1 ? uCloudFade.y : uCloudFade.z);
+  vec4 current;
+  if (i == 0) current = textureLod(uCloudLayer0, uv, 0.0);
+  else if (i == 1) current = textureLod(uCloudLayer1, uv, 0.0);
+  else current = textureLod(uCloudLayer3, uv, 0.0);
+  if (f >= 0.999) return current;
+  vec4 previous;
+  if (i == 0) previous = textureLod(uCloudPrev0, uv, 0.0);
+  else if (i == 1) previous = textureLod(uCloudPrev1, uv, 0.0);
+  else previous = textureLod(uCloudPrev3, uv, 0.0);
+  return mix(previous, current, f);
 }
 
 vec4 cloudLayerSample(int i, float az, float el) {
@@ -252,6 +265,12 @@ float sampleCloudShadow(vec2 worldXZ) {
   float r = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[0]!)} + uCloudShadowShift[0]), 0.0).r;
   float g = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[1]!)} + uCloudShadowShift[1]), 0.0).g;
   float b = textureLod(uCloudShadowMap, fract(worldXZ / ${glf(SHADOW_SCALES[2]!)} + uCloudShadowShift[2]), 0.0).b;
+  float f = uCloudFade.w;
+  if (f < 0.999) {
+    r = mix(textureLod(uCloudShadowPrev, fract(worldXZ / ${glf(SHADOW_SCALES[0]!)} + uCloudShadowShift[0]), 0.0).r, r, f);
+    g = mix(textureLod(uCloudShadowPrev, fract(worldXZ / ${glf(SHADOW_SCALES[1]!)} + uCloudShadowShift[1]), 0.0).g, g, f);
+    b = mix(textureLod(uCloudShadowPrev, fract(worldXZ / ${glf(SHADOW_SCALES[2]!)} + uCloudShadowShift[2]), 0.0).b, b, f);
+  }
   float tr = clamp(r * g * b, 0.0, 1.0);
   // Dramatic mode deepens sweeping ground cloud shadows; overcast softens shadow contrast naturally.
   float floorVal = 0.24 * uStyleWeights.x + 0.10 * uStyleWeights.y + 0.30 * uStyleWeights.z;
@@ -342,6 +361,7 @@ vec3 skyGrade(vec3 hdr) {
 
 export const SNIPPET_UNIFORMS = [
   'uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap',
+  'uCloudPrev0', 'uCloudPrev1', 'uCloudPrev3', 'uCloudShadowPrev', 'uCloudFade',
   'uLayerShift', 'uSunDir', 'uMoonDir', 'uMoonColor', 'uWindVec', 'uGroundFog', 'uSkyTint', 'uHaze',
   'uStyleWeights', 'uCloudsEnabled', 'uCloudDeckEnabled',
   'uCloudZenith', 'uCloudMid', 'uCloudHorizon', 'uCloudHaze', 'uCloudSunColor',
@@ -389,18 +409,6 @@ void main() {
   vec3 dir = normalize(uCamForward + uCamRight * (vNdc.x * uCamTan.x) + uCamUp * (vNdc.y * uCamTan.y));
   vec3 hdr = sampleBakedSky(dir);
   oFrag = vec4(skyGrade(hdr), 1.0);
-}`;
-
-// Periodic 64^3 3D Worley + gradient FBM volume.
-export const MIX_FRAGMENT = `#version 300 es
-precision highp float;
-uniform sampler2D uA;
-uniform sampler2D uB;
-uniform float uMix;
-out vec4 outColor;
-void main() {
-  ivec2 p = ivec2(gl_FragCoord.xy);
-  outColor = mix(texelFetch(uA, p, 0), texelFetch(uB, p, 0), uMix);
 }`;
 
 export const DEBUG_LAYER_FRAGMENT = `#version 300 es

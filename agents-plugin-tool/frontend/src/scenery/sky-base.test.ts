@@ -8,60 +8,8 @@ import { computeMoonLighting } from './sky-presets.ts';
 import { SKY_BASE_GLSL, SHADOW_FRAGMENT, SNIPPET_UNIFORMS } from './sky-shaders.ts';
 import type { SkyBaseGroundView, SkyEnvironmentFrame, WeatherModeId, SeasonId, TodId, Vec3 } from './types.ts';
 
-interface GLCall {
-  name: string;
-  args: unknown[];
-  program: WebGLProgram | null;
-  framebuffer: WebGLFramebuffer | null;
-  texture: WebGLTexture | null;
-}
-
-function fakeGL() {
-  const enums = new Map<string, number>();
-  const listeners = new Map<string, EventListener>();
-  const calls: GLCall[] = [];
-  const sources = new Map<WebGLShader, string>();
-  const uniforms = new Map<WebGLProgram, string[]>();
-  let program: WebGLProgram | null = null, framebuffer: WebGLFramebuffer | null = null;
-  let texture: WebGLTexture | null = null;
-  const canvas = {
-    addEventListener(name: string, fn: EventListener) { listeners.set(name, fn); },
-    removeEventListener(name: string) { listeners.delete(name); },
-  };
-  const gl = new Proxy({ canvas } as unknown as WebGL2RenderingContext, {
-    get(target, key: string) {
-      if (key === 'canvas') return target.canvas;
-      if (/^[A-Z_0-9]+$/.test(key)) {
-        if (!enums.has(key)) enums.set(key, enums.size + 1);
-        return enums.get(key);
-      }
-      return (...args: unknown[]) => {
-        calls.push({ name: key, args, program, framebuffer, texture });
-        if (key === 'isContextLost' || key === 'isEnabled') return false;
-        if (key === 'getParameter') return args[0] === enums.get('VIEWPORT') || args[0] === enums.get('SCISSOR_BOX') ? [0, 0, 800, 600] :
-          args[0] === enums.get('COLOR_WRITEMASK') ? [true, true, true, true] : 0;
-        if (key === 'shaderSource') sources.set(args[0] as WebGLShader, args[1] as string);
-        if (key === 'attachShader') {
-          const p = args[0] as WebGLProgram;
-          const names = [...sources.get(args[1] as WebGLShader)!.matchAll(/uniform(?:\s+(?:highp|mediump|lowp))?\s+\w+\s+(\w+)/g)].map(m => m[1]!);
-          uniforms.set(p, [...new Set([...(uniforms.get(p) ?? []), ...names])]);
-        }
-        if (key === 'getProgramParameter') return args[1] === enums.get('ACTIVE_UNIFORMS') ? uniforms.get(args[0] as WebGLProgram)!.length : true;
-        if (key === 'getActiveUniform') return { name: uniforms.get(args[0] as WebGLProgram)![args[1] as number] };
-        if (key === 'getShaderParameter') return true;
-        if (key === 'checkFramebufferStatus') return enums.get('FRAMEBUFFER_COMPLETE');
-        if (key.startsWith('create')) return {};
-        if (key === 'getUniformLocation') return { name: args[1] };
-        if (key === 'useProgram') program = args[0] as WebGLProgram | null;
-        if (key === 'bindFramebuffer') framebuffer = args[1] as WebGLFramebuffer | null;
-        if (key === 'bindTexture' && args[0] === enums.get('TEXTURE_2D')) texture = args[1] as WebGLTexture | null;
-        return undefined;
-      };
-    },
-  });
-  void gl.FRAMEBUFFER_COMPLETE;
-  return { gl, listeners, calls, uniforms };
-}
+import {fakeGL} from './testing/sky-fixture.ts';
+import type {GLCall} from './testing/sky-fixture.ts';
 
 test('renderer consumes continuous frame and exposes the ground service contract', () => {
   const { gl, listeners } = fakeGL();
@@ -118,14 +66,14 @@ function settle(sky: ReturnType<typeof createSkyBase>, limit = 1000) {
   assert.equal(sky.isTransitioning(), false, 'bounded bake/fade work must eventually settle');
 }
 
-test('cirrus-only allocates four targets and never bakes disabled cloud/shadow units', () => {
+test('cirrus-only allocates three targets and never bakes disabled cloud/shadow units', () => {
   const { gl, calls, uniforms } = fakeGL();
   const sky = createSkyBase(gl, { enabledLayers: ['cirrus'], morphTickMode: 'normal', seed: 42 });
   const targets = calls.filter(c => c.name === 'texStorage2D');
-  assert.equal(targets.length, 4);
-  assert.deepEqual(targets.map(c => c.args.slice(3)), Array(4).fill([1024, 256]));
-  assert.equal(calls.filter(c => c.name === 'createFramebuffer').length, 5); // Four targets + one temporary noise FBO.
-  assert.equal(calls.filter(c => c.name === 'createTexture').length, 7); // Four targets + noise + two fallbacks.
+  assert.equal(targets.length, 3);
+  assert.deepEqual(targets.map(c => c.args.slice(3)), Array(3).fill([1024, 256]));
+  assert.equal(calls.filter(c => c.name === 'createFramebuffer').length, 4); // Three targets + one temporary noise FBO.
+  assert.equal(calls.filter(c => c.name === 'createTexture').length, 6); // Three targets + noise + two fallbacks.
   const solids = calls.filter(c => c.name === 'texImage2D');
   const fallbackLayer = solids[0]!.texture, fallbackShadow = solids[1]!.texture;
   assert.deepEqual(Array.from(solids[0]!.args[8] as Uint8Array), [0, 0, 0, 0]);
@@ -139,11 +87,13 @@ test('cirrus-only allocates four targets and never bakes disabled cloud/shadow u
   for (let i = 1; i <= 200; i++) sky.stepBake(0.1, i * 0.1);
   const draws = calls.filter(c => c.name === 'drawArrays');
   assert.ok(draws.length > 0);
-  assert.ok(draws.every(c => uniforms.get(c.program!)!.some(n => n === 'uCirrus' || n === 'uMix')));
+  assert.ok(draws.every(c => uniforms.get(c.program!)!.includes('uCirrus')));
   calls.length = 0;
   sky.bindSamplers(gl, gl.createProgram()!);
   const bindings = calls.filter(c => c.name === 'bindTexture' && c.args[0] === gl.TEXTURE_2D);
-  assert.deepEqual(bindings.map(c => c.args[1]), [sky.getDebugInfo().layerTextures[0], fallbackLayer, fallbackLayer, fallbackLayer, fallbackShadow]);
+  assert.deepEqual(bindings.slice(0, 5).map(c => c.args[1]), [sky.getDebugInfo().layerTextures[0], fallbackLayer, fallbackLayer, fallbackLayer, fallbackShadow]);
+  assert.ok(targets.some(target => target.texture === bindings[5]!.args[1]));
+  assert.deepEqual(bindings.slice(6).map(c => c.args[1]), [fallbackLayer, fallbackLayer, fallbackShadow]);
   sky.dispose();
 });
 
@@ -153,7 +103,7 @@ test('compact profile controls targets, noise mip allocation and precipitation i
     const sky = createSkyBase(gl, { profile: id, weather: 'rain' });
     const profile = sky.getProfile();
     const sizes = profile.layers.filter((_, i) => i !== 2).map(l => [l.w, l.h]).concat([[profile.shadowSize, profile.shadowSize]]);
-    assert.deepEqual(calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)), sizes.flatMap(size => Array(4).fill(size)));
+    assert.deepEqual(calls.filter(c => c.name === 'texStorage2D').map(c => c.args.slice(3)), sizes.flatMap(size => Array(3).fill(size)));
     const noise = calls.find(c => c.name === 'texStorage3D')!;
     assert.deepEqual(noise.args, [gl.TEXTURE_3D, id === 'full' ? 7 : 6, gl.RGBA8, profile.noiseSize, profile.noiseSize, profile.noiseSize]);
     assert.equal(calls.filter(c => c.name === 'generateMipmap' && c.args[0] === gl.TEXTURE_3D).length, 1);
@@ -294,7 +244,7 @@ test('burst and fade budgets settle fairly, style transitions converge and runti
   calls.length = 0;
   sky.stepBake(0.1, 0.1);
   assert.equal(calls.filter(c => c.name === 'drawArrays' && !uniforms.get(c.program!)!.includes('uMix')).length, 4);
-  assert.equal(calls.filter(c => c.name === 'drawArrays' && uniforms.get(c.program!)!.includes('uMix')).length, 2);
+  assert.equal(calls.filter(c => c.name === 'drawArrays' && uniforms.get(c.program!)!.includes('uMix')).length, 0);
   assert.equal(sky.isTransitioning(), true);
   settle(sky);
   for (let i = 0; i < 5; i++) {
@@ -326,7 +276,7 @@ test('compact warm previews amortize one unit per update while cold previews fil
     assert.equal(sky.isTransitioning(), true);
   }
   sky.stepBake(0.1, 6);
-  assert.ok(sky.getDebugInfo().bakePxThisFrame <= 128 * 64); // One compact burst tile.
+  assert.ok(sky.getDebugInfo().bakePxThisFrame <= 128 * 64); // Two compact 64×64 burst tiles.
   settle(sky);
   sky.dispose();
 });
@@ -399,12 +349,12 @@ test('unified volume preserves sampler API while allocating no Bank targets', ()
   const {gl, calls} = fakeGL();
   const sky = createSkyBase(gl, {morphTickMode: 'fast', coverage: 0.95});
   assert.deepEqual(sky.getProfile().enabledMask, [true, true, true, true, true]);
-  assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 16);
+  assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 12);
   sky.stepBake(0, 0);
   assert.ok(calls.some(c => c.name === 'uniform1f'
     && (c.args[0] as {name: string})?.name === 'uSculpt' && c.args[1] === 1));
   for (let i = 0; i < 100; i++) sky.stepBake(0.1, i * 0.1);
-  assert.equal(sky.bindSamplers(gl, {} as WebGLProgram), 5);
+  assert.equal(sky.bindSamplers(gl, {} as WebGLProgram), 9);
   assert.equal(sky.getDebugInfo().layerTextures.length, 4);
   sky.dispose();
 });

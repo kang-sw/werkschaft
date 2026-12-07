@@ -1,0 +1,418 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createSkyBase, createSkyBaseAsync} from './sky-base.ts';
+import {createSkyFade, createSkyFrameClock} from './sky-fade.ts';
+import {createUnitTargets, supportsHiResTier, selectInitialTier, evaluateTierCandidate,
+  TIER_PROMOTE_PIXELS, TIER_DEMOTE_PIXELS, TIER_HOLD_MS, TIER_MIN_GL_SIZE} from './sky-tier.ts';
+import {resolveSkyProfile, ABOVE_CLOUD_SEA_ENABLED_LAYERS} from './sky-profile.ts';
+import type {ConcreteSkyArchetypeId} from './types.ts';
+import {SKY_BASE_GLSL, SNIPPET_UNIFORMS} from './sky-shaders-contract.ts';
+import type {SkyLayerName} from './sky-profile.ts';
+import {BURST_FADE, MORPH_FADE, seedOffsetsFor, archetypeTraits, resolveArchetype, RISE_SPEED} from './sky-presets.ts';
+import type {SkyParams, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
+import {createSkySnapshots} from './sky-bake-setup.ts';
+import {fakeGL} from './testing/sky-fixture.ts';
+import type {GLCall} from './testing/sky-fixture.ts';
+
+const uniformName = (call: GLCall) => (call.args[0] as {name: string}).name;
+const draws = (calls: GLCall[]) => calls.filter(c => c.name === 'drawArrays');
+const uploads = (calls: GLCall[], name: string) => calls.filter(c => c.name.startsWith('uniform') && uniformName(c) === name);
+
+function settle(sky: ReturnType<typeof createSkyBase>) {
+  for (let frame = 0; frame < 1000 && sky.isTransitioning(); frame++) sky.stepBake(0.1, frame / 10);
+  assert.equal(sky.isTransitioning(), false);
+}
+
+test('viewport thresholds use uncapped physical pixels and hysteresis', () => {
+  assert.deepEqual([TIER_PROMOTE_PIXELS, TIER_DEMOTE_PIXELS, TIER_HOLD_MS, TIER_MIN_GL_SIZE],
+    [2_900_000, 2_400_000, 1500, 4096]);
+  assert.equal(selectInitialTier(1920, 1080, 1, true), 1);
+  assert.equal(selectInitialTier(2560, 1440, 1, true), 2);
+  assert.equal(selectInitialTier(1280, 720, 2, true), 2);
+  assert.equal(selectInitialTier(3840, 2160, 2, false), 1);
+  assert.equal(selectInitialTier(2900, 1000, 1, true), 2);
+  for (const [pixels, promote, demote] of [[2_399_999, 1, 1], [2_400_000, 1, 1], [2_400_001, 1, 2],
+    [2_899_999, 1, 2], [2_900_000, 2, 2], [2_900_001, 2, 2]] as const) {
+    assert.equal(evaluateTierCandidate(1, pixels, 1, 1, true), promote);
+    assert.equal(evaluateTierCandidate(2, pixels, 1, 1, true), demote);
+    assert.equal(evaluateTierCandidate(2, pixels, 1, 1, false), 1);
+  }
+});
+
+test('hi-res requires texture size and both viewport dimensions, including typed arrays', () => {
+  for (const [size, dims, supported] of [
+    [4096, [4096, 4096], true], [8192, new Int32Array([8192, 4096]), true],
+    [4095, [8192, 8192], false], [8192, [4095, 8192], false], [8192, [8192, 4095], false],
+    [8192, null, false], [8192, 8192, false], [8192, [], false], [8192, {0: 4096}, false],
+  ] as const) {
+    const gl = {MAX_TEXTURE_SIZE: 1, MAX_VIEWPORT_DIMS: 2,
+      getParameter: (key: number) => key === 1 ? size : dims} as unknown as WebGL2RenderingContext;
+    assert.equal(supportsHiResTier(gl), supported);
+  }
+});
+
+test('tier switches replace only A/B/S, retain noise/programs, and release each target once', () => {
+  const {gl, calls} = fakeGL();
+  const sky = createSkyBase(gl, {morphTickMode: 'off'});
+  const noise = sky.getPackNoiseTexture();
+  sky.stepBake(0, 0);
+  const totalTargets: WebGLTexture[] = calls.filter(c => c.name === 'texStorage2D').map(c => c.texture!);
+  for (const tier of [2, 1] as const) {
+    calls.length = 0;
+    sky.setTier(tier);
+    assert.equal(sky.getProfile().tier, tier);
+    assert.equal(sky.getPackNoiseTexture(), noise);
+    for (const name of ['createProgram', 'compileShader', 'texStorage3D', 'texImage3D', 'generateMipmap', 'bufferData'])
+      assert.equal(calls.filter(c => c.name === name).length, 0, name);
+    assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 12);
+    assert.equal(calls.filter(c => c.name === 'deleteTexture').length, 12);
+    assert.equal(calls.filter(c => c.name === 'deleteFramebuffer').length, 12);
+    totalTargets.push(...calls.filter(c => c.name === 'texStorage2D').map(c => c.texture!));
+    assert.equal(sky.isTransitioning(), true);
+    const expected = tier === 2 ? 2 : 0;
+    assert.equal(calls.filter(c => c.name === 'blitFramebuffer').length, expected);
+    calls.length = 0;
+    sky.setTier(tier);
+    assert.equal(calls.length, 0, 'same tier is a complete no-op');
+  }
+  calls.length = 0;
+  sky.dispose();
+  const deleted = calls.filter(c => c.name === 'deleteTexture').map(c => c.args[0]);
+  assert.equal(deleted.filter(t => totalTargets.includes(t as WebGLTexture)).length, 12);
+  assert.equal(new Set(deleted).size, deleted.length);
+
+  const compact = fakeGL(), rail = createSkyBase(compact.gl, {profile: 'rail-compact'});
+  compact.calls.length = 0;
+  rail.setTier(2);
+  assert.equal(rail.getProfile().tier, 1);
+  assert.equal(compact.calls.length, 0);
+  rail.dispose();
+});
+
+test('sync and async tier-2 cold starts allocate once and warm up with baseline LOD before LINEAR upscale', async () => {
+  for (const create of [createSkyBase, createSkyBaseAsync]) {
+    const {gl, calls} = fakeGL();
+    const sky = await create(gl, {tier: 2, morphTickMode: 'off'});
+    const allocated = calls.filter(c => c.name === 'texStorage2D');
+    assert.equal(allocated.length, 12);
+    assert.deepEqual(allocated.map(c => c.args.slice(3)), [
+      ...Array(3).fill([1024, 256]), ...Array(3).fill([4096, 1024]),
+      ...Array(3).fill([2048, 512]), ...Array(3).fill([256, 256]),
+    ]);
+    const attachment = new Map(calls.filter(c => c.name === 'framebufferTexture2D').map(c => [c.args[3], c.framebuffer]));
+    const fbForTarget = (i: number) => attachment.get(allocated[i]!.texture);
+    calls.length = 0;
+    sky.stepBake(0, 0);
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 1_638_400);
+    assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 0);
+    assert.deepEqual(uploads(calls, 'uRes').map(c => c.args.slice(1)),
+      [[1024, 256], [2048, 512], [1024, 256], [256, 256]]);
+    assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.004, 0.0017, 0.0033]);
+    assert.ok(draws(calls).every(c => [fbForTarget(1), fbForTarget(5), fbForTarget(8), fbForTarget(10)].includes(c.framebuffer)));
+    assert.deepEqual(calls.filter(c => c.name === 'viewport').slice(0, 4).map(c => c.args),
+      [[0, 0, 1024, 256], [0, 0, 2048, 512], [0, 0, 1024, 256], [0, 0, 256, 256]]);
+    const blits = calls.filter(c => c.name === 'blitFramebuffer');
+    assert.deepEqual(blits.map(c => c.args), [
+      [0, 0, 2048, 512, 0, 0, 4096, 1024, gl.COLOR_BUFFER_BIT, gl.LINEAR],
+      [0, 0, 1024, 256, 0, 0, 2048, 512, gl.COLOR_BUFFER_BIT, gl.LINEAR],
+    ]);
+    for (const [read, draw] of [[5, 4], [8, 7]]) {
+      assert.ok(calls.some(c => c.name === 'bindFramebuffer' && c.args[0] === gl.READ_FRAMEBUFFER && c.args[1] === fbForTarget(read!)));
+      assert.ok(calls.some(c => c.name === 'bindFramebuffer' && c.args[0] === gl.DRAW_FRAMEBUFFER && c.args[1] === fbForTarget(draw!)));
+    }
+    assert.ok(calls.some(c => c.name === 'bindFramebuffer' && c.args[0] === gl.READ_FRAMEBUFFER && c.args[1] === null));
+    assert.ok(calls.some(c => c.name === 'bindFramebuffer' && c.args[0] === gl.DRAW_FRAMEBUFFER && c.args[1] === null));
+    assert.ok(calls.some(c => c.name === 'disable' && c.args[0] === gl.SCISSOR_TEST));
+    sky.dispose();
+  }
+});
+
+test('frame-counted bursts progress at full=4 / compact=2 tiles even at zero dt, then settle in reduced motion', () => {
+  for (const profile of ['full', 'rail-compact'] as const) {
+    for (const dt of [0, 1 / 30, 1 / 6]) {
+      const {gl, calls} = fakeGL(), sky = createSkyBase(gl, {profile, morphTickMode: 'slow'});
+      sky.setReducedMotion(true);
+      sky.stepBake(0, 0);
+      let frames = 0;
+      while (sky.isTransitioning() && frames < 500) {
+        calls.length = 0;
+        sky.stepBake(dt, ++frames * dt);
+        const count = profile === 'full' ? 4 : 2;
+        assert.equal(draws(calls).length, count);
+        assert.equal(sky.getDebugInfo().bakePxThisFrame, count * 64 * 64);
+        assert.equal(sky.getDebugInfo().compositePxThisFrame, 0);
+      }
+      assert.equal(frames, profile === 'full' ? 100 : 50);
+      assert.equal(sky.isTransitioning(), false);
+      calls.length = 0;
+      sky.stepBake(0, 10);
+      assert.equal(draws(calls).length, 0);
+      sky.dispose();
+    }
+  }
+});
+
+function scheduler(profileId: 'full' | 'rail-compact' = 'full', mode = 'normal',
+  enabled: readonly SkyLayerName[] = ABOVE_CLOUD_SEA_ENABLED_LAYERS, frameDt = 1 / 30) {
+  const {gl, calls} = fakeGL();
+  const profile = resolveSkyProfile(profileId, enabled);
+  const units: (SkyUnit | null)[] = profile.enabledMask.map((on, i) => on && i !== 2 ? createUnitTargets(gl, profile, i) : null);
+  const params = {quality: 'balanced', morphTickMode: mode} as SkyParams;
+  let baked = 0;
+  const makeSnap = (_index: number, quality: string, lead: number): SkySnapshot => ({
+    preset: 'summer', weather: 'partly_cloudy', seed: 42, archetype: 'high_cirrus_scattered',
+    resolvedArchetype: 'high_cirrus_scattered', seedOff: seedOffsetsFor(42),
+    traits: archetypeTraits('high_cirrus_scattered', 0.4, 'partly_cloudy'), sunW: [0, 1, 0],
+    coverage: 0.4, base: 1250, quality, scroll: lead, theta: 0,
+  });
+  for (const unit of units) if (unit) unit.snap = makeSnap(unit.index, 'balanced', 0);
+  const fade = createSkyFade({profile, units, params, frameDt, makeSnap, differs: () => false,
+    bakeStage(unit, count) {
+      const consumed = Math.min(count, unit.totalTiles - unit.stage!.done);
+      unit.stage!.done += consumed; baked += consumed;
+      return consumed;
+    }});
+  return {profile, params, units, unit: units.find((u): u is SkyUnit => !!u)!, fade, calls,
+    get baked() { return baked; }};
+}
+
+test('frame clock EMA covers 6 fps, preserves zero dt, and clamps pauses', () => {
+  const clock = createSkyFrameClock();
+  for (let i = 0; i < 160; i++) clock.frameDelta(1 / 6, i / 6);
+  assert.ok(Math.abs(clock.frameDt - 1 / 6) < 0.000001);
+  const before = clock.frameDt;
+  assert.equal(clock.frameDelta(0, 30), 0);
+  assert.equal(clock.frameDt, before);
+  assert.equal(clock.frameDelta(10, 40), 0.25);
+  assert.equal(clock.frameDelta(-1, 41), 0);
+  assert.equal(clock.frameDelta(Number.NaN, 41.125), 0.125);
+});
+
+test('snapshots retain rise-speed scroll prediction after scheduler extraction', () => {
+  const params = {preset: 'summer', weather: 'partly_cloudy', seed: 42, archetype: 'high_cirrus_scattered', coverage: 0.4} as SkyParams;
+  const snapshots = createSkySnapshots({params, profile: resolveSkyProfile(), theta: [0, 0, 0, 0], omega: [0, 0, 0, 0],
+    sunW: [0, 1, 0], evo: 10, effectiveCloudBase: () => 1250, resolvedArchetype: () => 'high_cirrus_scattered'});
+  assert.equal(snapshots.makeSnap(0, 'balanced', 2).scroll, 12 * RISE_SPEED);
+});
+
+test('ambient debt follows elapsed time at 30 and 6 fps with per-frame tile caps', () => {
+  for (const profile of ['full', 'rail-compact'] as const) for (const mode of ['slow', 'normal']) for (const dt of [1 / 30, 1 / 6]) {
+    const h = scheduler(profile, mode, ['hero'], dt);
+    const frames = Math.round(1 / dt);
+    const rate = h.profile.ambientTilesPerSec[mode === 'slow' ? 'slow' : 'normal'];
+    for (let frame = 0; frame < frames; frame++) {
+      const before = h.baked;
+      h.fade.runBakes(dt);
+      assert.ok(h.baked - before <= h.profile.burstTiles);
+    }
+    assert.equal(h.baked, Math.floor(Math.min(rate, h.profile.burstTiles / dt)));
+  }
+  const idle = scheduler('full', 'off', ['hero']);
+  for (let i = 0; i < 30; i++) idle.fade.runBakes(1);
+  idle.params.morphTickMode = 'slow';
+  idle.fade.runBakes(1 / 30);
+  assert.equal(idle.baked, 0, 'idle time cannot hoard ambient tile debt');
+  for (let i = 0; i < 10; i++) idle.fade.runBakes(0);
+  assert.equal(idle.baked, 0, 'ambient work is paused at zero dt');
+});
+
+test('lead predicts bake completion plus half fade at 30/6 fps, including cirrus waiting for a prior fade', () => {
+  for (const dt of [1 / 30, 1 / 6]) for (const burst of [false, true]) for (const waiting of [false, true]) {
+    const h = scheduler('full', 'normal', ABOVE_CLOUD_SEA_ENABLED_LAYERS, dt);
+    if (waiting) { h.unit.fade = 0.1; h.unit.fadeDur = 5; }
+    h.fade.startStage(h.unit, burst);
+    const stage = h.unit.stage!, lead = stage.lead;
+    const rate = Math.min(h.profile.ambientTilesPerSec.normal, h.profile.burstTiles / dt);
+    const bakeSec = burst ? Math.ceil(h.unit.totalTiles / h.profile.burstTiles) * dt : h.unit.totalTiles / rate;
+    const fadeSec = burst ? BURST_FADE : MORPH_FADE.normal;
+    const remaining = waiting ? 0.9 * (burst ? BURST_FADE : 5) : 0;
+    assert.equal(lead, Math.max(bakeSec, remaining) + fadeSec / 2);
+    let elapsed = 0;
+    for (let frame = 0; frame < 1000; frame++) {
+      h.fade.updateFades(dt);
+      // Stop at this stage's half-fade before allowing any later ambient stage.
+      if (h.unit.snap === stage.snap && h.unit.fade >= 0.5) break;
+      h.fade.runBakes(dt);
+      elapsed += dt;
+    }
+    assert.equal(h.unit.snap, stage.snap);
+    assert.ok(Math.abs(elapsed - lead) / lead <= 0.1, JSON.stringify({dt, burst, waiting, elapsed, lead}));
+  }
+});
+
+test('completed S waits during crossfade and promotion rotates exactly three targets without GPU draws', () => {
+  const h = scheduler();
+  h.unit.totalTiles = 1;
+  h.unit.fade = 0.1; h.unit.fadeDur = 4;
+  const {A, B, S} = h.unit;
+  h.fade.startStage(h.unit, false);
+  const snap = h.unit.stage!.snap;
+  h.fade.runBakes(0.1);
+  assert.equal(h.unit.stage, null);
+  assert.equal(h.unit.pendingPromote, true);
+  assert.equal(h.unit.pendingSnap, snap);
+  assert.equal(h.unit.pendingFadeDur, MORPH_FADE.normal);
+  assert.deepEqual([h.unit.A, h.unit.B, h.unit.S], [A, B, S]);
+  h.calls.length = 0;
+  h.fade.updateFades(0.1);
+  assert.deepEqual([h.unit.A, h.unit.B, h.unit.S], [A, B, S]);
+  h.fade.updateFades(4);
+  assert.equal(h.unit.pendingPromote, false);
+  assert.deepEqual([h.unit.A, h.unit.B, h.unit.S], [B, S, A]);
+  assert.equal(h.unit.fade, 0);
+  assert.equal(h.unit.snap, snap);
+  assert.equal(h.calls.length, 0, 'fade stepping performs no GL calls');
+});
+
+test('a burst shortens an existing fade both when starting and completing, and pending bursts stay transitioning', () => {
+  const h = scheduler();
+  h.unit.totalTiles = 1;
+  h.unit.fade = 0.2; h.unit.fadeDur = 5;
+  h.fade.startStage(h.unit, true);
+  assert.equal(h.unit.fadeDur, BURST_FADE);
+  assert.equal(h.fade.isTransitioning(), true);
+  h.unit.fadeDur = 5;
+  h.fade.runBakes(0);
+  assert.equal(h.unit.fadeDur, BURST_FADE);
+  assert.equal(h.unit.pendingPromote, true);
+  assert.equal(h.unit.pendingBurst, true);
+  assert.equal(h.fade.isTransitioning(), true);
+  h.fade.setReducedMotion(true);
+  assert.equal(h.unit.fade, 1);
+  assert.equal(h.unit.pendingPromote, false);
+  assert.equal(h.fade.isTransitioning(), false);
+});
+
+test('reduced motion cancels ambient work, snaps current fades, and preserves real zero-dt bursts', () => {
+  const h = scheduler();
+  h.fade.runBakes(0.1);
+  assert.equal(h.unit.stage?.burst, false);
+  assert.equal(h.fade.isTransitioning(), false, 'ambient stages run at idle cadence');
+  h.unit.fade = 0.2; h.unit.fadeDur = 4;
+  h.fade.setReducedMotion(true);
+  assert.equal(h.unit.stage, null);
+  assert.equal(h.unit.fade, 1);
+  h.fade.runBakes(0);
+  assert.equal(h.unit.stage, null);
+  h.fade.startStage(h.unit, true);
+  const before = h.baked;
+  h.fade.runBakes(0);
+  assert.equal(h.baked - before, 4);
+  assert.equal(h.fade.isTransitioning(), true);
+  for (let i = 0; i < 100 && h.fade.isTransitioning(); i++) h.fade.runBakes(0);
+  assert.equal(h.unit.fade, 1);
+  assert.equal(h.fade.isTransitioning(), false);
+});
+
+test('minor weather updates burst into S without previews; seed/resolved-archetype changes preview', () => {
+  const {gl, calls} = fakeGL();
+  const initial = {seed: 42, archetype: 'high_cirrus_scattered' as const, weather: 'partly_cloudy' as const,
+    coverage: 0.5, cloudBaseM: 1200, tod: 'day' as const};
+  const sky = createSkyBase(gl, {...initial, profile: 'rail-compact', enabledLayers: ['cirrus'], morphTickMode: 'off'});
+  settle(sky);
+  for (const patch of [{coverage: 0.55}, {cloudBaseM: 1300}, {tod: 'golden' as const},
+    {weather: 'overcast' as const, coverage: 0.51}]) {
+    calls.length = 0;
+    sky.applyWeatherState({...initial, ...patch});
+    assert.equal(sky.isTransitioning(), true, 'queued parameter change is visible before its first bake');
+    sky.stepBake(0, 0);
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 2 * 64 * 64, 'minor updates do not call previewAll');
+    assert.equal(draws(calls).length, 2);
+    assert.ok(uploads(calls, 'uQuality').every(c => c.args.slice(1).join() === '68,7,1'));
+    settle(sky);
+  }
+  // Reapplying identical weather does no work.
+  sky.applyWeatherState(initial);
+  settle(sky);
+  calls.length = 0;
+  sky.applyWeatherState(initial);
+  sky.stepBake(0, 0);
+  assert.equal(draws(calls).length, 0);
+  for (const patch of [{seed: 43}, {archetype: 'mega_anvil' as const}]) {
+    calls.length = 0;
+    sky.applyWeatherState({...initial, ...patch});
+    sky.stepBake(0, 0);
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 512 * 128);
+    assert.ok(uploads(calls, 'uQuality').some(c => c.args.slice(1).join() === '28,3,0'));
+    settle(sky);
+  }
+  sky.dispose();
+});
+
+test('weather invalidation compares resolved archetypes before resetting defaults', () => {
+  const {gl, calls} = fakeGL();
+  const seed = 42;
+  const archetype = resolveArchetype(seed, 'auto', 'partly_cloudy') as ConcreteSkyArchetypeId;
+  const sky = createSkyBase(gl, {seed, archetype, enabledLayers: ['cirrus'], morphTickMode: 'off'});
+  settle(sky);
+  calls.length = 0;
+  sky.applyWeatherState({seed, archetype: 'auto'});
+  sky.stepBake(0, 0);
+  assert.equal(draws(calls).length, 0, 'raw archetype changes with the same resolution do not invalidate composition');
+  const weather = (['clear', 'overcast', 'rain', 'snow'] as const).find(w => resolveArchetype(seed, 'auto', w) !== archetype)!;
+  assert.ok(weather);
+  calls.length = 0;
+  sky.applyWeatherState({seed, archetype: 'auto', weather});
+  sky.stepBake(0, 0);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 1024 * 256, 'weather resolving a new archetype triggers a preview');
+  sky.dispose();
+});
+
+test('weather-only changes inside the coverage tolerance rebake without previewing', () => {
+  const {gl, calls} = fakeGL();
+  const state = {seed: 42, archetype: 'high_cirrus_scattered' as const, coverage: 0.5, cloudBaseM: 1200};
+  const sky = createSkyBase(gl, {...state, enabledLayers: ['cirrus'], morphTickMode: 'off', weather: 'partly_cloudy'});
+  settle(sky);
+  calls.length = 0;
+  sky.applyWeatherState({...state, weather: 'overcast', coverage: 0.51});
+  sky.stepBake(0, 0);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 4 * 64 * 64);
+  assert.equal(draws(calls).length, 4);
+  sky.dispose();
+});
+
+test('native and custom sampler layouts bind B/current, A/previous and per-unit fade weights', () => {
+  const {gl, calls} = fakeGL();
+  const sky = createSkyBase(gl, {enabledLayers: ['cirrus'], morphTickMode: 'off'});
+  const allocated = calls.filter(c => c.name === 'texStorage2D').map(c => c.texture);
+  const solid = calls.filter(c => c.name === 'texImage2D').map(c => c.texture);
+  sky.stepBake(0, 0);
+  for (const [first, previous, expectedEnd] of [[0, 5, 9], [0, 7, 11], [2, 7, 11]]) {
+    calls.length = 0;
+    assert.equal(sky.bindSamplers(gl, {} as WebGLProgram, first, previous), expectedEnd);
+    const bindings = calls.filter(c => c.name === 'bindTexture' && c.args[0] === gl.TEXTURE_2D);
+    assert.deepEqual(bindings.map(c => c.args[1]),
+      [allocated[1], solid[0], solid[0], solid[0], solid[1], allocated[0], solid[0], solid[0], solid[1]]);
+    assert.deepEqual(calls.filter(c => c.name === 'activeTexture').slice(0, 9).map(c => Number(c.args[0]) - gl.TEXTURE0),
+      [first!, first! + 1, first! + 2, first! + 3, first! + 4, previous!, previous! + 1, previous! + 2, previous! + 3]);
+    for (const [i, name] of ['uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap'].entries())
+      assert.equal(uploads(calls, name)[0]!.args[1], first! + i);
+    for (const [i, name] of ['uCloudPrev0', 'uCloudPrev1', 'uCloudPrev3', 'uCloudShadowPrev'].entries())
+      assert.equal(uploads(calls, name)[0]!.args[1], previous! + i);
+    assert.deepEqual(uploads(calls, 'uCloudFade')[0]!.args.slice(1), [1, 1, 1, 1]);
+  }
+  // Finish the 64-tile initial burst, then start its crossfade.
+  for (let i = 0; i < 16; i++) sky.stepBake(0, 0);
+  calls.length = 0;
+  sky.bindSamplers(gl, {} as WebGLProgram);
+  assert.deepEqual(uploads(calls, 'uCloudFade')[0]!.args.slice(1), [0, 1, 1, 1]);
+  const promotedBindings = calls.filter(c => c.name === 'bindTexture').map(c => c.args[1]);
+  assert.equal(promotedBindings[0], allocated[2]);
+  assert.equal(promotedBindings[5], allocated[1]);
+  sky.setReducedMotion(true);
+  calls.length = 0;
+  sky.bindSamplers(gl, {} as WebGLProgram);
+  assert.deepEqual(uploads(calls, 'uCloudFade')[0]!.args.slice(1), [1, 1, 1, 1]);
+  assert.equal(sky.isTransitioning(), false);
+  sky.dispose();
+});
+
+test('single-tap shader contract exposes previous samplers and skips previous fetches at full fade', () => {
+  for (const name of ['uCloudPrev0', 'uCloudPrev1', 'uCloudPrev3', 'uCloudShadowPrev', 'uCloudFade'])
+    assert.ok(SNIPPET_UNIFORMS.includes(name));
+  assert.match(SKY_BASE_GLSL, /if \(f >= 0\.999\) return current/);
+  assert.match(SKY_BASE_GLSL, /return mix\(previous, current, f\)/);
+  assert.match(SKY_BASE_GLSL, /float f = uCloudFade\.w/);
+  assert.match(SKY_BASE_GLSL, /mix\(textureLod\(uCloudShadowPrev/);
+  assert.match(SKY_BASE_GLSL, /vec4 sampleBakedSkyRGBA\(vec3 dir\)/);
+});

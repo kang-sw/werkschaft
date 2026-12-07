@@ -1,4 +1,4 @@
-import type { SkyQualityProfileId, SkyLayerName } from './sky-profile.ts';
+import type { SkyTier, SkyQualityProfileId, SkyLayerName } from './sky-profile.ts';
 import type { ShaderPackSource } from '../shader-pack/contract-types.ts';
 import type { ShaderPackEngineEvent, ShaderPackLoadOutcome } from '../shader-pack/engine-types.ts';
 
@@ -166,7 +166,7 @@ export type SkyEnvironmentFrame = Readonly<EnvironmentState>;
 export interface SkyBaseGroundView {
   getEnvironmentState(): EnvironmentState;
   getEnvironmentFrame(): SkyEnvironmentFrame;
-  bindSamplers(gl: WebGL2RenderingContext, program: WebGLProgram, firstUnit?: number): void;
+  bindSamplers(gl: WebGL2RenderingContext, program: WebGLProgram, firstUnit?: number, prevTextureUnit?: number): void;
 }
 export type SkyEnvState = SkyBaseGroundView;
 
@@ -240,6 +240,8 @@ export interface SceneryInitStats {
   stages: SceneryInitStage[];
 }
 export interface SceneryHostStats {
+  tier?: SkyTier;
+  transitioning?: boolean;
   frames: number;
   fpsMode: number;
   idle: boolean;
