@@ -5,7 +5,7 @@
   // to the same-origin parent. Shortcut capture stays owned by WsCommandShortcut.bind
   // in dashboard-shell-bridge.js, which routes matched shortcuts here.
   var miniFrameActive = false;
-  var miniFrameEscapeCtl = null;
+  var miniFrameAbort = null;
   var miniFrameLastStateSig = "";
   var miniFrameReadySent = false;
   var miniFrameWasWorking = false;
@@ -199,7 +199,7 @@
     }
   }
 
-  function miniFrameEmitState(asReady) {
+  function miniFrameEmitState(asReady, forceEmit) {
     if (!miniFrameActive) return;
     var snap = miniFrameReadState();
     var clive = doc.querySelector("#r-convlive .clive");
@@ -234,7 +234,7 @@
       miniFramePost(Object.assign({ wsMiniFrame: "ready", rid: String(rid || "") }, snap));
       return;
     }
-    if (sig === miniFrameLastStateSig) return;
+    if (!forceEmit && sig === miniFrameLastStateSig) return;
     miniFrameLastStateSig = sig;
     miniFramePost(Object.assign({ wsMiniFrame: "state", rid: String(rid || "") }, snap));
   }
@@ -284,13 +284,70 @@
     return miniFramePost({ wsMiniFrame: "shortcut", rid: String(rid || ""), mode: mode, key: key });
   }
 
+  var MINI_CM_THEMES = { default: 1, butter: 1, skyline: 1, channel: 1, mint: 1, forest: 1 };
+
+  function miniFrameFocusScroll(toBottom) {
+    var convo = doc.getElementById ? doc.getElementById("convo") : doc.querySelector("#convo");
+    if (toBottom !== false) {
+      if (typeof followConvo === "function") {
+        followConvo();
+      } else if (typeof ConvoScroll !== "undefined" && ConvoScroll && typeof ConvoScroll.follow === "function") {
+        ConvoScroll.follow();
+      } else if (convo && typeof convo.scrollHeight === "number") {
+        convo.scrollTop = convo.scrollHeight;
+      }
+    }
+    if (convo && typeof convo.focus === "function") {
+      if (typeof convo.getAttribute === "function" && convo.getAttribute("tabindex") === null && typeof convo.setAttribute === "function") {
+        convo.setAttribute("tabindex", "-1");
+      }
+      convo.focus({ preventScroll: true });
+    }
+  }
+
+  function miniFrameSyncTheme(theme, cmTheme) {
+    if (theme !== "light" && theme !== "dark") return false;
+    if (typeof setTheme === "function") {
+      setTheme(theme, true);
+    } else if (root && typeof root.setAttribute === "function") {
+      root.setAttribute("data-theme", theme);
+    }
+    if (typeof cmTheme === "string" && MINI_CM_THEMES[cmTheme] === 1 && root && typeof root.setAttribute === "function") {
+      root.setAttribute("data-cm-theme", cmTheme);
+    }
+    return true;
+  }
+
+  // Read-only parent->mini control receiver: authenticates same-origin,
+  // event.source === window.parent, and exact rid. Only ping-state,
+  // focus-scroll, and sync-theme are handled; mutations are never accepted.
+  function miniFrameOnParentMessage(event) {
+    if (!miniFrameActive || !event) return;
+    if (event.origin !== location.origin || event.source !== window.parent) return;
+    var data = event.data;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return;
+    if (!rid || data.rid !== String(rid)) return;
+    var kind = data.wsMiniFrame;
+    if (kind === "ping-state") {
+      miniFrameEmitState(false, true);
+    } else if (kind === "focus-scroll") {
+      if (data.toBottom !== undefined && typeof data.toBottom !== "boolean") return;
+      miniFrameFocusScroll(data.toBottom);
+    } else if (kind === "sync-theme") {
+      if (data.theme !== "light" && data.theme !== "dark") return;
+      if (data.cmTheme !== undefined && (typeof data.cmTheme !== "string" || MINI_CM_THEMES[data.cmTheme] !== 1)) return;
+      miniFrameSyncTheme(data.theme, data.cmTheme);
+    }
+  }
+
   function miniFrameDestroy() {
     miniFrameActive = false;
-    if (miniFrameEscapeCtl) {
-      miniFrameEscapeCtl.abort();
-      miniFrameEscapeCtl = null;
-    } else if (doc && doc.removeEventListener) {
-      doc.removeEventListener("keydown", miniFrameOnEscape);
+    if (miniFrameAbort) {
+      miniFrameAbort.abort();
+      miniFrameAbort = null;
+    } else {
+      if (doc && doc.removeEventListener) doc.removeEventListener("keydown", miniFrameOnEscape);
+      if (window && window.removeEventListener) window.removeEventListener("message", miniFrameOnParentMessage);
     }
     miniFrameLastStateSig = "";
     miniFrameReadySent = false;
@@ -308,10 +365,16 @@
     miniFrameWasWorking = initial.running;
     if (initial.running && initial.turnStartedAt) miniFrameLastTurn = initial.turnStartedAt;
     if (typeof AbortController === "function") {
-      miniFrameEscapeCtl = new AbortController();
-      doc.addEventListener("keydown", miniFrameOnEscape, { signal: miniFrameEscapeCtl.signal });
+      miniFrameAbort = new AbortController();
+      doc.addEventListener("keydown", miniFrameOnEscape, { signal: miniFrameAbort.signal });
+      if (window && window.addEventListener) {
+        window.addEventListener("message", miniFrameOnParentMessage, { signal: miniFrameAbort.signal });
+      }
     } else {
       doc.addEventListener("keydown", miniFrameOnEscape);
+      if (window && window.addEventListener) {
+        window.addEventListener("message", miniFrameOnParentMessage);
+      }
     }
     miniFrameEmitState(true);
   }

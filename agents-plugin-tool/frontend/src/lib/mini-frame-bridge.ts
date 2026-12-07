@@ -9,8 +9,25 @@ export const MINI_FRAME_KINDS = [
   "shortcut",
   "escape",
 ] as const;
+export const MINI_FRAME_CONTROL_KINDS = [
+  "ping-state",
+  "focus-scroll",
+  "sync-theme",
+] as const;
+export const MINI_FRAME_THEMES = ["light", "dark"] as const;
+export const MINI_FRAME_CM_THEMES = [
+  "default",
+  "butter",
+  "skyline",
+  "channel",
+  "mint",
+  "forest",
+] as const;
 
 export type MiniFrameKind = (typeof MINI_FRAME_KINDS)[number];
+export type MiniFrameControlKind = (typeof MINI_FRAME_CONTROL_KINDS)[number];
+export type MiniFrameTheme = (typeof MINI_FRAME_THEMES)[number];
+export type MiniFrameCmTheme = (typeof MINI_FRAME_CM_THEMES)[number];
 export type EscapeResolution = "overlay" | "picker" | "modal" | "none";
 
 export type MiniFrameStateSnapshot = {
@@ -80,6 +97,34 @@ export type MiniFrameMessage =
   | MiniFrameShortcutMessage
   | MiniFrameEscapeMessage;
 
+export type MiniFramePingStateControl = {
+  wsMiniFrame: "ping-state";
+  rid: string;
+};
+
+export type MiniFrameFocusScrollControl = {
+  wsMiniFrame: "focus-scroll";
+  rid: string;
+  toBottom?: boolean;
+};
+
+export type MiniFrameSyncThemeControl = {
+  wsMiniFrame: "sync-theme";
+  rid: string;
+  theme: MiniFrameTheme;
+  cmTheme?: MiniFrameCmTheme;
+};
+
+export type MiniFrameControlMessage =
+  | MiniFramePingStateControl
+  | MiniFrameFocusScrollControl
+  | MiniFrameSyncThemeControl;
+
+export type MiniFrameControlInput =
+  | { wsMiniFrame: "ping-state" }
+  | { wsMiniFrame: "focus-scroll"; toBottom?: boolean }
+  | { wsMiniFrame: "sync-theme"; theme: MiniFrameTheme; cmTheme?: MiniFrameCmTheme };
+
 export type MiniOverlayBroker = {
   registerFrame?(frame: HTMLIFrameElement): void;
   unregisterFrame?(frame: HTMLIFrameElement): void;
@@ -141,6 +186,10 @@ export type MiniFrameBridgeHandle = {
   isReady(): boolean;
   getLastState(): MiniFrameStateSnapshot | null;
   setMiniRid(nextRid: string): boolean;
+  postControl(control: MiniFrameControlInput): boolean;
+  pingState(): boolean;
+  focusScroll(options?: { toBottom?: boolean }): boolean;
+  syncTheme(theme: MiniFrameTheme, cmTheme?: MiniFrameCmTheme): boolean;
   handleEscape(
     closeModalOrDeps?: (() => void) | { closePicker?(): boolean; closeModal?(): void },
   ): EscapeResolution;
@@ -353,6 +402,66 @@ export function validateMiniFrameEvent(
   return msg;
 }
 
+function isMiniFrameTheme(v: unknown): v is MiniFrameTheme {
+  return v === "light" || v === "dark";
+}
+
+function isMiniFrameCmTheme(v: unknown): v is MiniFrameCmTheme {
+  return (
+    v === "default" ||
+    v === "butter" ||
+    v === "skyline" ||
+    v === "channel" ||
+    v === "mint" ||
+    v === "forest"
+  );
+}
+
+// Strict read-only parent->mini control parser: accepts only ping-state,
+// focus-scroll, and sync-theme. Rejects mutation commands and unknown shapes.
+export function parseMiniFrameControl(raw: unknown): MiniFrameControlMessage | null {
+  if (!isPlainRecord(raw)) return null;
+  const kind = own(raw, MINI_FRAME_PROTOCOL);
+  const rid = own(raw, "rid");
+  if (!isValidMiniRid(rid)) return null;
+  switch (kind) {
+    case "ping-state":
+      return { wsMiniFrame: "ping-state", rid };
+    case "focus-scroll": {
+      const toBottom = own(raw, "toBottom");
+      if (toBottom !== undefined && typeof toBottom !== "boolean") return null;
+      const out: MiniFrameFocusScrollControl = { wsMiniFrame: "focus-scroll", rid };
+      if (toBottom !== undefined) out.toBottom = toBottom;
+      return out;
+    }
+    case "sync-theme": {
+      const theme = own(raw, "theme");
+      if (!isMiniFrameTheme(theme)) return null;
+      const cmTheme = own(raw, "cmTheme");
+      if (cmTheme !== undefined && !isMiniFrameCmTheme(cmTheme)) return null;
+      const out: MiniFrameSyncThemeControl = { wsMiniFrame: "sync-theme", rid, theme };
+      if (cmTheme !== undefined) out.cmTheme = cmTheme;
+      return out;
+    }
+    default:
+      return null;
+  }
+}
+
+export function validateMiniFrameControlEvent(
+  event: MiniFrameEventLike,
+  expectedOrigin: string,
+  expectedParent: unknown,
+  expectedRid: string,
+): MiniFrameControlMessage | null {
+  if (!expectedOrigin || !expectedParent || !isValidMiniRid(expectedRid)) return null;
+  if (event.origin !== expectedOrigin) return null;
+  if (event.source !== expectedParent) return null;
+  const msg = parseMiniFrameControl(event.data);
+  if (!msg || msg.rid !== expectedRid) return null;
+  return msg;
+}
+
 // Overlay-first Escape resolution for the command modal host:
 // 1. Close the top broken-out overlay owned by WsOverlayBroker if one is open.
 // 2. Otherwise close an open modal picker/popover if closePicker() returns true.
@@ -536,6 +645,34 @@ export function createMiniFrameBridge(options: MiniFrameBridgeOptions): MiniFram
     return true;
   }
 
+  function postControl(control: MiniFrameControlInput): boolean {
+    if (destroyed) return false;
+    const target = iframe.contentWindow;
+    if (!target || typeof target.postMessage !== "function") return false;
+    const packet = parseMiniFrameControl({ ...control, rid: currentRid });
+    if (!packet) return false;
+    target.postMessage(packet, win.location.origin);
+    return true;
+  }
+
+  function pingState(): boolean {
+    return postControl({ wsMiniFrame: "ping-state" });
+  }
+
+  function focusScroll(opts?: { toBottom?: boolean }): boolean {
+    if (opts && opts.toBottom !== undefined) {
+      return postControl({ wsMiniFrame: "focus-scroll", toBottom: opts.toBottom });
+    }
+    return postControl({ wsMiniFrame: "focus-scroll" });
+  }
+
+  function syncTheme(theme: MiniFrameTheme, cmTheme?: MiniFrameCmTheme): boolean {
+    if (cmTheme !== undefined) {
+      return postControl({ wsMiniFrame: "sync-theme", theme, cmTheme });
+    }
+    return postControl({ wsMiniFrame: "sync-theme", theme });
+  }
+
   function handleEscape(
     closeModalOrDeps?: (() => void) | { closePicker?(): boolean; closeModal?(): void },
   ): EscapeResolution {
@@ -573,6 +710,10 @@ export function createMiniFrameBridge(options: MiniFrameBridgeOptions): MiniFram
     isReady: () => ready,
     getLastState: () => (lastState ? copyStateSnapshot(lastState) : null),
     setMiniRid,
+    postControl,
+    pingState,
+    focusScroll,
+    syncTheme,
     handleEscape,
     destroy,
   };

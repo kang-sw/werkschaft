@@ -11,12 +11,21 @@ import {
   isMiniFrameVisible,
   isValidMiniRid,
   miniFrameURL,
+  parseMiniFrameControl,
   parseMiniFrameMessage,
+  validateMiniFrameControlEvent,
   validateMiniFrameEvent,
   type MiniFrameMessage,
   type MiniFrameWindowLike,
   type MiniOverlayBroker,
 } from "./mini-frame-bridge.ts";
+
+type FakeIframeWindow = {
+  frameIndex: number;
+  posted: Array<{ data: unknown; targetOrigin: string }>;
+  postMessage(data: unknown, targetOrigin: string): void;
+  onPostMessage?: (data: unknown, targetOrigin: string) => void;
+};
 
 type FakeIframe = {
   tagName: string;
@@ -27,7 +36,7 @@ type FakeIframe = {
   inert: boolean;
   rectsVisible: boolean;
   readonly isConnected: boolean;
-  contentWindow: object;
+  contentWindow: FakeIframeWindow;
   parentNode: FakeHost | null;
   attrs: Map<string, string>;
   setAttribute(name: string, value: string): void;
@@ -106,7 +115,14 @@ function makeFakeEnv(origin = "http://127.0.0.1:8787", broker?: MiniOverlayBroke
           get isConnected() {
             return this.parentNode !== null;
           },
-          contentWindow: { frameIndex: createdIframes.length },
+          contentWindow: {
+            frameIndex: createdIframes.length,
+            posted: [],
+            postMessage(data: unknown, targetOrigin: string) {
+              this.posted.push({ data, targetOrigin });
+              this.onPostMessage?.(data, targetOrigin);
+            },
+          },
           parentNode: null,
           attrs: new Map(),
           setAttribute(name, value) {
@@ -680,4 +696,199 @@ test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFr
   emitter.destroy();
   assert.equal(keyListeners.size, 0);
   bridge.destroy();
+});
+
+test("parseMiniFrameControl and validateMiniFrameControlEvent enforce read-only allowlist and rid/origin/source", () => {
+  assert.deepEqual(
+    parseMiniFrameControl({ wsMiniFrame: "ping-state", rid: "miniprivate0001", extra: "drop" }),
+    { wsMiniFrame: "ping-state", rid: "miniprivate0001" },
+  );
+  assert.deepEqual(
+    parseMiniFrameControl({ wsMiniFrame: "focus-scroll", rid: "miniprivate0001", toBottom: false }),
+    { wsMiniFrame: "focus-scroll", rid: "miniprivate0001", toBottom: false },
+  );
+  assert.deepEqual(
+    parseMiniFrameControl({ wsMiniFrame: "sync-theme", rid: "miniprivate0001", theme: "light", cmTheme: "mint" }),
+    { wsMiniFrame: "sync-theme", rid: "miniprivate0001", theme: "light", cmTheme: "mint" },
+  );
+  for (const bad of [
+    { wsMiniFrame: "send", rid: "miniprivate0001", prompt: "no" },
+    { wsMiniFrame: "stop", rid: "miniprivate0001" },
+    { wsMiniFrame: "ready", rid: "miniprivate0001" },
+    { wsMiniFrame: "sync-theme", rid: "miniprivate0001", theme: "solarized" },
+    { wsMiniFrame: "sync-theme", rid: "miniprivate0001", theme: "dark", cmTheme: "bogus" },
+    { wsMiniFrame: "focus-scroll", rid: "miniprivate0001", toBottom: "yes" },
+    { wsMiniFrame: "ping-state", rid: "../bad" },
+  ]) {
+    assert.equal(parseMiniFrameControl(bad), null);
+  }
+  const parentObj = { parent: true };
+  assert.ok(
+    validateMiniFrameControlEvent(
+      { origin: "http://127.0.0.1:8787", source: parentObj, data: { wsMiniFrame: "ping-state", rid: "miniprivate0001" } },
+      "http://127.0.0.1:8787",
+      parentObj,
+      "miniprivate0001",
+    ),
+  );
+  assert.equal(
+    validateMiniFrameControlEvent(
+      { origin: "https://evil.example", source: parentObj, data: { wsMiniFrame: "ping-state", rid: "miniprivate0001" } },
+      "http://127.0.0.1:8787",
+      parentObj,
+      "miniprivate0001",
+    ),
+    null,
+  );
+  assert.equal(
+    validateMiniFrameControlEvent(
+      { origin: "http://127.0.0.1:8787", source: { other: true }, data: { wsMiniFrame: "ping-state", rid: "miniprivate0001" } },
+      "http://127.0.0.1:8787",
+      parentObj,
+      "miniprivate0001",
+    ),
+    null,
+  );
+  assert.equal(
+    validateMiniFrameControlEvent(
+      { origin: "http://127.0.0.1:8787", source: parentObj, data: { wsMiniFrame: "ping-state", rid: "miniprivate0002" } },
+      "http://127.0.0.1:8787",
+      parentObj,
+      "miniprivate0001",
+    ),
+    null,
+  );
+});
+
+test("parent->mini read-only controls (ping-state, focus-scroll, sync-theme) authenticate parent/origin/rid end-to-end", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const emitterPath = path.resolve(here, "..", "..", "..", "internal", "wsdashboard", "assets", "dashboard-mini-frame-emitter.js");
+  const emitterSource = fs.readFileSync(emitterPath, "utf8");
+
+  const origin = "http://127.0.0.1:8787";
+  const { win: parentWin, host } = makeFakeEnv(origin);
+  const events: MiniFrameMessage[] = [];
+  const bridge = createMiniFrameBridge({
+    host: host as unknown as HTMLElement,
+    miniRid: "miniprivate0001",
+    onMessage: (msg) => { events.push(msg); },
+  });
+  const frameWindow = host.children[0]!.contentWindow;
+
+  const childMsgListeners = new Set<(ev: Record<string, unknown>) => void>();
+  const rootAttrs = new Map<string, string>();
+  const themeCalls: Array<{ theme: string; quiet: boolean }> = [];
+  let followCalls = 0;
+  let convoFocusCalls = 0;
+  const convoAttrs = new Map<string, string>();
+  const fakeConvo = {
+    scrollTop: 0,
+    scrollHeight: 900,
+    getAttribute: (k: string) => convoAttrs.get(k) ?? null,
+    setAttribute: (k: string, v: string) => { convoAttrs.set(k, v); },
+    focus: () => { convoFocusCalls += 1; },
+  };
+
+  const childParent = {
+    postMessage(data: unknown, targetOrigin: string) {
+      parentWin.dispatchMessage(targetOrigin, frameWindow, data);
+    },
+  };
+  const sandboxWindow: Record<string, unknown> = {
+    parent: childParent,
+    addEventListener(type: string, fn: (ev: Record<string, unknown>) => void, opts?: { signal?: AbortSignal }) {
+      if (type !== "message") return;
+      childMsgListeners.add(fn);
+      opts?.signal?.addEventListener("abort", () => childMsgListeners.delete(fn), { once: true });
+    },
+    removeEventListener(type: string, fn: (ev: Record<string, unknown>) => void) {
+      if (type === "message") childMsgListeners.delete(fn);
+    },
+  };
+  const dispatchToChild = (msgOrigin: string, source: unknown, data: unknown) => {
+    const ev = { origin: msgOrigin, source, data };
+    for (const fn of [...childMsgListeners]) fn(ev);
+  };
+  frameWindow.onPostMessage = (data, targetOrigin) => {
+    dispatchToChild(targetOrigin, childParent, data);
+  };
+
+  const childDoc = {
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    getElementById: (id: string) => (id === "convo" ? fakeConvo : null),
+    querySelector: (sel: string) => {
+      if (sel === "#convo") return fakeConvo;
+      if (sel === "#r-convlive .clive") return { getAttribute: () => "" };
+      if (sel === "#r-entries .centries") return { querySelectorAll: () => [] };
+      return null;
+    },
+    querySelectorAll: () => [],
+  };
+
+  const ctx = vm.createContext({
+    window: sandboxWindow,
+    location: { origin },
+    AbortController,
+    doc: childDoc,
+    root: {
+      setAttribute: (k: string, v: string) => { rootAttrs.set(k, v); },
+      getAttribute: (k: string) => rootAttrs.get(k) ?? null,
+    },
+    rid: "miniprivate0001",
+    compact: true,
+    hideComposer: true,
+    mode: "live",
+    sseOn: true,
+    shHidden: false,
+    lead: { st: { status: "idle", process: true }, gone: false },
+    leadWorking: () => false,
+    followConvo: () => { followCalls += 1; fakeConvo.scrollTop = fakeConvo.scrollHeight; },
+    setTheme: (theme: string, quiet: boolean) => {
+      themeCalls.push({ theme, quiet });
+      rootAttrs.set("data-theme", theme);
+    },
+  });
+
+  vm.runInContext(`(function () {\n${emitterSource}\n  miniFrameInit();\n})();`, ctx);
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.wsMiniFrame, "ready");
+  assert.equal(childMsgListeners.size, 1);
+
+  // 1. Spoofed origin, wrong source, wrong rid, and mutation controls are ignored.
+  dispatchToChild("https://evil.example", childParent, { wsMiniFrame: "ping-state", rid: "miniprivate0001" });
+  dispatchToChild(origin, { notParent: true }, { wsMiniFrame: "ping-state", rid: "miniprivate0001" });
+  dispatchToChild(origin, childParent, { wsMiniFrame: "ping-state", rid: "miniprivate0002" });
+  dispatchToChild(origin, childParent, { wsMiniFrame: "send", rid: "miniprivate0001", prompt: "mut" });
+  dispatchToChild(origin, childParent, { wsMiniFrame: "sync-theme", rid: "miniprivate0001", theme: "evil" });
+  assert.equal(events.length, 1);
+  assert.equal(themeCalls.length, 0);
+  assert.equal(followCalls, 0);
+
+  // 2. pingState() forces a fresh state reply even when state has not changed.
+  assert.equal(bridge.pingState(), true);
+  assert.equal(events.length, 2);
+  assert.equal(events[1]?.wsMiniFrame, "state");
+
+  // 3. focusScroll() scrolls transcript and focuses #convo without any composer.
+  assert.equal(bridge.focusScroll(), true);
+  assert.equal(followCalls, 1);
+  assert.equal(fakeConvo.scrollTop, 900);
+  assert.equal(convoFocusCalls, 1);
+  assert.equal(convoAttrs.get("tabindex"), "-1");
+
+  // 4. syncTheme() routes validated theme through setTheme(theme, true) and applies valid cmTheme.
+  assert.equal(bridge.syncTheme("light", "skyline"), true);
+  assert.deepEqual(themeCalls, [{ theme: "light", quiet: true }]);
+  assert.equal(rootAttrs.get("data-theme"), "light");
+  assert.equal(rootAttrs.get("data-cm-theme"), "skyline");
+
+  // 5. Teardown removes inbound control listener and blocks subsequent postControl().
+  const emitter = sandboxWindow.WsMiniFrameEmitter as { destroy(): void };
+  emitter.destroy();
+  assert.equal(childMsgListeners.size, 0);
+  bridge.destroy();
+  assert.equal(bridge.pingState(), false);
+  assert.equal(bridge.focusScroll(), false);
+  assert.equal(bridge.syncTheme("dark"), false);
 });
