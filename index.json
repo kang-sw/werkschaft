@@ -533,19 +533,6 @@
     "261206-feat-unified-three-tier-marketplace-and-asset-packs": {
       "registered_at": "2026-12-06T03:37:20Z"
     },
-    "261206-feat-wb-panel-fullscreen-zero-flash-retention-and-double-buffer": {
-      "registered_at": "2026-12-06T07:49:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T22:07:24Z",
-        "impl": {
-          "branch": "impl/develop/john-blast-easel"
-        }
-      }
-    },
     "261206-feat-werkschaft-custom-agents-and-cross-harness-skills": {
       "registered_at": "2026-12-06T03:37:09Z"
     },
@@ -571,7 +558,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-07T01:38:29Z"
       }
     },
