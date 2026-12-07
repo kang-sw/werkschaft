@@ -211,18 +211,19 @@ test("rail ask.open winners carry the source session title and reason", () => {
 test("a sustained permission wait is calm and the ask.open startle stays brief", () => {
   const { C } = companion();
   const passive = C.timing().passive.permission;
-  assert.equal(passive.expression, "focused");
-  assert.notEqual(passive.expression, "oo");
+  assert.equal(passive.expression, undefined);
+  assert.equal(passive.pose, "stand");
+  assert.equal(passive.gaze, "whiteboard-ask");
   assert.equal(passive.fx, undefined, "no `!` badge on the sustained posture");
 
   const attention = vm.runInNewContext(read("dashboard-companion-builtins.js"), { window: {} }).scenarios.attention_point;
-  assert.equal(attention.expression, "oo");
+  assert.equal(attention.expression, undefined);
   assert.equal(attention.fx, "alert");
   assert.ok(attention.durationMs >= 2200 && attention.durationMs <= 2800, "startle " + attention.durationMs + "ms");
 
   const runner = C.scenarioRunner();
   runner.fire("ask.open", 0, { routeKind: "session", pose: "stand", idleMs: 0 }, { source: "rail", rid: "bg" });
-  assert.equal(runner.tick(100).beat.expression, "oo");
+  assert.equal(runner.tick(100).beat.expression, undefined);
   assert.equal(runner.tick(attention.durationMs + 1), null, "the startle ends and the passive posture takes over");
 });
 
