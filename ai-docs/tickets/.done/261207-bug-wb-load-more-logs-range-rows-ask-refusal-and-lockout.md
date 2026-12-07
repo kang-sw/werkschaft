@@ -1,5 +1,6 @@
 ---
 title: "화이트보드 '로그 더 불러오기' 다중 항목(ask:) 거부·2차 클릭 잠금 및 최상단 카드 클릭 유실 수정"
+completed: 2026-12-07
 ---
 
 # Fix whiteboard 'load more logs' multi-item ask refusal, second-click lockout, and topmost-card click loss
@@ -64,3 +65,8 @@ Add deterministic regression tests (Go unit / JS / browser tests in `agents-plug
 - (d) Pointer click on `[data-load]` under sticky overlay without `focusin` jump while keyboard `Tab` focus still navigates.
 
 Run targeted `wswhiteboard` Go/Playwright tests on `w5090` and verify all pass.
+
+
+## Resolution (2026-12-07)
+
+Fixed per (2868)=a (T0) on develop @ ccc05fcc3cda84008877fab59cd53ac07029b919; full go test -race ./internal/wswhiteboard/..., Playwright Chromium, Windows vet, and independent code-review-lite CLEAR (8271bdff-01-findings.md).
