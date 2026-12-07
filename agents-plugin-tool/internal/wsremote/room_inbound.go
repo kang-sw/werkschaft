@@ -15,10 +15,10 @@ func (s *Store) AdmitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent
 	if len(ev.Attachments) > 0 {
 		return s.queueRoomAttachments(srcHost, ev)
 	}
-	return s.admitRoomEvent(ctx, srcHost, ev, nil)
+	return s.admitRoomEvent(ctx, srcHost, ev, nil, nil)
 }
 
-func (s *Store) admitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent, staged map[string]string) error {
+func (s *Store) admitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent, staged map[string]string, binding *meshBinding) error {
 	key := "room-event:" + ev.OriginEventID
 	if err := s.acquire(ctx, key); err != nil {
 		return err
@@ -32,6 +32,10 @@ func (s *Store) admitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent
 	if err := s.syncRoomBindingLocked(); err != nil {
 		s.mu.Unlock()
 		return err
+	}
+	if len(ev.Attachments) > 0 && !s.roomAttachmentBindingMatches(binding) {
+		s.mu.Unlock()
+		return nil
 	}
 	if _, exists := s.rooms.events[ev.OriginEventID]; exists {
 		s.mu.Unlock()
@@ -107,6 +111,10 @@ func (s *Store) admitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent
 		if len(event.Pending) > 0 {
 			event.Status = "delivered"
 		}
+	}
+	if len(ev.Attachments) > 0 && !s.roomAttachmentBindingMatches(binding) {
+		s.mu.Unlock()
+		return nil
 	}
 	err := s.roomWrite(changed, &event, nil, nil)
 	if err == nil {

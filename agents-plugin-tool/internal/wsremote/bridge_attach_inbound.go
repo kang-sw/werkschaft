@@ -21,7 +21,7 @@ func (b *Bridge) admitDeviceAttachments(d PairedDevice, m MessageEnvelope) bool 
 		return true
 	}
 	return s.queueAttachJob(attachJob{
-		ID: tuple(string(attachJobDevice), d.DeviceID, m.ConvID, m.EventID), Source: attachJobDevice,
+		ID: tuple(string(attachJobDevice), d.DeviceID, m.ConvID, m.EventID, m.SessionReplyID), Source: attachJobDevice,
 		Request: attachJobRequest{Device: m, ClientID: d.DeviceID, SlotID: d.SlotID, Attachments: m.Attachments},
 	}) == nil
 }

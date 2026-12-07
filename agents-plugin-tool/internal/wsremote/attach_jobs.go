@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS remote_attach_jobs(
 type attachJobRequest struct {
 	Room             RoomEvent
 	RoomHost         string
+	RoomBinding      *meshBinding
 	RoomText         map[string]string
 	RoomResults      map[string][]string
 	Device           MessageEnvelope
@@ -82,6 +83,13 @@ func (s *Store) queueAttachJob(j attachJob) error {
 	if s.closed {
 		return ErrClosed
 	}
+	if j.Source == attachJobRoom {
+		if err := s.syncRoomBindingLocked(); err != nil {
+			return err
+		}
+		binding := s.rooms.binding
+		j.Request.RoomBinding = &binding
+	}
 	if _, ok := s.attachJobs[j.ID]; ok {
 		return nil
 	}
@@ -90,10 +98,15 @@ func (s *Store) queueAttachJob(j attachJob) error {
 	switch j.Source {
 	case attachJobDevice:
 		r := inboundMessage(j.Request.Device, j.Request.ClientID, false)
-		for _, a := range s.admissions {
-			if a.Request.ClientID == r.ClientID && a.Request.ConvID == r.ConvID && a.Request.EventID == r.EventID {
+		key := deliveryKey(r)
+		// Compare requests as well as IDs so pre-upgrade queue IDs still dedupe.
+		for _, pending := range s.attachJobs {
+			if pending.Source == attachJobDevice && deliveryKey(inboundMessage(pending.Request.Device, pending.Request.ClientID, false)) == key {
 				return nil
 			}
+		}
+		if _, retained := s.admissions[key]; retained {
+			return nil
 		}
 	case attachJobRoom:
 		if _, ok := s.rooms.events[j.ID]; ok {
@@ -138,6 +151,18 @@ func (s *Store) saveAttachJob(j attachJob) error {
 	if s.closed {
 		return ErrClosed
 	}
+	if j.Source == attachJobRoom {
+		if err := s.syncRoomBindingLocked(); err != nil {
+			return err
+		}
+		if !s.roomAttachmentBindingMatches(j.Request.RoomBinding) {
+			return nil
+		}
+	}
+	// Binding cleanup may have removed a worker's copy while it staged files.
+	if _, exists := s.attachJobs[j.ID]; !exists {
+		return nil
+	}
 	return s.saveAttachJobLocked(j, false)
 }
 
@@ -147,6 +172,10 @@ func (s *Store) deleteAttachJob(id string) error {
 	if s.closed {
 		return ErrClosed
 	}
+	return s.deleteAttachJobLocked(id)
+}
+
+func (s *Store) deleteAttachJobLocked(id string) error {
 	if _, ok := s.attachJobs[id]; !ok {
 		return nil
 	}
