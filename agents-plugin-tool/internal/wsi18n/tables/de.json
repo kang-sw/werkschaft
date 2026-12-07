@@ -7395,5 +7395,7 @@
   "wt.cleanup": "Aufräumen anfordern",
   "wt.cleanup.noadapter": "diese Sitzung hat keinen aktiven Host-Adapter, den sie fragen könnte",
   "wt.cleanup.title": "die Sitzung bitten, unbenutzte Worktrees aufzuräumen",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "Live-Entwicklungsquelle wechseln",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Erlaubt den Wechsel der Live-Entwicklungsquelle im laufenden Release-Build. Entwicklungs-Builds erlauben dies immer. Nur global; gilt bei jeder Anfrage. Zurücksetzen und EMS-Wiederherstellung bleiben immer verfügbar."
 }

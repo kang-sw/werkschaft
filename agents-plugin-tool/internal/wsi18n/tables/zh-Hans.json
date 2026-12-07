@@ -7395,5 +7395,7 @@
   "wt.cleanup": "请求清理",
   "wt.cleanup.noadapter": "此会话没有可询问的在线宿主适配器",
   "wt.cleanup.title": "请会话清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "切换实时开发源",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "允许在发布构建中运行时切换实时开发源。开发构建始终允许切换。仅全局设置生效，每次请求时检查。还原和 EMS 恢复始终可用。"
 }

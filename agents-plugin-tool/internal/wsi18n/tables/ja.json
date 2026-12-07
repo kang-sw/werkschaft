@@ -7395,5 +7395,7 @@
   "wt.cleanup": "クリーンアップを依頼",
   "wt.cleanup.noadapter": "このセッションには依頼できるホストアダプターがありません",
   "wt.cleanup.title": "未使用の worktree のクリーンアップをセッションに依頼",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "ライブ開発ソースの切り替え",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "リリースビルドで実行中のライブ開発ソースの切り替えを許可します。開発ビルドでは常に許可されます。グローバル設定のみが各リクエストに適用されます。元に戻す操作とEMS復旧は常に利用できます。"
 }

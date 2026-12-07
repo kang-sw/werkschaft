@@ -520,7 +520,7 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		var html string
 		if html, err = renderShellPageFor(snap, page, view, requestScriptOrigin(r)); err == nil {
 			w.Header().Set("Content-Security-Policy", sessionPageCSP(false))
-			writeHTMLStatus(w, status, html)
+			writeHTMLStatus(w, status, withLiveSourceChip(r, snap, html))
 			return
 		}
 	}

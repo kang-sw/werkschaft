@@ -1,8 +1,8 @@
 package mcp
 
 import (
- "github.com/kang-sw/devenv/internal/wsagent"
 	"context"
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"net/http"
 
 	"github.com/kang-sw/devenv/internal/wsauditstore"
@@ -83,7 +83,8 @@ const (
 // registered key as ws-mcp's own, so it skips these.
 var manifestGlobalOnlyKeys = map[string]struct{}{
 	wsdashboard.ConfigKeyWeatherEnabled: {}, wsdashboard.ConfigKeyWeatherLocationMode: {}, wsdashboard.ConfigKeyWeatherCity: {}, wsdashboard.ConfigKeyWeatherCoords: {}, wsdashboard.ConfigKeyWeatherProvider: {},
-	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {}, DashboardLangSeededKey: {},
+	"dashboard.dev_source_swap_enabled": {},
+	DashboardLANKey:                     {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {}, DashboardLangSeededKey: {},
 	wsdashboard.CompanionLevelKey: {}, wsdashboard.CompanionEnabledKey: {}, wsdashboard.CompanionModeKey: {}, wsdashboard.CompanionDirectorKey: {},
 	wsdashboard.CompanionPackKey: {}, wsdashboard.CompanionPresetKey: {}, wsdashboard.CompanionStageSceneKey: {}, wsdashboard.CompanionStageSceneViewKey: {}, wsdashboard.CompanionMessengerThemeKey: {}, wsdashboard.CompanionWindowModeKey: {}, wsdashboard.CompanionStageSceneTodKey: {}, wsdashboard.CompanionStageSceneQualityKey: {},
 	wsdashboard.CompanionOutfitKey: {}, wsdashboard.CompanionHairKey: {}, wsdashboard.CompanionEyesKey: {},

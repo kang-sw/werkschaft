@@ -7395,5 +7395,7 @@
   "wt.cleanup": "請求清理",
   "wt.cleanup.noadapter": "此工作階段沒有可詢問的即時主機轉接器",
   "wt.cleanup.title": "請工作階段清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "切換即時開發來源",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "允許在發行組建中於執行時切換即時開發來源。開發組建一律允許切換。僅全域設定生效，每次請求時檢查。還原與 EMS 復原一律可用。"
 }

@@ -7395,5 +7395,7 @@
   "wt.cleanup": "Solicitar limpeza",
   "wt.cleanup.noadapter": "esta sessão não tem um adaptador de host ativo para solicitar",
   "wt.cleanup.title": "pedir à sessão que limpe os worktrees sem uso",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "Trocar a fonte de desenvolvimento ativa",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Permite trocar a fonte de desenvolvimento em execução nas versões de lançamento. As versões de desenvolvimento sempre permitem a troca. Apenas global; verificado a cada solicitação. A reversão e a recuperação EMS estão sempre disponíveis."
 }

@@ -7395,5 +7395,7 @@
   "wt.cleanup": "Request cleanup",
   "wt.cleanup.noadapter": "this session has no live host adapter to ask",
   "wt.cleanup.title": "ask the session to clean up unused worktrees",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "Live dev-source swap",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Allows runtime live dev-source swaps in release builds. Dev builds always allow swaps. Global only; applies on each request. Revert and EMS recovery are always available."
 }

@@ -74,8 +74,8 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				t.Fatalf("rejected: %v", declared.rejected)
 			}
 			own := loadDeclaredConfig(pkg.own)
-			if len(declared.keys) != len(own.keys)+53 {
-				t.Fatalf("%d keys loaded, want the package's %d plus 53 dashboard keys", len(declared.keys), len(own.keys))
+			if len(declared.keys) != len(own.keys)+54 {
+				t.Fatalf("%d keys loaded, want the package's %d plus 54 dashboard keys", len(declared.keys), len(own.keys))
 			}
 			onboarding, ok := declared.lookup(DashboardOnboardingCompletedKey)
 			if !ok || onboarding.Type != "boolean" || onboarding.DefaultValue != false || onboarding.DefaultScope != wsconfig.ScopeGlobal ||
@@ -305,5 +305,17 @@ func TestDashboardLANIsGlobalOnly(t *testing.T) {
 func TestDashboardLANOffWhenUndeclared(t *testing.T) {
 	if got := dashboardServer(t, claudeManifestPath).DashboardSettings(); got.LAN {
 		t.Fatalf("DashboardSettings = %+v, want LAN off", got)
+	}
+}
+
+func TestSettingsDevSourceSwapGlobalOnly(t *testing.T) {
+	dashboardServer(t, dashboardPackages[0].own+";"+dashboardPackages[0].dashboard)
+	r := wsconfig.NewResolver(wsconfig.Options{}, nil, nil, nil)
+	const key = "dashboard.dev_source_swap_enabled"
+	if err := r.Set(key, "true", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeProject}); err == nil {
+		t.Fatal("project scope accepted")
+	}
+	if err := r.Set(key, "true", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
 	}
 }
