@@ -364,7 +364,11 @@ func (s *CompanionPackStore) putStateMachineGuarded(opts wsconfig.Options, id, r
 			return nil, false, companionClipRefuse(http.StatusConflict, "%s on disk is not a readable plain file; move it aside and retry", companionStateMachineFile)
 		}
 	}
-	if err := s.writeFileAt(dir, companionStateMachineFile, data, perm, false); err != nil {
+	writtenInfo, err := s.writeCompanionFileAt(dir, companionStateMachineFile, data, perm, false, guard.noClobber)
+	if err != nil {
+		if guard.noClobber && errors.Is(err, fs.ErrExist) {
+			return nil, false, companionClipRefuse(http.StatusConflict, "%s already exists on disk; refusing to clobber concurrent file", companionStateMachineFile)
+		}
 		return nil, false, companionClipRefuse(http.StatusInternalServerError, "cannot write %s", companionStateMachineFile)
 	}
 	if manifestChanged {
@@ -372,11 +376,17 @@ func (s *CompanionPackStore) putStateMachineGuarded(opts wsconfig.Options, id, r
 			msg := "cannot write pack.json; the change was rolled back"
 			if priorExists {
 				err = s.writeFileAt(dir, companionStateMachineFile, prior, priorPerm, false)
+			} else if guard.noClobber {
+				err = s.removePublishedIfUnchanged(dir, companionStateMachineFile, writtenInfo, data)
 			} else {
 				err = s.removeAt(dir, companionStateMachineFile)
 			}
 			if err != nil {
-				msg = "cannot write pack.json or restore the previous script; reload the pack"
+				if errors.Is(err, fs.ErrExist) {
+					msg = fmt.Sprintf("cannot write pack.json; concurrent edits to %s were preserved", companionStateMachineFile)
+				} else {
+					msg = "cannot write pack.json or restore the previous script; reload the pack"
+				}
 			}
 			return nil, false, companionClipRefuse(http.StatusInternalServerError, "%s", msg)
 		}

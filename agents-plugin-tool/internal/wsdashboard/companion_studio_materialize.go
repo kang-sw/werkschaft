@@ -140,8 +140,11 @@ func (d *Daemon) materializeStudioClip(id, key string) (CompanionStudioMateriali
 		if err != nil {
 			return nil, err
 		}
-		// Copy embedded bytes verbatim rather than re-encoding the validated JSON.
+		// Copy embedded bytes verbatim rather than re-encoding the validated JSON,
+		// and require atomic no-replace publication so a concurrent native writer
+		// created before publication is never clobbered.
 		change.write, change.data = companionClipV2File(key), clipData
+		change.noReplace = true
 		alreadyLocal = false
 		resultSlot = baseSlot
 		return change, nil

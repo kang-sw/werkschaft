@@ -70,13 +70,14 @@ func companionClipFail(w http.ResponseWriter, err error) {
 // (nil leaves it), one clip file to write, and clip files to unlink after
 // pack.json commits.
 type companionClipChange struct {
-	manifest []byte
-	write    string
-	data     []byte
-	remove   []string
-	v2       *companionClipV2Mutation
-	v1Key    string
-	warnings []string
+	manifest  []byte
+	write     string
+	data      []byte
+	remove    []string
+	v2        *companionClipV2Mutation
+	v1Key     string
+	warnings  []string
+	noReplace bool
 }
 
 type companionClipResult struct {
@@ -872,12 +873,17 @@ func (s *CompanionPackStore) editPackWithOptions(opts wsconfig.Options, id, rev 
 			return result, companionClipRefuse(http.StatusInternalServerError, "cannot remove the v2 clip file")
 		}
 	}
+	var writtenInfo os.FileInfo
 	if change.write != "" {
 		clipMode := perm
 		if hadV2 {
 			clipMode = previousV2.mode
 		}
-		if err := s.writeFileAt(clipsDir, base(change.write), change.data, clipMode, hadV2); err != nil {
+		writtenInfo, err = s.writeCompanionFileAt(clipsDir, base(change.write), change.data, clipMode, hadV2, change.noReplace)
+		if err != nil {
+			if change.noReplace && errors.Is(err, fs.ErrExist) {
+				return result, companionClipRefuse(http.StatusConflict, "%s already exists on disk; refusing to clobber concurrent file", base(change.write))
+			}
 			return result, companionClipRefuse(http.StatusInternalServerError, "cannot write the clip file")
 		}
 	}
@@ -890,10 +896,18 @@ func (s *CompanionPackStore) editPackWithOptions(opts wsconfig.Options, id, rev 
 				case hadV2 && (change.write != "" || change.v2.delete):
 					restoreErr = s.writeFileAt(clipsDir, change.v2.key+companionClipV2Ext, previousV2.data, previousV2.mode, true)
 				case change.write != "":
-					restoreErr = s.removeAt(clipsDir, base(change.write))
+					if change.noReplace {
+						restoreErr = s.removePublishedIfUnchanged(clipsDir, base(change.write), writtenInfo, change.data)
+					} else {
+						restoreErr = s.removeAt(clipsDir, base(change.write))
+					}
 				}
 				if restoreErr != nil {
-					msg = "cannot write pack.json or restore the previous v2 clip; reload the pack"
+					if errors.Is(restoreErr, fs.ErrExist) {
+						msg = fmt.Sprintf("cannot write pack.json; concurrent edits to %s were preserved", base(change.write))
+					} else {
+						msg = "cannot write pack.json or restore the previous v2 clip; reload the pack"
+					}
 				}
 			} else if change.write != "" {
 				// Put the previous clip back (its bytes are in memory), or
@@ -949,49 +963,132 @@ func (s *CompanionPackStore) openNamedClipsDir(dir *os.File, name string, create
 // writeFileAt replaces name in dir with data: exclusive temp create, write,
 // fsync, rename relative to the pinned directory, close.
 func (s *CompanionPackStore) writeFileAt(dir *os.File, name string, data []byte, perm os.FileMode, exactMode bool) error {
+	_, err := s.writeCompanionFileAt(dir, name, data, perm, exactMode, false)
+	return err
+}
+
+func (s *CompanionPackStore) writeCompanionFileAt(dir *os.File, name string, data []byte, perm os.FileMode, exactMode, noReplace bool) (os.FileInfo, error) {
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
-		return err
+		return nil, err
 	}
 	tmpName := "." + name + ".tmp-" + hex.EncodeToString(suffix[:])
 	s.fsop("create")
 	tmp, err := createCompanionTempAt(dir, tmpName, perm)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	published := false
+	tmpClosed := false
 	defer func() {
 		if !published {
-			_ = tmp.Close()
+			if !tmpClosed {
+				_ = tmp.Close()
+			}
 			_ = removeCompanionAt(dir, tmpName)
 		}
 	}()
 	if exactMode {
 		s.fsop("chmod")
 		if err := tmp.Chmod(perm); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	s.fsop("write")
 	if _, err := tmp.Write(data); err != nil {
-		return err
+		return nil, err
 	}
 	s.fsop("fsync")
 	if err := tmp.Sync(); err != nil {
-		return err
+		return nil, err
+	}
+	var tmpInfo os.FileInfo
+	if noReplace {
+		s.fsop("stat")
+		tmpInfo, err = tmp.Stat()
+		if err != nil {
+			return nil, err
+		}
 	}
 	s.fsop("rename")
 	if s.fault != nil {
 		if err := s.fault("rename", name); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	if noReplace {
+		tmpClosed, err = publishCompanionNoReplaceAt(dir, tmp, tmpName, name)
+		if err != nil {
+			return nil, err
+		}
+		published = true
+		s.fsop("close")
+		if !tmpClosed {
+			if err := tmp.Close(); err != nil {
+				return nil, err
+			}
+		}
+		return tmpInfo, nil
+	}
 	if err := renameCompanionAt(dir, tmp, tmpName, name); err != nil {
-		return err
+		return nil, err
 	}
 	published = true
 	s.fsop("close")
-	return tmp.Close()
+	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+	return tmpInfo, nil
+}
+
+// removePublishedIfUnchanged removes name during rollback only after running
+// the remove fault hook and verifying both file identity and exact contents
+// match the file just published by writeCompanionFileAt.
+func (s *CompanionPackStore) removePublishedIfUnchanged(dir *os.File, name string, expectedInfo os.FileInfo, expectedData []byte) error {
+	s.fsop("remove")
+	if s.fault != nil {
+		if err := s.fault("remove", name); err != nil {
+			return err
+		}
+	}
+	if expectedInfo == nil {
+		return fmt.Errorf("cannot verify identity of %s before rollback removal: %w", name, fs.ErrExist)
+	}
+	s.fsop("open")
+	f, err := openCompanionPackEntry(dir, name, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			_ = f.Close()
+		}
+	}()
+	diskInfo, err := func() (os.FileInfo, error) {
+		s.fsop("stat")
+		return f.Stat()
+	}()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(expectedInfo, diskInfo) {
+		return fmt.Errorf("%s was concurrently replaced on disk: %w", name, fs.ErrExist)
+	}
+	s.fsop("read")
+	have, err := io.ReadAll(io.LimitReader(f, int64(len(expectedData))+1))
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(have, expectedData) {
+		return fmt.Errorf("%s was concurrently modified on disk: %w", name, fs.ErrExist)
+	}
+	closed = true
+	_ = f.Close()
+	return removeCompanionAt(dir, name)
 }
 
 func (s *CompanionPackStore) removeAt(dir *os.File, name string) error {
