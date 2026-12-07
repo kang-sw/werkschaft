@@ -313,6 +313,7 @@
           railMarks(); railScrollTo(railTop); railRefocus(railFoc);
         }
         if (name === "head" || name === "convlive") leadSwapped(name);
+        if ((name === "convlive" || name === "entries" || name === "ctx" || name === "head") && typeof miniFrameNotifyRegion === "function") miniFrameNotifyRegion(name);
         if (name === "rail" || name === "sessions") apScan(el, name);
         } finally {
           finish();

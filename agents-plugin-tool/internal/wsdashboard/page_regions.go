@@ -67,8 +67,14 @@ type sessionPageData struct {
 	// layout (?frame=1&compact=1): emits data-compact="1" on <html> so
 	// dashboard-compact.css hides shell chrome, styles chat bubbles, compacts
 	// #agcompact, and disables shell header/companion relay.
-	Compact   bool
-	Companion CompanionConfig
+	Compact bool
+	// HideComposer suppresses rendering and mounting the session's inner composer
+	// DOM in a framed session page (?frame=1&compact=1&hide_composer=1, T0 additive):
+	// emits data-hide-composer="1" on <html>, omits data-has-composer on #grid and
+	// omits #composer and all composer controls, rendering only a hidden #r-ctx
+	// region carrier for live context reads.
+	HideComposer bool
+	Companion    CompanionConfig
 	// Kind is a framed page's frameKind, on <html> as data-kind: a frame
 	// swaps only to a session page of its own kind (fragment_route.go).
 	Kind      string

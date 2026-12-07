@@ -67,7 +67,7 @@
   // standing alone. A framed page opened outside a frame goes to its shell.
   // shHidden is a framed page the shell hides: like a hidden tab, it holds
   // its region updates and skips the clock until it shows.
-  var shell = root.hasAttribute("data-shell"), framed = root.hasAttribute("data-frame") && !!window.WsShell, compact = root.hasAttribute("data-compact"), shHidden = false;
+  var shell = root.hasAttribute("data-shell"), framed = root.hasAttribute("data-frame") && !!window.WsShell, compact = root.hasAttribute("data-compact"), hideComposer = root.hasAttribute("data-hide-composer"), shHidden = false;
   if (framed && window.parent === window) { location.replace(location.pathname + location.hash); return; }
   // A framed page is loaded by the shell before it is shown (a cold switch
   // loads it hidden, a preload stays hidden), so it is staged until its first
