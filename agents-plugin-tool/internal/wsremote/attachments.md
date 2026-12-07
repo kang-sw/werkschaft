@@ -142,13 +142,17 @@ path-free details naming the display name (`outside the allowed folders`,
   directory while hashing; record `{sha256, size, mime, kind, name, thumb}`
   from the copy, never from the source again.
 - Staging (receivers): write into `wsinbox.AttachmentsDir(<session inbox>)`
-  as `<16 hex>-<idx>.<ext>` (`idx` 1-based) via temp file + fsync + rename;
+  as `<16 hex>-r<idx>.<ext>` (`idx` 1-based) via temp file + fsync + rename;
   the 16 hex are the first 16 of SHA-256 of the job id (deterministic, so a
   retried job overwrites itself). `ext`: `png|jpg|gif|webp` for images by
   sniffed MIME, else the lowercased name extension if `^[a-z0-9]{1,8}$`,
-  else `bin`. `wsinbox` gains `StagedAttachmentName` for this wider pattern;
-  `ValidAttachmentName` (dashboard images) is unchanged. Sender-supplied
-  paths are never used.
+  else `bin`. The `r` marker keeps staged files out of the dashboard's
+  24-hour unreferenced-image sweep (`ValidAttachmentName`,
+  `ValidTextAttachmentName` and `SweepAttachments` are unchanged);
+  `wsinbox.StagedAttachmentName` matches the staged pattern and
+  `wsinbox.SweepStagedAttachments` (7 days, `StagedAttachmentMaxAge`) is run
+  by the staging worker for the inbox it writes. Sender-supplied paths are
+  never used.
 
 ## Capabilities (Decision 6)
 
