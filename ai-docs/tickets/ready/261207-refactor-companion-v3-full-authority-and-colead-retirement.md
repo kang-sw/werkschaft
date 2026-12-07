@@ -768,6 +768,25 @@ not use any of them yet.
   - on w5090: `go test ./internal/wsdashboard -run
     "TestCompanionPackClipsV2|TestCompanionStateMachine"`
 
+### Result (d93894d76) - 2026-12-08
+
+- Landed in `1676f79e9` (contract surfaces) and `d93894d76` (scenario
+  fixtures, merged-table `ctx.notifications.disabled` checks).
+- `MixerState.breakout` / `reflex`, `ui:pointer.knock`,
+  `ctx.notifications` and `mail:received` exist end to end: `types.ts`,
+  the `mixer-state.ts` normalizer (seq/mode/duration clamp, per-key reflex
+  drop), `dto.ts`, `live-signals.ts`, the additive-clip reflex pass in
+  `mixer.ts`, `validate.ts` plus the Go clip validator, host `ctx()`
+  notifications computed once per pack load, `S.mixerState` storage, and
+  the Studio stage driver. The default pack used none of them yet.
+- Verification (w5090): frontend build; `npm run verify` 2418/2418, zero
+  skips; `go vet` clean; targeted `go test -run
+  "TestCompanionPackClipsV2|TestCompanionStateMachine" -skip Browser` pass
+  (additive reflex validation, conformance, authority node wrapper, zero
+  skips). The Stage/DefaultPackAuthority Chromium tests then failed only on
+  the alert-history 503 fixture gap (bound in `e27e0c5bd`, `ec10849d1`).
+- `git diff --check` clean; touched files LF-only and under 40,960 B.
+
 ### Phase 2: Expression, blink and eye authority ((2810)=b, (2812)=a, (2817)–(2819), (2824))
 
 Depends on Phase 1.
@@ -819,6 +838,32 @@ Depends on Phase 1.
   - `sm-mixer-parity` green
   - Go tests on w5090: `go test ./internal/wsdashboard -run
     "TestCompanionDirector|TestCompanionPackVrm|TestCompanionCueBuiltins|TestCompanionPhone"`
+
+### Result (84aea20e6) - 2026-12-08
+
+- Landed in `f7fad6139` (director vocabulary per (2818)), `e27e0c5bd`
+  (VRM browser fixture binds alert history), `5afd1c1d5` + `62c9de8d2`
+  (passive faces, posture-to-face selection, co-lead/pose `exprOverlay`
+  and expression-keyed body cues removed per (2810)=b / (2824)),
+  `e0b267cc7` (`VrmExpressionController` merge per (2819), speech blink
+  gated on the resolved blink, `createEyeActuator` in the new
+  `dashboard-companion-vrm-actuators.js` registered in `pages.go`, co-lead
+  eye step / `readingScan` / `thinkingCue` deleted, Studio reflex merge
+  plus `sm-mixer-parity` case), and `f03626824` + `84aea20e6` (default
+  pack phase faces per (2817), `idle_doze` with `reflex.blink: "off"`,
+  sleep `zzz` cadence and wake despawn per (2826)).
+- Verification (w5090): `npm run verify` 2419/2419, zero skips; `go vet`
+  clean; `go test -run TestCompanion -skip Browser` 412 pass, with only the
+  two db4dc22cb baseline failures (`TestCompanionDogfoodFixesNodeSuite`,
+  `TestCompanionMotionPoseFeedbackContracts`, "signals is not defined",
+  later resolved in Phase 4); Chromium Stage / Sandbox /
+  DefaultPackAuthority 3/3, including sleep `idle_doze` with closed lids,
+  zero blink pulse and the `zzz` spawn; reflex parity 15 cases.
+- Decision: the avatar keeps `exprCtrl.setState(S.activeExpression)` on
+  model load for face-renderer sync; the co-lead expression read was left
+  for Phase 4 to delete.
+- Missing harness dependencies were repaired in the test loaders, not
+  hidden behind production guards.
 
 ### Phase 3: Declarative bleed, unified knock and pack-owned cues ((2726), (2728), (2811), (2820), (2821), (2825))
 
@@ -873,6 +918,53 @@ Depends on Phase 2's actuator module.
     replayed `seq` produces no second lean
   - Go tests on w5090: the targeted `TestCompanion` stage browser tests
     that cover knock and alert
+
+### Result (625dadb0a) - 2026-12-08
+
+- Landed in `3551e2baf` (breakout actuator), `e5a98386c` + `30cea0a23`
+  (unified knock) and `625dadb0a` (pack-owned cues).
+- `createBreakoutActuator` lives in the actuator module. The rig consumes
+  `S.mixerState.breakout` deduped by `seq` behind the viewport guards; a
+  resolvable-clip directed beat's `breakout` enters the same path, and a
+  clip-less one is dropped under `update`. The `triggerBreakout` wiring
+  left `dashboard-companion-vrm.js` (39,957 → 38,980 B), the desk lock keys
+  off `target`, and the imperative rail-alert bleed no longer runs under
+  `update`. The dynamic scissor, roam root projection and bleed expansion
+  stay available without the co-lead. The default pack declares the
+  `rail-alert` bleed (`durationMs` 2600) on `lead:permission_wait`, alarm
+  `alert:fired` and `lead:error`.
+- `classifyKnock` lives in the actuator module and `knockBody` uses it;
+  `triggerKnock` and the knock-recoil breakout are gone; `ui:pointer`
+  carries `knock`, and the default pack's `handlePointer` plays
+  `knock.kind`. Stage-owned tap history resets on model replacement.
+- The default pack emits `mail_new` / `mail_sent` / `agent_spawn` /
+  `agent_done` as `MixerState.spawns` particles at `laptop#top` (TTL
+  1200 ms) from handler-side pending cues, honoring `ctx.notifications`.
+  The host cue pass is skipped while `update` is active, `defaultScale()`
+  in `dashboard-companion-vrm-spawn.js` serves both `accept()` and `pop()`,
+  Studio's `createStudioCuePreview` follows the same gate, and
+  `optimize-prompt.md:17` is reworded.
+- Verification (w5090): `npm run verify` 2420 → 2422, zero skips; `go
+  vet` clean; targeted non-browser `TestCompanion` 415 pass plus the two
+  baseline failures; Chromium Stage / Sandbox / DefaultPackAuthority and
+  the four knock/alert/cue tests pass; the BodyClick knock assertions pass
+  for VRM1 and VRM0.
+- Decisions:
+  - Narrow internal extension: per-effector `desk_reach` / keyboard
+    ownership flows from the clip-rig host arm into `afterPose`, so the
+    post-lean desk lock re-pins desk-IK effectors and yields to full masks
+    or other arm IK. The default idle and clap clips own both arms, so
+    otherwise no lock engages. Rejected: applying the lean before clip IK,
+    which contradicts (2825). No Clip V2 schema, asset or `MixerState`
+    change.
+  - The alarm clap's post-clip tail can be five rendered frames, so the
+    Chromium lock proof samples the `lead:error` head shake over a desk
+    base. Duration padding was rejected.
+  - Mixer spawns follow the existing spawn contract and despawn when the
+    base layer changes, so a cue can end before 1200 ms; `pop()` cues live
+    their full TTL (minor, accepted).
+  - `frontend-companion.test.js` (pre-existing oversize) shrank
+    67,450 → 66,636 B.
 
 ### Phase 4: Retire legacy co-lead behavior and `S.dozing` ((2725)=a, (2822), (2823))
 
@@ -937,3 +1029,88 @@ Depends on Phase 3.
   - on w5090: `D:/sys_lock.sh remote w5090 parallel-run <who> <min> --sync '<wt>' -- 'export PATH=$HOME/.local/node/bin:$HOME/sdk/go/bin:$PATH; cd agents-plugin-tool && go test ./internal/wsdashboard -run "TestCompanion"'`
   - `git diff --check` clean, and every touched file under 40,960 bytes
     and LF-only
+
+### Result (4a12f6ad0) - 2026-12-08
+
+- Route and fallback: `e65bd7dd0` + `093291486`. `GET
+  /api/companion/default-pack/state-machine` (Go route plus test). The host
+  runs the default conductor for legacy-contract packs, load or fetch
+  failure, a non-`eligible` pack and `prefersBuiltin`. A runtime `{
+  fallback: true }` lazily creates one second sandbox that receives the same
+  events and drives the rig until the pack's next non-fallback state
+  disposes it; it is also disposed on switch, detach and stop. Every
+  authority switch resets the `spawns` / `breakout` seq dedupe. Status:
+  legacy `active`, failures `fallback`, missing `none`, built-in
+  `builtin`. If the default conductor itself fails, the static sentinel
+  shows and fallback is reported once. Input helpers moved to the new
+  `dashboard-companion-state-machine-input.js` (host 32,684 B); 18 legacy
+  wrapper tests were deleted with the legacy intent path.
+- Co-lead retirement: `637f433ce`, `8b9c3e528`, `7cd813505`, `405601041`.
+  `dashboard-companion-vrm-colead.js` keeps props, laptop accent/seed and
+  swap (35,299 → 6,494 B); `-colead-frame.js` and `-colead-state.js` are
+  deleted. Activity weights, `classifyActivity`, phone modes, browse,
+  merong/roam triggers, session-switch dizzy, phone-arm IK, ghost-palm sync
+  and avatar keyboard reach are gone. The rig owns breakout stepping, and
+  the phone shows through Clip V2 show tracks. The FPS tier uses effective
+  activity: breakout, then active (one-shot clip overlay, laptop swap, knock
+  FX, speech), then idle. A declared-v1 preload default-kind bug in
+  `dashboard-companion-clip-v2.js` was fixed.
+- `S.dozing` and classic choreography: `2551b915a`, `632d488c0`,
+  `4aca21d14`, `07b07df0c`, `ec10849d1`, `b0827bbf3`, `a788f9d7a`. Gone:
+  host doze, the host `S.runner.cue` pass and its `fire` call, classic
+  scenario fire/inject arbitration, passive/doze composition, the classic
+  reflex phone leases, and the imperative rail-alert breakout call. The
+  45 s `ui:idle` cadence, priority-62 directed holds and
+  `directedCommand` / `runner.direct` remain.
+- Docs: `98ecf8901` + `f1051e521` update `companion-pet-rigging.md`,
+  `companion-spawn-stickers.md` and row 41 of `release-compatibility.md`.
+- Review (lite, one pass): no Critical. Owner verdict PASS:
+  `createBreakoutActuator`, `createBreakoutController`, `MixerState.breakout`,
+  `applyBreakoutTransition` and `projectRootsToViewportRect` remain wired,
+  and a roam test asserts root projection without the co-lead. The one
+  Important finding was fixed in `f075714c5` + `4a12f6ad0`: Studio previews
+  now consume `MixerState.breakout` as a pose lean (no dashboard viewport),
+  covered by a behavioral regression in `TestFrontendCompanionAuthorityContracts`.
+  The noted trailing whitespace was fixed in `8fa013457`, and `9164da9ac`
+  keeps the oversized rail-dock fixture below its baseline size.
+- Verification (w5090):
+  - frontend build; `npm run verify` 2396/2396, zero skips; `go vet` clean
+  - targeted `TestCompanion` non-browser: 425 tests plus 667 subtests,
+    zero failures or skips; authority suites 49/49
+  - full `./internal/wsdashboard -skip Browser`: 3074 pass, 3 fail, 11
+    skips. The failures are identical at db4dc22cb (shell-host 41,180 B
+    size contract, `railToast` and `shOn` harness bindings). The skips are
+    opt-in or platform gates unrelated to the companion.
+  - full companion Chromium: 42 tests, 30 pass, 12 fail, 0 skip. Bounded
+    reruns then passed Speech and MessengerLevel (fixture reset), and
+    RailDock and RigStudioBrowser after the follow-ups.
+  - retired-symbol `rg` and the shipped stem/decision-ID `rg` are empty;
+    `git diff --check db4dc22cb..HEAD` is clean; no file crossed
+    40,960 B, and oversized tests only shrank.
+- Decisions:
+  - Studio's `scenarioRunner.cue` / `createStudioCuePreview` stay for the
+    non-update Studio preview (the built-in engine or a legacy script). The
+    host pass alone was deleted.
+  - An inert `runner.fire` stays as the attachment bootstrap transport. It
+    cannot start choreography.
+  - The Studio breakout preview applies the pose lean only. Viewport
+    expansion and roam translation stay dashboard-only.
+- Residual Chromium failures, pre-existing at db4dc22cb with evidence:
+  - RemoteToggle: `brain-b` ≠ `brain-c`
+  - RigStudio4Pane: reload banner
+  - StageWindow: inertia
+  - StateMachineStudio: the 'no script, no engine' assertion; now `loading`
+    or `active` versus undefined
+  - VrmBadge: wearer-left X
+  - VrmStep4Phase1: resize target
+  - SettingsVrmAndTheme: `/api/companion/brain` 404, missing fixture
+- Other residuals:
+  - Settings `:94`: timing residual. The post-timeout DOM shows the
+    correct hover state; startup took 9.60 s versus 6.77 s at db4, and db4
+    fails later at `:133`.
+  - Scene: environment residual. The VRM0/1 bleed/roam/docked summaries
+    printed, then the capture hit the deadline or
+    `/api/ext/chat/events` ERR_ABORTED.
+  - RigStudioLayout 409: unresolved. It passes at db4dc22cb and 093291486
+    and fails from 405601041; no production diff explains it, and the
+    initiator is unproven.
