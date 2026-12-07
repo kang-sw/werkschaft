@@ -303,15 +303,15 @@ const plain = value => JSON.parse(JSON.stringify(value));
     if (shots) {
       for (const mode of ['light', 'dark']) {
         await theme(mode);
-        await matrix.screenshot({ path: shot('prod-matrix-' + mode + '.png') });
+        await matrix.screenshot({ path: shot('prod-matrix-' + mode + '.png'), animations: 'disabled' });
         await bundle('opus-max').click();
         await modal.waitFor();
-        await page.locator('#workflow-settings').screenshot({ path: shot('prod-modal-single-' + mode + '.png') });
+        await page.locator('#workflow-settings').screenshot({ path: shot('prod-modal-single-' + mode + '.png'), animations: 'disabled' });
         await modal.locator('.bm-cancel-btn').click();
         await bundle('pi-fast-mix').click();
         await slot('small').locator('.bm-copy-btn').click();
         await modal.locator('.bm-copy-pop').waitFor();
-        await page.locator('#workflow-settings').screenshot({ path: shot('prod-modal-multi-copy-' + mode + '.png') });
+        await page.locator('#workflow-settings').screenshot({ path: shot('prod-modal-multi-copy-' + mode + '.png'), animations: 'disabled' });
         await modal.locator('.bm-cancel-btn').click();
       }
       await theme('light');

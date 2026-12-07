@@ -40,7 +40,7 @@
 .tr-card .tag.mine { background: color-mix(in srgb, var(--wb-warn) 15%, var(--wb-card)); color: var(--wb-warn-ink); }
 .tr-card .tag.caller-pill { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); color: var(--wb-warn-ink); font-family: var(--wb-mono); }
 .tr-card .tag.fall { background: color-mix(in srgb, var(--wb-warn) 15%, var(--wb-card)); color: var(--wb-warn-ink); }
-.tr-card .tag.bundle { background: color-mix(in srgb, var(--wb-technical) 16%, var(--wb-card)); color: var(--wb-technical); }
+.tr-card .tag.bundle { background: color-mix(in srgb, var(--tr-d-bundle, var(--wb-primary)) 16%, var(--wb-card)); color: var(--tr-d-bundle, var(--wb-primary)); }
 .tr-card .tag.proj { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
 .tr-card .sz { flex: none; font: 700 9.5px var(--wb-mono); line-height: 15px; min-width: 20px; text-align: center; padding: 0 4px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-muted-fg); }
 .tr-card .sz.big { line-height: 22px; min-width: 26px; font-size: 11px; }
