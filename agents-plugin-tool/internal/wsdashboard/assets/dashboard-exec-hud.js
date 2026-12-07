@@ -106,6 +106,16 @@
     if (s === "failed") return j.signal != null ? wsT("js.xhud.sh.sig", String(j.signal)) : wsT("js.xhud.sh.failed", String(j.exit_code == null ? "?" : j.exit_code));
     return wsT(XH_SHORT_KEY[s]);
   }
+  // A job waiting on exec.locked shows "Queued #N · lane[/profile]" instead of
+  // its label and clock, so a waiter never reads as a stall and its chip stays
+  // narrow enough to fit beside the other badges; the ETA joins the chip's
+  // label and the peek (withEta).
+  function xhQueueText(j, withEta) {
+    if (!j || j.lock_state !== "queued" || xhEnded(j)) return "";
+    var where = (j.lock_lane || "") + (j.lock_profile ? "/" + j.lock_profile : "");
+    var t = j.queue_position > 0 ? wsT("js.xhud.queued", String(j.queue_position), where) : wsT("js.xhud.queued.np", where);
+    return withEta && j.lock_eta ? t + " · " + wsT("js.xhud.queued.eta", j.lock_eta) : t;
+  }
   function xhNode(j) {
     var n = xhEl("span", "xnode");
     n.setAttribute("data-st", xhSt(j));
@@ -138,15 +148,19 @@
     b.setAttribute("data-st", st);
     b.setAttribute("aria-haspopup", "dialog");
     b.setAttribute("aria-expanded", xhPeekOpen() && xhPeekId() === j.id ? "true" : "false");
-    b.setAttribute("aria-label", wsT("js.xhud.chip.aria", head, xhStateText(j) + ", " + xhOwnerLabel(j)));
+    var q = xhQueueText(j);
+    b.setAttribute("aria-label", wsT("js.xhud.chip.aria", head, (q ? xhQueueText(j, true) : xhStateText(j)) + ", " + xhOwnerLabel(j)));
     b.tabIndex = -1;
     b.appendChild(xhNode(j));
-    b.appendChild(xhEl("span", "xlab", head));
-    if (st === "running") {
-      var e = xhEl("span", "xel", xhFmtElapsed(Date.now() - j.started_at));
-      e.setAttribute("data-xsince", String(j.started_at));
-      b.appendChild(e);
-    } else b.appendChild(xhEl("span", "xst " + (xhTone(j) || "mute"), xhShortText(j)));
+    if (q) b.appendChild(xhEl("span", "xst warn xq", q));
+    else {
+      b.appendChild(xhEl("span", "xlab", head));
+      if (st === "running") {
+        var e = xhEl("span", "xel", xhFmtElapsed(Date.now() - j.started_at));
+        e.setAttribute("data-xsince", String(j.started_at));
+        b.appendChild(e);
+      } else b.appendChild(xhEl("span", "xst " + (xhTone(j) || "mute"), xhShortText(j)));
+    }
     slot.appendChild(b);
     var c = xhEl("button", "xstop");
     c.type = "button";
@@ -202,7 +216,7 @@
     var t0 = window.performance && performance.now ? performance.now() : 0;
     var now = Date.now(), vis = xhVisible(now), g = xhGroupEl();
     if (!g) return;
-    var sig = vis.map(function (j) { return j.id + ":" + xhSt(j) + ":" + (j.stop_notice || "") + ":" + (xhPeekOpen() && xhPeekId() === j.id ? 1 : 0); }).join("|") + "#" + xhHidden;
+    var sig = vis.map(function (j) { return j.id + ":" + xhSt(j) + ":" + (j.stop_notice || "") + ":" + xhQueueText(j) + ":" + (xhPeekOpen() && xhPeekId() === j.id ? 1 : 0); }).join("|") + "#" + xhHidden;
     var changed = force || sig !== xhSig;
     if (changed) {
       xhSig = sig;

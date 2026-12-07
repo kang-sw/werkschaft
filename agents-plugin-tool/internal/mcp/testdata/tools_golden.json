@@ -775,6 +775,97 @@
     "name": "exec.run"
   },
   {
+    "description": "Run cmd XOR exe in a lock lane; expiry exits 124 with lock_outcome: \"timeout\".",
+    "inputSchema": {
+      "properties": {
+        "args": {
+          "description": "Literal argv.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "async": {
+          "description": "Return immediately.",
+          "type": "boolean"
+        },
+        "cmd": {
+          "description": "Shell line.",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory.",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Environment overlay.",
+          "type": "object"
+        },
+        "eta": {
+          "description": "Duration display hint.",
+          "type": "string"
+        },
+        "exe": {
+          "description": "Program without a shell.",
+          "type": "string"
+        },
+        "fetch_paths": {
+          "description": "Profile only: root-relative artifact paths.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lane": {
+          "description": "Lane; default \"default\".",
+          "type": "string"
+        },
+        "max_bytes": {
+          "description": "Output byte limit.",
+          "type": "number"
+        },
+        "profile": {
+          "description": "Global SSH profile; omit for local.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "stdin": {
+          "description": "Text stdin.",
+          "type": "string"
+        },
+        "stdin_open": {
+          "description": "Keep stdin open.",
+          "type": "boolean"
+        },
+        "sync_dirs": {
+          "description": "Profile only: root-relative sync directories.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeout_sec": {
+          "description": "Payload seconds, integer 0..604800; 0 disables.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "exec.locked"
+  },
+  {
     "description": "Stop a running exec job and its whole process group, keeping its output.",
     "inputSchema": {
       "properties": {

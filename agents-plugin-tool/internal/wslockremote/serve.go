@@ -1,0 +1,155 @@
+package wslockremote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+type Workspace struct {
+	Root     string
+	Excludes []string
+}
+
+// ServeOpen handles rsync (push only), tar_push, or tar_pull. The caller must
+// dispatch it off the control router, after acquiring workspace ownership.
+// This handler owns opened, reset, and the successful response half-close.
+// Cancellation resets this channel, never the shared connection.
+func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err error) {
+	defer func() {
+		if err != nil {
+			ch.Reset(err.Error())
+		} else {
+			err = ch.CloseWrite()
+		}
+	}()
+	defer abortOnCancel(ctx, ch)()
+	if req.Type != ControlOpen || req.Channel != ch.id {
+		return fmt.Errorf("invalid open envelope")
+	}
+	if err := validateExcludes(w.Excludes); err != nil {
+		return err
+	}
+	root, err := canonicalRoot(w.Root)
+	if err != nil {
+		return err
+	}
+	rel, err := ValidateRelPath(req.Path)
+	if err != nil {
+		return err
+	}
+	var server RsyncServerArgs
+	switch req.Kind {
+	case "rsync":
+		server, err = ValidateRsyncServerArgv(req.Argv)
+		if err != nil {
+			return err
+		}
+		if server.Sender {
+			return fmt.Errorf("rsync pull is disabled; fetch uses validated tar_pull")
+		}
+		p, err := ValidateRelPath(server.Path)
+		if err != nil {
+			return err
+		}
+		if p != rel {
+			return fmt.Errorf("rsync path disagrees with open path")
+		}
+		if LookRsync() == "" {
+			return fmt.Errorf("remote rsync is unavailable")
+		}
+	case "tar_push", "tar_pull":
+		if len(req.Argv) != 0 {
+			return fmt.Errorf("unexpected argv for %s", req.Kind)
+		}
+	default:
+		return fmt.Errorf("unsupported transfer kind %q", req.Kind)
+	}
+	var target string
+	if req.Kind == "tar_pull" {
+		target, _, err = safeInfo(root, rel)
+		if errors.Is(err, os.ErrNotExist) {
+			// A typed opened reply distinguishes absence from a reset/transport fault.
+			return ch.conn.SendControl(Control{Type: ControlOpened, Channel: ch.id, Error: "missing"})
+		}
+		if err != nil {
+			return err
+		}
+	} else {
+		target, err = ensureDir(root, rel)
+		if err != nil {
+			return err
+		}
+	}
+	if req.Kind == "rsync" {
+		// A stale receiver link must not redirect rsync's writes. No parent
+		// below Root, or escaping link in the destination tree, is trusted.
+		if _, err := scanTree(ctx, target, w.Excludes, true); err != nil {
+			return err
+		}
+	}
+	if err := ch.conn.SendControl(Control{Type: ControlOpened, Channel: ch.id}); err != nil {
+		return err
+	}
+	switch req.Kind {
+	case "rsync":
+		return serveRsync(ctx, ch, root, rel, server, w.Excludes)
+	case "tar_push":
+		return serveTarPush(ctx, ch, target, w.Excludes, rel)
+	case "tar_pull":
+		return serveTarPull(ctx, ch, root, rel)
+	}
+	return nil
+}
+
+func serveRsync(ctx context.Context, ch *Channel, root, rel string, args RsyncServerArgs, excludes []string) error {
+	argv := append([]string{"--server"}, args.Options...)
+	for _, p := range excludes {
+		argv = append(argv, "--exclude="+p)
+	}
+	// Rewrite even a validated path; the client never chooses an absolute
+	// server destination. ./ also disambiguates leading '-' path segments.
+	argv = append(argv, ".", "./"+rel+"/")
+	cmd := exec.CommandContext(ctx, LookRsync(), argv...)
+	cmd.Dir = root
+	var stderr diagnosticBuffer
+	cmd.Stdout = ch
+	cmd.Stderr = &stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		_ = input.Close()
+		return err
+	}
+	copied := make(chan error, 1)
+	go func() { _, err := io.Copy(input, ch); _ = input.Close(); copied <- err }()
+	err = cmd.Wait()
+	if err != nil {
+		ch.Reset(fmt.Sprintf("rsync server: %v: %s", err, stderr.String()))
+	}
+	if err == nil {
+		_ = ch.CloseWrite()
+	}
+	copyErr := <-copied
+	if err != nil {
+		return fmt.Errorf("rsync server: %w: %s", err, stderr.String())
+	}
+	return copyErr
+}
+
+// stderr is diagnostic only; a noisy child must not grow controller memory.
+type diagnosticBuffer struct{ b []byte }
+
+func (b *diagnosticBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	space := (64 << 10) - len(b.b)
+	b.b = append(b.b, p[:min(space, len(p))]...)
+	return n, nil
+}
+func (b *diagnosticBuffer) String() string { return strings.TrimSpace(string(b.b)) }

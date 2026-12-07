@@ -64,15 +64,27 @@ const hostedStoreSchema = `CREATE TABLE IF NOT EXISTS exec_jobs (
 var hostedStoreAddedColumns = []struct{ name, sql string }{
 	{"real_root", `real_root TEXT NOT NULL DEFAULT ''`},
 	{"real_cwd", `real_cwd TEXT NOT NULL DEFAULT ''`},
+	{"lock_domain", `lock_domain TEXT NOT NULL DEFAULT ''`},
+	{"lock_lane", `lock_lane TEXT NOT NULL DEFAULT ''`},
+	{"lock_profile", `lock_profile TEXT NOT NULL DEFAULT ''`},
+	{"lock_eta", `lock_eta TEXT NOT NULL DEFAULT ''`},
+	{"lock_notice", `lock_notice TEXT NOT NULL DEFAULT ''`},
+	{"lock_timeout_sec", `lock_timeout_sec INTEGER NOT NULL DEFAULT 0`},
+	{"lock_outcome", `lock_outcome TEXT NOT NULL DEFAULT ''`},
+	{"lock_fetch_status", `lock_fetch_status TEXT NOT NULL DEFAULT ''`},
+	{"lock_sync", `lock_sync TEXT NOT NULL DEFAULT ''`},
+	{"lock_fetch", `lock_fetch TEXT NOT NULL DEFAULT ''`},
 }
 
 const hostedStoreColumns = `id, legacy, owner, gen, tool, root, cwd, argv, command, shell,
 	holder_id, pid, state, exit_code, signal, error, started_at, ended_at,
 	notify, notice, stdin_bytes, written_combined, written_stdout,
-	written_stderr, tail_combined, tail_stdout, tail_stderr, real_root, real_cwd`
+	written_stderr, tail_combined, tail_stdout, tail_stderr, real_root, real_cwd,
+	lock_domain, lock_lane, lock_profile, lock_eta, lock_notice,
+	lock_timeout_sec, lock_outcome, lock_fetch_status, lock_sync, lock_fetch`
 
 const hostedStorePut = `INSERT INTO exec_jobs (` + hostedStoreColumns + `)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	legacy = excluded.legacy, owner = excluded.owner, gen = excluded.gen,
 	tool = excluded.tool, root = excluded.root, cwd = excluded.cwd,
@@ -87,7 +99,12 @@ ON CONFLICT(id) DO UPDATE SET
 	written_stderr = excluded.written_stderr,
 	tail_combined = excluded.tail_combined, tail_stdout = excluded.tail_stdout,
 	tail_stderr = excluded.tail_stderr, real_root = excluded.real_root,
-	real_cwd = excluded.real_cwd`
+	real_cwd = excluded.real_cwd, lock_domain = excluded.lock_domain,
+	lock_lane = excluded.lock_lane, lock_profile = excluded.lock_profile,
+	lock_eta = excluded.lock_eta, lock_notice = excluded.lock_notice,
+	lock_timeout_sec = excluded.lock_timeout_sec, lock_outcome = excluded.lock_outcome,
+	lock_fetch_status = excluded.lock_fetch_status,
+	lock_sync = excluded.lock_sync, lock_fetch = excluded.lock_fetch`
 
 // SQLiteHostedStore is the HostedStore over one SQLite database the daemon
 // holds open for its life (performance.md storage type 2, Rule 4): each Put
@@ -227,6 +244,7 @@ func scanHostedRow(rows *sql.Rows) (HostedJobRow, error) {
 		r                   HostedJobRow
 		gen                 int64
 		argv                string
+		lockSync, lockFetch string
 		exitCode, signal    sql.NullInt64
 		legacy, notify      bool
 		tailC, tailO, tailE []byte
@@ -235,11 +253,23 @@ func scanHostedRow(rows *sql.Rows) (HostedJobRow, error) {
 		&argv, &r.Command, &r.Shell, &r.HolderID, &r.PID, &r.State, &exitCode,
 		&signal, &r.Error, &r.StartedAt, &r.EndedAt, &notify, &r.Notice,
 		&r.StdinBytes, &r.Written[StreamCombined], &r.Written[StreamStdout],
-		&r.Written[StreamStderr], &tailC, &tailO, &tailE, &r.RealRoot, &r.RealCwd); err != nil {
+		&r.Written[StreamStderr], &tailC, &tailO, &tailE, &r.RealRoot, &r.RealCwd,
+		&r.LockDomain, &r.LockLane, &r.LockProfile, &r.LockETA, &r.LockNotice,
+		&r.LockTimeoutSec, &r.LockOutcome, &r.LockFetchStatus, &lockSync, &lockFetch); err != nil {
 		return HostedJobRow{}, err
 	}
 	if err := json.Unmarshal([]byte(argv), &r.Argv); err != nil {
 		return HostedJobRow{}, fmt.Errorf("hosted exec job %s argv: %w", r.ID, err)
+	}
+	for _, paths := range []struct {
+		raw string
+		dst *[]string
+	}{{lockSync, &r.LockSync}, {lockFetch, &r.LockFetch}} {
+		if paths.raw != "" {
+			if err := json.Unmarshal([]byte(paths.raw), paths.dst); err != nil {
+				return HostedJobRow{}, fmt.Errorf("hosted exec job %s lock paths: %w", r.ID, err)
+			}
+		}
 	}
 	r.Legacy, r.Notify = legacy, notify
 	// Gen is stored as the int64 with the same bits: SQLite integers are
@@ -286,6 +316,8 @@ func (s *SQLiteHostedStore) Put(row HostedJobRow) error {
 	if err != nil {
 		return fmt.Errorf("hosted exec job %s argv: %w", row.ID, err)
 	}
+	lockSync, _ := json.Marshal(row.LockSync)
+	lockFetch, _ := json.Marshal(row.LockFetch)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -301,7 +333,9 @@ func (s *SQLiteHostedStore) Put(row HostedJobRow) error {
 			row.StdinBytes, row.Written[StreamCombined], row.Written[StreamStdout],
 			row.Written[StreamStderr], hostedBlob(row.Tails[StreamCombined]),
 			hostedBlob(row.Tails[StreamStdout]), hostedBlob(row.Tails[StreamStderr]),
-			row.RealRoot, row.RealCwd)
+			row.RealRoot, row.RealCwd,
+			row.LockDomain, row.LockLane, row.LockProfile, row.LockETA, row.LockNotice,
+			row.LockTimeoutSec, row.LockOutcome, row.LockFetchStatus, string(lockSync), string(lockFetch))
 		return err
 	})
 	if err != nil {

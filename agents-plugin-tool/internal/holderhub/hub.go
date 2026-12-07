@@ -26,6 +26,7 @@ type Options struct {
 }
 type Hub struct {
 	opts             Options
+	domainSurvivors  func() []wsholder.StopFailure
 	mu               sync.Mutex
 	opMu             sync.Mutex
 	scanMu           sync.Mutex

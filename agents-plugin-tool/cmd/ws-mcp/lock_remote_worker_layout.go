@@ -1,0 +1,119 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+)
+
+// Workspace data remain type-5 files. No persistent projection or sync index
+// is added; the worker holds its Lock and uses its cached Snapshot identities.
+func remoteLayout(s wslockremote.Control) (common, work string, err error) {
+	common = filepath.Join(s.RemoteRoot, "Common", s.Project)
+	work = filepath.Join(s.RemoteRoot, "Projects", s.Project, s.WorktreeKey+"__"+s.Lane)
+	// Reject symlinks below remote_root, including a stale workspace root.
+	for _, p := range []string{common, work} {
+		if err = os.MkdirAll(s.RemoteRoot, 0755); err != nil {
+			return
+		}
+		rel, e := filepath.Rel(s.RemoteRoot, p)
+		if e != nil {
+			err = e
+			return
+		}
+		cur := s.RemoteRoot
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			cur = filepath.Join(cur, part)
+			e = os.Mkdir(cur, 0755)
+			if e != nil && !os.IsExist(e) {
+				err = e
+				return
+			}
+			info, e := os.Lstat(cur)
+			if e != nil {
+				err = e
+				return
+			}
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				err = fmt.Errorf("unsafe layout directory %q", cur)
+				return
+			}
+		}
+	}
+	return
+}
+
+func remoteEnv(base []string, overrides map[string]string, root, common, work string) []string {
+	values := make(map[string]string, len(overrides)+3)
+	for k, v := range overrides {
+		values[k] = v
+	}
+	values["WS_SYS_LOCK_CACHE_PATH"] = root
+	values["WS_SYS_LOCK_COMMON_DIR"] = common
+	values["WS_SYS_LOCK_WORK_DIR"] = work
+	out := make([]string, 0, len(base)+len(values))
+	for _, pair := range base {
+		key, _, _ := strings.Cut(pair, "=")
+		found := false
+		for k := range values {
+			if strings.EqualFold(k, key) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, pair)
+		}
+	}
+	for k, v := range values {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+func remoteLockCode(err error) string {
+	if errors.Is(err, wslock.ErrAccessDenied) || errors.Is(err, os.ErrPermission) {
+		return "access_denied"
+	}
+	return "lock"
+}
+
+func remoteSnapshot(ctx context.Context, root, lane string) (json.RawMessage, error) {
+	lanes := []string{lane}
+	var err error
+	if lane == "" {
+		lanes, err = wslock.ListLanes(root)
+	} else {
+		lanes[0], err = wslock.NormalizeLane(lane)
+	}
+	if err != nil {
+		return nil, err
+	}
+	snapshots := make(map[string]wslock.Snapshot, len(lanes))
+	for _, name := range lanes {
+		dir, _ := wslock.LaneDir(root, name)
+		// A read-only request does not create an absent lane.
+		if _, e := os.Stat(dir); os.IsNotExist(e) {
+			snapshots[name] = wslock.Snapshot{Dir: dir, Attempts: []wslock.Attempt{}}
+			continue
+		}
+		l, e := wslock.New(dir, wslock.Options{})
+		if e != nil {
+			return nil, e
+		}
+		snap, e := l.Snapshot(ctx)
+		_ = l.Close()
+		if e != nil {
+			return nil, e
+		}
+		snapshots[name] = snap
+	}
+	return json.Marshal(snapshots)
+}

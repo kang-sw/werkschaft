@@ -187,7 +187,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 	var visible []map[string]any
 	for _, tool := range tools() {
 		name := tool["name"].(string)
-		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.shell" && name != "exec.write")
+		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.locked" && name != "exec.shell" && name != "exec.write")
 		if permanentlyHiddenTool(name) && !cutover || isStudioTool(name) && entry.companionRole != CompanionRoleRigStudio {
 			continue
 		}

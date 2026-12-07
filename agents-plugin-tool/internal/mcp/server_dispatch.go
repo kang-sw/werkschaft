@@ -440,7 +440,7 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return toolTextResponse(req.ID, formatStringLines(domains), err)
 
 	case "exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
-		"exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write":
+		"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.read", "fs.grep", "fs.list", "fs.glob":
 		return s.callFS(req.ID, params.Name, params.Arguments, params.Meta)

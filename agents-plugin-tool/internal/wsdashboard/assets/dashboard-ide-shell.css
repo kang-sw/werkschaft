@@ -209,6 +209,11 @@
   .shell-bottom .bot-btn .bot-lbl {
     display: none;
   }
+  /* (2839)=a: with a visible #talert the lock trigger keeps its full label
+     and the inspector entry yields its room instead. */
+  .shell-bottom:has(.talert:not([hidden])) .d-ins-entry {
+    display: none;
+  }
 }
 .shell-bottom .talert {
   display: inline-flex;

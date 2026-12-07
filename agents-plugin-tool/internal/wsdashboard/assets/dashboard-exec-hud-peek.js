@@ -216,6 +216,8 @@
 
     var st = xhSt(j), ended = xhEnded(j), meta = xhEl("div", "xp-meta");
     meta.appendChild(xhEl("span", "xpill " + xhTone(j), xhStateText(j)));
+    var qt = xhQueueText(j, true);
+    if (qt) meta.appendChild(xhEl("span", "xpill warn xq", qt));
     meta.appendChild(xhEl("span", "xown", xhOwnerLabel(j)));
     var elE = xhEl("span", "xel2", ended ? wsT("js.xhud.k.ran") + " " + xhFmtElapsed(xhEndedAt(j) - j.started_at) : xhFmtElapsed(Date.now() - j.started_at));
     if (!ended) elE.setAttribute("data-xsince", String(j.started_at));

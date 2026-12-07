@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslock"
 )
 
 // Hosted runs the exec jobs of hosted sessions: one holder per job, so a
@@ -22,8 +23,12 @@ import (
 // copied outside the holder's directory (ExitDir), so it survives an older
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
-	opts  HostedOptions
-	rings *OutputRings
+	opts        HostedOptions
+	rings       *OutputRings
+	lockMu      sync.Mutex
+	lockTracked map[string]LockMeta
+	// lockOrphans retains unowned holder identities until their domains are empty.
+	lockOrphans map[string]HostedJobRow
 
 	mu       sync.Mutex
 	endSeq   uint64
@@ -68,9 +73,20 @@ type tombstone struct {
 // HostedOptions configures Hosted. Holders, Store and Sessions are
 // required.
 type HostedOptions struct {
-	Holders  HostedHolders
-	Store    HostedStore
-	Sessions HostedSessions
+	// LockBinary is the native controller executable. LockRoot and
+	// LockProfileFile optionally isolate the shared lock root and lane profile.
+	// Locks is a display-only projection; the holder owns the controller.
+	LockBinary, LockRoot, LockProfileFile string
+	// LockSSHProgram overrides SSH only for controller integration fixtures.
+	LockSSHProgram string
+	Locks          LockProjector
+	// LockFinished runs once after a locked job's terminal row is persisted,
+	// with no Hosted mutex held. It must return promptly. Restored terminal
+	// rows have already finished and are not emitted again.
+	LockFinished func(LockFinish)
+	Holders      HostedHolders
+	Store        HostedStore
+	Sessions     HostedSessions
 	// ExitDir holds each job holder's exit copy (wsholder.LaunchSpec.ExitCopy),
 	// one file per job, named by its exec id.
 	ExitDir string
@@ -129,6 +145,8 @@ type hostedJob struct {
 	// stopping: exec.stop or an interrupt asked for the end; the end is
 	// then HostedStopped and sends no completion notice.
 	stopping bool
+	// lockStopOutcome captures queued/running before stop changes the state.
+	lockStopOutcome string
 	// origin is who launched the job (OriginUser, or "" for an agent's); in
 	// memory only, set at admission.
 	origin string
@@ -236,6 +254,11 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 		}
 		h.jobs[row.ID] = j
 	}
+	if registrar, ok := opts.Holders.(interface {
+		SetDomainSurvivors(func() []wsholder.StopFailure)
+	}); ok {
+		registrar.SetDomainSurvivors(h.LockSurvivors)
+	}
 	return h, nil
 }
 
@@ -292,6 +315,7 @@ func (h *Hosted) RunningAgentOwners() map[string]int {
 
 // runningChanged calls OnRunning; h.mu must not be held.
 func (h *Hosted) runningChanged() {
+	h.syncLockJobs()
 	if h.opts.OnRunning != nil {
 		h.opts.OnRunning()
 	}
@@ -308,6 +332,7 @@ func (h *Hosted) logf(format string, args ...any) {
 // completion notices. Run it after the sessions' side has started, since a
 // notice for a conversation that side does not know yet is dropped.
 func (h *Hosted) Start() {
+	h.syncLockJobs()
 	h.sweepScripts()
 	h.opts.Holders.Scan()
 	listing := h.opts.Holders.List()
@@ -336,6 +361,7 @@ func (h *Hosted) Start() {
 		h.mu.Unlock()
 		switch {
 		case !owned:
+			h.rememberOrphanLock(info)
 			// Launched and never recorded (a crash between the holder's
 			// start and the first row), or of a job this daemon pruned.
 			h.logf("stopping exec holder %s: no job owns it", info.ID)
@@ -684,10 +710,13 @@ func (h *Hosted) retireOld(execID, holder string) {
 
 // stopGone stops holder; one already gone counts as stopped.
 func (h *Hosted) stopGone(holder string) error {
-	if err := h.opts.Holders.Stop(holder); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	if err := h.opts.Holders.Stop(holder); err != nil &&
+		(!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
+		// Only a complete census proves absence. Retain the retirement pin and
+		// domain identity when an unreadable registration may hide a live holder.
 		return err
 	}
-	return nil
+	return h.reapHolderLocks(holder)
 }
 
 // retireRetryMin and retireRetryMax are the default bounds of the delay
@@ -725,6 +754,7 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held.
 func (h *Hosted) endLocked(j *hostedJob) {
+	h.settleLockOutcomeLocked(j)
 	if j.scriptPath != "" {
 		_ = os.Remove(j.scriptPath)
 		j.scriptPath = ""
@@ -781,7 +811,13 @@ func (h *Hosted) snapLocked(j *hostedJob) (HostedJobRow, uint64) {
 // job's end can reach save after the end's row did.
 func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	j.saveMu.Lock()
-	defer j.saveMu.Unlock()
+	var finish *LockFinish
+	defer func() {
+		j.saveMu.Unlock()
+		if finish != nil && h.opts.LockFinished != nil {
+			h.opts.LockFinished(*finish)
+		}
+	}()
 	if rev <= j.saved {
 		return j.saveErr
 	}
@@ -794,6 +830,10 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	j.saveErr = nil
 	if row.Terminal() && !j.endStored {
 		j.endStored = true
+		if row.LockDomain != "" {
+			f := lockFinish(row, row.LockSync, row.LockFetch)
+			finish = &f
+		}
 		if j.exitCopyOwed {
 			j.exitCopyOwed = false
 			h.removeExitCopy(row.ID)
@@ -916,6 +956,8 @@ func (h *Hosted) exitCopyPath(id string) string {
 
 // HostedLaunch is one launch.
 type HostedLaunch struct {
+	// Lock wraps the approved payload in a holder-owned controller.
+	Lock *LockSpec
 	// Owner is the conversation the connection's trusted binding names.
 	Owner string
 	Tool  string
@@ -1005,7 +1047,10 @@ const (
 // HostedView is a snapshot of one job.
 type HostedView struct {
 	HostedJobRow
-	Outcome HostedOutcome
+	Outcome       HostedOutcome
+	LockState     string
+	QueuePosition int
+	FetchStatus   *wslock.FetchStatus
 }
 
 // ErrExecNotFound answers an exec id the caller cannot see.
@@ -1023,5 +1068,9 @@ func (h *Hosted) Close() error {
 		h.retry.Stop()
 	}
 	h.mu.Unlock()
-	return h.opts.Store.Close()
+	var lockErr error
+	if closer, ok := h.opts.Locks.(io.Closer); ok {
+		lockErr = closer.Close()
+	}
+	return errors.Join(h.opts.Store.Close(), lockErr)
 }

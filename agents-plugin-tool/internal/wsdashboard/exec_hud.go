@@ -85,6 +85,13 @@ var execJobID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,96}$`)
 
 // execJobView is a job as the HUD reads it.
 type execJobView struct {
+	LockOutcome   string   `json:"lock_outcome,omitempty"`
+	LockState     string   `json:"lock_state,omitempty"`
+	QueuePosition int      `json:"queue_position,omitempty"`
+	LockLane      string   `json:"lock_lane,omitempty"`
+	LockProfile   string   `json:"lock_profile,omitempty"`
+	LockETA       string   `json:"lock_eta,omitempty"`
+	LockNotice    string   `json:"lock_notice,omitempty"`
 	ID            string   `json:"id"`
 	Tool          string   `json:"tool"`
 	Command       string   `json:"command"`
@@ -112,6 +119,7 @@ func execJobViewOf(s execjob.HostedSummary) execJobView {
 		ID: s.ID, Tool: s.Tool, Command: s.Command, Cwd: s.Cwd, State: s.State, Error: s.Error, Origin: s.Origin, Async: s.Async,
 		ExitCode: s.ExitCode, Signal: s.Signal, StartedAt: s.StartedAt, EndedAt: s.EndedAt, LastOutputAt: s.LastOutputAt, Written: s.Written,
 		StoppedByUser: s.StoppedByUser, StopNotice: s.StopNotice,
+		LockOutcome: s.LockOutcome, LockState: s.LockState, QueuePosition: s.QueuePosition, LockLane: s.LockLane, LockProfile: s.LockProfile, LockETA: s.LockETA, LockNotice: s.LockNotice,
 	}
 }
 

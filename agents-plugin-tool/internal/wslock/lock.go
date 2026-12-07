@@ -1,0 +1,661 @@
+// Package wslock coordinates folder-queue locks in a per-lane directory.
+// Records are type-5 interprocess protocol files published atomically as
+// v1_<boot>_<ticket:020d>_<uuid>_<generation:020d>_<phase>, containing JSON
+// {version:1, identity}. Controllers hold records and cache peer identities;
+// steady-state scans never reopen known records.
+// Use one Lock instance per attempt: a second Acquire while it owns an
+// attempt returns ErrBusy by design.
+package wslock
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+var (
+	ErrProtocol       = errors.New("wslock: incompatible or malformed protocol")
+	ErrNamespace      = errors.New("wslock: foreign process namespace")
+	ErrDomainNotEmpty = errors.New("wslock: domain is not proven empty")
+	ErrAccessDenied   = errors.New("wslock: access denied while fencing domain")
+	ErrBusy           = errors.New("wslock: controller already has an attempt")
+)
+
+type Options struct {
+	Heartbeat    time.Duration
+	Poll         time.Duration
+	SuspectAfter time.Duration
+	// Now is an awake monotonic clock, replaceable for deterministic suspicion tests.
+	Now func() time.Duration
+	// Event observes protocol boundaries synchronously; callbacks must not block.
+	Event func(Event)
+}
+type Event struct {
+	Kind, Attempt string
+	Identity      Identity
+}
+type FileIO struct{ Opens, Reads, Writes, Renames, Unlinks, Stats, Listings, Touches, Closes, Mkdirs uint64 }
+
+func (c FileIO) Total() uint64 {
+	return c.Opens + c.Reads + c.Writes + c.Renames + c.Unlinks + c.Stats + c.Listings + c.Touches + c.Closes + c.Mkdirs
+}
+
+type counters struct{ opens, reads, writes, renames, unlinks, stats, listings, touches, closes, mkdirs atomic.Uint64 }
+
+type Lock struct {
+	dir       string
+	directory *os.File
+	boot      string
+	namespace uint64
+	options   Options
+	io        counters
+	peers     map[string]*peer
+	mu        sync.Mutex
+	peersMu   sync.Mutex
+	scanMu    sync.Mutex
+	busy      bool
+}
+type peer struct {
+	suspicionMu sync.Mutex
+	identity    Identity
+	domain      Domain
+	suspicion   suspicion
+}
+type record struct {
+	Version  int      `json:"version"`
+	Identity Identity `json:"identity"`
+}
+type entry struct {
+	boot, id, phase, name string
+	ticket, generation    uint64
+}
+
+func (e entry) less(other entry) bool {
+	return e.ticket < other.ticket || e.ticket == other.ticket && e.id < other.id
+}
+func (e entry) filename() string {
+	return fmt.Sprintf("v1_%s_%020d_%s_%020d_%s", e.boot, e.ticket, e.id, e.generation, e.phase)
+}
+
+func parseEntry(name string) (entry, error) {
+	parts := strings.Split(name, "_")
+	if len(parts) != 6 || parts[0] != "v1" {
+		return entry{}, fmt.Errorf("%w: %s", ErrProtocol, name)
+	}
+	ticket, err := strconv.ParseUint(parts[2], 10, 64)
+	if err != nil || len(parts[2]) != 20 {
+		return entry{}, ErrProtocol
+	}
+	generation, err := strconv.ParseUint(parts[4], 10, 64)
+	if err != nil || len(parts[4]) != 20 {
+		return entry{}, ErrProtocol
+	}
+	if _, err := uuid.Parse(parts[3]); err != nil || parts[1] == "" || parts[5] == "" {
+		return entry{}, ErrProtocol
+	}
+	return entry{boot: parts[1], ticket: ticket, id: parts[3], generation: generation, phase: parts[5], name: name}, nil
+}
+
+// New opens one held directory handle. An empty path selects the OS user root;
+// explicit paths select a lane directory (see LaneDir).
+func New(dir string, options Options) (*Lock, error) {
+	if dir == "" {
+		var err error
+		dir, err = Root()
+		if err != nil {
+			return nil, err
+		}
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if options.Heartbeat <= 0 {
+		options.Heartbeat = 5 * time.Second
+	}
+	if options.Poll <= 0 {
+		options.Poll = 50 * time.Millisecond
+	}
+	if options.SuspectAfter <= 0 {
+		options.SuspectAfter = 15 * time.Second
+	}
+	if options.Now == nil {
+		options.Now = monotonicNow
+	}
+	l := &Lock{dir: dir, options: options, peers: make(map[string]*peer)}
+	l.io.mkdirs.Add(1)
+	if err = os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	if err = localFilesystem(dir); err != nil {
+		return nil, err
+	}
+	l.io.mkdirs.Add(1)
+	if err = os.MkdirAll(filepath.Join(dir, ".tmp"), 0700); err != nil {
+		return nil, err
+	}
+	l.boot, l.namespace, err = bootIdentity()
+	if err != nil {
+		return nil, err
+	}
+	l.io.opens.Add(1)
+	l.directory, err = os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+func (l *Lock) CountFileIO() FileIO {
+	c := &l.io
+	return FileIO{c.opens.Load(), c.reads.Load(), c.writes.Load(), c.renames.Load(), c.unlinks.Load(), c.stats.Load(), c.listings.Load(), c.touches.Load(), c.closes.Load(), c.mkdirs.Load()}
+}
+func (l *Lock) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.busy {
+		return ErrBusy
+	}
+	l.peersMu.Lock()
+	defer l.peersMu.Unlock()
+	for _, p := range l.peers {
+		_ = p.domain.Close()
+	}
+	l.io.closes.Add(1)
+	return l.directory.Close()
+}
+func (l *Lock) event(kind, id string, identity Identity) {
+	if l.options.Event != nil {
+		l.options.Event(Event{kind, id, identity})
+	}
+}
+func (l *Lock) remove(name string) error {
+	l.io.unlinks.Add(1)
+	err := os.Remove(filepath.Join(l.dir, name))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+func (l *Lock) names() ([]string, error) {
+	l.scanMu.Lock()
+	defer l.scanMu.Unlock()
+	l.io.listings.Add(1)
+	return directoryNames(l.directory)
+}
+func (l *Lock) list() ([]entry, error) {
+	names, err := l.names()
+	if err != nil {
+		return nil, err
+	}
+	latest := make(map[string]entry)
+	for _, name := range names {
+		if name == ".tmp" {
+			continue
+		}
+		e, err := parseEntry(name)
+		if err != nil {
+			return nil, err
+		}
+		// Foreign boots and done records cannot execute; G4 does not open them.
+		if e.boot != l.boot || e.phase == "done" {
+			l.discardPeer(e.id)
+			if err = l.remove(name); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		prior, ok := latest[e.id]
+		if !ok || e.generation > prior.generation {
+			latest[e.id] = e
+		}
+	}
+	entries := make([]entry, 0, len(latest))
+	for _, e := range latest {
+		entries = append(entries, e)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].less(entries[j]) })
+	return entries, nil
+}
+func (l *Lock) loadPeer(e entry) (*peer, error) {
+	l.peersMu.Lock()
+	defer l.peersMu.Unlock()
+	if p := l.peers[e.id]; p != nil {
+		return p, nil
+	}
+	l.io.opens.Add(1)
+	f, err := openReadFile(filepath.Join(l.dir, e.name))
+	if err != nil {
+		return nil, err
+	}
+	l.io.reads.Add(1)
+	var r record
+	err = json.NewDecoder(f).Decode(&r)
+	l.io.closes.Add(1)
+	_ = f.Close()
+	if err != nil {
+		return nil, err
+	}
+	if r.Version != 1 || r.Identity.Boot != e.boot || r.Identity.PID <= 0 || r.Identity.Start == 0 || r.Identity.Domain != e.id {
+		return nil, ErrProtocol
+	}
+	if r.Identity.Namespace != l.namespace {
+		return nil, ErrNamespace
+	}
+	d, err := openDomain(r.Identity)
+	if err != nil {
+		return nil, err
+	}
+	p := &peer{identity: r.Identity, domain: d}
+	l.peers[e.id] = p
+	return p, nil
+}
+func (l *Lock) discardPeer(id string) {
+	l.peersMu.Lock()
+	defer l.peersMu.Unlock()
+	if p := l.peers[id]; p != nil {
+		_ = p.domain.Close()
+		delete(l.peers, id)
+	}
+}
+func (l *Lock) cleanup(id string) error {
+	// Only callers with a prior emptiness proof may invoke this G3 path.
+	names, err := l.names()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		e, parseErr := parseEntry(name)
+		if parseErr == nil && e.id == id {
+			if err = l.remove(name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+func (l *Lock) inspect(ctx context.Context, e entry) (suspected, removed bool, err error) {
+	p, err := l.loadPeer(e)
+	if os.IsNotExist(err) {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	switch p.domain.Probe() {
+	case Dead:
+		// A dead supervisor can leave live descendants. Fence and drain before G3.
+		if err = p.domain.Fence(ctx); err != nil {
+			return false, false, err
+		}
+		empty, err := p.domain.Empty()
+		if err != nil || !empty {
+			return false, false, errors.Join(ErrDomainNotEmpty, err)
+		}
+		if err = l.cleanup(e.id); err != nil {
+			return false, false, err
+		}
+		l.discardPeer(e.id)
+		l.event("Reaped", e.id, p.identity)
+		return false, true, nil
+	case Unknown:
+		return false, false, nil
+	}
+	l.io.stats.Add(1)
+	info, err := os.Stat(filepath.Join(l.dir, e.name))
+	if os.IsNotExist(err) {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	p.suspicionMu.Lock()
+	suspected = p.suspicion.sample(l.options.Now(), info.ModTime().UnixNano(), l.options.SuspectAfter)
+	p.suspicionMu.Unlock()
+	if suspected && e.phase != "waiting" {
+		l.event("SuspectedAlive", e.id, p.identity)
+	}
+	return suspected, false, nil
+}
+
+// suspicion measures consecutive observations in awake time. A pause discards
+// evidence; stale wall-clock mtime alone never authorizes killing an alive peer.
+type suspicion struct {
+	initialized     bool
+	last, unchanged time.Duration
+	mtime           int64
+}
+
+func (s *suspicion) sample(now time.Duration, mtime int64, threshold time.Duration) bool {
+	if !s.initialized || now < s.last || now-s.last > 3*time.Second || mtime != s.mtime {
+		s.initialized = true
+		s.unchanged = now
+		s.mtime = mtime
+	}
+	s.last = now
+	return now-s.unchanged >= threshold
+}
+
+type Lease struct {
+	lock     *Lock
+	domain   Domain
+	entry    entry
+	file     *os.File
+	stop     chan struct{}
+	stopped  chan struct{}
+	fileMu   sync.Mutex
+	released bool
+}
+
+func (a *Lease) publish(phase string) error {
+	next := a.entry
+	next.generation++
+	next.phase = phase
+	next.name = next.filename()
+	data, err := json.Marshal(record{1, a.domain.Identity()})
+	if err != nil {
+		return err
+	}
+	temp := filepath.Join(a.lock.dir, ".tmp", next.id+"-"+strconv.FormatUint(next.generation, 10))
+	a.lock.io.opens.Add(1)
+	f, err := createPublication(temp)
+	if err != nil {
+		return err
+	}
+	a.lock.io.writes.Add(1)
+	_, err = f.Write(data)
+	if err == nil {
+		a.lock.io.renames.Add(1)
+		err = publishFile(f, filepath.Join(a.lock.dir, next.name))
+	}
+	if err != nil {
+		a.lock.io.closes.Add(1)
+		_ = f.Close()
+		_ = os.Remove(temp)
+		return err
+	}
+	a.lock.event("Published:"+phase, next.id, a.domain.Identity())
+	a.fileMu.Lock()
+	prior := a.file
+	a.file = f
+	a.fileMu.Unlock()
+	// G1: n+1 is visible before n is removed.
+	old := a.entry
+	a.entry = next
+	if prior != nil {
+		a.lock.io.closes.Add(1)
+		_ = prior.Close()
+		if err = a.lock.remove(old.name); err != nil {
+			return err
+		}
+	}
+	a.lock.event(phase, next.id, a.domain.Identity())
+	return nil
+}
+func (a *Lease) heartbeat() {
+	defer close(a.stopped)
+	ticker := time.NewTicker(a.lock.options.Heartbeat)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.stop:
+			return
+		case <-ticker.C:
+			a.fileMu.Lock()
+			if a.file != nil {
+				a.lock.io.touches.Add(1)
+				_ = touchFile(a.file)
+			}
+			a.fileMu.Unlock()
+		}
+	}
+}
+func (a *Lease) pause(ctx context.Context) error {
+	timer := time.NewTimer(a.lock.options.Poll)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// Acquire's supplied domain must already exist and must not start critical
+// work until Acquire returns. The controller does not belong to that domain.
+func (l *Lock) Acquire(ctx context.Context, d Domain) (lease *Lease, err error) {
+	l.mu.Lock()
+	if l.busy {
+		l.mu.Unlock()
+		return nil, ErrBusy
+	}
+	l.busy = true
+	l.mu.Unlock()
+	defer func() {
+		if err != nil {
+			l.mu.Lock()
+			l.busy = false
+			l.mu.Unlock()
+		}
+	}()
+	identity := d.Identity()
+	if identity.Boot != l.boot || identity.Namespace != l.namespace {
+		return nil, ErrNamespace
+	}
+	if _, parseErr := uuid.Parse(identity.Domain); parseErr != nil {
+		return nil, fmt.Errorf("wslock: invalid domain UUID: %w", parseErr)
+	}
+	if d.Probe() != Alive {
+		return nil, errors.New("wslock: supervisor must be alive before publication")
+	}
+	entries, err := l.list()
+	if err != nil {
+		return nil, err
+	}
+	var ticket uint64
+	for _, e := range entries {
+		if e.ticket > ticket {
+			ticket = e.ticket
+		}
+	}
+	if ticket == math.MaxUint64 {
+		return nil, errors.New("wslock: ticket overflow")
+	}
+	a := &Lease{lock: l, domain: d, entry: entry{boot: l.boot, ticket: ticket + 1, id: identity.Domain}, stop: make(chan struct{}), stopped: make(chan struct{})}
+	if err = a.publish("waiting"); err != nil {
+		return nil, err
+	}
+	go a.heartbeat()
+	defer func() {
+		if err != nil {
+			close(a.stop)
+			<-a.stopped
+			// Cancellation withdraws only after our own contained work is drained.
+			drainErr := d.Fence(context.Background())
+			empty, emptyErr := d.Empty()
+			if drainErr == nil && emptyErr == nil && empty {
+				err = errors.Join(err, a.finish())
+			} else {
+				err = errors.Join(err, drainErr, emptyErr, ErrDomainNotEmpty)
+			}
+		}
+	}()
+	for {
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
+		if d.Probe() != Alive {
+			return nil, errors.New("wslock: own supervisor died")
+		}
+		entries, err = l.list()
+		if err != nil {
+			return nil, err
+		}
+		blocked, withdraw := false, false
+		for _, other := range entries {
+			if other.id == a.entry.id {
+				continue
+			}
+			suspected, removed, inspectErr := l.inspect(ctx, other)
+			if inspectErr != nil {
+				return nil, inspectErr
+			}
+			if removed {
+				continue
+			}
+			if other.phase != "waiting" {
+				blocked = true
+				if a.entry.phase == "held" && other.less(a.entry) {
+					withdraw = true
+				}
+			} else if a.entry.phase == "waiting" && other.less(a.entry) && !suspected {
+				blocked = true
+			}
+		}
+		if blocked {
+			l.event("Blocked", a.entry.id, identity)
+		}
+		if withdraw {
+			if err = a.publish("waiting"); err != nil {
+				return nil, err
+			}
+		}
+		if !blocked {
+			if a.entry.phase == "waiting" {
+				if err = a.publish("held"); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			// R2: Darwin performs a second fresh directory enumeration at the gate.
+			clean := true
+			for n := 1; n < gateScans(); n++ {
+				extra, scanErr := l.list()
+				if scanErr != nil {
+					return nil, scanErr
+				}
+				for _, other := range extra {
+					if other.id != a.entry.id && other.phase != "waiting" {
+						clean = false
+					}
+				}
+			}
+			if clean {
+				if d.Probe() != Alive {
+					return nil, errors.New("wslock: own supervisor died at gate")
+				}
+				l.event("Acquired", a.entry.id, identity)
+				return a, nil
+			}
+		}
+		if err = a.pause(ctx); err != nil {
+			return nil, err
+		}
+	}
+}
+func (a *Lease) finish() error {
+	if err := a.publish("done"); err != nil {
+		return err
+	}
+	// Remove all obsolete generations, including leftovers of a failed unlink.
+	names, err := a.lock.names()
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		e, parseErr := parseEntry(name)
+		if parseErr == nil && e.id == a.entry.id && name != a.entry.name {
+			if err = a.lock.remove(name); err != nil {
+				return err
+			}
+		}
+	}
+	a.fileMu.Lock()
+	a.lock.io.closes.Add(1)
+	err = a.file.Close()
+	a.file = nil
+	a.fileMu.Unlock()
+	if err != nil {
+		return err
+	}
+	return a.lock.remove(a.entry.name)
+}
+func (a *Lease) Release() error {
+	if a.released {
+		return nil
+	}
+	empty, err := a.domain.Empty()
+	if err != nil || !empty {
+		return errors.Join(ErrDomainNotEmpty, err)
+	}
+	close(a.stop)
+	<-a.stopped
+	if err = a.finish(); err != nil {
+		return err
+	}
+	a.released = true
+	a.lock.mu.Lock()
+	a.lock.busy = false
+	a.lock.mu.Unlock()
+	return nil
+}
+
+// Fence is explicit operator authority. Automatic fencing uses inspect's
+// proven-dead branch exclusively; a stale heartbeat is insufficient.
+func (l *Lock) Fence(ctx context.Context, id string) (result error) {
+	defer func() { result = classifyAccessDenied(result) }()
+	l.peersMu.Lock()
+	p := l.peers[id]
+	l.peersMu.Unlock()
+	if p == nil {
+		if _, err := l.Snapshot(ctx); err != nil {
+			return err
+		}
+		l.peersMu.Lock()
+		p = l.peers[id]
+		l.peersMu.Unlock()
+		if p == nil {
+			// Snapshot may retain an unreadable attempt as Unknown. Do not
+			// misreport that attempt as absent or fence an unverified identity.
+			entries, err := l.list()
+			if err != nil {
+				return err
+			}
+			for _, e := range entries {
+				if e.id == id {
+					p, err = l.loadPeer(e)
+					if err != nil {
+						return classifyAccessDenied(err)
+					}
+					break
+				}
+			}
+			if p == nil {
+				return fmt.Errorf("wslock: attempt %s: %w", id, os.ErrNotExist)
+			}
+		}
+	}
+	if err := p.domain.Fence(ctx); err != nil {
+		return classifyAccessDenied(err)
+	}
+	empty, err := p.domain.Empty()
+	if err != nil || !empty {
+		return errors.Join(ErrDomainNotEmpty, err)
+	}
+	if err := l.cleanup(id); err != nil {
+		return err
+	}
+	l.discardPeer(id)
+	return nil
+}

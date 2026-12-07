@@ -38,6 +38,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 	if !j.stopping {
 		j.stopIntent = byUser
 	}
+	h.captureLockStopLocked(j)
 	j.stopping = true
 	if j.starting {
 		holder := j.row.HolderID
@@ -73,6 +74,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 		// it as stopped. Cleared here, once, with the attempt, so a stop
 		// that follows starts afresh and its own intent stands.
 		j.stopping, j.stopIntent = false, false
+		j.lockStopOutcome = ""
 	}
 	a.err = err
 	j.stopAttempt = nil
@@ -397,8 +399,9 @@ func (h *Hosted) owned(owner, id string) (*hostedJob, error) {
 
 func (h *Hosted) view(j *hostedJob, outcome HostedOutcome) HostedView {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	return HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
+	v := HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
+	h.mu.Unlock()
+	return h.lockView(v)
 }
 
 // StopOwner stops every running job of owner, each with its whole process

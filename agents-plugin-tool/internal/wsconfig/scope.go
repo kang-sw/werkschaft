@@ -2,6 +2,7 @@ package wsconfig
 
 import (
 	"errors"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 	"strings"
 )
 
@@ -316,6 +317,7 @@ const (
 )
 
 func init() {
+	RegisterGlobalOnly(wslockremote.ProfilesConfigKey)
 	RegisterGlobalOnly(HostedPluginPackageKey)
 	RegisterDefaultScope(ItemHostedLeadIdleTimeoutSeconds, ScopeGlobal)
 	RegisterGlobalOnly(ItemWorkflowPreferSubagent)

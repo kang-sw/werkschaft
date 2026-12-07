@@ -1,0 +1,85 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wslockremote"
+)
+
+func TestLockRemoteControllerProtocolDiagnostics(t *testing.T) {
+	for _, mode := range []string{"mismatch", "protocol", "payload", "access_denied"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newControllerFixture(t)
+			opts := f.opts
+			opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL="+mode)
+			a := f.start(t, opts, lockRemoteControllerDeps{})
+			want := 3
+			if mode == "protocol" {
+				want = 2
+			}
+			a.wait(t, want)
+			diagnostic := a.stderr.String()
+			if mode == "mismatch" {
+				if !strings.Contains(diagnostic, "remote_bin_path") || !strings.Contains(diagnostic, "upgrade") {
+					t.Fatal(diagnostic)
+				}
+			} else if !strings.Contains(diagnostic, "fixture diagnostic") {
+				t.Fatal(diagnostic)
+			}
+			f.connections(t, 1)
+		})
+	}
+}
+
+func TestLockRemoteControllerLeavesTargetRootSpellingAlone(t *testing.T) {
+	f := newControllerFixture(t)
+	root := `C:\cache\root`
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: root, RemoteBinPath: f.self}})
+	opts := f.opts
+	_, start, err := prepareLockRemote(&opts)
+	if err != nil || start.RemoteRoot != root {
+		t.Fatalf("start=%+v err=%v", start, err)
+	}
+}
+
+func TestLockRemoteCLIFlagsAndShellArity(t *testing.T) {
+	f := newControllerFixture(t)
+	var stdout, stderr bytes.Buffer
+	// Arity is rejected by the same CLI parser without starting SSH.
+	got := lockMain([]string{"--profile", "build", "--project", "project", "--worktree", f.work, "--ssh-program", f.self, "--shell", "--", "echo", "extra"}, nil, &stdout, &stderr)
+	if got != 2 || !strings.Contains(stderr.String(), "exactly one") {
+		t.Fatalf("code=%d stderr=%s", got, &stderr)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	got = lockMain([]string{"--sync", "tree", "--", "echo"}, nil, &stdout, &stderr)
+	if got != 2 || !strings.Contains(stderr.String(), "--profile") {
+		t.Fatalf("code=%d stderr=%s", got, &stderr)
+	}
+}
+
+func TestLockRemoteControllerWorkerBadStart(t *testing.T) {
+	f := newControllerFixture(t)
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: []string{"**"}}})
+	a := f.start(t, f.opts, lockRemoteControllerDeps{})
+	a.wait(t, 2)
+	if !strings.Contains(a.stderr.String(), "unsupported exclude") {
+		t.Fatal(a.stderr.String())
+	}
+	f.connections(t, 1)
+}
+
+func TestLockRemoteControllerNoStdinStartsClosed(t *testing.T) {
+	f := newControllerFixture(t)
+	controllerPut(t, f.work+"/tree/input", "x")
+	opts := f.opts
+	opts.Remote.Sync = []string{"tree"}
+	opts.Stdin = nil
+	a := f.start(t, opts, lockRemoteControllerDeps{LookRsync: func() string { return "" }})
+	a.wait(t, 0)
+	if !strings.Contains(a.out.String(), "INPUT:") {
+		t.Fatal(a.out.String())
+	}
+}
