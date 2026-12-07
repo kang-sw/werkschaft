@@ -82,12 +82,12 @@ for (const contract of ["legacy", "update"] as const) {
 
 test("Studio forwards validated mixer and legacy step spawns with host ownership and reload clearing", async () => {
   Object.assign(globalThis, { window: {} });
-  const entries: unknown[] = [], owners: Array<() => unknown> = [];
+  const entries: unknown[] = [], owners: Array<() => unknown> = [], captured: unknown[] = [];
   let context!: { getPack(): unknown; getOwner(): unknown }, clears = 0;
   const S = { state: { packInfo: { id: "one" }, rev: "r1", manifest: { stickers: { dot: { file: "dot.png" } } } },
     stage: {
       setSpawnContext(v: typeof context) { context = v; },
-      spawnFromMixer(v: unknown) { entries.push(plain(v)); },
+      spawnFromMixer(v: unknown) { entries.push(plain(v)); captured.push(context.getOwner()); },
       spawn(v: unknown, owner: () => unknown) { entries.push(plain(v)); owners.push(owner); },
       clearSpawns() { clears++; },
     } } as unknown as StudioBridge;
@@ -102,6 +102,7 @@ test("Studio forwards validated mixer and legacy step spawns with host ownership
   driver.setMixerState(state);
   const owner = context.getOwner();
   assert.ok(owner);
+  assert.equal(captured[0], owner, "owner is installed before synchronous mixer spawn");
   assert.deepEqual(entries[0], state.spawns![0]);
   driver.setMixerState(state);
   assert.equal(entries.length, 1, "same id/seq never repeats");

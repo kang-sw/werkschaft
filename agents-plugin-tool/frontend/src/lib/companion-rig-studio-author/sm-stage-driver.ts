@@ -271,8 +271,8 @@ export function createStudioMixerDriver(
         if (overlay?.clip) void warmClip(overlay.clip);
       }
     }
-    mixer.setState(state);
     surface.onState?.(state);
+    mixer.setState(state);
     ensureRunning();
   }
 

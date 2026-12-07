@@ -28,7 +28,7 @@
   const FADE_MS = 150, POP_MS = 200, POP_ALPHA_MS = 80, PEAK = 1.16, PEAK_AT = 0.65;
   const PRESET_SIZE_M = 0.16, FLOAT_RATIO = 0.4, HOLD = 0.45, TOP = 1000;
   const CUE_TTL = 1200, DEFAULT_TTL = 2000, FALLBACK = "head#top";
-  const PENDING = 1, HELD = 2;
+  const HELD = 2;
   const ANCHOR = /^[A-Za-z][A-Za-z0-9_]{0,47}(#[a-z][a-z0-9_]{0,31})?$/;
   const ALIASES = { head: "head#top", side: "head#side", laptop: "laptop#top" };
   const QUAD_UV = [0, 0, 1, 0, 1, 1, 0, 1];
@@ -238,8 +238,8 @@
       slot.kill = -1;
       slot.seq = ++seq;
       slot.owner = typeof spec.owner === "function" ? spec.owner : null;
-      slot.ownerState = slot.owner ? PENDING : 0;
-      slot.captured = null;
+      slot.captured = slot.owner ? slot.owner() ?? null : null;
+      slot.ownerState = slot.captured === null ? 0 : HELD;
       slot.tail = tailFor(spec.assetId, spec.a, spec.b);
       slot.tile = tile;
       slot.dirty = true;
@@ -385,10 +385,7 @@
           release(slot); stats.expirations++; continue;
         }
         if (slot.owner && slot.kill < 0) {
-          if (slot.ownerState === PENDING) {
-            slot.captured = slot.owner() ?? null;
-            slot.ownerState = slot.captured === null ? 0 : HELD;
-          } else if (slot.ownerState === HELD && (slot.owner() ?? null) !== slot.captured) {
+          if (slot.ownerState === HELD && (slot.owner() ?? null) !== slot.captured) {
             stats.ownerDespawns++;
             despawn(slot);
             if (!slot.live) continue;
@@ -497,7 +494,7 @@
         instances.push({ key: slot.key, kind: slot.kind, source: slot.source, assetId: slot.assetId,
           anchor: slot.anchorB ? ["midpoint", slot.anchorA, slot.anchorB] : slot.anchorA, tail: slot.kind === "preset" ? slot.tail : null,
           layer: slot.layer, ageMs: Math.round(slot.age), ttlMs: slot.ttl, fading: slot.kill >= 0,
-          owner: slot.ownerState === HELD ? "held" : slot.ownerState === PENDING ? "pending" : "ttl",
+          owner: slot.ownerState === HELD ? "held" : "ttl",
           resolved: slot.resolved, visible: !!slot.sprite?.visible, texture: slot.sticker ? slot.sticker.state : "atlas",
           opacity: slot.alpha, scale: slot.k, lift: slot.lift,
           position: slot.sprite ? [slot.sprite.position.x, slot.sprite.position.y, slot.sprite.position.z] : null });

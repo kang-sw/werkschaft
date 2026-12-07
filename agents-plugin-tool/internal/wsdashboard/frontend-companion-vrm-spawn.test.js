@@ -122,10 +122,9 @@ test("an unresolved anchor hides its instance with one diagnostic and never thro
 
 test("mixer ownership is captured after the carrying state applies and despawns on supersede", async () => {
   const t = await setup();
-  t.env.owner = "clipA|0|1|1";
-  t.S.fromMixer({ ...particle("m1", "sparkle"), seq: 1 });
-  // Base change plus spawn in one MixerState: the owner is the post-apply base.
+  // The caller installs the carrying state before emitting its spawn.
   t.env.owner = "clipB|0|1|2";
+  t.S.fromMixer({ ...particle("m1", "sparkle"), seq: 1 });
   t.frames(3);
   assert.equal(t.inst("m1").owner, "held");
   assert.equal(t.inst("m1").fading, false);
@@ -490,4 +489,30 @@ test("perf: steady-state frames allocate nothing and spawns fetch nothing after 
   assert.equal(t.fetches.length, before);
   assert.equal(before, 1);
   assert.equal(t.decoded.length, 1);
+});
+
+for (const next of [null, "B"]) {
+  test("mixer arrival captures A before another state sets " + next, async () => {
+    const t = await setup();
+    t.env.owner = "A";
+    t.S.fromMixer({ ...particle("early", "sparkle"), seq: 1 });
+    assert.equal(t.inst("early").owner, "held");
+    t.env.owner = next;
+    t.frames(1);
+    assert.equal(t.inst("early").fading, true);
+    assert.equal(t.S.debugState().ownerDespawns, 1);
+    t.frames(10);
+    assert.equal(t.inst("early"), undefined);
+  });
+}
+test("legacy arrival captures its intent before the next intent and first frame", async () => {
+  const t = await setup();
+  let intent = {};
+  t.S.spawn(particle("early", "sparkle"), () => intent);
+  intent = {};
+  t.frames(1);
+  assert.equal(t.inst("early").owner, "held");
+  assert.equal(t.inst("early").fading, true);
+  t.frames(10);
+  assert.equal(t.inst("early"), undefined);
 });
