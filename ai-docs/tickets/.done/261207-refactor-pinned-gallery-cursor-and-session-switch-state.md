@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 748852d71995ae83
 sage-review-completeness-reviewed: 748852d71995ae83
+completed: 2026-12-07
 ---
 
 # Pinned gallery single cursor, layout settling, and zero-overhead session-switch reading state
