@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>멀티 호스트 실행 슬롯 9시간 타임라인 모달 — Werkschaft Interactive Mockup v3</title>
+  <title>멀티 호스트 실행 슬롯 12시간 타임라인 (-9h ~ +3h) 모달 — Werkschaft Interactive Mockup v4</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -11,8 +11,8 @@
     <!-- Top Mockup Demo Toolbar (outside simulated Werkschaft shell) -->
     <header class="mockup-bar" aria-label="목업 시나리오 및 뷰 컨트롤">
       <div class="mockup-brand">
-        <span class="mockup-tag">MOCKUP v3</span>
-        <strong class="mockup-title">exec.locked · 멀티 호스트 9시간 타임라인</strong>
+        <span class="mockup-tag">MOCKUP v4</span>
+        <strong class="mockup-title">exec.locked · 멀티 호스트 12시간 타임라인 (-9h ~ +3h)</strong>
       </div>
 
       <nav class="mockup-scenarios" aria-label="프리셋 시나리오">
@@ -72,12 +72,12 @@
             <section class="sim-convo-feed" aria-label="세션 대화 및 실행 맥락">
               <div class="sim-msg sim-msg-user">
                 <div class="sim-mh"><span>사용자</span> · <span>15:04</span></div>
-                <div class="sim-bub">Local PC와 w5090 슬롯 점유 현황을 최근 9시간 이력이랑 같이 타임라인으로 보여줘.</div>
+                <div class="sim-bub">Local PC와 w5090 슬롯 점유 현황을 -9h~+3h 전체 폭 타임라인으로 보여줘.</div>
               </div>
               <div class="sim-msg sim-msg-lead">
                 <div class="sim-mh"><b>Lead</b> · <span class="sim-mono">ws/exec.locked</span> · <span>15:05</span></div>
                 <div class="sim-bub">
-                  <p>호스트별 독립 슬롯 풀(<code>Local PC</code> 2슬롯, <code>w5090</code> 4슬롯)과 최근 9시간 실행 이력을 통합 타임라인 모달에서 확인할 수 있습니다. 실행 중인 바는 실제 <code>startTime</code>에 엄격히 정렬되어 <code>NOW</code> 기준선을 가로질러 실선·점선 하이브리드 캡슐로 표시되며, 우측 컴팩트 대기열 항목을 클릭해 상세 확인 및 취소할 수 있습니다.</p>
+                  <p>호스트별 독립 슬롯 풀(<code>Local PC</code> 2슬롯, <code>w5090</code> 4슬롯)과 <code>-9h → NOW → +3h</code> 12시간 전체 폭 타임라인 모달을 열었습니다. 실행 중인 바는 <code>startTime</code>에 맞춰 <code>NOW</code>(75%)를 가로질러 열린 <code>+3h</code> 영역으로 라벨이 끊김 없이 이어지며, 각 호스트 카드 우상단의 시계·위첨자 개수·아래첨자 최장 대기(<code>H:MM:SS</code>) 배지를 클릭하면 대기열 팝오버가 열립니다.</p>
                 </div>
               </div>
               <div class="sim-toast" id="sim-toast" role="status" aria-live="polite" hidden></div>
@@ -128,12 +128,12 @@
                   </div>
 
                   <div class="lk-mhd-actions">
-                    <!-- Window Selector (1h / 3h / 9h default / 24h) -->
+                    <!-- Window Selector (1h / 3h / 9h(-9h~+3h) default / 24h) -->
                     <div class="lk-win-seg" role="group" aria-label="시간 창 선택">
-                      <button type="button" class="lk-seg-btn" data-window-hours="1" aria-pressed="false">1h</button>
-                      <button type="button" class="lk-seg-btn" data-window-hours="3" aria-pressed="false">3h</button>
-                      <button type="button" class="lk-seg-btn" data-window-hours="9" aria-pressed="true">9h</button>
-                      <button type="button" class="lk-seg-btn" data-window-hours="24" aria-pressed="false">24h</button>
+                      <button type="button" class="lk-seg-btn" data-window-hours="1" aria-pressed="false" title="과거 1시간 + 미래 20분">1h</button>
+                      <button type="button" class="lk-seg-btn" data-window-hours="3" aria-pressed="false" title="과거 3시간 + 미래 1시간">3h</button>
+                      <button type="button" class="lk-seg-btn" data-window-hours="9" aria-pressed="true" title="과거 9시간 + 미래 3시간 (총 12시간 · NOW 75%)">9h</button>
+                      <button type="button" class="lk-seg-btn" data-window-hours="24" aria-pressed="false" title="과거 24시간 + 미래 8시간">24h</button>
                     </div>
 
                     <!-- Bounded Pan Controls -->
@@ -187,7 +187,7 @@
                 </div>
               </header>
 
-              <!-- Primary Vertical Scroll Area (Sticky X-Axis Header + Host Slot Swimlanes + Host Queue) -->
+              <!-- Primary Vertical Scroll Area (Sticky X-Axis Header + Full-Width Host Slot Swimlanes) -->
               <div class="lk-tl-scroll" id="lk-tl-scroll">
                 <!-- Sticky X-Axis Time Header -->
                 <div class="lk-sticky-axis" id="lk-sticky-axis">
@@ -195,15 +195,14 @@
                     <span class="lk-axis-lbl">호스트 / 슬롯</span>
                   </div>
                   <div class="lk-axis-xcol" id="lk-axis-ticks"></div>
-                  <div class="lk-axis-qcol">
-                    <span class="lk-axis-lbl">대기열 (Queue)</span>
-                    <span class="lk-axis-qcnt" id="lk-axis-qcnt">0</span>
-                  </div>
                 </div>
 
                 <!-- Host Groups Container -->
                 <div class="lk-hosts-wrap" id="lk-hosts-wrap"></div>
               </div>
+
+              <!-- Anchored Host Queue Popover (Opened from Host Card Top-Right Queue Badge) -->
+              <div class="lk-q-popover" id="lk-q-popover" role="dialog" aria-label="호스트 대기열" hidden></div>
 
               <!-- Hover Tooltip for Timeline Bars -->
               <div class="lk-tl-tip" id="lk-tl-tip" role="tooltip" hidden></div>

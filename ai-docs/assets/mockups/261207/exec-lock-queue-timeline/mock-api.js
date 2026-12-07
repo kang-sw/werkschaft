@@ -1,4 +1,4 @@
-// mock-api.js — Deterministic adapter layer for Werkschaft Multi-Host Execution Slot 9h Timeline Modal (v3).
+// mock-api.js — Deterministic adapter layer for Werkschaft Multi-Host Execution Slot 12h Timeline Modal (v4).
 // Classic IIFE exposing window.MockLockTimelineApi; decoupled from UI rendering so real HTTP/SSE wiring drops in cleanly.
 (function (global) {
   "use strict";
@@ -286,6 +286,7 @@
     }
 
     if (key === "multi-host") {
+      var mh = 3600 * 1000;
       return {
         rev: 77,
         scenario: key,
@@ -450,7 +451,7 @@
             requester: "subagent (css-tokens)",
             external: false,
             pid: null,
-            enqueued_at: now - 54 * s,
+            enqueued_at: now - (2 * m + 54 * s),
             seen_at: now - 2 * s,
             timeout_sec: 300,
             eta_sec: 120,
@@ -468,7 +469,7 @@
             requester: "subagent (timeline-e2e)",
             external: false,
             pid: null,
-            enqueued_at: now - (1 * m + 28 * s),
+            enqueued_at: now - (1 * mh + 12 * m + 8 * s),
             seen_at: now - 4 * s,
             timeout_sec: 600,
             eta_sec: 180,
@@ -486,7 +487,7 @@
             requester: "lead (devenv/develop)",
             external: false,
             pid: null,
-            enqueued_at: now - 31 * s,
+            enqueued_at: now - (9 * m + 31 * s),
             seen_at: now - 2 * s,
             timeout_sec: 300,
             eta_sec: 240,
@@ -533,7 +534,7 @@
             command: "go test -race ./internal/wsdashboard -run TestLockTimeline",
             origin: "agent",
             state: "running",
-            started_at: now - (1 * m + 28 * s),
+            started_at: now - (1 * mh + 12 * m + 8 * s),
             lock_state: "queued",
             queue_position: 1,
             host_id: "w5090",
@@ -545,7 +546,9 @@
 
     // Scenarios 1 ("default") and 5 ("mobile") share the canonical 2-host 6-slot dataset (5/6 active, +5 queued)
     // Showcases 3 distinct running durations: ~38s (just-started), ~22m (medium), ~1h 46m (long-running)
+    // Queue longest waits: w5090 3:44:25 (3 queued), Local PC 0:04:18 (2 queued)
     var isMobile = key === "mobile";
+    var h = 3600 * 1000;
     return {
       rev: 42,
       scenario: key,
@@ -656,7 +659,7 @@
           requester: "subagent (frontend-lint)",
           external: false,
           pid: null,
-          enqueued_at: now - (2 * m + 14 * s),
+          enqueued_at: now - (4 * m + 18 * s),
           seen_at: now - 3 * s,
           timeout_sec: 300,
           eta_sec: 90,
@@ -670,11 +673,11 @@
           short_label: "frontend typecheck",
           command: "npx tsc --noEmit -p frontend/tsconfig.json",
           cwd: "agents-plugin-tool/frontend",
-          session_address: "devenv/impl/mockup-v3/typecheck",
-          requester: "lead (devenv/impl/mockup-v3)",
+          session_address: "devenv/impl/mockup-v4/typecheck",
+          requester: "lead (devenv/impl/mockup-v4)",
           external: false,
           pid: null,
-          enqueued_at: now - 52 * s,
+          enqueued_at: now - (1 * m + 12 * s),
           seen_at: now - 2 * s,
           timeout_sec: 300,
           eta_sec: 165,
@@ -688,11 +691,11 @@
           short_label: "timeline e2e suite",
           command: "go test -race ./internal/wsdashboard -run TestLockTimeline",
           cwd: "agents-plugin-tool",
-          session_address: "devenv/impl/exec-lock-v3/timeline-e2e(subagent)",
+          session_address: "devenv/impl/exec-lock-v4/timeline-e2e(subagent)",
           requester: "subagent (timeline-e2e)",
           external: false,
           pid: null,
-          enqueued_at: now - (3 * m + 18 * s),
+          enqueued_at: now - (3 * h + 44 * m + 25 * s),
           seen_at: now - 4 * s,
           timeout_sec: 600,
           eta_sec: 180,
@@ -710,7 +713,7 @@
           requester: "lead (devenv/develop)",
           external: false,
           pid: null,
-          enqueued_at: now - (1 * m + 42 * s),
+          enqueued_at: now - (18 * m + 42 * s),
           seen_at: now - 2 * s,
           timeout_sec: 600,
           eta_sec: 270,
@@ -728,7 +731,7 @@
           requester: "subagent (cancel-test)",
           external: false,
           pid: null,
-          enqueued_at: now - 29 * s,
+          enqueued_at: now - (2 * m + 15 * s),
           seen_at: now - 1 * s,
           timeout_sec: 600,
           eta_sec: 340,
@@ -757,7 +760,7 @@
           command: "go test -race ./internal/wsdashboard -run TestLockTimeline",
           origin: "agent",
           state: "running",
-          started_at: now - (3 * m + 18 * s),
+          started_at: now - (3 * h + 44 * m + 25 * s),
           lock_state: "queued",
           queue_position: 1,
           host_id: "w5090",
@@ -833,9 +836,16 @@
     }
 
     function promoteNextForHost(hostId, freedSlot) {
-      var idx = store.queued.findIndex(function (q) { return q.host_id === hostId; });
-      if (idx < 0) return null;
-      var next = store.queued.splice(idx, 1)[0];
+      var bestIdx = -1;
+      store.queued.forEach(function (q, i) {
+        if (q.host_id !== hostId) return;
+        if (bestIdx < 0 || q.queue_position < store.queued[bestIdx].queue_position ||
+          (q.queue_position === store.queued[bestIdx].queue_position && q.enqueued_at < store.queued[bestIdx].enqueued_at)) {
+          bestIdx = i;
+        }
+      });
+      if (bestIdx < 0) return null;
+      var next = store.queued.splice(bestIdx, 1)[0];
       var now = Date.now();
       var slotNum = freedSlot || 1;
       var activeItem = {
