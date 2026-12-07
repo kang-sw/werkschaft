@@ -38,6 +38,21 @@ func studioUnpackText(r wsdashboard.CompanionStudioUnpackResult) string {
 	return text
 }
 
+func studioMaterializeText(r wsdashboard.CompanionStudioMaterializeResult) string {
+	status := "materialized"
+	if r.AlreadyLocal {
+		status = "already local"
+	}
+	target := r.Kind
+	if r.Key != "" {
+		target += " " + r.Key
+	}
+	if r.Slot != "" {
+		target += " slot=" + r.Slot
+	}
+	return fmt.Sprintf("%s %s -> %s (pack_rev %s)", status, strings.TrimSpace(target), r.Path, r.PackRev)
+}
+
 func studioSelectionText(s wsdashboard.CompanionStudioSelection) string {
 	text := fmt.Sprintf("selection=%s clip=%q playhead=%.2fs/%.2fs playing=%t", s.SelectionState, s.ClipKey, s.Playhead, s.Duration, s.Playing)
 	if len(s.ValidationErrors) > 0 {
@@ -50,7 +65,9 @@ func studioInspectText(v wsdashboard.CompanionStudioInspect) string {
 	lines := []string{
 		fmt.Sprintf("pack %s rev=%s browser_connected=%t", v.PackID, v.PackRev, v.BrowserConnected),
 		"local_clips_v2: " + strings.Join(v.LocalClips, ", "),
+		"inherited_clips_v2: " + strings.Join(v.InheritedClips, ", "),
 		"catalog_v2_actions: " + strings.Join(v.CatalogActions, ", "),
+		"state_machine_source: " + v.StateMachineSource,
 		studioSelectionText(v.Selection),
 	}
 	// These values have already passed the dashboard packet bounds. Keep the

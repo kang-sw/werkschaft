@@ -139,7 +139,7 @@ func TestRigStudioCodexIsolatedToolConfig(t *testing.T) {
 		t.Fatal("inherited MCP remains enabled")
 	}
 	tools := servers["ws"].(map[string]any)["tools"].(map[string]any)
-	if len(tools) != len(RigStudioPreapprovedTools) || tools["convention.read"] == nil || tools["studio.inspect"] == nil || tools["do"] == nil || tools["doc"] == nil || tools["studio.file_delete"] != nil || tools["studio.file_rename"] != nil || tools["studio.unpack"] != nil || tools["fs.write"] != nil {
+	if len(tools) != len(RigStudioPreapprovedTools) || tools["convention.read"] == nil || tools["studio.inspect"] == nil || tools["do"] == nil || tools["doc"] == nil || tools["studio.file_delete"] != nil || tools["studio.file_rename"] != nil || tools["studio.unpack"] != nil || tools["studio.materialize"] != nil || tools["fs.write"] != nil {
 		t.Fatalf("broad native MCP approval: %v", tools)
 	}
 }

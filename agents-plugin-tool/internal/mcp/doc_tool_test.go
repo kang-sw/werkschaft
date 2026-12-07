@@ -312,6 +312,7 @@ func TestDocCompanionVisibilityAndPhonePiggyback(t *testing.T) {
 	assertDocVisibility(t, s, body, "project_tree", true)
 	assertDocVisibility(t, s, body, "git.commit", false)
 	assertDocVisibility(t, s, body, "studio.inspect", false)
+	assertDocVisibility(t, s, body, "studio.materialize", false)
 	raw := callToolOnce(t, s, 1, "project_tree", map[string]any{"session_key": body})
 	if callResponseIsError(t, raw) {
 		t.Fatalf("companion project_tree dispatch: %s", raw)
@@ -336,6 +337,7 @@ func TestDocCompanionVisibilityAndPhonePiggyback(t *testing.T) {
 	assertDocVisibility(t, s, work, "project_tree", true)
 	assertDocVisibility(t, s, work, companionPhonePickupTool, false)
 	assertDocVisibility(t, s, work, "studio.inspect", false)
+	assertDocVisibility(t, s, work, "studio.materialize", false)
 	if !companionWorkAllowsWithoutApproval("doc", nil) {
 		t.Fatal("doc requires companion-work approval")
 	}
@@ -358,11 +360,16 @@ func TestDocRigStudioVisibility(t *testing.T) {
 	if callResponseIsError(t, raw) || !strings.Contains(raw, "studio.inspect") {
 		t.Fatalf("studio doc unavailable: %s", raw)
 	}
+	rawMat := callToolOnce(t, s, 2, "doc", map[string]any{"tool": "studio.materialize"})
+	if callResponseIsError(t, rawMat) || !strings.Contains(rawMat, "studio.materialize") {
+		t.Fatalf("studio.materialize doc unavailable: %s", rawMat)
+	}
 	assertDocVisibility(t, s, key, "fs.write", true)
 	assertDocVisibility(t, s, key, "git.commit", false)
 	ordinary := newCallTestServer(root)
 	defer ordinary.Close()
 	assertDocVisibility(t, ordinary, "", "studio.inspect", false)
+	assertDocVisibility(t, ordinary, "", "studio.materialize", false)
 }
 
 func TestDocOptInVisibility(t *testing.T) {

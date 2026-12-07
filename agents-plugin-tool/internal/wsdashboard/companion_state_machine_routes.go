@@ -194,18 +194,34 @@ func (d *Daemon) handleCompanionStateMachinePut(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "packId": id, "etag": next.info.Rev, "bytes": len(body)})
 }
 
+type companionStateMachineGuard struct {
+	requireRev    bool
+	noClobber     bool
+	fromInherited bool
+}
+
 // putStateMachine writes state-machine.js beside pack.json of an authorable
 // local pack and points the manifest at it. Like editPack it holds installMu
 // then scanMu, builds the next pack in memory before touching a file, and
 // drift-checks pack.json. published runs under scanMu after the swap, so a
 // concurrent Notify cannot publish an older revision after it.
 func (s *CompanionPackStore) putStateMachine(opts wsconfig.Options, id, rev string, data []byte, published func(*companionPack)) (*companionPack, error) {
+	next, _, err := s.putStateMachineGuarded(opts, id, rev, data, companionStateMachineGuard{requireRev: true}, published)
+	return next, err
+}
+
+func (s *CompanionPackStore) putStateMachineGuarded(opts wsconfig.Options, id, rev string, data []byte, guard companionStateMachineGuard, published func(*companionPack)) (*companionPack, bool, error) {
 	if !companionPackID.MatchString(id) || id == "auto" || id == companionDefaultID {
-		return nil, companionClipRefuse(http.StatusNotFound, "pack not found")
+		return nil, false, companionClipRefuse(http.StatusNotFound, "pack not found")
+	}
+	if !guard.fromInherited {
+		if err := validateCompanionStateMachineScript(data); err != nil {
+			return nil, false, companionClipRefuse(http.StatusBadRequest, "%s", err.Error())
+		}
 	}
 	paths, err := companionPaths(opts)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	s.installMu.Lock()
 	defer s.installMu.Unlock()
@@ -215,14 +231,62 @@ func (s *CompanionPackStore) putStateMachine(opts wsconfig.Options, id, rev stri
 	snapshot := s.active.Load()
 	pack := snapshot.byID[id]
 	if err := companionStudioAuthorable(pack); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if rev != pack.info.Rev {
-		return nil, &companionClipError{status: http.StatusPreconditionFailed, message: "the pack changed since it was loaded; reload it and retry", rev: pack.info.Rev}
+	if guard.requireRev && rev != pack.info.Rev {
+		return nil, false, &companionClipError{status: http.StatusPreconditionFailed, message: "the pack changed since it was loaded; reload it and retry", rev: pack.info.Rev}
+	}
+	if guard.noClobber {
+		sm := pack.info.StateMachine
+		if sm == nil {
+			return nil, false, companionClipRefuse(http.StatusConflict, "pack has no state machine to materialize")
+		}
+		if !sm.Inherited {
+			if !sm.usable() {
+				return nil, false, companionClipRefuse(http.StatusConflict, "local state machine is invalid or missing; repair or remove it first")
+			}
+			s.fsop("open")
+			root, err := openCompanionDirAt(nil, paths.packs)
+			if err != nil {
+				return nil, false, companionClipRefuse(http.StatusConflict, "the companion pack directory must be a plain directory")
+			}
+			defer root.Close()
+			s.fsop("open")
+			dir, err := openCompanionDirAt(root, id)
+			if err != nil {
+				return nil, false, companionClipRefuse(http.StatusConflict, "the pack directory must be a plain directory")
+			}
+			defer dir.Close()
+			s.fsop("read")
+			current, _, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, companionManifestName, companionManifestCap)
+			if err != nil || !bytes.Equal(current, pack.manifest) {
+				return nil, false, companionClipRefuse(http.StatusConflict, companionDriftMsg)
+			}
+			s.fsop("read")
+			have, _, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, sm.Path, companionStateMachineCap)
+			expected, ok := pack.assets[sm.Path]
+			if !ok || err != nil || validateCompanionStateMachineScript(have) != nil || !bytes.Equal(have, expected) {
+				return nil, false, companionClipRefuse(http.StatusConflict, companionDriftMsg)
+			}
+			return pack, true, nil
+		}
+	}
+	if guard.fromInherited {
+		if pack.info.StateMachine == nil || !pack.info.StateMachine.Inherited || !companionInheritsBase(pack) {
+			return nil, false, companionClipRefuse(http.StatusConflict, "pack has no inherited state machine to materialize")
+		}
+		served, ok := companionServedScript(pack)
+		if !ok || len(served) == 0 {
+			return nil, false, companionClipRefuse(http.StatusConflict, "pack has no effective inherited state machine")
+		}
+		if err := validateCompanionStateMachineScript(served); err != nil {
+			return nil, false, companionClipRefuse(http.StatusConflict, "inherited state machine is invalid: %s", err)
+		}
+		data = served
 	}
 	obj, err := companionManifestObject(pack)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	companionSetCanonicalStateMachine(obj)
 	manifest := pack.manifest
@@ -230,7 +294,7 @@ func (s *CompanionPackStore) putStateMachine(opts wsconfig.Options, id, rev stri
 		manifest = encoded
 	}
 	if len(manifest) > companionManifestCap {
-		return nil, companionClipRefuse(http.StatusRequestEntityTooLarge, "pack.json would exceed the %s limit", companionByteSize(companionManifestCap))
+		return nil, false, companionClipRefuse(http.StatusRequestEntityTooLarge, "pack.json would exceed the %s limit", companionByteSize(companionManifestCap))
 	}
 	base := *pack
 	base.assets = companionCloneAssets(pack.assets)
@@ -244,32 +308,32 @@ func (s *CompanionPackStore) putStateMachine(opts wsconfig.Options, id, rev stri
 	}
 	next, err := rebuildCompanionPack(&base, manifest, pack.clips, companionCacheCap-others, nil)
 	if err != nil {
-		return nil, companionClipRefuse(http.StatusConflict, "the change would not validate: %s", err)
+		return nil, false, companionClipRefuse(http.StatusConflict, "the change would not validate: %s", err)
 	}
 	size := next.size
 	for _, clip := range next.clips {
 		size += len(clip)
 	}
 	if size > companionVrmPackCap || others+size > companionCacheCap {
-		return nil, companionClipRefuse(http.StatusRequestEntityTooLarge, "the pack would exceed its byte limit")
+		return nil, false, companionClipRefuse(http.StatusRequestEntityTooLarge, "the pack would exceed its byte limit")
 	}
 
 	s.fsop("open")
 	root, err := openCompanionDirAt(nil, paths.packs)
 	if err != nil {
-		return nil, companionClipRefuse(http.StatusConflict, "the companion pack directory must be a plain directory")
+		return nil, false, companionClipRefuse(http.StatusConflict, "the companion pack directory must be a plain directory")
 	}
 	defer root.Close()
 	s.fsop("open")
 	dir, err := openCompanionDirAt(root, id)
 	if err != nil {
-		return nil, companionClipRefuse(http.StatusConflict, "the pack directory must be a plain directory")
+		return nil, false, companionClipRefuse(http.StatusConflict, "the pack directory must be a plain directory")
 	}
 	defer dir.Close()
 	s.fsop("read")
 	current, perm, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, companionManifestName, companionManifestCap)
 	if err != nil || !bytes.Equal(current, pack.manifest) {
-		return nil, companionClipRefuse(http.StatusConflict, companionDriftMsg)
+		return nil, false, companionClipRefuse(http.StatusConflict, companionDriftMsg)
 	}
 	perm |= 0o600
 	manifestChanged := !bytes.Equal(manifest, pack.manifest)
@@ -280,18 +344,28 @@ func (s *CompanionPackStore) putStateMachine(opts wsconfig.Options, id, rev stri
 	var prior []byte
 	var priorPerm fs.FileMode
 	priorExists := false
-	if manifestChanged {
+	if guard.noClobber {
+		s.fsop("open")
+		f, err := openCompanionPackEntry(dir, companionStateMachineFile, false)
+		switch {
+		case err == nil:
+			f.Close()
+			return nil, false, companionClipRefuse(http.StatusConflict, "orphan %s exists on disk; inspect or remove it before materializing", companionStateMachineFile)
+		case !errors.Is(err, fs.ErrNotExist):
+			return nil, false, companionClipRefuse(http.StatusConflict, "%s on disk is not absent; inspect or remove it before materializing", companionStateMachineFile)
+		}
+	} else if manifestChanged {
 		s.fsop("read")
 		old, oldPerm, err := readCompanionLocalFileMode(openCompanionPackEntry, dir, companionStateMachineFile, companionVrmPackCap)
 		switch {
 		case err == nil:
 			prior, priorPerm, priorExists = old, oldPerm|0o600, true
 		case !errors.Is(err, fs.ErrNotExist):
-			return nil, companionClipRefuse(http.StatusConflict, "%s on disk is not a readable plain file; move it aside and retry", companionStateMachineFile)
+			return nil, false, companionClipRefuse(http.StatusConflict, "%s on disk is not a readable plain file; move it aside and retry", companionStateMachineFile)
 		}
 	}
 	if err := s.writeFileAt(dir, companionStateMachineFile, data, perm, false); err != nil {
-		return nil, companionClipRefuse(http.StatusInternalServerError, "cannot write %s", companionStateMachineFile)
+		return nil, false, companionClipRefuse(http.StatusInternalServerError, "cannot write %s", companionStateMachineFile)
 	}
 	if manifestChanged {
 		if err := s.writeFileAt(dir, companionManifestName, manifest, perm, false); err != nil {
@@ -304,14 +378,14 @@ func (s *CompanionPackStore) putStateMachine(opts wsconfig.Options, id, rev stri
 			if err != nil {
 				msg = "cannot write pack.json or restore the previous script; reload the pack"
 			}
-			return nil, companionClipRefuse(http.StatusInternalServerError, "%s", msg)
+			return nil, false, companionClipRefuse(http.StatusInternalServerError, "%s", msg)
 		}
 	}
 	s.active.Store(snapshot.replace(next))
 	if published != nil {
 		published(next)
 	}
-	return next, nil
+	return next, false, nil
 }
 
 // companionStateMachineReport is Studio's smoke-run result. Digest is the

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -147,7 +148,7 @@ func TestCompanionStudioContextSelectionNoneAndDeselect(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
 	session := companionStudioBind(t, f)
 	text := f.d.CompanionStudioContext(session.ReplyID)
-	for _, want := range []string{"selection: none", "local_clips_v2: (none yet — use studio.std_list / studio.unpack or fs.write)", "vrm: (not loaded)"} {
+	for _, want := range []string{"selection: none", "local_clips_v2: (none locally owned; inspect inherited_clips_v2 before creating assets)", "vrm: (not loaded)"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q: %s", want, text)
 		}
@@ -277,5 +278,51 @@ func TestCompanionStudioPreviewDisconnectedAckAndTimeout(t *testing.T) {
 	result, err = f.d.CompanionStudioPreview(ctx, session.ReplyID, play)
 	if err != nil || !result.Connected || result.Acked || !strings.Contains(result.Note, "did not acknowledge") {
 		t.Fatalf("timeout %+v %v", result, err)
+	}
+}
+
+func TestCompanionStudioInspectInheritedAndPreviewMemoryOnly(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	session := companionStudioBind(t, f)
+	ops := 0
+	f.d.companionPacks.trace = func(string) { ops++ }
+	defer func() { f.d.companionPacks.trace = nil }()
+	out, err := f.d.CompanionStudioInspect(session.ReplyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.StateMachineJS || out.StateMachineSource != "inherited" || len(out.LocalClips) != 0 || out.ClipCatalog || len(out.CatalogActions) != 0 {
+		t.Fatalf("local semantics changed: %+v", out)
+	}
+	if !slices.IsSorted(out.InheritedClips) || !slices.Contains(out.InheritedClips, "phone_browse") || !slices.Contains(out.InheritedClips, "coffee_sip") {
+		t.Fatalf("inherited catalog: %v", out.InheritedClips)
+	}
+	for _, key := range out.InheritedClips {
+		if _, err := f.d.CompanionStudioPreview(context.Background(), session.ReplyID, CompanionStudioPreviewCommand{Action: "select", ClipKey: key}); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+	}
+	if ops != 0 {
+		t.Fatalf("inspect/preview fsops: %d", ops)
+	}
+	if text := f.d.CompanionStudioContext(session.ReplyID); !strings.Contains(text, "studio.materialize") || !strings.Contains(text, "state_machine_source: inherited") {
+		t.Fatal(text)
+	}
+}
+
+func TestCompanionStudioInheritedVisibilityLocalSuppression(t *testing.T) {
+	f := newCompanionClipFixture(t, `, "clips_v2":{"actions":[{"key":"coffee_sip"}],"sentinels":{"phone_browse":{"key":"phone_browse"}}}`)
+	session := companionStudioBind(t, f)
+	out, err := f.d.CompanionStudioInspect(session.ReplyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"phone_browse", "coffee_sip"} {
+		if slices.Contains(out.InheritedClips, key) {
+			t.Fatalf("local declaration did not suppress %s", key)
+		}
+		if _, err := f.d.CompanionStudioPreview(context.Background(), session.ReplyID, CompanionStudioPreviewCommand{Action: "select", ClipKey: key}); err == nil {
+			t.Fatalf("broken local %s preview accepted", key)
+		}
 	}
 }

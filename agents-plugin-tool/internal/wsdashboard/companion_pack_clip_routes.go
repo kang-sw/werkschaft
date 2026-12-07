@@ -675,6 +675,10 @@ func planCompanionCalibration(body []byte) func(*companionPack) (*companionClipC
 // File operations are traced through fsop. A legacy save probes the v2
 // namespace once to catch a key written to disk after the last scan.
 func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, plan func(*companionPack) (*companionClipChange, error)) (companionClipResult, error) {
+	return s.editPackWithOptions(opts, id, rev, true, plan)
+}
+
+func (s *CompanionPackStore) editPackWithOptions(opts wsconfig.Options, id, rev string, requireRev bool, plan func(*companionPack) (*companionClipChange, error)) (companionClipResult, error) {
 	var result companionClipResult
 	if !companionPackID.MatchString(id) || id == "auto" {
 		return result, companionClipRefuse(http.StatusNotFound, "pack not found")
@@ -700,7 +704,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	case pack.info.Origin != nil && pack.info.Origin.Kind != "local":
 		return result, companionClipRefuse(http.StatusConflict, companionRemoteAuthorMsg)
 	}
-	if rev != pack.info.Rev {
+	if requireRev && rev != pack.info.Rev {
 		return result, &companionClipError{status: http.StatusPreconditionFailed, message: "the pack changed since it was loaded; reload it and retry", rev: pack.info.Rev}
 	}
 	change, err := plan(pack)

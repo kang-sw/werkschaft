@@ -22,6 +22,7 @@ const (
 	studioStdListTool        = "studio.std_list"
 	studioStdReadTool        = "studio.std_read"
 	studioUnpackTool         = "studio.unpack"
+	studioMaterializeTool    = "studio.materialize"
 	studioInspectTool        = "studio.inspect"
 	studioPreviewTool        = "studio.preview"
 	studioCaptureTool        = "studio.capture"
@@ -34,6 +35,7 @@ type StudioHost interface {
 	CompanionStudioStdList() []wsdashboard.CompanionStudioStdClip
 	CompanionStudioStdRead(ref string) ([]byte, error)
 	CompanionStudioUnpack(replyID, ref, targetKey, sentinel string, overwrite bool) (wsdashboard.CompanionStudioUnpackResult, error)
+	CompanionStudioMaterialize(replyID, clipKey string, stateMachine bool) (wsdashboard.CompanionStudioMaterializeResult, error)
 	CompanionStudioInspect(replyID string) (wsdashboard.CompanionStudioInspect, error)
 	CompanionStudioPreview(ctx context.Context, replyID string, cmd wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error)
 	NotifyCompanionStudioFiles(replyID string) error
@@ -43,7 +45,7 @@ var _ StudioHost = (*wsdashboard.Daemon)(nil)
 
 func isStudioTool(name string) bool {
 	switch name {
-	case studioViewAttachmentTool, studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool, studioCaptureTool:
+	case studioViewAttachmentTool, studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioMaterializeTool, studioInspectTool, studioPreviewTool, studioCaptureTool:
 		return true
 	}
 	return false
@@ -84,6 +86,28 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 	case studioUnpackTool:
 		overwrite, _ := args["overwrite"].(bool)
 		value, err = s.studio.CompanionStudioUnpack(replyID, str("ref"), str("target_key"), str("sentinel"), overwrite)
+	case studioMaterializeTool:
+		var stateMachine bool
+		if raw, ok := args["state_machine"]; ok && raw != nil {
+			b, isBool := raw.(bool)
+			if !isBool {
+				return toolTextResponse(id, "", fmt.Errorf("%s: state_machine must be a boolean", name))
+			}
+			stateMachine = b
+		}
+		if raw, ok := args["clip_key"]; ok && raw != nil {
+			if _, isStr := raw.(string); !isStr {
+				return toolTextResponse(id, "", fmt.Errorf("%s: clip_key must be a string", name))
+			}
+		}
+		clipKey := str("clip_key")
+		if clipKey == "" && !stateMachine {
+			return toolTextResponse(id, "", fmt.Errorf("%s: specify clip_key or state_machine:true", name))
+		}
+		if clipKey != "" && stateMachine {
+			return toolTextResponse(id, "", fmt.Errorf("%s: clip_key and state_machine are mutually exclusive", name))
+		}
+		value, err = s.studio.CompanionStudioMaterialize(replyID, clipKey, stateMachine)
 	case studioInspectTool:
 		value, err = s.studio.CompanionStudioInspect(replyID)
 	case studioCaptureTool:
@@ -126,6 +150,8 @@ func (s *Server) callStudio(ctx context.Context, id json.RawMessage, name string
 		text = studioStdListText(v)
 	case wsdashboard.CompanionStudioUnpackResult:
 		text = studioUnpackText(v)
+	case wsdashboard.CompanionStudioMaterializeResult:
+		text = studioMaterializeText(v)
 	case wsdashboard.CompanionStudioInspect:
 		text = studioInspectText(v)
 	case wsdashboard.CompanionStudioPreviewResult:

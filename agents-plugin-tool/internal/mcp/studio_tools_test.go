@@ -19,20 +19,24 @@ import (
 )
 
 type fakeStudioHost struct {
-	mu             sync.Mutex
-	replyIDs       []string
-	notified       []string
-	notifyErr      error
-	notifyFn       func(string) error
-	inspectFn      func(string) (wsdashboard.CompanionStudioInspect, error)
-	previewFn      func(context.Context, string, wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error)
-	unpack         [4]string
-	overw          bool
-	captureResult  wsdashboard.CompanionStudioCaptureResult
-	captureErr     error
-	captureOptions wsdashboard.CompanionStudioCaptureOptions
-	hideProps      bool
-	preview        wsdashboard.CompanionStudioPreviewCommand
+	mu                      sync.Mutex
+	replyIDs                []string
+	notified                []string
+	notifyErr               error
+	notifyFn                func(string) error
+	inspectFn               func(string) (wsdashboard.CompanionStudioInspect, error)
+	previewFn               func(context.Context, string, wsdashboard.CompanionStudioPreviewCommand) (wsdashboard.CompanionStudioPreviewResult, error)
+	materializeFn           func(string, string, bool) (wsdashboard.CompanionStudioMaterializeResult, error)
+	materializeReplyID      string
+	materializeClipKey      string
+	materializeStateMachine bool
+	unpack                  [4]string
+	overw                   bool
+	captureResult           wsdashboard.CompanionStudioCaptureResult
+	captureErr              error
+	captureOptions          wsdashboard.CompanionStudioCaptureOptions
+	hideProps               bool
+	preview                 wsdashboard.CompanionStudioPreviewCommand
 }
 
 func (f *fakeStudioHost) CompanionStudioStdList() []wsdashboard.CompanionStudioStdClip {
@@ -57,6 +61,26 @@ func (f *fakeStudioHost) CompanionStudioUnpack(replyID, ref, targetKey, sentinel
 		key = sentinel
 	}
 	return wsdashboard.CompanionStudioUnpackResult{Ref: ref, Key: key, Path: "clips-v2/" + key + ".clip2.json"}, nil
+}
+
+func (f *fakeStudioHost) CompanionStudioMaterialize(replyID, clipKey string, stateMachine bool) (wsdashboard.CompanionStudioMaterializeResult, error) {
+	f.mu.Lock()
+	f.replyIDs = append(f.replyIDs, replyID)
+	f.materializeReplyID = replyID
+	f.materializeClipKey = clipKey
+	f.materializeStateMachine = stateMachine
+	fn := f.materializeFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(replyID, clipKey, stateMachine)
+	}
+	if (clipKey == "" && !stateMachine) || (clipKey != "" && stateMachine) {
+		return wsdashboard.CompanionStudioMaterializeResult{}, errors.New("specify either clip_key or state_machine")
+	}
+	if stateMachine {
+		return wsdashboard.CompanionStudioMaterializeResult{Kind: "state_machine", Path: "state-machine.js", PackRev: "rev-1"}, nil
+	}
+	return wsdashboard.CompanionStudioMaterializeResult{Kind: "clip_v2", Key: clipKey, Slot: "action", Path: "clips-v2/" + clipKey + ".clip2.json", PackRev: "rev-1"}, nil
 }
 
 func (f *fakeStudioHost) CompanionStudioInspect(replyID string) (wsdashboard.CompanionStudioInspect, error) {
@@ -148,12 +172,55 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 		if text, failed := rigStudioCallTool(t, s, "studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "taken"}); !failed || !strings.Contains(text, "already exists") {
 			t.Fatalf("%s unpack collision = %v %s", harness, failed, text)
 		}
-		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{"format": "json"}); failed || !strings.Contains(text, `"local_clips_v2":["wave"]`) {
+		if text, failed := rigStudioCallTool(t, s, "studio.materialize", map[string]any{"clip_key": "nod"}); failed || strings.HasPrefix(text, "{") || !strings.Contains(text, "materialized clip_v2 nod slot=action -> clips-v2/nod.clip2.json (pack_rev rev-1)") {
+			t.Fatalf("%s materialize clip text = %v %s", harness, failed, text)
+		}
+		if host.materializeReplyID != wsmailbox.ReplyID(key) || host.materializeClipKey != "nod" || host.materializeStateMachine {
+			t.Fatalf("%s materialize clip args = %q %q %v", harness, host.materializeReplyID, host.materializeClipKey, host.materializeStateMachine)
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.materialize", map[string]any{"state_machine": true, "format": "json"}); failed || !strings.Contains(text, `"kind":"state_machine"`) || !strings.Contains(text, `"path":"state-machine.js"`) || strings.Contains(text, `"key":`) {
+			t.Fatalf("%s materialize sm json = %v %s", harness, failed, text)
+		}
+		if !host.materializeStateMachine || host.materializeClipKey != "" {
+			t.Fatalf("%s materialize sm args = %q %v", harness, host.materializeClipKey, host.materializeStateMachine)
+		}
+		host.materializeFn = func(string, string, bool) (wsdashboard.CompanionStudioMaterializeResult, error) {
+			return wsdashboard.CompanionStudioMaterializeResult{Kind: "clip_v2", Key: "nod", Slot: "sentinel", Path: "clips-v2/nod.clip2.json", PackRev: "rev-2", AlreadyLocal: true}, nil
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.materialize", map[string]any{"clip_key": "nod"}); failed || !strings.Contains(text, "already local clip_v2 nod slot=sentinel -> clips-v2/nod.clip2.json (pack_rev rev-2)") {
+			t.Fatalf("%s materialize already_local text = %v %s", harness, failed, text)
+		}
+		host.materializeFn = nil
+		for _, bad := range []map[string]any{{}, {"clip_key": "   "}, {"state_machine": false}, {"clip_key": "nod", "state_machine": true}, {"state_machine": "true"}, {"clip_key": 123}} {
+			before := len(host.replyIDs)
+			if text, failed := rigStudioCallTool(t, s, "studio.materialize", bad); !failed || len(host.replyIDs) != before {
+				t.Fatalf("%s materialize invalid args %v accepted: %s", harness, bad, text)
+			}
+		}
+		host.materializeFn = func(string, string, bool) (wsdashboard.CompanionStudioMaterializeResult, error) {
+			return wsdashboard.CompanionStudioMaterializeResult{}, errors.New("clip not inherited")
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.materialize", map[string]any{"clip_key": "missing"}); !failed || !strings.Contains(text, "clip not inherited") {
+			t.Fatalf("%s materialize backend err = %v %s", harness, failed, text)
+		}
+		host.materializeFn = nil
+		host.inspectFn = func(string) (wsdashboard.CompanionStudioInspect, error) {
+			return wsdashboard.CompanionStudioInspect{
+				PackID:             "pack-1",
+				PackRev:            "rev-3",
+				InheritedClips:     []string{"nod", "sit_idle"},
+				StateMachineSource: "base",
+				LocalClips:         []string{"wave"},
+				CatalogActions:     []string{"wave"},
+			}, nil
+		}
+		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{"format": "json"}); failed || !strings.Contains(text, `"local_clips_v2":["wave"]`) || !strings.Contains(text, `"inherited_clips_v2":["nod","sit_idle"]`) || !strings.Contains(text, `"state_machine_source":"base"`) {
 			t.Fatalf("%s inspect json = %v %s", harness, failed, text)
 		}
-		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{}); failed || strings.HasPrefix(text, "{") || !strings.Contains(text, "local_clips_v2: wave") {
+		if text, failed := rigStudioCallTool(t, s, "studio.inspect", map[string]any{}); failed || strings.HasPrefix(text, "{") || !strings.Contains(text, "local_clips_v2: wave") || !strings.Contains(text, "inherited_clips_v2: nod, sit_idle") || !strings.Contains(text, "state_machine_source: base") {
 			t.Fatalf("%s inspect text = %v %s", harness, failed, text)
 		}
+		host.inspectFn = nil
 		if text, failed := rigStudioCallTool(t, s, "studio.preview", map[string]any{"action": "seek", "time_sec": 1.5, "format": "json"}); failed || !strings.Contains(text, `"connected":false`) {
 			t.Fatalf("%s preview json = %v %s", harness, failed, text)
 		}
@@ -197,6 +264,9 @@ func TestStudioToolsOnRigStudioConnection(t *testing.T) {
 		if text, failed := rigStudioCallTool(t, s, "studio.capture", map[string]any{"session_key": other}); !failed {
 			t.Fatalf("%s foreign session_key accepted: %s", harness, text)
 		}
+		if text, failed := rigStudioCallTool(t, s, "studio.materialize", map[string]any{"clip_key": "nod", "session_key": other}); !failed {
+			t.Fatalf("%s materialize foreign session_key accepted: %s", harness, text)
+		}
 	}
 }
 
@@ -220,7 +290,7 @@ func TestStudioToolsHiddenAndRefusedOffRigStudio(t *testing.T) {
 				t.Fatalf("role %q discovers %s", role, name)
 			}
 		}
-		for _, name := range []string{"studio.std_list", "studio.std_read", "studio.inspect", "studio.unpack", "studio.preview", "studio.capture"} {
+		for _, name := range []string{"studio.std_list", "studio.std_read", "studio.inspect", "studio.unpack", "studio.materialize", "studio.preview", "studio.capture"} {
 			if text, failed := rigStudioCallTool(t, s, name, map[string]any{"ref": "std:motion/nod", "action": "play"}); !failed {
 				t.Fatalf("role %q called %s: %s", role, name, text)
 			}

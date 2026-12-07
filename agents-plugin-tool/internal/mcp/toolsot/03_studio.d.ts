@@ -68,10 +68,35 @@ declare namespace ws {
 declare namespace ws {
   namespace studio {
     /**
-     * Snapshot this pack and the live Rig Studio state: local clips-v2 keys, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.
+     * Copy an inherited clip (clip_key) or state-machine.js (state_machine: true) from the base pack into this pack so local edits do not affect the base pack; no-op when already local. Refuses specifying both or neither.
+     * @returnsGo wsdashboard.CompanionStudioMaterializeResult
+     * @tier 2
+     * @brief Copy an inherited base-pack clip or state-machine.js into this pack; no-op when already local.
+     */
+    function materialize(args: {
+      /**
+       * Inherited clip key from studio.inspect inherited_clips_v2 to materialize locally (mutually exclusive with state_machine).
+       */
+      clip_key?: string;
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+      /**
+       * Copy inherited state-machine.js into this pack when true (mutually exclusive with clip_key).
+       */
+      state_machine?: boolean;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
+  namespace studio {
+    /**
+     * Snapshot this pack and the live Rig Studio state: local clips-v2 keys, inherited_clips_v2 from the base pack, state_machine_source, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.
      * @returnsGo wsdashboard.CompanionStudioInspect
      * @tier 2
-     * @brief Snapshot this pack and the live Rig Studio state: local clips-v2 keys, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions.
+     * @brief Snapshot this pack and the live Rig Studio state: local clips-v2 keys, inherited_clips_v2, state_machine_source, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions.
      */
     function inspect(args: {
       /**
