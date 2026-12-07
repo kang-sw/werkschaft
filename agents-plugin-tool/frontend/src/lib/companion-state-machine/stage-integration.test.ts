@@ -1,9 +1,6 @@
 import { SPAWN_PRESET_IDS } from "./spawn.ts";
-// Stage integration of the state machine: the classic runner's inject() and
-// the fire() wrapper in dashboard-companion-state-machine.js, loaded in a vm
-// beside the real scenario runner. The parity test drives the wrapped runner
-// with the shipped reference script and asserts it plays exactly what the
-// plain classic runner plays.
+// Retained classic-runner contracts and conductor input/context integration.
+// Legacy intent orchestration is replaced by default-conductor host tests.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -31,7 +28,8 @@ function builtins(): { scenarios: BuiltinScenarioTable; fx: unknown } {
   return JSON.parse(BUILTINS_SRC.slice(BUILTINS_SRC.indexOf(marker) + marker.length).trim().replace(/;$/, ""));
 }
 const TABLE = builtins().scenarios;
-const LIB = { createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds, shouldDropScriptIntent };
+import { translateUpdateClassic } from "./live-signals.ts";
+const LIB = { translateUpdateClassic, createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds, shouldDropScriptIntent };
 const GUARDS = { routeKind: "session", pose: "stand", idleMs: 0, dragging: false };
 
 function clockAt(hour: number): number {
@@ -63,6 +61,7 @@ function realm(storage: { [key: string]: string } = {}, globals: { [key: string]
   };
   const sandbox = { window, Date: FakeDate, console, performance, queueMicrotask, WeakSet, Set, Map, ...globals };
   runInNewContext(SCENARIOS_SRC, sandbox);
+  runInNewContext(readFileSync(new URL("dashboard-companion-state-machine-input.js", ASSETS), "utf8"), sandbox);
   runInNewContext(STATE_MACHINE_SRC, sandbox);
   return { C, clock, storage };
 }
@@ -90,6 +89,7 @@ function fakeHost(answer: (event: Any, ctx: Any) => Reply | Promise<Reply>) {
   let status = "active";
   return {
     events,
+    queueEvent(event: Any) { events.push(JSON.parse(JSON.stringify(event))); },
     setStatus(next: string) { status = next; },
     state: () => ({ status }),
     contract: () => "legacy",
@@ -189,182 +189,6 @@ test("inject: records the start for cooldowns and keeps the frame/rail twin rule
     "the rail twin of a frame signal inside 300 ms does not restart it");
 });
 
-// the fire() wrapper ----------------------------------------------------------
-
-test("wrapper: urgent kinds fire classically at once; the script still sees them, its intent is discarded", async () => {
-  const { C } = realm();
-  const S = stageOf(C);
-  const host = fakeHost(() => ({ intent: { id: "steal", priority: 55, steps: [{ ms: 9000, gesture: "wave" }] } }));
-  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host, table: TABLE });
-  for (const kind of ["ask.open", "session.error", "session.celebrate", "subagent.done", "mail.recv"]) {
-    S.runner.clear();
-    S.runner.fire(kind, 100, GUARDS);
-    const id = playingOf(S.runner)?.id;
-    await flush();
-    assert.equal(playingOf(S.runner)?.id, id, kind + " keeps the classic beat");
-    if (id) assert.ok(Number(TABLE[id]!.priority) > 55, kind + " played an urgent scenario: " + id);
-    else assert.ok(["subagent.done", "mail.recv"].includes(kind), kind + " is a host cue");
-  }
-  assert.deepEqual(host.events.map(ev => ev.kind),
-    ["lead:permission_wait", "lead:error", "lead:turn_done", "lead:tool_activity", "messenger:unread"]);
-  S.runner.clear();
-  S.runner.fire("user.drag", 200, GUARDS);
-  assert.equal(playingOf(S.runner).id, "drag_dangle");
-  assert.equal(host.events.length, 5, "user.drag has no event");
-});
-
-test("wrapper: passthrough kinds are unchanged and never reach the script", () => {
-  const { C } = realm();
-  const S = stageOf(C);
-  const plain = C.scenarioRunner();
-  const host = fakeHost(() => ({ intent: { id: "x", priority: 55, gesture: "wave" } }));
-  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host, table: TABLE });
-  for (const kind of ["user.poke", "mail.send", "session.compacted", "route.switch", "user.typing", "session.streaming", "unknown.kind"]) {
-    S.runner.clear();
-    plain.clear();
-    S.runner.fire(kind, 1000, GUARDS);
-    plain.fire(kind, 1000, GUARDS);
-    assert.deepEqual(playingOf(S.runner), playingOf(plain), kind);
-  }
-  assert.equal(host.events.length, 0);
-});
-
-test("wrapper: null, fallback and a timed-out call replay the original fire() with the original args", async () => {
-  for (const reply of [{ intent: null }, { intent: null, fallback: true }, { intent: { id: "late", gesture: "wave" }, fallback: true }]) {
-    const { C } = realm();
-    const S = stageOf(C);
-    const calls = spyFire(S.runner);
-    C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host: fakeHost(() => reply), table: TABLE });
-    const guards = { ...GUARDS, idleMs: 7 };
-    const signal = { source: "frame", token: "tok" };
-    S.runner.fire("session.replying", 500, guards, signal);
-    assert.equal(S.runner.ruleBeat(), null, "nothing plays before the script answers");
-    guards.idleMs = 999;
-    await flush();
-    assert.equal(calls.length, 1);
-    const [kind, now, passed, sig] = calls[0];
-    assert.equal(kind, "session.replying");
-    assert.equal(now, 500);
-    assert.deepEqual({ ...passed }, { ...GUARDS, idleMs: 7 }, "the guards as they were at fire time");
-    assert.equal(sig, signal);
-    assert.deepEqual(playingOf(S.runner)?.id, "working_tatata");
-    assert.equal(playingOf(S.runner).start, 500);
-  }
-});
-
-test("wrapper: a validated intent is injected at the fire time; speech and wake follow an accepted beat", async () => {
-  const { C } = realm();
-  const S = stageOf(C);
-  const calls = spyFire(S.runner);
-  const spoken: Any[] = [];
-  let woke = 0;
-  const host = fakeHost(() => ({ intent: { id: "script_wave", priority: 20, speech: "hi", steps: [{ ms: 300, gesture: "wave" }, { ms: 200, expression: "happy" }] } }));
-  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host, table: TABLE, speak: (text: string, ms: number) => { spoken.push([text, ms]); return true; }, wake: () => { woke++; } });
-  S.runner.fire("session.thinking", 700, GUARDS);
-  await flush();
-  assert.equal(calls.length, 0, "no classic fire");
-  assert.deepEqual(playingOf(S.runner), { id: "script_wave", priority: 20, start: 700, steps: [{ ms: 300, gesture: "wave" }, { ms: 200, expression: "happy" }] });
-  assert.deepEqual(spoken, [["hi", 500]]);
-  assert.equal(woke, 1);
-  assert.deepEqual(host.events[0], { kind: "lead:state_change", atMs: 700, payload: { phase: "thinking", inactive: false } });
-});
-
-test("wrapper: top-level beat fields, durationMs and a clip that maps to a clip-v2 gesture", async () => {
-  const { C } = realm();
-  const S = stageOf(C);
-  const intents = [
-    { id: "flat", priority: 3, expression: "happy", durationMs: 450 },
-    { id: "clip", priority: 3, clip: "bow", durationMs: 300 },
-    { id: "clip_unknown", priority: 3, clip: "nope", pose: "stand" },
-  ];
-  const host = fakeHost(() => ({ intent: intents.shift() }));
-  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host, table: TABLE, clipKeys: new Set(["bow"]) });
-  const steps: Any[] = [];
-  for (let i = 0; i < 3; i++) {
-    S.runner.clear();
-    S.runner.fire("session.thinking", i * 10, GUARDS);
-    await flush();
-    steps.push(playingOf(S.runner).steps);
-  }
-  assert.deepEqual(steps, [[{ ms: 450, expression: "happy" }], [{ ms: 300, gesture: "bow" }], [{ ms: 1000, pose: "stand" }]]);
-});
-
-test("wrapper: the urgent posture guard drops a script intent and keeps classic behavior", async () => {
-  for (const posture of [{ activity: "permission" }, { activity: "error" }, { activity: "idle", alert: true }]) {
-    const { C } = realm();
-    const S = stageOf(C);
-    S.posture = { activity: posture.activity };
-    if (posture.alert) { S.now = 100; S.alertUntil = 9100; }
-    const calls = spyFire(S.runner);
-    C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host: fakeHost(() => ({ intent: { id: "script", priority: 55, gesture: "wave" } })), table: TABLE });
-    S.runner.fire("session.replying", 100, GUARDS);
-    await flush();
-    assert.equal(calls.length, 1, posture.activity + ": classic fire instead");
-    assert.equal(playingOf(S.runner).id, "working_tatata");
-  }
-});
-
-test("wrapper: directed (62) beats are not displaced by script intents", async () => {
-  const { C } = realm();
-  const S = stageOf(C);
-  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host: fakeHost(() => ({ intent: { id: "script", priority: 55, gesture: "wave" } })), table: TABLE });
-  assert.equal(S.runner.direct([{ ms: 3000, expression: "happy" }], 0, 3000, "puppet"), true);
-  S.runner.fire("session.thinking", 100, GUARDS);
-  await flush();
-  assert.equal(S.runner.tick(150).entry.id, "puppet");
-  assert.equal(S.runner.acceptsDirect(), true);
-});
-
-test("wrapper: a speech-only intent stays silent under a directed beat and speaks on a free stage", async () => {
-  const { C } = realm();
-  const S = stageOf(C);
-  const spoken: Any[] = [];
-  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host: fakeHost(() => ({ intent: { id: "quip", priority: 55, speech: "psst", durationMs: 400 } })), table: TABLE, speak: (text: string) => { spoken.push(text); return true; } });
-  assert.equal(S.runner.direct([{ ms: 3000, expression: "happy" }], 0, 3000, "puppet"), true);
-  S.runner.fire("session.thinking", 100, GUARDS);
-  await flush();
-  assert.deepEqual(spoken, [], "silent while the puppet beat holds the stage");
-  assert.equal(S.runner.tick(150).entry.id, "puppet");
-  S.runner.clear();
-  S.runner.fire("session.thinking", 200, GUARDS);
-  await flush();
-  assert.deepEqual(spoken, ["psst"]);
-});
-
-test("wrapper: reset/clear and a finished reply drop an in-flight answer; unwrap restores the runner", async () => {
-  const { C } = realm();
-  const S = stageOf(C);
-  const wrapped = S.runner;
-  const original = { fire: wrapped.fire, reset: wrapped.reset, clear: wrapped.clear, endReply: wrapped.endReply };
-  const wrap = C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host: fakeHost(() => ({ intent: null })), table: TABLE });
-  S.runner.fire("session.replying", 0, GUARDS);
-  S.runner.endReply();
-  await flush();
-  assert.equal(S.runner.ruleBeat(), null, "the reply ended before the classic beat would have played");
-  S.runner.fire("session.idle", 10, GUARDS);
-  S.runner.reset();
-  await flush();
-  assert.equal(S.runner.ruleBeat(), null, "reset drops it");
-  S.runner.fire("session.idle", 20, GUARDS);
-  S.runner = C.scenarioRunner();
-  await flush();
-  assert.equal(S.runner.ruleBeat(), null, "a replaced runner is gone");
-  assert.notEqual(wrapped.fire, original.fire);
-  wrap.unwrap();
-  assert.deepEqual({ fire: wrapped.fire, reset: wrapped.reset, clear: wrapped.clear, endReply: wrapped.endReply }, original);
-});
-
-test("wrapper: a host that is not active leaves every kind on the classic path", () => {
-  const { C } = realm();
-  const S = stageOf(C);
-  const host = fakeHost(() => ({ intent: { id: "x", gesture: "wave" } }));
-  host.setStatus("loading");
-  C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host, table: TABLE });
-  S.runner.fire("session.replying", 0, GUARDS);
-  assert.equal(playingOf(S.runner).id, "working_tatata", "synchronously");
-  assert.equal(host.events.length, 0);
-});
-
 test("wrapper: ctx counters follow the stage's unread count and rail tally, down to 0", async () => {
   const { C } = realm();
   const S: Any = stageOf(C);
@@ -376,7 +200,7 @@ test("wrapper: ctx counters follow the stage's unread count and rail tally, down
   rail = { openAsks: 3, pendingApprovals: 1 };
   S.runner.fire("mail.recv", 0, GUARDS);
   await flush();
-  assert.deepEqual(host.events.at(-1).payload, { unreadCount: 2 });
+  assert.deepEqual(host.events.find((e: Any) => e.kind === "messenger:unread").payload, { unreadCount: 2 });
   let ctx = wrap.ctx();
   assert.deepEqual([ctx.messenger.unreadCount, ctx.lead.openAsks, ctx.rail.pendingApprovals], [2, 3, 1]);
   S.unreadCount = 0;
@@ -453,101 +277,12 @@ test("the stage and Rig Studio build the intent catalog through one builder", ()
     { clips: ["wave", "idle"], expressions: ["joy", "smirk"], gestures: ["bow", "nod"], stickers: [], particles: [...SPAWN_PRESET_IDS] });
 });
 
-test("attach: no wrapping without a usable script or with the built-in engine preferred", () => {
-  const lastGood = { id: "p", rev: "r", manifest: {}, stateMachine: { path: "state-machine.js", bytes: 9, error: "bad" } };
-  const { C: probe } = realm();
-  assert.equal(probe.stateMachine.eligible(lastGood), true, "a broken disk copy still serves the last good script");
-  const cases: Array<[string, Any, { [key: string]: string }, string | undefined]> = [
-    ["no script", { id: "p", rev: "r", manifest: {} }, {}, undefined],
-    ["missing script", { id: "p", rev: "r", manifest: {}, stateMachine: { path: "state-machine.js", bytes: 0, missing: true } }, {}, undefined],
-    ["script error", { id: "p", rev: "r", manifest: {}, stateMachine: { path: "state-machine.js", bytes: 0, error: "bad" } }, {}, undefined],
-    ["built-in preferred", { id: "p", rev: "r", manifest: {}, stateMachine: { path: "state-machine.js", bytes: 9 } },
-      { "ws.companion.stateMachine.builtin.p": "1" }, "builtin"],
-  ];
-  for (const [label, pack, storage, status] of cases) {
-    const { C } = realm(storage);
-    const S = stageOf(C);
-    const fire = S.runner.fire;
-    C.stateMachine.attach(S, pack);
-    assert.equal(S.runner.fire, fire, label);
-    assert.equal(S.node.dataset["stateMachine"], status, label);
-    assert.equal(C.stateMachine.eligible(pack), label === "built-in preferred", label);
-  }
-});
-
 // parity ---------------------------------------------------------------------
 
 let referenceLoads = 0;
 async function loadReference(): Promise<StateMachineModule> {
   return import(REFERENCE_URL.href + "?instance=" + ++referenceLoads);
 }
-
-type Step = { kind: string; at: number; idleMs?: number; token?: string; clear?: boolean };
-
-function parityScript(): Step[] {
-  const steps: Step[] = [];
-  let at = 0;
-  const add = (kind: string, gap: number, extra: Partial<Step> = {}) => { at += gap; steps.push({ kind, at, ...extra }); };
-  for (const kind of Object.keys(CLASSIC_EVENT_MAP)) add(kind === "subagent.done" ? "subagent.spawn" : kind, 50, { idleMs: 46000, clear: true });
-  add("subagent.done", 50, { clear: true });
-  for (const kind of Object.keys(CLASSIC_EVENT_MAP)) add(kind === "subagent.done" ? "subagent.spawn" : kind, 3000, { idleMs: 46000 });
-  add("session.idle", 6000);
-  add("session.idle", 1000, { clear: true });
-  add("idle.long", 3999, { idleMs: 45000, clear: true });
-  add("idle.long", 1001, { idleMs: 90000 });
-  add("session.replying", 10);
-  add("session.idle", 2000);
-  add("subagent.spawn", 100);
-  add("subagent.spawn", 499, { clear: true });
-  add("subagent.spawn", 1, { clear: true });
-  add("subagent.done", 100);
-  add("ask.open", 10, { token: "ask:r:1" });
-  add("session.replying", 10);
-  add("ask.open", 899, { token: "perm:r" });
-  add("session.error", 10);
-  add("session.thinking", 10);
-  add("session.celebrate", 3000);
-  add("global.session_done", 10);
-  add("global.session_done", 2000, { clear: true });
-  add("mail.recv", 10);
-  add("mail.recv", 10);
-  add("session.replying", 3000);
-  add("session.replying", 10);
-  add("session.tool", 10);
-  add("session.idle", 6000);
-  return steps;
-}
-
-test("parity: with the reference script the wrapped runner plays what the classic runner plays", async () => {
-  const reference = await loadReference();
-  const { C, clock } = realm();
-  const plain = C.scenarioRunner();
-  const S = stageOf(C);
-  const table = mergeScenarioTable(TABLE, undefined);
-  const classicCalls = spyFire(S.runner);
-  const wrap = C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host: moduleHost(reference), table });
-  // The host's 250 ms ticker seeds the script's counters before the first event.
-  reference.tick(250, buildContext(wrap.ctx()));
-  let compared = 0, scripted = 0;
-  for (const step of parityScript()) {
-    clock.hour = 12;
-    if (step.clear) { plain.clear(); S.runner.clear(); }
-    const guards = { ...GUARDS, idleMs: step.idleMs ?? 0 };
-    const signal = step.token ? { source: "rail", token: step.token } : undefined;
-    plain.fire(step.kind, step.at, { ...guards }, signal);
-    const before = classicCalls.length;
-    S.runner.fire(step.kind, step.at, { ...guards }, signal);
-    await flush();
-    reference.tick(250, buildContext(wrap.ctx()));
-    const want = playingOf(plain), got = playingOf(S.runner);
-    assert.deepEqual(got, want, step.kind + " @" + step.at);
-    if (want) compared++;
-    // The script, not the classic fallback, chose a beat that started now.
-    if (want && want.start === step.at && classicCalls.length === before) scripted++;
-  }
-  assert.ok(compared >= 30, "compared " + compared);
-  assert.ok(scripted >= 10, "script-chosen beats " + scripted);
-});
 
 test("wrapper: classic user.typing passthrough stays isolated while user:voice_activity and user:typing_activity flow through moduleHost", async () => {
   const { C } = realm();
@@ -569,11 +304,11 @@ test("wrapper: classic user.typing passthrough stays isolated while user:voice_a
   });
   C.stateMachine.wrapRunner(S, S.runner, { lib: LIB, host, table: TABLE });
 
-  // Classic user.typing remains passthrough and never reaches the script host.
+  // A classic typing signal is not a direct input activity event.
   S.runner.fire("user.typing", 100, GUARDS);
   plain.fire("user.typing", 100, GUARDS);
   await flush();
-  assert.deepEqual(playingOf(S.runner), playingOf(plain));
+  assert.equal(playingOf(S.runner), null);
   assert.equal(seen.length, 0);
 
   // Built-in engine ignores the new T0 additive events gracefully.

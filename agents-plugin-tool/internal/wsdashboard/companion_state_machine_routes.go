@@ -12,7 +12,9 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -20,6 +22,7 @@ import (
 
 const (
 	companionStateMachineSandboxRoute    = "/companion/state-machine-sandbox"
+	companionDefaultStateMachineRoute    = "/api/companion/default-pack/state-machine"
 	companionStateMachineReferenceRoute  = "/api/companion/state-machine/reference.js"
 	companionStateMachineValidationRoute = companionStudioRoute + "/state-machine-validation"
 	// companionStateMachineBridge mirrors BRIDGE_MODULE in the frontend spine.
@@ -41,6 +44,7 @@ var companionScriptClose = regexp.MustCompile(`(?i)</script`)
 func (d *Daemon) registerCompanionStateMachineRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(companionStateMachineSandboxRoute, d.handleCompanionStateMachineSandbox)
 	mux.HandleFunc(companionStateMachineReferenceRoute, d.handleCompanionStateMachineReference)
+	mux.HandleFunc(companionDefaultStateMachineRoute, d.handleCompanionDefaultStateMachine)
 	mux.HandleFunc(companionPacksRoute+"/{id}/state-machine", d.handleCompanionStateMachine)
 	mux.HandleFunc(companionStateMachineValidationRoute, d.handleCompanionStateMachineValidation)
 }
@@ -116,6 +120,47 @@ func (d *Daemon) handleCompanionStateMachineReference(w http.ResponseWriter, r *
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(data)
 	}
+}
+
+// handleCompanionDefaultStateMachine serves the once-initialized embedded
+// conductor; pack assets and authoring revisions do not affect these bytes.
+func (d *Daemon) handleCompanionDefaultStateMachine(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "private, no-store")
+	if r.Method != http.MethodGet {
+		h.Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	base := companionBase()
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		http.Error(w, "invalid companion pack query", http.StatusBadRequest)
+		return
+	}
+	if want, tagged := query["rev"]; tagged {
+		if len(want) != 1 || want[0] != base.scriptDigest {
+			h.Set("X-Companion-Current-Rev", base.scriptDigest)
+			http.Error(w, "companion pack revision changed", http.StatusConflict)
+			return
+		}
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "private, no-cache")
+	}
+	etag := "\"" + base.scriptDigest + "\""
+	h.Set("ETag", etag)
+	h.Set(companionScriptDigestHeader, base.scriptDigest)
+	h.Set("Content-Type", companionStateMachineType)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", companionStateMachineScriptCSP)
+	if etagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Length", strconv.Itoa(len(base.script)))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(base.script)
 }
 
 func (d *Daemon) handleCompanionStateMachine(w http.ResponseWriter, r *http.Request) {

@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// companionSMStageTestScript answers a replying lead with its own beat and
-// has no opinion on anything else, so every other reaction stays classic.
+// companionSMStageTestScript is deliberately legacy: its intents must be
+// replaced by the embedded update conductor on the live stage.
 const companionSMStageTestScript = `export function onEvent(event, ctx) {
   if (event.kind === "lead:state_change" && event.payload && event.payload.phase === "replying") {
     return { id: "sm_test_reply", priority: 30, durationMs: 4000, expression: "happy" };
@@ -21,12 +21,8 @@ const companionSMStageTestScript = `export function onEvent(event, ctx) {
 export function tick(dtMs, ctx) { return null; }
 `
 
-// TestCompanionStateMachineStageBrowser runs a local VRM pack with a
-// state-machine.js on the live docked stage in headless Chromium: the stage
-// attaches the sandbox and a replying lead plays the script's beat, an urgent
-// ask.open still plays the classic attention_point, the Settings pack row shows
-// the script badge, and the per-pack "Use built-in engine" toggle detaches the
-// script across tabs and persists across a reload.
+// TestCompanionStateMachineStageBrowser covers legacy and missing scripts,
+// built-in preference, and reversible runtime fallback on the live VRM stage.
 func TestCompanionStateMachineStageBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy browser fixture")
@@ -62,9 +58,21 @@ func TestCompanionStateMachineStageBrowser(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "pack.json"), manifest, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// A declared script with no file must retain the pack's inherited clips
+	// while the host runs the default conductor.
+	missing, err := json.Marshal(map[string]any{
+		"schema": "ws-companion-vrm/v1", "id": fx.vrm0ID, "name": "Missing Script Fixture", "model": "model.vrm",
+		"stateMachine": companionStateMachineFile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx.packs, fx.vrm0ID, "pack.json"), missing, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/companion-state-machine-stage.browser.cjs", fx.base, fx.vrm1ID).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", "testdata/companion-state-machine-stage.browser.cjs", fx.base, fx.vrm1ID, fx.vrm0ID).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("companion state-machine stage browser verification: %v", err)

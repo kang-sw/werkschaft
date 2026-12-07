@@ -153,6 +153,8 @@ function loadIntegratedRuntime({ fetchImpl } = {}) {
   };
   sandbox.globalThis = sandbox;
   const ctx = vm.createContext(sandbox);
+  vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
+  ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger-md.js"), ctx);
@@ -192,17 +194,19 @@ function loadIntegratedRuntime({ fetchImpl } = {}) {
       counters: () => ({ openAsks: 0, runningSubagents: 0, pendingApprovals: 0, failures: 0, completions: 0, unreadCount: 0 }),
       translate: () => null
     }),
+    translateUpdateClassic: () => null,
     shouldDropScriptIntent: () => false
   };
   const host = {
     state: () => ({ status: "active" }),
     contract: () => "legacy", isUpdateActive: () => false,
-    async onEvent(event, smCtx) {
+    queueEvent(event) {
+      const smCtx = wrappedRunner.ctx();
       smEvents.push(plain({ event, ctx: smCtx }));
       return { intent: null, fallback: false };
     }
   };
-  win.WsCompanion.stateMachine.wrapRunner(S, origRunner, { lib, host, catalog: { clips: [], expressions: [], gestures: [] } });
+  const wrappedRunner = win.WsCompanion.stateMachine.wrapRunner(S, origRunner, { lib, host, catalog: { clips: [], expressions: [], gestures: [] } });
   const signals = win.WsCompanion.stageSignals.create(S, {
     isVrm: () => false,
     isModalDimActive: () => false,

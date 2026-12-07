@@ -230,6 +230,7 @@ function plain(v) {
 
 function createStateMachineFixture(opts = {}) {
   const ctxGlobals = {
+    performance: { now: () => 0 },
     window: { WsCompanion: {} },
     document: {},
     Date,
@@ -239,6 +240,8 @@ function createStateMachineFixture(opts = {}) {
     Promise
   };
   const ctx = vm.createContext(ctxGlobals);
+  vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
+  ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
   const firedOriginal = [];
   const injected = [];
@@ -258,12 +261,14 @@ function createStateMachineFixture(opts = {}) {
     URGENT_CLASSIC_KINDS: ["ask.open", "session.error"],
     urgentClassicKinds: () => [],
     createClassicTranslator: () => translator,
+    translateUpdateClassic: () => null,
     shouldDropScriptIntent: () => false
   };
   const sandbox = {
     state: () => ({ status }),
     contract: () => "legacy", isUpdateActive: () => false,
-    onEvent: async (event, smCtx) => {
+    queueEvent: event => {
+      const smCtx = wrap.ctx();
       onEventCalls.push({ event, ctx: smCtx });
       return opts.onEventResult ? opts.onEventResult(event, smCtx) : { intent: null, fallback: false };
     }
@@ -639,7 +644,7 @@ test("wrapRunner populates privacy-bounded ctx.input, ui.composerTyping, direct 
   smCtx = f.wrap.ctx();
   assert.equal(smCtx.ui.composerTyping, true);
 
-  // user:voice_activity fires script directly and injects returned intent.
+  // user:voice_activity queues sanitized metadata for the update conductor.
   f.runner.fire("user:voice_activity", 4200.4, {}, { payload: { active: true, stage: "recording", source: "browser", surface: "main-composer", secret: "NOPE" } });
   await new Promise(res => setImmediate(res));
   assert.equal(f.onEventCalls.length, 1);
@@ -648,14 +653,13 @@ test("wrapRunner populates privacy-bounded ctx.input, ui.composerTyping, direct 
     atMs: 4200,
     payload: { active: true, stage: "recording", source: "browser", surface: "main-composer" }
   });
-  assert.equal(f.injected.length, 1);
-  assert.equal(f.injected[0].kind, "user:voice_activity");
+  assert.equal(f.injected.length, 0, "conductor events never inject classic intents");
 
-  // Classic user.typing remains passthrough (does NOT translate to user:typing_activity).
+  // Classic user.typing does not translate to user:typing_activity.
   f.runner.fire("user.typing", 4300, {}, { source: "frame" });
   await new Promise(res => setImmediate(res));
   assert.equal(f.onEventCalls.length, 1, "classic user.typing must remain passthrough");
-  assert.equal(f.firedOriginal.at(-1).kind, "user.typing");
+  assert.equal(f.firedOriginal.length, 0);
 
   // reportInput() supplies top-window fallback cleanly.
   f.S.state = { activity: "idle" };

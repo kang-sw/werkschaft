@@ -1,12 +1,8 @@
-// Run by TestCompanionStateMachineStageBrowser against the live Werkschaft
-// dashboard shell: a local VRM pack ships a state-machine.js, the docked stage
-// attaches the sandbox, a replying lead plays the script's beat, an urgent
-// ask.open stays classic, and the Settings pack row's badge and per-pack
-// "Use built-in engine" toggle work across tabs and reloads.
+// Live default-conductor delivery, preference and reversible fallback coverage.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
-const [base, packID] = process.argv.slice(2);
+const [base, packID, missingID] = process.argv.slice(2);
 const RID = 'alpha01';
 const SETTINGS_DIAG = process.env.WS_STAGE_SETTINGS_DIAG === '1';
 
@@ -114,18 +110,17 @@ function trackErrors(page, label, errors) {
   });
 }
 
-async function activate(page) {
+async function activate(page, selected = packID) {
   await page.evaluate(pack => document.dispatchEvent(new CustomEvent('ws-companion-config', {
     detail: { enabled: true, director: 'rules', pack, preset: '' },
-  })), packID);
+  })), selected);
   await page.waitForFunction(pack => {
     const state = window.WsCompanion?.debugStage?.();
     return state?.pack === pack && state.renderer === 'vrm' && state.vrm?.loaded && state.vrm.framesRendered >= 2;
-  }, packID, { timeout: 35_000 });
+  }, selected, { timeout: 35_000 });
 }
 
 const engine = page => page.evaluate(() => document.querySelector('.ws-companion')?.dataset.stateMachine || '');
-const scenario = page => page.evaluate(() => document.querySelector('.ws-companion')?.dataset.scenario || '');
 
 async function waitEngine(page, want) {
   await page.waitForFunction(want => document.querySelector('.ws-companion')?.dataset.stateMachine === want, want, { timeout: 15_000 })
@@ -144,24 +139,85 @@ async function ensureActive(page) {
   if (status.status !== 'active') throw new Error('script fell back: ' + JSON.stringify(status));
 }
 
-async function waitScenario(page, want) {
-  await page.waitForFunction(want => document.querySelector('.ws-companion')?.dataset.scenario === want, want, { timeout: 5_000 })
-    .catch(async error => { throw new Error('scenario ' + JSON.stringify(await scenario(page)) + ' want ' + want + ': ' + error.message); });
+async function signal(page, kind, payload = {}) {
+  assert.equal(await page.evaluate(({ kind, payload }) =>
+    window.WsCompanion.stateMachine.reportSignal(kind, payload), { kind, payload }), true, kind + ' admitted');
+}
+async function waitFace(page, expression) {
+  await page.waitForFunction(want => window.WsCompanion.debugStage().vrm.expression === want,
+    expression, { timeout: 15_000 }).catch(async error => {
+      throw new Error('face ' + expression + ': ' + JSON.stringify(await page.evaluate(() =>
+        window.WsCompanion.debugStage())), { cause: error });
+    });
+}
+const sandboxCount = page => page.locator('iframe[title="companion state machine sandbox"]').count();
+
+async function checkDefault(page, label) {
+  await signal(page, 'lead:state_change', { phase: 'replying', inactive: false });
+  await waitFace(page, 'focused');
+  await signal(page, 'lead:error', { failures: 1 });
+  await page.waitForFunction(() => {
+    const d = window.WsCompanion.debugStage().vrm;
+    return d.expression === 'cry' && d.breakout.active && d.breakout.target === 'rail-alert'
+      && d.breakout.env > .2 && d.renderMetrics.mode === 'bleed';
+  }, null, { timeout: 15_000 });
+  assert.equal(await page.evaluate(() => window.WsCompanion.stateMachine.isUpdateActive()), true);
+  assert.equal(await sandboxCount(page), 1, label + ': one conductor sandbox');
+  await signal(page, 'lead:state_change', { phase: 'idle', inactive: false });
+  console.log(label + ': focused/cry faces and rail-alert bleed verified');
 }
 
-// post sends the session frame's genuine companion-context message, the same
-// path the frame's relay uses, so the signal enters the stage like a live one.
-let token = 0;
-async function post(page, activity, kind) {
-  const frame = page.frames().find(f => new URL(f.url()).pathname === '/s/' + RID && f !== page.mainFrame());
-  assert.ok(frame, 'session frame for ' + RID);
-  await frame.evaluate(({ rid, activity, kind, token }) => {
-    window.parent.postMessage({
-      wsShell: 'companion-context', sessionId: rid, routeKind: 'session', harness: 'claude', model: '',
-      activity, openAskCount: 0, runningSubagents: 0, events: [{ kind, token }], landmarks: {},
-      rightColActive: false, drawerOpen: false, sessionInactive: false,
-    }, location.origin);
-  }, { rid: RID, activity, kind, token: 'sm-stage-' + (++token) });
+const RUNTIME_SCRIPT = `
+let yielding = false, received = false;
+export function update(dtMs, events, ctx) {
+  for (const event of events) {
+    if (event.kind === "lead:state_change" && event.payload.phase === "tool") yielding = true;
+    if (event.kind === "mail:received") received = true;
+    if (event.kind === "lead:state_change" && event.payload.phase === "replying") yielding = false;
+  }
+  return yielding ? { fallback: true } : {
+    base: { clip: "idle", loop: true, seq: received ? 1 : 100 },
+    expression: received ? "happy" : "annoyed"
+  };
+}
+`;
+async function checkRuntimeFallback(page) {
+  const saved = await page.evaluate(async ({ packID, script }) => {
+    const catalog = await (await fetch('/api/companion/packs')).json();
+    const pack = catalog.packs.find(p => p.id === packID);
+    const response = await fetch('/api/companion/packs/' + packID + '/state-machine', {
+      method: 'PUT', headers: { 'Content-Type': 'text/javascript', 'If-Match': '"' + pack.rev + '"' }, body: script,
+    });
+    if (!response.ok) throw new Error('script save ' + response.status + ': ' + await response.text());
+    return response.json();
+  }, { packID, script: RUNTIME_SCRIPT });
+  await page.evaluate(({ packID, etag }) => {
+    const channel = new BroadcastChannel(window.WsCompanion.stateMachine.CHANNEL);
+    channel.postMessage({ type: 'script', packId: packID, etag });
+    channel.close();
+  }, { packID, etag: saved.etag });
+  await waitFace(page, 'annoyed');
+  await signal(page, 'lead:state_change', { phase: 'tool', inactive: false });
+  await waitEngine(page, 'fallback');
+  await waitFace(page, 'focused');
+  await page.waitForFunction(() => document.querySelectorAll('iframe[title="companion state machine sandbox"]').length === 2);
+  // Repeated fallback states must reuse the second sandbox. Mail reaches the
+  // yielding pack too; only that pack can remember it and return happy later.
+  await signal(page, 'mail:received');
+  const before = await page.evaluate(() => window.WsCompanion.debugStage().vrm.framesRendered);
+  await page.waitForFunction(n => window.WsCompanion.debugStage().vrm.framesRendered >= n + 5, before);
+  assert.equal(await sandboxCount(page), 2);
+  await signal(page, 'lead:state_change', { phase: 'replying', inactive: false });
+  await waitFace(page, 'happy');
+  await waitEngine(page, 'active');
+  assert.equal(await sandboxCount(page), 1, 'returning pack disposes fallback sandbox');
+  // Pack switch must also dispose both hosts while fallback is active.
+  await signal(page, 'lead:state_change', { phase: 'tool', inactive: false });
+  await waitFace(page, 'focused');
+  await activate(page, missingID);
+  await checkDefault(page, 'declared-missing script');
+  assert.equal(await sandboxCount(page), 1, 'switch disposes old pack and fallback');
+  console.log('runtime fallback: two live hosts, shared events, pack recovery and disposal verified');
 }
 
 async function openStage(page) {
@@ -221,16 +277,8 @@ async function openSettings(page, diag) {
     trackErrors(page, 'Stage', errors);
     await openStage(page);
 
-    // The pack's script attaches and answers a replying lead with its own beat.
     await ensureActive(page);
-    await post(page, 'replying', 'session.replying');
-    await waitScenario(page, 'sm_test_reply');
-
-    // An urgent ask.open stays classic and outranks the script's beat.
-    await post(page, 'replying', 'ask.open');
-    await waitScenario(page, 'attention_point');
-    await post(page, 'idle', 'session.idle');
-    console.log('stage: script beat and urgent attention_point verified');
+    await checkDefault(page, 'legacy onEvent pack');
 
     // Settings (another tab): the row carries the script badge and the toggle.
     const settings = await context.newPage();
@@ -246,22 +294,12 @@ async function openSettings(page, diag) {
     const builtin = row.locator('input[data-companion-pack-builtin="' + packID + '"]');
     assert.equal(await builtin.isChecked(), false, 'built-in engine is off by default');
 
-    // Toggling on detaches the script live on the stage tab.
+    // Preference swaps authority to the same embedded conductor across tabs.
     await builtin.check();
     await waitEngine(page, 'builtin');
-    // The stage tab plays scenarios only in front (a background tab gets no frames).
     await page.bringToFront();
     await page.waitForFunction(() => document.visibilityState === 'visible');
-    // On a loaded host the first frames after refocus can lag; the signal is
-    // re-sent (a fresh token each time) until the built-in beat plays.
-    for (let attempt = 1; ; attempt++) {
-      await post(page, 'replying', 'session.replying');
-      try { await waitScenario(page, 'working_tatata'); break; } catch (error) {
-        if (attempt >= 3) throw error;
-        console.log('stage: working_tatata not seen on attempt ' + attempt + ' (visibility ' + await page.evaluate(() => document.visibilityState) + '); re-sending');
-      }
-    }
-    await post(page, 'idle', 'session.idle');
+    await checkDefault(page, 'built-in preference');
 
     // The choice persists across reloads of both tabs.
     await openStage(page);
@@ -280,13 +318,8 @@ async function openSettings(page, diag) {
     await page.waitForFunction(() => document.visibilityState === 'visible');
     const frames = await page.evaluate(() => window.WsCompanion.debugStage().vrm.framesRendered);
     await page.waitForFunction(n => window.WsCompanion?.debugStage?.()?.vrm?.framesRendered >= n + 2, frames, { timeout: 15_000 });
-    for (let attempt = 1; ; attempt++) {
-      await post(page, 'replying', 'session.replying');
-      try { await waitScenario(page, 'sm_test_reply'); break; } catch (error) {
-        if (attempt >= 3) throw error;
-        console.log('stage: sm_test_reply not seen on attempt ' + attempt + '; re-sending');
-      }
-    }
+    await checkDefault(page, 'legacy after preference reset');
+    await checkRuntimeFallback(page);
 
     assert.deepEqual(errors, [], 'unexpected errors: ' + errors.join('\n'));
     console.log('companion state-machine stage browser: ok');

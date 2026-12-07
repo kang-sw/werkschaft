@@ -254,7 +254,7 @@
     function setMixerState(nextState) {
       mixerState = nextState && typeof nextState === "object" ? nextState : null;
       scriptStateDirty = true;
-      if (!mixerState) lastScriptSyncResult = null;
+      if (!mixerState) { lastScriptSyncResult = null; mixer?.resetSpawnDedupe(); }
       if (!mixer || !mixerState) return;
       if (!directedActive && mixerState.base !== undefined) applyScriptOwnedState();
       else {
