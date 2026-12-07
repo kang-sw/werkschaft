@@ -40,7 +40,6 @@
     BASE_FOV,
     LOGICAL_W,
     LOGICAL_H,
-    BUILTIN_VRM_GESTURES,
     loadVrmRuntime
   } = C.vrmExprInternals;
   const { VrmExpressionController, resolveVrmScenario: resolveScenario } = C;
@@ -84,7 +83,7 @@
       scene: null,
       camera: null,
       vrm: null,
-      coLead: null,
+      props: null,
       studio: null,
       sceneLighting: null,
       badge: null,
@@ -121,9 +120,7 @@
     let modelFetchPromise = null, loadEpoch = 0;
     let modelFetchCount = 0, framesRendered = 0;
     let lastSeconds = 0;
-    let pendingAccent = null, pendingCoLeadBeat = null, pendingWorkingDir = null, pendingHover = null, pendingPhoneState = null, pendingMood = null, pendingGesture = "";
-    // Arrival order of the buffered gesture and phone state (0 = none).
-    let pendingOrder = 0, pendingGestureOrder = 0, pendingPhoneOrder = 0;
+    let pendingAccent = null, pendingMood = null;
     let pendingInitialRid = "", pendingSessionSwitch = null, pendingUpdatePathActive = null, pendingSessionSwitchCb = null;
     let ridObserver = null;
     let listenersCancel = null;
@@ -142,11 +139,6 @@
       }
     }
     let lightingFrame = 0;
-
-    function bufferGesture(name) {
-      pendingGesture = name;
-      pendingGestureOrder = ++pendingOrder;
-    }
 
     function setOverlay(text) {
       if (!S.overlay) return;
@@ -192,9 +184,9 @@
       disposeVrmOnly();
       if (forceLoss) S.pendingBreakout = null;
       vp.resetOnRendererDispose(forceLoss);
-      if (S.coLead) {
-        try { S.coLead.dispose(); } catch (_) { /* ignore */ }
-        S.coLead = null;
+      if (S.props) {
+        try { S.props.dispose(); } catch (_) { /* ignore */ }
+        S.props = null;
       }
       try { S.badge?.dispose(); } catch (_) { /* ignore */ }
       S.badge = null;
@@ -258,18 +250,18 @@
       }
     }
 
-    function renderClip(dt, kick, coState, extra, velocity) {
+    function renderClip(dt, kick, extra, velocity) {
       const engine = clipRt?.mixerEngine?.();
       if (!S.clipBase || !engine || !C.createClipRig) return false;
       const { THREE } = S.runtime;
       const look = S.vrm.lookAt;
-      clipContext = { dt, kick, coState };
+      clipContext = { dt, kick };
       clipRig ||= C.createClipRig(engine, {
         THREE, vrm: S.vrm, scene: S.scene, camera: S.camera, lookTarget: S.lookTarget,
-        getProps: () => S.coLead?.getPropObjects?.(),
-        getPropRestWorld: (n, p, q) => S.coLead?.getPropRestWorld?.(n, p, q),
-        phoneScale: () => S.coLead?.getPhoneScale?.(),
-        propPoint: (id, anchor, out) => S.coLead?.getPropAnchorWorld?.(THREE, id, anchor, out),
+        getProps: () => S.props?.getPropObjects?.(),
+        getPropRestWorld: (n, p, q) => S.props?.getPropRestWorld?.(n, p, q),
+        phoneScale: () => S.props?.getPhoneScale?.(),
+        propPoint: (id, anchor, out) => S.props?.getPropAnchorWorld?.(THREE, id, anchor, out),
         framing: avatar.getCameraFraming,
         pose: bones => S.clipBase.follow(bones),
         afterPose(pose, deskIK) {
@@ -294,9 +286,8 @@
             } else updateVrm(step.dt, clipContext.kick);
           } finally { if (lookAt) lookAt.autoUpdate = auto; }
         },
-        baseEyes(target) {
+        baseEyes() {
           avatar.applyEyeTarget(clipContext.dt);
-          if (!target && !S.scriptOwnsGaze && clipContext.coState?.phoneHoldW > 0.01) avatar.aimAtPhone(clipContext.coState.phoneGazeW);
         },
         eyes() {
           if (!S.vrm.lookAt?.autoUpdate) return;
@@ -305,9 +296,7 @@
           S.vrm.lookAt.update(clipContext.dt);
         },
         convergence(target, ownsPhone) {
-          if (!ownsPhone) S.coLead?.syncPhoneToHand?.(S.palmSampler);
           if (ownsPhone && target) avatar.convergePhoneEyes(1);
-          else if (!target && !S.scriptOwnsGaze && clipContext.coState?.phoneHoldW > 0.01) avatar.convergePhoneEyes(clipContext.coState.phoneGazeW);
           S.vrm.lookAt?.applier?.expressions?.update();
         },
         eyeSmile: () => exprCtrl.applyEyeSmile()
@@ -317,12 +306,12 @@
         const config = {
           targets: S.clipBase.targets, total: S.elapsed, dt,
           signals: {
-            "mood.energy": Number.isFinite(coState?.mood?.energy) ? coState.mood.energy : 0,
+            "mood.energy": Number.isFinite(pendingMood?.energy) ? pendingMood.energy : 0,
             "speech.amp": speech.getSample().amp || 0,
             "speech.env": speech.getSample().envelope || 0,
             "rail.vel": velocity,
             "rail.vel.smooth": extra?.railVelocitySmooth || velocity,
-            "working.weight": coState?.keyboardW || 0
+            "working.weight": 0
           }
         };
         clipRig.frame(inputs => {
@@ -362,34 +351,16 @@
       const kick = C.clamp(velocity * 0.04 + acceleration * 0.05, -0.06, 0.06);
       // Pose, phone IK and LookAt evaluate against the rig's unshifted root.
       setScrollBounce(0);
-      const coState = avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
+      avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
       phaseAt = slowPhase("render.pose", phaseAt);
-      if (!renderClip(clampedDt, kick, coState, extra, velocity)) {
+      if (!renderClip(clampedDt, kick, extra, velocity)) {
         exprCtrl.setClipReflexes(null);
         avatar.stepEyeReflexes(clampedDt);
         avatar.applyEyeTarget(clampedDt);
-        const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
-        const held = syncPhone && !S.scriptOwnsGaze && coState?.phoneHoldW > 0.01;
-        if (held) S.coLead.syncPhoneToHand(S.palmSampler);
-        const look = S.vrm.lookAt;
-        const rawHead = held && look?.autoUpdate && S.vrm.humanoid?.getRawBoneNode?.("head");
         speech.sample(clampedDt);
         exprCtrl.update(clampedDt);
-        if (rawHead && avatar.aimAtPhone(coState.phoneGazeW)) {
-          // VRM.update transfers the posed normalized bones to the raw rig. LookAt
-          // reads the raw head matrix, so flush it before evaluating the new target.
-          look.autoUpdate = false;
-          try { updateVrm(clampedDt, kick); } finally { look.autoUpdate = true; }
-          rawHead.updateWorldMatrix(true, false);
-          S.lookTarget.updateMatrixWorld(true);
-          look.update(clampedDt);
-          avatar.convergePhoneEyes(coState.phoneGazeW);
-          look.applier?.expressions?.update();
-        } else {
-          updateVrm(clampedDt, kick);
-        }
+        updateVrm(clampedDt, kick);
         exprCtrl.applyEyeSmile();
-        if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       }
       S.spawns?.frame(clampedDt);
       phaseAt = slowPhase("render.vrm", phaseAt);
@@ -401,7 +372,6 @@
       vp.syncCharBoundsAfterRender(primaryBounds);
       vp.syncLaptopBoundsIfDirty();
       phaseAt = slowPhase("render.bounds", phaseAt);
-      vp.renderDizzyFxOverlay(coState);
       slowPhase("render.fx", phaseAt);
       framesRendered++;
     }
@@ -457,29 +427,16 @@
       S.badge?.setCalibration(pack?.calibration);
 
       if (typeof C.createVrmCoLead === "function") {
-        S.coLead = C.createVrmCoLead({ THREE, scene: S.scene, camera: S.camera, breakoutActuator: S.breakout });
-        if (pack?.calibration) S.coLead.setCalibration?.(pack.calibration);
-        if (clipRt) S.coLead.setSentinelDurations?.(clipRt.getDurations());
-        if (pendingInitialRid) S.coLead.syncInitialSession(pendingInitialRid);
-        if (pendingUpdatePathActive !== null) S.coLead.setUpdatePathActive?.(pendingUpdatePathActive);
-        if (pendingSessionSwitchCb !== null) S.coLead.setSessionSwitchCallback?.(pendingSessionSwitchCb);
+        S.props = C.createVrmCoLead({ THREE, scene: S.scene, camera: S.camera });
+        if (pack?.calibration) S.props.setCalibration?.(pack.calibration);
+        if (pendingInitialRid) S.props.syncInitialSession(pendingInitialRid);
+        if (pendingUpdatePathActive !== null) S.props.setUpdatePathActive?.(pendingUpdatePathActive);
+        if (pendingSessionSwitchCb !== null) S.props.setSessionSwitchCallback?.(pendingSessionSwitchCb);
         if (pendingSessionSwitch) {
-          S.coLead.onSessionSwitch(pendingSessionSwitch.rid, pendingSessionSwitch.meta);
+          S.props.onSessionSwitch(pendingSessionSwitch.rid, pendingSessionSwitch.meta);
           pendingSessionSwitch = null;
         }
-        if (pendingAccent !== null) S.coLead.setLaptopAccent(pendingAccent);
-        if (pendingWorkingDir !== null) S.coLead.setWorkingDirOverride?.(pendingWorkingDir);
-        if (pendingCoLeadBeat !== null) S.coLead.setCoLeadBeat(pendingCoLeadBeat);
-        if (pendingHover !== null) S.coLead.setHover(pendingHover);
-        if (pendingMood !== null) S.coLead.setMood?.(pendingMood);
-        // Replay buffered gesture and phone state in arrival order so neither
-        // overwrites the other: a gesture that arrived before the latest phone
-        // snapshot plays first and the snapshot settles the final posture.
-        const gesture = pendingGesture;
-        pendingGesture = "";
-        if (gesture && pendingGestureOrder < pendingPhoneOrder) S.coLead.triggerGesture(gesture);
-        if (pendingPhoneState !== null) S.coLead.setPhoneState(pendingPhoneState);
-        if (gesture && pendingGestureOrder >= pendingPhoneOrder) S.coLead.triggerGesture(gesture);
+        if (pendingAccent !== null) S.props.setLaptopAccent(pendingAccent);
       }
       if (!S.breakout.hasPending) S.breakout.setManualMode(vp.getManualRenderMode());
       S.breakout.ready();
@@ -525,7 +482,7 @@
       const initialRid = readDocRid();
       if (initialRid) {
         pendingInitialRid = initialRid;
-        S.coLead?.syncInitialSession(initialRid);
+        S.props?.syncInitialSession(initialRid);
       }
       if (typeof MutationObserver === "function" && doc?.documentElement) {
         try {
@@ -636,7 +593,6 @@
         return mount(targetContainer, mountOptions);
       },
       view(pose, gesture, expression, props) {
-        const prevGesture = S.rawGesture;
         S.rawPose = typeof pose === "string" && pose ? pose : "stand";
         S.rawGesture = typeof gesture === "string" && gesture ? gesture : null;
         const resolved = resolveScenario("", { pose, gesture, expression, prop: Array.isArray(props) ? props[0] : null }, pack);
@@ -644,10 +600,6 @@
         S.activeGesture = resolved.gesture;
         S.activeExpression = resolved.expression;
         exprCtrl.setState(S.activeExpression);
-        if (S.rawGesture && S.rawGesture !== prevGesture && Object.hasOwn(BUILTIN_VRM_GESTURES, S.rawGesture)) {
-          if (S.coLead) S.coLead.triggerGesture(S.rawGesture);
-          else bufferGesture(S.rawGesture);
-        }
         viewObj.pose = S.activePose;
         viewObj.gesture = S.activeGesture;
         viewObj.expression = S.activeExpression;
@@ -677,14 +629,14 @@
       },
       setLaptopAccent(hex) {
         pendingAccent = hex;
-        return S.coLead ? S.coLead.setLaptopAccent(hex) : (C.vrmCoLeadMath?.normalizeHexColor(hex) || null);
+        return S.props ? S.props.setLaptopAccent(hex) : (C.vrmCoLeadMath?.normalizeHexColor(hex) || null);
       },
-      setLaptopSeed(seed) { return S.coLead?.setLaptopSeed?.(seed) ?? null; },
+      setLaptopSeed(seed) { return S.props?.setLaptopSeed?.(seed) ?? null; },
       onSessionSwitch(sessionId, meta) {
         const rid = typeof sessionId === "string" ? sessionId.trim() : "";
-        if (!rid) return S.coLead ? S.coLead.getCoLeadState() : null;
+        if (!rid) return S.props ? S.props.getCoLeadState() : null;
         if (vp.getRenderMode() !== "docked" || S.breakout.hasPending) rigApi.abortBreakout("session-switch");
-        if (!S.coLead) {
+        if (!S.props) {
           pendingSessionSwitch = { rid, meta };
           return {
             activeSessionId: rid,
@@ -693,14 +645,14 @@
             dizzyTriggered: false
           };
         }
-        return S.coLead.onSessionSwitch(rid, meta);
+        return S.props.onSessionSwitch(rid, meta);
       },
       getCoLeadState() {
-        return S.coLead ? S.coLead.getCoLeadState() : null;
+        return S.props ? S.props.getCoLeadState() : null;
       },
-      setUpdatePathActive(flag) { pendingUpdatePathActive = flag === true; S.coLead?.setUpdatePathActive?.(pendingUpdatePathActive); },
-      setSessionSwitchCallback(fn) { pendingSessionSwitchCb = typeof fn === "function" ? fn : null; S.coLead?.setSessionSwitchCallback?.(pendingSessionSwitchCb); },
-      commitLaptopSwap(epoch) { return S.coLead?.commitLaptopSwap?.(epoch) ?? false; },
+      setUpdatePathActive(flag) { pendingUpdatePathActive = flag === true; S.props?.setUpdatePathActive?.(pendingUpdatePathActive); },
+      setSessionSwitchCallback(fn) { pendingSessionSwitchCb = typeof fn === "function" ? fn : null; S.props?.setSessionSwitchCallback?.(pendingSessionSwitchCb); },
+      commitLaptopSwap(epoch) { return S.props?.commitLaptopSwap?.(epoch) ?? false; },
       setMixerState(state, breakoutAllowed = true) {
         if (!state) S.breakout.resetBreakoutDedupe();
         S.mixerState = state && typeof state === "object" ? state : null;
@@ -714,41 +666,11 @@
       pop(s) { return S.spawns?.pop(s) ?? null; },
       clearSpawns(r) { S.spawns?.clear(r); },
       setClipMarkCallback(fn) { clipRt?.setMarkCallback?.(fn); },
-      setCoLeadBeat(beat) {
-        pendingCoLeadBeat = beat;
-        return S.coLead ? S.coLead.setCoLeadBeat(beat) : String(beat || "auto");
-      },
-      // QA seam: pin the laptop work side ("left" | "center" | "right"); null resumes the shuffle bag.
-      setWorkingDirOverride(v) {
-        pendingWorkingDir = C.vrmVariants?.normalizeVariant?.(v) ?? null;
-        return S.coLead ? (S.coLead.setWorkingDirOverride?.(v) ?? null) : pendingWorkingDir;
-      },
-      setHover(flag) {
-        pendingHover = flag;
-        S.coLead?.setHover(flag);
-      },
-      triggerGesture(name) {
-        if (!name) return false;
-        S.clipTriggerSeq++;
-        if (S.coLead) return S.coLead.triggerGesture(name);
-        bufferGesture(String(name));
-        return true;
-      },
-      setPhoneState(snap) {
-        pendingPhoneState = snap || null;
-        pendingPhoneOrder = ++pendingOrder;
-        if (snap?.mood && typeof snap.mood === "object") pendingMood = snap.mood;
-        if (!S.coLead && /^phone_/.test(pendingGesture)) {
-          // A newer phone snapshot is authoritative over a buffered phone
-          // gesture (a stale pickup must not replay over a putdown).
-          pendingGesture = "";
-        }
-        return S.coLead ? S.coLead.setPhoneState(snap) : null;
-      },
       setMood(mood) {
-        pendingMood = mood || null;
-        return S.coLead ? S.coLead.setMood?.(mood) : (C.vrmMotion?.normalizeMood?.(mood) || null);
+        pendingMood = C.vrmMotion.normalizeMood(mood);
+        return pendingMood;
       },
+      getBreakoutState: () => S.breakout.getState(),
       triggerBreakout: (mode, spec) => S.breakout.trigger(mode, spec),
       abortBreakout: reason => S.breakout.abort(reason),
       resetBreakoutDedupe: () => S.breakout.resetBreakoutDedupe(),
@@ -766,7 +688,7 @@
       pause() { S.paused = true; setScrollBounce(0); S.spawns?.clear("hide"); },
       resume() { S.paused = false; },
       isContextLost() { return S.contextLost; },
-      isClipOneShotActive() { return !!(clipRt?.isOneShotActive?.() || avatar.isVrmaOneShotActive() || S.spawns?.animating?.()); },
+      isClipOneShotActive() { return !!(clipRt?.isOneShotActive?.() || avatar.isVrmaOneShotActive()); },
       setSpeechMouthDriver: speech.setSpeechMouthDriver,
       getSpeechMouthDriver: speech.getSpeechMouthDriver,
       startSpeech: speech.startSpeech,
@@ -809,14 +731,14 @@
           laptopBounds: vp.getLaptopBounds(),
           renderMetrics: rigApi.getRenderMetrics(),
           breakout: S.breakout.getState(),
-          coLead: S.coLead ? S.coLead.debugState() : null,
+          coLead: S.props ? S.props.debugState() : null,
           deskArmLock: av.deskArmLock,
           studio: S.studio ? S.studio.getState() : null,
           badge: S.badge ? S.badge.getDiagnostics() : null,
           fingerBoneCount: av.fingerBoneCount,
           headroomCalibPending: av.headroomCalibPending,
           materialStats: av.materialStats,
-          slotPoints: S.runtime && S.vrm ? C.vrmStudio.measureSlotPoints(S.runtime.THREE, S.camera, S.vrm, S.coLead?.getPropObjects?.()) : null,
+          slotPoints: S.runtime && S.vrm ? C.vrmStudio.measureSlotPoints(S.runtime.THREE, S.camera, S.vrm, S.props?.getPropObjects?.()) : null,
           contextLost: S.contextLost,
           paused: S.paused,
           disposed: S.disposed,
@@ -864,11 +786,7 @@
     setLaptopSeed(seed) { return activeVrmRig?.setLaptopSeed?.(seed) ?? null; },
     onSessionSwitch(sessionId, meta) { return activeVrmRig?.onSessionSwitch?.(sessionId, meta) ?? null; },
     getCoLeadState() { return activeVrmRig?.getCoLeadState?.() ?? null; },
-    setCoLeadBeat(beat) { return activeVrmRig?.setCoLeadBeat?.(beat) ?? null; },
-    setWorkingDirOverride(v) { return activeVrmRig?.setWorkingDirOverride?.(v) ?? null; },
-    setVrmHover(flag) { activeVrmRig?.setHover?.(flag); },
-    triggerGesture(name) { return activeVrmRig?.triggerGesture?.(name) ?? false; },
-    setPhoneState(snap) { return activeVrmRig?.setPhoneState?.(snap) ?? null; },
+    triggerGesture() { return false; },
     setSpeechMouthDriver(driver) { return activeVrmRig?.setSpeechMouthDriver?.(driver) ?? null; },
     getSpeechMouthDriver() { return activeVrmRig?.getSpeechMouthDriver?.() ?? null; },
     startSpeech(text, speechOpts) { return activeVrmRig?.startSpeech?.(text, speechOpts) ?? false; },

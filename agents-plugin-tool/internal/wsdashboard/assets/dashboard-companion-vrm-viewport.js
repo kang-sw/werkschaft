@@ -109,7 +109,6 @@
       markLaptopBoundsDirty,
       resetVrmBounds,
       syncFxCanvasSize,
-      renderDizzyFxOverlay,
       updateCharacterBounds,
       syncCharBoundsAfterRender,
       updateLaptopBounds,
@@ -236,7 +235,7 @@
       if (renderMode === "roam") {
         const roots = [];
         if (S.vrm?.scene) roots.push(S.vrm.scene);
-        const props = S.coLead?.getPropObjects?.();
+        const props = S.props?.getPropObjects?.();
         if (Array.isArray(props)) for (const p of props) if (p && p.visible !== false) roots.push(p);
         const union = projectRootsToViewportRect(roots, bounds, S.camera, S.projMeshBox, S.projCornerVec, applyAsymmetricProjection, ROAM_AABB_PADDING);
         const fallback = {
@@ -624,9 +623,9 @@
         if (S.vrm && Math.abs(nextAspect - prevAspect) > 0.01) {
           if (resizing()) framingPending = true;
           else S.avatar.autoFrameBust(S.vrm);
-        } else if (S.vrm && S.coLead) {
+        } else if (S.vrm && S.props) {
           applyCanonicalSlotProjection();
-          S.coLead.layoutProp(S.avatar.getCameraFraming(), S.camera);
+          S.props.layoutProp(S.avatar.getCameraFraming(), S.camera);
         }
         invalidateBounds();
       }
@@ -710,7 +709,7 @@
       applyViewportResize();
       const nextAspect = width / Math.max(1, height);
       if (S.vrm && Math.abs(nextAspect - prevAspect) > 0.01) S.avatar.autoFrameBust(S.vrm);
-      else if (S.vrm && S.coLead) S.coLead.layoutProp(S.avatar.getCameraFraming(), S.camera);
+      else if (S.vrm && S.props) S.props.layoutProp(S.avatar.getCameraFraming(), S.camera);
       invalidateBounds();
     }
 
@@ -736,7 +735,6 @@
       resetOnRendererDispose,
       resetScissorState,
       initMountViewport,
-      renderDizzyFxOverlay,
       updateCharacterBounds,
       syncCharBoundsAfterRender,
       updateLaptopBounds,

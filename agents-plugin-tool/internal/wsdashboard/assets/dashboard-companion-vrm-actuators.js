@@ -24,7 +24,7 @@
     };
   }
 
-  // One physical controller per rig, shared with the remaining legacy triggers.
+  // One physical controller per rig for declared and manual viewport breakouts.
   function createBreakoutActuator(opts = {}) {
     const controller = C.vrmMotion.createBreakoutController(opts);
     const rig = opts.state;

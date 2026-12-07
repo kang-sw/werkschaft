@@ -87,8 +87,8 @@
       return true;
     }
     return {
-      apply(coLead, sink, weight, allowArm) {
-        if (!coLead?.readKeyboardWorld(key)) return;
+      apply(props, sink, weight, allowArm) {
+        if (!props?.readKeyboardWorld(key)) return;
         for (const [name, arm] of arms) {
           if (!allowArm || allowArm(name)) reachToPlane(arm, key.y, sink, weight);
         }

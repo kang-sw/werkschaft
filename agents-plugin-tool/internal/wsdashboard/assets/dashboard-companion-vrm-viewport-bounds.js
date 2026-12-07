@@ -53,104 +53,6 @@
       }
     }
 
-    function renderDizzyFxOverlay(coState) {
-      if (!S.fxCanvas || !S.fxCtx || !C.vrmDizzyFx) return;
-      const ctx = getContext();
-      const { width, height, dpr, overlayMode, viewport, activeScissorRect } = ctx;
-      const dizzyAlpha = coState && Number.isFinite(coState.dizzyFxAlpha) ? coState.dizzyFxAlpha : 0;
-      const actionAlpha = coState && Number.isFinite(coState.actionFxAlpha) ? coState.actionFxAlpha : 0;
-      const actionKind = coState && typeof coState.actionFxKind === "string" ? coState.actionFxKind : "";
-      const hasDizzy = dizzyAlpha > 0.002;
-      const hasAction = actionAlpha > 0.002 && !!actionKind && typeof C.vrmDizzyFx.drawActionFx === "function";
-      if (!hasDizzy && !hasAction) {
-        if (!S.fxCanvas.hidden) {
-          S.fxCtx.setTransform?.(1, 0, 0, 1, 0, 0);
-          S.fxCtx.clearRect?.(0, 0, S.fxCanvas.width || width, S.fxCanvas.height || height);
-          S.fxCanvas.hidden = true;
-          if (overlayMode) {
-            S.fxCanvas.width = 0;
-            S.fxCanvas.height = 0;
-          }
-        }
-        return;
-      }
-      syncFxCanvasSize();
-      if (S.fxCanvas.hidden) S.fxCanvas.hidden = false;
-
-      const clampedDpr = clampDpr(overlayMode ? viewport.dpr : dpr);
-      const R = activeScissorRect || { left: 0, top: 0, width: Math.max(64, Math.round(width)), height: Math.max(64, Math.round(height)) };
-      const fullW = Math.max(64, Math.round(overlayMode ? viewport.width : width));
-      const fullH = Math.max(64, Math.round(overlayMode ? viewport.height : height));
-      const w = Math.max(64, Math.round(R.width));
-      const h = Math.max(64, Math.round(R.height));
-      let headX = w * 0.5;
-      let headY = h * 0.42;
-      let headRadius = Math.min(w, h) * 0.19;
-      let crownY = headY - headRadius * 1.28;
-
-      if (S.vrm && S.camera && S.projHeadVec && typeof S.projHeadVec.project === "function") {
-        const cameraFraming = S.avatar.getCameraFraming();
-        const headNode = S.vrm.humanoid?.getNormalizedBoneNode("head");
-        const bustSpan = Math.max(0.04, cameraFraming.bustSpan || 0.27);
-        S.projHeadVec.set(cameraFraming.centerX || 0, cameraFraming.headY || 1.45, cameraFraming.headZ || 0);
-        if (headNode) headNode.getWorldPosition(S.headPosVec ? (S.headPosVec.copy(S.projHeadVec), S.projHeadVec) : S.projHeadVec);
-        S.projHeadVec.y += bustSpan * 0.24;
-        const worldY = S.projHeadVec.y;
-        const worldX = S.projHeadVec.x;
-        const worldZ = S.projHeadVec.z;
-        S.projHeadVec.project(S.camera);
-        if (Number.isFinite(S.projHeadVec.x) && Number.isFinite(S.projHeadVec.y)) {
-          headX = (S.projHeadVec.x * 0.5 + 0.5) * w;
-          headY = (-S.projHeadVec.y * 0.5 + 0.5) * h;
-        }
-        S.projHeadVec.set(worldX, worldY + bustSpan * 0.42, worldZ).project(S.camera);
-        if (Number.isFinite(S.projHeadVec.y)) {
-          const topPx = (-S.projHeadVec.y * 0.5 + 0.5) * h;
-          const est = Math.abs(headY - topPx);
-          if (Number.isFinite(est) && est > 12) headRadius = est;
-        }
-        const crownWorldY = Math.max(worldY + bustSpan * 0.58, (cameraFraming.topY || 0) - (cameraFraming.avatarSinkY || 0) - bustSpan * 0.08);
-        S.projHeadVec.set(worldX, crownWorldY, worldZ).project(S.camera);
-        if (Number.isFinite(S.projHeadVec.y)) {
-          crownY = (-S.projHeadVec.y * 0.5 + 0.5) * h;
-        }
-      }
-
-      S.fxCtx.setTransform?.(clampedDpr, 0, 0, clampedDpr, 0, 0);
-      S.fxCtx.clearRect?.(0, 0, fullW, fullH);
-      S.fxCtx.save?.();
-      if (overlayMode && (R.left || R.top)) {
-        S.fxCtx.translate?.(R.left, R.top);
-      }
-      if (hasDizzy) {
-        C.vrmDizzyFx.drawDizzyFx(S.fxCtx, {
-          width: w,
-          height: h,
-          headX,
-          headY,
-          headRadius,
-          crownY,
-          alpha: dizzyAlpha,
-          time: Number.isFinite(coState.dizzyTime) ? coState.dizzyTime : S.elapsed,
-          skipClear: overlayMode
-        });
-      }
-      if (hasAction) {
-        C.vrmDizzyFx.drawActionFx(S.fxCtx, {
-          width: w,
-          height: h,
-          headX,
-          headY,
-          headRadius,
-          crownY,
-          kind: actionKind,
-          alpha: actionAlpha,
-          time: S.elapsed
-        });
-      }
-      S.fxCtx.restore?.();
-    }
-
     // Project posed vrm.scene character meshes ONLY (laptopGroup and phoneGroup live
     // directly under scene, never vrm.scene) into active viewport rect R.
     function updateCharacterBounds(nowMs) {
@@ -259,11 +161,11 @@
       laptopBoundsDirty = false;
       const prev = cachedLaptopBounds;
       let next = null;
-      if (!S.disposed && S.camera && S.coLead?.projectLaptopBounds) {
+      if (!S.disposed && S.camera && S.props?.projectLaptopBounds) {
         const { width, height, overlayMode, anchorRect, activeScissorRect } = getContext();
         const R = activeScissorRect || { left: 0, top: 0, width: Math.max(64, Math.round(width)), height: Math.max(64, Math.round(height)) };
         if (overlayMode) applyAsymmetricProjection(R);
-        next = S.coLead.projectLaptopBounds(S.camera, R, anchorRect, overlayMode, S.projMeshBox, S.projCornerVec);
+        next = S.props.projectLaptopBounds(S.camera, R, anchorRect, overlayMode, S.projMeshBox, S.projCornerVec);
       }
       cachedLaptopBounds = next;
       const changed = (!!prev !== !!next) || (prev && next && (prev.x !== next.x || prev.y !== next.y || prev.width !== next.width || prev.height !== next.height || prev.viewportX !== next.viewportX || prev.viewportY !== next.viewportY));
@@ -272,7 +174,7 @@
     }
 
     function syncLaptopBoundsIfDirty() {
-      const lapObj = S.coLead?.getLaptopObject?.();
+      const lapObj = S.props?.getLaptopObject?.();
       const lapVis = !!(lapObj && lapObj.visible !== false);
       if (lapVis !== lastLaptopVisible) { lastLaptopVisible = lapVis; laptopBoundsDirty = true; }
       if (lapVis && lapObj?.position) {
@@ -355,7 +257,6 @@
       markLaptopBoundsDirty,
       resetVrmBounds,
       syncFxCanvasSize,
-      renderDizzyFxOverlay,
       updateCharacterBounds,
       syncCharBoundsAfterRender,
       updateLaptopBounds,

@@ -208,8 +208,6 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-spawn-atlas.js",
 	"dashboard-companion-vrm-spawn.js",
 	"dashboard-companion-vrm-phone-tap.js",
-	"dashboard-companion-vrm-colead-state.js",
-	"dashboard-companion-vrm-colead-frame.js",
 	"dashboard-companion-vrm-colead.js",
 	"dashboard-companion-vrm-speech.js",
 	"dashboard-companion-vrm-expr.js",

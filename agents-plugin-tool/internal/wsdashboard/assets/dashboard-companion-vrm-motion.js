@@ -318,9 +318,6 @@
   }
 
   function createBreakoutController(opts = {}) {
-    const idleRoamInterval = Number.isFinite(opts.idleRoamInterval) && opts.idleRoamInterval > 5
-      ? opts.idleRoamInterval : 75;
-
     let mode = "docked"; // 'docked' | 'bleed' | 'roam'
     let reason = "";
     let manualOverride = false;
@@ -328,8 +325,6 @@
     let elapsed = 0;
     let duration = 0;
     let targetSpec = parseBreakoutTarget("");
-    let idleAcc = 0;
-    let idleRoamCooldown = idleRoamInterval;
     let abortCount = 0;
     let lastAbortReason = "";
     let stridePhase = 0;
@@ -374,7 +369,6 @@
       phase = "hold";
       elapsed = 0;
       duration = 0;
-      idleAcc = 0;
       if (norm === "bleed") {
         pad.top = 40;
         pad.right = 44;
@@ -392,7 +386,6 @@
       duration = clamp(Number.isFinite(spec.duration) ? spec.duration : 2.6, 0.9, 12.0);
       elapsed = 0;
       phase = "expand";
-      idleAcc = 0;
       return true;
     }
 
@@ -404,7 +397,6 @@
       duration = clamp(Number.isFinite(spec.duration) ? spec.duration : 4.6, 1.8, 12.0);
       elapsed = 0;
       phase = "expand";
-      idleAcc = 0;
       return true;
     }
 
@@ -438,7 +430,6 @@
       phase = "idle";
       elapsed = 0;
       duration = 0;
-      idleAcc = 0;
       stridePhase = 0;
       pad.top = 0;
       pad.right = 0;
@@ -465,19 +456,6 @@
       // stage clamps per-frame dt (50 ms), so a slow renderer would otherwise
       // stretch a 1.8 s roam far past its nominal duration.
       const clockDt = Number.isFinite(ctx.clockDt) && ctx.clockDt > safeDt ? Math.min(ctx.clockDt, 0.5) : safeDt;
-      const allowIdleRoam = !!ctx.allowIdleRoam && !manualOverride && mode === "docked";
-
-      if (allowIdleRoam) {
-        idleAcc += safeDt;
-        if (idleAcc >= idleRoamCooldown) {
-          idleAcc = 0;
-          idleRoamCooldown = idleRoamInterval * (0.9 + hashUnit(abortCount + 11) * 0.4);
-          triggerRoam({ reason: "idle-prop-fetch", target: "prop-fetch", duration: 4.8 });
-        }
-      } else if (mode === "docked") {
-        idleAcc = 0;
-      }
-
       zeroPoseDelta();
       goalOffset.dx = 0;
       goalOffset.dy = 0;

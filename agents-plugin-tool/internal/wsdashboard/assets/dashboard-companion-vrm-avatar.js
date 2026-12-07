@@ -144,7 +144,7 @@
     const boneRotations = new Map();
     let clipFollowQ, clipFollowEuler;
     let phoneGaze = null;
-    let keyboardReach = null, avatarSinkY = 0, deskArmLock = null;
+    let avatarSinkY = 0, deskArmLock = null;
     let bustAnchors = null;
     let materialStats = null;
     let cameraFraming = {
@@ -157,7 +157,6 @@
     function disposeVrmState() {
       bustAnchors = null;
       materialStats = null;
-      keyboardReach = null;
       deskArmLock = null;
       setBustSink(0);
       phoneGaze = null;
@@ -186,7 +185,7 @@
     }
 
     function applyImmediateStandPose(loadedVrm, vrm0Flag) {
-      const targets = (S.coLead && C.vrmStudio?.typingFramingTargets?.()) || computeStandTargets(0, 0, 0);
+      const targets = (S.props && C.vrmStudio?.typingFramingTargets?.()) || computeStandTargets(0, 0, 0);
       for (const boneName of POSE_BONES) {
         const node = loadedVrm.humanoid?.getNormalizedBoneNode(boneName);
         if (!node) continue;
@@ -218,8 +217,8 @@
         silhouetteTopY: bustAnchors.topY, avatarSinkY: 0
       };
       cameraFraming.qa = C.vrmStudio.measureFraming(THREE, S.camera, cameraFraming);
-      S.coLead?.layoutProp(cameraFraming, S.camera);
-      S.studio?.attachPropEnvironment(S.coLead?.getPropObjects?.());
+      S.props?.layoutProp(cameraFraming, S.camera);
+      S.studio?.attachPropEnvironment(S.props?.getPropObjects?.());
       S.vp.markLaptopBoundsDirty();
       calibFrames = 6;
       calibPasses = 0;
@@ -260,7 +259,7 @@
       if (!C.vrmStudio.calibrateBustHeadroom(fr, S.camera, probe, calibPasses)) return;
       calibPasses++;
       calibFrames = 2;
-      S.coLead?.layoutProp(fr, S.camera);
+      S.props?.layoutProp(fr, S.camera);
       S.vp.markLaptopBoundsDirty();
     }
 
@@ -272,9 +271,9 @@
         if (calibFrames === 0 && cameraFraming.keyboardCrop) {
           setBustSink(C.vrmCoLeadProps.solveBustSink(cameraFraming));
           if (avatarSinkY > 0) {
-            S.coLead?.layoutProp(cameraFraming, S.camera);
+            S.props?.layoutProp(cameraFraming, S.camera);
             if (S.badge?.fitDockedClearance) {
-              S.badge.fitDockedClearance(S.camera, S.coLead?.getCoLeadState().laptopTopViewportPct);
+              S.badge.fitDockedClearance(S.camera, S.props?.getCoLeadState().laptopTopViewportPct);
             }
           }
         }
@@ -333,7 +332,6 @@
       // Lower the arms and update the skinned mesh before measuring the slot.
       applyImmediateStandPose(loaded, isVrm0);
       bustAnchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, S.renderer);
-      if (S.coLead && C.vrmCoLeadProps && typeof THREE.Quaternion === "function") keyboardReach = C.vrmDeskMotion?.createKeyboardReach(THREE, loaded.humanoid);
       if (C.vrmIk) armChains = { left: C.vrmIk.measureArmChain(loaded, "left", THREE), right: C.vrmIk.measureArmChain(loaded, "right", THREE) };
       autoFrameBust(loaded);
       // One-time head crown anchor for the above-head pill/quip (O(1) per frame).
@@ -549,19 +547,18 @@
       S.clipBase = null;
       eyesStepped = false;
 
-      if (S.coLead) {
+      if (S.props) {
         const domRid = deps.readDocRid();
         if (domRid) {
-          const curRid = S.coLead.getCoLeadState().activeSessionId;
-          if (!curRid) S.coLead.syncInitialSession(domRid);
-          else if (domRid !== curRid) S.coLead.onSessionSwitch(domRid, { source: "shell-rid" });
+          const curRid = S.props.getCoLeadState().activeSessionId;
+          if (!curRid) S.props.syncInitialSession(domRid);
+          else if (domRid !== curRid) S.props.onSessionSwitch(domRid, { source: "shell-rid" });
         }
       }
 
       const gx = C.clamp(Number.isFinite(currentGaze?.x) ? currentGaze.x : S.gaze.x, -1, 1);
       const gy = C.clamp(Number.isFinite(currentGaze?.y) ? currentGaze.y : S.gaze.y, -1, 1);
 
-      let coState = null;
       let clipEyeOverride = null;
 
       const directedBeat = extra?.playing?.entry?.priority === 62 ? extra.playing.beat : null;
@@ -571,22 +568,14 @@
       const scriptOwnsGaze = !!(S.mixerState && S.mixerState.gaze && directedBeat?.gaze === undefined);
       S.scriptOwnsGaze = scriptOwnsGaze;
 
-      if (S.coLead) {
-        const domHover = !!(S.container?.closest?.(".ws-companion")?.dataset?.hover === "1");
-        coState = S.coLead.step({
-          dt, elapsed: S.elapsed, expression: S.activeExpression, rawPose: S.rawPose, rawGesture: S.rawGesture,
-          scenarioId: extra?.playing?.entry?.id || "", beat: extra?.beat || null,
-          gazeX: gx, gazeY: gy, hover: domHover, modalDim: !!extra?.modalDim,
-          sessionInactive: extra?.sessionInactive === true, urgent: !!extra?.urgent, speaking: !!extra?.speaking, scriptOwnsBase
-        });
-      }
-      if (!S.coLead) S.breakout.step(dt);
-      activeSentinelKey = scriptOwnsBase ? "" : (coState?.activeSentinel || "");
+      S.props?.step({ dt });
+      S.breakout.step(dt);
+      activeSentinelKey = scriptOwnsBase ? "" : "idle";
       const allowLegacyVrma = !scriptOwnsBase;
       const hasAnimation = key => key && Object.hasOwn(S.pack?.animations || {}, key);
       const poseAnimation = allowLegacyVrma && hasAnimation(S.activePose) ? S.activePose : "";
       const gestureAnimation = allowLegacyVrma && hasAnimation(S.activeGesture) ? S.activeGesture : "";
-      const clipSync = S.clipRt?.sync(S.activeGesture, activeSentinelKey, durs => S.coLead?.setSentinelDurations?.(durs),
+      const clipSync = S.clipRt?.sync(S.activeGesture, activeSentinelKey, undefined,
         S.clipTriggerSeq, !!(poseAnimation || gestureAnimation), directedBeat ? { directedBeat } : undefined);
       const legacyVrmaKey = clipSync?.vrmaEntry || clipSync?.clipEntry ? "" :
         gestureAnimation || poseAnimation;
@@ -601,15 +590,12 @@
         syncBoneCacheFromRig();
         S.breakout.applyPose(S.vrm, isVrm0);
       } else {
-        let targets;
-        if (coState) {
-          targets = coState.boneTargets;
-        } else {
-          const headFollowAlpha = 1 - Math.exp(-5.2 * dt);
-          smoothedHead.yaw += (gx * 12 * DEG - smoothedHead.yaw) * headFollowAlpha;
-          smoothedHead.pitch += (gy * 8 * DEG - smoothedHead.pitch) * headFollowAlpha;
-          targets = computeStandTargets(S.elapsed, smoothedHead.yaw, smoothedHead.pitch);
-        }
+        const headFollowAlpha = 1 - Math.exp(-5.2 * dt);
+        smoothedHead.yaw += (gx * 12 * DEG - smoothedHead.yaw) * headFollowAlpha;
+        smoothedHead.pitch += (gy * 8 * DEG - smoothedHead.pitch) * headFollowAlpha;
+        const targets = C.vrmCoLeadPose.computeCoLeadTargets({
+          elapsed: S.elapsed, headYaw: smoothedHead.yaw, headPitch: smoothedHead.pitch
+        });
         const steppedClip = S.clipRt ? S.clipRt.step(dt) : null;
         if (steppedClip && C.vrmClip?.applySampleToTargets) {
           const headNode = S.vrm.humanoid?.getNormalizedBoneNode("head");
@@ -617,7 +603,7 @@
           if (headNode) headNode.getWorldPosition(hp); else hp.set(0, cameraFraming.headY, 0);
           const applied = C.vrmClip.applySampleToTargets(steppedClip.sample, targets, steppedClip.weight, {
             vrm: S.vrm, THREE, camera: S.camera, chains: armChains, headPos: [hp.x, hp.y, hp.z],
-            getPropAnchorWorld: (pid, anc) => S.coLead?.getPropAnchorWorld?.(THREE, pid, anc)
+            getPropAnchorWorld: (pid, anc) => S.props?.getPropAnchorWorld?.(THREE, pid, anc)
           });
           S.exprCtrl.setClipTargets(applied?.expressionTargets || null);
           if (applied && (applied.eyeYaw !== null || applied.eyePitch !== null)) clipEyeOverride = applied;
@@ -628,12 +614,6 @@
         const afterPose = (pose, deskIK) => {
           poseOwnership ||= S.clipRt?.mixerEngine?.()?.createPoseOwnership?.(setBoneEuler);
           poseOwnership?.update(pose);
-          const leftOwned = poseOwnership?.left || false, rightOwned = poseOwnership?.right || false;
-          const deskAvailable = !steppedClip && !pose?.full && !(leftOwned && rightOwned);
-          const allowArm = poseOwnership?.allowArm;
-          if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && deskAvailable) {
-            keyboardReach?.apply(S.coLead, avatarSinkY, coState.keyboardW, allowArm);
-          }
           // The clip pose and IK are complete. Lean once, then compensate desk IK.
           const breakout = S.breakout;
           const lockArms = breakout.deskLockArms(pose, deskIK, poseOwnership);
@@ -647,8 +627,6 @@
           }
           breakout.applyPose(S.vrm, isVrm0);
           if (deskLockW > 0.002) deskArmLock?.apply(deskLockW, breakout.allowLockArm);
-          // Phone-typing right arm: world-space quaternion IK over the FK pose.
-          if (!rightOwned) S.coLead?.applyArmIK?.(S.vrm, THREE, dt);
 
           const gestureHandler = S.activeGesture ? vrmGestures.get(S.activeGesture) : null;
           if (gestureHandler) {
@@ -679,9 +657,8 @@
         }
       }
 
-      targetEyeYaw = clipEyeOverride?.eyeYaw ?? (coState && !scriptOwnsGaze ? coState.eyeYaw : gx * 26 * DEG);
-      targetEyePitch = clipEyeOverride?.eyePitch ?? (coState && !scriptOwnsGaze ? coState.eyePitch : -gy * 16 * DEG);
-      return coState;
+      targetEyeYaw = clipEyeOverride?.eyeYaw ?? gx * 26 * DEG;
+      targetEyePitch = clipEyeOverride?.eyePitch ?? -gy * 16 * DEG;
     }
 
     function stepEyeReflexes(dt) {
@@ -703,10 +680,9 @@
         headPos.z + Math.cos(look.yaw) * Math.cos(look.pitch) * dist);
     }
 
-    function aimAtPhone(weight) {
-      if (!S.vrm.lookAt || !S.lookTarget || !C.vrmPhoneTap?.createPhoneGaze) return false;
+    function convergePhoneEyes(weight) {
       phoneGaze ||= C.vrmPhoneTap.createPhoneGaze(S.runtime.THREE);
-      return phoneGaze.apply(S.vrm, S.coLead.getPhoneScreenWorld, S.lookTarget, weight, S.elapsed);
+      return phoneGaze.convergeEyes(S.vrm, S.lookTarget, weight);
     }
 
     return {
@@ -723,8 +699,8 @@
       syncBoneCacheFromRig,
       setBoneEuler,
       followPose, setVrm0: flag => { isVrm0 = !!flag; },
-      updatePoseAndLook, stepEyeReflexes, applyEyeTarget, aimAtPhone,
-      convergePhoneEyes: weight => phoneGaze?.convergeEyes(S.vrm, S.lookTarget, weight),
+      updatePoseAndLook, stepEyeReflexes, applyEyeTarget,
+      convergePhoneEyes,
       getCameraFraming: () => cameraFraming,
       getBaseTransform: () => baseTransform,
       getDebugFields: () => ({
