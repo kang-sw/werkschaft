@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsalarm"
 	"github.com/kang-sw/devenv/internal/wsalerthistory"
@@ -35,6 +36,20 @@ func (h *alertHistoryHub) bump() {
 		close(h.wake)
 	}
 	h.wake = make(chan struct{})
+}
+
+const pendingAlertDismissalLimit = 64
+
+type pendingAlertDismissal struct {
+	id string
+	at string
+}
+
+// Only a dismissal that removed a real banner can precede its history row.
+// Keep the set bounded when an accepted banner never reaches history.
+type pendingAlertDismissals struct {
+	mu      sync.Mutex
+	entries []pendingAlertDismissal
 }
 
 func (d *Daemon) SetAlertHistory(h *wsalerthistory.Store) {
@@ -78,7 +93,22 @@ func (d *Daemon) recordDispatchedAlert(alert UserAlert, result AlertDispatchResu
 	if result.AlarmDisarmed {
 		entry.Kind, entry.AlarmID, entry.Condition = wsalerthistory.KindAlarmFired, alert.AlarmID, condition
 	}
+	// Serialize the missing-row dismissal check with insertion, without
+	// holding this lock while the router waits on external delivery channels.
+	d.alertDismissals.mu.Lock()
+	defer d.alertDismissals.mu.Unlock()
+	pending := -1
+	for i, dismissed := range d.alertDismissals.entries {
+		if dismissed.id == result.AlertID {
+			entry.ReadAt, entry.DismissedAt = dismissed.at, dismissed.at
+			pending = i
+			break
+		}
+	}
 	_, _, err := h.Record(entry)
+	if err == nil && pending >= 0 {
+		d.alertDismissals.entries = append(d.alertDismissals.entries[:pending], d.alertDismissals.entries[pending+1:]...)
+	}
 	d.logAlertHistoryError(err)
 }
 
@@ -203,13 +233,12 @@ func (d *Daemon) handleAlertRead(w http.ResponseWriter, r *http.Request) {
 		alarmError(w, 400, "malformed request")
 		return
 	}
-	snapshot := h.Snapshot()
 	ids := make(map[string]bool)
 	changed := 0
 	var err error
 	if len(req.ID) != 0 {
 		ids[id] = true
-		for _, e := range snapshot.Entries {
+		for _, e := range h.Snapshot().Entries {
 			if e.AlertID == id && e.ReadAt == "" {
 				changed = 1
 			}
@@ -221,12 +250,14 @@ func (d *Daemon) handleAlertRead(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		for _, e := range snapshot.Entries {
-			ids[e.AlertID] = true
-		}
-		var changedIDs []string
-		changedIDs, err = h.MarkAllRead()
+		// The store selects under its writer lock; banner dismissal must use
+		// that same selection, including entries that were already read.
+		var selectedIDs, changedIDs []string
+		selectedIDs, changedIDs, err = h.MarkAllRead()
 		changed = len(changedIDs)
+		for _, id := range selectedIDs {
+			ids[id] = true
+		}
 	}
 	if err != nil {
 		d.logAlertHistoryError(err)
@@ -243,11 +274,28 @@ func (d *Daemon) handleAlertRead(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "changed": changed, "rev": rev})
 }
 
-func (d *Daemon) dismissAlertHistory(id string) {
-	if h := d.alertHistory.Load(); h != nil {
-		_, err := h.Dismiss(id)
-		d.logAlertHistoryError(err)
+func (d *Daemon) dismissAlertHistory(id string, removed bool) {
+	h := d.alertHistory.Load()
+	if h == nil {
+		return
 	}
+	d.alertDismissals.mu.Lock()
+	defer d.alertDismissals.mu.Unlock()
+	found, err := h.Dismiss(id)
+	d.logAlertHistoryError(err)
+	if err != nil || found || !removed {
+		return
+	}
+	for _, pending := range d.alertDismissals.entries {
+		if pending.id == id {
+			return
+		}
+	}
+	if len(d.alertDismissals.entries) == pendingAlertDismissalLimit {
+		copy(d.alertDismissals.entries, d.alertDismissals.entries[1:])
+		d.alertDismissals.entries = d.alertDismissals.entries[:pendingAlertDismissalLimit-1]
+	}
+	d.alertDismissals.entries = append(d.alertDismissals.entries, pendingAlertDismissal{id, time.Now().UTC().Format(time.RFC3339Nano)})
 }
 
 // Subscribe before sending the connect frame; the returned wake detects a

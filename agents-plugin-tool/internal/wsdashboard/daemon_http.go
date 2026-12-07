@@ -174,8 +174,8 @@ func (d *Daemon) handleUserAlertDismiss(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "non-empty alert ID required", http.StatusBadRequest)
 		return
 	}
-	d.LocalAlertSink().Dismiss(id)
-	d.dismissAlertHistory(id)
+	removed := d.LocalAlertSink().Dismiss(id)
+	d.dismissAlertHistory(id, removed)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "alert_id": id})
 }
 

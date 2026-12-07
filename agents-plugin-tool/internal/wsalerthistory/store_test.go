@@ -91,9 +91,9 @@ func TestMutationsAndNoOps(t *testing.T) {
 	if found, err := s.Dismiss("b"); !found || err != nil {
 		t.Fatal(found, err)
 	}
-	ids, err := s.MarkAllRead()
-	if err != nil || !reflect.DeepEqual(ids, []string{"c"}) {
-		t.Fatal(ids, err)
+	selected, ids, err := s.MarkAllRead()
+	if err != nil || !reflect.DeepEqual(selected, []string{"a", "b", "c"}) || !reflect.DeepEqual(ids, []string{"c"}) {
+		t.Fatal(selected, ids, err)
 	}
 	ops, notifications := s.Ops(), calls
 	for i := 0; i < 10; i++ {
@@ -240,7 +240,7 @@ func TestNewerAndClosed(t *testing.T) {
 	if !errors.Is(err, ErrStoreClosed) {
 		t.Fatal(err)
 	}
-	_, err = s.MarkAllRead()
+	_, _, err = s.MarkAllRead()
 	if !errors.Is(err, ErrStoreClosed) {
 		t.Fatal(err)
 	}
@@ -283,4 +283,49 @@ func TestConcurrentSnapshots(t *testing.T) {
 	s.mu.Lock()
 	_ = s.Snapshot()
 	s.mu.Unlock()
+}
+
+func TestMarkAllReadSelectionAtMutation(t *testing.T) {
+	now := epoch
+	var s *Store
+	addAfterCommit := false
+	s = openTest(t, filepath.Join(t.TempDir(), StoreName), WithClock(func() time.Time { return now }), WithOnChange(func() {
+		if addAfterCommit {
+			addAfterCommit = false
+			// finish releases the writer lock before notification. Insert an
+			// arrival here, after selection but before MarkAllRead returns.
+			recordTest(t, s, Entry{AlertID: "after", Kind: KindCallUser, ReplyID: "r"})
+		}
+	}))
+	recordTest(t, s, Entry{AlertID: "expired", Kind: KindCallUser, ReplyID: "r"})
+	now = epoch.Add(24 * time.Hour)
+	recordTest(t, s, Entry{AlertID: "already", Kind: KindCallUser, ReplyID: "r", ReadAt: now.Format(time.RFC3339Nano)})
+	recordTest(t, s, Entry{AlertID: "unread", Kind: KindCallUser, ReplyID: "r"})
+	// A snapshot predating an arrival must not determine mutation selection.
+	before := s.Snapshot()
+	recordTest(t, s, Entry{AlertID: "arrived", Kind: KindCallUser, ReplyID: "r"})
+	now = epoch.Add(Retention + time.Nanosecond)
+	addAfterCommit = true
+	selected, changed, err := s.MarkAllRead()
+	if err != nil || !reflect.DeepEqual(selected, []string{"already", "unread", "arrived"}) || !reflect.DeepEqual(changed, []string{"unread", "arrived"}) {
+		t.Fatalf("selected=%v changed=%v err=%v", selected, changed, err)
+	}
+	if len(before.Entries) != 3 || s.Snapshot().TotalUnread != 1 {
+		t.Fatalf("snapshot=%+v after=%+v", before, s.Snapshot())
+	}
+	for _, e := range s.Snapshot().Entries {
+		if (e.AlertID == "after") != (e.ReadAt == "") {
+			t.Fatalf("mutation boundary lost: %+v", e)
+		}
+	}
+	// Repeating mark-all still returns every live ID while reporting no
+	// changes once all entries are read, and does not commit or notify.
+	if _, _, err := s.MarkAllRead(); err != nil {
+		t.Fatal(err)
+	}
+	ops := s.Ops()
+	selected, changed, err = s.MarkAllRead()
+	if err != nil || !reflect.DeepEqual(selected, []string{"already", "unread", "arrived", "after"}) || len(changed) != 0 || s.Ops() != ops {
+		t.Fatalf("repeat selected=%v changed=%v ops=%d err=%v", selected, changed, s.Ops()-ops, err)
+	}
 }

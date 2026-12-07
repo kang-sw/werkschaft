@@ -306,27 +306,29 @@ func (s *Store) Record(e Entry) (Entry, bool, error) {
 }
 
 // update edits selected entries on a private copy and commits only changed rows.
-func (s *Store) update(id string, all, dismiss bool) (found bool, ids []string, err error) {
+func (s *Store) update(id string, all, dismiss bool) (found bool, selected, ids []string, err error) {
 	s.mu.Lock()
 	changed := false
 	defer func() { s.finish(changed) }()
 	if s.closed {
-		return false, nil, ErrStoreClosed
+		return false, nil, nil, ErrStoreClosed
 	}
 	next := append([]Entry(nil), s.entries...)
-	now := s.clock().UTC().Format(time.RFC3339Nano)
+	now := s.clock()
+	stamp := now.UTC().Format(time.RFC3339Nano)
 	for i := range next {
 		e := &next[i]
-		if !all && e.AlertID != id {
+		if (!all && e.AlertID != id) || (all && expired(*e, now)) {
 			continue
 		}
 		found = true
+		selected = append(selected, e.AlertID)
 		before := *e
 		if e.ReadAt == "" {
-			e.ReadAt = now
+			e.ReadAt = stamp
 		}
 		if dismiss && e.DismissedAt == "" {
-			e.DismissedAt = now
+			e.DismissedAt = stamp
 		}
 		if *e != before {
 			ids = append(ids, e.AlertID)
@@ -347,7 +349,7 @@ func (s *Store) update(id string, all, dismiss bool) (found bool, ids []string, 
 		return nil
 	})
 	if err != nil {
-		return found, nil, err
+		return found, nil, nil, err
 	}
 	s.entries = next
 	s.ops.Add(1)
@@ -356,15 +358,18 @@ func (s *Store) update(id string, all, dismiss bool) (found bool, ids []string, 
 	return
 }
 func (s *Store) MarkRead(id string) (bool, error) {
-	found, _, err := s.update(id, false, false)
+	found, _, _, err := s.update(id, false, false)
 	return found, err
 }
-func (s *Store) MarkAllRead() ([]string, error) {
-	_, ids, err := s.update("", true, false)
-	return ids, err
+
+// MarkAllRead returns the live IDs selected under the writer lock, including
+// already-read entries, and separately the IDs whose read_at changed.
+func (s *Store) MarkAllRead() (selected, changed []string, err error) {
+	_, selected, changed, err = s.update("", true, false)
+	return
 }
 func (s *Store) Dismiss(id string) (bool, error) {
-	found, _, err := s.update(id, false, true)
+	found, _, _, err := s.update(id, false, true)
 	return found, err
 }
 func (s *Store) Clear() (int, error) {

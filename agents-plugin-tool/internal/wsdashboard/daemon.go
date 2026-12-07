@@ -419,6 +419,7 @@ type Daemon struct {
 	userAlarms      atomic.Pointer[UserAlarmService]
 	alertHistory    atomic.Pointer[wsalerthistory.Store]
 	alertHistoryHub alertHistoryHub
+	alertDismissals pendingAlertDismissals
 	// convIdx is the daemon's held Type 4 SQLite FTS5 conversation index
 	// (conv_host.go), opened under dashboard.lock and closed before unlock.
 	convIdx                 *wsconvidx.Store

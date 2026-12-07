@@ -12,10 +12,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsalarm"
 	"github.com/kang-sw/devenv/internal/wsalerthistory"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func bindTestAlertHistory(t *testing.T, d *Daemon) *wsalerthistory.Store {
@@ -409,5 +411,136 @@ func TestAlertHistorySSEConnectAndRead(t *testing.T) {
 		if body.Rev == 2 {
 			break
 		}
+	}
+}
+
+// Hold dispatch after banner publication and disarm, but before history insertion.
+func blockHistoryDispatch(t *testing.T, d *Daemon, id string) func() AlertDispatchResult {
+	t.Helper()
+	s := bindHistoryAlarms(t, d)
+	alarm, _, _, err := s.Add("live", "dispatch condition")
+	if err != nil {
+		t.Fatal(err)
+	}
+	disarmed, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	d.SetAlarmDisarmer(func(replyID, alarmID string) (bool, error) {
+		found, err := s.store.Disarm(replyID, alarmID)
+		close(disarmed)
+		<-release
+		return found, err
+	})
+	var result AlertDispatchResult
+	var dispatchErr error
+	go func() {
+		defer close(done)
+		result, dispatchErr = d.DispatchUserAlert(context.Background(), UserAlert{
+			AlertID: id, ReplyID: "live", AlarmID: alarm.ID, Urgency: "alarm",
+		})
+	}()
+	t.Cleanup(func() {
+		once.Do(func() { close(release) })
+		wstestutil.WaitSignal(t, "blocked dispatch joined", done)
+	})
+	wstestutil.WaitSignal(t, "banner published and alarm disarmed before recording", disarmed)
+	return func() AlertDispatchResult {
+		t.Helper()
+		once.Do(func() { close(release) })
+		wstestutil.WaitSignal(t, "dispatch history recorded", done)
+		if dispatchErr != nil || !result.AlarmDisarmed {
+			t.Fatalf("dispatch %+v: %v", result, dispatchErr)
+		}
+		return result
+	}
+}
+
+func TestAlertHistoryDismissBeforeRecording(t *testing.T) {
+	d, h := historyTestDaemon(t)
+	finish := blockHistoryDispatch(t, d, "in-flight")
+	if len(h.Snapshot().Entries) != 0 || len(d.LocalAlertSink().Pending()) != 1 {
+		t.Fatal("dispatch did not stop between banner publication and recording")
+	}
+	ops := h.Ops()
+	r := historyRequest(d, "POST", "/api/alerts/in-flight/dismiss", "")
+	if r.Code != 200 {
+		t.Fatalf("dismiss %d %s", r.Code, r.Body)
+	}
+	finish()
+	snapshot := h.Snapshot()
+	if len(snapshot.Entries) != 1 {
+		t.Fatalf("history %+v", snapshot)
+	}
+	e := snapshot.Entries[0]
+	if e.AlertID != "in-flight" || e.ReadAt == "" || e.DismissedAt == "" || snapshot.TotalUnread != 0 || snapshot.AlarmUnread != 0 {
+		t.Fatalf("dismissal lost before insertion: %+v", snapshot)
+	}
+	if len(d.LocalAlertSink().Pending()) != 0 || h.Ops() != ops+1 {
+		t.Fatalf("pending banner or extra history commit: pending=%v ops=%d", d.LocalAlertSink().Pending(), h.Ops()-ops)
+	}
+}
+
+func TestAlertHistoryMarkAllDuringDispatch(t *testing.T) {
+	d, h := historyTestDaemon(t)
+	finish := blockHistoryDispatch(t, d, "in-flight")
+	if _, err := d.DispatchUserAlert(context.Background(), UserAlert{AlertID: "recorded", ReplyID: "live"}); err != nil {
+		t.Fatal(err)
+	}
+	r := historyRequest(d, "POST", "/api/alerts/read", `{"all":true}`)
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"changed":1`) {
+		t.Fatalf("mark all %d %s", r.Code, r.Body)
+	}
+	pending := d.LocalAlertSink().Pending()
+	if len(pending) != 1 || pending[0].AlertID != "in-flight" {
+		t.Fatalf("mark-all banner selection: %+v", pending)
+	}
+	// The selection is taken under the store writer lock, so there is no
+	// separate snapshot window between the read mutation and its banner targets.
+	finish()
+	snapshot := h.Snapshot()
+	if len(snapshot.Entries) != 2 || snapshot.TotalUnread != 1 || snapshot.AlarmUnread != 1 {
+		t.Fatalf("history %+v", snapshot)
+	}
+	for _, e := range snapshot.Entries {
+		if (e.AlertID == "recorded" && e.ReadAt == "") || (e.AlertID == "in-flight" && e.ReadAt != "") || e.DismissedAt != "" {
+			t.Fatalf("mark-all audit %+v", e)
+		}
+	}
+	pending = d.LocalAlertSink().Pending()
+	if len(pending) != 1 || pending[0].AlertID != "in-flight" {
+		t.Fatalf("in-flight banner was dismissed: %+v", pending)
+	}
+}
+
+func TestAlertHistoryPendingDismissalsAreBounded(t *testing.T) {
+	d, h := historyTestDaemon(t)
+	for i := 0; i < pendingAlertDismissalLimit+1; i++ {
+		id := fmt.Sprintf("pending-%d", i)
+		if _, err := d.LocalAlertSink().Deliver(context.Background(), UserAlert{AlertID: id}); err != nil {
+			t.Fatal(err)
+		}
+		if r := historyRequest(d, "POST", "/api/alerts/"+id+"/dismiss", ""); r.Code != 200 {
+			t.Fatalf("dismiss %d %s", r.Code, r.Body)
+		}
+	}
+	if len(d.alertDismissals.entries) != pendingAlertDismissalLimit || d.alertDismissals.entries[0].id != "pending-1" {
+		t.Fatalf("unbounded or unordered dismissals: %+v", d.alertDismissals.entries)
+	}
+	for _, id := range []string{"unknown", "pending-1"} {
+		if r := historyRequest(d, "POST", "/api/alerts/"+id+"/dismiss", ""); r.Code != 200 {
+			t.Fatalf("repeat dismiss %d %s", r.Code, r.Body)
+		}
+	}
+	if len(d.alertDismissals.entries) != pendingAlertDismissalLimit || d.alertDismissals.entries[0].id != "pending-1" {
+		t.Fatal("non-pending dismissal changed retained set")
+	}
+	if _, err := d.DispatchUserAlert(context.Background(), UserAlert{ReplyID: "live", AlertID: "pending-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.alertDismissals.entries) != pendingAlertDismissalLimit-1 {
+		t.Fatal("applied dismissal was not consumed")
+	}
+	e := h.Snapshot().Entries[0]
+	if e.ReadAt == "" || e.DismissedAt == "" {
+		t.Fatalf("retained dismissal not applied: %+v", e)
 	}
 }
