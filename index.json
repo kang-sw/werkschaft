@@ -536,17 +536,7 @@
       "registered_at": "2026-12-07T07:24:44Z"
     },
     "261207-refactor-companion-v3-full-authority-and-colead-retirement": {
-      "registered_at": "2026-12-07T01:31:36Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T06:19:32Z",
-        "impl": {
-          "branch": "impl/develop/poppy-sixth-wrath"
-        }
-      }
+      "registered_at": "2026-12-07T01:31:36Z"
     },
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
