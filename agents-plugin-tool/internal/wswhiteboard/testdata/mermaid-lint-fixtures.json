@@ -1,0 +1,678 @@
+[
+  {
+    "source": "flowchart TD\nA[f(x)]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[foo (bar)]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA(foo (bar))",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA{a[0]}",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[a[0]]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[a{b}]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA(a[b])",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[O(n)]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA>a (b)]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[[a (b)]]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA((a (b)))",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[(a (b))]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA([a (b)])",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA{{a (b)}}",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nsubgraph S[f(x)]\nend",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA -->|f(x)| B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA -->|a [b]| B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA -->|a {b}| B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[a \"b\" c]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[a | b]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[user@example.com]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA(a@b)",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA{a@b}",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nC[/a]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nC[\\a]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nC[/ a]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA --> end",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nend[x]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA -> B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA->B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA => B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA -- B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA -->",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA -->|x|",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nsubgraph S\nA",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nend",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nC[3. 내측 창 밀도 / 연속성 필터]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nC[a / b]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nC[a/b]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nC[a /]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nC[a/]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nC(a / b)",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nC{a / b}",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -->|a / b| B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[a;b]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[a # b]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[a < b]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[a: b]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[a, b]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[a @ b]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[end]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[a 'b' c]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[1. first]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[\"f(x) / y\"]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -->|\"f(x)\"| B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -- f(x) --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -- \"f(x)\" --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA([s]) --> B[(db)] --> C((c)) --> D{{h}} --> E[[s]] --> F>f]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nC[/a/]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nC[\\a\\]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nC[/a\\]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA@{ shape: rect, label: \"x\" }",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA --> endpoint",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA --> End",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA ==> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -.-> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA --- B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA <--> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA --o B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA --x B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA ~~~ B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA ---> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA:::c --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[a -> b] --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -->|x => y| B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nsubgraph S[\"f(x)\"]\nA\nend",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA[\"`f(x) | @a`\"] --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\n%% A[f(x)]\nA --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nclassDef c fill:#fff\nclass A c\nstyle A fill:#fff\nlinkStyle 0 stroke:#fff\nclick A \"https://example.com\"\ndirection TB\naccTitle: f(x)\naccDescr: a [b]\nA --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nloop retry\nA->>B: hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nopt maybe\nA->>B: hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nend",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nA->B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nA->>B hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nA=>>B: x",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\npar_over A,B: x\nA->>B: hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nA->B: hi",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nalt yes\nA->>B: hi\nelse no\nB->>A: bye\nend",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\npar yes\nA->>B: hi\nand no\nB->>A: bye\nend",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\npar_over A,B: x\nA->>B: hi\nend",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nrect rgb(0,0,0)\nA->>B: hi\nend",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\ncritical yes\nA->>B: hi\noption no\nB->>A: bye\nend",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nbreak done\nA->>B: hi\nend",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nA->>B: loop end x",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nNote over A: end of loop",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nalt A->B ok\nend",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nloop retry->wait\nend",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nbox Group\nparticipant A\nend\nA->>B: hi",
+    "expect": "clean"
+  },
+  {
+    "source": "stateDiagram-v2\nstate X {\nA --> B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "stateDiagram-v2\nA --> B\n}",
+    "expect": "clean"
+  },
+  {
+    "source": "stateDiagram-v2\nA --> B : {x}",
+    "expect": "clean"
+  },
+  {
+    "source": "stateDiagram-v2\nA --> B\nnote right of A\na { b\nend note",
+    "expect": "clean"
+  },
+  {
+    "source": "stateDiagram-v2\nstate X {\nA --> B\n}",
+    "expect": "clean"
+  },
+  {
+    "source": "erDiagram\nA {\nstring x",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "erDiagram\n}",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "erDiagram\nA ||--o{ B : has\nB }|..|{ C : x\nC }o--|| D : y",
+    "expect": "clean"
+  },
+  {
+    "source": "erDiagram\nA {\nstring x\n}\nA ||--o{ B : has",
+    "expect": "clean"
+  },
+  {
+    "source": "erDiagram\nA ||--o{ B : \"has {x}\"",
+    "expect": "clean"
+  },
+  {
+    "source": "classDiagram\nclass A {",
+    "expect": "clean"
+  },
+  {
+    "source": "classDiagram\nclass A\n}",
+    "expect": "clean"
+  },
+  {
+    "source": "%%{init: {'theme':'dark'}}%%\nflowchart TD\nA --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "graph TD; A[f(x)]",
+    "expect": "warn",
+    "line": 1
+  },
+  {
+    "source": "graph TD; A[a;b]; B --> C",
+    "expect": "clean"
+  },
+  {
+    "source": "graph TD; A -->|x|",
+    "expect": "warn",
+    "line": 1
+  },
+  {
+    "source": "graph TD; A -> B",
+    "expect": "warn",
+    "line": 1
+  },
+  {
+    "source": "graph TD; A --> B; end[x]",
+    "expect": "warn",
+    "line": 1
+  },
+  {
+    "source": "graph TD; subgraph S; A; end",
+    "expect": "clean"
+  },
+  {
+    "source": "graph TD; subgraph S",
+    "expect": "warn",
+    "line": 1
+  },
+  {
+    "source": "graph TD; A@{ shape: rect, label: \"x;y\" }; A ---> B",
+    "expect": "clean"
+  },
+  {
+    "source": "\n\nflowchart TD\n\n%% comment\nA[f(x)]",
+    "expect": "warn",
+    "line": 4
+  },
+  {
+    "source": "%%{init: {'theme':'dark'}}%%\nflowchart TD\n\nA[f(x)]",
+    "expect": "warn",
+    "line": 4
+  },
+  {
+    "source": "flowchart TD\nsubgraph S\nA -> B",
+    "expect": "warn",
+    "line": 3
+  },
+  {
+    "source": "flowchart TD\nA[f(x)]\nB[broken",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nloop retry\nA=>>B: x",
+    "expect": "warn",
+    "line": 3
+  },
+  {
+    "source": "erDiagram\nA {\nstring x\n}\n}",
+    "expect": "warn",
+    "line": 5
+  },
+  {
+    "source": "flowchart TD\nA -- a [b] --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -- a {b} --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -- end --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -- a -> b --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -. f(x) .-> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -- a ( --> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA--end-->B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA -->|\"a [b]\"| B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA --> week-end",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA <----> B",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nsubgraph f(x)\nend",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA[\"a\" \"b\"]",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA )",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA-->end",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nend-->A",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA---end",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA ~~~",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "graph TD; A -- a ( --> B; C --> D",
+    "expect": "clean"
+  },
+  {
+    "source": "sequenceDiagram\nalt yes\nA->>B: hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\npar parallel\nA->>B: hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nrect rgb(0,0,0)\nA->>B: hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\ncritical yes\nA->>B: hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nbreak done\nA->>B: hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "sequenceDiagram\nbox Group\nA->>B: hi",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "stateDiagram\nX {\nA --> B",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "stateDiagram-v2\nX {\nA --> B",
+    "expect": "warn",
+    "line": 2
+  }
+]
