@@ -117,8 +117,10 @@
   // daemon's lists change while the page lives (a CLI update adds models). A
   // list already held answers at once, and refresh runs when the newer one
   // arrives.
-  // A list read here is stamped with the connection epoch it was read in;
-  // only a list of the current epoch can offer common permission levels.
+  // A list read here is stamped with the connection and account epochs it was
+  // read in; only a list of the current epochs can offer common permission
+  // levels. The request generation also rejects an older retry after a newer
+  // read has started.
   function leadChoices(done, refresh, active) {
     var held = !!supChoices && !supChoices.error && !supChoices.wsStale;
     // The daemon bounds one catalog listing at 15 seconds. Leave time for
@@ -127,8 +129,11 @@
     if (held) done();
     function loadChoices() {
       if (active && !active()) return;
-      var epoch = permEpoch;
+      var epoch = permEpoch, accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
+      var requestGen = (typeof supLeadChoicesGen === "number" ? supLeadChoicesGen : 0) + 1;
+      supLeadChoicesGen = requestGen;
       tkFetch("/support/choices", undefined, function (status, v) {
+        if (accountGen !== (typeof supChoicesGen === "number" ? supChoicesGen : 0) || requestGen !== supLeadChoicesGen) return;
         if (status === 200 && v && Array.isArray(v.harnesses)) { v.wsEpoch = epoch; supChoices = v; }
         else if (supChoices) supChoices.wsEpoch = -1;
         if (!held) { held = true; done(); }
@@ -163,7 +168,7 @@
     claude: { "read-only": "plan", "workdir-write": "acceptEdits", full: "bypassPermissions" },
     codex: { "read-only": "read-only", "workdir-write": "workspace-write", full: "danger-full-access" }
   };
-  var permEpoch = 0, permDlg = null;
+  var permEpoch = 0, supLeadChoicesGen = 0, permDlg = null;
   function permHarness(k) { return k === "claude" ? "Claude" : k; }
   // permLevels is harness's offered levels in order: null while unknown (no
   // list of the current epoch), empty when the daemon offers none.
@@ -337,9 +342,9 @@
   function permAccountChanged() {
     var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
     if (supChoices) supChoices.wsStale = true;
+    if (typeof supAccountChanged === "function") supAccountChanged();
     if (sp) sp.permSync(true);
     else supChoices = null;
-    if (typeof supAccountChanged === "function") supAccountChanged();
   }
   if (typeof doc !== "undefined" && doc && typeof doc.addEventListener === "function") {
     doc.addEventListener("ws-account-changed", permAccountChanged);
