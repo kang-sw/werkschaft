@@ -82,7 +82,7 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		case <-ctx.Done():
 		}
 	}()
-	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
+	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{"deadline", "fetch_always"}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
 		return 1
 	}
 	var start wslockremote.Control
@@ -203,7 +203,7 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 	}
 	defer session.close()
 	opts := lockControllerOptions{Lane: start.Lane, Domain: start.Domain, ETA: start.ETA, LockRoot: root, ProfileFile: profile, Executable: self,
-		Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
+		Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
 	failed := false
 	hooks := session.hooks()
 	hooks.Diagnostic = stderr
@@ -248,12 +248,12 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 	if ctx.Err() != nil {
 		return remoteCanceled(c)
 	}
-	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: code})
+	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: code, Outcome: session.outcome})
 	return 0
 }
 
 func remoteCanceled(c *wslockremote.Conn) int {
-	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: -1, Signal: "canceled"})
+	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: -1, Signal: "canceled", Outcome: wslock.OutcomeCancelled})
 	return 0
 }
 

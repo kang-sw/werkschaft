@@ -104,3 +104,31 @@ func TestSSHProfileRejectsMetacharacters(t *testing.T) {
 		}
 	}
 }
+
+func TestProfileDefaultTimeout(t *testing.T) {
+	for _, sec := range []int{0, 1, 604800} {
+		raw, _ := json.Marshal(map[string]Profile{"build": {Host: "host", RemoteRoot: "/build", DefaultTimeoutSec: sec}})
+		if err := ValidateProfilesJSON(string(raw)); err != nil {
+			t.Fatal(err)
+		}
+		profiles, err := ParseProfiles(string(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if profiles["build"].EffectiveTimeoutSec(0) != sec || profiles["build"].EffectiveTimeoutSec(5) != 5 {
+			t.Fatal(profiles)
+		}
+		var old map[string]struct {
+			Host string `json:"host"`
+		}
+		if err := json.Unmarshal(raw, &old); err != nil || old["build"].Host != "host" {
+			t.Fatal(old, err)
+		}
+	}
+	for _, v := range []string{"-1", "604801", "1.5", "null"} {
+		raw := `{"build":{"host":"host","remote_root":"/build","default_timeout_sec":` + v + `}}`
+		if err := ValidateProfilesJSON(raw); err == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+}

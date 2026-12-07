@@ -71,7 +71,7 @@ func TestLockRemoteControllerCancelAndDisconnect(t *testing.T) {
 			if mode == "disconnect" {
 				wantOutcome, wantExit = wslock.OutcomeFail, 3
 			}
-			if !strings.HasSuffix(a.stderr.String(), wslock.FormatResult(opts.Domain, wantOutcome, wantExit, nil)) || strings.Count(a.stderr.String(), "ws-mcp lock["+opts.Domain+"]:") != 1 {
+			if !strings.HasSuffix(a.stderr.String(), wslock.FormatResult(opts.Domain, wantOutcome, wantExit, &wslock.FetchStatus{State: wslock.FetchSkipped})) || strings.Count(a.stderr.String(), "ws-mcp lock["+opts.Domain+"]: outcome=") != 1 {
 				t.Fatalf("remote trailer: %s", a.stderr.String())
 			}
 			if holder != nil {
@@ -199,7 +199,7 @@ func TestLockRemoteControllerOutputDrainAndFinishBeforeEOF(t *testing.T) {
 			opts.Payload = []string{f.self, "lock-controller-payload", mode}
 			a := f.start(t, opts, lockRemoteControllerDeps{})
 			a.wait(t, 0)
-			if mode == "output" && (a.out.String() != strings.Repeat("o", 700000) || !strings.HasSuffix(a.stderr.String(), strings.Repeat("e", 700000)+wslock.FormatResult(a.opts.Domain, wslock.OutcomePass, 0, nil))) {
+			if mode == "output" && (a.out.String() != strings.Repeat("o", 700000) || !strings.HasSuffix(a.stderr.String(), strings.Repeat("e", 700000)+wslock.FormatResult(a.opts.Domain, wslock.OutcomePass, 0, &wslock.FetchStatus{State: wslock.FetchSkipped}))) {
 				t.Fatalf("output truncated: stdout=%d stderr=%d", len(a.out.String()), len(a.stderr.String()))
 			}
 			remoteEmpty(t, f.root, opts.Lane, opts.Domain)

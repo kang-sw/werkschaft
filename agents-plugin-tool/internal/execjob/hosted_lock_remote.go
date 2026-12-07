@@ -2,8 +2,10 @@ package execjob
 
 import (
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wslockremote"
 	"path/filepath"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 // Only launch-time fields live here; the durable row already has LockProfile.
@@ -21,6 +23,14 @@ func prepareRemoteLock(req *HostedLaunch, spec *LockSpec) error {
 		if err != nil {
 			return fmt.Errorf("exec.locked: remote cwd must be inside session root: %w", err)
 		}
+	}
+	raw, _ := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
+	if raw != "" {
+		profiles, err := wslockremote.ParseProfiles(raw)
+		if err != nil {
+			return err
+		}
+		spec.TimeoutSec = profiles[spec.Profile].EffectiveTimeoutSec(spec.TimeoutSec)
 	}
 	spec.RemoteCwd = rel
 	spec.Worktree = req.Root

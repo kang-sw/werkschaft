@@ -12,7 +12,9 @@ func TestConfigLockProfilesValidation(t *testing.T) {
 	if !ok || !entry.GlobalOnly() || !entry.RequiresLeadAuthority || entry.Structured {
 		t.Fatalf("%+v", entry)
 	}
-	for _, raw := range []string{`[]`, `{"build":{"host":"-oProxyCommand=evil","remote_root":"/srv"}}`, `{`} {
+	for _, raw := range []string{`[]`, `{"build":{"host":"-oProxyCommand=evil","remote_root":"/srv"}}`, `{`,
+		`{"build":{"host":"host","remote_root":"/srv","default_timeout_sec":604801}}`,
+		`{"build":{"host":"host","remote_root":"/srv","future":true}}`} {
 		if _, err := normalizeTuneScalar(entry, raw, true); err == nil {
 			t.Fatalf("accepted %q", raw)
 		}

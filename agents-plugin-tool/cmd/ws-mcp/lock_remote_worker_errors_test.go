@@ -1,10 +1,12 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
@@ -69,8 +71,8 @@ func TestRemoteWorkerCancelOpenTransfer(t *testing.T) {
 				syncTestPut(t, work, "tree/input", "x")
 				p.send(t, wslockremote.Control{Type: wslockremote.ControlRun})
 				p.state(t, "fetching")
-				// No controller reads this channel, so the stream cannot complete in
-				// its initial credit window; cancellation must join its writer.
+				// The unread stream stalls in its initial credit window. A payload
+				// stop must leave this fetch usable until finish seals the window.
 				if err := os.WriteFile(filepath.Join(work, "tree/result"), make([]byte, 1<<20), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -80,8 +82,20 @@ func TestRemoteWorkerCancelOpenTransfer(t *testing.T) {
 			p.send(t, wslockremote.Control{Type: wslockremote.ControlOpen, Channel: id, Kind: kind, Path: path})
 			p.control(t, wslockremote.ControlOpened)
 			p.send(t, wslockremote.Control{Type: wslockremote.ControlCancel})
+			want := wslock.OutcomeCancelled
+			if kind == "tar_pull" {
+				ch := p.c.Channel(id)
+				if err := ch.CloseWrite(); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.Copy(io.Discard, ch); err != nil {
+					t.Fatal(err)
+				}
+				p.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
+				want = wslock.OutcomePass
+			}
 			m := p.control(t, wslockremote.ControlExit)
-			if m.Signal != "canceled" {
+			if m.Outcome != want {
 				t.Fatal(m)
 			}
 			p.wait(t, 0)

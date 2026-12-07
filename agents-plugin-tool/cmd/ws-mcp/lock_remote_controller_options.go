@@ -53,6 +53,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if !ok {
 		return p, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
 	}
+	opts.Timeout = time.Duration(p.EffectiveTimeoutSec(int((opts.Timeout+time.Second-1)/time.Second))) * time.Second
 	if _, err = resolveLockRemoteBinary(p); err != nil {
 		return p, s, err
 	}
@@ -134,7 +135,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	}
 	s = wslockremote.Control{Type: wslockremote.ControlStart, Lane: opts.Lane, Domain: opts.Domain, ETA: opts.ETA,
 		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
-		KeepaliveSec: int(p.Keepalive() / time.Second), Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
+		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		Excludes: p.SyncExcludes, StdinOpen: opts.Stdin != nil}
 	if opts.Remote.Shell {
 		s.Shell = opts.Payload[0]

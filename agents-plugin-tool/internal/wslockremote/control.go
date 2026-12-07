@@ -28,6 +28,9 @@ type Control struct {
 	Release      string            `json:"release,omitempty"`
 	OS           string            `json:"os,omitempty"`
 	Arch         string            `json:"arch,omitempty"`
+	Features     []string          `json:"features,omitempty"`
+	TimeoutSec   int               `json:"timeout_sec,omitempty"`
+	Outcome      string            `json:"outcome,omitempty"`
 	HasRsync     bool              `json:"has_rsync,omitempty"`
 	Lane         string            `json:"lane,omitempty"`
 	Domain       string            `json:"domain,omitempty"`

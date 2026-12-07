@@ -98,13 +98,39 @@ func init() {
 		c := wslockremote.NewConn(os.Stdin, os.Stdout, nonce, wslockremote.ConnOptions{})
 		_ = c.Start(context.Background())
 		hello := wslockremote.Control{Type: wslockremote.ControlHello, Version: 1}
+		if mode == "fetch-failure" {
+			hello.Features = []string{"deadline", "fetch_always"}
+		}
 		if mode == "mismatch" {
 			hello.Version = 2
 		}
 		_ = c.SendControl(hello)
 		if mode != "mismatch" {
-			<-c.Controls()
-			_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlError, Code: mode, Text: "fixture diagnostic"})
+			start, ok := <-c.Controls()
+			if ok {
+				if path := os.Getenv("LOCK_CONTROLLER_START"); path != "" {
+					body, _ := json.Marshal(start)
+					_ = os.WriteFile(path, body, 0600)
+				}
+				if mode == "fetch-failure" {
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
+					<-c.Controls()
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "fetching", Code: 23, Outcome: "fail"})
+					for req := range c.Controls() {
+						if req.Type == wslockremote.ControlOpen {
+							c.Channel(req.Channel).Reset("fixture fetch transport failure")
+						}
+						if req.Type == wslockremote.ControlFinish {
+							_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: 23, Outcome: "fail"})
+							break
+						}
+					}
+					_ = c.Close()
+					os.Exit(0)
+				}
+				_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlError, Code: mode, Text: "fixture diagnostic"})
+			}
 		}
 		_ = c.Close()
 		os.Exit(1)

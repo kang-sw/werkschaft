@@ -11,11 +11,11 @@ import (
 type OpenRouter struct {
 	conn    *Conn
 	mu      sync.Mutex
-	pending map[uint32]chan struct{}
+	pending map[uint32]chan Control
 }
 
 func NewOpenRouter(c *Conn) *OpenRouter {
-	return &OpenRouter{conn: c, pending: make(map[uint32]chan struct{})}
+	return &OpenRouter{conn: c, pending: make(map[uint32]chan Control)}
 }
 
 func (r *OpenRouter) Route(m Control) bool {
@@ -25,7 +25,7 @@ func (r *OpenRouter) Route(m Control) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if ack := r.pending[m.Channel]; ack != nil {
-		close(ack)
+		ack <- m
 		delete(r.pending, m.Channel)
 	}
 	return true
@@ -37,7 +37,7 @@ func (r *OpenRouter) Open(ctx context.Context, kind string, argv []string, path 
 		return nil, errors.New("transfer channels exhausted")
 	}
 	ch := r.conn.Channel(id)
-	ack := make(chan struct{})
+	ack := make(chan Control, 1)
 	r.mu.Lock()
 	r.pending[id] = ack
 	r.mu.Unlock()
@@ -54,7 +54,13 @@ func (r *OpenRouter) Open(ctx context.Context, kind string, argv []string, path 
 		return nil, err
 	}
 	select {
-	case <-ack:
+	case m := <-ack:
+		if m.Error == "missing" && kind == "tar_pull" {
+			return nil, ErrFetchMissing
+		}
+		if m.Error != "" {
+			return nil, errors.New(m.Error)
+		}
 		return ch, nil
 	case err := <-reset:
 		return nil, err

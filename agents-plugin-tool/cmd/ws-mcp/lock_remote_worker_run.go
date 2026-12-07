@@ -21,18 +21,22 @@ type remoteRun struct {
 	cancel      context.CancelFunc
 	mu          sync.Mutex
 	phase       string
+	transferCtx context.Context
 	transferErr error
 	protocolErr error
 	prepare     func() error
 	active      sync.WaitGroup
 	routerDone  chan struct{}
 	run, finish chan struct{}
+	stop        chan struct{}
+	stopOnce    sync.Once
+	outcome     string
 	events      chan struct{}
 }
 
 func newRemoteRun(ctx context.Context, c *wslockremote.Conn, s wslockremote.Control, work string, cancel context.CancelFunc) *remoteRun {
-	r := &remoteRun{ctx: ctx, c: c, start: s, work: work, cancel: cancel, phase: "queued", routerDone: make(chan struct{}),
-		run: make(chan struct{}, 1), finish: make(chan struct{}, 1), events: make(chan struct{}, 1)}
+	r := &remoteRun{ctx: ctx, c: c, start: s, work: work, cancel: cancel, phase: "queued", transferCtx: ctx, routerDone: make(chan struct{}),
+		stop: make(chan struct{}), run: make(chan struct{}, 1), finish: make(chan struct{}, 1), events: make(chan struct{}, 1)}
 	go r.route()
 	return r
 }
@@ -58,8 +62,7 @@ func (r *remoteRun) route() {
 			}
 			switch req.Type {
 			case wslockremote.ControlCancel:
-				r.cancel()
-				return
+				r.stopOnce.Do(func() { close(r.stop) })
 			case wslockremote.ControlOpen:
 				r.mu.Lock()
 				allowed := req.Channel >= wslockremote.FirstDynamicChannel &&
@@ -71,6 +74,7 @@ func (r *remoteRun) route() {
 				if allowed {
 					r.active.Add(1)
 				}
+				transferCtx := r.transferCtx
 				r.mu.Unlock()
 				if !allowed {
 					remoteReset(r.c, req, "open outside transfer window")
@@ -78,8 +82,8 @@ func (r *remoteRun) route() {
 				}
 				go func() {
 					defer r.active.Done()
-					err := (wslockremote.Workspace{Root: r.work, Excludes: r.start.Excludes}).ServeOpen(r.ctx, r.c.Channel(req.Channel), req)
-					if err != nil {
+					err := (wslockremote.Workspace{Root: r.work, Excludes: r.start.Excludes}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
+					if err != nil && req.Kind != "tar_pull" {
 						r.mu.Lock()
 						if r.transferErr == nil {
 							r.transferErr = err
@@ -113,11 +117,12 @@ func (r *remoteRun) route() {
 	}
 }
 
-func (r *remoteRun) window(ctx context.Context, phase string, code any, done <-chan struct{}) error {
+func (r *remoteRun) window(ctx context.Context, phase string, code any, outcome string, done <-chan struct{}) error {
 	r.mu.Lock()
 	r.phase = phase
+	r.transferCtx = ctx
 	r.mu.Unlock()
-	if err := r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: phase, Code: code}); err != nil {
+	if err := r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: phase, Code: code, Outcome: outcome}); err != nil {
 		r.cancel()
 		r.mu.Lock()
 		r.phase = "stopping"
@@ -146,9 +151,9 @@ func (r *remoteRun) window(ctx context.Context, phase string, code any, done <-c
 
 func (r *remoteRun) hooks() lockControllerHooks {
 	return lockControllerHooks{
-		// A remote worker owns framed controls. Only its local controller emits
-		// a trailer; Phase 2 will forward this outcome in the exit control.
-		Result: func(string, int) {},
+		// Only the controller emits a trailer after output and fetch are joined.
+		Result:      func(outcome string, _ int) { r.outcome = outcome },
+		PayloadStop: r.stop,
 		Event: func(e wslock.Event) {
 			select {
 			case r.events <- struct{}{}:
@@ -157,7 +162,7 @@ func (r *remoteRun) hooks() lockControllerHooks {
 		},
 		Waiting: r.waiting,
 		BeforeRun: func(ctx context.Context) error {
-			if err := r.window(ctx, "syncing", nil, r.run); err != nil {
+			if err := r.window(ctx, "syncing", nil, "", r.run); err != nil {
 				return err
 			}
 			if r.prepare != nil {
@@ -170,8 +175,8 @@ func (r *remoteRun) hooks() lockControllerHooks {
 			r.mu.Unlock()
 			return r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
 		},
-		AfterRun: func(ctx context.Context, code int) error {
-			return r.window(ctx, "fetching", code, r.finish)
+		AfterFence: func(ctx context.Context, code int, outcome string) error {
+			return r.window(ctx, "fetching", code, outcome, r.finish)
 		},
 	}
 }

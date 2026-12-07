@@ -157,6 +157,12 @@ func (w *lockWakes) finish(event, outcome string, code int, signal string) {
 	w.publishLocked(event)
 }
 
+func (w *lockWakes) fetch(status wslock.FetchStatus) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.body.FetchStatus = &status
+}
+
 func (w *lockWakes) notice(text string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

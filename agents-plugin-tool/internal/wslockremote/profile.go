@@ -9,20 +9,23 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/kang-sw/devenv/internal/wslock"
 )
 
 const ProfilesConfigKey = "exec.lock_profiles"
 
 type Profile struct {
-	Host          string   `json:"host"`
-	User          string   `json:"user,omitempty"`
-	Port          int      `json:"port,omitempty"`
-	IdentityFile  string   `json:"identity_file,omitempty"`
-	RemoteRoot    string   `json:"remote_root"`
-	KeepaliveSec  int      `json:"keepalive_sec,omitempty"`
-	RemoteBinPath string   `json:"remote_bin_path,omitempty"`
-	SyncExcludes  []string `json:"sync_excludes,omitempty"`
-	OSHint        string   `json:"os_hint,omitempty"`
+	Host              string   `json:"host"`
+	User              string   `json:"user,omitempty"`
+	Port              int      `json:"port,omitempty"`
+	IdentityFile      string   `json:"identity_file,omitempty"`
+	RemoteRoot        string   `json:"remote_root"`
+	KeepaliveSec      int      `json:"keepalive_sec,omitempty"`
+	DefaultTimeoutSec int      `json:"default_timeout_sec,omitempty"`
+	RemoteBinPath     string   `json:"remote_bin_path,omitempty"`
+	SyncExcludes      []string `json:"sync_excludes,omitempty"`
+	OSHint            string   `json:"os_hint,omitempty"`
 }
 
 var profileName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$`)
@@ -61,7 +64,7 @@ func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 		}
 		for field, value := range fields {
 			switch field {
-			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "remote_bin_path", "sync_excludes", "os_hint":
+			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint":
 				if string(value) == "null" {
 					return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
 				}
@@ -139,6 +142,9 @@ func (p Profile) validate() error {
 	if p.KeepaliveSec != 0 && (p.KeepaliveSec < 5 || p.KeepaliveSec > 3600) {
 		return fmt.Errorf("keepalive_sec must be 0 or 5..3600")
 	}
+	if err := wslock.ValidateTimeoutSec(int64(p.DefaultTimeoutSec)); err != nil {
+		return fmt.Errorf("default_timeout_sec: %w", err)
+	}
 	switch p.OSHint {
 	case "", "windows", "linux", "darwin":
 	default:
@@ -154,6 +160,17 @@ func (p Profile) validate() error {
 	}
 	return nil
 }
+
+// EffectiveTimeoutSec is the single invocation/profile precedence rule. Hosted
+// launch stores its result before constructing argv; standalone preparation
+// uses it before creating the start message and lifecycle wakes.
+func (p Profile) EffectiveTimeoutSec(invocation int) int {
+	if invocation > 0 {
+		return invocation
+	}
+	return p.DefaultTimeoutSec
+}
+
 func (p Profile) Keepalive() time.Duration {
 	if p.KeepaliveSec == 0 {
 		return 60 * time.Second

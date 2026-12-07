@@ -55,6 +55,9 @@ func ValidateStart(s *Control) error {
 			return fmt.Errorf("invalid eta: %w", err)
 		}
 	}
+	if err := wslock.ValidateTimeoutSec(int64(s.TimeoutSec)); err != nil {
+		return err
+	}
 	if s.KeepaliveSec < 0 || s.KeepaliveSec > 86400 {
 		return fmt.Errorf("invalid keepalive_sec")
 	}

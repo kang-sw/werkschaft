@@ -2,8 +2,10 @@ package wslockremote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -70,6 +72,10 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 	var target string
 	if req.Kind == "tar_pull" {
 		target, _, err = safeInfo(root, rel)
+		if errors.Is(err, os.ErrNotExist) {
+			// A typed opened reply distinguishes absence from a reset/transport fault.
+			return ch.conn.SendControl(Control{Type: ControlOpened, Channel: ch.id, Error: "missing"})
+		}
 		if err != nil {
 			return err
 		}

@@ -139,13 +139,14 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 // Hooks bracket the gated critical section. They may wait for protocol work,
 // but must honor ctx; cleanup always remains in the core, even on hook failure.
 type lockControllerHooks struct {
-	Diagnostic io.Writer
-	Notice     func(string)
-	Fail       func(int, error)
-	Event      func(wslock.Event)
-	Waiting    func(context.Context, *wslock.Lock) func()
-	BeforeRun  func(context.Context) error
-	AfterRun   func(context.Context, int) error
+	Diagnostic  io.Writer
+	Notice      func(string)
+	Fail        func(int, error)
+	Event       func(wslock.Event)
+	Waiting     func(context.Context, *wslock.Lock) func()
+	BeforeRun   func(context.Context) error
+	AfterFence  func(context.Context, int, string) error
+	PayloadStop <-chan struct{}
 	// Result replaces the final diagnostic trailer for framed remote workers.
 	Result func(outcome string, code int)
 }
@@ -231,6 +232,8 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			if sig != nil {
 				cancel(lockStopped{sig})
 			}
+		case <-hooks.PayloadStop:
+			cancel(context.Canceled)
 		case <-ctx.Done():
 		}
 	}()
@@ -320,6 +323,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	joined := false
 	var hookErr error
 	timedOut := false
+	started := false
 	if ctx.Err() == nil && hooks.BeforeRun != nil {
 		hookErr = hooks.BeforeRun(ctx)
 	}
@@ -327,6 +331,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if err = gate.Open(); err != nil {
 			gateErr = err
 		} else {
+			started = true
 			var timer *time.Timer
 			var deadline <-chan time.Time
 			if opts.Timeout > 0 {
@@ -345,9 +350,6 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			}
 		}
 	}
-	if joined && ctx.Err() == nil && hooks.AfterRun != nil {
-		hookErr = hooks.AfterRun(ctx, lockPayloadCode(payloadErr))
-	}
 	// Fence first, then wait, then release. On any failed proof retain the record
 	// for a later proven-dead GC; ErrDomainNotEmpty must never look like success.
 	if err = drain(); err != nil {
@@ -360,16 +362,17 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			return fail(3, waitErr)
 		}
 	}
-	if err = lease.Release(); err != nil {
-		return fail(3, err)
-	}
-	// Outcome and release metadata describe the same fully drained attempt.
+	// Determine the payload result after fencing and joining, before fetch.
+	// The session parent remains usable when only PayloadStop was cancelled.
 	code = lockPayloadCode(payloadErr)
 	switch {
 	case timedOut:
 		outcome, code = wslock.OutcomeTimeout, wslock.TimeoutExitCode
 	case ctx.Err() != nil:
 		outcome, code = wslock.OutcomeStopped, lockStopCode(ctx)
+		if !started && hooks.PayloadStop != nil {
+			outcome = wslock.OutcomeCancelled
+		}
 	case hookErr != nil:
 		code = fail(3, hookErr)
 	case gateErr != nil:
@@ -383,6 +386,15 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			// negative status used by the remote worker fetch/exit handshake.
 			outcome = wslock.OutcomeFromExit(code)
 		}
+	}
+	if started && parent.Err() == nil && hooks.AfterFence != nil {
+		if err := hooks.AfterFence(parent, code, outcome); err != nil {
+			// A post-payload transfer never replaces the payload result.
+			lockError(diagnostic, code, err)
+		}
+	}
+	if err = lease.Release(); err != nil {
+		return fail(3, err)
 	}
 	wakes.finish("released", outcome, code, lockSignal(ctx))
 	return code

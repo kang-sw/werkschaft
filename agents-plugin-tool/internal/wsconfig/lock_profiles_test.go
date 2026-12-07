@@ -16,7 +16,7 @@ func TestLockProfilesGlobalOnlyAndOldDecoderRoundTrip(t *testing.T) {
 			t.Fatalf("%s: %v", scope, err)
 		}
 	}
-	value := `{"build":{"host":"build-host","remote_root":"/srv/build"}}`
+	value := `{"build":{"host":"build-host","remote_root":"/srv/build","default_timeout_sec":30}}`
 	if err := r.Set(key, value, SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}

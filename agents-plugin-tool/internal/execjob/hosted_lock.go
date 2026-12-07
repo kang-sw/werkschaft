@@ -191,6 +191,9 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 			v.LockOutcome = wslock.MergeOutcome(v.LockOutcome, wslock.OutcomeStopped)
 		}
 	}
+	if v.FetchStatus != nil && v.FetchStatus.Error != "" {
+		v.LockNotice = v.FetchStatus.Error
+	}
 	v.LockOutcome = h.lockOutcome(v.LockDomain, v.LockOutcome)
 	switch {
 	case !v.Terminal():

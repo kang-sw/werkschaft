@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,13 +23,14 @@ const lockRemoteStopTimeout = 8 * time.Second
 
 // These dependencies keep the production SSH path intact in deterministic tests.
 type lockRemoteControllerDeps struct {
-	Clock     wslockremote.Clock
-	Keepalive time.Duration
-	LookRsync func() string
-	Started   func(*exec.Cmd)
-	Wakes     func(lockControllerOptions) *lockWakes
-	CacheMiss *bool
-	Outcome   *string
+	Clock       wslockremote.Clock
+	Keepalive   time.Duration
+	LookRsync   func() string
+	Started     func(*exec.Cmd)
+	Wakes       func(lockControllerOptions) *lockWakes
+	CacheMiss   *bool
+	Outcome     *string
+	FetchStatus *wslock.FetchStatus
 }
 
 type lockRemoteWriter struct {
@@ -51,16 +53,18 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 		return lockError(opts.Stderr, 2, err)
 	}
 	outcome := ""
+	fetchStatus := wslock.FetchStatus{State: wslock.FetchSkipped}
 	defer func() {
 		if outcome == "" {
 			outcome = wslock.OutcomeFromExit(code)
 		}
-		fmt.Fprint(opts.Stderr, wslock.FormatResult(opts.Domain, outcome, code, nil))
+		fmt.Fprint(opts.Stderr, wslock.FormatResult(opts.Domain, outcome, code, &fetchStatus))
 	}()
 	if err := lockTimeout(opts.Timeout); err != nil {
 		return lockError(opts.Stderr, 2, err)
 	}
 	deps.Outcome = &outcome
+	deps.FetchStatus = &fetchStatus
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	stopSignals := stops
@@ -158,6 +162,11 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	}
 	defer errR.Close()
 	defer errW.Close()
+	// Win32-OpenSSH 9.5p1 exec stdin can freeze at ~0.5–1 MiB (sshd
+	// "rcvd adjust"), even with stdin kept open. tar_push and the rsync bridge
+	// share this pipe; use sftp staging if the field failure reproduces.
+	// AhnLab V3 also blocked large SFTP staging transfers (hundreds of MB to GB);
+	// any future transport change needs owner/AV review.
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
 	if err = cmd.Start(); err != nil {
 		return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
@@ -264,18 +273,21 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
 	}
 
+	fetches, cancelFetches := context.WithCancel(context.Background())
+	defer cancelFetches()
 	transfers, cancelTransfers := context.WithCancel(context.Background())
 	defer cancelTransfers()
 	type transferResult struct {
-		next string
-		err  error
+		next  string
+		err   error
+		fetch *wslock.FetchStatus
 	}
 	completed := make(chan transferResult, 1)
 	var active sync.WaitGroup
 	defer func() { cancelTransfers(); _ = c.Close(); active.Wait() }()
 	transfer := func(next string, f func() error) {
 		active.Add(1)
-		go func() { defer active.Done(); completed <- transferResult{next, f()} }()
+		go func() { defer active.Done(); completed <- transferResult{next: next, err: f()} }()
 	}
 	// Control writes may block behind data on a frozen SSH pipe. The single
 	// ordered writer keeps the state router responsive to stop and watchdogs.
@@ -312,9 +324,16 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	var localFailure error
 	acquired := false
 	remoteCancelled := false
+	remoteOutcome := ""
+	payloadCode := 0
+	payloadEnded := false
+	fetchStatus := wslock.FetchStatus{State: wslock.FetchSkipped}
 	result := func() string {
 		if localFailure != nil {
 			return wslock.OutcomeFail
+		}
+		if remoteOutcome != "" {
+			return remoteOutcome
 		}
 		if ctx.Err() != nil || remoteCancelled {
 			if acquired {
@@ -325,6 +344,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		return wslock.OutcomeFromExit(code)
 	}
 	defer func() {
+		if deps.FetchStatus != nil {
+			*deps.FetchStatus = fetchStatus
+		}
 		if deps.Outcome != nil {
 			*deps.Outcome = result()
 		}
@@ -336,6 +358,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			code = lockError(opts.Stderr, 3, localFailure)
 		}
 		m.State = "canceled"
+		wakes.fetch(fetchStatus)
 		wakes.result(result(), code, lockSignal(ctx))
 		wakes.remote("canceled", m)
 		return code
@@ -349,13 +372,26 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			stopped = true
 			stop = nil
 			helloDeadline = nil
-			cancelTransfers()
+			if phase != "running" && phase != "fetching" {
+				cancelTransfers()
+			}
 			send(wslockremote.Control{Type: wslockremote.ControlCancel})
-			stopTimer = time.NewTimer(lockRemoteStopTimeout)
-			stopDeadline = stopTimer.C
+			if phase != "fetching" {
+				stopTimer = time.NewTimer(lockRemoteStopTimeout)
+				stopDeadline = stopTimer.C
+			}
 		case <-stopDeadline:
 			return stopResult(wslockremote.Control{})
 		case result := <-completed:
+			if result.fetch != nil {
+				fetchStatus = *result.fetch
+				if fetchStatus.Error != "" {
+					wakes.notice(fetchStatus.Error)
+					lockError(opts.Stderr, 0, errors.New(fetchStatus.Error))
+				}
+				send(wslockremote.Control{Type: result.next})
+				continue
+			}
 			if stopped {
 				continue
 			}
@@ -367,12 +403,24 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			send(wslockremote.Control{Type: result.next})
 		case m, ok := <-c.Controls():
 			if !ok {
-				if stopped {
-					return stopResult(wslockremote.Control{})
-				}
 				if phase == "hello" && profile.RemoteBinPath == "" && deps.CacheMiss != nil {
 					*deps.CacheMiss = true
 					return 3
+				}
+				if phase == "fetching" && len(start.Fetch) > 0 {
+					fetchStatus.State = wslock.FetchFailed
+					fetchStatus.Error = fmt.Sprintf("remote fetch connection lost: %v", c.Err())
+					wakes.notice(fetchStatus.Error)
+					lockError(opts.Stderr, 0, errors.New(fetchStatus.Error))
+				}
+				if payloadEnded {
+					wakes.fetch(fetchStatus)
+					wakes.result(result(), payloadCode, lockSignal(ctx))
+					wakes.remote("released", wslockremote.Control{State: "released"})
+					return payloadCode
+				}
+				if stopped {
+					return stopResult(wslockremote.Control{})
 				}
 				return lost()
 			}
@@ -387,6 +435,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						return 3
 					}
 					return lockError(opts.Stderr, 3, errors.New("remote worker protocol mismatch; set remote_bin_path to an upgraded compatible ws-mcp"))
+				}
+				if start.TimeoutSec > 0 && !slices.Contains(m.Features, "deadline") {
+					return lockError(opts.Stderr, 3, errors.New("remote worker lacks deadline support; upgrade remote_bin_path to a ws-mcp with the deadline feature"))
 				}
 				helloDeadline = nil
 				helloTimer.Stop()
@@ -411,9 +462,6 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				}
 				return lockError(opts.Stderr, code, fmt.Errorf("remote worker %v: %s", m.Code, m.Text))
 			case wslockremote.ControlState:
-				if stopped {
-					continue
-				}
 				valid := m.State == "queued" && phase == "queued" ||
 					m.State == "syncing" && phase == "queued" ||
 					m.State == "running" && phase == "syncing" ||
@@ -445,9 +493,26 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						}()
 					}
 				case "fetching":
-					transfer(wslockremote.ControlFinish, func() error {
-						return wslockremote.FetchPaths(transfers, router, opts.Remote.Worktree, start.Fetch)
-					})
+					if n, ok := m.Code.(float64); ok && n >= -1 && n <= 255 && float64(int(n)) == n {
+						payloadCode = int(n)
+						if payloadCode < 0 {
+							payloadCode = 1
+						}
+						payloadEnded = true
+					}
+					if wslock.ValidOutcome(m.Outcome) {
+						remoteOutcome = m.Outcome
+					}
+					if stopTimer != nil {
+						stopTimer.Stop()
+						stopDeadline = nil
+					}
+					active.Add(1)
+					go func() {
+						defer active.Done()
+						status := wslockremote.FetchPathsStatus(fetches, router, opts.Remote.Worktree, start.Fetch)
+						completed <- transferResult{next: wslockremote.ControlFinish, fetch: &status}
+					}()
 				}
 			case wslockremote.ControlExit:
 				if !stopped && sshFailed.Load() {
@@ -456,15 +521,25 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if !stopped && phase != "fetching" {
 					return lockError(opts.Stderr, 3, errors.New("remote exit before fetch completed"))
 				}
-				if stopped || m.Signal == "canceled" {
+				if m.Outcome != "" && wslock.ValidOutcome(m.Outcome) {
+					remoteOutcome = m.Outcome
+				}
+				if m.Signal == "canceled" || stopped && (remoteOutcome == "" || remoteOutcome == wslock.OutcomeStopped || remoteOutcome == wslock.OutcomeCancelled) {
 					return stopResult(m)
 				}
 				code, ok := m.Code.(float64)
-				if !ok || code < 0 || code > 255 || float64(int(code)) != code {
+				if !ok || code < -1 || code > 255 || float64(int(code)) != code {
 					return lockError(opts.Stderr, 3, errors.New("invalid remote exit code"))
 				}
 				m.State = "released"
-				wakes.result(wslock.OutcomeFromExit(int(code)), int(code), "")
+				if remoteOutcome == "" {
+					remoteOutcome = wslock.OutcomeFromExit(int(code))
+				}
+				if code < 0 {
+					code = 1
+				}
+				wakes.fetch(fetchStatus)
+				wakes.result(remoteOutcome, int(code), "")
 				wakes.remote("released", m)
 				return int(code)
 			default:

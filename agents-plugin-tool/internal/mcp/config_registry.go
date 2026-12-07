@@ -621,7 +621,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		Key:                   wslockremote.ProfilesConfigKey,
 		WriterTool:            "config.tune",
 		ResetTool:             "config.tune",
-		ValueFields:           []tuningField{{Name: "value", Description: "JSON object mapping profile names to SSH host, remote_root, and optional connection settings. Global-only."}},
+		ValueFields:           []tuningField{{Name: "value", Description: "JSON object mapping profile names to SSH host, remote_root, optional connection settings, and default_timeout_sec (0..604800; 0 means none). An invocation timeout overrides the profile default. Global-only."}},
 		NoAgentVisible:        true,
 		RequiresLeadAuthority: true,
 		ResolverBacked:        true,

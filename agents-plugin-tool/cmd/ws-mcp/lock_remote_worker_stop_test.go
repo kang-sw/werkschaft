@@ -109,8 +109,22 @@ func TestRemoteWorkerCancelAndLoss(t *testing.T) {
 				p.stdin.drop.Store(true) // Drop all controller traffic, including automatic pings.
 			default:
 				p.send(t, wslockremote.Control{Type: wslockremote.ControlCancel})
+				if phase == "running" || phase == "fetching" {
+					if phase == "running" {
+						p.state(t, "fetching")
+					}
+					remoteDomainEmpty(t, identity)
+					p.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
+				}
 				exit := p.control(t, wslockremote.ControlExit)
-				if exit.Code != float64(-1) || exit.Signal != "canceled" {
+				want := wslock.OutcomeCancelled
+				if phase == "running" {
+					want = wslock.OutcomeStopped
+				}
+				if phase == "fetching" {
+					want = wslock.OutcomePass
+				}
+				if exit.Outcome != want {
 					t.Fatal(exit)
 				}
 			}
@@ -127,6 +141,8 @@ func TestRemoteWorkerCancelAndLoss(t *testing.T) {
 			nextStart := remoteStart(t, cache, "next", "lane", "hold", 0)
 			if holder != nil {
 				holder.send(t, wslockremote.Control{Type: wslockremote.ControlCancel})
+				holder.state(t, "fetching")
+				holder.send(t, wslockremote.Control{Type: wslockremote.ControlFinish})
 				holder.control(t, wslockremote.ControlExit)
 				holder.wait(t, 0)
 			}
