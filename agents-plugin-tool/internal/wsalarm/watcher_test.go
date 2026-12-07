@@ -337,3 +337,26 @@ func TestWatcherOnPurgedSkipsEmptyAndFailedPurge(t *testing.T) {
 		})
 	}
 }
+
+func TestWatcherOnPurgedExcludesDisarmed(t *testing.T) {
+	store := newTestStore(t)
+	a, b := addTest(t, store, "lead"), addTest(t, store, "lead")
+	if found, err := store.Disarm("lead", a.ID); !found || err != nil {
+		t.Fatal(found, err)
+	}
+	var removed []Alarm
+	done := make(chan struct{})
+	w := NewWatcher(WatcherOptions{Store: store, OnPurged: func(id string, alarms []Alarm) {
+		if id != "lead" || store.HasActive(id) {
+			t.Error("invalid post-purge callback", id)
+		}
+		removed = alarms
+		close(done)
+	}})
+	t.Cleanup(w.Close)
+	w.OnLeadClosed("lead")
+	wstestutil.WaitSignal(t, "purged remaining alarm", done)
+	if !reflect.DeepEqual(removed, []Alarm{b}) {
+		t.Fatalf("OnPurged = %+v, want %+v", removed, b)
+	}
+}

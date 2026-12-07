@@ -121,12 +121,11 @@ func (u *userAlarms) CancelAll(replyID string) (int, int64, error) {
 	if err := u.OpenHostedLead(replyID); err != nil {
 		return 0, 0, err
 	}
-	snapshot := u.store.SnapshotForSession(replyID).Alarms
-	n, rev, err := u.store.CancelAll(replyID)
-	if n > 0 && err == nil {
-		u.recordCancelled(replyID, wsalerthistory.ReasonUser, snapshot)
+	removed, rev, err := u.store.CancelAllRemoved(replyID)
+	if len(removed) > 0 && err == nil {
+		u.recordCancelled(replyID, wsalerthistory.ReasonUser, removed)
 	}
-	return n, rev, err
+	return len(removed), rev, err
 }
 
 func (u *userAlarms) Rev(replyID string) int64 { return u.store.Rev(replyID) }
@@ -151,14 +150,13 @@ func (u *userAlarms) reconcile() (int, error) {
 		if u.runner.Exists(id) {
 			continue
 		}
-		snapshot := u.store.SnapshotForSession(id).Alarms
-		n, err := u.store.PurgeSession(id)
-		total += n
+		removed, err := u.store.PurgeSessionRemoved(id)
+		total += len(removed)
 		if err != nil {
 			return total, err
 		}
-		if n > 0 {
-			u.recordCancelled(id, wsalerthistory.ReasonSessionClosed, snapshot)
+		if len(removed) > 0 {
+			u.recordCancelled(id, wsalerthistory.ReasonSessionClosed, removed)
 		}
 	}
 	return total, nil
@@ -174,10 +172,9 @@ func (u *userAlarms) sessionForgotten(replyID string) {
 				u.watcher.OnLeadClosed(replyID)
 				return
 			}
-			snapshot := u.store.SnapshotForSession(replyID).Alarms
-			n, err := u.store.PurgeSession(replyID)
-			if err == nil && n > 0 {
-				u.recordCancelled(replyID, wsalerthistory.ReasonSessionClosed, snapshot)
+			removed, err := u.store.PurgeSessionRemoved(replyID)
+			if err == nil && len(removed) > 0 {
+				u.recordCancelled(replyID, wsalerthistory.ReasonSessionClosed, removed)
 			}
 			if err != nil && !errors.Is(err, wsalarm.ErrStoreClosed) && u.logw != nil {
 				fmt.Fprintf(u.logw, "dashboard: alarm cleanup: %v\n", err)

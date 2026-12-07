@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsalarm"
@@ -183,4 +184,77 @@ func TestUserAlarmHistoryForgottenWithoutWatcher(t *testing.T) {
 	wstestutil.WaitSignal(t, "fallback purge history committed", done)
 	assertCancelledHistory(t, f.host.history.Load(), wsalerthistory.ReasonSessionClosed, a)
 	assertAlarmSchemaV1(t, dir)
+}
+
+// The removal set is captured under the store mutex, so there is no separate
+// snapshot window left to coordinate. Hold dispatch between disarm and fire
+// recording to exercise cancellation-first history ordering deterministically.
+func TestUserAlarmHistoryCleanupWhileFireRecordingPending(t *testing.T) {
+	for _, cleanup := range []string{"cancel_all", "lead_close", "reconcile"} {
+		t.Run(cleanup, func(t *testing.T) {
+			f := newAlarmE2E(t)
+			a, b := f.arm("fired condition"), f.arm("cancelled condition")
+			disarmed, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			f.daemon.SetAlarmDisarmer(func(id, alarmID string) (bool, error) {
+				found, err := f.alarms.Disarm(id, alarmID)
+				close(disarmed)
+				<-release
+				return found, err
+			})
+			var result wsdashboard.AlertDispatchResult
+			var dispatchErr error
+			go func() {
+				defer close(done)
+				result, dispatchErr = f.daemon.DispatchUserAlert(context.Background(), wsdashboard.UserAlert{
+					ReplyID: f.id, AlarmID: a.ID, Title: "Done", Message: "Verified", Urgency: "alarm",
+				})
+			}()
+			t.Cleanup(func() {
+				once.Do(func() { close(release) })
+				wstestutil.WaitSignal(t, "dispatch joined", done)
+			})
+			wstestutil.WaitSignal(t, "dispatch disarmed before recording", disarmed)
+			reason := wsalerthistory.ReasonSessionClosed
+			switch cleanup {
+			case "cancel_all":
+				reason = wsalerthistory.ReasonUser
+				if n, _, err := f.alarms.CancelAll(f.id); n != 1 || err != nil {
+					t.Fatalf("cancel all = %d %v", n, err)
+				}
+			case "lead_close":
+				if _, err := f.runner.CloseConversation(f.id); err != nil {
+					t.Fatal(err)
+				}
+				f.alarms.watcher.Close()
+			case "reconcile":
+				f.alarms.runner = &userAlarmRunnerFake{open: map[string]bool{}}
+				if n, err := f.alarms.reconcile(); n != 1 || err != nil {
+					t.Fatalf("reconcile = %d %v", n, err)
+				}
+			}
+			h := f.host.history.Load()
+			assertCancelledHistory(t, h, reason, b)
+			once.Do(func() { close(release) })
+			wstestutil.WaitSignal(t, "fire recorded after cleanup", done)
+			if dispatchErr != nil || !result.AlarmDisarmed {
+				t.Fatalf("dispatch = %+v %v", result, dispatchErr)
+			}
+			entries := h.Snapshot().Entries
+			if len(entries) != 2 {
+				t.Fatalf("terminal history = %+v", entries)
+			}
+			want := map[string]string{a.ID: wsalerthistory.KindAlarmFired, b.ID: wsalerthistory.KindAlarmCancelled}
+			for _, entry := range entries {
+				if entry.Kind != want[entry.AlarmID] {
+					t.Fatalf("unexpected terminal entry %+v", entry)
+				}
+				delete(want, entry.AlarmID)
+			}
+			if len(want) != 0 {
+				t.Fatalf("missing terminal entries %+v", want)
+			}
+			assertAlarmSchemaV1(t, f.dir)
+		})
+	}
 }

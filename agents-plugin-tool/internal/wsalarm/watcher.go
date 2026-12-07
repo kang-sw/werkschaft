@@ -374,10 +374,9 @@ func (w *Watcher) OnLeadClosed(id string) {
 		w.wg.Add(1)
 		go func() {
 			defer w.wg.Done()
-			snapshot := w.opts.Store.SnapshotForSession(id).Alarms
-			n, err := w.opts.Store.PurgeSession(id)
-			if err == nil && n > 0 && w.opts.OnPurged != nil {
-				w.opts.OnPurged(id, snapshot)
+			removed, err := w.opts.Store.PurgeSessionRemoved(id)
+			if err == nil && len(removed) > 0 && w.opts.OnPurged != nil {
+				w.opts.OnPurged(id, removed)
 			}
 			if err != nil && w.opts.Log != nil {
 				w.mu.Lock()
