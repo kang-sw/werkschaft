@@ -513,16 +513,6 @@
     "261206-feat-werkschaft-mcp-proxy-ws-do-and-playbook-grants": {
       "registered_at": "2026-12-06T03:37:15Z"
     },
-    "261207-bug-volumetric-sky-near-cloud-bicubic-blocky-regression": {
-      "registered_at": "2026-12-07T07:52:54Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T08:21:15Z"
-      }
-    },
     "261207-feat-runtime-live-dev-source-swap-and-ems-recovery": {
       "registered_at": "2026-12-07T05:58:38Z",
       "lease": {
@@ -535,6 +525,9 @@
           "branch": "impl/develop/shrug-scope-petal"
         }
       }
+    },
+    "261207-feat-volumetric-sky-close-overhead-hero-cloud-diversity": {
+      "registered_at": "2026-12-07T08:54:59Z"
     },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
       "registered_at": "2026-12-07T03:11:01Z"
