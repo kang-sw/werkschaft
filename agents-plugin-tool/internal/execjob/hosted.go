@@ -76,10 +76,12 @@ type HostedOptions struct {
 	// LockProfileFile optionally isolate the shared lock root and lane profile.
 	// Locks is a display-only projection; the holder owns the controller.
 	LockBinary, LockRoot, LockProfileFile string
-	Locks                                 LockProjector
-	Holders                               HostedHolders
-	Store                                 HostedStore
-	Sessions                              HostedSessions
+	// LockSSHProgram overrides SSH only for controller integration fixtures.
+	LockSSHProgram string
+	Locks          LockProjector
+	Holders        HostedHolders
+	Store          HostedStore
+	Sessions       HostedSessions
 	// ExitDir holds each job holder's exit copy (wsholder.LaunchSpec.ExitCopy),
 	// one file per job, named by its exec id.
 	ExitDir string

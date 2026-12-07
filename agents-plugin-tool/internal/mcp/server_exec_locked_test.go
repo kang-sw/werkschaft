@@ -66,7 +66,7 @@ func TestExecLockedValidation(t *testing.T) {
 		{"lane", map[string]any{"exe": "echo", "lane": "../lane"}, "invalid lane"},
 		{"eta", map[string]any{"exe": "echo", "eta": "soon"}, "invalid eta"},
 		{"empty eta", map[string]any{"exe": "echo", "eta": ""}, "invalid eta"},
-		{"profile", map[string]any{"exe": "echo", "profile": "builder"}, "exec.locked: remote profiles are not enabled in this build (profile=builder)"},
+		{"profile", map[string]any{"exe": "echo", "profile": "builder"}, "exec.locked: unknown remote profile"},
 		{"sync", map[string]any{"exe": "echo", "sync_dirs": []any{"src"}}, "sync_dirs requires a remote profile"},
 		{"fetch", map[string]any{"exe": "echo", "fetch_paths": []any{}}, "fetch_paths requires a remote profile"},
 	}

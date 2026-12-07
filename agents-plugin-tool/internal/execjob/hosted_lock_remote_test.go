@@ -1,0 +1,90 @@
+package execjob
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestHostedRemoteLockPayloadAndApproval(t *testing.T) {
+	for _, shell := range []bool{false, true} {
+		t.Run(map[bool]string{false: "exe", true: "cmd"}[shell], func(t *testing.T) {
+			fx := newHostedFixture(t, time.Hour)
+			defer fx.h.Close()
+			root := t.TempDir()
+			cwd := filepath.Join(root, "src")
+			if err := os.Mkdir(cwd, 0700); err != nil {
+				t.Fatal(err)
+			}
+			profileFile := filepath.Join(root, "profile.json")
+			if err := os.WriteFile(profileFile, []byte("{broken"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			fx.h.opts.LockBinary = "/native/ws-mcp"
+			fx.h.opts.LockProfileFile = profileFile
+			payload := []string{"only-on-target.exe", "literal arg"}
+			if shell {
+				payload = []string{"printf '%s' \"$VALUE\"; remote-only-tool"}
+			}
+			spec := &LockSpec{Lane: "heavy", Profile: "builder", Project: "Project Name", Sync: []string{"src"}, Fetch: []string{"out/bin"}, Shell: shell}
+			req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: cwd, Argv: payload, Display: strings.Join(payload, " "), Async: true, Lock: spec}
+			if shell {
+				req.Command = payload[0]
+			}
+			var approved HostedCall
+			req.ApproveModel = func(_ context.Context, call HostedCall, _ bool) (bool, error) { approved = call; return true, nil }
+			req.BindJob = func(string) error { return nil }
+			v, err := fx.h.Launch(context.Background(), make(chan struct{}), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spawn := fx.holders.spawnOf(v.HolderID)
+			want := []string{"/native/ws-mcp", "lock", "--domain", v.LockDomain, "--lane", "heavy", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--sync", "src", "--fetch", "out/bin"}
+			if shell {
+				want = append(want, "--shell")
+			}
+			want = append(append(want, "--"), payload...)
+			if !reflect.DeepEqual(want, spawn.Argv) {
+				t.Fatalf("argv=%q want=%q", spawn.Argv, want)
+			}
+			if !reflect.DeepEqual(v.Argv, payload) || v.LockProfile != "builder" || v.LockNotice != "" {
+				t.Fatalf("view=%+v", v)
+			}
+			if !strings.Contains(approved.Command, "[remote profile: builder]") || approved.Program != payload[0] {
+				t.Fatalf("approval=%+v", approved)
+			}
+			if stored, ok := fx.store.row(v.ID); !ok || stored.LockProfile != "builder" {
+				t.Fatalf("stored=%+v", stored)
+			}
+			if spec.Worktree != "" || spec.RemoteCwd != "" {
+				t.Fatal("shared spec mutated")
+			}
+			fx.holders.exit(v.HolderID, 0)
+		})
+	}
+}
+
+func TestHostedRemoteLockCwdAndPaths(t *testing.T) {
+	root := t.TempDir()
+	for _, tc := range []struct {
+		cwd         string
+		sync, fetch []string
+	}{
+		{cwd: t.TempDir()}, {cwd: root, sync: []string{"../escape"}}, {cwd: root, fetch: []string{"/absolute"}},
+	} {
+		req := HostedLaunch{Root: root, Cwd: tc.cwd}
+		spec := LockSpec{Profile: "builder", Sync: tc.sync, Fetch: tc.fetch}
+		if err := prepareRemoteLock(&req, &spec); err == nil {
+			t.Fatalf("accepted %+v", tc)
+		}
+	}
+	req := HostedLaunch{Root: root, Cwd: root}
+	spec := LockSpec{Profile: "builder"}
+	if err := prepareRemoteLock(&req, &spec); err != nil || spec.RemoteCwd != "" {
+		t.Fatalf("root cwd: %+v %v", spec, err)
+	}
+}

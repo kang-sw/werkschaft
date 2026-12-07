@@ -61,13 +61,21 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	if err != nil {
 		return HostedView{}, err
 	}
+	if req.Lock != nil && req.Lock.Profile != "" && !withinLaunchRoots(realRoot, realCwd, nil) {
+		return HostedView{}, errors.New("exec.locked: remote cwd must be inside session root")
+	}
 	if req.ReadOnly && !withinLaunchRoots(realRoot, realCwd, req.ExtraRoots) {
 		return HostedView{}, refuse("the resolved working directory %q is outside the worktree root %q", realCwd, realRoot)
 	}
 	// The program resolves before the approval, so the prompt names the
 	// binary that starts.
 	argv := append([]string(nil), req.Argv...)
-	bin, lookErr := lookProgram(argv[0], req.Environ)
+	remote := req.Lock != nil && req.Lock.Profile != ""
+	bin := argv[0]
+	var lookErr error
+	if !remote {
+		bin, lookErr = lookProgram(argv[0], req.Environ)
+	}
 	if lookErr != nil && !req.Legacy {
 		return HostedView{}, lookErr
 	}
@@ -312,7 +320,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	// CreateProcess refuses \\?\ as a current directory. A Windows cwd past
 	// MAX_PATH fails at process start, as it did before admission resolved
 	// it (the path reached the same CreateProcess).
-	if windowsScriptIndex(argv, goruntime.GOOS == "windows") >= 0 {
+	if !remote && windowsScriptIndex(argv, goruntime.GOOS == "windows") >= 0 {
 		// Serialize script creation with terminal cleanup. Stops already wait for
 		// the spawn hand-over; a holder exit must not remove a half-written script.
 		h.mu.Lock()
@@ -335,7 +343,7 @@ func (h *Hosted) Launch(ctx context.Context, drain <-chan struct{}, req HostedLa
 	h.mu.Lock()
 	launchRow := j.row
 	h.mu.Unlock()
-	argv = h.lockedArgv(launchRow, argv)
+	argv = h.lockedArgv(launchRow, argv, req.Lock)
 	st, err := h.opts.Holders.Spawn(holder, wsholder.SpawnSpec{Argv: argv, Cwd: realCwd, Env: environMap(req.Environ), Mode: "pipe", Input: req.Stdin, InputEOF: !req.StdinOpen})
 	unlockAuthority()
 	if err != nil {
@@ -674,6 +682,9 @@ func lookProgram(name string, environ []string) (string, error) {
 // approvalCall is req as its approval shows it, starting program.
 func approvalCall(req HostedLaunch, program string) HostedCall {
 	call := HostedCall{Tool: req.Tool, Command: req.Display, Cwd: req.Cwd, Program: program, StdinBytes: len(req.Stdin)}
+	if req.Lock != nil && req.Lock.Profile != "" {
+		call.Command = "[remote profile: " + req.Lock.Profile + "] " + call.Command
+	}
 	for name, value := range req.Env {
 		call.Env = append(call.Env, name+"="+value)
 	}

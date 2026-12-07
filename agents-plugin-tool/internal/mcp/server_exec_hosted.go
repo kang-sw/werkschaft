@@ -130,7 +130,12 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 	grants := s.fileWrites.CurrentGrants()
 	reach := execjob.Reach{Roots: grants.ReadRoots, Programs: grants.Programs}
 	var req execjob.HostedLaunch
-	if name == "exec.run" || name == "exec.locked" && args["exe"] != nil {
+	if lock != nil && lock.Profile != "" {
+		req, err = s.remoteLockedLaunch(owner, name, root, cwdArg, args, overlay, lock, readOnly, reach)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	} else if name == "exec.run" || name == "exec.locked" && args["exe"] != nil {
 		cwd, err := execjob.ResolveWorkingDirRoots(root, reach.Roots, cwdArg)
 		if err != nil {
 			return toolTextResponse(id, "", err)

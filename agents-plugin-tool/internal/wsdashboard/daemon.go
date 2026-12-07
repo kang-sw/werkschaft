@@ -579,6 +579,7 @@ type Daemon struct {
 	// (ExecJobsChanged bumps it).
 	execHUD        atomic.Pointer[ExecJobsService]
 	execRev        atomic.Int64
+	lockService    atomic.Pointer[LockService]
 	trackerData    atomic.Int64
 	trackerAnswers trackerAnswers
 	// entries caches rendered conversation entries per session.

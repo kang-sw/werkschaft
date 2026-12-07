@@ -142,9 +142,9 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run cmd XOR exe in a named lock lane; profile names a remote SSH profile (reserved).
+     * Run cmd XOR exe in a named lock lane; profile selects a global SSH profile.
      * @tier 0
-     * @brief Run cmd XOR exe in a named lock lane; profile names a remote SSH profile (reserved).
+     * @brief Run cmd XOR exe in a named lock lane; profile selects a global SSH profile.
      */
     function locked(args: {
       /** Your ws session key. */
@@ -169,13 +169,13 @@ declare namespace ws {
       max_bytes?: number;
       /** Lane; default "default". */
       lane?: string;
-      /** Null or omit for local. */
+      /** Global SSH profile; omit for local. */
       profile?: string | null;
       /** Duration display hint. */
       eta?: string;
-      /** Directories to sync. */
+      /** Profile only: root-relative sync directories. */
       sync_dirs?: string[];
-      /** Paths to fetch. */
+      /** Profile only: root-relative artifact paths. */
       fetch_paths?: string[];
     }): string;
   }

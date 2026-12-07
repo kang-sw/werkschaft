@@ -51,8 +51,9 @@ type Lane struct {
 
 // State is a caller-owned snapshot of nonempty lanes and their view revision.
 type State struct {
-	Revision uint64 `json:"revision"`
-	Lanes    []Lane `json:"lanes"`
+	Revision uint64          `json:"revision"`
+	Lanes    []Lane          `json:"lanes"`
+	Remote   []RemoteProfile `json:"remote,omitempty"`
 }
 type observer interface {
 	Snapshot(context.Context) (wslock.Snapshot, error)
@@ -70,6 +71,8 @@ type Projector struct {
 	lanes     map[string]observer
 	own       map[string]execjob.LockMeta
 	wakes     map[string]WakeMeta
+	wakeSeq   map[string]uint64
+	sequence  uint64
 	state     State
 	closed    bool
 	lastErr   error
@@ -98,7 +101,7 @@ func New(root string) (*Projector, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Projector{root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), wakes: make(map[string]WakeMeta), state: State{Lanes: []Lane{}}}, nil
+	return &Projector{root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), wakes: make(map[string]WakeMeta), wakeSeq: make(map[string]uint64), state: State{Lanes: []Lane{}}}, nil
 }
 
 // Close releases the held root and lane observers. Repeated calls are harmless.
@@ -142,6 +145,13 @@ func (p *Projector) Untrack(domain string) {
 	if p.closed {
 		return
 	}
+	if meta, ok := p.own[domain]; ok && meta.Profile != "" {
+		delete(p.own, domain)
+		delete(p.wakes, domain)
+		delete(p.wakeSeq, domain)
+		p.lastErr = p.refresh()
+		return
+	}
 	var err error
 	// Discover lanes first, including records from a reattached controller.
 	err = p.refresh()
@@ -151,6 +161,7 @@ func (p *Projector) Untrack(domain string) {
 	}
 	delete(p.own, domain)
 	delete(p.wakes, domain)
+	delete(p.wakeSeq, domain)
 	p.lastErr = errors.Join(err, p.refresh())
 }
 
@@ -168,6 +179,10 @@ func (p *Projector) Wake(meta WakeMeta) error {
 	}
 	meta.Lane = lane
 	meta.Remote = append(json.RawMessage(nil), meta.Remote...)
+	if !reflect.DeepEqual(p.wakes[meta.Domain], meta) {
+		p.sequence++
+		p.wakeSeq[meta.Domain] = p.sequence
+	}
 	p.wakes[meta.Domain] = meta
 	p.lastErr = p.refresh()
 	return p.lastErr
@@ -202,6 +217,18 @@ func clone(s State) State {
 			a.Remote = append(json.RawMessage(nil), a.Remote...)
 		}
 	}
+	if len(s.Remote) > 0 {
+		result.Remote = make([]RemoteProfile, len(s.Remote))
+		for i, g := range s.Remote {
+			result.Remote[i] = g
+			result.Remote[i].Lanes = append(json.RawMessage(nil), g.Lanes...)
+			result.Remote[i].Attempts = append([]RemoteAttempt(nil), g.Attempts...)
+			for j := range result.Remote[i].Attempts {
+				a := &result.Remote[i].Attempts[j]
+				a.Holder = append(json.RawMessage(nil), a.Holder...)
+			}
+		}
+	}
 	return result
 }
 
@@ -215,6 +242,13 @@ func (p *Projector) Status(lane, domain string) (string, int) {
 	lane, err := wslock.NormalizeLane(lane)
 	if err != nil {
 		return "", 0
+	}
+	for _, g := range p.state.Remote {
+		for _, a := range g.Attempts {
+			if a.Domain == domain && a.Lane == lane {
+				return a.State, a.Position
+			}
+		}
 	}
 	for _, l := range p.state.Lanes {
 		if l.Name != lane {
@@ -338,12 +372,14 @@ func (p *Projector) refresh() error {
 			next.Lanes = append(next.Lanes, lane)
 		}
 	}
+	next.Remote = p.remoteState()
 	for domain := range p.wakes {
-		if !seen[domain] {
+		if meta, own := p.own[domain]; !seen[domain] && (!own || meta.Profile == "") {
 			delete(p.wakes, domain)
+			delete(p.wakeSeq, domain)
 		}
 	}
-	if !reflect.DeepEqual(next.Lanes, p.state.Lanes) {
+	if !reflect.DeepEqual(next.Lanes, p.state.Lanes) || !reflect.DeepEqual(next.Remote, p.state.Remote) {
 		next.Revision = p.state.Revision + 1
 		p.state = next
 	}

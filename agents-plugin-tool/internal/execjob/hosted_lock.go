@@ -8,12 +8,16 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 // LockSpec requests a holder-owned lock controller around the payload.
 // Notice is the target host's effective lane-profile notice.
 type LockSpec struct {
-	Lane, Profile, ETA, Notice string
+	Lane, Profile, ETA, Notice   string
+	Sync, Fetch                  []string
+	Project, Worktree, RemoteCwd string
+	Shell                        bool
 }
 
 // LockMeta joins a hosted job with an independently owned lock attempt.
@@ -24,7 +28,7 @@ type LockMeta struct {
 // LockProjector observes controllers; it never acquires a lease for a job.
 // Track and Untrack refresh at lifecycle boundaries. Untrack may reap only
 // an OS-proven dead supervisor. Status refreshes on demand and returns
-// "queued" or "running" and the waiter's 1-based position (zero otherwise).
+// "queued", "syncing", "running" or "fetching" and the waiter's 1-based position (zero otherwise).
 // Implementations must be concurrent-safe and must not call back into Hosted.
 type LockProjector interface {
 	Track(domain string, meta LockMeta)
@@ -51,12 +55,23 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 	}
 	spec.Lane = lane
 	if spec.Profile != "" {
-		return "", fmt.Errorf("exec.locked: remote profiles are not enabled in this build (profile=%s)", spec.Profile)
+		if err := wslockremote.ValidateProfileName(spec.Profile); err != nil {
+			return "", err
+		}
+		if err := prepareRemoteLock(req, &spec); err != nil {
+			return "", err
+		}
 	}
 	if spec.ETA != "" {
 		if _, err := time.ParseDuration(spec.ETA); err != nil {
 			return "", fmt.Errorf("exec.locked: invalid eta: %w", err)
 		}
+	}
+	if spec.Profile != "" {
+		// The remote worker alone reads its host's lane profile and relays notices.
+		spec.Notice = ""
+		req.Lock = &spec
+		return uuid.NewString(), nil
 	}
 	path := h.opts.LockProfileFile
 	var notices []string
@@ -84,15 +99,31 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 }
 
 // lockedArgv is used only at the spawn boundary, after payload approval,
-// policy checks, executable resolution and Windows script spilling. Stored
+// policy checks and, for local payloads, resolution and script spilling. Stored
 // Argv, Command and approval previews continue to describe the payload.
-func (h *Hosted) lockedArgv(row HostedJobRow, payload []string) []string {
+func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) []string {
 	if row.LockDomain == "" {
 		return payload
 	}
 	argv := []string{h.opts.LockBinary, "lock", "--domain", row.LockDomain, "--lane", row.LockLane}
 	if row.LockETA != "" {
 		argv = append(argv, "--eta", row.LockETA)
+	}
+	if row.LockProfile != "" && spec != nil {
+		argv = append(argv, "--profile", row.LockProfile, "--project", spec.Project, "--worktree", spec.Worktree, "--cwd", spec.RemoteCwd)
+		for _, path := range spec.Sync {
+			argv = append(argv, "--sync", path)
+		}
+		for _, path := range spec.Fetch {
+			argv = append(argv, "--fetch", path)
+		}
+		if spec.Shell {
+			argv = append(argv, "--shell")
+		}
+		if h.opts.LockSSHProgram != "" {
+			argv = append(argv, "--ssh-program", h.opts.LockSSHProgram)
+		}
+		return append(append(argv, "--"), payload...)
 	}
 	if h.opts.LockRoot != "" {
 		argv = append(argv, "--lock-root", h.opts.LockRoot)
@@ -140,10 +171,13 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 	}
 	switch {
 	case !v.Terminal():
+		if notices, ok := h.opts.Locks.(interface{ Notice(string) string }); ok && v.LockProfile != "" {
+			v.LockNotice = notices.Notice(v.LockDomain)
+		}
 		v.LockState = "queued"
 		if h.opts.Locks != nil {
 			state, position := h.opts.Locks.Status(v.LockLane, v.LockDomain)
-			if state == "running" || state == "queued" {
+			if state == "running" || state == "queued" || state == "syncing" || state == "fetching" {
 				v.LockState, v.QueuePosition = state, position
 			}
 		}
