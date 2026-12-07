@@ -1,0 +1,403 @@
+// Run by TestLocksTimelineBrowser against a disposable daemon whose /api/locks
+// is the real projection and history store. "STEP <name>" lines ask the Go
+// test for a live transition; it answers on stdin with the service's call
+// record once the projector has changed. argv: <base> [<shots dir>] [<mockup>]
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const readline = require('node:readline');
+const { pathToFileURL } = require('node:url');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const [base, shots, mockup] = process.argv.slice(2);
+
+const replies = [];
+let waiting = null;
+readline.createInterface({ input: process.stdin }).on('line', l => {
+  if (waiting) { const w = waiting; waiting = null; w(l); } else replies.push(l);
+});
+function step(name) {
+  console.log('STEP ' + name);
+  return new Promise(r => { if (replies.length) r(replies.shift()); else waiting = r; }).then(JSON.parse);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function shot(target, name, opts) {
+  if (!shots) return Promise.resolve();
+  fs.mkdirSync(shots, { recursive: true });
+  return target.screenshot(Object.assign({ path: path.join(shots, name + '.png'), animations: 'disabled' }, opts || {}));
+}
+
+const VP = { desktop: { width: 1440, height: 900 }, mobile: { width: 390, height: 844 } };
+// An idle daemon, fulfilled: nothing active, queued, or remembered.
+const IDLE = { rev: 1, can_fence: true, summary: { active: 0, remote_active: 0, queued: 0, has_suspect: false, has_fencing: false },
+  hosts: [{ id: 'local', name: 'Local', domain: 'local', status: 'online', slots: [{ key: 'heavy', lane: 'heavy' }] },
+    { id: 'builder', name: 'builder', domain: 'remote', status: 'idle', slots: [{ key: 'heavy', lane: 'heavy' }, { key: 'light', lane: 'light' }] }],
+  active: [], queued: [], history: [] };
+
+async function openPage(browser, { theme, vp, idle }) {
+  const context = await browser.newContext({ viewport: VP[vp], colorScheme: theme, permissions: ['clipboard-read', 'clipboard-write'] });
+  await context.addCookies([{ name: 'ws_dashboard_theme', value: theme, url: base }, { name: 'ws_dashboard_lang', value: 'en', url: base }]);
+  await context.addInitScript(() => {
+    if (self !== top) return;
+    const workers = navigator.serviceWorker;
+    if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
+    // The modal's only timer is setInterval(lkTick, 1000); track it live.
+    const T = window.__lkTimers = { set: 0, live: new Set() };
+    const si = window.setInterval, ci = window.clearInterval;
+    window.setInterval = function (fn, ms, ...rest) {
+      const id = si.call(this, fn, ms, ...rest);
+      if (fn && fn.name === 'lkTick') { T.set++; T.live.add(id); }
+      return id;
+    };
+    window.clearInterval = function (id) { T.live.delete(id); return ci.call(this, id); };
+  });
+  const posts = [], reads = [];
+  await context.route('**/*', route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== base) return route.abort();
+    if (idle && url.pathname === '/api/locks' && req.method() === 'GET') return route.fulfill({ json: IDLE, headers: { 'Cache-Control': 'no-store' } });
+    return route.continue();
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('request', r => {
+    const u = new URL(r.url());
+    if (u.pathname === '/api/locks') reads.push(Date.now());
+    else if (u.pathname.startsWith('/api/locks/')) posts.push({ path: u.pathname, body: r.postData() });
+  });
+  page.on('response', r => {
+    const u = new URL(r.url()), p = posts.find(x => x.path === u.pathname && x.status === undefined);
+    if (p) p.status = r.status();
+  });
+  await page.goto(base + '/s/livesession');
+  await page.locator('#locks-trigger').waitFor();
+  const T = key => page.evaluate(k => window.wsT(k), key);
+  return { context, page, errors, posts, reads, T };
+}
+
+const label = page => page.locator('#lk-pill-label').textContent();
+async function waitLabel(page, want, msg) {
+  try { await page.waitForFunction(w => document.querySelector('#lk-pill-label').textContent === w, want, { timeout: 10000 }); } catch (e) {
+    assert.fail(`${msg}: label ${JSON.stringify(await label(page))}, want ${JSON.stringify(want)}`);
+  }
+}
+const rect = (page, sel) => page.evaluate(s => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, r: r.right, b: r.bottom }; }, sel);
+const overlap = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
+
+async function openModal(page) {
+  await page.locator('#locks-trigger').click();
+  await page.locator('#lk-modal').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.lk-host-group').length > 0);
+}
+async function closeModal(page) {
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('#lk-backdrop').hidden);
+}
+
+// The trigger's bar placement and the modal's fit for this viewport.
+async function checkPlacement(page, vp, tag) {
+  const order = await page.evaluate(() => [...document.querySelectorAll('#shell-bottom button[id$="-trigger"]')].map(b => b.id));
+  const i = order.indexOf('locks-trigger');
+  assert.ok(i >= 0, `${tag}: trigger in the bottom bar (${order})`);
+  for (const id of ['ephemeral-trigger', 'holders-trigger']) {
+    const j = order.indexOf(id);
+    if (j < 0) continue;
+    assert.ok(id === 'ephemeral-trigger' ? j === i - 1 : j === i + 1, `${tag}: #locks-trigger sits between ephemeral and holders (${order})`);
+    assert.ok(!overlap(await rect(page, '#locks-trigger'), await rect(page, '#' + id)), `${tag}: #locks-trigger does not overlap #${id}`);
+  }
+  assert.ok(order.includes('holders-trigger'), `${tag}: the holders neighbor renders`);
+  const fit = await page.evaluate(() => { const l = document.querySelector('#lk-pill-label'); return { sw: l.scrollWidth, cw: l.clientWidth, vis: l.getClientRects().length > 0 }; });
+  assert.ok(fit.vis && fit.sw <= fit.cw + 1, `${tag}: the full label shows (${JSON.stringify(fit)})`);
+  if (vp === 'mobile') {
+    // (2839)=a: with #talert visible the label stays whole and insights yields.
+    assert.ok(await page.evaluate(() => !!document.querySelector('#talert') && !!document.querySelector('#talert').closest('.shell-bottom')), `${tag}: #talert sits in the bottom bar`);
+    await page.evaluate(() => { const a = document.querySelector('#talert'); a.hidden = false; a.textContent = 'Build finished'; });
+    const m = await page.evaluate(() => {
+      const l = document.querySelector('#lk-pill-label'), ins = document.querySelector('#shell-bottom .d-ins-entry');
+      return { sw: l.scrollWidth, cw: l.clientWidth, ins: ins ? getComputedStyle(ins).display : 'none', text: l.textContent };
+    });
+    assert.equal(m.ins, 'none', `${tag}: .d-ins-entry hides beside a visible #talert`);
+    assert.ok(m.sw <= m.cw + 1 && /^Lock /.test(m.text), `${tag}: the full label survives #talert (${JSON.stringify(m)})`);
+    for (const id of ['holders-trigger', 'ephemeral-trigger']) {
+      const r = await rect(page, '#' + id);
+      if (r && r.w) assert.ok(!overlap(await rect(page, '#locks-trigger'), r), `${tag}: no overlap with #${id} under #talert`);
+    }
+    await page.evaluate(() => { const a = document.querySelector('#talert'); a.textContent = ''; a.hidden = true; });
+  }
+}
+async function checkModalFit(page, vp, tag) {
+  const m = await rect(page, '#lk-modal'), W = VP[vp].width, H = VP[vp].height;
+  assert.ok(m.x >= 0 && m.y >= 0 && m.r <= W + 0.5 && m.b <= H + 0.5, `${tag}: modal inside the viewport ${JSON.stringify(m)}`);
+  if (vp === 'desktop') assert.ok(Math.abs(m.w - Math.min(0.92 * W, 1380)) < 2 && Math.abs(m.h - 0.76 * H) < 2, `${tag}: desktop modal is min(92vw,1380px) x 76vh ${JSON.stringify(m)}`);
+  else assert.ok(m.w >= W - 14 && m.h >= H - 14, `${tag}: mobile modal fills the viewport ${JSON.stringify(m)}`);
+  const sc = await page.evaluate(() => { const s = document.querySelector('#lk-tl-scroll'); return { sh: s.scrollHeight, ch: s.clientHeight, sw: s.scrollWidth, cw: s.clientWidth }; });
+  assert.ok(sc.sw <= sc.cw + 1, `${tag}: the timeline never scrolls sideways ${JSON.stringify(sc)}`);
+}
+
+// NOW at 75% of every track, the future zone the last quarter, per window.
+async function checkWindows(page, tag) {
+  for (const h of [1, 3, 9, 24]) {
+    await page.locator(`.lk-seg-btn[data-window-hours="${h}"]`).click();
+    const g = await page.evaluate(() => {
+      const tr = document.querySelector('.lk-slot-track'), r = tr.getBoundingClientRect(), now = tr.querySelector('.lk-now-line').getBoundingClientRect(), fz = tr.querySelector('.lk-future-zone').getBoundingClientRect();
+      const ticks = [...document.querySelectorAll('#lk-axis-ticks .lk-tick')].map(t => parseFloat(t.style.left));
+      return { frac: (now.x - r.x) / r.width, fz: (fz.x - r.x) / r.width, fzw: fz.width / r.width, end: Math.max(...ticks), pressed: [...document.querySelectorAll('.lk-seg-btn[aria-pressed="true"]')].map(b => b.dataset.windowHours), pill: !!document.querySelector('#lk-axis-ticks .lk-now-pill') };
+    });
+    assert.ok(Math.abs(g.frac - 0.75) < 0.006, `${tag} ${h}h: NOW at 75% (${g.frac})`);
+    assert.ok(Math.abs(g.fz - 0.75) < 0.006 && Math.abs(g.fzw - 0.25) < 0.006, `${tag} ${h}h: 3/4 past + 1/4 future (${g.fz}, ${g.fzw})`);
+    assert.equal(g.end, 100, `${tag} ${h}h: the last tick closes the track`);
+    assert.deepEqual(g.pressed, [String(h)], `${tag} ${h}h: one pressed window`);
+    assert.ok(g.pill, `${tag} ${h}h: the NOW pill shows`);
+  }
+  await page.locator('.lk-seg-btn[data-window-hours="9"]').click();
+}
+
+async function staticRun(browser, theme, vp) {
+  const tag = `${theme}/${vp}`, { context, page, errors } = await openPage(browser, { theme, vp });
+  try {
+    await waitLabel(page, 'Lock 3 · R2 +2', tag);
+    assert.equal(await page.locator('#locks-trigger').getAttribute('data-state'), 'warn', `${tag}: queued work warns`);
+    await checkPlacement(page, vp, tag);
+    await openModal(page);
+    await checkModalFit(page, vp, tag);
+    await checkWindows(page, tag);
+    if (vp === 'mobile' && theme === 'dark') await shot(page, 'mobile-impl');
+    await closeModal(page);
+    assert.deepEqual(errors, [], `${tag}: no page errors`);
+  } finally { await context.close(); }
+}
+
+async function idleRun(browser) {
+  const tag = 'dark/desktop/idle', { context, page, errors } = await openPage(browser, { theme: 'dark', vp: 'desktop', idle: true });
+  try {
+    await waitLabel(page, 'Lock 0', tag);
+    const st = await page.evaluate(() => {
+      const t = document.querySelector('#locks-trigger'), probe = document.createElement('span');
+      probe.style.color = 'color-mix(in srgb, var(--wb-muted-fg) 78%, transparent)';
+      t.parentNode.appendChild(probe);
+      const want = getComputedStyle(probe).color;
+      probe.remove();
+      return { state: t.dataset.state, color: getComputedStyle(t).color, want };
+    });
+    assert.equal(st.state, 'idle', `${tag}: idle trigger state`);
+    assert.equal(st.color, st.want, `${tag}: "Lock 0" is muted`);
+    await openModal(page);
+    const q = await page.evaluate(() => [...document.querySelectorAll('.lk-host-qbadge')].map(b => ({ empty: b.dataset.empty, sup: b.querySelector('.lk-qb-sup').textContent, wait: b.querySelector('.lk-qb-wait').textContent, color: getComputedStyle(b.querySelector('.lk-qb-wait')).color })));
+    const muted = await page.evaluate(() => { const p = document.createElement('span'); p.style.color = 'var(--wb-muted-fg)'; document.querySelector('#lk-modal').appendChild(p); const c = getComputedStyle(p).color; p.remove(); return c; });
+    for (const b of q) assert.deepEqual(b, { empty: 'true', sup: '0', wait: '0:00:00', color: muted }, `${tag}: muted empty queue badge`);
+    assert.equal(await page.locator('#lk-clear-history').isDisabled(), true, `${tag}: nothing to clear`);
+    await shot(page, 'idle-impl');
+    await closeModal(page);
+    assert.deepEqual(errors, [], `${tag}: no page errors`);
+  } finally { await context.close(); }
+}
+
+async function liveRun(browser) {
+  const tag = 'dark/desktop/live', { context, page, errors, posts, reads, T } = await openPage(browser, { theme: 'dark', vp: 'desktop' });
+  try {
+    const ids = await step('calls');
+    await waitLabel(page, 'Lock 3 · R2 +2', tag);
+    await checkPlacement(page, 'desktop', tag);
+
+    // Idle: no lock timer and no polling while the modal is closed.
+    const r0 = reads.length;
+    await sleep(2500);
+    assert.equal(reads.length, r0, `${tag}: a closed modal never polls /api/locks`);
+    assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 0, `${tag}: no timer while closed`);
+
+    await openModal(page);
+    assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 1, `${tag}: one 1s timer while open`);
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
+    assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 0, `${tag}: no timer while the page is hidden`);
+    await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+    assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 1, `${tag}: the timer resumes when shown`);
+    await checkModalFit(page, 'desktop', tag);
+    await shot(page, 'default-impl');
+
+    // 12+ slot rows scroll vertically under a sticky axis.
+    const rows = await page.locator('.lk-slot-row').count();
+    assert.ok(rows >= 12, `${tag}: ${rows} slot rows`);
+    const sc = await page.evaluate(() => {
+      const s = document.querySelector('#lk-tl-scroll'), ax = () => document.querySelector('.lk-sticky-axis').getBoundingClientRect().top;
+      const a0 = ax(), h = s.scrollHeight > s.clientHeight;
+      s.scrollTop = s.scrollHeight;
+      const r = { h, moved: s.scrollTop > 0, axis: Math.abs(ax() - a0) < 1 };
+      s.scrollTop = 0;
+      return r;
+    });
+    assert.deepEqual(sc, { h: true, moved: true, axis: true }, `${tag}: vertical scroll with a sticky axis`);
+
+    // The running bar starts at its startTime; its label runs past NOW.
+    const geo = await page.evaluate(async run => {
+      const v = await (await fetch('/api/locks')).json(), a = v.active.find(x => x.attempt_id === run);
+      const bar = document.querySelector(`.lk-bar.is-running[data-lk-id="${run}"]`), tr = bar.parentElement, r = tr.getBoundingClientRect(), b = bar.getBoundingClientRect();
+      const now = Date.now(), win = 9 * 3600000, total = win / 0.75, start = now - win;
+      const now0 = tr.querySelector('.lk-now-line').getBoundingClientRect().x;
+      return { want: (a.started_at - start) / total * 100, left: parseFloat(bar.style.left), px: (b.x - r.x) / r.width * 100, right: b.right, now: now0, content: bar.querySelector('.lk-run-content').getBoundingClientRect().right, addr: bar.querySelector('.lk-run-addr').textContent };
+    }, ids.run);
+    assert.ok(Math.abs(geo.left - geo.want) < 0.05 && Math.abs(geo.px - geo.want) < 0.2, `${tag}: running bar left equals its startTime position ${JSON.stringify(geo)}`);
+    assert.ok(geo.right > geo.now + 20 && geo.content > geo.now, `${tag}: the running label extends past NOW ${JSON.stringify(geo)}`);
+    assert.equal(geo.addr, 'workspace/topic', `${tag}: running bars name their session`);
+    const ext = await T('js.lk.external');
+    const addrs = await page.evaluate(() => ({
+      running: [...document.querySelectorAll('.lk-bar.is-running .lk-run-addr')].map(e => e.textContent),
+      hist: [...document.querySelectorAll('.lk-bar.is-hist')].filter(b => b.querySelector('.lk-run-addr') || /workspace\/topic/.test(b.textContent)).length,
+    }));
+    assert.ok(addrs.running.includes(ext), `${tag}: the local holder is labeled external (${addrs.running})`);
+    assert.equal(addrs.hist, 0, `${tag}: history bars never name a session`);
+
+    // The builder queue badge: <sup> count and a normal-aligned live wait.
+    const qb = '.lk-host-qbadge[data-host-qbadge="builder"]';
+    const badge = await page.evaluate(sel => {
+      const b = document.querySelector(sel), sup = b.querySelector('.lk-qb-sup'), w = b.querySelector('.lk-qb-wait');
+      return { tag: sup.tagName, sup: sup.textContent, wait: w.textContent, supTop: sup.getBoundingClientRect().top, waitTop: w.getBoundingClientRect().top, empty: b.dataset.empty, localEmpty: document.querySelector('.lk-host-qbadge[data-host-qbadge="local"]').dataset.empty };
+    }, qb);
+    assert.equal(badge.tag, 'SUP');
+    assert.equal(badge.sup, '2', `${tag}: two queued on builder`);
+    assert.ok(/^0:0[34]:\d\d$/.test(badge.wait), `${tag}: longest wait counts from the oldest enqueue (${badge.wait})`);
+    assert.ok(badge.supTop < badge.waitTop, `${tag}: the count is raised, the wait is not`);
+    assert.deepEqual([badge.empty, badge.localEmpty], ['false', 'true'], `${tag}: empty badges are muted`);
+    const w0 = badge.wait;
+    await page.waitForFunction(([sel, w]) => document.querySelector(sel + ' .lk-qb-wait').textContent !== w, [qb, w0]);
+
+    // The popover: title + wait rows, no position numbers or close crosses.
+    await page.locator(qb).click();
+    await page.locator('.lk-q-popover:not([hidden])').waitFor();
+    const pop = await page.evaluate(() => {
+      const p = document.querySelector('.lk-q-popover'), m = document.querySelector('#lk-modal').getBoundingClientRect(), r = p.getBoundingClientRect();
+      return { rows: [...p.querySelectorAll('.lk-qrow')].map(r => ({ text: r.textContent, kids: [...r.children].map(c => c.className), inner: r.querySelectorAll('button').length })), inside: r.x >= m.x && r.right <= m.right && r.y >= m.y && r.bottom <= m.bottom };
+    });
+    assert.equal(pop.rows.length, 2, `${tag}: two popover rows`);
+    for (const r of pop.rows) {
+      assert.ok(!/#\d/.test(r.text) && !/[✕×]/.test(r.text) && r.inner === 0, `${tag}: row without #N or close (${r.text})`);
+      assert.deepEqual(r.kids, ['lk-qrow-title', 'lk-qrow-wait']);
+    }
+    assert.ok(pop.inside, `${tag}: popover inside the modal`);
+
+    // Dequeue: q2 (no exec id) explains; q1 leaves the queue live.
+    await page.locator(`.lk-qrow[data-lk-id="${ids.q2}"]`).click();
+    assert.equal(await page.locator('.lk-inspector .lk-act-btn').isDisabled(), true, `${tag}: standalone waiter is not dequeueable`);
+    assert.equal(await page.locator('#lk-dequeue-why').textContent(), await T('js.lk.dequeue.why'));
+    await page.locator(`.lk-qrow[data-lk-id="${ids.q1}"]`).click();
+    await page.locator('.lk-inspector .lk-act-btn:not([disabled])').click();
+    await page.waitForFunction(sel => document.querySelector(sel + ' .lk-qb-sup').textContent === '1', qb);
+    await waitLabel(page, 'Lock 3 · R2 +1', `${tag} dequeue`);
+    const dq = posts.filter(p => p.path === '/api/locks/cancel');
+    assert.equal(dq.length, 1);
+    assert.deepEqual(JSON.parse(dq[0].body), { domain: ids.q1, lane: 'heavy', profile: 'builder' });
+    assert.equal(dq[0].status, 204);
+    assert.equal(await page.locator('#lk-banner').textContent(), await T('js.lk.dequeue.done'));
+    assert.deepEqual((await step('calls')).canceled, [ids.q1], `${tag}: the service dequeued q1`);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.lk-q-popover').isHidden(), true, `${tag}: Escape closes the popover first`);
+
+    // Live stream: enqueue, acquire, release reach the trigger and the modal.
+    const live = (await step('enqueue')).live;
+    await waitLabel(page, 'Lock 3 · R2 +2', `${tag} enqueue`);
+    await page.waitForFunction(sel => document.querySelector(sel + ' .lk-qb-sup').textContent === '2', qb);
+    await step('acquire');
+    await waitLabel(page, 'Lock 4 · R3 +1', `${tag} acquire`);
+    await page.locator(`.lk-slot-row[data-slot="lane-05"] .lk-bar.is-running[data-lk-id="${live}"]`).waitFor();
+    await step('release');
+    await waitLabel(page, 'Lock 3 · R2 +1', `${tag} release`);
+    await page.locator(`.lk-slot-row[data-slot="lane-05"] .lk-bar.is-hist.out-pass[data-lk-id="${live}"]`).waitFor();
+
+    // Fence: a click only explains; a 1.5 s hold sends, through a stream re-read.
+    await page.locator(`.lk-bar.is-running[data-lk-id="${ids.run}"]`).click();
+    const hold = page.locator('.lk-inspector .lk-hold-btn');
+    await hold.click();
+    await page.waitForFunction(t => document.querySelector('.lk-hold-hint').textContent === t, await T('js.lk.hold.short'));
+    await sleep(300);
+    assert.equal(posts.filter(p => p.path === '/api/locks/fence').length, 0, `${tag}: a short click never fences`);
+    assert.equal((await step('calls')).fenced, 0);
+    async function holdFence() {
+      await hold.evaluate(b => { window.__held = b; });
+      const hb = await hold.boundingBox();
+      await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+      await page.mouse.down();
+      await sleep(500);
+      const n = reads.length;
+      await step('bump');
+      for (let i = 0; i < 50 && reads.length === n; i++) await sleep(20);
+      assert.ok(reads.length > n, `${tag}: the stream re-read during the hold`);
+      assert.ok(await page.evaluate(() => window.__held.isConnected && window.__held === document.querySelector('.lk-inspector .lk-hold-btn')), `${tag}: a re-read keeps the held button`);
+      await sleep(1250);
+      await page.mouse.up();
+    }
+    await holdFence();
+    await page.waitForFunction(() => !document.querySelector('#lk-banner').hidden);
+    const uac = await page.evaluate(() => ({ text: document.querySelector('#lk-banner').textContent, tone: document.querySelector('#lk-banner').dataset.tone }));
+    assert.deepEqual(uac, { text: await T('js.lk.uac'), tone: 'warn' }, `${tag}: uac_elevation_required banner`);
+    let fp = posts.filter(p => p.path === '/api/locks/fence');
+    assert.equal(fp.length, 1);
+    assert.deepEqual(JSON.parse(fp[0].body), { domain: ids.run, lane: 'heavy', profile: 'builder' });
+    assert.equal(fp[0].status, 409);
+    assert.equal((await step('calls')).fenced, 1);
+    await step('fence-ok');
+    await page.locator('.lk-inspector .lk-hold-btn:not([disabled])').waitFor();
+    await holdFence();
+    await page.waitForFunction(t => document.querySelector('#lk-banner').textContent === t, await T('js.lk.fence.done'));
+    await page.locator(`.lk-bar.is-running.st-fencing[data-lk-id="${ids.run}"]`).waitFor();
+    fp = posts.filter(p => p.path === '/api/locks/fence');
+    assert.deepEqual([fp.length, fp[1].status, (await step('calls')).fenced], [2, 204, 2], `${tag}: the hold fenced once more`);
+
+    // The timeout history inspector: exit 124, lock_outcome, fetch_status.
+    await page.locator('.lk-bar.is-hist.out-timeout').click();
+    const insp = await page.evaluate(() => ({
+      chip: document.querySelector('.lk-inspector .lk-exit-chip').textContent, is124: document.querySelector('.lk-inspector .lk-exit-chip').classList.contains('is-124'),
+      kv: document.querySelector('.lk-inspector .lk-insp-kv').textContent, fetch: document.querySelector('.lk-inspector .lk-fetch-status').textContent,
+      paths: [...document.querySelectorAll('.lk-inspector .lk-fetch-path')].map(b => b.textContent), badge: !!document.querySelector('.lk-bar.is-hist.out-timeout .lk-bar-124'),
+    }));
+    assert.equal(insp.chip, await T('js.lk.exit124'));
+    assert.ok(insp.is124 && insp.badge, `${tag}: 124 is marked on the bar and the chip`);
+    assert.ok(/lock_outcome timeout/.test(insp.kv) && /timeout_sec 1800/.test(insp.kv), `${tag}: inspector outcome (${insp.kv})`);
+    assert.equal(insp.fetch, 'fetch_status ok');
+    assert.deepEqual(insp.paths, ['out/e2e/report.xml', 'out/e2e/trace.zip']);
+    await page.mouse.move(2, 2);
+    await shot(page, 'timeout-fetch-impl');
+
+    // Clear history empties the remembered bars live.
+    await page.locator('#lk-clear-history').click();
+    await page.waitForFunction(() => document.querySelectorAll('.lk-bar.is-hist').length === 0);
+    assert.equal(posts.filter(p => p.path === '/api/locks/history/clear').at(-1).status, 204);
+    await page.waitForFunction(() => document.querySelector('#lk-clear-history').disabled);
+
+    await closeModal(page);
+    assert.equal(await page.evaluate(() => window.__lkTimers.live.size), 0, `${tag}: closing stops the timer`);
+    assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'locks-trigger', `${tag}: focus returns to the trigger`);
+
+    // The Exec HUD chip shows the queued lock position instead of a clock.
+    const view = page.frames().find(x => x !== page.mainFrame() && x.url().includes('/s/livesession'));
+    assert.ok(view, 'session frame');
+    await view.waitForSelector('.xgroup .xchip .xq', { timeout: 15000 });
+    const want = await view.evaluate(() => window.wsT('js.xhud.queued', '1', 'heavy/builder') + ' · ' + window.wsT('js.xhud.queued.eta', '12m'));
+    assert.equal(await view.locator('.xgroup .xchip .xq').first().textContent(), want, `${tag}: Exec HUD Queued #N badge`);
+    assert.deepEqual(errors, [], `${tag}: no page errors`);
+  } finally { await context.close(); }
+}
+
+async function mockupShots(browser) {
+  if (!mockup || !shots) return;
+  for (const s of ['default', 'timeout-fetch', 'idle', 'mobile']) {
+    const page = await browser.newPage({ viewport: VP.desktop });
+    await page.goto(pathToFileURL(mockup).href);
+    await page.locator('[data-theme-btn="dark"]').click();
+    await page.locator(`[data-scenario="${s}"]`).click();
+    await sleep(400);
+    await shot(s === 'mobile' ? page.locator('#sim-frame') : page, s + '-mockup');
+    await page.close();
+  }
+}
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await staticRun(browser, 'light', 'desktop');
+    await staticRun(browser, 'dark', 'mobile');
+    await staticRun(browser, 'light', 'mobile');
+    await idleRun(browser);
+    await liveRun(browser);
+    await mockupShots(browser);
+    console.log('PASS locks timeline: light/desktop, dark/mobile, light/mobile, dark/desktop/idle, dark/desktop/live');
+  } finally { await browser.close(); }
+})().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => process.stdin.destroy());

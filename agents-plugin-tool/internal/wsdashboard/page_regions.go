@@ -101,6 +101,7 @@ type shellPageData struct {
 	RemoteBridge          bool
 	Holders               bool // the bottom bar's Holders trigger (holdersOffered)
 	EphemeralCalls        bool // the bottom bar's EphemeralPool trigger (local + offered)
+	Locks                 bool // the bottom bar's execution-lock trigger (local + lock service)
 	RID, Src, Title       string
 	Version               string
 	LAN                   *LANAccess

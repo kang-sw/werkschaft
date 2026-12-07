@@ -1,0 +1,198 @@
+'use strict';
+// Pure lock-timeline helpers, the idle timer contract, and the T0 rail-event
+// compatibility of a pre-change stream client. Run by TestFrontendLocksNodeSuite.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const assets = path.join(__dirname, '..', 'assets');
+const modelSrc = fs.readFileSync(path.join(assets, 'dashboard-locks.js'), 'utf8');
+const viewSrc = fs.readFileSync(path.join(assets, 'dashboard-locks-view.js'), 'utf8');
+const streamSrc = fs.readFileSync(path.join(assets, 'dashboard-stream.js'), 'utf8');
+
+function extractBlock(src, startRe, endRe) {
+  const start = src.search(startRe);
+  assert.ok(start >= 0, 'start not found: ' + startRe);
+  const rest = src.slice(start);
+  const end = rest.search(endRe);
+  assert.ok(end >= 0, 'end not found: ' + endRe);
+  return rest.slice(0, end);
+}
+
+const ctx = vm.createContext({});
+vm.runInContext(extractBlock(modelSrc, /\/\/ --- lk pure helpers/, /\/\/ --- end lk pure helpers/), ctx);
+const H = 3600000;
+const NOW = Date.UTC(2026, 11, 7, 12, 0, 0);
+
+test('pill label omits zero parts and never shows a denominator', () => {
+  assert.equal(ctx.lkPillLabel(null), 'Lock 0');
+  assert.equal(ctx.lkPillLabel({ active: 0, remote_active: 0, queued: 0 }), 'Lock 0');
+  assert.equal(ctx.lkPillLabel({ active: 2, remote_active: 1, queued: 3 }), 'Lock 2 · R1 +3');
+  assert.equal(ctx.lkPillLabel({ active: 1, remote_active: 0, queued: 2 }), 'Lock 1 +2');
+  assert.doesNotMatch(ctx.lkPillLabel({ active: 2, remote_active: 1, queued: 3 }), /\//);
+});
+
+test('pill state ranks error, warn, active, idle', () => {
+  assert.equal(ctx.lkPillState(null), 'idle');
+  assert.equal(ctx.lkPillState({ error: 'x', summary: { active: 1 } }), 'error');
+  assert.equal(ctx.lkPillState({ summary: { active: 1, queued: 1 } }), 'warn');
+  assert.equal(ctx.lkPillState({ summary: { active: 1, has_suspect: true } }), 'warn');
+  assert.equal(ctx.lkPillState({ summary: { active: 1, has_fencing: true } }), 'warn');
+  assert.equal(ctx.lkPillState({ summary: { active: 1 } }), 'active');
+  assert.equal(ctx.lkPillState({ summary: { active: 0 } }), 'idle');
+});
+
+test('NOW sits at 75% for every window and the last tick closes the 1/4 runway', () => {
+  for (const hours of ctx.LK_HOURS) {
+    const b = ctx.lkBounds(NOW, hours, 0);
+    assert.equal(ctx.lkPct(NOW, b), 75, hours + 'h NOW');
+    assert.equal(ctx.lkPct(b.viewStart, b), 0);
+    assert.equal(b.trackEnd - b.viewEnd, hours * H / 3, hours + 'h runway is a third of the window');
+    const ticks = ctx.lkTicks(b, hours);
+    assert.equal(ticks[ticks.length - 1].pct, 100);
+    assert.ok(ticks[0].start && ticks[ticks.length - 1].end);
+    const now = ticks.filter(t => t.rel === 'NOW');
+    assert.equal(now.length, 1, hours + 'h single NOW tick');
+    assert.equal(now[0].pct, 75);
+  }
+  const b9 = ctx.lkBounds(NOW, 9, 0);
+  assert.deepEqual(Array.from(ctx.lkTicks(b9, 9), t => t.rel), ['-9h', '-6h', '-3h', 'NOW', '+1h', '+2h', '+3h']);
+  assert.deepEqual(Array.from(ctx.lkTicks(b9, 9), t => t.future), [false, false, false, false, true, true, true]);
+});
+
+test('panning steps a third of the window and clamps to 0..24h', () => {
+  assert.equal(ctx.lkPan(0, 9, 1), 3 * H);
+  assert.equal(ctx.lkPan(0, 9, -1), 0);
+  assert.equal(ctx.lkPan(23 * H, 9, 1), 24 * H);
+  const b = ctx.lkBounds(NOW, 9, 3 * H);
+  assert.equal(b.viewEnd, NOW - 3 * H);
+  assert.ok(ctx.lkPct(NOW, b) > 75);
+});
+
+test('a running bar starts exactly at its startTime and its label runs past NOW', () => {
+  for (const hours of ctx.LK_HOURS) {
+    const b = ctx.lkBounds(NOW, hours, 0);
+    for (const ago of [0.01, 0.2, 0.6]) {
+      const started = NOW - ago * hours * H;
+      const g = ctx.lkRunGeom(started, b);
+      assert.equal(g.left, ctx.lkPct(started, b), hours + 'h left equals startTime position');
+      assert.ok(g.tail && g.left + g.width > 75, 'label extends past NOW');
+      assert.ok(g.clipped === false);
+      assert.ok(Math.abs(g.split - (75 - g.left) / g.width * 100) < 1e-9, 'solid part ends at NOW');
+    }
+  }
+  const b = ctx.lkBounds(NOW, 1, 0);
+  const old = ctx.lkRunGeom(NOW - 5 * H, b);
+  assert.equal(old.left, 0);
+  assert.equal(old.clipped, true);
+  const skew = ctx.lkRunGeom(NOW + 60000, b);
+  assert.equal(skew.left, 75, 'a start reported after NOW is held at NOW');
+});
+
+test('clock and duration formatting', () => {
+  assert.equal(ctx.lkHMS(3725), '1:02:05');
+  assert.equal(ctx.lkHMS(-4), '0:00:00');
+  assert.equal(ctx.lkMMSS(65), '01:05');
+  assert.equal(ctx.lkMMSS(3725), '1:02:05');
+  assert.equal(ctx.lkDur(500), '1s');
+  assert.equal(ctx.lkDur(90000), '1m30s');
+  assert.equal(ctx.lkDur(120000), '2m');
+  assert.equal(ctx.lkDur(2 * H + 5 * 60000), '2h05m');
+  assert.equal(ctx.lkSec(2999), 2);
+  assert.equal(ctx.lkRel(10000), 'NOW');
+  assert.equal(ctx.lkRel(-90 * 60000), '+1.5h');
+  assert.equal(ctx.lkRel(20 * 60000), '-20m');
+});
+
+test('filters and search', () => {
+  const run = { host_id: 'builder', command: 'go test ./...', slot: 'heavy', session_address: 'proj/main/impl' };
+  const pass = { host_id: 'local', command: 'make', outcome: 'pass', exit_code: 0 };
+  const tmo = { host_id: 'local', command: 'make', outcome: 'timeout', exit_code: 124, session_address: 'proj/main/impl' };
+  assert.equal(ctx.lkMatch('all', '', 'active', run), true);
+  assert.equal(ctx.lkMatch('running', '', 'active', run), true);
+  assert.equal(ctx.lkMatch('running', '', 'history', pass), false);
+  assert.equal(ctx.lkMatch('queued', '', 'queued', run), true);
+  assert.equal(ctx.lkMatch('pass', '', 'history', pass), true);
+  assert.equal(ctx.lkMatch('fail', '', 'history', tmo), true, 'fail includes timeout');
+  assert.equal(ctx.lkMatch('fail', '', 'history', pass), false);
+  assert.equal(ctx.lkMatch('fenced', '', 'history', pass), false);
+  assert.equal(ctx.lkMatch('all', 'BUILDER', 'active', run, 'builder'), true);
+  assert.equal(ctx.lkMatch('all', 'exit 124', 'history', tmo), true);
+  assert.equal(ctx.lkMatch('all', 'proj/main', 'active', run), true);
+  assert.equal(ctx.lkMatch('all', 'proj/main', 'history', tmo), false, 'history never matches a session address');
+});
+
+test('status, exit and queue helpers', () => {
+  assert.equal(ctx.lkExitCls(124), 'is-124');
+  assert.equal(ctx.lkExitCls(0), 'is-ok');
+  assert.equal(ctx.lkExitCls(2), 'is-fail');
+  assert.equal(ctx.lkStatusCls('history', { outcome: 'fenced' }), 'fenced');
+  assert.equal(ctx.lkStatusCls('queued', {}), 'queued');
+  assert.equal(ctx.lkStatusCls('active', { suspected: true, state: 'running' }), 'suspect');
+  assert.equal(ctx.lkStatusCls('active', { state: 'fetching' }), 'fetching');
+  const v = { queued: [
+    { attempt_id: 'b', host_id: 'builder', queue_position: 2, enqueued_at: 5 },
+    { attempt_id: 'a', host_id: 'builder', queue_position: 1, enqueued_at: 9 },
+    { attempt_id: 'c', host_id: 'local', queue_position: 1, enqueued_at: 1 },
+  ] };
+  const q = ctx.lkHostQueued(v, 'builder');
+  assert.deepEqual(Array.from(q, x => x.attempt_id), ['a', 'b']);
+  assert.equal(ctx.lkOldest(q), 5);
+  assert.equal(ctx.lkOldest([]), 0);
+});
+
+test('idle: the only timer is the 1s interval gated on open and visible', () => {
+  for (const src of [modelSrc, viewSrc]) {
+    assert.doesNotMatch(src, /requestAnimationFrame/);
+    assert.doesNotMatch(src, /setTimeout/);
+  }
+  assert.doesNotMatch(viewSrc, /setInterval/);
+  assert.equal(modelSrc.match(/setInterval\(/g).length, 1);
+  const sync = extractBlock(modelSrc, /  function lkTimerSync\(\)/, /\n  function lkTick\(/);
+  assert.match(sync, /setInterval\(/);
+  const calls = [];
+  const env = vm.createContext({
+    lk: { open: false, timer: 0 }, lkTick() {}, document: { hidden: false },
+    setInterval(fn, ms) { calls.push(['set', ms]); return 7; },
+    clearInterval(id) { calls.push(['clear', id]); },
+  });
+  vm.runInContext(sync, env);
+  vm.runInContext('lkTimerSync()', env);
+  assert.deepEqual(calls, [], 'closed modal starts no timer');
+  vm.runInContext('lk.open = true; document.hidden = true; lkTimerSync()', env);
+  assert.deepEqual(calls, [], 'hidden page starts no timer');
+  vm.runInContext('document.hidden = false; lkTimerSync(); lkTimerSync()', env);
+  assert.deepEqual(calls, [['set', 1000]]);
+  vm.runInContext('document.hidden = true; lkTimerSync()', env);
+  assert.deepEqual(calls, [['set', 1000], ['clear', 7]]);
+  vm.runInContext('document.hidden = false; lkTimerSync(); lk.open = false; lkTimerSync()', env);
+  assert.deepEqual(calls.slice(2), [['set', 1000], ['clear', 7]]);
+  assert.equal(env.lk.timer, 0);
+});
+
+// T0: a client built before the locks event existed has no events.locks entry.
+// The dispatch guard must drop the frame without calling or throwing.
+test('T0: a pre-change stream client ignores the locks event', () => {
+  const dispatch = extractBlock(streamSrc, /        var fn = on\.events && Object\.prototype\.hasOwnProperty\.call/, /\n      \} finally \{/);
+  const events = extractBlock(streamSrc, /      events: \{ assets: onAssets/, /\n/);
+  assert.match(events, /\blocks: onLocks\b/);
+  const calls = [];
+  // The pre-change map: every handler except locks.
+  const preEvents = {};
+  for (const m of events.matchAll(/(?:"([a-z-]+)"|([a-zA-Z]+)): (on[A-Za-z]+)/g)) {
+    const name = m[1] || m[2];
+    if (name !== 'locks') preEvents[name] = d => calls.push([name, d]);
+  }
+  assert.ok(!('locks' in preEvents) && 'execjobs' in preEvents);
+  const run = vm.compileFunction(dispatch, ['on', 'm', 'flushRegionApplies']);
+  const frame = JSON.parse('{"event":"locks","data":{"rev":4,"held":1,"live":1,"queued":0,"remote":0}}');
+  assert.doesNotThrow(() => run({ events: preEvents }, frame, () => {}));
+  assert.deepEqual(calls, []);
+  // Inherited names are not handlers either.
+  assert.doesNotThrow(() => run({ events: preEvents }, { event: 'toString', data: {} }, () => {}));
+  assert.deepEqual(calls, []);
+  run({ events: preEvents }, { event: 'execjobs', data: 1 }, () => {});
+  assert.deepEqual(calls, [['execjobs', 1]]);
+});
