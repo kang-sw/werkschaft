@@ -9,6 +9,35 @@
      Range rows stay live: lazy gaps have no payload to fold them back into. */
   var rangeOwner = new WeakMap(), rangeBusy = new Set(), rangeFlights = new WeakMap(), rangeRefused = new WeakSet();
   var ranging = new Map(), RANGE_PAGE = 50, RANGE_ASKS = 2;
+  // Virtualized histories retain their nodes, but no pending admission or pin.
+  // Range actions keep their own lifetime so explicit replacement handoffs run.
+  function releasePending(root) {
+    // Collapse also removes whitespace text nodes, which contain no histories.
+    if (!root || !root.querySelectorAll) return;
+    histories(root).forEach(function (h) {
+      (h._wbHistoryPending || []).forEach(function (op) {
+        op.done = true;
+        if (op.pin) { op.pin.end(); op.pin = null; }
+        op.row = null;
+      });
+      h._wbHistoryPending = [];
+      h._wbHistoryFilling = false;
+      h._wbFillPending = false;
+      resumeHistories.delete(h);
+      clearPlaceholder(h, true);
+    });
+  }
+  function gapButtonAt(gap, y) {
+    var buttons = Array.from(gap.querySelectorAll('[data-load]')).filter(function (b) { return !b.hidden; });
+    if (buttons.length === 1) return buttons[0];
+    if (gap.getAttribute('data-gap-dir') !== 'both' || !buttons.length) return null;
+    var nearest = null, distance = Infinity;
+    buttons.forEach(function (button) {
+      var r = button.getBoundingClientRect(), d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      if (d < distance) { nearest = button; distance = d; }
+    });
+    return nearest;
+  }
   // Keep visible geometry in its frame. Pointer-proven work uses a microtask
   // only while paused, when webviews may withhold rAF; automatic work parks.
   function forceResume(h, action) {

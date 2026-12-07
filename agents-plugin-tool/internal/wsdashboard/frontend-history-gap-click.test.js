@@ -12,7 +12,7 @@ const region = fs.readFileSync(path.join(wb, 'stream_lazy_target_test.go'), 'utf
 const [head, rest] = region.split('` + formPrelude + `');
 const [mid, tail] = rest.split('` + string(encoded) + `');
 const asset = readAssetSource('wswhiteboard', 'stream.js').replace('var kit = viewKit(window);', 'var kit = window.historyKit;')
-  .replace('window.wbHistory = {', `window.rangeTest = {load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, resume:resume, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
+  .replace('window.wbHistory = {', `window.rangeTest = {progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, resume:resume, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
   window.wbHistory = {`);
 const harness = head + prelude + mid.replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
 var ranges=[];
@@ -205,5 +205,82 @@ test('a visible forced action keeps its frame and still runs if visibility pause
   document.documentElement.setAttribute('data-animation-paused','');queued.shift()();await forced;await drain();
   check('paused frame drains forced only',ran,['forced']);check('automatic remains parked',api.parked(),1);
   window.wbHistory.reset();await drain();check('reset discards parked automatic',ran,['forced']);
+  done();`);
+});
+
+
+test('disconnected progress and resume finish pending ops and release their pins', () => {
+  runCase('detached-ops', `(async function(){
+  var originalRaf=window.requestAnimationFrame;
+  for(var mode of ['batch','resume','queued-history','queued-action','paused']){
+    var [h,g]=setup(0,100,99);await drain();
+    var ended=0,op={gap:g,loaded:true,pin:{end:function(){ended++;},apply:function(){throw Error('detached pin applied');}}};
+    h._wbHistoryPending.push(op);h._wbFillPending=true;h._wbHistoryFilling=true;
+    var frames=[];window.requestAnimationFrame=function(fn){frames.push(fn);return 1;};
+    if(mode==='queued-history')api.resume(h);
+    if(mode==='queued-action')api.resume(h,function(){throw Error('detached automatic action ran');});
+    h.remove();
+    if(mode==='paused')document.documentElement.setAttribute('data-animation-paused','');
+    if(mode==='batch')api.progress([{h:h,op:op}]);
+    else if(mode==='queued-history'||mode==='queued-action')frames.shift()();
+    else api.resume(h);
+    check(mode+' completed',[op.done,h._wbHistoryPending.length,ended,op.pin,h._wbFillPending,h._wbHistoryFilling],[true,0,1,null,false,false]);
+    window.wbHistory.reset();window.requestAnimationFrame=originalRaf;document.documentElement.removeAttribute('data-animation-paused');
+  }
+  done();`);
+});
+
+test('releasePending covers a root history and nested histories while release keeps its row contract', () => {
+  runCase('release-pending', `(async function(){
+  window.wbHistory.releasePending({nodeType:3});
+  var [h,g]=setup(0,100,99);await drain();var sec=h.closest('.topic');
+  var other=templates(parse(fsec('b',8))).querySelector('.wb-history');sec.appendChild(other);window.wbHistory.init(other);await drain();
+  var ended=0,ops=[h,other].map(function(n){
+    n._wbFillPending=true;n._wbHistoryFilling=true;n.setAttribute('data-loading','1');
+    var live=n.querySelector('.history-live');live.style.minHeight='900px';live.setAttribute('data-wb-reserved-h','900');
+    var ph=document.createElement('div');ph.setAttribute('data-wb-history-placeholder','1');n.appendChild(ph);
+    var op={pin:{end:function(){ended++;}},row:live.children[0]};n._wbHistoryPending.push(op);return op;
+  });
+  sec.remove();window.wbHistory.releasePending(sec);
+  check('every detached history finished',ops.map(function(op){return [op.done,op.pin,op.row];}),[[true,null,null],[true,null,null]]);
+  check('pins ended',ended,2);
+  [h,other].forEach(function(n){check('placeholder reset',[n._wbHistoryPending.length,n._wbFillPending,n._wbHistoryFilling,n.hasAttribute('data-loading'),!!n.querySelector('[data-wb-history-placeholder]'),n.querySelector('.history-live').style.minHeight],[0,false,false,false,false,'']);});
+  var op={pin:{end:function(){ended++;}}};h._wbHistoryPending.push(op);window.wbHistory.releasePending(h);check('root itself',[op.done,ended],[true,3]);
+  root.appendChild(sec);
+  var live=h.querySelector('.history-live'),r=live.querySelector('.timeline-row');window.wbHistory.hold(r);
+  check('row held',r.hasAttribute('data-wb-held'),true);window.wbHistory.release(r);check('release still releases row',r.hasAttribute('data-wb-held'),false);
+  window.wbHistory.init(h);click(g.querySelector('[data-load="up"]'));check('reattach click loads',ranges.length,1);ranges[0].resolve(null);await drain();
+  done();`);
+});
+
+test('explicit clicks re-progress stale ops and admit unready frame rows at measured or zero height', () => {
+  runCase('stale-click', `(async function(){
+  for(var height of [240,0]){
+    var [h,g]=setup(0,100,99);await drain();g.removeAttribute('data-lazy');
+    g.querySelector('template').content.appendChild(templates(parse(row(1))).children[0]);
+    var waiting=templates(parse('<div class="timeline-row" data-row="e2"><article class="wb-entry" data-entry="e2" id="e2"><details class="entry-panel" open><div class="doc-frame"></div></details></article></div>')).children[0];
+    h.querySelector('.history-live').insertBefore(waiting,g.nextElementSibling);waiting.getBoundingClientRect=function(){return {height:height};};
+    // First click creates an op and keeps the normal frame-readiness wait.
+    g.querySelector('template').content.appendChild(waiting);
+    click(g.querySelector('[data-load]'));var op=h._wbHistoryPending[0];
+    check('first click waits',!!op && op.row===waiting,true);
+    api.resume(h);await drain();check('automatic still waits',op.row===waiting,true);
+    api.localLoad(h,g,'up');check('unpinned caller leaves wait',op.done,undefined);
+    // The real delegated explicit click carries pinned=true.
+    click(g.querySelector('[data-load]'));await drain();
+    check('explicit completes',[op.done,h._wbHistoryPending.length,op.row],[true,0,null]);check('measured height admitted',op.height>=height,true);
+    window.wbHistory.reset();
+  }
+  done();`);
+});
+
+test('two-sided gap misses choose the containing or nearest vertical button band', () => {
+  runCase('gap-bands', `(async function(){
+  var [h,g]=setup(0,100,99);await drain();
+  var up=g.querySelector('[data-load="up"]'),down=g.querySelector('[data-load="down"]');down.hidden=false;g.setAttribute('data-gap-dir','both');
+  up.getBoundingClientRect=function(){return {top:10,bottom:30};};down.getBoundingClientRect=function(){return {top:40,bottom:60};};
+  for(var c of [[9,'up'],[10,'up'],[25,'up'],[30,'up'],[34,'up'],[36,'down'],[40,'down'],[55,'down'],[60,'down'],[61,'down']])check('band '+c[0],api.button(g,c[0]).getAttribute('data-load'),c[1]);
+  fire(g,'click',{target:g,clientY:61,bubbles:true});check('handler loads down',ranges[0].query,'name=a&after=0&limit=50');ranges[0].resolve(null);await drain();
+  down.hidden=true;check('single button fallback',api.button(g,500)===up,true);up.hidden=true;check('no buttons',api.button(g,20),null);
   done();`);
 });

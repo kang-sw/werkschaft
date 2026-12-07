@@ -69,7 +69,7 @@ function queueWorld() {
   const applied = [], reads = [], hashes = {}, dom = {};
   const read = n => {reads.push(n); if(dirty){forced++;dirty=false;}};
   const c = {hiddenRegions:{}, pageHidden:()=>hidden, tlHold(){},
-    region(name) {return dom[name] ||= {getAttribute:()=>hashes[name], setAttribute(k,v){hashes[name]=v; dirty=true;}, set innerHTML(v){dirty=true;applied.push([name,v]);}};},
+    region(name) {return dom[name] ||= {getAttribute:()=>hashes[name], querySelector:()=>null, setAttribute(k,v){hashes[name]=v; dirty=true;}, set innerHTML(v){dirty=true;applied.push([name,v]);}};},
     window:{}, WsJank:null, boardReturnTimer:0, deferred:null, railGate:null, WsRail:null,
     labelEditing:()=>false, headHeld:null, scrollState(){read("scroll");return {};},
     restoreScroll(){}, doc:{activeElement:null}, pinned:()=>false, boardRead:f=>f(),
@@ -599,4 +599,26 @@ test("accumulated stage records one sanitized breadcrumb and never owns a stall"
   assert.equal(crumbs[0].secret, undefined);
   assert.equal(c.WsJank.count(), 0);
   assert.equal(c.WsJank.now(), 50);
+});
+
+
+test("board region incarnation is current before history restore and older markers preserve it", () => {
+  const w=queueWorld(),c=w.c,restored=[];
+  let incarnation="old", incoming="new", marker=null;
+  c.root.setAttribute=(k,v)=>{if(k==="data-board-incarnation")incarnation=v;};
+  Object.assign(c,{boardLatest:null,boardRendered:null,boardOffered:null,boardRelease:false,ctext:null,mpend:null,
+    boardInputFull:x=>x,boardStageInput:x=>x,
+    readAnswers:()=>null,frameHeights:()=>null,captureBoardHistory:()=>null,anchorCards:()=>[],
+    boardKeep:()=>({h:{apply(){},end(){}}}),q:()=>[],
+    morphBoard:()=>{marker=incoming===null?null:{getAttribute:()=>incoming};return [{tagName:"SECTION"}];},
+    wbHistory:{sweep(){},init(){},restore(){restored.push(incarnation);},refreshImages(){}}});
+  for(const n of ["bandBoard","watchBoard","setFrameHeights","mountFrames","writeAnswers","indexFrames",
+    "bindCapsuleNotes","syncChips","applySent","anchorSettle","boardRecordPending","boardPendingBadge",
+    "boardHoldIndicators","boardReturnApply","boardApplied","mermaid","math"])c[n]=()=>{};
+  c.region("board").querySelector=sel=>{assert.equal(sel,'template[data-history-images][data-board-incarnation]');return marker;};
+  c.applyRegions([{name:"board",hash:"one",html:"incoming"}]);
+  assert.equal(incarnation,"new");assert.deepEqual(restored,["new"]);
+  incoming=null;c.applyRegions([{name:"board",hash:"two",html:"legacy"}]);
+  assert.equal(incarnation,"new");assert.deepEqual(restored,["new","new"]);
+  assert.match(source("dashboard-session-swap.js"),/var SWAP_ROOT = \[[^;]*"data-board-incarnation"/);
 });
