@@ -1,5 +1,6 @@
 ---
 title: "한 눈에 보기(Overview) 토픽 카드 우상단 마지막 활동 상대 시간 표시"
+completed: 2026-12-07
 ---
 
 # Display Last-Activity Relative Timestamp on Overview Topic Cards
@@ -45,3 +46,8 @@ This is a **Track B** trivial 2-file pattern-following UI addition (`todo/` -> l
    - Verify `.d-ov-head` renders `<time class="tago" data-at="...">` between `.d-ov-title` and `.d-ov-badges`.
    - Verify the timestamp updates when the source timestamp changes and hides properly when absent (e.g., `.bcard`).
    - Verify the zero-`:has()` CSS rule remains intact.
+
+
+## Resolution (2026-12-07)
+
+Merged into develop (9eca04018d100c21b88f558e8a9b2a366416d983) with Overview topic card relative timestamp mirroring (<time class="tago d-ov-ago">), collision-safe CSS styling, local+w5090 verification, and clean code-review-lite (d7936086-01-findings.md).
