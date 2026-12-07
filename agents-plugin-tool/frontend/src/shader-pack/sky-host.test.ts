@@ -64,8 +64,12 @@ test("stage host selects declared full profile, then precipitation-only ground; 
   assert.equal(camera.uWin[2], 77, "only the adapter's reusable Frame is cleared");
   r.reset(); sky.drawPrecipitation(view, { depth: false, camera: [1, 2, 3], lens: [.1, .2, 95] });
   assert.equal(r.calls.filter(c => c.name.startsWith("create")).length, 0, "reuse the precip renderer");
-  const binding = sky.binding()!; r.reset(); binding.bindSamplers({} as WebGLProgram, 3);
-  assert.ok(r.calls.some(c => c.name === "activeTexture" && c.args[0] === r.gl.TEXTURE0 + 3));
+  const binding = sky.binding()!; r.reset(); binding.bindSamplers({} as WebGLProgram, 0, 7);
+  for (const [i, name] of ["uCloudPrev0", "uCloudPrev1", "uCloudPrev3", "uCloudShadowPrev"].entries()) {
+    assert.ok(r.calls.some(c => c.name === "uniform1i" && (c.args[0] as {name: string}).name === name && c.args[1] === 7 + i));
+  }
+  assert.ok(r.calls.some(c => c.name === "uniform4f" && (c.args[0] as {name: string}).name === "uCloudFade"));
+  assert.ok(r.calls.some(c => c.name === "activeTexture" && c.args[0] === r.gl.TEXTURE0 + 7));
   assert.ok(binding.getNoiseTexture());
   sky.select(null); assert.equal(sky.update(3), null); assert.equal(sky.binding(), null);
   assert.equal(sky.busy(), false); assert.equal(sky.precipitationActive(), false); sky.dispose();
@@ -93,7 +97,7 @@ test("gallery only reads the externally stepped environment and reuses a complet
   const sky = createGallerySkyHost({
     getEnvironmentFrame() { calls.push("environment"); return env; },
     isTransitioning: () => true,
-    bindSamplers(gl, program, unit) { assert.equal(gl, r.gl); assert.ok(program); assert.equal(unit, 4); calls.push("samplers"); return 9; },
+    bindSamplers(gl, program, unit, prev) { assert.equal(prev, 7); assert.equal(gl, r.gl); assert.ok(program); assert.equal(unit, 4); calls.push("samplers"); return 9; },
     getPackNoiseTexture: () => null,
     drawSkyBackdrop(camera) { cameras.push(camera); calls.push("backdrop"); return 1; },
     drawPrecipitation(camera, depth) { cameras.push(camera); assert.equal(depth, true); calls.push("precip"); return 1; },
@@ -113,7 +117,7 @@ test("gallery only reads the externally stepped environment and reuses a complet
   assert.deepEqual(camera.viewProj, c.uniforms.uViewProj);
   assert.ok(Math.abs(camera.right[0] - Math.cos(camera.yaw)) < 1e-9);
   assert.ok(Math.abs(camera.up[1] - Math.cos(camera.pitch)) < 1e-9);
-  sky.binding()!.bindSamplers({} as WebGLProgram, 4);
+  sky.binding()!.bindSamplers({} as WebGLProgram, 4, 7);
   assert.deepEqual(calls, ["environment", "environment", "backdrop", "precip", "samplers"]);
   // The fake intentionally has no stepBake: update cannot double-step it.
   sky.select(null); assert.equal(sky.binding(), null); assert.equal(sky.busy(), false);

@@ -7,7 +7,7 @@ import { QUALITY_VALUE } from "./engine-types.ts";
 import { cameraInput, publishFrame, reusableLighting, updateLighting } from "./engine-frame.ts";
 import { EngineLoadError, deletePrograms, makePlan, prepareLoad } from "./engine-load.ts";
 import type { EngineProgram, PreparedLoad } from "./engine-load.ts";
-import { createPassExecutor } from "./engine-passes.ts";
+import { createPassExecutor, passInputOverflow } from "./engine-passes.ts";
 import type { PassExecutionContext, PassExecutor } from "./engine-passes.ts";
 import { allocateResources, disposeResources, uploadPackTextures } from "./engine-resources.ts";
 import type { EngineResources } from "./engine-resources.ts";
@@ -101,6 +101,12 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
     const old = pending; pending = null;
     if (!lost) old.load.transaction.abort();
     old.resolve({ ok: false, superseded: true }); updateStats();
+  }
+  function passIssues(revision: Revision): ShaderPackIssue[] {
+    return revision.source.manifest.passes.flatMap(spec => {
+      const message = passInputOverflow(gl, spec);
+      return message ? [{ code: "budget" as const, pass: spec.id, message }] : [];
+    });
   }
   function executors(revision: Revision): PassExecutor[] {
     return revision.source.manifest.passes.map(spec => {
@@ -204,7 +210,8 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
       // Carried sim resizing is delayed until the candidate is ready to commit.
       resources.sim?.ensure(resources.targets.plan.simWidth, resources.targets.plan.simHeight);
       sky?.select(next.skySpec);
-      active = next; pending = null; stats.issues = [];
+      active = next; pending = null; stats.issues = passIssues(next);
+      if (stats.issues.length) emit({ type: "error", id: next.source.id, layer: next.source.layer, rev: next.source.rev, issues: [...stats.issues] });
       watchdog.bind(`${next.source.id}\0${next.source.layer}\0${next.source.rev}`);
       governor.reset();
       applyPose(next);
@@ -406,7 +413,7 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
         for (const mesh of r.resources.meshes.values()) mesh.rebuild(gl);
         r.resources.textures.clear(); uploadPackTextures(gl, r.source, r.resources.textures);
         r.resources.sim?.onContextRestored(gl); sky?.onContextRestored?.(); skyNeedsRestore = false;
-        r.passes = executors(r); applyPose(r); lastTime = null; stats.issues = []; cleanState(); updateStats();
+        r.passes = executors(r); applyPose(r); lastTime = null; stats.issues = passIssues(r); cleanState(); updateStats();
       } catch (error) {
         quarantined = true;
         deletePrograms(gl, r.programs);
@@ -429,7 +436,7 @@ export function createShaderPackEngine(gl: WebGL2RenderingContext, options: Shad
         try {
           const load = prepareLoad(gl, active.source, quality, width, height, null, false);
           pending = { load, resolve: () => {}, rebuild: true }; pollPending();
-          if (stats.issues.length) quarantined = true;
+          if (stats.issues.some(issue => issue.code !== "budget" || !issue.pass)) quarantined = true;
         } catch (error) {
           quarantined = true;
           report(active.source, error instanceof EngineLoadError ? error.issues : [{ code: "context", message: String(error) }]);

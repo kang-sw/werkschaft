@@ -13,7 +13,7 @@ export type GallerySky = Pick<ReturnType<typeof createSkyBase>, "getEnvironmentF
 export function createGallerySkyHost(sky: GallerySky, gl: WebGL2RenderingContext): ShaderPackSkyHost {
   let selected: ShaderPackSkySpec | null = null;
   const camera = createSkyCamera();
-  const binding = { bindSamplers: (program: WebGLProgram, firstUnit: number) => sky.bindSamplers(gl, program, firstUnit),
+  const binding = { bindSamplers: (program: WebGLProgram, firstUnit = 0, prevUnit?: number) => sky.bindSamplers(gl, program, firstUnit, prevUnit),
     getNoiseTexture: () => sky.getPackNoiseTexture() };
   return {
     select(spec) { selected = spec; },

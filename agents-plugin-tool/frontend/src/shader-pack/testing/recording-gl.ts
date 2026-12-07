@@ -2,7 +2,7 @@
 export interface GLCall { name: string; args: unknown[] }
 interface Handle { kind: string; id: number; type?: number; source?: string; shaders?: Handle[]; uniforms?: string[] }
 export interface RecordingOptions {
-  float?: boolean; rejectHalf?: boolean; parallel?: boolean;
+  float?: boolean; rejectHalf?: boolean; parallel?: boolean; maxTextureImageUnits?: number;
   failCompile?: string; failLink?: string; compileLog?: string; linkLog?: string;
 }
 export interface RecordingGL {
@@ -26,7 +26,7 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
     "ELEMENT_ARRAY_BUFFER", "STATIC_DRAW", "DYNAMIC_DRAW", "FLOAT", "UNSIGNED_SHORT", "UNSIGNED_INT", "DEPTH_TEST", "SCISSOR_TEST",
     "CULL_FACE", "BLEND", "FUNC_ADD", "ONE", "ZERO", "SRC_ALPHA", "ONE_MINUS_SRC_ALPHA", "LEQUAL", "ALWAYS", "LESS", "FRONT", "BACK", "NO_ERROR",
     "POINTS", "TRIANGLES", "TRIANGLE_STRIP", "MAX", "STREAM_DRAW", "CURRENT_PROGRAM", "COMPLETION_STATUS_KHR",
-    "TEXTURE0", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "TEXTURE_BINDING_3D", "MAX_VERTEX_ATTRIBS",
+    "TEXTURE0", "ACTIVE_TEXTURE", "TEXTURE_BINDING_2D", "TEXTURE_BINDING_3D", "MAX_VERTEX_ATTRIBS", "MAX_TEXTURE_IMAGE_UNITS",
   ];
   names.forEach((name, index) => { constants[name] = index + 1; });
   const voidMethods = new Set([
@@ -81,6 +81,7 @@ export function recordingGL(options: RecordingOptions = {}): RecordingGL {
         if (args[0] === constants.ACTIVE_TEXTURE) return activeTexture;
         if (args[0] === constants.TEXTURE_BINDING_2D || args[0] === constants.TEXTURE_BINDING_3D) return boundTexture;
         if (args[0] === constants.MAX_VERTEX_ATTRIBS) return 16;
+        if (args[0] === constants.MAX_TEXTURE_IMAGE_UNITS) return options.maxTextureImageUnits ?? 16;
         throw new Error("unsupported recording GL parameter: " + args[0]);
       }
       if (name === "bindTexture") boundTexture = args[1];
