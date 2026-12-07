@@ -63,9 +63,10 @@ Anchors are resolved by the host through the clip rig's allocation-free
 `<prop>#<anchor>` form (`smartphone#screen`, `laptop#keyboard`, `coffee#grip`).
 `camera` is refused. Three anchors were added:
 
-- `laptop#top`: lid crown plus 0.03 m clearance in laptop-local space, routed
-  through `propPoint`. Unresolved while the laptop is absent, not visible
-  (including the Studio prop-selector mask), or in the swap trough.
+- `laptop#top`: lid top-left at local `(-0.48, 0.346, 0.013)`, including 0.03 m
+  clearance in laptop-local space, routed through `propPoint`. Unresolved while
+  the laptop is absent, not visible (including the Studio prop-selector mask),
+  or in the swap trough.
 - `head#top`: head position plus `0.55 * bustSpan` along world up.
 - `head#side`: `0.48 * bustSpan` along the camera's right axis plus
   `0.12 * bustSpan` up, carrying the head rotation.
@@ -92,6 +93,8 @@ down-left; every other anchor, any midpoint, and a cue's `head#top` fallback
 use a bottom-centre tail. Presets draw without depth test.
 Motion: elastic pop-in over 200 ms (scale `0 -> 1.16 -> 1.0`), a gentle upward
 float, and a smooth opacity fade across the TTL. Pops never move the body.
+Notification cues in Group 1 default to `0.75` scale, including their vertical
+float lift; Group 2 presets remain at `1`. An explicit `scale` on `pop()` wins.
 
 ## Notification cues
 
@@ -147,7 +150,8 @@ other host code; scripts cannot call it).
   unknown or unresolved `at`, including `laptop#top` with the laptop hidden,
   falls back to `head#top`.
 - `ttlMs` defaults to 1,200 ms for cues and 2,000 ms otherwise, clamped like
-  a spawn; `scale` is clamped to `0.25..4`.
+  a spawn; `scale` is clamped to `0.25..4` and defaults to `0.75` for Group 1
+  notification cues or `1` for other presets and stickers.
 - Returns the instance key `pop:<id>` (a repeat pop of the same ID replaces
   the live one) or `null` (unknown ID, or before the clip engine warms up).
 

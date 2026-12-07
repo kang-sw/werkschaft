@@ -393,6 +393,10 @@ test("laptop top respects Studio masks and swap troughs; rest outputs stay reusa
   const laptop = scene.getObjectByName("ws-colead-laptop");
   assert.equal(props.isLaptopHidden(), false);
   assert.equal(props.getPropAnchorWorld(THREE, "laptop", "top", p), p);
+  const lidTopLeft = laptop.localToWorld(new THREE.Vector3(-0.48, 0.346, 0.013));
+  const lidTopCenter = laptop.localToWorld(new THREE.Vector3(0, 0.346, 0.013));
+  assert.ok(p.x < lidTopCenter.x, "laptop#top stays on the lid's negative-X side");
+  assert.ok(p.distanceTo(lidTopLeft) < 1e-9, "laptop#top uses the lid top-left anchor");
   assert.ok(p.y > laptop.localToWorld(new THREE.Vector3(0, 0.316, 0.013)).y);
   laptop.visible = false;
   assert.equal(props.getPropAnchorWorld(THREE, "laptop", "top", p), null, "Studio prop selector mask");

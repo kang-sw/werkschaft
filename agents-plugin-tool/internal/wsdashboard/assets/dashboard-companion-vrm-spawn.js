@@ -27,7 +27,7 @@
   const CAPS = { sticker: 8, preset: 4 };
   const FADE_MS = 150, POP_MS = 200, POP_ALPHA_MS = 80, PEAK = 1.16, PEAK_AT = 0.65;
   const PRESET_SIZE_M = 0.16, FLOAT_RATIO = 0.4, HOLD = 0.45, TOP = 1000;
-  const CUE_TTL = 1200, DEFAULT_TTL = 2000, FALLBACK = "head#top";
+  const CUE_TTL = 1200, DEFAULT_TTL = 2000, CUE_SCALE = 0.75, FALLBACK = "head#top";
   const HELD = 2;
   const ANCHOR = /^[A-Za-z][A-Za-z0-9_]{0,47}(#[a-z][a-z0-9_]{0,31})?$/;
   const ALIASES = { head: "head#top", side: "head#side", laptop: "laptop#top" };
@@ -311,7 +311,7 @@
       }
       const key = "pop:" + id;
       const slot = place({ key, source: "pop", assetId: id, def, a: anchor[0], b: anchor[1], offset: null,
-        scale: spec.scale, ttl: spec.ttlMs ?? (isCue(id) ? CUE_TTL : DEFAULT_TTL), owner: null });
+        scale: spec.scale ?? (isCue(id) ? CUE_SCALE : 1), ttl: spec.ttlMs ?? (isCue(id) ? CUE_TTL : DEFAULT_TTL), owner: null });
       if (!slot) return null;
       stats.pops++;
       deps.wake?.();
