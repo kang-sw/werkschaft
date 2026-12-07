@@ -127,7 +127,15 @@ async function capture(locator, id, label) {
   await locator.screenshot({ path: path.join(dir, label + '.png') });
 }
 
-async function activate(page, id) {
+async function activate(page, id, builtin = true) {
+  // Packs inherit the embedded default pack's update-contract state machine, which
+  // owns the base clip; a gesture-only directed command is partial and never reaches
+  // the clip engine while it does. This harness covers the built-in/legacy-adapter
+  // directed path, so it opts out through the per-pack "built-in engine" preference.
+  await page.evaluate(({ pack, builtin }) => {
+    if (builtin) localStorage.setItem('ws.companion.stateMachine.builtin.' + pack, '1');
+    else localStorage.removeItem('ws.companion.stateMachine.builtin.' + pack);
+  }, { pack: id, builtin });
   await page.evaluate(pack => document.dispatchEvent(new CustomEvent('ws-companion-config', {
     detail: { enabled: true, director: 'rules', pack, preset: '' },
   })), id);

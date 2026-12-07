@@ -24,9 +24,17 @@ function builtins(): { scenarios: BuiltinScenarioTable; fx: unknown } {
   return JSON.parse(BUILTINS_SRC.slice(BUILTINS_SRC.indexOf(marker) + marker.length).trim().replace(/;$/, ""));
 }
 const TABLE = builtins().scenarios;
+const CUE_IDS = new Set(["subagent_dispatch", "subagent_return", "mail_send", "mailbox_bonk"]);
+const CUE_KINDS = new Map([["subagent.spawn", "agent_spawn"], ["subagent.done", "agent_done"], ["mail.send", "mail_sent"], ["mail.recv", "mail_new"]]);
+function assertCue(runner: ClassicRunner, kind: string, now: number) {
+  const pops: Array<{id: string; at: string}> = [];
+  runner.cue(kind, now, {}, cue => pops.push({...cue}));
+  assert.deepEqual(pops, [{id: CUE_KINDS.get(kind), at: "laptop"}]);
+}
 
 type ClassicPlaying = { entry: { id: string; priority: number; beats: Array<{ [key: string]: unknown }> } } | null;
 type ClassicRunner = {
+  cue(kind: string, now: number, state: object, onCue: (cue: {id: string; at: string}) => void): void;
   fire(kind: string, now: number, state: { [key: string]: unknown }, signal?: unknown): void;
   ruleBeat(): ClassicPlaying;
   clear(): void;
@@ -102,6 +110,11 @@ test("every built-in scenario is selected with its beats, id and native priority
     for (const kind of kinds) {
       engine.reset();
       const intent = engine.selectClassic(kind, 1000, ctx);
+      if (CUE_IDS.has(id)) {
+        assert.equal(intent, null, id + " is rendered by the host cue pass");
+        assertCue(classicRunner(undefined, {hour: 12}), kind, 1000);
+        continue;
+      }
       assert.deepEqual(intent, { id, priority: data.priority, steps: expectedSteps(id) }, id + " on " + kind);
       const checked = validateIntent(intent, ctx.catalog);
       assert.ok(checked.ok && checked.intent, id + " validates");
@@ -116,9 +129,9 @@ test("cooldown blocks a repeat until cooldownMs elapses, shared across triggers"
   assert.equal(engine.selectClassic("session.idle", 0, ctx)?.id, "idle_roam");
   assert.equal(engine.selectClassic("idle.long", 4999, ctx), null);
   assert.equal(engine.selectClassic("session.idle", 5000, ctx)?.id, "idle_roam");
-  assert.equal(engine.selectClassic("subagent.spawn", 5000, ctx)?.id, "subagent_dispatch");
-  assert.equal(engine.selectClassic("subagent.spawn", 5499, ctx), null);
-  assert.equal(engine.selectClassic("subagent.spawn", 5500, ctx)?.id, "subagent_dispatch");
+  assert.equal(engine.selectClassic("session.error", 5000, ctx)?.id, "gloom_fail");
+  assert.equal(engine.selectClassic("session.error", 5999, ctx), null);
+  assert.equal(engine.selectClassic("session.error", 6000, ctx)?.id, "gloom_fail");
   assert.equal(engine.selectClassic("session.replying", 5500, ctx)?.id, "working_tatata");
   assert.equal(engine.selectClassic("session.replying", 5501, ctx)?.id, "working_tatata", "no cooldown");
   engine.reset();
@@ -169,6 +182,7 @@ test("hourRange reads the local hour of ctx.ui.clockMs, wrapping past midnight",
 test("step merging and the flat durationMs override follow the runner", () => {
   const merged = mergeScenarioTable(TABLE, {
     subagent_return: { fx: "sparkle", priority: 50 },
+    subagent_dispatch: { prop: { id: "drone" }, durationMs: 300 },
     celebrate_done: { durationMs: 900, gesture: "point" },
     gloom_fail: { durationMs: 1500, steps: [{ ms: 200, expression: "oo" }, { ms: 300 }] },
     working_tatata: { durationMs: 2500 },
@@ -177,11 +191,7 @@ test("step merging and the flat durationMs override follow the runner", () => {
   const ctx = buildContext({});
   const ret = engine.selectClassic("subagent.done", 0, ctx)!;
   assert.equal(ret.priority, 50);
-  assert.deepEqual(ret.steps, [
-    { ms: 2200, pose: "stand", gesture: "cup_hands", expression: "oo", gaze: "prop:drone", fx: "sparkle",
-      prop: { id: "drone", motion: "hand-liftoff", action: "return", from: "hud-roster", to: "hand" } },
-    { ms: 280, pose: "stand", gesture: "cup_hands", expression: "happy", fx: "sparkle", stage: "settle-sigh" },
-  ]);
+  assert.deepEqual(ret.steps, [{ ms: 1000, fx: "sparkle" }]);
   assert.deepEqual(engine.selectClassic("session.celebrate", 0, ctx)!.steps,
     [{ ms: 900, pose: "stand", gesture: "point", expression: "happy", fx: "sparkle", stage: "double-hop" }]);
   assert.deepEqual(engine.selectClassic("session.error", 0, ctx)!.steps, [
@@ -220,13 +230,17 @@ test("counter events invert the classic map; unseeded counters defer; tick retur
   const spawn = tr.translate("subagent.spawn", 0)!;
   assert.equal(engine.onEvent(spawn, ctxOf(tr)), null, "no prior ctx: direction unknown");
   assert.equal(engine.tick(250, ctxOf(tr)), null);
-  assert.equal(engine.onEvent(tr.translate("subagent.spawn", 1000)!, ctxOf(tr))?.id, "subagent_dispatch");
-  assert.equal(engine.onEvent(tr.translate("subagent.done", 2000)!, ctxOf(tr))?.id, "subagent_return");
+  assert.equal(engine.onEvent(tr.translate("subagent.spawn", 1000)!, ctxOf(tr)), null);
+  assertCue(classicRunner(undefined, {hour: 12}), "subagent.spawn", 1000);
+  assert.equal(engine.onEvent(tr.translate("subagent.done", 2000)!, ctxOf(tr)), null);
+  assertCue(classicRunner(undefined, {hour: 12}), "subagent.done", 2000);
   assert.equal(engine.onEvent(event("lead:tool_activity", 3000, { toolKind: "read", runningSubagents: 1 }), ctxOf(tr)), null, "no change");
-  assert.equal(engine.onEvent(tr.translate("mail.recv", 4000)!, ctxOf(tr))?.id, "mailbox_bonk");
+  assert.equal(engine.onEvent(tr.translate("mail.recv", 4000)!, ctxOf(tr)), null);
+  assertCue(classicRunner(undefined, {hour: 12}), "mail.recv", 4000);
   tr.sync({ unreadCount: 0 });
   engine.tick(250, ctxOf(tr));
-  assert.equal(engine.onEvent(tr.translate("mail.recv", 5000)!, ctxOf(tr))?.id, "mailbox_bonk", "after a host sync");
+  assert.equal(engine.onEvent(tr.translate("mail.recv", 5000)!, ctxOf(tr)), null);
+  assertCue(classicRunner(undefined, {hour: 12}), "mail.recv", 5000);
   assert.equal(engine.onEvent(tr.translate("global.session_done", 6000)!, ctxOf(tr))?.id, "global_session_done");
   for (const kind of ["ui:window_mode", "ui:scroll", "ui:pointer", "timer:tick"] as const) {
     assert.equal(engine.onEvent(event(kind, 7000, {}), ctxOf(tr)), null, kind);
@@ -242,7 +256,7 @@ type Step = { classic: string; at: number; idleMs?: number; hour?: number; token
 function assertParity(engine: StateMachineModule, runner: ClassicRunner, clock: { hour: number }, steps: Step[], label: string) {
   const tr = createClassicTranslator();
   engine.tick(0, ctxOf(tr));
-  let selected = 0;
+  const selected: string[] = [];
   for (const step of steps) {
     clock.hour = step.hour ?? 12;
     const ev = tr.translate(step.classic, step.at, { idleMs: step.idleMs, token: step.token });
@@ -251,7 +265,7 @@ function assertParity(engine: StateMachineModule, runner: ClassicRunner, clock: 
     const expected = classicPlay(runner, step.classic, step.at, idle);
     const got = engine.onEvent(ev, ctxOf(tr, clock.hour));
     assert.deepEqual(got, expected, label + ": " + step.classic + " @" + step.at);
-    if (got) selected++;
+    if (got) selected.push(step.classic + "@" + step.at);
   }
   return selected;
 }
@@ -297,7 +311,18 @@ function parityScript(): Step[] {
 test("parity: the engine chooses exactly what the classic runner plays for every mapped kind", () => {
   const clock = { hour: 12 };
   const selected = assertParity(createBuiltinEngine(TABLE), classicRunner(undefined, clock), clock, parityScript(), "builtin");
-  assert.ok(selected >= 25, "selected " + selected);
+  assert.deepEqual(selected, [
+    "session.replying@50", "session.idle@100", "session.celebrate@250", "ask.open@300", "session.error@350",
+    "global.session_done@550", "session.idle@6650", "idle.long@11650", "ask.open@12860", "ask.open@13760",
+    "session.error@13770", "session.error@14770", "session.celebrate@15080", "session.celebrate@16080",
+    "global.session_done@16110", "global.session_done@16120", "session.replying@16130", "session.replying@16140",
+  ]);
+  const cues: string[] = [], runner = classicRunner(undefined, clock);
+  for (const step of parityScript()) runner.cue(step.classic, step.at, {}, cue => cues.push(cue.id + "@" + step.at));
+  // Twelve cue arrivals yield nine pops: three spawn/done repeats are inside
+  // their 500 ms cooldown. mail.send has no classic-map event in this fixture.
+  assert.deepEqual(cues, ["agent_spawn@400", "mail_new@500", "agent_done@650", "agent_spawn@11750",
+    "agent_spawn@12250", "agent_done@12350", "agent_done@12850", "mail_new@16090", "mail_new@16100"]);
 });
 
 test("parity: table expectations match the classic runner's beats for every scenario", () => {
@@ -306,7 +331,9 @@ test("parity: table expectations match the classic runner's beats for every scen
     const runner = classicRunner(undefined, clock);
     const kind = Array.isArray(data.on) ? data.on[0]! : data.on!;
     const played = classicPlay(runner, kind, 1000, 0);
-    assert.deepEqual(played, { id, priority: data.priority, steps: expectedSteps(id) }, id);
+    if (!["pose", "gesture", "expression", "gaze", "stage", "prop", "fx", "steps", "durationMs"].some(k => Object.hasOwn(data, k))) {
+      assert.equal(played, null, id + " is a host cue");
+    } else assert.deepEqual(played, { id, priority: data.priority, steps: expectedSteps(id) }, id);
   }
 });
 
@@ -384,5 +411,5 @@ test("reference script matches the built-in engine over every event kind and coo
   ]) {
     if (both(m => m.onEvent(ev, ctx), ev.kind + " @" + ev.atMs)) picked++;
   }
-  assert.ok(picked >= 27, "picked " + picked);
+  assert.equal(picked, 19, "18 body selections in parityScript plus the final ui:idle at 300000");
 });

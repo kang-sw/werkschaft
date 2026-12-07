@@ -54,7 +54,9 @@ or `event`; `studio.sm.focus` takes optional `event`/`state`; and
 `lead_thinking`, `lead_tool`, `lead_replying`, `lead_idle`, `approval`, `error`,
 `turn_done`, `subagent_spawn`, `subagent_return`, `unread_mail`, `other_done`,
 `scroll`, `hover`, `window_mode`, `morning`, `afternoon`, `evening`, `night`,
-`voice_on`, `voice_transcribing`, `voice_off`, `typing_on`, and `typing_off`.
+`voice_on`, `voice_transcribing`, `voice_off`, `typing_on`, `typing_off`, and
+`clip_mark` (clip and mark pickers fed from the selected clip's compiled marks;
+see [clip marks, spawns and stickers](companion-spawn-stickers.md)).
 The iframe sends `wsHostAction: "invoke"` with a request ID; Studio accepts only
 its own same-origin chat frame and synchronously acknowledges before preview
 loading. All `studio.*` requests are handled, with invalid targets reported by
@@ -161,6 +163,8 @@ Legacy 2D companion packs (`ws-companion/v1`) and the built-in 2D `default` pack
 | `expressionMap` | Optional map (≤ 16 entries) from expression ID to `{ "preset" | "custom", "weight"? }` (`weight` in `0..1`). |
 | `animations` | Optional map (≤ 16 entries) from animation ID to plain `.vrma` filename (GLB v2 with `VRMC_vrm_animation`, ≤ 4 MiB). |
 | `stateMachine` | Optional plain `.js` filename in the pack directory (canonically `state-machine.js`; ≤ 64 KiB, UTF-8, no NUL). The daemon only checks those limits and never executes it; the script runs only in the dashboard's browser Worker sandbox. A missing or invalid file is a non-fatal diagnostic: the last-good script stays served. Local forks author it through the Studio simulator or `PUT /api/companion/packs/{id}/state-machine`, which also adds `"props": []` when absent so an older binary treats the pack as authored and never replaces it. |
+| `stickers` | Optional map (≤ 32 entries) from sticker ID (`^[a-z][a-z0-9_]{0,31}$`) to `{ "file", "size_m"?, "pivot"?, "layer"? }`: a top-level `.png`/`.webp` (≤ 2 MiB, ≤ 1024 px), `size_m` `0.01..0.5` (default `0.08`), `pivot` `[u, v]` (default `[0.5, 0.5]`), `layer` `scene` (default) or `overlay`. Bad entries drop with a pack diagnostic; files join pack assets; Studio writes and export preserve the member and files. See [clip marks, spawns and stickers](companion-spawn-stickers.md). |
+| `notifications` | Optional `{ "auto_cues"?: boolean }`. `auto_cues: false` skips the four built-in notification cues (default on); a non-boolean value is ignored with a diagnostic. |
 
 
 
@@ -311,13 +315,18 @@ clip end) or a numeric startSec/endSec range. loop:true wraps within that
 range; speed:0 freezes. Omitted base delegates to passive selection, while
 base:null leaves procedural neutral targets. Directed Puppeteer beats replace
 the base while overlays continue. VRMA remains exclusive and freezes desired
-layer clocks until it ends. spawns dedupe by (id,seq), logging until a renderer
-is available.
+layer clocks until it ends. spawns dedupe by (id,seq) and render through the
+host spawn renderer ([contract](companion-spawn-stickers.md)).
 
 Live metadata includes alerts, messenger state, route/focus/visibility, input,
 scenery, lifecycle, Brain state and session switches. New event kinds reach
 update scripts only. Every playing layer queues clip:mark {clip,mark,timeSec};
 scrub stays silent, with four marks per frame and sixteen per second maximum.
+Legacy `onEvent` scripts also get one `clip:mark` call per forwarded mark; the
+built-in engine ignores it. Scripts answer with the declarative `spawn` intent
+field or `MixerState.spawns[]`, and the host renders host-resolved stickers
+and comic-bubble presets (details, caps, anchors, `pop()`, and the Studio
+`clip_mark` preview: [clip marks, spawns and stickers](companion-spawn-stickers.md)).
 On session:switch the visible laptop stays unchanged while
 ctx.pendingLaptopSwap is true. A pack calls the Worker-local ctx.swapLaptop()
 at its chosen mark; a clean return commits accent and variant together.

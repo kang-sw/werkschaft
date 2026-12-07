@@ -1,3 +1,4 @@
+import { SPAWN_PRESET_IDS } from "../companion-state-machine/spawn.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { SandboxDiagnostic, SandboxHost, SandboxLoad, SandboxResult, SandboxState, SandboxUpdateStep } from "../companion-state-machine/host.ts";
@@ -205,7 +206,7 @@ test("an SSE update hot-swaps to the new etag, smokes it, posts validation, then
   assert.deepEqual(h.log, ["GET /api/companion/packs/fork/state-machine?rev=r0", "load r0"]);
   const spec = h.hosts[0]!.loads[0]!;
   assert.equal(spec.scriptText, "export const v = 0;");
-  assert.deepEqual((spec.ctx as { catalog: unknown }).catalog, { clips: ["wave"], expressions: ["joy", "sad"], gestures: [] });
+  assert.deepEqual((spec.ctx as { catalog: unknown }).catalog, { clips: ["wave"], expressions: ["joy", "sad"], gestures: [], stickers: [], particles: [...SPAWN_PRESET_IDS] });
   assert.equal(h.session.view().hasScript, true);
   h.log.length = 0;
 

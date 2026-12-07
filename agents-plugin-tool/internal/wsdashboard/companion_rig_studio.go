@@ -31,6 +31,7 @@ var companionRigStudioScriptFiles = []string{
 	// the catalog the state-machine sandbox validates intents against.
 	"dashboard-companion-builtins.js",
 	"dashboard-companion-packs.js",
+	"dashboard-companion-scenarios.js",
 	"dashboard-companion-vrm-fx.js",
 	"dashboard-companion-vrm-studio.js",
 	"dashboard-companion-vrm-props-paint.js",
@@ -47,6 +48,8 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-clip-v2.js",
 	"dashboard-companion-vrm-clip-solvers.js",
 	"dashboard-companion-vrm-clip-rig.js",
+	"dashboard-companion-vrm-spawn-atlas.js",
+	"dashboard-companion-vrm-spawn.js",
 	"dashboard-companion-vrm-phone-tap.js",
 	"dashboard-companion-rig-studio-pip.js",
 	"dashboard-companion-rig-studio-preview.js",

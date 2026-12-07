@@ -18,6 +18,9 @@ export type PlayerDeps = {
   playBeat(beat: LegacyBeat, resolvedClip: string, seq: number): Promise<boolean>;
   /** Stops the simulator mixer preview and restores the owner's selected clip pose. */
   halt(): void;
+  /** Host lifecycle and step-start accents; no data enters the sandbox. */
+  onIntent?(active: boolean): void;
+  onStep?(beat: Beat, topSpawn?: CompanionIntent["spawn"]): void;
   /** A one-shot timer; returns its canceller. */
   after(ms: number, fn: () => void): () => void;
 };
@@ -48,7 +51,7 @@ const BEAT_FIELDS = ["pose", "expression", "gesture", "gaze", "fx", "clip", "sta
 export function beatsOf(intent: CompanionIntent): Beat[] {
   const top: { [key: string]: unknown } = {};
   for (const field of BEAT_FIELDS) if (intent[field] !== undefined) top[field] = intent[field];
-  const steps: { ms?: number }[] = intent.steps?.length ? intent.steps : Object.keys(top).length ? [{ ms: intent.durationMs }] : [];
+  const steps: { ms?: number }[] = intent.steps?.length ? intent.steps : Object.keys(top).length || intent.spawn ? [{ ms: intent.durationMs }] : [];
   return steps.map(step => {
     const ms = Number(step.ms);
     return { ...top, ...step, ms: Number.isFinite(ms) && ms > 0 ? Math.min(BEAT_MAX_MS, Math.max(BEAT_MIN_MS, ms)) : BEAT_DEFAULT_MS } as Beat;
@@ -96,6 +99,7 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
     wake?.();
     wake = null;
     running = false;
+    deps.onIntent?.(false);
   }
 
   /** Cancels, and hands the preview back if this player ever touched it. */
@@ -113,7 +117,9 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
       cancel();
       const mine = generation;
       running = true;
+      deps.onIntent?.(true);
       const outcome: PlayOutcome = { played: 0, skipped: 0, cancelled: false };
+      let first = true;
       for (const beat of beatsOf(intent)) {
         const key = deps.resolve(clipNames(beat));
         let ok = false;
@@ -129,6 +135,8 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
           outcome.cancelled = true;
           return outcome;
         }
+        deps.onStep?.(beat, first ? intent.spawn : undefined);
+        first = false;
         if (ok) outcome.played++;
         else outcome.skipped++;
         await new Promise<void>(resolve => {
@@ -141,6 +149,7 @@ export function createIntentPlayer(deps: PlayerDeps): IntentPlayer {
         }
       }
       running = false;
+      deps.onIntent?.(false);
       cancelTimer = null;
       wake = null;
       // more: another playback follows at once, so the preview stays as it is.

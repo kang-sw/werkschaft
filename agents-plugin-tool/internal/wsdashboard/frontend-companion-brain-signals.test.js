@@ -98,7 +98,7 @@ test("receiveSignal fires the runner once per keyed event and wakes the VRM loop
   let marks = 0, schedules = 0;
   const S = {
     guards: {}, state: { routeKind: "session" }, posture: { activity: "idle" }, now: 0, lastBusy: 0,
-    runner: { fire: (kind, now, guards, signal) => fired.push(kind + "|" + signal.source), preferFrame() {} },
+    runner: { cue() {}, fire: (kind, now, guards, signal) => fired.push(kind + "|" + signal.source), preferFrame() {} },
     pairs: { observe: () => false }
   };
   const api = C.stageSignals.create(S, { isVrm: () => false, markVrmActivity: () => { marks++; }, schedule: () => { schedules++; } });
@@ -114,7 +114,7 @@ test("hidden character receives rail asks without pills or breakout and restores
   const S = {
     characterHidden: true, vrmRailVisible: true, doc: { hidden: false },
     guards: {}, state: { routeKind: "session" }, posture: { activity: "idle" }, now: 0,
-    runner: { fire() {}, preferFrame() {} }, pairs: { observe: () => false },
+    runner: { cue() {}, fire() {}, preferFrame() {} }, pairs: { observe: () => false },
     rig: { triggerBreakout() { breakouts++; } },
     alertCtrl: {
       show(signal) { shows++; visible = true; current = signal; return true; },

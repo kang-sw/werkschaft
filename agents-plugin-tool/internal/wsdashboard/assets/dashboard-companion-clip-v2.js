@@ -102,7 +102,7 @@
     let engine, mixer, pending = false, chosen = null, token, removed = false;
     let triggerSeq, classicSeq = 0, baseIsSentinel = false, directedActive = false;
     let mixerState = null, suspended = false, suspendedEntry = "";
-    let markCallback = null, frameOnMark = null, frameToken = 0;
+    let markCallback = null, frameOnMark = null, frameToken = 0, spawnSink = null;
     const frameHooks = { scrub: false, legacy: undefined };
 
     function markClipId(clipKey) {
@@ -193,7 +193,10 @@
         mixer = engine.createLayeredClipMixer(resolveProgram, {
           onDiagnostic: runtimeOpts?.onDiagnostic || runtimeOpts?.onClipDiagnostic || defaultDiagnostic,
           onMark: dispatchMark,
-          onSpawn: runtimeOpts?.onSpawn || runtimeOpts?.onClipSpawn
+          onSpawn: runtimeOpts?.onSpawn || runtimeOpts?.onClipSpawn || (entry => {
+            if (spawnSink) spawnSink(entry);
+            else (runtimeOpts?.onDiagnostic || runtimeOpts?.onClipDiagnostic || defaultDiagnostic)('spawn "' + entry.id + '" (seq ' + entry.seq + ') skipped: no spawn renderer installed');
+          })
         });
         if (suspended) mixer.suspend(true, suspendedEntry);
         if (mixerState) {
@@ -327,6 +330,7 @@
 
     return {
       warm, sync, frame, setMixerState, setMarkCallback, suspend,
+      setSpawnSink(fn) { spawnSink = typeof fn === "function" ? fn : null; },
       continuity: () => mixer?.continuity() || null,
       step: dt => mixer ? null : legacy?.step(dt),
       stop(immediate) { pending = false; mixer?.stop(immediate); legacy?.stop(immediate); },
@@ -343,7 +347,7 @@
       dispose() {
         removed = true;
         pending = false;
-        markCallback = null;
+        markCallback = spawnSink = null;
         mixer?.stop(true);
         legacy?.dispose();
         downloads.clear();
