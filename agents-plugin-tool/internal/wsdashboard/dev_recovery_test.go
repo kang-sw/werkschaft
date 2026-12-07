@@ -158,6 +158,59 @@ func TestDevLiveAssetErrors(t *testing.T) {
 	}
 }
 
+// The framed Insights page builds its own shell (insights.tmpl, the insights
+// module) apart from the dashboard assets, so its live failures need the same
+// literal recovery page and status record as the dashboard routes.
+func TestDevLiveInsightsErrors(t *testing.T) {
+	f := startPageFixture(t)
+	dash, _ := devSource(t)
+	local := viewer{peer: "127.0.0.1:55000", host: "localhost:29417", localCookie: true}
+	path := dash("insights.tmpl")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{{if}}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	snap := wsdevassets.Current()
+	_, _, buildErr := renderInsightsPageFor(snap, "en", "")
+	if buildErr == nil {
+		t.Fatal("broken insights template rendered")
+	}
+	w := serve(f.d, local, http.MethodGet, insightsPageRoute+"?frame=1", "")
+	if w.Code != 500 || !strings.Contains(w.Body.String(), html.EscapeString(buildErr.Error())) || !strings.Contains(w.Body.String(), "/dev/ems") {
+		t.Fatalf("broken insights template = %d %s", w.Code, w.Body.String())
+	}
+	assertDevHeaders(t, w.Header(), "no-referrer")
+	if last := lastLiveBuildError(); last == nil || last.Generation != snap.Gen || last.Message != buildErr.Error() {
+		t.Fatalf("insights failure was not recorded: %#v", last)
+	}
+	if wsdevassets.Current() != snap {
+		t.Fatal("live insights failure auto-reverted")
+	}
+	if err := os.WriteFile(path, good, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if w := serve(f.d, local, http.MethodGet, insightsPageRoute+"?frame=1", ""); w.Code != 200 {
+		t.Fatalf("fixed insights template = %d %s", w.Code, w.Body.String())
+	}
+	// An embedded-carried insights module is mandatory in a live tree.
+	if _, err := generatedFS.ReadFile("assets/generated/" + insightsPageModule); err == nil {
+		if err := os.Remove(dash("generated/" + insightsPageModule)); err != nil {
+			t.Fatal(err)
+		}
+		w = serve(f.d, local, http.MethodGet, insightsPageRoute+"?frame=1", "")
+		if w.Code != 500 || !strings.Contains(w.Body.String(), insightsPageModule) || !strings.Contains(w.Body.String(), "/dev/ems") {
+			t.Fatalf("missing insights module = %d %s", w.Code, w.Body.String())
+		}
+		assertDevHeaders(t, w.Header(), "no-referrer")
+		if last := lastLiveBuildError(); last == nil || !strings.Contains(last.Message, insightsPageModule) {
+			t.Fatalf("missing module was not recorded: %#v", last)
+		}
+	}
+}
+
 func TestDevLiveErrorRecordAndLiteralEscaping(t *testing.T) {
 	wsdevassets.Revert()
 	t.Cleanup(func() { wsdevassets.Revert() })

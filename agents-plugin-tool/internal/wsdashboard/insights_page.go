@@ -57,8 +57,9 @@ type insightsPageShell struct {
 
 var insightsPageShellOnce = sync.OnceValues(func() (insightsPageShell, error) { return loadInsightsPageShellFor(wsdevassets.Embedded()) })
 
-func insightsShell() (insightsPageShell, error) {
-	snap := wsdevassets.Current()
+func insightsShell() (insightsPageShell, error) { return insightsShellFor(wsdevassets.Current()) }
+
+func insightsShellFor(snap *wsdevassets.Snapshot) (insightsPageShell, error) {
 	if snap.Root != nil {
 		return loadInsightsPageShellFor(snap)
 	}
@@ -204,11 +205,11 @@ func insightsPageCSP(nonce string) string {
 		frameAncestorsSelf
 }
 
-func renderInsightsPage(lang, theme string) (string, string, error) {
+func renderInsightsPageFor(snap *wsdevassets.Snapshot, lang, theme string) (string, string, error) {
 	if !wsi18n.Supported(lang) {
 		lang = wsi18n.Default
 	}
-	shell, err := insightsShell()
+	shell, err := insightsShellFor(snap)
 	if err != nil {
 		return "", "", err
 	}
@@ -267,10 +268,14 @@ func (d *Daemon) handleInsightsPage(w http.ResponseWriter, r *http.Request) {
 		d.serveShell(w, r, nil, insightsPageRoute+"?frame=1"+insightsFrameState(r.URL.Query()))
 		return
 	}
+	snap := wsdevassets.Current()
 	lang, _ := requestLang(r)
-	html, nonce, err := renderInsightsPage(lang, requestTheme(r))
+	html, nonce, err := renderInsightsPageFor(snap, lang, requestTheme(r))
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: render insights: %v\n", err)
+		if writeLiveAssetError(w, r, snap, err, true) {
+			return
+		}
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
