@@ -102,7 +102,7 @@ async function captureSettingsFull(page, frame, outPath) {
     const consoleErrors = [];
     const failedUrls = [];
     page.on('pageerror', e => errors.push(e.message));
-    page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+    page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text() + ' @ ' + (m.location()?.url || '')); });
     page.on('response', r => { if (r.status() >= 400) failedUrls.push(r.status() + ' ' + r.url()); });
 
     // setTheme flips the shell and the open Settings frame together.
@@ -255,9 +255,13 @@ async function captureSettingsFull(page, frame, outPath) {
     }
 
     const appFailedUrls = failedUrls.filter(u => !u.includes('/tracker/stores'));
+    if (consoleErrors.length || appFailedUrls.length) {
+      console.log('DIAGNOSTIC failedUrls:', JSON.stringify(failedUrls));
+      console.log('DIAGNOSTIC consoleErrors:', JSON.stringify(consoleErrors));
+    }
     assert.deepEqual(blocked, [], 'no external requests left the daemon');
     assert.deepEqual(errors, [], 'no page errors');
-    assert.deepEqual(consoleErrors, [], 'no console errors');
+    assert.deepEqual(consoleErrors, [], 'no console errors: ' + JSON.stringify(failedUrls));
     assert.deepEqual(appFailedUrls, [], 'no failed companion/settings/asset requests');
     console.log('companion settings VRM/theme QA: ok', JSON.stringify({ qaShots: qaShots || null }));
   } finally {

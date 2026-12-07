@@ -91,7 +91,27 @@ async function shot(page, name) {
     };
     assert.equal(await gear.evaluate(el => getComputedStyle(el).opacity), '0', 'gear hidden until dock hover');
     await hoverDock();
-    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ws-companion-gear:not(.ws-companion-remote)')).opacity) >= 0.45, null, { timeout: 2000 });
+    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ws-companion-gear:not(.ws-companion-remote)')).opacity) >= 0.45, null, { timeout: 2000 }).catch(async err => {
+      const diag = await page.evaluate(() => {
+        const dock = document.querySelector('.ws-companion-dock');
+        const gearEl = document.querySelector('.ws-companion-gear:not(.ws-companion-remote)');
+        const dr = dock?.getBoundingClientRect();
+        const gr = gearEl?.getBoundingClientRect();
+        const px = dr ? dr.left + 12 : 0, py = dr ? dr.top + dr.height * 0.5 : 0;
+        const under = document.elementFromPoint(px, py);
+        return {
+          dockRect: dr, gearRect: gr,
+          gearOpacity: gearEl ? getComputedStyle(gearEl).opacity : null,
+          dockHover: dock?.matches(':hover'), gearHover: gearEl?.matches(':hover'),
+          fdim: document.documentElement.hasAttribute('data-fdim'),
+          under: under ? (under.className || under.tagName) : null,
+          dockPe: dock ? getComputedStyle(dock).pointerEvents : null,
+          gearPe: gearEl ? getComputedStyle(gearEl).pointerEvents : null,
+          hidden: dock?.hidden, gearHidden: gearEl?.hidden,
+        };
+      });
+      throw new Error(`gear hover timeout: ${err.message}; diag=${JSON.stringify(diag)}; failedUrls=${JSON.stringify(failedUrls)}`);
+    });
     await page.waitForTimeout(180);
     const placement = await page.evaluate(() => {
       const dock = document.querySelector('.ws-companion-dock').getBoundingClientRect();
