@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 976eaf3439c195b7
 sage-review-completeness-reviewed: 976eaf3439c195b7
+completed: 2026-12-08
 ---
 
 # Remote PWA Push Notification Controls (E2EE Preview, Per-Room Mute, Auto-Dismiss on Read, App Badge, and Cooldown)
@@ -133,6 +134,43 @@ Extend `agents-plugin-tool/internal/wsremote/` (and `internal/wsdashboard/` capa
 4. **Verification:**
    - Go unit/race tests (`go test -race ./internal/wsremote/... ./internal/wsdashboard/...`) covering: RFC 8291 `aes128gcm` decrypt parity for `full` / `sender_only` / `generic` payloads, rune-safe truncation under 4,096 B record limit (including multibyte Korean/emoji previews), per-slot `push_prefs_upsert` persistence across store reopen, per-room `muted_conv_ids` suppression without blocking message delivery, `generic`-mode payload still carrying `conv_id` without `preview`/`sender_label`/`room_title`/`host_label`, `<ws:attach>` tags never appearing in `preview`, per-`(slot, conv_id)` cooldown marking in-window pushes `quiet: true` (still delivered, newest preview) + `urgent`-flag bypass (exercised by a test-queued urgent push) with fake clock, any already-landed sibling push source honoring mute/redaction/cooldown (zero `time.Sleep`/`time.After`), and `GOOS=windows go vet`.
 
+### Result (f9cdcb08f) - 2026-12-08
+
+- Landed in c5b331b42, b7a6f9519 and 2f41b62fa.
+- `webpush.go`:
+  - Adds `WebPushPayload` (`v`, `kind`, `conv_id`, `room_title`, `sender_label`, `host_label`, `preview`, `quiet`, `ts`).
+  - `WebPushDelivery.Send` now takes it.
+  - A zero payload still serializes to the exact `{"v":1,"kind":"remote_activity"}`.
+- `push_payload.go`:
+  - **Sanitizer:** replaces `<ws:attach>` tags with `[attachment]`. Tag matching understands quoted attribute values. Unterminated attachment markup is redacted through the end of the text.
+  - **Cleanup and limits:** strips markup, control and bidi characters, and collapses whitespace. Previews are cut to 160 runes and labels to 80, on rune boundaries. The serialized JSON is capped at 2,048 B.
+  - **`Redacted(mode)`:** `sender_only` drops the preview. `generic` drops the preview, sender, room title and host label but keeps `kind`, `conv_id`, `quiet` and `ts`. An unknown mode is redacted as `generic`.
+- `bridge_store_push.go`:
+  - New `remote_push_prefs` table, restored into a RAM cache with O(1) mute lookup.
+  - Writes go through to SQLite before the cache updates.
+  - The slot's row is deleted inside the `DeleteDevice` transaction.
+- `bridge_push.go`:
+  - `push_prefs_upsert` is admitted only when valid: v1, a known mode, at most 1,024 ids, each non-empty and at most 256 B. Invalid envelopes are ACKed and ignored. A storage failure keeps the relay cursor.
+  - `enqueueWebPush` is the single push path. It skips pushes for muted conversations and marks them handled, so unmuting never fires a stale push. Pushes inside the 10 s per-`(slot, conv_id)` cooldown are sent with `quiet: true` (`BridgeOptions.PushCooldown`, using the injectable `Now`). A caller-set `urgent` push always alerts. Redaction is applied last.
+  - Cooldown entries are dropped when the device comes online and when it is unpaired.
+- **Push sources:**
+  - `reply` carries the session label, a cached-only room title, the host name and a preview.
+  - `turn_ended_no_reply` carries no preview.
+  - The sibling ticket's `room_sync_event` (already landed) carries the manifest title, the origin host label and the message text. It goes through the same mute, redaction and cooldown path.
+- Decisions:
+  - **Default preview mode:** a device that has never sent `push_prefs_upsert` is treated as `full` with no mutes (Decision 2). The legacy bytes are kept only for a zero payload.
+  - **Moved tests:** the two offline push tests whose exact legacy-payload assertions had to change moved out of `bridge_test.go` into `bridge_push_offline_test.go`, with rich-payload assertions. `bridge_test.go` shrinks from 77,429 to 71,194 B. The lead approved this exception to the < 40,960 B rule.
+  - **Reply room title:** replies use a cached-only room-title accessor so that push evaluation never touches SQLite.
+  - **Prefs cache location:** the prefs cache lives in `BridgeStore`, following the capabilities pattern. This is a cosmetic deviation from "on `Bridge`".
+- Verification, on f9cdcb08f:
+  - `go build ./...`: passed.
+  - `GOOS=windows go vet ./...`: passed.
+  - `go test -race ./internal/wsremote/... -count=1`: `ok  	github.com/kang-sw/devenv/internal/wsremote	68.573s`.
+  - `go test -race ./internal/wsdashboard/ -run Remote -count=1`: `ok  	github.com/kang-sw/devenv/internal/wsdashboard	10.784s`.
+  - `go test ./internal/wstestutil/... -short`: `ok  	github.com/kang-sw/devenv/internal/wstestutil	2.991s`.
+  - No new `time.Sleep` or `time.After` in the Go tests.
+- Lite review (one pass) found two Important issues. The attachment-redaction leak with a quoted `>` was fixed in 2f41b62fa.
+
 ### Phase 2: Service Worker Rich Grouping & Deep-Link, Same-Device Auto-Dismiss & App Badging, and PWA Settings/Mute UI
 
 Upgrade `site/remote/sw.js` and `agents-plugin-tool/frontend/src/remote-chat/`:
@@ -158,3 +196,47 @@ Upgrade `site/remote/sw.js` and `agents-plugin-tool/frontend/src/remote-chat/`:
    - Populate all new labels, tooltips, and privacy mode descriptions across all 11 locales in `ui-strings.ts`.
 4. **Verification:**
    - Frontend unit/DOM tests (`npm test`, `npm run typecheck`, `npm run build -- --target=site`) covering: SW `push` & `notificationclick` payload parsing/tagging/deep-linking (for `full`, `sender_only`, `generic`, and malformed fallback), `quiet` payloads replacing same-tag notifications silently, SW-side badge from displayed notifications (including the page-to-SW handoff where the SW lower-bound count replaces a higher page-set badge), `dismissConversationNotifications` on `markConversationRead` & focus, no sweep or page badge update before `flush_complete` (cold-start with empty unread map keeps unread notifications), `setAppBadge` / `clearAppBadge` transitions after replay, `?conv=` routing and `remote_focus_latest` with and without `conv_id`, per-room `push_muted` + `preview_mode` persistence (IndexedDB v1) and `push_prefs_upsert` emission on connect & toggle, 11/11 locale completeness, LF-only, and `< 40,960 B` per file.
+
+### Result (f9cdcb08f) - 2026-12-08
+
+- Landed in 768bd19c3, bc7b5c2e8, 3c11de050, 06ce478b2 and f9cdcb08f.
+- `site/remote/sw.js` (cache `ws-remote-shell-v3`):
+  - **Parsing:** the push JSON is parsed defensively.
+  - **Title:** `room_title || sender_label`, joined with `host_label` by ` · `, falling back to `Werkschaft Remote`. Empty parts never leave a dangling separator.
+  - **Body:** the preview, prefixed with `sender: ` in group rooms, when present. Otherwise a localized "New message" or "Finished without a reply", or the exact legacy generic body for generic and legacy payloads.
+  - **Tag:** `ws-conv:<conv_id>` or `ws-remote-activity`.
+  - **Quiet:** `quiet` pushes use `renotify: false` and `silent: true`.
+  - **Data:** `{conv_id, url}`.
+  - **Badge:** after each notification, set to the count of displayed `ws-conv:` notifications, with feature detection.
+  - **Click:** posts `{type: "remote_focus_latest", conv_id?}`, or opens `./?conv=<id>` or `./?focus=latest`.
+- **Push preferences:**
+  - IndexedDB stays at v1. `ConversationRecord.push_muted` is stored atomically and preserved through merges and backup. The device `preview_mode` is stored in the vapid store under `prefs:push`.
+  - `broker.ts` only gains tiny hooks and stays at 40,533 B.
+  - New `push-prefs.ts` sends `push_prefs_upsert` to every non-local host on connect, reconnect and every change.
+  - The serialized prefs JSON is capped at 32,768 B. The sealed envelope is then at most ceil((32,768 + 40) × 4/3) = 43,744 B, under the 65,536 B transport cap. A mute that would exceed the budget is refused before it is persisted. A send failure on a connected host rejects the call so the UI shows an error. Disconnected hosts are resynced on reconnect.
+- New `notifications.ts`:
+  - **Dismiss on read:** closes a conversation's notifications on `markConversationRead`, and on window focus or visibility regain for the active conversation.
+  - **Sweep:** after a host's `flush_complete`, closes notifications for that host's read conversations. Conversations with a member host still replaying are skipped.
+  - **Page badge:** the count of conversations with unread messages, updated only after replay completes and suspended while a host reconnects. Cold start never sweeps or badges before replay.
+- **Routing:**
+  - `MountedRemoteChat.focusConversation` selects a listed conversation.
+  - `?conv=` routing falls back to focus-latest when the conversation is unknown.
+  - `remote_focus_latest` with `conv_id` routes to that conversation. Without `conv_id`, behavior is unchanged.
+- **UI:**
+  - A per-room notification mute toggle (`bellOff`) in the header and in the mobile chat-options modal, separate from the forwarding mute.
+  - A muted indicator in the conversation list.
+  - A preview-mode radio group (Full / Sender only / Hidden) in the Settings push card.
+  - New strings live in `ui-strings-push.ts` across all 11 locales, registered in the translator, with a completeness test. The three notification bodies `sw.js` shows are translated inside `sw.js` itself, because the classic worker cannot import `ui-strings`.
+- Verification, on f9cdcb08f:
+  - `npm run typecheck`: passed.
+  - `npm test`: `ℹ tests 2670 / ℹ pass 2667 / ℹ fail 0 / ℹ skipped 3`.
+  - `npm run build -- --target=site`: passed.
+  - Every modified file is LF-only and under 40,960 B, except the approved `bridge_test.go`.
+  - No `assets/generated/*.mjs`, `site/remote/app.mjs` or `deploy/cf-remote-relay/` changes are in the range.
+- Lite review (one pass) found two Important issues. The silent push-prefs sync failure on oversized lists was fixed in f9cdcb08f, which adds the byte budget and surfaces connected-host failures.
+- Not done: the Playwright-gated `remote-chat-e2e.browser.cjs` was updated (cache v3) and syntax-checked but not run. No visual check was done because the remote-chat UI has no screenshot harness. The existing forwarding control still reads "Mute"; relabeling it is a possible follow-up.
+
+
+## Resolution (2026-12-08)
+
+Phase 1 (daemon rich E2EE push payload, per-slot prefs, mute, cooldown, sources) and Phase 2 (SW grouping/deep-link/badge, same-device dismiss, PWA prefs/mute UI, 11 locales) landed on impl/develop/slurp-grew-blimp through f9cdcb08f.
