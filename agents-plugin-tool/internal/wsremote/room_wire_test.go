@@ -212,7 +212,7 @@ func TestRoomHopResetMetadataKeepsLegacyEnvelopeShape(t *testing.T) {
 	if err := json.Unmarshal(rows[0].PayloadJSON, &env); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(env.EventID, ":hop-reset:WzAsInJlc2V0LW9uZSJd") {
+	if !strings.HasSuffix(env.EventID, ":hop-reset:WzAsInJlc2V0LW9uZSIsIiJd") {
 		t.Fatalf("missing causal reset: %s", env.EventID)
 	}
 	if rows[0].EventID != NormalizeWireEnvelopeID("room-sync:origin-one") {
@@ -239,7 +239,7 @@ func TestRoomResetSyncNotifiesClientsWithCausalToken(t *testing.T) {
 		if err := json.Unmarshal(row.PayloadJSON, &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.EventID != row.EventID+":hop-reset:WzAsInJlc2V0LW9uZSJd" {
+		if env.EventID != row.EventID+":hop-reset:WzAsInJlc2V0LW9uZSIsIiJd" {
 			t.Fatalf("reset metadata: %+v", env)
 		}
 	}
@@ -259,7 +259,7 @@ func TestRoomManifestHydratesCurrentResetGeneration(t *testing.T) {
 	if err := json.Unmarshal(rows[0].PayloadJSON, &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.EventID != rows[0].EventID+":hop-reset:WzcsIlI3Il0" {
+	if env.EventID != rows[0].EventID+":hop-reset:WzcsIlI3IiwiIl0" {
 		t.Fatalf("joining client did not learn current generation: %s", env.EventID)
 	}
 }

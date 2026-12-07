@@ -358,6 +358,7 @@ export interface MemberReceipt extends MemberRef {
 export interface ChatMessage {
   hop_reset_id?: string;
   hop_reset_seq?: number;
+  hop_reset_prev?: string;
   origin_event_id?: string;
   display_only?: boolean;
   sender_label?: string;

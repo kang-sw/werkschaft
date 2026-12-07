@@ -79,6 +79,7 @@ func (s *Store) UpsertRoomManifest(fromSlot string, m RoomManifest) error {
 		next.HopCount = cur.HopCount
 		next.ResetEventID = cur.ResetEventID
 		next.ResetSeq = cur.ResetSeq
+		next.PrevResetEventID = cur.PrevResetEventID
 		next.CreatedAt = cur.CreatedAt
 		hosts = roomRemoteHosts(s.roomHostID(), cur.Manifest, next.Manifest)
 	} else {
@@ -155,6 +156,7 @@ func (s *Store) AdmitRoomManifest(srcHost string, m RoomManifest) error {
 		next.HopCount = cur.HopCount
 		next.ResetEventID = cur.ResetEventID
 		next.ResetSeq = cur.ResetSeq
+		next.PrevResetEventID = cur.PrevResetEventID
 		next.CreatedAt = cur.CreatedAt
 	}
 	return s.roomWrite(&next, nil, nil, nil)
@@ -208,6 +210,7 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 		}
 		next := cloneRoomState(cur)
 		next.HopCount = 0
+		next.PrevResetEventID = next.ResetEventID
 		next.ResetEventID = c.ControlID
 		next.ResetSeq = nextRoomResetSeq(cur.ResetSeq, c.ControlID)
 		next.UpdatedAt = now
@@ -260,6 +263,7 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 		next.HopCount = cur.HopCount
 		next.ResetEventID = cur.ResetEventID
 		next.ResetSeq = cur.ResetSeq
+		next.PrevResetEventID = cur.PrevResetEventID
 		next.CreatedAt = cur.CreatedAt
 		hosts = roomRemoteHosts(s.roomHostID(), cur.Manifest, next.Manifest)
 	} else {
@@ -354,6 +358,7 @@ func (s *Store) AdmitRoomControl(srcHost string, c RoomControl) error {
 		case "reset_hops":
 			if next.ResetEventID != c.ControlID && roomResetNewer(next, c.ControlID) {
 				next.HopCount = 0
+				next.PrevResetEventID = next.ResetEventID
 				next.ResetEventID = c.ControlID
 				next.ResetSeq = nextRoomResetSeq(cur.ResetSeq, c.ControlID)
 				next.UpdatedAt = now
@@ -424,6 +429,7 @@ func (s *Store) RoomHumanMessage(fromSlot string, m MessageEnvelope) error {
 	now := s.opts.Now()
 	next := cloneRoomState(cur)
 	next.HopCount = 0
+	next.PrevResetEventID = next.ResetEventID
 	next.ResetEventID = m.EventID
 	next.ResetSeq = cur.ResetSeq + 1
 	next.UpdatedAt = now

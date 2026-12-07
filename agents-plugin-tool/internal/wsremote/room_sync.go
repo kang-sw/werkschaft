@@ -309,7 +309,7 @@ func nextRoomResetSeq(current int64, id string) int64 {
 	return current + 1
 }
 func roomResetMetadata(st roomState) string {
-	raw, _ := json.Marshal([]any{st.ResetSeq, st.ResetEventID})
+	raw, _ := json.Marshal([]any{st.ResetSeq, st.ResetEventID, st.PrevResetEventID})
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 

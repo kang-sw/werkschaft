@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { manifest, members, setup, syncEvent, ts } from "./room-fixture.test.ts";
+import { createChat } from "./ui-chat.ts";
+import { documentFixture, find, visible } from "./ui-fixture.test.ts";
+import type { FixtureNode } from "./ui-fixture.test.ts";
+import { translator } from "./ui-strings.ts";
+
+const suffix = (seq: number, token: string, prev?: string) =>
+  ":hop-reset:" + btoa(JSON.stringify(prev === undefined ? [seq, token] : [seq, token, prev])).replace(/=/g, "");
+
+test("ordinary fresh-room manifest does not retire its active empty reset token", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const room = await f.broker.createConversation(members);
+  await f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: "fresh" + suffix(0, "", ""),
+    manifest: manifest({ conv_id: room.conv_id }), ts });
+  assert.ok(!f.broker.getConversation(room.conv_id)!.daemon_hop_retired_resets?.includes(""));
+  await f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "first-stop",
+    event_id: "stop" + suffix(0, "", ""), forwarding_stopped: true, stop_reason: "hop_limit" }));
+  assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
+  const doc = documentFixture();
+  const chat = createChat(doc.doc, f.broker, translator({ locale: "en" }), { back() {}, add() {}, run(task) { void task(); } });
+  chat.update(f.broker.getConversation(room.conv_id)!, [], { contacts: [], hosts: [] });
+  assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
+});
+
+test("lagging host's direct causal successor advances identity without decreasing sequence", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const room = await f.broker.createConversation(members);
+  await f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: "X" + suffix(4, "X"),
+    manifest: manifest({ conv_id: room.conv_id }), ts });
+  await f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "human-Y",
+    event_id: "Y" + suffix(3, "Y", "X"), origin_host_id: "host_two", role: "human", session_reply_id: "", hop: 0 }));
+  let current = f.broker.getConversation(room.conv_id)!;
+  assert.equal(current.daemon_hop_reset_id, "Y");
+  assert.equal(current.daemon_hop_reset_seq, 4);
+  assert.ok(current.daemon_hop_retired_resets?.includes("X"));
+  await f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "Y-stop",
+    event_id: "stop" + suffix(3, "Y", "X"), origin_host_id: "host_two", forwarding_stopped: true, stop_reason: "hop_limit" }));
+  current = f.broker.getConversation(room.conv_id)!;
+  assert.equal(current.hop_paused, true);
+  assert.equal(current.daemon_hop_reset_seq, 4);
+});
+
+test("concurrent causal forks converge and unseen predecessors stay retired", async t => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const f = await setup(); t.after(() => f.broker.close());
+    const room = await f.broker.createConversation(members);
+    const notify = async (seq: number, token: string, prev?: string) => {
+      await f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: token + suffix(seq, token, prev),
+        manifest: manifest({ conv_id: room.conv_id }), ts });
+    };
+    await notify(4, "X");
+    const forks = [[5, "Y1"], [3, "Y2"]] as const;
+    for (const i of order) await notify(forks[i]![0], forks[i]![1], "X");
+    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, "Y1");
+    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_seq, 5);
+    await notify(10, "X", "");
+    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, "Y1");
+  }
+});
+
+test("re-upgraded legacy writer token supersedes the retained generation and accepts its stop", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const room = await f.broker.createConversation(members);
+  for (const [seq, token, prev] of [[7, "z", ""], [8, "a", "z"]] as const) {
+    await f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: token + suffix(seq, token, prev),
+      manifest: manifest({ conv_id: room.conv_id }), ts });
+  }
+  await f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "upgraded-stop",
+    event_id: "stop" + suffix(8, "a", "z"), forwarding_stopped: true, stop_reason: "hop_limit" }));
+  const current = f.broker.getConversation(room.conv_id)!;
+  assert.equal(current.daemon_hop_reset_id, "a");
+  assert.equal(current.daemon_hop_reset_seq, 8);
+  assert.equal(current.hop_paused, true);
+});
+
+test("first display event seeds its unseen predecessor as retired", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  const conv_id = "room:first-display";
+  await f.adapters[0]!.emit(syncEvent({ conv_id, origin_event_id: "seed-Y",
+    event_id: "seed" + suffix(3, "Y", "X") }));
+  await f.adapters[1]!.emit(syncEvent({ conv_id, origin_event_id: "delayed-X",
+    event_id: "old" + suffix(4, "X"), origin_host_id: "host_two", role: "human", session_reply_id: "", hop: 0 }));
+  assert.equal(f.broker.getConversation(conv_id)!.daemon_hop_reset_id, "Y");
+  assert.ok(f.broker.getConversation(conv_id)!.daemon_hop_retired_resets?.includes("X"));
+});

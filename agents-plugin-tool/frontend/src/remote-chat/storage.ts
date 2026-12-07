@@ -13,6 +13,7 @@ function normalizePushPrefs(prefs?: DevicePushPrefs): DevicePushPrefs {
 export interface EventPatch {
   hop_reset_id?: string;
   hop_reset_seq?: number;
+  hop_reset_prev?: string;
   append_reply?: boolean;
   reset_hops?: boolean;
   room_manifest?: boolean;
@@ -41,16 +42,10 @@ function retainPendingRoomSync(pending: PendingRoomSync[] | undefined, incoming:
 function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): ConversationRecord | undefined {
   const reset = patch.hop_reset_id;
   const prior = current ?? patch.conversation;
-  if (reset !== undefined && prior && reset !== prior.daemon_hop_reset_id
-    && newerReset(prior, reset, patch.hop_reset_seq)) {
-    current = { ...prior, hop_paused: false, daemon_hop_reset_id: reset, daemon_hop_reset_seq: patch.hop_reset_seq,
-      daemon_hop_retired_resets: [...(prior.daemon_hop_retired_resets ?? []), prior.daemon_hop_reset_id ?? ""] };
+  if (reset !== undefined && prior) {
+    current = structuredClone(prior);
+    if (mergeReset(current, reset, patch.hop_reset_seq, patch.hop_reset_prev)) current.hop_paused = false;
     if (!patch.room_manifest) patch = { ...patch, conversation: current };
-  }
-
-  if (reset !== undefined && current && reset === current.daemon_hop_reset_id && patch.hop_reset_seq !== undefined
-    && patch.hop_reset_seq > (current.daemon_hop_reset_seq ?? -1)) {
-    current = { ...current, daemon_hop_reset_seq: patch.hop_reset_seq };
   }
   if (patch.room_manifest && current?.manifest_rev && patch.conversation) {
     if (!manifestNewer(patch.conversation, current)) return current;
@@ -88,18 +83,8 @@ function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): 
     let accept = false;
     let changedReset = false;
     if (token !== undefined) {
-      const retired = room.daemon_hop_retired_resets ?? [];
-      if (!retired.includes(token)) {
-        if (room.daemon_hop_reset_id === undefined || ((message.hop_reset_seq !== undefined || message.role === "human") && newerReset(room, token, message.hop_reset_seq))) {
-          if (room.daemon_hop_reset_id !== undefined && room.daemon_hop_reset_id !== token)
-            retired.push(room.daemon_hop_reset_id);
-          changedReset = room.daemon_hop_reset_id !== token;
-          room.daemon_hop_reset_id = token;
-          room.daemon_hop_reset_seq = message.hop_reset_seq;
-          room.daemon_hop_retired_resets = retired;
-        }
-        accept = token === room.daemon_hop_reset_id;
-      }
+      changedReset = mergeReset(room, token, message.hop_reset_seq, message.hop_reset_prev);
+      accept = token === room.daemon_hop_reset_id;
     } else {
       // Legacy events can only be ordered within their origin's clock domain.
       accept = !Number.isFinite(lastTime) || !Number.isFinite(eventTime) || eventTime >= lastTime;
@@ -108,13 +93,13 @@ function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): 
       room.daemon_hop_event_ts = message.ts;
       room.daemon_hop_origin_ts = { ...room.daemon_hop_origin_ts, [origin]: message.ts };
       if (message.forwarding_stopped && message.stop_reason === "hop_limit") room.hop_paused = true;
-      else if ((message.role === "human" && changedReset) || (token === undefined && room.daemon_hop_reset_id === undefined && (message.role === "human" || !message.forwarding_stopped))) room.hop_paused = false;
+      else if (changedReset || (token === undefined && room.daemon_hop_reset_id === undefined && (message.role === "human" || !message.forwarding_stopped))) room.hop_paused = false;
     }
   }
   if (patch.reset_hops) {
     if (room.fanout_mode === "daemon" && patch.message) {
       const old = room.daemon_hop_reset_id;
-      room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), old ?? ""])];
+      room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), ...(old === undefined || old === patch.message.event_id ? [] : [old])])];
       room.daemon_hop_reset_id = patch.message.event_id;
       room.daemon_hop_reset_seq = (room.daemon_hop_reset_seq ?? 0) + 1;
     }
@@ -508,12 +493,26 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
   for (const id of backup.seen_events) await store.markSeen(id);
 }
 
-// A generation learned from one host cannot be rolled back by an unfamiliar
-// reset from another. Token order resolves concurrent resets at equal sequence.
-function newerReset(room: ConversationRecord, token: string, seq?: number): boolean {
-  if (seq !== undefined) {
-    const current = room.daemon_hop_reset_seq ?? -1;
-    return seq > current || (seq === current && token > (room.daemon_hop_reset_id ?? ""));
+// Reset identity establishes equality; predecessor identity establishes causality.
+// Sequence and token ordering resolve notifications from concurrent branches.
+function mergeReset(room: ConversationRecord, token: string, seq?: number, prev?: string): boolean {
+  const active = room.daemon_hop_reset_id;
+  const retired = room.daemon_hop_retired_resets ?? [];
+  if (token === active) {
+    if (seq !== undefined) room.daemon_hop_reset_seq = Math.max(room.daemon_hop_reset_seq ?? 0, seq);
+    room.daemon_hop_retired_resets = retired.filter(id => id !== token);
+    return false;
   }
-  return room.daemon_hop_reset_seq === undefined && !room.daemon_hop_retired_resets?.includes(token);
+  if (retired.includes(token)) return false;
+  const currentSeq = room.daemon_hop_reset_seq;
+  const newer = active === undefined || (prev !== undefined && prev === active)
+    || (seq !== undefined ? seq > (currentSeq ?? -1) || (seq === currentSeq && token > (active ?? ""))
+      : currentSeq === undefined);
+  if (!newer) return false;
+  room.daemon_hop_retired_resets = [...new Set([...retired,
+    ...(active === undefined || active === token ? [] : [active]),
+    ...(prev === undefined || prev === token ? [] : [prev])])];
+  room.daemon_hop_reset_id = token;
+  if (seq !== undefined) room.daemon_hop_reset_seq = Math.max(currentSeq ?? 0, seq);
+  return true;
 }

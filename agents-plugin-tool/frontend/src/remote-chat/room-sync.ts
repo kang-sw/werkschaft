@@ -280,7 +280,7 @@ export class RoomSync {
 
   resetTraffic(room: ConversationRecord): RoomTraffic {
     const { account, slot, hosts } = this.authority(room);
-    room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), room.daemon_hop_reset_id ?? ""])];
+    room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), ...(room.daemon_hop_reset_id === undefined ? [] : [room.daemon_hop_reset_id])])];
     return { hosts, account_id: account, slot_id: slot, envelope: { v: 1, type: "room_control", conv_id: room.conv_id,
       action: "reset_hops", control_id: (room.daemon_hop_reset_id = this.context.newId() + ":rs:" + (room.daemon_hop_reset_seq = (room.daemon_hop_reset_seq ?? 0) + 1)), ts: this.context.stamp() } };
   }
@@ -387,7 +387,8 @@ export class RoomSync {
       fanout_mode: "daemon", manifest_rev: 0, updated_by_device: "",
       ...(accountId ? { daemon_account_id: accountId } : {}),
       daemon_hop_event_ts: event.ts,
-      ...(reset.hop_reset_id === undefined ? {} : { daemon_hop_reset_id: reset.hop_reset_id, daemon_hop_reset_seq: reset.hop_reset_seq }),
+      ...(reset.hop_reset_id === undefined ? {} : { daemon_hop_reset_id: reset.hop_reset_id, daemon_hop_reset_seq: reset.hop_reset_seq,
+        daemon_hop_retired_resets: reset.hop_reset_prev === undefined || reset.hop_reset_prev === reset.hop_reset_id ? [] : [reset.hop_reset_prev] }),
       hop_count: 0, hop_budget: 12, hop_paused: hopPaused, muted: false, auto_flush: false,
       pending_flush_event_ids: [], forward_pending_event_ids: [], created_at: event.ts, updated_at: event.ts,
     };
@@ -425,7 +426,7 @@ export class RoomSync {
 }
 
 // Optional metadata in the opaque ID preserves legacy exact-key readers.
-function hopResetMetadata(id: string): { hop_reset_id?: string; hop_reset_seq?: number } {
+function hopResetMetadata(id: string): { hop_reset_id?: string; hop_reset_seq?: number; hop_reset_prev?: string } {
   const marker = ":hop-reset:", at = id.lastIndexOf(marker);
   if (at < 0) return {};
   try {
@@ -433,8 +434,8 @@ function hopResetMetadata(id: string): { hop_reset_id?: string; hop_reset_seq?: 
     const decoded = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(raw), c => c.charCodeAt(0)));
     if (decoded.startsWith("[")) {
       const value: unknown = JSON.parse(decoded);
-      if (!Array.isArray(value) || value.length !== 2 || !Number.isSafeInteger(value[0]) || value[0] < 0 || typeof value[1] !== "string") return {};
-      return { hop_reset_seq: value[0], hop_reset_id: value[1] };
+      if (!Array.isArray(value) || (value.length !== 2 && value.length !== 3) || !Number.isSafeInteger(value[0]) || value[0] < 0 || typeof value[1] !== "string" || (value.length === 3 && typeof value[2] !== "string")) return {};
+      return { hop_reset_seq: value[0], hop_reset_id: value[1], ...(value.length === 3 ? { hop_reset_prev: value[2] as string } : {}) };
     }
     return { hop_reset_id: decoded };
   } catch { return {}; }
