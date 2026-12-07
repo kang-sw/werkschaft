@@ -280,8 +280,9 @@ export class RoomSync {
 
   resetTraffic(room: ConversationRecord): RoomTraffic {
     const { account, slot, hosts } = this.authority(room);
+    room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), room.daemon_hop_reset_id ?? ""])];
     return { hosts, account_id: account, slot_id: slot, envelope: { v: 1, type: "room_control", conv_id: room.conv_id,
-      action: "reset_hops", control_id: this.context.newId(), ts: this.context.stamp() } };
+      action: "reset_hops", control_id: (room.daemon_hop_reset_id = this.context.newId()), ts: this.context.stamp() } };
   }
 
   async reconcile(hostId: string): Promise<void> {
@@ -365,7 +366,7 @@ export class RoomSync {
       } else delete next.daemon_account_id;
       return next;
     };
-    await this.context.store.commitEvent(event.event_id, { conversation: apply(current), room_manifest: true });
+    await this.context.store.commitEvent(event.event_id, { conversation: apply(current), room_manifest: true, ...hopResetMetadata(event.event_id) });
     const room = await this.context.store.getConversation(m.conv_id);
     if (room) this.context.publish(room);
   }
@@ -394,6 +395,7 @@ export class RoomSync {
       display_only: true, role: event.role, sender_label: event.sender_label, text: event.text,
       host_id: event.origin_host_id, session_reply_id: event.session_reply_id, ts: event.ts, updated_at: event.ts,
       forwarding_stopped: event.forwarding_stopped, stop_reason: event.stop_reason,
+      ...hopResetMetadata(event.event_id),
       skipped_hosts: [...event.skipped_hosts], receipts: [],
     };
     const updated = { ...room, updated_at: Date.parse(event.ts) > Date.parse(room.updated_at) ? event.ts : room.updated_at };
@@ -418,4 +420,14 @@ export class RoomSync {
       }
     }
   }
+}
+
+// Optional metadata in the opaque ID preserves legacy exact-key readers.
+function hopResetMetadata(id: string): { hop_reset_id?: string } {
+  const marker = ":hop-reset:", at = id.lastIndexOf(marker);
+  if (at < 0) return {};
+  try {
+    const raw = id.slice(at + marker.length).replace(/-/g, "+").replace(/_/g, "/");
+    return { hop_reset_id: new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(raw), c => c.charCodeAt(0))) };
+  } catch { return {}; }
 }

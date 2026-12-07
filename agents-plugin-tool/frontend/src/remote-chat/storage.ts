@@ -11,6 +11,7 @@ function normalizePushPrefs(prefs?: DevicePushPrefs): DevicePushPrefs {
 }
 
 export interface EventPatch {
+  hop_reset_id?: string;
   append_reply?: boolean;
   reset_hops?: boolean;
   room_manifest?: boolean;
@@ -37,6 +38,15 @@ function retainPendingRoomSync(pending: PendingRoomSync[] | undefined, incoming:
 // Reply ingestion merges only its new source ID into the transaction's current
 // room. Cached tab snapshots cannot restore consumed IDs or reset HOP/modes.
 function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): ConversationRecord | undefined {
+  const reset = patch.hop_reset_id;
+  const prior = current ?? patch.conversation;
+  if (reset !== undefined && prior && reset !== prior.daemon_hop_reset_id
+    && !prior.daemon_hop_retired_resets?.includes(reset)) {
+    current = { ...prior, hop_paused: false, daemon_hop_reset_id: reset,
+      daemon_hop_retired_resets: [...(prior.daemon_hop_retired_resets ?? []), prior.daemon_hop_reset_id ?? ""] };
+    if (!patch.room_manifest) patch = { ...patch, conversation: current };
+  }
+
   if (patch.room_manifest && current?.manifest_rev && patch.conversation) {
     if (!manifestNewer(patch.conversation, current)) return current;
   }
@@ -65,15 +75,42 @@ function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): 
     room[field] = [...new Set([...(room[field] ?? []), patch.message.event_id])];
   }
   if (patch.append_reply && patch.message.display_only && room.fanout_mode === "daemon") {
-    const eventTime = Date.parse(patch.message.ts);
-    const lastTime = room.daemon_hop_event_ts ? Date.parse(room.daemon_hop_event_ts) : NaN;
-    if (!Number.isFinite(lastTime) || !Number.isFinite(eventTime) || eventTime >= lastTime) {
-      room.daemon_hop_event_ts = patch.message.ts;
-      if (patch.message.forwarding_stopped && patch.message.stop_reason === "hop_limit") room.hop_paused = true;
-      else if (patch.message.role === "human" || !patch.message.forwarding_stopped) room.hop_paused = false;
+    const message = patch.message;
+    const token = message.hop_reset_id;
+    const origin = message.host_id ?? "";
+    const eventTime = Date.parse(message.ts);
+    const lastTime = Date.parse(room.daemon_hop_origin_ts?.[origin] ?? "");
+    let accept = false;
+    let changedReset = false;
+    if (token !== undefined) {
+      const retired = room.daemon_hop_retired_resets ?? [];
+      if (!retired.includes(token)) {
+        if (room.daemon_hop_reset_id === undefined || message.role === "human") {
+          if (room.daemon_hop_reset_id !== undefined && room.daemon_hop_reset_id !== token)
+            retired.push(room.daemon_hop_reset_id);
+          changedReset = room.daemon_hop_reset_id !== token;
+          room.daemon_hop_reset_id = token;
+          room.daemon_hop_retired_resets = retired;
+        }
+        accept = token === room.daemon_hop_reset_id;
+      }
+    } else {
+      // Legacy events can only be ordered within their origin's clock domain.
+      accept = !Number.isFinite(lastTime) || !Number.isFinite(eventTime) || eventTime >= lastTime;
+    }
+    if (accept) {
+      room.daemon_hop_event_ts = message.ts;
+      room.daemon_hop_origin_ts = { ...room.daemon_hop_origin_ts, [origin]: message.ts };
+      if (message.forwarding_stopped && message.stop_reason === "hop_limit") room.hop_paused = true;
+      else if ((message.role === "human" && changedReset) || (token === undefined && (message.role === "human" || !message.forwarding_stopped))) room.hop_paused = false;
     }
   }
   if (patch.reset_hops) {
+    if (room.fanout_mode === "daemon" && patch.message) {
+      const old = room.daemon_hop_reset_id;
+      room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), old ?? ""])];
+      room.daemon_hop_reset_id = patch.message.event_id;
+    }
     room.hop_count = 0;
     room.hop_paused = false;
     if (room.fanout_mode !== "daemon") room.hop_budget = patch.conversation?.hop_budget ?? room.hop_budget;

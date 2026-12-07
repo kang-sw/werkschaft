@@ -225,10 +225,15 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 			}
 			meshRows = append(meshRows, row)
 		}
-		if err := s.roomWrite(&next, &ev, meshRows, nil); err != nil {
+		syncRows, err := s.roomResetSync(next)
+		if err != nil {
+			return err
+		}
+		if err := s.roomWrite(&next, &ev, meshRows, syncRows); err != nil {
 			return err
 		}
 		s.roomLoop(c.ConvID).ResetAll()
+		notify = s.rooms.context.Notify
 		return nil
 	}
 	if exists && !RoomManifestNewer(c.Manifest, cur.Manifest) {
@@ -355,6 +360,13 @@ func (s *Store) AdmitRoomControl(srcHost string, c RoomControl) error {
 				resetLoop = true
 			}
 		}
+	}
+	if c.Action == "reset_hops" && stateChanged {
+		rows, err := s.roomResetSync(next)
+		if err != nil {
+			return err
+		}
+		syncRows = append(syncRows, rows...)
 	}
 	var stPtr *roomState
 	if stateChanged {

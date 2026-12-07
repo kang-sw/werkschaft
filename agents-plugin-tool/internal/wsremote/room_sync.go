@@ -2,6 +2,7 @@ package wsremote
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"sort"
 )
@@ -187,6 +188,9 @@ func (s *Store) roomEventSync(st roomState, env RoomSyncEventEnvelope, excludeSl
 	if env.TS == "" {
 		env.TS = stamp(now)
 	}
+	wireID := env.EventID
+	// Legacy clients require exact envelope keys; event_id is opaque.
+	env.EventID += ":hop-reset:" + base64.RawURLEncoding.EncodeToString([]byte(st.ResetEventID))
 	raw, err := MarshalRoomSyncEvent(env)
 	if err != nil {
 		return nil, err
@@ -196,7 +200,7 @@ func (s *Store) roomEventSync(st roomState, env RoomSyncEventEnvelope, excludeSl
 		rows = append(rows, RoomSyncRow{
 			DeviceID:    slot.DeviceID,
 			SlotID:      slot.SlotID,
-			EventID:     env.EventID,
+			EventID:     wireID,
 			ConvID:      env.ConvID,
 			Kind:        "room_sync_event",
 			PayloadJSON: append(json.RawMessage(nil), raw...),
@@ -277,4 +281,27 @@ func filterRoomSlots(slots []RoomOwnerSlot, excludeSlot string) []RoomOwnerSlot 
 		out = append(out, slot)
 	}
 	return out
+}
+
+// Reset notifications reuse manifest envelopes without changing their schema.
+// Keep the transport ID stable and place optional causal data only in the
+// payload's opaque event_id, as with roomEventSync.
+func (s *Store) roomResetSync(st roomState) ([]RoomSyncRow, error) {
+	rows, err := s.roomManifestSync(st.Manifest, s.roomOwnerSlots(), "")
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		var env RoomSyncManifestEnvelope
+		if err := json.Unmarshal(rows[i].PayloadJSON, &env); err != nil {
+			return nil, err
+		}
+		env.EventID += ":hop-reset:" + base64.RawURLEncoding.EncodeToString([]byte(st.ResetEventID))
+		raw, err := MarshalRoomSyncManifest(env)
+		if err != nil {
+			return nil, err
+		}
+		rows[i].PayloadJSON = raw
+	}
+	return rows, nil
 }

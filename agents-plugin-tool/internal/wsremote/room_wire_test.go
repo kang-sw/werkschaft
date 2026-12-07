@@ -190,3 +190,57 @@ func TestRoomHostEnvelopeShape(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestRoomHopResetMetadataKeepsLegacyEnvelopeShape(t *testing.T) {
+	f := newRoomFanoutFixture(t)
+	st := roomState{Manifest: roomTestManifest(), ResetEventID: "reset-one"}
+	rows, err := f.s.roomEventSync(st, RoomSyncEventEnvelope{
+		OriginEventID: "origin-one", Role: "agent", SessionReplyID: "alpha",
+		SenderLabel: "Alpha", Text: "stop", Hop: 13, ForwardingStopped: true, StopReason: RoomStopHopLimit,
+	}, "")
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rows[0].PayloadJSON, &raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) != 17 {
+		t.Fatalf("legacy event shape changed: %s", rows[0].PayloadJSON)
+	}
+	var env RoomSyncEventEnvelope
+	if err := json.Unmarshal(rows[0].PayloadJSON, &env); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(env.EventID, ":hop-reset:cmVzZXQtb25l") {
+		t.Fatalf("missing causal reset: %s", env.EventID)
+	}
+	if rows[0].EventID != NormalizeWireEnvelopeID("room-sync:origin-one") {
+		t.Fatal("transport ID changed")
+	}
+}
+
+func TestRoomResetSyncNotifiesClientsWithCausalToken(t *testing.T) {
+	f := newRoomFanoutFixture(t)
+	st := roomState{Manifest: roomTestManifest(), ResetEventID: "reset-one"}
+	rows, err := f.s.roomResetSync(st)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	for _, row := range rows {
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(row.PayloadJSON, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if len(raw) != 5 {
+			t.Fatalf("legacy manifest shape changed: %s", row.PayloadJSON)
+		}
+		var env RoomSyncManifestEnvelope
+		if err := json.Unmarshal(row.PayloadJSON, &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.EventID != row.EventID+":hop-reset:cmVzZXQtb25l" {
+			t.Fatalf("reset metadata: %+v", env)
+		}
+	}
+}
