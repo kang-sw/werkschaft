@@ -78,6 +78,7 @@ func (b *Bridge) publishOwnerSlotsLocked() {
 	}
 	sort.Slice(v.owners, func(i, j int) bool { return v.owners[i].SlotID < v.owners[j].SlotID })
 	b.room.slots.Store(v)
+	signalBridge(b.wake)
 }
 
 func (b *Bridge) AccountOwnerSlot(slot string) bool {

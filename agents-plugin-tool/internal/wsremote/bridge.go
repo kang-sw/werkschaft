@@ -103,6 +103,7 @@ type bridgePushResult struct {
 // and outbox ACKs. Stores belong to the caller and outlive Close.
 type Bridge struct {
 	room                           bridgeRoomCapabilities
+	roomSync                       bridgeRoomSync
 	onRoomSyncGained               func(RoomOwnerSlot)
 	lifecycle                      sync.Mutex
 	mu                             sync.RWMutex
@@ -196,6 +197,7 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	}
 	b.initRoomCapabilities()
 	b.initMesh()
+	b.initRoomSync()
 	return b, nil
 }
 
@@ -369,6 +371,7 @@ func (b *Bridge) run() {
 		_ = b.local.Close()
 	}()
 	outbox := b.opts.Mailbox.SubscribeOutbox()
+	roomSync := b.subscribeRoomSync()
 	// The ticker bounds retry work and also repairs a missed wake. Heartbeats
 	// live in the transport and perform no BridgeStore reads from disk.
 	ticker := time.NewTicker(b.opts.RetryInitial)
@@ -407,6 +410,7 @@ func (b *Bridge) run() {
 				b.closeLegacyRemote()
 			}
 		case <-outbox:
+		case <-roomSync:
 		case <-b.wake:
 		case <-b.localWake:
 		case <-b.directoryWake:
@@ -621,6 +625,7 @@ func (b *Bridge) sendEncrypted(d PairedDevice, id string, raw []byte) error {
 }
 
 func (b *Bridge) remoteEvent(ev TransportEvent) {
+	b.roomSyncEvent(ev)
 	switch ev.Kind {
 	case TransportEventConnected:
 		b.flights = map[string]bridgeFlight{}
@@ -807,6 +812,8 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 	switch header.Type {
 	case "device_capabilities":
 		return b.admitDeviceCapabilities(d, raw)
+	case "room_manifest_upsert", "room_control":
+		return b.admitRoomDevice(d.SlotID, header.Type, raw)
 	case "message":
 		var m MessageEnvelope
 		if json.Unmarshal(raw, &m) != nil {
@@ -822,6 +829,9 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 			if b.sendEphemeral(d, receipt) != nil {
 				return false
 			}
+		}
+		if !b.admitRoomHuman(d.SlotID, m) {
+			return false
 		}
 	case "push_subscribe":
 		var p PushSubscribeEnvelope
@@ -870,6 +880,7 @@ func (b *Bridge) scheduleRetry(seq int64) {
 	b.retries[seq] = r
 }
 func (b *Bridge) expireFlights() {
+	b.expireRoomFlights()
 	now := b.opts.Now()
 	for key, flight := range b.flights {
 		if now.Sub(flight.sentAt) >= b.opts.AckTimeout {
@@ -879,6 +890,7 @@ func (b *Bridge) expireFlights() {
 	}
 }
 func (b *Bridge) drain() {
+	b.drainRoomSync()
 	if generation := b.local.attachmentGeneration(); generation != b.localGeneration {
 		b.localGeneration = generation
 		b.localSent = map[int64]bool{}

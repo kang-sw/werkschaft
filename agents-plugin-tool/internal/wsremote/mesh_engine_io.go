@@ -236,6 +236,12 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 		return nil
 	}
 	switch p.Kind {
+	case "room_manifest":
+		return e.roomAdmission(e.store.AdmitRoomManifest(f.SrcHost, *p.Manifest))
+	case "room_event":
+		return e.roomAdmission(e.store.AdmitRoomEvent(ctx, f.SrcHost, *p.RoomEvent))
+	case "room_control":
+		return e.roomAdmission(e.store.AdmitRoomControl(f.SrcHost, *p.Control))
 	case "mail":
 		m := p.Mail
 		_, err = e.store.AdmitMesh(ctx, MeshInbound{SrcHostID: f.SrcHost, SrcHostLabel: peer.label, MailID: m.MailID,
