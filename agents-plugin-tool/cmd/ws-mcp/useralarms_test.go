@@ -53,7 +53,7 @@ func (b *userAlarmBoardsFake) AuditVersion(root, replyID string) string {
 
 func openUserAlarmsFixture(t *testing.T, dir string, r userAlarmRunner, b alarmBoardVersions, changed func(string)) *userAlarms {
 	t.Helper()
-	u, err := openUserAlarms(dir, r, b, changed, io.Discard)
+	u, err := openUserAlarms(dir, r, b, changed, nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

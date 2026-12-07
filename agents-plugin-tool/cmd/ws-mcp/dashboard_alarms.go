@@ -8,11 +8,15 @@ import (
 	"github.com/kang-sw/devenv/internal/mcp"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsalarm"
+	"github.com/kang-sw/devenv/internal/wsalerthistory"
 )
 
 func newAlarmWatcher(alarms *userAlarms, agents *wsagent.Runner, boards *mcp.WhiteboardStores, pool wsagent.SupervisorPool, host *proxyHost, logw io.Writer) *wsalarm.Watcher {
 	return wsalarm.NewWatcher(wsalarm.WatcherOptions{
-		Store:        alarms.store,
+		Store: alarms.store,
+		OnPurged: func(replyID string, purged []wsalarm.Alarm) {
+			alarms.recordCancelled(replyID, wsalerthistory.ReasonSessionClosed, purged)
+		},
 		BoardVersion: boards.AuditVersion,
 		BoardSnapshot: func(root, replyID string) ([]byte, error) {
 			payload, _, err := boards.AuditSnapshotNoActivity(root, replyID, "")

@@ -565,21 +565,7 @@ func dashboardCommand(args []string) {
 	}
 	// Settled either way: a lead that connected during the start lists its tools now.
 	close(userCmdsReady)
-	if alarms, err := openUserAlarms(dir, alarmTargets{agents}, boards, daemon.UserAlarmsChanged, logw); err != nil {
-		fmt.Fprintf(logw, "dashboard: alarms unavailable: %v\n", err)
-	} else {
-		alarms.watcher = newAlarmWatcher(alarms, agents, boards, ephemeralPool, host, logw)
-		alarmsHost.alarms.Store(alarms)
-		daemon.SetUserAlarms(alarms)
-		daemon.SetAlarmDisarmer(alarms.Disarm)
-		// Recheck after binding: a forgotten notice during open had no store
-		// to clean up yet. This examines only sessions with active alarms.
-		if len(alarms.store.Sessions()) != 0 {
-			if _, err := alarms.store.Reconcile(alarms.runner.Exists); err != nil {
-				fmt.Fprintf(logw, "dashboard: alarm reconciliation: %v\n", err)
-			}
-		}
-	}
+	alarmsHost.open(dir, daemon, agents, boards, ephemeralPool, host, logw)
 	// The jobs a predecessor left are settled: the runner's report holds,
 	// sleep and close cascade read them from now on.
 	if hostedExec != nil {

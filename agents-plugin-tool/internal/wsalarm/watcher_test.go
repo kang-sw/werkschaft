@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -280,6 +281,58 @@ func TestWatcherDeliveryCompletionCannotOverwriteNewTurn(t *testing.T) {
 			}
 			if got := f.watcher.sessions["lead"].checks; len(got) != 1 || got[0] != "newer-check" {
 				t.Fatal("stale delivery cleared newer checks", got)
+			}
+		})
+	}
+}
+
+// Close is the completion barrier for both the purge and its callback.
+func TestWatcherOnPurgedSnapshotAndClose(t *testing.T) {
+	store := newTestStore(t)
+	var want []Alarm
+	for _, condition := range []string{"first done", "second done"} {
+		a, _, _, err := store.Add("lead", condition, ActivityFingerprint{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, a)
+	}
+	called := false
+	w := NewWatcher(WatcherOptions{Store: store, OnPurged: func(id string, purged []Alarm) {
+		if id != "lead" || !reflect.DeepEqual(purged, want) {
+			t.Errorf("purge callback = %s %+v, want %+v", id, purged, want)
+		}
+		if store.HasActive(id) {
+			t.Error("callback preceded purge")
+		}
+		called = true
+	}})
+	t.Cleanup(w.Close)
+	w.OnLeadClosed("lead")
+	w.Close()
+	if !called {
+		t.Fatal("Close returned before OnPurged completed")
+	}
+}
+
+func TestWatcherOnPurgedSkipsEmptyAndFailedPurge(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "empty", true: "failed"}[failed], func(t *testing.T) {
+			store := newTestStore(t)
+			if failed {
+				if _, _, _, err := store.Add("lead", "done", ActivityFingerprint{}); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			called := false
+			w := NewWatcher(WatcherOptions{Store: store, OnPurged: func(string, []Alarm) { called = true }})
+			w.OnLeadClosed("lead")
+			w.Close()
+			if called {
+				t.Fatal("OnPurged called without a successful nonempty purge")
 			}
 		})
 	}
