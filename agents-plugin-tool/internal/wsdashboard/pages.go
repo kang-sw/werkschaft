@@ -613,7 +613,9 @@ func loadDashboardAssetsFor(snap *wsdevassets.Snapshot) (*dashboardAssets, error
 		if dashboardBuildHook != nil {
 			dashboardBuildHook(snap)
 		}
-		return buildDashboardAssets(snap, func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) })
+		assets, err := buildDashboardAssets(snap, func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) })
+		recordLiveBuildError(snap, err)
+		return assets, err
 	}
 	dashboardAssetsOnce.Do(func() {
 		loadedDashboard, dashboardAssetsErr = buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)
@@ -922,7 +924,11 @@ type settingsPageData struct {
 }
 
 func renderSettingsPage(lang, theme string, hasAccount bool, xtermFile string) (string, error) {
-	assets, err := loadDashboardAssets()
+	return renderSettingsPageFor(wsdevassets.Current(), lang, theme, hasAccount, xtermFile)
+}
+
+func renderSettingsPageFor(snap *wsdevassets.Snapshot, lang, theme string, hasAccount bool, xtermFile string) (string, error) {
+	assets, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return "", err
 	}

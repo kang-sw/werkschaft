@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -163,12 +164,16 @@ func renderSessionRegions(view SessionView, cache *entryCache, timings ...*Serve
 // slices are cloned before per-render decoration so callers sharing view never
 // observe concurrent mutation.
 func renderSessionRegionsWithBoard(view SessionView, cache *entryCache, timings ...*ServerTiming) (regionSet, *boardTopics, error) {
+	return renderSessionRegionsWithBoardFor(wsdevassets.Current(), view, cache, timings...)
+}
+
+func renderSessionRegionsWithBoardFor(snap *wsdevassets.Snapshot, view SessionView, cache *entryCache, timings ...*ServerTiming) (regionSet, *boardTopics, error) {
 	var timing *ServerTiming
 	if len(timings) > 0 {
 		timing = timings[0]
 	}
 	setupStart := timing.Start()
-	a, err := loadDashboardAssets()
+	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		timing.End("regions", setupStart, "")
 		return nil, nil, err
@@ -322,7 +327,11 @@ func renderSessionPage(view SessionView, regions regionSet, sysOpen bool, termin
 // renderSessionPageData renders the session template from p, filling in the
 // assets.
 func renderSessionPageData(p sessionPageData, origin ...string) (string, error) {
-	a, err := loadDashboardAssets()
+	return renderSessionPageDataFor(wsdevassets.Current(), p, origin...)
+}
+
+func renderSessionPageDataFor(snap *wsdevassets.Snapshot, p sessionPageData, origin ...string) (string, error) {
+	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return "", err
 	}
@@ -336,7 +345,11 @@ func renderSessionPageData(p sessionPageData, origin ...string) (string, error) 
 // when not nil, is the session the shell opens on, whose head the shell
 // shows until its frame hands over its own.
 func renderShellPage(p shellPageData, view *SessionView, origin ...string) (string, error) {
-	a, err := loadDashboardAssets()
+	return renderShellPageFor(wsdevassets.Current(), p, view, origin...)
+}
+
+func renderShellPageFor(snap *wsdevassets.Snapshot, p shellPageData, view *SessionView, origin ...string) (string, error) {
+	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return "", err
 	}
@@ -361,7 +374,11 @@ func renderShellPage(p shellPageData, view *SessionView, origin ...string) (stri
 }
 
 func renderIndexRegions(view IndexView) (regionSet, error) {
-	a, err := loadDashboardAssets()
+	return renderIndexRegionsFor(wsdevassets.Current(), view)
+}
+
+func renderIndexRegionsFor(snap *wsdevassets.Snapshot, view IndexView) (regionSet, error) {
+	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +392,11 @@ func renderIndexRegions(view IndexView) (regionSet, error) {
 // renderIndexPage renders the index; frame renders it as the iframe shell
 // frames it.
 func renderIndexPage(view IndexView, regions regionSet, lan *LANAccess, local, frame bool, origin ...string) (string, error) {
-	a, err := loadDashboardAssets()
+	return renderIndexPageFor(wsdevassets.Current(), view, regions, lan, local, frame, origin...)
+}
+
+func renderIndexPageFor(snap *wsdevassets.Snapshot, view IndexView, regions regionSet, lan *LANAccess, local, frame bool, origin ...string) (string, error) {
+	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return "", err
 	}

@@ -239,6 +239,13 @@ func TestCompanionRigStudioAuthorBoot(t *testing.T) {
 			writeRigStudioAuthorModule(t, src, "export const author = true;")
 		}
 		html, _, err := renderCompanionRigStudioPage(companionRigStudioBoot{Lang: "en", Theme: "dark", PackID: "demo", Version: "test"})
+		if _, embeddedErr := generatedFS.ReadFile("assets/generated/" + companionRigStudioAuthorModule); !modulePresent && embeddedErr == nil {
+			// A module carried by the binary is required in a live source too.
+			if err == nil || !strings.Contains(err.Error(), companionRigStudioAuthorModule) {
+				t.Fatalf("missing embedded-carried author module = %v", err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

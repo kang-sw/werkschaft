@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"golang.org/x/net/html"
 )
 
@@ -48,6 +49,7 @@ var fragmentSlots = []string{"wpsession", "composer-harness", "wbonly", "wb-item
 // diagnostic. A session the daemon does not know is 404 (the page then
 // loads the frame, which waits for it), a failed read 503.
 func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, replyID string) {
+	snap := wsdevassets.Current()
 	tw, tr, finish := beginServerTiming(w, r, fragmentServerTimingNames)
 	w, r = tw, tr
 	defer finish()
@@ -59,7 +61,7 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		d.serveTreeFragment(w, r, replyID)
 		return
 	}
-	page, pr, status := d.framedPage(r, replyID)
+	page, pr, status := d.framedPageFor(snap, r, replyID)
 	switch status {
 	case http.StatusServiceUnavailable:
 		http.Error(w, "session temporarily unavailable", status)
@@ -69,6 +71,9 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	timing := requestTiming(r)
+	if writeLiveAssetError(w, r, snap, pr.assetErr, false) {
+		return
+	}
 	if k := r.URL.Query().Get("kind"); k != "" && k != page.Kind {
 		started := timing.Start()
 		raw, _ := json.Marshal(struct {
@@ -86,10 +91,13 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 	page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
 	timing.End("window", started, "")
 	started = timing.Start()
-	raw, err := sessionFragment(page)
+	raw, err := sessionFragmentFor(snap, page)
 	timing.End("envelope", started, "")
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: render fragment %s: %v\n", replyID, err)
+		if writeLiveAssetError(w, r, snap, err, false) {
+			return
+		}
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
@@ -99,15 +107,19 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 // serveTreeFragment answers ?regions=tree from the shared render, as
 // handleBoardTopics reads it: no store read while the page's stream is open.
 func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, replyID string) {
+	snap := wsdevassets.Current()
 	timing := requestTiming(r)
 	started := timing.Start()
 	lang, _ := requestLang(r)
 	theme := requestTheme(r)
 	timing.End("theme", started, "")
-	src := d.sessionPageSourceWith(replyID, lang, theme, false, timing)
+	src := d.sessionPageSourceWithFor(snap, replyID, lang, theme, false, timing)
 	page := d.cache.acquire(src.key, timing)
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)
+	if writeLiveAssetError(w, r, snap, pr.assetErr, false) {
+		return
+	}
 	tree, held := pr.regions[regionTree]
 	switch {
 	case pr.err != nil && (!pr.ok || pr.regions == nil):
@@ -132,12 +144,16 @@ func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, reply
 // session the daemon does not know. The regions are left to the caller,
 // which windows pr.regions; nil ones failed to render.
 func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, pageRender, int) {
+	return d.framedPageFor(wsdevassets.Current(), r, replyID)
+}
+
+func (d *Daemon) framedPageFor(snap *wsdevassets.Snapshot, r *http.Request, replyID string) (sessionPageData, pageRender, int) {
 	timing := requestTiming(r)
 	started := timing.Start()
 	lang, pref := requestLang(r)
 	theme := requestTheme(r)
 	timing.End("theme", started, "")
-	src := d.sessionPageSourceWith(replyID, lang, theme, true, timing)
+	src := d.sessionPageSourceWithFor(snap, replyID, lang, theme, true, timing)
 	held := d.cache.acquire(src.key, timing)
 	pr := d.cache.renderFresh(held, src)
 	if pr.err != nil || !pr.ok || pr.view == nil {
@@ -160,7 +176,7 @@ func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, p
 	if d.offersTerminals(r) {
 		page.Terminal, _ = XtermAsset()
 	}
-	page.Kind = frameKind(page)
+	page.Kind = frameKindFor(snap, page)
 	timing.End("meta", metaStart, "")
 	return page, pr, 0
 }
@@ -170,8 +186,12 @@ func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, p
 // and stylesheets, and the layout its mode and capabilities draw. Two framed
 // pages of one kind differ only in what a swap replaces.
 func frameKind(p sessionPageData) string {
+	return frameKindFor(wsdevassets.Current(), p)
+}
+
+func frameKindFor(snap *wsdevassets.Snapshot, p sessionPageData) string {
 	var script, css string
-	if a, err := loadDashboardAssets(); err == nil {
+	if a, err := loadDashboardAssetsFor(snap); err == nil {
 		script, css = a.data.FrameScriptFile, a.data.FrameCSSFile
 	}
 	parts := []string{
@@ -194,7 +214,11 @@ type fragmentRegion struct {
 // route's JSON: the regions straight from p, everything else read back out
 // of the rendered page, so a swap draws what a load would.
 func sessionFragment(p sessionPageData) ([]byte, error) {
-	doc, err := renderSessionPageData(p)
+	return sessionFragmentFor(wsdevassets.Current(), p)
+}
+
+func sessionFragmentFor(snap *wsdevassets.Snapshot, p sessionPageData) ([]byte, error) {
+	doc, err := renderSessionPageDataFor(snap, p)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +226,7 @@ func sessionFragment(p sessionPageData) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	a, err := loadDashboardAssets()
+	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return nil, err
 	}

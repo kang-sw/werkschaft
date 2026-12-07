@@ -1,0 +1,263 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
+
+func TestDevBuildKind(t *testing.T) {
+	for _, tc := range []struct{ version, want string }{
+		{"0.55.4-dev", "dev"}, {"0.55.4-dev+local.1", "dev"},
+		{"0.55.4-dev.1", "release"}, {"0.55.4-rc1", "release"},
+		{"0.55.4", "release"}, {"", "release"}, {"garbage-dev", "release"},
+		{"01.55.4-dev", "release"}, {"v0.55.4-dev", "release"},
+	} {
+		if got := devBuildKind(tc.version); got != tc.want {
+			t.Errorf("devBuildKind(%q) = %q, want %q", tc.version, got, tc.want)
+		}
+	}
+}
+
+func assertDevHeaders(t *testing.T, h http.Header, referrer string) {
+	t.Helper()
+	for key, want := range map[string]string{
+		"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+		"X-Frame-Options": "DENY", "Referrer-Policy": referrer,
+	} {
+		if got := h.Get(key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if csp := h.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("literal page CSP = %q", csp)
+	}
+}
+
+func TestDevRecoveryRoutes(t *testing.T) {
+	f := startPageFixture(t, func(o *DaemonOptions) { o.LAN = true; o.Version = "0.55.4-dev" })
+	dash, _ := devSource(t)
+	if err := os.WriteFile(dash("dashboard.tmpl"), []byte("{{if}}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	local := viewer{peer: "127.0.0.1:55000", host: "localhost:29417", localCookie: true}
+	lan := viewer{peer: "192.168.7.30:55000", host: "dev.example:29417", cookie: readLANToken(t, f.dir)}
+	for _, path := range []string{"/dev/ems", "/dev/ems/revert", "/api/dev/live-source"} {
+		if w := serve(f.d, lan, http.MethodGet, path, ""); w.Code != 404 {
+			t.Errorf("LAN %s = %d", path, w.Code)
+		}
+	}
+	if w := serve(f.d, local, http.MethodGet, "/dev/ems/revert", ""); w.Code != 405 {
+		t.Errorf("GET revert = %d", w.Code)
+	}
+	for _, origin := range []string{"", "null"} {
+		r := httptest.NewRequest(http.MethodPost, "http://localhost:29417/dev/ems/revert", nil)
+		r.RemoteAddr = local.peer
+		r.AddCookie(localhostTestCookie(t, f.d))
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		f.d.Handler().ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Errorf("Origin %q revert = %d", origin, w.Code)
+		}
+	}
+	w := serve(f.d, local, http.MethodGet, "/dev/ems", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), wsdevassets.Current().Root.Dir()) || !strings.Contains(w.Body.String(), `<form method="POST" action="/dev/ems/revert">`) {
+		t.Fatalf("EMS with broken template: %d %s", w.Code, w.Body.String())
+	}
+	assertDevHeaders(t, w.Header(), "same-origin")
+	w = serve(f.d, local, http.MethodGet, "/api/dev/live-source", "")
+	var status map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 200 || status["active"] != true || status["build"] != "dev" || status["swap_allowed"] != false || status["swap_refusal"] != "not implemented" || status["ems_url"] != "/dev/ems" || status["generation"] != float64(wsdevassets.Current().Gen) {
+		t.Fatalf("status = %d %s", w.Code, w.Body.String())
+	}
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		if w := serve(f.d, local, method, "/api/dev/live-source", ""); w.Code != 405 {
+			t.Errorf("status %s = %d", method, w.Code)
+		}
+	}
+	w = serve(f.d, local, http.MethodPost, "/dev/ems/revert", "")
+	if w.Code != 303 || w.Header().Get("Location") != "/dev/ems?reverted=1" || wsdevassets.Current().Root != nil {
+		t.Fatalf("revert = %d %s", w.Code, w.Body.String())
+	}
+	if w := serve(f.d, local, http.MethodGet, "/dev/ems?reverted=1", ""); !strings.Contains(w.Body.String(), "Reverted to embedded assets.") {
+		t.Fatal("missing confirmation")
+	}
+	before := wsdevassets.Current()
+	if w := serve(f.d, local, http.MethodPost, "/dev/ems/revert", ""); w.Code != 303 || wsdevassets.Current() != before {
+		t.Fatal("inactive revert was not idempotent")
+	}
+}
+
+func TestDevLiveAssetErrors(t *testing.T) {
+	f := startPageFixture(t, func(o *DaemonOptions) { o.LAN = true })
+	dash, wb := devSource(t)
+	local := viewer{peer: "127.0.0.1:55000", host: "localhost:29417", localCookie: true}
+	lan := viewer{peer: "192.168.7.30:55000", host: "dev.example:29417", cookie: readLANToken(t, f.dir)}
+	for _, path := range []string{dash("dashboard.tmpl"), wb("page.tmpl")} {
+		good, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{{if}}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		snap := wsdevassets.Current()
+		_, buildErr := loadDashboardAssetsFor(snap)
+		if buildErr == nil {
+			t.Fatal("broken template built successfully")
+		}
+		for _, route := range []string{"/", "/?frame=1", "/s/livesession?frame=1"} {
+			w := serve(f.d, local, http.MethodGet, route, "")
+			if w.Code != 500 || !strings.Contains(w.Body.String(), html.EscapeString(buildErr.Error())) || !strings.Contains(w.Body.String(), "/dev/ems") {
+				t.Errorf("broken %s at %s: %d %s", path, route, w.Code, w.Body.String())
+			}
+			assertDevHeaders(t, w.Header(), "no-referrer")
+			w = serve(f.d, lan, http.MethodGet, route, "")
+			if w.Code != 500 || strings.Contains(w.Body.String(), "/dev/ems") || strings.Contains(w.Body.String(), "template:") || strings.Contains(w.Body.String(), snap.Root.Dir()) {
+				t.Errorf("LAN leaked error: %d %s", w.Code, w.Body.String())
+			}
+		}
+		for _, route := range []string{"/s/livesession/fragment", "/s/livesession/history"} {
+			w := serve(f.d, local, http.MethodGet, route, "")
+			if w.Code != 500 || !strings.Contains(w.Body.String(), buildErr.Error()) || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") || strings.Contains(w.Body.String(), "/dev/ems") {
+				t.Errorf("fragment error at %s: %d %s", route, w.Code, w.Body.String())
+			}
+		}
+		if wsdevassets.Current() != snap {
+			t.Fatal("live failure auto-reverted")
+		}
+		if err := os.WriteFile(path, good, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if w := serve(f.d, local, http.MethodGet, "/s/livesession?frame=1", ""); w.Code != 200 {
+			t.Fatalf("fixed template = %d %s", w.Code, w.Body.String())
+		}
+	}
+	// An embedded-carried module is mandatory in a live tree.
+	if _, err := generatedFS.ReadFile("assets/generated/" + voiceChunkerModule); err == nil {
+		if err := os.Remove(dash("generated/" + voiceChunkerModule)); err != nil {
+			t.Fatal(err)
+		}
+		w := serve(f.d, local, http.MethodGet, "/", "")
+		if w.Code != 500 || !strings.Contains(w.Body.String(), voiceChunkerModule) {
+			t.Fatalf("missing module = %d %s", w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestDevLiveErrorRecordAndLiteralEscaping(t *testing.T) {
+	wsdevassets.Revert()
+	t.Cleanup(func() { wsdevassets.Revert() })
+	liveBuilds.mu.Lock()
+	previous := liveBuilds.lastError
+	liveBuilds.lastError = nil
+	liveBuilds.mu.Unlock()
+	t.Cleanup(func() { liveBuilds.mu.Lock(); liveBuilds.lastError = previous; liveBuilds.mu.Unlock() })
+	d := &Daemon{log: io.Discard}
+	r := httptest.NewRequest(http.MethodGet, "http://localhost/api/dev/live-source", nil)
+	r.RemoteAddr = "127.0.0.1:10000"
+	w := httptest.NewRecorder()
+	d.handleDevLiveSource(w, r)
+	var state map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	// The absence of any live error is explicitly JSON null.
+	if value, present := state["last_error"]; !present || value != nil {
+		t.Fatalf("last_error = %#v", state)
+	}
+	newer := &wsdevassets.Snapshot{Root: new(wsdevassets.Root), Gen: 20}
+	older := &wsdevassets.Snapshot{Root: newer.Root, Gen: 19}
+	recordLiveBuildError(newer, fmt.Errorf("<script>new & broken</script>"))
+	recordLiveBuildError(older, fmt.Errorf("old"))
+	if got := lastLiveBuildError(); got.Generation != 20 || got.Message == "old" {
+		t.Fatalf("last error = %#v", got)
+	}
+	w = httptest.NewRecorder()
+	writeLiveAssetError(w, r, newer, fmt.Errorf("<script>new & broken</script>"), true)
+	if strings.Contains(w.Body.String(), "<script>") || !strings.Contains(w.Body.String(), "&lt;script&gt;new &amp; broken&lt;/script&gt;") {
+		t.Fatal(w.Body.String())
+	}
+	assertDevHeaders(t, w.Header(), "no-referrer")
+}
+
+func TestDevLiveTemplateExecutionError(t *testing.T) {
+	f := startPageFixture(t)
+	dash, _ := devSource(t)
+	path := dash("dashboard.tmpl")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, route string }{
+		{"shell", "/"}, {"index", "/?frame=1"}, {"session", "/s/livesession?frame=1"},
+	} {
+		source := strings.Replace(string(good), `{{define "`+tc.name+`"}}`, `{{define "`+tc.name+`"}}{{.DevMissingField}}`, 1)
+		if source == string(good) {
+			t.Fatalf("missing template definition %s", tc.name)
+		}
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Parsing succeeds: this failure must travel through the Execute branch.
+		if _, err := loadDashboardAssetsFor(wsdevassets.Current()); err != nil {
+			t.Fatalf("execution fixture did not parse: %v", err)
+		}
+		code, body := get(t, f.base+tc.route)
+		if code != 500 || !strings.Contains(body, "DevMissingField") || !strings.Contains(body, "/dev/ems") {
+			t.Fatalf("%s execution failure = %d %s", tc.name, code, body)
+		}
+		last := lastLiveBuildError()
+		if last == nil || last.Generation != wsdevassets.Current().Gen || !strings.Contains(last.Message, "DevMissingField") {
+			t.Fatalf("execution error was not recorded: %#v", last)
+		}
+	}
+}
+
+func TestDevLiveRemintErrors(t *testing.T) {
+	clock := &capClock{now: time.Unix(1_800_000_000, 0)}
+	o := startOutsideFixture(t)
+	o.d.fsNow = clock.read
+	page := o.write(t, o.away, "page.html", "<h1>Outside file</h1>")
+	link := o.linked(t, page)
+	clock.advance(fsCapabilityTTL + time.Second)
+	dash, _ := devSource(t)
+	path := dash("dashboard.tmpl")
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execution := strings.Replace(string(good), `{{define "file-remint"}}`, `{{define "file-remint"}}{{.DevMissingField}}`, 1)
+	if execution == string(good) {
+		t.Fatal("missing file-remint template")
+	}
+	for _, source := range []string{"{{if}}", execution} {
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodGet, link.View, nil)
+		r.RemoteAddr, r.Host = o.local.peer, o.local.host
+		r.Header.Set("Sec-Fetch-Site", "none")
+		r.Header.Set("Sec-Fetch-Mode", "navigate")
+		r.Header.Set("Sec-Fetch-Dest", "document")
+		r.AddCookie(authCookie(t, o.d))
+		w := authServe(o.d, r)
+		if w.Code != 500 || !strings.Contains(w.Body.String(), "/dev/ems") {
+			t.Fatalf("remint live failure = %d %s", w.Code, w.Body.String())
+		}
+		assertDevHeaders(t, w.Header(), "no-referrer")
+	}
+}

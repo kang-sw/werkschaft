@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -267,7 +268,7 @@ func (d *Daemon) handleFile(w http.ResponseWriter, r *http.Request, replyID stri
 	page := fileViewPage{Rel: filepath.ToSlash(rel), Abs: resolveAgainst(s.Project, rel), Lang: lang, Theme: requestTheme(r)}
 	if info.Size() > fileViewMax {
 		page.Reason = wsi18n.T(lang, "file.reason.large", fileViewMax>>20)
-		d.writeFilePage(w, "file-none", page)
+		d.writeFilePage(w, r, "file-none", page)
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(f, fileViewMax+1))
@@ -277,11 +278,11 @@ func (d *Daemon) handleFile(w http.ResponseWriter, r *http.Request, replyID stri
 		return
 	case len(data) > fileViewMax:
 		page.Reason = wsi18n.T(lang, "file.reason.large", fileViewMax>>20)
-		d.writeFilePage(w, "file-none", page)
+		d.writeFilePage(w, r, "file-none", page)
 		return
 	case !viewableText(data):
 		page.Reason = wsi18n.T(lang, "file.reason.binary")
-		d.writeFilePage(w, "file-none", page)
+		d.writeFilePage(w, r, "file-none", page)
 		return
 	}
 	ext := strings.ToLower(filepath.Ext(rel))
@@ -301,7 +302,7 @@ func (d *Daemon) handleFile(w http.ResponseWriter, r *http.Request, replyID stri
 			targets = fileViewTargets(s.Project, replyID, filepath.Dir(rel))
 		}
 		page.HTML = wswhiteboard.RenderText(string(data), targets)
-		d.writeFilePage(w, "file-md", page)
+		d.writeFilePage(w, r, "file-md", page)
 	default:
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 		h.Set("Content-Security-Policy", imageContentSecurityPolicy)
@@ -316,10 +317,14 @@ const fileMarkdownCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 
 
 // writeFilePage renders one of the file view's pages: file-md (a rendered
 // markdown file) or file-none (a file the view does not show).
-func (d *Daemon) writeFilePage(w http.ResponseWriter, name string, page fileViewPage) {
-	a, err := loadDashboardAssets()
+func (d *Daemon) writeFilePage(w http.ResponseWriter, r *http.Request, name string, page fileViewPage) {
+	snap := wsdevassets.Current()
+	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: render %s: %v\n", name, err)
+		if writeLiveAssetError(w, r, snap, err, true) {
+			return
+		}
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
@@ -337,6 +342,9 @@ func (d *Daemon) writeFilePage(w http.ResponseWriter, name string, page fileView
 	page.WhiteboardCSS = a.data.WhiteboardCSS
 	var buf bytes.Buffer
 	if err := a.templateFor(page.Lang).ExecuteTemplate(&buf, name, page); err != nil {
+		if writeLiveAssetError(w, r, snap, err, true) {
+			return
+		}
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
