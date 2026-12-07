@@ -1,0 +1,423 @@
+// Run by TestCompanionStateMachineDefaultPackAuthorityBrowser against the docked stage.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const [base, packID] = process.argv.slice(2);
+const ABSENT = new Map([
+  ['/favicon.ico', 404], ['/tracker/stores', 404], ['/api/companion/brain', 404],
+  ['/support/choices', 404], ['/api/remote/sessions', 503],
+]);
+
+function trackErrors(page, errors) {
+  page.on('pageerror', error => errors.push('page: ' + error.message));
+  page.on('console', message => {
+    const url = message.location().url || '';
+    const status = url && ABSENT.get(new URL(url).pathname);
+    if (message.type() === 'error' && !(status && message.text().includes(String(status)))) {
+      errors.push('console: ' + url + ' ' + message.text());
+    }
+  });
+  page.on('response', response => {
+    const p = new URL(response.url()).pathname;
+    if (response.status() >= 400 && ABSENT.get(p) !== response.status()) errors.push('HTTP ' + response.status() + ' ' + p);
+  });
+}
+
+// Observe the two exports before automatic stage mount. These probes expose
+// existing objects; behavior checks use live signals and the ordinary mixer.
+// Only the optional visual comparison overrides playback.
+function probeSignals(C) {
+  const create = C.stageSignals.create;
+  C.stageSignals.create = (S, deps) => {
+    (window.defaultPackProbe ||= {}).stage = S;
+    return create(S, deps);
+  };
+}
+function probeRig(C) {
+  const create = C.createClipRig;
+  C.createClipRig = (engine, options) => {
+    const q = window.defaultPackProbe ||= {};
+    q.options = options;
+    const rig = create(engine, options);
+    const frame = rig.frame;
+    rig.frame = (evaluate, config) => {
+      if (!q.visual) return frame(evaluate, config);
+      const v = q.visual;
+      // Re-evaluate a frozen transition through the live VRM rig, with its real
+      // anchors, IK, expressions and renderer, on each redraw for the screenshot.
+      return frame(host => v.sources(host), { ...config, total: v.total, dt: 0, scrub: true, continuity: undefined });
+    };
+    return rig;
+  };
+}
+
+async function installProbes(page) {
+  // Hook exports in memory: fulfilling a navigation response changes Chromium's
+  // local-network address-space checks and can break the fixture's WebSockets.
+  function install(signals, rig) {
+    const C = window.WsCompanion ||= {};
+    for (const [key, probe] of [['stageSignals', signals], ['createClipRig', rig]]) {
+      Object.defineProperty(C, key, {
+        configurable: true,
+        set(value) {
+          Object.defineProperty(C, key, { value, writable: true, configurable: true, enumerable: true });
+          probe(C);
+        },
+      });
+    }
+  }
+  await page.addInitScript('(' + install.toString() + ')(' + probeSignals.toString() + ',' + probeRig.toString() + ')');
+}
+
+// Use the session frame's genuine relay message to establish an idle lead, rather
+// than relying on the fixture board's initial rendered activity.
+async function idleLead(page) {
+  const frame = page.frames().find(f => f !== page.mainFrame() && new URL(f.url()).pathname === '/s/alpha01');
+  assert.ok(frame);
+  await frame.evaluate(() => window.parent.postMessage({
+    wsShell: 'companion-context', sessionId: 'alpha01', routeKind: 'session', harness: 'claude', model: '',
+    activity: 'idle', openAskCount: 0, runningSubagents: 0, events: [], landmarks: {},
+    rightColActive: false, drawerOpen: false, sessionInactive: false,
+  }, location.origin));
+  await page.waitForFunction(() => window.defaultPackProbe.stage.posture.activity === 'idle', null, { timeout: 10_000 });
+  await signal(page, 'lead:state_change', { phase: 'idle', inactive: false });
+}
+
+async function waitBase(page, clips) {
+  await page.waitForFunction(clips => window.WsCompanion?.debugStage?.()?.vrm?.layers
+    ?.some(l => l.id === 'base' && clips.includes(l.key) && l.weight > 0.99 && !l.fadingOut),
+  clips, { timeout: 25_000 }).catch(async error => {
+    throw new Error('base ' + clips + ': ' + JSON.stringify(await page.evaluate(() => window.WsCompanion.debugStage())), { cause: error });
+  });
+}
+const snapshot = page => page.evaluate(() => window.WsCompanion.debugStage().vrm);
+async function signal(page, kind, payload) {
+  assert.equal(await page.evaluate(({ kind, payload }) => window.WsCompanion.stateMachine.reportSignal(kind, payload),
+    { kind, payload }), true, kind + ' admitted');
+}
+async function brain(page, phase) {
+  assert.equal(await page.evaluate(phase => window.WsCompanion.stateMachine.reportBrain({
+    phase, replying: false, runningSubagents: phase === 'working' ? 1 : 0, runningExecJobs: 0,
+  }), phase), true, 'Brain phase admitted');
+}
+
+// Count fresh rendered stage frames as well as rAF callbacks. Every callback is
+// sampled so a one-frame gap cannot disappear between Playwright round trips.
+async function frames(page, count) {
+  return page.evaluate(count => new Promise((resolve, reject) => {
+    let raf;
+    const timeout = setTimeout(() => { cancelAnimationFrame(raf); reject(new Error('rendered-frame observation stalled')); }, 15_000);
+    const rows = [];
+    let last = -1, rendered = 0;
+    function sample() {
+      const d = window.WsCompanion.debugStage().vrm;
+      if (last !== d.framesRendered) { last = d.framesRendered; rendered++; }
+      rows.push({
+        rendered: d.framesRendered, layers: d.layers, expression: d.expression,
+        blink: d.speech.blinkWeight, sentinel: d.activeSentinel,
+        mode: d.coLead.mode, phone: d.coLead.phoneMode,
+        // The passive badge is a DOM decoration; script spawns are also checked.
+        zzz: [...document.querySelectorAll('.ws-companion-fx')].some(el =>
+          !el.hidden && el.getClientRects().length && /zzz|💤|z{2,}/i.test(el.textContent))
+          || d.spawns?.instances?.some(s => s.key === 'zzz' && s.visible),
+      });
+      if (rendered >= count) { clearTimeout(timeout); resolve(rows); }
+      else raf = requestAnimationFrame(sample);
+    }
+    raf = requestAnimationFrame(sample);
+  }), count);
+}
+
+async function checkBrain(page) {
+  await brain(page, 'working');
+  await waitBase(page, ['phone_hold', 'phone_browse', 'phone_typing']);
+  // Observe after pickup, not its intentional laptop -> phone crossfade.
+  await waitBase(page, ['phone_browse', 'phone_typing']);
+  await signal(page, 'brain:state', { state: 'subagent' });
+  const rows = await frames(page, 12);
+  assert.ok(rows.length >= 12);
+  for (const row of rows) {
+    assert.ok(!row.layers.some(l => l.key === 'phone_putdown'), JSON.stringify(row));
+    assert.ok(row.layers.some(l => l.id === 'base' && /^phone_(browse|typing|hold)$/.test(l.key) && l.weight > 0),
+      'phone base flicker: ' + JSON.stringify(row));
+  }
+  await brain(page, 'idle');
+  await waitBase(page, ['laptop_steady', 'idle']);
+  console.log('brain: subagent during working kept phone base across ' + rows.length + ' rAF samples; idle recovered');
+}
+
+async function checkIdle(page) {
+  // S.now is the stage's simulated clock. Advancing it alone leaves performance.now,
+  // Date.now, rAF timestamps and sandbox update clocks monotonic and healthy.
+  // ui:idle separately advances the default pack through its real event union.
+  const before = await page.evaluate(() => {
+    const S = window.defaultPackProbe.stage;
+    return { now: S.now, lastBusy: S.lastBusy, rendered: S.rig.debugState().framesRendered };
+  });
+  await page.evaluate(() => { window.defaultPackProbe.stage.now += 65_000; window.WsCompanion.wakeStage(); });
+  await signal(page, 'ui:idle', { idleMs: 65_000 });
+  const slot = await page.locator('#rail-companion-slot').boundingBox();
+  assert.ok(slot?.width > 0);
+  let hoverSeen = false;
+  const rows = [];
+  for (let i = 0; i < 4; i++) {
+    await page.mouse.move(slot.x + slot.width * (i % 2 ? 0.65 : 0.35), slot.y + slot.height * 0.5);
+    hoverSeen ||= await page.evaluate(() => window.WsCompanion.debugStage().companionHover);
+    // Exclude an ordinary short blink, then observe fresh rendered frames.
+    await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.speech.blinkWeight < 0.1, null, { timeout: 5000 });
+    rows.push(...await frames(page, 2));
+  }
+  const witness = await page.evaluate(() => {
+    const S = window.defaultPackProbe.stage;
+    return { now: S.now, idleMs: S.now - S.lastBusy, dozing: S.dozing, phase: S.posture.activity };
+  });
+  assert.ok(witness.now - before.now >= 65_000 && witness.idleMs >= 60_000, JSON.stringify({ before, witness }));
+  assert.equal(witness.phase, 'idle');
+  assert.equal(witness.dozing, false);
+  assert.ok(hoverSeen, 'real mouse moves reached companion hover');
+  for (const row of rows) {
+    assert.notEqual(row.expression, 'idle_doze', JSON.stringify(row));
+    assert.ok(row.blink < 0.85, 'held-shut eyes: ' + JSON.stringify(row));
+    assert.ok(!row.zzz, 'zzz badge visible');
+    assert.notEqual(row.mode, 'sleepy');
+    assert.equal(row.phone, 'desk');
+  }
+  console.log('idle: ' + JSON.stringify(witness) + '; hover, open eyes and desk phone verified');
+}
+
+async function checkQuip(page) {
+  const before = (await snapshot(page)).layers.find(l => l.id === 'base' && l.weight > 0);
+  assert.ok(before);
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent('ws-companion-command', {
+    detail: { sessionId: '*', quip: 'Hello from directed test', ttl_ms: 4000 },
+  })));
+  await page.getByText('Hello from directed test', { exact: true }).waitFor({ state: 'visible', timeout: 10_000 });
+  const rows = await frames(page, 8);
+  for (const row of rows) {
+    assert.equal(row.sentinel, '');
+    assert.ok(row.layers.some(l => l.id === 'base' && l.key === before.key && l.weight > 0),
+      'quip dropped base: ' + JSON.stringify(row));
+  }
+  console.log('quip: visible directed dialogue preserved ' + before.key + ' in ' + rows.length + ' rAF samples');
+}
+
+async function checkColdClip(page, fetched) {
+  const target = 'phone_glance'; // A real messenger:unread response which replaces the base.
+  assert.ok(!fetched.has(target), 'cold target was already requested: ' + [...fetched]);
+  let intercepted = 0;
+  const routeErrors = [];
+  const pattern = '**/clips-v2/' + target + '.clip2.json*';
+  await page.route(pattern, async route => {
+    intercepted++;
+    try {
+      await page.evaluate(() => { window.coldProbe.inFlight = true; });
+      // Deliberately keep the GET unresolved for >=180ms AND several rendered
+      // frames. This is a loading-window fixture, not a scheduler-speed assertion.
+      const delayed = new Promise(resolve => setTimeout(resolve, 180));
+      const response = await route.fetch();
+      await page.waitForFunction(() => window.coldProbe.inFlightRaf >= 6 && window.coldProbe.rendered.size >= 4,
+        null, { timeout: 10_000 });
+      await delayed;
+      await route.fulfill({ response });
+      await page.evaluate(() => { window.coldProbe.inFlight = false; });
+    } catch (error) {
+      routeErrors.push(String(error));
+      await route.abort().catch(() => {});
+    }
+  });
+  await page.evaluate(target => {
+    const q = window.coldProbe = { rows: [], target, inFlight: false, inFlightRaf: 0, rendered: new Set(), done: false };
+    function sample() {
+      const d = window.WsCompanion.debugStage().vrm;
+      q.rows.push({ layers: d.layers, rendered: d.framesRendered, inFlight: q.inFlight });
+      if (q.inFlight) { q.inFlightRaf++; q.rendered.add(d.framesRendered); }
+      if (d.layers.some(l => l.key === q.target && l.weight > 0)) { q.done = true; return; }
+      q.raf = requestAnimationFrame(sample);
+    }
+    // Start before dispatch, covering the event -> GET interval too.
+    sample();
+  }, target);
+  try {
+    await signal(page, 'messenger:unread', { unreadCount: 1 });
+    await page.waitForFunction(() => window.coldProbe.done, null, { timeout: 20_000 });
+    const q = await page.evaluate(() => ({
+      rows: window.coldProbe.rows, inFlightRaf: window.coldProbe.inFlightRaf, rendered: window.coldProbe.rendered.size,
+    }));
+    assert.deepEqual(routeErrors, []);
+    assert.equal(intercepted, 1);
+    assert.ok(q.inFlightRaf >= 6 && q.rendered >= 4, JSON.stringify(q));
+    for (const row of q.rows) {
+      const weight = row.layers.filter(l => l.id === 'base' || l.id === 'base:outgoing').reduce((s, l) => s + l.weight, 0);
+      assert.ok(weight > 0, 'neutral frame during cold load: ' + JSON.stringify(row));
+    }
+    await waitBase(page, [target]);
+    console.log('cold clip: ' + q.rows.length + ' rAF samples, ' + q.inFlightRaf + ' in-flight, ' + q.rendered + ' rendered; zero neutral frames');
+  } finally {
+    await page.evaluate(() => cancelAnimationFrame(window.coldProbe.raf));
+    await page.unroute(pattern);
+  }
+}
+
+async function compareDizzy(page, context) {
+  const comparison = await page.evaluate(async packID => {
+    const E = await import('/s/companion-clip-v2.mjs');
+    const q = window.defaultPackProbe;
+    const THREE = q.options.THREE;
+    const programs = new Map();
+    const read = async (source, ref) => {
+      if (source === 'v1') return undefined;
+      const url = source === 'std'
+        ? '/api/companion/clips-v2/std/' + ref.slice(4) + '.clip2.json'
+        : '/api/companion/packs/' + packID + '/clips-v2/' + ref + '.clip2.json';
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(res.status + ' ' + url);
+      return res.text();
+    };
+    for (const key of ['dizzy', 'dizzy_shake']) programs.set(key, E.compileClosure(await E.loadClipClosure(key, read)));
+    const inputs = { anchor: () => undefined, signal: () => 0 };
+    const host = { ...inputs, base: () => ({ bones: new Map() }), pose() {} };
+    const mixer = E.createMixer(host);
+    const angles = sources => {
+      const pose = mixer.frame(sources, { total: 0, dt: 0, scrub: true });
+      return Object.fromEntries([...pose.bones].map(([name, quat]) => {
+        const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...quat), 'XYZ');
+        return [name, [e.x, e.y, e.z].map(x => x * 180 / Math.PI)];
+      }));
+    };
+    const playback = key => E.createPlayback(programs.get(key));
+    const delta = (a, b) => Object.keys(a).sort().flatMap(name => {
+      if (!b[name]) throw new Error('missing bone ' + name);
+      return a[name].map((v, i) => ((v - b[name][i] + 540) % 360) - 180);
+    });
+    const seam = angles(playback('dizzy_shake').eval(0, inputs, { scrub: true, weight: 1 }).sources);
+    const results = {};
+    for (const holdMs of [2600, 3200]) {
+      const p = angles(playback('dizzy').eval(holdMs / 1000, inputs, { scrub: true, weight: 1 }).sources);
+      const ds = delta(p, seam);
+      const layer = E.createLayeredClipMixer(key => programs.get(key));
+      layer.setState({ base: { clip: 'dizzy', loop: true, fadeInMs: 0, fadeOutMs: 80 } });
+      let sources;
+      // Exact 5ms simulation steps cover both holds and all 16 fade frames.
+      for (let i = 0; i < holdMs / 5; i++) sources = layer.frame(0.005, inputs);
+      let prior = angles(sources), priorVelocity = null, maxVelocity = 0, maxSpike = 0;
+      layer.setState({ base: { clip: 'dizzy_shake', fadeInMs: 80, fadeOutMs: 80 } });
+      for (let i = 0; i < 16; i++) {
+        const pose = angles(layer.frame(0.005, inputs));
+        const velocity = delta(pose, prior).map(x => x / 0.005);
+        maxVelocity = Math.max(maxVelocity, ...velocity.map(Math.abs));
+        if (priorVelocity) maxSpike = Math.max(maxSpike, ...velocity.map((x, j) => Math.abs(x - priorVelocity[j])));
+        prior = pose; priorVelocity = velocity;
+      }
+      results[holdMs] = {
+        boneChannels: ds.length, rmsDeltaDeg: Math.sqrt(ds.reduce((s, x) => s + x * x, 0) / ds.length),
+        maxAbsDeltaDeg: Math.max(...ds.map(Math.abs)), maxFrameVelocityDegPerSec: maxVelocity,
+        maxFrameVelocitySpikeDegPerSec: maxSpike,
+      };
+    }
+    // Frozen visual frames use the identical layered engine and real rig host.
+    q.setVisual = (holdMs, fadeMs) => {
+      q.visual = {
+        total: (holdMs + fadeMs) / 1000,
+        sources(host) {
+          const layer = E.createLayeredClipMixer(key => programs.get(key));
+          layer.setState({ base: { clip: 'dizzy', loop: true, fadeInMs: 0, fadeOutMs: 80 } });
+          let sources;
+          for (let i = 0; i < holdMs / 5; i++) sources = layer.frame(0.005, host);
+          if (fadeMs) {
+            layer.setState({ base: { clip: 'dizzy_shake', fadeInMs: 80, fadeOutMs: 80 } });
+            for (let i = 0; i < fadeMs / 5; i++) sources = layer.frame(0.005, host);
+          }
+          return sources;
+        },
+      };
+      window.WsCompanion.wakeStage();
+    };
+    return { units: 'degrees; velocity degrees/second', stepMs: 5, crossfadeMs: 80,
+      measurement: 'XYZ bone channels before IK; wrapped deltas; spike is adjacent-frame velocity change', results };
+  }, packID);
+  for (const result of Object.values(comparison.results)) {
+    assert.ok(result.boneChannels > 0);
+    assert.ok(Object.values(result).every(Number.isFinite), JSON.stringify(result));
+  }
+  console.log('DIZZY_COMPARE=' + JSON.stringify(comparison));
+  if (!process.env.WS_DIZZY_CAPTURE_DIR) return;
+  const dir = process.env.WS_DIZZY_CAPTURE_DIR;
+  fs.mkdirSync(dir, { recursive: true });
+  const panels = [];
+  for (const holdMs of [2600, 3200]) {
+    const images = [];
+    for (const fadeMs of [0, 40, 80]) {
+      await page.evaluate(({ holdMs, fadeMs }) => window.defaultPackProbe.setVisual(holdMs, fadeMs), { holdMs, fadeMs });
+      await frames(page, 2);
+      const buffer = await page.locator('#rail-companion-slot').screenshot();
+      images.push({ label: (holdMs + fadeMs) / 1000 + 's (' + fadeMs + 'ms fade)', data: buffer.toString('base64') });
+    }
+    panels.push({ holdMs, images });
+  }
+  await page.evaluate(() => { window.defaultPackProbe.visual = null; });
+  const sheet = await context.newPage();
+  try {
+    await sheet.setViewportSize({ width: 1440, height: 1000 });
+    for (const panel of panels) {
+      await sheet.setContent('<html><body style="margin:0;background:#20232a;color:white;font:20px sans-serif"><h2>Dizzy hold '
+        + panel.holdMs + 'ms → dizzy_shake (80ms crossfade)</h2><div style="display:flex">'
+        + panel.images.map(im => '<figure style="margin:10px"><figcaption>' + im.label + '</figcaption><img src="data:image/png;base64,'
+          + im.data + '" style="width:420px"></figure>').join('') + '</div></body></html>');
+      await sheet.locator('img').evaluateAll(images => Promise.all(images.map(im => im.decode())));
+      const output = path.join(dir, 'dizzy-' + panel.holdMs + '-seam.png');
+      await sheet.screenshot({ path: output, fullPage: true });
+      console.log('DIZZY_CAPTURE=' + output);
+    }
+  } finally { await sheet.close(); }
+}
+
+(async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+  });
+  const errors = [];
+  let page;
+  try {
+    const context = await browser.newContext({ viewport: { width: 1680, height: 960 }, colorScheme: 'dark' });
+    await context.addInitScript(() => {
+      if (self !== top) return;
+      const workers = navigator.serviceWorker;
+      if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
+    });
+    page = await context.newPage();
+    trackErrors(page, errors);
+    const fetched = new Set();
+    page.on('request', request => {
+      const match = /\/clips-v2\/([a-z_]+)\.clip2\.json/.exec(new URL(request.url()).pathname);
+      if (match) fetched.add(match[1]);
+    });
+    await installProbes(page);
+    await page.goto(base + '/s/alpha01');
+    await page.frameLocator('.sframe.on').locator('#grid').waitFor();
+    await page.evaluate(pack => document.dispatchEvent(new CustomEvent('ws-companion-config', {
+      detail: { enabled: true, director: 'rules', pack, preset: '' },
+    })), packID);
+    await page.waitForFunction(pack => {
+      const d = window.WsCompanion?.debugStage?.();
+      return d?.pack === pack && d.vrm?.loaded && d.vrm.framesRendered >= 2
+        && document.querySelector('.ws-companion')?.dataset.stateMachine === 'active'
+        && window.defaultPackProbe?.stage && window.defaultPackProbe?.options;
+    }, packID, { timeout: 35_000 });
+    await idleLead(page);
+    await checkBrain(page);
+    await checkIdle(page);
+    await checkQuip(page);
+    await checkColdClip(page, fetched);
+    await compareDizzy(page, context);
+    assert.deepEqual(errors, [], 'unexpected errors: ' + errors.join('\n'));
+    console.log('companion default-pack authority browser: all five scenarios passed');
+  } catch (error) {
+    console.error('Stage diagnostic:', await page?.evaluate(() => ({
+      debug: window.WsCompanion?.debugStage?.(), engine: window.WsCompanion?.stateMachine?.status?.(),
+    })).catch(() => null));
+    if (errors.length) console.error('Browser errors:', errors);
+    throw error;
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
