@@ -1,7 +1,7 @@
 import type { RemoteChatBroker } from "./broker.ts";
 
 export interface NotificationEnvironment {
-  registration?: () => Promise<{ getNotifications?: (options?: GetNotificationOptions) => Promise<Pick<Notification, "close">[]> } | undefined>;
+  registration?: () => Promise<{ getNotifications?: (options?: GetNotificationOptions) => Promise<(Pick<Notification, "close"> & Partial<Pick<Notification, "tag">>)[]> } | undefined>;
   navigator?: {
     setAppBadge?: (count: number) => Promise<void> | void;
     clearAppBadge?: () => Promise<void> | void;
@@ -45,9 +45,36 @@ export function watchNotifications(broker: RemoteChatBroker, env?: NotificationE
     if (adapter?.isLocal === false && adapter.connectionState === "connected") hosts.set(host.host_id, "pending");
   }
   const canBadge = () => !stopped && replayCompleted && ![...hosts.values()].includes("pending");
-  function badge() {
-    if (canBadge()) void syncAppBadge(broker.listConversations().filter(room => broker.getUnreadCount(room.conv_id) > 0).length, env);
+  function badgeCount() {
+    return new Set([...broker.listConversations().filter(room => broker.getUnreadCount(room.conv_id) > 0).map(room => room.conv_id),
+      ...broker.approvals.list().filter(row => row.status === "pending_approval").map(row => row.request?.conv_id ?? "")]).size;
   }
+  function badge() {
+    if (canBadge()) void syncAppBadge(badgeCount(), env);
+  }
+  let approvalTail = Promise.resolve();
+  function approvalChanged() {
+    approvalTail = approvalTail.then(async () => {
+      if (stopped) return;
+      const records = broker.approvals.list();
+      const resolved = new Set(records.filter(row => row.status !== "pending_approval" && row.request).map(row => row.request!.conv_id));
+      if (!resolved.size) return;
+      try {
+        const reg = await (env ? env.registration?.() : globalThis.navigator?.serviceWorker?.ready);
+        for (const id of resolved) {
+          const notices = await reg?.getNotifications?.({ tag: "ws-approval:" + id });
+          if (stopped) return;
+          if (broker.approvals.list().some(row => row.request?.conv_id === id && row.status === "pending_approval")) continue;
+          for (const notice of notices ?? []) notice.close();
+        }
+        const remaining = await reg?.getNotifications?.();
+        if (!stopped) await syncAppBadge(Math.max(badgeCount(), (remaining ?? []).filter(n =>
+          n.tag?.startsWith("ws-conv:") || n.tag?.startsWith("ws-approval:")).length), env);
+      } catch { /* Notification APIs are optional. */ }
+    });
+  }
+  const stopApprovals = broker.approvals.subscribe(approvalChanged);
+  void broker.approvals.ready.then(approvalChanged);
   const stop = broker.subscribe(change => {
     if (change.type === "unread") {
       if (change.count === 0) void dismissConversationNotifications(change.convId, env);
@@ -67,5 +94,5 @@ export function watchNotifications(broker: RemoteChatBroker, env?: NotificationE
       badge();
     }
   });
-  return () => { stopped = true; stop(); };
+  return () => { stopped = true; stop(); stopApprovals(); };
 }

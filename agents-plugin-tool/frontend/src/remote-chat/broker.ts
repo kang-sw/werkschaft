@@ -130,7 +130,7 @@ export class RemoteChatBroker {
     this.attachments = new AttachmentUploads({ host: id => !this.directoryHosts.has(id) || this.adapters.get(id)?.isLocal ? undefined : this.hosts.get(id), conversation: id => this.getConversation(id),
       send: (id, text, descriptors) => this.sendHumanMessage(id, text, descriptors) });
     this.approvals = new TransferApprovals({ store: this.store, now: () => this.clock.now(),
-      send: async (id, envelope) => { const adapter = this.adapters.get(id); if (!adapter || adapter.isLocal) throw new Error("Host unavailable"); await adapter.send(envelope); } });
+      send: async (id, envelope, onEnvelope) => { const adapter = this.adapters.get(id); if (!adapter || adapter.isLocal) throw new Error("Host unavailable"); await adapter.send(envelope, onEnvelope); } });
     this.messages = new BrokerMessages({
       store: this.store, maxHops: this.maxHops, room: id => this.room(id), activeMembers: room => this.activeMembers(room),
       canUpload: room => this.attachments.canUpload(room), stamp: () => this.stamp(), newId: () => this.newId(),
@@ -423,7 +423,7 @@ export class RemoteChatBroker {
     if (event.type === "state") {
       if (event.state !== "connected") { const host = this.hosts.get(hostId); if (host) host.attachments = false; }
       if (!this.adapters.get(hostId)?.isLocal && event.state === "connected") this.flushingHosts.add(hostId);
-      if (event.state !== "connected") { this.flushingHosts.delete(hostId); this.roomSync.disconnected(hostId); }
+      if (event.state !== "connected") { this.flushingHosts.delete(hostId); this.roomSync.disconnected(hostId); this.approvals.relay(hostId, undefined, "disconnected"); }
       this.emit({ type: "adapter", hostId, event });
       if (event.state === "connected") await this.retryForwardingNow();
       return;
@@ -450,6 +450,7 @@ export class RemoteChatBroker {
       return;
     }
     if (event.type === "accepted") {
+      this.approvals.relay(hostId, event.envelopeId);
       await this.roomSync.accepted(hostId, event.envelopeId);
       if (!(await this.store.listForwardDeliveries()).length && !(await this.roomSync.hasPending()) && this.retryTimer !== undefined) {
         this.clock.clearTimeout(this.retryTimer); this.retryTimer = undefined;
@@ -458,7 +459,7 @@ export class RemoteChatBroker {
     }
     if (event.type === "gap_detected" || event.type === "cf_deploy_progress" || event.type === "error") {
       if (event.type === "gap_detected") await this.roomSync.gap(hostId);
-      if (event.type === "error") this.roomSync.onRelayError(hostId);
+      if (event.type === "error") { this.roomSync.onRelayError(hostId); if (event.envelopeId) this.approvals.relay(hostId, event.envelopeId, event.code); }
       this.emit({ type: "adapter", hostId, event });
       return;
     }

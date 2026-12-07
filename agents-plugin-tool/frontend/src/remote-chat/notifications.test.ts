@@ -3,6 +3,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import { RemoteChatBroker } from "./broker.ts";
 import { entry, MockAdapter } from "./broker-fixture.test.ts";
+import { request, status } from "./attachments-fixture.test.ts";
 import { MemoryStore } from "./storage.ts";
 import type { ConversationRecord } from "./types.ts";
 import { dismissConversationNotifications, sweepReadNotifications, syncAppBadge, watchNotifications } from "./notifications.ts";
@@ -123,4 +124,33 @@ test("missing, denied and throwing browser APIs are silent; badge zero falls bac
     { setAppBadge() { throw Error("denied"); }, clearAppBadge() { throw Error("denied"); } },
     { setAppBadge: async () => { throw Error("denied"); }, clearAppBadge: async () => { throw Error("denied"); } },
   ]) { await syncAppBadge(1, { navigator }); await syncAppBadge(0, { navigator }); }
+});
+
+test("approval status closes only resolved approval tags and clears the badge", async t => {
+  const f = await fixture(t);
+  const notices = new Map<string, { tag: string; close(): void }>();
+  let badge = 0;
+  const env: NotificationEnvironment = {
+    registration: async () => ({ getNotifications: async options => [...notices.values()].filter(n => !options?.tag || n.tag === options.tag) }),
+    navigator: { setAppBadge: n => { badge = n; }, clearAppBadge: () => { badge = 0; } },
+  };
+  const ts = new Date().toISOString(), expires_at = new Date(Date.now() + 86400000).toISOString();
+  const stop = watchNotifications(f.broker, env); t.after(stop);
+  const add = (tag: string) => { notices.set(tag, { tag, close() { notices.delete(tag); } }); };
+  await f.broker.approvals.receive("a", request({ conv_id: "read-a", ts, expires_at }));
+  add("ws-approval:read-a"); badge = 1;
+  // A second pending transfer in the same conversation protects its shared tag.
+  const second = "d".repeat(32);
+  await f.broker.approvals.receive("a", request({ conv_id: "read-a", transfer_id: second, ts, expires_at }));
+  await f.broker.approvals.receive("a", status({ ts }));
+  await drain();
+  assert.equal(notices.has("ws-approval:read-a"), true); assert.equal(badge, 1);
+  await f.broker.approvals.receive("a", status({ transfer_id: second, ts }));
+  await drain();
+  assert.equal(notices.size, 0); assert.equal(badge, 0);
+  // Reconnection/restoration also removes an old approval notice.
+  stop(); add("ws-approval:read-a"); badge = 1;
+  const restored = watchNotifications(f.broker, env); t.after(restored);
+  await drain();
+  assert.equal(notices.size, 0); assert.equal(badge, 0);
 });

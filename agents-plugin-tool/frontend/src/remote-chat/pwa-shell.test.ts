@@ -43,7 +43,7 @@ function worker(navigator: any = {}) {
     fetch: async () => { if (!online) throw Error("offline"); return new Response("fresh"); },
     caches: { open: async () => cache, keys: async () => ["ws-remote-shell-v0", "ws-remote-shell-v1", "ws-remote-shell-v2", "ws-remote-shell-v3", "other"], delete: async (name: string) => { deleted.push(name); } },
     self: { navigator, addEventListener: (type: string, handler: any) => { handlers[type] = handler; },
-      skipWaiting: async () => { skipped = true; }, registration: { scope, showNotification: async (...args: unknown[]) => { notices.push(args); const options = args[1] as any; displayed.set(options.tag, options); }, getNotifications: async () => [...displayed.values()] },
+      skipWaiting: async () => { skipped = true; }, registration: { scope, showNotification: async (...args: unknown[]) => { notices.push(args); const options = args[1] as any; displayed.set(options.tag, { ...options, close() { displayed.delete(options.tag); } }); }, getNotifications: async () => [...displayed.values()] },
       clients: { claim: async () => { claimed = true; }, matchAll: async (options: any) => { assert.equal(options.type, "window"); assert.equal(options.includeUncontrolled, true); return windows; }, openWindow: async (url: string) => { opened.push(url); } },
     },
   });
@@ -245,7 +245,7 @@ test("approval pushes localize all locales, preserve generic privacy and quiet g
     const url = "./?conv=" + encodeURIComponent(conv_id) + "&approvals=1";
     const [title, options] = await push({ kind, conv_id, room_title: "Team", sender_label: "Alice", preview: "report.pdf, photo.png" });
     assert.equal(title, "Team"); assert.equal(options.body, copy + ": report.pdf, photo.png");
-    assert.equal(options.tag, "ws-conv:" + conv_id); assert.equal(options.renotify, true);
+    assert.equal(options.tag, "ws-approval:" + conv_id); assert.equal(options.renotify, true);
     assert.equal(options.silent, undefined); assert.equal(badge, 1);
     assert.deepEqual(options.data, { conv_id, url, approvals: true });
     const quiet = (await push({ kind, conv_id, sender_label: "Alice", quiet: true }))[1];
@@ -258,6 +258,9 @@ test("approval pushes localize all locales, preserve generic privacy and quiet g
     assert.equal(generic[0], "Werkschaft Remote"); assert.equal(generic[1].body, neutral);
     // Even an unexpected preview without sender/room cannot disclose approval-specific copy.
     assert.equal((await push({ kind, conv_id, preview: "private" }))[1].body, neutral);
+    await push({ conv_id, preview: "ordinary" });
+    assert.equal(w.displayed.has("ws-conv:" + conv_id), true);
+    assert.equal(w.displayed.get(options.tag).data.approvals, true);
     const messages: unknown[] = []; let focuses = 0, closes = 0;
     w.setWindows([{ url: w.scope, focus: async () => { focuses++; }, postMessage: (m: unknown) => messages.push(m) }]);
     await w.dispatch("notificationclick", { notification: { data: options.data, close() { closes++; } } });
@@ -273,5 +276,18 @@ test("approval pushes localize all locales, preserve generic privacy and quiet g
     w.setWindows([{ url: w.scope, focus: async () => {}, postMessage: (m: unknown) => messages.push(m) }]);
     await w.dispatch("notificationclick", { notification: { data: noConv.data, close() {} } });
     assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1))), { type: "remote_focus_latest", approvals: true });
+  }
+});
+
+test("closing or clicking a lone approval clears its badge while the PWA is closed", async () => {
+  for (const event of ["notificationclick", "notificationclose"]) {
+    let badge = 0;
+    const w = worker({ setAppBadge: async (n: number) => { badge = n; }, clearAppBadge: async () => { badge = 0; } });
+    await w.dispatch("push", { data: { json: () => ({ kind: "transfer_approval_request", conv_id: "room" }) } });
+    assert.equal(badge, 1); assert.equal(w.displayed.size, 1);
+    const notification = w.displayed.get("ws-approval:room");
+    if (event === "notificationclose") notification.close();
+    await w.dispatch(event, { notification });
+    assert.equal(w.displayed.size, 0); assert.equal(badge, 0);
   }
 });

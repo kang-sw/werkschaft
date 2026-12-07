@@ -98,7 +98,7 @@ export function createApprovals(doc: Document, t: Translate, options: ApprovalOp
       approve.disabled = deny.disabled = waiting; card.setAttribute("aria-busy", String(waiting));
       actions.append(approve, deny); card.append(actions);
     } else card.removeAttribute("aria-busy");
-    if (item.error) { const alert = el(doc, "p", "rc-apv-error", item.error); alert.setAttribute("role", "alert"); card.append(alert); }
+    if (item.error && pending(r)) { const alert = el(doc, "p", "rc-apv-error", item.error); alert.setAttribute("role", "alert"); card.append(alert); }
   }
   function render() {
     if (closed) return;
