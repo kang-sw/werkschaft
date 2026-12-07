@@ -48,7 +48,8 @@ func (b *Bridge) hasActivePairing() bool {
 
 func (b *Bridge) pairingRecoveryDelay(err error) time.Duration {
 	delay := relayIdlePollInterval
-	if b.hasActivePairing() {
+	// Fast polling is useful only while an active pairing request succeeds.
+	if err == nil && b.hasActivePairing() {
 		delay = time.Second
 	}
 	return relayPollDelay(err, delay)

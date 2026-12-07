@@ -27,6 +27,9 @@ func TestBridgePairingRecoveryPollBudget(t *testing.T) {
 		{"idle_failure", 503, "unavailable", false, false, 5},
 		{"paired_reconnect_failure", 503, "unavailable", false, true, 5},
 		{"active_pairing", 200, "", true, false, 11},
+		{"active_unavailable_503", 503, "unavailable", true, false, 5},
+		{"active_network_failure", 0, "", true, false, 5},
+		{"active_reconnect_network_failure", 0, "", true, true, 5},
 		{"active_quota_429", 429, "quota_exceeded", true, false, 5},
 		{"active_quota_503", 503, "quota_exceeded", true, false, 5},
 		{"active_store_failure", 500, "store_error", true, false, 5},
@@ -49,6 +52,9 @@ func TestBridgePairingRecoveryPollBudget(t *testing.T) {
 					t.Fatalf("unexpected request %s", req.URL.Path)
 				}
 				calls++
+				if tc.status == 0 {
+					return nil, errors.New("network unavailable")
+				}
 				body := `{"pending":[]}`
 				if tc.code != "" {
 					body = fmt.Sprintf(`{"error":%q}`, tc.code)
