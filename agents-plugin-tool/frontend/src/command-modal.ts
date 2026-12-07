@@ -411,7 +411,13 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
       if (res.ok && res.state) {
         chatError = "";
-        if (!applyStateSnapshot(lead, epoch, gen, res.state)) syncChatStageVisibility();
+        if (!applyStateSnapshot(lead, epoch, gen, res.state)) {
+          // Bridge replay can supersede activity without changing the successful selection.
+          if (miniState) {
+            applyMiniState({ ...miniState, explicit: res.state.explicit, resolved: res.state.resolved });
+          }
+          syncChatStageVisibility();
+        }
         closePicker();
         return;
       }

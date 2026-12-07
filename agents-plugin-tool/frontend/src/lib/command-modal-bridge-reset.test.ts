@@ -9,7 +9,7 @@ import {
   makeTurnSettledMsg,
   setupDeferredResetEnv,
   setupModalHarness,
-} from "./command-modal-test-helpers.ts";
+} from "./command-modal-helpers.test.ts";
 
 test("exact sequence without pending HTTP: active=true -> pending reset -> turn settles -> reset fails immediately reflects nonrunning", async () => {
   const settledGetGate = deferred<Response>();
@@ -433,6 +433,7 @@ test("stale snapshots for stop, harness, and ensure are skipped while preserving
   await flushMicrotasks();
 
   assert.equal(stopCtx.env.composerState.running, false, "stale harness snapshot does not make composer run");
+  assert.equal(stopCtx.env.composerState.selection.harness, "codex", "successful switch survives failed reset replay");
   assert.equal(stopCtx.env.getPickerHost().hidden, true, "harness success still closes picker");
   assert.equal(stopCtx.env.getUnavailableHost().hidden, true, "harness success clears banner");
   assert.equal(stopCtx.env.getResetBtn().disabled, false, "pending harness count drops 1 -> 0");
