@@ -596,6 +596,14 @@ Landed Phase 1 across commits `be9da671d`, `38f22892c`, `41715b790`, `cd5c9cf6d`
   - `TestCompanionStateMachineDefaultPackAuthorityBrowser` normalizes inherited background replying fixture sessions (`livesession`/`boardsession`) so `S.posture.activity` reaches `idle` cleanly during the 60 s doze-timer scenario.
   - Pre-existing unrelated baseline findings observed on `w5090` (untouched, outside scope): `TestCompanionStateMachineStudioBrowser` (`companion-state-machine-studio.browser.cjs:136`) expects `dataset.stateMachine === undefined` on a script-less VRM1 pack that now inherits the embedded default pack, and `companion-stage-window-pending.test.ts:86` flakes during the `:59.xxx` wall-clock second.
 
+#### Edition (15691328c) - 2026-12-07
+
+Addressed lead `code-review-lite` finding (`f7c14d47-01-findings.md`, `dashboard-companion-clip-v2.js:294`):
+
+- Updated `applyLegacyBase` and `resolveProgram` in `dashboard-companion-clip-v2.js` (18,113 B) to push the unresolved legacy/directed replacement once to `mixer.setState(desired, pendingOpts)` (keeping overlay updates forwarded and synchronously filling v1 `loop`/`holdLast` inside `resolveProgram` before activation) so `baseLane.pending` stays `true` and `stepSlot(..., holdWhilePending)` preserves finishing one-shots past their duration and exit fade with zero neutral frames and zero per-frame `setState` spam.
+- Extended `frontend-companion-host-authority.test.js` (20,972 B) to assert nonempty/nonzero source and state weights across 0.5 s of blocked download frames (past `dur: 0.2` and `fade: [0, 0.1]`) for looping legacy, one-shot legacy, and one-shot script bases under an uncached directed clip, followed by replacement activation; refreshed `ai-docs/manuals/release-compatibility.md` row 41 `clip-v2.js` line citations.
+- Re-verified on `w5090`: `node agents-plugin-tool/frontend/build.mjs --install` PASS (37 bundles, 240 ms); `npm --prefix agents-plugin-tool/frontend run verify` PASS (`tsc` production + test, 2,387/2,387 pass, 0 fail, 0 skip); `go test -v ./internal/wsdashboard -run "TestCompanionStateMachineStageBrowser|TestCompanionStateMachineDefaultPackAuthorityBrowser|TestFrontendCompanionAuthorityContracts|TestFrontendCompanionFrameCostContracts"` PASS (45.017 s: StageBrowser 31.16 s, DefaultPackAuthorityBrowser 12.68 s, FrameCostContracts 0.25 s, AuthorityContracts 0.81 s); `go test -v ./internal/wstestutil -run "^TestTestwaitRatchet$"` PASS (1.53 s, 1.561 s pkg); `GOOS=windows go vet ./internal/wsdashboard/...` PASS (exit 0).
+
 ### Phase 2: Documentation and compatibility row
 
 Depends on Phase 1's landed behavior.
