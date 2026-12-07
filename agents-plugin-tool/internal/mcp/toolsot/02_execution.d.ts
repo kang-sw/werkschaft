@@ -142,7 +142,7 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Heavy/contending only: builds/tests, installs, packaging, remote offload; never fast/lightweight (git status/diff)—use exec.shell/exec.run.
+     * Heavy/contending only: builds/tests, installs, packaging, remote offload. Fast/light work uses exec.shell/run.
      * @tier 0
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */

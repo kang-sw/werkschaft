@@ -26,14 +26,12 @@ func stubLookPath(t *testing.T, missing ...string) {
 	for _, name := range missing {
 		gone[name] = true
 	}
-	old := lookPath
-	lookPath = func(name string) (string, error) {
+	setLookPath(t, func(name string) (string, error) {
 		if gone[name] {
 			return "", exec.ErrNotFound
 		}
 		return "/usr/local/bin/" + filepath.Base(name), nil
-	}
-	t.Cleanup(func() { lookPath = old })
+	})
 }
 
 // supportHarness is a runner with a fake Claude backend, two tracker

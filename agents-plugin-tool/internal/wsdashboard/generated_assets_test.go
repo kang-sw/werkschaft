@@ -529,8 +529,13 @@ func TestWSViewModuleDevRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if broker, err := generatedAssetFrom(nil, "ws-overlay-broker-classic.mjs"); err == nil {
-		if err := os.WriteFile(filepath.Join(gen, "ws-overlay-broker-classic.mjs"), broker, 0o644); err != nil {
+	for _, mod := range []string{"ws-overlay-broker-classic.mjs", "command-shortcut-classic.mjs"} {
+		raw, err := generatedAssetFrom(nil, mod)
+		if err == nil {
+			if err := os.WriteFile(filepath.Join(gen, mod), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			t.Fatal(err)
 		}
 	}
