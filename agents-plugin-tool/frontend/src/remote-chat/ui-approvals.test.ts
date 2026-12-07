@@ -16,10 +16,10 @@ async function until(check: () => boolean, label: string) {
   assert.ok(check(), label);
 }
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, store = new MemoryStore()) {
   const f = documentFixture(); const tr = translator({ locale: "ko" });
   const sent: DeviceEnvelope[] = []; const control = { fail: false, relay: false };
-  const approvals = new TransferApprovals({ store: new MemoryStore(), now,
+  const approvals = new TransferApprovals({ store, now,
     send: async (_host, envelope, onEnvelope) => { if (control.relay) onEnvelope("wire-decision"); if (control.fail) throw new Error("offline"); sent.push(envelope); } });
   const root = f.raw.createElement("div"); f.raw.body.append(root);
   const modals = createModals(root as unknown as HTMLElement, {} as MountOptions, "desktop", tr, () => {});
@@ -179,5 +179,39 @@ for (const error of ["store_error", "disconnected"]) {
     assert.equal(find(s.card(id), ".rc-apv-deny").disabled, false);
     assert.ok(s.card(id).querySelector(".rc-apv-error"));
     assert.equal(s.approvals.list()[0]!.deciding, undefined);
+  });
+}
+
+for (const error of ["store_error", "disconnected"]) {
+  test("held replay persistence cannot restore deciding after " + error, async t => {
+    const store = new MemoryStore();
+    const s = await setup(t, store); s.control.relay = true;
+    await s.approvals.receive("host_one", request()); s.surface.open();
+    const id = request().transfer_id;
+    find(s.card(id), ".rc-apv-approve").click();
+    await until(() => s.sent.length === 1, "first decision sent");
+    let release!: () => void, entered!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const writing = new Promise<void>(resolve => { entered = resolve; });
+    const put = store.putTransferApproval.bind(store);
+    store.putTransferApproval = async row => {
+      assert.equal(row.deciding, undefined, "transient state never reaches storage");
+      entered(); await held; await put(row);
+    };
+    const replay = s.approvals.receive("host_one", request());
+    await writing;
+    s.approvals.relay("host_one", error === "disconnected" ? undefined : "wire-decision", error);
+    await until(() => !find(s.card(id), ".rc-apv-approve").disabled, "retry enabled while replay held");
+    release(); await replay;
+    assert.equal(s.approvals.list()[0]!.deciding, undefined);
+    assert.equal(find(s.card(id), ".rc-apv-approve").disabled, false);
+    assert.equal(find(s.card(id), ".rc-apv-deny").disabled, false);
+    assert.ok(s.card(id).querySelector(".rc-apv-error"));
+    find(s.card(id), ".rc-apv-deny").click();
+    await until(() => s.sent.length === 2, "second decision sent");
+    s.approvals.relay("host_one", "wire-decision");
+    await s.approvals.receive("host_one", status({ status: "denied" }));
+    assert.equal(s.approvals.list()[0]!.deciding, undefined);
+    assert.equal(s.approvals.list()[0]!.status, "denied");
   });
 }

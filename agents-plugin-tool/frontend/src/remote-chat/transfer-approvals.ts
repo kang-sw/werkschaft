@@ -16,6 +16,8 @@ export class TransferApprovals {
   readonly ready: Promise<void>;
   private readonly options: ApprovalOptions;
   private readonly rows = new Map<string, TransferApprovalRecord>();
+  // Transient UI state must survive row replacement without entering persistence.
+  private readonly decidingIds = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private tail: Promise<unknown> = Promise.resolve();
   private closed = false;
@@ -48,13 +50,15 @@ export class TransferApprovals {
   }
   list(hostId?: string): TransferApprovalRecord[] {
     return structuredClone([...this.rows.values()].filter(r => hostId === undefined || r.host_id === hostId)
-      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)));
+      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+      .map(row => ({ ...row, ...(row.status === "pending_approval" && this.decidingIds.has(row.id) ? { deciding: true } : {}) })));
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private async save(row: TransferApprovalRecord): Promise<void> {
     const durable = structuredClone(row); delete durable.deciding;
     await this.options.store.putTransferApproval(durable);
-    this.rows.set(row.id, structuredClone(row)); this.changed();
+    if (durable.status !== "pending_approval") this.decidingIds.delete(row.id);
+    this.rows.set(row.id, structuredClone(durable)); this.changed();
   }
   private async prune(): Promise<void> {
     let removed = false;
@@ -62,7 +66,7 @@ export class TransferApprovals {
       const expires = Date.parse(row.request?.expires_at ?? row.updated_at);
       const cutoff = terminalTransfer(row.status) ? Date.parse(row.updated_at) : expires;
       if (Number.isFinite(cutoff) && cutoff + retention < this.now()) {
-        await this.options.store.deleteTransferApproval(row.id); this.rows.delete(row.id); removed = true;
+        await this.options.store.deleteTransferApproval(row.id); this.rows.delete(row.id); this.decidingIds.delete(row.id); removed = true;
       }
     }
     if (removed) this.changed();
@@ -83,7 +87,7 @@ export class TransferApprovals {
         const stale = prior && (Date.parse(event.ts) < Date.parse(prior.updated_at)
           || terminalTransfer(prior.status) && !terminalTransfer(event.status)
           || prior.status === "approved" && event.status === "pending_approval");
-        if (!stale) await this.save({ ...prior, deciding: undefined, id, host_id: hostId, transfer_id: event.transfer_id,
+        if (!stale) await this.save({ ...prior, id, host_id: hostId, transfer_id: event.transfer_id,
           status: event.status, decided_by: event.decided_by, reason: event.reason, skipped: structuredClone(event.skipped), updated_at: event.ts });
       }
       await this.prune();
@@ -93,8 +97,8 @@ export class TransferApprovals {
     await this.ready;
     if (decision !== "approve" && decision !== "deny") throw new Error("Invalid transfer decision");
     const row = this.rows.get(transferRecordID(hostId, transferId)), request = row?.request;
-    if (!row || !request || row.status !== "pending_approval" || row.deciding || Date.parse(request.expires_at) <= this.now()) throw new Error("transfer_not_pending");
-    row.deciding = true; this.changed();
+    if (!row || !request || row.status !== "pending_approval" || this.decidingIds.has(row.id) || Date.parse(request.expires_at) <= this.now()) throw new Error("transfer_not_pending");
+    this.decidingIds.add(row.id); this.changed();
     try {
       let wireId: string | undefined;
       let resolve!: () => void, reject!: (error: Error) => void;
@@ -110,11 +114,10 @@ export class TransferApprovals {
         if (wireId) await accepted;
       } finally { if (wireId) this.pending.delete(wireId); }
     } catch (error) {
-      const current = this.rows.get(row.id);
-      if (current?.status === "pending_approval") { delete current.deciding; this.changed(); }
+      this.decidingIds.delete(row.id); this.changed();
       throw error;
     }
   }
 
-  destroy(): void { this.closed = true; for (const pending of this.pending.values()) pending.reject(new Error("closed")); this.pending.clear(); this.listeners.clear(); }
+  destroy(): void { this.decidingIds.clear(); this.changed(); this.closed = true; for (const pending of this.pending.values()) pending.reject(new Error("closed")); this.pending.clear(); this.listeners.clear(); }
 }
