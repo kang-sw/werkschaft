@@ -814,6 +814,110 @@ const plain = value => JSON.parse(JSON.stringify(value));
     for (const name of ['caller', 'lead']) assert.deepEqual(v.stored.bundles[name], {harness:'claude',model:'sonnet'});
     console.log('namespace: ordinary caller/lead nodes and bundles survive real saves');
 
+    // 9a. The dirty save bar floats as a centered Material pill while the card
+    // bottom stays below the .scontent fold, the 1px sentinel docks it flat
+    // again with zero height jump (0-dH), and leaving the card carries it away.
+    await page.setViewportSize({ width: 1440, height: 640 });
+    await settle(250);
+    const dockBox = () => card.evaluate(el => {
+      const dock = el.querySelector('.dock');
+      const on = el.querySelector('.dirty.on');
+      const sentinel = el.querySelector('.tr-dock-sentinel');
+      const scontent = el.closest('.scontent');
+      const r = n => { const b = n.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.height }; };
+      const sr = scontent.getBoundingClientRect(), ds = getComputedStyle(dock);
+      return {
+        float: dock.classList.contains('tr-dock-float'), position: ds.position, stickyBottom: ds.bottom,
+        dockPointer: ds.pointerEvents, onPointer: on ? getComputedStyle(on).pointerEvents : null,
+        dockBg: ds.backgroundColor, dockShadow: ds.boxShadow,
+        card: r(el), scontent: { top: sr.top, bottom: sr.bottom, left: sr.left, right: sr.right, height: sr.height },
+        sentinel: r(sentinel), dock: r(dock), on: on && r(on),
+      };
+    });
+    const scrollToTop = () => frame.locator('.scontent').evaluate(el => { el.scrollTop = 0; });
+    const scrollToBottom = () => frame.locator('.scontent').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    // Precondition: the tall graph card overflows the settings scrollport.
+    let m = await dockBox();
+    assert.ok(m.card.height > m.scontent.height, 'the tier card is taller than the scrollport: ' + JSON.stringify(m.card) + ' vs ' + m.scontent.height);
+    // Clean: flat at the card bottom, never floating, even with the fold above it.
+    assert.equal(m.float, false, 'a clean bar never floats');
+    assert.equal(m.position, 'static');
+    assert.equal(await card.locator('.dirty.on').count(), 0, 'the clean bar shows the saved state');
+    assert.match(await card.locator('.dock .dinfo').textContent(), /Saved/);
+    assert.equal(await card.locator('.dock .tr-save').isEnabled(), false, 'clean Save is disabled');
+    assert.ok(Math.abs(m.dock.bottom - (m.card.bottom - 1)) <= 2, 'the clean dock rests flat at the card bottom: ' + JSON.stringify(m.dock) + ' vs ' + JSON.stringify(m.card));
+    // Dirty: change the first node editor's pointer to dirty the bar.
+    const nodeNames = await card.locator('.node[data-node]').evaluateAll(ns => ns.map(n => n.getAttribute('data-node')));
+    let edited = false;
+    for (const name of nodeNames) {
+      await openEditor(`[data-node="${name}"]`);
+      const sel = panel.locator('.prow select').first();
+      if (!await sel.count()) continue;
+      const cur = await sel.inputValue();
+      const opts = await sel.locator('option').evaluateAll(os => os.map(o => o.value));
+      const alt = opts.find(v => v && v !== cur);
+      if (!alt) continue;
+      await sel.selectOption(alt);
+      edited = true;
+      break;
+    }
+    assert.ok(edited, 'a graph editor pointer changed to dirty the bar');
+    await settle(300);
+    await dirtyOn().waitFor();
+    // Dirty + mid-section: the transparent wrapper sticks and the capsule floats.
+    await scrollToTop();
+    await settle(300);
+    m = await dockBox();
+    assert.equal(m.float, true, 'a dirty bar floats while the card bottom is below the fold');
+    assert.equal(m.position, 'sticky');
+    assert.equal(m.stickyBottom, '14px');
+    assert.equal(m.dockPointer, 'none', 'the wrapper side margins stay click-through');
+    assert.equal(m.onPointer, 'auto', 'the capsule takes pointer events');
+    assert.equal(m.dockBg, 'rgba(0, 0, 0, 0)', 'the floating wrapper is transparent');
+    assert.equal(m.dockShadow, 'none');
+    assert.ok(m.on && m.on.width < m.card.width - 40, 'the pill is narrower than the card: ' + JSON.stringify(m.on) + ' vs ' + m.card.width);
+    const centerX = (m.scontent.left + m.scontent.right) / 2;
+    assert.ok(Math.abs((m.on.left + m.on.right) / 2 - centerX) <= 2, 'the pill floats centered in the scrollport');
+    assert.ok(m.dock.bottom <= m.scontent.bottom + 1 && m.dock.bottom >= m.scontent.top, 'the floating bar stays inside the scrollport');
+    assert.ok(m.sentinel.top >= m.scontent.bottom - 1, 'the sentinel is still below the fold while floating');
+    // Clickability: the capsule hit-tests to itself, the wrapper margin does not.
+    const hit = await card.evaluate(el => {
+      const on = el.querySelector('.dirty.on'), dock = el.querySelector('.dock');
+      const ob = on.getBoundingClientRect(), db = dock.getBoundingClientRect();
+      const at = (x, y) => { const n = document.elementFromPoint(x, y); return { inOn: !!(n && n.closest('.dirty.on')), inDock: !!(n && n.closest('.dock')) }; };
+      return { capsule: at((ob.left + ob.right) / 2, ob.bottom - 4), margin: at(db.left + 6, (ob.top + ob.bottom) / 2) };
+    });
+    assert.equal(hit.capsule.inOn, true, 'the floating capsule hit-tests to itself');
+    assert.equal(hit.margin.inDock, false, 'the wrapper side margin is click-through');
+    const floatPillHeight = m.on.height, floatDockHeight = m.dock.height;
+    // Dirty + sentinel visible: the bar docks flat in its natural bottom slot.
+    await scrollToBottom();
+    await settle(300);
+    m = await dockBox();
+    assert.equal(m.float, false, 'the visible sentinel docks the bar flat');
+    assert.equal(m.position, 'static');
+    assert.ok(m.sentinel.top < m.scontent.bottom && m.sentinel.bottom > m.scontent.top, 'the sentinel is visible when docked');
+    assert.ok(Math.abs(m.dock.bottom - (m.card.bottom - 1)) <= 2, 'the dirty bar docks flat at the card bottom');
+    assert.ok(Math.abs(m.on.height - floatPillHeight) <= 1, '0-dH: the capsule height is identical floating and docked (' + floatPillHeight + ' vs ' + m.on.height + ')');
+    assert.ok(Math.abs(m.dock.height - floatDockHeight) <= 1, '0-dH: the dock height is identical floating and docked');
+    assert.equal(m.onPointer, 'auto', 'the docked capsule stays clickable');
+    // Leaving the card: max scroll carries the bar out of view with .tr-card.
+    if (m.card.bottom <= m.scontent.top + 1) {
+      assert.ok(m.dock.bottom <= m.scontent.top + 1, 'the bar scrolls out of view with the card');
+      console.log('sticky bar: the card scrolled fully out and the bar left with it');
+    } else {
+      assert.ok(Math.abs(m.dock.bottom - (m.card.bottom - 1)) <= 2, 'the bar never leaves the card bounds at max scroll');
+      console.log('sticky bar: card is the section tail; the bar stays bound to its bottom');
+    }
+    // Cleanup: discard the draft so the section stays clean for what follows.
+    await card.locator('.tr-discard').click();
+    await settle(300);
+    assert.equal(await card.locator('.dirty.on').count(), 0, 'discard restores the clean docked bar');
+    assert.equal((await dockBox()).float, false, 'the cleaned bar never floats');
+    await page.setViewportSize({ width: 1440, height: 1800 });
+    await settle(200);
+    console.log('sticky bar: clean docked, dirty floating pill, sentinel docking 0-dH, card-bounds exit');
+
     // 9b. Builtin read-only view exposes + Group and jumps into Global group creation.
     await frame.locator('[data-settings-precedence] [data-settings-scope=builtin]').click();
     await card.locator('.tr-add-group-ro').waitFor();
