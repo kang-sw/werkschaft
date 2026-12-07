@@ -486,17 +486,7 @@
       "registered_at": "2026-12-06T03:36:58Z"
     },
     "261206-feat-command-search-and-mini-assistant-chat": {
-      "registered_at": "2026-12-06T10:38:34Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T00:31:21Z",
-        "impl": {
-          "branch": "impl/develop/dude-gooey-aged"
-        }
-      }
+      "registered_at": "2026-12-06T10:38:34Z"
     },
     "261206-feat-companion-body-asset-director-and-pop-command": {
       "registered_at": "2026-12-06T13:57:05Z"
@@ -515,16 +505,6 @@
     },
     "261207-bug-companion-v3-springbone-lag-spike-substep-and-reset": {
       "registered_at": "2026-12-07T11:34:33Z"
-    },
-    "261207-bug-wb-load-more-logs-range-rows-ask-refusal-and-lockout": {
-      "registered_at": "2026-12-07T11:46:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T12:10:42Z"
-      }
     },
     "261207-feat-runtime-live-dev-source-swap-and-ems-recovery": {
       "registered_at": "2026-12-07T05:58:38Z",
