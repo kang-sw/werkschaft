@@ -1,0 +1,115 @@
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockhistory"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wslockview"
+)
+
+// LockService is the hosted link's projection and explicit remote inspection API.
+// Neither a wake nor a snapshot grants admission or releases a lease.
+type LockService interface {
+	LockProjection() *wslockview.Projector
+	RemoteFence(context.Context, string, string, string) error
+	RemoteSnapshot(context.Context, string, string) (json.RawMessage, error)
+}
+
+// SetLockService binds the existing hosted link without transferring ownership.
+func (d *Daemon) SetLockService(svc LockService) {
+	d.lockServiceMu.Lock()
+	if svc == nil {
+		d.lockService.Store(nil)
+	} else {
+		d.lockService.Store(&svc)
+	}
+	if d.lockServiceCh != nil {
+		close(d.lockServiceCh)
+		d.lockServiceCh = nil
+	}
+	d.lockServiceMu.Unlock()
+}
+
+// LockService returns the injected service for lock drawer routes.
+func (d *Daemon) LockService() LockService {
+	if p := d.lockService.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// lockServiceWatch returns the current LockService alongside a channel that
+// closes on the next SetLockService call so pre-startup SSE streams bind once
+// the service is installed without polling or missing the transition.
+func (d *Daemon) lockServiceWatch() (LockService, <-chan struct{}) {
+	d.lockServiceMu.Lock()
+	defer d.lockServiceMu.Unlock()
+	if d.lockServiceCh == nil {
+		d.lockServiceCh = make(chan struct{})
+	}
+	return d.LockService(), d.lockServiceCh
+}
+
+func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !d.endpointBearer(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !localViewer(r) || r.Header.Get("Origin") != "" {
+		http.Error(w, "loopback machine caller required", http.StatusForbidden)
+		return
+	}
+	var body LockWakeBody
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err := decoder.Decode(&body); err != nil {
+		http.Error(w, "malformed lock wake JSON", http.StatusBadRequest)
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		http.Error(w, "malformed lock wake JSON", http.StatusBadRequest)
+		return
+	}
+	id, err := uuid.Parse(body.Domain)
+	if err != nil || id == uuid.Nil || id.String() != body.Domain || wslock.ValidateLane(body.Lane) != nil || body.Profile != "" && wslockremote.ValidateProfileName(body.Profile) != nil {
+		http.Error(w, "invalid lock domain or lane", http.StatusBadRequest)
+		return
+	}
+	svc := d.LockService()
+	if svc == nil || svc.LockProjection() == nil {
+		http.Error(w, "lock projection unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	p := svc.LockProjection()
+	before := p.Revision()
+	// Attribution is sampled before Wake: a release can remove the projection.
+	if wslockview.TerminalWake(body.Event) {
+		e := wslockhistory.Entry{AttemptID: body.Domain, HostID: body.Profile, Lane: body.Lane,
+			Outcome: body.Outcome, ExitCode: body.ExitCode, Signal: body.Signal, Command: body.Command, Cwd: body.Cwd,
+			EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, FinishedAt: body.FinishedAt,
+			TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, FetchStatus: body.FetchStatus, ReleaseTiming: true, Reason: body.Notice}
+		if err := d.recordLockHistory(e); err != nil {
+			http.Error(w, "execution history unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	err = p.Wake(wslockview.WakeMeta{Details: wslockview.Details{Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths}, Domain: body.Domain, Lane: body.Lane, Event: body.Event, PID: body.PID, ETA: body.ETA, Profile: body.Profile, Notice: body.Notice, Remote: body.Remote})
+	if err != nil {
+		http.Error(w, "lock projection unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if before != p.Revision() {
+		d.ExecJobsChanged()
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

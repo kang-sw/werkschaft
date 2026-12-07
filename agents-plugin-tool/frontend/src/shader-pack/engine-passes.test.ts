@@ -82,7 +82,7 @@ test("self-feedback buffer reads its last promotion for both spellings and publi
   assert.deepEqual(f.recording.calls.find(c => c.name === "bindFramebuffer")!.args, [f.gl.FRAMEBUFFER, back.framebuffer]);
   const textures = f.recording.calls.filter(c => c.name === "bindTexture").map(c => c.args[1]);
   assert.deepEqual(textures, [previous.texture, texture, previous.texture]);
-  assert.deepEqual(f.recording.calls.filter(c => c.name === "uniform1i").map(c => c.args[1]), [7, 8, 9]);
+  assert.deepEqual(f.recording.calls.filter(c => c.name === "uniform1i").map(c => c.args[1]), [11, 12, 13]);
   assert.deepEqual(JSON.parse(pass.inputSignature), [["uCurrent", "target:history"], ["uNoise", "texture:noise"], ["uPrev", "target:history:prev"]]);
   f.recording.reset(); pass.execute(f.ctx);
   assert.equal(f.recording.calls.find(c => c.name === "bindTexture")!.args[1], back.texture);
@@ -327,4 +327,22 @@ test("self-feedback mesh samples back instead of its promoted framebuffer", () =
   f.recording.reset(); pass.execute(f.ctx);
   assert.deepEqual(f.recording.calls.filter(c => c.name === "bindTexture").map(c => c.args[1]),
     [target.current.texture, target.current.texture]);
+});
+
+
+test("overflow executor is a no-op without a program, uniforms or texture bindings", () => {
+  const f = fixture();
+  const spec: PassSpec = { id: "overflow", type: "buffer", target: "plain", frag: "f.glsl",
+    inputs: Object.fromEntries(Array.from({ length: 6 }, (_, i) => ["uInput" + i, "target:history"])) };
+  const pass = createPassExecutor(f.gl, spec, f.bank, { layout: {} });
+  f.recording.reset();
+  assert.deepEqual(pass.execute(f.ctx), { drawCalls: 0, complete: true });
+  pass.reset(); pass.restoreState(pass.snapshotState());
+  assert.deepEqual(pass.execute(f.ctx), { drawCalls: 0, complete: true });
+  assert.equal(f.recording.calls.length, 0);
+  const valid = f.executor({ id: "valid", type: "composite", frag: "f.glsl",
+    inputs: { uA: "target:history", uB: "target:plain" } });
+  f.recording.reset();
+  assert.equal(valid.execute(f.ctx).drawCalls, 1);
+  assert.deepEqual(f.recording.calls.filter(c => c.name === "uniform1i").map(c => c.args[1]), [11, 12]);
 });

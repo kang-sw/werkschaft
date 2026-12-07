@@ -71,6 +71,8 @@ type pageRender struct {
 	// render error). They are shared by every stream of the page: a stream
 	// never modifies them (regionFilter.apply copies).
 	regions regionSet
+	// assetErr retains template/build failures separately from transient reads.
+	assetErr error
 	// board is the topic decomposition of regions[board], computed once in
 	// the shared session render, never per connection.
 	board *boardTopics

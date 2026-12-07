@@ -149,6 +149,7 @@ PNG_1X1 = base64.b64decode(
 next_id = 1
 pending = {}
 record_file = os.environ.get("EXT_RECORD_FILE", "")
+config_test_ok = False
 
 
 def send(obj):
@@ -175,6 +176,7 @@ def rpc_call(method, params):
 
 
 def handle_msg(msg):
+    global config_test_ok
     method = msg.get("method")
     req_id = msg.get("id")
     params = msg.get("params") or {}
@@ -198,7 +200,20 @@ def handle_msg(msg):
     if method == "ext/shutdown":
         send({"jsonrpc": "2.0", "id": req_id, "result": {"ok": True}})
         sys.exit(0)
+    if method == "ext/config_updated":
+        action = (params.get("config") or {}).get("workspace", "")
+        if action.startswith("config-"):
+            action = action[len("config-"):]
+            config_test_ok = action == "retry_recommended"
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"action": action, "message": "Saved adapter configuration"}})
+        else:
+            send({"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": "Method not found"}})
+        return
     if method == "ext/test_connection":
+        if config_test_ok:
+            config_test_ok = False
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"ok": True, "state": "connected"}})
+            return
         # Stage and commit a 1x1 PNG challenge asset blob via Type 5 staging RPCs.
         prep = rpc_call("blob/prepare", {
             "ext_ref": "challenge-qr-1",
@@ -1499,4 +1514,57 @@ func TestExtensionLocalDevUnregisterEnableSerialization(t *testing.T) {
 
 		assertCleanRemoval(t, d, id)
 	})
+}
+
+func TestExtensionConfigApplyHTTP(t *testing.T) {
+	requirePython3InDashboardTest(t)
+	d, base, cookie := startExtensionTestDaemon(t, false, "")
+	const id = "config-live"
+	dir, _ := localRegistryFixture(t, id)
+	localRegistryWrite(t, filepath.Join(dir, "src", "adapter.py"), []byte(phase3TestAdapterPy))
+	localDevRegisterHTTP(t, base, cookie, dir)
+	save := func(workspace string) struct {
+		ConfigApply wsext.ConfigApplyOutcome `json:"config_apply"`
+		Runtime     wsext.PluginSnapshot     `json:"runtime"`
+	} {
+		t.Helper()
+		resp, raw := doAuthJSON(t, http.MethodPost, base+"/api/extensions/"+id+"/config", base, cookie, map[string]any{"config": map[string]any{"workspace": workspace}})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("save status %d: %s", resp.StatusCode, raw)
+		}
+		var out struct {
+			ConfigApply wsext.ConfigApplyOutcome `json:"config_apply"`
+			Runtime     wsext.PluginSnapshot     `json:"runtime"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := save("saved"); out.ConfigApply.Action != "not_running" || out.Runtime.Running {
+		t.Fatalf("stopped %+v", out)
+	}
+	localDevHTTP(t, base, cookie, "/"+id+"/enable", map[string]any{"enabled": true}, http.StatusOK)
+	localDevAssertRunning(t, d, id)
+	for _, action := range []string{"applied", "restart_required", "retry_recommended", "reauth_required", "invalid", "legacy"} {
+		workspace := "config-" + action
+		want := action
+		if action == "invalid" {
+			want = "restart_required"
+		}
+		if action == "legacy" {
+			workspace = "saved"
+			want = "restarted"
+		}
+		out := save(workspace)
+		if out.ConfigApply.Action != want {
+			t.Fatalf("%s: %+v", action, out)
+		}
+		if out.Runtime.ConfigRestartRequired != (want == "restart_required") {
+			t.Fatalf("hint %s: %+v", action, out)
+		}
+		if action == "legacy" && (!out.ConfigApply.Fallback || !out.ConfigApply.Restarted) {
+			t.Fatalf("fallback %+v", out)
+		}
+	}
 }

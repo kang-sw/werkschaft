@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"html/template"
@@ -134,34 +135,28 @@ var (
 const fallbackIcon = "list"
 
 // loadAssets returns the page assets. The embedded copy is built once; with
-// dev assets on (SetDevAssets) every call rebuilds from the working tree, so
+// live assets on every call rebuilds from the working tree, so
 // an edit shows on the next request and a failed build is never kept.
 func loadAssets() (*pageAssets, error) {
-	if root := devAssets.Load(); root != nil {
-		return buildAssets(
+	return loadAssetsFor(wsdevassets.Current())
+}
+func loadAssetsFor(snap *wsdevassets.Snapshot) (*pageAssets, error) {
+	if root := snap.Root; root != nil {
+		return buildAssets(snap,
 			func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) },
-			func() ([]byte, error) { return root.ReadFile(devGeneratedViewScript) },
+			func() ([]byte, error) {
+				return readLiveGenerated(snap, devGeneratedViewScript, generatedViewScript.Load())
+			},
 		)
 	}
-	assetsOnce.Do(func() { loadedAssets, assetsErr = buildAssets(embeddedAsset, loadGeneratedViewScript) })
+	assetsOnce.Do(func() {
+		loadedAssets, assetsErr = buildAssets(wsdevassets.Embedded(), embeddedAsset, loadGeneratedViewScript)
+	})
 	return loadedAssets, assetsErr
 }
 
 // embeddedAsset reads an asset file from the embedded copy.
 func embeddedAsset(name string) ([]byte, error) { return assetFS.ReadFile("assets/" + name) }
-
-// devAssets, when set, is the source root loadAssets reads from instead of
-// the embedded copy. The daemon sets it at startup.
-var devAssets atomic.Pointer[wsdevassets.Root]
-
-// SetDevAssets turns dev assets on for this process, or off with nil. The
-// mermaid bundle stays embedded either way (MermaidAsset names it by hash).
-func SetDevAssets(root *wsdevassets.Root) { devAssets.Store(root) }
-
-// DevAssetsOn reports whether dev assets are on (SetDevAssets): the
-// templates are then re-read on every render, so a render's output is not a
-// function of its view alone.
-func DevAssetsOn() bool { return devAssets.Load() != nil }
 
 // devAssetDir is where the whiteboard assets live under a dev source root.
 const devAssetDir = "internal/wswhiteboard/assets"
@@ -192,7 +187,7 @@ const frameKeyPrefix = "js.wb."
 
 // buildAssets reads every asset by file name through read and parses the
 // template set.
-func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]byte, error)) (*pageAssets, error) {
+func buildAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, error), readViewJS func() ([]byte, error)) (*pageAssets, error) {
 	var err error
 	get := func(name string) string {
 		if err != nil {
@@ -202,9 +197,13 @@ func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]by
 		data, err = readPageSource(read, name)
 		return string(data)
 	}
+	shortcutJS, shortcutErr := commandScriptFor(snap)
+	if shortcutErr != nil {
+		return nil, shortcutErr
+	}
 	svgView := get("svg-view.js")
 	viewerJS := get("viewer.js")
-	brokerJS, brokerErr := overlayScript()
+	brokerJS, brokerErr := overlayScriptFor(snap)
 	if brokerErr != nil {
 		return nil, brokerErr
 	}
@@ -241,7 +240,7 @@ func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]by
 		cardFind:           get("card-find.js"),
 		mermaidInit:        template.JS(get("mermaid-init.js")),
 		mathInit:           template.JS(get("math-init.js")),
-		docFrame:           svgView + "\n" + ago + "\n" + chg + "\n" + code + "\n" + panelDiff + "\n" + get("doc-frame.js"),
+		docFrame:           shortcutJS + "\n;\n" + svgView + "\n" + ago + "\n" + chg + "\n" + code + "\n" + panelDiff + "\n" + get("doc-frame.js"),
 		chg:                chg,
 		panelDiff:          panelDiff,
 		viewer:             "(function () {\n" + svgView + "\n" + viewerJS + "})();\n",
@@ -365,7 +364,7 @@ func ImageViewerAssets() (SharedAssets, error) {
 		return SharedAssets{}, err
 	}
 	sprite, err := embeddedAsset("sprite.svg")
-	broker, brokerErr := overlayScript()
+	broker, brokerErr := overlayScriptFor(wsdevassets.Embedded())
 	if brokerErr != nil {
 		return SharedAssets{}, brokerErr
 	}

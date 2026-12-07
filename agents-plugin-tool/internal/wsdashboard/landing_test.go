@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // The index's main panel is the landing: both lockup variants inline (the
@@ -102,7 +104,7 @@ func TestLandingBrowser(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false

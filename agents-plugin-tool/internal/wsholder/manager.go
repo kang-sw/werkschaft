@@ -194,18 +194,19 @@ type stopClock interface {
 type realStopClock struct{}
 type realStopTimer struct{ *time.Timer }
 
-func (realStopClock) now() time.Time                      { return time.Now() }
-func (realStopClock) newTimer(d time.Duration) stopTimer  { return realStopTimer{time.NewTimer(d)} }
-func (t realStopTimer) channel() <-chan time.Time         { return t.C }
-func (t realStopTimer) reset(d time.Duration)             { t.Reset(d) }
-func (t realStopTimer) stop()                             { t.Stop() }
+func (realStopClock) now() time.Time                     { return time.Now() }
+func (realStopClock) newTimer(d time.Duration) stopTimer { return realStopTimer{time.NewTimer(d)} }
+func (t realStopTimer) channel() <-chan time.Time        { return t.C }
+func (t realStopTimer) reset(d time.Duration)            { t.Reset(d) }
+func (t realStopTimer) stop()                            { t.Stop() }
 
 // Manager discovers, attaches to, and stops retained session holders for one
 // holders directory. The daemon never ends a live holder on its own: only
 // Stop does.
 type Manager struct {
-	opts  Options
-	logMu sync.Mutex
+	opts            Options
+	domainSurvivors func() []StopFailure
+	logMu           sync.Mutex
 	// opMu serializes scans, launches, and stops, which attach and detach.
 	opMu sync.Mutex
 	mu   sync.Mutex

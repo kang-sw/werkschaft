@@ -10,6 +10,7 @@ import (
 // startup: owners serve their reads from memory afterwards (performance.md
 // Rule 1). Raw JSON fields keep every member the documents carried.
 type Snapshot struct {
+	MiniAssistants     map[string]MiniAssistantRecord
 	SessionIndex       map[string]SessionIndexEntry
 	SessionIndexSeeded bool
 	RetiredPiArchives  map[string]RetiredPiArchiveStamp
@@ -208,7 +209,8 @@ type TrackerHookState struct {
 // committed (there is no request-path fallback to legacy files).
 func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 	snap := &Snapshot{
-		Records: map[string]AgentRecord{}, Permissions: map[string]Permission{}, Labels: map[string]string{},
+		MiniAssistants: map[string]MiniAssistantRecord{},
+		Records:        map[string]AgentRecord{}, Permissions: map[string]Permission{}, Labels: map[string]string{},
 		AckChecks: map[string]json.RawMessage{}, Hiring: map[string]Hiring{}, Support: Support{Stores: map[string]string{}},
 		PiProbes: map[PiProbeKey]PiProbe{}, LatestUsage: map[string]LatestUsage{}, UsageHistory: map[string]UsageHistory{},
 		Memos: map[string]MemoDoc{}, TrackerHooks: map[TrackerHookKey]TrackerHookState{},
@@ -254,6 +256,9 @@ func each(ctx context.Context, q querier, query string, scan func(row interface{
 type scanner = interface{ Scan(...any) error }
 
 func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
+	if err := loadMiniAssistants(ctx, q, snap); err != nil {
+		return err
+	}
 	if err := loadUsageDailySnapshot(ctx, q, snap); err != nil {
 		return err
 	}

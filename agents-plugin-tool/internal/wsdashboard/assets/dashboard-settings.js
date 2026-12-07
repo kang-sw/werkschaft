@@ -359,11 +359,8 @@ var wsSettingsChoiceLabels = {
     send("key", {key: "companion"});
   });
 
-  document.addEventListener("keydown", function (e) {
-    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
-    if (e.target?.closest?.(".xterm, .tm-host")) return;
-    e.preventDefault();
-    send("key", {key: "ctrl-space"});
+  window.WsCommandShortcut?.bind(document, {
+    route: function (match) { send("key", {key: "command-modal", mode: match.mode, shortcut: match.key}); }
   });
   if (modal) document.addEventListener("keydown", function (event) {
     if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;

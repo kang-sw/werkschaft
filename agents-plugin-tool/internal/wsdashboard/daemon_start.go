@@ -247,6 +247,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			StartedAt:     time.Now().UTC().Format(time.RFC3339),
 		},
 	}
+	d.seedMiniPrivacy(metaSnap)
 	d.SetAlarmDisarmer(opts.AlarmDisarmer)
 	d.initMeetingsLocked()
 	d.initUserAlerts()
@@ -472,6 +473,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			d.agents.Start(d.agentChanged)
 		}
 		d.agentStarting.Store(false)
+	}
+	if opts.OnAgentsReady != nil {
+		opts.OnAgentsReady(d)
 	}
 	cleanupBeforePublish := func() {
 		close(d.stop)

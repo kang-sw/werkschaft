@@ -89,10 +89,16 @@ func entryCacheKey(e ConvEntry) string {
 // A nil cache always builds. The build runs outside the lock; two streams
 // missing the same entry at once both build it, and the result is the same.
 func (c *entryCache) render(replyID string, e ConvEntry, build func() (template.HTML, error)) (template.HTML, error) {
+	return c.renderFor(0, replyID, e, build)
+}
+
+// renderFor partitions the bounded LRU by captured asset generation. An old
+// in-flight render can only populate its own generation, never a newer slot.
+func (c *entryCache) renderFor(generation uint64, replyID string, e ConvEntry, build func() (template.HTML, error)) (template.HTML, error) {
 	if c == nil {
 		return build()
 	}
-	key := entryCacheKey(e)
+	key := strconv.FormatUint(generation, 10) + "\x00" + entryCacheKey(e)
 	c.mu.Lock()
 	if s := c.sessions[replyID]; s != nil {
 		if el, ok := s.byKey[key]; ok {

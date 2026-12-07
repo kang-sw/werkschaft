@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/net/websocket"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 func TestRailWorkspaceAdmissionBrowser(t *testing.T) {
@@ -30,7 +32,7 @@ func TestRailWorkspaceAdmissionBrowser(t *testing.T) {
 	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "WS_CACHE_ROOT"} {
 		t.Setenv(name, filepath.Join(home, name))
 	}
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	dir := t.TempDir()
 	workspacesFile := filepath.Join(dir, "dashboard", "workspaces.json")
 	stats := &streamStats{}

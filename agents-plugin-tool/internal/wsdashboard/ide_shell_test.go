@@ -404,7 +404,6 @@ func TestIdeShellPhase3AssetsAndTopbarJS(t *testing.T) {
 		":root[data-shell] .top-right {",
 		"pointer-events: none;",
 		":root[data-shell] .dwrap > .top.tmeas .tph-id {",
-		":root[data-frame] .dr-search-handle,",
 		"max-width: min(100%, 44vw);",
 	} {
 		if !strings.Contains(css, want) {

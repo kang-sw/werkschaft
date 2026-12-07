@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
@@ -27,7 +28,7 @@ const insightsReportRuntimeModule = "insights-report-runtime.mjs"
 // no generated module: the report remains readable/printable and its native
 // checkbox + CSS variant toggle works without JavaScript.
 var insightsReportRuntime = sync.OnceValue(func() []byte {
-	raw, _ := generatedAsset(insightsReportRuntimeModule)
+	raw, _ := generatedAssetFor(wsdevassets.Embedded(), insightsReportRuntimeModule)
 	return raw
 })
 

@@ -440,13 +440,13 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 		return toolTextResponse(req.ID, formatStringLines(domains), err)
 
 	case "exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
-		"exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write":
+		"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write":
 		return s.callExec(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.read", "fs.grep", "fs.list", "fs.glob":
 		return s.callFS(req.ID, params.Name, params.Arguments, params.Meta)
 	case "fs.edit", "fs.write":
 		return s.callFSWrite(ctx, req.ID, params.Name, params.Arguments, params.Meta, opts)
-	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioInspectTool, studioPreviewTool, studioCaptureTool, studioViewAttachmentTool:
+	case studioFileDeleteTool, studioFileRenameTool, studioStdListTool, studioStdReadTool, studioUnpackTool, studioMaterializeTool, studioInspectTool, studioPreviewTool, studioCaptureTool, studioViewAttachmentTool:
 		return s.callStudio(ctx, req.ID, params.Name, params.Arguments)
 	case "web.fetch":
 		return s.callWebFetch(ctx, req.ID, params.Arguments)

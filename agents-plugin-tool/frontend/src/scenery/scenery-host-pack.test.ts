@@ -94,13 +94,17 @@ test('cadence OR preserves active pack fps while an idle dry pack stays at 6', a
   f.h.setPointer(.5, .5); f.frame(6234); assert.equal(f.h.getStats().fpsMode, 30); f.h.dispose();
 });
 test('pending parallel compilation keeps reduced-motion frames scheduled until the transaction commits', async () => {
-  const f = fixture(true); assert.equal(f.frames.size, 0);
+  const f = fixture(true);
+  // Reduced motion settles the initial sky burst before going idle at zero scheduled frames.
+  let t = 0;
+  for (let i = 0; i < 200 && f.frames.size > 0; i++) f.frame(t += 200);
+  assert.equal(f.frames.size, 0);
   f.r.options.parallel = true;
   const loaded = f.h.setShaderPack(galleryPack());
   f.h.setPresentation({ visible: true });
   assert.equal(f.frames.size, 1);
-  f.frame(34); f.frame(68); assert.equal(f.frames.size, 1); assert.equal(f.h.getStats().pack, null);
-  f.r.parallelComplete = true; f.frame(102);
+  f.frame(t += 200); f.frame(t += 200); assert.equal(f.frames.size, 1); assert.equal(f.h.getStats().pack, null);
+  f.r.parallelComplete = true; f.frame(t += 200);
   assert.equal((await loaded)?.ok, true); assert.equal(f.h.getStats().pack?.id, 'meadow'); assert.equal(f.frames.size, 0);
   f.h.dispose();
 });

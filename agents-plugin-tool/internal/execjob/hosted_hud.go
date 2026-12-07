@@ -65,6 +65,14 @@ type HostedSummary struct {
 	// the notice's outcome (StopNotice*), meaningful for an agent's job.
 	StoppedByUser bool
 	StopNotice    string
+
+	// Lock metadata is copied under h.mu; state and position are enriched
+	// from cached projection memory after releasing it.
+	LockOutcome                                string
+	LockState                                  string
+	QueuePosition                              int
+	LockLane, LockProfile, LockETA, LockNotice string
+	lockDomain                                 string
 }
 
 // Terminal reports whether the job ended.
@@ -84,6 +92,8 @@ func (h *Hosted) summaryLocked(j *hostedJob) HostedSummary {
 		Written:       j.out.Written(StreamCombined),
 		StoppedByUser: j.userStopped && row.State == HostedStopped,
 		StopNotice:    j.stopNotice,
+		LockOutcome:   row.LockOutcome,
+		lockDomain:    row.LockDomain, LockLane: row.LockLane, LockProfile: row.LockProfile, LockETA: row.LockETA, LockNotice: row.LockNotice,
 	}
 }
 
@@ -120,6 +130,9 @@ func (h *Hosted) Jobs(owner string) []HostedSummary {
 		}
 	}
 	h.mu.Unlock()
+	for i := range out {
+		out[i] = h.summaryLockView(out[i])
+	}
 	sortHostedSummaries(out)
 	return out
 }
@@ -150,6 +163,9 @@ func (h *Hosted) JobsForOwners(owners map[string]bool, originFilter string) []Ho
 		out = append(out, h.summaryLocked(j))
 	}
 	h.mu.Unlock()
+	for i := range out {
+		out[i] = h.summaryLockView(out[i])
+	}
 	sortHostedSummaries(out)
 	return out
 }
@@ -219,6 +235,7 @@ func (h *Hosted) readJobOutput(j *hostedJob, from int64, limit int) HostedOutput
 	h.mu.Lock()
 	sum := h.summaryLocked(j)
 	h.mu.Unlock()
+	sum = h.summaryLockView(sum)
 	read := j.out.ReadSegments(from, int64(limit), !sum.Terminal())
 	return HostedOutput{
 		Job: sum, From: read.Start, Next: read.End, Written: read.Written, Evicted: read.Evicted,
@@ -271,7 +288,7 @@ func (h *Hosted) stopJobByUser(j *hostedJob) (HostedSummary, error) {
 	h.mu.Lock()
 	sum := h.summaryLocked(j)
 	h.mu.Unlock()
-	return sum, stopErr
+	return h.summaryLockView(sum), stopErr
 }
 
 // noticeStopped admits the notice a marked stop owes its owner, once: the

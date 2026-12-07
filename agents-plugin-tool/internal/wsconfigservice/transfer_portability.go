@@ -163,6 +163,9 @@ func transferExcludedKey(key string) bool {
 	case "computer_use.gotto_hando_path", "computer_use.gotto_hando_mirror_url":
 		// Executable selection and corporate mirrors belong to this machine.
 		return true
+	case "exec.lock_profiles":
+		// SSH destinations and workspace paths belong to this machine.
+		return true
 	case "agent.werk_endpoints":
 		return true
 	case "agent.git_search_roots":
@@ -172,6 +175,10 @@ func transferExcludedKey(key string) bool {
 	case "dashboard.port":
 		return true
 	case "dashboard.lan_enabled":
+		return true
+	case "dashboard.dev_source_swap_enabled":
+		// The opt-in lets this machine's daemon serve a source tree as code on
+		// the dashboard origin; it never travels with a transfer.
 		return true
 	case "dashboard.lang_seeded":
 		return true

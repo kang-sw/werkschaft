@@ -344,3 +344,113 @@ func TestTopicRangeSummaryColdIsolationAndFormatUpgrade(t *testing.T) {
 		t.Fatal("rebuilt range lost facts", err)
 	}
 }
+
+func TestTopicRangeHiddenAccumulation(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		total      int
+		visible    []int // Positions after the two raw entries excluded by the cursor.
+		allVisible bool
+		span       int
+		rendered   int
+		reads      []int
+	}{
+		{"ordinary", 32, nil, true, 3, 3, []int{3}},
+		{"hidden-first-page", 32, []int{9, 10, 11, 12}, false, 11, 3, []int{3, 27}},
+		{"hidden-budget", rangeScanBudget + 32, []int{rangeScanBudget + 1}, false, rangeScanBudget, 0, []int{3, 200, 200, 200, 197}},
+		{"mixed-trim", 652, []int{2, 205, 410, 411}, false, 410, 3, []int{3, 200, 200, 200}},
+		{"mixed-exhausted", 13, []int{2, 10}, false, 11, 2, []int{3, 8}},
+		{"hidden-exhausted", 13, nil, false, 11, 0, []int{3, 8}},
+	} {
+		for _, full := range []bool{false, true} {
+			for _, before := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/full=%t/before=%t", test.name, full, before), func(t *testing.T) {
+					doc := TopicDoc{Name: "range"}
+					for i := 1; i <= test.total; i++ {
+						position := i - 2
+						if before {
+							position = test.total - i - 1
+						}
+						e := Entry{ID: fmt.Sprint("e", 3*i), Seq: i, Kind: EntryAgent, Text: fmt.Sprint("visible ", i), At: stateNow.Format(time.RFC3339Nano)}
+						if !test.allVisible && !slices.Contains(test.visible, position) {
+							e.Kind = EntrySystem
+							switch i % 3 {
+							case 0:
+								e.Text = "Panel [p1](#p1) added: hidden panel event"
+							case 1:
+								e.Text = "Stale topic nudge sent"
+								e.BoardNotice = json.RawMessage(`{"stale_revision":"old"}`)
+							case 2:
+								e.Text = dashboardAnswerRevisionPrefix + "hidden"
+							}
+						}
+						doc.Entries = append(doc.Entries, e)
+					}
+					state := State{Seq: test.total, EntrySeq: 3 * test.total, Topics: []TopicDoc{doc}}
+					b := openTestBoardDB(t, createDisplayDB(t, state), nil, BoardDBOptions{})
+					if full {
+						b.Snapshot()
+					}
+					// Observe only the request, after cold open / full hydration.
+					var calls int
+					var reads []int
+					b.opts.Observe = func(stage string) {
+						if stage == "entry-range-read" {
+							calls++
+						}
+					}
+					b.opts.ObserveRows = func(stage string, n int) {
+						if stage == "entry-range-read" {
+							reads = append(reads, n)
+						}
+					}
+					cursor := 6
+					first, last := 9, 3*(2+test.span)
+					if before {
+						cursor = 3 * (test.total - 1)
+						first, last = 3*(test.total-2-test.span+1), 3*(test.total-2)
+					}
+					rows, _, _, err := b.TopicRange("range", cursor, 3, before)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if rows.FirstSeq == nil || rows.LastSeq == nil {
+						t.Fatal("missing raw span")
+					}
+					if *rows.FirstSeq != first || *rows.LastSeq != last || rows.Remaining != test.total-2-test.span || rows.atStart != (first == 3) {
+						t.Fatalf("span=%d..%d remaining=%d atStart=%t; want %d..%d remaining=%d atStart=%t",
+							*rows.FirstSeq, *rows.LastSeq, rows.Remaining, rows.atStart, first, last, test.total-2-test.span, first == 3)
+					}
+					entries := rows.projection.topics[0].Entries
+					rendered := 0
+					for _, e := range entries {
+						if renderableEntry(e) {
+							rendered++
+						}
+					}
+					if len(entries) != test.span || rendered != test.rendered {
+						t.Fatalf("raw=%d rendered=%d; want %d/%d", len(entries), rendered, test.span, test.rendered)
+					}
+					if calls != len(test.reads) {
+						t.Fatalf("raw reads=%d want %d", calls, len(test.reads))
+					}
+					if full {
+						if len(reads) != 0 {
+							t.Fatalf("resident request read SQLite: %v", reads)
+						}
+					} else if !slices.Equal(reads, test.reads) {
+						t.Fatalf("decoded raw rows per read=%v want %v", reads, test.reads)
+					}
+					html, err := RenderRangeRows(rows, ViewInput{Location: time.UTC}, "en")
+					if err != nil {
+						t.Fatal(err)
+					}
+					want := eagerRangeOracle(t, BuildView(&state, ViewInput{Location: time.UTC}), "range", first, last, rows.atStart)
+					if string(html) != want || (html != "") != (test.rendered > 0) {
+						t.Fatalf("rendered HTML differs from eager span or has wrong emptiness: rendered=%d bytes=%d want=%d", rendered, len(html), len(want))
+					}
+				})
+			}
+		}
+	}
+}

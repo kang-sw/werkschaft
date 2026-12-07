@@ -1,0 +1,192 @@
+package wsremote
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func roomTestManifest() RoomManifest {
+	return RoomManifest{ConvID: "room:1", ManifestRev: 1, UpdatedByDevice: "device-a", Title: "Room", FanoutMode: RoomFanoutDaemon, Members: []RoomMember{{HostID: "host_one", SessionReplyID: "alpha", Label: "Alpha"}}, HopBudget: 12}
+}
+func TestRoomManifestValidation(t *testing.T) {
+	if err := roomTestManifest().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cases := []func(*RoomManifest){
+		func(m *RoomManifest) { m.ConvID = "bad id" }, func(m *RoomManifest) { m.ConvID = strings.Repeat("a", 129) },
+		func(m *RoomManifest) { m.ManifestRev = 0 }, func(m *RoomManifest) { m.ManifestRev = 1 << 53 },
+		func(m *RoomManifest) { m.UpdatedByDevice = "bad id" }, func(m *RoomManifest) { m.Title = strings.Repeat("a", 257) },
+		func(m *RoomManifest) { m.Title = string([]byte{255}) }, func(m *RoomManifest) { m.FanoutMode = "other" },
+		func(m *RoomManifest) { m.Members = nil }, func(m *RoomManifest) { m.Members = append(m.Members, m.Members[0]) },
+		func(m *RoomManifest) { m.Members = make([]RoomMember, 65) }, func(m *RoomManifest) { m.Members[0].HostID = "bad" },
+		func(m *RoomManifest) { m.Members[0].SessionReplyID = "bad id" }, func(m *RoomManifest) { m.Members[0].Label = "" },
+		func(m *RoomManifest) { m.Members[0].Label = strings.Repeat("a", 129) }, func(m *RoomManifest) { m.HopBudget = -1 }, func(m *RoomManifest) { m.HopBudget = 10001 },
+	}
+	for i, f := range cases {
+		m := roomTestManifest()
+		f(&m)
+		if m.Validate() == nil {
+			t.Fatalf("case %d accepted", i)
+		}
+	}
+	m := roomTestManifest()
+	m.ManifestRev = 1<<53 - 1
+	m.HopBudget = 10000
+	m.Title = strings.Repeat("a", 256)
+	if m.Validate() != nil {
+		t.Fatal("valid boundaries rejected")
+	}
+	m.HopBudget = 0
+	m.FanoutMode = RoomFanoutPWA
+	if m.Validate() != nil {
+		t.Fatal("unlimited pwa")
+	}
+}
+func TestRoomManifestOrder(t *testing.T) {
+	a := roomTestManifest()
+	b := a
+	if RoomManifestNewer(a, b) {
+		t.Fatal("equality")
+	}
+	b.UpdatedByDevice = "device-b"
+	if !RoomManifestNewer(b, a) || RoomManifestNewer(a, b) {
+		t.Fatal("tie break")
+	}
+	a.ManifestRev++
+	if !RoomManifestNewer(a, b) || RoomManifestNewer(b, a) {
+		t.Fatal("revision")
+	}
+}
+func roomTestPayloads() []MeshPayload {
+	m := roomTestManifest()
+	base := MeshPayload{V: 1, SentAt: "2026-12-07T00:00:00Z"}
+	out := []MeshPayload{}
+	for _, kind := range []string{"host_capabilities", "room_manifest", "room_event", "room_control"} {
+		p := base
+		p.Kind = kind
+		switch kind {
+		case "host_capabilities":
+			p.Features = []string{}
+		case "room_manifest":
+			p.Manifest = &m
+		case "room_event":
+			p.RoomEvent = &RoomEvent{OriginEventID: "event:1", ConvID: m.ConvID, FromSession: "alpha", FromLabel: "Alpha", Text: "hello", Hop: 1, Manifest: m}
+		case "room_control":
+			p.Control = &RoomControl{ConvID: m.ConvID, Action: "resume", ControlID: "control:1", Manifest: m}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+func TestRoomMeshRoundTripAndStrictManifest(t *testing.T) {
+	for _, p := range roomTestPayloads() {
+		raw, err := EncodeMeshPayload(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, disp, err := DecodeMeshPayload(raw)
+		if err != nil || disp != MeshDecoded || !reflect.DeepEqual(got, p) {
+			t.Fatalf("%s: %v", p.Kind, err)
+		}
+		if p.Kind == "host_capabilities" {
+			continue
+		}
+		for _, pair := range [][2]string{
+			{`"paused":false`, `"paused":null`},
+			{`"paused":false`, `"paused":false,"extra":0`},
+			{`"paused":false`, `"paused":false,"paused":false`},
+			{`,"paused":false`, ""},
+			{`"muted":false`, `"muted":null`},
+			{`"muted":false`, `"muted":false,"extra":0`},
+			{`"muted":false`, `"muted":false,"muted":false`},
+			{`,"muted":false`, ""},
+		} {
+			bad := strings.Replace(string(raw), pair[0], pair[1], 1)
+			if bad == string(raw) {
+				t.Fatalf("mutation absent: %s", pair[0])
+			}
+			if _, _, err := DecodeMeshPayload([]byte(bad)); err == nil {
+				t.Fatalf("%s accepted %s", p.Kind, bad)
+			}
+		}
+	}
+	p := meshTestMailPayload()
+	raw, _ := EncodeMeshPayload(p)
+	raw = []byte(strings.Replace(string(raw), `"hops":0`, `"hops":0,"extra":0`, 1))
+	if _, _, err := DecodeMeshPayload(raw); err == nil {
+		t.Fatal("mail unknown")
+	}
+	if _, d, err := DecodeMeshPayload([]byte(`{"v":1,"kind":"future_room","sent_at":"2026-12-07T00:00:00Z","future":1}`)); err != nil || d != MeshIgnore {
+		t.Fatal(d, err)
+	}
+}
+func TestRoomDeviceEnvelopes(t *testing.T) {
+	for _, features := range []string{`[]`, `["room_sync"]`} {
+		if _, err := ParseDeviceCapabilities([]byte(`{"v":1,"type":"device_capabilities","features":` + features + `}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, features := range []string{`null`, `["BAD"]`, `["room_sync","room_sync"]`, `[""]`} {
+		_, err := ParseDeviceCapabilities([]byte(`{"v":1,"type":"device_capabilities","features":` + features + `}`))
+		var typed *Error
+		if !errors.As(err, &typed) || typed.Code != InvalidRequest {
+			t.Fatal("expected typed error", err)
+		}
+	}
+	m := roomTestManifest()
+	raw, _ := json.Marshal(RoomManifestUpsertEnvelope{V: 1, Type: "room_manifest_upsert", Manifest: m, TS: "2026-12-07T00:00:00Z"})
+	if _, err := ParseRoomManifestUpsert(raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"pause", "resume", "reset_hops"} {
+		for _, with := range []bool{false, true} {
+			e := RoomControlEnvelope{V: 1, Type: "room_control", ConvID: m.ConvID, Action: action, ControlID: "control", TS: "2026-12-07T00:00:00Z"}
+			m.Paused = action == "pause"
+			if with {
+				e.Manifest = &m
+			}
+			raw, _ := json.Marshal(e)
+			_, err := ParseRoomControlEnvelope(raw)
+			want := with != (action == "reset_hops")
+			if (err == nil) != want {
+				t.Fatalf("%s manifest=%v: %v", action, with, err)
+			}
+			if with && action != "reset_hops" {
+				m.Paused = !m.Paused
+				raw, _ = json.Marshal(e)
+				if _, err := ParseRoomControlEnvelope(raw); err == nil {
+					t.Fatal("paused mismatch")
+				}
+			}
+		}
+	}
+}
+func TestRoomHostEnvelopeShape(t *testing.T) {
+	raw, err := MarshalRoomSyncEvent(RoomSyncEventEnvelope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !meshRequired(raw, "v", "type", "event_id", "origin_event_id", "conv_id", "display_only", "role", "origin_host_id", "session_reply_id", "sender_label", "text", "hop", "manifest_rev", "forwarding_stopped", "stop_reason", "skipped_hosts", "ts") {
+		t.Fatal(string(raw))
+	}
+	var obj map[string]any
+	json.Unmarshal(raw, &obj)
+	if obj["display_only"] != true {
+		t.Fatal(obj)
+	}
+	raw, _ = MarshalRoomSyncManifest(RoomSyncManifestEnvelope{Manifest: roomTestManifest()})
+	if !meshRequired(raw, "v", "type", "event_id", "manifest", "ts") {
+		t.Fatal(string(raw))
+	}
+	raw, _ = json.Marshal(RoomDirectorySnapshotEnvelope{})
+	if !strings.Contains(string(raw), `"daemon_room_fanout":false`) {
+		t.Fatal(string(raw))
+	}
+	raw, _ = json.Marshal(RoomDirectoryDeltaEnvelope{})
+	if strings.Contains(string(raw), "daemon_room_fanout") {
+		t.Fatal(string(raw))
+	}
+}

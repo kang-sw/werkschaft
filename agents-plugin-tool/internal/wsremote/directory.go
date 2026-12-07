@@ -14,23 +14,25 @@ type SessionDirectoryProvider interface {
 }
 
 type SessionDirectoryEntry struct {
-	WorkspaceKey   string       `json:"workspace_key,omitempty"`
-	WorkspaceName  string       `json:"workspace_name,omitempty"`
-	WorktreeKey    string       `json:"worktree_key,omitempty"`
-	IsRoot         bool         `json:"is_root,omitempty"`
-	IsPlainFolder  bool         `json:"is_plain_folder,omitempty"`
-	SessionReplyID string       `json:"session_reply_id"`
-	RemoteWakeable bool         `json:"remote_wakeable"`
-	SessionLabel   string       `json:"session_label"`
-	DirName        string       `json:"dir_name"`
-	BranchName     string       `json:"branch_name"`
-	Harness        string       `json:"harness"`
-	Hosted         bool         `json:"hosted"`
-	BindingMode    BindingMode  `json:"binding_mode"`
-	DeliveryMode   SessionClass `json:"delivery_mode"`
-	TurnState      string       `json:"turn_state"`
-	Status         string       `json:"status"`
-	UpdatedAt      time.Time    `json:"updated_at"`
+	SubagentCount       int          `json:"subagent_count,omitempty"`
+	BackgroundTaskCount int          `json:"background_task_count,omitempty"`
+	WorkspaceKey        string       `json:"workspace_key,omitempty"`
+	WorkspaceName       string       `json:"workspace_name,omitempty"`
+	WorktreeKey         string       `json:"worktree_key,omitempty"`
+	IsRoot              bool         `json:"is_root,omitempty"`
+	IsPlainFolder       bool         `json:"is_plain_folder,omitempty"`
+	SessionReplyID      string       `json:"session_reply_id"`
+	RemoteWakeable      bool         `json:"remote_wakeable"`
+	SessionLabel        string       `json:"session_label"`
+	DirName             string       `json:"dir_name"`
+	BranchName          string       `json:"branch_name"`
+	Harness             string       `json:"harness"`
+	Hosted              bool         `json:"hosted"`
+	BindingMode         BindingMode  `json:"binding_mode"`
+	DeliveryMode        SessionClass `json:"delivery_mode"`
+	TurnState           string       `json:"turn_state"`
+	Status              string       `json:"status"`
+	UpdatedAt           time.Time    `json:"updated_at"`
 }
 
 func FilterRemoteSessions(entries []SessionDirectoryEntry) []SessionDirectoryEntry {
@@ -132,14 +134,16 @@ type ReceiptEnvelope struct {
 }
 
 type TurnStatusEnvelope struct {
-	V              int    `json:"v"`
-	Type           string `json:"type"`
-	EventID        string `json:"event_id"`
-	ConvID         string `json:"conv_id"`
-	SessionReplyID string `json:"session_reply_id"`
-	Status         string `json:"status"`
-	TS             string `json:"ts"`
-	Seq            int64  `json:"seq,omitempty"`
+	SubagentCount       *int   `json:"subagent_count,omitempty"`
+	BackgroundTaskCount *int   `json:"background_task_count,omitempty"`
+	V                   int    `json:"v"`
+	Type                string `json:"type"`
+	EventID             string `json:"event_id"`
+	ConvID              string `json:"conv_id"`
+	SessionReplyID      string `json:"session_reply_id"`
+	Status              string `json:"status"`
+	TS                  string `json:"ts"`
+	Seq                 int64  `json:"seq,omitempty"`
 }
 
 type SystemNoticeEnvelope struct {

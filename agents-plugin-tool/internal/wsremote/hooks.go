@@ -112,6 +112,9 @@ func (s *Store) event(d Delivery, kind, status string) OutboxRow {
 	return OutboxRow{EventID: deliveryKey(InboundRequest{ClientID: d.Key, ConvID: kind, EventID: status}), ClientID: d.ClientID, ConvID: d.ConvID, Handle: d.Handle, Kind: kind, PayloadJSON: payload}
 }
 func (s *Store) deliveryReceipts(a admission, delivered OutboxRow) []OutboxRow {
+	if a.Delivery.ClientID == RoomClientID {
+		return nil
+	}
 	rows := []OutboxRow{delivered}
 	if a.Consumed {
 		rows = append(rows, s.event(a.Delivery, "receipt", "consumed_by_cli"))
@@ -148,7 +151,7 @@ func (s *Store) Claimed(sessionReplyID string, envelopes []wsmailbox.Envelope) e
 		updates[key] = a
 		// A fast claimant may run while Enqueue is still returning. Persist the
 		// claim then emit its receipt after delivered, in the admission commit.
-		if a.Status == "delivered" {
+		if a.Status == "delivered" && a.Delivery.ClientID != RoomClientID {
 			rows = append(rows, s.event(a.Delivery, "receipt", "consumed_by_cli"))
 		}
 	}
@@ -251,12 +254,18 @@ func (s *Store) SendReply(sessionReplyID, handle, content string) error {
 func (s *Store) SystemNotice(sessionReplyID, handle, content string) error {
 	return s.send(sessionReplyID, handle, content, "system_notice")
 }
-func (s *Store) send(sessionReplyID, handle, content, kind string) error {
+func (s *Store) send(sessionReplyID, handle, content, kind string) (sendErr error) {
 	s.mu.Lock()
 	var trip *MeshTrip
 	var onTrip func(MeshTrip)
+	var room bool
 	defer func() {
 		s.mu.Unlock()
+		if room {
+			if err := s.finishRoomSend(); sendErr == nil {
+				sendErr = err
+			}
+		}
 		if trip != nil && onTrip != nil {
 			onTrip(*trip)
 		}
@@ -281,6 +290,14 @@ func (s *Store) send(sessionReplyID, handle, content, kind string) error {
 	p, err := s.validatePeer(sessionReplyID, handle)
 	if err != nil {
 		return err
+	}
+	if state, ok := s.rooms.manifests[p.ConvID]; ok && state.Manifest.FanoutMode == RoomFanoutDaemon {
+		err := s.sendRoomLocked(p, content, kind)
+		room = err == nil && kind != "system_notice"
+		return err
+	}
+	if p.ClientID == RoomClientID {
+		return refusal(PeerUnavailable, "daemon-driven room is no longer active")
 	}
 	row, err := s.outbound(p, kind, "", content)
 	if err != nil {

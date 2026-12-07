@@ -62,6 +62,7 @@ var daemonCurlAccessExemptPolicy = map[string]bool{
 	FullStopPath:               false,
 	"/nudge":                   true,
 	companionChangedPath:       false,
+	LockWakePath:               false,
 	wscred.TokenRoutePath:      false,
 	credentialChangePath:       false,
 	EndpointChangePath:         false,
@@ -99,6 +100,9 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		}
 	}
 	switch {
+	case lower == "/api/dev/live-source/swap":
+		// A live source controls executable code on the dashboard origin.
+		return true
 	case lower == "/insights" || strings.HasPrefix(lower, "/insights/") ||
 		lower == "/api/insights" || strings.HasPrefix(lower, "/api/insights/"):
 		return true
@@ -146,6 +150,8 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 	case lower == strings.ToLower(credentialChangePath) || strings.HasPrefix(lower, strings.ToLower(credentialChangePath)+"/"):
 		return true
 	case lower == strings.ToLower(EndpointChangePath) || strings.HasPrefix(lower, strings.ToLower(EndpointChangePath)+"/"):
+		return true
+	case lower == strings.ToLower(LockWakePath) || strings.HasPrefix(lower, strings.ToLower(LockWakePath)+"/"):
 		return true
 	case lower == strings.ToLower(companionChangedPath) || strings.HasPrefix(lower, strings.ToLower(companionChangedPath)+"/"):
 		return true

@@ -1,0 +1,118 @@
+package wslockremote
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+
+	"github.com/kang-sw/devenv/internal/wslock"
+)
+
+// ErrFetchMissing is returned only for an explicit tar_pull missing reply.
+var ErrFetchMissing = errors.New("remote fetch path missing")
+
+// FetchPaths always uses the Go tar receiver, including when rsync is present.
+// It overwrites and adds at the same relative path, never deleting local extras.
+func FetchPaths(ctx context.Context, op Opener, localRoot string, paths []string) error {
+	status := FetchPathsStatus(ctx, op, localRoot, paths)
+	if status.Error != "" {
+		return errors.New(status.Error)
+	}
+	if len(status.Missing) > 0 {
+		return fmt.Errorf("%w: %v", ErrFetchMissing, status.Missing)
+	}
+	return nil
+}
+
+// FetchPathsStatus attempts every declared path and retains the payload's result
+// separately. Only explicit missing replies count as missing paths.
+func FetchPathsStatus(ctx context.Context, op Opener, localRoot string, paths []string) wslock.FetchStatus {
+	status := wslock.FetchStatus{State: wslock.FetchSkipped, Fetched: []string{}, Missing: []string{}}
+	if len(paths) == 0 {
+		return status
+	}
+	status.State = wslock.FetchOK
+	root, err := canonicalRoot(localRoot)
+	if err != nil {
+		status.State, status.Error = wslock.FetchFailed, err.Error()
+		return status
+	}
+	var failures []error
+	for _, name := range paths {
+		name, err := ValidateRelPath(name)
+		if err == nil {
+			err = fetchPath(ctx, op, root, name)
+		}
+		switch {
+		case errors.Is(err, ErrFetchMissing):
+			status.Missing = append(status.Missing, name)
+		case err != nil:
+			failures = append(failures, fmt.Errorf("fetch %q: %w", name, err))
+		default:
+			status.Fetched = append(status.Fetched, name)
+		}
+	}
+	if len(status.Missing) > 0 {
+		status.State = wslock.FetchPartial
+	}
+	if len(failures) > 0 {
+		status.State, status.Error = wslock.FetchFailed, errors.Join(failures...).Error()
+	}
+	return status
+}
+func fetchPath(ctx context.Context, op Opener, root, name string) (err error) {
+	if _, err := checkedPath(root, name, true); err != nil {
+		return err
+	}
+	ch, err := op.Open(ctx, "tar_pull", nil, name)
+	if err != nil {
+		return err
+	}
+	defer abortOnCancel(ctx, ch)()
+	defer func() {
+		if err != nil {
+			ch.Reset(err.Error())
+		}
+	}()
+	if err := ch.CloseWrite(); err != nil {
+		return err
+	}
+	if err := applyTar(ctx, root, ch, name, nil, nil); err != nil {
+		return err
+	}
+	_, err = io.Copy(io.Discard, ch)
+	return err
+}
+
+func serveTarPull(ctx context.Context, ch *Channel, root, name string) error {
+	p, i, err := safeInfo(root, name)
+	if err != nil {
+		return err
+	}
+	var entries []entry
+	if i.IsDir() {
+		entries, err = scanTree(ctx, p, nil, true)
+		if err != nil {
+			return err
+		}
+		for j := range entries {
+			entries[j].Path = path.Join(name, entries[j].Path)
+		}
+	} else if !i.Mode().IsRegular() {
+		return fmt.Errorf("fetch path %q must be a regular file or directory", name)
+	}
+	e, err := describe(root, name, i)
+	if err != nil {
+		return err
+	}
+	entries = append([]entry{e}, entries...)
+	// The subtree pre-scan above enforces the narrower fetch boundary; writer
+	// validation is repeated inline to catch source changes during streaming.
+	if err := writeTar(ctx, ch, root, entries, nil); err != nil {
+		return err
+	}
+	_, err = io.Copy(io.Discard, ch)
+	return err
+}

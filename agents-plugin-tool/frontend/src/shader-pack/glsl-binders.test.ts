@@ -188,10 +188,16 @@ test("null uniform locations are skipped by both binders, including production w
 
 test("sky sampler units always have correctly typed textures, reuse setup and rebuild after loss", () => {
   const s = recordingGl(), bind = createSkySamplerBinder(s.gl, program);
-  assert.equal(WS_SKY_UNITS.count, 7);
+  assert.equal(WS_SKY_UNITS.count, 11);
+  assert.equal(WS_SKY_UNITS.prevFirst, 7);
   const uploads = s.uploads();
   assert.equal(uploads, 3, "two fallback textures and one blue noise tile");
   bind(null);
+  for (const [i, name] of ["uCloudPrev0", "uCloudPrev1", "uCloudPrev3", "uCloudShadowPrev"].entries()) {
+    assert.deepEqual(s.values.get(name)!.args, [7 + i]);
+    assert.equal(s.bound.get(`${7 + i}:2`), s.bound.get("0:2"));
+  }
+  assert.deepEqual(s.values.get("uCloudFade")!.args, [1, 1, 1, 1]);
   for (let unit = 0; unit < 6; unit++) assert.ok(s.bound.get(unit + ":2"));
   assert.ok(s.bound.get("6:3"));
   assert.deepEqual(s.values.get("uWsNoise3D")!.args, [6]);
@@ -201,11 +207,16 @@ test("sky sampler units always have correctly typed textures, reuse setup and re
   const noise = s.gl.createTexture()!;
   const cloud = s.gl.createTexture()!;
   bind({
-    bindSamplers: (_, first) => {
-      for (let i = 0; i < 5; i++) { s.gl.activeTexture(s.gl.TEXTURE0 + first + i); s.gl.bindTexture(s.gl.TEXTURE_2D, cloud); }
+    bindSamplers: (_, first, prev) => {
+      assert.equal(prev, 7);
+      for (let i = 0; i < 4; i++) { s.gl.activeTexture(s.gl.TEXTURE0 + prev! + i); s.gl.bindTexture(s.gl.TEXTURE_2D, cloud); }
+      s.gl.uniform4f(s.gl.getUniformLocation(program, "uCloudFade"), .1, .2, .3, .4);
+      for (let i = 0; i < 5; i++) { s.gl.activeTexture(s.gl.TEXTURE0 + (first ?? 0) + i); s.gl.bindTexture(s.gl.TEXTURE_2D, cloud); }
     }, getNoiseTexture: () => noise,
   });
   assert.equal(s.bound.get("0:2"), cloud); assert.equal(s.bound.get("4:2"), cloud);
+  assert.equal(s.bound.get("10:2"), cloud);
+  assert.deepEqual(s.values.get("uCloudFade")!.args, [.1, .2, .3, .4]);
   assert.equal(s.bound.get("6:3"), noise); assert.deepEqual(s.values.get("uWsSkyEnabled")!.args, [1]);
   bind(null);
   assert.notEqual(s.bound.get("0:2"), cloud); assert.notEqual(s.bound.get("6:3"), noise);

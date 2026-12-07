@@ -1,8 +1,10 @@
 import { RemoteRequestError } from "./adapters.ts";
 import { accountEnglish } from "./ui-strings-account.ts";
+import { activityStrings } from "./ui-strings-activity.ts";
 import { approverEnglish } from "./ui-strings-approver.ts";
 import { meshEnglish } from "./ui-strings-mesh.ts";
 import { moveEnglish } from "./ui-strings-move.ts";
+import { roomStrings } from "./ui-strings-rooms.ts";
 import type { BootstrapErrorKind, ContactSession, ConversationRecord, HostRecord, MemberRef, MountOptions, SessionDirectoryEntry } from "./types.ts";
 
 const english: Record<string, string> = {
@@ -150,10 +152,163 @@ const connectionStrings: Record<string, string[]> = {
   "zh-hans": ["已连接", "正在重新连接", "连接已断开", "重新连接"],
   "zh-hant": ["已連線", "正在重新連線", "連線已中斷", "重新連線"],
 };
+const rejectionStrings: Record<string, string[]> = {
+  "ko": ["세션 미연결", "세션 종료됨", "지원되지 않는 세션", "잘못된 요청", "상대 연결 불가", "메시 일시정지", "메시 비활성화", "메시 반복 차단", "원격 연결 미설정", "알 수 없는 세션", "세션 사용 불가", "반복 차단"],
+  "en": ["session not bound", "session stopped", "session ineligible", "invalid request", "peer unavailable", "mesh paused", "mesh disabled", "mesh loop blocked", "not remote bound", "unknown session", "session unavailable", "loop blocked"],
+  "de": ["Sitzung nicht verbunden", "Sitzung beendet", "Sitzung nicht geeignet", "ungültige Anfrage", "Gegenstelle nicht verfügbar", "Mesh pausiert", "Mesh deaktiviert", "Mesh-Schleife blockiert", "keine Remote-Bindung", "unbekannte Sitzung", "Sitzung nicht verfügbar", "Schleife blockiert"],
+  "es": ["sesión sin vincular", "sesión detenida", "sesión no apta", "solicitud no válida", "destinatario no disponible", "malla en pausa", "malla desactivada", "bucle de malla bloqueado", "sin vínculo remoto", "sesión desconocida", "sesión no disponible", "bucle bloqueado"],
+  "fr": ["session non liée", "session arrêtée", "session non admissible", "requête invalide", "destinataire indisponible", "maillage en pause", "maillage désactivé", "boucle de maillage bloquée", "liaison distante absente", "session inconnue", "session indisponible", "boucle bloquée"],
+  "it": ["sessione non associata", "sessione arrestata", "sessione non idonea", "richiesta non valida", "destinatario non disponibile", "mesh in pausa", "mesh disattivata", "ciclo mesh bloccato", "associazione remota assente", "sessione sconosciuta", "sessione non disponibile", "ciclo bloccato"],
+  "ja": ["セッション未接続", "セッション停止", "対象外のセッション", "無効なリクエスト", "相手が利用不可", "メッシュ一時停止", "メッシュ無効", "メッシュループを遮断", "リモート接続未設定", "不明なセッション", "セッション利用不可", "ループを遮断"],
+  "pt-br": ["sessão não vinculada", "sessão parada", "sessão inelegível", "solicitação inválida", "destinatário indisponível", "malha pausada", "malha desativada", "ciclo de malha bloqueado", "sem vínculo remoto", "sessão desconhecida", "sessão indisponível", "ciclo bloqueado"],
+  "ru": ["сеанс не привязан", "сеанс остановлен", "сеанс не подходит", "недопустимый запрос", "получатель недоступен", "сеть приостановлена", "сеть отключена", "цикл сети заблокирован", "нет удалённой привязки", "неизвестный сеанс", "сеанс недоступен", "цикл заблокирован"],
+  "zh-hans": ["会话未绑定", "会话已停止", "会话不符合条件", "无效请求", "对端不可用", "网格已暂停", "网格已禁用", "网格循环已阻止", "未绑定远程连接", "未知会话", "会话不可用", "循环已阻止"],
+  "zh-hant": ["工作階段未綁定", "工作階段已停止", "工作階段不符合條件", "無效請求", "對端無法使用", "網格已暫停", "網格已停用", "網格循環已阻止", "未綁定遠端連線", "未知工作階段", "工作階段無法使用", "循環已阻止"],
+};
+const uxStrings: Record<string, string[]> = {
+  "ko": [
+    "PC 색상",
+    "사용자 지정 색상",
+    "자동 색상 복원",
+    "작업 중",
+    "Enter: 줄바꿈 · Ctrl/⌘+Enter: 전송",
+    "무제한 HOP",
+    "전달 중지",
+    "전달 재개",
+    "앱이 열려 있는 동안 자동 재시도"
+  ],
+  "en": [
+    "PC color",
+    "Custom color",
+    "Reset to auto color",
+    "Working",
+    "Enter: newline · Ctrl/⌘+Enter: send",
+    "Unlimited HOP",
+    "Stop forwarding",
+    "Resume forwarding",
+    "Automatically retry while the app is open"
+  ],
+  "de": [
+    "PC-Farbe",
+    "Eigene Farbe",
+    "Automatische Farbe",
+    "In Arbeit",
+    "Enter: neue Zeile · Ctrl/⌘+Enter: senden",
+    "Unbegrenzte HOPs",
+    "Weiterleitung stoppen",
+    "Weiterleitung fortsetzen",
+    "Automatisch erneut versuchen, solange die App geöffnet ist"
+  ],
+  "es": [
+    "Color del PC",
+    "Color personalizado",
+    "Restablecer color automático",
+    "Trabajando",
+    "Enter: nueva línea · Ctrl/⌘+Enter: enviar",
+    "HOP ilimitado",
+    "Detener reenvío",
+    "Reanudar reenvío",
+    "Reintentar automáticamente mientras la app esté abierta"
+  ],
+  "fr": [
+    "Couleur du PC",
+    "Couleur personnalisée",
+    "Couleur automatique",
+    "En cours",
+    "Entrée : nouvelle ligne · Ctrl/⌘+Entrée : envoyer",
+    "HOP illimités",
+    "Arrêter le transfert",
+    "Reprendre le transfert",
+    "Réessayer automatiquement tant que l’application est ouverte"
+  ],
+  "it": [
+    "Colore del PC",
+    "Colore personalizzato",
+    "Colore automatico",
+    "In elaborazione",
+    "Invio: nuova riga · Ctrl/⌘+Invio: invia",
+    "HOP illimitati",
+    "Interrompi inoltro",
+    "Riprendi inoltro",
+    "Riprova automaticamente mentre l’app è aperta"
+  ],
+  "ja": [
+    "PC の色",
+    "カスタムカラー",
+    "自動色に戻す",
+    "作業中",
+    "Enter: 改行 · Ctrl/⌘+Enter: 送信",
+    "無制限 HOP",
+    "転送を停止",
+    "転送を再開",
+    "アプリを開いている間は自動再試行"
+  ],
+  "pt-br": [
+    "Cor do PC",
+    "Cor personalizada",
+    "Restaurar cor automática",
+    "Trabalhando",
+    "Enter: nova linha · Ctrl/⌘+Enter: enviar",
+    "HOP ilimitado",
+    "Parar encaminhamento",
+    "Retomar encaminhamento",
+    "Tentar automaticamente enquanto o app estiver aberto"
+  ],
+  "ru": [
+    "Цвет ПК",
+    "Свой цвет",
+    "Автоматический цвет",
+    "В работе",
+    "Enter: новая строка · Ctrl/⌘+Enter: отправить",
+    "Неограниченные HOP",
+    "Остановить пересылку",
+    "Продолжить пересылку",
+    "Автоповтор, пока приложение открыто"
+  ],
+  "zh-hans": [
+    "PC 颜色",
+    "自定义颜色",
+    "恢复自动颜色",
+    "工作中",
+    "Enter：换行 · Ctrl/⌘+Enter：发送",
+    "无限 HOP",
+    "停止转发",
+    "恢复转发",
+    "应用打开时自动重试"
+  ],
+  "zh-hant": [
+    "PC 色彩",
+    "自訂色彩",
+    "恢復自動色彩",
+    "工作中",
+    "Enter：換行 · Ctrl/⌘+Enter：傳送",
+    "無限 HOP",
+    "停止轉送",
+    "恢復轉送",
+    "應用程式開啟時自動重試"
+  ]
+};
+// Validate each locale before converting the compact source tables to keyed lookup.
+function keyedStrings(table: Record<string, readonly string[]>): Record<string, Record<string, string>> {
+  const keys = table.ko!;
+  return Object.fromEntries(Object.entries(table).map(([locale, values]) => {
+    if (values.length !== keys.length || new Set(keys).size !== keys.length) throw new Error("Invalid remote translation table");
+    return [locale, Object.fromEntries(keys.map((key, index) => [key, values[index]!]))];
+  }));
+}
+const connectionLookup = keyedStrings(connectionStrings);
+const uxLookup = keyedStrings(uxStrings);
+const rejectionLookup = keyedStrings(rejectionStrings);
+const activityLookup = keyedStrings(activityStrings);
+const roomLookup = keyedStrings(roomStrings);
 export function translator(options: Pick<MountOptions, "locale" | "strings">): (key: string) => string {
   const locale = options.locale?.toLowerCase() ?? "ko";
-  const connection = connectionStrings[locale] ?? connectionStrings[locale.split("-")[0]!] ?? connectionStrings.en!;
-  return (key) => options.strings?.[key] ?? connection[connectionStrings.ko!.indexOf(key)] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? (english[key] ?? accountEnglish[key] ?? approverEnglish[key] ?? moveEnglish[key] ?? meshEnglish[key]) : undefined) ?? key;
+  const connection = connectionLookup[locale] ?? connectionLookup[locale.split("-")[0]!] ?? connectionLookup.en!;
+  const ux = uxLookup[locale] ?? uxLookup[locale.split("-")[0]!] ?? uxLookup.en!;
+  const rejection = rejectionLookup[locale] ?? rejectionLookup[locale.split("-")[0]!] ?? rejectionLookup.en!;
+  const activity = activityLookup[locale] ?? activityLookup[locale.split("-")[0]!] ?? activityLookup.en!;
+  const rooms = roomLookup[locale] ?? roomLookup[locale.split("-")[0]!] ?? roomLookup.en!;
+  return (key) => options.strings?.[key] ?? ux[key] ?? rejection[key] ?? connection[key] ?? activity[key] ?? rooms[key] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? (english[key] ?? accountEnglish[key] ?? approverEnglish[key] ?? moveEnglish[key] ?? meshEnglish[key]) : undefined) ?? key;
 }
 export type Translate = ReturnType<typeof translator>;
 export function formatRemoteError(cause: unknown, t: Translate): string {

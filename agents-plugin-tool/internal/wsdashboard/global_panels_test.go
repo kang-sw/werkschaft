@@ -28,6 +28,39 @@ type globalPanelsAPIResp struct {
 	Writable bool                 `json:"writable"`
 }
 
+func TestGlobalPanelsPreviewUpdateKeepsZoom(t *testing.T) {
+	f := startPageFixture(t)
+	post := func(body string) globalPanelsAPIResp {
+		t.Helper()
+		code, _, raw := postJSON(t, f.base+globalPanelsRoute, f.base, body)
+		if code != http.StatusOK {
+			t.Fatalf("POST = %d: %s", code, raw)
+		}
+		var resp globalPanelsAPIResp
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	panel := post(fmt.Sprintf(`{"action":"add","kind":"preview","data":{"root":%q,"path":"read.html"}}`, f.project)).Panel
+	updated := post(fmt.Sprintf(`{"action":"update","id":%q,"data":{"root":%q,"path":"read.html","zoom":1.25}}`, panel.ID, f.project)).Panel
+	var data map[string]any
+	if err := json.Unmarshal(updated.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if data["zoom"] != 1.25 || data["path"] != "read.html" {
+		t.Fatalf("preview update data = %s", updated.Data)
+	}
+	_, _, raw := webGet(t, f.base+globalPanelsRoute, nil)
+	var saved globalPanelsAPIResp
+	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.Panels) != 1 || !strings.Contains(string(saved.Panels[0].Data), `"zoom":1.25`) {
+		t.Fatalf("persisted preview = %s", raw)
+	}
+}
+
 func TestGlobalPanelsCRUDValidationAndTrustedWrite(t *testing.T) {
 	f := startPageFixture(t)
 	urlPath := f.base + globalPanelsRoute

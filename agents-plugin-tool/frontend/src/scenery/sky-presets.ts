@@ -27,6 +27,8 @@ export const SKY_STYLES: Readonly<Record<string, { id: string; label: string; we
 
 export const SKY_ARCHETYPES: Readonly<Record<string, { id: string; label: string }>> = Object.freeze({
   auto: { id: 'auto', label: '자동(시드)' },
+  close_overhang: { id: 'close_overhang', label: '근경 모루운' },
+  mid_sky_towers: { id: 'mid_sky_towers', label: '중상층 뭉게운' },
   mega_anvil: { id: 'mega_anvil', label: '거대 모루운' },
   cumulus_street: { id: 'cumulus_street', label: '중앙 구름길' },
   billowing_wall: { id: 'billowing_wall', label: '광폭 뭉게벽' },
@@ -37,6 +39,8 @@ export const SKY_ARCHETYPES: Readonly<Record<string, { id: string; label: string
 });
 
 export const CONCRETE_ARCHETYPES = Object.freeze([
+  'close_overhang',
+  'mid_sky_towers',
   'mega_anvil',
   'cumulus_street',
   'billowing_wall',
@@ -47,12 +51,12 @@ export const CONCRETE_ARCHETYPES = Object.freeze([
 ]);
 
 export const WEATHER_ARCHETYPE_POOLS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  clear: ['high_cirrus_scattered', 'alpine_lenticular', 'cumulus_street', 'flanking_drama'],
+  clear: ['mid_sky_towers', 'high_cirrus_scattered', 'alpine_lenticular', 'cumulus_street', 'flanking_drama'],
   partly_cloudy: CONCRETE_ARCHETYPES,
-  overcast: ['sky_sea_deck', 'billowing_wall', 'mega_anvil', 'cumulus_street'],
+  overcast: ['close_overhang', 'sky_sea_deck', 'billowing_wall', 'mega_anvil', 'cumulus_street'],
   fog: ['sky_sea_deck', 'high_cirrus_scattered', 'alpine_lenticular', 'billowing_wall'],
-  rain: ['billowing_wall', 'sky_sea_deck', 'mega_anvil', 'flanking_drama'],
-  thunderstorm: ['mega_anvil', 'billowing_wall', 'flanking_drama'],
+  rain: ['close_overhang', 'billowing_wall', 'sky_sea_deck', 'mega_anvil', 'flanking_drama'],
+  thunderstorm: ['close_overhang', 'mega_anvil', 'billowing_wall', 'flanking_drama'],
   snow: ['sky_sea_deck', 'billowing_wall', 'alpine_lenticular', 'cumulus_street'],
 });
 
@@ -113,7 +117,14 @@ export function archetypeTraits(resolvedArch: string, coverage: number, weather:
   let deckBoost = 0.0;
   let cirrusBoost = 1.0;
   let bankScale = 1.0;
-  if (resolvedArch === 'sky_sea_deck') {
+  if (resolvedArch === 'close_overhang') {
+    deckBoost = 0.10;
+    cirrusBoost = 1.12;
+    bankScale = 0.75;
+  } else if (resolvedArch === 'mid_sky_towers') {
+    cirrusBoost = 1.25;
+    bankScale = 0.55;
+  } else if (resolvedArch === 'sky_sea_deck') {
     deckBoost = 0.72;
     coalesce = clamp(coalesce + 0.24, 0, 1);
     bankScale = 1.25;
@@ -360,13 +371,13 @@ for (const [index, cfg] of Object.entries(PUFF_LAYERS)) {
 export const QUALITY = { lite: [52, 5, 1], balanced: [68, 7, 1], high: [86, 8, 1] };
 export const PREVIEW_QUALITY = [28, 3, 0];
 export const MORPH_MODES = ['slow', 'normal', 'off'];
-export const TILE_W = 128;
+export const TILE_W = 64;
 export const TILE_H = 64;
 export const SHADOW_UNIT = 4;
 export const BURST_TILES = 12;
-export const BURST_ORDER = [1, 2, 3, 0, SHADOW_UNIT];
+export const BURST_ORDER = [3, 1, 2, 0, SHADOW_UNIT];
 export const ROUND_ROBIN = [1, SHADOW_UNIT, 2, 0, 3];
-export const MORPH_FADE = { slow: 2.4, normal: 1.2, off: 1.2 };
+export const MORPH_FADE = { slow: 5.0, normal: 4.0, off: 4.0 } as const;
 export const BURST_FADE = 0.3;
 export const SWEEP_REF_M = 1000;
 export const RISE_SPEED = 5.0;

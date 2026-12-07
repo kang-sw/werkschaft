@@ -16,6 +16,9 @@ func returnShapeBoundStudioHandlers(t *testing.T, samples *returnShapeSamples) {
 	t.Cleanup(base.Close)
 	key := mintCompanionTestKey(t, base, root, CompanionRoleRigStudio)
 	host := &fakeStudioHost{
+		materializeFn: func(string, string, bool) (wsdashboard.CompanionStudioMaterializeResult, error) {
+			return populatedReturnShapeValue(wsdashboard.CompanionStudioMaterializeResult{}).(wsdashboard.CompanionStudioMaterializeResult), nil
+		},
 		inspectFn: func(string) (wsdashboard.CompanionStudioInspect, error) {
 			return populatedReturnShapeValue(wsdashboard.CompanionStudioInspect{}).(wsdashboard.CompanionStudioInspect), nil
 		},
@@ -32,6 +35,7 @@ func returnShapeBoundStudioHandlers(t *testing.T, samples *returnShapeSamples) {
 	}{
 		{"studio.std_list", map[string]any{}},
 		{"studio.unpack", map[string]any{"ref": "std:motion/nod", "target_key": "mine"}},
+		{"studio.materialize", map[string]any{"clip_key": "nod"}},
 		{"studio.inspect", map[string]any{}},
 		{"studio.preview", map[string]any{"action": "seek", "time_sec": 1.5}},
 		{"studio.capture", map[string]any{}},

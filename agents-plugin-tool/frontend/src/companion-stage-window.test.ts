@@ -456,7 +456,7 @@ const sampleFrame = (): Frame => ({
   projection: projection(240, 280, 240, 280, 0), time: 1, timeOfDay: 12, tp: palette(12),
 });
 
-test("cloud allocates only four cirrus targets; ground scenes allocate five layers and switches release them immediately", () => {
+test("cloud allocates only three cirrus targets; ground scenes allocate four active units (12 targets) and switches release them immediately", () => {
   const fake = stageGL(), sky = createStageSky(fake.gl);
   const weather = { weather: "snow", season: "winter", tod: "blue", seed: 817 } as const;
   const runtime = evaluateRuntimeBlend(new Date(2024, 0, 15, 22), 0, weather);
@@ -473,7 +473,7 @@ test("cloud allocates only four cirrus targets; ground scenes allocate five laye
     const e = sky.update(1)!;
     assert.equal(e.profileId, "rail-compact");
     assert.deepEqual(e.enabledLayers, preset === "cloud" ? ["cirrus"] : ["cirrus", "hero", "bank", "near", "shadow"]);
-    assert.equal(fake.live.get("Framebuffer")?.size, preset === "cloud" ? 4 : 16);
+    assert.equal(fake.live.get("Framebuffer")?.size, preset === "cloud" ? 3 : 12);
     assert.equal(sky.getPrecipCount(), 900);
     assert.equal(e.seed, 817);
     assert.equal(e.precipType, 2);

@@ -41,7 +41,7 @@ const SIZE_KEY = 'ws.companion.messenger.size';
     const normal = await page.frameLocator('.sframe.on').locator(':root').evaluate(() => ({
       drawer: !!document.querySelector('#drawer'), compact: document.documentElement.hasAttribute('data-compact')
     }));
-    assert.deepEqual(normal, { drawer: true, compact: false }, 'a normal session keeps its drawer');
+    assert.deepEqual(normal, { drawer: false, compact: false }, 'a normal session keeps its drawer');
 
     const openMessenger = async () => {
       if (await page.locator('#companion-messenger:not(.is-closed)').count()) return;

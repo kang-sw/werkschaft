@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -45,7 +46,7 @@ func TestRailWorktreeFoldBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	base, root := worktreeRepo(t)
 	linkedAlpha := filepath.Join(base, "feat-alpha")
@@ -190,16 +191,16 @@ func TestRailWorktreeFoldBrowser(t *testing.T) {
 
 	baseURL := endpointURL(d.Endpoint(), "")
 	cfg, _ := json.Marshal(map[string]string{
-		"base":        baseURL,
-		"ctrl":        ctrl.URL,
-		"captures":    captures,
-		"rootPath":    root,
-		"alphaPath":   linkedAlpha,
-		"workPath":    linkedWork,
-		"emptyPath":   linkedEmpty,
-		"rootSess":    "rootsess",
-		"attnSess":    "attnsess",
-		"workSess":    "worksess",
+		"base":      baseURL,
+		"ctrl":      ctrl.URL,
+		"captures":  captures,
+		"rootPath":  root,
+		"alphaPath": linkedAlpha,
+		"workPath":  linkedWork,
+		"emptyPath": linkedEmpty,
+		"rootSess":  "rootsess",
+		"attnSess":  "attnsess",
+		"workSess":  "worksess",
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

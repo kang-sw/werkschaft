@@ -1,0 +1,373 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// Fake SSH accepts the real SSH argv, counts connections and relays to the real
+// worker through private pipes. Killing this process closes the worker's input
+// rather than leaving the worker holding the controller's original SSH pipe.
+func init() {
+	if v := os.Getenv("LOCK_BOOTSTRAP_RELEASE"); v != "" {
+		version = v
+	}
+	if os.Getenv("LOCK_BOOTSTRAP_HOME") != "" && len(os.Args) > 1 && os.Args[1] == "-O" {
+		a := os.Args
+		src, dst := a[len(a)-2], a[len(a)-1]
+		_, dst, _ = strings.Cut(dst, ":")
+		dst = strings.ReplaceAll(dst, "~/", os.Getenv("LOCK_BOOTSTRAP_HOME")+"/")
+		b, e := os.ReadFile(src)
+		if e == nil {
+			e = os.WriteFile(dst, b, 0600)
+		}
+		if e != nil {
+			os.Exit(91)
+		}
+		os.Exit(0)
+	}
+
+	if os.Getenv("LOCK_CONTROLLER_FAKE_SSH") != "1" || len(os.Args) < 2 || os.Args[1] != "-T" {
+		return
+	}
+	argv := os.Args[1:]
+	for len(argv) > 0 && argv[0] != "--" {
+		argv = argv[1:]
+	}
+	if len(argv) < 3 {
+		os.Exit(80)
+	}
+	argv = argv[2:] // --, host
+	f, err := os.OpenFile(os.Getenv("LOCK_CONTROLLER_COUNTER"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		os.Exit(81)
+	}
+	_, _ = fmt.Fprintln(f, os.Getpid())
+	_ = f.Close()
+	if home := os.Getenv("LOCK_BOOTSTRAP_HOME"); home != "" {
+		if len(argv) == 1 {
+			command := strings.ReplaceAll(argv[0], "~/", home+"/")
+			if strings.HasPrefix(command, "echo %OS%") {
+				fmt.Fprintln(os.Stdout, runtime.GOOS+" "+runtime.GOARCH)
+				os.Exit(0)
+			}
+			if os.Getenv("LOCK_BOOTSTRAP_BAD_HASH") == "1" && strings.HasPrefix(command, "sha256sum") {
+				fmt.Fprintln(os.Stdout, strings.Repeat("0", 64)+"  binary")
+				os.Exit(0)
+			}
+			c := exec.Command("sh", "-c", command)
+			c.Stdout = os.Stdout
+			c.Stderr = os.Stderr
+			if c.Run() != nil {
+				os.Exit(92)
+			}
+			os.Exit(0)
+		}
+		argv[0] = strings.ReplaceAll(argv[0], "~/", home+"/")
+	}
+
+	if os.Getenv("LOCK_CONTROLLER_FREEZE") == "1" {
+		fmt.Fprintln(os.Stderr, "FROZEN")
+		// Parent-driven stdin closure terminates this deterministic frozen peer.
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	}
+	if mode := os.Getenv("LOCK_CONTROLLER_PROTOCOL"); mode != "" {
+		nonce, err := wslockremote.ParseNonce(argv[3])
+		if err != nil {
+			os.Exit(86)
+		}
+		c := wslockremote.NewConn(os.Stdin, os.Stdout, nonce, wslockremote.ConnOptions{})
+		_ = c.Start(context.Background())
+		hello := wslockremote.Control{Type: wslockremote.ControlHello, Version: 1}
+		if mode == "fetch-failure" {
+			hello.Features = []string{"deadline", "fetch_always"}
+		}
+		if mode == "mismatch" {
+			hello.Version = 2
+		}
+		_ = c.SendControl(hello)
+		if mode != "mismatch" {
+			start, ok := <-c.Controls()
+			if ok {
+				if path := os.Getenv("LOCK_CONTROLLER_START"); path != "" {
+					body, _ := json.Marshal(start)
+					_ = os.WriteFile(path, body, 0600)
+				}
+				if mode == "fetch-failure" {
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
+					<-c.Controls()
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
+					_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "fetching", Code: 23, Outcome: "fail"})
+					for req := range c.Controls() {
+						if req.Type == wslockremote.ControlOpen {
+							c.Channel(req.Channel).Reset("fixture fetch transport failure")
+						}
+						if req.Type == wslockremote.ControlFinish {
+							_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: 23, Outcome: "fail"})
+							break
+						}
+					}
+					_ = c.Close()
+					os.Exit(0)
+				}
+				_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlError, Code: mode, Text: "fixture diagnostic"})
+			}
+		}
+		_ = c.Close()
+		os.Exit(1)
+	}
+	command := exec.Command(argv[0], append(argv[1:], "--lock-root", os.Getenv("LOCK_CONTROLLER_ROOT"), "--profile-file", os.Getenv("LOCK_CONTROLLER_PROFILE"))...)
+	input, err := command.StdinPipe()
+	if err != nil {
+		os.Exit(82)
+	}
+	output, err := command.StdoutPipe()
+	if err != nil {
+		os.Exit(83)
+	}
+	command.Stderr = os.Stderr
+	fmt.Fprintln(os.Stdout, "login banner before nonce frames")
+	fmt.Fprintln(os.Stderr, "ssh warning before frames")
+	if err = command.Start(); err != nil {
+		os.Exit(84)
+	}
+	go func() { _, _ = io.Copy(input, os.Stdin); _ = input.Close() }()
+	_, _ = io.Copy(os.Stdout, output)
+	err = command.Wait()
+	if err != nil {
+		os.Exit(85)
+	}
+	os.Exit(0)
+}
+
+type controllerCapture struct {
+	mu      sync.Mutex
+	data    bytes.Buffer
+	lines   chan string
+	pending string
+}
+
+func newControllerCapture() *controllerCapture {
+	return &controllerCapture{lines: make(chan string, 128)}
+}
+func (w *controllerCapture) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, _ := w.data.Write(p)
+	w.pending += string(p)
+	for {
+		line, rest, ok := strings.Cut(w.pending, "\n")
+		if !ok {
+			break
+		}
+		w.pending = rest
+		select {
+		case w.lines <- line:
+		default:
+		}
+	}
+	return n, nil
+}
+func (w *controllerCapture) String() string { w.mu.Lock(); defer w.mu.Unlock(); return w.data.String() }
+func (w *controllerCapture) line(t *testing.T, prefix string) string {
+	t.Helper()
+	for {
+		line := spikeResult(t, prefix, w.lines)
+		if strings.HasPrefix(line, prefix) {
+			return line
+		}
+	}
+}
+
+type controllerFixture struct {
+	self, root, remote, work, profile, counter string
+	opts                                       lockControllerOptions
+}
+
+func newControllerFixture(t *testing.T) *controllerFixture {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &controllerFixture{self: self, root: t.TempDir(), remote: t.TempDir(), work: t.TempDir(), profile: filepath.Join(t.TempDir(), "lanes.json"), counter: filepath.Join(t.TempDir(), "connections")}
+	// The target-host profile alone owns its notice.
+	if err = os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":2}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config := t.TempDir()
+	t.Setenv(wsconfig.EnvConfigHome, config)
+	f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: self}})
+	f.opts = lockControllerOptions{Lane: "heavy", Domain: uuid.NewString(), Remote: lockRemoteOptions{Profile: "build", Project: "My.Project", Worktree: f.work, SSHProgram: self},
+		Executable: self, Stdin: strings.NewReader("hello stdin"), Payload: []string{self, "remote-fixture", "normal", "0"},
+		Env: append(os.Environ(), "LOCK_CONTROLLER_FAKE_SSH=1", "LOCK_CONTROLLER_ROOT="+f.root, "LOCK_CONTROLLER_PROFILE="+f.profile, "LOCK_CONTROLLER_COUNTER="+f.counter)}
+	return f
+}
+func (f *controllerFixture) storeProfiles(t *testing.T, profiles map[string]wslockremote.Profile) {
+	t.Helper()
+	raw, err := json.Marshal(profiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]any{"schema_version": 1, "overrides": map[string]string{wslockremote.ProfilesConfigKey: string(raw)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, err := wsconfig.GlobalPath(wsconfig.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type controllerAttempt struct {
+	done        chan struct{}
+	opts        lockControllerOptions
+	out, stderr *controllerCapture
+	result      chan int
+	stop        chan os.Signal
+	cancel      context.CancelFunc
+	ssh         chan *exec.Cmd
+}
+
+func (f *controllerFixture) start(t *testing.T, opts lockControllerOptions, deps lockRemoteControllerDeps) *controllerAttempt {
+	t.Helper()
+	a := &controllerAttempt{done: make(chan struct{}), opts: opts, out: newControllerCapture(), stderr: newControllerCapture(), result: make(chan int, 1), stop: make(chan os.Signal, 1), ssh: make(chan *exec.Cmd, 8)}
+	opts.Stdout, opts.Stderr = a.out, a.stderr
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
+	a.cancel = cancel
+	deps.Started = func(cmd *exec.Cmd) { a.ssh <- cmd }
+	go func() { a.result <- runLockRemoteControllerWith(ctx, opts, a.stop, deps); close(a.done) }()
+	t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "controller joined", a.done) })
+	return a
+}
+func (a *controllerAttempt) wait(t *testing.T, want int) {
+	t.Helper()
+	got := spikeResult(t, "controller completion", a.result)
+	if got != want {
+		t.Fatalf("exit=%d want=%d stdout=%s stderr=%s", got, want, a.out.String(), a.stderr.String())
+	}
+}
+func (f *controllerFixture) connections(t *testing.T, want int) {
+	t.Helper()
+	raw, err := os.ReadFile(f.counter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(strings.Fields(string(raw))) != want {
+		t.Fatalf("ssh invocations=%s want=%d", raw, want)
+	}
+}
+func controllerPut(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestLockRemoteControllerSyncRunFetch(t *testing.T) {
+	for _, transport := range []string{"tar", "rsync"} {
+		t.Run(transport, func(t *testing.T) {
+			if transport == "rsync" && wslockremote.LookRsync() == "" {
+				t.Skip("rsync unavailable")
+			}
+			f := newControllerFixture(t)
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: []string{"local-extra"}}})
+			controllerPut(t, filepath.Join(f.work, "tree", "source"), "source contents")
+			controllerPut(t, filepath.Join(f.work, "tree", "local-extra"), "keep me")
+			opts := f.opts
+			opts.Remote.Sync = []string{"tree"}
+			opts.Remote.Fetch = []string{"tree"}
+			opts.Cwd = "tree"
+			for _, code := range []int{0, 23} {
+				opts.Domain = uuid.NewString()
+				opts.Stdin = strings.NewReader("hello stdin")
+				opts.Payload = []string{f.self, "remote-fixture", "normal", strconv.Itoa(code)}
+				deps := lockRemoteControllerDeps{}
+				if transport == "tar" {
+					deps.LookRsync = func() string { return "" }
+				}
+				a := f.start(t, opts, deps)
+				a.wait(t, code)
+				if !strings.Contains(a.out.String(), "INPUT:hello stdin") || !strings.Contains(a.stderr.String(), "remote stderr") ||
+					!strings.Contains(a.stderr.String(), "ssh warning before frames") || !strings.Contains(a.stderr.String(), "ws-mcp lock: notice:") {
+					t.Fatalf("stdout=%s stderr=%s", a.out.String(), a.stderr.String())
+				}
+				var info map[string]string
+				scanner := bufio.NewScanner(strings.NewReader(a.out.String()))
+				if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &info) != nil {
+					t.Fatalf("output=%s", a.out.String())
+				}
+				work := filepath.Join(f.remote, "Projects", "my-project", wslockremote.WorktreeKey(f.work)+"__heavy")
+				if info["WS_SYS_LOCK_WORK_DIR"] != work || info["cwd"] != filepath.Join(work, "tree") {
+					t.Fatalf("layout=%+v", info)
+				}
+				for name, want := range map[string]string{"result": "artifact", "local-extra": "keep me", "source": "source contents"} {
+					raw, err := os.ReadFile(filepath.Join(f.work, "tree", name))
+					if err != nil || string(raw) != want {
+						t.Fatalf("fetch %s=%q: %v", name, raw, err)
+					}
+				}
+				remoteEmpty(t, f.root, "heavy", opts.Domain)
+			}
+			f.connections(t, 2)
+		})
+	}
+}
+
+func TestLockRemoteControllerRejectsBeforeSSH(t *testing.T) {
+	for _, mode := range []string{"unknown", "missing-bin", "invalid-profile", "empty-project", "cwd", "sync", "fetch", "missing-sync", "shell"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newControllerFixture(t)
+			opts := f.opts
+			switch mode {
+			case "unknown":
+				opts.Remote.Profile = "missing"
+			case "missing-bin":
+				f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote}})
+			case "invalid-profile":
+				f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "-unsafe", RemoteRoot: f.remote, RemoteBinPath: f.self}})
+			case "empty-project":
+				opts.Remote.Project = "..."
+			case "cwd":
+				opts.Cwd = "../escape"
+			case "sync":
+				opts.Remote.Sync = []string{"tree/../escape"}
+			case "fetch":
+				opts.Remote.Fetch = []string{"/absolute"}
+			case "missing-sync":
+				opts.Remote.Sync = []string{"absent"}
+			case "shell":
+				opts.Remote.Shell = true
+			}
+			a := f.start(t, opts, lockRemoteControllerDeps{})
+			a.wait(t, 2)
+			if _, err := os.Stat(f.counter); !os.IsNotExist(err) {
+				t.Fatalf("SSH invoked: %v", err)
+			}
+		})
+	}
+}

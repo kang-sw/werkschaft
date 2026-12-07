@@ -1,0 +1,169 @@
+package mcp
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"strings"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+// lockedLaunchSpec validates the additive tool's envelope. Payload preparation
+// still follows callHostedExec's ordinary argv/shell and read-only paths.
+func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
+	_, timeoutSet := args["timeout_sec"]
+	timeoutSec, err := exactIntegerArgument(args, "timeout_sec", 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := wslock.ValidateTimeoutSec(int64(timeoutSec)); err != nil {
+		return nil, err
+	}
+	cmdRaw, hasCmd := args["cmd"]
+	cmd, _ := cmdRaw.(string)
+	exeRaw, hasExe := args["exe"]
+	exe, _ := exeRaw.(string)
+	if hasCmd == hasExe {
+		return nil, errors.New("exec.locked: exactly one of cmd or exe is required")
+	}
+	if hasCmd && strings.TrimSpace(cmd) == "" || hasExe && strings.TrimSpace(exe) == "" {
+		return nil, errors.New("exec.locked: cmd or exe must not be empty")
+	}
+	if _, present := args["args"]; present && !hasExe {
+		return nil, errors.New("exec.locked: args requires exe")
+	}
+	profile, _ := args["profile"].(string)
+	if profile != "" {
+		if err := wslockremote.ValidateProfileName(profile); err != nil {
+			return nil, err
+		}
+		raw, _ := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
+		if raw == "" {
+			raw = "{}"
+		}
+		profiles, err := wslockremote.ParseProfiles(raw)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := profiles[profile]; !ok {
+			return nil, fmt.Errorf("exec.locked: unknown remote profile %q", profile)
+		}
+	}
+	paths := map[string][]string{}
+	for _, field := range []string{"sync_dirs", "fetch_paths"} {
+		if value, present := args[field]; present {
+			if profile == "" {
+				return nil, fmt.Errorf("exec.locked: %s requires a remote profile", field)
+			}
+			var entries []string
+			switch v := value.(type) {
+			case []string:
+				entries = append([]string(nil), v...)
+			case []any:
+				for _, item := range v {
+					str, ok := item.(string)
+					if !ok {
+						return nil, fmt.Errorf("%s must be a string array", field)
+					}
+					entries = append(entries, str)
+				}
+			default:
+				return nil, fmt.Errorf("%s must be a string array", field)
+			}
+			for i, path := range entries {
+				var err error
+				entries[i], err = wslockremote.ValidateRelPath(path)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", field, err)
+				}
+			}
+			paths[field] = entries
+		}
+	}
+	lane, _ := args["lane"].(string)
+	lane, err = wslock.NormalizeLane(lane)
+	if err != nil {
+		return nil, fmt.Errorf("exec.locked: invalid lane: %w", err)
+	}
+	eta, _ := args["eta"].(string)
+	if _, present := args["eta"]; present {
+		if _, err := time.ParseDuration(eta); err != nil {
+			return nil, fmt.Errorf("exec.locked: invalid eta: %w", err)
+		}
+	}
+	return &execjob.LockSpec{Lane: lane, ETA: eta, TimeoutSec: timeoutSec, TimeoutSet: timeoutSet, Profile: profile, Sync: paths["sync_dirs"], Fetch: paths["fetch_paths"]}, nil
+}
+
+// formatHostedLock adds nothing for unlocked jobs, preserving their replies.
+func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
+	if v.LockDomain == "" {
+		return
+	}
+	fmt.Fprintf(b, "lock_state: %s\n", v.LockState)
+	if v.LockState == "queued" {
+		fmt.Fprintf(b, "queue_position: %d\n", v.QueuePosition)
+	}
+	fmt.Fprintf(b, "lane: %s\n", v.LockLane)
+	if v.LockProfile != "" {
+		fmt.Fprintf(b, "profile: %s\n", v.LockProfile)
+	}
+	if v.LockETA != "" {
+		fmt.Fprintf(b, "eta: %s\n", v.LockETA)
+	}
+	if v.LockTimeoutSec > 0 {
+		fmt.Fprintf(b, "timeout_sec: %d\n", v.LockTimeoutSec)
+	}
+	if v.EndedAt > 0 {
+		if v.LockOutcome != "" {
+			fmt.Fprintf(b, "lock_outcome: %s\n", v.LockOutcome)
+		}
+		if v.FetchStatus != nil {
+			raw, _ := json.Marshal(v.FetchStatus)
+			fmt.Fprintf(b, "fetch_status: %s\n", raw)
+		}
+	}
+	if v.LockNotice != "" {
+		fmt.Fprintf(b, "lock_notice: %s\n", v.LockNotice)
+	}
+}
+
+// remoteLockedLaunch keeps target-native payloads opaque on the controller.
+func (s *Server) remoteLockedLaunch(owner, name, root, cwdArg string, args map[string]any, overlay map[string]string, spec *execjob.LockSpec, readOnly bool, reach execjob.Reach) (execjob.HostedLaunch, error) {
+	cwd, err := execjob.ResolveWorkingDir(root, cwdArg)
+	if err != nil {
+		return execjob.HostedLaunch{}, err
+	}
+	_, project, _, err := wsstate.NewManager(wsstate.Options{Env: s.environ()}).Resolve(root)
+	if err != nil {
+		return execjob.HostedLaunch{}, err
+	}
+	spec.Project = project.RepoBasename
+	if len(overlay) > 0 {
+		spec.Env = maps.Clone(overlay)
+	} else {
+		spec.Env = nil
+	}
+	req := execjob.HostedLaunch{Owner: owner, Tool: name, Root: root, Cwd: cwd, Environ: execjob.OverlayEnv(s.environ(), overlay), Env: overlay, Lock: spec}
+	if exe, ok := args["exe"].(string); ok {
+		req.Argv = append([]string{exe}, stringList(args["args"])...)
+		req.Display = displayArgv(req.Argv)
+	} else {
+		line, _ := args["cmd"].(string)
+		spec.Shell = true
+		req.Argv = []string{line}
+		req.Command, req.Display = line, line
+	}
+	if readOnly {
+		if err := execjob.CheckRemoteReadOnly(&req, reach); err != nil {
+			return req, err
+		}
+	}
+	return req, nil
+}

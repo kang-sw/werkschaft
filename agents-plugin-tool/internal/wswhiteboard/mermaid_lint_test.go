@@ -63,6 +63,27 @@ func TestMermaidWarningsFixtures(t *testing.T) {
 	}
 }
 
+func TestMermaidWarningsDoubleCircle(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{"flowchart TD\nA(((done)))", ""},
+		{"flowchart TD\nA(((\"f(x)\")))", ""},
+		{"flowchart TD\nA(((a (b))))", "line 2"},
+		// The vendored parser throws an internal error instead of a parse
+		// rejection for this combination, so the masking case stays here and
+		// out of the parser-oracle fixtures.
+		{"flowchart TD\nA(((done)))\nB -> C", "line 3"},
+	} {
+		warnings := MermaidWarnings("<ws:view><v:mermaid>" + tc.source + "</v:mermaid></ws:view>")
+		if tc.want == "" {
+			if len(warnings) != 0 {
+				t.Errorf("%q: %v", tc.source, warnings)
+			}
+		} else if len(warnings) != 1 || !strings.Contains(warnings[0], tc.want) {
+			t.Errorf("%q: want %q, got %v", tc.source, tc.want, warnings)
+		}
+	}
+}
+
 func TestMermaidWarningsAnnotationsAndPrecedence(t *testing.T) {
 	for _, tc := range []struct{ source, want string }{
 		{"flowchart TD\nA[ok]\n<v:node id=\"A\">f(x)</v:node><v:edge>text [</v:edge><v:scene/>", ""},

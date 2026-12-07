@@ -47,7 +47,7 @@ func TestInsightsModuleDevRoot(t *testing.T) {
 // only and framing same-origin reports only; a LAN viewer and a write method
 // get nothing.
 func TestInsightsPageRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := startPageFixture(t)
 	get := func(target string, mutate func(*http.Request)) *http.Response {
 		r := authRequest(http.MethodGet, target, "")
@@ -125,7 +125,7 @@ func TestInsightsPageRoute(t *testing.T) {
 }
 
 func TestInsightsModuleAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := insightsPageAsset()
 	if name == "" {
 		t.Skip("frontend build has not run")
@@ -160,7 +160,7 @@ func TestInsightsModuleAssetRoute(t *testing.T) {
 // a framed page request makes exactly the file operations an equally
 // authenticated request answering 404 makes (the cookie guard's own).
 func TestInsightsPageTouchesNoFiles(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := startPageFixture(t)
 	serve := func(target string) int {
 		r := authRequest(http.MethodGet, target, "")
@@ -207,7 +207,7 @@ html { --html: 1; }
 // token blocks, in both themes' sources, so the standalone frame never renders
 // an unset colour.
 func TestInsightsShellCarriesTheTokensItUses(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	shell, err := insightsShell()
 	if err != nil {
 		t.Fatal(err)

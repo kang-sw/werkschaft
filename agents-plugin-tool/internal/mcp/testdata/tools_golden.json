@@ -775,6 +775,97 @@
     "name": "exec.run"
   },
   {
+    "description": "Run cmd XOR exe in a lock lane; expiry exits 124 with lock_outcome: \"timeout\".",
+    "inputSchema": {
+      "properties": {
+        "args": {
+          "description": "Literal argv.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "async": {
+          "description": "Return immediately.",
+          "type": "boolean"
+        },
+        "cmd": {
+          "description": "Shell line.",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Working directory.",
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Environment overlay.",
+          "type": "object"
+        },
+        "eta": {
+          "description": "Duration display hint.",
+          "type": "string"
+        },
+        "exe": {
+          "description": "Program without a shell.",
+          "type": "string"
+        },
+        "fetch_paths": {
+          "description": "Profile only: root-relative artifact paths.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lane": {
+          "description": "Lane; default \"default\".",
+          "type": "string"
+        },
+        "max_bytes": {
+          "description": "Output byte limit.",
+          "type": "number"
+        },
+        "profile": {
+          "description": "Global SSH profile; omit for local.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "stdin": {
+          "description": "Text stdin.",
+          "type": "string"
+        },
+        "stdin_open": {
+          "description": "Keep stdin open.",
+          "type": "boolean"
+        },
+        "sync_dirs": {
+          "description": "Profile only: root-relative sync directories.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "timeout_sec": {
+          "description": "Payload seconds, integer 0..604800; 0 disables.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "exec.locked"
+  },
+  {
     "description": "Stop a running exec job and its whole process group, keeping its output.",
     "inputSchema": {
       "properties": {
@@ -1439,7 +1530,28 @@
     "name": "studio.unpack"
   },
   {
-    "description": "Snapshot this pack and the live Rig Studio state: local clips-v2 keys, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.",
+    "description": "Copy an inherited clip (clip_key) or state-machine.js (state_machine: true) from the base pack into this pack so local edits do not affect the base pack; no-op when already local. Refuses specifying both or neither.",
+    "inputSchema": {
+      "properties": {
+        "clip_key": {
+          "description": "Inherited clip key from studio.inspect inherited_clips_v2 to materialize locally (mutually exclusive with state_machine).",
+          "type": "string"
+        },
+        "format": {
+          "description": "\"json\" for structured output.",
+          "type": "string"
+        },
+        "state_machine": {
+          "description": "Copy inherited state-machine.js into this pack when true (mutually exclusive with clip_key).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "studio.materialize"
+  },
+  {
+    "description": "Snapshot this pack and the live Rig Studio state: local clips-v2 keys, inherited_clips_v2 from the base pack, state_machine_source, catalog actions, current selection, playhead and playback, preview validation errors, and VRM bones and expressions. Read-only.",
     "inputSchema": {
       "properties": {
         "format": {

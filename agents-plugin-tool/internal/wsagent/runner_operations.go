@@ -565,6 +565,14 @@ func (r *Runner) CloseConversation(id string) (State, error) {
 // closeConversation returns the deepest-first order on success, or a nil
 // order if the cascade fails.
 func (r *Runner) closeConversation(id string) (State, []string, error) {
+	unfenceMini, err := r.closeOwnedMiniForClose(id)
+	if err != nil {
+		return State{}, nil, err
+	}
+	defer unfenceMini()
+	if r.opts.beforeOwnerCloseCascade != nil {
+		r.opts.beforeOwnerCloseCascade(id)
+	}
 	// The jobs a predecessor left are known only once bound: a close
 	// before that would close over jobs it cannot stop. The wait holds no
 	// lock.

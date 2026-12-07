@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -30,7 +31,7 @@ func TestBoardPanelFullscreenIdentityBrowser(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	if data, err := generatedAsset("ws-overlay-broker-classic.mjs"); err != nil || len(data) == 0 {
 		t.Fatal("build frontend modules before running broker identity acceptance")
 	}

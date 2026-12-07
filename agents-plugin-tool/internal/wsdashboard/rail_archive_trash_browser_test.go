@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -146,7 +147,7 @@ func TestRailArchiveTrashBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	dir, root := t.TempDir(), t.TempDir()
 	project := filepath.Join(root, "devenv")

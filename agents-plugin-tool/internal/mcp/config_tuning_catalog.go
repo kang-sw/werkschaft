@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 	"io/fs"
 	"strconv"
 	"strings"
@@ -179,6 +180,16 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		},
 		ValueFields: bootstrapEntry.ValueFields,
 		Current:     currentWorkflowPreference(resolver, sessionKey, wsconfig.ItemBootstrapAlarm),
+	})
+
+	remoteEntry := registryEntryByKey(wslockremote.ProfilesConfigKey)
+	appendKnob(remoteEntry, tuningKnob{
+		ID: remoteEntry.Key, Kind: "workflow_preference",
+		Description: "Machine-local SSH offload profiles as a JSON object, including optional default_timeout_sec (0..604800; 0 means none; invocation timeout wins). Global-only; hostnames and paths stay outside repository config.",
+		Writer:      tuningWriter{Tool: remoteEntry.WriterTool, FixedArguments: map[string]string{"key": remoteEntry.Key}},
+		Reset:       &tuningWriter{Tool: remoteEntry.ResetTool, FixedArguments: map[string]string{"key": remoteEntry.Key, "reset": "true"}},
+		ValueFields: remoteEntry.ValueFields,
+		Current:     currentWorkflowPreference(resolver, sessionKey, remoteEntry.Key),
 	})
 
 	gitRootsEntry := registryEntryByKey(wsconfig.ItemAgentGitSearchRoots)

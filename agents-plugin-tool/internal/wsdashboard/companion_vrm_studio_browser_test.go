@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -46,7 +47,7 @@ func startCompanionVrmBrowserFixture(t *testing.T, prefix string, configure ...f
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", cfgHome)
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	cfg := CompanionConfig{
 		Enabled:              false,

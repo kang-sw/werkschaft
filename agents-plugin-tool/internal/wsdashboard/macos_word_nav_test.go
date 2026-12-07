@@ -65,9 +65,8 @@ func TestMacWordNavGeneratedAssetDevRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generatedAssetFrom(root, macWordNavModule); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing dev module must not fall back to embed: %v", err)
-	}
+	_, missingErr := generatedAssetFrom(root, macWordNavModule)
+	assertMissingGeneratedModule(t, macWordNavModule, missingErr)
 	const body = "window.WsMacWordNav = {};"
 	if err := os.WriteFile(filepath.Join(gen, macWordNavModule), []byte(body), 0644); err != nil {
 		t.Fatal(err)
@@ -94,8 +93,8 @@ func TestReadWithWordNavMissingBuildFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetDevAssets(root)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
 
 	wrapped := errors.New("wrapped reader failure")
 	var seen []string
@@ -104,9 +103,7 @@ func TestReadWithWordNavMissingBuildFallback(t *testing.T) {
 		return []byte("other:" + name), wrapped
 	})
 	got, err := read(macWordNavModule)
-	if err != nil || got != nil {
-		t.Fatalf("missing build = %q, %v; want an empty script and no error", got, err)
-	}
+	assertMissingOptionalModuleRead(t, macWordNavModule, got, err)
 	if len(seen) != 0 {
 		t.Fatalf("the word-nav module reached the wrapped reader: %v", seen)
 	}

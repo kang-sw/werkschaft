@@ -37,7 +37,7 @@ func toolSchemaRequiresSessionKey(name string) bool {
 	switch name {
 	case "api.list",
 		"exec.spawn", "exec.shell", "exec.status", "exec.result", "exec.abort", "exec.raw.tail", "exec.raw.read", "exec.raw.grep",
-		"exec.run", "exec.stop", "exec.tail", "exec.list", "exec.write",
+		"exec.run", "exec.locked", "exec.stop", "exec.tail", "exec.list", "exec.write",
 		"fs.read", "fs.grep", "fs.list", "fs.glob",
 		"git.status", "git.diff", "git.log", "git.merge_base", "git.merge_plan", "git.commit", "git.merge",
 		"rationale.query", "git.followups",

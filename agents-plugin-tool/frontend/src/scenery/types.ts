@@ -1,4 +1,4 @@
-import type { SkyQualityProfileId, SkyLayerName } from './sky-profile.ts';
+import type { SkyTier, SkyQualityProfileId, SkyLayerName } from './sky-profile.ts';
 import type { ShaderPackSource } from '../shader-pack/contract-types.ts';
 import type { ShaderPackEngineEvent, ShaderPackLoadOutcome } from '../shader-pack/engine-types.ts';
 
@@ -6,7 +6,7 @@ export type WeatherModeId = 'clear' | 'partly_cloudy' | 'overcast' | 'fog' | 'ra
 export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 export type TodId = 'dawn' | 'day' | 'golden' | 'blue';
 export type SkyStyleId = 'realistic' | 'dramatic' | 'painterly';
-export type ConcreteSkyArchetypeId = 'mega_anvil' | 'cumulus_street' | 'billowing_wall' | 'sky_sea_deck' | 'flanking_drama' | 'high_cirrus_scattered' | 'alpine_lenticular';
+export type ConcreteSkyArchetypeId = 'close_overhang' | 'mid_sky_towers' | 'mega_anvil' | 'cumulus_street' | 'billowing_wall' | 'sky_sea_deck' | 'flanking_drama' | 'high_cirrus_scattered' | 'alpine_lenticular';
 export type SkyArchetypeId = 'auto' | ConcreteSkyArchetypeId;
 export type QualityId = 'lite' | 'balanced' | 'high';
 export type MorphTickMode = 'slow' | 'normal' | 'off';
@@ -166,7 +166,7 @@ export type SkyEnvironmentFrame = Readonly<EnvironmentState>;
 export interface SkyBaseGroundView {
   getEnvironmentState(): EnvironmentState;
   getEnvironmentFrame(): SkyEnvironmentFrame;
-  bindSamplers(gl: WebGL2RenderingContext, program: WebGLProgram, firstUnit?: number): void;
+  bindSamplers(gl: WebGL2RenderingContext, program: WebGLProgram, firstUnit?: number, prevTextureUnit?: number): void;
 }
 export type SkyEnvState = SkyBaseGroundView;
 
@@ -240,6 +240,8 @@ export interface SceneryInitStats {
   stages: SceneryInitStage[];
 }
 export interface SceneryHostStats {
+  tier?: SkyTier;
+  transitioning?: boolean;
   frames: number;
   fpsMode: number;
   idle: boolean;

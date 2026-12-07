@@ -31,20 +31,18 @@ func TestReadWithWordNavServesHarnessBinaryPicker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generatedAssetFrom(root, harnessBinaryPickerModule); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing dev module %s: got %v, want fs.ErrNotExist", harnessBinaryPickerModule, err)
-	}
-	SetDevAssets(root)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	_, missingErr := generatedAssetFrom(root, harnessBinaryPickerModule)
+	assertMissingGeneratedModule(t, harnessBinaryPickerModule, missingErr)
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
 
 	var seen []string
 	read := readWithWordNav(func(name string) ([]byte, error) {
 		seen = append(seen, name)
 		return nil, fs.ErrNotExist
 	})
-	if got, err := read(harnessBinaryPickerModule); err != nil || got != nil {
-		t.Fatalf("unbuilt %s = %q, %v; want nil, nil", harnessBinaryPickerModule, got, err)
-	}
+	got, readErr := read(harnessBinaryPickerModule)
+	assertMissingOptionalModuleRead(t, harnessBinaryPickerModule, got, readErr)
 	if len(seen) != 0 {
 		t.Fatalf("%s reached the wrapped reader: %v", harnessBinaryPickerModule, seen)
 	}
@@ -68,7 +66,7 @@ func TestReadWithWordNavServesHarnessBinaryPicker(t *testing.T) {
 // harness-binary-picker-classic.mjs is embedded and concatenated into
 // SettingsScript after account-shared and before dashboard-settings-account-binary.js.
 func TestHarnessBinaryPickerShipsInSettingsBundle(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	raw, err := generatedAssetFrom(nil, harnessBinaryPickerModule)
 	if errors.Is(err, fs.ErrNotExist) && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {
 		t.Skip("frontend build has not run; node frontend/build.mjs emits " + harnessBinaryPickerModule)

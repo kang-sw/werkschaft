@@ -13,6 +13,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // The companion's gear, quick menu, Dashboard Settings /settings?section=companion
@@ -64,7 +65,7 @@ func TestCompanionSettingsVrmAndThemeBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled:              true,
@@ -124,7 +125,7 @@ func TestCompanionEmptyStateBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled:              true,
@@ -403,7 +404,7 @@ func runCompanionBrowser(t *testing.T, script, sources string) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled:              true,
 		Director:             "rules",

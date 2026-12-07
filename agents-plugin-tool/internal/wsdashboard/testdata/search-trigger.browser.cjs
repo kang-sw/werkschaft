@@ -22,18 +22,18 @@ const [base] = process.argv.slice(2);
     await frame.locator('.dlanding').waitFor();
     await page.locator('#qsslot #tkqs').waitFor({ state: 'visible' });
     assert.equal(await frame.locator('#shandle').count(), 0, 'index page has no #shandle');
-    assert.equal(await frame.locator('#tkqs').count(), 1, 'index frame mounts #tkqs');
+    assert.equal(await frame.locator('#tkqs').count(), 0, 'index frame omits duplicate #tkqs');
 
     await page.locator('#qsslot #tkqs').click();
-    await frame.locator('#tkqpop').waitFor({ state: 'visible' });
-    await frame.locator('#tkqin').press('Escape');
-    await frame.locator('#tkqpop').waitFor({ state: 'hidden' });
+    await page.locator('#cq-modal').waitFor({ state: 'visible' });
+    await page.locator('.cq .wsc-editor').press('Escape');
+    await page.locator('#cq-modal').waitFor({ state: 'hidden' });
 
     await frame.locator('.dlanding').click();
     await page.keyboard.press('Control+k');
-    await frame.locator('#tkqpop').waitFor({ state: 'visible' });
-    await frame.locator('#tkqin').press('Escape');
-    await frame.locator('#tkqpop').waitFor({ state: 'hidden' });
+    await page.locator('#cq-modal').waitFor({ state: 'visible' });
+    await page.locator('.cq .wsc-editor').press('Escape');
+    await page.locator('#cq-modal').waitFor({ state: 'hidden' });
 
     // 2. Live session page (shell-framed): shell #qsslot #tkqs owns the centered
     //    search trigger pill, framed #shandle is hidden, and shortcuts open/close #tkqpop.
@@ -41,41 +41,41 @@ const [base] = process.argv.slice(2);
     frame = await activeFrame();
     await page.locator('#qsslot #tkqs').waitFor({ state: 'visible' });
     assert.equal(await frame.locator('#tkqs').count(), 0, 'live session frame omits duplicate #tkqs');
-    assert.equal(await frame.locator('#shandle').isVisible(), false, 'framed live session hides duplicate right-end #shandle');
+    assert.equal(await frame.locator('#shandle').count(), 0, 'framed live session hides duplicate right-end #shandle');
 
     await page.locator('#qsslot #tkqs').click();
-    await frame.locator('#tkqpop').waitFor({ state: 'visible' });
-    await frame.locator('#tkqin').press('Escape');
-    await frame.locator('#tkqpop').waitFor({ state: 'hidden' });
+    await page.locator('#cq-modal').waitFor({ state: 'visible' });
+    await page.locator('.cq .wsc-editor').press('Escape');
+    await page.locator('#cq-modal').waitFor({ state: 'hidden' });
 
     await frame.locator('#convo').click();
     await page.keyboard.press('Control+k');
-    await frame.locator('#tkqpop').waitFor({ state: 'visible' });
-    await frame.locator('#tkqin').press('Escape');
-    await frame.locator('#tkqpop').waitFor({ state: 'hidden' });
+    await page.locator('#cq-modal').waitFor({ state: 'visible' });
+    await page.locator('.cq .wsc-editor').press('Escape');
+    await page.locator('#cq-modal').waitFor({ state: 'hidden' });
 
     await frame.locator('#convo').click();
     await page.keyboard.press('/');
-    await frame.locator('#tkqpop').waitFor({ state: 'visible' });
-    await frame.locator('#tkqin').press('Escape');
-    await frame.locator('#tkqpop').waitFor({ state: 'hidden' });
+    await page.locator('#cq-modal').waitFor({ state: 'visible' });
+    await page.locator('.cq .wsc-editor').press('Escape');
+    await page.locator('#cq-modal').waitFor({ state: 'hidden' });
 
     await page.locator('#railbtn').focus();
     await page.keyboard.press('Control+k');
-    await frame.locator('#tkqpop').waitFor({ state: 'visible' });
-    await frame.locator('#tkqin').press('Escape');
-    await frame.locator('#tkqpop').waitFor({ state: 'hidden' });
+    await page.locator('#cq-modal').waitFor({ state: 'visible' });
+    await page.locator('.cq .wsc-editor').press('Escape');
+    await page.locator('#cq-modal').waitFor({ state: 'hidden' });
 
     // 3. Non-live session page (boardsession): shell #qsslot #tkqs owns centered search; framed #shandle stays hidden.
     await page.goto(base + '/s/boardsession');
     frame = await activeFrame();
     await page.locator('#qsslot #tkqs').waitFor({ state: 'visible' });
     assert.equal(await frame.locator('#tkqs').count(), 0, 'board session frame omits duplicate #tkqs');
-    assert.equal(await frame.locator('#shandle').isVisible(), false, 'framed board session hides duplicate right-end #shandle');
+    assert.equal(await frame.locator('#shandle').count(), 0, 'framed board session hides duplicate right-end #shandle');
     await page.locator('#qsslot #tkqs').click();
-    await frame.locator('#tkqpop').waitFor({ state: 'visible' });
-    await frame.locator('#tkqin').press('Escape');
-    await frame.locator('#tkqpop').waitFor({ state: 'hidden' });
+    await page.locator('#cq-modal').waitFor({ state: 'visible' });
+    await page.locator('.cq .wsc-editor').press('Escape');
+    await page.locator('#cq-modal').waitFor({ state: 'hidden' });
 
     assert.deepEqual(errors, [], 'no page errors: ' + JSON.stringify(errors));
     console.log('PASS: shell #qsslot #tkqs owns centered search on index and session pages while framed #shandle stays hidden and shortcuts open/close search.');

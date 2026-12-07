@@ -1,0 +1,67 @@
+package execjob
+
+import (
+	"fmt"
+	"maps"
+	"path/filepath"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+)
+
+// Only launch-time fields live here; the durable row already has LockProfile.
+// A reattached controller refreshes its remote details with its next wake.
+func prepareRemoteLock(req *HostedLaunch, spec *LockSpec) error {
+	rel, err := filepath.Rel(req.Root, req.Cwd)
+	if err != nil {
+		return err
+	}
+	if rel == "." {
+		rel = ""
+	}
+	if rel != "" {
+		rel, err = wslockremote.ValidateRelPath(filepath.ToSlash(rel))
+		if err != nil {
+			return fmt.Errorf("exec.locked: remote cwd must be inside session root: %w", err)
+		}
+	}
+	if !spec.TimeoutSet {
+		if spec.TimeoutSec == 0 {
+			raw, _ := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
+			if raw != "" {
+				profiles, err := wslockremote.ParseProfiles(raw)
+				if err != nil {
+					return err
+				}
+				spec.TimeoutSec = profiles[spec.Profile].EffectiveTimeoutSec(0, false)
+			}
+		}
+		spec.TimeoutSet = true
+	}
+	if len(req.Env) > 0 {
+		spec.Env = maps.Clone(req.Env)
+	} else if len(spec.Env) > 0 {
+		spec.Env = maps.Clone(spec.Env)
+	} else {
+		spec.Env = nil
+	}
+	for key, value := range spec.Env {
+		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
+			return fmt.Errorf("exec.locked: invalid environment override %q", key)
+		}
+	}
+	spec.RemoteCwd = rel
+	spec.Worktree = req.Root
+	for _, target := range []*[]string{&spec.Sync, &spec.Fetch} {
+		paths := append([]string(nil), (*target)...)
+		for i, path := range paths {
+			paths[i], err = wslockremote.ValidateRelPath(path)
+			if err != nil {
+				return err
+			}
+		}
+		*target = paths
+	}
+	return nil
+}

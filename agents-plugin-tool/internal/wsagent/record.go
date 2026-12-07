@@ -23,6 +23,9 @@ const recordFileName = wsdashboard.AgentRecordFileName
 
 const recordSchemaVersion = 1
 
+// CompanionRoleMiniAssistant identifies a private per-lead lookup assistant.
+const CompanionRoleMiniAssistant = "mini-assistant"
+
 // Record is one conversation's persisted state: everything a process start
 // needs after a daemon restart. Field names are an on-disk format. The file
 // is private to the user (it holds the ws session key).
@@ -97,6 +100,8 @@ type Record struct {
 	// from the session rail, roster, idle-lead sleep list, and mail
 	// correspondents. Additive top-level member on Record (T0).
 	CompanionRole string `json:"companion_role,omitempty"`
+	// MiniOwnerReplyID is the daemon-owned binding, independent of Parent (T0).
+	MiniOwnerReplyID string `json:"mini_owner_reply_id,omitempty"`
 	// CompanionSystemPrompt is the system instruction text composed for a
 	// companion hosted session in place of the standard lead workflow manual.
 	// Additive top-level member on Record (T0).

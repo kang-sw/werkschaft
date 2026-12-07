@@ -209,6 +209,11 @@
   .shell-bottom .bot-btn .bot-lbl {
     display: none;
   }
+  /* (2839)=a: with a visible #talert the lock trigger keeps its full label
+     and the inspector entry yields its room instead. */
+  .shell-bottom:has(.talert:not([hidden])) .d-ins-entry {
+    display: none;
+  }
 }
 .shell-bottom .talert {
   display: inline-flex;
@@ -524,31 +529,8 @@
   }
 }
 
-/* Framed Top-Right handles: flat 26px Variant D pills centered vertically in the
-   36px topbar (top: 5px) and right-aligned with .dr-clip / .tk-dr-clip. Hide the
-   duplicate framed #shandle because the shell's centered #tkqs owns search. */
-:root[data-frame] .dr-search-handle,
-:root[data-frame] .dr-fold.search {
-  display: none;
-}
-
-:root[data-frame] .dr-fold {
-  top: 5px;
-  height: 26px;
-  padding: 0;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--wb-primary) 16%, transparent);
-  color: var(--wb-primary);
-  box-shadow: none;
-}
-:root[data-frame] .dr-fold:hover {
-  background: color-mix(in srgb, var(--wb-primary) 24%, transparent);
-  color: var(--wb-primary);
-}
-:root[data-frame] .dr-fold .li {
-  width: 14px;
-  height: 14px;
-}
+/* Top-right framed tracker handles sit centered vertically in the 36px topbar.
+   The retired framed #shandle / .dr-fold search sheet no longer exists. */
 
 :root[data-frame] .tk .tk-handle {
   height: 26px;

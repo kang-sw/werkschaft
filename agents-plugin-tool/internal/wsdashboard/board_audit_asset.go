@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 const boardAuditModule = "board-audit.mjs"
 
@@ -10,9 +14,14 @@ var boardAuditOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func boardAuditAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(boardAuditModule)
-		return hashFrontendModule("board-audit", body, err)
+	name, data, _ := boardAuditAssetFor(wsdevassets.Current())
+	return name, data
+}
+func boardAuditAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, boardAuditModule)
+		return liveFrontendModule("board-audit", body, err)
 	}
-	return boardAuditOnce()
+	name, data := boardAuditOnce()
+	return name, data, nil
 }

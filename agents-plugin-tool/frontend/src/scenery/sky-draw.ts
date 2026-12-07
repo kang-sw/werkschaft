@@ -6,19 +6,21 @@ import {seedOffsetsFor, archetypeTraits, PRESET_DATA, SHADOW_UNIT, LAYER_TINTS} 
 import type {SkyCameraState} from './types.ts';
 import type {SkyDrawContext} from './sky-engine-types.ts';
 export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
-  function displayTexture(index: number): WebGLTexture | null {
+  function displayTexture(index: number, previous = false): WebGLTexture | null {
     if (!ctx.res || ctx.contextDirty || ctx.disposed) return null;
     if (!ctx.ready) return index === SHADOW_UNIT ? ctx.res.fallbackShadow : ctx.res.fallbackLayer;
     const unit = ctx.res.units[index];
     if (!unit) return index === SHADOW_UNIT ? ctx.res.fallbackShadow : ctx.res.fallbackLayer;
-    return unit.fade === 0 ? unit.A.tex : unit.fade < 1 ? unit.D.tex : unit.B.tex;
+    return previous ? unit.A.tex : unit.B.tex;
   }
 
-  function bindSamplers(glArg: WebGL2RenderingContext, program: WebGLProgram | {program: WebGLProgram}, firstTextureUnit = 0) {
+  function bindSamplers(glArg: WebGL2RenderingContext, program: WebGLProgram | {program: WebGLProgram}, firstTextureUnit = 0, prevTextureUnit = firstTextureUnit + 5) {
     const g = glArg || gl;
     const prog = 'program' in program ? program.program : program;
-    if (!prog || !g || g.isContextLost()) return 5;
     const first = Math.max(0, Math.floor(finite(Number(firstTextureUnit), 0)));
+    const prev = Math.max(0, Math.floor(finite(Number(prevTextureUnit), first + 5)));
+    const end = Math.max(first + 5, prev + 4);
+    if (!prog || !g || g.isContextLost()) return end;
     let loc = ctx.locCache.get(prog);
     if (!loc) {
       loc = {};
@@ -31,7 +33,19 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
       g.activeTexture(g.TEXTURE0 + first + k);
       g.bindTexture(g.TEXTURE_2D, displayTexture(k));
     }
+    const previousIndices = [0, 1, 3, SHADOW_UNIT];
+    for (let k = 0; k < previousIndices.length; k++) {
+      g.activeTexture(g.TEXTURE0 + prev + k);
+      g.bindTexture(g.TEXTURE_2D, displayTexture(previousIndices[k]!, true));
+    }
     g.activeTexture(active);
+    ['uCloudPrev0', 'uCloudPrev1', 'uCloudPrev3', 'uCloudShadowPrev'].forEach((name, k) => {
+      if (loc[name] != null) g.uniform1i(loc[name]!, prev + k);
+    });
+    if (loc.uCloudFade != null) {
+      const fade = (index: number) => ctx.ready && !ctx.contextDirty ? ctx.res?.units[index]?.fade ?? 1 : 1;
+      g.uniform4f(loc.uCloudFade, fade(0), fade(1), fade(3), fade(SHADOW_UNIT));
+    }
     ['uCloudLayer0', 'uCloudLayer1', 'uCloudLayer2', 'uCloudLayer3', 'uCloudShadowMap'].forEach((name, k) => {
       if (loc[name]! != null) g.uniform1i(loc[name]!, first + k);
     });
@@ -78,7 +92,7 @@ export function createSkyDraw(gl: WebGL2RenderingContext, ctx: SkyDrawContext) {
         ctx.shadowShift[2]![0]!, ctx.shadowShift[2]![1]!,
       ]));
     }
-    return 5;
+    return end;
   }
 
   // Draws full-viewport sky backdrop at far depth (z = 1.0) with depthFunc(LEQUAL)

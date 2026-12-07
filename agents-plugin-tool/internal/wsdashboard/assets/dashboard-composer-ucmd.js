@@ -1174,3 +1174,25 @@
 
   ucmdEnsureUI();
   ucmdFetch();
+
+  window.WsUcmdBridge = {
+    list: function () { return Array.isArray(ucmdList) ? ucmdList.slice() : []; },
+    run: function (item) {
+      if (!item) return;
+      var c = ucmdByKey[ucmdKey(item)] || item;
+      ucmdRun(c, { mode: "saved", line: c.line || "", sig: c.line || "", payload: {}, persist: false });
+    },
+    ask: function (item) {
+      if (!item) return;
+      var c = ucmdByKey[ucmdKey(item)] || item;
+      var eff = { line: c.line || "", prompt: c.prompt || "", edited: false };
+      ucmdAsk(c, { line: eff.line, text: ucmdAskText(c, eff), persist: null });
+    },
+    edit: function (item) {
+      if (!item) return;
+      var c = ucmdByKey[ucmdKey(item)] || item;
+      ucmdEnsureUI();
+      if (typeof ucmdOpenPopover === "function") ucmdOpenPopover();
+      if (typeof ucmdOpenDrawer === "function") ucmdOpenDrawer(c, "edit");
+    }
+  };

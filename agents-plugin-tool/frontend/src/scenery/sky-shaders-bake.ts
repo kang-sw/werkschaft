@@ -330,7 +330,9 @@ void main() {
   vec4 acc = vec4(0.0);
   float T = 1.0;
   vec3 N = vec3(0.0, 1.0, 0.0);
-  bool haveN = false;
+  vec3 edgeN = N, coreN = N;
+  bool haveEdgeN = false, haveCoreN = false;
+  float edgeOpacity = 0.0, coreOpacity = 0.0;
   float rimF = 0.0;
   bool fine = uQuality.z > 0;
   float t = tStart;
@@ -362,16 +364,27 @@ void main() {
       float ds = clamp(edge * 0.7 + run * 0.2, 18.0, 420.0);
       vec3 sH = uHeroSun[src];
       vec3 dH = vec3(hDir[src].x, dir.y, hDir[src].y);
-      if (!haveN && dens > 0.18) {
-        N = heroNormal(src, lp, fp, edge);
-        haveN = true;
-        rimF = pow(1.0 - clamp(dot(N, -dH), 0.0, 1.0), 2.0);
+      // Capturing a normal starts at zero weight; opacity then ramps it in.
+      float opacity = 1.0 - T;
+      if (!haveEdgeN && dens > 0.04) {
+        edgeN = heroNormal(src, lp, fp, edge);
+        edgeOpacity = opacity;
+        haveEdgeN = true;
       }
+      if (!haveCoreN && dens > 0.30) {
+        coreN = haveEdgeN && edgeOpacity == opacity ? edgeN : heroNormal(src, lp, fp, edge);
+        coreOpacity = opacity;
+        haveCoreN = true;
+      }
+      float edgeWeight = haveEdgeN ? smoothstep(0.0, 0.25, opacity - edgeOpacity) : 0.0;
+      float coreWeight = haveCoreN ? smoothstep(0.0, 0.35, opacity - coreOpacity) : 0.0;
+      N = haveEdgeN ? normalize(mix(edgeN, coreN, coreWeight)) : vec3(0.0, 1.0, 0.0);
+      rimF = edgeWeight * pow(1.0 - clamp(dot(N, -dH), 0.0, 1.0), 2.0);
       float od = heroLight(src, lp, sH, fp);
       float sunT = sunTerm(od, dot(dH, sH), dot(N, sH));
       float g = clamp(0.62 * smoothstep(0.0, 0.8, hfrac) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
       float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);
-      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-hazeOD(t, dir.y));
+      vec4 S = vec4(sunT, g, rim, 1.0) * exp(-max(hazeOD(t, dir.y), t / 18000.0));
       float a = 1.0 - exp(-dens * uOptics.z * ds);
       acc += T * a * S;
       T *= 1.0 - a;
@@ -447,7 +460,9 @@ void main() {
   vec4 acc = vec4(0.0);
   float T = 1.0;
   vec3 N = vec3(0.0, 1.0, 0.0);
-  bool haveN = false;
+  vec3 edgeN = N, coreN = N;
+  bool haveEdgeN = false, haveCoreN = false;
+  float edgeOpacity = 0.0, coreOpacity = 0.0;
   float rimF = 0.0;
   bool fine = uQuality.z > 0;
   float t = tIn;
@@ -480,11 +495,22 @@ void main() {
     float dens = clamp(-d / edgeF, 0.0, 1.0) * wr * mix(1.0, 1.28, clamp(0.75 * ovBoost, 0.0, 1.0));
     if (dens > 0.003) {
       float ds = 2.0 * (nextT - t);
-      if (!haveN && dens > 0.18) {
-        N = normalize(localNormalF(pf, fp * fs, edgeF));
-        haveN = true;
-        rimF = pow(1.0 - clamp(dot(N, -vL), 0.0, 1.0), 2.0);
+      // Capturing a normal starts at zero weight; opacity then ramps it in.
+      float opacity = 1.0 - T;
+      if (!haveEdgeN && dens > 0.04) {
+        edgeN = normalize(localNormalF(pf, fp * fs, edgeF));
+        edgeOpacity = opacity;
+        haveEdgeN = true;
       }
+      if (!haveCoreN && dens > 0.30) {
+        coreN = haveEdgeN && edgeOpacity == opacity ? edgeN : normalize(localNormalF(pf, fp * fs, edgeF));
+        coreOpacity = opacity;
+        haveCoreN = true;
+      }
+      float edgeWeight = haveEdgeN ? smoothstep(0.0, 0.25, opacity - edgeOpacity) : 0.0;
+      float coreWeight = haveCoreN ? smoothstep(0.0, 0.35, opacity - coreOpacity) : 0.0;
+      N = haveEdgeN ? normalize(mix(edgeN, coreN, coreWeight)) : vec3(0.0, 1.0, 0.0);
+      rimF = edgeWeight * pow(1.0 - clamp(dot(N, -vL), 0.0, 1.0), 2.0);
       float sunT = sunTerm(localLightF(pf, sFieldA, fp, fs), muA, dot(N, sLA));
       float g = clamp(0.62 * smoothstep(0.0, 0.8, hf) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);
       float rim = clamp(rimF * 0.85 + (1.0 - dens) * 0.45, 0.0, 1.0);

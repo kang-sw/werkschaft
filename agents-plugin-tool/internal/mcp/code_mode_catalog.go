@@ -157,7 +157,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		WebResearch:     s.webResearchListed.Load(),
 		WebFetch:        s.webFetchTools(), ConvListed: s.convToolsListed(),
 		ConvLive:          s.conv != nil && s.conversation != "" && s.conv.ConvHistoryAccess(s.conversation),
-		CompanionWorkConv: s.companionWorkConvCaller(), ConvPeekAvailable: s.convPeekAvailable(),
+		CompanionWorkConv: s.convGuestCaller(), ConvPeekAvailable: s.convPeekAvailable(),
 		DaemonControlEffective: s.dashboardControlEffective, DaemonGuideEffective: s.dashboardGuideEffective,
 		DaemonControlLive: s.daemonControlCallRefusal(daemonCurlTool) == "",
 	}
@@ -187,7 +187,7 @@ func (s *Server) codeModeVisibleTools(key string, entry sessionEntry, found bool
 	var visible []map[string]any
 	for _, tool := range tools() {
 		name := tool["name"].(string)
-		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.shell" && name != "exec.write")
+		cutover := isFSWriteTool(name) && ck.FSWrite || isFSReadTool(name) && ck.FSRead || isWebFetchTool(name) && sk.WebFetch || isWebResearchTool(name) && sk.WebResearch || slices.Contains(cutoverExecTools, name) && ck.ExecListed && (!ck.RefuseReadOnlyExec || name != "exec.run" && name != "exec.locked" && name != "exec.shell" && name != "exec.write")
 		if permanentlyHiddenTool(name) && !cutover || isStudioTool(name) && entry.companionRole != CompanionRoleRigStudio {
 			continue
 		}

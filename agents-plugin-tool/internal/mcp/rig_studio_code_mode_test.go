@@ -59,11 +59,12 @@ template.duration = 2 * 1.5;
 ws.fs.write({path:"clips-v2/batch.clip2.json",content:JSON.stringify(template)});
 const read = ws.fs.read({path:"clips-v2/batch.clip2.json"});
 ws.studio.file_rename({from:"clips-v2/batch.clip2.json",to:"clips-v2/renamed.clip2.json"});
-const unpacked = ws.studio.unpack({ref:clips[0].ref,target_key:"copy"});
+			const unpacked = ws.studio.unpack({ref:clips[0].ref,target_key:"copy"});
+const materialized = ws.studio.materialize({clip_key:"nod"});
 const inspect = ws.studio.inspect();
 const preview = ws.studio.preview({action:"seek",time_sec:0.5});
 const capture = ws.studio.capture({frames:2,hide_props:true});
-return {read,unpacked,inspect,preview,capture};`)
+return {read,unpacked,materialized,inspect,preview,capture};`)
 			value := doValue(t, result).(map[string]any)
 			data, err := os.ReadFile(filepath.Join(s.root, "clips-v2/renamed.clip2.json"))
 			if err != nil || string(data) != `{"key":"nod","duration":3}` {
@@ -72,7 +73,7 @@ return {read,unpacked,inspect,preview,capture};`)
 			if _, err := os.Stat(filepath.Join(s.root, "clips-v2/batch.clip2.json")); !os.IsNotExist(err) {
 				t.Fatal("rename source survived", err)
 			}
-			if !strings.Contains(fmt.Sprint(value["read"]), "duration") || host.unpack[2] != "copy" || !host.hideProps || host.preview.TimeSec == nil || *host.preview.TimeSec != 0.5 {
+			if !strings.Contains(fmt.Sprint(value["read"]), "duration") || host.unpack[2] != "copy" || host.materializeClipKey != "nod" || !host.hideProps || host.preview.TimeSec == nil || *host.preview.TimeSec != 0.5 {
 				t.Fatalf("batch did not reach host: %v %+v", value, host)
 			}
 			for _, id := range host.replyIDs {
@@ -182,7 +183,7 @@ func TestRigStudioCodeModeCatalogRenders(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, text := range []string{block, initial, restore} {
-				for _, want := range []string{"<tool-catalog", "declare namespace ws {", "namespace studio {", "function std_list(", "function capture(", "function view_attachment(", "frames?: number", "namespace fs {", "function read(", "function write(", "studio.file_delete", "direct"} {
+				for _, want := range []string{"<tool-catalog", "declare namespace ws {", "namespace studio {", "function std_list(", "function materialize(", "function capture(", "function view_attachment(", "frames?: number", "namespace fs {", "function read(", "function write(", "studio.file_delete", "direct"} {
 					if !strings.Contains(text, want) {
 						t.Fatalf("catalog missing %s: %s", want, text)
 					}

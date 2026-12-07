@@ -1,6 +1,10 @@
 package wswhiteboard
 
-import "html/template"
+import (
+	"html/template"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 // TextTargets is the file-target rule a RenderText caller serves its text
 // under, and whether that text may hold HTML; FileText, ImageSrc,
@@ -56,6 +60,11 @@ type TextTargets struct {
 // the pipeline an item's block text renders through (itemField).
 // References use t.References; without board context they remain muted labels.
 func RenderText(s string, t TextTargets) template.HTML {
+	return RenderTextFor(wsdevassets.Current(), s, t)
+}
+
+// RenderTextFor keeps sandboxed reply views on the caller's captured source.
+func RenderTextFor(snap *wsdevassets.Snapshot, s string, t TextTargets) template.HTML {
 	fileText := t.FileText
 	if fileText == nil {
 		fileText = func(string) string { return "" }
@@ -71,5 +80,13 @@ func RenderText(s string, t TextTargets) template.HTML {
 		p.replyViewKey = t.ViewKey
 		md = p.replyMarkdown()
 	}
-	return p.expandReplyViews(p.sanitizeReply(string(p.convertWith(md, s, t.Salt, nil)), t.Salt))
+	html := p.sanitizeReply(string(p.convertWith(md, s, t.Salt, nil)), t.Salt)
+	if len(p.replyViews) > 0 {
+		a, err := loadAssetsFor(snap)
+		if err != nil {
+			return html
+		}
+		p.assets = a
+	}
+	return p.expandReplyViews(html)
 }

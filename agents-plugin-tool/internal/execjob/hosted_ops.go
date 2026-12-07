@@ -38,6 +38,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 	if !j.stopping {
 		j.stopIntent = byUser
 	}
+	h.captureLockStopLocked(j)
 	j.stopping = true
 	if j.starting {
 		holder := j.row.HolderID
@@ -73,6 +74,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 		// it as stopped. Cleared here, once, with the attempt, so a stop
 		// that follows starts afresh and its own intent stands.
 		j.stopping, j.stopIntent = false, false
+		j.lockStopOutcome = ""
 	}
 	a.err = err
 	j.stopAttempt = nil
@@ -87,6 +89,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 // (or, for a holder the manager does not know, that an incomplete census
 // leaves it unproven that it is gone).
 func (h *Hosted) stopHolderOf(j *hostedJob) error {
+	h.refreshRemoteCancel(j)
 	h.mu.Lock()
 	if wait := j.spawned; wait != nil {
 		h.mu.Unlock()
@@ -98,7 +101,17 @@ func (h *Hosted) stopHolderOf(j *hostedJob) error {
 		}
 	}
 	holder := j.row.HolderID
+	address, token := j.remoteCancelAddress, j.remoteCancelToken
 	h.mu.Unlock()
+	// The additive controller endpoint owns cancellation through fetch and
+	// release. Older held controllers retain their existing stop behavior.
+	if address != "" {
+		if err := h.cancelRemoteAndWait(j, address, token); err != nil {
+			// No completion or heartbeat: the controller/transport is stalled.
+			// Escalation remains bounded; the remote census stays unknown.
+			h.logf("remote cancellation for %s: %v", j.row.ID, err)
+		}
+	}
 	err := h.opts.Holders.Stop(holder)
 	if err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
 		h.logf("stop job %s: %v", j.row.ID, err)
@@ -397,8 +410,9 @@ func (h *Hosted) owned(owner, id string) (*hostedJob, error) {
 
 func (h *Hosted) view(j *hostedJob, outcome HostedOutcome) HostedView {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	return HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
+	v := HostedView{HostedJobRow: h.rowLocked(j), Outcome: outcome}
+	h.mu.Unlock()
+	return h.lockView(v)
 }
 
 // StopOwner stops every running job of owner, each with its whole process

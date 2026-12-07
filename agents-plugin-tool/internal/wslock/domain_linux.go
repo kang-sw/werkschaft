@@ -1,0 +1,638 @@
+//go:build linux
+
+package wslock
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	linuxGetdentsBufSize         = 64 * 1024
+	linuxMaxEmptySnapshotRetries = 16
+)
+
+// Linux statfs magic numbers (32-bit unsigned values across 32/64-bit arches).
+const (
+	linuxMagicExtFS     uint32 = 0x0000EF53
+	linuxMagicXFS       uint32 = 0x58465342
+	linuxMagicBtrfs     uint32 = 0x9123683E
+	linuxMagicTmpfs     uint32 = 0x01021994
+	linuxMagicRamfs     uint32 = 0x858458F6
+	linuxMagicZFS       uint32 = 0x2FC12FC1
+	linuxMagicF2FS      uint32 = 0xF2F52010
+	linuxMagicBcachefs  uint32 = 0xCA451A4E
+	linuxMagicJFS       uint32 = 0x3153464A
+	linuxMagicReiserFS  uint32 = 0x52654973
+	linuxMagicOverlayFS uint32 = 0x794C7630
+)
+
+func gateScans() int { return 1 }
+
+// initializeSupervisor configures the supervisor as a Linux child subreaper
+// before it forks any workload processes.
+func initializeSupervisor() error {
+	return unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+}
+
+// monotonicNow uses CLOCK_MONOTONIC, which is monotonic and does not advance
+// while the system is suspended.
+func monotonicNow() time.Duration {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &ts); err != nil {
+		return 0
+	}
+	return time.Duration(ts.Sec)*time.Second + time.Duration(ts.Nsec)
+}
+
+func readBootIdentity() (string, uint64, error) {
+	var ns unix.Stat_t
+	if err := unix.Stat("/proc/self/ns/pid", &ns); err != nil {
+		return "", 0, fmt.Errorf("wslock: stat pid namespace: %w", err)
+	}
+	if data, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+		boot, err := sanitizeBootID(string(data))
+		if err == nil {
+			return boot, uint64(ns.Ino), nil
+		}
+	}
+	data, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return "", 0, err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "btime ") {
+			raw := strings.TrimSpace(strings.TrimPrefix(line, "btime "))
+			if raw != "" {
+				return "btime" + raw, uint64(ns.Ino), nil
+			}
+		}
+	}
+	return "", 0, errors.New("wslock: unable to determine Linux boot identity")
+}
+
+func localFilesystemStat(existingPath, resolvedPath string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(existingPath, &st); err != nil {
+		return err
+	}
+	return validateLinuxFS(uint32(st.Type), resolvedPath)
+}
+
+func validateLinuxFS(fsMagic uint32, resolvedPath string) error {
+	if isCloudSyncPath(resolvedPath) {
+		return fmt.Errorf("wslock: refusing cloud-synced path %q", resolvedPath)
+	}
+	switch fsMagic {
+	case linuxMagicExtFS,
+		linuxMagicXFS,
+		linuxMagicBtrfs,
+		linuxMagicTmpfs,
+		linuxMagicRamfs,
+		linuxMagicZFS,
+		linuxMagicF2FS,
+		linuxMagicBcachefs,
+		linuxMagicJFS,
+		linuxMagicReiserFS,
+		linuxMagicOverlayFS:
+		return nil
+	default:
+		return fmt.Errorf("wslock: refusing non-local or unsupported Linux filesystem magic 0x%x for %q", fsMagic, resolvedPath)
+	}
+}
+
+// touchFile invokes utimensat(fd, NULL, NULL, 0) (Linux futimens) directly on
+// the open descriptor without opening or resolving any path.
+func touchFile(file *os.File) error {
+	if file == nil {
+		return errors.New("wslock: nil file")
+	}
+	rc, err := file.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var sysErr error
+	if err := rc.Control(func(fd uintptr) {
+		for {
+			_, _, errno := unix.Syscall6(unix.SYS_UTIMENSAT, fd, 0, 0, 0, 0, 0)
+			if errno == unix.EINTR {
+				continue
+			}
+			if errno != 0 {
+				sysErr = errno
+			}
+			return
+		}
+	}); err != nil {
+		return err
+	}
+	return sysErr
+}
+
+// directoryNames rewinds the held directory descriptor and enumerates entry
+// names using raw unix.Getdents with a 64 KiB buffer.
+func directoryNames(file *os.File) ([]string, error) {
+	if file == nil {
+		return nil, errors.New("wslock: nil directory file")
+	}
+	rc, err := file.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var (
+		names  []string
+		sysErr error
+	)
+	if err := rc.Control(func(fd uintptr) {
+		names, sysErr = getdentsNames(int(fd))
+	}); err != nil {
+		return nil, err
+	}
+	if sysErr != nil {
+		return nil, sysErr
+	}
+	return names, nil
+}
+
+func getdentsNames(fd int) ([]string, error) {
+	if _, err := unix.Seek(fd, 0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, linuxGetdentsBufSize)
+	var names []string
+	for {
+		n, err := unix.Getdents(fd, buf)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			return names, nil
+		}
+		_, _, names = unix.ParseDirent(buf[:n], -1, names)
+	}
+}
+
+type linuxProcStat struct {
+	state byte
+	pgrp  int
+	sid   int
+	start uint64
+}
+
+func (s linuxProcStat) isDead() bool {
+	return s.state == 'Z' || s.state == 'X' || s.state == 'x'
+}
+
+func linuxReadProcStat(pid int) (linuxProcStat, error) {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return linuxProcStat{}, err
+	}
+	return parseLinuxProcStat(data)
+}
+
+func parseLinuxProcStat(data []byte) (linuxProcStat, error) {
+	end := bytes.LastIndexByte(data, ')')
+	if end < 0 {
+		return linuxProcStat{}, errors.New("wslock: malformed /proc stat")
+	}
+	fields := strings.Fields(string(data[end+1:]))
+	if len(fields) <= 19 || len(fields[0]) == 0 {
+		return linuxProcStat{}, errors.New("wslock: truncated /proc stat")
+	}
+	pgrp, err := strconv.Atoi(fields[2])
+	if err != nil {
+		return linuxProcStat{}, err
+	}
+	sid, err := strconv.Atoi(fields[3])
+	if err != nil {
+		return linuxProcStat{}, err
+	}
+	start, err := strconv.ParseUint(fields[19], 10, 64)
+	if err != nil {
+		return linuxProcStat{}, err
+	}
+	return linuxProcStat{
+		state: fields[0][0],
+		pgrp:  pgrp,
+		sid:   sid,
+		start: start,
+	}, nil
+}
+
+type linuxDomain struct {
+	identity     Identity
+	mu           sync.Mutex
+	pidfd        int
+	dead         bool
+	uncertain    bool
+	uncertainErr error
+	closed       bool
+}
+
+func startDomain(cmd *exec.Cmd, id string) (Domain, error) {
+	if cmd == nil {
+		return nil, errors.New("wslock: nil command")
+	}
+	if id == "" {
+		return nil, errors.New("wslock: empty domain id")
+	}
+	boot, ns, err := bootIdentity()
+	if err != nil {
+		return nil, err
+	}
+	prepareSessionCmd(cmd, func(attr *syscall.SysProcAttr) {
+		attr.Pdeathsig = syscall.SIGKILL
+	})
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	pid := cmd.Process.Pid
+	pidfd, err := unix.PidfdOpen(pid, 0)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		return nil, fmt.Errorf("wslock: pidfd_open(%d): %w", pid, err)
+	}
+	st, err := linuxReadProcStat(pid)
+	if err != nil {
+		_ = unix.PidfdSendSignal(pidfd, unix.SIGKILL, nil, 0)
+		_ = unix.Close(pidfd)
+		return nil, fmt.Errorf("wslock: read /proc/%d/stat: %w", pid, err)
+	}
+	d := &linuxDomain{
+		identity: Identity{
+			PID:       pid,
+			Start:     st.start,
+			Boot:      boot,
+			Namespace: ns,
+			Domain:    id,
+		},
+		pidfd: pidfd,
+	}
+	if st.isDead() {
+		_ = unix.Close(d.pidfd)
+		d.pidfd = -1
+		d.dead = true
+	}
+	return d, nil
+}
+
+func openDomain(identity Identity) (Domain, error) {
+	if identity.PID <= 0 || identity.Domain == "" {
+		return nil, ErrProtocol
+	}
+	boot, ns, err := bootIdentity()
+	if err != nil {
+		return nil, err
+	}
+	if identity.Namespace != ns {
+		return nil, ErrNamespace
+	}
+	if identity.Boot != boot {
+		return &linuxDomain{identity: identity, pidfd: -1, dead: true}, nil
+	}
+
+	// Open pidfd before reading /proc/<pid>/stat so the descriptor is bound to
+	// the exact process instance verified immediately afterwards.
+	pidfd, err := unix.PidfdOpen(identity.PID, 0)
+	if errors.Is(err, unix.ESRCH) {
+		return &linuxDomain{identity: identity, pidfd: -1, dead: true}, nil
+	}
+	if err != nil {
+		return &linuxDomain{
+			identity:     identity,
+			pidfd:        -1,
+			uncertain:    true,
+			uncertainErr: fmt.Errorf("%w: pidfd_open(%d): %w", errDomainUnknown, identity.PID, err),
+		}, nil
+	}
+
+	st, err := linuxReadProcStat(identity.PID)
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+		_ = unix.Close(pidfd)
+		return &linuxDomain{identity: identity, pidfd: -1, dead: true}, nil
+	}
+	if err != nil {
+		_ = unix.Close(pidfd)
+		return &linuxDomain{
+			identity:     identity,
+			pidfd:        -1,
+			uncertain:    true,
+			uncertainErr: fmt.Errorf("%w: %w", errDomainUnknown, err),
+		}, nil
+	}
+	if st.start != identity.Start {
+		// Fail closed on PID/SID reuse: never watch or fence an unrelated process.
+		_ = unix.Close(pidfd)
+		return &linuxDomain{
+			identity:     identity,
+			pidfd:        -1,
+			uncertain:    true,
+			uncertainErr: fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, identity.PID, identity.Start, st.start),
+		}, nil
+	}
+	if st.isDead() {
+		_ = unix.Close(pidfd)
+		return &linuxDomain{identity: identity, pidfd: -1, dead: true}, nil
+	}
+	return &linuxDomain{identity: identity, pidfd: pidfd}, nil
+}
+
+func (d *linuxDomain) Identity() Identity { return d.identity }
+
+// Probe checks the held pidfd via non-blocking poll(2): zero /proc opens on
+// every steady-state scan of a known peer.
+func (d *linuxDomain) Probe() Liveness {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.uncertain {
+		return Unknown
+	}
+	if d.dead {
+		return Dead
+	}
+	if d.closed || d.pidfd < 0 {
+		return Unknown
+	}
+	fds := []unix.PollFd{{Fd: int32(d.pidfd), Events: unix.POLLIN}}
+	for {
+		n, err := unix.Poll(fds, 0)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return Unknown
+		}
+		if n == 0 {
+			return Alive
+		}
+		if fds[0].Revents&(unix.POLLIN|unix.POLLHUP) != 0 {
+			_ = unix.Close(d.pidfd)
+			d.pidfd = -1
+			d.dead = true
+			return Dead
+		}
+		if fds[0].Revents&(unix.POLLERR|unix.POLLNVAL) != 0 {
+			return Unknown
+		}
+		return Alive
+	}
+}
+
+func (d *linuxDomain) Empty() (bool, error) {
+	d.mu.Lock()
+	if d.uncertain {
+		err := d.uncertainErr
+		d.mu.Unlock()
+		return false, err
+	}
+	d.mu.Unlock()
+
+	switch d.Probe() {
+	case Alive:
+		return false, nil
+	case Unknown:
+		return false, errDomainUnknown
+	}
+
+	members, err := linuxSessionMembers(d.identity.PID, d.identity.Start, true)
+	if err != nil {
+		if errors.Is(err, errIdentityMismatch) {
+			d.markUncertain(err)
+		}
+		return false, err
+	}
+	return len(members) == 0, nil
+}
+
+func (d *linuxDomain) Fence(ctx context.Context) (result error) {
+	defer func() { result = classifyAccessDenied(result) }()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	d.mu.Lock()
+	if d.uncertain {
+		err := d.uncertainErr
+		d.mu.Unlock()
+		return err
+	}
+	if d.pidfd >= 0 {
+		if err := unix.PidfdSendSignal(d.pidfd, unix.SIGKILL, nil, 0); errors.Is(err, unix.EPERM) {
+			d.mu.Unlock()
+			return err
+		}
+	}
+	d.mu.Unlock()
+
+	for attempt := 0; ; attempt++ {
+		members, err := linuxSessionMembers(d.identity.PID, d.identity.Start, true)
+		if err != nil {
+			if errors.Is(err, errIdentityMismatch) {
+				d.markUncertain(err)
+			}
+			return err
+		}
+		if len(members) == 0 {
+			d.markDead()
+			return nil
+		}
+		if err := signalUnixMembers(members, func(m unixProcMember) error {
+			return linuxKillVerifiedMember(d.identity.PID, m)
+		}); err != nil {
+			return err
+		}
+		if err := unixFenceBackoff(ctx, attempt); err != nil {
+			return err
+		}
+	}
+}
+
+// linuxKillVerifiedMember opens a pidfd first, then verifies that /proc/<pid>/stat
+// still matches the exact raw start time and target SID before signaling via
+// pidfd_send_signal (kernel-atomic against PID and process-group reuse).
+func linuxKillVerifiedMember(targetSID int, m unixProcMember) error {
+	pfd, err := unix.PidfdOpen(m.pid, 0)
+	if err != nil {
+		if errors.Is(err, unix.ESRCH) {
+			return nil
+		}
+		return err
+	}
+	defer unix.Close(pfd)
+	st, err := linuxReadProcStat(m.pid)
+	if errors.Is(err, unix.EPERM) {
+		return err
+	}
+	if err != nil || st.isDead() || st.start != m.start || st.sid != targetSID {
+		return nil
+	}
+	err = unix.PidfdSendSignal(pfd, unix.SIGKILL, nil, 0)
+	if errors.Is(err, unix.ESRCH) {
+		return nil
+	}
+	return err
+}
+
+func (d *linuxDomain) Close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.closed = true
+	if d.pidfd >= 0 {
+		err := unix.Close(d.pidfd)
+		d.pidfd = -1
+		return err
+	}
+	return nil
+}
+
+func (d *linuxDomain) markDead() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.dead = true
+	if d.pidfd >= 0 {
+		_ = unix.Close(d.pidfd)
+		d.pidfd = -1
+	}
+}
+
+func (d *linuxDomain) markUncertain(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.uncertain = true
+	d.uncertainErr = err
+	if d.pidfd >= 0 {
+		_ = unix.Close(d.pidfd)
+		d.pidfd = -1
+	}
+}
+
+// linuxSessionMembers lists live (non-zombie) processes in session targetSID.
+// If targetSID currently exists with a different raw start time, it fails closed
+// with errIdentityMismatch so an unrelated reused session is never signaled.
+// Because Linux /proc enumeration is not kernel-atomic (pidfd alone does not
+// provide an atomic session snapshot), requireStableEmpty performs a bounded
+// double /proc pass: mid-scan ESRCH vanishes or newly appearing/vanishing PIDs
+// trigger a retry, failing closed with errUnstableSnapshot under sustained churn.
+func linuxSessionMembers(targetSID int, leaderStart uint64, requireStableEmpty bool) ([]unixProcMember, error) {
+	selfUID := uint32(os.Getuid())
+	selfEUID := uint32(os.Geteuid())
+
+	for attempt := 0; attempt < linuxMaxEmptySnapshotRetries; attempt++ {
+		members, checkedPIDs, sawVanished, err := scanLinuxProcPass(targetSID, leaderStart, selfUID, selfEUID)
+		if err != nil {
+			return nil, err
+		}
+		if len(members) > 0 || !requireStableEmpty {
+			return members, nil
+		}
+		if sawVanished {
+			continue
+		}
+		// Second confirmation pass off the hot path to detect fork+exit races
+		// or PID churn across the first non-atomic /proc enumeration.
+		members2, checkedPIDs2, sawVanished2, err := scanLinuxProcPass(targetSID, leaderStart, selfUID, selfEUID)
+		if err != nil {
+			return nil, err
+		}
+		if len(members2) > 0 || sawVanished2 {
+			continue
+		}
+		stable := true
+		for pid := range checkedPIDs {
+			if _, ok := checkedPIDs2[pid]; !ok {
+				stable = false
+				break
+			}
+		}
+		if stable {
+			return nil, nil
+		}
+	}
+	return nil, errUnstableSnapshot
+}
+
+func scanLinuxProcPass(targetSID int, leaderStart uint64, selfUID, selfEUID uint32) (members []unixProcMember, checkedSameUID map[int]struct{}, sawVanished bool, err error) {
+	st, err := linuxReadProcStat(targetSID)
+	if err == nil {
+		if st.start != leaderStart {
+			return nil, nil, false, fmt.Errorf("%w (pid=%d want=%d got=%d)", errIdentityMismatch, targetSID, leaderStart, st.start)
+		}
+		if !st.isDead() {
+			members = append(members, unixProcMember{
+				pid:   targetSID,
+				pgid:  st.pgrp,
+				start: st.start,
+			})
+		}
+	} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, unix.ESRCH) {
+		return nil, nil, false, err
+	}
+
+	procDir, err := os.Open("/proc")
+	if err != nil {
+		return nil, nil, false, err
+	}
+	entries, listErr := directoryNames(procDir)
+	_ = procDir.Close()
+	if listErr != nil {
+		return nil, nil, false, listErr
+	}
+	checkedSameUID = make(map[int]struct{}, len(entries))
+	for _, name := range entries {
+		pid, err := strconv.Atoi(name)
+		if err != nil || pid <= 0 || pid == targetSID {
+			continue
+		}
+		sid, err := unix.Getsid(pid)
+		if errors.Is(err, unix.ESRCH) {
+			sawVanished = true
+			continue
+		}
+		if errors.Is(err, unix.EPERM) {
+			var pstat unix.Stat_t
+			if selfEUID != 0 && unix.Stat("/proc/"+name, &pstat) == nil && pstat.Uid != selfUID && pstat.Uid != selfEUID {
+				continue
+			}
+			return nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
+		}
+		if err != nil {
+			return nil, nil, false, fmt.Errorf("wslock: getsid(%d): %w", pid, err)
+		}
+		if sid != targetSID {
+			checkedSameUID[pid] = struct{}{}
+			continue
+		}
+		childStat, err := linuxReadProcStat(pid)
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+			sawVanished = true
+			continue
+		}
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if childStat.sid != targetSID || childStat.isDead() {
+			continue
+		}
+		members = append(members, unixProcMember{
+			pid:   pid,
+			pgid:  childStat.pgrp,
+			start: childStat.start,
+		})
+	}
+	return members, checkedSameUID, sawVanished, nil
+}

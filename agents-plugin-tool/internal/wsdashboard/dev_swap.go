@@ -1,0 +1,139 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
+
+// ConfigKeyDevSourceSwapEnabled opts a release build into the runtime live
+// source swap. It is global-only, and the gate reads it on every call.
+const ConfigKeyDevSourceSwapEnabled = "dashboard.dev_source_swap_enabled"
+
+const devSwapRefusal = "release build: set " + ConfigKeyDevSourceSwapEnabled + " to enable"
+
+func swapAllowed(version string, cfg *ConfigBackend) (bool, string) {
+	if devBuildKind(version) == "dev" {
+		return true, ""
+	}
+	if cfg != nil {
+		if raw, ok := wsconfig.GlobalOverride(cfg.Options, ConfigKeyDevSourceSwapEnabled); ok && raw == "true" {
+			return true, ""
+		}
+	}
+	return false, devSwapRefusal
+}
+
+func normalizeDevSource(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("source path must be absolute")
+	}
+	for _, candidate := range []string{filepath.Join(path, "agents-plugin-tool"), path} {
+		hasAssets := true
+		for _, sub := range wsdevassets.AssetDirs {
+			info, err := os.Stat(filepath.Join(candidate, sub))
+			if err != nil || !info.IsDir() {
+				hasAssets = false
+				break
+			}
+		}
+		if hasAssets {
+			return filepath.EvalSymlinks(candidate)
+		}
+	}
+	return "", fmt.Errorf("source path must contain the asset directories")
+}
+
+// Both inputs are resolved real paths. Use the rail's path identity before
+// Rel so Windows casing cannot turn an admitted source into a different root.
+func devSourceWithin(root, target string) bool {
+	rel, err := filepath.Rel(admissionPathKey(root), admissionPathKey(target))
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)))
+}
+
+func (d *Daemon) devSourceRoots() []string {
+	workspaces, worktrees, _ := d.settingsTargets()
+	roots := make([]string, 0, len(workspaces)+len(worktrees))
+	for _, path := range workspaces {
+		roots = append(roots, path)
+	}
+	for _, tree := range worktrees {
+		roots = append(roots, tree.path)
+	}
+	return roots
+}
+
+func admittedDevSource(target string, roots []string) bool {
+	for _, root := range roots {
+		real, err := filepath.EvalSymlinks(root)
+		if err == nil && devSourceWithin(real, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Daemon) handleDevLiveSourceSwap(w http.ResponseWriter, r *http.Request) {
+	if !localViewer(r) {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !sameOrigin(r) {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
+	allowed, refusal := d.devSwapGate()
+	if !allowed {
+		http.Error(w, refusal, http.StatusForbidden)
+		return
+	}
+	var body struct {
+		Path string `json:"path"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		http.Error(w, "invalid source path body", http.StatusBadRequest)
+		return
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		http.Error(w, "invalid source path body", http.StatusBadRequest)
+		return
+	}
+	target, err := normalizeDevSource(body.Path)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	roots := d.devSourceRoots()
+	if !admittedDevSource(target, roots) {
+		http.Error(w, "source path outside registered workspaces and worktrees", http.StatusForbidden)
+		return
+	}
+	root, err := wsdevassets.Open(target)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// Open resolves again: confine the root it actually opened too, in case
+	// a directory was replaced after the first admission check.
+	if !admittedDevSource(root.Dir(), roots) {
+		http.Error(w, "source path outside registered workspaces and worktrees", http.StatusForbidden)
+		return
+	}
+	snap := wsdevassets.Swap(root)
+	fmt.Fprintf(d.log, "dashboard: swapped live assets path=%q generation=%d\n", root.Dir(), snap.Gen)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, d.devLiveSourceStatus(snap, allowed, refusal))
+}

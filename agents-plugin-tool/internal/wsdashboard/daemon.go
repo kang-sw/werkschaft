@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wsmeeting"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -222,6 +223,8 @@ type DaemonOptions struct {
 	// startup snapshot load succeed, before Agents.Start and before the HTTP
 	// server starts accepting requests.
 	OnMetaReady func(d *Daemon, store *wsmeta.Store, snap *wsmeta.Snapshot)
+	// OnAgentsReady runs after runner recovery and before any HTTP request.
+	OnAgentsReady func(d *Daemon)
 	// OnLegacyFallback runs under the singleton lock when SQLite cutover
 	// returns wsmeta.ErrCutoverUnsupported, so deferred legacy stores load
 	// from legacy JSON files instead.
@@ -326,7 +329,10 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
-	hudTiers hudTierCache
+	miniPrivate sync.Map // private reply IDs retained through close/prune within this run
+	mini        MiniAssistant
+	miniDigest  func(context.Context, string, string) (string, error)
+	hudTiers    hudTierCache
 	// bootID is immutable after startup; package tests may supply a fixed identity.
 	bootID                         string
 	gitReads                       gitReadCache
@@ -583,6 +589,12 @@ type Daemon struct {
 	// (ExecJobsChanged bumps it).
 	execHUD        atomic.Pointer[ExecJobsService]
 	execRev        atomic.Int64
+	lockService    atomic.Pointer[LockService]
+	lockServiceMu  sync.Mutex
+	lockServiceCh  chan struct{}
+	lockHistory    atomic.Pointer[wslockhistory.Store]
+	lockHistoryMu  sync.Mutex
+	lockProfiles   atomic.Pointer[[]string]
 	trackerData    atomic.Int64
 	trackerAnswers trackerAnswers
 	// entries caches rendered conversation entries per session.

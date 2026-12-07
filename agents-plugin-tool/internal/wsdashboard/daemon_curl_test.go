@@ -43,6 +43,7 @@ func TestDaemonCurlAccessExemptClassificationComplete(t *testing.T) {
 		"ProxyHTTPPath":            ProxyHTTPPath,
 		"FullStopPath":             FullStopPath,
 		"companionChangedPath":     companionChangedPath,
+		"LockWakePath":             LockWakePath,
 		"wscred.TokenRoutePath":    wscred.TokenRoutePath,
 		"credentialChangePath":     credentialChangePath,
 		"EndpointChangePath":       EndpointChangePath,
@@ -192,6 +193,9 @@ func TestDaemonCurlValidationForbiddenPathsAndRedaction(t *testing.T) {
 
 	// Forbidden paths rejected for EVERY method (including GET and POST without even asking confirmation).
 	forbidden := []string{
+		"/api/dev/live-source/swap",
+		"/API/DEV/LIVE-SOURCE/SWAP",
+		"/api/dev/live-source/%73wap",
 		"/api/ext/chat",
 		"/api/ext/chat/",
 		"/api/ext/chat/plugins/demo/messages",

@@ -3,6 +3,8 @@ import type { RemoteChatBroker } from "./broker.ts";
 
 export type BindingMode = "unbound" | "local_only" | "remote_bound";
 export type DeliveryMode = "auto-wake" | "manual-poll" | "stopped" | "ineligible";
+export type FanoutMode = "pwa" | "daemon";
+export type RoomStopReason = "" | "paused" | "hop_limit" | "loop_breaker" | "peer_unsupported" | "mesh_unavailable";
 export type ConversationKind = "dm" | "group";
 export type TurnState = "idle" | "busy" | "stopped";
 export type TransportKind = "local_only" | "cf_oauth" | "direct_relay_ws";
@@ -25,6 +27,8 @@ export interface SessionDirectoryEntry {
   delivery_mode: DeliveryMode;
   turn_state: TurnState;
   status: string;
+  subagent_count?: number;
+  background_task_count?: number;
   updated_at: string;
 }
 
@@ -39,6 +43,70 @@ export interface MessageEnvelope {
   sender: string;
   members: string;
   text: string;
+  ts: string;
+}
+
+export interface RoomMember {
+  host_id: string;
+  session_reply_id: string;
+  label: string;
+  muted: boolean;
+}
+export interface RoomManifest {
+  conv_id: string;
+  manifest_rev: number;
+  updated_by_device: string;
+  title: string;
+  fanout_mode: FanoutMode;
+  members: RoomMember[];
+  hop_budget: number;
+  paused: boolean;
+}
+export interface DeviceCapabilitiesEnvelope {
+  v: 1;
+  type: "device_capabilities";
+  features: string[];
+  ts?: string;
+}
+export interface RoomManifestUpsertEnvelope {
+  v: 1;
+  type: "room_manifest_upsert";
+  manifest: RoomManifest;
+  ts: string;
+}
+export interface RoomControlEnvelope {
+  v: 1;
+  type: "room_control";
+  conv_id: string;
+  action: "pause" | "resume" | "reset_hops";
+  control_id: string;
+  manifest?: RoomManifest;
+  ts: string;
+}
+export interface RoomSyncManifestEnvelope {
+  v: 1;
+  type: "room_sync_manifest";
+  event_id: string;
+  manifest: RoomManifest;
+  ts: string;
+}
+export interface RoomSyncEventEnvelope {
+  v: 1;
+  type: "room_sync_event";
+  event_id: string;
+  origin_event_id: string;
+  conv_id: string;
+  display_only: true;
+  role: "agent" | "human";
+  origin_host_id: string;
+  session_reply_id: string;
+  sender_label: string;
+  text: string;
+  hop: number;
+  manifest_rev: number;
+  forwarding_stopped: boolean;
+  stop_reason: RoomStopReason;
+  skipped_hosts: string[];
   ts: string;
 }
 
@@ -98,6 +166,8 @@ export interface ReceiptEnvelope extends ConversationEnvelope {
 export interface TurnStatusEnvelope extends ConversationEnvelope {
   type: "turn_status";
   status: "turn_busy" | "turn_idle" | "turn_ended_no_reply";
+  subagent_count?: number;
+  background_task_count?: number;
 }
 
 export interface SystemNoticeEnvelope extends ConversationEnvelope {
@@ -108,6 +178,7 @@ export interface SystemNoticeEnvelope extends ConversationEnvelope {
 export interface DirectorySnapshotEnvelope {
   v: 1;
   type: "directory_snapshot";
+  daemon_room_fanout?: boolean;
   entries: SessionDirectoryEntry[];
   ts: string;
 }
@@ -115,6 +186,7 @@ export interface DirectorySnapshotEnvelope {
 export interface DirectoryDeltaEnvelope {
   v: 1;
   type: "directory_delta";
+  daemon_room_fanout?: boolean;
   upsert: SessionDirectoryEntry[];
   remove: string[];
   relay_moved?: { relay_url: string };
@@ -122,8 +194,8 @@ export interface DirectoryDeltaEnvelope {
   ts: string;
 }
 
-export type HostEnvelope = DirectorySnapshotEnvelope | DirectoryDeltaEnvelope | ReplyEnvelope | ReceiptEnvelope | TurnStatusEnvelope | SystemNoticeEnvelope;
-export type DeviceEnvelope = MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
+export type HostEnvelope = RoomSyncManifestEnvelope | RoomSyncEventEnvelope | DirectorySnapshotEnvelope | DirectoryDeltaEnvelope | ReplyEnvelope | ReceiptEnvelope | TurnStatusEnvelope | SystemNoticeEnvelope;
+export type DeviceEnvelope = DeviceCapabilitiesEnvelope | RoomManifestUpsertEnvelope | RoomControlEnvelope | MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
 
 export interface RemoteAPIError {
   code: string;
@@ -219,6 +291,7 @@ export interface HostRecord {
 }
 
 export interface MemberRef {
+  label?: string;
   host_id: string;
   session_reply_id: string;
   muted?: boolean;
@@ -229,15 +302,22 @@ export interface ContactSession extends SessionDirectoryEntry {
 }
 
 export interface ConversationRecord {
+  fanout_mode?: FanoutMode;
+  manifest_rev?: number;
+  updated_by_device?: string;
   conv_id: string;
   conv_kind: ConversationKind;
   room_title: string;
   members: MemberRef[];
+  hop_unlimited?: boolean;
+  forwarding_stopped?: boolean;
+  forward_pending_event_ids?: string[];
   hop_count: number;
   hop_budget: number;
   hop_paused: boolean;
   muted: boolean;
   auto_flush: boolean;
+  auto_flush_preference?: boolean;
   pending_flush_event_ids: string[];
   created_at: string;
   updated_at: string;
@@ -250,6 +330,13 @@ export interface MemberReceipt extends MemberRef {
 }
 
 export interface ChatMessage {
+  origin_event_id?: string;
+  display_only?: boolean;
+  sender_label?: string;
+  forwarding_stopped?: boolean;
+  stop_reason?: RoomStopReason;
+  skipped_hosts?: string[];
+  marker?: "gap";
   event_id: string;
   conv_id: string;
   role: "human" | "agent" | "divider" | "system" | "forward";
@@ -281,6 +368,7 @@ export type BackupHost = Pick<HostRecord, "host_id" | "host_name" | "relay_url" 
 export interface ZeroSecretBackupV1 {
   v: 1;
   exported_at: string;
+  host_colors?: Record<string, string>;
   hosts: BackupHost[];
   contacts: ContactSession[];
   conversations: ConversationRecord[];

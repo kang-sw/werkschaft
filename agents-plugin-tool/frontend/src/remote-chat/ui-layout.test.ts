@@ -11,99 +11,8 @@ import { createServe } from "./ui-serve.ts";
 import { translator } from "./ui-strings.ts";
 import type { ChatMessage, ContactSession, ConversationRecord, MountOptions, ServeStatusView } from "./types.ts";
 
-class FixtureNode extends EventTarget {
-  children: FixtureNode[] = []; parent: FixtureNode | null = null;
-  attributes: Record<string, string> = {}; dataset: Record<string, string> = {};
-  className = ""; hidden = false; disabled = false; checked = false; value = ""; title = ""; href = "";
-  id = ""; localName: string; namespaceURI = "http://www.w3.org/1999/xhtml";
-  ownerDocument!: Document; style = { height: "", border: "" }; scrollHeight = 32;
-  private text = "";
-  constructor(tag: string) { super(); this.localName = tag; }
-  get textContent(): string { return this.text + this.children.map((child) => child.textContent).join(""); }
-  set textContent(value: string) { this.text = value; for (const child of this.children) child.parent = null; this.children = []; }
-  get firstChild(): FixtureNode | null { return this.children[0] ?? null; }
-  get nextSibling(): FixtureNode | null { return this.parent?.children[this.parent.children.indexOf(this) + 1] ?? null; }
-  get parentNode() { return this.parent; }
-  get childNodes() { return this.children; }
-  get isConnected(): boolean { return this.parent?.isConnected ?? this.localName === "html"; }
-  classList = {
-    add: (name: string) => { if (!this.className.split(" ").includes(name)) this.className += " " + name; },
-    remove: (name: string) => { this.className = this.className.split(" ").filter((value) => value !== name).join(" "); },
-    toggle: (name: string, force?: boolean) => { const next = force ?? !this.className.split(" ").includes(name); if (next) this.classList.add(name); else this.classList.remove(name); return next; },
-  };
-  setAttribute(name: string, value: string) { this.attributes[name] = value; if (name === "class") this.className = value; }
-  getAttribute(name: string) { return this.attributes[name] ?? null; }
-  removeAttribute(name: string) { delete this.attributes[name]; }
-  append(...nodes: FixtureNode[]) { for (const node of nodes) this.insertBefore(node, null); }
-  insertBefore(node: FixtureNode, cursor: FixtureNode | null) {
-    node.remove(); node.parent = this;
-    this.children.splice(cursor ? this.children.indexOf(cursor) : this.children.length, 0, node); return node;
-  }
-  removeChild(node: FixtureNode) { this.children.splice(this.children.indexOf(node), 1); node.parent = null; return node; }
-  remove() { this.parent?.removeChild(this); }
-  contains(node: FixtureNode): boolean { return this === node || this.children.some((child) => child.contains(node)); }
-  matches(selector: string): boolean {
-    if (selector.includes(",")) return selector.split(",").some((part) => this.matches(part.trim()));
-    if (selector.includes(":not(:disabled)")) return !this.disabled && this.matches(selector.replace(":not(:disabled)", ""));
-    if (selector.startsWith(".")) return this.className.split(" ").includes(selector.slice(1));
-    const match = /^([a-z]*)?\[([a-z-]+)(?:=["']?([^"'\]]*)["']?)?\]$/.exec(selector);
-    if (match) {
-      const [, tag, attr, value] = match;
-      const actual = attr === "hidden" ? (this.hidden ? "" : null) : attr!.startsWith("data-") ? this.dataset[attr!.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase())] : this.getAttribute(attr!);
-      return (!tag || this.localName === tag) && actual != null && (value == null || actual === value);
-    }
-    return this.localName === selector;
-  }
-  closest(selector: string): FixtureNode | null { return this.matches(selector) ? this : this.parent?.closest(selector) ?? null; }
-  querySelectorAll(selector: string): FixtureNode[] { return this.children.flatMap((node) => [...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector)]); }
-  querySelector(selector: string) { return this.querySelectorAll(selector)[0] ?? null; }
-  focus() { (this.ownerDocument as unknown as { activeElement: FixtureNode }).activeElement = this; }
-  click() { if (!this.disabled) this.dispatchEvent(new Event("click")); }
-}
-class MediaFixture extends EventTarget {
-  matches: boolean;
-  constructor(matches: boolean) { super(); this.matches = matches; }
-  change(matches: boolean) { this.matches = matches; this.dispatchEvent(Object.assign(new Event("change"), { matches })); }
-}
-function documentFixture(wide = false, standalone = false) {
-  const media = new MediaFixture(wide); const installed = new MediaFixture(standalone);
-  const values = new Map<string, string>(); const copied: string[] = []; const history: string[] = [];
-  const root = new FixtureNode("html"); const head = new FixtureNode("head"); const body = new FixtureNode("body"); root.append(head, body);
-  const doc = Object.assign(new EventTarget(), {
-    documentElement: root, head, body, hidden: false, visibilityState: "visible", activeElement: null as FixtureNode | null,
-    createElement(tag: string) { const value = new FixtureNode(tag); value.ownerDocument = doc as unknown as Document; return value; },
-    createTextNode(text: string) { const node = new FixtureNode("#text"); node.textContent = text; return node; },
-    createElementNS(ns: string, tag: string) { const value = this.createElement(tag); value.namespaceURI = ns; return value; },
-    querySelectorAll: (selector: string) => root.querySelectorAll(selector),
-    getElementById: (id: string) => all(root).find((node) => node.id === id) ?? null,
-    location: { origin: "https://pwa.example", pathname: "/remote/", search: "", hash: "", href: "https://pwa.example/remote/" },
-    defaultView: {
-      matchMedia: (query: string) => query === "(min-width: 768px)" ? media : installed,
-      localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } },
-      navigator: { standalone: false, clipboard: { writeText: async (value: string) => { copied.push(value); } } },
-      history: { replaceState: (_state: unknown, _unused: string, url: string) => { history.push(url); doc.location.hash = ""; } },
-    },
-  });
-  root.ownerDocument = head.ownerDocument = body.ownerDocument = doc as unknown as Document;
-  return { doc: doc as unknown as Document, raw: doc, media, installed, values, copied, history };
-}
-function all(root: FixtureNode): FixtureNode[] { return [root, ...root.children.flatMap(all)]; }
-function find(root: FixtureNode, selector: string) { const node = root.querySelector(selector); assert.ok(node, selector); return node; }
-function labeled(root: FixtureNode, label: string) { const node = all(root).find((n) => n.getAttribute("aria-label") === label || n.textContent === label && n.localName === "button"); assert.ok(node, label); return node; }
-function visible(node: FixtureNode): boolean { return !node.hidden && (!node.parent || visible(node.parent)); }
-async function drain(broker: RemoteChatBroker) { await broker.ready; await broker.idle(); await new Promise<void>((resolve) => setImmediate(resolve)); }
-const contact: ContactSession = { host_id: "pc", session_reply_id: "agent", session_label: "Research", dir_name: "project", branch_name: "develop", harness: "codex", hosted: true, binding_mode: "remote_bound", delivery_mode: "auto-wake", turn_state: "idle", status: "active", updated_at: "" };
-const room: ConversationRecord = { conv_id: "room", conv_kind: "dm", room_title: "", members: [{ host_id: "pc", session_reply_id: "agent" }], hop_count: 0, hop_budget: 4, hop_paused: false, muted: false, auto_flush: false, pending_flush_event_ids: [], created_at: "", updated_at: "" };
-async function fixture(t: TestContext, mode: "desktop" | "mobile", wide = false, extra: Partial<MountOptions> = {}, rooms = true, standalone = false) {
-  const dom = documentFixture(wide, standalone); const store = new MemoryStore();
-  await store.putHost({ host_id: "pc", host_name: "Office PC", relay_url: "https://relay.example", is_local: false, status: "paired", last_seq: 0, updated_at: "" });
-  await store.putContact(contact); if (rooms) await store.putConversation(room);
-  const broker = new RemoteChatBroker({ store }); await broker.ready;
-  const element = dom.raw.createElement("main"); dom.raw.body.append(element);
-  const view = (mode === "desktop" ? mountDesktopDrawer : mountMobilePwa)(element as unknown as HTMLElement, { broker, locale: "ko", ...extra });
-  t.after(() => { view.destroy(); broker.close(); }); await drain(broker);
-  return { ...dom, element, view, broker, store };
-}
+import { FixtureNode, documentFixture, all, find, labeled, visible, drain, contact, room, fixture } from "./ui-fixture.test.ts";
+
 function pairLink() {
   const pk = encodeBase64URL(generateX25519KeyPair().publicKey);
   return formatPWAPairURL("https://pwa.example/remote/", "ws-pair://v1?" + new URLSearchParams({ relay: "https://relay.example", host: "pc", pk, code: "one-time", name: "Office PC" }));
@@ -586,4 +495,50 @@ for (const mode of ["mobile", "desktop"] as const) test(mode + " chat integrates
   reconnect.click(); assert.equal(calls, 2);
   labeled(header, "대화 옵션").click();
   assert.equal(all(find(f.element, ".rc-modal-card")).some((n) => n.textContent === "재연결"), false);
+});
+
+test("composer leaves Enter and IME alone; Ctrl/Cmd+Enter and button send", async () => {
+  const f = documentFixture();
+  let sends = 0, task: Promise<unknown> | undefined;
+  const broker = { async sendHumanMessage() { sends++; } } as unknown as RemoteChatBroker;
+  const chat = createChat(f.doc, broker, translator({ locale: "en" }), { back() {}, add() {}, run(fn) { task = fn(); } });
+  chat.update({ ...room, read_only: false, section: "active" }, [], { contacts: [contact], hosts: [] });
+  function key(extra: Record<string, unknown>) {
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { key: "Enter", ...extra });
+    chat.input.dispatchEvent(event); return event;
+  }
+  chat.input.value = "first\nsecond";
+  assert.equal(key({}).defaultPrevented, false); assert.equal(sends, 0);
+  assert.equal(key({ shiftKey: true }).defaultPrevented, false);
+  assert.equal(key({ ctrlKey: true, isComposing: true }).defaultPrevented, false);
+  assert.equal(key({ metaKey: true, keyCode: 229 }).defaultPrevented, false);
+  for (const extra of [{ ctrlKey: true }, { metaKey: true }]) {
+    chat.input.value = "send me"; assert.equal(key(extra).defaultPrevented, true); await task;
+  }
+  chat.input.value = "button"; (chat.element as unknown as FixtureNode).querySelector(".rc-send-btn")!.click(); await task;
+  assert.equal(sends, 3); assert.match(chat.input.title, /newline/); chat.destroy();
+});
+
+test("group member spinners patch independently and host colors reach every surface", async (t) => {
+  const f = await fixture(t, "mobile");
+  const peer = { ...contact, session_reply_id: "peer", session_label: "Peer" };
+  await f.store.putContact(peer); await f.broker.reloadFromStore();
+  const group = await f.broker.createConversation([contact, peer], "Group");
+  f.view.focusLatestUnread(); await drain(f.broker);
+  const pills = find(f.element, ".rc-member-bar").querySelectorAll(".rc-member-pill");
+  assert.equal(pills.length, 2);
+  const spinners = pills.map(pill => find(pill, ".rc-member-spinner"));
+  assert.ok(spinners.every(spinner => spinner.hidden));
+  await f.broker.receive("pc", { v: 1, type: "turn_status", event_id: "busy-group", conv_id: group.conv_id, session_reply_id: peer.session_reply_id, status: "turn_busy", ts: "1" }); await drain(f.broker);
+  assert.equal(spinners[0]!.hidden, true); assert.equal(spinners[1]!.hidden, false);
+  assert.match(spinners[1]!.getAttribute("aria-label")!, /Peer/);
+  await f.broker.setHostColor("pc", "#abcdef"); await drain(f.broker);
+  assert.equal((pills[0]!.style as unknown as Record<string, string>)["--rc-host-color"], "#abcdef");
+  assert.equal(find(f.element, ".rc-member-bar").children[0], pills[0]);
+  await f.broker.receive("pc", { v: 1, type: "turn_status", event_id: "idle-group", conv_id: group.conv_id, session_reply_id: peer.session_reply_id, status: "turn_idle", ts: "2" }); await drain(f.broker);
+  assert.ok(spinners.every(spinner => spinner.hidden));
+  f.view.openTab("addressbook"); await drain(f.broker);
+  const color = labeled(f.element, "사용자 지정 색상"); color.value = "#112233"; color.dispatchEvent(new Event("input")); await drain(f.broker);
+  assert.equal(f.broker.getHostColors().pc, "#112233");
+  labeled(f.element, "자동 색상 복원").click(); await drain(f.broker); assert.deepEqual(f.broker.getHostColors(), {});
 });

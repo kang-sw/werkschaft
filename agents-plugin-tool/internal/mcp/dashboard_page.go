@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -140,6 +141,8 @@ type boardMemo struct {
 	renders int
 	// topicRenders is an opt-in test probe; production retains no per-ID counters.
 	topicRenders map[string]int
+	// beforeStore is an opt-in test boundary, installed before rendering.
+	beforeStore func()
 }
 
 type boardMemoEntry struct {
@@ -198,12 +201,13 @@ func (src *DashboardSessionSource) renderBoardTiming(key string, record sessionR
 }
 
 func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record sessionRecord, replyID, lang string, reasked map[int]int64, pre boardMailInput, timing *wsdashboard.ServerTiming) (boardRender, bool) {
+	snap := wsdevassets.Current()
 	started := timing.Start()
 	decision := "miss"
 	defer func() { timing.End("board", started, decision) }()
-	if wswhiteboard.DevAssetsOn() {
+	if snap.Root != nil {
 		decision = "dev-bypass"
-		return src.renderBoardTopicsWithMail(key, record, replyID, lang, servedImagePaths(record), pre, nil)
+		return src.renderBoardTopicsWithMailFor(snap, key, record, replyID, lang, servedImagePaths(record), pre, nil)
 	}
 	if !pre.ready {
 		pre.print, pre.marker, pre.hasMarker, _ = src.sessionMailStateMemo(replyID, key)
@@ -232,7 +236,7 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 	if !had || prev.board.imageRevision != record.boardRevision {
 		images = servedImagePaths(record)
 	}
-	board, ok := src.renderBoardTopicsWithMail(key, record, replyID, lang, images, pre, func(out *boardRender) wswhiteboard.TopicReuse {
+	board, ok := src.renderBoardTopicsWithMailFor(snap, key, record, replyID, lang, images, pre, func(out *boardRender) wswhiteboard.TopicReuse {
 		return func(id, revision string, render func() (wswhiteboard.TopicUnit, error)) (wswhiteboard.TopicUnit, error) {
 			if old, found := prev.topics[id]; found && prev.shared == shared && old.revision == revision {
 				topics[id] = old
@@ -261,12 +265,18 @@ func (src *DashboardSessionSource) renderBoardTimingWithMail(key string, record 
 	// time; it is this render's stamp only when the list did not change.
 	// A first render has none, and the next read renders once more.
 	entry := boardMemoEntry{base: base, board: board, stamp: stamp, stampOK: had && slices.Equal(prev.board.watch, board.watch), shared: shared, topics: topics}
+	if m.beforeStore != nil {
+		m.beforeStore()
+	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if wsdevassets.Current() != snap {
+		return board, true
+	}
 	if _, replaces := m.entries[memoKey]; m.entries == nil || !replaces && len(m.entries) >= boardMemoMax {
 		m.entries = map[string]boardMemoEntry{}
 	}
 	m.entries[memoKey] = entry
-	m.mu.Unlock()
 	return board, true
 }
 
@@ -360,6 +370,10 @@ func (src *DashboardSessionSource) renderBoardTopics(key string, record sessionR
 }
 
 func (src *DashboardSessionSource) renderBoardTopicsWithMail(key string, record sessionRecord, replyID, lang string, images []string, pre boardMailInput, reuse func(*boardRender) wswhiteboard.TopicReuse) (boardRender, bool) {
+	return src.renderBoardTopicsWithMailFor(wsdevassets.Current(), key, record, replyID, lang, images, pre, reuse)
+}
+
+func (src *DashboardSessionSource) renderBoardTopicsWithMailFor(snap *wsdevassets.Snapshot, key string, record sessionRecord, replyID, lang string, images []string, pre boardMailInput, reuse func(*boardRender) wswhiteboard.TopicReuse) (boardRender, bool) {
 	src.boards.mu.Lock()
 	src.boards.renders++
 	src.boards.mu.Unlock()
@@ -410,7 +424,7 @@ func (src *DashboardSessionSource) renderBoardTopicsWithMail(key string, record 
 	if reuse != nil {
 		topicReuse = reuse(&out)
 	}
-	regions, units, err := wswhiteboard.RenderUnits(view, topicReuse)
+	regions, units, err := wswhiteboard.RenderUnitsFor(snap, view, topicReuse)
 	if err != nil {
 		appendDebugEvent("dashboard.page_render_failed", map[string]any{"error": err.Error()})
 		return boardRender{}, false
@@ -418,7 +432,11 @@ func (src *DashboardSessionSource) renderBoardTopicsWithMail(key string, record 
 	// Lazy history has no image URLs in the initial board to change. The
 	// client uses this deterministic stamp to refresh retained image frames,
 	// including after reconnecting to a replacement daemon.
-	marker := template.HTML(fmt.Sprintf(`<template data-history-images="%s"></template>`, boardWatchStamp(images)))
+	incarnation := ""
+	if meta := record.boardMetadata(); meta != nil && meta.LoadedAt != "" {
+		incarnation = ` data-board-incarnation="` + template.HTMLEscapeString(meta.LoadedAt) + `"`
+	}
+	marker := template.HTML(fmt.Sprintf(`<template data-history-images="%s"%s></template>`, boardWatchStamp(images), incarnation))
 	units.Shell += marker
 	out.regions = regions
 	out.units = wsdashboard.NewBoardUnits(units)

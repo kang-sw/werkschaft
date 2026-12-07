@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -93,7 +94,10 @@ type companionRigStudioPageData struct {
 }
 
 func readCompanionRigStudioAsset(name string) ([]byte, error) {
-	if root := devAssets.Load(); root != nil {
+	return readCompanionRigStudioAssetFor(wsdevassets.Current(), name)
+}
+func readCompanionRigStudioAssetFor(snap *wsdevassets.Snapshot, name string) ([]byte, error) {
+	if root := snap.Root; root != nil {
 		return root.ReadFile(devAssetDir + "/" + name)
 	}
 	if name == "companion-rig-studio.tmpl" {
@@ -115,6 +119,10 @@ func companionRigStudioCSP(nonce string) string {
 }
 
 func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, error) {
+	return renderCompanionRigStudioPageFor(wsdevassets.Current(), boot)
+}
+
+func renderCompanionRigStudioPageFor(snap *wsdevassets.Snapshot, boot companionRigStudioBoot) (string, string, error) {
 	lang, theme := boot.Lang, boot.Theme
 	if !wsi18n.Supported(lang) {
 		lang = wsi18n.Default
@@ -125,35 +133,35 @@ func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, 
 	}
 	nonce := hex.EncodeToString(nonceRaw[:])
 
-	tmplBytes, err := readCompanionRigStudioAsset("companion-rig-studio.tmpl")
+	tmplBytes, err := readCompanionRigStudioAssetFor(snap, "companion-rig-studio.tmpl")
 	if err != nil {
 		return "", "", fmt.Errorf("read studio template: %w", err)
 	}
-	cssBytes, err := readCompanionRigStudioAsset("dashboard-companion-rig-studio.css")
+	cssBytes, err := readCompanionRigStudioAssetFor(snap, "dashboard-companion-rig-studio.css")
 	if err != nil {
 		return "", "", fmt.Errorf("read studio css: %w", err)
 	}
 
-	authorCSS, err := readCompanionRigStudioAsset("dashboard-companion-rig-studio-author.css")
+	authorCSS, err := readCompanionRigStudioAssetFor(snap, "dashboard-companion-rig-studio-author.css")
 	if err != nil {
 		return "", "", fmt.Errorf("read studio author css: %w", err)
 	}
 	cssBytes = append(append(cssBytes, '\n'), authorCSS...)
 
 	// The clean-v2 shell layer (topbar, viewport toolbar, popover layer) wins over both.
-	layoutCSS, err := readCompanionRigStudioAsset("dashboard-companion-rig-studio-layout.css")
+	layoutCSS, err := readCompanionRigStudioAssetFor(snap, "dashboard-companion-rig-studio-layout.css")
 	if err != nil {
 		return "", "", fmt.Errorf("read studio layout css: %w", err)
 	}
 	cssBytes = append(append(cssBytes, '\n'), layoutCSS...)
 
-	markupCSS, err := readCompanionRigStudioAsset("dashboard-companion-rig-studio-markup.css")
+	markupCSS, err := readCompanionRigStudioAssetFor(snap, "dashboard-companion-rig-studio-markup.css")
 	if err != nil {
 		return "", "", fmt.Errorf("read studio markup css: %w", err)
 	}
 	cssBytes = append(append(cssBytes, '\n'), markupCSS...)
 
-	titlebarCSS, err := readCompanionRigStudioAsset("dashboard-titlebar.css")
+	titlebarCSS, err := readCompanionRigStudioAssetFor(snap, "dashboard-titlebar.css")
 	if err != nil {
 		return "", "", fmt.Errorf("read studio titlebar css: %w", err)
 	}
@@ -168,7 +176,7 @@ func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, 
 	jsBuf.WriteString(string(viewerAssets.ViewerScript))
 	jsBuf.WriteString("\n;\n")
 	for i, name := range companionRigStudioScriptFiles {
-		raw, rerr := readCompanionRigStudioAsset(name)
+		raw, rerr := readCompanionRigStudioAssetFor(snap, name)
 		if rerr != nil {
 			return "", "", fmt.Errorf("read studio script %s: %w", name, rerr)
 		}
@@ -179,7 +187,10 @@ func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, 
 	}
 
 	runtimeName, _ := CompanionRigStudioAsset()
-	authorName, _ := companionRigStudioAuthorAsset()
+	authorName, _, authorErr := companionRigStudioAuthorAssetFor(snap)
+	if authorErr != nil {
+		return "", "", authorErr
+	}
 	authorURL := ""
 	if authorName != "" {
 		authorURL = "/s/" + authorName
@@ -252,12 +263,16 @@ func (d *Daemon) handleCompanionRigStudio(w http.ResponseWriter, r *http.Request
 	if pack := snapshot.byID[activePackID]; pack == nil || pack.info.Schema != companionPackVRMSchema {
 		activePackID = ""
 	}
-	html, nonce, err := renderCompanionRigStudioPage(companionRigStudioBoot{
+	snap := wsdevassets.Current()
+	html, nonce, err := renderCompanionRigStudioPageFor(snap, companionRigStudioBoot{
 		Agents: d.agents != nil,
 		Lang:   lang, Theme: theme, PackID: packID, Version: d.endpoint.Version,
 		InitialTab: initialTab, ActivePackID: activePackID,
 	})
 	if err != nil {
+		if writeLiveAssetError(w, r, snap, err, true) {
+			return
+		}
 		fmt.Fprintf(d.log, "dashboard: render companion rig studio: %v\n", err)
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return

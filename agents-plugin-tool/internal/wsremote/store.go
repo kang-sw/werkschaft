@@ -50,6 +50,7 @@ type Store struct {
 	maintenance    uint64
 	inputs         map[inputKey]stagedInput
 	mesh           meshStore
+	rooms          roomStore
 }
 
 func Open(dir string, opts Options) (*Store, error) {
@@ -106,6 +107,9 @@ func Open(dir string, opts Options) (*Store, error) {
 	}
 	if err == nil {
 		err = s.restoreMesh()
+	}
+	if err == nil {
+		err = s.restoreRooms()
 	}
 	if err != nil {
 		_ = s.Close()
@@ -433,8 +437,18 @@ func (s *Store) write(delta func(*sql.Tx) error, outbound []OutboxRow) error {
 			return err
 		}
 	}
+	var publishRooms func()
+	if s.maintenance%64 == 0 {
+		publishRooms, err = s.roomMaintenance(tx)
+		if err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if publishRooms != nil {
+		publishRooms()
 	}
 	for _, key := range pruned {
 		a := s.admissions[key]

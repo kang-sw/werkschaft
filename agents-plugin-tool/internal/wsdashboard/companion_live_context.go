@@ -109,7 +109,7 @@ func (d *Daemon) CompanionLiveSnapshot() CompanionLiveSnapshot {
 	}
 	if d.index != nil {
 		for _, s := range d.index.Sessions() {
-			if !companionRosterCandidate(s.Registration) {
+			if d.isMiniSession(s.ReplyID) || !companionRosterCandidate(s.Registration) {
 				continue
 			}
 			if d.cardBound != nil && d.cardBound(s.ReplyID) {
@@ -176,7 +176,7 @@ func (d *Daemon) companionFocus() CompanionFocus {
 	if t.ActiveReplyID == "" || d.index == nil {
 		return f
 	}
-	if s, ok := d.index.Session(t.ActiveReplyID); ok && !s.Unlisted {
+	if s, ok := d.index.Session(t.ActiveReplyID); ok && !s.Unlisted && !d.isMiniSession(s.ReplyID) {
 		f.ReplyID, f.Label, f.Project = s.ReplyID, s.Label, normalizeWorkspace(s.Project)
 	}
 	return f
@@ -198,7 +198,7 @@ func (d *Daemon) tabProject(replyID string) string {
 	if replyID == "" || d.index == nil {
 		return ""
 	}
-	if s, ok := d.index.Session(replyID); ok && !s.Unlisted {
+	if s, ok := d.index.Session(replyID); ok && !s.Unlisted && !d.isMiniSession(s.ReplyID) {
 		return normalizeWorkspace(s.Project)
 	}
 	return ""

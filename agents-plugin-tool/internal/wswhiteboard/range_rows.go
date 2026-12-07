@@ -5,12 +5,19 @@ import (
 	"html/template"
 	"slices"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
-// TopicRangeRows owns a bounded raw-entry slice and immutable complete-history
-// facts. Its bounds cover stored rows, including hidden presentation records.
-// Remaining counts raw stored entries in the request direction, not rendered
-// rows. This keeps every seek bounded even across arbitrarily long hidden runs.
+// rangeScanBudget bounds raw rows decoded per request. The client allows two
+// asks (RANGE_ASKS = 2) per explicit click, so one click crosses up to 1,600
+// hidden rows, exceeding the 1,000-row interaction guarantee.
+const rangeScanBudget = 4 * RangeLimitMax
+
+// TopicRangeRows owns a raw-entry span accumulated up to the requested
+// renderable limit or rangeScanBudget raw rows per request. Its bounds cover
+// stored rows, including hidden presentation records. Remaining counts raw
+// stored entries beyond that span in the request direction, not rendered rows.
 type TopicRangeRows struct {
 	FirstSeq, LastSeq *int
 	Remaining         int
@@ -21,9 +28,12 @@ type TopicRangeRows struct {
 
 func (r *TopicRangeRows) Metadata() *State { return r.projection.Metadata() }
 
-// TopicRange reads at most limit raw rows of one topic, plus indexed point
-// lookups needed by rendering. before selects newest rows below cursor;
-// otherwise it selects oldest rows above cursor. It never loads full history.
+// TopicRange first reads limit raw rows, accumulating further pages only when
+// hidden entries leave fewer than limit renderable entries. Each request stops
+// at that renderable limit, exhaustion, or rangeScanBudget raw rows decoded,
+// plus indexed point lookups needed by rendering. before selects newest rows
+// below cursor; otherwise it selects oldest rows above cursor. It never loads
+// full history.
 func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*TopicRangeRows, uint64, []int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -43,9 +53,48 @@ func (b *BoardDB) TopicRange(topic string, cursor, limit int, before bool) (*Top
 	if before {
 		after, upper = 0, cursor
 	}
-	entries, err := b.topicEntryRangeLocked(topic, after, upper, limit, before)
-	if err != nil {
-		return nil, gen, held, err
+	var entries []Entry
+	pageLimit, scanned, renderable := limit, 0, 0
+	for {
+		page, err := b.topicEntryRangeLocked(topic, after, upper, pageLimit, before)
+		if err != nil {
+			return nil, gen, held, err
+		}
+		rawCount := len(page)
+		scanned += rawCount
+		// Walk in the request direction; retain only through the limit-th
+		// renderable entry, even if its raw page extends farther.
+		for i := 0; i < rawCount; i++ {
+			index := i
+			if before {
+				index = rawCount - 1 - i
+			}
+			if renderableEntry(page[index]) {
+				renderable++
+				if renderable == limit {
+					if before {
+						page = page[index:]
+					} else {
+						page = page[:index+1]
+					}
+					break
+				}
+			}
+		}
+		if before {
+			entries = append(page, entries...)
+		} else {
+			entries = append(entries, page...)
+		}
+		if renderable == limit || rawCount < pageLimit || scanned == rangeScanBudget {
+			break
+		}
+		if before {
+			upper = folderNumber(page[0].ID, "e")
+		} else {
+			after = folderNumber(page[len(page)-1].ID, "e")
+		}
+		pageLimit = min(RangeLimitMax, rangeScanBudget-scanned)
 	}
 	if len(entries) == 0 {
 		return out, gen, held, nil
@@ -197,10 +246,15 @@ func (r *TopicRangeRows) rangeView(in ViewInput) (View, TopicView) {
 // seam yields adjacent folds, whose entry bodies are byte-identical to eager
 // history. The client merges those folds using js.wb.stream.system.
 func RenderRangeRows(rows *TopicRangeRows, in ViewInput, lang string) (template.HTML, error) {
+	return RenderRangeRowsFor(wsdevassets.Current(), rows, in, lang)
+}
+
+// RenderRangeRowsFor uses the captured source for every asset in this render.
+func RenderRangeRowsFor(snap *wsdevassets.Snapshot, rows *TopicRangeRows, in ViewInput, lang string) (template.HTML, error) {
 	if rows == nil || rows.FirstSeq == nil {
 		return "", nil
 	}
-	a, err := loadAssets()
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return "", err
 	}

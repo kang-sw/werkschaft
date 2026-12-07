@@ -1,0 +1,306 @@
+// Package wslockremote carries transfers over the existing framed Conn. Data
+// are type-5 workspace files; manifests exist only in bounded per-operation
+// memory, with at most 100000 entries and 64 KiB per JSON record. File contents
+// are always streamed. There is no persistent sync index or idle file I/O.
+//
+// Open kinds: rsync is a validated push-only server stream; tar_push is the
+// hash-delta protocol; tar_pull is a Go-validated archive for fetch. On tar_push
+// the controller sends length-prefixed JSON: excludes and sync-directory
+// metadata header, manifest entries,
+// done. The worker replies with needed entries and, for same-size regular files
+// with differing second-resolution mtimes, SHA256. Size differences already
+// prove different content and require no hash. Equal size/mtime skips content;
+// a mode-only change sends metadata. Directories always send metadata so child
+// updates do not perturb their mtimes. The controller sends a tar of requested
+// entries, using PAX WSLOCK.metadata=1 and size zero for a matching hash or a
+// mode-only update. After controller EOF, the worker applies deletes absent
+// from the manifest, restores directory metadata, and sends JSON done then EOF.
+// Failures reset the channel. tar_pull sends the requested file or directory
+// with its workspace-relative prefix, then EOF; fetch adds/overwrites only.
+//
+// Excludes share rsync semantics for basename * and ? globs and literal
+// anchored /paths, optionally ending in / for directories only. Other pattern
+// forms are refused. Relative in-tree symlinks are preserved; absolute targets
+// are refused with relative-link guidance, since rsync would preserve their
+// controller-specific absolute path. A Windows receiver fails explicitly if it
+// cannot create a symlink; it never dereferences it as a fallback.
+package wslockremote
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"sort"
+)
+
+// Opener belongs to the controller control router. Open waits for opened or
+// FrameReset; it must not consume another operation's replies.
+type Opener interface {
+	Open(ctx context.Context, kind string, argv []string, path string) (*Channel, error)
+}
+
+type SyncOptions struct {
+	LocalRoot string
+	Dirs      []string
+	Excludes  []string
+	Transport string // "rsync" or "tar"
+	BridgeExe string
+	Rsync     string
+}
+
+func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
+	if err := validateExcludes(opts.Excludes); err != nil {
+		return err
+	}
+	if opts.Transport != "tar" && opts.Transport != "rsync" {
+		return fmt.Errorf("unknown sync transport %q", opts.Transport)
+	}
+	root, err := canonicalRoot(opts.LocalRoot)
+	if err != nil {
+		return err
+	}
+	for _, dir := range opts.Dirs {
+		dir, err := ValidateRelPath(dir)
+		if err != nil {
+			return err
+		}
+		p, i, err := safeInfo(root, dir)
+		if err != nil {
+			return err
+		}
+		if !i.IsDir() {
+			return fmt.Errorf("sync path %q must be a directory", dir)
+		}
+		entries, err := scanTree(ctx, p, opts.Excludes, true)
+		if err != nil {
+			return fmt.Errorf("sync %q: %w", dir, err)
+		}
+		if opts.Transport == "rsync" {
+			err = pushRsync(ctx, op, opts, p, dir)
+		} else {
+			err = pushTar(ctx, op, p, dir, entries, opts.Excludes)
+		}
+		if err != nil {
+			return fmt.Errorf("sync %q: %w", dir, err)
+		}
+	}
+	return nil
+}
+
+func abortOnCancel(ctx context.Context, ch *Channel) func() {
+	stop := context.AfterFunc(ctx, func() { ch.Reset(ctx.Err().Error()) })
+	return func() { stop() }
+}
+
+func pushTar(ctx context.Context, op Opener, root, dir string, entries []entry, excludes []string) (err error) {
+	ch, err := op.Open(ctx, "tar_push", nil, dir)
+	if err != nil {
+		return err
+	}
+	defer abortOnCancel(ctx, ch)()
+	defer func() {
+		if err != nil {
+			ch.Reset(err.Error())
+		}
+	}()
+	i, err := os.Stat(root)
+	if err != nil {
+		return err
+	}
+	rootEntry := entry{Path: dir, Type: "dir", Mode: uint32(i.Mode().Perm()), Mtime: i.ModTime().Unix()}
+	if err = writeMessage(ch, syncMessage{Excludes: excludes, Entry: &rootEntry}); err != nil {
+		return err
+	}
+	local := make(map[string]entry, len(entries))
+	for i := range entries {
+		e := entries[i]
+		local[e.Path] = e
+		if err = writeMessage(ch, syncMessage{Entry: &e}); err != nil {
+			return err
+		}
+	}
+	if err = writeMessage(ch, syncMessage{Done: true}); err != nil {
+		return err
+	}
+	var needed []entry
+	metadata := make(map[string]bool)
+	seen := make(map[string]bool)
+	for {
+		m, e := readMessage(ch)
+		if e != nil {
+			return e
+		}
+		if m.Done {
+			break
+		}
+		if m.Entry == nil {
+			return fmt.Errorf("missing delta entry")
+		}
+		item := *m.Entry
+		want, ok := local[item.Path]
+		if !ok || want != item || seen[item.Path] {
+			return fmt.Errorf("invalid requested delta %q", item.Path)
+		}
+		seen[item.Path] = true
+		if item.Type == "file" && m.SHA256 != "" {
+			if m.SHA256 == "metadata" {
+				metadata[item.Path] = true
+			} else {
+				hash, e := fileHash(ctx, root, item.Path)
+				if e != nil {
+					return e
+				}
+				metadata[item.Path] = hash == m.SHA256
+			}
+		}
+		needed = append(needed, item)
+	}
+	if err = writeTar(ctx, ch, root, needed, metadata); err != nil {
+		return err
+	}
+	if err = ch.CloseWrite(); err != nil {
+		return err
+	}
+	ack, err := readMessage(ch)
+	if err != nil {
+		return err
+	}
+	if !ack.Done {
+		return fmt.Errorf("missing sync acknowledgement")
+	}
+	_, err = io.Copy(io.Discard, ch)
+	return err
+}
+
+func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes []string, dir string) error {
+	header, err := readMessage(ch)
+	if err != nil {
+		return err
+	}
+	if header.Entry == nil || header.Entry.Path != dir || header.Entry.Type != "dir" {
+		return fmt.Errorf("missing sync-directory metadata")
+	}
+	if err := validateEntry(*header.Entry); err != nil {
+		return err
+	}
+	if err := validateExcludes(header.Excludes); err != nil {
+		return err
+	}
+	excludes := append(append([]string{}, workerExcludes...), header.Excludes...)
+	local := make(map[string]entry)
+	for {
+		m, err := readMessage(ch)
+		if err != nil {
+			return err
+		}
+		if m.Done {
+			break
+		}
+		if m.Entry == nil {
+			return fmt.Errorf("missing manifest entry")
+		}
+		e := *m.Entry
+		if err := validateEntry(e); err != nil {
+			return err
+		}
+		if _, ok := local[e.Path]; ok || len(local) >= maxManifestEntries {
+			return fmt.Errorf("duplicate or oversized manifest at %q", e.Path)
+		}
+		if excluded(e.Path, e.Type == "dir", excludes) {
+			return fmt.Errorf("manifest contains excluded path %q", e.Path)
+		}
+		local[e.Path] = e
+	}
+	remote, err := scanTree(ctx, root, excludes, false)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]entry, len(remote))
+	for _, e := range remote {
+		existing[e.Path] = e
+	}
+	keys := make([]string, 0, len(local))
+	for k := range local {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	needed := make(map[string]entry)
+	for _, name := range keys {
+		e := local[name]
+		old, ok := existing[name]
+		hash := ""
+		if ok && e.Type == old.Type {
+			switch e.Type {
+			case "file":
+				if e.Size == old.Size && e.Mtime == old.Mtime {
+					if e.Mode == old.Mode {
+						continue
+					}
+					hash = "metadata"
+				} else if e.Size == old.Size {
+					hash, err = fileHash(ctx, root, name)
+					if err != nil {
+						return err
+					}
+				}
+			case "link":
+				if e.Link == old.Link {
+					continue
+				}
+			}
+		}
+		needed[name] = e
+		if err := writeMessage(ch, syncMessage{Entry: &e, SHA256: hash}); err != nil {
+			return err
+		}
+	}
+	if err := writeMessage(ch, syncMessage{Done: true}); err != nil {
+		return err
+	}
+	if err := applyTar(ctx, root, ch, "", needed, excludes); err != nil {
+		return err
+	}
+	if _, err := io.Copy(io.Discard, ch); err != nil {
+		return err
+	}
+	// Deep paths first; protected descendants keep their parent directory alive.
+	sort.Slice(remote, func(i, j int) bool { return len(remote[i].Path) > len(remote[j].Path) })
+	for _, e := range remote {
+		if _, ok := local[e.Path]; !ok {
+			// A newly received non-directory already replaced this subtree.
+			// Do not try to traverse the old descendants through that file.
+			replaced := false
+			for parent := path.Dir(e.Path); parent != "."; parent = path.Dir(parent) {
+				if item, ok := local[parent]; ok && item.Type != "dir" {
+					replaced = true
+					break
+				}
+			}
+			if replaced {
+				continue
+			}
+			if err := removeEntry(root, e.Path, excludes); err != nil {
+				return err
+			}
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+	for _, name := range keys {
+		e := local[name]
+		if e.Type == "dir" {
+			p, err := checkedPath(root, name, false)
+			if err != nil {
+				return err
+			}
+			if err := setMetadata(p, e.Mode, e.Mtime); err != nil {
+				return err
+			}
+		}
+	}
+	if err := setMetadata(root, header.Entry.Mode, header.Entry.Mtime); err != nil {
+		return err
+	}
+	return writeMessage(ch, syncMessage{Done: true})
+}

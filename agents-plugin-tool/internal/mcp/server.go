@@ -148,14 +148,15 @@ type Server struct {
 	callerBinding CallerBindingReader
 	// recordReader is the daemon runner's memory-only agent record reader
 	// (ServerOptions.RecordReader); nil on out-of-daemon servers.
-	recordReader   AgentRecordReader
-	directCall     bool
-	directStdio    bool
-	ensureDaemon   func()
-	ensureMetaOnce sync.Once
-	metaHTTPMu     sync.Mutex
-	metaTransport  *http.Transport
-	metaClient     *http.Client
+	miniOwnerLookup func(string) (string, bool)
+	recordReader    AgentRecordReader
+	directCall      bool
+	directStdio     bool
+	ensureDaemon    func()
+	ensureMetaOnce  sync.Once
+	metaHTTPMu      sync.Mutex
+	metaTransport   *http.Transport
+	metaClient      *http.Client
 	// env is the caller process's environment; nil reads this process's
 	// live (process_env.go). ownerPID is the caller's PID; zero means this
 	// process. debug is the caller's debug ring.

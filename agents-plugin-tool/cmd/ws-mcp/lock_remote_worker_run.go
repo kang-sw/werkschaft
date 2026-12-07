@@ -1,0 +1,246 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"runtime"
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+)
+
+type remoteRun struct {
+	ctx         context.Context
+	c           *wslockremote.Conn
+	start       wslockremote.Control
+	work        string
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	phase       string
+	transferCtx context.Context
+	transferErr error
+	protocolErr error
+	prepare     func() error
+	active      sync.WaitGroup
+	routerDone  chan struct{}
+	run, finish chan struct{}
+	stop        chan struct{}
+	stopOnce    sync.Once
+	outcome     string
+	events      chan struct{}
+}
+
+func newRemoteRun(ctx context.Context, c *wslockremote.Conn, s wslockremote.Control, work string, cancel context.CancelFunc) *remoteRun {
+	r := &remoteRun{ctx: ctx, c: c, start: s, work: work, cancel: cancel, phase: "queued", transferCtx: ctx, routerDone: make(chan struct{}),
+		stop: make(chan struct{}), run: make(chan struct{}, 1), finish: make(chan struct{}, 1), events: make(chan struct{}, 1)}
+	go r.route()
+	return r
+}
+
+func remoteReset(c *wslockremote.Conn, req wslockremote.Control, reason string) {
+	if req.Channel == wslockremote.ChanControl {
+		remoteError(c, "protocol", errors.New("open uses control channel"))
+		return
+	}
+	c.Channel(req.Channel).Reset(reason)
+}
+
+func (r *remoteRun) route() {
+	defer close(r.routerDone)
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case req, ok := <-r.c.Controls():
+			if !ok {
+				r.cancel()
+				return
+			}
+			switch req.Type {
+			case wslockremote.ControlCancel:
+				r.stopOnce.Do(func() { close(r.stop) })
+			case wslockremote.ControlOpen:
+				r.mu.Lock()
+				allowed := req.Channel >= wslockremote.FirstDynamicChannel &&
+					(r.phase == "syncing" && (req.Kind == "tar_push" || req.Kind == "rsync") ||
+						r.phase == "fetching" && req.Kind == "tar_pull")
+				if req.Kind == "rsync" && !wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync) {
+					allowed = false
+				}
+				if allowed {
+					r.active.Add(1)
+				}
+				transferCtx := r.transferCtx
+				r.mu.Unlock()
+				if !allowed {
+					remoteReset(r.c, req, "open outside transfer window")
+					continue
+				}
+				go func() {
+					defer r.active.Done()
+					err := (wslockremote.Workspace{Root: r.work, Excludes: r.start.Excludes}).ServeOpen(transferCtx, r.c.Channel(req.Channel), req)
+					if err != nil && req.Kind != "tar_pull" {
+						r.mu.Lock()
+						if r.transferErr == nil {
+							r.transferErr = err
+						}
+						r.mu.Unlock()
+					}
+				}()
+			case wslockremote.ControlRun, wslockremote.ControlFinish:
+				r.mu.Lock()
+				valid := req.Type == wslockremote.ControlRun && r.phase == "syncing" || req.Type == wslockremote.ControlFinish && r.phase == "fetching"
+				if valid {
+					r.phase += "-draining"
+				}
+				r.mu.Unlock()
+				if !valid {
+					r.protocolFailure(fmt.Errorf("unexpected %s", req.Type))
+					r.cancel()
+					return
+				}
+				if req.Type == wslockremote.ControlRun {
+					r.run <- struct{}{}
+				} else {
+					r.finish <- struct{}{}
+				}
+			default:
+				r.protocolFailure(fmt.Errorf("unexpected control %q", req.Type))
+				r.cancel()
+				return
+			}
+		}
+	}
+}
+
+func (r *remoteRun) window(ctx context.Context, phase string, code any, outcome string, done <-chan struct{}) error {
+	r.mu.Lock()
+	r.phase = phase
+	r.transferCtx = ctx
+	r.mu.Unlock()
+	if err := r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: phase, Code: code, Outcome: outcome}); err != nil {
+		r.cancel()
+		r.mu.Lock()
+		r.phase = "stopping"
+		r.mu.Unlock()
+		r.active.Wait()
+		return err
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		r.mu.Lock()
+		r.phase = "stopping"
+		r.mu.Unlock()
+	}
+	// The router sealed this phase before publishing done, so Add cannot race
+	// Wait. Cancellation resets in-flight streams through ServeOpen's context.
+	r.active.Wait()
+	r.mu.Lock()
+	err := r.transferErr
+	r.mu.Unlock()
+	if err != nil {
+		return remoteWorkerError{"layout", err}
+	}
+	return ctx.Err()
+}
+
+func (r *remoteRun) hooks() lockControllerHooks {
+	return lockControllerHooks{
+		// Only the controller emits a trailer after output and fetch are joined.
+		Result:      func(outcome string, _ int) { r.outcome = outcome },
+		PayloadStop: r.stop,
+		Event: func(e wslock.Event) {
+			select {
+			case r.events <- struct{}{}:
+			default:
+			}
+		},
+		Waiting: r.waiting,
+		BeforeRun: func(ctx context.Context) error {
+			if err := r.window(ctx, "syncing", nil, "", r.run); err != nil {
+				return err
+			}
+			if r.prepare != nil {
+				if err := r.prepare(); err != nil {
+					return remoteWorkerError{"payload", err}
+				}
+			}
+			r.mu.Lock()
+			r.phase = "running"
+			r.mu.Unlock()
+			return r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
+		},
+		AfterFence: func(ctx context.Context, code int, outcome string) error {
+			return r.window(ctx, "fetching", code, outcome, r.finish)
+		},
+	}
+}
+
+func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
+	done, stop := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		var last []byte
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ctx.Done():
+				return
+			case <-r.events:
+			}
+			snap, err := l.Snapshot(ctx)
+			if err != nil {
+				if ctx.Err() == nil {
+					remoteError(r.c, remoteLockCode(err), err)
+					r.cancel()
+				}
+				return
+			}
+			position := 0
+			for _, a := range snap.Attempts {
+				if a.ID == r.start.Domain && a.Phase == "waiting" {
+					position = a.Position
+				}
+			}
+			if position == 0 {
+				continue
+			}
+			raw, err := json.Marshal(map[string]wslock.Snapshot{r.start.Lane: snap})
+			if err != nil {
+				return
+			}
+			if bytes.Equal(last, raw) {
+				continue
+			}
+			last = raw
+			if err := r.c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "queued", Position: position, Lanes: raw}); err != nil {
+				return
+			}
+		}
+	}()
+	return func() { close(stop); <-done }
+}
+
+func (r *remoteRun) close() {
+	r.cancel()
+	<-r.routerDone
+	r.active.Wait()
+}
+
+func (r *remoteRun) protocolFailure(err error) {
+	r.mu.Lock()
+	r.protocolErr = err
+	r.mu.Unlock()
+	remoteError(r.c, "protocol", err)
+}
+func (r *remoteRun) hasProtocolFailure() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.protocolErr != nil
+}

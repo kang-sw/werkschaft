@@ -13,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscomputeruse"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -55,7 +56,7 @@ func TestComputerUseBrowserAcceptance(t *testing.T) {
 	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{
 		{Key: "workflow.lang", Type: "string", Default: "English"},
 		{Key: "computer_use.gotto_hando_path", Type: "string", Default: "", GlobalOnly: true},

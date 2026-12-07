@@ -25,6 +25,8 @@ func canonicalFileTool(tool string) string {
 
 func canonicalExecLaunch(tool string) string {
 	switch tool {
+	case "exec_locked", "exec.locked":
+		return "exec.locked"
 	case "exec_run", "exec.run":
 		return "exec.run"
 	case "exec_shell", "exec.shell":

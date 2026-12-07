@@ -14,6 +14,7 @@ import (
 // if a runtime credential guard would already exclude them.
 func TestTransferPortabilityInventoryAudit(t *testing.T) {
 	expected := map[string]string{
+		"exec.lock_profiles":              "/excluded",
 		"dashboard.harness_binary_claude": "/excluded",
 		"dashboard.harness_binary_codex":  "/excluded",
 		"dashboard.harness_binary_agy":    "/excluded",
@@ -110,6 +111,7 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"dashboard.enabled":                           "adapters/skip",
 		"dashboard.port":                              "/excluded",
 		"dashboard.lan_enabled":                       "/excluded",
+		"dashboard.dev_source_swap_enabled":           "/excluded",
 		"dashboard.mailbox_undelivered_minutes":       "adapters/skip",
 		"dashboard.audit_session_cap_mib":             "adapters/portable",
 		"dashboard.audit_total_cap_mib":               "adapters/portable",

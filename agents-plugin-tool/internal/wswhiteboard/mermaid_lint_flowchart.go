@@ -60,7 +60,7 @@ func mermaidLabelIssue(label string) string {
 
 func mermaidShape(s string) (open, close string) {
 	for _, shape := range [][2]string{
-		{"([", "])"}, {"[(", ")]"}, {"[[", "]]"}, {"((", "))"},
+		{"([", "])"}, {"[(", ")]"}, {"[[", "]]"}, {"(((", ")))"}, {"((", "))"},
 		{"{{", "}}"}, {"[", "]"}, {"(", ")"}, {"{", "}"}, {">", "]"},
 	} {
 		if strings.HasPrefix(s, shape[0]) {

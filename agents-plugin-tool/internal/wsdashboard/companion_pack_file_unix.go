@@ -3,6 +3,8 @@
 package wsdashboard
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -84,6 +86,37 @@ func renameCompanionAt(dir, _ *os.File, tmpName, name string) error {
 		return &os.PathError{Op: "rename", Path: path, Err: err}
 	}
 	return nil
+}
+
+// publishCompanionNoReplaceAt publishes a complete file without replacing a
+// destination. Once linked, the destination belongs to native writers too:
+// later failures retain it because pathname cleanup cannot be conditional.
+func publishCompanionNoReplaceAt(dir, _ *os.File, tmpName, name string, afterLink func() error) (bool, error) {
+	dirFD, path := companionAtPath(dir, name)
+	oldPath := filepath.Join(dir.Name(), tmpName)
+	if err := unix.Linkat(dirFD, tmpName, dirFD, name, 0); err != nil {
+		runtime.KeepAlive(dir)
+		_ = unix.Unlinkat(dirFD, tmpName, 0)
+		runtime.KeepAlive(dir)
+		return false, &os.LinkError{Op: "link", Old: oldPath, New: path, Err: err}
+	}
+	runtime.KeepAlive(dir)
+	var postLinkErr error
+	if afterLink != nil {
+		postLinkErr = afterLink()
+	}
+	unlinkErr := unix.Unlinkat(dirFD, tmpName, 0)
+	runtime.KeepAlive(dir)
+	if postLinkErr != nil {
+		return false, fmt.Errorf("%s retained on disk after publication failure to preserve concurrent native writes: %w", name, postLinkErr)
+	}
+	if unlinkErr != nil && !errors.Is(unlinkErr, unix.ENOENT) {
+		return false, fmt.Errorf("%s retained on disk after temporary-link cleanup failure to preserve concurrent native writes: %w", name, unlinkErr)
+	}
+	if err := dir.Sync(); err != nil {
+		return false, fmt.Errorf("%s retained on disk after directory sync failure to preserve concurrent native writes: %w", name, err)
+	}
+	return false, nil
 }
 
 func removeCompanionAt(dir *os.File, name string) error {

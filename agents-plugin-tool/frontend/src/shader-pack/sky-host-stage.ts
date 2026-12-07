@@ -20,7 +20,7 @@ export function createStageSkyHost(gl: WebGL2RenderingContext): StageSkyHost {
     projection: [0, 0, 0, 0], time: 0, timeOfDay: 0, tp: lighting };
   const eye: [number, number, number] = [0, 0, 0], lens: [number, number, number] = [0, 0, 0];
   const binding = {
-    bindSamplers: (program: WebGLProgram, firstUnit: number) => core?.bindSamplers(gl, program, firstUnit),
+    bindSamplers: (program: WebGLProgram, firstUnit = 0, prevUnit?: number) => core?.bindSamplers(gl, program, firstUnit, prevUnit),
     getNoiseTexture: () => core?.getPackNoiseTexture() ?? null,
   };
   return {

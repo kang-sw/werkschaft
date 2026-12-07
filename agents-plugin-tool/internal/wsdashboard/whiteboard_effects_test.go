@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -138,7 +139,7 @@ func TestWhiteboardEffectsPinnedOldRendererOmitsOnlyNewKind(t *testing.T) {
 	if got := fmt.Sprintf("%x", sha256.Sum256(old)); got != "3d68bf0856ccfebf24cb2b063c3298dabefa31a208be8ca119fe2be3f182b504" {
 		t.Fatal("old renderer fixture changed: " + got)
 	}
-	a, err := buildDashboardAssets(func(name string) ([]byte, error) {
+	a, err := buildDashboardAssets(wsdevassets.Embedded(), func(name string) ([]byte, error) {
 		if name == "dashboard.tmpl" {
 			return old, nil
 		}

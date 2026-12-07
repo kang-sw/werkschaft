@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/net/websocket"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // Opt-in like rail_hover_browser_test.go, but no StartDaemon: only production
@@ -31,7 +33,7 @@ func TestRailWorktreeAdmissionBrowser(t *testing.T) {
 	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "WS_CACHE_ROOT"} {
 		t.Setenv(name, filepath.Join(home, name))
 	}
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	base, root := worktreeRepo(t)
 	paths := map[string]string{}
 	for _, name := range []string{"agent-a82f81f3", "tmp.Xk2", "manual-check"} {

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // TestCompanionNarrowEntryBrowser drives the real shell below 1600px in
@@ -34,7 +36,7 @@ func TestCompanionNarrowEntryBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled: true, Director: "rules", Pack: "", AgentCooldownSeconds: 30, AgentHourlyCap: 20,
 	})

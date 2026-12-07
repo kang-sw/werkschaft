@@ -1,0 +1,409 @@
+package execjob
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslock"
+)
+
+func launchOutcomeJob(t *testing.T, fx *hostedFixture, spec *LockSpec) HostedView {
+	t.Helper()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	fx.h.opts.LockProfileFile = filepath.Join(fx.exitDir, "absent-profile.json")
+	v, err := fx.launch(context.Background(), nil, HostedLaunch{
+		Tool: "exec.locked", Argv: []string{binary, "payload"}, Environ: os.Environ(), Async: true, Lock: spec,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestHostedLockOutcomeTrailers(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		trailer func(string) string
+		exit    int
+		want    string
+		fetch   bool
+	}{
+		{"timeout124", func(d string) string {
+			return wslock.FormatResult(d, wslock.OutcomeTimeout, 124, &wslock.FetchStatus{State: wslock.FetchPartial, Fetched: []string{"logs"}, Missing: []string{"coverage"}})
+		}, 124, wslock.OutcomeTimeout, true},
+		{"payload124", func(d string) string { return wslock.FormatResult(d, wslock.OutcomeFail, 124, nil) }, 124, wslock.OutcomeFail, false},
+		{"wrong_uuid", func(string) string { return wslock.FormatResult(uuid.NewString(), wslock.OutcomeTimeout, 124, nil) }, 124, wslock.OutcomeFail, false},
+		{"exit_mismatch", func(d string) string { return wslock.FormatResult(d, wslock.OutcomeTimeout, 124, nil) }, 7, wslock.OutcomeFail, false},
+		{"last_mismatch", func(d string) string {
+			return wslock.FormatResult(d, wslock.OutcomeTimeout, 124, nil) + wslock.FormatResult(d, wslock.OutcomePass, 0, nil)
+		}, 124, wslock.OutcomeFail, false},
+		{"late_output", func(d string) string {
+			return "partial payload" + wslock.FormatResult(d, wslock.OutcomeTimeout, 124, nil) + "late payload flush\n"
+		}, 124, wslock.OutcomeTimeout, false},
+		{"missing", func(string) string { return "ordinary stderr\n" }, 0, wslock.OutcomePass, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newHostedFixture(t, time.Hour)
+			defer fx.h.Close()
+			v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", TimeoutSec: 1})
+			fx.holders.out(v.HolderID, "stderr", tc.trailer(v.LockDomain))
+			fx.holders.exit(v.HolderID, tc.exit)
+			got, err := fx.h.Get("lead", v.ID)
+			if err != nil || got.LockOutcome != tc.want || got.LockTimeoutSec != 1 {
+				t.Fatalf("view=%+v err=%v", got, err)
+			}
+			row, ok := fx.store.row(v.ID)
+			if !ok || row.LockOutcome != tc.want || row.LockTimeoutSec != 1 {
+				t.Fatalf("stored=%+v", row)
+			}
+			if tc.fetch {
+				if got.FetchStatus == nil || got.FetchStatus.State != wslock.FetchPartial || !reflect.DeepEqual(got.FetchStatus.Fetched, []string{"logs"}) {
+					t.Fatalf("fetch=%+v", got.FetchStatus)
+				}
+				if !json.Valid([]byte(row.LockFetchStatus)) {
+					t.Fatalf("fetch JSON=%q", row.LockFetchStatus)
+				}
+			} else if got.FetchStatus != nil {
+				t.Fatalf("unexpected fetch=%+v", got.FetchStatus)
+			}
+		})
+	}
+}
+
+func TestHostedLockTimeoutArgumentAndValidation(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", TimeoutSec: 1})
+	spawn := fx.holders.spawnOf(v.HolderID)
+	found := false
+	for i, arg := range spawn.Argv {
+		if arg == "--timeout" && i+1 < len(spawn.Argv) && spawn.Argv[i+1] == "1s" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("timeout argv=%q", spawn.Argv)
+	}
+	fx.holders.exit(v.HolderID, 0)
+	for _, sec := range []int{-1, wslock.MaxTimeoutSec + 1} {
+		before := len(fx.h.jobs)
+		_, err := fx.launch(context.Background(), nil, HostedLaunch{Lock: &LockSpec{TimeoutSec: sec}, Async: true})
+		if err == nil || len(fx.h.jobs) != before {
+			t.Fatalf("timeout %d err=%v jobs=%d", sec, err, len(fx.h.jobs))
+		}
+	}
+}
+
+type outcomeProjector struct {
+	testLockProjector
+	outcomeMu      sync.Mutex
+	state, outcome string
+	clearOnUntrack bool
+}
+
+func (p *outcomeProjector) Status(string, string) (string, int) { return p.state, 0 }
+func (p *outcomeProjector) LockOutcome(string) string {
+	p.outcomeMu.Lock()
+	defer p.outcomeMu.Unlock()
+	return p.outcome
+}
+func (p *outcomeProjector) Untrack(d string) {
+	p.testLockProjector.Untrack(d)
+	p.outcomeMu.Lock()
+	defer p.outcomeMu.Unlock()
+	if p.clearOnUntrack {
+		p.outcome = ""
+	}
+}
+
+func TestHostedLockOutcomeStopClassificationAndFence(t *testing.T) {
+	for _, tc := range []struct{ state, trailer, source, want string }{
+		{"queued", "", "", wslock.OutcomeCancelled},
+		{"running", "", "", wslock.OutcomeStopped},
+		{"syncing", "", "", wslock.OutcomeStopped},
+		{"fetching", "", "", wslock.OutcomeStopped},
+		{"running", wslock.OutcomeTimeout, "", wslock.OutcomeTimeout},
+		{"running", wslock.OutcomeFail, wslock.OutcomeFenced, wslock.OutcomeFenced},
+	} {
+		t.Run(tc.state+tc.trailer+tc.source, func(t *testing.T) {
+			fx := newHostedFixture(t, time.Hour)
+			defer fx.h.Close()
+			p := &outcomeProjector{state: tc.state, outcome: tc.source, clearOnUntrack: true}
+			fx.h.opts.Locks = p
+			v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build"})
+			// Stop observes the projection before holder shutdown changes it. A trailer
+			// emitted by shutdown must outrank the fallback sampled at stop admission.
+			fx.holders.beforeStop = func(id string) {
+				if tc.trailer != "" {
+					fx.holders.out(id, "stderr", wslock.FormatResult(v.LockDomain, tc.trailer, 124, nil))
+					fx.holders.exit(id, 124)
+				}
+			}
+			got, err := fx.h.Stop("lead", v.ID)
+			if err != nil || got.LockOutcome != tc.want {
+				t.Fatalf("view=%+v err=%v", got, err)
+			}
+			row, _ := fx.store.row(v.ID)
+			if row.LockOutcome != tc.want {
+				t.Fatalf("stored=%+v", row)
+			}
+		})
+	}
+}
+
+func TestHostedLockFinishedAfterPersistenceOnce(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	var calls atomic.Int32
+	var received LockFinish
+	fx.h.opts.LockFinished = func(f LockFinish) {
+		if n := calls.Add(1); n != 1 {
+			t.Errorf("callback count=%d", n)
+		}
+		row, ok := fx.store.row(f.ExecID)
+		if !ok || !row.Terminal() || row.LockOutcome != f.Outcome {
+			t.Errorf("callback preceded persistence: %+v", row)
+		}
+		// Reenter both Hosted and the save boundary: neither mutex may be held.
+		fx.h.mu.Lock()
+		j := fx.h.jobs[f.ExecID]
+		fx.h.mu.Unlock()
+		if !j.saveMu.TryLock() {
+			t.Error("save mutex held in callback")
+		} else {
+			j.saveMu.Unlock()
+		}
+		_, err := fx.h.Get(f.Owner, f.ExecID)
+		if err != nil {
+			t.Error(err)
+		}
+		received = f
+	}
+	v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", Profile: "builder", TimeoutSec: 1, Sync: []string{"src"}, Fetch: []string{"logs"}})
+	fx.holders.out(v.HolderID, "stderr", wslock.FormatResult(v.LockDomain, wslock.OutcomeTimeout, 124, &wslock.FetchStatus{State: wslock.FetchOK, Fetched: []string{"logs"}}))
+	// A failed terminal write must not fire; the durable ack retries it.
+	fx.store.failPut = func(r HostedJobRow) bool { return r.Terminal() }
+	fx.holders.exit(v.HolderID, 124)
+	if calls.Load() != 0 {
+		t.Fatal("callback fired for failed persistence")
+	}
+	fx.store.mu.Lock()
+	fx.store.failPut = nil
+	fx.store.mu.Unlock()
+	session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: v.ID})
+	desc := wsholder.Descriptor{ID: v.HolderID, Session: session}
+	for i := 0; i < 2; i++ {
+		if err := fx.h.HolderGoneDurable(desc, wsholder.Exit{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls.Load() != 1 || received.ExecID != v.ID || received.Owner != "lead" || received.Domain != v.LockDomain || received.Lane != "build" || received.Profile != "builder" || received.Outcome != wslock.OutcomeTimeout || received.TimeoutSec != 1 || received.ExitCode == nil || *received.ExitCode != 124 || received.StartedAt.IsZero() || received.FinishedAt.IsZero() || received.Command == "" || received.Cwd == "" || !reflect.DeepEqual(received.Sync, []string{"src"}) || !reflect.DeepEqual(received.Fetch, []string{"logs"}) || received.FetchStatus == nil {
+		t.Fatalf("calls=%d finish=%+v", calls.Load(), received)
+	}
+	// Previously persisted terminal rows do not emit another finish on restart.
+	fx.h.Close()
+	fx.open(time.Hour)
+	fx.h.opts.LockFinished = func(f LockFinish) { assertLockFinishUnlocked(t, fx, f); calls.Add(1) }
+	fx.h.Start()
+	if calls.Load() != 1 {
+		t.Fatal("restored terminal emitted again")
+	}
+}
+
+func TestHostedLockOutcomeSettlementPaths(t *testing.T) {
+	for _, path := range []string{"holder_gone", "exit_copy", "lost", "stop_fallback", "failed_start"} {
+		t.Run(path, func(t *testing.T) {
+			fx := newHostedFixture(t, time.Hour)
+			defer fx.h.Close()
+			var calls atomic.Int32
+			fx.h.opts.LockFinished = func(f LockFinish) { assertLockFinishUnlocked(t, fx, f); calls.Add(1) }
+			if path == "failed_start" {
+				fx.h.opts.LockBinary = "/native/ws-mcp"
+				fx.holders.spawnErr = errors.New("spawn refused")
+				binary, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				v, err := fx.launch(context.Background(), nil, HostedLaunch{Argv: []string{binary}, Environ: os.Environ(), Lock: &LockSpec{}, Async: true})
+				if err == nil || v.LockOutcome != wslock.OutcomeFail || calls.Load() != 1 {
+					t.Fatalf("failed start=%+v %v calls=%d", v, err, calls.Load())
+				}
+				return
+			}
+			fx.h.opts.Locks = &outcomeProjector{state: "queued"}
+			v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", TimeoutSec: 1})
+			fx.h.mu.Lock()
+			j := fx.h.jobs[v.ID]
+			fx.h.mu.Unlock()
+			code := 124
+			want := wslock.OutcomeTimeout
+			if path != "lost" && path != "stop_fallback" {
+				fx.holders.out(v.HolderID, "stderr", wslock.FormatResult(v.LockDomain, want, code, nil))
+			}
+			switch path {
+			case "holder_gone":
+				session, _ := json.Marshal(hostedHolderSession{Kind: HolderKindExec, ExecID: v.ID})
+				fx.h.HolderGone(wsholder.Descriptor{ID: v.HolderID, Session: session}, wsholder.Exit{ExitCode: &code})
+			case "exit_copy":
+				raw, _ := json.Marshal(wsholder.Exit{ExitCode: &code})
+				if err := os.WriteFile(fx.h.exitCopyPath(v.ID), raw, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if !fx.h.endFromExitCopy(j, true) {
+					t.Fatal("copy not settled")
+				}
+			case "lost":
+				want = wslock.OutcomeFail
+				fx.h.endFromExitCopy(j, true)
+			case "stop_fallback":
+				want = wslock.OutcomeCancelled
+				fx.holders.mu.Lock()
+				delete(fx.holders.live, v.HolderID)
+				fx.holders.mu.Unlock()
+				if _, err := fx.h.Stop("lead", v.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := fx.h.Get("lead", v.ID)
+			if err != nil || got.LockOutcome != want || calls.Load() != 1 {
+				t.Fatalf("settled=%+v %v calls=%d", got, err, calls.Load())
+			}
+		})
+	}
+}
+
+func TestHostedLockOutcomeReattach(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer func() { fx.h.Close() }()
+	v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build", Profile: "builder", TimeoutSec: 1, Sync: []string{"src"}, Fetch: []string{"logs"}})
+	if err := fx.h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fx.open(time.Hour)
+	var calls atomic.Int32
+	fx.h.opts.LockFinished = func(f LockFinish) {
+		calls.Add(1)
+		assertLockFinishUnlocked(t, fx, f)
+		if f.TimeoutSec != 1 || f.Outcome != wslock.OutcomeTimeout || !reflect.DeepEqual(f.Sync, []string{"src"}) || !reflect.DeepEqual(f.Fetch, []string{"logs"}) {
+			t.Errorf("reattached finish=%+v", f)
+		}
+	}
+	fx.holders.out(v.HolderID, "stderr", wslock.FormatResult(v.LockDomain, wslock.OutcomeTimeout, 124, nil)+"late replay output\n")
+	fx.holders.exit(v.HolderID, 124)
+	got, err := fx.h.Get("lead", v.ID)
+	if err != nil || got.LockTimeoutSec != 1 || got.LockOutcome != wslock.OutcomeTimeout || calls.Load() != 1 {
+		t.Fatalf("reattached=%+v %v calls=%d", got, err, calls.Load())
+	}
+}
+
+func TestHostedLockOutcomeStopBeforeSpawn(t *testing.T) {
+	fx := newHostedFixture(t, time.Hour)
+	defer fx.h.Close()
+	var calls atomic.Int32
+	fx.h.opts.LockBinary = "/native/ws-mcp"
+	fx.h.opts.LockFinished = func(f LockFinish) {
+		assertLockFinishUnlocked(t, fx, f)
+		calls.Add(1)
+		if f.Outcome != wslock.OutcomeCancelled {
+			t.Errorf("finish=%+v", f)
+		}
+	}
+	fx.holders.beforeLaunch = func() {
+		fx.h.mu.Lock()
+		var id string
+		for key := range fx.h.jobs {
+			id = key
+		}
+		fx.h.mu.Unlock()
+		got, err := fx.h.Stop("lead", id)
+		if err != nil || got.LockOutcome != wslock.OutcomeCancelled {
+			t.Errorf("early stop=%+v %v", got, err)
+		}
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := fx.launch(context.Background(), nil, HostedLaunch{Tool: "exec.locked", Argv: []string{binary}, Environ: os.Environ(), Async: true, Lock: &LockSpec{}})
+	if !errors.Is(err, errClosedBeforeStart) || got.LockOutcome != wslock.OutcomeCancelled || calls.Load() != 1 {
+		t.Fatalf("launch early stop=%+v %v calls=%d", got, err, calls.Load())
+	}
+}
+
+func assertLockFinishUnlocked(t *testing.T, fx *hostedFixture, f LockFinish) {
+	t.Helper()
+	if !fx.h.mu.TryLock() {
+		t.Error("Hosted mutex held in callback")
+		return
+	}
+	j := fx.h.jobs[f.ExecID]
+	fx.h.mu.Unlock()
+	if j == nil {
+		t.Error("callback job missing")
+		return
+	}
+	if !j.saveMu.TryLock() {
+		t.Error("save mutex held in callback")
+		return
+	}
+	j.saveMu.Unlock()
+	if _, err := fx.h.Get(f.Owner, f.ExecID); err != nil {
+		t.Errorf("callback Get: %v", err)
+	}
+}
+
+func TestHostedLockFenceReconcilesSettledRow(t *testing.T) {
+	for _, success := range []bool{false, true} {
+		t.Run(map[bool]string{false: "denied", true: "success"}[success], func(t *testing.T) {
+			fx := newHostedFixture(t, time.Hour)
+			defer fx.h.Close()
+			p := &outcomeProjector{}
+			fx.h.opts.Locks = p
+			v := launchOutcomeJob(t, fx, &LockSpec{Lane: "build"})
+			// Pending projection attribution is empty while completion settles exit 0.
+			fx.holders.exit(v.HolderID, 0)
+			got, err := fx.h.Get("lead", v.ID)
+			if err != nil || got.LockOutcome != "pass" {
+				t.Fatal(got, err)
+			}
+			want := "pass"
+			if success {
+				want = "fenced"
+				finish, err := fx.h.CommitLockFence(v.LockDomain)
+				if err != nil || finish == nil || finish.Outcome != want {
+					t.Fatal(finish, err)
+				}
+			}
+			got, err = fx.h.Get("lead", v.ID)
+			row, ok := fx.store.row(v.ID)
+			if err != nil || got.LockOutcome != want || !ok || row.LockOutcome != want {
+				t.Fatal(got, row, err)
+			}
+			// The persisted row alone must retain attribution after projection loss.
+			p.outcomeMu.Lock()
+			p.outcome = ""
+			p.outcomeMu.Unlock()
+			fx.h.mu.Lock()
+			fx.h.jobs[v.ID].row = row
+			fx.h.mu.Unlock()
+			got, err = fx.h.Get("lead", v.ID)
+			if err != nil || got.LockOutcome != want {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}

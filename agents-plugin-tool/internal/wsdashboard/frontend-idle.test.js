@@ -123,7 +123,7 @@ test('continuous motion stays off the main thread: hidden subtrees pause and no 
   // An animation under a visibility: hidden target cannot be composited and ticks every frame.
   const pause = ' { animation-play-state: paused !important; }';
   assert(rail.includes(':root:not(.rail-open) .rail *::after' + pause), 'closed rail drawer pauses');
-  assert(drawer.includes('.drawer:not(.open) .dr-clip *::after' + pause), 'closed drawer pauses');
+  assert.doesNotMatch(drawer, /\.dr-clip/, 'retired drawer has no animated subtree');
   assert(tracker.includes('.tk.tk-drawer:not(.open) .tk-dr-clip *::after' + pause), 'closed tracker drawer pauses');
   assert(conversation.includes('.agisland:not([data-mode="compact"]):not([data-mode="full"].agp-has-run) > .agcompact *::after' + pause), 'hidden compact HUD pauses');
   assert(conversation.includes('.agisland:not([data-mode="loading"]) > .agloading *::after' + pause), 'hidden loading HUD pauses');

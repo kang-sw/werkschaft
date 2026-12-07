@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // Live page updates over SSE, or over WebSocket with the same events
@@ -369,6 +371,12 @@ func (d *Daemon) sessionPageSource(replyID, lang, theme string) pageSource {
 // sessionPageSourceWith is sessionPageSource; fresh reads snapshots as an
 // initial document read does (pageReader.freshSnapshots).
 func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool, timings ...*ServerTiming) pageSource {
+	return d.sessionPageSourceWithFor(nil, replyID, lang, theme, fresh, timings...)
+}
+
+// A request supplies its captured snapshot. Streams pass nil so every later
+// render captures the current generation instead of pinning it for their life.
+func (d *Daemon) sessionPageSourceWithFor(captured *wsdevassets.Snapshot, replyID, lang, theme string, fresh bool, timings ...*ServerTiming) pageSource {
 	pages := d.pagesIn(lang)
 	pages.freshSnapshots = fresh
 	var timing *ServerTiming
@@ -380,6 +388,10 @@ func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool, 
 		timing: timing,
 		key:    pageKey{replyID: replyID, lang: lang, theme: theme},
 		render: func(live *liveRender) pageRender {
+			snap := captured
+			if snap == nil {
+				snap = wsdevassets.Current()
+			}
 			var prev *sessionReads
 			ringChanged, inboxChanged := true, true
 			if live != nil {
@@ -418,8 +430,10 @@ func (d *Daemon) sessionPageSourceWith(replyID, lang, theme string, fresh bool, 
 			if view.Band.Repo != nil {
 				d.git.follow(view.Project, replyID, *view.Band.Repo)
 			}
-			regions, board, err := renderSessionRegionsWithBoard(view, d.entries, timing)
+			regions, board, err := renderSessionRegionsWithBoardFor(snap, view, d.entries, timing)
 			if err != nil {
+				recordLiveBuildError(snap, err)
+				pr.assetErr = err
 				fmt.Fprintf(d.log, "dashboard: render session %s: %v\n", replyID, err)
 				return pr
 			}
@@ -630,7 +644,9 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		globalPanelsSeq, _, globalPanelsWake := d.globalPanelsHub.current()
 		// The assets identity goes first, before any region of a new
 		// daemon's markup reaches a page that may run an old script.
-		if a, err := loadDashboardAssets(); err == nil {
+		assetSnapshot := wsdevassets.Current()
+		assetWake := assetSnapshot.Changed()
+		if a, err := loadDashboardAssetsFor(assetSnapshot); err == nil {
 			payload, _ := json.Marshal(d.assetsEvent(a.data.ID))
 			if sink.event("assets", payload) != nil || sink.flush() != nil {
 				return
@@ -808,6 +824,10 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		if src.key.kind == regionRail && !sendBrainUnread(true) {
 			return
 		}
+		locks := d.newLockStream(localStream && src.key.kind == regionRail)
+		if !locks.send(sink) {
+			return
+		}
 		var ephemeralWake <-chan struct{}
 		var ephemeralSent bool
 		var ephemeralRev uint64
@@ -962,6 +982,15 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				return
 			case <-d.stop:
 				return
+			case <-assetWake:
+				var record generationAssetRecord
+				assetSnapshot, record = generationAssets()
+				assetWake = assetSnapshot.Changed()
+				payload, _ := json.Marshal(d.assetsEvent(record.id))
+				if sink.event("assets", payload) != nil || sink.flush() != nil {
+					return
+				}
+				continue
 			case ev := <-bridgePush:
 				if sink.event(ev.Event, ev.Data) != nil || sink.flush() != nil {
 					return
@@ -1021,6 +1050,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-brainUnreadWake:
 				if !sendBrainUnread(false) {
+					return
+				}
+				continue
+			case <-locks.wake():
+				if !locks.send(sink) {
 					return
 				}
 				continue

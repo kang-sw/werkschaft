@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"sort"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 const companionRigStudioAuthorModule = "companion-rig-studio-author.mjs"
@@ -17,10 +19,16 @@ var companionRigStudioAuthorOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func companionRigStudioAuthorAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		return hashCompanionRigStudioAuthor(generatedAsset(companionRigStudioAuthorModule))
+	name, data, _ := companionRigStudioAuthorAssetFor(wsdevassets.Current())
+	return name, data
+}
+func companionRigStudioAuthorAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, companionRigStudioAuthorModule)
+		return liveFrontendModule("companion-rig-studio-author", body, err)
 	}
-	return companionRigStudioAuthorOnce()
+	name, data := companionRigStudioAuthorOnce()
+	return name, data, nil
 }
 
 // The alias is revalidated; hashed modules are immutable and remain behind accessGuard.

@@ -1,0 +1,236 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+)
+
+type lockRemoteOptions struct {
+	SCPProgram                             string
+	Platform                               lockPlatformHint
+	Profile, Project, Worktree, SSHProgram string
+	Binary                                 string
+	Shell                                  bool
+	Sync, Fetch                            []string
+	EnvJSON                                string
+	Env                                    map[string]string
+	TimeoutSet                             bool
+	CancelAddress                          string
+	CancelToken                            string
+	Cancel                                 <-chan struct{}
+}
+
+type lockPathFlags []string
+
+func (s *lockPathFlags) String() string     { return strings.Join(*s, ",") }
+func (s *lockPathFlags) Set(v string) error { *s = append(*s, v); return nil }
+
+// resolveLockRemoteBinary preserves explicit target-native overrides.
+func resolveLockRemoteBinary(p wslockremote.Profile) (string, error) {
+	if p.RemoteBinPath != "" {
+		return p.RemoteBinPath, nil
+	}
+	if !lockPublishedVersion(version) {
+		return "", errors.New("unreleased controller build: set remote_bin_path in the remote profile to a target-native ws-mcp")
+	}
+	return lockCachePath(p.OSHint), nil
+}
+
+func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wslockremote.Control, error) {
+	var s wslockremote.Control
+	raw, ok := wsconfig.GlobalOverride(wsconfig.Options{}, wslockremote.ProfilesConfigKey)
+	if !ok {
+		return wslockremote.Profile{}, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
+	}
+	profiles, err := wslockremote.ParseProfiles(raw)
+	if err != nil {
+		return wslockremote.Profile{}, s, err
+	}
+	p, ok := profiles[opts.Remote.Profile]
+	if !ok {
+		return p, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
+	}
+	if err = lockTimeout(opts.Timeout); err != nil {
+		return p, s, err
+	}
+	timeoutSec := int((opts.Timeout + time.Second - 1) / time.Second)
+	if !opts.Remote.TimeoutSet {
+		timeoutSec = p.EffectiveTimeoutSec(timeoutSec)
+	}
+	opts.Timeout = time.Duration(timeoutSec) * time.Second
+	if _, err = resolveLockRemoteBinary(p); err != nil {
+		return p, s, err
+	}
+	project := wslockremote.SafeSegment(opts.Remote.Project)
+	if project == "" {
+		return p, s, errors.New("--project must contain a safe nonempty project name")
+	}
+	if err = wslock.ValidateLane(project); err != nil {
+		return p, s, err
+	}
+	if opts.Remote.Worktree == "" {
+		opts.Remote.Worktree = "."
+	}
+	opts.Remote.Worktree, err = filepath.Abs(opts.Remote.Worktree)
+	if err != nil {
+		return p, s, err
+	}
+	opts.Remote.Worktree = filepath.Clean(opts.Remote.Worktree)
+	info, err := os.Stat(opts.Remote.Worktree)
+	if err != nil {
+		return p, s, err
+	}
+	if !info.IsDir() {
+		return p, s, errors.New("--worktree must be a directory")
+	}
+	opts.Lane, err = wslock.NormalizeLane(opts.Lane)
+	if err != nil {
+		return p, s, err
+	}
+	if opts.Domain == "" {
+		opts.Domain = uuid.NewString()
+	}
+	id, err := uuid.Parse(opts.Domain)
+	if err != nil || id.String() != opts.Domain {
+		return p, s, errors.New("domain must be a canonical UUID")
+	}
+	if opts.ETA != "" {
+		if _, err = time.ParseDuration(opts.ETA); err != nil {
+			return p, s, fmt.Errorf("invalid eta: %w", err)
+		}
+	}
+	if len(opts.Payload) == 0 || opts.Payload[0] == "" {
+		return p, s, errors.New("missing PROGRAM after --")
+	}
+	for _, arg := range opts.Payload {
+		if strings.ContainsRune(arg, 0) {
+			return p, s, errors.New("NUL in payload")
+		}
+	}
+	if opts.Remote.Shell && len(opts.Payload) != 1 {
+		return p, s, errors.New("--shell requires exactly one payload element")
+	}
+	if p.RemoteRoot == "" || strings.ContainsRune(p.RemoteRoot, 0) {
+		return p, s, errors.New("remote_root must be nonempty without NUL")
+	}
+	// Do not apply local filepath rules to the other operating system's root.
+	if opts.Cwd != "" {
+		opts.Cwd, err = wslockremote.ValidateRelPath(opts.Cwd)
+		if err != nil {
+			return p, s, err
+		}
+	}
+	for _, paths := range [][]string{opts.Remote.Sync, opts.Remote.Fetch} {
+		for i, path := range paths {
+			paths[i], err = wslockremote.ValidateRelPath(path)
+			if err != nil {
+				return p, s, err
+			}
+		}
+	}
+	for _, path := range opts.Remote.Sync {
+		info, err := os.Stat(filepath.Join(opts.Remote.Worktree, filepath.FromSlash(path)))
+		if err != nil {
+			return p, s, err
+		}
+		if !info.IsDir() {
+			return p, s, fmt.Errorf("sync path %q must be a directory", path)
+		}
+	}
+	env, err := parseLockRemoteEnv(opts.Remote.EnvJSON, opts.Remote.Env)
+	if err != nil {
+		return p, s, err
+	}
+	s = wslockremote.Control{Type: wslockremote.ControlStart, Lane: opts.Lane, Domain: opts.Domain, ETA: opts.ETA,
+		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
+		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
+		Excludes: p.SyncExcludes, StdinOpen: opts.Stdin != nil}
+	if opts.Remote.Shell {
+		s.Shell = opts.Payload[0]
+	} else {
+		s.Argv = opts.Payload
+	}
+	probe := s
+	if probe.Transport == "" {
+		probe.Transport = "rsync"
+	}
+	if err = validateLockRemoteStartFrame(probe); err != nil {
+		return p, s, err
+	}
+	return p, s, nil
+}
+
+func validateLockRemoteStartFrame(s wslockremote.Control) error {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("marshal remote start: %w", err)
+	}
+	if len(raw) > wslockremote.MaxFramePayload {
+		return fmt.Errorf("remote start payload (%d bytes) exceeds max frame size (%d bytes)", len(raw), wslockremote.MaxFramePayload)
+	}
+	return nil
+}
+
+func parseLockRemoteEnv(envJSON string, base map[string]string) (map[string]string, error) {
+	var out map[string]string
+	if len(base) > 0 {
+		out = make(map[string]string, len(base))
+		for k, v := range base {
+			if err := validateLockRemoteEnvEntry(k, v); err != nil {
+				return nil, err
+			}
+			out[k] = v
+		}
+	}
+	if envJSON == "" {
+		return out, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(envJSON))
+	var raw map[string]json.RawMessage
+	if err := dec.Decode(&raw); err != nil || raw == nil {
+		return nil, errors.New("invalid --env-json: expected a JSON object of string values")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, errors.New("invalid --env-json: unexpected trailing JSON data")
+	}
+	if len(raw) == 0 {
+		return out, nil
+	}
+	if out == nil {
+		out = make(map[string]string, len(raw))
+	}
+	for k, rawVal := range raw {
+		if bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+			return nil, fmt.Errorf("invalid --env-json value for %q: null is not allowed", k)
+		}
+		var v string
+		if err := json.Unmarshal(rawVal, &v); err != nil {
+			return nil, fmt.Errorf("invalid --env-json value for %q: expected string", k)
+		}
+		if err := validateLockRemoteEnvEntry(k, v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+func validateLockRemoteEnvEntry(key, value string) error {
+	if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
+		return errors.New("invalid environment override")
+	}
+	return nil
+}

@@ -37,7 +37,7 @@ function geometry(page) {
     const items = [...left.querySelectorAll(':scope > :not(.r-head), :scope > .r-head > *')]
       .map(e => ({ cls: e.className, box: box(e) })).filter(i => i.box);
     const fdoc = document.querySelector('.sframe.on').contentDocument;
-    const handles = [...fdoc.querySelectorAll('.tk-handle, .dr-search-handle')].map(box).filter(Boolean);
+    const handles = [...fdoc.querySelectorAll('.tk-handle')].map(box).filter(Boolean);
     const rail = document.querySelector('#rail');
     return { vw: innerWidth, vh: innerHeight, top: box(top), left: box(left), center: box(center), padR: parseFloat(cs.paddingRight), cls: top.className,
       rail: box(rail), railZ: getComputedStyle(rail).zIndex, railbtn: box(document.querySelector('#railbtn')),
@@ -98,7 +98,7 @@ function titlebarGeometry(page) {
     const handles = [];
     if (frame?.contentDocument) {
       const fr = rect(frame), win = frame.contentWindow;
-      for (const el of frame.contentDocument.querySelectorAll('.tk-handle, .dr-search-handle, #tkadd, [id^="tkh-"]')) {
+      for (const el of frame.contentDocument.querySelectorAll('.tk-handle, #tkadd, [id^="tkh-"]')) {
         const s = win.getComputedStyle(el), r = el.getBoundingClientRect();
         if (s.display === 'none' || s.visibility !== 'visible' || s.pointerEvents === 'none' || r.width <= 0 || r.height <= 0) continue;
         const sx = fr.w / frame.clientWidth, sy = fr.h / frame.clientHeight;
@@ -293,7 +293,7 @@ async function headerlessTitlebars(page, theme, report) {
       await page.locator('#qsslot #tkqs').click();
       // Home mounts the standalone tracker palette below the topbar; it
       // has no session #drawer and does not necessarily lift its frame.
-      await page.frameLocator('.sframe.on').locator('#tkqpop').waitFor({state: 'visible'});
+      await page.locator('#cq-modal').waitFor({state: 'visible'});
     }
     for (const width of [800, 960, 1280, 1680]) {
       await page.setViewportSize({width, height: 900});
@@ -303,7 +303,7 @@ async function headerlessTitlebars(page, theme, report) {
         const g = await titlebarGeometry(page);
         assert.equal(g.own, true, route + ': real route uses shell-owned header');
         const lifted = await page.evaluate(() => document.documentElement.hasAttribute('data-fpopover') || document.documentElement.hasAttribute('data-fdim'));
-        if (route === 'Drawer') assert.equal(await page.frameLocator('.sframe.on').locator('#tkqpop').isVisible(), true, 'Drawer keeps its actual search palette open');
+        if (route === 'Drawer') assert.equal(await page.locator('#cq-modal').isVisible(), true, 'Drawer keeps its actual search palette open');
         checkTitlebar([theme, route, width, os, inset].join('/'), g, {active: os !== 'browser' && !lifted && !g.railOpen});
         if (os !== 'browser') for (const id of ['#desktop-home', '#desktop-menu']) assert.equal(await page.locator(id).isVisible(), true, route + ': ' + id);
         if (shots && [800, 1280].includes(width) && os === 'linux' && inset === 138) await shot(page, 'titlebar-' + route.toLowerCase() + '-' + theme + '-' + width);

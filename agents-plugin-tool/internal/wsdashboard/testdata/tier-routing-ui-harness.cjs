@@ -525,6 +525,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   const scopeRequests = [];
   const leadRequests = [];
   const mutationObservers = [];
+  const ioObservers = [];
   const win = {
     wsT: trFrom(table),
     innerWidth: 1440, innerHeight: 1000,
@@ -563,6 +564,13 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
     clearTimeout() {},
     requestAnimationFrame(fn) { fn(); },
     ResizeObserver: undefined,
+    IntersectionObserver: class {
+      constructor(fn, opts) { this.fn = fn; this.opts = opts; this.targets = []; this.disconnected = false; ioObservers.push(this); }
+      observe(t) { this.targets.push(t); }
+      unobserve(t) { const i = this.targets.indexOf(t); if (i >= 0) this.targets.splice(i, 1); }
+      disconnect() { this.disconnected = true; this.targets = []; }
+      fire(isIntersecting) { this.fn([{ isIntersecting: !!isIntersecting, target: this.targets[0] || null, intersectionRatio: isIntersecting ? 1 : 0 }], this); }
+    },
     MutationObserver: class {
       constructor(fn) { this.fn = fn; mutationObservers.push(this); }
       observe() { this.active = true; }
@@ -670,7 +678,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, state, saves, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests,
+  return { card, win, doc, state, saves, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests, ioObservers,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     flushMutations: () => mutationObservers.filter(o => o.active).forEach(o => o.fn()) };
 }

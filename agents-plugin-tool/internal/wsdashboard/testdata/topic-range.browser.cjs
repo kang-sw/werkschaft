@@ -1,12 +1,11 @@
 // Run through TestTopicRangeGapBrowser, against a disposable fixture session.
 // Explicit loads on lazy gaps read bounded /topic range pages only, merge
-// seam-cut system folds, hold the reader's row, drop stale answers, and end
+// seam-cut system folds, hold the reader's row, replay replaced gaps, and end
 // with exactly the eager rows.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, updates, theme, layout] = process.argv.slice(2);
 const TOPIC = 'range', SEL = `section.topic[data-topic="${TOPIC}"]`;
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Row signature: everything the eager row and the merged range row must share.
 function snapshot({ html, sel }) {
@@ -80,7 +79,11 @@ function snapshot({ html, sel }) {
     const state = () => page.evaluate(snapshot, { sel: SEL });
     const gaps = async () => (await state()).filter(n => n.gap);
     const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await sleep(1500);
+    await page.waitForFunction(sel => {
+      const h = document.querySelector(sel + ' .wb-history');
+      return h && h._wbHistoryBound && !h._wbHistoryFilling && !h._wbHistoryPending.length;
+    }, SEL);
+    await frames();
     assert.deepEqual(requests.map(r => r.query), [], 'opening the board reads no topic history');
     const initial = await gaps();
     assert.deepEqual(initial.map(g => [g.lazy, g.after, g.before]), [[true, '0', '141'], [true, '141', '181']], 'leading and middle lazy gaps');
@@ -120,7 +123,7 @@ function snapshot({ html, sel }) {
     });
 
     // 1. A live update replacing the topic while a page is in flight: the
-    //    answer belongs to a detached gap and is dropped.
+    //    detached answer is discarded, then a fresh query fills its live gap.
     let h = holdNext();
     await gapButton(0, 'up').click();
     let rec = await h.arrived;
@@ -136,28 +139,38 @@ function snapshot({ html, sel }) {
     await page.waitForFunction(sel => /Edited range body marker/.test(document.querySelector(sel).innerHTML) ||
       [...document.querySelectorAll(sel + ' .doc-frame')].some(f => /Edited range body marker/.test(f.getAttribute('data-srcdoc') || f.getAttribute('srcdoc') || '')), SEL);
     h.release();
-    await sleep(300); await frames();
+    await page.waitForFunction(sel => {
+      const g = document.querySelector(sel + ' .history-gap');
+      return g && g.getAttribute('data-before') === '91' && !g.hasAttribute('data-loading');
+    }, SEL);
+    await frames();
     let now = await gaps();
-    assert.deepEqual(now.map(g => [g.lazy, g.after, g.before, g.count]), initial.map(g => [true, g.after, g.before, g.count]), 'stale answer leaves the re-rendered gaps intact');
-    assert.equal((await entryIds()).filter(id => +id.slice(1) < 141).length, 0, 'stale answer inserted nothing');
+    assert.equal(requests.length, 2, 'detached explicit page re-issues one fresh request');
+    assert.equal(requests[1].query, rec.query, 'equivalent live gap uses its current cursors');
+    assert.deepEqual(now.map(g => [g.lazy, g.after, g.before, g.count]), [[true, '0', '91', String(leadCount - 50)], [true, initial[1].after, initial[1].before, initial[1].count]], 'fresh handoff narrows the replacement gap');
+    assert.equal((await entryIds()).filter(id => +id.slice(1) < 141).length, 50, 'handoff inserts each entry once');
+    const handed = now, handedFolds = await page.evaluate(html => {
+      const t = document.createElement('template'); t.innerHTML = html;
+      return t.content.querySelectorAll('details.system-run').length;
+    }, requests[1].body.rows_html);
 
     // 2. A board incarnation change while in flight drops the answer too.
     h = holdNext();
     await gapButton(0, 'up').click();
     rec = await h.arrived;
-    assert.equal(rec.query, `name=${TOPIC}&before=141&limit=50`);
+    assert.equal(rec.query, `name=${TOPIC}&before=91&limit=50`);
     const liveIncarnation = await page.evaluate(() => document.documentElement.getAttribute('data-board-incarnation'));
     assert.equal(rec.body.incarnation, liveIncarnation, 'range answers carry the live incarnation');
     await page.evaluate(() => document.documentElement.setAttribute('data-board-incarnation', 'replaced-board'));
     h.release();
     await settled(); await frames();
     now = await gaps();
-    assert.deepEqual(now.map(g => [g.lazy, g.after, g.before, g.count]), initial.map(g => [true, g.after, g.before, g.count]), 'other incarnation leaves gaps intact');
+    assert.deepEqual(now.map(g => [g.lazy, g.after, g.before, g.count]), handed.map(g => [true, g.after, g.before, g.count]), 'other incarnation leaves gaps intact');
     await page.evaluate(v => document.documentElement.setAttribute('data-board-incarnation', v), liveIncarnation);
 
     // 3. Walk the leading gap: one bounded page per click, anchored reader.
     const seen = [];
-    let before = 141, count = leadCount, clicks = 0, responseFolds = 0;
+    let before = 91, count = leadCount - 50, clicks = 0, responseFolds = handedFolds;
     while ((await gaps()).some(g => g.after === '0')) {
       assert(++clicks <= 5, 'leading gap ends');
       h = holdNext();
@@ -199,7 +212,7 @@ function snapshot({ html, sel }) {
         before = body.first_seq;
       } else assert.equal(body.remaining, 0, 'gap ends with the topic start');
     }
-    assert.equal(clicks, 3, 'three pages walk the leading gap');
+    assert.equal(clicks, 2, 'two more pages finish the leading gap after handoff');
     assert.equal(count, 0, 'every counted entry arrived');
 
     // 4. Down on the middle gap: after=<data-after>, rows past it dropped.

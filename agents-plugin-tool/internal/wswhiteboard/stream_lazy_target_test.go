@@ -55,7 +55,7 @@ window.requestAnimationFrame = function(fn){var id=++rafId;rafs.set(id,setImmedi
 window.cancelAnimationFrame = function(id){var h=rafs.get(id);if(h){rafs.delete(id);clearImmediate(h);}};
 window.getComputedStyle = function(){return {position:'static'};};
 window.historyKit = {
-  keep:function(){return {apply:function(){},scroller:root};}, pin:function(){return {apply:function(){}};},
+  keep:function(){return {apply:function(){},scroller:root};}, pin:function(){return {apply:function(){},end:function(){}};},
   watch:function(n,opt){var w={n:n,opt:opt};watches.push(w);return w;},unwatch:function(){},
   jump:function(n){jumps.push(n.id);}
 };

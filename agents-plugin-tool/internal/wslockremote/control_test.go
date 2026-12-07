@@ -1,0 +1,64 @@
+package wslockremote
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestControlWholeMessageSetRoundTrip(t *testing.T) {
+	cases := []Control{
+		{Type: ControlHello, Version: ProtocolVersion, Release: "1.2.3", OS: "linux", Arch: "amd64", HasRsync: true},
+		{Type: ControlStart, Lane: "heavy", Domain: "domain-id", ETA: "15m", Project: "sample", WorktreeKey: "worktree-123", RemoteRoot: "/srv/work", KeepaliveSec: 60, Env: map[string]string{"KEY": "value"}, Cwd: "src", Argv: []string{"go", "test", "./..."}, StdinOpen: true, Sync: []string{"src"}, Fetch: []string{"out"}, Excludes: []string{".git"}, Transport: "rsync"},
+		{Type: ControlState, State: "queued", Position: 2, Holder: json.RawMessage(`{"pid":123}`), Lanes: json.RawMessage(`[{"lane":"heavy"}]`)},
+		{Type: ControlNotice, Text: "profile clamped"},
+		{Type: ControlError, Text: "permission denied", Code: "access_denied"},
+		{Type: ControlOpen, Channel: 16, Kind: "rsync", Argv: []string{"rsync", "--server", "-r", ".", "src"}, Path: "src"},
+		{Type: ControlOpened, Channel: 16},
+		{Type: ControlExit, Code: 2, Signal: "TERM", Error: "command failed"},
+		{Type: ControlExit, Code: 0},
+		{Type: ControlCancel},
+		{Type: ControlFence, Lane: "heavy", Attempt: "attempt-id"},
+		{Type: ControlFenced},
+	}
+	a, b := pair(t, ConnOptions{})
+	for _, v := range cases {
+		if err := a.SendControl(v); err != nil {
+			t.Fatal(err)
+		}
+		got := result(t, v.Type, b.Controls())
+		wantJSON, _ := json.Marshal(v)
+		gotJSON, _ := json.Marshal(got)
+		if string(wantJSON) != string(gotJSON) {
+			t.Fatalf("%s: want %s got %s", v.Type, wantJSON, gotJSON)
+		}
+	}
+	for _, state := range []string{"queued", "syncing", "running", "fetching", "done"} {
+		if err := b.SendControl(Control{Type: ControlState, State: state}); err != nil {
+			t.Fatal(err)
+		}
+		if got := result(t, state, a.Controls()); got.State != state {
+			t.Fatalf("%+v", got)
+		}
+	}
+	for _, kind := range []string{"rsync", "tar_push", "tar_pull", "manifest"} {
+		if err := a.SendControl(Control{Type: ControlOpen, Channel: 17, Kind: kind}); err != nil {
+			t.Fatal(err)
+		}
+		if got := result(t, kind, b.Controls()); got.Kind != kind {
+			t.Fatalf("%+v", got)
+		}
+	}
+	if err := a.send(frame{FrameControl, 0, []byte(`{"type":"future_control","future":{"nested":42}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	got := result(t, "future type", b.Controls())
+	if got.Type != "future_control" || b.Err() != nil {
+		t.Fatalf("%+v %v", got, b.Err())
+	}
+	if err := a.send(frame{FrameControl, 0, []byte(`{"type":"notice","text":"known","future":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := result(t, "future field", b.Controls()); got.Text != "known" || b.Err() != nil {
+		t.Fatalf("%+v %v", got, b.Err())
+	}
+}

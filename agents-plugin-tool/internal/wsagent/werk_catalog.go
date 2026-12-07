@@ -18,7 +18,7 @@ func WerkCatalog() *HarnessProfile {
 			{Item: ItemCompaction, Role: RoleWorker, Grade: GradeNative,
 				Source: "ws/compact replaces model input with a committed worker summary at an idle boundary (werk.Agent)"},
 			{Item: ItemRewind, Role: RoleWorker, Grade: GradeUnsupported, Source: "no ws wiring"},
-			{Item: ItemToolRemoval, Role: RoleWorker, Grade: GradeNative, Values: []string{"exec.run", "exec.shell", "exec.spawn", "exec.write", "fs.edit", "fs.write"},
+			{Item: ItemToolRemoval, Role: RoleWorker, Grade: GradeNative, Values: []string{"exec.locked", "exec.run", "exec.shell", "exec.spawn", "exec.write", "fs.edit", "fs.write"},
 				Source: "the Werk loop omits exec launch and input tools at read-only authority, and MCP admission omits file mutations"},
 			{Item: ItemSubagentRemoval, Role: RoleWorker, Grade: GradeNative,
 				Source: "the harness has no native subagent tool, so a worker delegates through agent.spawn alone by construction"},

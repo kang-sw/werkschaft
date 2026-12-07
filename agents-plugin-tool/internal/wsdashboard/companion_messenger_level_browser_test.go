@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // TestCompanionMessengerLevelBrowser drives the real shell in Chromium at the
@@ -55,7 +57,7 @@ func TestCompanionMessengerLevelBrowser(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 			t.Setenv("WS_CACHE_HOME", t.TempDir())
 			t.Setenv("WS_CONFIG_HOME", t.TempDir())
-			SetDevAssets(nil)
+			wsdevassets.Revert()
 			backend := companionSettingsBackend(t, tc.cfg)
 			f := startPageFixture(t, func(o *DaemonOptions) {
 				o.Port = 0

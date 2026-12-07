@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -87,7 +88,7 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 	seen := map[string]bool{}
 	agentMeta, _ := d.agents.(AgentSessionMetaHost)
 	for _, s := range d.index.Sessions() {
-		if s.Unlisted {
+		if s.Unlisted || d.isMiniSession(s.ReplyID) {
 			continue
 		}
 		reg := s.Registration
@@ -265,7 +266,11 @@ func railSnapshotChanged(cached *wslive.Snapshot, r pageReader, replyID string, 
 
 // renderRailRegion renders the rail region in lang.
 func renderRailRegion(view RailView, lang string) (renderedRegion, error) {
-	a, err := loadDashboardAssets()
+	return renderRailRegionFor(wsdevassets.Current(), view, lang)
+}
+
+func renderRailRegionFor(snap *wsdevassets.Snapshot, view RailView, lang string) (renderedRegion, error) {
+	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return renderedRegion{}, err
 	}

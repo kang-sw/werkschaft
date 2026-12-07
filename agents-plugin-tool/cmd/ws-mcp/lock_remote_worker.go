@@ -1,0 +1,316 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+)
+
+type remoteWorkerError struct {
+	code string
+	err  error
+}
+
+func (e remoteWorkerError) Error() string { return e.err.Error() }
+func (e remoteWorkerError) Unwrap() error { return e.err }
+
+func remoteError(c *wslockremote.Conn, code string, err error) {
+	// Keep diagnostic controls below the frame bound even for noisy OS errors.
+	text := err.Error()
+	if len(text) > 8000 {
+		text = text[:8000]
+	}
+	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlError, Code: code, Text: text})
+}
+
+func lockRemoteWorkerMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return lockRemoteWorkerWithClock(argv, stdin, stdout, stderr, nil, 0)
+}
+
+// clock/budget are injected only by the self-exec test fixture. Production
+// silence budgets come from the command flag and the optional start override.
+func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io.Writer, clock wslockremote.Clock, testBudget time.Duration) int {
+	fs := flag.NewFlagSet("lock-remote-worker", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var nonceText, root, profile string
+	var seconds int
+	fs.StringVar(&nonceText, "nonce", "", "session nonce")
+	fs.IntVar(&seconds, "keepalive", 60, "silence budget in seconds")
+	fs.StringVar(&root, "lock-root", "", "")
+	fs.StringVar(&profile, "profile-file", "", "")
+	if err := fs.Parse(argv); err != nil {
+		return 2
+	}
+	nonce, err := wslockremote.ParseNonce(nonceText)
+	if err != nil || fs.NArg() != 0 || seconds <= 0 || seconds > 86400 {
+		fmt.Fprintln(stderr, "invalid remote worker arguments")
+		return 2
+	}
+	budget := time.Duration(seconds) * time.Second
+	if testBudget > 0 {
+		budget = testBudget
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stops := make(chan os.Signal, 1)
+	signal.Notify(stops, lockStopSignals()...)
+	defer signal.Stop(stops)
+	c := wslockremote.NewConn(stdin, stdout, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: clock})
+	if err = c.Start(context.Background()); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer c.Close()
+	go func() {
+		select {
+		case <-c.Done():
+			cancel()
+		case <-stops:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{"deadline", "fetch_always"}, HasRsync: wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync)}); err != nil {
+		return 1
+	}
+	var start wslockremote.Control
+	for {
+		select {
+		case <-ctx.Done():
+			return remoteCanceled(c)
+		case req, ok := <-c.Controls():
+			if !ok {
+				return remoteCanceled(c)
+			}
+			if req.Type == wslockremote.ControlOpen {
+				remoteReset(c, req, "open before start")
+				continue
+			}
+			start = req
+		}
+		break
+	}
+	if start.Type == wslockremote.ControlCancel {
+		return remoteCanceled(c)
+	}
+	if start.Type != wslockremote.ControlStart && start.Type != wslockremote.ControlFence && start.Type != wslockremote.ControlSnapshot {
+		remoteError(c, "protocol", errors.New("expected start, fence, or snapshot"))
+		return 1
+	}
+	if start.Type == wslockremote.ControlStart {
+		if err = wslockremote.ValidateStart(&start); err != nil {
+			remoteError(c, "protocol", err)
+			return 1
+		}
+	}
+	if root == "" {
+		root, err = wslock.Root()
+		if err != nil {
+			remoteError(c, "lock", err)
+			return 1
+		}
+	}
+	if start.Type != wslockremote.ControlStart {
+		return remoteInspect(ctx, c, root, start)
+	}
+	if start.KeepaliveSec > 0 {
+		_ = c.SetKeepalive(time.Duration(start.KeepaliveSec) * time.Second)
+	}
+	common, work, err := remoteLayout(start)
+	if err != nil {
+		remoteError(c, "layout", err)
+		return 1
+	}
+	env := remoteEnv(os.Environ(), start.Env, start.RemoteRoot, common, work)
+	payload := start.Argv
+	if start.Shell != "" {
+		payload, err = execjob.ShellArgv(start.Shell, env)
+		if err != nil {
+			remoteError(c, "payload", err)
+			return 1
+		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		remoteError(c, "payload", err)
+		return 1
+	}
+	cwd := work
+	if start.Cwd != "" {
+		cwd = filepath.Join(work, filepath.FromSlash(start.Cwd))
+	}
+	// The cwd may be supplied by sync after the supervisor starts. This tiny
+	// contained adapter changes directory only after its supervisor gate opens.
+	argvPayload := append([]string{self, "lock-remote-payload", work, cwd, "--"}, payload...)
+	input, writer, err := os.Pipe()
+	if err != nil {
+		remoteError(c, "payload", err)
+		return 1
+	}
+	defer input.Close()
+	defer writer.Close()
+	inputDone := make(chan struct{})
+	if start.StdinOpen {
+		go func() {
+			defer close(inputDone)
+			_, _ = io.Copy(writer, c.Channel(wslockremote.ChanStdin))
+			_ = writer.Close()
+		}()
+	} else {
+		_ = writer.Close()
+		close(inputDone)
+	}
+	outReader, outWriter, err := os.Pipe()
+	if err != nil {
+		remoteError(c, "payload", err)
+		return 1
+	}
+	defer outWriter.Close()
+	errReader, errWriter, err := os.Pipe()
+	if err != nil {
+		_ = outReader.Close()
+		remoteError(c, "payload", err)
+		return 1
+	}
+	defer errWriter.Close()
+	outputDone := make(chan struct{}, 2)
+	pump := func(reader *os.File, id uint32) {
+		defer func() { _ = reader.Close(); outputDone <- struct{}{} }()
+		ch := c.Channel(id)
+		_, _ = io.Copy(ch, reader)
+		_ = ch.CloseWrite()
+	}
+	go pump(outReader, wslockremote.ChanStdout)
+	go pump(errReader, wslockremote.ChanStderr)
+	session := newRemoteRun(ctx, c, start, work, cancel)
+	session.prepare = func() error {
+		if err := remotePayloadCwd(work, cwd); err != nil {
+			return err
+		}
+		return remotePayloadExecutable(payload[0], cwd, env)
+	}
+	defer session.close()
+	opts := lockControllerOptions{Lane: start.Lane, Domain: start.Domain, ETA: start.ETA, LockRoot: root, ProfileFile: profile, Executable: self,
+		Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
+	failed := false
+	hooks := session.hooks()
+	hooks.Diagnostic = stderr
+	waiting := hooks.Waiting
+	hooks.Waiting = func(ctx context.Context, l *wslock.Lock) func() {
+		_ = outWriter.Close()
+		_ = errWriter.Close()
+		return waiting(ctx, l)
+	}
+	hooks.Notice = func(text string) {
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlNotice, Text: text})
+	}
+	hooks.Fail = func(_ int, err error) {
+		failed = true
+		name := remoteLockCode(err)
+		var typed remoteWorkerError
+		if errors.As(err, &typed) {
+			name = typed.code
+		}
+		remoteError(c, name, err)
+	}
+	code := runLockControllerCore(ctx, opts, nil, hooks)
+	_ = outWriter.Close()
+	_ = errWriter.Close()
+	if failed || ctx.Err() != nil {
+		_ = outReader.Close()
+		_ = errReader.Close()
+		c.Channel(wslockremote.ChanStdout).Reset("worker failed")
+		c.Channel(wslockremote.ChanStderr).Reset("worker failed")
+	}
+	<-outputDone
+	<-outputDone
+	_ = writer.Close()
+	// Reset wakes an input pump still waiting for a controller EOF.
+	if start.StdinOpen {
+		c.Channel(wslockremote.ChanStdin).Reset("payload stdin closed")
+	}
+	<-inputDone
+	if failed || session.hasProtocolFailure() {
+		return 1
+	}
+	if ctx.Err() != nil {
+		return remoteCanceled(c)
+	}
+	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: code, Outcome: session.outcome})
+	return 0
+}
+
+func remoteCanceled(c *wslockremote.Conn) int {
+	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: -1, Signal: "canceled", Outcome: wslock.OutcomeCancelled})
+	return 0
+}
+
+func remoteInspect(ctx context.Context, c *wslockremote.Conn, root string, req wslockremote.Control) int {
+	if req.Type == wslockremote.ControlSnapshot {
+		raw, err := remoteSnapshot(ctx, root, req.Lane)
+		if err != nil {
+			remoteError(c, remoteLockCode(err), err)
+			return 1
+		}
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, Lanes: raw})
+		return 0
+	}
+	lane, err := wslock.NormalizeLane(req.Lane)
+	if err != nil {
+		remoteError(c, "protocol", err)
+		return 1
+	}
+	if req.Attempt == "" {
+		remoteError(c, "protocol", errors.New("missing fence attempt"))
+		return 1
+	}
+	dir, _ := wslock.LaneDir(root, lane)
+	l, err := wslock.New(dir, wslock.Options{})
+	if err == nil {
+		defer l.Close()
+		err = l.Fence(ctx, req.Attempt)
+	}
+	if err != nil {
+		remoteError(c, remoteLockCode(err), err)
+		return 1
+	}
+	_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlFenced})
+	return 0
+}
+
+// This adapter stays inside the supervisor's domain. Recheck cwd after sync;
+// a previous run or new sync must never redirect cwd through a symlink.
+func lockRemotePayloadMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(argv) < 4 || argv[2] != "--" {
+		return 126
+	}
+	root, cwd := argv[0], argv[1]
+	if err := remotePayloadCwd(root, cwd); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 126
+	}
+	cmd := exec.Command(argv[3], argv[4:]...)
+	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = cwd, stdin, stdout, stderr
+	err := cmd.Run()
+	if err == nil {
+		return 0
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return remotePayloadExit(exit.ProcessState)
+	}
+	fmt.Fprintln(stderr, err)
+	return 126
+}

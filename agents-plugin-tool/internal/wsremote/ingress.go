@@ -331,7 +331,7 @@ func (s *Store) Reconcile(ctx context.Context) error {
 	for _, d := range completed {
 		s.finalize(ctx, d)
 	}
-	errs := []error{s.reconcileMesh(ctx)}
+	errs := []error{s.reconcileMesh(ctx), s.DeliverPendingRoomLocal(ctx)}
 	for _, r := range requests {
 		if _, err := s.AdmitInbound(ctx, r); err != nil {
 			errs = append(errs, err)
