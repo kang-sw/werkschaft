@@ -69,7 +69,7 @@ func TestSearchDrawerSplitOwnership(t *testing.T) {
 	}{
 		{"dashboard.js", "dashboard-drawer.js", []string{"function drMax()", "function drHeaderBottom()"}},
 		{"dashboard.js", "dashboard-tracker-palette.js", []string{"window.WsBoardPaletteBridge", "function paletteHydrateOnce("}},
-		{"dashboard.css", "dashboard-command-modal.css", []string{".cq-head {", ".cq-hpick {"}},
+		{"dashboard.css", "dashboard-command-modal.css", []string{".cq-comp-slot {", ".cq-hpick {"}},
 	} {
 		whole, err := dashboardTestAsset("assets/" + tc.logical)
 		if err != nil {

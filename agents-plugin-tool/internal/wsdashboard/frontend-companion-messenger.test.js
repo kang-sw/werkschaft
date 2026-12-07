@@ -1767,12 +1767,13 @@ test('phased popup placement coalesces and cannot overwrite a newer synchronous 
 
 test('compact Brain key relay forwards only unhandled Escape with no child modal', () => {
   const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-shell-bridge.js'), 'utf8');
+  const visHelper = source.match(/^  function shVisibleOverlay\(selector\) \{[\s\S]*?^  \}/m)?.[0];
   const helper = source.match(/^  function shFrameEscape\(e\) \{[\s\S]*?^  \}/m)?.[0];
-  assert.ok(helper);
+  assert.ok(visHelper && helper);
   assert.ok(source.includes('if (typeof compact !== "undefined" && compact && !(typeof hideComposer !== "undefined" && hideComposer)) doc.addEventListener("keydown", shFrameEscape);'));
   const messages = []; let modal = null;
   const ctx = { doc: { querySelector: () => modal }, shPost: (kind, data) => messages.push([kind, data.key]) };
-  vm.createContext(ctx); vm.runInContext(helper, ctx);
+  vm.createContext(ctx); vm.runInContext(visHelper + '\n' + helper, ctx);
   const key = extra => ctx.shFrameEscape({ key: 'Escape', defaultPrevented: false, isComposing: false, keyCode: 27, ...extra });
   key({ defaultPrevented: true }); key({ isComposing: true }); key({ keyCode: 229 }); key({ key: 'Enter' });
   modal = {}; key();
