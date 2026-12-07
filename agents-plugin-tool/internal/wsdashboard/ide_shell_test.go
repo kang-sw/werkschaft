@@ -440,7 +440,9 @@ func TestIdeShellPhase3AssetsAndTopbarJS(t *testing.T) {
 	for _, want := range []string{
 		":root[data-shell] .top-center .ah-btn {",
 		":root[data-shell] .top-center .ah-btn[hidden] { display: none; }",
-		"z-index: var(--z-popovers, 60);",
+		// The user-opened popover stacks above the user-alert banner stack
+		// (.d-ualert-stack sits at --z-modal + 6).
+		"z-index: calc(var(--z-modal, 70) + 7);",
 	} {
 		if !strings.Contains(ahCSS, want) {
 			t.Errorf("dashboard-alert-history.css lacks %q", want)
