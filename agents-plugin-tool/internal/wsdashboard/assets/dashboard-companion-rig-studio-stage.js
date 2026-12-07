@@ -742,7 +742,11 @@
       spawn: (entries, owner) => spawns?.spawn(entries, owner),
       spawnFromMixer: entry => spawns?.fromMixer(entry),
       pop: spec => spawns?.pop(spec) ?? null,
-      clearSpawns(reason) { spawns?.clear(reason); requestRender(); },
+      clearSpawns(reason) {
+        const changed = spawns?.active();
+        spawns?.clear(reason);
+        if (changed) requestRender();
+      },
       getOnionHost() {
         if (!onionRoot || disposed) return;
         return { THREE: runtime.THREE, root: onionRoot, humanoid: vrm?.humanoid, requestRender };
