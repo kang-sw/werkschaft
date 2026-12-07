@@ -1,3 +1,4 @@
+import { supportsHiResTier, selectInitialTier, evaluateTierCandidate, TIER_HOLD_MS } from './sky-tier.ts';
 import { InitCancelled, runInitAsync } from './init-tasks.ts';
 import type { InitTasks, ParallelCompile } from './init-tasks.ts';
 import { createSkyBase, createSkyBaseAsync } from './sky-base.ts';
@@ -16,6 +17,8 @@ export interface HostOptions extends SceneryMountOptions {
   now?: () => Date;
   raf?: (callback: FrameRequestCallback) => number;
   cancelRaf?: (id: number) => void;
+  setTimeout?: (callback: () => void, delay: number) => number;
+  clearTimeout?: (id: number) => void;
 }
 const mounts = new Set<SceneryHostHandle>();
 let retained: WeatherStatePayload | null = null;
@@ -36,6 +39,8 @@ export function mount(options: HostOptions): SceneryHostHandle {
   const now = options.now ?? (() => new Date());
   const raf = options.raf ?? win?.requestAnimationFrame?.bind(win);
   const cancel = options.cancelRaf ?? win?.cancelAnimationFrame?.bind(win);
+  const setTimer = options.setTimeout ?? win?.setTimeout?.bind(win) ?? globalThis.setTimeout;
+  const cancelTimer = options.clearTimeout ?? win?.clearTimeout?.bind(win) ?? globalThis.clearTimeout;
   const mql = win?.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   let reduced = options.reduced ?? mql?.matches ?? false;
   let yaw = 0, pitch = 0, targetYaw = 0, targetPitch = 0;
@@ -85,7 +90,41 @@ export function mount(options: HostOptions): SceneryHostHandle {
   let weatherDirty = true, appliedSeed: number | undefined;
   let frames = 0, elapsed = 0, previous: number | null = null, visibleBefore = false;
   const rect = external ? null : host.getBoundingClientRect?.();
-  let width = Math.max(1, rect?.width ?? 1), height = Math.max(1, rect?.height ?? 1);
+  let rawW = rect?.width ?? 0, rawH = rect?.height ?? 0;
+  let width = Math.max(1, rawW), height = Math.max(1, rawH);
+  let hiResSupported = false, initialTierResolved = false;
+  let tierTimer: number | null = null, pendingTier: 1 | 2 | null = null;
+  function clearTierTimer() {
+    if (tierTimer !== null) cancelTimer(tierTimer);
+    tierTimer = null; pendingTier = null;
+  }
+  function initialTier() {
+    initialTierResolved = rawW > 0 && rawH > 0;
+    return selectInitialTier(rawW, rawH, win?.devicePixelRatio || 1, hiResSupported);
+  }
+  function scheduleTierCheck() {
+    if (!sky || !ready || disposed || lost || rawW <= 0 || rawH <= 0) { clearTierTimer(); return; }
+    const current = sky.getProfile().tier;
+    if (!initialTierResolved) {
+      const tier = initialTier();
+      if (tier !== current) sky.setTier(tier);
+      return;
+    }
+    const candidate = evaluateTierCandidate(current, rawW, rawH, win?.devicePixelRatio || 1, hiResSupported);
+    if (candidate === current) { clearTierTimer(); return; }
+    if (pendingTier === candidate) return;
+    clearTierTimer(); pendingTier = candidate;
+    tierTimer = setTimer(() => {
+      clearTierTimer();
+      if (disposed || lost || !sky || !ready) return;
+      const tier = sky.getProfile().tier;
+      if (rawW > 0 && rawH > 0 && candidate !== tier &&
+          evaluateTierCandidate(tier, rawW, rawH, win?.devicePixelRatio || 1, hiResSupported) === candidate) {
+        sky.setTier(candidate);
+        if (visible()) wake(true);
+      }
+    }, TIER_HOLD_MS);
+  }
   let intersecting = !rect || rect.width > 0 && rect.height > 0;
   let gl: WebGL2RenderingContext | null = null;
   try {
@@ -145,10 +184,11 @@ export function mount(options: HostOptions): SceneryHostHandle {
   }
   function getStats(): SceneryHostStats {
     const s = state();
-    return { frames, fpsMode: visible() && (!reduced || packs.pending()) ? fpsMode() : 0, idle, seed: s.seed,
+    return { tier: sky?.getProfile().tier ?? 1, transitioning: sky?.isTransitioning() ?? false,
+      frames, fpsMode: visible() && (!reduced || packs.pending() || !!sky?.isTransitioning()) ? fpsMode() : 0, idle, seed: s.seed,
       archetype: resolveArchetype(s.seed, s.archetype, s.weatherState.weather ?? 'partly_cloudy'), width, height, pack: packs.pack() };
   }
-  function fpsMode() { const cadence = packs.cadence(); return Math.max(idle ? 6 : 30, cadence?.active ? cadence.fps : 0); }
+  function fpsMode() { const cadence = packs.cadence(); return Math.max(reduced || idle ? 6 : 30, cadence?.active ? cadence.fps : 0); }
   Object.defineProperty(canvas, '__wsSceneryStats', { configurable: true, get: getStats });
   let stats: SceneryInitStats = emptyStats();
   function emptyStats(): SceneryInitStats {
@@ -158,6 +198,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     return { ...stats, ready, contextLost: lost, stages: stats.stages.map(stage => ({ ...stage })) };
   }
   function clearResources() {
+    clearTierTimer();
     ground?.dispose(); ground = undefined; sky?.dispose(); sky = undefined;
   }
   function fail(reason: string) {
@@ -166,6 +207,8 @@ export function mount(options: HostOptions): SceneryHostHandle {
   }
   function initialize(restoring = false) {
     if (!gl || disposed) return;
+    hiResSupported = supportsHiResTier(gl);
+    initialTierResolved = false;
     const context = gl, epoch = ++initEpoch, startedAt = performance.now();
     const current = stats = emptyStats();
     ready = false; weatherDirty = true; visibleBefore = false; stop();
@@ -185,12 +228,13 @@ export function mount(options: HostOptions): SceneryHostHandle {
     };
     function finish(nextSky: ReturnType<typeof createSkyBase>, nextGround: ReturnType<GroundRegistry['create']>) {
       if (cancelled()) { nextGround.dispose(); nextSky.dispose(); return; }
-      sky = nextSky; ground = nextGround; ground.setQuality('balanced');
+      sky = nextSky; sky.setReducedMotion(reduced); ground = nextGround; ground.setQuality('balanced');
       const s = state();
       sky.applyWeatherState({ ...s.weatherState, seed: s.seed, archetype: s.archetype });
       sky.setRuntimeBlend(s); appliedSeed = s.seed; weatherDirty = false;
       ready = true; current.ready = true; current.totalInitMs = performance.now() - startedAt;
       packs.ensure(context, sky);
+      scheduleTierCheck();
       attributes();
       if (restoring) options.onContextRestored?.(getInitStats());
       options.onReady?.(getInitStats());
@@ -208,7 +252,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
             current.parallelCompile = !!tasks.parallelCompile;
             yield 'parallel shader compile';
           })(), tasks);
-          nextSky = await createSkyBaseAsync(context, {}, tasks);
+          nextSky = await createSkyBaseAsync(context, { tier: initialTier() }, tasks);
           if (cancelled()) throw new InitCancelled();
           nextGround = registry.createAsync ? await registry.createAsync(groundId, context, tasks) :
             await runInitAsync((function* () { return registry.create(groundId, context); })(), tasks);
@@ -223,7 +267,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
       })();
     } else {
       try {
-        sky = createSkyBase(context, {}, tasks);
+        sky = createSkyBase(context, { tier: initialTier() }, tasks);
         const start = performance.now();
         ground = registry.create(groundId, context);
         tasks.onStage?.({ name: 'ground adapter', ms: performance.now() - start });
@@ -237,8 +281,10 @@ export function mount(options: HostOptions): SceneryHostHandle {
   function render(dt: number) {
     if (!gl || !sky || !ground) return;
     packDirty = false;
-    let dpr = Math.min(win?.devicePixelRatio || 1, 1.25);
-    dpr *= Math.min(1, Math.sqrt(2_100_000 / (width * height * dpr * dpr)));
+    scheduleTierCheck();
+    const profile = sky.getProfile();
+    let dpr = Math.min(win?.devicePixelRatio || 1, profile.maxDpr);
+    dpr *= Math.min(1, Math.sqrt(profile.maxBackingPixels / (width * height * dpr * dpr)));
     const w = Math.max(1, Math.floor(width * dpr)), h = Math.max(1, Math.floor(height * dpr));
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
@@ -276,7 +322,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   }
   function tick(time: number) {
     pending = null;
-    if (!visible() || reduced && !packs.pending() && !packDirty) { visibleBefore = visible(); stop(); return; }
+    if (!visible() || reduced && !sky?.isTransitioning() && !packs.pending() && !packDirty) { visibleBefore = visible(); stop(); return; }
     if (!started) { started = true; lastActivityMs = time; }
     clock = time;
     const env = sky?.getEnvironmentFrame();
@@ -292,11 +338,11 @@ export function mount(options: HostOptions): SceneryHostHandle {
       drewLastTick = false;
     } else if (mode !== lastMode || slot !== lastSlot) {
       const dt = previous === null ? 0 : Math.min(.2, Math.max(0, (time - previous) / 1000)); previous = time;
-      lastMode = mode; lastSlot = slot; lastDrawWallMs = wall; drewLastTick = true; render(dt);
+      lastMode = mode; lastSlot = slot; lastDrawWallMs = wall; drewLastTick = true; render(reduced ? 0 : dt);
     } else {
       drewLastTick = false;
     }
-    if (reduced && !packs.pending()) stop(); else schedule();
+    if (reduced && !sky?.isTransitioning() && !packs.pending() && !packDirty) stop(); else schedule();
   }
 
   function wake(force = false) {
@@ -304,7 +350,10 @@ export function mount(options: HostOptions): SceneryHostHandle {
     if (restorePending && initAllowed()) { restorePending = false; initialize(true); return; }
     const v = visible();
     if (!v) stop();
-    else if (reduced && !packs.pending() && !packDirty) { stop(); if (!visibleBefore || force || frames === 0) render(0); }
+    else if (reduced) {
+      if (!visibleBefore || force || frames === 0) render(0);
+      if (sky?.isTransitioning() || packs.pending() || packDirty) schedule(); else stop();
+    }
     else if (pending === null) pending = raf?.(tick) ?? null;
     visibleBefore = v;
   }
@@ -317,8 +366,9 @@ export function mount(options: HostOptions): SceneryHostHandle {
       const resized = value.width !== undefined && value.width !== presentation.width || value.height !== undefined && value.height !== presentation.height;
       const themed = value.theme !== undefined && value.theme !== presentation.theme;
       presentationSet = true; presentation = { ...presentation, ...value };
-      if (value.width !== undefined) width = Math.max(1, value.width);
-      if (value.height !== undefined) height = Math.max(1, value.height);
+      if (value.width !== undefined) { rawW = value.width; width = Math.max(1, rawW); }
+      if (value.height !== undefined) { rawH = value.height; height = Math.max(1, rawH); }
+      scheduleTierCheck();
       if (dragging()) center();
       if (resized || themed) { lastActivityMs = clock; idle = false; lastSlot = -1; drewLastTick = false; }
       wake(resized || themed);
@@ -354,7 +404,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
   if (!external) for (const target of new Set([host, page])) for (const name of ['pointermove', 'pointerdown', 'wheel', 'keydown']) listen(target, name, activity);
   listen(doc, 'visibilitychange', () => wake()); listen(doc, 'ws-page-visibility', () => wake());
   listen(canvas, 'webglcontextlost', e => {
-    e.preventDefault(); lost = true; ready = false; initEpoch++; visibleBefore = false; restorePending = false; stop(); flushInitWaiters();
+    clearTierTimer(); e.preventDefault(); lost = true; ready = false; initEpoch++; visibleBefore = false; restorePending = false; stop(); flushInitWaiters();
     packs.onContextLost(); ground?.onContextLost?.(); options.onContextLost?.();
   });
   listen(canvas, 'webglcontextrestored', () => {
@@ -364,7 +414,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     else initialize(true);
   });
   if (mql) {
-    const onMotion = (e?: MediaQueryListEvent) => { reduced = e ? !!e.matches : !!mql.matches; syncPointer(); wake(true); };
+    const onMotion = (e?: MediaQueryListEvent) => { reduced = e ? !!e.matches : !!mql.matches; sky?.setReducedMotion(reduced); syncPointer(); wake(true); };
     if (typeof mql.addEventListener === 'function') { mql.addEventListener('change', onMotion); cleanup.push(() => mql.removeEventListener('change', onMotion)); }
     else if (typeof mql.addListener === 'function') { mql.addListener(onMotion); cleanup.push(() => mql.removeListener(onMotion)); }
   }
@@ -383,14 +433,15 @@ export function mount(options: HostOptions): SceneryHostHandle {
     const observer = new ResizeObserver(entries => {
       for (const entry of entries) if (entry.target === host) {
         const box = entry.borderBoxSize?.[0];
-        width = Math.max(1, box?.inlineSize ?? entry.contentRect.width);
-        height = Math.max(1, box?.blockSize ?? entry.contentRect.height);
+        rawW = box?.inlineSize ?? entry.contentRect.width; width = Math.max(1, rawW);
+        rawH = box?.blockSize ?? entry.contentRect.height; height = Math.max(1, rawH);
       }
-      activity(); wake(true);
+      scheduleTierCheck(); activity(); wake(true);
     });
     observer.observe(host); cleanup.push(() => observer.disconnect());
-  } else if (!external && win) listen(win, 'resize', () => {
-    const r = host.getBoundingClientRect(); width = Math.max(1, r.width); height = Math.max(1, r.height); activity(); wake(true);
+  }
+  if (!external && win) listen(win, 'resize', () => {
+    const r = host.getBoundingClientRect(); rawW = r.width; rawH = r.height; width = Math.max(1, rawW); height = Math.max(1, rawH); scheduleTierCheck(); activity(); wake(true);
   });
   if (options.shaderPack) void packs.setShaderPack(options.shaderPack);
   initialize(); return handle;
