@@ -631,6 +631,18 @@ func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
       ` + "```" + `
       &amp;lt;
       ` + "```" + `
+
+      Inline math $A &gt; B$, $A &lt; B$, $A &amp; B$, $A &amp;= B$, $A \&amp; B$, $A &= B$, $A \& B$, $A &amp;lt; B$, $A < B$, and $A > B$.
+      $$A &gt; B$$
+      $$A &lt; B$$
+      $$A &amp; B$$
+      $$A &amp;= B$$
+      $$A \&amp; B$$
+      $$A &= B$$
+      $$A \& B$$
+      $$A &amp;lt; B$$
+      $$A < B$$
+      $$A > B$$
     </v:beat>
   </v:article>
 </ws:view>`
@@ -673,6 +685,22 @@ func TestWSViewArticleCodeXMLEntityDecoding(t *testing.T) {
 				`Prose Vec&lt;T&gt; and &amp;lt; stay unchanged.`,
 				"<pre><code class=\"language-go\">after_seq=&lt;N&gt;\nraw := &quot;&lt;conv-id&gt;&quot;\n</code></pre>",
 				"<pre><code>&amp;lt;\n</code></pre>",
+				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &gt; B</span>`,
+				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &lt; B</span>`,
+				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &amp; B</span>`,
+				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &amp;= B</span>`,
+				`<span class="ws-math ws-math-inline" data-ws-math="inline">A \&amp; B</span>`,
+				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &amp;lt; B</span>`,
+				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &lt; B</span>`,
+				`<span class="ws-math ws-math-inline" data-ws-math="inline">A &gt; B</span>`,
+				`<div class="ws-math ws-math-block" data-ws-math="block">A &gt; B</div>`,
+				`<div class="ws-math ws-math-block" data-ws-math="block">A &lt; B</div>`,
+				`<div class="ws-math ws-math-block" data-ws-math="block">A &amp; B</div>`,
+				`<div class="ws-math ws-math-block" data-ws-math="block">A &amp;= B</div>`,
+				`<div class="ws-math ws-math-block" data-ws-math="block">A \&amp; B</div>`,
+				`<div class="ws-math ws-math-block" data-ws-math="block">A &amp;lt; B</div>`,
+				`<div class="ws-math ws-math-block" data-ws-math="block">A &lt; B</div>`,
+				`<div class="ws-math ws-math-block" data-ws-math="block">A &gt; B</div>`,
 			)
 			wantNone(t, tc.got, `&amp;lt;conv-id&amp;gt;`, `&amp;lt;N&amp;gt;`, `Vec<T>`, `wbref`)
 		})

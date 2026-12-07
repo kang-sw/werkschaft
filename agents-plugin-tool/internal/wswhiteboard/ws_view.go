@@ -784,8 +784,8 @@ func (c *viewArticleCtx) renderMarkdownRun(raw string, keepSingleP bool) string 
 }
 
 // decodeViewCodeEntities decodes single-escaped XML entities inside Markdown
-// inline code spans and fenced code blocks before Goldmark HTML-escapes them,
-// leaving prose, raw HTML tags, and non-entity ampersands intact.
+// protected spans before Goldmark HTML-escapes them, leaving prose, raw HTML
+// tags, and non-entity ampersands intact.
 func decodeViewCodeEntities(s string, p parser.Parser) string {
 	if !strings.Contains(s, "&") {
 		return s
@@ -806,6 +806,14 @@ func decodeViewCodeEntities(s string, p parser.Parser) string {
 			}
 			return ast.WalkSkipChildren, nil
 		case ast.KindFencedCodeBlock:
+			for i := 0; i < n.Lines().Len(); i++ {
+				spans = append(spans, n.Lines().At(i))
+			}
+			return ast.WalkSkipChildren, nil
+		case kindMathInline:
+			spans = append(spans, n.(*mathInline).segments...)
+			return ast.WalkSkipChildren, nil
+		case kindMathBlock:
 			for i := 0; i < n.Lines().Len(); i++ {
 				spans = append(spans, n.Lines().At(i))
 			}
