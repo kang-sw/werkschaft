@@ -1769,7 +1769,7 @@ test('compact Brain key relay forwards only unhandled Escape with no child modal
   const source = fs.readFileSync(path.join(__dirname, 'assets/dashboard-shell-bridge.js'), 'utf8');
   const helper = source.match(/^  function shFrameEscape\(e\) \{[\s\S]*?^  \}/m)?.[0];
   assert.ok(helper);
-  assert.ok(source.includes('if (typeof compact !== "undefined" && compact) doc.addEventListener("keydown", shFrameEscape);'));
+  assert.ok(source.includes('if (typeof compact !== "undefined" && compact && !(typeof hideComposer !== "undefined" && hideComposer)) doc.addEventListener("keydown", shFrameEscape);'));
   const messages = []; let modal = null;
   const ctx = { doc: { querySelector: () => modal }, shPost: (kind, data) => messages.push([kind, data.key]) };
   vm.createContext(ctx); vm.runInContext(helper, ctx);

@@ -67,7 +67,6 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard.css|.pulse":                                                                                                     "ws-step-rot",
 		"wsdashboard/assets/login-gate.css|.lg-spin":                                                                                                  "lg-spin",
 		"wsdashboard/assets/tracker.css|.tk .tk-job-spin":                                                                                             "ws-step-rot",
-		"wsdashboard/assets/tracker.css|.tk .tk-qspin":                                                                                                "ws-step-rot",
 		"wswhiteboard/assets/page-bpc.css|.bpc-mic[data-state=\"recording\"]::after":                                                                  "ws-eq8",
 		"wswhiteboard/assets/page-bpc.css|.bpc-voice-pill[data-state=\"recording\"] .bpc-vdot":                                                        "ws-eq8",
 		"wswhiteboard/assets/page-stream.css|.wb-history-placeholder > .wb-history-spin":                                                              "ws-step-rot",

@@ -347,6 +347,7 @@ function buildBootstrapScript(opts = {}) {
         sweep: function () {},
         keep: function () { return { apply: function () {} }; }
       };
+      function onSessionReset() {}
       ${anchorJs}
       ${framesJs}
       ${boardJs}
@@ -419,7 +420,7 @@ test('Phase 3: middle-click toggle, autoscroll suppression, exclusions & doc-fra
         active: window.WsOverview.active(),
         el: el ? el.tagName + '.' + el.className : null,
         log: window.__midLog,
-        blockedModal: !!document.querySelector('#tkqpop[open], dialog[open], .tpop:not([hidden]), [popover]:popover-open, .bcard[data-max], section.topic[data-max], details.entry-panel[data-max]'),
+        blockedModal: !!document.querySelector('#cq-back:not([hidden]), dialog[open], .tpop:not([hidden]), [popover]:popover-open, .bcard[data-max], section.topic[data-max], details.entry-panel[data-max]'),
         boardMax: document.documentElement.hasAttribute('data-board-max'),
       };
     }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });

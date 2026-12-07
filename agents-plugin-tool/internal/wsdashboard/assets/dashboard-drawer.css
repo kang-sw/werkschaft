@@ -46,7 +46,7 @@
 .dwrap > .top.tk-room { padding-right: calc(var(--drhw) + var(--tkhw, 0px) + 6px); }
 /* the header's fixed items sit left after the title */
 .dwrap > .top .counts { margin-left: 0; }
-@media (max-width: 1600px) {
+@media (min-width: 1600px) {
   .dash:not(.index) { --tkmaxw: none; }
 }
 @media (max-width: 640px) {
