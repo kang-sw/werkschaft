@@ -115,6 +115,7 @@
     const downloads = new Map();
     let engine, mixer, pending = false, chosen = null, token, removed = false;
     let triggerSeq, classicSeq = 0, baseIsSentinel = false, directedActive = false;
+    let pendingToken = null, pendingEntry = null, pendingOpts = null, pendingSentinel = false, pendingHadOverlays = false;
     let mixerState = null, suspended = false, suspendedEntry = "";
     let scriptStateDirty = false, lastScriptSyncResult = null;
     let markCallback = null, frameOnMark = null, frameToken = 0, spawnSink = null;
@@ -158,9 +159,31 @@
       return cached;
     }
 
+    function fillLegacyOpts(opts, asset, entry, isSentinel) {
+      const { document } = asset;
+      const loop = document.schema === v2Schema ? undefined : entry.loop ?? document.loop ?? !!C.vrmClip?.SENTINEL_LOOP_DEFAULT[entry.key];
+      opts.loop = loop;
+      opts.holdLast = isSentinel && entry.key === "phone_hold" && !loop;
+    }
+
+    function clearPendingLegacy() {
+      pending = false;
+      pendingToken = null;
+      pendingEntry = null;
+      pendingOpts = null;
+      pendingSentinel = false;
+      pendingHadOverlays = false;
+    }
+
     function resolveProgram(ref) {
       const asset = resolveAsset(ref);
-      if (asset) return asset.program;
+      if (asset) {
+        if (pendingOpts && pendingEntry?.ref === ref) {
+          fillLegacyOpts(pendingOpts, asset, pendingEntry, pendingSentinel);
+          clearPendingLegacy();
+        }
+        return asset.program;
+      }
       if (ref && engine && !removed) preload(ref);
       return undefined;
     }
@@ -190,7 +213,7 @@
       const spawns = mixerState.spawns;
       const baseLayer = mixerState.base === null ? null : normalizeLayer(mixerState.base);
       chosen = null;
-      pending = false;
+      clearPendingLegacy();
       baseIsSentinel = false;
       mixer.setState({ base: baseLayer, overlays, spawns });
       scriptStateDirty = false;
@@ -261,13 +284,14 @@
         chosen = entry;
         triggerSeq = nextTrigger;
       }
-      pending = false;
       baseIsSentinel = isSentinel;
       if (!entry) {
+        clearPendingLegacy();
         mixer.setState(hasOverlays ? { base: null, overlays, spawns } : { base: null });
         return null;
       }
       if (entry.kind === "vrma") {
+        clearPendingLegacy();
         if (!mixerState) mixer.stop(true);
         else suspend(true, entry.key);
         return { vrmaEntry: entry, isSentinel };
@@ -279,22 +303,32 @@
           onDuration?.(durations);
         }
       });
+      const adapted = engine.adaptLegacyBeat(
+        isSentinel ? null : (beat || { gesture: entry.key }),
+        () => (isSentinel ? null : entry.ref),
+        { seq: classicSeq, passiveClip: isSentinel ? entry.ref : null }
+      );
+      const desired = hasOverlays ? { ...adapted, overlays, spawns } : adapted;
       if (cached.asset) {
-        const { document } = cached.asset;
-        const loop = document.schema === v2Schema ? undefined : entry.loop ?? document.loop ?? !!C.vrmClip?.SENTINEL_LOOP_DEFAULT[entry.key];
-        const holdLast = isSentinel && entry.key === "phone_hold" && !loop;
-        const adapted = engine.adaptLegacyBeat(
-          isSentinel ? null : (beat || { gesture: entry.key }),
-          () => (isSentinel ? null : entry.ref),
-          { seq: classicSeq, passiveClip: isSentinel ? entry.ref : null }
-        );
-        const desired = hasOverlays ? { ...adapted, overlays, spawns } : adapted;
-        mixer.setState(desired, { token, loop, duration_s: entry.duration_s, holdLast });
+        clearPendingLegacy();
+        const opts = { token, duration_s: entry.duration_s };
+        fillLegacyOpts(opts, cached.asset, entry, isSentinel);
+        mixer.setState(desired, opts);
+      } else if (cached.failed) {
+        clearPendingLegacy();
+        if (hasOverlays) mixer.setState({ base: null, overlays, spawns }, { immediate: true });
+        else mixer.stop(true);
       } else {
-        pending = !cached.failed;
-        if (cached.failed) {
-          if (hasOverlays) mixer.setState({ base: null, overlays, spawns }, { immediate: true });
-          else mixer.stop(true);
+        pending = true;
+        if (pendingToken !== token || hasOverlays || pendingHadOverlays) {
+          if (pendingToken !== token) {
+            pendingToken = token;
+            pendingEntry = entry;
+            pendingSentinel = isSentinel;
+            pendingOpts = { token, duration_s: entry.duration_s };
+          }
+          pendingHadOverlays = hasOverlays;
+          mixer.setState(desired, pendingOpts);
         }
       }
       return { clipEntry: entry, isSentinel };
@@ -357,7 +391,7 @@
       setSpawnSink(fn) { spawnSink = typeof fn === "function" ? fn : null; },
       continuity: () => mixer?.continuity() || null,
       step: dt => mixer ? null : legacy?.step(dt),
-      stop(immediate) { scriptStateDirty = true; pending = false; mixer?.stop(immediate); legacy?.stop(immediate); },
+      stop(immediate) { scriptStateDirty = true; clearPendingLegacy(); mixer?.stop(immediate); legacy?.stop(immediate); },
       mixerEngine: () => mixer ? engine : null,
       isOneShotActive: () => mixer ? (mixer.oneShot() || pending) : !!legacy?.isOneShotActive(),
       getDurations: () => durations,
@@ -370,7 +404,7 @@
       },
       dispose() {
         removed = true;
-        pending = false;
+        clearPendingLegacy();
         markCallback = spawnSink = null;
         mixer?.stop(true);
         legacy?.dispose();

@@ -11,8 +11,8 @@ const moduleUrl = name => pathToFileURL(path.join(__dirname, "../../frontend/src
 const response = (status, body = "") => ({ status, ok: status === 200, text: async () => body });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const inputs = { anchor() {} };
-const clipJson = key => JSON.stringify({ schema: "ws-companion-clip/v2", key, dur: 2, loop: true,
-  fade: [0.1, 0.1], steps: [["bone", "head", 5, 0, 0]] });
+const clipJson = (key, overrides = {}) => JSON.stringify({ schema: "ws-companion-clip/v2", key, dur: 2, loop: true,
+  fade: [0.1, 0.1], steps: [["bone", "head", 5, 0, 0]], ...overrides });
 
 // The sandbox transport is the boundary fake: runner, signals, ownership,
 // avatar, props, choreography and the clip engine all execute their real code.
@@ -308,49 +308,71 @@ test("unchanged script frames skip mixer.setState; stop(true) and resume restore
   assert.equal(states.length, 3);
 });
 
-test("legacy adapter retains its playing base while an uncached replacement is loading", async t => {
+test("legacy adapter retains looping and finishing one-shot bases while an uncached replacement loads", async t => {
   const engine = await import(moduleUrl("companion-clip-v2"));
-  let finishDownload;
-  const download = new Promise(resolve => { finishDownload = resolve; });
-  let requested;
-  const requestStarted = new Promise(resolve => { requested = resolve; });
-  const { C, context } = loadCompanion({ fetch: async url => {
-    if (url.endsWith("coffee.clip2.json")) { requested(); return download; }
-    return response(200, clipJson("wave"));
-  } });
-  for (const name of ["vrm-clip", "clip-v2"]) vm.runInContext(source(name), context);
-  const states = [], stops = [];
-  C.loadClipEngine = async () => ({ ...engine, createLayeredClipMixer(...args) {
-    const mixer = engine.createLayeredClipMixer(...args);
-    return { ...mixer, setState(...values) { states.push(values); return mixer.setState(...values); },
-      stop(...values) { stops.push(values); return mixer.stop(...values); } };
-  } });
-  const rt = C.clipV2.createRuntime({});
-  t.after(() => { finishDownload(response(200, clipJson("coffee"))); rt.dispose(); });
-  await rt.warm();
-  rt.sync("wave", "", undefined, 1, false);
-  await flush();
-  rt.sync("wave", "", undefined, 1, false);
-  rt.frame(0.2, inputs);
-  assert.equal(rt.getState().key, "wave");
-  const before = states.length, clock = rt.getState().time;
-  rt.sync("coffee", "", undefined, 2, false);
-  await requestStarted;
-  for (let i = 0; i < 5; i++) {
-    rt.sync("coffee", "", undefined, 2, false);
-    rt.frame(0.05, inputs);
-    assert.equal(rt.getState().key, "wave");
-    assert.ok(rt.getState().layers[0].weight > 0.99);
+  for (const mode of [
+    { name: "looping", wave: { dur: 2, loop: true, fade: [0.1, 0.1] }, scriptBase: false },
+    { name: "one-shot legacy", wave: { dur: 0.2, loop: false, fade: [0, 0.1] }, scriptBase: false },
+    { name: "one-shot script under directed clip", wave: { dur: 0.2, loop: false, fade: [0, 0] }, scriptBase: true },
+  ]) {
+    let finishDownload;
+    const download = new Promise(resolve => { finishDownload = resolve; });
+    let requested;
+    const requestStarted = new Promise(resolve => { requested = resolve; });
+    const { C, context } = loadCompanion({ fetch: async url => {
+      if (url.endsWith("coffee.clip2.json")) { requested(); return download; }
+      return response(200, clipJson("wave", mode.wave));
+    } });
+    for (const name of ["vrm-clip", "clip-v2"]) vm.runInContext(source(name), context);
+    const states = [], stops = [];
+    C.loadClipEngine = async () => ({ ...engine, createLayeredClipMixer(...args) {
+      const mixer = engine.createLayeredClipMixer(...args);
+      return { ...mixer, setState(...values) { states.push(values); return mixer.setState(...values); },
+        stop(...values) { stops.push(values); return mixer.stop(...values); } };
+    } });
+    const rt = C.clipV2.createRuntime({});
+    t.after(() => { finishDownload(response(200, clipJson("coffee"))); rt.dispose(); });
+    await rt.warm();
+    if (mode.scriptBase) {
+      rt.setMixerState({ base: { clip: "wave" } });
+      await flush();
+      rt.sync("", "", undefined, 1, false);
+      rt.frame(0.1, inputs);
+    } else {
+      rt.sync("wave", "", undefined, 1, false);
+      await flush();
+      rt.sync("wave", "", undefined, 1, false);
+      rt.frame(0.1, inputs);
+    }
+    assert.equal(rt.getState().key, "wave", mode.name);
+    const before = states.length, clock = rt.getState().time;
+    const syncPending = () => mode.scriptBase
+      ? rt.sync("coffee", "", undefined, 2, false, { directedBeat: { gesture: "coffee" } })
+      : rt.sync("coffee", "", undefined, 2, false);
+    syncPending();
+    await requestStarted;
+    // Advance 0.5s total: well past a 0.2s one-shot duration and 0.1s exit fade.
+    for (let i = 0; i < 10; i++) {
+      syncPending();
+      const sources = rt.frame(0.05, inputs);
+      assert.equal(sources.length, 1, `${mode.name} frame ${i}: nonempty base source`);
+      assert.ok(sources[0].weight > 0.99, `${mode.name} frame ${i}: nonzero retained weight`);
+      assert.equal(rt.getState().key, "wave", `${mode.name} frame ${i}: retained key`);
+      assert.ok(rt.getState().layers[0].weight > 0.99, `${mode.name} frame ${i}: retained state weight`);
+    }
+    assert.ok(rt.getState().time > clock, `${mode.name}: retained base keeps advancing`);
+    assert.equal(states.length, before + 1, `${mode.name}: pending target pushed once without per-frame spam`);
+    assert.ok(states.slice(before).every(([state]) => state?.base?.clip === "std:motion/coffee"),
+      `${mode.name}: never pushes base:null while downloading`);
+    assert.equal(stops.length, 0, `${mode.name}: no mixer.stop(true) while loading`);
+    finishDownload(response(200, clipJson("coffee")));
+    await flush();
+    syncPending();
+    const after = rt.frame(0.05, inputs);
+    assert.ok(after.length >= 1 && after.every(s => s.weight > 0), `${mode.name}: nonzero transition frame`);
+    assert.equal(rt.getState().key, "coffee", `${mode.name}: replacement activates after download`);
+    assert.equal(states.length, before + 2, `${mode.name}: one final push on activation`);
   }
-  assert.ok(rt.getState().time > clock, "retained base keeps advancing");
-  assert.equal(states.length, before, "no base:null while the download remains pending");
-  assert.equal(stops.length, 0, "no mixer.stop(true) while loading");
-  finishDownload(response(200, clipJson("coffee")));
-  await flush();
-  rt.sync("coffee", "", undefined, 2, false);
-  rt.frame(0.2, inputs);
-  assert.equal(rt.getState().key, "coffee");
-  assert.equal(states.length, before + 1);
 });
 
 test("ghost-phone gate clears grip and returns a released clip/palm phone to real props desk rest", async t => {
