@@ -66,3 +66,11 @@ func TestOpenSettingsAllowsEverySidebarSection(t *testing.T) {
 		}
 	}
 }
+
+func TestTierRoutingBundleOps(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
+	runNodeTestSuite(t, "testdata/tier-routing-bundle-ops.test.cjs")
+}
