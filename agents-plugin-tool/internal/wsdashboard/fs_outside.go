@@ -24,7 +24,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
-	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wssensitive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -105,20 +105,7 @@ const (
 
 // outsideDenied are the always-denied folders and files, relative to the
 // user's home.
-var outsideDenied = []string{
-	".ssh", ".gnupg", ".aws", ".config/gh", ".netrc", ".docker",
-	// Retained name check: the providers' own credential files, denied by name
-	// (TestFSLocalDeniedProviderCredentials).
-	".kube", ".git-credentials", ".codex/auth.json", ".claude/.credentials.json", ".pi/agent/auth.json",
-	".config/gcloud", ".azure", ".npmrc", ".pypirc", ".cargo/credentials", ".cargo/credentials.toml",
-	".vault-token", ".password-store", "Library/Keychains",
-	".cache/" + wsstate.DefaultCacheDirName + "/dashboard",
-	// The provider credential file (wscred.DefaultPath) lives under the
-	// dashboard directory above, which v0.51.0 already denies. This entry
-	// keeps the pre-release location, where a candidate build wrote it
-	// before MigrateLegacy moves it, denied too.
-	".cache/" + wsstate.DefaultCacheDirName + "/auth",
-}
+var outsideDenied = wssensitive.HomeRelative()
 
 // OutsideLinkSource is a PageSource that also lists the files outside the
 // session's project root its board links: the absolute path the renderer
