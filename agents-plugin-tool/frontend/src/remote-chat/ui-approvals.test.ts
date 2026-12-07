@@ -165,3 +165,19 @@ test("late status clears retry notice after a rejected decision", async t => {
   assert.equal(s.card(id).dataset.status, "delivered");
   assert.equal(s.card(id).querySelector(".rc-apv-error"), null);
 });
+
+for (const error of ["store_error", "disconnected"]) {
+  test("replayed request cannot keep rejected decision busy: " + error, async t => {
+    const s = await setup(t); s.control.relay = true;
+    await s.approvals.receive("host_one", request()); s.surface.open();
+    const id = request().transfer_id;
+    find(s.card(id), ".rc-apv-approve").click();
+    await until(() => s.sent.length === 1, "sent");
+    await s.approvals.receive("host_one", request());
+    s.approvals.relay("host_one", error === "disconnected" ? undefined : "wire-decision", error);
+    await until(() => !find(s.card(id), ".rc-apv-approve").disabled, "approve enabled");
+    assert.equal(find(s.card(id), ".rc-apv-deny").disabled, false);
+    assert.ok(s.card(id).querySelector(".rc-apv-error"));
+    assert.equal(s.approvals.list()[0]!.deciding, undefined);
+  });
+}

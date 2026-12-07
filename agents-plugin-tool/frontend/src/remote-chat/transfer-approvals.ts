@@ -109,7 +109,11 @@ export class TransferApprovals {
           });
         if (wireId) await accepted;
       } finally { if (wireId) this.pending.delete(wireId); }
-    } catch (error) { delete row.deciding; this.changed(); throw error; }
+    } catch (error) {
+      const current = this.rows.get(row.id);
+      if (current?.status === "pending_approval") { delete current.deciding; this.changed(); }
+      throw error;
+    }
   }
 
   destroy(): void { this.closed = true; for (const pending of this.pending.values()) pending.reject(new Error("closed")); this.pending.clear(); this.listeners.clear(); }
