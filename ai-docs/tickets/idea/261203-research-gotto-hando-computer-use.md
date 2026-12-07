@@ -1,7 +1,7 @@
 ---
 title: "gotto-hando 기반 Computer Use 통합 구상"
 related:
-  261206-feat-gotto-hando-computer-use-mcp-and-session-toggle: actionable two-phase todo ticket derived from updated outcome ledger
+  261206-feat-gotto-hando-computer-use-mcp-and-session-toggle: completed two-phase todo ticket (.done/) that implemented this concept; daemon-native ws/computer_use with no daemon-owned bridge
 ---
 
 # gotto-hando Computer Use integration concept
@@ -57,8 +57,14 @@ and health-checks `gotto-hando --bridge` in the local GUI session. When the
 active-lead count reaches zero, it does not start the bridge, or stops it if it
 is running. A manual user-launched bridge is not the selected direction.
 
+(Superseded by `(2590)=a` after research: the landed implementation has no
+daemon-owned bridge process at all; see the superseded bridge-lifecycle
+decision below.)
+
 The current priority is to keep this ticket in `idea/`; do not create the
-`todo/` or `ready/` implementation ticket yet.
+`todo/` or `ready/` implementation ticket yet. (Superseded by `(2578)=a`:
+the two-phase `todo/` ticket was created, implemented, and is now in
+`.done/`; see Completion Cross-Reference below.)
 
 ## Outcome Ledger
 
@@ -143,14 +149,24 @@ The current priority is to keep this ticket in `idea/`; do not create the
   trailing prompt.
 - Make Computer Use a per-lead opt-in (`(88)=a`). Do not propagate it
   automatically to child workers.
-- Werkschaft owns the local GUI-session `--bridge` lifecycle (`(88)=a`): start
-  and health-check it while at least one lead is opted in, and stop or avoid
-  starting it when the active count reaches zero.
+- **Superseded `(88)=a` bridge-lifecycle clause via `(2590)=a`:** the original
+  plan had Werkschaft own the local GUI-session `--bridge` lifecycle (start and
+  health-check it while at least one lead is opted in, stop or avoid starting
+  it when the active count reaches zero). The landed implementation runs
+  daemon-native instead: `ws/computer_use` spawns `gotto-hando local` directly
+  per call, and Werkschaft never starts, stops, or supervises a bridge, because
+  a daemon-spawned bridge would inherit the daemon's session and enable no
+  local run while counting as consent to inbound SSH desktop control. Session
+  or permission failures append a cached `local qinfo` readiness diagnostic.
+  A user who wants inbound remote control runs their own bridge outside
+  Werkschaft.
 - **Superseded `(89)=b` via `(2578)=a`:** Proceed immediately with an actionable
   two-phase `todo/` ticket
   (`261206-feat-gotto-hando-computer-use-mcp-and-session-toggle`): Phase 1 for
   local detection/override + toggle + `ws/computer_use(args)` + `/computer-use`
-  + ON-only `<ws-ambient>` pointer + `--bridge` supervision; Phase 2 for HTTPS +
+  + ON-only `<ws-ambient>` pointer + `--bridge` supervision (the supervision
+  phase was replaced by the `local qinfo` readiness diagnostic under
+  `(2590)=a`); Phase 2 for HTTPS +
   `SHA256SUMS` auto-download and mirror override.
 
 ### Proposals
@@ -179,7 +195,9 @@ The current priority is to keep this ticket in `idea/`; do not create the
 - How should Werkschaft supervise `--bridge` on Windows across desktop session,
   tray/Electron, and headless daemon-service contexts? What readiness check,
   idle shutdown grace period, and restart backoff should apply to the Named
-  Pipe?
+  Pipe? (Superseded by `(2590)=a`: Werkschaft never supervises a bridge; see
+  `ai-docs/manuals/gotto-hando-windows.md` for Windows desktop-session
+  diagnosis.)
 - Do AgY and Pi have environment-overlay and instruction-injection paths
   equivalent to the inspected Claude and Codex paths?
 - What macOS Accessibility and Screen Recording permission prompts occur when
@@ -207,3 +225,18 @@ The current priority is to keep this ticket in `idea/`; do not create the
 - **Promote immediately to a `todo/` and `ready/` execution ticket.** The
   confirmed priority is to research and defer implementation until the
   `chat-adapter` and `local-file-indexer` work has progressed.
+
+## Completion Cross-Reference
+
+- This concept landed as
+  `261206-feat-gotto-hando-computer-use-mcp-and-session-toggle`
+  (`ai-docs/tickets/.done/`, completed 2026-12-06, merge `3d720ba5e`,
+  follow-up inventory-sync fix `f4a8290a1`): daemon-native
+  `ws/computer_use(args: string[])` passthrough MCP tool with a live ON/OFF
+  gate, the per-lead `ComputerUseAccess` toggle, the `/computer-use` composer
+  command, the ON-only `<ws-ambient>` pointer, and two-phase delivery with no
+  daemon-owned `--bridge` process (`(2590)=a`).
+- Remaining Windows corporate acceptance: SmartScreen and AhnLab V3 validation
+  of the unsigned `gotto-hando.exe` has not been performed; the pending
+  validation status, troubleshooting, and allowlisting guidance live in
+  `ai-docs/manuals/gotto-hando-windows.md`.
