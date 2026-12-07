@@ -1,3 +1,4 @@
+import { parseOptionalAttachments } from "./attachments-model.ts";
 import type { RoomManifest } from "./types.ts";
 
 const roomID = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -53,7 +54,9 @@ export function validateRoomHostEnvelope(value: unknown): void {
     validateRoomManifest(frame.manifest);
     return;
   }
-  exact(frame, ["v", "type", "event_id", "origin_event_id", "conv_id", "display_only", "role", "origin_host_id",
+  parseOptionalAttachments(frame);
+  const { attachments: _attachments, ...plain } = frame;
+  exact(plain, ["v", "type", "event_id", "origin_event_id", "conv_id", "display_only", "role", "origin_host_id",
     "session_reply_id", "sender_label", "text", "hop", "manifest_rev", "forwarding_stopped", "stop_reason", "skipped_hosts", "ts"]);
   if (frame.v !== 1 || frame.type !== "room_sync_event" || !text(frame.event_id, 1)
     || !matches(frame.origin_event_id, roomID) || !matches(frame.conv_id, roomID)
@@ -71,21 +74,29 @@ export function validateRoomHostEnvelope(value: unknown): void {
 export function parseHostJSON(raw: string): unknown {
   const value: unknown = JSON.parse(raw);
   const type = record(value).type;
-  if (type !== "room_sync_manifest" && type !== "room_sync_event") return value;
-  const stack: (Set<string> | null)[] = [];
-  let prior = "";
+  const strict = type === "room_sync_manifest" || type === "room_sync_event" || type === "transfer_approval_request" || type === "transfer_approval_status";
+  if (!strict && type !== "reply") return value;
+  const recoverAttachments = type === "reply" || type === "room_sync_event";
+  const stack: { keys: Set<string> | null; attachments: boolean }[] = [];
+  let prior = "", property = "", invalidAttachments = false;
   for (const match of raw.matchAll(/"(?:\\.|[^"\\])*"|[{}\[\]:,]|[^\s{}\[\]:,]+/g)) {
     const token = match[0];
-    if (token === "{") stack.push(new Set());
-    else if (token === "[") stack.push(null);
+    if (token === "{" || token === "[") stack.push({
+      keys: token === "{" ? new Set() : null,
+      attachments: stack.at(-1)?.attachments === true || prior === ":" && property === "attachments",
+    });
     else if (token === "}" || token === "]") stack.pop();
-    else if (token.startsWith('"') && (prior === "{" || prior === ",") && stack.at(-1)) {
+    else if (token.startsWith('"') && (prior === "{" || prior === ",") && stack.at(-1)?.keys) {
       const key = JSON.parse(token) as string;
-      const keys = stack.at(-1)!;
-      if (keys.has(key)) fail();
-      keys.add(key);
+      const current = stack.at(-1)!;
+      if (current.keys!.has(key)) {
+        if (recoverAttachments && current.attachments) invalidAttachments = true;
+        else if (strict) fail();
+      }
+      current.keys!.add(key); property = key;
     }
     prior = token;
   }
+  if (invalidAttachments) delete record(value).attachments;
   return value;
 }

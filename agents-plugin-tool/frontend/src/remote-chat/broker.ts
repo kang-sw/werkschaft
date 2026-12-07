@@ -1,3 +1,6 @@
+import { AttachmentUploads } from "./attachments-transfer.ts";
+import { validateDescriptors } from "./attachments-model.ts";
+import { TransferApprovals } from "./transfer-approvals.ts";
 import { BrokerRoomWrites } from "./broker-room-writes.ts";
 import { prepareConversationMembers } from "./broker-members.ts";
 import { connectAccountHost } from "./account-runtime.ts";
@@ -17,7 +20,7 @@ import type { MeshNotice } from "./mesh-notice.ts";
 import { contactKey } from "./storage.ts";
 import type { RemoteChatStore } from "./storage.ts";
 import type {
-  ChatMessage, ContactSession, ConversationRecord, DragPayload, FanoutMode, HostRecord, MemberReceipt, MemberRef,
+  AttachmentDescriptor, ChatMessage, ContactSession, ConversationRecord, DragPayload, FanoutMode, HostRecord, MemberReceipt, MemberRef,
   MessageEnvelope, ReceiptEnvelope, SessionDirectoryEntry, VapidKeyRecord,
 } from "./types.ts";
 
@@ -75,6 +78,8 @@ function sameMember(a: MemberRef, b: MemberRef): boolean {
 }
 
 export class RemoteChatBroker {
+  readonly attachments: AttachmentUploads;
+  readonly approvals: TransferApprovals;
   readonly store: RemoteChatStore;
   readonly ready: Promise<void>;
   readonly accounts: AccountService;
@@ -119,6 +124,10 @@ export class RemoteChatBroker {
       emit: change => this.emit(change), stamp: () => this.stamp(), newId: () => this.newId(),
     });
     this.roomWrites = new BrokerRoomWrites(this.store, this.roomSync, () => this.stamp(), room => this.publishRoom(room));
+    this.attachments = new AttachmentUploads({ host: id => !this.directoryHosts.has(id) || this.adapters.get(id)?.isLocal ? undefined : this.hosts.get(id), conversation: id => this.getConversation(id),
+      send: (id, text, descriptors) => this.sendHumanMessage(id, text, descriptors) });
+    this.approvals = new TransferApprovals({ store: this.store, now: () => this.clock.now(),
+      send: async (id, envelope) => { const adapter = this.adapters.get(id); if (!adapter || adapter.isLocal) throw new Error("Host unavailable"); await adapter.send(envelope); } });
     this.ready = this.restore(true);
   }
 
@@ -208,6 +217,7 @@ export class RemoteChatBroker {
 
   close(): void {
     this.closed = true;
+    this.approvals.destroy();
     for (const wave of this.waves.values()) this.clearWaveTimers(wave);
     this.waves.clear();
     if (this.retryTimer !== undefined) this.clock.clearTimeout(this.retryTimer);
@@ -366,10 +376,18 @@ export class RemoteChatBroker {
   }
 
   private async receiveEvent(hostId: string, event: AdapterEvent): Promise<void> {
+    if (event.type === "transfer_approval_request" || event.type === "transfer_approval_status") { await this.approvals.receive(hostId, event); return; }
     if (event.type === "room_sync_manifest") { await this.roomSync.manifest(event); return; }
     if (event.type === "room_sync_event") { await this.roomSync.event(event); return; }
     if (event.type === "directory_snapshot" || event.type === "directory_delta") {
       this.roomSync.capability(hostId, event.daemon_room_fanout, event.type === "directory_snapshot");
+      if (event.type === "directory_snapshot" || event.attachments !== undefined) {
+        const host = this.hosts.get(hostId);
+        if (host) {
+          host.attachments = !host.is_local && event.attachments === true;
+          await this.store.putHost(host); this.emit({ type: "host", host });
+        }
+      }
       this.directoryHosts.add(hostId);
       const entries = event.type === "directory_snapshot" ? event.entries : event.upsert;
       const remove = event.type === "directory_snapshot"
@@ -390,6 +408,7 @@ export class RemoteChatBroker {
       return;
     }
     if (event.type === "state") {
+      if (event.state !== "connected") { const host = this.hosts.get(hostId); if (host) host.attachments = false; }
       if (!this.adapters.get(hostId)?.isLocal && event.state === "connected") this.flushingHosts.add(hostId);
       if (event.state !== "connected") this.flushingHosts.delete(hostId);
       this.emit({ type: "adapter", hostId, event });
@@ -453,6 +472,7 @@ export class RemoteChatBroker {
       event_id: event.event_id, conv_id: event.conv_id, role: event.type === "reply" ? "agent" : "system", text: event.text,
       host_id: hostId, session_reply_id: event.session_reply_id, ts: event.ts, updated_at: event.ts, receipts: [],
       fromFlush: event.type === "reply" ? event.fromFlush : undefined,
+      ...(event.type === "reply" && event.attachments ? { attachments: structuredClone(event.attachments) } : {}),
     };
     if (event.type === "reply" && room.fanout_mode !== "daemon" && room.conv_kind === "group" && !event.fromFlush) {
       room.forward_pending_event_ids = [...new Set([...(room.forward_pending_event_ids ?? []), event.event_id])];
@@ -517,9 +537,10 @@ export class RemoteChatBroker {
     return structuredClone(room);
   }
 
-  sendHumanMessage(convId: string, text: string): Promise<ChatMessage> {
+  sendHumanMessage(convId: string, text: string, attachments?: AttachmentDescriptor[]): Promise<ChatMessage> {
     return this.enqueue(async () => {
       const room = this.room(convId);
+      if (attachments?.length) { validateDescriptors(attachments); if (!this.attachments.canUpload(room)) throw new Error("attachment_unavailable"); }
       const recipients = this.activeMembers(room);
       if (recipients.length === 0) throw new Error("Conversation is read-only");
       room.hop_count = 0;
@@ -527,7 +548,8 @@ export class RemoteChatBroker {
       room.hop_paused = false;
       const ts = this.stamp();
       const message: ChatMessage = { event_id: this.newId(), conv_id: convId, role: "human", text, ts, updated_at: ts,
-        receipts: recipients.map((m) => ({ ...m, status: "queued", updated_at: ts })) };
+        receipts: recipients.map((m) => ({ ...m, status: "queued", updated_at: ts })),
+        ...(attachments?.length ? { attachments: structuredClone(attachments), host_id: recipients[0]!.host_id } : {}) };
       room.updated_at = ts;
       await this.store.commitEvent(message.event_id, { message, conversation: room, reset_hops: true });
       Object.assign(room, await this.store.getConversation(convId));
@@ -546,6 +568,7 @@ export class RemoteChatBroker {
 
   private async sendTo(room: ConversationRecord, member: MemberRef, message: ChatMessage, text: string, sender: string): Promise<void> {
     const envelope = messageEnvelope(room, member, message, text, sender, m => this.memberLabel(m));
+    if (message.attachments) envelope.attachments = message.attachments;
     try {
       const adapter = this.adapters.get(member.host_id);
       if (!adapter) throw new Error("Host unavailable");

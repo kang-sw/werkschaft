@@ -33,7 +33,7 @@ test("relay_moved persists new URL and zero cursor, ACKs old relay and reconnect
   const capability = ws.all[0]!.json().find(frame => frame.type === "send")!;
   assert.deepEqual(JSON.parse(new TextDecoder().decode(openEnvelope(keys.d2h, f.record.host_id, f.record.slot_id!,
     "d2h", String(capability.envelope_id), String(capability.ciphertext)))),
-  { v: 1, type: "device_capabilities", features: ["room_sync"] });
+  { v: 1, type: "device_capabilities", features: ["room_sync", "attachments"] });
   assert.equal(received.length, 1); assert.equal(ws.all[0]!.readyState, 3);
   adapter.disconnect(); assert.equal(timers.pending.size, 0);
 });

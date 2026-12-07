@@ -2,7 +2,7 @@ import type { ForwardDelivery } from "./forwarding.ts";
 import type { HostColors } from "./host-colors.ts";
 import { validHostColor } from "./host-colors.ts";
 import type {
-  ChatMessage, ContactSession, ConversationRecord, HostRecord, VapidKeyRecord, ZeroSecretBackupV1,
+  ChatMessage, ContactSession, ConversationRecord, HostRecord, TransferApprovalRecord, VapidKeyRecord, ZeroSecretBackupV1,
 } from "./types.ts";
 
 export interface EventPatch {
@@ -48,6 +48,9 @@ function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): 
 export type ConversationMutation = (current: ConversationRecord | undefined) => ConversationRecord | undefined;
 
 export interface RemoteChatStore {
+  listTransferApprovals(): Promise<TransferApprovalRecord[]>;
+  putTransferApproval(record: TransferApprovalRecord): Promise<void>;
+  deleteTransferApproval(id: string): Promise<void>;
   // Synchronous mutations run on a clone inside one readwrite transaction.
   // Returning undefined leaves the row unchanged; return its committed value.
   updateConversation(id: string, mutate: ConversationMutation): Promise<ConversationRecord | undefined>;
@@ -91,6 +94,10 @@ function chronological(a: ChatMessage, b: ChatMessage): number {
 }
 
 export class MemoryStore implements RemoteChatStore {
+  private transfers = new Map<string, TransferApprovalRecord>();
+  async listTransferApprovals(): Promise<TransferApprovalRecord[]> { return structuredClone([...this.transfers.values()]); }
+  async putTransferApproval(record: TransferApprovalRecord): Promise<void> { this.transfers.set(record.id, structuredClone(record)); }
+  async deleteTransferApproval(id: string): Promise<void> { this.transfers.delete(id); }
   async updateConversation(id: string, mutate: ConversationMutation): Promise<ConversationRecord | undefined> {
     const current = structuredClone(this.conversations.get(id));
     const next = mutate(current);
@@ -267,6 +274,14 @@ export class IndexedDBStore implements RemoteChatStore {
     return this.write("vapid", s => { s.put({ id: "forward:" + delivery.id, delivery }); });
   }
   deleteForwardDelivery(id: string): Promise<void> { return this.write("vapid", s => { s.delete("forward:" + id); }); }
+  async listTransferApprovals(): Promise<TransferApprovalRecord[]> {
+    const rows = await this.read<Array<{ id: string; transfer?: TransferApprovalRecord }>>("vapid", s => s.getAll());
+    return rows.flatMap(row => row.id.startsWith("transfer:") && row.transfer ? [row.transfer] : []);
+  }
+  putTransferApproval(record: TransferApprovalRecord): Promise<void> {
+    return this.write("vapid", s => { s.put({ id: record.id, transfer: record }); });
+  }
+  deleteTransferApproval(id: string): Promise<void> { return this.write("vapid", s => { s.delete(id); }); }
   // Keep schema v1: older clients only access the "device" key in this id-keyed
   // auxiliary store and preserve all other rows when updating their VAPID key.
   async getHostColors(): Promise<HostColors> {
@@ -402,7 +417,12 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
   }
   for (const message of backup.messages) {
     const local = await store.getMessage(message.event_id);
-    if (!local || local.updated_at < message.updated_at) await store.putMessage(message);
+    if (!local || local.updated_at < message.updated_at) {
+      // Imported backups are untrusted: discard CEKs even if a hand-edited
+      // backup injects descriptors into a newer message.
+      const { attachments: _attachments, ...safe } = message;
+      await store.putMessage(safe);
+    }
     await store.markSeen(message.event_id);
     if (message.origin_event_id) await store.markSeen(message.origin_event_id);
   }

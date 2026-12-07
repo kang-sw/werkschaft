@@ -157,6 +157,7 @@ export class RoomSync {
       host_id: event.origin_host_id, session_reply_id: event.session_reply_id, ts: event.ts, updated_at: event.ts,
       forwarding_stopped: event.forwarding_stopped, stop_reason: event.stop_reason,
       skipped_hosts: [...event.skipped_hosts], receipts: [],
+      ...(event.attachments ? { attachments: structuredClone(event.attachments) } : {}),
     };
     const updated = { ...room, updated_at: Date.parse(event.ts) > Date.parse(room.updated_at) ? event.ts : room.updated_at };
     if (!await this.context.store.commitEvent(event.origin_event_id, { message, conversation: updated, append_reply: true })) return;

@@ -33,14 +33,14 @@ async function relay(persistHost?: (host: HostRecord) => Promise<void>) {
   return { ws, timers, adapter, saved, events, plain, incoming, host };
 }
 
-test("every relay connect and reconnect advertises exactly room_sync; local drawer never advertises", async t => {
+test("every relay connect and reconnect advertises room_sync and attachments; local drawer never advertises", async t => {
   const f = await relay(); t.after(() => f.adapter.disconnect());
   f.adapter.connect(); f.ws.all[0]!.open();
   await f.ws.all[0]!.waitForSend(raw => raw.includes('"type":"send"'));
-  assert.deepEqual(f.plain(f.ws.all[0]!.json()[0]!), { v: 1, type: "device_capabilities", features: ["room_sync"] });
+  assert.deepEqual(f.plain(f.ws.all[0]!.json()[0]!), { v: 1, type: "device_capabilities", features: ["room_sync", "attachments"] });
   f.ws.all[0]!.serverClose(1006); f.timers.advance(1000); f.ws.all[1]!.open();
   await f.ws.all[1]!.waitForSend(raw => raw.includes('"type":"send"'));
-  assert.deepEqual(f.plain(f.ws.all[1]!.json()[0]!), { v: 1, type: "device_capabilities", features: ["room_sync"] });
+  assert.deepEqual(f.plain(f.ws.all[1]!.json()[0]!), { v: 1, type: "device_capabilities", features: ["room_sync", "attachments"] });
   const ws = sockets(), timers = new FakeTimers();
   const local = new LocalDaemonHostAdapter("host_local", { socketFactory: ws.factory, timers });
   t.after(() => local.disconnect()); local.connect(); ws.all[0]!.open();

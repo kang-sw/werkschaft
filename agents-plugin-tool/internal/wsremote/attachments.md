@@ -376,6 +376,39 @@ including after restart.
   JPEG, GIF or WebP; everything else (SVG included) is a download card.
   Relay `404` renders the expired card state.
 
+### PWA module API
+
+- `types.ts` re-exports the descriptor and transfer envelope/record types from
+  `attachments-types.ts`. `attachments-model.ts` exports `validateAttachments`
+  (structured `too_many`, `too_large`, `invalid_size` errors),
+  `sanitizeAttachmentName`, and the raster magic/descriptor validators.
+- Composer: `broker.attachments` is an `AttachmentUploads` from
+  `attachments-transfer.ts`. Call `canUpload(conversation)` and `validate(files)`,
+  then `prepare(conversation, files, signal?)` to upload sequentially and receive
+  `{descriptors, targets}`. `send(convId, text, prepared, signal?)` rechecks target
+  capabilities/relays and uses the existing broker local-echo/message path.
+  Keep the prepared result for a send retry; no plaintext tags are added.
+  Browsers supply `Content-Length` for the fixed-size PUT body.
+- Viewer: create one `AttachmentViewer` (`attachments-viewer.ts`) per mount with
+  `{host(id), fetch?, maxCount?, maxBytes?}`; `host` can be
+  `id => broker.store.getHost(id)`. `resolve(descriptor, message)` returns a lease
+  with `state`, `ready`, `subscribe(listener)`, and `release()`. States use a
+  `type` discriminant: `loading`, `image` (`objectURL`), `file` (`objectURL`,
+  `name`), `expired`, `rejected`, or `unavailable`. Subscribe before awaiting
+  `ready` to observe URL eviction. Release each card/lightbox lease, and call
+  `destroy()` on unmount. A retry releases the old lease and resolves again.
+  `attachments-cache.ts` bounds URLs by count and bytes and revokes on eviction,
+  final release, and teardown; fetch/decryption is sequential and deduplicated.
+- Approvals: await `broker.approvals.ready` (`TransferApprovals` in
+  `transfer-approvals.ts`), then `list(hostId?)`, `subscribe(listener)`, and
+  `decide(hostId, transferId, "approve" | "deny")`. The subscriber re-reads
+  `list`; records expose `request?`, `status`, `deciding?`, `decided_by`, `reason`,
+  and `skipped`. Decisions bind hashes in stored order and the stored recipients.
+  Status envelopes reconcile optimistic decisions. Metadata uses existing
+  `vapid` keys `transfer:<host_id>:<transfer_id>` and a seven-day retention
+  after terminal status or request expiry. Zero-secret backups omit descriptors
+  and all approval rows; imports also discard injected message descriptors.
+
 ## Compatibility (T0)
 
 - Old relays: no `blobs` in health → hosts are not attachment-capable.

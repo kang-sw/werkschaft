@@ -1,3 +1,5 @@
+import type { AttachmentDescriptor, TransferApprovalRequestEnvelope, TransferApprovalDecisionEnvelope, TransferApprovalStatusEnvelope } from "./attachments-types.ts";
+export type { AttachmentDescriptor, ApprovalAttachment, TransferRecipient, TransferStatus, TransferApprovalRecord, TransferApprovalRequestEnvelope, TransferApprovalDecisionEnvelope, TransferApprovalStatusEnvelope } from "./attachments-types.ts";
 import type { LocalDaemonHostAdapter } from "./adapters.ts";
 import type { RemoteChatBroker } from "./broker.ts";
 
@@ -33,6 +35,7 @@ export interface SessionDirectoryEntry {
 }
 
 export interface MessageEnvelope {
+  attachments?: AttachmentDescriptor[];
   v: 1;
   type: "message";
   event_id: string;
@@ -91,6 +94,7 @@ export interface RoomSyncManifestEnvelope {
   ts: string;
 }
 export interface RoomSyncEventEnvelope {
+  attachments?: AttachmentDescriptor[];
   v: 1;
   type: "room_sync_event";
   event_id: string;
@@ -149,6 +153,7 @@ interface ConversationEnvelope {
 }
 
 export interface ReplyEnvelope extends ConversationEnvelope {
+  attachments?: AttachmentDescriptor[];
   type: "reply";
   handle: string;
   text: string;
@@ -176,6 +181,7 @@ export interface SystemNoticeEnvelope extends ConversationEnvelope {
 }
 
 export interface DirectorySnapshotEnvelope {
+  attachments?: boolean;
   v: 1;
   type: "directory_snapshot";
   daemon_room_fanout?: boolean;
@@ -184,6 +190,7 @@ export interface DirectorySnapshotEnvelope {
 }
 
 export interface DirectoryDeltaEnvelope {
+  attachments?: boolean;
   v: 1;
   type: "directory_delta";
   daemon_room_fanout?: boolean;
@@ -194,8 +201,8 @@ export interface DirectoryDeltaEnvelope {
   ts: string;
 }
 
-export type HostEnvelope = RoomSyncManifestEnvelope | RoomSyncEventEnvelope | DirectorySnapshotEnvelope | DirectoryDeltaEnvelope | ReplyEnvelope | ReceiptEnvelope | TurnStatusEnvelope | SystemNoticeEnvelope;
-export type DeviceEnvelope = DeviceCapabilitiesEnvelope | RoomManifestUpsertEnvelope | RoomControlEnvelope | MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
+export type HostEnvelope = TransferApprovalRequestEnvelope | TransferApprovalStatusEnvelope | RoomSyncManifestEnvelope | RoomSyncEventEnvelope | DirectorySnapshotEnvelope | DirectoryDeltaEnvelope | ReplyEnvelope | ReceiptEnvelope | TurnStatusEnvelope | SystemNoticeEnvelope;
+export type DeviceEnvelope = TransferApprovalDecisionEnvelope | DeviceCapabilitiesEnvelope | RoomManifestUpsertEnvelope | RoomControlEnvelope | MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
 
 export interface RemoteAPIError {
   code: string;
@@ -273,6 +280,7 @@ export interface PairedDeviceView {
 }
 
 export interface HostRecord {
+  attachments?: boolean;
   host_id: string;
   host_name: string;
   relay_url: string;
@@ -330,6 +338,7 @@ export interface MemberReceipt extends MemberRef {
 }
 
 export interface ChatMessage {
+  attachments?: AttachmentDescriptor[];
   origin_event_id?: string;
   display_only?: boolean;
   sender_label?: string;
