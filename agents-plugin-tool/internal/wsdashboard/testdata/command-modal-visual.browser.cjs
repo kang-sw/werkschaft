@@ -1,0 +1,83 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+
+module.exports = async function visuals({ page, browser, cfg, input, open, query, miniFrame, control }) {
+  if (!cfg.visualDir) return;
+  fs.mkdirSync(cfg.visualDir, { recursive: true });
+  const server = http.createServer((request, response) => {
+    const relative = decodeURIComponent(new URL(request.url, 'http://localhost').pathname);
+    const file = path.resolve(cfg.mockup, '.' + (relative === '/' ? '/index.html' : relative));
+    if (!file.startsWith(path.resolve(cfg.mockup) + path.sep)) { response.writeHead(403).end(); return; }
+    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+    response.setHeader('Content-Type', types[path.extname(file)] || 'application/octet-stream');
+    const stream = fs.createReadStream(file);
+    stream.on('error', () => response.writeHead(404).end());
+    stream.pipe(response);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const reference = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
+  const save = async (tab, name) => tab.screenshot({ path: path.join(cfg.visualDir, name), animations: 'disabled' });
+  try {
+    await reference.goto(`http://127.0.0.1:${server.address().port}/`);
+    await reference.locator('#cq').waitFor();
+    for (const theme of ['light', 'dark']) {
+      await page.setViewportSize({ width: 1280, height: 820 });
+      await open();
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      await reference.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      await input.fill('Alpha');
+      await page.locator('.cq-qstrip .cq-qitem').first().waitFor();
+      await reference.locator('#cc-in').fill('rig');
+      await reference.locator('#quick .uc-item').first().waitFor();
+      await save(page, `impl-${theme}-chat-quick.png`);
+      await save(reference, `ref-${theme}-chat-quick.png`);
+      await query('?');
+      await reference.locator('#cc-in').fill('?');
+      await reference.locator('#slist .uc-item').first().waitFor();
+      await save(page, `impl-${theme}-prefix-search.png`);
+      await save(reference, `ref-${theme}-prefix-search.png`);
+      await input.fill('');
+      await reference.locator('#cc-in').fill('');
+      await page.locator('.cq .cc-harness').click();
+      await reference.locator('#cc-harness').click();
+      await page.locator('.cq-hpick').waitFor({ state: 'visible' });
+      await reference.locator('#cc-pick').waitFor({ state: 'visible' });
+      await save(page, `impl-${theme}-harness-picker.png`);
+      await save(reference, `ref-${theme}-harness-picker.png`);
+      await input.press('Escape');
+      await reference.locator('#cc-in').press('Escape');
+      await control('stream', { rid: cfg.miniA, text: 'Streaming read-only context lookup' });
+      await page.locator('.cq .cc-send.is-stop').waitFor();
+      const frame = await miniFrame();
+      await frame.locator('.d-turn').first().waitFor();
+      await frame.locator('.doc-frame').first().waitFor();
+      await save(page, `impl-${theme}-running-stream-digest.png`);
+      await save(reference, `ref-${theme}-running-stream-digest.png`);
+      await control('settle', { rid: cfg.miniA, text: 'Visual acceptance settled' });
+    }
+    await page.setViewportSize({ width: 540, height: 760 });
+    await open();
+    await input.fill('Alpha');
+    const bounds = async () => page.locator('.cq-modal, .cq-hpick:not([hidden])').evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect();
+      return { left: rect.left, right: rect.right, bottom: rect.bottom, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth };
+    }));
+    const check = async () => {
+      for (const rect of await bounds()) {
+        assert(rect.left >= 0 && rect.right <= 540 && rect.bottom <= 760, JSON.stringify(rect));
+        assert(rect.scrollWidth <= rect.clientWidth, `no horizontal overflow ${JSON.stringify(rect)}`);
+      }
+    };
+    await check();
+    await save(page, 'impl-narrow.png');
+    await page.locator('.cq .cc-harness').click();
+    await check();
+    await save(page, 'impl-narrow-picker.png');
+    console.log(`PASS visual captures and narrow geometry: ${cfg.visualDir}`);
+  } finally {
+    await reference.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+};

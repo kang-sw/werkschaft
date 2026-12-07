@@ -12,10 +12,37 @@ import {
   queryFileContent,
   queryTrackerAndAudit,
   createMiniChatClient,
+  buildQuickMatchCandidates,
   type BoardIndexRow,
   type BoardPaletteBridge,
   type FetchLike,
 } from "./command-modal-adapters.ts";
+
+test("real daemon harness names normalize on reads and mutations", async () => {
+  const client = createMiniChatClient(async () => jsonResponse({
+    lead_reply_id: "lead", active: true, mini_reply_id: "mini",
+    available_harnesses: ["claude", "codex"],
+  }));
+  assert.deepEqual((await client.getState("lead")).available_harnesses, [
+    { harness: "claude", label: "claude" }, { harness: "codex", label: "codex" },
+  ]);
+  assert.equal((await client.setHarness("lead", { harness: "codex" })).state?.available_harnesses?.[1].harness, "codex");
+});
+
+test("full-history quick matches and board search retain entries, answers and bodies", () => {
+  const rows: BoardIndexRow[] = [
+    { kind: "board-entry", topic: "old", entry: "e7657", title: "AncientEntry" },
+    { kind: "board-answer", topic: "closed", id: "2541", title: "Closed answer" },
+    { kind: "board-body", topic: "closed", title: "Closed body" },
+  ];
+  assert.deepEqual(buildQuickMatchCandidates(rows, [], [], []).map(row => row.kind), rows.map(row => row.kind));
+  assert.equal(queryBoardPrefix("AncientEntry", rows)[0]?.boardRow?.entry, "e7657");
+});
+
+test("digest confirmation requires exactly HTTP 200 and ok true", async () => {
+  const client = createMiniChatClient(async () => jsonResponse({ ok: true }, 202));
+  assert.equal((await client.sendDigest("lead", "digest")).ok, false);
+});
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {

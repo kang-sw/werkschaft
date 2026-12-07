@@ -1,0 +1,322 @@
+const assert = require('node:assert/strict');
+
+module.exports = async function lifecycle(ctx) {
+  const { page, cfg, input, result, open, query, miniFrame, control, switchLead, expected } = ctx;
+  const state = async rid => {
+    const response = await page.request.get(`${cfg.base}/s/${rid}/mini-chat`);
+    assert.equal(response.status(), 200);
+    return response.json();
+  };
+  const pick = async harness => {
+    await page.locator('.cq .cc-harness').click();
+    await page.locator('.cq-hpick:not([hidden])').waitFor();
+    const composer = await page.locator('.cq-top').boundingBox();
+    const picker = await page.locator('.cq-hpick').boundingBox();
+    assert(picker.y >= composer.y + composer.height, 'picker opens downward');
+    await page.locator('.cq-hpick-opt').filter({ hasText: harness }).first().click();
+  };
+  // Observe native sockets without replacing their transport or responses.
+  // The daemon restart below reloads all documents with this observer installed.
+  await page.addInitScript(() => {
+    const NativeSocket = window.WebSocket;
+    const records = [];
+    window.__commandModalSockets = records;
+    window.WebSocket = new Proxy(NativeSocket, {
+      construct(Target, args) {
+        const socket = Reflect.construct(Target, args);
+        const record = { socket, url: String(args[0]), opened: false, closed: false };
+        records.push(record);
+        socket.addEventListener('open', () => { record.opened = true; });
+        socket.addEventListener('close', () => { record.closed = true; });
+        return socket;
+      },
+    });
+  });
+  await pick('codex');
+  await page.locator('.cq-hpick').waitFor({ state: 'hidden' });
+  assert.equal((await state(cfg.leadA)).explicit.harness, 'codex');
+  assert.equal((await state(cfg.leadA)).mini_reply_id, cfg.miniA);
+  await switchLead(cfg.leadB);
+  assert.equal(await page.locator('.cq-frame-host iframe').count(), 1);
+  let frame = await miniFrame();
+  await frame.getByText('Other mini private reply.', { exact: false }).first().waitFor();
+  assert.equal(await frame.getByText('mini-private-phrase', { exact: false }).count(), 0);
+  await pick('claude');
+  await page.locator('.cq-hpick').waitFor({ state: 'hidden' });
+  await switchLead(cfg.leadA);
+  assert.equal((await state(cfg.leadA)).explicit.harness, 'codex');
+  await control('restart');
+  await page.reload();
+  await page.waitForFunction(() => !!window.WsCommandModal);
+  await open();
+  for (const [lead, mini, harness, privateText] of [
+    [cfg.leadA, cfg.miniA, 'codex', 'mini-private-phrase'],
+    [cfg.leadB, cfg.miniB, 'claude', 'Other mini private reply.'],
+  ]) {
+    const st = await state(lead);
+    assert.equal(st.mini_reply_id, mini, 'restart reuses same mini rid');
+    assert.equal(st.explicit.harness, harness, 'restart recovers explicit selection');
+    // This is the real owner-authorized ConvHistory adapter; direct ordinary
+    // transcript reads of the private mini are deliberately refused.
+    const response = await page.request.get(`${cfg.base}/s/${lead}/mini-chat/history`);
+    assert.equal(response.status(), 200);
+    const history = await response.json();
+    assert.equal(history.mini_reply_id, mini);
+    assert(history.messages.length > 0, 'restart recovers transcript');
+    const serialized = JSON.stringify(history.messages);
+    assert(serialized.includes(privateText), 'restart recovers private reply');
+    assert(serialized.includes('ws.fs.read'), 'restart recovers tool turn');
+    assert(serialized.includes('<ws:view>'), 'restart recovers view source');
+  }
+  frame = await miniFrame();
+  await frame.locator('#r-entries .d-turn').first().waitFor();
+  await frame.locator('#r-entries iframe.doc-frame').first().waitFor();
+
+  // Exercise all three real owners together: the mini document opens a broker
+  // overlay while the actual harness picker remains open behind it.
+  await page.locator('.cq .cc-harness').click();
+  await page.locator('.cq-hpick:not([hidden])').waitFor();
+  const viewHandle = await frame.locator('#r-entries iframe.doc-frame').first().elementHandle();
+  const view = await viewHandle.contentFrame();
+  assert(view, 'restored view has a sandbox document');
+  await view.locator('[data-cam="zoom"]').first().click();
+  await page.locator('.wsv-fullscreen').waitFor();
+  assert.equal(await frame.locator('.wsv-fullscreen').count(), 0, 'mini overlay breaks out to top viewport');
+  assert(await page.locator('.cq-hpick').isVisible(), 'picker remains open beneath broker overlay');
+  await page.keyboard.press('Escape');
+  await page.locator('.wsv-fullscreen').waitFor({ state: 'detached' });
+  assert(await page.locator('.cq-hpick').isVisible(), 'first Escape closes overlay only');
+  assert(await page.locator('.cq-modal').isVisible());
+  await view.waitForFunction(() => document.activeElement?.matches('[data-cam="zoom"]'));
+  // Focus restored inside the nested mini document relays this key to the host.
+  await page.keyboard.press('Escape');
+  await page.locator('.cq-hpick').waitFor({ state: 'hidden' });
+  assert(await page.locator('.cq-modal').isVisible(), 'second Escape closes picker only');
+  await input.press('Escape');
+  await page.waitForFunction(() => !window.WsCommandModal.isOpen());
+  await open();
+  console.log('PASS real mini broker overlay -> picker -> modal Escape chain');
+
+  // Drop exactly one native WebSocket and let the production stream reconnect.
+  frame = await miniFrame();
+  const socketPath = `/s/${cfg.miniA}/events`;
+  await frame.waitForFunction(path => window.__commandModalSockets.some(r => r.url.includes(path) && r.socket.readyState === WebSocket.OPEN), socketPath);
+  const before = await frame.evaluate(path => {
+    const records = window.__commandModalSockets.filter(r => r.url.includes(path));
+    return { total: records.length, active: records.filter(r => r.socket.readyState === WebSocket.OPEN).length };
+  }, socketPath);
+  assert.equal(before.active, 1);
+  await page.evaluate(rid => {
+    window.__commandModalStates = [];
+    window.addEventListener('message', event => {
+      if (event.data?.wsMiniFrame === 'state' && event.data.rid === rid) {
+        window.__commandModalStates.push(event.data);
+      }
+    });
+  }, cfg.miniA);
+  const dropped = await frame.evaluate(path => {
+    const active = window.__commandModalSockets.filter(r => r.url.includes(path) && r.socket.readyState === WebSocket.OPEN);
+    active.forEach(r => r.socket.close(4000, 'command-modal-reconnect-test'));
+    return active.length;
+  }, socketPath);
+  assert.equal(dropped, 1);
+  await page.waitForFunction(() => window.__commandModalStates.some(s => !s.connected && s.reconnecting));
+  await frame.waitForFunction(({ path, total }) => {
+    const records = window.__commandModalSockets.filter(r => r.url.includes(path));
+    return records.length > total && records.filter(r => r.socket.readyState === WebSocket.OPEN).length === 1;
+  }, { path: socketPath, total: before.total });
+  await page.waitForFunction(() => window.__commandModalStates.some(s => s.connected && !s.reconnecting));
+  await frame.locator('#r-entries .d-turn').first().waitFor();
+  await frame.locator('#r-entries iframe.doc-frame').first().waitFor();
+  await frame.getByText('mini-private-phrase', { exact: false }).first().waitFor();
+  const turns = await frame.locator('#r-entries .d-turn').count();
+  const views = await frame.locator('#r-entries iframe.doc-frame').count();
+  await input.fill('Reconnect lookup');
+  await input.press('Enter');
+  await page.locator('.cq .cc-send.is-stop').waitFor();
+  await control('stream', { rid: cfg.miniA, text: 'Reconnect streaming marker' });
+  await frame.locator('#r-convlive').filter({ hasText: 'Reconnect streaming marker' }).waitFor();
+  await control('settle', { rid: cfg.miniA, text: 'Reconnect settled marker' });
+  await frame.locator('#r-entries').filter({ hasText: 'Reconnect settled marker' }).waitFor();
+  assert.equal(await frame.locator('#r-entries .d-turn').count(), turns, 'reconnect preserves tool turns without duplication');
+  assert.equal(await frame.locator('#r-entries iframe.doc-frame').count(), views, 'reconnect preserves view without duplication');
+  assert.equal(await frame.locator('#r-entries').evaluate(node => node.textContent.split('Reconnect settled marker').length - 1), 1);
+  console.log('PASS native WebSocket reconnect restores tools/views and continues streaming exactly once');
+
+  expected.set(`503 /s/${cfg.leadA}/mini-chat/harness`, 1);
+  await pick('missing');
+  await page.locator('.cq-hpick [role="alert"]').waitFor();
+  assert.equal((await state(cfg.leadA)).explicit.harness, 'codex', 'unavailable selection preserves valid choice');
+  await input.press('Escape');
+  assert(await page.locator('.cq-modal').isVisible());
+  console.log('PASS two-lead isolation, real daemon restart/history/harness persistence, structured unavailable picker');
+
+  await page.locator('.cq-digest-trigger').click();
+  await page.locator('.cq-digest-input').fill('Explicit owner digest');
+  await control('digest-error', { on: '1' });
+  expected.set(`502 /s/${cfg.leadA}/mini-chat/digest`, 1);
+  await page.locator('.cq-digest-acts .cq-btn-primary').click();
+  await page.locator('.cq-digest-err').waitFor();
+  assert.equal(await page.locator('.cq-confirm-card').count(), 0, 'delivery failure never confirms');
+  await control('digest-error', { on: '0' });
+  await page.locator('.cq-digest-acts .cq-btn-primary').click();
+  await page.locator('.cq-confirm-card').waitFor();
+  assert.equal((await (await control('mail-count')).json()).count, 1);
+  await input.fill('running stop acceptance');
+  await input.press('Enter');
+  await page.locator('.cq .cc-send.is-stop').waitFor();
+  await page.locator('.cq .cc-send').click();
+  await page.waitForFunction(() => !document.querySelector('.cq .cc-send')?.classList.contains('is-stop'));
+  assert.equal((await state(cfg.leadA)).running, false);
+  console.log('PASS explicit digest error/success confirmation and Stop cancellation');
+
+  // Delay only delivery of a real adapter response. Release and join each
+  // handler after the newer result renders, so stale writes are observable.
+  async function holdSearch(text) {
+    let release, entered, finished;
+    const gate = new Promise(resolve => { release = resolve; });
+    const started = new Promise(resolve => { entered = resolve; });
+    const done = new Promise(resolve => { finished = resolve; });
+    const match = url => url.pathname === '/api/conv/search' && url.searchParams.get('q') === text;
+    const handler = async route => {
+      try {
+        const response = await route.fetch();
+        entered();
+        await gate;
+        await route.fulfill({ response }).catch(() => {});
+      } finally {
+        finished();
+      }
+    };
+    await page.route(match, handler, { times: 1 });
+    return {
+      started,
+      async release() {
+        release();
+        await done;
+        await page.unroute(match, handler);
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      },
+    };
+  }
+  const prefixGate = await holdSearch('needle');
+  await query('# needle');
+  await prefixGate.started;
+  await result.locator('.cq-empty').waitFor();
+  await query('@ Alpha', 'Alpha');
+  const prefixResult = await result.textContent();
+  await prefixGate.release();
+  assert.equal(await result.textContent(), prefixResult, 'older prefix response cannot replace board results');
+
+  const newerGate = await holdSearch('needle');
+  await query('# needle');
+  await newerGate.started;
+  await query('# cross-session-needle', 'cross-session-needle');
+  const newerResult = await result.textContent();
+  await newerGate.release();
+  assert.equal(await result.textContent(), newerResult, 'older same-prefix response cannot replace newer query');
+
+  const leadGate = await holdSearch('current-session');
+  await query('# current-session');
+  await leadGate.started;
+  await switchLead(cfg.leadB);
+  await query('# cross-session-needle', 'cross-session-needle');
+  const otherLeadResult = await result.textContent();
+  await leadGate.release();
+  assert.equal(await result.textContent(), otherLeadResult, 'old lead response cannot replace current lead results');
+  assert.equal(await page.evaluate(() => window.WsCommandModal.activeLeadRid()), cfg.leadB);
+  await switchLead(cfg.leadA);
+  await query('#');
+  await result.locator('.cq-empty').waitFor();
+  await query('@ zzzznoresult');
+  await result.locator('.cq-empty').waitFor();
+  console.log('PASS loading/empty/no-results and stale prefix, newer query, and lead-switch cancellation');
+
+  // Explicit error injections model an older daemon and a configured but
+  // unavailable harness. Search keeps using real routes in both states.
+  const stateRoute = url => url.pathname === `/s/${cfg.leadA}/mini-chat`;
+  for (const status of [404, 503]) {
+    await page.evaluate(() => window.WsCommandModal.close());
+    expected.set(`${status} /s/${cfg.leadA}/mini-chat`, 1);
+    await page.route(stateRoute, route => route.fulfill({
+      status,
+      json: status === 404
+        ? { code: 'mini_route_not_found', message: 'Older daemon route unavailable' }
+        : { unavailable: { code: 'mini_harness_unavailable', harness: 'missing', message: 'Controlled state unavailable' } },
+    }), { times: 1 });
+    await open();
+    if (status === 404) {
+      await page.waitForFunction(() => document.querySelector('.cq .cc-send')?.disabled === true);
+      assert(await page.locator('.cq-welcome').isVisible(), '404 shows compatible search-only welcome');
+    } else {
+      await page.locator('.cq-banner-msg').filter({ hasText: 'Controlled state unavailable' }).waitFor();
+    }
+    await query('?', '?');
+    assert.equal(await result.locator('.cq-row').count(), 8, 'all search modes remain available');
+    await query('@ Alpha', 'Alpha');
+    await page.unroute(stateRoute);
+    await page.evaluate(() => window.WsCommandModal.close());
+    await open();
+    await (await miniFrame()).locator('#r-entries .d-turn').first().waitFor();
+    assert.equal((await state(cfg.leadA)).explicit.harness, 'codex', 'state errors preserve persisted harness');
+  }
+  console.log('PASS explicit 404/503 mini state compatibility with real search and recovery');
+
+  // Exact focus restoration and repeated keyboard traversal stay in the modal.
+  await page.evaluate(() => window.WsCommandModal.close());
+  await page.evaluate(() => {
+    const button = document.createElement('button');
+    button.id = 'command-modal-focus-trigger';
+    button.textContent = 'Command focus trigger';
+    Object.assign(button.style, { position: 'fixed', top: '0', right: '0' });
+    document.body.append(button);
+    button.focus();
+  });
+  for (const chord of ['Control+Space', 'Control+k', 'Meta+k', '/']) {
+    await page.locator('#command-modal-focus-trigger').focus();
+    await page.keyboard.press(chord);
+    await page.locator('.cq-modal').waitFor({ state: 'visible' });
+    await input.fill('');
+    assert(await page.locator('.cq-chat-stage').isVisible(), `${chord} opens default chat`);
+    for (let i = 0; i < 18; i++) {
+      await page.keyboard.press(i % 2 ? 'Shift+Tab' : 'Tab');
+      assert(await page.evaluate(() => !!document.activeElement?.closest('.cq-modal')), 'Tab focus contained');
+    }
+    await input.press('Escape');
+    await page.waitForFunction(() => document.activeElement?.id === 'command-modal-focus-trigger');
+  }
+  for (const tag of ['input', 'textarea', 'div']) {
+    await page.evaluate(tag => {
+      const element = document.createElement(tag);
+      element.id = 'literal-slash-input';
+      if (tag === 'div') element.contentEditable = 'true';
+      Object.assign(element.style, { position: 'fixed', top: '0', right: '0' });
+      document.body.append(element);
+      element.focus();
+    }, tag);
+    await page.keyboard.type('/');
+    assert.equal(await page.evaluate(() => window.WsCommandModal.isOpen()), false);
+    assert.equal(await page.locator('#literal-slash-input').evaluate(node => node.value ?? node.textContent), '/');
+    await page.locator('#literal-slash-input').evaluate(node => node.remove());
+  }
+  for (const cls of ['xterm', 'tm-host']) {
+    await page.evaluate(cls => {
+      const element = document.createElement('textarea');
+      element.className = cls;
+      element.id = 'terminal-pass';
+      document.body.append(element);
+      element.focus();
+    }, cls);
+    for (const chord of ['Control+Space', 'Control+k', '/']) await page.keyboard.press(chord);
+    assert.equal(await page.evaluate(() => window.WsCommandModal.isOpen()), false, `${cls} pass-through`);
+    await page.locator('#terminal-pass').evaluate(node => node.remove());
+  }
+  await page.evaluate(() => {
+    for (const init of [{ key: ' ', metaKey: true }, { key: 'k', ctrlKey: true, isComposing: true }, { key: '/', isComposing: true }]) {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+    }
+  });
+  assert.equal(await page.evaluate(() => window.WsCommandModal.isOpen()), false, 'Cmd+Space and IME excluded');
+  await open();
+  console.log('PASS actual modal shortcuts, bare slash editable/terminal/IME exclusions, Tab containment and exact focus restoration');
+};

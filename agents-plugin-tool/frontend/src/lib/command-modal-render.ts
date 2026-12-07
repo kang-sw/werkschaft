@@ -110,6 +110,15 @@ export function createModalShell(doc: Document, tr: TranslateFn): ModalElements 
   pickerHost.setAttribute("aria-label", tr("js.cq.harness.title"));
   topHost.append(composerSlot, pickerHost);
 
+  const prefixChips = el(doc, "div", "cq-prefix-chips");
+  for (const meta of PREFIX_TABLE) {
+    const chip = el(doc, "button", "cq-pchip");
+    chip.type = "button";
+    chip.dataset.cqPrefix = meta.key;
+    chip.append(el(doc, "b", "cq-pchip-key", meta.key), el(doc, "span", "cq-pchip-lbl", tr(meta.labelKey)));
+    prefixChips.append(chip);
+  }
+
   const quickStrip = el(doc, "div", "cq-qstrip");
   quickStrip.hidden = true;
   const quickMeta = el(doc, "div", "cq-qstrip-hd");
@@ -150,9 +159,9 @@ export function createModalShell(doc: Document, tr: TranslateFn): ModalElements 
   const statusLive = el(doc, "div", "cq-sr");
   statusLive.setAttribute("role", "status");
   statusLive.setAttribute("aria-live", "polite");
-  foot.append(footHint, statusLive);
+  foot.append(footHint, head, statusLive);
 
-  dialog.append(head, topHost, quickStrip, body, foot);
+  dialog.append(topHost, prefixChips, quickStrip, body, foot);
   backdrop.append(dialog);
   doc.body.append(backdrop);
 
@@ -188,6 +197,7 @@ export function renderQuickStrip(
   matches: readonly RankedQuickMatch[],
   selectedIndex: number,
   onPick: (index: number) => void,
+  renderer?: UcmdCardRenderer | null,
 ): void {
   const doc = els.quickList.ownerDocument;
   els.quickList.replaceChildren();
@@ -196,21 +206,25 @@ export function renderQuickStrip(
     return;
   }
   els.quickStrip.hidden = false;
+  els.quickList.classList.add("ucmd-list");
   matches.forEach((m, idx) => {
-    const btn = el(doc, "button", "cq-qitem");
-    btn.type = "button";
+    if (!renderer) return;
+    const btn = renderer.renderCard({
+      title: m.title,
+      subtitle: m.subtitle,
+      badge: shortKindLabel(m.kind),
+      badgeTone: "user",
+    }, {
+      doc,
+      actions: [{ id: "go", icon: "go" }],
+      onActivate: () => onPick(idx),
+      onAction: () => onPick(idx),
+    }).el;
+    btn.classList.add("cq-qitem");
     btn.setAttribute("role", "option");
     btn.setAttribute("aria-selected", String(idx === selectedIndex));
     if (idx === selectedIndex) btn.classList.add("is-sel");
     btn.dataset.qidx = String(idx);
-    const tag = el(doc, "span", `cq-qtag cq-qtag-${m.kind}`, shortKindLabel(m.kind));
-    const title = el(doc, "span", "cq-qtitle", m.title);
-    btn.append(tag, title);
-    if (m.subtitle) btn.append(el(doc, "span", "cq-qsub", m.subtitle));
-    btn.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      onPick(idx);
-    });
     els.quickList.append(btn);
   });
 }
@@ -220,6 +234,9 @@ function shortKindLabel(kind: string): string {
     case "board-topic": return "topic";
     case "board-panel": return "panel";
     case "board-item": return "item";
+    case "board-entry": return "entry";
+    case "board-answer": return "answer";
+    case "board-body": return "topic";
     case "command": return "cmd";
     case "setting": return "set";
     case "session": return "ses";
@@ -309,28 +326,30 @@ export function renderPrefixResults(els: ModalElements, opts: PrefixRenderOption
       }
     }
 
-    ucmdListHost = null;
-    const row = el(doc, "button", "cq-row");
-    row.type = "button";
+    if (!opts.ucmdCard) return;
+    if (!ucmdListHost) {
+      ucmdListHost = el(doc, "div", "ucmd-list cq-ucmd-list");
+      els.resultList.append(ucmdListHost);
+    }
+    const row = opts.ucmdCard.renderCard({
+      title: item.title,
+      subtitle: item.snippet || item.subtitle,
+      badge: item.badge || shortKindLabel(item.kind),
+      badgeTone: "user",
+      cwd: item.meta,
+    }, {
+      doc,
+      actions: [{ id: "go", icon: "go" }],
+      onActivate: () => opts.onPick(idx),
+      onAction: () => opts.onPick(idx),
+    }).el;
+    row.classList.add("cq-row");
     row.dataset.ridx = String(idx);
     row.setAttribute("role", "option");
     row.setAttribute("aria-selected", String(idx === opts.selectedIndex));
     if (idx === opts.selectedIndex) row.classList.add("is-sel");
 
-    const top = el(doc, "div", "cq-row-top");
-    if (item.badge) top.append(el(doc, "span", `cq-rbadge cq-rbadge-${item.kind}`, item.badge));
-    top.append(el(doc, "span", "cq-rtitle", item.title));
-    if (item.meta) top.append(el(doc, "span", "cq-rmeta", item.meta));
-    row.append(top);
-
-    if (item.subtitle) row.append(el(doc, "div", "cq-rsub", item.subtitle));
-    if (item.snippet) row.append(el(doc, "div", "cq-rsnip", item.snippet));
-
-    row.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      opts.onPick(idx);
-    });
-    els.resultList.append(row);
+    ucmdListHost.append(row);
   });
 
   const sel = els.resultList.querySelector(".is-sel") as HTMLElement | null;

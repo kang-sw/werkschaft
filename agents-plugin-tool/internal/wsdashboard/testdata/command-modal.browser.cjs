@@ -1,0 +1,172 @@
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const lifecycle = require('./command-modal-lifecycle.browser.cjs');
+const visuals = require('./command-modal-visual.browser.cjs');
+
+const cfg = JSON.parse(process.argv[2]);
+const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(25000);
+    if (cfg.cookie) await page.context().addCookies([{ name: 'ws_dashboard_localhost', value: cfg.cookie, url: cfg.base }]);
+    const errors = [], httpErrors = [], failed = [], requests = [];
+    const expected = new Map();
+    page.on('pageerror', e => errors.push(e.message));
+    page.on('console', msg => {
+      if (msg.type() === 'error' && !msg.text().startsWith('Failed to load resource:')) errors.push(msg.text());
+    });
+    page.on('response', response => {
+      if (response.status() < 400) return;
+      const key = `${response.status()} ${new URL(response.url()).pathname}`;
+      const left = expected.get(key) || 0;
+      if (left) expected.set(key, left - 1);
+      else httpErrors.push(`${response.status()} ${response.url()}`);
+    });
+    page.on('request', request => requests.push(new URL(request.url()).pathname + new URL(request.url()).search));
+    page.on('requestfailed', request => {
+      if (request.failure()?.errorText !== 'net::ERR_ABORTED') failed.push(`${request.url()} ${request.failure()?.errorText}`);
+    });
+    // Only services outside this acceptance surface are stubbed. Search,
+    // mini lifecycle, board history and transcripts always reach the daemon.
+    await page.route('**/support/choices', r => r.fulfill({ json: { choices: [] } }));
+    await page.route('**/alarms', r => r.fulfill({ json: { alarms: [] } }));
+    await page.route('**/exec/jobs**', r => r.fulfill({ json: { jobs: [] } }));
+    await page.route('**/composer-exec**', r => r.fulfill({ json: { jobs: [], enabled: false } }));
+
+    const input = page.locator('.cq .cc-input');
+    const result = page.locator('.cq-res-list');
+    const quick = page.locator('.cq-qstrip');
+    async function open(prefix = '') {
+      await page.evaluate(prefix => window.WsCommandModal.open(prefix || undefined), prefix);
+      await page.locator('.cq-modal').waitFor({ state: 'visible' });
+      await input.fill(prefix);
+    }
+    async function query(text, needle) {
+      await input.fill(text);
+      if (needle) await result.getByText(needle, { exact: false }).first().waitFor();
+    }
+    async function miniFrame() {
+      const handle = await page.locator('.cq-frame-host > iframe').elementHandle();
+      assert(handle, 'mini iframe mounted');
+      const frame = await handle.contentFrame();
+      await frame.waitForFunction(() => !!window.WsMiniFrameEmitter);
+      return frame;
+    }
+    async function control(op, values = {}) {
+      const response = await page.request.post(`${cfg.ctrl}/${op}?${new URLSearchParams(values)}`);
+      assert(response.ok(), `${op}: ${response.status()} ${await response.text()}`);
+      return response;
+    }
+    async function switchLead(rid) {
+      await page.evaluate(rid => {
+        window.WsCommandModal.close();
+        window.WsShellHost.navigate(`/s/${rid}`);
+      }, rid);
+      await page.waitForFunction(rid => window.WsShellHost.activeLead()?.rid === rid && !!window.WsShellHost.activeLead()?.win?.WsBoardPaletteBridge, rid);
+      await open();
+      await page.waitForFunction(rid => window.WsCommandModal.activeLeadRid() === rid, rid);
+    }
+    await page.goto(`${cfg.base}/s/${cfg.leadA}`);
+    await page.waitForFunction(() => !!window.WsCommandModal && !!window.WsShellHost?.activeLead()?.win?.WsBoardPaletteBridge);
+    await open();
+    const frame = await miniFrame();
+    assert.equal(await frame.locator('#composer, #ctext, #csend').count(), 0, 'no duplicate composer');
+    assert.equal(await page.locator('.cq-frame-host > iframe').getAttribute('src'), `/s/${cfg.miniA}?frame=1&compact=1&hide_composer=1`);
+    await frame.locator('.conv').waitFor();
+    await frame.locator('.d-turn').first().waitFor();
+    await frame.locator('.doc-frame').first().waitFor();
+    console.log('PASS literal composer/card/transcript mounts');
+
+    await query('?');
+    assert.deepEqual(await result.locator('.ucmd-src').allTextContents(), prefixes);
+    for (const prefix of prefixes) {
+      await query('?');
+      await result.locator('.cq-row').nth(prefixes.indexOf(prefix)).locator('.uc-body').click();
+      assert.equal(await input.inputValue(), prefix);
+      await page.locator('.cq-prefix-stage:not([hidden])').waitFor();
+    }
+    await query('>');
+    await result.locator('.ucmd-list > .uc-item.ucmd-card > .uc-row > .uc-body').first().waitFor();
+    assert(await result.locator('.ucmd-acts').count() > 0);
+    await query('> appearance', 'Appearance');
+    await result.locator('.cq-row').filter({ hasText: 'Appearance' }).first().locator('.uc-body').click();
+    await page.waitForFunction(() => !!document.querySelector('#settings-frame, iframe[src*="settings"]'));
+    await switchLead(cfg.leadA);
+    console.log('PASS all 8 help insertions, real command cards and settings action');
+
+    // Completeness is checked against a genuinely projected initial board,
+    // closed-page route and unbounded explicit history route, never fake rows.
+    for (const term of ['OlderArchive', 'LegacyPanel', 'AncientEntry', 'ClosedArchive', 'ClosedPanel', 'ClosedEntry']) {
+      await query(`@ ${term}`, term);
+      await input.fill(term);
+      await quick.getByText(term, { exact: false }).first().waitFor();
+    }
+    assert(requests.some(path => path.startsWith(`/s/${cfg.leadA}/closed?`)), 'closed topics fetched');
+    assert(requests.some(path => path.startsWith(`/s/${cfg.leadA}/topic?`) && !/[?&](tail|before|after|entry)=/.test(path)), 'explicit full-history hydration fetched');
+    await query(': (2541)');
+    await result.getByText('2541', { exact: false }).first().waitFor();
+    await result.locator('.cq-row .uc-body').first().click();
+    await page.waitForFunction(() => !window.WsCommandModal.isOpen());
+    await open();
+    await query(': e7657', 'ClosedEntry');
+    await result.locator('.cq-row .uc-body').first().click();
+    await page.waitForFunction(() => !window.WsCommandModal.isOpen());
+    await open();
+    console.log('PASS units-first closed/older topics, explicit panels, items and entries; ID jumps');
+
+    await query('# cross-session-needle', 'cross-session-needle');
+    assert(requests.some(path => path.startsWith('/api/conv/search?')));
+    assert((await result.textContent()).includes(cfg.leadB), 'cross-session hit');
+    await query('# private-mini-needle');
+    await result.locator('.cq-empty').waitFor();
+    assert.equal(await page.locator(`#rail [data-rid="${cfg.miniA}"], #rail [data-rid="${cfg.miniB}"]`).count(), 0, 'private minis absent from rail');
+    await query('/ needle', 'needle.txt');
+    await query('" needle', 'needle');
+    assert(requests.some(path => path.startsWith(`/s/${cfg.leadA}/fs/find?`)));
+    assert(requests.some(path => path.startsWith(`/s/${cfg.leadA}/fs/search?`)));
+    await query('! needle', 'needle');
+    await result.getByText('audit', { exact: false }).first().waitFor();
+    await result.getByText('needle tracker', { exact: false }).first().waitFor();
+    assert(requests.some(path => path.startsWith(`/s/${cfg.leadA}/audit/search?`)));
+    console.log('PASS real cross-session FTS/privacy, workspace path/content, tracker and audit adapters');
+
+    await input.fill('Alpha');
+    await quick.locator('.cq-qitem').nth(2).waitFor();
+    assert(await quick.locator('.cq-qitem').count() <= 4);
+    assert.equal(await quick.locator('.ucmd-src').first().textContent(), 'topic');
+    await input.press('ArrowDown');
+    await input.press('Enter');
+    await page.waitForFunction(() => !window.WsCommandModal.isOpen());
+    await open();
+    const same = await page.locator('.cq-frame-host iframe').elementHandle();
+    for (const text of ['?', '@ Alpha', '# cross-session-needle', 'Alpha']) {
+      await input.fill(text);
+      assert(await same.evaluate(node => node.isConnected), 'prefix changes preserve iframe');
+    }
+    await input.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.cq .cc-send')?.classList.contains('is-stop'));
+    await control('settle', { rid: cfg.miniA, text: 'lookup answer no automail' });
+    await (await miniFrame()).getByText('lookup answer no automail', { exact: false }).waitFor();
+    await input.fill('zzzznomatchesqzx');
+    assert.equal(await quick.locator('.cq-qitem').count(), 0);
+    await input.press('Enter');
+    await control('barrier');
+    const mails = await (await control('mail-count')).json();
+    assert.equal(mails.count, 0, 'pure lookup causes zero owner-mail');
+    await control('settle', { rid: cfg.miniA, text: 'zero match chat answer' });
+    console.log('PASS hybrid title priority, Down/Enter jump, plain Enter/zero-match chat, persistent iframe and zero automail');
+
+    await lifecycle({ page, cfg, input, result, open, query, miniFrame, control, switchLead, expected, requests });
+    await visuals({ page, browser, cfg, input, open, query, miniFrame, control });
+    assert.deepEqual(errors, [], 'zero unexpected console/page errors');
+    assert.deepEqual(httpErrors, [], 'zero unexpected HTTP errors');
+    assert.deepEqual(failed, [], 'zero unexpected failed requests');
+    assert([...expected.values()].every(n => n === 0), 'all expected error injections observed exactly once');
+    console.log('PASS TestCommandModalBrowser: zero unexpected console/page/HTTP/request errors');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

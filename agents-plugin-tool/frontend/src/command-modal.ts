@@ -94,16 +94,6 @@ interface SessionWindowLike extends Window {
 
 interface HostWindow extends Window {
   wsT?: (key: string, ...args: string[]) => string;
-  WsCommandModalOwner?: {
-    registerHandler(handler: {
-      open(): void;
-      toggle(): void;
-      close(): void;
-      isOpen(): boolean;
-    }): void;
-    isOpen(): boolean;
-    close(): void;
-  };
   WsCompactComposer?: {
     create(
       doc: Document,
@@ -127,27 +117,6 @@ interface HostWindow extends Window {
       },
     ): WsInputInstance;
   };
-  WsMiniFrameBridge?: {
-    createMiniFrameBridge(opts: {
-      host: HTMLElement;
-      miniRid: string;
-      win?: Window;
-      isActive: () => boolean;
-      closePicker: () => boolean;
-      onReady?: () => void;
-      onState?: (msg: { running?: boolean }) => void;
-      onTurnSettled?: () => void;
-      onDigestSent?: (msg: { ok?: boolean; to?: string; at?: string }) => void;
-      onShortcut?: (msg: { key?: string; mode?: string }) => void;
-      onEscape?: () => void;
-    }): MiniFrameBridgeInstance;
-    handleCommandModalEscape(opts: {
-      broker?: { closeTop?: () => boolean } | null;
-      closePicker: () => boolean;
-      closeModal: () => void;
-    }): string;
-  };
-  WsOverlayBroker?: { closeTop?: () => boolean };
   WsUcmdCard?: UcmdCardRenderer;
   WsShellHost?: {
     activeLead?(): { rid: string; label: string; win: SessionWindowLike | null };
@@ -695,7 +664,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   function executeQuickMatch(index: number): void {
     const m = quickMatches[index];
     if (!m) return;
-    if (m.kind === "board-topic" || m.kind === "board-panel" || m.kind === "board-item" || m.kind === "session") {
+    if (m.kind.startsWith("board-") || m.kind === "session") {
       executeBoardPick(m.payload as BoardIndexRow);
     } else if (m.kind === "setting") {
       executeSetting(m.payload as SettingsActionSpec);
@@ -807,7 +776,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       const coreActions = buildCoreActions(tr);
       const candidates = buildQuickMatchCandidates(boardRows, cachedUcmds, settings, coreActions);
       quickMatches = rankQuickMatches(parsed.query, candidates, 4);
-      renderQuickStrip(els, quickMatches, selectedIndex, (i) => executeQuickMatch(i));
+      renderQuickStrip(els, quickMatches, selectedIndex, (i) => executeQuickMatch(i), win.WsUcmdCard);
       return;
     }
 
@@ -920,6 +889,13 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     els = createModalShell(doc, tr);
 
     els.closeBtn.addEventListener("click", () => close());
+    for (const chip of els.dialog.querySelectorAll<HTMLButtonElement>("[data-cq-prefix]")) {
+      chip.addEventListener("click", () => {
+        setInputValue(chip.dataset.cqPrefix || "");
+        handleInputChange();
+        composer?.ta.focus();
+      });
+    }
     els.digestBtn.addEventListener("click", () => {
       if (digestPreviewOpen) closeDigestPreview();
       else void openDigestPreview();
@@ -943,8 +919,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           ),
         ).filter((n) => !n.closest("[hidden]"));
         if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
         if (ev.shiftKey && doc.activeElement === first) {
           ev.preventDefault();
           last.focus();
@@ -995,7 +971,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           ev.stopPropagation();
           selectedIndex = out.selectedIndex;
           if (out.action === "move") {
-            if (parsed.mode === "hybrid") renderQuickStrip(els!, quickMatches, selectedIndex, (i) => executeQuickMatch(i));
+            if (parsed.mode === "hybrid") renderQuickStrip(els!, quickMatches, selectedIndex, (i) => executeQuickMatch(i), win.WsUcmdCard);
             else renderCurrentPrefix(parsed.prefix as PrefixKey, false, "", tr("js.cq.empty.results"));
           } else if (out.action === "submit-chat") {
             void submitChatPrompt(out.text);

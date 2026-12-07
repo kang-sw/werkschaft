@@ -15,7 +15,7 @@ export interface PrefixMeta {
 }
 
 // Authoritative 8-prefix table (Decision (2543)=a).
-export const PREFIX_TABLE: readonly PrefixMeta[] = [
+export const PREFIX_TABLE = [
   { key: "?", labelKey: "js.cq.prefix.help.label", descKey: "js.cq.prefix.help.desc", example: "?" },
   { key: ">", labelKey: "js.cq.prefix.commands.label", descKey: "js.cq.prefix.commands.desc", example: ">build" },
   { key: "@", labelKey: "js.cq.prefix.board.label", descKey: "js.cq.prefix.board.desc", example: "@architecture" },
@@ -24,7 +24,7 @@ export const PREFIX_TABLE: readonly PrefixMeta[] = [
   { key: "/", labelKey: "js.cq.prefix.files.label", descKey: "js.cq.prefix.files.desc", example: "/pages.go" },
   { key: '"', labelKey: "js.cq.prefix.content.label", descKey: "js.cq.prefix.content.desc", example: '"handleMiniChat' },
   { key: "!", labelKey: "js.cq.prefix.tracker.label", descKey: "js.cq.prefix.tracker.desc", example: "!audit" },
-];
+] as const satisfies readonly PrefixMeta[];
 
 const PREFIX_SET: ReadonlySet<string> = new Set(PREFIX_TABLE.map((p) => p.key));
 
@@ -42,8 +42,9 @@ export function isPrefixKey(ch: string): ch is PrefixKey {
 export function parseCommandInput(raw: string): ParsedInput {
   const value = String(raw ?? "");
   const trimmedStart = value.replace(/^\s+/, "");
-  if (trimmedStart.length > 0 && isPrefixKey(trimmedStart[0])) {
-    const prefix = trimmedStart[0] as PrefixKey;
+  const first = trimmedStart.charAt(0);
+  if (isPrefixKey(first)) {
+    const prefix = first;
     const rest = trimmedStart.slice(1).replace(/^\s+/, "").trimEnd();
     return { raw: value, prefix, query: rest, mode: "prefix" };
   }
@@ -74,7 +75,7 @@ export function fuzzyScore(text: string, needle: string, compact = false): Fuzzy
     for (let i = 0; i < q.length; i++) indices.push(exactIdx + i);
     let score = 200 + q.length * 10 - exactIdx * 0.5;
     if (exactIdx === 0) score += 80;
-    else if (/[\s/_.:(-]/.test(lower[exactIdx - 1])) score += 45;
+    else if (/[\s/_.:(-]/.test(lower.charAt(exactIdx - 1))) score += 45;
     if (lower.length === q.length) score += 60;
     return { score, indices };
   }
@@ -88,14 +89,14 @@ export function fuzzyScore(text: string, needle: string, compact = false): Fuzzy
       indices.push(i);
       if (i === 0) score += 28;
       else if (i === last + 1) score += 20;
-      else if (/[\s/_.:(-]/.test(lower[i - 1])) score += 16;
+      else if (/[\s/_.:(-]/.test(lower.charAt(i - 1))) score += 16;
       else score += 4;
       last = i;
       qi++;
     }
   }
   if (qi < q.length) return null;
-  const span = indices.length > 1 ? indices[indices.length - 1] - indices[0] + 1 : 1;
+  const span = indices.length > 1 ? indices[indices.length - 1]! - indices[0]! + 1 : 1;
   if (compact && span > Math.max(40, q.length * 6)) return null;
   score -= (span - q.length) * 0.6;
   return { score: Math.max(1, score), indices };
@@ -105,6 +106,9 @@ export type QuickMatchKind =
   | "board-topic"
   | "board-panel"
   | "board-item"
+  | "board-entry"
+  | "board-answer"
+  | "board-body"
   | "command"
   | "setting"
   | "session";
@@ -130,6 +134,9 @@ const QUICK_KIND_TIER: Readonly<Record<QuickMatchKind, number>> = {
   "board-topic": 1000,
   "board-panel": 700,
   "board-item": 550,
+  "board-entry": 500,
+  "board-answer": 480,
+  "board-body": 460,
   command: 420,
   setting: 340,
   session: 260,

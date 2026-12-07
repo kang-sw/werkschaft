@@ -329,6 +329,16 @@ export function buildQuickMatchCandidates(
         updatedAt: row.at,
         payload: row,
       });
+    } else if (row.kind === "board-entry" || row.kind === "board-answer" || row.kind === "board-body") {
+      out.push({
+        id: `${row.kind}:${row.topic ?? ""}:${row.entry ?? row.id ?? row.title}`,
+        kind: row.kind,
+        title: row.title,
+        subtitle: row.hint,
+        searchText: `${row.entry ?? row.id ?? ""} ${row.title}`,
+        updatedAt: row.at,
+        payload: row,
+      });
     } else if (row.kind === "session") {
       out.push({
         id: `session:${row.href ?? row.title}`,
@@ -467,11 +477,12 @@ export function queryBoardPrefix(
   boardRows: readonly BoardIndexRow[],
 ): CommandResultItem[] {
   const q = String(query ?? "").trim();
-  const allowed = new Set(["board-topic", "board-panel", "board-item", "board-answer", "board-body"]);
+  const allowed = new Set(["board-topic", "board-panel", "board-item", "board-entry", "board-answer", "board-body"]);
   const kindWeight: Record<string, number> = {
     "board-topic": 400,
     "board-panel": 300,
     "board-item": 220,
+    "board-entry": 180,
     "board-answer": 140,
     "board-body": 100,
   };
@@ -742,6 +753,18 @@ async function safeJson(resp: Response): Promise<Record<string, unknown> | null>
   }
 }
 
+// The daemon's T0 wire contract supplies harness names. Keep the picker model
+// normalized at this boundary for every state response, including mutations.
+function miniStateFromWire(body: Record<string, unknown>): MiniChatState {
+  const names = body.available_harnesses;
+  return {
+    ...body,
+    available_harnesses: Array.isArray(names)
+      ? names.map((value: string | MiniHarnessOption) => typeof value === "string" ? { harness: value, label: value } : value)
+      : [],
+  } as unknown as MiniChatState;
+}
+
 export function createMiniChatClient(fetchFn: FetchLike): MiniChatClient {
   function base(leadRid: string): string {
     return `/s/${encodeURIComponent(leadRid)}/mini-chat`;
@@ -780,7 +803,7 @@ export function createMiniChatClient(fetchFn: FetchLike): MiniChatClient {
     });
     const body = await safeJson(resp);
     if (resp.ok && body) {
-      return { ok: true, state: body as unknown as MiniChatState, status: resp.status };
+      return { ok: true, state: miniStateFromWire(body), status: resp.status };
     }
     const unavailable = parseUnavailable(body, resp.status);
     const errText =
@@ -816,7 +839,7 @@ export function createMiniChatClient(fetchFn: FetchLike): MiniChatClient {
           unavailable: unavailable ?? { code: "http_error", message: `HTTP ${resp.status}` },
         };
       }
-      return (body as unknown as MiniChatState) ?? {
+      return (body ? miniStateFromWire(body) : null) ?? {
         lead_reply_id: leadRid,
         mini_reply_id: "",
         iframe_url: "",
@@ -867,7 +890,7 @@ export function createMiniChatClient(fetchFn: FetchLike): MiniChatClient {
       });
       const body = await safeJson(resp);
       // Confirm ONLY after HTTP 200 AND explicit ok === true; never fake success.
-      if (resp.ok && body && body.ok === true) {
+      if (resp.status === 200 && body && body.ok === true) {
         return {
           ok: true,
           to: typeof body.to === "string" ? body.to : `id:${leadRid}`,
