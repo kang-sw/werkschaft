@@ -571,7 +571,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-07T03:57:20Z"
+        "touched_at": "2026-12-07T03:57:39Z",
+        "impl": {
+          "branch": "impl/develop/wrath-limit-slush"
+        }
       }
     },
     "261207-research-companion-physics-secondary-inertia-springs": {
