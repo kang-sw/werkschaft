@@ -1,27 +1,6 @@
 (function () {
-  // The file preview card (window.WsPreview), a kind on the board card
-  // framework (cards.js). A card shows one file under the session's browsing
-  // root, as the preview route (fs_routes.go) describes it: an image or a
-  // video/audio from the raw route, an HTML or SVG file in a sandboxed frame from
-  // the capability route, rendered markdown, a .diff or .patch through the
-  // commit window's diff renderer, other text as plain text, or a "not
-  // viewable" note.
-  //
-  // Files have three states: one replaceable preview, durable open cards,
-  // and pinned cards. Preview is browser-memory-only: the unchanged card
-  // record restores as open (or pinned). Opening an already open/pinned
-  // file reuses it without demoting it.
-  //
-  // A card's record is the file's path (and the root, when the explorer
-  // changed it), never the capability URL: every load asks the preview
-  // route again, so a restored card gets a fresh capability.
-  //
-  // An outside card (its record has out) shows a file outside the session
-  // root that the board or a lead reply links, by its absolute path. Every
-  // load posts the outside-link route (fs_outside.go), which checks the link
-  // again and mints a fresh capability; when it refuses (the link is gone,
-  // or this browser is not on the daemon's machine) the card says the file
-  // is no longer available.
+  // File cards keep paths in records; capability answers live only in shell memory.
+  // Outside links are revalidated on every load. Transient previews remain memory-only.
   var doc = document, root = doc.documentElement, cards = window.WsCards;
   if (!cards) return;
   var KIND = "preview", hooks = {}, lastRenderDiff = null, sessionEpoch = 0, sessionActive = true, panes = [], globalPreviews = [];
@@ -46,6 +25,14 @@
         done(true, v);
       }, function () { done(false, wsT("js.post.unreachable")); });
     }, function () { done(false, wsT("js.post.unreachable")); });
+  }
+  function shellMemo(name, count, size) {
+    try { if (window.top.WsShell && window.top.WsShell.memo) return window.top.WsShell.memo(name, count, size); } catch (e) {}
+    return window.WsShell && window.WsShell.memo ? window.WsShell.memo(name, count, size) : null;
+  }
+  function answerKey(d, card) {
+    return d.out || attachmentURL.test(d.path) ? null :
+      (card._global ? "host0" : root.hasAttribute("data-worktree") ? "wt:" + root.getAttribute("data-worktree") : rid()) + "\n" + (d.root || "") + "\n" + d.path + (d.line ? "\ntext=1" : "");
   }
   // Explorer preflight answers are one-shot, never part of a saved card record.
   var answers = new WeakMap();
@@ -130,7 +117,7 @@
     if (!card._global) {
       if (window.WsWeb && /^html?$/.test(ext(card.data.path))) a.push({ icon: "globe", title: wsT("js.web.menu.open"), run: openWeb });
     }
-    a.push({ icon: "refresh-cw", title: wsT("js.preview.reload"), run: load });
+    a.push({ icon: "refresh-cw", title: wsT("js.preview.reload"), run: function (c) { load(c, true); } });
     return a;
   }
   // openWeb opens the card's file in a web card, by the path the
@@ -161,7 +148,7 @@
   }
   function restoreView(card, state) {
     card._previewFilled = false; card._previewScroll = state;
-    if (!state) return;
+    state = state || { zoom: card.data.zoom || 1 };
     card._previewZoomKey = previewKey(card.data);
     card._previewZoom = normPreviewZoom(state.zoom);
     card._previewZoomRaw = state.zoomRaw || card._previewZoom;
@@ -329,6 +316,18 @@
       }
     }
   }
+  function persistZoom(card, wheel) {
+    if (!card.save) return; // Inline panes have no durable record.
+    clearTimeout(card._previewZoomTimer); card._previewZoomTimer = null;
+    function save() {
+      card._previewZoomTimer = null;
+      var z = card._previewZoom || 1;
+      if ((card.data.zoom || 1) === z) return;
+      if (z === 1) delete card.data.zoom; else card.data.zoom = z;
+      card.save();
+    }
+    if (wheel) card._previewZoomTimer = setTimeout(save, 180); else save();
+  }
   function previewKey(d) {
     return (d.out ? "o:" : "r:") + (d.root || "") + "\n" + d.path + (d.line ? "#L" + d.line : "");
   }
@@ -448,10 +447,12 @@
       }
       card._previewZoomStep = function (dir) {
         setFrameZoom(stepPreviewZoomVal(curZ, dir));
+        persistZoom(card, false);
       };
       card._previewZoomWheel = function (deltaY, deltaMode) {
         var rawNext = wheelPreviewZoomVal(curRaw, deltaY, deltaMode);
         setFrameZoom(Math.round(rawNext * 100) / 100, rawNext);
+        persistZoom(card, true);
       };
       var pendingScroll = card._previewScroll;
       setFrameZoom(curZ, curRaw);
@@ -520,12 +521,21 @@
   // load asks for the card's file and draws the answer. The card keeps what
   // it shows until the answer is here; a later load cancels an earlier
   // one's answer.
-  function load(card) {
+  function load(card, reload) {
     if (!isActive(card)) return;
     var epoch = epochOf(card), d = card.data, turn = card.turn = (card.turn || 0) + 1;
     if (card.el && card.el.removeAttribute) card.el.removeAttribute("data-preview-kind");
     if (typeof card.paint === "function") card.paint();
     head(card, guess(d.path), "");
+    var memo = shellMemo("ws.preview.answers", 16, 2 * 1024 * 1024), key = answerKey(d, card), cached = null;
+    var saved = memo && key && !reload && memo.get(key);
+    if (saved) {
+      try {
+        var split = saved.indexOf("\n"), v = JSON.parse(saved.slice(split + 1));
+        if (v.kind === "frame" && Date.now() >= +saved.slice(0, split) + (v.ttl || 0) * 1000) memo.delete(key);
+        else { cached = saved.slice(split + 1); draw(card, v); }
+      } catch (e) { memo.delete(key); }
+    }
     var answer = answers.get(d);
     answers.delete(d);
     var request = answer ? Promise.resolve(answer) : ask(d, card).then(function (r) {
@@ -533,9 +543,19 @@
       return r.json();
     });
     request.then(function (v) {
-      if (epochOk(card, epoch) && card.turn === turn) draw(card, v);
+      if (!epochOk(card, epoch) || card.turn !== turn) return;
+      var text = JSON.stringify(v);
+      if (memo && key) {
+        if (v.kind && v.kind !== "none") memo.set(key, Date.now() + "\n" + text);
+        else memo.delete(key);
+      }
+      if (text !== cached) {
+        if (cached) card._previewScroll = { scrollTop: card.body.scrollTop, scrollLeft: card.body.scrollLeft };
+        draw(card, v);
+      }
     }, function (status) {
       if (!epochOk(card, epoch) || card.turn !== turn) return;
+      if (memo && key) memo.delete(key);
       head(card, "file", "");
       note(card, status === 403 ? wsT("js.preview.protected") : status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });
@@ -571,6 +591,7 @@
     card.body.textContent = "";
   }
   function stop(card) {
+    clearTimeout(card._previewZoomTimer); card._previewZoomTimer = null;
     card._previewClosed = true;
     card.turn = (card.turn || 0) + 1;
     card.mediaError = null;
@@ -609,6 +630,7 @@
   function normGlobalData(d) {
     var out = { root: String(d && d.root || ""), path: String(d && d.path || "") };
     if (d && +d.line > 0) out.line = Math.floor(+d.line);
+    if (d && d.zoom > 0 && d.zoom !== 1) out.zoom = normPreviewZoom(d.zoom);
     return out;
   }
   function unmountGlobal(cardOrId) {
@@ -638,7 +660,7 @@
     card._globalEpoch = (card._globalEpoch || 0) + 1;
     card.el = card.el || card.body;
     card.data = normGlobalData(card.data);
-    if (card.data.zoom > 0) {
+    if (!card._previewScroll && card.data.zoom > 0) {
       card._previewZoomKey = previewKey(card.data);
       card._previewZoom = normPreviewZoom(card.data.zoom);
       card._previewZoomRaw = card._previewZoom;
@@ -648,7 +670,7 @@
     load(card);
     return {
       card: card, shown: function () { resumeView(card); },
-      reload: function () { load(card); },
+      reload: function () { load(card, true); },
       update: function (data) { return updateGlobal(card, data); },
       unmount: function () { return unmountGlobal(card); }
     };

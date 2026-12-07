@@ -4,6 +4,42 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8').replace(/\r\n/g, '\n');
+test('preview cache keys, frame expiry, bypass, failures and budget use the real load path', async () => {
+  const shell=runtime(), preview=asset('preview.js');let now=1000,worktree=null;
+  const c=vm.createContext({window:{WsShell:{memo:shell.memo}},root:{hasAttribute:()=>worktree!==null,getAttribute:()=>worktree},
+    Date:{now:()=>now},rid:()=> 'session',attachmentURL:/^\/s\/.*\/attachment\//,answers:new WeakMap(),
+    Promise,JSON,Math,wsT:k=>k,guess:()=>'',head:()=>{},isActive:()=>true,epochOf:()=>0,epochOk:()=>true,
+    draws:[],draw:(card,v)=>{c.draws.push(v);card.body.content=v;},note:(card,text)=>{card.body.content=text;}});
+  vm.runInContext(preview.slice(preview.indexOf('  function shellMemo('),preview.indexOf('  // Explorer preflight'))+
+    preview.slice(preview.indexOf('  function load('),preview.indexOf('  function isDocked(')),c);
+  const d={path:'file.html',root:'/root'}, card={data:d,body:{scrollTop:7,scrollLeft:3}};
+  const m=shell.memo('ws.preview.answers',16,2*1024*1024),key='session\n/root\nfile.html';
+  const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+  const run=async(value,reload=false)=>{c.ask=()=>Promise.resolve({ok:true,json:()=>Promise.resolve(value)});c.load(card,reload);await settle();};
+  assert.equal(c.answerKey(d,card),key);
+  assert.equal(c.answerKey({...d,line:3},card),key+'\ntext=1');
+  assert.equal(c.answerKey({...d,line:4},card),c.answerKey({...d,line:3},card),'line number changes only the client jump');
+  worktree='/repo';assert.equal(c.answerKey(d,card),'wt:/repo\n/root\nfile.html');worktree=null;
+  assert.equal(c.answerKey({...d,out:true},card),null);
+  assert.equal(c.answerKey({path:'/s/s1/attachment/abc.png'},card),null);
+  await run({kind:'frame',frame:'/cap',ttl:10});
+  card.data={...d,line:3};await run({kind:'text',text:'raw source'});
+  assert.ok(m.get(key).includes('/cap'));assert.ok(m.get(key+'\ntext=1').includes('raw source'));
+  card.data=d;
+  assert.equal(typeof m.get(key),'string');
+  c.draws=[];c.ask=()=>new Promise(()=>{});now=10999;c.load(card);assert.equal(c.draws.length,1);
+  c.draws=[];now=11000;c.load(card);assert.equal(c.draws.length,0);assert.equal(m.get(key),undefined);
+  await run({kind:'text',text:'old'});c.draws=[];
+  await run({kind:'text',text:'old'});assert.equal(c.draws.length,1,'cached draw only on identical revalidation');
+  c.draws=[];await run({kind:'text',text:'new'});assert.equal(c.draws.length,2);assert.equal(card._previewScroll.scrollTop,7);
+  c.draws=[];await run({kind:'text',text:'reload'},true);assert.equal(c.draws.length,1);assert.ok(m.get(key).includes('reload'));
+  await run({kind:'none',reason:'binary'});assert.equal(m.get(key),undefined);
+  await run({kind:'text',text:'before failure'});
+  c.ask=()=>Promise.reject(404);c.load(card);await settle();assert.equal(m.get(key),undefined);
+  await run({kind:'text',text:'x'.repeat(2*1024*1024)});assert.equal(m.get(key),undefined);
+  await run({kind:'text',text:'outside'},true);card.data={...d,out:true};await run({kind:'text',text:'excluded'});
+  assert.ok(m.get(key).includes('outside'),'outside answer never replaces inside cache entry');
+});
 function runtime() {
   const shell = asset('shell.js'), start = shell.indexOf('  var memos = {}'), end = shell.indexOf('\n  }\n', shell.indexOf('  function memo(')) + 5;
   const ctx = vm.createContext({opt:{key:'ws.dashboard.cards.wt:/project'}, cards:[], topics:{}, zoomByKey:new Map(), wheelRawByKey:new Map(),

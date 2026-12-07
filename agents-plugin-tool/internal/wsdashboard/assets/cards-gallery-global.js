@@ -325,6 +325,9 @@
       save: function () {
         if (!globalWritable || card.disposed) return;
         var cur = globalById(panel.id);
+        if (cur && panel.kind === "preview" && (cur.data.zoom || 1) !== (card.data.zoom || 1)) {
+          postGlobalPanels({ action: "update", id: panel.id, data: card.data }).then(function (r) { if (r && r.ok) applyGlobalSnapshot(r, false); }, function () {});
+        }
         if (cur && panel.kind === "web" && card.data && card.data.url && (!cur.data || cur.data.url !== card.data.url)) {
           postGlobalPanels({ action: "update", id: panel.id, data: { url: card.data.url } }).then(function (r) { if (r && r.ok) applyGlobalSnapshot(r, false); }, function () {});
         }

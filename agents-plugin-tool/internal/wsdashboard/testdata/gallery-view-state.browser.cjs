@@ -148,5 +148,124 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     assert.deepEqual(errors,[],'no browser errors');
     console.log('PASS GalleryViewStateBrowser (a,b,c,d,g); skipped=0');
     await ctx.close();
+    await persistenceAndCache(browser);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exit(1);});
+
+async function persistenceAndCache(browser) {
+  const ctx=await browser.newContext({viewport:{width:2560,height:1000},reducedMotion:'reduce'});
+  const seed={...record,cards:[record.cards[0],{id:'text',kind:'preview',data:{path:'cache.txt'}}]};
+  await ctx.addInitScript(({prefix,seed})=>{
+    try { void localStorage; } catch { return; }
+    if(!localStorage.getItem(prefix+'livesession')) localStorage.setItem(prefix+'livesession',JSON.stringify(seed));
+    if(!localStorage.getItem(prefix+'livepeer')) localStorage.setItem(prefix+'livepeer','{"cards":[],"topics":[]}');
+    if(!localStorage.getItem('ws.dashboard.bgal.cursor')) localStorage.setItem('ws.dashboard.bgal.cursor','{"scope":"session"}');
+  },{prefix,seed});
+  const api=base+'/api/gallery/global-panels';
+  const add=await ctx.request.post(api,{headers:{Origin:base},data:{action:'add',id:'gp-zoom',kind:'preview',data:{root:project,path:'zoom.html'}}});
+  assert.equal(add.status(),200,await add.text());
+  let hold=false, pending=[], serial=0;
+  const text=()=>({kind:'text',text:'cached answer '+serial+'\n'+'long line\n'.repeat(300)});
+  await ctx.route('**/fs/preview?*',async r=>{
+    const p=new URL(r.request().url()).searchParams.get('path');
+    if(p==='cache.txt' && hold) { pending.push(r); return; }
+    await r.fulfill({json:p.endsWith('.html') ? {kind:'frame',frame:'about:blank',ttl:600} : text()});
+  });
+  const tab=await ctx.newPage(), errors=[];
+  tab.on('pageerror',e=>errors.push(e.message));
+  async function cold() {
+    await tab.goto(base+'/s/livesession',{waitUntil:'domcontentloaded'});
+    const f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await settled(f,'livesession'); await ready(f);
+    await f.evaluate(()=>document.querySelector('#conv-right-group [data-cv-right="board"], #tabbar [data-tab="board"]').click());
+    return f;
+  }
+  let f=await cold(); await show(f,'preview');
+  await f.evaluate(()=>WsCards.list('preview').find(c=>c.id==='pv').body.querySelector('.d-zoom-in').click());
+  assert.equal(await f.evaluate(()=>JSON.parse(localStorage.getItem('ws.dashboard.cards.livesession')).cards.find(c=>c.id==='pv').data.zoom),1.25);
+  await f.evaluate(()=>WsCards.showGlobal('gp-zoom'));
+  await f.locator('[data-global-card="gp-zoom"] .d-zoom-in').click();
+  await f.waitForFunction(async()=>{
+    const s=await (await fetch('/api/gallery/global-panels')).json();
+    return s.panels.find(p=>p.id==='gp-zoom')?.data.zoom===1.25;
+  });
+  await tab.reload({waitUntil:'domcontentloaded'});
+  f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
+  await settled(f,'livesession'); await ready(f);
+  await f.locator('[data-global-card="gp-zoom"] .d-zoom-pct').waitFor();
+  assert.equal(await f.locator('[data-global-card="gp-zoom"] .d-zoom-pct').textContent(),'125%');
+  await show(f,'preview');
+  assert.equal(await f.evaluate(()=>WsCards.list('preview').find(c=>c.id==='pv')._previewZoom),1.25);
+  const daemon=await (await ctx.request.get(api)).json();
+  assert.equal(daemon.panels.find(p=>p.id==='gp-zoom').data.zoom,1.25);
+  console.log('PASS (e) session record and daemon preview zoom survive cold shell reload');
+
+  // Deterministic clock for the gesture timer only: no wall-clock observation window.
+  await f.evaluate(()=>{
+    const c=WsCards.list('preview').find(c=>c.id==='pv');
+    const save=Storage.prototype.setItem, set=window.setTimeout, clear=window.clearTimeout;
+    let depth=0, next=1; const timers=new Map(); window.__burst={writes:0,timers};
+    Storage.prototype.setItem=function(k,v){if(k==='ws.dashboard.cards.livesession') __burst.writes++;return save.call(this,k,v);};
+    window.setTimeout=function(fn,ms,...a){if(depth && ms===180){const id=-next++;timers.set(id,fn);return id;}return set.call(this,fn,ms,...a);};
+    window.clearTimeout=function(id){if(timers.delete(id))return;return clear.call(this,id);};
+    __burst.tick=()=>{depth++;try{c._previewZoomWheel(-10,0);}finally{depth--;}};
+    __burst.run=fn=>{depth++;try{fn();}finally{depth--;}};
+    __burst.end=()=>{for(const [id,fn] of timers){timers.delete(id);fn();}};
+  });
+  assert.deepEqual(await f.evaluate(()=>[__burst.writes,__burst.timers.size]),[0,0]);
+  await f.evaluate(()=>{__burst.tick();__burst.tick();__burst.tick();});
+  assert.deepEqual(await f.evaluate(()=>[__burst.writes,__burst.timers.size]),[0,1]);
+  await f.evaluate(()=>__burst.end());
+  assert.deepEqual(await f.evaluate(()=>[__burst.writes,__burst.timers.size]),[1,0]);
+  await f.evaluate(()=>WsCards.list('preview').find(c=>c.id==='pv').body.querySelector('.d-zoom-pct').click());
+  assert.equal(await f.evaluate(()=>Object.hasOwn(JSON.parse(localStorage.getItem('ws.dashboard.cards.livesession')).cards.find(c=>c.id==='pv').data,'zoom')),false);
+  console.log('PASS wheel burst writes once at end, default zoom omitted, no gesture timer at rest');
+  await f.evaluate(()=>WsCards.showGlobal('gp-zoom'));
+  await f.evaluate(()=>{
+    const fetch=window.fetch;window.__globalUpdates=0;
+    window.fetch=function(url,opts){if(String(url).endsWith('/api/gallery/global-panels') && opts?.method==='POST' && JSON.parse(opts.body).action==='update')__globalUpdates++;return fetch.apply(this,arguments);};
+    const el=document.querySelector('[data-global-card="gp-zoom"]');
+    __burst.run(()=>{for(let i=0;i<3;i++)el.dispatchEvent(new WheelEvent('wheel',{ctrlKey:true,deltaY:-10,bubbles:true,cancelable:true}));});
+  });
+  assert.deepEqual(await f.evaluate(()=>[__globalUpdates,__burst.timers.size]),[0,1]);
+  await f.evaluate(()=>__burst.end());
+  assert.deepEqual(await f.evaluate(()=>[__globalUpdates,__burst.timers.size]),[1,0]);
+  await f.waitForFunction(async()=>{
+    const s=await (await fetch('/api/gallery/global-panels')).json();return s.panels.find(p=>p.id==='gp-zoom')?.data.zoom>1.25;
+  });
+  await f.locator('[data-global-card="gp-zoom"] .d-zoom-pct').click();
+  await f.waitForFunction(async()=>{
+    const s=await (await fetch('/api/gallery/global-panels')).json();return !Object.hasOwn(s.panels.find(p=>p.id==='gp-zoom').data,'zoom');
+  });
+  console.log('PASS global wheel burst sends one update at end, no resting timer, default zoom omitted');
+
+  await f.waitForFunction(()=>WsCards.list('preview').find(c=>c.id==='text')?._previewFilled);
+  await swap(f,'livepeer'); hold=true;
+  let entered; const atRoute=new Promise(resolve=>entered=resolve);
+  // Wait for route entry as well as rendering; the response remains held in Playwright.
+  await ctx.route('**/fs/preview?path=cache.txt',async r=>{pending.push(r);entered();});
+  await swap(f,'livesession'); await atRoute;
+  assert.ok(await f.evaluate(()=>WsCards.list('preview').find(c=>c.id==='text').body.textContent.includes('cached answer 0')));
+  await f.evaluate(()=>{
+    const c=WsCards.list('preview').find(c=>c.id==='text');c.body.scrollTop=42;
+    window.__cachedNode=c.body.firstChild;window.__redraws=0;
+    const append=c.body.appendChild;c.body.appendChild=function(n){__redraws++;return append.call(this,n);};
+    const m=top.WsShell.memo('ws.preview.answers',16,2*1024*1024), set=m.set;
+    window.__revalidated=false;m.set=function(k,v){const r=set.call(this,k,v);if(k.endsWith('\ncache.txt'))__revalidated=true;return r;};
+  });
+  const identical=pending.shift(); await identical.fulfill({json:text()});
+  await f.waitForFunction(()=>__revalidated);
+  assert.equal(await f.evaluate(()=>__redraws),0);
+  assert.equal(await f.evaluate(()=>WsCards.list('preview').find(c=>c.id==='text').body.firstChild===__cachedNode),true);
+  await swap(f,'livepeer'); serial=1; await swap(f,'livesession');
+  assert.ok(pending.length);
+  assert.ok(await f.evaluate(()=>WsCards.list('preview').find(c=>c.id==='text').body.textContent.includes('cached answer 0')));
+  await f.evaluate(()=>WsCards.list('preview').find(c=>c.id==='text').body.scrollTop=42);
+  const changed=pending.shift(); await changed.fulfill({json:text()});
+  await f.waitForFunction(()=>WsCards.list('preview').find(c=>c.id==='text').body.textContent.includes('cached answer 1'));
+  assert.equal(await f.evaluate(()=>WsCards.list('preview').find(c=>c.id==='text').body.scrollTop),42);
+  console.log('PASS (f) cached answer draws while fetch pending; identical answer keeps DOM; changed answer redraws and keeps scroll');
+  assert.deepEqual(errors,[]);
+  console.log('PASS GalleryViewStateBrowser (e,f,wheel); skipped=0');
+  await ctx.close();
+}
