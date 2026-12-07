@@ -171,3 +171,47 @@ test("all six permutations of varying sibling host counters converge by immutabl
   }
   for (const outcome of outcomes) assert.deepEqual(outcome, outcomes[0]);
 });
+
+test("ordered Continue siblings follow immutable control sequence and survive daemon reconciliation", async t => {
+  for (const order of [["A:rs:5", "Z:rs:3"], ["Z:rs:3", "A:rs:5"]]) {
+    const f = await setup(); t.after(() => f.broker.close());
+    const room = await f.broker.createConversation(members);
+    const notify = (seq: number, token: string, prev?: string) =>
+      f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: token + suffix(seq, token, prev),
+        manifest: manifest({ conv_id: room.conv_id }), ts });
+    await notify(4, "X");
+    for (const token of order) await notify(token === "A:rs:5" ? 5 : 3, token, "X");
+    await notify(5, "A:rs:5", "Z:rs:3");
+    await f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id, origin_event_id: "continue-stop",
+      event_id: "stop" + suffix(5, "A:rs:5", "Z:rs:3"), forwarding_stopped: true, stop_reason: "hop_limit" }));
+    const current = f.broker.getConversation(room.conv_id)!;
+    assert.equal(current.daemon_hop_reset_id, "A:rs:5");
+    assert.equal(current.daemon_hop_reset_seq, 5);
+    assert.equal(current.hop_paused, true);
+    const doc = documentFixture();
+    const chat = createChat(doc.doc, f.broker, translator({ locale: "en" }), { back() {}, add() {}, run(task) { void task(); } });
+    chat.update(current, [], { contacts: [], hosts: [] });
+    assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
+  }
+});
+
+test("immutable control suffixes use positive signed int64 parsing and zero for plain tokens", async t => {
+  const pairs = [
+    ["A:rs:5", "Z", "A:rs:5"],
+    ["A:rs:+05", "Z:rs:3", "A:rs:+05"],
+    ["A:rs:9223372036854775807", "Z:rs:9223372036854775806", "A:rs:9223372036854775807"],
+    ["A:rs:9223372036854775808", "Z:rs:1", "Z:rs:1"],
+    ["A:rs:-5", "Z", "Z"],
+    ["A:rs:5x", "Z", "Z"],
+    ["A:rs:9:rs:2", "Z:rs:3", "Z:rs:3"],
+  ];
+  for (const [left, right, winner] of pairs) for (const order of [[left!, right!], [right!, left!]]) {
+    const f = await setup(); t.after(() => f.broker.close());
+    const room = await f.broker.createConversation(members);
+    await f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: "seed" + suffix(1, "X"),
+      manifest: manifest({ conv_id: room.conv_id }), ts });
+    for (const token of order) await f.adapters[1]!.emit({ v: 1, type: "room_sync_manifest", event_id: token + suffix(2, token, "X"),
+      manifest: manifest({ conv_id: room.conv_id }), ts });
+    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, winner);
+  }
+});

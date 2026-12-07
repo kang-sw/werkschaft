@@ -496,7 +496,7 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
 
 // Reset identity establishes equality; predecessor identity establishes causality.
 // The high-water sequence authors future resets. Causal siblings use immutable
-// token order because the same token can have different host-local counters.
+// token control-sequence and token order, never mutable host-local counters.
 function mergeReset(room: ConversationRecord, token: string, seq?: number, prev?: string): boolean {
   const active = room.daemon_hop_reset_id;
   const retired = room.daemon_hop_retired_resets ?? [];
@@ -517,7 +517,7 @@ function mergeReset(room: ConversationRecord, token: string, seq?: number, prev?
   if (retired.includes(token)) return false;
   const currentSeq = room.daemon_hop_reset_seq;
   const newer = active === undefined || (prev !== undefined && prev === active)
-    || (sibling ? token > (active ?? "") : seq !== undefined
+    || (sibling ? newerSiblingToken(token, active ?? "") : seq !== undefined
       ? seq > (currentSeq ?? -1) || (seq === currentSeq && token > (active ?? ""))
       : currentSeq === undefined);
   if (!newer) {
@@ -530,4 +530,17 @@ function mergeReset(room: ConversationRecord, token: string, seq?: number, prev?
   room.daemon_hop_reset_parents = predecessor;
   if (seq !== undefined) room.daemon_hop_reset_seq = Math.max(currentSeq ?? 0, seq);
   return true;
+}
+
+// Match Go's positive base-10 int64 :rs: suffix parsing, including optional sign.
+// The absent/invalid suffix is an unordered token and has immutable key zero.
+function tokenControlSeq(token: string): bigint {
+  const at = token.lastIndexOf(":rs:"), suffix = at < 0 ? "" : token.slice(at + 4);
+  if (!/^[+-]?[0-9]+$/.test(suffix)) return 0n;
+  const n = BigInt(suffix);
+  return n > 0n && n <= 9223372036854775807n ? n : 0n;
+}
+function newerSiblingToken(token: string, active: string): boolean {
+  const incoming = tokenControlSeq(token), current = tokenControlSeq(active);
+  return incoming > current || (incoming === current && token > active);
 }
