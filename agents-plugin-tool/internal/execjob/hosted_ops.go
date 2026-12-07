@@ -89,6 +89,7 @@ func (h *Hosted) stop(j *hostedJob, byUser bool) error {
 // (or, for a holder the manager does not know, that an incomplete census
 // leaves it unproven that it is gone).
 func (h *Hosted) stopHolderOf(j *hostedJob) error {
+	h.refreshRemoteCancel(j)
 	h.mu.Lock()
 	if wait := j.spawned; wait != nil {
 		h.mu.Unlock()
@@ -100,7 +101,17 @@ func (h *Hosted) stopHolderOf(j *hostedJob) error {
 		}
 	}
 	holder := j.row.HolderID
+	address, token := j.remoteCancelAddress, j.remoteCancelToken
 	h.mu.Unlock()
+	// The additive controller endpoint owns cancellation through fetch and
+	// release. Older held controllers retain their existing stop behavior.
+	if address != "" {
+		if err := h.cancelRemoteAndWait(j, address, token); err != nil {
+			// No completion or heartbeat: the controller/transport is stalled.
+			// Escalation remains bounded; the remote census stays unknown.
+			h.logf("remote cancellation for %s: %v", j.row.ID, err)
+		}
+	}
 	err := h.opts.Holders.Stop(holder)
 	if err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
 		h.logf("stop job %s: %v", j.row.ID, err)

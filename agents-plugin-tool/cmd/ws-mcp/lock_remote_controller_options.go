@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +24,12 @@ type lockRemoteOptions struct {
 	Binary                                 string
 	Shell                                  bool
 	Sync, Fetch                            []string
+	EnvJSON                                string
+	Env                                    map[string]string
+	TimeoutSet                             bool
+	CancelAddress                          string
+	CancelToken                            string
+	Cancel                                 <-chan struct{}
 }
 
 type lockPathFlags []string
@@ -53,7 +62,14 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 	if !ok {
 		return p, s, fmt.Errorf("unknown remote profile %q", opts.Remote.Profile)
 	}
-	opts.Timeout = time.Duration(p.EffectiveTimeoutSec(int((opts.Timeout+time.Second-1)/time.Second))) * time.Second
+	if err = lockTimeout(opts.Timeout); err != nil {
+		return p, s, err
+	}
+	timeoutSec := int((opts.Timeout + time.Second - 1) / time.Second)
+	if !opts.Remote.TimeoutSet {
+		timeoutSec = p.EffectiveTimeoutSec(timeoutSec)
+	}
+	opts.Timeout = time.Duration(timeoutSec) * time.Second
 	if _, err = resolveLockRemoteBinary(p); err != nil {
 		return p, s, err
 	}
@@ -133,14 +149,88 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 			return p, s, fmt.Errorf("sync path %q must be a directory", path)
 		}
 	}
+	env, err := parseLockRemoteEnv(opts.Remote.EnvJSON, opts.Remote.Env)
+	if err != nil {
+		return p, s, err
+	}
 	s = wslockremote.Control{Type: wslockremote.ControlStart, Lane: opts.Lane, Domain: opts.Domain, ETA: opts.ETA,
 		Project: project, WorktreeKey: wslockremote.WorktreeKey(opts.Remote.Worktree), RemoteRoot: p.RemoteRoot,
-		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
+		KeepaliveSec: int(p.Keepalive() / time.Second), TimeoutSec: int(opts.Timeout / time.Second), Env: env, Cwd: opts.Cwd, Sync: opts.Remote.Sync, Fetch: opts.Remote.Fetch,
 		Excludes: p.SyncExcludes, StdinOpen: opts.Stdin != nil}
 	if opts.Remote.Shell {
 		s.Shell = opts.Payload[0]
 	} else {
 		s.Argv = opts.Payload
 	}
+	probe := s
+	if probe.Transport == "" {
+		probe.Transport = "rsync"
+	}
+	if err = validateLockRemoteStartFrame(probe); err != nil {
+		return p, s, err
+	}
 	return p, s, nil
+}
+
+func validateLockRemoteStartFrame(s wslockremote.Control) error {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("marshal remote start: %w", err)
+	}
+	if len(raw) > wslockremote.MaxFramePayload {
+		return fmt.Errorf("remote start payload (%d bytes) exceeds max frame size (%d bytes)", len(raw), wslockremote.MaxFramePayload)
+	}
+	return nil
+}
+
+func parseLockRemoteEnv(envJSON string, base map[string]string) (map[string]string, error) {
+	var out map[string]string
+	if len(base) > 0 {
+		out = make(map[string]string, len(base))
+		for k, v := range base {
+			if err := validateLockRemoteEnvEntry(k, v); err != nil {
+				return nil, err
+			}
+			out[k] = v
+		}
+	}
+	if envJSON == "" {
+		return out, nil
+	}
+	dec := json.NewDecoder(strings.NewReader(envJSON))
+	var raw map[string]json.RawMessage
+	if err := dec.Decode(&raw); err != nil || raw == nil {
+		return nil, errors.New("invalid --env-json: expected a JSON object of string values")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, errors.New("invalid --env-json: unexpected trailing JSON data")
+	}
+	if len(raw) == 0 {
+		return out, nil
+	}
+	if out == nil {
+		out = make(map[string]string, len(raw))
+	}
+	for k, rawVal := range raw {
+		if bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+			return nil, fmt.Errorf("invalid --env-json value for %q: null is not allowed", k)
+		}
+		var v string
+		if err := json.Unmarshal(rawVal, &v); err != nil {
+			return nil, fmt.Errorf("invalid --env-json value for %q: expected string", k)
+		}
+		if err := validateLockRemoteEnvEntry(k, v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+func validateLockRemoteEnvEntry(key, value string) error {
+	if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
+		return errors.New("invalid environment override")
+	}
+	return nil
 }

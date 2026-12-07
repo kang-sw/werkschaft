@@ -41,6 +41,11 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&opts.Cwd, "cwd", "", "relative remote working directory")
 	fs.StringVar(&opts.Remote.SSHProgram, "ssh-program", "", "")
 	fs.StringVar(&opts.Remote.SCPProgram, "scp-program", "", "")
+	fs.StringVar(&opts.Remote.EnvJSON, "env-json", "", "explicit remote environment overlay")
+	fs.StringVar(&opts.Remote.CancelAddress, "cancel-address", "", "")
+	fs.StringVar(&opts.Remote.CancelToken, "cancel-token", "", "")
+	var timeoutSec int
+	fs.IntVar(&timeoutSec, "timeout-sec", 0, "payload execution timeout in seconds")
 	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
 	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory to sync (repeatable)")
 	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
@@ -68,17 +73,44 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return lockError(stderr, 2, errors.New("unexpected positional controller arguments"))
 	}
 	opts.Payload = argv[split+1:]
+	var secondsSet, durationSet bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "timeout":
+			durationSet = true
+		case "timeout-sec":
+			secondsSet = true
+		}
+	})
+	if secondsSet && durationSet {
+		return lockError(stderr, 2, errors.New("use only one of --timeout and --timeout-sec"))
+	}
+	if secondsSet {
+		if err := wslock.ValidateTimeoutSec(int64(timeoutSec)); err != nil {
+			return lockError(stderr, 2, err)
+		}
+		opts.Timeout = time.Duration(timeoutSec) * time.Second
+	}
+	opts.Remote.TimeoutSet = secondsSet || durationSet
 	if opts.Remote.Profile == "" {
 		remoteFlag := false
 		fs.Visit(func(f *flag.Flag) {
 			switch f.Name {
-			case "profile", "project", "worktree", "cwd", "ssh-program", "scp-program", "shell", "sync", "fetch":
+			case "profile", "project", "worktree", "cwd", "ssh-program", "scp-program", "shell", "sync", "fetch", "env-json", "cancel-address", "cancel-token":
 				remoteFlag = true
 			}
 		})
 		if remoteFlag {
 			return lockError(stderr, 2, errors.New("remote options require a nonempty --profile"))
 		}
+	}
+	if opts.Remote.CancelAddress != "" || opts.Remote.CancelToken != "" {
+		cancel, complete, err := startLockRemoteCancel(opts.Remote.CancelAddress, opts.Remote.CancelToken)
+		if err != nil {
+			return lockError(stderr, 2, err)
+		}
+		defer complete()
+		opts.Remote.Cancel = cancel
 	}
 	stops := make(chan os.Signal, 1)
 	signal.Notify(stops, lockStopSignals()...)

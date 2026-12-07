@@ -1,9 +1,11 @@
 package execjob
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,8 +19,9 @@ import (
 type LockSpec struct {
 	Lane, Profile, ETA, Notice   string
 	Sync, Fetch                  []string
+	Env                          map[string]string
 	Project, Worktree, RemoteCwd string
-	Shell                        bool
+	Shell, TimeoutSet            bool
 	TimeoutSec                   int
 }
 
@@ -55,6 +58,17 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 		return "", errors.New("exec.locked: a legacy launch cannot request a lock")
 	}
 	spec := *req.Lock
+	if req.ReadOnly {
+		if len(spec.Sync) > 0 {
+			return "", refuse("remote sync_dirs is not permitted in read-only mode")
+		}
+		if len(spec.Fetch) > 0 {
+			return "", refuse("remote fetch_paths is not permitted in read-only mode")
+		}
+		if spec.Profile != "" {
+			return "", CheckRemoteReadOnly(&HostedLaunch{Env: req.Env, Lock: &spec}, Reach{})
+		}
+	}
 	if err := wslock.ValidateTimeoutSec(int64(spec.TimeoutSec)); err != nil {
 		return "", err
 	}
@@ -115,7 +129,7 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 		return payload
 	}
 	argv := []string{h.opts.LockBinary, "lock", "--domain", row.LockDomain, "--lane", row.LockLane}
-	if row.LockTimeoutSec > 0 {
+	if row.LockTimeoutSec > 0 && row.LockProfile == "" {
 		argv = append(argv, "--timeout", fmt.Sprintf("%ds", row.LockTimeoutSec))
 	}
 	if row.LockETA != "" {
@@ -123,6 +137,14 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 	}
 	if row.LockProfile != "" && spec != nil {
 		argv = append(argv, "--profile", row.LockProfile, "--project", spec.Project, "--worktree", spec.Worktree, "--cwd", spec.RemoteCwd)
+		if spec.TimeoutSet {
+			argv = append(argv, "--timeout-sec", strconv.Itoa(row.LockTimeoutSec))
+		}
+		if len(spec.Env) > 0 {
+			if raw, err := json.Marshal(spec.Env); err == nil {
+				argv = append(argv, "--env-json", string(raw))
+			}
+		}
 		for _, path := range spec.Sync {
 			argv = append(argv, "--sync", path)
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 // lockedLaunchSpec validates the additive tool's envelope. Payload preparation
 // still follows callHostedExec's ordinary argv/shell and read-only paths.
 func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
+	_, timeoutSet := args["timeout_sec"]
 	timeoutSec, err := exactIntegerArgument(args, "timeout_sec", 0)
 	if err != nil {
 		return nil, err
@@ -96,7 +98,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 			return nil, fmt.Errorf("exec.locked: invalid eta: %w", err)
 		}
 	}
-	return &execjob.LockSpec{Lane: lane, ETA: eta, TimeoutSec: timeoutSec, Profile: profile, Sync: paths["sync_dirs"], Fetch: paths["fetch_paths"]}, nil
+	return &execjob.LockSpec{Lane: lane, ETA: eta, TimeoutSec: timeoutSec, TimeoutSet: timeoutSet, Profile: profile, Sync: paths["sync_dirs"], Fetch: paths["fetch_paths"]}, nil
 }
 
 // formatHostedLock adds nothing for unlocked jobs, preserving their replies.
@@ -143,6 +145,11 @@ func (s *Server) remoteLockedLaunch(owner, name, root, cwdArg string, args map[s
 		return execjob.HostedLaunch{}, err
 	}
 	spec.Project = project.RepoBasename
+	if len(overlay) > 0 {
+		spec.Env = maps.Clone(overlay)
+	} else {
+		spec.Env = nil
+	}
 	req := execjob.HostedLaunch{Owner: owner, Tool: name, Root: root, Cwd: cwd, Environ: execjob.OverlayEnv(s.environ(), overlay), Env: overlay, Lock: spec}
 	if exe, ok := args["exe"].(string); ok {
 		req.Argv = append([]string{exe}, stringList(args["args"])...)
