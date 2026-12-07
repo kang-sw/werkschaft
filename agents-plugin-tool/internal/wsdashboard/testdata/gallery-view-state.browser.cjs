@@ -80,9 +80,18 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     await swap(f,'livesession'); await ready(f); await show(f,'preview');
     assert.deepEqual(await f.evaluate(()=>{const c=WsCards.list('preview').find(c=>c.id==='pv');return {top:c.body.scrollTop,zoom:c._previewZoom,raw:c._previewZoomRaw};}),expected.preview);
     await show(f,'explorer');
-    await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===234);
+    try { await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===234); }
+    catch(e) {
+      console.log('inline-restore-failure',JSON.stringify(await f.evaluate(()=>{const c=WsCards.list('explorer')[0];return {pending:c._inlineView,state:c.inlinePreview.viewState(),docked:WsCards.isDocked(c.el),memo:top.WsShell.memo('ws.gallery.view',64,0).table('livesession').get('c:xp'),previews:WsCards.list('preview').map(c=>c.data)};})));
+      throw e;
+    }
     assert.deepEqual(await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.viewState()),expected.inline);
     await show(f,'topic');
+    try { await f.waitForFunction(()=>document.querySelector('section.topic[data-topic="deep"] > .gal-pbody').scrollTop===222); }
+    catch(e) {
+      console.log('topic-restore-failure',JSON.stringify(await f.evaluate(()=>{const b=document.querySelector('section.topic[data-topic="deep"] > .gal-pbody');return {memo:top.WsShell.memo('ws.gallery.view',64,0).table('livesession').get('p:t:deep'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,section:b.parentNode.outerHTML.slice(0,800)};})));
+      throw e;
+    }
     assert.equal(await f.locator('section.topic[data-topic="deep"] > .gal-pbody').evaluate(b=>b.scrollTop),expected.topic);
     assert.equal(await f.evaluate(()=>WsCards.getMockupZoom('mockup-sentinel')),1.37);
     console.log('PASS (a) warm swap restores preview/inline file, scroll, zoom/raw, docked scroll and mockup zoom');

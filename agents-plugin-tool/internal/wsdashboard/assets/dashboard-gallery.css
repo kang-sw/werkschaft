@@ -148,6 +148,7 @@
 /* The board's visible-only rendering never skips a docked body: the
    gallery keeps its pages rendered and off the view by transform alone. */
 .gal-pane > section.topic > .gal-pbody { content-visibility: visible !important; }
+.gal-pane > .bcard > .bc-in > .bc-body { content-visibility: visible !important; }
 .gal-pane > .bcard > .bc-in { flex: 1 1 auto; min-height: 0; }
 .gal-pane > .bcard > .bc-in > .bc-hd { flex: none; }
 .gal-pane > .bcard:not([data-max]) > .bc-in > .bc-body { flex: 1 1 auto; height: auto !important; }

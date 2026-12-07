@@ -64,7 +64,7 @@ test('preview scroll waits for a live body, consumes once, and an explicit line 
   assert.equal(card._previewScroll,null);
 });
 
-test('own skipped contents and inactive pages carry prior offsets forward', () => {
+test('own skipped contents and disconnected bodies carry prior offsets forward', () => {
   const c=runtime(), table=c.viewTable(false);
   const body={isConnected:true,clientWidth:100,clientHeight:100,scrollTop:0,scrollLeft:0,
     checkVisibility:()=>true,firstElementChild:{checkVisibility:()=>false}};
@@ -75,33 +75,23 @@ test('own skipped contents and inactive pages carry prior offsets forward', () =
   assert.equal(c.viewLive(body),false);
   body.firstElementChild.checkVisibility=()=>true;
   assert.equal(c.viewLive(body),true);
-  body.closest=()=>({hasAttribute:()=>false}); assert.equal(c.viewLive(body),false);
-  delete body.closest; body.isConnected=false; assert.equal(c.viewLive(body),false);
+  body.isConnected=false; assert.equal(c.viewLive(body),false);
 });
 
-test('pending scroll reveals only the selected page and restores exact inline style', () => {
-  const c=runtime(); let value='',priority='',reveals=0,active=false,connected=true;
-  const body={clientWidth:100,clientHeight:100,scrollTop:0,scrollLeft:0,
-    get isConnected(){return connected;},closest:()=>({hasAttribute:()=>active}),checkVisibility:()=>true,
-    firstElementChild:{checkVisibility:()=>value==='visible'},
-    style:{getPropertyValue:()=>value,getPropertyPriority:()=>priority,
-      setProperty:(k,v,p)=>{value=v;priority=p;reveals++;},removeProperty:()=>{value='';priority='';}}};
-  assert.equal(c.viewApplyScroll(body,{scrollTop:321}),false); assert.equal(reveals,0);
-  active=true; assert.equal(c.viewApplyScroll(body,{scrollTop:321}),true);
-  assert.equal(body.scrollTop,321); assert.equal(value,''); assert.equal(priority,''); assert.equal(reveals,1);
-  value='auto';priority='important'; assert.equal(c.viewApplyScroll(body,{scrollTop:42}),true);
-  assert.equal(value,'auto'); assert.equal(priority,'important');
-  connected=false; assert.equal(c.viewApplyScroll(body,{scrollTop:9}),false); assert.equal(body.scrollTop,42);
+test('inline restore waits until the explorer stands in its docked pane', () => {
+  const c=runtime(); let docked=false,opens=0;
+  c.window={WsCards:{isDocked:()=>docked}};
+  const card={el:{},inlinePreview:{viewState:()=>undefined,preview:(path,state)=>{opens++;assert.equal(path,'read.html');assert.equal(state.scrollTop,234);}}};
+  c.restoreExplorerView(card,{inlinePreview:{path:'read.html',scrollTop:234,zoom:1.25}});
+  c.restoreInlineView(card); assert.equal(opens,0);assert.equal(c.explorerViewState(card),null);
+  docked=true;c.restoreInlineView(card);c.restoreInlineView(card);assert.equal(opens,1);assert.equal(card._inlineView,null);
 });
 
-test('page navigation captures only outgoing leaves through owner lookups', () => {
-  const c=runtime(),el={},body={clientWidth:100,clientHeight:100,scrollTop:222,scrollLeft:0};
-  const card={id:'read',el,kind:'preview',k:{viewState:()=>({scrollTop:321,zoom:1.25})}};
-  c.galCursor={scope:'session'};c.gal={pages:[{root:{}}]};c.G={leaves:()=>['c:read','t:deep']};
-  c.paneEls={'c:read':{firstElementChild:el}};c.topics.deep={el:{'gal-pbody':body}};
-  c.window={WsPreview:{holdView:(card,state)=>{card.pending=state;}}};
-  c.viewRestoreCard(card);c.viewLeavePage(0);
-  assert.equal(c.viewRead(c.viewTable(false),'c:read').scrollTop,321);
-  assert.equal(card.pending.scrollTop,321); assert.equal(c.viewRead(c.viewTable(false),'p:t:deep').scrollTop,222);
-  assert.equal(c.viewScrollPending.get(body).scrollTop,222);
+test('docked body replay waits for stub hydration and retries on the existing wrap hook', () => {
+  const c=runtime();let stub=true;
+  const body={clientWidth:100,clientHeight:100,isConnected:true,scrollTop:0,scrollLeft:0,parentNode:{hasAttribute:key=>stub && key==='data-wb-stub'}};
+  c.viewWrite(c.viewTable(false),'p:t:deep',{scrollTop:222});
+  c.viewRestoreBody(body,'t:deep'); assert.equal(body.scrollTop,0);assert.equal(c.viewScrollPending.has(body),true);
+  stub=false;c.viewRestoreBody(body,'t:deep');assert.equal(body.scrollTop,222);assert.equal(c.viewScrollPending.has(body),false);
+  body.scrollTop=42;c.viewRestoreBody(body,'t:deep');assert.equal(body.scrollTop,42);
 });

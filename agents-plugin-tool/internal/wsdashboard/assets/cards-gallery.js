@@ -511,7 +511,6 @@
     pos = Math.max(min, Math.min(max, pos));
     var cur = curPos();
     if (pos === cur) return false;
-    viewLeavePage(cur);
     var nextGi = G.globalAt(gal, pos, gc);
     var nextGlobal = nextGi >= 0 ? globalPanels[nextGi].id : null;
     var nextSys = G.sysAt(gal, pos, gc);

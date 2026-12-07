@@ -572,7 +572,7 @@
       e.preventDefault(); e.stopPropagation(); surface.close();
     });
     return {
-      viewState: surface.viewState, resumeView: surface.resumeView, holdView: surface.holdView,
+      viewState: surface.viewState, resumeView: surface.resumeView,
       preview: function (path, o) {
         if (destroyed) return;
         if (!docked() || o.keep) {
