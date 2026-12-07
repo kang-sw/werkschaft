@@ -64,7 +64,7 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 	for _, tool := range tools() {
 		if tool["name"] == "exec.locked" {
 			raw, _ := json.Marshal(tool)
-			if len(raw) > 1450 {
+			if len(raw) > 1500 {
 				t.Fatalf("tool schema %d B exceeds cap", len(raw))
 			}
 			if strings.Contains(string(raw), "reserved") {

@@ -142,9 +142,9 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run cmd XOR exe in a lock lane; expiry exits 124 with lock_outcome: "timeout".
+     * Heavy/contending only: builds/tests, installs, packaging, remote offload; never fast/lightweight (git status/diff)—use exec.shell/exec.run.
      * @tier 0
-     * @brief Run cmd XOR exe in a lock lane; expiry exits 124 with lock_outcome: "timeout".
+     * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
     function locked(args: {
       /** Your ws session key. */
