@@ -42,6 +42,25 @@ func TestParseResultToleratesCRLFAndPartialLine(t *testing.T) {
 	}
 }
 
+// Windows PowerShell 5.1 under -EncodedCommand writes `#< CLIXML` blocks with
+// CP949 (non-UTF-8) bytes to stderr; the byte-oriented scan must still find
+// the ASCII trailer after them.
+func TestParseResultToleratesCLIXMLAndNonUTF8Stderr(t *testing.T) {
+	cp949 := []byte{0xc7, 0xd1, 0xb1, 0xdb, 0xff, 0xfe, 0x80}
+	var tail []byte
+	tail = append(tail, "#< CLIXML\r\n<Objs Version=\"1.1.0.1\"><S S=\"Error\">"...)
+	tail = append(tail, cp949...)
+	tail = append(tail, "_x000D__x000A_</S></Objs>"...)
+	tail = append(tail, cp949...)
+	tail = append(tail, FormatResult(testDomain, OutcomeTimeout, TimeoutExitCode, &FetchStatus{State: FetchOK, Fetched: []string{"logs"}})...)
+	tail = append(tail, cp949...)
+	tail = append(tail, "\r\n"...)
+	o, fs, ok := ParseResult(tail, testDomain, TimeoutExitCode)
+	if !ok || o != OutcomeTimeout || fs == nil || fs.State != FetchOK {
+		t.Fatalf("ParseResult = %q %+v %v", o, fs, ok)
+	}
+}
+
 func TestParseResultSkipsMalformedTrailer(t *testing.T) {
 	tail := []byte(FormatResult(testDomain, OutcomePass, 0, nil) + "ws-mcp lock[" + testDomain + "]: outcome=bogus exit=0\n")
 	o, _, ok := ParseResult(tail, testDomain, 0)
