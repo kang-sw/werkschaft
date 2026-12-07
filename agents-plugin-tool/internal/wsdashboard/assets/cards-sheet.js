@@ -219,7 +219,7 @@
             return (t.panel ? entry && entry.getAttribute("data-panel") === t.panel && !x.getAttribute("data-key").endsWith(":history") : x.getAttribute("data-key") === t.key) && topicName(template.closest("section.topic")) === t.panelTopic;
           });
           if (!candidate) return false;
-          window.wbHistory.loadTarget(box, t.panel ? candidate.id : candidate.closest('.wb-entry').id);
+          window.wbHistory.loadTarget(box, t.panel ? candidate.id : (candidate.closest('.wb-entry') || candidate).id);
           n = Array.prototype.find.call(box.querySelectorAll(sel), matches) || null;
           return !!n;
         });
@@ -244,7 +244,7 @@
     t.el = n;
     if (!n) return;
     if (n.hasAttribute("data-max")) return;
-    if (!t.topic) t.confirmId = t.panel ? n.id : n.closest(".wb-entry").id;
+    if (!t.topic) t.confirmId = (t.panel ? n : n.closest(".wb-entry") || n).id;
     syncBoardMaxAttr(n);
     sizeSheet(t);
     if (t.topic) {
