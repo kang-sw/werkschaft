@@ -21,6 +21,7 @@ const lockDrainTimeout = 3 * time.Second
 // lockControllerOptions makes controller inputs explicit. Hosted holders invoke
 // the same native entry point with their domain UUID, cwd, environment and stdio.
 type lockControllerOptions struct {
+	Remote                                   lockRemoteOptions
 	Lane, ETA, Domain, LockRoot, ProfileFile string
 	Executable, Cwd                          string
 	Env                                      []string
@@ -33,6 +34,14 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("lock", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	opts := lockControllerOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr}
+	fs.StringVar(&opts.Remote.Profile, "profile", "", "global remote SSH profile")
+	fs.StringVar(&opts.Remote.Project, "project", "", "remote project name")
+	fs.StringVar(&opts.Remote.Worktree, "worktree", "", "source worktree (default current directory)")
+	fs.StringVar(&opts.Cwd, "cwd", "", "relative remote working directory")
+	fs.StringVar(&opts.Remote.SSHProgram, "ssh-program", "", "")
+	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
+	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory to sync (repeatable)")
+	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
 	fs.StringVar(&opts.Lane, "lane", "default", "lock lane")
 	fs.StringVar(&opts.ETA, "eta", "", "estimated duration (display only)")
 	fs.StringVar(&opts.Domain, "domain", "", "containment domain UUID")
@@ -56,6 +65,18 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return lockError(stderr, 2, errors.New("unexpected positional controller arguments"))
 	}
 	opts.Payload = argv[split+1:]
+	if opts.Remote.Profile == "" {
+		remoteFlag := false
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "profile", "project", "worktree", "cwd", "ssh-program", "shell", "sync", "fetch":
+				remoteFlag = true
+			}
+		})
+		if remoteFlag {
+			return lockError(stderr, 2, errors.New("remote options require a nonempty --profile"))
+		}
+	}
 	stops := make(chan os.Signal, 1)
 	signal.Notify(stops, lockStopSignals()...)
 	defer signal.Stop(stops)
@@ -106,6 +127,9 @@ func lockStopCode(ctx context.Context) int {
 // releases a lease until Fence and Release's independent Empty proof succeed.
 // stops may be nil when the caller uses ctx cancellation instead of OS signals.
 func runLockController(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal) int {
+	if opts.Remote.Profile != "" {
+		return runLockRemoteController(parent, opts, stops)
+	}
 	return runLockControllerCore(parent, opts, stops, lockControllerHooks{})
 }
 

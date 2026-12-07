@@ -2,47 +2,82 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
 type lockWakes struct {
-	body    wsdashboard.LockWakeBody
-	queue   chan wsdashboard.LockWakeBody
-	done    chan struct{}
-	cancel  context.CancelFunc
-	waiting sync.Once
+	local         []wsdashboard.LockWakeBody
+	mu            sync.Mutex
+	body          wsdashboard.LockWakeBody
+	latest        *wsdashboard.LockWakeBody
+	changed       chan struct{}
+	done          chan struct{}
+	cancel        context.CancelFunc
+	closed, final bool
+	waiting       sync.Once
 }
 
 func newLockWakes(opts lockControllerOptions, notice string) *lockWakes {
-	ctx, cancel := context.WithCancel(context.Background())
-	w := &lockWakes{
-		body:  wsdashboard.LockWakeBody{Domain: opts.Domain, Lane: opts.Lane, ETA: opts.ETA, Notice: notice},
-		queue: make(chan wsdashboard.LockWakeBody, 4), done: make(chan struct{}), cancel: cancel,
-	}
-	go func() {
-		defer close(w.done)
-		// Discover once per attempt, outside all lock-protocol callbacks. No daemon
-		// launch, health check, environment override, or endpoint writes are needed.
+	// Discover once outside callbacks. Older or absent daemons are harmless.
+	return newLockWakesSender(opts, notice, func(ctx context.Context) func(context.Context, wsdashboard.LockWakeBody) {
 		dir, err := wsdashboard.Dir("")
 		if err != nil {
-			return
+			return nil
 		}
 		ep, err := wsdashboard.ReadEndpoint(dir)
 		if err != nil {
-			return
+			return nil
 		}
 		transport := &http.Transport{Proxy: nil}
-		defer transport.CloseIdleConnections()
+		// Lifetime is the wake context, including the bounded final flush.
+		go func() { <-ctx.Done(); transport.CloseIdleConnections() }()
 		client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		for body := range w.queue {
-			wakeCtx, done := context.WithTimeout(ctx, 250*time.Millisecond)
-			_ = wsdashboard.SendLockWake(wakeCtx, client, ep, body)
-			done()
+		return func(ctx context.Context, body wsdashboard.LockWakeBody) {
+			_ = wsdashboard.SendLockWake(ctx, client, ep, body)
+		}
+	})
+}
+
+func newLockWakesSender(opts lockControllerOptions, notice string, factory func(context.Context) func(context.Context, wsdashboard.LockWakeBody)) *lockWakes {
+	ctx, cancel := context.WithCancel(context.Background())
+	w := &lockWakes{body: wsdashboard.LockWakeBody{Domain: opts.Domain, Lane: opts.Lane, ETA: opts.ETA, Profile: opts.Remote.Profile, Notice: notice},
+		changed: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel}
+	go func() {
+		defer close(w.done)
+		send := factory(ctx)
+		if send == nil {
+			return
+		}
+		for {
+			select {
+			case <-w.changed:
+			case <-ctx.Done():
+				return
+			}
+			w.mu.Lock()
+			body, closed := w.latest, w.closed
+			bodies := w.local
+			w.local = nil
+			w.latest = nil
+			w.mu.Unlock()
+			if body != nil {
+				bodies = append(bodies, *body)
+			}
+			for _, body := range bodies {
+				bounded, done := context.WithTimeout(ctx, 250*time.Millisecond)
+				send(bounded, body)
+				done()
+			}
+			if closed {
+				return
+			}
 		}
 	}()
 	return w
@@ -51,23 +86,85 @@ func newLockWakes(opts lockControllerOptions, notice string) *lockWakes {
 func (w *lockWakes) event(e wslock.Event) {
 	if e.Kind == "Published:waiting" {
 		w.waiting.Do(func() {
+			w.mu.Lock()
 			w.body.PID = e.Identity.PID
+			w.mu.Unlock()
 			w.send("waiting")
 		})
 	}
 }
-func (w *lockWakes) send(event string) {
+
+func (w *lockWakes) publishLocked(event string) {
+	if w.closed || w.final {
+		return
+	}
 	body := w.body
 	body.Event = event
-	// At most three messages: first publication, acquisition, and final state.
-	// The callback never waits for network I/O or queue space.
+	if w.body.Profile == "" {
+		// Phase 1 has at most three lifecycle messages and preserves each one.
+		if len(w.local) < 4 {
+			w.local = append(w.local, body)
+		}
+	} else {
+		w.latest = &body
+	}
+	w.final = event == "released" || event == "canceled"
 	select {
-	case w.queue <- body:
+	case w.changed <- struct{}{}:
 	default:
 	}
 }
+
+func (w *lockWakes) send(event string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.publishLocked(event)
+}
+
+func (w *lockWakes) notice(text string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.body.Notice = text
+}
+
+// Remote lanes and holder remain raw worker JSON; the controller never
+// interprets target-host identities or rewrites the snapshot's shape.
+func (w *lockWakes) remote(event string, m wslockremote.Control) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	// Keep the latest snapshot when later transitions omit it.
+	var last struct {
+		Profile  string          `json:"profile"`
+		State    string          `json:"state"`
+		Position int             `json:"position"`
+		Holder   json.RawMessage `json:"holder"`
+		Lanes    json.RawMessage `json:"lanes"`
+		Code     any             `json:"code"`
+	}
+	_ = json.Unmarshal(w.body.Remote, &last)
+	last.Profile, last.State, last.Position, last.Code = w.body.Profile, m.State, m.Position, m.Code
+	if m.Holder != nil {
+		last.Holder = m.Holder
+	}
+	if m.Lanes != nil {
+		last.Lanes = m.Lanes
+	}
+	raw, err := json.Marshal(last)
+	if err != nil {
+		return
+	}
+	w.body.Remote = raw
+	w.publishLocked(event)
+}
+
 func (w *lockWakes) close() {
-	close(w.queue)
+	w.mu.Lock()
+	w.closed = true
+	select {
+	case w.changed <- struct{}{}:
+	default:
+	}
+	w.mu.Unlock()
 	timer := time.NewTimer(800 * time.Millisecond)
 	defer timer.Stop()
 	defer w.cancel()
