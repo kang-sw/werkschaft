@@ -238,6 +238,7 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
     conversations: conversations.map((c) => ({
       conv_id: c.conv_id, conv_kind: c.conv_kind, room_title: c.room_title,
       members: c.members.map((m) => ({ host_id: m.host_id, session_reply_id: m.session_reply_id, muted: m.muted })),
+      ...(c.auto_flush_preference === undefined ? {} : { auto_flush_preference: c.auto_flush_preference }),
       ...(c.hop_unlimited === undefined ? {} : { hop_unlimited: c.hop_unlimited }),
       ...(c.forwarding_stopped === undefined ? {} : { forwarding_stopped: c.forwarding_stopped }),
       hop_count: c.hop_count, hop_budget: c.hop_budget, hop_paused: c.hop_paused, muted: c.muted, auto_flush: c.auto_flush,

@@ -1,4 +1,4 @@
-import { forwardDeliveries, forwardDeliveryId, messageEnvelope, retryForwardDeliveries, sanitizeAttribution } from "./forwarding.ts";
+import { forwardDeliveries, forwardDeliveryId, messageEnvelope, retryForwardDeliveries, sanitizeAttribution, setUnlimitedForwarding, setAutoFlushPreference } from "./forwarding.ts";
 export { sanitizeAttribution } from "./forwarding.ts";
 import { validHostColor } from "./host-colors.ts";
 import type { HostColors } from "./host-colors.ts";
@@ -663,13 +663,21 @@ export class RemoteChatBroker {
     });
   }
 
+  private holdPendingReplay(room: ConversationRecord): void {
+    const wave = this.waves.get(room.conv_id);
+    if (!wave || room.auto_flush) return;
+    const pending = new Set(room.pending_flush_event_ids);
+    wave.eventIds = wave.eventIds.filter(id => !pending.has(id));
+    this.clearWaveTimers(wave);
+    if (!wave.eventIds.length) this.waves.delete(room.conv_id);
+  }
+
   setUnlimitedHops(convId: string, enabled: boolean): Promise<void> {
     return this.enqueue(async () => {
       const room = this.room(convId);
       if (room.conv_kind !== "group") return;
-      room.hop_unlimited = enabled;
-      if (enabled) { room.auto_flush = true; room.hop_paused = false; }
-      else room.hop_paused = room.hop_count >= room.hop_budget;
+      setUnlimitedForwarding(room, enabled);
+      this.holdPendingReplay(room);
       await this.saveRoom(room);
       if (enabled) await this.releasePending(room, true);
       await this.scheduleWave(room);
@@ -724,9 +732,11 @@ export class RemoteChatBroker {
   setAutoFlush(convId: string, enabled: boolean): Promise<void> {
     return this.enqueue(async () => {
       const room = this.room(convId);
-      room.auto_flush = room.hop_unlimited || enabled;
+      setAutoFlushPreference(room, enabled);
+      this.holdPendingReplay(room);
       await this.saveRoom(room);
       if (room.auto_flush) await this.releasePending(room, true);
+      await this.scheduleWave(room);
     });
   }
 

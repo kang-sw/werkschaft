@@ -241,6 +241,7 @@ export interface ConversationRecord {
   hop_paused: boolean;
   muted: boolean;
   auto_flush: boolean;
+  auto_flush_preference?: boolean;
   pending_flush_event_ids: string[];
   created_at: string;
   updated_at: string;

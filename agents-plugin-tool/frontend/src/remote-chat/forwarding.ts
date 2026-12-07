@@ -2,6 +2,23 @@ import type { HostAdapter } from "./adapters.ts";
 import type { RemoteChatStore } from "./storage.ts";
 import type { ChatMessage, ConversationRecord, MemberRef, MessageEnvelope } from "./types.ts";
 
+/** Keep the finite-room preference separate from Unlimited HOP's forced value. */
+export function setUnlimitedForwarding(room: ConversationRecord, enabled: boolean): void {
+  if (enabled && !room.hop_unlimited) room.auto_flush_preference = room.auto_flush;
+  if (!enabled && room.hop_unlimited) {
+    // Older unlimited rooms have no saved preference: return to manual confirmation.
+    room.auto_flush = room.auto_flush_preference ?? false;
+    delete room.auto_flush_preference;
+  }
+  room.hop_unlimited = enabled;
+  if (enabled) { room.auto_flush = true; room.hop_paused = false; }
+  else room.hop_paused = room.hop_count >= room.hop_budget;
+}
+export function setAutoFlushPreference(room: ConversationRecord, enabled: boolean): void {
+  if (room.hop_unlimited) room.auto_flush_preference = enabled;
+  room.auto_flush = !!room.hop_unlimited || enabled;
+}
+
 export interface ForwardDelivery {
   id: string;
   conv_id: string;
