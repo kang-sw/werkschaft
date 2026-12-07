@@ -3,6 +3,7 @@ import { mobileCSS } from "./ui-styles-mobile.ts";
 import { approverCSS } from "./ui-styles-approver.ts";
 import { meshCSS } from "./ui-styles-mesh.ts";
 import { roomsCSS } from "./ui-styles-rooms.ts";
+import { attachmentsCSS } from "./ui-styles-attachments.ts";
 
 export const css = `
 .rc-forward-controls {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -437,7 +438,7 @@ export const css = `
 .rc-activity-badges.is-compact .rc-activity-badge .rc-icon {width:10px;height:10px}
 .rc-activity-badge.is-subagents {background:color-mix(in srgb,var(--wb-accent) 13%,transparent);color:var(--wb-accent)}
 .rc-activity-badge.is-bgtasks {background:color-mix(in srgb,var(--wb-fg) 9%,transparent);color:var(--wb-muted-fg)}
-` + serveCSS + mobileCSS + approverCSS + meshCSS + roomsCSS;
+` + serveCSS + mobileCSS + approverCSS + meshCSS + roomsCSS + attachmentsCSS;
 
 export function injectRemoteChatStyles(doc: Document): void {
   if (doc.getElementById("ws-remote-chat-styles")) return;
