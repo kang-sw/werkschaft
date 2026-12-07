@@ -51,8 +51,25 @@
 // including hold. A stale reply cannot commit a newer switch. Hidden laptop or
 // 1500ms from the first pending switch commits automatically. Studio logs the
 // same helper and pending flag without adding a laptop mesh.
-// spawns require id and seq and dedupe by that pair; until a spawn renderer is
-// available they produce diagnostics only.
+// spawns require id and seq and dedupe by that pair (at most 16 per state).
+//
+// Spawns and clip:mark
+//   clip:mark { clip, mark, timeSec } fires when playback passes a Clip V2
+//   ["mark", name] cue. update scripts get it in their event batch; legacy
+//   onEvent scripts get one call per mark. This starter returns null for it.
+//   Older hosts never send it, so treat it as optional.
+//   A spawn is a host-rendered 2D accent:
+//     { id, kind: "sticker"|"particle", assetId, anchor?, offset?, scale?,
+//       ttlMs, action?: "spawn"|"despawn" }
+//   assetId is ctx.catalog.stickers (pack stickers) for a sticker, or
+//   ctx.catalog.particles (14 built-in comic-bubble presets) for a particle;
+//   both lists may be absent on older hosts. anchor is a bone or socket name
+//   (palm_r, head#top, head#side, laptop#top, ...) or ["midpoint", a, b];
+//   camera is refused. An omitted anchor takes the preset default. offset is
+//   metres clamped to +-0.5, scale 0.25..4, ttlMs 100..10000 (required for
+//   spawn). Legacy intents take spawn (one entry or up to 4) on the intent or
+//   a step; update scripts use spawns[]. A spawn despawns at its ttlMs or when
+//   the base layer changes. Older hosts ignore the intent field.
 //
 // Editing
 //   Each SCENARIOS entry is one reaction. `on` names its trigger (see
