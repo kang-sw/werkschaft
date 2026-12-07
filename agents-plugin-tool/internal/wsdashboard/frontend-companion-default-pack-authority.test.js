@@ -1,0 +1,353 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const PACK = path.join(__dirname, "assets/companion/default-pack");
+const SOURCE = fs.readFileSync(path.join(PACK, "state-machine.js"), "utf8");
+const BODY = ["holdingPhone", "slackingOnPhone", "asleep", "deepAsleep", "idleStage", "idleBreakFlip"];
+const event = (kind, payload = {}) => ({ kind, payload });
+
+function fixture(phase = "idle") {
+  const sandbox = vm.createContext({});
+  vm.runInContext(SOURCE.replace(/^export function update/m, "function update"), sandbox);
+  const update = vm.runInContext("update", sandbox);
+  const ctx = {
+    brain: { phase }, lead: { phase: "idle" },
+    ui: { clockMs: new Date(2026, 11, 7, 12).getTime() },
+  };
+  let current;
+  const emissions = [];
+  const inspect = expression => JSON.parse(vm.runInContext(`JSON.stringify(${expression})`, sandbox));
+  const run = code => vm.runInContext(code, sandbox);
+  function tick(dt = 0, events = []) {
+    ctx.ui.clockMs += dt;
+    const out = update(dt, events, ctx);
+    if (out) {
+      current = JSON.parse(JSON.stringify(out));
+      emissions.push(current);
+    }
+    return current;
+  }
+  const send = (kind, payload) => tick(0, [event(kind, payload)]);
+  const idle = idleMs => send("ui:idle", { idleMs });
+  function brain(next, replying = false) {
+    ctx.brain.phase = next;
+    return send("brain:phase", { next, replying });
+  }
+  const body = () => Object.fromEntries(BODY.map(key => [key, inspect(`state.${key}`)]));
+  tick();
+  return { tick, send, idle, brain, body, inspect, run, ctx, emissions, current: () => current };
+}
+
+function phaseOptions(f, options) {
+  // Exercise admission with a configured cooldown/priority. Production phase
+  // edges currently have no cooldown and outrank the other event handlers.
+  f.run(`const originalPhase = handleBrainPhase;
+    handleBrainPhase = (...args) => {
+      const candidate = originalPhase(...args);
+      return candidate && Object.assign(candidate, ${JSON.stringify(options)});
+    };`);
+}
+
+test("informational subagent Brain state cannot put down a working phone over three batches", () => {
+  const f = fixture("working");
+  assert.equal(f.current().base.clip, "phone_browse");
+  for (const events of [[event("brain:state", { state: "subagent" })], [], []]) {
+    assert.equal(f.tick(50, events).base.clip, "phone_browse");
+    assert.equal(f.inspect("state.brainPhase"), "working");
+  }
+  assert.equal(f.emissions.length, 1, "no redundant state or pickup/putdown flicker");
+
+  const resync = fixture();
+  resync.ctx.brain.phase = "working";
+  assert.equal(resync.send("brain:state", { state: "subagent" }).base.clip, "phone_hold",
+    "informational events do not suppress the context resync");
+});
+
+test("work_start and working phase in either batch order preserve pickup before the work loop", () => {
+  for (const reverse of [false, true]) {
+    const f = fixture();
+    f.ctx.brain.phase = "working";
+    const events = [event("brain:state", { state: "work_start" }),
+      event("brain:phase", { next: "working", replying: true })];
+    assert.equal(f.tick(0, reverse ? events.reverse() : events).base.clip, "phone_hold");
+    assert.equal(f.inspect("state.holdingPhone"), true);
+    assert.equal(f.tick(1639).base.clip, "phone_hold");
+    assert.equal(f.tick(1).base.clip, "phone_typing");
+  }
+});
+
+test("latest equal-priority candidate wins without committing the losing candidate's recovery", () => {
+  const f = fixture();
+  f.idle(210000);
+  f.tick(0, [event("user:typing_activity", { active: true, surface: "companion-messenger" }),
+    event("user:typing_activity", { active: true, surface: "composer" })]);
+  assert.equal(f.current().base.clip, "wakeup_jolt");
+  assert.equal(f.inspect("state.holdingPhone"), false, "losing messenger pickup cannot commit");
+  assert.equal(f.tick(2150).base.clip, "idle");
+});
+
+test("batch-final laptop landings use latest lead facts after phone/swap acceptance", () => {
+  for (const reverse of [false, true]) {
+    for (const phone of [false, true]) {
+      const f = fixture(phone ? "working" : "idle");
+      f.ctx.brain.phase = "idle";
+      f.ctx.lead.phase = "tool";
+      const events = [phone ? event("brain:phase", { next: "idle" }) : event("session:switch", { changed: true }),
+        event("lead:state_change", { phase: "tool" })];
+      assert.equal(f.tick(0, reverse ? events.reverse() : events).base.clip, phone ? "phone_putdown" : "laptop_swap");
+      assert.equal(f.tick(phone ? 1380 : 1120).base.clip, "laptop_work");
+      assert.equal(f.inspect("state.holdingPhone"), false);
+    }
+  }
+});
+
+test("priority-refused idle stages retain body fields and run after the active reaction finishes", () => {
+  for (const [idleMs, clip, stage] of [[35000, "idle_relaxed", 1], [75000, "coffee_sip", 2],
+    [130000, "phone_hold", 3], [210000, "sleepy", 4], [300000, "sleepy_deep", 5]]) {
+    const f = fixture();
+    f.send("lead:permission_wait");
+    const before = f.body();
+    f.idle(idleMs);
+    assert.deepEqual(f.body(), before, clip);
+    assert.equal(f.current().base.clip, "clap_attention");
+    assert.equal(f.tick(2050).base.clip, clip);
+    assert.equal(f.inspect("state.idleStage"), stage);
+    if (stage === 2) assert.equal(f.inspect("state.idleBreakFlip"), 1);
+  }
+});
+
+test("cooldown-refused idle break keeps its stage and coffee alternation until a later tick", () => {
+  const f = fixture();
+  assert.equal(f.idle(75000).base.clip, "coffee_sip");
+  f.tick(7200);
+  f.send("ui:pointer", { action: "click" });
+  assert.equal(f.idle(75000).base.clip, "phone_glance");
+  f.tick(3040);
+  f.send("ui:pointer", { action: "click" });
+  const before = f.body();
+  f.idle(75000);
+  assert.deepEqual(f.body(), before, "third break is still inside coffee cooldown");
+  assert.equal(f.inspect("state.idleBreakFlip"), 2);
+  assert.equal(f.tick(4760).base.clip, "coffee_sip");
+  assert.equal(f.inspect("state.idleBreakFlip"), 3);
+});
+
+test("rejected recovery/phone candidates preserve posture while activity facts apply immediately", () => {
+  for (const [kind, payload] of [
+    ["lead:state_change", { phase: "thinking" }], ["lead:permission_wait", {}], ["lead:error", {}],
+    ["lead:turn_done", {}], ["lead:tool_activity", { runningSubagents: 1 }],
+    ["messenger:unread", { unreadCount: 1 }], ["rail:other_session", { completions: 1 }],
+    ["user:voice_activity", { active: true }],
+    ["user:typing_activity", { active: true, surface: "companion-messenger" }],
+    ["user:typing_activity", { active: true, surface: "composer" }],
+    ["ui:pointer", { action: "poke" }], ["ui:pointer", { action: "click" }], ["user:message_send", {}],
+  ]) {
+    const f = fixture();
+    f.idle(300000);
+    // A held urgent one-shot makes all candidates lose admission without changing posture.
+    f.run('state.queue = [oneShotStep("clap_attention", 1000), loopStep("sleepy_deep")]; state.activePriority = 99;');
+    const before = f.body();
+    f.send(kind, payload);
+    assert.deepEqual(f.body(), before, kind);
+    assert.equal(f.inspect("state.idleMs"), kind === "rail:other_session" ? 300000 : 0, kind);
+    if (kind === "lead:state_change") assert.equal(f.inspect("state.leadPhase"), "thinking");
+    if (kind === "user:voice_activity") assert.equal(f.inspect("state.voiceActive"), true);
+    if (kind === "user:typing_activity") assert.equal(f.inspect("state.typingActive"), true);
+  }
+});
+
+test("hover is ignored at every idle posture and never postpones progression", () => {
+  for (const idleMs of [35000, 130000, 210000, 300000]) {
+    const f = fixture();
+    f.idle(idleMs);
+    const before = f.body();
+    const count = f.emissions.length;
+    f.send("ui:pointer", { action: "hover" });
+    assert.equal(f.inspect("state.idleMs"), idleMs);
+    assert.deepEqual(f.body(), before);
+    assert.equal(f.emissions.length, count);
+  }
+  const f = fixture();
+  f.idle(34950);
+  assert.equal(f.tick(50, [event("ui:pointer", { action: "hover" })]).base.clip, "idle_relaxed");
+});
+
+test("scroll resets idle only awake and off the slack phone, without waking", () => {
+  const awake = fixture();
+  awake.idle(35000);
+  awake.send("ui:scroll");
+  assert.equal(awake.inspect("state.idleMs"), 0);
+  assert.equal(awake.idle(75000).base.clip, "coffee_sip", "new activity permits a fresh idle routine");
+  for (const idleMs of [130000, 210000, 300000]) {
+    const f = fixture();
+    f.idle(idleMs);
+    const before = f.body();
+    const count = f.emissions.length;
+    f.send("ui:scroll");
+    assert.equal(f.inspect("state.idleMs"), idleMs);
+    assert.deepEqual(f.body(), before);
+    assert.equal(f.emissions.length, count);
+  }
+});
+
+test("poke, click, typing and discrete message send reset idle and wake from slack or sleep", () => {
+  for (const idleMs of [130000, 210000, 300000]) {
+    for (const [kind, payload] of [["ui:pointer", { action: "poke" }], ["ui:pointer", { action: "click" }],
+      ["user:typing_activity", { active: true, surface: "composer" }], ["user:message_send", {}]]) {
+      const f = fixture();
+      f.idle(idleMs);
+      f.send(kind, payload);
+      assert.equal(f.inspect("state.idleMs"), 0, kind);
+      assert.equal(f.inspect("state.asleep"), false, kind);
+      assert.equal(f.inspect("state.deepAsleep"), false, kind);
+      assert.equal(f.inspect("state.slackingOnPhone"), false, kind);
+      assert.equal(f.inspect("state.holdingPhone"), false, kind);
+      assert.equal(f.inspect("state.idleStage"), 0, kind);
+      assert.equal(Object.hasOwn(f.current(), "expression"), false, kind);
+      assert.equal(f.inspect("state.typingActive"), kind === "user:typing_activity", kind);
+    }
+  }
+  const f = fixture();
+  f.send("user:message_send");
+  assert.equal(f.idle(35000).base.clip, "idle_relaxed", "send does not leave an ongoing typing hold");
+});
+
+test("idle candidate built before explicit activity in its batch cannot put the companion to sleep", () => {
+  const f = fixture();
+  f.tick(0, [event("ui:idle", { idleMs: 210000 }), event("ui:pointer", { action: "click" })]);
+  assert.equal(f.inspect("state.asleep"), false);
+  assert.equal(f.inspect("state.idleStage"), 0);
+  assert.equal(f.inspect("state.idleMs"), 0);
+});
+
+test("sleep expression is present exactly while asleep, including same-base dedupe transitions", () => {
+  const f = fixture();
+  assert.equal(Object.hasOwn(f.current(), "expression"), false);
+  assert.equal(f.idle(210000).expression, "idle_doze");
+  const count = f.emissions.length;
+  f.tick();
+  assert.equal(f.emissions.length, count, "unchanged sleep state dedupes");
+  assert.equal(f.idle(300000).expression, "idle_doze");
+  assert.equal(Object.hasOwn(f.send("user:message_send"), "expression"), false);
+
+  // Hold the same layer to isolate expression identity from clip/sequence identity.
+  for (const additive of [false, true]) {
+    const held = fixture();
+    if (additive) held.send("ui:pointer", { action: "poke" });
+    const base = held.current().base.clip;
+    const overlays = held.current().overlays;
+    held.run("state.asleep = true;");
+    const n = held.emissions.length;
+    assert.equal(held.tick().expression, "idle_doze");
+    assert.equal(held.current().base.clip, base);
+    assert.deepEqual(held.current().overlays, overlays);
+    assert.equal(held.emissions.length, n + 1);
+    held.run("state.asleep = false;");
+    assert.equal(Object.hasOwn(held.tick(), "expression"), false);
+    assert.equal(held.emissions.length, n + 2);
+  }
+});
+
+test("each one-shot duration equals its authored clip; dizzy hold is explicitly one loop cycle", () => {
+  const clips = new Map(fs.readdirSync(path.join(PACK, "clips-v2"))
+    .filter(file => file.endsWith(".clip2.json"))
+    .map(file => [file.replace(/\.clip2\.json$/, ""),
+      JSON.parse(fs.readFileSync(path.join(PACK, "clips-v2", file), "utf8"))]));
+  const scope = vm.createContext({});
+  vm.runInContext(SOURCE.replace(/^export function update/m, "function update"), scope);
+  const durations = JSON.parse(vm.runInContext("JSON.stringify(DUR)", scope));
+  assert.equal(durations.phone_hold, 1640);
+  assert.equal(durations.dizzy_hold, 3200);
+  assert.equal(clips.get("dizzy").loop, true);
+  for (const [key, duration] of Object.entries(durations)) {
+    const clip = clips.get(key === "dizzy_hold" ? "dizzy" : key);
+    assert.ok(clip, `authored clip exists for ${key}`);
+    assert.equal(duration, Math.round(clip.dur * 1000), key);
+  }
+});
+
+test("priority-refused Brain transition retries through its own entry conditions until accepted", () => {
+  for (const resync of [false, true]) {
+    for (const phase of ["working", "idle"]) {
+      const f = fixture(phase === "idle" ? "working" : "idle");
+      f.run('state.queue = [oneShotStep("clap_attention", 1000), state.queue[0]]; state.activePriority = 99;');
+      const before = f.body();
+      f.ctx.brain.phase = phase;
+      if (resync) f.tick(); else f.brain(phase);
+      assert.deepEqual(f.body(), before);
+      assert.equal(f.inspect("state.brainPhase"), phase, "world fact applies immediately");
+      assert.equal(f.inspect("state.pendingBrainPhase"), true);
+      f.tick(999);
+      assert.deepEqual(f.body(), before);
+      assert.equal(f.inspect("state.pendingBrainPhase"), true);
+      assert.equal(f.tick(1).base.clip, phase === "working" ? "phone_hold" : "phone_putdown");
+      assert.equal(f.inspect("state.pendingBrainPhase"), false);
+      assert.equal(f.tick(phase === "working" ? 1640 : 1380).base.clip,
+        phase === "working" ? "phone_browse" : "idle");
+    }
+  }
+});
+
+test("cooldown-refused Brain candidate stays pending until its cooldown expires", () => {
+  const f = fixture();
+  phaseOptions(f, { cooldownMs: 1000 });
+  f.run('state.cooldowns.set("brain_phone_working", state.nowMs);');
+  const before = f.body();
+  f.brain("working");
+  assert.deepEqual(f.body(), before);
+  assert.equal(f.inspect("state.pendingBrainPhase"), true);
+  f.tick(999);
+  assert.deepEqual(f.body(), before);
+  assert.equal(f.tick(1).base.clip, "phone_hold");
+  assert.equal(f.inspect("state.pendingBrainPhase"), false);
+});
+
+test("Brain candidate beaten in batch arbitration retries unless the winner settles the phone", () => {
+  for (const brainFirst of [false, true]) {
+    const f = fixture("working");
+    // A non-settling reaction may outrank a phase edge in a configured pack.
+    f.run(`handlePointer = () => ({ id: "strong_reaction", priority: 56, delta: {},
+      steps: [oneShotStep("knock_startle", 1000), laptopSteadyStep()] });`);
+    f.ctx.brain.phase = "idle";
+    const events = [event("brain:phase", { next: "idle" }), event("ui:pointer", { action: "poke" })];
+    f.tick(0, brainFirst ? events : events.reverse());
+    assert.equal(f.inspect("state.holdingPhone"), true);
+    assert.equal(f.inspect("state.pendingBrainPhase"), true);
+    f.tick(999);
+    assert.equal(f.inspect("state.pendingBrainPhase"), true);
+    assert.equal(f.tick(1).base.clip, "phone_putdown");
+    assert.equal(f.inspect("state.pendingBrainPhase"), false);
+  }
+
+  const settled = fixture("working");
+  phaseOptions(settled, { priority: 49 });
+  settled.ctx.brain.phase = "idle";
+  settled.tick(0, [event("brain:phase", { next: "idle" }), event("lead:error")]);
+  assert.equal(settled.inspect("state.holdingPhone"), false);
+  assert.equal(settled.inspect("state.pendingBrainPhase"), false, "accepted recovery settles current phase");
+  assert.equal(settled.tick(1560).base.clip, "idle");
+});
+
+test("retry clears when a new phase needs no transition; idle messenger hold never retries putdown", () => {
+  const f = fixture();
+  f.send("lead:permission_wait");
+  f.run("state.activePriority = 99;");
+  f.brain("working");
+  assert.equal(f.inspect("state.pendingBrainPhase"), true);
+  f.brain("idle");
+  f.tick(2050);
+  assert.equal(f.inspect("state.pendingBrainPhase"), false);
+
+  const messenger = fixture();
+  assert.equal(messenger.send("user:typing_activity", { active: true, surface: "companion-messenger" }).base.clip,
+    "phone_hold");
+  assert.equal(messenger.tick(1640).base.clip, "phone_browse");
+  for (let i = 0; i < 5; i++) {
+    assert.equal(messenger.tick(50).base.clip, "phone_browse");
+    assert.equal(messenger.inspect("state.pendingBrainPhase"), false);
+  }
+  assert.equal(messenger.emissions.some(out => out.base.clip === "phone_putdown"), false);
+});
