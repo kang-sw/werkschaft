@@ -273,11 +273,17 @@ func TestHostedRestoreOfARenamedPlaceLeavesTheCandidateReusable(t *testing.T) {
 // them as they are.
 func TestHostedStoreResolvedPlaceColumnsAreCompatible(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "exec.sqlite")
-	oldColumns := strings.TrimSuffix(hostedStoreColumns, ", real_root, real_cwd")
-	oldPut := strings.NewReplacer(", real_root, real_cwd)", ")", ", ?, ?)", ")", ", real_root = excluded.real_root,\n\treal_cwd = excluded.real_cwd", "").Replace(hostedStorePut)
-	if oldColumns == hostedStoreColumns || strings.Contains(oldPut, "real_") {
-		t.Fatalf("could not derive the version-1 statements:\n%s\n%s", oldColumns, oldPut)
+	// Freeze this reader/writer's historical shape; deriving it from the current
+	// schema would silently pull future additive columns into the old binary.
+	const oldColumns = "id, legacy, owner, gen, tool, root, cwd, argv, command, shell, holder_id, pid, state, exit_code, signal, error, started_at, ended_at, notify, notice, stdin_bytes, written_combined, written_stdout, written_stderr, tail_combined, tail_stdout, tail_stderr"
+	columns := strings.Split(oldColumns, ", ")
+	updates := make([]string, 0, len(columns)-1)
+	for _, column := range columns[1:] {
+		updates = append(updates, column+" = excluded."+column)
 	}
+	oldPut := "INSERT INTO exec_jobs (" + oldColumns + ") VALUES (" +
+		strings.TrimSuffix(strings.Repeat("?, ", len(columns)), ", ") +
+		") ON CONFLICT(id) DO UPDATE SET " + strings.Join(updates, ", ")
 	row := hostedStoreRunningRow("exec_old_daemon_row", 1)
 	oldArgs := func(r HostedJobRow, pid int) []any {
 		return []any{r.ID, r.Legacy, r.Owner, int64(r.Gen), r.Tool, r.Root, r.Cwd, `["sleep","60"]`, r.Command, r.Shell, r.HolderID, pid, r.State, nil, nil, r.Error, r.StartedAt, r.EndedAt, r.Notify, r.Notice, r.StdinBytes, int64(0), int64(0), int64(0), nil, nil, nil}

@@ -405,6 +405,12 @@ func (h *Hub) StopAllFenced() (wsholder.StopAllResult, func()) {
 			result.Stopped = append(result.Stopped, id)
 		}
 	}
+	h.mu.Lock()
+	probe := h.domainSurvivors
+	h.mu.Unlock()
+	if probe != nil {
+		result.AddDomainSurvivors(probe())
+	}
 	for id, g := range gens {
 		h.mu.Lock()
 		err, c := g.err, g.client

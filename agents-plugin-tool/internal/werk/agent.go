@@ -188,10 +188,10 @@ var parallelMCP = map[string]bool{
 
 // execLaunchTools are the ws tools that start or feed a process. A read-only
 // lead is not offered them and a call to one is refused (fail-closed no-exec);
-// an immutable read-only worker may call allowlisted read-only exec_shell and
-// exec_run through the daemon's read-only allowlist gate (exec_spawn stays
+// an immutable read-only worker may call allowlisted read-only exec_shell,
+// exec_run and exec_locked payloads through the daemon's read-only allowlist gate (exec_spawn stays
 // blocked).
-var execLaunchTools = []string{"exec.shell", "exec.run", "exec.spawn", "exec.write"}
+var execLaunchTools = []string{"exec.locked", "exec.shell", "exec.run", "exec.spawn", "exec.write"}
 
 // execLaunchRefusal answers a read-only lead's call to an exec launch tool
 // (or a read-only worker's call to exec_spawn).

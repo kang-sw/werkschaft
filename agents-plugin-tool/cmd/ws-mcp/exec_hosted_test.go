@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // allowSessions is a HostedSessions that runs every call at once.
@@ -166,6 +168,32 @@ func TestHostedExecLinkAcksCoreExecExitWhenStoreUnavailable(t *testing.T) {
 	}
 	if err := hook(coreExec, wsholder.Exit{Reason: "stop"}); err != nil {
 		t.Fatalf("Core exec exit still fails with the store unavailable: %v", err)
+	}
+}
+
+// An unusable machine lock root (Windows: an unresolvable LocalAppData known
+// folder) costs only the lock projection; plain hosted exec stays available.
+func TestHostedExecOpensWithoutLockProjection(t *testing.T) {
+	old := newHostedLockProjection
+	newHostedLockProjection = func() (*wslockview.Projector, error) {
+		return nil, errors.New("fixture lock root unavailable")
+	}
+	t.Cleanup(func() { newHostedLockProjection = old })
+	state := t.TempDir()
+	link := &hostedExecLink{}
+	holders := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName)})
+	t.Cleanup(holders.Close)
+	var log lockedBuffer
+	h := openHostedExecWithHolders(state, holders, nil, link, &log, nil)
+	if h == nil {
+		t.Fatalf("hosted exec unavailable after a lock-root failure: %s", log.String())
+	}
+	t.Cleanup(func() { _ = h.Close() })
+	if link.unavailable.Load() || link.LockProjection() != nil || h.Locks() != nil {
+		t.Fatalf("unavailable=%v projection=%v locks=%v", link.unavailable.Load(), link.LockProjection(), h.Locks())
+	}
+	if !strings.Contains(log.String(), "fixture lock root unavailable") {
+		t.Fatalf("lock projection failure not logged: %s", log.String())
 	}
 }
 

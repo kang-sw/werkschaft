@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
 // The daemon's hosted exec jobs: their metadata store and exit copies live
@@ -28,6 +30,7 @@ const (
 // leaves its exit copy for Start to read.
 type hostedExecLink struct {
 	hosted atomic.Pointer[execjob.Hosted]
+	locks  atomic.Pointer[wslockview.Projector]
 	// unavailable is set once the hosted exec jobs failed to open: no store
 	// will ever take a Core exec exit, so onExit acknowledges it instead of
 	// failing forever (which would leave the child unacknowledged and keep a
@@ -74,6 +77,10 @@ func openHostedExec(dir string, holders *wsholder.Manager, runner *wsagent.Runne
 	return openHostedExecWithHolders(dir, execjob.HolderManager{Manager: holders}, runner, link, logw, onRunning)
 }
 
+// newHostedLockProjection opens the machine lock root's projection; tests
+// replace it to prove a lock-root failure leaves hosted exec available.
+var newHostedLockProjection = func() (*wslockview.Projector, error) { return wslockview.New("") }
+
 func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner *wsagent.Runner, link *hostedExecLink, logw io.Writer, onRunning func()) *execjob.Hosted {
 	store, err := execjob.OpenHostedStore(filepath.Join(dir, hostedExecStoreName))
 	if err != nil {
@@ -81,19 +88,43 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		fmt.Fprintf(logw, "dashboard: hosted exec unavailable: %v\n", err)
 		return nil
 	}
+	// The native controller is the holder's child; projection has no lease.
+	// A lock setup failure costs only exec.locked (no binary) or its display
+	// (no projection); plain hosted exec must stay available.
+	binary, err := os.Executable()
+	if err != nil {
+		binary = ""
+		fmt.Fprintf(logw, "dashboard: exec.locked unavailable: %v\n", err)
+	}
+	var locks execjob.LockProjector
+	projector, err := newHostedLockProjection()
+	if err != nil {
+		projector = nil
+		fmt.Fprintf(logw, "dashboard: exec lock projection unavailable: %v\n", err)
+	} else {
+		locks = projector // never a typed-nil interface
+	}
 	hosted, err := execjob.NewHosted(execjob.HostedOptions{
-		Holders:   holders,
-		Store:     store,
-		Sessions:  execSessions{r: runner},
-		ExitDir:   filepath.Join(dir, hostedExecExitsName),
-		Log:       logw,
-		OnRunning: onRunning,
+		LockBinary: binary,
+		Locks:      locks,
+		Holders:    holders,
+		Store:      store,
+		Sessions:   execSessions{r: runner},
+		ExitDir:    filepath.Join(dir, hostedExecExitsName),
+		Log:        logw,
+		OnRunning:  onRunning,
 	})
 	if err != nil {
+		if projector != nil {
+			_ = projector.Close()
+		}
 		_ = store.Close()
 		link.unavailable.Store(true)
 		fmt.Fprintf(logw, "dashboard: hosted exec unavailable: %v\n", err)
 		return nil
+	}
+	if projector != nil {
+		link.locks.Store(projector)
 	}
 	link.hosted.Store(hosted)
 	hosted.Start()
@@ -145,4 +176,10 @@ func (s execSessions) Notify(id string, gen uint64, eventID, text string) (execj
 		return execjob.NoticeDeferred, nil
 	}
 	return execjob.NoticeDropped, nil
+}
+
+// LockProjection exposes the daemon's shared local projection for dashboard
+// routes. It is nil until hosted exec initialization succeeds.
+func (l *hostedExecLink) LockProjection() *wslockview.Projector {
+	return l.locks.Load()
 }

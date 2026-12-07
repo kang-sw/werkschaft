@@ -1,0 +1,370 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wslock"
+)
+
+const lockDrainTimeout = 3 * time.Second
+
+// lockControllerOptions makes controller inputs explicit. Hosted holders invoke
+// the same native entry point with their domain UUID, cwd, environment and stdio.
+type lockControllerOptions struct {
+	Remote                                   lockRemoteOptions
+	Lane, ETA, Domain, LockRoot, ProfileFile string
+	Executable, Cwd                          string
+	Env                                      []string
+	Payload                                  []string
+	Stdin                                    io.Reader
+	Stdout, Stderr                           io.Writer
+}
+
+func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("lock", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	opts := lockControllerOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr}
+	fs.StringVar(&opts.Remote.Profile, "profile", "", "global remote SSH profile")
+	fs.StringVar(&opts.Remote.Project, "project", "", "remote project name")
+	fs.StringVar(&opts.Remote.Worktree, "worktree", "", "source worktree (default current directory)")
+	fs.StringVar(&opts.Cwd, "cwd", "", "relative remote working directory")
+	fs.StringVar(&opts.Remote.SSHProgram, "ssh-program", "", "")
+	fs.StringVar(&opts.Remote.SCPProgram, "scp-program", "", "")
+	fs.BoolVar(&opts.Remote.Shell, "shell", false, "run one shell line on the remote")
+	fs.Var((*lockPathFlags)(&opts.Remote.Sync), "sync", "relative directory to sync (repeatable)")
+	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
+	fs.StringVar(&opts.Lane, "lane", "default", "lock lane")
+	fs.StringVar(&opts.ETA, "eta", "", "estimated duration (display only)")
+	fs.StringVar(&opts.Domain, "domain", "", "containment domain UUID")
+	fs.StringVar(&opts.LockRoot, "lock-root", "", "explicit lock root")
+	fs.StringVar(&opts.ProfileFile, "profile-file", "", "explicit lane profile")
+	// Require the separator so payload flags never become controller options.
+	split := -1
+	for i, arg := range argv {
+		if arg == "--" {
+			split = i
+			break
+		}
+	}
+	if split < 0 {
+		return lockError(stderr, 2, errors.New("usage: lock [options] -- PROGRAM [ARGS...]"))
+	}
+	if err := fs.Parse(argv[:split]); err != nil {
+		return lockError(stderr, 2, err)
+	}
+	if fs.NArg() != 0 {
+		return lockError(stderr, 2, errors.New("unexpected positional controller arguments"))
+	}
+	opts.Payload = argv[split+1:]
+	if opts.Remote.Profile == "" {
+		remoteFlag := false
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "profile", "project", "worktree", "cwd", "ssh-program", "scp-program", "shell", "sync", "fetch":
+				remoteFlag = true
+			}
+		})
+		if remoteFlag {
+			return lockError(stderr, 2, errors.New("remote options require a nonempty --profile"))
+		}
+	}
+	stops := make(chan os.Signal, 1)
+	signal.Notify(stops, lockStopSignals()...)
+	defer signal.Stop(stops)
+	return runLockController(context.Background(), opts, stops)
+}
+
+func lockError(stderr io.Writer, code int, err error) int {
+	// Paths and OS diagnostics may contain newlines; each diagnostic is one line.
+	fmt.Fprintln(stderr, "ws-mcp lock: "+strings.Join(strings.Fields(err.Error()), " "))
+	return code
+}
+
+// Acquire joins cancellation with any drain/withdrawal errors. Only a clean
+// cancellation gets a stop code; a joined cleanup failure remains protocol 3.
+func lockCanceledCleanly(err error) bool {
+	if err == context.Canceled {
+		return true
+	}
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return false
+	}
+	children := joined.Unwrap()
+	if len(children) == 0 {
+		return false
+	}
+	for _, child := range children {
+		if !lockCanceledCleanly(child) {
+			return false
+		}
+	}
+	return true
+}
+
+type lockStopped struct{ signal os.Signal }
+
+func (e lockStopped) Error() string { return "stopped: " + e.signal.String() }
+
+func lockStopCode(ctx context.Context) int {
+	var stopped lockStopped
+	if errors.As(context.Cause(ctx), &stopped) {
+		return lockSignalCode(stopped.signal)
+	}
+	return 1
+}
+
+// runLockController owns one attempt outside its contained supervisor. It never
+// releases a lease until Fence and Release's independent Empty proof succeed.
+// stops may be nil when the caller uses ctx cancellation instead of OS signals.
+func runLockController(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal) int {
+	if opts.Remote.Profile != "" {
+		return runLockRemoteController(parent, opts, stops)
+	}
+	return runLockControllerCore(parent, opts, stops, lockControllerHooks{})
+}
+
+// Hooks bracket the gated critical section. They may wait for protocol work,
+// but must honor ctx; cleanup always remains in the core, even on hook failure.
+type lockControllerHooks struct {
+	Diagnostic io.Writer
+	Notice     func(string)
+	Fail       func(int, error)
+	Event      func(wslock.Event)
+	Waiting    func(context.Context, *wslock.Lock) func()
+	BeforeRun  func(context.Context) error
+	AfterRun   func(context.Context, int) error
+}
+
+func runLockControllerCore(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, hooks lockControllerHooks) int {
+	diagnostic := hooks.Diagnostic
+	if diagnostic == nil {
+		diagnostic = opts.Stderr
+	}
+	fail := func(code int, err error) int {
+		if hooks.Fail != nil {
+			hooks.Fail(code, err)
+		}
+		return lockError(diagnostic, code, err)
+	}
+	if len(opts.Payload) == 0 || opts.Payload[0] == "" {
+		return fail(2, errors.New("missing PROGRAM after --"))
+	}
+	var err error
+	opts.Lane, err = wslock.NormalizeLane(opts.Lane)
+	if err != nil {
+		return fail(2, err)
+	}
+	if opts.ETA != "" {
+		if _, err = time.ParseDuration(opts.ETA); err != nil {
+			return fail(2, fmt.Errorf("invalid eta: %w", err))
+		}
+	}
+	if opts.Domain == "" {
+		opts.Domain = uuid.NewString()
+	}
+	parsed, err := uuid.Parse(opts.Domain)
+	if err != nil || parsed.String() != opts.Domain {
+		return fail(2, errors.New("domain must be a canonical UUID"))
+	}
+	if opts.LockRoot == "" {
+		opts.LockRoot, err = wslock.Root()
+		if err != nil {
+			return fail(2, err)
+		}
+	}
+	laneDir, err := wslock.LaneDir(opts.LockRoot, opts.Lane)
+	if err != nil {
+		return fail(2, err)
+	}
+	if opts.ProfileFile == "" {
+		opts.ProfileFile, err = wslock.ProfilePath()
+		if err != nil {
+			return fail(2, err)
+		}
+	}
+	profile, notice := wslock.LoadProfile(opts.ProfileFile)
+	_, clamp := profile.Effective(opts.Lane)
+	if notice == "" {
+		notice = clamp
+	}
+	if notice != "" {
+		if hooks.Notice != nil {
+			hooks.Notice(notice)
+		}
+		fmt.Fprintln(diagnostic, "ws-mcp lock: notice: "+strings.Join(strings.Fields(notice), " "))
+	}
+	if opts.Executable == "" {
+		opts.Executable, err = os.Executable()
+		if err != nil {
+			return fail(2, err)
+		}
+	}
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	go func() {
+		select {
+		case sig := <-stops:
+			if sig != nil {
+				cancel(lockStopped{sig})
+			}
+		case <-ctx.Done():
+		}
+	}()
+
+	wakes := newLockWakes(opts, notice)
+	defer wakes.close()
+	cmd := exec.Command(opts.Executable, append([]string{"lock-supervisor", "--"}, opts.Payload...)...)
+	cmd.Dir, cmd.Env = opts.Cwd, opts.Env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = opts.Stdin, opts.Stdout, opts.Stderr
+	gate, err := wslock.NewStartGate(cmd)
+	if err != nil {
+		return fail(3, err)
+	}
+	defer gate.Abort()
+	d, err := wslock.StartDomain(cmd, opts.Domain)
+	if err != nil {
+		return fail(3, err)
+	}
+	defer d.Close()
+	// Reap the supervisor concurrently: a killed Unix supervisor may otherwise
+	// remain a zombie while Fence proves the rest of the domain empty.
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	drain := func() error {
+		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
+		defer done()
+		return d.Fence(bounded)
+	}
+	join := func() (error, error) {
+		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
+		defer done()
+		select {
+		case err := <-waited:
+			return err, nil
+		case <-bounded.Done():
+			return nil, fmt.Errorf("supervisor wait: %w", bounded.Err())
+		}
+	}
+	if err = gate.Started(); err != nil {
+		fenceErr := drain()
+		_, waitErr := join()
+		return fail(3, errors.Join(err, fenceErr, waitErr))
+	}
+	l, err := wslock.New(laneDir, wslock.Options{Event: func(e wslock.Event) {
+		wakes.event(e)
+		if hooks.Event != nil {
+			hooks.Event(e)
+		}
+	}})
+	if err != nil {
+		fenceErr := drain()
+		_, waitErr := join()
+		if fenceErr != nil || waitErr != nil {
+			return fail(3, errors.Join(err, fenceErr, waitErr))
+		}
+		return fail(2, err)
+	}
+	defer l.Close()
+	stopWaiting := func() {}
+	if hooks.Waiting != nil {
+		stopWaiting = hooks.Waiting(ctx, l)
+	}
+	lease, err := l.Acquire(ctx, d)
+	stopWaiting()
+	if err != nil {
+		_ = gate.Abort()
+		fenceErr := drain()
+		_, waitErr := join()
+		if fenceErr != nil {
+			return fail(3, errors.Join(err, fenceErr, waitErr))
+		}
+		if errors.Is(err, wslock.ErrDomainNotEmpty) || waitErr != nil {
+			return fail(3, errors.Join(err, waitErr))
+		}
+		if lockCanceledCleanly(err) && ctx.Err() != nil {
+			wakes.send("canceled")
+			return lockStopCode(ctx)
+		}
+		return fail(3, err)
+	}
+	wakes.send("acquired")
+	// A signal racing acquisition must not open the payload gate.
+	var payloadErr error
+	var gateErr error
+	joined := false
+	var hookErr error
+	if ctx.Err() == nil && hooks.BeforeRun != nil {
+		hookErr = hooks.BeforeRun(ctx)
+	}
+	if ctx.Err() == nil && hookErr == nil {
+		if err = gate.Open(); err != nil {
+			gateErr = err
+		} else {
+			select {
+			case payloadErr = <-waited:
+				joined = true
+			case <-ctx.Done():
+			}
+		}
+	}
+	if joined && ctx.Err() == nil && hooks.AfterRun != nil {
+		hookErr = hooks.AfterRun(ctx, lockPayloadCode(payloadErr))
+	}
+	// Fence first, then wait, then release. On any failed proof retain the record
+	// for a later proven-dead GC; ErrDomainNotEmpty must never look like success.
+	if err = drain(); err != nil {
+		return fail(3, err)
+	}
+	if !joined {
+		var waitErr error
+		payloadErr, waitErr = join()
+		if waitErr != nil {
+			return fail(3, waitErr)
+		}
+	}
+	if err = lease.Release(); err != nil {
+		return fail(3, err)
+	}
+	wakes.send("released")
+	if ctx.Err() != nil {
+		return lockStopCode(ctx)
+	}
+	if hookErr != nil {
+		return fail(3, hookErr)
+	}
+	if gateErr != nil {
+		return fail(3, gateErr)
+	}
+	if payloadErr == nil {
+		return 0
+	}
+	var exited *exec.ExitError
+	if errors.As(payloadErr, &exited) {
+		return exited.ExitCode()
+	}
+	return fail(3, payloadErr)
+}
+
+// lockPayloadCode keeps the supervisor's payload status separate from worker
+// protocol success (the latter exits zero after sending an exit control).
+func lockPayloadCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exited *exec.ExitError
+	if errors.As(err, &exited) {
+		return exited.ExitCode()
+	}
+	return -1
+}

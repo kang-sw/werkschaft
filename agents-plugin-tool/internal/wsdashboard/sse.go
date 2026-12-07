@@ -808,6 +808,10 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		if src.key.kind == regionRail && !sendBrainUnread(true) {
 			return
 		}
+		locks := d.newLockStream(localStream && src.key.kind == regionRail)
+		if !locks.send(sink) {
+			return
+		}
 		var ephemeralWake <-chan struct{}
 		var ephemeralSent bool
 		var ephemeralRev uint64
@@ -1021,6 +1025,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-brainUnreadWake:
 				if !sendBrainUnread(false) {
+					return
+				}
+				continue
+			case <-locks.wake():
+				if !locks.send(sink) {
 					return
 				}
 				continue

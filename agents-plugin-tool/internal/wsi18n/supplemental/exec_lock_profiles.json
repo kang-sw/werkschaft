@@ -1,0 +1,46 @@
+{
+  "en": {
+    "js.settings.key.exec.lock_profiles.label": "Remote SSH profiles",
+    "js.settings.key.exec.lock_profiles.description": "Machine-local SSH offload profiles as a JSON object. Global scope only."
+  },
+  "ko": {
+    "js.settings.key.exec.lock_profiles.label": "원격 SSH 프로필",
+    "js.settings.key.exec.lock_profiles.description": "JSON 객체 형식의 기기별 SSH 오프로드 프로필입니다. 전역 범위만 지원합니다."
+  },
+  "ja": {
+    "js.settings.key.exec.lock_profiles.label": "リモート SSH プロファイル",
+    "js.settings.key.exec.lock_profiles.description": "JSON オブジェクト形式の端末固有 SSH オフロード設定。グローバル範囲のみ。"
+  },
+  "zh-Hans": {
+    "js.settings.key.exec.lock_profiles.label": "远程 SSH 配置",
+    "js.settings.key.exec.lock_profiles.description": "以 JSON 对象保存的本机 SSH 远程执行配置。仅限全局范围。"
+  },
+  "zh-Hant": {
+    "js.settings.key.exec.lock_profiles.label": "遠端 SSH 設定",
+    "js.settings.key.exec.lock_profiles.description": "以 JSON 物件儲存的本機 SSH 遠端執行設定。僅限全域範圍。"
+  },
+  "de": {
+    "js.settings.key.exec.lock_profiles.label": "Remote-SSH-Profile",
+    "js.settings.key.exec.lock_profiles.description": "Rechnerspezifische SSH-Ausführungsprofile als JSON-Objekt. Nur globaler Geltungsbereich."
+  },
+  "es": {
+    "js.settings.key.exec.lock_profiles.label": "Perfiles SSH remotos",
+    "js.settings.key.exec.lock_profiles.description": "Perfiles SSH de ejecución remota de esta máquina como objeto JSON. Solo ámbito global."
+  },
+  "fr": {
+    "js.settings.key.exec.lock_profiles.label": "Profils SSH distants",
+    "js.settings.key.exec.lock_profiles.description": "Profils SSH d’exécution distante propres à cette machine, au format objet JSON. Portée globale uniquement."
+  },
+  "it": {
+    "js.settings.key.exec.lock_profiles.label": "Profili SSH remoti",
+    "js.settings.key.exec.lock_profiles.description": "Profili SSH di esecuzione remota locali alla macchina come oggetto JSON. Solo ambito globale."
+  },
+  "pt-BR": {
+    "js.settings.key.exec.lock_profiles.label": "Perfis SSH remotos",
+    "js.settings.key.exec.lock_profiles.description": "Perfis SSH de execução remota desta máquina como objeto JSON. Apenas escopo global."
+  },
+  "ru": {
+    "js.settings.key.exec.lock_profiles.label": "Профили удалённого SSH",
+    "js.settings.key.exec.lock_profiles.description": "Локальные для этого компьютера профили удалённого выполнения SSH в виде объекта JSON. Только глобальная область."
+  }
+}
