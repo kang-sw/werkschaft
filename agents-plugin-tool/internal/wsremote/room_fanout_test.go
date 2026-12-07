@@ -396,7 +396,7 @@ func TestRoomFanoutOriginRowsAndSameHostSiblings(t *testing.T) {
 		if !se.DisplayOnly || se.Role != "agent" || se.OriginHostID != rfHostA || se.SessionReplyID != "alpha" ||
 			se.SenderLabel != "Alpha" || se.Text != "hello room" || se.Hop != 1 || se.ManifestRev != 1 ||
 			se.ForwardingStopped || se.StopReason != "" || len(se.SkippedHosts) != 0 ||
-			se.OriginEventID != ev.OriginEventID || se.EventID != wantSyncID {
+			se.OriginEventID != ev.OriginEventID || se.EventID != wantSyncID+":hop-reset:WzAsIiIsIiJd" {
 			t.Fatalf("%s unexpected room_sync_event: %+v", dev, se)
 		}
 	}

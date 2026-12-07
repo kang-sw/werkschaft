@@ -2,8 +2,11 @@ package wsremote
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"sort"
+	"strconv"
+	"strings"
 )
 
 func (s *Store) SubscribeRoomSync() <-chan struct{} {
@@ -187,6 +190,10 @@ func (s *Store) roomEventSync(st roomState, env RoomSyncEventEnvelope, excludeSl
 	if env.TS == "" {
 		env.TS = stamp(now)
 	}
+	wireID := env.EventID
+	// Legacy clients require exact envelope keys; event_id is opaque. Each
+	// per-slot attachment copy below inherits the causal reset suffix.
+	env.EventID += ":hop-reset:" + roomResetMetadata(st)
 	rows := make([]RoomSyncRow, 0, len(targets))
 	attachmentSlots := map[string]bool{}
 	for _, slot := range s.attachmentOwnerSlots() {
@@ -218,7 +225,7 @@ func (s *Store) roomEventSync(st roomState, env RoomSyncEventEnvelope, excludeSl
 		rows = append(rows, RoomSyncRow{
 			DeviceID:    slot.DeviceID,
 			SlotID:      slot.SlotID,
-			EventID:     env.EventID,
+			EventID:     wireID,
 			ConvID:      env.ConvID,
 			Kind:        "room_sync_event",
 			PayloadJSON: append(json.RawMessage(nil), raw...),
@@ -228,7 +235,7 @@ func (s *Store) roomEventSync(st roomState, env RoomSyncEventEnvelope, excludeSl
 	return rows, nil
 }
 
-func (s *Store) roomManifestSync(m RoomManifest, slots []RoomOwnerSlot, excludeSlot string) ([]RoomSyncRow, error) {
+func (s *Store) roomManifestSync(m RoomManifest, slots []RoomOwnerSlot, excludeSlot string, reset ...roomState) ([]RoomSyncRow, error) {
 	targets := filterRoomSlots(slots, excludeSlot)
 	if len(targets) == 0 {
 		return nil, nil
@@ -238,8 +245,12 @@ func (s *Store) roomManifestSync(m RoomManifest, slots []RoomOwnerSlot, excludeS
 		return nil, err
 	}
 	now := s.opts.Now()
+	st := s.rooms.manifests[m.ConvID]
+	if len(reset) > 0 {
+		st = reset[0]
+	}
 	raw, err := MarshalRoomSyncManifest(RoomSyncManifestEnvelope{
-		EventID:  id,
+		EventID:  id + ":hop-reset:" + roomResetMetadata(st),
 		Manifest: cloneRoomContent(m),
 		TS:       stamp(now),
 	})
@@ -299,4 +310,33 @@ func filterRoomSlots(slots []RoomOwnerSlot, excludeSlot string) []RoomOwnerSlot 
 		out = append(out, slot)
 	}
 	return out
+}
+
+// Reset notifications reuse manifest envelopes without changing their schema.
+// Keep the transport ID stable and place optional causal data only in the
+// payload's opaque event_id, as with roomEventSync.
+func (s *Store) roomResetSync(st roomState) ([]RoomSyncRow, error) {
+	return s.roomManifestSync(st.Manifest, s.roomOwnerSlots(), "", st)
+}
+
+// Ordered reset IDs from clients carry a Lamport generation in the existing
+// opaque control ID. Plain legacy IDs advance the local durable generation.
+func nextRoomResetSeq(current int64, id string) int64 {
+	at := strings.LastIndex(id, ":rs:")
+	if at >= 0 {
+		n, err := strconv.ParseInt(id[at+4:], 10, 64)
+		if err == nil && n > 0 {
+			return n
+		}
+	}
+	return current + 1
+}
+func roomResetMetadata(st roomState) string {
+	raw, _ := json.Marshal([]any{st.ResetSeq, st.ResetEventID, st.PrevResetEventID})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func roomResetNewer(st roomState, id string) bool {
+	n := nextRoomResetSeq(st.ResetSeq, id)
+	return n > st.ResetSeq || (n == st.ResetSeq && id > st.ResetEventID)
 }

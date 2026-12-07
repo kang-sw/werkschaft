@@ -29,11 +29,23 @@ func (d *Daemon) SetLockService(svc LockService) {
 	} else {
 		d.lockService.Store(&svc)
 	}
+	d.wakeLockServiceLocked()
+	d.lockServiceMu.Unlock()
+}
+
+// LockServiceChanged wakes streams waiting on lock service or projection
+// readiness when an installed service publishes its projector.
+func (d *Daemon) LockServiceChanged() {
+	d.lockServiceMu.Lock()
+	d.wakeLockServiceLocked()
+	d.lockServiceMu.Unlock()
+}
+
+func (d *Daemon) wakeLockServiceLocked() {
 	if d.lockServiceCh != nil {
 		close(d.lockServiceCh)
 		d.lockServiceCh = nil
 	}
-	d.lockServiceMu.Unlock()
 }
 
 // LockService returns the injected service for lock drawer routes.
@@ -103,6 +115,17 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.Profile != "" && wslockview.TerminalWake(body.Event) {
+		if recorder, ok := svc.(interface {
+			RecordRemoteCleanup(profile, lane, domain string, remote json.RawMessage) error
+		}); ok {
+			if err := recorder.RecordRemoteCleanup(body.Profile, body.Lane, body.Domain, body.Remote); err != nil {
+				http.Error(w, "remote cleanup proof unavailable", http.StatusServiceUnavailable)
+				return
+			}
+		}
+	}
+
 	err = p.Wake(wslockview.WakeMeta{Details: wslockview.Details{Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths}, Domain: body.Domain, Lane: body.Lane, Event: body.Event, PID: body.PID, ETA: body.ETA, Profile: body.Profile, Notice: body.Notice, Remote: body.Remote})
 	if err != nil {
 		http.Error(w, "lock projection unavailable", http.StatusServiceUnavailable)
@@ -111,5 +134,6 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	if before != p.Revision() {
 		d.ExecJobsChanged()
 	}
+
 	w.WriteHeader(http.StatusNoContent)
 }

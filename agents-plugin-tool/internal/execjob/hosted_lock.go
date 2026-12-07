@@ -177,6 +177,7 @@ func (h *Hosted) syncLockJobs() {
 	}
 	h.lockMu.Lock()
 	defer h.lockMu.Unlock()
+	h.syncRemoteCleanupProofs()
 	next := map[string]LockMeta{}
 	h.mu.Lock()
 	for _, j := range h.jobs {

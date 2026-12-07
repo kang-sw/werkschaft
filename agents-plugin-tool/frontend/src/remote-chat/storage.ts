@@ -11,6 +11,9 @@ function normalizePushPrefs(prefs?: DevicePushPrefs): DevicePushPrefs {
 }
 
 export interface EventPatch {
+  hop_reset_id?: string;
+  hop_reset_seq?: number;
+  hop_reset_prev?: string;
   append_reply?: boolean;
   reset_hops?: boolean;
   room_manifest?: boolean;
@@ -37,6 +40,13 @@ function retainPendingRoomSync(pending: PendingRoomSync[] | undefined, incoming:
 // Reply ingestion merges only its new source ID into the transaction's current
 // room. Cached tab snapshots cannot restore consumed IDs or reset HOP/modes.
 function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): ConversationRecord | undefined {
+  const reset = patch.hop_reset_id;
+  const prior = current ?? patch.conversation;
+  if (reset !== undefined && prior) {
+    current = structuredClone(prior);
+    if (mergeReset(current, reset, patch.hop_reset_seq, patch.hop_reset_prev)) current.hop_paused = false;
+    if (!patch.room_manifest) patch = { ...patch, conversation: current };
+  }
   if (patch.room_manifest && current?.manifest_rev && patch.conversation) {
     if (!manifestNewer(patch.conversation, current)) return current;
   }
@@ -65,15 +75,35 @@ function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): 
     room[field] = [...new Set([...(room[field] ?? []), patch.message.event_id])];
   }
   if (patch.append_reply && patch.message.display_only && room.fanout_mode === "daemon") {
-    const eventTime = Date.parse(patch.message.ts);
-    const lastTime = room.daemon_hop_event_ts ? Date.parse(room.daemon_hop_event_ts) : NaN;
-    if (!Number.isFinite(lastTime) || !Number.isFinite(eventTime) || eventTime >= lastTime) {
-      room.daemon_hop_event_ts = patch.message.ts;
-      if (patch.message.forwarding_stopped && patch.message.stop_reason === "hop_limit") room.hop_paused = true;
-      else if (patch.message.role === "human" || !patch.message.forwarding_stopped) room.hop_paused = false;
+    const message = patch.message;
+    const token = message.hop_reset_id;
+    const origin = message.host_id ?? "";
+    const eventTime = Date.parse(message.ts);
+    const lastTime = Date.parse(room.daemon_hop_origin_ts?.[origin] ?? "");
+    let accept = false;
+    let changedReset = false;
+    if (token !== undefined) {
+      changedReset = mergeReset(room, token, message.hop_reset_seq, message.hop_reset_prev);
+      accept = token === room.daemon_hop_reset_id;
+    } else {
+      // Legacy events can only be ordered within their origin's clock domain.
+      accept = !Number.isFinite(lastTime) || !Number.isFinite(eventTime) || eventTime >= lastTime;
+    }
+    if (accept) {
+      room.daemon_hop_event_ts = message.ts;
+      room.daemon_hop_origin_ts = { ...room.daemon_hop_origin_ts, [origin]: message.ts };
+      if (message.forwarding_stopped && message.stop_reason === "hop_limit") room.hop_paused = true;
+      else if (changedReset || (token === undefined && room.daemon_hop_reset_id === undefined && (message.role === "human" || !message.forwarding_stopped))) room.hop_paused = false;
     }
   }
   if (patch.reset_hops) {
+    if (room.fanout_mode === "daemon" && patch.message) {
+      const old = room.daemon_hop_reset_id;
+      room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), ...(old === undefined || old === patch.message.event_id ? [] : [old])])];
+      room.daemon_hop_reset_id = patch.message.event_id;
+      room.daemon_hop_reset_seq = (room.daemon_hop_reset_seq ?? 0) + 1;
+      room.daemon_hop_reset_parents = old === undefined || old === patch.message.event_id ? [] : [old];
+    }
     room.hop_count = 0;
     room.hop_paused = false;
     if (room.fanout_mode !== "daemon") room.hop_budget = patch.conversation?.hop_budget ?? room.hop_budget;
@@ -482,4 +512,55 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
     if (message.origin_event_id) await store.markSeen(message.origin_event_id);
   }
   for (const id of backup.seen_events) await store.markSeen(id);
+}
+
+// Reset identity establishes equality; predecessor identity establishes causality.
+// The high-water sequence authors future resets. Causal siblings use immutable
+// token control-sequence and token order, never mutable host-local counters.
+function mergeReset(room: ConversationRecord, token: string, seq?: number, prev?: string): boolean {
+  const active = room.daemon_hop_reset_id;
+  const retired = room.daemon_hop_retired_resets ?? [];
+  const parents = room.daemon_hop_reset_parents ?? [];
+  const predecessor = prev === undefined || prev === token ? [] : [prev];
+  if (token === active) {
+    if (seq !== undefined) {
+      room.daemon_hop_reset_seq = Math.max(room.daemon_hop_reset_seq ?? 0, seq);
+    }
+    room.daemon_hop_reset_parents = [...new Set([...parents, ...predecessor])].sort();
+    room.daemon_hop_retired_resets = [...new Set([...retired.filter(id => id !== token), ...predecessor])].sort();
+    return false;
+  }
+  const sibling = prev !== undefined && parents.includes(prev);
+  // Losing siblings can be observed again with higher counters on other hosts.
+  // Their identity stays retired while their counter still advances the watermark.
+  if (sibling && seq !== undefined) room.daemon_hop_reset_seq = Math.max(room.daemon_hop_reset_seq ?? 0, seq);
+  if (retired.includes(token)) return false;
+  const currentSeq = room.daemon_hop_reset_seq;
+  const newer = active === undefined || (prev !== undefined && prev === active)
+    || (sibling ? newerSiblingToken(token, active ?? "") : seq !== undefined
+      ? seq > (currentSeq ?? -1) || (seq === currentSeq && token > (active ?? ""))
+      : currentSeq === undefined);
+  if (!newer) {
+    if (sibling) room.daemon_hop_retired_resets = [...new Set([...retired, token])].sort();
+    return false;
+  }
+  room.daemon_hop_retired_resets = [...new Set([...retired,
+    ...(active === undefined || active === token ? [] : [active]), ...predecessor])].sort();
+  room.daemon_hop_reset_id = token;
+  room.daemon_hop_reset_parents = predecessor;
+  if (seq !== undefined) room.daemon_hop_reset_seq = Math.max(currentSeq ?? 0, seq);
+  return true;
+}
+
+// Match Go's positive base-10 int64 :rs: suffix parsing, including optional sign.
+// The absent/invalid suffix is an unordered token and has immutable key zero.
+function tokenControlSeq(token: string): bigint {
+  const at = token.lastIndexOf(":rs:"), suffix = at < 0 ? "" : token.slice(at + 4);
+  if (!/^[+-]?[0-9]+$/.test(suffix)) return 0n;
+  const n = BigInt(suffix);
+  return n > 0n && n <= 9223372036854775807n ? n : 0n;
+}
+function newerSiblingToken(token: string, active: string): boolean {
+  const incoming = tokenControlSeq(token), current = tokenControlSeq(active);
+  return incoming > current || (incoming === current && token > active);
 }

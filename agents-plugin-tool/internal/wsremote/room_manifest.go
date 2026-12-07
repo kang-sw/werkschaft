@@ -78,6 +78,8 @@ func (s *Store) UpsertRoomManifest(fromSlot string, m RoomManifest) error {
 	if exists {
 		next.HopCount = cur.HopCount
 		next.ResetEventID = cur.ResetEventID
+		next.ResetSeq = cur.ResetSeq
+		next.PrevResetEventID = cur.PrevResetEventID
 		next.CreatedAt = cur.CreatedAt
 		hosts = roomRemoteHosts(s.roomHostID(), cur.Manifest, next.Manifest)
 	} else {
@@ -153,6 +155,8 @@ func (s *Store) AdmitRoomManifest(srcHost string, m RoomManifest) error {
 	if exists {
 		next.HopCount = cur.HopCount
 		next.ResetEventID = cur.ResetEventID
+		next.ResetSeq = cur.ResetSeq
+		next.PrevResetEventID = cur.PrevResetEventID
 		next.CreatedAt = cur.CreatedAt
 	}
 	return s.roomWrite(&next, nil, nil, nil)
@@ -201,12 +205,14 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 		if !exists {
 			return nil
 		}
-		if cur.ResetEventID == c.ControlID {
+		if cur.ResetEventID == c.ControlID || !roomResetNewer(cur, c.ControlID) {
 			return nil
 		}
 		next := cloneRoomState(cur)
 		next.HopCount = 0
+		next.PrevResetEventID = next.ResetEventID
 		next.ResetEventID = c.ControlID
+		next.ResetSeq = nextRoomResetSeq(cur.ResetSeq, c.ControlID)
 		next.UpdatedAt = now
 		hosts := roomRemoteHosts(s.roomHostID(), next.Manifest)
 		meshRows := make([]MeshOutboxRow, 0, len(hosts))
@@ -225,10 +231,15 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 			}
 			meshRows = append(meshRows, row)
 		}
-		if err := s.roomWrite(&next, &ev, meshRows, nil); err != nil {
+		syncRows, err := s.roomResetSync(next)
+		if err != nil {
+			return err
+		}
+		if err := s.roomWrite(&next, &ev, meshRows, syncRows); err != nil {
 			return err
 		}
 		s.roomLoop(c.ConvID).ResetAll()
+		notify = s.rooms.context.Notify
 		return nil
 	}
 	if exists && !RoomManifestNewer(c.Manifest, cur.Manifest) {
@@ -251,6 +262,8 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 	if exists {
 		next.HopCount = cur.HopCount
 		next.ResetEventID = cur.ResetEventID
+		next.ResetSeq = cur.ResetSeq
+		next.PrevResetEventID = cur.PrevResetEventID
 		next.CreatedAt = cur.CreatedAt
 		hosts = roomRemoteHosts(s.roomHostID(), cur.Manifest, next.Manifest)
 	} else {
@@ -343,9 +356,11 @@ func (s *Store) AdmitRoomControl(srcHost string, c RoomControl) error {
 	if roomContainsHost(next.Manifest, srcHost) {
 		switch c.Action {
 		case "reset_hops":
-			if next.ResetEventID != c.ControlID {
+			if next.ResetEventID != c.ControlID && roomResetNewer(next, c.ControlID) {
 				next.HopCount = 0
+				next.PrevResetEventID = next.ResetEventID
 				next.ResetEventID = c.ControlID
+				next.ResetSeq = nextRoomResetSeq(cur.ResetSeq, c.ControlID)
 				next.UpdatedAt = now
 				stateChanged = true
 				resetLoop = true
@@ -355,6 +370,13 @@ func (s *Store) AdmitRoomControl(srcHost string, c RoomControl) error {
 				resetLoop = true
 			}
 		}
+	}
+	if c.Action == "reset_hops" && stateChanged {
+		rows, err := s.roomResetSync(next)
+		if err != nil {
+			return err
+		}
+		syncRows = append(syncRows, rows...)
 	}
 	var stPtr *roomState
 	if stateChanged {
@@ -407,7 +429,9 @@ func (s *Store) RoomHumanMessage(fromSlot string, m MessageEnvelope) error {
 	now := s.opts.Now()
 	next := cloneRoomState(cur)
 	next.HopCount = 0
+	next.PrevResetEventID = next.ResetEventID
 	next.ResetEventID = m.EventID
+	next.ResetSeq = cur.ResetSeq + 1
 	next.UpdatedAt = now
 	host := s.roomHostID()
 	ev := roomEventRow{

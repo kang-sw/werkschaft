@@ -23,6 +23,8 @@ import (
 // copied outside the holder's directory (ExitDir), so it survives an older
 // daemon's cleanup of a holder it does not know. Safe for concurrent use.
 type Hosted struct {
+	remoteCleanupMu sync.Mutex // Serializes cleanup-proof persistence and retry.
+
 	opts        HostedOptions
 	rings       *OutputRings
 	lockMu      sync.Mutex
@@ -120,6 +122,8 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
+	remoteCleanupPending bool // Proof is census-ineligible until a terminal store write succeeds.
+
 	remoteCancelAddress, remoteCancelToken string
 	lastOutputAt                           int64 // Memory-only activity time; restored jobs fall back to their start.
 	// endSeq is the order the jobs ended in this daemon (0 for a restored
@@ -260,6 +264,7 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 	}); ok {
 		registrar.SetDomainSurvivors(h.LockSurvivors)
 	}
+	h.syncRemoteCleanupProofs()
 	return h, nil
 }
 
@@ -762,6 +767,14 @@ func (h *Hosted) retryRetire(holder string, retired func()) {
 // endLocked marks j ended now and opens its waiters; a job that owes a
 // notice owes it from now. h.mu is held.
 func (h *Hosted) endLocked(j *hostedJob) {
+	if j.starting && j.row.LockProfile != "" {
+		j.row.RemoteCleanupState = RemoteCleanupNeverStarted
+	}
+	// Early controller proof and pre-spawn rejection share the terminal commit
+	// gate with late acknowledgements. A failed Put must leave it closed.
+	if j.row.RemoteCleanupProven() {
+		j.remoteCleanupPending = true
+	}
 	h.settleLockOutcomeLocked(j)
 	if j.scriptPath != "" {
 		_ = os.Remove(j.scriptPath)
@@ -820,8 +833,12 @@ func (h *Hosted) snapLocked(j *hostedJob) (HostedJobRow, uint64) {
 func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 	j.saveMu.Lock()
 	var finish *LockFinish
+	publishCleanup := false
 	defer func() {
 		j.saveMu.Unlock()
+		if publishCleanup {
+			h.runningChanged()
+		}
 		if finish != nil && h.opts.LockFinished != nil {
 			h.opts.LockFinished(*finish)
 		}
@@ -836,6 +853,16 @@ func (h *Hosted) save(j *hostedJob, row HostedJobRow, rev uint64) error {
 		return err
 	}
 	j.saveErr = nil
+	if row.RemoteCleanupProven() {
+		h.mu.Lock()
+		// A newer acknowledgement may have changed the proof while Put ran.
+		// Only the state actually committed by this snapshot becomes eligible.
+		if j.remoteCleanupPending && j.row.RemoteCleanupState == row.RemoteCleanupState {
+			j.remoteCleanupPending = false
+			publishCleanup = true
+		}
+		h.mu.Unlock()
+	}
 	if row.Terminal() && !j.endStored {
 		j.endStored = true
 		if row.LockDomain != "" {
