@@ -41,7 +41,7 @@ export function present(win: Window, d: Descriptor, closed: () => void): Present
     doc.addEventListener("wbviewerclose", finish, { once: true });
     return { close() { doc.removeEventListener("wbviewerclose", finish); unlock(); viewer.close(); focus?.focus({ preventScroll: true }); } };
   }
-  let current = d;
+  type DocumentDescriptor = Extract<Descriptor, { srcdoc: string }>;
   const overlay = doc.createElement("div"); overlay.className = "wsv-fullscreen";
   overlay.setAttribute("role", "dialog"); overlay.setAttribute("aria-modal", "true");
   const sheet = doc.createElement("div"); sheet.className = "wsv-fullscreen-sheet";
@@ -50,42 +50,74 @@ export function present(win: Window, d: Descriptor, closed: () => void): Present
   overlay.setAttribute("aria-label", title.textContent);
   const exit = doc.createElement("button"); exit.className = "wsv-fullscreen-close"; exit.textContent = "×"; exit.setAttribute("aria-label", "Close");
   const width = doc.createElement("button"); width.className = "wsv-fullscreen-width"; width.textContent = "↔"; width.setAttribute("aria-label", "Extend to full width");
-  const frame = doc.createElement("iframe"); frame.className = "wsv-fullscreen-frame"; frame.title = title.textContent;
-  frame.setAttribute("sandbox", sandbox);
-  // Snapshot initialization and live rebind focus the fresh opaque canvas.
-  // Delegate that feature at this frame boundary, keeping its sandbox intact.
-  frame.setAttribute("allow", "focus-without-user-activation");
-  // Nonced hosts isolate the document behind a network bootstrap: srcdoc would
-  // inherit the privileged host's CSP and block the source document's scripts.
+  // Each document owns its handshake and descriptor, including on nonced hosts
+  // where a network bootstrap must receive the document before initialization.
   const bootstrap = doc.documentElement.getAttribute("data-ws-overlay-sandbox");
-  let booting = false;
-  const load = (next: typeof d) => {
-    booting = !!bootstrap;
+  type Canvas = { frame: HTMLIFrameElement; descriptor: DocumentDescriptor; booting: boolean; initialized: boolean; timer?: number };
+  let active = true, pending: Canvas | null = null;
+  const theme = () => doc.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+  const postTo = (canvas: Canvas, message: object) =>
+    canvas.frame.contentWindow?.postMessage({ ...message, docKey: canvas.descriptor.docKey }, "*");
+  const init = (canvas: Canvas) => {
+    if (!active || canvas !== live && canvas !== pending || canvas.initialized || canvas.booting) return;
+    canvas.initialized = true;
+    postTo(canvas, { wbDoc: "diagram-init", snapshot: canvas.descriptor.snapshot, theme: theme() });
+  };
+  const create = (descriptor: DocumentDescriptor, staged: boolean): Canvas => {
+    const frame = doc.createElement("iframe"); frame.className = "wsv-fullscreen-frame"; frame.title = title.textContent;
+    frame.setAttribute("sandbox", sandbox);
+    frame.setAttribute("allow", "focus-without-user-activation");
+    if (staged) {
+      frame.setAttribute("data-wsv-staged", "");
+      frame.setAttribute("aria-hidden", "true");
+      frame.setAttribute("tabindex", "-1");
+    }
+    const canvas: Canvas = { frame, descriptor, booting: !!bootstrap, initialized: false };
+    frame.addEventListener("load", () => { if (!bootstrap) init(canvas); });
     if (bootstrap) frame.src = bootstrap;
-    else frame.srcdoc = documentAtBase(next.srcdoc, next.baseURL, win.location.href);
+    else frame.srcdoc = documentAtBase(descriptor.srcdoc, descriptor.baseURL, win.location.href);
+    return canvas;
   };
-  load(d);
-  bar.append(title, width, exit); sheet.append(bar, frame); overlay.append(sheet);
+  let live = create(d, false);
+  const discard = () => {
+    if (!pending) return;
+    win.clearTimeout(pending.timer);
+    pending.frame.remove();
+    pending = null;
+  };
+  const promote = (canvas: Canvas) => {
+    // Identity is the generation guard for timers and queued paint callbacks.
+    if (!active || pending !== canvas) return;
+    win.clearTimeout(canvas.timer);
+    const old = live;
+    live = canvas; pending = null;
+    live.frame.removeAttribute("data-wsv-staged");
+    live.frame.removeAttribute("aria-hidden");
+    live.frame.removeAttribute("tabindex");
+    old.frame.remove();
+    postTo(live, { wbDoc: "theme", theme: theme() });
+  };
+  bar.append(title, width, exit); sheet.append(bar, live.frame); overlay.append(sheet);
   const host = mount(doc), focus = doc.activeElement as HTMLElement | null;
-  const post = (message: object) => frame.contentWindow?.postMessage({ ...message, docKey: current.docKey }, "*");
-  let initialized = false;
-  const init = () => {
-    if (initialized || booting) return;
-    initialized = true;
-    post({ wbDoc: "diagram-init", snapshot: current.snapshot, theme: doc.documentElement.dataset.theme === "light" ? "light" : "dark" });
-  };
+  const post = (message: object) => postTo(live, message);
   const message = (e: MessageEvent) => {
-    if (e.source !== frame.contentWindow || e.origin !== "null") return;
-    if (booting && e.data?.wsOverlayBoot === "ready") {
-      booting = false;
-      frame.contentWindow?.postMessage({ wsOverlayBoot: "document", srcdoc: documentAtBase(current.srcdoc, current.baseURL, win.location.href) }, "*");
+    if (!active || e.origin !== "null") return;
+    const canvas = e.source === live.frame.contentWindow ? live :
+      pending && e.source === pending.frame.contentWindow ? pending : null;
+    if (!canvas) return;
+    if (canvas.booting && e.data?.wsOverlayBoot === "ready") {
+      canvas.booting = false;
+      const next = canvas.descriptor;
+      canvas.frame.contentWindow?.postMessage({ wsOverlayBoot: "document", srcdoc: documentAtBase(next.srcdoc, next.baseURL, win.location.href) }, "*");
       return;
     }
-    if (e.data?.docKey !== current.docKey) return;
-    if (e.data.wbDoc === "diagram-ready") init();
-    if (e.data.wbDoc === "diagram-close") closed();
+    if (e.data?.docKey !== canvas.descriptor.docKey) return;
+    if (e.data.wbDoc === "diagram-ready") init(canvas);
+    if (e.data.wbDoc === "diagram-focused" && canvas === pending) {
+      win.requestAnimationFrame(() => win.requestAnimationFrame(() => promote(canvas)));
+    }
+    if (e.data.wbDoc === "diagram-close") { if (canvas === pending) discard(); else closed(); }
   };
-  frame.addEventListener("load", () => { if (!bootstrap) init(); });
   win.addEventListener("message", message);
   const observer = new MutationObserver(() => post({ wbDoc: "theme", theme: doc.documentElement.dataset.theme || "dark" }));
   observer.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -105,7 +137,7 @@ export function present(win: Window, d: Descriptor, closed: () => void): Present
   overlay.onclick = e => { if (e.target === overlay) closed(); };
   overlay.onkeydown = e => {
     if (e.key !== "Tab") return;
-    const controls = [width, exit, frame].filter(n => !n.hidden), i = controls.indexOf(doc.activeElement as HTMLButtonElement);
+    const controls = [width, exit, live.frame].filter(n => !n.hidden), i = controls.indexOf(doc.activeElement as HTMLButtonElement);
     e.preventDefault(); controls[(i + (e.shiftKey ? controls.length - 1 : 1)) % controls.length]!.focus();
   };
   host.append(overlay);
@@ -113,13 +145,19 @@ export function present(win: Window, d: Descriptor, closed: () => void): Present
   doc.documentElement.classList.add("wsv-fullscreen-open"); exit.focus({ preventScroll: true });
   return {
     close() {
+      active = false; discard();
       win.removeEventListener("message", message); win.removeEventListener("resize", resize);
       observer.disconnect(); overlay.remove(); unlock(); doc.documentElement.classList.remove("wsv-fullscreen-open");
       focus?.focus({ preventScroll: true });
     },
     replace(next) {
       if (next.kind !== "diagram" && next.kind !== "sandbox-doc") return;
-      current = next; initialized = false; load(next);
+      if (!active) return;
+      discard();
+      const canvas = create(next, true);
+      pending = canvas;
+      canvas.timer = win.setTimeout(() => promote(canvas), 1500);
+      sheet.append(canvas.frame);
     },
   };
 }
