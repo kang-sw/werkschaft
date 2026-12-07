@@ -245,6 +245,25 @@ func TestRoomResetSyncNotifiesClientsWithCausalToken(t *testing.T) {
 	}
 }
 
+func TestRoomManifestHydratesCurrentResetGeneration(t *testing.T) {
+	f := newRoomFanoutFixture(t)
+	st := roomState{Manifest: roomTestManifest(), ResetEventID: "R7", ResetSeq: 7}
+	f.s.mu.Lock()
+	f.s.rooms.manifests[st.Manifest.ConvID] = st
+	rows, err := f.s.roomManifestSync(st.Manifest, f.s.roomOwnerSlots(), "")
+	f.s.mu.Unlock()
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows=%v err=%v", rows, err)
+	}
+	var env RoomSyncManifestEnvelope
+	if err := json.Unmarshal(rows[0].PayloadJSON, &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.EventID != rows[0].EventID+":hop-reset:WzcsIlI3Il0" {
+		t.Fatalf("joining client did not learn current generation: %s", env.EventID)
+	}
+}
+
 func TestOrderedRoomResetControlCannotRegress(t *testing.T) {
 	st := roomState{ResetSeq: 2, ResetEventID: "R2:rs:2"}
 	if roomResetNewer(st, "R1:rs:1") || roomResetNewer(st, "R1:rs:2") {

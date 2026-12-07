@@ -212,7 +212,7 @@ func (s *Store) roomEventSync(st roomState, env RoomSyncEventEnvelope, excludeSl
 	return rows, nil
 }
 
-func (s *Store) roomManifestSync(m RoomManifest, slots []RoomOwnerSlot, excludeSlot string) ([]RoomSyncRow, error) {
+func (s *Store) roomManifestSync(m RoomManifest, slots []RoomOwnerSlot, excludeSlot string, reset ...roomState) ([]RoomSyncRow, error) {
 	targets := filterRoomSlots(slots, excludeSlot)
 	if len(targets) == 0 {
 		return nil, nil
@@ -222,8 +222,12 @@ func (s *Store) roomManifestSync(m RoomManifest, slots []RoomOwnerSlot, excludeS
 		return nil, err
 	}
 	now := s.opts.Now()
+	st := s.rooms.manifests[m.ConvID]
+	if len(reset) > 0 {
+		st = reset[0]
+	}
 	raw, err := MarshalRoomSyncManifest(RoomSyncManifestEnvelope{
-		EventID:  id,
+		EventID:  id + ":hop-reset:" + roomResetMetadata(st),
 		Manifest: cloneRoomContent(m),
 		TS:       stamp(now),
 	})
@@ -289,23 +293,7 @@ func filterRoomSlots(slots []RoomOwnerSlot, excludeSlot string) []RoomOwnerSlot 
 // Keep the transport ID stable and place optional causal data only in the
 // payload's opaque event_id, as with roomEventSync.
 func (s *Store) roomResetSync(st roomState) ([]RoomSyncRow, error) {
-	rows, err := s.roomManifestSync(st.Manifest, s.roomOwnerSlots(), "")
-	if err != nil {
-		return nil, err
-	}
-	for i := range rows {
-		var env RoomSyncManifestEnvelope
-		if err := json.Unmarshal(rows[i].PayloadJSON, &env); err != nil {
-			return nil, err
-		}
-		env.EventID += ":hop-reset:" + roomResetMetadata(st)
-		raw, err := MarshalRoomSyncManifest(env)
-		if err != nil {
-			return nil, err
-		}
-		rows[i].PayloadJSON = raw
-	}
-	return rows, nil
+	return s.roomManifestSync(st.Manifest, s.roomOwnerSlots(), "", st)
 }
 
 // Ordered reset IDs from clients carry a Lamport generation in the existing
