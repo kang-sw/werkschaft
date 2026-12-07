@@ -287,6 +287,54 @@ module.exports = async function lifecycle(ctx) {
   await miniFrame();
   console.log('PASS rejected chat send (HTTP 400 + transport + newer-typing + ensure failure) error alerts and draft recovery');
 
+  // Stale initial GET must not destroy new mini frame or Stop state after ensure/send.
+  // First apply empty state via a completed GET so miniState.mini_reply_id is empty,
+  // ensuring submitChatPrompt takes the ensure -> send path while reopened GET is held.
+  await page.evaluate(() => window.WsCommandModal.close());
+  await page.route(ensureStateRoute, route => route.fulfill({
+    status: 200,
+    json: { lead_reply_id: cfg.leadA, mini_reply_id: '', iframe_url: '', active: false, running: false, available_harnesses: ['claude', 'codex'] },
+  }), { times: 1 });
+  await open();
+  await page.locator('.cq-welcome').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.cq-frame-host > iframe').count(), 0, 'empty state unmounts mini frame');
+  await page.evaluate(() => window.WsCommandModal.close());
+
+  let releaseStaleGet, markStaleGetStarted, markStaleGetDone;
+  const staleGetGate = new Promise(resolve => { releaseStaleGet = resolve; });
+  const staleGetStarted = new Promise(resolve => { markStaleGetStarted = resolve; });
+  const staleGetDone = new Promise(resolve => { markStaleGetDone = resolve; });
+  await page.route(ensureStateRoute, async route => {
+    try {
+      markStaleGetStarted();
+      await staleGetGate;
+      await route.fulfill({
+        status: 200,
+        json: { lead_reply_id: cfg.leadA, mini_reply_id: '', iframe_url: '', active: false, running: false, available_harnesses: ['claude', 'codex'] },
+      });
+    } finally {
+      markStaleGetDone();
+    }
+  }, { times: 1 });
+  await open();
+  await staleGetStarted;
+  const ensureReqPromise = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === `/s/${cfg.leadA}/mini-chat/ensure`);
+  await input.fill('Stale GET race prompt');
+  await input.press('Enter');
+  await ensureReqPromise;
+  await page.locator('.cq-frame-host > iframe').waitFor({ state: 'attached' });
+  await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
+  releaseStaleGet();
+  await staleGetDone;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await page.locator('.cq-frame-host > iframe').count(), 1, 'stale initial GET preserves new mini frame');
+  assert.equal(await page.locator('.cq-frame-host').evaluate(el => el.hidden), false, 'stale initial GET keeps frame host visible');
+  assert.equal(await page.locator('.cq .ccomp').getAttribute('data-running'), 'true', 'stale initial GET preserves Stop state');
+  await page.locator('.cq .cc-stop').click();
+  await page.waitForFunction(() => document.querySelector('.cq .ccomp')?.dataset.running !== 'true');
+  assert.equal((await state(cfg.leadA)).running, false);
+  console.log('PASS stale initial GET invalidated across ensure/send');
+
   // Delay only delivery of a real adapter response. Release and join each
   // handler after the newer result renders, so stale writes are observable.
   async function holdSearch(text) {

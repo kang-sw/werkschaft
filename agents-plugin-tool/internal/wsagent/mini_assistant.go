@@ -53,6 +53,7 @@ type miniEntry struct {
 	rec         wsmeta.MiniAssistantRecord
 	saved       wsmeta.MiniAssistantRecord
 	recoveryErr error
+	closing     int
 }
 
 // MiniManager owns type 2 mini metadata in memory, seeded once at startup.
@@ -147,6 +148,9 @@ func (m *MiniManager) validate(e *miniEntry, allowClosedLead bool) (Record, erro
 	lead, err := m.lead(e.rec.LeadReplyID, allowClosedLead)
 	if err != nil {
 		return Record{}, err
+	}
+	if !allowClosedLead && e.closing > 0 {
+		return Record{}, errClosed
 	}
 	if e.recoveryErr != nil {
 		return Record{}, e.recoveryErr
@@ -395,6 +399,32 @@ func (m *MiniManager) CloseForLead(ctx context.Context, leadReplyID string) erro
 	e := m.entry(leadReplyID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return m.closeForLeadLocked(ctx, e, leadReplyID)
+}
+
+// beginOwnerClose closes any owned mini and fences new mini admission until the
+// returned release runs after the owner close finishes or aborts.
+func (m *MiniManager) beginOwnerClose(ctx context.Context, leadReplyID string) (func(), error) {
+	e := m.entry(leadReplyID)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := m.closeForLeadLocked(ctx, e, leadReplyID); err != nil {
+		return nil, err
+	}
+	e.closing++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			e.mu.Lock()
+			if e.closing > 0 {
+				e.closing--
+			}
+			e.mu.Unlock()
+		})
+	}, nil
+}
+
+func (m *MiniManager) closeForLeadLocked(ctx context.Context, e *miniEntry, leadReplyID string) error {
 	if _, err := m.lead(leadReplyID, true); err != nil {
 		return err
 	}
