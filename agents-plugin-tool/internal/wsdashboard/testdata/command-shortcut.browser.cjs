@@ -212,6 +212,7 @@ async function assertExclusionsInDoc(tab, frameOrPage, ctxName) {
 
     await tab.route('**/support/choices', route => route.fulfill({ json: { choices: [] } }));
     await tab.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
+    await tab.route('**/api/alerts/history**', route => route.fulfill({ json: { rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: [] } }));
 
     await tab.goto(`${base}/s/${leadA}`);
     await tab.waitForFunction(() =>
