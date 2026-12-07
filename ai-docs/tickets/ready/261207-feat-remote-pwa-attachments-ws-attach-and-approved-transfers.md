@@ -219,3 +219,68 @@ Wire the Snapshot-Before-Approve state machine for remote agent-to-agent transfe
 3. **Verification:**
    - Go race tests (`go test -race ./internal/wsremote/...`) covering TOCTOU mutation immunity (modifying source file after snapshot does not change delivered bytes), cross-device approve/deny idempotency, expiry cleanup, atomic hold/release, approval requests never sent to slots without the `attachments` feature, immediate structured failure for incapable target hosts or no eligible owner slot, group-room single approval bound to the recipient set captured at request time plus `room_event` / `room_sync_event` attachment carriage and release-time pause/hop re-evaluation, including a gated release ending `delivered` with skipped recipients listed in the sender's notice (when Decision 9 applies), `mailbox.send` pending result carrying `transfer_id` and the final outcome notice, and `GOOS=windows go vet`.
    - Frontend tests (`npm test`, `npm run typecheck`, `npm run build -- --target=site`) covering image/file rendering, SVG non-execution safety, lightbox open/close + Object URL revocation, paste/drop/picker upload, upload disabled for hosts without `attachments`, `device_capabilities` sent on each connect, descriptors surviving reload with expired-blob card state, approval card approve/deny sync, 11/11 locale completeness, LF-only, and `< 40,960 B` per file.
+
+### Result (31fa3de27) - 2026-12-08
+
+- **What landed.**
+  - **Direct mesh approval transfers (03d53ca23).** The `internal/wsremote/transfer_{store,wire,request,release,worker,notices}.go` files add:
+    - the additive `remote_file_transfers` table, with snapshots under `<store dir>/transfers/<id>/`;
+    - strict `transfer_approval_request`, `transfer_approval_decision` and `transfer_approval_status` envelopes, queued through `remote_room_sync_outbox` only to attachment owner slots, with Web Push to offline slots.
+  - **Direct send behaviour.**
+    - A direct `mailbox.send` with `<ws:attach>` to a mesh handle snapshots the files before approval. It returns success at once with `transfer_id` and `transfer_status: "pending_approval"`.
+    - It fails immediately with `attachment_unavailable` when the target host lacks `attachments` or no attachment owner slot exists.
+    - A decision binds only when the hash order and the recipient set match; the first binding decision wins.
+    - After approval, a background worker seals and uploads the snapshot, re-checks the fresh mesh gates, and atomically commits one `attach_mail` together with the `delivered` status and the terminal notice.
+    - Deny, expiry (`ExpireTransfers`) and failure purge the snapshot and notify the sending session (`[ws transfer <id>] <status>: ...`).
+    - On restart, `approved` rows resume and overdue pending rows expire.
+  - **Group rooms (6fbdfb302), per Decisions 8–10.**
+    - The `(2563)` guard is replaced.
+    - With no remote recipient, nothing needs approval. Owner copies carry descriptors only to attachment owner slots, and same-host members get the original tags.
+    - With remote recipients, one room transfer binds the recipient set captured at request time. Release re-runs the pause, hop, loop and capability gates against the current manifest restricted to that set. A gated release still ends `delivered`, with skipped recipients and the stop reason in the status and the sender's notice.
+    - Received `room_event` attachments are staged through the job queue with per-session inbox isolation and `origin_event_id` dedupe.
+    - The owner's own room uploads are echoed to their other devices without re-uploading.
+  - **PWA logic (9169fd618)** in `frontend/src/remote-chat/`:
+    - new modules `attachments-{types,model,relay,transfer,cache,viewer}.ts`, `transfer-approvals.ts` and `adapters-attachments.ts`;
+    - the strict new host envelope types; invalid descriptors are dropped while the text is kept;
+    - `device_capabilities` now sends `["room_sync","attachments"]` on every connect;
+    - descriptors persist on message records through the existing atomic writes (IndexedDB v1, no `putConversation` overwrite), and `reply` and `room_sync_event` descriptors are kept;
+    - the zero-secret backup strips attachments, because the CEK is a secret;
+    - approval records persist in the keyed `vapid` store as `transfer:<host>:<id>`;
+    - uploads are validated at 8 files and 25 MiB, are allowed only when every target host advertises `attachments`, and go once to each distinct relay;
+    - downloads check length and SHA-256 and fail closed; inline display is limited to raster images;
+    - object URLs live in a bounded LRU and are revoked on eviction and teardown.
+  - **PWA UI (e3ee35f2b):**
+    - attachment cards for image, file, expired, rejected and unavailable states, with SVG always shown as a download card;
+    - a lightbox with zoom, download and close, which revokes its URLs;
+    - composer file picker, paste and file drag-and-drop, kept separate from session-rail drags, with draft chips and localized validation;
+    - approval banner and cards (승인 and 거부 in Korean) with PC badges, file metadata, thumbnail, short and full SHA-256, expiry, a deciding state, and resolution synced across devices;
+    - 41 strings in all 11 locales (`ui-strings-attachments.ts`) and `ui-styles-attachments.ts`.
+  - **Review fixes (31fa3de27), lite review with 2 Important findings, both fixed.**
+    - `wsattach.Resolve` containment now uses `os.SameFile` on the target's ancestors instead of Darwin case folding, which had let case-variant siblings through on case-sensitive volumes.
+    - `wsblob.Client.Put` verifies a `409` that follows an ambiguous earlier attempt by GET and byte comparison, so a committed upload whose response was lost no longer fails and purges an approved transfer.
+    - The spine was aligned in ad91dcc2a.
+- **Verification (full output read).**
+  - Integrated runs before the fixes (e3ee35f2b):
+    - `go build ./...`, `GOOS=windows go vet ./...` and `go vet` on the touched packages: PASS.
+    - `go test -race ./internal/wsremote/... ./internal/wsattach/... ./internal/wsblob/... ./internal/wsinbox/... ./internal/wssensitive/... -count=1`: PASS (`wsremote` 77.6 s).
+    - Filtered race tests for `cmd/ws-mcp` and `internal/mcp` (`^Test(Remote|Mailbox|MailRelation|LeadMailbox|CompanionRemote)`): PASS (109.6 s and 42.4 s).
+    - `go test -race ./internal/wsdashboard/ -run 'Remote|Asset'`: PASS.
+    - `go test ./internal/wstestutil/... -short`: PASS.
+    - Frontend `npm run typecheck`: PASS. `npm test`: 2671 tests, 2668 pass, 0 fail, 3 skipped. `npm run build -- --target=site`: PASS, with no generated output tracked.
+    - `deploy/cf-remote-relay` `npm test`: 205/205.
+  - After the fixes (31fa3de27):
+    - From the fix leaf: `go build ./...`, `GOOS=windows go vet ./...`, `go test -race ./internal/wsattach/... ./internal/wsblob/... ./internal/wsremote/... -count=1` and `go test -race ./internal/wsdashboard/ -run Remote`: all PASS.
+    - Lead rerun, all PASS: `go build ./...`, `GOOS=windows go vet ./...`, the filtered `cmd/ws-mcp` and `internal/mcp` race tests (109.3 s and 40.1 s), and `go test -race ./internal/wsattach/... ./internal/wsblob/... -count=1`.
+  - Hygiene: `git diff --check 5e005005f..HEAD` is clean. No `*.mjs`, `site/remote/app.mjs`, `inventory.json` or generated assets are committed. No new `time.Sleep` or `time.After` appears in Go tests. Every authored file is LF-only and under 40,960 B; the only larger file is the pre-existing generated `internal/mcp/tools_generated.go`, which was regenerated and is exempt.
+- **Decisions.**
+  - `transfer_approval_status` has no new `stop_reason` member; the stop reason goes in `reason`, and the sender's notice names it.
+  - Terminal notices use a new additive `remote_transfer_notices` queue rather than a new kind in `remote_mesh_notices`. An older binary that meets an unknown kind there would post a wrong `account_left` notice and delete the row.
+  - Skipped recipients survive restart through the additive `remote_room_transfer_results` table.
+  - An attachment-bearing mesh `room_event` carries a paired `attachment_recipients` list (strictly 8 or 10 members, gated on the `attachments` capability). A receiving host delivers it only to the listed sessions, so a later manifest change never widens the held message to new sessions on a host that was already bound.
+  - Human room attachments keep the PWA's per-host message path. The daemon echoes descriptors only to the owner's other attachment slots, and does not carry them over the mesh.
+  - The raw `SendReply` call, which has no containment roots, refuses `<ws:attach>` toward a room's remote members with `attachment_unavailable`. `SendReplyAttachments` is the supported path.
+  - In the PWA, file cards decrypt only when the download is requested. The composer rejects 0-byte files and allows sending with empty text when files are attached.
+- **Open.**
+  - The case-variant sibling regression is skipped on this machine's case-insensitive temp volume. It runs on any case-sensitive volume.
+  - Drag-and-drop and paste were tested only with fixture events, not on a real device or browser.
+  - The Wrangler R2 setup from the Phase 1 Result is still to be done by the owner.
