@@ -480,21 +480,58 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
       assert.equal(jitter.dClose, 0, `${theme}: 0px unreg-close jitter on #rail-companion-slot`);
       assert.ok(Math.abs(jitter.slotBottom - jitter.barTop) <= 1, `${theme}: companion slot ends flush above bottom bar`);
 
-      // 4b. Machine-global Memo pad open, live SSE update, and deferred DOM update while editing.
+      // 4b. Machine-global Memo pad open, Markdown/TODO task toggle, live SSE update, and deferred DOM update while editing.
       await page.locator('#memo-trigger').click();
       await page.locator('#memo-pad').waitFor({ state: 'visible' });
-      const addedRes = await page.evaluate(async () => {
+      const mdSeed = [
+        `### Memo ${theme}`,
+        '- [ ] browser task',
+        '- [x] already done',
+        '**bold** and `inline code`',
+        '```',
+        '- [ ] fenced not a task',
+        '```'
+      ].join('\n');
+      const addedRes = await page.evaluate(async text => {
         const r = await fetch('/rail/memos', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'add', id: '', text: `seed memo ${Date.now()}` })
+          body: JSON.stringify({ action: 'add', id: '', text })
         });
         return r.ok;
-      });
+      }, mdSeed);
       assert.equal(addedRes, true, `${theme}: add global memo succeeded`);
-      await page.locator('#memo-list .memo-text').first().waitFor({ state: 'visible' });
+      const mdCard = page.locator('#memo-list .memo-note', { hasText: `Memo ${theme}` }).first();
+      await mdCard.waitFor({ state: 'visible' });
+      const taskInput = mdCard.locator('input.memo-task-input[data-task-idx="0"]');
+      await taskInput.waitFor({ state: 'visible' });
+      assert.equal(await taskInput.isChecked(), false, `${theme}: browser task starts unchecked`);
+      await mdCard.locator('strong', { hasText: 'bold' }).waitFor({ state: 'visible' });
+      await mdCard.locator('code.memo-md-code', { hasText: 'inline code' }).waitFor({ state: 'visible' });
+      assert.equal(await mdCard.locator('input.memo-task-input').count(), 2, `${theme}: fenced line does not render a checkbox`);
+      // Capture memo pad before and after toggling the task checkbox for dark/light visual verification.
+      await taskInput.click();
+      await page.waitForFunction((themeName) => {
+        const cards = Array.from(document.querySelectorAll('#memo-list .memo-note'));
+        const card = cards.find(c => c.textContent && c.textContent.includes('Memo ' + themeName));
+        if (!card) return false;
+        const cb = card.querySelector('input.memo-task-input[data-task-idx="0"]');
+        return !!(cb && cb.checked && !cb.disabled);
+      }, theme);
+      assert.equal(await page.locator('#memo-list textarea').count(), 0, `${theme}: clicking task checkbox does not open editor`);
+      const persistedText = await page.evaluate(async themeName => {
+        const r = await fetch('/rail/memos');
+        const data = await r.json();
+        const found = (data.memos || []).find(m => m.text && m.text.includes(`Memo ${themeName}`));
+        return found ? found.text : '';
+      }, theme);
+      assert.ok(persistedText.includes('- [x] browser task'), `${theme}: GET /rail/memos persists - [x] browser task`);
+      if (shots) {
+        fs.mkdirSync(shots, { recursive: true });
+        await page.locator('#memo-pad').screenshot({ path: path.join(shots, `memo-pad-${theme}.png`) });
+      }
       // Enter inline edit on the memo, send a concurrent POST /rail/memos, and ensure typing stays intact until Esc.
-      await page.locator('#memo-list .memo-text').first().click();
+      await mdCard.locator('.memo-text strong').click();
       const editBox = page.locator('#memo-list .wsc-editor, #memo-list textarea:not(.wsc-backing)').first();
       await editBox.waitFor({ state: 'visible' });
       await editBox.fill('unsaved local typing');
