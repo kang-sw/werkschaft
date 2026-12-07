@@ -38,7 +38,16 @@ func TestBoardPanelFullscreenIdentityBrowser(t *testing.T) {
 	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
 		SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
 	})
-	const diagram = "```mermaid\nflowchart LR\n  A[OriginalPinnedDiagram] --> B[End]\n```"
+	const diagram = `<ws:view>
+<v:article title="Pinned diagram article">
+<v:beat num="01" title="Diagram">
+<v:mermaid height="340" title="Pinned flow">
+flowchart LR
+  A[OriginalPinnedDiagram] --> B[End]
+</v:mermaid>
+</v:beat>
+</v:article>
+</ws:view>`
 	st := &wswhiteboard.State{Seq: 4, Topics: []wswhiteboard.TopicDoc{
 		{Name: "identity-panel", Changed: 4, Entries: []wswhiteboard.Entry{
 			{ID: "e1", Seq: 1, Kind: wswhiteboard.EntryPanel, PanelID: "p1", Recap: "Historical diagram", Text: diagram},

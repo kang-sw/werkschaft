@@ -19,6 +19,9 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
       gap.dataset.count = row.dataset.count || '1';
       gap.innerHTML = '<button data-load="up">Load</button><span class="gap-label"></span><span class="gap-sep"></span><span class="gap-range"></span><button data-load="down" hidden>Load</button><template data-history-gap></template>';
       row.before(gap); gap.querySelector('template').content.append(row);
+      // Like the auto-fold/center-anchor fixtures, navigate far enough down
+      // the real board scroll owner for the whole source topic to leave view.
+      t.content.querySelector('section[data-topic="unrelated"]').style.minHeight = '2400px';
       return t.innerHTML;
     }, original);
     await builder.close();
@@ -63,23 +66,29 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
           }
           await page.waitForFunction(() => foldProbe.visible);
           assert.equal(await page.evaluate(() => window.wbHistory.capture(foldProbe.section)[0].loaded.includes(foldProbe.row.dataset.row)), true, 'the guarded row is eligible for refold');
-          await page.evaluate(() => { foldProbe.section.style.position = 'relative'; foldProbe.section.style.top = '100000px'; });
-          await page.waitForFunction(() => foldProbe.exits === 1);
+          await page.evaluate(() => window.WsBoardAnchor.select(document.querySelector('section[data-topic="unrelated"]'), { smooth: false }));
+          await page.locator('#bcol').evaluate(col => { col.scrollTop = col.scrollHeight; });
+          await page.waitForFunction(() => foldProbe.exits === 1).catch(async e => {
+            console.error('scroll exit', await page.evaluate(() => ({ top: document.querySelector('#bcol').scrollTop, height: document.querySelector('#bcol').scrollHeight,
+              source: foldProbe.section.getBoundingClientRect().toJSON(), visible: foldProbe.visible, exits: foldProbe.exits }))); throw e;
+          });
           assert.equal(await page.evaluate(() => foldProbe.row.isConnected && foldProbe.row.parentElement.matches('.history-live') && !foldProbe.history._wbHistoryFoldRetry), true, 'protected exit does not fold or arm a retry');
           if (kind === 'sheet') {
             assert.equal(await panel.getAttribute('data-max'), '');
             await panel.locator('summary > .d-min').evaluate(b => b.click());
           } else {
             await overlay.locator('.wsv-fullscreen-close').click();
-            assert.equal(await page.evaluate(() => window.WsWhiteboardViewer.diagramSource()), null);
+            // Broker close crosses the shell boundary before the source hook.
+            await page.waitForFunction(() => window.WsWhiteboardViewer.diagramSource() === null);
           }
           // Focusout reaches the existing retry callback while the card is out.
           // It must remain live until another visible -> out transition.
           await page.evaluate(() => { document.activeElement.blur(); return new Promise(r => setTimeout(r, 0)); });
           assert.equal(await page.evaluate(() => foldProbe.row.parentElement.matches('.history-live')), true, 'close does not retry the consumed exit');
-          await page.evaluate(() => { foldProbe.section.style.top = ''; });
+          await page.evaluate(() => window.WsBoardAnchor.select(foldProbe.section, { smooth: false }));
           await page.waitForFunction(() => foldProbe.visible);
-          await page.evaluate(() => { foldProbe.section.style.top = '100000px'; });
+          await page.evaluate(() => window.WsBoardAnchor.select(document.querySelector('section[data-topic="unrelated"]'), { smooth: false }));
+          await page.locator('#bcol').evaluate(col => { col.scrollTop = col.scrollHeight; });
           await page.waitForFunction(() => foldProbe.exits >= 2 && !foldProbe.row.isConnected).catch(async e => {
             console.error('later exit', await page.evaluate(() => ({ exits: foldProbe.exits, visible: foldProbe.visible,
               connected: foldProbe.row.isConnected, out: foldProbe.history._wbHistoryOut, retry: foldProbe.history._wbHistoryFoldRetry,
@@ -89,6 +98,7 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
           });
           assert.equal(await page.evaluate(() => [...foldProbe.history.querySelectorAll('template[data-history-gap]')].some(t => t.content.contains(foldProbe.row))), true, 'later exit folds back into the gap');
         } else {
+          await page.locator('#p1 > summary > .d-max').evaluate(b => b.click());
           await page.evaluate(() => {
             window.pinned = window.WsCards.open('panel', { topic: 'identity-panel', panel: 'p2' });
             window.WsCards.move(pinned.el, { pin: true });
@@ -99,7 +109,9 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
           await card.frameLocator('iframe').locator('[data-cam="zoom"]').first().evaluate(b => b.click());
           await overlay.locator(modal).contentFrame().getByText('OriginalPinnedDiagram', { exact: true }).first().waitFor();
           await page.evaluate(() => {
-            window.identityProbe = { source: window.WsWhiteboardViewer.diagramSource(), frame: modalDocument.querySelector('.wsv-fullscreen-frame'), queries: [], replacements: 0 };
+            const sheet = document.querySelector('#p1[data-max]');
+            window.identityProbe = { source: window.WsWhiteboardViewer.diagramSource(), frame: modalDocument.querySelector('.wsv-fullscreen-frame'),
+              sheet, sheetFrame: sheet.querySelector('iframe'), queries: [], replacements: 0 };
             const fetcher = window.wbHistoryFetch;
             window.wbHistoryFetch = function (query) { identityProbe.queries.push(query); return fetcher.apply(this, arguments); };
             new MutationObserver(records => records.forEach(r => [...r.addedNodes].forEach(n => {
@@ -114,7 +126,12 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
           }, initial);
           await publish(unrelated);
           await page.waitForFunction(() => document.querySelector('section[data-topic="unrelated"]')?.dataset.th === '501');
-          assert.deepEqual(await page.evaluate(() => ({ frame: identityProbe.frame === modalDocument.querySelector('.wsv-fullscreen-frame'), source: identityProbe.source === window.WsWhiteboardViewer.diagramSource(), queries: identityProbe.queries, replacements: identityProbe.replacements })), { frame: true, source: true, queries: [], replacements: 0 }, 'unrelated topic leaves the modal and source untouched');
+          assert.deepEqual(await page.evaluate(() => ({ frame: identityProbe.frame === modalDocument.querySelector('.wsv-fullscreen-frame'), source: identityProbe.source === window.WsWhiteboardViewer.diagramSource(),
+            sheet: identityProbe.sheet === document.querySelector('#p1[data-max]'), sheetFrame: identityProbe.sheetFrame === identityProbe.sheet.querySelector('iframe'),
+            queries: identityProbe.queries, replacements: identityProbe.replacements })), { frame: true, source: true, sheet: true, sheetFrame: true, queries: [], replacements: 0 }, 'unrelated topic leaves the maximized sheet, modal and source untouched');
+          // The ordinary viewed-sibling admission policy still applies while
+          // another panel is maximized. End that independent sheet scenario.
+          await page.evaluate(() => identityProbe.sheet.querySelector('summary > .d-min').click());
           const updated = await page.evaluate(html => {
             const t = document.createElement('template'); t.innerHTML = html;
             t.content.querySelector('section[data-topic="identity-panel"]').dataset.th = '502';
@@ -132,16 +149,17 @@ const modal = '.wsv-fullscreen-frame:not([data-wsv-staged])';
           assert.equal(await page.evaluate(() => window.WsWhiteboardViewer.diagramSource() === document.querySelector('.panel-card-doc iframe') && window.WsWhiteboardViewer.diagramSource() !== identityProbe.source && !identityProbe.source.isConnected), true, 'query follows the new pinned card source');
           if (kind === 'pinned-close') await page.evaluate(() => pinned.close());
           else {
-            const missing = await page.evaluate(html => {
-              const t = document.createElement('template'); t.innerHTML = html;
-              const section = t.content.querySelector('section[data-topic="identity-panel"]'); section.dataset.th = '503';
-              section.querySelector('[data-panel="p2"]').closest('.timeline-row').remove();
-              return t.innerHTML;
-            }, updated);
-            await publish(missing);
+            // panelcard.js:287-289 keeps an already-mounted card on a board
+            // miss; hydrateRemote only runs on initial load. Reproduce
+            // showUnavailable's body (panelcard.js:156-168) for this modal.
+            await page.evaluate(() => {
+              const empty = document.createElement('div'); empty.className = 'panel-card-empty';
+              empty.textContent = 'Panel is no longer available'; pinned.body.replaceChildren(empty);
+            });
             await card.locator('.panel-card-empty').waitFor({ state: 'attached' });
           }
           await page.waitForFunction(() => !modalDocument.querySelector('.wsv-fullscreen, .wsv-fullscreen-frame, [data-wsv-staged]') && window.WsWhiteboardViewer.diagramSource() === null);
+          if (kind === 'pinned-empty') await page.evaluate(() => pinned.close());
         }
         assert.deepEqual(errors, []);
         console.log((broker ? 'broker' : 'fallback') + ': ' + kind);

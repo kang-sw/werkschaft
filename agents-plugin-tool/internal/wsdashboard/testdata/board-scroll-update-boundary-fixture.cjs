@@ -61,6 +61,7 @@ function historySource(on) {
   return `function gaps(root) { return Array.from(root.querySelectorAll('.history-gap')); }
     ${['payload', 'refresh', 'shell'].map(n => shipped(WSW, 'stream.js', n)).join('\n')}
   var loadedRows = new WeakSet(), FOLD_RETRY_MS = 250, trackWatch = function (h) { return h; };
+    ${shipped(WSW, 'stream-hold.js', 'foldProtected')}
     ${['arm', 'collapse', 'refold'].map(n => shipped(WSW, 'stream-navigation.js', n)).join('\n')}`;
 }
 
