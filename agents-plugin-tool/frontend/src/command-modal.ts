@@ -100,6 +100,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let activeSessionWin: SessionWindowLike | null = null;
   let miniState: MiniChatState | null = null;
   let miniStateGen = 0;
+  // Selection freshness is independent of bridge-only activity updates.
+  let miniSelectionGen = 0;
   let miniResetEpoch = 0;
   let miniResetSeq = 0;
   let miniBridgeSeq = 0;
@@ -348,11 +350,13 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       return false;
     }
     miniStateGen++;
+    miniSelectionGen++;
     applyMiniState(next);
     return true;
   }
 
   async function refreshMiniStateForLead(leadRid: string): Promise<void> {
+    miniSelectionGen++;
     const gen = ++miniStateGen;
     const epoch = miniResetEpoch;
     if (!leadRid) {
@@ -403,15 +407,23 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     const lead = activeLeadRid;
     const epoch = miniResetEpoch;
     const gen = ++miniStateGen;
+    const selectionGen = ++miniSelectionGen;
     pendingChatOps++;
     syncResetButtonState();
     try {
       const res = await miniClient.setHarness(lead, sel);
       await waitForPendingReset();
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
+      if (selectionGen !== miniSelectionGen) return;
       if (res.ok && res.state) {
         chatError = "";
-        if (!applyStateSnapshot(lead, epoch, gen, res.state)) syncChatStageVisibility();
+        if (!applyStateSnapshot(lead, epoch, gen, res.state)) {
+          // Bridge replay can supersede activity without changing the successful selection.
+          if (miniState) {
+            applyMiniState({ ...miniState, explicit: res.state.explicit, resolved: res.state.resolved });
+          }
+          syncChatStageVisibility();
+        }
         closePicker();
         return;
       }
@@ -583,6 +595,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         return;
       }
 
+      miniSelectionGen++;
       miniResetEpoch++;
       miniStateGen++;
       bridgeHold.discardByEpoch(lead, miniResetEpoch);
@@ -1127,6 +1140,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
     if (changed) {
       miniStateGen++;
+      miniSelectionGen++;
       miniResetEpoch++;
       miniResetSeq++;
       resetPending = false;

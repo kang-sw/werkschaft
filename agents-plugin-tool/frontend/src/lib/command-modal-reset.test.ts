@@ -10,7 +10,7 @@ import {
   jsonResp,
   setupDeferredResetEnv,
   setupModalHarness,
-} from "./command-modal-test-helpers.ts";
+} from "./command-modal-helpers.test.ts";
 
 test("reset button renders localized SVG immediately left of close in footer and CSS matches close footprint", () => {
   const doc = new FakeDocument("lead-a");
