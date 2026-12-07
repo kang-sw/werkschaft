@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -71,6 +73,9 @@ func lockHashOutput(output string) (string, error) {
 		}
 		// certutil prints a digest alone; Unix tools follow it with the filename.
 		h := strings.ToLower(fields[0])
+		if len(fields) > 1 && len(strings.Join(fields, "")) == 64 {
+			h = strings.ToLower(strings.Join(fields, ""))
+		}
 		if len(h) == 64 {
 			if _, err := hex.DecodeString(h); err == nil {
 				return h, nil
@@ -175,7 +180,7 @@ func lockDownload(ctx context.Context, base, asset string) (string, string, erro
 	}
 	dir := filepath.Join(cache, "werkschaft", "ws-mcp", version)
 	dest := filepath.Join(dir, asset+"-"+expected)
-	if b, e := os.ReadFile(dest); e == nil && fmt.Sprintf("%x", sha256.Sum256(b)) == expected {
+	if b, e := lockFetch(ctx, (&url.URL{Scheme: "file", Path: dest}).String(), 256<<20); e == nil && fmt.Sprintf("%x", sha256.Sum256(b)) == expected {
 		return dest, expected, nil
 	}
 	b, err := lockFetch(ctx, base+"/"+asset, 256<<20)
@@ -212,7 +217,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 	run := func(command string) (string, error) {
 		cmd := exec.CommandContext(ctx, ssh, p.SSHArgs(command)...)
 		cmd.Env = opts.Env
-		b, err := cmd.CombinedOutput()
+		b, err := lockBootstrapOutput(cmd)
 		if len(b) > 1<<20 {
 			return "", fmt.Errorf("bootstrap output exceeds limit")
 		}
@@ -254,6 +259,21 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 		hash = "certutil -hashfile " + temp + " SHA256"
 		install = "move /Y " + temp + " " + target + " >nul"
 	}
+	cleanup := "rm -f " + temp
+	if osname == "windows" {
+		cleanup = "del /Q " + temp + " >nul 2>nul"
+	}
+	installed := false
+	defer func() {
+		if installed {
+			return
+		}
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(cleanCtx, ssh, p.SSHArgs(cleanup)...)
+		cmd.Env = opts.Env
+		_, _ = lockBootstrapOutput(cmd)
+	}()
 	notice("creating remote cache directory")
 	if _, err = run(mkdir); err != nil {
 		return err
@@ -276,7 +296,7 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 	}
 	cmd := exec.CommandContext(ctx, scp, append(args, "--", local, host+":"+temp)...)
 	cmd.Env = opts.Env
-	if b, e := cmd.CombinedOutput(); e != nil {
+	if b, e := lockBootstrapOutput(cmd); e != nil {
 		return fmt.Errorf("bootstrap scp: %w: %s", e, strings.Join(strings.Fields(string(b)), " "))
 	}
 	notice("verifying remote SHA-256")
@@ -295,8 +315,39 @@ func bootstrapLockRemote(ctx context.Context, opts *lockControllerOptions, p wsl
 	if _, err = run(install); err != nil {
 		return err
 	}
+	installed = true
 	opts.Remote.Binary = target
 	opts.Remote.Platform = lockPlatformHint{OS: osname, Arch: arch}
 	lockWritePlatform(p, opts.Remote.Platform)
 	return nil
+}
+
+// Bounded subprocess capture retains diagnostics without buffering arbitrary
+// login banners or tool output. CommandContext owns cancellation and Wait reaps
+// the exact child; no name-based process termination is used.
+type lockBootstrapBuffer struct {
+	buffer   bytes.Buffer
+	overflow bool
+}
+
+func (b *lockBootstrapBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	remaining := (1 << 20) - b.buffer.Len()
+	if len(p) > remaining {
+		b.overflow = true
+		p = p[:remaining]
+	}
+	_, _ = b.buffer.Write(p)
+	return n, nil
+}
+func lockBootstrapOutput(cmd *exec.Cmd) ([]byte, error) {
+	var b lockBootstrapBuffer
+	cmd.Stdout = &b
+	cmd.Stderr = &b
+	cmd.WaitDelay = time.Second
+	err := cmd.Run()
+	if b.overflow {
+		err = errors.New("bootstrap output exceeds 1048576 bytes")
+	}
+	return b.buffer.Bytes(), err
 }

@@ -159,7 +159,12 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 			digest := fmt.Sprintf("%x", sha256.Sum256(b))
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/SHA256SUMS" {
-					fmt.Fprintln(w, digest+"  "+lockAsset("linux", "amd64"))
+					fmt.Fprintln(w, digest+"  "+lockAsset(runtime.GOOS, runtime.GOARCH))
+					return
+				}
+				if r.URL.Path != "/"+lockAsset(runtime.GOOS, runtime.GOARCH) {
+					t.Errorf("requested unexpected asset %s", r.URL.Path)
+					http.NotFound(w, r)
 					return
 				}
 				w.Write(b)
@@ -171,11 +176,13 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, OSHint: runtime.GOOS}})
 			opts := f.opts
 			opts.Remote.SCPProgram = f.self
+			controllerPut(t, filepath.Join(f.work, "tree", "input"), "input")
+			opts.Remote.Sync = []string{"tree"}
 			opts.Env = append(opts.Env, "LOCK_BOOTSTRAP_HOME="+home, "LOCK_BOOTSTRAP_RELEASE="+version)
 			if bad {
 				opts.Env = append(opts.Env, "LOCK_BOOTSTRAP_BAD_HASH=1")
 			}
-			// No sync paths: payload output proves the worker was entered after verification.
+			// The normal fixture writes tree/result, so sync its input directory.
 			opts.Payload = []string{f.self, "remote-fixture", "exit", "0"}
 			a := f.start(t, opts, lockRemoteControllerDeps{})
 			if bad {
@@ -185,6 +192,10 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 				}
 				if _, e = os.Stat(filepath.Join(home, ".cache/werkschaft/ws-mcp", version, "ws-mcp")); !os.IsNotExist(e) {
 					t.Fatal("installed unverified binary")
+				}
+				temps, _ := filepath.Glob(filepath.Join(home, ".cache/werkschaft/ws-mcp", version, "*.tmp-*"))
+				if len(temps) != 0 {
+					t.Fatalf("remote temps left: %v", temps)
 				}
 				return
 			}
@@ -202,6 +213,36 @@ func TestLockBootstrapEndToEnd(t *testing.T) {
 			if len(bytes.Fields(after))-len(bytes.Fields(before)) != 1 {
 				t.Fatalf("steady state connections before=%s after=%s", before, after)
 			}
+			p := wslockremote.Profile{Host: "host", RemoteRoot: f.remote, OSHint: runtime.GOOS}
+			lockWritePlatform(p, lockPlatformHint{"windows", "arm64"})
+			a = f.start(t, opts, lockRemoteControllerDeps{})
+			a.wait(t, 0)
+			priority, _ := os.ReadFile(f.counter)
+			if len(bytes.Fields(priority))-len(bytes.Fields(after)) != 1 {
+				t.Fatal("os_hint did not beat cache")
+			}
+			p.OSHint = ""
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
+			lockWritePlatform(p, lockPlatformHint{runtime.GOOS, "wrong"})
+			// Valid OS but wrong architecture is an invalid cache file, hence a miss.
+			lockWritePlatform(p, lockPlatformHint{runtime.GOOS, map[string]string{"arm64": "amd64", "amd64": "arm64"}[runtime.GOARCH]})
+			a = f.start(t, opts, lockRemoteControllerDeps{})
+			a.wait(t, 0)
+			h := lockReadPlatform(p)
+			if h.OS != runtime.GOOS || h.Arch != runtime.GOARCH {
+				t.Fatalf("mismatch not repaired: %+v", h)
+			}
+			repaired, _ := os.ReadFile(f.counter)
+			if len(bytes.Fields(repaired))-len(bytes.Fields(priority)) != 6 {
+				t.Fatalf("expected miss/probe/mkdir/hash/rename/retry; counter=%s", repaired)
+			}
+			a = f.start(t, opts, lockRemoteControllerDeps{})
+			a.wait(t, 0)
+			last, _ := os.ReadFile(f.counter)
+			if len(bytes.Fields(last))-len(bytes.Fields(repaired)) != 1 {
+				t.Fatal("cache did not beat probe")
+			}
+
 		})
 	}
 }

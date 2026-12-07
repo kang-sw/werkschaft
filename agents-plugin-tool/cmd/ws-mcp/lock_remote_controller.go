@@ -45,6 +45,20 @@ func runLockRemoteController(parent context.Context, opts lockControllerOptions,
 }
 
 func runLockRemoteControllerWith(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, deps lockRemoteControllerDeps) int {
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
+	stopSignals := stops
+	go func() {
+		select {
+		case sig, ok := <-stopSignals:
+			if ok {
+				cancel(lockStopped{sig})
+			}
+		case <-ctx.Done():
+		}
+	}()
+	parent = ctx
+	stops = nil
 	profile, _, err := prepareLockRemote(&opts)
 	if err != nil {
 		return lockError(opts.Stderr, 2, err)
@@ -52,7 +66,7 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	if profile.RemoteBinPath == "" {
 		opts.Remote.Platform = lockReadPlatform(profile)
 		if profile.OSHint != "" {
-			opts.Remote.Platform.OS = profile.OSHint
+			opts.Remote.Platform = lockPlatformHint{OS: profile.OSHint}
 		}
 		opts.Remote.Binary = lockCachePath(opts.Remote.Platform.OS)
 	}
@@ -62,7 +76,12 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	if !miss {
 		return code
 	}
+	_ = os.Remove(lockPlatformFile(profile))
+	opts.Remote.Platform = lockPlatformHint{}
 	if err = bootstrapLockRemote(parent, &opts, profile); err != nil {
+		if parent.Err() != nil {
+			return lockStopCode(parent)
+		}
 		return lockError(opts.Stderr, 3, err)
 	}
 	deps.CacheMiss = nil

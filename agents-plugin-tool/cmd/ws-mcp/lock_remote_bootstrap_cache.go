@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -27,7 +29,7 @@ func lockPlatformFile(p wslockremote.Profile) string {
 }
 func lockReadPlatform(p wslockremote.Profile) lockPlatformHint {
 	var h lockPlatformHint
-	b, err := os.ReadFile(lockPlatformFile(p))
+	b, err := lockFetch(context.Background(), (&url.URL{Scheme: "file", Path: lockPlatformFile(p)}).String(), 4096)
 	if err != nil {
 		return h
 	}
