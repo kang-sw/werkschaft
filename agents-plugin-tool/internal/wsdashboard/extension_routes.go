@@ -796,6 +796,8 @@ func (d *Daemon) handleExtensionConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	releaseConfig := d.extSupervisor.LockConfigUpdate(id)
+	defer releaseConfig()
 	if req.Config != nil {
 		if _, err := d.extSupervisor.SetConfig(id, req.Config); err != nil {
 			extensionSupervisorError(w, err)

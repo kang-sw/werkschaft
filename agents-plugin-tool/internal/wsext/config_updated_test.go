@@ -3,8 +3,13 @@ package wsext
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 )
@@ -132,5 +137,150 @@ func TestConfigApplyFeedback(t *testing.T) {
 	}
 	if got := configApplyFeedback(strings.Repeat("界", maxStderrLineBytes), nil); len(got) > maxStderrLineBytes {
 		t.Fatal("feedback exceeded bound")
+	}
+}
+
+func TestSupervisorConfigSaveTransactionsAreOrdered(t *testing.T) {
+	sup, state, creds, dir, _, _ := makeExecHelperSupervisor(t, "config_record", TimingConfig{})
+	ctx := context.Background()
+	spec := execSpec("config-race", dir, RunModeOnDemand)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+	sup.opts.OnRequest = func(_ context.Context, _, method string, _ json.RawMessage) (any, error) {
+		if method != "test/config_gate" {
+			return nil, fmt.Errorf("unexpected %s", method)
+		}
+		close(entered)
+		<-release
+		return map[string]any{}, nil
+	}
+	if _, err := sup.Register(spec, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := sup.Call(ctx, spec.ID, MethodExtPing, map[string]any{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	var workers sync.WaitGroup
+	defer func() { unblock(); workers.Wait() }()
+	workers.Add(1)
+	save := func(value string) {
+		defer workers.Done()
+		unlock := sup.LockConfigUpdate(spec.ID)
+		defer unlock()
+		if _, err := sup.SetConfig(spec.ID, map[string]any{"endpoint": value}); err != nil {
+			done <- err
+			return
+		}
+		if _, err := creds.SetExtensionPluginConfigSecret(spec.ID, "api_token", wscred.NewSecret("secret-"+value)); err != nil {
+			done <- err
+			return
+		}
+		out := sup.NotifyConfigUpdated(ctx, spec.ID, []string{"endpoint"}, []string{"api_token"})
+		if out.Action != "applied" {
+			done <- fmt.Errorf("apply %s: %+v", value, out)
+			return
+		}
+		done <- nil
+	}
+	go save("a")
+	wstestutil.WaitSignal(t, "first save entered adapter", entered)
+	// A is blocked inside the adapter. Its transaction must still own the gate,
+	// including the secrets already persisted before the notification was sent.
+	sup.mu.Lock()
+	gate := sup.configUpdateGates[spec.ID]
+	sup.mu.Unlock()
+	if gate.TryLock() {
+		gate.Unlock()
+		unblock()
+		t.Fatal("save released its gate while RPC was outstanding")
+	}
+	attempted := make(chan struct{})
+	workers.Add(1)
+	go func() { close(attempted); save("b") }()
+	wstestutil.WaitSignal(t, "second save submitted", attempted)
+	unblock()
+	for i := 0; i < 2; i++ {
+		timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+		select {
+		case err := <-done:
+			timer.Stop()
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-timer.C:
+			t.Fatal("save transaction did not finish")
+		}
+	}
+	var applied ConfigUpdatedParams
+	if err := sup.Call(ctx, spec.ID, "test/config_applied", map[string]any{}, &applied); err != nil {
+		t.Fatal(err)
+	}
+	persisted, _, err := state.Get(spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := creds.ExtensionPluginConfigSecrets(spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(applied.Config, persisted.Config) || applied.ConfigSecrets["api_token"] != secrets["api_token"].Reveal() || applied.Config["endpoint"] != "b" {
+		t.Fatalf("adapter did not finish with the final saved configuration")
+	}
+}
+
+func TestSupervisorConfigFallbackDoesNotReplaceConcurrentLifecycle(t *testing.T) {
+	for _, operation := range []string{"restart", "upgrade", "disable"} {
+		t.Run(operation, func(t *testing.T) {
+			sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "", TimingConfig{})
+			ctx := context.Background()
+			spec := execSpec("fallback-race", dir, RunModeOnDemand)
+			if _, err := sup.Register(spec, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := sup.Call(ctx, spec.ID, MethodExtPing, map[string]any{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			defer unblock()
+			sup.beforeConfigFallback = func() { close(entered); <-release }
+			done := make(chan ConfigApplyOutcome, 1)
+			var worker sync.WaitGroup
+			worker.Add(1)
+			defer func() { unblock(); worker.Wait() }()
+			go func() { defer worker.Done(); done <- sup.NotifyConfigUpdated(ctx, spec.ID, nil, nil) }()
+			wstestutil.WaitSignal(t, "method-not-found reply reached fallback boundary", entered)
+			var err error
+			switch operation {
+			case "restart":
+				_, err = sup.Restart(ctx, spec.ID)
+			case "upgrade":
+				spec.RunMode = RunModeBackground
+				_, err = sup.OnUpgrade(ctx, spec)
+			case "disable":
+				_, err = sup.SetEnabled(ctx, spec.ID, false)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			replacement, _ := sup.Snapshot(spec.ID)
+			unblock()
+			timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+			defer timer.Stop()
+			var out ConfigApplyOutcome
+			select {
+			case out = <-done:
+			case <-timer.C:
+				t.Fatal("fallback did not finish")
+			}
+			after, _ := sup.Snapshot(spec.ID)
+			if out.Action != "not_running" || out.Restarted || after.PID != replacement.PID || after.Enabled != replacement.Enabled || after.ConfigRestartRequired {
+				t.Fatalf("stale fallback changed %s: outcome %+v before %+v after %+v", operation, out, replacement, after)
+			}
+		})
 	}
 }

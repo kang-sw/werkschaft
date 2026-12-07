@@ -118,6 +118,8 @@ func runTestExecAdapter() {
 		_, _ = os.Stdout.Write(append(raw, '\n'))
 	}
 	var lastInit InitializeParams
+	var appliedMu sync.Mutex
+	var lastApplied ConfigUpdatedParams
 	var syncCount atomic.Int64
 	var pingCount int
 	var cancelledChallenges []string
@@ -249,6 +251,18 @@ func runTestExecAdapter() {
 				}
 
 			case MethodExtConfigUpdated:
+				if behavior == "config_record" {
+					var params ConfigUpdatedParams
+					_ = json.Unmarshal(rawParams, &params)
+					if params.Config["endpoint"] == "a" {
+						callHost("test/config_gate", map[string]any{})
+					}
+					appliedMu.Lock()
+					lastApplied = params
+					appliedMu.Unlock()
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "result": ConfigUpdatedResult{Action: ConfigUpdateActionApplied}})
+					return
+				}
 				if behavior == "config_broken" {
 					os.Exit(1)
 				}
@@ -267,6 +281,11 @@ func runTestExecAdapter() {
 					return
 				}
 				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": ConfigUpdatedResult{Action: strings.TrimPrefix(behavior, "config_"), Message: "adapter feedback"}})
+			case "test/config_applied":
+				appliedMu.Lock()
+				params := lastApplied
+				appliedMu.Unlock()
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": params})
 			case MethodExtTestConnection:
 				send(map[string]any{
 					"jsonrpc": "2.0",
