@@ -158,22 +158,25 @@ function analyzePaintedPixels(buffer, deviceScaleFactor) {
           ${css}
           html, body { margin: 0; padding: 0; background: rgb(2 2 4); }
           .stage { position: relative; width: 40px; height: 40px; background: rgb(0 0 0); }
-          .probe { position: absolute; left: 17px; top: 17px; }
+          .fixture-row { position: absolute; left: 0; top: 11px; width: 40px; height: 17px; display: flex; align-items: center; justify-content: center; }
           .probe[data-tone="running"] { background: rgb(255 0 0) !important; }
           .probe[data-spinning="true"]::after {
             background: rgb(0 255 0) !important;
             opacity: 1 !important;
-            animation: none !important;
-            transform: none !important;
           }
-        </style><div class="stage"><span class="probe d-ov-status-dot" data-tone="running" data-spinning="true"></span></div>`);
+        </style><div class="stage"><div class="fixture-row"><span class="probe d-ov-status-dot" data-tone="running" data-spinning="true"></span></div></div>`);
 
         const geometry = await page.locator('.probe').evaluate(dot => {
           const style = getComputedStyle(dot), after = getComputedStyle(dot, '::after');
+          const animations = dot.getAnimations({ subtree: true });
+          for (const animation of animations) {
+            animation.pause();
+            animation.currentTime = 0;
+          }
           return {
             dpr: window.devicePixelRatio,
             width: parseFloat(style.width), height: parseFloat(style.height), margin: parseFloat(style.margin),
-            transform: style.transform, afterAnimation: after.animationName,
+            transform: style.transform, afterAnimation: after.animationName, animationCount: animations.length,
           };
         });
         assert.equal(geometry.dpr, deviceScaleFactor);
@@ -181,7 +184,8 @@ function analyzePaintedPixels(buffer, deviceScaleFactor) {
         closeEnough(geometry.height, 6, .5, `dot height at ${deviceScaleFactor}x`);
         closeEnough(geometry.margin, 1, .5, `dot margin at ${deviceScaleFactor}x`);
         assert.notEqual(geometry.transform, 'none', `spinning dot must share a compositing origin at ${deviceScaleFactor}x`);
-        assert.equal(geometry.afterAnimation, 'none');
+        assert.equal(geometry.afterAnimation, 'ws-step-rot');
+        assert.ok(geometry.animationCount > 0, `the production ring animation must remain active at ${deviceScaleFactor}x`);
 
         const clip = await page.locator('.stage').boundingBox();
         const normal = analyzePaintedPixels(await page.screenshot({ clip }), deviceScaleFactor);

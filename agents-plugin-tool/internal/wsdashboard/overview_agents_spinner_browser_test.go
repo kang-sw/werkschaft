@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestOverviewAgentsSpinnerAlignmentBrowser(t *testing.T) {
+func TestOverviewAgentsSpinnerBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
