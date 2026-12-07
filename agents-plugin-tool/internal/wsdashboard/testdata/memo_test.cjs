@@ -506,7 +506,22 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
   const m1CbSettledInPlace = ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="0"]');
   assert.equal(m1CbSettledInPlace.checked, false, 'settled toggle updates checkbox in place during edit');
   assert.equal(m1CbSettledInPlace.disabled, false, 'settled toggle re-enables checkbox in place during edit');
+  // Chained toggle on another task of the same memo while the other editor stays open must read
+  // the latest settled state (preserving the first toggle instead of reverting to render-time m.text).
+  const m1Cb1InPlace = ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="1"]');
+  m1Cb1InPlace.checked = false;
+  m1Cb1InPlace.fire('change');
+  await flush();
+  assert.equal(ids['memo-list'].querySelector('textarea'), openEditArea, 'second toggle during open edit still preserves textarea');
+  assert.equal(openEditArea.value, 'still typing on m3');
+  assert.equal(
+    remote.find(m => m.id === 'm1').text,
+    'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n- [ ] first\n- [ ] second',
+    'chained toggle during open edit preserves both task changes'
+  );
   openEditArea.fire('keydown', { key: 'Escape' });
+  assert.equal(ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="0"]').checked, false);
+  assert.equal(ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="1"]').checked, false);
 
   // Read-only (local = false): checkboxes render disabled
   local = false;

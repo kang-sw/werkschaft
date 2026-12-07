@@ -210,6 +210,13 @@
     var narrow = window.matchMedia ? window.matchMedia("(max-width: 699.98px)") : null;
     function columns() { return (narrow && narrow.matches) || list.clientWidth < 390 ? 1 : 2; }
     function isToggling(id) { return Object.prototype.hasOwnProperty.call(toggling, id); }
+    function latestMemo(id) {
+      var listSrc = deferredMemos !== null ? deferredMemos : items;
+      for (var i = 0; i < listSrc.length; i++) {
+        if (listSrc[i].id === id) return listSrc[i];
+      }
+      return null;
+    }
     function displayText(m) { return isToggling(m.id) ? toggling[m.id].text : m.text; }
     function sameIds(a, b) {
       if (!a || !b || a.length !== b.length) return false;
@@ -583,11 +590,7 @@
         }
         var curRow = findMemoRow(id);
         if (!curRow) return;
-        var listSrc = deferredMemos !== null ? deferredMemos : items;
-        var src = null;
-        for (var i = 0; i < listSrc.length; i++) {
-          if (listSrc[i].id === id) { src = listSrc[i]; break; }
-        }
+        var src = latestMemo(id);
         var curCb = findTaskCheckbox(curRow, taskIdx);
         if (curCb && src) {
           var settledChecked = isTaskCheckedAt(displayText(src), taskIdx);
@@ -655,12 +658,12 @@
           disabled: !writable || rowToggling,
           onTaskCheckbox: function (cb, taskIdx, lineEl) {
             cb.addEventListener("change", function () {
-              var cur = displayText(m);
-              if (!writable || isToggling(m.id)) {
+              var curMemo = latestMemo(m.id);
+              if (!writable || isToggling(m.id) || !curMemo) {
                 cb.checked = hasWord(lineEl.className, "memo-task-done");
                 return;
               }
-              var next = toggleTaskItem(cur, taskIdx);
+              var next = toggleTaskItem(displayText(curMemo), taskIdx);
               if (next === null) {
                 cb.checked = hasWord(lineEl.className, "memo-task-done");
                 return;
@@ -674,8 +677,9 @@
           text.tabIndex = 0; text.setAttribute("tabindex", "0");
           text.setAttribute("aria-description", "Click or press Enter to edit");
           function edit() {
-            if (busy || isToggling(m.id) || row.querySelector("textarea")) return;
-            var area = doc.createElement("textarea"); area.value = m.text; area.maxLength = 8000;
+            var curMemo = latestMemo(m.id);
+            if (busy || isToggling(m.id) || !curMemo || row.querySelector("textarea")) return;
+            var area = doc.createElement("textarea"); area.value = curMemo.text; area.maxLength = 8000;
             area.setAttribute("aria-label", "Edit memo"); text.hidden = true; row.appendChild(area);
             var areaInst = attach(area, {
               onSubmit: function () {
@@ -714,9 +718,10 @@
           del.textContent = "✕"; del.setAttribute("aria-label", "Delete memo"); del.disabled = busy || rowToggling;
           del.addEventListener("click", function () {
             if (isToggling(m.id)) return;
+            var delText = (latestMemo(m.id) || m).text;
             change("delete", m.id, "").then(function (ok) {
               if (!ok) return;
-              clearTimeout(timer); deleted = { text: m.text }; undo.hidden = false;
+              clearTimeout(timer); deleted = { text: delText }; undo.hidden = false;
               timer = setTimeout(function () { deleted = null; undo.hidden = true; }, 5000);
             });
           });
