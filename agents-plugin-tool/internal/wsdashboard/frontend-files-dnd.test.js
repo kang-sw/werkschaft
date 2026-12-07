@@ -594,3 +594,19 @@ test('with the desktop shell a row drag is a native drag through a daemon ticket
   assert.equal(started.length, 1);
   h.instance.destroy(); refused.instance.destroy(); remote.instance.destroy(); busy.instance.destroy();
 });
+
+
+test('native change listeners observe transitions, cleanup and unsubscribe', async () => {
+  const rig = nativeRig(), seen = [];
+  const off = rig.D.onNativeChange(active => seen.push(active));
+  rig.D.onNativeChange(() => { throw new Error('listener'); });
+  rig.begin();
+  assert.deepEqual(seen, [true]);
+  rig.D.nativeConsume(); rig.D.nativeConsume();
+  assert.deepEqual(seen, [true, false]);
+  rig.begin(); await rig.answer({ ok: true });
+  rig.timers.advance(400);
+  assert.deepEqual(seen, [true, false, true, false]);
+  off(); rig.begin(); rig.timers.advance(60000);
+  assert.deepEqual(seen, [true, false, true, false]);
+});

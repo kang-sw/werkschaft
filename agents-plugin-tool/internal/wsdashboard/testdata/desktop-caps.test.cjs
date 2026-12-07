@@ -335,3 +335,19 @@ test('guard accepts only valid tokens, cancels prior generations, and removes li
   env.window.dispatchEvent({ type: 'pagehide' });
   assert.deepEqual(restored, [1, 2]);
 });
+
+
+test('folder drop legacy detection yields to declared capabilities', () => {
+  const win = load(fakeWindow(), CAPS);
+  for (const bridge of [undefined, {}, { pathFor: true }]) {
+    win.werkschaftFolderDrop = bridge;
+    assert.equal(win.WsDesktopCaps.has('folder-drop.v1'), false);
+  }
+  win.werkschaftFolderDrop = { pathFor() {} };
+  assert.equal(win.WsDesktopCaps.has('folder-drop.v1'), true);
+  win.__wsDesktopCaps = { shell: 'electron', apiVersion: 1, features: [] };
+  assert.equal(win.WsDesktopCaps.has('folder-drop.v1'), false);
+  win.__wsDesktopCaps.features.push('folder-drop.v1');
+  win.werkschaftFolderDrop = undefined;
+  assert.equal(win.WsDesktopCaps.has('folder-drop.v1'), true);
+});

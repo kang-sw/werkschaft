@@ -102,6 +102,7 @@
   // and shPrune destroys it on show.
   var CACHE_LIMIT = 1;
   var KINDS = {
+    "rail-drop-drag": { active: "boolean", native: "boolean" },
     ready: {},
     head: { html: "?string", qs: "string", pad: "number", top: "number" },
     title: { title: "string" },

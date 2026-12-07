@@ -270,6 +270,10 @@ func TestShellStreamsTheRailAndItsFramesTheirRegions(t *testing.T) {
 // order, and the backdrop alpha.
 const shellJSCases = `
 var S = window.WsShell, O = "http://h:1";
+check("rail drop booleans", !!S.message({ wsShell: "rail-drop-drag", active: true, native: false }), true);
+[{}, {active:true}, {native:false}, {active:1,native:false}, {active:true,native:"false"}].forEach(function (fields) {
+  check("rail drop rejects invalid fields", S.message(Object.assign({wsShell:"rail-drop-drag"},fields)), null);
+});
 function U(s) { return new URL(s, O); }
 check("a known kind with its fields", !!S.message({ wsShell: "head", html: "<b>", qs: "", pad: 0, top: 50 }), true);
 check("a nullable field takes null", !!S.message({ wsShell: "head", html: null, qs: "", pad: 0, top: 50 }), true);
