@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: b2615652233d98ce
 sage-review-design-reviewed: b2615652233d98ce
+completed: 2026-12-08
 ---
 
 # Daemon-Driven Group Room Fan-out and Owner (PWA) Visibility Sync
@@ -165,6 +166,61 @@ Implement the Go daemon-side protocol and durable storage in `internal/wsremote/
 4. **Verification:**
    - Unit and integration tests (`go test -race ./internal/wsremote/... ./internal/wsdashboard/...`) covering: manifest replication & revocation, concurrent manifest upserts from two devices converging by `(manifest_rev, updated_by_device)` on every replica, no room-sync envelope (and no legacy `reply` for daemon-room traffic) emitted to a slot that never sent `device_capabilities`, host-scoped (non-account) slots excluded from carbon copies and manifest authorship, old daemon acking an unknown `device_capabilities` envelope without effect, room-wide hop budget across three hosts (receiver max-merge; human message resets every host; a pre-reset event delivered after the reset does not raise the count), peer whose snapshot arrives without `host_capabilities` losing `daemon_room_fanout` and being skipped with `stop_reason: peer_unsupported`, reply-handle routing by `conv_id` to fan-out vs 1:1 reply, `<ws:attach>` toward a remote member rejected, two-daemon + multi-device owner E2EE fan-out while PWA is offline, exact-once delivery & dedup, same-host multi-agent room delivery, 12-hop default cap, unlimited-hop + repeat/alternation circuit breaker, mid-conversation Stop/Resume across hosts, old-daemon unknown-kind ignore (T0), and `GOOS=windows go vet`.
 
+### Result (e702e65f7) - 2026-12-08
+
+- **What landed.** Everything below is under `agents-plugin-tool/internal/wsremote/`.
+  - **Contract spine `rooms.md`** (06c72a86a). It was amended in 3ecc96581 for processed control IDs.
+  - **Wire (e61093e72).** `room_wire.go` holds the shared validators and the `RoomClientID = "ws-room"` delivery client. `room_envelopes.go` holds the strict device→host parsers and the host→device `room_sync_*` marshalers. `mesh_wire.go` gains the additive mesh kinds `host_capabilities`, `room_manifest`, `room_event` and `room_control`; `mail` decoding is unchanged.
+  - **Capabilities (f196e21d8, 4dd2ce240, 340865286, abcad57c1, e471840da).**
+    - `device_capabilities` is admitted and persisted in `remote_device_capabilities`.
+    - Mesh `host_capabilities` is sent immediately before every `directory_snapshot`. Peer features persist in `mesh_peer_capabilities` and are cleared when a snapshot arrives without them.
+    - `daemon_room_fanout` appears on directory snapshot and delta.
+    - Owner slots must be account-certified (`Bridge.AccountOwnerSlot`, `Bridge.RoomOwnerSlots`); the local drawer is never one.
+  - **Store (cf3f3474d).**
+    - Additive `remote_room_manifests`, `remote_room_events` and `remote_room_sync_outbox` tables in `remote-mailbox.sqlite`; `user_version` stays 1.
+    - Manifests are resolved last-writer-wins.
+    - `Store.send` routes by the handle's `conv_id`. In a daemon room it applies the `<ws:attach>` guard, then the pause, mesh, hop and loop gates. The audit row, hop state, mesh rows and owner copies commit in one transaction.
+    - Inbound events are delivered exactly once, with immutable pending replay and the reset-fence max-merge, and are never re-fanned-out.
+    - A human message resets hop state and echoes to the owner's other devices.
+    - `ws-room` receipts are suppressed.
+  - **Runtime (47f75fb17).**
+    - Device `room_manifest_upsert` and `room_control` are gated by `AccountOwnerSlot`.
+    - A human-message hook, plus mesh dispatch of the three room kinds into the Store.
+    - `RoomContext` is installed in `NewBridge` whether or not a mesh engine exists.
+    - The owner-sync drain in `bridge_room.go` keeps its own flight and retry bookkeeping. Web Push fires only for `role: "agent"` copies, and sync rows for unpaired devices are pruned.
+  - **Review fixes.**
+    - 3ecc96581: applied `control_id`s are persisted in the same transaction as their effect and rejected on replay on both ingress paths. They are kept for 7 days and exempt from the event log's count cap.
+    - e702e65f7: after a capability gain, the room-sync sends for that slot are held until its manifests are queued, and manifests are sent before events.
+- **Verification at e702e65f7** (run from `agents-plugin-tool/`). All pass:
+  - `go build ./...`
+  - `GOOS=windows go vet ./...`
+  - `go test -race ./internal/wsremote/... -count=1` (64.8s)
+  - `go test -race ./cmd/ws-mcp/ ./internal/mcp/ -run '^Test(Remote|Mailbox|MailRelation|LeadMailbox|CompanionRemote)' -count=1`
+  - `go test -race ./internal/wsdashboard/ -run Remote -count=1`
+  - `go test ./internal/wstestutil/... -short` (timer ratchet)
+  - `gofmt -l` is empty on every changed Go file.
+- **Test coverage.** Tests cover every Phase 1 verification item:
+  - manifest replication and last-writer-wins convergence
+  - no room-sync traffic or legacy `reply` to slots that are non-capable or not account slots
+  - unknown-envelope ACK
+  - three-host hop budget, including the reset fence and the 12-hop default
+  - unlimited hops with the loop breaker
+  - `peer_unsupported` after a snapshot without `host_capabilities`
+  - `conv_id` routing and the attach guard
+  - two daemons with multiple offline owner devices and E2EE replay
+  - exactly-once delivery
+  - same-host rooms with no mesh engine
+  - Stop/Resume across hosts
+  - a frozen pre-room decoder returning `MeshIgnore`
+- **Failures outside this change.**
+  - The unfiltered `go test -race ./internal/wsdashboard/` fails in companion, dev-swap, frontend-dump, loaf and gallery node suites, then hits the 14-minute timeout. Their inputs are byte-identical to e70c71a35: no file under `internal/wsdashboard` or `internal/wswhiteboard` changed. For example, the size assertion on `dashboard-shell-host.js` reports 43,346 B, which is also its size at base.
+  - The unfiltered `cmd/ws-mcp` and `internal/mcp` suites fail on a missing generated `inventory.json` and a miniassistant session-key root mismatch, and time out after 10 minutes. The focused remote/mailbox selection above passes.
+- **Decisions and disclosed T0 residuals.**
+  - `ws-room` rows in `remote_peers` and `inbound_dedupe` are inert after a downgrade.
+  - A device that falls back to a pre-feature PWA build keeps its stale `room_sync` feature (`(2558)`).
+  - A crash between `host_capabilities` and `directory_snapshot` is tolerated; the next snapshot pairs them again.
+  - `validatePeer` is unchanged, so prepared room admissions still replay after a manifest change. An orphan `ws-room` handle is refused in `send`.
+
 ### Phase 2: PWA Manifest Sync, Display-Only `room_sync_event` Rendering, and Mode Controls
 
 Integrate daemon-driven rooms cleanly into `agents-plugin-tool/frontend/src/remote-chat/` while keeping legacy `fanout_mode: "pwa"` rooms intact:
@@ -184,3 +240,44 @@ Integrate daemon-driven rooms cleanly into `agents-plugin-tool/frontend/src/remo
    - Add concise localized UI badges/toggles/explanations across all 11 locales in `ui-strings.ts`.
 4. **Verification:**
    - Frontend unit/DOM tests (`npm test`, `npm run typecheck`, `npm run build -- --target=site`) covering: daemon-mode vs legacy PWA-mode routing, zero double-forwarding when PWA is online, offline catch-up via `room_sync_manifest` + `room_sync_event` within the replay window, gap marker on `gap_detected`, `device_capabilities` sent on each connect, concurrent-manifest convergence, multi-device human-message echo dedup, Stop/Resume & hop-limit badge display, legacy fallback when a host lacks `daemon_room_fanout`, a daemon-mode room staying daemon-mode while an older owner device is connected, IndexedDB v1 backup/import, 11/11 locale completeness, LF-only, and `< 40,960 B` per file.
+
+### Result (e702e65f7) - 2026-12-08
+
+- **Logic and data (c62c0d67c).** Everything is under `agents-plugin-tool/frontend/src/remote-chat/`.
+  - `types.ts` and `room-wire.ts` hold strict validators that mirror the Go envelopes.
+  - `device_capabilities` (`room_sync`) is sent on every relay connect and reconnect. The local drawer never advertises it or authors room traffic.
+  - `hostEnvelope` accepts `room_sync_manifest` and `room_sync_event`. Per-host `daemon_room_fanout` is tracked, and a `room_capability` broker change fires when it changes.
+  - `room-sync.ts` adds:
+    - `getRoomFanoutEligibility`
+    - `setRoomFanoutMode`
+    - `renameConversation`
+    - last-writer-wins manifest application, including creating rooms it doesn't know yet
+    - display-only ingest, deduplicated by `origin_event_id` through `seen_events`
+    - one gap marker per affected daemon room on `gap_detected`
+  - In a daemon room, Stop/Resume and Continue send `room_control`, and member or hop changes send manifest upserts. Daemon rooms have no forwarding waves and no flush or auto-flush.
+  - IndexedDB stays at version 1, and backup/import preserves `fanout_mode`, `manifest_rev`, `updated_by_device` and the message metadata.
+  - `broker.ts` is 40,863 B after extracting `broker-members.ts`.
+- **UI (853d87876).**
+  - `ui-room-mode.ts` adds a mode row and toggle to group rooms. When a room is ineligible, it explains why and names the blocking hosts.
+  - Daemon rooms hide the auto-flush, flush and hold controls. Stop/Resume, Unlimited hops and Continue stay.
+  - Display-only messages show sender attribution and a stop-reason badge (paused, hop limit, loop guard, `peer_unsupported` with the skipped hosts, mesh unavailable).
+  - A localized gap notice is rendered.
+  - 13 strings × 11 locales live in `ui-strings-rooms.ts`, with tonal `--wb-*` styles only.
+- **Review fix (e702e65f7).** A `room_sync_event` for an unknown room now creates a revision-0 daemon placeholder instead of throwing. It previously closed the socket before the cursor advanced, wedging that host's traffic. The first real manifest fills in the placeholder through the normal ordering.
+- **Verification at e702e65f7** (run from `agents-plugin-tool/frontend`). All pass:
+  - `npm test`: 2,569 tests, 2,566 pass, 0 fail, 3 skipped. The skips are the existing Playwright-gated tests.
+  - `npm run typecheck`
+  - `npm run build -- --target=site`
+  - `go test -race ./internal/wsdashboard/ -run Remote -count=1`
+  - All 65 changed files are LF-only and `< 40,960 B`, and no generated outputs are committed.
+- **Decisions.**
+  - A new group room created while eligible starts in daemon mode with 12 hops.
+  - Adding an ineligible member authors a fallback to `fanout_mode: "pwa"` (Decision 7).
+  - Losing a capability at runtime never auto-downgrades the room; the origin reports `peer_unsupported` instead.
+  - An older owner device never downgrades a room (`(2555)=a`).
+  - No per-member mute API existed, so none was added.
+  - `renameConversation` has no UI, because there is no rename affordance.
+  - `MemberRef.label` is persisted so synced labels survive.
+  - 11 existing adapter and relay-move tests that asserted exact connect frames were adapted for the new `device_capabilities` frame. Their other assertions are unchanged.
+- **Doc discrepancy.** Prior Art says `frontend/src/remote-chat/forwarding.ts` does not exist; it does.
+- **Known limit.** A placeholder room whose manifest was evicted from the relay queue stays sparse until the next manifest change reaches this device. Paged backfill is deferred under Decision 6.

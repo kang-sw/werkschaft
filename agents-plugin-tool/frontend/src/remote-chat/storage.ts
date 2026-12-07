@@ -7,6 +7,8 @@ import type {
 
 export interface EventPatch {
   append_reply?: boolean;
+  reset_hops?: boolean;
+  room_manifest?: boolean;
   message?: ChatMessage;
   conversation?: ConversationRecord;
   forward_deliveries?: ForwardDelivery[];
@@ -16,17 +18,39 @@ export interface EventPatch {
 // Reply ingestion merges only its new source ID into the transaction's current
 // room. Cached tab snapshots cannot restore consumed IDs or reset HOP/modes.
 function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): ConversationRecord | undefined {
-  if (!patch.append_reply || !current || !patch.message) return patch.conversation;
+  if (patch.room_manifest && current?.manifest_rev && patch.conversation) {
+    const next = patch.conversation;
+    if ((next.manifest_rev ?? 0) < current.manifest_rev || (next.manifest_rev === current.manifest_rev
+      && (next.updated_by_device ?? "") <= (current.updated_by_device ?? ""))) return current;
+  }
+  if (patch.room_manifest && current && patch.conversation) {
+    const next = patch.conversation;
+    return { ...current, conv_kind: next.conv_kind, room_title: next.room_title, members: next.members,
+      fanout_mode: next.fanout_mode, manifest_rev: next.manifest_rev, updated_by_device: next.updated_by_device,
+      hop_unlimited: next.hop_unlimited, hop_budget: next.hop_budget, forwarding_stopped: next.forwarding_stopped,
+      hop_paused: false, pending_flush_event_ids: [], forward_pending_event_ids: [], updated_at: next.updated_at };
+  }
+  if ((!patch.append_reply && !patch.reset_hops) || !current || !patch.message) return patch.conversation;
   const room = structuredClone(current);
-  if (room.conv_kind === "group") {
+  if (patch.append_reply && patch.message.role === "agent" && room.conv_kind === "group" && room.fanout_mode !== "daemon" && !patch.message.display_only) {
     const field = patch.message.fromFlush ? "pending_flush_event_ids" : "forward_pending_event_ids";
     room[field] = [...new Set([...(room[field] ?? []), patch.message.event_id])];
+  }
+  if (patch.reset_hops) {
+    room.hop_count = 0;
+    room.hop_paused = false;
+    if (room.fanout_mode !== "daemon") room.hop_budget = patch.conversation?.hop_budget ?? room.hop_budget;
   }
   room.updated_at = patch.conversation?.updated_at ?? room.updated_at;
   return room;
 }
 
+export type ConversationMutation = (current: ConversationRecord | undefined) => ConversationRecord | undefined;
+
 export interface RemoteChatStore {
+  // Synchronous mutations run on a clone inside one readwrite transaction.
+  // Returning undefined leaves the row unchanged; return its committed value.
+  updateConversation(id: string, mutate: ConversationMutation): Promise<ConversationRecord | undefined>;
   updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined>;
   listForwardDeliveries(): Promise<ForwardDelivery[]>;
   putForwardDelivery(delivery: ForwardDelivery): Promise<void>;
@@ -63,10 +87,16 @@ export function contactKey(hostId: string, sessionId: string): string {
 }
 
 function chronological(a: ChatMessage, b: ChatMessage): number {
-  return a.ts.localeCompare(b.ts) || a.event_id.localeCompare(b.event_id);
+  return Date.parse(a.ts) - Date.parse(b.ts) || a.event_id.localeCompare(b.event_id);
 }
 
 export class MemoryStore implements RemoteChatStore {
+  async updateConversation(id: string, mutate: ConversationMutation): Promise<ConversationRecord | undefined> {
+    const current = structuredClone(this.conversations.get(id));
+    const next = mutate(current);
+    if (next) this.conversations.set(id, structuredClone(next));
+    return structuredClone(this.conversations.get(id));
+  }
   async updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined> {
     const room = structuredClone(this.conversations.get(id));
     const patch = room && build(room);
@@ -181,6 +211,32 @@ export class IndexedDBStore implements RemoteChatStore {
     });
   }
 
+  async updateConversation(id: string, mutate: ConversationMutation): Promise<ConversationRecord | undefined> {
+    const db = await this.database;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("conversations", "readwrite");
+      const rooms = tx.objectStore("conversations");
+      const request = rooms.get(id);
+      let committed: ConversationRecord | undefined;
+      let failed = false, failure: unknown;
+      request.onsuccess = () => {
+        try {
+          committed = structuredClone(request.result);
+          const next = mutate(request.result);
+          if (next) committed = structuredClone(next);
+          if (next) rooms.put(next);
+        } catch (error) {
+          // No writes precede the synchronous mutation, so a rejected guard
+          // leaves this read-only transaction body unchanged.
+          failed = true; failure = error;
+        }
+      };
+      tx.oncomplete = () => failed ? reject(failure) : resolve(structuredClone(committed));
+      tx.onabort = () => reject(tx.error ?? new Error("Conversation update aborted"));
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
   // Claim pending source IDs and increment HOP in the same serialized transaction.
   // No Web Locks dependency: this also arbitrates separate tabs on older browsers.
   async updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined> {
@@ -289,7 +345,10 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
     })),
     conversations: conversations.map((c) => ({
       conv_id: c.conv_id, conv_kind: c.conv_kind, room_title: c.room_title,
-      members: c.members.map((m) => ({ host_id: m.host_id, session_reply_id: m.session_reply_id, muted: m.muted })),
+      members: c.members.map((m) => ({ host_id: m.host_id, session_reply_id: m.session_reply_id, muted: m.muted, ...(m.label === undefined ? {} : { label: m.label }) })),
+      ...(c.fanout_mode === undefined ? {} : { fanout_mode: c.fanout_mode }),
+      ...(c.manifest_rev === undefined ? {} : { manifest_rev: c.manifest_rev }),
+      ...(c.updated_by_device === undefined ? {} : { updated_by_device: c.updated_by_device }),
       ...(c.auto_flush_preference === undefined ? {} : { auto_flush_preference: c.auto_flush_preference }),
       ...(c.hop_unlimited === undefined ? {} : { hop_unlimited: c.hop_unlimited }),
       ...(c.forwarding_stopped === undefined ? {} : { forwarding_stopped: c.forwarding_stopped }),
@@ -300,6 +359,13 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
       event_id: m.event_id, conv_id: m.conv_id, role: m.role, text: m.text, ts: m.ts, updated_at: m.updated_at,
       host_id: m.host_id, session_reply_id: m.session_reply_id, fromFlush: m.fromFlush,
       forwarded_event_ids: m.forwarded_event_ids ? [...m.forwarded_event_ids] : undefined,
+      ...(m.origin_event_id === undefined ? {} : { origin_event_id: m.origin_event_id }),
+      ...(m.display_only === undefined ? {} : { display_only: m.display_only }),
+      ...(m.sender_label === undefined ? {} : { sender_label: m.sender_label }),
+      ...(m.forwarding_stopped === undefined ? {} : { forwarding_stopped: m.forwarding_stopped }),
+      ...(m.stop_reason === undefined ? {} : { stop_reason: m.stop_reason }),
+      ...(m.skipped_hosts === undefined ? {} : { skipped_hosts: [...m.skipped_hosts] }),
+      ...(m.marker === undefined ? {} : { marker: m.marker }),
       receipts: m.receipts.map((r) => ({ host_id: r.host_id, session_reply_id: r.session_reply_id, status: r.status, reason: r.reason, updated_at: r.updated_at })),
     })),
     seen_events,
@@ -329,15 +395,16 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
     if (!contacts.has(contactKey(contact.host_id, contact.session_reply_id))) await store.putContact(contact);
   }
   for (const conversation of backup.conversations) {
-    if (!await store.getConversation(conversation.conv_id)) {
-      // History import must not wake live agents or resume another device's pending wave.
-      await store.putConversation({ ...conversation, hop_paused: true, pending_flush_event_ids: [], ...(conversation.forward_pending_event_ids === undefined ? {} : { forward_pending_event_ids: [] }) });
-    }
+    // Check absence and create atomically: an import cannot replace a room
+    // another tab created while backup metadata was being restored.
+    await store.updateConversation(conversation.conv_id, current => current ? undefined :
+      { ...conversation, hop_paused: true, pending_flush_event_ids: [], ...(conversation.forward_pending_event_ids === undefined ? {} : { forward_pending_event_ids: [] }) });
   }
   for (const message of backup.messages) {
     const local = await store.getMessage(message.event_id);
     if (!local || local.updated_at < message.updated_at) await store.putMessage(message);
     await store.markSeen(message.event_id);
+    if (message.origin_event_id) await store.markSeen(message.origin_event_id);
   }
   for (const id of backup.seen_events) await store.markSeen(id);
 }

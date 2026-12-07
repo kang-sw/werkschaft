@@ -58,9 +58,9 @@ export async function retryForwardDeliveries(store: RemoteChatStore, context: {
 }): Promise<boolean> {
   for (const delivery of await store.listForwardDeliveries()) {
     if (context.closed()) return false;
-    const room = context.room(delivery.conv_id);
+    const room = await store.getConversation(delivery.conv_id) ?? context.room(delivery.conv_id);
     const eligible = room && context.eligible(room, delivery.member);
-    if (!room || room.forwarding_stopped || context.stopped(delivery.conv_id) || room.muted || eligible === false) {
+    if (!room || room.fanout_mode === "daemon" || room.forwarding_stopped || context.stopped(delivery.conv_id) || room.muted || eligible === false) {
       await store.deleteForwardDelivery(delivery.id); continue;
     }
     if (eligible === undefined) continue;

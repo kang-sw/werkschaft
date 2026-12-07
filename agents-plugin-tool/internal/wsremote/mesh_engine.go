@@ -86,6 +86,7 @@ type MeshEngine struct {
 	readers      sync.WaitGroup
 	tripMu       sync.Mutex
 	pendingTrips []MeshTrip
+	peerFeatures atomic.Pointer[map[string]map[string]bool]
 
 	// Actor-owned state.
 	binding         meshBinding
@@ -94,6 +95,7 @@ type MeshEngine struct {
 	roster          *account.Roster
 	head            account.Head
 	peers           map[string]meshEnginePeer
+	capSeen         map[string]bool
 	sessions        map[string]SessionDirectoryEntry
 	directory       []SessionDirectoryEntry
 	enabled, paused bool
@@ -119,9 +121,10 @@ func (b *Bridge) initMesh() {
 	e := &MeshEngine{bridge: b, store: m.MeshStore(), notice: b.opts.MeshNotice,
 		loop: NewMeshLoopDetector(b.opts.Now), wake: make(chan struct{}, 1), calls: make(chan meshEngineCall),
 		reads: make(chan meshRead, 128), done: make(chan struct{}),
-		peers: map[string]meshEnginePeer{}, sessions: map[string]SessionDirectoryEntry{}, warnings: map[string]MeshRosterWarning{},
+		peers: map[string]meshEnginePeer{}, capSeen: map[string]bool{}, sessions: map[string]SessionDirectoryEntry{}, warnings: map[string]MeshRosterWarning{},
 		flights: map[string]MeshOutboxRow{}, state: ConnDisconnected, backoff: b.opts.RetryInitial}
 	e.gate.Store(&meshGateSnapshot{sessions: map[string]SessionDirectoryEntry{}, peers: map[string]meshEnginePeer{}})
+	e.publishInitialPeerFeatures()
 	e.publishStatus()
 	e.store.SetMeshContext(MeshContext{HostID: b.opts.Store.HostIdentity().HostID, SessionLabel: e.sessionLabel,
 		PauseGeneration: func() int64 { return int64(e.gate.Load().pauseSeq) }, OnTrip: e.onTrip})
@@ -155,6 +158,62 @@ func (e *MeshEngine) PeerAllowed(host string) error {
 	}
 	return nil
 }
+func (e *MeshEngine) PeerHasFeature(hostID, feature string) bool {
+	if e == nil {
+		return false
+	}
+	snap := e.peerFeatures.Load()
+	if snap == nil {
+		return false
+	}
+	features, ok := (*snap)[hostID]
+	return ok && features[feature]
+}
+func (e *MeshEngine) publishEmptyPeerFeatures() {
+	snap := map[string]map[string]bool{}
+	e.peerFeatures.Store(&snap)
+}
+func (e *MeshEngine) publishInitialPeerFeatures() {
+	e.publishEmptyPeerFeatures()
+	a, _ := e.bridge.opts.Store.meshAccountSnapshot()
+	if a.State != "member" || a.AccountID == "" || a.RelayURL == "" || e.bridge.account == nil || e.bridge.account.roster == nil {
+		return
+	}
+	host := e.bridge.opts.Store.HostIdentity().HostID
+	own, ownOK := e.bridge.account.roster.HostByID(host)
+	if !ownOK || !own.Active || own.Ed25519Pub != accountPublic(a.ApproverPrivate) {
+		return
+	}
+	active := map[string]bool{}
+	for _, p := range e.bridge.account.roster.Subjects() {
+		if p.Kind == "host" && p.Active && p.SubjectID != host {
+			active[p.SubjectID] = true
+		}
+	}
+	e.publishPeerFeaturesFor(active)
+}
+func (e *MeshEngine) publishPeerFeatures() {
+	active := make(map[string]bool, len(e.peers))
+	for host := range e.peers {
+		active[host] = true
+	}
+	e.publishPeerFeaturesFor(active)
+}
+func (e *MeshEngine) publishPeerFeaturesFor(active map[string]bool) {
+	raw := e.bridge.opts.Store.PeerFeatures()
+	snap := make(map[string]map[string]bool, len(raw))
+	for host, features := range raw {
+		if !active[host] || len(features) == 0 {
+			continue
+		}
+		set := make(map[string]bool, len(features))
+		for _, f := range features {
+			set[f] = true
+		}
+		snap[host] = set
+	}
+	e.peerFeatures.Store(&snap)
+}
 func (e *MeshEngine) LoopCheck(edge MeshEdge, text string) LoopVerdict {
 	return e.loop.Check(edge, text)
 }
@@ -177,6 +236,7 @@ func (e *MeshEngine) Status() MeshStatus {
 	return v
 }
 func (e *MeshEngine) publishStatus() {
+	prev := e.view.Load()
 	v := MeshStatus{Available: e.bound, MeshEnabled: e.bridge.opts.Store.MeshEnabled(), Paused: e.paused, PauseSeq: e.pauseSeq, PausedBy: e.pausedBy, ConnectionState: e.state,
 		Peers: []MeshStatusPeer{}, Breakers: []MeshStatusBreaker{}, RosterWarnings: []MeshRosterWarning{}}
 	for host, p := range e.peers {
@@ -197,6 +257,9 @@ func (e *MeshEngine) publishStatus() {
 	}
 	sort.Slice(v.RosterWarnings, func(i, j int) bool { return v.RosterWarnings[i].HostID < v.RosterWarnings[j].HostID })
 	e.view.Store(&v)
+	if prev != nil && (prev.Available != v.Available || prev.MeshEnabled != v.MeshEnabled) {
+		signalBridge(e.bridge.directoryWake)
+	}
 }
 
 func (e *MeshEngine) call(ctx context.Context, fn func(context.Context) error) error {
@@ -251,6 +314,7 @@ func (e *MeshEngine) run(ctx context.Context) {
 		e.bound = false
 		e.ready = false
 		e.publishGate()
+		e.publishEmptyPeerFeatures()
 		e.state = ConnDisconnected
 		e.publishStatus()
 		close(e.done)
@@ -330,8 +394,10 @@ func (e *MeshEngine) refresh() error {
 		e.pauseSeq = 0
 		e.pausedBy = ""
 		e.peers = map[string]meshEnginePeer{}
+		e.capSeen = map[string]bool{}
 		e.warnings = map[string]MeshRosterWarning{}
 		e.publishGate()
+		e.publishEmptyPeerFeatures()
 		e.store.SetMeshDirectory(nil)
 		e.loop.ResetAll()
 		e.tripMu.Lock()
@@ -354,7 +420,9 @@ func (e *MeshEngine) refresh() error {
 	}
 	if !member {
 		e.bound = false
+		e.capSeen = map[string]bool{}
 		e.publishGate()
+		e.publishEmptyPeerFeatures()
 		return nil
 	}
 	r, err := verifiedAccountRoster(a)
@@ -370,8 +438,10 @@ func (e *MeshEngine) refresh() error {
 		e.ready = false
 		e.disconnect()
 		e.peers = map[string]meshEnginePeer{}
+		e.capSeen = map[string]bool{}
 		e.store.SetMeshDirectory(nil)
 		e.publishGate()
+		e.publishEmptyPeerFeatures()
 		return nil
 	}
 	oldPeers := e.peers
@@ -397,6 +467,19 @@ func (e *MeshEngine) refresh() error {
 			delete(e.warnings, d.HostID)
 		}
 	}
+	for host := range e.capSeen {
+		if _, ok := peers[host]; !ok {
+			delete(e.capSeen, host)
+		}
+	}
+	for host := range e.bridge.opts.Store.PeerFeatures() {
+		if _, ok := peers[host]; !ok {
+			if err = e.bridge.opts.Store.setPeerFeatures(host, []string{}, &e.binding); err != nil {
+				return err
+			}
+		}
+	}
+	e.publishPeerFeatures()
 	e.feedDirectory()
 	e.enabled = e.bridge.opts.Store.MeshEnabled()
 	nextDir := e.bridge.ListSessions()

@@ -15,8 +15,9 @@ export async function claimForwardWave(store: RemoteChatStore, convId: string, c
   await store.updateForwarding(convId, room => {
     outcome.room = room;
     const pending = new Set([...(room.forward_pending_event_ids ?? []), ...room.pending_flush_event_ids]);
-    const replies = candidates.filter(reply => pending.has(reply.event_id));
+    const replies = candidates.filter(reply => !reply.display_only && pending.has(reply.event_id));
     if (!replies.length) { outcome.reason = "completed"; return; }
+    if (room.fanout_mode === "daemon") { outcome.reason = "stopped"; return; }
     if (room.muted) { outcome.reason = "muted"; return; }
     if (room.forwarding_stopped) { outcome.reason = "stopped"; return; }
     if (room.hop_paused || (!room.hop_unlimited && room.hop_count >= room.hop_budget)) {

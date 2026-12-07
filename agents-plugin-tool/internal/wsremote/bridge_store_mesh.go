@@ -288,16 +288,22 @@ func (s *BridgeStore) deleteMeshPeerDirectory(hostID string, expected *meshBindi
 	if expected != nil && s.mesh.binding != *expected {
 		return meshAccountError("not_member")
 	}
-	if _, ok := s.mesh.directory[hostID]; !ok {
+	_, hasDir := s.mesh.directory[hostID]
+	_, hasCaps := s.peerFeatures[hostID]
+	if !hasDir && !hasCaps {
 		return nil
 	}
 	if err := s.delta(func(tx *sql.Tx) error {
-		_, e := tx.Exec("DELETE FROM bridge_mesh_directory WHERE host_id=?", hostID)
+		if _, e := tx.Exec("DELETE FROM bridge_mesh_directory WHERE host_id=?", hostID); e != nil {
+			return e
+		}
+		_, e := tx.Exec("DELETE FROM mesh_peer_capabilities WHERE host_id=?", hostID)
 		return e
 	}); err != nil {
 		return err
 	}
 	delete(s.mesh.directory, hostID)
+	delete(s.peerFeatures, hostID)
 	return nil
 }
 
@@ -308,12 +314,12 @@ func (s *BridgeStore) ClearMeshAccountState() error {
 	if s.closed {
 		return ErrClosed
 	}
-	if !s.mesh.pauseRow && len(s.mesh.cursors) == 0 && len(s.mesh.directory) == 0 {
+	if !s.mesh.pauseRow && len(s.mesh.cursors) == 0 && len(s.mesh.directory) == 0 && len(s.peerFeatures) == 0 {
 		return nil
 	}
 	// Always delete the pause row, including a foreign-account row ignored on load.
 	if err := s.delta(func(tx *sql.Tx) error {
-		_, e := tx.Exec("DELETE FROM bridge_mesh_pause; DELETE FROM bridge_mesh_cursors; DELETE FROM bridge_mesh_directory;")
+		_, e := tx.Exec("DELETE FROM bridge_mesh_pause; DELETE FROM bridge_mesh_cursors; DELETE FROM bridge_mesh_directory; DELETE FROM mesh_peer_capabilities;")
 		return e
 	}); err != nil {
 		return err
@@ -322,5 +328,6 @@ func (s *BridgeStore) ClearMeshAccountState() error {
 	s.mesh.pauseRow = false
 	s.mesh.cursors = map[string]uint64{}
 	s.mesh.directory = map[string]MeshPeerDirectory{}
+	s.peerFeatures = map[string][]string{}
 	return nil
 }

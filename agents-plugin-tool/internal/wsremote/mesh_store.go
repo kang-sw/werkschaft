@@ -191,8 +191,18 @@ func (s *Store) meshWrite(delta func(*sql.Tx) error, outbound []MeshOutboxRow, m
 			expired = append(expired, seq)
 		}
 	}
+	var publishRooms func()
+	if maintain || s.mesh.maintenance%64 == 0 {
+		publishRooms, err = s.roomMaintenance(tx)
+		if err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	if publishRooms != nil {
+		publishRooms()
 	}
 	for _, key := range pruned {
 		a := s.mesh.admissions[key]

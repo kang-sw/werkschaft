@@ -1,3 +1,4 @@
+import { parseHostJSON, validateRoomHostEnvelope } from "./room-wire.ts";
 import {
   decodeBase64URL, deriveDirectionalKeys, encodeBase64URL,
   encodeWsAuthProtocol, normalizeWireEnvelopeId,
@@ -70,7 +71,7 @@ export interface AdapterOptions {
 }
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
-const hostTypes = new Set(["directory_snapshot", "directory_delta", "reply", "receipt", "turn_status", "system_notice"]);
+const hostTypes = new Set(["directory_snapshot", "directory_delta", "reply", "receipt", "turn_status", "system_notice", "room_sync_manifest", "room_sync_event"]);
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid remote frame");
@@ -119,6 +120,12 @@ function hostEnvelope(value: unknown): HostEnvelope {
   if (frame.v !== 1 || typeof frame.type !== "string" || !hostTypes.has(frame.type) || typeof frame.ts !== "string") {
     throw new Error("Invalid host envelope");
   }
+  if (frame.type === "room_sync_manifest" || frame.type === "room_sync_event") {
+    validateRoomHostEnvelope(frame);
+    return frame as unknown as HostEnvelope;
+  }
+  if ((frame.type === "directory_snapshot" || frame.type === "directory_delta")
+    && frame.daemon_room_fanout !== undefined && typeof frame.daemon_room_fanout !== "boolean") throw new Error("Invalid room capability");
   if (frame.type === "directory_snapshot") {
     directoryEntries(frame.entries);
   } else if (frame.type === "directory_delta") {
@@ -408,7 +415,7 @@ export class LocalDaemonHostAdapter extends SocketHostAdapter {
     this.write({ type: "ack", conv_id: convId, up_to_seq: seq });
   }
   protected override async receive(raw: string, socket: AdapterSocket): Promise<void> {
-    const frame = object(JSON.parse(raw));
+    const frame = object(parseHostJSON(raw));
     if (frame.type === "cf_deploy_progress") {
       await this.emit(frame as unknown as AdapterEvent);
       return;
@@ -419,7 +426,7 @@ export class LocalDaemonHostAdapter extends SocketHostAdapter {
     }
     const envelope = hostEnvelope(frame);
     await this.emit(envelope);
-    if ("conv_id" in envelope && envelope.seq && this.owned.has(envelope.conv_id)) {
+    if ("conv_id" in envelope && "seq" in envelope && envelope.seq && this.owned.has(envelope.conv_id)) {
       if (this.socket === socket) await this.ack(envelope.conv_id, envelope.seq);
     }
   }
@@ -467,7 +474,12 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
     url.searchParams.set("after_seq", String(this.host.last_seq));
     return { url: url.href, protocols: ["ws-remote-relay.v1", encodeWsAuthProtocol(c.token)] };
   }
-  protected override onOpen(socket: AdapterSocket): void { this.flushing.add(socket); }
+  protected override onOpen(socket: AdapterSocket): void {
+    this.flushing.add(socket);
+    void this.send({ v: 1, type: "device_capabilities", features: ["room_sync"] }).catch(() => {
+      if (this.socket === socket) this.reconnectNow();
+    });
+  }
   protected override ping(): string { return "ping"; }
   protected override pong(): string { return "pong"; }
   ownConversation(_convId: string): void {}
@@ -501,7 +513,7 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         const c = this.credentials();
         const keys = await this.directionalKeys();
         const bytes = openEnvelope(keys.h2d, this.hostId, c.slot, "h2d", frame.envelope_id, frame.ciphertext);
-        const envelope = hostEnvelope(JSON.parse(decoder.decode(bytes)));
+        const envelope = hostEnvelope(parseHostJSON(decoder.decode(bytes)));
         await this.emit({ ...envelope, fromFlush: this.flushing.has(socket), relaySeq: seq });
         const moved = movedHost(this.host, envelope);
         const next = { ...(moved ?? this.host), last_seq: moved ? 0 : seq, updated_at: this.remoteOptions.now?.() ?? new Date().toISOString() };

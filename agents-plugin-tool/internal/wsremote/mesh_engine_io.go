@@ -236,6 +236,12 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 		return nil
 	}
 	switch p.Kind {
+	case "room_manifest":
+		return e.roomAdmission(e.store.AdmitRoomManifest(f.SrcHost, *p.Manifest))
+	case "room_event":
+		return e.roomAdmission(e.store.AdmitRoomEvent(ctx, f.SrcHost, *p.RoomEvent))
+	case "room_control":
+		return e.roomAdmission(e.store.AdmitRoomControl(f.SrcHost, *p.Control))
 	case "mail":
 		m := p.Mail
 		_, err = e.store.AdmitMesh(ctx, MeshInbound{SrcHostID: f.SrcHost, SrcHostLabel: peer.label, MailID: m.MailID,
@@ -261,6 +267,12 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 			until = minTime(until, e.bridge.opts.Now().Add(meshBreakerOpen))
 			e.breakerNotice(b.ToSession, e.peerSession(f.SrcHost, b.FromSession), until)
 		}
+	case "host_capabilities":
+		if err = e.bridge.opts.Store.setPeerFeatures(f.SrcHost, p.Features, &e.binding); err != nil {
+			return err
+		}
+		e.capSeen[f.SrcHost] = true
+		e.publishPeerFeatures()
 	case "directory_snapshot", "directory_delta":
 		d, _ := e.bridge.opts.Store.MeshPeerDirectory(f.SrcHost)
 		d.HostID = f.SrcHost
@@ -286,6 +298,15 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 		}
 		if err = e.bridge.opts.Store.putMeshPeerDirectory(d, &e.binding); err != nil {
 			return err
+		}
+		if p.Kind == "directory_snapshot" {
+			if !e.capSeen[f.SrcHost] {
+				if err = e.bridge.opts.Store.setPeerFeatures(f.SrcHost, []string{}, &e.binding); err != nil {
+					return err
+				}
+				e.publishPeerFeatures()
+			}
+			delete(e.capSeen, f.SrcHost)
 		}
 		e.feedDirectory()
 	case "roster_head":
@@ -367,6 +388,13 @@ func (e *MeshEngine) drain() error {
 	return nil
 }
 func (e *MeshEngine) sendSnapshot(host string) error {
+	features := []string{}
+	if e.enabled {
+		features = []string{"daemon_room_fanout"}
+	}
+	if err := e.sendPayload(host, MeshPayload{Kind: "host_capabilities", Features: features}); err != nil {
+		return err
+	}
 	entries := []SessionDirectoryEntry{}
 	if e.enabled {
 		entries = FilterRemoteSessions(e.bridge.ListSessions())
