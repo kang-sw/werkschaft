@@ -100,6 +100,7 @@ test("mobile bootstrap clears loading content before mounting, reconnects on foc
   }
   const container = { ownerDocument: document, textContent: "Loading Werkschaft Remote…" };
   const context = { URL, navigator: {}, RemoteChatBroker: Broker, RemoteRelayHostAdapter: RemoteAdapter,
+    watchPushPrefs: () => () => {},
     watchConnectionRecovery: (doc: Document, win: Window, recover: () => void) => watchConnectionRecovery(doc, win, recover, timers),
     mountRemoteChat: (element: typeof container) => {
       assert.equal(element, container); assert.equal(element.textContent, "", "the mounted shell replaces the loading text");

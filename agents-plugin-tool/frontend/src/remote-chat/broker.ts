@@ -1,3 +1,4 @@
+import { sendPushPrefs } from "./push-prefs.ts";
 import { BrokerRoomWrites } from "./broker-room-writes.ts";
 import { prepareConversationMembers } from "./broker-members.ts";
 import { connectAccountHost } from "./account-runtime.ts";
@@ -805,6 +806,15 @@ export class RemoteChatBroker {
       if (!targetConvId) return this.createRoom(members, payload.label ?? "");
       return this.roomWrites.members(targetConvId, members);
     });
+  }
+
+  getPushPrefs() { return this.store.getPushPrefs(); }
+  putPushPrefs(prefs: import("./types.ts").DevicePushPrefs) { return this.store.putPushPrefs(prefs); }
+  setPushMuted(convId: string, muted: boolean): Promise<void> {
+    return this.enqueue(async () => { await this.roomWrites.update(convId, room => { if (muted) room.push_muted = true; else delete room.push_muted; }); });
+  }
+  syncPushPrefs(): Promise<void> {
+    return this.enqueue(() => sendPushPrefs(this.store, this.adapters.values(), this.stamp()));
   }
 
   syncPushSubscription(subscription: PushSubscription, key?: VapidKeyRecord): Promise<void> {

@@ -2,8 +2,13 @@ import type { ForwardDelivery } from "./forwarding.ts";
 import type { HostColors } from "./host-colors.ts";
 import { validHostColor } from "./host-colors.ts";
 import type {
-  ChatMessage, ContactSession, ConversationRecord, HostRecord, PendingRoomSync, VapidKeyRecord, ZeroSecretBackupV1,
+  ChatMessage, ContactSession, ConversationRecord, DevicePushPrefs, HostRecord, PendingRoomSync, VapidKeyRecord, ZeroSecretBackupV1,
 } from "./types.ts";
+
+function normalizePushPrefs(prefs?: DevicePushPrefs): DevicePushPrefs {
+  const mode = prefs?.preview_mode;
+  return { preview_mode: mode === "sender_only" || mode === "generic" ? mode : "full" };
+}
 
 export interface EventPatch {
   append_reply?: boolean;
@@ -91,6 +96,8 @@ export interface RemoteChatStore {
   listForwardDeliveries(): Promise<ForwardDelivery[]>;
   putForwardDelivery(delivery: ForwardDelivery): Promise<void>;
   deleteForwardDelivery(id: string): Promise<void>;
+  getPushPrefs(): Promise<DevicePushPrefs>;
+  putPushPrefs(prefs: DevicePushPrefs): Promise<void>;
   getHostColors(): Promise<HostColors>;
   putHostColors(colors: HostColors): Promise<void>;
   listHosts(): Promise<HostRecord[]>;
@@ -146,6 +153,9 @@ export class MemoryStore implements RemoteChatStore {
   async listForwardDeliveries(): Promise<ForwardDelivery[]> { return structuredClone([...this.deliveries.values()]); }
   async putForwardDelivery(delivery: ForwardDelivery): Promise<void> { this.deliveries.set(delivery.id, structuredClone(delivery)); }
   async deleteForwardDelivery(id: string): Promise<void> { this.deliveries.delete(id); }
+  private pushPrefs: DevicePushPrefs = { preview_mode: "full" };
+  async getPushPrefs(): Promise<DevicePushPrefs> { return normalizePushPrefs(this.pushPrefs); }
+  async putPushPrefs(prefs: DevicePushPrefs): Promise<void> { this.pushPrefs = normalizePushPrefs(prefs); }
   private colors: HostColors = {};
   async getHostColors(): Promise<HostColors> { return structuredClone(this.colors); }
   async putHostColors(colors: HostColors): Promise<void> { this.colors = structuredClone(colors); }
@@ -305,6 +315,13 @@ export class IndexedDBStore implements RemoteChatStore {
   deleteForwardDelivery(id: string): Promise<void> { return this.write("vapid", s => { s.delete("forward:" + id); }); }
   // Keep schema v1: older clients only access the "device" key in this id-keyed
   // auxiliary store and preserve all other rows when updating their VAPID key.
+  async getPushPrefs(): Promise<DevicePushPrefs> {
+    const row = await this.read<DevicePushPrefs | undefined>("vapid", s => s.get("prefs:push"));
+    return normalizePushPrefs(row);
+  }
+  putPushPrefs(prefs: DevicePushPrefs): Promise<void> {
+    return this.write("vapid", s => { s.put({ id: "prefs:push", ...normalizePushPrefs(prefs) }); });
+  }
   async getHostColors(): Promise<HostColors> {
     const row = await this.read<{ id: string; colors: HostColors } | undefined>("vapid", s => s.get("prefs:host-colors"));
     return row?.colors ?? {};
@@ -380,6 +397,7 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
       ...(c.background_task_count === undefined ? {} : { background_task_count: c.background_task_count }),
     })),
     conversations: conversations.map((c) => ({
+      ...(c.push_muted === undefined ? {} : { push_muted: c.push_muted }),
       conv_id: c.conv_id, conv_kind: c.conv_kind, room_title: c.room_title,
       members: c.members.map((m) => ({ host_id: m.host_id, session_reply_id: m.session_reply_id, muted: m.muted, ...(m.label === undefined ? {} : { label: m.label }) })),
       ...(c.fanout_mode === undefined ? {} : { fanout_mode: c.fanout_mode }),

@@ -1,3 +1,5 @@
+export * from "./remote-chat/push-prefs.ts";
+import { watchPushPrefs } from "./remote-chat/push-prefs.ts";
 export * from "./remote-chat/types.ts";
 export * from "./remote-chat/crypto.ts";
 export * from "./remote-chat/qr.ts";
@@ -83,6 +85,7 @@ async function bootstrap(element: HTMLElement, config: RemoteChatBootstrapConfig
     }
     const pushController = config.pushController ?? (mode === "mobile" && !config.swRegistrationError && typeof navigator !== "undefined" && "serviceWorker" in navigator
       ? createBrowserPushController(broker, config.registration ?? navigator.serviceWorker.ready) : undefined);
+    if (mode === "mobile") cleanups.push(watchPushPrefs(broker));
     for (const host of await store.listHosts()) {
       if (host.is_local || host.status !== "paired") continue;
       const adapterOptions: RemoteAdapterOptions = { ...config.remoteOptions, persistHost: (record) => store.putHost(record) };
