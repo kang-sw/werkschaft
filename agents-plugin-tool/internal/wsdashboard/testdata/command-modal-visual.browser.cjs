@@ -76,7 +76,7 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await control('stream', { rid: cfg.miniA, text: 'Streaming read-only context lookup' });
       await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
       const frame = await miniFrame();
-      await frame.locator('.d-turn').first().waitFor();
+      await frame.locator('.d-turn:not([hidden])').first().waitFor();
       await frame.locator('.doc-frame').first().waitFor();
       await save(page, `impl-${theme}-running-stream-digest.png`);
       await save(reference, `ref-${theme}-running-stream-digest.png`);

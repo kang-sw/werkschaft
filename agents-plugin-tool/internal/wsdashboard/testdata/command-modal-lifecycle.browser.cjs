@@ -71,7 +71,7 @@ module.exports = async function lifecycle(ctx) {
     assert(serialized.includes('<ws:view>'), 'restart recovers view source');
   }
   frame = await miniFrame();
-  await frame.locator('#r-entries .d-turn').first().waitFor();
+  await frame.locator('#r-entries .d-turn:not([hidden])').first().waitFor();
   await frame.locator('#r-entries iframe.doc-frame').first().waitFor();
 
   // Exercise all three real owners together: the mini document opens a broker
@@ -107,6 +107,7 @@ module.exports = async function lifecycle(ctx) {
     const records = window.__commandModalSockets.filter(r => r.url.includes(path));
     return { total: records.length, active: records.filter(r => r.socket.readyState === WebSocket.OPEN).length };
   }, socketPath);
+  const turnKeys = await frame.locator('#r-entries .d-turn').evaluateAll(nodes => nodes.map(node => node.dataset.key));
   assert.equal(before.active, 1);
   await page.evaluate(rid => {
     window.__commandModalStates = [];
@@ -128,10 +129,11 @@ module.exports = async function lifecycle(ctx) {
     return records.length > total && records.filter(r => r.socket.readyState === WebSocket.OPEN).length === 1;
   }, { path: socketPath, total: before.total });
   await page.waitForFunction(() => window.__commandModalStates.some(s => s.connected && !s.reconnecting));
-  await frame.locator('#r-entries .d-turn').first().waitFor();
+  await frame.locator('#r-entries .d-turn:not([hidden])').first().waitFor();
   await frame.locator('#r-entries iframe.doc-frame').first().waitFor();
   await frame.getByText('mini-private-phrase', { exact: false }).first().waitFor();
   const turns = await frame.locator('#r-entries .d-turn').count();
+  assert.deepEqual(await frame.locator('#r-entries .d-turn').evaluateAll(nodes => nodes.map(node => node.dataset.key)), turnKeys, 'reconnect preserves existing turn identities exactly once');
   const views = await frame.locator('#r-entries iframe.doc-frame').count();
   await input.fill('Reconnect lookup');
   await input.press('Enter');
@@ -140,9 +142,11 @@ module.exports = async function lifecycle(ctx) {
   await frame.locator('#r-convlive').filter({ hasText: 'Reconnect streaming marker' }).waitFor();
   await control('settle', { rid: cfg.miniA, text: 'Reconnect settled marker' });
   await frame.locator('#r-entries').filter({ hasText: 'Reconnect settled marker' }).waitFor();
-  assert.equal(await frame.locator('#r-entries .d-turn').count(), turns, 'reconnect preserves tool turns without duplication');
+  assert.equal(await frame.locator('#r-entries .d-turn').count(), turns + 1, 'one submitted turn appends exactly one turn');
+  const settledKeys = await frame.locator('#r-entries .d-turn').evaluateAll(nodes => nodes.map(node => node.dataset.key));
+  for (const key of turnKeys) assert.equal(settledKeys.filter(value => value === key).length, 1, 'existing turn remains unique after continuation');
   assert.equal(await frame.locator('#r-entries iframe.doc-frame').count(), views, 'reconnect preserves view without duplication');
-  assert.equal(await frame.locator('#r-entries').evaluate(node => node.textContent.split('Reconnect settled marker').length - 1), 1);
+  assert.equal(await frame.locator('#r-entries .bub').filter({ hasText: 'Reconnect settled marker' }).count(), 1, 'settled reply appears once in the conversation body');
   console.log('PASS native WebSocket reconnect restores tools/views and continues streaming exactly once');
 
   expected.set(`503 /s/${cfg.leadA}/mini-chat/harness`, 1);
@@ -158,7 +162,7 @@ module.exports = async function lifecycle(ctx) {
   await control('digest-error', { on: '1' });
   expected.set(`502 /s/${cfg.leadA}/mini-chat/digest`, 1);
   await page.locator('.cq-digest-acts .cq-btn-primary').click();
-  await page.locator('.cq-digest-err').waitFor();
+  await page.locator('.cq-digest-card .cq-digest-err').waitFor();
   assert.equal(await page.locator('.cq-confirm-card').count(), 0, 'delivery failure never confirms');
   await control('digest-error', { on: '0' });
   await page.locator('.cq-digest-acts .cq-btn-primary').click();
@@ -260,7 +264,7 @@ module.exports = async function lifecycle(ctx) {
     await page.unroute(stateRoute);
     await page.evaluate(() => window.WsCommandModal.close());
     await open();
-    await (await miniFrame()).locator('#r-entries .d-turn').first().waitFor();
+    await (await miniFrame()).locator('#r-entries .d-turn:not([hidden])').first().waitFor();
     assert.equal((await state(cfg.leadA)).explicit.harness, 'codex', 'state errors preserve persisted harness');
   }
   console.log('PASS explicit 404/503 mini state compatibility with real search and recovery');
