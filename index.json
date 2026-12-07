@@ -553,17 +553,7 @@
       }
     },
     "261207-feat-memo-ui-mod-send-markdown-and-todo-checkbox": {
-      "registered_at": "2026-12-07T01:16:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T01:34:51Z",
-        "impl": {
-          "branch": "impl/develop/rabid-wow-gonad"
-        }
-      }
+      "registered_at": "2026-12-07T01:16:59Z"
     },
     "261207-feat-rail-os-folder-drag-drop-workspace-admission": {
       "registered_at": "2026-12-07T01:54:37Z"
