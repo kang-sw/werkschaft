@@ -559,7 +559,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-07T02:20:42Z"
+        "touched_at": "2026-12-07T02:23:37Z",
+        "impl": {
+          "branch": "impl/develop/bath-wipe-carol"
+        }
       }
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
