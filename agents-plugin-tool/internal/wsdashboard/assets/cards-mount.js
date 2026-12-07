@@ -250,7 +250,7 @@
 
   window.WsCards = {
     snapshotView: viewSnapshot,
-    viewLive: viewLive,
+    viewLive: viewLive, applyViewScroll: viewApplyScroll,
     explorerViewState: explorerViewState, restoreExplorerView: restoreExplorerView, restoreInlineView: restoreInlineView,
     icon: licon,
     cursor: function () { return G.normCursor(galCursor); },

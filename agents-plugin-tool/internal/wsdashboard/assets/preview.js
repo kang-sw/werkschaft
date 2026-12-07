@@ -166,11 +166,10 @@
     card._previewZoom = normPreviewZoom(state.zoom);
     card._previewZoomRaw = state.zoomRaw || card._previewZoom;
   }
+  function holdView(card, state) { card._previewScroll = state; }
   function resumeView(card) {
     var state = card._previewScroll;
-    if (!state || !card._previewFilled || !cards.viewLive(card.body)) return;
-    card.body.scrollTop = state.scrollTop || 0; card.body.scrollLeft = state.scrollLeft || 0;
-    card._previewScroll = null;
+    if (state && card._previewFilled && cards.applyViewScroll(card.body, state)) card._previewScroll = null;
   }
   function note(card, text, offerOpen) {
     var box = mk("div", "pv-none");
@@ -672,7 +671,7 @@
       answers = new WeakMap();
       hooks = {};
     },
-    viewState: viewState, restoreView: restoreView, resumeView: resumeView,
+    viewState: viewState, restoreView: restoreView, resumeView: resumeView, holdView: holdView,
     mountGlobal: mountGlobal,
     unmountGlobal: unmountGlobal,
     updateGlobal: updateGlobal,
@@ -762,6 +761,7 @@
           var state = viewState(view);
           return state && Object.assign({ path: current.path, root: view.data.root || "", line: view.data.line }, state);
         },
+        holdView: function (state) { holdView(view, state); },
         resumeView: function () { resumeView(view); },
         current: function () { return current; },
         destroy: function () {

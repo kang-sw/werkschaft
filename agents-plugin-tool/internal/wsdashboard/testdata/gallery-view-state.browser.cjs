@@ -29,12 +29,9 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
       if(!localStorage.getItem(prefix+'livesession')) localStorage.setItem(prefix+'livesession',JSON.stringify(record));
       if(!localStorage.getItem(prefix+'livepeer')) localStorage.setItem(prefix+'livepeer',JSON.stringify({cards:[],topics:[]}));
       if(!localStorage.getItem('ws.dashboard.bgal.cursor')) localStorage.setItem('ws.dashboard.bgal.cursor','{"scope":"session"}');
-      window.__pvscroll=[];
-      const descriptor=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
-      Object.defineProperty(Element.prototype,'scrollTop',{...descriptor,set(value){
-        descriptor.set.call(this,value);
-        if(this.matches('.bc-body') && this.closest('[data-card="pv"]')) __pvscroll.push({value,actual:descriptor.get.call(this),height:this.clientHeight,max:this.scrollHeight-this.clientHeight,stack:new Error().stack});
-      }});
+      window.__scrollWrites=[];
+      const scroll=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
+      Object.defineProperty(Element.prototype,'scrollTop',{...scroll,set(value){scroll.set.call(this,value);if(this.matches('.bc-body') && this.closest('[data-card="pv"]')) __scrollWrites.push({value,actual:scroll.get.call(this),height:this.clientHeight,range:this.scrollHeight-this.clientHeight,style:this.style.contentVisibility});}});
       document.addEventListener('DOMContentLoaded',() => {
         const css=document.createElement('style'); css.textContent='.pv-sand {min-height:1800px}'; document.head.append(css);
       });
@@ -50,22 +47,8 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     await f.evaluate(()=>document.querySelector('#conv-right-group [data-cv-right="board"], #tabbar [data-tab="board"]').click());
     await show(f,'preview');
     await f.evaluate(()=>{
-      window.__readingTrace=[];
-      window.__traceReading=phase=>{
-        const c=WsCards.list('preview').find(c=>c.id==='pv'), b=c && c.body;
-        __readingTrace.push({phase,rid:WsSessionState().rid,top:b?.scrollTop,isConnected:b?.isConnected,
-          same:b===window.__originalPreviewBody,offsetParent:b?.offsetParent?.className,height:b?.clientHeight,
-          scrollHeight:b?.scrollHeight,pending:c?._previewScroll,html:b?.innerHTML.length});
-      };
-      const snapshot=WsCards.snapshotView;
-      WsCards.snapshotView=function(...args){__traceReading('snapshotView-entry');return snapshot.apply(this,args);};
-      const save=window.wsSaveSessionView;
-      window.wsSaveSessionView=function(...args){__traceReading('wsSaveSessionView-entry');return save && save.apply(this,args);};
-    });
-    await f.evaluate(()=>{
       const c=WsCards.list('preview').find(c=>c.id==='pv'); c._previewZoomWheel(-19,0); c.body.scrollTop=321;
       window.__expectedPreview={top:c.body.scrollTop,zoom:c._previewZoom,raw:c._previewZoomRaw};
-      window.__originalPreviewBody=c.body; __traceReading('right-after-set');
     });
     await show(f,'explorer');
     await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('inline.html',{root:document.documentElement.getAttribute('data-root') || ''}));
@@ -85,22 +68,16 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     await show(f,'preview');
     const expected=await f.evaluate(()=>({preview:__expectedPreview,inline:__expectedInline,topic:__expectedTopic}));
     assert.equal(expected.preview.top,321); assert.equal(expected.inline.scrollTop,234); assert.equal(expected.topic,222);
-    await f.evaluate(()=>{
-      __traceReading('before-final-setup');
-      // Other fixture setup may finish a lazy board update. Establish the
-      // reading positions after that setup, on the same bodies snapshot reads.
-      const pv=WsCards.list('preview').find(c=>c.id==='pv'); pv.body.scrollTop=321;
-      WsCards.list('explorer')[0].body.querySelector('.file-preview-body').scrollTop=234;
-      document.querySelector('section.topic[data-topic="deep"] > .gal-pbody').scrollTop=222;
-      __traceReading('immediately-before-swap');
-    });
+    try { await f.waitForFunction(()=>WsCards.list('preview').find(c=>c.id==='pv').body.scrollTop===321); }
+    catch(e) {
+      console.log('page-back-failure',JSON.stringify(await f.evaluate(()=>{const c=WsCards.list('preview').find(c=>c.id==='pv'),b=c.body;return {writes:__scrollWrites,pending:c._previewScroll,memo:top.WsShell.memo('ws.gallery.view',64,0).table('livesession').get('c:pv'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,selfVisible:b.checkVisibility({contentVisibilityAuto:true}),childVisible:b.firstElementChild.checkVisibility({contentVisibilityAuto:true})};})));
+      throw e;
+    }
+    console.log('PASS in-session page-away/page-back preserves preview scroll');
     await swap(f,'livepeer');
-    console.log('reading-snapshot-trace',JSON.stringify(await f.evaluate(()=>__readingTrace)));
     assert.equal(await f.evaluate(()=>top.WsShell.memo('ws.gallery.view',64,0).table('livesession').has('c:default')),false,'(b) defaults omitted');
     console.log('PASS (b) default card leaves no memo entry');
-    console.log('pv-saved',await f.evaluate(()=>top.WsShell.memo('ws.gallery.view',64,0).table('livesession').get('c:pv')));
     await swap(f,'livesession'); await ready(f); await show(f,'preview');
-    console.log('pv-scroll-trace',JSON.stringify(await f.evaluate(()=>({trace:__pvscroll,pending:WsCards.list('preview').find(c=>c.id==='pv')._previewScroll}))));
     assert.deepEqual(await f.evaluate(()=>{const c=WsCards.list('preview').find(c=>c.id==='pv');return {top:c.body.scrollTop,zoom:c._previewZoom,raw:c._previewZoomRaw};}),expected.preview);
     await show(f,'explorer');
     await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===234);

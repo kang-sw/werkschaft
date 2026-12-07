@@ -63,3 +63,45 @@ test('preview scroll waits for a live body, consumes once, and an explicit line 
   assert.equal(card.body.scrollTop,19*18-Math.round(card.body.clientHeight/3));
   assert.equal(card._previewScroll,null);
 });
+
+test('own skipped contents and inactive pages carry prior offsets forward', () => {
+  const c=runtime(), table=c.viewTable(false);
+  const body={isConnected:true,clientWidth:100,clientHeight:100,scrollTop:0,scrollLeft:0,
+    checkVisibility:()=>true,firstElementChild:{checkVisibility:()=>false}};
+  c.topics.skipped={el:{'gal-pbody':body}};
+  c.viewWrite(table,'p:t:skipped',{scrollTop:321});
+  c.viewSnapshot();
+  assert.equal(c.viewRead(table,'p:t:skipped').scrollTop,321);
+  assert.equal(c.viewLive(body),false);
+  body.firstElementChild.checkVisibility=()=>true;
+  assert.equal(c.viewLive(body),true);
+  body.closest=()=>({hasAttribute:()=>false}); assert.equal(c.viewLive(body),false);
+  delete body.closest; body.isConnected=false; assert.equal(c.viewLive(body),false);
+});
+
+test('pending scroll reveals only the selected page and restores exact inline style', () => {
+  const c=runtime(); let value='',priority='',reveals=0,active=false,connected=true;
+  const body={clientWidth:100,clientHeight:100,scrollTop:0,scrollLeft:0,
+    get isConnected(){return connected;},closest:()=>({hasAttribute:()=>active}),checkVisibility:()=>true,
+    firstElementChild:{checkVisibility:()=>value==='visible'},
+    style:{getPropertyValue:()=>value,getPropertyPriority:()=>priority,
+      setProperty:(k,v,p)=>{value=v;priority=p;reveals++;},removeProperty:()=>{value='';priority='';}}};
+  assert.equal(c.viewApplyScroll(body,{scrollTop:321}),false); assert.equal(reveals,0);
+  active=true; assert.equal(c.viewApplyScroll(body,{scrollTop:321}),true);
+  assert.equal(body.scrollTop,321); assert.equal(value,''); assert.equal(priority,''); assert.equal(reveals,1);
+  value='auto';priority='important'; assert.equal(c.viewApplyScroll(body,{scrollTop:42}),true);
+  assert.equal(value,'auto'); assert.equal(priority,'important');
+  connected=false; assert.equal(c.viewApplyScroll(body,{scrollTop:9}),false); assert.equal(body.scrollTop,42);
+});
+
+test('page navigation captures only outgoing leaves through owner lookups', () => {
+  const c=runtime(),el={},body={clientWidth:100,clientHeight:100,scrollTop:222,scrollLeft:0};
+  const card={id:'read',el,kind:'preview',k:{viewState:()=>({scrollTop:321,zoom:1.25})}};
+  c.galCursor={scope:'session'};c.gal={pages:[{root:{}}]};c.G={leaves:()=>['c:read','t:deep']};
+  c.paneEls={'c:read':{firstElementChild:el}};c.topics.deep={el:{'gal-pbody':body}};
+  c.window={WsPreview:{holdView:(card,state)=>{card.pending=state;}}};
+  c.viewRestoreCard(card);c.viewLeavePage(0);
+  assert.equal(c.viewRead(c.viewTable(false),'c:read').scrollTop,321);
+  assert.equal(card.pending.scrollTop,321); assert.equal(c.viewRead(c.viewTable(false),'p:t:deep').scrollTop,222);
+  assert.equal(c.viewScrollPending.get(body).scrollTop,222);
+});
