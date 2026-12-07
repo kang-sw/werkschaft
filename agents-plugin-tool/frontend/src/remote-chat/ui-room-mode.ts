@@ -10,11 +10,11 @@ const hostNames = (ids: readonly string[] | undefined, hosts: HostRecord[]) =>
 export const isDaemonRoom = (room: Pick<ConversationRecord, "fanout_mode">) => room.fanout_mode === "daemon";
 
 /** Compact status badge for a display-only message; empty when forwarding was not stopped. */
-export function messageStatus(message: ChatMessage, hosts: HostRecord[], t: Translate): string {
+export function messageStatus(message: ChatMessage, _hosts: HostRecord[], t: Translate): string {
   switch (message.stop_reason) {
     case "hop_limit": return t("홉 한도 도달");
     case "loop_breaker": return t("루프 방지로 전달 중지");
-    case "peer_unsupported": return t("전달되지 않음: {0}").replace("{0}", hostNames(message.skipped_hosts, hosts));
+    case "peer_unsupported": return t("전달되지 않음: {0}").replace("{0}", (message.skipped_hosts ?? []).join(", "));
     case "mesh_unavailable": return t("에이전트 메시 사용 불가");
     case "paused": return t("전달 일시정지됨");
   }

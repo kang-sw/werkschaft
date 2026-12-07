@@ -16,6 +16,12 @@ This file is the spine every implementation leaf builds against. It extends
   `X25519Pub` equals the device's stored public key — and (b) advertised the
   `room_sync` feature through `device_capabilities`. Host-scoped (guest) slots
   and the local drawer are never owner slots.
+- **Account binding**: the bridge account epoch, account ID, and relay URL scope
+  all room manifests, events, pending local work, sync rows, and room reply
+  handles. A leave/rejoin advances the epoch even for the same account. The
+  mailbox reconciles its durable binding marker before access; cleanup and the
+  marker commit together, so a restart between the two SQLite stores retries
+  cleanup. Unscoped legacy room rows are cleared and resynchronized by owners.
 - **Room client ID**: the reserved `InboundRequest.ClientID` constant
   `RoomClientID = "ws-room"` used for deliveries whose source is another agent
   of the room (peer host or same-host sibling). It never names a device.
@@ -288,10 +294,13 @@ Cosmetic renames are allowed; record them in the leaf's commit.
 
 ### Origin fan-out (`Store.send`, Decision 14)
 
-`send(session, handle, content, "reply")` on a browser or room-client handle
-whose `ConvID` has a manifest with `fanout_mode: "daemon"` becomes origin
-fan-out (a `system_notice` through such a handle is dropped and logged).
-A handle with no daemon manifest keeps the 1:1 reply path; a `RoomClientID`
+`send(session, handle, content, "reply")` on a group browser handle with
+persisted, currently certified account-owner provenance, or a current-binding
+room-client handle, whose `ConvID` has a manifest with
+`fanout_mode: "daemon"` becomes origin fan-out (a `system_notice` through such a handle is dropped and logged).
+Guest handles and direct-message handles keep the direct reply path even
+when their `ConvID` matches a daemon manifest. A browser handle with no daemon
+manifest keeps the 1:1 reply path; a `RoomClientID`
 handle without a daemon manifest is refused (`peer_unavailable`,
 `daemon-driven room is no longer active`). In order, under `s.mu`:
 
@@ -313,7 +322,10 @@ handle without a daemon manifest is refused (`peer_unavailable`,
    host, and one `room_sync_event` row (`display_only`) per owner slot —
    always written, gated or not.
 6. After unlock: `DeliverPendingRoomLocal` admits same-host siblings, then
-   clears `pending_json`; notify mesh and bridge drains.
+   clears `pending_json`; notify mesh and bridge drains. Once the transaction
+   commits, local enqueue errors leave the send accepted. Bridge maintenance
+   retries pending sibling deliveries with bounded exponential backoff; it
+   resumes the stored event without another hop, mesh row, or owner copy.
 
 Inbound `room_event` (`AdmitRoomEvent`): dedupe by `origin_event_id` (a
 duplicate only re-runs pending local deliveries); apply the embedded manifest;
@@ -348,10 +360,23 @@ every owner slot except the sender's.
   `sender_label`, `forwarding_stopped`, `stop_reason`, `skipped_hosts`,
   `marker`).
 - A room is daemon-eligible iff every member host advertises
-  `daemon_room_fanout: true` and is reached through an account slot;
+  `daemon_room_fanout: true` and is reached through an account slot in the same
+  non-empty account as every other member host;
   eligibility ignores the owner's other devices (`(2555)=a`).
 - Daemon rooms: no broker forwarding waves or flush prompts; `room_sync_event`
   is ingested display-only, deduped by `origin_event_id` (`seen_events`);
   `room_sync_manifest` applies by Decision 11 ordering and creates unknown
   rooms; `gap_detected` from a member host inserts one localized gap marker
   per affected daemon room.
+
+- Room manifests and controls are retained on the conversation in the same
+  atomic local update that publishes the edited state. Pending targets flush
+  on reconnect using stable control IDs and manifest revisions. Relay-backed
+  targets remain pending until `accepted`; disconnects, relay errors, and a
+  bounded ACK timeout retry the same IDs. Target account/slot identity is checked
+  again before dispatch. Each target removal uses an atomic conversation update.
+  Controls retain per-host order. Retained same-account browser manifests also
+  reconcile on capability snapshots, restoring rooms after legacy row fencing.
+- A daemon `hop_limit` stop sets the room's hop-paused banner without enabling
+  browser forwarding. Continue sends `reset_hops`; resume/reset clears the
+  banner. Mixed-account membership retains or falls back to PWA authority.

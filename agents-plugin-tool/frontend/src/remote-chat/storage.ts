@@ -2,7 +2,7 @@ import type { ForwardDelivery } from "./forwarding.ts";
 import type { HostColors } from "./host-colors.ts";
 import { validHostColor } from "./host-colors.ts";
 import type {
-  ChatMessage, ContactSession, ConversationRecord, HostRecord, VapidKeyRecord, ZeroSecretBackupV1,
+  ChatMessage, ContactSession, ConversationRecord, HostRecord, PendingRoomSync, VapidKeyRecord, ZeroSecretBackupV1,
 } from "./types.ts";
 
 export interface EventPatch {
@@ -15,20 +15,43 @@ export interface EventPatch {
   completed_forward_ids?: string[];
 }
 
+function manifestNewer(a: { manifest_rev?: number; updated_by_device?: string }, b: { manifest_rev?: number; updated_by_device?: string }): boolean {
+  const revA = a.manifest_rev ?? 0, revB = b.manifest_rev ?? 0;
+  return revA > revB || (revA === revB && (a.updated_by_device ?? "") > (b.updated_by_device ?? ""));
+}
+
+function retainPendingRoomSync(pending: PendingRoomSync[] | undefined, incoming: ConversationRecord): PendingRoomSync[] | undefined {
+  if (!pending?.length) return undefined;
+  const kept = pending.filter(entry => {
+    const manifest = entry.envelope.manifest;
+    return !manifest || manifestNewer(manifest, incoming);
+  });
+  return kept.length ? kept : undefined;
+}
+
 // Reply ingestion merges only its new source ID into the transaction's current
 // room. Cached tab snapshots cannot restore consumed IDs or reset HOP/modes.
 function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): ConversationRecord | undefined {
   if (patch.room_manifest && current?.manifest_rev && patch.conversation) {
-    const next = patch.conversation;
-    if ((next.manifest_rev ?? 0) < current.manifest_rev || (next.manifest_rev === current.manifest_rev
-      && (next.updated_by_device ?? "") <= (current.updated_by_device ?? ""))) return current;
+    if (!manifestNewer(patch.conversation, current)) return current;
   }
   if (patch.room_manifest && current && patch.conversation) {
     const next = patch.conversation;
-    return { ...current, conv_kind: next.conv_kind, room_title: next.room_title, members: next.members,
+    const pending = retainPendingRoomSync(current.pending_room_sync, next);
+    const merged: ConversationRecord = { ...current, conv_kind: next.conv_kind, room_title: next.room_title, members: next.members,
       fanout_mode: next.fanout_mode, manifest_rev: next.manifest_rev, updated_by_device: next.updated_by_device,
       hop_unlimited: next.hop_unlimited, hop_budget: next.hop_budget, forwarding_stopped: next.forwarding_stopped,
-      hop_paused: false, pending_flush_event_ids: [], forward_pending_event_ids: [], updated_at: next.updated_at };
+      hop_paused: next.fanout_mode === "daemon" && !next.hop_unlimited && !(current.forwarding_stopped && !next.forwarding_stopped) ? current.hop_paused : false,
+      pending_flush_event_ids: [], forward_pending_event_ids: [], updated_at: next.updated_at };
+    if (next.fanout_mode === "daemon") {
+      const account = next.daemon_account_id ?? current.daemon_account_id;
+      if (account) merged.daemon_account_id = account; else delete merged.daemon_account_id;
+    } else {
+      delete merged.daemon_account_id;
+      delete merged.daemon_hop_event_ts;
+    }
+    if (pending) merged.pending_room_sync = pending; else delete merged.pending_room_sync;
+    return merged;
   }
   if ((!patch.append_reply && !patch.reset_hops) || !current || !patch.message) return patch.conversation;
   const room = structuredClone(current);
@@ -36,12 +59,25 @@ function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): 
     const field = patch.message.fromFlush ? "pending_flush_event_ids" : "forward_pending_event_ids";
     room[field] = [...new Set([...(room[field] ?? []), patch.message.event_id])];
   }
+  if (patch.append_reply && patch.message.display_only && room.fanout_mode === "daemon") {
+    const eventTime = Date.parse(patch.message.ts);
+    const lastTime = room.daemon_hop_event_ts ? Date.parse(room.daemon_hop_event_ts) : NaN;
+    if (!Number.isFinite(lastTime) || !Number.isFinite(eventTime) || eventTime >= lastTime) {
+      room.daemon_hop_event_ts = patch.message.ts;
+      if (patch.message.forwarding_stopped && patch.message.stop_reason === "hop_limit") room.hop_paused = true;
+      else if (patch.message.role === "human" || !patch.message.forwarding_stopped) room.hop_paused = false;
+    }
+  }
   if (patch.reset_hops) {
     room.hop_count = 0;
     room.hop_paused = false;
     if (room.fanout_mode !== "daemon") room.hop_budget = patch.conversation?.hop_budget ?? room.hop_budget;
   }
-  room.updated_at = patch.conversation?.updated_at ?? room.updated_at;
+  const nextTs = patch.conversation?.updated_at;
+  if (nextTs) {
+    const nextTime = Date.parse(nextTs), curTime = Date.parse(room.updated_at);
+    if (!Number.isFinite(curTime) || !Number.isFinite(nextTime) || nextTime >= curTime) room.updated_at = nextTs;
+  }
   return room;
 }
 
@@ -349,6 +385,7 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
       ...(c.fanout_mode === undefined ? {} : { fanout_mode: c.fanout_mode }),
       ...(c.manifest_rev === undefined ? {} : { manifest_rev: c.manifest_rev }),
       ...(c.updated_by_device === undefined ? {} : { updated_by_device: c.updated_by_device }),
+      ...(c.daemon_account_id === undefined ? {} : { daemon_account_id: c.daemon_account_id }),
       ...(c.auto_flush_preference === undefined ? {} : { auto_flush_preference: c.auto_flush_preference }),
       ...(c.hop_unlimited === undefined ? {} : { hop_unlimited: c.hop_unlimited }),
       ...(c.forwarding_stopped === undefined ? {} : { forwarding_stopped: c.forwarding_stopped }),

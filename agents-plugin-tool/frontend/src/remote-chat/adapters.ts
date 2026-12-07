@@ -1,4 +1,4 @@
-import { parseHostJSON, validateRoomHostEnvelope } from "./room-wire.ts";
+import { parseHostJSON, roomTrafficWireSeed, validateRoomHostEnvelope } from "./room-wire.ts";
 import {
   decodeBase64URL, deriveDirectionalKeys, encodeBase64URL,
   encodeWsAuthProtocol, normalizeWireEnvelopeId,
@@ -22,6 +22,7 @@ import type {
 export type AdapterState = "connecting" | "connected" | "reconnecting" | "disconnected";
 export type AdapterEvent =
   | (HostEnvelope & { fromFlush?: boolean; relaySeq?: number })
+  | { type: "accepted"; envelopeId: string }
   | { type: "flush_complete"; headSeq: number }
   | { type: "gap_detected"; earliestSeq: number }
   | { type: "state"; state: AdapterState; error?: string }
@@ -32,6 +33,7 @@ export type AdapterEvent =
 export interface HostAdapter {
   readonly hostId: string;
   readonly isLocal: boolean;
+  readonly tracksRelayAccept?: boolean;
   readonly connectionState?: AdapterState;
   connect(): void;
   disconnect(): void;
@@ -441,6 +443,7 @@ export interface RemoteAdapterOptions extends AdapterOptions {
 export class RemoteRelayHostAdapter extends SocketHostAdapter {
   readonly hostId: string;
   readonly isLocal = false;
+  readonly tracksRelayAccept = true;
   private host: HostRecord;
   private readonly remoteOptions: RemoteAdapterOptions;
   private keys: Promise<DirectionalKeys> | undefined;
@@ -489,9 +492,13 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
     const c = this.credentials();
     const keys = await this.directionalKeys();
     // A group event may target several sessions on one slot. Relay dedupe is
-    // slot-scoped, so preserve the timeline ID inside a recipient-specific wire ID.
-    const id = await normalizeWireEnvelopeId(envelope.type === "message"
-      ? JSON.stringify([envelope.event_id, envelope.session_reply_id]) : crypto.randomUUID());
+    // slot-scoped, so preserve stable message/room identities in wire IDs.
+    const seed = envelope.type === "message"
+      ? JSON.stringify([envelope.event_id, envelope.session_reply_id])
+      : envelope.type === "room_control" || envelope.type === "room_manifest_upsert"
+        ? roomTrafficWireSeed(envelope)
+        : crypto.randomUUID();
+    const id = await normalizeWireEnvelopeId(seed);
     const ciphertext = sealEnvelope(keys.d2h, this.hostId, c.slot, "d2h", id, encoder.encode(JSON.stringify(envelope)));
     this.write({ type: "send", envelope_id: id, ciphertext }, socket);
   }
@@ -533,7 +540,11 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         if (this.host.last_seq > 0 && sequence(frame.earliest_seq) > this.host.last_seq + 1)
           await this.emit({ type: "gap_detected", earliestSeq: sequence(frame.earliest_seq) });
         return;
-      case "accepted": return;
+      case "accepted":
+        if (typeof frame.envelope_id === "string" && frame.envelope_id) {
+          await this.emit({ type: "accepted", envelopeId: frame.envelope_id });
+        }
+        return;
       case "error":
         await this.emit({ type: "error", code: typeof frame.code === "string" ? frame.code : "relay_error" });
         return;

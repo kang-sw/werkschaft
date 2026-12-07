@@ -56,8 +56,24 @@ func TestMeshEngineCapabilitiesOrdering(t *testing.T) {
 	a, b := newMeshEnginePair(t)
 	aHost := a.store.HostIdentity().HostID
 	bHost := b.store.HostIdentity().HostID
-	wstestutil.Wait(t, "initial peer capability", func() (bool, string) {
-		return a.bridge.Mesh().PeerHasFeature(bHost, "daemon_room_fanout"), fmt.Sprint(a.store.PeerFeatures())
+	// Wait until A has consumed B's full initial flush_complete sequence
+	// (host_capabilities, directory_snapshot, roster_head) and any initial
+	// SetEnabled snapshots so no startup frame remains queued past cursor.
+	wstestutil.Wait(t, "initial peer capability and startup frames consumed", func() (bool, string) {
+		cur := a.store.MeshCursors()[bHost]
+		if !a.bridge.Mesh().PeerHasFeature(bHost, "daemon_room_fanout") || cur < 3 {
+			return false, fmt.Sprintf("cur=%d features=%v", cur, a.store.PeerFeatures())
+		}
+		inboxes, err := a.relayStore.MeshReplay(aHost, map[string]uint64{bHost: cur}, a.now())
+		if err != nil {
+			return false, err.Error()
+		}
+		for _, inbox := range inboxes {
+			if inbox.Source == bHost && len(inbox.Envelopes) > 0 {
+				return false, fmt.Sprintf("cur=%d remaining=%d", cur, len(inbox.Envelopes))
+			}
+		}
+		return true, ""
 	})
 	quietMeshEngine(t, a)
 	cursor := a.store.MeshCursors()[bHost]

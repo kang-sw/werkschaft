@@ -16,6 +16,7 @@ import (
 type roomOnlyBridgeMailbox struct {
 	BridgeMailbox
 	bridgeRoomMailbox
+	bridgeRoomLocalMailbox
 }
 
 type roomRuntimePush struct{ sent chan struct{} }
@@ -49,7 +50,7 @@ func newRoomBridgeOwners(t *testing.T, noMesh bool) (*bridgeTestFixture, []roomR
 	f.opts.HTTPClient = af.server.Client()
 	f.opts.CFDeploy.Sleep = func(ctx context.Context, _ time.Duration) error { <-ctx.Done(); return ctx.Err() }
 	if noMesh {
-		f.opts.Mailbox = roomOnlyBridgeMailbox{f.mailbox, f.mailbox}
+		f.opts.Mailbox = roomOnlyBridgeMailbox{f.mailbox, f.mailbox, f.mailbox}
 	}
 	return f, owners
 }

@@ -68,6 +68,8 @@ type InboundRequest struct {
 	Members        string
 	Content        string
 	TrustedLocal   bool
+	// Internal pending-room fence; adapters never copy this from device JSON.
+	RoomBinding meshBinding `json:"room_binding,omitempty"`
 }
 type AdmitResult struct {
 	Handle      string

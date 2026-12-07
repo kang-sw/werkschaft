@@ -40,9 +40,11 @@ func TestRoomReplayOriginSiblingTransientFailureManifestChangeAndReconcile(t *te
 	}
 	f.mb.mu.Unlock()
 
-	err := f.s.SendReply("alpha", h, "durable origin body")
-	if !errors.Is(err, transientErr) {
-		t.Fatalf("expected transient error from SendReply, got %v", err)
+	if err := f.s.SendReply("alpha", h, "durable origin body"); err != nil {
+		t.Fatalf("accepted room send must not return post-commit local enqueue error: %v", err)
+	}
+	if got := f.s.PendingRoomLocalCount(); got != 1 {
+		t.Fatalf("pending local deliveries before reconcile = %d, want 1", got)
 	}
 	if len(f.mb.deliveriesFor("betaone")) != 1 || len(f.mb.deliveriesFor("betatwo")) != 0 {
 		t.Fatalf("before reconcile: betaone=%d betatwo=%d", len(f.mb.deliveriesFor("betaone")), len(f.mb.deliveriesFor("betatwo")))
@@ -70,6 +72,9 @@ func TestRoomReplayOriginSiblingTransientFailureManifestChangeAndReconcile(t *te
 
 	if err := f.s.Reconcile(context.Background()); err != nil {
 		t.Fatalf("Reconcile after reopen failed: %v", err)
+	}
+	if got := f.s.PendingRoomLocalCount(); got != 0 {
+		t.Fatalf("pending local deliveries after reconcile = %d, want 0", got)
 	}
 	if len(f.mb.deliveriesFor("betaone")) != 1 || len(f.mb.deliveriesFor("betatwo")) != 1 {
 		t.Fatalf("after reconcile: betaone=%d betatwo=%d", len(f.mb.deliveriesFor("betaone")), len(f.mb.deliveriesFor("betatwo")))
@@ -215,9 +220,11 @@ func TestRoomReplayTerminalErrorClearedWhileTransientStaysPending(t *testing.T) 
 	}
 	f.mb.mu.Unlock()
 
-	err := f.s.SendReply("alpha", h, "mixed outcomes")
-	if !errors.Is(err, transientErr) {
-		t.Fatalf("expected transient error from flakysib, got %v", err)
+	if err := f.s.SendReply("alpha", h, "mixed outcomes"); err != nil {
+		t.Fatalf("accepted room send must not return post-commit local enqueue error: %v", err)
+	}
+	if got := f.s.PendingRoomLocalCount(); got != 1 {
+		t.Fatalf("pending local deliveries before recovery = %d, want 1", got)
 	}
 	if len(f.mb.deliveriesFor("healthysib")) != 1 || len(f.mb.deliveriesFor("stoppedsib")) != 0 ||
 		len(f.mb.deliveriesFor("unboundsib")) != 0 || len(f.mb.deliveriesFor("flakysib")) != 0 {
@@ -236,6 +243,9 @@ func TestRoomReplayTerminalErrorClearedWhileTransientStaysPending(t *testing.T) 
 	f.reopen(t)
 	if err := f.s.Reconcile(context.Background()); err != nil {
 		t.Fatalf("Reconcile failed: %v", err)
+	}
+	if got := f.s.PendingRoomLocalCount(); got != 0 {
+		t.Fatalf("pending local deliveries after recovery = %d, want 0", got)
 	}
 	if len(f.mb.deliveriesFor("flakysib")) != 1 || len(f.mb.deliveriesFor("healthysib")) != 1 {
 		t.Fatalf("transient sibling not recovered or healthy duplicated: flaky=%d healthy=%d",
@@ -413,8 +423,11 @@ func TestRoomReplayRetentionProtectsPendingAndLegacyRestoreT0(t *testing.T) {
 			return nil
 		}
 		f.mb.mu.Unlock()
-		if err := f.s.SendReply("alpha", h, "pending past 7d"); !errors.Is(err, transientErr) {
-			t.Fatalf("expected transient error, got %v", err)
+		if err := f.s.SendReply("alpha", h, "pending past 7d"); err != nil {
+			t.Fatalf("accepted room send must not return post-commit local enqueue error: %v", err)
+		}
+		if got := f.s.PendingRoomLocalCount(); got != 1 {
+			t.Fatalf("pending local deliveries before aging = %d, want 1", got)
 		}
 
 		// Age 8 days and reopen (triggers startup maintenance); pending row MUST survive and deliver on Reconcile.
@@ -425,6 +438,9 @@ func TestRoomReplayRetentionProtectsPendingAndLegacyRestoreT0(t *testing.T) {
 		f.mb.mu.Unlock()
 		if err := f.s.Reconcile(context.Background()); err != nil {
 			t.Fatalf("Reconcile aged pending failed: %v", err)
+		}
+		if got := f.s.PendingRoomLocalCount(); got != 0 {
+			t.Fatalf("pending local deliveries after aged reconcile = %d, want 0", got)
 		}
 		if len(f.mb.deliveriesFor("beta")) != 1 {
 			t.Fatalf("aged pending local delivery was pruned before completion: beta=%d", len(f.mb.deliveriesFor("beta")))
