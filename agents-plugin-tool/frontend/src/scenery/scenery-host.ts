@@ -342,7 +342,7 @@ export function mount(options: HostOptions): SceneryHostHandle {
     } else {
       drewLastTick = false;
     }
-    if (reduced && !sky?.isTransitioning() && !packs.pending() && !packDirty) stop(); else schedule();
+    if (reduced && !sky?.isTransitioning() && !packs.pending()) stop(); else schedule();
   }
 
   function wake(force = false) {
