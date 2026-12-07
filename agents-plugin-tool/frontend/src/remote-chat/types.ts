@@ -233,6 +233,9 @@ export interface ConversationRecord {
   conv_kind: ConversationKind;
   room_title: string;
   members: MemberRef[];
+  hop_unlimited?: boolean;
+  forwarding_stopped?: boolean;
+  forward_pending_event_ids?: string[];
   hop_count: number;
   hop_budget: number;
   hop_paused: boolean;

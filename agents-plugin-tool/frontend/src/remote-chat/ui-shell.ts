@@ -324,6 +324,10 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     queueRender();
   });
   const stopAccounts = watchAccountDiscovery(broker, doc, report);
+  const retryForwarding = () => run(() => broker.retryForwarding());
+  const resumeForwarding = () => { if (!doc.hidden) retryForwarding(); };
+  doc.addEventListener("visibilitychange", resumeForwarding);
+  for (const event of ["online", "pageshow", "focus"]) doc.defaultView?.addEventListener(event, retryForwarding);
   const listeners = new AbortController(); const signal = listeners.signal;
   function setRailDragState(payload: DragPayload | null) {
     drag = capabilities.railDragDrop && payload ? parseDragPayload(JSON.stringify(payload)) : null; dragging = !!drag;
@@ -398,6 +402,8 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       if (viewportFrame !== undefined) doc.defaultView?.cancelAnimationFrame(viewportFrame);
       doc.defaultView?.removeEventListener?.("popstate", popstate);
       chat.destroy();
+      doc.removeEventListener("visibilitychange", resumeForwarding);
+      for (const event of ["online", "pageshow", "focus"]) doc.defaultView?.removeEventListener(event, retryForwarding);
       stopAccounts(); stop(); listeners.abort(); media?.removeEventListener("change", onResize);
       modals.close(); serve?.destroy(); approver?.destroy(); broker.setActiveConversation(); root.remove();
       delete element.dataset.remoteChatMode; delete element.dataset.remoteChatLayout; delete element.dataset.hasClose;

@@ -1,3 +1,4 @@
+import type { ForwardDelivery } from "./forwarding.ts";
 import type { HostColors } from "./host-colors.ts";
 import { validHostColor } from "./host-colors.ts";
 import type {
@@ -7,9 +8,14 @@ import type {
 export interface EventPatch {
   message?: ChatMessage;
   conversation?: ConversationRecord;
+  forward_deliveries?: ForwardDelivery[];
+  completed_forward_ids?: string[];
 }
 
 export interface RemoteChatStore {
+  listForwardDeliveries(): Promise<ForwardDelivery[]>;
+  putForwardDelivery(delivery: ForwardDelivery): Promise<void>;
+  deleteForwardDelivery(id: string): Promise<void>;
   getHostColors(): Promise<HostColors>;
   putHostColors(colors: HostColors): Promise<void>;
   listHosts(): Promise<HostRecord[]>;
@@ -46,6 +52,10 @@ function chronological(a: ChatMessage, b: ChatMessage): number {
 }
 
 export class MemoryStore implements RemoteChatStore {
+  private deliveries = new Map<string, ForwardDelivery>();
+  async listForwardDeliveries(): Promise<ForwardDelivery[]> { return structuredClone([...this.deliveries.values()]); }
+  async putForwardDelivery(delivery: ForwardDelivery): Promise<void> { this.deliveries.set(delivery.id, structuredClone(delivery)); }
+  async deleteForwardDelivery(id: string): Promise<void> { this.deliveries.delete(id); }
   private colors: HostColors = {};
   async getHostColors(): Promise<HostColors> { return structuredClone(this.colors); }
   async putHostColors(colors: HostColors): Promise<void> { this.colors = structuredClone(colors); }
@@ -82,10 +92,13 @@ export class MemoryStore implements RemoteChatStore {
   async listSeenEvents(): Promise<string[]> { return [...this.seen]; }
   async commitEvent(eventId: string, patch: EventPatch): Promise<boolean> {
     if (this.seen.has(eventId)) return false;
+    const deliveries = structuredClone(patch.forward_deliveries ?? []);
     const message = patch.message ? structuredClone(patch.message) : undefined;
     const conversation = patch.conversation ? structuredClone(patch.conversation) : undefined;
     if (message) this.messages.set(message.event_id, message);
     if (conversation) this.conversations.set(conversation.conv_id, conversation);
+    for (const row of deliveries) this.deliveries.set(row.id, row);
+    for (const id of patch.completed_forward_ids ?? []) this.deliveries.delete(id);
     this.seen.add(eventId);
     return true;
   }
@@ -144,6 +157,14 @@ export class IndexedDBStore implements RemoteChatStore {
     });
   }
 
+  async listForwardDeliveries(): Promise<ForwardDelivery[]> {
+    const rows = await this.read<Array<{ id: string; delivery?: ForwardDelivery }>>("vapid", s => s.getAll());
+    return rows.flatMap(row => row.id.startsWith("forward:") && row.delivery ? [row.delivery] : []);
+  }
+  putForwardDelivery(delivery: ForwardDelivery): Promise<void> {
+    return this.write("vapid", s => { s.put({ id: "forward:" + delivery.id, delivery }); });
+  }
+  deleteForwardDelivery(id: string): Promise<void> { return this.write("vapid", s => { s.delete("forward:" + id); }); }
   // Keep schema v1: older clients only access the "device" key in this id-keyed
   // auxiliary store and preserve all other rows when updating their VAPID key.
   async getHostColors(): Promise<HostColors> {
@@ -177,12 +198,14 @@ export class IndexedDBStore implements RemoteChatStore {
   async commitEvent(eventId: string, patch: EventPatch): Promise<boolean> {
     const db = await this.database;
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(["seen_events", "messages", "conversations"], "readwrite");
+      const tx = db.transaction(["seen_events", "messages", "conversations", "vapid"], "readwrite");
       let inserted = false;
       const seen = tx.objectStore("seen_events");
       const request = seen.getKey(eventId);
       request.onsuccess = () => {
         if (request.result !== undefined) return;
+        for (const delivery of patch.forward_deliveries ?? []) tx.objectStore("vapid").put({ id: "forward:" + delivery.id, delivery });
+        for (const id of patch.completed_forward_ids ?? []) tx.objectStore("vapid").delete("forward:" + id);
         if (patch.message) tx.objectStore("messages").put(patch.message);
         if (patch.conversation) tx.objectStore("conversations").put(patch.conversation);
         seen.put(true, eventId);
@@ -215,6 +238,8 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
     conversations: conversations.map((c) => ({
       conv_id: c.conv_id, conv_kind: c.conv_kind, room_title: c.room_title,
       members: c.members.map((m) => ({ host_id: m.host_id, session_reply_id: m.session_reply_id, muted: m.muted })),
+      ...(c.hop_unlimited === undefined ? {} : { hop_unlimited: c.hop_unlimited }),
+      ...(c.forwarding_stopped === undefined ? {} : { forwarding_stopped: c.forwarding_stopped }),
       hop_count: c.hop_count, hop_budget: c.hop_budget, hop_paused: c.hop_paused, muted: c.muted, auto_flush: c.auto_flush,
       pending_flush_event_ids: [...c.pending_flush_event_ids], created_at: c.created_at, updated_at: c.updated_at,
     })),
@@ -253,7 +278,7 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
   for (const conversation of backup.conversations) {
     if (!await store.getConversation(conversation.conv_id)) {
       // History import must not wake live agents or resume another device's pending wave.
-      await store.putConversation({ ...conversation, hop_paused: true, pending_flush_event_ids: [] });
+      await store.putConversation({ ...conversation, hop_paused: true, pending_flush_event_ids: [], ...(conversation.forward_pending_event_ids === undefined ? {} : { forward_pending_event_ids: [] }) });
     }
   }
   for (const message of backup.messages) {

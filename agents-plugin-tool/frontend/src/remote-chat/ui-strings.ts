@@ -169,77 +169,121 @@ const uxStrings: Record<string, string[]> = {
     "사용자 지정 색상",
     "자동 색상 복원",
     "작업 중",
-    "Enter: 줄바꿈 · Ctrl/⌘+Enter: 전송"
+    "Enter: 줄바꿈 · Ctrl/⌘+Enter: 전송",
+    "무제한 HOP",
+    "전달 중지",
+    "전달 재개",
+    "앱이 열려 있는 동안 자동 재시도"
   ],
   "en": [
     "PC color",
     "Custom color",
     "Reset to auto color",
     "Working",
-    "Enter: newline · Ctrl/⌘+Enter: send"
+    "Enter: newline · Ctrl/⌘+Enter: send",
+    "Unlimited HOP",
+    "Stop forwarding",
+    "Resume forwarding",
+    "Automatically retry while the app is open"
   ],
   "de": [
     "PC-Farbe",
     "Eigene Farbe",
     "Automatische Farbe",
     "In Arbeit",
-    "Enter: neue Zeile · Ctrl/⌘+Enter: senden"
+    "Enter: neue Zeile · Ctrl/⌘+Enter: senden",
+    "Unbegrenzte HOPs",
+    "Weiterleitung stoppen",
+    "Weiterleitung fortsetzen",
+    "Automatisch erneut versuchen, solange die App geöffnet ist"
   ],
   "es": [
     "Color del PC",
     "Color personalizado",
     "Restablecer color automático",
     "Trabajando",
-    "Enter: nueva línea · Ctrl/⌘+Enter: enviar"
+    "Enter: nueva línea · Ctrl/⌘+Enter: enviar",
+    "HOP ilimitado",
+    "Detener reenvío",
+    "Reanudar reenvío",
+    "Reintentar automáticamente mientras la app esté abierta"
   ],
   "fr": [
     "Couleur du PC",
     "Couleur personnalisée",
     "Couleur automatique",
     "En cours",
-    "Entrée : nouvelle ligne · Ctrl/⌘+Entrée : envoyer"
+    "Entrée : nouvelle ligne · Ctrl/⌘+Entrée : envoyer",
+    "HOP illimités",
+    "Arrêter le transfert",
+    "Reprendre le transfert",
+    "Réessayer automatiquement tant que l’application est ouverte"
   ],
   "it": [
     "Colore del PC",
     "Colore personalizzato",
     "Colore automatico",
     "In elaborazione",
-    "Invio: nuova riga · Ctrl/⌘+Invio: invia"
+    "Invio: nuova riga · Ctrl/⌘+Invio: invia",
+    "HOP illimitati",
+    "Interrompi inoltro",
+    "Riprendi inoltro",
+    "Riprova automaticamente mentre l’app è aperta"
   ],
   "ja": [
     "PC の色",
     "カスタムカラー",
     "自動色に戻す",
     "作業中",
-    "Enter: 改行 · Ctrl/⌘+Enter: 送信"
+    "Enter: 改行 · Ctrl/⌘+Enter: 送信",
+    "無制限 HOP",
+    "転送を停止",
+    "転送を再開",
+    "アプリを開いている間は自動再試行"
   ],
   "pt-br": [
     "Cor do PC",
     "Cor personalizada",
     "Restaurar cor automática",
     "Trabalhando",
-    "Enter: nova linha · Ctrl/⌘+Enter: enviar"
+    "Enter: nova linha · Ctrl/⌘+Enter: enviar",
+    "HOP ilimitado",
+    "Parar encaminhamento",
+    "Retomar encaminhamento",
+    "Tentar automaticamente enquanto o app estiver aberto"
   ],
   "ru": [
     "Цвет ПК",
     "Свой цвет",
     "Автоматический цвет",
     "В работе",
-    "Enter: новая строка · Ctrl/⌘+Enter: отправить"
+    "Enter: новая строка · Ctrl/⌘+Enter: отправить",
+    "Неограниченные HOP",
+    "Остановить пересылку",
+    "Продолжить пересылку",
+    "Автоповтор, пока приложение открыто"
   ],
   "zh-hans": [
     "PC 颜色",
     "自定义颜色",
     "恢复自动颜色",
     "工作中",
-    "Enter：换行 · Ctrl/⌘+Enter：发送"
+    "Enter：换行 · Ctrl/⌘+Enter：发送",
+    "无限 HOP",
+    "停止转发",
+    "恢复转发",
+    "应用打开时自动重试"
   ],
   "zh-hant": [
     "PC 色彩",
     "自訂色彩",
     "恢復自動色彩",
     "工作中",
-    "Enter：換行 · Ctrl/⌘+Enter：傳送"
+    "Enter：換行 · Ctrl/⌘+Enter：傳送",
+    "無限 HOP",
+    "停止轉送",
+    "恢復轉送",
+    "應用程式開啟時自動重試"
   ]
 };
 export function translator(options: Pick<MountOptions, "locale" | "strings">): (key: string) => string {

@@ -71,12 +71,12 @@ export function documentFixture(wide = false, standalone = false) {
     querySelectorAll: (selector: string) => root.querySelectorAll(selector),
     getElementById: (id: string) => all(root).find((node) => node.id === id) ?? null,
     location: { origin: "https://pwa.example", pathname: "/remote/", search: "", hash: "", href: "https://pwa.example/remote/" },
-    defaultView: {
+    defaultView: Object.assign(new EventTarget(), {
       matchMedia: (query: string) => query === "(min-width: 768px)" ? media : installed,
       localStorage: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } },
       navigator: { standalone: false, clipboard: { writeText: async (value: string) => { copied.push(value); } } },
       history: { replaceState: (_state: unknown, _unused: string, url: string) => { history.push(url); doc.location.hash = ""; } },
-    },
+    }),
   });
   root.ownerDocument = head.ownerDocument = body.ownerDocument = doc as unknown as Document;
   return { doc: doc as unknown as Document, raw: doc, media, installed, values, copied, history };

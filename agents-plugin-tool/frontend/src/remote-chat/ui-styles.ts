@@ -4,6 +4,11 @@ import { approverCSS } from "./ui-styles-approver.ts";
 import { meshCSS } from "./ui-styles-mesh.ts";
 
 export const css = `
+.rc-forward-controls {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rc-root .rc-forward-stop {padding:7px 14px;border-radius:8px;background:color-mix(in srgb,var(--wb-fail) 16%,var(--wb-card));color:var(--wb-fg);font-weight:700}
+.rc-forward-stop[aria-pressed="true"] {background:color-mix(in srgb,var(--wb-ok) 16%,var(--wb-card))}
+.rc-forward-controls [aria-pressed="true"].rc-chip-btn {background:color-mix(in srgb,var(--wb-primary) 18%,var(--wb-card))}
+
 .rc-avatar[data-host-colored="true"],.rc-badge[data-host-colored="true"],.rc-member-pill .rc-hb {background:color-mix(in srgb,var(--rc-host-color) 20%,var(--wb-card));color:var(--wb-fg)}
 .rc-member-pill[data-host-colored="true"] {background:color-mix(in srgb,var(--rc-host-color) 14%,var(--wb-card))}
 .rc-msg-row[data-host-colored="true"]::before,.rc-ab-host[data-host-colored="true"] .rc-ab-toggle {color:color-mix(in srgb,var(--rc-host-color) 65%,var(--wb-fg))}

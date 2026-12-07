@@ -43,7 +43,7 @@ test("custom colors survive host snapshot writes, reopen and zero-secret backup"
 test("new UX strings cover every supported locale and caller overrides", () => {
   for (const locale of ["ko", "en", "de", "es", "fr", "it", "ja", "pt-br", "ru", "zh-hans", "zh-hant"]) {
     const t = translator({ locale });
-    for (const key of ["PC 색상", "사용자 지정 색상", "자동 색상 복원", "작업 중", "Enter: 줄바꿈 · Ctrl/⌘+Enter: 전송"]) {
+    for (const key of ["PC 색상", "사용자 지정 색상", "자동 색상 복원", "작업 중", "Enter: 줄바꿈 · Ctrl/⌘+Enter: 전송", "무제한 HOP", "전달 중지", "전달 재개", "앱이 열려 있는 동안 자동 재시도"]) {
       assert.ok(t(key).trim());
       if (locale !== "ko") assert.doesNotMatch(t(key), /[가-힣]/);
     }
