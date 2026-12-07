@@ -366,6 +366,8 @@ type Options struct {
 	beforeExpiryCascade func(id string)
 	// beforeExpiryNodeClose pauses expiry right before closing node id (tests).
 	beforeExpiryNodeClose func(id string)
+	// beforeOwnerCloseCascade pauses CloseConversation after mini teardown (tests).
+	beforeOwnerCloseCascade func(id string)
 	// admitCompletionAdmitting pauses AdmitCompletion between open and wmu (tests).
 	admitCompletionAdmitting func(id string)
 	// pageInputAdmitting pauses PageInput between conv lookup and wmu (tests).

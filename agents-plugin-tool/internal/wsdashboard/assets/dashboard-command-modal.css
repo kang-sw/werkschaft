@@ -372,7 +372,7 @@
   border: 0;
   border-radius: 7px;
   background: var(--wb-primary);
-  color: #fff;
+  color: var(--wb-primary-fg);
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -428,7 +428,7 @@
 }
 .cq-btn-primary {
   background: var(--wb-primary);
-  color: #fff;
+  color: var(--wb-primary-fg);
 }
 .cq-btn-primary:disabled,
 .cq-btn-ghost:disabled { opacity: 0.55; cursor: default; }

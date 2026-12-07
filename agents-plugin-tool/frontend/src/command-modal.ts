@@ -258,6 +258,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let activeLeadLabel = "";
   let activeSessionWin: SessionWindowLike | null = null;
   let miniState: MiniChatState | null = null;
+  let miniStateGen = 0;
   let cachedUcmds: UcmdItem[] = [];
   let ucmdLeadRid = "";
 
@@ -417,16 +418,17 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   async function refreshMiniStateForLead(leadRid: string): Promise<void> {
+    const gen = ++miniStateGen;
     if (!leadRid) {
       applyMiniState(null);
       return;
     }
     try {
       const state = await miniClient.getState(leadRid);
-      if (leadRid !== activeLeadRid) return;
+      if (leadRid !== activeLeadRid || gen !== miniStateGen) return;
       applyMiniState(state);
     } catch {
-      if (leadRid !== activeLeadRid) return;
+      if (leadRid !== activeLeadRid || gen !== miniStateGen) return;
       applyMiniState(null);
     }
   }
@@ -463,6 +465,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   async function applyHarnessSelection(sel: MiniHarnessSelection): Promise<void> {
     if (!activeLeadRid || !els) return;
     const lead = activeLeadRid;
+    miniStateGen++;
     const res = await miniClient.setHarness(lead, sel);
     if (lead !== activeLeadRid) return;
     if (res.ok && res.state) {
@@ -523,6 +526,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   async function submitChatPrompt(prompt: string): Promise<void> {
     if (!activeLeadRid || !prompt.trim() || miniState?.unsupported) return;
     const lead = activeLeadRid;
+    miniStateGen++;
     chatError = "";
     syncChatStageVisibility();
     // Retain persisted draft until admission succeeds; clear only visible input
@@ -533,6 +537,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
     try {
       if (!miniState?.mini_reply_id) {
+        miniStateGen++;
         const ensured = await miniClient.ensure(lead);
         if (!ensured.ok) {
           showSendFailure(lead, prompt, ensured);
@@ -542,6 +547,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         if (ensured.state) applyMiniState(ensured.state);
       }
 
+      miniStateGen++;
       const sent = await miniClient.send(lead, prompt);
       if (!sent.ok) {
         showSendFailure(lead, prompt, sent);
@@ -563,6 +569,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   async function stopMiniRun(): Promise<void> {
     if (!activeLeadRid) return;
     const lead = activeLeadRid;
+    miniStateGen++;
     const res = await miniClient.stop(lead);
     if (lead === activeLeadRid && res.ok && res.state) {
       applyMiniState(res.state);
@@ -1070,6 +1077,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
 
     if (changed) {
+      miniStateGen++;
       chatError = "";
       digestDraft = "";
       closePicker();
@@ -1090,6 +1098,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       priorFocus = doc.activeElement as HTMLElement | null;
     }
     syncLeadContext();
+    miniStateGen++;
     openState = true;
     els.backdrop.hidden = false;
     doc.documentElement.setAttribute("data-cq-open", "1");
@@ -1122,6 +1131,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
   function close(): void {
     if (!openState || !els) return;
+    miniStateGen++;
     openState = false;
     closePicker();
     closeDigestPreview();

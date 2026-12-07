@@ -142,8 +142,9 @@ const route = '/w/' + root.replace(/^\//, '').split('/').map(encodeURIComponent)
     assert.equal(await page.locator('#tkqs').count(), 0, 'session page omits duplicate #tkqs button');
     assert.equal(await tab.locator('#tkqs').count(), 1, 'shell header owns the single #tkqs command-bar pill');
     await tab.locator('#tkqs').click();
-    await page.locator('#tkqin').fill('worktree_page_test');
-    const result = page.locator('[data-qs="files"][data-qi]').filter({ hasText: 'worktree_page_test.go' });
+    await tab.locator('#cq-modal').waitFor({ state: 'visible' });
+    await tab.locator('.cq .wsc-editor').fill('/ worktree_page_test');
+    const result = tab.locator('.cq-res-list .cq-row').filter({ hasText: 'worktree_page_test.go' }).locator('.uc-body');
     await result.first().click().catch(async e => {
       await tab.screenshot({ path: path.join(evidence, 'tracker-failure.png') });
       fs.writeFileSync(path.join(evidence, 'tracker-failure.html'), await page.content());

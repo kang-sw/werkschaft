@@ -400,11 +400,12 @@ const entriesIn = html => (String(html || '').match(/<article[^>]*\bdata-entry="
     mark = log.length;
     await page.locator('body').click({position: {x: 5, y: 5}}).catch(() => {});
     await tab.keyboard.press('Control+k');
-    // The palette input lives in the session frame.
-    const input = page.locator('#tkqin');
+    // The central command modal lives in the shell frame.
+    const input = tab.locator('.cq .wsc-editor');
     await input.waitFor({state: 'visible', timeout: 10000});
-    await input.fill('long-b agent line 3');
+    await input.fill('@ long-b agent line 3');
     await settle();
+    await tab.locator('.cq-res-list .cq-row').first().waitFor({state: 'visible', timeout: 10000});
     const palette = topicReads(log.slice(mark));
     record('palette', log.slice(mark));
     assert(palette.length >= 1 && palette.every(r => shape(r) === 'full'), 'palette hydration reads whole topics: ' + palette.map(r => r.query).join(' | '));

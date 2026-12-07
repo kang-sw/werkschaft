@@ -56,11 +56,19 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
       if (needle) await result.getByText(needle, { exact: false }).first().waitFor();
     }
     async function miniFrame() {
-      await page.locator('.cq-frame-host > iframe').waitFor({ state: 'attached' });
+      await page.waitForFunction(() => {
+        const el = document.querySelector('.cq-frame-host > iframe');
+        if (!el || !el.isConnected) return false;
+        try {
+          return Boolean(el.contentWindow && el.contentWindow.WsMiniFrameEmitter);
+        } catch {
+          return false;
+        }
+      });
       const handle = await page.locator('.cq-frame-host > iframe').elementHandle();
       assert(handle, 'mini iframe mounted');
       const frame = await handle.contentFrame();
-      await frame.waitForFunction(() => !!window.WsMiniFrameEmitter);
+      assert(frame, 'mini iframe contentFrame');
       return frame;
     }
     async function control(op, values = {}) {
@@ -189,6 +197,47 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     console.log('PASS hybrid title priority, Down/Enter jump, plain Enter/zero-match chat, persistent iframe and zero automail');
 
     await lifecycle({ page, cfg, input, result, open, query, miniFrame, control, switchLead, expected, requests });
+
+    const primaryFgCheck = await page.evaluate(() => {
+      const cq = document.querySelector('.cq');
+      if (!cq) throw new Error('missing .cq root');
+      const prevTheme = document.documentElement.getAttribute('data-theme');
+      const results = {};
+      try {
+        for (const theme of ['light', 'dark']) {
+          document.documentElement.setAttribute('data-theme', theme);
+          const probe = document.createElement('button');
+          probe.style.color = 'var(--wb-primary-fg)';
+          const bannerAct = document.createElement('button');
+          bannerAct.className = 'cq-banner-act';
+          const primaryBtn = document.createElement('button');
+          primaryBtn.className = 'cq-btn-primary';
+          cq.append(probe, bannerAct, primaryBtn);
+          try {
+            results[theme] = {
+              probe: getComputedStyle(probe).color,
+              bannerAct: getComputedStyle(bannerAct).color,
+              primaryBtn: getComputedStyle(primaryBtn).color,
+            };
+          } finally {
+            probe.remove();
+            bannerAct.remove();
+            primaryBtn.remove();
+          }
+        }
+      } finally {
+        if (prevTheme === null) document.documentElement.removeAttribute('data-theme');
+        else document.documentElement.setAttribute('data-theme', prevTheme);
+      }
+      return results;
+    });
+    for (const theme of ['light', 'dark']) {
+      assert(primaryFgCheck[theme].probe, `${theme} var(--wb-primary-fg) resolves`);
+      assert.equal(primaryFgCheck[theme].bannerAct, primaryFgCheck[theme].probe, `${theme} .cq-banner-act uses var(--wb-primary-fg)`);
+      assert.equal(primaryFgCheck[theme].primaryBtn, primaryFgCheck[theme].probe, `${theme} .cq-btn-primary uses var(--wb-primary-fg)`);
+    }
+    console.log('PASS computed primary foreground matches var(--wb-primary-fg) in light and dark themes');
+
     await visuals({ page, browser, cfg, input, open, query, miniFrame, control });
     assert.deepEqual(errors, [], 'zero unexpected console/page errors');
     assert.deepEqual(httpErrors, [], 'zero unexpected HTTP errors');
