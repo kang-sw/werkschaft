@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4c040874f923fe73
 sage-review-completeness-reviewed: 4c040874f923fe73
+completed: 2026-12-07
 ---
 
 # Memo pad: Enter newline / Ctrl+Enter save, safe Markdown rendering, and interactive TODO checkboxes
@@ -439,3 +440,18 @@ inside a line survive.
 - Run the Go/Node suites on w5090 per the worker notes (targeted
   `-run 'TestMemoScript|TestWsInputComponent|TestCSSClassesDoNotCollideAcrossModules|TestIdeShellPhase2Browser'`
   on `./internal/wsdashboard/`).
+
+
+### Result (a07234b9) - 2026-12-07
+
+Landed in `442af5c2d` (Phase 1 implementation and tests) and `a07234b9b` (lite review fix).
+
+- **Keymap and hints:** Switched `memo.js` `attach()` to `keymap: "mod-send"` and updated `!WsInput` fallback handlers for both `#memo-input` and inline edit textareas to submit on `(e.ctrlKey || e.metaKey) && !e.altKey && e.key === "Enter"` while letting plain `Enter` and `Shift+Enter` take the newline path (preserving IME / `defaultPrevented` / `Escape` guards). Updated `KEYS_FULL`, `KEYS_SHORT`, file header comment, and `assets/dashboard.tmpl` (`memopad` `aria-description` and `.memo-hint`).
+- **Safe Markdown renderer and pure task helper:** Added `renderMarkdown()` and exported `window.WsMemo.toggleTaskItem(rawText, index)` in `assets/memo.js`, reusing `window.WsMdParser.parse` with pure DOM construction (zero `innerHTML` for memo content), exact-word class matching, `http:`/`https:` scheme allowlist with `target="_blank" rel="noopener noreferrer"`, no nested anchors, alt-text-only images, verbatim grouped `pre.memo-md-pre > code` blocks (4-column indent stripping for indented code), accessible task checkboxes (`label.memo-task-box > input.memo-task-input[data-task-idx]`), and `textLinks()` fallback when `WsMdParser` is absent. Dropped `role="button"` / `aria-label` from `.memo-text` in favor of `tabindex="0"` and `aria-description="Click or press Enter to edit"`.
+- **Persistent optimistic task toggles & masonry stability:** Implemented per-memo generation-tagged `toggling` state outside `change()`, in-place optimistic UI updates, selective `syncGen`-guarded row merging, failure rollback with `#memo-status` reporting, focus restoration on settle, in-place settle while another memo is editing (resolving the latest memo state by id from `deferredMemos || items` so chained toggles or edits during another memo's open edit never revert prior task updates), and column-preserving `render(true)` for text-only SSE updates (including deferred updates applied on `Esc`).
+- **Styles (`assets/memo.css`):** Added `memo-`-prefixed Markdown and task checkbox rules derived from `--memo-*` and `--wb-*` tokens via `color-mix()` (zero hard-coded hex values, zero `1px` boxes), horizontal `overflow-x: auto` on `.memo-md-pre`, and `.memo-text[tabindex]` cursor hook.
+- **Verification:**
+  - Local Node tests: `node agents-plugin-tool/internal/wsdashboard/testdata/memo_test.cjs` and `node --test agents-plugin-tool/internal/wsdashboard/testdata/ws-input.test.cjs` (20/20 pass).
+  - `w5090` Go/Node/CSS/Browser gate (`a07234b9b`): `TestCSSClassesDoNotCollideAcrossModules` PASS (0.13s), `TestIdeShellPhase2Browser` PASS (20.32s, dark & light themes across 1200x800, 1440x900, 1920x1080), `TestMemoScript` PASS (0.08s), `TestWsInputComponent` PASS (0.21s), `GOOS=windows go vet ./internal/wsdashboard/` PASS.
+  - Visual check (`memo-pad-dark.png` & `memo-pad-light.png` captured from `TestIdeShellPhase2Browser`): verified `Ctrl+Enter save` / `Enter newline` hints, modest heading weight/scale, sticky-paper-harmonized high-contrast checkboxes, muted line-through `.memo-task-done` body styling, borderless tonal `color-mix` washes for inline code and horizontally scrolling fenced code blocks, and intact two-column masonry layout in both dark and light themes.
+- **Lite review:** One pass via `code-review-lite` raised 1 Important finding (`memo.js:658` stale render-time `m` in retained handlers after in-place settle during another memo's open edit); fixed in `a07234b9b` with chained-toggle regression coverage in `memo_test.cjs`. No Critical findings; no unresolved findings.
