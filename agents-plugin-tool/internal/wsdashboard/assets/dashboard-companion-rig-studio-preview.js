@@ -70,7 +70,7 @@
       const index = node.morphTargetDictionary?.Fcl_EYE_Joy;
       if (Number.isInteger(index) && node.morphTargetInfluences) eyeSmile.push([node.morphTargetInfluences, index]);
     });
-    let joy = 0, phoneGaze, phoneOwned = false, faceCtrl, eyeActuator;
+    let joy = 0, phoneGaze, phoneOwned = false, faceCtrl, eyeActuator, breakoutActuator;
     const EMPTY_SOURCES = [];
     const liveLegacy = { resolveFingers: null };
     const liveHooks = { scrub: false, legacy: liveLegacy };
@@ -81,10 +81,14 @@
     return {
       sample(asset, total, dt) {
         const isMixer = !!asset && asset.kind === "layered-mixer" && typeof asset.frame === "function";
-        if (!asset || (!isMixer && asset.document?.schema !== C.clipV2.schema)) return;
+        if (!asset || (!isMixer && asset.document?.schema !== C.clipV2.schema)) {
+          breakoutActuator = null;
+          return;
+        }
         if (!isMixer && loaded?.kind === "layered-mixer" && typeof loaded.active === "function" && loaded.active()) return;
         if (loaded !== asset) {
           rig?.dispose();
+          breakoutActuator = null;
           loaded = asset;
           playback = isMixer ? null : asset.engine.createPlayback(asset.program);
           rig = C.createClipRig(asset.engine, {
@@ -195,6 +199,14 @@
           liveFrameOpts.dt = safeDt;
           liveFrameOpts.targets = targets;
           rig.frame(liveSampleFn, liveFrameOpts);
+          const breakout = loaded.breakout?.();
+          if (!breakout) breakoutActuator = null;
+          else {
+            breakoutActuator ||= C.vrmActuators.createBreakoutActuator();
+            breakoutActuator.consume(breakout, true);
+            breakoutActuator.step(safeDt);
+            breakoutActuator.applyPose(vrm, String(vrm.meta?.metaVersion ?? "") === "0");
+          }
           vrm.scene.updateMatrixWorld(true);
           return;
         }
@@ -213,7 +225,7 @@
       anchorInto: (name, pos, quat) => rig?.anchorInto(name, pos, quat) || false,
       ownsPhone: () => phoneOwned,
       authorFrame() { return rig?.authorFrame(); },
-      dispose() { rig?.dispose(); rig = null; loaded = undefined; playback = null; eyeSmile.length = 0; }
+      dispose() { rig?.dispose(); rig = null; breakoutActuator = null; loaded = undefined; playback = null; eyeSmile.length = 0; }
     };
   }
 
