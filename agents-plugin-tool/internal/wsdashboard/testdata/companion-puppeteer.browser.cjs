@@ -121,13 +121,23 @@ const [base, brainRid, vrm0ID, vrm1ID] = process.argv.slice(2);
         await cmFrame.screenshot({ path: process.env.WS_COMPACT_COMPOSER_SHOTS + '/brain-iframe-' + pack.label + '.png' });
       }
 
-      // 2. Trigger 0ms Client Physical Reflex via genuine same-origin postMessage from the compact iframe.
+      // 2. A genuine compact send reaches the update conductor without a host lease.
+      await page.evaluate(() => {
+        const sm = window.WsCompanion.stateMachine;
+        window.__puppeteerSignals = [];
+        window.__puppeteerReport = sm.reportSignal;
+        sm.reportSignal = function(kind, payload) {
+          window.__puppeteerSignals.push({ kind, payload });
+          return window.__puppeteerReport.apply(this, arguments);
+        };
+      });
       await inner.locator('body').evaluate((_, rid) => {
         window.parent.postMessage({ wsCompanionCompact: 'user-send', rid }, window.location.origin);
       }, brainRid);
-      await page.waitForFunction(() => window.WsCompanion?.reflex?.isPhoneHoldActive?.() === true, null, { timeout: 3000 });
+      await page.waitForFunction(() => window.__puppeteerSignals.some(e => e.kind === 'user:message_send'), null, { timeout: 3000 });
+      assert.equal(await page.evaluate(() => window.WsCompanion.reflex.isPhoneHoldActive()), false);
 
-      // 3. Yield to authoritative Puppeteer command with stage quip (XSS textContent-only check).
+      // 3. Apply an authoritative Puppeteer command with stage quip (XSS textContent-only check).
       const quipText = '<b>Checking</b> that now!';
       await sendCommand({
         sessionId: '*',
@@ -176,11 +186,19 @@ const [base, brainRid, vrm0ID, vrm1ID] = process.argv.slice(2);
       await page.waitForTimeout(100);
       await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
 
-      // 5. Brain idle clears reflex/Puppeteer hold cleanly.
+      // 5. Brain idle reaches the conductor; explicit phone commands release their hold.
       await page.evaluate(({ rid, seq }) => {
         window.WsCompanion?.reflex?.onBrainState?.({ kind: 'brain_idle', replyId: rid, seq });
       }, { rid: brainRid, seq: pack.label === 'vrm1' ? 999 : 1000 });
+      assert.equal(await page.evaluate(() => window.__puppeteerSignals.some(e => e.kind === 'brain:state' && e.payload.state === 'idle')), true);
+      assert.equal(await page.evaluate(() => window.WsCompanion.reflex.isPhoneHoldActive()), true);
+      await sendCommand({ sessionId: '*', seq: pack.label === 'vrm1' ? 11 : 21, gesture: 'phone_putdown', ttl_ms: 1000 });
       await page.waitForFunction(() => window.WsCompanion?.reflex?.isPhoneHoldActive?.() === false, null, { timeout: 3000 });
+      await page.evaluate(() => {
+        window.WsCompanion.stateMachine.reportSignal = window.__puppeteerReport;
+        delete window.__puppeteerReport;
+        delete window.__puppeteerSignals;
+      });
 
       // 6. Close Messenger popup and verify closed state.
       await clickBody();

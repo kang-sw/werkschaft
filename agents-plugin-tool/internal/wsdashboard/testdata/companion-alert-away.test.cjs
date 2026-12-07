@@ -444,11 +444,10 @@ test("the modal settings frame's presses relay as companion activity on the shel
   assert.equal(events.length, 3, "a close, a foreign origin and an unknown frame relay nothing");
 });
 
-test("the stage dozes on away edges and unsubscribes on dispose", () => {
+test("the stage tracks away edges and unsubscribes on dispose", () => {
   const src = read("dashboard-companion-stage.js");
   assert.match(src, /C\.focus\?\.subscribe\?\.\(/);
   assert.match(src, /stopAway\?\.\(\);/);
-  assert.match(src, /computeDozing\(null, false, S\.userAway && S\.posture\.activity !== "permission"/);
   const signals = read("dashboard-companion-stage-signals.js");
   assert.match(signals, /S\.alertCtrl\?\.show\(signal\)/);
   for (const name of ["dashboard-companion-focus.js", "dashboard-companion-alert.js"]) {

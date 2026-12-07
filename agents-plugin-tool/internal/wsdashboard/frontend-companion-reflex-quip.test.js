@@ -31,10 +31,11 @@ function makeFakeElement(tag) {
 function loadReflex(overrides = {}) {
   const timers = new Map();
   let nextTid = 1;
-  const triggered = [];
+  const triggered = [], signals = [];
   let wakes = 0;
   const win = {
     WsCompanion: {
+      stateMachine: { reportSignal: (...args) => signals.push(args) },
       triggerGesture(name) { triggered.push(name); return true; },
       wakeStage() { wakes++; }
     }
@@ -53,6 +54,7 @@ function loadReflex(overrides = {}) {
   return {
     reflex: win.WsCompanion.reflex,
     triggered,
+    signals,
     timers,
     get wakes() { return wakes; },
     flushAll() {
@@ -71,149 +73,85 @@ function loadQuip() {
   return win.WsCompanion.quip;
 }
 
-test("0ms client reflex triggers phone_pickup immediately, arms 6s lease, wakes stage, and suppresses stale snapshots", () => {
+test("Messenger send reports conductor input without a host phone lease", () => {
   const h = loadReflex();
-  assert.equal(h.reflex.isPhoneHoldActive(), false);
   assert.equal(h.reflex.onUserSend(), true);
-  assert.deepEqual(h.triggered, ["phone_pickup"]);
-  assert.equal(h.wakes, 1);
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
-  assert.equal(h.reflex.debugState().reflexActive, true);
-  assert.equal(h.timers.size, 1);
-  assert.equal([...h.timers.values()][0].ms, 6000);
-
-  // Stale buzz or laptop_ambient snapshots are suppressed during the reflex lease.
-  assert.equal(h.reflex.suppressPhoneSnapshot({ state: "laptop_ambient", posture: "laptop" }), true);
-  assert.equal(h.reflex.suppressPhoneSnapshot({ state: "phone_buzz", posture: "laptop" }), true);
-  // Authoritative phone_active or phoneFaceDown snapshots are never suppressed.
-  assert.equal(h.reflex.suppressPhoneSnapshot({ state: "phone_active", posture: "phone" }), false);
-  assert.equal(h.reflex.suppressPhoneSnapshot({ state: "laptop_ambient", phoneFaceDown: true }), false);
-
-  // Lease expiry safely transitions back to phone_putdown.
-  h.flushAll();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.signals)), [["user:message_send", { surface: "companion-messenger" }]]);
+  assert.deepEqual(h.triggered, []);
+  assert.equal(h.wakes, 0);
   assert.equal(h.reflex.isPhoneHoldActive(), false);
-  assert.deepEqual(h.triggered, ["phone_pickup", "phone_putdown"]);
+  assert.equal(h.reflex.suppressPhoneSnapshot({ state: "phone_buzz" }), false);
+  assert.equal(h.timers.size, 0);
 });
 
-test("authoritative Puppeteer phone_* command enforces monotonic seq and supersedes reflex lease cleanly", () => {
+test("Puppeteer phone commands enforce monotonic seq, clamp holds and release on expiry", () => {
   const h = loadReflex();
-  h.reflex.onUserSend();
-  assert.equal(h.reflex.debugState().reflexActive, true);
-
-  // Authoritative phone_typing with seq=5 clears the 6s reflex lease and arms a clamped Puppeteer hold.
   assert.equal(h.reflex.onCommand({ seq: 5, gesture: "phone_typing", ttl_ms: 99999 }), true);
-  assert.equal(h.reflex.debugState().reflexActive, false);
   assert.equal(h.reflex.debugState().puppeteerHoldActive, true);
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
-  assert.equal([...h.timers.values()][0].ms, 15000, "Puppeteer hold clamps to 15s max");
-
-  // Out-of-order stale command is dropped.
+  assert.equal([...h.timers.values()][0].ms, 15000);
+  assert.equal(h.reflex.suppressPhoneSnapshot({ state: "laptop_ambient", posture: "laptop" }), true);
+  assert.equal(h.reflex.suppressPhoneSnapshot({ state: "phone_buzz" }), true);
+  assert.equal(h.reflex.suppressPhoneSnapshot({ state: "phone_active", posture: "phone" }), false);
+  assert.equal(h.reflex.suppressPhoneSnapshot({ phoneFaceDown: true }), false);
   assert.equal(h.reflex.onCommand({ seq: 4, gesture: "phone_putdown" }), false);
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
   assert.equal(h.reflex.onCommand({ seq: 5, gesture: "phone_putdown" }), false);
-
-  // Non-phone gesture with newer seq advances lastCommandSeq without dropping active hold.
-  assert.equal(h.reflex.onCommand({ seq: 6, gesture: "nod", expression: "happy" }), true);
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
-
-  // Authoritative phone_putdown releases the Puppeteer hold immediately.
+  assert.equal(h.reflex.onCommand({ seq: 6, gesture: "nod" }), true);
+  h.reflex.onUserSend();
+  assert.equal(h.reflex.isPhoneHoldActive(), true, "send leaves an explicit hold intact");
   assert.equal(h.reflex.onCommand({ seq: 7, gesture: "phone_putdown" }), true);
   assert.equal(h.reflex.isPhoneHoldActive(), false);
   assert.equal(h.timers.size, 0);
-
-  // Legacy commands without seq (T0 compatibility) are still accepted.
   assert.equal(h.reflex.onCommand({ gesture: "phone_pickup", ttl_ms: 200 }), true);
-  assert.equal([...h.timers.values()][0].ms, 1000, "Puppeteer hold clamps to 1s min");
+  assert.equal([...h.timers.values()][0].ms, 1000);
+  h.flushAll();
+  assert.equal(h.reflex.isPhoneHoldActive(), false);
+  assert.deepEqual(h.triggered, ["phone_putdown"]);
 });
 
-test("onBrainState releases active phone hold on brain_work_start, subagent_event, and brain_idle with monotonic seq", () => {
+test("Brain work, subagent and idle events reach the conductor and preserve explicit holds", () => {
   const h = loadReflex();
+  h.reflex.onCommand({ gesture: "phone_typing", ttl_ms: 4000 });
   for (const [idx, kind] of ["brain_work_start", "subagent_event", "brain_idle"].entries()) {
-    h.reflex.onUserSend();
-    assert.equal(h.reflex.isPhoneHoldActive(), true);
     assert.equal(h.reflex.onBrainState({ kind, replyId: "brain-1", seq: idx + 1 }), true);
-    assert.equal(h.reflex.isPhoneHoldActive(), false);
-    assert.equal(h.triggered[h.triggered.length - 1], "phone_putdown");
+    assert.equal(h.reflex.isPhoneHoldActive(), true);
   }
-
-  // Stale brain-state seq is dropped.
-  h.reflex.onUserSend();
+  assert.deepEqual(h.signals.map(args => args[1].state), ["work_start", "subagent", "idle"]);
   assert.equal(h.reflex.onBrainState({ kind: "brain_idle", seq: 2 }), false);
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
-
-  // brain_reply / handoff do not tear down an active hold.
+  assert.equal(h.signals.length, 3);
   assert.equal(h.reflex.onBrainState({ kind: "brain_reply", seq: 10 }), false);
   assert.equal(h.reflex.onBrainState({ kind: "handoff", replyId: "brain-2", seq: 11 }), false);
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
-
-  // When not held, brain_work_start does not emit spurious phone_putdown.
-  h.reflex.reset();
-  const before = h.triggered.length;
-  assert.equal(h.reflex.onBrainState({ kind: "brain_work_start", seq: 1 }), true);
-  assert.equal(h.triggered.length, before);
+  assert.deepEqual(h.triggered, []);
 });
 
-test("same-binary daemon restart with new epoch accepts seq=1 for companion-command and companion-brain-state while deduping same-epoch duplicates", () => {
+test("daemon epochs and reconnect reset command and Brain cursors independently of holds", () => {
   const h = loadReflex();
-
-  // Daemon epoch e1 advances both seq high-water marks.
-  h.reflex.onUserSend();
   assert.equal(h.reflex.onCommand({ epoch: "e1", seq: 5, gesture: "phone_typing", ttl_ms: 4000 }), true);
-  assert.equal(h.reflex.debugState().lastCommandEpoch, "e1");
-  assert.equal(h.reflex.debugState().lastCommandSeq, 5);
-  // Stale & duplicate seq inside epoch e1 are dropped.
   assert.equal(h.reflex.onCommand({ epoch: "e1", seq: 4, gesture: "phone_putdown" }), false);
   assert.equal(h.reflex.onCommand({ epoch: "e1", seq: 5, gesture: "phone_putdown" }), false);
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
-
-  // Same-binary daemon restart -> new epoch e2, seq resets to 1 -> accepted!
   assert.equal(h.reflex.onCommand({ epoch: "e2", seq: 1, gesture: "phone_putdown" }), true);
   assert.equal(h.reflex.isPhoneHoldActive(), false);
   assert.equal(h.reflex.debugState().lastCommandEpoch, "e2");
-  assert.equal(h.reflex.debugState().lastCommandSeq, 1);
-  // Duplicate seq=1 inside e2 is dropped; seq=2 is accepted.
   assert.equal(h.reflex.onCommand({ epoch: "e2", seq: 1, gesture: "phone_pickup" }), false);
-  assert.equal(h.reflex.onCommand({ epoch: "e2", seq: 2, gesture: "phone_pickup", ttl_ms: 3000 }), true);
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
-
-  // companion-brain-state across same-binary restart: epoch e1 seq=4 -> e2 seq=1.
-  assert.equal(h.reflex.onBrainState({ epoch: "e1", kind: "brain_work_start", replyId: "b1", seq: 4 }), true);
-  assert.equal(h.reflex.isPhoneHoldActive(), false);
-  h.reflex.onUserSend();
-  // Stale seq inside epoch e1 is dropped.
-  assert.equal(h.reflex.onBrainState({ epoch: "e1", kind: "brain_idle", replyId: "b1", seq: 3 }), false);
-  assert.equal(h.reflex.onBrainState({ epoch: "e1", kind: "brain_idle", replyId: "b1", seq: 4 }), false);
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
-  // Restart into epoch e2 with seq=1 is accepted immediately and releases the hold.
-  assert.equal(h.reflex.onBrainState({ epoch: "e2", kind: "brain_idle", replyId: "b1", seq: 1 }), true);
-  assert.equal(h.reflex.isPhoneHoldActive(), false);
+  assert.equal(h.reflex.onCommand({ epoch: "e2", seq: 2, gesture: "phone_pickup" }), true);
+  assert.equal(h.reflex.onBrainState({ epoch: "e1", kind: "brain_work_start", seq: 4 }), true);
+  assert.equal(h.reflex.onBrainState({ epoch: "e1", kind: "brain_idle", seq: 3 }), false);
+  assert.equal(h.reflex.onBrainState({ epoch: "e1", kind: "brain_idle", seq: 4 }), false);
+  assert.equal(h.reflex.onBrainState({ epoch: "e2", kind: "brain_idle", seq: 1 }), true);
+  assert.equal(h.reflex.onBrainState({ epoch: "e2", kind: "brain_idle", seq: 1 }), false);
+  assert.equal(h.signals.length, 2);
   assert.equal(h.reflex.debugState().lastBrainEpoch, "e2");
-  assert.equal(h.reflex.debugState().lastBrainSeq, 1);
-  // Duplicate seq=1 in e2 is dropped.
-  h.reflex.onUserSend();
-  assert.equal(h.reflex.onBrainState({ epoch: "e2", kind: "brain_idle", replyId: "b1", seq: 1 }), false);
   assert.equal(h.reflex.isPhoneHoldActive(), true);
-
-  // T0 compatibility: legacy no-epoch payloads still dedupe monotonically, and
-  // upgrading/restarting into an epoch-bearing daemon accepts seq=1.
   h.reflex.reset();
-  assert.equal(h.reflex.onCommand({ seq: 9, gesture: "phone_pickup", ttl_ms: 4000 }), true);
+  assert.equal(h.reflex.onCommand({ seq: 9, gesture: "phone_pickup" }), true);
   assert.equal(h.reflex.onCommand({ seq: 8, gesture: "phone_putdown" }), false);
-  assert.equal(h.reflex.onCommand({ epoch: "e3", seq: 1, gesture: "phone_putdown" }), true);
-  assert.equal(h.reflex.isPhoneHoldActive(), false);
-
-  // resetSeq resets cursors on rail SSE reconnect without clearing an active hold.
-  h.reflex.onUserSend();
-  assert.equal(h.reflex.onCommand({ epoch: "e3", seq: 7, gesture: "phone_typing", ttl_ms: 4000 }), true);
+  assert.equal(h.reflex.onCommand({ epoch: "e3", seq: 1, gesture: "phone_typing" }), true);
   h.reflex.resetSeq();
-  assert.equal(h.reflex.isPhoneHoldActive(), true, "resetSeq must preserve active hold timer");
+  assert.equal(h.reflex.isPhoneHoldActive(), true);
   assert.equal(h.reflex.debugState().lastCommandSeq, 0);
   assert.equal(h.reflex.debugState().lastBrainSeq, 0);
   assert.equal(h.reflex.onCommand({ seq: 1, gesture: "phone_putdown" }), true);
   assert.equal(h.reflex.isPhoneHoldActive(), false);
 });
-
-
 
 test("stage quip enforces textContent-only XSS safety, 140-rune clamp, head-relative clamping, and steady-state zero layout reads", () => {
   const quipMod = loadQuip();

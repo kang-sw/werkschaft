@@ -54,25 +54,14 @@ test("companion rail snapshots baseline silently and arbitrate error, child appr
   assert.equal(observer.read(snapshot(["active"], ["background", {failure: true, asks: "11"}]), "active", false), null);
 });
 
-test("companion cross-source ask and permission dedup prefers the frame in either arrival order", () => {
-  const { signalPairs, scenarioRunner } = companion(), pairs = signalPairs(), runner = scenarioRunner();
-  const state = {routeKind: "session", pose: "stand", idleMs: 0};
+test("companion cross-source ask and permission dedup handles either arrival order", () => {
+  const pairs = companion().signalPairs();
   for (const [token, first, second] of [["ask:current:4", "rail", "frame"], ["perm:current", "frame", "rail"]]) {
     assert.equal(pairs.observe({token, source: first}, 0), false);
     assert.equal(pairs.observe({token, source: second}, 200), true);
     assert.equal(pairs.observe({token, source: first}, 400), false);
   }
-  const rail = {token: "ask:other:3", source: "rail", rid: "other"};
-  const frame = {token: "ask:current:4", source: "frame", rid: "current"};
-  runner.fire("ask.open", 0, state, rail);
-  runner.fire("ask.open", 100, state, frame);
-  runner.fire("ask.open", 110, state, rail);
-  assert.equal(runner.tick(110).signal.rid, "current");
-  runner.reset();
-  runner.fire("ask.open", 200, state, rail);
-  runner.preferFrame({...rail, source: "frame"});
-  assert.equal(runner.tick(300).start, 200);
-  assert.equal(runner.tick(300).signal.source, "frame");
+
 });
 
 test("companion bezier solver handles linear, anticipate, overshoot and endpoints", () => {
@@ -115,32 +104,6 @@ test("companion timing overrides safe curves and falls back from opaque v1 exten
   assert.equal(defaults.passive.thinking.fx, undefined);
 });
 
-
-test("companion scenarios evaluate guarded pack overrides and advance multi-beat steps", () => {
-  const { scenarioRunner } = companion();
-  const runner = scenarioRunner({
-    startled_poke: { disabled: true },
-    reading: {
-      on: "user.poke", priority: 80, cooldownMs: 1000,
-      when: {streak: 2, windowMs: 400, idleMs: 500, routeKind: "session", pose: "stand"},
-      steps: [{ms: 200, pose: "reading"}, {ms: 100, expression: "smile"}]
-    }
-  });
-  const state = {routeKind: "session", pose: "stand", idleMs: 600};
-  runner.fire("user.poke", 100, {...state, routeKind: "home"});
-  runner.fire("user.poke", 750, state);
-  assert.equal(runner.tick(750), null);
-  runner.fire("user.poke", 800, state);
-  assert.equal(runner.tick(999).beat.pose, "reading");
-  assert.equal(runner.tick(1000).beat.expression, "smile");
-  assert.equal(runner.tick(1100), null);
-  runner.fire("user.poke", 1200, state);
-  runner.fire("user.poke", 1300, state);
-  assert.equal(runner.tick(1300), null);
-  runner.fire("user.poke", 1850, state);
-  runner.fire("user.poke", 1900, state);
-  assert.equal(runner.tick(1900).entry.id, "reading");
-});
 
 function vrmPackEntry(id, rev) { return {id, rev, renderer: "vrm", schema: "ws-companion-vrm/v1"}; }
 function vrmManifest(id) {
@@ -708,8 +671,8 @@ test("companion stage renders clean empty-state with zero errors when companion_
   stage.dispose();
 });
 
-test("stage knocks route position, distinguish actual doze, and keep an away companion awake briefly", async t => {
-  let raf, now = 0, setAway, expression, overrideBeat = "auto";
+test("stage knocks route position and away never supplies a passive face", async t => {
+  let raf, now = 0, setAway, expression;
   const { body, doc } = makeFakeRailDom();
   const posts = [];
   const catalog = { resolvedAuto: { packId: "studio-vrm" }, packs: [vrmPackEntry("studio-vrm", "r1")] };
@@ -745,7 +708,6 @@ test("stage knocks route position, distinguish actual doze, and keep an away com
   C.makeVrmRig = (_pack, opts) => ({
     ...makeFakeVrmAdapter(opts),
     getCharacterBounds: () => ({ viewportX: 0, viewportY: 0, width: 240, height: 260 }),
-    getCoLeadState: () => ({ activity: "idle", mode: "reading", overrideBeat, sleepyWeight: 0.85 }),
     view(pose, _gesture, expr) {
       expression = expr;
       return { pose, expression: expr, render() {} };
@@ -778,15 +740,14 @@ test("stage knocks route position, distinguish actual doze, and keep an away com
   assert.equal(expression, "idle");
   click({ detail: 0 });
   assert.deepEqual(posts.at(-1), { kind: "knock_startle", count: 2 });
-  overrideBeat = "auto";
   for (let i = 0; i < 50; i++) step();
-  assert.equal(expression, "idle", "away is temporarily suppressed after waking");
+  assert.equal(expression, "idle", "knocks do not install a host face");
   for (let i = 0; i < 12; i++) step();
   assert.equal(expression, "idle", "away never supplies a passive face");
 });
 
 test("companion stage renders FX spans and directed command quip safely with TTL expiry", async () => {
-  let raf = null, rafId = 0, now = 0;
+  let raf = null, idleTimer = null, rafId = 0, now = 0;
   const { body, doc } = makeFakeRailDom();
   const manifestData = {
     id: "studio-vrm", schema: "ws-companion-vrm/v1", name: "Studio VRM", model: "avatar.vrm"
@@ -805,6 +766,8 @@ test("companion stage renders FX spans and directed command quip safely with TTL
     performance: { now: () => now }, wsT: key => key,
     requestAnimationFrame: fn => { raf = fn; return ++rafId; },
     cancelAnimationFrame: () => { raf = null; },
+    setTimeout: fn => { idleTimer = fn; return 1; },
+    clearTimeout: () => { idleTimer = null; },
     fetch: async url => {
       if (url.startsWith("/api/companion/packs?")) return { ok: true, json: async () => ({ resolvedAuto: { packId: "studio-vrm" }, packs: [vrmPackEntry("studio-vrm", "r1")] }) };
       if (url === "/api/companion/packs") return { ok: true, json: async () => ({ resolvedAuto: { packId: "studio-vrm" }, packs: [vrmPackEntry("studio-vrm", "r1")] }) };
@@ -827,6 +790,7 @@ test("companion stage renders FX spans and directed command quip safely with TTL
   for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
   const root = body.children[0];
   const step = (dt = 40) => {
+    if (idleTimer) { const timer = idleTimer; idleTimer = null; timer(); }
     const fn = raf;
     raf = null;
     assert.ok(fn, "expected scheduled animation frame");
@@ -840,14 +804,12 @@ test("companion stage renders FX spans and directed command quip safely with TTL
   assert.equal(send({ quip: "too early" }), false);
   stage.reset("s1");
   step();
-  stage.context({ routeKind: "session", activity: "replying", landmarks: {}, events: [{ kind: "session.replying" }] });
-  for (let i = 0; i < 33; i++) step(50);
   const before = views;
   const quip = "<img src=x onerror=alert(1)>";
   assert.equal(send({ quip, ttl_ms: 15000 }), true);
   assert.equal(quipNode(), undefined);
   step();
-  assert.equal(root.dataset.pose, "typing");
+  assert.equal(root.dataset.pose, "stand");
   assert.equal(views, before);
   assert.equal(quipNode().textContent, quip);
   assert.equal(quipNode().innerHTML, undefined);
@@ -858,7 +820,7 @@ test("companion stage renders FX spans and directed command quip safely with TTL
   assert.equal(fxNode().children[0].textContent, "!");
   assert.equal(fxNode().style.opacity, "1");
   assert.equal(root.dataset.scenario, "directed");
-  assert.equal(root.dataset.pose, "typing");
+  assert.equal(root.dataset.pose, "stand");
   const composite = views;
   step();
   assert.equal(views, composite);
@@ -882,7 +844,7 @@ test("companion stage renders FX spans and directed command quip safely with TTL
 
 test("companion commands validate IDs against the VRM vocabulary and built-in fx", () => {
   const { directedCommand, scenarioRunner } = companion();
-  const runner = scenarioRunner();
+  const runner = scenarioRunner({ celebrate_done: { gesture: "wave" } });
   const pack = { id: "studio-vrm", renderer: "vrm", manifest: { schema: "ws-companion-vrm/v1", id: "studio-vrm", model: "avatar.vrm" } };
   const long = "<b>hi</b>\nthere " + "x".repeat(200);
   const full = directedCommand({ sessionId: "s1", scenario: "celebrate_done", expression: "happy", gesture: "nope",
@@ -910,23 +872,13 @@ test("companion commands validate IDs against the VRM vocabulary and built-in fx
   assert.equal(directedCommand("not a command", pack, runner), null);
 });
 
-test("directed scenarios step, hold, and yield to urgent rules and drag", () => {
-  const runner = companion().scenarioRunner(), guards = { pose: "stand" };
+test("directed scenarios step and hold until their bounded lifetime", () => {
+  const runner = companion().scenarioRunner();
   runner.direct([{ expression: "happy", ms: 400 }, { expression: "oo", ms: 300 }], 0, 2000);
-  runner.fire("user.poke", 150, guards);
   assert.equal(runner.tick(200).beat.expression, "happy");
   assert.equal(runner.tick(500).beat.expression, "oo");
   assert.equal(runner.tick(1900).beat.expression, "oo");
-  runner.endReply();
-  assert.ok(runner.tick(1950));
   assert.equal(runner.tick(2000), null);
-  for (const [event, id] of [["ask.open", "attention_point"], ["session.error", "gloom_fail"], ["user.drag", "drag_dangle"]]) {
-    runner.reset();
-    runner.direct({ expression: "happy" }, 0, 2000);
-    runner.fire(event, 100, guards);
-    assert.equal(runner.tick(200, true).entry.id, id);
-    assert.equal(runner.direct({ expression: "cry" }, 200, 1000), false);
-  }
 });
 
 test("companion gear and quick menu delegate to openSettings without creating a floating modal", async () => {

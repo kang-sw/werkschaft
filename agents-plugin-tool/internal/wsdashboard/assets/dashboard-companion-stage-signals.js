@@ -242,22 +242,11 @@
       }
     }
 
-    // phoneWake: a phone_pickup / phone_typing / Companion send is presence, so
-    // a long Brain turn never re-enters idle doze mid-conversation (same wake
-    // pattern as knockBody).
+    // Phone interaction counts as presence for the idle-event cadence.
     function phoneWake() {
       if (!S || !Number.isFinite(S.now)) return;
       S.lastBusy = S.now;
       S.nextIdle = S.now + 45000;
-      S.dozeWakeUntil = Math.max(S.dozeWakeUntil || 0, S.now + 3000);
-    }
-
-    function computeDozing(co, phoneBusy, awayDoze, playing) {
-      const dBeat = playing?.entry?.priority === 62 ? playing.beat : null;
-      if (C.stateMachine?.scriptOwnsBase?.(S, dBeat)) return false;
-      const idleMs = S.now - S.lastBusy;
-      return !phoneBusy && (awayDoze || co?.phoneMode !== "browse" && !S.sessionInactive &&
-        S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
     }
 
     function knockBody(fxX, fxY) {
@@ -529,21 +518,11 @@
       S.posture = next;
     }
 
-    function popCue(cue) { S.rig?.pop?.(cue); }
-
     function fire(kind, signal) {
       S.guards.routeKind = S.state.routeKind;
       S.guards.pose = S.view?.pose || "stand";
       S.guards.idleMs = S.posture.activity === "idle" ? S.now - S.lastBusy : 0;
-      // Legacy notification overlays run before script routing.
-      if (!C.stateMachine?.isUpdateActive?.() && S.model?.manifest?.notifications?.auto_cues !== false) {
-        S.runner.cue(kind, S.now, S.guards, popCue);
-      }
       S.runner.fire(kind, S.now, S.guards, signal);
-      if (!C.stateMachine?.isUpdateActive?.() && !S.characterHidden && deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
-        S.rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
-        deps.markVrmActivity();
-      }
       if (kind.startsWith("user.") || ((kind === "user:voice_activity" || kind === "user:typing_activity") && signal?.payload?.active === true)) {
         S.lastBusy = S.now;
         S.nextIdle = S.now + 45000;
@@ -581,9 +560,7 @@
         S.alertUntil = S.now + ALERT_LINGER_MS;
         alertPill(undefined);
       }
-      if (S.pairs.observe(signal, performance.now())) {
-        if (signal.source === "frame") S.runner.preferFrame(signal);
-      } else fire(signal.kind, signal);
+      if (!S.pairs.observe(signal, performance.now())) fire(signal.kind, signal);
       deps.markVrmActivity();
       deps.schedule();
     }
@@ -664,7 +641,6 @@
         S.dirty = true;
       }
       deps.requestPack();
-      if (previous === "replying" && S.state.activity !== "replying") S.runner.endReply();
       updatePosture();
       for (const event of payload.events) {
         if (!event || typeof event.kind !== "string") continue;
@@ -824,7 +800,7 @@
     return {
       setMood,
       replayPhoneToRig,
-      knockBody, computeDozing,
+      knockBody,
       phoneWake,
       syncUnread,
       brainUnread,

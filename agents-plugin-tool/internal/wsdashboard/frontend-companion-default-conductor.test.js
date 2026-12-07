@@ -126,7 +126,7 @@ test("default-conductor failure leaves one static fallback and never retries", a
   assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
   assert.equal(f.S.mixerState.base, null);
   assert.equal(f.S.mixerState.expression, "idle");
-  assert.equal(f.C.stateMachine.isUpdateActive(), true, "classic behavior and host cues remain gated");
+  assert.equal(f.C.stateMachine.isUpdateActive(), true, "the failed conductor retains update authority");
   const count = f.hosts.length;
   f.C.stateMachine.retry("pack");
   f.S.runner.fire("session.error", 10);

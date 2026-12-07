@@ -119,7 +119,6 @@ function loadBrainRuntime() {
     },
     reset() {},
     clear() {},
-    endReply() {},
     inject() { return true; },
     tick() { return null; }
   };
@@ -452,7 +451,7 @@ test("pre-SM initial SSE hydration survives initial boot signals.reset(rid, fals
   ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
 
-  const classicRunner = { hooks: {}, fire() {}, reset() {}, clear() {}, endReply() {}, inject() { return true; } };
+  const classicRunner = { hooks: {}, fire() {}, reset() {}, clear() {}, inject() { return true; } };
   const S = {
     doc,
     activeRid: "",
@@ -651,7 +650,7 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
   const smScript = new vm.Script(readAsset("dashboard-companion-state-machine.js"), { importModuleDynamically });
   smScript.runInContext(ctx);
 
-  const origRunner = { hooks: {}, cue() {}, fire() {}, reset() {}, clear() {}, endReply() {}, inject() { return true; }, tick() { return null; } };
+  const origRunner = { hooks: {}, cue() {}, fire() {}, reset() {}, clear() {}, tick() { return null; } };
   const S = {
     doc,
     activeRid: "lead-sess-1",

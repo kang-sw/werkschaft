@@ -15,30 +15,24 @@ function companion(globals = {}) {
 
 const guards = {routeKind: "session", pose: "stand", idleMs: 0};
 const cues = [["subagent.spawn", "agent_spawn"], ["subagent.done", "agent_done"], ["mail.send", "mail_sent"], ["mail.recv", "mail_new"]];
-test("notification cues preserve playing and directed beats through a mail burst", () => {
+test("Studio notification cues preserve directed holds through a mail burst", () => {
  const r = companion().scenarioRunner(), seen = [];
- r.fire("session.replying", 0, guards);
- const playing = r.ruleBeat(), beat = playing.beat;
+ r.direct({ms:1000,expression:"happy"}, 0, 1000);
+ const directed = r.tick(0);
  for (const [event,id] of cues) {
-  r.cue(event, 1, guards, c => seen.push({...c})); r.fire(event, 1, guards);
-  assert.equal(r.ruleBeat(), playing); assert.equal(r.tick(1).beat, beat);
+  r.cue(event, 1, guards, c => seen.push({...c}));
+  assert.equal(r.tick(1), directed);
   assert.deepEqual(seen.at(-1), {id, at:"laptop"});
  }
- for (let n=2;n<8;n++) { r.cue("mail.recv", n, guards, () => {}); r.fire("mail.recv", n, guards); assert.equal(r.ruleBeat(), playing); assert.equal(playing.count,1); }
- r.direct({ms:1000,expression:"happy"}, 8, 1000);
- const directed = r.tick(8);
- for (const [event] of cues) { r.cue(event, 10, guards, () => {}); r.fire(event,10,guards); assert.equal(r.tick(10),directed); assert.equal(r.ruleBeat(),playing); }
+ for (let n=2;n<8;n++) { r.cue("mail.recv", n, guards, () => {}); assert.equal(r.tick(n),directed); }
 });
-test("cue guards and cooldowns are independent of body cooldowns; reset and disable work", () => {
- const r = companion().scenarioRunner({mail_send:{durationMs:200,cooldownMs:500,when:{pose:"stand"}}}), seen=[];
+test("Studio cue guards, cooldowns, reset and disable work", () => {
+ const r = companion().scenarioRunner({mail_send:{cooldownMs:500,when:{pose:"stand"}}}), seen=[];
  const pop = c => seen.push(c);
  r.cue("mail.send",0,{...guards,pose:"perched"},pop); assert.equal(seen.length,0);
- r.cue("mail.send",0,guards,pop); r.fire("mail.send",0,guards);
- assert.equal(r.tick(0).entry.id,"mail_send");
- r.clear(); r.cue("mail.send",499,guards,pop); r.fire("mail.send",499,guards);
- assert.equal(r.tick(499),null); assert.equal(seen.length,1);
- r.fire("mail.send",500,guards); r.cue("mail.send",500,guards,pop);
- assert.equal(r.tick(500).entry.id,"mail_send"); assert.equal(seen.length,2);
+ r.cue("mail.send",0,guards,pop);
+ r.clear(); r.cue("mail.send",499,guards,pop); assert.equal(seen.length,1);
+ r.cue("mail.send",500,guards,pop); assert.equal(seen.length,2);
  r.reset(); r.cue("mail.send",501,guards,pop); assert.equal(seen.length,3);
  const disabled=companion().scenarioRunner({mail_send:{disabled:true}});
  disabled.cue("mail.send",0,guards,()=>assert.fail("disabled cue"));

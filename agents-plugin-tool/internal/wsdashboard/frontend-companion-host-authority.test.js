@@ -54,7 +54,7 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
   const S = {
     model: pack, runner: C.scenarioRunner({}), rig, now: wall, doc, activeRid: "session-a",
     vrmRailVisible: true, state: { activity: "idle", routeKind: "session" }, posture: { activity: "idle" },
-    guards: {}, lastBusy: wall, dozeWakeUntil: 0, knockTimers: new Set(), size: 160, vrmHeight: 240,
+    guards: {}, lastBusy: wall, knockTimers: new Set(), size: 160, vrmHeight: 240,
     hit: doc.createElement("div"), knockFxLayer: doc.createElement("div"),
   };
   t.after(() => { C.stateMachine.detach(); co.dispose(); timers.clear(); });
@@ -111,23 +111,6 @@ test("command keeps script ownership and refuses breakouts for clip-less directe
 
 
 
-test("doze timer is gated only by script base ownership, including explicit base:null", async t => {
-  const f = await hostFixture(t);
-  for (const base of [{ clip: "laptop_steady" }, null]) {
-    f.setState({ base });
-    for (const idleMs of [46000, 61000]) {
-      f.S.now = f.S.lastBusy + idleMs;
-      assert.equal(f.signals.computeDozing(null, false, false, null), false);
-      assert.equal(f.signals.computeDozing(null, false, true, null), false);
-    }
-  }
-  f.setState({ expression: "focused" });
-  assert.equal(f.C.stateMachine.scriptOwnsBase(f.S), false);
-  assert.equal(f.signals.computeDozing(null, false, false, null), true);
-  f.setState({ base: { clip: "laptop_steady" } });
-  f.C.stateMachine.detach();
-  assert.equal(f.signals.computeDozing(null, false, false, null), true, "outside update keeps passive doze");
-});
 
 test("unchanged script frames skip mixer.setState; stop(true) and resume restore the base once", async t => {
   const engine = await import(moduleUrl("companion-clip-v2"));
@@ -255,9 +238,8 @@ test("face authority ignores posture and clip-less direction on update and legac
   ctrl.setBlinkPulse(0.6);
   for (const expression of ["happy", undefined]) {
     f.setState({ base: null, ...(expression ? { expression } : {}) });
-    for (const activity of ["idle", "replying", "tool", "error", "thinking", "doze"]) {
+    for (const activity of ["idle", "replying", "tool", "error", "thinking"]) {
       f.S.posture.activity = activity;
-      f.S.dozing = activity === "doze";
       const passive = f.C.timing().passive[activity];
       assert.equal(passive.expression, undefined);
       assert.equal(passive.fx, undefined);

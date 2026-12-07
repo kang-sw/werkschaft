@@ -5,14 +5,13 @@
   // director reads too.
   const { scenarios: starters, fx: fxDefaults } = window.WsCompanionBuiltins;
 
-  // Routine direction outranks ambient rules. Urgent alerts and drag win.
+  // Directed holds share a bounded priority and lifetime.
   const directedPriority = 62;
   const directedTTL = { min: 1000, max: 15000 };
   const quipLimit = 140;
 
   const passive = {
     idle: { pose: "stand", gaze: "cursor" },
-    doze: { pose: "perched", gaze: "cursor" },
     user_typing: { pose: "perched", gaze: "caret" },
     replying: { pose: "typing", gaze: "scan" },
     tool: { pose: "stand", gaze: "scan" },
@@ -64,11 +63,8 @@
     for (const list of registry.values()) list.sort((a, b) => b.priority - a.priority);
 
     const hooks = {};
-    const history = new Map();
-    const starts = new Map();
     const cueStarts = new Map();
     const cueHistory = new Map();
-    let playing = null;
     let directed = null;
     let isDragging = false;
 
@@ -104,56 +100,9 @@
       }
     }
 
-    function fire(event, now, state, signal) {
-      if (!registry.get(event)?.some(entry => entry.body)) return;
-      let samples = history.get(event);
-      const limit = streakLimit.get(event);
-      if (limit) {
-        if (!samples) history.set(event, samples = []);
-        samples.push(now);
-        if (samples.length > limit) samples.shift();
-      }
-      tick(now, state.dragging);
-      const simultaneous = playing?.signal && now - playing.start < 300;
-      const entry = registry.get(event).find(choice =>
-        choice.body && Math.max(playing?.entry.priority ?? -Infinity, directed?.entry.priority ?? -Infinity) <= choice.priority &&
-        !(simultaneous && signal?.source === "rail" && playing.signal.source === "frame" && playing.entry.priority === choice.priority) &&
-        (now - (starts.get(choice.id) ?? -Infinity) >= choice.cooldown ||
-          simultaneous && signal?.source === "frame" && playing.signal.source === "rail" && playing.entry === choice) &&
-        matches(choice.when, samples, now, state));
-      if (!entry) return;
-      directed = null;
-      starts.set(entry.id, now);
-      playing = { entry, index: 0, start: now, beat: entry.beats[0], count: 1, signal };
-      hooks.onStep?.(playing.beat, playing);
-    }
-
-    // A state-machine script's beats enter the same arbitration as fire():
-    // they play only when nothing of higher priority (a playing rule beat or
-    // a directed Puppeteer beat) holds the stage, and never above the script
-    // band (55), so urgent kinds and directed beats are never displaced. The
-    // event and signal keep fire()'s streak samples and frame/rail twin rule.
-    function inject(beats, now, priority, id = "script", event, signal) {
-      beats = (Array.isArray(beats) ? beats : []).filter(beat => C.record(beat) && Number.isFinite(beat.ms));
-      if (!beats.length || !Number.isFinite(priority)) return false;
-      priority = Math.min(55, priority);
-      const limit = event && streakLimit.get(event);
-      if (limit) {
-        let samples = history.get(event);
-        if (!samples) history.set(event, samples = []);
-        samples.push(now);
-        if (samples.length > limit) samples.shift();
-      }
-      tick(now);
-      if (Math.max(playing?.entry.priority ?? -Infinity, directed?.entry.priority ?? -Infinity) > priority) return false;
-      if (playing?.signal && now - playing.start < 300 && signal?.source === "rail" &&
-          playing.signal.source === "frame" && playing.entry.priority === priority) return false;
-      directed = null;
-      starts.set(id, now);
-      playing = { entry: { id, priority, cooldown: 0, beats }, index: 0, start: now, beat: beats[0], count: 1, signal: signal || null };
-      hooks.onStep?.(playing.beat, playing);
-      return true;
-    }
+    // Attachment replaces this event transport with the update conductor.
+    // Before that wrapper is ready, events never start host choreography.
+    function fire() {}
 
     function advance(current, now, dragging) {
       if (!current || now >= (current.until ?? Infinity)) return null;
@@ -171,13 +120,12 @@
 
     function tick(now, dragging = isDragging) {
       isDragging = dragging;
-      playing = advance(playing, now, dragging);
       directed = advance(directed, now, dragging);
-      return directed || playing;
+      return directed;
     }
 
     function acceptsDirect() {
-      return (playing?.entry.priority ?? -Infinity) <= directedPriority;
+      return true;
     }
 
     function direct(beat, now, ttlMs, id = "directed", partial = false) {
@@ -192,8 +140,7 @@
     }
 
     return {
-      fire, cue, inject, tick, direct, acceptsDirect, hooks,
-      ruleBeat() { return playing; },
+      fire, cue, tick, direct, acceptsDirect, hooks,
       directedBeat(now) {
         if (!directed) return null;
         if (Number.isFinite(now) && now >= directed.until) return null;
@@ -206,12 +153,8 @@
         }
         return null;
       },
-      preferFrame(signal) {
-        if (playing?.signal?.token === signal.token) playing.signal = { ...playing.signal, ...signal };
-      },
-      endReply() { if (playing?.entry.id === "working_tatata") playing = null; },
-      clear() { playing = directed = null; },
-      reset() { playing = directed = null; isDragging = false; history.clear(); starts.clear(); cueHistory.clear(); cueStarts.clear(); }
+      clear() { directed = null; },
+      reset() { directed = null; isDragging = false; cueHistory.clear(); cueStarts.clear(); }
     };
   }
 

@@ -259,8 +259,6 @@
       now: 0,
       viewStart: 0,
       lastBusy: 0,
-      dozing: false,
-      dozeWakeUntil: 0,
       nextIdle: 45000,
       userAway: !!C.focus?.away?.(),
       lastVrmRenderAt: -Infinity,
@@ -725,13 +723,9 @@
       S.last = stamp;
       if (S.posture.activity !== "idle" || S.userAway) S.nextIdle = S.now + 45000;
       else if (S.now >= S.nextIdle) { signals.fire("idle.long"); S.nextIdle = S.now + 45000; }
-      const rawPlaying = S.runner.tick(S.now, false);
-      const playing = C.stateMachine?.isUpdateActive() && rawPlaying?.entry.priority !== 62 ? null : rawPlaying;
-      const beats = S.timing.passive;
-      S.dozing = signals.computeDozing(null, false, S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error" && S.now >= S.dozeWakeUntil, playing);
-      const passive = S.dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
-      const basePlaying = playing?.partial ? S.runner.ruleBeat() : playing;
-      let next = basePlaying?.beat || passive;
+      const playing = S.runner.tick(S.now, false);
+      const basePlaying = playing?.partial ? null : playing;
+      let next = basePlaying?.beat || S.timing.passive.idle;
       if (playing?.partial) {
         if (compositeBase !== next || compositePatch !== playing.beat) {
           compositeBase = next;
@@ -766,7 +760,7 @@
         marks: S.marks,
         viewport: { width: S.vw, height: S.vh },
         modalDim: isModalDimActive(),
-        sessionInactive: !!S.sessionInactive && !S.dozing,
+        sessionInactive: !!S.sessionInactive,
         urgent,
         speaking: speaking && !S.quipUntil
       };

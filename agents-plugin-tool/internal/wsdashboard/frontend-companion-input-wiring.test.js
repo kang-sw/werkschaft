@@ -286,7 +286,6 @@ function createStateMachineFixture(opts = {}) {
       fire(kind, now, guards, signal) { firedOriginal.push({ kind, now, signal }); },
       reset() {},
       clear() {},
-      endReply() {},
       inject(beats, now, priority, id, kind) { injected.push({ beats, now, priority, id, kind }); return true; },
       tick() { return null; }
     }
@@ -890,7 +889,6 @@ test("stage-signals forwards sanitized payload and bumps lastBusy only when acti
     runner: {
       cue() {},
       reset() {},
-      endReply() {},
       fire(kind, _now, _guards, signal) { fired.push({ kind, signal: plain(signal) }); }
     }
   };
@@ -984,7 +982,6 @@ test("state-machine handles in-place S.state.input mutation, protects companion-
       fire(kind, _now, _g, sig) { f.firedOriginal.push({ kind, sig }); },
       reset() {},
       clear() {},
-      endReply() {}
     }
   };
   f.stateMachine.attach(S2, S2.model);

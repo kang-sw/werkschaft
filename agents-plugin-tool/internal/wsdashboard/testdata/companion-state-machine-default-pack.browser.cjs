@@ -262,7 +262,7 @@ async function checkIdle(page) {
   }
   const witness = await page.evaluate(() => {
     const S = window.defaultPackProbe.stage;
-    return { now: S.now, idleMs: S.now - S.lastBusy, dozing: S.dozing, phase: S.posture.activity,
+    return { now: S.now, idleMs: S.now - S.lastBusy, phase: S.posture.activity,
       stateActivity: S.state.activity, sessionInactive: S.sessionInactive,
       backgroundWorking: document.querySelectorAll('.rs[data-rid]:not([data-rid="alpha01"])[data-active="1"]').length };
   });
@@ -271,7 +271,6 @@ async function checkIdle(page) {
   assert.equal(witness.stateActivity, 'idle');
   assert.equal(witness.sessionInactive, false);
   assert.equal(witness.backgroundWorking, 0);
-  assert.equal(witness.dozing, false);
   assert.ok(hoverSeen, 'real mouse moves reached companion hover');
   for (const row of rows) {
     assert.notEqual(row.expression, 'idle_doze', JSON.stringify(row));

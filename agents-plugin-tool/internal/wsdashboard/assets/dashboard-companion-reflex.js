@@ -1,19 +1,8 @@
 (function (C) {
   "use strict";
 
-  // Tier 0: 0ms Client Physical Reflex.
-  // Pure deterministic frontend motion layer with zero LLM/network wait.
-  // - On Messenger send, triggers phone_pickup within 1 frame and arms a 6s
-  //   client reflex lease that suppresses stale snapshot buzz and the 4s
-  //   PHONE_UNCONFIRMED_GRACE revert in colead.js.
-  // - On an authoritative Puppeteer phone_* command (monotonic seq), yields
-  //   the client reflex lease immediately and tracks a bounded Puppeteer hold
-  //   (clamped to [1s, 15s]) for phone_pickup/phone_typing, or clears on
-  //   phone_putdown/phone_merong_facedown/phone_buzz.
-  // - On Brain brain_work_start / subagent_event / brain_idle (from the shell
-  //   rail SSE "companion-brain-state") or hold expiry, safely transitions to
-  //   phone_putdown so the avatar never gets stuck holding the phone.
-  const REFLEX_LEASE_MS = 6000;
+  // Messenger and Brain events go to the update conductor. Explicit
+  // Puppeteer phone commands retain a bounded hold and snapshot suppression.
   const PUPPETEER_HOLD_MIN_MS = 1000;
   const PUPPETEER_HOLD_DEFAULT_MS = 8000;
   const PUPPETEER_HOLD_MAX_MS = 15000;
@@ -88,8 +77,6 @@
     }
     return true;
   }
-  let reflexActive = false;
-  let reflexTimer = 0;
   let puppeteerHoldActive = false;
   let puppeteerTimer = 0;
   let lastCommandSeq = 0;
@@ -134,27 +121,9 @@
     return false;
   }
 
-  function clearReflexLease() {
-    reflexActive = false;
-    reflexTimer = clearTimer(reflexTimer);
-  }
-
   function clearPuppeteerHold() {
     puppeteerHoldActive = false;
     puppeteerTimer = clearTimer(puppeteerTimer);
-  }
-
-  function armReflexLease() {
-    clearReflexLease();
-    reflexActive = true;
-    if (typeof setTimeout === "function") {
-      reflexTimer = setTimeout(() => {
-        reflexTimer = 0;
-        if (!reflexActive) return;
-        reflexActive = false;
-        if (!puppeteerHoldActive) invokeGesture("phone_putdown");
-      }, REFLEX_LEASE_MS);
-    }
   }
 
   function armPuppeteerHold(ttlMs) {
@@ -166,25 +135,17 @@
         puppeteerTimer = 0;
         if (!puppeteerHoldActive) return;
         puppeteerHoldActive = false;
-        if (!reflexActive) invokeGesture("phone_putdown");
+        invokeGesture("phone_putdown");
       }, ms);
     }
   }
 
   function isPhoneHoldActive() {
-    return reflexActive || puppeteerHoldActive;
+    return puppeteerHoldActive;
   }
 
   function onUserSend() {
-    if (C.stateMachine?.isUpdateActive()) {
-      clearReflexLease();
-      C.stateMachine.reportSignal("user:message_send", { surface: "companion-messenger" });
-      return true;
-    }
-    clearPuppeteerHold();
-    armReflexLease();
-    C.phoneWake?.();
-    invokeGesture("phone_pickup");
+    C.stateMachine.reportSignal("user:message_send", { surface: "companion-messenger" });
     return true;
   }
 
@@ -208,8 +169,6 @@
     const g = typeof payload.gesture === "string" ? payload.gesture.trim().toLowerCase() : "";
     if (!g.startsWith("phone_")) return;
 
-    // Any authoritative phone_* command supersedes the optimistic client reflex lease.
-    clearReflexLease();
     if (PHONE_HOLD_GESTURES.has(g)) {
       armPuppeteerHold(payload.ttl_ms);
     } else if (PHONE_RELEASE_GESTURES.has(g)) {
@@ -224,9 +183,8 @@
   }
 
   // onBrainState processes additive shell rail SSE "companion-brain-state"
-  // notifications ({ epoch, kind, replyId, seq }). Even when Messenger is
-  // closed, work/subagent/idle transitions safely release any phone hold back
-  // to desk.
+  // notifications ({ epoch, kind, replyId, seq }) through the conductor,
+  // including work/subagent/idle transitions while Messenger is closed.
   function onBrainState(payload) {
     if (!payload || typeof payload !== "object") return false;
     const kind = typeof payload.kind === "string" ? payload.kind.trim().toLowerCase() : "";
@@ -267,23 +225,14 @@
       return true;
     }
     if (BRAIN_RELEASE_KINDS.has(kind)) {
-      if (C.stateMachine?.isUpdateActive()) {
-        clearReflexLease();
-        C.stateMachine.reportSignal("brain:state", { state: kind === "brain_work_start" ? "work_start" : kind === "subagent_event" ? "subagent" : "idle" });
-        return true;
-      }
-      const wasHeld = isPhoneHoldActive();
-      clearReflexLease();
-      clearPuppeteerHold();
-      if (wasHeld) invokeGesture("phone_putdown");
+      C.stateMachine.reportSignal("brain:state", { state: kind === "brain_work_start" ? "work_start" : kind === "subagent_event" ? "subagent" : "idle" });
       return true;
     }
     return handled;
   }
 
-  // suppressPhoneSnapshot returns true while a client reflex lease or Puppeteer
-  // hold should mask stale/redundant non-phone_active snapshot updates (such as
-  // legacy buzz or laptop_ambient snapshots that would flicker the phone down).
+  // A Puppeteer hold masks stale non-phone_active snapshots, such as buzz
+  // or laptop_ambient updates that would flicker the phone down.
   function suppressPhoneSnapshot(snap) {
     if (!isPhoneHoldActive()) return false;
     if (!snap || typeof snap !== "object") return false;
@@ -303,7 +252,6 @@
   }
 
   function reset() {
-    clearReflexLease();
     clearPuppeteerHold();
     resetSeq();
     C.stateMachine?.resetBrain?.();
@@ -319,7 +267,6 @@
 
   function debugState() {
     return {
-      reflexActive,
       puppeteerHoldActive,
       phoneHoldActive: isPhoneHoldActive(),
       lastCommandSeq,
@@ -330,7 +277,6 @@
   }
 
   C.reflex = {
-    REFLEX_LEASE_MS,
     PUPPETEER_HOLD_MAX_MS,
     onUserSend,
     onCommand,
