@@ -6,13 +6,28 @@ import type {
 } from "./types.ts";
 
 export interface EventPatch {
+  append_reply?: boolean;
   message?: ChatMessage;
   conversation?: ConversationRecord;
   forward_deliveries?: ForwardDelivery[];
   completed_forward_ids?: string[];
 }
 
+// Reply ingestion merges only its new source ID into the transaction's current
+// room. Cached tab snapshots cannot restore consumed IDs or reset HOP/modes.
+function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): ConversationRecord | undefined {
+  if (!patch.append_reply || !current || !patch.message) return patch.conversation;
+  const room = structuredClone(current);
+  if (room.conv_kind === "group") {
+    const field = patch.message.fromFlush ? "pending_flush_event_ids" : "forward_pending_event_ids";
+    room[field] = [...new Set([...(room[field] ?? []), patch.message.event_id])];
+  }
+  room.updated_at = patch.conversation?.updated_at ?? room.updated_at;
+  return room;
+}
+
 export interface RemoteChatStore {
+  updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined>;
   listForwardDeliveries(): Promise<ForwardDelivery[]>;
   putForwardDelivery(delivery: ForwardDelivery): Promise<void>;
   deleteForwardDelivery(id: string): Promise<void>;
@@ -52,6 +67,15 @@ function chronological(a: ChatMessage, b: ChatMessage): number {
 }
 
 export class MemoryStore implements RemoteChatStore {
+  async updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined> {
+    const room = structuredClone(this.conversations.get(id));
+    const patch = room && build(room);
+    if (!patch) return undefined;
+    if (patch.conversation) this.conversations.set(id, structuredClone(patch.conversation));
+    if (patch.message) this.messages.set(patch.message.event_id, structuredClone(patch.message));
+    for (const row of patch.forward_deliveries ?? []) this.deliveries.set(row.id, structuredClone(row));
+    return patch;
+  }
   private deliveries = new Map<string, ForwardDelivery>();
   async listForwardDeliveries(): Promise<ForwardDelivery[]> { return structuredClone([...this.deliveries.values()]); }
   async putForwardDelivery(delivery: ForwardDelivery): Promise<void> { this.deliveries.set(delivery.id, structuredClone(delivery)); }
@@ -94,7 +118,7 @@ export class MemoryStore implements RemoteChatStore {
     if (this.seen.has(eventId)) return false;
     const deliveries = structuredClone(patch.forward_deliveries ?? []);
     const message = patch.message ? structuredClone(patch.message) : undefined;
-    const conversation = patch.conversation ? structuredClone(patch.conversation) : undefined;
+    const conversation = patch.conversation ? structuredClone(replyRoom(this.conversations.get(patch.conversation.conv_id), patch)) : undefined;
     if (message) this.messages.set(message.event_id, message);
     if (conversation) this.conversations.set(conversation.conv_id, conversation);
     for (const row of deliveries) this.deliveries.set(row.id, row);
@@ -157,6 +181,28 @@ export class IndexedDBStore implements RemoteChatStore {
     });
   }
 
+  // Claim pending source IDs and increment HOP in the same serialized transaction.
+  // No Web Locks dependency: this also arbitrates separate tabs on older browsers.
+  async updateForwarding(id: string, build: (room: ConversationRecord) => EventPatch | undefined): Promise<EventPatch | undefined> {
+    const db = await this.database;
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(["conversations", "messages", "vapid"], "readwrite");
+      let patch: EventPatch | undefined;
+      const rooms = tx.objectStore("conversations");
+      const request = rooms.get(id);
+      request.onsuccess = () => {
+        if (!request.result) return;
+        patch = build(request.result);
+        if (!patch) return;
+        if (patch.conversation) rooms.put(patch.conversation);
+        if (patch.message) tx.objectStore("messages").put(patch.message);
+        for (const delivery of patch.forward_deliveries ?? []) tx.objectStore("vapid").put({ id: "forward:" + delivery.id, delivery });
+      };
+      tx.oncomplete = () => resolve(patch);
+      tx.onabort = () => reject(tx.error ?? new Error("Forward claim aborted"));
+      tx.onerror = () => reject(tx.error);
+    });
+  }
   async listForwardDeliveries(): Promise<ForwardDelivery[]> {
     const rows = await this.read<Array<{ id: string; delivery?: ForwardDelivery }>>("vapid", s => s.getAll());
     return rows.flatMap(row => row.id.startsWith("forward:") && row.delivery ? [row.delivery] : []);
@@ -207,7 +253,11 @@ export class IndexedDBStore implements RemoteChatStore {
         for (const delivery of patch.forward_deliveries ?? []) tx.objectStore("vapid").put({ id: "forward:" + delivery.id, delivery });
         for (const id of patch.completed_forward_ids ?? []) tx.objectStore("vapid").delete("forward:" + id);
         if (patch.message) tx.objectStore("messages").put(patch.message);
-        if (patch.conversation) tx.objectStore("conversations").put(patch.conversation);
+        if (patch.conversation) {
+          const rooms = tx.objectStore("conversations");
+          const current = rooms.get(patch.conversation.conv_id);
+          current.onsuccess = () => { rooms.put(replyRoom(current.result, patch)!); };
+        }
         seen.put(true, eventId);
         inserted = true;
       };

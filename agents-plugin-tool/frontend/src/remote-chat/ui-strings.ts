@@ -287,13 +287,25 @@ const uxStrings: Record<string, string[]> = {
     "應用程式開啟時自動重試"
   ]
 };
+// Validate each locale before converting the compact source tables to keyed lookup.
+function keyedStrings(table: Record<string, readonly string[]>): Record<string, Record<string, string>> {
+  const keys = table.ko!;
+  return Object.fromEntries(Object.entries(table).map(([locale, values]) => {
+    if (values.length !== keys.length || new Set(keys).size !== keys.length) throw new Error("Invalid remote translation table");
+    return [locale, Object.fromEntries(keys.map((key, index) => [key, values[index]!]))];
+  }));
+}
+const connectionLookup = keyedStrings(connectionStrings);
+const uxLookup = keyedStrings(uxStrings);
+const rejectionLookup = keyedStrings(rejectionStrings);
+const activityLookup = keyedStrings(activityStrings);
 export function translator(options: Pick<MountOptions, "locale" | "strings">): (key: string) => string {
   const locale = options.locale?.toLowerCase() ?? "ko";
-  const connection = connectionStrings[locale] ?? connectionStrings[locale.split("-")[0]!] ?? connectionStrings.en!;
-  const ux = uxStrings[locale] ?? uxStrings[locale.split("-")[0]!] ?? uxStrings.en!;
-  const rejection = rejectionStrings[locale] ?? rejectionStrings[locale.split("-")[0]!] ?? rejectionStrings.en!;
-  const activity = activityStrings[locale] ?? activityStrings[locale.split("-")[0]!] ?? activityStrings.en!;
-  return (key) => options.strings?.[key] ?? ux[uxStrings.ko!.indexOf(key)] ?? rejection[rejectionStrings.ko!.indexOf(key)] ?? connection[connectionStrings.ko!.indexOf(key)] ?? activity[activityStrings.ko!.indexOf(key)] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? (english[key] ?? accountEnglish[key] ?? approverEnglish[key] ?? moveEnglish[key] ?? meshEnglish[key]) : undefined) ?? key;
+  const connection = connectionLookup[locale] ?? connectionLookup[locale.split("-")[0]!] ?? connectionLookup.en!;
+  const ux = uxLookup[locale] ?? uxLookup[locale.split("-")[0]!] ?? uxLookup.en!;
+  const rejection = rejectionLookup[locale] ?? rejectionLookup[locale.split("-")[0]!] ?? rejectionLookup.en!;
+  const activity = activityLookup[locale] ?? activityLookup[locale.split("-")[0]!] ?? activityLookup.en!;
+  return (key) => options.strings?.[key] ?? ux[key] ?? rejection[key] ?? connection[key] ?? activity[key] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? (english[key] ?? accountEnglish[key] ?? approverEnglish[key] ?? moveEnglish[key] ?? meshEnglish[key]) : undefined) ?? key;
 }
 export type Translate = ReturnType<typeof translator>;
 export function formatRemoteError(cause: unknown, t: Translate): string {
