@@ -285,6 +285,9 @@ func (d *Daemon) pruneRegistrationsInMeta(now time.Time, retention time.Duration
 		if !hosted {
 			return true
 		}
+		if !d.closeMiniBeforePrune(replyID) {
+			return false
+		}
 		if checker != nil {
 			return checker.CanForgetClosed(replyID)
 		}

@@ -36,6 +36,11 @@ func (s *Server) handleMailboxSend(id json.RawMessage, args map[string]any) resp
 	if !found {
 		return toolTextResponse(id, "", mailboxUnknownSessionError(tool))
 	}
+	if entry.companionRole == CompanionRoleMiniAssistant {
+		if err := s.miniMailboxGuard(sessionKey, args); err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	}
 	fanOut, err := parseMailboxFanOut(tool, args)
 	if err != nil {
 		return toolTextResponse(id, "", err)

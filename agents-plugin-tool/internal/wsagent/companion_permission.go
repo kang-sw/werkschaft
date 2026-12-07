@@ -81,7 +81,7 @@ func companionApprovalAllowsWithPolicy(policy PermissionPolicy, rec Record, a Ap
 	switch rec.CompanionRole {
 	case companionRoleRigStudio:
 		return rigStudioApprovalAllows(policy, rec, a, extraReadRoots...)
-	case companionRoleBody:
+	case companionRoleBody, CompanionRoleMiniAssistant:
 		return isWSMCPTool(a.Tool) || slices.Contains(companionReadOnlyKinds, strings.ToLower(strings.TrimSpace(a.Kind)))
 	case companionRoleWork:
 		return true

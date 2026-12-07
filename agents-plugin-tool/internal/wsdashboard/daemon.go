@@ -222,6 +222,8 @@ type DaemonOptions struct {
 	// startup snapshot load succeed, before Agents.Start and before the HTTP
 	// server starts accepting requests.
 	OnMetaReady func(d *Daemon, store *wsmeta.Store, snap *wsmeta.Snapshot)
+	// OnAgentsReady runs after runner recovery and before any HTTP request.
+	OnAgentsReady func(d *Daemon)
 	// OnLegacyFallback runs under the singleton lock when SQLite cutover
 	// returns wsmeta.ErrCutoverUnsupported, so deferred legacy stores load
 	// from legacy JSON files instead.
@@ -326,7 +328,10 @@ type NudgeBody struct {
 // port (loopback, or every interface in LAN mode), and has written its
 // endpoint file.
 type Daemon struct {
-	hudTiers hudTierCache
+	miniPrivate sync.Map // private reply IDs retained through close/prune within this run
+	mini        MiniAssistant
+	miniDigest  func(context.Context, string, string) (string, error)
+	hudTiers    hudTierCache
 	// bootID is immutable after startup; package tests may supply a fixed identity.
 	bootID                         string
 	gitReads                       gitReadCache

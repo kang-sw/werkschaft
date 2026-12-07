@@ -103,6 +103,7 @@ var allowedCSSOverlaps = map[string]string{
 	"opt dashboard,whiteboard":             "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"panel dashboard,whiteboard":           "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"pick tracker,whiteboard":              "pre-existing tracker and whiteboard overlap, grandfathered",
+	"primary dashboard,whiteboard":         "user-command metadata tone (.ucmd-cwd.primary) is scoped to .ucmd-cwd and never matches whiteboard .btn.primary",
 	"quiet dashboard,whiteboard":           "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"rail dashboard,memo":                  "memo pad hooks the dashboard rail state",
 	"rail-open dashboard,memo":             "memo pad hooks the dashboard rail state",

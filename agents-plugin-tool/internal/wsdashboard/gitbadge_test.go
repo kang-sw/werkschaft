@@ -428,10 +428,12 @@ func TestGitPageMarkup(t *testing.T) {
 			t.Errorf("the Worktrees button or popover lacks %q", w)
 		}
 	}
-	top := page[strings.Index(page, `<div class="top">`):strings.Index(page, `<div class="drawer"`)]
-	drawer := page[strings.Index(page, `<div class="drawer"`):root]
+	top := page[strings.Index(page, `<div class="top">`):root]
+	if strings.Contains(page, `id="drawer"`) {
+		t.Error("git page retains retired search drawer")
+	}
 	for _, n := range []string{"gitdata", "gitpage", "ghandle"} {
-		if strings.Contains(top, n) || strings.Contains(drawer, n) {
+		if strings.Contains(top, n) {
 			t.Errorf("the top bar or drawer carries %q", n)
 		}
 	}

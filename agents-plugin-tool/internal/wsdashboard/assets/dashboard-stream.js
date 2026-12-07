@@ -299,6 +299,7 @@
     });
     // The Workpanel's live indicator (dashboard-workpanel.js) follows it.
     if (typeof wpStreamSync === "function") wpStreamSync(on);
+    if (typeof miniFrameStreamSync === "function") miniFrameStreamSync(on);
   }
   // openStream opens a live stream (the daemon's sse.go and stream_ws.go)
   // over WebSocket: a browser counts WebSocket connections apart from the six

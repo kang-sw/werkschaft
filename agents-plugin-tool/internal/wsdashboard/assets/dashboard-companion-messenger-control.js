@@ -798,6 +798,11 @@
           }
         }
         if (data.wsShell === "ready") syncAppearance();
+        if (data.wsShell === "key" && S.openState && !S.brainFrame.hidden && S.brainFrame.getClientRects?.().length
+            && (data.key !== "command-modal" || data.rid === S.mountedBrainRid)) {
+          const match = global.WsCommandShortcut?.commandMessage(data);
+          if (match) global.WsCommandModalOwner?.trigger(match.key, match.mode);
+        }
         // The compact frame is outside the shell bridge's entry map: its press,
         // activity and key posts (and a send) count as presence for the away timer.
         if (data.wsShell === "press" || data.wsShell === "activity" || data.wsShell === "key" ||

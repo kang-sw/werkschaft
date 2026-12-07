@@ -1023,27 +1023,24 @@
       }
       dockSync();
     }
-    // dismiss closes the page's transient popovers, modals, and the
-    // drawer, so their load-time Escape listeners stay inert under the map.
+    // dismiss closes the page's transient popovers and modals, so their
+    // load-time Escape listeners stay inert under the map.
     function dismiss() {
       if (lmenu) closeLinkMenu(false);
       if (rp && rp.P) railPopClose(false);
       [rgit, rdel, rsleep].forEach(function (m) { if (m && m.el && m.el.open) m.close(); });
       if (gw && gw.back && !gw.back.hidden) gwClose();
-      if (drawer && drOpen) drSetOpen(false);
       if (window.WsCards && window.WsCards.dismissFiles) window.WsCards.dismissFiles();
     }
     function visible(e) { return !!e && e.isConnected && e.getClientRects().length > 0; }
     // open (Ctrl+B, ticketMap.open) shows the docked map and focuses the
     // pane: the gallery switches to its page (the narrow view's overlay
     // included). Where no gallery can show it, the overlay opens instead.
-    // The open drawer lies over the gallery column: it closes first. The
-    // narrow view's gallery off the window (data-away: the board column
+    // The narrow view's gallery off the window (data-away: the board column
     // is hidden) cannot show the pane either.
     function open() {
       if (isOpen()) return;
       var C = window.WsCards, g;
-      if (drawer && drOpen) drSetOpen(false);
       if (dockHost() && C && C.showSys) C.showSys("ticketmap");
       g = C && C.gallery && C.gallery();
       if (!dockShown() || (g && g.hasAttribute("data-away"))) { expand(); return; }
@@ -1139,7 +1136,10 @@
     // (the default action, typing or a native control, still happens).
     function onKey(e) {
       if (!isOpen()) return;
+      if (window.WsCommandShortcut?.hasTerminalFocus(e, doc)) return;
       if (e.isComposing || e.keyCode === 229) { e.stopImmediatePropagation(); return; }
+      var command = window.WsCommandShortcut?.matchShortcut(e, doc);
+      if (command) { e.preventDefault(); e.stopImmediatePropagation(); shCommandRoute(command); return; }
       var key = e.key || "", t = e.target, v = cur(), done = false;
       if (!e.defaultPrevented && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         var lk = key.toLowerCase();
@@ -1164,14 +1164,8 @@
         }
       }
       e.stopImmediatePropagation();
-      // The search palette's keys (lifecycle's shell hotkeys, qShortcut).
-      var k = key.toLowerCase() === "k", space = e.code === "Space" || key === " ";
-      var palette = !e.altKey && !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : e.ctrlKey && k);
       if (key === "Escape") { escape(); done = true; }
-      else if (palette) {
-        if (E.full.hidden) focusSearch();
-        done = true;
-      } else if (!E.full.hidden || e.ctrlKey || e.metaKey) done = false;
+      else if (!E.full.hidden || e.ctrlKey || e.metaKey) done = false;
       else if (t === E.q && key === "Enter") {
         var i = G ? tmFirstHit(S, G.nodes) : null;
         if (i !== null) select(i);
@@ -1179,7 +1173,6 @@
       } else if (typing(t)) done = false;
       else if (!e.altKey && key === "1") { setView("B"); done = true; }
       else if (!e.altKey && key === "2") { setView("C"); done = true; }
-      else if (!e.altKey && key === "/") { focusSearch(); done = true; }
       else if ((key === "ArrowLeft" || key === "ArrowRight") && S.view === "B" && G && v && v.isFocus && v.isFocus()) {
         move(key === "ArrowLeft" ? -1 : 1);
         done = true;
@@ -1193,7 +1186,10 @@
     // passes modified keys, typing (but Enter and Esc in the search), and
     // an Esc with nothing left to close.
     function onDockKey(e) {
+      if (window.WsCommandShortcut?.hasTerminalFocus(e, doc)) return;
       if (isOpen() || !docked() || !built || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      var command = window.WsCommandShortcut?.matchShortcut(e, doc);
+      if (command) { e.preventDefault(); e.stopImmediatePropagation(); shCommandRoute(command); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       var key = e.key || "", t = e.target, v = cur(), done = false;
       if (key === "Escape") done = escape();
@@ -1205,7 +1201,6 @@
       } else if (typing(t)) return;
       else if (key === "1") { setView("B"); done = true; }
       else if (key === "2") { setView("C"); done = true; }
-      else if (key === "/") { focusSearch(); done = true; }
       else if ((key === "ArrowLeft" || key === "ArrowRight") && S.view === "B" && G && v && v.isFocus && v.isFocus()) done = move(key === "ArrowLeft" ? -1 : 1);
       else if (G && v && v.key) done = !!v.key(e);
       if (!done) return;

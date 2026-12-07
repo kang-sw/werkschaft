@@ -326,9 +326,13 @@
     if (ccAdopt) { ccAdopt.destroy(); ccAdopt = null; }
     ccAdopt = window.WsCompactComposer.adoptReal(doc);
   }
-  if (compact && window.WsCompactComposer) {
+  if (compact && !hideComposer && window.WsCompactComposer) {
     ccAdoptReal();
     window.addEventListener("pagehide", function (event) { if (!event.persisted && ccAdopt) { ccAdopt.destroy(); ccAdopt = null; } });
+  }
+  if (compact && hideComposer && typeof miniFrameInit === "function") {
+    miniFrameInit();
+    window.addEventListener("pagehide", function (event) { if (!event.persisted && typeof miniFrameDestroy === "function") miniFrameDestroy(); });
   }
   swapBoot = false;
   window.wsDashboardBooting = false;

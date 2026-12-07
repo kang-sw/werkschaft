@@ -22,6 +22,7 @@
     if (key === compactAgentStateKey) return;
     compactAgentStateKey = key;
     window.parent.postMessage(payload, location.origin);
+    if (typeof miniFrameSyncState === "function") miniFrameSyncState();
   }
   // leadGone reports a state with no process to control: closed for good,
   // or handed to a terminal.

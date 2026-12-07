@@ -41,7 +41,7 @@ func (d *Daemon) handleWorktreePage(w http.ResponseWriter, r *http.Request) {
 		if ws.Repo && d.rail != nil {
 			var regs []Registration
 			for _, s := range d.index.Sessions() {
-				if !s.Unlisted && railRepoRoot(s.Registration) == ws.Path {
+				if !s.Unlisted && !d.isMiniSession(s.ReplyID) && railRepoRoot(s.Registration) == ws.Path {
 					regs = append(regs, s.Registration)
 				}
 			}

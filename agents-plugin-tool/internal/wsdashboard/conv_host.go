@@ -115,14 +115,16 @@ type ConvSearchResponse struct {
 
 // ConvHistoryRequest configures Daemon.ConvHistory.
 type ConvHistoryRequest struct {
-	SessionID    string
-	Kinds        []string
-	Before       string
-	After        string
-	SinceMs      int64
-	UntilMs      int64
-	Limit        int
-	SnippetChars int
+	// AllowMiniOwner is a Go-only capability set by the verified popup adapter.
+	AllowMiniOwner string `json:"-"`
+	SessionID      string
+	Kinds          []string
+	Before         string
+	After          string
+	SinceMs        int64
+	UntilMs        int64
+	Limit          int
+	SnippetChars   int
 	// CallerCompanion refuses an unlisted (companion) session as not found.
 	CallerCompanion bool
 }
@@ -136,15 +138,16 @@ type ConvHistoryResponse struct {
 
 // ConvReadRequest configures Daemon.ConvRead.
 type ConvReadRequest struct {
-	SessionID     string
-	EntryID       string
-	AroundEntryID string
-	ContextBefore int
-	ContextAfter  int
-	HasBefore     bool
-	HasAfter      bool
-	ByteOffset    int
-	MaxBytes      int
+	AllowMiniOwner string `json:"-"`
+	SessionID      string
+	EntryID        string
+	AroundEntryID  string
+	ContextBefore  int
+	ContextAfter   int
+	HasBefore      bool
+	HasAfter       bool
+	ByteOffset     int
+	MaxBytes       int
 	// CallerCompanion refuses an unlisted (companion) session as not found.
 	CallerCompanion bool
 	// OmitToolOutput and OmitMailContent select the prose-first rendering
@@ -631,6 +634,9 @@ func (d *Daemon) collectConvSessions() []convSessionSnapshot {
 	metaHost, _ := d.agents.(AgentSessionMetaHost)
 	out := make([]convSessionSnapshot, 0, len(indexed))
 	for _, s := range indexed {
+		if d.isMiniSession(s.ReplyID) {
+			continue
+		}
 		snap, hasSnap := d.agentRecord(s.ReplyID)
 		meta := AgentSessionMeta{}
 		hasMeta := false
@@ -897,6 +903,9 @@ func (d *Daemon) ConvSearch(ctx context.Context, req ConvSearchRequest) (ConvSea
 	if req.SessionID != "" && !ValidReplyID(req.SessionID) {
 		return ConvSearchResponse{}, fmt.Errorf("invalid session_id %q", req.SessionID)
 	}
+	if d.isMiniSession(strings.TrimSpace(req.SessionID)) {
+		return ConvSearchResponse{Hits: []ConvSearchHit{}}, nil
+	}
 	if req.SessionID != "" && req.CallerCompanion {
 		if err := d.convCompanionRefusal(req.SessionID); err != nil {
 			return ConvSearchResponse{}, err
@@ -1038,6 +1047,9 @@ func (d *Daemon) ConvHistory(ctx context.Context, req ConvHistoryRequest) (ConvH
 	if !ValidReplyID(sessionID) {
 		return ConvHistoryResponse{}, fmt.Errorf("invalid session_id %q", req.SessionID)
 	}
+	if err := d.miniReadRefusal(sessionID, req.AllowMiniOwner); err != nil {
+		return ConvHistoryResponse{}, err
+	}
 	if req.CallerCompanion {
 		if err := d.convCompanionRefusal(sessionID); err != nil {
 			return ConvHistoryResponse{}, err
@@ -1078,6 +1090,9 @@ func (d *Daemon) ConvRead(ctx context.Context, req ConvReadRequest) (ConvReadRes
 	if !ValidReplyID(sessionID) {
 		return ConvReadResponse{}, fmt.Errorf("invalid session_id %q", req.SessionID)
 	}
+	if err := d.miniReadRefusal(sessionID, req.AllowMiniOwner); err != nil {
+		return ConvReadResponse{}, err
+	}
 	if req.CallerCompanion {
 		if err := d.convCompanionRefusal(sessionID); err != nil {
 			return ConvReadResponse{}, err
@@ -1108,6 +1123,9 @@ func (d *Daemon) ConvRevealSession(ctx context.Context, req ConvRevealRequest) (
 	sessionID := strings.TrimSpace(req.SessionID)
 	if !ValidReplyID(sessionID) {
 		return ConvRevealResponse{}, fmt.Errorf("invalid session_id %q", req.SessionID)
+	}
+	if err := d.miniReadRefusal(sessionID, ""); err != nil {
+		return ConvRevealResponse{}, err
 	}
 	var (
 		sess    Session

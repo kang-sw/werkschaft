@@ -19,7 +19,7 @@ func (d *Daemon) convCompanionRefusal(sessionID string) error {
 	if d == nil || d.index == nil {
 		return fmt.Errorf("session %q not found", sessionID)
 	}
-	if s, ok := d.index.Session(sessionID); !ok || s.Unlisted {
+	if s, ok := d.index.Session(sessionID); !ok || s.Unlisted || d.isMiniSession(sessionID) {
 		return fmt.Errorf("session %q not found", sessionID)
 	}
 	return nil
@@ -67,7 +67,7 @@ func (d *Daemon) convPeekSession(sessionID string) (Session, error) {
 		return Session{}, errors.New("session index is unavailable")
 	}
 	s, ok := d.index.Session(sessionID)
-	if !ok || s.Unlisted || s.Hidden || s.Lifecycle == SessionArchived {
+	if !ok || s.Unlisted || s.Hidden || s.Lifecycle == SessionArchived || d.isMiniSession(sessionID) {
 		return Session{}, fmt.Errorf("session %q not found", sessionID)
 	}
 	return s, nil

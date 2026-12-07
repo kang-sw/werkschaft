@@ -210,7 +210,6 @@ func TestSessionPagesCarryScriptHooks(t *testing.T) {
 	// Workpanel chrome stays outside the region.
 	for name, page := range map[string]string{"live": live, "board-first": board} {
 		for _, want := range []string{
-			`<div class="drawer" id="drawer">`, `id="drclip"`, `<div class="dr-sheet" id="drsheet" role="region"`,
 			`<div class="wp-root" id="wproot" hidden>`, `<section class="wp-memory" id="wpmemory" data-active-mem="todo"`,
 			`</div><div id="r-panels" class="region r-panels" data-region="panels"`,
 			`id="wptab-notes"`, `id="wptab-manuals"`, `id="wpnoteslist"`, `id="wpmanualslist"`,
@@ -226,7 +225,7 @@ func TestSessionPagesCarryScriptHooks(t *testing.T) {
 		if mem < 0 || region < mem || ref < region || bcol < ref {
 			t.Errorf("%s page: the panels region is not inside the Workpanel's working memory ahead of the board column", name)
 		}
-		for _, gone := range []string{`id="drbody"`, `id="drhandle"`, `class="dr-wait"`, `id="p-holders"`} {
+		for _, gone := range []string{`id="drawer"`, `id="drclip"`, `id="drsheet"`, `id="shandle"`, `id="drfold"`, `id="tkqpop"`, `id="drbody"`, `id="drhandle"`, `class="dr-wait"`, `id="p-holders"`} {
 			if strings.Contains(page, gone) {
 				t.Errorf("%s page: the retired drawer card markup %s remains", name, gone)
 			}

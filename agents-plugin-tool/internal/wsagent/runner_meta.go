@@ -216,6 +216,7 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		Effort:            rec.Effort,
 		Lead:              rec.Lead,
 		CompanionRole:     rec.CompanionRole,
+		MiniOwnerReplyID:  rec.MiniOwnerReplyID,
 		WhiteboardOnly:    rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly,
 		ExtChatAccess:     slices.Clone(rec.ExtChatAccess),
 		ConvHistoryAccess: rec.ConvHistoryAccess,

@@ -152,6 +152,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-drafts.js",
 	"dashboard-shell-host.js",
 	"dashboard-shell-bridge.js",
+	"dashboard-mini-frame-emitter.js",
 	"dashboard-native-browser.js",
 	"dashboard-lifecycle.js",
 	"dashboard-runtime-update.js",
@@ -313,6 +314,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-onboarding-hub.css",
 	"dashboard-onboarding-release-notes.css",
 	"dashboard-home-rail.css",
+	"dashboard-command-modal.css",
 }
 
 var trackerStyleFiles = []string{
@@ -650,7 +652,7 @@ const harnessBinaryPickerModule = "harness-binary-picker-classic.mjs"
 // checkout without the frontend build ships no other generated module either.
 func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAsset(name)
@@ -714,6 +716,10 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if lerr != nil {
 		return nil, lerr
 	}
+	commandScripts, commandErr := optionalGeneratedCommandScripts(read)
+	if commandErr != nil {
+		return nil, commandErr
+	}
 	scriptBytes, sourceMap, smErr := assembleDashboardScripts(read)
 	if smErr != nil {
 		return nil, smErr
@@ -722,7 +728,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if smMarshalErr != nil {
 		return nil, smMarshalErr
 	}
-	trackerParts, trackerJoined, tErr := readNamedScriptParts(read, trackerScriptFiles, "")
+	trackerParts, trackerJoined, tErr := readNamedScriptParts(readWithWordNav(read), append([]string{"command-shortcut-classic.mjs"}, trackerScriptFiles...), "")
 	if tErr != nil {
 		return nil, tErr
 	}
@@ -802,7 +808,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			RailScript:          template.JS(get("rail.js")),
 			MemoScript:          template.JS(get("memo.js")),
 			UsageScript:         template.JS(usageJoined),
-			ShellScript:         template.JS(get("shell.js")),
+			ShellScript:         template.JS(commandScripts + "\n;\n" + get("shell.js")),
 			CompanionScript:     template.JS(get("dashboard-companion.js")),
 			CompanionCSS:        template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:    companionVrmName,

@@ -20,6 +20,7 @@ import (
 // memory, and the daemon's caches serve unchanged files, which only skips
 // reads; stream_cache.go, entry_files.go, file_cache.go.)
 type pageReader struct {
+	miniSession func(string) bool
 	tiers       *hudTierCache
 	tierOptions wsconfig.Options
 	timing      *ServerTiming
@@ -539,7 +540,7 @@ func (r pageReader) indexStamp() (string, bool) {
 	now := r.clock()
 	h := newStampHash()
 	for _, s := range r.index.Sessions() {
-		if s.Unlisted {
+		if s.Unlisted || (r.miniSession != nil && r.miniSession(s.ReplyID)) {
 			continue
 		}
 		reg := s.Registration
@@ -580,7 +581,7 @@ func (r pageReader) indexView() IndexView {
 	var inputs []indexInput
 	if r.index != nil {
 		for _, s := range r.index.Sessions() {
-			if s.Unlisted {
+			if s.Unlisted || (r.miniSession != nil && r.miniSession(s.ReplyID)) {
 				continue
 			}
 			inputs = append(inputs, indexInput{Session: s, Snapshot: r.readSnapshotWithoutObserved(s.ReplyID)})
@@ -595,7 +596,7 @@ func (d *Daemon) pages() pageReader {
 	if d.config != nil {
 		opts = d.config.Options
 	}
-	return pageReader{tiers: &d.hudTiers, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
+	return pageReader{miniSession: d.isMiniSession, tiers: &d.hudTiers, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough}
 }
 
 // pagesIn is pages reading in the viewer's language.

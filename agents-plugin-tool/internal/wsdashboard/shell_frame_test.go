@@ -42,7 +42,7 @@ func TestHiddenFrameHoldsItsUpdatesUntilShown(t *testing.T) {
   \}
 `)
 	post := block("shPost", `(?s)\n  function shPost\(kind, m\) \{.*?\n  \}\n`)
-	search := block("tkSearch", `(?s)\n  var tkWantSearch = false;\n  function tkSearch\(\) \{.*?\n  \}\n`)
+	search := block("tkSearch", `(?s)\n  function tkSearch\(\) \{.*?\n  \}\n`)
 
 	runNode(t, "hidden frame", "(function () {\n"+animationFrameHarness+streamPageHarness(t)+hostGuard+`
 framed = true;
@@ -69,7 +69,7 @@ var unstaged = 0;
 function shUnstage() { unstaged++; }
 function region() { return null; }
 function $() { return null; }
-var searchOpens = 0, tkApi = { openSearch: function () { searchOpens++; } };
+var searchOpens = 0; window.WsCommandModalOwner = {trigger:function(){searchOpens++;}};
 var mode = "session", rid = "rid1", worktree = "", hiddenRegions = {}, modeHash = "", liveMode = false, tlHeld = {};
 function held() { return ""; }
 function boardInputFull() { return null; }
@@ -326,45 +326,21 @@ func TestShellSwitchesFramesThroughItsGlue(t *testing.T) {
 	runNode(t, "shell lifecycle", `require("./testdata/shell-lifecycle.test.cjs")().then(() => {}, error => { throw error; });`)
 }
 
-// TestShellHotkeyForwarderLeavesSearchKeysToTerminals pins the shell
-// document's keydown forwarder (dashboard.js shShellInit): Ctrl+K
-// and Cmd+K open the shown frame's palette except from a terminal target
-// (tracker.js qShortcut's rule), and `/` skips any typing target. Runs under node when
-// it is installed.
+// TestShellHotkeyForwarderLeavesSearchKeysToTerminals exercises the compiled
+// command owner through shell and frame transports: approved chords toggle once,
+// bare slash opens, editors retain slash, and terminals keep their native keys.
 func TestShellHotkeyForwarderLeavesSearchKeysToTerminals(t *testing.T) {
 	if testing.Short() {
-		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+		t.Skip("Node transport fixture")
 	}
-
-	js := mustAsset(t, "dashboard.js")
-	fwd := regexp.MustCompile(`(?s)stay with a terminal by qShortcut's target rule\.\n(    doc\.addEventListener\("keydown", function \(e\) \{.*?\n    \}\);\n)`).FindStringSubmatch(js)
-	if fwd == nil {
-		t.Fatal("dashboard.js holds no shell keydown forwarder")
+	raw, err := commandShortcutScript()
+	if err != nil {
+		t.Fatal(err)
 	}
-	runNode(t, "shell hotkey forwarder", "(function () {\nvar bad = [], searched = 0, handler;\n"+`
-function shSearch() { searched++; }
-var doc = { addEventListener: function (t, fn) { handler = fn; } };
-`+fwd[1]+`
-function target(sel) { return { closest: function (s) { return s.split(", ").some(function (p) { return sel.indexOf(p) >= 0 || (p.indexOf("[contenteditable") === 0 && sel === "ce"); }) ? this : null; } }; }
-function fire(e, sel) { searched = 0; e.preventDefault = function () {}; e.target = target(sel); handler(e); return searched; }
-function check(what, got, want) { if (got !== want) bad.push(what + ": got " + got + ", want " + want); }
-check("Ctrl+K on the body opens", fire({ ctrlKey: true, key: "k" }, "body"), 1);
-check("Ctrl+Space does not search", fire({ ctrlKey: true, key: " ", code: "Space" }, "body"), 0);
-check("Cmd+K on the body opens", fire({ metaKey: true, key: "k" }, "body"), 1);
-check("Cmd+Space is left to the system", fire({ metaKey: true, key: " ", code: "Space" }, "body"), 0);
-check("Ctrl+K in a textarea opens", fire({ ctrlKey: true, key: "k" }, "textarea"), 1);
-check("Ctrl+Space in a textarea does not search", fire({ ctrlKey: true, key: " ", code: "Space" }, "textarea"), 0);
-check("Cmd+K in an input opens", fire({ metaKey: true, key: "k" }, "input"), 1);
-check("Ctrl+K in a contenteditable opens", fire({ ctrlKey: true, key: "k" }, "ce"), 1);
-check("Ctrl+K in the terminal is left to it", fire({ ctrlKey: true, key: "k" }, ".xterm"), 0);
-check("Cmd+K in the terminal is left to it", fire({ metaKey: true, key: "k" }, ".xterm"), 0);
-check("Cmd+/ does nothing", fire({ metaKey: true, key: "/" }, "body"), 0);
-check("/ on the body opens", fire({ key: "/" }, "body"), 1);
-check("/ in a textarea types", fire({ key: "/" }, "textarea"), 0);
-check("/ in an input types", fire({ key: "/" }, "input"), 0);
-process.stdout.write(bad.join("\n"));
-})();
-`)
+	if len(raw) == 0 {
+		t.Skip("frontend build required")
+	}
+	runNodeTestSuite(t, "testdata/companion-shortcut.test.cjs")
 }
 
 // TestFramePageAndItsStreamShareOneRead pins the session-switch hand-off: a

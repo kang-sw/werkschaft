@@ -156,7 +156,8 @@ func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, p
 	view.Worktrees = d.worktrees != nil
 	view.Holders = d.holdersOffered()
 	view.CanEditSettings = view.Hosted && !view.IsChild && localViewer(r)
-	page := sessionPageData{SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: r.URL.Query().Get("compact") == "1", Companion: d.companion.current().config}
+	compact := r.URL.Query().Get("compact") == "1"
+	page := sessionPageData{SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: compact, HideComposer: compact && r.URL.Query().Get("hide_composer") == "1", Companion: d.companion.current().config}
 	if d.offersTerminals(r) {
 		page.Terminal, _ = XtermAsset()
 	}
@@ -177,7 +178,7 @@ func frameKind(p sessionPageData) string {
 	parts := []string{
 		p.Mode(), strconv.FormatBool(p.Worktree != ""), strconv.FormatBool(p.Adapter), p.Terminal,
 		strconv.FormatBool(p.SysOpen), strconv.FormatBool(p.Hosted), strconv.FormatBool(p.IsChild),
-		strconv.FormatBool(p.Compact), strconv.FormatBool(p.WhiteboardCapable),
+		strconv.FormatBool(p.Compact), strconv.FormatBool(p.HideComposer), strconv.FormatBool(p.WhiteboardCapable),
 		strconv.FormatBool(p.SavedConversation), p.Lang, p.LangPref,
 		strconv.FormatBool(p.Worktrees), strconv.FormatBool(p.Holders), script, css,
 	}

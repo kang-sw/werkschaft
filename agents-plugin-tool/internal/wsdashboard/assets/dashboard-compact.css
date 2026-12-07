@@ -372,3 +372,15 @@
 
 /* Body owns a font shorthand, so root inheritance alone cannot select it. */
 :root[data-compact="1"] body { font-family: var(--ws-font-messenger); }
+
+/* External-composer mini chat frame (?frame=1&compact=1&hide_composer=1):
+   #composer is omitted from the DOM; only the hidden .mini-ctx-host wrapper
+   keeps #r-ctx mounted for live context updates while the feed fills height. */
+:root[data-hide-composer="1"] .mini-ctx-host,
+:root[data-hide-composer="1"] #composer {
+  display: none !important;
+}
+
+:root[data-compact="1"][data-hide-composer="1"] .conv.clive {
+  padding-bottom: 12px;
+}

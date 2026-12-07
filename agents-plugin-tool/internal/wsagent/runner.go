@@ -440,6 +440,7 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	mini                     *MiniManager // bound once after startup, before serving requests
 	computerUse              wscomputeruse.Manager
 	computerUsePrepared      bool               // under mu; automatic install attempts once per daemon
 	computerUsePrepareCancel context.CancelFunc // under mu
