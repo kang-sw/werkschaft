@@ -7395,5 +7395,10 @@
   "wt.cleanup": "Richiedi pulizia",
   "wt.cleanup.noadapter": "questa sessione non ha un adapter host attivo a cui chiedere",
   "wt.cleanup.title": "chiedi alla sessione di ripulire i worktree inutilizzati",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.extensions.config.applied": "Configurazione applicata all’estensione in esecuzione.",
+  "js.settings.extensions.config.retry_recommended": "Configurazione salvata. Verifica o riprova la connessione.",
+  "js.settings.extensions.config.restart_required": "Configurazione salvata. Riavvia l’estensione per applicare le modifiche.",
+  "js.settings.extensions.config.reauth_required": "Configurazione salvata. Accedi di nuovo per continuare.",
+  "js.settings.extensions.config.restarted": "Configurazione salvata. L’estensione è stata riavviata automaticamente per applicare le modifiche."
 }

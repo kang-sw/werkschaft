@@ -7395,5 +7395,10 @@
   "wt.cleanup": "請求清理",
   "wt.cleanup.noadapter": "此工作階段沒有可詢問的即時主機轉接器",
   "wt.cleanup.title": "請工作階段清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.extensions.config.applied": "已將設定套用至執行中的擴充功能。",
+  "js.settings.extensions.config.retry_recommended": "設定已儲存。請測試或重試連線。",
+  "js.settings.extensions.config.restart_required": "設定已儲存。請重新啟動擴充功能以套用變更。",
+  "js.settings.extensions.config.reauth_required": "設定已儲存。請重新登入以繼續。",
+  "js.settings.extensions.config.restarted": "設定已儲存，擴充功能已自動重新啟動以套用變更。"
 }

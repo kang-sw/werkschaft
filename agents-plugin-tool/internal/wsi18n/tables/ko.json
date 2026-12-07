@@ -7395,5 +7395,10 @@
   "wt.cleanup": "정리 요청",
   "wt.cleanup.noadapter": "요청을 받을 실시간 호스트 어댑터가 없는 세션입니다",
   "wt.cleanup.title": "세션에 사용하지 않는 워크트리 정리를 요청합니다",
-  "wt.title": "워크트리"
+  "wt.title": "워크트리",
+  "js.settings.extensions.config.applied": "실행 중인 확장에 설정을 적용했습니다.",
+  "js.settings.extensions.config.retry_recommended": "설정을 저장했습니다. 연결을 테스트하거나 다시 시도하세요.",
+  "js.settings.extensions.config.restart_required": "설정을 저장했습니다. 변경 사항을 적용하려면 확장을 다시 시작하세요.",
+  "js.settings.extensions.config.reauth_required": "설정을 저장했습니다. 계속하려면 다시 로그인하세요.",
+  "js.settings.extensions.config.restarted": "설정을 저장하고 변경 사항을 적용하기 위해 확장을 자동으로 다시 시작했습니다."
 }

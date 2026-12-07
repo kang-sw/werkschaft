@@ -7395,5 +7395,10 @@
   "wt.cleanup": "Request cleanup",
   "wt.cleanup.noadapter": "this session has no live host adapter to ask",
   "wt.cleanup.title": "ask the session to clean up unused worktrees",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.extensions.config.applied": "Configuration applied to the running extension.",
+  "js.settings.extensions.config.retry_recommended": "Configuration saved. Test or retry the connection.",
+  "js.settings.extensions.config.restart_required": "Configuration saved. Restart the extension to apply changes.",
+  "js.settings.extensions.config.reauth_required": "Configuration saved. Sign in again to continue.",
+  "js.settings.extensions.config.restarted": "Configuration saved. The extension restarted automatically to apply changes."
 }

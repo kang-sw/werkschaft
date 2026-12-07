@@ -551,3 +551,19 @@
   background: transparent;
   min-height: 120px;
 }
+
+.ext-config-apply-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+  color: var(--wb-fg);
+}
+.ext-config-apply-banner > span { overflow-wrap: anywhere; }
+.ext-config-apply-banner .ext-btn { flex-shrink: 0; }
+.ext-config-apply-warning {
+  background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card));
+}

@@ -7395,5 +7395,10 @@
   "wt.cleanup": "Demander le nettoyage",
   "wt.cleanup.noadapter": "cette session n'a pas d'adaptateur d'hôte actif à solliciter",
   "wt.cleanup.title": "demander à la session de nettoyer les worktrees inutilisés",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.extensions.config.applied": "Configuration appliquée à l’extension en cours d’exécution.",
+  "js.settings.extensions.config.retry_recommended": "Configuration enregistrée. Testez ou réessayez la connexion.",
+  "js.settings.extensions.config.restart_required": "Configuration enregistrée. Redémarrez l’extension pour appliquer les modifications.",
+  "js.settings.extensions.config.reauth_required": "Configuration enregistrée. Reconnectez-vous pour continuer.",
+  "js.settings.extensions.config.restarted": "Configuration enregistrée. L’extension a redémarré automatiquement pour appliquer les modifications."
 }
