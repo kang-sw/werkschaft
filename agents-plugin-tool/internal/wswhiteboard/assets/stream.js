@@ -114,12 +114,15 @@
       if (epoch !== historyEpoch) return;
       resumeRafId = 0;
       resumeFrame = false;
-      if (pagePaused()) return;
+      if (pagePaused()) {
+        if (resumeActions.some(function (item) { return item.force; })) forceResume();
+        return;
+      }
       var list = Array.from(resumeHistories).filter(function (h) { return h.isConnected !== false; });
       var actions = resumeActions.splice(0);
       resumeHistories.clear();
       actions.forEach(function (item) {
-        try { item.resolve(item.h.isConnected === false ? null : item.run()); }
+        try { item.resolve(!item.force && item.h.isConnected === false ? null : item.run()); }
         catch (e) { item.reject(e); }
       });
       initialOps = [];

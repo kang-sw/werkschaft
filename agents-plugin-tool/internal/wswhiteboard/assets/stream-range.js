@@ -1,18 +1,19 @@
   // Bounded history reads: lazy-gap pages (stream-navigation.js calls
   // rangeLoad first), automatic fill/restore pages, tail= and entry= reads.
   /* Explicit clicks page bounded history, asking at most twice across
-     hidden raw runs (two requests total). Busy clicks keep one last-direction intent. Replaced
-     gaps hand off only within the same board/session; image-only changes
+     hidden raw runs (two requests total). Busy clicks keep one last-direction
+     intent. Replaced gaps hand off only within the same board/session; image-only changes
      retry once. Automatic pages keep one request and never hydrate a topic.
      Counts remain renderable counts, never the server's raw remaining.
      Page folds merge only with rows this gap admitted, preserving SSR seams.
      Range rows stay live: lazy gaps have no payload to fold them back into. */
   var rangeOwner = new WeakMap(), rangeBusy = new Set(), rangeFlights = new WeakMap(), rangeRefused = new WeakSet();
   var ranging = new Map(), RANGE_PAGE = 50, RANGE_ASKS = 2;
-  // Pointer-proven work uses a microtask: hidden webviews may withhold rAF.
-  // Drain only forced actions; parked automatic geometry keeps its frame.
+  // Keep visible geometry in its frame. Pointer-proven work uses a microtask
+  // only while paused, when webviews may withhold rAF; automatic work parks.
   function forceResume(h, action) {
     resumeActions.forEach(function (item) { if (item.h === h && (!action || item.run === action)) item.force = true; });
+    if (!pagePaused()) { resume(); return; }
     Promise.resolve().then(function () {
       var actions = resumeActions.filter(function (item) { return item.force; });
       resumeActions = resumeActions.filter(function (item) { return !item.force; });

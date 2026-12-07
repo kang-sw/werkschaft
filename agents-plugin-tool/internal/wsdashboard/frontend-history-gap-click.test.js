@@ -194,3 +194,16 @@ test('one click reaches rows past hidden raw pages; automatic empty pages stay b
   check('automatic exactly one empty page',[ranges.length,g.getAttribute('data-before'),g.getAttribute('data-count'),api.busy(g)],[1,'2200','2',false]);
   done();`);
 });
+
+test('a visible forced action keeps its frame and still runs if visibility pauses before that frame', () => {
+  runCase('force-frame', `(async function(){
+  var [h,g]=setup(0,100,99);await drain();var queued=[],ran=[];
+  window.requestAnimationFrame=function(fn){queued.push(fn);return 901;};
+  var forced=api.resume(h,function(){ran.push('forced');},true);
+  api.resume(h,function(){ran.push('automatic');});
+  await drain();check('visible actions wait for frame',ran,[]);check('shared visible frame',queued.length,1);
+  document.documentElement.setAttribute('data-animation-paused','');queued.shift()();await forced;await drain();
+  check('paused frame drains forced only',ran,['forced']);check('automatic remains parked',api.parked(),1);
+  window.wbHistory.reset();await drain();check('reset discards parked automatic',ran,['forced']);
+  done();`);
+});
