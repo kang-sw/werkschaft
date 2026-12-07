@@ -544,6 +544,11 @@ func dashboardCommand(args []string) {
 	// Under the lock and with the runner started: a completion notice for
 	// a conversation the runner does not know yet would be dropped.
 	daemon.SetLockService(execLink)
+	lockHistory := openLockHistory(dir, daemon, logw)
+	if lockHistory != nil {
+		defer lockHistory.Close()
+	}
+	execLink.lockFinished = daemon.RecordLockFinished
 	hostedExec := openHostedExecWithHolders(dir, holders, agents, execLink, logw, execJobsChanged)
 	host.exec.Store(hostedExec)
 	// Settled either way (nil when unavailable): a cutover connection that

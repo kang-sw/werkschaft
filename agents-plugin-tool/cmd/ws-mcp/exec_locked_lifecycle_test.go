@@ -75,6 +75,7 @@ type lockLifecycleFixture struct {
 	projection            *wslockview.Projector
 	root, binary, payload string
 	unfenceable           atomic.Bool
+	lockFinished          func(execjob.LockFinish)
 }
 
 func newLockLifecycleFixture(t *testing.T, unfenceable ...bool) *lockLifecycleFixture {
@@ -114,7 +115,11 @@ func (f *lockLifecycleFixture) open(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h, err = execjob.NewHosted(execjob.HostedOptions{Holders: f.hub, Store: store, Sessions: allowSessions{}, ExitDir: filepath.Join(f.root, hostedExecExitsName), LockBinary: f.binary, LockRoot: filepath.Join(f.root, "locks"), LockProfileFile: filepath.Join(f.root, "absent-profile"), Locks: lifecycleProbe{Projector: f.projection, fixture: f}})
+	f.h, err = execjob.NewHosted(execjob.HostedOptions{Holders: f.hub, Store: store, Sessions: allowSessions{}, ExitDir: filepath.Join(f.root, hostedExecExitsName), LockBinary: f.binary, LockRoot: filepath.Join(f.root, "locks"), LockProfileFile: filepath.Join(f.root, "absent-profile"), Locks: lifecycleProbe{Projector: f.projection, fixture: f}, LockFinished: func(finish execjob.LockFinish) {
+		if f.lockFinished != nil {
+			f.lockFinished(finish)
+		}
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

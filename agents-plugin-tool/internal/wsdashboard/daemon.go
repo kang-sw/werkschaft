@@ -10,6 +10,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wsmeeting"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
@@ -584,6 +585,8 @@ type Daemon struct {
 	execHUD        atomic.Pointer[ExecJobsService]
 	execRev        atomic.Int64
 	lockService    atomic.Pointer[LockService]
+	lockHistory    atomic.Pointer[wslockhistory.Store]
+	lockProfiles   atomic.Pointer[[]string]
 	trackerData    atomic.Int64
 	trackerAnswers trackerAnswers
 	// entries caches rendered conversation entries per session.

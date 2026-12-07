@@ -7,6 +7,7 @@ func (h *Hosted) summaryLockView(s HostedSummary) HostedSummary {
 	if s.lockDomain == "" {
 		return s
 	}
+	s.LockOutcome = h.lockOutcome(s.lockDomain, s.LockOutcome)
 	switch {
 	case !s.Terminal():
 		s.LockState = "queued"

@@ -6,8 +6,63 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wslock"
 )
 
+func TestRemoteSnapshotLanesCoexist(t *testing.T) {
+	p, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	for _, lane := range []string{"one", "two"} {
+		id := uuid.NewString()
+		p.Track(id, execjob.LockMeta{ExecID: "exec_" + lane, Profile: "build", Lane: lane})
+		raw, _ := json.Marshal(map[string]any{"state": "queued", "lanes": map[string]wslock.Snapshot{lane: {Attempts: []wslock.Attempt{{ID: uuid.NewString(), Phase: "held", Liveness: wslock.Alive}}}}})
+		if err = p.Wake(WakeMeta{Domain: id, Profile: "build", Lane: lane, Event: "queued", Remote: raw}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := p.State()
+	var lanes map[string]wslock.Snapshot
+	if err != nil || len(s.Remote) != 1 || len(s.Remote[0].Attempts) != 4 || json.Unmarshal(s.Remote[0].Lanes, &lanes) != nil || len(lanes) != 2 {
+		t.Fatal(s, err)
+	}
+}
+func TestRemoteSnapshotPeersAndETA(t *testing.T) {
+	p, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	own, holder, waiter := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	p.Track(own, execjob.LockMeta{ExecID: "exec_remote", Profile: "build", Lane: "heavy", ETA: "2m"})
+	raw, _ := json.Marshal(map[string]any{"state": "queued", "position": 2, "lanes": map[string]wslock.Snapshot{"heavy": {Attempts: []wslock.Attempt{
+		{ID: own, Phase: "waiting", Position: 2, Liveness: wslock.Alive},
+		{ID: holder, Phase: "held", Liveness: wslock.Unknown, Suspected: true, Identity: wslock.Identity{PID: 17}},
+		{ID: waiter, Phase: "waiting", Position: 1, Liveness: wslock.Alive},
+	}}}})
+	if err = p.Wake(WakeMeta{Domain: own, Lane: "heavy", Profile: "build", Event: "queued", Remote: raw, ETA: "1m"}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.State()
+	if err != nil || len(s.Remote) != 1 || len(s.Remote[0].Attempts) != 3 || !s.Remote[0].Connected {
+		t.Fatal(s, err)
+	}
+	g := s.Remote[0]
+	if g.Attempts[0].ETA != "1m" || !g.Attempts[1].External || g.Attempts[1].ExecID != "" || g.Attempts[1].Liveness != wslock.Unknown || !g.Attempts[1].Suspected {
+		t.Fatal(g)
+	}
+	rev := p.Revision()
+	if err = p.Refresh(); err != nil || rev != p.Revision() {
+		t.Fatal("unstable remote snapshot", err)
+	}
+	p.Untrack(own)
+	s, _ = p.State()
+	if len(s.Remote) != 0 {
+		t.Fatal("retained disconnected worker snapshot", s)
+	}
+}
 func TestRemoteProjectionWakeLifecycle(t *testing.T) {
 	p, err := New(t.TempDir())
 	if err != nil {

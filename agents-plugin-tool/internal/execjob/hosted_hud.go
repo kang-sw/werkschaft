@@ -68,6 +68,7 @@ type HostedSummary struct {
 
 	// Lock metadata is copied under h.mu; state and position are enriched
 	// from cached projection memory after releasing it.
+	LockOutcome                                string
 	LockState                                  string
 	QueuePosition                              int
 	LockLane, LockProfile, LockETA, LockNotice string
@@ -91,6 +92,7 @@ func (h *Hosted) summaryLocked(j *hostedJob) HostedSummary {
 		Written:       j.out.Written(StreamCombined),
 		StoppedByUser: j.userStopped && row.State == HostedStopped,
 		StopNotice:    j.stopNotice,
+		LockOutcome:   row.LockOutcome,
 		lockDomain:    row.LockDomain, LockLane: row.LockLane, LockProfile: row.LockProfile, LockETA: row.LockETA, LockNotice: row.LockNotice,
 	}
 }

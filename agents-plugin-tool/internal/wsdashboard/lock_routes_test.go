@@ -78,7 +78,7 @@ func TestLockRoutesGuardsBodiesAndFenceErrors(t *testing.T) {
 	d.SetLockService(svc)
 	id := "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
 	valid := lockActionJSON(id, "")
-	for _, path := range []string{"/api/locks", "/api/locks/fence", "/api/locks/cancel"} {
+	for _, path := range []string{"/api/locks", "/api/locks/fence", "/api/locks/cancel", "/api/locks/history/clear"} {
 		method := http.MethodPost
 		if path == "/api/locks" {
 			method = http.MethodGet
@@ -229,14 +229,11 @@ func TestLockRoutesShapeAndQueuedCancel(t *testing.T) {
 	if err = json.Unmarshal(w.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !view.CanFence ||
-		view.Counts.Held != 1 || view.Counts.Live != 1 || view.Counts.Remote != 1 ||
-		len(view.Lanes) != 1 || view.Lanes[0].Waiters == nil || len(view.Remote) != 1 ||
-		len(view.Remote[0].Attempts) != 1 || !json.Valid(view.Remote[0].Lanes) {
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || !view.CanFence || view.Summary.Active != 1 || view.Summary.RemoteActive != 0 || view.Summary.Queued != 1 || len(view.Active) != 1 || len(view.Queued) != 1 || len(view.Hosts) != 2 || view.History == nil {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	a := view.Lanes[0].Holders[0]
-	if a.Liveness != "alive" || a.Domain != holder.Identity().Domain || a.PID == 0 || a.Phase != "held" || a.SeenAt == 0 || !a.External {
+	a := view.Active[0]
+	if a.Liveness != "alive" || a.AttemptID != holder.Identity().Domain || a.PID == 0 || a.State != "running" || a.SeenAt == 0 || !a.External {
 		t.Fatal(a)
 	}
 	for _, key := range []string{"ID", "Identity", "Liveness"} {
@@ -283,15 +280,15 @@ func TestLockRoutesShapeAndQueuedCancel(t *testing.T) {
 
 func TestLockViewEmptyArraysAndLiveness(t *testing.T) {
 	d := &Daemon{}
-	for _, live := range []wslock.Liveness{wslock.Alive, wslock.Dead, wslock.Unknown} {
+	for _, live := range []wslock.Liveness{wslock.Alive, wslock.Unknown} {
 		v := d.locksView(wslockview.State{Lanes: []wslockview.Lane{{Name: "heavy", Holders: []wslockview.Attempt{{Attempt: wslock.Attempt{Phase: "held", Liveness: live}}}}}}, errors.New("retained view"))
-		if v.Remote == nil || v.Lanes[0].Waiters == nil || v.Lanes[0].Holders[0].Liveness != map[wslock.Liveness]string{wslock.Alive: "alive", wslock.Dead: "dead", wslock.Unknown: "unknown"}[live] || v.Error != "retained view" {
+		if v.Queued == nil || v.History == nil || v.Active[0].Liveness != map[wslock.Liveness]string{wslock.Alive: "alive", wslock.Unknown: "unknown"}[live] || v.Error != "retained view" {
 			t.Fatal(v)
 		}
 	}
 	v := d.locksView(wslockview.State{}, nil)
 	data, _ := json.Marshal(v)
-	if v.Lanes == nil || v.Remote == nil || strings.Contains(string(data), "null") {
+	if v.Active == nil || v.Queued == nil || v.History == nil || len(v.Hosts) != 1 || strings.Contains(string(data), "null") {
 		t.Fatal(string(data))
 	}
 }

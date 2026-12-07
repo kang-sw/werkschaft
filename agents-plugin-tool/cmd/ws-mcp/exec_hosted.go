@@ -29,8 +29,9 @@ const (
 // records are dropped (Start replays them) and an exec holder's cleanup
 // leaves its exit copy for Start to read.
 type hostedExecLink struct {
-	hosted atomic.Pointer[execjob.Hosted]
-	locks  atomic.Pointer[wslockview.Projector]
+	hosted       atomic.Pointer[execjob.Hosted]
+	locks        atomic.Pointer[wslockview.Projector]
+	lockFinished func(execjob.LockFinish)
 	// unavailable is set once the hosted exec jobs failed to open: no store
 	// will ever take a Core exec exit, so onExit acknowledges it instead of
 	// failing forever (which would leave the child unacknowledged and keep a
@@ -105,14 +106,15 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		locks = projector // never a typed-nil interface
 	}
 	hosted, err := execjob.NewHosted(execjob.HostedOptions{
-		LockBinary: binary,
-		Locks:      locks,
-		Holders:    holders,
-		Store:      store,
-		Sessions:   execSessions{r: runner},
-		ExitDir:    filepath.Join(dir, hostedExecExitsName),
-		Log:        logw,
-		OnRunning:  onRunning,
+		LockBinary:   binary,
+		LockFinished: link.lockFinished,
+		Locks:        locks,
+		Holders:      holders,
+		Store:        store,
+		Sessions:     execSessions{r: runner},
+		ExitDir:      filepath.Join(dir, hostedExecExitsName),
+		Log:          logw,
+		OnRunning:    onRunning,
 	})
 	if err != nil {
 		if projector != nil {

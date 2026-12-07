@@ -18,6 +18,7 @@ import (
 
 // WakeMeta carries controller transition details joined to observed records by domain.
 type WakeMeta struct {
+	Details
 	Domain  string          `json:"domain"`
 	Lane    string          `json:"lane"`
 	Event   string          `json:"event"`
@@ -31,6 +32,7 @@ type WakeMeta struct {
 // Attempt joins protocol metadata with hosted ownership and controller wake details.
 // Owner identifies the hosted session; unmatched records are labeled unknown external.
 type Attempt struct {
+	Details
 	wslock.Attempt
 	Domain   string          `json:"domain"`
 	SeenAt   int64           `json:"seen_at"`
@@ -68,20 +70,22 @@ type observer interface {
 // Track, Untrack, Wake, Refresh, State and Status trigger snapshots; no background
 // work runs. Concurrent calls are serialized, and Close releases all handles.
 type Projector struct {
-	mu        sync.Mutex
-	root      string
-	directory *os.File
-	lanes     map[string]observer
-	own       map[string]execjob.LockMeta
-	wakes     map[string]WakeMeta
-	wakeSeq   map[string]uint64
-	sequence  uint64
-	state     State
-	closed    bool
-	lastErr   error
-	changed   chan struct{}
-	now       func() time.Time
-	seenAt    map[attemptPhase]int64
+	mu           sync.Mutex
+	root         string
+	directory    *os.File
+	rootListings uint64
+	lanes        map[string]observer
+	own          map[string]execjob.LockMeta
+	fenced       map[string]bool
+	wakes        map[string]WakeMeta
+	wakeSeq      map[string]uint64
+	sequence     uint64
+	state        State
+	closed       bool
+	lastErr      error
+	changed      chan struct{}
+	now          func() time.Time
+	seenAt       map[attemptPhase]int64
 }
 
 var _ execjob.LockProjector = (*Projector)(nil)
@@ -107,7 +111,7 @@ func New(root string) (*Projector, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Projector{changed: make(chan struct{}), now: time.Now, seenAt: make(map[attemptPhase]int64), root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), wakes: make(map[string]WakeMeta), wakeSeq: make(map[string]uint64), state: State{Lanes: []Lane{}}}, nil
+	return &Projector{changed: make(chan struct{}), now: time.Now, seenAt: make(map[attemptPhase]int64), root: root, directory: dir, lanes: make(map[string]observer), own: make(map[string]execjob.LockMeta), fenced: make(map[string]bool), wakes: make(map[string]WakeMeta), wakeSeq: make(map[string]uint64), state: State{Lanes: []Lane{}}}, nil
 }
 
 // Close releases the held root and lane observers. Repeated calls are harmless.
@@ -140,6 +144,8 @@ func (p *Projector) Track(domain string, meta execjob.LockMeta) {
 		return
 	}
 	meta.Lane = lane
+	meta.Sync = append([]string(nil), meta.Sync...)
+	meta.Fetch = append([]string(nil), meta.Fetch...)
 	p.own[domain] = meta
 	p.lastErr = p.refresh()
 }
@@ -186,6 +192,7 @@ func (p *Projector) Wake(meta WakeMeta) error {
 		return err
 	}
 	meta.Lane = lane
+	meta.Details = meta.Details.clone()
 	meta.Remote = append(json.RawMessage(nil), meta.Remote...)
 	if !reflect.DeepEqual(p.wakes[meta.Domain], meta) {
 		p.sequence++
@@ -218,10 +225,12 @@ func clone(s State) State {
 		result.Lanes[i] = Lane{Name: l.Name, Holders: append([]Attempt{}, l.Holders...), Waiters: append([]Attempt{}, l.Waiters...)}
 		for j := range result.Lanes[i].Holders {
 			a := &result.Lanes[i].Holders[j]
+			a.Details = a.Details.clone()
 			a.Remote = append(json.RawMessage(nil), a.Remote...)
 		}
 		for j := range result.Lanes[i].Waiters {
 			a := &result.Lanes[i].Waiters[j]
+			a.Details = a.Details.clone()
 			a.Remote = append(json.RawMessage(nil), a.Remote...)
 		}
 	}
@@ -233,6 +242,7 @@ func clone(s State) State {
 			result.Remote[i].Attempts = append([]RemoteAttempt(nil), g.Attempts...)
 			for j := range result.Remote[i].Attempts {
 				a := &result.Remote[i].Attempts[j]
+				a.Details = a.Details.clone()
 				a.Holder = append(json.RawMessage(nil), a.Holder...)
 			}
 		}
@@ -328,6 +338,7 @@ func (p *Projector) refresh() error {
 	if _, err := p.directory.Seek(0, 0); err != nil {
 		return err
 	}
+	p.rootListings++
 	entries, err := p.directory.ReadDir(-1)
 	if err != nil {
 		return err
@@ -357,7 +368,7 @@ func (p *Projector) refresh() error {
 		lane := Lane{Name: name, Holders: []Attempt{}, Waiters: []Attempt{}}
 		for _, raw := range snap.Attempts {
 			seen[raw.ID] = true
-			a := Attempt{Attempt: raw, Domain: raw.ID, Lane: name, Owner: "unknown external", External: true}
+			a := Attempt{Details: p.details(raw.ID), Attempt: raw, Domain: raw.ID, Lane: name, Owner: "unknown external", External: true}
 			if m, ok := p.wakes[raw.ID]; ok {
 				a.Profile = m.Profile
 				a.ETA = m.ETA
@@ -389,9 +400,10 @@ func (p *Projector) refresh() error {
 		}
 	}
 	next.Remote = p.remoteState()
+	p.forgetFences(next)
 	p.observePhases(&next)
 	for domain := range p.wakes {
-		if meta, own := p.own[domain]; !seen[domain] && (!own || meta.Profile == "") {
+		if meta, own := p.own[domain]; !seen[domain] && (!own || meta.Profile == "") && (p.wakes[domain].Profile == "" || p.wakes[domain].Event == "" || TerminalWake(p.wakes[domain].Event)) {
 			delete(p.wakes, domain)
 			delete(p.wakeSeq, domain)
 		}

@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockhistory"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
@@ -61,7 +63,7 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := uuid.Parse(body.Domain)
-	if err != nil || id.String() != body.Domain || wslock.ValidateLane(body.Lane) != nil {
+	if err != nil || id == uuid.Nil || id.String() != body.Domain || wslock.ValidateLane(body.Lane) != nil || body.Profile != "" && wslockremote.ValidateProfileName(body.Profile) != nil {
 		http.Error(w, "invalid lock domain or lane", http.StatusBadRequest)
 		return
 	}
@@ -72,7 +74,18 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	}
 	p := svc.LockProjection()
 	before := p.Revision()
-	err = p.Wake(wslockview.WakeMeta{Domain: body.Domain, Lane: body.Lane, Event: body.Event, PID: body.PID, ETA: body.ETA, Profile: body.Profile, Notice: body.Notice, Remote: body.Remote})
+	// Attribution is sampled before Wake: a release can remove the projection.
+	if wslockview.TerminalWake(body.Event) {
+		e := wslockhistory.Entry{AttemptID: body.Domain, HostID: body.Profile, Lane: body.Lane,
+			Outcome: body.Outcome, ExitCode: body.ExitCode, Signal: body.Signal, Command: body.Command, Cwd: body.Cwd,
+			EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, FinishedAt: body.FinishedAt,
+			TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, FetchStatus: body.FetchStatus, ReleaseTiming: true, Reason: body.Notice}
+		if err := d.recordLockHistory(e); err != nil {
+			http.Error(w, "execution history unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
+	err = p.Wake(wslockview.WakeMeta{Details: wslockview.Details{Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths}, Domain: body.Domain, Lane: body.Lane, Event: body.Event, PID: body.PID, ETA: body.ETA, Profile: body.Profile, Notice: body.Notice, Remote: body.Remote})
 	if err != nil {
 		http.Error(w, "lock projection unavailable", http.StatusServiceUnavailable)
 		return

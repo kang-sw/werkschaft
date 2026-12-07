@@ -3,8 +3,10 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func nextLocksEvent(t *testing.T, events <-chan sseEvent, above uint64, initial bool) locksView {
+type lockEventCounts struct{ Held, Live, Queued, Remote int }
+type lockEventView struct {
+	Revision uint64
+	Counts   lockEventCounts
+}
+
+func nextLocksEvent(t *testing.T, events <-chan sseEvent, above uint64, initial bool) lockEventView {
 	t.Helper()
 	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 10*time.Second)))
 	defer timer.Stop()
@@ -42,12 +50,41 @@ func nextLocksEvent(t *testing.T, events <-chan sseEvent, above uint64, initial 
 				if len(keys) != 5 {
 					t.Fatal("unexpected locks event fields", ev.data)
 				}
-				return locksView{Revision: v.Revision, Counts: lockCountsView{Held: v.Held, Live: v.Live, Queued: v.Queued, Remote: v.Remote}}
+				return lockEventView{Revision: v.Revision, Counts: lockEventCounts{Held: v.Held, Live: v.Live, Queued: v.Queued, Remote: v.Remote}}
 			}
 		case <-timer.C:
 			t.Fatal("missing locks event")
 		}
 	}
+}
+
+func TestLockHistoryRailInsertAndClearWithoutGET(t *testing.T) {
+	p, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	f := startPageFixture(t)
+	f.d.SetLockService(wakeLockService{p})
+	h, err := wslockhistory.Open(filepath.Join(t.TempDir(), wslockhistory.StoreName), wslockhistory.WithOnChange(f.d.LockHistoryChanged))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	f.d.SetLockHistory(h)
+	events := openSSE(t, f.base+"/rail/events")
+	first := nextLocksEvent(t, events, 0, true)
+	w := releaseLockWake(t, f.d, fmtLockWake(uuid.NewString(), "released", ",\"exit_code\":0"))
+	if w.Code != 204 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	inserted := nextLocksEvent(t, events, first.Revision, false)
+	ops := h.Ops()
+	w = lockRequest(f.d, http.MethodPost, "/api/locks/history/clear", "{}", "127.0.0.1:12", "http://127.0.0.1")
+	if w.Code != 204 || h.Ops() != ops+1 {
+		t.Fatal(w.Code, h.Ops())
+	}
+	nextLocksEvent(t, events, inserted.Revision, false)
 }
 
 func TestLockWakeAloneAndDroppedWakeRailFallback(t *testing.T) {
@@ -87,7 +124,7 @@ func TestLockWakeAloneAndDroppedWakeRailFallback(t *testing.T) {
 	if err := json.Unmarshal(out.Body.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
-	if out.Code != 200 || len(v.Lanes) != 2 || v.Counts.Held != 2 || v.Revision <= woken.Revision {
+	if out.Code != 200 || len(v.Active) != 2 || v.Summary.Active != 2 || v.Revision <= woken.Revision {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	fallback := nextLocksEvent(t, events, woken.Revision, false)

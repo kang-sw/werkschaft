@@ -92,5 +92,17 @@ func (p *Projector) observePhases(next *State) {
 		observe(next.Lanes[i].Holders)
 		observe(next.Lanes[i].Waiters)
 	}
+	for i := range next.Remote {
+		for j := range next.Remote[i].Attempts {
+			a := &next.Remote[i].Attempts[j]
+			key := attemptPhase{a.Domain, a.State}
+			at, ok := p.seenAt[key]
+			if !ok {
+				at = p.now().UnixMilli()
+			}
+			a.SeenAt = at
+			seen[key] = at
+		}
+	}
 	p.seenAt = seen
 }

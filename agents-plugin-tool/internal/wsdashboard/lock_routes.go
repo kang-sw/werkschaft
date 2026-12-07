@@ -1,15 +1,18 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wslockview"
 )
@@ -98,6 +101,25 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, d.locksView(state, err))
 		return
 	}
+	if r.URL.Path == "/api/locks/history/clear" {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+		var body map[string]json.RawMessage
+		if err != nil || len(bytes.TrimSpace(raw)) > 0 && (json.Unmarshal(raw, &body) != nil || body == nil || len(body) != 0) {
+			lockError(w, 400, "bad_request", "")
+			return
+		}
+		h := d.lockHistory.Load()
+		if h == nil {
+			lockError(w, 503, "unavailable", "")
+			return
+		}
+		if _, err = h.Clear(); err != nil {
+			lockError(w, 500, "clear_failed", "")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	body, err := readLockAction(w, r)
 	if err != nil {
 		lockError(w, http.StatusBadRequest, "bad_request", err.Error())
@@ -105,6 +127,15 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/api/locks/fence":
+		state, _ := p.State()
+		// Capture external metadata before the fence removes its protocol record.
+		// A successful fence proves completion. Seed its outcome before forgetting the
+		// mark, so a controller release arriving after the route still merges fenced.
+		external, observed := externalFenceEntry(state, body)
+		if !p.BeginFence(body.Domain) {
+			lockError(w, http.StatusConflict, "fence_busy", "")
+			return
+		}
 		limit := 20 * time.Second
 		if body.Profile != "" {
 			limit = 90 * time.Second
@@ -117,6 +148,14 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 			err = svc.RemoteFence(ctx, body.Profile, body.Lane, body.Domain)
 			_ = p.Refresh()
 		}
+		if err == nil && observed {
+			external.FinishedAt = time.Now().UnixMilli()
+			if recordErr := d.recordLockHistory(external); recordErr != nil && d.log != nil {
+				// Fencing already succeeded; preserve its response and report persistence.
+				fmt.Fprintf(d.log, "dashboard: fenced history: %v\n", recordErr)
+			}
+		}
+		p.EndFence(body.Domain, err == nil)
 		if err != nil {
 			writeLockFenceError(w, err)
 			return
@@ -150,6 +189,34 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// externalFenceEntry seeds only standalone/peer completions. Hosted records are
+// persisted by LockFinished with their controller outcome and terminal timing.
+func externalFenceEntry(s wslockview.State, b lockAction) (wslockhistory.Entry, bool) {
+	entry := func(details wslockview.Details) wslockhistory.Entry {
+		return wslockhistory.Entry{AttemptID: b.Domain, HostID: b.Profile, Lane: b.Lane, Outcome: wslock.OutcomeFenced, Command: details.Command, Cwd: details.Cwd, StartedAt: details.StartedAt, EnqueuedAt: details.EnqueuedAt, TimeoutSec: details.TimeoutSec, SyncDirs: details.SyncDirs, FetchPaths: details.FetchPaths}
+	}
+	if b.Profile == "" {
+		for _, lane := range s.Lanes {
+			for _, a := range append(append([]wslockview.Attempt{}, lane.Holders...), lane.Waiters...) {
+				if a.Domain == b.Domain && a.Lane == b.Lane && a.External {
+					return entry(a.Details), true
+				}
+			}
+		}
+	} else {
+		for _, g := range s.Remote {
+			if g.Profile != b.Profile {
+				continue
+			}
+			for _, a := range g.Attempts {
+				if a.Domain == b.Domain && a.Lane == b.Lane && a.External {
+					return entry(a.Details), true
+				}
+			}
+		}
+	}
+	return wslockhistory.Entry{}, false
+}
 func writeLockFenceError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, wslock.ErrAccessDenied), errors.Is(err, wslockremote.ErrAccessDenied):
