@@ -88,7 +88,7 @@ export const FULL_SKY_PROFILE: SkyQualityProfile = {
 export const FULL_SKY_PROFILE_2X: SkyQualityProfile = {
   ...FULL_SKY_PROFILE,
   tier: 2,
-  layers: LAYERS.map((layer, i) => cloneLayer(layer, i === 0 ? 1 : 2)),
+  layers: LAYERS.map((layer, i) => cloneLayer(layer, i === 1 || i === 2 ? 2 : 1)),
   maxDpr: 1.5,
   maxBackingPixels: 4_000_000,
 };

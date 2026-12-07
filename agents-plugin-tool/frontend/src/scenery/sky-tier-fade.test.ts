@@ -69,7 +69,8 @@ test('tier switches replace only A/B/S, retain noise/programs, and release each 
     assert.equal(calls.filter(c => c.name === 'deleteFramebuffer').length, 12);
     totalTargets.push(...calls.filter(c => c.name === 'texStorage2D').map(c => c.texture!));
     assert.equal(sky.isTransitioning(), true);
-    const expected = tier === 2 ? 2 : 0;
+    // Near uses a half-resolution preview at both tiers; hero also upscales at tier 2.
+    const expected = tier === 2 ? 2 : 1;
     assert.equal(calls.filter(c => c.name === 'blitFramebuffer').length, expected);
     calls.length = 0;
     sky.setTier(tier);
@@ -107,7 +108,7 @@ test('sync and async tier-2 cold starts allocate once and warm up with baseline 
     assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 0);
     assert.deepEqual(uploads(calls, 'uRes').map(c => c.args.slice(1)),
       [[1024, 256], [2048, 512], [1024, 256], [256, 256]]);
-    assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.004, 0.0017, 0.0033]);
+    assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.004, 0.0017, 0.0062]);
     assert.ok(draws(calls).every(c => [fbForTarget(1), fbForTarget(5), fbForTarget(8), fbForTarget(10)].includes(c.framebuffer)));
     assert.deepEqual(calls.filter(c => c.name === 'viewport').slice(0, 4).map(c => c.args),
       [[0, 0, 1024, 256], [0, 0, 2048, 512], [0, 0, 1024, 256], [0, 0, 256, 256]]);
@@ -142,7 +143,7 @@ test('frame-counted bursts progress at full=4 / compact=2 tiles even at zero dt,
         assert.equal(sky.getDebugInfo().bakePxThisFrame, count * 64 * 64);
         assert.equal(sky.getDebugInfo().compositePxThisFrame, 0);
       }
-      assert.equal(frames, profile === 'full' ? 100 : 50);
+      assert.equal(frames, profile === 'full' ? 148 : 74);
       assert.equal(sky.isTransitioning(), false);
       calls.length = 0;
       sky.stepBake(0, 10);
