@@ -119,9 +119,13 @@ meaning. Cosmetic renames are allowed; record them in the leaf's commit.
 `Resolve(path, roots)` for every sender tag, before any snapshot:
 
 1. `path` must be absolute (or relative to the first root, the worktree) and
-   clean; `EvalSymlinks` result must lie inside one of `roots` (each root is
-   itself symlink-resolved; comparison case-insensitive on Windows/darwin
-   where the volume is).
+   clean; `EvalSymlinks` result must lie inside one of `roots`. Each root is
+   itself symlink-resolved, and containment is decided by filesystem
+   identity: some ancestor directory of the resolved target is
+   `os.SameFile` with a resolved root. A string or case-folded prefix match
+   is never enough, because it accepts case-variant siblings on
+   case-sensitive volumes. The deny checks in step 2 may match
+   case-insensitively, since denying more is always safe.
 2. Lexical and resolved paths must not hit the sensitive denylist (single
    source of truth shared with `wsdashboard` `outsideDenied`; extract it, do
    not copy it) nor any path component named `.git`.
@@ -130,8 +134,9 @@ meaning. Cosmetic renames are allowed; record them in the leaf's commit.
 4. Count ≤ 8.
 
 Roots come from the MCP layer: the session's worktree root, its session
-inbox directory, its cache-artifact directory, and its tracked mockup
-directories. Errors are `*wsremote.Error{Code: "attachment_rejected"}` with
+inbox directory, and its review, report and prompt cache-artifact
+directories. There is no separate mockup root, because tracked whiteboard
+mockups are stored as SQLite blobs rather than as filesystem directories. Errors are `*wsremote.Error{Code: "attachment_rejected"}` with
 path-free details naming the display name (`outside the allowed folders`,
 `protected location`, `not a regular file`, `too large (max 25 MiB)`,
 `too many attachments (max 8)`).
