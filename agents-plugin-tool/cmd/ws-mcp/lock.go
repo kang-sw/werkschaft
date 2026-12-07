@@ -309,7 +309,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		_, waitErr := join()
 		return fail(3, errors.Join(err, fenceErr, waitErr))
 	}
-	l, err := wslock.New(laneDir, wslock.Options{Event: func(e wslock.Event) {
+	l, err := wslock.New(laneDir, wslock.Options{QueuedCancel: true, Event: func(e wslock.Event) {
 		wakes.event(e)
 		if hooks.Event != nil {
 			hooks.Event(e)

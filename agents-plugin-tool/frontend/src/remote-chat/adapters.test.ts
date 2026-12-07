@@ -1,3 +1,4 @@
+import { dataFrames } from "./adapters-room-fixture.test.ts";
 import { AccountService } from "./account-service.ts";
 import { MemoryAccountStore } from "./account-storage.ts";
 import { MemoryStore as PairingStore } from "./storage.ts";
@@ -182,7 +183,7 @@ test("remote subprotocol auth, literal heartbeat and recipient-specific encrypti
   await adapter.send(first);
   await adapter.send(second);
   await adapter.send(first);
-  const frames = ws.all[0]!.json();
+  const frames = await dataFrames(ws.all[0]!, host());
   assert.notEqual(frames[0]!.envelope_id, frames[1]!.envelope_id);
   assert.equal(frames[0]!.envelope_id, frames[2]!.envelope_id);
   assert.equal(frames[0]!.envelope_id, await normalizeWireEnvelopeId(JSON.stringify([first.event_id, first.session_reply_id])));
@@ -226,7 +227,7 @@ test("remote serializes decrypt, all listener writes, durable cursor and explici
   assert.deepEqual(events.filter((event) => event.type === "reply").map((event) => [event.relaySeq, event.seq, event.fromFlush]), [[1, 90, true], [2, 91, true], [3, 92, false]]);
   assert.equal(events.some((event) => event.type === "gap_detected"), false);
   assert.ok(events.some((event) => event.type === "flush_complete" && event.headSeq === 2));
-  assert.deepEqual(socket.json(), [{ type: "ack", up_to_seq: 1 }, { type: "ack", up_to_seq: 2 }, { type: "ack", up_to_seq: 3 }]);
+  assert.deepEqual(await dataFrames(socket, host()), [{ type: "ack", up_to_seq: 1 }, { type: "ack", up_to_seq: 2 }, { type: "ack", up_to_seq: 3 }]);
   await assert.rejects(adapter.ack("conv-1", 4), /unpersisted/);
   socket.serverClose(1006); timers.advance(1000);
   assert.equal(new URL(ws.urls[1]!).searchParams.get("after_seq"), "3");
@@ -247,7 +248,7 @@ test("failed event persistence cannot be overtaken by later frames or advance re
   await entered.promise; release.resolve();
   await socket.closed.promise;
   assert.deepEqual(seen, [1]); assert.deepEqual(cursors, []);
-  assert.deepEqual(socket.json(), []); assert.equal(adapter.hostRecord.last_seq, 0);
+  assert.deepEqual(await dataFrames(socket, host()), []); assert.equal(adapter.hostRecord.last_seq, 0);
   timers.advance(1000);
   assert.equal(new URL(ws.urls[1]!).searchParams.get("after_seq"), "0");
   adapter.disconnect();
@@ -262,7 +263,7 @@ test("durable host cursor failure leaves data replayable and unacknowledged", { 
   adapter.connect(); ws.all[0]!.open();
   ws.all[0]!.message(await remoteFrame(reply(), 1));
   await ws.all[0]!.closed.promise;
-  assert.deepEqual(ws.all[0]!.json(), []);
+  assert.deepEqual(await dataFrames(ws.all[0]!, host()), []);
   assert.equal(adapter.hostRecord.last_seq, 0);
   adapter.disconnect();
 });
@@ -292,7 +293,7 @@ test("reconnect joins pending persistence and replays from the durable cursor wi
   timers.advance(20000); fresh.message("pong");
   release.resolve();
   await fresh.waitForSend(ackAt(3));
-  assert.deepEqual(old.json(), []);
+  assert.deepEqual(await dataFrames(old, host()), []);
   assert.deepEqual(cursors, [1, 2, 3]);
   assert.deepEqual(events.filter((event) => event.type === "reply").map((event) => [event.relaySeq, event.fromFlush]), [[1, true], [2, true], [3, false]]);
   adapter.disconnect();
@@ -306,7 +307,7 @@ test("send started on a disconnected socket never transfers its ciphertext to a 
   const rejected = assert.rejects(sending, /disconnected/);
   adapter.disconnect(); adapter.connect(); ws.all[1]!.open();
   await rejected;
-  assert.deepEqual(ws.all[0]!.sent, []); assert.deepEqual(ws.all[1]!.sent, []);
+  assert.deepEqual(await dataFrames(ws.all[0]!, host()), []); assert.deepEqual(await dataFrames(ws.all[1]!, host()), []);
   adapter.disconnect();
 });
 
@@ -316,7 +317,7 @@ test("send invoked before connect rejects even when a socket opens immediately a
   const sending = adapter.send(message());
   adapter.connect(); ws.all[0]!.open();
   await assert.rejects(sending, /disconnected/);
-  assert.deepEqual(ws.all[0]!.sent, []);
+  assert.deepEqual(await dataFrames(ws.all[0]!, host()), []);
   adapter.disconnect();
 });
 
@@ -376,7 +377,7 @@ test("malformed encrypted host fields are never delivered, persisted or ACKed an
     socket.message(await remoteFrame(frame as unknown as HostEnvelope, 1));
     assert.equal(await socket.closed.promise, 1011, label);
     assert.deepEqual(delivered, [], label); assert.deepEqual(cursors, [], label);
-    assert.deepEqual(socket.json(), [], label); assert.equal(adapter.hostRecord.last_seq, 0, label);
+    assert.deepEqual(await dataFrames(socket, host()), [], label); assert.equal(adapter.hostRecord.last_seq, 0, label);
     timers.advance(1000);
     assert.equal(new URL(ws.urls[1]!).searchParams.get("after_seq"), "0", label);
     adapter.disconnect();
@@ -424,7 +425,7 @@ test("remote duplicate durable envelopes ACK without redelivery and malformed ci
   ws.all[0]!.message({ type: "envelope", seq: 5, envelope_id: "wire-5", ciphertext: "invalid" });
   await ws.all[0]!.closed.promise;
   assert.equal(adapter.hostRecord.last_seq, 4);
-  assert.deepEqual(ws.all[0]!.json(), [{ type: "ack", up_to_seq: 4 }]);
+  assert.deepEqual(await dataFrames(ws.all[0]!, host()), [{ type: "ack", up_to_seq: 4 }]);
   adapter.disconnect();
 });
 

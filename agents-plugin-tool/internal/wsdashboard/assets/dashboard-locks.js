@@ -100,7 +100,6 @@
     if (kind === "queued") return "queued";
     return it.suspected ? "suspect" : it.state || "running";
   }
-  function lkExitCls(code) { return code === 124 ? "is-124" : code === 0 ? "is-ok" : "is-fail"; }
   function lkHostQueued(v, hostId) {
     return (v && v.queued || []).filter(function (q) { return q.host_id === hostId; }).sort(function (a, b) {
       return (a.queue_position || 0) - (b.queue_position || 0) || (a.enqueued_at || 0) - (b.enqueued_at || 0);

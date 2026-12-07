@@ -92,26 +92,29 @@ type PairedDevice struct {
 // each mutation commits one delta transaction before publishing it in RAM.
 // Older daemons never open this sidecar; the mailbox schema stays unchanged.
 type BridgeStore struct {
-	mu            sync.RWMutex
-	db            *sql.DB
-	conn          *sql.Conn
-	opts          BridgeStoreOptions
-	closed        bool
-	host          HostIdentity
-	serve         ServeConfig
-	pwaOrigin     string
-	cfDeploy      CFDeployMetadata
-	account       accountStored
-	mesh          bridgeMeshState
-	legacyRelay   legacyRelay
-	movedSlots    map[string]bool
-	pairingScopes map[string]pairingChoice
-	slotGrants    map[string]slotGrantRow
-	devices       map[string]PairedDevice
-	watermarks    map[string]uint64
-	reads         atomic.Int64
-	writes        atomic.Int64
-	opens         atomic.Int64
+	mu                  sync.RWMutex
+	db                  *sql.DB
+	conn                *sql.Conn
+	opts                BridgeStoreOptions
+	closed              bool
+	host                HostIdentity
+	serve               ServeConfig
+	pwaOrigin           string
+	cfDeploy            CFDeployMetadata
+	account             accountStored
+	mesh                bridgeMeshState
+	legacyRelay         legacyRelay
+	movedSlots          map[string]bool
+	pairingScopes       map[string]pairingChoice
+	slotGrants          map[string]slotGrantRow
+	devices             map[string]PairedDevice
+	deviceFeatures      map[string][]string
+	peerFeatures        map[string][]string
+	capabilitiesChanged func()
+	watermarks          map[string]uint64
+	reads               atomic.Int64
+	writes              atomic.Int64
+	opens               atomic.Int64
 }
 
 var bridgeIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -127,7 +130,13 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	s := &BridgeStore{opts: opts, devices: map[string]PairedDevice{}, watermarks: map[string]uint64{}}
+	s := &BridgeStore{
+		opts:           opts,
+		devices:        map[string]PairedDevice{},
+		deviceFeatures: map[string][]string{},
+		peerFeatures:   map[string][]string{},
+		watermarks:     map[string]uint64{},
+	}
 	s.opens.Add(1)
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -181,7 +190,7 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	// This table is additive and must also be created when opening a v1 store
 	// created by an older binary. Keep user_version and bridge_serve unchanged.
 	if err = s.delta(func(tx *sql.Tx) error {
-		_, e := tx.Exec(bridgeCFDeploySchema + bridgePWASchema + bridgeAccountSchema + bridgePairingScopeSchema + bridgeSlotGrantSchema + bridgeMigrationSchema + bridgeMeshSchema + meshBindingSchema)
+		_, e := tx.Exec(bridgeCFDeploySchema + bridgePWASchema + bridgeAccountSchema + bridgePairingScopeSchema + bridgeSlotGrantSchema + bridgeMigrationSchema + bridgeMeshSchema + meshBindingSchema + bridgeCapabilitiesSchema)
 		return e
 	}); err != nil {
 		return nil, err
@@ -202,6 +211,9 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 		return nil, err
 	}
 	if err = s.restoreMigration(); err != nil {
+		return nil, err
+	}
+	if err = s.restoreCapabilities(); err != nil {
 		return nil, err
 	}
 	if s.host.HostID == "" {
@@ -743,6 +755,7 @@ func (s *BridgeStore) UpsertDevice(d PairedDevice) error {
 	})
 	if err == nil {
 		s.devices[d.DeviceID] = d
+		s.notifyCapabilitiesChangedLocked()
 	}
 	return err
 }
@@ -759,20 +772,28 @@ func (s *BridgeStore) DeleteDevice(id string) error {
 		slot = id
 	}
 	_, hasGrant := s.slotGrants[slot]
-	if !exists && !hasGrant {
+	_, hasCaps := s.deviceFeatures[slot]
+	if !exists && !hasGrant && !hasCaps {
 		return nil
 	}
 	if err := s.delta(func(tx *sql.Tx) error {
 		if _, err := tx.Exec("DELETE FROM bridge_devices WHERE device_id=?", id); err != nil {
 			return err
 		}
-		_, err := tx.Exec("DELETE FROM bridge_slot_grants WHERE slot_id=?", slot)
+		if _, err := tx.Exec("DELETE FROM bridge_slot_grants WHERE slot_id=?", slot); err != nil {
+			return err
+		}
+		_, err := tx.Exec("DELETE FROM remote_device_capabilities WHERE slot_id=?", slot)
 		return err
 	}); err != nil {
 		return err
 	}
 	delete(s.devices, id)
 	delete(s.slotGrants, slot)
+	delete(s.deviceFeatures, slot)
+	if exists || hasCaps {
+		s.notifyCapabilitiesChangedLocked()
+	}
 	return nil
 }
 

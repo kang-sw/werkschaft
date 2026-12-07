@@ -2,10 +2,10 @@ package main
 
 import "github.com/kang-sw/devenv/internal/execjob"
 
-// CancelLock implements the dashboard's optional queued-job user-stop service.
-func (l *hostedExecLink) CancelLock(domain string) error {
+// CancelQueuedLock implements the dashboard's optional queued-only stop service.
+func (l *hostedExecLink) CancelQueuedLock(domain string) error {
 	if h := l.hosted.Load(); h != nil {
-		return h.CancelLock(domain)
+		return h.CancelQueuedLock(domain)
 	}
 	return execjob.ErrExecNotFound
 }

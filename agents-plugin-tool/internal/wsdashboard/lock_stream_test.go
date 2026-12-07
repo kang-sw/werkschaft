@@ -189,6 +189,60 @@ func TestLockRailStreamIdleTouchesNoFiles(t *testing.T) {
 	}
 }
 
+// A rail SSE opened before SetLockService binds automatically once the service
+// is installed, and delivers both the initial summary and later lock updates.
+func TestLockStreamRebindsWhenOpenedBeforeSetLockService(t *testing.T) {
+	p, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	f := startPageFixture(t)
+	events := openSSE(t, f.base+"/rail/events")
+	wstestutil.Wait(t, "rail stream registered lockService watcher", func() (bool, string) {
+		f.d.lockServiceMu.Lock()
+		defer f.d.lockServiceMu.Unlock()
+		return f.d.lockServiceCh != nil, "lockServiceCh still nil"
+	})
+	f.d.SetLockService(wakeLockService{p})
+	first := nextLocksEvent(t, events, 0, true)
+	if first.Counts.Live != 0 || first.Counts.Held != 0 {
+		t.Fatalf("unexpected initial counts before Track: %+v", first)
+	}
+	p.Track(uuid.NewString(), execjob.LockMeta{ExecID: "exec_rebind", Lane: "heavy", Profile: "build"})
+	live := nextLocksEvent(t, events, first.Revision, false)
+	if live.Counts.Remote != 1 {
+		t.Fatalf("expected remote count 1 after Track, got %+v", live)
+	}
+}
+
+// Local shell pages render #locks-trigger cleanly during startup before
+// SetLockService, while non-local LAN viewers never receive the trigger.
+func TestShellRendersLocksTriggerBeforeSetLockService(t *testing.T) {
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.LAN = true
+		o.bindHost = "127.0.0.1"
+	})
+	code, shell := get(t, f.base+"/s/livesession")
+	if code != http.StatusOK {
+		t.Fatalf("local shell status = %d, want 200", code)
+	}
+	if !strings.Contains(shell, `<button type="button" class="lk-trigger" id="locks-trigger" data-state="idle"`) {
+		t.Fatalf("local shell before SetLockService omitted #locks-trigger")
+	}
+	lanToken, err := f.d.lanToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wLan := serve(f.d, viewer{peer: "192.0.2.8:7777", host: "dashboard.example", cookie: lanToken}, http.MethodGet, "/s/livesession", "")
+	if wLan.Code != http.StatusOK {
+		t.Fatalf("LAN shell status = %d, want 200", wLan.Code)
+	}
+	if strings.Contains(wLan.Body.String(), `id="locks-trigger"`) {
+		t.Fatalf("non-local viewer shell HTML rendered #locks-trigger")
+	}
+}
+
 // The same local and rail gate is applied before the sender is constructed.
 func TestLockRailEventNotSentToLANOrSessionStream(t *testing.T) {
 	p, err := wslockview.New(t.TempDir())

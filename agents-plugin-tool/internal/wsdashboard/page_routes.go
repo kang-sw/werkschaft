@@ -504,7 +504,7 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		Title: "Werkschaft (alpha)", Version: d.endpoint.Version, LAN: d.lanAccessFor(r),
 		Companion: d.companion.current().config, Holders: d.holdersOffered(),
 		EphemeralCalls: d.ephemeralCallsOffered() && localViewer(r),
-		Locks:          d.LockService() != nil && localViewer(r),
+		Locks:          localViewer(r),
 		RemoteBridge:   d.remoteBridge.Load() != nil,
 		MemoCount:      d.GlobalMemoCount(),
 	}

@@ -276,20 +276,17 @@ async function liveRun(browser) {
     }
     assert.ok(pop.inside, `${tag}: popover inside the modal`);
 
-    // Dequeue: q2 (no exec id) explains; q1 leaves the queue live.
+    // Remote Dequeue stays disabled until the target has a queue-only handshake.
     await page.locator(`.lk-qrow[data-lk-id="${ids.q2}"]`).click();
     assert.equal(await page.locator('.lk-inspector .lk-act-btn').isDisabled(), true, `${tag}: standalone waiter is not dequeueable`);
     assert.equal(await page.locator('#lk-dequeue-why').textContent(), await T('js.lk.dequeue.why'));
     await page.locator(`.lk-qrow[data-lk-id="${ids.q1}"]`).click();
-    await page.locator('.lk-inspector .lk-act-btn:not([disabled])').click();
+    assert.equal(await page.locator('.lk-inspector .lk-act-btn').isDisabled(), true, `${tag}: remote hosted waiter is not dequeueable`);
+    assert.equal(posts.filter(p => p.path === '/api/locks/cancel').length, 0);
+    assert.deepEqual((await step('calls')).canceled, [], `${tag}: no remote controller was stopped`);
+    await step('remote-dequeue');
     await page.waitForFunction(sel => document.querySelector(sel + ' .lk-qb-sup').textContent === '1', qb);
-    await waitLabel(page, 'Lock 3 · R2 +1', `${tag} dequeue`);
-    const dq = posts.filter(p => p.path === '/api/locks/cancel');
-    assert.equal(dq.length, 1);
-    assert.deepEqual(JSON.parse(dq[0].body), { domain: ids.q1, lane: 'heavy', profile: 'builder' });
-    assert.equal(dq[0].status, 204);
-    assert.equal(await page.locator('#lk-banner').textContent(), await T('js.lk.dequeue.done'));
-    assert.deepEqual((await step('calls')).canceled, [ids.q1], `${tag}: the service dequeued q1`);
+    await waitLabel(page, 'Lock 3 · R2 +1', `${tag} remote dequeue`);
     // Escape is tested against an open popover.
     if (await page.locator('.lk-q-popover').isHidden()) await page.locator(qb).click();
     await page.locator('.lk-q-popover:not([hidden])').waitFor();
@@ -334,7 +331,7 @@ async function liveRun(browser) {
       await page.mouse.up();
     }
     await holdFence();
-    // The dequeue banner persists until replaced; wait for the fence answer.
+    // Wait for the fence answer.
     for (let i = 0; i < 250 && !posts.some(p => p.path === '/api/locks/fence' && p.status); i++) await sleep(20);
     await page.waitForFunction(t => document.querySelector('#lk-banner').dataset.tone === 'warn' || document.querySelector('#lk-banner').textContent === t, await T('js.lk.uac'), { timeout: 5000 }).catch(() => {});
     const uac = await page.evaluate(() => ({ text: document.querySelector('#lk-banner').textContent, tone: document.querySelector('#lk-banner').dataset.tone }));

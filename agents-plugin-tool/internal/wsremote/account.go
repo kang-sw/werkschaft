@@ -45,14 +45,15 @@ type AccountStatus struct {
 	Migration    *AccountMigrationStatus `json:"migration,omitempty"`
 }
 type AccountManager struct {
-	op          sync.Mutex
-	mu          sync.RWMutex
-	opts        AccountOptions
-	roster      *account.Roster // op owns evaluation/cache mutations.
-	status      AccountStatus
-	historyErr  error
-	wake        chan struct{}
-	meshChanged func()
+	op            sync.Mutex
+	mu            sync.RWMutex
+	opts          AccountOptions
+	roster        *account.Roster // op owns evaluation/cache mutations.
+	status        AccountStatus
+	historyErr    error
+	wake          chan struct{}
+	meshChanged   func()
+	rosterChanged func(*account.Roster, bool)
 }
 
 func NewAccountManager(opts AccountOptions) (*AccountManager, error) {
@@ -128,6 +129,9 @@ func (m *AccountManager) save(a accountStored, c *ServeConfig) error {
 		return err
 	}
 	m.roster = r
+	if m.rosterChanged != nil {
+		m.rosterChanged(r, a.State == "member")
+	}
 	if m.meshChanged != nil {
 		m.meshChanged()
 	}

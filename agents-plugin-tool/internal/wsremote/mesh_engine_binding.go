@@ -60,7 +60,7 @@ func (s *BridgeStore) writeMeshBinding(tx *sql.Tx, a accountStored) error {
  epoch=excluded.epoch,account_id=excluded.account_id,relay_url=excluded.relay_url,updated_at=excluded.updated_at`,
 		s.mesh.binding.Epoch+1, a.AccountID, a.RelayURL, stamp(s.opts.Now()))
 	if err == nil {
-		_, err = tx.Exec("DELETE FROM bridge_mesh_pause; DELETE FROM bridge_mesh_cursors; DELETE FROM bridge_mesh_directory;")
+		_, err = tx.Exec("DELETE FROM bridge_mesh_pause; DELETE FROM bridge_mesh_cursors; DELETE FROM bridge_mesh_directory; DELETE FROM mesh_peer_capabilities;")
 	}
 	return err
 }
@@ -73,6 +73,7 @@ func (s *BridgeStore) publishMeshBinding(a accountStored) {
 	s.mesh.pause, s.mesh.pauseRow = nil, false
 	s.mesh.cursors = map[string]uint64{}
 	s.mesh.directory = map[string]MeshPeerDirectory{}
+	s.peerFeatures = map[string][]string{}
 }
 
 // Last applied epoch/generation is read once, then kept in memory. Its writes
@@ -123,6 +124,7 @@ func (e *MeshEngine) accountChanged() {
 		next := *old
 		next.available = false
 		e.gate.Store(&next)
+		e.publishEmptyPeerFeatures()
 	}
 	signalBridge(e.wake)
 }

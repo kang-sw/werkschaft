@@ -125,9 +125,6 @@ test('filters and search', () => {
 });
 
 test('status, exit and queue helpers', () => {
-  assert.equal(ctx.lkExitCls(124), 'is-124');
-  assert.equal(ctx.lkExitCls(0), 'is-ok');
-  assert.equal(ctx.lkExitCls(2), 'is-fail');
   assert.equal(ctx.lkStatusCls('history', { outcome: 'fenced' }), 'fenced');
   assert.equal(ctx.lkStatusCls('queued', {}), 'queued');
   assert.equal(ctx.lkStatusCls('active', { suspected: true, state: 'running' }), 'suspect');
@@ -170,6 +167,18 @@ test('idle: the only timer is the 1s interval gated on open and visible', () => 
   vm.runInContext('document.hidden = false; lkTimerSync(); lk.open = false; lkTimerSync()', env);
   assert.deepEqual(calls.slice(2), [['set', 1000], ['clear', 7]]);
   assert.equal(env.lk.timer, 0);
+});
+
+test('history timeout badge and exit chip follow outcome rather than exit 124', () => {
+  const viewCtx = vm.createContext({ lkT: k => k });
+  vm.runInContext(extractBlock(viewSrc, /\/\/ --- lk view pure helpers/, /\/\/ --- end lk view pure helpers/), viewCtx);
+  const tr = k => (k === 'js.lk.exit124' ? 'exit 124 (timeout)' : k);
+  assert.equal(viewCtx.lkIsTimeout({ outcome: 'timeout', exit_code: 124 }), true);
+  assert.equal(viewCtx.lkIsTimeout({ outcome: 'fail', exit_code: 124 }), false);
+  assert.deepEqual({ ...viewCtx.lkInspExit({ outcome: 'timeout', exit_code: 124 }, tr) }, { text: 'exit 124 (timeout)', cls: 'lk-exit-chip is-124' });
+  assert.deepEqual({ ...viewCtx.lkInspExit({ outcome: 'fail', exit_code: 124 }, tr) }, { text: 'exit 124', cls: 'lk-exit-chip is-fail' });
+  assert.deepEqual({ ...viewCtx.lkInspExit({ outcome: 'pass', exit_code: 0 }, tr) }, { text: 'exit 0', cls: 'lk-exit-chip is-ok' });
+  assert.deepEqual({ ...viewCtx.lkInspExit({ outcome: 'fenced', exit_code: null, signal: 'SIGKILL' }, tr) }, { text: 'exit - · SIGKILL', cls: 'lk-exit-chip is-fail' });
 });
 
 // T0: a client built before the locks event existed has no events.locks entry.

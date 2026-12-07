@@ -75,6 +75,7 @@ func (s *BridgeStore) stageSlotGrant(d PairedDevice, g slotGrantRow) error {
 	}
 	s.devices[d.DeviceID] = clonePairedDevice(d)
 	s.slotGrants[g.SlotID] = g
+	s.notifyCapabilitiesChangedLocked()
 	return nil
 }
 

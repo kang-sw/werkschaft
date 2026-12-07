@@ -504,3 +504,6 @@ These tests add to the ticket's Phase 3 Verification list.
   reused. Cursors, directories, pause state and pending traffic from the old
   binding never affect the new one. A high old `pause_seq` does not block
   the new account's pause.
+
+Room mesh kinds: `host_capabilities`, `room_manifest`, `room_event`, and
+`room_control` extend the payload union; see [rooms.md](rooms.md).
