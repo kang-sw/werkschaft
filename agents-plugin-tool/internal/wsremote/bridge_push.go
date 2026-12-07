@@ -79,15 +79,6 @@ func (b *Bridge) enqueueWebPush(d PairedDevice, seq int64, req webPushRequest) {
 	b.pushPending = append(b.pushPending, bridgePush{device: d, seq: seq, payload: payload})
 }
 
-func (b *Bridge) pushRoomTitle(convID string) string {
-	if m := b.roomSync.mailbox; m != nil {
-		if manifest, ok := m.RoomManifest(convID); ok {
-			return manifest.Title
-		}
-	}
-	return ""
-}
-
 func (b *Bridge) outboxPushRequest(row OutboxRow) webPushRequest {
 	var p struct {
 		SessionReplyID string `json:"session_reply_id"`
@@ -116,12 +107,12 @@ func (b *Bridge) roomPushRequest(row RoomSyncRow, env RoomSyncEventEnvelope) web
 		host = b.mesh.roomHostLabel(env.OriginHostID)
 	}
 	return webPushRequest{Kind: WebPushKindRoomSyncEvent, ConvID: env.ConvID,
-		RoomTitle: b.pushRoomTitle(env.ConvID), SenderLabel: env.SenderLabel,
+		RoomTitle: b.cachedPushRoomTitle(env.ConvID), SenderLabel: env.SenderLabel,
 		HostLabel: host, Preview: env.Text, TS: row.CreatedAt}
 }
 
-// Reply metadata must not reconcile a changed account binding on the push
-// path. Omit a cold or stale title and let normal room access reconcile it.
+// Reply and room-event metadata must not reconcile a changed account binding on
+// the push path. Omit a cold or stale title and let normal room access reconcile it.
 func (s *Store) cachedPushRoomTitle(convID string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

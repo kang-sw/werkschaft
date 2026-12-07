@@ -437,7 +437,7 @@ func TestRoomPushPreferencesMuteAndCooldown(t *testing.T) {
 	}
 }
 
-func TestPushReplyTitleUsesOnlyCurrentRAM(t *testing.T) {
+func TestPushTitlesUseOnlyCurrentRAM(t *testing.T) {
 	f := newBridgeTestFixture(t, false)
 	b, err := NewBridge(f.opts)
 	if err != nil {
@@ -450,24 +450,44 @@ func TestPushReplyTitleUsesOnlyCurrentRAM(t *testing.T) {
 	f.mailbox.rooms.binding = current
 	f.mailbox.rooms.manifests["cached"] = roomState{Manifest: RoomManifest{Title: "Cached room"}}
 	f.mailbox.mu.Unlock()
-	req := b.outboxPushRequest(payloadReply(1, "cached", "reply", f.now()))
-	if req.RoomTitle != "Cached room" {
-		t.Fatalf("RAM title=%q", req.RoomTitle)
+	roomRow := func(seq int64) (RoomSyncRow, RoomSyncEventEnvelope) {
+		env := RoomSyncEventEnvelope{ConvID: "cached", Role: "agent", SenderLabel: "Room agent", Text: "room reply"}
+		raw, _ := json.Marshal(env)
+		return RoomSyncRow{Seq: seq, Kind: "room_sync_event", PayloadJSON: raw, CreatedAt: f.now()}, env
 	}
-	// A changed binding normally reconciles through a transaction. Push metadata
-	// must instead omit the title, without changing or deleting any stored state.
+	titles := func(seq int64) (string, string) {
+		t.Helper()
+		row, env := roomRow(seq)
+		return b.outboxPushRequest(payloadReply(seq, "cached", "reply", f.now())).RoomTitle, b.roomPushRequest(row, env).RoomTitle
+	}
+	if reply, room := titles(1); reply != "Cached room" || room != "Cached room" {
+		t.Fatalf("RAM titles reply=%q room=%q", reply, room)
+	}
+	// A changed or cold binding normally reconciles through a transaction. Push
+	// metadata must instead omit the title, without touching any stored state.
+	before := f.store.Counters()
 	f.mailbox.mu.Lock()
 	next := current
 	next.Epoch++
 	f.mailbox.rooms.context.Binding = func() meshBinding { return next }
 	f.mailbox.mu.Unlock()
-	req = b.outboxPushRequest(payloadReply(2, "cached", "reply", f.now()))
-	if req.RoomTitle != "" {
-		t.Fatalf("stale title=%q", req.RoomTitle)
+	if reply, room := titles(2); reply != "" || room != "" {
+		t.Fatalf("stale titles reply=%q room=%q", reply, room)
+	}
+	f.mailbox.mu.Lock()
+	f.mailbox.rooms.context.Binding = func() meshBinding { return current }
+	f.mailbox.rooms.bound = false
+	f.mailbox.mu.Unlock()
+	if reply, room := titles(3); reply != "" || room != "" {
+		t.Fatalf("cold titles reply=%q room=%q", reply, room)
+	}
+	if after := f.store.Counters(); after != before {
+		t.Fatalf("push metadata touched bridge storage: before=%+v after=%+v", before, after)
 	}
 	f.mailbox.mu.Lock()
 	defer f.mailbox.mu.Unlock()
-	if f.mailbox.rooms.binding != current || f.mailbox.rooms.manifests["cached"].Manifest.Title != "Cached room" {
+	if f.mailbox.rooms.bound || f.mailbox.rooms.binding != current ||
+		f.mailbox.rooms.manifests["cached"].Manifest.Title != "Cached room" {
 		t.Fatal("push metadata reconciled the account binding")
 	}
 }
