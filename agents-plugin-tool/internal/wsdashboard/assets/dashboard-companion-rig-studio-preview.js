@@ -191,6 +191,7 @@
         });
         vrm.scene.updateMatrixWorld(true);
       },
+      anchorInto: (name, pos, quat) => rig?.anchorInto(name, pos, quat) || false,
       ownsPhone: () => phoneOwned,
       authorFrame() { return rig?.authorFrame(); },
       dispose() { rig?.dispose(); rig = null; loaded = undefined; playback = null; eyeSmile.length = 0; }

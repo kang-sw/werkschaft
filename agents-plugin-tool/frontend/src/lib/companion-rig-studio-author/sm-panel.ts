@@ -4,6 +4,8 @@
 // js.companion.rig_studio.author.sim.* keys; input and brain presets use technical labels. The root carries data-status /
 // data-script / data-busy / data-etag / data-playback for tests and styling.
 
+import { mountClipMarkControls } from "./sm-clip-mark-controls.ts";
+import type { StudioClipMarks } from "./sm-clip-mark-controls.ts";
 import { mountSimEventControls } from "./sm-event-controls.ts";
 import { createSandboxHost } from "../companion-state-machine/host.ts";
 import type { BuiltinScenarioTable } from "../companion-state-machine/types.ts";
@@ -87,14 +89,16 @@ function logLine(entry: SimLogEntry): HTMLElement {
   return line;
 }
 
-export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSimulator {
+export function mountStudioSimulator(deps: SimDeps = browserSimDeps(), clipMarks?: StudioClipMarks): StudioSimulator {
   const session = createSimSession(deps);
   const root = document.getElementById("studioSim");
   let currentStatus = "idle";
   const statusListeners: (() => void)[] = [];
   const allPresetButtons: HTMLButtonElement[] = [];
+  let markControls: ReturnType<typeof mountClipMarkControls> | undefined;
 
   function focusEvent(eventId?: string, _stateLabel?: string): void {
+    markControls?.sync();
     const wanted = String(eventId || "").trim().toLowerCase();
     for (const btn of allPresetButtons) {
       const id = String(btn.dataset.simPreset || "").toLowerCase();
@@ -110,12 +114,15 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
     updated: etag => void session.scriptUpdated(etag),
     error: (message, etag) => session.scriptError(message, etag),
     stop: () => session.stopPlayback(),
-    setActive: on => session.setActive(on),
+    setActive: on => { if (on) markControls?.sync(); session.setActive(on); },
     focusEvent,
     getStatus: () => currentStatus,
     onStatusChange(fn) { statusListeners.push(fn); },
   };
   if (!root) return simulator;
+
+  markControls = mountClipMarkControls(session, clipMarks);
+  allPresetButtons.push(markControls.button);
 
   // ── Inline Mode D Top Status & Primary Controls ──
   const top = studioNode("div", "rsa-sim-top");
@@ -188,7 +195,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   allPresetsDetails.append(studioNode("summary", "", text("js.companion.rig_studio.author.sim.presets")));
   const presetsWrap = studioNode("div", "rsa-sim-body");
   const groups = new Map<SimPresetGroup, HTMLElement>();
-  for (const preset of SIM_PRESETS) {
+  for (const preset of SIM_PRESETS.filter(p => p.id !== "clip_mark")) {
     let row = groups.get(preset.group);
     if (!row) {
       const group = studioNode("div", "rsa-sim-group");
@@ -228,7 +235,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
   logBox.append(studioNode("summary", "", text("js.companion.rig_studio.author.sim.log")), logList);
 
   const rightCol = studioNode("div", "rsa-sim-body");
-  rightCol.append(allPresetsDetails, mountSimEventControls(session), customDetails, ctxBox, logBox);
+  rightCol.append(markControls.node, allPresetsDetails, mountSimEventControls(session), customDetails, ctxBox, logBox);
 
   const grid = studioNode("div", "rsa-sim-grid");
   grid.append(leftCol, rightCol);
@@ -255,7 +262,7 @@ export function mountStudioSimulator(deps: SimDeps = browserSimDeps()): StudioSi
         : "js.companion.rig_studio.author.sim.engine_builtin_fork") : "";
     builtin.hidden = !(view.pack?.editable && view.hasScript === false);
     retry.hidden = state !== "fallback";
-    for (const button of [builtin, retry, run, dispatch, ...allPresetButtons]) {
+    for (const button of [builtin, retry, run, dispatch, ...allPresetButtons.filter(b => b !== markControls?.button)]) {
       button.disabled = view.busy || !view.pack;
     }
 

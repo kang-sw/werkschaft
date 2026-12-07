@@ -512,7 +512,7 @@
         reducedMotion: reduced, animating: animating(), disposed, ...stats };
     }
 
-    return { spawn, fromMixer, pop, frame, clear, reset, animating, dispose, debugState };
+    return { spawn, fromMixer, pop, frame, clear, reset, animating, active: () => live > 0, dispose, debugState };
   }
   C.vrmSpawn = { create, popScale };
 })(window.WsCompanion);

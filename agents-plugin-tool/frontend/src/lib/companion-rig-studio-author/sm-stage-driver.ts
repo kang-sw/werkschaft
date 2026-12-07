@@ -63,6 +63,8 @@ export interface StudioMixerSurface {
   onMark?(name: string, clipKey: string, timeSec: number, frameToken?: number): void;
   onDiagnostic?(message: string): void;
   onSpawn?(spawn: MixerSpawn): void;
+  onState?(state: MixerState): void;
+  onStop?(): void;
 }
 
 export interface StudioMixerDriver {
@@ -270,6 +272,7 @@ export function createStudioMixerDriver(
       }
     }
     mixer.setState(state);
+    surface.onState?.(state);
     ensureRunning();
   }
 
@@ -295,6 +298,7 @@ export function createStudioMixerDriver(
     currentExpression = null;
     currentGaze = null;
     mixer.stop(true);
+    surface.onStop?.();
     if (wasActive) {
       if (!surface.busy()) surface.restorePreview();
       surface.suspendStageTransport?.(false);
