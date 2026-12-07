@@ -552,6 +552,9 @@
         }
       }
     },
+    "261207-bug-ws-view-article-math-xml-entity-decoding": {
+      "registered_at": "2026-12-07T02:23:48Z"
+    },
     "261207-feat-rail-os-folder-drag-drop-workspace-admission": {
       "registered_at": "2026-12-07T01:54:37Z",
       "lease": {
