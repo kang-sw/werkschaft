@@ -513,15 +513,11 @@
     "261206-feat-werkschaft-mcp-proxy-ws-do-and-playbook-grants": {
       "registered_at": "2026-12-06T03:37:15Z"
     },
-    "261207-bug-pinned-gallery-ctrl-wheel-zoom-jump": {
-      "registered_at": "2026-12-07T10:21:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T10:55:52Z"
-      }
+    "261207-bug-companion-v3-springbone-lag-spike-substep-and-reset": {
+      "registered_at": "2026-12-07T11:34:33Z"
+    },
+    "261207-bug-wb-load-more-logs-range-rows-ask-refusal-and-lockout": {
+      "registered_at": "2026-12-07T11:46:19Z"
     },
     "261207-feat-runtime-live-dev-source-swap-and-ems-recovery": {
       "registered_at": "2026-12-07T05:58:38Z",
