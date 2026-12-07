@@ -572,6 +572,9 @@
         "touched_at": "2026-12-07T01:38:29Z"
       }
     },
+    "261207-bug-whiteboard-history-gap-load-more-unresponsive": {
+      "registered_at": "2026-12-07T01:42:30Z"
+    },
     "261207-feat-memo-ui-mod-send-markdown-and-todo-checkbox": {
       "registered_at": "2026-12-07T01:16:59Z",
       "lease": {
