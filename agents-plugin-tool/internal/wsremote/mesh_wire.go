@@ -49,16 +49,20 @@ type MeshBreaker struct {
 // MeshPayload is a tagged union. Only the members named by Kind may be set.
 // Browser directory_delta mesh_notice is a separate host-to-PWA envelope.
 type MeshPayload struct {
-	V       int                     `json:"v"`
-	Kind    string                  `json:"kind"`
-	SentAt  string                  `json:"sent_at"`
-	Entries []SessionDirectoryEntry `json:"entries,omitempty"`
-	Upsert  []SessionDirectoryEntry `json:"upsert,omitempty"`
-	Remove  []string                `json:"remove,omitempty"`
-	Mail    *MeshMail               `json:"mail,omitempty"`
-	Receipt *MeshReceipt            `json:"receipt,omitempty"`
-	Head    *account.Head           `json:"head,omitempty"`
-	Breaker *MeshBreaker            `json:"breaker,omitempty"`
+	Features  []string                `json:"features,omitempty"`
+	Manifest  *RoomManifest           `json:"manifest,omitempty"`
+	RoomEvent *RoomEvent              `json:"room_event,omitempty"`
+	Control   *RoomControl            `json:"control,omitempty"`
+	V         int                     `json:"v"`
+	Kind      string                  `json:"kind"`
+	SentAt    string                  `json:"sent_at"`
+	Entries   []SessionDirectoryEntry `json:"entries,omitempty"`
+	Upsert    []SessionDirectoryEntry `json:"upsert,omitempty"`
+	Remove    []string                `json:"remove,omitempty"`
+	Mail      *MeshMail               `json:"mail,omitempty"`
+	Receipt   *MeshReceipt            `json:"receipt,omitempty"`
+	Head      *account.Head           `json:"head,omitempty"`
+	Breaker   *MeshBreaker            `json:"breaker,omitempty"`
 }
 
 var errMeshPayload = errors.New("wsremote: invalid mesh payload")
@@ -93,7 +97,7 @@ func (p MeshPayload) Validate() error {
 		return errMeshPayload
 	}
 	groups := 0
-	for _, set := range []bool{p.Entries != nil, p.Upsert != nil || p.Remove != nil, p.Mail != nil, p.Receipt != nil, p.Head != nil, p.Breaker != nil} {
+	for _, set := range []bool{p.Entries != nil, p.Upsert != nil || p.Remove != nil, p.Mail != nil, p.Receipt != nil, p.Head != nil, p.Breaker != nil, p.Features != nil, p.Manifest != nil, p.RoomEvent != nil, p.Control != nil} {
 		if set {
 			groups++
 		}
@@ -102,6 +106,22 @@ func (p MeshPayload) Validate() error {
 		return errMeshPayload
 	}
 	switch p.Kind {
+	case "host_capabilities":
+		if p.Features == nil || !validRoomFeatures(p.Features) {
+			return errMeshPayload
+		}
+	case "room_manifest":
+		if p.Manifest == nil || p.Manifest.Validate() != nil {
+			return errMeshPayload
+		}
+	case "room_event":
+		if p.RoomEvent == nil || p.RoomEvent.Validate() != nil {
+			return errMeshPayload
+		}
+	case "room_control":
+		if p.Control == nil || p.Control.Validate() != nil {
+			return errMeshPayload
+		}
 	case "directory_snapshot":
 		if p.Entries == nil || !validMeshEntries(p.Entries) {
 			return errMeshPayload
@@ -167,6 +187,14 @@ func EncodeMeshPayload(p MeshPayload) ([]byte, error) {
 	}
 	m := map[string]any{"v": p.V, "kind": p.Kind, "sent_at": p.SentAt}
 	switch p.Kind {
+	case "host_capabilities":
+		m["features"] = p.Features
+	case "room_manifest":
+		m["manifest"] = p.Manifest
+	case "room_event":
+		m["room_event"] = p.RoomEvent
+	case "room_control":
+		m["control"] = p.Control
 	case "directory_snapshot":
 		m["entries"] = p.Entries
 	case "directory_delta":
@@ -266,6 +294,25 @@ func DecodeMeshPayload(wire []byte) (MeshPayload, MeshDecodeDisposition, error) 
 	var nested string
 	var members []string
 	switch header.Kind {
+	case "host_capabilities":
+		names = append(names, "features")
+	case "room_manifest":
+		names = append(names, "manifest")
+		if !roomManifestMembers(raw["manifest"]) {
+			return bad()
+		}
+	case "room_event":
+		nested = "room_event"
+		members = []string{"origin_event_id", "conv_id", "from_session", "from_label", "text", "hop", "reset_event_id", "manifest"}
+		if !roomNestedManifest(raw[nested]) {
+			return bad()
+		}
+	case "room_control":
+		nested = "control"
+		members = []string{"conv_id", "action", "control_id", "manifest"}
+		if !roomNestedManifest(raw[nested]) {
+			return bad()
+		}
 	case "directory_snapshot":
 		names = append(names, "entries")
 	case "directory_delta":
