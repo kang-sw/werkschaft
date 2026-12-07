@@ -288,7 +288,7 @@ func renderEntries(a *dashboardAssets, cache *entryCache, replyID string, cv *Co
 			}
 			e.UserBlocks = blocks
 		}
-		html, err := cache.render(replyID, e, func() (template.HTML, error) {
+		html, err := cache.renderFor(a.generation, replyID, e, func() (template.HTML, error) {
 			if e.Kind == wslive.RingReply && cv.markdown != nil {
 				segments := wswhiteboard.SplitReplySegments(e.Text)
 				e.ReplySegments = make([]template.HTML, 0, len(segments))

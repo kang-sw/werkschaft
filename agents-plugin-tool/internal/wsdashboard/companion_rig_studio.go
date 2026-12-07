@@ -116,7 +116,10 @@ func companionRigStudioCSP(nonce string) string {
 }
 
 func renderCompanionRigStudioPage(boot companionRigStudioBoot) (string, string, error) {
-	snap := wsdevassets.Current()
+	return renderCompanionRigStudioPageFor(wsdevassets.Current(), boot)
+}
+
+func renderCompanionRigStudioPageFor(snap *wsdevassets.Snapshot, boot companionRigStudioBoot) (string, string, error) {
 	lang, theme := boot.Lang, boot.Theme
 	if !wsi18n.Supported(lang) {
 		lang = wsi18n.Default
@@ -257,12 +260,16 @@ func (d *Daemon) handleCompanionRigStudio(w http.ResponseWriter, r *http.Request
 	if pack := snapshot.byID[activePackID]; pack == nil || pack.info.Schema != companionPackVRMSchema {
 		activePackID = ""
 	}
-	html, nonce, err := renderCompanionRigStudioPage(companionRigStudioBoot{
+	snap := wsdevassets.Current()
+	html, nonce, err := renderCompanionRigStudioPageFor(snap, companionRigStudioBoot{
 		Agents: d.agents != nil,
 		Lang:   lang, Theme: theme, PackID: packID, Version: d.endpoint.Version,
 		InitialTab: initialTab, ActivePackID: activePackID,
 	})
 	if err != nil {
+		if writeLiveAssetError(w, r, snap, err, true) {
+			return
+		}
 		fmt.Fprintf(d.log, "dashboard: render companion rig studio: %v\n", err)
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
