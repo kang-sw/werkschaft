@@ -513,19 +513,6 @@
     "261206-feat-werkschaft-mcp-proxy-ws-do-and-playbook-grants": {
       "registered_at": "2026-12-06T03:37:15Z"
     },
-    "261207-bug-agent-card-spinner-dot-alignment": {
-      "registered_at": "2026-12-07T02:52:55Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T03:54:00Z"
-      }
-    },
-    "261207-bug-companion-state-machine-single-authority-and-transitions": {
-      "registered_at": "2026-12-07T01:08:03Z"
-    },
     "261207-bug-tracker-drawer-outside-click-closes-on-harness-popover": {
       "registered_at": "2026-12-07T03:06:31Z"
     },
@@ -541,9 +528,6 @@
           "branch": "impl/develop/nag-utter-snide"
         }
       }
-    },
-    "261207-feat-rail-os-folder-drag-drop-workspace-admission": {
-      "registered_at": "2026-12-07T01:54:37Z"
     },
     "261207-feat-settings-tier-router-bundle-editor-ux": {
       "registered_at": "2026-12-07T02:53:57Z"
@@ -574,7 +558,14 @@
       "registered_at": "2026-12-07T01:31:36Z"
     },
     "261207-refactor-pinned-gallery-cursor-and-session-switch-state": {
-      "registered_at": "2026-12-07T02:41:12Z"
+      "registered_at": "2026-12-07T02:41:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-07T03:57:20Z"
+      }
     },
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
