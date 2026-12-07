@@ -513,16 +513,6 @@
     "261206-feat-werkschaft-mcp-proxy-ws-do-and-playbook-grants": {
       "registered_at": "2026-12-06T03:37:15Z"
     },
-    "261207-bug-tracker-drawer-outside-click-closes-on-harness-popover": {
-      "registered_at": "2026-12-07T03:06:31Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T04:34:48Z"
-      }
-    },
     "261207-bug-whiteboard-history-gap-load-more-unresponsive": {
       "registered_at": "2026-12-07T01:42:30Z",
       "lease": {
@@ -537,7 +527,14 @@
       }
     },
     "261207-feat-companion-laptop-bubble-top-left-and-scale": {
-      "registered_at": "2026-12-07T04:34:11Z"
+      "registered_at": "2026-12-07T04:34:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-07T05:20:17Z"
+      }
     },
     "261207-feat-settings-tier-router-bundle-editor-ux": {
       "registered_at": "2026-12-07T02:53:57Z",
