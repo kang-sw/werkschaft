@@ -68,7 +68,13 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
         window.WsCommandModal.close();
         window.WsShellHost.navigate(`/s/${rid}`);
       }, rid);
-      await page.waitForFunction(rid => window.WsShellHost.activeLead()?.rid === rid && !!window.WsShellHost.activeLead()?.win?.WsBoardPaletteBridge, rid);
+      await page.waitForFunction(rid => {
+        const lead = window.WsShellHost.activeLead();
+        // Shell metadata changes before a reused iframe finishes swapping.
+        // The document RID changes with the board in one synchronous step.
+        return lead?.rid === rid && lead.win?.document.documentElement.dataset.rid === rid
+          && lead.win.document.readyState === 'complete' && !!lead.win.WsBoardPaletteBridge;
+      }, rid);
       await open();
       await page.waitForFunction(rid => window.WsCommandModal.activeLeadRid() === rid, rid);
     }

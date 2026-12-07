@@ -23,9 +23,17 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
     await reference.goto(`http://127.0.0.1:${server.address().port}/`);
     await reference.locator('#cq').waitFor();
     for (const theme of ['light', 'dark']) {
+      await reference.reload();
       await page.setViewportSize({ width: 1280, height: 820 });
+      await page.context().addCookies([{ name: 'ws_dashboard_theme', value: theme, url: cfg.base }]);
+      await page.goto(`${cfg.base}/s/${cfg.leadA}`);
+      await page.waitForFunction(() => !!window.WsCommandModal && !!window.WsShellHost?.activeLead()?.win?.WsBoardPaletteBridge);
       await open();
-      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      await page.locator('#command-modal-focus-trigger').evaluateAll(nodes => nodes.forEach(node => node.remove()));
+      const transcript = await miniFrame();
+      await transcript.locator('#convo').hover();
+      await page.mouse.wheel(0, -10000);
+      await transcript.locator('#convo').evaluate(node => { node.scrollTop = 0; node.dispatchEvent(new Event('scroll')); });
       await reference.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
       await input.fill('Alpha');
       await page.locator('.cq-qstrip .cq-qitem').first().waitFor();
@@ -48,6 +56,10 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await save(reference, `ref-${theme}-harness-picker.png`);
       await input.press('Escape');
       await reference.locator('#cc-in').press('Escape');
+      await page.locator('.cq-digest-trigger').click();
+      await page.locator('.cq-digest-input').fill('Visual acceptance digest');
+      await page.locator('.cq-digest-acts .cq-btn-primary').click();
+      await page.locator('.cq-confirm-card').waitFor();
       // Drive the approved UI through its adapter: a completed view/digest turn,
       // confirmed 1-click delivery, then a controlled streaming turn. The
       // stream barrier makes the running state reproducible without a timer.
@@ -72,15 +84,37 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await reference.locator('#cc-send.is-stop').waitFor();
       await reference.waitForFunction(() => typeof window.__visualRelease === 'function');
       await input.fill('Streaming read-only context lookup');
-      await input.press('Enter');
-      await control('stream', { rid: cfg.miniA, text: 'Streaming read-only context lookup' });
+      await Promise.all([
+        page.waitForResponse(response => response.url().endsWith(`/s/${cfg.leadA}/mini-chat/send`) && response.status() === 200),
+        input.press('Enter'),
+      ]);
+      await control('visual-stream', { rid: cfg.miniA, text: 'Streaming read-only context lookup' });
       await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
       const frame = await miniFrame();
       await frame.locator('.d-turn:not([hidden])').first().waitFor();
-      await frame.locator('.doc-frame').first().waitFor();
+      const viewSelector = '#r-entries .doc-frame[data-srcdoc*="Read-only workspace context verified."]';
+      // History frames mount only near the transcript viewport. Locate this
+      // turn's document before scrolling so an older mounted view cannot win.
+      await frame.locator(viewSelector).last().scrollIntoViewIfNeeded();
+      await frame.locator('#r-entries iframe.doc-frame[data-srcdoc*="Read-only workspace context verified."]').last().waitFor();
+      await frame.frameLocator(viewSelector).last().getByText('Read-only workspace context verified.', { exact: false }).waitFor();
+      await frame.waitForFunction(selector => {
+        const views = document.querySelectorAll(selector);
+        return views.length > 0 && views[views.length - 1].getBoundingClientRect().height >= 60;
+      }, viewSelector);
+      await frame.locator('#r-convlive').filter({ hasText: 'Streaming read-only context lookup' }).waitFor();
+      await frame.locator('#convo').evaluate(node => {
+        const views = node.querySelectorAll('#r-entries iframe.doc-frame');
+        const view = views[views.length - 1];
+        node.scrollTop += view.getBoundingClientRect().top - node.getBoundingClientRect().top - 90;
+        node.dispatchEvent(new Event('scroll'));
+      });
       await save(page, `impl-${theme}-running-stream-digest.png`);
       await save(reference, `ref-${theme}-running-stream-digest.png`);
-      await control('settle', { rid: cfg.miniA, text: 'Visual acceptance settled' });
+      // Cancel the captured running state. Stop retains the interrupted durable
+      // input, so resuming it may also admit the newly queued visual prompt.
+      await page.locator('.cq .cc-stop').click();
+      await page.waitForFunction(() => document.querySelector('.cq .ccomp')?.dataset.running !== 'true');
       await reference.evaluate(() => { window.__visualRelease(); delete window.__visualRelease; });
       await reference.locator('#cc-send:not(.is-stop)').waitFor();
     }

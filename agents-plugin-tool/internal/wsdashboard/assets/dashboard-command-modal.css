@@ -109,7 +109,7 @@
 .cq-top {
   position: relative;
   z-index: 4;
-  padding: 8px 8px 4px;
+  padding: 2px 0 0;
   overflow: visible;
   background: var(--wb-card);
 }
@@ -306,21 +306,27 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-start;
-  gap: 6px;
+  gap: 3px;
   padding: 2px 12px 6px;
+}
+.cq-pchip-lbl {
+  max-width: 58px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cq-pchip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
   height: 22px;
-  padding: 0 9px;
+  padding: 0 5px;
   border: 0;
   border-radius: 999px;
   background: var(--wb-muted);
   color: var(--wb-fg);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 10.5px;
   cursor: pointer;
 }
 .cq-pchip:hover { background: var(--wb-hover); }

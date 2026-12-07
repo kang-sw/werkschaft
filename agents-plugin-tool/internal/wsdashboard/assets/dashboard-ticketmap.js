@@ -1023,27 +1023,24 @@
       }
       dockSync();
     }
-    // dismiss closes the page's transient popovers, modals, and the
-    // drawer, so their load-time Escape listeners stay inert under the map.
+    // dismiss closes the page's transient popovers and modals, so their
+    // load-time Escape listeners stay inert under the map.
     function dismiss() {
       if (lmenu) closeLinkMenu(false);
       if (rp && rp.P) railPopClose(false);
       [rgit, rdel, rsleep].forEach(function (m) { if (m && m.el && m.el.open) m.close(); });
       if (gw && gw.back && !gw.back.hidden) gwClose();
-      if (drawer && drOpen) drSetOpen(false);
       if (window.WsCards && window.WsCards.dismissFiles) window.WsCards.dismissFiles();
     }
     function visible(e) { return !!e && e.isConnected && e.getClientRects().length > 0; }
     // open (Ctrl+B, ticketMap.open) shows the docked map and focuses the
     // pane: the gallery switches to its page (the narrow view's overlay
     // included). Where no gallery can show it, the overlay opens instead.
-    // The open drawer lies over the gallery column: it closes first. The
-    // narrow view's gallery off the window (data-away: the board column
+    // The narrow view's gallery off the window (data-away: the board column
     // is hidden) cannot show the pane either.
     function open() {
       if (isOpen()) return;
       var C = window.WsCards, g;
-      if (drawer && drOpen) drSetOpen(false);
       if (dockHost() && C && C.showSys) C.showSys("ticketmap");
       g = C && C.gallery && C.gallery();
       if (!dockShown() || (g && g.hasAttribute("data-away"))) { expand(); return; }

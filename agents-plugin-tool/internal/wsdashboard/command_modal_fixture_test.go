@@ -107,7 +107,7 @@ func newCommandModalFixture(t *testing.T) *commandModalFixture {
 		switch r.URL.Path {
 		case "/restart":
 			f.restart(t)
-		case "/stream", "/settle", "/stop":
+		case "/stream", "/visual-stream", "/settle", "/stop":
 			f.control(t, strings.TrimPrefix(r.URL.Path, "/"), q.Get("rid"), q.Get("text"))
 		case "/digest-error":
 			f.digestError.Store(q.Get("on") == "1")
@@ -252,6 +252,8 @@ func (f *commandModalFixture) drain(t *testing.T) {
 	f.backend.mu.Unlock()
 	for rid, p := range processes {
 		select {
+		case <-p.stop:
+			continue
 		case <-p.done:
 			continue
 		default:
@@ -307,7 +309,17 @@ func (f *commandModalFixture) process(t *testing.T, rid string) *commandModalPro
 		f.backend.mu.Lock()
 		p = f.backend.processes[rid]
 		f.backend.mu.Unlock()
-		return p != nil && p.sends.Load() > 0, fmt.Sprintf("process=%v", p != nil)
+		if p == nil {
+			return false, "process not started"
+		}
+		select {
+		case <-p.stop:
+			return false, "previous process stopped; awaiting replacement"
+		case <-p.done:
+			return false, "previous process closed; awaiting replacement"
+		default:
+			return p.sends.Load() > 0, "live process awaiting turn admission"
+		}
 	})
 	return p
 }
@@ -373,6 +385,12 @@ func (f *commandModalFixture) control(t *testing.T, op, rid, text string) {
 		}
 	}
 	switch op {
+	case "visual-stream":
+		f.emit(t, rid, wsagent.Event{Live: &wslive.Event{Kind: wslive.KindAgent, Batches: []json.RawMessage{
+			json.RawMessage(`{"seq":1,"toolNames":["ws.fs.read"],"callCount":1,"startedAt":100,"endedAt":200}`),
+		}}})
+		f.emit(t, rid, wsagent.Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "<ws:view><v:card title=\"Mini lookup\">Read-only workspace context verified.</v:card></ws:view>", Final: true}})
+		f.emit(t, rid, wsagent.Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: text}})
 	case "stream":
 		f.emit(t, rid, wsagent.Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: text}})
 	case "settle":

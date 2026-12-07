@@ -326,7 +326,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     const hasLead = Boolean(activeLeadRid);
     const parsed = parseCommandInput(inputValue());
     composer.setSendDisabled(parsed.mode === "hybrid" && (!hasLead || Boolean(miniState?.unsupported)));
-    const sel = miniState?.explicit?.harness ? miniState.explicit : miniState?.resolved;
+    const sel = miniState?.resolved;
     composer.setSelection({
       harness: sel?.harness || "",
       model: sel?.model || (!miniState?.explicit?.harness && sel?.harness ? tr("js.cq.harness.auto_badge") : ""),
