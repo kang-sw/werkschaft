@@ -298,29 +298,16 @@
     },
       drawerHeight: drMax, drawerBoundary: $("composer"), searchRows: paletteRows, searchPick: palettePick })));
     window.WsExtChatHost = { openRegister: tkApi.openRegister, closeStore: tkApi.closeStore, height: drMax };
-    if (load(DR_SEARCH) === "1" || tkWantSearch) tkApi.openSearch();
-    tkWantSearch = false;
+    if (load(DR_SEARCH) === "1") tkApi.openSearch();
   }
-  // tkSearch opens the palette, or, before the first store list mounts it,
-  // opens it at mount: the shortcut is never dropped while the page loads.
-  var tkWantSearch = false;
   function tkSearch() {
-    if (typeof compact !== "undefined" && compact) return;
-    if (tkApi) tkApi.openSearch();
-    else tkWantSearch = true;
+    shCommandRoute({ key: "cmd-k", mode: "open" });
   }
   function trackerStart() {
     window.wsCapsuleTopics = capsuleTopics;
     if (!window.WsTracker || !window.fetch) return;
     // A frame the shell opens later revalidates this frame's answers (tkLent).
     window.wsTrackerAnswer = function (id) { return tkAnswers[id] || null; };
-    // Until mount installs the palette's own key listener, the shortcut
-    // still counts (the same target rule), as a pending open.
-    doc.addEventListener("keydown", function (e) {
-      if (tkApi || e.defaultPrevented || !window.WsTracker.searchKey || !window.WsTracker.searchKey(e)) return;
-      e.preventDefault();
-      tkSearch();
-    }, true);
     tkReload();
   }
   // trackerNudge handles the stream's tracker event: a revision other than

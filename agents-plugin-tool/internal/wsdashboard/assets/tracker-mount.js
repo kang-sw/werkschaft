@@ -488,9 +488,11 @@
       itemMenu(m.getAttribute('data-mitem') || m.getAttribute('data-item'), m, { x: e.clientX, y: e.clientY });
     });
     document.addEventListener('mouseout', function (e) { if (!e.relatedTarget && tipFor) hideTip(); });
-    document.addEventListener('keydown', function (e) {
-      if (!e.defaultPrevented && qShortcut(e)) { e.preventDefault(); e.stopImmediatePropagation(); qOpen(); }
-    }, true);
+    window.WsCommandModalOwner?.registerHandler({
+      open: qOpen, toggle: function () { if (qs.open) qClose(); else qOpen(); },
+      close: qClose, isOpen: function () { return qs.open; }
+    });
+    if (!O.searchHost && !window.WsCommandShortcut?.isBound(document)) window.WsCommandShortcut?.bind(document);
     // Esc from the input is its keydown's (qKey); a close request from elsewhere in the
     // dialog clears then closes the same way, and one the browser forced closes it
     // the list keeps the focus in the input: a click picks or switches without taking it

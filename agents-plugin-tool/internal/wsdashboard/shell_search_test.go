@@ -49,7 +49,7 @@ func TestShellSearchButtonClick(t *testing.T) {
 var bad = [], handler, sent = [], focused = 0;
 var shown = { el: { focus: function () { focused++; } } }, shOn = shown, shSettingsEntry = null;
 var shTop = { addEventListener: function (kind, fn) { handler = fn; } };
-function shSend(ent, kind) { sent.push([ent === shown, kind]); }
+var window = {WsCommandModalOwner:{trigger:function(source,mode){sent.push([source,mode]);}}};
 `+search+click+`
 function fire(selector) {
   var prevented = false;
@@ -57,11 +57,11 @@ function fire(selector) {
     preventDefault: function () { prevented = true; } });
   return prevented;
 }
-if (!fire("#tkqs") || focused !== 1 || JSON.stringify(sent) !== '[[true,"search"]]') bad.push("search icon click did not reach the shown frame");
+if (!fire("#tkqs") || JSON.stringify(sent) !== '[["search-button","open"]]') bad.push("search icon click did not reach the shown frame");
 if (fire(".unrelated") || sent.length !== 1) bad.push("unrelated header click opened search");
 shOn = null;
 fire("#tkqs");
-if (sent.length !== 1) bad.push("search sent without a shown frame");
+if (sent.length !== 2) bad.push("search button must delegate readiness to owner");
 process.stdout.write(bad.join("\n"));
 `)
 }
@@ -73,7 +73,7 @@ func TestSessionOmitsDuplicateSearchButtonAndIndexKeepsIt(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	paletteSearch := dashboardJSBlock(t, "\n  function paletteSearch(o) {", "\n  // tkSearch opens")
+	paletteSearch := dashboardJSBlock(t, "\n  function paletteSearch(o) {", "\n  function tkSearch()")
 	runTrackerNode(t, "tkMount qsSlot routing", `
 var bad = [];
 function testMount(hasDrawer) {
@@ -81,7 +81,7 @@ function testMount(hasDrawer) {
   var header = { classList: { add: function (c) { headerCls.push(c); } } };
   var slot = { id: 'qsslot' }, wrap = { querySelector: function () { return { id: 'dbody' }; } };
   var sbody = hasDrawer ? { id: 'sbody' } : null;
-  var rid = '', tkSupport = false, tkAdapter = {}, tkApi = null, tkWantSearch = false, DR_SEARCH = 'dr.search';
+  var rid = '', tkSupport = false, tkAdapter = {}, tkApi = null, DR_SEARCH = 'dr.search';
   var root = { hasAttribute: function () { return false; } };
   var doc = { querySelector: function (s) { return s === '.dwrap > .top' ? header : s === '.dwrap' ? wrap : null; } };
   function $(id) { return id === 'qsslot' ? slot : null; }

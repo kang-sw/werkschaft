@@ -62,12 +62,20 @@ const shellEscapeSource = functionSource('dashboard-shell-bridge.js', 'shEscape'
 test('Escape closes visible drawer regardless of focus, then rail; modal takes precedence', () => {
   const actions = [];
   let modal = null;
-  const context = { doc: { querySelector: () => modal }, rcDrawer: { hidden: false },
+  const context = { window: {}, doc: { querySelector: () => modal }, rcDrawer: { hidden: false },
     rcSetOpen(open) { actions.push('drawer'); context.rcDrawer.hidden = !open; },
     railShown: () => true, railOpen: () => actions.push('rail'),
     KeyboardEvent: function(type, options) { return { type, ...options }; } };
   vm.createContext(context); vm.runInContext(functionSource('dashboard-remote-chat.js', 'rcVisibleModal') + visibleOverlaySource + escapeSource + shellEscapeSource, context);
   modal = { requestClose() { actions.push('modal'); modal = null; } };
+  let overlayOpen = true;
+  context.window.WsOverlayBroker = { closeTop() {
+    if (!overlayOpen) return false;
+    overlayOpen = false; actions.push('overlay'); return true;
+  } };
+  vm.runInContext('shEscape()', context);
+  assert.deepEqual(actions, ['overlay']); assert.ok(modal); assert.equal(context.rcDrawer.hidden, false);
+  actions.length = 0;
   vm.runInContext('shEscape()', context);
   assert.deepEqual(actions, ['modal']); assert.equal(context.rcDrawer.hidden, false);
   vm.runInContext('shEscape(); shEscape()', context);

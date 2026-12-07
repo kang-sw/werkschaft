@@ -732,17 +732,14 @@
       var da = navigator.userActivation;
       if ((!da || da.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
         doc.dispatchEvent(new KeyboardEvent("keydown", { key: "F12", ctrlKey: true, bubbles: true, cancelable: true }));
-    } else if (m.wbDoc === "ctrl-space") {
-      if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length) shCtrlSpace();
+    } else if (m.wbDoc === "command-modal" || m.wbDoc === "search" || m.wbDoc === "ctrl-space") {
+      var sa = navigator.userActivation;
+      if ((!sa || sa.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
+        shCommandMessage({ key: m.wbDoc === "command-modal" ? "command-modal" : m.wbDoc, mode: m.mode, shortcut: m.shortcut });
     } else if (m.wbDoc === "companion") {
       if (!shHidden && !f.wbNext && !f.hidden && f.getClientRects().length) companionShortcut();
     } else if (m.wbDoc === "rail") {
       railKey();
-    } else if (m.wbDoc === "search") {
-      // The palette shortcut pressed in the frame; a body's script posting
-      // it alone, with no user key press, opens nothing.
-      var sa = navigator.userActivation;
-      if (!sa || sa.isActive) tkSearch();
     } else if (m.wbDoc === "overview" || m.wbDoc === "git" || m.wbDoc === "ticketmap" || m.wbDoc === "files") {
       var oa = navigator.userActivation;
       if (!shHidden && (!oa || oa.isActive)) runGlobalShortcut(m.wbDoc);

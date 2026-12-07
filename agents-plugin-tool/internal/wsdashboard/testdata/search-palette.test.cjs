@@ -41,6 +41,7 @@ const ctx = vm.createContext({ console, Date, AbortController, document: { activ
   toast: msg => events.push(['toast', msg]), openDialog: (...args) => events.push(['dialog', ...args]),
   AD: { view: n => ctx.vss[n] || null } });
 vm.runInContext(block(tracker, '  // One palette:', '  // The immediate custom tooltip:'), ctx);
+require('./command-shortcut-fixture.cjs').install(ctx);
 const qs = ctx.qs, S = () => qs.S;
 function type(v) { node('tkqin').value = v; ctx.qRun(); }
 function press(key, extra = {}) { const e = { key, code: '', preventDefault() { e.prevented = true; }, stopPropagation() {}, ...extra }; ctx.qKey(e); return e; }
@@ -103,7 +104,7 @@ for (const selector of ['input', 'textarea', 'select', '[contenteditable]']) {
   assert.equal(ctx.qShortcut(key('/', { target: { closest: s => s.includes(selector.split('[')[0]) ? {} : null } })), false);
 }
 assert.equal(ctx.qShortcut(key('k', { ctrlKey: true })), true);
-assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space' })), false);
+assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space' })), true);
 assert.equal(ctx.qShortcut(key('k', { ctrlKey: true, isComposing: true })), false);
 function inside(selector) { return { closest: s => s.split(',').map(x => x.trim().split(':')[0]).includes(selector) ? {} : null }; }
 assert.equal(ctx.qShortcut(key('k', { ctrlKey: true, target: inside('.xterm') })), false, 'Ctrl+K from a terminal');
@@ -111,12 +112,12 @@ assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space', target: insi
 assert.equal(ctx.qShortcut(key('k', { metaKey: true, target: inside('.xterm') })), false, 'Cmd+K from a terminal');
 for (const target of [inside('textarea'), inside('[contenteditable]'), inside('input')]) {
   assert.equal(ctx.qShortcut(key('k', { ctrlKey: true, target })), true, 'Ctrl+K from an editor');
-  assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space', target })), false, 'Ctrl+Space from an editor');
+  assert.equal(ctx.qShortcut(key(' ', { ctrlKey: true, code: 'Space', target })), true, 'Ctrl+Space from an editor');
   assert.equal(ctx.qShortcut(key('k', { metaKey: true, target })), true, 'Cmd+K from an editor');
 }
 assert.equal(ctx.qShortcut(key('k', { metaKey: true })), true, 'Cmd+K');
 assert.equal(ctx.qShortcut(key(' ', { metaKey: true, code: 'Space' })), false, 'Cmd+Space stays the system\'s');
-assert.equal(ctx.qShortcut(key('k', { metaKey: true, ctrlKey: true })), false, 'Ctrl+Cmd+K');
+assert.equal(ctx.qShortcut(key('k', { metaKey: true, ctrlKey: true })), true, 'Ctrl+Cmd+K');
 assert.equal(ctx.qShortcut(key('k', { metaKey: true, shiftKey: true })), false, 'Cmd+Shift+K');
 assert.equal(ctx.qShortcut(key('/', { metaKey: true })), false, 'Cmd+/');
 assert.equal(ctx.qShortcut(key('k', { ctrlKey: true, target: inside('body') })), true, 'Ctrl+K from the page body');
@@ -696,19 +697,14 @@ async function hostCases() {
   assert.deepEqual(sheetCalls, [[true, 'search'], [false, undefined]], 'sheet hooks are idempotent');
   storage['ws.dashboard.drawer.search.state'] = 'invalid JSON';
   assert.equal(searchCtx.paletteSearch({}).searchState.load(), null);
-  assert(dashboard.includes('if (load(DR_SEARCH) === "1" || tkWantSearch) tkApi.openSearch();'), 'reload restores the open search sheet');
-
-  // The shortcut before the first store list mounts the palette is a pending
-  // open that mount honours, never a dropped key.
-  const pendCtx = vm.createContext({ tkApi: null });
-  vm.runInContext(block(dashboard, '  var tkWantSearch = false;', '\n  function trackerStart('), pendCtx);
-  pendCtx.tkSearch();
-  assert.equal(pendCtx.tkWantSearch, true, 'a shortcut before mount is kept');
+  assert(dashboard.includes('if (load(DR_SEARCH) === "1") tkApi.openSearch();'), 'reload restores the open search sheet');
+  assert(!dashboard.includes('tkWantSearch'), 'only the command owner retains pending open');
+  const pendCtx = vm.createContext({window:{}});
+  const owner = require('./command-shortcut-fixture.cjs').install(pendCtx);
+  owner.trigger('early', 'toggle'); owner.trigger('early', 'toggle'); owner.trigger('slash', 'open');
   let opened = 0;
-  pendCtx.tkApi = { openSearch: () => { opened++; } };
-  pendCtx.tkSearch();
-  assert.equal(opened, 1, 'after mount the shortcut opens at once');
-  assert(/function trackerStart\(\) \{[\s\S]*?doc\.addEventListener\("keydown", function \(e\) \{\n      if \(tkApi \|\| e\.defaultPrevented \|\| !window\.WsTracker\.searchKey[\s\S]*?tkSearch\(\);[\s\S]*?\}, true\);\n    tkReload\(\);/.test(dashboard), 'the page counts the shortcut before mount with the palette\'s own target rule');
+  owner.registerHandler({open:()=>{opened++;}, toggle:()=>assert.fail('pending must open once'), close(){}, isOpen:()=>false});
+  assert.equal(opened, 1, 'one pending open flushes on registration');
 
   // The store search adapter asks for excerpts and passes the abort signal and the status.
   const adapter = block(dashboard, '    search: function (id, q, done, o) {', "    // The store's wiki branches");

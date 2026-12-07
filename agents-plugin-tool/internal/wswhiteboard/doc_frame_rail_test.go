@@ -38,7 +38,7 @@ func TestDocFrameHandsSearchKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`(?s)\n(  d\.addEventListener\("keydown", function \(e\) \{\n    if \(!\(e\.ctrlKey \|\| e\.metaKey\).*?\n  \}\);\n)`).FindStringSubmatch(string(raw))
+	m := regexp.MustCompile(`(?s)\n(  window\.WsCommandShortcut\?\.bind\(d, \{.*?\n  \}\);\n)`).FindStringSubmatch(string(raw))
 	if m == nil {
 		t.Fatal("doc-frame.js holds no search key listener")
 	}
@@ -46,17 +46,26 @@ func TestDocFrameHandsSearchKey(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed; search key cases not executed")
 	}
-	script := `var posted = 0, handler, bad = [];
-var d = { addEventListener: function (t, fn) { if (t === "keydown") handler = fn; } };
-function post(m) { if (m.wbDoc === "search") posted++; }
+	matcher, err := commandScript()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matcher == "" {
+		t.Skip("frontend build required")
+	}
+	script := `var window = {}, root = {hasAttribute:()=>false};
+` + matcher + `
+var posted = 0, handler, bad = [];
+var d = { documentElement: root, addEventListener: function (t, fn) { if (t === "keydown") handler = fn; } };
+function post(m) { if (m.wbDoc === "command-modal") posted++; }
 ` + m[1] + `
-function fire(e) { posted = 0; e.preventDefault = function () {}; e.target = { closest: function () { return null; } }; handler(e); return posted; }
+function fire(e) { posted = 0; e.preventDefault = function () {}; e.stopImmediatePropagation = function () {}; e.target = { closest: function () { return null; } }; handler(e); return posted; }
 function check(what, got, want) { if (got !== want) bad.push(what + ": got " + got + ", want " + want); }
 check("Ctrl+K", fire({ ctrlKey: true, key: "k" }), 1);
-check("Ctrl+Space does not search", fire({ ctrlKey: true, key: " ", code: "Space" }), 0);
+check("Ctrl+Space toggles unified popup", fire({ ctrlKey: true, key: " ", code: "Space" }), 1);
 check("Cmd+K", fire({ metaKey: true, key: "k" }), 1);
 check("Cmd+Space stays the system's", fire({ metaKey: true, key: " ", code: "Space" }), 0);
-check("Ctrl+Cmd+K", fire({ ctrlKey: true, metaKey: true, key: "k" }), 0);
+check("Ctrl+Cmd+K", fire({ ctrlKey: true, metaKey: true, key: "k" }), 1);
 check("Ctrl+Shift+K", fire({ ctrlKey: true, shiftKey: true, key: "K" }), 0);
 check("Ctrl+Alt+K", fire({ ctrlKey: true, altKey: true, key: "k" }), 0);
 check("Ctrl+K while composing", fire({ ctrlKey: true, key: "k", isComposing: true }), 0);

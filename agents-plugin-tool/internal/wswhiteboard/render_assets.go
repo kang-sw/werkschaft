@@ -201,6 +201,10 @@ func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]by
 		data, err = readPageSource(read, name)
 		return string(data)
 	}
+	shortcutJS, shortcutErr := commandScript()
+	if shortcutErr != nil {
+		return nil, shortcutErr
+	}
 	svgView := get("svg-view.js")
 	viewerJS := get("viewer.js")
 	brokerJS, brokerErr := overlayScript()
@@ -240,7 +244,7 @@ func buildAssets(read func(name string) ([]byte, error), readViewJS func() ([]by
 		cardFind:           get("card-find.js"),
 		mermaidInit:        template.JS(get("mermaid-init.js")),
 		mathInit:           template.JS(get("math-init.js")),
-		docFrame:           svgView + "\n" + ago + "\n" + chg + "\n" + code + "\n" + panelDiff + "\n" + get("doc-frame.js"),
+		docFrame:           shortcutJS + "\n;\n" + svgView + "\n" + ago + "\n" + chg + "\n" + code + "\n" + panelDiff + "\n" + get("doc-frame.js"),
 		chg:                chg,
 		panelDiff:          panelDiff,
 		viewer:             "(function () {\n" + svgView + "\n" + viewerJS + "})();\n",

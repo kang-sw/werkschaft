@@ -806,9 +806,7 @@
     if (shBody) shBody.style.marginTop = "";
   }
   function shSearch() {
-    if (!shOn || shSettingsEntry) return;
-    try { shOn.el.focus(); } catch (x) { /* unloading */ }
-    shSend(shOn, "search");
+    window.WsCommandModalOwner?.trigger("search-button", "open");
   }
 
   var shScenery = shell && window.WsSceneryManager ? window.WsSceneryManager.bindShell({

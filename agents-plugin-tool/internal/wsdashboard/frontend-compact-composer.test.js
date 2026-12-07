@@ -490,7 +490,7 @@ test("compact frame: the tracker drawer never mounts and the jump pills cost no 
   assert.match(read("dashboard-tracker-palette.js"), /if \(\(typeof compact !== "undefined" && compact\) \|\| !window\.WsTracker/);
   const css = read("dashboard-compact.css");
   assert.match(read("dashboard-drawer.js"), /var drawer = compact \? null : \$\("drawer"\)/);
-  assert.match(read("dashboard-tracker-palette.js"), /function tkSearch\(\) \{\s*if \(typeof compact !== "undefined" && compact\) return;/);
+  assert.match(read("dashboard-tracker-palette.js"), /function tkSearch\(\) \{\s*shCommandRoute/);
   assert.match(css, /:root\[data-compact="1"\] \.tk,\s*:root\[data-compact="1"\] \.tk \.tk-handles\s*\{\s*display:\s*none !important/);
   assert.match(css, /\.conv-row:not\(\.mh\),[^{]*\{\s*grid-template-columns:\s*12px 14px minmax\(0, 1fr\) auto/, "trace rows use the four-cell template");
   assert.match(css, /\.msg\.user > \.d-acts\s*\{\s*right:\s*4px/);

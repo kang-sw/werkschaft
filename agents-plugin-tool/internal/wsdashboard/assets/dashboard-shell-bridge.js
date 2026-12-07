@@ -10,6 +10,7 @@
     return node && (!node.closest || !node.closest("[hidden]")) ? node : null;
   }
   function shEscape() {
+    if (window.WsOverlayBroker?.closeTop?.()) return;
     var modal = shVisibleOverlay('dialog[open], [aria-modal="true"]:not([hidden])');
     if (modal) {
       if (typeof modal.requestClose === "function") modal.requestClose();
@@ -123,18 +124,37 @@
     }
     messenger.keyboardToggle();
   }
-  function shCtrlSpace() {
-    if (!shell && shHidden) return;
-    if (!shell && typeof framed !== "undefined" && framed) { shPost("key", { key: "ctrl-space" }); return; }
-    doc.dispatchEvent(new CustomEvent("ws-ctrl-space", { cancelable: true }));
+  // One owner per top-level document; frames only transport approved matches.
+  function shCommandRoute(match) {
+    if (!match || (!shell && shHidden)) return;
+    if (!shell && framed) {
+      if (typeof hideComposer !== "undefined" && hideComposer) {
+        window.WsMiniFrameEmitter?.shortcut?.(match);
+      } else shPost("key", { key: "command-modal", mode: match.mode, shortcut: match.key, rid: typeof rid === "string" ? rid : "" });
+      return;
+    }
+    window.WsCommandModalOwner?.trigger(match.key, match.mode);
+  }
+  function shCommandMessage(m) {
+    var match = window.WsCommandShortcut?.commandMessage(m);
+    if (match) shCommandRoute(match);
+    return !!match;
+  }
+  function shCommandFallback() {
+    if (!shell) return;
+    window.WsCommandModalOwner?.registerFallback({
+      open: function () { if (!shOn || !shOn.ready) return false; shSend(shOn, "search", { mode: "open" }); },
+      toggle: function () { if (!shOn || !shOn.ready) return false; shSend(shOn, "search", { mode: "toggle" }); },
+      close: function () { if (shOn) shSend(shOn, "search", { mode: "close" }); },
+      isOpen: function () { try { return !!shOn?.el.contentWindow.WsCommandModalOwner?.isOpen(); } catch (_) { return false; } }
+    });
   }
   window.werkschaftDesktop?.onCompanionShortcut?.(companionShortcut);
-  doc.addEventListener("keydown", function (e) {
-    if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !(e.code === "Space" || e.key === " ")) return;
-    if (e.target?.closest?.(".xterm, .tm-host")) return;
-    e.preventDefault();
-    shCtrlSpace();
-  }, true);
+  window.WsCommandShortcut?.bind(doc, {
+    active: function () { return shell || (!shHidden && !shCompactHostClosed()); },
+    route: shCommandRoute
+  });
+  shCommandFallback();
   // Keyboard events do not cross the session iframe. The rail forwards to
   // the shown frame; both paths activate the same visible control or toggle.
   doc.addEventListener("keydown", function (e) {
@@ -206,11 +226,12 @@
       var m = window.WsShell.message(e.data);
       if (!m) return;
       if (shSettingsEntry && e.source === shSettingsEntry.el.contentWindow) {
+        if (shSettingsEntry.el.hidden || !shSettingsEntry.el.getClientRects().length) return;
         // The modal settings frame swallows its own input, so its presses and
         // keys still count as presence for the companion away detector.
         if (m.wsShell === "press" || m.wsShell === "activity" || m.wsShell === "key") doc.dispatchEvent(new CustomEvent("ws-shell-activity"));
         if (m.wsShell === "press") window.WsCompanionMessenger?.settingsFocus?.();
-        if (m.wsShell === "key" && m.key === "ctrl-space") shCtrlSpace();
+        if (m.wsShell === "key" && shCommandMessage(m)) {}
         else if (m.wsShell === "key" && m.key === "frontend-dump") frontendDumpTrigger();
         else if (m.wsShell === "key" && m.key === "companion") companionShortcut();
         else if (m.wsShell === "key" && m.key === "remote-chat") rcToggle();
@@ -244,6 +265,7 @@
       switch (m.wsShell) {
         case "ready":
           ent.ready = true;
+          if (on) shCommandFallback();
           ent.settingsSent = false;
           ent.shownSent = false;
           if (m.hideAck) ent.hideAck = true;
@@ -271,8 +293,8 @@
         case "title": ent.title = m.title; if (on) doc.title = m.title; break;
         case "nav": if (on) shOpen(m.href, true); break;
         case "key":
-          if (!on) break;
-          if (m.key === "ctrl-space") shCtrlSpace();
+          if (!on || ent.el.hidden || !ent.el.getClientRects().length || (m.key === "command-modal" && m.rid !== (ent.f.rid || ""))) break;
+          if (shCommandMessage(m)) {}
           else if (m.key === "frontend-dump") frontendDumpTrigger();
           else if (m.key === "companion") companionShortcut();
           else if (m.key === "remote-chat") rcToggle();
@@ -340,18 +362,6 @@
       shCloseSettings();
       shOpen(location.pathname + location.hash, false);
     });
-    // The shell's hotkeys besides the rail's: the search palette's keys
-    // (tracker.js qShortcut) open the shown frame's palette; Ctrl+K,
-    // and Cmd+K stay with a terminal by qShortcut's target rule.
-    doc.addEventListener("keydown", function (e) {
-      if (e.isComposing || e.keyCode === 229 || e.altKey || e.defaultPrevented) return;
-      var t = e.target, typing = !!(t && t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])"));
-      var term = !!(t && t.closest && t.closest(".xterm")), k = (e.key || "").toLowerCase() === "k";
-      if (e.ctrlKey || e.metaKey ? !term && !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : k) : e.key === "/" && !typing) {
-        e.preventDefault();
-        shSearch();
-      }
-    });
     if (shTop) shTop.addEventListener("click", function (e) {
       var t = e.target;
       if (!t || !t.closest) return;
@@ -367,7 +377,7 @@
   // A queued shown/focus message from open may arrive after the host's
   // synchronous close. The same-origin host owns the current open state.
   function shCompactHostClosed() {
-    return typeof compact !== "undefined" && compact && window.parent.WsCompanionMessenger?.isOpen?.() === false;
+    return !(typeof hideComposer !== "undefined" && hideComposer) && typeof compact !== "undefined" && compact && window.parent.WsCompanionMessenger?.isOpen?.() === false;
   }
   // Locale changes reload the shell and its frames (setLang), including these labels.
   if (compact) {
@@ -572,7 +582,7 @@
       };
       ["keydown", "wheel", "touchstart"].forEach(function (k) { doc.addEventListener(k, shActivity, { capture: true, passive: true }); });
     }
-    if (typeof compact !== "undefined" && compact) doc.addEventListener("keydown", shFrameEscape);
+    if (typeof compact !== "undefined" && compact && !(typeof hideComposer !== "undefined" && hideComposer)) doc.addEventListener("keydown", shFrameEscape);
     // Same-origin synchronous hide hook invoked by the shell before sending
     // shown:true to an incoming frame so outgoing WS closes first.
     function hideFrameNow() {
@@ -617,10 +627,11 @@
         if (typeof compact !== "undefined" && compact) return;
         companionRelayGate(m.active);
       } else if (m.wsShell === "companion-focus") {
-        if (!shHidden && !shCompactHostClosed() && typeof compact !== "undefined" && compact && typeof ctext !== "undefined") ctext?.focus?.();
+        if (!shHidden && !shCompactHostClosed() && typeof compact !== "undefined" && compact && !(typeof hideComposer !== "undefined" && hideComposer) && typeof ctext !== "undefined") ctext?.focus?.();
       } else if (m.wsShell === "search") {
         // Open, do not toggle a hidden header button via a synthetic click.
-        tkSearch();
+        if (m.mode === "close") window.WsCommandModalOwner?.close();
+        else window.WsCommandModalOwner?.trigger("legacy-search", m.mode === "toggle" ? "toggle" : "open");
       } else if (m.wsShell === "overview" || m.wsShell === "git" || m.wsShell === "ticketmap" || m.wsShell === "files") {
         if (!shHidden) runGlobalShortcut(m.wsShell);
       } else if (m.wsShell === "settings") {
@@ -688,6 +699,7 @@
     if (ent.loaded) ent.ready = true;
     shSend(ent, "sync");
     if (ent.loaded) {
+      shCommandFallback();
       ent.settingsSent = true;
       ent.shownSent = true;
       shSettings(ent);
