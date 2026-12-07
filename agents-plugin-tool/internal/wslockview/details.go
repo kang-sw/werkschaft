@@ -60,11 +60,13 @@ func (p *Projector) LockOutcome(domain string) string {
 	return ""
 }
 
-// Fencing reports a pending operator action for display only.
+// Fencing reports display state only: an operator fence is pending, or it
+// succeeded and the attempt is still projected. LockOutcome alone attributes.
 func (p *Projector) Fencing(domain string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.fenced[domain]
+	_, marked := p.fenced[domain]
+	return marked
 }
 
 // BeginFence publishes display state before OS/SSH work. EndFence commits

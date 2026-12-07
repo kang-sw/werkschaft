@@ -244,6 +244,10 @@ func TestLockFenceAttributionPrecedesWakeAndRollsBackFailure(t *testing.T) {
 	if w.Code != 204 || p.LockOutcome(id) != "fenced" {
 		t.Fatal(w.Code, p.LockOutcome(id))
 	}
+	// A succeeded fence stays on display until its attempt leaves the projection.
+	if !p.Fencing(id) {
+		t.Fatal("succeeded fence left the fencing display")
+	}
 	code := 137
 	d.RecordLockFinished(execjob.LockFinish{Domain: id, Lane: "heavy", ExecID: "exec_fenced", Owner: "lead", Outcome: p.LockOutcome(id), ExitCode: &code, FinishedAt: time.Now()})
 	if rows := h.Snapshot().Entries; len(rows) != 1 || rows[0].Outcome != "fenced" {
@@ -254,7 +258,7 @@ func TestLockFenceAttributionPrecedesWakeAndRollsBackFailure(t *testing.T) {
 	failed := uuid.NewString()
 	w = lockRequest(d, http.MethodPost, "/api/locks/fence", lockActionJSON(failed, ""), "127.0.0.1:12", "http://127.0.0.1")
 	assertLockCode(t, w, 409, "uac_elevation_required")
-	if p.LockOutcome(failed) != "" {
+	if p.LockOutcome(failed) != "" || p.Fencing(failed) {
 		t.Fatal("failed fence retained attribution")
 	}
 }
