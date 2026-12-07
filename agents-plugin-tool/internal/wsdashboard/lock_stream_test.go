@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,6 +212,58 @@ func TestLockStreamRebindsWhenOpenedBeforeSetLockService(t *testing.T) {
 		t.Fatalf("unexpected initial counts before Track: %+v", first)
 	}
 	p.Track(uuid.NewString(), execjob.LockMeta{ExecID: "exec_rebind", Lane: "heavy", Profile: "build"})
+	live := nextLocksEvent(t, events, first.Revision, false)
+	if live.Counts.Remote != 1 {
+		t.Fatalf("expected remote count 1 after Track, got %+v", live)
+	}
+}
+
+type delayedProjectorLockService struct {
+	p          atomic.Pointer[wslockview.Projector]
+	sawNilOnce sync.Once
+	sawNil     chan struct{}
+}
+
+func (s *delayedProjectorLockService) LockProjection() *wslockview.Projector {
+	p := s.p.Load()
+	if p == nil && s.sawNil != nil {
+		s.sawNilOnce.Do(func() { close(s.sawNil) })
+	}
+	return p
+}
+func (s *delayedProjectorLockService) RemoteFence(context.Context, string, string, string) error {
+	return nil
+}
+func (s *delayedProjectorLockService) RemoteSnapshot(context.Context, string, string) (json.RawMessage, error) {
+	return nil, nil
+}
+
+// A rail SSE opened after SetLockService while LockProjection is still nil
+// wakes when the projector is published, delivering initial and subsequent
+// lock events without reloading the stream.
+func TestLockStreamWakesWhenNilProjectorPublishes(t *testing.T) {
+	p, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	f := startPageFixture(t)
+	svc := &delayedProjectorLockService{sawNil: make(chan struct{})}
+	f.d.SetLockService(svc)
+	events := openSSE(t, f.base+"/rail/events")
+	wstestutil.WaitSignal(t, "rail stream observed installed service nil projector", svc.sawNil)
+	wstestutil.Wait(t, "rail stream armed lockService watcher", func() (bool, string) {
+		f.d.lockServiceMu.Lock()
+		defer f.d.lockServiceMu.Unlock()
+		return f.d.lockServiceCh != nil, "lockServiceCh still nil"
+	})
+	svc.p.Store(p)
+	f.d.LockServiceChanged()
+	first := nextLocksEvent(t, events, 0, true)
+	if first.Counts.Live != 0 || first.Counts.Held != 0 {
+		t.Fatalf("unexpected initial counts before Track: %+v", first)
+	}
+	p.Track(uuid.NewString(), execjob.LockMeta{ExecID: "exec_late_pub", Lane: "heavy", Profile: "build"})
 	live := nextLocksEvent(t, events, first.Revision, false)
 	if live.Counts.Remote != 1 {
 		t.Fatalf("expected remote count 1 after Track, got %+v", live)

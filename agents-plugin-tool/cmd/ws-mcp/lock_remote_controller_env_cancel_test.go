@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,7 +24,7 @@ import (
 )
 
 func init() {
-	if os.Getenv("LOCK_SWEEP70_FAKE_SSH") != "1" || len(os.Args) < 2 || os.Args[1] != "-T" {
+	if os.Getenv("LOCK_REMOTE_TEST_FAKE_SSH") != "1" || len(os.Args) < 2 || os.Args[1] != "-T" {
 		return
 	}
 	argv := os.Args[1:]
@@ -37,7 +39,7 @@ func init() {
 	if err != nil {
 		os.Exit(86)
 	}
-	mode := os.Getenv("LOCK_SWEEP70_MODE")
+	mode := os.Getenv("LOCK_REMOTE_TEST_MODE")
 	c := wslockremote.NewConn(os.Stdin, os.Stdout, nonce, wslockremote.ConnOptions{})
 	_ = c.Start(context.Background())
 	hello := wslockremote.Control{
@@ -59,7 +61,7 @@ func init() {
 		os.Exit(1)
 	}
 	if mode == "fetching-disconnect" {
-		code := sweep70CodeEnv()
+		code := remoteTestCodeEnv()
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
 		_, _ = <-c.Controls()
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
@@ -68,7 +70,7 @@ func init() {
 		os.Exit(1)
 	}
 	if mode == "native-exit" {
-		code := sweep70CodeEnv()
+		code := remoteTestCodeEnv()
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
 		_, _ = <-c.Controls()
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
@@ -77,6 +79,19 @@ func init() {
 			if req.Type == wslockremote.ControlFinish {
 				_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: code, Outcome: wslock.OutcomeFail})
 				break
+			}
+		}
+		_ = c.Close()
+		os.Exit(0)
+	}
+	if mode == "cancel-stalled" {
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "syncing"})
+		_, _ = <-c.Controls()
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "running"})
+		_, _ = c.Channel(wslockremote.ChanStdout).Write([]byte("READY\n"))
+		for req := range c.Controls() {
+			if req.Type == wslockremote.ControlCancel {
+				_, _ = c.Channel(wslockremote.ChanStderr).Write([]byte("CANCEL_SEEN\n"))
 			}
 		}
 		_ = c.Close()
@@ -93,8 +108,20 @@ func init() {
 				_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "fetching", Code: -1, Outcome: wslock.OutcomeStopped})
 			case wslockremote.ControlOpen:
 				_, _ = c.Channel(wslockremote.ChanStderr).Write([]byte("FETCH_GATED\n"))
-				_, _ = io.Copy(io.Discard, c.Channel(wslockremote.ChanStdin))
-				if err := (wslockremote.Workspace{Root: os.Getenv("LOCK_SWEEP70_FETCH_ROOT")}).ServeOpen(context.Background(), c.Channel(req.Channel), req); err != nil {
+				stdinCh := c.Channel(wslockremote.ChanStdin)
+				buf := make([]byte, 1)
+				for {
+					n, err := stdinCh.Read(buf)
+					if n > 0 && buf[0] == 'P' {
+						_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlNotice, Text: "FETCH_STILL_OPEN"})
+						break
+					}
+					if err != nil {
+						break
+					}
+				}
+				_, _ = io.Copy(io.Discard, stdinCh)
+				if err := (wslockremote.Workspace{Root: os.Getenv("LOCK_REMOTE_TEST_FETCH_ROOT")}).ServeOpen(context.Background(), c.Channel(req.Channel), req); err != nil {
 					_ = c.Close()
 					os.Exit(88)
 				}
@@ -114,8 +141,8 @@ func init() {
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlState, State: "fetching", Outcome: wslock.OutcomeFail})
 		for req := range c.Controls() {
 			if req.Type == wslockremote.ControlFinish {
-				var bad any = os.Getenv("LOCK_SWEEP70_BAD_CODE")
-				if f, err := strconv.ParseFloat(os.Getenv("LOCK_SWEEP70_BAD_CODE"), 64); err == nil {
+				var bad any = os.Getenv("LOCK_REMOTE_TEST_BAD_CODE")
+				if f, err := strconv.ParseFloat(os.Getenv("LOCK_REMOTE_TEST_BAD_CODE"), 64); err == nil {
 					bad = f
 				}
 				_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlExit, Code: bad, Outcome: wslock.OutcomeFail})
@@ -129,26 +156,26 @@ func init() {
 	os.Exit(1)
 }
 
-func sweep70CodeEnv() float64 {
-	v, err := strconv.ParseFloat(os.Getenv("LOCK_SWEEP70_CODE"), 64)
+func remoteTestCodeEnv() float64 {
+	v, err := strconv.ParseFloat(os.Getenv("LOCK_REMOTE_TEST_CODE"), 64)
 	if err != nil {
 		os.Exit(87)
 	}
 	return v
 }
 
-func sweep70Env(f *controllerFixture, mode string, extra ...string) []string {
+func remoteTestEnv(f *controllerFixture, mode string, extra ...string) []string {
 	var env []string
 	for _, entry := range f.opts.Env {
 		if !strings.HasPrefix(entry, "LOCK_CONTROLLER_FAKE_SSH=") {
 			env = append(env, entry)
 		}
 	}
-	env = append(env, "LOCK_SWEEP70_FAKE_SSH=1", "LOCK_SWEEP70_MODE="+mode)
+	env = append(env, "LOCK_REMOTE_TEST_FAKE_SSH=1", "LOCK_REMOTE_TEST_MODE="+mode)
 	return append(env, extra...)
 }
 
-func TestLockRemoteSweep70EnvOverlay(t *testing.T) {
+func TestLockRemoteControllerEnvOverlay(t *testing.T) {
 	t.Run("explicit-only", func(t *testing.T) {
 		f := newControllerFixture(t)
 		startPath := filepath.Join(t.TempDir(), "start.json")
@@ -195,10 +222,10 @@ func TestLockRemoteSweep70EnvOverlay(t *testing.T) {
 		f := newControllerFixture(t)
 		opts := f.opts
 		opts.Remote.Shell = true
-		opts.Remote.EnvJSON = `{"WS_SWEEP70_OVERLAY":"release-check"}`
-		opts.Payload = []string{`printf "%s" "$WS_SWEEP70_OVERLAY"`}
+		opts.Remote.EnvJSON = `{"WS_REMOTE_OVERLAY_CHECK":"release-check"}`
+		opts.Payload = []string{`printf "%s" "$WS_REMOTE_OVERLAY_CHECK"`}
 		if os.Getenv("OS") == "Windows_NT" {
-			opts.Payload = []string{`echo %WS_SWEEP70_OVERLAY%`}
+			opts.Payload = []string{`echo %WS_REMOTE_OVERLAY_CHECK%`}
 		}
 		opts.Stdin = nil
 		a := f.start(t, opts, lockRemoteControllerDeps{})
@@ -239,7 +266,7 @@ func TestLockRemoteSweep70EnvOverlay(t *testing.T) {
 	})
 }
 
-func TestLockRemoteSweep70TimeoutSet(t *testing.T) {
+func TestLockRemoteControllerTimeoutSet(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		timeout    time.Duration
@@ -290,7 +317,7 @@ func TestLockRemoteSweep70TimeoutSet(t *testing.T) {
 	}
 }
 
-func TestLockRemoteSweep70CancelChannel(t *testing.T) {
+func TestLockRemoteControllerCancelChannel(t *testing.T) {
 	f := newControllerFixture(t)
 	cancelCh := make(chan struct{})
 	opts := f.opts
@@ -311,7 +338,7 @@ func TestLockRemoteSweep70CancelChannel(t *testing.T) {
 	remoteEmpty(t, f.root, opts.Lane, opts.Domain)
 }
 
-func TestLockRemoteSweep70OversizedAndSendError(t *testing.T) {
+func TestLockRemoteControllerOversizedAndSendError(t *testing.T) {
 	t.Run("oversized-shell-rejected-before-ssh", func(t *testing.T) {
 		f := newControllerFixture(t)
 		opts := f.opts
@@ -341,7 +368,7 @@ func TestLockRemoteSweep70OversizedAndSendError(t *testing.T) {
 	t.Run("writer-send-error-start", func(t *testing.T) {
 		f := newControllerFixture(t)
 		opts := f.opts
-		opts.Env = sweep70Env(f, "wait-start")
+		opts.Env = remoteTestEnv(f, "wait-start")
 		a := f.start(t, opts, lockRemoteControllerDeps{
 			SendControl: func(_ *wslockremote.Conn, m wslockremote.Control) error {
 				if m.Type == wslockremote.ControlStart {
@@ -359,7 +386,7 @@ func TestLockRemoteSweep70OversizedAndSendError(t *testing.T) {
 	t.Run("writer-send-error-run", func(t *testing.T) {
 		f := newControllerFixture(t)
 		opts := f.opts
-		opts.Env = sweep70Env(f, "native-exit", "LOCK_SWEEP70_CODE=0")
+		opts.Env = remoteTestEnv(f, "native-exit", "LOCK_REMOTE_TEST_CODE=0")
 		a := f.start(t, opts, lockRemoteControllerDeps{
 			SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
 				if m.Type == wslockremote.ControlRun {
@@ -377,7 +404,7 @@ func TestLockRemoteSweep70OversizedAndSendError(t *testing.T) {
 	t.Run("real-pipe-epipe-writer-error", func(t *testing.T) {
 		f := newControllerFixture(t)
 		opts := f.opts
-		opts.Env = sweep70Env(f, "close-stdin")
+		opts.Env = remoteTestEnv(f, "close-stdin")
 		a := f.start(t, opts, lockRemoteControllerDeps{})
 		a.wait(t, 3)
 		if !strings.Contains(a.stderr.String(), "remote worker connection lost") {
@@ -386,7 +413,7 @@ func TestLockRemoteSweep70OversizedAndSendError(t *testing.T) {
 	})
 }
 
-func TestLockRemoteSweep70WindowsExitAndDisconnect(t *testing.T) {
+func TestLockRemoteControllerWindowsExitAndDisconnect(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		native     int64
@@ -404,7 +431,7 @@ func TestLockRemoteSweep70WindowsExitAndDisconnect(t *testing.T) {
 			f := newControllerFixture(t)
 			opts := f.opts
 			opts.Domain = uuid.NewString()
-			opts.Env = sweep70Env(f, "native-exit", "LOCK_SWEEP70_CODE="+tc.wantNative)
+			opts.Env = remoteTestEnv(f, "native-exit", "LOCK_REMOTE_TEST_CODE="+tc.wantNative)
 			events := make(chan wsdashboard.LockWakeBody, 128)
 
 			a := f.start(t, opts, lockRemoteControllerDeps{Wakes: controllerWakeEvents(events)})
@@ -439,7 +466,7 @@ func TestLockRemoteSweep70WindowsExitAndDisconnect(t *testing.T) {
 			t.Run(bad, func(t *testing.T) {
 				f := newControllerFixture(t)
 				opts := f.opts
-				opts.Env = sweep70Env(f, "bad-exit", "LOCK_SWEEP70_BAD_CODE="+bad)
+				opts.Env = remoteTestEnv(f, "bad-exit", "LOCK_REMOTE_TEST_BAD_CODE="+bad)
 				a := f.start(t, opts, lockRemoteControllerDeps{})
 				a.wait(t, 3)
 				if !strings.Contains(a.stderr.String(), "invalid remote exit code") {
@@ -453,7 +480,7 @@ func TestLockRemoteSweep70WindowsExitAndDisconnect(t *testing.T) {
 		f := newControllerFixture(t)
 		opts := f.opts
 		opts.Domain = uuid.NewString()
-		opts.Env = sweep70Env(f, "fetching-disconnect", "LOCK_SWEEP70_CODE=3221225477")
+		opts.Env = remoteTestEnv(f, "fetching-disconnect", "LOCK_REMOTE_TEST_CODE=3221225477")
 		events := make(chan wsdashboard.LockWakeBody, 128)
 
 		a := f.start(t, opts, lockRemoteControllerDeps{Wakes: controllerWakeEvents(events)})
@@ -484,7 +511,7 @@ func TestLockRemoteSweep70WindowsExitAndDisconnect(t *testing.T) {
 	})
 }
 
-func TestLockRemoteSweep70StartFrameHelper(t *testing.T) {
+func TestLockRemoteControllerStartFrameHelper(t *testing.T) {
 	small := wslockremote.Control{Type: wslockremote.ControlStart, Shell: "echo ok"}
 	if err := validateLockRemoteStartFrame(small); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -500,73 +527,278 @@ func TestLockRemoteSweep70StartFrameHelper(t *testing.T) {
 	}
 }
 
-func TestLockRemoteSweep70CancelAndGatedFetch(t *testing.T) {
-	f := newControllerFixture(t)
-	fetchRoot := t.TempDir()
-	controllerPut(t, filepath.Join(fetchRoot, "tree", "result"), "fetched-after-cancel")
+type controllerTimer struct {
+	clock     *controllerTimerClock
+	duration  time.Duration
+	deadline  time.Time
+	ch        chan time.Time
+	mu        sync.Mutex
+	stopped   atomic.Bool
+	fired     bool
+	stoppedCh chan struct{}
+	stopOnce  sync.Once
+}
 
-	pr, pw := io.Pipe()
-	t.Cleanup(func() { _ = pw.Close(); _ = pr.Close() })
-	cancelCh := make(chan struct{})
-	opts := f.opts
-	opts.Domain = uuid.NewString()
-	opts.Stdin = pr
-	opts.Remote.Cancel = cancelCh
-	opts.Remote.Fetch = []string{"tree"}
-	opts.Env = sweep70Env(f, "gated-fetch", "LOCK_SWEEP70_FETCH_ROOT="+fetchRoot)
+func (t *controllerTimer) C() <-chan time.Time { return t.ch }
 
-	clock := &controllerClock{now: time.Unix(20, 0), ticks: make(chan time.Time, 4), ready: make(chan struct{})}
-	events := make(chan wsdashboard.LockWakeBody, 128)
-	a := f.start(t, opts, lockRemoteControllerDeps{
-		Clock:     clock,
-		Keepalive: time.Minute,
-		Wakes:     controllerWakeEvents(events),
-	})
-	wstestutil.WaitSignal(t, "watchdog initialized", clock.ready)
-	a.out.line(t, "READY")
+func (t *controllerTimer) Stop() bool {
+	t.mu.Lock()
+	wasActive := !t.stopped.Swap(true) && !t.fired
+	t.stopOnce.Do(func() { close(t.stoppedCh) })
+	t.mu.Unlock()
+	return wasActive
+}
 
-	close(cancelCh)
-	a.stderr.line(t, "FETCH_GATED")
+func (t *controllerTimer) Reset(d time.Duration) bool {
+	now := t.clock.Now()
+	t.mu.Lock()
+	wasActive := !t.stopped.Swap(false) && !t.fired
+	t.duration = d
+	t.deadline = now.Add(d)
+	t.fired = false
+	t.mu.Unlock()
+	return wasActive
+}
 
-	// Advance fake clock past 5s (and 8s stop timer window) while fetch is gated.
-	clock.mu.Lock()
-	clock.now = clock.now.Add(10 * time.Second)
-	now := clock.now
-	clock.mu.Unlock()
-	clock.ticks <- now
+type controllerTimerClock struct {
+	mu      sync.Mutex
+	now     time.Time
+	ticks   chan time.Time
+	ready   chan struct{}
+	once    sync.Once
+	nowAck  chan struct{}
+	timers  []*controllerTimer
+	timerCh chan *controllerTimer
+}
 
-	select {
-	case <-a.done:
-		t.Fatal("controller exited before gated fetch completed")
-	default:
-	}
-
-	_ = pw.Close()
-	wantCode := lockSignalCode(os.Interrupt)
-	a.wait(t, wantCode)
-
-	outcome, status, ok := wslock.ParseResult([]byte(a.stderr.String()), opts.Domain, wantCode)
-	if !ok || outcome != wslock.OutcomeStopped || status == nil || status.State != wslock.FetchOK {
-		t.Fatalf("result=%s status=%+v", a.stderr.String(), status)
-	}
-	raw, err := os.ReadFile(filepath.Join(f.work, "tree", "result"))
-	if err != nil || string(raw) != "fetched-after-cancel" {
-		t.Fatalf("fetched file=%q err=%v", raw, err)
-	}
-	var final wsdashboard.LockWakeBody
-	for final.FinishedAt == 0 {
-		final = spikeResult(t, "terminal wake", events)
-	}
-	if final.Outcome != wslock.OutcomeStopped || final.FetchStatus == nil || final.FetchStatus.State != wslock.FetchOK {
-		t.Fatalf("final wake=%+v", final)
-	}
-	var remote map[string]json.RawMessage
-	if err := json.Unmarshal(final.Remote, &remote); err != nil || string(remote["cleanup_acknowledged"]) != "true" {
-		t.Fatalf("final remote=%s err=%v", final.Remote, err)
+func newControllerTimerClock(start time.Time) *controllerTimerClock {
+	return &controllerTimerClock{
+		now:     start,
+		ticks:   make(chan time.Time),
+		ready:   make(chan struct{}),
+		nowAck:  make(chan struct{}, 1),
+		timerCh: make(chan *controllerTimer, 16),
 	}
 }
 
-func TestLockRemoteSweep70EnvOverlayReachesPayload(t *testing.T) {
+func (c *controllerTimerClock) Now() time.Time {
+	c.mu.Lock()
+	now := c.now
+	c.mu.Unlock()
+	select {
+	case c.nowAck <- struct{}{}:
+	default:
+	}
+	return now
+}
+
+func (c *controllerTimerClock) NewTicker(time.Duration) wslockremote.Ticker {
+	c.once.Do(func() { close(c.ready) })
+	return controllerTicker{c.ticks}
+}
+
+func (c *controllerTimerClock) NewTimer(d time.Duration) wslockremote.Timer {
+	c.mu.Lock()
+	tm := &controllerTimer{
+		clock:     c,
+		duration:  d,
+		deadline:  c.now.Add(d),
+		ch:        make(chan time.Time),
+		stoppedCh: make(chan struct{}),
+	}
+	c.timers = append(c.timers, tm)
+	c.mu.Unlock()
+	c.timerCh <- tm
+	return tm
+}
+
+func (c *controllerTimerClock) waitTimer(t *testing.T, want time.Duration) *controllerTimer {
+	t.Helper()
+	deadline := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer deadline.Stop()
+	for {
+		select {
+		case tm := <-c.timerCh:
+			if tm.duration == want {
+				return tm
+			}
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for injected timer %v", want)
+			return nil
+		}
+	}
+}
+
+func (c *controllerTimerClock) advanceTimers(t *testing.T, done <-chan struct{}, d time.Duration) time.Time {
+	t.Helper()
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	now := c.now
+	var due []*controllerTimer
+	for _, tm := range c.timers {
+		tm.mu.Lock()
+		if !tm.stopped.Load() && !tm.fired && !tm.deadline.After(now) {
+			tm.fired = true
+			due = append(due, tm)
+		}
+		tm.mu.Unlock()
+	}
+	c.mu.Unlock()
+
+	deadline := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer deadline.Stop()
+	for _, tm := range due {
+		select {
+		case tm.ch <- now:
+		case <-done:
+			t.Fatalf("controller exited before consuming fired timer %v", tm.duration)
+		case <-deadline.C:
+			t.Fatalf("timed out waiting for controller to consume fired timer %v", tm.duration)
+		}
+	}
+	return now
+}
+
+func (c *controllerTimerClock) ackWatchdogTick(t *testing.T, done <-chan struct{}, now time.Time) {
+	t.Helper()
+	for {
+		select {
+		case <-c.nowAck:
+		default:
+			goto sendFirst
+		}
+	}
+sendFirst:
+	deadline := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
+	defer deadline.Stop()
+	select {
+	case c.ticks <- now:
+	case <-done:
+		t.Fatal("controller exited before watchdog consumed tick")
+	case <-deadline.C:
+		t.Fatal("timed out waiting for watchdog to consume tick")
+	}
+	select {
+	case <-c.nowAck:
+	case <-done:
+		t.Fatal("controller exited during watchdog tick evaluation")
+	case <-deadline.C:
+		t.Fatal("timed out waiting for watchdog clock read acknowledgement")
+	}
+	select {
+	case c.ticks <- now:
+	case <-done:
+		t.Fatal("controller exited after evaluating watchdog tick")
+	case <-deadline.C:
+		t.Fatal("timed out waiting for watchdog to return to select")
+	}
+}
+
+func TestLockRemoteControllerCancelAndGatedFetch(t *testing.T) {
+	t.Run("stop-grace-fires-when-worker-stalls-before-fetching", func(t *testing.T) {
+		f := newControllerFixture(t)
+		cancelCh := make(chan struct{})
+		opts := f.opts
+		opts.Domain = uuid.NewString()
+		opts.Remote.Cancel = cancelCh
+		opts.Env = remoteTestEnv(f, "cancel-stalled")
+
+		clock := newControllerTimerClock(time.Unix(20, 0))
+		a := f.start(t, opts, lockRemoteControllerDeps{
+			Clock:     clock,
+			Keepalive: time.Minute,
+		})
+		wstestutil.WaitSignal(t, "watchdog initialized", clock.ready)
+		helloTimer := clock.waitTimer(t, time.Minute)
+		wstestutil.WaitSignal(t, "hello timer stopped", helloTimer.stoppedCh)
+		a.out.line(t, "READY")
+
+		close(cancelCh)
+		a.stderr.line(t, "CANCEL_SEEN")
+		stopTimer := clock.waitTimer(t, lockRemoteStopTimeout)
+		if stopTimer.stopped.Load() {
+			t.Fatal("stop timer stopped before entering fetching")
+		}
+
+		clock.advanceTimers(t, a.done, lockRemoteStopTimeout)
+		wantCode := lockSignalCode(os.Interrupt)
+		a.wait(t, wantCode)
+		outcome, _, ok := wslock.ParseResult([]byte(a.stderr.String()), opts.Domain, wantCode)
+		if !ok || outcome != wslock.OutcomeStopped {
+			t.Fatalf("result=%s", a.stderr.String())
+		}
+	})
+
+	t.Run("gated-fetch-survives-past-stop-grace", func(t *testing.T) {
+		f := newControllerFixture(t)
+		fetchRoot := t.TempDir()
+		controllerPut(t, filepath.Join(fetchRoot, "tree", "result"), "fetched-after-cancel")
+
+		pr, pw := io.Pipe()
+		t.Cleanup(func() { _ = pw.Close(); _ = pr.Close() })
+		cancelCh := make(chan struct{})
+		opts := f.opts
+		opts.Domain = uuid.NewString()
+		opts.Stdin = pr
+		opts.Remote.Cancel = cancelCh
+		opts.Remote.Fetch = []string{"tree"}
+		opts.Env = remoteTestEnv(f, "gated-fetch", "LOCK_REMOTE_TEST_FETCH_ROOT="+fetchRoot)
+
+		clock := newControllerTimerClock(time.Unix(20, 0))
+		events := make(chan wsdashboard.LockWakeBody, 128)
+		a := f.start(t, opts, lockRemoteControllerDeps{
+			Clock:     clock,
+			Keepalive: time.Minute,
+			Wakes:     controllerWakeEvents(events),
+		})
+		wstestutil.WaitSignal(t, "watchdog initialized", clock.ready)
+		helloTimer := clock.waitTimer(t, time.Minute)
+		wstestutil.WaitSignal(t, "hello timer stopped", helloTimer.stoppedCh)
+		a.out.line(t, "READY")
+
+		close(cancelCh)
+		a.stderr.line(t, "FETCH_GATED")
+
+		stopTimer := clock.waitTimer(t, lockRemoteStopTimeout)
+		wstestutil.WaitSignal(t, "stop timer stopped on fetching", stopTimer.stoppedCh)
+
+		// Advance deterministic fake clock past 5s holder grace and 8s stop timer window,
+		// requiring both watchdog consumption acknowledgement and live controller notice delivery.
+		now := clock.advanceTimers(t, a.done, 10*time.Second)
+		clock.ackWatchdogTick(t, a.done, now)
+
+		if _, err := io.WriteString(pw, "P"); err != nil {
+			t.Fatalf("probe write failed: %v", err)
+		}
+		a.stderr.line(t, "ws-mcp lock: notice: FETCH_STILL_OPEN")
+
+		_ = pw.Close()
+		wantCode := lockSignalCode(os.Interrupt)
+		a.wait(t, wantCode)
+
+		outcome, status, ok := wslock.ParseResult([]byte(a.stderr.String()), opts.Domain, wantCode)
+		if !ok || outcome != wslock.OutcomeStopped || status == nil || status.State != wslock.FetchOK {
+			t.Fatalf("result=%s status=%+v", a.stderr.String(), status)
+		}
+		raw, err := os.ReadFile(filepath.Join(f.work, "tree", "result"))
+		if err != nil || string(raw) != "fetched-after-cancel" {
+			t.Fatalf("fetched file=%q err=%v", raw, err)
+		}
+		var final wsdashboard.LockWakeBody
+		for final.FinishedAt == 0 {
+			final = spikeResult(t, "terminal wake", events)
+		}
+		if final.Outcome != wslock.OutcomeStopped || final.FetchStatus == nil || final.FetchStatus.State != wslock.FetchOK {
+			t.Fatalf("final wake=%+v", final)
+		}
+		var remote map[string]json.RawMessage
+		if err := json.Unmarshal(final.Remote, &remote); err != nil || string(remote["cleanup_acknowledged"]) != "true" {
+			t.Fatalf("final remote=%s err=%v", final.Remote, err)
+		}
+	})
+}
+
+func TestLockRemoteControllerEnvOverlayReachesPayload(t *testing.T) {
 	f := newControllerFixture(t)
 	controllerPut(t, filepath.Join(f.work, "tree", "input"), "source")
 	opts := f.opts

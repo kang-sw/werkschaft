@@ -35,7 +35,11 @@ func (h *Hosted) lockRows(holder string) []HostedJobRow {
 	rows := []HostedJobRow{}
 	for _, j := range h.jobs {
 		if j.row.LockDomain != "" && (holder == "" || j.row.HolderID == holder) {
-			rows = append(rows, j.row)
+			row := j.row
+			if j.remoteCleanupPending {
+				row.RemoteCleanupState = ""
+			}
+			rows = append(rows, row)
 		}
 	}
 	for _, row := range h.lockOrphans {
@@ -47,6 +51,9 @@ func (h *Hosted) lockRows(holder string) []HostedJobRow {
 }
 
 func (h *Hosted) lockFailure(row HostedJobRow) *wsholder.StopFailure {
+	if row.RemoteCleanupProven() {
+		return nil
+	}
 	probe, ok := h.opts.Locks.(LockDomainProbe)
 	var empty bool
 	var err error

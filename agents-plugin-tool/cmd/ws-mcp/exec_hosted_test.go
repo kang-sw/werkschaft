@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,12 +18,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // allowSessions is a HostedSessions that runs every call at once.
@@ -180,7 +185,8 @@ func TestHostedExecOpensWithoutLockProjection(t *testing.T) {
 	}
 	t.Cleanup(func() { newHostedLockProjection = old })
 	state := t.TempDir()
-	link := &hostedExecLink{}
+	readyCalled := false
+	link := &hostedExecLink{locksReady: func() { readyCalled = true }}
 	holders := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName)})
 	t.Cleanup(holders.Close)
 	var log lockedBuffer
@@ -189,11 +195,124 @@ func TestHostedExecOpensWithoutLockProjection(t *testing.T) {
 		t.Fatalf("hosted exec unavailable after a lock-root failure: %s", log.String())
 	}
 	t.Cleanup(func() { _ = h.Close() })
-	if link.unavailable.Load() || link.LockProjection() != nil || h.Locks() != nil {
-		t.Fatalf("unavailable=%v projection=%v locks=%v", link.unavailable.Load(), link.LockProjection(), h.Locks())
+	if readyCalled || link.unavailable.Load() || link.LockProjection() != nil || h.Locks() != nil {
+		t.Fatalf("ready=%v unavailable=%v projection=%v locks=%v", readyCalled, link.unavailable.Load(), link.LockProjection(), h.Locks())
 	}
 	if !strings.Contains(log.String(), "fixture lock root unavailable") {
 		t.Fatalf("lock projection failure not logged: %s", log.String())
+	}
+}
+
+// Even if SetLockService ran before openHostedExecWithHolders, publishing
+// link.locks triggers locksReady and wakes an already-open rail SSE stream.
+func TestHostedExecLocksReadyWakesPreboundRailStream(t *testing.T) {
+	old := newHostedLockProjection
+	lockRoot := t.TempDir()
+	newHostedLockProjection = func() (*wslockview.Projector, error) { return wslockview.New(lockRoot) }
+	t.Cleanup(func() { newHostedLockProjection = old })
+
+	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: t.TempDir(), Home: t.TempDir(), Port: 0, Version: version, Log: io.Discard, PollInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+
+	link := &hostedExecLink{locksReady: d.LockServiceChanged}
+	d.SetLockService(link)
+
+	credReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/auth/cookie", nil)
+	credReq.RemoteAddr = "127.0.0.1:12345"
+	credReq.Header.Set("Authorization", "Bearer "+d.Endpoint().Token)
+	credRec := httptest.NewRecorder()
+	d.Handler().ServeHTTP(credRec, credReq)
+	var cookie struct{ Name, Value string }
+	if err := json.Unmarshal(credRec.Body.Bytes(), &cookie); err != nil || credRec.Code != http.StatusOK || cookie.Name == "" {
+		t.Fatalf("browser credential: %d %s (%v)", credRec.Code, credRec.Body, err)
+	}
+
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/rail/events", d.Endpoint().Port), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type sseMsg struct{ name, data string }
+	events := make(chan sseMsg, 64)
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		s := bufio.NewScanner(resp.Body)
+		var ev sseMsg
+		for s.Scan() {
+			line := s.Text()
+			if line == "" {
+				if ev.name != "" {
+					events <- ev
+				}
+				ev = sseMsg{}
+			} else if strings.HasPrefix(line, "event: ") {
+				ev.name = strings.TrimPrefix(line, "event: ")
+			} else if strings.HasPrefix(line, "data: ") {
+				ev.data = strings.TrimPrefix(line, "data: ")
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = resp.Body.Close()
+		wstestutil.WaitSignal(t, "rail SSE reader joined", readerDone)
+	})
+
+	waitEvent := func(want string, minRev uint64, matchRev bool) uint64 {
+		t.Helper()
+		timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 10*time.Second)))
+		defer timer.Stop()
+		for {
+			select {
+			case ev, ok := <-events:
+				if !ok {
+					t.Fatal("rail SSE closed")
+				}
+				if ev.name != want {
+					continue
+				}
+				if !matchRev {
+					return 0
+				}
+				var v struct {
+					Revision uint64 `json:"rev"`
+					Remote   int    `json:"remote"`
+				}
+				if err := json.Unmarshal([]byte(ev.data), &v); err != nil {
+					t.Fatal(err)
+				}
+				if v.Revision >= minRev {
+					return v.Revision
+				}
+			case <-timer.C:
+				t.Fatalf("missing %s event", want)
+			}
+		}
+	}
+	// The initial region event is flushed only after lockStream.send armed its watch.
+	waitEvent("region", 0, false)
+
+	state := t.TempDir()
+	holders := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, wsholder.DirName)})
+	t.Cleanup(holders.Close)
+	h := openHostedExecWithHolders(state, holders, nil, link, io.Discard, nil)
+	if h == nil {
+		t.Fatal("openHostedExecWithHolders returned nil")
+	}
+	t.Cleanup(func() { _ = h.Close() })
+
+	firstRev := waitEvent("locks", 0, true)
+	link.LockProjection().Track(uuid.NewString(), execjob.LockMeta{ExecID: "exec_hosted_wake", Lane: "heavy", Profile: "build"})
+	nextRev := waitEvent("locks", firstRev+1, true)
+	if nextRev <= firstRev {
+		t.Fatalf("expected revision advance after Track, got %d <= %d", nextRev, firstRev)
 	}
 }
 

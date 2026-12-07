@@ -24,15 +24,17 @@ const lockRemoteStopTimeout = 8 * time.Second
 
 // These dependencies keep the production SSH path intact in deterministic tests.
 type lockRemoteControllerDeps struct {
-	Clock       wslockremote.Clock
-	Keepalive   time.Duration
-	LookRsync   func() string
-	Started     func(*exec.Cmd)
-	SendControl func(*wslockremote.Conn, wslockremote.Control) error
-	Wakes       func(lockControllerOptions) *lockWakes
-	CacheMiss   *bool
-	Outcome     *string
-	FetchStatus *wslock.FetchStatus
+	Clock           wslockremote.Clock
+	Keepalive       time.Duration
+	LookRsync       func() string
+	Started         func(*exec.Cmd)
+	SendControl     func(*wslockremote.Conn, wslockremote.Control) error
+	Wakes           func(lockControllerOptions) *lockWakes
+	CacheMiss       *bool
+	Outcome         *string
+	FetchStatus     *wslock.FetchStatus
+	RemoteStarted   *bool
+	CleanupReported *bool
 }
 
 type lockRemoteWriter struct {
@@ -55,12 +57,27 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 		return lockError(opts.Stderr, 2, err)
 	}
 	outcome := ""
+	remoteStarted, cleanupReported := false, false
+	deps.RemoteStarted, deps.CleanupReported = &remoteStarted, &cleanupReported
 	fetchStatus := wslock.FetchStatus{State: wslock.FetchSkipped}
 	defer func() {
 		if outcome == "" {
 			outcome = wslock.OutcomeFromExit(code)
 		}
 		fmt.Fprint(opts.Stderr, wslock.FormatResult(opts.Domain, outcome, code, &fetchStatus))
+		if !remoteStarted && !cleanupReported {
+			// No ControlStart was handed to any SSH attempt, so this domain
+			// cannot exist remotely. Bootstrap/probe connections create no domain.
+			var wakes *lockWakes
+			if deps.Wakes != nil {
+				wakes = deps.Wakes(opts)
+			} else {
+				wakes = newLockWakes(opts, "")
+			}
+			wakes.result(outcome, code, "")
+			wakes.remoteNeverStarted("released")
+			wakes.close()
+		}
 	}()
 	if err := lockTimeout(opts.Timeout); err != nil {
 		return lockError(opts.Stderr, 2, err)
@@ -329,10 +346,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		case <-writeDone:
 		}
 	}
-	helloTimer := time.NewTimer(budget)
+	helloTimer := wslockremote.NewTimer(deps.Clock, budget)
 	defer helloTimer.Stop()
-	var helloDeadline <-chan time.Time = helloTimer.C
-	var stopTimer *time.Timer
+	var helloDeadline <-chan time.Time = helloTimer.C()
+	var stopTimer wslockremote.Timer
 	var stopDeadline <-chan time.Time
 	defer func() {
 		if stopTimer != nil {
@@ -381,7 +398,14 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		m.State = "canceled"
 		wakes.fetch(fetchStatus)
 		wakes.result(result(), code, lockSignal(ctx))
-		wakes.remote("canceled", m)
+		if deps.RemoteStarted != nil && !*deps.RemoteStarted {
+			wakes.remoteNeverStarted("canceled")
+			if deps.CleanupReported != nil {
+				*deps.CleanupReported = true
+			}
+		} else {
+			wakes.remote("canceled", m)
+		}
 		return code
 	}
 	stop := ctx.Done()
@@ -398,8 +422,8 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			}
 			send(wslockremote.Control{Type: wslockremote.ControlCancel})
 			if phase != "fetching" {
-				stopTimer = time.NewTimer(lockRemoteStopTimeout)
-				stopDeadline = stopTimer.C
+				stopTimer = wslockremote.NewTimer(deps.Clock, lockRemoteStopTimeout)
+				stopDeadline = stopTimer.C()
 			}
 		case <-stopDeadline:
 			return stopResult(wslockremote.Control{})
@@ -504,6 +528,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				start.Transport = wslockremote.ChooseTransport(rsync, m.HasRsync)
 				if err := validateLockRemoteStartFrame(start); err != nil {
 					return lockError(opts.Stderr, 2, err)
+				}
+				if deps.RemoteStarted != nil {
+					*deps.RemoteStarted = true
 				}
 				send(start)
 			case wslockremote.ControlNotice:

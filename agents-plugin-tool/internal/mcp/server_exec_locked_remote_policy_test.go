@@ -14,7 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
-func setupSweep70RemoteProfiles(t *testing.T, rawProfiles string) {
+func setupRemoteLockProfiles(t *testing.T, rawProfiles string) {
 	t.Helper()
 	t.Setenv(wsconfig.EnvConfigHome, t.TempDir())
 	path, err := wsconfig.GlobalPath(wsconfig.Options{})
@@ -34,7 +34,7 @@ func setupSweep70RemoteProfiles(t *testing.T, rawProfiles string) {
 }
 
 func TestLockedLaunchSpecTimeoutPresenceAndReservedLocalProfile(t *testing.T) {
-	setupSweep70RemoteProfiles(t, `{"win":{"host":"win-host","remote_root":"C:/work","os_hint":"windows","default_timeout_sec":30}}`)
+	setupRemoteLockProfiles(t, `{"win":{"host":"win-host","remote_root":"C:/work","os_hint":"windows","default_timeout_sec":30}}`)
 
 	omitted, err := lockedLaunchSpec(map[string]any{"exe": "remote", "profile": "win"})
 	if err != nil || omitted.TimeoutSet || omitted.TimeoutSec != 0 {
@@ -57,7 +57,7 @@ func TestLockedLaunchSpecTimeoutPresenceAndReservedLocalProfile(t *testing.T) {
 }
 
 func TestRemoteLockedLaunchRefusesAllReadOnlyAndSyncFetch(t *testing.T) {
-	setupSweep70RemoteProfiles(t, `{"win":{"host":"win-host","remote_root":"C:/work","os_hint":"windows","default_timeout_sec":30}}`)
+	setupRemoteLockProfiles(t, `{"win":{"host":"win-host","remote_root":"C:/work","os_hint":"windows","default_timeout_sec":30}}`)
 	root := t.TempDir()
 	mustWrite(t, root, "input.txt", "b\na\n")
 
@@ -142,7 +142,7 @@ func TestRemoteLockedLaunchRefusesAllReadOnlyAndSyncFetch(t *testing.T) {
 }
 
 func TestRemoteLockedLaunchCopiesExplicitOverlayAndTimeoutSet(t *testing.T) {
-	setupSweep70RemoteProfiles(t, `{"win":{"host":"win-host","remote_root":"C:/work","default_timeout_sec":30}}`)
+	setupRemoteLockProfiles(t, `{"win":{"host":"win-host","remote_root":"C:/work","default_timeout_sec":30}}`)
 	root := t.TempDir()
 	s := NewServerWithOptions(ServerOptions{
 		Root:    root,
