@@ -37,7 +37,7 @@ func TestPagesCarryTheTracker(t *testing.T) {
 			t.Errorf("%s page: the tracker stylesheet is missing or ahead of the dashboard's", name)
 		}
 		scriptAt, script := dashboardPageScript(t, f.base, page, name != "index")
-		i18n, tracker := strings.Index(page, "window.wsT = function"), strings.Index(page, "window.WsTracker = { mount: mount }")
+		i18n, tracker := strings.Index(page, "window.wsT = function"), strings.Index(page, "window.WsTracker = {\n    mount: mount,")
 		if i18n < 0 || tracker < i18n || scriptAt < tracker {
 			t.Errorf("%s page: the tracker script is missing or not between the string table and the page script", name)
 		}

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
 )
 
 func TestAgentKeyStoreMintAndEnsure(t *testing.T) {
@@ -121,5 +123,26 @@ func TestAllowedToolsEnvLimitsListAndCall(t *testing.T) {
 	}
 	if got := callToolOnce(t, server, 3, "git.status", map[string]any{"session_key": key}); !strings.Contains(got, "tool not available") {
 		t.Fatalf("a tool outside the allowlist is refused at tools/call: %s", got)
+	}
+}
+
+func TestMiniAssistantEnsureCompanionLeadCanonicalRoot(t *testing.T) {
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	keys := NewAgentKeyStore()
+	for _, role := range []string{CompanionRoleBody, CompanionRoleWork, CompanionRoleRigStudio, wsagent.CompanionRoleMiniAssistant} {
+		t.Run(role, func(t *testing.T) {
+			key, err := keys.MintCompanionLead(alias, role)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := keys.EnsureCompanionLead(alias, key, role); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

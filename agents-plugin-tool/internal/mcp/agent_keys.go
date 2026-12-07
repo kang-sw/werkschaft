@@ -142,6 +142,11 @@ func (a *AgentKeyStore) EnsureCompanionLead(canonical, key, role string) error {
 	if role != CompanionRoleBody && role != CompanionRoleWork && role != CompanionRoleRigStudio && role != wsagent.CompanionRoleMiniAssistant {
 		return fmt.Errorf("invalid companion role %q", role)
 	}
+	if role != CompanionRoleRigStudio {
+		if root, err := canonicalSetupRoot(wsgit.ExecRunner{}, canonical); err == nil && root != "" {
+			canonical = root
+		}
+	}
 	return a.ensure(canonical, key, roleLead, role, nil)
 }
 

@@ -64,7 +64,7 @@ object is accepted only with the exact keys in that row.
 | `bone` | boneName, x:S, y:S, z:S | `dur ease` |
 | `pose` | {boneName:[x:S,y:S,z:S], ...} | `dur ease` |
 | `hips` | position:P or V, optional rotation:V | `dur ease arc via offset` |
-| `ik` | effector, target:P, ["pin"], or ["pin",anchorName] | `dur ease w rot rot_of aim pole split tip solver avoid arc via offset` |
+| `ik` | effector, target:P, ["pin"], or ["pin",anchorName] | `dur ease w rot rot_of aim pole palm_index palm_little split tip solver avoid arc via offset` |
 | `ik_off` | effector | `dur ease` |
 | `prop` | propId, placement | `show dur ease pos rot rot_of aim offset w arc via` |
 | `look` | "camera", P, or ["dir",yaw:S,pitch:S] | `dur ease w` |
@@ -78,6 +78,12 @@ Writing the same bone twice at the same timestamp, including via `pose`,
 is invalid. A later cue on the same track replaces the earlier target.
 `hips` V is a rest-relative displacement scaled by hips rest height;
 P is an absolute world position. Its optional second operand is rotation.
+
+`palm_index` and `palm_little` are paired Point targets for the index and
+little finger proximal joints, defining the palm frame with the wrist target.
+They require a hand effector, `tip:"wrist"` and `solver:"two_bone"` (both
+are defaults), and cannot accompany a pin target. Neither Point may reference
+an anchor owned by the same IK effector.
 
 Effectors are `hand_l`, `hand_r`, `head`; `foot_l` and `foot_r` are reserved.
 `["pin"]` captures the effector relative to hips at cue entry; `["pin",anchorName]`

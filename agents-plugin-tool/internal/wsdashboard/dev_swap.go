@@ -51,8 +51,8 @@ func normalizeDevSource(path string) (string, error) {
 	return "", fmt.Errorf("source path must contain the asset directories")
 }
 
-// Both inputs are resolved real paths. Use the rail's path identity before
-// Rel so Windows casing cannot turn an admitted source into a different root.
+// Both inputs are resolved real paths. Compare lexical identities so Windows
+// casing cannot turn an admitted source into a different root.
 func devSourceWithin(root, target string) bool {
 	rel, err := filepath.Rel(admissionPathKey(root), admissionPathKey(target))
 	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)))
