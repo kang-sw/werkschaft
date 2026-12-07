@@ -1,5 +1,6 @@
 ---
 title: "컴패니언 노트북 말풍선(스폰 스티커) 좌상단 앵커 이동 및 75% 스케일 조정"
+completed: 2026-12-07
 ---
 
 # Companion Laptop Comic-Bubble Top-Left Anchor and 75% Default Cue Scale
@@ -38,3 +39,8 @@ Currently, `getPropAnchorWorld("laptop", "top", out)` in `agents-plugin-tool/int
    - Update/add focused assertions in `agents-plugin-tool/internal/wsdashboard/frontend-companion-props-models.test.js` (assert `laptop#top` lies at the negative-X left edge above the lid top).
    - Update/add focused assertions in `agents-plugin-tool/internal/wsdashboard/frontend-companion-vrm-spawn.test.js` (assert Group 1 cues default to `0.75` scale while Group 2 presets default to `1` and explicit `scale` overrides still win).
    - Re-run `frontend-companion-vrm-clip-anchors.test.js`, `frontend-companion-vrm-matrix.test.js`, and `frontend-companion-input-wiring.test.js`.
+
+
+## Resolution (2026-12-07)
+
+Merged commit 3976657bd via 4e91a79b90cd199b317762c257988315cc2e18a0 into develop: shifted laptop#top anchor to (-0.48, 0.346, 0.013), set Group 1 cue CUE_SCALE to 0.75, updated tests (Node 53/53, w5090 TestCompanionRigStudioSpawnBrowser PASS, Windows vet exit 0) and companion-spawn-stickers manual; code-review-lite CLEAN (b054ba8c-01-findings.md).
