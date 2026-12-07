@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -66,9 +69,15 @@ func TestMiniAssistantMailboxGuard(t *testing.T) {
 	destination := "id:" + s.mailboxReplyID(owner)
 	cases := []map[string]any{
 		{"to": "id:other"}, {"to": "name@worktree"}, {"to": "remote:peer"},
+		{"to": "id:" + s.mailboxReplyID(key)}, {"to": "main"}, {"to": "lead"},
+		{"to": destination + ",id:other"}, {"to": []any{destination, "id:other"}},
+		{"to": []string{destination}}, {"to": map[string]any{"to": destination}}, {"to": 42}, {},
 		{"to": []any{destination}}, {"to": []any{}}, {"to": nil},
 		{"to": destination, "cc": nil}, {"to": destination, "cc": []any{}},
 		{"to": destination, "bcc": nil}, {"to": destination, "bcc": []any{}},
+		{"to": destination, "cc": ""}, {"to": destination, "cc": "id:other"},
+		{"to": destination, "bcc": ""}, {"to": destination, "bcc": "id:other"},
+		{"to": destination, "cc": []any{"id:other"}}, {"to": destination, "bcc": []any{"id:other"}},
 		{"to": destination, "parent": owner}, {"to": destination, "companion_role": ""},
 		{"to": destination, "session_key": owner},
 	}
@@ -95,6 +104,9 @@ func TestMiniAssistantMailboxGuard(t *testing.T) {
 		s.SetMiniOwnerLookup(lookup)
 		if _, failed := rigStudioCallTool(t, s, "mailbox.send", map[string]any{"to": destination, "content": "digest"}); !failed {
 			t.Fatal("missing/mismatched ownership accepted")
+		}
+		if res := runDo(t, s, key, fmt.Sprintf("return ws.mailbox.send({to:%q,content:'digest'});", destination)); !responseIsError(res) {
+			t.Fatal("Code Mode missing/mismatched ownership accepted")
 		}
 	}
 	if _, found := replyEntryFor(t, key); found {
@@ -131,6 +143,9 @@ func TestMiniAssistantDirectAndCodeModeRefuseMutations(t *testing.T) {
 	for _, name := range []string{"note.write", "git.commit", "mailbox.recv", "playbook.render", "conv.sessions", "conv.search", "conv.reveal", "fs.write", "config.set", "exec.run"} {
 		if text, failed := rigStudioCallTool(t, s, name, map[string]any{}); !failed {
 			t.Errorf("direct %s: %s", name, text)
+		}
+		if res := runDo(t, s, key, "return ws."+name+"({});"); !responseIsError(res) {
+			t.Errorf("actual ws/do %s admitted: %s", name, doResponseText(res))
 		}
 		for _, opts := range []dispatchOptions{{preflight: true, doInner: true}, {doInner: true}} {
 			raw, _ := json.Marshal(map[string]any{"name": name, "arguments": map[string]any{"session_key": key}})
@@ -314,4 +329,78 @@ func TestMiniTierCatalogCanonicalPrecedenceRefreshAndNoIO(t *testing.T) {
 		t.Fatalf("bare routing redirected exact harness: %+v %v", got, err)
 	}
 	t.Log("Resolve + AvailableHarnesses: 100 queries, 0 wrapper file operations; Linux fixture, not Windows syscall measurement")
+}
+
+// Only the opt-in and trusted ownership source are fixture adapters. The
+// conversation index, registration/ring reader, and privacy guards are real.
+type miniPrivacyConvHost struct{ *wsdashboard.Daemon }
+
+func (miniPrivacyConvHost) ConvHistoryAccess(string) bool { return true }
+
+type miniPrivacyOwner struct {
+	wsdashboard.MiniAssistant
+	id, owner string
+}
+
+func (m miniPrivacyOwner) IsMiniSession(id string) bool { return id == m.id }
+func (m miniPrivacyOwner) VerifyMiniOwnership(owner, id string) error {
+	if id == m.id && owner == m.owner {
+		return nil
+	}
+	return errors.New("ownership mismatch")
+}
+
+func TestMiniAssistantRealDaemonPrivacyFromMCP(t *testing.T) {
+	setupMailboxTestEnv(t)
+	dir := filepath.Join(t.TempDir(), "dashboard")
+	const target = "miniprivate0001"
+	const owner = "minileadowner01"
+	// Deliberately listed: the trusted mini marker must enforce privacy even
+	// when a stale registration does not yet reflect the unlisted projection.
+	if err := wsdashboard.WriteRegistration(dir, wsdashboard.Registration{ReplyID: target, Hosted: true, Project: dir, Harness: "claude", RegisteredAt: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wslive.AppendRing(wslive.RingDir(wsdashboard.SessionDir(dir, target)), []wslive.RingEntry{{Kind: "user", Text: "private mini lookup"}}); err != nil {
+		t.Fatal(err)
+	}
+	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: t.TempDir(), Port: 0, Version: "test", Sessions: NewDashboardSessionSource(), OnAgentsReady: func(d *wsdashboard.Daemon) { d.SetMiniAssistant(miniPrivacyOwner{id: target, owner: owner}, nil) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { daemon.Close() })
+	wstestutil.WaitSignal(t, "privacy daemon initial refresh", daemon.InitialRefreshDone())
+	// Positive control proves the target and indexed transcript really exist.
+	history, err := daemon.ConvHistory(context.Background(), wsdashboard.ConvHistoryRequest{SessionID: target, AllowMiniOwner: owner})
+	if err != nil {
+		t.Fatalf("owner adapter positive control: %v", err)
+	}
+	raw, _ := json.Marshal(history)
+	if !strings.Contains(string(raw), "private mini lookup") {
+		t.Fatalf("positive control lacks transcript: %s", raw)
+	}
+	for _, caller := range []struct{ name, role string }{{"other-lead", ""}, {"other-mini", CompanionRoleMiniAssistant}, {"ordinary", ""}} {
+		t.Run(caller.name, func(t *testing.T) {
+			root := t.TempDir()
+			rec := wsagent.Record{ReplyID: "otherlead00001", Lead: true, CompanionRole: caller.role}
+			server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Conversation: rec.ReplyID, Conv: miniPrivacyConvHost{daemon}, ConvHistoryAccess: true, RecordReader: newTestRecordReader(rec)})
+			t.Cleanup(server.Close)
+			server.descriptorResolved = true
+			server.descriptor = connectionDescriptor{callFallback: true}
+			key := mintCompanionTestKey(t, server, root, caller.role)
+			for _, name := range []string{convHistoryTool, convReadTool} {
+				args := map[string]any{"session_key": key, "session_id": target}
+				if name == convReadTool {
+					args["entry_id"] = "0"
+				}
+				if text, failed := rigStudioCallTool(t, server, name, args); !failed || !strings.Contains(text, "not found") {
+					t.Fatalf("%s: %v %s", name, failed, text)
+				}
+				payload, _ := json.Marshal(args)
+				res := runDo(t, server, key, "return ws."+name+"("+string(payload)+");")
+				if !responseIsError(res) || !strings.Contains(doResponseText(res), "not found") {
+					t.Fatalf("Code Mode %s: %s", name, doResponseText(res))
+				}
+			}
+		})
+	}
 }
