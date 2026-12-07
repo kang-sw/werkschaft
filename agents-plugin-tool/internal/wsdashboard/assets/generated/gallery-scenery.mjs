@@ -3089,6 +3089,15 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
       anvil[1] *= scale;
       bound *= scale;
     }
+    if (resolvedArch === "mid_sky_towers") {
+      let bottom = Infinity;
+      for (let i = first; i < lobeCount; i++) {
+        bottom = Math.min(bottom, lobes[i * 4 + 1] - lobes[i * 4 + 3]);
+      }
+      const lift = Math.max(0, 2800 - bottom);
+      for (let i = first; i < lobeCount; i++) lobes[i * 4 + 1] += lift;
+      top += lift;
+    }
     const cx = fwd[0] * h.dist, cz = fwd[1] * h.dist;
     heroA.set([cx, cz, top + push, bound + push], heroCount * 4);
     heroB.set([first, h.t.length, h.amp, h.density ?? 1], heroCount * 4);
