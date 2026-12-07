@@ -499,7 +499,8 @@
           S.runner.direct(directed.beats, S.now, directed.ttl, directed.id, directed.partial);
         }
         if (gesture) S.rig.triggerGesture?.(gesture);
-        if (directed?.breakout && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive()) {
+        const breakoutClip = !C.stateMachine?.isUpdateActive?.() || directed?.beats.some(beat => C.clipV2?.hasDirectedClip?.(S.model, beat));
+        if (directed?.breakout && breakoutClip && !S.characterHidden && deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive()) {
           S.rig.triggerBreakout?.(directed.breakout, {
             target: directed.breakoutTarget,
             reason: "directed-" + directed.breakout,
@@ -541,7 +542,7 @@
         S.runner.cue(kind, S.now, S.guards, popCue);
       }
       S.runner.fire(kind, S.now, S.guards, signal);
-      if (!S.characterHidden && deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
+      if (!C.stateMachine?.isUpdateActive?.() && !S.characterHidden && deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
         S.rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
         deps.markVrmActivity();
       }

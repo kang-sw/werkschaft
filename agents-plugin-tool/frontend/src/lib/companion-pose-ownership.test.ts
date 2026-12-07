@@ -54,11 +54,14 @@ test("IK ownership is available after staging; additive bone motion leaves proce
 test("live afterPose yields phone IK, keyboard reach, desk lock and owned gesture bones", async () => {
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-companion-vrm-avatar.js", import.meta.url), "utf8");
-  const body = source.slice(source.indexOf("        const afterPose = pose => {"), source.indexOf("        if (S.clipRt?.mixerEngine", source.indexOf("        const afterPose = pose => {")));
+  const body = source.slice(source.indexOf("        const afterPose = (pose, deskIK) => {"), source.indexOf("        if (S.clipRt?.mixerEngine", source.indexOf("        const afterPose = (pose, deskIK) => {")));
   for (const owned of [false, true]) {
     const writes: string[] = [], reaches: string[] = [], locks: string[] = [];
     let ik = 0, fx = 0;
     const S = { clipRt: { mixerEngine: () => engine }, activeGesture: "test", vrm: {},
+      breakout: { target: "rail-alert", frame: { env: 1 }, applyPose() {},
+        deskLockArms(_p: unknown, _d: unknown, o: any) { return { hand_l: !o.left, hand_r: !o.right }; },
+        allowLockArm: (name: string) => name !== "hand_r" || !owned },
       coLead: { applyArmIK() { ik++; } } };
     const apply = (sink: string[]) => (_: unknown, allow: (name: string) => boolean) => {
       for (const side of ["hand_l", "hand_r"]) if (allow(side)) sink.push(side);
@@ -71,7 +74,7 @@ test("live afterPose yields phone IK, keyboard reach, desk lock and owned gestur
     `);
     const after = make(S, { clamp: (x: number) => x },
       { apply(_c: unknown, _y: number, w: number, allow: (name: string) => boolean) { apply(reaches)(w, allow); } },
-      { apply: apply(locks), reset() {} },
+      { apply: apply(locks), capture() {}, reset() {} },
       new Map([["test", (ctx: any) => { ctx.setBoneEuler("rightHand", 1, 2, 3); ctx.setBoneEuler("leftHand", 1, 2, 3); fx++; }]]),
       (name: string) => writes.push(name));
     after({ touched: new Set(owned ? ["rightHand"] : []), bones: new Map(), full: false });

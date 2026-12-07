@@ -145,6 +145,80 @@ async function frames(page, count) {
   }), count);
 }
 
+
+async function checkBreakout(page) {
+  await waitBase(page, ['idle', 'laptop_steady']);
+  const initial = (await snapshot(page)).breakout.starts;
+  // Sample every rendered frame: the post-clap envelope tail can fall between
+  // Playwright round trips. Error's additive head shake proves desk compensation
+  // over a steady desk base without depending on that short tail.
+  const rows = await page.evaluate(() => new Promise((resolve, reject) => {
+    const rows = []; let raf, seen = false, last = -1;
+    const timer = setTimeout(() => { cancelAnimationFrame(raf); reject(new Error('alarm bleed observation stalled')); }, 10_000);
+    if (!window.WsCompanion.stateMachine.reportSignal('alert:fired', { urgency: 'alarm' })) {
+      clearTimeout(timer); reject(new Error('alarm not admitted')); return;
+    }
+    function sample() {
+      const d = window.WsCompanion.debugStage().vrm, b = d.breakout;
+      if (d.framesRendered !== last) {
+        last = d.framesRendered;
+        rows.push({ active: b.active, env: b.env, desk: d.deskArmLock?.weight || 0,
+          left: b.deskLeft, right: b.deskRight, layers: d.layers });
+      }
+      seen ||= b.active;
+      if (seen && !b.active) { clearTimeout(timer); resolve(rows); }
+      else raf = requestAnimationFrame(sample);
+    }
+    raf = requestAnimationFrame(sample);
+  }));
+  assert.ok(rows.some(r => r.active && r.env > .2 && r.layers.some(l => l.key === 'clap_attention' && l.weight > .5)),
+    'alarm plays clap with an active bleed lean');
+  assert.ok(rows.some(r => r.active && r.env > .2 && !r.left && !r.right && r.desk === 0
+    && r.layers.some(l => l.key === 'clap_attention' && l.weight > .5)), 'lock yields to clap IK');
+  const tail = rows.filter(r => r.active && r.layers.some(l => l.id === 'base'
+    && ['idle', 'laptop_steady'].includes(l.key) && l.weight > .9));
+  console.log('breakout alarm tail:', JSON.stringify({ frames: tail.length, maxEnv: Math.max(0, ...tail.map(r => r.env)),
+    locked: tail.some(r => r.desk > .1) }));
+  assert.equal((await snapshot(page)).breakout.starts, initial + 1, 'one alarm, one additive bleed');
+  await page.evaluate(() => {
+    const S = window.defaultPackProbe.stage;
+    S.rig.setMixerState(structuredClone(S.mixerState));
+  });
+  await frames(page, 5);
+  assert.equal((await snapshot(page)).breakout.starts, initial + 1, 'replayed seq cannot lean again');
+  await waitBase(page, ['idle', 'laptop_steady']);
+  await signal(page, 'lead:error', {});
+  await page.waitForFunction(() => {
+    const d = window.WsCompanion.debugStage().vrm;
+    return d.breakout.active && d.breakout.target === 'rail-alert' && d.breakout.env > .2
+      && d.deskArmLock?.weight > .2 && d.layers.some(l => l.key === 'head_shake' && l.weight > .5);
+  }, null, { timeout: 10_000 });
+  const leaned = await snapshot(page);
+  assert.equal(leaned.breakout.starts, initial + 2, 'error uses the same actuator');
+  assert.equal(leaned.renderMetrics.mode, 'bleed');
+  await page.waitForFunction(() => !window.WsCompanion.debugStage().vrm.breakout.active, null, { timeout: 10_000 });
+  await page.evaluate(() => { window.defaultPackProbe.stage.vrmRailVisible = false; });
+  try {
+    await signal(page, 'alert:fired', { urgency: 'alarm' });
+    await page.waitForFunction(seq => window.WsCompanion.debugStage().vrm.breakout.seq > seq,
+      leaned.breakout.seq, { timeout: 10_000 });
+    const hidden = await snapshot(page);
+    assert.equal(hidden.breakout.active, false, 'hidden rail consumes declaration without lean');
+    assert.equal(hidden.breakout.starts, initial + 2);
+  } finally { await page.evaluate(() => { window.defaultPackProbe.stage.vrmRailVisible = true; }); }
+  await page.evaluate(() => {
+    const S = window.defaultPackProbe.stage;
+    S.rig.setMixerState(S.mixerState);
+    window.WsCompanion.wakeStage();
+  });
+  await frames(page, 5);
+  assert.equal((await snapshot(page)).breakout.starts, initial + 2, 'guard-consumed seq never replays');
+  await waitBase(page, ['idle', 'laptop_steady']);
+  await signal(page, 'lead:state_change', { phase: 'idle' });
+  await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.expression === 'idle', null, { timeout: 10_000 });
+  console.log('breakout: alarm clap + lean, error bleed + desk lock, hidden rail and seq replay passed');
+}
+
 async function checkBrain(page) {
   await brain(page, 'working');
   await waitBase(page, ['phone_hold', 'phone_browse', 'phone_typing']);
@@ -470,6 +544,7 @@ async function compareDizzy(page, context) {
         && window.defaultPackProbe?.stage && window.defaultPackProbe?.options;
     }, packID, { timeout: 35_000 });
     await idleLead(page);
+    await checkBreakout(page);
     await checkBrain(page);
     await checkIdle(page);
     await checkSleep(page);
@@ -477,7 +552,7 @@ async function compareDizzy(page, context) {
     await checkColdClip(page, fetched);
     await compareDizzy(page, context);
     assert.deepEqual(errors, [], 'unexpected errors: ' + errors.join('\n'));
-    console.log('companion default-pack authority browser: all five scenarios passed');
+    console.log('companion default-pack authority browser: all authority scenarios passed');
   } catch (error) {
     console.error('Stage diagnostic:', await page?.evaluate(() => ({
       debug: window.WsCompanion?.debugStage?.(), engine: window.WsCompanion?.stateMachine?.status?.(),

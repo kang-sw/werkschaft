@@ -397,3 +397,22 @@ test("sleep wins faces and emits sequenced bubbles only at cadence and wake", ()
     assert.equal(f.current().reflex, undefined);
   }
 });
+
+
+test("rail alerts retain a fresh breakout edge across unchanged clips in every brain phase", () => {
+  for (const phase of ["idle", "working", "waiting", "done"]) {
+    const f = fixture(phase);
+    let previous = 0;
+    for (const [kind, payload] of [["lead:permission_wait", {}], ["alert:fired", { urgency: "alarm" }], ["lead:error", {}]]) {
+      const before = f.emissions.length;
+      const out = f.send(kind, payload);
+      assert.deepEqual(out.breakout, { mode: "bleed", target: "rail-alert", reason: "rail-alert", durationMs: 2600, seq: previous + 1 });
+      assert.equal(f.emissions.length, before + 1, "breakout seq defeats the unchanged-key shortcut");
+      previous = out.breakout.seq;
+      const emitted = f.emissions.length;
+      assert.equal(f.tick().breakout.seq, previous, "retained MixerState replay keeps its edge");
+      assert.equal(f.emissions.length, emitted, "no new event means no new seq or redundant emission");
+    }
+    assert.equal(f.inspect("state.breakoutSeq"), 3);
+  }
+});

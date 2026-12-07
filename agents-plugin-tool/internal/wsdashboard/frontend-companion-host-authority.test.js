@@ -48,10 +48,13 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
   const createProps = C.vrmCoLeadProps.createCoLeadProps;
   C.vrmCoLeadProps.createCoLeadProps = opts => (props = createProps(opts));
   vm.runInContext(source("vrm-colead"), context);
-  const co = C.createVrmCoLead({ idleRoamInterval: 6, ...propsOptions });
+  const breakout = C.vrmActuators.createBreakoutActuator({ idleRoamInterval: 6 });
+  const co = C.createVrmCoLead({ idleRoamInterval: 6, ...propsOptions, breakoutActuator: breakout });
+  const rig = { ...co, triggerBreakout: breakout.trigger, resetBreakoutDedupe: breakout.resetBreakoutDedupe,
+    setMixerState: (state, allowed) => breakout.consume(state?.breakout, allowed) };
   const pack = { id: "host-authority", rev: "one", renderer: "vrm", stateMachine: { bytes: 1 }, manifest: { notifications: { auto_cues: false }, scenarios: { mailbox_bonk: { disabled: true } } } };
   const S = {
-    model: pack, runner: C.scenarioRunner({}), rig: co, now: wall, doc, activeRid: "session-a",
+    model: pack, runner: C.scenarioRunner({}), rig, now: wall, doc, activeRid: "session-a",
     vrmRailVisible: true, state: { activity: "idle", routeKind: "session" }, posture: { activity: "idle" },
     guards: {}, lastBusy: wall, dozeWakeUntil: 0, knockTimers: new Set(), size: 160, vrmHeight: 240,
     hit: doc.createElement("div"), knockFxLayer: doc.createElement("div"),
@@ -67,9 +70,9 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
   const { runtime } = makeFakeVrmRuntime();
   const loaded = await new runtime.GLTFLoader().parseAsync();
   C.vrmPhoneTap = { createPhoneTapArm: () => ({ stats: {}, apply(_vrm, _palm, weight) { tapCalls.push(weight); return true; } }) };
-  C.vrmDeskMotion = { createDeskArmLock: () => ({ apply(weight) { deskLocks.push(weight); }, reset() {} }) };
+  C.vrmDeskMotion = { createDeskArmLock: () => ({ apply(weight) { deskLocks.push(weight); }, capture() {}, reset() {} }) };
   const avatarState = {
-    vrm: loaded.userData.vrm, runtime, coLead: co, pack, elapsed: 0, gaze: { x: 0, y: 0 },
+    breakout, vrm: loaded.userData.vrm, runtime, coLead: co, pack, elapsed: 0, gaze: { x: 0, y: 0 },
     rawPose: "stand", activeExpression: "idle", exprCtrl: { setClipTargets() {} },
     vp: { applyBreakoutTransition() {} },
   };
@@ -180,7 +183,7 @@ test("knock classification, rings, labels and POST survive script base ownership
 test("an active breakout eases through return to docked when script base ownership begins", async t => {
   const f = await hostFixture(t, { mixerState: { expression: "focused" } });
   assert.equal(f.co.triggerBreakout("bleed", { reason: "directed-bleed", duration: 3 }), "bleed");
-  const before = f.advance(12);
+  const before = structuredClone(f.advance(12));
   assert.ok(before.breakout.env > 0.5);
   f.setState({ base: { clip: "laptop_steady" } });
   const first = f.frame();
@@ -222,7 +225,7 @@ test("command keeps script ownership and refuses breakouts for clip-less directe
   }
 });
 
-test("omitting base retains legacy activity, phone browsing, rail-alert bleed and avatar desk lock", async t => {
+test("omitting base retains legacy activity but update rail alerts require declarations", async t => {
   const f = await hostFixture(t, { mixerState: { expression: "focused" } });
   assert.equal(f.C.stateMachine.scriptOwnsBase(f.S), false);
   f.advance(20, {}, "focused");
@@ -242,10 +245,11 @@ test("omitting base retains legacy activity, phone browsing, rail-alert bleed an
     f.co.abortBreakout("fixture-reset");
     const prior = f.deskLocks.length;
     f.signals.fire(kind);
-    assert.equal(f.co.getCoLeadState().breakoutReason, "rail-alert");
+    assert.notEqual(f.co.getCoLeadState().breakoutReason, "rail-alert");
+    f.setState({ breakout: { mode: "bleed", target: "rail-alert", seq: prior + 1 } });
     const result = f.advance(10);
     assert.ok(result.breakout.env > 0.5, "rail-alert envelope grows");
-    assert.ok(result.keyboardW > 0.99, "rail-alert keeps seated desk reach");
+    assert.ok(result.keyboardW < 0.1, "reason-less directed lean suppresses legacy keyboardW, not the target-keyed lock");
     assert.ok(f.deskLocks.slice(prior).some(w => w > 0), "real avatar engages rail-alert desk lock");
   }
 });
@@ -463,6 +467,7 @@ test("stand head pitch, gaze follow and sway do not depend on expression names",
     const loaded = await new runtime.GLTFLoader().parseAsync();
     const state = { vrm: loaded.userData.vrm, runtime, elapsed: 1, gaze: { x: 0, y: 0 },
       rawPose: "stand", activeExpression: expression, exprCtrl: { setClipTargets() {} } };
+    state.breakout = C.vrmActuators.createBreakoutActuator();
     const avatar = C.vrmAvatar.create({ state, readDocRid: () => "" });
     avatar.updatePoseAndLook(0.05, { x: 0.4, y: 0.3 }, null, {});
     return loaded.userData.vrm.humanoid.getNormalizedBoneNode("head").quaternion;
@@ -578,6 +583,7 @@ test("one avatar actuator steps once per frame across clip and procedural paths"
   const state = { vrm: loaded.userData.vrm, runtime, elapsed: 0, gaze: { x: 0, y: 0 },
     rawPose: "stand", exprCtrl: ctrl, lookTarget };
   state.vrm.lookAt = {};
+  state.breakout = C.vrmActuators.createBreakoutActuator();
   const avatar = C.vrmAvatar.create({ state, readDocRid: () => "" });
   for (let i = 0; i < 80; i++) {
     avatar.updatePoseAndLook(0.016, { x: 0.2, y: 0.1 });

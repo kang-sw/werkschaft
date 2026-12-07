@@ -15,6 +15,7 @@
 
   function createFrameSolver(S, kit) {
     const { phaseClock, headSpring, breakout, dirOff, fingerScratch } = S;
+    const breakoutCtx = { allowIdleRoam: false, clockDt: 0, duckDy: 0, duckDz: 0 };
     const { props } = S;
 
     // Yawn envelope: ease in over the first 35%, hold to 70%, ease out.
@@ -224,7 +225,11 @@
 
       const allowIdleRoam = !S.scriptOwnsBase && S.overrideBeat === "auto" && activity === "idle" && !hovered &&
         !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !ctx.modalDim && !ctx.disableIdleRoam;
-      const br = breakout.step(dt, { allowIdleRoam, clockDt: wallDt, duckDy: -Math.max(0, S.duckWeight) * baseVisH * DUCK_DROP, duckDz: -S.duckWeight * baseScale * 0.15 });
+      breakoutCtx.allowIdleRoam = allowIdleRoam;
+      breakoutCtx.clockDt = wallDt;
+      breakoutCtx.duckDy = -Math.max(0, S.duckWeight) * baseVisH * DUCK_DROP;
+      breakoutCtx.duckDz = -S.duckWeight * baseScale * 0.15;
+      const br = breakout.step(dt, breakoutCtx);
       S.breakoutMode = br.mode;
       S.breakoutActive = br.active;
       // Seated hands stay on the desk through pauses between keystrokes. The
@@ -252,7 +257,7 @@
       if (S.dizzyFxAlpha < 0.002) S.dizzyFxAlpha = 0;
 
       const boneTargets = computeCoLeadTargets({
-        elapsed, phases, moodProfile: S.moodProfile, breakoutPose: br.poseDelta,
+        elapsed, phases, moodProfile: S.moodProfile,
         typingWeight: S.typingWeight, glanceWeight: S.glanceWeight, sleepyWeight: S.sleepyWeight, reactionWeight: S.reactionWeight, workingWeight: S.workingWeight,
         swapSweep, swapWeight: S.swapWeight, dizzyWeight: S.dizzyWeight, dizzyTime, duckWeight: S.duckWeight, reachWeight: S.reachWeight, dirWeight: 0,
         phoneHoldWeight: S.phoneHoldWeight, phoneTypingWeight: S.phoneTypingWeight, phoneMerongWeight: S.phoneMerongWeight, phoneScroll: S.scrollFlick,

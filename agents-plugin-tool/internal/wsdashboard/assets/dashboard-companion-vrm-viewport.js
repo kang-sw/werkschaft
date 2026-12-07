@@ -478,8 +478,11 @@
     function applyBreakoutTransition(br) {
       applyBreakoutWorldOffset(br.worldOffset);
       if (br.manualOverride) return;
-      if (br.mode === "bleed" && br.pad) bleedPadding = { ...br.pad };
-      else if (br.mode === "docked") bleedPadding = { ...DEFAULT_BLEED_PADDING };
+      const pad = br.mode === "bleed" && br.pad ? br.pad : br.mode === "docked" ? DEFAULT_BLEED_PADDING : null;
+      if (pad) {
+        bleedPadding.top = pad.top; bleedPadding.right = pad.right;
+        bleedPadding.bottom = pad.bottom; bleedPadding.left = pad.left;
+      }
       if (br.mode !== renderMode) {
         renderMode = br.mode;
         syncSlotStyleVars();
@@ -633,6 +636,7 @@
     function setRenderMode(mode) {
       const next = mode === "bleed" || mode === "roam" ? mode : "docked";
       manualRenderMode = next;
+      S.breakout.setManualMode(next);
       if (renderMode === next) return renderMode;
       renderMode = next;
       syncSlotStyleVars();
@@ -640,7 +644,6 @@
       if (overlayMode && renderMode === "docked") {
         activeScissorRect = C.vrmOverlayMath.clampRectToChrome(anchorRect, readChromeBounds());
       }
-      S.coLead?.setBreakoutState?.(renderMode);
       invalidateBounds();
       return renderMode;
     }

@@ -7,7 +7,7 @@ const read = name => fs.readFileSync(path.join(__dirname, "assets/dashboard-comp
 function load() {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, setTimeout, clearTimeout,
     console, performance: { now: () => 0 } });
-  for (const name of ["builtins", "packs", "vrm-fx", "vrm-motion", "vrm-props-paint", "vrm-props-stickers",
+  for (const name of ["builtins", "packs", "vrm-fx", "vrm-motion", "vrm-actuators", "vrm-props-paint", "vrm-props-stickers",
     "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik",
     "vrm-clip", "clip-v2", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "rig-studio-model"])
     vm.runInContext(read(name), context);

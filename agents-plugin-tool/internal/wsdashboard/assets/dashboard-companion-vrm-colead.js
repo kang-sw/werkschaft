@@ -638,8 +638,7 @@
       const norm = mode === "roam" ? "roam" : (mode === "bleed" ? "bleed" : "docked");
       if (norm !== "docked" && isScriptBaseOwned()) return "docked";
       if (norm === "docked") { abortBreakout(spec?.reason || "docked"); return "docked"; }
-      if (norm === "roam") breakout.triggerRoam(spec);
-      else breakout.triggerBleed(spec);
+      breakout.trigger(norm, spec, "legacy");
       S.breakoutMode = norm;
       S.breakoutActive = true;
       return S.breakoutMode;

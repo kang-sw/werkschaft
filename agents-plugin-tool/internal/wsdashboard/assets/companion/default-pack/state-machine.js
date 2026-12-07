@@ -93,6 +93,8 @@ const state = {
   stepElapsedMs: 0,
   emittedKey: null,
   ctxLeadPhase: null,
+  breakout: null,
+  breakoutSeq: 0,
   sleepSpawn: null,
   sleepSpawnSeq: 0,
   nextSleepSpawnMs: 0,
@@ -739,6 +741,11 @@ function advanceIdleRoutine(ctx) {
 // MixerState emission
 // ---------------------------------------------------------------------------
 
+function declareRailAlert() {
+  state.breakout = { mode: "bleed", target: "rail-alert", reason: "rail-alert",
+    durationMs: 2600, seq: ++state.breakoutSeq };
+}
+
 function buildMixerState() {
   const cur = state.queue[0];
   if (!cur) return null;
@@ -752,7 +759,7 @@ function buildMixerState() {
     state.sleepSpawn = { id: "sleep_zzz", action: "despawn", seq: ++state.sleepSpawnSeq };
   }
   state.wasAsleep = state.asleep;
-  const faceKey = `${expression}|${state.asleep}|${state.sleepSpawnSeq}`;
+  const faceKey = `${expression}|${state.asleep}|${state.sleepSpawnSeq}|${state.breakoutSeq}`;
 
   if (ADDITIVE_CLIPS.has(cur.clip)) {
     const steady = laptopSteadyStep();
@@ -784,6 +791,7 @@ function buildMixerState() {
     if (expression) out.expression = expression;
     if (state.asleep) out.reflex = { blink: "off" };
     if (state.sleepSpawn) out.spawns = [state.sleepSpawn];
+    if (state.breakout) out.breakout = state.breakout;
     return out;
   }
 
@@ -808,6 +816,7 @@ function buildMixerState() {
   if (expression) out.expression = expression;
   if (state.asleep) out.reflex = { blink: "off" };
   if (state.sleepSpawn) out.spawns = [state.sleepSpawn];
+  if (state.breakout) out.breakout = state.breakout;
   return out;
 }
 
@@ -933,17 +942,20 @@ export function update(dtMs, events, ctx) {
         break;
       }
       case "lead:permission_wait": {
+        declareRailAlert();
         state.leadPhase = "permission";
         consider(handlePermissionWait());
         break;
       }
       case "alert:fired": {
         if (payload.urgency === "alarm") {
+          declareRailAlert();
           consider(handlePermissionWait());
         }
         break;
       }
       case "lead:error": {
+        declareRailAlert();
         state.leadPhase = "error";
         consider(handleLeadError(now));
         break;

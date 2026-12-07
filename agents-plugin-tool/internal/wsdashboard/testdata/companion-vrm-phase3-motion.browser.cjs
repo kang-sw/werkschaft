@@ -399,10 +399,13 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
         await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
         // Natural roam -> docked expiry (no manual abort) must restore docked hit & .ws-companion-laptop-hit geometry.
-        // Wait for Guard D's session-switch laptop swap animation to finish settling before capturing baseline docked rect.
+        // Wait for both the legacy swap and mixer base, then compare projected
+        // laptop bounds. A fading base still exposes the DOM fallback hit rect.
         await page.waitForFunction(() => {
-          const st = window.WsCompanion.debugStage?.()?.vrm?.coLead;
-          return st && !st.swapActive && Math.abs(st.liveLaptopOffsetY || 0) < 0.002 && Math.abs(st.liveLaptopOffsetX || 0) < 0.002;
+          const d = window.WsCompanion.debugStage?.()?.vrm, st = d?.coLead;
+          return st && !st.swapActive && Math.abs(st.liveLaptopOffsetY || 0) < 0.002 && Math.abs(st.liveLaptopOffsetX || 0) < 0.002
+            && d.laptopBounds && (!d.layers?.length || d.layers.some(l => l.id === 'base'
+              && l.key !== 'laptop_swap' && l.weight > .99 && !l.fadingOut));
         }, null, { timeout: 5000 });
         await waitFrames(3);
         const beforeNatural = await page.evaluate(() => {

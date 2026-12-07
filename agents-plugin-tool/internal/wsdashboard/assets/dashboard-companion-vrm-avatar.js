@@ -136,6 +136,7 @@
     let armChains = null, activeSentinelKey = "", activeVrmaIsSentinel = false, activeVrmaClip = null, activeVrmaLoop = true, activeVrmaCacheKey = "";
     let vrmaSyncGen = 0, wantedVrmaKey = "", wantedVrmaCacheKey = "";
     let vrmBasePos = { x: 0, y: 0, z: 0 }, vrmBaseRot = { x: 0, y: 0, z: 0 };
+    const baseTransform = { get pos() { return vrmBasePos; }, get rot() { return vrmBaseRot; } };
     const smoothedHead = { yaw: 0, pitch: 0 };
     const eyeActuator = C.vrmActuators.createEyeActuator();
     let targetEyeYaw = 0, targetEyePitch = 0, eyesStepped = false;
@@ -578,9 +579,8 @@
           gazeX: gx, gazeY: gy, hover: domHover, modalDim: !!extra?.modalDim,
           sessionInactive: extra?.sessionInactive === true, urgent: !!extra?.urgent, speaking: !!extra?.speaking, scriptOwnsBase
         });
-        const br = coState?.breakout;
-        if (br) S.vp.applyBreakoutTransition(br);
       }
+      if (!S.coLead) S.breakout.step(dt);
       activeSentinelKey = scriptOwnsBase ? "" : (coState?.activeSentinel || "");
       const allowLegacyVrma = !scriptOwnsBase;
       const hasAnimation = key => key && Object.hasOwn(S.pack?.animations || {}, key);
@@ -599,6 +599,7 @@
         S.exprCtrl.setClipTargets(null);
         mixer.update(dt);
         syncBoneCacheFromRig();
+        S.breakout.applyPose(S.vrm, isVrm0);
       } else {
         let targets;
         if (coState) {
@@ -624,7 +625,7 @@
           S.exprCtrl.setClipTargets(null);
         }
 
-        const afterPose = pose => {
+        const afterPose = (pose, deskIK) => {
           poseOwnership ||= S.clipRt?.mixerEngine?.()?.createPoseOwnership?.(setBoneEuler);
           poseOwnership?.update(pose);
           const leftOwned = poseOwnership?.left || false, rightOwned = poseOwnership?.right || false;
@@ -633,16 +634,19 @@
           if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && deskAvailable) {
             keyboardReach?.apply(S.coLead, avatarSinkY, coState.keyboardW, allowArm);
           }
-          // Rail-alert peek: pin both hands on the keys while the spine leans.
-          const br = coState?.breakout;
-          const deskLockW = br?.reason === "rail-alert" && deskAvailable && !coState.swapActive && !coState.dizzyActive &&
-            coState.phoneHoldW < 0.01 ? (br.env || 0) * C.clamp(coState.keyboardW, 0, 1) : 0;
+          // The clip pose and IK are complete. Lean once, then compensate desk IK.
+          const breakout = S.breakout;
+          const lockArms = breakout.deskLockArms(pose, deskIK, poseOwnership);
+          const deskLockW = breakout.target === "rail-alert" && (lockArms.hand_l || lockArms.hand_r)
+            ? breakout.frame.env : 0;
           if (deskLockW > 0.002) {
             deskArmLock ||= C.vrmDeskMotion?.createDeskArmLock(THREE, S.vrm.humanoid);
-            deskArmLock?.apply(deskLockW, allowArm);
+            deskArmLock?.capture(breakout.allowLockArm);
           } else {
             deskArmLock?.reset();
           }
+          breakout.applyPose(S.vrm, isVrm0);
+          if (deskLockW > 0.002) deskArmLock?.apply(deskLockW, breakout.allowLockArm);
           // Phone-typing right arm: world-space quaternion IK over the FK pose.
           if (!rightOwned) S.coLead?.applyArmIK?.(S.vrm, THREE, dt);
 
@@ -722,7 +726,7 @@
       updatePoseAndLook, stepEyeReflexes, applyEyeTarget, aimAtPhone,
       convergePhoneEyes: weight => phoneGaze?.convergeEyes(S.vrm, S.lookTarget, weight),
       getCameraFraming: () => cameraFraming,
-      getBaseTransform: () => ({ pos: vrmBasePos, rot: vrmBaseRot }),
+      getBaseTransform: () => baseTransform,
       getDebugFields: () => ({
         isVrm0,
         activeVrmaKey,

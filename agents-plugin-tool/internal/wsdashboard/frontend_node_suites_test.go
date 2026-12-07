@@ -94,3 +94,7 @@ func TestFrontendLinkFolderPreviewContracts(t *testing.T) {
 	}
 	runNodeTestSuite(t, "testdata/link-folder-preview.test.cjs")
 }
+
+func TestCompanionBreakoutActuatorContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-companion-breakout-actuator.test.js")
+}

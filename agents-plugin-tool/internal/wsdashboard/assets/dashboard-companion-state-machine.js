@@ -809,7 +809,8 @@
       if (state?.fallback) att.S.rig?.clearSpawns?.("sm");
       att.S.mixerState = state?.fallback ? null : state;
       syncAuthority();
-      att.S.rig?.setMixerState?.(att.S.mixerState);
+      att.S.rig?.setMixerState?.(att.S.mixerState, !att.S.characterHidden && att.S.model?.renderer === "vrm"
+        && att.S.vrmRailVisible && !att.S.doc.hidden && !att.S.root?.hasAttribute?.("data-fdim"));
       wake(att.S);
     });
     att.stopSwap = host.onSwapLaptop(epoch => att.S.rig?.commitLaptopSwap?.(epoch));

@@ -64,7 +64,7 @@
       phoneHoldWeight: 0, phoneTypingWeight: 0, phoneMerongWeight: 0, knockJoltWeight: 0, annoyedTapWeight: 0, actionFxKind: "", actionFxAlpha: 0,
       // Organic motion: phase accumulators, head spring, Soul mood, breakout.
       phaseClock: Motion.createPhaseClock(), headSpring: Motion.createSpringSet(["yaw", "pitch", "roll"]),
-      breakout: Motion.createBreakoutController(opts),
+      breakout: opts.breakoutActuator || C.vrmActuators.createBreakoutActuator(opts),
       moodProfile: Motion.deriveMoodProfile(null), snapHeadNextFrame: false,
       breakoutActive: false, breakoutMode: "docked",
       sentinelDurations: Object.create(null),
@@ -289,7 +289,7 @@
         knockActive: !!S.knockKind || S.overrideBeat === "knock-startle" || S.overrideBeat === "wakeup-jolt" || S.overrideBeat === "annoyed-tap",
         knockKind: (S.overrideBeat === "knock-startle" || S.overrideBeat === "wakeup-jolt" || S.overrideBeat === "annoyed-tap") ? S.overrideBeat : S.knockKind,
         knockCount: S.knockCount, knockJoltWeight: Number(S.knockJoltWeight.toFixed(3)),
-        breakoutActive: S.breakoutActive, breakoutMode: S.breakoutMode, breakoutReason: brState.reason, breakoutPhase: brState.phase,
+        breakoutActive: brState.active, breakoutMode: brState.mode, breakoutReason: brState.reason, breakoutPhase: brState.phase,
         breakoutAbortCount: brState.abortCount, breakoutLastAbortReason: brState.lastAbortReason,
         breakout: brState,
         mood: { ...S.moodProfile.mood },

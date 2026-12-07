@@ -37,6 +37,7 @@
     const clockRates = { typing: 6.2, breath: 1.42, idle: 0.48 };
     let cup, baseTargets, worldHips, signalValues, time, phases, propObjects;
     let clipOwnsPhone = false, headLook, posed, inFrame = false;
+    const deskIK = { hand_l: undefined, hand_r: undefined };
     const matrixNodes = new Set(), worldScale = new Vector3();
     // Only normalized bones and their ancestors are needed for clip solving.
     // updateMatrixWorld(false) still descends through every mesh/spring chain
@@ -292,6 +293,7 @@
       else for (const [name, value] of result.bones) bones.get(name)?.quaternion.fromArray(value);
       if (hipsRest && result.hips) hips.position.copy(hips.parent.worldToLocal(v.fromArray(result.hips)));
       posed = result;
+      deskIK.hand_l = deskIK.hand_r = undefined;
       syncBones();
     }
 
@@ -438,6 +440,10 @@
       clock: name => phases?.[name === "idle" ? "idleRoll" : name] ?? time.total * clockRates[name],
       arm(target, weight, state) {
         if (captureTargets) captureTargets[target.effector] = target;
+        // Only validated IK reaches this hook. Any non-desk contributor wins
+        // over a desk contributor, including a solver handoff still in flight.
+        const desk = target.solver === "desk_reach" && (!target.blendFrom || target.blendFrom.solver === "desk_reach" || target.blendAlpha >= 1);
+        deskIK[target.effector] = desk && deskIK[target.effector] !== false;
         solvers.arm(target, weight, target.solver === "phone_tap" || target.blendFrom ? anchor("phone#screen") : undefined,
           state || frameStates[target.effector]);
         matrixNodes.clear();
@@ -450,7 +456,7 @@
       expressions(amounts, reflexes) {
         // IK staging validates its samples and completes touched before the
         // procedural gates run. Replay overrides this presentation hook.
-        options.afterPose?.(posed);
+        options.afterPose?.(posed, deskIK);
         syncBones();
         options.expressions?.(amounts, reflexes, time);
       },

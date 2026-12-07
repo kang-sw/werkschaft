@@ -105,7 +105,6 @@
       rawGesture: null,
       activeBeatMeta: null,
       scrollBounceY: 0,
-      pendingBreakout: null,
       clipTriggerSeq: 0,
       mixerState: null,
       gaze: { x: 0, y: 0 },
@@ -273,8 +272,8 @@
         propPoint: (id, anchor, out) => S.coLead?.getPropAnchorWorld?.(THREE, id, anchor, out),
         framing: avatar.getCameraFraming,
         pose: bones => S.clipBase.follow(bones),
-        afterPose(pose) {
-          S.clipBase.afterPose(pose);
+        afterPose(pose, deskIK) {
+          S.clipBase.afterPose(pose, deskIK);
         },
         expressions(amounts, reflexes) {
           exprCtrl.setClipTargets(amounts.size ? Object.fromEntries(amounts) : null);
@@ -417,6 +416,7 @@
     });
     S.vp = vp;
     S.avatar = avatar;
+    S.breakout = C.vrmActuators.createBreakoutActuator({ state: S });
 
     function initSceneAndRenderer(rt) {
       const { THREE } = rt;
@@ -457,10 +457,9 @@
       S.badge?.setCalibration(pack?.calibration);
 
       if (typeof C.createVrmCoLead === "function") {
-        S.coLead = C.createVrmCoLead({ THREE, scene: S.scene, camera: S.camera });
+        S.coLead = C.createVrmCoLead({ THREE, scene: S.scene, camera: S.camera, breakoutActuator: S.breakout });
         if (pack?.calibration) S.coLead.setCalibration?.(pack.calibration);
         if (clipRt) S.coLead.setSentinelDurations?.(clipRt.getDurations());
-        S.coLead.setBreakoutState?.(vp.getManualRenderMode());
         if (pendingInitialRid) S.coLead.syncInitialSession(pendingInitialRid);
         if (pendingUpdatePathActive !== null) S.coLead.setUpdatePathActive?.(pendingUpdatePathActive);
         if (pendingSessionSwitchCb !== null) S.coLead.setSessionSwitchCallback?.(pendingSessionSwitchCb);
@@ -481,14 +480,9 @@
         if (gesture && pendingGestureOrder < pendingPhoneOrder) S.coLead.triggerGesture(gesture);
         if (pendingPhoneState !== null) S.coLead.setPhoneState(pendingPhoneState);
         if (gesture && pendingGestureOrder >= pendingPhoneOrder) S.coLead.triggerGesture(gesture);
-        if (S.pendingBreakout) {
-          const br = S.pendingBreakout;
-          S.pendingBreakout = null;
-          const next = S.coLead.triggerBreakout?.(br.mode, br.spec);
-          vp.applyTriggeredRenderMode(next);
-        }
       }
-
+      if (!S.breakout.hasPending) S.breakout.setManualMode(vp.getManualRenderMode());
+      S.breakout.ready();
       vp.applyViewportResize(true);
     }
 
@@ -689,7 +683,7 @@
       onSessionSwitch(sessionId, meta) {
         const rid = typeof sessionId === "string" ? sessionId.trim() : "";
         if (!rid) return S.coLead ? S.coLead.getCoLeadState() : null;
-        if (vp.getRenderMode() !== "docked" || S.pendingBreakout) rigApi.abortBreakout("session-switch");
+        if (vp.getRenderMode() !== "docked" || S.breakout.hasPending) rigApi.abortBreakout("session-switch");
         if (!S.coLead) {
           pendingSessionSwitch = { rid, meta };
           return {
@@ -707,8 +701,10 @@
       setUpdatePathActive(flag) { pendingUpdatePathActive = flag === true; S.coLead?.setUpdatePathActive?.(pendingUpdatePathActive); },
       setSessionSwitchCallback(fn) { pendingSessionSwitchCb = typeof fn === "function" ? fn : null; S.coLead?.setSessionSwitchCallback?.(pendingSessionSwitchCb); },
       commitLaptopSwap(epoch) { return S.coLead?.commitLaptopSwap?.(epoch) ?? false; },
-      setMixerState(state) {
+      setMixerState(state, breakoutAllowed = true) {
+        if (!state) S.breakout.resetBreakoutDedupe();
         S.mixerState = state && typeof state === "object" ? state : null;
+        S.breakout.consume(S.mixerState?.breakout, breakoutAllowed && !S.paused && !S.docHidden);
         exprCtrl.setMixerReflex(S.mixerState?.reflex);
         const base = S.mixerState?.base || null;
         if (base !== spawnBase) { spawnBase = base; spawnOwnerKey = base ? [base.clip, base.section, base.startSec, base.endSec, base.seq].join("|") : null; }
@@ -757,41 +753,12 @@
         pendingMood = mood || null;
         return S.coLead ? S.coLead.setMood?.(mood) : (C.vrmMotion?.normalizeMood?.(mood) || null);
       },
-      triggerBreakout(mode, spec) {
-        const norm = mode === "bleed" || mode === "roam" ? mode : "docked";
-        if (!S.coLead) {
-          if (norm === "docked") {
-            S.pendingBreakout = null;
-            if (vp.getRenderMode() !== "docked") rigApi.abortBreakout(spec?.reason || "docked");
-            return "docked";
-          }
-          // Buffer timed breakouts until coLead mounts instead of polluting
-          // renderMode (which initSceneAndRenderer passes to setManualMode).
-          S.pendingBreakout = {
-            mode: norm,
-            spec: spec && typeof spec === "object" ? { ...spec } : undefined
-          };
-          return vp.getRenderMode();
-        }
-        S.pendingBreakout = null;
-        vp.setManualRenderMode("docked");
-        const next = S.coLead.triggerBreakout?.(mode, spec) ?? "docked";
-        vp.applyTriggeredRenderMode(next);
-        return next || "docked";
-      },
-      abortBreakout(reason) {
-        const hadPending = !!S.pendingBreakout;
-        S.pendingBreakout = null;
-        vp.setManualRenderMode("docked");
-        const was = S.coLead ? !!S.coLead.abortBreakout?.(reason) : false;
-        return vp.abortBreakoutViewport(was, hadPending);
-      },
+      triggerBreakout: (mode, spec) => S.breakout.trigger(mode, spec),
+      abortBreakout: reason => S.breakout.abort(reason),
+      resetBreakoutDedupe: () => S.breakout.resetBreakoutDedupe(),
       setViewport: vp.setViewport,
       setAnchorRect: vp.setAnchorRect,
-      setRenderMode(mode) {
-        S.pendingBreakout = null;
-        return vp.setRenderMode(mode);
-      },
+      setRenderMode: vp.setRenderMode,
       setBleedPadding: vp.setBleedPadding,
       getRenderMode: vp.getRenderMode,
       getRenderMetrics: vp.getRenderMetrics,
@@ -845,6 +812,7 @@
           headCrown: av.headCrown,
           laptopBounds: vp.getLaptopBounds(),
           renderMetrics: rigApi.getRenderMetrics(),
+          breakout: S.breakout.getState(),
           coLead: S.coLead ? S.coLead.debugState() : null,
           deskArmLock: av.deskArmLock,
           studio: S.studio ? S.studio.getState() : null,

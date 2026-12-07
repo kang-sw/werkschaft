@@ -349,8 +349,13 @@
       rightUpperArm: [0, 0, 0]
     };
 
+    const poseKeys = Object.keys(poseDelta);
+    const output = { active: false, mode: "docked", reason: "", phase: "idle", manualOverride: false,
+      progress: 0, env: 0, pad, worldOffset: outOffset, poseDelta: null, abortCount: 0, lastAbortReason: "" };
+
     function zeroPoseDelta() {
-      for (const k of Object.keys(poseDelta)) {
+      for (let i = 0; i < poseKeys.length; i++) {
+        const k = poseKeys[i];
         poseDelta[k][0] = 0;
         poseDelta[k][1] = 0;
         poseDelta[k][2] = 0;
@@ -625,20 +630,17 @@
       outOffset.pitch = live.pitch;
       outOffset.roll = live.roll;
 
-      return {
-        active: mode !== "docked",
-        mode,
-        reason,
-        phase,
-        manualOverride,
-        progress: duration > 0 ? clamp(elapsed / duration, 0, 1) : 0,
-        env: mode !== "docked" && !manualOverride ? clamp(liveEnv, 0, 1) : 0,
-        pad: { top: pad.top, right: pad.right, bottom: pad.bottom, left: pad.left },
-        worldOffset: outOffset,
-        poseDelta: mode !== "docked" && !manualOverride ? poseDelta : null,
-        abortCount,
-        lastAbortReason
-      };
+      output.active = mode !== "docked";
+      output.mode = mode;
+      output.reason = reason;
+      output.phase = phase;
+      output.manualOverride = manualOverride;
+      output.progress = duration > 0 ? clamp(elapsed / duration, 0, 1) : 0;
+      output.env = output.active && !manualOverride ? clamp(liveEnv, 0, 1) : 0;
+      output.poseDelta = output.active && !manualOverride ? poseDelta : null;
+      output.abortCount = abortCount;
+      output.lastAbortReason = lastAbortReason;
+      return output;
     }
 
     function getState() {

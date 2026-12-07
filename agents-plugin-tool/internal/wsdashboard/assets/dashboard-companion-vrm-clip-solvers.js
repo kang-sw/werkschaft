@@ -188,10 +188,8 @@
       return true;
     }
 
-    function apply(weight, allowArm) {
-      const w = clamp(Number.isFinite(weight) ? weight : 0, 0, 1);
-      if (!hips || !arms.length || !(w > 0.002)) { reset(); return false; }
-      // One refresh per arm: shoulders now carry this frame's FK spine lean.
+    function capture(allowArm) {
+      if (!hips || !arms.length) return false;
       for (const arm of arms) arm.hand.updateWorldMatrix(true, false);
       hips.matrixWorld.decompose(v1, qHips, sc);
       let hasArm = false, hasInverse = false;
@@ -212,7 +210,12 @@
         arm.state.hasTwist = arm.state.hasPole = arm.state.hasFrame = false;
         arm.armed = true;
       }
-      if (!hasArm) { reset(); return false; }
+      return hasArm;
+    }
+
+    function apply(weight, allowArm) {
+      const w = clamp(Number.isFinite(weight) ? weight : 0, 0, 1);
+      if (!(w > 0.002) || !capture(allowArm)) { reset(); return false; }
       if (!stats.active) stats.maxResidual = 0;
       mid.set(0, 0, 0);
       for (let i = 0; i < arms.length; i++) mid.add(v1.setFromMatrixPosition(arms[i].upper.matrixWorld));
@@ -247,7 +250,7 @@
       return true;
     }
 
-    return { apply, applyTarget, reset, stats, arms };
+    return { apply, applyTarget, capture, reset, stats, arms };
   }
 
   function createWorldSolvers(THREE, vrm, boneBasis) {
