@@ -179,11 +179,15 @@ CREATE TABLE IF NOT EXISTS remote_room_sync_outbox(
 - `hop_count` / `reset_event_id` are runtime state beside the manifest; a newer
   manifest replaces content and preserves both.
 - `remote_room_events`: dedupe + audit, keyed by `origin_event_id`; `status` ∈
-  {`fanned_out`, `stopped`, `delivered`, `refused`, `human`}; `pending_json`
+  {`fanned_out`, `stopped`, `delivered`, `refused`, `human`, `control`}; `pending_json`
   holds the exact `InboundRequest` of every not-yet-admitted local delivery
   (`""` when done), so a replay re-admits byte-identical requests even after
   the manifest changed (`AdmitInbound` refuses a changed request). Retention: 7
   days and 10,000 rows, pruned without touching rows with pending work.
+  Applied controls use role/status `control` and `origin_event_id = control_id`,
+  committed atomically with their effects. Both ingress paths ignore processed
+  IDs. Control IDs are exempt from the row cap until seven days old, covering
+  the mesh offline replay window.
 - `remote_room_sync_outbox`: one row per (owner device, envelope). `event_id`
   = `NormalizeWireEnvelopeID("room-sync:" + origin_event_id)` for events, a
   fresh `RandomEnvelopeID()` for manifests. `payload_json` is the complete

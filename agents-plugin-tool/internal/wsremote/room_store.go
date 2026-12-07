@@ -492,7 +492,12 @@ func (s *Store) roomEventRetentionCandidates() []string {
 	cutoff := s.opts.Now().Add(-roomRetentionWindow)
 	var out []string
 	for i, id := range keys {
-		if i >= roomEventCap || s.rooms.events[id].CreatedAt.Before(cutoff) {
+		// Control dedupe must cover the mesh replay window even under row-cap pressure.
+		ev := s.rooms.events[id]
+		if ev.Role == "control" && !ev.CreatedAt.Before(cutoff) {
+			continue
+		}
+		if i >= roomEventCap || ev.CreatedAt.Before(cutoff) {
 			out = append(out, id)
 		}
 	}

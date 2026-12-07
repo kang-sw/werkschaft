@@ -182,6 +182,10 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 	if s.closed {
 		return ErrClosed
 	}
+	if _, duplicate := s.rooms.events[c.ControlID]; duplicate {
+		return nil
+	}
+	ev := roomEventRow{OriginEventID: c.ControlID, ConvID: c.ConvID, Role: "control", Status: "control", CreatedAt: s.opts.Now()}
 	now := s.opts.Now()
 	cur, exists := s.rooms.manifests[c.ConvID]
 	if c.Action == "reset_hops" {
@@ -212,7 +216,7 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 			}
 			meshRows = append(meshRows, row)
 		}
-		if err := s.roomWrite(&next, nil, meshRows, nil); err != nil {
+		if err := s.roomWrite(&next, &ev, meshRows, nil); err != nil {
 			return err
 		}
 		s.roomLoop(c.ConvID).ResetAll()
@@ -263,7 +267,7 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 	if err != nil {
 		return err
 	}
-	if err := s.roomWrite(&next, nil, meshRows, syncRows); err != nil {
+	if err := s.roomWrite(&next, &ev, meshRows, syncRows); err != nil {
 		return err
 	}
 	if c.Action == "resume" {
@@ -296,6 +300,10 @@ func (s *Store) AdmitRoomControl(srcHost string, c RoomControl) error {
 	if !roomContainsHost(c.Manifest, srcHost) && (!exists || !roomContainsHost(cur.Manifest, srcHost)) {
 		return nil
 	}
+	if _, duplicate := s.rooms.events[c.ControlID]; duplicate {
+		return nil
+	}
+	ev := roomEventRow{OriginEventID: c.ControlID, ConvID: c.ConvID, Role: "control", Status: "control", CreatedAt: s.opts.Now()}
 	now := s.opts.Now()
 	next := roomState{}
 	if exists {
@@ -340,8 +348,8 @@ func (s *Store) AdmitRoomControl(srcHost string, c RoomControl) error {
 	if stateChanged {
 		stPtr = &next
 	}
-	if stPtr != nil || len(syncRows) > 0 {
-		if err := s.roomWrite(stPtr, nil, nil, syncRows); err != nil {
+	if roomContainsHost(next.Manifest, srcHost) || stPtr != nil || len(syncRows) > 0 {
+		if err := s.roomWrite(stPtr, &ev, nil, syncRows); err != nil {
 			return err
 		}
 	}
