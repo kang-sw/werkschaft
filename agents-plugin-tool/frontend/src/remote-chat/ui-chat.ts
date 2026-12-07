@@ -6,9 +6,29 @@ import { harnessShort, memberContact, memberContext, memberKey, roomTitle } from
 import type { Translate } from "./ui-strings.ts";
 
 export interface ChatData { contacts: ContactSession[]; hosts: HostRecord[]; }
+const rejectionLabels: Readonly<Record<string, string>> = {
+  "session_not_bound": "세션 미연결",
+  "session_stopped": "세션 종료됨",
+  "session_ineligible": "지원되지 않는 세션",
+  "invalid_request": "잘못된 요청",
+  "peer_unavailable": "상대 연결 불가",
+  "mesh_paused": "메시 일시정지",
+  "mesh_disabled": "메시 비활성화",
+  "mesh_loop_breaker": "메시 반복 차단",
+  "not_remote_bound": "원격 연결 미설정",
+  "unknown_session": "알 수 없는 세션",
+  "session_unavailable": "세션 사용 불가",
+  "loop_breaker": "반복 차단"
+};
+
 export function receiptText(message: ChatMessage, contacts: ContactSession[], t: Translate): string {
   return message.receipts.flatMap((r) => {
-    if (r.status === "rejected") return [r.reason === "transport_unavailable" ? `${t("전달 거부됨")} · ${t("연결 끊김")} · ${t("다시 시도")}` : t("전달 거부됨")];
+    if (r.status === "rejected") {
+      if (r.reason === "transport_unavailable") return [`${t("전달 거부됨")} · ${t("연결 끊김")} · ${t("다시 시도")}`];
+      const reason = r.reason?.trim();
+      const label = reason && Object.hasOwn(rejectionLabels, reason) ? t(rejectionLabels[reason]!) : reason;
+      return [label ? `${t("전달 거부됨")} (${label})` : t("전달 거부됨")];
+    }
     if (memberContact(r, contacts)?.delivery_mode !== "manual-poll") return [];
     return [t(r.status === "consumed_by_cli" ? "CLI 수신 확인" : "대기열 보관 · 미수신")];
   }).filter((v, i, a) => a.indexOf(v) === i).join(" · ");
