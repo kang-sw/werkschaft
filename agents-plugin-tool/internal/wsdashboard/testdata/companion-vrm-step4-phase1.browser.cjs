@@ -193,10 +193,11 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
       await page.mouse.move(bgX + 1, bgY);
       const outsideHover = await page.evaluate(([x, y]) => ({
         bodyHit: document.querySelector('.ws-companion')?.dataset.bodyHit || '',
-        inCompanion: !!document.elementFromPoint(x, y)?.closest('.ws-companion')
+        inCompanion: !!document.elementFromPoint(x, y)?.closest('.ws-companion'),
+        target: document.elementFromPoint(x, y)?.outerHTML, x, y
       }), [bgX + 1, bgY]);
       assert.equal(outsideHover.bodyHit, '0', `${entry.tag}: hovering beside the silhouette must clear data-body-hit`);
-      assert.equal(outsideHover.inCompanion, false, `${entry.tag}: the slot beside the silhouette must pass the pointer through`);
+      assert.equal(outsideHover.inCompanion, false, `${entry.tag}: the slot beside the silhouette must pass the pointer through: ${JSON.stringify(outsideHover)}`);
 
       // A drag > 6px that starts on the silhouette must NOT toggle the messenger.
       await page.mouse.move(knockX, knockY);

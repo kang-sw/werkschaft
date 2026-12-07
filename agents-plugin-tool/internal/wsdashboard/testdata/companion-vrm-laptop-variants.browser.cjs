@@ -23,7 +23,7 @@ const chassis = ['pineapple-pro', 'ultrabook-x', 'field-unit'];
     const errors = [];
     const page = await context.newPage();
     page.on('pageerror', e => errors.push(e.message));
-    page.on('console', msg => { if (msg.type() === 'error' && !msg.text().includes('404 (Not Found)')) errors.push(msg.text()); });
+    page.on('console', msg => { if (msg.type() === 'error' && !msg.text().includes('404 (Not Found)')) errors.push(msg.location().url + ' ' + msg.text()); });
     // Install before the stage mounts, including an initially disabled stage.
     await context.addInitScript(() => {
       const C = window.WsCompanion ||= {};

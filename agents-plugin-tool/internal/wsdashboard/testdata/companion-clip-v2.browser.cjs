@@ -127,15 +127,7 @@ async function capture(locator, id, label) {
   await locator.screenshot({ path: path.join(dir, label + '.png') });
 }
 
-async function activate(page, id, builtin = true) {
-  // Packs inherit the embedded default pack's update-contract state machine, which
-  // owns the base clip; a gesture-only directed command is partial and never reaches
-  // the clip engine while it does. This harness covers the built-in/legacy-adapter
-  // directed path, so it opts out through the per-pack "built-in engine" preference.
-  await page.evaluate(({ pack, builtin }) => {
-    if (builtin) localStorage.setItem('ws.companion.stateMachine.builtin.' + pack, '1');
-    else localStorage.removeItem('ws.companion.stateMachine.builtin.' + pack);
-  }, { pack: id, builtin });
+async function activate(page, id) {
   await page.evaluate(pack => document.dispatchEvent(new CustomEvent('ws-companion-config', {
     detail: { enabled: true, director: 'rules', pack, preset: '' },
   })), id);
@@ -143,12 +135,16 @@ async function activate(page, id, builtin = true) {
     const state = window.WsCompanion?.debugStage?.();
     return state?.pack === pack && state.renderer === 'vrm' && state.vrm?.loaded && state.vrm.framesRendered >= 6;
   }, id, { timeout: 35_000 });
+  // The default conductor owns every live pack. This engine fixture supplies
+  // MixerState directly so authored clips and the v1 adapter run deterministically.
+  await page.evaluate(() => {
+    window.WsCompanion.stateMachine.detach();
+    window.clipTrace.rig.setMixerState({ base: null });
+  });
 }
 
 async function motion(page, id, key, schema, time, ttl = 7500) {
-  await page.evaluate(({ gesture, ttl_ms }) => document.dispatchEvent(new CustomEvent('ws-companion-command', {
-    detail: { sessionId: '*', gesture, ttl_ms },
-  })), { gesture: key, ttl_ms: ttl });
+  await page.evaluate(clip => window.clipTrace.rig.setMixerState({ base: { clip } }), key);
   await page.waitForFunction(({ key, schema, time }) => {
     const clip = window.WsCompanion?.debugStage?.()?.vrm?.activeClip;
     return clip?.key === key && clip.schema === schema && clip.time >= time;
@@ -170,6 +166,11 @@ async function motion(page, id, key, schema, time, ttl = 7500) {
     id + ' ' + key + ' prop should be visible in front of the avatar: ' + JSON.stringify(state));
   }
   await capture(page.locator('#rail-companion-slot'), id, key);
+  await page.waitForFunction(({ key, ttl }) => {
+    const clip = window.WsCompanion.debugStage().vrm.activeClip;
+    return clip?.key === key && (clip.layers?.every(layer => layer.finished) || clip.time >= ttl / 1000);
+  }, { key, ttl }, { timeout: 25_000 });
+  await page.evaluate(() => window.clipTrace.rig.setMixerState({ base: null }));
   await page.waitForFunction(key => window.WsCompanion?.debugStage?.()?.vrm?.activeClip?.key !== key, key, { timeout: 25_000 })
     .catch(async error => {
       const last = await page.evaluate(() => ({ clip: window.WsCompanion.debugStage().vrm?.activeClip, marks: window.clipTrace.marks, errors: window.clipTrace.errors }));
@@ -270,7 +271,7 @@ async function studio(context, pack, original, errors) {
       assert.deepEqual(await page.evaluate(() => window.clipTrace.watch.weights), [1], pack.id + ' phone loop wrap');
       await page.evaluate(() => {
         window.clipTrace.watch = { key: 'laptop_work', wrap: 2.4 };
-        document.dispatchEvent(new CustomEvent('ws-companion-command', { detail: { sessionId: '*', gesture: 'laptop_work', ttl_ms: 6500 } }));
+        window.clipTrace.rig.setMixerState({ base: { clip: 'laptop_work', loop: true } });
       });
       await page.waitForFunction(() => window.clipTrace.watch.weights, null, { timeout: 25_000 });
       assert.deepEqual(await page.evaluate(() => window.clipTrace.watch.weights), [1, 1], pack.id + ' laptop loop wrap');
@@ -282,7 +283,7 @@ async function studio(context, pack, original, errors) {
         detail: { enabled: false },
       })));
       await studio(context, pack, original, errors);
-      console.log(pack.id + ' Dashboard built-ins, legacy adapter, and read-only Studio verified');
+      console.log(pack.id + ' Dashboard MixerState built-ins, legacy adapter, and read-only Studio verified');
     }
     assert.deepEqual(await page.evaluate(() => window.clipTrace.errors), []);
     assert.deepEqual(errors, []);

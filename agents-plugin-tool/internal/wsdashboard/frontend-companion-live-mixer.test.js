@@ -39,6 +39,33 @@ function loadClipRuntimeModules(fetchFn, extraGlobals = {}) {
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const dummyInputs = { anchor() {} };
 
+test("MixerState loads declared v1 base and overlay without probing absent v2 files", async () => {
+  const engine = await import(clipV2Entry);
+  const pack = { id: "legacy", rev: "r1", actions: {
+    legacy_nod: { key: "legacy_nod", kind: "clip", file: "clips/legacy_nod.clip.json" },
+    face: { key: "face", kind: "clip", file: "clips/face.clip.json" }
+  } };
+  const urls = [];
+  const C = loadClipRuntimeModules(async url => {
+    urls.push(url);
+    assert.match(url, /^\/api\/companion\/packs\/legacy\/clips\/(legacy_nod|face)\.clip\.json\?rev=r1$/);
+    return response(200, clipV1Json(url.includes("/legacy_nod.") ? "legacy_nod" : "face"));
+  });
+  C.loadClipEngine = async () => engine;
+  const rt = C.clipV2.createRuntime(pack);
+  await rt.warm();
+  rt.setMixerState({ base: { clip: "legacy_nod" }, overlays: [{ id: "face", clip: "face" }] });
+  await flush();
+  rt.sync("", "");
+  assert.equal(rt.frame(0.1, dummyInputs).length, 2);
+  assert.deepEqual(rt.getState().layers.map(l => l.key), ["legacy_nod", "face"]);
+  assert.deepEqual(urls.sort(), [
+    "/api/companion/packs/legacy/clips/face.clip.json?rev=r1",
+    "/api/companion/packs/legacy/clips/legacy_nod.clip.json?rev=r1"
+  ]);
+  rt.dispose();
+});
+
 test("live clip runtime drives script base/overlays/spawns, base:null neutral, omitted base passive, and classic fallback", async () => {
   const engine = await import(clipV2Entry);
   const pack = {

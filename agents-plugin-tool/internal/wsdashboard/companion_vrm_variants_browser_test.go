@@ -123,6 +123,7 @@ func TestCompanionVrmLaptopVariantsBrowser(t *testing.T) {
 		o.Config = backend
 		o.WorkspacesFile = wsFile
 	})
+	bindTestAlertHistory(t, f.d)
 	now := time.Now()
 	for i := 1; i <= 3; i++ {
 		rid := fmt.Sprintf("alpha%02d", i)

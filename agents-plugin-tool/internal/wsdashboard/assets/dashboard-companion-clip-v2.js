@@ -152,6 +152,7 @@
       if (downloads.has(cacheKey)) return downloads.get(cacheKey);
       const cached = {};
       downloads.set(cacheKey, cached);
+      kind ||= C.vrmClip?.resolveEntry(pack, ref)?.kind;
       cached.promise = open(pack, ref, signal, engine, kind === "clip" ? "v1" : undefined).then(asset => {
         if (!removed) { cached.asset = asset; notify?.(asset); }
         return asset;

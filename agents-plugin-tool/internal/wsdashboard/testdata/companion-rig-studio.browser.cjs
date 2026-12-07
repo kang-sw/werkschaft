@@ -219,12 +219,13 @@ async function saveShot(page, name) {
     });
     assert.equal(saved.expose, true);
     assert.equal(saved.description, 'Cheerful wave QA');
-    // Live dashboard consumes the saved v2 action.
+    // Feed the saved action through the same MixerState contract as a v3 update.
     await dashPage.bringToFront();
     await dashPage.waitForFunction(() => window.__savedRig?.debugState?.().loaded, null, { timeout: 45000 });
-    await dashPage.evaluate(() => document.dispatchEvent(new CustomEvent('ws-companion-command', {
-      detail: { sessionId: '*', gesture: 'wave_qa', ttl_ms: 7500 }
-    })));
+    await dashPage.evaluate(() => {
+      window.WsCompanion.stateMachine.detach();
+      window.__savedRig.setMixerState({ base: { clip: 'wave_qa' } });
+    });
     await dashPage.waitForFunction(() => window.WsCompanion.debugStage()?.vrm?.activeClip?.key === 'wave_qa', null, { timeout: 15000 }).catch(async error => { console.log('DASH_QA', await dashPage.evaluate(() => window.WsCompanion.debugStage())); throw error; });
     await studioPage.bringToFront();
     for (const theme of ['dark', 'light']) {
