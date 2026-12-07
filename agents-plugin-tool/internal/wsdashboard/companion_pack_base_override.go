@@ -125,6 +125,7 @@ func mergeCompanionBaseCatalog(local, base companionBaseCatalog) companionBaseCa
 // prepareCompanionEffective is called only while building an unpublished pack.
 // manifest/assets/clips/catalog continue describing physical local content.
 func prepareCompanionEffective(pack *companionPack) {
+	defer normalizeCompanionCosmetics(pack)
 	pack.effectiveManifest = pack.manifest
 	if !companionInheritsBase(pack) {
 		return

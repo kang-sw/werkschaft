@@ -717,6 +717,9 @@
 
       hideErrorScreen();
       state.packInfo = chosen;
+      // Pack permissions change before the asynchronous manifest/model load completes.
+      const forkBanner = byId("studioForkBanner");
+      if (forkBanner) forkBanner.hidden = !!isPackAuthorable(chosen).ok;
       state.rev = chosen.rev || "";
       state.revEpoch = (state.revEpoch || 0) + 1;
       state.items.clear();

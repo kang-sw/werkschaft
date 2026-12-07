@@ -75,74 +75,34 @@ window.WsCompanionBuiltins = {
       "on": "subagent.spawn",
       "priority": 55,
       "cooldownMs": 500,
-      "durationMs": 2400,
-      "pose": "stand",
-      "gesture": "cup_hands",
-      "expression": "oo",
-      "stage": "anticipate-launch",
-      "gaze": "prop:drone",
-      "prop": {
-        "id": "drone",
-        "motion": "hand-liftoff",
-        "action": "launch",
-        "from": "hand",
-        "to": "hud-roster"
+      "pop": {
+        "id": "agent_spawn",
+        "at": "laptop"
       }
     },
     "subagent_return": {
       "on": "subagent.done",
       "priority": 56,
       "cooldownMs": 500,
-      "steps": [
-        {
-          "ms": 2200,
-          "pose": "stand",
-          "gesture": "cup_hands",
-          "expression": "oo",
-          "gaze": "prop:drone",
-          "prop": {
-            "id": "drone",
-            "motion": "hand-liftoff",
-            "action": "return",
-            "from": "hud-roster",
-            "to": "hand"
-          }
-        },
-        {
-          "ms": 280,
-          "pose": "stand",
-          "gesture": "cup_hands",
-          "expression": "happy",
-          "stage": "settle-sigh"
-        }
-      ]
+      "pop": {
+        "id": "agent_done",
+        "at": "laptop"
+      }
     },
     "mail_send": {
       "on": "mail.send",
       "priority": 54,
-      "durationMs": 2000,
-      "pose": "stand",
-      "gesture": "cup_hands",
-      "expression": "oo",
-      "stage": "anticipate-launch",
-      "gaze": "prop:mail",
-      "prop": {
-        "id": "mail",
-        "motion": "hand-liftoff",
-        "from": "hand",
-        "to": "hud-roster"
+      "pop": {
+        "id": "mail_sent",
+        "at": "laptop"
       }
     },
     "mailbox_bonk": {
       "on": "mail.recv",
       "priority": 57,
-      "durationMs": 2000,
-      "pose": "stand",
-      "expression": "oo",
-      "gaze": "prop:mail",
-      "prop": {
-        "id": "mail",
-        "motion": "bonk-from-edge"
+      "pop": {
+        "id": "mail_new",
+        "at": "laptop"
       }
     },
     "global_session_done": {

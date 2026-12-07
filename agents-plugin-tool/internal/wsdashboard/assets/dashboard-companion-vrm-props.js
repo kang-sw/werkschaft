@@ -227,6 +227,7 @@
     function getPropCalibration() { return PM.cloneCalibration(calibration); }
 
     function getPropAnchorWorld(threeArg, propId, anchor, outVec) {
+      if (propId === "laptop" && anchor === "top" && isLaptopHidden()) return null;
       return PM.getPropAnchorWorld(THREE, laptopGroup, phoneGroup, baseScale, threeArg, propId, anchor, outVec);
     }
 
@@ -241,7 +242,7 @@
 
     let restScratch;
     // Canonical layout includes the measured laptop drop, but no live swap.
-    function getPropRestWorld(name) {
+    function getPropRestWorld(name, outPos, outQuat) {
       if (name !== "laptop" || !laptopGroup) return null;
       const cal = calibration.laptop;
       restScratch ||= { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), parent: new THREE.Quaternion(), euler: new THREE.Euler() };
@@ -253,6 +254,7 @@
         laptopGroup.parent.localToWorld(pos);
         quat.premultiply(laptopGroup.parent.getWorldQuaternion(parent));
       }
+      if (outPos && outQuat) { outPos.copy(pos); outQuat.copy(quat); return restScratch; }
       return { pos: pos.toArray(), quat: quat.toArray() };
     }
 

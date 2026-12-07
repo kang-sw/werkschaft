@@ -64,9 +64,10 @@ async function mountStudio(options = {}) {
       return response({ pack: { id: "demo", rev: "r2" } });
     }
     if (url === "/api/companion/packs") {
-      return response({ packs: ["demo", "second"].map(id => ({ id, renderer: "vrm", rev: "r1" })) });
+      return response({ packs: options.packs || ["demo", "second"].map(id => ({ id, renderer: "vrm", rev: "r1" })) });
     }
     assert.match(url, /^\/api\/companion\/packs\/(demo|second)\/pack.json\?rev=r1$/);
+    await options.beforeManifest?.(url);
     if (options.fail === "manifest") throw Error("manifest unavailable");
     return response(manifest);
   };
@@ -268,4 +269,25 @@ test("Failed clip switch preserves last successful selection", async () => {
   await studio.selectClip("other");
   assert.deepEqual(store.saved(), { packId: "demo", clipKey: "motion" });
   assert.equal(byId("studioBanner").hidden, false);
+});
+
+
+test("fork permissions update while the new pack manifest is still loading", async () => {
+  let entered, release;
+  const started = new Promise(resolve => { entered = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const f = await mountStudio({
+    packs: [{ id: "demo", renderer: "vrm", rev: "r1", origin: { kind: "official" } },
+      { id: "second", renderer: "vrm", rev: "r1", origin: { kind: "local" } }],
+    async beforeManifest(url) { if (url.includes("/second/")) { entered(); await gate; } }
+  });
+  assert.equal(f.byId("studioForkBanner").hidden, false);
+  const boot = f.window.WsRigStudio.loadPack("second");
+  try {
+    await started;
+    assert.equal(f.studio.state.packInfo.id, "second");
+    assert.equal(f.byId("studioForkBanner").hidden, true, "local fork needs no further fork during asset load");
+  } finally { release(); await boot; }
+  await f.window.WsRigStudio.loadPack("demo");
+  assert.equal(f.byId("studioForkBanner").hidden, false, "returning to an official pack restores the banner");
 });

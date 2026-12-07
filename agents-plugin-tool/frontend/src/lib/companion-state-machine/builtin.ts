@@ -4,7 +4,7 @@
 // (dashboard-companion-scenarios.js scenarioRunner: table merge, disabled,
 // priority order, cooldown, `when` guards, step merging) over
 // StateMachineEvents. Arbitration against the beat already playing, the
-// frame/rail simultaneity rules and the repeated-mail counter stay with the
+// frame/rail simultaneity rules stay with the
 // classic runner, which receives the returned intent.
 //
 // Determinism: time comes from event.atMs; the hourRange guard reads the
@@ -106,13 +106,14 @@ export function scenarioSteps(data: BuiltinScenario): CompanionIntentStep[] | nu
       if (field === "prop") step.prop = cloneProp(value as CompanionProp);
       else step[field] = value as string;
     }
+    if (beat["spawn"] !== undefined) step.spawn = structuredClone(beat["spawn"]) as CompanionIntentStep["spawn"];
     out.push(step);
   }
   return out;
 }
 
 function cloneSteps(steps: CompanionIntentStep[]): CompanionIntentStep[] {
-  return steps.map(step => step.prop === undefined ? { ...step } : { ...step, prop: cloneProp(step.prop) });
+  return steps.map(step => ({ ...step, ...(step.prop === undefined ? {} : { prop: cloneProp(step.prop) }), ...(step.spawn === undefined ? {} : { spawn: structuredClone(step.spawn) }) }));
 }
 
 function num(value: unknown): number | undefined {
@@ -131,6 +132,8 @@ export function createBuiltinEngine(table: BuiltinScenarioTable): BuiltinEngine 
   for (const id of Object.keys(table)) {
     const data = table[id];
     if (!data || data.disabled) continue;
+    // Body-less notification cues are host overlays, never script intents.
+    if (![...BEAT_FIELDS, "steps", "durationMs", "spawn"].some(field => Object.hasOwn(data, field))) continue;
     const entry: Entry = {
       id,
       priority: data.priority ?? 0,

@@ -473,6 +473,7 @@
       const hasMood = C.record(payload.mood);
       if (hasMood) setMood(payload.mood);
       const directed = C.directedCommand(payload, S.model, S.runner);
+      const popped = directed?.pop && S.rig?.pop?.(directed.pop);
       const spoken = speak(directed?.quip, directed?.ttl);
       const gesture = typeof payload.gesture === "string" ? payload.gesture.trim().toLowerCase() : "";
       const visual = (directed?.beats.length || gesture) && S.runner.acceptsDirect();
@@ -498,7 +499,7 @@
           });
         }
       }
-      if (!visual && !spoken && !hasMood) return false;
+      if (!visual && !spoken && !hasMood && !popped) return false;
       deps.markVrmActivity();
       deps.schedule();
       return true;
@@ -521,10 +522,16 @@
       S.posture = next;
     }
 
+    function popCue(cue) { S.rig?.pop?.(cue); }
+
     function fire(kind, signal) {
       S.guards.routeKind = S.state.routeKind;
       S.guards.pose = S.view?.pose || "stand";
       S.guards.idleMs = S.posture.activity === "idle" ? S.now - S.lastBusy : 0;
+      // Host overlays run before the script wrapper can consume the event.
+      if (S.model?.manifest?.notifications?.auto_cues !== false) {
+        S.runner.cue(kind, S.now, S.guards, popCue);
+      }
       S.runner.fire(kind, S.now, S.guards, signal);
       if (!S.characterHidden && deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
         S.rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });

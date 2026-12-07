@@ -460,7 +460,81 @@
     return { attenuation, speechBlink, speaking: norm.speaking };
   }
 
+  // Per-rig driver hosting stays beside the speech drivers and normalization.
+  function createHost({ exprCtrl, options, getElapsed }) {
+    const silentSample = C.vrmSpeech?.SILENT_SAMPLE || { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0, speaking: false, boundary: "" };
+    let speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
+    let lastSpeechSample = silentSample;
+    let speechMouthOnly = false;
+    function safeIsSpeaking() {
+      if (!speechDriver) return false;
+      try {
+        return !!(typeof speechDriver.isActive === "function" ? speechDriver.isActive() : lastSpeechSample.speaking);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function sampleSpeechDriver(dt) {
+      if (!speechDriver || typeof speechDriver.sample !== "function") {
+        lastSpeechSample = silentSample;
+        exprCtrl.setSpeechSample(lastSpeechSample, speechMouthOnly);
+        return;
+      }
+      try {
+        const raw = speechDriver.sample(dt, getElapsed() * 1000);
+        lastSpeechSample = C.vrmSpeech?.normalizeMouthSample ? C.vrmSpeech.normalizeMouthSample(raw) : (raw || silentSample);
+      } catch (_) {
+        lastSpeechSample = silentSample;
+      }
+      exprCtrl.setSpeechSample(lastSpeechSample, speechMouthOnly);
+    }
+
+    return {
+      sample: sampleSpeechDriver,
+      getSample: () => lastSpeechSample,
+      setSpeechMouthDriver(driver) {
+        try { speechDriver?.stop?.(); } catch (_) { /* ignore */ }
+        speechMouthOnly = false;
+        lastSpeechSample = silentSample;
+        exprCtrl.setSpeechSample(lastSpeechSample);
+        if (driver == null) {
+          speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
+          return speechDriver;
+        }
+        if (C.vrmSpeech?.isValidMouthDriver ? C.vrmSpeech.isValidMouthDriver(driver) : typeof driver.sample === "function") {
+          speechDriver = driver;
+          return speechDriver;
+        }
+        return null;
+      },
+      getSpeechMouthDriver() {
+        return speechDriver;
+      },
+      startSpeech(text, speechOpts) {
+        if (!speechDriver) speechDriver = C.vrmSpeech?.createProceduralMouthDriver?.() || null;
+        if (!speechDriver) return false;
+        try { speechDriver.start?.(text, speechOpts); } catch (_) { return false; }
+        speechMouthOnly = speechOpts?.mouthOnly === true;
+        const active = safeIsSpeaking();
+        if (active) options.onSpeechStart?.();
+        return active;
+      },
+      stopSpeech() {
+        try { speechDriver?.stop?.(); } catch (_) { /* ignore */ }
+        speechMouthOnly = false;
+        lastSpeechSample = silentSample;
+        exprCtrl.setSpeechSample(lastSpeechSample);
+        options.onSpeechStop?.();
+      },
+      isSpeaking() {
+        return safeIsSpeaking();
+      },
+    };
+  }
+
   C.vrmSpeech = {
+    createHost,
     VISEMES, VISEME_ALIASES, MIN_DURATION_MS, MAX_DURATION_MS, SILENT_SAMPLE, EYE_CLOSING_STATES,
     decomposeHangulSyllable, analyzeText, estimateDurationMs, normalizeMouthSample, isValidMouthDriver,
     createProceduralMouthDriver, createSpeechBlinkModulator, computeVisemeAttenuation,

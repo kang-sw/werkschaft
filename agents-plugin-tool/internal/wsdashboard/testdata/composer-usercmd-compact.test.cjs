@@ -669,7 +669,7 @@ test('create form uses the highlighted editor, Enter submits, and the new row fl
   assert.equal(fresh.classList.contains('is-new'), false);
 });
 
-test('CSS contract: compact 40px rows, borderless tonal tokens per theme, no :has(), clip-path radial hold, reduced-motion fallback, identical overlay metrics', () => {
+test('CSS contract: compact 40px rows, borderless tonal tokens per theme, scale radial hold, reduced-motion fallback, identical overlay metrics', () => {
   const main = css('dashboard-composer-ucmd.css');
   const ed = css('dashboard-composer-ucmd-editor.css');
   for (const v of ['--ucmd-band:', '--ucmd-band-hover:', '--ucmd-body:', '--ucmd-ed-bg:', '--run-a:', '--ucmd-hold-ink:']) {
@@ -688,13 +688,15 @@ test('CSS contract: compact 40px rows, borderless tonal tokens per theme, no :ha
   assert.ok(main.includes('font-variant-numeric: tabular-nums'), 'counters use tabular-nums');
   assert.ok(rule(main, '.ucmd-ibtn.is-inst').includes('box-shadow: 0 0 0 1.5px color-mix'), 'accent ring while the instance drawer is open');
 
-  // Radial hold: a clip-path circle that grows over --d-hold-dur, solid when ready.
+  // Radial hold: a scale transform that grows over --d-hold-dur, solid when ready.
   const before = rule(main, '.ucmd-ibtn.is-hold::before');
-  assert.ok(before.includes('clip-path: circle(0% at 50% 50%)') && before.includes('inset: 0;') && before.includes('border-radius: inherit;'));
-  assert.ok(rule(main, '.ucmd-ibtn.is-hold.d-hold-active::before').includes('clip-path: circle(75% at 50% 50%)'));
+  assert.ok(before.includes('transform-origin: center;') && before.includes('transform: scale(0);') && before.includes('inset: 0;') && before.includes('border-radius: inherit;'));
+  assert.equal(before.includes('clip-path: circle('), false);
+  assert.ok(rule(main, '.ucmd-ibtn.is-hold.d-hold-active::before').includes('transform: scale(1);'));
   assert.ok(rule(main, '.ucmd-ibtn.is-hold.d-hold-active::before').includes('var(--d-hold-dur, 1000ms) linear'));
-  assert.ok(rule(main, '.ucmd-ibtn.is-hold.d-hold-ready::before').includes('opacity: 1'));
-  assert.ok(rule(main, '.uc-tbtn.is-hold.d-hold-active::before').includes('clip-path: circle(75% at 50% 50%)'));
+  assert.ok(rule(main, '.ucmd-ibtn.is-hold.d-hold-ready::before').includes('transform: scale(1);') && rule(main, '.ucmd-ibtn.is-hold.d-hold-ready::before').includes('opacity: 1'));
+  assert.ok(rule(main, '.uc-tbtn.is-hold.d-hold-active::before').includes('transform: scale(1);'));
+  assert.equal(rule(main, '.uc-tbtn.is-hold::before').includes('clip-path: circle('), false);
   const reduced = main.slice(main.indexOf('@media (prefers-reduced-motion: reduce)'));
   assert.ok(reduced.includes('transition: none !important') && reduced.includes('.d-hold-active::before'));
   assert.ok(/d-hold-active::before[^}]*opacity: \.38/.test(reduced), 'static translucent fill while holding');
@@ -919,10 +921,14 @@ for (const colorScheme of ['dark', 'light']) {
   });
 }
 
-test('Chromium: the 1s radial hold grows a clip-path circle (static fill under reduced motion), early release dispatches nothing, a full hold dispatches the saved template', { skip: pwSkip }, async t => {
+test('Chromium: the 1s radial hold grows with transform scale (static fill under reduced motion), early release dispatches nothing, a full hold dispatches the saved template', { skip: pwSkip }, async t => {
   const tileSel = '.ucmd-card[data-ucmd-key="user:strata-vs"]';
-  const beforeStyle = s => { const cs = getComputedStyle(document.querySelector(s), '::before'); return { clip: cs.clipPath, op: parseFloat(cs.opacity) }; };
-  const radius = clip => parseFloat((/circle\(([\d.]+)%/.exec(clip) || [])[1]);
+  const beforeStyle = s => {
+    const cs = getComputedStyle(document.querySelector(s), '::before');
+    const match = /^matrix\(([^)]+)\)$/.exec(cs.transform);
+    const scale = cs.transform === 'none' ? 1 : match ? Number(match[1].split(',')[0]) : NaN;
+    return { scale, transform: cs.transform, op: parseFloat(cs.opacity) };
+  };
   const press = async (page, sel) => {
     const b = await page.locator(sel).boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
@@ -930,15 +936,18 @@ test('Chromium: the 1s radial hold grows a clip-path circle (static fill under r
   };
   const runs = page => page.evaluate(() => (window.__fetches || []).filter(x => /\/run$/.test(x.url)));
 
-  // Animated: the circle is part-grown mid-hold, full and solid once ready.
+  // Animated: the scale is part-grown mid-hold, full and solid once ready.
   {
     const { page, errs } = await openChromium(t, { colorScheme: 'dark', lang: 'ko', reducedMotion: 'no-preference' });
     const ask = tileSel + ' .ucmd-ibtn-ask', run = tileSel + ' .ucmd-ibtn-run';
     await press(page, run);
     await page.waitForSelector(run + '.d-hold-active');
-    await page.waitForTimeout(450);
+    await page.waitForTimeout(350);
     const mid = await page.evaluate(beforeStyle, run);
-    assert.ok(radius(mid.clip) > 0 && radius(mid.clip) < 75, 'mid-hold circle is part-grown: ' + mid.clip);
+    assert.ok(mid.scale > 0 && mid.scale < 1, 'mid-hold scale is part-grown: ' + JSON.stringify(mid));
+    await page.waitForTimeout(250);
+    const late = await page.evaluate(beforeStyle, run);
+    assert.ok(late.scale > 0 && late.scale < 1, 'late-hold scale is not full before ready: ' + JSON.stringify(late));
     await page.mouse.up();
     assert.equal((await runs(page)).length, 0, 'releasing before 1s dispatches nothing');
     await page.waitForFunction(s => !document.querySelector(s).classList.contains('d-hold-active'), run);
@@ -946,7 +955,7 @@ test('Chromium: the 1s radial hold grows a clip-path circle (static fill under r
     await press(page, run);
     await page.waitForSelector(run + '.d-hold-ready', { timeout: 3000 });
     const ready = await page.evaluate(beforeStyle, run);
-    assert.equal(radius(ready.clip), 75, 'ready circle is full: ' + ready.clip);
+    assert.equal(ready.scale, 1, 'ready scale is full: ' + JSON.stringify(ready));
     assert.equal(ready.op, 1);
     await page.mouse.up();
     await page.waitForFunction(() => (window.__fetches || []).some(x => /\/run$/.test(x.url)));
@@ -963,8 +972,12 @@ test('Chromium: the 1s radial hold grows a clip-path circle (static fill under r
     const ask = tileSel + ' .ucmd-ibtn-ask';
     await press(page, ask);
     await page.waitForSelector(ask + '.d-hold-active');
-    const st = await page.evaluate(s => { const cs = getComputedStyle(document.querySelector(s), '::before'); return { clip: cs.clipPath, op: parseFloat(cs.opacity), dur: cs.transitionDuration }; }, ask);
-    assert.equal(radius(st.clip), 75, 'the static fill is already full: ' + st.clip);
+    const st = await page.evaluate(s => {
+      const cs = getComputedStyle(document.querySelector(s), '::before');
+      const match = /^matrix\(([^)]+)\)$/.exec(cs.transform);
+      return { scale: match ? Number(match[1].split(',')[0]) : NaN, transform: cs.transform, op: parseFloat(cs.opacity), dur: cs.transitionDuration };
+    }, ask);
+    assert.equal(st.scale, 1, 'the static fill is already full: ' + JSON.stringify(st));
     assert.ok(Math.abs(st.op - 0.38) < 0.02, 'static translucent fill under reduced motion: ' + st.op);
     assert.equal(st.dur, '0s');
     await page.mouse.up();

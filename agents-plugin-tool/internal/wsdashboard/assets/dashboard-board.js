@@ -509,6 +509,7 @@
         // match and its body frame stays live.
         if (live[key] && window.WsCards.isDocked(live[key])) window.WsCards.wrap(n);
         var g = live[key] && frameGraftable(live[key], n);
+        if (live[key]) g = boardSheetGraftable(live[key], n, g) || g;
         if (g) grafts.push(g);
         if (live[key]) changed.push({ old: live[key], n: n, g: g });
         want.push(n); ins.push(n);
@@ -583,7 +584,7 @@
     var reuse = frameKeep(changed);
     var pinGrafts = grafts.filter(function (g) { return plan.pins.indexOf(g.n) >= 0 && window.WsCards.isDocked(g.old); });
     frameGrafts(el, woven, grafts.filter(function (g) { return plan.pins.indexOf(g.n) < 0; })).concat(pinGrafts).forEach(function (g) {
-      frameGraft(g);
+      if (g.sheet) boardSheetGraft(g); else frameGraft(g);
       var list = woven.indexOf(g.n) >= 0 ? woven : plan.pins;
       list[list.indexOf(g.n)] = g.old;
       ins[ins.indexOf(g.n)] = g.old;

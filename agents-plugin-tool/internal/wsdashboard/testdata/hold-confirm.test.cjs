@@ -551,21 +551,45 @@ test('radial hold ::before fills inherit button border-radius without scale(>1) 
   }
 
   const ucmdCss = readAssetSource('wsdashboard', 'dashboard-composer-ucmd.css');
-  // The popover's radial hold is a clip-path circle that stays inside the
-  // button's own rounded box: no negative inset, no 50% radius, no scale(>1).
+  // The popover's radial hold scales inside the button's own rounded box:
+  // no clip-path circle, negative inset, 50% radius, or scale(>1).
   for (const sel of ['.ucmd-ibtn.is-hold', '.uc-tbtn.is-hold']) {
     const before = cssRuleBody(ucmdCss, sel + '::before');
     assert.match(before, /inset:\s*0\s*;/);
     assert.match(before, /border-radius:\s*inherit\s*;/);
-    assert.match(before, /clip-path:\s*circle\(0%\s+at\s+50%\s+50%\)\s*;/);
+    assert.match(before, /transform-origin:\s*center\s*;/);
+    assert.match(before, /transform:\s*scale\(0\)\s*;/);
+    assert.doesNotMatch(before, /clip-path:\s*circle\(/);
     assertNoOvershoot(before, sel + '::before');
     const active = cssRuleBody(ucmdCss, sel + '.d-hold-active::before');
-    assert.match(active, /clip-path:\s*circle\(75%\s+at\s+50%\s+50%\)\s*;/);
+    assert.match(active, /transform:\s*scale\(1\)\s*;/);
+    assert.doesNotMatch(active, /clip-path:\s*circle\(/);
     assertNoOvershoot(active, sel + '.d-hold-active::before');
     const ready = cssRuleBody(ucmdCss, sel + '.d-hold-ready::before');
-    assert.match(ready, /clip-path:\s*circle\(75%\s+at\s+50%\s+50%\)\s*;/);
+    assert.match(ready, /transform:\s*scale\(1\)\s*;/);
+    assert.doesNotMatch(ready, /clip-path:\s*circle\(/);
     assertNoOvershoot(ready, sel + '.d-hold-ready::before');
   }
+
+  const companionCss = readAssetSource('wsdashboard', 'dashboard-settings-companion.css');
+  const companionRadial = cssRuleBody(companionCss, '.cs-panel .d-hold-btn[data-hold-mode="radial"]::before');
+  assert.match(companionRadial, /inset:\s*0\s*;/);
+  assert.match(companionRadial, /border-radius:\s*inherit\s*;/);
+  assert.match(companionRadial, /transform:\s*scale\(0\)\s*;/);
+  assert.doesNotMatch(companionRadial, /border-radius:\s*50%/);
+  assert.doesNotMatch(companionRadial, /scale\(1\.4\)|scale\(1\.2\)/);
+  const companionReady = cssRuleBody(companionCss, '.cs-panel .d-hold-btn[data-hold-mode="radial"].d-hold-ready::before');
+  assert.match(companionReady, /transform:\s*scale\(1\)\s*;/);
+  assert.doesNotMatch(companionReady, /scale\(1\.4\)|scale\(1\.2\)/);
+  const companionRadialKf = companionCss.match(/@keyframes\s+cs-hold-radial\s*\{([^}]*)\}/);
+  assert.ok(companionRadialKf, 'missing @keyframes cs-hold-radial');
+  assert.match(companionRadialKf[1], /transform:\s*scale\(1\)\s*;/);
+  assert.doesNotMatch(companionRadialKf[1], /scale\(1\.4\)|scale\(1\.2\)/);
+  const companionReducedCss = companionCss.slice(companionCss.indexOf('@media (prefers-reduced-motion: reduce)'));
+  const companionReduced = companionReducedCss.match(/\.cs-panel \.d-hold-btn\[data-hold-mode="radial"\]\.d-hold-active::before\s*\{([^}]*)\}/);
+  assert.ok(companionReduced, 'missing reduced-motion radial hold rule');
+  assert.match(companionReduced[1], /transform:\s*scale\(1\)\s*;/);
+  assert.doesNotMatch(companionReduced[1], /scale\(1\.4\)|scale\(1\.2\)/);
 
   const railCss = readAssetSource('wsdashboard', 'dashboard.css');
   const railBefore = cssRuleBody(railCss, '.rail .drstop.d-stop-unsafe::before');

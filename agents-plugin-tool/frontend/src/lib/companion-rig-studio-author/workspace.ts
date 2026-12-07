@@ -36,6 +36,8 @@ import type { ClipV2Document } from "../companion-clip-v2/validate.ts";
 import { browserSimDeps, mountStudioSimulator } from "./sm-panel.ts";
 import { SIM_PRESETS } from "./sm-presets.ts";
 import { createStageFrameScheduler, createStudioMixerDriver } from "./sm-stage-driver.ts";
+import { studioClipMarks } from "./sm-clip-mark-controls.ts";
+import { createStudioSpawnPreview } from "./sm-spawn-preview.ts";
 import { createIntentPlayer } from "./sm-stage-player.ts";
 import { createSentinelSeeder } from "./sentinel-seeding.ts";
 import { mountStudioDeck } from "./deck.ts";
@@ -61,7 +63,9 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   const errors = new Map<string, string>();
   const echoes = createStudioEchoGuard();
 
+  const spawnPreview = createStudioSpawnPreview(S);
   const mixerDriver = createStudioMixerDriver({
+    ...spawnPreview,
     has: name => state.items.get(name)?.kind === "clip-v2" || !!state.boot.stdRefs?.includes(name),
     programOf: key => state.items.get(key)?.v2Asset?.program ?? null,
     async loadAsset(key) {
@@ -85,8 +89,8 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     onDiagnostic: message => { simulator.session.mixerDiagnostic(message); },
   }, (ms, fn) => { const timer = window.setTimeout(fn, ms); return () => window.clearTimeout(timer); },
   createStageFrameScheduler(() => S.stage));
-  const player = createIntentPlayer(mixerDriver.deps);
-  const simulator = mountStudioSimulator({ ...browserSimDeps(), player, mixer: mixerDriver });
+  const player = createIntentPlayer({ ...mixerDriver.deps, onIntent: spawnPreview.onIntent, onStep: spawnPreview.onStep });
+  const simulator = mountStudioSimulator({ ...browserSimDeps(), ...spawnPreview, player, mixer: mixerDriver }, studioClipMarks(S, api));
 
   let events: EventSource | undefined, packGeneration = 0, saveTimer = 0, contextTimer = 0;
   const selectionController = createSelectionController();
@@ -648,7 +652,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     simulator: (event, label) => {
       simulator.focusEvent(event, label);
       const preset = SIM_PRESETS.find(p => p.id === event);
-      if (preset) void simulator.session.preset(preset).catch(showError);
+      if (preset && preset.id !== "clip_mark") void simulator.session.preset(preset).catch(showError);
     },
     export: () => modals.openExportModal(), flash: key => deck.flashItem(key),
   });

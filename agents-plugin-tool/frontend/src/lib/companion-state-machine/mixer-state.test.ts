@@ -54,10 +54,10 @@ test("ranges drop exclusive section and malformed ease defaults with a warning",
   assert.equal(result.warnings.length, 2);
 });
 
-test("spawn seam preserves only validated identity and sequence until a renderer exists", () => {
+test("spawn seam validates despawn identity and sequence", () => {
   const result = valid({ gaze: "prop:laptop", expression: "happy",
-    spawns: [{ id: "spark", seq: 2.8, title: "SECRET" }] });
-  assert.deepEqual(result.state, { gaze: "prop:laptop", expression: "happy", spawns: [{ id: "spark", seq: 2 }] });
+    spawns: [{ id: "spark", action: "despawn", seq: 2.8, title: "SECRET" }] });
+  assert.deepEqual(result.state, { gaze: "prop:laptop", expression: "happy", spawns: [{ id: "spark", action: "despawn", seq: 2 }] });
   assert.equal(JSON.stringify(result.state).includes("SECRET"), false);
 });
 

@@ -74,7 +74,7 @@
       var inGal = !!((galEl && (scope === galEl || galEl.contains(scope))) || cvHit);
       if (scope.matches && scope.matches("section.topic[data-topic]")) {
         decorateTopic(scope, inGal);
-        if (maxed && !maxed.files && !(maxed instanceof Card) && maxed.el === scope) follow(maxed);
+        if (maxed && !maxed.files && !(maxed instanceof Card) && (maxed.el === scope || scope.contains(maxed.el))) follow(maxed);
       } else {
         var secs = scope.querySelectorAll ? scope.querySelectorAll("section.topic[data-topic]") : [];
         if (secs.length) {
@@ -86,7 +86,7 @@
           var owner = scope.closest && scope.closest("section.topic[data-topic]");
           if (owner) {
             decorateTopic(owner, inGal);
-            if (maxed && !maxed.files && !(maxed instanceof Card) && maxed.el === owner) follow(maxed);
+            if (maxed && !maxed.files && !(maxed instanceof Card) && (maxed.el === owner || owner.contains(maxed.el))) follow(maxed);
           }
         }
       }

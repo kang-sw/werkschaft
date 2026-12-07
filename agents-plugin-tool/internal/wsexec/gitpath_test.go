@@ -62,6 +62,10 @@ func TestGitPathCacheSharesConcurrentColdLookup(t *testing.T) {
 }
 
 func TestGitPathCacheKeysAndFailures(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Cleanup(DisableWindowsFallbackForTest())
+	}
+
 	var cache gitPathCache
 	a, b := fakeProgram(t, "git"), fakeProgram(t, "git")
 	calls := 0

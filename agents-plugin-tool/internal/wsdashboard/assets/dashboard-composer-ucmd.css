@@ -676,7 +676,7 @@
   background: var(--wb-warn);
 }
 
-/* 1s hold-to-confirm: an inside-out radial fill (clip-path circle) that
+/* 1s hold-to-confirm: an inside-out radial fill (scale transform) that
    grows from the centre while held and stays solid once ready. */
 .ucmd-ibtn.is-hold,
 .uc-tbtn.is-hold {
@@ -691,21 +691,22 @@
   background: var(--a);
   opacity: 0;
   pointer-events: none;
-  clip-path: circle(0% at 50% 50%);
-  transition: clip-path .12s ease-out, opacity .12s ease-out;
+  transform-origin: center;
+  transform: scale(0);
+  transition: transform .12s ease-out, opacity .12s ease-out;
 }
 .ucmd-ibtn.is-hold.d-hold-active { color: var(--ucmd-hold-ink); }
 .ucmd-ibtn.is-hold.d-hold-active::before {
-  clip-path: circle(75% at 50% 50%);
+  transform: scale(1);
   opacity: .95;
-  transition: clip-path var(--d-hold-dur, 1000ms) linear, opacity .12s ease-out;
+  transition: transform var(--d-hold-dur, 1000ms) linear, opacity .12s ease-out;
 }
 .ucmd-ibtn.is-hold.d-hold-ready {
   color: var(--ucmd-hold-ink);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--a) 75%, transparent);
 }
 .ucmd-ibtn.is-hold.d-hold-ready::before {
-  clip-path: circle(75% at 50% 50%);
+  transform: scale(1);
   opacity: 1;
 }
 .uc-tbtn.is-hold::before {
@@ -716,21 +717,22 @@
   background: var(--a);
   opacity: 0;
   pointer-events: none;
-  clip-path: circle(0% at 50% 50%);
-  transition: clip-path .12s ease-out, opacity .12s ease-out;
+  transform-origin: center;
+  transform: scale(0);
+  transition: transform .12s ease-out, opacity .12s ease-out;
 }
 .uc-tbtn.is-hold.d-hold-active { color: var(--ucmd-hold-ink); }
 .uc-tbtn.is-hold.d-hold-active::before {
-  clip-path: circle(75% at 50% 50%);
+  transform: scale(1);
   opacity: .95;
-  transition: clip-path var(--d-hold-dur, 1000ms) linear, opacity .12s ease-out;
+  transition: transform var(--d-hold-dur, 1000ms) linear, opacity .12s ease-out;
 }
 .uc-tbtn.is-hold.d-hold-ready {
   color: var(--ucmd-hold-ink);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--a) 75%, transparent);
 }
 .uc-tbtn.is-hold.d-hold-ready::before {
-  clip-path: circle(75% at 50% 50%);
+  transform: scale(1);
   opacity: 1;
 }
 
@@ -959,7 +961,7 @@
   .ucmd-ibtn.is-hold::before,
   .uc-tbtn.is-hold::before { transition: none !important; }
   .ucmd-ibtn.is-hold.d-hold-active::before,
-  .uc-tbtn.is-hold.d-hold-active::before { opacity: .38; }
+  .uc-tbtn.is-hold.d-hold-active::before { transform: scale(1); opacity: .38; }
   .ucmd-ibtn.is-hold.d-hold-ready::before,
   .uc-tbtn.is-hold.d-hold-ready::before { opacity: 1; }
 }

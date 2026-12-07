@@ -400,10 +400,10 @@
   }, true);
   function restoreOpenOne(d) {
     if (isPeer(d)) { d.open = load(PEER_KEY + d.getAttribute("data-peer")) === "1"; if (typeof syncTurnAria === "function") syncTurnAria(d); return; }
-    if (d.classList.contains("entry-panel") && typeof window !== "undefined" && window.wbHistory && window.wbHistory.restorePanel && window.wbHistory.restorePanel(d)) { if (typeof syncTurnAria === "function") syncTurnAria(d); return; }
-    var k = openKey(d);
-    if (k && Object.prototype.hasOwnProperty.call(openState, k)) d.open = openState[k];
-    else if (isPanel(d) && shutHas(shutId(d))) d.open = false;
+    var w = typeof window !== "undefined" && window.wbHistory;
+    if (d.classList.contains("entry-panel") && w && w.restorePanel && w.restorePanel(d)) { if (typeof syncTurnAria === "function") syncTurnAria(d); return; }
+    var k = openKey(d), v = k && Object.prototype.hasOwnProperty.call(openState, k) ? openState[k] : isPanel(d) && shutHas(shutId(d)) ? false : d.open;
+    if (d.open !== v) d.open = v;
     if (typeof syncTurnAria === "function") syncTurnAria(d);
   }
   function restoreOpen(el) {

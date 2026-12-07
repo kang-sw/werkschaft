@@ -15,7 +15,7 @@ const lib = { createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds,
 test("update wrapper queues urgent, passthrough and ordinary triggers without classic replays; fallback is reversible", () => {
   const fired: string[] = [], events: any[] = [];
   let active = true;
-  const runner = { fire(kind: string) { fired.push(kind); }, reset() {}, clear() {}, endReply() {} };
+  const runner = { hooks: {} as any, fire(kind: string) { fired.push(kind); }, reset() {}, clear() {}, endReply() {} };
   const S = { runner, now: 1, posture: { activity: "permission" }, alertUntil: 9999 };
   const C: any = {};
   runInNewContext(source("dashboard-companion-state-machine.js"), { window: { WsCompanion: C }, Date, console, performance });
@@ -89,7 +89,7 @@ test("live attachment wires desired state, visibility, switches and marks throug
     commitLaptopSwap(epoch: number) { commits.push(epoch); },
     getCoLeadState: () => null,
   };
-  const runner = { fire() {}, reset() {}, clear() {}, endReply() {} };
+  const runner = { hooks: {} as any, fire() {}, reset() {}, clear() {}, endReply() {} };
   const pack = { id: "fixture", rev: "one", stateMachine: { bytes: 1 }, manifest: {} };
   const S: any = { runner, rig, model: pack, doc: { hidden: false }, vrmRailVisible: true };
   const C: any = {};

@@ -3,6 +3,7 @@
 // smoke-tested in Studio is validated against the same names it gets on the
 // stage.
 
+import { SPAWN_PRESET_IDS } from "./spawn.ts";
 import type { BuiltinScenarioTable, StateMachineContext } from "./types.ts";
 
 export type ScriptCatalog = StateMachineContext["catalog"];
@@ -11,6 +12,7 @@ export type ScriptCatalog = StateMachineContext["catalog"];
 export type ScriptCatalogSources = {
   /** The pack's clip-v2 catalog (WsCompanion.clipV2.catalog): its action and sentinel keys. */
   clipCatalog?: unknown;
+  stickers?: unknown;
   /** Expression names the renderer offers (VRM vocabulary, the manifest's expressionMap). */
   expressions?: Iterable<string>;
   /** Gesture names the renderer offers. */
@@ -35,5 +37,5 @@ export function scriptCatalog(sources: ScriptCatalogSources, table: BuiltinScena
       if (typeof beat?.gesture === "string") gestures.add(beat.gesture);
     }
   }
-  return { clips: [...clips], expressions: [...expressions], gestures: [...gestures] };
+  return { clips: [...clips], expressions: [...expressions], gestures: [...gestures], stickers: sources.stickers !== null && typeof sources.stickers === "object" && !Array.isArray(sources.stickers) ? Object.keys(sources.stickers) : [], particles: [...SPAWN_PRESET_IDS] };
 }

@@ -1,3 +1,4 @@
+import { SPAWN_PRESET_IDS } from "./spawn.ts";
 // Stage integration of the state machine: the classic runner's inject() and
 // the fire() wrapper in dashboard-companion-state-machine.js, loaded in a vm
 // beside the real scenario runner. The parity test drives the wrapped runner
@@ -198,10 +199,11 @@ test("wrapper: urgent kinds fire classically at once; the script still sees them
   for (const kind of ["ask.open", "session.error", "session.celebrate", "subagent.done", "mail.recv"]) {
     S.runner.clear();
     S.runner.fire(kind, 100, GUARDS);
-    const id = playingOf(S.runner).id;
+    const id = playingOf(S.runner)?.id;
     await flush();
-    assert.equal(playingOf(S.runner).id, id, kind + " keeps the classic beat");
-    assert.ok(Number(TABLE[id]!.priority) > 55, kind + " played an urgent scenario: " + id);
+    assert.equal(playingOf(S.runner)?.id, id, kind + " keeps the classic beat");
+    if (id) assert.ok(Number(TABLE[id]!.priority) > 55, kind + " played an urgent scenario: " + id);
+    else assert.ok(["subagent.done", "mail.recv"].includes(kind), kind + " is a host cue");
   }
   assert.deepEqual(host.events.map(ev => ev.kind),
     ["lead:permission_wait", "lead:error", "lead:turn_done", "lead:tool_activity", "messenger:unread"]);
@@ -448,7 +450,7 @@ test("the stage and Rig Studio build the intent catalog through one builder", ()
   assert.deepEqual(studioCatalog(clipCatalog, { expressionMap: { joy: {} } }, table),
     scriptCatalog({ clipCatalog, expressions: ["joy"] }, table));
   assert.deepEqual(scriptCatalog({ clipCatalog, expressions: ["joy"], gestures: ["bow"] }, table),
-    { clips: ["wave", "idle"], expressions: ["joy", "smirk"], gestures: ["bow", "nod"] });
+    { clips: ["wave", "idle"], expressions: ["joy", "smirk"], gestures: ["bow", "nod"], stickers: [], particles: [...SPAWN_PRESET_IDS] });
 });
 
 test("attach: no wrapping without a usable script or with the built-in engine preferred", () => {

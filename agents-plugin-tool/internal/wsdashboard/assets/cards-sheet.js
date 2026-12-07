@@ -211,15 +211,15 @@
     [board, galEl, cvPages].some(function (box) {
       if (!box) return false;
       n = Array.prototype.find.call(box.querySelectorAll(sel), matches) || null;
-      if (!n && t.panel && window.wbHistory && typeof window.wbHistory.loadTarget === "function") {
+      if (!n && !t.topic && window.wbHistory && typeof window.wbHistory.loadTarget === "function") {
         // The current version can move into an inert history gap after appends.
         Array.prototype.some.call(box.querySelectorAll("template"), function (template) {
           var candidate = Array.prototype.find.call(template.content.querySelectorAll(sel), function (x) {
             var entry = x.closest("[data-panel]");
-            return entry && entry.getAttribute("data-panel") === t.panel && !x.getAttribute("data-key").endsWith(":history") && topicName(template.closest("section.topic")) === t.panelTopic;
+            return (t.panel ? entry && entry.getAttribute("data-panel") === t.panel && !x.getAttribute("data-key").endsWith(":history") : x.getAttribute("data-key") === t.key) && topicName(template.closest("section.topic")) === t.panelTopic;
           });
           if (!candidate) return false;
-          window.wbHistory.loadTarget(box, candidate.id);
+          window.wbHistory.loadTarget(box, t.panel ? candidate.id : (candidate.closest('.wb-entry') || candidate).id);
           n = Array.prototype.find.call(box.querySelectorAll(sel), matches) || null;
           return !!n;
         });
@@ -243,9 +243,10 @@
     if (t.el && t.el !== n) shrinkNode(t);
     t.el = n;
     if (!n) return;
+    if (n.hasAttribute("data-max")) return;
+    if (!t.topic) t.confirmId = (t.panel ? n : n.closest(".wb-entry") || n).id;
     syncBoardMaxAttr(n);
     sizeSheet(t);
-    if (n.hasAttribute("data-max")) return;
     if (t.topic) {
       if (t.freeOffset === undefined) t.freeOffset = captureFreeOffset(n);
       suspendFreeNode(n);
@@ -285,6 +286,9 @@
     });
   }
   function shrinkNode(t) {
+    var row = t.el.closest("[data-wb-held]");
+    if (row && window.wbHistory) window.wbHistory.release(row);
+    t.lookup = null;
     t.el.style.removeProperty("--sheet-inset");
     t.el.removeAttribute("data-max");
     sizeSheetFrames(t.el, false);
@@ -318,7 +322,27 @@
   // its new node, or, with the node gone, nothing is large any more. A
   // focus the update took (the old head's back button) goes to the new one.
   function follow(t) {
-    if (!sheetNode(t)) { maximize(null); return; }
+    var n = sheetNode(t), history = window.wbHistory;
+    var topic = !t.topic && [board, galEl, cvPages].some(function (box) {
+      return box && Array.prototype.some.call(box.querySelectorAll("section.topic[data-topic]"), function (s) { return topicName(s) === t.panelTopic; });
+    });
+    if (!n && (!topic || !t.lookup)) { maximize(null); return; }
+    var row = n && n.closest("[data-wb-held]");
+    if (row && history && t.hold !== row.getAttribute("data-wb-held")) {
+      t.hold = row.getAttribute("data-wb-held");
+      var box = row.closest("section.topic");
+      history.loadTarget(box, t.confirmId);
+      var lookup = t.lookup = history.target(t.confirmId);
+      if (lookup) lookup.then(function (outcome) {
+        if (maxed !== t || t.lookup !== lookup) return;
+        t.lookup = null;
+        if (outcome === "absent" && row.hasAttribute("data-wb-held")) {
+          maximize(null);
+          row.remove();
+        }
+      });
+    }
+    if (!n) return;
     grow(t);
     var a = doc.activeElement, m = sheetBtn(t.el, "d-min");
     if (m && (!a || a === doc.body)) m.focus({ preventScroll: true });

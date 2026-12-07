@@ -103,6 +103,22 @@ func newWinPathTestHarness() *winPathTestHarness {
 	return h
 }
 
+func isolateDefaultWindowsRegistryPath(t *testing.T) {
+	t.Helper()
+	previous := defaultWinPathOps.store
+	defaultWinPathOps.store = newRegistryPathStore(registryPathConfig{
+		goos: "windows",
+		read: func() ([]string, error) {
+			// The standard-directory fallback test must not depend on the host's
+			// installed Git or HKLM/HKCU Registry PATH entries.
+			return nil, nil
+		},
+	})
+	t.Cleanup(func() {
+		defaultWinPathOps.store = previous
+	})
+}
+
 func TestWinPathExpandDedupAndPreserveProcessPath(t *testing.T) {
 	effEnv := []string{
 		`LocalAppData=C:\Users\Alice\AppData\Local`,

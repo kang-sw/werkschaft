@@ -435,7 +435,7 @@ func TestPlanUsageAgyParseClampMalformedAndDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	argsText := string(argsRaw)
-	for _, want := range []string{"-p\n/usage\n--output-format\njson\n--print-timeout\n20s", "AUTO=true", "HOME=" + s.home} {
+	for _, want := range []string{"usage\n--json", "AUTO=true", "HOME=" + s.home} {
 		if !strings.Contains(argsText, want) {
 			t.Fatalf("missing expected arg/env %q in:\n%s", want, argsText)
 		}

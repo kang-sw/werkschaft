@@ -48,7 +48,7 @@
       // topic arrives; this call returns null, as for an unknown target.
       var list = targets.get(id) || [], scope = root || document;
       if (!fetched && (lazyIn(scope) || deferredPending(scope).length) && !list.some(function (t) { return t.root === scope; })) {
-        var t = { root: scope };
+        var t = { root: scope, epoch: historyEpoch, failures: fetchFailures };
         var epoch = historyEpoch;
         t.promise = hydrateTarget(scope, id).then(function () {
           if (epoch !== historyEpoch) return null;
@@ -204,7 +204,8 @@
       if (h.querySelector('.history-gap[data-lazy]') && (saved.shown ? saved.rows || [] : saved.loaded || []).some(function (k) { return !present.has(k); })) rehydrate(root, saved);
       var folds = new Map(saved.folds || []);
       h.querySelectorAll('details[data-key]').forEach(function (d) {
-        if (folds.has(d.getAttribute('data-key'))) d.open = folds.get(d.getAttribute('data-key'));
+        var key = d.getAttribute('data-key');
+        if (folds.has(key) && d.open !== folds.get(key)) d.open = folds.get(key);
       });
       // Latest pN identity wins over obsolete latest-version entry keys.
       if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);
@@ -218,7 +219,7 @@
       // window admitted again (the new card's own fill) included.
       var loaded = new Set(saved.loaded || []);
       if (loaded.size) h.querySelectorAll('.history-live > .timeline-row').forEach(function (n) {
-        if (loaded.has(n.getAttribute('data-row'))) loadedRows.add(n);
+        if (!n.hasAttribute('data-wb-held') && loaded.has(n.getAttribute('data-row'))) loadedRows.add(n);
       });
       (saved.pending || []).forEach(function (p) {
         if (!valid(p.row)) return;
@@ -227,7 +228,7 @@
         var gap = gaps(h).find(function (g) { return Array.from(payload(g).children).some(function (n) { return n.getAttribute('data-row') === p.next; }); });
         var fallback = gaps(h).find(function (g) { return Array.from(payload(g).children).some(function (n) { return n.getAttribute('data-row') === p.before; }); });
         var op = { row: row, gap: gap, fallback: fallback, direction: p.direction, height: p.height, loaded: !!p.loaded };
-        if (op.loaded) loadedRows.add(row);
+        if (op.loaded && !row.hasAttribute('data-wb-held')) loadedRows.add(row);
         h._wbHistoryPending.push(op); progress(h, op);
       });
       kept.apply();
@@ -498,6 +499,8 @@
     if (!h._wbHistoryOut || !h.isConnected) return;
     var live = h.querySelector('.history-live'), topic = h.closest('.topic'), a = document.activeElement;
     if (!live || !topic || topic.hasAttribute('data-max')) return;
+    // Consume this exit: focusout and idle retries must wait for the next one.
+    if (foldProtected(topic)) { h._wbHistoryOut = false; return; }
     var rows = Array.from(live.children).filter(function (n) { return loadedRows.has(n); });
     if (!rows.length) return;
     // Focus inside a row the fold would detach, or an answer in progress,
@@ -532,7 +535,7 @@
   // the run's own gap was exhausted.
   function refold(h) {
     var live = h.querySelector('.history-live'), kids = Array.from(live.children);
-    function foldable(n) { return loadedRows.has(n) || n.matches('.history-gap'); }
+    function foldable(n) { return !foldProtected(n) && (loadedRows.has(n) || n.matches('.history-gap')); }
     for (var i = 0; i < kids.length;) {
       if (!foldable(kids[i])) { i++; continue; }
       var run = [];
@@ -735,6 +738,7 @@
   }
   function resetHistory() {
     historyEpoch++;
+    heldRows.clear();
     Array.from(sliceHandles).forEach(cancelSlice);
     sliceHandles.clear();
     pausedSlices.length = 0;
