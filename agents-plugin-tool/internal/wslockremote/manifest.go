@@ -77,7 +77,7 @@ func describe(root, name string, i fs.FileInfo) (entry, error) {
 		e.Type = "link"
 		e.Size = 0
 		var err error
-		e.Link, err = os.Readlink(filepath.Join(root, filepath.FromSlash(name)))
+		e.Link, err = readLink(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
 			return e, err
 		}
@@ -88,6 +88,13 @@ func describe(root, name string, i fs.FileInfo) (entry, error) {
 		return e, fmt.Errorf("unsupported special file %q", name)
 	}
 	return e, nil
+}
+
+// readLink returns the wire form: Windows stores relative targets with
+// backslashes, while manifests and receivers use slash-separated targets.
+func readLink(p string) (string, error) {
+	target, err := os.Readlink(p)
+	return filepath.ToSlash(target), err
 }
 
 func scanTree(ctx context.Context, root string, excludes []string, checkLinks bool) ([]entry, error) {
@@ -123,7 +130,7 @@ func scanTree(ctx context.Context, root string, excludes []string, checkLinks bo
 		var e entry
 		if !checkLinks && i.Mode()&os.ModeSymlink != 0 {
 			e = entry{Path: rel, Type: "link"}
-			e.Link, err = os.Readlink(p)
+			e.Link, err = readLink(p)
 		} else {
 			e, err = describe(root, rel, i)
 		}

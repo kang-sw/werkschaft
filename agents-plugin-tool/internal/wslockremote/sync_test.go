@@ -329,6 +329,30 @@ func TestSyncAndFetchRejectEscapingLinks(t *testing.T) {
 	}
 }
 
+// Windows stores relative targets with backslashes; the wire form is slashed,
+// and a link may precede its in-tree target in walk order.
+func TestSyncAndFetchKeepNestedRelativeLinks(t *testing.T) {
+	local, remote, back := t.TempDir(), t.TempDir(), t.TempDir()
+	putSync(t, local, "tree/nested/tool", "bin")
+	makeSyncLink(t, "nested/tool", filepath.Join(local, "tree/link"))
+	f := newSyncFixture(t, remote)
+	if err := PushSync(f.ctx, f, SyncOptions{LocalRoot: local, Dirs: []string{"tree"}, Transport: "tar"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := FetchPaths(f.ctx, f, back, []string{"tree"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{remote, back} {
+		target, err := readLink(filepath.Join(root, "tree/link"))
+		if err != nil || target != "nested/tool" {
+			t.Fatalf("%s link = %q, %v", root, target, err)
+		}
+		if body, err := os.ReadFile(filepath.Join(root, "tree/link")); err != nil || string(body) != "bin" {
+			t.Fatalf("%s link body = %q, %v", root, body, err)
+		}
+	}
+}
+
 func TestSyncReceiverRejectsExistingSymlinkParent(t *testing.T) {
 	root, outside := t.TempDir(), t.TempDir()
 	makeSyncLink(t, outside, filepath.Join(root, "link"))

@@ -143,7 +143,7 @@ func syncSnapshot(t *testing.T, root string) map[string]string {
 			if err != nil {
 				return err
 			}
-			out[rel] = "link:" + target
+			out[rel] = "link:" + filepath.ToSlash(target)
 		case i.IsDir():
 			out[rel] = fmt.Sprintf("dir:%o:%d", mode, i.ModTime().Unix())
 		default:
@@ -182,8 +182,13 @@ func TestSyncRsyncTarParityOneConn(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(local, transport, "tree", "empty"), 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink("nested/tool", filepath.Join(local, transport, "tree", "link")); err != nil {
-			t.Fatalf("fixture requires symlink support: %v", err)
+		// This test's rsync server runs on the controller OS. MSYS2/Cygwin rsync
+		// cannot create a symlink before its target exists, so Windows remote
+		// workers never advertise rsync; Windows covers the controller side only.
+		if runtime.GOOS != "windows" {
+			if err := os.Symlink("nested/tool", filepath.Join(local, transport, "tree", "link")); err != nil {
+				t.Fatalf("fixture requires symlink support: %v", err)
+			}
 		}
 		for name, body := range map[string]string{"node_modules/remote": "cache", "remote.o": "cache", "anchored/remote": "cache"} {
 			syncTestPut(t, remote, prefix+name, body)
