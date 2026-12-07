@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>실행 잠금 큐 및 이력 UI — Werkschaft Interactive Mockup</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mockup-app" id="mockup-app">
+    <!-- Slim Top Mockup Controls Toolbar (outside the simulated Werkschaft frame) -->
+    <header class="mockup-bar" aria-label="목업 미리보기 컨트롤">
+      <div class="mockup-brand">
+        <span class="mockup-tag">MOCKUP</span>
+        <strong class="mockup-title">실행 잠금 큐 · 이력 (exec.locked)</strong>
+      </div>
+
+      <nav class="mockup-scenarios" aria-label="시나리오 전환">
+        <button type="button" class="mctrl-btn" data-scenario="active-queued" aria-pressed="true">1. 실행+대기 (로컬·w5090)</button>
+        <button type="button" class="mctrl-btn" data-scenario="idle-history" aria-pressed="false">2. 유휴 (이력 조회)</button>
+        <button type="button" class="mctrl-btn" data-scenario="fence-uac" aria-pressed="false">3. 펜싱 대기 · UAC 오류</button>
+        <button type="button" class="mctrl-btn" data-scenario="mobile-alert" aria-pressed="false">4. 모바일 좁은 폭 (알림 배너)</button>
+      </nav>
+
+      <div class="mockup-controls-right">
+        <button type="button" class="mctrl-btn subtle" id="btn-sim-step" title="SSE 잠금 상태 전환 시뮬레이션">SSE 진행</button>
+        <div class="mctrl-seg" role="group" aria-label="뷰포트 전환">
+          <button type="button" data-viewport-btn="desktop" aria-pressed="true">Desktop</button>
+          <button type="button" data-viewport-btn="mobile" aria-pressed="false">Mobile ≤600px</button>
+        </div>
+        <div class="mctrl-seg" role="group" aria-label="테마 전환">
+          <button type="button" data-theme-btn="dark" aria-pressed="true">Dark</button>
+          <button type="button" data-theme-btn="light" aria-pressed="false">Light</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Simulated Werkschaft Variant D IDE Shell Frame -->
+    <div class="sim-viewport-wrap">
+      <div class="sim-frame" id="sim-frame" data-viewport="desktop">
+        <!-- 36px Continuous Outer Topbar -->
+        <div class="sim-top" aria-label="Werkschaft 상단 바">
+          <div class="sim-top-left">
+            <span class="sim-logo" aria-hidden="true">
+              <svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 4.5h12M3 9h8M3 13.5h10"/>
+              </svg>
+            </span>
+            <span class="sim-ws-name">devenv</span>
+            <span class="sim-sep">/</span>
+            <span class="sim-sess-name">frolic-suction-henchman</span>
+            <span class="sim-sse" id="sim-sse" title="SSE 스트림 연결됨 (locks rev 반영 중)">
+              <i class="sim-sse-dot" aria-hidden="true"></i>
+              <span class="sim-sse-rev" id="sim-sse-rev">rev 14</span>
+            </span>
+          </div>
+          <div class="sim-top-center">
+            <button type="button" class="tkqs-btn" tabindex="-1" aria-label="빠른 검색">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+              </svg>
+              <span class="tkqs-ph">티켓·세션 검색</span>
+              <kbd class="tkqs-kbd">Ctrl+K</kbd>
+            </button>
+          </div>
+          <div class="sim-top-right">
+            <span class="sim-chip">w5090 연결됨</span>
+          </div>
+        </div>
+
+        <!-- 12px-rounded Inset Stage Well -->
+        <main class="sim-stage" id="sim-stage">
+          <div class="sim-convo-col">
+            <!-- Session Conversation Context Preview -->
+            <section class="sim-convo-feed" aria-label="세션 대화 미리보기">
+              <div class="sim-msg sim-msg-user">
+                <div class="sim-mh"><span>사용자</span> · <span>14:44</span></div>
+                <div class="sim-bub">w5090 원격 빌드와 로컬 테스트를 잠금 레인별로 실행하고 상태를 확인해 줘.</div>
+              </div>
+              <div class="sim-msg sim-msg-lead">
+                <div class="sim-mh"><b>Lead</b> · <span class="sim-mono">ws/exec.locked</span> · <span>14:45</span></div>
+                <div class="sim-bub">
+                  <p><code>default</code> 레인에 원격(<code>w5090</code>) 테스트와 로컬 테스트를 등록했습니다. 현재 선행 작업 완료를 기다리는 작업은 컴포저 상단 HUD와 우측 하단 <b>Lock</b> 드로어에서 실시간으로 확인·취소할 수 있습니다.</p>
+                </div>
+              </div>
+
+              <!-- Inline Feedback Toast (for session links / actions inside the frame) -->
+              <div class="sim-toast" id="sim-toast" role="status" aria-live="polite" hidden></div>
+            </section>
+
+            <!-- Conversation Composer + Exec HUD Preview Strip -->
+            <section class="composer" id="sim-composer" aria-label="세션 컴포저 및 Exec HUD 미리보기">
+              <!-- Floating seam badge strip (.cbadges) -->
+              <div class="cbadges" id="sim-cbadges">
+                <span class="ibadge-spacer" aria-hidden="true"></span>
+                <div class="sbwrap">
+                  <div class="xgroup" id="xgroup" role="toolbar" aria-label="실행 작업 HUD">
+                    <!-- Populated dynamically by app.js from MockLockApi.getExecJobs() -->
+                  </div>
+                  <button type="button" class="sbadge idle" tabindex="-1" title="서브에이전트">
+                    <span class="slabel">서브에이전트</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Tooltip for Exec HUD chips -->
+              <div class="xtip" id="xtip" role="tooltip" hidden></div>
+
+              <div class="cfield">
+                <div class="cinput-placeholder">메시지를 입력하거나 !명령으로 실행…</div>
+              </div>
+              <div class="cfoot">
+                <span class="cfoot-hint">Ctrl+Enter 전송</span>
+                <span class="cfoot-sp"></span>
+                <span class="cfoot-badge">허용: 자동</span>
+                <button type="button" class="csend" tabindex="-1" aria-label="전송">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 12h14M13 5l7 7-7 7"/>
+                  </svg>
+                </button>
+              </div>
+            </section>
+          </div>
+        </main>
+
+        <!-- Anchored Upward Popover Drawer (.rpop.lk-pop) -->
+        <section class="rpop lk-pop" id="locks-pop" role="dialog" aria-label="실행 잠금 큐 및 이력" tabindex="-1" hidden>
+          <!-- Header -->
+          <div class="lk-hd">
+            <div class="lk-title-wrap">
+              <svg class="i lk-hd-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
+              <b class="lk-title">실행 잠금</b>
+              <span class="lk-sum" id="lk-sum"></span>
+            </div>
+            <span class="lk-sp"></span>
+            <button type="button" class="lk-ibtn" id="lk-refresh" title="잠금 상태 새로고침 (GET /api/locks)" aria-label="새로고침">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+              </svg>
+            </button>
+            <button type="button" class="lk-ibtn" id="lk-close" title="닫기 (Esc)" aria-label="닫기">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Segmented Drawer Tabs -->
+          <div class="lk-tabs-bar">
+            <div class="lk-tabs" role="tablist" aria-label="잠금 보기 전환">
+              <button type="button" class="lk-tab" role="tab" id="tab-active" data-tab="active" aria-selected="true" aria-controls="panel-active">
+                <span>실행·대기</span>
+                <span class="lk-tab-badge" id="badge-active">활성 0 · 대기 0</span>
+              </button>
+              <button type="button" class="lk-tab" role="tab" id="tab-history" data-tab="history" aria-selected="false" aria-controls="panel-history">
+                <span>실행 이력</span>
+                <span class="lk-tab-badge" id="badge-history">이력 0</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- UAC / Error Banner Slot -->
+          <div class="lk-alert-slot" id="lk-alert-slot" hidden></div>
+
+          <!-- Active & Queued Panel -->
+          <div class="lk-panel" id="panel-active" role="tabpanel" aria-labelledby="tab-active">
+            <div class="lk-profile-strip" id="lk-profile-strip"></div>
+            <div class="lk-body" id="lk-active-list"></div>
+          </div>
+
+          <!-- Execution History Panel -->
+          <div class="lk-panel" id="panel-history" role="tabpanel" aria-labelledby="tab-history" hidden>
+            <div class="lk-hist-tools">
+              <div class="lk-filters" role="group" aria-label="이력 필터">
+                <button type="button" class="lk-fchip" data-filter="all" aria-pressed="true">전체</button>
+                <button type="button" class="lk-fchip" data-filter="local" aria-pressed="false">로컬</button>
+                <button type="button" class="lk-fchip" data-filter="remote" aria-pressed="false">원격</button>
+                <button type="button" class="lk-fchip lk-is-err" data-filter="failed" aria-pressed="false">실패·타임아웃</button>
+              </div>
+              <div class="lk-search-wrap">
+                <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+                </svg>
+                <input type="search" class="lk-search" id="lk-hist-search" placeholder="레인·명령·세션 검색…" aria-label="실행 이력 검색">
+              </div>
+            </div>
+            <div class="lk-body" id="lk-history-list"></div>
+            <div class="lk-hist-foot">
+              <span class="lk-ring-note">메모리 링 버퍼 (최근 100건 보관 · 파일 I/O 없음)</span>
+              <button type="button" class="lk-btn lk-btn-ghost" id="lk-clear-history">이력 비우기</button>
+            </div>
+          </div>
+
+          <!-- Footer Status Note -->
+          <div class="lk-note" id="lk-note" data-idle="SSE 실시간 동기화 중 · 0-open I/O 없음"></div>
+        </section>
+
+        <!-- 26px Global Bottom Status Bar -->
+        <footer class="shell-bottom" id="shell-bottom" aria-label="상태 표시줄">
+          <div class="bot-left" id="slot-bot-left">
+            <button type="button" class="bot-btn rail-home" title="세션 홈" aria-label="세션 홈">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+              </svg>
+              <span class="bot-lbl">세션</span>
+            </button>
+            <button type="button" class="bot-btn memo-count" title="메모" aria-label="메모">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/>
+              </svg>
+              <span class="bot-lbl">메모</span>
+              <span class="memo-badge">2</span>
+            </button>
+            <button type="button" class="bot-btn" title="전역 설정" aria-label="전역 설정">
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+              </svg>
+              <span class="bot-lbl">설정</span>
+            </button>
+          </div>
+
+          <div class="bot-center" id="slot-bot-center">
+            <span class="talert" id="talert" hidden></span>
+          </div>
+
+          <div class="bot-right" id="slot-bot-right">
+            <button type="button" class="usage-toggle" aria-label="플랜 사용량" title="플랜 사용량">
+              <span class="usage-dot" aria-hidden="true"></span>
+              <span class="usage-lbl">사용량 34%</span>
+            </button>
+            <a class="d-ins-entry" href="#insights" title="인사이트" aria-label="인사이트" onclick="return false;">
+              <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V7.5M8 11V3.5M11.5 11V6"/></svg>
+            </a>
+            <button type="button" class="ep-trigger" id="ephemeral-trigger" data-state="idle" data-has-err="false" title="일회성 호출 (Ephemeral)" aria-label="일회성 호출">
+              <span class="ep-dot" aria-hidden="true"></span>
+              <svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M8.8 1.8L3.5 9h4.2l-.7 5.2L12.5 7H8.3l.5-5.2z"/></svg>
+              <span class="ep-count" id="ep-count">0</span>
+            </button>
+
+            <!-- NEW: Lock Queue & History Trigger (#locks-trigger) -->
+            <button type="button" class="lk-trigger" id="locks-trigger" data-state="idle" aria-haspopup="dialog" aria-controls="locks-pop" aria-expanded="false" title="실행 잠금 큐 및 이력" aria-label="실행 잠금 큐 및 이력">
+              <span class="lk-dot" aria-hidden="true"></span>
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
+              <span class="lk-label" id="lk-pill-label">Lock 0</span>
+            </button>
+
+            <button type="button" class="hd-trigger" id="holders-trigger" data-state="ok" title="프로세스 홀더" aria-label="프로세스 홀더">
+              <span class="hd-dot" aria-hidden="true"></span>
+              <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>
+              </svg>
+              <span class="hd-count" id="hd-count">3</span>
+            </button>
+          </div>
+        </footer>
+      </div>
+    </div>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
