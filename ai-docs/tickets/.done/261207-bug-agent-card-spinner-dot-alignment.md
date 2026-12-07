@@ -1,5 +1,6 @@
 ---
 title: 에이전트 카드 작업 중 스피너 링·내부 점 정렬 오차 수정
+completed: 2026-12-07
 ---
 
 # Fix Agent Card Spinning Status Dot Alignment
@@ -51,3 +52,8 @@ On Overview / topic-card active agent ribbons (for example, running / "사고 �
 
 - Run targeted `w5090` checks on `internal/wsdashboard`, including CSS collision/lint tests.
 - Run a Chromium bounding-box / visual symmetry check of `.d-ov-status-dot[data-spinning="true"]` vs `::after` center at `1.0x` and `1.25x` `deviceScaleFactor`, confirming `|dx| <= 0.5px`, `|dy| <= 0.5px`, and uniform radial clearance.
+
+
+## Resolution (2026-12-07)
+
+Merged to develop at f56ae6ccb873c017568fca9d369e91e9e7e5f99a after code-review-lite clean (d11cf7ac-01-findings.md) and w5090 Chromium DPR 1/1.25 pixel-alignment verification.
