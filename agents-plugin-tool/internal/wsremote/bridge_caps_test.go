@@ -112,8 +112,7 @@ func TestBridgeAccountOwnerAndRoomOwnerSlots(t *testing.T) {
 
 	g := newBridgeTestFixture(t, false)
 	sleeping := make(chan struct{}, 1)
-	g.store = af.store
-	g.opts.Store = af.store
+	g.replaceStore(t, af.store)
 	g.opts.HTTPClient = af.server.Client()
 	g.opts.CFDeploy.Sleep = func(ctx context.Context, _ time.Duration) error {
 		select {

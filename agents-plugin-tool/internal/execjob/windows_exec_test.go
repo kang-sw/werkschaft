@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -53,9 +54,13 @@ func TestWindowsScriptSpill(t *testing.T) {
 }
 
 func TestWindowsScriptStdinAndParameters(t *testing.T) {
-	bash, err := exec.LookPath("bash")
+	shellArgv, err := ShellArgv("true", os.Environ())
 	if err != nil {
 		t.Skip(err)
+	}
+	bash := shellArgv[0]
+	if isWindowsWSLFallback(bash) || (runtime.GOOS != "windows" && !strings.Contains(strings.ToLower(filepath.Base(bash)), "bash")) {
+		t.Skipf("skipping non-Git-Bash shell fallback %s", bash)
 	}
 	script := strings.Repeat("# padding\n", 1200) + `printf '%s|' "$#" "$@"; cat; exit 7`
 	argv, err := spillWindowsScript([]string{"bash.exe", "--noprofile", "--norc", "-c", script}, true, filepath.Join(t.TempDir(), "script.sh"))
@@ -68,6 +73,23 @@ func TestWindowsScriptStdinAndParameters(t *testing.T) {
 	if string(out) != "0|input" || err == nil || cmd.ProcessState.ExitCode() != 7 {
 		t.Fatalf("%q %v", out, err)
 	}
+}
+
+func isWindowsWSLFallback(shell string) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	clean := filepath.Clean(shell)
+	for _, envVar := range []string{"SystemRoot", "WINDIR"} {
+		if root := os.Getenv(envVar); root != "" {
+			for _, sub := range []string{"System32", "SysWOW64"} {
+				if strings.EqualFold(clean, filepath.Join(root, sub, "bash.exe")) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func TestWindowsPythonEnv(t *testing.T) {

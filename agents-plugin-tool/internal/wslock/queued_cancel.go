@@ -17,10 +17,18 @@ func queueGatePath(dir, id, state string) string {
 	return filepath.Join(dir, ".tmp", id+".queue-"+state)
 }
 
-// CancelQueued competes with Acquire's final gate by renaming the same ready
-// token. Exactly one rename can consume it. The token is a type-5 interprocess
-// protocol file under .tmp, which older v1 readers already skip. Old controllers
-// publish no token, so cancellation fails closed without touching their domains.
+// withQueueGate serializes queued-gate state checks and transitions under a
+// platform-appropriate gate. On Windows, an exclusive delete-on-close handle
+// serializes same-process and cross-process contenders; on Unix, atomic rename
+// already serializes contenders directly.
+func withQueueGate(dir, id string, fn func() error) error {
+	return withQueueGateOS(queueGatePath(dir, id, "gate"), fn)
+}
+
+// CancelQueued competes with Acquire's final gate and rechecks token state
+// before transitioning ready->cancelled. The tokens live only under .tmp,
+// which older v1 readers skip. Old controllers publish no token, so
+// cancellation fails closed without touching their domains.
 // After success the caller must stop the controller; Acquire waits for its
 // context cancellation so the holder can record user-stop intent before exit.
 func CancelQueued(root, lane, id string) error {
@@ -38,55 +46,92 @@ func CancelQueued(root, lane, id string) error {
 	if err != nil {
 		return err
 	}
-	err = os.Rename(queueGatePath(dir, id, "ready"), queueGatePath(dir, id, "cancelled"))
-	if os.IsNotExist(err) {
-		// A previous Dequeue may have won while the holder stop failed. Its
-		// consumed token remains until completion, permitting a safe stop retry.
-		_, retryErr := os.Stat(queueGatePath(dir, id, "cancelled"))
-		if retryErr == nil {
-			return nil
+	if _, err := os.Stat(filepath.Join(dir, ".tmp")); err != nil {
+		if os.IsNotExist(err) {
+			return ErrNotQueued
 		}
-		if !os.IsNotExist(retryErr) {
-			return retryErr
-		}
-		return ErrNotQueued
+		return err
 	}
-	return err
+	return withQueueGate(dir, id, func() error {
+		cancelled := queueGatePath(dir, id, "cancelled")
+		if _, err := os.Stat(cancelled); err == nil {
+			// A previous Dequeue already won while the holder stop failed. Its
+			// consumed token remains until completion, permitting a safe stop retry.
+			return nil
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		if _, err := os.Stat(queueGatePath(dir, id, "claimed")); err == nil {
+			return ErrNotQueued
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		err := renameQueueFile(queueGatePath(dir, id, "ready"), cancelled)
+		if os.IsNotExist(err) {
+			if _, retryErr := os.Stat(cancelled); retryErr == nil {
+				return nil
+			} else if !os.IsNotExist(retryErr) {
+				return retryErr
+			}
+			return ErrNotQueued
+		}
+		return err
+	})
 }
 
 func (a *Lease) prepareQueueGate() error {
 	if !a.lock.options.QueuedCancel {
 		return nil
 	}
-	a.lock.io.opens.Add(1)
-	f, err := os.OpenFile(queueGatePath(a.lock.dir, a.entry.id, "ready"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	a.lock.io.closes.Add(1)
-	return f.Close()
+	return withQueueGate(a.lock.dir, a.entry.id, func() error {
+		a.lock.io.opens.Add(1)
+		f, err := os.OpenFile(queueGatePath(a.lock.dir, a.entry.id, "ready"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		a.lock.io.closes.Add(1)
+		return f.Close()
+	})
 }
 
 func (a *Lease) claimQueueGate() error {
 	if !a.lock.options.QueuedCancel {
 		return nil
 	}
-	a.lock.io.renames.Add(1)
-	err := os.Rename(queueGatePath(a.lock.dir, a.entry.id, "ready"), queueGatePath(a.lock.dir, a.entry.id, "claimed"))
-	if os.IsNotExist(err) {
-		// A successful Dequeue consumed the token before critical work began.
-		return context.Canceled
-	}
-	return err
+	return withQueueGate(a.lock.dir, a.entry.id, func() error {
+		a.lock.io.stats.Add(1)
+		if _, err := os.Stat(queueGatePath(a.lock.dir, a.entry.id, "cancelled")); err == nil {
+			// A successful Dequeue consumed the token before critical work began.
+			return context.Canceled
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		claimed := queueGatePath(a.lock.dir, a.entry.id, "claimed")
+		a.lock.io.stats.Add(1)
+		if _, err := os.Stat(claimed); err == nil {
+			return nil
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		a.lock.io.renames.Add(1)
+		err := renameQueueFile(queueGatePath(a.lock.dir, a.entry.id, "ready"), claimed)
+		if os.IsNotExist(err) {
+			// A successful Dequeue consumed the token before critical work began.
+			return context.Canceled
+		}
+		return err
+	})
 }
 
 // removeQueueGate is used only after completion or an independent domain-empty
 // proof. Fixed marker names avoid scanning .tmp or touching payload files.
 func (l *Lock) removeQueueGate(id string) error {
-	for _, state := range []string{"ready", "claimed", "cancelled"} {
-		if err := l.remove(filepath.Join(".tmp", id+".queue-"+state)); err != nil {
-			return err
+	return withQueueGate(l.dir, id, func() error {
+		for _, state := range []string{"ready", "claimed", "cancelled"} {
+			if err := l.remove(filepath.Join(".tmp", id+".queue-"+state)); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }

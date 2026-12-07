@@ -239,8 +239,7 @@ func TestBridgeAttachmentCertifiedOwnerLifecycle(t *testing.T) {
 	}
 	f := newBridgeTestFixture(t, false)
 	sleeping := make(chan struct{}, 1)
-	f.store = af.store
-	f.opts.Store = af.store
+	f.replaceStore(t, af.store)
 	f.opts.HTTPClient = af.server.Client()
 	f.opts.CFDeploy.Sleep = func(ctx context.Context, _ time.Duration) error {
 		select {
