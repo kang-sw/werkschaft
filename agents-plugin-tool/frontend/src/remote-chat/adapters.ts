@@ -29,7 +29,7 @@ export type AdapterEvent =
   | { type: "gap_detected"; earliestSeq: number }
   | { type: "state"; state: AdapterState; error?: string }
   | { type: "revoked" }
-  | { type: "error"; code: string; message?: string }
+  | { type: "error"; envelopeId?: string; code: string; message?: string }
   | ({ type: "cf_deploy_progress" } & CFDeployStatus);
 
 export interface HostAdapter {
@@ -40,7 +40,7 @@ export interface HostAdapter {
   connect(): void;
   disconnect(): void;
   reconnectNow?(): void;
-  send(envelope: DeviceEnvelope): Promise<void>;
+  send(envelope: DeviceEnvelope, onEnvelope?: (id: string) => void): Promise<void>;
   /** Fulfillment means the event is durable. A rejection prevents its ACK. */
   subscribe(listener: (event: AdapterEvent) => Promise<void> | void): () => void;
   ownConversation(convId: string): void;
@@ -367,7 +367,7 @@ abstract class SocketHostAdapter implements HostAdapter {
     if (!socket || socket !== this.socket || socket.readyState !== 1 || this.stopped) throw new Error("Host is disconnected");
     socket.send(typeof value === "string" ? value : JSON.stringify(value));
   }
-  abstract send(envelope: DeviceEnvelope): Promise<void>;
+  abstract send(envelope: DeviceEnvelope, onEnvelope?: (id: string) => void): Promise<void>;
   abstract ownConversation(convId: string): void;
   abstract ack(convId: string, seq: number): Promise<void>;
 }
@@ -411,7 +411,7 @@ export class LocalDaemonHostAdapter extends SocketHostAdapter {
     this.owned.add(convId);
     if (this.socket?.readyState === 1) this.write({ type: "claim", conv_id: convId });
   }
-  async send(envelope: DeviceEnvelope): Promise<void> {
+  async send(envelope: DeviceEnvelope, onEnvelope?: (id: string) => void): Promise<void> {
     if (envelope.type !== "message") throw new Error("Local transport requires a message");
     this.ownConversation(envelope.conv_id);
     this.write(envelope);
@@ -494,7 +494,7 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
   protected override ping(): string { return "ping"; }
   protected override pong(): string { return "pong"; }
   ownConversation(_convId: string): void {}
-  async send(envelope: DeviceEnvelope): Promise<void> {
+  async send(envelope: DeviceEnvelope, onEnvelope?: (id: string) => void): Promise<void> {
     const socket = this.socket;
     if (!socket || socket.readyState !== 1 || this.stopped) throw new Error("Host is disconnected");
     const c = this.credentials();
@@ -508,6 +508,7 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         : crypto.randomUUID();
     const id = await normalizeWireEnvelopeId(seed);
     const ciphertext = sealEnvelope(keys.d2h, this.hostId, c.slot, "d2h", id, attachmentWirePayload(envelope));
+    onEnvelope?.(id);
     this.write({ type: "send", envelope_id: id, ciphertext }, socket);
   }
   async ack(_convId: string, seq: number): Promise<void> {
@@ -556,7 +557,7 @@ export class RemoteRelayHostAdapter extends SocketHostAdapter {
         }
         return;
       case "error":
-        await this.emit({ type: "error", code: typeof frame.code === "string" ? frame.code : "relay_error" });
+        await this.emit({ type: "error", envelopeId: typeof frame.envelope_id === "string" ? frame.envelope_id : undefined, code: typeof frame.code === "string" ? frame.code : "relay_error" });
         return;
       default: throw new Error("Unsupported relay frame");
     }

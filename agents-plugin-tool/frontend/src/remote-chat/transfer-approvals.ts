@@ -8,7 +8,7 @@ export function terminalTransfer(status: TransferApprovalRecord["status"]): bool
 }
 interface ApprovalOptions {
   store: RemoteChatStore;
-  send(hostId: string, envelope: DeviceEnvelope): Promise<void>;
+  send(hostId: string, envelope: DeviceEnvelope, onEnvelope: (id: string) => void): Promise<void>;
   now?: () => number;
 }
 /** Memory-first cards, backed by namespaced rows in the existing vapid store. */
@@ -19,6 +19,14 @@ export class TransferApprovals {
   private readonly listeners = new Set<() => void>();
   private tail: Promise<unknown> = Promise.resolve();
   private closed = false;
+  private pending = new Map<string, { host: string; transfer: string; resolve: () => void; reject: (error: Error) => void }>();
+  relay(host: string, envelopeId?: string, error?: string): void {
+    for (const [id, pending] of this.pending) {
+      if (pending.host !== host || envelopeId !== undefined && id !== envelopeId) continue;
+      this.pending.delete(id);
+      if (error) pending.reject(new Error(error)); else pending.resolve();
+    }
+  }
   constructor(options: ApprovalOptions) {
     this.options = options;
     this.ready = this.restore();
@@ -60,6 +68,11 @@ export class TransferApprovals {
     if (removed) this.changed();
   }
   receive(hostId: string, event: TransferApprovalRequestEnvelope | TransferApprovalStatusEnvelope): Promise<void> {
+    if (event.type === "transfer_approval_status") {
+      for (const [id, pending] of this.pending) {
+        if (pending.host === hostId && pending.transfer === event.transfer_id) this.relay(hostId, id);
+      }
+    }
     return this.queue(async () => {
       const id = transferRecordID(hostId, event.transfer_id), prior = this.rows.get(id);
       if (event.type === "transfer_approval_request") {
@@ -76,19 +89,28 @@ export class TransferApprovals {
       await this.prune();
     });
   }
-  decide(hostId: string, transferId: string, decision: "approve" | "deny"): Promise<void> {
-    return this.queue(async () => {
-      if (decision !== "approve" && decision !== "deny") throw new Error("Invalid transfer decision");
-      const row = this.rows.get(transferRecordID(hostId, transferId)), request = row?.request;
-      if (!row || !request || row.status !== "pending_approval" || row.deciding || Date.parse(request.expires_at) <= this.now()) throw new Error("transfer_not_pending");
-      row.deciding = true; this.changed();
+  async decide(hostId: string, transferId: string, decision: "approve" | "deny"): Promise<void> {
+    await this.ready;
+    if (decision !== "approve" && decision !== "deny") throw new Error("Invalid transfer decision");
+    const row = this.rows.get(transferRecordID(hostId, transferId)), request = row?.request;
+    if (!row || !request || row.status !== "pending_approval" || row.deciding || Date.parse(request.expires_at) <= this.now()) throw new Error("transfer_not_pending");
+    row.deciding = true; this.changed();
+    try {
+      let wireId: string | undefined;
+      let resolve!: () => void, reject!: (error: Error) => void;
+      const accepted = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
+      void accepted.catch(() => {});
       try {
         await this.options.send(hostId, { v: 1, type: "transfer_approval_decision", transfer_id: transferId, decision,
           sha256: request.attachments.map(a => a.sha256),
           recipients: request.recipients.map(r => ({ host_id: r.host_id, session_reply_id: r.session_reply_id })),
-          ts: new Date(this.now()).toISOString() });
-      } catch (error) { delete row.deciding; this.changed(); throw error; }
-    });
+          ts: new Date(this.now()).toISOString() }, id => {
+            wireId = id; this.pending.set(id, { host: hostId, transfer: transferId, resolve, reject });
+          });
+        if (wireId) await accepted;
+      } finally { if (wireId) this.pending.delete(wireId); }
+    } catch (error) { delete row.deciding; this.changed(); throw error; }
   }
-  destroy(): void { this.closed = true; this.listeners.clear(); }
+
+  destroy(): void { this.closed = true; for (const pending of this.pending.values()) pending.reject(new Error("closed")); this.pending.clear(); this.listeners.clear(); }
 }

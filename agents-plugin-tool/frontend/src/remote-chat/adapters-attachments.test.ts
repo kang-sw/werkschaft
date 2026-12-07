@@ -82,3 +82,25 @@ test("duplicate descriptor keys discard metadata without discarding message text
     assert.equal("attachments" in f.events[0]!, false);
   }
 });
+
+test("relay acknowledgments preserve decision envelope correlation", async t => {
+  const f = await relay(); t.after(() => f.adapter.disconnect());
+  f.adapter.connect(); const socket = f.ws.all[0]!; socket.open();
+  let id = "";
+  await f.adapter.send({ v: 1, type: "transfer_approval_decision", transfer_id: request().transfer_id,
+    decision: "approve", sha256: request().attachments.map(a => a.sha256),
+    recipients: request().recipients.map(r => ({ host_id: r.host_id, session_reply_id: r.session_reply_id })), ts }, wire => { id = wire; });
+  assert.ok(id);
+  const received = new Promise<void>(resolve => f.adapter.subscribe(e => {
+    if (e.type === "accepted" && e.envelopeId === id) resolve();
+  }));
+  socket.message({ type: "error", code: "rate_limited", envelope_id: id });
+  socket.message({ type: "error", code: "store_error", envelope_id: id });
+  socket.message({ type: "accepted", envelope_id: id });
+  await received;
+  assert.deepEqual(f.events.filter(e => e.type === "error" || e.type === "accepted"), [
+    { type: "error", code: "rate_limited", envelopeId: id },
+    { type: "error", code: "store_error", envelopeId: id },
+    { type: "accepted", envelopeId: id },
+  ]);
+});

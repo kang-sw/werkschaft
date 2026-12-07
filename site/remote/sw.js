@@ -1,4 +1,4 @@
-const CACHE = 'ws-remote-shell-v4';
+const CACHE = 'ws-remote-shell-v5';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './app.mjs', './icon.svg', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -70,7 +70,7 @@ self.addEventListener('push', (event) => {
   event.waitUntil((async () => {
     await self.registration.showNotification([room || sender, host].filter(Boolean).join(' · ') || 'Werkschaft Remote', {
       body, icon: './icon-192.png', badge: './icon-192.png',
-      tag: conv_id ? 'ws-conv:' + conv_id : 'ws-remote-activity',
+      tag: approvals ? 'ws-approval:' + conv_id : conv_id ? 'ws-conv:' + conv_id : 'ws-remote-activity',
       renotify: payload.quiet !== true,
       ...(payload.quiet === true ? { silent: true } : {}),
       data: { conv_id, url, ...(approvals ? { approvals: true } : {}) },
@@ -78,7 +78,7 @@ self.addEventListener('push', (event) => {
     try {
       const navigator = self.navigator;
       if (navigator?.setAppBadge || navigator?.clearAppBadge) {
-        const count = (await self.registration.getNotifications()).filter((notice) => typeof notice.tag === 'string' && notice.tag.startsWith('ws-conv:')).length;
+        const count = (await self.registration.getNotifications()).filter((notice) => typeof notice.tag === 'string' && (notice.tag.startsWith('ws-conv:') || notice.tag.startsWith('ws-approval:'))).length;
         if (count) await navigator.setAppBadge?.(count);
         else await navigator.clearAppBadge?.();
       }

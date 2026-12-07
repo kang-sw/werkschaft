@@ -18,9 +18,9 @@ async function until(check: () => boolean, label: string) {
 
 async function setup(t: TestContext) {
   const f = documentFixture(); const tr = translator({ locale: "ko" });
-  const sent: DeviceEnvelope[] = []; const control = { fail: false };
+  const sent: DeviceEnvelope[] = []; const control = { fail: false, relay: false };
   const approvals = new TransferApprovals({ store: new MemoryStore(), now,
-    send: async (_host, envelope) => { if (control.fail) throw new Error("offline"); sent.push(envelope); } });
+    send: async (_host, envelope, onEnvelope) => { if (control.relay) onEnvelope("wire-decision"); if (control.fail) throw new Error("offline"); sent.push(envelope); } });
   const root = f.raw.createElement("div"); f.raw.body.append(root);
   const modals = createModals(root as unknown as HTMLElement, {} as MountOptions, "desktop", tr, () => {});
   const surface = createApprovals(f.doc, tr, { approvals, hosts: () => [host()], colors: () => ({ host_two: "#5c9988" }), panel: modals.panel, now });
@@ -109,4 +109,59 @@ test("expired requests resolve without decision buttons", async (t) => {
   const card = s.card("a".repeat(32));
   assert.equal(card.dataset.status, "expired"); assert.equal(find(card, ".rc-apv-status").textContent, "만료됨");
   assert.equal(card.querySelector(".rc-apv-actions"), null); assert.ok(card.querySelector(".rc-apv-dismiss"));
+});
+
+for (const failure of ["rate_limited", "store_error", "disconnected"]) {
+  test("approval can retry after " + failure, async t => {
+    const s = await setup(t); s.control.relay = true;
+    await s.approvals.receive("host_one", request()); s.surface.open();
+    const id = request().transfer_id;
+    find(s.card(id), ".rc-apv-approve").click();
+    await until(() => s.sent.length === 1, "decision sent");
+    assert.equal(find(s.card(id), ".rc-apv-deny").disabled, true);
+    s.approvals.relay("host_one", failure === "disconnected" ? undefined : "wire-decision", failure);
+    await until(() => !find(s.card(id), ".rc-apv-approve").disabled, "approve enabled");
+    assert.equal(find(s.card(id), ".rc-apv-deny").disabled, false);
+    assert.ok(s.card(id).textContent.includes("결정을 보내지 못했습니다"));
+    find(s.card(id), ".rc-apv-deny").click();
+    await until(() => s.sent.length === 2, "retry sent");
+    s.approvals.relay("host_one", "wire-decision");
+    await s.approvals.receive("host_one", status({ status: "denied" }));
+    assert.equal(s.card(id).dataset.status, "denied");
+  });
+}
+test("relay acceptance survives disconnect and late status wins", async t => {
+  const s = await setup(t); s.control.relay = true;
+  await s.approvals.receive("host_one", request()); s.surface.open();
+  const id = request().transfer_id;
+  find(s.card(id), ".rc-apv-approve").click();
+  await until(() => s.sent.length === 1, "sent");
+  s.approvals.relay("host_one", "unrelated", "store_error");
+  assert.equal(s.approvals.list()[0]!.deciding, true);
+  s.approvals.relay("host_one", "wire-decision");
+  s.approvals.relay("host_one", undefined, "disconnected");
+  await s.approvals.receive("host_one", status());
+  assert.equal(s.approvals.list()[0]!.status, "delivered");
+  assert.equal(s.approvals.list()[0]!.deciding, undefined);
+});
+test("status before acceptance completes without waiting for relay", async t => {
+  const s = await setup(t); s.control.relay = true;
+  await s.approvals.receive("host_one", request()); s.surface.open();
+  find(s.card(request().transfer_id), ".rc-apv-approve").click();
+  await until(() => s.sent.length === 1, "sent");
+  await s.approvals.receive("host_one", status());
+  assert.equal(s.approvals.list()[0]!.status, "delivered");
+});
+
+test("late status clears retry notice after a rejected decision", async t => {
+  const s = await setup(t); s.control.relay = true;
+  await s.approvals.receive("host_one", request()); s.surface.open();
+  const id = request().transfer_id;
+  find(s.card(id), ".rc-apv-approve").click();
+  await until(() => s.sent.length === 1, "sent");
+  s.approvals.relay("host_one", "wire-decision", "store_error");
+  await until(() => !find(s.card(id), ".rc-apv-approve").disabled, "retry enabled");
+  await s.approvals.receive("host_one", status());
+  assert.equal(s.card(id).dataset.status, "delivered");
+  assert.equal(s.card(id).querySelector(".rc-apv-error"), null);
 });
