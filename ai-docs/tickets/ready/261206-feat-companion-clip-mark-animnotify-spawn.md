@@ -867,3 +867,69 @@ Studio check that playing a clip with marks spawns the scripted sticker
 while scrubbing across the mark does not. Every touched file is under
 40,960 bytes and LF-only; `go test ./internal/wsdashboard -run
 "TestCompanionRigStudio|TestRigStudio"` and the frontend verify pass.
+
+### Result (49f96714f) - 2026-12-07
+
+Commits `bf6d43d6f` (Studio), `49f96714f` (docs).
+
+- **Studio renderer.** Rig Studio hosts the same `C.vrmSpawn` renderer as the
+  dashboard, fed with Studio's Three, scene, camera, pack, owner and
+  `clipPreview.anchorInto`.
+  - It frames after pose evaluation in the existing stage rAF, resets on model
+    load and on SM reload, stop or fallback, and disposes with the stage.
+  - Prop anchor and rest adapters now forward their optional output objects.
+  - The renderer gained an additive `active()` query. Static stickers and
+    reduced-motion pops still need TTL frames while `animating()` is false.
+- **`clip_mark` simulator.** The new `sm-clip-mark-controls.ts` adds a Mode D
+  row with clip and mark pickers fed from compiled root marks, including
+  unsaved drafts. The selected clip is the default, and cold loads leave the
+  editor selection and playhead alone.
+  - Firing delivers one `clip:mark` with the compiled `timeSec`, to legacy
+    `onEvent` or to the `update` event batch.
+  - Playback marks keep their bounds; scrubbing stays silent.
+  - Legacy top-level and step spawns, and validated mixer spawns, reach the
+    shared renderer through `sm-spawn-preview.ts`.
+  - The simulator notification events run the shared `scenarioRunner.cue`
+    whatever the script contract. They respect `notifications.auto_cues:
+    false` and scenario overrides.
+  - The canonical `clip_mark` preset, the shipped `cmd/ws-mcp` list and the
+    `studio.tab.open` / `studio.sm.focus` validators already accepted
+    `clip_mark`. They are verified unchanged, so `cmd/ws-mcp` has no edit.
+- **Docs.** The detailed contract went to a new sibling manual,
+  `ai-docs/manuals/companion-spawn-stickers.md`, because
+  `companion-pet-rigging.md` had only about 7 KB of headroom.
+  - Its sections: `clip:mark`, `spawn` and `MixerState.spawns[]`, anchors, the
+    14 presets, cues, manifest `stickers`, `pop()`, caps and lifecycle, and the
+    Studio preview.
+  - The rigging manual gained `stickers` and `notifications` manifest rows,
+    `clip_mark` in the simulator list, and links to the sibling manual. Its
+    stale wording that spawns only log until a renderer exists was replaced.
+  - The shipped SM `optimize-prompt.md` gained the spawn types, the catalog
+    members, the `clip:mark` union member and paragraphs on spawn, delivery and
+    cues. `reference.js` gained comments only.
+  - `release-compatibility.md` row 42 carries the T1 verdict with source
+    citations, per (2518) and `policy.cosmetic-avatar-max-t1`. The
+    `companion-spawn-stickers.md` `summary:` frontmatter feeds the generated
+    manual index, so `AGENTS.md` has no edit.
+- **Size decision.** Every authored file is LF-only and under 40,960 B except
+  `release-compatibility.md`. That shared compatibility ledger was already
+  85,948 B on the base; the required row 42 adds about 3.6 KB.
+- **Verification.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify` (2310 pass,
+    3 skipped); `node agents-plugin-tool/frontend/build.mjs --check`.
+  - Passed: the new Studio TS tests (4/4) and the focused runtime and
+    integration tests (26/26).
+  - Passed: the new `TestCompanionRigStudioSpawnBrowser`, initially and on two
+    contextual reruns. It covers compiled pickers, one mark firing one visible
+    pack sticker, playback spawning while scrubbing stays silent, the shown and
+    hidden laptop with its `head#top` fallback, three notification cue pops,
+    and reduced-motion TTL.
+  - Passed: the full `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard
+    -count=1 -timeout 20m` (688 s).
+  - Studio bundle budget: gzip 259,720 / 368,640 B; shared playback 24,360 /
+    24,576 B.
+  - The broad Studio browser run has four failures that reproduce exactly on a
+    clean `fc73e30be` base archive: 4Pane Q5 conflict inline, live `wave_qa`
+    timeout, Markup upload failure, and Quad slot saved pose. One new spawn
+    test timeout in that broad run did not recur.
+  - The classic suite: 516 of 521 pass, and the 5 failures predate this work.
