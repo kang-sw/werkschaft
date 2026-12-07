@@ -115,3 +115,85 @@ test('single slim header carries accessible precedence, path and attention-only 
   const invalid = await mountEditor({viewError: 'broken route'});
   assert.match(invalid.card.querySelector('.status.bad').textContent, /broken route/);
 });
+
+
+const bundleSlot = {harness: 'werk', provider: 'openai', model: 'model-a', effort: 'high'};
+const readOnlyDialog = card => {
+  const d = card.querySelector('dialog.bm-dialog[open]');
+  assert.ok(d, 'read-only bundle opens native modal');
+  assert.ok(d.querySelectorAll('input, select, .bm-mode-seg button').length > 0);
+  for (const control of d.querySelectorAll('input, select, .bm-mode-seg button')) {
+    assert.equal(control.disabled, true, control.className);
+  }
+  assert.equal(d.querySelector('.bm-apply-btn, .bm-clone-btn'), null);
+  assert.equal(card.querySelector('[data-tier-inspector]'), null);
+  return d;
+};
+
+test('Project Global bundle opens read-only with Edit in Global jump and one-shot modal landing', async () => {
+  const opened = [];
+  const f = await mountEditor({scope: 'project', storedGlobal: {bundles: {shared: bundleSlot}},
+    canOpenScope: s => s === 'global', openScope: s => { opened.push(s); return true; }});
+  f.card.querySelector('[data-bundle-matrix="global"] [data-bundle-row="shared"]').click();
+  const d = readOnlyDialog(f.card);
+  assert.equal(d.querySelector('.tr-bundle-model').value, 'openai model-a');
+  assert.equal(d.querySelector('.tr-delete'), null);
+  assert.equal(f.holdHandles.length, 0);
+  const jump = d.querySelector('.bm-jump');
+  assert.match(jump.textContent, /Edit in Global.*↗/);
+  jump.click();
+  assert.deepEqual(opened, ['global']);
+  assert.equal(f.sessionStorage.getItem('ws.settings.tierEditBundle'), 'shared');
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+  const dest = await mountEditor({storedGlobal: {bundles: {shared: bundleSlot}}, sessionStorageSeed: f.sessionStorage.dump()});
+  assert.ok(dest.card.querySelector('dialog.bm-dialog[open] .bm-apply-btn'));
+  assert.equal(dest.sessionStorage.getItem('ws.settings.tierEditBundle'), null);
+  assert.equal(f.previews.length, 0);
+});
+
+test('non-editable Global page opens bundle modal with disabled controls and no mutations', async () => {
+  const f = await mountEditor({editable: false, storedGlobal: {bundles: {shared: bundleSlot}}});
+  f.card.querySelector('[data-bundle-row="shared"]').click();
+  const d = readOnlyDialog(f.card);
+  assert.equal(d.querySelector('.tr-delete'), null);
+  assert.equal(f.previews.length, 0);
+});
+
+for (const referenced of [false, true]) {
+  test('legacy Project bundle stays read-only, hold-delete ' + (referenced ? 'refused with reason' : 'removes only Project draft'), async () => {
+    const global = {bundles: {shared: bundleSlot}};
+    const project = {bundles: {legacy: bundleSlot}, ...(referenced ? {nodes: {review: {'*': 'legacy'}}} : {})};
+    const f = await mountEditor({scope: 'project', storedGlobal: global, storedProject: project});
+    const matrix = f.card.querySelector('[data-bundle-matrix="legacy"]');
+    assert.ok(matrix);
+    matrix.querySelector('[data-bundle-row="legacy"]').click();
+    const d = readOnlyDialog(f.card);
+    assert.equal(d.querySelector('.bm-jump'), null);
+    const del = d.querySelector('.tr-delete');
+    assert.ok(del, 'legacy delete survives read-only controls');
+    assert.equal(del.disabled, referenced);
+    if (referenced) {
+      assert.match(del.title, /review/);
+      assert.match(d.querySelector('.bm-delete-reason').textContent, /review/);
+      del.click();
+      assert.ok(f.state.scopes.project.cur.bundles.legacy);
+      assert.equal(f.previews.length, 0);
+      assert.equal(f.holdHandles.length, 0);
+    } else {
+      assert.equal(f.holdHandles.length, 1);
+      del.click();
+      assert.ok(f.state.scopes.project.cur.bundles.legacy, 'click does not confirm');
+      del._holdConfirm.confirm();
+      await tick();
+      assert.equal(f.state.scopes.project.cur.bundles?.legacy, undefined);
+      assert.deepEqual(JSON.parse(JSON.stringify(f.state.scopes.global.cur)), global);
+      assert.equal(f.state.scopes.project.undo.length, 1);
+      assert.equal(f.holdHandles.length, 0);
+      assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+      assert.equal(f.previews.at(-1).scope, 'project');
+      f.card.querySelector('.tr-undo').click();
+      await tick();
+      assert.deepEqual(JSON.parse(JSON.stringify(f.state.scopes.project.cur)), project);
+    }
+  });
+}

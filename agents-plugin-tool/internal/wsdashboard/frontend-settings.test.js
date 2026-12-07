@@ -2822,23 +2822,24 @@ test("bundle effort options refresh after model and provider changes without dro
   vm.createContext(ctx);
   vm.runInContext(read("dashboard-settings-combobox.js"), ctx);
   await win.WsSettingsCombobox.loadChoices();
-  const source = read("dashboard-settings-tiers-inspector.js");
-  Object.assign(ctx, {M: {PALETTE: ["werk"]}, RETIRED: "pi", tr: k => k,
-    el: tag => doc.createElement(tag), option: (value, text) => {const o = doc.createElement("option"); o.value = value; o.textContent = text; return o;}});
-  vm.runInContext(source.slice(source.indexOf("  function slotFields("), source.indexOf("    return [harness, modelCell, effort];") + '    return [harness, modelCell, effort];\n  }'.length), ctx);
-  let saved;
-  const [harness, cell, effort] = ctx.slotFields({harness: "werk", model: "a", provider: "openai", effort: "max"}, "", false, v => saved = v);
-  const provider = cell.children[0], model = cell.children[1].children[0];
+  win.wsT = k => k;
+  for (const name of ["model", "graph", "bundle-ops", "bundle-modal"]) {
+    vm.runInContext(read("dashboard-settings-tiers-" + name + ".js"), ctx);
+  }
+  const slot = {harness: "werk", model: "a", provider: "openai", effort: "max"};
+  const {providerSel: provider, modelInput: model, effortSel: effort} =
+    win.WsTierBundleModal.buildSlotControls(slot, {});
   const ids = () => effort.children.map(o => o.value);
   assert.deepEqual(ids(), ["", "none", "max"]);
   model.value = "openai b";
   model.dispatchEvent(new FakeEvent("change"));
   assert.deepEqual(ids(), ["", "high", "max"]);
-  assert.equal(saved.effort, "max");
+  assert.equal(slot.effort, "max");
   provider.value = "openrouter";
   provider.dispatchEvent(new FakeEvent("change"));
   assert.deepEqual(ids(), ["", "medium", "max"]);
   effort.value = "";
   effort.dispatchEvent(new FakeEvent("change"));
-  assert.equal(saved.effort, undefined);
+  assert.equal(slot.effort, "");
+  assert.equal(win.WsTierBundleOps.toPersisted({mode: "single", single: slot}).effort, undefined);
 });

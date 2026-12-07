@@ -5,7 +5,7 @@ const vm = require("node:vm");
 const { createFakeDOM, readAsset, readLocale, tick } = require("./frontend-fake-dom.testutil.js");
 const { makeEnv } = require("./new-session-fixture.cjs");
 
-test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open comboboxes and tier inspector subscribers", async () => {
+test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open comboboxes and bundle modal subscribers", async () => {
   const { doc } = createFakeDOM();
   const FakeElProto = Object.getPrototypeOf(doc.body);
   if (!FakeElProto.insertBefore) {
@@ -86,7 +86,7 @@ test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open com
   assert.equal(emptyRes, null);
   assert.equal(fetchCalls, 0);
 
-  // Mount an open model combobox and a Tier Inspector slotFields group.
+  // Mount an open model combobox and bundle modal slot controls.
   const input = doc.createElement("input");
   doc.body.append(input);
   const ctrl = cb.attach(input, { getOptions: () => cb.modelOptions("codex") });
@@ -95,18 +95,13 @@ test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open com
   assert.equal(fetchCalls, 1);
   assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), ["gpt-old"]);
 
-  Object.assign(ctx, {
-    M: { PALETTE: ["werk", "codex"], sh: s => s },
-    RETIRED: "pi",
-    tr: k => k,
-    el: tag => doc.createElement(tag),
-    option: (value, text) => { const o = doc.createElement("option"); o.value = value; o.textContent = text; return o; }
-  });
-  const inspSrc = readAsset("dashboard-settings-tiers-inspector.js");
-  vm.runInContext(inspSrc.slice(inspSrc.indexOf("  function slotFields("), inspSrc.indexOf("    return [harness, modelCell, effort];") + "    return [harness, modelCell, effort];\n  }".length), ctx);
-  const [hSel, mCell, effSel] = ctx.slotFields({ harness: "werk", model: "m1", provider: "openrouter", effort: "low" }, "mid", false, () => {});
-  const provSel = mCell.children[0];
-  doc.body.append(hSel, mCell, effSel);
+  for (const name of ["model", "graph", "bundle-ops", "bundle-modal"]) {
+    vm.runInContext(readAsset("dashboard-settings-tiers-" + name + ".js"), ctx);
+  }
+  const controls = win.WsTierBundleModal.buildSlotControls(
+    { harness: "werk", model: "m1", provider: "openrouter", effort: "low" }, {});
+  const {harnessSel: hSel, modelWrap: mCell, effortSel: effSel, providerSel: provSel} = controls;
+  doc.body.append(hSel, provSel, mCell, effSel);
   await tick();
   assert.deepEqual(provSel.children.map(o => o.value), ["", "openrouter", "openai"]);
   assert.deepEqual(effSel.children.map(o => o.value), ["", "low"]);
@@ -126,6 +121,7 @@ test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open com
   ctrl.close();
   ctrl.node.parentNode.removeChild(ctrl.node);
   hSel.parentNode.removeChild(hSel);
+  provSel.parentNode.removeChild(provSel);
   mCell.parentNode.removeChild(mCell);
   effSel.parentNode.removeChild(effSel);
   await cb.reloadChoices();

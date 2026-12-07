@@ -137,11 +137,11 @@ func TestTierRoutingOptionADestinationTokensAndColumnBudget(t *testing.T) {
 	}
 }
 
-// Every selector of both tier routing stylesheets stays under .tr-card (or the
+// Every selector of the tier routing stylesheets stays under .tr-card (or the
 // drag-state body class) so the editor cannot restyle the settings page, and
 // every inspector floats without reserving graph space at any viewport width.
 func TestTierRoutingStylesAreScoped(t *testing.T) {
-	for _, name := range []string{"dashboard-settings-tiers.css", "dashboard-settings-tiers-graph.css"} {
+	for _, name := range []string{"dashboard-settings-tiers.css", "dashboard-settings-tiers-graph.css", "dashboard-settings-tiers-bundle.css"} {
 		for _, selector := range ruleSelectors(mustAsset(t, name)) {
 			if !strings.HasPrefix(selector, ".tr-card") && !strings.HasPrefix(selector, "body.tr-dragging") {
 				t.Errorf("%s has an unscoped selector: %.80s", name, selector)
@@ -162,6 +162,38 @@ func TestTierRoutingStylesAreScoped(t *testing.T) {
 	graphCSS := mustAsset(t, "dashboard-settings-tiers-graph.css")
 	if !strings.Contains(graphCSS, ".tr-card .stage-wrap { display: grid; grid-template-columns: minmax(0, 1fr);") {
 		t.Error("Tier Routing graph must always use a single full-width column")
+	}
+}
+
+// Settings and the tutorial embed must ship the same bundle modules in dependency order.
+func TestTierRoutingBundleAssetAssembly(t *testing.T) {
+	assets, err := buildDashboardAssets(embeddedDashboardAsset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := []string{"dashboard-settings-tiers.css", "dashboard-settings-tiers-graph.css", "dashboard-settings-tiers-bundle.css"}
+	script := []string{"dashboard-settings-combobox.js", "dashboard-settings-tiers-model.js", "dashboard-settings-tiers-bundle-ops.js", "dashboard-settings-tiers-graph.js", "dashboard-settings-tiers-bundle-matrix.js", "dashboard-settings-tiers-bundle-modal.js", "dashboard-settings-tiers-tip.js", "dashboard-settings-tiers-drag.js", "dashboard-settings-tiers-inspector.js", "dashboard-settings-tiers.js"}
+	for _, assembly := range []struct {
+		name   string
+		source string
+		files  []string
+	}{
+		{"tierRoutingCSS", assets.tierRoutingCSS, css},
+		{"SettingsCSS", string(assets.data.SettingsCSS), css},
+		{"tierRoutingScript", assets.tierRoutingScript, script},
+		{"SettingsScript", string(assets.data.SettingsScript), script},
+	} {
+		t.Run(assembly.name, func(t *testing.T) {
+			lastEnd := 0
+			for _, name := range assembly.files {
+				source := mustAsset(t, name)
+				index := strings.Index(assembly.source, source)
+				if index < lastEnd {
+					t.Fatalf("%s missing or out of order in %s", name, assembly.name)
+				}
+				lastEnd = index + len(source)
+			}
+		})
 	}
 }
 
