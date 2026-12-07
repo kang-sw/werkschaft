@@ -303,6 +303,11 @@ func TestRailFolderDropBrowser(t *testing.T) {
 		case "reset-drop-calls":
 			dropCalls = 0
 			_ = json.NewEncoder(w).Encode(map[string]any{"dropCalls": dropCalls})
+		case "reset-repo":
+			d.rail.mu.Lock()
+			delete(d.rail.repos, repoRoot)
+			d.rail.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 		case "swap", "swap-workspaces":
 			d.layout.mu.Lock()
 			d.layout.gen++

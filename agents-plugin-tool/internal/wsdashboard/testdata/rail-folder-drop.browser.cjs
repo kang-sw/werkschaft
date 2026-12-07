@@ -28,7 +28,9 @@ async function createContext(browser, { viewport, enableCaps, pathMap }) {
     }
     if (caps) {
       window.__wsDesktopCaps = Object.freeze({
-        version: 1,
+        shell: 'electron',
+        apiVersion: 1,
+        shellVersion: '0.1.0',
         features: Object.freeze(['folder-drop.v1']),
       });
       window.werkschaftFolderDrop = Object.freeze({
@@ -46,6 +48,9 @@ async function waitShellAndFrameReady(page, expectDropMounted) {
   await page.locator('#rail').waitFor({ state: 'attached' });
   await page.locator('#rlist').waitFor({ state: 'attached' });
   if (expectDropMounted) {
+    assert.equal(await page.evaluate(() => window.WsDesktopCaps.present()), true,
+      'positive cases must use a declared Desktop capability');
+    assert.equal(await page.evaluate(() => window.WsDesktopCaps.has('folder-drop.v1')), true);
     await page.waitForFunction(() => {
       return !!document.getElementById('rail-drop-overlay') &&
         typeof window.WsRailFolderDrop?.onFrameDrag === 'function';
@@ -503,7 +508,9 @@ async function overlayState(page) {
     // ------------------------------------------------------------------
     // Scenario 6: End-to-end drop + two-step async reread & worktree reveal
     // ------------------------------------------------------------------
-    {
+    for (const reducedMotion of ['no-preference', 'reduce']) {
+      await fetchJSON(base + '/fixture-control?op=reset-repo');
+      await page.emulateMedia({ reducedMotion });
       await page.setViewportSize({ width: 1700, height: 800 });
       // Pre-collapse the target repo workspace in rail localStorage before drop.
       await page.evaluate((repoRoot) => {
@@ -606,6 +613,10 @@ async function overlayState(page) {
         return wr.height > 0 && wr.top >= lr.top - 1 && wr.bottom <= lr.bottom + 1;
       }, { repoRoot: info.repoRoot, linkedWt: info.linkedWt }, { timeout: 5000 });
 
+      // Cross the restore frame and the deferred reveal frame before asserting.
+      await page.evaluate(() => new Promise(resolve => {
+        requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      }));
       const afterSwap2 = await page.evaluate(({ repoRoot, linkedWt }) => {
         const list = document.getElementById('rlist');
         const repoWs = document.querySelector(`#rlist .rws[data-ws=${JSON.stringify(repoRoot)}]`);
@@ -629,6 +640,7 @@ async function overlayState(page) {
       assert.ok(afterSwap2.scrollTop > 0, `expected #rlist to scroll down, scrollTop=${afterSwap2.scrollTop}`);
       assert.equal(afterSwap2.inView, true, 'admitted worktree row must be inside #rlist visible box');
       assert.equal(afterSwap2.toastVisible, true, 'rail toast must persist across swap 2');
+      console.log('rail folder drop: ' + reducedMotion + ' reveal survives next-frame restoration; WsDesktopCaps.present() passed');
     }
 
     await context.close();
