@@ -143,7 +143,6 @@ async function renderCloseups(page, runtimeUrl, modelUrl, theme) {
       }, null, { timeout: 8000 }).catch(() => {});
     };
     const settleBeat = async (beat, ms) => {
-      await page.evaluate(b => { window.WsCompanion.setVrmHover(null); window.WsCompanion.setCoLeadBeat(b); }, beat);
       for (let i = 0; i < 8; i++) { await page.mouse.move(900 + (i % 3) * 14, 180); await page.waitForTimeout(Math.round(ms / 8)); }
     };
     const anchorClip = async () => page.evaluate(() => {

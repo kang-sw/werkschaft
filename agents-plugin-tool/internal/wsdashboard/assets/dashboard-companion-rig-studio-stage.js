@@ -548,7 +548,7 @@
         phoneScale: () => props?.getPhoneScale?.(),
         propPoint: rigCtx.getPropAnchorWorld,
         framing: () => framing,
-        expressions: previewExpressions
+        expressionMap: exprMap, expressions: previewExpressions
       });
       if (!hadPreview && clipPreview) updatePropVisibility();
       clipPreview?.sample(asset, total, dt);

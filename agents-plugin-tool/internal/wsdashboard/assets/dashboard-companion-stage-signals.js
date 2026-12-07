@@ -221,6 +221,8 @@
   const UNREAD_ARRIVE_MS = 3100;
 
   function create(S, deps) {
+    const taps = [];
+    let lastKnockModel;
     let unreadKnown = false, arriveTimer = 0, readInFlight = false, readAgain = false;
 
     function setMood(mood) {
@@ -240,42 +242,30 @@
       }
     }
 
-    // phoneWake: a phone_pickup / phone_typing / Companion send is presence, so
-    // a long Brain turn never re-enters idle doze mid-conversation (same wake
-    // pattern as knockBody).
+    // Phone interaction counts as presence for the idle-event cadence.
     function phoneWake() {
       if (!S || !Number.isFinite(S.now)) return;
       S.lastBusy = S.now;
       S.nextIdle = S.now + 45000;
-      S.dozeWakeUntil = Math.max(S.dozeWakeUntil || 0, S.now + 3000);
-    }
-
-    function computeDozing(co, phoneBusy, awayDoze, playing) {
-      const dBeat = playing?.entry?.priority === 62 ? playing.beat : null;
-      if (C.stateMachine?.scriptOwnsBase?.(S, dBeat)) return false;
-      const idleMs = S.now - S.lastBusy;
-      return !phoneBusy && (awayDoze || co?.phoneMode !== "browse" && !S.sessionInactive &&
-        S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
     }
 
     function knockBody(fxX, fxY) {
-      const co = S.rig?.getCoLeadState?.();
-      const sleepy = co?.overrideBeat === "sleepy" || (S.now >= S.dozeWakeUntil && (
-        S.dozing || S.beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.activity === "sleepy"));
+      if (lastKnockModel !== S.model) {
+        taps.length = 0;
+        lastKnockModel = S.model;
+      }
+      const res = C.vrmActuators.classifyKnock({ nowMs: S.now, taps,
+        asleep: S.mixerState?.expression === "idle_doze" });
       const rect = S.hit.getBoundingClientRect?.();
-      const dirX = rect?.width > 0 && Number.isFinite(fxX) ? clamp(2 * (fxX - rect.left) / rect.width - 1, -1, 1) : undefined;
-      const dirY = rect?.height > 0 && Number.isFinite(fxY) ? clamp(2 * (fxY - rect.top) / rect.height - 1, -1, 1) : undefined;
       S.lastBusy = S.now;
       S.nextIdle = S.now + 45000;
-      C.stateMachine?.reportMetadata?.({ pointer: { hover: "stage", action: "poke" } });
-      const res = S.rig?.triggerKnock?.({ sleepy, dirX, dirY });
-      if (sleepy || res?.wokeFromSleepy) S.dozeWakeUntil = S.now + 3000;
-      const label = res?.wokeFromSleepy
+      C.stateMachine?.reportMetadata?.({ pointer: { hover: "stage", action: "poke", knock: res } });
+      const label = res.kind === "wakeup_jolt"
         ? tOr("js.companion.knock.wakeup", "화들짝!")
         : res?.kind === "annoyed_tap"
           ? tOr("js.companion.knock.annoyed", "콕!")
           : tOr("js.companion.knock.cue", "톡톡");
-      spawnKnockFx(rect, fxX, fxY, label, res?.wokeFromSleepy);
+      spawnKnockFx(rect, fxX, fxY, label, res.kind === "wakeup_jolt");
       // The knock route admits a local or LAN-token viewer: a viewer the Brain
       // refused, or a daemon that already answered 401/403/404, skips it.
       if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
@@ -283,10 +273,7 @@
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
-            count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
-          })
+          body: JSON.stringify(res)
         }).then(r => {
           if (r && (r.status === 401 || r.status === 403 || r.status === 404)) S.knockRefused = true;
         }).catch(() => {});
@@ -499,7 +486,8 @@
           S.runner.direct(directed.beats, S.now, directed.ttl, directed.id, directed.partial);
         }
         if (gesture) S.rig.triggerGesture?.(gesture);
-        if (directed?.breakout && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive()) {
+        const breakoutClip = !C.stateMachine?.isUpdateActive?.() || directed?.beats.some(beat => C.clipV2?.hasDirectedClip?.(S.model, beat));
+        if (directed?.breakout && breakoutClip && !S.characterHidden && deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive()) {
           S.rig.triggerBreakout?.(directed.breakout, {
             target: directed.breakoutTarget,
             reason: "directed-" + directed.breakout,
@@ -530,21 +518,11 @@
       S.posture = next;
     }
 
-    function popCue(cue) { S.rig?.pop?.(cue); }
-
     function fire(kind, signal) {
       S.guards.routeKind = S.state.routeKind;
       S.guards.pose = S.view?.pose || "stand";
       S.guards.idleMs = S.posture.activity === "idle" ? S.now - S.lastBusy : 0;
-      // Host overlays run before the script wrapper can consume the event.
-      if (S.model?.manifest?.notifications?.auto_cues !== false) {
-        S.runner.cue(kind, S.now, S.guards, popCue);
-      }
       S.runner.fire(kind, S.now, S.guards, signal);
-      if (!S.characterHidden && deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
-        S.rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
-        deps.markVrmActivity();
-      }
       if (kind.startsWith("user.") || ((kind === "user:voice_activity" || kind === "user:typing_activity") && signal?.payload?.active === true)) {
         S.lastBusy = S.now;
         S.nextIdle = S.now + 45000;
@@ -582,9 +560,7 @@
         S.alertUntil = S.now + ALERT_LINGER_MS;
         alertPill(undefined);
       }
-      if (S.pairs.observe(signal, performance.now())) {
-        if (signal.source === "frame") S.runner.preferFrame(signal);
-      } else fire(signal.kind, signal);
+      if (!S.pairs.observe(signal, performance.now())) fire(signal.kind, signal);
       deps.markVrmActivity();
       deps.schedule();
     }
@@ -665,7 +641,6 @@
         S.dirty = true;
       }
       deps.requestPack();
-      if (previous === "replying" && S.state.activity !== "replying") S.runner.endReply();
       updatePosture();
       for (const event of payload.events) {
         if (!event || typeof event.kind !== "string") continue;
@@ -825,7 +800,7 @@
     return {
       setMood,
       replayPhoneToRig,
-      knockBody, computeDozing,
+      knockBody,
       phoneWake,
       syncUnread,
       brainUnread,

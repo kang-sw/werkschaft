@@ -41,9 +41,6 @@
     smartphone: {}
   });
 
-  // Closed-eye and expressive states where automatic blinking is suppressed.
-  const BLINK_SUPPRESSED = new Set(["idle_doze", "half_lid", "cry", "happy", "oo", "focused", "wink", "merong", "startled", "annoyed"]);
-
   // Clean gesture extension registry: starts empty at ground-zero so future
   // cycles can register VRM gestures one by one cleanly alongside .vrma clips.
   const vrmGestures = new Map();
@@ -117,7 +114,8 @@
       this.eyeSmileMorphs = [];
       this.eyeSmileWeight = 0;
       this.currentState = "idle";
-      this.coLeadOverlay = null;
+      this.mixerReflex = null;
+      this.blinkPulse = 0;
       this.clipTargets = null;
       this.clipReflexes = null;
       this.speechSample = null;
@@ -125,13 +123,21 @@
       this.lastVisemeAttenuation = 1;
       this.lastSpeechBlink = 0;
       this.surprisedStrategy = "none";
-      this.blinkTimer = 2.6;
-      this.blinkProgress = -1;
-      this.blinkDuration = 0.16;
     }
 
-    setCoLeadOverlay(overlay) {
-      this.coLeadOverlay = overlay && typeof overlay === "object" ? overlay : null;
+    setMixerReflex(reflex) {
+      this.mixerReflex = reflex;
+    }
+
+    resolvedReflex(name) {
+      const clip = this.clipReflexes?.get(name);
+      if (clip === "on" || clip === "off") return clip;
+      const state = this.mixerReflex?.[name];
+      return state === "off" ? "off" : "on";
+    }
+
+    setBlinkPulse(pulse) {
+      this.blinkPulse = Number.isFinite(pulse) ? Math.max(0, Math.min(1, pulse)) : 0;
     }
 
     setClipTargets(map) {
@@ -233,42 +239,8 @@
         for (const { influences, index } of this.eyeSmileMorphs) influences[index] = 0;
         this.eyeSmileWeight = 0;
       }
-      const overlay = this.coLeadOverlay;
-      const sleepyOverride = overlay?.mode === "sleepy";
-      const dizzyOverride = overlay?.mode === "dizzy" || overlay?.mode === "dizzy-shake" || overlay?.mode === "dizzy-recover";
-      const actionOverride = overlay?.mode === "knock-startle" || overlay?.mode === "wakeup-jolt" ||
-        overlay?.mode === "annoyed-tap" || overlay?.mode === "phone-buzz" || overlay?.mode === "phone-facedown-merong";
-      // A yawn drives its own eye close, so auto-blink stays out of it.
-      const yawnOverride = overlay?.mode === "yawn";
-      const explicitBlink = sleepyOverride || actionOverride || yawnOverride || overlay?.mode === "dizzy" || overlay?.mode === "dizzy-shake";
-      const blink = this.clipReflexes?.get("blink");
-      const allowBlink = blink === "on" || blink !== "off" && !explicitBlink &&
-        (!BLINK_SUPPRESSED.has(this.currentState) || !!overlay?.allowBlink);
-      let blinkPulse = 0;
-      let autoBlink = 0;
-      if (allowBlink) {
-        if (overlay && Number.isFinite(overlay.autoBlink)) {
-          blinkPulse = Math.max(0, Math.min(1, overlay.autoBlink));
-          autoBlink = Math.max(0, Math.min(1, Math.max(blinkPulse, overlay.lidDroop || 0)));
-          this.blinkProgress = -1;
-        } else if (this.blinkProgress >= 0) {
-          this.blinkProgress += dt;
-          if (this.blinkProgress >= this.blinkDuration) {
-            this.blinkProgress = -1;
-            this.blinkTimer = 3.4 + Math.random() * 1.8;
-          } else {
-            // Smooth quick-close, gentle-open blink envelope.
-            const u = this.blinkProgress / this.blinkDuration;
-            blinkPulse = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.82)), 1.35);
-            autoBlink = blinkPulse;
-          }
-        } else {
-          this.blinkTimer -= dt;
-          if (this.blinkTimer <= 0) this.blinkProgress = 0;
-        }
-      } else {
-        this.blinkProgress = -1;
-      }
+      const allowBlink = this.resolvedReflex("blink") !== "off";
+      const blinkPulse = allowBlink ? this.blinkPulse : 0;
 
       const targets = new Map();
       const setTarget = (name, val) => {
@@ -315,123 +287,21 @@
       const overrideWeight = override && typeof override.weight === "number" && Number.isFinite(override.weight)
         ? override.weight : 1.0;
 
-      if (sleepyOverride) {
-        setTarget(kBlink, overlay.blink ?? 0.92);
-        setTarget(kRelaxed, overlay.relaxed ?? 0.44);
-      } else if (actionOverride) {
-        if (overlay.mode === "knock-startle") {
-          const smile = Number.isFinite(overlay.eyeSmile) ? Math.max(0, Math.min(1, overlay.eyeSmile)) : 0;
-          if (this.eyeSmileMorphs.length) {
-            this.eyeSmileWeight = smile;
-            setTarget(kRelaxed, smile * 0.15);
-          } else {
-            setTarget(kRelaxed || kHappy, smile * (kRelaxed ? 1 : 0.65));
-          }
-          setTarget(kNeutral, 1 - smile * 0.35);
-        } else if (overlay.mode === "wakeup-jolt") {
-          const surp = overlay.surprised ?? 1.0;
-          if (kSurprised) setTarget(kSurprised, surp);
-          else if (kOh) setTarget(kOh, Math.min(0.75, surp * 0.72));
-          setTarget(kBlink, 0);
-          setTarget(kNeutral, Math.max(0.15, 1.0 - surp * 0.75));
-        } else if (overlay.mode === "annoyed-tap") {
-          const ang = overlay.angry ?? 0.65;
-          setTarget(kAngry, ang);
-          setTarget(kBlink, overlay.blink ?? 0.12);
-          setTarget(kNeutral, Math.max(0.32, 1.0 - ang * 0.65));
-        } else if (overlay.mode === "phone-buzz") {
-          const surp = overlay.surprised ?? 0.36;
-          if (kSurprised) setTarget(kSurprised, surp);
-          else if (kOh) setTarget(kOh, 0.24);
-          if ((overlay.happy ?? 0) > 0.005) setTarget(kHappy, overlay.happy);
-          setTarget(kBlink, 0);
-          setTarget(kNeutral, 0.56);
-        } else if (overlay.mode === "phone-facedown-merong") {
-          // Cheeky anime wink + playful smile/merong cue; falls back cleanly
-          // to bright cheeky grin on models without single-eye wink morphs.
-          const winkKey = kBlinkLeft || kBlinkRight;
-          if (winkKey) {
-            setTarget(winkKey, overlay.wink ?? 1.0);
-            setTarget(kHappy, overlay.happy ?? 0.64);
-          } else {
-            setTarget(kHappy, Math.max(0.84, overlay.happy ?? 0.84));
-            setTarget(kRelaxed, 0.32);
-          }
-          const mouthKey = kEe || kAa || kOh;
-          if (mouthKey) setTarget(mouthKey, 0.32);
-          setTarget(kBlink, 0);
-        }
-      } else if (dizzyOverride) {
-        if (overlay.mode === "dizzy") {
-          const surp = overlay.surprised ?? 0.36;
-          if (kSurprised) {
-            setTarget(kSurprised, surp);
-          } else if (kOh) {
-            setTarget(kOh, Math.min(0.32, surp * 0.72));
-          }
-          if ((overlay.sad ?? 0) > 0.005) setTarget(kSad, overlay.sad);
-          if ((overlay.relaxed ?? 0) > 0.005) setTarget(kRelaxed, overlay.relaxed);
-          setTarget(kNeutral, Math.max(0.28, 1.0 - surp * 0.65 - (overlay.sad ?? 0) * 0.4));
-          setTarget(kBlink, overlay.blink ?? 0.18);
-        } else if (overlay.mode === "dizzy-shake") {
-          setTarget(kBlink, overlay.blink ?? 0.78);
-          if ((overlay.sad ?? 0) > 0.005) setTarget(kSad, overlay.sad);
-          if ((overlay.relaxed ?? 0) > 0.005) setTarget(kRelaxed, overlay.relaxed);
-          if ((overlay.happy ?? 0) > 0.005) setTarget(kHappy, overlay.happy);
-          setTarget(kNeutral, 0.45);
-        } else {
-          // dizzy-recover: adorable warm sheepish smile with sparkling open eyes.
-          const h = overlay.happy ?? 0.44;
-          const r = overlay.relaxed ?? 0.18;
-          setTarget(kNeutral, Math.max(0.28, 1.0 - h * 0.55 - r * 0.35));
-          if (h > 0.005) setTarget(kHappy, h);
-          if (r > 0.005) setTarget(kRelaxed, r);
-          setTarget(kBlink, autoBlink);
-        }
-      } else if (yawnOverride) {
-        // Yawn: relaxed eyes easing shut over a wide aa/oh mouth; the overlay
-        // carries the eased envelope, so every target scales with it.
-        const w = Math.max(0, Math.min(1, overlay.yawn ?? 1));
-        setTarget(kBlink, overlay.blink ?? 0.80 * w);
-        setTarget(kRelaxed, overlay.relaxed ?? 0.25 * w);
-        if ((overlay.happy ?? 0) > 0.005) setTarget(kHappy, overlay.happy);
-        if (kAa) setTarget(kAa, overlay.aa ?? 0.65 * w);
-        if (kOh) setTarget(kOh, overlay.oh ?? 0.35 * w);
-        else if (!kAa && kSurprised) setTarget(kSurprised, 0.4 * w);
-        setTarget(kNeutral, Math.max(0.2, 1 - w * 0.6));
-      } else if (overrideTarget) {
+      if (overrideTarget) {
         setTarget(overrideTarget, overrideWeight);
-        if (allowBlink) setTarget(kBlink, autoBlink);
       } else {
         switch (this.currentState) {
           case "idle":
-            if (overlay) {
-              const h = overlay.happy ?? 0;
-              const r = overlay.relaxed ?? 0;
-              setTarget(kNeutral, Math.max(0.25, 1.0 - h * 0.55 - r * 0.35));
-              if (h > 0.005) setTarget(kHappy, h);
-              if (r > 0.005) setTarget(kRelaxed, r);
-            } else {
-              setTarget(kNeutral, 1.0);
-            }
-            setTarget(kBlink, autoBlink);
+            setTarget(kNeutral, 1.0);
             break;
           case "idle_doze":
             setTarget(kBlink, 1.0);
             setTarget(kRelaxed, 0.4);
             break;
           case "focused":
-            if (overlay) {
-              setTarget(kNeutral, 0.84);
-              if ((overlay.happy ?? 0) > 0.005) setTarget(kHappy, overlay.happy);
-              if ((overlay.relaxed ?? 0) > 0.005) setTarget(kRelaxed, overlay.relaxed);
-              setTarget(kAngry, 0.04);
-              setTarget(kBlink, autoBlink);
-            } else {
-              setTarget(kNeutral, 0.85);
-              setTarget(kBlink, 0.15);
-              setTarget(kAngry, 0.10);
-            }
+            setTarget(kNeutral, 0.85);
+            setTarget(kBlink, 0.15);
+            setTarget(kAngry, 0.10);
             break;
           case "half_lid":
             setTarget(kBlink, 0.50);
@@ -483,6 +353,8 @@
         }
       }
 
+      setTarget(kBlink, Math.max(targets.get(kBlink) || 0, blinkPulse));
+
       if (this.clipTargets) {
         for (const [k, val] of Object.entries(this.clipTargets)) {
           const candidates = C.own(overridePresetAliases, k) || [k];
@@ -497,8 +369,7 @@
         const speechRes = C.vrmSpeech.applySpeechToTargets({
           dt,
           state: this.currentState,
-          overlay,
-          allowBlink,
+          allowBlink: allowBlink && !Number.isFinite(this.clipTargets?.blink),
           autoBlink: blinkPulse,
           targets,
           keys: { blink: kBlink, blinkLeft: kBlinkLeft, blinkRight: kBlinkRight, happy: kHappy, surprised: kSurprised, sad: kSad },
@@ -509,6 +380,8 @@
         this.lastVisemeAttenuation = speechRes.attenuation;
         this.lastSpeechBlink = speechRes.speechBlink;
       }
+
+      if (Number.isFinite(this.clipTargets?.blink)) setTarget(kBlink, this.clipTargets.blink);
 
       const mgr = this.vrm.expressionManager;
       const lerpRate = Math.min(1, Math.max(dt, 0.016) * 11);
@@ -569,7 +442,6 @@
       VRM_EXPRESSIONS,
       BUILTIN_VRM_GESTURES,
       BUILTIN_VRM_PROPS,
-      BLINK_SUPPRESSED,
       vrmGestures,
       loadVrmRuntime
     }

@@ -439,9 +439,9 @@
       "error": "forbidden with blend add"
     },
     {
-      "name": "add header forbids reflex",
+      "name": "add header accepts reflex",
       "json": "{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"reflex\",\"blink\",\"auto\"]],\"blend\":\"add\"}",
-      "error": "forbidden with blend add"
+      "warnings": []
     },
     {
       "name": "duplicate header key",

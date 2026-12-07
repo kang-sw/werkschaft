@@ -259,8 +259,6 @@
       now: 0,
       viewStart: 0,
       lastBusy: 0,
-      dozing: false,
-      dozeWakeUntil: 0,
       nextIdle: 45000,
       userAway: !!C.focus?.away?.(),
       lastVrmRenderAt: -Infinity,
@@ -696,19 +694,12 @@
         return;
       }
       if (S.quipUntil && stamp >= S.quipUntil) signals.clearDialogue();
-      const co = S.rig?.getCoLeadState?.();
-      const mode = layoutCtrl.activeVrmRenderMode();
-      const breakoutActive = !!(co?.breakoutActive || (mode && mode !== "docked"));
-      const browsing = co?.phoneMode === "browse";
-      const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive ||
-        (co.phoneMode && co.phoneMode !== "desk" && !browsing) || co.browseMotionActive)));
+      const breakoutActive = !!S.rig?.getBreakoutState?.().active;
       const clipOneShot = !!S.rig?.isClipOneShotActive?.();
       const speaking = !!S.rig?.isSpeaking?.();
-      const phoneBusy = Boolean(co?.phoneMode && co.phoneMode !== "desk" && co.phoneMode !== "browse");
-      const awayDoze = !phoneBusy && S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error" && S.now >= S.dozeWakeUntil;
       const urgent = S.posture.activity === "permission" || S.posture.activity === "error" || S.now < S.alertUntil;
-      const activeNow = !!S.viewPlaying || (!awayDoze && S.posture.activity !== "idle") || coActive || clipOneShot || speaking || S.quipUntil > 0 ||
-        Math.abs(S.position.x - S.home.x) > 0.5 || Math.abs(S.position.y - S.home.y) > 0.5;
+      const activeNow = clipOneShot || speaking || !!S.rig?.getCoLeadState?.()?.pendingLaptopSwap ||
+        S.knockFxLayer.children.length > 0;
       if (activeNow) markVrmActivity();
       else if (S.wasVrmSpeaking && !speaking) S.lastVrmActivityAt = performance.now() - VRM_IDLE_AFTER_MS;
       S.wasVrmSpeaking = speaking;
@@ -732,13 +723,9 @@
       S.last = stamp;
       if (S.posture.activity !== "idle" || S.userAway) S.nextIdle = S.now + 45000;
       else if (S.now >= S.nextIdle) { signals.fire("idle.long"); S.nextIdle = S.now + 45000; }
-      const rawPlaying = S.runner.tick(S.now, false);
-      const playing = C.stateMachine?.isUpdateActive() && rawPlaying?.entry.priority !== 62 ? null : rawPlaying;
-      const beats = S.timing.passive;
-      S.dozing = signals.computeDozing(co, phoneBusy, awayDoze, playing);
-      const passive = S.dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
-      const basePlaying = playing?.partial ? S.runner.ruleBeat() : playing;
-      let next = basePlaying?.beat || passive;
+      const playing = S.runner.tick(S.now, false);
+      const basePlaying = playing?.partial ? null : playing;
+      let next = basePlaying?.beat || S.timing.passive.idle;
       if (playing?.partial) {
         if (compositeBase !== next || compositePatch !== playing.beat) {
           compositeBase = next;
@@ -773,7 +760,7 @@
         marks: S.marks,
         viewport: { width: S.vw, height: S.vh },
         modalDim: isModalDimActive(),
-        sessionInactive: !!S.sessionInactive && !S.dozing,
+        sessionInactive: !!S.sessionInactive,
         urgent,
         speaking: speaking && !S.quipUntil
       };

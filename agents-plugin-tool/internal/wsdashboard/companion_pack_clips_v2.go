@@ -334,7 +334,7 @@ func (c *clipV2Check) step(raw any, context string) error {
 		return nil
 	}
 	opts = c.interpretOptions(op, form.option, opts, context)
-	if c.additive && clipV2OneOf(op, "ik", "prop", "look", "reflex") {
+	if c.additive && clipV2OneOf(op, "ik", "prop", "look") {
 		return fmt.Errorf("%s is forbidden with blend add", op)
 	}
 	if err := c.operands(op, args); err != nil {

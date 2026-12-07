@@ -390,7 +390,8 @@ async function checkNarrowEntry(ctx, label, panels) {
         };
       });
       assert.equal(rest.chatBtn, false, `${label}: #companion-chat-btn must be deleted`);
-      assert.deepEqual(rest.dockKids, ['ws-companion-gear'], `${label}: dock holds only the corner gear; unread lives beside the laptop`);
+      assert.deepEqual(rest.dockKids, ['ws-companion-gear', 'ws-companion-gear ws-companion-remote'],
+        `${label}: dock holds only the corner gear and remote toggle; unread lives beside the laptop`);
       const restPill = await pillState(page);
       assert.equal(restPill.tip, 'Open messenger', `${label}: the closed body offers to open the messenger`);
       assert.equal(restPill.opacity, 0, `${label}: no pill while the pointer is off the silhouette`);
@@ -494,22 +495,22 @@ async function checkNarrowEntry(ctx, label, panels) {
     // --- The gear holds the dock's bottom-left corner; the unread pop rides
     // beside/above the laptop and also mirrors onto the narrow entry. ---
     const gearCorner = () => page.evaluate(() => {
-      const g = document.querySelector('.ws-companion-dock .ws-companion-gear').getBoundingClientRect();
+      const g = document.querySelector('.ws-companion-dock .ws-companion-gear:not(.ws-companion-remote)').getBoundingClientRect();
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
       return { left: g.left - slot.left, bottom: slot.bottom - g.bottom, width: g.width };
     });
     const gearAtRest = await gearCorner();
     await setUnread(page, 1e9, 3);
     await page.waitForTimeout(150);
-    const gearBox = await page.locator('.ws-companion-dock .ws-companion-gear').boundingBox();
+    const gearBox = await page.locator('.ws-companion-dock .ws-companion-gear:not(.ws-companion-remote)').boundingBox();
     await page.mouse.move(gearBox.x + gearBox.width / 2, gearBox.y + gearBox.height / 2);
     // The reveal is a .15s opacity transition; a busy software-GL frame can
     // outlast a fixed wait, so poll for the settled value.
-    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ws-companion-dock .ws-companion-gear')).opacity) >= 0.9,
+    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ws-companion-dock .ws-companion-gear:not(.ws-companion-remote)')).opacity) >= 0.9,
       null, { timeout: 4000 }).catch(() => {});
     const badge = await page.evaluate(() => {
       const el = document.querySelector('.ws-companion-unread-pop');
-      const gearEl = document.querySelector('.ws-companion-dock .ws-companion-gear');
+      const gearEl = document.querySelector('.ws-companion-dock .ws-companion-gear:not(.ws-companion-remote)');
       const gear = gearEl.getBoundingClientRect();
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
       const r = el.getBoundingClientRect();
@@ -651,8 +652,13 @@ async function checkNarrowEntry(ctx, label, panels) {
         '(1826)=a body hover pill (ko): the docked body names its toggle', pillPanels);
     }
     // Explicit doze exercises the localized wake cue with the real rig.
-    await ko.page.evaluate(() => window.WsCompanion.setCoLeadBeat('sleepy'));
-    await ko.page.waitForFunction(() => window.WsCompanion.getCoLeadState().activity === 'sleepy');
+    await ko.page.waitForFunction(() => document.querySelector('.ws-companion')?.dataset.stateMachine === 'active', null, { timeout: 10000 });
+    await ko.page.evaluate(() => {
+      const sm = window.WsCompanion.stateMachine;
+      sm.reportSignal('lead:state_change', { phase: 'idle', inactive: false });
+      sm.reportSignal('ui:idle', { idleMs: 210000 });
+    });
+    await ko.page.waitForFunction(() => window.WsCompanion.debugStage()?.vrm?.expression === 'idle_doze', null, { timeout: 10000 });
     n = ko.knocks.length;
     const wakeWord = await ko.page.evaluate(() => {
       document.querySelector('.ws-companion-character').click();

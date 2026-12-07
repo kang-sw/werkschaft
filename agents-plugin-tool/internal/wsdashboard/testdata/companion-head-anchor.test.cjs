@@ -15,7 +15,7 @@ const { pathToFileURL } = require("node:url");
 
 const assets = path.join(__dirname, "..", "assets");
 const read = name => fs.readFileSync(path.join(assets, name), "utf8");
-const RIG_MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-clip-solvers", "vrm-avatar", "vrm"];
+const RIG_MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-clip-solvers", "vrm-actuators", "vrm-avatar", "vrm"];
 const loadThree = async () => (await import(pathToFileURL(path.join(assets, "companion-vrm-runtime.mjs")).href)).THREE;
 
 function load(modules, globals = {}) {
@@ -314,69 +314,9 @@ test("getHeadAnchor (overlay): docked and roam frusta map the crown to the same 
   rig.dispose();
 });
 
-test("getHeadAnchor follows the seated avatar while the docked camera stays pinned", async () => {
-  const THREE = await loadThree();
-  const { rig, vrmObj, cap } = await mountRig(THREE, { width: 340, height: 240, dpr: 1 }, true);
-  const cameraPos = cap.camera.position.clone();
-  const initialY = vrmObj.scene.position.y;
-  const view = rig.view("stand", null, "idle", []);
-  for (let i = 0; i < 20; i++) view.render(0.016, { x: 0, y: 0 }, null, {});
-  const { framing, headroomCalibPending } = rig.debugState();
-  assert.equal(headroomCalibPending, false);
-  assert.ok(framing.avatarSinkY > 0);
-  near(vrmObj.scene.position.y, initialY - framing.avatarSinkY, 1e-8, "avatar root sits lower");
-  assert.ok(cap.camera.position.equals(cameraPos), "docked camera stays pinned");
-  const cropped = manual(THREE, rig, vrmObj, cap.camera, { left: 0, top: 0, width: 340, height: 240 });
-  near(rig.getHeadAnchor().viewportY, cropped.y, 1e-6, "crown follows the seated avatar");
-  rig.dispose();
-});
 
-test("seated hands reach the keys through desk pauses, resize, and model replacement", { timeout: 5000 }, async () => {
-  const THREE = await loadThree();
-  const { rig, vrmObj, cap } = await mountRig(THREE, { width: 340, height: 240, dpr: 1 }, true);
-  const view = rig.view("stand", null, "idle", []);
-  let frame = 0;
-  const settle = () => {
-    for (let i = 0; i < 70; i++) view.render(++frame / 60, { x: 0, y: 0 }, null, {});
-    const st = rig.debugState();
-    assert.equal(st.headroomCalibPending, false);
-    return st.framing.avatarSinkY;
-  };
-  const checkReach = beat => {
-    rig.setCoLeadBeat(beat);
-    settle();
-    const worldY = bone => bone.getWorldPosition(new THREE.Vector3()).y;
-    const keyboardY = worldY(cap.scene.getObjectByName("ws-colead-keyboard"));
-    const tipY = worldY(cap.model.bones.get("leftMiddleDistal"));
-    const wristY = worldY(cap.model.bones.get("rightHand"));
-    assert.ok(tipY >= keyboardY + 0.002 && tipY <= keyboardY + 0.015, `${beat} fingertip gap: ${tipY - keyboardY}`);
-    assert.ok(wristY >= keyboardY + 0.015 && wristY <= keyboardY + 0.036, `${beat} fingerless wrist gap: ${wristY - keyboardY}`);
-  };
-  for (const beat of ["typing", "auto", "reading-left", "glance-up"]) checkReach(beat);
 
-  rig.resize(310, 240, 1);
-  near(vrmObj.scene.position.y, 0, 1e-8, "resize restores the reference root while reframing");
-  const firstResizeSink = settle();
-  near(vrmObj.scene.position.y, -firstResizeSink, 1e-8, "resize seats the old model once");
-  rig.resize(340, 240, 1);
-  const resizedSink = settle();
-  near(vrmObj.scene.position.y, -resizedSink, 1e-8, "second resize seats the old model once");
 
-  // The context-restore path disposes the old avatar before parsing a fresh one.
-  cap.model = bustVrm(THREE, true);
-  cap.model.scene.position.y = 0.025;
-  const restored = new Promise(resolve => { cap.ready = resolve; });
-  cap.canvas.listeners.webglcontextlost[0]({ preventDefault() {} });
-  cap.canvas.listeners.webglcontextrestored[0]();
-  await restored;
-  near(vrmObj.scene.position.y, 0, 1e-8, "replaced root is restored before disposal");
-  near(cap.model.scene.position.y, 0.025, 1e-8, "replacement starts at its own root");
-  const newSink = settle();
-  assert.ok(newSink > 0);
-  near(cap.model.scene.position.y, 0.025 - newSink, 1e-8, "replacement is seated from its own root");
-  checkReach("glance-up");
-  rig.dispose();
-});
 
 function alertCtl(dpr = 1) {
   const C = load(["alert"], { window: { WsCompanion: {}, devicePixelRatio: dpr } });

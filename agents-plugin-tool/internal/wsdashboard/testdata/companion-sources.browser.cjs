@@ -64,7 +64,7 @@ async function shot(page, name) {
     // Open Dashboard Settings -> Companion section via the gear button, then switch to Avatars & Packs.
     const hit = await page.locator('.ws-companion-hit').boundingBox();
     await page.mouse.move(hit.x + 4, hit.y + hit.height - 6);
-    await page.locator('.ws-companion-gear').click();
+    await page.locator('.ws-companion-gear:not(.ws-companion-remote)').click();
     await page.locator('#workflow-settings[open]').waitFor();
     const sframe = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const panel = sframe.locator('[data-companion-settings-panel]');

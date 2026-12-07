@@ -85,6 +85,8 @@ function loadBrainRuntime() {
   const ctx = vm.createContext(sandbox);
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
+  vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
+  ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
 
   const cancel = makeAbortController();
@@ -117,7 +119,6 @@ function loadBrainRuntime() {
     },
     reset() {},
     clear() {},
-    endReply() {},
     inject() { return true; },
     tick() { return null; }
   };
@@ -140,12 +141,14 @@ function loadBrainRuntime() {
     URGENT_CLASSIC_KINDS: ["ask.open", "session.error"],
     urgentClassicKinds: () => [],
     createClassicTranslator: () => translator,
+    translateUpdateClassic: () => null,
     shouldDropScriptIntent: () => false
   };
   const smHost = {
     state: () => ({ status: "active" }),
     contract: () => "legacy", isUpdateActive: () => false,
-    async onEvent(event, smCtx) {
+    queueEvent(event) {
+      const smCtx = wrappedRunner.ctx();
       smEvents.push({
         event: JSON.parse(JSON.stringify(event)),
         ctx: JSON.parse(JSON.stringify(smCtx))
@@ -444,9 +447,11 @@ test("pre-SM initial SSE hydration survives initial boot signals.reset(rid, fals
   });
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
+  vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
+  ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
 
-  const classicRunner = { hooks: {}, fire() {}, reset() {}, clear() {}, endReply() {}, inject() { return true; } };
+  const classicRunner = { hooks: {}, fire() {}, reset() {}, clear() {}, inject() { return true; } };
   const S = {
     doc,
     activeRid: "",
@@ -504,12 +509,13 @@ test("pre-SM initial SSE hydration survives initial boot signals.reset(rid, fals
         counters: () => ({ openAsks: 0, runningSubagents: 0, pendingApprovals: 0, failures: 0, completions: 0, unreadCount: 0 }),
         translate(k, now) { return { kind: "lead:state_change", atMs: now, payload: { phase: "idle", inactive: false } }; }
       }),
-      shouldDropScriptIntent: () => false
+      translateUpdateClassic: () => null,
+    shouldDropScriptIntent: () => false
     },
     host: {
       state: () => ({ status: "active" }),
     contract: () => "legacy", isUpdateActive: () => false,
-      async onEvent(ev, smCtx) { seen.push(plain({ ev, smCtx })); return { intent: null, fallback: false }; }
+      queueEvent(ev) { seen.push(plain({ ev, smCtx: wrapped.ctx() })); }
     },
     catalog: { clips: [], expressions: [], gestures: [] }
   });
@@ -609,16 +615,18 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
       counters: () => ({ openAsks: 0, runningSubagents: 0, pendingApprovals: 0, failures: 0, completions: 0, unreadCount: 0 }),
       translate(k, now) { return { kind: "lead:state_change", atMs: now, payload: { phase: "idle", inactive: false } }; }
     }),
+    translateUpdateClassic: () => null,
     shouldDropScriptIntent: () => false,
     createLiveSignals: () => ({ report() {}, context: () => ({}) }),
     bindLiveProducers: () => () => {},
     createSandboxHost: () => ({
       setPaused() {}, onMixerState: () => () => {}, onSwapLaptop: () => () => {},
       onDiagnostic() {},
-      startTicker() { return () => {}; },
+      startUpdateTicker() { return () => {}; },
+      queueEvent(ev) { smEvents.push(plain({ ev })); },
       async load(arg) { hostLoads.push(plain(arg)); return { status: "active" }; },
       state: () => ({ status: "active" }),
-    contract: () => "legacy", isUpdateActive: () => false,
+    contract: () => "update", isUpdateActive: () => true,
       async onEvent(ev, smCtx) { smEvents.push(plain({ ev, smCtx })); return { intent: null, fallback: false }; },
       dispose() {}
     })
@@ -637,10 +645,12 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
   const importModuleDynamically = async () => libMock;
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
+  vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
+  ctx.window.WsCompanion.disabledNotificationCues = () => [];
   const smScript = new vm.Script(readAsset("dashboard-companion-state-machine.js"), { importModuleDynamically });
   smScript.runInContext(ctx);
 
-  const origRunner = { hooks: {}, cue() {}, fire() {}, reset() {}, clear() {}, endReply() {}, inject() { return true; }, tick() { return null; } };
+  const origRunner = { hooks: {}, cue() {}, fire() {}, reset() {}, clear() {}, tick() { return null; } };
   const S = {
     doc,
     activeRid: "lead-sess-1",
@@ -707,14 +717,14 @@ test("attach() preserves pre-attach hydrated liveBrain across internal cleanup a
 
   // Subsequent wrapRunner attachment sees the preserved hydrated Brain state in ctx.
   win.WsCompanion.stateMachine.attach(S, pack);
-  win.WsCompanion.stateMachine.wrapRunner(S, origRunner, {
+  const finalWrap = win.WsCompanion.stateMachine.wrapRunner(S, origRunner, {
     lib: libMock,
     host: libMock.createSandboxHost(),
     catalog: { clips: [], expressions: [], gestures: [] }
   });
   origRunner.fire("session.idle", 600, {});
   assert.equal(smEvents.length, 1);
-  assert.deepEqual(smEvents[0].smCtx.brain, {
+  assert.deepEqual(plain(finalWrap.ctx().brain), {
     phase: "waiting_subagent",
     runningSubagents: 2,
     runningExecJobs: 1
@@ -914,6 +924,8 @@ test("dashboard-lifecycle installs listener before stream connects, caches pre-m
 
   const ctx = vm.createContext(sandbox);
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
+  vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
+  ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
   // dashboard-stream.js + dashboard-lifecycle.js live inside one IIFE in dashboard.js.
   vm.runInContext("(function () {\n" + readAsset("dashboard-stream.js") + "\n" + readAsset("dashboard-lifecycle.js"), ctx);

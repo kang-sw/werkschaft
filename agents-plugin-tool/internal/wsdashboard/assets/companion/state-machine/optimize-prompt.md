@@ -14,7 +14,7 @@ Spawns are host-rendered 2D accents; the script sends data only and never sees a
 
 clip:mark {clip,mark,timeSec} fires when playback passes a Clip V2 ["mark", name] cue; clip is the emitting layer's clip key. update scripts receive it in their event batch and legacy onEvent scripts get one call per forwarded mark; the built-in behavior ignores it. Use it to answer a clip moment with a spawn, for example a heart at palm_r or a sparkle at ["midpoint", "palm_l", "palm_r"]. Treat it as optional: older hosts never send it.
 
-The host also pops a body-less icon bubble above the laptop on mail and helper-agent notifications, whatever the script does. A pack manifest notifications.auto_cues: false turns that off, after which the script may spawn its own icon at laptop#top.
+An update script owns its notification cues. Emit particle spawns at laptop#top from mail:received, mail:sent and lead:tool_activity handlers, honoring ctx.notifications.autoCues and ctx.notifications.disabled. The default conductor emits mail_new, mail_sent, agent_spawn and agent_done; third-party scripts choose their own cues.
 
 ctx.pendingLaptopSwap indicates a pending session appearance. update-only ctx.swapLaptop() requests its atomic accent+variant commit after a clean, clonable return, including hold; thrown/unclonable returns discard the request and stale replies cannot commit a newer switch. Call it on a clip:mark of your choice at the hidden trough. The host also commits when hidden or 1500ms after the first pending switch. Studio records the flag and helper call in its log. ctx.builtin is absent in update; speech/fx/stage remain legacy-only.
 

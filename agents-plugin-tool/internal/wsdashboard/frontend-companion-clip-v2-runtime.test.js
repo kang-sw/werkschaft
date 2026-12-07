@@ -14,7 +14,7 @@ const response = (status, body = "") => ({ status, ok: status === 200, text: asy
 function loadModules(fetch) {
   const C = { clamp: (x, min, max) => Math.max(min, Math.min(max, x)) };
   const context = vm.createContext({ window: { WsCompanion: C }, fetch });
-  for (const name of ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-avatar", "rig-studio-preview"]) {
+  for (const name of ["vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "clip-v2", "vrm-clip-solvers", "vrm-clip-rig", "vrm-expr", "vrm-motion", "vrm-actuators", "vrm-avatar", "rig-studio-preview"]) {
     const file = path.join(__dirname, "assets", "dashboard-companion-" + name + ".js");
     vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
   }
@@ -268,24 +268,26 @@ test("native desk modes follow fingertip clearance and lock an authored world wr
   }
 });
 
-test("a mixer's saccade-off state removes Co-Lead eye motion while keeping its gaze", engineReady, async () => {
+test("a mixer's saccade-off freezes the actuator while preserving its gaze", engineReady, async () => {
   const C = loadModules();
   const engine = await import(pathToFileURL(generated).href);
   const { THREE, scene, vrm } = await makeThreeRig();
-  const eye = { yaw: 0, pitch: 0, microYaw: 0, microPitch: 0 };
-  let result;
+  const eyes = C.vrmActuators.createEyeActuator();
+  let result, frozen;
+  for (let i = 0; i < 80; i++) eyes.step(0.016, "on", "on");
+  frozen = eyes.state.saccadeYaw;
   const rig = C.createClipRig(engine, { THREE, scene, vrm, baseEyes(_look, saccade, time) {
-    result = C.vrmAvatar.followEyeAngles(eye, 0.3, 0.15, time.dt, { saccadeYaw: 0.08, saccadePitch: -0.04 }, saccade);
+    eyes.step(time.dt, "on", saccade);
+    result = eyes.follow(0.3, 0.15, time.dt);
   } });
   const closure = await engine.loadClipClosure("still", source => source === "v2"
     ? raw("still", [["reflex", "saccade", "off"]]) : undefined);
   const playback = engine.createPlayback(engine.compileClosure(closure));
   const frame = { total: 0.2, dt: 0.1 };
-  rig.frame(() => [], frame);
-  assert.ok(Math.abs(result[0] - 0.3 * (1 - Math.exp(-0.9))) < 1e-8);
-  rig.frame(host => playback.eval(frame.total, host).sources, frame);
-  assert.ok(Math.abs(result[0] - 0.22 * (1 - Math.exp(-1.8))) < 1e-8);
-  assert.ok(Math.abs(result[1] - 0.19 * (1 - Math.exp(-1.8))) < 1e-8);
+  for (let i = 0; i < 30; i++) rig.frame(host => playback.eval(frame.total, host).sources, frame);
+  assert.equal(eyes.state.saccadeYaw, frozen);
+  assert.ok(Math.abs(result.yaw - (0.3 + frozen)) < 1e-8);
+  assert.ok(Math.abs(result.pitch - (0.15 + eyes.state.saccadePitch)) < 1e-8);
   rig.dispose();
 });
 

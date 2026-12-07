@@ -68,7 +68,6 @@ async function captureAll({ browser, page, shots, mockup, errors }) {
   fs.mkdirSync(shots, { recursive: true });
   const dir = path.join(shots, 'presets');
   fs.mkdirSync(dir, { recursive: true });
-  await page.evaluate(() => window.WsCompanion.setCoLeadBeat('working'));
   await page.waitForFunction(() => {
     const co = window.WsCompanion.debugStage().vrm.coLead;
     return co && co.laptopHidden === false && co.hasLaptopProp;

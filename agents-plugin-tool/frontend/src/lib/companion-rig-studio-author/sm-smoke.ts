@@ -96,6 +96,7 @@ export const SMOKE_SEQUENCE: readonly SequenceStep[] = Object.freeze([
   ev("session:streaming", {}),
   ev("session:compacted", {}),
   ev("mail:sent", {}),
+  ev("mail:received", {}),
   ev("daemon:reloaded", {}),
   ev("session:switch", { changed: true }, { pendingLaptopSwap: true }),
   ev("clip:mark", { clip: "idle", mark: "done", timeSec: 0.5 }),

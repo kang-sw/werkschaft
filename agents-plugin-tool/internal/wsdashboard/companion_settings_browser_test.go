@@ -89,6 +89,7 @@ func TestCompanionSettingsVrmAndThemeBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
+	bindTestAlertHistory(t, f.d)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/companion-settings-qa.browser.cjs", f.base, qaShots, companionBrowserSource).CombinedOutput()
@@ -160,6 +161,7 @@ func TestCompanionEmptyStateBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
+	bindTestAlertHistory(t, f.d)
 	// Settings now opens the mounted chat automatically. Supply the Brain that
 	// this empty-pack fixture previously never needed to request.
 	f.d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
@@ -423,6 +425,7 @@ func runCompanionBrowser(t *testing.T, script, sources string) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
+	bindTestAlertHistory(t, f.d)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", script, f.base, shots, sources).CombinedOutput()

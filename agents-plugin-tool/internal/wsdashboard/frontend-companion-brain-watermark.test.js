@@ -153,6 +153,8 @@ function loadIntegratedRuntime({ fetchImpl } = {}) {
   };
   sandbox.globalThis = sandbox;
   const ctx = vm.createContext(sandbox);
+  vm.runInContext(readAsset("dashboard-companion-state-machine-input.js"), ctx);
+  ctx.window.WsCompanion.disabledNotificationCues = () => [];
   vm.runInContext(readAsset("dashboard-companion-state-machine.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-reflex.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger-md.js"), ctx);
@@ -181,7 +183,7 @@ function loadIntegratedRuntime({ fetchImpl } = {}) {
     pairs: { observe() { return false; }, clear() {} },
     runner: null
   };
-  const origRunner = { hooks: {}, cue() {}, fire() {}, reset() {}, clear() {}, endReply() {}, inject() { return true; }, tick() { return null; } };
+  const origRunner = { hooks: {}, cue() {}, fire() {}, reset() {}, clear() {}, tick() { return null; } };
   S.runner = origRunner;
   const lib = {
     URGENT_CLASSIC_KINDS: ["ask.open", "session.error"],
@@ -192,17 +194,19 @@ function loadIntegratedRuntime({ fetchImpl } = {}) {
       counters: () => ({ openAsks: 0, runningSubagents: 0, pendingApprovals: 0, failures: 0, completions: 0, unreadCount: 0 }),
       translate: () => null
     }),
+    translateUpdateClassic: () => null,
     shouldDropScriptIntent: () => false
   };
   const host = {
     state: () => ({ status: "active" }),
     contract: () => "legacy", isUpdateActive: () => false,
-    async onEvent(event, smCtx) {
+    queueEvent(event) {
+      const smCtx = wrappedRunner.ctx();
       smEvents.push(plain({ event, ctx: smCtx }));
       return { intent: null, fallback: false };
     }
   };
-  win.WsCompanion.stateMachine.wrapRunner(S, origRunner, { lib, host, catalog: { clips: [], expressions: [], gestures: [] } });
+  const wrappedRunner = win.WsCompanion.stateMachine.wrapRunner(S, origRunner, { lib, host, catalog: { clips: [], expressions: [], gestures: [] } });
   const signals = win.WsCompanion.stageSignals.create(S, {
     isVrm: () => false,
     isModalDimActive: () => false,
@@ -398,7 +402,7 @@ test("GET activity_seq=0 and SSE seq=0 watermarks reject stale zero and accept a
   assert.equal(h.stateMachine.brain().phase, "idle");
 });
 
-test("SSE ring signals and phone releases are not swallowed when GET activity_seq already consumed the seq", async () => {
+test("SSE ring and conductor input signals survive GET activity_seq watermarks", async () => {
   const h = loadIntegratedRuntime({
     fetchImpl: async url => {
       if (url === "/api/companion/brain") {
@@ -441,7 +445,7 @@ test("SSE ring signals and phone releases are not swallowed when GET activity_se
   assert.equal(h.stateMachine.brain().phase, "waiting_subagent");
   assert.deepEqual(h.otherSignals, [{ kind: "subagent.spawn", token: "subagent.spawn:brain-1:sub-1", rid: "brain-1", source: "brain" }]);
 
-  // Same for brain_work_start phone hold release when GET consumed seq=11.
+  // Brain work input still reaches the conductor when GET consumed seq=11.
   assert.equal(h.stateMachine.reportBrain({
     epoch: "e1",
     replyId: "brain-1",
@@ -450,8 +454,10 @@ test("SSE ring signals and phone releases are not swallowed when GET activity_se
     runningSubagents: 0,
     runningExecJobs: 0
   }), true);
+  const inputs = [];
+  h.stateMachine.reportSignal = (kind, payload) => inputs.push(plain({ kind, payload }));
   h.reflex.onUserSend();
-  assert.equal(h.reflex.isPhoneHoldActive(), true);
+  assert.equal(h.reflex.isPhoneHoldActive(), false);
   assert.equal(h.reflex.onBrainState({
     epoch: "e1",
     kind: "brain_work_start",
@@ -462,7 +468,11 @@ test("SSE ring signals and phone releases are not swallowed when GET activity_se
     runningExecJobs: 0
   }), true);
   assert.equal(h.reflex.isPhoneHoldActive(), false);
-  assert.equal(h.triggered.at(-1), "phone_putdown");
+  assert.deepEqual(inputs, [
+    { kind: "user:message_send", payload: { surface: "companion-messenger" } },
+    { kind: "brain:state", payload: { state: "work_start" } }
+  ]);
+  assert.deepEqual(h.triggered, []);
   assert.equal(h.stateMachine.brain().phase, "working");
 });
 

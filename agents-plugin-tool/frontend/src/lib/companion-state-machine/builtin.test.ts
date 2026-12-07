@@ -32,12 +32,8 @@ function assertCue(runner: ClassicRunner, kind: string, now: number) {
   assert.deepEqual(pops, [{id: CUE_KINDS.get(kind), at: "laptop"}]);
 }
 
-type ClassicPlaying = { entry: { id: string; priority: number; beats: Array<{ [key: string]: unknown }> } } | null;
 type ClassicRunner = {
   cue(kind: string, now: number, state: object, onCue: (cue: {id: string; at: string}) => void): void;
-  fire(kind: string, now: number, state: { [key: string]: unknown }, signal?: unknown): void;
-  ruleBeat(): ClassicPlaying;
-  clear(): void;
 };
 
 /**
@@ -63,16 +59,6 @@ function project(beat: { [key: string]: unknown }): CompanionIntentStep {
   const step: { [key: string]: unknown } = { ms: plain.ms };
   for (const field of BEAT_FIELDS) if (plain[field] !== undefined) step[field] = plain[field];
   return step as CompanionIntentStep;
-}
-
-/** What the classic runner plays for one fire, with nothing else playing. */
-function classicPlay(runner: ClassicRunner, kind: string, now: number, idleMs: number): CompanionIntent | null {
-  runner.clear();
-  runner.fire(kind, now, { routeKind: "session", pose: "stand", idleMs, dragging: false });
-  const playing = runner.ruleBeat();
-  if (!playing) return null;
-  // The runner lives in another vm realm; a JSON round trip gives plain objects of this realm for deepStrictEqual.
-  return JSON.parse(JSON.stringify({ id: playing.entry.id, priority: playing.entry.priority, steps: playing.entry.beats.map(project) }));
 }
 
 /** Expected beats from the table by the runner's rule: { ...data, ...step } or one durationMs beat. */
@@ -111,7 +97,7 @@ test("every built-in scenario is selected with its beats, id and native priority
       engine.reset();
       const intent = engine.selectClassic(kind, 1000, ctx);
       if (CUE_IDS.has(id)) {
-        assert.equal(intent, null, id + " is rendered by the host cue pass");
+        assert.equal(intent, null, id + " stays in the Studio cue vocabulary");
         assertCue(classicRunner(undefined, {hour: 12}), kind, 1000);
         continue;
       }
@@ -208,7 +194,7 @@ test("step merging and the flat durationMs override follow the runner", () => {
   assert.equal((createBuiltinEngine(merged).selectClassic("subagent.spawn", 0, ctx)!.steps![0]!.prop as { id: string }).id, "drone");
 });
 
-test("guards the DTO cannot judge defer to the classic runner", () => {
+test("standalone engine rejects guards missing from the DTO", () => {
   const engine = createBuiltinEngine(mergeScenarioTable(TABLE, {
     home_only: { on: "session.replying", priority: 30, when: { routeKind: "home" }, durationMs: 400, pose: "stand" },
     sit_only: { on: "session.thinking", priority: 30, when: { pose: "perched" }, durationMs: 400, pose: "stand" },
@@ -248,27 +234,9 @@ test("counter events invert the classic map; unseeded counters defer; tick retur
   assert.equal(engine.onEvent(event("lead:state_change", 7000, { phase: "permission", inactive: false }), ctxOf(tr)), null);
 });
 
-// (b) parity against the real classic runner --------------------------------
+// (b) builtin engine selection and runner.cue cooldowns --------------------
 
 type Step = { classic: string; at: number; idleMs?: number; hour?: number; token?: string };
-
-/** Fires each step through the classic runner and the translator + engine, asserting equal choices. */
-function assertParity(engine: StateMachineModule, runner: ClassicRunner, clock: { hour: number }, steps: Step[], label: string) {
-  const tr = createClassicTranslator();
-  engine.tick(0, ctxOf(tr));
-  const selected: string[] = [];
-  for (const step of steps) {
-    clock.hour = step.hour ?? 12;
-    const ev = tr.translate(step.classic, step.at, { idleMs: step.idleMs, token: step.token });
-    assert.ok(ev, step.classic + " maps to an event");
-    const idle = ev.kind === "ui:idle" ? ev.payload.idleMs : 0;
-    const expected = classicPlay(runner, step.classic, step.at, idle);
-    const got = engine.onEvent(ev, ctxOf(tr, clock.hour));
-    assert.deepEqual(got, expected, label + ": " + step.classic + " @" + step.at);
-    if (got) selected.push(step.classic + "@" + step.at);
-  }
-  return selected;
-}
 
 /** A deterministic sequence over every mapped classic kind, including cooldown windows. */
 function parityScript(): Step[] {
@@ -308,9 +276,19 @@ function parityScript(): Step[] {
   return steps;
 }
 
-test("parity: the engine chooses exactly what the classic runner plays for every mapped kind", () => {
+test("builtin engine selects across every mapped classic kind and runner.cue keeps cue cooldowns", () => {
   const clock = { hour: 12 };
-  const selected = assertParity(createBuiltinEngine(TABLE), classicRunner(undefined, clock), clock, parityScript(), "builtin");
+  const engine = createBuiltinEngine(TABLE);
+  const tr = createClassicTranslator();
+  engine.tick(0, ctxOf(tr));
+  const selected: string[] = [];
+  for (const step of parityScript()) {
+    clock.hour = step.hour ?? 12;
+    const ev = tr.translate(step.classic, step.at, { idleMs: step.idleMs, token: step.token });
+    assert.ok(ev, step.classic + " maps to an event");
+    const got = engine.onEvent(ev, ctxOf(tr, clock.hour));
+    if (got) selected.push(step.classic + "@" + step.at);
+  }
   assert.deepEqual(selected, [
     "session.replying@50", "session.idle@100", "session.celebrate@250", "ask.open@300", "session.error@350",
     "global.session_done@550", "session.idle@6650", "idle.long@11650", "ask.open@12860", "ask.open@13760",
@@ -323,42 +301,6 @@ test("parity: the engine chooses exactly what the classic runner plays for every
   // their 500 ms cooldown. mail.send has no classic-map event in this fixture.
   assert.deepEqual(cues, ["agent_spawn@400", "mail_new@500", "agent_done@650", "agent_spawn@11750",
     "agent_spawn@12250", "agent_done@12350", "agent_done@12850", "mail_new@16090", "mail_new@16100"]);
-});
-
-test("parity: table expectations match the classic runner's beats for every scenario", () => {
-  const clock = { hour: 12 };
-  for (const [id, data] of Object.entries(TABLE)) {
-    const runner = classicRunner(undefined, clock);
-    const kind = Array.isArray(data.on) ? data.on[0]! : data.on!;
-    const played = classicPlay(runner, kind, 1000, 0);
-    if (!["pose", "gesture", "expression", "gaze", "stage", "prop", "fx", "steps", "durationMs"].some(k => Object.hasOwn(data, k))) {
-      assert.equal(played, null, id + " is a host cue");
-    } else assert.deepEqual(played, { id, priority: data.priority, steps: expectedSteps(id) }, id);
-  }
-});
-
-test("parity: pack overrides (guards, step merges, flat durations, disabled) match the classic runner", () => {
-  const overrides: BuiltinScenarioTable = {
-    night_owl: { on: "session.replying", priority: 30, when: { hourRange: [22, 5] }, durationMs: 700, expression: "half_lid" },
-    error_spiral: { on: "session.error", priority: 80, when: { streak: 2, windowMs: 1500 }, steps: [{ ms: 100, expression: "cry" }, { ms: 200, gesture: "headrub" }] },
-    deep_idle: { on: "idle.long", priority: 40, when: { idleMs: 90000 }, durationMs: 400, expression: "idle_doze" },
-    subagent_return: { fx: "sparkle" },
-    working_tatata: { durationMs: 900 },
-    celebrate_done: { disabled: true },
-  };
-  const clock = { hour: 12 };
-  const steps: Step[] = [
-    ...parityScript(),
-    { classic: "session.replying", at: 90000, hour: 23 },
-    { classic: "session.replying", at: 90100, hour: 3 },
-    { classic: "session.replying", at: 90200, hour: 5 },
-    { classic: "session.error", at: 91000 },
-    { classic: "session.error", at: 91200 },
-    { classic: "session.error", at: 95000 },
-    { classic: "idle.long", at: 99000, idleMs: 95000 },
-  ];
-  const engine = createBuiltinEngine(mergeScenarioTable(TABLE, overrides));
-  assertParity(engine, classicRunner(overrides, clock), clock, steps, "overrides");
 });
 
 // (c) the shipped reference script ------------------------------------------

@@ -92,6 +92,15 @@ const state = {
   activePriority: 0,
   stepElapsedMs: 0,
   emittedKey: null,
+  ctxLeadPhase: null,
+  breakout: null,
+  breakoutSeq: 0,
+  sleepSpawn: null,
+  cueSeq: 0,
+  pendingCues: [],
+  sleepSpawnSeq: 0,
+  nextSleepSpawnMs: 0,
+  wasAsleep: false,
 
   // Counters & rate limiting.
   recentErrors: [],
@@ -613,6 +622,13 @@ function handleTypingActivity(payload) {
 function handlePointer(payload) {
   if (payload?.action === "hover") return null;
   resetIdle();
+  if (payload?.action === "poke" && payload.knock) {
+    const kind = payload.knock.kind;
+    return { id: "classified_poke", priority: 100, steps: [
+      oneShotStep(kind, DUR[kind], { gaze: "camera" }),
+      state.brainPhase === "working" ? loopStep("phone_browse") : laptopSteadyStep()
+    ], delta: { asleep: false, deepAsleep: false, idleStage: 0 } };
+  }
   if (state.brainPhase === "working") return null;
 
   if (payload?.action === "poke") {
@@ -734,14 +750,41 @@ function advanceIdleRoutine(ctx) {
 // MixerState emission
 // ---------------------------------------------------------------------------
 
+function declareRailAlert() {
+  state.breakout = { mode: "bleed", target: "rail-alert", reason: "rail-alert",
+    durationMs: 2600, seq: ++state.breakoutSeq };
+}
+
+function queueCue(assetId, ctx) {
+  if (ctx?.notifications?.autoCues === false || ctx?.notifications?.disabled?.includes(assetId)) return;
+  state.pendingCues.push({ id: "cue_" + assetId, kind: "particle", assetId,
+    anchor: "laptop#top", ttlMs: 1200, seq: ++state.cueSeq });
+}
+
+function cueSpawns() {
+  const spawns = state.pendingCues.splice(0, state.sleepSpawn ? 15 : 16);
+  if (state.sleepSpawn) spawns.unshift(state.sleepSpawn);
+  return spawns;
+}
+
 function buildMixerState() {
   const cur = state.queue[0];
   if (!cur) return null;
-  const expression = state.asleep ? "idle_doze" : "";
+  const expression = state.asleep ? "idle_doze" : state.leadPhase === "error" ? "cry"
+    : ["replying", "tool", "permission"].includes(state.leadPhase) ? "focused" : "";
+  if (state.asleep && (!state.wasAsleep || state.nowMs >= state.nextSleepSpawnMs)) {
+    state.sleepSpawn = { id: "sleep_zzz", kind: "particle", assetId: "zzz", ttlMs: 2400,
+      seq: ++state.sleepSpawnSeq };
+    state.nextSleepSpawnMs = state.nowMs + 3000;
+  } else if (!state.asleep && state.wasAsleep) {
+    state.sleepSpawn = { id: "sleep_zzz", action: "despawn", seq: ++state.sleepSpawnSeq };
+  }
+  state.wasAsleep = state.asleep;
+  const faceKey = `${expression}|${state.asleep}|${state.sleepSpawnSeq}|${state.breakoutSeq}|${state.pendingCues.map(c => c.seq).join(",")}`;
 
   if (ADDITIVE_CLIPS.has(cur.clip)) {
-    const steady = laptopSteadyStep();
-    const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${cur.gaze ?? ""}|${expression}`;
+    const steady = state.brainPhase === "working" ? loopStep("phone_browse") : laptopSteadyStep();
+    const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${cur.gaze ?? ""}|${faceKey}`;
     if (key === state.emittedKey) return null;
     state.emittedKey = key;
 
@@ -767,10 +810,13 @@ function buildMixerState() {
     };
     if (cur.gaze) out.gaze = cur.gaze;
     if (expression) out.expression = expression;
+    if (state.asleep) out.reflex = { blink: "off" };
+    if (state.sleepSpawn || state.pendingCues.length) out.spawns = cueSpawns();
+    if (state.breakout) out.breakout = state.breakout;
     return out;
   }
 
-  const key = `${cur.clip}|${cur.loop ? 1 : 0}|${cur.seq}|${cur.gaze ?? ""}|${expression}`;
+  const key = `${cur.clip}|${cur.loop ? 1 : 0}|${cur.seq}|${cur.gaze ?? ""}|${faceKey}`;
   if (key === state.emittedKey) return null;
   state.emittedKey = key;
 
@@ -789,6 +835,9 @@ function buildMixerState() {
   };
   if (cur.gaze) out.gaze = cur.gaze;
   if (expression) out.expression = expression;
+  if (state.asleep) out.reflex = { blink: "off" };
+  if (state.sleepSpawn || state.pendingCues.length) out.spawns = cueSpawns();
+  if (state.breakout) out.breakout = state.breakout;
   return out;
 }
 
@@ -852,7 +901,12 @@ export function update(dtMs, events, ctx) {
     advanceQueue(dt, now, ctx);
   }
 
-  const batch = Array.isArray(events) ? events : [];
+  const batch = Array.isArray(events) ? [...events] : [];
+  const ctxPhase = String(ctx?.lead?.phase ?? "idle");
+  if (ctxPhase !== state.ctxLeadPhase) {
+    state.ctxLeadPhase = ctxPhase;
+    batch.unshift({ kind: "lead:state_change", payload: { phase: ctxPhase } });
+  }
 
   // Process clip:mark first so swap_laptop commits immediately on its authored beat.
   let sawBrainEvent = false;
@@ -909,16 +963,21 @@ export function update(dtMs, events, ctx) {
         break;
       }
       case "lead:permission_wait": {
+        declareRailAlert();
+        state.leadPhase = "permission";
         consider(handlePermissionWait());
         break;
       }
       case "alert:fired": {
         if (payload.urgency === "alarm") {
+          declareRailAlert();
           consider(handlePermissionWait());
         }
         break;
       }
       case "lead:error": {
+        declareRailAlert();
+        state.leadPhase = "error";
         consider(handleLeadError(now));
         break;
       }
@@ -928,9 +987,12 @@ export function update(dtMs, events, ctx) {
       }
       case "lead:tool_activity": {
         const delta = moved(state.seen?.running, payload.runningSubagents);
+        if (delta) queueCue(delta > 0 ? "agent_spawn" : "agent_done", ctx);
         consider(handleSubagentDelta(delta));
         break;
       }
+      case "mail:received": { queueCue("mail_new", ctx); break; }
+      case "mail:sent": { queueCue("mail_sent", ctx); break; }
       case "messenger:unread": {
         if (moved(state.seen?.unread, payload.unreadCount) > 0) {
           consider(handleUnreadMail());
@@ -1006,6 +1068,12 @@ export function update(dtMs, events, ctx) {
     if (!bestCandidate || cand.priority >= bestCandidate.priority) bestCandidate = cand;
   }
 
+  if (bestCandidate?.id === "classified_poke") {
+    // Preserve every tap delivered together rather than letting batch arbitration drop one.
+    const knocks = candidates.filter(cand => cand.id === "classified_poke");
+    bestCandidate.steps = [...knocks.map(cand => cand.steps[0]),
+      state.brainPhase === "working" ? loopStep("phone_browse") : laptopSteadyStep()];
+  }
   if (bestCandidate) {
     const accepted = enqueueCandidate(bestCandidate, now, ctx);
     // Choose a laptop landing from the latest lead facts and committed posture.

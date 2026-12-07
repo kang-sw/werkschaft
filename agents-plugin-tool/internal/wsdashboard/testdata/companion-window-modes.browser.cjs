@@ -288,7 +288,7 @@ async function checkCharacterHide(page) {
       return {paused: state.vrm.paused, pack: state.pack, overlay: document.querySelector('.ws-companion-stage-overlay').hidden,
         bay: !!document.querySelector('.rail-companion-window')?.getClientRects().length,
         restore: !restore.hidden, pointer: getComputedStyle(restore).pointerEvents,
-        overlap: overlap(document.querySelector('.ws-companion-gear')) || overlap(document.querySelector('#companion-narrow-entry'))};
+        overlap: overlap(document.querySelector('.ws-companion-gear:not(.ws-companion-remote)')) || overlap(document.querySelector('#companion-narrow-entry'))};
     });
     assert.equal(hidden.paused, true);
     assert.ok(hidden.pack && hidden.overlay && hidden.bay && hidden.restore);
@@ -302,7 +302,7 @@ async function checkCharacterHide(page) {
     await page.setViewportSize({width: 1680, height: 960});
     await page.evaluate(() => document.documentElement.removeAttribute('data-rail-collapsed'));
     await page.waitForFunction(() => WsCompanion.debugStage().vrmRailVisible);
-    await page.locator('.ws-companion-gear').dispatchEvent('contextmenu');
+    await page.locator('.ws-companion-gear:not(.ws-companion-remote)').dispatchEvent('contextmenu');
     assert.ok(await page.locator('.ws-companion-menu button').filter({hasText: /Show avatar|아바타 다시 표시/}).count());
     await page.locator('.ws-companion-restore-btn').click();
     await page.waitForFunction(() => !WsCompanion.debugStage().characterHidden && !document.querySelector('.ws-companion-stage-overlay').hidden);
@@ -314,7 +314,7 @@ async function checkCharacterHide(page) {
     await page.reload();
     await ready(page);
     await page.waitForFunction(() => WsCompanion.debugStage().characterHidden && WsCompanion.debugStage().vrm.paused);
-    await page.locator('.ws-companion-gear').click();
+    await page.locator('.ws-companion-gear:not(.ws-companion-remote)').click();
     const sf = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     await sf.locator('[data-companion-level-choice="avatar"]').click();
     await page.waitForFunction(() => !WsCompanion.debugStage().characterHidden && !WsCompanion.debugStage().vrm.paused);

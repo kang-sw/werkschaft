@@ -10,13 +10,13 @@ const { pathToFileURL } = require("node:url");
 //    ended/stopped/archived rail row) reaches the co-lead as sessionInactive;
 //    she browses the phone (scroll flicks, an occasional yawn) and every
 //    higher beat (live session, urgent alert, Messenger, swap) takes over.
-// 2. Thinking keeps the eyes open: they roll up and dart side to side.
+// 2. Ponder no longer injects a gaze or face overlay.
 // 3. The rail-alert peek is a seated torso/head lean: no root move, and the
 //    desk arm lock keeps both hands on the keys.
 
 const ASSETS = path.join(__dirname, "..", "assets");
-const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-clip-solvers", "vrm-phone-tap", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
-const MOTION = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead"];
+const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-clip-solvers", "vrm-phone-tap", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
+const MOTION = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-actuators", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead"];
 const DEG = Math.PI / 180;
 
 let runtimePromise = null;
@@ -122,25 +122,11 @@ test("rail signals: inactive(id) tracks ended/stopped/archived rows; posture kee
   assert.equal(rail.inactive("viewed"), false, "a revived row is active again");
 });
 
-test("stage: browsing is not a busy phone and an inactive session skips the 45 s idle doze (real source lines)", () => {
-  const src = fs.readFileSync(path.join(ASSETS, "dashboard-companion-stage.js"), "utf8");
-  const a = src.match(/const phoneBusy = [^\n]*\n\s*const awayDoze = [^\n]*/);
-  const d = src.match(/S\.dozing = [^\n]*/);
-  assert.ok(a && d, "the doze lines are found");
-  const run = (co, S, idleMs) => JSON.parse(vm.runInNewContext(`${a[0]}\n${d[0]}\nJSON.stringify({ phoneBusy, awayDoze, dozing: S.dozing })`, { co, S, idleMs }));
-  const base = (x = {}) => ({ userAway: false, now: 10000, dozeWakeUntil: 0, dozing: false, sessionInactive: false, posture: { activity: "idle" }, ...x });
-  assert.deepEqual(run({ phoneMode: "desk" }, base(), 60000), { phoneBusy: false, awayDoze: false, dozing: true }, "a live idle session still dozes");
-  assert.deepEqual(run({ phoneMode: "desk" }, base({ sessionInactive: true }), 60000), { phoneBusy: false, awayDoze: false, dozing: false });
-  assert.deepEqual(run({ phoneMode: "browse" }, base({ sessionInactive: true }), 60000), { phoneBusy: false, awayDoze: false, dozing: false });
-  assert.deepEqual(run({ phoneMode: "browse" }, base({ sessionInactive: true, userAway: true }), 0), { phoneBusy: false, awayDoze: true, dozing: true }, "an away user still dozes her");
-  assert.deepEqual(run({ phoneMode: "typing" }, base({ userAway: true }), 60000), { phoneBusy: true, awayDoze: false, dozing: false });
-});
-
-test("scenarios: thinking keeps the eyes open (no half_lid) and cues ponder/up", () => {
+test("scenarios: thinking supplies gaze without a face or effect", () => {
   const C = loadModules(STACK);
   const thinking = C.timing().passive.thinking;
-  assert.notEqual(thinking.expression, "half_lid");
-  assert.equal(thinking.fx, "ponder");
+  assert.equal(thinking.expression, undefined);
+  assert.equal(thinking.fx, undefined);
   assert.equal(thinking.gaze, "up");
 });
 
@@ -162,194 +148,15 @@ function runner(co, base = {}) {
   return run;
 }
 
-test("co-lead browse: an inactive session holds the phone without typing, scrolls and yawns", () => {
-  const C = loadModules(MOTION);
-  const co = C.createVrmCoLead({});
-  const run = runner(co);
-  let out = run(2, { sessionInactive: false });
-  assert.equal(co.getCoLeadState().phoneMode, "desk");
-  assert.ok(out.keyboardW > 0.9, "live session keeps the hands on the laptop");
 
-  out = run(3, { sessionInactive: true });
-  assert.equal(co.getCoLeadState().phoneMode, "browse");
-  assert.equal(out.mode, "phone-browse");
-  assert.ok(out.phoneHoldW > 0.9, `phone held (${out.phoneHoldW})`);
-  assert.ok(out.keyboardW < 0.1, `hands off the keyboard (${out.keyboardW})`);
-  assert.equal(out.activeSentinel, "phone_browse", "browse selects its sentinel rather than phone_typing");
-  assert.equal(out.typing, false);
 
-  // A laptop_ambient snapshot does not revert the browse hold.
-  co.setPhoneState({ state: "laptop_ambient" });
-  assert.equal(co.triggerGesture("phone_putdown"), true);
-  let scrollMax = 0, motionOn = 0, motionOff = 0, yawnStart = -1, yawnEnd = -1, yawnPeak = null, autoBlinkDuringYawn = false;
-  run(40, { sessionInactive: true }, (o, t) => {
-    assert.equal(co.getCoLeadState().phoneMode, "browse", "browse holds without the 4 s phone revert");
-    scrollMax = Math.max(scrollMax, o.phoneScroll);
-    if (o.browseMotionActive) motionOn++; else motionOff++;
-    if (o.yawnActive && yawnStart < 0) yawnStart = t;
-    if (yawnStart >= 0 && yawnEnd < 0 && !o.yawnActive) yawnEnd = t;
-    if (o.yawnActive && (!yawnPeak || o.yawnWeight > yawnPeak.yawn)) yawnPeak = { ...o.exprOverlay };
-    if (o.yawnActive && o.exprOverlay && "autoBlink" in o.exprOverlay) autoBlinkDuringYawn = true;
-  });
-  assert.ok(scrollMax > 0.3, `scroll flicks happen (${scrollMax})`);
-  assert.ok(motionOn > 0 && motionOff > 0, `browse motion arms around flicks/yawns and idles between (${motionOn}/${motionOff})`);
-  assert.ok(yawnStart > 0, "a yawn happens within 40 s");
-  assert.ok(yawnEnd > yawnStart, "the yawn ends");
-  const yawnSpan = yawnEnd - yawnStart;
-  assert.ok(yawnSpan > 1.8 && yawnSpan < 3.6, `yawn lasts ~2.6-3 s (${yawnSpan.toFixed(2)})`);
-  assert.equal(yawnPeak.mode, "yawn");
-  assert.ok(yawnPeak.yawn > 0.95, `yawn reaches full weight (${yawnPeak.yawn})`);
-  assert.ok(Math.abs(yawnPeak.blink - 0.8 * yawnPeak.yawn) < 1e-9);
-  assert.ok(Math.abs(yawnPeak.aa - 0.65 * yawnPeak.yawn) < 1e-9);
-  assert.ok(Math.abs(yawnPeak.oh - 0.35 * yawnPeak.yawn) < 1e-9);
-  assert.equal(autoBlinkDuringYawn, false, "the yawn owns the lids (no auto blink on top)");
-});
 
-function settleOverlay(C, overlay, presets) {
-  const vals = new Map();
-  const vrm = {
-    meta: { metaVersion: "1" },
-    expressionManager: {
-      presetExpressionMap: Object.fromEntries(presets.map(p => [p, {}])),
-      customExpressionMap: {},
-      expressions: presets.map(expressionName => ({ expressionName })),
-      setValue: (k, v) => vals.set(k, v)
-    }
-  };
-  const ctrl = new C.VrmExpressionController();
-  ctrl.attach(vrm);
-  ctrl.setCoLeadOverlay(overlay);
-  for (let i = 0; i < 40; i++) ctrl.update(0.05);
-  return vals;
-}
 
-test("expr: the yawn overlay drives lids and an open mouth (surprised fallback without aa/oh)", () => {
-  const C = loadModules(STACK);
-  const overlay = { mode: "yawn", happy: 0, relaxed: 0.25, blink: 0.8, aa: 0.65, oh: 0.35, yawn: 1 };
-  const full = settleOverlay(C, overlay, ["neutral", "blink", "relaxed", "happy", "surprised", "aa", "oh"]);
-  assert.ok(Math.abs(full.get("blink") - 0.8) < 0.02, `blink ${full.get("blink")}`);
-  assert.ok(Math.abs(full.get("aa") - 0.65) < 0.02, `aa ${full.get("aa")}`);
-  assert.ok(Math.abs(full.get("oh") - 0.35) < 0.02, `oh ${full.get("oh")}`);
-  assert.ok(full.get("relaxed") > 0.2);
-  assert.ok((full.get("surprised") ?? 0) < 0.02, "surprised stays off when aa/oh exist");
-  const fallback = settleOverlay(C, overlay, ["neutral", "blink", "relaxed", "surprised"]);
-  assert.ok(fallback.get("surprised") > 0.3, `surprised fallback ${fallback.get("surprised")}`);
-});
 
-test("co-lead browse: speech and urgent alerts hold off the yawn", () => {
-  const C = loadModules(MOTION);
-  const co = C.createVrmCoLead({});
-  const run = runner(co, { sessionInactive: true });
-  let yawned = false;
-  run(45, { speaking: true }, o => { if (o.yawnActive) yawned = true; });
-  assert.equal(yawned, false, "no yawn while she speaks");
-  assert.equal(co.getCoLeadState().phoneMode, "browse", "speech does not end browsing");
-  let after = -1, t0 = -1;
-  run(6, { speaking: false }, (o, t) => { if (t0 < 0) t0 = t; if (o.yawnActive && after < 0) after = t - t0; });
-  assert.ok(after >= 0 && after < 4, `the held-off yawn plays once speech ends (${after})`);
 
-  // A yawn already playing aborts when speech starts.
-  const co3 = C.createVrmCoLead({});
-  const run3 = runner(co3, { sessionInactive: true });
-  let cut = false;
-  run3(40, {}, () => {
-    if (cut) return;
-    if (co3.getCoLeadState().yawnWeight > 0.5) {
-      cut = true;
-      const o = run3(0.6, { speaking: true });
-      assert.ok(o.yawnWeight < 0.05, `speech cuts the yawn (${o.yawnWeight})`);
-    }
-  });
-  assert.ok(cut, "a yawn started before speech");
-});
 
-test("co-lead browse: live session, urgent alert and Messenger end browsing; putdown gesture is a no-op", () => {
-  const C = loadModules(MOTION);
-  const co = C.createVrmCoLead({});
-  const run = runner(co, { sessionInactive: true });
-  run(3);
-  assert.equal(co.getCoLeadState().phoneMode, "browse");
 
-  // Session goes live: phone back down, hands back on the laptop.
-  run(0.1, { sessionInactive: false });
-  assert.equal(co.getCoLeadState().phoneMode, "putdown");
-  let out = run(3, { sessionInactive: false });
-  assert.equal(co.getCoLeadState().phoneMode, "desk");
-  assert.ok(out.keyboardW > 0.9, `hands back on the keys (${out.keyboardW})`);
 
-  // Urgent alert outranks browsing until it clears.
-  run(2);
-  assert.equal(co.getCoLeadState().phoneMode, "browse");
-  out = run(3, { urgent: true });
-  assert.equal(co.getCoLeadState().phoneMode, "desk");
-  assert.ok(out.phoneHoldW < 0.1);
-  run(1, { urgent: false });
-  assert.equal(co.getCoLeadState().phoneMode, "browse", "browse resumes once the alert clears");
-
-  // Messenger takes the phone into typing, then hands it back to browse.
-  co.setPhoneState({ state: "phone_active", posture: "phone" });
-  out = run(1);
-  assert.equal(co.getCoLeadState().phoneMode, "typing");
-  assert.equal(out.activeSentinel, "phone_typing");
-  co.setPhoneState({ state: "laptop_ambient" });
-  run(3);
-  assert.equal(co.getCoLeadState().phoneMode, "browse", "Messenger closed: back to browsing");
-
-  // The pack putdown gesture does not interrupt browsing.
-  co.triggerGesture("phone_putdown");
-  run(0.5);
-  assert.equal(co.getCoLeadState().phoneMode, "browse");
-});
-
-test("co-lead browse: a session switch puts the phone down, swaps the laptop, then browses again", () => {
-  const C = loadModules(MOTION);
-  const co = C.createVrmCoLead({});
-  const run = runner(co, { sessionInactive: true });
-  co.syncInitialSession("alpha-session");
-  run(3);
-  assert.equal(co.getCoLeadState().phoneMode, "browse");
-  const res = co.onSessionSwitch("beta-session", {});
-  assert.equal(res.dizzyTriggered, false);
-  const seen = new Set();
-  let swapWithPhoneHeld = false;
-  run(10, {}, () => {
-    const st = co.getCoLeadState();
-    seen.add(st.phoneMode);
-    if (st.swapActive) { seen.add("swap"); if (st.phoneMode !== "desk") swapWithPhoneHeld = true; }
-  });
-  assert.ok(seen.has("putdown"), "the phone goes down first");
-  assert.ok(seen.has("swap"), "the laptop swap plays");
-  assert.equal(swapWithPhoneHeld, false, "the swap waits for the phone to be down");
-  assert.equal(co.getCoLeadState().phoneMode, "browse", "browse resumes after the swap");
-  assert.equal(co.getCoLeadState().swapActive, false);
-});
-
-test("co-lead thinking: open eyes roll up and dart side to side, blinking continues", () => {
-  const C = loadModules(MOTION);
-  const co = C.createVrmCoLead({});
-  const run = runner(co, { beat: { fx: "ponder", gaze: "up" } });
-  run(2.5);
-  const blinks0 = co.getCoLeadState().eyeBehavior.blinkCount;
-  let minPitch = Infinity, maxPitch = -Infinity, pos = 0, neg = 0, maxYaw = 0, allowBlink = true;
-  run(14, {}, o => {
-    minPitch = Math.min(minPitch, o.eyePitch);
-    maxPitch = Math.max(maxPitch, o.eyePitch);
-    if (o.eyeYaw > 3 * DEG) pos++;
-    if (o.eyeYaw < -3 * DEG) neg++;
-    maxYaw = Math.max(maxYaw, Math.abs(o.eyeYaw));
-    if (!o.exprOverlay?.allowBlink || o.exprOverlay.lidDroop > 0.5) allowBlink = false;
-  });
-  assert.ok(minPitch > 10 * DEG && maxPitch < 20 * DEG, `eyes roll up 10..20 deg (${(minPitch / DEG).toFixed(1)}..${(maxPitch / DEG).toFixed(1)})`);
-  assert.ok(pos > 5 && neg > 5, `eyes dart to both sides (${pos}/${neg})`);
-  assert.ok(maxYaw < 16 * DEG, `side glances stay within 16 deg (${(maxYaw / DEG).toFixed(1)})`);
-  assert.equal(allowBlink, true, "thinking keeps the normal blink overlay");
-  assert.ok(co.getCoLeadState().eyeBehavior.blinkCount > blinks0, "blinking continues while thinking");
-  assert.ok(co.getCoLeadState().thinkingWeight > 0.9);
-
-  // The cue clears: thinking blends out.
-  run(3, { beat: null });
-  assert.ok(co.getCoLeadState().thinkingWeight < 0.05);
-});
 
 // ---------------------------------------------------------------- rail-alert
 
@@ -382,25 +189,7 @@ test("motion: rail-alert is a seated lean (no root move) with an envelope; direc
   assert.ok(dx > 0.03, `directed bleed still leans the root (${dx})`);
 });
 
-test("co-lead: the rail-alert peek keeps the hands on the keyboard", () => {
-  const C = loadModules(MOTION);
-  const co = C.createVrmCoLead({});
-  const run = runner(co, { disableIdleRoam: true });
-  run(2);
-  co.triggerBreakout("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
-  let minKb = 1, maxEnv = 0;
-  run(2.4, {}, o => { minKb = Math.min(minKb, o.keyboardW); maxEnv = Math.max(maxEnv, o.breakout.env); });
-  assert.ok(minKb > 0.9, `keyboardW stays on the laptop (${minKb})`);
-  assert.ok(maxEnv > 0.99, "the breakout state carries its envelope to the avatar");
 
-  const co2 = C.createVrmCoLead({});
-  const run2 = runner(co2, { disableIdleRoam: true });
-  run2(2);
-  co2.triggerBreakout("bleed", { target: "right", duration: 2.6 });
-  let minKb2 = 1;
-  run2(1.2, {}, o => { minKb2 = Math.min(minKb2, o.keyboardW); });
-  assert.ok(minKb2 < 0.2, "a directed bleed still lifts the hands");
-});
 
 // ---------------------------------------------------------------- desk arm lock
 
@@ -635,7 +424,7 @@ test("integration: the mounted rig pins both hands through a rail-alert peek and
 });
 
 const clipEngine = path.join(ASSETS, "generated/companion-clip-v2.mjs");
-test("an FK wave owns its right arm during keyboard reach and the rail-alert desk lock", {
+test("an authored wave owns its right arm during the rail-alert desk lock", {
   skip: !fs.existsSync(clipEngine) && process.env.WS_REQUIRE_FRONTEND_BUILD !== "1",
 }, async () => {
   const THREE = await loadThree();
@@ -645,41 +434,41 @@ test("an FK wave owns its right arm during keyboard reach and the rail-alert des
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.2));
   head.position.y = 0.1;
   vrm.bones.get("head").add(head);
-  const solverArms = { reach: new Set(), lock: new Set() };
+  const lockedArms = new Set();
   const { rig, step } = await mountRig(THREE, vrm, (C, context) => {
     for (const name of ["clip-v2", "vrm-clip-rig"]) {
       const file = path.join(ASSETS, "dashboard-companion-" + name + ".js");
       vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
     }
     C.loadClipEngine = async () => engine;
-    for (const [factory, out] of [["createKeyboardReach", "reach"], ["createDeskArmLock", "lock"]]) {
-      const create = C.vrmDeskMotion[factory];
-      C.vrmDeskMotion[factory] = (...args) => {
-        const solver = create(...args), apply = solver.apply;
-        solver.apply = (...input) => {
-          const allow = input[out === "reach" ? 3 : 1];
-          for (const name of ["hand_l", "hand_r"]) {
-            if (!allow || allow(name)) solverArms[out].add(name);
-          }
-          return apply(...input);
-        };
-        return solver;
+    const create = C.vrmDeskMotion.createDeskArmLock;
+    C.vrmDeskMotion.createDeskArmLock = (...args) => {
+      const solver = create(...args), apply = solver.apply;
+      solver.apply = (...input) => {
+        const allow = input[1];
+        for (const name of ["hand_l", "hand_r"]) {
+          if (!allow || allow(name)) lockedArms.add(name);
+        }
+        return apply(...input);
       };
-    }
+      return solver;
+    };
   });
   try {
     step(2.5);
     rig.triggerBreakout("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
     step(0.4);
     assert.ok(rig.debugState().framing.avatarSinkY > 0, "the full-body fixture is seated");
-    for (const [solver, seen] of Object.entries(solverArms)) assert.deepEqual([...seen], ["hand_l", "hand_r"], solver);
+    assert.deepEqual([...lockedArms], ["hand_l", "hand_r"], "both arms lock before the clip");
+    const rightArmBefore = vrm.bones.get("rightUpperArm").quaternion.clone();
     rig.view("stand", "wave", "idle", []);
     step(1 / 30);
     await new Promise(resolve => setImmediate(resolve));
-    for (const seen of Object.values(solverArms)) seen.clear();
+    lockedArms.clear();
     step(0.35);
     assert.equal(rig.debugState().activeClip?.key, "wave");
-    for (const [solver, seen] of Object.entries(solverArms)) assert.deepEqual([...seen], ["hand_l"], solver);
+    assert.deepEqual([...lockedArms], ["hand_l"], "the authored right arm is excluded from the desk lock");
+    assert.ok(vrm.bones.get("rightUpperArm").quaternion.angleTo(rightArmBefore) > 0.01, "the authored wave moves the right arm");
   } finally {
     rig.dispose();
   }

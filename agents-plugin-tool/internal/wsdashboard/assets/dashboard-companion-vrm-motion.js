@@ -166,12 +166,9 @@
           const holdScale = clamp(0.78 + focus * 0.65 - stress * 0.22, 0.52, 1.55);
           saccadeTimer = (0.48 + r3 * 0.92) * holdScale;
         }
-      } else {
-        saccadeGoalYaw = 0;
-        saccadeGoalPitch = 0;
+        out.saccadeYaw = stepSpring(yawSpring, saccadeGoalYaw, 28, safeDt);
+        out.saccadePitch = stepSpring(pitchSpring, saccadeGoalPitch, 28, safeDt);
       }
-      out.saccadeYaw = stepSpring(yawSpring, saccadeGoalYaw, 28, safeDt);
-      out.saccadePitch = stepSpring(pitchSpring, saccadeGoalPitch, 28, safeDt);
 
       let blinkVal = 0;
       if (allowBlink) {
@@ -321,9 +318,6 @@
   }
 
   function createBreakoutController(opts = {}) {
-    const idleRoamInterval = Number.isFinite(opts.idleRoamInterval) && opts.idleRoamInterval > 5
-      ? opts.idleRoamInterval : 75;
-
     let mode = "docked"; // 'docked' | 'bleed' | 'roam'
     let reason = "";
     let manualOverride = false;
@@ -331,8 +325,6 @@
     let elapsed = 0;
     let duration = 0;
     let targetSpec = parseBreakoutTarget("");
-    let idleAcc = 0;
-    let idleRoamCooldown = idleRoamInterval;
     let abortCount = 0;
     let lastAbortReason = "";
     let stridePhase = 0;
@@ -352,8 +344,13 @@
       rightUpperArm: [0, 0, 0]
     };
 
+    const poseKeys = Object.keys(poseDelta);
+    const output = { active: false, mode: "docked", reason: "", phase: "idle", manualOverride: false,
+      progress: 0, env: 0, pad, worldOffset: outOffset, poseDelta: null, abortCount: 0, lastAbortReason: "" };
+
     function zeroPoseDelta() {
-      for (const k of Object.keys(poseDelta)) {
+      for (let i = 0; i < poseKeys.length; i++) {
+        const k = poseKeys[i];
         poseDelta[k][0] = 0;
         poseDelta[k][1] = 0;
         poseDelta[k][2] = 0;
@@ -372,7 +369,6 @@
       phase = "hold";
       elapsed = 0;
       duration = 0;
-      idleAcc = 0;
       if (norm === "bleed") {
         pad.top = 40;
         pad.right = 44;
@@ -390,7 +386,6 @@
       duration = clamp(Number.isFinite(spec.duration) ? spec.duration : 2.6, 0.9, 12.0);
       elapsed = 0;
       phase = "expand";
-      idleAcc = 0;
       return true;
     }
 
@@ -402,7 +397,6 @@
       duration = clamp(Number.isFinite(spec.duration) ? spec.duration : 4.6, 1.8, 12.0);
       elapsed = 0;
       phase = "expand";
-      idleAcc = 0;
       return true;
     }
 
@@ -436,7 +430,6 @@
       phase = "idle";
       elapsed = 0;
       duration = 0;
-      idleAcc = 0;
       stridePhase = 0;
       pad.top = 0;
       pad.right = 0;
@@ -463,19 +456,6 @@
       // stage clamps per-frame dt (50 ms), so a slow renderer would otherwise
       // stretch a 1.8 s roam far past its nominal duration.
       const clockDt = Number.isFinite(ctx.clockDt) && ctx.clockDt > safeDt ? Math.min(ctx.clockDt, 0.5) : safeDt;
-      const allowIdleRoam = !!ctx.allowIdleRoam && !manualOverride && mode === "docked";
-
-      if (allowIdleRoam) {
-        idleAcc += safeDt;
-        if (idleAcc >= idleRoamCooldown) {
-          idleAcc = 0;
-          idleRoamCooldown = idleRoamInterval * (0.9 + hashUnit(abortCount + 11) * 0.4);
-          triggerRoam({ reason: "idle-prop-fetch", target: "prop-fetch", duration: 4.8 });
-        }
-      } else if (mode === "docked") {
-        idleAcc = 0;
-      }
-
       zeroPoseDelta();
       goalOffset.dx = 0;
       goalOffset.dy = 0;
@@ -628,20 +608,17 @@
       outOffset.pitch = live.pitch;
       outOffset.roll = live.roll;
 
-      return {
-        active: mode !== "docked",
-        mode,
-        reason,
-        phase,
-        manualOverride,
-        progress: duration > 0 ? clamp(elapsed / duration, 0, 1) : 0,
-        env: mode !== "docked" && !manualOverride ? clamp(liveEnv, 0, 1) : 0,
-        pad: { top: pad.top, right: pad.right, bottom: pad.bottom, left: pad.left },
-        worldOffset: outOffset,
-        poseDelta: mode !== "docked" && !manualOverride ? poseDelta : null,
-        abortCount,
-        lastAbortReason
-      };
+      output.active = mode !== "docked";
+      output.mode = mode;
+      output.reason = reason;
+      output.phase = phase;
+      output.manualOverride = manualOverride;
+      output.progress = duration > 0 ? clamp(elapsed / duration, 0, 1) : 0;
+      output.env = output.active && !manualOverride ? clamp(liveEnv, 0, 1) : 0;
+      output.poseDelta = output.active && !manualOverride ? poseDelta : null;
+      output.abortCount = abortCount;
+      output.lastAbortReason = lastAbortReason;
+      return output;
     }
 
     function getState() {

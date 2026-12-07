@@ -51,33 +51,31 @@ test("IK ownership is available after staging; additive bone motion leaves proce
 });
 
 
-test("live afterPose yields phone IK, keyboard reach, desk lock and owned gesture bones", async () => {
+test("live afterPose preserves desk lock and yields clip-owned gesture bones", async () => {
   const { readFileSync } = await import("node:fs");
   const source = readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-companion-vrm-avatar.js", import.meta.url), "utf8");
-  const body = source.slice(source.indexOf("        const afterPose = pose => {"), source.indexOf("        if (S.clipRt?.mixerEngine", source.indexOf("        const afterPose = pose => {")));
+  const body = source.slice(source.indexOf("        const afterPose = (pose, deskIK) => {"), source.indexOf("        if (S.clipRt?.mixerEngine", source.indexOf("        const afterPose = (pose, deskIK) => {")));
   for (const owned of [false, true]) {
-    const writes: string[] = [], reaches: string[] = [], locks: string[] = [];
-    let ik = 0, fx = 0;
+    const writes: string[] = [], locks: string[] = [];
+    let fx = 0;
     const S = { clipRt: { mixerEngine: () => engine }, activeGesture: "test", vrm: {},
-      coLead: { applyArmIK() { ik++; } } };
+      breakout: { target: "rail-alert", frame: { env: 1 }, applyPose() {},
+        deskLockArms(_p: unknown, _d: unknown, o: any) { return { hand_l: !o.left, hand_r: !o.right }; },
+        allowLockArm: (name: string) => name !== "hand_r" || !owned } };
     const apply = (sink: string[]) => (_: unknown, allow: (name: string) => boolean) => {
       for (const side of ["hand_l", "hand_r"]) if (allow(side)) sink.push(side);
     };
-    const make = new Function("S", "C", "keyboardReach", "deskArmLock", "vrmGestures", "setBoneEuler", `
+    const make = new Function("S", "C", "deskArmLock", "vrmGestures", "setBoneEuler", `
       let poseOwnership; const steppedClip = null, avatarSinkY = 1, dt = .016, THREE = {}, isVrm0 = false, physics = {}, extra = {};
-      const coState = { keyboardW: 1, phoneHoldW: 0, breakout: { reason: "rail-alert", env: 1 } };
       ${body}
       return afterPose;
     `);
     const after = make(S, { clamp: (x: number) => x },
-      { apply(_c: unknown, _y: number, w: number, allow: (name: string) => boolean) { apply(reaches)(w, allow); } },
-      { apply: apply(locks), reset() {} },
+      { apply: apply(locks), capture() {}, reset() {} },
       new Map([["test", (ctx: any) => { ctx.setBoneEuler("rightHand", 1, 2, 3); ctx.setBoneEuler("leftHand", 1, 2, 3); fx++; }]]),
       (name: string) => writes.push(name));
     after({ touched: new Set(owned ? ["rightHand"] : []), bones: new Map(), full: false });
-    assert.equal(ik, owned ? 0 : 1);
-    assert.deepEqual(reaches, owned ? ["hand_l"] : ["hand_l", "hand_r"]);
-    assert.deepEqual(locks, reaches);
+    assert.deepEqual(locks, owned ? ["hand_l"] : ["hand_l", "hand_r"]);
     assert.deepEqual(writes, owned ? ["leftHand"] : ["rightHand", "leftHand"]);
     assert.equal(fx, 1);
   }

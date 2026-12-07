@@ -74,7 +74,7 @@ async function checkSpawns(page) {
   // pop() mid-clip: key on success, null for an unknown id, no change to the base clip.
   const before = await page.evaluate(() => {
     const vrm = window.WsCompanion.debugStage().vrm;
-    return { clip: vrm.activeClip.key, layers: vrm.layers.map(l => l.id + ':' + l.key), phone: vrm.coLead.phoneMode };
+    return { clip: vrm.activeClip.key, layers: vrm.layers.map(l => l.id + ':' + l.key) };
   });
   const popped = await page.evaluate(() => ({ ok: window.qa.rig.pop({ id: 'sparkle' }), side: window.qa.rig.pop({ id: 'qa_dot', at: 'head' }),
     unknown: window.qa.rig.pop({ id: 'no_such_id' }), badAt: window.qa.rig.pop({ id: 'hearts', at: 'camera' }) }));
@@ -84,12 +84,11 @@ async function checkSpawns(page) {
   assert.equal(popped.badAt, 'pop:hearts', 'camera is not a valid anchor and falls back to head#top');
   const after = await page.evaluate(() => {
     const vrm = window.WsCompanion.debugStage().vrm;
-    return { clip: vrm.activeClip?.key, layers: vrm.layers.map(l => l.id + ':' + l.key), phone: vrm.coLead.phoneMode,
+    return { clip: vrm.activeClip?.key, layers: vrm.layers.map(l => l.id + ':' + l.key),
       spawns: vrm.spawns.instances.filter(i => i.source === 'pop').map(i => [i.key, i.anchor, i.tail]) };
   });
   assert.equal(after.clip, before.clip, 'pop must not change the active clip');
   assert.deepEqual(after.layers, before.layers);
-  assert.equal(after.phone, before.phone);
   assert.deepEqual(after.spawns.find(s => s[0] === 'pop:sparkle').slice(1), ['head#side', 'left']);
   assert.deepEqual(after.spawns.find(s => s[0] === 'pop:hearts').slice(1), ['head#top', 'center']);
   // Wait for the script's base swap, then read what was recorded on the way.
@@ -147,7 +146,6 @@ async function checkSpawns(page) {
     await activate(page, packID, true);
     await checkSpawns(page);
     // Keep a stable body pose while a real daemon-published SSE notification arrives.
-    await page.evaluate(() => window.WsCompanion.setCoLeadBeat('working'));
     await page.waitForFunction(() => {
       const co = window.WsCompanion.debugStage().vrm.coLead;
       return co && co.laptopHidden === false && co.hasLaptopProp && window.qa.laptop()?.length === 3;
@@ -160,15 +158,15 @@ async function checkSpawns(page) {
     const beforeCue = await snapshot();
     assert.equal((await fetch(control)).status, 204);
     await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.spawns.instances
-      .some(i => i.key === 'pop:mail_new' && i.visible && i.resolved), null, { timeout: 10_000 });
+      .some(i => i.key === 'cue_mail_new' && i.visible && i.resolved), null, { timeout: 10_000 });
     const mail = await page.evaluate(() => ({
-      instance: window.WsCompanion.debugStage().vrm.spawns.instances.find(i => i.key === 'pop:mail_new'),
+      instance: window.WsCompanion.debugStage().vrm.spawns.instances.find(i => i.key === 'cue_mail_new'),
       top: window.qa.laptop()
     }));
     assert.equal(mail.instance.anchor, 'laptop#top');
     assert.ok(mail.instance.position[1] >= mail.top[1], 'mail bubble sits above the lid-top anchor');
     assert.deepEqual(await snapshot(), beforeCue, 'SSE cue preserves the body pose and clip layers');
-    console.log('SSE brain_mail_recv pops mail_new at resolved laptop#top without body changes');
+    console.log('SSE brain_mail_recv spawns cue_mail_new at resolved laptop#top without body changes');
     if (shots) {
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('ws-companion-config', { detail: { enabled: false } })));
       await activate(page, packID, false);

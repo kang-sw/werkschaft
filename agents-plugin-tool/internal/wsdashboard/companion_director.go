@@ -765,7 +765,7 @@ func (d *Daemon) companionRing(sessionID string) []wslive.RingRecord {
 // Glass-knock reactions (companionClickOnlyGestures) answer real clicks only.
 var (
 	companionTimingID       = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
-	companionVrmExpressions = []string{"idle", "idle_doze", "focused", "half_lid", "oo", "cry", "happy", "wink", "merong", "startled", "annoyed"}
+	companionVrmExpressions = []string{"idle", "idle_doze", "focused", "half_lid", "cry", "happy", "wink", "merong", "annoyed"}
 	companionVrmGestures    = []string{"cup_hands", "perched", "dangle", "phone_buzz", "phone_pickup", "phone_typing", "phone_putdown", "phone_merong_facedown"}
 	companionVrmProps       = []string{"smartphone", "drone", "coffee", "mail"}
 )

@@ -200,7 +200,7 @@ export function createLiveSignals(emit: (event: StateMachineEvent) => void, now:
       if (silent) return;
       const hover = member(r.hover, HOVER, "stage");
       const action = member(r.action, ["click", "poke"], "click");
-      event("ui:pointer", { hover, action });
+      event("ui:pointer", { hover, action, knock: r.knock });
     } else if (topic === "user:message_send") {
       if (!silent) event(topic, { surface: member(r.surface, SURFACES, "none") });
     } else if (topic === "brain:state") {

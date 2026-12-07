@@ -6,7 +6,7 @@ const zlib = require('node:zlib');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [base, shots, vrm0ID, vrm1ID, phase = '1'] = process.argv.slice(2);
-const EXPRESSIONS = ['idle', 'idle_doze', 'focused', 'half_lid', 'oo', 'cry', 'happy'];
+const DIRECTED_EXPRESSIONS = ['idle', 'focused', 'half_lid', 'oo', 'cry', 'happy'];
 
 // Count opaque/semi-opaque pixels in a Playwright PNG buffer (handles 8-bit RGBA PNG).
 function countOpaquePngPixels(buf) {
@@ -271,10 +271,21 @@ async function saveDockShot(page, name) {
       await saveShot(page, `${pack.label}-dock-full`);
       await saveDockShot(page, `${pack.label}-stand-idle`);
 
-      // Cycle all 7 unified expressions via directed commands.
-      for (const expr of EXPRESSIONS) {
-        await sendCommand({ sessionId: 'livesession', expression: expr, ttl_ms: 1500 });
-        await page.waitForTimeout(320);
+      // Drive pack-owned sleep via the default update conductor before cycling
+      // directed expressions (which require a resolvable clip under update authority).
+      await page.waitForFunction(() => document.querySelector('.ws-companion')?.dataset.stateMachine === 'active', null, { timeout: 20000 });
+      await page.evaluate(() => window.WsCompanion.stateMachine.reportSignal('ui:idle', { idleMs: 210000 }));
+      await page.waitForFunction(() => window.WsCompanion.debugStage()?.vrm?.expression === 'idle_doze', null, { timeout: 10000 });
+      await page.waitForTimeout(200);
+      await saveDockShot(page, `${pack.label}-expr-idle_doze`);
+      await page.evaluate(() => window.WsCompanion.stateMachine.reportSignal('user:message_send', {}));
+      await page.waitForFunction(() => window.WsCompanion.debugStage()?.vrm?.expression === 'idle', null, { timeout: 10000 });
+
+      // Cycle the directed expressions alongside a resolvable Clip V2 action.
+      for (const expr of DIRECTED_EXPRESSIONS) {
+        await sendCommand({ sessionId: 'livesession', expression: expr, gesture: 'nod', ttl_ms: 1500 });
+        await page.waitForFunction(want => window.WsCompanion.debugStage()?.vrm?.expression === want, expr, { timeout: 5000 });
+        await page.waitForTimeout(160);
         const cur = await page.evaluate(() => window.WsCompanion.debugStage()?.vrm?.expression);
         assert.equal(cur, expr, `${pack.label} failed to apply expression ${expr} (got ${cur})`);
         await saveDockShot(page, `${pack.label}-expr-${expr}`);
@@ -333,7 +344,7 @@ async function saveDockShot(page, name) {
           if (!res.ok) throw new Error('set ' + key + ' failed: ' + res.status);
         }
       }, pack.id);
-      await page.locator('.ws-companion-gear').click({ force: true });
+      await page.locator('.ws-companion-gear:not(.ws-companion-remote)').click({ force: true });
       assert.equal(await page.locator('dialog.ws-companion-settings').count(), 0, 'retired floating modal must not render');
       await page.locator('#workflow-settings[open]').waitFor();
       const settingsFrame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');

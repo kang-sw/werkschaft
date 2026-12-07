@@ -21,7 +21,7 @@
     start: { expression: "focused", ttl_ms: 2200 },
     advance: { expression: "focused", ttl_ms: 1800 },
     after_click: { expression: "happy", ttl_ms: 2400 },
-    off_target: { expression: "oo", ttl_ms: 1600 },
+    off_target: { ttl_ms: 1600 },
     finish: { expression: "happy", ttl_ms: 2600 }
   };
   const AURA = { start: "active", advance: "active", after_click: "active", off_target: "active", prep: "prep", finish: "finish" };

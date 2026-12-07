@@ -52,12 +52,24 @@ function probeRig(C) {
   };
 }
 
+function probeExpressions(C) {
+  const proto = C.VrmExpressionController.prototype;
+  const update = proto.update;
+  proto.update = function(dt) {
+    update.call(this, dt);
+    (window.defaultPackProbe ||= {}).eyes = {
+      reflex: this.resolvedReflex('blink'), pulse: this.blinkPulse,
+      clipBlink: this.clipTargets?.blink,
+    };
+  };
+}
+
 async function installProbes(page) {
   // Hook exports in memory: fulfilling a navigation response changes Chromium's
   // local-network address-space checks and can break the fixture's WebSockets.
-  function install(signals, rig) {
+  function install(signals, rig, expressions) {
     const C = window.WsCompanion ||= {};
-    for (const [key, probe] of [['stageSignals', signals], ['createClipRig', rig]]) {
+    for (const [key, probe] of [['stageSignals', signals], ['createClipRig', rig], ['VrmExpressionController', expressions]]) {
       Object.defineProperty(C, key, {
         configurable: true,
         set(value) {
@@ -67,7 +79,7 @@ async function installProbes(page) {
       });
     }
   }
-  await page.addInitScript('(' + install.toString() + ')(' + probeSignals.toString() + ',' + probeRig.toString() + ')');
+  await page.addInitScript('(' + install.toString() + ')(' + probeSignals.toString() + ',' + probeRig.toString() + ',' + probeExpressions.toString() + ')');
 }
 
 // Use the session frame's genuine relay message to establish an idle lead, rather
@@ -119,18 +131,93 @@ async function frames(page, count) {
       if (last !== d.framesRendered) { last = d.framesRendered; rendered++; }
       rows.push({
         rendered: d.framesRendered, layers: d.layers, expression: d.expression,
-        blink: d.speech.blinkWeight, sentinel: d.activeSentinel,
-        mode: d.coLead.mode, phone: d.coLead.phoneMode,
+        blink: d.speech.blinkWeight, eyes: window.defaultPackProbe.eyes, sentinel: d.activeSentinel,
+        phone: window.defaultPackProbe.options.getProps().filter(p => p.name === 'ws-colead-phone')
+          .map(p => ({ visible: p.visible, owned: p.userData.wsClipOwned })),
         // The passive badge is a DOM decoration; script spawns are also checked.
         zzz: [...document.querySelectorAll('.ws-companion-fx')].some(el =>
           !el.hidden && el.getClientRects().length && /zzz|💤|z{2,}/i.test(el.textContent))
-          || d.spawns?.instances?.some(s => s.key === 'zzz' && s.visible),
+          || d.spawns?.instances?.some(s => s.assetId === 'zzz' && s.visible),
       });
       if (rendered >= count) { clearTimeout(timeout); resolve(rows); }
       else raf = requestAnimationFrame(sample);
     }
     raf = requestAnimationFrame(sample);
   }), count);
+}
+
+
+async function checkBreakout(page) {
+  await waitBase(page, ['idle', 'laptop_steady']);
+  const initial = (await snapshot(page)).breakout.starts;
+  // Sample every rendered frame: the post-clap envelope tail can fall between
+  // Playwright round trips. Error's additive head shake proves desk compensation
+  // over a steady desk base without depending on that short tail.
+  const rows = await page.evaluate(() => new Promise((resolve, reject) => {
+    const rows = []; let raf, seen = false, last = -1;
+    const timer = setTimeout(() => { cancelAnimationFrame(raf); reject(new Error('alarm bleed observation stalled')); }, 10_000);
+    if (!window.WsCompanion.stateMachine.reportSignal('alert:fired', { urgency: 'alarm' })) {
+      clearTimeout(timer); reject(new Error('alarm not admitted')); return;
+    }
+    function sample() {
+      const d = window.WsCompanion.debugStage().vrm, b = d.breakout;
+      if (d.framesRendered !== last) {
+        last = d.framesRendered;
+        rows.push({ active: b.active, env: b.env, desk: d.deskArmLock?.weight || 0,
+          left: b.deskLeft, right: b.deskRight, layers: d.layers });
+      }
+      seen ||= b.active;
+      if (seen && !b.active) { clearTimeout(timer); resolve(rows); }
+      else raf = requestAnimationFrame(sample);
+    }
+    raf = requestAnimationFrame(sample);
+  }));
+  assert.ok(rows.some(r => r.active && r.env > .2 && r.layers.some(l => l.key === 'clap_attention' && l.weight > .5)),
+    'alarm plays clap with an active bleed lean');
+  assert.ok(rows.some(r => r.active && r.env > .2 && !r.left && !r.right && r.desk === 0
+    && r.layers.some(l => l.key === 'clap_attention' && l.weight > .5)), 'lock yields to clap IK');
+  const tail = rows.filter(r => r.active && r.layers.some(l => l.id === 'base'
+    && ['idle', 'laptop_steady'].includes(l.key) && l.weight > .9));
+  console.log('breakout alarm tail:', JSON.stringify({ frames: tail.length, maxEnv: Math.max(0, ...tail.map(r => r.env)),
+    locked: tail.some(r => r.desk > .1) }));
+  assert.equal((await snapshot(page)).breakout.starts, initial + 1, 'one alarm, one additive bleed');
+  await page.evaluate(() => {
+    const S = window.defaultPackProbe.stage;
+    S.rig.setMixerState(structuredClone(S.mixerState));
+  });
+  await frames(page, 5);
+  assert.equal((await snapshot(page)).breakout.starts, initial + 1, 'replayed seq cannot lean again');
+  await waitBase(page, ['idle', 'laptop_steady']);
+  await signal(page, 'lead:error', {});
+  await page.waitForFunction(() => {
+    const d = window.WsCompanion.debugStage().vrm;
+    return d.breakout.active && d.breakout.target === 'rail-alert' && d.breakout.env > .2
+      && d.deskArmLock?.weight > .2 && d.layers.some(l => l.key === 'head_shake' && l.weight > .5);
+  }, null, { timeout: 10_000 });
+  const leaned = await snapshot(page);
+  assert.equal(leaned.breakout.starts, initial + 2, 'error uses the same actuator');
+  assert.equal(leaned.renderMetrics.mode, 'bleed');
+  await page.waitForFunction(() => !window.WsCompanion.debugStage().vrm.breakout.active, null, { timeout: 10_000 });
+  await page.evaluate(() => { window.defaultPackProbe.stage.vrmRailVisible = false; });
+  try {
+    await signal(page, 'alert:fired', { urgency: 'alarm' });
+    await page.waitForFunction(seq => window.WsCompanion.debugStage().vrm.breakout.seq > seq,
+      leaned.breakout.seq, { timeout: 10_000 });
+    const hidden = await snapshot(page);
+    assert.equal(hidden.breakout.active, false, 'hidden rail consumes declaration without lean');
+    assert.equal(hidden.breakout.starts, initial + 2);
+  } finally { await page.evaluate(() => { window.defaultPackProbe.stage.vrmRailVisible = true; }); }
+  await page.evaluate(() => {
+    const S = window.defaultPackProbe.stage;
+    S.rig.setMixerState(S.mixerState);
+    window.WsCompanion.wakeStage();
+  });
+  await frames(page, 5);
+  assert.equal((await snapshot(page)).breakout.starts, initial + 2, 'guard-consumed seq never replays');
+  await waitBase(page, ['idle', 'laptop_steady']);
+  await signal(page, 'lead:state_change', { phase: 'idle' });
+  await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.expression === 'idle', null, { timeout: 10_000 });
+  console.log('breakout: alarm clap + lean, error bleed + desk lock, hidden rail and seq replay passed');
 }
 
 async function checkBrain(page) {
@@ -142,6 +229,7 @@ async function checkBrain(page) {
   const rows = await frames(page, 12);
   assert.ok(rows.length >= 12);
   for (const row of rows) {
+    assert.ok(row.phone.some(p => p.visible && p.owned), 'clip-driven phone missing: ' + JSON.stringify(row));
     assert.ok(!row.layers.some(l => l.key === 'phone_putdown'), JSON.stringify(row));
     assert.ok(row.layers.some(l => l.id === 'base' && /^phone_(browse|typing|hold)$/.test(l.key) && l.weight > 0),
       'phone base flicker: ' + JSON.stringify(row));
@@ -174,7 +262,7 @@ async function checkIdle(page) {
   }
   const witness = await page.evaluate(() => {
     const S = window.defaultPackProbe.stage;
-    return { now: S.now, idleMs: S.now - S.lastBusy, dozing: S.dozing, phase: S.posture.activity,
+    return { now: S.now, idleMs: S.now - S.lastBusy, phase: S.posture.activity,
       stateActivity: S.state.activity, sessionInactive: S.sessionInactive,
       backgroundWorking: document.querySelectorAll('.rs[data-rid]:not([data-rid="alpha01"])[data-active="1"]').length };
   });
@@ -183,19 +271,52 @@ async function checkIdle(page) {
   assert.equal(witness.stateActivity, 'idle');
   assert.equal(witness.sessionInactive, false);
   assert.equal(witness.backgroundWorking, 0);
-  assert.equal(witness.dozing, false);
   assert.ok(hoverSeen, 'real mouse moves reached companion hover');
   for (const row of rows) {
     assert.notEqual(row.expression, 'idle_doze', JSON.stringify(row));
     assert.ok(row.blink < 0.85, 'held-shut eyes: ' + JSON.stringify(row));
     assert.ok(!row.zzz, 'zzz badge visible');
-    assert.notEqual(row.mode, 'sleepy');
-    assert.equal(row.phone, 'desk');
+    assert.ok(row.phone.every(p => !p.visible), 'phone hidden at desk: ' + JSON.stringify(row));
   }
   console.log('idle: ' + JSON.stringify(witness) + '; hover, open eyes and desk phone verified');
 }
 
+async function checkSleep(page) {
+  await signal(page, 'ui:idle', { idleMs: 210000 });
+  await page.waitForFunction(() => {
+    const d = window.WsCompanion.debugStage().vrm;
+    return d.expression === 'idle_doze' && d.speech.blinkWeight >= 0.55
+      && d.spawns?.instances?.some(s => s.assetId === 'zzz' && s.visible);
+  }, null, { timeout: 25000 }).catch(async error => {
+    console.error('Sleep diagnostic:', JSON.stringify(await page.evaluate(() => {
+      const d = window.WsCompanion.debugStage().vrm;
+      return { expression: d.expression, speech: d.speech, spawns: d.spawns,
+        mixer: window.defaultPackProbe.stage.mixerState };
+    })));
+    throw error;
+  });
+  const rows = await frames(page, 12);
+  for (const row of rows) {
+    assert.equal(row.expression, 'idle_doze');
+    // The unchanged sleepy clip authors lid weights 0.56..0.92. Its expr
+    // track overrides the preset's 1.0, while reflex off suppresses pulses.
+    assert.ok(row.blink >= 0.55 && row.blink <= 0.93, JSON.stringify(row));
+    assert.equal(row.eyes.reflex, 'off');
+    assert.equal(row.eyes.pulse, 0);
+    assert.ok(row.eyes.clipBlink >= 0.55 && row.eyes.clipBlink <= 0.93);
+  }
+  assert.equal(await page.evaluate(() => window.defaultPackProbe.stage.mixerState.reflex.blink), 'off');
+  await signal(page, 'user:message_send', {});
+  await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.expression === 'idle',
+    null, { timeout: 10000 });
+  console.log('sleep: closed lids, blink disabled, zzz spawned, neutral face on wake');
+}
+
 async function checkQuip(page) {
+  // Waking publishes the neutral face before its one-shot and cold clip load
+  // finish. Start the quip on the settled loop so that transition cannot be
+  // mistaken for the directed dialogue replacing the base.
+  await waitBase(page, ['idle', 'laptop_steady']);
   const before = (await snapshot(page)).layers.find(l => l.id === 'base' && l.weight > 0);
   assert.ok(before);
   await page.evaluate(() => document.dispatchEvent(new CustomEvent('ws-companion-command', {
@@ -427,13 +548,15 @@ async function compareDizzy(page, context) {
         && window.defaultPackProbe?.stage && window.defaultPackProbe?.options;
     }, packID, { timeout: 35_000 });
     await idleLead(page);
+    await checkBreakout(page);
     await checkBrain(page);
     await checkIdle(page);
+    await checkSleep(page);
     await checkQuip(page);
     await checkColdClip(page, fetched);
     await compareDizzy(page, context);
     assert.deepEqual(errors, [], 'unexpected errors: ' + errors.join('\n'));
-    console.log('companion default-pack authority browser: all five scenarios passed');
+    console.log('companion default-pack authority browser: all authority scenarios passed');
   } catch (error) {
     console.error('Stage diagnostic:', await page?.evaluate(() => ({
       debug: window.WsCompanion?.debugStage?.(), engine: window.WsCompanion?.stateMachine?.status?.(),

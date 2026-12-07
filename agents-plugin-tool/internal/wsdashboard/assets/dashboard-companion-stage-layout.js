@@ -437,7 +437,7 @@
       S.rig.setGaze?.(S.gaze);
       S.view.render(seconds, S.gaze, null, extra);
       // Re-read bodyBox after view.render so a natural roam->docked or modalDim
-      // transition inside coLead.step() updates hit geometry on the exact same frame.
+      // transition inside the rig breakout actuator updates hit geometry on the exact same frame.
       const { x, y, width, height } = S.bodyBox;
       const wStr = width + "px";
       const hStr = height + "px";

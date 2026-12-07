@@ -37,6 +37,7 @@
   function clamp(v, lo, hi, d) { return typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; }
   function anchorName(v) { return typeof v === "string" && v !== "camera" && ANCHOR.test(v); }
   function isPreset(id) { return !!A && A.PRESET_IDS.includes(id); }
+  function defaultScale(assetId) { return isCue(assetId) ? CUE_SCALE : 1; }
   function isCue(id) { return !!A && A.GROUP1.includes(id); }
   // Elastic pop-in: 0 -> 1.16 at 65 % of 200 ms -> 1.0, then flat.
   function popScale(t) {
@@ -277,7 +278,7 @@
       const anchor = parseAnchor(e.anchor);
       if (!anchor || (!def && !(e.kind === "particle" && isPreset(e.assetId)))) { stats.drops++; return false; }
       return !!place({ key: e.id, source, assetId: e.assetId, def, a: anchor[0], b: anchor[1],
-        offset: e.offset, scale: e.scale, ttl: e.ttlMs, owner });
+        offset: e.offset, scale: e.scale ?? defaultScale(e.assetId), ttl: e.ttlMs, owner });
     }
 
     function spawn(list, owner) {
@@ -311,7 +312,7 @@
       }
       const key = "pop:" + id;
       const slot = place({ key, source: "pop", assetId: id, def, a: anchor[0], b: anchor[1], offset: null,
-        scale: spec.scale ?? (isCue(id) ? CUE_SCALE : 1), ttl: spec.ttlMs ?? (isCue(id) ? CUE_TTL : DEFAULT_TTL), owner: null });
+        scale: spec.scale ?? defaultScale(id), ttl: spec.ttlMs ?? (isCue(id) ? CUE_TTL : DEFAULT_TTL), owner: null });
       if (!slot) return null;
       stats.pops++;
       deps.wake?.();

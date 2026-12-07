@@ -26,9 +26,9 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * Set the companion facial expression (idle, idle_doze, focused, half_lid, oo, cry, happy, wink, merong, startled, annoyed).
+     * Set the companion facial expression (idle, idle_doze, focused, half_lid, cry, happy, wink, merong, annoyed).
      * @tier 2
-     * @brief Set the companion facial expression (idle, idle_doze, focused, half_lid, oo, cry, happy, wink, merong, startled, annoyed).
+     * @brief Set the companion facial expression (idle, idle_doze, focused, half_lid, cry, happy, wink, merong, annoyed).
      */
     function face(args: {
       /**
@@ -214,7 +214,7 @@ declare namespace ws {
        */
       delay_ms?: int;
       /**
-       * Optional facial expression ID (e.g. idle, focused, happy, wink, merong, startled, annoyed, cry).
+       * Optional facial expression ID (e.g. idle, focused, happy, wink, merong, annoyed, cry).
        */
       expression?: string;
       /**

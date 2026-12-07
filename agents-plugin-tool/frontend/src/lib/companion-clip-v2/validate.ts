@@ -272,7 +272,7 @@ class ClipCheck {
     const step = interpretClipStep(raw, warning => this.warnings.push(context + warning));
     if (!step) return;
     const { op, args, options } = step;
-    if (this.additive && oneOf(op, "ik", "prop", "look", "reflex")) {
+    if (this.additive && oneOf(op, "ik", "prop", "look")) {
       throw new Error(op + " is forbidden with blend add");
     }
     this.operands(op, args);

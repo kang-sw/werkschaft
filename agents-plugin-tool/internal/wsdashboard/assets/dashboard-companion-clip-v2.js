@@ -152,6 +152,7 @@
       if (downloads.has(cacheKey)) return downloads.get(cacheKey);
       const cached = {};
       downloads.set(cacheKey, cached);
+      kind ||= C.vrmClip?.resolveEntry(pack, ref)?.kind;
       cached.promise = open(pack, ref, signal, engine, kind === "clip" ? "v1" : undefined).then(asset => {
         if (!removed) { cached.asset = asset; notify?.(asset); }
         return asset;
@@ -254,7 +255,7 @@
     function setMixerState(nextState) {
       mixerState = nextState && typeof nextState === "object" ? nextState : null;
       scriptStateDirty = true;
-      if (!mixerState) lastScriptSyncResult = null;
+      if (!mixerState) { lastScriptSyncResult = null; mixer?.resetSpawnDedupe(); }
       if (!mixer || !mixerState) return;
       if (!directedActive && mixerState.base !== undefined) applyScriptOwnedState();
       else {
