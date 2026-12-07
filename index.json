@@ -504,7 +504,14 @@
       "registered_at": "2026-12-07T11:34:33Z"
     },
     "261207-feat-remote-daemon-group-room-fanout-and-owner-sync": {
-      "registered_at": "2026-12-07T12:33:34Z"
+      "registered_at": "2026-12-07T12:33:34Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-07T14:46:51Z"
+      }
     },
     "261207-feat-remote-pwa-attachments-ws-attach-and-approved-transfers": {
       "registered_at": "2026-12-07T12:33:54Z"
