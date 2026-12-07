@@ -84,6 +84,7 @@ function pruneStale(entries) {
   keep.add("ws-overlay-broker-classic.mjs");
   keep.add("command-shortcut-classic.mjs");
   keep.add("mini-frame-bridge-classic.mjs");
+  keep.add("command-modal-classic.mjs");
   keep.add("harness-binary-picker-classic.mjs");
   for (const name of fs.readdirSync(outDir)) {
     if (name.endsWith(".mjs") && !keep.has(name)) {
@@ -142,7 +143,7 @@ const workerSource = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs"];
+const inlined = ["command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -236,6 +237,7 @@ const harnessBinaryPickerOptions = {
 
 const commandShortcutOptions = { ...options, entryPoints: { "command-shortcut-classic": path.join(srcDir, "command-shortcut.ts") }, format: "iife" };
 const miniFrameBridgeOptions = { ...options, entryPoints: { "mini-frame-bridge-classic": path.join(srcDir, "mini-frame-bridge.ts") }, format: "iife" };
+const commandModalOptions = { ...options, entryPoints: { "command-modal-classic": path.join(srcDir, "command-modal.ts") }, format: "iife" };
 
 const started = performance.now();
 if (args.has("--watch")) {
@@ -259,6 +261,7 @@ if (args.has("--watch")) {
     await overlay.watch();
     await (await esbuild.context(commandShortcutOptions)).watch();
     await (await esbuild.context(miniFrameBridgeOptions)).watch();
+    await (await esbuild.context(commandModalOptions)).watch();
     await harnessBinaryPicker.watch();
   }
   console.log(`frontend: watching ${path.relative(process.cwd(), srcDir) || "src"} (${entries.length} entries)`);
@@ -277,11 +280,12 @@ if (args.has("--watch")) {
     await esbuild.build(overlayBrokerOptions);
     await esbuild.build(commandShortcutOptions);
     await esbuild.build(miniFrameBridgeOptions);
+    await esbuild.build(commandModalOptions);
     await esbuild.build(harnessBinaryPickerOptions);
   }
   if (inlineFailed) {
     process.exit(1);
   }
   const ms = Math.round(performance.now() - started);
-  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 9)} bundle(s) in ${ms}ms`);
+  console.log(`frontend: ${options.write ? "built" : "checked"} ${entries.length + (siteTarget ? 0 : 10)} bundle(s) in ${ms}ms`);
 }

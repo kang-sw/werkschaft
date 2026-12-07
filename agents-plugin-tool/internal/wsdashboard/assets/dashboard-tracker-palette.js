@@ -69,8 +69,13 @@
           if (entry.id && seenEntries[entry.id]) return;
           if (entry.id) seenEntries[entry.id] = true;
           var clock = q("time.entry-at", entry).filter(function (n) { return n.closest(".wb-entry") === entry; })[0];
-          rows.push({ group: 5, kind: "board-entry", topic: name, entry: entry.id,
-            title: paletteEntryText(entry), hint: label + (clock ? " · " + paletteText(clock) : "") });
+          var panelId = entry.getAttribute("data-panel") || "";
+          var entryKind = entry.getAttribute("data-kind") || "";
+          var row = { group: 5, kind: "board-entry", topic: name, entry: entry.id,
+            title: paletteEntryText(entry), hint: label + (clock ? " · " + paletteText(clock) : "") };
+          if (panelId) row.panel = panelId;
+          if (entryKind) row.entryKind = entryKind;
+          rows.push(row);
         });
       }
       var seenStreams = new Set();
@@ -270,35 +275,69 @@
     return o;
   }
 
-  function paletteSearch(o) {
-    var prefix = "ws.dashboard.drawer.search";
-    o.searchState = {
-      load: function () { try { return JSON.parse(load(prefix + ".state") || "null"); } catch (e) { return null; } },
-      save: function (v) { save(prefix + ".state", JSON.stringify(v)); }
-    };
-    if (sbody) o.searchHost = {
-      parent: sbody,
-      contains: function (t) { return !!(t.closest && t.closest("#shandle, #drfold")); },
-      setOpen: function (open) {
-        if (open && !(drOpen && drMode === "search")) drSetOpen(true, "search");
-        else if (!open && drOpen && drMode === "search") drSetOpen(false);
-      }
-    };
-    return o;
+  function paletteBoardEpoch() {
+    var board = typeof region === "function" ? region("board") : null;
+    var inc = root && root.getAttribute ? root.getAttribute("data-board-incarnation") || "" : "";
+    var h = board && board.getAttribute ? board.getAttribute("data-h") || "" : "";
+    var count = boardQ("section.topic[data-topic]").length;
+    return inc + ":" + h + ":" + count;
   }
+  function paletteHydrateOnce(onUpdate) {
+    var tasks = [];
+    if (typeof boardStubWait === "function") {
+      tasks.push(Promise.resolve(boardStubWait()).then(function () {
+        if (typeof onUpdate === "function") onUpdate(paletteRows());
+      }).catch(function () {}));
+    }
+    tasks.push(new Promise(function (resolve) {
+      function stepClosed() {
+        var more = boardQ("button.closed-more[data-closed-next]")[0];
+        if (!more || more.disabled) { resolve(); return; }
+        var p = loadClosed(more);
+        if (!p || !p.then) { resolve(); return; }
+        p.then(function (loaded) {
+          if (!loaded) { resolve(); return; }
+          if (typeof onUpdate === "function") onUpdate(paletteRows());
+          stepClosed();
+        }, function () { resolve(); });
+      }
+      stepClosed();
+    }));
+    var w = window.wbHistory, virtual = window.WsBoardVirtual;
+    if (w && w.hydrateAll) {
+      tasks.push(Promise.resolve(w.hydrateAll(doc, virtual && virtual.searchRoots)).then(function (n) {
+        if (n && typeof onUpdate === "function") onUpdate(paletteRows());
+      }).catch(function () {}));
+    }
+    if (virtual && virtual.hydrateLazySearch && window.wbHistoryFetch) {
+      tasks.push(Promise.resolve(virtual.hydrateLazySearch()).then(function (n) {
+        if (n && typeof onUpdate === "function") onUpdate(paletteRows());
+      }).catch(function () {}));
+    }
+    return Promise.all(tasks).then(function () {
+      var rows = paletteRows();
+      if (typeof onUpdate === "function") onUpdate(rows);
+      return rows;
+    });
+  }
+  window.WsBoardPaletteBridge = {
+    rows: function () { return paletteRows(); },
+    hydrate: paletteHydrateOnce,
+    pick: palettePick,
+    epoch: paletteBoardEpoch
+  };
 
   function tkMount() {
-    var header = doc.querySelector(".dwrap > .top"), slot = sbody ? null : $("qsslot"), wrap = doc.querySelector(".dwrap");
-    if (!header || (!slot && !sbody) || !wrap) return;
+    var header = doc.querySelector(".dwrap > .top"), slot = framed ? null : $("qsslot"), wrap = doc.querySelector(".dwrap");
+    if (!header || !wrap) return;
     header.classList.add("tk-room");
     if (tkSupport) tkAdapter.ext = supExt();
-    tkApi = window.WsTracker.mount(tkAdapter, paletteSearch(paletteFiles({ header: header, qsSlot: slot, pageParent: wrap.querySelector(":scope > .dbody") || wrap, storagePrefix: "ws.tracker.", onRender: function (unreads) {
+    tkApi = window.WsTracker.mount(tkAdapter, { header: header, qsSlot: slot, pageParent: wrap.querySelector(":scope > .dbody") || wrap, storagePrefix: "ws.tracker.", onRender: function (unreads) {
       syncSpinnerPhases(doc.getElementById("tkhandles"));
       tlTracker(unreads);
     },
-      drawerHeight: drMax, drawerBoundary: $("composer"), searchRows: paletteRows, searchPick: palettePick })));
+      drawerHeight: drMax, drawerBoundary: $("composer") });
     window.WsExtChatHost = { openRegister: tkApi.openRegister, closeStore: tkApi.closeStore, height: drMax };
-    if (load(DR_SEARCH) === "1") tkApi.openSearch();
   }
   function tkSearch() {
     shCommandRoute({ key: "cmd-k", mode: "open" });

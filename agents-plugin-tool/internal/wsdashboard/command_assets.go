@@ -8,7 +8,7 @@ import (
 // Classic hosts execute the same typed owner before any transport is bound.
 func optionalGeneratedCommandScripts(read func(string) ([]byte, error)) (string, error) {
 	var script string
-	for _, name := range []string{"command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs"} {
+	for _, name := range []string{"command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs"} {
 		raw, err := readWithWordNav(read)(name)
 		if err != nil {
 			return "", err

@@ -42,8 +42,8 @@ func TestShellSearchButtonClick(t *testing.T) {
 	if search == "" || click == "" {
 		t.Fatal("dashboard.js holds no shell search click path")
 	}
-	if !strings.Contains(mustAsset(t, "tracker.js"), "openSearch: qOpen,") {
-		t.Fatal("tracker API must open the palette directly")
+	if !strings.Contains(mustAsset(t, "tracker.js"), "openSearch: function () { window.WsCommandModalOwner?.trigger('tracker', 'open'); }") {
+		t.Fatal("tracker API must route openSearch to WsCommandModalOwner")
 	}
 	runNode(t, "shell search click", `
 var bad = [], handler, sent = [], focused = 0;
@@ -66,48 +66,43 @@ process.stdout.write(bad.join("\n"));
 `)
 }
 
-// Session pages have #drawer/#shandle (sbody) and must omit #tkqs from #qsslot
-// while still mounting WsTracker; index pages lack sbody and must mount #tkqs.
+// Session pages under the iframe shell omit standalone #tkqs from #qsslot
+// (the shell owns centered #tkqs), while unframed pages keep #tkqs in #qsslot
+// and mount WsTracker without the retired top-pulled searchHost or DR_SEARCH.
 func TestSessionOmitsDuplicateSearchButtonAndIndexKeepsIt(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	paletteSearch := dashboardJSBlock(t, "\n  function paletteSearch(o) {", "\n  function tkSearch()")
+	mountFn := dashboardJSBlock(t, "\n  function tkMount() {", "\n  function tkSearch()")
 	runTrackerNode(t, "tkMount qsSlot routing", `
 var bad = [];
-function testMount(hasDrawer) {
-  var mountedOpts = null, headerCls = [], opened = 0;
+function testMount(isFramed) {
+  var mountedOpts = null, headerCls = [];
   var header = { classList: { add: function (c) { headerCls.push(c); } } };
   var slot = { id: 'qsslot' }, wrap = { querySelector: function () { return { id: 'dbody' }; } };
-  var sbody = hasDrawer ? { id: 'sbody' } : null;
-  var rid = '', tkSupport = false, tkAdapter = {}, tkApi = null, DR_SEARCH = 'dr.search';
-  var root = { hasAttribute: function () { return false; } };
-  var doc = { querySelector: function (s) { return s === '.dwrap > .top' ? header : s === '.dwrap' ? wrap : null; } };
+  var framed = isFramed, tkSupport = false, tkAdapter = {}, tkApi = null;
+  var doc = { querySelector: function (s) { return s === '.dwrap > .top' ? header : s === '.dwrap' ? wrap : null; }, getElementById: function () { return null; } };
   function $(id) { return id === 'qsslot' ? slot : null; }
-  function load() { return null; }
-  function save() {}
   function drMax() { return 500; }
   function tlTracker() {}
-  function paletteRows() { return []; }
-  function palettePick() {}
-  function paletteFiles(o) { return o; }
-  var window = { WsTracker: { mount: function (ad, opts) { mountedOpts = opts; return { openSearch: function () { opened++; } }; } } };
-  `+paletteSearch+`
+  function syncSpinnerPhases() {}
+  var window = { WsTracker: { mount: function (ad, opts) { mountedOpts = opts; return { openRegister: function () {}, closeStore: function () {} }; } } };
+  `+mountFn+`
   tkMount();
   return { mountedOpts: mountedOpts, headerCls: headerCls };
 }
-var sess = testMount(true);
-if (!sess.mountedOpts) bad.push("session tkMount skipped WsTracker.mount");
+var fr = testMount(true);
+if (!fr.mountedOpts) bad.push("framed tkMount skipped WsTracker.mount");
 else {
-  if (sess.mountedOpts.qsSlot !== null) bad.push("session tkMount passed qsSlot=" + sess.mountedOpts.qsSlot);
-  if (!sess.mountedOpts.searchHost) bad.push("session tkMount omitted searchHost");
+  if (fr.mountedOpts.qsSlot !== null) bad.push("framed tkMount passed qsSlot=" + fr.mountedOpts.qsSlot);
+  if (fr.mountedOpts.searchHost) bad.push("framed tkMount unexpectedly set retired searchHost");
 }
-var idx = testMount(false);
-if (!idx.mountedOpts) bad.push("index tkMount skipped WsTracker.mount");
+var standalone = testMount(false);
+if (!standalone.mountedOpts) bad.push("standalone tkMount skipped WsTracker.mount");
 else {
-  if (!idx.mountedOpts.qsSlot || idx.mountedOpts.qsSlot.id !== 'qsslot') bad.push("index tkMount omitted qsSlot");
-  if (idx.mountedOpts.searchHost) bad.push("index tkMount unexpectedly set searchHost");
+  if (!standalone.mountedOpts.qsSlot || standalone.mountedOpts.qsSlot.id !== 'qsslot') bad.push("standalone tkMount omitted qsSlot");
+  if (standalone.mountedOpts.searchHost) bad.push("standalone tkMount unexpectedly set retired searchHost");
 }
 process.stdout.write(bad.join("\n"));
 `)
@@ -116,8 +111,8 @@ process.stdout.write(bad.join("\n"));
 	if !strings.Contains(trackerMount, `id="tki-search"`) {
 		t.Fatal("tracker.js must keep #tki-search symbol definition")
 	}
-	if !strings.Contains(trackerMount, `if (O.qsSlot && !O.searchHost)`) {
-		t.Fatal("tracker.js must guard #tkqs creation with O.qsSlot && !O.searchHost")
+	if strings.Contains(trackerMount, `id: 'tkqpop'`) {
+		t.Fatal("tracker.js must retire legacy #tkqpop 5-cell palette")
 	}
 }
 

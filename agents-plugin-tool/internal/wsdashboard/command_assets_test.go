@@ -27,7 +27,7 @@ func TestCommandShortcutGeneratedAssetsUseDevRoot(t *testing.T) {
 	}
 	SetDevAssets(root)
 	t.Cleanup(func() { SetDevAssets(nil) })
-	for _, name := range []string{"command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs"} {
+	for _, name := range []string{"command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs"} {
 		if _, err := generatedAssetFrom(root, name); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("unbuilt module: %v", err)
 		}

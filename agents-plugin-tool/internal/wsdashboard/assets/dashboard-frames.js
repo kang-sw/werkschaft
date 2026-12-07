@@ -774,7 +774,7 @@
       if (shHidden || !col || !col.contains(f)) return;
       if (f.closest && f.closest("[data-max], .bgal")) return;
       if (root.hasAttribute("data-board-max")) return;
-      if (doc.querySelector("#tkqpop[open], dialog[open], .tpop:not([hidden]), [popover]:popover-open")) return;
+      if (doc.querySelector("#cq-back:not([hidden]), dialog[open], .tpop:not([hidden]), [popover]:popover-open")) return;
       if (ma && !ma.isActive) return;
       if (window.WsOverview && window.WsOverview.toggle) window.WsOverview.toggle();
     }

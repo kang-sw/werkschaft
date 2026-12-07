@@ -310,6 +310,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-onboarding-hub.css",
 	"dashboard-onboarding-release-notes.css",
 	"dashboard-home-rail.css",
+	"dashboard-command-modal.css",
 }
 
 var trackerStyleFiles = []string{
@@ -645,7 +646,7 @@ const harnessBinaryPickerModule = "harness-binary-picker-classic.mjs"
 // checkout without the frontend build ships no other generated module either.
 func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAsset(name)
