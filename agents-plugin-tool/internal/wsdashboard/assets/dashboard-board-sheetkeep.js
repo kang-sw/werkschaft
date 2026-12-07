@@ -35,7 +35,13 @@
   }
   function boardSheetArrive(row, copy) {
     var g = boardSheetGraftable(row, copy, null);
-    if (!g) return false;
+    if (!g) {
+      // Close through the sheet controller while its shell is still connected,
+      // so scrim, host markers, width and fullscreen state are all released.
+      var back = row.querySelector("details.entry-panel[data-max] > summary > .d-min");
+      if (back) back.click();
+      return false;
+    }
     boardSheetGraft(g);
     return true;
   }

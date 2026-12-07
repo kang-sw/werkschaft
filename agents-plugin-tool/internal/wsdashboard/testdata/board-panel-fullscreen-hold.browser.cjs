@@ -168,8 +168,9 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
             assert.equal(await replacement.locator('.doc-frame').count(), 0, 'recap has no obsolete body');
             assert.equal(await replacement.locator('.entry-recap').textContent(), 'Authoritative recap only');
             if (!historical) assert.equal(await replacement.locator('.wb-entry').getAttribute('data-entry'), 'e7', 'new version adopted');
-            await tab.keyboard.press('Escape');
-            await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max'));
+            assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-board-max')), false, 'fullscreen controller closes automatically');
+            assert.equal(await page.locator('.bc-scrim').evaluate(n => n.hidden), true, 'scrim released automatically');
+            assert.equal(await page.locator('#r-board [data-has-panel-max], #r-board [data-max]').count(), 0, 'fullscreen host markers cleared automatically');
           } else if (outcome === 'failure' || outcome === 'epoch') {
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
             assert.equal(await panel.getAttribute('data-max'), '');
