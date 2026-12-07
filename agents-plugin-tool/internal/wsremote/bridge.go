@@ -37,6 +37,7 @@ type BridgeOptions struct {
 	RetryInitial  time.Duration
 	RetryMax      time.Duration
 	AckTimeout    time.Duration
+	PushCooldown  time.Duration
 	MeshNotice    func(string, string) error
 	MeshNotices   MeshNoticeSink
 }
@@ -137,6 +138,7 @@ type Bridge struct {
 	localGeneration uint64
 	pushed          map[int64]bool
 	pushPending     []bridgePush
+	pushAlerts      map[pushCooldownKey]time.Time
 	inbound         []TransportEvent
 	lastDirectory   []SessionDirectoryEntry
 	recoverPairs    bool
@@ -164,6 +166,9 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	}
 	if opts.RetryMax < opts.RetryInitial {
 		opts.RetryMax = opts.RetryInitial
+	}
+	if opts.PushCooldown <= 0 {
+		opts.PushCooldown = 10 * time.Second
 	}
 	if opts.AckTimeout <= 0 {
 		opts.AckTimeout = 30 * time.Second
@@ -642,6 +647,7 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 		b.flights = map[string]bridgeFlight{}
 		b.inbound = nil
 	case TransportEventDeviceOnline:
+		b.dropPushCooldown(ev.SlotID)
 		if d, ok := b.deviceForSlot(ev.SlotID); ok {
 			b.mu.Lock()
 			b.online[ev.SlotID] = true
@@ -811,6 +817,8 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 		return true
 	}
 	switch header.Type {
+	case "push_prefs_upsert":
+		return b.admitPushPrefs(d, raw)
 	case "device_capabilities":
 		return b.admitDeviceCapabilities(d, raw)
 	case "room_manifest_upsert", "room_control":
@@ -1008,7 +1016,7 @@ func (b *Bridge) queuePush(d PairedDevice, row OutboxRow) {
 		}
 	}
 	b.pushed[row.Seq] = true
-	b.pushPending = append(b.pushPending, bridgePush{device: d, seq: row.Seq})
+	b.enqueueWebPush(d, row.Seq, b.outboxPushRequest(row))
 }
 func (b *Bridge) flushPush() {
 	for len(b.pushPending) > 0 {

@@ -110,6 +110,7 @@ type BridgeStore struct {
 	devices             map[string]PairedDevice
 	deviceFeatures      map[string][]string
 	peerFeatures        map[string][]string
+	pushPrefs           map[string]devicePushPrefsState
 	capabilitiesChanged func()
 	watermarks          map[string]uint64
 	reads               atomic.Int64
@@ -190,7 +191,7 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 	// This table is additive and must also be created when opening a v1 store
 	// created by an older binary. Keep user_version and bridge_serve unchanged.
 	if err = s.delta(func(tx *sql.Tx) error {
-		_, e := tx.Exec(bridgeCFDeploySchema + bridgePWASchema + bridgeAccountSchema + bridgePairingScopeSchema + bridgeSlotGrantSchema + bridgeMigrationSchema + bridgeMeshSchema + meshBindingSchema + bridgeCapabilitiesSchema)
+		_, e := tx.Exec(bridgeCFDeploySchema + bridgePWASchema + bridgeAccountSchema + bridgePairingScopeSchema + bridgeSlotGrantSchema + bridgeMigrationSchema + bridgeMeshSchema + meshBindingSchema + bridgeCapabilitiesSchema + bridgePushPrefsSchema)
 		return e
 	}); err != nil {
 		return nil, err
@@ -214,6 +215,9 @@ func OpenBridgeStore(path string, opts BridgeStoreOptions) (_ *BridgeStore, err 
 		return nil, err
 	}
 	if err = s.restoreCapabilities(); err != nil {
+		return nil, err
+	}
+	if err = s.restorePushPrefs(); err != nil {
 		return nil, err
 	}
 	if s.host.HostID == "" {
@@ -773,7 +777,8 @@ func (s *BridgeStore) DeleteDevice(id string) error {
 	}
 	_, hasGrant := s.slotGrants[slot]
 	_, hasCaps := s.deviceFeatures[slot]
-	if !exists && !hasGrant && !hasCaps {
+	_, hasPushPrefs := s.pushPrefs[slot]
+	if !exists && !hasGrant && !hasCaps && !hasPushPrefs {
 		return nil
 	}
 	if err := s.delta(func(tx *sql.Tx) error {
@@ -783,7 +788,10 @@ func (s *BridgeStore) DeleteDevice(id string) error {
 		if _, err := tx.Exec("DELETE FROM bridge_slot_grants WHERE slot_id=?", slot); err != nil {
 			return err
 		}
-		_, err := tx.Exec("DELETE FROM remote_device_capabilities WHERE slot_id=?", slot)
+		if _, err := tx.Exec("DELETE FROM remote_device_capabilities WHERE slot_id=?", slot); err != nil {
+			return err
+		}
+		_, err := tx.Exec("DELETE FROM remote_push_prefs WHERE slot_id=?", slot)
 		return err
 	}); err != nil {
 		return err
@@ -791,6 +799,7 @@ func (s *BridgeStore) DeleteDevice(id string) error {
 	delete(s.devices, id)
 	delete(s.slotGrants, slot)
 	delete(s.deviceFeatures, slot)
+	delete(s.pushPrefs, slot)
 	if exists || hasCaps {
 		s.notifyCapabilitiesChangedLocked()
 	}
