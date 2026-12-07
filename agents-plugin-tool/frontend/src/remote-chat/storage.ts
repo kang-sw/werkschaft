@@ -102,7 +102,6 @@ function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): 
       room.daemon_hop_retired_resets = [...new Set([...(room.daemon_hop_retired_resets ?? []), ...(old === undefined || old === patch.message.event_id ? [] : [old])])];
       room.daemon_hop_reset_id = patch.message.event_id;
       room.daemon_hop_reset_seq = (room.daemon_hop_reset_seq ?? 0) + 1;
-      room.daemon_hop_candidate_seq = room.daemon_hop_reset_seq;
       room.daemon_hop_reset_parents = old === undefined || old === patch.message.event_id ? [] : [old];
     }
     room.hop_count = 0;
@@ -496,30 +495,31 @@ export async function importZeroSecretBackup(store: RemoteChatStore, backup: Zer
 }
 
 // Reset identity establishes equality; predecessor identity establishes causality.
-// The high-water sequence authors future resets; the candidate's own sequence
-// orders sibling forks even when their counts are below that high-water mark.
+// The high-water sequence authors future resets. Causal siblings use immutable
+// token order because the same token can have different host-local counters.
 function mergeReset(room: ConversationRecord, token: string, seq?: number, prev?: string): boolean {
   const active = room.daemon_hop_reset_id;
   const retired = room.daemon_hop_retired_resets ?? [];
   const parents = room.daemon_hop_reset_parents ?? [];
   const predecessor = prev === undefined || prev === token ? [] : [prev];
-  const candidateSeq = room.daemon_hop_candidate_seq ?? room.daemon_hop_reset_seq;
   if (token === active) {
     if (seq !== undefined) {
       room.daemon_hop_reset_seq = Math.max(room.daemon_hop_reset_seq ?? 0, seq);
-      room.daemon_hop_candidate_seq = Math.max(candidateSeq ?? 0, seq);
     }
     room.daemon_hop_reset_parents = [...new Set([...parents, ...predecessor])].sort();
     room.daemon_hop_retired_resets = [...new Set([...retired.filter(id => id !== token), ...predecessor])].sort();
     return false;
   }
+  const sibling = prev !== undefined && parents.includes(prev);
+  // Losing siblings can be observed again with higher counters on other hosts.
+  // Their identity stays retired while their counter still advances the watermark.
+  if (sibling && seq !== undefined) room.daemon_hop_reset_seq = Math.max(room.daemon_hop_reset_seq ?? 0, seq);
   if (retired.includes(token)) return false;
   const currentSeq = room.daemon_hop_reset_seq;
-  const sibling = prev !== undefined && parents.includes(prev);
-  const comparisonSeq = sibling ? candidateSeq : currentSeq;
   const newer = active === undefined || (prev !== undefined && prev === active)
-    || (seq !== undefined ? seq > (comparisonSeq ?? -1) || (seq === comparisonSeq && token > (active ?? ""))
-      : comparisonSeq === undefined);
+    || (sibling ? token > (active ?? "") : seq !== undefined
+      ? seq > (currentSeq ?? -1) || (seq === currentSeq && token > (active ?? ""))
+      : currentSeq === undefined);
   if (!newer) {
     if (sibling) room.daemon_hop_retired_resets = [...new Set([...retired, token])].sort();
     return false;
@@ -527,7 +527,6 @@ function mergeReset(room: ConversationRecord, token: string, seq?: number, prev?
   room.daemon_hop_retired_resets = [...new Set([...retired,
     ...(active === undefined || active === token ? [] : [active]), ...predecessor])].sort();
   room.daemon_hop_reset_id = token;
-  room.daemon_hop_candidate_seq = seq;
   room.daemon_hop_reset_parents = predecessor;
   if (seq !== undefined) room.daemon_hop_reset_seq = Math.max(currentSeq ?? 0, seq);
   return true;

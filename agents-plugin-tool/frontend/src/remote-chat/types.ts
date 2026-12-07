@@ -329,7 +329,6 @@ export interface ConversationRecord {
   daemon_hop_origin_ts?: Record<string, string>;
   daemon_hop_reset_id?: string;
   daemon_hop_reset_seq?: number;
-  daemon_hop_candidate_seq?: number;
   daemon_hop_reset_parents?: string[];
   daemon_hop_retired_resets?: string[];
   pending_room_sync?: PendingRoomSync[];

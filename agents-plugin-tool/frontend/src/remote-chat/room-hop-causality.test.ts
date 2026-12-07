@@ -53,10 +53,10 @@ test("concurrent causal forks converge and unseen predecessors stay retired", as
     await notify(4, "X");
     const forks = [[5, "Y1"], [3, "Y2"]] as const;
     for (const i of order) await notify(forks[i]![0], forks[i]![1], "X");
-    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, "Y1");
+    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, "Y2");
     assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_seq, 5);
     await notify(10, "X", "");
-    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, "Y1");
+    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, "Y2");
   }
 });
 
@@ -109,11 +109,11 @@ test("sibling forks below the high-water mark converge in either delivery order"
     chat.update(current, [], { contacts: [], hosts: [] });
     assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
     outcomes.push({ token: current.daemon_hop_reset_id, seq: current.daemon_hop_reset_seq,
-      candidate: current.daemon_hop_candidate_seq, parents: current.daemon_hop_reset_parents,
+      parents: current.daemon_hop_reset_parents,
       retired: current.daemon_hop_retired_resets, paused: current.hop_paused });
   }
   assert.deepEqual(outcomes[0], outcomes[1]);
-  assert.deepEqual(outcomes[0], { token: "Y2", seq: 4, candidate: 3, parents: ["X"], retired: ["X", "Y1"], paused: true });
+  assert.deepEqual(outcomes[0], { token: "Y2", seq: 4, parents: ["X"], retired: ["X", "Y1"], paused: true });
 });
 
 test("same-token observations retire every newly learned parent without clearing the latch", async t => {
@@ -129,11 +129,45 @@ test("same-token observations retire every newly learned parent without clearing
   let current = f.broker.getConversation(room.conv_id)!;
   assert.deepEqual(current.daemon_hop_reset_parents, ["X", "Z"]);
   assert.deepEqual(current.daemon_hop_retired_resets, ["X", "Z"]);
-  assert.equal(current.daemon_hop_candidate_seq, 4);
   assert.equal(current.hop_paused, true);
   await notify(5, "X", "W");
   current = f.broker.getConversation(room.conv_id)!;
   assert.equal(current.daemon_hop_reset_id, "Y");
   assert.equal(current.daemon_hop_reset_seq, 4);
   assert.equal(current.hop_paused, true);
+});
+
+test("all six permutations of varying sibling host counters converge by immutable token", async t => {
+  const observations = [[3, "Y1"], [3, "Y2"], [5, "Y1"]] as const;
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const outcomes = [];
+  for (const order of orders) {
+    const f = await setup(); t.after(() => f.broker.close());
+    const room = await f.broker.createConversation(members);
+    await f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: "seed" + suffix(4, "X"),
+      manifest: manifest({ conv_id: room.conv_id }), ts });
+    for (const i of order) {
+      const [seq, token] = observations[i]!;
+      await f.adapters[i % 2]!.emit({ v: 1, type: "room_sync_manifest", event_id: "observation-" + i + suffix(seq, token, "X"),
+        manifest: manifest({ conv_id: room.conv_id }), ts });
+    }
+    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_id, "Y2");
+    assert.equal(f.broker.getConversation(room.conv_id)!.daemon_hop_reset_seq, 5);
+    const stop = (seq: number, token: string) => f.adapters[1]!.emit(syncEvent({ conv_id: room.conv_id,
+      origin_event_id: "stop-" + seq + token, event_id: "stop" + suffix(seq, token, "X"),
+      forwarding_stopped: true, stop_reason: "hop_limit" }));
+    await stop(3, "Y1"); await stop(5, "Y1");
+    assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, false);
+    await stop(3, "Y2");
+    const current = f.broker.getConversation(room.conv_id)!;
+    const outcome = { token: current.daemon_hop_reset_id, seq: current.daemon_hop_reset_seq,
+      parents: current.daemon_hop_reset_parents, retired: current.daemon_hop_retired_resets, paused: current.hop_paused };
+    assert.deepEqual(outcome, { token: "Y2", seq: 5, parents: ["X"], retired: ["X", "Y1"], paused: true });
+    outcomes.push(outcome);
+    const doc = documentFixture();
+    const chat = createChat(doc.doc, f.broker, translator({ locale: "en" }), { back() {}, add() {}, run(task) { void task(); } });
+    chat.update(current, [], { contacts: [], hosts: [] });
+    assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
+  }
+  for (const outcome of outcomes) assert.deepEqual(outcome, outcomes[0]);
 });
