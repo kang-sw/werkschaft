@@ -345,13 +345,92 @@ test("manual attachment retry invokes rig.retryClipMixer to clear render fault l
   assert.equal(f.retryMixerCalls, 1);
   assert.equal(f.hosts.length, 2);
 
-  // Even under builtin or defaultFailed, manual retry still clears the render fault latch without restarting the host.
+  // Even under builtin or defaultPermanentFailure, manual retry still clears the render fault latch without restarting the host.
   const f2 = await fixture(t, { missing: true, defaultLoadFail: true });
   const beforeHosts = f2.hosts.length;
   f2.C.stateMachine.retry("pack");
   await f2.settled();
   assert.equal(f2.retryMixerCalls, 1);
   assert.equal(f2.hosts.length, beforeHosts);
+
+  // Healthy builtin host is also not restarted by manual retry, while render fault latch still clears.
+  const fBuiltin = await fixture(t, { builtin: true });
+  const builtinHosts = fBuiltin.hosts.length;
+  fBuiltin.C.stateMachine.retry("pack");
+  await fBuiltin.settled();
+  assert.equal(fBuiltin.retryMixerCalls, 1);
+  assert.equal(fBuiltin.hosts.length, builtinHosts);
+});
+
+test("manual retry recovers transient default failures (pending timer or exhausted budget) without granting new auto retries", async t => {
+  // 1. Pending timer under defaultMode (missing: true) and under prefersBuiltin (builtin: true):
+  // manual retry clears the pending timer, makes 1 fresh attempt, succeeds, and leaves no stale timer.
+  for (const opts of [{ missing: true }, { builtin: true }]) {
+    const f = await fixture(t, {
+      ...opts, manualTimers: true,
+      defaultHTTP: n => (n === 1 ? 500 : 200),
+    });
+    assert.equal(f.hosts.length, 1);
+    assert.equal(f.timerCount(), 1);
+    await f.advance(500);
+    assert.equal(f.hosts.length, 1);
+    f.C.stateMachine.retry("pack");
+    await f.settled();
+    assert.equal(f.hosts.length, 2, "manual retry makes 1 fresh attempt immediately");
+    assert.equal(f.timerCount(), 0, "pending recovery timer was cleared");
+    assert.equal(f.C.stateMachine.status().status, opts.builtin ? "builtin" : "none");
+    f.hosts.at(-1).emit({ base: null, expression: "happy" });
+    assert.equal(f.S.mixerState.expression, "happy");
+    await f.advance(60_000);
+    assert.equal(f.hosts.length, 2, "no stale timer fires after manual recovery");
+    assert.equal(f.timerCount(), 0);
+  }
+
+  // 2. After 2 automatic retries are exhausted, manual retry makes 1 fresh attempt and succeeds.
+  let loadAttempt = 0;
+  const fExhausted = await fixture(t, {
+    missing: true, manualTimers: true,
+    defaultLoadFail: () => (++loadAttempt <= 3 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false),
+  });
+  assert.equal(fExhausted.hosts.length, 1);
+  await fExhausted.advance(1000);
+  assert.equal(fExhausted.hosts.length, 2);
+  await fExhausted.advance(4000);
+  assert.equal(fExhausted.hosts.length, 3);
+  assert.equal(fExhausted.timerCount(), 0, "2 auto retries exhausted");
+  fExhausted.C.stateMachine.retry("pack");
+  await fExhausted.settled();
+  assert.equal(fExhausted.hosts.length, 4, "manual retry makes 1 fresh attempt after exhaustion");
+  assert.equal(fExhausted.timerCount(), 0);
+  fExhausted.hosts.at(-1).emit({ base: null, expression: "relaxed" });
+  assert.equal(fExhausted.S.mixerState.expression, "relaxed");
+
+  // 3. After 2 auto retries are exhausted, a failing manual retry preserves the 2/revision budget (no new auto retries).
+  const fPreserve = await fixture(t, {
+    builtin: true, manualTimers: true,
+    defaultLoadFail: { status: "fallback", reason: "startup timeout", recoverable: true },
+  });
+  await fPreserve.advance(1000);
+  await fPreserve.advance(4000);
+  assert.equal(fPreserve.hosts.length, 3);
+  assert.equal(fPreserve.timerCount(), 0);
+  fPreserve.C.stateMachine.retry("pack");
+  await fPreserve.settled();
+  assert.equal(fPreserve.hosts.length, 4, "manual retry made exactly 1 fresh attempt");
+  assert.equal(fPreserve.timerCount(), 0, "preserved recoveryCount grants no new automatic budget");
+  await fPreserve.advance(60_000);
+  assert.equal(fPreserve.hosts.length, 4);
+
+  // 4. Permanent runtime default failure ({ fallback: true }) remains blocked on manual retry.
+  const fPerm = await fixture(t, { missing: true, manualTimers: true });
+  assert.equal(fPerm.hosts.length, 1);
+  fPerm.hosts[0].emit({ fallback: true });
+  await fPerm.settled();
+  assert.equal(fPerm.C.stateMachine.status().status, "fallback");
+  fPerm.C.stateMachine.retry("pack");
+  await fPerm.settled();
+  assert.equal(fPerm.hosts.length, 1, "permanent default failure remains blocked");
+  assert.equal(fPerm.timerCount(), 0);
 });
 
 test("runtime fallback fans events to one second host and returns authority with lower seqs", async t => {

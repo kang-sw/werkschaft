@@ -437,6 +437,7 @@
   function staticFallback(att, run, reason, recoverable) {
     if (!alive(att, run) || run.defaultFailed) return;
     run.defaultFailed = true;
+    run.defaultPermanentFailure = !recoverable;
     run.failureReason = reason;
     const isFallbackTarget = !!run.fallback;
     const target = run.fallback || run;
@@ -468,6 +469,7 @@
       if (current !== att || att.S.cancel?.signal?.aborted) return;
       if (kind === "fallback" && att.run === run && run.host && !run.hostDisposed) {
         run.defaultFailed = false;
+        run.defaultPermanentFailure = false;
         run.failureReason = "";
         run.fallback = null;
         fallbackSandbox(att, run, run.fallbackReason || "");
@@ -748,7 +750,7 @@
 
   async function start(att) {
     const forcedFallback = att.packFailed && !prefersBuiltin(att.pack.id);
-    const run = att.run = { host: null, fallback: null, recent: [], defaultFailed: false, hostDisposed: false,
+    const run = att.run = { host: null, fallback: null, recent: [], defaultFailed: false, defaultPermanentFailure: false, hostDisposed: false,
       status: prefersBuiltin(att.pack.id) ? "builtin" : !eligible(att.pack) && !att.etag ? "none" : forcedFallback ? "fallback" : "",
       reason: forcedFallback ? att.packReason : "" };
     att.updateAuthority = true;
@@ -880,13 +882,15 @@
     }
   }
 
+  // Manual retry clears any pending recovery timer and makes one fresh attempt
+  // (including transient default/builtin faults), preserving the per-revision
+  // automatic recoveryCount budget; permanent default failures stay blocked.
   function retry(packId) {
     const att = current;
     if (!att || att.pack.id !== packId) return;
     att.S.rig?.retryClipMixer?.();
-    if (prefersBuiltin(packId)) return;
-    if (att.run?.defaultFailed) return;
-    att.recoveryCount = 0;
+    if (att.run?.defaultPermanentFailure) return;
+    if (prefersBuiltin(packId) && !att.run?.defaultFailed) return;
     att.packFailed = false;
     att.packReason = "";
     stop(att);
