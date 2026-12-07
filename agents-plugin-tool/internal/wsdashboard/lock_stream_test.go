@@ -284,6 +284,15 @@ func TestShellRendersLocksTriggerBeforeSetLockService(t *testing.T) {
 	if !strings.Contains(shell, `<button type="button" class="lk-trigger" id="locks-trigger" data-state="idle"`) {
 		t.Fatalf("local shell before SetLockService omitted #locks-trigger")
 	}
+	if !strings.Contains(shell, `<span class="lk-label" id="lk-pill-label">0</span>`) {
+		t.Fatalf("lock trigger did not render the compact numeric count")
+	}
+	if strings.Contains(shell, `<span class="lk-label" id="lk-pill-label">Lock 0</span>`) {
+		t.Fatalf("lock trigger rendered the visible Lock label")
+	}
+	if !strings.Contains(shell, `title="Execution locks" aria-label="Execution locks"`) {
+		t.Fatalf("lock trigger lost its accessible title and label")
+	}
 	lanToken, err := f.d.lanToken()
 	if err != nil {
 		t.Fatal(err)

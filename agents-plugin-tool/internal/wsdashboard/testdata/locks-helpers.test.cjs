@@ -26,12 +26,12 @@ vm.runInContext(extractBlock(modelSrc, /\/\/ --- lk pure helpers/, /\/\/ --- end
 const H = 3600000;
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0);
 
-test('pill label omits zero parts and never shows a denominator', () => {
-  assert.equal(ctx.lkPillLabel(null), 'Lock 0');
-  assert.equal(ctx.lkPillLabel({ active: 0, remote_active: 0, queued: 0 }), 'Lock 0');
-  assert.equal(ctx.lkPillLabel({ active: 2, remote_active: 1, queued: 3 }), 'Lock 2 · R1 +3');
-  assert.equal(ctx.lkPillLabel({ active: 1, remote_active: 0, queued: 2 }), 'Lock 1 +2');
-  assert.doesNotMatch(ctx.lkPillLabel({ active: 2, remote_active: 1, queued: 3 }), /\//);
+test('pill label is only the active numeric count', () => {
+  assert.equal(ctx.lkPillLabel(null), '0');
+  assert.equal(ctx.lkPillLabel({ active: 0, remote_active: 0, queued: 0 }), '0');
+  assert.equal(ctx.lkPillLabel({ active: 2, remote_active: 1, queued: 3 }), '2');
+  assert.equal(ctx.lkPillLabel({ active: 1, remote_active: 0, queued: 2 }), '1');
+  assert.match(ctx.lkPillLabel({ active: 2, remote_active: 1, queued: 3 }), /^\d+$/);
 });
 
 test('pill state ranks error, warn, active, idle', () => {
