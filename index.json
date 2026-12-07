@@ -533,7 +533,14 @@
       }
     },
     "261207-feat-settings-tier-routing-sticky-floating-save-bar": {
-      "registered_at": "2026-12-07T10:55:05Z"
+      "registered_at": "2026-12-07T10:55:05Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-12-07T11:57:49Z"
+      }
     },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
       "registered_at": "2026-12-07T03:11:01Z"
