@@ -68,6 +68,9 @@ interface LayerLane {
   token: unknown;
   active?: PlayerSlot;
   activeClipKey: string;
+  activeIdentityKey?: string;
+  activeToken?: unknown;
+  activeWasLegacy?: boolean;
   outgoing?: PlayerSlot;
   outgoingClipKey: string;
   pending: boolean;
@@ -107,6 +110,9 @@ function resetLane(lane: LayerLane): void {
   lane.identityKey = "";
   lane.token = undefined;
   lane.active = undefined;
+  lane.activeIdentityKey = undefined;
+  lane.activeToken = undefined;
+  lane.activeWasLegacy = undefined;
   lane.activeClipKey = "";
   lane.outgoing = undefined;
   lane.outgoingClipKey = "";
@@ -386,6 +392,20 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
     if (!program) return;
 
     const cost = program.expandedInstances;
+    if (cost > MAX_EXPANDED_INSTANCES) {
+      if (!lane.budgetDiagnosed) {
+        diagnose(`layered mixer expanded-instance budget (${MAX_EXPANDED_INSTANCES}) exceeded; refusing layer "${lane.id}" (${layer.clip})`);
+        lane.budgetDiagnosed = true;
+      }
+      return;
+    }
+    // Retire the old base only once its replacement is available and can fit alone.
+    // Do this before eviction so the old base can yield its budget to the new one.
+    if (lane.isBase && lane.active) {
+      const crossfadeMs = finiteMs(layer.crossfadeMs);
+      releaseLaneActive(lane, !lane.activeWasLegacy || crossfadeMs !== undefined,
+        crossfadeMs, crossfadeMs !== undefined ? layer.ease : undefined);
+    }
     const overflow = totalExpandedInstances() + cost - MAX_EXPANDED_INSTANCES;
     if (overflow > 0 && !evictLowerPriority(lane, overflow)) {
       if (!lane.budgetDiagnosed) {
@@ -414,6 +434,9 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
     slot.speed = initialSpeed;
 
     lane.active = slot;
+    lane.activeIdentityKey = lane.identityKey;
+    lane.activeToken = lane.token;
+    lane.activeWasLegacy = lane.legacyOptions !== undefined;
     lane.activeClipKey = layer.clip;
     lane.pending = false;
     lane.budgetDiagnosed = false;
@@ -438,7 +461,7 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
         return;
       }
       const wasActive = lane.desired !== undefined;
-      const wasLegacy = lane.isBase && lane.legacyOptions !== undefined;
+      const wasLegacy = lane.isBase && lane.activeWasLegacy;
       lane.desired = undefined;
       lane.legacyOptions = undefined;
       lane.identityKey = "";
@@ -462,13 +485,22 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
     const nextToken = legacyOpts?.token;
     const sameIdentity = lane.desired !== undefined && lane.identityKey === nextKey && lane.token === nextToken;
 
-    if (sameIdentity) {
+    const revertToActive = lane.isBase && lane.pending && lane.active
+      && lane.activeIdentityKey === nextKey && lane.activeToken === nextToken
+      && lane.activeWasLegacy === (legacyOpts !== undefined);
+    if (revertToActive) {
+      lane.identityKey = nextKey;
+      lane.token = nextToken;
+      lane.pending = false;
+    }
+
+    if (sameIdentity || revertToActive) {
       lane.desired = layer;
       lane.legacyOptions = legacyOpts;
       const fadeOutMs = finiteMs(layer.fadeOutMs) ?? finiteMs(layer.crossfadeMs);
-      if (fadeOutMs !== undefined) lane.lastFadeOutMs = fadeOutMs;
-      if (layer.ease !== undefined) lane.lastEase = layer.ease;
-      if (lane.active) {
+      if (lane.active && !lane.pending) {
+        if (fadeOutMs !== undefined) lane.lastFadeOutMs = fadeOutMs;
+        if (layer.ease !== undefined) lane.lastEase = layer.ease;
         if (fadeOutMs !== undefined) lane.active.options.fadeOutMs = fadeOutMs;
         if (layer.ease !== undefined) lane.active.options.ease = layer.ease;
         const easeSec = (finiteMs(layer.crossfadeMs) ?? DEFAULT_PARAM_EASE_MS) / 1000;
@@ -494,15 +526,16 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
             lane.active.speed = nextSpeed;
           }
         }
-      } else if (activate && lane.pending) {
+      }
+      if (activate && lane.pending) {
         tryActivateLane(lane);
       }
       return;
     }
 
-    // Identity changed: release previous active into outgoing and activate new layer.
+    // Overlays release immediately; base release waits for successful resolution.
     const crossfadeMs = finiteMs(layer.crossfadeMs);
-    if (lane.active) {
+    if (lane.active && !lane.isBase) {
       const wasLegacy = lane.isBase && lane.legacyOptions !== undefined;
       releaseLaneActive(
         lane,
@@ -520,8 +553,10 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
     lane.finishedMeta = undefined;
     lane.budgetDiagnosed = false;
     lane.retireOrder = 0;
-    lane.lastFadeOutMs = finiteMs(layer.fadeOutMs) ?? crossfadeMs;
-    lane.lastEase = layer.ease;
+    if (!lane.isBase) {
+      lane.lastFadeOutMs = finiteMs(layer.fadeOutMs) ?? crossfadeMs;
+      lane.lastEase = layer.ease;
+    }
     if (activate) tryActivateLane(lane);
   }
 
@@ -601,7 +636,7 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
       if (stepSlot(lane.active, dt, inputs, stepHooks, output, true)) {
         const doneSlot = lane.active;
         lane.active = undefined;
-        if (lane.desired) {
+        if (lane.desired && !lane.pending) {
           lane.finished = true;
           lane.finishedMeta = {
             key: doneSlot.playback.info.key,
