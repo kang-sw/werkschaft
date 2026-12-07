@@ -313,6 +313,10 @@ async function checkSleep(page) {
 }
 
 async function checkQuip(page) {
+  // Waking publishes the neutral face before its one-shot and cold clip load
+  // finish. Start the quip on the settled loop so that transition cannot be
+  // mistaken for the directed dialogue replacing the base.
+  await waitBase(page, ['idle', 'laptop_steady']);
   const before = (await snapshot(page)).layers.find(l => l.id === 'base' && l.weight > 0);
   assert.ok(before);
   await page.evaluate(() => document.dispatchEvent(new CustomEvent('ws-companion-command', {
