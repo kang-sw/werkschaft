@@ -320,6 +320,26 @@
     if (si >= 0) return n + 1 + gc + si;
     return narrow ? -1 : n + 1 + gc + sysIndex(DEFAULT_SYS);
   }
+  // Cursor resolution is pure; the cards closure owns the persisted mirror.
+  function normCursor(v) {
+    if (v && v.scope === "global" && typeof v.id === "string" && v.id.trim()) return { scope: "global", id: v.id.trim() };
+    if (v && v.scope === "sys" && sysIndex(v.id) >= 0) return { scope: "sys", id: v.id };
+    return { scope: "session" };
+  }
+  function parseCursor(raw) {
+    if (typeof raw !== "string" || !raw.trim()) return null;
+    try { return normCursor(JSON.parse(raw)); } catch (e) { return null; }
+  }
+  function cursorFromLegacy(globalRaw, sysRaw) {
+    if (typeof globalRaw === "string" && globalRaw.trim()) return normCursor({ scope: "global", id: globalRaw });
+    return normCursor({ scope: "sys", id: sysRaw });
+  }
+  function cursorPos(g, narrow, cursor, globalCount, globalIdx) {
+    var c = normCursor(cursor), gc = gCount(globalCount);
+    if (c.scope === "global" && globalIdx >= 0 && globalIdx < gc) return g.pages.length + 1 + globalIdx;
+    if (c.scope === "sys") return sysPos(g, c.id, gc);
+    return position(g, narrow, null, gc, -1);
+  }
   function activate(g, pos, narrow, globalCount) {
     var n = g.pages.length;
     pos = Math.max(minPos(narrow), Math.min(maxPos(g, globalCount), pos));
@@ -735,6 +755,7 @@
     empty: empty, pageIndex: pageIndex, pageOf: pageOf, refs: refs, ordinals: ordinals,
     dock: dock, dockTree: dockTree, undock: undock, append: append, appendTree: appendTree,
     place: place, placeTree: placeTree, swap: swap, movePage: movePage, setRatio: setRatio,
+    normCursor: normCursor, parseCursor: parseCursor, cursorFromLegacy: cursorFromLegacy, cursorPos: cursorPos,
     position: position, activate: activate, neighbors: neighbors,
     reconcile: reconcile, flatPins: flatPins, load: load, record: record, layout: layout, zone: zone,
     Gate: Gate, Hover: Hover, RailWheel: RailWheel, wheelDelta: wheelDelta, railStep: railStep, rubber: rubber

@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 func TestCompanionStateMachineModuleRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := companionStateMachineAsset()
 	if name == "" {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {

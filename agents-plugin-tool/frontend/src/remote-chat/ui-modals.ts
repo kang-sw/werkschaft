@@ -129,7 +129,7 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         await broker.setAutoFlush(convId, !current.auto_flush);
         hold.setAttribute("aria-checked", String(!broker.getConversation(convId)?.auto_flush));
       });
-      hold.setAttribute("role", "switch"); hold.setAttribute("aria-checked", String(!room.auto_flush)); hold.hidden = room.conv_kind !== "group";
+      hold.setAttribute("role", "switch"); hold.setAttribute("aria-checked", String(!room.auto_flush)); hold.hidden = room.conv_kind !== "group"; hold.disabled = !!room.hop_unlimited;
       const forward = view.action(t("전달하기"), () => broker.flushPendingGroupReplies(convId));
       forward.disabled = !room.pending_flush_event_ids.length;
       const mute = view.action(t(room.muted ? "음소거 해제" : "음소거"), async () => {

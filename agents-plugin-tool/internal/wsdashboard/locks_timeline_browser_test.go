@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockremote"
@@ -97,7 +98,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := startComposerFixture(t, func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false

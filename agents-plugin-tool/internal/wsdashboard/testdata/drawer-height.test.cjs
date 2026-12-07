@@ -35,7 +35,7 @@ function run(name, script) {
 
 run('fixed maximum and resize/CSS contracts', go.split('const drawerFixedMaxNode = ' + tick)[1].split(tick)[0]);
 
-for (const name of ['TestDrawerRoomResizeFrame', 'TestDrawerFoldButtons']) {
+for (const name of ['TestDrawerFoldButtons']) {
   const start = go.indexOf('func ' + name + '(t *testing.T) {');
   const call = go.indexOf('runTrackerNode(t, ', start);
   const definitions = go.slice(start, call);

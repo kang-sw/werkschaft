@@ -1,5 +1,22 @@
   // Conversation cards navigate only this session's board and validated IDs.
   // The existing card/filter and history owners retain all geometry decisions.
+  window.wsJumpToEntry = function (entryId) {
+    if (!entryId) return false;
+    var box = typeof entriesBox === "function" ? entriesBox() : $("convo");
+    if (!box) return false;
+    var esc = window.CSS && window.CSS.escape ? window.CSS.escape(String(entryId)) : String(entryId).replace(/["\\]/g, "\\$&");
+    var el = box.querySelector('[data-entry="' + esc + '"], [data-entry-id="' + esc + '"], [id="' + esc + '"]');
+    if (!el) return false;
+    if (typeof live !== "undefined" && live && typeof tabShown === "function" && !tabShown("convo") && typeof setTab === "function") {
+      setTab("convo");
+    }
+    try { el.scrollIntoView({ block: "center", behavior: "instant" }); } catch (e) { el.scrollIntoView(); }
+    el.classList.remove("palette-flash");
+    void el.offsetWidth;
+    el.classList.add("palette-flash");
+    setTimeout(function () { el.classList.remove("palette-flash"); }, 1600);
+    return true;
+  };
   var effectJumpEpoch = 0;
   function effectTopic(id) {
     if (typeof id !== "string" || !/^topic-(?:[0-9a-f]{2})+$/.test(id)) return null;

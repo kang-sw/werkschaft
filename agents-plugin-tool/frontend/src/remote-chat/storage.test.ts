@@ -171,7 +171,7 @@ test("zero-secret backup allowlists every record and nested member and receipt",
   for (const secret of ["SLOT_SECRET", "DEVICE_PRIVATE", "DEVICE_PUBLIC", "VAPID_PRIVATE", "INJECTED_"]) assert.equal(json.includes(secret), false, secret);
   assert.equal(backup.v, 1);
   assert.equal(backup.exported_at, later);
-  assert.deepEqual(Object.keys(backup).sort(), ["v", "exported_at", "hosts", "contacts", "conversations", "messages", "seen_events"].sort());
+  assert.deepEqual(Object.keys(backup).sort(), ["v", "exported_at", "host_colors", "hosts", "contacts", "conversations", "messages", "seen_events"].sort());
   assert.deepEqual(backup.hosts, [{ host_id: "host-one", host_name: "Work PC", relay_url: "https://relay.example", is_local: false, updated_at: earlier }]);
   assert.deepEqual(backup.contacts, [contact()]);
   assert.deepEqual(backup.conversations, [room()]);

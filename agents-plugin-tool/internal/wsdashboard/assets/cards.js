@@ -72,7 +72,7 @@
   // gallery's clipped viewport.
   var doc = document, G = window.WsGallery;
   var BASE = 260, MIN = 72, STEP = 24, PINW_MIN = 280, BOARDW_MIN = 400, CONVW_MIN = 320, SPLITB_MIN = 360;
-  var BGAL_W_KEY = "ws.dashboard.bgal.w", BGAL_SYS_KEY = "ws.dashboard.bgal.sys";
+  var BGAL_W_KEY = "ws.dashboard.bgal.w";
   var BGAL_W_DEF = 540, BGAL_W_MIN = 350;
   // A press drags past SLOP px; a touch drags after holding HOLD ms (the
   // session rail's drag thresholds), and EDGE px from a list's edge scrolls it.
@@ -92,7 +92,7 @@
   // openN counts the cards opened (a card keeps its number); openTick is the
   // token of the synchronous run that opened the latest one (see WsCards.fresh).
   var openN = 0, openTick = null;
-  var sepEl = null, sysGroupEl = null, sysPageEls = {}, sysActive = null, storedSys = null, galListeners = [];
+  var sepEl = null, sysGroupEl = null, sysPageEls = {}, galListeners = [];
   var pageEls = {}, paneEls = {}, splitEls = {}, divEls = {}, dotEls = {}, dotWrapEls = {}, boardRailNav = null, rg = null, railMoved = false, resizeBound = false;
   var bgalW = BGAL_W_DEF, bgalRaf = 0, convow = 0, convoWanted = 0, convoFreeze = 0, edgeDragging = false, pendingSyncPrefs = false;
   var toolbar = null, overviewOn = false;

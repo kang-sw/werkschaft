@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -161,6 +162,7 @@ func flightAnswer(v *topicHistoryView, board string, names []string, tickets fun
 	return out, true
 }
 func (src *DashboardSessionSource) readTopicRequest(reg wsdashboard.Registration, lang string, q topicReadRequest) ([]wswhiteboard.TopicFragment, bool) {
+	snap := wsdevassets.Current()
 	sessionKey, record, board, ok := src.historyBoardRecord(reg)
 	if !ok {
 		return nil, false
@@ -186,8 +188,8 @@ func (src *DashboardSessionSource) readTopicRequest(reg wsdashboard.Registration
 	tickets := func(stem string) (string, bool) { return src.ticketDirs.status(record.Root, stem) }
 	image := src.historyImageSrc(record.Root, reg.ReplyID)
 	stamp := func(ids []string) string { return src.BoardAgentStamp(reg.ReplyID, ids) }
-	memo := !wswhiteboard.DevAssetsOn()
-	flightKey := board + "\x00" + reg.ReplyID + "\x00" + lang + "\x00" + q.normalized()
+	memo := snap.Root == nil
+	flightKey := fmt.Sprintf("%d\x00", snap.Gen) + board + "\x00" + reg.ReplyID + "\x00" + lang + "\x00" + q.normalized()
 	for {
 		if memo {
 			if frags, hit := src.history.lookup(key, board, names, tickets, image, stamp); hit {
@@ -211,7 +213,7 @@ func (src *DashboardSessionSource) readTopicRequest(reg wsdashboard.Registration
 					return frags, true
 				}
 			}
-			return src.buildTopicRequest(reg, lang, q, names, key, sessionKey, record, f)
+			return src.buildTopicRequest(snap, reg, lang, q, names, key, sessionKey, record, f)
 		}()
 	}
 }
@@ -220,7 +222,7 @@ func (m *topicHistoryMemo) current(key string) *topicHistoryView {
 	defer m.mu.Unlock()
 	return m.views[key]
 }
-func (src *DashboardSessionSource) buildTopicRequest(reg wsdashboard.Registration, lang string, q topicReadRequest, names []string, key, sessionKey string, record sessionRecord, f *topicReadFlight) ([]wswhiteboard.TopicFragment, bool) {
+func (src *DashboardSessionSource) buildTopicRequest(snap *wsdevassets.Snapshot, reg wsdashboard.Registration, lang string, q topicReadRequest, names []string, key, sessionKey string, record sessionRecord, f *topicReadFlight) ([]wswhiteboard.TopicFragment, bool) {
 	var projection *wswhiteboard.BoardDisplayProjection
 	var rows *wswhiteboard.TopicRangeRows
 	var err error
@@ -263,7 +265,7 @@ func (src *DashboardSessionSource) buildTopicRequest(reg wsdashboard.Registratio
 	src.observeTopicHistory("topic-history-build")
 	rendered := map[string]topicHistoryEntry{}
 	reuse := func(name, revision string, render func() (template.HTML, error)) (template.HTML, error) {
-		if !wswhiteboard.DevAssetsOn() && prev != nil {
+		if snap.Root == nil && prev != nil {
 			if old, found := prev.topics[name]; found && old.revision == revision && imagesCurrent(old.images, image) {
 				rendered[name] = old
 				return old.html, nil
@@ -295,10 +297,10 @@ func (src *DashboardSessionSource) buildTopicRequest(reg wsdashboard.Registratio
 		var html template.HTML
 		var value any
 		if q.Mode == "range" {
-			html, err = wswhiteboard.RenderRangeRows(rows, in, lang)
+			html, err = wswhiteboard.RenderRangeRowsFor(snap, rows, in, lang)
 			value = wsdashboard.TopicRange{Topic: names[0], RowsHTML: html, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}
 		} else {
-			html, err = wswhiteboard.RenderEntryBody(rows, in, lang)
+			html, err = wswhiteboard.RenderEntryBodyFor(snap, rows, in, lang)
 			value = wsdashboard.TopicEntry{Topic: names[0], Entry: q.Entry, BodyHTML: html, Incarnation: meta.LoadedAt, Revision: meta.Seq}
 		}
 		used = nil
@@ -313,9 +315,9 @@ func (src *DashboardSessionSource) buildTopicRequest(reg wsdashboard.Registratio
 		view := wswhiteboard.BuildProjectedView(projection, in)
 		view.Lang = lang
 		if q.Mode == "tail" {
-			out, err = wswhiteboard.RenderTopicTailFragmentsReuse(view, names, reuse)
+			out, err = wswhiteboard.RenderTopicTailFragmentsReuseFor(snap, view, names, reuse)
 		} else {
-			out, err = wswhiteboard.RenderTopicFragmentsReuse(view, names, reuse)
+			out, err = wswhiteboard.RenderTopicFragmentsReuseFor(snap, view, names, reuse)
 		}
 	}
 	if err != nil {
@@ -335,7 +337,7 @@ func (src *DashboardSessionSource) buildTopicRequest(reg wsdashboard.Registratio
 	ids, stamp := agents.captured()
 	src.observeTopicHistory("topic-history-publish")
 	f.view = &topicHistoryView{board: board, tickets: tickets.seen, known: known, topics: rendered, agents: ids, agentStamp: stamp}
-	if !wswhiteboard.DevAssetsOn() {
+	if snap.Root == nil && wsdevassets.Current() == snap {
 		src.history.store(key, board, tickets.seen, known, rendered, ids, stamp)
 	}
 	return out, true

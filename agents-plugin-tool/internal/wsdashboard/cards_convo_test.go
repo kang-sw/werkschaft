@@ -294,10 +294,12 @@ function setup(p) {
   var store = {cards:legacy([{id:"board",kind:"k",data:{name:"Board"}}], [{n:"t",p:0,a:25,b:10,f:true}]),
     "cards.convo":convRecord([{id:"a",root:{axis:"row",ratio:0.4,a:{card:"left"},b:{topic:"t"}}},{id:"b",root:{card:"right"}}],
       [{id:"left",kind:"panel",data:{x:1}},{id:"right",kind:"k",data:{name:"Right"}}],"a")};
-  var T;
+  var T, legacyRaw = store.cards;
   boot(store, function(){T=topic("t",10); return [T,reply()];}, {convo:true, setup:setup});
   check("conv unpinCloses card survives mount", [page.W.list("panel").length,page.closedPanels], [1,0]);
   check("conv flags and legacy ordinal", page.W.list().map(function(c){return [c.id,c.convo,c.pinned];}), [["board",false,0],["left",true,0],["right",true,0]]);
+  check("legacy and conversation layouts render without a mount write", [store.cards === legacyRaw, page.writes.indexOf("cards"), page.cvPages.querySelectorAll(".gal-pane").length], [true,-1,3]);
+  page.W.list("k")[0].save(); // User edit persists normalization; mount remains read-only (2767).
   var rec = JSON.parse(store.cards);
   check("legacy outer record unchanged", Object.keys(rec).sort(), ["cards","gallery","topics"]);
   check("conv cards absent from legacy", rec.cards.map(function(c){return c.id;}), ["board"]);

@@ -128,7 +128,9 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 	if p.d.remoteCompanionRole(s.ReplyID) == "companion-work" {
 		label = "Companion Brain"
 	}
+	subagents, background := p.d.remoteTaskCounts(s.ReplyID)
 	return wsremote.SessionDirectoryEntry{
+		SubagentCount: subagents, BackgroundTaskCount: background,
 		RemoteWakeable: wakeable,
 		WorkspaceKey:   remoteDirectoryKey(workspace), WorkspaceName: remoteDirectoryName(workspace),
 		WorktreeKey: remoteDirectoryKey(worktree), IsRoot: !plain && samePath(workspace, worktree), IsPlainFolder: plain,

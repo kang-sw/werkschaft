@@ -82,7 +82,7 @@ test('initial boot and swap complete all real pane/preview preparation before on
     c.filesSheet.el.setAttribute('data-max', '');
     c.filePreview = { el: w.node('preview'), current: () => true };
     Object.assign(c, {
-      live: true, worktree: '', gmenu: {}, INPUT_KEY: 'input', EXTRA_MOTION_KEY: 'motion', hostedPage: false, handedPage: false, mode: 'live', cardBoard: null,
+      live: true, sessionBooted: !initial, worktree: '', gmenu: {}, INPUT_KEY: 'input', EXTRA_MOTION_KEY: 'motion', hostedPage: false, handedPage: false, mode: 'live', cardBoard: null,
       location: { hash: '' }, load: () => null,
       setLayout() { write('layout'); c.revealPanes(); }, setInput() { write('input'); }, setExtraMotion() { write('motion'); },
       setTab() { write('tab'); c.revealPanes(); }, setCtab() { write('ctab'); c.revealPanes(); },

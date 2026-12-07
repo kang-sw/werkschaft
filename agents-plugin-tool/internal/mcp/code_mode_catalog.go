@@ -157,7 +157,7 @@ func (s *Server) codeModeCapabilityKeys(key string, entry sessionEntry, found bo
 		WebResearch:     s.webResearchListed.Load(),
 		WebFetch:        s.webFetchTools(), ConvListed: s.convToolsListed(),
 		ConvLive:          s.conv != nil && s.conversation != "" && s.conv.ConvHistoryAccess(s.conversation),
-		CompanionWorkConv: s.companionWorkConvCaller(), ConvPeekAvailable: s.convPeekAvailable(),
+		CompanionWorkConv: s.convGuestCaller(), ConvPeekAvailable: s.convPeekAvailable(),
 		DaemonControlEffective: s.dashboardControlEffective, DaemonGuideEffective: s.dashboardGuideEffective,
 		DaemonControlLive: s.daemonControlCallRefusal(daemonCurlTool) == "",
 	}

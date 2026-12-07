@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -34,6 +35,7 @@ type historyAnswer struct {
 // the newest n when before is omitted. before is only ever a sort cursor,
 // never a path, and must have an entry name's grammar.
 func (d *Daemon) handleHistory(w http.ResponseWriter, r *http.Request, replyID string) {
+	snap := wsdevassets.Current()
 	query := r.URL.Query()
 	before := query.Get("before")
 	if before != "" && !wslive.ValidRingName(before) {
@@ -57,7 +59,7 @@ func (d *Daemon) handleHistory(w http.ResponseWriter, r *http.Request, replyID s
 	}
 	if err == nil {
 		var a *dashboardAssets
-		if a, err = loadDashboardAssets(); err == nil {
+		if a, err = loadDashboardAssetsFor(snap); err == nil {
 			cv.Lang = lang
 			if d.git != nil && cv.MailboxCtx.Dir != "" {
 				if g := d.git.badge(cv.MailboxCtx.Dir); g != nil && !g.Detached {
@@ -69,6 +71,9 @@ func (d *Daemon) handleHistory(w http.ResponseWriter, r *http.Request, replyID s
 	}
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: history %s: %v\n", replyID, err)
+		if writeLiveAssetError(w, r, snap, err, false) {
+			return
+		}
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}

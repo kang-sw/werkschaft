@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 func TestDaemonNoticeBrowser(t *testing.T) {
@@ -21,7 +23,7 @@ func TestDaemonNoticeBrowser(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := startPageFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

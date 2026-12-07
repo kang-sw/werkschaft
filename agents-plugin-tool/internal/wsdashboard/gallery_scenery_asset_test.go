@@ -28,14 +28,14 @@ func TestGallerySceneryAsset(t *testing.T) {
 	if err := os.MkdirAll(gen, 0755); err != nil {
 		t.Fatal(err)
 	}
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	assets, err := loadDashboardAssets()
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := startPageFixture(t)
-	SetDevAssets(root)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
 	const body = "export function mount() {}"
 	sum := sha256.Sum256([]byte(body))
 	expected := fmt.Sprintf("gallery-scenery-%x.mjs", sum[:12])

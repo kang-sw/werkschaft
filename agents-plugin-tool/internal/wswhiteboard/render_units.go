@@ -5,6 +5,8 @@ import (
 	"html/template"
 	"io"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // After returns the separator following this section in the board template.
@@ -35,7 +37,12 @@ func (r *TopicRegions) Serialize() template.HTML {
 // RenderUnits renders topics and trailing controls directly. Board is empty in
 // both results; every other Regions field matches RenderRegionsWithTopics.
 func RenderUnits(view View, reuse TopicReuse) (Regions, *TopicRegions, error) {
-	a, err := loadAssets()
+	return RenderUnitsFor(wsdevassets.Current(), view, reuse)
+}
+
+// RenderUnitsFor uses the captured source for every asset in this render.
+func RenderUnitsFor(snap *wsdevassets.Snapshot, view View, reuse TopicReuse) (Regions, *TopicRegions, error) {
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return Regions{}, nil, fmt.Errorf("whiteboard page assets: %w", err)
 	}
@@ -100,7 +107,12 @@ func (p *pageData) topicUnit(t TopicView) (TopicUnit, error) {
 // HTML. closed preserves the closed-page preparation order (all bodies before
 // section fields), including repeated links that the recorder must observe.
 func VisitLinkTargets(view View, closed bool) error {
-	a, err := loadAssets()
+	return VisitLinkTargetsFor(wsdevassets.Current(), view, closed)
+}
+
+// VisitLinkTargetsFor uses the captured source for every asset in this render.
+func VisitLinkTargetsFor(snap *wsdevassets.Snapshot, view View, closed bool) error {
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return fmt.Errorf("whiteboard page assets: %w", err)
 	}

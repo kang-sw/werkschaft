@@ -25,6 +25,8 @@ export interface SessionDirectoryEntry {
   delivery_mode: DeliveryMode;
   turn_state: TurnState;
   status: string;
+  subagent_count?: number;
+  background_task_count?: number;
   updated_at: string;
 }
 
@@ -98,6 +100,8 @@ export interface ReceiptEnvelope extends ConversationEnvelope {
 export interface TurnStatusEnvelope extends ConversationEnvelope {
   type: "turn_status";
   status: "turn_busy" | "turn_idle" | "turn_ended_no_reply";
+  subagent_count?: number;
+  background_task_count?: number;
 }
 
 export interface SystemNoticeEnvelope extends ConversationEnvelope {
@@ -233,11 +237,15 @@ export interface ConversationRecord {
   conv_kind: ConversationKind;
   room_title: string;
   members: MemberRef[];
+  hop_unlimited?: boolean;
+  forwarding_stopped?: boolean;
+  forward_pending_event_ids?: string[];
   hop_count: number;
   hop_budget: number;
   hop_paused: boolean;
   muted: boolean;
   auto_flush: boolean;
+  auto_flush_preference?: boolean;
   pending_flush_event_ids: string[];
   created_at: string;
   updated_at: string;
@@ -281,6 +289,7 @@ export type BackupHost = Pick<HostRecord, "host_id" | "host_name" | "relay_url" 
 export interface ZeroSecretBackupV1 {
   v: 1;
   exported_at: string;
+  host_colors?: Record<string, string>;
   hosts: BackupHost[];
   contacts: ContactSession[];
   conversations: ConversationRecord[];

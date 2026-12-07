@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 // topbarGitDiffModule is the top bar's live branch diff (frontend/src/
 // topbar-git-diff.ts): it reads the git region's data carrier (#gitdata)
@@ -14,9 +18,14 @@ var topbarGitDiffOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func topbarGitDiffAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(topbarGitDiffModule)
-		return hashFrontendModule("topbar-git-diff", body, err)
+	name, data, _ := topbarGitDiffAssetFor(wsdevassets.Current())
+	return name, data
+}
+func topbarGitDiffAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, topbarGitDiffModule)
+		return liveFrontendModule("topbar-git-diff", body, err)
 	}
-	return topbarGitDiffOnce()
+	name, data := topbarGitDiffOnce()
+	return name, data, nil
 }

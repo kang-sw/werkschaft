@@ -1,0 +1,176 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
+const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8').replace(/\r\n/g, '\n');
+test('preview cache keys, frame expiry, bypass, failures and budget use the real load path', async () => {
+  const shell=runtime(), preview=asset('preview.js');let now=1000,worktree=null;
+  const c=vm.createContext({window:{WsShell:{memo:shell.memo}},root:{hasAttribute:()=>worktree!==null,getAttribute:()=>worktree},
+    Date:{now:()=>now},rid:()=> 'session',attachmentURL:/^\/s\/.*\/attachment\//,answers:new WeakMap(),cards:{viewLive:()=>true},
+    Promise,JSON,Math,wsT:k=>k,guess:()=>'',head:()=>{},isActive:()=>true,epochOf:()=>0,epochOk:()=>true,
+    draws:[],draw:(card,v)=>{c.draws.push(v);card.body.content=v;},note:(card,text)=>{card.body.content=text;}});
+  vm.runInContext(preview.slice(preview.indexOf('  function shellMemo('),preview.indexOf('  // Explorer preflight'))+
+    preview.slice(preview.indexOf('  function viewState('),preview.indexOf('  function note('))+
+    preview.slice(preview.indexOf('  function load('),preview.indexOf('  function isDocked(')),c);
+  const d={path:'file.html',root:'/root'}, card={data:d,_previewFilled:true,body:{scrollTop:7,scrollLeft:3}};
+  const m=shell.memo('ws.preview.answers',16,2*1024*1024),key='session\n/root\nfile.html';
+  const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+  const run=async(value,reload=false)=>{c.ask=()=>Promise.resolve({ok:true,json:()=>Promise.resolve(value)});c.load(card,reload);await settle();};
+  assert.equal(c.answerKey(d,card),key);
+  assert.equal(c.answerKey({...d,line:3},card),key+'\ntext=1');
+  assert.equal(c.answerKey({...d,line:4},card),c.answerKey({...d,line:3},card),'line number changes only the client jump');
+  worktree='/repo';assert.equal(c.answerKey(d,card),'wt:/repo\n/root\nfile.html');worktree=null;
+  assert.equal(c.answerKey({...d,out:true},card),null);
+  assert.equal(c.answerKey({path:'/s/s1/attachment/abc.png'},card),null);
+  await run({kind:'frame',frame:'/cap',ttl:10});
+  card.data={...d,line:3};await run({kind:'text',text:'raw source'});
+  assert.ok(m.get(key).includes('/cap'));assert.ok(m.get(key+'\ntext=1').includes('raw source'));
+  card.data=d;
+  assert.equal(typeof m.get(key),'string');
+  c.draws=[];c.ask=()=>new Promise(()=>{});now=10999;c.load(card);assert.equal(c.draws.length,1);
+  c.draws=[];now=11000;c.load(card);assert.equal(c.draws.length,0);assert.equal(m.get(key),undefined);
+  await run({kind:'text',text:'old'});c.draws=[];
+  await run({kind:'text',text:'old'});assert.equal(c.draws.length,1,'cached draw only on identical revalidation');
+  c.draws=[];await run({kind:'text',text:'new'});assert.equal(c.draws.length,2);assert.equal(card._previewScroll.scrollTop,7);
+  c.draws=[];await run({kind:'text',text:'reload'},true);assert.equal(c.draws.length,1);assert.ok(m.get(key).includes('reload'));
+  await run({kind:'none',reason:'binary'});assert.equal(m.get(key),undefined);
+  await run({kind:'text',text:'before failure'});
+  c.ask=()=>Promise.reject(404);c.load(card);await settle();assert.equal(m.get(key),undefined);
+  await run({kind:'text',text:'x'.repeat(2*1024*1024)});assert.equal(m.get(key),undefined);
+  await run({kind:'text',text:'outside'},true);card.data={...d,out:true};await run({kind:'text',text:'excluded'});
+  assert.ok(m.get(key).includes('outside'),'outside answer never replaces inside cache entry');
+});
+test('changed cache revalidation keeps hidden pending scroll until reveal', async () => {
+  const shell=runtime(), {makeDomEnv}=require('./html-preview-zoom-dom.cjs'), {win,doc}=makeDomEnv();
+  win.WsShell={memo:shell.memo};
+  const m=shell.memo('ws.preview.answers',16,2*1024*1024);
+  m.set('s1\n\ncached.txt',Date.now()+'\n'+JSON.stringify({kind:'text',text:'cached'}));
+  let answer;win.fetch=()=>new Promise(resolve=>{answer=resolve;});
+  const el=doc.body.appendChild(doc.createElement('section')), pane=win.WsPreview.createPane(el);
+  const body=el.querySelector('.file-preview-body');body.clientHeight=0;
+  pane.open('cached.txt',{scrollTop:123,scrollLeft:8,zoom:1});
+  assert.equal(body.querySelector('pre').textContent,'cached','cache hit draws before network response');
+  assert.equal(pane.viewState(),null,'hidden cache draw leaves restore pending');
+  answer({ok:true,json:()=>Promise.resolve({kind:'text',text:'changed'})});
+  for(let i=0;i<12;i++)await Promise.resolve();
+  assert.equal(body.querySelector('pre').textContent,'changed','changed response redraws while hidden');
+  assert.equal(pane.viewState(),null,'redraw keeps restore pending');
+  body.clientHeight=480;pane.resumeView();
+  assert.equal(body.scrollTop,123);assert.equal(body.scrollLeft,8);
+  assert.equal(pane.viewState().scrollTop,123);
+});
+function runtime() {
+  const shell = asset('shell.js'), start = shell.indexOf('  var memos = {}'), end = shell.indexOf('\n  }\n', shell.indexOf('  function memo(')) + 5;
+  const ctx = vm.createContext({opt:{key:'ws.dashboard.cards.wt:/project'}, cards:[], topics:{}, zoomByKey:new Map(), wheelRawByKey:new Map(),
+    child:(sec, key) => sec[key], getMockupZoom:key => ctx.zoomByKey.get(key) || 1, normZoom:Number});
+  vm.runInContext(shell.slice(start, end) + '\nfunction galleryShellMemo(n,e,s) { return memo(n,e,s); }\n' + asset('cards-view-state.js'),ctx);
+  return ctx;
+}
+test('real shell LRU retains 300 JSON entries and evicts sessions in touch order', () => {
+  const c = runtime(), m = c.memo('ws.gallery.view',64,0);
+  for(let i=0;i<64;i++) m.table('s'+i).set('c:1','{"scrollTop":5}');
+  const oldest = m.get('s0'); m.table('s64');
+  assert.equal(m.size(),64); assert.equal(m.get('s1'),undefined); assert.equal(m.get('s0'),oldest);
+  const table=m.table('s64');
+  for(let i=0;i<300;i++) c.viewWrite(table,'c:'+i,{scrollTop:i+1,zoom:1});
+  assert.equal(table.size,300); assert.equal(typeof table.get('c:299'),'string');
+  assert.equal(JSON.parse(table.get('c:299')).scrollTop,300);
+  c.viewWrite(table,'c:299',{scrollTop:0,scrollLeft:0,zoom:1,zoomRaw:1});
+  assert.equal(table.has('c:299'),false);
+  c.viewWrite(table,'z:raw',{zoom:1,zoomRaw:1.001}); assert.equal(table.has('z:raw'),true);
+  c.viewWrite(table,'z:raw',{zoom:1,zoomRaw:1}); assert.equal(table.has('z:raw'),false);
+  const global=c.viewTable(true); c.viewWrite(global,'c:global',{scrollTop:9});
+  for(let i=0;i<65;i++) m.table('other'+i);
+  assert.equal(c.viewRead(c.viewTable(true),'c:global').scrollTop,9);
+});
+test('snapshot carries pending/hidden entries forward and runs before teardown only once', () => {
+  const c=runtime(), table=c.viewTable(false);
+  c.viewWrite(table,'c:pending',{scrollTop:70});
+  c.cards.push({id:'pending',k:{viewState:()=>null}}, {id:'defaults',k:{viewState:()=>({scrollTop:0,scrollLeft:0,zoom:1})}});
+  c.topics.hidden={el:{'gal-pbody':{clientHeight:0,clientWidth:80,scrollTop:0}}};
+  c.viewWrite(table,'p:t:hidden',{scrollTop:90});
+  c.viewSnapshot(); c.cards[0].k.viewState=()=>({scrollTop:0}); c.viewSnapshot();
+  assert.equal(c.viewRead(table,'c:pending').scrollTop,70); assert.equal(table.has('c:defaults'),false);
+  assert.equal(c.viewRead(table,'p:t:hidden').scrollTop,90);
+  c.viewMount(); c.viewSnapshot(); assert.equal(table.has('c:pending'),false);
+});
+test('mockup maps seed zoom and raw and reset defaults remove old entries', () => {
+  const c=runtime(), table=c.viewTable(false);
+  c.viewWrite(table,'z:mock',{zoom:1.17,zoomRaw:1.1735}); c.viewMount();
+  assert.equal(c.zoomByKey.get('mock'),1.17); assert.equal(c.wheelRawByKey.get('mock'),1.1735);
+  c.zoomByKey.delete('mock'); c.wheelRawByKey.delete('mock'); c.viewSnapshot();
+  assert.equal(table.has('z:mock'),false);
+});
+
+test('preview scroll waits for a live body, consumes once, and an explicit line wins', async () => {
+  const {makeDomEnv}=require('./html-preview-zoom-dom.cjs'), {win,doc}=makeDomEnv();
+  const el=doc.body.appendChild(doc.createElement('section')), pane=win.WsPreview.createPane(el);
+  const body=el.querySelector('.file-preview-body'); body.clientHeight=0;
+  pane.open('reading.html',{scrollTop:123,zoom:1.25,answer:{kind:'frame',frame:'/frame'}});
+  for(let i=0;i<12;i++) await Promise.resolve();
+  assert.equal(pane.viewState(),null,'hidden pending state cannot overwrite a stored reading position');
+  body.clientHeight=480; pane.resumeView();
+  assert.equal(body.scrollTop,123); assert.equal(pane.viewState().zoom,1.25);
+  body.scrollTop=33; pane.resumeView(); assert.equal(body.scrollTop,33,'one-shot restore never replays over a reader');
+  const card=win.WsPreview.open('lines.txt',{keep:true,line:20,answer:{kind:'text',text:'line\n'.repeat(100)}});
+  win.WsPreview.restoreView(card,{scrollTop:999,zoom:1});
+  for(let i=0;i<12;i++) await Promise.resolve();
+  assert.equal(card.body.scrollTop,19*18-Math.round(card.body.clientHeight/3));
+  assert.equal(card._previewScroll,null);
+});
+
+test('own skipped contents and disconnected bodies carry prior offsets forward', () => {
+  const c=runtime(), table=c.viewTable(false);
+  const body={isConnected:true,clientWidth:100,clientHeight:100,scrollTop:0,scrollLeft:0,
+    checkVisibility:()=>true,firstElementChild:{checkVisibility:()=>false}};
+  c.topics.skipped={el:{'gal-pbody':body}};
+  c.viewWrite(table,'p:t:skipped',{scrollTop:321});
+  c.viewSnapshot();
+  assert.equal(c.viewRead(table,'p:t:skipped').scrollTop,321);
+  assert.equal(c.viewLive(body),false);
+  body.firstElementChild.checkVisibility=()=>true;
+  assert.equal(c.viewLive(body),true);
+  body.isConnected=false; assert.equal(c.viewLive(body),false);
+});
+
+test('inline restore waits until the explorer stands in its docked pane', () => {
+  const c=runtime(); let docked=false,opens=0;
+  c.window={WsCards:{isDocked:()=>docked}};
+  const card={el:{},inlinePreview:{viewState:()=>undefined,preview:(path,state)=>{opens++;assert.equal(path,'read.html');assert.equal(state.scrollTop,234);}}};
+  c.restoreExplorerView(card,{inlinePreview:{path:'read.html',scrollTop:234,zoom:1.25}});
+  c.restoreInlineView(card); assert.equal(opens,0);assert.equal(c.explorerViewState(card),null);
+  docked=true;c.restoreInlineView(card);c.restoreInlineView(card);assert.equal(opens,1);assert.equal(card._inlineView,null);
+});
+
+test('docked body replay waits for stub hydration and retries on the existing wrap hook', () => {
+  const c=runtime();let stub=true;
+  const body={clientWidth:100,clientHeight:100,scrollWidth:100,scrollHeight:100,isConnected:true,scrollTop:0,scrollLeft:0,parentNode:{hasAttribute:key=>stub && key==='data-wb-stub'}};
+  c.viewWrite(c.viewTable(false),'p:t:deep',{scrollTop:222});
+  c.viewRestoreBody(body,'t:deep'); assert.equal(body.scrollTop,0);assert.equal(c.viewScrollPending.has(body),true);
+  stub=false;c.viewRestoreBody(body,'t:deep');assert.equal(body.scrollTop,0);assert.equal(c.viewScrollPending.has(body),true);
+  body.scrollHeight=400;c.viewRestoreBody(body,'t:deep');assert.equal(body.scrollTop,222);assert.equal(c.viewScrollPending.has(body),false);
+  body.scrollTop=42;c.viewRestoreBody(body,'t:deep');assert.equal(body.scrollTop,42);
+});
+
+
+test('completed short history clamps once and explicit input cancels a pending topic', () => {
+  const c=runtime(); let top=0, pending=true;
+  const body={clientWidth:100,clientHeight:100,scrollWidth:100,scrollHeight:180,isConnected:true,parentNode:{hasAttribute:()=>false},scrollLeft:0,
+    get scrollTop(){return top;},set scrollTop(value){top=Math.min(value,80);}};
+  const root={closest:()=>body,querySelector:()=>null,_wbHistoryPending:[{}],_wbHistoryFilling:false,_wbFillPending:false};
+  c.viewScrollPending.set(body,{scrollTop:222});c.viewFinish(root);assert.equal(top,0);assert.equal(c.viewScrollPending.has(body),true);
+  root._wbHistoryPending=[];c.viewFinish(root);assert.equal(top,80);assert.equal(c.viewScrollPending.has(body),false);
+  c.viewScrollPending.set(body,{scrollTop:222});c.viewCancel({closest:()=>body});c.viewFinish(root);assert.equal(top,80);assert.equal(c.viewScrollPending.has(body),false);
+});
+
+
+test('cold save snapshots globals independently of the guarded session snapshot', () => {
+  const c=runtime();let state={scrollTop:187,zoom:1.25},unmounts=0;
+  c.window={WsPreview:{viewState:()=>state}};
+  c.globalMounts={global:{kind:'preview',handle:{unmount:()=>unmounts++},unavail:false,card:{}}};
+  c.viewSave();assert.equal(c.viewRead(c.viewTable(true),'c:global').scrollTop,187);
+  state=null;c.viewSave();assert.equal(c.viewRead(c.viewTable(true),'c:global').scrollTop,187);
+  state={scrollTop:0,zoom:1};c.viewSave();assert.equal(c.viewTable(true).has('c:global'),false);
+  assert.equal(unmounts,0);
+});

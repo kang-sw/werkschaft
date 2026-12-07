@@ -4,8 +4,12 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"net/http"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // companionVrmRuntimeMJS is the lazy-loaded ES module bundling Three.js,
@@ -87,10 +91,16 @@ var companionStageWindowOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func companionStageWindowAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		return hashCompanionStageWindow(generatedAsset(companionStageModule))
+	name, data, _ := companionStageWindowAssetFor(wsdevassets.Current())
+	return name, data
+}
+func companionStageWindowAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, companionStageModule)
+		return liveFrontendModule("companion-stage-window", body, err)
 	}
-	return companionStageWindowOnce()
+	name, data := companionStageWindowOnce()
+	return name, data, nil
 }
 
 const companionClipV2Module = "companion-clip-v2.mjs"
@@ -104,10 +114,16 @@ var companionClipV2Once = sync.OnceValues(func() (string, []byte) {
 })
 
 func companionClipV2Asset() (string, []byte) {
-	if devAssets.Load() != nil {
-		return hashCompanionClipV2(generatedAsset(companionClipV2Module))
+	name, data, _ := companionClipV2AssetFor(wsdevassets.Current())
+	return name, data
+}
+func companionClipV2AssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, companionClipV2Module)
+		return liveFrontendModule("companion-clip-v2", body, err)
 	}
-	return companionClipV2Once()
+	name, data := companionClipV2Once()
+	return name, data, nil
 }
 
 func serveCompanionClipV2Module(w http.ResponseWriter, r *http.Request, rest string) {
@@ -121,4 +137,13 @@ func serveCompanionClipV2Module(w http.ResponseWriter, r *http.Request, rest str
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// liveFrontendModule preserves optional modules while surfacing broken live builds.
+func liveFrontendModule(stem string, data []byte, err error) (string, []byte, error) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", nil, err
+	}
+	name, body := hashFrontendModule(stem, data, err)
+	return name, body, nil
 }

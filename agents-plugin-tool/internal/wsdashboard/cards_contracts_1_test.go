@@ -309,6 +309,7 @@ check("a docked topic the closed route ends without leaves the record and the ga
 // past its cap from one that is gone: the pins stay.
 store = { cards: saved };
 boot(store, function () { return [topic("a", 2800), reply()]; });
+page.W.list("k")[0].save(); // Normalization is saved by a user edit, never by mount (2767).
 check("with no closed control a missing docked topic keeps its pin and its (empty) pane", [page.closedCalls, JSON.parse(store.cards).topics.map(function (r) { return r.n; }).sort(), pagesOf()], [[], ["a", "b"], [["Ca"], [""], ["a"]]]);
 store = { cards: saved };
 boot(store, function () { return []; });
@@ -316,10 +317,14 @@ check("an empty board keeps every pin", [page.closedCalls, JSON.parse(store.card
 // A failed fetch keeps the pin.
 store = { cards: saved };
 boot(store, function () { return [topic("a", 2800), more(31), reply()]; }, { closed: function () { return null; } });
+page.W.list("k")[0].save();
 check("a failed fetch keeps the pin", JSON.parse(store.cards).topics.map(function (r) { return r.n; }).sort(), ["a", "b"]);
 // A record from before topics joined is the cards' list.
 store = { cards: JSON.stringify([{ id: "c1", kind: "k", pinned: 5, at: 1, data: { name: "Old" } }]) };
+var legacyRaw = store.cards;
 boot(store, function () { return [topic("a", 2800), reply()]; });
+check("legacy layout loads and renders without writing on mount", [store.cards === legacyRaw, page.writes, pinsOf(), page.W.gallery().querySelectorAll(".gal-pane").map(function (p) { return p.children.map(label); })], [true, [], ["Old"], [["Old"]]]);
+page.W.list("k")[0].save();
 check("an old record restores its cards, docked", [pinsOf(), pagesOf()], [["Old"], [["Old"]]]);
 // A topic the page adds outside a board update gets its pin button.
 var Q = topic("q", 0, true);

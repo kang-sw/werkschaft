@@ -50,6 +50,7 @@
     if (!openTick) { openTick = {}; Promise.resolve().then(function () { openTick = null; }); }
     c.openTick = openTick;
     cards.push(c);
+    viewRestoreCard(c);
     c.k.open(c);
     c.paint();
     return c;
@@ -178,6 +179,7 @@
   var mountEpoch = 0;
   function unmount() {
     if (!opt) return;
+    viewSnapshot();
     auditStop();
     mountEpoch++;
     // Disposal is not a user close: never persist a progressively emptied
@@ -228,14 +230,8 @@
       Object.keys(map).forEach(function (k) { var n = map[k]; if (n.parentNode) n.parentNode.removeChild(n); });
     });
     pageEls = {}; paneEls = {}; splitEls = {}; divEls = {};
-    Object.keys(dotEls).forEach(function (k) {
-      if (k === "main" || k === G.PLUS || k.indexOf("sys:") === 0 || k.indexOf("global:") === 0) return;
-      var n = dotWrapEls[k] || dotEls[k];
-      if (n.parentNode) n.parentNode.removeChild(n);
-      delete dotEls[k]; delete dotWrapEls[k];
-    });
     zoomByKey.clear(); openN = 0; openTick = null;
-    gal = lay = null; sysActive = storedSys = null; overviewOn = false;
+    gal = null; overviewOn = false;
     if (stateUI) { stateUI.close(false); stateUI.totals = {}; }
     stateFilter = "all"; toolbarFitSeq++;
     toolbarFit.probing = toolbarFit.pending = toolbarFit.pendingForce = false;
@@ -253,7 +249,11 @@
   }
 
   window.WsCards = {
+    snapshotView: viewSave,
+    viewLive: viewLive,
+    explorerViewState: explorerViewState, restoreExplorerView: restoreExplorerView, restoreInlineView: restoreInlineView,
     icon: licon,
+    cursor: function () { return G.normCursor(galCursor); },
     convo: convoAPI,
     register: function (name, kind) { kinds[name] = kind; },
     // mount starts the framework on the board region el and restores the
@@ -277,6 +277,7 @@
       var first = !toolbar;
       board = el;
       opt = o;
+      viewMount();
       overviewOn = false;
       board.inert = false;
       if (first) {
@@ -290,9 +291,7 @@
       auditStart();
       cvLoading = !!o.convo;
       var s = stored();
-      var hadStoredRecord = raw() !== null;
-      storedSys = loadSysActive();
-      sysActive = null;
+      if (first) loadCursor();
       cardsPhasedLayout = !first || !!window.wsDashboardBooting;
       syncWidthPrefs(s.cw);
       applyBgalWidth();
@@ -308,7 +307,6 @@
       onCardsMountGlobal(first);
       board.insertBefore(toolbar, board.firstChild);
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
-      if (hadStoredRecord || cards.length || Object.keys(topics).length || gal.pages.length) persist();
       releaseSessionHold();
       attachBoardPreview();
       bindUnheldPill();
@@ -478,6 +476,7 @@
     applyZoomTarget: applyZoomToTarget,
     normZoom: normZoom,
     stepZoom: stepZoomValue,
+    wheelZoom: wheelZoomValue,
     getMockupZoom: getMockupZoom,
     setMockupZoom: setMockupZoom,
     stepMockupZoom: stepMockupZoom,

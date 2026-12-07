@@ -47,7 +47,7 @@ test('bicubic crossfade filters both banks with five wrapped premultiplied taps'
   assert.match(helper, /c.rgb = min\(c.rgb, vec3\(c.a\)\)/);
   assert.equal((helper.match(/fract\(/g) || []).length, 6);
   assert.match(helper, /0.5 \/ res.y, 1.0 - 0.5 \/ res.y/);
-  for (const bank of ['Layer', 'Prev']) for (const i of [0, 1, 3]) {
+  for (const bank of ['Layer', 'Prev']) for (const i of [0, 1]) {
     assert.ok(SKY_BASE_GLSL.includes(`cloudFetchBicubic(uCloud${bank}${i}, uv)`));
   }
   assert.match(SKY_BASE_GLSL, /if \(i == 2\) return texture\(uCloudLayer2, uv\)/);
@@ -71,7 +71,8 @@ test('cloud normals ramp continuously after both density captures', () => {
     assert.match(fragment, /!haveCoreN && dens > 0.30/);
     assert.match(fragment, /smoothstep\(0.0, 0.25, opacity - edgeOpacity\)/);
     assert.match(fragment, /smoothstep\(0.0, 0.35, opacity - coreOpacity\)/);
-    assert.match(fragment, /N = mix\(N, coreN, coreWeight\)/);
+    assert.match(fragment, /N = haveEdgeN \? normalize\(mix\(edgeN, coreN, coreWeight\)\)/);
+    assert.doesNotMatch(fragment, /mix\(vec3\(0.0, 1.0, 0.0\), edgeN/);
     assert.match(fragment, /rimF = edgeWeight \* pow\(1.0 - clamp\(dot\(N,/);
   }
   assert.ok(HERO_FRAGMENT.includes('exp(-max(hazeOD(t, dir.y), t / 18000.0))'));
@@ -82,4 +83,11 @@ test('meadow sky converges to the distant ground fog target', () => {
   assert.match(MEADOW_BASE_FRAG, /vec3 horizonFog = mix\(uGroundFog.rgb, stageHaze\(rd\) \+ uGlow \* 0.06, hw\)/);
   assert.match(MEADOW_BASE_FRAG, /col = mix\(col, horizonFog, hw\)/);
   assert.match(MEADOW_BASE_FRAG, /float hw = 1.0 - smoothstep\(0.004, mix\(0.085, 0.13/);
+});
+
+test('near crossfade uses bilinear sampling without bicubic ringing', () => {
+  for (const bank of ['Layer', 'Prev']) {
+    assert.ok(SKY_BASE_GLSL.includes(`textureLod(uCloud${bank}3, uv, 0.0)`));
+    assert.ok(!SKY_BASE_GLSL.includes(`cloudFetchBicubic(uCloud${bank}3`));
+  }
 });

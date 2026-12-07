@@ -32,6 +32,9 @@ func (s *Server) doStateStores() *wsdostate.DoStateStores {
 }
 
 func (s *Server) doStateAuthority(caller sessionEntry) wsdo.StateAuthority {
+	if caller.companionRole == CompanionRoleMiniAssistant {
+		return wsdo.StateAuthority{}
+	}
 	if caller.companionRole != "" {
 		return wsdo.StateAuthority{LocalRead: true, LocalWrite: caller.companionRole == CompanionRoleWork, GlobalRead: true}
 	}

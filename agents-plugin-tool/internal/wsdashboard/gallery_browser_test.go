@@ -247,6 +247,7 @@ func TestGalleryGlobalPanelsBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _ := startGalleryFixture(t, lanMode)
+	bindTestAlertHistory(t, f.d) // The built shell bell reads its store on first SSE wake.
 	addLivePeer(t, f)
 
 	// Add an offline history session (!live, !worktree -> data-mode="history").

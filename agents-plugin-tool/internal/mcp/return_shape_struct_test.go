@@ -20,6 +20,7 @@ func returnShapeStructFixtures() map[string]any {
 		"todo.read":                  todoReadPayload{},
 		"studio.std_list":            []wsdashboard.CompanionStudioStdClip{{}},
 		"studio.unpack":              wsdashboard.CompanionStudioUnpackResult{},
+		"studio.materialize":         wsdashboard.CompanionStudioMaterializeResult{},
 		"studio.inspect":             wsdashboard.CompanionStudioInspect{},
 		"studio.preview":             wsdashboard.CompanionStudioPreviewResult{},
 		"studio.capture":             wsdashboard.CompanionStudioCaptureResult{},
@@ -82,8 +83,8 @@ func returnShapeStructFixtures() map[string]any {
 
 func TestReturnShapeStructContracts(t *testing.T) {
 	fixtures := returnShapeStructFixtures()
-	if len(fixtures) != 61 {
-		t.Fatalf("struct fixtures=%d, want 61", len(fixtures))
+	if len(fixtures) != 62 {
+		t.Fatalf("struct fixtures=%d, want 62", len(fixtures))
 	}
 	for name, sample := range fixtures {
 		t.Run(name, func(t *testing.T) {

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 var companionSceneAssets = map[string]func() (string, []byte){
@@ -21,22 +23,28 @@ func cachedCompanionScene(id string) func() (string, []byte) {
 }
 
 func companionSceneAsset(id string) (string, []byte) {
+	name, data, _ := companionSceneAssetFor(wsdevassets.Current(), id)
+	return name, data
+}
+func companionSceneAssetFor(snap *wsdevassets.Snapshot, id string) (string, []byte, error) {
 	cached := companionSceneAssets[id]
 	if cached == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	stem := "companion-scene-" + id
-	if devAssets.Load() != nil {
-		data, err := generatedAsset(stem + ".mjs")
-		return hashFrontendModule(stem, data, err)
+	if snap.Root != nil {
+		data, err := generatedAssetFor(snap, stem+".mjs")
+		return liveFrontendModule(stem, data, err)
 	}
-	return cached()
+	name, data := cached()
+	return name, data, nil
 }
 
 func companionSceneFiles() map[string]string {
+	snap := wsdevassets.Current()
 	var files map[string]string
 	for id := range companionSceneAssets {
-		if name, _ := companionSceneAsset(id); name != "" {
+		if name, _, _ := companionSceneAssetFor(snap, id); name != "" {
 			if files == nil {
 				files = make(map[string]string)
 			}
@@ -44,6 +52,22 @@ func companionSceneFiles() map[string]string {
 		}
 	}
 	return files
+}
+func companionSceneFilesFor(snap *wsdevassets.Snapshot) (map[string]string, error) {
+	var files map[string]string
+	for id := range companionSceneAssets {
+		name, _, err := companionSceneAssetFor(snap, id)
+		if err != nil {
+			return nil, err
+		}
+		if name != "" {
+			if files == nil {
+				files = make(map[string]string)
+			}
+			files[id] = name
+		}
+	}
+	return files, nil
 }
 
 func serveCompanionSceneModule(w http.ResponseWriter, r *http.Request, rest string) {

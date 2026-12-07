@@ -4,6 +4,26 @@ import { approverCSS } from "./ui-styles-approver.ts";
 import { meshCSS } from "./ui-styles-mesh.ts";
 
 export const css = `
+.rc-forward-controls {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rc-root .rc-forward-stop {padding:7px 14px;border-radius:8px;background:color-mix(in srgb,var(--wb-fail) 16%,var(--wb-card));color:var(--wb-fg);font-weight:700}
+.rc-forward-stop[aria-pressed="true"] {background:color-mix(in srgb,var(--wb-ok) 16%,var(--wb-card))}
+.rc-forward-controls [aria-pressed="true"].rc-chip-btn {background:color-mix(in srgb,var(--wb-primary) 18%,var(--wb-card))}
+
+.rc-avatar[data-host-colored="true"],.rc-badge[data-host-colored="true"],.rc-member-pill .rc-hb {background:color-mix(in srgb,var(--rc-host-color) 20%,var(--wb-card));color:var(--wb-fg)}
+.rc-member-pill[data-host-colored="true"] {background:color-mix(in srgb,var(--rc-host-color) 14%,var(--wb-card))}
+.rc-msg-row[data-host-colored="true"]::before,.rc-ab-host[data-host-colored="true"] .rc-ab-toggle {color:color-mix(in srgb,var(--rc-host-color) 65%,var(--wb-fg))}
+.rc-member-spinner {width:11px;height:11px;flex:none;border-radius:50%;border:2px solid color-mix(in srgb,var(--rc-host-color) 25%,transparent);border-top-color:var(--wb-fg);animation:rc-member-spin 1s linear infinite;contain:layout style;will-change:transform}
+@keyframes rc-member-spin {to {transform:rotate(1turn)}}
+.rc-root[data-motion-paused="true"] .rc-member-spinner {animation-play-state:paused}
+@media(prefers-reduced-motion:reduce) {.rc-member-spinner {animation:none}}
+.rc-host-colors {padding:0 10px 8px;font-size:11px}
+.rc-host-colors summary {cursor:pointer;color:var(--wb-muted-fg)}
+.rc-color-swatches {display:flex;flex-wrap:wrap;gap:5px;padding:8px 0}
+.rc-root .rc-color-swatch {width:22px;height:22px;border-radius:50%;background:var(--rc-swatch)}
+.rc-color-swatch[aria-pressed="true"] {box-shadow:0 0 0 2px var(--wb-fg)}
+.rc-color-custom {display:flex;align-items:center;gap:6px}
+.rc-color-custom input {width:32px;height:25px;padding:0;border:0}
+
 .rc-root,[data-theme="dark"] .rc-root,.rc-root[data-theme="dark"] {
  --wb-bg:#141518;--wb-surface-0:#111216;--wb-surface-1:#1e2024;--wb-surface-2:#24262b;--wb-surface-3:#2b2d32;--wb-surface-4:#32353d;
  --wb-fg:#e7e7e4;--wb-muted-fg:#a2a6ad;--wb-subtle-fg:#767b84;--wb-accent:#7aa2ff;--wb-accent-fg:#0c1424;--wb-danger:#f0797e;--wb-success:#6cc39a;--wb-primary:#7aa2ff;--wb-primary-fg:#0c1424;--wb-ok:#6cc39a;--wb-fail:#f0797e;--wb-warn:#e0a36c;
@@ -58,7 +78,7 @@ export const css = `
 .rc-root .rc-danger-btn:hover:not(:disabled) {background:color-mix(in srgb,var(--wb-danger) 22%,var(--wb-surface-1))}
 .rc-conv-item {position:relative;display:flex;flex-direction:column;gap:3px;width:100%;text-align:left;padding:10px;border-radius:12px;flex-shrink:0}
 .rc-conv-item[aria-current="true"] {background:var(--wb-surface-1);box-shadow:0 2px 6px #0002}
-.rc-conv-name {font-size:12.5px;font-weight:700}
+.rc-conv-name {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-weight:700}
 .rc-conv-context,.rc-conv-preview {font-size:11px;color:var(--wb-muted-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
 .rc-conv-preview {color:var(--wb-subtle-fg)}
 .rc-conv-top {display:flex;justify-content:space-between;gap:6px;align-items:center;width:100%}
@@ -78,7 +98,7 @@ export const css = `
 .rc-ab-remote-dot {top:auto;bottom:-2px;right:-2px;box-shadow:0 0 0 1px var(--wb-surface-3)}
 .rc-chat-col {display:flex;flex-direction:column;overflow:hidden;background:var(--wb-bg);position:relative}
 .rc-chat-header {background:var(--wb-bg);padding:10px 14px;flex-shrink:0}
-.rc-chat-heading {flex:1}
+.rc-chat-heading {flex:1;min-width:0}
 .rc-chat-title {font-size:14px;font-weight:700;overflow-wrap:anywhere}
 .rc-chat-subtitle {font-size:11px;color:var(--wb-muted-fg);overflow-wrap:anywhere}
 .rc-member-bar {display:flex;gap:6px;flex-wrap:wrap;width:100%}
@@ -408,6 +428,14 @@ export const css = `
 .rc-root .rc-empty-actions .rc-primary:hover:not(:disabled) {filter:brightness(1.08);background:var(--wb-primary)}
 .rc-root .rc-empty-actions button:not(.rc-primary) {background:var(--wb-surface-2);color:var(--wb-fg);font-weight:600}
 .rc-root .rc-empty-actions button:not(.rc-primary):hover:not(:disabled) {background:var(--wb-surface-3)}
+.rc-activity-badges {display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+.rc-activity-badges[hidden],.rc-activity-badge[hidden] {display:none}
+.rc-activity-badge {display:inline-flex;align-items:center;gap:3px;border:0;border-radius:999px;padding:1px 6px;font-size:10.5px;line-height:1.35;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rc-activity-badges.is-compact .rc-activity-badge {padding:1px 5px;font-size:10px;gap:2px}
+.rc-activity-badge .rc-icon {width:11px;height:11px;flex-shrink:0}
+.rc-activity-badges.is-compact .rc-activity-badge .rc-icon {width:10px;height:10px}
+.rc-activity-badge.is-subagents {background:color-mix(in srgb,var(--wb-accent) 13%,transparent);color:var(--wb-accent)}
+.rc-activity-badge.is-bgtasks {background:color-mix(in srgb,var(--wb-fg) 9%,transparent);color:var(--wb-muted-fg)}
 ` + serveCSS + mobileCSS + approverCSS + meshCSS;
 
 export function injectRemoteChatStyles(doc: Document): void {

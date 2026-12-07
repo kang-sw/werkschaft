@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
@@ -958,7 +959,7 @@ func (c *webTrackedConn) Close() error {
 // webAsset reads a web card asset the daemon serves outside the page: from
 // the working tree with dev assets on, else the embedded copy.
 func webAsset(name string) ([]byte, error) {
-	if root := devAssets.Load(); root != nil {
+	if root := wsdevassets.Current().Root; root != nil {
 		return root.ReadFile(devAssetDir + "/" + name)
 	}
 	return dashboardFS.ReadFile("assets/" + name)

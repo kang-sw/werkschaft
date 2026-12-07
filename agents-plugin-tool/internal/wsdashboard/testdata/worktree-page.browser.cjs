@@ -82,11 +82,11 @@ const route = p => '/w/' + p.replace(/\\/g, '/').replace(/^\//, '').split('/').m
     assert.equal(await page.locator('.board-download').count(), 0, 'worktree page has no board zip to download');
     assert.equal(await page.locator('#tkqs').count(), 0, 'worktree session page omits duplicate #tkqs button');
     assert.equal(await tab.locator('#qsslot #tkqs').count(), 1, 'shell top-center owns #tkqs pill on worktree page');
-    assert.equal(await page.locator('#shandle').isHidden(), true, 'framed #shandle stays hidden under Variant D shell');
+    assert.equal(await page.locator('#shandle').count(), 0, 'framed #shandle stays hidden under Variant D shell');
     await tab.locator('#qsslot #tkqs').click();
-    await page.locator('#tkqpop').waitFor({ state: 'visible' });
-    await page.locator('#tkqin').press('Escape');
-    await page.locator('#tkqpop').waitFor({ state: 'hidden' });
+    await tab.locator('#cq-modal').waitFor({ state: 'visible' });
+    await tab.locator('.cq .wsc-editor').press('Escape');
+    await tab.locator('#cq-modal').waitFor({ state: 'hidden' });
     await tab.setViewportSize({ width: 1800, height: 1000 });
     await tab.screenshot({ path: '/tmp/exec5/wv-impl/worktree-page.png' });
     await tab.setViewportSize({ width: 2400, height: 1000 });

@@ -68,12 +68,12 @@ func (s *Server) companionWorkConvCaller() bool {
 // read-only peeks its host answers.
 func (s *Server) convToolListedFor(name string) bool {
 	if isConvPeekTool(name) {
-		return s.convPeekAvailable() && s.companionWorkConvCaller()
+		return s.convPeekAvailable() && s.convGuestCaller()
 	}
 	if s.convToolsListed() {
 		return true
 	}
-	return name != convRevealTool && s.conv != nil && s.companionWorkConvCaller()
+	return name != convRevealTool && s.conv != nil && s.convGuestCaller()
 }
 
 // convAccessRefusal enforces live call-time authorization against the session's
@@ -90,7 +90,7 @@ func (s *Server) convAccessRefusal(name string) string {
 	if s.conv == nil {
 		return fmt.Sprintf("%s: conversation history host is not available in this session", name)
 	}
-	companion := s.companionWorkConvCaller()
+	companion := s.convGuestCaller()
 	if isConvPeekTool(name) {
 		return s.convPeekRefusal(name, companion)
 	}
@@ -215,7 +215,7 @@ func (s *Server) handleConvSessions(ctx context.Context, id json.RawMessage, arg
 	if offset < 0 {
 		return toolTextResponse(id, "", fmt.Errorf("%s: offset must be 0 or greater", tool))
 	}
-	companion := s.companionWorkConvCaller()
+	companion := s.convGuestCaller()
 	if companion && strings.TrimSpace(workspace) == "" {
 		workspace = "all"
 	}
@@ -289,7 +289,7 @@ func (s *Server) handleConvSearch(ctx context.Context, id json.RawMessage, args 
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
-	companion := s.companionWorkConvCaller()
+	companion := s.convGuestCaller()
 	if companion && strings.TrimSpace(workspace) == "" {
 		// The Brain's own workspace holds no user sessions.
 		workspace = "all"
@@ -359,7 +359,7 @@ func (s *Server) handleConvHistory(ctx context.Context, id json.RawMessage, args
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
 	res, err := s.conv.ConvHistory(ctx, wsdashboard.ConvHistoryRequest{
-		CallerCompanion: s.companionWorkConvCaller(),
+		CallerCompanion: s.convGuestCaller(),
 		SessionID:       strings.TrimSpace(sessionID),
 		Kinds:           stringList(args["kinds"]),
 		Before:          strings.TrimSpace(before),
@@ -437,7 +437,7 @@ func (s *Server) handleConvRead(ctx context.Context, id json.RawMessage, args ma
 	if byteOffset < 0 {
 		return toolTextResponse(id, "", fmt.Errorf("%s: byte_offset must be 0 or greater", tool))
 	}
-	companion := s.companionWorkConvCaller()
+	companion := s.convGuestCaller()
 	omitTools, omitMail, err := convReadOmissions(args, companion)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))

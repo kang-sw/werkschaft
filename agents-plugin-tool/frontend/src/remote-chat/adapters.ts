@@ -86,6 +86,14 @@ function stringFields(frame: Record<string, unknown>, fields: readonly string[])
 function member(value: unknown, allowed: readonly string[]): boolean {
   return typeof value === "string" && allowed.includes(value);
 }
+function optionalCounts(record: Record<string, unknown>, message: string): void {
+  for (const key of ["subagent_count", "background_task_count"] as const) {
+    const value = record[key];
+    if (value !== undefined && (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)) {
+      throw new Error(message);
+    }
+  }
+}
 function directoryEntries(value: unknown): void {
   if (!Array.isArray(value)) throw new Error("Invalid directory entries");
   for (const item of value) {
@@ -97,6 +105,7 @@ function directoryEntries(value: unknown): void {
     for (const key of ["is_root", "is_plain_folder"]) {
       if (entry[key] !== undefined && typeof entry[key] !== "boolean") throw new Error("Invalid directory metadata");
     }
+    optionalCounts(entry, "Invalid directory metadata");
     if (typeof entry.hosted !== "boolean"
       || !member(entry.binding_mode, ["unbound", "local_only", "remote_bound"])
       || !member(entry.delivery_mode, ["auto-wake", "manual-poll", "stopped", "ineligible"])
@@ -133,6 +142,7 @@ function hostEnvelope(value: unknown): HostEnvelope {
         break;
       case "turn_status":
         if (!member(frame.status, ["turn_busy", "turn_idle", "turn_ended_no_reply"])) throw new Error("Invalid turn status");
+        optionalCounts(frame, "Invalid turn status");
         break;
       case "system_notice":
         stringFields(frame, ["text"]);

@@ -58,7 +58,19 @@ func TestLucideIconsAreVendoredWithTheirLicense(t *testing.T) {
 	for _, name := range names {
 		vendored[name] = true
 	}
-	for _, m := range regexp.MustCompile(`(?:licon\(|luIcon\(|ibtn\("[a-z -]*", |iconBtn\(|icon: )"([a-z0-9-]+)"`).FindAllStringSubmatch(js, -1) {
+	// The extracted command-card renderer owns an injected SVG icon vocabulary;
+	// its action aliases are not Lucide names. Direct Lucide calls remain scanned.
+	cardModule, err := os.ReadFile("assets/dashboard-composer-ucmd-card.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	iconFields := strings.ReplaceAll(js, string(cardModule), "")
+	for _, m := range regexp.MustCompile(`icon: "([a-z0-9-]+)"`).FindAllStringSubmatch(iconFields, -1) {
+		if !vendored[m[1]] {
+			t.Errorf("a script draws the icon %q, which is not vendored", m[1])
+		}
+	}
+	for _, m := range regexp.MustCompile(`(?:licon\(|luIcon\(|ibtn\("[a-z -]*", |iconBtn\()"([a-z0-9-]+)"`).FindAllStringSubmatch(js, -1) {
 		if !vendored[m[1]] {
 			t.Errorf("a script draws the icon %q, which is not vendored", m[1])
 		}

@@ -2,8 +2,6 @@ package wsdashboard
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,9 +52,8 @@ func TestCompanionRemoteGeneratedAssetDevRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	const name = "companion-remote-toggle.mjs"
-	if _, err := generatedAssetFrom(root, name); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("unbuilt dev module: %v; want fs.ErrNotExist", err)
-	}
+	_, missingErr := generatedAssetFrom(root, name)
+	assertMissingGeneratedModule(t, name, missingErr)
 	for _, body := range []string{"window.wsCompanionRemote = {};\n", "window.wsCompanionRemote = { rebuilt: true };\n"} {
 		if err := os.WriteFile(filepath.Join(gen, name), []byte(body), 0644); err != nil {
 			t.Fatal(err)

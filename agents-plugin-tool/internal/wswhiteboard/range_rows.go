@@ -5,6 +5,8 @@ import (
 	"html/template"
 	"slices"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // rangeScanBudget bounds raw rows decoded per request. The client allows two
@@ -244,10 +246,15 @@ func (r *TopicRangeRows) rangeView(in ViewInput) (View, TopicView) {
 // seam yields adjacent folds, whose entry bodies are byte-identical to eager
 // history. The client merges those folds using js.wb.stream.system.
 func RenderRangeRows(rows *TopicRangeRows, in ViewInput, lang string) (template.HTML, error) {
+	return RenderRangeRowsFor(wsdevassets.Current(), rows, in, lang)
+}
+
+// RenderRangeRowsFor uses the captured source for every asset in this render.
+func RenderRangeRowsFor(snap *wsdevassets.Snapshot, rows *TopicRangeRows, in ViewInput, lang string) (template.HTML, error) {
 	if rows == nil || rows.FirstSeq == nil {
 		return "", nil
 	}
-	a, err := loadAssets()
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return "", err
 	}

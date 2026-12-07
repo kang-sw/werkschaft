@@ -411,7 +411,7 @@
     });
     return gaps.concat(Array.from(section.querySelectorAll('.entry-body[data-lazy]')));
   }
-  function hydrateSections(sections) {
+  function hydrateSections(sections, opt) {
     sections = sections.filter(function (s) { return s && lazyIn(s); });
     if (!sections.length) return Promise.resolve(0);
     var epoch = historyEpoch;
@@ -455,7 +455,7 @@
             var hold = !cancelled && n > 0 && histories(entry.section).some(function (h) { return !!h._wbFillPending; });
             finishSection(entry.section, hold);
             if (--remaining === 0) resolve(total);
-          });
+          }, opt);
         });
       });
     }, function (e) { clearAll(); throw e; });
@@ -577,10 +577,20 @@
       hydrateSliceHandle = scheduleSlice(runHydrateSlice);
     }
   }
-  function enqueueHydrate(root, topics, getDetachedRoots, onEachDone) {
+  function enqueueHydrate(root, topics, getDetachedRoots, onEachDone, opt) {
     var list = (topics || []).filter(function (t) { return t && typeof t.name === 'string' && typeof t.html === 'string'; });
     if (!list.length) return Promise.resolve(0);
     var epoch = historyEpoch, remaining = list.length, total = 0;
+    // Explicit work has its own microtask slices: it cannot be parked behind
+    // an automatic queue waiting for visibility, idle time, or an rAF.
+    if (opt && opt.immediate) return Promise.all(list.map(function (t) {
+      return Promise.resolve().then(function () {
+        var cancelled = epoch !== historyEpoch;
+        var n = !cancelled && topicNeedsHydrate(root, t.name, getDetachedRoots) ? hydrateOne(root, t, getDetachedRoots) : 0;
+        if (onEachDone) onEachDone(t, n, cancelled);
+        return n;
+      });
+    })).then(function (counts) { return counts.reduce(function (sum, n) { return sum + n; }, 0); });
     return new Promise(function (resolve) {
       list.forEach(function (t) {
         hydrateQueue.push({
@@ -601,7 +611,7 @@
       }
     });
   }
-  function hydrateTopic(section) { return hydrateSections([section]); }
+  function hydrateTopic(section, opt) { return hydrateSections([section], opt); }
   // targets holds the lazy loadTarget misses in flight by id, one per root
   // asked (a jump tries every board box). loading(id), asked right after
   // loadTarget returned null, is the promise of those loads (true once the

@@ -20,7 +20,7 @@ func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout
 		cmd.Stdout = stdout
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	return cmd, cmd.Start()
+	return cmd, startWithStderr(cmd, dir)
 }
 
 func startDetached(exe string, args []string, dir string) (*exec.Cmd, error) {

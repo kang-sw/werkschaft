@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -42,9 +43,10 @@ func isLeadOnlyTool(name string) bool {
 // Kept as separate, additive predicates beside isLeadOnlyTool/roleAllowsTool
 // per the shared gate surface constraint.
 const (
-	CompanionRoleBody      = "companion-body"
-	CompanionRoleWork      = "companion-work"
-	CompanionRoleRigStudio = "rig-studio"
+	CompanionRoleBody          = "companion-body"
+	CompanionRoleWork          = "companion-work"
+	CompanionRoleRigStudio     = "rig-studio"
+	CompanionRoleMiniAssistant = wsagent.CompanionRoleMiniAssistant
 )
 
 // companionBodyBaseAllows is the fixed server-side base allowlist for Tier-1
@@ -106,6 +108,11 @@ func (s *Server) companionMarkerAllowsTool(entry sessionEntry, name string) stri
 	case "":
 		if isCompanionBodyOnlyTool(name) || isCompanionMemoryTool(name) || isCompanionMemoTool(name) || isDelegationReportTool(name) {
 			return fmt.Sprintf("tool not available in current %s MCP profile: %s", s.runtimeNamespace(), name)
+		}
+		return ""
+	case CompanionRoleMiniAssistant:
+		if !miniAssistantAllowsTool(name) {
+			return fmt.Sprintf("tool not available in mini-assistant %s MCP profile: %s", s.runtimeNamespace(), name)
 		}
 		return ""
 	case CompanionRoleRigStudio:

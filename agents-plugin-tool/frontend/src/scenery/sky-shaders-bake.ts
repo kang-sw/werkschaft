@@ -378,9 +378,7 @@ void main() {
       }
       float edgeWeight = haveEdgeN ? smoothstep(0.0, 0.25, opacity - edgeOpacity) : 0.0;
       float coreWeight = haveCoreN ? smoothstep(0.0, 0.35, opacity - coreOpacity) : 0.0;
-      N = mix(vec3(0.0, 1.0, 0.0), edgeN, edgeWeight);
-      N = mix(N, coreN, coreWeight);
-      N /= max(length(N), 1e-5);
+      N = haveEdgeN ? normalize(mix(edgeN, coreN, coreWeight)) : vec3(0.0, 1.0, 0.0);
       rimF = edgeWeight * pow(1.0 - clamp(dot(N, -dH), 0.0, 1.0), 2.0);
       float od = heroLight(src, lp, sH, fp);
       float sunT = sunTerm(od, dot(dH, sH), dot(N, sH));
@@ -511,9 +509,7 @@ void main() {
       }
       float edgeWeight = haveEdgeN ? smoothstep(0.0, 0.25, opacity - edgeOpacity) : 0.0;
       float coreWeight = haveCoreN ? smoothstep(0.0, 0.35, opacity - coreOpacity) : 0.0;
-      N = mix(vec3(0.0, 1.0, 0.0), edgeN, edgeWeight);
-      N = mix(N, coreN, coreWeight);
-      N /= max(length(N), 1e-5);
+      N = haveEdgeN ? normalize(mix(edgeN, coreN, coreWeight)) : vec3(0.0, 1.0, 0.0);
       rimF = edgeWeight * pow(1.0 - clamp(dot(N, -vL), 0.0, 1.0), 2.0);
       float sunT = sunTerm(localLightF(pf, sFieldA, fp, fs), muA, dot(N, sLA));
       float g = clamp(0.62 * smoothstep(0.0, 0.8, hf) + 0.38 * (0.5 + 0.5 * N.y), 0.0, 1.0);

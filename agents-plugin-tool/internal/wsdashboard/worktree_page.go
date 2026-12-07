@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
@@ -41,7 +42,7 @@ func (d *Daemon) handleWorktreePage(w http.ResponseWriter, r *http.Request) {
 		if ws.Repo && d.rail != nil {
 			var regs []Registration
 			for _, s := range d.index.Sessions() {
-				if !s.Unlisted && railRepoRoot(s.Registration) == ws.Path {
+				if !s.Unlisted && !d.isMiniSession(s.ReplyID) && railRepoRoot(s.Registration) == ws.Path {
 					regs = append(regs, s.Registration)
 				}
 			}
@@ -79,14 +80,15 @@ func (d *Daemon) handleWorktreePage(w http.ResponseWriter, r *http.Request) {
 	if d.offersTerminals(r) {
 		page.Terminal, _ = XtermAsset()
 	}
-	a, err := loadDashboardAssets()
+	snap := wsdevassets.Current()
+	a, err := loadDashboardAssetsFor(snap)
 	if err == nil {
 		var head bytes.Buffer
 		err = a.templateFor(lang).ExecuteTemplate(&head, "worktree-head", page)
 		if err == nil {
 			page.regions[regionHead] = newRegion(head.String())
 			var html string
-			html, err = renderSessionPageData(page)
+			html, err = renderSessionPageDataFor(snap, page)
 			if err == nil {
 				admitShellFrame(w, sessionPageCSP(true))
 				writeHTML(w, html)
@@ -95,5 +97,8 @@ func (d *Daemon) handleWorktreePage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	fmt.Fprintf(d.log, "dashboard: render worktree: %v\n", err)
+	if writeLiveAssetError(w, r, snap, err, true) {
+		return
+	}
 	http.Error(w, "render failed", http.StatusInternalServerError)
 }

@@ -64,6 +64,10 @@ type LeadOptions struct {
 	HireLabel     string
 	// CompanionRole and CompanionSystemPrompt are set only by internal daemon
 	// companion session launch ("companion-body" or "companion-work"), never HTTP.
+	// miniCwd retains the owner's process directory when key minting canonicalizes
+	// the setup root. Only MiniManager supplies it.
+	miniCwd               string
+	MiniOwnerReplyID      string
 	CompanionRole         string
 	CompanionSystemPrompt string
 	Model                 string
@@ -375,6 +379,10 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.ConvHistoryAccess = false
 			rec.ComputerUseAccess = false
 			rec.DashboardControlAccess = false
+			if lead.CompanionRole == CompanionRoleMiniAssistant && lead.miniCwd != root {
+				rec.Cwd = lead.miniCwd
+			}
+			rec.MiniOwnerReplyID = lead.MiniOwnerReplyID
 			rec.CompanionRole = lead.CompanionRole
 			rec.CompanionSystemPrompt = lead.CompanionSystemPrompt
 		}

@@ -23,6 +23,7 @@ class StubNode {
   type = "";
   value = "";
   title = "";
+  style = { setProperty(_name: string, _value: string) {} };
   rows = 0;
   placeholder = "";
   get firstChild(): StubNode | null { return this.children[0] ?? null; }
@@ -181,4 +182,211 @@ test("SVG icon fallback works without SVG, classList, style or other optional DO
   assert.equal(tag, "span"); assert.equal(fallback.className, "rc-icon-fallback");
   assert.equal(fallback.attributes["aria-hidden"], "true");
   assert.equal(fallback.children.length, 0);
+});
+
+test("rejected receipts explain every known cause in every supported locale", () => {
+  const expected: Record<string, string[]> = {
+  "ko": [
+    "전달 거부됨",
+    "세션 미연결",
+    "세션 종료됨",
+    "지원되지 않는 세션",
+    "잘못된 요청",
+    "상대 연결 불가",
+    "메시 일시정지",
+    "메시 비활성화",
+    "메시 반복 차단",
+    "원격 연결 미설정",
+    "알 수 없는 세션",
+    "세션 사용 불가",
+    "반복 차단"
+  ],
+  "en": [
+    "Delivery rejected",
+    "session not bound",
+    "session stopped",
+    "session ineligible",
+    "invalid request",
+    "peer unavailable",
+    "mesh paused",
+    "mesh disabled",
+    "mesh loop blocked",
+    "not remote bound",
+    "unknown session",
+    "session unavailable",
+    "loop blocked"
+  ],
+  "de": [
+    "Zustellung abgelehnt",
+    "Sitzung nicht verbunden",
+    "Sitzung beendet",
+    "Sitzung nicht geeignet",
+    "ungültige Anfrage",
+    "Gegenstelle nicht verfügbar",
+    "Mesh pausiert",
+    "Mesh deaktiviert",
+    "Mesh-Schleife blockiert",
+    "keine Remote-Bindung",
+    "unbekannte Sitzung",
+    "Sitzung nicht verfügbar",
+    "Schleife blockiert"
+  ],
+  "es": [
+    "Entrega rechazada",
+    "sesión sin vincular",
+    "sesión detenida",
+    "sesión no apta",
+    "solicitud no válida",
+    "destinatario no disponible",
+    "malla en pausa",
+    "malla desactivada",
+    "bucle de malla bloqueado",
+    "sin vínculo remoto",
+    "sesión desconocida",
+    "sesión no disponible",
+    "bucle bloqueado"
+  ],
+  "fr": [
+    "Livraison refusée",
+    "session non liée",
+    "session arrêtée",
+    "session non admissible",
+    "requête invalide",
+    "destinataire indisponible",
+    "maillage en pause",
+    "maillage désactivé",
+    "boucle de maillage bloquée",
+    "liaison distante absente",
+    "session inconnue",
+    "session indisponible",
+    "boucle bloquée"
+  ],
+  "it": [
+    "Consegna rifiutata",
+    "sessione non associata",
+    "sessione arrestata",
+    "sessione non idonea",
+    "richiesta non valida",
+    "destinatario non disponibile",
+    "mesh in pausa",
+    "mesh disattivata",
+    "ciclo mesh bloccato",
+    "associazione remota assente",
+    "sessione sconosciuta",
+    "sessione non disponibile",
+    "ciclo bloccato"
+  ],
+  "ja": [
+    "配信拒否",
+    "セッション未接続",
+    "セッション停止",
+    "対象外のセッション",
+    "無効なリクエスト",
+    "相手が利用不可",
+    "メッシュ一時停止",
+    "メッシュ無効",
+    "メッシュループを遮断",
+    "リモート接続未設定",
+    "不明なセッション",
+    "セッション利用不可",
+    "ループを遮断"
+  ],
+  "pt-br": [
+    "Entrega rejeitada",
+    "sessão não vinculada",
+    "sessão parada",
+    "sessão inelegível",
+    "solicitação inválida",
+    "destinatário indisponível",
+    "malha pausada",
+    "malha desativada",
+    "ciclo de malha bloqueado",
+    "sem vínculo remoto",
+    "sessão desconhecida",
+    "sessão indisponível",
+    "ciclo bloqueado"
+  ],
+  "ru": [
+    "Доставка отклонена",
+    "сеанс не привязан",
+    "сеанс остановлен",
+    "сеанс не подходит",
+    "недопустимый запрос",
+    "получатель недоступен",
+    "сеть приостановлена",
+    "сеть отключена",
+    "цикл сети заблокирован",
+    "нет удалённой привязки",
+    "неизвестный сеанс",
+    "сеанс недоступен",
+    "цикл заблокирован"
+  ],
+  "zh-hans": [
+    "投递被拒绝",
+    "会话未绑定",
+    "会话已停止",
+    "会话不符合条件",
+    "无效请求",
+    "对端不可用",
+    "网格已暂停",
+    "网格已禁用",
+    "网格循环已阻止",
+    "未绑定远程连接",
+    "未知会话",
+    "会话不可用",
+    "循环已阻止"
+  ],
+  "zh-hant": [
+    "投遞遭拒",
+    "工作階段未綁定",
+    "工作階段已停止",
+    "工作階段不符合條件",
+    "無效請求",
+    "對端無法使用",
+    "網格已暫停",
+    "網格已停用",
+    "網格循環已阻止",
+    "未綁定遠端連線",
+    "未知工作階段",
+    "工作階段無法使用",
+    "循環已阻止"
+  ]
+};
+  const codes = ["session_not_bound", "session_stopped", "session_ineligible", "invalid_request", "peer_unavailable", "mesh_paused", "mesh_disabled", "mesh_loop_breaker", "not_remote_bound", "unknown_session", "session_unavailable", "loop_breaker"];
+  const m = message(0); m.receipts[0]!.status = "rejected";
+  for (const [locale, labels] of Object.entries(expected)) {
+    const translate = translator({ locale });
+    const base = locale === "ko" ? "전달 거부됨" : "Delivery rejected";
+    for (const [i, reason] of codes.entries()) {
+      m.receipts[0]!.reason = reason;
+      assert.equal(receiptText(m, [contact], translate), `${base} (${labels[i + 1]})`, `${locale}: ${reason}`);
+    }
+  }
+});
+
+test("rejected receipts preserve transport hints and safely display future reasons", () => {
+  const m = message(0); m.receipts[0]!.status = "rejected";
+  for (const [locale, base, transport] of [
+    ["ko", "전달 거부됨", "전달 거부됨 · 연결 끊김 · 다시 시도"],
+    ["en", "Delivery rejected", "Delivery rejected · Disconnected · Try again"],
+  ]) {
+    const translate = translator({ locale });
+    for (const reason of [undefined, "", "   "]) {
+      m.receipts[0]!.reason = reason;
+      assert.equal(receiptText(m, [contact], translate), base);
+    }
+    m.receipts[0]!.reason = "transport_unavailable";
+    assert.equal(receiptText(m, [contact], translate), transport);
+    for (const reason of ["future_reason", "<img src=x onerror=alert(1)>", "constructor", "__proto__"]) {
+      m.receipts[0]!.reason = `  ${reason}  `;
+      assert.equal(receiptText(m, [contact], translate), `${base} (${reason})`);
+      const doc = { createElement() { return new StubNode(); } } as unknown as Document;
+      const timeline = createTimeline(doc, translate);
+      timeline.update([m], room, { contacts: [contact], hosts: [host] });
+      const row = (timeline.element as unknown as StubNode).children[0]!;
+      assert.equal(row.dataset.receipt, `${base} (${reason})`);
+      assert.ok(row.attributes["aria-label"]!.includes(`${base} (${reason})`));
+      assert.equal(row.children.length, 0);
+    }
+  }
 });

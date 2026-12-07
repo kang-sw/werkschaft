@@ -58,7 +58,7 @@ test('settings and doc-frame companion shortcuts preserve editable and terminal 
   ]) {
     const handlers = [], posts = [];
     const doc = {addEventListener:(_, fn)=>handlers.push(fn)};
-    vm.runInNewContext(block(source, marker, end), {document:doc, d:doc,
+    vm.runInNewContext(block(source, marker, end), {document:doc, d:doc, window:{},
       root:{hasAttribute:()=>false}, send:(kind,m)=>{ if (m) posts.push(m.key); else assert.equal(kind, "press"); }, post:m=>posts.push(m.wbDoc)});
     const fire = e => handlers.forEach(fn=>fn(e));
     fire(event()); assert.deepEqual(posts, ['companion']);
@@ -113,37 +113,94 @@ test('compact focus receiver only focuses the visible compact composer', () => {
   ctx.shHidden = true; vm.runInContext(src, ctx); assert.equal(focus, 1);
   ctx.shHidden = false; ctx.compact = false; vm.runInContext(src, ctx); assert.equal(focus, 1);
 });
-test('shell Ctrl+1 works in editors; capture Ctrl+Space emits only cancelable hook', () => {
-  const handlers = [], emitted = [], posted = [];
-  let calls = 0;
-  const doc = {addEventListener:(kind, fn, capture)=>handlers.push({fn,capture}), dispatchEvent:e=>emitted.push(e)};
-  const ctx = {doc, shell:true, framed:false, shHidden:false, shSettingsEntry:null,
-    CustomEvent:class {constructor(type, options) {this.type=type; Object.assign(this, options);}},
+test('shell Ctrl+1 stays independent while command chords toggle one owner', () => {
+  const handlers = [], posted = [];
+  let calls = 0, toggles = 0;
+  const doc = {activeElement:null, addEventListener:(kind, fn, capture)=>handlers.push({fn,capture}), removeEventListener(){}};
+  const ctx = vm.createContext({doc, shell:true, framed:false, shHidden:false, shSettingsEntry:null,
+    shOn:null, shCompactHostClosed:()=>false,
     window:{WsCompanionMessenger:{isMounted:()=>true,keyboardToggle:()=>calls++}},
-    shPost:(kind,m)=>posted.push(m.key), shSearch:()=>assert.fail('search must not open'),
-    tkSearch:()=>assert.fail('search must not open')};
-  vm.runInNewContext(block(bridge, '  function companionShortcut()', '  if (shell && window.WsShell)'), ctx);
-  const fire = e => {handlers.filter(h=>h.capture).forEach(h=>h.fn(e)); handlers.filter(h=>!h.capture).forEach(h=>h.fn(e));};
+    shPost:(kind,m)=>posted.push(m), shSend(){}});
+  const owner = require('./command-shortcut-fixture.cjs').install(ctx);
+  vm.runInContext(block(bridge, '  function companionShortcut()', '  if (shell && window.WsShell)'), ctx);
+  owner.registerHandler({open(){},toggle(){toggles++;},close(){},isOpen:()=>false});
+  const fire = e => {handlers.filter(h=>h.capture).forEach(h=>{if(!e.stopped)h.fn(e);}); handlers.filter(h=>!h.capture).forEach(h=>{if(!e.stopped)h.fn(e);});};
+  const key = attrs => event({shiftKey:false,stopImmediatePropagation(){this.stopped=true;},...attrs});
   const editor = {closest:s=>s.includes('input') ? {} : null};
-  const one = event({key:'1',code:'Digit1',ctrlKey:true,shiftKey:false,target:editor});
+  const one = key({key:'1',code:'Digit1',ctrlKey:true,target:editor});
   fire(one); assert.equal(calls,1); assert.ok(one.defaultPrevented);
-  const space = event({ctrlKey:true,shiftKey:false,target:editor});
-  fire(space); assert.ok(space.defaultPrevented); assert.equal(emitted.length,1);
-  assert.equal(emitted[0].type,'ws-ctrl-space'); assert.equal(emitted[0].cancelable,true);
-  for (const attrs of [{key:'1',code:'Digit1'}, {key:' ',code:'Space'}]) {
-    const term=event({...attrs,ctrlKey:true,shiftKey:false,target:{closest:()=>({})}});
-    fire(term); assert.ok(!term.defaultPrevented);
+  for (const attrs of [{ctrlKey:true}, {ctrlKey:true,key:'k',code:'KeyK'}, {metaKey:true,key:'k',code:'KeyK'}]) {
+    fire(key({...attrs,target:editor}));
   }
-  assert.equal(calls,1); assert.equal(emitted.length,1);
+  assert.equal(toggles,3);
+  for(const selector of ['.xterm','.tm-host']) {
+    fire(key({ctrlKey:true,target:{closest:s=>s.includes(selector)?{}:null}}));
+  }
+  assert.equal(toggles,3); assert.equal(calls,1);
   ctx.shell=false; ctx.framed=true;
-  fire(event({ctrlKey:true,shiftKey:false})); assert.deepEqual(posted,['ctrl-space']);
+  fire(key({ctrlKey:true})); assert.equal(posted[0].key,'command-modal'); assert.equal(posted[0].mode,'toggle');
 });
-test('doc Ctrl+Space relays hook while terminals retain native keys', () => {
+test('doc command transport reuses matcher while terminals keep native keys', () => {
   const source = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/doc-frame.js'),'utf8');
-  const start = source.indexOf('  // Ctrl+K and Cmd+K');
-  const end = source.indexOf('  d.addEventListener("keydown", function (e) {',source.indexOf('  d.addEventListener("keydown", function (e) {',start)+1);
+  const start = source.indexOf('  // Sandboxed document frames');
+  const end = source.indexOf('  d.addEventListener("keydown", function (e) {',start);
   let handler; const posts=[];
-  vm.runInNewContext(source.slice(start,end),{d:{addEventListener:(_,fn)=>handler=fn},post:m=>posts.push(m.wbDoc)});
-  const e=event({ctrlKey:true,shiftKey:false}); handler(e); assert.ok(e.defaultPrevented); assert.deepEqual(posts,['ctrl-space']);
-  const term=event({ctrlKey:true,shiftKey:false,target:{closest:()=>({})}});handler(term);assert.ok(!term.defaultPrevented);
+  const doc={documentElement:{hasAttribute:()=>false},activeElement:null,addEventListener:(_,fn)=>handler=fn,removeEventListener(){}};
+  const ctx=vm.createContext({window:{},d:doc,root:{hasAttribute:()=>false},post:m=>posts.push(m)});
+  require('./command-shortcut-fixture.cjs').install(ctx);
+  vm.runInContext(source.slice(start,end),ctx);
+  const e=event({ctrlKey:true,shiftKey:false,stopImmediatePropagation(){}});
+  handler(e); assert.ok(e.defaultPrevented); assert.equal(posts[0].wbDoc,'command-modal');
+  const term=event({ctrlKey:true,shiftKey:false,target:{closest:()=>({})}});
+  handler(term); assert.ok(!term.defaultPrevented);
+});
+
+test('nested doc Escape relays only after inner handlers leave it unhandled', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/doc-frame.js'), 'utf8');
+  const relay = block(source, '  // Relay only an unhandled Escape', '})();');
+  let handler, posts = 0, paused = false;
+  const ctx = vm.createContext({
+    focusedDiagram: false,
+    d: {documentElement: {hasAttribute: () => paused}},
+    window: {
+      addEventListener: (type, fn, capture) => { assert.equal(type, 'keydown'); assert.notEqual(capture, true); handler = fn; },
+      WsCommandShortcut: {hasTerminalFocus: e => !!e.target?.terminal}
+    },
+    post: m => { assert.equal(m.wbDoc, 'escape'); posts++; }
+  });
+  vm.runInContext(relay, ctx);
+  handler(event({key:'Escape'})); assert.equal(posts, 1);
+  for (const attrs of [{key:'k'}, {key:'Escape', defaultPrevented:true},
+    {key:'Escape', isComposing:true}, {key:'Escape', keyCode:229},
+    {key:'Escape', target:{terminal:true}}]) handler(event(attrs));
+  ctx.focusedDiagram = true; handler(event({key:'Escape'}));
+  ctx.focusedDiagram = false; paused = true; handler(event({key:'Escape'}));
+  assert.equal(posts, 1, 'handled, focused, paused, IME and terminal Escapes stay inside the frame');
+});
+
+test('nested mini Escape transport requires current visible frame identity and user activation', () => {
+  let handler, calls = 0;
+  const child = {};
+  const frame = {getAttribute: () => 'key', getClientRects: () => [{}]};
+  const ctx = vm.createContext({
+    window: {addEventListener: (_, fn) => handler = fn, WsMiniFrameEmitter: {escape: () => calls++}},
+    navigator: {userActivation: {isActive:true}},
+    docFrame: source => source === child ? frame : null, convoFrame: () => true, shHidden:false
+  });
+  const convo = read('dashboard-conversation-frames.js');
+  vm.runInContext(block(convo, '  function convoFrameAllowed(m)', '  function convoBandDrop'), ctx);
+  const receiver = read('dashboard-frames.js');
+  vm.runInContext(block(receiver, '  window.addEventListener("message", function (e) {\n    var f = docFrame(e.source)', '  // A swap re-creates a changed topic'), ctx);
+  const msg = {source:child, data:{docKey:'key', wbDoc:'escape'}};
+  assert.equal(ctx.convoFrameAllowed(msg.data), true);
+  handler(msg); assert.equal(calls, 1);
+  ctx.navigator.userActivation.isActive = false;
+  assert.equal(ctx.convoFrameAllowed(msg.data), false);
+  handler(msg); ctx.navigator.userActivation.isActive = true;
+  handler({...msg, source:{}}); handler({...msg, data:{...msg.data, docKey:'stale'}});
+  ctx.shHidden = true; handler(msg); ctx.shHidden = false;
+  frame.wbNext = true; handler(msg); frame.wbNext = false;
+  frame.hidden = true; handler(msg); frame.hidden = false;
+  frame.getClientRects = () => []; handler(msg);
+  assert.equal(calls, 1, 'hidden, pending, stale, foreign and unactivated relays are rejected');
 });

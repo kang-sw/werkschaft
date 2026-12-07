@@ -23,11 +23,8 @@ func TestPinnedColumnFillsTheWindowRightOfTheBoard(t *testing.T) {
 		// No top padding: the header's handles hang from the window's top edge.
 		".dwrap { margin: 0; padding: 0 16px 12px; max-width: 1680px; }",
 		".dwrap.narrow { margin: 0 auto; max-width: 1080px; padding-top: 16px; }",
-		".dr-in { position: relative; max-width: 1680px; margin: 0; }",
 		`@media (min-width: 1600px) {
-  .dr-in { max-width: none; }
   .dash:not(.index) { --tkmaxw: none; }
-  .dr-clip { left: auto; width: min(1280px, calc(100% - 2 * var(--dpad))); }
 }`,
 		".dash { --tkml: 0px; }",
 		".dash.index { --tkmaxw: 1080px; --tkml: auto; }",

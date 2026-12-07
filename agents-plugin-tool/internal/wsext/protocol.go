@@ -44,6 +44,7 @@ const (
 
 // Host -> Ext JSON-RPC 2.0 methods.
 const (
+	MethodExtConfigUpdated  = "ext/config_updated"
 	MethodExtInitialize     = "ext/initialize"
 	MethodExtPing           = "ext/ping"
 	MethodExtShutdown       = "ext/shutdown"
@@ -475,4 +476,37 @@ type BlobFetchParams struct {
 // BlobFetchResult is the Ext -> Host blob/fetch response payload.
 type BlobFetchResult struct {
 	BlobID string `json:"blob_id"`
+}
+
+// ConfigUpdatedParams carries the complete saved configuration to a running adapter.
+type ConfigUpdatedParams struct {
+	Protocol          string            `json:"protocol"`
+	PluginID          string            `json:"plugin_id"`
+	InstanceID        string            `json:"instance_id"`
+	Config            map[string]any    `json:"config,omitempty"`
+	ConfigSecrets     map[string]string `json:"config_secrets,omitempty"`
+	ChangedKeys       []string          `json:"changed_keys,omitempty"`
+	ChangedSecretKeys []string          `json:"changed_secret_keys,omitempty"`
+}
+
+const (
+	ConfigUpdateActionApplied          = "applied"
+	ConfigUpdateActionRetryRecommended = "retry_recommended"
+	ConfigUpdateActionRestartRequired  = "restart_required"
+	ConfigUpdateActionReauthRequired   = "reauth_required"
+)
+
+// ConfigUpdatedResult lets adapters choose how saved configuration takes effect.
+type ConfigUpdatedResult struct {
+	Action  string `json:"action"`
+	Message string `json:"message,omitempty"`
+}
+
+func ValidateConfigUpdatedResult(r ConfigUpdatedResult) error {
+	switch r.Action {
+	case ConfigUpdateActionApplied, ConfigUpdateActionRetryRecommended, ConfigUpdateActionRestartRequired, ConfigUpdateActionReauthRequired:
+		return nil
+	default:
+		return errors.New("ext/config_updated returned an unsupported action")
+	}
 }

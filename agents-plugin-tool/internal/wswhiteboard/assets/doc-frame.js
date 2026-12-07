@@ -14,8 +14,8 @@
   // ({wbDoc: "img"}, see relay below); and a text selection, which the
   // dashboard's live board offers to add to the message as a mention
   // ({wbDoc: "sel"}, see below); and the host's rail key, Ctrl+`
-  // ({wbDoc: "rail"}, see the end); and the palette shortcut, Ctrl+K or
-  // Ctrl+Space ({wbDoc: "search"}, see the end); and Ctrl+Q toggles the
+  // ({wbDoc: "rail"}, see the end); and command-popup shortcuts, Ctrl/Cmd+K,
+  // Ctrl+Space or bare slash ({wbDoc: "command-modal"}); and Ctrl+Q toggles the
   // host board's Overview ({wbDoc: "overview"}).
   // A plain link needs no help: <base target="_blank"> opens it in a new tab.
   var d = document, body = d.querySelector(".doc-body");
@@ -504,16 +504,10 @@
       e.preventDefault(); post({ wbDoc: "frontend-dump" });
     }
   });
-  // Ctrl+K and Cmd+K (the host palette's keys, by tracker.js
-  // qShortcut: only a terminal keeps them, and a body has none) open the
-  // host's search palette ({wbDoc: "search"}).
-  d.addEventListener("keydown", function (e) {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing || e.keyCode === 229) return;
-    var k = (e.key || "").toLowerCase() === "k";
-    if (e.metaKey ? e.ctrlKey || !k : !k && e.code !== "Space" && e.key !== " ") return;
-    if (e.target?.closest?.(".xterm, .tm-host")) return;
-    e.preventDefault();
-    post({ wbDoc: k ? "search" : "ctrl-space" });
+  // Sandboxed document frames use the canonical matcher and their docKey transport.
+  window.WsCommandShortcut?.bind(d, {
+    active: function () { return !d.documentElement.hasAttribute("data-animation-paused"); },
+    route: function (match) { post({ wbDoc: "command-modal", mode: match.mode, shortcut: match.key }); }
   });
   d.addEventListener("keydown", function (e) {
 
@@ -608,4 +602,11 @@
     }
     if (!e.defaultPrevented && !midSkip(e.target)) e.preventDefault();
   }, true);
+  // Relay only an unhandled Escape after document and fullscreen handlers ran.
+  // A mini-chat host owns the next Escape step after source focus is restored.
+  window.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || focusedDiagram) return;
+    if (d.documentElement.hasAttribute("data-animation-paused") || window.WsCommandShortcut?.hasTerminalFocus(e, d)) return;
+    post({ wbDoc: "escape" });
+  });
 })();

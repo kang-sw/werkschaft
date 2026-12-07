@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 const userAlertModule = "user-alert.mjs"
 
@@ -10,9 +14,14 @@ var userAlertOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func userAlertAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(userAlertModule)
-		return hashFrontendModule("user-alert", body, err)
+	name, data, _ := userAlertAssetFor(wsdevassets.Current())
+	return name, data
+}
+func userAlertAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, userAlertModule)
+		return liveFrontendModule("user-alert", body, err)
 	}
-	return userAlertOnce()
+	name, data := userAlertOnce()
+	return name, data, nil
 }

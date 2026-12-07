@@ -30,7 +30,7 @@ var RigStudioPreapprovedTools = []string{"do", "doc", "convention.read", "studio
 // process whose MCP binding predates this list is recycled at attach.
 var RigStudioToolset = []string{
 	"do", "doc", "convention.read", "fs.read", "fs.list", "fs.grep", "fs.glob", "fs.edit", "fs.write",
-	"studio.std_list", "studio.std_read", "studio.unpack", "studio.inspect", "studio.capture", "studio.view_attachment", "studio.preview", "studio.file_delete", "studio.file_rename",
+	"studio.std_list", "studio.std_read", "studio.unpack", "studio.materialize", "studio.inspect", "studio.capture", "studio.view_attachment", "studio.preview", "studio.file_delete", "studio.file_rename",
 	"mailbox.send", "mailbox.recv", "mailbox.history", "mailbox.read", "mailbox.lookup_peers", "mailbox.workspace_peers", "mailbox.recipients",
 	"compact", "agenda.set", "agenda.clear", "agenda.list", "todo.add", "todo.check", "todo.erase", "todo.clear", "todo.list", "todo.read", "todo.reorder", "workflow_state", "session.call_user",
 }
@@ -95,6 +95,8 @@ func rigStudioWSMCPTool(tool string) (canonical string, write, ok bool) {
 		return "studio.file_rename", true, true
 	case "studio.unpack", "studio_unpack":
 		return "studio.unpack", true, true
+	case "studio.materialize", "studio_materialize":
+		return "studio.materialize", true, true
 	case "studio.preview", "studio_preview":
 		return "studio.preview", false, true
 	case "compact":

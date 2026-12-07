@@ -3,6 +3,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
 const {
   makeDomEnv,
   zoomButtons,
@@ -282,24 +284,28 @@ test('Ctrl/Cmd + wheel zoom on host chrome & containers steps zoom cleanly and i
   assert.equal(mockPct.textContent, '100%');
   assert.equal(openMock.wrap.hasAttribute('data-zoom'), false);
 
-  // deltaMode=1 (*16) and deltaMode=2 (*400, clamped [-320, 320]) normalize continuously and clamp to [25%, 200%].
-  const lineOut = new FakeEvent('wheel', { metaKey: true, deltaY: 2, deltaMode: 1 }); // 32px -> exp(-0.256) = 0.77
+  // Discrete mouse-wheel notches step ONE ZOOM_STEPS notch (line/page deltaMode, or >=48px in
+  // pixel mode), matching the toolbar +/- ladder instead of the old continuous exponential that
+  // jumped a single Windows notch (deltaY=-120) from 82% straight to 200%.
+  const lineOut = new FakeEvent('wheel', { metaKey: true, deltaY: 2, deltaMode: 1 }); // one notch DOWN: 100% -> 90%
   openMock.wrap.dispatchEvent(lineOut);
   assert.equal(lineOut.defaultPrevented, true);
-  assert.equal(openMock.wrap.getAttribute('data-zoom'), '77');
-  assert.equal(openMock.wrap.style.getPropertyValue('--wb-zoom'), '0.77');
+  assert.equal(openMock.wrap.getAttribute('data-zoom'), '90');
+  assert.equal(openMock.wrap.style.getPropertyValue('--wb-zoom'), '0.9');
 
-  const pageIn = new FakeEvent('wheel', { ctrlKey: true, deltaY: -1, deltaMode: 2 }); // -400 clamped to -320 -> 200%
+  const pageIn = new FakeEvent('wheel', { ctrlKey: true, deltaY: -1, deltaMode: 2 }); // one notch UP: 90% -> 100%
   openMock.wrap.dispatchEvent(pageIn);
-  assert.equal(openMock.wrap.getAttribute('data-zoom'), '200');
-  assert.equal(openMock.wrap.style.getPropertyValue('--wb-zoom'), '2');
+  assert.equal(openMock.wrap.hasAttribute('data-zoom'), false);
 
-  const pageOut = new FakeEvent('wheel', { ctrlKey: true, deltaY: 1, deltaMode: 2 }); // +400 clamped to +320 -> 2 * exp(-2.56) = 0.15 -> clamped 0.25
+  const pageOut = new FakeEvent('wheel', { ctrlKey: true, deltaY: 1, deltaMode: 2 }); // one notch DOWN: 100% -> 90%
   openMock.wrap.dispatchEvent(pageOut);
-  assert.equal(openMock.wrap.getAttribute('data-zoom'), '25');
-  assert.equal(openMock.wrap.style.getPropertyValue('--wb-zoom'), '0.25');
+  assert.equal(openMock.wrap.getAttribute('data-zoom'), '90');
+  assert.equal(openMock.wrap.style.getPropertyValue('--wb-zoom'), '0.9');
 
-  // Small fractional zoom-in escapes 25% floor without getting stuck on rounding, then reset via pct click.
+  // Continuous trackpad pinch (|deltaY| < 48, deltaMode=0) still accumulates fractionally and can
+  // escape the 25% floor: drive to 25% via toolbar, then two small pinches nudge to 26%, then reset.
+  for (let i = 0; i < 5; i++) mockOut.dispatchEvent(new FakeEvent('click')); // 90% -> 25%
+  assert.equal(openMock.wrap.getAttribute('data-zoom'), '25');
   openMock.wrap.dispatchEvent(new FakeEvent('wheel', { ctrlKey: true, deltaY: -2, deltaMode: 0 }));
   openMock.wrap.dispatchEvent(new FakeEvent('wheel', { ctrlKey: true, deltaY: -2, deltaMode: 0 }));
   assert.equal(openMock.wrap.getAttribute('data-zoom'), '26');
@@ -347,6 +353,17 @@ test('Ctrl/Cmd + wheel zoom on host chrome & containers steps zoom cleanly and i
   assert.equal(pvPct.textContent, '117%');
   assert.equal(stage.getAttribute('data-zoom'), '117');
   assert.equal(stage.style.getPropertyValue('--wb-zoom'), '1.17');
+
+  // Regression: a discrete mouse-wheel notch on the preview card host chrome (|deltaY| >= 48)
+  // steps ONE ladder notch (117% -> 125%), not the old continuous jump toward 200%; the opposite
+  // notch steps back down (125% -> 100%).
+  const notchIn = new FakeEvent('wheel', { ctrlKey: true, deltaY: -120, deltaMode: 0 });
+  hd.dispatchEvent(notchIn);
+  assert.equal(notchIn.defaultPrevented, true);
+  assert.equal(stage.getAttribute('data-zoom'), '125', 'mouse notch from 117% steps to 125%, not 200%');
+  const notchOut = new FakeEvent('wheel', { ctrlKey: true, deltaY: 120, deltaMode: 0 });
+  hd.dispatchEvent(notchOut);
+  assert.equal(stage.hasAttribute('data-zoom'), false, 'mouse notch down from 125% resets to 100%');
 
   // Preview toolbar +/- ladder and reset still work unchanged around continuous zoom.
   pvIn.dispatchEvent(new FakeEvent('click'));
@@ -423,6 +440,15 @@ test('window message listener handles continuous deltaY, omitted-delta ladder fa
   win.dispatchMessage({ wsPreviewZoom: 0 }, mock.iframe.contentWindow);
   assert.equal(mock.wrap.hasAttribute('data-zoom'), false);
 
+  // Discrete mouse-wheel notch through the iframe bridge (|deltaY| >= 48) steps ONE ladder notch
+  // on the mockup, not the old continuous jump; line mode (deltaMode=1) also steps one notch.
+  win.dispatchMessage({ wsPreviewZoom: 1, deltaY: -120, deltaMode: 0 }, mock.iframe.contentWindow);
+  assert.equal(mock.wrap.getAttribute('data-zoom'), '125');
+  win.dispatchMessage({ wsPreviewZoom: 1, deltaY: -3, deltaMode: 1 }, mock.iframe.contentWindow);
+  assert.equal(mock.wrap.getAttribute('data-zoom'), '150');
+  win.dispatchMessage({ wsPreviewZoom: 0 }, mock.iframe.contentWindow);
+  assert.equal(mock.wrap.hasAttribute('data-zoom'), false);
+
   // Matching preview card iframe: 10 fractional deltaY=-2, deltaMode=0 messages scale to ~117%, Ctrl/Cmd+0 resets to 100%.
   for (let i = 0; i < 10; i++) {
     win.dispatchMessage({ wsPreviewZoom: 1, deltaY: -2, deltaMode: 0 }, pvIframe.contentWindow);
@@ -440,6 +466,12 @@ test('window message listener handles continuous deltaY, omitted-delta ladder fa
   assert.equal(pvStage.getAttribute('data-zoom'), '125');
   win.dispatchMessage({ wsPreviewZoom: 0 }, pvIframe.contentWindow);
   assert.equal(pvStage.hasAttribute('data-zoom'), false);
+
+  // Discrete notch through the preview iframe bridge steps one ladder notch on the preview stage.
+  win.dispatchMessage({ wsPreviewZoom: 1, deltaY: -120, deltaMode: 0 }, pvIframe.contentWindow);
+  assert.equal(pvStage.getAttribute('data-zoom'), '125');
+  win.dispatchMessage({ wsPreviewZoom: 0 }, pvIframe.contentWindow);
+  assert.equal(pvStage.hasAttribute('data-zoom'), false);
 });
 
 test('continuous normZoom clamps without snapping to ladder and transfers fractional zoom across Keep', async () => {
@@ -454,6 +486,18 @@ test('continuous normZoom clamps without snapping to ladder and transfers fracti
   assert.equal(win.WsCards.stepZoom(1, -1), 0.9);
   assert.equal(win.WsCards.stepZoom(1.6, 1), 2);
   assert.equal(win.WsCards.stepZoom(1.6, -1), 1.5);
+
+  // WsCards.wheelZoom splits discrete mouse-wheel notches from continuous trackpad pinch: pixel
+  // notches (|deltaY| >= 48), line mode (deltaMode=1) and page mode (deltaMode=2) each step one
+  // ZOOM_STEPS notch; sub-48px pixel deltas stay continuous (exponential).
+  assert.equal(win.WsCards.wheelZoom(0.82, -120, 0), 0.9);   // Windows notch: 82% -> 90%
+  assert.equal(win.WsCards.wheelZoom(0.9, -100, 0), 1);      // 90% -> 100%
+  assert.equal(win.WsCards.wheelZoom(1, -120, 0), 1.25);     // 100% -> 125%
+  assert.equal(win.WsCards.wheelZoom(0.9, 120, 0), 0.75);    // notch down: 90% -> 75%
+  assert.equal(win.WsCards.wheelZoom(1, -3, 1), 1.25);       // line mode: one notch up
+  assert.equal(win.WsCards.wheelZoom(1, -1, 2), 1.25);       // page mode: one notch up
+  assert.ok(Math.abs(win.WsCards.wheelZoom(1, -47, 0) - Math.exp(0.376)) < 1e-3, '47px stays continuous (~146%)');
+  assert.equal(win.WsCards.wheelZoom(1, -48, 0), 1.25);      // 48px boundary flips to discrete
 
   const paneEl = doc.createElement('section');
   paneEl.className = 'file-preview-pane';
@@ -576,6 +620,19 @@ test('preview.js standalone fallback (without WsCards zoom helpers) handles cont
   btnOut.dispatchEvent(new FakeEvent('click'));
   assert.equal(btnPct.textContent, '100%');
   assert.equal(stage.hasAttribute('data-zoom'), false);
+
+  // The standalone fallback (no WsCards.wheelZoom) must apply the SAME discrete-vs-continuous
+  // split: a mouse-wheel notch steps one ladder notch, line mode steps one, and the opposite
+  // notch steps back down.
+  const stNotch = new FakeEvent('wheel', { ctrlKey: true, deltaY: -120, deltaMode: 0 });
+  paneEl.dispatchEvent(stNotch);
+  assert.equal(stage.getAttribute('data-zoom'), '125', 'standalone notch from 100% steps to 125%');
+  const stLine = new FakeEvent('wheel', { ctrlKey: true, deltaY: -3, deltaMode: 1 });
+  paneEl.dispatchEvent(stLine);
+  assert.equal(stage.getAttribute('data-zoom'), '150', 'standalone line-mode notch from 125% steps to 150%');
+  const stDown = new FakeEvent('wheel', { ctrlKey: true, deltaY: 120, deltaMode: 0 });
+  paneEl.dispatchEvent(stDown);
+  assert.equal(stage.getAttribute('data-zoom'), '125', 'standalone notch down from 150% steps to 125%');
 });
 
 test('CSS and frame/morph asset contracts stay intact without new :has() rules', () => {
@@ -586,4 +643,10 @@ test('CSS and frame/morph asset contracts stay intact without new :has() rules',
   assert.equal(/summary:has\([^)]*d-zoom-grp/i.test(boardCss), false, 'no :has(.d-zoom-grp) selector in CSS');
   assert.ok(framesSrc.includes('WsCards.syncMockupElement'), 'mountFrame re-syncs mockup zoom');
   assert.ok(boardSrc.includes('WsCards.syncMockupElement'), 'frameKept re-syncs kept mockup zoom');
+});
+
+test('preview.js stays under the 40 KiB asset size guard with LF line endings', () => {
+  const raw = fs.readFileSync(path.join(__dirname, '..', 'assets', 'preview.js'));
+  assert.ok(raw.length < 40960, 'preview.js must stay under 40960 bytes (got ' + raw.length + ')');
+  assert.ok(raw.toString('utf8').indexOf('\r') === -1, 'preview.js must use LF line endings (no CR byte)');
 });

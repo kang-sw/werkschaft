@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -52,7 +53,7 @@ func TestIdeShellPhase3Browser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	trackerViewJSON := `{"store":{"name":"team"},"sync":{"unpushed":[],"state":"ok","remote":true},"clones":[],"viewer":{"member":"ada","stream":"ada.pc","name":"Ada","admin":true,"followers":[],"reach":{},"isMember":true},"priority":{"names":["Low","Normal","High"],"default":1},"attachments":{"max_bytes":1048576},"labels":[],"orgs":[],"members":{"ada":{"id":"ada","name":"Ada","profile":{}}},"admins":["ada"],"rolesProblems":[],"items":{},"itemOrder":[],"assignments":{},"requests":{},"rules":{},"comments":{},"events":[],"notices":[],"my":{"assignments":[],"today":{"work":[],"pending":[],"confirms":[]},"received":{"pending":[],"done":[],"other":[]},"given":[],"created":[],"team":[],"requests":{"incoming":[],"outgoing":[]},"badge":[],"related":{"cc":[],"mentioned":[],"closed":[]},"ccNotices":[]},"stats":{"events":0,"commits":0,"flagged":0,"concurrent":0},"heads":{},"now":"2026-11-28T05:00:00Z"}`
 	f, root, _ := worktreePageFixture(t, func(o *DaemonOptions) {

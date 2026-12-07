@@ -73,10 +73,7 @@ func (p *pageData) expandReplyViews(fragment template.HTML) template.HTML {
 	if len(p.replyViews) == 0 {
 		return fragment
 	}
-	a, err := loadAssets()
-	if err != nil {
-		return fragment
-	}
+	a := p.assets
 	result := string(fragment)
 	for i, v := range p.replyViews {
 		key := fmt.Sprintf("%s:%d", p.replyViewKey, i)

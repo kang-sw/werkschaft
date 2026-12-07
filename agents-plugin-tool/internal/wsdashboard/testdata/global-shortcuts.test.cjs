@@ -216,6 +216,7 @@ test('open Ticket Map capture onKey closes on Ctrl+B and routes Ctrl+G/E/Q/` cle
   const h = makeHarness({ tmapOpen: true });
   let closed = [];
   const tmapCtx = vm.createContext({
+    window: {},
     isOpen: () => h.state.tmapOpen,
     close: (yieldTo) => {
       h.state.tmapOpen = false;

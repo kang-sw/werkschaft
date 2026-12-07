@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"golang.org/x/net/websocket"
 )
@@ -41,7 +42,7 @@ func TestRailFolderDropBrowser(t *testing.T) {
 	} {
 		t.Setenv(name, filepath.Join(home, name))
 	}
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	dir := t.TempDir()
 	workspacesFile := filepath.Join(dir, "dashboard", "workspaces.json")

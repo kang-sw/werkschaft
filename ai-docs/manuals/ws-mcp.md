@@ -1847,19 +1847,89 @@ Durable IDs use `durable.<reply-id>` in `stopped`, `remaining`, and
 `401 unauthorized` for a bad bearer. A still-running MCP client can start
 a fresh daemon through its launcher's normal recovery.
 
-Dev assets: with `WS_MCP_DASHBOARD_DEV_SOURCE=<repo>/agents-plugin-tool` in the
-environment of `ws-mcp dashboard`, the daemon serves the dashboard and
-whiteboard page assets (`internal/wsdashboard/assets`,
-`internal/wswhiteboard/assets`: templates, CSS, JS, sprites) from that working
-tree instead of its embedded copies, re-reading and re-parsing them on every
-request, so an edit shows on a browser reload and only Go changes need a
-rebuild. Off when unset; a root without those directories fails the daemon at
-startup, and a file that resolves outside the root (a symlink) is refused. The
-vendored Mermaid bundle stays embedded. A running daemon keeps its mode, so shut it down first
-(`POST /shutdown` above), then start
-`WS_MCP_DASHBOARD_DEV_SOURCE=$PWD/agents-plugin-tool ws-mcp dashboard`; a
-half-edited template answers 500 (the error is in `dashboard.log`) and the next
-request retries.
+Dev assets: the daemon can serve the dashboard and whiteboard page assets
+(`internal/wsdashboard/assets`, `internal/wswhiteboard/assets`: templates, CSS,
+JS, sprites) from a source tree instead of its embedded copies, re-reading and
+re-parsing them on every request, so an edit shows on a browser reload and only
+Go changes need a rebuild. There is no file watcher. The source is switched at
+runtime, with no daemon restart, through one process-wide snapshot
+(`internal/wsdevassets`: `Current`, `Swap`, `Revert`). Each publish bumps its
+generation, and a request or render loads the snapshot once, so a response
+never mixes two generations. Inactive (the embedded assets) costs one atomic
+load and no file I/O. A file that resolves outside the root (a symlink) is
+refused, and a root without the two asset directories is refused.
+
+Routes. All four answer 404 to anything but a local viewer (loopback peer and
+Host; a LAN-token viewer never reaches them) and sit behind the localhost cookie
+like the rest of the daemon. The two writes also require POST (405 otherwise) and
+a same-origin `Origin` header (403 otherwise; a missing or `null` Origin is
+refused).
+
+| Route | Purpose |
+|---|---|
+| `GET /api/dev/live-source` | Status JSON: `active`, `path`, `generation`, `build` (`dev` or `release`), `swap_allowed`, `swap_refusal`, `last_error` (`{generation, message}` of the last failed live build, else `null`), `ems_url` (`/dev/ems`). |
+| `POST /api/dev/live-source/swap` | Body `{"path": "<abs>"}` (at most 4 KiB, no other fields). Answers 200 with the status JSON. |
+| `GET /dev/ems` | Emergency-recovery page: state, path, generation, build kind, last live build error, and a red revert button. |
+| `POST /dev/ems/revert` | Reverts to the embedded assets and answers 303 to `/dev/ems?reverted=1`. |
+
+Swap checks run in this order: local viewer (404), POST (405), same origin
+(403), the gate (403 with the reason), then the body (400). The gate allows a
+dev build, meaning a version whose SemVer prerelease is exactly `dev` (for
+example `0.55.4-dev`; `dev.1`, `canary.N`, and a plain `0.55.4` are release
+builds). A release build needs the global-only setting
+`dashboard.dev_source_swap_enabled`, read on each call, so toggling it needs no
+restart. A missing config counts as off. Revert and `/dev/ems` are never gated.
+
+`path` must be absolute. It may name a repo or worktree root or an
+`agents-plugin-tool` directory: the daemon uses `<path>/agents-plugin-tool` when
+that holds the asset directories, else `<path>` itself, else answers 400. The
+resolved real path (symlinks followed, case-insensitive on Windows) must lie
+inside a workspace or worktree root the dashboard rail lists, else 403; the root
+`Open` resolves is checked again. Every successful swap publishes a new
+generation, including a swap to the path already active, which therefore works as
+a forced refresh. Each swap and revert logs one line to the daemon log. A revert
+while already inactive publishes nothing.
+
+`daemon.curl` is forbidden from `/api/dev/live-source/swap` for every method,
+because a swapped tree runs as code on the dashboard origin. The status GET and
+the EMS revert (through its usual 1-click confirmation) stay reachable. Swap from
+a browser session or from a shell with the localhost cookie, the same way as the
+profiling request below, except that this route needs an `Origin` equal to the
+daemon's own (the pprof route refuses any `Origin`):
+
+```sh
+curl -s -X POST -H "Cookie: ws_dashboard_localhost=$COOKIE" \
+  -H "Origin: http://127.0.0.1:$PORT" -H "Content-Type: application/json" \
+  -d '{"path":"<worktree or repo root>"}' \
+  "http://127.0.0.1:$PORT/api/dev/live-source/swap"
+```
+
+While a source is active, a local viewer's full shell pages (not `?frame=1`)
+carry a "Live source" chip linking to `/dev/ems`. Open dashboard streams get the
+new assets without a reload: each swap or revert re-sends the stream's `assets`
+event, and the page reloads when the id differs. An edit inside the active tree
+sends no event and shows on the next request or manual reload.
+
+A broken live template, or a generated module the binary requests and the
+embedded copy carries but the live tree lacks, does not fall back to the embedded
+assets. A local viewer's full page answers 500 with a plain error page holding
+the error text and a link to `/dev/ems`; a fragment or JSON route answers the
+error text; a LAN viewer gets a generic "render failed". Fix the file and reload,
+or revert on `/dev/ems`. The error is also in `dashboard.log`. These pages and
+`/dev/ems` are Go literals with no template, CSS, or JS dependency, so they work
+when the dashboard's own assets are broken. Open streams then receive the id
+`dev-error-<generation>`, which reloads the tab into the error page.
+
+`WS_MCP_DASHBOARD_DEV_SOURCE=<repo>/agents-plugin-tool` in the environment of
+`ws-mcp dashboard` still works and becomes generation 1 of the same mechanism;
+a root without the asset directories fails the daemon at startup. It is
+read once at startup, so changing it needs the daemon restart (`POST /shutdown`
+above); the runtime swap and revert need none.
+
+Not live, whatever the source: the vendored Mermaid and KaTeX bundles, the
+Insights standalone report runtime, `wswhiteboard.ImageViewerAssets`, the
+Go-literal HTML surfaces, whiteboards rendered by the MCP server process (it
+never reads the source), and any Go code change, which still needs a rebuild.
 
 An isolated probe daemon needs a disposable `HOME`, scratch `WS_CACHE_HOME`
 (state directory, session keys, mailboxes) and `WS_CONFIG_HOME` (global config,
@@ -1892,8 +1962,8 @@ environment of `ws-mcp dashboard`, the daemon serves `net/http/pprof` under
 `/debug/pprof/` to loopback viewers only; a LAN-mode request carrying the LAN
 token is refused (403), and with the variable unset the routes do not exist
 (404). The daemon the launcher starts inherits the launcher's environment
-(the daemon-start step runs under it), so the simplest route is the same
-restart as dev assets: `POST /shutdown`, then
+(the daemon-start step runs under it), so the simplest route is a
+restart (dev assets need none; they swap at runtime): `POST /shutdown`, then
 `WS_MCP_DASHBOARD_PPROF=1 ws-mcp dashboard --port 29417`.
 The pprof routes sit behind the default localhost cookie gate
 (`localhost_auth.go`), so a bare `curl` or
@@ -2503,7 +2573,7 @@ Current launcher inputs:
 | `WS_MCP_LAUNCHER_DIRECT` | Obsolete; ignored. It never enables executable fallback. |
 | `WS_MCP_PROJECT_ROOT` | Project root default for root-aware tools and CLI commands when no higher-priority root exists. |
 | `WS_RSRC_DEV_CHECKOUT` | Explicit daemon-process-only repository checkout for package inputs (rsrc, workflow skills/templates, and manifests). Uses the package's canonical directory, logs the override, and permits live playbook edits. Never honored from a connection hello. Production embeds always win over `WS_RSRC_ROOT`. |
-| `WS_MCP_DASHBOARD_DEV_SOURCE` | Read by `ws-mcp dashboard`: the `agents-plugin-tool` source root the daemon serves dashboard and whiteboard page assets from instead of the embedded copies (see Dashboard daemon, Dev assets). Unset is off. |
+| `WS_MCP_DASHBOARD_DEV_SOURCE` | Read once by `ws-mcp dashboard` at startup: the `agents-plugin-tool` source root the daemon serves dashboard and whiteboard page assets from instead of the embedded copies; it becomes generation 1 of the live-source mechanism. Unset is off. A running daemon switches or reverts the source at runtime through `POST /api/dev/live-source/swap` and `POST /dev/ems/revert`, with no restart or env var (see Dashboard daemon, Dev assets). |
 | `WS_MCP_DASHBOARD_PPROF` | Read by `ws-mcp dashboard`: `1`/`true`/`yes`/`on` serves `net/http/pprof` under `/debug/pprof/` to loopback viewers only, never to a LAN-token request (see Dashboard daemon, Profiling). Unset is off: the routes do not exist. |
 | `WS_MCP_HOLDER_PYTHON` | Read by `ws-mcp dashboard`: the Python interpreter that runs session holders (see Dashboard daemon, Session holders). The launcher sets it to its own interpreter on the daemon-start step unless it is already set; unset, the daemon uses `python3` on PATH. |
 | `WS_MCP_NO_AGENT` | Product-mode gate for agentless distributions such as wsflow. |

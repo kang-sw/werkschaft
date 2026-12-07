@@ -85,7 +85,7 @@ func (d *Daemon) PublishConvReveal(ev ConvReveal) bool {
 		return false
 	}
 	ev.ReplyID = strings.TrimSpace(ev.ReplyID)
-	if !ValidReplyID(ev.ReplyID) {
+	if !ValidReplyID(ev.ReplyID) || d.isMiniSession(ev.ReplyID) {
 		return false
 	}
 	ev.EntryID = strings.TrimSpace(ev.EntryID)

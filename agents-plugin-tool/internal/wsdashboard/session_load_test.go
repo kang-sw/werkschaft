@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 func TestFreshSessionLoadClient(t *testing.T) {
@@ -75,7 +77,7 @@ func TestFreshSessionScriptAsset(t *testing.T) {
 		!strings.Contains(page, `<script src="/s/`+a.data.ScriptFile+`"></script>`) || strings.Contains(page, string(a.data.Script)) {
 		t.Fatal("fresh frame must reference, not inline, the shared main script")
 	}
-	changed, err := buildDashboardAssets(func(name string) ([]byte, error) {
+	changed, err := buildDashboardAssets(wsdevassets.Embedded(), func(name string) ([]byte, error) {
 		data, err := embeddedDashboardAsset(name)
 		if name == "dashboard-lifecycle.js" {
 			data = append(append([]byte(nil), data...), []byte("\n// cache identity test\n")...)

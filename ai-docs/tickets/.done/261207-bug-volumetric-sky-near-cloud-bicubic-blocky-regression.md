@@ -2,6 +2,7 @@
 title: "볼류메트릭 하늘 떠다니는 구름(near) 바이큐빅 블록화·저해상도 회귀 핫픽스"
 related:
   261207-feat-volumetric-sky-auto-hires-tiling-and-horizon-extinction: prior auto hi-res tiling, bicubic filtering, and horizon extinction change whose near-cloud regression this hotfix resolves
+completed: 2026-12-07
 ---
 
 # Volumetric sky: near floating-cloud bicubic blockiness and low-res regression hotfix
@@ -57,3 +58,44 @@ Commits `4ef3228c40` / `72899e482` (on top of `c6a50bc67`) introduced a visual a
    - Update `agents-plugin-tool/frontend/src/scenery/sky-tier-fade.test.ts`: assert cold warm-up px stays `1,638,400` and burst frame counts (`148` Tier 1 / `74` `rail-compact`).
    - Update `agents-plugin-tool/frontend/src/scenery/sky-shaders-bake.test.ts`: assert `cloudFetchBicubic` on `0` & `1`, bilinear `textureLod` on `3`, updated normal ramp assertions, and a regression test verifying `i == 3` does not call `cloudFetchBicubic`.
    - Rebuild frontend TypeScript bundles (`agents-plugin-tool/internal/wsdashboard/assets/generated/*.mjs`) per `ai-docs/manuals/frontend-typescript.md`, and run `vitest` plus relevant Go asset/scenery checks on `w5090`.
+
+### Result (e9f3fac622) - 2026-12-07
+
+Implemented in `e9f3fac622e40b1affa70c4c6e97b1df7ac42bca` on
+`impl/develop/volumetric-sky-near-cloud-hotfix`. Near current/previous banks use
+bilinear sampling; hero/cirrus retain bicubic. Near is 2048x512 at both full
+tiers and 1024x256 on rail. Captured normals retain relief while edgeWeight
+still suppresses outer-wisp rim halos. Near burst work runs first.
+
+Regression tests pin full VRAM 28.89 MiB, Tier 2 64.89 MiB, compact cap and
+savings, 1,638,400 warm-up pixels, and 148/74 burst frames. Tier-1 near preview
+now requires one upscale blit; its stale test expectation was updated.
+
+Verification on w5090 through async remote parallel-run (no local Go tests):
+
+- `npm test`: 2,451 tests, 2,448 passed, 3 skipped, 0 failed.
+- `npm run build` and `npm run typecheck`: passed.
+- `go test ./internal/wsdashboard -run "TestScenery|TestFrontend|TestAsset"`:
+  only unrelated `TestFrontendDumpClientContracts` (dashboard-shell-host.js
+  41,180-byte size assertion) and `TestFrontendLoafPhase2Contracts`
+  (`railToast is not defined`) failed. Both reproduced after restoring all
+  eight changed source/test files to base `7d89c7063` on the remote checkout.
+- `go test -v ./internal/wsdashboard -run "TestScenery|TestAsset"`: PASS,
+  0.244s; all executed tests passed. `TestSceneryPortalBrowser` skipped because
+  WS_PLAYWRIGHT_MODULE was unset. No visual/browser acceptance claimed.
+- `git diff --check`: passed.
+
+Evidence: async exec jobs `exec_unpledged-relation-residue` (frontend and
+broad Go gate) and `exec_tremor-watch-corrosive` (base confirmation and focused
+Go gate). The initial frontend run exposed the stale blit assertion, corrected
+before the passing frontend gate.
+
+Generated companion-stage-window.mjs and gallery-scenery.mjs were built remotely,
+fetched back, and committed at the owner's explicit request, overriding the
+usual ignored-output policy. Local build was unavailable due to missing esbuild.
+Empty 0-byte plan stub omitted as instructed. Compatibility remains T0.
+
+
+## Resolution (2026-12-07)
+
+Fixed near-cloud bicubic ringing and flat-normal blend regression

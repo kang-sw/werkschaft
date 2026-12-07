@@ -436,8 +436,17 @@
     kept.forEach(function (k) { k.apply(); });
     if (typeof watchDeferred === 'function') watchDeferred(root || document);
     fresh.forEach(function (h) {
+      var pointerLoad = null;
+      h.addEventListener('pointerdown', function (e) {
+        pointerLoad = e.target.closest && e.target.closest('[data-load]');
+      });
+      h.addEventListener('keydown', function () { pointerLoad = null; });
+      h.addEventListener('pointercancel', function () { pointerLoad = null; });
       h.addEventListener('focusin', function (e) {
         var node = e.target, live = h.querySelector('.history-live');
+        var fromPointer = pointerLoad && (pointerLoad === node || pointerLoad.contains(node));
+        pointerLoad = null;
+        if (fromPointer) return;
         if (!live.contains(node)) return;
         var r = node.getBoundingClientRect();
         var hit = document.elementFromPoint && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);

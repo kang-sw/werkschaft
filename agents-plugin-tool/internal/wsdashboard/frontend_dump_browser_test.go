@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // TestFrontendDumpBrowser clicks Diagnostics -> Frontend dump in headless
@@ -28,7 +30,7 @@ func TestFrontendDumpBrowser(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	// The daemon runs in-process: point its disk save at a temp folder so the
 	// acceptance never writes into the real ~/Downloads.
 	downloads := filepath.Join(t.TempDir(), "Downloads")

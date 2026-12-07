@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -83,9 +84,14 @@ var wrefHoverOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func wrefHoverAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(wrefHoverModule)
-		return hashFrontendModule("wref-hover", body, err)
+	name, data, _ := wrefHoverAssetFor(wsdevassets.Current())
+	return name, data
+}
+func wrefHoverAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, wrefHoverModule)
+		return liveFrontendModule("wref-hover", body, err)
 	}
-	return wrefHoverOnce()
+	name, data := wrefHoverOnce()
+	return name, data, nil
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
 	"net/http"
 	"net/url"
@@ -17,6 +16,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wsweather"
 )
 
 // ConfigBackend connects the dashboard to the daemon-owned catalog and
@@ -340,6 +341,7 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if framedRequest(r) {
+		snap := wsdevassets.Current()
 		lang, _ := requestLang(r)
 		_, isBrowserCred := d.credentials.(browserCredentialStore)
 		hasAccount := isBrowserCred || d.accountSlots != nil || d.piRuntime != nil
@@ -347,8 +349,11 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if localViewer(r) && d.holders != nil {
 			xtermFile, _ = XtermAsset()
 		}
-		html, err := renderSettingsPage(lang, requestTheme(r), hasAccount, xtermFile)
+		html, err := renderSettingsPageFor(snap, lang, requestTheme(r), hasAccount, xtermFile)
 		if err != nil {
+			if writeLiveAssetError(w, r, snap, err, true) {
+				return
+			}
 			writeConfigError(w, configUnavailable)
 			return
 		}

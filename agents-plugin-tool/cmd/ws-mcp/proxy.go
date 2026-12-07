@@ -46,6 +46,7 @@ const hostedCallLinger = 2 * time.Minute
 
 // proxyHost is the daemon's ProxyHandler.
 type proxyHost struct {
+	mini        *wsagent.MiniManager
 	doStates    *wsdostate.DoStateStores
 	dir         string
 	port        int
@@ -304,6 +305,9 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		opts.FileWrites = hello.FileWrites
 		opts.RecordExecLaunch = hello.RecordExecLaunch
 		server := mcp.NewServerWithOptions(opts)
+		if h.mini != nil {
+			server.SetMiniOwnerLookup(h.mini.MiniOwnerOf)
+		}
 		h.applyLANChange(server)
 		return &proxyMCPSession{server: server}, nil
 	case wsdashboard.ProxyModeCLI:

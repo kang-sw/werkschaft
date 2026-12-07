@@ -176,6 +176,10 @@ func transferExcludedKey(key string) bool {
 		return true
 	case "dashboard.lan_enabled":
 		return true
+	case "dashboard.dev_source_swap_enabled":
+		// The opt-in lets this machine's daemon serve a source tree as code on
+		// the dashboard origin; it never travels with a transfer.
+		return true
 	case "dashboard.lang_seeded":
 		return true
 	case "dashboard.onboarding_completed":

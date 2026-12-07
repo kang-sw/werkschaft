@@ -40,7 +40,7 @@ func startDetachedWithPipes(exe string, args []string, dir string, stdin, stdout
 			cmd.Stdout = stdout
 		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, HideWindow: true}
-		return cmd, cmd.Start()
+		return cmd, startWithStderr(cmd, dir)
 	}
 	warn := func(message string) { fmt.Fprintln(os.Stderr, message) }
 	jobLifetime := os.Getenv("WS_MCP_DAEMON_JOB_LIFETIME") == "1"

@@ -14,7 +14,7 @@ const [mid, tail] = rest.split('` + string(encoded) + `');
 const asset = readAssetSource('wswhiteboard', 'stream.js').replace('var kit = viewKit(window);', 'var kit = window.historyKit;')
   .replace('window.wbHistory = {', `window.rangeTest = {progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, resume:resume, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
   window.wbHistory = {`);
-const harness = head + prelude + mid.replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
+const harness = head + prelude + ('window.setTimeout=function(fn){return setImmediate(fn);};window.clearTimeout=clearImmediate;\n' + mid).replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
 var ranges=[];
 window.wbHistoryRange=function(query){return new Promise((resolve,reject)=>ranges.push({query:query,resolve:resolve,reject:reject}));};
 var keep=window.historyKit.keep;window.historyKit.keep=function(){var k=keep.apply(this,arguments);k.visible=function(){return false;};return k;};
@@ -176,15 +176,16 @@ test('explicit and queued applies bypass a paused page, including an already par
   done();`);
 });
 
-test('refused pages warn once, mark explicit gaps, and use the shared hydrate fallback', () => {
+test('refused pages warn once and failed hydration leaves explicit gaps retryable', () => {
   runCase('refusal', `(async function(){
   var pair='<div class="timeline-row" data-row="e2"><article class="wb-entry agent" data-entry="e2" id="e2"></article><article class="wb-entry agent" data-entry="e3" id="e3"></article></div>';
   var [h,g]=setup(0,10,9,row(3)+row(10));await drain();api.load(h,g,'up');ranges[0].resolve(answer(pair,2,3,7));await drain();
   check('one named warning',warnings.length,1);check('warning details',warnings[0].includes('a after=0 before=10 non-fold multi-entry overlap'),true);
   check('immediate fallback',requests.map(r=>r.query),['name=a']);requests[0].resolve([]);await drain();
-  check('next range click marked',api.load(h,g,'up'),false);
-  click(g.querySelector('[data-load="up"]'));await drain();check('next click hydrate',requests.length,2);requests[1].resolve([]);await drain();
-  check('fallback no range retry',ranges.length,1);
+  check('next range click retries',api.load(h,g,'up'),true);
+  ranges[1].resolve(answer(pair,2,3,7));await drain();
+  check('retry hydrates again',requests.length,2);requests[1].resolve([]);await drain();
+  check('retry releases loading',[api.busy(g),g.hasAttribute('data-loading')],[false,false]);
   // Automatic refusal logs only; it neither marks nor asks a whole topic.
   [h,g]=setup(0,10,9,row(3)+row(10));await drain();ranges=[];requests=[];warnings=[];
   api.page(h,g,true,50);ranges[0].resolve(answer(pair,2,3,7));await drain();
@@ -211,7 +212,8 @@ test('one click reaches rows past hidden raw pages; automatic empty pages stay b
 
 test('a visible forced action keeps its frame and still runs if visibility pauses before that frame', () => {
   runCase('force-frame', `(async function(){
-  var [h,g]=setup(0,100,99);await drain();var queued=[],ran=[];
+  var [h,g]=setup(0,100,99);await drain();var queued=[],ran=[],timers=[];
+  window.setTimeout=function(fn){timers.push(fn);return timers.length;};
   window.requestAnimationFrame=function(fn){queued.push(fn);return 901;};
   var forced=api.resume(h,function(){ran.push('forced');},true);
   api.resume(h,function(){ran.push('automatic');});

@@ -366,6 +366,8 @@ type Options struct {
 	beforeExpiryCascade func(id string)
 	// beforeExpiryNodeClose pauses expiry right before closing node id (tests).
 	beforeExpiryNodeClose func(id string)
+	// beforeOwnerCloseCascade pauses CloseConversation after mini teardown (tests).
+	beforeOwnerCloseCascade func(id string)
 	// admitCompletionAdmitting pauses AdmitCompletion between open and wmu (tests).
 	admitCompletionAdmitting func(id string)
 	// pageInputAdmitting pauses PageInput between conv lookup and wmu (tests).
@@ -440,6 +442,7 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	mini                     *MiniManager // bound once after startup, before serving requests
 	computerUse              wscomputeruse.Manager
 	computerUsePrepared      bool               // under mu; automatic install attempts once per daemon
 	computerUsePrepareCancel context.CancelFunc // under mu

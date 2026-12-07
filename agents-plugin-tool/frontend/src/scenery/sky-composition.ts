@@ -120,17 +120,44 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
   const side = rng() < 0.5 ? -1 : 1;
   const specs: HeroSpec[] = [];
 
-  if (resolvedArch === 'mega_anvil') {
+  if (resolvedArch === 'close_overhang') {
+    specs.push({
+      t: makeAnvilMonolithLobes(rng), az: rngRange(rng, -22, 22),
+      dist: rngRange(rng, 9500, 14500), sx: 0.9, sy: 0.9,
+      amp: rngRange(rng, 780, 960), veil: true,
+      anvil: { y: rngRange(rng, 7.6, 8.3), r: rngRange(rng, 4.8, 6.2), half: 0.9 },
+    });
+    for (let i = 0; i < 2; i++) {
+      specs.push({
+        t: i === 0 ? makeTowerLobes(rng) : makeBroadBankLobes(rng),
+        az: (i === 0 ? side : -side) * rngRange(rng, 42, 78),
+        dist: rngRange(rng, 18000, 36000), sx: rngRange(rng, 0.9, 1.3),
+        sy: rngRange(rng, 0.8, 1.1), amp: 520,
+      });
+    }
+  } else if (resolvedArch === 'mid_sky_towers') {
+    for (let i = 0; i < 5; i++) {
+      // Detached compact towers: lift the entire lobe set above the condensation base.
+      const lift = rngRange(rng, 2.2, 2.8);
+      const t: Lobe[] = makeCumulusLobes(rng).map(([x, y, z, r]) =>
+        [x * 0.65, lift + y * 0.65, z * 0.65, r * 0.65]);
+      specs.push({
+        t, az: -64 + i * 32 + rngRange(rng, -8, 8),
+        dist: i === 2 ? rngRange(rng, 7500, 8500) : rngRange(rng, 9500, 16000),
+        sx: 1, sy: 1, amp: rngRange(rng, 360, 500),
+      });
+    }
+  } else if (resolvedArch === 'mega_anvil') {
     // Colossal sculptural cumulonimbus monolith placed across the central valley arc + volumetric anvil.
     const mainAz = rngRange(rng, -24, 24);
-    const mainDist = rngRange(rng, 18500, 25500);
+    const mainDist = rngRange(rng, 11500, 25500);
     const anvilY = rngRange(rng, 8.0, 9.4);
     specs.push({
       t: makeAnvilMonolithLobes(rng),
       az: mainAz,
       dist: mainDist,
       sx: rngRange(rng, 1.18, 1.46),
-      sy: rngRange(rng, 1.02, 1.22),
+      sy: rngRange(rng, 1.02, 1.35),
       amp: rngRange(rng, 880, 1080),
       veil: true,
       anvil: cov >= 0.28
@@ -170,12 +197,12 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
     for (let i = 0; i < count; i++) {
       const f = count > 1 ? i / (count - 1) : 0.5;
       const az = lerp(azStart, azEnd, f) + rngRange(rng, -5.5, 5.5);
-      const dist = lerp(13500, 44000, Math.pow(f, 0.92)) + rngRange(rng, -1500, 1500);
+      const dist = lerp(9000, 44000, Math.pow(f, 0.92)) + rngRange(rng, -1500, 1500);
       const isLead = i === 1 || i === 2;
       specs.push({
         t: isLead ? makeTowerLobes(rng) : makeCumulusLobes(rng),
         az,
-        dist: clamp(dist, 12500, 48000),
+        dist: clamp(dist, 7500, 48000),
         sx: rngRange(rng, 1.08, 1.48) * lerp(1.18, 0.94, f),
         sy: rngRange(rng, 0.88, 1.15) * lerp(1.06, 0.86, f),
         amp: isLead ? rngRange(rng, 560, 740) : rngRange(rng, 400, 540),
@@ -197,7 +224,7 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
     for (let i = 0; i < slots.length; i++) {
       const az = slots[i]! + rngRange(rng, -8, 8);
       const isTall = i === tallSlot || (i === (tallSlot + 2) % slots.length && rng() < 0.6);
-      const dist = isTall ? rngRange(rng, 17000, 26000) : rngRange(rng, 15000, 33000);
+      const dist = isTall ? rngRange(rng, 10000, 26000) : rngRange(rng, 15000, 33000);
       specs.push({
         t: isTall ? makeTowerLobes(rng) : makeBroadBankLobes(rng),
         az,
@@ -229,9 +256,9 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
     specs.push({
       t: makeAnvilMonolithLobes(rng),
       az: mainAz,
-      dist: rngRange(rng, 16500, 23500),
+      dist: rngRange(rng, 10500, 23500),
       sx: rngRange(rng, 1.12, 1.42),
-      sy: rngRange(rng, 1.02, 1.20),
+      sy: rngRange(rng, 1.02, 1.32),
       amp: rngRange(rng, 840, 1040),
       veil: true,
       anvil: (cov >= 0.30 && rng() < 0.60)
@@ -281,12 +308,12 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
     // alpine_lenticular: sleek wind-sculpted high-altitude alpine wave/lens saucers hovering over the snow peaks!
     const slots = [rngRange(rng, -48, -28), rngRange(rng, -12, 14), rngRange(rng, 26, 52), rngRange(rng, -80, -58)];
     for (let i = 0; i < slots.length; i++) {
-      const altKm = rngRange(rng, 3.6, 5.4);
+      const altKm = rngRange(rng, 3.6, 6.2);
       const rKm = rngRange(rng, 4.6, 7.6);
       specs.push({
         t: makeLenticularLobes(rng, altKm),
         az: slots[i]!,
-        dist: rngRange(rng, 19000, 34000),
+        dist: rngRange(rng, 10000, 34000),
         sx: 1.0,
         sy: 1.0,
         amp: rngRange(rng, 240, 340),
@@ -367,6 +394,31 @@ export function buildSeededComposition(seed: number, resolvedArch: ConcreteSkyAr
       anvil = [ay, ar, ah, 1];
       bound = Math.max(bound, ar);
       top = Math.max(top, ay + ah);
+    }
+    // Keep the full padded bound outside the 240-degree periodic self-overlap zone.
+    // Shrink horizontal geometry instead of moving close heroes back to the horizon.
+    // The extra margin survives Float32 packing of centers and bounds.
+    const maxBound = h.dist / 1.251;
+    if (bound + push > maxBound) {
+      const scale = Math.max(0, (maxBound - push) / bound);
+      for (let i = first; i < lobeCount; i++) {
+        lobes[i * 4]! *= scale;
+        lobes[i * 4 + 2]! *= scale;
+        lobes[i * 4 + 3]! *= scale;
+      }
+      anvil[1] *= scale;
+      bound *= scale;
+    }
+    if (resolvedArch === 'mid_sky_towers') {
+      // Detached clouds retain an absolute floor even when the condensation base is low.
+      // Measure after coverage gains and wrap clamping, which both change lobe radii.
+      let bottom = Infinity;
+      for (let i = first; i < lobeCount; i++) {
+        bottom = Math.min(bottom, lobes[i * 4 + 1]! - lobes[i * 4 + 3]!);
+      }
+      const lift = Math.max(0, 2800 - bottom);
+      for (let i = first; i < lobeCount; i++) lobes[i * 4 + 1]! += lift;
+      top += lift;
     }
     const cx = fwd[0] * h.dist, cz = fwd[1] * h.dist;
     heroA.set([cx, cz, top + push, bound + push], heroCount * 4);

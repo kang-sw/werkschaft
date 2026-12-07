@@ -5,7 +5,7 @@
   // acknowledgement on a card attaches (or replaces) that item's chip; the
   // chips live here, so a chip outlives its card leaving the board.
   var ctext = $("ctext"), cchips = $("cchips");
-  if (ctext && window.WsCapsules) window.WsCapsules.attach(ctext);
+  if (ctext && window.WsCapsules && !(typeof hideComposer !== "undefined" && hideComposer)) window.WsCapsules.attach(ctext);
   var chips = {}, chipOrder = [];
   // bmentions are the board mentions the composer holds, in the order added
   // (board mentions, below).

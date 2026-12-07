@@ -5,6 +5,27 @@ inside the active local companion pack. This guide describes
 `ws-companion-clip/v2` (v2.1 grammar). Keep numeric edits inside the existing
 instruction AST so live anchors continue retargeting across avatars.
 
+## Sparse inheritance and Studio workflow
+
+VRM packs (`ws-companion-vrm/v1`) inherit base `clips-v2` animations and the
+base state machine without storing local copies on disk. Inherited assets play,
+preview via `studio.preview`, and resolve as `blend` dependencies without
+local files.
+
+1. **Inspect:** call `studio.inspect` for `local_clips_v2`,
+   `inherited_clips_v2`, and `state_machine_source` (`local`, `inherited`, or
+   `none`).
+2. **Materialize only what you edit:** call `studio.materialize` (`clip_key` for
+   an inherited clip, or `state_machine: true` for the inherited
+   `state-machine.js`) before reading or editing its local file. Use
+   `studio.unpack` only to seed new or custom clips from `std:` templates, and
+   `reference.js` only when no effective state-machine script exists
+   (`state_machine_source: "none"`).
+3. **Edit locally:** read with `fs.read` and update `clips-v2/<key>.clip2.json`
+   or `state-machine.js` with `fs.edit` / `fs.write`.
+4. **Preview and verify:** drive playback with `studio.preview` and capture
+   frames with `studio.capture`.
+
 ## Envelope and timing
 
 Required fields: `schema: "ws-companion-clip/v2"`, `key`, `steps`.

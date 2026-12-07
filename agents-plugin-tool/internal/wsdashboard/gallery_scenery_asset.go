@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
 
 const gallerySceneryModule = "gallery-scenery.mjs"
 
@@ -10,11 +14,16 @@ var gallerySceneryOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func gallerySceneryAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		body, err := generatedAsset(gallerySceneryModule)
-		return hashFrontendModule("gallery-scenery", body, err)
+	name, data, _ := gallerySceneryAssetFor(wsdevassets.Current())
+	return name, data
+}
+func gallerySceneryAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, gallerySceneryModule)
+		return liveFrontendModule("gallery-scenery", body, err)
 	}
-	return gallerySceneryOnce()
+	name, data := gallerySceneryOnce()
+	return name, data, nil
 }
 
 func gallerySceneryAssetName() string  { name, _ := gallerySceneryAsset(); return name }

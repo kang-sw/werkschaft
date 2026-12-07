@@ -2,7 +2,6 @@ package wsdashboard
 
 import (
 	"bytes"
-	"errors"
 	"io/fs"
 	"net/http"
 	"os"
@@ -30,9 +29,9 @@ func rigStudioAuthorDevRoot(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous := devAssets.Load()
-	SetDevAssets(root)
-	t.Cleanup(func() { SetDevAssets(previous) })
+	previous := wsdevassets.Current().Root
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Swap(previous) })
 	return src
 }
 
@@ -45,9 +44,8 @@ func writeRigStudioAuthorModule(t *testing.T, src, body string) {
 
 func TestCompanionRigStudioAuthorAssetDevRoot(t *testing.T) {
 	src := rigStudioAuthorDevRoot(t)
-	if _, err := generatedAssetFrom(devAssets.Load(), companionRigStudioAuthorModule); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing dev module: %v", err)
-	}
+	_, missingErr := generatedAssetFrom(wsdevassets.Current().Root, companionRigStudioAuthorModule)
+	assertMissingGeneratedModule(t, companionRigStudioAuthorModule, missingErr)
 	if name, data := companionRigStudioAuthorAsset(); name != "" || data != nil {
 		t.Fatalf("missing dev module fell back to embed: %q, %d bytes", name, len(data))
 	}
@@ -57,7 +55,7 @@ func TestCompanionRigStudioAuthorAssetDevRoot(t *testing.T) {
 	var previous string
 	for _, body := range []string{"export const version = 1;\n", "export const version = 2;\n"} {
 		writeRigStudioAuthorModule(t, src, body)
-		raw, err := generatedAssetFrom(devAssets.Load(), companionRigStudioAuthorModule)
+		raw, err := generatedAssetFrom(wsdevassets.Current().Root, companionRigStudioAuthorModule)
 		if err != nil || !bytes.Equal(raw, []byte(body)) {
 			t.Fatalf("dev module = %q, %v", raw, err)
 		}

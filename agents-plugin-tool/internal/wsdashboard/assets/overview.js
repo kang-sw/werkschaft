@@ -630,7 +630,7 @@
     var inArea = (col && col.contains(t)) || (overlay && overlay.panel && overlay.panel.contains(t));
     if (!inArea || root.hasAttribute("data-board-max")) return false;
     if (t.closest("a[href], .xterm, .tm-host, .tpop, [popover]:popover-open, dialog[open], [data-max], .board-toolbar")) return false;
-    return !doc.querySelector("#tkqpop[open], dialog[open], .tpop:not([hidden]), [popover]:popover-open, .bcard[data-max], section.topic[data-max], details.entry-panel[data-max]");
+    return !doc.querySelector("#cq-back:not([hidden]), dialog[open], .tpop:not([hidden]), [popover]:popover-open, .bcard[data-max], section.topic[data-max], details.entry-panel[data-max]");
   }
   function scroller(n) {
     for (var p = n.parentElement; p && p !== doc.body && p !== root; p = p.parentElement) {
@@ -664,13 +664,13 @@
     if (t.closest(".d-ov-gutter")) return "outside";
     if (t.closest(".board-toolbar")) return "toolbar";
     if (t.closest(".tpop:not([hidden]), [popover]:popover-open")) return "popover";
-    if (t.closest("#tkqpop, #tkqs, #shandle, dialog[open], .tk-iwin-back:not([hidden]), .d-tm-back")) return "palette";
+    if (t.closest("#cq-back, #cq-modal, #tkqs, dialog[open], .tk-iwin-back:not([hidden]), .d-tm-back")) return "palette";
     if (overlay && overlay.list && overlay.list.contains(t) && t.closest(".d-ov-card")) return "item";
     if (overlay && overlay.panel && overlay.panel.contains(t)) return "panel";
     return "outside";
   }
   function layer() {
-    if (doc.querySelector("#tkqpop[open], dialog[open]")) return "palette";
+    if (doc.querySelector("#cq-back:not([hidden]), dialog[open]")) return "palette";
     if (doc.querySelector(".tpop:not([hidden])")) return "popover";
     return "overview";
   }

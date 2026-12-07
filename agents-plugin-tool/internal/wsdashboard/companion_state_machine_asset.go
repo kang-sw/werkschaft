@@ -3,6 +3,8 @@ package wsdashboard
 import (
 	"net/http"
 	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // companionStateMachineModule mirrors HOST_MODULE in the frontend spine: the
@@ -19,10 +21,16 @@ var companionStateMachineOnce = sync.OnceValues(func() (string, []byte) {
 })
 
 func companionStateMachineAsset() (string, []byte) {
-	if devAssets.Load() != nil {
-		return hashCompanionStateMachine(generatedAsset(companionStateMachineModule))
+	name, data, _ := companionStateMachineAssetFor(wsdevassets.Current())
+	return name, data
+}
+func companionStateMachineAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) {
+	if snap.Root != nil {
+		body, err := generatedAssetFor(snap, companionStateMachineModule)
+		return liveFrontendModule("companion-state-machine", body, err)
 	}
-	return companionStateMachineOnce()
+	name, data := companionStateMachineOnce()
+	return name, data, nil
 }
 
 // serveCompanionStateMachineModule serves the content-hashed host module

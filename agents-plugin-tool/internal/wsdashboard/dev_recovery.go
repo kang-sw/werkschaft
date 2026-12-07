@@ -1,0 +1,186 @@
+package wsdashboard
+
+import (
+	"fmt"
+	"html"
+	"net/http"
+	"regexp"
+	"sync"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
+)
+
+type liveBuildError struct {
+	Generation uint64 `json:"generation"`
+	Message    string `json:"message"`
+}
+
+type generationAssetRecord struct {
+	gen uint64
+	id  string
+}
+
+// Only generation wakes share a build. Connects and pages must reread live
+// files, since edits within a generation deliberately need no watcher.
+var liveBuilds struct {
+	buildMu   sync.Mutex
+	mu        sync.Mutex
+	record    *generationAssetRecord
+	lastError *liveBuildError
+}
+
+func recordLiveBuildError(snap *wsdevassets.Snapshot, err error) {
+	if snap.Root == nil || err == nil {
+		return
+	}
+	liveBuilds.mu.Lock()
+	defer liveBuilds.mu.Unlock()
+	if liveBuilds.lastError == nil || snap.Gen >= liveBuilds.lastError.Generation {
+		liveBuilds.lastError = &liveBuildError{snap.Gen, err.Error()}
+	}
+}
+
+func lastLiveBuildError() *liveBuildError {
+	liveBuilds.mu.Lock()
+	defer liveBuilds.mu.Unlock()
+	if liveBuilds.lastError == nil {
+		return nil
+	}
+	err := *liveBuilds.lastError
+	return &err
+}
+
+func generationAssets() (*wsdevassets.Snapshot, generationAssetRecord) {
+	liveBuilds.buildMu.Lock()
+	defer liveBuilds.buildMu.Unlock()
+	// Capture after entering the build flight. A delayed stream can then
+	// coalesce intervening swaps without rebuilding an obsolete generation or
+	// pairing a newer record's id with an older snapshot's wake channel.
+	snap := wsdevassets.Current()
+	if liveBuilds.record != nil && liveBuilds.record.gen == snap.Gen {
+		return snap, *liveBuilds.record
+	}
+	record := generationAssetRecord{gen: snap.Gen}
+	if assets, err := loadDashboardAssetsFor(snap); err == nil {
+		record.id = assets.data.ID
+	} else {
+		recordLiveBuildError(snap, err)
+		record.id = fmt.Sprintf("dev-error-%d", snap.Gen)
+	}
+	liveBuilds.record = &record
+	return snap, record
+}
+
+// SemVer build metadata does not change the prerelease identity. A dotted
+// prerelease such as dev.1 is intentionally a release for the swap gate.
+var devVersion = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+
+func devBuildKind(version string) string {
+	if devVersion.MatchString(version) {
+		return "dev"
+	}
+	return "release"
+}
+
+// Only explicit status and swap requests read the opt-in; page renders do not.
+func (d *Daemon) devSwapGate() (allowed bool, refusal string) {
+	return swapAllowed(d.endpoint.Version, d.config)
+}
+
+// writeDevLiteralPage is independent of every asset loader and template.
+func writeDevLiteralPage(w http.ResponseWriter, status int, title, body, referrer string) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", referrer)
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>%s</title><style>body{margin:3rem auto;padding:0 1.5rem;max-width:56rem;background:#141518;color:#e7e7e4;font:16px/1.6 system-ui}main{background:#1e2024;padding:2rem;border-radius:12px}a{color:#7aa2ff}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#2b2d32;padding:1rem;border-radius:8px}button{background:#c0262d;color:#fff;border:0;border-radius:8px;padding:1rem 1.5rem;font:700 1rem system-ui;cursor:pointer}dt{color:#a2a6ad}dd{margin:0 0 1rem;overflow-wrap:anywhere}</style></head><body><main><h1>%s</h1>%s</main></body></html>`, html.EscapeString(title), html.EscapeString(title), body)
+}
+
+// writeLiveAssetError reports only live failures; callers retain their exact
+// embedded response behavior when it returns false.
+func writeLiveAssetError(w http.ResponseWriter, r *http.Request, snap *wsdevassets.Snapshot, err error, fullPage bool) bool {
+	if snap.Root == nil || err == nil {
+		return false
+	}
+	recordLiveBuildError(snap, err)
+	if !localViewer(r) {
+		http.Error(w, "render failed", http.StatusInternalServerError)
+	} else if !fullPage {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	} else {
+		writeDevLiteralPage(w, http.StatusInternalServerError, "Live assets render failed", "<pre>"+html.EscapeString(err.Error())+`</pre><p><a href="/dev/ems">Open emergency recovery</a></p>`, "no-referrer")
+	}
+	return true
+}
+
+func (d *Daemon) handleDevEMS(w http.ResponseWriter, r *http.Request) {
+	if !localViewer(r) {
+		http.NotFound(w, r)
+		return
+	}
+	if !readMethod(w, r) {
+		return
+	}
+	snap := wsdevassets.Current()
+	state, path := "inactive", ""
+	if snap.Root != nil {
+		state, path = "active", snap.Root.Dir()
+	}
+	body := ""
+	if r.URL.Query().Get("reverted") == "1" {
+		body = "<p>Reverted to embedded assets.</p>"
+	}
+	body += fmt.Sprintf("<dl><dt>Live source</dt><dd>%s</dd><dt>Path</dt><dd>%s</dd><dt>Generation</dt><dd>%d</dd><dt>Build</dt><dd>%s</dd></dl>", state, html.EscapeString(path), snap.Gen, devBuildKind(d.endpoint.Version))
+	if err := lastLiveBuildError(); err != nil {
+		body += fmt.Sprintf("<h2>Last live build error (generation %d)</h2><pre>%s</pre>", err.Generation, html.EscapeString(err.Message))
+	}
+	body += `<form method="POST" action="/dev/ems/revert"><button type="submit">Revert to embedded assets</button></form>`
+	writeDevLiteralPage(w, http.StatusOK, "Emergency recovery", body, "same-origin")
+}
+
+func (d *Daemon) handleDevRevert(w http.ResponseWriter, r *http.Request) {
+	if !localViewer(r) {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !sameOrigin(r) {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
+	snap := wsdevassets.Revert()
+	fmt.Fprintf(d.log, "dashboard: reverted live assets to embedded generation=%d\n", snap.Gen)
+	http.Redirect(w, r, "/dev/ems?reverted=1", http.StatusSeeOther)
+}
+
+func (d *Daemon) handleDevLiveSource(w http.ResponseWriter, r *http.Request) {
+	if !localViewer(r) {
+		http.NotFound(w, r)
+		return
+	}
+	if !readMethod(w, r) {
+		return
+	}
+	allowed, refusal := d.devSwapGate()
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, d.devLiveSourceStatus(wsdevassets.Current(), allowed, refusal))
+}
+
+func (d *Daemon) devLiveSourceStatus(snap *wsdevassets.Snapshot, allowed bool, refusal string) map[string]any {
+	path := ""
+	if snap.Root != nil {
+		path = snap.Root.Dir()
+	}
+	return map[string]any{
+		"active": snap.Root != nil, "path": path, "generation": snap.Gen,
+		"build": devBuildKind(d.endpoint.Version), "swap_allowed": allowed,
+		"swap_refusal": refusal, "last_error": lastLiveBuildError(), "ems_url": "/dev/ems",
+	}
+}

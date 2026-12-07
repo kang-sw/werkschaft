@@ -70,13 +70,14 @@ func companionClipFail(w http.ResponseWriter, err error) {
 // (nil leaves it), one clip file to write, and clip files to unlink after
 // pack.json commits.
 type companionClipChange struct {
-	manifest []byte
-	write    string
-	data     []byte
-	remove   []string
-	v2       *companionClipV2Mutation
-	v1Key    string
-	warnings []string
+	manifest  []byte
+	write     string
+	data      []byte
+	remove    []string
+	v2        *companionClipV2Mutation
+	v1Key     string
+	warnings  []string
+	noReplace bool
 }
 
 type companionClipResult struct {
@@ -675,6 +676,10 @@ func planCompanionCalibration(body []byte) func(*companionPack) (*companionClipC
 // File operations are traced through fsop. A legacy save probes the v2
 // namespace once to catch a key written to disk after the last scan.
 func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, plan func(*companionPack) (*companionClipChange, error)) (companionClipResult, error) {
+	return s.editPackWithOptions(opts, id, rev, true, plan)
+}
+
+func (s *CompanionPackStore) editPackWithOptions(opts wsconfig.Options, id, rev string, requireRev bool, plan func(*companionPack) (*companionClipChange, error)) (companionClipResult, error) {
 	var result companionClipResult
 	if !companionPackID.MatchString(id) || id == "auto" {
 		return result, companionClipRefuse(http.StatusNotFound, "pack not found")
@@ -700,7 +705,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	case pack.info.Origin != nil && pack.info.Origin.Kind != "local":
 		return result, companionClipRefuse(http.StatusConflict, companionRemoteAuthorMsg)
 	}
-	if rev != pack.info.Rev {
+	if requireRev && rev != pack.info.Rev {
 		return result, &companionClipError{status: http.StatusPreconditionFailed, message: "the pack changed since it was loaded; reload it and retry", rev: pack.info.Rev}
 	}
 	change, err := plan(pack)
@@ -873,13 +878,22 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 		if hadV2 {
 			clipMode = previousV2.mode
 		}
-		if err := s.writeFileAt(clipsDir, base(change.write), change.data, clipMode, hadV2); err != nil {
-			return result, companionClipRefuse(http.StatusInternalServerError, "cannot write the clip file")
+		err = s.writeCompanionFileAt(clipsDir, base(change.write), change.data, clipMode, hadV2, change.noReplace)
+		if err != nil {
+			if change.noReplace && errors.Is(err, fs.ErrExist) {
+				return result, companionClipRefuse(http.StatusConflict, "%s already exists on disk; refusing to clobber concurrent file", base(change.write))
+			}
+			return result, companionClipRefuse(http.StatusInternalServerError, "cannot write the clip file: %v", err)
 		}
 	}
 	if change.manifest != nil {
 		if err := s.writeFileAt(dir, companionManifestName, change.manifest, perm, false); err != nil {
 			msg := "cannot write pack.json; the change was rolled back"
+			if change.noReplace {
+				// A native writer can replace or edit the published destination
+				// at any time. Retain it; pathname cleanup cannot be conditional.
+				return result, companionClipRefuse(http.StatusInternalServerError, "cannot write pack.json; %s retained on disk to preserve concurrent native writes", change.write)
+			}
 			if change.v2 != nil {
 				var restoreErr error
 				switch {
@@ -889,7 +903,11 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 					restoreErr = s.removeAt(clipsDir, base(change.write))
 				}
 				if restoreErr != nil {
-					msg = "cannot write pack.json or restore the previous v2 clip; reload the pack"
+					if errors.Is(restoreErr, fs.ErrExist) {
+						msg = fmt.Sprintf("cannot write pack.json; concurrent edits to %s were preserved", base(change.write))
+					} else {
+						msg = "cannot write pack.json or restore the previous v2 clip; reload the pack"
+					}
 				}
 			} else if change.write != "" {
 				// Put the previous clip back (its bytes are in memory), or
@@ -945,6 +963,10 @@ func (s *CompanionPackStore) openNamedClipsDir(dir *os.File, name string, create
 // writeFileAt replaces name in dir with data: exclusive temp create, write,
 // fsync, rename relative to the pinned directory, close.
 func (s *CompanionPackStore) writeFileAt(dir *os.File, name string, data []byte, perm os.FileMode, exactMode bool) error {
+	return s.writeCompanionFileAt(dir, name, data, perm, exactMode, false)
+}
+
+func (s *CompanionPackStore) writeCompanionFileAt(dir *os.File, name string, data []byte, perm os.FileMode, exactMode, noReplace bool) error {
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return err
@@ -956,9 +978,12 @@ func (s *CompanionPackStore) writeFileAt(dir *os.File, name string, data []byte,
 		return err
 	}
 	published := false
+	tmpClosed := false
 	defer func() {
 		if !published {
-			_ = tmp.Close()
+			if !tmpClosed {
+				_ = tmp.Close()
+			}
 			_ = removeCompanionAt(dir, tmpName)
 		}
 	}()
@@ -982,12 +1007,34 @@ func (s *CompanionPackStore) writeFileAt(dir *os.File, name string, data []byte,
 			return err
 		}
 	}
+	if noReplace {
+		tmpClosed, err = publishCompanionNoReplaceAt(dir, tmp, tmpName, name, func() error {
+			if s.fault != nil {
+				return s.fault("linked", name)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		published = true
+		s.fsop("close")
+		if !tmpClosed {
+			if err := tmp.Close(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if err := renameCompanionAt(dir, tmp, tmpName, name); err != nil {
 		return err
 	}
 	published = true
 	s.fsop("close")
-	return tmp.Close()
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s *CompanionPackStore) removeAt(dir *os.File, name string) error {
