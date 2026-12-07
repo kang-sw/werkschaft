@@ -48,7 +48,7 @@
       // topic arrives; this call returns null, as for an unknown target.
       var list = targets.get(id) || [], scope = root || document;
       if (!fetched && (lazyIn(scope) || deferredPending(scope).length) && !list.some(function (t) { return t.root === scope; })) {
-        var t = { root: scope };
+        var t = { root: scope, epoch: historyEpoch, failures: fetchFailures };
         var epoch = historyEpoch;
         t.promise = hydrateTarget(scope, id).then(function () {
           if (epoch !== historyEpoch) return null;
@@ -219,7 +219,7 @@
       // window admitted again (the new card's own fill) included.
       var loaded = new Set(saved.loaded || []);
       if (loaded.size) h.querySelectorAll('.history-live > .timeline-row').forEach(function (n) {
-        if (loaded.has(n.getAttribute('data-row'))) loadedRows.add(n);
+        if (!n.hasAttribute('data-wb-held') && loaded.has(n.getAttribute('data-row'))) loadedRows.add(n);
       });
       (saved.pending || []).forEach(function (p) {
         if (!valid(p.row)) return;
@@ -228,7 +228,7 @@
         var gap = gaps(h).find(function (g) { return Array.from(payload(g).children).some(function (n) { return n.getAttribute('data-row') === p.next; }); });
         var fallback = gaps(h).find(function (g) { return Array.from(payload(g).children).some(function (n) { return n.getAttribute('data-row') === p.before; }); });
         var op = { row: row, gap: gap, fallback: fallback, direction: p.direction, height: p.height, loaded: !!p.loaded };
-        if (op.loaded) loadedRows.add(row);
+        if (op.loaded && !row.hasAttribute('data-wb-held')) loadedRows.add(row);
         h._wbHistoryPending.push(op); progress(h, op);
       });
       kept.apply();
@@ -736,6 +736,7 @@
   }
   function resetHistory() {
     historyEpoch++;
+    heldRows.clear();
     Array.from(sliceHandles).forEach(cancelSlice);
     sliceHandles.clear();
     pausedSlices.length = 0;

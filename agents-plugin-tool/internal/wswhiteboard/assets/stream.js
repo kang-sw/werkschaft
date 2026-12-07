@@ -21,7 +21,7 @@
   function find(root, id) {
     if (!valid(id)) return null;
     var node = root.querySelector('[id="' + id + '"]');
-    if (!node) return null;
+    if (!node || node.closest('[data-wb-held]')) return null;
     if (id[0] === 'e') return node.matches('.wb-entry[data-entry="' + id + '"]') ? node : null;
     if (id[0] === 'p') return node.matches('.entry-panel') && node.closest('.wb-entry[data-panel="' + id + '"]') ? node : null;
     return node.closest('.topic') || root.nodeType === 11 ? node : null;
@@ -67,6 +67,12 @@
   function take(gap, direction) {
     if (!gap) return null;
     var list = payload(gap).children, row = direction === 'up' ? list[list.length - 1] : list[0];
+    while (row) {
+      var held = heldCopy(row, gap.closest('.wb-history'));
+      if (!held) break;
+      arriveRow(row, held);
+      row = direction === 'up' ? list[list.length - 1] : list[0];
+    }
     if (!row) return null;
     gap.parentElement.insertBefore(row, direction === 'up' ? gap.nextElementSibling : gap);
     return row;

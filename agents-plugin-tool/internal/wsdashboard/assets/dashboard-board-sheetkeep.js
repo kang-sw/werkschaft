@@ -6,9 +6,37 @@
     if (f.hasAttribute("data-srcdoc")) return "s\n" + f.getAttribute("data-doc-key") + "\n" + f.getAttribute("data-srcdoc");
     return "";
   }
-  // Phase 2 supplies the held-row path here when the live counterpart is
-  // missing. For now the existing replacement/follow behavior owns absence.
-  function boardSheetMissing(old, n, panel) { return null; }
+  function boardSheetMissing(old, n, panel, body) {
+    var row = panel.closest(".timeline-row"), live = n.querySelector(".history-live");
+    var key = panel.getAttribute("data-key"), entry = panel.closest("[data-panel]"), id = entry && entry.getAttribute("data-panel");
+    var pending = q(".history-gap template[data-history-gap]", n).some(function (t) {
+      if (t.closest(".history-gap").hasAttribute("data-lazy")) return !t.content.childNodes.length;
+      return q("details.entry-panel[data-key]", t.content).some(function (p) {
+        var e = p.closest("[data-panel]");
+        return key.endsWith(":history") ? p.getAttribute("data-key") === key :
+          !p.getAttribute("data-key").endsWith(":history") && e && e.getAttribute("data-panel") === id;
+      });
+    });
+    if (!row || !live || !pending) return null;
+    var after = null;
+    for (var r = row.nextElementSibling; r && !after; r = r.nextElementSibling) {
+      if (!r.matches(".timeline-row")) continue;
+      var key = r.getAttribute("data-row");
+      after = q(":scope > .timeline-row", live).find(function (x) { return x.getAttribute("data-row") === key; });
+    }
+    var slot = row.cloneNode(true);
+    q(".doc-frame-next", slot).forEach(function (f) { f.remove(); });
+    live.insertBefore(slot, after);
+    var g = boardSheetGraftable(old, n, body);
+    if (!g) { slot.remove(); return null; }
+    g.sheet.leaves.set(slot, { same: true });
+    g.sheet.held = row;
+    return g;
+  }
+  function boardSheetArrive(row, copy) {
+    var g = boardSheetGraftable(row, copy, null);
+    if (g) boardSheetGraft(g);
+  }
   function boardSheetGraftable(old, n, body) {
     var panel = old.querySelector("details.entry-panel[data-max]");
     if (!panel || n.classList.contains("closed")) return null;
@@ -19,7 +47,7 @@
       var e = p.closest("[data-panel]");
       return !p.getAttribute("data-key").endsWith(":history") && e && e.getAttribute("data-panel") === id;
     });
-    if (!next) return boardSheetMissing(old, n, panel);
+    if (!next) return old.matches('section.topic') ? boardSheetMissing(old, n, panel, body) : null;
     var pairs = new Map(), leaves = new Map(), valid = true;
     function path(o, p) {
       var oc = frameChain(o, old), nc = frameChain(p, n);
@@ -135,6 +163,9 @@
       });
       return old;
     }
-    try { graft(g.n); }
+    try {
+      graft(g.n);
+      if (s.held) window.wbHistory.hold(s.held, { arrive: function (copy) { boardSheetArrive(s.held, copy); } });
+    }
     finally { if (token) { owner.applyGeometryDelta("sheet-graft", { layout: true }); owner.commitUpdate(token); } }
   }
