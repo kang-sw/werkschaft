@@ -17,6 +17,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -402,5 +403,73 @@ func TestMiniAssistantRealDaemonPrivacyFromMCP(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMiniAssistantStateBuiltinsFailClosedBeforeAllocation(t *testing.T) {
+	s, key, _ := miniMCPFixture(t)
+	caller, ok := s.lookupSession(key)
+	if !ok {
+		t.Fatal("mini key missing")
+	}
+	bridge := &doStateBridge{server: s, callerKey: key, caller: caller}
+	if got := bridge.Authority(); got != (wsdo.StateAuthority{}) {
+		t.Fatalf("mini state authority: %+v", got)
+	}
+	scripts := []string{
+		`ws.local.get("k")`, `ws.local.keys()`, `ws.local.set("k",1)`, `ws.local.del("k")`, `ws.local.clear()`,
+		`ws.global.get("k")`, `ws.global.getWithRev("k")`, `ws.global.keys()`, `ws.global.set("k",1)`, `ws.global.del("k")`, `ws.global.update("k",()=>1)`,
+	}
+	for _, script := range scripts {
+		res := runDo(t, s, key, "return "+script+";")
+		if !responseIsError(res) || !strings.Contains(doResponseText(res), "state authority does not permit") {
+			t.Fatalf("%s: %s", script, doResponseText(res))
+		}
+	}
+	// The host boundary must independently refuse even if a script adapter is
+	// replaced or bypassed. None of these calls may resolve the clone directory.
+	for _, scope := range []string{wsdo.StateScopeLocal, wsdo.StateScopeGlobal} {
+		if _, _, _, err := bridge.Get(context.Background(), scope, "k"); err == nil {
+			t.Fatal("Get admitted")
+		}
+		if _, err := bridge.Keys(context.Background(), scope, ""); err == nil {
+			t.Fatal("Keys admitted")
+		}
+		if _, err := bridge.Set(context.Background(), scope, "k", "1", nil); err == nil {
+			t.Fatal("Set admitted")
+		}
+		if _, err := bridge.Delete(context.Background(), scope, "k", nil); err == nil {
+			t.Fatal("Delete admitted")
+		}
+		if _, err := bridge.Clear(context.Background(), scope); err == nil {
+			t.Fatal("Clear admitted")
+		}
+	}
+	if bridge.dirDone || bridge.store != nil {
+		t.Fatal("denied state operation resolved storage")
+	}
+	assertNoDoStateDB(t, s)
+}
+
+func TestMiniAssistantStateRestrictionPreservesOrdinaryAndWork(t *testing.T) {
+	s, key := doTestServer(t)
+	for _, tc := range []struct {
+		role string
+		want wsdo.StateAuthority
+	}{
+		{"", wsdo.StateAuthority{LocalRead: true, LocalWrite: true, GlobalRead: true, GlobalWrite: true}},
+		{CompanionRoleWork, wsdo.StateAuthority{LocalRead: true, LocalWrite: true, GlobalRead: true}},
+		{CompanionRoleBody, wsdo.StateAuthority{LocalRead: true, GlobalRead: true}},
+	} {
+		if got := s.doStateAuthority(sessionEntry{scope: roleLead, companionRole: tc.role}); got != tc.want {
+			t.Fatalf("%q: %+v != %+v", tc.role, got, tc.want)
+		}
+	}
+	// Exercise the unchanged ordinary/work paths against the same real store.
+	doValue(t, runDo(t, s, key, `ws.global.set("shared",7); ws.local.set("mine",3); return ws.local.get("mine");`))
+	work := mintCompanionTestKey(t, s, s.root, CompanionRoleWork)
+	got := doValue(t, runDo(t, s, work, `ws.local.set("work",9); return [ws.global.get("shared"),ws.local.get("work")];`))
+	if !reflect.DeepEqual(got, []any{float64(7), float64(9)}) {
+		t.Fatalf("work state changed: %+v", got)
 	}
 }
