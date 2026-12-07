@@ -52,6 +52,8 @@ type Store struct {
 	mesh           meshStore
 	rooms          roomStore
 	attachments    AttachmentContext
+	attachJobs     map[string]attachJob
+	attachWake     chan struct{}
 	dir            string
 }
 
@@ -112,6 +114,9 @@ func Open(dir string, opts Options) (*Store, error) {
 	}
 	if err == nil {
 		err = s.restoreRooms()
+	}
+	if err == nil {
+		err = s.restoreAttachJobs()
 	}
 	if err != nil {
 		_ = s.Close()

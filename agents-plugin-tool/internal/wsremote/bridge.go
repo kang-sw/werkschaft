@@ -235,6 +235,7 @@ func (b *Bridge) Start(ctx context.Context) error {
 	b.lastDirectory = b.ListSessions()
 	b.workers.Add(1)
 	go b.pushWorker()
+	b.startAttachmentJobs()
 	go b.run()
 	b.workers.Add(1)
 	go func() { defer b.workers.Done(); b.account.Run(b.ctx) }()
@@ -827,6 +828,9 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 		var m MessageEnvelope
 		if json.Unmarshal(raw, &m) != nil {
 			return true
+		}
+		if len(m.Attachments) > 0 {
+			return b.admitDeviceAttachments(d, m)
 		}
 		_, err = b.opts.Mailbox.AdmitInbound(b.ctx, inboundMessage(m, d.DeviceID, false))
 		if err != nil {
