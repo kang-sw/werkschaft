@@ -47,6 +47,7 @@ func TestFrontendHistoryBoundedContracts(t *testing.T) {
 	}
 
 	runNodeTestSuite(t, "frontend-history-bounded.test.js")
+	runNodeTestSuite(t, "frontend-history-gap-click.test.js")
 }
 
 func TestFrontendComposerSleepContracts(t *testing.T) {

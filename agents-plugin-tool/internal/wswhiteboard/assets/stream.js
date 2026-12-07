@@ -101,10 +101,11 @@
   // Hydration promises and visibility observers only enqueue work. Geometry
   // resumes in a later frame, sharing the round across all revealed histories.
   // Action promises settle on reset too, so a navigation waiter cannot hang.
-  function resume(h, action) {
+  function resume(h, action, force) {
     var result;
     if (action) result = new Promise(function (resolve, reject) { resumeActions.push({ h: h, run: action, resolve: resolve, reject: reject }); });
     else if (h) resumeHistories.add(h);
+    if (force && action) { forceResume(h, action); return result; }
     if (resumeFrame || pagePaused()) return result;
     resumeFrame = true;
     resumeEpoch = historyEpoch;
