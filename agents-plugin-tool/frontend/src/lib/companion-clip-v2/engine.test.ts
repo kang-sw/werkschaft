@@ -581,3 +581,19 @@ test("prop authored transform flags survive interpolation and blending and clear
     assert.equal(target.visible, false);
   }
 });
+
+test("additive reflex participates in highest weight resolution above one half", async () => {
+  const std = new Map([["std:fx/eyes", raw("eyes", [["reflex", "blink", "off"]], { blend: "add" })]]);
+  const playback = createPlayback(await program(raw("root", [
+    ["reflex", "blink", "on", { w: 0.6 }],
+    ["blend", "std:fx/eyes", { mode: "add" }],
+  ]), std));
+  let blink: unknown;
+  const host: MixerHost = { ...empty, base: () => ({ bones: new Map() }), pose() {},
+    expressions(_amounts, reflexes) { blink = reflexes.get("blink"); } };
+  const sources = playback.eval(0.1, host).sources;
+  createMixer(host).frame(sources, { total: 0.1, dt: 0.1 });
+  assert.equal(blink, "off");
+  createMixer(host).frame(sources.map(source => source.mode === "add" ? { ...source, tracks: source.tracks.map(track => ({ ...track, blendWeight: 0.5 })) } : source), { total: 0.1, dt: 0.1 });
+  assert.equal(blink, "on");
+});

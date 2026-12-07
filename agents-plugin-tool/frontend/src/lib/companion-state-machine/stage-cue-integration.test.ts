@@ -27,7 +27,7 @@ for (const mode of ["none","legacy-null","legacy-body","update"]) {
    assert.equal(applied,mixer);
    assert.deepEqual(mixerCalls,[mixer], "notification arrivals never call rig.setMixerState");
    assert.deepEqual(mixer,{base:{clip:"wave",seq:1}});
-   if(mode==="update"){assert.equal(batches.length,4);assert.equal(runner.tick(1),null);assert.equal(events.length,0);}
+   if(mode==="update"){assert.equal(batches.length,5);assert.equal(runner.tick(1),null);assert.equal(events.length,0);}
    if(mode.startsWith("legacy")) assert.equal(events.length,3, "mail.send has no legacy translation");
    wrap?.unwrap();
   }

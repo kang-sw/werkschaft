@@ -41,7 +41,7 @@ export type MixerStateValidation =
   | { ok: true; state: MixerUpdate | null; warnings: string[] }
   | { ok: false; error: string };
 
-const TOP_KEYS = new Set(["base", "overlays", "gaze", "expression", "spawns", "nextTickMs", "fallback"]);
+const TOP_KEYS = new Set(["base", "overlays", "gaze", "expression", "spawns", "breakout", "reflex", "nextTickMs", "fallback"]);
 const LAYER_KEYS = new Set([
   "clip", "section", "startSec", "endSec", "loop", "speed", "weight",
   "crossfadeMs", "fadeInMs", "fadeOutMs", "ease", "seq",
@@ -195,6 +195,32 @@ function validate(raw: unknown, catalog: MixerCatalog, warnings: string[]): Mixe
   }
 
   const state: MixerState = {};
+  const breakout = raw["breakout"];
+  if (breakout !== undefined) {
+    if (!isRecord(breakout) || typeof breakout["mode"] !== "string" || !["bleed", "roam", "docked"].includes(breakout["mode"]) ||
+        typeof breakout["seq"] !== "number" || !Number.isFinite(breakout["seq"]) || !Number.isInteger(breakout["seq"])) {
+      warn("mixer.breakout requires a known mode and finite integer seq; dropped");
+    } else {
+      state.breakout = { mode: breakout["mode"] as "bleed" | "roam" | "docked", seq: breakout["seq"] };
+      if (typeof breakout["target"] === "string") state.breakout.target = breakout["target"];
+      if (typeof breakout["reason"] === "string") state.breakout.reason = breakout["reason"];
+      if (typeof breakout["durationMs"] === "number" && Number.isFinite(breakout["durationMs"])) {
+        state.breakout.durationMs = clamp(breakout["durationMs"], 250, 10000);
+      }
+    }
+  }
+  const reflex = raw["reflex"];
+  if (reflex !== undefined) {
+    if (!isRecord(reflex)) warn("mixer.reflex must be an object; dropped");
+    else {
+      state.reflex = {};
+      for (const [key, value] of Object.entries(reflex)) {
+        if ((key === "blink" || key === "saccade") && (value === "auto" || value === "on" || value === "off")) {
+          state.reflex[key] = value;
+        } else warn("mixer.reflex." + key + " is not a recognized reflex setting; dropped");
+      }
+    }
+  }
 
   if (Object.hasOwn(raw, "base") && raw["base"] !== undefined) {
     const rawBase = raw["base"];

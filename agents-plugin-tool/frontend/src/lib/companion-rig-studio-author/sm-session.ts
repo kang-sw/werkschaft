@@ -197,6 +197,7 @@ const freshCtx = (): Rec => ({
   rail: { pendingApprovals: 0, failures: 0, completions: 0, activeSessions: 1 },
   ui: { composerTyping: false, scrollVelocity: 0, windowMode: "docked", hover: "none" },
   messenger: { unreadCount: 0 },
+  notifications: { autoCues: true, disabled: [] },
   pendingLaptopSwap: false,
 });
 

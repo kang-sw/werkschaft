@@ -109,7 +109,7 @@ function createPlan(sources: readonly FrameSource[]): Planned[] {
       const name = source.mirror && filterable ? mirrorName(named) : named;
       const side = filterable && sideName(name);
       if (source.side && side && source.side !== side) continue;
-      if (source.mode === "add" && cue.kind !== "bone" && cue.kind !== "hips" && cue.kind !== "expr") continue;
+      if (source.mode === "add" && cue.kind !== "bone" && cue.kind !== "hips" && cue.kind !== "expr" && cue.kind !== "reflex") continue;
       if (track.blendWeight <= 0 || cue.kind === "ik_off" && track.fraction >= 1) continue;
       const mirrorIK = source.mirror && (cue.kind === "ik" || cue.kind === "ik_off");
       plan.push({ source, track, name, cue, previous: track.previous, mirrorIK });

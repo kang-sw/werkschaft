@@ -29,10 +29,12 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
   });
   for (const name of ["vrm-clip", "clip-v2"]) vm.runInContext(source(name), context);
   const lib = await import(moduleUrl("companion-state-machine"));
+  const queued = [];
+  let loadedCtx;
   const sandbox = {
     onDiagnostic() {}, state: () => ({ status: "active" }), contract: () => "update", isUpdateActive: () => true,
-    queueEvent() {}, onMixerState(fn) { mixerListener = fn; return () => {}; },
-    onSwapLaptop: () => () => {}, setPaused() {}, async load() { return { status: "active" }; },
+    queueEvent(ev) { queued.push(ev); }, onMixerState(fn) { mixerListener = fn; return () => {}; },
+    onSwapLaptop: () => () => {}, setPaused() {}, async load(opts) { loadedCtx = opts.ctx; return { status: "active" }; },
     startUpdateTicker() { started(); return () => {}; }, dispose() {},
   };
   context.testLib = { ...lib, createSandboxHost: () => sandbox, bindLiveProducers: () => () => {} };
@@ -47,7 +49,7 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
   C.vrmCoLeadProps.createCoLeadProps = opts => (props = createProps(opts));
   vm.runInContext(source("vrm-colead"), context);
   const co = C.createVrmCoLead({ idleRoamInterval: 6, ...propsOptions });
-  const pack = { id: "host-authority", rev: "one", renderer: "vrm", stateMachine: { bytes: 1 }, manifest: {} };
+  const pack = { id: "host-authority", rev: "one", renderer: "vrm", stateMachine: { bytes: 1 }, manifest: { notifications: { auto_cues: false }, scenarios: { mailbox_bonk: { disabled: true } } } };
   const S = {
     model: pack, runner: C.scenarioRunner({}), rig: co, now: wall, doc, activeRid: "session-a",
     vrmRailVisible: true, state: { activity: "idle", routeKind: "session" }, posture: { activity: "idle" },
@@ -84,7 +86,7 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
     for (let i = 0; i < count; i++) result = frame(extra, expression);
     return result;
   }
-  return { C, S, co, state, props, signals, frame, advance, timers, requests, tapCalls, deskLocks,
+  return { queued, loadedCtx, C, S, co, state, props, signals, frame, advance, timers, requests, tapCalls, deskLocks,
     setState: next => mixerListener(next) };
 }
 
@@ -408,4 +410,13 @@ test("ghost-phone gate clears grip and returns a released clip/palm phone to rea
     assert.ok(phone.position.distanceTo(expected) < 1e-9, `${prior}: phone returns to calibrated desk pose`);
     assert.equal(f.co.getCoLeadState().palmGrip.weight, 0);
   }
+});
+
+test("update host queues mail received beside unread and exposes notification policy", async t => {
+  const f = await hostFixture(t);
+  assert.equal(f.loadedCtx.notifications.autoCues, false);
+  assert.deepEqual(Array.from(f.loadedCtx.notifications.disabled), ["mail_new"]);
+  f.signals.fire("mail.recv");
+  assert.ok(f.queued.some(ev => ev.kind === "messenger:unread"));
+  assert.ok(f.queued.some(ev => ev.kind === "mail:received" && Object.keys(ev.payload).length === 0));
 });

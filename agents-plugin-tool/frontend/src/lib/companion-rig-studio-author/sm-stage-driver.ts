@@ -28,6 +28,8 @@ export interface LayeredMixerPreviewAsset {
   continuity(): ReturnType<LayeredClipMixer["continuity"]>;
   expression(): string | null;
   gaze(): string | null;
+  reflex(): MixerState["reflex"];
+  breakout(): MixerState["breakout"];
 }
 
 /** Injectable frame scheduler (production binds to the Studio stage's single rAF via createStageFrameScheduler). */
@@ -143,6 +145,8 @@ export function createStudioMixerDriver(
   let cancelFrame: (() => void) | null = null;
   let currentExpression: string | null = null;
   let currentGaze: string | null = null;
+  let currentReflex: MixerState["reflex"];
+  let currentBreakout: MixerState["breakout"];
   let loadedEngine: StudioAsset["engine"] | null = null;
   let previewAsset: LayeredMixerPreviewAsset | null = null;
   let previewEngine: StudioAsset["engine"] | null = null;
@@ -216,6 +220,8 @@ export function createStudioMixerDriver(
         continuity: () => mixer.continuity(),
         expression: () => currentExpression,
         gaze: () => currentGaze,
+        reflex: () => currentReflex,
+        breakout: () => currentBreakout,
       };
     }
     return previewAsset;
@@ -263,6 +269,8 @@ export function createStudioMixerDriver(
 
   function setMixerState(state: MixerState): void {
     if (surface.busy()) return;
+    currentReflex = state.reflex;
+    currentBreakout = state.breakout;
     currentExpression = typeof state.expression === "string" && state.expression ? state.expression : null;
     currentGaze = typeof state.gaze === "string" && state.gaze ? state.gaze : null;
     if (state.base && typeof state.base === "object") void warmClip(state.base.clip);
@@ -297,6 +305,8 @@ export function createStudioMixerDriver(
     elapsedSec = 0;
     currentExpression = null;
     currentGaze = null;
+    currentReflex = undefined;
+    currentBreakout = undefined;
     mixer.stop(true);
     surface.onStop?.();
     if (wasActive) {

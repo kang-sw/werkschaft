@@ -350,5 +350,11 @@
     return { id: scenario?.id || "directed", ttl, quip, breakout, breakoutTarget, beats, pop: scenario?.pop, partial: !scenario };
   }
 
-  Object.assign(C, { scenarioRunner, timing, directedCommand, fxDefaults });
+  function disabledNotificationCues(table) {
+    return Object.entries(starters)
+      .filter(([id, cue]) => cue.pop && ["agent_spawn", "agent_done", "mail_sent", "mail_new"].includes(cue.pop.id) && table?.[id]?.disabled === true)
+      .map(([, cue]) => cue.pop.id);
+  }
+
+  Object.assign(C, { disabledNotificationCues, scenarioRunner, timing, directedCommand, fxDefaults });
 })(window.WsCompanion);

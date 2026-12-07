@@ -502,6 +502,7 @@
     };
 
 
+    const disabled = C.disabledNotificationCues(opts.table);
     function ctx() {
       const counts = translator.counters();
       const activity = S.posture?.activity;
@@ -519,6 +520,7 @@
         },
         rail: { pendingApprovals: counts.pendingApprovals, failures: counts.failures, completions: counts.completions },
         ...metadata,
+        notifications: { autoCues: S.model?.manifest?.notifications?.auto_cues !== false, disabled },
         pendingLaptopSwap: S.rig?.getCoLeadState?.()?.pendingLaptopSwap === true,
         ui: { ...metadata.ui, clockMs: Date.now(), composerTyping },
         messenger: { ...metadata.messenger, unreadCount: counts.unreadCount },
@@ -616,6 +618,7 @@
       if (sandbox.contract() === "update") {
         const updateEvent = event || lib.translateUpdateClassic(kind, cleanTimestamp(now), { typing: ctx().input.typing });
         if (updateEvent) sandbox.queueEvent(updateEvent);
+        if (kind === "mail.recv") sandbox.queueEvent({ kind: "mail:received", atMs: cleanTimestamp(now), payload: {} });
         if (sandbox.isUpdateActive()) return;
         // A reversible fallback restores built-ins immediately.
         if (!isDirectBrain) orig.fire.call(runner, kind, now, guards, signal);

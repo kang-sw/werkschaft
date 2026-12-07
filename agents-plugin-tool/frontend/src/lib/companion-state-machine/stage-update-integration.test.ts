@@ -60,7 +60,7 @@ test("update wrapper queues urgent, passthrough and ordinary triggers without cl
   const runner = { hooks: {} as any, fire(kind: string) { fired.push(kind); }, reset() {}, clear() {}, endReply() {} };
   const S = { runner, now: 1, posture: { activity: "permission" }, alertUntil: 9999 };
   const C: any = {};
-  runInNewContext(source("dashboard-companion-state-machine.js"), { window: { WsCompanion: C }, Date, console, performance });
+  runInNewContext(source("dashboard-companion-scenarios.js") + source("dashboard-companion-state-machine.js"), { window: { WsCompanion: C, WsCompanionBuiltins: { scenarios: {}, fx: {} } }, Date, console, performance });
   C.stateMachine.wrapRunner(S, runner, { lib, host: {
     state: () => ({ status: "active" }), contract: () => "update", isUpdateActive: () => active,
     queueEvent: (ev: any) => events.push(ev),
@@ -136,7 +136,7 @@ test("live attachment wires desired state, visibility, switches and marks throug
   const S: any = { runner, rig, model: pack, doc: { hidden: false }, vrmRailVisible: true };
   const C: any = {};
   const importText = 'import("/s/companion-state-machine.mjs")';
-  const code = source("dashboard-companion-state-machine.js");
+  const code = source("dashboard-companion-scenarios.js") + source("dashboard-companion-state-machine.js");
   assert.ok(code.includes(importText));
   runInNewContext(code.replace(importText, "Promise.resolve(testLib)"), {
     testLib, window: { WsCompanion: C }, Date, console, performance,
