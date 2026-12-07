@@ -562,17 +562,7 @@
       "registered_at": "2026-12-07T03:11:01Z"
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
-      "registered_at": "2026-12-06T15:16:30Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-06T20:20:11Z",
-        "impl": {
-          "branch": "impl/develop/heap-frail-antsy"
-        }
-      }
+      "registered_at": "2026-12-06T15:16:30Z"
     },
     "261207-refactor-companion-v3-full-authority-and-colead-retirement": {
       "registered_at": "2026-12-07T01:31:36Z"
