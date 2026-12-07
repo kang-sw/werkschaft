@@ -304,12 +304,12 @@ test("I5: relay error clears in-flight state for retry and ACK timeout forces re
   assert.equal((await store.getConversation(room.conv_id))!.pending_room_sync, undefined);
 });
 
-test("I5/Upgrade: legacy daemon room without pending queue reconciles stable manifest on reconnect without rev bump or cross-account leak", async t => {
+test("I5/Upgrade: account-tagged daemon room reconciles stable manifest without rev bump or cross-account leak", async t => {
   const store = new MemoryStore();
   const f = await relay(async host => { await store.putHost(host); });
   await store.putHost(f.host);
   await store.putHost({ ...f.host, host_id: "host_acct2", account_id: "account-two" });
-  // Pre-upgrade legacy daemon room: no pending_room_sync and no daemon_account_id yet.
+  // Retained daemon room has historical account provenance but no pending queue.
   await store.putConversation({
     conv_id: "legacy-daemon-room", conv_kind: "group", room_title: "Legacy Wiped Room",
     members: [
@@ -317,6 +317,7 @@ test("I5/Upgrade: legacy daemon room without pending queue reconciles stable man
       { host_id: f.host.host_id, session_reply_id: "beta", label: "Beta", muted: true },
     ],
     fanout_mode: "daemon", manifest_rev: 4, updated_by_device: "device-other",
+    daemon_account_id: "account-one",
     hop_count: 0, hop_budget: 12, hop_paused: false, forwarding_stopped: false,
     muted: false, auto_flush: false, pending_flush_event_ids: [],
     created_at: ts, updated_at: ts,
@@ -401,7 +402,7 @@ test("I5/Upgrade: legacy daemon room without pending queue reconciles stable man
   await socket.waitForSend(raw => raw === '{"type":"ack","up_to_seq":1}');
   await broker.idle();
 
-  // Verify legacy-daemon-room did not bump manifest_rev or updated_at and pinned daemon_account_id.
+  // Reconciliation preserves the recorded account, revision, and update timestamp.
   const legacy = (await store.getConversation("legacy-daemon-room"))!;
   assert.equal(legacy.manifest_rev, 4);
   assert.equal(legacy.updated_by_device, "device-other");
@@ -448,4 +449,49 @@ test("I5/Upgrade: legacy daemon room without pending queue reconciles stable man
   const resetFrames = delivered.filter(d => ((d.manifest as Record<string, unknown> | undefined)?.conv_id ?? d.conv_id) === "pending-reset-room");
   assert.deepEqual(resetFrames.map(d => d.type), ["room_manifest_upsert", "room_control"]);
   assert.equal((resetFrames[0]!.manifest as Record<string, unknown>).manifest_rev, 7);
+});
+
+
+test("I1/Upgrade: untagged single-host legacy room never republishes after the host rebinds A to B", async t => {
+  const store = new MemoryStore();
+  const f = await relay();
+  await store.putHost(f.host);
+  const legacy = {
+    conv_id: "untagged-account-a-room", conv_kind: "group" as const, room_title: "Private account A title",
+    members: [
+      { host_id: f.host.host_id, session_reply_id: "alpha", label: "A Alpha", muted: false },
+      { host_id: f.host.host_id, session_reply_id: "beta", label: "A Beta", muted: false },
+    ],
+    fanout_mode: "daemon" as const, manifest_rev: 4, updated_by_device: "device-one",
+    hop_count: 0, hop_budget: 12, hop_paused: false, forwarding_stopped: false,
+    muted: false, auto_flush: false, pending_flush_event_ids: [], created_at: ts, updated_at: ts,
+  };
+  await store.putConversation(legacy);
+  // Host and device IDs survive account changes. Every current member now
+  // resolves to B, which supplies no evidence about the retained room's owner.
+  const rebound = { ...f.host, account_id: "account-two" };
+  await store.putHost(rebound);
+  const adapter = new RemoteRelayHostAdapter(rebound, {
+    socketFactory: f.ws.factory, timers: f.timers, persistHost: host => store.putHost(host),
+  });
+  const broker = new RemoteChatBroker({ store, clock: new FakeClock(), newId: () => "unused-id" });
+  t.after(() => { broker.close(); adapter.disconnect(); });
+  await broker.addAdapter(adapter);
+  adapter.connect();
+  const socket = f.ws.all[0]!;
+  socket.open();
+  await socket.waitForSend(raw => raw.includes('"type":"send"'));
+  socket.message(f.incoming({
+    v: 1, type: "directory_snapshot", daemon_room_fanout: true,
+    entries: [entry("alpha", { binding_mode: "remote_bound" }), entry("beta", { binding_mode: "remote_bound" })], ts,
+  }, 1));
+  await socket.waitForSend(raw => raw === '{"type":"ack","up_to_seq":1}');
+  await broker.idle();
+  assert.equal((await store.getHost(f.host.host_id))!.account_id, "account-two");
+  const retained = (await store.getConversation(legacy.conv_id))!;
+  assert.equal(retained.pending_room_sync, undefined);
+  assert.equal(retained.daemon_account_id, undefined);
+  assert.deepEqual(retained, legacy, "ambiguous room stays local until explicit recovery");
+  const sent = socket.json().filter(frame => frame.type === "send").map(f.plain);
+  assert.deepEqual(sent.map(envelope => envelope.type), ["device_capabilities"], "no account A manifest/control is sent to B");
 });

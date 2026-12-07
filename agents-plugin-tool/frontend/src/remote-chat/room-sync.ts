@@ -298,7 +298,8 @@ export class RoomSync {
       !!room && room.conv_kind === "group" && room.fanout_mode === "daemon"
       && typeof room.manifest_rev === "number" && Number.isSafeInteger(room.manifest_rev) && room.manifest_rev >= 1
       && typeof room.updated_by_device === "string" && room.updated_by_device.length > 0
-      && (!room.daemon_account_id || room.daemon_account_id === target.account_id)
+      // Current host records cannot establish an untagged room's original account.
+      && room.daemon_account_id === target.account_id
       && room.members.some(m => m.host_id === hostId)
       && room.members.every(m => memberHostMatches(m.host_id));
     for (const room of await this.context.store.listConversations()) {
@@ -320,7 +321,6 @@ export class RoomSync {
         };
         try { validateRoomManifest(manifest); } catch { return undefined; }
         const next = structuredClone(current);
-        if (!next.daemon_account_id) next.daemon_account_id = target.account_id;
         const baseId = `manifest:${manifest.manifest_rev}:${manifest.updated_by_device}`;
         const queue = next.pending_room_sync ? [...next.pending_room_sync] : [];
         const firstHostIndex = queue.findIndex(e => e.hosts.includes(hostId));

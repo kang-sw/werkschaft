@@ -375,8 +375,11 @@ every owner slot except the sender's.
   targets remain pending until `accepted`; disconnects, relay errors, and a
   bounded ACK timeout retry the same IDs. Target account/slot identity is checked
   again before dispatch. Each target removal uses an atomic conversation update.
-  Controls retain per-host order. Retained same-account browser manifests also
-  reconcile on capability snapshots, restoring rooms after legacy row fencing.
+  Controls retain per-host order. Retained browser manifests with recorded
+  `daemon_account_id` matching every current member host also reconcile on
+  capability snapshots. Untagged legacy rooms remain local until an explicit
+  user action establishes their account; current host bindings alone never
+  authorize automatic reconstruction.
 - A daemon `hop_limit` stop sets the room's hop-paused banner without enabling
   browser forwarding. Continue sends `reset_hops`; resume/reset clears the
   banner. Mixed-account membership retains or falls back to PWA authority.
