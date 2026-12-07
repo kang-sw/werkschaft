@@ -281,12 +281,14 @@ workspace navigation preserves the separate Brain snapshot.
 
 `brain:phase` uses the usual `{kind, atMs, payload}` event envelope; payload
 contains `prev`, `next`, and both counts. Only a phase change emits an edge.
-Pack authors can prioritize phone_hold followed by phone_browse/phone_typing
-while working, and phone_putdown followed by laptop clips otherwise. The
-reference script leaves this event to the pack. Rig Studio simulator presets
-`brain_working`, `brain_waiting_subagent`, `brain_bg_job`, and `brain_idle`
-exercise these transitions. These additive metadata fields are T0: older
-readers ignore them and existing packs continue loading.
+`brain:phase` (together with `ctx.brain`) is the phase authority, while
+`brain:state` stays emitted as an informational event and does not drive phase in
+the default pack. Pack authors can prioritize phone_hold followed by
+phone_browse/phone_typing while working, and phone_putdown followed by laptop
+clips otherwise. Rig Studio simulator presets `brain_working`,
+`brain_waiting_subagent`, `brain_bg_job`, and `brain_idle` exercise these
+transitions. These additive metadata fields are T0: older readers ignore them
+and existing packs continue loading.
 
 
 ## Declarative conductor and shared layered mixer
@@ -305,18 +307,44 @@ wake update carries elapsed dtMs and pending events. nextTickMs slows the tick
 to 50..1000ms; an event brings it forward to the next 50ms boundary.
 { fallback:true } restores built-ins until the next desired state.
 
+A script owns the `base` when `update` is active, `MixerState.base` is not
+omitted (`base !== undefined`, including `base: null`), and no directed beat
+with a resolvable clip is playing. While a script owns the `base`:
+
+- Host co-lead choreography is suppressed: activity-driven weights, snapshot/browse/gesture
+  phone modes, idle roam, ghost-phone sync (which forces weight 0 so the phone
+  returns to desk rest), and every breakout (knock recoil, merong lean, the
+  `bleed` lean on `ask.open` / `session.error`, and clip-less directed
+  breakouts; any running breakout eases out).
+- Pure procedural physical layers remain wired — desk keyboard reach, the
+  rail-alert desk lock (active only when the rail-alert bleed runs, such as when
+  `base` is omitted or a directed beat with a clip plays), and phone-arm IK
+  (wired with no production driver under a script base) — and knock feedback
+  (classification, FX ring, label, and `POST /api/companion/knock`) stays
+  active.
+- The host 45 s doze timer is off and the passive `doze` beat is never selected.
+
+Omitting `base` restores full host co-lead choreography, breakouts, the 45 s
+doze timer, and the passive `doze` beat. Omitting `expression` continues to
+inherit non-doze posture expressions (such as `focused` or `cry`).
+
 createLayeredClipMixer is shared by the live VRM and Studio simulator. A base
 and four ordered overlays retain each clip's mask and blend mode. Identity is
 (id, clip, section/range, seq); repeated states preserve clocks, and changed
 seq replays a one-shot. Weight and speed ramp over crossfadeMs (200ms by
-default); clip/section changes crossfade, and removed overlays fade out.
-A layer may select a named section (its first mark through the next mark or
-clip end) or a numeric startSec/endSec range. loop:true wraps within that
-range; speed:0 freezes. Omitted base delegates to passive selection, while
-base:null leaves procedural neutral targets. Directed Puppeteer beats replace
-the base while overlays continue. VRMA remains exclusive and freezes desired
-layer clocks until it ends. spawns dedupe by (id,seq) and render through the
-host spawn renderer ([contract](companion-spawn-stickers.md)).
+default); clip/section changes crossfade, and removed overlays fade out. When a
+base layer switches to an uncached clip, the mixer keeps the current base active
+until the new clip resolves, then crossfades. A layer may select a named section
+(its first mark through the next mark or clip end) or a numeric
+startSec/endSec range. loop:true wraps within that range; speed:0 freezes.
+Omitted base delegates to passive selection, while base:null leaves procedural
+neutral targets. Only directed Puppeteer beats carrying a resolvable clip
+replace the script's base (and yield script base ownership while playing);
+directed beats without a resolvable clip keep the script's base and overlays
+active while contributing their expression, gaze, quip, and fx. VRMA remains
+exclusive and freezes desired layer clocks until it ends. spawns dedupe by
+(id,seq) and render through the host spawn renderer
+([contract](companion-spawn-stickers.md)).
 
 Live metadata includes alerts, messenger state, route/focus/visibility, input,
 scenery, lifecycle, Brain state and session switches. New event kinds reach
