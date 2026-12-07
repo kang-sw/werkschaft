@@ -35,7 +35,9 @@
   }
   function boardSheetArrive(row, copy) {
     var g = boardSheetGraftable(row, copy, null);
-    if (g) boardSheetGraft(g);
+    if (!g) return false;
+    boardSheetGraft(g);
+    return true;
   }
   function boardSheetGraftable(old, n, body) {
     var panel = old.querySelector("details.entry-panel[data-max]");
@@ -170,7 +172,7 @@
     }
     try {
       graft(g.n);
-      if (s.held) window.wbHistory.hold(s.held, { arrive: function (copy) { boardSheetArrive(s.held, copy); } });
+      if (s.held) window.wbHistory.hold(s.held, { arrive: function (copy) { return boardSheetArrive(s.held, copy); } });
     }
     finally { if (token) { owner.applyGeometryDelta("sheet-graft", { layout: true }); owner.commitUpdate(token); } }
   }

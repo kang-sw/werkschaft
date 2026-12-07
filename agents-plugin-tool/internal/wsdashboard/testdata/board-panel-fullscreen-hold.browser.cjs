@@ -24,7 +24,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
     }, original);
     await setup.close();
     for (const historical of [false, true]) {
-      for (const outcome of ['found-log', 'found-panel', 'absent', 'failure', 'deleted', 'unrelated', 'release', 'epoch', 'nonlazy', 'changed']) {
+      for (const outcome of ['found-log', 'found-panel', 'absent', 'failure', 'deleted', 'unrelated', 'release', 'epoch', 'nonlazy', 'changed', 'recap-only']) {
         await publish(initial);
         const tab = await request.newPage({ viewport: { width: 1440, height: 950 }, reducedMotion: 'reduce' });
         tab.setDefaultTimeout(budget);
@@ -137,10 +137,20 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
               holdProbe.resolve([]);
             } else if (outcome === 'absent') holdProbe.resolve([]);
             else {
-              if (outcome === 'changed') {
+              if (outcome === 'changed' || outcome === 'recap-only') {
                 const t = document.createElement('template'); t.innerHTML = full;
                 const p = [...t.content.querySelectorAll('details.entry-panel')].find(n => n.dataset.key === holdProbe.shell.dataset.key);
-                p.querySelector('.doc-frame').dataset.srcdoc += '<p>Changed hydrated document</p>';
+                if (outcome === 'changed') p.querySelector('.doc-frame').dataset.srcdoc += '<p>Changed hydrated document</p>';
+                else {
+                  p.querySelector('.doc-body').remove();
+                  p.querySelector('.entry-recap').textContent = 'Authoritative recap only';
+                  // Current panels follow panel identity across entry versions.
+                  if (!p.dataset.key.endsWith(':history')) {
+                    p.dataset.key = 'entry:e7';
+                    const a = p.closest('.wb-entry');
+                    a.dataset.entry = 'e7'; a.id = 'e7';
+                  }
+                }
                 full = t.innerHTML;
               }
               holdProbe.resolve([{ name: 'held-panel', html: full }]);
@@ -150,6 +160,16 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
             await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max'));
             if (outcome === 'absent') assert.equal(await page.evaluate(() => holdProbe.row.isConnected), false);
             else assert.equal(await page.evaluate(() => holdProbe.row.isConnected && !holdProbe.row.hasAttribute('data-wb-held') && window.wbHistory.capture(holdProbe.section)[0].loaded.includes(holdProbe.row.dataset.row)), true, 'exit releases to ordinary loaded row');
+          } else if (outcome === 'recap-only') {
+            await page.waitForFunction(() => !holdProbe.row.isConnected && !document.querySelector('[data-wb-held]'));
+            assert.equal(await page.evaluate(() => holdProbe.frame.isConnected || holdProbe.shell.isConnected), false, 'stale shell and body removed');
+            const replacement = page.locator('[data-row="' + await page.evaluate(() => holdProbe.row.dataset.row) + '"]');
+            assert.equal(await replacement.count(), 1, 'one authoritative row');
+            assert.equal(await replacement.locator('.doc-frame').count(), 0, 'recap has no obsolete body');
+            assert.equal(await replacement.locator('.entry-recap').textContent(), 'Authoritative recap only');
+            if (!historical) assert.equal(await replacement.locator('.wb-entry').getAttribute('data-entry'), 'e7', 'new version adopted');
+            await tab.keyboard.press('Escape');
+            await page.waitForFunction(() => !document.documentElement.hasAttribute('data-board-max'));
           } else if (outcome === 'failure' || outcome === 'epoch') {
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
             assert.equal(await panel.getAttribute('data-max'), '');
@@ -164,7 +184,7 @@ const budget = process.env.CI && !/^(false|0)$/i.test(process.env.CI) ? 30000 : 
             assert.equal(await panel.locator('iframe').count(), 1, 'one live iframe after dedup ' + JSON.stringify(await page.evaluate(() => [...holdProbe.shell.querySelectorAll('.doc-frame')].map(f => ({ next: f.className, key: f.dataset.docKey, len: f.dataset.srcdoc?.length, head: f.dataset.srcdoc?.slice(0, 140), tail: f.dataset.srcdoc?.slice(-140) })))));
           }
         }
-        if (['absent', 'deleted', 'release'].includes(outcome)) {
+        if (['absent', 'deleted', 'release', 'recap-only'].includes(outcome)) {
           assert.equal(await page.locator('[data-wb-held], .doc-frame-next, [data-has-panel-max]').count(), 0);
           assert.equal(await page.locator('.bc-scrim').evaluate(n => n.hidden), true);
         } else if (outcome !== 'changed') {
