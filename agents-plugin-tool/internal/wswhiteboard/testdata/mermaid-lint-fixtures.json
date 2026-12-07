@@ -55,6 +55,19 @@
     "line": 2
   },
   {
+    "source": "flowchart TD\nA(((done)))",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA(((\"f(x)\")))",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA(((a (b))))",
+    "expect": "warn",
+    "line": 2
+  },
+  {
     "source": "flowchart TD\nA[(a (b))]",
     "expect": "warn",
     "line": 2
