@@ -28,7 +28,7 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", gallerySceneryModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", voiceChunkerModule: "WsVoiceChunker =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
+	for name, symbol := range map[string]string{remoteChatModule: "bootstrapDesktopRemoteChat", userAlertModule: "mountUserAlerts", alarmCommandModule: "mountUserAlarms", boardAuditModule: "mount", gallerySceneryModule: "mount", wrefHoverModule: "mount", seedGeneratedModule: "formatBytes", "textfile.mjs": "parseTextFiles", "textfile-classic.mjs": "WsTextFile =", macWordNavModule: "WsMacWordNav =", voiceChunkerModule: "WsVoiceChunker =", companionStageModule: "mount", companionClipV2Module: "createMixer", companionStateMachineModule: "createSandboxHost", ephemeralAuditModule: "mount", topbarGitDiffModule: "mount", railFolderDropModule: "mount", settingsProjectNoticeModule: "renderLegacyCopyNotice",
 		wsViewModule: "createView", wsViewClassicModule: "WsView",
 		"companion-scene-engine.mjs": "mount", "companion-scene-colosseum.mjs": "createScene", "companion-scene-moraine.mjs": "createScene",
 	} {
@@ -557,5 +557,62 @@ func TestWSViewModuleDevRoot(t *testing.T) {
 			}
 		}
 		previous = name
+	}
+}
+
+func TestRailFolderDropModuleDevRoot(t *testing.T) {
+	src := t.TempDir()
+	for _, dir := range wsdevassets.AssetDirs {
+		if err := os.MkdirAll(filepath.Join(src, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := wsdevassets.Open(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := filepath.Join(src, devAssetDir, generatedAssetDir)
+	if err := os.MkdirAll(gen, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const body = "export function mount() {}"
+	if err := os.WriteFile(filepath.Join(gen, railFolderDropModule), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := generatedAssetFrom(root, railFolderDropModule); err != nil || string(got) != body {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestRailFolderDropAssetRoute(t *testing.T) {
+	SetDevAssets(nil)
+	name, data := railFolderDropAsset()
+	if name == "" {
+		t.Skip("frontend build has not run")
+	}
+	if !regexp.MustCompile(`^rail-folder-drop-[0-9a-f]{24}\.mjs$`).MatchString(name) {
+		t.Fatalf("expected content-hashed filename, got %s", name)
+	}
+	f := startPageFixture(t)
+	request := authRequest("GET", "/s/"+name, "")
+	request.Header.Set("Sec-Fetch-Mode", "cors")
+	if got := authServe(f.d, request); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated module request: got %d, want 401", got.Code)
+	}
+	request.AddCookie(authCookie(t, f.d))
+	got := authServe(f.d, request)
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), data) {
+		t.Fatalf("authenticated module request: got %d and %d bytes", got.Code, got.Body.Len())
+	}
+	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Fatalf("unexpected module headers: %v", got.Header())
+	}
+	assets, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assets.data.RailFolderDropFile != name || !bytes.Contains([]byte(assets.data.CSS), []byte(".rail-drop-overlay")) {
+		t.Fatal("dashboard assets must carry rail-folder-drop module name and overlay styles")
 	}
 }

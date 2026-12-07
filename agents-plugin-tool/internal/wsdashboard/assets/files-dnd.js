@@ -110,12 +110,21 @@
     return n && typeof n.start === "function" ? n : null;
   }
 
+  var nativeListeners = new Set();
+  function onNativeChange(fn) {
+    if (typeof fn === "function") nativeListeners.add(fn);
+    return function () { nativeListeners.delete(fn); };
+  }
+  function nativeChanged(active) {
+    nativeListeners.forEach(function (fn) { try { fn(active); } catch (_) {} });
+  }
+
   // nativeEnd drops drag's paths now.
   function nativeEnd(drag) {
     if (drag.live) clearTimeout(drag.live);
     if (drag.grace) clearTimeout(drag.grace);
     drag.live = drag.grace = null;
-    if (nativeDrag === drag) nativeDrag = null;
+    if (nativeDrag === drag) { nativeDrag = null; nativeChanged(false); }
   }
 
   // nativeRelease keeps drag's paths for the grace window, then drops them.
@@ -142,6 +151,7 @@
     domDrag = null;
     var drag = { paths: items.map(function (it) { return it.path; }), internal: internal || null, live: null, grace: null };
     nativeDrag = drag;
+    nativeChanged(true);
     drag.live = setTimeout(function () { nativeEnd(drag); }, NATIVE_LIVE_MS);
     prepare(function (ticket) {
       if (nativeDrag !== drag) return;
@@ -360,7 +370,7 @@
   window.WsFilesDnd = {
     PATHS_MIME: PATHS_MIME, mimeOf: mimeOf, safeName: safeName, downloadHeader: downloadHeader,
     start: start, isCopyKey: isCopyKey, canCopy: canCopy, downloadURL: downloadURL,
-    nativeStart: nativeStart, nativePaths: nativePaths, nativeConsume: nativeConsume,
+    nativeStart: nativeStart, nativePaths: nativePaths, onNativeChange: onNativeChange, nativeConsume: nativeConsume,
     isCutKey: isCutKey, isPasteKey: isPasteKey, canCut: canCut, canPaste: canPaste,
     setClip: setClip, getClip: getClip, clearClip: clearClip, pasteSource: pasteSource, noteOsClip: noteOsClip,
     moveTargets: moveTargets, internalDrag: internalDrag, dropKind: dropKind, dropMatches: dropMatches,

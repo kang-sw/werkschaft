@@ -20,6 +20,7 @@
   function desktop(win) { return win.werkschaftDesktop; }
   // The detection each caller used before shells declared capabilities.
   var LEGACY = {
+    "folder-drop.v1": function (win) { return typeof win.werkschaftFolderDrop?.pathFor === "function"; },
     "browser.v1": function (win) { return !!win.wsDaemonNativeBrowser; },
     "capture.v1": function (win) { return !!(win.wsDaemonNativeCapture && typeof win.wsDaemonNativeCapture.capture === "function"); },
     "drag.v1": function (win) { return !!win.wsDaemonNativeDrag; },

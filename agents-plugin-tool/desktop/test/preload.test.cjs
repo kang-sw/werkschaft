@@ -57,6 +57,7 @@ function load(options = {}) {
   const observers = [];
   const timers = [];
   const electron = {
+    webUtils: { getPathForFile: options.pathFor || (() => { throw new Error("not a File"); }) },
     contextBridge: { exposeInMainWorld: (key, value) => { exposed[key] = value; } },
     ipcRenderer: {
       sendSync: (channel) => {
@@ -414,4 +415,19 @@ test('meeting recording is frozen, capability gated, and sends only operation an
     ['ws:meeting-recording', { op: 'heartbeat', token: 7 }],
     ['ws:meeting-recording', { op: 'stop', token: 7 }],
   ]);
+});
+
+
+test('folder-drop bridge is gated, frozen, and returns only paths', () => {
+  assert.equal(load().exposed.werkschaftFolderDrop, undefined);
+  const init = { origin: ORIGIN, caps: { ...CAPS, features: ['folder-drop.v1'] } };
+  const file = {};
+  const bridge = load({ init, pathFor: f => { if (f !== file) throw new Error('not File'); return '/folder'; } }).exposed.werkschaftFolderDrop;
+  assert.ok(Object.isFrozen(bridge));
+  assert.deepEqual(Object.keys(bridge), ['pathFor']);
+  assert.equal(bridge.pathFor(file), '/folder');
+  for (const f of [null, undefined, {}]) assert.equal(bridge.pathFor(f), '');
+  for (const p of [null, undefined, 42]) assert.equal(load({ init, pathFor: () => p }).exposed.werkschaftFolderDrop.pathFor(file), '');
+  for (const opts of [{ top: false }, { origin: 'http://evil' }, { html: element({ 'data-login-gate': '' }) }])
+    assert.equal(load({ init, ...opts }).exposed.werkschaftFolderDrop, undefined);
 });

@@ -350,6 +350,7 @@
     try { return !!(ent.el.contentWindow.wsCanSwapSession && ent.el.contentWindow.wsCanSwapSession()); } catch (e) { return false; }
   }
   function shSwap(ent, f, push) {
+    if (ent === shOn) window.WsRailFolderDrop?.onFrameReset?.();
     window.WsSceneryManager?.beginSwap();
     if (typeof WsJank !== "undefined" && WsJank) WsJank.crumb("session-swap", "dispatch");
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
@@ -367,6 +368,7 @@
   }
   // shLoadIn loads f in the frame ent, which shows a safe page (no draft).
   function shLoadIn(ent, f, push, anchor) {
+    if (ent === shOn) window.WsRailFolderDrop?.onFrameReset?.();
     window.WsSceneryManager?.beginSwap();
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();
@@ -392,6 +394,7 @@
   // shSwapLoad forgets what the frame's page told the shell, before the
   // frame loads a page of its own (its load and ready show it again).
   function shSwapLoad(ent) {
+    if (ent === shOn) window.WsRailFolderDrop?.onFrameReset?.();
     clearTimeout(ent.swapTimer);
     ent.swapTimer = null; ent.swapping = null;
     ent.loaded = ent.ready = ent.settingsSent = ent.shownSent = ent.swap = false;
@@ -441,6 +444,7 @@
     try { if (window.WsNativeBrowser) window.WsNativeBrowser.frameShown(ent.el.contentWindow, shown); } catch (e) { /* unloading */ }
   }
   function shDrop(ent, leaving) {
+    if (ent === shOn) window.WsRailFolderDrop?.onFrameReset?.();
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("shell", "shDrop") : null;
     try {
       if (shHandoff) {
@@ -680,6 +684,7 @@
     if (sn && labelEditing()) labelEnd(sn);
     headHeld = null;
     window.WsSceneryManager?.beginSwap();
+    window.WsRailFolderDrop?.onFrameReset?.();
     shOn = ent;
     shFrames.splice(shFrames.indexOf(ent), 1); shFrames.push(ent);
     hdNavigated();

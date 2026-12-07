@@ -10,7 +10,7 @@ const MAIN_TITLE_CONNECTING = 'Werkschaft — Connecting…';
 const TITLE = 'Werkschaft';
 
 const BASE_FEATURES = Object.freeze([
-  'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1',
+  'folder-drop.v1', 'browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1',
   'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1',
 ]);
 

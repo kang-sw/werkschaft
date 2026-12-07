@@ -12,7 +12,7 @@
 :root { --scrim: rgb(0 0 0 / .28); --star: #c98a00; }
 :root:not([data-theme="light"]) { --scrim: rgb(0 0 0 / .5); --star: #f2b632; }
 .dbody { display: contents; }
-.rail { background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+.rail { position: relative; background: var(--wb-card); border-radius: var(--wb-radius); box-shadow: var(--wb-shadow); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
 .rail > .r-rail { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .rail .rail-session-panel { flex: 1 1 0; min-height: 0; min-width: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
 .rscrim { display: none; }
@@ -478,3 +478,83 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .dracts .d-rarchive-trash { position: relative; overflow: hidden; isolation: isolate; }
 .rail .dracts .d-rarchive-trash .i { position: relative; z-index: 1; }
 .rail .dracts .d-rarchive-trash:disabled { opacity: .55; cursor: progress; }
+
+/* ===== OS folder drag-and-drop overlay on #rail (borderless Material tonal) ===== */
+.rail-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--wb-primary) 12%, color-mix(in srgb, var(--wb-card) 86%, transparent));
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  opacity: 1;
+  transition: opacity .16s ease, background-color .16s ease;
+}
+.rail-drop-overlay[hidden] {
+  display: none;
+}
+.rail-drop-overlay[data-over="1"] {
+  background: color-mix(in srgb, var(--wb-primary) 18%, color-mix(in srgb, var(--wb-card) 88%, transparent));
+}
+.rail-drop-card {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 16px 22px;
+  border: 0;
+  border-radius: var(--wb-radius);
+  background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi);
+  text-align: center;
+  transform: scale(1);
+  transition: transform .16s cubic-bezier(.2, .7, .3, 1), background-color .16s ease;
+}
+.rail-drop-overlay[data-over="1"] .rail-drop-card {
+  background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card));
+  transform: scale(1.03);
+}
+.rail-drop-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  color: var(--wb-primary);
+}
+.rail-drop-icon svg {
+  width: 19px;
+  height: 19px;
+  display: block;
+}
+.rail-drop-label {
+  font: 700 13px/1.35 var(--wb-sans);
+  color: var(--wb-fg);
+  overflow-wrap: anywhere;
+}
+@starting-style {
+  .rail-drop-overlay:not([hidden]) {
+    opacity: 0;
+  }
+  .rail-drop-overlay:not([hidden]) .rail-drop-card {
+    transform: scale(.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail-drop-overlay,
+  .rail-drop-card {
+    transition: none;
+  }
+  .rail-drop-overlay[data-over="1"] .rail-drop-card {
+    transform: none;
+  }
+}
