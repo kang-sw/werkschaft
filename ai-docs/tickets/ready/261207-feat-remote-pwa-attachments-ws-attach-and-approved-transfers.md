@@ -149,6 +149,59 @@ Build the encrypted blob data plane and daemon-side `<ws:attach>` parsing, conta
 4. **Verification:**
    - Worker tests (`npm test` in `deploy/cf-remote-relay/` or equivalent), Go unit/race tests (`go test -race ./internal/wsremote/... ./internal/mcp/... ./internal/wsdashboard/...`) covering path-escape/symlink/`.ssh` rejection, SHA-256 tamper rejection, atomic staging, `<ws:attach>` rewriting (including code-span preservation), outbound placeholder text, appended tags for PWA uploads matched by `attach_id`, plaintext cap enforcement and worker `max_blob_bytes` = plaintext cap + framing overhead, chunked-AEAD truncation/reorder rejection, Go/TS test-vector parity, old-daemon decoding of a mesh `mail` unaffected and `attach_mail` / `host_capabilities` ignored, and `GOOS=windows go vet`.
 
+### Result (1f7ed5cc4) - 2026-12-08
+
+- **What landed.**
+  - **Contract spine** `internal/wsremote/attachments.md` (c9c20aee7). Amended in 62c561685 for the staged-file naming.
+  - **Relay blobs (200f708e0)** in `deploy/cf-remote-relay/`:
+    - `src/blobs.js` adds `PUT`/`GET /v1/blobs/:blob_id`, with `blob_id` matching `^[0-9a-f]{32}$`. Bytes stream straight to and from R2 and never pass through DO `serial()`. Device bearer auth goes through the internal `/__internal/blob-auth` DO request.
+    - The rate-limit buckets `blob-put/` (32 burst, 0.5/s) and `blob-get/` (120 burst, 2/s) are independent of the chat token bucket.
+    - `max_blob_bytes` = 26,220,800, which is the 25 MiB plaintext cap plus 16 B per 64 KiB chunk.
+    - GET responses carry `Cache-Control: private, no-store` and `nosniff`. Objects older than 7 days get a lazy 404.
+    - `/v1/health` reports `blobs` and `max_blob_bytes`. Without a binding the relay returns 501 `blobs_unavailable`.
+    - The `BLOBS_R2` binding is commented out in `wrangler.toml`, and the README documents the bucket and lifecycle setup.
+  - **Crypto and client (38db010b8).**
+    - `internal/wsblob` provides the chunked XChaCha20-Poly1305 framing from Decision 7, with per-chunk nonce XOR and a final-chunk AAD flag, plus a streaming `Seal`/`Open` and a bounded-retry relay `Client`.
+    - `frontend/src/remote-chat/blob-crypto.ts` mirrors it. Both implementations pass the shared vectors in `internal/wsblob/testdata/vectors.json`.
+  - **Parsing and staging (793941af2).**
+    - `internal/wsattach` provides the `<ws:attach>` parser and rewriter (code-span and fence aware), descriptor validation, and containment through `Resolve`. Containment uses EvalSymlinks, rejects `.git`, applies the sensitive denylist, and checks Lstat, regular-file status and SameFile. It also covers snapshots, MIME sniffing, JPEG thumbnails and atomic `Stage`.
+    - `internal/wssensitive` is now the single source of the sensitive-path denylist; `wsdashboard/fs_outside.go` aliases it.
+    - `internal/wsinbox/staged_attachments.go` defines the `-r` staged names and a 7-day `SweepStagedAttachments`.
+  - **Outbound (84a1d7eaa).**
+    - The relay health probe drives the directory `attachments` flag and its deltas, plus the mesh `host_capabilities` feature `attachments`.
+    - Certified attachment owner slots are exposed through `Bridge.AttachOwnerSlots`.
+    - The strict mesh `attach_mail` kind and the optional `attachments` on `room_event`, `reply`, `message` and `room_sync_event` envelopes.
+    - The MCP send seam passes the containment roots and returns the additive `transfer_id`/`transfer_status` result fields.
+    - Owner replies run snapshot → seal → upload outside locks → re-validate → one outbox row with descriptors and placeholders. The local drawer gets placeholders only.
+  - **Inbound (1f7ed5cc4).**
+    - A durable `remote_attach_jobs` queue, mirrored in memory, takes device `message`s and mesh `attach_mail`s that carry attachments. Each is deduplicated and persisted before it is acknowledged.
+    - One sequential worker owned by the bridge downloads, checks length, opens, verifies SHA-256, re-sniffs, stages and rewrites or appends receiver tags. It then delivers through `AdmitInbound` or `AdmitMesh`, and dispatches receipts and room echoes on the actor.
+    - Failures become rejected, expired, or unavailable-after-24h notices.
+- **Verification.** Leaf runs, full output read:
+  - `npm test` in `deploy/cf-remote-relay`: 205/205.
+  - TS blob-crypto vectors: 9/9.
+  - `go build ./...`: PASS.
+  - `GOOS=windows go vet ./...`: PASS.
+  - `go test -race ./internal/wsremote/... -count=1`: PASS (67.4 s).
+  - Filtered race tests for `cmd/ws-mcp` and `internal/mcp` (`^Test(Remote|Mailbox|MailRelation|LeadMailbox|CompanionRemote)`): PASS.
+  - `go test -race ./internal/wsattach/... ./internal/wsinbox/... ./internal/wsblob/...`: PASS.
+  - `go test -race ./internal/wsdashboard/ -run Remote`: PASS.
+  - `go test ./internal/wstestutil/... -short`: PASS.
+  - `gofmt`: clean. `git diff --check`: clean. Every authored file is LF-only and under 40,960 B.
+  - Known unrelated baseline failures in the unfiltered `wsdashboard` suite: `TestSelectionComposerPopupImagesAndOwnership` (missing capsule init, reproduces on the original code) and a port race in `TestFSMockLANAuthAndExistingCapRoutesUnchanged`.
+- **Decisions.**
+  - Staged files are named `<16 hex>-r<idx>.<ext>`, not `<16 hex>-<idx>.<ext>`, so the dashboard's 24-hour unreferenced-image sweep cannot delete them. They get their own 7-day sweep.
+  - The containment roots are the worktree, the session inbox, and the Review, Report and Prompt artifact directories. Whiteboard mockups are SQLite blobs with no filesystem directory, so there is no mockup root.
+  - WebP thumbnails are omitted because `x/image` is not a dependency. JPEG, PNG and GIF sources get JPEG thumbnails.
+  - The generated `internal/mcp/tools_generated.go` was regenerated with the generator and is exempt from the size cap for authored files.
+  - Final rewritten text is persisted before admission, because `AdmitInbound` rejects changed content on a prepared request.
+  - Room-event staging and group-room carriage are deferred to Phase 2, following Decisions 8–10.
+- **Deployment (not run here; for the owner or lead):**
+  - `npx wrangler r2 bucket create ws-remote-blobs`
+  - `npx wrangler r2 bucket lifecycle add ws-remote-blobs attachments-seven-days --expire-days 7`
+  - Uncomment the `[[r2_buckets]] binding = "BLOBS_R2"` block in `deploy/cf-remote-relay/wrangler.toml`.
+  - `npx wrangler deploy`
+
 ### Phase 2: Owner-Approval-Gated Agent File Transfers & PWA Image Viewer / File Upload UI
 
 Wire the Snapshot-Before-Approve state machine for remote agent-to-agent transfers and build the PWA image viewer, file uploader, and approval UX:
