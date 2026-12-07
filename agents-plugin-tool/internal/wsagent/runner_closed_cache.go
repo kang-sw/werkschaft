@@ -26,6 +26,7 @@ type closedSummary struct {
 	awaitingReport, settledInterruptError bool
 	state                                 State
 	wsKey, companionRole, holderID        string
+	miniOwnerReplyID                      string
 	openGen                               uint64
 	lastActiveAt                          string
 	retiredAt                             time.Time
@@ -44,7 +45,7 @@ func (s closedSummary) record() Record {
 		Cwd: st.Cwd, Parent: st.Parent, Lead: st.Lead, CreatedAt: st.CreatedAt,
 		ClosedAt: st.ClosedAt, NativeDiscardedAt: s.nativeDiscardedAt, HandedOffAt: st.HandedOffAt, Label: st.Label, Tier: st.Tier,
 		Model: st.Model, Provider: st.Provider, Effort: st.Effort, WSKey: s.wsKey,
-		CompanionRole: s.companionRole, HolderID: s.holderID, HostPID: s.hostPID,
+		CompanionRole: s.companionRole, MiniOwnerReplyID: s.miniOwnerReplyID, HolderID: s.holderID, HostPID: s.hostPID,
 		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly,
 		ComputerUseAccess: st.ComputerUseAccess, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
 		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
@@ -105,7 +106,7 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	if !hadPrev {
 		rev = r.nextClosedRevLocked()
 	}
-	s := closedSummary{privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole,
+	s := closedSummary{privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole, miniOwnerReplyID: rec.MiniOwnerReplyID,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
 		queuedCount: len(rec.Queued), hasPendingReports: len(rec.PendingReports) != 0,
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,

@@ -572,6 +572,20 @@ var schema = []string{
 		updated_at INTEGER NOT NULL DEFAULT 0
 	)`,
 
+	// Type 2 per-lead mini selection and identity. T0: older schema-1 writers
+	// never touch this table, including when they update support_state.
+	`CREATE TABLE IF NOT EXISTS mini_assistant_state (
+		lead_reply_id TEXT NOT NULL PRIMARY KEY,
+		mini_reply_id TEXT NOT NULL DEFAULT '',
+		explicit_harness TEXT NOT NULL DEFAULT '',
+		explicit_provider TEXT NOT NULL DEFAULT '',
+		explicit_model TEXT NOT NULL DEFAULT '',
+		explicit_effort TEXT NOT NULL DEFAULT '',
+		updated_at INTEGER NOT NULL DEFAULT 0
+	)`,
+	`CREATE UNIQUE INDEX IF NOT EXISTS idx_mini_assistant_mini_reply_id
+		ON mini_assistant_state(mini_reply_id) WHERE mini_reply_id != ''`,
+
 	// Repos whose owner chose "Don't ask for this repo" on the dashboard's
 	// unbootstrapped-repository prompt. UI state only; never written to the
 	// repository. T0 additive table: SchemaVersion stays 1 so older binaries
