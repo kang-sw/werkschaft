@@ -504,19 +504,6 @@
     "261206-feat-rig-studio-fk-ik-snap-world-pin-and-surface-snap": {
       "registered_at": "2026-12-06T06:29:48Z"
     },
-    "261206-feat-topbar-alarm-history-and-durable-alert-store": {
-      "registered_at": "2026-12-06T13:56:50Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T23:49:37Z",
-        "impl": {
-          "branch": "impl/develop/mama-speak-scorn"
-        }
-      }
-    },
     "261206-feat-unified-three-tier-marketplace-and-asset-packs": {
       "registered_at": "2026-12-06T03:37:20Z"
     },
@@ -574,6 +561,9 @@
           "branch": "impl/develop/bath-wipe-carol"
         }
       }
+    },
+    "261207-feat-wb-overview-topic-card-relative-time": {
+      "registered_at": "2026-12-07T02:48:03Z"
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
       "registered_at": "2026-12-06T15:16:30Z",
