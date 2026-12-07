@@ -440,7 +440,8 @@ export class RemoteChatBroker {
       room.pending_flush_event_ids = [...new Set([...room.pending_flush_event_ids, event.event_id])];
     }
     room.updated_at = this.stamp();
-    if (!await this.store.commitEvent(event.event_id, { message, conversation: room })) return;
+    if (!await this.store.commitEvent(event.event_id, { message, conversation: room, append_reply: event.type === "reply" })) return;
+    Object.assign(room, await this.store.getConversation(room.conv_id));
     this.conversations.set(room.conv_id, room);
     if (event.type === "reply" && this.activeConversation !== room.conv_id) {
       const count = this.getUnreadCount(room.conv_id) + 1;
@@ -599,14 +600,16 @@ export class RemoteChatBroker {
     if (room.muted || room.hop_paused || room.forwarding_stopped || this.forwardingStops.has(room.conv_id)) return;
     const events = new Set(wave.eventIds);
     const replies = (await this.store.listMessages(convId)).filter((m) => events.has(m.event_id) && m.role === "agent");
-    const patch = await claimForwardWave(this.store, convId, replies, this.stamp(), () => this.newId(),
+    const claim = await claimForwardWave(this.store, convId, replies, this.stamp(), () => this.newId(),
       (room, member) => this.forwardingEligibility(room, member) !== false, m => this.memberLabel(m));
+    if (claim.room) {
+      Object.assign(room, claim.room);
+      this.conversations.set(convId, room);
+      this.emit({ type: "conversation", conversation: room });
+    }
+    if (claim.reason === "paused" || claim.reason === "muted" || claim.reason === "stopped") return;
     this.waves.delete(convId);
-    if (!patch?.conversation) return;
-    Object.assign(room, patch.conversation);
-    this.conversations.set(convId, room);
-    this.emit({ type: "conversation", conversation: room });
-    await this.retryForwardingNow();
+    if (claim.reason === "claimed") await this.retryForwardingNow();
   }
 
   private forwardingEligibility(room: ConversationRecord, member: MemberRef): boolean | undefined {
@@ -653,11 +656,17 @@ export class RemoteChatBroker {
 
   setUnlimitedHops(convId: string, enabled: boolean): Promise<void> {
     return this.enqueue(async () => {
-      const room = this.room(convId);
-      if (room.conv_kind !== "group") return;
-      setUnlimitedForwarding(room, enabled);
+      const patch = await this.store.updateForwarding(convId, room => {
+        if (room.conv_kind !== "group") return;
+        setUnlimitedForwarding(room, enabled);
+        return { conversation: room };
+      });
+      const room = patch?.conversation;
+      if (!room) return;
+      this.conversations.set(convId, room);
+      this.emit({ type: "conversation", conversation: room });
       this.holdPendingReplay(room);
-      await this.saveRoom(room);
+      if (room.forward_pending_event_ids?.length) await this.bufferWave(room, room.forward_pending_event_ids);
       if (enabled) await this.releasePending(room, true);
       await this.scheduleWave(room);
     });
@@ -685,10 +694,16 @@ export class RemoteChatBroker {
   continueHops(convId: string, delta = 4): Promise<void> {
     return this.enqueue(async () => {
       if (!Number.isSafeInteger(delta) || delta <= 0) throw new Error("Hop extension must be positive");
-      const room = this.room(convId);
-      room.hop_budget += delta;
-      room.hop_paused = false;
-      await this.saveRoom(room);
+      const patch = await this.store.updateForwarding(convId, room => {
+        room.hop_budget += delta;
+        room.hop_paused = false;
+        return { conversation: room };
+      });
+      const room = patch?.conversation;
+      if (!room) return;
+      this.conversations.set(convId, room);
+      this.emit({ type: "conversation", conversation: room });
+      if (room.forward_pending_event_ids?.length) await this.bufferWave(room, room.forward_pending_event_ids);
       if (this.waves.has(convId)) await this.flushWave(convId);
     });
   }
