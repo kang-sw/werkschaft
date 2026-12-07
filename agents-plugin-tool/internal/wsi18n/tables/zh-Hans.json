@@ -7439,5 +7439,7 @@
   "js.cq.title": "命令与迷你助手",
   "js.cq.ucmd.ask": "请求",
   "js.cq.ucmd.edit": "编辑",
-  "js.cq.ucmd.run": "运行"
+  "js.cq.ucmd.run": "运行",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "切换实时开发源",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "允许在发布构建中运行时切换实时开发源。开发构建始终允许切换。仅全局设置生效，每次请求时检查。还原和 EMS 恢复始终可用。"
 }

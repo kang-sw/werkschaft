@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -29,7 +30,7 @@ func TestBoardHoldScrollBrowser(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	var cmds strings.Builder
 	for i := 1; i <= 8; i++ {

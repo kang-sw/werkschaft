@@ -99,6 +99,9 @@ func isDaemonCurlForbiddenPath(cleanPath string) bool {
 		}
 	}
 	switch {
+	case lower == "/api/dev/live-source/swap":
+		// A live source controls executable code on the dashboard origin.
+		return true
 	case lower == "/insights" || strings.HasPrefix(lower, "/insights/") ||
 		lower == "/api/insights" || strings.HasPrefix(lower, "/api/insights/"):
 		return true

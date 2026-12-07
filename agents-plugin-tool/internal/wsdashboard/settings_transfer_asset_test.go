@@ -2,8 +2,6 @@ package wsdashboard
 
 import (
 	"bytes"
-	"errors"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,11 +28,10 @@ func TestSettingsTransferGeneratedAssetDevRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generatedAssetFrom(root, settingsTransferModule); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing dev module must not fall back to embed: %v", err)
-	}
-	SetDevAssets(root)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	_, missingErr := generatedAssetFrom(root, settingsTransferModule)
+	assertMissingGeneratedModule(t, settingsTransferModule, missingErr)
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
 	var lastName string
 	for _, body := range []string{"export const openSettingsTransfer = 1;", "export const openSettingsTransfer = 2;"} {
 		if err := os.WriteFile(filepath.Join(gen, settingsTransferModule), []byte(body), 0644); err != nil {
@@ -66,7 +63,7 @@ func TestSettingsTransferGeneratedAssetDevRoot(t *testing.T) {
 }
 
 func TestSettingsTransferGeneratedAssetEmbedSmoke(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := settingsTransferAsset()
 	if name == "" && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {
 		t.Skip("frontend build has not run")

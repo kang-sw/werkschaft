@@ -7439,5 +7439,7 @@
   "js.cq.title": "커맨드 및 미니 어시스턴트",
   "js.cq.ucmd.ask": "요청",
   "js.cq.ucmd.edit": "편집",
-  "js.cq.ucmd.run": "실행"
+  "js.cq.ucmd.run": "실행",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "라이브 개발 소스 교체",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "릴리스 빌드에서 실행 중 라이브 개발 소스를 교체하도록 허용합니다. 개발 빌드에서는 항상 허용됩니다. 전역 설정만 적용되며 요청마다 확인합니다. 되돌리기와 EMS 복구는 항상 사용할 수 있습니다."
 }

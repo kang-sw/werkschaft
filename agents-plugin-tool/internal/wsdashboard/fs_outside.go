@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -527,7 +528,11 @@ func (d *Daemon) writeOutsideRemint(w http.ResponseWriter, r *http.Request, repl
 		return
 	}
 	_, _, g, ok := parseOutside(capability)
-	a, err := loadDashboardAssets()
+	snap := wsdevassets.Current()
+	a, err := loadDashboardAssetsFor(snap)
+	if ok && writeLiveAssetError(w, r, snap, err, true) {
+		return
+	}
 	var raw [16]byte
 	if _, rerr := rand.Read(raw[:]); !ok || err != nil || rerr != nil {
 		fsNotFound(w)
@@ -549,6 +554,9 @@ func (d *Daemon) writeOutsideRemint(w http.ResponseWriter, r *http.Request, repl
 	var buf bytes.Buffer
 	if err := a.templateFor(lang).ExecuteTemplate(&buf, "file-remint", page); err != nil {
 		fmt.Fprintf(d.log, "dashboard: render file-remint: %v\n", err)
+		if writeLiveAssetError(w, r, snap, err, true) {
+			return
+		}
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}

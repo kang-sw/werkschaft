@@ -5,6 +5,7 @@ import "html/template"
 func pageDataBase(view View, a *pageAssets) *pageData {
 	p := &pageData{
 		View:        view,
+		assets:      a,
 		icons:       a.icons,
 		onPage:      map[int]bool{},
 		panelOnPage: map[string]bool{},

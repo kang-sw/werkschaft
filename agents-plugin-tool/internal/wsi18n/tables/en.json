@@ -7439,5 +7439,7 @@
   "js.cq.title": "Command & Mini-Assistant",
   "js.cq.ucmd.ask": "Ask",
   "js.cq.ucmd.edit": "Edit",
-  "js.cq.ucmd.run": "Run"
+  "js.cq.ucmd.run": "Run",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "Live dev-source swap",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Allows runtime live dev-source swaps in release builds. Dev builds always allow swaps. Global only; applies on each request. Revert and EMS recovery are always available."
 }

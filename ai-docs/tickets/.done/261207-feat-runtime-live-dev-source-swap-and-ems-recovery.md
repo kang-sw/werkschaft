@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: fd55a8896be30bb0
 sage-review-completeness-reviewed: fd55a8896be30bb0
+completed: 2026-12-07
 ---
 
 # Runtime live dashboard/whiteboard dev-source switching and zero-dependency EMS recovery API
@@ -552,6 +553,90 @@ Verification (Phase 1):
   scoped) on the remote builder, then one broader `-race` run of those
   packages as the final gate.
 
+### Result (c19c810e2) - 2026-12-07
+
+What landed, on `impl/develop/shrug-scope-petal`:
+
+- `f75dac6f7`: `wsdevassets` snapshot API.
+  - `Snapshot{Root, Gen}` with `Current`/`Embedded`/`Swap`/`Revert`, a
+    CAS publish, and a per-snapshot `Changed()` channel closed on
+    replacement.
+  - Revert from an inactive state returns the same snapshot (2854).
+  - `ObserveReads` read hook for tests.
+  - Hardened `ReadFile` (2849), with a deterministic resolve/open test hook.
+- `31bd69269`: memo guard (2847).
+  - `internal/mcp` board render memo and topic-scoped single-flight key,
+    both keyed by the captured generation.
+  - Tests in `dashboard_snapshot_memo_test.go`.
+- `6acb1737d`: every former `devAssets.Load()` consumer takes a captured
+  snapshot.
+  - Includes the `...For(snap)` loaders in `wsdashboard` and `wswhiteboard`,
+    `generatedAsset`, and the `*Asset()` helpers.
+  - `insightsReportRuntime` and `ImageViewerAssets` are pinned to
+    `Embedded()` (2855).
+  - Tests switch from `SetDevAssets` to `wsdevassets.Swap`/`Revert`.
+- `92118c5bf`: `dev_recovery.go` and its wiring.
+  - `writeLiveAssetError` and `recordLiveBuildError`.
+  - Literal error page and EMS page (2832/2833/2844/2845/2853): no-store,
+    nosniff, and frame-deny headers with a `default-src 'none'` CSP.
+  - `GET /dev/ems`, `POST /dev/ems/revert` (303 to `/dev/ems?reverted=1`),
+    and `GET /api/dev/live-source`.
+  - The generation wake in the SSE loop (2846), with one per-generation
+    `generationAssets` record and a `dev-error-<gen>` id.
+  - Startup `EnableDevAssets` goes through `Swap`, so an env-var start is
+    generation 1 (2852).
+  - Tests: `dev_generation_test.go`, `dev_recovery_test.go`, and the
+    Playwright `dev-recovery.browser.cjs` native-form test.
+- `c19c810e2` (review fix): the Insights frame (`/insights?frame=1`) now
+  routes live build failures through `writeLiveAssetError` with its
+  captured snapshot. `TestDevLiveInsightsErrors` covers a broken live
+  `insights.tmpl` and a missing `insights-page.mjs`.
+- `c6510c89a`: gofmt import order in 10 `wsdashboard` files touched by
+  `6acb1737d`.
+
+Verification, on remote w5090 with full logs read:
+
+- Final gate at `c6510c89a`, all passing:
+  - `node frontend/build.mjs --install` and
+    `python3 scripts/generate-package-assets.py`.
+  - `go vet ./internal/wsdashboard ./internal/mcp ./internal/wsconfigservice`.
+  - `go test -count=1 -v -run 'TestDev|TestLiveSourceChip|TestInsights' -skip TestInsightsPageBrowser ./internal/wsdashboard`
+    (non-short): 82 PASS, plus 1 SKIP, `TestInsightsReportOfflineSample`,
+    an export helper that needs `WS_INSIGHTS_SAMPLE_DIR`. This run
+    includes `TestDevRecoveryNativeFormBrowser` and
+    `TestDevLiveInsightsErrors`.
+  - `go test -race -count=1 -run 'TestDev|Snapshot|DevAssets|Memo|LiveSource'`
+    over `./internal/wsdevassets ./internal/wswhiteboard ./internal/mcp`
+    and `./internal/wsdashboard` (non-short, so the `devSource` live-tree
+    tests run): ok.
+  - `-race -short ./internal/mcp ./internal/wsconfigservice`: ok.
+  - `TestTestwaitRatchet`: ok.
+- Broad `-race -short` at `750bd7c72`: `wsdevassets`, `wsdashboard`, and
+  `wswhiteboard` ok. `mcp` failed only `TestTransferPortabilityInventoryAudit`,
+  fixed in `f99043daf` and rerun ok above.
+- `TestDevRecoveryNativeFormBrowser` is a plain CommonJS Playwright script.
+  It prints no TAP `# skipped` line; its `--- PASS` shows that it ran.
+
+Decisions:
+
+- The mixed-generation test asserts markers in each tree's
+  `dashboard.tmpl` and the whiteboard `page.css`, both carried by the
+  captured snapshot.
+- `last_error` stays recorded until a newer live failure replaces it.
+  `ws-mcp.md` documents it as the last failed live build.
+
+Residual: the full `-run Browser` suite on this branch had 86 failures and
+hit the 60m timeout. No full-suite baseline exists. A sample of 18 failing
+browser tests was rerun on the start commit `4ef3228c4`:
+
+- 17 fail there with the same assertions.
+- `TestBoardStateFilterBrowser` fails identically on both once the
+  baseline export has its reference mockup.
+- `TestPermissionUIBrowser` fails only late in long runs; alone it passes
+  2 of 2 on both.
+
+These look like pre-existing suite drift, not this ticket.
+
 ### Phase 2: Runtime swap API, build/opt-in gate, setting, indicator
 
 Depends on Phase 1 (snapshot API, wake, EMS, status).
@@ -619,3 +704,68 @@ Verification (Phase 2):
   4. Fix the file and reload; the page renders normally.
   5. Open `/dev/ems` and click revert. Tabs return to the embedded assets
      with no daemon restart.
+
+### Result (f99043daf) - 2026-12-07
+
+What landed, on `impl/develop/shrug-scope-petal`:
+
+- `2fb3f9a1b`: `dev_swap.go`.
+  - `swapAllowed(version, cfg)`: a dev build means a prerelease of exactly
+    `dev` (2843). Otherwise the global `dashboard.dev_source_swap_enabled`
+    override must be `"true"`. It is read on every call through
+    `wsconfig.GlobalOverride`, and a nil config means disabled (2848).
+  - `POST /api/dev/live-source/swap` checks, in order: `localViewer` (404),
+    POST (405), `sameOrigin` (403), the gate (403 with the reason), and a
+    4 KiB strict JSON body (400).
+  - Path normalization accepts a repo root, worktree root, or
+    `agents-plugin-tool`. It checks rail-inventory admission with a
+    casefold-safe `Rel` (2851) both before and after `wsdevassets.Open`.
+    Then it calls `Swap` and logs one line.
+  - The status JSON is shared with `GET /api/dev/live-source`.
+  - `daemon.curl` forbids the swap path (2841).
+  - Tests in `dev_swap_test.go` and `daemon_curl_test.go`.
+- `df6283eab`: the setting and the indicator.
+  - `dashboard.dev_source_swap_enabled` is declared in
+    `agents-plugin-wsflow/dashboard-config-manifest.json` (boolean, default
+    false, global) and registered global-only.
+  - Settings catalog row, 11 locale tables, and description digests,
+    following `config-settings-ui.md`.
+  - The literal `Live source · <basename>` chip linking to `/dev/ems`
+    (2850): only for local viewers on unframed shell pages while active.
+    Inactive output is byte-identical. Tests in `dev_indicator_test.go`.
+- `c13af1495`: the `ConfigKeyDevSourceSwapEnabled` constant, shared by the
+  gate and `manifestGlobalOnlyKeys`.
+- `750bd7c72`: the `ai-docs/manuals/ws-mcp.md` Dev assets section.
+  - Route table, gate and admission, and a curl example.
+  - The `WS_MCP_DASHBOARD_DEV_SOURCE` env table row.
+- `f99043daf`: config transfer hard-excludes the new key.
+  - Change in `wsconfigservice/transfer_portability.go`, with a test row
+    and an `internal/mcp` audit row.
+  - Like `dashboard.lan_enabled`, a machine-local opt-in must not travel
+    with an exported config.
+
+Verification, on remote w5090 with full logs read:
+
+- The Phase 1 final gate at `c6510c89a` covered the `TestDev*` swap, gate,
+  and admission tests and `TestLiveSourceChip*`. It ran them non-short and
+  under `-race`, together with `-race -short` for `internal/mcp` and
+  `internal/wsconfigservice`.
+- At `750bd7c72`, all passing:
+  - `python3 scripts/generate-package-assets.py --check`.
+  - `go test ./internal/mcp ./internal/wsi18n ./internal/wspackage -run 'Settings|Manifest'`.
+  - `go vet` on the touched packages.
+- The Linux symlink-escape and Windows-casefold admission cases ran and
+  passed in `dev_swap_test.go`.
+
+Decisions:
+
+- The chip is applied in `serveShellStatus`, the only top-level full-HTML
+  shell writer for `/` and `/s/<id>`.
+- The route also answers 400 when `wsdevassets.Open` fails and 403 when the
+  re-admission check fails. `ws-mcp.md` follows the code.
+- The transfer exclusion was added because the inventory audit requires
+  every new config key to be classified.
+
+Not run: the manual Werkschaft-Dev dogfood steps 1-5. They need an
+interactive dev daemon and stay for the lead or user. The automated route,
+SSE, error-page, and EMS tests cover the same transitions.

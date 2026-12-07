@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -29,13 +30,17 @@ func (d *Daemon) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	lang, pref := requestLang(r)
 	view := IndexView{Version: d.endpoint.Version, Lang: lang, LangPref: pref, Theme: requestTheme(r)}
-	html, err := renderIndexPage(view, nil, nil, localViewer(r), true, requestScriptOrigin(r))
+	snap := wsdevassets.Current()
+	html, err := renderIndexPageFor(snap, view, nil, nil, localViewer(r), true, requestScriptOrigin(r))
 	if err == nil {
 		admitShellFrame(w, frameAncestorsSelf)
 		writeHTML(w, html)
 		return
 	}
 	fmt.Fprintf(d.log, "dashboard: render index: %v\n", err)
+	if writeLiveAssetError(w, r, snap, err, true) {
+		return
+	}
 	http.Error(w, "render failed", http.StatusInternalServerError)
 }
 
@@ -167,8 +172,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(rest, "dashboard-") && (strings.HasSuffix(rest, ".js") || strings.HasSuffix(rest, ".css")) {
-		a, err := loadDashboardAssets()
+		snap := wsdevassets.Current()
+		a, err := loadDashboardAssetsFor(snap)
 		if err != nil {
+			if writeLiveAssetError(w, r, snap, err, false) {
+				return
+			}
 			http.Error(w, "assets unavailable", http.StatusInternalServerError)
 			return
 		}
@@ -438,7 +447,8 @@ func (d *Daemon) handleSessionPage(w http.ResponseWriter, r *http.Request, reply
 // (?frame=1): framedPage's read, windowed per request on a clone, so the
 // shared render and its hashes stay canonical, whatever ?anchor= names.
 func (d *Daemon) serveFramedPage(w http.ResponseWriter, r *http.Request, replyID, lang string) {
-	page, pr, status := d.framedPage(r, replyID)
+	snap := wsdevassets.Current()
+	page, pr, status := d.framedPageFor(snap, r, replyID)
 	switch status {
 	case http.StatusServiceUnavailable:
 		http.Error(w, "session temporarily unavailable", status)
@@ -448,16 +458,22 @@ func (d *Daemon) serveFramedPage(w http.ResponseWriter, r *http.Request, replyID
 		return
 	}
 	err := errors.New("session regions failed to render")
+	if pr.assetErr != nil {
+		err = pr.assetErr
+	}
 	if pr.regions != nil {
 		page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
 		var html string
-		if html, err = renderSessionPageData(page); err == nil {
+		if html, err = renderSessionPageDataFor(snap, page); err == nil {
 			admitShellFrame(w, sessionPageCSP(true))
 			writeHTML(w, html)
 			return
 		}
 	}
 	fmt.Fprintf(d.log, "dashboard: render session %s: %v\n", replyID, err)
+	if writeLiveAssetError(w, r, snap, err, true) {
+		return
+	}
 	http.Error(w, "render failed", http.StatusInternalServerError)
 }
 
@@ -480,6 +496,7 @@ func (d *Daemon) serveShell(w http.ResponseWriter, r *http.Request, view *Sessio
 }
 
 func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *SessionView, src string, status int) {
+	snap := wsdevassets.Current()
 	lang, pref := requestLang(r)
 	page := shellPageData{
 		Agents: d.agents != nil,
@@ -501,17 +518,20 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		}
 		page.Title += " - Werkschaft (alpha)"
 	}
-	rail, err := renderRailRegion(d.railView(d.pagesIn(lang)), lang)
+	rail, err := renderRailRegionFor(snap, d.railView(d.pagesIn(lang)), lang)
 	if err == nil {
 		page.regions = regionSet{regionRail: rail}
 		var html string
-		if html, err = renderShellPage(page, view, requestScriptOrigin(r)); err == nil {
+		if html, err = renderShellPageFor(snap, page, view, requestScriptOrigin(r)); err == nil {
 			w.Header().Set("Content-Security-Policy", sessionPageCSP(false))
-			writeHTMLStatus(w, status, html)
+			writeHTMLStatus(w, status, withLiveSourceChip(r, snap, html))
 			return
 		}
 	}
 	fmt.Fprintf(d.log, "dashboard: render shell: %v\n", err)
+	if writeLiveAssetError(w, r, snap, err, true) {
+		return
+	}
 	http.Error(w, "render failed", http.StatusInternalServerError)
 }
 

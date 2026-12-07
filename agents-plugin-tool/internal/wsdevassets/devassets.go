@@ -2,15 +2,112 @@
 // agents-plugin-tool source tree instead of the embedded copies, so a
 // template, stylesheet, or script edit shows on the next request with no
 // rebuild. It is a development aid: the daemon turns it on only when asked.
+//
+// The process-wide switch is one atomic Snapshot (Current). A request or
+// render loads it once and threads it through every asset read of that
+// response, so no response mixes two generations of the live source.
 package wsdevassets
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 )
+
+// Snapshot is one published generation of the live asset source. Root nil
+// means inactive: the embedded assets, with no file I/O. Gen increases on
+// every published change (a swap, or a revert from an active root).
+// Snapshots are immutable once published; compare them by pointer.
+type Snapshot struct {
+	Root *Root
+	Gen  uint64
+	// changed is closed when a newer snapshot replaces this one. The pinned
+	// Embedded snapshot has none, so its Changed channel never fires.
+	changed chan struct{}
+}
+
+// Active reports whether s serves a live source root.
+func (s *Snapshot) Active() bool { return s != nil && s.Root != nil }
+
+// Changed returns a channel that is closed once a newer snapshot replaces s
+// as Current, so a long-lived loop can select on it and reload Current. The
+// Embedded snapshot's channel is nil and never fires.
+func (s *Snapshot) Changed() <-chan struct{} { return s.changed }
+
+var (
+	current atomic.Pointer[Snapshot]
+	// embedded is the pinned inactive snapshot {nil, 0} for consumers that
+	// must stay on the embedded assets whatever Current is.
+	embedded = &Snapshot{}
+)
+
+func init() { current.Store(&Snapshot{changed: make(chan struct{})}) }
+
+// Current returns the published snapshot. It never returns nil: until the
+// first Swap it is {nil, 0}.
+func Current() *Snapshot { return current.Load() }
+
+// Embedded returns the pinned inactive snapshot {nil, 0}. It is never
+// published and never changes.
+func Embedded() *Snapshot { return embedded }
+
+// Swap publishes {root, prev.Gen+1} and returns it. Swapping to the root
+// already active still publishes a new generation (a forced refresh). A nil
+// root is Revert.
+func Swap(root *Root) *Snapshot {
+	if root == nil {
+		return Revert()
+	}
+	return publish(func(*Snapshot) (*Root, bool) { return root, true })
+}
+
+// Revert publishes {nil, prev.Gen+1} when a root is active and returns it.
+// While inactive it publishes nothing and returns the current snapshot
+// unchanged, so a needless generation never wakes a stream.
+func Revert() *Snapshot {
+	return publish(func(prev *Snapshot) (*Root, bool) { return nil, prev.Root != nil })
+}
+
+func publish(next func(prev *Snapshot) (*Root, bool)) *Snapshot {
+	for {
+		prev := current.Load()
+		root, change := next(prev)
+		if !change {
+			return prev
+		}
+		snap := &Snapshot{Root: root, Gen: prev.Gen + 1, changed: make(chan struct{})}
+		if current.CompareAndSwap(prev, snap) {
+			// Exactly one CAS replaces prev, so its channel closes once.
+			close(prev.changed)
+			return snap
+		}
+	}
+}
+
+// readObserver, when set, sees the relative path of every ReadFile on any
+// Root (ObserveReads).
+var readObserver atomic.Pointer[func(rel string)]
+
+// ObserveReads installs fn to be called with rel at the start of every
+// ReadFile on any Root, for tests that count live file reads, and returns a
+// func that restores the previous observer.
+func ObserveReads(fn func(rel string)) (restore func()) {
+	var p *func(string)
+	if fn != nil {
+		p = &fn
+	}
+	prev := readObserver.Swap(p)
+	return func() { readObserver.Store(prev) }
+}
+
+// readHook, when set by this package's tests, runs at the named ReadFile
+// stage: "resolved" after the first resolution, before the open; "opened"
+// after the open, before the re-resolution.
+var readHook func(stage, rel string)
 
 // AssetDirs are the asset directories, relative to the source root, a dev
 // root must hold.
@@ -54,12 +151,54 @@ func (r *Root) Dir() string { return r.real }
 // ReadFile reads rel, a path relative to the source
 // root. It refuses an absolute or ".."-escaping rel, and a file whose real
 // path is outside the root.
+//
+// go.mod predates os.Root, so a swap of the file for an out-of-root symlink
+// between the resolution and the open is caught after the fact: ReadFile
+// resolves and confines rel, opens the resolved path, resolves and confines
+// rel again, and requires the opened handle and the re-resolved path to be
+// the same file.
 func (r *Root) ReadFile(rel string) ([]byte, error) {
+	if fn := readObserver.Load(); fn != nil {
+		(*fn)(rel)
+	}
 	path, err := r.resolve(rel)
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(path)
+	if readHook != nil {
+		readHook("resolved", rel)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("dev assets: %w", err)
+	}
+	defer f.Close()
+	if readHook != nil {
+		readHook("opened", rel)
+	}
+	again, err := r.resolve(rel)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("dev assets: %w", err)
+	}
+	now, err := os.Stat(again)
+	if err != nil {
+		return nil, fmt.Errorf("dev assets: %w", err)
+	}
+	if !os.SameFile(opened, now) {
+		return nil, fmt.Errorf("dev assets: %q changed while it was read", rel)
+	}
+	var buf bytes.Buffer
+	if size := opened.Size(); size > 0 && int64(int(size)) == size {
+		buf.Grow(int(size) + bytes.MinRead)
+	}
+	if _, err := buf.ReadFrom(f); err != nil {
+		return nil, fmt.Errorf("dev assets: %w", err)
+	}
+	return buf.Bytes(), nil
 }
 
 func (r *Root) resolve(rel string) (string, error) {

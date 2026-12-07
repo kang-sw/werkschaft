@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 var generatedCommandScript atomic.Pointer[func() ([]byte, error)]
@@ -15,11 +17,12 @@ func RegisterGeneratedCommandScript(fn func() ([]byte, error)) {
 	generatedCommandScript.Store(&fn)
 }
 
-func commandScript() (string, error) {
+func commandScript() (string, error) { return commandScriptFor(wsdevassets.Current()) }
+func commandScriptFor(snap *wsdevassets.Snapshot) (string, error) {
 	var raw []byte
 	var err error
-	if root := devAssets.Load(); root != nil {
-		raw, err = root.ReadFile("internal/wsdashboard/assets/generated/command-shortcut-classic.mjs")
+	if snap.Root != nil {
+		raw, err = readLiveGenerated(snap, "internal/wsdashboard/assets/generated/command-shortcut-classic.mjs", generatedCommandScript.Load())
 	} else if provider := generatedCommandScript.Load(); provider != nil {
 		raw, err = (*provider)()
 	} else {

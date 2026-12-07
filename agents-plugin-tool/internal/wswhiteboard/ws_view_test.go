@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/yuin/goldmark/text"
 	xhtml "golang.org/x/net/html"
 )
@@ -778,7 +779,7 @@ Mlt &lt; Mgt &gt; N
 }
 
 func TestWSViewAbsentGeneratedScriptDegradesCleanly(t *testing.T) {
-	a, err := buildAssets(embeddedAsset, func() ([]byte, error) { return nil, fs.ErrNotExist })
+	a, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, func() ([]byte, error) { return nil, fs.ErrNotExist })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -792,7 +793,7 @@ func TestWSViewAbsentGeneratedScriptDegradesCleanly(t *testing.T) {
 		t.Fatal("empty asset name must never resolve")
 	}
 	denied := errors.New("generated view denied")
-	if _, err := buildAssets(embeddedAsset, func() ([]byte, error) { return nil, denied }); !errors.Is(err, denied) {
+	if _, err := buildAssets(wsdevassets.Embedded(), embeddedAsset, func() ([]byte, error) { return nil, denied }); !errors.Is(err, denied) {
 		t.Fatalf("non-missing generated script error = %v, want %v", err, denied)
 	}
 	previous := generatedViewScript.Load()

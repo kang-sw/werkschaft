@@ -3,13 +3,16 @@ package wsdashboard
 import (
 	"errors"
 	"io/fs"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // Classic hosts execute the same typed owner before any transport is bound.
-func optionalGeneratedCommandScripts(read func(string) ([]byte, error)) (string, error) {
+// The modules come from the page build's captured snapshot.
+func optionalGeneratedCommandScripts(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) (string, error) {
 	var script string
 	for _, name := range []string{"command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs"} {
-		raw, err := readWithWordNav(read)(name)
+		raw, err := readWithWordNavFor(snap, read)(name)
 		if err != nil {
 			return "", err
 		}

@@ -2,8 +2,6 @@ package wsdashboard
 
 import (
 	"bytes"
-	"errors"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,8 +13,8 @@ import (
 )
 
 func TestCompanionSceneGeneratedAssetsAndRoutes(t *testing.T) {
-	SetDevAssets(nil)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Revert()
+	t.Cleanup(func() { wsdevassets.Revert() })
 	assets, err := loadDashboardAssets()
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +34,7 @@ func TestCompanionSceneGeneratedAssetsAndRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetDevAssets(root)
+	wsdevassets.Swap(root)
 
 	render := func() string {
 		t.Helper()
@@ -56,9 +54,7 @@ func TestCompanionSceneGeneratedAssetsAndRoutes(t *testing.T) {
 			stem := "companion-scene-" + id
 			module := stem + ".mjs"
 			data, err := generatedAssetFrom(root, module)
-			if !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("absent module: %v", err)
-			}
+			assertMissingGeneratedModule(t, module, err)
 			if name, body := hashFrontendModule(stem, data, err); name != "" || body != nil {
 				t.Fatal("missing module acquired a name")
 			}
@@ -143,8 +139,8 @@ func TestCompanionSceneGeneratedAssetsAndRoutes(t *testing.T) {
 // Built modules are optional for Go-only checkouts. The URL inventory must omit
 // an absent embedded module instead of advertising a route that cannot load.
 func TestCompanionSceneOptionalEmbeddedNames(t *testing.T) {
-	SetDevAssets(nil)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Revert()
+	t.Cleanup(func() { wsdevassets.Revert() })
 	files := companionSceneFiles()
 	for _, id := range []string{"engine", "colosseum", "moraine"} {
 		stem := "companion-scene-" + id

@@ -1,8 +1,6 @@
 package wsdashboard
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,16 +23,16 @@ func TestCommandShortcutGeneratedAssetsUseDevRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetDevAssets(root)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
 	for _, name := range []string{"command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs"} {
-		if _, err := generatedAssetFrom(root, name); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("unbuilt module: %v", err)
-		}
+		// A live tree missing a module this binary carries is a build error;
+		// only a module the binary lacks too stays optional.
+		_, missingErr := generatedAssetFrom(root, name)
+		assertMissingGeneratedModule(t, name, missingErr)
 		read := readWithWordNav(func(string) ([]byte, error) { t.Fatal("generated module reached static reader"); return nil, nil })
-		if got, err := read(name); err != nil || len(got) != 0 {
-			t.Fatalf("unbuilt fallback: %q %v", got, err)
-		}
+		got, readErr := read(name)
+		assertMissingOptionalModuleRead(t, name, got, readErr)
 		body := []byte("window.built = true;")
 		if err := os.WriteFile(filepath.Join(gen, name), body, 0644); err != nil {
 			t.Fatal(err)

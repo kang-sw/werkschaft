@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // companionSMStageTestScript answers a replying lead with its own beat and
@@ -34,7 +36,7 @@ func TestCompanionStateMachineStageBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	if name, _ := companionStateMachineAsset(); name == "" {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
 			t.Fatal("build the frontend before testing the state-machine stage")
@@ -80,7 +82,7 @@ func TestCompanionStateMachineDefaultPackAuthorityBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	if name, _ := companionStateMachineAsset(); name == "" {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
 			t.Fatal("build the frontend before testing the default state-machine pack")

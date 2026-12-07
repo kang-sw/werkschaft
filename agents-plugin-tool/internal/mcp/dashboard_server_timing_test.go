@@ -7,7 +7,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
-	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 func TestDashboardServerTimingBoardMemo(t *testing.T) {
@@ -33,7 +32,7 @@ func TestDashboardServerTimingBoardMemo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wswhiteboard.SetDevAssets(assets)
-	t.Cleanup(func() { wswhiteboard.SetDevAssets(nil) })
+	wsdevassets.Swap(assets)
+	t.Cleanup(func() { wsdevassets.Revert() })
 	read("dev-bypass")
 }

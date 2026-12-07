@@ -7439,5 +7439,7 @@
   "js.cq.title": "指令與迷你助理",
   "js.cq.ucmd.ask": "請求",
   "js.cq.ucmd.edit": "編輯",
-  "js.cq.ucmd.run": "執行"
+  "js.cq.ucmd.run": "執行",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "切換即時開發來源",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "允許在發行組建中於執行時切換即時開發來源。開發組建一律允許切換。僅全域設定生效，每次請求時檢查。還原與 EMS 復原一律可用。"
 }

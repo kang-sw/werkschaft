@@ -18,6 +18,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wschat"
 	"github.com/kang-sw/devenv/internal/wschat/mockadapter"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsext"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -126,7 +127,7 @@ func TestExtChatProposalTrayBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	page := startPageFixture(t, withTracker(extChatBrowserTracker{newFakeTracker()}), func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false

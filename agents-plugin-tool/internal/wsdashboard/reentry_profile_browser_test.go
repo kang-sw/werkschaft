@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // TestReentryProfileBrowser runs the cached-session re-entry profile in
@@ -38,7 +40,7 @@ func TestReentryProfileBrowser(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false

@@ -7439,5 +7439,7 @@
   "js.cq.title": "Comandos e Mini-Assistente",
   "js.cq.ucmd.ask": "Pedir",
   "js.cq.ucmd.edit": "Editar",
-  "js.cq.ucmd.run": "Executar"
+  "js.cq.ucmd.run": "Executar",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "Trocar a fonte de desenvolvimento ativa",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Permite trocar a fonte de desenvolvimento em execução nas versões de lançamento. As versões de desenvolvimento sempre permitem a troca. Apenas global; verificado a cada solicitação. A reversão e a recuperação EMS estão sempre disponíveis."
 }

@@ -17,8 +17,8 @@ import (
 // routes serve it to an authenticated page only, and the shell <html> names
 // it only when it exists.
 func TestAlertHistoryModuleDevRootAndRoute(t *testing.T) {
-	SetDevAssets(nil)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Revert()
+	t.Cleanup(func() { wsdevassets.Revert() })
 	assets, err := loadDashboardAssets()
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +38,7 @@ func TestAlertHistoryModuleDevRootAndRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetDevAssets(root)
+	wsdevassets.Swap(root)
 
 	renderShell := func(file string) string {
 		t.Helper()

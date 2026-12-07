@@ -63,12 +63,15 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generatedAssetFrom(root, companionStageModule); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing dev module: got %v, want fs.ErrNotExist", err)
-	}
-	// Dev assets never fall back to the embedded copy, which may hold the seed.
-	if _, err := generatedAssetFrom(root, seedGeneratedModule); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("dev root without %s: got %v, want fs.ErrNotExist", seedGeneratedModule, err)
+	for _, name := range []string{companionStageModule, seedGeneratedModule} {
+		_, liveErr := generatedAssetFrom(root, name)
+		_, embeddedErr := generatedAssetFrom(nil, name)
+		if liveErr == nil || !strings.Contains(liveErr.Error(), name) {
+			t.Fatalf("missing %s: %v", name, liveErr)
+		}
+		if errors.Is(liveErr, fs.ErrNotExist) != errors.Is(embeddedErr, fs.ErrNotExist) {
+			t.Fatalf("missing %s optionality: live=%v embedded=%v", name, liveErr, embeddedErr)
+		}
 	}
 	// A rebuild between requests is visible: dev assets read the disk each time.
 	for _, body := range []string{"export const v = 1;\n", "export const v = 2;\n"} {
@@ -112,17 +115,16 @@ func TestReadWithWordNavServesVoiceChunker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	SetDevAssets(root)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
 
 	var seen []string
 	read := readWithWordNav(func(name string) ([]byte, error) {
 		seen = append(seen, name)
 		return nil, fs.ErrNotExist
 	})
-	if got, err := read(voiceChunkerModule); err != nil || got != nil {
-		t.Fatalf("unbuilt %s = %q, %v; want nil, nil", voiceChunkerModule, got, err)
-	}
+	got, readErr := read(voiceChunkerModule)
+	assertMissingOptionalModuleRead(t, voiceChunkerModule, got, readErr)
 	if len(seen) != 0 {
 		t.Fatalf("%s reached the wrapped reader: %v", voiceChunkerModule, seen)
 	}
@@ -141,7 +143,7 @@ func TestReadWithWordNavServesVoiceChunker(t *testing.T) {
 // The built voice chunker must ride the mention bundle after word navigation
 // and ahead of the capsule editor, so classic voice fragments find it loaded.
 func TestVoiceChunkerShipsInMentionBundle(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	if _, err := generatedAsset(voiceChunkerModule); errors.Is(err, fs.ErrNotExist) && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {
 		t.Skip("frontend build has not run; node frontend/build.mjs emits " + voiceChunkerModule)
 	}
@@ -162,7 +164,7 @@ func TestVoiceChunkerShipsInMentionBundle(t *testing.T) {
 }
 
 func TestCompanionStageWindowAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := companionStageWindowAsset()
 	if name == "" {
 		t.Skip("frontend build has not run")
@@ -188,7 +190,7 @@ func TestCompanionStageWindowAssetRoute(t *testing.T) {
 }
 
 func TestEphemeralAuditAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := ephemeralAuditAsset()
 	if name == "" {
 		t.Skip("frontend build has not run")
@@ -214,7 +216,7 @@ func TestEphemeralAuditAssetRoute(t *testing.T) {
 }
 
 func TestTextFileAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := textFileAsset()
 	if name == "" {
 		t.Skip("frontend build has not run")
@@ -271,7 +273,7 @@ func TestWrefHoverModuleDevRoot(t *testing.T) {
 }
 
 func TestRemoteChatAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := remoteChatAsset()
 	if name == "" {
 		t.Skip("frontend build has not run")
@@ -345,7 +347,7 @@ func TestExtChatDrawerModuleDevRoot(t *testing.T) {
 }
 
 func TestExtChatDrawerAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := extChatDrawerAsset()
 	if name == "" {
 		t.Skip("frontend build has not run")
@@ -420,7 +422,7 @@ func TestUserAlertModuleDevRoot(t *testing.T) {
 }
 
 func TestUserAlertAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := userAlertAsset()
 	if name == "" {
 		t.Skip("frontend build has not run")
@@ -477,7 +479,7 @@ func TestAlarmCommandModuleDevRoot(t *testing.T) {
 }
 
 func TestAlarmCommandAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := alarmCommandAsset()
 	if name == "" {
 		t.Skip("frontend build has not run")
@@ -527,8 +529,13 @@ func TestWSViewModuleDevRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wswhiteboard.SetDevAssets(root)
-	t.Cleanup(func() { wswhiteboard.SetDevAssets(nil) })
+	if broker, err := generatedAssetFrom(nil, "ws-overlay-broker-classic.mjs"); err == nil {
+		if err := os.WriteFile(filepath.Join(gen, "ws-overlay-broker-classic.mjs"), broker, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
 	var previous string
 	for _, version := range []string{"first", "rebuilt"} {
 		for name, body := range map[string]string{
@@ -585,7 +592,7 @@ func TestRailFolderDropModuleDevRoot(t *testing.T) {
 }
 
 func TestRailFolderDropAssetRoute(t *testing.T) {
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	name, data := railFolderDropAsset()
 	if name == "" {
 		t.Skip("frontend build has not run")

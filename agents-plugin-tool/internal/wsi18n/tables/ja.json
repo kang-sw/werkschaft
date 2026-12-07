@@ -7439,5 +7439,7 @@
   "js.cq.title": "コマンドとミニアシスタント",
   "js.cq.ucmd.ask": "依頼",
   "js.cq.ucmd.edit": "編集",
-  "js.cq.ucmd.run": "実行"
+  "js.cq.ucmd.run": "実行",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "ライブ開発ソースの切り替え",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "リリースビルドで実行中のライブ開発ソースの切り替えを許可します。開発ビルドでは常に許可されます。グローバル設定のみが各リクエストに適用されます。元に戻す操作とEMS復旧は常に利用できます。"
 }

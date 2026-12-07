@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -37,11 +38,11 @@ func TestLinkFolderBrowser(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
 	for path, body := range map[string]string{
-		filepath.Join(project, "docs", "guide", "intro.md"):  "# Project Guide\nHello project guide\n",
-		filepath.Join(home, "notes", "sub", "readme.md"):     "# Tilde Sub\nHello tilde folder\n",
-		filepath.Join(home, "tilde-doc.md"):                  "# Tilde Doc\nHello tilde file\n",
-		filepath.Join(home, ".ssh", "id_rsa"):                "FAKE-SSH-PRIVATE-KEY\n",
-		filepath.Join(home, ".ssh", "secret.html"):           "<!doctype html><title>Secret</title><h1>Secret</h1>\n",
+		filepath.Join(project, "docs", "guide", "intro.md"): "# Project Guide\nHello project guide\n",
+		filepath.Join(home, "notes", "sub", "readme.md"):    "# Tilde Sub\nHello tilde folder\n",
+		filepath.Join(home, "tilde-doc.md"):                 "# Tilde Doc\nHello tilde file\n",
+		filepath.Join(home, ".ssh", "id_rsa"):               "FAKE-SSH-PRIVATE-KEY\n",
+		filepath.Join(home, ".ssh", "secret.html"):          "<!doctype html><title>Secret</title><h1>Secret</h1>\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -55,7 +56,7 @@ func TestLinkFolderBrowser(t *testing.T) {
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 
 	f := &pageFixture{dir: t.TempDir(), project: project, src: newPageFake()}
 	register(t, f.dir, "linkdir", project, time.Now())

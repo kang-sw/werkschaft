@@ -7,13 +7,15 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // aggregateUnitsOracle retains the pre-units-first board template and render
 // order, including the private after separators. It must not use RenderUnits.
 func aggregateUnitsOracle(t *testing.T, view View) (Regions, *TopicRegions) {
 	t.Helper()
-	a, err := buildAssets(func(name string) ([]byte, error) {
+	a, err := buildAssets(wsdevassets.Embedded(), func(name string) ([]byte, error) {
 		if name == "page-board.tmpl" {
 			return []byte(`{{define "board"}}` + legacyBoardTemplate + `{{end}}`), nil
 		}

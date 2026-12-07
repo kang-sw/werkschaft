@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -27,7 +28,7 @@ func TestColdInitStagingBrowser(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := startPageFixture(t, withHolders(newTermGoHub(t, filepath.Join(t.TempDir(), wsholder.DirName), 0)), func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false

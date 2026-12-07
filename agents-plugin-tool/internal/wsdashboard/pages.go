@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsi18n"
@@ -601,14 +600,28 @@ var (
 )
 
 // loadDashboardAssets returns the dashboard assets. The embedded copy is
-// built once; with dev assets on (SetDevAssets) every call rebuilds from the
+// built once; with live assets on every call rebuilds from the
 // working tree, so an edit shows on the next request and a failed build is
 // never kept.
 func loadDashboardAssets() (*dashboardAssets, error) {
-	if root := devAssets.Load(); root != nil {
-		return buildDashboardAssets(func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) })
+	return loadDashboardAssetsFor(wsdevassets.Current())
+}
+
+// dashboardBuildHook is a test seam after capture, before any live build reads.
+var dashboardBuildHook func(*wsdevassets.Snapshot)
+
+func loadDashboardAssetsFor(snap *wsdevassets.Snapshot) (*dashboardAssets, error) {
+	if root := snap.Root; root != nil {
+		if dashboardBuildHook != nil {
+			dashboardBuildHook(snap)
+		}
+		assets, err := buildDashboardAssets(snap, func(name string) ([]byte, error) { return root.ReadFile(devAssetDir + "/" + name) })
+		recordLiveBuildError(snap, err)
+		return assets, err
 	}
-	dashboardAssetsOnce.Do(func() { loadedDashboard, dashboardAssetsErr = buildDashboardAssets(embeddedDashboardAsset) })
+	dashboardAssetsOnce.Do(func() {
+		loadedDashboard, dashboardAssetsErr = buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)
+	})
 	return loadedDashboard, dashboardAssetsErr
 }
 
@@ -616,20 +629,8 @@ func embeddedDashboardAsset(name string) ([]byte, error) {
 	return dashboardFS.ReadFile("assets/" + name)
 }
 
-// devAssets, when set, is the source root loadDashboardAssets reads from
-// instead of the embedded copy.
-var devAssets atomic.Pointer[wsdevassets.Root]
-
 // devAssetDir is where the dashboard assets live under a dev source root.
 const devAssetDir = "internal/wsdashboard/assets"
-
-// SetDevAssets turns dev assets on for this process, for the dashboard pages
-// and the whiteboard page assets they inline, or off with nil. The daemon
-// calls it at startup; the mermaid bundle stays embedded.
-func SetDevAssets(root *wsdevassets.Root) {
-	devAssets.Store(root)
-	wswhiteboard.SetDevAssets(root)
-}
 
 // macWordNavModule is the compiled classic-script build of the macOS word
 // navigation module the mention bundle carries ahead of the capsule editor.
@@ -651,11 +652,14 @@ const harnessBinaryPickerModule = "harness-binary-picker-classic.mjs"
 // generated modules and treats a missing build as an empty script, as a
 // checkout without the frontend build ships no other generated module either.
 func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, error) {
+	return readWithWordNavFor(wsdevassets.Current(), read)
+}
+func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
 		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
-		raw, err := generatedAsset(name)
+		raw, err := generatedAssetFor(snap, name)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
@@ -665,7 +669,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 
 // buildDashboardAssets reads every dashboard asset by file name through read
 // and parses the template for each language.
-func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAssets, error) {
+func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]byte, error)) (*dashboardAssets, error) {
 	var err error
 	get := func(name string) string {
 		if err != nil {
@@ -685,38 +689,51 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		}
 		return string(raw)
 	}
-	wb, werr := wswhiteboard.PageAssets()
+	wb, werr := wswhiteboard.PageAssetsFor(snap)
 	if werr != nil {
 		return nil, werr
 	}
-	wbFormFrags, wbViewerFrags, wferr := wswhiteboard.PageScriptFragments()
+	wbFormFrags, wbViewerFrags, wferr := wswhiteboard.PageScriptFragmentsFor(snap)
 	if wferr != nil {
 		return nil, wferr
 	}
 	mermaidName, _ := wswhiteboard.MermaidAsset()
 	katexName, _ := wswhiteboard.KaTeXAsset()
+	asset := func(name string, data []byte, assetErr error) (string, []byte) {
+		if err == nil && assetErr != nil {
+			err = assetErr
+		}
+		return name, data
+	}
 	companionVrmName, _ := CompanionVrmAsset()
-	companionStageWindowName, _ := companionStageWindowAsset()
-	textFileName, textFileScript := textFileAsset()
-	ephemeralAuditName, _ := ephemeralAuditAsset()
-	remoteChatName, _ := remoteChatAsset()
-	userAlertName, _ := userAlertAsset()
-	alarmCommandName, _ := alarmCommandAsset()
-	alertHistoryName, _ := alertHistoryAsset()
-	wrefHoverName, _ := wrefHoverAsset()
-	topbarGitDiffName, _ := topbarGitDiffAsset()
-	railFolderDropName, _ := railFolderDropAsset()
-	boardAuditName, _ := boardAuditAsset()
-	gallerySceneryName, _ := gallerySceneryAsset()
-	settingsTransferName, _ := settingsTransferAsset()
-	appearanceFontsName, _ := appearanceFontsAsset()
-	settingsLegacyNoticeName, _ := settingsProjectNoticeAsset()
-	extChatName, _ := extChatDrawerAsset()
+	companionStageWindowName, _ := asset(companionStageWindowAssetFor(snap))
+	textFileName, textFileScript := asset(textFileAssetFor(snap))
+	ephemeralAuditName, _ := asset(ephemeralAuditAssetFor(snap))
+	remoteChatName, _ := asset(remoteChatAssetFor(snap))
+	userAlertName, _ := asset(userAlertAssetFor(snap))
+	alarmCommandName, _ := asset(alarmCommandAssetFor(snap))
+	alertHistoryName, _ := asset(alertHistoryAssetFor(snap))
+	wrefHoverName, _ := asset(wrefHoverAssetFor(snap))
+	topbarGitDiffName, _ := asset(topbarGitDiffAssetFor(snap))
+	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
+	boardAuditName, _ := asset(boardAuditAssetFor(snap))
+	gallerySceneryName, _ := asset(gallerySceneryAssetFor(snap))
+	settingsTransferName, _ := asset(settingsTransferAssetFor(snap))
+	appearanceFontsName, _ := asset(appearanceFontsAssetFor(snap))
+	settingsLegacyNoticeName, _ := asset(settingsProjectNoticeAssetFor(snap))
+	extChatName, _ := asset(extChatDrawerAssetFor(snap))
+	sceneFiles, sceneErr := companionSceneFilesFor(snap)
+	if err != nil {
+		return nil, err
+	}
+	if sceneErr != nil {
+		return nil, sceneErr
+	}
 	lucide, lerr := lucideSprite()
 	if lerr != nil {
 		return nil, lerr
 	}
-	commandScripts, commandErr := optionalGeneratedCommandScripts(read)
+	commandScripts, commandErr := optionalGeneratedCommandScripts(snap, read)
 	if commandErr != nil {
 		return nil, commandErr
 	}
@@ -728,19 +745,19 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if smMarshalErr != nil {
 		return nil, smMarshalErr
 	}
-	trackerParts, trackerJoined, tErr := readNamedScriptParts(readWithWordNav(read), append([]string{"command-shortcut-classic.mjs"}, trackerScriptFiles...), "")
+	trackerParts, trackerJoined, tErr := readNamedScriptParts(readWithWordNavFor(snap, read), append([]string{"command-shortcut-classic.mjs"}, trackerScriptFiles...), "")
 	if tErr != nil {
 		return nil, tErr
 	}
-	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNav(read), []string{"mention.js", "companion-remote-toggle.mjs", macWordNavModule, voiceChunkerModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
+	mentionParts, mentionJoined, mErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{"mention.js", "companion-remote-toggle.mjs", macWordNavModule, voiceChunkerModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
 	if mErr != nil {
 		return nil, mErr
 	}
-	overviewParts, overviewJoined, ovErr := readNamedScriptParts(readWithWordNav(read), []string{overviewAgentsModule, "overview.js"}, "\n;\n")
+	overviewParts, overviewJoined, ovErr := readNamedScriptParts(readWithWordNavFor(snap, read), []string{overviewAgentsModule, "overview.js"}, "\n;\n")
 	if ovErr != nil {
 		return nil, ovErr
 	}
-	harnessBinaryPickerRaw, hbErr := readWithWordNav(read)(harnessBinaryPickerModule)
+	harnessBinaryPickerRaw, hbErr := readWithWordNavFor(snap, read)(harnessBinaryPickerModule)
 	if hbErr != nil {
 		return nil, hbErr
 	}
@@ -813,7 +830,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			CompanionCSS:        template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:    companionVrmName,
 			StageWindowFile:     companionStageWindowName,
-			SceneFiles:          companionSceneFiles(),
+			SceneFiles:          sceneFiles,
 			TextFileScript:      template.JS(textFileScript),
 			TextFileFile:        textFileName,
 			EphemeralAuditFile:  ephemeralAuditName,
@@ -913,7 +930,11 @@ type settingsPageData struct {
 }
 
 func renderSettingsPage(lang, theme string, hasAccount bool, xtermFile string) (string, error) {
-	assets, err := loadDashboardAssets()
+	return renderSettingsPageFor(wsdevassets.Current(), lang, theme, hasAccount, xtermFile)
+}
+
+func renderSettingsPageFor(snap *wsdevassets.Snapshot, lang, theme string, hasAccount bool, xtermFile string) (string, error) {
+	assets, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return "", err
 	}

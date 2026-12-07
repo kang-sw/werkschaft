@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 func resolvedTargets(deps []DependencyView) int {
@@ -112,7 +114,12 @@ func RenderRegionsWithTopics(view View, reuse TopicReuse) (Regions, *TopicRegion
 // the board (each topic body in its sandboxed frame), followed by the
 // show-more control when more remain: the served page's show-more answer.
 func RenderClosedTopics(view View) (template.HTML, error) {
-	a, err := loadAssets()
+	return RenderClosedTopicsFor(wsdevassets.Current(), view)
+}
+
+// RenderClosedTopicsFor uses the captured source for every asset in this render.
+func RenderClosedTopicsFor(snap *wsdevassets.Snapshot, view View) (template.HTML, error) {
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return "", fmt.Errorf("whiteboard page assets: %w", err)
 	}
@@ -154,7 +161,12 @@ type SharedAssets struct {
 
 // PageAssets returns the served page's shared assets.
 func PageAssets() (SharedAssets, error) {
-	a, err := loadAssets()
+	return PageAssetsFor(wsdevassets.Current())
+}
+
+// PageAssetsFor uses the captured source for every asset in this render.
+func PageAssetsFor(snap *wsdevassets.Snapshot) (SharedAssets, error) {
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return SharedAssets{}, fmt.Errorf("whiteboard page assets: %w", err)
 	}
@@ -164,7 +176,12 @@ func PageAssets() (SharedAssets, error) {
 // PageScriptFragments returns the ordered source and separator fragments for
 // SharedAssets.FormScript and SharedAssets.ViewerScript.
 func PageScriptFragments() (form, viewer []ScriptFragment, err error) {
-	a, err := loadAssets()
+	return PageScriptFragmentsFor(wsdevassets.Current())
+}
+
+// PageScriptFragmentsFor uses the captured source for every asset in this render.
+func PageScriptFragmentsFor(snap *wsdevassets.Snapshot) (form, viewer []ScriptFragment, err error) {
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return nil, nil, fmt.Errorf("whiteboard page assets: %w", err)
 	}
@@ -188,6 +205,7 @@ type pageData struct {
 	// TopicHTML executes the topic template from.
 	tmpl         *template.Template
 	lazyAssets   *pageAssets
+	assets       *pageAssets
 	topicReuse   TopicReuse
 	topicUnits   map[string]TopicUnit
 	topicContext string
@@ -359,10 +377,15 @@ func newFrameFile(ext, data string) frameFile {
 // on any session: each is the page stylesheet or the frame script, the same
 // for every viewer.
 func FrameAsset(name string) (data []byte, contentType string, ok bool) {
+	return FrameAssetFor(wsdevassets.Current(), name)
+}
+
+// FrameAssetFor uses the captured source for every asset in this render.
+func FrameAssetFor(snap *wsdevassets.Snapshot, name string) (data []byte, contentType string, ok bool) {
 	if name == "" {
 		return nil, "", false
 	}
-	a, err := loadAssets()
+	a, err := loadAssetsFor(snap)
 	if err != nil {
 		return nil, "", false
 	}

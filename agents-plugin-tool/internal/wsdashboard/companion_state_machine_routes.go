@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 const (
@@ -100,7 +101,7 @@ func (d *Daemon) handleCompanionStateMachineReference(w http.ResponseWriter, r *
 		return
 	}
 	data := companionStateMachineReference
-	if root := devAssets.Load(); root != nil {
+	if root := wsdevassets.Current().Root; root != nil {
 		dev, err := root.ReadFile(devAssetDir + "/companion/state-machine/reference.js")
 		if err != nil {
 			http.NotFound(w, r)

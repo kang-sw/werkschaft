@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsalerthistory"
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 // The shell's header strip and rail on real pages, in Chromium: the 34px
@@ -52,7 +53,7 @@ func runShellTopbarBrowser(t *testing.T, unified bool) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		if unified {
 			o.Tracker = extChatBrowserTracker{newFakeTracker()}

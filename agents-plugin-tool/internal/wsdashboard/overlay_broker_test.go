@@ -40,16 +40,20 @@ func TestOverlayBrokerModuleDevRoot(t *testing.T) {
 	if got, err := generatedAssetFrom(root, name); err != nil || string(got) != body {
 		t.Fatalf("%q %v", got, err)
 	}
-	wswhiteboard.SetDevAssets(root)
-	t.Cleanup(func() { wswhiteboard.SetDevAssets(nil) })
-	// The dev provider is authoritative: assembly sees the rebuilt broker rather
-	// than retaining the embedded copy. Viewer styles/scripts remain embedded.
+	wsdevassets.Swap(root)
+	t.Cleanup(func() { wsdevassets.Revert() })
+	// The standalone viewer stays embedded even while the live broker differs.
 	assets, err := wswhiteboard.ImageViewerAssets()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains([]byte(assets.ViewerScript), []byte(body)) {
-		t.Fatal("viewer omitted dev broker")
+	wsdevassets.Revert()
+	embedded, err := wswhiteboard.ImageViewerAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains([]byte(assets.ViewerScript), []byte(body)) || assets != embedded {
+		t.Fatal("standalone viewer followed the live broker")
 	}
 }
 
@@ -64,7 +68,7 @@ func TestOverlayBrokerBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	f := startPageFixture(t, func(o *DaemonOptions) { o.noGitBadge = false })
 	gitPageHistory(t, f.project, 1, 1)
 	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000})

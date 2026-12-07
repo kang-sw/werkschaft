@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -42,8 +43,8 @@ func TestCompanionSceneBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
-	SetDevAssets(nil)
-	t.Cleanup(func() { SetDevAssets(nil) })
+	wsdevassets.Revert()
+	t.Cleanup(func() { wsdevassets.Revert() })
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Level: "avatar", Director: "rules", Pack: "scene-vrm1", StageScene: "off",
 		StageSceneTod: "golden", StageSceneQuality: "balanced", AgentCooldownSeconds: 30, AgentHourlyCap: 20,

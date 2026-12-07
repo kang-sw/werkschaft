@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 const studioMarkSpawnScript = `let base = null, seq = 0;
@@ -32,7 +34,7 @@ func TestCompanionRigStudioSpawnBrowser(t *testing.T) {
 	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run the headless Studio fixture")
 	}
-	SetDevAssets(nil)
+	wsdevassets.Revert()
 	if name, _ := companionRigStudioAuthorAsset(); name == "" {
 		t.Skip("build the frontend before running the Studio fixture")
 	}

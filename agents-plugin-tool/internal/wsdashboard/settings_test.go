@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
 func TestRootWithoutSessionsKeepsEmptySelectionAndSettings(t *testing.T) {
@@ -167,7 +169,7 @@ func TestTierRoutingStylesAreScoped(t *testing.T) {
 
 // Settings and the tutorial embed must ship the same bundle modules in dependency order.
 func TestTierRoutingBundleAssetAssembly(t *testing.T) {
-	assets, err := buildDashboardAssets(embeddedDashboardAsset)
+	assets, err := buildDashboardAssets(wsdevassets.Embedded(), embeddedDashboardAsset)
 	if err != nil {
 		t.Fatal(err)
 	}

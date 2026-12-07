@@ -7439,5 +7439,7 @@
   "js.cq.title": "Befehle & Mini-Assistent",
   "js.cq.ucmd.ask": "Fragen",
   "js.cq.ucmd.edit": "Bearbeiten",
-  "js.cq.ucmd.run": "Ausführen"
+  "js.cq.ucmd.run": "Ausführen",
+  "js.settings.key.dashboard.dev_source_swap_enabled.label": "Live-Entwicklungsquelle wechseln",
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "Erlaubt den Wechsel der Live-Entwicklungsquelle im laufenden Release-Build. Entwicklungs-Builds erlauben dies immer. Nur global; gilt bei jeder Anfrage. Zurücksetzen und EMS-Wiederherstellung bleiben immer verfügbar."
 }
