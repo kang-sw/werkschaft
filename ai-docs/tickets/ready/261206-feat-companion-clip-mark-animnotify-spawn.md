@@ -736,6 +736,37 @@ Commits `92440318b`, `cf5f98437`, `541747cde`, `d0a28dc8e`.
     assertion fails for vrm0, because the cup sits below the docked frame at
     1.2 s. This is QA-only and predates this ticket.
 
+#### Edition (6e091604a) - 2026-12-07
+
+The lite review raised two Important findings, fixed in `3c3f3044d` and
+`6e091604a`.
+
+- **Owner capture at arrival (2579).** The renderer now reads the owner
+  identity once, when it accepts the spawn. It no longer waits for the first
+  frame, and each frame only compares the current owner against the captured
+  one. Two state applications before the first frame (A→null, A→B) now
+  despawn the spawn instead of handing it to TTL or to B.
+  - Rig Studio's mixer driver now runs `onState` before `mixer.setState`, so
+    the owner is in place before the synchronous spawn emission.
+  - The dashboard mixer, legacy intent, step-hook and Studio legacy paths were
+    already in the right order.
+- **ZIP sticker tolerance.** ZIP preparation now treats raster names declared
+  by any `stickers` entry, including dropped ones, as referenced. Two such
+  packs now import instead of being refused: one with invalid sticker metadata,
+  one with a raster wider than 1024 px. The bad entry is dropped with a
+  warning, and its bytes are not stored. An undeclared raster is still
+  rejected.
+- **Verification at `6e091604a`.**
+  - Passed: `npm --prefix agents-plugin-tool/frontend run verify` (2310 pass,
+    3 skipped); `node agents-plugin-tool/frontend/build.mjs --check` (37
+    bundles).
+  - Passed: the full `env -u WS_MCP_NAMESPACE go test ./internal/wsdashboard
+    -count=1 -timeout 20m` (591 s).
+  - Passed: `TestCompanionClipV2Browser` (103 s),
+    `TestCompanionClipV2BrowserSpawn` (22 s) and
+    `TestCompanionRigStudioSpawnBrowser` (19 s).
+  - The classic suite: 519 of 524 pass, and the 5 failures predate this work.
+
 ### Phase 3: body-less built-in notification cues
 
 Depends on Phase 2's `pop()`.
