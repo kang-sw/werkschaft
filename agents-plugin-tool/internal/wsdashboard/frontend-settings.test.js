@@ -1630,7 +1630,7 @@ test("werk bundle and profile provider choices and i18n keys are wired across lo
       assert.ok(table[key].trim().length > 0, `${locale} empty ${key}`);
     }
   }
-  const tiersJS = read("dashboard-settings-tiers-inspector.js");
+  const tiersJS = read("dashboard-settings-tiers-bundle-modal.js");
   assert.match(tiersJS, /tr-bundle-provider/);
   assert.match(tiersJS, /providerOptions\("werk"\)/);
   const extrasJS = read("dashboard-settings-extras.js");

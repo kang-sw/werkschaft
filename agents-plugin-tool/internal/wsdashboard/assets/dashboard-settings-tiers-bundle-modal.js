@@ -579,6 +579,9 @@
         inp.addEventListener("blur", function (e) {
           if (state.isNew || !state.renamingInline) return;
           if (e.relatedTarget && cancelBtn && (e.relatedTarget === cancelBtn || cancelBtn.contains(e.relatedTarget))) return;
+          // Footer actions already consume draftName. Redrawing the header on
+          // their pointerdown moves the centered dialog before click can fire.
+          if (e.relatedTarget && footEl && footEl.contains(e.relatedTarget)) return;
           commitInlineRename();
         });
         inlineWrap.append(inp);

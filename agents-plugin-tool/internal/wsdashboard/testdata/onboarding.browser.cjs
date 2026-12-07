@@ -78,7 +78,7 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
       await settle(page, home);
       const across = await home.locator('.wob').evaluate(card => [...card.querySelectorAll('*')]
         .filter(el => {
-          if (el.closest('.wob-sr') || el.closest('.gscroll') || el.classList.contains('gscroll') || el.classList.contains('dinfo')) return false;
+          if (el.closest('.wob-sr') || el.closest('.gscroll, .bm-scroll') || el.classList.contains('dinfo')) return false;
           if (el.clientWidth <= 1 || el.scrollWidth <= el.clientWidth + 1) return false;
           const cs = getComputedStyle(el);
           return cs.overflowX !== 'visible' && cs.textOverflow !== 'ellipsis';
@@ -246,6 +246,23 @@ const { settle, shot, stubRoutes, homeFrame, layout, docked, chip, toc } =
     await home.locator('[data-wob-diagram-toggle]').click();
     assert.equal(await home.locator('[data-wob-diagram-toggle]').getAttribute('aria-expanded'), 'true');
     await home.locator('[data-wob-tr-host] .tr-card[data-tier-routing="1"] .stage-wrap').waitFor();
+    const tierCard = home.locator('[data-wob-tr-host] .tr-card');
+    // New defaults to single-model and previews the canonical harness badge.
+    // This verifies the embed's CSS assembly independently of Settings.
+    await tierCard.locator('.addb').click();
+    const bundleDialog = tierCard.locator('dialog.bm-dialog[open]');
+    await bundleDialog.waitFor();
+    const badgeStyle = await bundleDialog.locator('.hb[data-h]').first().evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return { width: rect.width, height: rect.height, before: getComputedStyle(el, '::before').content };
+    });
+    assert.ok(badgeStyle.width > 0 && badgeStyle.height > 0, JSON.stringify(badgeStyle));
+    assert.ok(badgeStyle.before && !['none', 'normal'].includes(badgeStyle.before), JSON.stringify(badgeStyle));
+    assert.ok(await bundleDialog.locator('.tag').count(), 'Chapter 4 modal has canonical tags');
+    assert.equal(await tierCard.locator('.bm-chip, .bm-effort-pill').count(), 0);
+    await bundleDialog.locator('.bm-cancel-btn').click();
+    assert.equal(await tierCard.locator('dialog.bm-dialog[open]').count(), 0);
+
     await checkNoOverflow('ch4-tier-routing');
     await shot(page, 'live-ch4-wide.png', home);
     await home.locator('[data-wob-tr-host] .tr-card').evaluate(el => el.scrollIntoView({ block: 'start' }));
