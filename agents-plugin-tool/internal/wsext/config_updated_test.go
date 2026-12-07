@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -282,5 +283,59 @@ func TestSupervisorConfigFallbackDoesNotReplaceConcurrentLifecycle(t *testing.T)
 				t.Fatalf("stale fallback changed %s: outcome %+v before %+v after %+v", operation, out, replacement, after)
 			}
 		})
+	}
+}
+
+// The post-shutdown epoch check is deliberately completed before OnUpgrade.
+// Only startup admission can prevent this stale fallback from launching the
+// upgraded on-demand adapter that the upgrade intentionally left in standby.
+func TestSupervisorConfigFallbackStartupAdmissionFencedByUpgrade(t *testing.T) {
+	sup, _, _, dir, _, _ := makeExecHelperSupervisor(t, "", TimingConfig{})
+	ctx := context.Background()
+	spec := execSpec("fallback-admission", dir, RunModeOnDemand)
+	var starts atomic.Int32
+	sup.opts.BeforeStart = func(spec PluginSpec) (PluginSpec, error) {
+		starts.Add(1)
+		return spec, nil
+	}
+	if _, err := sup.Register(spec, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := sup.Call(ctx, spec.ID, MethodExtPing, map[string]any{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if starts.Load() != 1 {
+		t.Fatal("initial adapter was not started exactly once")
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	sup.beforeConfigFallbackStart = func() { close(entered); <-release }
+	var worker sync.WaitGroup
+	worker.Add(1)
+	defer func() { unblock(); worker.Wait() }()
+	done := make(chan ConfigApplyOutcome, 1)
+	go func() { defer worker.Done(); done <- sup.NotifyConfigUpdated(ctx, spec.ID, nil, nil) }()
+	wstestutil.WaitSignal(t, "fallback passed post-shutdown check before startup admission", entered)
+	spec.Command = append(spec.Command, "upgraded-standby")
+	upgraded, err := sup.OnUpgrade(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upgraded.Running || !upgraded.Enabled || upgraded.RunMode != RunModeOnDemand {
+		t.Fatalf("upgrade should leave enabled standby: %+v", upgraded)
+	}
+	unblock()
+	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	defer timer.Stop()
+	var out ConfigApplyOutcome
+	select {
+	case out = <-done:
+	case <-timer.C:
+		t.Fatal("fallback did not finish")
+	}
+	after, _ := sup.Snapshot(spec.ID)
+	if starts.Load() != 1 || after.Running || after.PID != 0 || out.Restarted || out.Action != "not_running" || after.ConfigRestartRequired || after.ConfigApplyAction != "" || after.ConfigApplyMessage != "" {
+		t.Fatalf("stale fallback admitted a startup or failure hint: starts=%d outcome=%+v snapshot=%+v", starts.Load(), out, after)
 	}
 }

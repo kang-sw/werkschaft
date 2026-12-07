@@ -121,6 +121,8 @@ type Supervisor struct {
 	dispatchBackgroundSync func(func())
 	// Optional test boundary after a -32601 reply, before claiming its generation.
 	beforeConfigFallback func()
+	// Optional test boundary after fallback shutdown, before startup admission.
+	beforeConfigFallbackStart func()
 	// Gates outlive runner replacement so saves for one plugin stay ordered.
 	configUpdateGates map[string]*sync.Mutex
 }
@@ -970,8 +972,19 @@ func (r *pluginRunner) call(ctx context.Context, method string, params any, out 
 // ensureRunning starts and initializes the adapter process if it is not already
 // running, coalescing concurrent callers so only one process launches.
 func (r *pluginRunner) ensureRunning(ctx context.Context) error {
+	return r.ensureRunningAtEpoch(ctx, nil)
+}
+
+// ensureRunningAtEpoch optionally fences startup admission to an owned stop
+// epoch. Recheck on every retry under the same lock that claims starting, so a
+// superseded fallback cannot adopt a later upgrade's standby generation.
+func (r *pluginRunner) ensureRunningAtEpoch(ctx context.Context, expectedEpoch *uint64) error {
 	for {
 		r.mu.Lock()
+		if expectedEpoch != nil && r.stopEpoch != *expectedEpoch {
+			r.mu.Unlock()
+			return ErrPluginDisabled
+		}
 		if r.sup.isClosed() {
 			r.mu.Unlock()
 			return ErrTransportClosed
@@ -2064,7 +2077,10 @@ func (r *pluginRunner) restartConfigGeneration(ctx context.Context, gen, epoch u
 	if !current {
 		return ConfigApplyOutcome{Action: "not_running"}
 	}
-	err := r.ensureRunning(ctx)
+	if r.sup.beforeConfigFallbackStart != nil {
+		r.sup.beforeConfigFallbackStart()
+	}
+	err := r.ensureRunningAtEpoch(ctx, &ownedEpoch)
 	r.mu.Lock()
 	if r.stopEpoch != ownedEpoch || !r.state.Enabled || r.uninstalled || r.sup.isClosed() {
 		r.mu.Unlock()
