@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8b74e2b49332e769
 sage-review-completeness-reviewed: 8b74e2b49332e769
+completed: 2026-12-07
 ---
 
 # Whiteboard Mermaid: harden the static syntax lint on whiteboard.update
@@ -265,3 +266,59 @@ Verification:
 - `go test -count=1 ./internal/wswhiteboard -run 'Test(Mermaid|ViewSchema)'`
   and `./internal/mcp -run Whiteboard` on w5090 per the worker verification
   policy.
+
+### Result (4693e60a5) - 2026-12-07
+
+Implemented in `4693e60a5`; independent-review corrections in `82d923f83`.
+
+- Added the nine settled rule families using in-memory Go scanners, with
+  compound/slanted shapes, quoted/Markdown labels, free edge texts, metadata,
+  semicolon statements, sequence blocks/messages, and structural state/ER
+  braces handled separately. Warning precedence now follows source lines,
+  including blank/comment/init lines and newlines retained from annotations.
+- Preserved advisory write acceptance, authored source, changed-topic/new-entry
+  scope, one issue per diagram, the 8/source and shared 16/Apply caps, and the
+  existing MCP warning format. Browser feedback and persisted data are unchanged.
+- Added 164 raw shared fixtures, consumed through both fenced and view extraction
+  in Go and unchanged by the vendored-parser Node oracle. Go-only cases cover
+  annotations, same-line balance precedence, caps, and successful Apply commits.
+- Decision: split block/sequence handling into `mermaid_lint_blocks.go` beside
+  `mermaid_lint_flowchart.go`. Replaced the private balance helper after a
+  delegated repo-wide caller/reader audit; no exported signatures changed.
+  Compatibility remains T0. Added lint file operations/subprocesses: zero by
+  source inspection; runtime state is entirely in memory.
+
+Independent review: one fresh `code-review-lite` pass, artifact
+`d5f3d416-01-findings.md` (review cache). No Critical or Minor findings; both
+Important findings were fixed in `82d923f83`: completed circle/cross edges no
+longer hide chained node labels, and excluded inline accessibility statements
+are removed before balance/label checks. Added invalid/valid chained-label and
+inline-directive regressions. No re-review, per the allocated lite procedure.
+
+Verification (full outputs read; final remote job `exec_helpline-grumbly-cone`,
+w5090 via `sys_lock.sh remote w5090 parallel-run`, exit 0):
+
+- Local and w5090:
+  `node --test internal/wswhiteboard/testdata/mermaid-lint-oracle.test.cjs`
+  — 165/165 pass (164 fixtures plus grammar-access control), zero skips;
+  remote TAP reports `# skipped 0`.
+- w5090:
+  `go test -count=1 -v ./internal/wswhiteboard -run 'Test(Mermaid|ViewSchema)'`
+  — pass, no skips, including every shared fixture through both extractions.
+- w5090: `go test -count=1 ./internal/mcp -run Whiteboard` — pass.
+  The earlier verbose run (`exec_argue-tweet-grant`) identified six existing
+  opt-in skips: `TestWhiteboardBrowserFixture`,
+  `TestWhiteboardReopensOldRecreatedPages`, `TestWhiteboardUpdateMeasurement`,
+  `TestWhiteboardPanelActionMeasurement`, `TestWhiteboardStoreMeasurement`,
+  and `TestWhiteboardCheckpointResetMeasurement`. No new Go test skipped.
+- w5090:
+  `go test -count=1 -short -race ./internal/wswhiteboard -run 'Test(Mermaid|ViewSchema)'`
+  — pass.
+- w5090: `GOOS=windows go vet ./internal/wswhiteboard ./internal/mcp` — pass,
+  no diagnostics.
+- `gofmt` on edited Go files and `git diff --check` — pass.
+
+Unresolved: none.
+Omitted: repository-wide/release suites (verification is the ticket's scoped
+Go/MCP/oracle gate plus race and vet); visual comparison (no linked reference);
+browser feedback changes (out of scope); second review (lite allocation).
