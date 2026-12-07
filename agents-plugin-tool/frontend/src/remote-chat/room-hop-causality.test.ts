@@ -6,6 +6,8 @@ import { documentFixture, find, visible } from "./ui-fixture.test.ts";
 import type { FixtureNode } from "./ui-fixture.test.ts";
 import { translator } from "./ui-strings.ts";
 
+// The chat panel renders a listed view; these tests hold a raw broker record.
+const view = <T extends object>(room: T) => ({ ...room, section: "active" as const, read_only: false });
 const suffix = (seq: number, token: string, prev?: string) =>
   ":hop-reset:" + btoa(JSON.stringify(prev === undefined ? [seq, token] : [seq, token, prev])).replace(/=/g, "");
 
@@ -20,7 +22,7 @@ test("ordinary fresh-room manifest does not retire its active empty reset token"
   assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
   const doc = documentFixture();
   const chat = createChat(doc.doc, f.broker, translator({ locale: "en" }), { back() {}, add() {}, run(task) { void task(); } });
-  chat.update(f.broker.getConversation(room.conv_id)!, [], { contacts: [], hosts: [] });
+  chat.update(view(f.broker.getConversation(room.conv_id)!), [], { contacts: [], hosts: [] });
   assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
 });
 
@@ -106,7 +108,7 @@ test("sibling forks below the high-water mark converge in either delivery order"
     assert.equal(current.hop_paused, true);
     const doc = documentFixture();
     const chat = createChat(doc.doc, f.broker, translator({ locale: "en" }), { back() {}, add() {}, run(task) { void task(); } });
-    chat.update(current, [], { contacts: [], hosts: [] });
+    chat.update(view(current), [], { contacts: [], hosts: [] });
     assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
     outcomes.push({ token: current.daemon_hop_reset_id, seq: current.daemon_hop_reset_seq,
       parents: current.daemon_hop_reset_parents,
@@ -166,7 +168,7 @@ test("all six permutations of varying sibling host counters converge by immutabl
     outcomes.push(outcome);
     const doc = documentFixture();
     const chat = createChat(doc.doc, f.broker, translator({ locale: "en" }), { back() {}, add() {}, run(task) { void task(); } });
-    chat.update(current, [], { contacts: [], hosts: [] });
+    chat.update(view(current), [], { contacts: [], hosts: [] });
     assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
   }
   for (const outcome of outcomes) assert.deepEqual(outcome, outcomes[0]);
@@ -190,7 +192,7 @@ test("ordered Continue siblings follow immutable control sequence and survive da
     assert.equal(current.hop_paused, true);
     const doc = documentFixture();
     const chat = createChat(doc.doc, f.broker, translator({ locale: "en" }), { back() {}, add() {}, run(task) { void task(); } });
-    chat.update(current, [], { contacts: [], hosts: [] });
+    chat.update(view(current), [], { contacts: [], hosts: [] });
     assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
   }
 });

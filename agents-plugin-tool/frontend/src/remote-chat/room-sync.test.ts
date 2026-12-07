@@ -484,7 +484,7 @@ test("causal hop stops survive cross-host skew and backward clocks; Continue rej
   assert.equal(f.broker.getConversation(room.conv_id)!.hop_paused, true);
   const doc = documentFixture();
   const chat = createChat(doc.doc, f.broker, translator({ locale: "en" }), { back() {}, add() {}, run(task) { void task(); } });
-  chat.update(f.broker.getConversation(room.conv_id)!, [], { contacts: [], hosts: [] });
+  chat.update({ ...f.broker.getConversation(room.conv_id)!, section: "active", read_only: false }, [], { contacts: [], hosts: [] });
   assert.ok(visible(find(chat.element as unknown as FixtureNode, ".rc-loop-banner")));
 
   await f.broker.continueHops(room.conv_id);
