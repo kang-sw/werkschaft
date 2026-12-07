@@ -261,6 +261,12 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 			until = minTime(until, e.bridge.opts.Now().Add(meshBreakerOpen))
 			e.breakerNotice(b.ToSession, e.peerSession(f.SrcHost, b.FromSession), until)
 		}
+	case "host_capabilities":
+		if err = e.bridge.opts.Store.setPeerFeatures(f.SrcHost, p.Features, &e.binding); err != nil {
+			return err
+		}
+		e.capSeen[f.SrcHost] = true
+		e.publishPeerFeatures(true)
 	case "directory_snapshot", "directory_delta":
 		d, _ := e.bridge.opts.Store.MeshPeerDirectory(f.SrcHost)
 		d.HostID = f.SrcHost
@@ -286,6 +292,15 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 		}
 		if err = e.bridge.opts.Store.putMeshPeerDirectory(d, &e.binding); err != nil {
 			return err
+		}
+		if p.Kind == "directory_snapshot" {
+			if !e.capSeen[f.SrcHost] {
+				if err = e.bridge.opts.Store.setPeerFeatures(f.SrcHost, []string{}, &e.binding); err != nil {
+					return err
+				}
+				e.publishPeerFeatures(true)
+			}
+			delete(e.capSeen, f.SrcHost)
 		}
 		e.feedDirectory()
 	case "roster_head":
@@ -367,6 +382,13 @@ func (e *MeshEngine) drain() error {
 	return nil
 }
 func (e *MeshEngine) sendSnapshot(host string) error {
+	features := []string{}
+	if e.enabled {
+		features = []string{"daemon_room_fanout"}
+	}
+	if err := e.sendPayload(host, MeshPayload{Kind: "host_capabilities", Features: features}); err != nil {
+		return err
+	}
 	entries := []SessionDirectoryEntry{}
 	if e.enabled {
 		entries = FilterRemoteSessions(e.bridge.ListSessions())
