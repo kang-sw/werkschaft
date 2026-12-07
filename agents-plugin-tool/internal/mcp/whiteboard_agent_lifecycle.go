@@ -13,7 +13,7 @@ import (
 // Validation and lifecycle routing share the conversation ParentRef walker.
 func (s *Server) relatableAgent(key string) func(string) bool {
 	return func(id string) bool {
-		if s.agents == nil {
+		if s == nil || s.agents == nil {
 			return false
 		}
 		st, err := s.agents.Lineage(id)
@@ -22,6 +22,9 @@ func (s *Server) relatableAgent(key string) func(string) bool {
 }
 
 func (s *WhiteboardStores) indexRelatedAgents(dir, root, key string, board *wswhiteboard.BoardDB) {
+	if s == nil || board == nil {
+		return
+	}
 	ids := board.RelatedAgents()
 	related := make(map[string]bool, len(ids))
 	for _, id := range ids {
@@ -56,6 +59,9 @@ func (s *WhiteboardStores) indexRelatedAgents(dir, root, key string, board *wswh
 }
 
 func (s *WhiteboardStores) agentRelated(root, key, id string) bool {
+	if s == nil {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return !s.closed && s.agentRelations[s.boardDirForKey(key)][id]
@@ -122,7 +128,7 @@ func (q *whiteboardAgentQueue) close() {
 }
 
 func (s *Server) queueWhiteboardAgent(st wsagent.State, lead string) {
-	if st.Transition == nil || s.whiteboardAgentQueue == nil {
+	if s == nil || s.sessions == nil || s.sessions.boards == nil || st.Transition == nil || s.whiteboardAgentQueue == nil {
 		return
 	}
 	for _, target := range s.sessions.boards.relatedAgentBoards(lead, st.ID) {
@@ -141,6 +147,9 @@ func (s *Server) queueWhiteboardAgent(st wsagent.State, lead string) {
 }
 
 func (s *Server) applyWhiteboardAgent(d whiteboardAgentDelta) {
+	if s == nil || s.sessions == nil || s.sessions.boards == nil {
+		return
+	}
 	if !s.sessions.boards.agentRelated(d.root, d.key, d.event.ReplyID) {
 		return
 	}
@@ -158,6 +167,9 @@ func (s *Server) applyWhiteboardAgent(d whiteboardAgentDelta) {
 type whiteboardAgentDestination struct{ root, key, lead string }
 
 func (s *WhiteboardStores) relatedAgentBoards(lead, id string) []whiteboardAgentDestination {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -173,6 +185,9 @@ func (s *WhiteboardStores) relatedAgentBoards(lead, id string) []whiteboardAgent
 }
 
 func (s *Server) agentBoardKey(lead string) string {
+	if s == nil {
+		return ""
+	}
 	if reader := s.agentRecordReader(); reader != nil {
 		if rec, ok := reader.RecordByReplyID(lead); ok && rec.WSKey != "" {
 			return rec.WSKey

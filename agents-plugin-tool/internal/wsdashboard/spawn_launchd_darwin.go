@@ -31,6 +31,14 @@ func launchdSpawn(exe string, args []string, dir string) error {
 	}
 	label := fmt.Sprintf("dev.ws.dashboard.%d.%s", os.Getpid(), hex.EncodeToString(b[:]))
 	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
+	// Prepare the same retained stderr generation used by direct starts.
+	f, err := OpenDiagnosticLog(dir, "dashboard.stderr.log")
+	if err != nil {
+		// Let the direct starter degrade to null stderr rather than submitting
+		// a launchd job whose diagnostic path cannot be opened.
+		return err
+	}
+	_ = f.Close()
 	plist := launchdPlist(label, target, exe, args, dir, os.Environ())
 
 	tmp, err := os.MkdirTemp("", "ws-launchd-")
@@ -80,7 +88,8 @@ func launchdPlist(label, target, exe string, args []string, dir string, env []st
 	str(dir)
 	w.WriteString("<key>ProcessType</key><string>Interactive</string>")
 	w.WriteString("<key>AbandonProcessGroup</key><true/><key>RunAtLoad</key><true/>")
-	w.WriteString("<key>StandardOutPath</key><string>/dev/null</string><key>StandardErrorPath</key><string>/dev/null</string>")
+	w.WriteString("<key>StandardOutPath</key><string>/dev/null</string><key>StandardErrorPath</key>")
+	str(filepath.Join(dir, "dashboard.stderr.log"))
 	w.WriteString("</dict></plist>")
 	return w.Bytes()
 }

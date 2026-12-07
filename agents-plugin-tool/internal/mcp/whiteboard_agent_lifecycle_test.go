@@ -64,10 +64,10 @@ func TestWhiteboardAgentLifecycleRoutingReplayAndQueueDrain(t *testing.T) {
 	st := host.states["child"]
 	transition := wsagent.LifecycleTransition{Kind: "started", HolderID: "holder", TurnStartSeq: 7, At: time.Now()}
 	st.Transition = &transition
-	f.s.queueWhiteboardAgent(st, lead)
-	f.s.queueWhiteboardAgent(st, lead)
+	f.s.workerRowChanged(st)
+	f.s.workerRowChanged(st)
 	transition.Kind = "completed" // queued events must have copied identity.
-	f.s.queueWhiteboardAgent(st, lead)
+	f.s.workerRowChanged(st)
 	q.close()
 	f.s.whiteboardAgentQueue = nil
 	record, err := f.s.sessions.readWhiteboard(f.key)
@@ -93,4 +93,30 @@ func TestWhiteboardAgentLifecycleRoutingReplayAndQueueDrain(t *testing.T) {
 	if stores.Revision(f.root, f.key) != rev {
 		t.Fatal("replayed lifecycle appended twice")
 	}
+}
+
+// A server may observe workers for live rows without owning any whiteboards.
+// This is the exact transition path that crashed the daemon's catalog server.
+func TestWhiteboardWorkerTransitionWithoutBoardOwner(t *testing.T) {
+	host := newFakePiAgents()
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Env: []string{}, Agents: host})
+	defer s.Close()
+	st := wsagent.State{ID: "child", Parent: &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: "lead"},
+		Transition: &wsagent.LifecycleTransition{Kind: "completed", At: time.Now()}}
+	if host.watcherCount() != 1 {
+		t.Fatal("worker observer not installed")
+	}
+	host.emit(st)
+	s.applyWhiteboardAgent(whiteboardAgentDelta{})
+	var absent *Server
+	absent.queueWhiteboardAgent(st, "lead")
+	absent.applyWhiteboardAgent(whiteboardAgentDelta{})
+	if absent.agentBoardKey("lead") != "" || absent.relatableAgent("")("child") {
+		t.Fatal("nil server routed agent")
+	}
+	var stores *WhiteboardStores
+	if stores.relatedAgentBoards("lead", "child") != nil || stores.agentRelated("", "", "child") {
+		t.Fatal("nil store routed agent")
+	}
+	stores.indexRelatedAgents("", "", "", nil)
 }

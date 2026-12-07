@@ -19,16 +19,21 @@ import (
 // miniChatWiring is populated under the singleton lock, then recovered after
 // the runner starts. No HTTP or MCP request sees a half-recovered mapping.
 type miniChatWiring struct {
-	runner  *wsagent.Runner
-	host    *proxyHost
-	log     io.Writer
-	adapter *miniChatAdapter
-	snap    *wsmeta.Snapshot
-	stop    func()
+	runner        *wsagent.Runner
+	host          *proxyHost
+	log           io.Writer
+	adapter       *miniChatAdapter
+	snap          *wsmeta.Snapshot
+	stop          func()
+	catalogServer *mcp.Server
 }
 
 func (w *miniChatWiring) bind(_ *wsdashboard.Daemon, store *wsmeta.Store, snap *wsmeta.Snapshot) {
-	server := mcp.NewServerWithOptions(mcp.ServerOptions{Agents: w.runner, AgentBackends: w.runner})
+	// Tier resolution needs backend and record reads, not a worker feed. Giving
+	// this catalog-only server Agents subscribes it to every runner transition
+	// without a board owner, and retains it through the observer indefinitely.
+	server := mcp.NewServerWithOptions(mcp.ServerOptions{AgentBackends: w.runner, RecordReader: w.runner})
+	w.catalogServer = server
 	catalog := server.NewMiniTierCatalog(w.runner.MiniHarnessAvailability)
 	manager := wsagent.NewMiniManager(w.runner, store, catalog.Resolve)
 	w.adapter = &miniChatAdapter{runner: w.runner, manager: manager, catalog: catalog}
@@ -93,6 +98,9 @@ func deliverMiniDigest(ctx context.Context, rid, content string) (string, error)
 func (w *miniChatWiring) close() {
 	if w.stop != nil {
 		w.stop()
+	}
+	if w.catalogServer != nil {
+		w.catalogServer.Close()
 	}
 }
 
