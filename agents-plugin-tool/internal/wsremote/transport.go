@@ -71,6 +71,8 @@ var relayProbeMessages = map[string]string{
 	"forbidden":                 "relay access was denied",
 	"not_found":                 "relay endpoint was not found",
 	"rate_limited":              "relay rate limit exceeded",
+	"quota_exceeded":            "relay storage quota exceeded; check the relay storage limits before retrying",
+	"store_error":               "relay storage operation failed",
 	"invalid_relay_protocol":    "relay health response had an unsupported protocol",
 	"invalid_request":           "relay health request was invalid",
 	"network_or_protocol_error": "relay health check failed",
@@ -85,7 +87,7 @@ func relayProbeAPIError(status int, code string) *APIError {
 		code = "not_found"
 	} else if status == http.StatusConflict {
 		code = "unconfigured"
-	} else if status == http.StatusTooManyRequests {
+	} else if status == http.StatusTooManyRequests && code != "quota_exceeded" {
 		code = "rate_limited"
 	}
 	if _, ok := relayProbeMessages[code]; !ok {
@@ -351,6 +353,9 @@ func (c *RelayHTTPClient) request(ctx context.Context, method, path string, body
 			api = &nested
 		}
 		api.StatusCode = resp.StatusCode
+		if api.Code == "quota_exceeded" || api.Code == "store_error" || resp.StatusCode == http.StatusTooManyRequests {
+			return relayProbeAPIError(api.StatusCode, api.Code)
+		}
 		return api
 	}
 	if out != nil {

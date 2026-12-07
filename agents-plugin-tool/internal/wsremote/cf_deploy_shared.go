@@ -65,6 +65,17 @@ func (r *CFDeployRunner) StartShared(accountID, hostLabel string, manager *Accou
 func sharedDeployFailure(step DeployStep, code, message string) *DeployStepError {
 	return &DeployStepError{Step: step, Code: DeployErrorCode(code), Message: message}
 }
+func sharedProbeFailure(step DeployStep, h TransportHealth, fallback string) *DeployStepError {
+	if h.Error != nil {
+		probe := relayProbeError(h.Error)
+		switch probe.Code {
+		case "quota_exceeded", "store_error", "rate_limited":
+			return sharedDeployFailure(step, probe.Code, probe.Message)
+		}
+	}
+	return sharedDeployFailure(step, "shared_probe_failed", fallback)
+}
+
 func (r *CFDeployRunner) sharedAccountResult(step DeployStep, err error) *DeployStepError {
 	if err == nil {
 		return nil
@@ -138,7 +149,7 @@ func (r *CFDeployRunner) probeShared(ctx context.Context, dir, accountID string,
 	}
 	h, err := CheckRelayHealth(ctx, r.opts.HTTPClient, relayURL, "", "")
 	if err != nil || !sharedHealthV2(h) {
-		return "", h, false, sharedDeployFailure(DeployProbe, "shared_probe_failed", "The discovered shared Worker did not answer v2 health. Use direct-URL join with its shared relay URL.")
+		return "", h, false, sharedProbeFailure(DeployProbe, h, "The discovered shared Worker did not answer v2 health. Use direct-URL join with its shared relay URL.")
 	}
 	return relayURL, h, true, nil
 }
@@ -191,7 +202,7 @@ func (r *CFDeployRunner) deployShared(ctx context.Context, accountID, hostLabel 
 		// Fresh Workers may not answer health until deployment propagation finishes.
 		h, err = r.waitSharedHealth(ctx, relayURL)
 		if err != nil {
-			return sharedDeployFailure(DeployProbe, "shared_probe_failed", "The uploaded shared Worker did not answer v2 health.")
+			return sharedProbeFailure(DeployProbe, h, "The uploaded shared Worker did not answer v2 health.")
 		}
 	}
 	r.progress(func(s *CFDeployStatus) { s.WorkerURL = relayURL })
@@ -227,7 +238,7 @@ func (r *CFDeployRunner) deployShared(ctx context.Context, accountID, hostLabel 
 	r.progress(func(s *CFDeployStatus) { s.Step = DeploySecret })
 	h, err = CheckRelayHealth(ctx, r.opts.HTTPClient, relayURL, "", "")
 	if err != nil || !sharedHealthV2(h) {
-		return sharedDeployFailure(DeploySecret, "shared_probe_failed", "Could not confirm that the account directory is unclaimed.")
+		return sharedProbeFailure(DeploySecret, h, "Could not confirm that the account directory is unclaimed.")
 	}
 	if h.AccountClaimed {
 		return r.sharedEnroll(ctx, relayURL, hostLabel, manager)
@@ -246,18 +257,20 @@ func (r *CFDeployRunner) waitSharedHealth(ctx context.Context, relayURL string) 
 	verifyCtx, cancel := context.WithTimeout(ctx, r.opts.VerifyBudget)
 	defer cancel()
 	start := r.opts.Now()
+	var health TransportHealth
 	for attempts := 1; ; attempts++ {
 		remaining := r.opts.VerifyBudget - r.opts.Now().Sub(start)
 		if remaining <= 0 {
-			return TransportHealth{}, context.DeadlineExceeded
+			return health, context.DeadlineExceeded
 		}
 		probe, stop := context.WithTimeout(verifyCtx, min(15*time.Second, remaining))
 		h, err := CheckRelayHealth(probe, r.opts.HTTPClient, relayURL, "", "")
 		stop()
+		health = h
 		if err == nil && sharedHealthV2(h) {
 			return h, nil
 		}
-		if err = r.opts.Sleep(verifyCtx, min(time.Duration(min(attempts, 5))*time.Second, remaining)); err != nil {
+		if err = r.opts.Sleep(verifyCtx, min(relayPollDelay(err, time.Duration(min(attempts, 5))*time.Second), remaining)); err != nil {
 			return h, err
 		}
 	}

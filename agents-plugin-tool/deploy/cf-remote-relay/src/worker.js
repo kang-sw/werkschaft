@@ -1,3 +1,4 @@
+import { storageCode, storageError } from "./storage-error.js";
 import { MeshStore } from "./mesh-store.js";
 import { blobHTTP, authorizeBlob, MAX_BLOB_BYTES } from "./blobs.js";
 import { directory, internalRequest } from "./account.js";
@@ -78,11 +79,45 @@ async function health(request, env) {
   if (request.method === "OPTIONS") return new Response(null, { status: 204 });
   if (request.method !== "GET") return error(405, "method_not_allowed");
   const response = await directory(env).fetch(internalRequest("health"));
-  if (!response.ok) return error(500, "store_error");
+  if (!response.ok) return response;
   const { account_claimed, account_id } = await response.json();
   return json(200, { status: "ok", protocol: "ws-remote-relay/v1",
     protocols: ["ws-remote-relay/v1", "ws-remote-relay/v2"], relay_version: 2, account_claimed, account_id,
     blobs: Boolean(env.BLOBS_R2), ...(env.BLOBS_R2 ? { max_blob_bytes: MAX_BLOB_BYTES } : {}) });
+}
+
+// Cache registration only, never authorization. Account host auth and pending
+// revocations still run in the relay on every request. Scope to the env binding
+// and bound memory; an evicted entry simply repeats an idempotent registration.
+const registeredHosts = new WeakMap();
+async function registerLegacyHost(request, env, host) {
+  if (!env.HOST_TOKEN) return null; // Account certificates already enumerate hosts.
+  let legacy = equal(bearer(request), env.HOST_TOKEN);
+  const protocols = request.headers.get("Sec-WebSocket-Protocol");
+  const offered = (protocols ?? "").split(",").map(value => value.trim());
+  if (!legacy && offered.includes(PROTOCOL)) for (const item of offered) {
+    if (!item.startsWith("ws-auth.")) continue;
+    try { legacy ||= equal(decoder.decode(decode64(item.slice(8))), env.HOST_TOKEN); } catch { /* Invalid carrier. */ }
+  }
+  if (!legacy) return null; // Anonymous sightings must not suppress later registration.
+  let hosts = registeredHosts.get(env);
+  if (!hosts) registeredHosts.set(env, hosts = new Map());
+  let pending = hosts.get(host);
+  if (!pending) {
+    pending = directory(env).fetch(internalRequest("register-host", {
+      host, token: bearer(request), protocols,
+    }));
+    if (hosts.size >= 1024) hosts.delete(hosts.keys().next().value);
+    hosts.set(host, pending);
+  }
+  try {
+    const response = await pending;
+    if (!response.ok) hosts.delete(host);
+    return response.clone();
+  } catch (cause) {
+    hosts.delete(host);
+    throw cause;
+  }
 }
 
 export default {
@@ -94,20 +129,15 @@ export default {
       if (response) return withCORS(response);
       const pathname = new URL(request.url).pathname;
       if (pathname === "/v1/mesh/ws") return await forwardMesh(request, env);
-      if (pathname.startsWith("/v1/account/") && !pathname.includes("/__internal/")) return directory(env).fetch(request);
+      if (pathname.startsWith("/v1/account/") && !pathname.includes("/__internal/")) return await directory(env).fetch(request);
       const target = route(request);
       if (!target || target.path.startsWith("__internal/")) return error(404, "not_found");
       if (corsRoute(request) && request.method === "OPTIONS") return withCORS(json(204));
-      const registered = await directory(env).fetch(internalRequest("register-host", {
-        host: target.host, token: bearer(request), protocols: request.headers.get("Sec-WebSocket-Protocol"),
-      }));
-      if (!registered.ok) {
-        const failed = error(500, "store_error");
-        return corsRoute(request) ? withCORS(failed) : failed;
-      }
-      return env.RELAY_DO.get(env.RELAY_DO.idFromName(target.host)).fetch(request);
-    } catch {
-      const failed = error(500, "store_error");
+      const registered = await registerLegacyHost(request, env, target.host);
+      if (registered && !registered.ok) return corsRoute(request) ? withCORS(registered) : registered;
+      return await env.RELAY_DO.get(env.RELAY_DO.idFromName(target.host)).fetch(request);
+    } catch (cause) {
+      const failed = storageError(cause);
       return corsRoute(request) ? withCORS(failed) : failed;
     }
   },
@@ -142,7 +172,7 @@ export class RemoteRelayDO {
   }
   fetch(request) {
     if (new URL(request.url).pathname === "/__internal/mesh-receipt" && request.method === "POST") {
-      return meshReceipt(this, request).catch(() => error(500, "store_error"));
+      return meshReceipt(this, request).catch(storageError);
     }
     const cors = corsRoute(request);
     if (cors && request.method === "OPTIONS") return Promise.resolve(withCORS(new Response(null, { status: 204 })));
@@ -150,7 +180,7 @@ export class RemoteRelayDO {
       const response = await this.http(request);
       await this.updateAlarm();
       return response;
-    }).catch(() => error(500, "store_error")).then(response => cors ? withCORS(response) : response);
+    }).catch(storageError).then(response => cors ? withCORS(response) : response);
   }
   emit(ws, frame) {
     if (!ws) return;
@@ -259,7 +289,7 @@ export class RemoteRelayDO {
     }
     if (path === "pair/pending") {
       if (request.method !== "GET") return error(405, "method_not_allowed");
-      await this.store.prunePairs(now);
+      if (this.store.nextPairExpiry() !== null && this.store.nextPairExpiry() <= now) await this.store.prunePairs(now);
       return json(200, { pending: this.store.list("pair").map(row => row.value)
         .filter(p => p.status === "redeemed" && p.expires > now)
         .map(p => ({ pairing_code: p.pairing_code, expires_at: iso(p.expires), status: "pending", client_blob: p.client_blob })) });
@@ -388,7 +418,7 @@ export class RemoteRelayDO {
     if (ws.deserializeAttachment()?.role === "mesh") return meshMessage(this, ws, message);
     return this.serial(async () => {
       try { await this.message(ws, message); }
-      catch { this.emit(ws, { type: "error", code: "store_error" }); }
+      catch (cause) { this.emit(ws, { type: "error", code: storageCode(cause) }); }
       await this.updateAlarm();
     });
   }
@@ -413,7 +443,7 @@ export class RemoteRelayDO {
       const queue = this.store.queue(!toHost, meta.slot, Date.now());
       try {
         await this.store.commit([...queue.changes, ...queue.live.filter(row => BigInt(row.value.seq) <= frame.up_to_seq).map(row => ["envelope", row.id, undefined])]);
-      } catch { fail("store_error"); }
+      } catch (cause) { fail(storageCode(cause)); }
       return;
     }
     if (frame.type !== "send") { fail("invalid_frame"); return; }
@@ -426,7 +456,7 @@ export class RemoteRelayDO {
     const bucket = this.store.bucket((toHost ? "host/" : "device/") + slot, 20, 1, now);
     if (!bucket.allowed) {
       try { await this.store.commit([bucket.change]); fail("rate_limited"); }
-      catch { fail("store_error"); }
+      catch (cause) { fail(storageCode(cause)); }
       return;
     }
     const queue = this.store.queue(toHost, slot, now);
@@ -439,7 +469,7 @@ export class RemoteRelayDO {
       changes.push(["head", queue.key, value.seq], ["envelope", queue.key + "/" + value.seq.toString().padStart(20, "0"), value]);
       for (const row of queue.live.slice(0, Math.max(0, queue.live.length + 1 - 1000))) changes.push(["envelope", row.id, undefined]);
     }
-    try { await this.store.commit(changes); } catch { fail("store_error"); return; }
+    try { await this.store.commit(changes); } catch (cause) { fail(storageCode(cause)); return; }
     this.emit(ws, { type: "accepted", envelope_id: value.envelope_id, seq: BigInt(value.seq), ...(!toHost ? { slot_id: slot } : {}) });
     if (!duplicate) this.emit(toHost ? this.host : this.devices.get(slot), this.envelope(value, toHost));
   }

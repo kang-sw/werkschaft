@@ -19,7 +19,7 @@ export class MockSQL {
     const select = /^SELECT ([\w,]+) FROM (\w+)$/.exec(sql);
     const insert = /^INSERT INTO (\w+)\(([\w,]+)\) VALUES\(([?,]+)\) ON CONFLICT\(([\w,]+)\) DO UPDATE SET (\w+)=excluded\.(\w+)$/.exec(sql);
     const del = /^DELETE FROM (\w+) WHERE (.+)$/.exec(sql);
-    const mutating = Boolean(insert || del);
+    const mutating = Boolean(create || insert || del);
     if (mutating) {
       this.writes++;
       if (this.failAfter !== undefined && this.failAfter-- === 0) {

@@ -5,7 +5,9 @@ export const PAIR_TOMBSTONE_GRACE_MS = 10 * 60 * 1000;
 export class RelayStore {
   constructor(storage) {
     this.storage = storage;
-    storage.sql.exec("CREATE TABLE IF NOT EXISTS relay_records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,id))");
+    // Even IF NOT EXISTS DDL consumes the platform's write quota on wake.
+    const exists = [...storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relay_records' LIMIT 1")];
+    if (!exists.length) storage.sql.exec("CREATE TABLE IF NOT EXISTS relay_records (kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(kind,id))");
     this.rows = new Map();
     this.queues = new Map();
     this.pairs = new Map();
@@ -99,9 +101,9 @@ export class RelayStore {
     });
     // Hold the operation queue until durability is confirmed, before publishing.
     try { await this.storage.sync(); }
-    catch {
+    catch (cause) {
       this.failed = true; // A failed durability barrier has an uncertain outcome.
-      throw new Error("store unavailable");
+      throw cause;
     }
     for (const row of delta) {
       this.cache(row);

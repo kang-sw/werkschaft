@@ -144,6 +144,7 @@ type Bridge struct {
 	inbound         []TransportEvent
 	lastDirectory   []SessionDirectoryEntry
 	recoverPairs    bool
+	pairRecoveryAt  time.Time
 	inboundRetry    time.Time
 }
 
@@ -338,6 +339,7 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 	b.inbound = nil
 	b.inboundRetry = time.Time{}
 	b.recoverPairs = remote != nil
+	b.pairRecoveryAt = time.Time{}
 	b.retries = map[int64]bridgeRetry{}
 	if remote != nil {
 		if err = remote.Connect(b.ctx); err != nil {
@@ -677,6 +679,7 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 			if _, err := b.pairing.Approve(b.ctx, ev.PairingCode, ev.ClientBlob); err != nil {
 				b.warn("remote pairing approval failed")
 				b.recoverPairs = true
+				b.pairRecoveryAt = b.opts.Now().Add(b.pairingRecoveryDelay(err))
 			}
 		}
 	case TransportEventEnvelope:
@@ -713,17 +716,6 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 				b.scheduleRetry(flight.row.Seq)
 			}
 		}
-	}
-}
-
-func (b *Bridge) recoverPairing() {
-	if b.pairing == nil {
-		b.recoverPairs = false
-		return
-	}
-	b.recoverPairs = b.pairing.RecoverPending(b.ctx) != nil
-	if b.recoverPairs {
-		b.warn("remote pairing recovery failed")
 	}
 }
 
@@ -1262,6 +1254,10 @@ func (b *Bridge) CreatePairing(ctx context.Context, options ...PairingCreateOpti
 		}
 		var err error
 		result, err = b.pairing.Create(ctx, options...)
+		if err == nil {
+			b.recoverPairs = true
+			b.pairRecoveryAt = time.Time{}
+		}
 		return err
 	})
 	return result, err
