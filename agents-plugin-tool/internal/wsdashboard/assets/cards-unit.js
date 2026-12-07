@@ -168,7 +168,7 @@
     var r = topicRec(name);
     r.el = sec;
     r.at = 0;
-    galSet(on ? G.dock(gal, refOf(r)) : G.undock(gal, refOf(r)), r);
+    galSet(on ? G.dock(gal, refOf(r)) : G.undock(gal, refOf(r)), r, on);
   }
 
   // Shared actions adopt the renderer's topic node rather than wrapping or
@@ -196,7 +196,7 @@
     if (u.convo) { cvActivate(G.cvTabOf(cv, refOf(u))); return; }
     if (u.pinned) {
       var g = G.movePage(gal, G.pageOf(gal, refOf(u)), 0);
-      galSet(G.activate(g, 0, !!(lay && lay.narrow), globalCount()), null);
+      galSet(G.activate(g, 0, !!(lay && lay.narrow), globalCount()), null, true);
       return;
     }
     u.at = headTime();
@@ -525,7 +525,7 @@
   Card.prototype.pin = function (on) {
     if (this.disposed) return;
     if (!on && this.k.unpinCloses) { this.close(); return; }
-    galSet(on ? G.dock(gal, refOf(this)) : G.undock(gal, refOf(this)), this);
+    galSet(on ? G.dock(gal, refOf(this)) : G.undock(gal, refOf(this)), this, on);
   };
   // bump counts as an open: the card moves to the head of the unpinned
   // flow. A pinned card stays where it is.

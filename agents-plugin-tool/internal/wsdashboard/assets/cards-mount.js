@@ -228,14 +228,8 @@
       Object.keys(map).forEach(function (k) { var n = map[k]; if (n.parentNode) n.parentNode.removeChild(n); });
     });
     pageEls = {}; paneEls = {}; splitEls = {}; divEls = {};
-    Object.keys(dotEls).forEach(function (k) {
-      if (k === "main" || k === G.PLUS || k.indexOf("sys:") === 0 || k.indexOf("global:") === 0) return;
-      var n = dotWrapEls[k] || dotEls[k];
-      if (n.parentNode) n.parentNode.removeChild(n);
-      delete dotEls[k]; delete dotWrapEls[k];
-    });
     zoomByKey.clear(); openN = 0; openTick = null;
-    gal = lay = null; sysActive = storedSys = null; overviewOn = false;
+    gal = null; overviewOn = false;
     if (stateUI) { stateUI.close(false); stateUI.totals = {}; }
     stateFilter = "all"; toolbarFitSeq++;
     toolbarFit.probing = toolbarFit.pending = toolbarFit.pendingForce = false;
@@ -254,6 +248,7 @@
 
   window.WsCards = {
     icon: licon,
+    cursor: function () { return G.normCursor(galCursor); },
     convo: convoAPI,
     register: function (name, kind) { kinds[name] = kind; },
     // mount starts the framework on the board region el and restores the
@@ -290,9 +285,7 @@
       auditStart();
       cvLoading = !!o.convo;
       var s = stored();
-      var hadStoredRecord = raw() !== null;
-      storedSys = loadSysActive();
-      sysActive = null;
+      if (first) loadCursor();
       cardsPhasedLayout = !first || !!window.wsDashboardBooting;
       syncWidthPrefs(s.cw);
       applyBgalWidth();
@@ -308,7 +301,6 @@
       onCardsMountGlobal(first);
       board.insertBefore(toolbar, board.firstChild);
       place(weave(Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n); })), fixedNode);
-      if (hadStoredRecord || cards.length || Object.keys(topics).length || gal.pages.length) persist();
       releaseSessionHold();
       attachBoardPreview();
       bindUnheldPill();

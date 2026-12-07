@@ -3,11 +3,10 @@
   // before cards-mount.js in pages.go). Owns .gal-group-global, daemon sync
   // (/api/gallery/global-panels + SSE), warm-swap preservation, scratchpad
   // kind, host-anchored global adapters, .gal-plus wiring, and .lmenu actions.
-  var BGAL_GLOBAL_KEY = "ws.dashboard.bgal.global", SCRATCHPAD_MAX_BYTES = 16384;
+  var SCRATCHPAD_MAX_BYTES = 16384;
 
   var globalPanels = [], globalPresets = [], globalRev = 0, globalWritable = false;
-  var globalLoaded = false, globalFetching = false, globalActive = null, storedGlobal = null;
-  var userNavigatedGlobal = false, globalSseBound = false;
+  var globalLoaded = false, globalFetching = false, globalSseBound = false;
   var globalGroupEl = null, sepSysEl = null, globalDropEmptyEl = null;
   var globalPageEls = {}, globalMounts = {}, globalKinds = {};
 
@@ -39,17 +38,6 @@
   function isHostCapable() { return isLocalViewer() && !isHistoryPage(); }
   function toastWarn(msg) {
     if (window.WsToast && window.WsToast.show) window.WsToast.show(msg || wsT("js.pins.launch.failed"), { kind: "warn" });
-  }
-  function loadGlobalActive() {
-    var v = null;
-    if (opt && opt.load) v = opt.load(BGAL_GLOBAL_KEY);
-    else { try { v = window.localStorage.getItem(BGAL_GLOBAL_KEY); } catch (e) { v = null; } }
-    return typeof v === "string" && v.trim() ? v.trim() : null;
-  }
-  function saveGlobalActive(id) {
-    var val = typeof id === "string" && id.trim() ? id.trim() : null;
-    if (opt && opt.save) { opt.save(BGAL_GLOBAL_KEY, val); return; }
-    try { if (val) window.localStorage.setItem(BGAL_GLOBAL_KEY, val); else window.localStorage.removeItem(BGAL_GLOBAL_KEY); } catch (e) {}
   }
   function utf8ByteLen(s) {
     var str = String(s || "");
@@ -435,7 +423,7 @@
     if (!snap || typeof snap !== "object") return;
     var stale = typeof snap.rev === "number" && snap.rev < globalRev;
     if (stale && !fromInitialFetch) return;
-    var prevWritable = globalWritable, prevActive = globalActive;
+    var prevWritable = globalWritable;
     if (!stale) {
       if (typeof snap.rev === "number") globalRev = snap.rev;
       if (Array.isArray(snap.panels)) globalPanels = snap.panels.slice();
@@ -444,14 +432,10 @@
     if (typeof snap.writable === "boolean") globalWritable = snap.writable;
     else if (!globalLoaded) globalWritable = isLocalViewer();
     globalLoaded = true;
-    if (globalActive && globalIndex(globalActive) < 0) { globalActive = null; saveGlobalActive(null); }
-    if (fromInitialFetch && !userNavigatedGlobal && !globalActive && storedGlobal &&
-        gal && gal.active === null && !(lay && lay.narrow) && globalIndex(storedGlobal) >= 0) {
-      globalActive = storedGlobal; sysActive = null;
-    }
-    if (stale && globalWritable === prevWritable && globalActive === prevActive) return;
+    rememberGlobalSnapshot();
+    if (stale && globalWritable === prevWritable) return;
     reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
-    if (gal && galEl) { paintGallery(0); if (globalActive) onGlobalActivated(globalActive); notifyGalChange("global"); }
+    if (gal && galEl) { paintGallery(0); if (galCursor.scope === "global" && globalIndex(galCursor.id) >= 0) onGlobalActivated(galCursor.id); notifyGalChange("global"); }
   }
   function showGlobal(id) {
     if (!gal || !galEl) return false;
@@ -615,7 +599,7 @@
     if (!wasDocked) card.pin(true);
     return postGlobalPanels({ action: "remove", id: panel.id }).then(function (res) {
       var current = owner === opt && epoch === mountEpoch && !card.disposed && cards.indexOf(card) >= 0;
-      if (current) { globalActive = null; saveGlobalActive(null); }
+      if (current) setCursor({ scope: "session" });
       applyGlobalSnapshot(res, false);
       if (!current) return true;
       if (place) { place(card); return true; }
@@ -721,17 +705,14 @@
       globalSseBound = true; window.addEventListener("ws-global-panels", onGlobalPanelsEvent);
     }
     if (first) {
-      storedGlobal = loadGlobalActive(); globalActive = null; userNavigatedGlobal = false;
+      seedGlobalSnapshot();
       fetchGlobalPanels();
     } else {
-      if (globalActive && globalIndex(globalActive) >= 0 && gal) {
-        gal = G.activate(gal, G.globalPos(gal, globalIndex(globalActive)), !!(lay && lay.narrow), globalCount());
-        sysActive = null;
-      }
       reconcileGlobalPanels(); syncLaunchGlobalState(); refreshMenuButtons();
       if (!globalLoaded && !globalFetching) fetchGlobalPanels();
     }
   }
+
   function onCardsUnmountGlobal() {
     closeCardMenu(false);
     if (galEl) galEl.classList.remove("gal-drag-global-ok");

@@ -20,7 +20,7 @@
           setExtraMotion(load(EXTRA_MOTION_KEY));
         }
         if (live) {
-          setTab("convo");
+          if (!swapBoot || grid.getAttribute("data-tab") !== "board" || /^#(?:entry|ws-topic)=/.test(location.hash)) setTab("convo");
           setCtab("convo");
         }
       } finally { bootingPanes = false; }

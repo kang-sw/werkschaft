@@ -58,6 +58,7 @@
       if (!el) {
         el = ctx.pageEls[pg.id] = mk("div", ctx.pageClass);
         el.setAttribute(ctx.pageAttr, pg.id);
+        if (ctx.pageAttr === "data-page") el.setAttribute("data-session-page", "");
         ctx.viewEl.insertBefore(el, ctx.before);
       }
       used.pages[pg.id] = true;
@@ -204,18 +205,6 @@
   function sysSvg(id) {
     var m = SYS_META[id];
     return '<svg class="gal-dot-icon" viewBox="0 0 24 24" aria-hidden="true">' + (m ? m.svg : "") + '</svg>';
-  }
-  function loadSysActive() {
-    var v = opt && opt.load ? opt.load(BGAL_SYS_KEY) : null;
-    return G.sysIndex(v) >= 0 ? v : null;
-  }
-  function saveSysActive(id) {
-    if (opt && opt.save) opt.save(BGAL_SYS_KEY, G.sysIndex(id) >= 0 ? id : null);
-  }
-  function curPos() {
-    var narrow = !!(lay && lay.narrow), gc = globalCount();
-    var gi = globalActive ? globalIndex(globalActive) : -1;
-    return G.position(gal, narrow, narrow ? sysActive : (sysActive || storedSys || G.DEFAULT_SYS), gc, gi);
   }
   function pageElAt(p) {
     var n = gal.pages.length, gc = globalCount();
@@ -499,16 +488,11 @@
   // (the unit whose place changed, if any) moves; the record is saved. A
   // card whose docking changed tells its kind (a preview's transient state
   // ends).
-  function galSet(g, moved) {
+  function galSet(g, moved, nav) {
     var was = cards.map(docked), leftConvo = false;
     (Array.isArray(moved) ? moved : [moved]).forEach(function (u) { if (cvLeave(u)) leftConvo = true; });
     gal = g;
-    if (gal.active !== null) {
-      sysActive = null;
-      globalActive = null;
-      saveGlobalActive(null);
-      userNavigatedGlobal = true;
-    }
+    if (nav) setCursor({ scope: "session" });
     var list = cards.slice();
     sync();
     list.forEach(function (c) { c.paint(); });
@@ -527,24 +511,20 @@
     pos = Math.max(min, Math.min(max, pos));
     var cur = curPos();
     if (pos === cur) return false;
-    userNavigatedGlobal = true;
     var nextGi = G.globalAt(gal, pos, gc);
     var nextGlobal = nextGi >= 0 ? globalPanels[nextGi].id : null;
     var nextSys = G.sysAt(gal, pos, gc);
-    var g = G.activate(gal, pos, narrow, gc);
     if (window.WsGalPreview && window.WsGalPreview.hide) window.WsGalPreview.hide();
-    gal = g;
-    globalActive = nextGlobal;
-    saveGlobalActive(nextGlobal);
-    sysActive = nextSys;
-    if (nextSys) {
-      storedSys = nextSys;
-      saveSysActive(nextSys);
+    if (nextGlobal) setCursor({ scope: "global", id: nextGlobal });
+    else if (nextSys) setCursor({ scope: "sys", id: nextSys });
+    else {
+      setCursor({ scope: "session" });
+      gal = G.activate(gal, pos, narrow, gc);
     }
     if (pullEl) { pullOff(); gate.clear(); }
     paintGallery(dir === undefined ? (pos > cur ? 1 : -1) : dir);
     if (nextGlobal) onGlobalActivated(nextGlobal);
-    persist();
+    if (!nextGlobal && !nextSys) persist();
     notifyGalChange("show");
     return true;
   }
@@ -589,6 +569,7 @@
     viewEl = mk("div", "gal-viewport");
     plusEl = mk("div", "gal-page gal-plus", wsT("js.pins.drop"));
     plusEl.setAttribute("data-page", G.PLUS);
+    plusEl.setAttribute("data-session-page", "");
     viewEl.appendChild(plusEl);
     // The quick-launch cards run the toolbar's own creation flows and pin
     // the card they make; the page keeps its drop hint without the module.
