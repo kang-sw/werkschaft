@@ -69,7 +69,7 @@ async function shot(page, name) {
 
     // The gear dock sits at the bottom-left of the VRM slot and the resize grip at bottom-right; gear appears on dock hover.
     // The docked body is the messenger trigger, so neither a dock chat button nor the narrow entry shows.
-    const gear = page.locator('.ws-companion-gear');
+    const gear = page.locator('.ws-companion-gear:not(.ws-companion-remote)');
     const restPlacement = await page.evaluate(() => {
       const entry = document.getElementById('companion-narrow-entry');
       const dock = document.querySelector('.ws-companion-dock');
@@ -81,7 +81,7 @@ async function shot(page, name) {
       };
     });
     assert.equal(restPlacement.chatBtn, false, 'the dock chat button is gone: ' + JSON.stringify(restPlacement));
-    assert.deepEqual(restPlacement.dockKids, ['ws-companion-gear', 'ws-companion-unread'], 'the dock holds the corner gear and the badge beside it');
+    assert.deepEqual(restPlacement.dockKids, ['ws-companion-gear', 'ws-companion-gear ws-companion-remote'], 'the dock holds the corner gear and remote toggle');
     assert.equal(restPlacement.entryDisplay, 'none', 'the narrow entry hides while the docked VRM body is the trigger');
     assert.equal(restPlacement.bodyLabel, 'companion-messenger', 'the docked body controls the messenger');
 
@@ -91,16 +91,16 @@ async function shot(page, name) {
     };
     assert.equal(await gear.evaluate(el => getComputedStyle(el).opacity), '0', 'gear hidden until dock hover');
     await hoverDock();
-    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity) >= 0.45, null, { timeout: 2000 });
+    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ws-companion-gear:not(.ws-companion-remote)')).opacity) >= 0.45, null, { timeout: 2000 });
     await page.waitForTimeout(180);
     const placement = await page.evaluate(() => {
       const dock = document.querySelector('.ws-companion-dock').getBoundingClientRect();
       const grip = document.querySelector('.ws-companion-resize').getBoundingClientRect();
-      const gearEl = document.querySelector('.ws-companion-gear').getBoundingClientRect();
+      const gearEl = document.querySelector('.ws-companion-gear:not(.ws-companion-remote)').getBoundingClientRect();
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
       const botBar = document.querySelector('.shell-bottom')?.getBoundingClientRect();
       return {
-        opacity: Number(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity),
+        opacity: Number(getComputedStyle(document.querySelector('.ws-companion-gear:not(.ws-companion-remote)')).opacity),
         sameRow: Math.abs(grip.bottom - gearEl.bottom) < 1,
         // Flush: the dock's 4px inset, no gap left by the retired chat button.
         gearAtCorner: gearEl.left - slot.left <= 5 && slot.bottom - gearEl.bottom <= 5,

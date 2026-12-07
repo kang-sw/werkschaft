@@ -242,7 +242,7 @@ async function captureSettingsFull(page, frame, outPath) {
     const hit = await page.locator('.ws-companion-hit').boundingBox();
     await page.mouse.move(hit.x + 4, hit.y + hit.height - 6);
     await page.waitForTimeout(100);
-    await page.locator('.ws-companion-gear').click();
+    await page.locator('.ws-companion-gear:not(.ws-companion-remote)').click();
     await page.locator('#workflow-settings[open]').waitFor();
     const sframe2 = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     await sframe2.locator('[data-companion-settings-panel]').waitFor();

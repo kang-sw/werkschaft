@@ -105,6 +105,7 @@ func TestCompanionVrmBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
+	bindTestAlertHistory(t, f.d)
 	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
 		SchemaVersion: 1,
 		Adapter:       "pi",
@@ -242,6 +243,7 @@ func TestCompanionVrmRailDockBrowser(t *testing.T) {
 		o.Config = backend
 		o.WorkspacesFile = wsFile
 	})
+	bindTestAlertHistory(t, f.d)
 
 	now := time.Now()
 	harnesses := []string{"claude", "codex", "pi"}
@@ -412,6 +414,7 @@ func TestCompanionVrmStep4Phase1Browser(t *testing.T) {
 		o.Config = backend
 		o.WorkspacesFile = wsFile
 	})
+	bindTestAlertHistory(t, f.d)
 
 	now := time.Now()
 	for i := 1; i <= 5; i++ {

@@ -103,6 +103,7 @@ func TestCompanionPuppeteerCompactMessengerBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
+	bindTestAlertHistory(t, f.d)
 
 	const brainRid = "brain123"
 	now := time.Now()

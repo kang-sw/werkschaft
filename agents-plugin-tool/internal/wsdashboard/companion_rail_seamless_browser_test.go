@@ -169,6 +169,7 @@ func startCompanionRailFixture(t *testing.T, backend *ConfigBackend, sparse, all
 		o.Config = backend
 		o.WorkspacesFile = wsFile
 	})
+	bindTestAlertHistory(t, f.d)
 	if allIdle {
 		// The shared page fixture also seeds an actively replying session.
 		writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{

@@ -44,6 +44,7 @@ func TestCompanionNarrowEntryBrowser(t *testing.T) {
 		o.bindHost = "127.0.0.1"
 		o.Config = backend
 	})
+	bindTestAlertHistory(t, f.d)
 	f.d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
 		return CompanionBrainInfo{ReplyID: "boardsession", PersonaName: "Aria", Ready: true}, nil
 	})
