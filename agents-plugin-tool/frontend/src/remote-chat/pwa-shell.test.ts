@@ -41,7 +41,7 @@ function worker(navigator: any = {}) {
   let online = false;
   runInNewContext(read("sw.js"), { URL, Response,
     fetch: async () => { if (!online) throw Error("offline"); return new Response("fresh"); },
-    caches: { open: async () => cache, keys: async () => ["ws-remote-shell-v0", "ws-remote-shell-v1", "ws-remote-shell-v2", "other"], delete: async (name: string) => { deleted.push(name); } },
+    caches: { open: async () => cache, keys: async () => ["ws-remote-shell-v0", "ws-remote-shell-v1", "ws-remote-shell-v2", "ws-remote-shell-v3", "other"], delete: async (name: string) => { deleted.push(name); } },
     self: { navigator, addEventListener: (type: string, handler: any) => { handlers[type] = handler; },
       skipWaiting: async () => { skipped = true; }, registration: { scope, showNotification: async (...args: unknown[]) => { notices.push(args); const options = args[1] as any; displayed.set(options.tag, options); }, getNotifications: async () => [...displayed.values()] },
       clients: { claim: async () => { claimed = true; }, matchAll: async (options: any) => { assert.equal(options.type, "window"); assert.equal(options.includeUncontrolled, true); return windows; }, openWindow: async (url: string) => { opened.push(url); } },
@@ -57,7 +57,7 @@ function worker(navigator: any = {}) {
 test("worker precaches, prunes only stale shells, serves offline navigation and refreshes network cache", async () => {
   const w = worker(); await w.dispatch("install"); assert.ok(w.skipped());
   assert.deepEqual([...w.entries.keys()].map((url) => url.replace(w.scope, "./")), ["./", "./index.html", "./manifest.webmanifest", "./app.mjs", "./icon.svg", "./icon-192.png", "./icon-512.png"]);
-  await w.dispatch("activate"); assert.ok(w.claimed()); assert.deepEqual(w.deleted, ["ws-remote-shell-v0", "ws-remote-shell-v1", "ws-remote-shell-v2"]);
+  await w.dispatch("activate"); assert.ok(w.claimed()); assert.deepEqual(w.deleted, ["ws-remote-shell-v0", "ws-remote-shell-v1", "ws-remote-shell-v2", "ws-remote-shell-v3"]);
   for (const [path, mode, expected] of [["app.mjs", "cors", "./app.mjs"], ["room", "navigate", "./index.html"]]) {
     const response = await w.dispatch("fetch", { request: { url: w.scope + path, method: "GET", mode } }); assert.equal(await response.text(), expected);
   }
@@ -223,5 +223,55 @@ test("push body locale selection and English fallback", async () => {
     const body = JSON.parse(JSON.stringify(w.notices.at(-1)))[1].body;
     assert.ok(body.length > 0);
     if (language === "xx-ZZ") assert.equal(body, "New remote activity. Open Werkschaft to view it.");
+  }
+});
+
+test("approval pushes localize all locales, preserve generic privacy and quiet grouping, and navigate to approvals", async () => {
+  const locales = [
+    ["en", "File transfer awaiting your approval"], ["ko-KR", "파일 전송 승인 대기 중"],
+    ["de", "Dateiübertragung wartet auf deine Genehmigung"], ["es", "Transferencia de archivos pendiente de tu aprobación"],
+    ["fr", "Transfert de fichiers en attente de votre approbation"], ["it", "Trasferimento di file in attesa della tua approvazione"],
+    ["ja", "ファイル転送の承認待ち"], ["pt-BR", "Transferência de arquivos aguardando sua aprovação"],
+    ["ru", "Передача файлов ожидает вашего одобрения"], ["zh-CN", "文件传输等待您的批准"], ["zh-TW", "檔案傳輸等待您的核准"],
+  ];
+  for (const [language, copy] of locales) {
+    let badge = 0;
+    const w = worker({ language, setAppBadge: async (n: number) => { badge = n; } });
+    const kind = "transfer_approval_request", conv_id = "room /?#한";
+    const push = async (payload: unknown) => {
+      await w.dispatch("push", { data: { json: () => payload } });
+      return JSON.parse(JSON.stringify(w.notices.at(-1)));
+    };
+    const url = "./?conv=" + encodeURIComponent(conv_id) + "&approvals=1";
+    const [title, options] = await push({ kind, conv_id, room_title: "Team", sender_label: "Alice", preview: "report.pdf, photo.png" });
+    assert.equal(title, "Team"); assert.equal(options.body, copy + ": report.pdf, photo.png");
+    assert.equal(options.tag, "ws-conv:" + conv_id); assert.equal(options.renotify, true);
+    assert.equal(options.silent, undefined); assert.equal(badge, 1);
+    assert.deepEqual(options.data, { conv_id, url, approvals: true });
+    const quiet = (await push({ kind, conv_id, sender_label: "Alice", quiet: true }))[1];
+    assert.equal(quiet.body, copy); assert.equal(quiet.silent, true); assert.equal(quiet.renotify, false);
+    assert.equal(quiet.tag, options.tag); assert.equal(w.displayed.size, 1); assert.equal(badge, 1);
+    assert.equal((await push({ kind, conv_id, room_title: "Team" }))[1].body, copy);
+    await w.dispatch("push");
+    const neutral = JSON.parse(JSON.stringify(w.notices.at(-1)))[1].body;
+    const generic = await push({ kind, conv_id });
+    assert.equal(generic[0], "Werkschaft Remote"); assert.equal(generic[1].body, neutral);
+    // Even an unexpected preview without sender/room cannot disclose approval-specific copy.
+    assert.equal((await push({ kind, conv_id, preview: "private" }))[1].body, neutral);
+    const messages: unknown[] = []; let focuses = 0, closes = 0;
+    w.setWindows([{ url: w.scope, focus: async () => { focuses++; }, postMessage: (m: unknown) => messages.push(m) }]);
+    await w.dispatch("notificationclick", { notification: { data: options.data, close() { closes++; } } });
+    assert.equal(focuses, 1); assert.equal(closes, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(messages)), [{ type: "remote_focus_latest", conv_id, approvals: true }]);
+    w.setWindows([]);
+    await w.dispatch("notificationclick", { notification: { data: options.data, close() {} } });
+    assert.deepEqual(w.opened, [new URL(url, w.scope).href]);
+    const noConv = (await push({ kind, sender_label: "Alice" }))[1];
+    assert.deepEqual(noConv.data, { conv_id: "", url: "./?approvals=1", approvals: true });
+    await w.dispatch("notificationclick", { notification: { data: noConv.data, close() {} } });
+    assert.equal(w.opened.at(-1), new URL("./?approvals=1", w.scope).href);
+    w.setWindows([{ url: w.scope, focus: async () => {}, postMessage: (m: unknown) => messages.push(m) }]);
+    await w.dispatch("notificationclick", { notification: { data: noConv.data, close() {} } });
+    assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1))), { type: "remote_focus_latest", approvals: true });
   }
 });

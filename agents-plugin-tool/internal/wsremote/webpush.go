@@ -42,10 +42,11 @@ type WebPushPayload struct {
 }
 
 const (
-	WebPushKindRemoteActivity   = "remote_activity"
-	WebPushKindReply            = "reply"
-	WebPushKindTurnEndedNoReply = "turn_ended_no_reply"
-	WebPushKindRoomSyncEvent    = "room_sync_event"
+	WebPushKindRemoteActivity          = "remote_activity"
+	WebPushKindReply                   = "reply"
+	WebPushKindTurnEndedNoReply        = "turn_ended_no_reply"
+	WebPushKindRoomSyncEvent           = "room_sync_event"
+	WebPushKindTransferApprovalRequest = "transfer_approval_request"
 )
 
 // WebPushSender encrypts and sends a versioned notification payload. Its zero value is

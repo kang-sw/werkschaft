@@ -405,6 +405,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       visible = value; serve?.setVisible(visible && tab === "serve"); syncActive();
     },
     refreshServe: async () => { await serve?.refresh(); },
+    openApprovals() { if (!destroyed) attachmentUI.approvals.open(); },
     focusConversation(convId: string) {
       if (!broker.listConversations().some(room => room.conv_id === convId)) return false;
       select(convId); return true;

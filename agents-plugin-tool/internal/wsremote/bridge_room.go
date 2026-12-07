@@ -285,6 +285,8 @@ func (b *Bridge) queueRoomPush(d PairedDevice, row RoomSyncRow) {
 	req := webPushRequest{Kind: WebPushKindRemoteActivity, ConvID: row.ConvID, TS: row.CreatedAt}
 	if !approval {
 		req = b.roomPushRequest(row, env)
+	} else if row.Kind == "transfer_approval_request" {
+		req = b.approvalPushRequest(row)
 	}
 	b.enqueueWebPush(d, row.Seq, req)
 }

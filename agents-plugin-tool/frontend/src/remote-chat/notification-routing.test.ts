@@ -3,6 +3,8 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import { bootstrapMobileRemoteChat } from "../remote-chat.ts";
 import { MemoryStore } from "./storage.ts";
+import { request } from "./attachments-fixture.test.ts";
+import { transferRecordID } from "./transfer-approvals.ts";
 import { contact, room, documentFixture, fixture, find, drain } from "./ui-fixture.test.ts";
 
 function notificationAPIs(t: TestContext) {
@@ -18,7 +20,7 @@ function notificationAPIs(t: TestContext) {
   });
   return { queries, closed };
 }
-async function bootstrap(t: TestContext, query: string, initial: string[]) {
+async function bootstrap(t: TestContext, query: string, initial: string[], approval = false) {
   const notifications = notificationAPIs(t), dom = documentFixture(), store = new MemoryStore();
   // Persisted contacts remain listable without opening a network connection.
   await store.putHost({ host_id: "pc", host_name: "PC", relay_url: "", is_local: false, status: "unpaired", last_seq: 0, updated_at: "" });
@@ -27,6 +29,11 @@ async function bootstrap(t: TestContext, query: string, initial: string[]) {
     await store.putConversation({ ...room, conv_id: id, members: [{ host_id: "pc", session_reply_id: id }] });
   };
   for (const id of initial) await put(id);
+  if (approval) {
+    const envelope = request({ conv_id: "target", expires_at: new Date(Date.now() + 86_400_000).toISOString() });
+    await store.putTransferApproval({ id: transferRecordID("pc", envelope.transfer_id), host_id: "pc", transfer_id: envelope.transfer_id,
+      request: envelope, status: "pending_approval", decided_by: "", reason: "", skipped: [], updated_at: envelope.ts });
+  }
   dom.raw.location.href += query;
   const serviceWorker = new EventTarget();
   Object.assign(dom.raw.defaultView.navigator, { serviceWorker });
@@ -118,4 +125,42 @@ test("a conversation message remains pending until rooms are listed and cleanup 
   const queried = f.queries.length;
   f.message({ type: "remote_focus_latest", conv_id: "other" });
   await new Promise<void>(resolve => setImmediate(resolve)); assert.equal(f.queries.length, queried);
+});
+
+test("approval URL focuses its conversation and opens pending approval cards", async t => {
+  const f = await bootstrap(t, "?conv=target&approvals=1", ["a", "target"], true);
+  await f.view.broker.approvals.ready;
+  assert.equal(f.title(), "target");
+  assert.ok(f.closed.includes("ws-conv:target"));
+  assert.equal(find(f.element, ".rc-apv-card").dataset.status, "pending_approval");
+  assert.equal(find(f.element, ".rc-apv-approve").disabled, false);
+  assert.match(find(f.element, ".rc-apv-file").textContent, /sample\.bin/);
+});
+
+test("approval SW message focuses its conversation and reveals pending cards; ordinary messages keep the panel closed", async t => {
+  const f = await bootstrap(t, "", ["a", "target"], true);
+  assert.equal(f.element.querySelector(".rc-apv-panel"), null);
+  f.message({ type: "remote_focus_latest", conv_id: "a" }); await drain(f.view.broker);
+  assert.equal(f.title(), "a"); assert.equal(f.element.querySelector(".rc-apv-panel"), null);
+  f.message({ type: "remote_focus_latest", conv_id: "target", approvals: true }); await drain(f.view.broker);
+  assert.equal(f.title(), "target");
+  assert.equal(find(f.element, ".rc-apv-card").dataset.status, "pending_approval");
+  assert.equal(find(f.element, ".rc-apv-deny").disabled, false);
+});
+
+test("approvals open without a conversation and remain live while replay fills pending cards", async t => {
+  for (const viaURL of [true, false]) {
+    const f = await bootstrap(t, viaURL ? "?approvals=1" : "", []);
+    if (!viaURL) f.message({ type: "remote_focus_latest", approvals: true });
+    assert.ok(f.element.querySelector(".rc-apv-panel"));
+    assert.equal(f.element.querySelector(".rc-apv-card"), null);
+    const envelope = request({ conv_id: "target", expires_at: new Date(Date.now() + 86_400_000).toISOString() });
+    await f.view.broker.approvals.receive("pc", envelope);
+    assert.equal(find(f.element, ".rc-apv-card").dataset.status, "pending_approval");
+    await f.put("target"); await f.view.broker.reloadFromStore(); await drain(f.view.broker);
+    assert.equal(f.title(), "target");
+    assert.ok(f.element.querySelector(".rc-apv-panel"));
+    f.view.destroy(); f.view.openApprovals();
+    assert.equal(f.element.querySelector(".rc-apv-panel"), null);
+  }
 });

@@ -441,6 +441,7 @@ export interface MountedRemoteChat {
   setVisible(visible: boolean): void;
   focusLatestUnread(): void;
   focusConversation(convId: string): boolean;
+  openApprovals(): void;
   openTab(tab: "chats" | "addressbook" | "serve" | "settings"): void;
   refreshServe(): Promise<void>;
   destroy(): void;
