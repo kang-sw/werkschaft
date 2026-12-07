@@ -263,7 +263,7 @@ func TestWorkspaceAdmissionRetargetedSymlinkSweepAndUndo(t *testing.T) {
 	if _, err := s.reject([]string{alias}); err != nil {
 		t.Fatal(err)
 	}
-	if !s.isRejected(alias) || !s.isRejected(first) {
+	if !s.isRejected(alias) || s.isRejected(first) {
 		t.Fatal("initial rejection missing")
 	}
 	before, err := os.ReadFile(file)
@@ -277,10 +277,10 @@ func TestWorkspaceAdmissionRetargetedSymlinkSweepAndUndo(t *testing.T) {
 	if err := os.Symlink(second, alias); err != nil {
 		t.Fatal(err)
 	}
-	if !s.sweep() || s.generation() <= gen {
-		t.Fatal("retarget did not invalidate admission generation")
+	if s.sweep() || s.generation() != gen {
+		t.Fatal("retarget changed stable lexical identity")
 	}
-	if !s.isRejected(alias) || !s.isRejected(second) || s.isRejected(first) {
+	if !s.isRejected(alias) || s.isRejected(second) || s.isRejected(first) {
 		t.Fatal("retargeted identities disagree with rejection")
 	}
 	after, err := os.ReadFile(file)

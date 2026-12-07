@@ -51,18 +51,10 @@ func normalizeDevSource(path string) (string, error) {
 	return "", fmt.Errorf("source path must contain the asset directories")
 }
 
-// Inputs have already been resolved by the caller; compare their lexical
-// identity without another filesystem lookup (including Windows case folding).
-func devSourcePathKey(path string) string {
-	path = filepath.Clean(path)
-	if foldWorkspacePaths {
-		return strings.ToLower(path)
-	}
-	return path
-}
-
+// Both inputs are resolved real paths. Compare lexical identities so Windows
+// casing cannot turn an admitted source into a different root.
 func devSourceWithin(root, target string) bool {
-	rel, err := filepath.Rel(devSourcePathKey(root), devSourcePathKey(target))
+	rel, err := filepath.Rel(admissionPathKey(root), admissionPathKey(target))
 	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)))
 }
 

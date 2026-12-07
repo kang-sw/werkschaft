@@ -111,9 +111,6 @@ var foldWorkspacePaths = runtime.GOOS == "windows"
 // admission display and the admission route all compare by it.
 func admissionPathKey(p string) string {
 	p = filepath.Clean(p)
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		p = real
-	}
 	if foldWorkspacePaths {
 		return strings.ToLower(p)
 	}
@@ -400,9 +397,6 @@ func (s *workspaceAdmissionStore) sweep() bool {
 			}
 		}
 	}
-	// A symlink can change identity without changing the admission file or
-	// removing a record. Refresh the cached identities at every sweep.
-	s.rejectedSet = buildRejectedSet(s.doc)
 	if !maps.Equal(beforeSet, s.rejectedSet) {
 		s.gen++
 		return true

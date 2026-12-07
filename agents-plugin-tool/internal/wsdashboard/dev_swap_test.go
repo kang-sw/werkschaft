@@ -89,7 +89,7 @@ func TestDevSwapPathNormalizationAndCase(t *testing.T) {
 	}
 	// Plain paths and registered worktrees use the same normalization.
 	plain := makeSwapTree(t, t.TempDir())
-	if got, err := normalizeDevSource(plain); err != nil || admissionPathKey(got) != admissionPathKey(plain) {
+	if got, err := normalizeDevSource(plain); err != nil || !admittedDevSource(got, []string{plain}) {
 		t.Fatalf("plain source = %q, %v", got, err)
 	}
 	old := foldWorkspacePaths
@@ -260,7 +260,7 @@ func TestDevSwapRouteRefreshAndRevert(t *testing.T) {
 	if err := os.Rename(tool, worktreeTool); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := normalizeDevSource(worktree); err != nil || admissionPathKey(got) != admissionPathKey(worktreeTool) || !admittedDevSource(got, f.d.devSourceRoots()) {
+	if got, err := normalizeDevSource(worktree); err != nil || !admittedDevSource(got, []string{worktreeTool}) || !admittedDevSource(got, f.d.devSourceRoots()) {
 		t.Fatalf("worktree normalization/admission = %s, %v", got, err)
 	}
 	if w := serve(f.d, local, http.MethodPost, devSwapRoute, swapBody(worktree)); w.Code != 200 {
@@ -300,16 +300,23 @@ func TestDaemonCurlDevSwapBoundary(t *testing.T) {
 }
 
 func TestDevSwapAdmissionSymlinkIdentity(t *testing.T) {
-	root := t.TempDir()
+	root := makeSwapTree(t, t.TempDir())
 	alias := filepath.Join(t.TempDir(), "alias")
 	if err := os.Symlink(root, alias); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if admissionPathKey(alias) != admissionPathKey(root) {
-		t.Fatal("symlink identity differs")
+	real, err := normalizeDevSource(alias)
+	if err != nil {
+		t.Fatal(err)
 	}
-	missing := filepath.Join(root, "missing")
-	if admissionPathKey(missing) != devSourcePathKey(missing) {
-		t.Fatal("missing path lost lexical identity")
+	expected, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real != expected || !admittedDevSource(real, []string{alias}) || !admittedDevSource(real, []string{root}) {
+		t.Fatal("dev source alias was not resolved and admitted")
+	}
+	if _, err := normalizeDevSource(filepath.Join(root, "missing")); err == nil {
+		t.Fatal("missing dev source admitted")
 	}
 }
