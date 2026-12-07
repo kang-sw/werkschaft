@@ -13,14 +13,18 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
 
-const devSwapRefusal = "release build: set dashboard.dev_source_swap_enabled to enable"
+// ConfigKeyDevSourceSwapEnabled opts a release build into the runtime live
+// source swap. It is global-only, and the gate reads it on every call.
+const ConfigKeyDevSourceSwapEnabled = "dashboard.dev_source_swap_enabled"
+
+const devSwapRefusal = "release build: set " + ConfigKeyDevSourceSwapEnabled + " to enable"
 
 func swapAllowed(version string, cfg *ConfigBackend) (bool, string) {
 	if devBuildKind(version) == "dev" {
 		return true, ""
 	}
 	if cfg != nil {
-		if raw, ok := wsconfig.GlobalOverride(cfg.Options, "dashboard.dev_source_swap_enabled"); ok && raw == "true" {
+		if raw, ok := wsconfig.GlobalOverride(cfg.Options, ConfigKeyDevSourceSwapEnabled); ok && raw == "true" {
 			return true, ""
 		}
 	}
