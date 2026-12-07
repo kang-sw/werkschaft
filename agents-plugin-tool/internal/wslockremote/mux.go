@@ -52,22 +52,23 @@ type ConnOptions struct {
 // Close closes r/w when they implement io.Closer, to interrupt blocked I/O.
 // Callers supplying non-closable I/O must arrange its cancellation themselves.
 type Conn struct {
-	r           io.Reader
-	w           io.Writer
-	nonce       Nonce
-	opts        ConnOptions
-	reader      *frameReader
-	mu          sync.Mutex
-	channels    map[uint32]*Channel
-	next        uint32
-	started     bool
-	err         error
-	done        chan struct{}
-	controls    chan Control
-	writeMu     sync.Mutex
-	lastRead    atomic.Int64
-	lastWrite   atomic.Int64
-	pingPending atomic.Bool
+	r                io.Reader
+	w                io.Writer
+	nonce            Nonce
+	opts             ConnOptions
+	reader           *frameReader
+	mu               sync.Mutex
+	channels         map[uint32]*Channel
+	next             uint32
+	started          bool
+	err              error
+	done             chan struct{}
+	controls         chan Control
+	writeMu          sync.Mutex
+	lastRead         atomic.Int64
+	lastWrite        atomic.Int64
+	pingPending      atomic.Bool
+	keepaliveChanges chan time.Duration
 }
 
 func NewConn(r io.Reader, w io.Writer, nonce Nonce, opts ConnOptions) *Conn {
@@ -80,7 +81,7 @@ func NewConn(r io.Reader, w io.Writer, nonce Nonce, opts ConnOptions) *Conn {
 	if opts.Clock == nil {
 		opts.Clock = realClock{}
 	}
-	return &Conn{r: r, w: w, nonce: nonce, opts: opts, reader: newFrameReader(r, nonce), channels: make(map[uint32]*Channel), next: FirstDynamicChannel, done: make(chan struct{}), controls: make(chan Control, 64)}
+	return &Conn{r: r, w: w, nonce: nonce, opts: opts, reader: newFrameReader(r, nonce), channels: make(map[uint32]*Channel), next: FirstDynamicChannel, done: make(chan struct{}), controls: make(chan Control, 64), keepaliveChanges: make(chan time.Duration, 1)}
 }
 func (c *Conn) Start(ctx context.Context) error {
 	c.mu.Lock()
@@ -232,8 +233,24 @@ func (c *Conn) readLoop() {
 		}
 	}
 }
+
+// SetKeepalive applies a start message's silence budget on the watchdog owner.
+// Call only from the connection's single control router.
+func (c *Conn) SetKeepalive(d time.Duration) error {
+	if d <= 0 {
+		return errors.New("keepalive must be positive")
+	}
+	select {
+	case c.keepaliveChanges <- d:
+		return nil
+	case <-c.done:
+		return c.Err()
+	}
+}
+
 func (c *Conn) watch(ctx context.Context, ticker Ticker) {
-	defer ticker.Stop()
+	defer func() { ticker.Stop() }()
+	keepalive := c.opts.Keepalive
 	for {
 		select {
 		case <-c.done:
@@ -241,13 +258,17 @@ func (c *Conn) watch(ctx context.Context, ticker Ticker) {
 		case <-ctx.Done():
 			c.fail(ctx.Err())
 			return
+		case d := <-c.keepaliveChanges:
+			keepalive = d
+			ticker.Stop()
+			ticker = c.opts.Clock.NewTicker(max(d/4, time.Nanosecond))
 		case <-ticker.C():
 			now := c.opts.Clock.Now()
-			if now.Sub(time.Unix(0, c.lastRead.Load())) >= c.opts.Keepalive {
+			if now.Sub(time.Unix(0, c.lastRead.Load())) >= keepalive {
 				c.fail(ErrKeepaliveTimeout)
 				return
 			}
-			if now.Sub(time.Unix(0, c.lastWrite.Load())) >= c.opts.Keepalive/4 && c.pingPending.CompareAndSwap(false, true) {
+			if now.Sub(time.Unix(0, c.lastWrite.Load())) >= keepalive/4 && c.pingPending.CompareAndSwap(false, true) {
 				// A blocked transport write must not block the silence watchdog.
 				go func() { defer c.pingPending.Store(false); _ = c.send(frame{kind: FramePing}) }()
 			}

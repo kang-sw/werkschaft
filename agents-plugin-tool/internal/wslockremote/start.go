@@ -1,0 +1,87 @@
+package wslockremote
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wslock"
+)
+
+// ValidateStart canonicalizes only the lane and relative paths. Root spelling
+// must already be clean on the target OS; a controller never cleans for it.
+func ValidateStart(s *Control) error {
+	var err error
+	s.Lane, err = wslock.NormalizeLane(s.Lane)
+	if err != nil {
+		return err
+	}
+	id, err := uuid.Parse(s.Domain)
+	if err != nil || id.String() != s.Domain {
+		return fmt.Errorf("domain must be a canonical UUID")
+	}
+	for _, token := range []string{s.Project, s.WorktreeKey} {
+		if err := wslock.ValidateLane(token); err != nil {
+			return fmt.Errorf("unsafe workspace segment: %w", err)
+		}
+	}
+	if !filepath.IsAbs(s.RemoteRoot) || filepath.Clean(s.RemoteRoot) != s.RemoteRoot ||
+		strings.ContainsRune(s.RemoteRoot, 0) {
+		return fmt.Errorf("remote_root must be an absolute clean path")
+	}
+	for _, part := range strings.FieldsFunc(s.RemoteRoot, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if part == ".." {
+			return fmt.Errorf("remote_root contains traversal")
+		}
+	}
+	if (len(s.Argv) > 0) == (s.Shell != "") {
+		return fmt.Errorf("exactly one of argv or shell is required")
+	}
+	for _, arg := range s.Argv {
+		if strings.ContainsRune(arg, 0) {
+			return fmt.Errorf("NUL in argv")
+		}
+	}
+	if len(s.Argv) > 0 && s.Argv[0] == "" {
+		return fmt.Errorf("empty executable")
+	}
+	if strings.ContainsRune(s.Shell, 0) {
+		return fmt.Errorf("NUL in shell")
+	}
+	if s.ETA != "" {
+		if _, err := time.ParseDuration(s.ETA); err != nil {
+			return fmt.Errorf("invalid eta: %w", err)
+		}
+	}
+	if s.KeepaliveSec < 0 || s.KeepaliveSec > 86400 {
+		return fmt.Errorf("invalid keepalive_sec")
+	}
+	if s.Cwd != "" {
+		s.Cwd, err = ValidateRelPath(s.Cwd)
+		if err != nil {
+			return err
+		}
+	}
+	for _, paths := range [][]string{s.Sync, s.Fetch} {
+		for i, p := range paths {
+			paths[i], err = ValidateRelPath(p)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	for key, value := range s.Env {
+		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, 0) {
+			return fmt.Errorf("invalid environment override")
+		}
+	}
+	return validateExcludes(s.Excludes)
+}
+
+// RemoteHasRsync keeps Windows on tar even when an MSYS2 rsync is on PATH:
+// that receiver cannot create a link before its target exists.
+func RemoteHasRsync(goos string, look func() string) bool {
+	return goos != "windows" && look() != ""
+}

@@ -3,17 +3,20 @@ package wslockremote
 import "encoding/json"
 
 const (
-	ControlHello  = "hello"
-	ControlStart  = "start"
-	ControlState  = "state"
-	ControlNotice = "notice"
-	ControlError  = "error"
-	ControlOpen   = "open"
-	ControlOpened = "opened"
-	ControlExit   = "exit"
-	ControlCancel = "cancel"
-	ControlFence  = "fence"
-	ControlFenced = "fenced"
+	ControlHello    = "hello"
+	ControlStart    = "start"
+	ControlState    = "state"
+	ControlNotice   = "notice"
+	ControlError    = "error"
+	ControlOpen     = "open"
+	ControlOpened   = "opened"
+	ControlExit     = "exit"
+	ControlCancel   = "cancel"
+	ControlFence    = "fence"
+	ControlFenced   = "fenced"
+	ControlRun      = "run"
+	ControlFinish   = "finish"
+	ControlSnapshot = "snapshot"
 )
 
 // Control is the version-1 message envelope. JSON decoding deliberately ignores
@@ -35,6 +38,7 @@ type Control struct {
 	KeepaliveSec int               `json:"keepalive_sec,omitempty"`
 	Env          map[string]string `json:"env,omitempty"`
 	Cwd          string            `json:"cwd,omitempty"`
+	Shell        string            `json:"shell,omitempty"`
 	Argv         []string          `json:"argv,omitempty"`
 	StdinOpen    bool              `json:"stdin_open,omitempty"`
 	Sync         []string          `json:"sync,omitempty"`

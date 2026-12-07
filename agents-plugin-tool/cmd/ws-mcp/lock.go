@@ -106,7 +106,32 @@ func lockStopCode(ctx context.Context) int {
 // releases a lease until Fence and Release's independent Empty proof succeed.
 // stops may be nil when the caller uses ctx cancellation instead of OS signals.
 func runLockController(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal) int {
-	fail := func(code int, err error) int { return lockError(opts.Stderr, code, err) }
+	return runLockControllerCore(parent, opts, stops, lockControllerHooks{})
+}
+
+// Hooks bracket the gated critical section. They may wait for protocol work,
+// but must honor ctx; cleanup always remains in the core, even on hook failure.
+type lockControllerHooks struct {
+	Diagnostic io.Writer
+	Notice     func(string)
+	Fail       func(int, error)
+	Event      func(wslock.Event)
+	Waiting    func(context.Context, *wslock.Lock) func()
+	BeforeRun  func(context.Context) error
+	AfterRun   func(context.Context, int) error
+}
+
+func runLockControllerCore(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, hooks lockControllerHooks) int {
+	diagnostic := hooks.Diagnostic
+	if diagnostic == nil {
+		diagnostic = opts.Stderr
+	}
+	fail := func(code int, err error) int {
+		if hooks.Fail != nil {
+			hooks.Fail(code, err)
+		}
+		return lockError(diagnostic, code, err)
+	}
 	if len(opts.Payload) == 0 || opts.Payload[0] == "" {
 		return fail(2, errors.New("missing PROGRAM after --"))
 	}
@@ -149,7 +174,10 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 		notice = clamp
 	}
 	if notice != "" {
-		fmt.Fprintln(opts.Stderr, "ws-mcp lock: notice: "+strings.Join(strings.Fields(notice), " "))
+		if hooks.Notice != nil {
+			hooks.Notice(notice)
+		}
+		fmt.Fprintln(diagnostic, "ws-mcp lock: notice: "+strings.Join(strings.Fields(notice), " "))
 	}
 	if opts.Executable == "" {
 		opts.Executable, err = os.Executable()
@@ -208,7 +236,12 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 		_, waitErr := join()
 		return fail(3, errors.Join(err, fenceErr, waitErr))
 	}
-	l, err := wslock.New(laneDir, wslock.Options{Event: wakes.event})
+	l, err := wslock.New(laneDir, wslock.Options{Event: func(e wslock.Event) {
+		wakes.event(e)
+		if hooks.Event != nil {
+			hooks.Event(e)
+		}
+	}})
 	if err != nil {
 		fenceErr := drain()
 		_, waitErr := join()
@@ -218,7 +251,12 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 		return fail(2, err)
 	}
 	defer l.Close()
+	stopWaiting := func() {}
+	if hooks.Waiting != nil {
+		stopWaiting = hooks.Waiting(ctx, l)
+	}
 	lease, err := l.Acquire(ctx, d)
+	stopWaiting()
 	if err != nil {
 		_ = gate.Abort()
 		fenceErr := drain()
@@ -240,7 +278,11 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 	var payloadErr error
 	var gateErr error
 	joined := false
-	if ctx.Err() == nil {
+	var hookErr error
+	if ctx.Err() == nil && hooks.BeforeRun != nil {
+		hookErr = hooks.BeforeRun(ctx)
+	}
+	if ctx.Err() == nil && hookErr == nil {
 		if err = gate.Open(); err != nil {
 			gateErr = err
 		} else {
@@ -250,6 +292,9 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 			case <-ctx.Done():
 			}
 		}
+	}
+	if joined && ctx.Err() == nil && hooks.AfterRun != nil {
+		hookErr = hooks.AfterRun(ctx, lockPayloadCode(payloadErr))
 	}
 	// Fence first, then wait, then release. On any failed proof retain the record
 	// for a later proven-dead GC; ErrDomainNotEmpty must never look like success.
@@ -270,6 +315,9 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 	if ctx.Err() != nil {
 		return lockStopCode(ctx)
 	}
+	if hookErr != nil {
+		return fail(3, hookErr)
+	}
 	if gateErr != nil {
 		return fail(3, gateErr)
 	}
@@ -281,4 +329,17 @@ func runLockController(parent context.Context, opts lockControllerOptions, stops
 		return exited.ExitCode()
 	}
 	return fail(3, payloadErr)
+}
+
+// lockPayloadCode keeps the supervisor's payload status separate from worker
+// protocol success (the latter exits zero after sending an exit control).
+func lockPayloadCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exited *exec.ExitError
+	if errors.As(err, &exited) {
+		return exited.ExitCode()
+	}
+	return -1
 }
