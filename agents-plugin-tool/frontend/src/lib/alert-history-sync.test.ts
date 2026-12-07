@@ -109,3 +109,21 @@ test("a thrown load is a failure with status 0; stop discards late answers", asy
   await h.sync.wake(3);
   assert.equal(h.loads(), 1);
 });
+
+
+test("startup binding wakes recover a 503 already in flight", async () => {
+  const h = harness();
+  const done = h.sync.wake(0);
+  void h.sync.wake(1); // history was bound while the unavailable GET settled
+  await h.answer(0, false);
+  assert.equal(h.loads(), 2);
+  void h.sync.wake(2); // recovered alarms bound during the second GET
+  await h.answer(1);
+  assert.equal(h.loads(), 3);
+  await h.answer(2);
+  await done;
+  assert.deepEqual(h.failed, [503]);
+  assert.deepEqual(h.applied, [1, 2]);
+  await h.sync.wake(2);
+  assert.equal(h.loads(), 3);
+});

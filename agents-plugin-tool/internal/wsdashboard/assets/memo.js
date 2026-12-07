@@ -593,6 +593,8 @@
     function toggleTask(id, taskIdx, next, cb, lineEl, row) {
       var gen = generation;
       var sentSyncGen = syncGen;
+      var sentMemo = latestMemo(id);
+      var sentText = sentMemo && sentMemo.text;
       var hadFocus = doc.activeElement === cb;
       toggling[id] = { text: next, gen: gen };
       var nowChecked = isTaskCheckedAt(next, taskIdx);
@@ -643,7 +645,11 @@
           return;
         }
         delete toggling[id];
-        if (sentSyncGen === syncGen) {
+        // An unrelated snapshot may still contain the pre-write text. Merge
+        // this row before enabling the next toggle, while preserving any
+        // genuinely changed or removed row received during the request.
+        var current = latestMemo(id);
+        if (sentSyncGen === syncGen || (current && current.text === sentText)) {
           var memos = data && Array.isArray(data.memos) ? data.memos : [];
           var updated = null;
           for (var i = 0; i < memos.length; i++) {

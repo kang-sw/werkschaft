@@ -91,6 +91,7 @@ func bindHistoryAlarms(t *testing.T, d *Daemon) *historyAlarmService {
 func TestAlertHistoryGETAndClear(t *testing.T) {
 	d, h := historyTestDaemon(t)
 	s := bindHistoryAlarms(t, d)
+	boundRev, _ := d.alertHistoryHub.current()
 	for _, id := range []string{"live", "closed"} {
 		if _, _, _, err := s.Add(id, "condition "+id); err != nil {
 			t.Fatal(err)
@@ -120,7 +121,7 @@ func TestAlertHistoryGETAndClear(t *testing.T) {
 	if h.Ops() != ops {
 		t.Fatalf("GET touched history store: ops %d -> %d", ops, h.Ops())
 	}
-	if body.Rev != 2 || body.TotalUnread != 2 || body.AlarmUnread != 1 || body.MaxEntries != 200 || body.RetentionDays != 30 {
+	if body.Rev != boundRev+2 || body.TotalUnread != 2 || body.AlarmUnread != 1 || body.MaxEntries != 200 || body.RetentionDays != 30 {
 		t.Fatalf("GET metadata %+v", body)
 	}
 	if len(body.Entries) != 2 || body.Entries[0].AlertID != "new" || !body.Entries[0].SessionAvailable || body.Entries[1].AlertID != "old" || body.Entries[1].SessionAvailable {
@@ -143,7 +144,7 @@ func TestAlertHistoryGETAndClear(t *testing.T) {
 	}
 	armed := s.ListAll()
 	r := historyRequest(d, "DELETE", "/api/alerts/history", "")
-	if r.Code != 200 || !strings.Contains(r.Body.String(), `"removed":2`) || !strings.Contains(r.Body.String(), `"rev":3`) {
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"removed":2`) || !strings.Contains(r.Body.String(), fmt.Sprintf(`"rev":%d`, boundRev+3)) {
 		t.Fatalf("clear %d %s", r.Code, r.Body)
 	}
 	if len(h.Snapshot().Entries) != 0 || s.cancelCalls != 0 || !reflect.DeepEqual(armed, s.ListAll()) {
@@ -277,11 +278,11 @@ func TestAlertHistoryDispatchRecording(t *testing.T) {
 func TestAlertHistoryCancelledAndRecordFailure(t *testing.T) {
 	d, h := historyTestDaemon(t)
 	rev, wake := d.alertHistoryHub.current()
-	if rev != 0 {
+	if rev != 1 {
 		t.Fatal(rev)
 	}
 	d.RecordAlarmsCancelled("live", "user", nil)
-	if rev, _ := d.alertHistoryHub.current(); rev != 0 {
+	if after, _ := d.alertHistoryHub.current(); after != rev {
 		t.Fatal("empty cancellation bumped revision")
 	}
 	d.RecordAlarmsCancelled("live", wsalerthistory.ReasonUser, []wsalarm.Alarm{{ID: "a", Condition: "done"}})
@@ -367,7 +368,7 @@ func TestAlertHistorySSEConnectAndRead(t *testing.T) {
 	f := startPageFixture(t, withTracker(newFakeTracker()))
 	h := bindTestAlertHistory(t, f.d)
 	railEvents := openSSE(t, f.base+"/rail/events")
-	if event := nextUserAlertEvent(t, railEvents, "alert-history"); event.data != `{"rev":0}` {
+	if event := nextUserAlertEvent(t, railEvents, "alert-history"); event.data != `{"rev":1}` {
 		t.Fatalf("rail connect %s", event.data)
 	}
 	filtered := openSSE(t, f.base+"/s/livesession/events?regions=entries,convlive")
@@ -393,7 +394,7 @@ func TestAlertHistorySSEConnectAndRead(t *testing.T) {
 	})
 	events := openSSE(t, f.base+"/s/livesession/events")
 	initial := nextUserAlertEvent(t, events, "alert-history")
-	if initial.data != `{"rev":0}` {
+	if initial.data != `{"rev":1}` {
 		t.Fatalf("connect %s", initial.data)
 	}
 	recordTestHistory(t, h, wsalerthistory.Entry{AlertID: "sse", ReplyID: "livesession"})
@@ -408,7 +409,7 @@ func TestAlertHistorySSEConnectAndRead(t *testing.T) {
 		if err := json.Unmarshal([]byte(event.data), &body); err != nil {
 			t.Fatal(err)
 		}
-		if body.Rev == 2 {
+		if body.Rev == 3 {
 			break
 		}
 	}
@@ -542,5 +543,52 @@ func TestAlertHistoryPendingDismissalsAreBounded(t *testing.T) {
 	e := h.Snapshot().Entries[0]
 	if e.ReadAt == "" || e.DismissedAt == "" {
 		t.Fatalf("retained dismissal not applied: %+v", e)
+	}
+}
+
+func TestAlertHistoryBindingPublishesRevision(t *testing.T) {
+	d := &Daemon{dir: t.TempDir()}
+	_, wake := d.alertHistoryHub.current()
+	bindTestAlertHistory(t, d)
+	select {
+	case <-wake:
+	default:
+		t.Fatal("history binding did not wake existing subscriber")
+	}
+	rev, wake := d.alertHistoryHub.current()
+	if rev != 1 {
+		t.Fatal(rev)
+	}
+	if r := historyRequest(d, "GET", "/api/alerts/history", ""); r.Code != 200 {
+		t.Fatal(r.Code)
+	}
+	bindHistoryAlarms(t, d)
+	select {
+	case <-wake:
+	default:
+		t.Fatal("alarm binding did not wake existing subscriber")
+	}
+	if after, _ := d.alertHistoryHub.current(); after != rev+1 {
+		t.Fatal(after)
+	}
+}
+
+func TestAlertHistorySessionRemovalWithoutArmedAlarms(t *testing.T) {
+	f := startPageFixture(t)
+	h := bindTestAlertHistory(t, f.d)
+	recordTestHistory(t, h, wsalerthistory.Entry{AlertID: "retained", ReplyID: "boardsession"})
+	before := historyRequest(f.d, "GET", "/api/alerts/history", "")
+	if !strings.Contains(before.Body.String(), `"session_available":true`) {
+		t.Fatal(before.Body)
+	}
+	_, wake := f.d.alertHistoryHub.current()
+	if err := RemoveRegistration(f.dir, "boardsession"); err != nil {
+		t.Fatal(err)
+	}
+	f.d.index.RefreshSession("boardsession")
+	wstestutil.WaitSignal(t, "membership removal wakes history without alarms", wake)
+	after := historyRequest(f.d, "GET", "/api/alerts/history", "")
+	if !strings.Contains(after.Body.String(), `"session_available":false`) || !strings.Contains(after.Body.String(), `"alert_id":"retained"`) {
+		t.Fatal(after.Body)
 	}
 }

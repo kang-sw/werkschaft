@@ -22,6 +22,7 @@ type UserAlarmService interface {
 }
 
 func (d *Daemon) SetUserAlarms(svc UserAlarmService) {
+	defer d.AlertHistoryChanged()
 	if svc == nil {
 		d.userAlarms.Store(nil)
 		return
