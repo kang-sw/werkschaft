@@ -794,13 +794,18 @@ export function createMiniChatClient(fetchFn: FetchLike): MiniChatClient {
     url: string,
     payload?: Record<string, unknown>,
   ): Promise<{ ok: boolean; state?: MiniChatState; unavailable?: MiniChatUnavailable; error?: string; status: number }> {
-    const resp = await fetchFn(url, {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: payload ? { "Content-Type": "application/json" } : undefined,
-      body: payload ? JSON.stringify(payload) : undefined,
-    });
+    let resp: Response;
+    try {
+      resp = await fetchFn(url, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: payload ? { "Content-Type": "application/json" } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error && err.message ? err.message : "", status: 0 };
+    }
     const body = await safeJson(resp);
     if (resp.ok && body) {
       return { ok: true, state: miniStateFromWire(body), status: resp.status };
@@ -809,6 +814,7 @@ export function createMiniChatClient(fetchFn: FetchLike): MiniChatClient {
     const errText =
       unavailable?.message ||
       (body && typeof body.error === "string" ? body.error : "") ||
+      (body && typeof body.message === "string" ? body.message : "") ||
       `HTTP ${resp.status}`;
     return { ok: false, unavailable, error: errText, status: resp.status };
   }
@@ -870,24 +876,33 @@ export function createMiniChatClient(fetchFn: FetchLike): MiniChatClient {
     },
 
     async getHistory(leadRid: string, signal?: AbortSignal): Promise<MiniChatHistoryResponse> {
-      const resp = await fetchFn(`${base(leadRid)}/history`, { credentials: "same-origin", cache: "no-store", signal });
-      if (!resp.ok) return { mini_reply_id: "", messages: [], has_more: false };
-      const body = await safeJson(resp);
-      return {
-        mini_reply_id: typeof body?.mini_reply_id === "string" ? body.mini_reply_id : "",
-        messages: Array.isArray(body?.messages) ? (body.messages as MiniChatHistoryMessage[]) : [],
-        has_more: Boolean(body?.has_more),
-      };
+      try {
+        const resp = await fetchFn(`${base(leadRid)}/history`, { credentials: "same-origin", cache: "no-store", signal });
+        if (!resp.ok) return { mini_reply_id: "", messages: [], has_more: false };
+        const body = await safeJson(resp);
+        return {
+          mini_reply_id: typeof body?.mini_reply_id === "string" ? body.mini_reply_id : "",
+          messages: Array.isArray(body?.messages) ? (body.messages as MiniChatHistoryMessage[]) : [],
+          has_more: Boolean(body?.has_more),
+        };
+      } catch {
+        return { mini_reply_id: "", messages: [], has_more: false };
+      }
     },
 
     async sendDigest(leadRid: string, content: string): Promise<DigestSendResult> {
-      const resp = await fetchFn(`${base(leadRid)}/digest`, {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content }),
-      });
+      let resp: Response;
+      try {
+        resp = await fetchFn(`${base(leadRid)}/digest`, {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content }),
+        });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error && err.message ? err.message : "", status: 0 };
+      }
       const body = await safeJson(resp);
       // Confirm ONLY after HTTP 200 AND explicit ok === true; never fake success.
       if (resp.status === 200 && body && body.ok === true) {

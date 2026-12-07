@@ -250,6 +250,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let digestSending = false;
   let digestError = "";
   let digestDraft = "";
+  let digestReqSeq = 0;
+  let chatError = "";
   let priorFocus: HTMLElement | null = null;
 
   let activeLeadRid = "";
@@ -281,13 +283,13 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     return composer?.ta.value ?? "";
   }
 
-  function setInputValue(val: string): void {
+  function setInputValue(val: string, persist = true): void {
     if (wsInput) wsInput.setValue(val);
     else if (composer) {
       composer.ta.value = val;
       composer.grow();
     }
-    if (activeLeadRid) draftStore.saveDraft(activeLeadRid, val);
+    if (persist && activeLeadRid) draftStore.saveDraft(activeLeadRid, val);
   }
 
   function announce(msg: string): void {
@@ -349,7 +351,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         composer?.ta.focus();
       });
     }
-    renderUnavailableBanner(els, miniState?.unavailable, tr, () => openPicker());
+    renderUnavailableBanner(els, miniState?.unavailable, tr, () => openPicker(), chatError, () => {
+      chatError = "";
+      syncChatStageVisibility();
+    });
   }
 
   function destroyMiniBridge(): void {
@@ -461,6 +466,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     const res = await miniClient.setHarness(lead, sel);
     if (lead !== activeLeadRid) return;
     if (res.ok && res.state) {
+      chatError = "";
       applyMiniState(res.state);
       closePicker();
       return;
@@ -479,47 +485,78 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
   }
 
+  function fallbackMiniState(lead: string): MiniChatState {
+    return {
+      lead_reply_id: lead,
+      mini_reply_id: "",
+      iframe_url: "",
+      active: false,
+      running: false,
+    };
+  }
+
+  function restoreSubmittedPrompt(lead: string, prompt: string): void {
+    if (lead === activeLeadRid && !inputValue()) {
+      setInputValue(prompt);
+      handleInputChange();
+    }
+  }
+
+  function showSendFailure(
+    lead: string,
+    prompt: string,
+    res: { unavailable?: MiniChatState["unavailable"]; error?: string },
+  ): void {
+    restoreSubmittedPrompt(lead, prompt);
+    if (lead !== activeLeadRid) return;
+    if (res.unavailable) {
+      chatError = "";
+      applyMiniState({ ...(miniState ?? fallbackMiniState(lead)), unavailable: res.unavailable });
+      announce(res.unavailable.message);
+      return;
+    }
+    chatError = res.error || tr("js.cq.error");
+    syncChatStageVisibility();
+    announce(chatError);
+  }
+
   async function submitChatPrompt(prompt: string): Promise<void> {
     if (!activeLeadRid || !prompt.trim() || miniState?.unsupported) return;
     const lead = activeLeadRid;
-    setInputValue("");
-    draftStore.clearDraft(lead);
-    handleInputChange();
+    chatError = "";
+    syncChatStageVisibility();
+    // Retain persisted draft until admission succeeds; clear only visible input
+    // so newer typing stays detectable and is never overwritten on failure.
+    draftStore.saveDraft(lead, prompt);
+    setInputValue("", false);
+    handleInputChange(true);
 
-    if (!miniState?.mini_reply_id) {
-      const ensured = await miniClient.ensure(lead);
-      if (lead !== activeLeadRid) return;
-      if (!ensured.ok) {
-        applyMiniState({
-          ...(miniState ?? {
-            lead_reply_id: lead,
-            mini_reply_id: "",
-            iframe_url: "",
-            active: false,
-            running: false,
-          }),
-          unavailable: ensured.unavailable ?? { code: "ensure_failed", message: ensured.error || tr("js.cq.error") },
-        });
+    try {
+      if (!miniState?.mini_reply_id) {
+        const ensured = await miniClient.ensure(lead);
+        if (!ensured.ok) {
+          showSendFailure(lead, prompt, ensured);
+          return;
+        }
+        if (lead !== activeLeadRid) return;
+        if (ensured.state) applyMiniState(ensured.state);
+      }
+
+      const sent = await miniClient.send(lead, prompt);
+      if (!sent.ok) {
+        showSendFailure(lead, prompt, sent);
         return;
       }
-      if (ensured.state) applyMiniState(ensured.state);
-    }
-
-    const sent = await miniClient.send(lead, prompt);
-    if (lead !== activeLeadRid) return;
-    if (sent.ok && sent.state) {
-      applyMiniState(sent.state);
-    } else if (sent.unavailable) {
-      applyMiniState({
-        ...(miniState ?? {
-          lead_reply_id: lead,
-          mini_reply_id: "",
-          iframe_url: "",
-          active: false,
-          running: false,
-        }),
-        unavailable: sent.unavailable,
-      });
+      if (draftStore.loadDraft(lead) === prompt) {
+        draftStore.clearDraft(lead);
+      }
+      if (lead !== activeLeadRid) return;
+      chatError = "";
+      if (sent.state) applyMiniState(sent.state);
+      else void refreshMiniStateForLead(lead);
+    } catch (err) {
+      const msg = err instanceof Error && err.message ? err.message : "";
+      showSendFailure(lead, prompt, { error: msg });
     }
   }
 
@@ -538,6 +575,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     digestSending = false;
     digestError = "";
     const lead = activeLeadRid;
+    const seq = ++digestReqSeq;
     renderDigestPreview(els, {
       initialText: digestDraft,
       sending: false,
@@ -548,8 +586,12 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     });
     if (!digestDraft) {
       const hist = await miniClient.getHistory(lead);
-      if (lead !== activeLeadRid || !digestPreviewOpen) return;
-      const lastAssistant = [...hist.messages].reverse().find((m) => m.kind === "assistant" && m.preview);
+      if (lead !== activeLeadRid || !digestPreviewOpen || seq !== digestReqSeq) return;
+      const typed = els.digestHost.querySelector<HTMLTextAreaElement>(".cq-digest-input")?.value ?? "";
+      if (typed) return;
+      const lastAssistant = [...hist.messages].reverse().find(
+        (m) => (m.kind === "reply" || m.kind === "assistant") && m.preview,
+      );
       if (lastAssistant) {
         digestDraft = lastAssistant.preview;
         renderDigestPreview(els, {
@@ -565,9 +607,11 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function closeDigestPreview(): void {
+    digestReqSeq++;
     digestPreviewOpen = false;
     digestSending = false;
     digestError = "";
+    digestDraft = "";
     if (els) renderDigestPreview(els, null);
   }
 
@@ -759,10 +803,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     });
   }
 
-  function handleInputChange(): void {
+  function handleInputChange(skipDraftSave = false): void {
     if (!els) return;
     const raw = inputValue();
-    if (activeLeadRid) draftStore.saveDraft(activeLeadRid, raw);
+    if (!skipDraftSave && activeLeadRid) draftStore.saveDraft(activeLeadRid, raw);
 
     if (asyncTimer !== null) {
       win.clearTimeout(asyncTimer);
@@ -1026,6 +1070,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
 
     if (changed) {
+      chatError = "";
+      digestDraft = "";
       closePicker();
       closeDigestPreview();
       if (els) renderDigestConfirmed(els, null, tr, () => {});

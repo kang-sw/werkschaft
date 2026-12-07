@@ -28,7 +28,11 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     });
     page.on('request', request => requests.push(new URL(request.url()).pathname + new URL(request.url()).search));
     page.on('requestfailed', request => {
-      if (request.failure()?.errorText !== 'net::ERR_ABORTED') failed.push(`${request.url()} ${request.failure()?.errorText}`);
+      if (request.failure()?.errorText === 'net::ERR_ABORTED') return;
+      const key = `FAIL ${new URL(request.url()).pathname}`;
+      const left = expected.get(key) || 0;
+      if (left) expected.set(key, left - 1);
+      else failed.push(`${request.url()} ${request.failure()?.errorText}`);
     });
     // Only services outside this acceptance surface are stubbed. Search,
     // mini lifecycle, board history and transcripts always reach the daemon.

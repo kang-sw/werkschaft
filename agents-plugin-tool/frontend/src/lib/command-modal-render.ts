@@ -397,22 +397,37 @@ export function renderUnavailableBanner(
   unavailable: MiniChatUnavailable | null | undefined,
   tr: TranslateFn,
   onSwitchHarness: () => void,
+  chatError?: string,
+  onDismissError?: () => void,
 ): void {
   const doc = els.unavailableHost.ownerDocument;
   els.unavailableHost.replaceChildren();
-  if (!unavailable || !unavailable.message) {
-    els.unavailableHost.hidden = true;
+  if (unavailable && unavailable.message) {
+    els.unavailableHost.hidden = false;
+    const box = el(doc, "div", "cq-banner cq-banner-warn");
+    box.setAttribute("role", "alert");
+    const msg = el(doc, "span", "cq-banner-msg", unavailable.message);
+    const btn = el(doc, "button", "cq-banner-act", tr("js.cq.chat.unavailable.switch"));
+    btn.type = "button";
+    btn.addEventListener("click", onSwitchHarness);
+    box.append(msg, btn);
+    els.unavailableHost.append(box);
     return;
   }
-  els.unavailableHost.hidden = false;
-  const box = el(doc, "div", "cq-banner cq-banner-warn");
-  box.setAttribute("role", "alert");
-  const msg = el(doc, "span", "cq-banner-msg", unavailable.message);
-  const btn = el(doc, "button", "cq-banner-act", tr("js.cq.chat.unavailable.switch"));
-  btn.type = "button";
-  btn.addEventListener("click", onSwitchHarness);
-  box.append(msg, btn);
-  els.unavailableHost.append(box);
+  if (chatError) {
+    els.unavailableHost.hidden = false;
+    const box = el(doc, "div", "cq-banner cq-banner-err");
+    box.setAttribute("role", "alert");
+    const msg = el(doc, "span", "cq-banner-msg", chatError);
+    const dismiss = el(doc, "button", "cq-confirm-x", "\u00d7");
+    dismiss.type = "button";
+    dismiss.setAttribute("aria-label", tr("js.cq.close"));
+    dismiss.addEventListener("click", () => onDismissError?.());
+    box.append(msg, dismiss);
+    els.unavailableHost.append(box);
+    return;
+  }
+  els.unavailableHost.hidden = true;
 }
 
 export interface DigestPreviewOptions {

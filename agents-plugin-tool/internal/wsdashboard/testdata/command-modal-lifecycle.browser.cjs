@@ -177,6 +177,116 @@ module.exports = async function lifecycle(ctx) {
   assert.equal((await state(cfg.leadA)).running, false);
   console.log('PASS explicit digest error/success confirmation and Stop cancellation');
 
+  // Lead-switch digest isolation: opening lead A's preview must never leak A's
+  // private assistant reply into lead B's preview or outgoing digest payload.
+  await page.locator('.cq-digest-trigger').click();
+  await page.waitForFunction(() => (document.querySelector('.cq-digest-input')?.value || '').trim().length > 0);
+  const leadADigestPreview = await page.locator('.cq-digest-input').inputValue();
+  assert(
+    leadADigestPreview.includes('Stop acceptance running marker') || leadADigestPreview.includes('Reconnect settled marker'),
+    `lead A digest loads lead A reply: ${leadADigestPreview}`,
+  );
+  assert(!leadADigestPreview.includes('Other mini private reply.'), 'lead A digest excludes lead B reply');
+  await switchLead(cfg.leadB);
+  await page.locator('.cq-digest-trigger').click();
+  await page.waitForFunction(() => (document.querySelector('.cq-digest-input')?.value || '').includes('Other mini private reply.'));
+  const leadBDigestPreview = await page.locator('.cq-digest-input').inputValue();
+  assert(leadBDigestPreview.includes('Other mini private reply.'), 'lead B digest loads lead B reply');
+  assert(!leadBDigestPreview.includes(leadADigestPreview), 'lead B digest never retains lead A draft');
+  assert(!leadBDigestPreview.includes('Stop acceptance running marker'), 'lead B digest excludes lead A stopped reply');
+  assert(!leadBDigestPreview.includes('Reconnect settled marker'), 'lead B digest excludes lead A settled reply');
+  assert(!leadBDigestPreview.includes('mini-private-phrase'), 'lead B digest excludes lead A private text');
+  assert(!leadBDigestPreview.includes('Explicit owner digest'), 'lead B digest excludes lead A prior draft');
+  const [leadBDigestReq] = await Promise.all([
+    page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === `/s/${cfg.leadB}/mini-chat/digest`),
+    page.locator('.cq-digest-acts .cq-btn-primary').click(),
+  ]);
+  await page.locator('.cq-confirm-card').waitFor();
+  const leadBDigestPayload = JSON.parse(leadBDigestReq.postData() || '{}');
+  assert(String(leadBDigestPayload.content || '').includes('Other mini private reply.'), 'lead B outgoing digest sends lead B reply');
+  assert(!String(leadBDigestPayload.content || '').includes(leadADigestPreview), 'lead B outgoing digest never leaks lead A reply');
+  assert(!String(leadBDigestPayload.content || '').includes('mini-private-phrase'), 'lead B outgoing digest never leaks lead A private text');
+  await switchLead(cfg.leadA);
+  console.log('PASS lead-switch digest preview & outgoing payload isolation');
+
+  // Chat send/ensure rejection & transport failures surface errors and preserve
+  // the user's draft without false accepted turns or clobbering newer typing.
+  const turnsBeforeReject = await (await miniFrame()).locator('#r-entries .d-turn').count();
+  const sendRoute = url => url.pathname === `/s/${cfg.leadA}/mini-chat/send`;
+  const readDraft = () => page.evaluate(rid => localStorage.getItem(`ws.command_modal.draft.${rid}`) || '', cfg.leadA);
+
+  expected.set(`400 /s/${cfg.leadA}/mini-chat/send`, 1);
+  await page.route(sendRoute, route => route.fulfill({
+    status: 400,
+    json: { error: 'mini admission rejected', code: 'mini_request_failed', message: 'mini admission rejected' },
+  }), { times: 1 });
+  await input.fill('Recoverable rejected prompt');
+  await input.press('Enter');
+  await page.locator('.cq-banner-err[role="alert"] .cq-banner-msg').filter({ hasText: 'mini admission rejected' }).waitFor();
+  assert.equal(await page.locator('.cq .cc-input').inputValue(), 'Recoverable rejected prompt', 'HTTP 400 restores prompt');
+  assert.equal(await readDraft(), 'Recoverable rejected prompt', 'HTTP 400 preserves persisted draft');
+  assert.equal(await page.locator('.cq .ccomp[data-running="true"]').count(), 0, 'HTTP 400 never shows false running turn');
+  assert.equal(await (await miniFrame()).locator('#r-entries .d-turn').count(), turnsBeforeReject, 'HTTP 400 adds zero transcript turns');
+
+  expected.set(`FAIL /s/${cfg.leadA}/mini-chat/send`, 1);
+  await page.route(sendRoute, route => route.abort('failed'), { times: 1 });
+  await input.fill('Recoverable transport prompt');
+  await input.press('Enter');
+  await page.locator('.cq-banner-err[role="alert"] .cq-banner-msg').waitFor();
+  assert((await page.locator('.cq-banner-err[role="alert"] .cq-banner-msg').textContent() || '').trim().length > 0, 'transport error renders visible alert');
+  assert.equal(await page.locator('.cq .cc-input').inputValue(), 'Recoverable transport prompt', 'transport error restores prompt');
+  assert.equal(await readDraft(), 'Recoverable transport prompt', 'transport error preserves persisted draft');
+  assert.equal(await page.locator('.cq .ccomp[data-running="true"]').count(), 0, 'transport error never shows false running turn');
+  assert.equal(await (await miniFrame()).locator('#r-entries .d-turn').count(), turnsBeforeReject, 'transport error adds zero transcript turns');
+
+  let releaseLateReject, markLateStarted;
+  const lateRejectGate = new Promise(resolve => { releaseLateReject = resolve; });
+  const lateRejectStarted = new Promise(resolve => { markLateStarted = resolve; });
+  expected.set(`400 /s/${cfg.leadA}/mini-chat/send`, 1);
+  await page.route(sendRoute, async route => {
+    markLateStarted();
+    await lateRejectGate;
+    await route.fulfill({
+      status: 400,
+      json: { error: 'late send rejection', code: 'mini_request_failed', message: 'late send rejection' },
+    });
+  }, { times: 1 });
+  await input.fill('Prompt before newer typing');
+  await input.press('Enter');
+  await lateRejectStarted;
+  await input.fill('Newer user typing');
+  releaseLateReject();
+  await page.locator('.cq-banner-err[role="alert"] .cq-banner-msg').filter({ hasText: 'late send rejection' }).waitFor();
+  assert.equal(await page.locator('.cq .cc-input').inputValue(), 'Newer user typing', 'failed send does not overwrite newer typing');
+  assert.equal(await readDraft(), 'Newer user typing', 'failed send preserves newer typing draft');
+  await page.locator('.cq-banner-err .cq-confirm-x').click();
+  await page.locator('.cq-banner-slot').waitFor({ state: 'hidden' });
+  await input.fill('');
+
+  const ensureStateRoute = url => url.pathname === `/s/${cfg.leadA}/mini-chat`;
+  const ensureRoute = url => url.pathname === `/s/${cfg.leadA}/mini-chat/ensure`;
+  await page.evaluate(() => window.WsCommandModal.close());
+  await page.route(ensureStateRoute, route => route.fulfill({
+    status: 200,
+    json: { lead_reply_id: cfg.leadA, mini_reply_id: '', iframe_url: '', active: false, running: false, available_harnesses: ['claude', 'codex'] },
+  }), { times: 1 });
+  expected.set(`503 /s/${cfg.leadA}/mini-chat/ensure`, 1);
+  await page.route(ensureRoute, route => route.fulfill({
+    status: 503,
+    json: { unavailable: { code: 'mini_harness_unavailable', harness: 'missing', message: 'Ensure failed keeps draft' } },
+  }), { times: 1 });
+  await open();
+  await page.locator('.cq-welcome').waitFor({ state: 'visible' });
+  await input.fill('Recoverable ensure prompt');
+  await input.press('Enter');
+  await page.locator('.cq-banner-warn[role="alert"] .cq-banner-msg').filter({ hasText: 'Ensure failed keeps draft' }).waitFor();
+  assert.equal(await page.locator('.cq .cc-input').inputValue(), 'Recoverable ensure prompt', 'ensure failure restores prompt');
+  assert.equal(await readDraft(), 'Recoverable ensure prompt', 'ensure failure preserves persisted draft');
+  await page.evaluate(() => window.WsCommandModal.close());
+  await open();
+  await miniFrame();
+  console.log('PASS rejected chat send (HTTP 400 + transport + newer-typing + ensure failure) error alerts and draft recovery');
+
   // Delay only delivery of a real adapter response. Release and join each
   // handler after the newer result renders, so stale writes are observable.
   async function holdSearch(text) {

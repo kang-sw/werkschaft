@@ -202,3 +202,35 @@ test("createMiniChatClient handles T0 404 fallback, 503 unavailable, and never f
   assert.equal(digestOk.ok, true);
   assert.equal(digestOk.to, "id:ok-lead");
 });
+
+test("createMiniChatClient returns structured failures on generic 400 and transport errors", async () => {
+  const client400 = createMiniChatClient(async () =>
+    jsonResponse({ error: "admission denied", code: "mini_request_failed", message: "admission denied" }, 400),
+  );
+  const rejected = await client400.send("lead-1", "hello");
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.unavailable, undefined);
+  assert.equal(rejected.error, "admission denied");
+
+  const clientNet = createMiniChatClient(async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  const ensureNet = await clientNet.ensure("lead-1");
+  assert.equal(ensureNet.ok, false);
+  assert.equal(ensureNet.status, 0);
+  assert.equal(ensureNet.error, "Failed to fetch");
+
+  const sendNet = await clientNet.send("lead-1", "hello");
+  assert.equal(sendNet.ok, false);
+  assert.equal(sendNet.status, 0);
+  assert.equal(sendNet.error, "Failed to fetch");
+
+  const digestNet = await clientNet.sendDigest("lead-1", "summary");
+  assert.equal(digestNet.ok, false);
+  assert.equal(digestNet.status, 0);
+  assert.equal(digestNet.error, "Failed to fetch");
+
+  const histNet = await clientNet.getHistory("lead-1");
+  assert.deepEqual(histNet, { mini_reply_id: "", messages: [], has_more: false });
+});

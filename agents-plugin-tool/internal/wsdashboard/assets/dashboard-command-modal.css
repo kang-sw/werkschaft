@@ -361,6 +361,10 @@
   background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card));
   color: var(--wb-fg);
 }
+.cq-banner-err {
+  background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card));
+  color: var(--wb-fg);
+}
 .cq-banner-msg { flex: 1 1 auto; }
 .cq-banner-act {
   flex: none;
