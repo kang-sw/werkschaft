@@ -146,6 +146,7 @@ test("switching between groups that share a member removes from the currently se
   const doc = { createElement() { return new StubNode(); } } as unknown as Document;
   const removed: { convId: string; member: string }[] = [];
   const broker = {
+    getRoomFanoutEligibility: () => ({ eligible: false, reason: "host_unsupported" as const, hosts: ["desk"] }),
     removeMemberFromConversation: async (convId: string, member: { host_id: string; session_reply_id: string }) => {
       removed.push({ convId, member: `${member.host_id}::${member.session_reply_id}` });
     },
