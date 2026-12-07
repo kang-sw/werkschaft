@@ -209,3 +209,11 @@ Verification (w5090 unless noted; full outputs read):
 - Full `go test ./internal/wsdashboard/` hits its 25 min timeout with many browser failures. A controlled baseline run (`62dbfd960` tree, same slot, `-run '^(TestBoard|TestPinnedCards|TestCenterNavigation|TestChatBlockActions|TestChatViewProduction|TestArticleMath|TestHUDOrgChart|TestBgExecMonitor)'`) fails every one of those same tests, so they are pre-existing w5090 environment failures. The companion, audit and compact browser failures are in code this ticket does not touch.
 
 Residual: `TestPanelHeaderRowsBrowser` (300 s), `TestBoardToolbarCollapseBrowser` (120 s internal) and the Board/SnapDeck browser set fail identically at baseline on w5090. The `frontend-perf-switch-scroll` Node harness has two pre-existing `ReferenceError`s. Tool surprise: `sys_lock remote` truncates commands longer than ~8 KB.
+
+#### Edition (3a11906e5) - 2026-12-07
+
+- The HEAD gate on `69836b4f3` ran on w5090:
+  - `-race -run 'TopicRangeGapBrowser|TopicHydration|Frontend|AssetSource' ./internal/wsdashboard/` passed (97.9 s).
+  - `-run 'AssetSource|Stream|History|Range' -skip TestPanelHeaderRowsBrowser ./internal/wswhiteboard/` passed (102.9 s).
+  - The baseline browser set failed the same tests as at baseline, plus `TestBoardHistoryHooksSurroundSSESwap`. That one was a harness gap: its fake board box had no `querySelector`, which the F3 marker copy calls. `3a11906e5` stubs it in `whiteboard_bridge_test.go`; production code is unchanged.
+- After that fix, `go test -skip Browser ./internal/wsdashboard/` passes except `TestCompanionMotionPoseFeedbackContracts`. That test is in companion code this branch does not touch.
