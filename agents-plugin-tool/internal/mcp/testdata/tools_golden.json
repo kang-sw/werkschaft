@@ -775,7 +775,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Run cmd XOR exe in a lock lane; expiry exits 124 with lock_outcome: \"timeout\".",
+    "description": "Heavy/contending only: builds/tests, installs, packaging, remote offload; never fast/lightweight (git status/diff)—use exec.shell/exec.run.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -3218,7 +3218,7 @@
     "name": "git.search"
   },
   {
-    "description": "Send a message to another harness session by stable address, without blocking. An address is \"slug@scope\" (scope machine, worktree, or clone) for a named inbox, or \"id:\" plus a reply-id that mailbox.recv or mailbox.lookup_peers surfaced. Any send, even with no mailbox identity of your own, opens your reply-id return channel, so replies reach your mailbox.recv. A top-level lead's sends open with a note line saying a peer lead, not the receiver's worker, sent it. With an array to, cc, or bcc, each recipient gets its own copy whose body, after any note line, opens with a generated group line (its id and public recipient count; mailbox.recipients lists To and CC, never BCC), then your content unchanged; the receipt lists delivered and failed recipients.",
+    "description": "Send a message to another harness session by stable address, without blocking. An address is \"slug@scope\" (scope machine, worktree, or clone) for a named inbox, or \"id:\" plus a reply-id that mailbox.recv or mailbox.lookup_peers surfaced. Any send, even with no mailbox identity of your own, opens your reply-id return channel, so replies reach your mailbox.recv. A top-level lead's sends open with a note line saying a peer lead, not the receiver's worker, sent it. With an array to, cc, or bcc, each recipient gets its own copy whose body, after any note line, opens with a generated group line (its id and public recipient count; mailbox.recipients lists To and CC, never BCC), then your content unchanged; the receipt lists delivered and failed recipients. Remote sends attach local files with \u003cws:attach path=\"...\" name=\"...\"/\u003e; held transfers return optional transfer_id and transfer_status fields.",
     "inputSchema": {
       "properties": {
         "bcc": {
