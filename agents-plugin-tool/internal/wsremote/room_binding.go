@@ -68,6 +68,7 @@ func (s *Store) syncRoomBindingLocked() error {
 	// resynchronize their retained manifests rather than adopting ambiguous data.
 	_, err = tx.Exec(`DELETE FROM remote_room_manifests; DELETE FROM remote_room_reset_order;
 DELETE FROM remote_room_events;
+DELETE FROM remote_attach_jobs WHERE source='room';
 DELETE FROM remote_room_sync_outbox;
 DELETE FROM inbound_dedupe WHERE client_id='ws-room' OR json_extract(delivery_json,'$.Handle') IN (SELECT handle FROM remote_room_handles);
 DELETE FROM outbound_outbox WHERE handle IN (SELECT handle FROM remote_room_handles);
@@ -84,6 +85,11 @@ DELETE FROM remote_room_handles;`, stamp(s.opts.Now()))
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	for id, j := range s.attachJobs {
+		if j.Source == attachJobRoom {
+			delete(s.attachJobs, id)
+		}
 	}
 	oldHandles := s.rooms.handles
 	s.rooms.binding, s.rooms.bound = binding, true
@@ -176,4 +182,43 @@ func (s *Store) checkRoomRequestLocked(r InboundRequest) error {
 func sameInboundRequest(a, b InboundRequest) bool {
 	a.RoomBinding, b.RoomBinding = meshBinding{}, meshBinding{}
 	return a == b
+}
+
+// roomAttachmentBindingMatches is called under s.mu. Nil is a pre-upgrade
+// unscoped job, which cannot establish ownership in an account-bound store.
+func (s *Store) roomAttachmentBindingMatches(binding *meshBinding) bool {
+	if binding == nil {
+		return s.rooms.context.Binding == nil
+	}
+	return *binding == s.rooms.binding && (s.rooms.context.Binding == nil || *binding == s.rooms.context.Binding())
+}
+
+func (s *Store) roomAttachmentCurrent(j attachJob) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false, ErrClosed
+	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return false, err
+	}
+	return s.roomAttachmentBindingMatches(j.Request.RoomBinding), nil
+}
+
+// A stale worker must not delete a new binding's job if the event ID is reused.
+func (s *Store) deleteRoomAttachmentJob(j attachJob) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	current, exists := s.attachJobs[j.ID]
+	if !exists {
+		return nil
+	}
+	a, b := current.Request.RoomBinding, j.Request.RoomBinding
+	if (a == nil) != (b == nil) || a != nil && *a != *b {
+		return nil
+	}
+	return s.deleteAttachJobLocked(j.ID)
 }

@@ -24,6 +24,15 @@ func (s *Store) queueRoomAttachments(host string, ev RoomEvent) error {
 // Freeze target inboxes and rewritten text in the durable job. Each session
 // receives files in its own inbox; no staged path is shared across sessions.
 func (b *Bridge) processRoomAttachmentJob(s *Store, j attachJob) error {
+	current, err := s.roomAttachmentCurrent(j)
+	if err != nil {
+		return err
+	}
+	if !current {
+		// Cleanup removes scoped jobs atomically. Legacy unscoped rows are
+		// discarded here rather than adopting the current account.
+		return s.deleteRoomAttachmentJob(j)
+	}
 	if !j.Request.Ready {
 		c := s.attachmentContext()
 		if j.Request.RoomText == nil {
@@ -90,11 +99,11 @@ func (b *Bridge) processRoomAttachmentJob(s *Store, j attachJob) error {
 			return err
 		}
 	}
-	if err := s.admitRoomEvent(b.ctx, j.Request.RoomHost, j.Request.Room, j.Request.RoomText); err != nil {
+	if err := s.admitRoomEvent(b.ctx, j.Request.RoomHost, j.Request.Room, j.Request.RoomText, j.Request.RoomBinding); err != nil {
 		if b.ctx.Err() != nil {
 			return b.ctx.Err()
 		}
 		return s.retryAttachJob(j, b.opts.RetryInitial, b.opts.RetryMax)
 	}
-	return s.deleteAttachJob(j.ID)
+	return s.deleteRoomAttachmentJob(j)
 }

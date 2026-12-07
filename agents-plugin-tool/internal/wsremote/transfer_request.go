@@ -87,19 +87,6 @@ func (s *Store) requestTransfer(req AttachSendRequest, t transferRecord, validat
 		if e != nil {
 			return result, attachmentTagError(e, r.Name)
 		}
-		// Persist the frozen bytes before publishing a recoverable approval row.
-		file, e := os.Open(snapshot.Path)
-		if e != nil {
-			return result, attachmentError(e, r.Name)
-		}
-		e = file.Sync()
-		closeErr := file.Close()
-		if e != nil {
-			return result, attachmentError(e, r.Name)
-		}
-		if closeErr != nil {
-			return result, attachmentError(closeErr, r.Name)
-		}
 		id, e := wsattach.NewAttachID()
 		if e != nil {
 			return result, attachmentError(e, r.Name)

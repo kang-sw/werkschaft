@@ -54,6 +54,10 @@ func TakeSnapshot(res Resolved, dir string) (out Snapshot, err error) {
 	out = Snapshot{Path: f.Name(), SHA256: hex.EncodeToString(h.Sum(nil)), Size: n, Name: SanitizeName(res.Name), Mime: Sniff(first[:nfirst])}
 	out.Kind = Kind(out.Mime)
 	out.ThumbB64 = base64.StdEncoding.EncodeToString(Thumbnail(f, out.Mime))
+	// Flush on the writable descriptor: Windows rejects Sync on os.Open handles.
+	if err = f.Sync(); err != nil {
+		return out, err
+	}
 	err = f.Close()
 	return out, err
 }
