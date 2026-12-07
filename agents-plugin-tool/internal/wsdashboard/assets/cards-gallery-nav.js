@@ -319,12 +319,14 @@
   // gateWheel runs native wheel event e through the gate; an event that a
   // widget took (defaultPrevented) or a pinch (ctrlKey) never charges.
   function gateWheel(e, home) {
+    viewCancel(e.target);
     if (e.defaultPrevented || e.ctrlKey || e.metaKey) return;
     gateWheelInput(e.target, e.deltaY, e.deltaX, e.deltaMode, home, function () { e.preventDefault(); });
   }
   // onFrameWheel handles passive wheel deltas forwarded from a topic's
   // .doc-frame iframe (which cannot bubble across the iframe boundary).
   function onFrameWheel(frame, dy, dx, mode) {
+    viewCancel(frame);
     if (!frame || !frame.isConnected) return false;
     if (galEl && galEl.contains(frame)) {
       var activePage = pageElAt(curPos());

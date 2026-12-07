@@ -156,6 +156,7 @@
     syncWrapAndChrome(wrap, getMockupZoom(key));
   }
   function applyMockupZoom(key, z) {
+    viewZoomKeys.add(key);
     if (z === 1) zoomByKey.delete(key); else zoomByKey.set(key, z);
     var seen = [];
     function checkWrap(w) {

@@ -58,6 +58,7 @@
   }
   function saveSessionView() {
     if (shell || !sessionViewReady) return;
+    if (window.WsCards && window.WsCards.snapshotView) window.WsCards.snapshotView();
     boardOffsetSave();
     var panes = {};
     PANES.forEach(function (id) {

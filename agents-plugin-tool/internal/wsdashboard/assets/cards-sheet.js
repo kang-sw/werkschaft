@@ -362,6 +362,7 @@
     if (s && s.parentNode.matches("details.entry-panel[data-max]") && !e.target.closest("a, button")) e.preventDefault();
   }
   doc.addEventListener("keydown", function (e) {
+    if (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End| )$/.test(e.key) && !e.target.closest("input, textarea, select, [contenteditable]")) viewCancel(e.target);
     if (e.key !== "Escape" || !maxed || e.defaultPrevented) return;
     e.preventDefault();
     maximize(null);
