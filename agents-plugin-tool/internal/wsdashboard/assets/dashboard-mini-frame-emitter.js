@@ -266,12 +266,14 @@
     return false;
   }
 
+  function miniFrameRelayEscape() {
+    if (!miniFrameActive || miniFrameHasLocalOverlay()) return false;
+    return miniFramePost({ wsMiniFrame: "escape", rid: String(rid || "") });
+  }
+
   function miniFrameOnEscape(event) {
-    if (!miniFrameActive) return;
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    if (miniFrameHasLocalOverlay()) return;
-    event.preventDefault();
-    miniFramePost({ wsMiniFrame: "escape", rid: String(rid || "") });
+    if (miniFrameRelayEscape()) event.preventDefault();
   }
 
   function miniFrameShortcut(match) {
@@ -388,6 +390,7 @@
 
   window.WsMiniFrameEmitter = {
     shortcut: miniFrameShortcut,
+    escape: miniFrameRelayEscape,
     sync: miniFrameSyncState,
     notifyRegion: miniFrameNotifyRegion,
     streamSync: miniFrameStreamSync,

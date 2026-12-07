@@ -732,6 +732,10 @@
       var da = navigator.userActivation;
       if ((!da || da.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
         doc.dispatchEvent(new KeyboardEvent("keydown", { key: "F12", ctrlKey: true, bubbles: true, cancelable: true }));
+    } else if (m.wbDoc === "escape") {
+      var ea = navigator.userActivation;
+      if ((!ea || ea.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)
+        window.WsMiniFrameEmitter?.escape?.();
     } else if (m.wbDoc === "command-modal" || m.wbDoc === "search" || m.wbDoc === "ctrl-space") {
       var sa = navigator.userActivation;
       if ((!sa || sa.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)

@@ -602,4 +602,11 @@
     }
     if (!e.defaultPrevented && !midSkip(e.target)) e.preventDefault();
   }, true);
+  // Relay only an unhandled Escape after document and fullscreen handlers ran.
+  // A mini-chat host owns the next Escape step after source focus is restored.
+  window.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229 || focusedDiagram) return;
+    if (d.documentElement.hasAttribute("data-animation-paused") || window.WsCommandShortcut?.hasTerminalFocus(e, d)) return;
+    post({ wbDoc: "escape" });
+  });
 })();

@@ -631,6 +631,7 @@ test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFr
   // 3. Working -> new completed turn + sent digest emits turn-settled once and digest-sent once.
   const emitter = sandboxWindow.WsMiniFrameEmitter as {
     shortcut(m: unknown): boolean;
+    escape(): boolean;
     notifyRegion(name: string): void;
     destroy(): void;
   };
@@ -683,6 +684,7 @@ test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFr
     return prevented;
   };
   hasLocalModal = true;
+  assert.equal(emitter.escape(), false, "nested doc Escape stays behind a local overlay");
   fireEsc();
   assert.equal(events.filter((e) => e.wsMiniFrame === "escape").length, 0);
 
@@ -692,8 +694,11 @@ test("dashboard-mini-frame-emitter.js interoperates end-to-end with createMiniFr
 
   assert.equal(fireEsc(), true);
   assert.equal(events.filter((e) => e.wsMiniFrame === "escape").length, 1);
+  assert.equal(emitter.escape(), true, "validated nested doc Escape uses the same relay");
+  assert.equal(events.filter((e) => e.wsMiniFrame === "escape").length, 2);
 
   emitter.destroy();
+  assert.equal(emitter.escape(), false, "destroyed emitter cannot relay nested Escape");
   assert.equal(keyListeners.size, 0);
   bridge.destroy();
 });
