@@ -30,7 +30,7 @@ const stagedBinDir = "bin"
 
 // SpawnDetached starts exe with args as a process detached from the caller:
 // its own session (POSIX) or its own process group with its own hidden
-// console (Windows), stdio on the null device, and dir as its working
+// console (Windows), stderr in dashboard.stderr.log, and dir as its working
 // directory. This cold-start path warns and accepts caller Job lifetime when
 // Windows denies full breakaway. Prepared replacements require an explicit
 // job-lifetime opt-in; strict Electron starts retain their own retry contract.

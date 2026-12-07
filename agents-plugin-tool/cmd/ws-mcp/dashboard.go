@@ -84,6 +84,7 @@ func dashboardCommand(args []string) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		fatal("dashboard", err)
 	}
+	configureDashboardCrashOutput(dir)
 	exe, _ := os.Executable()
 	if *buildTime <= 0 && exe != "" {
 		*buildTime = wsdashboard.ExecutableBuildTime(exe)
@@ -617,8 +618,8 @@ func dashboardCommand(args []string) {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	select {
-	case <-signals:
-		daemon.Close()
+	case sig := <-signals:
+		shutdownDashboardSignal(logw, sig, daemon.Close)
 	case <-daemon.Done():
 	}
 	// Close already exported the mailbox under the lock; this is the
