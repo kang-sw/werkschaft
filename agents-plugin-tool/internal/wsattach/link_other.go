@@ -4,5 +4,5 @@ package wsattach
 
 import "os"
 
-// Unknown link counts take the same fail-closed scan path as multiple links.
+// Unknown link counts fail closed, like multiple links.
 func singleLink(*os.File, os.FileInfo) bool { return false }

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestSingleLinkHandleErrorRequiresSensitiveWalk(t *testing.T) {
+func TestSingleLinkHandleErrorRejected(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ordinary")
 	writeTestFile(t, path, []byte("ordinary"))
 	f, err := os.Open(path)
@@ -24,6 +24,6 @@ func TestSingleLinkHandleErrorRequiresSensitiveWalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	if singleLink(f, info) {
-		t.Fatal("failed handle query bypassed the scan")
+		t.Fatal("failed handle query was accepted as single-link")
 	}
 }

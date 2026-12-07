@@ -131,7 +131,7 @@ meaning. Cosmetic renames are allowed; record them in the leaf's commit.
    not copy it) nor any path component named `.git`.
 3. `Lstat` regular file (not symlink at the final hop after resolution, not
    FIFO/device); opened file `SameFile` as the stat (TOCTOU); size ≤ cap.
-   Multiple or unknown link counts require a bounded sensitive-directory walk; matching hard links, walk errors, or exhausted limits reject as `protected location`.
+   Multiply-linked regular files (nlink > 1 or indeterminate link count) are rejected fail-closed.
 4. Count ≤ 8.
 
 Roots come from the MCP layer: the session's worktree root, its session

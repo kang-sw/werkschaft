@@ -56,7 +56,7 @@ func TestResolveSensitiveChildHardlinks(t *testing.T) {
 	}
 }
 
-func TestResolveOrdinaryLinks(t *testing.T) {
+func TestResolveLinkCountAdmission(t *testing.T) {
 	for _, kind := range []string{"single", "same-worktree", "unrelated-directory"} {
 		t.Run(kind, func(t *testing.T) {
 			home, root := hardlinkPaths(t)
@@ -71,66 +71,11 @@ func TestResolveOrdinaryLinks(t *testing.T) {
 				path = filepath.Join(root, "alias.txt")
 				hardlinkFile(t, source, path)
 			}
-			requireResolved(t, path, root)
+			if kind == "single" {
+				requireResolved(t, path, root)
+			} else {
+				requireRejected(t, path, []string{root}, "protected location")
+			}
 		})
-	}
-}
-
-func TestResolveHardlinkWalkTotalCap(t *testing.T) {
-	home, root := hardlinkPaths(t)
-	// Each directory alone fits a one-entry budget. Their combined walk does
-	// not, proving the cap applies across bases instead of resetting per base.
-	for _, name := range []string{".ssh", ".aws"} {
-		if err := os.Mkdir(filepath.Join(home, name), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	source, alias := filepath.Join(root, "source"), filepath.Join(root, "alias")
-	writeTestFile(t, source, []byte("ordinary"))
-	hardlinkFile(t, source, alias)
-	previous := sensitiveWalkMaxEntries
-	sensitiveWalkMaxEntries = 1
-	t.Cleanup(func() { sensitiveWalkMaxEntries = previous })
-	requireRejected(t, alias, []string{root}, "protected location")
-}
-
-func TestResolveHardlinkWalkDepth(t *testing.T) {
-	home, root := hardlinkPaths(t)
-	dir := filepath.Join(home, ".ssh")
-	for i := 0; i <= sensitiveWalkMaxDepth; i++ {
-		dir = filepath.Join(dir, "nested")
-	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	source, alias := filepath.Join(root, "source"), filepath.Join(root, "alias")
-	writeTestFile(t, source, []byte("ordinary"))
-	hardlinkFile(t, source, alias)
-	requireRejected(t, alias, []string{root}, "protected location")
-}
-
-func TestSensitiveHardlinkWalkMissingAndFileBases(t *testing.T) {
-	_, root := hardlinkPaths(t)
-	source, alias := filepath.Join(root, "source"), filepath.Join(root, "alias")
-	writeTestFile(t, source, []byte("ordinary"))
-	hardlinkFile(t, source, alias)
-	f, err := os.Open(alias)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		t.Fatal(err)
-	}
-	unrelated := filepath.Join(root, "unrelated-file")
-	writeTestFile(t, unrelated, nil)
-	s := sensitivePaths{bases: []string{filepath.Join(root, "missing"), unrelated}}
-	if s.hardlinkBlocked(info) {
-		t.Fatal("missing or unrelated file base blocked an ordinary hard link")
-	}
-	s.bases = append(s.bases, source)
-	if !s.hardlinkBlocked(info) {
-		t.Fatal("explicit sensitive file identity was ignored")
 	}
 }

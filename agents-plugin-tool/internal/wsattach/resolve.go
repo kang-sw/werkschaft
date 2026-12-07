@@ -109,7 +109,9 @@ func Resolve(path string, roots []string) (res Resolved, err error) {
 	if resolveErr != nil || again != real {
 		return fail("outside the allowed folders")
 	}
-	if deny.blocked(real, opened) || !singleLink(f, opened) && deny.hardlinkBlocked(opened) {
+	// A directory walk cannot prove the absence of a sensitive alias while
+	// other processes rename entries. Accept only a known single-link file.
+	if deny.blocked(real, opened) || !singleLink(f, opened) {
 		return fail("protected location")
 	}
 	if opened.Size() > MaxPlaintext {
