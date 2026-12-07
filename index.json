@@ -556,7 +556,14 @@
       "registered_at": "2026-12-07T01:08:03Z"
     },
     "261207-feat-memo-ui-mod-send-markdown-and-todo-checkbox": {
-      "registered_at": "2026-12-07T01:16:59Z"
+      "registered_at": "2026-12-07T01:16:59Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-07T01:32:51Z"
+      }
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
       "registered_at": "2026-12-06T15:16:30Z",
