@@ -506,6 +506,14 @@
     if (card && scrollIntoPanel !== false) revealOverlayCard(card);
     if (card && focus !== false && card.focus) card.focus({ preventScroll: true });
   }
+  // Index of the first row of the trailing contiguous closed-topic block, or
+  // -1 when no boundary separator belongs (no closed rows, no active rows,
+  // or a closed row interleaved above an active row ends the block early).
+  function closedSepAt(cards) {
+    var i = cards.length;
+    while (i > 0 && cards[i - 1].classList.contains("d-ov-closed")) i--;
+    return i > 0 && i < cards.length ? i : -1;
+  }
   function refresh(opts) {
     if (!on || !overlay || !o || !o.board) return;
     var prevScroll = overlay.scroll ? overlay.scroll.scrollTop : 0;
@@ -536,10 +544,25 @@
       if (!nextKeys.has(ks)) { var stale = overlay.rows.get(ks); if (stale) stale.row.remove(); overlay.rows.delete(ks); overlay.cards.delete(ks); }
     });
     if (overlay.empty) overlay.empty.hidden = nextCards.length > 0;
+    // Trailing closed-topic boundary separator: detach first so the row pass
+    // below only ever reconciles topic rows, then re-insert once before the
+    // first row of the trailing closed block.
+    var sepAt = closedSepAt(nextCards);
+    if (overlay.sep && overlay.sep.parentNode) overlay.sep.remove();
     var cur = overlay.list.firstChild;
     for (var j = 0; j < nextRows.length; j++) {
       if (nextRows[j] !== cur) overlay.list.insertBefore(nextRows[j], cur || null);
       else cur = cur.nextSibling;
+    }
+    if (sepAt >= 0) {
+      if (!overlay.sep) {
+        var sep = doc.createElement("div");
+        sep.className = "d-ov-closed-sep";
+        sep.setAttribute("role", "separator");
+        sep.setAttribute("aria-hidden", "true");
+        overlay.sep = sep;
+      }
+      overlay.list.insertBefore(overlay.sep, nextRows[sepAt] || null);
     }
     if (agentsCtrl) agentsCtrl.refreshRows();
     var nextRoved = (rovedKey && overlay.cards.get(rovedKey)) || null;
