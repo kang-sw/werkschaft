@@ -128,7 +128,7 @@
     document.addEventListener('click', function (e) {
       var t = e.target;
       if (!ui.open || MN || !t || !t.closest) return;
-      if (t.closest('#tkdrawer, #tkclip, #tkhandles, #tkmenu, #tkcap, #tkwin, #tkdlg, #tkpm, #tkorged, #tkqpop, #tkqs, .ws-confirm') || own(t)) return;
+      if (t.closest('#tkdrawer, #tkclip, #tkhandles, #tkmenu, #tkcap, #tkwin, #tkdlg, #tkpm, #tkorged, #tkqpop, #tkqs, .ws-confirm, #harness-popover, .wsm-pop') || own(t)) return;
       collapse();
     }, true);
     document.addEventListener('click', function (e) {
