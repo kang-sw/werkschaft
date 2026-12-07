@@ -23,6 +23,7 @@ class StubNode {
   type = "";
   value = "";
   title = "";
+  style = { setProperty(_name: string, _value: string) {} };
   rows = 0;
   placeholder = "";
   get firstChild(): StubNode | null { return this.children[0] ?? null; }

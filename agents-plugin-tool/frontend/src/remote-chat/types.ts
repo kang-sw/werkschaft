@@ -233,11 +233,15 @@ export interface ConversationRecord {
   conv_kind: ConversationKind;
   room_title: string;
   members: MemberRef[];
+  hop_unlimited?: boolean;
+  forwarding_stopped?: boolean;
+  forward_pending_event_ids?: string[];
   hop_count: number;
   hop_budget: number;
   hop_paused: boolean;
   muted: boolean;
   auto_flush: boolean;
+  auto_flush_preference?: boolean;
   pending_flush_event_ids: string[];
   created_at: string;
   updated_at: string;
@@ -281,6 +285,7 @@ export type BackupHost = Pick<HostRecord, "host_id" | "host_name" | "relay_url" 
 export interface ZeroSecretBackupV1 {
   v: 1;
   exported_at: string;
+  host_colors?: Record<string, string>;
   hosts: BackupHost[];
   contacts: ContactSession[];
   conversations: ConversationRecord[];

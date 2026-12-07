@@ -1,3 +1,5 @@
+import { applyHostColor } from "./host-colors.ts";
+import type { HostColors } from "./host-colors.ts";
 import type { ConversationView, RemoteChatBroker } from "./broker.ts";
 import type { ChatMessage, ContactSession, ConversationRecord, HostRecord, MemberRef, RemoteLayoutMode, RemoteHostCapabilities } from "./types.ts";
 import { icon, iconButton } from "./ui-icons.ts";
@@ -5,7 +7,7 @@ import { button, el, markdown, reconcileKeyedChildren, setText } from "./ui-dom.
 import { harnessShort, memberContact, memberContext, memberKey, roomTitle } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 
-export interface ChatData { contacts: ContactSession[]; hosts: HostRecord[]; }
+export interface ChatData { contacts: ContactSession[]; hosts: HostRecord[]; colors?: HostColors; }
 const rejectionLabels: Readonly<Record<string, string>> = {
   "session_not_bound": "세션 미연결",
   "session_stopped": "세션 종료됨",
@@ -55,11 +57,12 @@ export function createTimeline(doc: Document, t: Translate) {
         sender: message.role === "human" ? t("나") : message.host_id && message.session_reply_id
           ? [memberContact({ host_id: message.host_id, session_reply_id: message.session_reply_id }, data.contacts)?.session_label,
             memberContext({ host_id: message.host_id, session_reply_id: message.session_reply_id }, data.contacts, data.hosts)].filter(Boolean).join(" · ") : t("에이전트"),
-        receipt: receiptText(message, data.contacts, t),
+        receipt: receiptText(message, data.contacts, t), color: message.host_id ? data.colors?.[message.host_id] : undefined,
       }));
       reconcileKeyedChildren(element, items, ({ message }) => message.event_id, () => {
         return el(doc, "article", "rc-msg-row");
       }, (row, { message, sender, receipt }) => {
+        applyHostColor(row, message.host_id, data.colors);
         row.className = `rc-msg-row rc-msg-${message.role}`; row.dataset.eventId = message.event_id;
         const date = new Date(message.ts);
         const time = Number.isNaN(date.getTime()) ? message.ts : `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
@@ -82,7 +85,7 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
   const element = el(doc, "div", "rc-stack");
   const active = el(doc, "div", "rc-stack"); const archived = el(doc, "div", "rc-stack");
   const label = el(doc, "div", "rc-section-label", t("종료됨 (읽기 전용)")); element.append(active, label, archived);
-  const views = new WeakMap<HTMLElement, { title: HTMLElement; context: HTMLElement; badge: HTMLElement; preview: HTMLElement }>();
+  const views = new WeakMap<HTMLElement, { title: HTMLElement; context: HTMLElement; badge: HTMLElement; preview: HTMLElement; avatar: HTMLElement }>();
   function create(room: ConversationView) {
     const row = button(doc, "", () => select(room.conv_id), "rc-conv-item");
     const top = el(doc, "span", "rc-conv-top"); const title = el(doc, "span", "rc-conv-name"); const badge = el(doc, "span", "rc-badge");
@@ -92,10 +95,10 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
     if (railDragDrop) body.append(el(doc, "span", "rc-conv-drop-cue", t("이 채팅방에 추가")));
     const avatar = el(doc, "span", "rc-avatar", room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, broker.listContacts(), t).slice(0, 1));
     row.append(avatar, body);
-    views.set(row, { title, context, badge, preview }); return row;
+    views.set(row, { title, context, badge, preview, avatar }); return row;
   }
   return { element, update(rooms: ConversationView[], selected: string | undefined, data: ChatData, previews: Map<string, string>) {
-    const items = rooms.map((room) => ({ room, selected: selected === room.conv_id, unread: broker.getUnreadCount(room.conv_id),
+    const items = rooms.map((room) => ({ room, colors: data.colors, selected: selected === room.conv_id, unread: broker.getUnreadCount(room.conv_id),
       title: roomTitle(room, data.contacts, t), context: room.conv_kind === "dm" && room.members[0]
         ? memberContext(room.members[0], data.contacts, data.hosts) : room.members.map((m) => memberContext(m, data.contacts, data.hosts, true)).join(", "),
       preview: previews.get(room.conv_id) ?? "", count: room.conv_kind === "group" ? `${room.members.length}${t("명")}`
@@ -103,6 +106,8 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
     }));
     function update(row: HTMLButtonElement, item: typeof items[number]) {
       const v = views.get(row)!;
+      const hostId = item.room.conv_kind === "dm" ? item.room.members[0]?.host_id : undefined;
+      applyHostColor(v.avatar, hostId, data.colors); applyHostColor(v.badge, hostId, data.colors);
       setText(v.title, item.title); setText(v.context, item.context); setText(v.preview, item.preview);
       setText(v.badge, [item.count, item.unread ? String(item.unread) : "", item.room.muted ? t("음소거") : ""].filter(Boolean).join(" · "));
       v.badge.hidden = !v.badge.textContent;
@@ -143,7 +148,11 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const avatar = el(doc, "span", "rc-avatar sm");
   const headerActions = el(doc, "div", "rc-chat-hd-actions"); headerActions.append(reconnect, mute, auto, add);
   headerRow.append(back, avatar, titleBox, connection, headerActions, more);
-  header.append(headerRow, pills);
+  const forwarding = el(doc, "div", "rc-forward-controls");
+  const unlimited = button(doc, t("무제한 HOP"), () => { if (current) actions.run(() => broker.setUnlimitedHops(current!.conv_id, !current!.hop_unlimited)); }, "rc-chip-btn");
+  const stopForwarding = button(doc, t("전달 중지"), () => { if (current) actions.run(() => broker.setForwardingStopped(current!.conv_id, !current!.forwarding_stopped)); }, "rc-forward-stop");
+  forwarding.append(unlimited, stopForwarding);
+  header.append(headerRow, pills, forwarding);
   const gap = el(doc, "div", "rc-gap-banner"); gap.hidden = true; gap.setAttribute("role", "status");
   const gapText = el(doc, "div", "rc-gap-text");
   gapText.append(el(doc, "strong", "", t("이력 누락")), el(doc, "span", "", t("릴레이 보관 기간이 지나 일부 메시지가 만료되었습니다. 다시 동기화하거나 백업을 확인하세요.")));
@@ -162,7 +171,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   working.hidden = true; working.setAttribute("role", "status"); working.setAttribute("aria-live", "polite");
   const dots = el(doc, "span", "rc-working-dots", "•••"); dots.setAttribute("aria-hidden", "true"); working.append(dots);
   const composer = el(doc, "form", "rc-composer"); const input = el(doc, "textarea", "rc-input rc-composer-input");
-  input.rows = 1; input.placeholder = t("메시지를 입력하세요"); input.setAttribute("aria-label", input.placeholder);
+  input.rows = 1; input.placeholder = t("메시지를 입력하세요"); input.setAttribute("aria-label", input.placeholder); input.title = t("Enter: 줄바꿈 · Ctrl/⌘+Enter: 전송"); input.setAttribute("aria-description", input.title);
   const drafts = new Map<string, string>();
   const send = iconButton(doc, "send", t("전송"), () => submit(), "rc-send-btn");
   let sending = false;
@@ -185,7 +194,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     input.style.height = Math.min(108, Math.max(24, input.scrollHeight)) + "px";
   }
   input.addEventListener("input", () => { if (current) drafts.set(current.conv_id, input.value); grow(); });
-  input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); } });
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); submit(); } });
   composer.addEventListener("submit", (event) => { event.preventDefault(); submit(); }); const well = el(doc, "div", "rc-composer-well"); well.append(input, send); composer.append(well);
   const empty = el(doc, "div", "rc-empty");
   const emptyCard = el(doc, "div", "rc-empty-card");
@@ -199,7 +208,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   if (actions.capabilities?.railDragDrop) emptyCard.append(el(doc, "p", "rc-empty-footnote", t("왼쪽 세션 레일에서 세션을 끌어와 대화를 열 수 있습니다.")));
   empty.append(emptyCard);
   element.append(header, gap, flush, loop, empty, timeline.element, working, composer);
-  const pillViews = new WeakMap<HTMLElement, { badge: HTMLElement; label: HTMLElement; remove: HTMLButtonElement }>();
+  const pillViews = new WeakMap<HTMLElement, { badge: HTMLElement; label: HTMLElement; spinner: HTMLElement; remove: HTMLButtonElement }>();
   return { element, input,
     destroy() { timeline.destroy(); },
     nearBottom: timeline.nearBottom, scrollToBottom: timeline.scrollToBottom,
@@ -212,7 +221,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     working.hidden = !room || !room.members.some((m) => memberContact(m, data.contacts)?.turn_state === "busy");
     if (!working.hidden && stick) timeline.scrollToBottom();
     header.hidden = !room; composer.hidden = !room; timeline.element.hidden = !room; empty.hidden = !!room;
-    flush.hidden = !room?.pending_flush_event_ids.length; loop.hidden = !room || room.conv_kind !== "group" || !room.hop_paused;
+    flush.hidden = !room?.pending_flush_event_ids.length || !!room.auto_flush; loop.hidden = !room || room.conv_kind !== "group" || !room.hop_paused;
     if (!room) { gap.hidden = true; delete element.dataset.dropConv; return; }
     if (actions.capabilities?.railDragDrop && !room.read_only) element.dataset.dropConv = room.conv_id; else delete element.dataset.dropConv;
     const adapters = [...new Set(room.members.map((m) => m.host_id))]
@@ -226,11 +235,19 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     connection.setAttribute("aria-label", connection.title);
     setText(title, `${roomTitle(room, data.contacts, t)}${room.conv_kind === "group" ? ` · ${room.members.length}${t("명")}` : ""}`);
     setText(subtitle, room.read_only ? t("종료됨 (읽기 전용)") : room.conv_kind === "dm" && room.members[0] ? memberContext(room.members[0], data.contacts, data.hosts) : "");
+    applyHostColor(avatar, room.conv_kind === "dm" ? room.members[0]?.host_id : undefined, data.colors);
     setText(avatar, room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, data.contacts, t).slice(0, 1));
     mute.title = t(room.muted ? "음소거 해제" : "음소거"); mute.setAttribute("aria-label", mute.title); mute.setAttribute("aria-pressed", String(room.muted));
     auto.hidden = room.conv_kind !== "group"; auto.title = `Auto-Flush: ${room.auto_flush ? "ON" : "OFF"}`; auto.setAttribute("aria-label", auto.title); auto.setAttribute("aria-pressed", String(room.auto_flush));
+    forwarding.hidden = room.conv_kind !== "group";
+    unlimited.setAttribute("aria-pressed", String(!!room.hop_unlimited)); unlimited.disabled = room.read_only;
+    unlimited.title = t("앱이 열려 있는 동안 자동 재시도");
+    setText(stopForwarding, t(room.forwarding_stopped ? "전달 재개" : "전달 중지"));
+    stopForwarding.setAttribute("aria-label", stopForwarding.textContent ?? "");
+    stopForwarding.setAttribute("aria-pressed", String(!!room.forwarding_stopped)); stopForwarding.disabled = room.read_only;
+    auto.disabled = !!room.hop_unlimited;
     add.disabled = room.read_only; pills.hidden = room.conv_kind !== "group";
-    const members = room.conv_kind === "group" ? room.members.map((member) => ({ member,
+    const members = room.conv_kind === "group" ? room.members.map((member) => ({ member, color: data.colors?.[member.host_id], busy: memberContact(member, data.contacts)?.turn_state === "busy",
       label: [memberContact(member, data.contacts)?.session_label, memberContext(member, data.contacts, data.hosts, true)].filter(Boolean).join(" · "),
       harness: memberContact(member, data.contacts)?.harness ?? "",
       tooltip: [memberContact(member, data.contacts)?.session_label, memberContext(member, data.contacts, data.hosts)].filter(Boolean).join(" · "), readOnly: room.read_only, convId: room.conv_id })) : [];
@@ -238,8 +255,11 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
       const pill = el(doc, "span", "rc-member-pill"); const label = el(doc, "span", "rc-member-text"); const badge = el(doc, "span", "rc-hb");
       const member: MemberRef = item.member;
       const remove = button(doc, "×", () => { if (current) actions.run(() => broker.removeMemberFromConversation(current!.conv_id, member)); }, "rc-member-remove");
-      pill.append(badge, label, remove); pillViews.set(pill, { badge, label, remove }); return pill;
-    }, (pill, item) => { const v = pillViews.get(pill)!; setText(v.badge, harnessShort(item.harness)); setText(v.label, item.label); pill.title = item.tooltip; v.remove.disabled = item.readOnly; v.remove.setAttribute("aria-label", `${item.label} ${t("제외")}`); });
+      const spinner = el(doc, "span", "rc-member-spinner"); spinner.setAttribute("role", "status");
+      pill.append(badge, label, spinner, remove); pillViews.set(pill, { badge, label, spinner, remove }); return pill;
+    }, (pill, item) => { const v = pillViews.get(pill)!; applyHostColor(pill, item.member.host_id, data.colors);
+      v.spinner.hidden = !item.busy; v.spinner.title = `${item.label} · ${t("작업 중")}`; v.spinner.setAttribute("aria-label", v.spinner.title);
+      setText(v.badge, harnessShort(item.harness)); setText(v.label, item.label); pill.title = item.tooltip; v.remove.disabled = item.readOnly; v.remove.setAttribute("aria-label", `${item.label} ${t("제외")}`); });
     setText(flushText, `${room.pending_flush_event_ids.length}${t("건의 응답 전달 확인")}`);
     input.disabled = room.read_only; send.disabled = room.read_only || sending;
     timeline.update(messages, room, data);
