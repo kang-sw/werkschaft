@@ -82,9 +82,17 @@ func TestSpawnStderrUnavailableStillStarts(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "dashboard.stderr.log"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// A directory cannot replace this regular file on Unix or Windows, so
+	// rotation cannot turn the unavailable diagnostic path into a writable file.
+	if err := os.WriteFile(filepath.Join(dir, "dashboard.stderr.log.1"), []byte("retained"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cmd, err := startDetached(os.Args[0], []string{"-test.run=^TestSpawnStderrCapture$"}, dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cmd.Stderr != nil {
+		t.Error("unavailable stderr must remain unset")
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
