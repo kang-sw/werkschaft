@@ -15,7 +15,7 @@
     let liveInputSeq = { voice: 0, typing: 0 };
     let lastEmitVoiceEdge = "";
     let lastEmitTypingEdge = "";
-  
+
     function resetLiveInput() {
       liveInput = {
         voice: { active: false, stage: "idle", source: "none", surface: "none" },
@@ -27,16 +27,16 @@
       lastEmitTypingEdge = "";
       inputSeq = 0;
     }
-  
+
     function cleanEnum(value, allowed, fallback) {
       return typeof value === "string" && allowed.has(value) ? value : fallback;
     }
-  
+
     function cleanTimestamp(value) {
       return typeof value === "number" && Number.isFinite(value) && value >= 0
         ? Math.min(Math.round(value), 8.64e15) : 0;
     }
-  
+
     function cleanVoiceState(raw) {
       const r = raw && typeof raw === "object" ? raw : {};
       const stage = cleanEnum(r.stage, VOICE_STAGES, "idle");
@@ -48,7 +48,7 @@
         surface: cleanEnum(r.surface, INPUT_SURFACES, "none")
       };
     }
-  
+
     function cleanTypingState(raw) {
       const r = raw && typeof raw === "object" ? raw : {};
       return {
@@ -58,23 +58,23 @@
         surface: cleanEnum(r.surface, INPUT_SURFACES, "none")
       };
     }
-  
+
     function voiceEdgeKey(v) {
       return (v.active ? "1" : "0") + "|" + v.stage;
     }
-  
+
     function voiceValueSig(v) {
       return voiceEdgeKey(v) + "|" + v.source + "|" + v.surface;
     }
-  
+
     function typingValueSig(t) {
       return (t.active ? "1" : "0") + "|" + t.lastTypedMs + "|" + t.source + "|" + t.surface;
     }
-  
+
     function createInputTracker() {
       return { rawVoiceSig: "", rawVoiceSeq: 0, rawTypingSig: "", rawTypingSeq: 0 };
     }
-  
+
     function pickInputChannel(raw, rawSeq, direct, directSet, directSeq) {
       if (!raw) return directSet ? { ...direct } : null;
       if (!directSet || rawSeq >= directSeq) {
@@ -86,7 +86,7 @@
       }
       return { ...direct };
     }
-  
+
     function readInputState(S, tracker) {
       const raw = S?.state?.input && typeof S.state.input === "object" ? S.state.input : null;
       const rawVoice = raw?.voice ? cleanVoiceState(raw.voice) : null;
@@ -112,7 +112,7 @@
         typing: cleanTypingState(typing)
       };
     }
-  
+
     function emitDirectInputEvent(kind, payload) {
       const att = attachment();
       const st = att?.S;
@@ -132,7 +132,7 @@
         });
       }
     }
-  
+
     function reportInput(patch, opts) {
       if (!patch || typeof patch !== "object") {
         return { voice: { ...liveInput.voice }, typing: { ...liveInput.typing } };
