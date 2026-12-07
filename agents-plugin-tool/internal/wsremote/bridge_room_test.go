@@ -19,9 +19,14 @@ type roomOnlyBridgeMailbox struct {
 	bridgeRoomLocalMailbox
 }
 
+// Production passes *Store directly; keep its cached push-title seam visible.
+func (m roomOnlyBridgeMailbox) cachedPushRoomTitle(convID string) string {
+	return m.bridgeRoomMailbox.(*Store).cachedPushRoomTitle(convID)
+}
+
 type roomRuntimePush struct{ sent chan struct{} }
 
-func (p *roomRuntimePush) Send(context.Context, DevicePushRecord) (bool, error) {
+func (p *roomRuntimePush) Send(context.Context, DevicePushRecord, WebPushPayload) (bool, error) {
 	p.sent <- struct{}{}
 	return false, nil
 }

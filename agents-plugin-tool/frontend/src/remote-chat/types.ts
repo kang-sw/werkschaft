@@ -126,6 +126,16 @@ export interface PushCredentials {
   vapid_private_jwk: VapidPrivateJWK;
 }
 
+export type PushPreviewMode = "full" | "sender_only" | "generic";
+export interface DevicePushPrefs { preview_mode: PushPreviewMode }
+export interface PushPrefsUpsertEnvelope {
+  v: 1;
+  type: "push_prefs_upsert";
+  preview_mode: PushPreviewMode;
+  muted_conv_ids: string[];
+  ts: string;
+}
+
 export interface PushSubscribeEnvelope {
   v: 1;
   type: "push_subscribe";
@@ -203,7 +213,7 @@ export interface PendingRoomSync {
   envelope: RoomTrafficEnvelope;
 }
 export type HostEnvelope = RoomSyncManifestEnvelope | RoomSyncEventEnvelope | DirectorySnapshotEnvelope | DirectoryDeltaEnvelope | ReplyEnvelope | ReceiptEnvelope | TurnStatusEnvelope | SystemNoticeEnvelope;
-export type DeviceEnvelope = DeviceCapabilitiesEnvelope | RoomManifestUpsertEnvelope | RoomControlEnvelope | MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
+export type DeviceEnvelope = PushPrefsUpsertEnvelope | DeviceCapabilitiesEnvelope | RoomManifestUpsertEnvelope | RoomControlEnvelope | MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
 
 export interface RemoteAPIError {
   code: string;
@@ -310,6 +320,7 @@ export interface ContactSession extends SessionDirectoryEntry {
 }
 
 export interface ConversationRecord {
+  push_muted?: boolean;
   fanout_mode?: FanoutMode;
   manifest_rev?: number;
   updated_by_device?: string;
@@ -420,6 +431,7 @@ export interface MountedRemoteChat {
   dropRailPointer(x: number, y: number): boolean;
   setVisible(visible: boolean): void;
   focusLatestUnread(): void;
+  focusConversation(convId: string): boolean;
   openTab(tab: "chats" | "addressbook" | "serve" | "settings"): void;
   refreshServe(): Promise<void>;
   destroy(): void;

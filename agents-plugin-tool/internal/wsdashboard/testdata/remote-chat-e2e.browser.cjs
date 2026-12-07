@@ -279,7 +279,7 @@ async function backup(page) {
     for (const icon of manifest.icons) assert.equal((await mobileContext.request.get(cfg.mobile + '/' + icon.src.replace(/^\.\//, ''))).status(), 200);
     await phone.waitForFunction(async () => {
       const reg = await navigator.serviceWorker.ready;
-      return reg.scope === location.origin + '/' && (await (await caches.open('ws-remote-shell-v2')).keys()).length >= 7;
+      return reg.scope === location.origin + '/' && (await (await caches.open('ws-remote-shell-v3')).keys()).length >= 7;
     });
     assert.equal(await phone.locator('[data-rc-tab="serve"]').count(), 0);
     await mobileContext.grantPermissions(['notifications']);

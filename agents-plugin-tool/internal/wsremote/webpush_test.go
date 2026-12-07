@@ -173,7 +173,7 @@ func TestWebPushWire(t *testing.T) {
 	sender := WebPushSender{HTTPClient: server.Client(), Now: func() time.Time { return now }}
 	var previous []byte
 	for i := 0; i < 2; i++ {
-		if expired, err := sender.Send(context.Background(), push); err != nil || expired {
+		if expired, err := sender.Send(context.Background(), push, WebPushPayload{}); err != nil || expired {
 			t.Fatalf("Send = %v, %v", expired, err)
 		}
 		r := <-requests // Send has completed this handler's request.
@@ -242,7 +242,7 @@ func TestWebPushInvalidSubscription(t *testing.T) {
 				t.Error("invalid subscription reached network")
 				return nil, errors.New("unexpected request")
 			})}}
-			if expired, err := sender.Send(context.Background(), push); err == nil || expired {
+			if expired, err := sender.Send(context.Background(), push, WebPushPayload{}); err == nil || expired {
 				t.Fatalf("Send = %v, %v", expired, err)
 			} else if strings.Contains(err.Error(), "secret-invalid-json") {
 				t.Fatal("private JWK leaked in error")
@@ -270,7 +270,7 @@ func TestWebPushEndpoints(t *testing.T) {
 				verifyWebPushJWT(t, r.Header.Get("Authorization"), audience, now, vapid)
 				return &http.Response{StatusCode: 201, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
 			})}}
-			if expired, err := sender.Send(context.Background(), push); err != nil || expired {
+			if expired, err := sender.Send(context.Background(), push, WebPushPayload{}); err != nil || expired {
 				t.Fatalf("Send = %v, %v", expired, err)
 			}
 		})
@@ -283,7 +283,7 @@ func TestWebPushEndpoints(t *testing.T) {
 				t.Error("invalid endpoint reached network")
 				return nil, errors.New("unexpected request")
 			})}}
-			if expired, err := sender.Send(context.Background(), push); err == nil || expired {
+			if expired, err := sender.Send(context.Background(), push, WebPushPayload{}); err == nil || expired {
 				t.Fatalf("Send = %v, %v", expired, err)
 			}
 		})
@@ -297,7 +297,7 @@ func TestWebPushResponseStatus(t *testing.T) {
 			sender := WebPushSender{HTTPClient: &http.Client{Transport: webPushRoundTripper(func(*http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader("private provider response")), Header: make(http.Header)}, nil
 			})}}
-			expired, err := sender.Send(context.Background(), push)
+			expired, err := sender.Send(context.Background(), push, WebPushPayload{})
 			wantExpired := status == 404 || status == 410
 			wantError := !wantExpired && (status < 200 || status >= 300)
 			if expired != wantExpired || (err != nil) != wantError {
@@ -325,7 +325,7 @@ func TestWebPushRejectsRedirect(t *testing.T) {
 	client := server.Client()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { policyCalls++; return nil }
 	sender := WebPushSender{HTTPClient: client}
-	if expired, err := sender.Send(context.Background(), push); err == nil || expired || redirected.Load() != 0 || policyCalls != 0 {
+	if expired, err := sender.Send(context.Background(), push, WebPushPayload{}); err == nil || expired || redirected.Load() != 0 || policyCalls != 0 {
 		t.Fatalf("redirect followed: expired=%v err=%v requests=%d policy=%d", expired, err, redirected.Load(), policyCalls)
 	}
 	_ = client.CheckRedirect(nil, nil)
@@ -339,7 +339,7 @@ func TestWebPushTransportErrorsAndCancellation(t *testing.T) {
 	sender := WebPushSender{HTTPClient: &http.Client{Transport: webPushRoundTripper(func(r *http.Request) (*http.Response, error) {
 		return nil, errors.New(r.URL.String())
 	})}}
-	if expired, err := sender.Send(context.Background(), push); err == nil || expired || strings.Contains(err.Error(), "subscription-secret") || strings.Contains(err.Error(), "private") {
+	if expired, err := sender.Send(context.Background(), push, WebPushPayload{}); err == nil || expired || strings.Contains(err.Error(), "subscription-secret") || strings.Contains(err.Error(), "private") {
 		t.Fatalf("transport error not redacted: expired=%v err=%v", expired, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -348,7 +348,7 @@ func TestWebPushTransportErrorsAndCancellation(t *testing.T) {
 		<-r.Context().Done()
 		return nil, r.Context().Err()
 	})
-	if expired, err := sender.Send(ctx, push); expired || !errors.Is(err, context.Canceled) {
+	if expired, err := sender.Send(ctx, push, WebPushPayload{}); expired || !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation = %v, %v", expired, err)
 	}
 }
@@ -358,7 +358,7 @@ func TestWebPushDefaultClientRejectsLoopback(t *testing.T) {
 	for _, endpoint := range []string{"http://127.0.0.1:8123/push", "http://[::1]:8123/push", "https://127.0.0.1/push", "https://localhost/push", "https://[::1]/push"} {
 		t.Run(endpoint, func(t *testing.T) {
 			push.Endpoint = endpoint
-			if _, err := (&WebPushSender{}).Send(context.Background(), push); err == nil || !strings.Contains(err.Error(), "requires HTTPS") {
+			if _, err := (&WebPushSender{}).Send(context.Background(), push, WebPushPayload{}); err == nil || !strings.Contains(err.Error(), "requires HTTPS") {
 				t.Fatalf("default client accepted loopback: %v", err)
 			}
 			if err := validateBridgePush(push, nil); err == nil {

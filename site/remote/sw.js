@@ -1,4 +1,4 @@
-const CACHE = 'ws-remote-shell-v2';
+const CACHE = 'ws-remote-shell-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './app.mjs', './icon.svg', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -33,22 +33,65 @@ self.addEventListener('fetch', (event) => {
     }
   })());
 });
+
+const PUSH_COPY = {
+  en: ['New remote activity. Open Werkschaft to view it.', 'Finished without a reply', 'New message'],
+  ko: ['새 원격 활동이 있습니다. Werkschaft를 열어 확인하세요.', '답장 없이 완료됨', '새 메시지'],
+  de: ['Neue Remote-Aktivität. Öffne Werkschaft, um sie anzusehen.', 'Ohne Antwort abgeschlossen', 'Neue Nachricht'],
+  es: ['Nueva actividad remota. Abre Werkschaft para verla.', 'Finalizado sin respuesta', 'Nuevo mensaje'],
+  fr: ['Nouvelle activité à distance. Ouvrez Werkschaft pour la consulter.', 'Terminé sans réponse', 'Nouveau message'],
+  it: ['Nuova attività remota. Apri Werkschaft per visualizzarla.', 'Completato senza risposta', 'Nuovo messaggio'],
+  ja: ['新しいリモートアクティビティがあります。Werkschaftを開いて確認してください。', '返信なしで完了', '新しいメッセージ'],
+  'pt-br': ['Nova atividade remota. Abra o Werkschaft para conferir.', 'Concluído sem resposta', 'Nova mensagem'],
+  ru: ['Новая удалённая активность. Откройте Werkschaft для просмотра.', 'Завершено без ответа', 'Новое сообщение'],
+  'zh-hans': ['有新的远程动态。打开 Werkschaft 查看。', '已完成，未回复', '新消息'],
+  'zh-hant': ['有新的遠端動態。開啟 Werkschaft 查看。', '已完成，未回覆', '新訊息'],
+};
 self.addEventListener('push', (event) => {
-  try { event.data?.json(); } catch { /* Notifications remain neutral for every payload. */ }
-  event.waitUntil(self.registration.showNotification('Werkschaft Remote', {
-    body: 'New remote activity. Open Werkschaft to view it.',
-    icon: './icon-192.png', badge: './icon-192.png', tag: 'ws-remote-activity', renotify: true,
-    data: { url: './?focus=latest' },
-  }));
+  let payload = {};
+  try {
+    const value = event.data?.json();
+    if (value && typeof value === 'object' && !Array.isArray(value)) payload = value;
+  } catch { /* Malformed payloads still display a generic alert. */ }
+  const string = (key) => typeof payload[key] === 'string' ? payload[key] : '';
+  const conv_id = string('conv_id');
+  const room = string('room_title'), sender = string('sender_label'), host = string('host_label');
+  const preview = string('preview');
+  const language = (self.navigator?.language || 'en').toLowerCase();
+  const locale = language.startsWith('zh') ? (/^zh-(tw|hk|hant)(-|$)/.test(language) ? 'zh-hant' : 'zh-hans')
+    : language.startsWith('pt') ? 'pt-br' : language.split('-')[0];
+  const copy = Object.hasOwn(PUSH_COPY, locale) ? PUSH_COPY[locale] : PUSH_COPY.en;
+  const body = preview ? (room && sender && room !== sender ? sender + ': ' : '') + preview
+    : !room && !sender ? copy[0] : string('kind') === 'turn_ended_no_reply' ? copy[1] : copy[2];
+  const url = conv_id ? './?conv=' + encodeURIComponent(conv_id) : './?focus=latest';
+  event.waitUntil((async () => {
+    await self.registration.showNotification([room || sender, host].filter(Boolean).join(' · ') || 'Werkschaft Remote', {
+      body, icon: './icon-192.png', badge: './icon-192.png',
+      tag: conv_id ? 'ws-conv:' + conv_id : 'ws-remote-activity',
+      renotify: payload.quiet !== true,
+      ...(payload.quiet === true ? { silent: true } : {}),
+      data: { conv_id, url },
+    });
+    try {
+      const navigator = self.navigator;
+      if (navigator?.setAppBadge || navigator?.clearAppBadge) {
+        const count = (await self.registration.getNotifications()).filter((notice) => typeof notice.tag === 'string' && notice.tag.startsWith('ws-conv:')).length;
+        if (count) await navigator.setAppBadge?.(count);
+        else await navigator.clearAppBadge?.();
+      }
+    } catch { /* Badging is optional and must not fail push delivery. */ }
+  })());
 });
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const data = event.notification.data || {};
+  const conv_id = typeof data.conv_id === 'string' ? data.conv_id : '';
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const client = windows.find((candidate) => candidate.url.startsWith(self.registration.scope));
     if (client) {
       await client.focus();
-      client.postMessage({ type: 'remote_focus_latest' });
-    } else await self.clients.openWindow(new URL('./?focus=latest', self.registration.scope).href);
+      client.postMessage({ type: 'remote_focus_latest', ...(conv_id ? { conv_id } : {}) });
+    } else await self.clients.openWindow(new URL(typeof data.url === 'string' && data.url ? data.url : './?focus=latest', self.registration.scope).href);
   })());
 });

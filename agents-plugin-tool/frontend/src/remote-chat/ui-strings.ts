@@ -4,6 +4,7 @@ import { activityStrings } from "./ui-strings-activity.ts";
 import { approverEnglish } from "./ui-strings-approver.ts";
 import { meshEnglish } from "./ui-strings-mesh.ts";
 import { moveEnglish } from "./ui-strings-move.ts";
+import { pushStrings } from "./ui-strings-push.ts";
 import { roomStrings } from "./ui-strings-rooms.ts";
 import type { BootstrapErrorKind, ContactSession, ConversationRecord, HostRecord, MemberRef, MountOptions, SessionDirectoryEntry } from "./types.ts";
 
@@ -301,6 +302,7 @@ const uxLookup = keyedStrings(uxStrings);
 const rejectionLookup = keyedStrings(rejectionStrings);
 const activityLookup = keyedStrings(activityStrings);
 const roomLookup = keyedStrings(roomStrings);
+const pushLookup = keyedStrings(pushStrings);
 export function translator(options: Pick<MountOptions, "locale" | "strings">): (key: string) => string {
   const locale = options.locale?.toLowerCase() ?? "ko";
   const connection = connectionLookup[locale] ?? connectionLookup[locale.split("-")[0]!] ?? connectionLookup.en!;
@@ -308,7 +310,8 @@ export function translator(options: Pick<MountOptions, "locale" | "strings">): (
   const rejection = rejectionLookup[locale] ?? rejectionLookup[locale.split("-")[0]!] ?? rejectionLookup.en!;
   const activity = activityLookup[locale] ?? activityLookup[locale.split("-")[0]!] ?? activityLookup.en!;
   const rooms = roomLookup[locale] ?? roomLookup[locale.split("-")[0]!] ?? roomLookup.en!;
-  return (key) => options.strings?.[key] ?? ux[key] ?? rejection[key] ?? connection[key] ?? activity[key] ?? rooms[key] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? (english[key] ?? accountEnglish[key] ?? approverEnglish[key] ?? moveEnglish[key] ?? meshEnglish[key]) : undefined) ?? key;
+  const push = pushLookup[locale] ?? pushLookup[locale.split("-")[0]!] ?? pushLookup.en!;
+  return (key) => options.strings?.[key] ?? ux[key] ?? rejection[key] ?? connection[key] ?? activity[key] ?? rooms[key] ?? push[key] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? (english[key] ?? accountEnglish[key] ?? approverEnglish[key] ?? moveEnglish[key] ?? meshEnglish[key]) : undefined) ?? key;
 }
 export type Translate = ReturnType<typeof translator>;
 export function formatRemoteError(cause: unknown, t: Translate): string {

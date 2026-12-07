@@ -265,14 +265,12 @@ func (b *Bridge) queueRoomPush(d PairedDevice, row RoomSyncRow) {
 	if b.isOnline(d.SlotID) || d.Push == nil || b.roomSync.pushed[row.Seq] || row.Kind != "room_sync_event" {
 		return
 	}
-	var env struct {
-		Role string `json:"role"`
-	}
+	var env RoomSyncEventEnvelope
 	if json.Unmarshal(row.PayloadJSON, &env) != nil || env.Role != "agent" {
 		return
 	}
 	// Share the existing push worker/subscription lifecycle, but never its
 	// seq-indexed dedupe map: browser and room outbox sequences can collide.
 	b.roomSync.pushed[row.Seq] = true
-	b.pushPending = append(b.pushPending, bridgePush{d, row.Seq})
+	b.enqueueWebPush(d, row.Seq, b.roomPushRequest(row, env))
 }
