@@ -261,6 +261,8 @@ async function liveRun(browser) {
     await page.waitForFunction(([sel, w]) => document.querySelector(sel + ' .lk-qb-wait').textContent !== w, [qb, w0]);
 
     // The popover: title + wait rows, no position numbers or close crosses.
+    assert.equal(await page.locator('.lk-q-popover').isHidden(), true, `${tag}: the popover is invisible until its badge opens it`);
+    assert.equal(await page.locator('.lk-tl-tip').isHidden(), true, `${tag}: the bar tooltip is invisible until hover`);
     await page.locator(qb).click();
     await page.locator('.lk-q-popover:not([hidden])').waitFor();
     const pop = await page.evaluate(() => {
@@ -288,13 +290,20 @@ async function liveRun(browser) {
     assert.equal(dq[0].status, 204);
     assert.equal(await page.locator('#lk-banner').textContent(), await T('js.lk.dequeue.done'));
     assert.deepEqual((await step('calls')).canceled, [ids.q1], `${tag}: the service dequeued q1`);
+    // Escape is tested against an open popover.
+    if (await page.locator('.lk-q-popover').isHidden()) await page.locator(qb).click();
+    await page.locator('.lk-q-popover:not([hidden])').waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.lk-q-popover').isHidden(), true, `${tag}: Escape closes the popover first`);
+    assert.equal(await page.locator('#lk-modal').isVisible(), true, `${tag}: the first Escape keeps the modal open`);
 
     // Live stream: enqueue, acquire, release reach the trigger and the modal.
     const live = (await step('enqueue')).live;
     await waitLabel(page, 'Lock 3 · R2 +2', `${tag} enqueue`);
-    await page.waitForFunction(sel => document.querySelector(sel + ' .lk-qb-sup').textContent === '2', qb);
+    try { await page.waitForFunction(sel => document.querySelector(sel + ' .lk-qb-sup').textContent === '2', qb, { timeout: 10000 }); } catch (e) {
+      const st = await page.evaluate(sel => ({ open: !document.querySelector('#lk-backdrop, .lk-backdrop').hidden, sups: [...document.querySelectorAll('.lk-qb-sup')].map(s => s.textContent), badge: (document.querySelector(sel) || {}).outerHTML, summary: (document.querySelector('.lk-mhd-summary') || {}).textContent }), qb);
+      assert.fail(`${tag} enqueue badge: ${JSON.stringify(st)} errors=${JSON.stringify(errors)}`);
+    }
     await step('acquire');
     await waitLabel(page, 'Lock 4 · R3 +1', `${tag} acquire`);
     await page.locator(`.lk-slot-row[data-slot="lane-05"] .lk-bar.is-running[data-lk-id="${live}"]`).waitFor();
@@ -325,7 +334,9 @@ async function liveRun(browser) {
       await page.mouse.up();
     }
     await holdFence();
-    await page.waitForFunction(() => !document.querySelector('#lk-banner').hidden);
+    // The dequeue banner persists until replaced; wait for the fence answer.
+    for (let i = 0; i < 250 && !posts.some(p => p.path === '/api/locks/fence' && p.status); i++) await sleep(20);
+    await page.waitForFunction(t => document.querySelector('#lk-banner').dataset.tone === 'warn' || document.querySelector('#lk-banner').textContent === t, await T('js.lk.uac'), { timeout: 5000 }).catch(() => {});
     const uac = await page.evaluate(() => ({ text: document.querySelector('#lk-banner').textContent, tone: document.querySelector('#lk-banner').dataset.tone }));
     assert.deepEqual(uac, { text: await T('js.lk.uac'), tone: 'warn' }, `${tag}: uac_elevation_required banner`);
     let fp = posts.filter(p => p.path === '/api/locks/fence');
@@ -354,6 +365,7 @@ async function liveRun(browser) {
     assert.equal(insp.fetch, 'fetch_status ok');
     assert.deepEqual(insp.paths, ['out/e2e/report.xml', 'out/e2e/trace.zip']);
     await page.mouse.move(2, 2);
+    assert.equal(await page.locator('.lk-tl-tip').isHidden(), true, `${tag}: the tooltip leaves with the pointer after a re-render`);
     await shot(page, 'timeout-fetch-impl');
 
     // Clear history empties the remembered bars live.
@@ -369,9 +381,27 @@ async function liveRun(browser) {
     // The Exec HUD chip shows the queued lock position instead of a clock.
     const view = page.frames().find(x => x !== page.mainFrame() && x.url().includes('/s/livesession'));
     assert.ok(view, 'session frame');
-    await view.waitForSelector('.xgroup .xchip .xq', { timeout: 15000 });
-    const want = await view.evaluate(() => window.wsT('js.xhud.queued', '1', 'heavy/builder') + ' · ' + window.wsT('js.xhud.queued.eta', '12m'));
-    assert.equal(await view.locator('.xgroup .xchip .xq').first().textContent(), want, `${tag}: Exec HUD Queued #N badge`);
+    // At the 1440 desktop width, beside the fixture's interrupt, background,
+    // subagent and command badges, the queued chip must fit the strip.
+    try { await view.waitForSelector('.xgroup .xchip .xq', { timeout: 15000 }); } catch (e) {
+      const d = await view.evaluate(() => {
+        const c = document.querySelector('.composer, #composer'), cb = document.querySelector('.cbadges');
+        const w = el => el ? { w: el.clientWidth, sw: el.scrollWidth, hidden: el.hidden } : null;
+        return { vw: innerWidth, composer: w(c), cbadges: w(cb), group: w(document.querySelector('.xgroup')), chips: [...document.querySelectorAll('.xgroup > *')].map(x => [x.className, x.hidden, x.offsetWidth]),
+          sibs: ['bgbadge', 'monbadge', 'sbadge', 'hbadge', 'ucmdbadge', 'ibadge'].map(id => { const x = document.getElementById(id); return [id, x ? x.hidden : 'none', x ? x.offsetWidth : 0]; }) };
+      });
+      assert.fail(`${tag}: Exec HUD chip hidden: ${JSON.stringify(d)}`);
+    }
+    const want = await view.evaluate(() => [window.wsT('js.xhud.queued', '1', 'heavy/builder'), window.wsT('js.xhud.queued.eta', '12m')]);
+    const chip = await view.evaluate(() => {
+      const q = document.querySelector('.xgroup .xchip .xq'), b = q.closest('.xchip');
+      return { text: q.textContent, whole: q.scrollWidth <= q.clientWidth, label: b.getAttribute('aria-label'), clock: !!b.querySelector('.xel'), w: b.offsetWidth };
+    });
+    assert.equal(chip.text, want[0], `${tag}: Exec HUD Queued #N · lane/profile badge`);
+    assert.ok(chip.whole && !chip.clock, `${tag}: the queued text is whole and replaces the clock (${JSON.stringify(chip)})`);
+    assert.ok(chip.label.includes(want[0] + ' · ' + want[1]), `${tag}: the chip label carries the ETA (${chip.label})`);
+    await view.locator('.xgroup .xchip[data-xid="exec_lock-queued-job"]').click();
+    await view.waitForFunction(t => { const p = document.querySelector('.xp-meta .xq'); return p && p.textContent === t; }, want[0] + ' · ' + want[1], { timeout: 10000 });
     assert.deepEqual(errors, [], `${tag}: no page errors`);
   } finally { await context.close(); }
 }

@@ -1350,7 +1350,10 @@
 }
 .lk-fetch-path:hover { color: var(--wb-primary); }
 
-.lk-backdrop[hidden] { display: none; }
+/* Classes above set display, which outranks the UA [hidden] rule. */
+.lk-backdrop[hidden],
+.lk-q-popover[hidden],
+.lk-tl-tip[hidden] { display: none; }
 .lk-bar.is-hist.out-stopped,
 .lk-bar.is-hist.out-cancelled {
   background: color-mix(in srgb, var(--wb-fg) 10%, var(--lk-sf2));

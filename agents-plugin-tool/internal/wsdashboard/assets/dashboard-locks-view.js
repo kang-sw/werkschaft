@@ -185,6 +185,8 @@
       np.appendChild(lkEl("i", "lk-now-dot"));
       np.appendChild(document.createTextNode("NOW"));
     }
+    // A replaced bar never gets its mouseleave; the next mouseenter re-shows.
+    lkTipHide();
     E.hosts.textContent = "";
     if (!v) return;
     v.hosts.forEach(function (h) { E.hosts.appendChild(lkHostGroup(v, h, b, ticks, nowPct)); });
