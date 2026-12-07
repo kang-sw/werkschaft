@@ -316,3 +316,244 @@ test("lead switch clears held bridge events and old bridge callback identity can
   assert.equal(getCalls.length, getCountOnReturnA);
   assert.equal(env.getDigestConfirmHost().hidden, true);
 });
+
+test("held send success active=true + state-only bridge idle replay + reset failure keeps composer idle and clears draft", async () => {
+  const ctx = setupDeferredResetEnv({
+    miniReplyId: "mini-1",
+    active: false,
+    running: false,
+  });
+  const { env } = ctx;
+
+  env.api.open();
+  await flushMicrotasks();
+  assert.equal(env.composerState.running, false);
+  const bridge = env.bridgeEvents.latest()!;
+  assert.ok(bridge);
+
+  // Submit prompt: draft saved while send HTTP request is in flight.
+  env.typeText("held prompt");
+  env.submitInput();
+  await flushMicrotasks();
+  assert.equal(ctx.calls.send(), 1);
+  assert.equal(env.storageMap.get("ws.command_modal.draft.lead-a"), "held prompt");
+  assert.equal(env.getResetBtn().disabled, false, "pending send enables reset");
+
+  // Start pending reset, then resolve send active=true while reset is pending (waits on gate).
+  env.getResetBtn().click();
+  assert.equal(env.getResetBtn().disabled, true);
+  ctx.gate.send(0).resolve(
+    jsonResp({
+      lead_reply_id: "lead-a",
+      mini_reply_id: "mini-1",
+      iframe_url: "/s/mini-1",
+      active: true,
+      running: true,
+    }),
+  );
+  await flushMicrotasks();
+  assert.equal(env.composerState.running, false, "held send snapshot waits behind reset gate");
+  assert.equal(env.storageMap.get("ws.command_modal.draft.lead-a"), "held prompt", "draft not cleared while waiting");
+
+  // State-only bridge idle event (running=false) arrives while reset is pending.
+  bridge.options.onState?.(makeMiniStateMsg("mini-1", { active: false, running: false }));
+  assert.equal(ctx.calls.getState(), 1);
+
+  // Reset fails: bridge state-only idle replay bumps miniStateGen before held send wakes.
+  ctx.gate.reset(0).resolve(jsonResp({ error: "reset busy" }, 500));
+  await flushMicrotasks();
+
+  assert.equal(env.composerState.running, false, "composer stays idle when held send snapshot is stale");
+  assert.equal(env.storageMap.has("ws.command_modal.draft.lead-a"), false, "send draft clear still completes");
+  assert.equal(env.getInput().value, "");
+  assert.equal(env.getUnavailableHost().hidden, true, "send success clears reset error banner");
+  assert.equal(env.getResetBtn().disabled, false, "exact pending count drops 1 -> 0 with active session");
+  assert.equal(ctx.calls.getState(), 1, "no extra GET triggered by state-only replay");
+  assert.equal(env.bridgeEvents.destroyed, 0);
+});
+
+test("stale snapshots for stop, harness, and ensure are skipped while preserving mutation effects, counts, and unavailable state", async () => {
+  // 1. Held stop active=true + state-only idle replay + reset failure keeps composer idle and exact pending count.
+  const stopCtx = setupDeferredResetEnv({
+    miniReplyId: "mini-1",
+    active: true,
+    running: true,
+    harnesses: ["claude", "codex"],
+  });
+  stopCtx.env.api.open();
+  await flushMicrotasks();
+  const bStop = stopCtx.env.bridgeEvents.latest()!;
+
+  stopCtx.env.triggerStop();
+  await flushMicrotasks();
+  assert.equal(stopCtx.calls.stop(), 1);
+
+  stopCtx.env.getResetBtn().click();
+  stopCtx.gate.stop(0).resolve(
+    jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-1", iframe_url: "/s/mini-1", active: true, running: true }),
+  );
+  await flushMicrotasks();
+  bStop.options.onState?.(makeMiniStateMsg("mini-1", { active: false, running: false }));
+  stopCtx.gate.reset(0).resolve(jsonResp({ error: "daemon busy" }, 500));
+  await flushMicrotasks();
+
+  assert.equal(stopCtx.env.composerState.running, false, "stale stop snapshot does not revert replayed idle");
+  assert.equal(stopCtx.env.getBannerMsg()?.textContent, "daemon busy");
+  assert.equal(stopCtx.env.getResetBtn().disabled, false, "pending stop count drops 1 -> 0");
+
+  // 2. Held harness success active=true + state-only idle replay + reset failure preserves idle & closes picker;
+  //    then 503 unavailable preserves idle state and keeps error inside picker.
+  stopCtx.env.getInput().parentNode!.children[2]!.click();
+  const findOpt = (label: string) =>
+    stopCtx.env.doc.body.querySelectorAll("*").find(
+      (n) => n.classList.contains("cq-hpick-opt") && n.children.some((c) => c.textContent === label),
+    );
+  const codexOpt = findOpt("codex");
+  assert.ok(codexOpt);
+  codexOpt.click();
+  await flushMicrotasks();
+  assert.equal(stopCtx.calls.harness(), 1);
+
+  stopCtx.env.getResetBtn().click();
+  stopCtx.gate.harness(0).resolve(
+    jsonResp({
+      lead_reply_id: "lead-a",
+      mini_reply_id: "mini-1",
+      iframe_url: "/s/mini-1",
+      active: true,
+      running: true,
+      available_harnesses: ["claude", "codex"],
+      explicit: { harness: "codex" },
+      resolved: { harness: "codex" },
+    }),
+  );
+  await flushMicrotasks();
+  bStop.options.onState?.(makeMiniStateMsg("mini-1", { active: false, running: false }));
+  stopCtx.gate.reset(1).resolve(jsonResp({ error: "reset busy 2" }, 500));
+  await flushMicrotasks();
+
+  assert.equal(stopCtx.env.composerState.running, false, "stale harness snapshot does not make composer run");
+  assert.equal(stopCtx.env.getPickerHost().hidden, true, "harness success still closes picker");
+  assert.equal(stopCtx.env.getUnavailableHost().hidden, true, "harness success clears banner");
+  assert.equal(stopCtx.env.getResetBtn().disabled, false, "pending harness count drops 1 -> 0");
+
+  // Harness 503 unavailable preserves replayed idle state.
+  stopCtx.env.getInput().parentNode!.children[2]!.click();
+  const codexOpt2 = findOpt("codex");
+  codexOpt2!.click();
+  stopCtx.env.getResetBtn().click();
+  bStop.options.onState?.(makeMiniStateMsg("mini-1", { active: false, running: false }));
+  stopCtx.gate.harness(1).resolve(
+    jsonResp({ error: "unavailable", code: "harness_missing", harness: "codex", message: "codex not installed" }, 503),
+  );
+  stopCtx.gate.reset(2).resolve(jsonResp({ error: "reset busy 3" }, 500));
+  await flushMicrotasks();
+
+  assert.equal(stopCtx.env.composerState.running, false, "harness 503 preserves idle state");
+  assert.equal(stopCtx.env.getPickerHost().hidden, false, "harness 503 keeps picker open");
+  assert.equal(stopCtx.env.doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-digest-err"))?.textContent, "codex not installed");
+  assert.equal(stopCtx.env.getResetBtn().disabled, false, "pending count drops 1 -> 0 after 503");
+
+  // Send 503 unavailable after state-only bridge idle replay preserves idle state and restores prompt.
+  stopCtx.env.typeText("failing prompt");
+  stopCtx.env.submitInput();
+  await flushMicrotasks();
+  stopCtx.env.getResetBtn().click();
+  stopCtx.gate.send(0).resolve(
+    jsonResp({ error: "unavailable", code: "harness_missing", harness: "codex", message: "codex offline" }, 503),
+  );
+  bStop.options.onState?.(makeMiniStateMsg("mini-1", { active: false, running: false }));
+  stopCtx.gate.reset(3).resolve(jsonResp({ error: "reset busy 4" }, 500));
+  await flushMicrotasks();
+
+  assert.equal(stopCtx.env.composerState.running, false, "send 503 preserves replayed idle state");
+  assert.equal(stopCtx.env.getBannerMsg()?.textContent, "codex offline");
+  assert.equal(stopCtx.env.getInput().value, "failing prompt", "send 503 restores prompt");
+  assert.equal(stopCtx.env.getResetBtn().disabled, false, "pending count drops 1 -> 0");
+
+  // 3. Stale ensure snapshot (superseded by close+open GET before reset)
+  //    is skipped after failed reset while ensure still continues to send and clears draft cleanly.
+  let getIdx = 0;
+  const ensureCtx = setupDeferredResetEnv({
+    onGetState: () => {
+      getIdx++;
+      if (getIdx === 1) {
+        return jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "", iframe_url: "", active: false, running: false });
+      }
+      return jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-fresh", iframe_url: "/s/mini-fresh", active: false, running: false });
+    },
+  });
+  ensureCtx.env.api.open();
+  await flushMicrotasks();
+
+  ensureCtx.env.typeText("ensure stale test");
+  ensureCtx.env.submitInput();
+  await flushMicrotasks();
+  assert.equal(ensureCtx.calls.ensure(), 1);
+
+  // Reopen bumps miniStateGen and applies mini-fresh (active=false) before reset.
+  ensureCtx.env.api.close();
+  ensureCtx.env.api.open();
+  await flushMicrotasks();
+  assert.equal(ensureCtx.env.bridgeEvents.latest()?.getCurrentRid(), "mini-fresh");
+
+  ensureCtx.env.getResetBtn().click();
+  ensureCtx.gate.ensure(0).resolve(
+    jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-stale-ensure", iframe_url: "/s/mini-stale-ensure", active: true, running: true }),
+  );
+  await flushMicrotasks();
+
+  ensureCtx.gate.reset(0).resolve(jsonResp({ error: "reset err" }, 500));
+  await flushMicrotasks();
+
+  assert.equal(ensureCtx.env.composerState.running, false, "stale ensure active=true snapshot not applied");
+  assert.equal(ensureCtx.env.bridgeEvents.latest()?.getCurrentRid(), "mini-fresh", "newer GET state retained over stale ensure");
+  assert.equal(ensureCtx.calls.send(), 1, "ensure mutation still continues to send");
+
+  ensureCtx.gate.send(0).resolve(
+    jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-fresh", iframe_url: "/s/mini-fresh", active: false, running: false }),
+  );
+  await flushMicrotasks();
+  assert.equal(ensureCtx.env.storageMap.has("ws.command_modal.draft.lead-a"), false);
+  assert.equal(ensureCtx.env.getUnavailableHost().hidden, true);
+  assert.equal(ensureCtx.env.getResetBtn().disabled, false);
+
+  // 4. Delayed stop resolving after a newer send stays ignored (generation captured before request).
+  stopCtx.env.triggerStop();
+  await flushMicrotasks();
+  stopCtx.env.typeText("newer turn");
+  stopCtx.env.submitInput();
+  await flushMicrotasks();
+  stopCtx.gate.send(1).resolve(
+    jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-1", iframe_url: "/s/mini-1", active: true, running: true }),
+  );
+  await flushMicrotasks();
+  assert.equal(stopCtx.env.composerState.running, true);
+
+  stopCtx.gate.stop(1).resolve(
+    jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-1", iframe_url: "/s/mini-1", active: false, running: false }),
+  );
+  await flushMicrotasks();
+  assert.equal(stopCtx.env.composerState.running, true, "delayed older stop cannot overwrite newer send active=true");
+  assert.equal(stopCtx.env.getResetBtn().disabled, false);
+
+  // 5. Digest-sent-only bridge hold replay does not falsely invalidate a held send active=true snapshot.
+  const digestOnlyCtx = setupDeferredResetEnv({ miniReplyId: "mini-1", active: false, running: false });
+  digestOnlyCtx.env.api.open();
+  await flushMicrotasks();
+  const bDigest = digestOnlyCtx.env.bridgeEvents.latest()!;
+
+  digestOnlyCtx.env.typeText("digest sibling send");
+  digestOnlyCtx.env.submitInput();
+  await flushMicrotasks();
+  digestOnlyCtx.env.getResetBtn().click();
+  digestOnlyCtx.gate.send(0).resolve(
+    jsonResp({ lead_reply_id: "lead-a", mini_reply_id: "mini-1", iframe_url: "/s/mini-1", active: true, running: true }),
+  );
+  bDigest.options.onDigestSent?.(makeDigestSentMsg("mini-1", { ok: true }));
+  digestOnlyCtx.gate.reset(0).resolve(jsonResp({ error: "reset err" }, 500));
+  await flushMicrotasks();
+  assert.equal(digestOnlyCtx.env.composerState.running, true, "digest-sent-only replay preserves held send active=true");
+  assert.equal(digestOnlyCtx.env.getDigestConfirmHost().hidden, false);
+  assert.equal(digestOnlyCtx.env.storageMap.has("ws.command_modal.draft.lead-a"), false);
+});

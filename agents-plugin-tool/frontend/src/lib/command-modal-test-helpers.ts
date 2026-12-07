@@ -298,6 +298,7 @@ export function setupModalHarness(opts: {
   let taEl: FakeElement | null = null;
   let onSubmitCb: (() => void) | undefined;
   let onChangeCb: (() => void) | undefined;
+  let onStopCb: (() => void) | undefined;
 
   const win: Record<string, unknown> = {
     document: doc,
@@ -316,7 +317,8 @@ export function setupModalHarness(opts: {
     setTimeout,
     clearTimeout,
     WsCompactComposer: {
-      create(d: FakeDocument, cOpts?: { onPick?: (kind: string) => void }) {
+      create(d: FakeDocument, cOpts?: { onPick?: (kind: string) => void; onStop?: () => void }) {
+        onStopCb = cOpts?.onStop;
         const root = d.createElement("div");
         root.className = "ccomp";
         const ta = d.createElement("textarea");
@@ -417,6 +419,10 @@ export function setupModalHarness(opts: {
     submitInput: () => {
       onSubmitCb?.();
     },
+    triggerStop: () => {
+      onStopCb?.();
+    },
+    getPickerHost: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-hpick"))!,
     getResetBtn: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-reset"))!,
     getCloseBtn: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-close"))!,
     getDigestBtn: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-digest-trigger"))!,
@@ -461,12 +467,14 @@ export function setupDeferredResetEnv(opts: {
   };
   const ensure = makeQueue();
   const send = makeQueue();
+  const stop = makeQueue();
   const harness = makeQueue();
   const reset = makeQueue();
   const digest = makeQueue();
   const pending = {
     ensure: [] as Gate[],
     send: [] as Gate[],
+    stop: [] as Gate[],
     harness: [] as Gate[],
     reset: [] as Gate[],
     digest: [] as Gate[],
@@ -501,6 +509,7 @@ export function setupDeferredResetEnv(opts: {
       }
       const route = url.endsWith("/mini-chat/ensure") ? ["ensure", ensure] as const
         : url.endsWith("/mini-chat/send") ? ["send", send] as const
+        : url.endsWith("/mini-chat/stop") ? ["stop", stop] as const
         : url.endsWith("/mini-chat/harness") ? ["harness", harness] as const
         : url.endsWith("/mini-chat/reset") ? ["reset", reset] as const
         : url.endsWith("/mini-chat/digest") ? ["digest", digest] as const
@@ -519,6 +528,7 @@ export function setupDeferredResetEnv(opts: {
       getState: () => getStateCalls,
       ensure: () => ensure.calls(),
       send: () => send.calls(),
+      stop: () => stop.calls(),
       harness: () => harness.calls(),
       reset: () => reset.calls(),
       digest: () => digest.calls(),
@@ -526,6 +536,7 @@ export function setupDeferredResetEnv(opts: {
     gate: {
       ensure: (i = 0) => pending.ensure[i]!,
       send: (i = 0) => pending.send[i]!,
+      stop: (i = 0) => pending.stop[i]!,
       harness: (i = 0) => pending.harness[i]!,
       reset: (i = 0) => pending.reset[i]!,
       digest: (i = 0) => pending.digest[i]!,

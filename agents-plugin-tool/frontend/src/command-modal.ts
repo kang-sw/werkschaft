@@ -343,6 +343,15 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
   }
 
+  function applyStateSnapshot(lead: string, epoch: number, gen: number, next: MiniChatState | null): boolean {
+    if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending || gen !== miniStateGen) {
+      return false;
+    }
+    miniStateGen++;
+    applyMiniState(next);
+    return true;
+  }
+
   async function refreshMiniStateForLead(leadRid: string): Promise<void> {
     const gen = ++miniStateGen;
     const epoch = miniResetEpoch;
@@ -353,12 +362,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     try {
       const state = await miniClient.getState(leadRid);
       await waitForPendingReset();
-      if (leadRid !== activeLeadRid || gen !== miniStateGen || epoch !== miniResetEpoch || resetPending) return;
-      applyMiniState(state);
+      applyStateSnapshot(leadRid, epoch, gen, state);
     } catch {
       await waitForPendingReset();
-      if (leadRid !== activeLeadRid || gen !== miniStateGen || epoch !== miniResetEpoch || resetPending) return;
-      applyMiniState(null);
+      applyStateSnapshot(leadRid, epoch, gen, null);
     }
   }
 
@@ -395,7 +402,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     if (!activeLeadRid || !els || resetPending) return;
     const lead = activeLeadRid;
     const epoch = miniResetEpoch;
-    miniStateGen++;
+    const gen = ++miniStateGen;
     pendingChatOps++;
     syncResetButtonState();
     try {
@@ -404,7 +411,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
       if (res.ok && res.state) {
         chatError = "";
-        applyMiniState(res.state);
+        if (!applyStateSnapshot(lead, epoch, gen, res.state)) syncChatStageVisibility();
         closePicker();
         return;
       }
@@ -482,7 +489,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
     try {
       if (!miniState?.mini_reply_id) {
-        miniStateGen++;
+        const ensureGen = ++miniStateGen;
         const ensured = await miniClient.ensure(lead);
         await waitForPendingReset();
         if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
@@ -490,10 +497,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           showSendFailure(lead, prompt, ensured);
           return;
         }
-        if (ensured.state) applyMiniState(ensured.state);
+        if (ensured.state) applyStateSnapshot(lead, epoch, ensureGen, ensured.state);
       }
 
-      miniStateGen++;
+      const sendGen = ++miniStateGen;
       const sent = await miniClient.send(lead, prompt);
       await waitForPendingReset();
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
@@ -505,8 +512,12 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         draftStore.clearDraft(lead);
       }
       chatError = "";
-      if (sent.state) applyMiniState(sent.state);
-      else void refreshMiniStateForLead(lead);
+      if (sent.state) {
+        if (!applyStateSnapshot(lead, epoch, sendGen, sent.state)) syncChatStageVisibility();
+      } else {
+        syncChatStageVisibility();
+        if (sendGen === miniStateGen) void refreshMiniStateForLead(lead);
+      }
     } catch (err) {
       await waitForPendingReset();
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
@@ -524,7 +535,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     if (!activeLeadRid || resetPending) return;
     const lead = activeLeadRid;
     const epoch = miniResetEpoch;
-    miniStateGen++;
+    const gen = ++miniStateGen;
     pendingChatOps++;
     syncResetButtonState();
     try {
@@ -532,7 +543,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       await waitForPendingReset();
       if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
       if (res.ok && res.state) {
-        applyMiniState(res.state);
+        applyStateSnapshot(lead, epoch, gen, res.state);
       }
     } finally {
       if (lead === activeLeadRid && epoch === miniResetEpoch) {

@@ -463,7 +463,9 @@ export function createBridgeEventHold(): BridgeEventHold {
     replay(lead: string, epoch: number, host: BridgeCallbackHost): void {
       const events = drainFor(lead, epoch);
       if (events.length === 0) return;
-      host.bumpStateGen();
+      if (events.some((ev) => ev.kind === "state" || ev.kind === "turn-settled")) {
+        host.bumpStateGen();
+      }
       for (const ev of events) {
         if (!host.isReplayTarget(lead, epoch)) return;
         if (ev.kind === "state") host.applyState(ev.msg);
