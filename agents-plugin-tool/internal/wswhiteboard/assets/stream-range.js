@@ -146,7 +146,9 @@
           flight.action = function () {
             if (!current()) return;
             if (!gap.isConnected) {
-              if (explicit) rangeHandoff(key, a, b, flight.intent !== null ? flight.intent : up, limit);
+              // A click queued on an automatic flight is explicit too: it
+              // hands off as a plain explicit page in its own direction.
+              if (explicit || flight.intent !== null) rangeHandoff(key, a, b, flight.intent !== null ? flight.intent : up, explicit ? limit : RANGE_PAGE);
               return;
             }
             var added = res && rangeApply(h, gap, up, name, state, res, explicit);

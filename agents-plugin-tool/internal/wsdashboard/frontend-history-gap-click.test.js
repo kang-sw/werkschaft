@@ -132,6 +132,20 @@ test('detached explicit pages re-query exact or containing live gaps only on the
   done();`);
 });
 
+test('a click queued on an automatic flight hands off when an equivalent gap replaces it', () => {
+  runCase('queued-handoff', `(async function(){
+  var [h,g]=setup(10,100,89);await drain();ranges=[];
+  api.page(h,g,true,120);api.load(h,g,'down');
+  root=templates(parse(lsec('a',10,100,89)));
+  ranges[0].resolve(answer(row(80),80,99,69));await drain();
+  check('queued click re-queries the replacement',ranges.map(r=>r.query),['name=a&before=100&limit=120','name=a&after=10&limit=50']);
+  check('old answer never applies',!!root.querySelector('[id="e80"]'),false);
+  ranges[1].resolve(answer(row(11),11,11,78));await drain();
+  check('replacement applies',!!root.querySelector('[id="e11"]'),true);
+  check('old releases',[api.busy(g),g.hasAttribute('data-loading')],[false,false]);
+  done();`);
+});
+
 test('every settle path and reset releases gap loading and entry-body loading', () => {
   runCase('settle', `(async function(){
   for(var mode of ['apply','drop','null','reject','epoch','reset']){
