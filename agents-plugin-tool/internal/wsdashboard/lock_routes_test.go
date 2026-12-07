@@ -37,10 +37,14 @@ func (s *routeLockService) RemoteFence(_ context.Context, profile, lane, domain 
 
 type cancelLockService struct {
 	*routeLockService
-	canceled string
+	canceled  string
+	cancelErr error
 }
 
-func (s *cancelLockService) CancelLock(domain string) error { s.canceled = domain; return nil }
+func (s *cancelLockService) CancelQueuedLock(domain string) error {
+	s.canceled = domain
+	return s.cancelErr
+}
 
 func lockRequest(d *Daemon, method, path, body, addr, origin string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://127.0.0.1"+path, strings.NewReader(body))
@@ -270,9 +274,21 @@ func TestLockRoutesShapeAndQueuedCancel(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String(), svc.canceled)
 	}
 	w = lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(remote, "build"), "127.0.0.1:12", "http://127.0.0.1")
-	if w.Code != 204 || svc.canceled != remote {
-		t.Fatal(w.Code, svc.canceled)
+	assertLockCode(t, w, 409, "not_queued")
+	if svc.canceled != id {
+		t.Fatal("remote Dequeue reached the stop service", svc.canceled)
 	}
+	state, _ := p.State()
+	for _, queued := range d.locksView(state, nil).Queued {
+		if queued.Profile != "" && queued.Cancelable {
+			t.Fatal("remote Dequeue is enabled", queued)
+		}
+	}
+	// The route snapshot still says queued; the atomic admission boundary
+	// reports that acquisition won before cancellation reached it.
+	svc.cancelErr = wslock.ErrNotQueued
+	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(id, ""), "127.0.0.1:12", "http://127.0.0.1"), 409, "not_queued")
+
 	d.SetLockService(svc.routeLockService)
 	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(id, ""), "127.0.0.1:12", "http://127.0.0.1"), 503, "unavailable")
 	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(uuid.NewString(), ""), "127.0.0.1:12", "http://127.0.0.1"), 404, "not_found")

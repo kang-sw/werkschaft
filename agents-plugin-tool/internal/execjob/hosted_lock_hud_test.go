@@ -2,8 +2,13 @@ package execjob
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type cachedHUDProjector struct {
@@ -78,15 +83,38 @@ func TestCancelLockUsesUserStopAndNotifiesOwner(t *testing.T) {
 	fx := newHostedFixture(t, time.Hour)
 	defer fx.h.Close()
 	v := fx.asyncJob(HostedLaunch{})
+	domain := uuid.NewString()
+	root := t.TempDir()
+	fx.h.opts.LockRoot = root
+	queue := filepath.Join(root, "heavy", ".tmp")
+	if err := os.MkdirAll(queue, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(queue, domain+".queue-ready"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	fx.h.mu.Lock()
-	fx.h.jobs[v.ID].row.LockDomain = "queued-domain"
+	fx.h.jobs[v.ID].row.LockDomain = domain
 	fx.h.jobs[v.ID].row.LockLane = "heavy"
 	fx.h.mu.Unlock()
 	if err := fx.h.CancelLock("missing"); !errors.Is(err, ErrExecNotFound) {
 		t.Fatal(err)
 	}
-	if err := fx.h.CancelLock("queued-domain"); err != nil {
+	stopFailure := errors.New("fixture holder stop failed")
+	fx.holders.mu.Lock()
+	fx.holders.stopErr = stopFailure
+	fx.holders.mu.Unlock()
+	if err := fx.h.CancelQueuedLock(domain); !errors.Is(err, stopFailure) {
 		t.Fatal(err)
+	}
+	if fx.h.Jobs("lead")[0].Terminal() || len(stopNotices(fx)) != 0 {
+		t.Fatal("failed stop claimed a terminal cancellation")
+	}
+	fx.holders.mu.Lock()
+	fx.holders.stopErr = nil
+	fx.holders.mu.Unlock()
+	if err := fx.h.CancelQueuedLock(domain); err != nil {
+		t.Fatal("retry of consumed cancellation token", err)
 	}
 	sum := fx.h.Jobs("lead")[0]
 	if !sum.StoppedByUser || sum.State != HostedStopped || sum.LockState != "stopped" || sum.StopNotice != StopNoticeSent {
@@ -95,7 +123,7 @@ func TestCancelLockUsesUserStopAndNotifiesOwner(t *testing.T) {
 	if notes := stopNotices(fx); len(notes) != 1 || notes[0].event != "exec:"+v.ID+":stopped-by-user" {
 		t.Fatal(notes)
 	}
-	if err := fx.h.CancelLock("queued-domain"); !errors.Is(err, ErrExecNotFound) {
+	if err := fx.h.CancelQueuedLock(domain); !errors.Is(err, ErrExecNotFound) {
 		t.Fatal(err)
 	}
 }
