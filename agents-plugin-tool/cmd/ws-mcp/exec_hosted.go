@@ -77,6 +77,10 @@ func openHostedExec(dir string, holders *wsholder.Manager, runner *wsagent.Runne
 	return openHostedExecWithHolders(dir, execjob.HolderManager{Manager: holders}, runner, link, logw, onRunning)
 }
 
+// newHostedLockProjection opens the machine lock root's projection; tests
+// replace it to prove a lock-root failure leaves hosted exec available.
+var newHostedLockProjection = func() (*wslockview.Projector, error) { return wslockview.New("") }
+
 func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner *wsagent.Runner, link *hostedExecLink, logw io.Writer, onRunning func()) *execjob.Hosted {
 	store, err := execjob.OpenHostedStore(filepath.Join(dir, hostedExecStoreName))
 	if err != nil {
@@ -85,20 +89,24 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		return nil
 	}
 	// The native controller is the holder's child; projection has no lease.
-	binary, binaryErr := os.Executable()
-	projector, projectionErr := wslockview.New("")
-	if binaryErr != nil || projectionErr != nil {
-		_ = store.Close()
-		if projector != nil {
-			_ = projector.Close()
-		}
-		link.unavailable.Store(true)
-		fmt.Fprintf(logw, "dashboard: hosted exec lock initialization failed: binary=%v projection=%v\n", binaryErr, projectionErr)
-		return nil
+	// A lock setup failure costs only exec.locked (no binary) or its display
+	// (no projection); plain hosted exec must stay available.
+	binary, err := os.Executable()
+	if err != nil {
+		binary = ""
+		fmt.Fprintf(logw, "dashboard: exec.locked unavailable: %v\n", err)
+	}
+	var locks execjob.LockProjector
+	projector, err := newHostedLockProjection()
+	if err != nil {
+		projector = nil
+		fmt.Fprintf(logw, "dashboard: exec lock projection unavailable: %v\n", err)
+	} else {
+		locks = projector // never a typed-nil interface
 	}
 	hosted, err := execjob.NewHosted(execjob.HostedOptions{
 		LockBinary: binary,
-		Locks:      projector,
+		Locks:      locks,
 		Holders:    holders,
 		Store:      store,
 		Sessions:   execSessions{r: runner},
@@ -107,13 +115,17 @@ func openHostedExecWithHolders(dir string, holders execjob.HostedHolders, runner
 		OnRunning:  onRunning,
 	})
 	if err != nil {
-		_ = projector.Close()
+		if projector != nil {
+			_ = projector.Close()
+		}
 		_ = store.Close()
 		link.unavailable.Store(true)
 		fmt.Fprintf(logw, "dashboard: hosted exec unavailable: %v\n", err)
 		return nil
 	}
-	link.locks.Store(projector)
+	if projector != nil {
+		link.locks.Store(projector)
+	}
 	link.hosted.Store(hosted)
 	hosted.Start()
 	return hosted
