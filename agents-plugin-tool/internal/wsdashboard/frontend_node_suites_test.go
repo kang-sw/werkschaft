@@ -87,6 +87,7 @@ func TestFrontendCompanionAuthorityContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-companion-default-pack-authority.test.js")
 	runNodeTestSuite(t, "frontend-companion-host-authority.test.js")
 	runNodeTestSuite(t, "frontend-companion-default-conductor.test.js")
+	runNodeTestSuite(t, "frontend-companion-rig-studio-breakout.test.js")
 }
 
 func TestFrontendLinkFolderPreviewContracts(t *testing.T) {
