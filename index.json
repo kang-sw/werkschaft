@@ -553,17 +553,7 @@
       }
     },
     "261207-feat-wb-mermaid-static-lint-hardening": {
-      "registered_at": "2026-12-07T03:16:14Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T05:30:09Z",
-        "impl": {
-          "branch": "impl/develop/rind-fame-skirt"
-        }
-      }
+      "registered_at": "2026-12-07T03:16:14Z"
     },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
       "registered_at": "2026-12-07T03:11:01Z"
