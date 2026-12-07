@@ -11,6 +11,8 @@ import {
   createQueryTracker,
   createDraftStore,
   canResetMiniChat,
+  createBridgeEventHold,
+  type BridgeCallbackHost,
   type PrefixKey,
   type RankedQuickMatch,
 } from "./lib/command-modal-state.ts";
@@ -74,6 +76,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   const boardCache = createBoardIndexCache();
   const queryTracker = createQueryTracker();
   const draftStore = createDraftStore(safeLocalStorage(win));
+  const bridgeHold = createBridgeEventHold();
 
   let els: ModalElements | null = null;
   let composer: CompactComposerInstance | null = null;
@@ -99,6 +102,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let miniStateGen = 0;
   let miniResetEpoch = 0;
   let miniResetSeq = 0;
+  let miniBridgeSeq = 0;
   let resetSettlement: { promise: Promise<void>; resolve: () => void } | null = null;
   let cachedUcmds: UcmdItem[] = [];
   let ucmdLeadRid = "";
@@ -265,7 +269,42 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     });
   }
 
+  const bridgeHost: BridgeCallbackHost = {
+    isResetPending: () => resetPending,
+    isCurrent: (lead, epoch, seq) => seq === miniBridgeSeq && lead === activeLeadRid && epoch === miniResetEpoch,
+    isReplayTarget: (lead, epoch) => lead === activeLeadRid && epoch === miniResetEpoch && !resetPending,
+    bumpStateGen: () => {
+      miniStateGen++;
+    },
+    applyState: (msg) => {
+      if (miniState && typeof msg.running === "boolean") {
+        miniState = { ...miniState, active: msg.running };
+        syncComposerFromState();
+      }
+    },
+    applyTurnSettled: () => {
+      if (miniState?.active) {
+        miniState = { ...miniState, active: false };
+        syncComposerFromState();
+      }
+      if (activeLeadRid) void refreshMiniStateForLead(activeLeadRid);
+    },
+    applyDigestSent: (msg) => {
+      // Confirmed only when bridge explicitly reports ok === true.
+      if (msg && msg.ok === true && els) {
+        showDigestConfirmed({ to: msg.to, sent_at: msg.at });
+        announce(tr("js.cq.digest.sent"));
+      }
+    },
+    onShortcut: (msg) => {
+      if (msg.mode === "open") open();
+      else toggle();
+    },
+    onEscape: () => handleEscape(),
+  };
+
   function destroyMiniBridge(): void {
+    miniBridgeSeq++;
     if (miniBridge) {
       miniBridge.destroy();
       miniBridge = null;
@@ -278,36 +317,14 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       return;
     }
     if (!miniBridge) {
+      const cbs = bridgeHold.bind(activeLeadRid, miniResetEpoch, ++miniBridgeSeq, bridgeHost);
       miniBridge = bridgeApi.createMiniFrameBridge({
         host: els.frameHost,
         miniRid,
         win,
         isActive: () => openState,
         closePicker: () => closePicker(),
-        onState: (msg) => {
-          if (resetPending) return;
-          if (miniState && typeof msg.running === "boolean") {
-            miniState = { ...miniState, active: msg.running };
-            syncComposerFromState();
-          }
-        },
-        onTurnSettled: () => {
-          if (resetPending) return;
-          if (activeLeadRid) void refreshMiniStateForLead(activeLeadRid);
-        },
-        onDigestSent: (msg) => {
-          if (resetPending) return;
-          // Confirmed only when bridge explicitly reports ok === true.
-          if (msg && msg.ok === true && els) {
-            showDigestConfirmed({ to: msg.to, sent_at: msg.at });
-            announce(tr("js.cq.digest.sent"));
-          }
-        },
-        onShortcut: (msg) => {
-          if (msg.mode === "open") open();
-          else toggle();
-        },
-        onEscape: () => handleEscape(),
+        ...cbs,
       });
     } else if (miniBridge.getMiniRid() !== miniRid) {
       miniBridge.setMiniRid(miniRid);
@@ -528,6 +545,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   async function resetMiniChat(): Promise<void> {
     if (!els || !isResettable()) return;
     const lead = activeLeadRid;
+    const epoch = miniResetEpoch;
     const seq = ++miniResetSeq;
     resetPending = true;
     const settlement = beginPendingReset();
@@ -541,11 +559,12 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
 
     try {
-      if (lead !== activeLeadRid || seq !== miniResetSeq) return;
+      if (lead !== activeLeadRid || seq !== miniResetSeq || epoch !== miniResetEpoch) return;
       resetPending = false;
 
       if (!res.ok) {
         chatError = res.unavailable?.message || res.error || tr("js.cq.error");
+        bridgeHold.replay(lead, epoch, bridgeHost);
         syncComposerFromState();
         syncChatStageVisibility();
         announce(chatError);
@@ -555,6 +574,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
       miniResetEpoch++;
       miniStateGen++;
+      bridgeHold.discardByEpoch(lead, miniResetEpoch);
       pendingChatOps = 0;
       digestSending = false;
       destroyMiniBridge();
@@ -1100,6 +1120,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       miniResetSeq++;
       resetPending = false;
       pendingChatOps = 0;
+      bridgeHold.clear();
       settlePendingReset();
       chatError = "";
       digestDraft = "";
@@ -1157,6 +1178,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     if (!openState || !els) return;
     miniStateGen++;
     openState = false;
+    bridgeHold.clear();
     closePicker();
     closeDigestPreview();
     queryTracker.cancel();
