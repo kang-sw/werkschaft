@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 24a9c7e0c0f0ae8c
 sage-review-completeness-reviewed: 24a9c7e0c0f0ae8c
+completed: 2026-12-07
 ---
 
 # Session rail: OS folder drag-and-drop registers workspaces and admits linked worktrees
@@ -483,6 +484,19 @@ test, per `ai-docs/manuals/testing.md`):
 - `go test` of the package's existing workspace/admission tests still pass;
   `wsi18n` tests (table parity across 11 locales) pass.
 
+### Result (fbec085e9) - 2026-12-07
+
+Landed `POST /rail/workspaces/drop` (`workspace_drop.go`, registered in `workspace_routes.go`), read-only cached pool lookup (`railLister.cachedRepoPools` in `railworktrees.go`), six server i18n keys across all 11 locale tables (`internal/wsi18n/tables/*.json`), and unit/integration coverage in `workspace_drop_test.go`.
+
+- **Key implementation notes:**
+  - Enforces 1..100 paths over `workspaceAdmissionBodyLimit` (256 KiB), deduplicates by `admissionPathKey(filepath.Clean(raw))` while keeping empty/blank paths distinct from `"."`, rejects `.git` path components (`gitdir`, respecting `foldWorkspacePaths`) prior to `locateWorkspace` and any git spawn, runs bounded `badgeGitCommand` `check-ignore` strictly for proper subdirectories (failing open on git errors/timeouts per Decision 2746), resolves pools from `cachedRepoPools` with memoized `d.repoPools` fallback only on cache miss for a listed session registration (Decision 2745), reads worktree branch directly from admin `HEAD` (Decision 2750), clears workspace rejections atomically inside one `addBatch` commit (returning 500 `uncertain: true` + broker wake on `errWorkspaceRestore` per Decision 2757), and deduplicates worktree admissions by root/worktree identity.
+  - Zero new on-disk fields, files, or schema versions (T0 transparent); `POST /rail/workspaces/add`, `/rail/workspaces/preview`, and `locateWorkspace` remain unchanged.
+- **Verification (on `w5090`):**
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsi18n` — PASS (`7.383s` in final gate; 11-locale parity + key usage).
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsdashboard -run "TestWorkspaceDrop|TestWorkspace|TestRailWorktreeAdmission"` — PASS (`6.481s` standalone, `63.214s` in consolidated final gate).
+  - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wstestutil -run "^TestTestwaitRatchet$"` — PASS (`1.703s`).
+  - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...` — PASS.
+
 ### Phase 2: Desktop capability, rail drop zone, and reveal
 
 Depends on Phase 1 (the route and its answer shape).
@@ -584,3 +598,31 @@ Verification:
   frame), and the rail and toast match the browser-test outcomes.
   Record what was dragged and the outcome in the Result.
 - `wsi18n` 11-locale parity tests pass.
+
+### Result (85c9d3c27) - 2026-12-07
+
+Landed Desktop capability & preload bridge + classic rail/shell hooks (`cdfa8656c`), the TypeScript drop-zone/forwarder module + hashed Go asset + borderless Material tonal overlay CSS + 11-locale client `js.rail.drop.*` keys (`790a61756`), and the Chromium Playwright acceptance suite (`85c9d3c27`).
+
+- **What landed:**
+  - Desktop (`desktop/electron/main-policy.cjs`, `preload.cjs`, `desktop/test/main.test.cjs`, `preload.test.cjs`) and `assets/dashboard-desktop-caps.js`: additive `folder-drop.v1` in `BASE_FEATURES`, feature-gated frozen `werkschaftFolderDrop.pathFor(file)` backed by `webUtils.getPathForFile`, and `LEGACY["folder-drop.v1"]` probe.
+  - Classic JS plumbing (`assets/files-dnd.js`, `shell.js`, `dashboard-shell-bridge.js`, `dashboard-shell-host.js`, `dashboard-rail.js`): `WsFilesDnd.onNativeChange(fn)` transition callback, `rail-drop-drag` shell message allowlist + visible-frame routing + swap reset, shared `railToast`, and thin `WsRailDropHost` facade (`openDrawer`, `isWide`, `isIdeCollapsed`, `expandIdeRail`, `showToast`, `onAfterSwap`, `revealRow`).
+  - Frontend module & styling (`frontend/src/rail-folder-drop.ts`, `rail-folder-drop.test.ts`, `rail_folder_drop_asset.go`, `pages.go`, `page_routes.go`, `assets/dashboard.tmpl`, `assets/dashboard-rail.css`, `generated_assets_test.go`, and 11 `internal/wsi18n/tables/*.json` files): drop-zone mode gated on `folder-drop.v1` + bridge + `data-sysopen` + `#rail`, framed session forwarder mode (250 ms refresh, 1 s active TTL, 30 s native TTL, mutual native suppression), immediate `#railbtn` drawer open (`<1600px`) and persisted collapsed IDE rail expand (`>=1600px`, non-collapsing), 100-path cap + skipped toast line, server-rendered summary/item toast, multi-swap pending worktree/workspace reveal with exact then case-/separator-insensitive matching (15 s timeout), and borderless Material tonal `#rail-drop-overlay` outside `#r-rail` using canonical theme tokens only.
+  - Browser acceptance (`rail_folder_drop_browser_test.go`, `testdata/rail-folder-drop.browser.cjs`): covers all 6 Chromium synthetic `DragEvent` scenarios plus dark and light overlay screenshot captures.
+- **Automated verification & review:**
+  - `cd agents-plugin-tool/desktop && node --test test/preload.test.cjs test/main.test.cjs` — PASS (`54/54`, `0` skipped).
+  - Consolidated `w5090` final gate:
+    - `node frontend/build.mjs --install` — PASS (`38` bundles).
+    - `npm run --prefix frontend verify` — PASS (`tsc` both configs + `2386/2386` tests pass, `0` fail, `0` skipped, including all 8 `rail-folder-drop.test.ts` suites).
+    - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsi18n` — PASS (`7.383s`).
+    - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wsdashboard -run "TestWorkspaceDrop|TestWorkspace|TestRailWorktreeAdmission|TestFilesDnd|TestShell|TestDesktopCaps|TestGeneratedAsset|TestRailFolderDrop|TestCSSClassesDoNotCollide"` (with `WS_PLAYWRIGHT_MODULE` + `PLAYWRIGHT_BROWSERS_PATH`) — PASS (`63.214s`; includes `TestRailFolderDropBrowser` across all 6 Chromium scenarios + dark/light PNGs).
+    - `env -u WS_MCP_NAMESPACE go test -count=1 ./internal/wstestutil -run "^TestTestwaitRatchet$"` — PASS (`1.703s`).
+    - `env -u WS_MCP_NAMESPACE GOOS=windows go vet ./...` — PASS.
+  - Visual inspection of rendered Chromium screenshots (`overlay-dark.png` and `overlay-light.png`, inspected and deleted from temp staging): borderless Material tonal wash and centered `"여기에 드롭"` card clip cleanly to `#rail` with crisp contrast in both dark and light themes.
+  - Fresh `code-review-lite` over `efe8cb0e16e420c4bf50aac6cf4c879fdb43d8a4...85c9d3c27ed5a81a357df2ce9539a02fb7ba7101`: **clean** (`Remaining: none`).
+- **Pending owner manual acceptance (Decision 2756 — Windows Explorer in `AppData\Local\Werkschaft-Dev`, never touching `AppData\Local\Werkschaft`):**
+  Physical Windows Explorer OS drag-and-drop verification cannot be automated in headless Chromium and remains pending owner sign-off on the 5-case checklist:
+  1. Drag a repository root folder from Explorer onto `#rail` (overlay lights up, registers root, toast + reveal).
+  2. Drag a linked worktree folder from Explorer onto `#rail` (registers main root, admits worktree, toast + expands/scrolls worktree row).
+  3. Drag a plain non-repo folder from Explorer onto `#rail` (registers folder, toast + reveal).
+  4. Drag a multi-folder selection from Explorer over the central session frame and onto `#rail` (overlay lights up over the iframe too, batch registers + summarizes).
+  5. Drag a single image file from Explorer over both the central session frame and `#rail` (rail overlay stays hidden; composer image drop continues working).
