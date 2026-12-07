@@ -80,6 +80,14 @@ func TestDarwinDescendantWatcherTracksAndJoinsOnClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// TestUnixEscapeFixture reads the grandchild's lifetime pipe from fd 3.
+	childInput, childHold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer childInput.Close()
+	defer childHold.Close()
+	cmd.ExtraFiles = []*os.File{childInput}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

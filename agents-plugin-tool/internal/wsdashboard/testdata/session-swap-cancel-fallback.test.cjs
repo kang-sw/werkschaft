@@ -400,7 +400,7 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
   const ent = { el: { contentWindow: p.c }, f: { rid: 'A', path: '/s/A', hash: '' }, loaded: true };
   let timer = 0;
   const shell = {
-    ent, shFrames: [ent], WsShell: { src: f => f.path },
+    ent, shOn: ent, shFrames: [ent], WsShell: { src: f => f.path },
     shHistoryIndex: () => 0, shRid: () => {},
     shSend: (_ent, type, message) => { assert.equal(type, 'swap'); p.c.swapSession(message); },
     setTimeout(cb, ms) { timers.set(++timer, { cb, ms }); return timer; },
