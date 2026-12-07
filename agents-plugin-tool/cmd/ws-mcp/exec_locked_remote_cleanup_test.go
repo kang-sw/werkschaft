@@ -2,19 +2,23 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
+	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -32,6 +36,13 @@ func TestHostedRemoteCleanupSurvivesRestartAndFullQuit(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var trackedPIDs []int
+			t.Cleanup(func() {
+				// StopAllFenced refuses to drain generations when unresolved remote
+				// cleanup remains; shut down and join our own holder generation
+				// explicitly after hub/daemon close so it never leaks past TempDir.
+				cleanupHolderGeneration(t, state, identity, trackedPIDs)
+			})
 			hub := newDashboardHoldersWithCore(state, io.Discard, link, core.EnsureOptions{CacheDir: state, Executable: identity})
 			t.Cleanup(hub.Close)
 			dir, err := wsdashboard.Dir("")
@@ -149,11 +160,86 @@ func TestHostedRemoteCleanupSurvivesRestartAndFullQuit(t *testing.T) {
 			}
 			open()
 			checkProof()
+			trackedPIDs = append(trackedPIDs, readHolderGenerationPID(state, identity)...)
 			wantStatus := http.StatusAccepted
 			if mode == "unacknowledged" {
 				wantStatus = http.StatusConflict
 			}
 			fullQuit(wantStatus)
+		})
+	}
+}
+
+func readHolderGenerationPID(state string, identity core.ExecutableIdentity) []int {
+	raw, err := os.ReadFile(filepath.Join(state, "holders-go", identity.Generation()+".json"))
+	if err != nil {
+		return nil
+	}
+	var rec core.Record
+	if json.Unmarshal(raw, &rec) != nil || rec.PID <= 0 {
+		return nil
+	}
+	return []int{rec.PID}
+}
+
+func cleanupHolderGeneration(t *testing.T, state string, identity core.ExecutableIdentity, knownPIDs []int) {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	defer cancel()
+	pidSet := make(map[int]bool, len(knownPIDs))
+	for _, pid := range knownPIDs {
+		if pid > 0 {
+			pidSet[pid] = true
+		}
+	}
+	entries, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: state})
+	if err != nil {
+		t.Errorf("discover holder generations: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Record.Generation() != identity.Generation() {
+			continue
+		}
+		if entry.Record.PID > 0 {
+			pidSet[entry.Record.PID] = true
+		}
+		if entry.Authenticated {
+			c, attachErr := core.Attach(ctx, entry.Record)
+			if attachErr != nil {
+				t.Errorf("attach holder %s: %v", entry.Record.ID, attachErr)
+				continue
+			}
+			res, shutErr := c.Shutdown(ctx, core.ShutdownOptions{})
+			c.Close()
+			if shutErr != nil || !res.ShuttingDown {
+				t.Errorf("shutdown holder %s: result=%+v err=%v", entry.Record.ID, res, shutErr)
+			}
+		} else if !entry.Dead {
+			t.Errorf("unauthenticated live holder %+v: %v", entry.Record, entry.Err)
+		}
+	}
+	ownerLock := filepath.Join(state, "holders-go", identity.Generation()+".owner.lock")
+	if _, statErr := os.Stat(ownerLock); statErr == nil {
+		lock := flock.New(ownerLock)
+		wstestutil.WaitFor(t, 30*time.Second, "holder owner lock release", func() (bool, string) {
+			ok, lockErr := lock.TryLock()
+			if lockErr != nil {
+				return false, lockErr.Error()
+			}
+			return ok, ownerLock
+		})
+		if closeErr := lock.Close(); closeErr != nil {
+			t.Errorf("close holder owner lock: %v", closeErr)
+		}
+	}
+	pids := make([]int, 0, len(pidSet))
+	for pid := range pidSet {
+		pids = append(pids, pid)
+	}
+	sort.Ints(pids)
+	for _, pid := range pids {
+		wstestutil.WaitFor(t, 30*time.Second, "holder process exited", func() (bool, string) {
+			return !wsstate.ProcessAlive(pid), fmt.Sprintf("pid=%d", pid)
 		})
 	}
 }

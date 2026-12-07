@@ -224,9 +224,6 @@ func TestLockRemoteControllerEnvOverlay(t *testing.T) {
 		opts.Remote.Shell = true
 		opts.Remote.EnvJSON = `{"WS_REMOTE_OVERLAY_CHECK":"release-check"}`
 		opts.Payload = []string{`printf "%s" "$WS_REMOTE_OVERLAY_CHECK"`}
-		if os.Getenv("OS") == "Windows_NT" {
-			opts.Payload = []string{`echo %WS_REMOTE_OVERLAY_CHECK%`}
-		}
 		opts.Stdin = nil
 		a := f.start(t, opts, lockRemoteControllerDeps{})
 		a.wait(t, 0)

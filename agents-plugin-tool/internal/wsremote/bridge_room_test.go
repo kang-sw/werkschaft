@@ -3,6 +3,7 @@ package wsremote
 import (
 	"context"
 	"crypto/ecdh"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,8 +51,7 @@ func newRoomBridgeOwners(t *testing.T, noMesh bool) (*bridgeTestFixture, []roomR
 		owners = append(owners, roomRuntimeOwner{d, key})
 	}
 	f := newBridgeTestFixture(t, false)
-	f.store = af.store
-	f.opts.Store = af.store
+	f.replaceStore(t, af.store)
 	f.opts.HTTPClient = af.server.Client()
 	f.opts.CFDeploy.Sleep = func(ctx context.Context, _ time.Duration) error { <-ctx.Done(); return ctx.Err() }
 	if noMesh {
@@ -451,6 +451,20 @@ func TestBridgeRoomRetryAcceptedFailureAndStartupPrune(t *testing.T) {
 	}
 	if len(roomRuntimeSyncRows(t, f, owners[1].d.DeviceID)) != 1 {
 		t.Fatal("startup prune fixture did not queue row")
+	}
+	// A local deletion alone is repaired by startup account reconciliation.
+	// Persist revocation so both startup actors agree the device is unpaired.
+	revoked := false
+	for _, subject := range f.bridge.Account().roster.Subjects() {
+		if subject.Kind == "device" && subject.X25519Pub == base64.RawURLEncoding.EncodeToString(owners[1].d.PublicKey) {
+			if err := f.bridge.Account().Revoke(context.Background(), subject.Ed25519Pub, "retire", 0); err != nil {
+				t.Fatal(err)
+			}
+			revoked = true
+		}
+	}
+	if !revoked {
+		t.Fatal("startup prune fixture owner was not revoked")
 	}
 	if err := f.store.DeleteDevice(owners[1].d.DeviceID); err != nil {
 		t.Fatal(err)

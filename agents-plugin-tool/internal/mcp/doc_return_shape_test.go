@@ -47,6 +47,16 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 		if detail.ReturnType != baseline.Returns[detail.Name] {
 			t.Errorf("%s ReturnType changed", detail.Name)
 		}
+		if detail.Name == "mailbox.send" {
+			// Attachments later added T0 guidance after the pinned description;
+			// check that exact addition while retaining the original byte checks.
+			const attachmentDoc = ` Remote sends attach local files with <ws:attach path="..." name="..."/>; held transfers return optional transfer_id and transfer_status fields.`
+			var added bool
+			detail.Description, added = strings.CutSuffix(detail.Description, attachmentDoc)
+			if !added {
+				t.Fatal("mailbox.send attachment guidance changed")
+			}
+		}
 		payload := docDetailPayload(detail)
 		if detail.ReturnShape == "" {
 			if _, present := payload["returns"]; present {

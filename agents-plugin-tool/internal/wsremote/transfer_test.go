@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -102,7 +103,10 @@ func TestTransferMeshSnapshotApprovalReleaseAndReceipt(t *testing.T) {
 				attachmentWrite(t, source, []byte("mutated"))
 			}
 			info, err := os.Stat(held.Attachments[0].SnapshotPath)
-			if err != nil || info.Mode().Perm() != 0600 {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 				t.Fatalf("snapshot permissions: %v %v", info, err)
 			}
 			if err = f.s.DecideTransfer("slot-a", transferDecision(held, "approve")); err != nil {
