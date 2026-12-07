@@ -23,6 +23,8 @@
     if (!M.SLUG.test(name)) return tr("js.settings.tier_routing.name.hint");
     if (M.RESERVED_TIERS && M.RESERVED_TIERS.indexOf(name) >= 0) return tr("js.settings.tier_routing.name_reserved", name);
     if (M.findNode(view, name) || M.findBundle(view, name)) return tr("js.settings.tier_routing.name_taken", name);
+    const pr = host.S.scope === "global" && host.S.scopes && host.S.scopes.global ? host.S.scopes.global.pendingRename : null;
+    if (pr && pr.from === name) return tr("js.settings.tier_routing.modal.pending_rename_from_taken", name);
     return "";
   }
 

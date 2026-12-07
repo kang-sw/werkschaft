@@ -1350,3 +1350,44 @@ for (const configured of [['small', 'large'], ['small', 'medium']]) {
     assert.deepEqual(Object.keys(f.state.scopes.global.cur.bundles.a.slots), ['large']);
   });
 }
+
+test('Add Group reserves staged bundle rename source until Save clears pendingRename', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single()}, nodes: {review: {'*': 'a'}}}});
+  openBundle(f, 'a');
+  rename(f, 'b');
+  await applyBundle(f);
+  assert.deepEqual(plain(f.state.scopes.global.pendingRename), {from: 'a', to: 'b'});
+
+  // Open Add Group and try to reuse staged rename source "a".
+  f.card.querySelector('.tr-add-group').click();
+  const form = f.card.querySelector('[data-tier-inspector="newgroup"] .grp-form');
+  assert.ok(form, 'newgroup form rendered');
+  const inp = form.querySelector('input');
+  inp.value = 'a';
+  form.dispatchEvent({type: 'submit', bubbles: true});
+  await tick();
+  assert.match(form.querySelector('.grp-err').textContent, /reserved by a pending rename/i);
+  assert.equal(f.state.scopes.global.cur.nodes.a, undefined, 'colliding group rejected before save');
+
+  // A non-colliding group name succeeds and produces a collision-free inverted save payload.
+  inp.value = 'post-rename-group';
+  form.dispatchEvent({type: 'submit', bubbles: true});
+  await tick();
+  assert.ok(f.state.scopes.global.cur.nodes['post-rename-group'], 'distinct group added');
+
+  const req = await saveRouting(f);
+  assert.deepEqual(plain(req.bundle_rename), {from: 'a', to: 'b'});
+  assert.ok(req.value.bundles.a, 'save payload restores source bundle key a');
+  assert.equal(req.value.bundles.b, undefined);
+  assert.equal(req.value.nodes.a, undefined, 'save payload has no node/bundle collision on a');
+  assert.ok(req.value.nodes['post-rename-group']);
+  assert.equal(f.state.scopes.global.pendingRename, null, 'pendingRename cleared after Save');
+
+  // Once Save completes, "a" is free for a new group.
+  f.card.querySelector('.tr-add-group').click();
+  const afterForm = f.card.querySelector('[data-tier-inspector="newgroup"] .grp-form');
+  afterForm.querySelector('input').value = 'a';
+  afterForm.dispatchEvent({type: 'submit', bubbles: true});
+  await tick();
+  assert.ok(f.state.scopes.global.cur.nodes.a, 'source name usable after Save completes rename');
+});
