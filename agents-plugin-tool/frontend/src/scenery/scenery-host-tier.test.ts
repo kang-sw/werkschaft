@@ -32,7 +32,7 @@ function fixture(w = 1920, h = 1080, reduced = false, textureLimit = 8192, viewp
   const rafs = new Map<number, FrameRequestCallback>();
   const samples: [number, number][] = [];
   const registry = createGroundRegistry({ meadow: () => ({
-    id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], fovYDeg: 50 }),
+    id: 'meadow', getCameraDefaults: () => ({ eye: [0, 2, 0], yaw: 0, pitch: 0, fovYDeg: 50 }),
     setQuality() {}, getGrassCount: () => 0, dispose() {},
     update(elapsed, dt) { samples.push([elapsed, dt]); },
     render(_camera, value) { sky = value as typeof sky; return { drawCalls: 0, grassInstances: 0 }; },
