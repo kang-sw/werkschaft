@@ -485,9 +485,6 @@
     "261206-epic-werkschaft-extensibility-and-unified-marketplace": {
       "registered_at": "2026-12-06T03:36:58Z"
     },
-    "261206-feat-command-search-and-mini-assistant-chat": {
-      "registered_at": "2026-12-06T10:38:34Z"
-    },
     "261206-feat-companion-body-asset-director-and-pop-command": {
       "registered_at": "2026-12-06T13:57:05Z"
     },
@@ -505,6 +502,9 @@
     },
     "261207-bug-companion-v3-springbone-lag-spike-substep-and-reset": {
       "registered_at": "2026-12-07T11:34:33Z"
+    },
+    "261207-feat-remote-daemon-group-room-fanout-and-owner-sync": {
+      "registered_at": "2026-12-07T12:33:34Z"
     },
     "261207-feat-runtime-live-dev-source-swap-and-ems-recovery": {
       "registered_at": "2026-12-07T05:58:38Z",
