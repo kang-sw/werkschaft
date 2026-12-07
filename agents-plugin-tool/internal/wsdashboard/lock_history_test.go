@@ -100,7 +100,7 @@ func TestLockTimelineHostsSlotsClearAndReadBudget(t *testing.T) {
 		return v
 	}
 	v := get()
-	if len(v.Hosts) != 3 || v.Summary.Active != 1 || v.Summary.RemoteActive != 0 || v.Summary.Queued != 1 || len(v.History) != 2 || !v.Queued[0].Cancelable {
+	if len(v.Hosts) != 3 || v.Summary.Active != 1 || v.Summary.RemoteActive != 0 || v.Summary.Queued != 1 || len(v.History) != 2 || v.Queued[0].Cancelable {
 		t.Fatal(v)
 	}
 	if v.Hosts[0].ID != "local" || v.Hosts[1].ID != "builder" || v.Hosts[1].Status != "connected" || v.Hosts[2].Status != "idle" {

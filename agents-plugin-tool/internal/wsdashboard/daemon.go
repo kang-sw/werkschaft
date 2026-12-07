@@ -590,6 +590,8 @@ type Daemon struct {
 	execHUD        atomic.Pointer[ExecJobsService]
 	execRev        atomic.Int64
 	lockService    atomic.Pointer[LockService]
+	lockServiceMu  sync.Mutex
+	lockServiceCh  chan struct{}
 	lockHistory    atomic.Pointer[wslockhistory.Store]
 	lockHistoryMu  sync.Mutex
 	lockProfiles   atomic.Pointer[[]string]
