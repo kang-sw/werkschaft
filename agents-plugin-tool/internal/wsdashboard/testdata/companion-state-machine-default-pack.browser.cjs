@@ -80,7 +80,11 @@ async function idleLead(page) {
     activity: 'idle', openAskCount: 0, runningSubagents: 0, events: [], landmarks: {},
     rightColActive: false, drawerOpen: false, sessionInactive: false,
   }, location.origin));
-  await page.waitForFunction(() => window.defaultPackProbe.stage.posture.activity === 'idle', null, { timeout: 10_000 });
+  await page.waitForFunction(() => {
+    const S = window.defaultPackProbe.stage;
+    return S.state.activity === 'idle' && S.posture.activity === 'idle' && !S.sessionInactive
+      && !document.querySelector('.rs[data-rid]:not([data-rid="alpha01"])[data-active="1"]');
+  }, null, { timeout: 10_000 });
   await signal(page, 'lead:state_change', { phase: 'idle', inactive: false });
 }
 
@@ -170,10 +174,15 @@ async function checkIdle(page) {
   }
   const witness = await page.evaluate(() => {
     const S = window.defaultPackProbe.stage;
-    return { now: S.now, idleMs: S.now - S.lastBusy, dozing: S.dozing, phase: S.posture.activity };
+    return { now: S.now, idleMs: S.now - S.lastBusy, dozing: S.dozing, phase: S.posture.activity,
+      stateActivity: S.state.activity, sessionInactive: S.sessionInactive,
+      backgroundWorking: document.querySelectorAll('.rs[data-rid]:not([data-rid="alpha01"])[data-active="1"]').length };
   });
   assert.ok(witness.now - before.now >= 65_000 && witness.idleMs >= 60_000, JSON.stringify({ before, witness }));
   assert.equal(witness.phase, 'idle');
+  assert.equal(witness.stateActivity, 'idle');
+  assert.equal(witness.sessionInactive, false);
+  assert.equal(witness.backgroundWorking, 0);
   assert.equal(witness.dozing, false);
   assert.ok(hoverSeen, 'real mouse moves reached companion hover');
   for (const row of rows) {
@@ -278,35 +287,45 @@ async function compareDizzy(page, context) {
     const inputs = { anchor: () => undefined, signal: () => 0 };
     const host = { ...inputs, base: () => ({ bones: new Map() }), pose() {} };
     const mixer = E.createMixer(host);
-    const angles = sources => {
+    const samplePose = sources => {
       const pose = mixer.frame(sources, { total: 0, dt: 0, scrub: true });
-      return Object.fromEntries([...pose.bones].map(([name, quat]) => {
+      const quats = Object.fromEntries([...pose.bones].map(([name, quat]) => [name, [...quat]]));
+      const angles = Object.fromEntries(Object.entries(quats).map(([name, quat]) => {
         const e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...quat), 'XYZ');
         return [name, [e.x, e.y, e.z].map(x => x * 180 / Math.PI)];
       }));
+      return { angles, quats };
     };
     const playback = key => E.createPlayback(programs.get(key));
     const delta = (a, b) => Object.keys(a).sort().flatMap(name => {
       if (!b[name]) throw new Error('missing bone ' + name);
       return a[name].map((v, i) => ((v - b[name][i] + 540) % 360) - 180);
     });
-    const seam = angles(playback('dizzy_shake').eval(0, inputs, { scrub: true, weight: 1 }).sources);
+    // Quaternion angular speed avoids Euler gimbal jumps in the finger channels.
+    const velocities = (a, b) => Object.keys(a.quats).sort().map(name => {
+      const dot = a.quats[name].reduce((s, x, i) => s + x * b.quats[name][i], 0);
+      return 2 * Math.acos(Math.min(1, Math.abs(dot))) * 180 / Math.PI / 0.005;
+    });
+    const seam = samplePose(playback('dizzy_shake').eval(0, inputs, { scrub: true, weight: 1 }).sources);
     const results = {};
     for (const holdMs of [2600, 3200]) {
-      const p = angles(playback('dizzy').eval(holdMs / 1000, inputs, { scrub: true, weight: 1 }).sources);
-      const ds = delta(p, seam);
+      const p = samplePose(playback('dizzy').eval(holdMs / 1000, inputs, { scrub: true, weight: 1 }).sources);
+      const ds = delta(p.angles, seam.angles);
       const layer = E.createLayeredClipMixer(key => programs.get(key));
       layer.setState({ base: { clip: 'dizzy', loop: true, fadeInMs: 0, fadeOutMs: 80 } });
-      let sources;
+      let sources, beforeSeam;
       // Exact 5ms simulation steps cover both holds and all 16 fade frames.
-      for (let i = 0; i < holdMs / 5; i++) sources = layer.frame(0.005, inputs);
-      let prior = angles(sources), priorVelocity = null, maxVelocity = 0, maxSpike = 0;
+      for (let i = 0; i < holdMs / 5; i++) {
+        sources = layer.frame(0.005, inputs);
+        if (i === holdMs / 5 - 2) beforeSeam = samplePose(sources);
+      }
+      let prior = samplePose(sources), priorVelocity = velocities(prior, beforeSeam), maxVelocity = 0, maxSpike = 0;
       layer.setState({ base: { clip: 'dizzy_shake', fadeInMs: 80, fadeOutMs: 80 } });
       for (let i = 0; i < 16; i++) {
-        const pose = angles(layer.frame(0.005, inputs));
-        const velocity = delta(pose, prior).map(x => x / 0.005);
-        maxVelocity = Math.max(maxVelocity, ...velocity.map(Math.abs));
-        if (priorVelocity) maxSpike = Math.max(maxSpike, ...velocity.map((x, j) => Math.abs(x - priorVelocity[j])));
+        const pose = samplePose(layer.frame(0.005, inputs));
+        const velocity = velocities(pose, prior);
+        maxVelocity = Math.max(maxVelocity, ...velocity);
+        maxSpike = Math.max(maxSpike, ...velocity.map((x, j) => Math.abs(x - priorVelocity[j])));
         prior = pose; priorVelocity = velocity;
       }
       results[holdMs] = {
@@ -334,7 +353,7 @@ async function compareDizzy(page, context) {
       window.WsCompanion.wakeStage();
     };
     return { units: 'degrees; velocity degrees/second', stepMs: 5, crossfadeMs: 80,
-      measurement: 'XYZ bone channels before IK; wrapped deltas; spike is adjacent-frame velocity change', results };
+      measurement: 'pre-IK XYZ channel seam deltas; quaternion angular velocity; spike is adjacent-frame angular speed change including fade onset', results };
   }, packID);
   for (const result of Object.values(comparison.results)) {
     assert.ok(result.boneChannels > 0);
@@ -344,6 +363,8 @@ async function compareDizzy(page, context) {
   if (!process.env.WS_DIZZY_CAPTURE_DIR) return;
   const dir = process.env.WS_DIZZY_CAPTURE_DIR;
   fs.mkdirSync(dir, { recursive: true });
+  await page.mouse.move(1500, 60);
+  await page.getByText('Hello from directed test', { exact: true }).waitFor({ state: 'hidden', timeout: 8000 });
   const panels = [];
   for (const holdMs of [2600, 3200]) {
     const images = [];

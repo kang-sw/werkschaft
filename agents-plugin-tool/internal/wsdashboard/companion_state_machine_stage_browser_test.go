@@ -94,6 +94,19 @@ func TestCompanionStateMachineDefaultPackAuthorityBrowser(t *testing.T) {
 		c.Pack = "sm-default-pack-vrm1"
 		c.Preset = ""
 	})
+	// startPageFixture also registers a replying livesession. Its working
+	// rail row promotes an idle viewed session to tool, defeating the idle
+	// doze regression setup. Keep only the VRM fixture's idle alpha sessions.
+	for _, rid := range []string{"livesession", "boardsession"} {
+		if err := RemoveRegistration(fx.page.dir, rid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.d.Index().Refresh()
+	waitFor(t, "default-pack fixture has no inherited working session", func() bool {
+		_, exists := fx.d.Index().Session("livesession")
+		return !exists
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/companion-state-machine-default-pack.browser.cjs", fx.base, fx.vrm1ID)
