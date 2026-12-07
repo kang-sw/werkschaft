@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 34114b4a19255f69
 sage-review-design-reviewed: 34114b4a19255f69
+completed: 2026-12-08
 ---
 
 # Remote PWA Image Viewer, File Upload, `<ws:attach>` Path Rewriting, and Owner-Approved Agent File Transfers
@@ -284,3 +285,8 @@ Wire the Snapshot-Before-Approve state machine for remote agent-to-agent transfe
   - The case-variant sibling regression is skipped on this machine's case-insensitive temp volume. It runs on any case-sensitive volume.
   - Drag-and-drop and paste were tested only with fixture events, not on a real device or browser.
   - The Wrangler R2 setup from the Phase 1 Result is still to be done by the owner.
+
+
+## Resolution (2026-12-08)
+
+Both phases landed: zero-knowledge R2 blob API, daemon attachment crypto/staging/rewriting, approval-gated mesh and group-room transfers, PWA viewer/upload/approval UI; lite review fixes applied.
