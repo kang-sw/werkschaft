@@ -198,6 +198,11 @@
     return {
       fire, cue, inject, tick, direct, acceptsDirect, hooks,
       ruleBeat() { return playing; },
+      directedBeat(now) {
+        if (!directed) return null;
+        if (Number.isFinite(now) && now >= directed.until) return null;
+        return directed.beat || null;
+      },
       scenario(id) {
         for (const list of registry.values()) {
           const entry = list.find(choice => choice.id === id);

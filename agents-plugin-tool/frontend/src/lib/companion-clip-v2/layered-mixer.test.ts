@@ -424,3 +424,147 @@ test("duplicate or empty overlay IDs are dropped with diagnostic while keeping s
   assert.ok(diagnostics.some(msg => msg.includes("duplicate")));
   assert.ok(diagnostics.some(msg => msg.includes("missing a valid id")));
 });
+
+for (const warmViaState of [false, true]) {
+  test(`pending base preserves active slot and parameters, then crossfades via ${warmViaState ? "setState" : "frame"}`, async () => {
+    const a = await fixture("a", { loop: true, fade: [0, 0.4] });
+    const b = await fixture("b", { loop: true, fade: [0, 0] });
+    let warm = false;
+    const m = createLayeredClipMixer(key => key === "a" ? a : warm ? b : undefined);
+    const stateA = { base: { clip: "a", speed: 1, fadeOutMs: 400 } };
+    const stateB = { base: { clip: "b", speed: 2, fadeOutMs: 50, fadeInMs: 400, ease: "linear" as const } };
+    m.setState(stateA);
+    const source = m.frame(0.1, inputs)[0]!;
+    for (let i = 0; i < 3; ++i) {
+      m.setState(stateA);
+      assert.equal(m.frame(0.1, inputs)[0], source, "same identity reuses slot source");
+    }
+    m.setState(stateB);
+    for (let i = 0; i < 3; ++i) {
+      m.setState(stateB);
+      const frame = m.frame(0.1, inputs);
+      assert.equal(frame.length, 1);
+      assert.equal(frame[0], source);
+      close(frame[0]!.weight, 1);
+      close(m.state()!.layers[0]!.speed, 1);
+    }
+    warm = true;
+    if (warmViaState) m.setState(stateB);
+    const blend = m.frame(0.1, inputs);
+    assert.equal(blend.length, 2);
+    assert.equal(blend[0], source);
+    close(blend[0]!.weight, 0.75);
+    close(blend[1]!.weight, 0.25);
+    assert.equal(m.state()!.key, "b");
+    close(m.state()!.layers[0]!.speed, 2);
+    for (let i = 0; i < 4; ++i) m.frame(0.1, inputs);
+    assert.equal(m.frame(0.1, inputs).length, 1);
+  });
+}
+
+test("pending base can revert to the active identity without reallocating", async () => {
+  const a = await fixture("a", { loop: true, fade: [0, 0.4] });
+  let warm = false;
+  const m = createLayeredClipMixer(key => key === "a" || warm ? a : undefined);
+  m.setState({ base: { clip: "a" } });
+  const source = m.frame(0.1, inputs)[0]!;
+  m.setState({ base: { clip: "b", speed: 3 } });
+  m.frame(0.1, inputs);
+  m.setState({ base: { clip: "a", speed: 0.5, crossfadeMs: 0 } });
+  warm = true;
+  const frame = m.frame(0.1, inputs);
+  assert.equal(frame.length, 1);
+  assert.equal(frame[0], source);
+  close(m.state()!.time, 0.25);
+  close(m.state()!.layers[0]!.speed, 0.5);
+  assert.equal(m.state()!.fadingOut, false);
+});
+
+for (const alreadyDone of [false, true]) {
+  test(`finishing old one-shot stays visible while pending (already done: ${alreadyDone})`, async () => {
+    const a = await fixture("a", { dur: 0.2, fade: [0, 0] });
+    const b = await fixture("b", { loop: true, fade: [0, 0] });
+    let warm = false;
+    const m = createLayeredClipMixer(key => key === "a" ? a : warm ? b : undefined);
+    m.setState({ base: { clip: "a" } });
+    const source = m.frame(0.1, inputs)[0]!;
+    if (alreadyDone) m.frame(0.1, inputs);
+    m.setState({ base: { clip: "b", crossfadeMs: 200 } });
+    for (let i = 0; i < 4; ++i) {
+      const frame = m.frame(0.1, inputs);
+      assert.equal(frame.length, 1);
+      assert.equal(frame[0], source);
+      close(frame[0]!.weight, 1);
+    }
+    warm = true;
+    const blend = m.frame(0.1, inputs);
+    assert.equal(blend.length, 2);
+    close(blend[0]!.weight, 0.5);
+    close(blend[1]!.weight, 0.5);
+    m.frame(0.1, inputs);
+    assert.equal(m.frame(0.1, inputs).length, 1);
+    assert.equal(m.state()!.key, "b");
+    assert.equal(m.state()!.layers[0]!.finished, false);
+  });
+}
+
+test("pending base freezes natural fade and reanchors replacement crossfade", async () => {
+  const a = await fixture("a", { dur: 0.2, fade: [0, 0.4] });
+  const b = await fixture("b", { loop: true, fade: [0, 0] });
+  let warm = false;
+  const m = createLayeredClipMixer(key => key === "a" ? a : warm ? b : undefined);
+  m.setState({ base: { clip: "a" } });
+  m.frame(0.1, inputs);
+  m.frame(0.1, inputs);
+  close(m.frame(0.1, inputs)[0]!.weight, 0.75);
+  m.setState({ base: { clip: "b", crossfadeMs: 200 } });
+  for (let i = 0; i < 4; ++i) {
+    const frame = m.frame(0.1, inputs);
+    assert.equal(frame.length, 1);
+    close(frame[0]!.weight, 0.75);
+  }
+  warm = true;
+  const blend = m.frame(0.1, inputs);
+  assert.equal(blend.length, 2);
+  close(blend[0]!.weight, 0.375);
+  close(blend[1]!.weight, 0.5);
+  m.frame(0.1, inputs);
+  assert.equal(m.frame(0.1, inputs).length, 1);
+  assert.equal(m.state()!.key, "b");
+});
+
+test("reverting pending replacement releases temporary one-shot hold", async () => {
+  const a = await fixture("a", { dur: 0.2, fade: [0, 0] });
+  const m = createLayeredClipMixer(key => key === "a" ? a : undefined);
+  m.setState({ base: { clip: "a" } });
+  m.frame(0.1, inputs);
+  m.setState({ base: { clip: "b" } });
+  for (let i = 0; i < 4; ++i) assert.equal(m.frame(0.1, inputs).length, 1);
+  assert.equal(m.state()!.holding, true);
+  m.setState({ base: { clip: "a" } });
+  assert.equal(m.state()!.holding, false);
+  m.frame(0.1, inputs);
+  assert.equal(m.frame(0.1, inputs).length, 0);
+  assert.equal(m.state()!.layers[0]!.finished, true);
+});
+
+test("oversized replacement preserves old base; fitting replacement can evict its old base", async () => {
+  const a: Program = { ...await fixture("a", { loop: true, fade: [0, 0] }), expandedInstances: 20 };
+  const b: Program = { ...await fixture("b", { loop: true, fade: [0, 0] }), expandedInstances: 33 };
+  const diagnostics: string[] = [];
+  const m = createLayeredClipMixer(key => key === "a" ? a : b, { onDiagnostic: msg => diagnostics.push(msg) });
+  m.setState({ base: { clip: "a" } });
+  const source = m.frame(0.1, inputs)[0]!;
+  m.setState({ base: { clip: "b" } });
+  for (let i = 0; i < 3; ++i) {
+    const frame = m.frame(0.1, inputs);
+    assert.equal(frame.length, 1);
+    assert.equal(frame[0], source);
+    close(frame[0]!.weight, 1);
+  }
+  assert.equal(diagnostics.length, 1);
+  b.expandedInstances = 20;
+  m.frame(0.1, inputs);
+  assert.equal(m.frame(0.1, inputs).length, 1);
+  assert.equal(m.state()!.key, "b");
+});

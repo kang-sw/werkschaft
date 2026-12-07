@@ -37,10 +37,10 @@ const ADDITIVE_CLIPS = new Set(["head_nod", "head_shake", "knock_startle"]);
 // Authoritative one-shot clip durations (ms) matching clips-v2/*.clip2.json.
 const DUR = {
   laptop_swap: 1120,
-  dizzy_hold: 2600,
+  dizzy_hold: 3200,
   dizzy_shake: 360,
   dizzy_recover: 390,
-  phone_hold: 1720,
+  phone_hold: 1640,
   phone_putdown: 1380,
   phone_facedown_merong: 2450,
   phone_glance: 3040,
@@ -63,6 +63,7 @@ const state = {
   // Authoritative activity phases.
   brainPhase: "idle", // "idle" | "working" | "waiting_subagent" | "bg_job"
   brainReplying: false,
+  pendingBrainPhase: false,
   leadPhase: "idle", // "idle" | "thinking" | "tool" | "replying"
   leadWorkStartMs: null,
 
@@ -78,6 +79,8 @@ const state = {
   idleMs: 0,
   idleStage: 0,
   idleBreakFlip: 0,
+  idleEpoch: 0,
+  idleStageEpoch: 0,
 
   // Laptop swap synchronization.
   swapPendingCommit: false,
@@ -165,7 +168,7 @@ function laptopSteadyStep() {
 
 function resetIdle() {
   state.idleMs = 0;
-  state.idleStage = 0;
+  state.idleEpoch += 1;
 }
 
 function rememberCounters(ctx, event) {
@@ -209,22 +212,23 @@ function commitSwapImmediately(ctx, now) {
 // Prepend wake-up or busted-slacking transition before a new laptop action.
 function prependRecovery(steps, { urgent = false } = {}) {
   const prefix = [];
+  const delta = {};
   if (state.slackingOnPhone) {
-    state.slackingOnPhone = false;
-    state.holdingPhone = false;
+    delta.slackingOnPhone = false;
+    delta.holdingPhone = false;
     if (!urgent) {
       prefix.push(oneShotStep("phone_facedown_merong", DUR.phone_facedown_merong, { gaze: "camera" }));
     }
   } else if (state.holdingPhone && state.brainPhase !== "working") {
-    state.holdingPhone = false;
+    delta.holdingPhone = false;
     if (!urgent) {
       prefix.push(oneShotStep("phone_putdown", DUR.phone_putdown));
     }
   }
   if (state.asleep) {
     const wasDeep = state.deepAsleep;
-    state.asleep = false;
-    state.deepAsleep = false;
+    delta.asleep = false;
+    delta.deepAsleep = false;
     if (!urgent) {
       prefix.push(
         wasDeep
@@ -233,7 +237,7 @@ function prependRecovery(steps, { urgent = false } = {}) {
       );
     }
   }
-  return prefix.length ? [...prefix, ...steps] : steps;
+  return { steps: prefix.length ? [...prefix, ...steps] : steps, delta };
 }
 
 // Try to enqueue a candidate action if its priority beats or equals the active one-shot.
@@ -242,6 +246,7 @@ function enqueueCandidate(candidate, now, ctx) {
   if (!candidate) return false;
   const { id, priority, steps, cooldownMs = 0, isLaptopSwap = false } = candidate;
   if (!steps || !steps.length) return false;
+  if (candidate.idleEpoch !== undefined && candidate.idleEpoch !== state.idleEpoch) return false;
   if (onCooldown(id, now, cooldownMs)) return false;
 
   const current = state.queue[0];
@@ -257,6 +262,16 @@ function enqueueCandidate(candidate, now, ctx) {
   }
 
   markCooldown(id, now);
+  // Activity resets the timer immediately; the corresponding stage reset commits
+  // with an accepted body action. Rejected idle stages remain eligible next tick.
+  const delta = { ...(state.idleStageEpoch !== state.idleEpoch ? { idleStage: 0 } : {}), ...candidate.delta };
+  Object.assign(state, delta);
+  state.idleStageEpoch = state.idleEpoch;
+  const phone = delta.holdingPhone;
+  if (candidate.brainPhase !== undefined ||
+      (phone !== undefined && phone === (state.brainPhase === "working") && !state.slackingOnPhone)) {
+    state.pendingBrainPhase = false;
+  }
   state.queue = steps;
   state.stepElapsedMs = 0;
   state.activePriority = steps[0].ms !== null ? priority : 0;
@@ -291,33 +306,32 @@ function handleBrainPhase(nextPhase, replying, now) {
   if (nextPhase === "working") {
     resetIdle();
     const steps = [];
+    const delta = { holdingPhone: true, slackingOnPhone: false, asleep: false, deepAsleep: false };
     if (state.asleep) {
-      state.asleep = false;
-      state.deepAsleep = false;
       steps.push(oneShotStep("wakeup_jolt", DUR.wakeup_jolt, { gaze: "camera" }));
     }
     const targetClip = state.brainReplying ? "phone_typing" : "phone_browse";
     if (!state.holdingPhone) {
       steps.push(oneShotStep("phone_hold", DUR.phone_hold));
     }
-    state.holdingPhone = true;
-    state.slackingOnPhone = false;
     steps.push(loopStep(targetClip));
     return {
       id: state.brainReplying ? "brain_phone_typing" : "brain_phone_working",
       priority: 55,
+      brainPhase: nextPhase,
+      delta,
       steps,
     };
   }
 
   // Brain left "working" -> waiting_subagent / bg_job / idle: put phone down and return to laptop.
   if (prevPhase === "working" || (state.holdingPhone && !state.slackingOnPhone)) {
-    state.holdingPhone = false;
-    state.slackingOnPhone = false;
     resetIdle();
     return {
       id: `brain_handoff_${nextPhase}`,
       priority: 54,
+      brainPhase: nextPhase,
+      delta: { holdingPhone: false, slackingOnPhone: false },
       steps: [oneShotStep("phone_putdown", DUR.phone_putdown), laptopSteadyStep()],
     };
   }
@@ -345,12 +359,12 @@ function handleLeadState(phase) {
   updateTrailingSteady();
 
   if (phase === "thinking") {
-    const steps = prependRecovery([loopStep("laptop_thinking", { crossfadeMs: 300 })]);
-    return { id: "lead_thinking", priority: 30, steps };
+    const recovery = prependRecovery([loopStep("laptop_thinking", { crossfadeMs: 300 })]);
+    return { id: "lead_thinking", priority: 30, ...recovery };
   }
   if (phase === "tool" || phase === "replying") {
-    const steps = prependRecovery([loopStep("laptop_work", { crossfadeMs: 260 })]);
-    return { id: `lead_${phase}`, priority: 30, steps };
+    const recovery = prependRecovery([loopStep("laptop_work", { crossfadeMs: 260 })]);
+    return { id: `lead_${phase}`, priority: 30, ...recovery };
   }
   if (phase === "idle" && prev !== "idle") {
     state.leadWorkStartMs = null;
@@ -461,11 +475,11 @@ function handleSessionSwitch(payload, now, ctx) {
 function handlePermissionWait() {
   resetIdle();
   if (state.brainPhase === "working") return null;
-  const steps = prependRecovery(
+  const recovery = prependRecovery(
     [oneShotStep("clap_attention", DUR.clap_attention, { gaze: "camera" }), laptopSteadyStep()],
     { urgent: true }
   );
-  return { id: "attention_approval", priority: 52, cooldownMs: 1200, steps };
+  return { id: "attention_approval", priority: 52, cooldownMs: 1200, ...recovery };
 }
 
 function handleLeadError(now) {
@@ -486,12 +500,12 @@ function handleLeadError(now) {
         laptopSteadyStep(),
       ];
 
-  const steps = prependRecovery(body, { urgent: true });
+  const recovery = prependRecovery(body, { urgent: true });
   return {
     id: repeated ? "lead_error_streak" : "lead_error",
     priority: 50,
     cooldownMs: 1500,
-    steps,
+    ...recovery,
   };
 }
 
@@ -502,15 +516,15 @@ function handleTurnDone() {
   if (state.brainPhase === "working") return null;
 
   const reaction = oneShotStep("head_nod", DUR.head_nod, { gaze: "camera" });
-  const steps = prependRecovery([reaction, loopStep("idle", { crossfadeMs: 280 })]);
-  return { id: "turn_done_nod", priority: 48, cooldownMs: 1200, steps };
+  const recovery = prependRecovery([reaction, loopStep("idle", { crossfadeMs: 280 })]);
+  return { id: "turn_done_nod", priority: 48, cooldownMs: 1200, ...recovery };
 }
 
 function handleSubagentDelta(delta) {
   if (state.brainPhase === "working") return null;
   if (delta === 0) return null;
   resetIdle();
-  const steps = prependRecovery([
+  const recovery = prependRecovery([
     oneShotStep("head_nod", DUR.head_nod, { gaze: "camera" }),
     laptopSteadyStep(),
   ]);
@@ -518,7 +532,7 @@ function handleSubagentDelta(delta) {
     id: delta > 0 ? "subagent_spawn_nod" : "subagent_return_nod",
     priority: 44,
     cooldownMs: 800,
-    steps,
+    ...recovery,
   };
 }
 
@@ -526,21 +540,21 @@ function handleUnreadMail() {
   if (state.brainPhase === "working") return null;
   if (state.leadPhase !== "idle") return null;
   resetIdle();
-  const steps = prependRecovery([
+  const recovery = prependRecovery([
     oneShotStep("phone_glance", DUR.phone_glance),
     loopStep("idle", { crossfadeMs: 280 }),
   ]);
-  return { id: "mail_phone_glance", priority: 42, cooldownMs: 4000, steps };
+  return { id: "mail_phone_glance", priority: 42, cooldownMs: 4000, ...recovery };
 }
 
 function handleOtherSessionDone() {
   if (state.brainPhase === "working") return null;
   if (state.leadPhase !== "idle") return null;
-  const steps = prependRecovery([
+  const recovery = prependRecovery([
     oneShotStep("head_nod", DUR.head_nod, { gaze: "rail-alert" }),
     loopStep("idle", { crossfadeMs: 280 }),
   ]);
-  return { id: "other_session_nod", priority: 42, cooldownMs: 3000, steps };
+  return { id: "other_session_nod", priority: 42, cooldownMs: 3000, ...recovery };
 }
 
 function handleVoiceActivity(payload) {
@@ -552,8 +566,8 @@ function handleVoiceActivity(payload) {
   if (state.brainPhase === "working") return null;
 
   if (active) {
-    const steps = prependRecovery([loopStep("idle", { gaze: "camera", crossfadeMs: 260 })]);
-    return { id: "user_voice_listen", priority: 38, steps };
+    const recovery = prependRecovery([loopStep("idle", { gaze: "camera", crossfadeMs: 260 })]);
+    return { id: "user_voice_listen", priority: 38, ...recovery };
   }
   if (wasActive && !active) {
     return {
@@ -577,38 +591,36 @@ function handleTypingActivity(payload) {
 
   if (surface === "companion-messenger") {
     const steps = [];
+    const delta = { holdingPhone: true, slackingOnPhone: false, asleep: false, deepAsleep: false };
     if (state.asleep) {
-      state.asleep = false;
-      state.deepAsleep = false;
       steps.push(oneShotStep("wakeup_jolt", DUR.wakeup_jolt, { gaze: "camera" }));
     }
     if (!state.holdingPhone) {
       steps.push(oneShotStep("phone_hold", DUR.phone_hold));
     }
-    state.holdingPhone = true;
-    state.slackingOnPhone = false;
     steps.push(loopStep("phone_browse"));
-    return { id: "user_typing_messenger", priority: 36, cooldownMs: 1500, steps };
+    return { id: "user_typing_messenger", priority: 36, cooldownMs: 1500, steps, delta };
   }
 
   // Main composer / whiteboard: wake up or bust slacking, then watch attentively.
   if (state.slackingOnPhone || state.asleep || state.holdingPhone) {
-    const steps = prependRecovery([loopStep("idle", { gaze: "cursor", crossfadeMs: 260 })]);
-    return { id: "user_typing_attention", priority: 36, cooldownMs: 1500, steps };
+    const recovery = prependRecovery([loopStep("idle", { gaze: "cursor", crossfadeMs: 260 })]);
+    return { id: "user_typing_attention", priority: 36, cooldownMs: 1500, ...recovery };
   }
   return null;
 }
 
 function handlePointer(payload) {
+  if (payload?.action === "hover") return null;
   resetIdle();
   if (state.brainPhase === "working") return null;
 
   if (payload?.action === "poke") {
-    const steps = prependRecovery(
+    const recovery = prependRecovery(
       [oneShotStep("knock_startle", DUR.knock_startle, { gaze: "camera" }), laptopSteadyStep()],
       { urgent: true }
     );
-    return { id: "user_poke_startle", priority: 40, cooldownMs: 2500, steps };
+    return { id: "user_poke_startle", priority: 40, cooldownMs: 2500, ...recovery };
   }
 
   if (!state.slackingOnPhone && !state.asleep) return null;
@@ -616,7 +628,7 @@ function handlePointer(payload) {
     id: "user_returned_wake",
     priority: 34,
     cooldownMs: 1500,
-    steps: prependRecovery([laptopSteadyStep()]),
+    ...prependRecovery([laptopSteadyStep()]),
   };
 }
 
@@ -628,7 +640,7 @@ function handleUserPresence() {
     id: "user_returned_wake",
     priority: 34,
     cooldownMs: 1500,
-    steps: prependRecovery([laptopSteadyStep()]),
+    ...prependRecovery([laptopSteadyStep()]),
   };
 }
 
@@ -647,56 +659,50 @@ function advanceIdleRoutine(ctx) {
   const tSlack = 130000;
   const tSleepy = night ? 90000 : 210000;
   const tDeep = night ? 150000 : 300000;
+  const stage = state.idleStageEpoch === state.idleEpoch ? state.idleStage : 0;
+  const idleEpoch = state.idleEpoch;
 
-  if (state.idleMs >= tDeep && state.idleStage < 5) {
-    state.idleStage = 5;
-    state.asleep = true;
-    state.deepAsleep = true;
+  if (state.idleMs >= tDeep && stage < 5) {
+    const delta = { idleStage: 5, asleep: true, deepAsleep: true, holdingPhone: false, slackingOnPhone: false };
     const steps = [];
     if (state.holdingPhone) {
-      state.holdingPhone = false;
-      state.slackingOnPhone = false;
       steps.push(oneShotStep("phone_putdown", DUR.phone_putdown));
     }
     steps.push(loopStep("sleepy_deep", { crossfadeMs: 420 }));
-    return { id: "idle_sleepy_deep", priority: 16, cooldownMs: 5000, steps };
+    return { id: "idle_sleepy_deep", priority: 16, cooldownMs: 5000, steps, delta, idleEpoch };
   }
 
-  if (state.idleMs >= tSleepy && state.idleStage < 4) {
-    state.idleStage = 4;
-    state.asleep = true;
-    state.deepAsleep = false;
+  if (state.idleMs >= tSleepy && stage < 4) {
+    const delta = { idleStage: 4, asleep: true, deepAsleep: false, holdingPhone: false, slackingOnPhone: false };
     const steps = [];
     if (state.holdingPhone) {
-      state.holdingPhone = false;
-      state.slackingOnPhone = false;
       steps.push(oneShotStep("phone_putdown", DUR.phone_putdown));
     }
     steps.push(loopStep("sleepy", { crossfadeMs: 420 }));
-    return { id: "idle_sleepy", priority: 15, cooldownMs: 5000, steps };
+    return { id: "idle_sleepy", priority: 15, cooldownMs: 5000, steps, delta, idleEpoch };
   }
 
-  if (!night && state.idleMs >= tSlack && state.idleStage < 3) {
-    state.idleStage = 3;
-    state.holdingPhone = true;
-    state.slackingOnPhone = true;
+  if (!night && state.idleMs >= tSlack && stage < 3) {
     return {
       id: "idle_phone_slack",
       priority: 14,
       cooldownMs: 8000,
+      delta: { idleStage: 3, holdingPhone: true, slackingOnPhone: true },
+      idleEpoch,
       steps: [oneShotStep("phone_hold", DUR.phone_hold), loopStep("phone_browse")],
     };
   }
 
-  if (state.idleMs >= tBreak && state.idleStage < 2) {
-    state.idleStage = 2;
+  if (state.idleMs >= tBreak && stage < 2) {
     const takeCoffee = !night && state.idleBreakFlip % 2 === 0;
-    state.idleBreakFlip += 1;
+    const delta = { idleStage: 2, idleBreakFlip: state.idleBreakFlip + 1 };
     if (takeCoffee) {
       return {
         id: "idle_coffee_sip",
         priority: 13,
         cooldownMs: 15000,
+        delta,
+        idleEpoch,
         steps: [oneShotStep("coffee_sip", DUR.coffee_sip), loopStep("idle_relaxed", { crossfadeMs: 360 })],
       };
     }
@@ -704,16 +710,19 @@ function advanceIdleRoutine(ctx) {
       id: "idle_phone_glance",
       priority: 13,
       cooldownMs: 10000,
+      delta,
+      idleEpoch,
       steps: [oneShotStep("phone_glance", DUR.phone_glance), loopStep("idle_relaxed", { crossfadeMs: 360 })],
     };
   }
 
-  if (state.idleMs >= tRelax && state.idleStage < 1) {
-    state.idleStage = 1;
+  if (state.idleMs >= tRelax && stage < 1) {
     return {
       id: "idle_relaxed_enter",
       priority: 10,
       cooldownMs: 5000,
+      delta: { idleStage: 1 },
+      idleEpoch,
       steps: [loopStep("idle_relaxed", { crossfadeMs: 420 })],
     };
   }
@@ -728,10 +737,11 @@ function advanceIdleRoutine(ctx) {
 function buildMixerState() {
   const cur = state.queue[0];
   if (!cur) return null;
+  const expression = state.asleep ? "idle_doze" : "";
 
   if (ADDITIVE_CLIPS.has(cur.clip)) {
     const steady = laptopSteadyStep();
-    const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${cur.gaze ?? ""}`;
+    const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${cur.gaze ?? ""}|${expression}`;
     if (key === state.emittedKey) return null;
     state.emittedKey = key;
 
@@ -756,10 +766,11 @@ function buildMixerState() {
       nextTickMs: TICK_MS,
     };
     if (cur.gaze) out.gaze = cur.gaze;
+    if (expression) out.expression = expression;
     return out;
   }
 
-  const key = `${cur.clip}|${cur.loop ? 1 : 0}|${cur.seq}|${cur.gaze ?? ""}`;
+  const key = `${cur.clip}|${cur.loop ? 1 : 0}|${cur.seq}|${cur.gaze ?? ""}|${expression}`;
   if (key === state.emittedKey) return null;
   state.emittedKey = key;
 
@@ -777,6 +788,7 @@ function buildMixerState() {
     nextTickMs: TICK_MS,
   };
   if (cur.gaze) out.gaze = cur.gaze;
+  if (expression) out.expression = expression;
   return out;
 }
 
@@ -824,8 +836,8 @@ export function update(dtMs, events, ctx) {
     rememberCounters(ctx, null);
 
     if (state.brainPhase === "working") {
-      state.holdingPhone = true;
-      state.queue = [loopStep("phone_browse")];
+      enqueueCandidate({ id: "initial_phone", priority: 0, delta: { holdingPhone: true },
+        steps: [loopStep("phone_browse")] }, now, ctx);
     } else {
       state.queue = [laptopSteadyStep()];
     }
@@ -844,14 +856,21 @@ export function update(dtMs, events, ctx) {
 
   // Process clip:mark first so swap_laptop commits immediately on its authored beat.
   let sawBrainEvent = false;
+  let triedBrainPhase = false;
   let sawSessionSwitch = false;
   let bestCandidate = null;
+  const candidates = [];
 
   const consider = (cand) => {
     if (!cand) return;
-    if (!bestCandidate || cand.priority >= bestCandidate.priority) {
-      bestCandidate = cand;
-    }
+    candidates.push(cand);
+  };
+  const considerBrainPhase = (phase, replying) => {
+    triedBrainPhase = true;
+    const cand = handleBrainPhase(phase, replying, now);
+    // Keep the phase obligation even if another candidate wins this batch.
+    state.pendingBrainPhase = Boolean(cand);
+    consider(cand);
   };
 
   for (let i = 0; i < batch.length; i += 1) {
@@ -870,14 +889,11 @@ export function update(dtMs, events, ctx) {
         sawBrainEvent = true;
         const nextPhase = String(payload.next ?? payload.phase ?? ctx?.brain?.phase ?? "idle");
         const replying = Boolean(payload.replying ?? payload.subphase === "replying");
-        consider(handleBrainPhase(nextPhase, replying, now));
+        considerBrainPhase(nextPhase, replying);
         break;
       }
       case "brain:state": {
-        sawBrainEvent = true;
-        const s = String(payload.state ?? "idle");
-        const mapped = s === "work_start" ? "working" : s === "subagent" ? "waiting_subagent" : "idle";
-        consider(handleBrainPhase(mapped, false, now));
+        // Informational only; phase edges and the context snapshot own activity.
         break;
       }
       case "lead:state_change": {
@@ -935,6 +951,10 @@ export function update(dtMs, events, ctx) {
         consider(handleTypingActivity(payload));
         break;
       }
+      case "user:message_send": {
+        consider(handleUserPresence());
+        break;
+      }
       case "ui:idle": {
         const reportedIdle = finite(payload.idleMs);
         if (reportedIdle !== undefined) {
@@ -947,9 +967,8 @@ export function update(dtMs, events, ctx) {
         consider(handlePointer(payload));
         break;
       }
-      case "ui:hover":
       case "ui:scroll": {
-        consider(handleUserPresence());
+        if (!state.asleep && !state.slackingOnPhone) resetIdle();
         break;
       }
       default:
@@ -963,8 +982,11 @@ export function update(dtMs, events, ctx) {
   if (!sawBrainEvent && ctx?.brain?.phase) {
     const ctxPhase = String(ctx.brain.phase);
     if (ctxPhase !== state.brainPhase) {
-      consider(handleBrainPhase(ctxPhase, Boolean(ctx.brain.replying), now));
+      considerBrainPhase(ctxPhase, Boolean(ctx.brain.replying));
     }
+  }
+  if (state.pendingBrainPhase && !triedBrainPhase) {
+    considerBrainPhase(state.brainPhase, state.brainReplying);
   }
 
   // Sync pendingLaptopSwap flag if set on ctx without a session:switch event in this batch.
@@ -977,16 +999,18 @@ export function update(dtMs, events, ctx) {
     consider(handleSessionSwitch({ changed: true }, now, ctx));
   }
 
+  for (const cand of candidates) {
+    // A newer phase edge or explicit activity can invalidate an earlier proposal.
+    if (cand.brainPhase !== undefined && cand.brainPhase !== state.brainPhase) continue;
+    if (cand.idleEpoch !== undefined && cand.idleEpoch !== state.idleEpoch) continue;
+    if (!bestCandidate || cand.priority >= bestCandidate.priority) bestCandidate = cand;
+  }
+
   if (bestCandidate) {
-    // If session:switch won the batch alongside a lead:state_change, ensure its trailing step
-    // reflects the latest state.leadPhase.
-    if (
-      (bestCandidate.isLaptopSwap || bestCandidate.isLaptopDizzy) &&
-      bestCandidate.steps.length >= 2
-    ) {
-      bestCandidate.steps[bestCandidate.steps.length - 1] = laptopSteadyStep();
-    }
     const accepted = enqueueCandidate(bestCandidate, now, ctx);
+    // Choose a laptop landing from the latest lead facts and committed posture.
+    if (accepted && (bestCandidate.isLaptopSwap || bestCandidate.isLaptopDizzy ||
+        bestCandidate.brainPhase !== undefined)) updateTrailingSteady();
     // If session:switch triggered dizzy or was rejected/beaten by a higher-priority event,
     // commit the laptop texture swap immediately so it never stalls.
     if (

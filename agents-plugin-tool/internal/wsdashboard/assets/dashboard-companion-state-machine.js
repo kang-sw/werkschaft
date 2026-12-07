@@ -184,6 +184,13 @@
 
   let queuedMetadata = {};
   function isUpdateActive() { return !!(current?.wrap && host?.isUpdateActive()); }
+  function scriptOwnsBase(stageS, directedBeatOverride) {
+    const st = stageS || current?.S;
+    if (!st) return null;
+    if (!isUpdateActive() || !st.mixerState || st.mixerState.base === undefined) return false;
+    const dBeat = directedBeatOverride !== undefined ? directedBeatOverride : st.runner?.directedBeat?.(st.now);
+    return !(dBeat && C.clipV2?.hasDirectedClip?.(st.model, dBeat));
+  }
   function syncVisibility(S) {
     if (current?.S === S) host?.setPaused(!!(S.doc?.hidden || S.characterHidden || S.vrmRailVisible === false));
   }
@@ -957,7 +964,7 @@
 
   C.stateMachine = {
     attach, detach, wrapRunner, retry, setBuiltin, prefersBuiltin, eligible, fetchScript, reportInput,
-    reportBrain, resetBrain, reportMetadata, reportSignal, isUpdateActive, composeBeat, syncVisibility,
+    reportBrain, resetBrain, reportMetadata, reportSignal, isUpdateActive, scriptOwnsBase, composeBeat, syncVisibility,
     brain() { return getBrainContext(); },
     status() { return { ...last }; },
     recordSpawn, diagnostics() { return { spawns: { ...spawnStats }, signals: liveSignals?.diagnostics() || null }; },

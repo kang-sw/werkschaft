@@ -70,3 +70,51 @@ func TestCompanionStateMachineStageBrowser(t *testing.T) {
 		t.Fatalf("companion state-machine stage browser verification: %v", err)
 	}
 }
+
+// TestCompanionStateMachineDefaultPackAuthorityBrowser exercises the embedded
+// update-contract pack on the live stage, including cold clip transitions.
+func TestCompanionStateMachineDefaultPackAuthorityBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy browser fixture")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
+	}
+	SetDevAssets(nil)
+	if name, _ := companionStateMachineAsset(); name == "" {
+		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
+			t.Fatal("build the frontend before testing the default state-machine pack")
+		}
+		t.Skip("frontend build has not run")
+	}
+	// This v1 manifest has no local script: the fixture serves the embedded
+	// default pack, catalog and clips through the normal base-pack override.
+	fx := startCompanionVrmBrowserFixture(t, "sm-default-pack", func(c *CompanionConfig) {
+		c.Enabled = true
+		c.Pack = "sm-default-pack-vrm1"
+		c.Preset = ""
+	})
+	// startPageFixture also registers a replying livesession. Its working
+	// rail row promotes an idle viewed session to tool, defeating the idle
+	// doze regression setup. Keep only the VRM fixture's idle alpha sessions.
+	for _, rid := range []string{"livesession", "boardsession"} {
+		if err := RemoveRegistration(fx.page.dir, rid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.d.Index().Refresh()
+	waitFor(t, "default-pack fixture has no inherited working session", func() bool {
+		_, exists := fx.d.Index().Session("livesession")
+		return !exists
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "testdata/companion-state-machine-default-pack.browser.cjs", fx.base, fx.vrm1ID)
+	// Inherit WS_DIZZY_CAPTURE_DIR as well as the cached Playwright environment.
+	cmd.Env = os.Environ()
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("companion default-pack authority browser verification: %v", err)
+	}
+}

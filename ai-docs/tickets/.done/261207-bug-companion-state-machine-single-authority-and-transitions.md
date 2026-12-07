@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0ee6122a7cd79443
 sage-review-completeness-reviewed: 0ee6122a7cd79443
+completed: 2026-12-07
 ---
 
 # Companion state machine: restore single authority and fix transition and blending defects
@@ -565,6 +566,44 @@ Verification:
   - every touched file strictly under 40,960 bytes and LF-only
   - `git diff --check` clean
 
+### Result (677cf08ec) - 2026-12-07
+
+Landed Phase 1 across commits `be9da671d`, `38f22892c`, `41715b790`, `cd5c9cf6d`, `98bd9c03f`, `51e71bb0a`, `7a345cb88`, and `677cf08ec`:
+
+- **Default pack (`assets/companion/default-pack/state-machine.js`, 33,998 B):**
+  - C-1 `(2717)`: `brain:state` no longer drives `handleBrainPhase` or sets `sawBrainEvent`; `brain:phase` and `ctx.brain` are the sole Brain-phase authority.
+  - H-1 `(2718)`: candidate builders (`prependRecovery`, `handleBrainPhase`, `advanceIdleRoutine`, `handleTypingActivity`, batch-final `laptopSteadyStep`) emit pure body-state deltas applied only on `enqueueCandidate` acceptance, with `pendingBrainPhase` retry on refused Brain-phase transitions.
+  - H-2 `(2712)`: `ui:pointer` hover ignored; `ui:scroll` resets idle only while awake and not slacking; `user:message_send` resets idle and wakes like typing; dead `ui:hover` case removed.
+  - C-3 `(2716)`: `buildMixerState` emits `expression: "idle_doze"` strictly while `state.asleep` and includes it in the emitted-state key.
+  - M-2 `(2721)`: `DUR.phone_hold = 1640`, `DUR.dizzy_hold = 3200`.
+- **Host authority gates (`dashboard-companion-{clip-v2,scenarios,state-machine,stage-signals,stage,vrm-avatar,vrm-motion,vrm-colead-state,vrm-colead,vrm-colead-frame}.js`; `dashboard-companion-stage.js` reduced 149 B to 40,793 B; `dashboard-companion-vrm.js` untouched):**
+  - C-3 `(2715)`: `signals.computeDozing` disables the 45 s doze timer and passive `doze` beat while `C.stateMachine.scriptOwnsBase` holds; omitting `base` preserves them.
+  - C-2 `(2714)`: `vrm-avatar.js` forwards `scriptOwnsBase` to `coLead.step`; `vrm-colead.js`, `vrm-colead-frame.js`, and `vrm-motion.js` suppress co-lead activity weights, snapshot/browse/gesture phone modes, idle roam, ghost-phone sync (forcing weight 0 to desk rest), and all breakouts at live `triggerBreakout` (easing out any active breakout via `easeOut()`), while retaining desk keyboard reach, wired rail-alert desk lock, wired phone-arm IK, and knock classification/FX/POST.
+  - H-3 `(2719)`: shared `C.clipV2.resolveDirectedClip` / `hasDirectedClip` keeps the script's base and overlays active on clip-less directed beats while still applying expression, gaze, quip, and fx.
+  - M-1 `(2720)`: dirty-flagged `applyScriptOwnedState` (re-dirtied on `setMixerState`, `warm`, directed start/end, `stop`, legacy VRMA, and `true -> false` `suspend`), and uncached legacy adapter path retaining active mixer state.
+- **Shared layered mixer (`layered-mixer.ts` 30,581 B, `player-slot.ts` 6,821 B):**
+  - M-1 `(2720)`: deferred base release in `reconcileLane` / `tryActivateLane` until the replacement resolves and fits within `MAX_EXPANDED_INSTANCES`, preserving active fade params and revert-to-active without reallocation.
+  - Independent `code-review-lite` (`0ba2f241-01-findings.md`, 1 Important finding) identified that a finishing one-shot base could clear `lane.active` and emit neutral frames while its replacement remained unresolved; fixed in `677cf08ec` via `stepSlot(..., holdWhilePending)` and `releaseLaneActive(..., reanchorFade)` plus strengthened tests in `layered-mixer.test.ts`.
+- **`dizzy_hold` 2600 vs 3200 comparison settling `(2721)`:**
+  - Measured in Chromium (`TestCompanionStateMachineDefaultPackAuthorityBrowser`, 5 ms step, 80 ms crossfade into `dizzy_shake`, 132 pre-IK bone channels + three-column live VRM/IK captures at 0 ms / 40 ms / 80 ms): `2600 ms` yielded `rmsDeltaDeg = 0.4152°`, `maxAbsDeltaDeg = 3.7958°`, `maxFrameVelocityDegPerSec = 1141.70°/s`; `3200 ms` yielded `rmsDeltaDeg = 0.3885°` (-6.4%), `maxAbsDeltaDeg = 3.0764°` (-19.0%), `maxFrameVelocityDegPerSec = 1141.70°/s`. Side-by-side visual inspection of the live VRM seam sheets confirmed `3200 ms` produces visibly smaller head tilt and arm realignment into `dizzy_shake`, settling `DUR.dizzy_hold = 3200`.
+- **Verification (final post-review-fix commit `677cf08ec` on `w5090`):**
+  - `node agents-plugin-tool/frontend/build.mjs --install`: PASS (37 bundles, 237 ms).
+  - `npm --prefix agents-plugin-tool/frontend run verify`: PASS (`tsc` production + test, 2,387 / 2,387 tests pass, 0 fail, 0 skip; includes `layered-mixer.test.ts`, `stage-update-integration.test.ts`, `sm-mixer-parity.test.ts`, `sm-playback.test.ts`).
+  - `go test -v ./internal/wsdashboard -run "TestCompanionStateMachineStageBrowser|TestCompanionStateMachineDefaultPackAuthorityBrowser|TestFrontendCompanionAuthorityContracts|TestFrontendCompanionFrameCostContracts"`: PASS (package 36.148 s; StageBrowser 23.32 s, DefaultPackAuthorityBrowser 11.68 s across all 5 scenarios with 0 neutral frames on cold-load capture, AuthorityContracts 27 Node cases 0.70 s, FrameCostContracts 11 cases 0.31 s).
+  - `go test ./internal/wsdashboard -run TestTestwaitRatchet`: PASS (1.160 s).
+  - Every touched hand-written source file is strictly `< 40,960` B and `i/lf w/lf`; `dashboard-companion-vrm.js` and `assets/generated/` untouched; `git diff --check` clean.
+- **Decisions / Observations:**
+  - `TestCompanionStateMachineDefaultPackAuthorityBrowser` normalizes inherited background replying fixture sessions (`livesession`/`boardsession`) so `S.posture.activity` reaches `idle` cleanly during the 60 s doze-timer scenario.
+  - Pre-existing unrelated baseline findings observed on `w5090` (untouched, outside scope): `TestCompanionStateMachineStudioBrowser` (`companion-state-machine-studio.browser.cjs:136`) expects `dataset.stateMachine === undefined` on a script-less VRM1 pack that now inherits the embedded default pack, and `companion-stage-window-pending.test.ts:86` flakes during the `:59.xxx` wall-clock second.
+
+#### Edition (15691328c) - 2026-12-07
+
+Addressed lead `code-review-lite` finding (`f7c14d47-01-findings.md`, `dashboard-companion-clip-v2.js:294`):
+
+- Updated `applyLegacyBase` and `resolveProgram` in `dashboard-companion-clip-v2.js` (18,113 B) to push the unresolved legacy/directed replacement once to `mixer.setState(desired, pendingOpts)` (keeping overlay updates forwarded and synchronously filling v1 `loop`/`holdLast` inside `resolveProgram` before activation) so `baseLane.pending` stays `true` and `stepSlot(..., holdWhilePending)` preserves finishing one-shots past their duration and exit fade with zero neutral frames and zero per-frame `setState` spam.
+- Extended `frontend-companion-host-authority.test.js` (20,972 B) to assert nonempty/nonzero source and state weights across 0.5 s of blocked download frames (past `dur: 0.2` and `fade: [0, 0.1]`) for looping legacy, one-shot legacy, and one-shot script bases under an uncached directed clip, followed by replacement activation; refreshed `ai-docs/manuals/release-compatibility.md` row 41 `clip-v2.js` line citations.
+- Re-verified on `w5090`: `node agents-plugin-tool/frontend/build.mjs --install` PASS (37 bundles, 240 ms); `npm --prefix agents-plugin-tool/frontend run verify` PASS (`tsc` production + test, 2,387/2,387 pass, 0 fail, 0 skip); `go test -v ./internal/wsdashboard -run "TestCompanionStateMachineStageBrowser|TestCompanionStateMachineDefaultPackAuthorityBrowser|TestFrontendCompanionAuthorityContracts|TestFrontendCompanionFrameCostContracts"` PASS (45.017 s: StageBrowser 31.16 s, DefaultPackAuthorityBrowser 12.68 s, FrameCostContracts 0.25 s, AuthorityContracts 0.81 s); `go test -v ./internal/wstestutil -run "^TestTestwaitRatchet$"` PASS (1.53 s, 1.561 s pkg); `GOOS=windows go vet ./internal/wsdashboard/...` PASS (exit 0).
+
 ### Phase 2: Documentation and compatibility row
 
 Depends on Phase 1's landed behavior.
@@ -585,3 +624,11 @@ Depends on Phase 1's landed behavior.
 Verification: the manual text matches the landed code paths;
 `git diff --check` is clean; no ticket stem or decision ID appears in
 shipped prose.
+
+### Result (864509945) - 2026-12-07
+
+Landed Phase 2 across commits `d99b51087` and `864509945`:
+
+- Updated `ai-docs/manuals/companion-pet-rigging.md` (`## Brain activity in state machines` and `## Declarative conductor and shared layered mixer`) to document script-owned `base` authority, suppression of host co-lead choreography and all breakouts with the kept pure procedural layers and knock feedback, suppression of the host 45 s doze timer and passive `doze` beat (and omitted `base`/`expression` inheritance), resolvable-clip directed beat precedence, deferred base release on uncached clips, and `brain:phase` vs informational `brain:state`.
+- Appended to `ai-docs/manuals/release-compatibility.md` row 41 the T0 compatibility statement for these host authority and transition rules under the unchanged `MixerState` and event union (`policy.cosmetic-avatar-max-t1`), citing verified Phase 1 source coordinates (including `player-slot.ts:90-136` and updated `layered-mixer.ts` lines after `677cf08ec`) and the landed unit, TS, host, and Chromium browser tests.
+- Verification: `git diff --check` clean; both manuals `i/lf w/lf`; shipped-surface grep (`26[0-9]{4}-|\(27[0-9]{2}\)|\(25[0-9]{2}\)|agents-plugin-|ai-docs/`) on `companion-pet-rigging.md` and `default-pack/state-machine.js` returned 0 matches; every cited file:line coordinate verified against worktree HEAD.
