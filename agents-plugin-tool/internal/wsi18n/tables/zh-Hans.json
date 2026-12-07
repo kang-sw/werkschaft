@@ -7395,5 +7395,10 @@
   "wt.cleanup": "请求清理",
   "wt.cleanup.noadapter": "此会话没有可询问的在线宿主适配器",
   "wt.cleanup.title": "请会话清理未使用的 worktree",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.extensions.config.applied": "已将配置应用到运行中的扩展。",
+  "js.settings.extensions.config.retry_recommended": "配置已保存。请测试或重试连接。",
+  "js.settings.extensions.config.restart_required": "配置已保存。请重启扩展以应用更改。",
+  "js.settings.extensions.config.reauth_required": "配置已保存。请重新登录以继续。",
+  "js.settings.extensions.config.restarted": "配置已保存，扩展已自动重启以应用更改。"
 }

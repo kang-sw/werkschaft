@@ -7395,5 +7395,10 @@
   "wt.cleanup": "Aufräumen anfordern",
   "wt.cleanup.noadapter": "diese Sitzung hat keinen aktiven Host-Adapter, den sie fragen könnte",
   "wt.cleanup.title": "die Sitzung bitten, unbenutzte Worktrees aufzuräumen",
-  "wt.title": "Worktrees"
+  "wt.title": "Worktrees",
+  "js.settings.extensions.config.applied": "Konfiguration auf die laufende Erweiterung angewendet.",
+  "js.settings.extensions.config.retry_recommended": "Konfiguration gespeichert. Verbindung testen oder erneut versuchen.",
+  "js.settings.extensions.config.restart_required": "Konfiguration gespeichert. Erweiterung neu starten, um Änderungen anzuwenden.",
+  "js.settings.extensions.config.reauth_required": "Konfiguration gespeichert. Bitte erneut anmelden.",
+  "js.settings.extensions.config.restarted": "Konfiguration gespeichert. Die Erweiterung wurde automatisch neu gestartet."
 }

@@ -69,6 +69,17 @@
       return data;
     }
 
+    function configApplyText(action) {
+      switch (action) {
+        case "applied": return tr("js.settings.extensions.config.applied");
+        case "retry_recommended": return tr("js.settings.extensions.config.retry_recommended");
+        case "restart_required": return tr("js.settings.extensions.config.restart_required");
+        case "reauth_required": return tr("js.settings.extensions.config.reauth_required");
+        case "restarted": return tr("js.settings.extensions.config.restarted");
+        default: return tr("js.settings.extensions.config.saved");
+      }
+    }
+
     function setNotice(kind, text) {
       state.noticeKind = kind || "";
       state.notice = text || "";
@@ -1131,6 +1142,20 @@
       restartBtn.disabled = hasLocalError || !st.enabled;
       restartBtn.setAttribute("data-ext-restart", id);
 
+      var applyAction = rt.config_restart_required ? "restart_required" : rt.config_apply_action;
+      if (!rt.manual_restart_required && (applyAction === "restart_required" || applyAction === "retry_recommended")) {
+        var applyBanner = el("div", "ext-config-apply-banner" + (applyAction === "restart_required" ? " ext-config-apply-warning" : ""));
+        applyBanner.setAttribute("data-ext-config-apply", applyAction);
+        applyBanner.setAttribute("role", "status");
+        applyBanner.append(el("span", "", configApplyText(applyAction) + (rt.config_apply_message ? " " + rt.config_apply_message : "")));
+        var applyBtn = button("ext-btn", tr(applyAction === "restart_required" ? "js.settings.extensions.restart" : "js.settings.extensions.test_connection"), function () {
+          (applyAction === "restart_required" ? restartBtn : testBtn).click();
+        });
+        applyBtn.disabled = hasLocalError || !st.enabled;
+        applyBanner.append(applyBtn);
+        body.append(applyBanner);
+      }
+
       var uninstallActions = el("div", "ext-row-actions");
       if (item.local_dev) {
         if (state.confirmUnregister.has(id)) {
@@ -1414,13 +1439,17 @@
           }
         });
         try {
-          await api("/api/extensions/" + encodeURIComponent(id) + "/config", {
+          var resp = await api("/api/extensions/" + encodeURIComponent(id) + "/config", {
             config: nextConfig,
             secrets: nextSecrets,
             clear_secrets: Array.from(clearSet)
           });
           fieldControls.forEach(function (fc) { if (fc.clearInput) fc.clearInput(); });
-          setNotice("ok", tr("js.settings.extensions.config.saved"));
+          var outcome = resp && resp.config_apply;
+          var action = outcome && outcome.action;
+          setNotice(action === "restart_required" || action === "reauth_required" ? "warn" : "ok",
+            configApplyText(action) +
+            (outcome && outcome.message ? " " + outcome.message : ""));
           await refresh();
         } catch (err) {
           setNotice("err", err.message || tr("js.settings.extensions.config.save_failed"));

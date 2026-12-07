@@ -248,6 +248,25 @@ func runTestExecAdapter() {
 					os.Exit(0)
 				}
 
+			case MethodExtConfigUpdated:
+				if behavior == "config_broken" {
+					os.Exit(1)
+				}
+				if !strings.HasPrefix(behavior, "config_") {
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "error": &RPCError{Code: JSONRPCMethodNotFound, Message: "unsupported"}})
+					return
+				}
+				var params ConfigUpdatedParams
+				_ = json.Unmarshal(rawParams, &params)
+				if behavior == "config_error" {
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "error": &RPCError{Code: JSONRPCInternalError, Message: "private " + params.ConfigSecrets["api_token"]}})
+					return
+				}
+				if params.Config["endpoint"] != "new" || params.ConfigSecrets["api_token"] != "updated-secret" || strings.Join(params.ChangedKeys, ",") != "a,endpoint" || strings.Join(params.ChangedSecretKeys, ",") != "api_token,z" {
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "error": &RPCError{Code: JSONRPCInvalidParams, Message: "wrong config payload"}})
+					return
+				}
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "result": ConfigUpdatedResult{Action: strings.TrimPrefix(behavior, "config_"), Message: "adapter feedback"}})
 			case MethodExtTestConnection:
 				send(map[string]any{
 					"jsonrpc": "2.0",

@@ -7395,5 +7395,10 @@
   "wt.cleanup": "クリーンアップを依頼",
   "wt.cleanup.noadapter": "このセッションには依頼できるホストアダプターがありません",
   "wt.cleanup.title": "未使用の worktree のクリーンアップをセッションに依頼",
-  "wt.title": "Worktree"
+  "wt.title": "Worktree",
+  "js.settings.extensions.config.applied": "実行中の拡張機能に設定を適用しました。",
+  "js.settings.extensions.config.retry_recommended": "設定を保存しました。接続をテストするか、再試行してください。",
+  "js.settings.extensions.config.restart_required": "設定を保存しました。変更を適用するには拡張機能を再起動してください。",
+  "js.settings.extensions.config.reauth_required": "設定を保存しました。続行するには再認証してください。",
+  "js.settings.extensions.config.restarted": "設定を保存し、変更を適用するため拡張機能を自動的に再起動しました。"
 }

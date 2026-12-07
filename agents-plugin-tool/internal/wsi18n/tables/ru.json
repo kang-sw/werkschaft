@@ -7395,5 +7395,10 @@
   "wt.cleanup": "Запросить очистку",
   "wt.cleanup.noadapter": "у этой сессии нет активного адаптера хоста для запроса",
   "wt.cleanup.title": "попросить сессию очистить неиспользуемые рабочие деревья",
-  "wt.title": "Рабочие деревья"
+  "wt.title": "Рабочие деревья",
+  "js.settings.extensions.config.applied": "Настройки применены к работающему расширению.",
+  "js.settings.extensions.config.retry_recommended": "Настройки сохранены. Проверьте или повторите подключение.",
+  "js.settings.extensions.config.restart_required": "Настройки сохранены. Перезапустите расширение для применения изменений.",
+  "js.settings.extensions.config.reauth_required": "Настройки сохранены. Войдите снова, чтобы продолжить.",
+  "js.settings.extensions.config.restarted": "Настройки сохранены. Расширение автоматически перезапущено для применения изменений."
 }

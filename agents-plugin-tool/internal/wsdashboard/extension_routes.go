@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -841,12 +843,33 @@ func (d *Daemon) handleExtensionConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	changedKeys := make([]string, 0, len(req.Config))
+	secretKeys := make(map[string]struct{})
+	for k := range req.Secrets {
+		secretKeys[k] = struct{}{}
+	}
+	for _, k := range req.ClearSecrets {
+		secretKeys[k] = struct{}{}
+	}
+	for k := range req.Config {
+		if !slices.Contains(ToExtensionPluginSpec(ext).SecretConfigKeys, k) {
+			changedKeys = append(changedKeys, k)
+		}
+	}
+	changedSecretKeys := make([]string, 0, len(secretKeys))
+	for k := range secretKeys {
+		changedSecretKeys = append(changedSecretKeys, k)
+	}
+	sort.Strings(changedKeys)
+	sort.Strings(changedSecretKeys)
+	outcome := d.extSupervisor.NotifyConfigUpdated(r.Context(), id, changedKeys, changedSecretKeys)
 	snap, _ := d.extSupervisor.Snapshot(id)
 	view := d.buildExtensionItemView(ext, ToExtensionPluginSpec(ext), snap)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"state":   view.State,
-		"auth":    view.Auth,
-		"runtime": view.Runtime,
+		"config_apply": outcome,
+		"state":        view.State,
+		"auth":         view.Auth,
+		"runtime":      view.Runtime,
 	})
 }
 
