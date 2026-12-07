@@ -1,4 +1,5 @@
 import { MeshStore } from "./mesh-store.js";
+import { blobHTTP, authorizeBlob, MAX_BLOB_BYTES } from "./blobs.js";
 import { directory, internalRequest } from "./account.js";
 import { hostAuth, applyEffect, recoverEffect } from "./account-relay.js";
 import { forwardMesh } from "./mesh-directory.js";
@@ -80,12 +81,15 @@ async function health(request, env) {
   if (!response.ok) return error(500, "store_error");
   const { account_claimed, account_id } = await response.json();
   return json(200, { status: "ok", protocol: "ws-remote-relay/v1",
-    protocols: ["ws-remote-relay/v1", "ws-remote-relay/v2"], relay_version: 2, account_claimed, account_id });
+    protocols: ["ws-remote-relay/v1", "ws-remote-relay/v2"], relay_version: 2, account_claimed, account_id,
+    blobs: Boolean(env.BLOBS_R2), ...(env.BLOBS_R2 ? { max_blob_bytes: MAX_BLOB_BYTES } : {}) });
 }
 
 export default {
   async fetch(request, env) {
     try {
+      const blob = await blobHTTP(request, env);
+      if (blob) return blob;
       const response = await health(request, env);
       if (response) return withCORS(response);
       const pathname = new URL(request.url).pathname;
@@ -210,6 +214,9 @@ export class RemoteRelayDO {
     return value;
   }
   async http(request) {
+    if (new URL(request.url).pathname === "/__internal/blob-auth" && request.method === "POST") {
+      return authorizeBlob(this, request);
+    }
     const mesh = await meshHTTP(this, request);
     if (mesh) return mesh;
     if (new URL(request.url).pathname === "/__internal/account-effects" && request.method === "POST") {
