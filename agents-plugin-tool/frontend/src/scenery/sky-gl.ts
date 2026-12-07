@@ -135,3 +135,15 @@ export function restoreGL(gl: WebGL2RenderingContext, s: ReturnType<typeof saveG
   gl.depthFunc(s.depthFunc);
   SAVE_CAPS.forEach((c, i) => (s.caps[i]! ? gl.enable(gl[c]!) : gl.disable(gl[c]!)));
 }
+
+/** Null snapshot texture bindings whose textures the caller has deleted, so
+ *  restoreGL binds null instead of a deleted handle: rebinding a deleted
+ *  texture raises INVALID_OPERATION, which a later getError() reader (a
+ *  shader pack upload) misreads as its own failure. Bindings for textures
+ *  outside `deleted` are left intact. */
+export function dropDeletedTextureBindings(s: ReturnType<typeof saveGL>, deleted: ReadonlySet<WebGLTexture>): void {
+  for (const pair of s.tex) {
+    if (pair[0] && deleted.has(pair[0])) pair[0] = null;
+    if (pair[1] && deleted.has(pair[1])) pair[1] = null;
+  }
+}

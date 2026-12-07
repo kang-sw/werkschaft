@@ -6,12 +6,28 @@ export interface GLCall {
   texture: WebGLTexture | null;
 }
 
-export function fakeGL() {
+export function fakeGL(options: { trackTextures?: boolean } = {}) {
+  // trackTextures models per-unit texture bindings, deletions and the GL error
+  // flag so tests can assert on what a tier switch leaves behind.
+  const track = options.trackTextures === true;
   const enums = new Map<string, number>();
+  // WebGL texture-unit constants are contiguous (TEXTURE0..TEXTURE15 = 0x84C0+n).
+  // Pre-seed them so unit arithmetic — both production's `gl.TEXTURE0 + unit` and
+  // a test's direct `gl.TEXTURE1` — maps to the right unit regardless of the order
+  // properties are first accessed. Lazy allocation would otherwise let an intervening
+  // enum (e.g. TEXTURE_2D) push TEXTURE1 to TEXTURE0 + 2, collapsing it onto unit 0.
+  for (let unit = 0; unit < 16; unit++) enums.set(`TEXTURE${unit}`, 0x84c0 + unit);
+  const enumValue = (name: string) => {
+    if (!enums.has(name)) enums.set(name, enums.size + 1);
+    return enums.get(name)!;
+  };
   const listeners = new Map<string, EventListener>();
   const calls: GLCall[] = [];
   const sources = new Map<WebGLShader, string>();
   const uniforms = new Map<WebGLProgram, string[]>();
+  const deletedTextures = new Set<WebGLTexture>();
+  const textureBindings: [WebGLTexture | null, WebGLTexture | null][] = [[null, null], [null, null]];
+  let activeUnit = 0, glError: number | null = null;
   let program: WebGLProgram | null = null, framebuffer: WebGLFramebuffer | null = null;
   let texture: WebGLTexture | null = null;
   const canvas = {
@@ -28,8 +44,20 @@ export function fakeGL() {
       return (...args: unknown[]) => {
         calls.push({ name: key, args, program, framebuffer, texture });
         if (key === 'isContextLost' || key === 'isEnabled') return false;
-        if (key === 'getParameter') return args[0] === enums.get('VIEWPORT') || args[0] === enums.get('SCISSOR_BOX') ? [0, 0, 800, 600] :
-          args[0] === enums.get('COLOR_WRITEMASK') ? [true, true, true, true] : 0;
+        if (track && key === 'activeTexture') {
+          const unit = (args[0] as number) - enumValue('TEXTURE0');
+          activeUnit = unit >= 0 && unit < textureBindings.length ? unit : 0;
+          return undefined;
+        }
+        if (key === 'getParameter') {
+          if (track) {
+            if (args[0] === enumValue('TEXTURE_BINDING_2D')) return textureBindings[activeUnit]![0];
+            if (args[0] === enumValue('TEXTURE_BINDING_3D')) return textureBindings[activeUnit]![1];
+            if (args[0] === enumValue('ACTIVE_TEXTURE')) return enumValue('TEXTURE0') + activeUnit;
+          }
+          return args[0] === enums.get('VIEWPORT') || args[0] === enums.get('SCISSOR_BOX') ? [0, 0, 800, 600] :
+            args[0] === enums.get('COLOR_WRITEMASK') ? [true, true, true, true] : 0;
+        }
         if (key === 'shaderSource') sources.set(args[0] as WebGLShader, args[1] as string);
         if (key === 'attachShader') {
           const p = args[0] as WebGLProgram;
@@ -44,7 +72,26 @@ export function fakeGL() {
         if (key === 'getUniformLocation') return { name: args[1] };
         if (key === 'useProgram') program = args[0] as WebGLProgram | null;
         if (key === 'bindFramebuffer') framebuffer = args[1] as WebGLFramebuffer | null;
+        if (key === 'bindTexture' && track) {
+          const tex = args[1] as WebGLTexture | null;
+          if (tex && deletedTextures.has(tex)) glError = enumValue('INVALID_OPERATION');
+          if (args[0] === enumValue('TEXTURE_3D')) textureBindings[activeUnit]![1] = tex;
+          else textureBindings[activeUnit]![0] = tex;
+        }
         if (key === 'bindTexture' && args[0] === enums.get('TEXTURE_2D')) texture = args[1] as WebGLTexture | null;
+        if (key === 'deleteTexture' && track) {
+          const tex = args[0] as WebGLTexture;
+          deletedTextures.add(tex);
+          for (const pair of textureBindings) {
+            if (pair[0] === tex) pair[0] = null;
+            if (pair[1] === tex) pair[1] = null;
+          }
+        }
+        if (key === 'getError' && track) {
+          const error = glError ?? enumValue('NO_ERROR');
+          glError = null;
+          return error;
+        }
         return undefined;
       };
     },

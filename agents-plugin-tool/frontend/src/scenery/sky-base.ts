@@ -7,7 +7,7 @@ import {LAYER_COUNT, SHADOW_SCALES, SHADOW_FACTORS} from './sky-shaders.ts';
 
 import {SKY_STYLES, SKY_ARCHETYPES, defaultDailySeed, normalizeSeed, hashSeed, resolveArchetype, WEATHER_MODES, SEASONS, TOD_MODES, wmoToWeatherState, PRESET_DATA, QUALITY, MORPH_MODES, SHADOW_UNIT, SWEEP_REF_M, SUN_REBAKE_RAD, STATS_WINDOW, computeSunDirection, computeMoonLighting, gradePalette} from './sky-presets.ts';
 import type {RuntimeBlendFrame, WeatherStatePayload, SkyPalette, Vec3, EnvironmentState, SkyEnvironmentFrame, ConcreteSkyArchetypeId, WeatherModeId, SeasonId, TodId, SkyStyleId, SkyArchetypeId, PrecipType} from './types.ts';
-import {saveGL, restoreGL, SAVE_CAPS} from './sky-gl.ts';
+import {saveGL, restoreGL, SAVE_CAPS, dropDeletedTextureBindings} from './sky-gl.ts';
 import {createSkyDraw} from './sky-draw.ts';
 import type {SkyOptions, SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import {resolveSkyProfile} from './sky-profile.ts';
@@ -519,9 +519,15 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     if (next.tier === profile.tier) return;
     if (res && !contextDirty && !gl.isContextLost()) {
       const saved = saveGL(gl);
+      // reallocateUnitTargets deletes every old target texture on success;
+      // null those snapshot bindings so restoreGL binds null instead of a
+      // deleted handle. On failure the old textures survive, so the snapshot
+      // is left untouched for the rollback restore.
+      const doomed = new Set(res.targets.map(t => t.tex));
       try {
         gl.activeTexture(gl.TEXTURE0);
         reallocateUnitTargets(gl, res, next);
+        dropDeletedTextureBindings(saved, doomed);
       } finally { restoreGL(gl, saved); }
     }
     profile = next;
