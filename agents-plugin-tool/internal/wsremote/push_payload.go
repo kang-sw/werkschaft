@@ -31,12 +31,17 @@ func (p WebPushPayload) Redacted(mode PushPreviewMode) WebPushPayload {
 	return p
 }
 
-var pushAttachmentTag = regexp.MustCompile(`(?i)<(?:ws:attach\b[^>]*|/ws:attach[[:space:]]*)>`)
-var pushMarkupTag = regexp.MustCompile(`<[A-Za-z/!][^>]*>`)
+var pushAttachmentTag = regexp.MustCompile(`(?i)<(?:ws:attach\b(?:[^>"']|"[^"]*"|'[^']*')*|/ws:attach[[:space:]]*)>`)
+var pushAttachmentStart = regexp.MustCompile(`(?i)</?ws:attach\b`)
+var pushMarkupTag = regexp.MustCompile(`<[A-Za-z/!](?:[^>"']|"[^"]*"|'[^']*')*>`)
 
 func sanitizePushText(s string, maxRunes int) string {
 	s = strings.ToValidUTF8(s, "�")
 	s = pushAttachmentTag.ReplaceAllString(s, "[attachment]")
+	// Incomplete attachment markup can contain a private path through end of input.
+	if loc := pushAttachmentStart.FindStringIndex(s); loc != nil {
+		s = s[:loc[0]] + "[attachment]"
+	}
 	s = pushMarkupTag.ReplaceAllString(s, "")
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) {

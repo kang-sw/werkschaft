@@ -117,3 +117,30 @@ func TestPushPayloadBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestPushAttachmentSerializedRedaction(t *testing.T) {
+	for _, tt := range []struct{ input, want string }{
+		{`before <ws:attach name="a>b" path="/Users/alice/secret.txt"/> after`, "before [attachment] after"},
+		{`<ws:attach name='a>b' path='/Users/alice/secret.txt'/> after`, "[attachment] after"},
+		{`<WS:ATTACH name="a>b" path="/Users/alice/secret.txt"/> after`, "[attachment] after"},
+		{`<ws:attach path="/Users/alice/secret.txt`, "[attachment]"},
+		{`<ws:attach path='/Users/alice/secret.txt`, "[attachment]"},
+		{`<ws:attach path=/Users/alice/secret.txt`, "[attachment]"},
+		{`<WS:ATTACH path="/Users/alice/secret.txt"`, "[attachment]"},
+		{`<ws:attach name="a>b" path="/Users/alice/secret.txt"/><ws:attach path='/Users/alice/secret.txt'/> tail`, "[attachment][attachment] tail"},
+		{`<ws:attach path="/Users/alice/secret.txt"/></ws:attach> tail`, "[attachment][attachment] tail"},
+		{`<span name="a>b" path="/Users/alice/secret.txt">after</span>`, "after"},
+	} {
+		b := marshalWebPushPayload(WebPushPayload{Preview: tt.input, RoomTitle: tt.input, SenderLabel: tt.input, HostLabel: tt.input})
+		if bytes.Contains(b, []byte("/Users/alice/secret.txt")) {
+			t.Fatalf("serialized path leak: %s", b)
+		}
+		var got WebPushPayload
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Preview != tt.want || got.RoomTitle != tt.want || got.SenderLabel != tt.want || got.HostLabel != tt.want {
+			t.Fatalf("%q: %+v, want %q", tt.input, got, tt.want)
+		}
+	}
+}
