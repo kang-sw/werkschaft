@@ -4,6 +4,7 @@ package wsdashboard
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -87,11 +88,10 @@ func renameCompanionAt(dir, _ *os.File, tmpName, name string) error {
 	return nil
 }
 
-// publishCompanionNoReplaceAt links tmpName to name without replacing an
-// existing entry, always unlinks tmpName, and fsyncs dir after publishing.
-// If unlink or dir sync fails after Linkat succeeded, rollback removes name
-// only while it still shares tmp's file identity.
-func publishCompanionNoReplaceAt(dir, tmp *os.File, tmpName, name string) (bool, error) {
+// publishCompanionNoReplaceAt publishes a complete file without replacing a
+// destination. Once linked, the destination belongs to native writers too:
+// later failures retain it because pathname cleanup cannot be conditional.
+func publishCompanionNoReplaceAt(dir, _ *os.File, tmpName, name string, afterLink func() error) (bool, error) {
 	dirFD, path := companionAtPath(dir, name)
 	oldPath := filepath.Join(dir.Name(), tmpName)
 	if err := unix.Linkat(dirFD, tmpName, dirFD, name, 0); err != nil {
@@ -101,37 +101,22 @@ func publishCompanionNoReplaceAt(dir, tmp *os.File, tmpName, name string) (bool,
 		return false, &os.LinkError{Op: "link", Old: oldPath, New: path, Err: err}
 	}
 	runtime.KeepAlive(dir)
+	var postLinkErr error
+	if afterLink != nil {
+		postLinkErr = afterLink()
+	}
 	unlinkErr := unix.Unlinkat(dirFD, tmpName, 0)
 	runtime.KeepAlive(dir)
+	if postLinkErr != nil {
+		return false, fmt.Errorf("%s retained on disk after publication failure to preserve concurrent native writes: %w", name, postLinkErr)
+	}
 	if unlinkErr != nil && !errors.Is(unlinkErr, unix.ENOENT) {
-		_ = rollbackCompanionLinkAt(dir, tmp, name)
-		return false, &os.PathError{Op: "remove", Path: oldPath, Err: unlinkErr}
+		return false, fmt.Errorf("%s retained on disk after temporary-link cleanup failure to preserve concurrent native writes: %w", name, unlinkErr)
 	}
 	if err := dir.Sync(); err != nil {
-		_ = rollbackCompanionLinkAt(dir, tmp, name)
-		return false, &os.PathError{Op: "sync", Path: dir.Name(), Err: err}
+		return false, fmt.Errorf("%s retained on disk after directory sync failure to preserve concurrent native writes: %w", name, err)
 	}
 	return false, nil
-}
-
-func rollbackCompanionLinkAt(dir, tmp *os.File, name string) error {
-	expected, err := tmp.Stat()
-	if err != nil {
-		return err
-	}
-	cur, err := openCompanionPackEntry(dir, name, false)
-	if err != nil {
-		return err
-	}
-	defer cur.Close()
-	curInfo, err := cur.Stat()
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(expected, curInfo) {
-		return os.ErrExist
-	}
-	return removeCompanionAt(dir, name)
 }
 
 func removeCompanionAt(dir *os.File, name string) error {

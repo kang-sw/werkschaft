@@ -162,7 +162,7 @@ func renameCompanionAt(dir, tmp *os.File, _, name string) error {
 
 // publishCompanionNoReplaceAt publishes tmp at name relative to the pinned
 // directory handle without FILE_RENAME_REPLACE_IF_EXISTS.
-func publishCompanionNoReplaceAt(dir, tmp *os.File, _, name string) (bool, error) {
+func publishCompanionNoReplaceAt(dir, tmp *os.File, _, name string, _ func() error) (bool, error) {
 	return false, wsstate.RenameFileAt(dir, tmp, name, false)
 }
 

@@ -73,7 +73,7 @@ func TestCompanionStudioMaterializeRollbackPreservesNativeEdits(t *testing.T) {
 		{"sentinel", "phone_browse", "clips-v2/phone_browse.clip2.json", false},
 		{"state_machine", "", "state-machine.js", true},
 	} {
-		for _, mode := range []string{"unchanged", "in_place_edit", "replacement", "replacement_same_bytes", "remove_hook_edit"} {
+		for _, mode := range []string{"unchanged", "in_place_edit", "replacement", "replacement_same_bytes", "replacement_after_open"} {
 			t.Run(asset.name+"/"+mode, func(t *testing.T) {
 				f := newCompanionClipFixture(t, "")
 				session := companionStudioBind(t, f)
@@ -84,9 +84,6 @@ func TestCompanionStudioMaterializeRollbackPreservesNativeEdits(t *testing.T) {
 				hit := false
 				injected := errors.New("manifest publication failed")
 				f.d.companionPacks.fault = func(op, name string) error {
-					if mode == "remove_hook_edit" && op == "remove" && name == filepath.Base(target) {
-						return os.WriteFile(target, authored, 0o600)
-					}
 					if op != "rename" || name != companionManifestName {
 						return nil
 					}
@@ -95,13 +92,22 @@ func TestCompanionStudioMaterializeRollbackPreservesNativeEdits(t *testing.T) {
 						if err := os.WriteFile(target, authored, 0o600); err != nil {
 							return err
 						}
-					} else if mode == "replacement" || mode == "replacement_same_bytes" {
+					} else if mode == "replacement" || mode == "replacement_same_bytes" || mode == "replacement_after_open" {
 						if mode == "replacement_same_bytes" {
 							var err error
 							authored, err = os.ReadFile(target)
 							if err != nil {
 								return err
 							}
+						}
+						if mode == "replacement_after_open" {
+							// Hold the original fd while replacing its pathname.
+							// Cleanup based on that fd would validate stale bytes.
+							fd, err := openCompanionPackEntry(nil, target, false)
+							if err != nil {
+								return err
+							}
+							t.Cleanup(func() { _ = fd.Close() })
 						}
 						replacement := filepath.Join(filepath.Dir(target), "native-replacement")
 						if err := os.WriteFile(replacement, authored, 0o600); err != nil {
@@ -114,15 +120,21 @@ func TestCompanionStudioMaterializeRollbackPreservesNativeEdits(t *testing.T) {
 					return injected
 				}
 				t.Cleanup(func() { f.d.companionPacks.fault = nil })
-				if _, err := f.d.CompanionStudioMaterialize(session.ReplyID, asset.key, asset.sm); err == nil {
-					t.Fatal("manifest failure was ignored")
+				seq, _, _ := f.d.companionStudioHub(companionClipTestPack).since(0)
+				_, err := f.d.CompanionStudioMaterialize(session.ReplyID, asset.key, asset.sm)
+				if err == nil || !strings.Contains(err.Error(), "retained on disk") {
+					t.Fatalf("expected retained-file transaction diagnostic: %v", err)
+				}
+				if events := companionSMRecords(t, f, seq); len(events) != 0 {
+					t.Fatalf("failure notified: %+v", events)
 				}
 				if !hit {
 					t.Fatal("manifest publication fault hook did not run")
 				}
 				if mode == "unchanged" {
-					if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
-						t.Fatalf("failed transaction left materialized file: %v", err)
+					data, err := os.ReadFile(target)
+					if err != nil || len(data) == 0 {
+						t.Fatalf("published file not retained: %v", err)
 					}
 				} else if got := f.file(t, asset.path); !bytes.Equal(got, authored) {
 					t.Fatalf("rollback removed native author's bytes: %q", got)
