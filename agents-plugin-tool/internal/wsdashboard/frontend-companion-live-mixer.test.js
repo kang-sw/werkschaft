@@ -149,7 +149,7 @@ test("live clip runtime drives script base/overlays/spawns, base:null neutral, o
   rt.dispose();
 });
 
-test("directed priority-62 beat overrides base while script overlays continue, including procedural stand", async () => {
+test("resolvable directed clips replace the script base; clip-less beats keep base and overlays", async () => {
   const engine = await import(clipV2Entry);
   const pack = {
     id: "pack-dir", rev: "r1",
@@ -184,13 +184,18 @@ test("directed priority-62 beat overrides base while script overlays continue, i
   const overlayTime = rt.getState().layers.find(l => l.id === "face").time;
   assert.ok(overlayTime >= 0.29, `overlay clock kept running: ${overlayTime}`);
 
-  // Procedural-only directed beat (pose: "stand") clears base to procedural while overlay keeps running.
-  rt.sync("", "", undefined, 3, false, { directedBeat: { pose: "stand", expression: "happy" } });
+  // Ending the directed clip restores the script base.
+  rt.sync("", "", undefined, 3, false);
   rt.frame(0.2, dummyInputs);
-  assert.deepEqual(rt.getState().layers.map(l => `${l.id}:${l.key}`), ["face:pack_face"]);
+  assert.deepEqual(rt.getState().layers.map(l => `${l.id}:${l.key}`), ["base:wave", "face:pack_face"]);
 
-  // Directed beat ends -> script base resumes.
-  rt.sync("", "", undefined, 4, false);
+  // A clip-less directed beat keeps the script base and overlays active.
+  rt.sync("", "", undefined, 4, false, { directedBeat: { pose: "stand", expression: "happy" } });
+  rt.frame(0.2, dummyInputs);
+  assert.deepEqual(rt.getState().layers.map(l => `${l.id}:${l.key}`), ["base:wave", "face:pack_face"]);
+
+  // Ending the clip-less beat keeps the script base active.
+  rt.sync("", "", undefined, 5, false);
   rt.frame(0.1, dummyInputs);
   assert.deepEqual(rt.getState().layers.map(l => `${l.id}:${l.key}`), ["base:wave", "face:pack_face"]);
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext, runInNewContext } from "node:vm";
 import { createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds } from "./classic-map.ts";
 import { shouldDropScriptIntent } from "./intent.ts";
 import { translateUpdateClassic, createLiveSignals } from "./live-signals.ts";
@@ -11,6 +11,48 @@ import { scriptCatalog } from "./catalog.ts";
 const assets = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
 const source = (name: string) => readFileSync(new URL(name, assets), "utf8");
 const lib = { createClassicTranslator, URGENT_CLASSIC_KINDS, urgentClassicKinds, shouldDropScriptIntent, translateUpdateClassic };
+
+test("clip-less directed beats keep script base ownership and directed expression/gaze", async t => {
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const host = {
+    onDiagnostic() {}, state: () => ({ status: "active" }), contract: () => "update", isUpdateActive: () => true,
+    queueEvent() {}, onMixerState: () => () => {}, onSwapLaptop: () => () => {}, setPaused() {},
+    async load() { return { status: "active" }; },
+    startUpdateTicker() { started(); return () => {}; }, dispose() {},
+  };
+  const testLib = { ...lib, mergeScenarioTable, scriptCatalog, createLiveSignals,
+    createSandboxHost: () => host, bindLiveProducers: () => () => {} };
+  const C: any = {};
+  const context = createContext({ window: { WsCompanion: C, WsCompanionBuiltins: { scenarios: {}, fx: {} } }, testLib, Date, console, performance,
+    fetch: async () => ({ ok: true, text: async () => "export function update() {}" }) });
+  for (const name of ["clip-v2", "scenarios", "state-machine"]) {
+    runInContext(source("dashboard-companion-" + name + ".js")
+      .replace('import("/s/companion-state-machine.mjs")', "Promise.resolve(testLib)"), context);
+  }
+  const runner = { hooks: {}, fire() {}, reset() {}, clear() {}, endReply() {} };
+  const pack = { id: "ownership", rev: "one", stateMachine: { bytes: 1 }, manifest: {} };
+  const S = { runner, model: pack, now: 1,
+    mixerState: { base: { clip: "laptop_steady" }, expression: "focused", gaze: "desk" } };
+  t.after(() => C.stateMachine.detach());
+  C.stateMachine.attach(S, pack);
+  await ready;
+  assert.equal(C.stateMachine.isUpdateActive(), true);
+  for (const directed of [{ quip: "hi" }, { expression: "happy", gaze: "camera" }]) {
+    assert.equal(C.stateMachine.scriptOwnsBase(S, directed), true);
+    const passive = { pose: "stand", expression: "idle", gaze: "cursor", ...directed };
+    const composed = C.stateMachine.composeBeat(S, passive, { entry: { priority: 62 }, beat: directed });
+    assert.equal(composed.expression, directed.expression ?? "focused");
+    assert.equal(composed.gaze, directed.gaze ?? "desk");
+  }
+  const directed = { gesture: "wave", expression: "happy", gaze: "camera" };
+  assert.equal(C.clipV2.hasDirectedClip(pack, directed), true);
+  assert.equal(C.stateMachine.scriptOwnsBase(S, directed), false);
+  const composed = C.stateMachine.composeBeat(S, directed, { entry: { priority: 62 }, beat: directed });
+  assert.equal(composed.expression, "happy");
+  assert.equal(composed.gaze, "camera");
+  assert.equal(C.stateMachine.scriptOwnsBase(S, { gesture: "unresolved" }), true);
+});
 
 test("update wrapper queues urgent, passthrough and ordinary triggers without classic replays; fallback is reversible", () => {
   const fired: string[] = [], events: any[] = [];
