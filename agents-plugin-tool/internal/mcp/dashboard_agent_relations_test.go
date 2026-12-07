@@ -119,7 +119,7 @@ func TestDashboardAgentBadgeMemoDeltas(t *testing.T) {
 	readPageOK(t, src, reg)
 	first := readPageOK(t, src, reg)
 	before, topics := boardRenders(src), topicRenderCounts(src)
-	if !reflect.DeepEqual(first.BoardAgents, []string{"child"}) || !strings.Contains(string(first.Board.Board), `href="/s/child"`) {
+	if !reflect.DeepEqual(first.BoardAgents, []string{"child"}) || !strings.Contains(string(pageBoardHTML(first)), `href="/s/child"`) {
 		t.Fatalf("badge or relation dependency absent: %v", first.BoardAgents)
 	}
 	snap.Agents[0].OutputTps++
@@ -130,7 +130,7 @@ func TestDashboardAgentBadgeMemoDeltas(t *testing.T) {
 	}
 	snap.Agents[0].Status, snap.Agents[0].Holding, snap.Agents[0].Alive = "done", true, true
 	changed := readPageOK(t, src, reg)
-	if changed.BoardAgentStamp == first.BoardAgentStamp || !strings.Contains(string(changed.Board.Board), ">idle</span>") || boardRenders(src) != before+1 {
+	if changed.BoardAgentStamp == first.BoardAgentStamp || !strings.Contains(string(pageBoardHTML(changed)), ">idle</span>") || boardRenders(src) != before+1 {
 		t.Fatal("related status did not refresh board")
 	}
 	after := topicRenderCounts(src)
@@ -139,12 +139,12 @@ func TestDashboardAgentBadgeMemoDeltas(t *testing.T) {
 	}
 	host.records["child"] = wsagent.Record{ClosedAt: "closed", Tier: "large"}
 	closed := readPageOK(t, src, reg)
-	if !strings.Contains(string(closed.Board.Board), `data-agent-status="closed"`) || len(closed.BoardAgents) != 1 {
+	if !strings.Contains(string(pageBoardHTML(closed)), `data-agent-status="closed"`) || len(closed.BoardAgents) != 1 {
 		t.Fatal("closed relation not retained")
 	}
 	update("remove")
 	removed := readPageOK(t, src, reg)
-	if len(removed.BoardAgents) != 0 || strings.Contains(string(removed.Board.Board), `class="wb-agent"`) {
+	if len(removed.BoardAgents) != 0 || strings.Contains(string(pageBoardHTML(removed)), `class="wb-agent"`) {
 		t.Fatal("removed relation retained")
 	}
 }

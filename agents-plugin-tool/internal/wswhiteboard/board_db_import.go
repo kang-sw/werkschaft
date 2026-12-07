@@ -13,6 +13,7 @@ import (
 )
 
 func (b *BoardDB) importState(state *State, meta *folderSession, legacy FolderStore) error {
+	state = state.clone()
 	known := make(map[string]string, len(meta.Topics))
 	for _, ref := range meta.Topics {
 		known[ref.Key] = ref.Dir
@@ -68,10 +69,16 @@ func (b *BoardDB) importState(state *State, meta *folderSession, legacy FolderSt
 			return err
 		}
 	}
+	display := buildBoardDisplay(state, nil, nil)
+	if err := writeBoardDisplay(tx, display, nil, rows.Dirs, meta.Generation); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	b.state = state.clone()
+	b.state = state
+	b.full = true
+	b.display = display
 	b.generation = meta.Generation
 	b.importedGeneration = meta.Generation
 	b.nextTopic = rows.NextTopic
@@ -135,7 +142,12 @@ func boardInsertAll(tx *sql.Tx, rows boardDBRows, generation, imported int, bund
 	return nil
 }
 
-func (b *BoardDB) load() error {
+func (b *BoardDB) load() error { return b.loadMode(true) }
+
+func (b *BoardDB) loadMode(full bool) error {
+	if full {
+		b.observe("entries-full-load")
+	}
 	var schema int
 	var stateJSON, itemOrderJSON []byte
 	if err := b.db.QueryRow(`SELECT schema_version,generation,imported_generation,next_topic,state_json,item_order_json FROM board_meta WHERE id=1`).Scan(&schema, &b.generation, &b.importedGeneration, &b.nextTopic, &stateJSON, &itemOrderJSON); err != nil {
@@ -183,34 +195,12 @@ func (b *BoardDB) load() error {
 		if topic.Doc != nil && topic.Doc.Name != key {
 			return fmt.Errorf("whiteboard board DB topic %s: key mismatch", dir)
 		}
-		entryRows, err := b.db.Query(`SELECT e.entry_json,p.body FROM entries e LEFT JOIN panels p ON p.entry_id=e.entry_id WHERE e.topic_dir=? ORDER BY e.entry_seq`, dir)
-		if err != nil {
-			return err
-		}
 		var entries []Entry
-		for entryRows.Next() {
-			var data []byte
-			var panel sql.NullString
-			if err := entryRows.Scan(&data, &panel); err != nil {
-				entryRows.Close()
+		if full {
+			entries, err = b.queryEntriesLocked("entries-full-load", `SELECT e.entry_json,p.body FROM entries e LEFT JOIN panels p ON p.entry_id=e.entry_id WHERE e.topic_dir=? ORDER BY e.entry_seq`, dir)
+			if err != nil {
 				return err
 			}
-			var entry Entry
-			if err := json.Unmarshal(data, &entry); err != nil {
-				entryRows.Close()
-				return err
-			}
-			if entry.Kind == EntryPanel {
-				if !panel.Valid {
-					entryRows.Close()
-					return fmt.Errorf("whiteboard board DB panel %s: body missing", entry.ID)
-				}
-				entry.Text = panel.String
-			}
-			entries = append(entries, entry)
-		}
-		if err := errors.Join(entryRows.Err(), entryRows.Close()); err != nil {
-			return err
 		}
 		if topic.Doc != nil {
 			topic.Doc.Entries = entries
@@ -289,6 +279,7 @@ func (b *BoardDB) load() error {
 	if err := errors.Join(mrows.Err(), mrows.Close()); err != nil {
 		return err
 	}
-	b.state = state.clone()
+	b.state = &state
+	b.full = full
 	return b.loadHoldsLocked()
 }

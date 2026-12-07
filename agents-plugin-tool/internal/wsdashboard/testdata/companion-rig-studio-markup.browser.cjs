@@ -278,7 +278,7 @@ async function zoomTo200ByWheel(page) {
     await ready(page, vrm1);
     await page.locator('[data-deck-key="' + key + '"]').click({ timeout: 30000 });
     await page.waitForFunction(() => window.WsCompanion._rigStudio.getSelectedItem()?.v2Asset &&
-      document.querySelector('#lane [data-at]'));
+      document.querySelector('#w2Lanes .w2-dia[data-at]'));
     await initChatIdle(page);
 
     // Put transform mode in translate before entering so E (eraser) and W isolation are measurable.

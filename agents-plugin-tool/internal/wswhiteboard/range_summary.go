@@ -1,0 +1,166 @@
+package wswhiteboard
+
+import (
+	"database/sql"
+	"encoding/json"
+	"reflect"
+	"strings"
+)
+
+// Range facts are Type 4 disposable derived rows, keyed separately from live
+// topic payloads. Cold live opens select ONLY board/topic keys and never decode
+// these rows. No schema/authoritative-table change: old writers ignore this
+// table and invalidate its generation stamp. Format/generation mismatch causes
+// exactly one rebuild. Each range reads only its selected entry IDs.
+const rangeFactPrefix = "$range:"
+
+type rangeEntryFact struct {
+	Seq     int               `json:"-"`
+	Version *panelVersionFact `json:"v,omitempty"`
+	First   bool              `json:"f,omitempty"`
+	Changed bool              `json:"c,omitempty"`
+	Created []int             `json:"a,omitempty"`
+	Inputs  []inputHeader     `json:"i,omitempty"`
+}
+
+func buildRangeFacts(f topicFacts, entries []Entry) map[string]rangeEntryFact {
+	out := map[string]rangeEntryFact{}
+	for _, e := range entries {
+		fact := rangeEntryFact{Seq: e.Seq, Created: f.Timeline.CreatedAt[e.ID]}
+		if version, ok := f.Stream.Versions[e.ID]; ok {
+			fact.Version = &version
+		}
+		if f.Timeline.FirstBatch[e.Seq] == e.ID {
+			fact.First = true
+			fact.Changed = f.Timeline.Changed[e.Seq]
+			fact.Inputs = f.Inputs[e.Seq]
+		}
+		if fact.Version != nil || fact.First || len(fact.Created) > 0 {
+			out[e.ID] = fact
+		}
+	}
+	return out
+}
+
+// Only the batch's first entry can show its input header. Copy on change;
+// previously published summaries remain immutable across failed transactions.
+func refreshRangeInputs(facts map[string]rangeEntryFact, inputs map[int][]inputHeader) map[string]rangeEntryFact {
+	var out map[string]rangeEntryFact
+	for id, fact := range facts {
+		if !fact.First || reflect.DeepEqual(fact.Inputs, inputs[fact.Seq]) {
+			continue
+		}
+		if out == nil {
+			out = map[string]rangeEntryFact{}
+			for key, v := range facts {
+				out[key] = v
+			}
+		}
+		fact.Inputs = inputs[fact.Seq]
+		out[id] = fact
+	}
+	if out == nil {
+		return facts
+	}
+	return out
+}
+
+func writeRangeFacts(tx *sql.Tx, next, prior map[string]rangeEntryFact) error {
+	for id := range prior {
+		if _, ok := next[id]; !ok {
+			if _, err := tx.Exec("DELETE FROM display_summary WHERE topic_dir=?", rangeFactPrefix+id); err != nil {
+				return err
+			}
+		}
+	}
+	for id, fact := range next {
+		if old, ok := prior[id]; ok && reflect.DeepEqual(old, fact) {
+			continue
+		}
+		raw, err := json.Marshal(fact)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("INSERT INTO display_summary(topic_dir,payload) VALUES(?,?) ON CONFLICT(topic_dir) DO UPDATE SET payload=excluded.payload", rangeFactPrefix+id, raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *BoardDB) rangeFactsLocked(summary *topicDisplaySummary, entries []Entry) (topicFacts, error) {
+	f := summary.Facts
+	f.Stream.Versions = map[string]panelVersionFact{}
+	f.Timeline.CreatedAt = map[string][]int{}
+	f.Timeline.FirstBatch = map[int]string{}
+	f.Timeline.Changed = map[int]bool{}
+	f.Inputs = map[int][]inputHeader{}
+	facts := summary.Range
+	if facts == nil {
+		keys := make([]any, 0, len(entries))
+		for _, e := range entries {
+			keys = append(keys, rangeFactPrefix+e.ID)
+		}
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(keys)), ",")
+		b.observe("range-facts-read")
+		rows, err := b.db.Query("SELECT topic_dir,payload FROM display_summary WHERE topic_dir IN ("+marks+")", keys...)
+		if err != nil {
+			return f, err
+		}
+		defer rows.Close()
+		facts = map[string]rangeEntryFact{}
+		decoded := 0
+		defer func() { b.observeRows("range-facts-read", decoded) }()
+		for rows.Next() {
+			var key string
+			var raw []byte
+			if err := rows.Scan(&key, &raw); err != nil {
+				return f, err
+			}
+			var fact rangeEntryFact
+			if err := json.Unmarshal(raw, &fact); err != nil {
+				return f, err
+			}
+			facts[strings.TrimPrefix(key, rangeFactPrefix)] = fact
+			decoded++
+		}
+		if err := rows.Err(); err != nil {
+			return f, err
+		}
+	}
+	for _, e := range entries {
+		fact := facts[e.ID]
+		if fact.Version != nil {
+			f.Stream.Versions[e.ID] = *fact.Version
+		}
+		if len(fact.Created) > 0 {
+			f.Timeline.CreatedAt[e.ID] = fact.Created
+		}
+		if fact.First {
+			f.Timeline.FirstBatch[e.Seq] = e.ID
+			f.Timeline.Changed[e.Seq] = fact.Changed
+			f.Inputs[e.Seq] = fact.Inputs
+		}
+	}
+	return f, nil
+}
+
+// Like summary.Entries, Range is a private lazy cache guarded by b.mu and
+// absent from published projections. Warming it must preserve summary pointer
+// identity: incremental writes reuse untouched topic summaries.
+func (b *BoardDB) warmRangeFactsLocked() {
+	if b.display == nil {
+		return
+	}
+	facts := collectTopicFacts(b.state)
+	for _, doc := range b.state.Topics {
+		if summary := b.display.Topics[doc.Name]; summary != nil {
+			if summary.Range == nil {
+				summary.Range = buildRangeFacts(facts[doc.Name], doc.Entries)
+			}
+			if summary.TailRows == nil {
+				summary.TailRows = timelineShells(doc.Entries)
+			}
+		}
+	}
+}

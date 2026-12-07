@@ -15,6 +15,18 @@
   // after a warning), the model (fuzzy searched), and the stepped effort; the runner lists the choices and remembers the
   // last one as the next default.
   var supChats = {}, supChoices = null, supChoicesBusy = false, supH = null, supStore = null, supView = null;
+  var supChoicesGen = 0, supTrackerChoicesGen = 0;
+  function supAccountChanged() {
+    supChoicesGen++;
+    supChoicesBusy = false;
+    var openChat = null;
+    Object.keys(supChats).forEach(function (id) {
+      if (supChats[id] && supChats[id].pop) openChat = supChats[id];
+    });
+    if (openChat) {
+      trackerHarnessAdapter(openChat).load(function () { supDraw(openChat); });
+    }
+  }
   function supHarness(name) {
     var hs = (supChoices && supChoices.harnesses) || [];
     for (var i = 0; i < hs.length; i++) if (hs[i].harness === name) return hs[i];
@@ -53,7 +65,9 @@
       load: function (refresh) {
         if (supChoicesBusy) return;
         supChoicesBusy = true;
+        var accountGen = supChoicesGen, requestGen = ++supTrackerChoicesGen;
         tkFetch("/support/choices", undefined, function (status, v) {
+          if (accountGen !== supChoicesGen || requestGen !== supTrackerChoicesGen) return;
           supChoicesBusy = false;
           if (status === 200 && v && Array.isArray(v.harnesses)) supChoices = v;
           else if (!supChoices) supChoices = { harnesses: [], error: tkErrText(status, v) };

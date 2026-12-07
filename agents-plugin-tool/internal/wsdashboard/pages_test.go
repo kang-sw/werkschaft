@@ -22,6 +22,8 @@ type pageFake struct {
 	pages map[string]PageContent
 	// boards are the whiteboards ReadClosedTopics renders from.
 	boards map[string]*wswhiteboard.State
+	// ranges are the board DBs ReadTopicRange seeks (nil: no range source).
+	ranges map[string]*wswhiteboard.BoardDB
 	// pageReads counts ReadPage calls per reply-id; contactReads counts
 	// ReadContacts calls.
 	pageReads    map[string]int

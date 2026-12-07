@@ -36,7 +36,7 @@ func TestDashboardHydratedHistoryRetainsImageInvalidation(t *testing.T) {
 			if !slices.Contains(initial.Watch, path) {
 				t.Error("lazy image must be watched before any history request")
 			}
-			if !strings.Contains(string(initial.Board.Board), `<template data-history-topic="old" data-lazy></template>`) {
+			if !strings.Contains(string(pageBoardHTML(initial)), `<template data-history-topic="old" data-lazy></template>`) {
 				t.Fatal("fixture must put the image topic beyond the closed cap")
 			}
 			fetch := func() string {
@@ -61,7 +61,7 @@ func TestDashboardHydratedHistoryRetainsImageInvalidation(t *testing.T) {
 					t.Errorf("hydrated image missing from page watch: %s", filepath.Base(want))
 				}
 			}
-			if page.Board != initial.Board {
+			if page.Board != initial.Board || pageBoardHTML(page) != pageBoardHTML(initial) {
 				t.Error("enrolling history watches must not resend an unchanged board")
 			}
 			// Memo hits and unrelated topic writes must not drop hydrated watches.
@@ -81,7 +81,7 @@ func TestDashboardHydratedHistoryRetainsImageInvalidation(t *testing.T) {
 			}
 			waitForDashboardValidation(t)
 			page = readPageOK(t, src, reg)
-			if page.Board.Board == before.Board.Board {
+			if pageBoardHTML(page) == pageBoardHTML(before) {
 				t.Error("an image edit must invalidate the lazy board, not just its memo")
 			}
 			if page.BoardUnits == nil || page.BoardUnits == before.BoardUnits {
@@ -91,19 +91,19 @@ func TestDashboardHydratedHistoryRetainsImageInvalidation(t *testing.T) {
 				t.Error("restored history did not get a new image relay version")
 			}
 			stable := readPageOK(t, src, reg)
-			if stable.Board != page.Board {
+			if stable.Board != page.Board || pageBoardHTML(stable) != pageBoardHTML(page) {
 				t.Error("unchanged history image stamp must settle")
 			}
 			mustWrite(t, f.root, "shots/missing.png", "newly-created-image")
 			waitForDashboardValidation(t)
-			if next := readPageOK(t, src, reg); next.Board.Board == stable.Board.Board {
+			if next := readPageOK(t, src, reg); pageBoardHTML(next) == pageBoardHTML(stable) {
 				t.Error("creating a missing hydrated image must invalidate the lazy board")
 			}
 			// Dependencies and the marker must be reproducible after daemon
 			// replacement, even if the client reconnects without another fetch.
 			current := readPageOK(t, src, reg)
 			fresh := readPageOK(t, dashboardPageSource(t, nil, f.s.sessions.boards), reg)
-			if !slices.Contains(fresh.Watch, path) || fresh.Board != current.Board {
+			if !slices.Contains(fresh.Watch, path) || fresh.Board != current.Board || pageBoardHTML(fresh) != pageBoardHTML(current) {
 				t.Error("replacement source lost image dependencies or changed the deterministic stamp")
 			}
 		})

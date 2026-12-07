@@ -53,6 +53,11 @@
         })
       : null;
     const hasBinaryItem = item => !!(binaryCtrl && binaryCtrl.hasInfo(item));
+    const invalidateChoices = () => {
+      if (window.WsSettingsCombobox && typeof window.WsSettingsCombobox.invalidateChoices === "function") {
+        window.WsSettingsCombobox.invalidateChoices();
+      }
+    };
     const hasHarnessAuth = item => !!(item && (
       item.probed || item.probing || item.auth_required || item.status || pending(item.sign_in) ||
       (item.available && (item.single_slot || item.harness === "agy" || !hasBinaryItem(item)))
@@ -75,7 +80,10 @@
         slotError = "";
         slotErrorHarness = "";
         render();
-        if (result.state === "succeeded") await refreshStatus();
+        if (result.state === "succeeded") {
+          invalidateChoices();
+          await refreshStatus();
+        }
       } catch (_) {
         if (!slotError) {
           slotError = t("js.settings.account.progress_failed");
@@ -94,12 +102,18 @@
       if (path === "slots/sign-in/start") closeReauthPicker(false);
       render();
       let shouldRefresh = path === "slots/switch" || path === "slots/add" || path === "slots/remove";
+      let mutatedChoices = false;
       try {
         const result = await accountRequest(path, body);
         if (path.startsWith("slots/sign-in/")) {
           slotSignIn = result;
           scheduleSlotPoll();
-          if (path === "slots/sign-in/complete" && result?.state === "succeeded") shouldRefresh = true;
+          if (path === "slots/sign-in/complete" && result?.state === "succeeded") {
+            shouldRefresh = true;
+            mutatedChoices = true;
+          }
+        } else if (path === "slots/switch" || path === "slots/add" || path === "slots/remove") {
+          mutatedChoices = true;
         }
         if (path === "slots/add") closeSlotAddEditor();
       } catch (error) {
@@ -107,6 +121,7 @@
         slotErrorHarness = body?.harness || "";
       } finally {
         slotBusy = false;
+        if (mutatedChoices) invalidateChoices();
         if (shouldRefresh) await refreshStatus();
         render();
       }
@@ -375,7 +390,10 @@
         harnessAuthSignIn = nextSignIn;
         harnessAuthError = "";
         render();
-        if (nextSignIn?.state === "succeeded") await refreshStatus();
+        if (nextSignIn?.state === "succeeded") {
+          invalidateChoices();
+          await refreshStatus();
+        }
       } catch (_) {
         if (!harnessAuthError) {
           harnessAuthError = t("js.settings.account.progress_failed");
@@ -394,6 +412,7 @@
       try {
         const result = await accountRequest(path, body);
         if (path === "harness-auth/reverify") {
+          invalidateChoices();
           await refreshStatus();
         } else if (result) {
           harnessAuthSignIn = result;

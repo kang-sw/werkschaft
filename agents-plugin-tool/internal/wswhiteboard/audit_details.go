@@ -52,6 +52,9 @@ func (b *BoardDB) AuditDetails(topic string, reqs []AuditDetailRequest) ([]byte,
 	if b.closed {
 		return nil, revision, ErrAuditBoardClosed
 	}
+	if err := b.ensureFullLocked(); err != nil {
+		return nil, revision, err
+	}
 	s := b.state
 	if s != nil && topic != "" {
 		topic = s.resolveTopic(topic)

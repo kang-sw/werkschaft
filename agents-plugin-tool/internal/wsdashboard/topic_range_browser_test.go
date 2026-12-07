@@ -1,0 +1,148 @@
+package wsdashboard
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
+)
+
+// ReadTopicRange serves bounded pages from a real board DB, as the ws-mcp
+// source does, without its memo.
+func (p *pageFake) ReadTopicRange(reg Registration, lang, name string, q TopicRangeQuery) (TopicRange, bool) {
+	p.mu.Lock()
+	db := p.ranges[reg.ReplyID]
+	p.mu.Unlock()
+	if db == nil {
+		return TopicRange{}, false
+	}
+	rows, _, _, err := db.TopicRange(name, q.Cursor, q.Limit, q.Before)
+	if err != nil {
+		return TopicRange{}, false
+	}
+	html, err := wswhiteboard.RenderRangeRows(rows, wswhiteboard.ViewInput{ReplyID: reg.ReplyID}, lang)
+	if err != nil {
+		return TopicRange{}, false
+	}
+	meta := rows.Metadata()
+	return TopicRange{Topic: name, RowsHTML: html, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}, true
+}
+
+// rangeTopicBoard is one topic of 186 entries: a leading lazy gap e1..e140
+// (three 50-entry pages from before=141), the anchor e141, a middle lazy gap
+// e142..e180 and tall anchors e181..e186 (one batch with e141), so the initial
+// bottom window never reaches a lazy gap. Blocks of 25 put an owner-input
+// system row ahead of a long system run, so page seams cut runs.
+func rangeTopicBoard(edited bool) *wswhiteboard.State {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	tall := strings.Repeat("A tall tail row keeps the bottom window full without reading lazy history. ", 40)
+	doc := wswhiteboard.TopicDoc{Name: "range", Body: "Range topic body", Changed: 1, ChangedAt: start.Format(time.RFC3339)}
+	if edited {
+		doc.Body = "Edited range body marker"
+	}
+	for n := 1; n <= 186; n++ {
+		at := start.Add(time.Duration(n) * time.Minute)
+		e := wswhiteboard.Entry{ID: fmt.Sprintf("e%d", n), Kind: wswhiteboard.EntrySystem, Text: fmt.Sprintf("System note %d", n), At: at.Format(time.RFC3339)}
+		switch {
+		case n <= 140:
+			block := (n - 1) / 25
+			e.Seq = 100 + block
+			switch (n - 1) % 25 {
+			case 0:
+				e.Inputs = []byte(fmt.Sprintf(`[{"inbox_id":"in-%d","sent_at":%d,"excerpt":"Owner note %d","chip_ids":[]}]`, block, at.Add(-30*time.Second).UnixMilli(), block))
+			case 21:
+				e.Kind, e.Text = wswhiteboard.EntryAgent, fmt.Sprintf("Agent reply %d", n)
+			}
+		case n == 141 || n > 180:
+			e.Seq, e.Kind, e.Text = 900, wswhiteboard.EntryAgent, fmt.Sprintf("Anchor %d. %s", n, tall)
+		default:
+			e.Seq = 800
+			if n == 160 {
+				e.Kind, e.Text = wswhiteboard.EntryAgent, "Middle agent reply"
+			}
+		}
+		doc.Entries = append(doc.Entries, e)
+	}
+	st := &wswhiteboard.State{Seq: 1, EntrySeq: 186, LoadedAt: "2026-12-06T00:00:00.000Z", Topics: []wswhiteboard.TopicDoc{doc}}
+	if edited {
+		st.Seq++
+	}
+	return st
+}
+
+func rangeTopicPage(t *testing.T, st *wswhiteboard.State, incarnation string) PageContent {
+	t.Helper()
+	view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "boardsession", LazyHistory: true})
+	regions, topics, err := wswhiteboard.RenderRegionsWithTopics(view, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return PageContent{HasBoard: true, Seq: st.Seq, BoardIncarnation: incarnation, Board: regions, BoardUnits: NewBoardUnits(topics)}
+}
+
+// TestTopicRangeGapBrowser drives explicit lazy-gap loads in Chromium against
+// the served range route, in light and dark themes.
+func TestTopicRangeGapBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := startPageFixture(t)
+	st := rangeTopicBoard(false)
+	db, err := wswhiteboard.CreateBoardDB(t.TempDir(), st, wswhiteboard.BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	probe, _, _, err := db.TopicRange("range", 0, 1, false)
+	if err != nil || probe.Metadata().LoadedAt == "" {
+		t.Fatalf("board DB incarnation: %v", err)
+	}
+	incarnation := probe.Metadata().LoadedAt
+	first, next := rangeTopicPage(t, st, incarnation), rangeTopicPage(t, rangeTopicBoard(true), incarnation)
+	f.src.mu.Lock()
+	f.src.boards["boardsession"] = st
+	f.src.ranges = map[string]*wswhiteboard.BoardDB{"boardsession": db}
+	f.src.mu.Unlock()
+	set := func(page PageContent) {
+		f.src.setPage("boardsession", page)
+		f.d.index.Nudge("boardsession", f.project)
+		f.d.index.Settle()
+	}
+	updates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { set(next); w.WriteHeader(http.StatusNoContent) }))
+	defer updates.Close()
+	// A board-only session scrolls the document; a live one scrolls the
+	// free board column its center anchor owns.
+	for _, layout := range []string{"board", "live"} {
+		if layout == "live" {
+			writeSnapshot(t, f.dir, "boardsession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 30000,
+				Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying}}})
+		}
+		for _, theme := range []string{"light", "dark"} {
+			t.Run(layout+"/"+theme, func(t *testing.T) {
+				set(first)
+				ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+				defer cancel()
+				out, err := exec.CommandContext(ctx, node, "testdata/topic-range.browser.cjs", f.base, updates.URL, theme, layout).CombinedOutput()
+				t.Log(string(out))
+				if err != nil {
+					t.Fatalf("Chromium topic range %s %s: %v", layout, theme, err)
+				}
+			})
+		}
+	}
+}

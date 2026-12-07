@@ -48,6 +48,8 @@ import (
 type AgyBackend struct {
 	// Command is the agy executable; empty looks up "agy" on PATH.
 	Command string
+	// ResolveSlotHome returns the active named slot home for model discovery.
+	ResolveSlotHome func() string
 }
 
 func (b AgyBackend) registration() (string, BackendRegistration) {
@@ -201,6 +203,7 @@ var agyChoices struct {
 	mu      sync.Mutex
 	models  []ModelChoice
 	efforts []string
+	byHome  map[string]agyChoiceEntry
 }
 
 // Choices uses the last session's report, else a session-less listing.
@@ -302,7 +305,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 			spec.Holder.http2Capture = &wsholder.HTTP2Capture{Path: spec.Lead.FrameTrace, MaxBytes: agyFrameCaptureMaxBytes}
 		}
 	}
-	m := newAgyMapper(spec.SessionID)
+	m := newACPMapper(spec.SessionID, agyDialect{slotHome: agySlotHome(spec)})
 	// Set before startChild: a rejoin's holder replay maps through m too.
 	m.lead = spec.Lead != nil
 	m.ephemeral = spec.Ephemeral

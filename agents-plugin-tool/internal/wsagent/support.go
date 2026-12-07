@@ -142,11 +142,17 @@ type Support struct {
 	meta  *wsmeta.Store
 	state supportState
 
-	// choicesMu guards cache; a listing runs under it, so concurrent
-	// requests share one.
+	// choicesMu guards cached results and per-harness listing flights. It is
+	// never held while a lister performs I/O or waits for a subprocess.
 	binarySeen uint64 // guarded by choicesMu
 	choicesMu  sync.Mutex
 	cache      map[string]cachedChoices
+	listings   map[string]*supportChoiceFlight
+	choiceRev  map[string]uint64
+
+	refreshMu sync.Mutex
+	refresh   map[string]*choiceRefresh
+	warming   map[string]bool // guarded by choicesMu
 
 	// pickerMu guards pickerCache and pickerBusy: the picker harnesses' listings
 	// run in the background, never under choicesMu, so a slow public endpoint
@@ -157,6 +163,7 @@ type Support struct {
 }
 
 type cachedChoices struct {
+	slotContext      choiceCacheContext
 	binaryGeneration uint64
 	revision         uint64
 	at               time.Time
@@ -430,41 +437,10 @@ func choiceExecutableError(lister ChoiceLister) string {
 	return ""
 }
 
-// InvalidateChoices drops cached choice listings for harness, or for every
-// harness when harness is empty, so subsequent /support/choices requests
-// re-probe immediately.
-func (s *Support) InvalidateChoices(harness string) {
-	if s == nil {
-		return
-	}
-	s.choicesMu.Lock()
-	if harness == "" {
-		clear(s.cache)
-	} else {
-		delete(s.cache, harness)
-	}
-	s.choicesMu.Unlock()
-	s.pickerMu.Lock()
-	if harness == "" {
-		clear(s.pickerCache)
-	} else {
-		delete(s.pickerCache, harness)
-	}
-	s.pickerMu.Unlock()
-}
-
-// listChoices fills each available harness's models and efforts, from the
-// cache when fresh. A listing failure is that harness's error alone, and is
-// cached briefly too. A listing runs apart from ctx's cancellation, bounded
-// by choicesTimeout alone: a request its caller abandoned still fills the
-// cache for the next one instead of leaving it to list again.
+// listChoices fills available harnesses from session reports or a fresh cache.
+// A cold caller performs its listing without choicesMu; concurrent callers see
+// pending choices until that harness's flight finishes.
 func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending bool) {
-	s.choicesMu.Lock()
-	defer s.choicesMu.Unlock()
-	if generation := binaryGeneration.Load(); s.binarySeen != generation {
-		clear(s.cache)
-		s.binarySeen = generation
-	}
 	for i := range hs {
 		h := &hs[i]
 		backend := s.opts.Runner.opts.Backends[h.Harness].Backend
@@ -492,50 +468,22 @@ func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending
 		if !h.Available {
 			continue
 		}
-		cl, ok := s.opts.Runner.opts.Backends[h.Harness].Backend.(ChoiceLister)
+		cl, ok := backend.(ChoiceLister)
 		if !ok {
 			continue
 		}
-		if reported, ok := cl.(sessionChoiceLister); ok {
-			if models, efforts := reported.sessionChoices(); len(models) > 0 {
-				h.Models, h.Efforts, h.Error = models, efforts, ""
-				continue
-			}
-		}
-		if c, ok := s.cache[h.Harness]; ok && c.fresh(s.opts.Now()) {
-			h.Models, h.Efforts, h.Error = c.models, c.efforts, c.err
+		c, ready := s.harnessChoices(ctx, h.Harness, backend, cl, false)
+		if !ready {
+			pending = true
 			continue
 		}
-		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), choicesTimeout)
-		var models []ModelChoice
-		var efforts []string
-		var observed time.Time
-		var err error
-		if lister, ok := cl.(observedChoiceLister); ok {
-			models, efforts, observed, err = lister.choicesObserved(lctx, s.opts.Now)
-		} else {
-			models, efforts, err = cl.Choices(lctx)
+		if c.models != nil {
+			h.Models = c.models
 		}
-		cancel()
-		// Stamped when the listing ended, not when it began: a listing that
-		// hung until choicesTimeout would otherwise cache an entry already
-		// that old.
-		now := s.opts.Now()
-		if efforts != nil {
-			h.Efforts = efforts
+		if c.efforts != nil {
+			h.Efforts = c.efforts
 		}
-		if err != nil {
-			h.Error = err.Error()
-			s.cache[h.Harness] = cachedChoices{at: now, models: h.Models, efforts: h.Efforts, err: h.Error}
-			continue
-		}
-		if models != nil {
-			h.Models = models
-		}
-		if !observed.IsZero() {
-			now = observed
-		}
-		s.cache[h.Harness] = cachedChoices{at: now, models: h.Models, efforts: h.Efforts}
+		h.Error = c.err
 	}
 	return pending
 }

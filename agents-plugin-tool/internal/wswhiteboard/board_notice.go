@@ -321,6 +321,9 @@ func (b *BoardDB) PeekNotify(reply string, now time.Time, tickets ...TicketResol
 	if b.closed {
 		return time.Time{}, false, fmt.Errorf("whiteboard board DB is closed")
 	}
+	if err := b.ensureFullLocked(); err != nil {
+		return time.Time{}, false, err
+	}
 	p := b.state.planNotice(reply, b.topicDirs, now)
 	next = p.next
 	if p.message != "" {

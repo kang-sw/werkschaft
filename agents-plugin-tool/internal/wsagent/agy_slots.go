@@ -19,7 +19,7 @@ const agyFileTokenStorageEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
 // agySlotHome is the named account's authentication source, including for
 // ephemeral launches. Launch arguments independently select the isolated state.
 func agySlotHome(spec StartSpec) string {
-	return wscred.StripWindowsExtendedPrefix(strings.TrimSpace(spec.AccountConfigDir))
+	return normalizeAgySlotHome(spec.AccountConfigDir)
 }
 
 // agySeedEphemeralSlotAuth copies the CLI's opaque token blob (storage type 5)

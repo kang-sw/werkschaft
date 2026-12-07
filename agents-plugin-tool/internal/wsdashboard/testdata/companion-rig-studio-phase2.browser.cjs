@@ -56,6 +56,7 @@ async function phase2Regressions(page, {capture}) {
 
   await setNumber("studioAuthoring-rotation-0", 23);
   assert.equal((await draft()).dirty, true);
+  if (await page.locator("#btnCompact").getAttribute("aria-pressed") !== "true") await page.locator("#btnCompact").click();
   const track = await page.locator("#track").boundingBox();
   await page.mouse.click(track.x + track.width * .71, track.y + 2);
   await page.waitForFunction(() => !window.WsCompanion._rigStudio.author.getDraftPoseState().dirty);

@@ -28,6 +28,13 @@ func wireAgySlots(t *testing.T, s *planUsageStore, ids ...string) map[string]str
 		if _, err := reg.AddSlot(wscred.AccountSlot{ID: id, Harness: "agy", Label: id, ConfigDir: dir, Managed: true}); err != nil {
 			t.Fatalf("AddSlot(%s): %v", id, err)
 		}
+		tokenDir := wscred.AgyCLIDir(dir)
+		if err := os.MkdirAll(tokenDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tokenDir, "antigravity-oauth-token"), []byte(`{"token":"fixture"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		dirs[id] = dir
 	}
 	if len(ids) > 0 {

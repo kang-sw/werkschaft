@@ -56,7 +56,7 @@ func TestDashboardRecordCacheServesUnchangedParts(t *testing.T) {
 	if readFingerprint(t, src, reg) == first {
 		t.Fatal("a rewritten board part kept the fingerprint")
 	}
-	if !strings.Contains(string(readPageOK(t, src, reg).Board.Board), "q two") {
+	if !strings.Contains(string(pageBoardHTML(readPageOK(t, src, reg))), "q two") {
 		t.Fatal("the page does not show the rewritten board")
 	}
 

@@ -33,6 +33,7 @@ Object.defineProperties(E.prototype, {
   parentNode: {get:function(){return this.parent;}},
   firstChild: {get:function(){return this.children[0] || null;}},
   nextElementSibling: {get:function(){return this.parent && this.parent.children[this.parent.children.indexOf(this)+1] || null;}},
+  previousElementSibling: {get:function(){return this.parent && this.parent.children[this.parent.children.indexOf(this)-1] || null;}},
   isConnected: {get:function(){return root.contains(this);}},
   open: {get:function(){return this.hasAttribute('open');},set:function(v){if(v)this.setAttribute('open','');else this.removeAttribute('open');}}
 });
@@ -42,7 +43,7 @@ E.prototype.closest = function(s){return closest.call(this, s[0] === '#' ? '[id=
 E.prototype.remove = function(){if(this.parent){this.parent.children.splice(this.parent.children.indexOf(this),1);this.parent=null;}};
 E.prototype.insertBefore = function(n,b){var nodes=n.tag==='#fragment'?n.children.slice():[n];var i=b?this.children.indexOf(b):this.children.length;nodes.forEach(c=>c.remove());this.children.splice(i,0,...nodes);nodes.forEach(c=>c.parent=this);};
 E.prototype.appendChild = function(n){this.insertBefore(n,null);return n;};
-E.prototype.cloneNode = function(deep){var n=new E(this.tag,Object.assign({},this.attrs));if(deep)this.children.forEach(c=>n.appendChild(c.cloneNode(true)));if(this.content)n.content=this.content.cloneNode(deep);return n;};
+E.prototype.cloneNode = function(deep){var n=new E(this.tag,Object.assign({},this.attrs));if(this._text)n._text=this._text;if(deep)this.children.forEach(c=>n.appendChild(c.cloneNode(true)));if(this.content)n.content=this.content.cloneNode(deep);return n;};
 E.prototype.getBoundingClientRect = function(){return {top:0,bottom:600,height:600};};
 function templates(n){n.querySelectorAll('template').reverse().forEach(t=>{t.content=new E('#fragment');t.children.slice().forEach(c=>t.content.appendChild(c));});return n;}
 document.createElement = function(tag){var n=new E(tag);if(tag==='template'){n.content=new E('#fragment');Object.defineProperty(n,'innerHTML',{set:function(html){n.content=templates(parse(html));}});}return n;};

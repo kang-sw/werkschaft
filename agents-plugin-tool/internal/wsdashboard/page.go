@@ -134,10 +134,11 @@ type PageContent struct {
 	Reasked map[int]int64
 	// BoardItemStates is projected from the loaded board, including capped history.
 	BoardItemStates map[string]BoardItemState
-	// BoardTargets maps item/entry/panel anchors to topics from loaded state.
-	BoardTargets  map[string]string             `json:"-"`
-	References    wswhiteboard.ReferenceLookup  `json:"-"`
-	SystemEntries map[string]wswhiteboard.Entry `json:"-"`
+	// BoardTargets resolves only the anchors requested by conversation rows.
+	BoardTargets      BoardTargetResolver                       `json:"-"`
+	ResolveReferences func(string) wswhiteboard.ReferenceLookup `json:"-"`
+	References        wswhiteboard.ReferenceLookup              `json:"-"`
+	SystemEntries     SystemEntryResolver                       `json:"-"`
 	// Contacts are the session's mail correspondents, newest exchange first.
 	Contacts []Contact
 	// MailBodies maps a mailbox history entry name (a conversation ring mail

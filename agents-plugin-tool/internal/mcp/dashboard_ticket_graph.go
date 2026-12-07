@@ -17,7 +17,7 @@ var ticketMapJSON = wsdoc.TicketMapJSON
 // ReadTicketGraph is the ticket map's demand-only read. A board with no
 // tickets directory is served as an empty map, not an error.
 func (src *DashboardSessionSource) ReadTicketGraph(reg wsdashboard.Registration) ([]byte, bool, error) {
-	_, _, record, ok, err := src.lookupRecord(reg)
+	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadNone, true, false)
 	if !ok || err != nil {
 		return nil, false, err
 	}

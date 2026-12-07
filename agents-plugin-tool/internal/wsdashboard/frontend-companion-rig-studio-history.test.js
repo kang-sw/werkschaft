@@ -197,6 +197,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
       this.userData = {};
     }
     add(...items) { this.children.push(...items); }
+    dispatchEvent() {}
     remove(item) { this.children = this.children.filter(c => c !== item); }
     traverse(fn) { fn(this); this.children.forEach(c => c.traverse?.(fn)); }
     updateMatrixWorld() {}

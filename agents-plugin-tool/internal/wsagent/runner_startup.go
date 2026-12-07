@@ -65,6 +65,11 @@ func NewRunner(opts Options) *Runner {
 					slots := opts.AccountSlots
 					explicitHome := opts.ExplicitHome
 					reg.Backend = binder.withSlotHomeResolver(func() string {
+						// Some CLIs bind named slots through argv rather than a
+						// config-home environment variable (for example agy).
+						if home := slots.ActiveSlot(harness).ConfigDir; home != "" {
+							return home
+						}
 						return wscred.ResolveHarnessHomeFromRegistry(slots, harness, "", explicitHome, nil)
 					})
 					changed = true

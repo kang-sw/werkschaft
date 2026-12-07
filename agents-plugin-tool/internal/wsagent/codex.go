@@ -103,8 +103,8 @@ var codexChoices struct {
 	byHome map[string]codexChoiceEntry
 }
 
-func (b CodexBackend) Choices(context.Context) ([]ModelChoice, []string, error) {
-	return b.hostedChoices()
+func (b CodexBackend) Choices(ctx context.Context) ([]ModelChoice, []string, error) {
+	return b.hostedChoicesContext(ctx)
 }
 
 // codexEnv removes parent-session identities, but keeps the harness-owned

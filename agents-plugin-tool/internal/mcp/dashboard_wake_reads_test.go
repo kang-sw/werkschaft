@@ -94,7 +94,7 @@ func TestDashboardFolderSharedReadsDuringUpdateAndRender(t *testing.T) {
 	// The latest batch's log line is live on the board; the body version
 	// committed earlier sits in lazy history the page fetches on expand.
 	frags, _ := src.ReadTopicHistory(reg, "", []string{"topic"}, "")
-	if !strings.Contains(string(readPageOK(t, src, reg).Board.Board), "update history") || len(frags) != 1 || !strings.Contains(string(frags[0].HTML), "committed update") {
+	if !strings.Contains(string(pageBoardHTML(readPageOK(t, src, reg))), "update history") || len(frags) != 1 || !strings.Contains(string(frags[0].HTML), "committed update") {
 		t.Fatal("dashboard missed committed mutation")
 	}
 }

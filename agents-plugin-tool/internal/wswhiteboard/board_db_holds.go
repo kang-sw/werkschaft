@@ -32,8 +32,13 @@ func (b *BoardDB) HeldIDs() []int {
 // SnapshotWithHolds returns a detached State copy, current board revision, and
 // sorted held open item IDs under a single lock acquisition.
 func (b *BoardDB) SnapshotWithHolds() (*State, uint64, []int) {
+	b.observe("state-snapshot")
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := b.ensureFullLocked(); err != nil {
+		b.logf("whiteboard snapshot with holds: %v", err)
+		return nil, uint64(b.generation), nil
+	}
 	if b.state == nil {
 		return nil, uint64(b.generation), nil
 	}
@@ -86,6 +91,8 @@ func (b *BoardDB) SetHold(itemID int, held bool) ([]int, error) {
 			return nil, err
 		}
 		b.holds[itemID] = want
+		b.displayRead.Store(nil)
+		b.displayProjection = nil
 		b.armCheckpointLocked()
 		return b.heldIDsLocked(), nil
 	}
@@ -104,6 +111,8 @@ func (b *BoardDB) SetHold(itemID int, held bool) ([]int, error) {
 		return nil, err
 	}
 	delete(b.holds, itemID)
+	b.displayRead.Store(nil)
+	b.displayProjection = nil
 	b.armCheckpointLocked()
 	return b.heldIDsLocked(), nil
 }
@@ -283,6 +292,8 @@ func (b *BoardDB) SetHolds(itemIDs []int, held bool) (changedIDs []int, heldIDs 
 			delete(b.holds, id)
 		}
 	}
+	b.displayRead.Store(nil)
+	b.displayProjection = nil
 	b.armCheckpointLocked()
 	return changedIDs, b.heldIDsLocked(), nil
 }

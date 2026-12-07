@@ -26,13 +26,24 @@
       return r.json();
     }).then(function (res) { return res && Array.isArray(res.topics) ? res.topics : []; });
   };
+  // Bounded reads (stream-range.js) answer one object: a lazy gap's page
+  // ("name=...&before=N|after=N&limit=K") or a panel body ("...&entry=eN").
+  window.wbHistoryRange = function (query) {
+    if (!rid || !window.fetch) return Promise.resolve(null);
+    return fetch("/s/" + rid + "/topic?" + query, { credentials: "same-origin", cache: "no-cache" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+  };
   // Hydrated history kept in the top shell's memory (shellMemo), across
   // frames and their eviction: one entry per topic answer, keyed by
   // everything the answer depends on that the page can see — the session,
   // the theme and language cookies the route renders with, the board's
   // history image stamp, and the topic section's own hash (data-th), which
   // moves with any change to the topic. Bounded to 128 answers and about
-  // 8 MB of HTML.
+  // 8 MB of HTML. Only whole-topic name= answers are stored: tail=, range
+  // and entry= answers never pass through it, so none can serve a later
+  // whole-topic lookup.
   function historyCookie(name) {
     var m = new RegExp("(?:^|;\\s*)" + name + "=([^;]*)").exec(doc.cookie || "");
     return m ? m[1] : "";

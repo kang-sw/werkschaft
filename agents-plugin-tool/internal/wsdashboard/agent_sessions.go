@@ -131,6 +131,20 @@ type SupportMetaHost interface {
 	LoadLegacy()
 }
 
+// SupportChoicesInvalidator is an optional extension on d.support that
+// synchronously expires cached /support/choices state for one affected harness
+// before asynchronous warming completes.
+type SupportChoicesInvalidator interface {
+	InvalidateChoices(harness string)
+}
+
+// SupportChoicesRefresher is an optional extension on d.support that
+// synchronously invalidates and warms cached /support/choices state for one
+// affected harness.
+type SupportChoicesRefresher interface {
+	RefreshChoices(harness string)
+}
+
 // AgentForgetter is an optional AgentHost that drops a closed or handed-off
 // conversation when the daemon purges its session directory. ForgetClosed
 // returns whether the daemon may remove the directory.

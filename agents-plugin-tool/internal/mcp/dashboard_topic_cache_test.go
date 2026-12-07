@@ -47,9 +47,9 @@ func TestDashboardBoardTopicCacheRetainsImageWatch(t *testing.T) {
 		t.Fatal("cache hit lost image watch")
 	}
 	version := regexp.MustCompile(`shots%2Fa\.png&(?:amp;)*v=([0-9a-z.]+)`)
-	old := version.FindStringSubmatch(string(page.Board.Board))
+	old := version.FindStringSubmatch(string(pageBoardHTML(page)))
 	if old == nil {
-		t.Fatalf("the image relay carries no version:\n%.1200s", page.Board.Board)
+		t.Fatalf("the image relay carries no version:\n%.1200s", pageBoardHTML(page))
 	}
 	mustWrite(t, f.root, "shots/a.png", "replacement-image-two")
 	at := time.Now().Add(time.Second)
@@ -61,7 +61,7 @@ func TestDashboardBoardTopicCacheRetainsImageWatch(t *testing.T) {
 	waitForDashboardValidation(t)
 	// The relayed image's version changes, so its frame remounts.
 	page = readPageOK(t, src, reg)
-	if next := version.FindStringSubmatch(string(page.Board.Board)); next == nil || next[1] == old[1] {
+	if next := version.FindStringSubmatch(string(pageBoardHTML(page))); next == nil || next[1] == old[1] {
 		t.Fatal("image edit was hidden by topic cache")
 	}
 }
@@ -129,7 +129,7 @@ func TestDashboardBoardTopicCache(t *testing.T) {
 		if !ok {
 			t.Fatal("full render")
 		}
-		if page.Board != full.regions {
+		if page.Board != full.regions || pageBoardHTML(page) != full.units.HTML("") {
 			t.Fatal("cached render differs from uncached full render")
 		}
 	}

@@ -49,7 +49,10 @@ func frameWindowRegions(regions regionSet, entries *keyedRows, board *boardTopic
 		}
 	}
 	if r, ok := regions[regionBoard]; ok {
-		if s, ok := windowBoard(string(r.HTML), board, boardWindowStart(board, anchor, frameBoardSpan), frameBoardSpan); ok {
+		start := boardWindowStart(board, anchor, frameBoardSpan)
+		if board != nil && board.gaps != nil {
+			out[regionBoard] = renderedRegion{HTML: template.HTML(windowBoardUnits(board, start, frameBoardSpan)), Hash: r.Hash}
+		} else if s, ok := windowBoard(string(r.HTML), board, start, frameBoardSpan); ok {
 			out[regionBoard] = renderedRegion{HTML: template.HTML(s), Hash: r.Hash}
 		}
 	}

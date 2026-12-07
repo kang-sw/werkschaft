@@ -1,0 +1,496 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const { createFakeDOM, readAsset, readLocale, tick } = require("./frontend-fake-dom.testutil.js");
+const { makeEnv } = require("./new-session-fixture.cjs");
+
+test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open comboboxes and tier inspector subscribers", async () => {
+  const { doc } = createFakeDOM();
+  const FakeElProto = Object.getPrototypeOf(doc.body);
+  if (!FakeElProto.insertBefore) {
+    FakeElProto.insertBefore = function (node, ref) {
+      if (node.parentNode) node.remove();
+      node.parentNode = this;
+      const idx = ref ? this.childNodes.indexOf(ref) : -1;
+      if (idx < 0) this.childNodes.push(node);
+      else this.childNodes.splice(idx, 0, node);
+      return node;
+    };
+  }
+  if (!FakeElProto.removeChild) {
+    FakeElProto.removeChild = function (node) { if (node && node.parentNode === this) node.remove(); return node; };
+  }
+  if (!FakeElProto.getBoundingClientRect) {
+    FakeElProto.getBoundingClientRect = function () { return this._rect || { left: 0, top: 0, width: 120, height: 32, bottom: 32 }; };
+  }
+  const parentListeners = {};
+  const winListeners = {};
+  const parentDoc = {
+    addEventListener(t, fn) { (parentListeners[t] ||= []).push(fn); },
+    removeEventListener(t, fn) { parentListeners[t] = (parentListeners[t] || []).filter(f => f !== fn); }
+  };
+  const win = {
+    document: doc,
+    parent: { document: parentDoc },
+    innerWidth: 1024,
+    innerHeight: 768,
+    wsT: k => k,
+    addEventListener(t, fn) { (winListeners[t] ||= []).push(fn); },
+    removeEventListener(t, fn) { winListeners[t] = (winListeners[t] || []).filter(f => f !== fn); }
+  };
+  win.window = win;
+  class FakeEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = !!init.bubbles;
+      this.defaultPrevented = false;
+    }
+    preventDefault() { this.defaultPrevented = true; }
+    stopPropagation() {}
+  }
+  let fetchCalls = 0;
+  let stage = 0;
+  const payloads = [
+    {
+      harnesses: [
+        { harness: "codex", available: true, models: [{ id: "gpt-old" }], efforts: ["low"] },
+        { harness: "werk", available: true, model_providers: ["openrouter"], models: [{ id: "m1", provider: "openrouter", efforts: ["low"] }], efforts: ["low"] }
+      ]
+    },
+    {
+      harnesses: [
+        { harness: "codex", available: true, models: [{ id: "gpt-5" }, { id: "gpt-5-mini" }], efforts: ["low", "high"] },
+        { harness: "werk", available: true, model_providers: ["openrouter", "openai", "local/office"], models: [{ id: "m1", provider: "openrouter", efforts: ["low", "high"] }, { id: "m2", provider: "local/office", efforts: ["xhigh"] }], efforts: ["low", "high"] }
+      ]
+    }
+  ];
+  const ctx = vm.createContext({
+    window: win,
+    document: doc,
+    Event: FakeEvent,
+    CustomEvent: class CustomEvent { constructor(t, i) { this.type = t; this.detail = i && i.detail; } },
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    fetch: async (url) => {
+      assert.equal(url, "/support/choices");
+      fetchCalls++;
+      return { ok: true, json: async () => payloads[Math.min(stage, payloads.length - 1)] };
+    }
+  });
+  vm.runInContext(readAsset("dashboard-settings-combobox.js"), ctx);
+  const cb = win.WsSettingsCombobox;
+
+  // With zero mounted pickers/inspectors, reloadChoices only clears cache without eager fetching.
+  const emptyRes = await cb.reloadChoices();
+  assert.equal(emptyRes, null);
+  assert.equal(fetchCalls, 0);
+
+  // Mount an open model combobox and a Tier Inspector slotFields group.
+  const input = doc.createElement("input");
+  doc.body.append(input);
+  const ctrl = cb.attach(input, { getOptions: () => cb.modelOptions("codex") });
+  ctrl.button.click();
+  await tick();
+  assert.equal(fetchCalls, 1);
+  assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), ["gpt-old"]);
+
+  Object.assign(ctx, {
+    M: { PALETTE: ["werk", "codex"], sh: s => s },
+    RETIRED: "pi",
+    tr: k => k,
+    el: tag => doc.createElement(tag),
+    option: (value, text) => { const o = doc.createElement("option"); o.value = value; o.textContent = text; return o; }
+  });
+  const inspSrc = readAsset("dashboard-settings-tiers-inspector.js");
+  vm.runInContext(inspSrc.slice(inspSrc.indexOf("  function slotFields("), inspSrc.indexOf("    return [harness, modelCell, effort];") + "    return [harness, modelCell, effort];\n  }".length), ctx);
+  const [hSel, mCell, effSel] = ctx.slotFields({ harness: "werk", model: "m1", provider: "openrouter", effort: "low" }, "mid", false, () => {});
+  const provSel = mCell.children[0];
+  doc.body.append(hSel, mCell, effSel);
+  await tick();
+  assert.deepEqual(provSel.children.map(o => o.value), ["", "openrouter", "openai"]);
+  assert.deepEqual(effSel.children.map(o => o.value), ["", "low"]);
+
+  // Parent ws-account-changed event reloads choices automatically and refreshes mounted views.
+  stage = 1;
+  assert.equal((parentListeners["ws-account-changed"] || []).length, 1);
+  for (const fn of parentListeners["ws-account-changed"] || []) await fn({});
+  await tick();
+  assert.equal(fetchCalls, 2);
+  assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), ["gpt-5", "gpt-5-mini"]);
+  assert.deepEqual(provSel.children.map(o => o.value), ["", "openrouter", "openai", "local/office"]);
+  assert.deepEqual(effSel.children.map(o => o.value), ["", "low", "high"]);
+  assert.equal(effSel.value, "low");
+
+  // Detaching the node prunes its hook so subsequent reloads do not refetch when unmounted.
+  ctrl.close();
+  ctrl.node.parentNode.removeChild(ctrl.node);
+  hSel.parentNode.removeChild(hSel);
+  mCell.parentNode.removeChild(mCell);
+  effSel.parentNode.removeChild(effSel);
+  await cb.reloadChoices();
+  assert.equal(fetchCalls, 2, "unmounted pickers are pruned before refetching");
+
+  // pagehide cleans up the parent document listener.
+  for (const fn of winListeners.pagehide || []) fn({});
+  assert.equal((parentListeners["ws-account-changed"] || []).length, 0);
+});
+
+test("Settings Account harness actions and ws-account-changed invalidate and reload combobox choices", async () => {
+  const { doc } = createFakeDOM();
+  let invalidated = 0;
+  let reloaded = 0;
+  let statusRefreshes = 0;
+  const comboboxMock = {
+    invalidateChoices() { invalidated++; },
+    reloadChoices() { reloaded++; return Promise.resolve(null); }
+  };
+  const holdConfirmSrc = readAsset("hold-confirm.js");
+  const sharedSrc = readAsset("dashboard-settings-account-shared.js");
+  const harnessSrc = readAsset("dashboard-settings-account-harness.js");
+  const listeners = [];
+  const timers = [];
+  const fakeWin = {
+    document: doc,
+    WsSettingsCombobox: comboboxMock,
+    parent: { document: { addEventListener(t, fn) { if (t === "ws-account-changed") listeners.push(fn); }, removeEventListener() {} } },
+    setTimeout(fn) { timers.push(fn); return timers.length; },
+    clearTimeout() {},
+    addEventListener() {},
+    removeEventListener() {},
+    localStorage: { getItem: () => null, setItem() {} }
+  };
+  fakeWin.window = fakeWin;
+  const routes = {};
+  const ctx = vm.createContext({
+    window: fakeWin,
+    document: doc,
+    CustomEvent: class CustomEvent { constructor(t, i) { this.type = t; this.detail = i && i.detail; } },
+    Event: class Event { constructor(t) { this.type = t; } },
+    fetch: async (url, opt = {}) => {
+      const p = String(url).replace("/api/account/", "");
+      const body = opt.body ? JSON.parse(opt.body) : {};
+      const out = routes[p] ? routes[p](body) : {};
+      return { ok: true, status: 200, json: async () => out };
+    }
+  });
+  vm.runInContext(holdConfirmSrc + "\n" + sharedSrc + "\n" + harnessSrc, ctx);
+  fakeWin.WsSettingsAccountHarness = ctx.window.WsSettingsAccountHarness;
+
+  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const button = (cls, label, fn) => { const b = el("button", cls, label); if (fn) b.addEventListener("click", fn); return b; };
+  const append = (p, ...c) => { p.append(...c); return p; };
+  const svgIcon = () => el("span");
+  const t = k => k;
+  const h = fakeWin.WsSettingsAccountShared.createHelpers({ el, button, append, svgIcon, t });
+  const nav = { status: {
+    loopback_peer: "127.0.0.1",
+    slots: { codex: [{ id: "default", label: "Default", active: true }, { id: "work", label: "Work", active: false }] },
+    slot_login_modes: { codex: ["browser"] },
+    slot_sign_in: { state: "idle" },
+    harness_auth: [{ harness: "agy", label: "Antigravity", available: true, auth_required: true, single_slot: true, sign_in: { state: "idle" } }]
+  } };
+  const ctrl = fakeWin.WsSettingsAccountHarness.create({
+    el, button, append, svgIcon, t, h, nav,
+    accountRequest: fakeWin.WsSettingsAccountShared.accountRequest,
+    pending: s => !!(s && (s.state === "starting" || s.state === "waiting")),
+    refreshStatus: async () => { statusRefreshes++; },
+    onChange: () => {}
+  });
+  ctrl.applyStatus(null, nav.status);
+  const byText = (label) => ctrl.element.querySelectorAll("button").find(b => b.textContent.trim() === label);
+
+  // 1. Switch slot invalidates choices.
+  routes["slots/switch"] = () => ({ account_slot_id: "work" });
+  ctrl.element.querySelector('[data-slot-id="work"] .acc-lead button').click();
+  await tick();
+  assert.equal(invalidated, 1, "slots/switch invalidates choices");
+
+  // 2. Harness-auth poll settling to succeeded invalidates choices.
+  routes["harness-auth/start"] = () => ({ state: "waiting", harness: "agy", attempt: "a1" });
+  byText("js.settings.account.sign_in_again").click();
+  await tick();
+  assert.equal(timers.length, 1);
+  routes["harness-auth/status"] = () => ({ sign_in: { state: "succeeded", harness: "agy", attempt: "a1" }, providers: [{ harness: "agy", available: true, auth_required: false, probed: true }] });
+  await timers.shift()();
+  await tick();
+  assert.equal(invalidated, 2, "harness-auth poll success invalidates choices");
+
+  // 3. Harness-auth reverify invalidates choices.
+  routes["harness-auth/reverify"] = () => ({ harness: "agy", available: true });
+  byText("js.settings.account.reverify").click();
+  await tick();
+  assert.equal(invalidated, 3, "harness-auth/reverify invalidates choices");
+
+  // 4. Slot sign-in polling settling to succeeded invalidates choices.
+  routes["slots/sign-in/start"] = () => ({ state: "waiting", harness: "codex", slot_id: "team", attempt: "s1", mode: "browser" });
+  byText("js.settings.account.slot_sign_in_browser").click();
+  await tick();
+  routes["slots/sign-in/status"] = () => ({ state: "succeeded", harness: "codex", slot_id: "team", attempt: "s1" });
+  assert.ok(timers.length >= 1);
+  await timers.pop()();
+  await tick();
+  assert.equal(invalidated, 4, "slot sign-in poll success invalidates choices");
+  assert.equal(statusRefreshes, 4);
+
+  // Preserve Settings shell account.refreshStatus listener on ws-account-changed while combobox owns reloadChoices.
+  const settingsSrc = readAsset("dashboard-settings.js");
+  assert.match(settingsSrc, /addEventListener\("ws-account-changed",\s*account\.refreshStatus\)/);
+  assert.equal(reloaded, 0);
+});
+
+test("New Session invalidates closed cache and live-reloads open modal on account-changed", () => {
+  const fetches = [];
+  let rpActive = null;
+  const claudeDown = { harness: "claude", lead: true, available: false, error: "not signed in", models: [], efforts: [], permission_modes: [] };
+  const claudeReady = { harness: "claude", lead: true, available: true, models: [{ id: "opus" }, { id: "sonnet" }], efforts: ["low", "high"], permission_modes: ["auto", "plan"] };
+  const codexReady = { harness: "codex", lead: true, available: true, models: [{ id: "gpt-5" }], efforts: ["medium"], permission_modes: ["read-only"] };
+
+  const env = makeEnv({
+    supChoices: { harnesses: [claudeDown, codexReady] },
+    tkFetch(path, opt, cb) {
+      assert.equal(path, "/support/choices");
+      fetches.push(cb);
+    }
+  });
+  env.c.rp = { get P() { return rpActive; } };
+  env.c.rpLive = (p, gen) => rpActive === p && p.gen === gen;
+  const { p, btn, seg, start } = env;
+
+  // 1. Closed New Session modal receives account-changed: stale supChoices cleared so next open waits for fresh choices.
+  rpActive = null;
+  env.c.permAccountChanged();
+  assert.equal(env.c.supChoices, null);
+  rpActive = p;
+  p.open("root", "name", btn);
+  assert.equal(p.loading, true, "cleared cache forces loading wait until fresh choices arrive");
+  assert.equal(fetches.length, 1);
+
+  // 2. account-changed arrives while initial P.open fetch is still in flight: queues recheckChoices!
+  env.c.permAccountChanged();
+  assert.equal(p.recheckChoices, true);
+  // First in-flight response returns still-stale data -> immediately schedules follow-up read.
+  fetches.shift()(200, { harnesses: [claudeDown, codexReady] });
+  assert.equal(p.loading, false);
+  assert.equal(fetches.length, 1, "queued recheck fires immediately after loading ends");
+
+  // 3. Open modal picks codex + types custom text; second fetch finishes with claude now available.
+  env.typeModel("gpt-5");
+  fetches.shift()(200, { harnesses: [claudeReady, codexReady] });
+  const claudeBtn = env.find(seg, e => e.attrs["data-harness"] === "claude");
+  assert.equal(claudeBtn.disabled, false, "newly ready claude button enables live in open modal");
+  assert.equal(env.modelInput.value, "gpt-5", "existing model selection is preserved");
+  assert.equal(start.disabled, false);
+
+  // 4. Subsequent account-changed while modal stays open triggers immediate live refresh without dropping UI.
+  env.c.permAccountChanged();
+  assert.equal(fetches.length, 1);
+  fetches.shift()(200, { harnesses: [claudeReady, { ...codexReady, models: [{ id: "gpt-5" }, { id: "gpt-5.4" }] }] });
+  assert.deepEqual(env.modelOptions(), ["gpt-5", "gpt-5.4"]);
+  env.typeModel("");
+  assert.deepEqual(env.modelOptions(), ["", "gpt-5", "gpt-5.4"]);
+
+  // 5. Real doc event listener in dashboard-lead-permissions.js invokes permSync(true) and supAccountChanged().
+  const docListeners = {};
+  let syncCalls = 0;
+  let supCalls = 0;
+  const lpCtx = vm.createContext({
+    mode: "index",
+    root: { hasAttribute: () => false },
+    supChoices: { harnesses: [codexReady] },
+    doc: {
+      body: { appendChild() {} },
+      addEventListener(t, fn) { (docListeners[t] ||= []).push(fn); }
+    },
+    rp: { P: { permSync(v) { if (v) syncCalls++; } } },
+    supAccountChanged() { supCalls++; },
+    supHarness: () => null,
+    tkFetch: () => {},
+    wsT: k => k,
+    mk: () => ({ appendChild() {}, setAttribute() {}, classList: { toggle() {} }, style: {}, addEventListener() {} }),
+    rpBtn: () => ({ addEventListener() {} }),
+    rpId: () => "id"
+  });
+  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lpCtx);
+  assert.equal((docListeners["ws-account-changed"] || []).length, 1);
+  for (const fn of docListeners["ws-account-changed"]) fn({});
+  assert.equal(syncCalls, 1);
+  assert.equal(supCalls, 1);
+  assert.equal(lpCtx.supChoices.wsStale, true);
+});
+
+test("Tracker and lead choices discard reversed pre-account-change responses", () => {
+  const trackerRequests = [];
+  let trackerRedraws = 0;
+  const tracker = vm.createContext({
+    wsT: k => k,
+    harnessPopoverPlace() {},
+    harnessPopoverDraw() { trackerRedraws++; },
+    tkErrText: (status, value) => value && value.error || String(status),
+    tkFetch(path, options, done) {
+      assert.equal(path, "/support/choices");
+      trackerRequests.push(done);
+    }
+  });
+  vm.runInContext(readAsset("dashboard-tracker-support.js"), tracker);
+  const oldTracker = { harness: "codex", models: [{ id: "old-model" }] };
+  const newTracker = { harness: "codex", models: [{ id: "new-model" }] };
+  const chat = { id: "store", loaded: true, pop: true, selecting: false, conv: null, sel: null };
+  tracker.supChats = { store: chat };
+  tracker.supChoices = { harnesses: [oldTracker] };
+  tracker.supDraw = () => { trackerRedraws++; };
+  tracker.trackerHarnessAdapter(chat).load(() => { trackerRedraws++; });
+  tracker.supAccountChanged();
+  assert.equal(trackerRequests.length, 2);
+  trackerRequests[1](200, { harnesses: [newTracker] });
+  const redrawsAfterNew = trackerRedraws;
+  trackerRequests[0](200, { harnesses: [oldTracker] });
+  assert.deepEqual(tracker.supChoices.harnesses[0].models, [{ id: "new-model" }]);
+  assert.equal(tracker.supChoicesBusy, false);
+  assert.equal(trackerRedraws, redrawsAfterNew, "stale Tracker response does not redraw the picker");
+  tracker.trackerHarnessAdapter(chat).load(() => { trackerRedraws++; });
+  tracker.supAccountChanged();
+  assert.equal(trackerRequests.length, 4);
+  const redrawsBeforeStaleBusy = trackerRedraws;
+  trackerRequests[2](200, { harnesses: [oldTracker] });
+  assert.equal(tracker.supChoicesBusy, true, "stale Tracker response cannot release the replacement request");
+  assert.equal(trackerRedraws, redrawsBeforeStaleBusy);
+  trackerRequests[3](200, { harnesses: [newTracker] });
+  assert.equal(tracker.supChoicesBusy, false);
+
+  const leadRequests = [];
+  let leadDone = 0;
+  let leadRefreshes = 0;
+  let leadAccountChanged = 0;
+  const lead = vm.createContext({
+    mode: "index",
+    root: { hasAttribute: () => false },
+    supChoices: { harnesses: [oldTracker] },
+    supChoicesGen: 0,
+    supAccountChanged() { lead.supChoicesGen++; leadAccountChanged++; },
+    doc: {
+      body: { appendChild() {} },
+      addEventListener(type, fn) { if (type === "ws-account-changed") lead.accountChanged = fn; }
+    },
+    rp: { P: { permSync(on) { if (on) lead.startReplacement(); } } },
+    supHarness: () => null,
+    tkFetch(path, options, done) {
+      assert.equal(path, "/support/choices");
+      leadRequests.push(done);
+    },
+    wsT: k => k,
+    mk: () => ({ appendChild() {}, setAttribute() {}, classList: { toggle() {} }, style: {}, addEventListener() {} }),
+    rpBtn: () => ({ addEventListener() {} }),
+    rpId: () => "id"
+  });
+  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lead);
+  lead.startReplacement = () => lead.leadChoices(() => { leadDone++; }, () => { leadRefreshes++; }, () => true);
+  lead.leadChoices(() => { leadDone++; }, () => { leadRefreshes++; }, () => true);
+  assert.equal(leadRequests.length, 1);
+  lead.accountChanged({});
+  assert.equal(leadAccountChanged, 1);
+  assert.equal(leadRequests.length, 2);
+  leadRequests[1](200, { harnesses: [newTracker] });
+  const leadRefreshesAfterNew = leadRefreshes;
+  const leadDoneAfterNew = leadDone;
+  leadRequests[0](200, { harnesses: [oldTracker] });
+  assert.deepEqual(lead.supChoices.harnesses[0].models, [{ id: "new-model" }]);
+  assert.equal(leadRefreshes, leadRefreshesAfterNew, "stale lead response does not refresh the picker");
+  assert.equal(leadDone, leadDoneAfterNew, "stale lead response does not complete the pending read");
+});
+
+test("Tracker account invalidation after picker close releases the choices gate", () => {
+  const requests = [];
+  let redraws = 0;
+  const tracker = vm.createContext({
+    wsT: k => k,
+    harnessPopoverPlace() {},
+    harnessPopoverDraw() { redraws++; },
+    tkErrText: (status, value) => value && value.error || String(status),
+    tkFetch(path, options, done) {
+      assert.equal(path, "/support/choices");
+      requests.push(done);
+    }
+  });
+  vm.runInContext(readAsset("dashboard-tracker-support.js"), tracker);
+  const oldChoices = { harness: "codex", models: [{ id: "old-model" }] };
+  const newChoices = { harness: "codex", models: [{ id: "new-model" }] };
+  const chat = { id: "store", loaded: true, pop: true, selecting: false, conv: null, sel: null };
+  tracker.supChats = { store: chat };
+  tracker.supChoices = { harnesses: [oldChoices] };
+  tracker.trackerHarnessAdapter(chat).load(() => { redraws++; });
+  assert.equal(requests.length, 1);
+
+  chat.pop = false;
+  tracker.supAccountChanged();
+  assert.equal(tracker.supChoicesBusy, false, "closed picker invalidation releases the shared choices gate");
+  requests[0](200, { harnesses: [oldChoices] });
+  assert.deepEqual(tracker.supChoices.harnesses[0].models, [{ id: "old-model" }]);
+
+  chat.pop = true;
+  tracker.trackerHarnessAdapter(chat).load(() => { redraws++; });
+  assert.equal(requests.length, 2, "reopening the picker starts a replacement request");
+  requests[1](200, { harnesses: [newChoices] });
+  assert.deepEqual(tracker.supChoices.harnesses[0].models, [{ id: "new-model" }]);
+  assert.equal(tracker.supChoicesBusy, false);
+  assert.equal(redraws, 2);
+});
+
+test("Onboarding harness step reloads choices on ws-account-changed and harness-auth completion", async () => {
+  const { doc } = createFakeDOM();
+  const en = readLocale("en");
+  const parentListeners = {};
+  const parentDoc = {
+    addEventListener(type, fn) { (parentListeners[type] ||= []).push(fn); },
+    removeEventListener(type, fn) { parentListeners[type] = (parentListeners[type] || []).filter(f => f !== fn); }
+  };
+  const win = { document: doc, parent: { document: parentDoc } };
+  let pollFn = null;
+  const ctx = vm.createContext({ window: win, document: doc, setInterval: fn => { pollFn = fn; return 1; }, clearInterval: () => { pollFn = null; } });
+  vm.runInContext(readAsset("dashboard-onboarding-harness.js"), ctx, { filename: "dashboard-onboarding-harness.js" });
+
+  let ready = false;
+  let choicesFetches = 0;
+  let authState = "waiting";
+  const host = doc.createElement("div");
+  doc.body.append(host);
+  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const button = (cls, text, fn) => { const b = el("button", cls, text); b.type = "button"; if (fn) b.addEventListener("click", fn); return b; };
+
+  const ctrl = win.WsOnboarding.harness.mount({
+    t: (k, ...a) => { let s = en[k] || k; a.forEach((v, i) => { s = s.replaceAll("{" + i + "}", String(v)); }); return s; },
+    el, button, state: {},
+    openSettings: () => {},
+    api: async url => {
+      if (url === "/support/choices") {
+        choicesFetches++;
+        return { ok: true, data: { harnesses: [{ harness: "codex", available: ready, lead: true }] } };
+      }
+      return {
+        ok: true,
+        data: {
+          harness_auth: [{ harness: "codex", available: ready, auth_required: !ready && authState !== "succeeded", sign_in: { attempt: "a1", state: authState } }],
+          pi_runtime: { installed: false }
+        }
+      };
+    },
+    postJson: async () => ({ ok: true, status: 200, data: { attempt: "a1", state: "waiting" } })
+  }, host);
+
+  await tick();
+  assert.equal(choicesFetches, 1);
+  assert.equal(host.querySelector('.wob-card[data-harness="codex"]').getAttribute("data-state"), "missing");
+
+  // External ws-account-changed reloads choices + status.
+  ready = true;
+  authState = "succeeded";
+  for (const fn of parentListeners["ws-account-changed"] || []) fn({});
+  await tick();
+  assert.equal(choicesFetches, 2);
+  assert.equal(host.querySelector('.wob-card[data-harness="codex"]').getAttribute("data-state"), "ready");
+
+  // Dispose removes listener.
+  ctrl.dispose();
+  assert.equal((parentListeners["ws-account-changed"] || []).length, 0);
+  assert.equal(pollFn, null);
+});

@@ -124,6 +124,7 @@ type sessionRecord struct {
 	// legacy import.
 	Whiteboard *wswhiteboard.State `json:"whiteboard,omitempty"`
 	// Presentation metadata supplied with the snapshot.
+	boardDisplay         *wswhiteboard.BoardDisplayProjection
 	boardRevision        uint64
 	boardInstance        uint64
 	boardHeld            []int

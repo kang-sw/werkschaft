@@ -16,7 +16,7 @@ func (src *DashboardSessionSource) SearchAnswerSnapshot(reg wsdashboard.Registra
 	if reg.Agent {
 		return "", nil, os.ErrNotExist
 	}
-	_, _, record, ok, err := src.lookupRecord(reg)
+	_, _, record, ok, err := src.lookupRecordMode(reg, boardReadFull, true, false)
 	if err != nil {
 		return "", nil, err
 	}

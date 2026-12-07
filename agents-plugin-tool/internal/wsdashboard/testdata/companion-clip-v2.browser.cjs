@@ -197,7 +197,7 @@ async function studio(context, pack, original, errors) {
     assert.deepEqual(JSON.parse(await page.locator('#v2SourceArea').inputValue()), v2);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#v2SourcePop').isHidden(), true);
-    const lane = await page.locator('#lane').boundingBox();
+    const lane = await page.locator('#w2Lanes').boundingBox();
     assert.ok(lane?.width > 0);
     await page.mouse.click(lane.x + lane.width * 0.43, lane.y + lane.height / 2);
     await page.evaluate(() => window.WsRigStudio.saveAllDirty());

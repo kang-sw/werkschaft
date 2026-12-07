@@ -32,6 +32,9 @@ var topicTarget = regexp.MustCompile(`^(?:[pe][1-9][0-9]{0,9}|item-[1-9][0-9]{0,
 // no-cache): a matching If-None-Match answers 304 with no body. A large
 // answer is gzip-compressed for a client that accepts it.
 func (d *Daemon) handleTopicHistory(w http.ResponseWriter, r *http.Request, replyID string) {
+	if d.handleTopicHydration(w, r, replyID) || d.handleTopicRange(w, r, replyID) {
+		return
+	}
 	query := r.URL.Query()
 	names, target := query["name"], query.Get("target")
 	if (len(names) == 0) == (target == "") || len(names) > topicHistoryMax || target != "" && !topicTarget.MatchString(target) {

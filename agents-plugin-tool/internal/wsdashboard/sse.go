@@ -1129,12 +1129,13 @@ func (d *Daemon) sendRegions(sink streamSink, regions regionSet, held map[string
 			}
 			continue
 		}
-		event, data := "region", any(regionEvent{Name: name, Hash: region.Hash, HTML: string(region.HTML)})
+		event, data := "region", any(nil)
 		if isBoard {
 			event, data = topics.event(region, board)
-		}
-		if row.state != nil {
+		} else if row.state != nil {
 			event, data = row.state.event(region, row.next)
+		} else {
+			data = regionEvent{Name: name, Hash: region.Hash, HTML: string(region.content())}
 		}
 		payload, _ := json.Marshal(data)
 		if sink.event(event, payload) != nil {

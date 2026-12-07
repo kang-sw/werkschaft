@@ -5,11 +5,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 // Resolver counts live in wsexec; this facade pins observable retry, reuse,
 // and key changes without maintaining a second resolver seam.
 func TestExecutableResolvesOnce(t *testing.T) {
+	t.Cleanup(wsexec.DisableWindowsFallbackForTest())
 	t.Setenv("NoDefaultCurrentDirectoryInExePath", "1")
 	t.Setenv("PATHEXT", ".EXE")
 	dir := t.TempDir()

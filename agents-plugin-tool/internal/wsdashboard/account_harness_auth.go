@@ -382,6 +382,7 @@ func (d *Daemon) runHarnessAuth(
 	if provider.clearHoldAndReverify != nil {
 		provider.clearHoldAndReverify()
 	}
+	d.refreshSupportChoices(provider.harness)
 	d.accountChanged()
 }
 
@@ -550,6 +551,7 @@ func (d *Daemon) handleAccountHarnessAuthReverify(w http.ResponseWriter, r *http
 		accountError(w, http.StatusServiceUnavailable, "cli_unavailable")
 		return
 	}
+	d.refreshSupportChoices(provider.harness)
 	d.accountChanged()
 	snap := provider.state()
 	if d.harnessAuthCmd != nil {

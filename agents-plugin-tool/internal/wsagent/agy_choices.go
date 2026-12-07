@@ -10,18 +10,31 @@ import (
 	"time"
 )
 
-func (AgyBackend) sessionChoices() ([]ModelChoice, []string) {
+func (b AgyBackend) sessionChoices() ([]ModelChoice, []string) {
+	return agySessionChoicesForHome(b.choicesSlotHome())
+}
+
+type agyChoiceEntry struct {
+	models  []ModelChoice
+	efforts []string
+}
+
+func agySessionChoicesForHome(home string) ([]ModelChoice, []string) {
 	agyChoices.mu.Lock()
 	defer agyChoices.mu.Unlock()
-	efforts := agyChoices.efforts
-	if len(efforts) == 0 {
-		efforts = agyEfforts
+	entry := agyChoiceEntry{models: agyChoices.models, efforts: agyChoices.efforts}
+	if home = normalizeAgySlotHome(home); home != "" {
+		entry = agyChoices.byHome[home]
 	}
-	return slices.Clone(agyChoices.models), slices.Clone(efforts)
+	if len(entry.efforts) == 0 {
+		entry.efforts = agyEfforts
+	}
+	return slices.Clone(entry.models), slices.Clone(entry.efforts)
 }
 
 func (b AgyBackend) hostedChoices(ctx context.Context) ([]ModelChoice, []string, error) {
-	models, efforts := b.sessionChoices()
+	home := b.choicesSlotHome()
+	models, efforts := agySessionChoicesForHome(home)
 	if len(models) > 0 {
 		return models, efforts, nil
 	}
@@ -29,10 +42,12 @@ func (b AgyBackend) hostedChoices(ctx context.Context) ([]ModelChoice, []string,
 	if err != nil {
 		return nil, efforts, fmt.Errorf("agy models: %w", err)
 	}
-	out, err := runListing(ctx, command, append(pre, "models"), harnessBinaryEnvironment(agyEnv(StartSpec{Env: environ()}), resolvedBinary))
+	args := append(slices.Clone(pre), "models")
+	env := agyListingEnv(agyEnv(StartSpec{Env: environ(), AccountConfigDir: home}), home)
+	out, err := runListing(ctx, command, args, harnessBinaryEnvironment(env, resolvedBinary))
 	// A session may have reported while the listing was running, even if
 	// that listing failed. Its report wins without waiting out a cache TTL.
-	if reported, levels := b.sessionChoices(); len(reported) > 0 {
+	if reported, levels := agySessionChoicesForHome(home); len(reported) > 0 {
 		return reported, levels, nil
 	}
 	if err != nil {
@@ -82,4 +97,16 @@ func clearAgySessionChoices() {
 	defer agyChoices.mu.Unlock()
 	agyChoices.models = nil
 	agyChoices.efforts = nil
+	clear(agyChoices.byHome)
+}
+
+// clearAgyChoicesForHome expires only the account being refreshed.
+func clearAgyChoicesForHome(home string) {
+	agyChoices.mu.Lock()
+	defer agyChoices.mu.Unlock()
+	if home = normalizeAgySlotHome(home); home == "" {
+		agyChoices.models, agyChoices.efforts = nil, nil
+	} else {
+		delete(agyChoices.byHome, home)
+	}
 }

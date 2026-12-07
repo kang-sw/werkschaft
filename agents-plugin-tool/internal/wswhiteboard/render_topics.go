@@ -152,12 +152,16 @@ func RenderTopicFragments(view View, names []string) ([]TopicFragment, error) {
 // fragment reuse: a hit skips the topic's markdown, panel diffs, and
 // template.
 func RenderTopicFragmentsReuse(view View, names []string, reuse FragmentReuse) ([]TopicFragment, error) {
+	view.LazyHistory = false
+	return renderTopicFragmentsReuse(view, names, reuse)
+}
+
+func renderTopicFragmentsReuse(view View, names []string, reuse FragmentReuse) ([]TopicFragment, error) {
 	a, err := loadAssets()
 	if err != nil {
 		return nil, fmt.Errorf("whiteboard page assets: %w", err)
 	}
 	view.Layout = LayoutFull
-	view.LazyHistory = false
 	p := pageDataBase(view, a)
 	byName := map[string]TopicView{}
 	for _, t := range append(append([]TopicView(nil), view.Topics...), view.DeferredTopics...) {

@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -48,11 +49,42 @@ func (CodexBackend) sessionChoicesForHome(home string) ([]ModelChoice, []string)
 	return slices.Clone(entry.models), slices.Clone(entry.efforts)
 }
 
+// clearCodexSessionChoices resets cached session and pre-chat probe choices
+// (including negative probe results so a sign-in or rescan can re-probe at once).
+// An empty home clears all entries; a non-empty home clears only the
+// normalized CODEX_HOME.
+func clearCodexSessionChoices(home string) {
+	trimmed := strings.TrimSpace(home)
+	var key string
+	if trimmed != "" {
+		key = normalizeCodexHomeKey(trimmed)
+	}
+	codexChoices.Lock()
+	if trimmed == "" {
+		clear(codexChoices.byHome)
+	} else {
+		delete(codexChoices.byHome, key)
+	}
+	codexChoices.Unlock()
+	clearCodexProbeCache(key, trimmed == "")
+}
+
 func (b CodexBackend) hostedChoices() ([]ModelChoice, []string, error) {
-	return b.hostedChoicesForHome(b.resolvedCodexHome())
+	return b.hostedChoicesContext(context.Background())
+}
+
+func (b CodexBackend) hostedChoicesContext(ctx context.Context) ([]ModelChoice, []string, error) {
+	return b.hostedChoicesForHomeContext(ctx, b.resolvedCodexHome())
 }
 
 func (b CodexBackend) hostedChoicesForHome(home string) ([]ModelChoice, []string, error) {
+	return b.hostedChoicesForHomeContext(context.Background(), home)
+}
+
+func (b CodexBackend) hostedChoicesForHomeContext(ctx context.Context, home string) ([]ModelChoice, []string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	home = normalizeCodexHomeKey(home)
 	if models, efforts := b.sessionChoicesForHome(home); len(models) > 0 {
 		return models, efforts, nil
@@ -63,11 +95,7 @@ func (b CodexBackend) hostedChoicesForHome(home string) ([]ModelChoice, []string
 	// Support owns the TTL: one read per listing window, no stat/probe on
 	// render. Never log raw bytes, paths, parse errors or account metadata.
 	raw, err := os.ReadFile(filepath.Join(home, "models_cache.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		// A Codex never run on this machine/slot has no cache: an empty list,
-		// not a failure.
-		return nil, nil, nil
-	}
+	missingCache := errors.Is(err, fs.ErrNotExist)
 	var models []ModelChoice
 	var efforts []string
 	if err == nil {
@@ -76,13 +104,27 @@ func (b CodexBackend) hostedChoicesForHome(home string) ([]ModelChoice, []string
 	if reported, levels := b.sessionChoicesForHome(home); len(reported) > 0 {
 		return reported, levels, nil
 	}
+	if len(models) > 0 {
+		return models, efforts, nil
+	}
+	if probedModels, probedEfforts, probed, probeErr := b.probeCodexChoicesContext(ctx, home); probed {
+		if reported, levels := b.sessionChoicesForHome(home); len(reported) > 0 {
+			return reported, levels, nil
+		}
+		if probeErr != nil {
+			return nil, probedEfforts, probeErr
+		}
+		return probedModels, probedEfforts, nil
+	}
+	if missingCache {
+		// A Codex never run on this machine/slot has no cache: an empty list,
+		// not a failure.
+		return nil, nil, nil
+	}
 	// An existing file that is unreadable, empty, or names no model is a
 	// failure, so it takes the short failure TTL and shows, not a cached
 	// empty success.
-	if len(models) == 0 {
-		return nil, nil, errors.New("codex models_cache.json is unreadable, empty, or names no model")
-	}
-	return models, efforts, nil
+	return nil, nil, errors.New("codex models_cache.json is unreadable, empty, or names no model")
 }
 
 func parseCodexCache(raw []byte) ([]ModelChoice, []string) {
@@ -116,6 +158,14 @@ func parseCodexCache(raw []byte) ([]ModelChoice, []string) {
 			}
 		}
 	}
+	sortCodexEfforts(efforts)
+	return models, efforts
+}
+
+func sortCodexEfforts(efforts []string) {
+	if len(efforts) < 2 {
+		return
+	}
 	order := []string{"none", "off", "minimal", "low", "medium", "high", "xhigh", "max"}
 	slices.SortStableFunc(efforts, func(a, b string) int {
 		rank := func(value string) int {
@@ -126,5 +176,4 @@ func parseCodexCache(raw []byte) ([]ModelChoice, []string) {
 		}
 		return rank(a) - rank(b)
 	})
-	return models, efforts
 }

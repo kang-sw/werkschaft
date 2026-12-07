@@ -171,6 +171,9 @@ func (d *Daemon) handleAccountSlotsRemove(w http.ResponseWriter, r *http.Request
 	}
 	piSlotProviders.invalidateAll()
 	d.notifyPiRuntimeChanged()
+	if activeRev > 0 {
+		d.refreshSupportChoices(harness)
+	}
 	d.accountChanged()
 	if removeErr != nil {
 		accountSlotError(w, removeErr)
@@ -292,6 +295,7 @@ func (d *Daemon) handleAccountSlotsSwitch(w http.ResponseWriter, r *http.Request
 		queued, skipped, fanErr = host.QueueHarnessAccountSlot(harness, slotID)
 	}
 	d.notifyPiRuntimeChanged()
+	d.refreshSupportChoices(harness)
 	d.accountChanged()
 	if switchErr != nil {
 		accountSlotError(w, switchErr)

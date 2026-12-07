@@ -63,6 +63,25 @@ func (s *sessionStore) openWhiteboard(record *sessionRecord, key string, raw io.
 }
 
 func (s *sessionStore) snapshotWhiteboard(record *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader, activity bool) error {
+	return s.readWhiteboardMode(record, key, raw, legacy, activity, boardReadFull)
+}
+
+// Each caller declares the least board authority its output needs.
+type boardReadMode uint8
+
+const (
+	boardReadNone boardReadMode = iota
+	boardReadMetadata
+	boardReadDisplay
+	boardReadFull
+)
+
+func (s *sessionStore) readWhiteboardMode(record *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader, activity bool, mode boardReadMode) error {
+	record.Whiteboard = nil
+	record.boardDisplay = nil
+	if mode == boardReadNone {
+		return nil
+	}
 	if s.boards == nil {
 		record.Whiteboard = nil
 		record.boardHeld = nil
@@ -74,7 +93,18 @@ func (s *sessionStore) snapshotWhiteboard(record *sessionRecord, key string, raw
 		record.boardHeld = nil
 		record.boardMockups = nil
 		if slot.board != nil {
-			record.Whiteboard, record.boardRevision, record.boardHeld = slot.board.SnapshotWithHolds()
+			switch mode {
+			case boardReadDisplay:
+				var err error
+				record.boardDisplay, record.boardRevision, record.boardHeld, err = slot.board.DisplayProjectionErr()
+				if err != nil {
+					return err
+				}
+			case boardReadMetadata:
+				record.Whiteboard, record.boardRevision, record.boardHeld = slot.board.TopicMetadata()
+			case boardReadFull:
+				record.Whiteboard, record.boardRevision, record.boardHeld = slot.board.SnapshotWithHolds()
+			}
 			record.boardInstance = slot.board.Instance()
 			record.boardMockups = slot.board.MockupIndex()
 		}

@@ -21,15 +21,15 @@ func emptyHostedChoices(t *testing.T) {
 	codexChoices.byHome = nil
 	codexChoices.Unlock()
 	agyChoices.mu.Lock()
-	am, ae := agyChoices.models, agyChoices.efforts
-	agyChoices.models, agyChoices.efforts = nil, nil
+	am, ae, ah := agyChoices.models, agyChoices.efforts, agyChoices.byHome
+	agyChoices.models, agyChoices.efforts, agyChoices.byHome = nil, nil, nil
 	agyChoices.mu.Unlock()
 	t.Cleanup(func() {
 		codexChoices.Lock()
 		codexChoices.byHome = savedCodex
 		codexChoices.Unlock()
 		agyChoices.mu.Lock()
-		agyChoices.models, agyChoices.efforts = am, ae
+		agyChoices.models, agyChoices.efforts, agyChoices.byHome = am, ae, ah
 		agyChoices.mu.Unlock()
 	})
 }

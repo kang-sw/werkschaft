@@ -1,5 +1,6 @@
 import type {} from "../../ws-overlay-broker.ts";
 import { mountStudioLayout } from "./layout.ts";
+import { mountStudioWave2 } from "./wave2.ts";
 import type { StudioAsset } from "./asset.ts";
 import { createStudioAuthoringController } from "./authoring-controller.ts";
 import { createWorkspaceLimbs } from "./workspace-limbs.ts";
@@ -151,7 +152,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     },
     onError: showError,
   });
-  simulator.onStatusChange(() => { deck.render(); drawerUi.sync(); });
+  simulator.onStatusChange(() => { deck.render(); drawerUi.sync(); wave2.sync(); });
 
   function setDrawerMode(nextMode: DrawerMode): void {
     const prev = state.drawerMode;
@@ -301,6 +302,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   }
 
   function inspector() {
+    wave2.sync();
     inspectorPanel.sync();
     authoring.sync();
     const item = current(), doc = item ? live(item) : null;
@@ -338,6 +340,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
     authoring.sync();
     // A keyframe click seeks and refreshes Inspector contents without changing panel visibility.
     renderAuthoringTimeline(S, (at, previewCue) => { seek(at, !!previewCue); }, authoring.retime, authoring.getLockedKeyframesSummary());
+    wave2.sync();
   }
 
   function time() {
@@ -352,6 +355,7 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
       const group = selectTimelineGroup(groupTimeline(doc), state.playTime);
       if (!gesture && displayedGroup !== item.key + ":" + group?.atS) inspector();
     }
+    wave2.time();
     if (!contextTimer) contextTimer = window.setTimeout(() => { contextTimer = 0; void context().catch(showError); }, 180);
   }
 
@@ -681,9 +685,13 @@ export function mountStudioWorkspace(S: StudioBridge, api: StudioClipAPI): Studi
   });
 
   mountStudioChatPane();
+  const wave2 = mountStudioWave2(S, { seek, ...selectionSync, simulatorActive: mixerDriver.active,
+    getSelection: selectionController.get, getPreviewAsset: authoring.getPreviewAsset,
+    getLockedKeyframesSummary: authoring.getLockedKeyframesSummary });
   const layout = mountStudioLayout(document, state.boot.initialTab);
 
   return {
+    snapTime: wave2.snapTime,
     limbs,
     pack, selection, time, pose, timeline, inspector, restore, flush, release, buildPayload, assertIdle,
     getSelection: selectionController.get,

@@ -47,7 +47,9 @@ func (src *DashboardSessionSource) readSession(reg wsdashboard.Registration, swe
 		src.nonLiveRead("record")
 		src.nonLiveRead("board")
 	}
-	key, raw, record, ok, err := src.lookupRecordWithActivity(reg, false, true)
+	// Index fingerprints persist across daemon versions (index_persistence.go);
+	// retain the complete JSON input until that fingerprint contract is migrated.
+	key, raw, record, ok, err := src.lookupRecordMode(reg, boardReadFull, false, true)
 	if !ok || err != nil {
 		return wsdashboard.SessionData{}, false, err
 	}

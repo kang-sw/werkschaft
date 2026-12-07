@@ -47,7 +47,7 @@
       // A target in history the page has not fetched yet resolves once its
       // topic arrives; this call returns null, as for an unknown target.
       var list = targets.get(id) || [], scope = root || document;
-      if (!fetched && lazyIn(scope) && !list.some(function (t) { return t.root === scope; })) {
+      if (!fetched && (lazyIn(scope) || deferredPending(scope).length) && !list.some(function (t) { return t.root === scope; })) {
         var t = { root: scope };
         var epoch = historyEpoch;
         t.promise = hydrateTarget(scope, id).then(function () {
@@ -252,8 +252,8 @@
       if (n.matches('.history-gap')) {
         if (acc >= WINDOW_PX) break;
         // The window resumes past lazy history once its topic, near the
-        // view, has fetched it.
-        if (lazy(n)) { fillLater(h); break; }
+        // view, has fetched it (a bounded host: one range page, rangeFill).
+        if (lazy(n)) { if (bounded()) { rangeFill(h, n); return; } fillLater(h); break; }
         var op = { gap: n, direction: 'up', fallback: null, height: acc, row: null };
         h._wbHistoryPending.push(op);
         progress(h, op);
@@ -296,7 +296,7 @@
       h._wbFillWatch = null;
       h._wbRevealed = true;
       if (h.isConnected === false) return;
-      if (lazyIn(topic)) {
+      if (lazyIn(topic) && !bounded()) {
         h._wbFillPending = true;
         hydrateTopic(topic).then(function () {
           if (epoch !== historyEpoch || h.isConnected === false) return;
@@ -351,7 +351,7 @@
     if (!names.length) return Promise.resolve(0);
     var epoch = historyEpoch;
     var container = (fallbackScope && fallbackScope.isConnected !== false) ? fallbackScope : (liveTpls[0].parentElement || document);
-    return fetchNames(names).promise.then(function (topics) {
+    return autoNames(names).promise.then(function (topics) {
       if (epoch !== historyEpoch || container.isConnected === false) return 0;
       return enqueueHydrate(container, topics);
     });
@@ -455,6 +455,7 @@
         }
         var gap = button.closest('.history-gap'), direction = button.getAttribute('data-load');
         if (lazy(gap)) {
+          if (typeof rangeLoad === 'function' && rangeLoad(h, gap, direction)) return;
           var epoch = historyEpoch;
           hydrateTopic(h.closest('.topic')).then(function () {
             if (epoch !== historyEpoch) return;
@@ -755,6 +756,7 @@
     fetching.clear();
     namesInFlight.clear();
     nameBatch = null;
+    rangeReset();
     imageStamp = null;
     imageRefreshing = null;
     imageRefreshed = null;

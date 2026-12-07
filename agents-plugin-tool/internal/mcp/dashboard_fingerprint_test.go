@@ -218,7 +218,7 @@ func TestDashboardTopicTicketMoveInvalidatesTheBoard(t *testing.T) {
 		}
 	}
 	page := readPageOK(t, src, reg)
-	checkBoard(string(page.Board.Board), "idea")
+	checkBoard(string(pageBoardHTML(page)), "idea")
 	for _, dir := range wsdoc.TicketStatusDirs {
 		want := filepath.Join(f.root, "ai-docs", "tickets", dir)
 		if !slices.Contains(page.Watch, want) {
@@ -245,7 +245,7 @@ func TestDashboardTopicTicketMoveInvalidatesTheBoard(t *testing.T) {
 	if boardRenders(src) == before {
 		t.Fatal("a linked ticket's move reused the memoized board")
 	}
-	checkBoard(string(page.Board.Board), "done")
+	checkBoard(string(pageBoardHTML(page)), "done")
 	resp := f.call(t, "whiteboard.query", map[string]any{"payload": map[string]any{"topic": "t", "depth": "topics"}})
 	if text := toolText(t, resp); isToolError(resp) || !strings.Contains(text, "tickets: 261101-feat-linked") {
 		t.Fatalf("stored links missing from query after ticket move:\n%s", text)

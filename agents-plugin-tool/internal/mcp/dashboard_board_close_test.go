@@ -35,7 +35,7 @@ func TestDashboardBoardUserCloseRefreshWithoutNudge(t *testing.T) {
 		t.Fatalf("stale session after close: %+v %v %v", after, ok, err)
 	}
 	page = readPageOK(t, src, reg)
-	if !strings.Contains(string(page.Board.Board), "Topic closed by user.") {
+	if !strings.Contains(string(pageBoardHTML(page)), "Topic closed by user.") {
 		t.Fatal("board memo served stale open topic")
 	}
 	again, hasBoard, err := src.UserCloseBoardTopic(reg, "alpha", page.BoardIncarnation)

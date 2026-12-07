@@ -192,37 +192,14 @@ func (r *HarnessResolver) isPathCacheable(explicitEnv bool, pathVal string) bool
 }
 
 func (r *HarnessResolver) expandRegistryEntries(raw []string, env []string) []string {
-	if len(raw) == 0 {
-		return nil
-	}
-	effEnv := r.effectiveEnv(env)
-	lookupEnv := func(name string) (string, bool) {
-		return lookupEnvInSlice(r.goos, effEnv, name)
-	}
-	seen := make(map[string]struct{}, len(raw))
-	var out []string
-	for _, item := range raw {
-		for _, part := range splitPathListForOS(r.goos, item) {
-			if strings.Contains(part, "%") {
-				expanded, ok := expandWindowsEnv(part, lookupEnv)
-				if !ok {
-					continue
-				}
-				part = expanded
-			}
-			if !isAbsForOS(r.goos, part) {
-				continue
-			}
-			cleaned := cleanForOS(r.goos, part)
-			dk := dirDedupKey(r.goos, cleaned)
-			if _, exists := seen[dk]; exists {
-				continue
-			}
-			seen[dk] = struct{}{}
-			out = append(out, cleaned)
+	var fallback func(string) (string, bool)
+	if r.nativeRegistry && env != nil && r.environ != nil {
+		procEnv := r.environ()
+		fallback = func(name string) (string, bool) {
+			return lookupEnvInSlice(r.goos, procEnv, name)
 		}
 	}
-	return out
+	return expandRegistryPathEntriesWithFallback(r.goos, raw, r.effectiveEnv(env), fallback)
 }
 
 func (r *HarnessResolver) autoCacheKey(
@@ -484,7 +461,7 @@ func normalizeRegistryEntries(goos string, raw []string) []string {
 	var out []string
 	for _, item := range raw {
 		for _, part := range splitPathListForOS(goos, item) {
-			if !isAbsForOS(goos, part) {
+			if strings.Contains(part, "%") || !isAbsForOS(goos, part) {
 				continue
 			}
 			cleaned := cleanForOS(goos, part)

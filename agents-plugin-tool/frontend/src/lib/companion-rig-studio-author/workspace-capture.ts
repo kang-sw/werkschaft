@@ -1,3 +1,4 @@
+import { beginCaptureBusy } from "./capture-busy.ts";
 import type { StudioBridge } from "./bridge.ts";
 import { createCaptureEvaluator } from "./capture-evaluator.ts";
 import type { SequenceEvaluator } from "./sequence-capture.ts";
@@ -24,12 +25,16 @@ export function createWorkspaceCaptureEvaluator(
     ...evaluator,
     begin() {
       const selectedBone = S.stage?.getSelectedAuthorBone?.();
-      const finish = evaluator.begin();
+      const idle = beginCaptureBusy();
+      let finish: () => void;
+      try { finish = evaluator.begin(); } catch (error) { idle(); throw error; }
       return () => {
-        finish();
-        // Real stage-gizmos selectAuthorBone(null) clears authorStage after restore();
-        // re-run pose() so cue gizmo attachment survives when no bone was selected.
-        if (selectedBone === null) hooks.pose();
+        try {
+          finish();
+          // Real stage-gizmos selectAuthorBone(null) clears authorStage after restore();
+          // re-run pose() so cue gizmo attachment survives when no bone was selected.
+          if (selectedBone === null) hooks.pose();
+        } finally { idle(); }
       };
     },
   };

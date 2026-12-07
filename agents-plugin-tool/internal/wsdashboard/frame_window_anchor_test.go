@@ -98,7 +98,7 @@ func TestFrameWindowAnchor(t *testing.T) {
 	if total != 31 {
 		t.Fatalf("board holds %d topics", total)
 	}
-	snapshot := string(regions[regionBoard].HTML)
+	snapshot := string(regions[regionBoard].content())
 	base := frameWindowRegions(regions, nil, board, "")
 	for _, tc := range []struct {
 		name  string
@@ -151,7 +151,7 @@ func TestFrameWindowAnchor(t *testing.T) {
 			t.Errorf("anchor %q changed the default window", anchor)
 		}
 	}
-	if string(regions[regionBoard].HTML) != snapshot {
+	if string(regions[regionBoard].content()) != snapshot {
 		t.Error("windowing changed the shared render")
 	}
 }
@@ -164,7 +164,7 @@ func TestFrameWindowAnchor(t *testing.T) {
 func TestFrameWindowAnchorPage(t *testing.T) {
 	f := frameWindowFixture(t)
 	pr := sharedRender(t, f, "livesession")
-	before := string(pr.regions[regionBoard].HTML)
+	before := string(pr.regions[regionBoard].content())
 	code, plain := get(t, f.base+"/s/livesession?frame=1")
 	if code != http.StatusOK {
 		t.Fatalf("frame = %d", code)
@@ -203,7 +203,7 @@ func TestFrameWindowAnchorPage(t *testing.T) {
 		t.Error("the anchored fragment does not carry the anchored window under the shared hash")
 	}
 	after := sharedRender(t, f, "livesession")
-	if string(after.regions[regionBoard].HTML) != before || after.regions[regionBoard].Hash != pr.regions[regionBoard].Hash {
+	if string(after.regions[regionBoard].content()) != before || after.regions[regionBoard].Hash != pr.regions[regionBoard].Hash {
 		t.Error("an anchored request changed the shared render")
 	}
 }

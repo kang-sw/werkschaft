@@ -32,6 +32,7 @@ test("rigStudioStage hides legacy handles and attaches/drags prop gizmo only for
       this.userData = {};
     }
     add(...items) { this.children.push(...items); }
+    dispatchEvent() {}
     remove(item) { this.children = this.children.filter(c => c !== item); }
     traverse(fn) { fn(this); this.children.forEach(c => c.traverse?.(fn)); }
     updateMatrixWorld() {}

@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"html/template"
 	"sync"
 
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
@@ -38,13 +39,32 @@ func (u *BoardUnits) rendered(theme string) boardUnitRender {
 	if r, ok := u.themes[theme]; ok {
 		return r
 	}
-	b := &boardTopics{order: []string{}, topics: map[string]boardTopic{}, shell: string(wswhiteboard.ThemeFrames(u.regions.Shell, theme))}
+	b := &boardTopics{order: []string{}, topics: map[string]boardTopic{}, shell: string(wswhiteboard.ThemeFrames(u.regions.Shell, theme)), gaps: make([]string, 1, len(u.regions.Topics)+1)}
 	for _, unit := range u.regions.Topics {
 		t := boardTopic{Key: unit.ID, Hash: unit.Hash, HTML: string(wswhiteboard.ThemeFrames(unit.HTML, theme))}
 		b.order = append(b.order, t.Key)
 		b.topics[t.Key] = t
+		b.gaps = append(b.gaps, string(unit.After()))
 	}
-	r := boardUnitRender{region: newRegion(string(wswhiteboard.ThemeFrames(u.regions.Board, theme))), topics: b}
+	b.gaps[len(b.gaps)-1] += string(wswhiteboard.ThemeFrames(u.regions.Trailing(), theme))
+	r := boardUnitRender{region: renderedRegion{Hash: hashBoard(b), lazy: &lazyRegion{pieces: b}}, topics: b}
 	u.themes[theme] = r
 	return r
+}
+
+// HTML explicitly serializes a compatibility board, memoized per theme.
+func (u *BoardUnits) HTML(theme string) template.HTML {
+	return u.rendered(theme).region.content()
+}
+
+// SerializationCount reports aggregate materializations across theme variants.
+// It lets live-path instrumentation distinguish window output from a full board.
+func (u *BoardUnits) SerializationCount() uint64 {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	var n uint64
+	for _, r := range u.themes {
+		n += r.region.lazy.serializations.Load()
+	}
+	return n
 }

@@ -18,8 +18,8 @@ func boardTopicTarget(topic string) string {
 
 // BoardNavigationTargets projects the already loaded board, including closed
 // topics and retained entries. It performs no file reads or client lookups.
-func BoardNavigationTargets(state *wswhiteboard.State) map[string]string {
-	targets := map[string]string{}
+func BoardNavigationTargets(state *wswhiteboard.State) BoardTargetMap {
+	targets := BoardTargetMap{}
 	if state == nil {
 		return targets
 	}
@@ -43,7 +43,7 @@ type conversationChip struct {
 	Target, TopicTarget           string
 }
 
-func answerChips(lines []wsinbox.AnswerLine, targets map[string]string) []conversationChip {
+func answerChips(lines []wsinbox.AnswerLine, targets BoardTargetResolver) []conversationChip {
 	var out []conversationChip
 	for _, line := range lines {
 		if line.Topic != "" {
@@ -69,14 +69,14 @@ func answerChips(lines []wsinbox.AnswerLine, targets map[string]string) []conver
 					label = first
 				}
 				target := "item-" + strconv.Itoa(id)
-				out = append(out, conversationChip{IDs: label, Value: line.Value, Note: line.Note, Target: target, TopicTarget: targets[target]})
+				out = append(out, conversationChip{IDs: label, Value: line.Value, Note: line.Note, Target: target, TopicTarget: resolveBoardTarget(targets, target)})
 			}
 		}
 	}
 	return out
 }
 
-func mentionChips(mentions []wsinbox.Mention, targets map[string]string) []conversationChip {
+func mentionChips(mentions []wsinbox.Mention, targets BoardTargetResolver) []conversationChip {
 	var out []conversationChip
 	for _, m := range mentions {
 		target, topic := boardTopicTarget(m.Topic), boardTopicTarget(m.Topic)
@@ -85,9 +85,9 @@ func mentionChips(mentions []wsinbox.Mention, targets map[string]string) []conve
 		} else if id, err := strconv.Atoi(m.ID); err == nil && id > 0 && id <= 999999 {
 			target = "item-" + strconv.Itoa(id)
 			// An item may have moved since the quoted selection was sent.
-			topic = targets[target]
+			topic = resolveBoardTarget(targets, target)
 		}
-		if current := targets[target]; current != "" {
+		if current := resolveBoardTarget(targets, target); current != "" {
 			topic = current
 		}
 		out = append(out, conversationChip{IDs: m.ID, Topic: m.Topic, Text: m.Text, Target: target, TopicTarget: topic})
@@ -100,13 +100,14 @@ func (e ConvEntry) MentionChips() []conversationChip { return mentionChips(e.Men
 func (h HeldView) AnswerChips() []conversationChip   { return answerChips(h.Answers(), h.BoardTargets) }
 func (h HeldView) MentionChips() []conversationChip  { return mentionChips(h.Mentions, h.BoardTargets) }
 
-func attributeBoardNavigation(cv *ConversationView, targets map[string]string, pages ...PageContent) {
+func attributeBoardNavigation(cv *ConversationView, targets BoardTargetResolver, pages ...PageContent) {
 	var entries func([]ConvEntry)
 	entries = func(list []ConvEntry) {
 		for i := range list {
 			list[i].BoardTargets = targets
 			if len(pages) > 0 {
 				list[i].References = pages[0].References
+				list[i].ResolveReferences = pages[0].ResolveReferences
 				list[i].SystemEntries = pages[0].SystemEntries
 			}
 			entries(list[i].UserBlocks)
@@ -121,8 +122,8 @@ func attributeBoardNavigation(cv *ConversationView, targets map[string]string, p
 // Historical system projection requires both retained identity and exact source.
 // A producer-looking authored log never gains authority from its text alone.
 func (e ConvEntry) effectReferenceSource(effect wswhiteboard.Effect) string {
-	if effect.Kind == "log" {
-		if actual, ok := e.SystemEntries[effect.EntryID]; ok && actual.Kind == wswhiteboard.EntrySystem && actual.Text == effect.After {
+	if effect.Kind == "log" && e.SystemEntries != nil {
+		if actual, ok := e.SystemEntries.Lookup(effect.EntryID); ok && actual.Kind == wswhiteboard.EntrySystem && actual.Text == effect.After {
 			return wswhiteboard.EntryReferenceSource(actual)
 		}
 	}
@@ -136,13 +137,13 @@ func boardNavigationKey(e ConvEntry) string {
 	for _, chip := range append(e.AnswerChips(), e.MentionChips()...) {
 		b.WriteString("\x00" + chip.Target + "\x00" + chip.TopicTarget)
 	}
-	b.WriteString(wswhiteboard.PrepareReferenceText(e.Text, e.References).Key())
+	b.WriteString(wswhiteboard.PrepareReferenceText(e.Text, e.referenceLookup(e.Text)).Key())
 	for _, effect := range e.WhiteboardChanges() {
 		if effect.Kind == "log" || effect.Kind == "panel" {
 			source := e.effectReferenceSource(effect)
 			// Include provenance even if its item is currently missing.
 			b.WriteString("\x00system:" + strconv.FormatBool(source != effect.After))
-			b.WriteString(wswhiteboard.PrepareReferenceText(source, e.References).Key())
+			b.WriteString(wswhiteboard.PrepareReferenceText(source, e.referenceLookup(source)).Key())
 		}
 	}
 	for _, block := range e.UserBlocks {
