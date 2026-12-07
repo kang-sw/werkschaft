@@ -516,27 +516,11 @@
         }
       }
     },
-    "261207-feat-remote-pwa-push-notifications-e2ee-preview-mute-and-dismiss": {
-      "registered_at": "2026-12-07T13:26:00Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T18:39:15Z",
-        "impl": {
-          "branch": "impl/develop/slurp-grew-blimp"
-        }
-      }
-    },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
       "registered_at": "2026-12-07T03:11:01Z"
     },
     "261207-feat-ws-exec-locked-wave2-nslots-qos-remote-hold-prune": {
       "registered_at": "2026-12-07T07:24:44Z"
-    },
-    "261207-refactor-companion-v3-full-authority-and-colead-retirement": {
-      "registered_at": "2026-12-07T01:31:36Z"
     },
     "261207-research-companion-physics-secondary-inertia-springs": {
       "registered_at": "2026-12-06T16:05:09Z"
