@@ -34,16 +34,25 @@ type mermaidBlocks struct {
 }
 
 func (b *mermaidBlocks) flow(line string, n int) string {
-	scan := scanMermaidFlow(line)
-	if scan.unbalanced {
-		return fmt.Sprintf("flowchart line %d has unbalanced quotes or brackets", n)
-	}
-	if scan.issue != "" {
-		return fmt.Sprintf("flowchart line %d %s", n, scan.issue)
-	}
-	for _, statement := range mermaidFlowStatements(line) {
+	statements := mermaidFlowStatements(line)
+	scans := make([]mermaidFlowScan, len(statements))
+	// The existing balance check wins over new rules on the same source
+	// line, but excluded statements must never enter either check.
+	for i, statement := range statements {
 		if mermaidSkipLine(statement) {
 			continue
+		}
+		scans[i] = scanMermaidFlow(statement)
+		if scans[i].unbalanced {
+			return fmt.Sprintf("flowchart line %d has unbalanced quotes or brackets", n)
+		}
+	}
+	for i, statement := range statements {
+		if mermaidSkipLine(statement) {
+			continue
+		}
+		if scans[i].issue != "" {
+			return fmt.Sprintf("flowchart line %d %s", n, scans[i].issue)
 		}
 		if mermaidFirstWord(statement) == "subgraph" {
 			b.open = append(b.open, n)
@@ -62,7 +71,7 @@ func (b *mermaidBlocks) flow(line string, n int) string {
 			b.open = b.open[:len(b.open)-1]
 			continue
 		}
-		outside := scanMermaidFlow(statement).outside
+		outside := scans[i].outside
 		if mermaidEndID.MatchString(mermaidFlowLink.ReplaceAllString(outside, " ")) {
 			return fmt.Sprintf("flowchart line %d uses lowercase end as a node ID; rename it to End", n)
 		}

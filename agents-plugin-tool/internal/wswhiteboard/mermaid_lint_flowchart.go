@@ -132,7 +132,8 @@ func scanMermaidFlow(line string) mermaidFlowScan {
 			continue
 		}
 		// Free link text accepts characters that node and pipe labels reject.
-		if strings.HasPrefix(line[i:], "--") || strings.HasPrefix(line[i:], "==") || strings.HasPrefix(line[i:], "-.") {
+		if (strings.HasPrefix(line[i:], "--") || strings.HasPrefix(line[i:], "==") || strings.HasPrefix(line[i:], "-.")) &&
+			!strings.HasPrefix(line[i:], "--o") && !strings.HasPrefix(line[i:], "--x") {
 			if span := mermaidTextLink.FindStringIndex(line[i:]); span != nil && span[0] == 0 {
 				end := i + span[1]
 				hide(i, end)
@@ -207,7 +208,13 @@ func mermaidFlowStatements(line string) []string {
 	start := 0
 	for i, c := range scanMermaidFlow(line).outside {
 		if c == ';' {
-			statements = append(statements, strings.TrimSpace(line[start:i]))
+			statement := strings.TrimSpace(line[start:i])
+			statements = append(statements, statement)
+			// Accessibility text owns the rest of its physical line, including
+			// bracket characters and semicolons in its prose.
+			if word := mermaidFirstWord(statement); word == "accTitle" || word == "accDescr" {
+				return statements
+			}
 			start = i + 1
 		}
 	}

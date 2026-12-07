@@ -674,5 +674,63 @@
     "source": "stateDiagram-v2\nX {\nA --> B",
     "expect": "warn",
     "line": 2
+  },
+  {
+    "source": "flowchart TD\nA --o B[f(x)] --> C",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA --o B[user@example.com] --> C",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA --o B[broken --> C",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA --o B[valid] --> C",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA --x B[f(x)] --> C",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA --x B[user@example.com] --> C",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA --x B[broken --> C",
+    "expect": "warn",
+    "line": 2
+  },
+  {
+    "source": "flowchart TD\nA --x B[valid] --> C",
+    "expect": "clean"
+  },
+  {
+    "source": "graph TD; A --> B; accTitle: A[f(x)]",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA --> B; accDescr: A[f(x)]",
+    "expect": "clean"
+  },
+  {
+    "source": "graph TD; A --> B; accTitle: A[; B -> C",
+    "expect": "clean"
+  },
+  {
+    "source": "flowchart TD\nA --> B; accDescr: A (",
+    "expect": "clean"
+  },
+  {
+    "source": "graph TD; A --> B; accTitle: A[f(x)]; C -> D",
+    "expect": "clean"
   }
 ]

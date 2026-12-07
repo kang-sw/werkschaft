@@ -68,6 +68,7 @@ func TestMermaidWarningsAnnotationsAndPrecedence(t *testing.T) {
 		{"flowchart TD\nA[ok]\n<v:node id=\"A\">f(x)</v:node><v:edge>text [</v:edge><v:scene/>", ""},
 		{"flowchart TD\n<v:beat>prose\nmore [\n</v:beat>\nA[f(x)]", "line 5"},
 		{"flowchart TD\nA[broken; B[f(x)]", "unbalanced"},
+		{"flowchart TD\nA[f(x)]; B[broken", "unbalanced"},
 		{"flowchart TD\nsubgraph S\nA[f(x)]", "line 3"},
 		{"sequenceDiagram\n\n%% comment\nA->>B: &lt;x&gt;; bye", "line 4 contains HTML entities"},
 		{"sequenceDiagram\n\nA->>B: hi; bye", "line 3 contains a semicolon"},
