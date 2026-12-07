@@ -254,7 +254,6 @@
     const tiltDir = params.tiltDir >= 0 ? 1 : -1;
     const headYaw = Number.isFinite(params.headYaw) ? params.headYaw : 0;
     const headPitch = Number.isFinite(params.headPitch) ? params.headPitch : 0;
-    const headPitchCue = Number.isFinite(params.headPitchCue) ? params.headPitchCue : 0;
 
     const phases = params.phases || null;
     const moodProfile = params.moodProfile || null;
@@ -301,7 +300,7 @@
     const sleepyNod = sleepyW * (0.125 + Math.sin(sleepyNodPhase) * 0.035);
     const empathyHeadRoll = postureSoftening * 0.028 * tiltDir * (1 - glanceW - dizzyW - phoneMerongW);
 
-    const totalPitch = headPitch + headPitchCue + sleepyNod;
+    const totalPitch = headPitch + sleepyNod;
     const totalRoll = glanceRoll + extraHeadRoll + empathyHeadRoll;
     const neckPitch = totalPitch * 0.40;
     const readNod = Math.sin(typingPhase * 0.37 + 0.5) * 0.02 * typeLive * (1 - dizzyW);

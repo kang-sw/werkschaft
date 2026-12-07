@@ -22,7 +22,7 @@
   const TYPING_CONE = 2 * Math.tan(TYPING_FOV * DEG * 0.5);
   const TYPING_POSE = Object.freeze({
     elapsed: 0, typingWeight: 1, glanceWeight: 0, sleepyWeight: 0, reactionWeight: 0,
-    workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 5.6 * DEG, headPitchCue: 0
+    workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 5.6 * DEG
   });
   const ENV_METALNESS_MIN = 0.3;
 

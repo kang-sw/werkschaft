@@ -33,11 +33,11 @@
   // Normalized VRM 1.0 axes (+X character-left, +Y up, +Z forward):
   //   leftUpperArm Z < 0 lowers arm naturally along the side;
   //   rightUpperArm Z > 0 lowers arm naturally along the side.
-  function computeStandTargets(t, headPitchCue, headGazeYaw, headGazePitch, swayScale) {
+  function computeStandTargets(t, headGazeYaw, headGazePitch) {
     const breath = Math.sin(t * 1.45);
-    const sway = Math.sin(t * 0.72) * (swayScale ?? 1);
-    const neckPitch = headPitchCue * 0.42 + headGazePitch * 0.35;
-    const headPitch = headPitchCue * 0.58 + headGazePitch * 0.65;
+    const sway = Math.sin(t * 0.72);
+    const neckPitch = headGazePitch * 0.35;
+    const headPitch = headGazePitch * 0.65;
     const neckYaw = headGazeYaw * 0.35;
     const headYaw = headGazeYaw * 0.65 + sway * 0.016;
     return {
@@ -195,7 +195,7 @@
     }
 
     function applyImmediateStandPose(loadedVrm, vrm0Flag) {
-      const targets = (S.coLead && C.vrmStudio?.typingFramingTargets?.()) || computeStandTargets(0, 0, 0, 0, 1);
+      const targets = (S.coLead && C.vrmStudio?.typingFramingTargets?.()) || computeStandTargets(0, 0, 0);
       for (const boneName of POSE_BONES) {
         const node = loadedVrm.humanoid?.getNormalizedBoneNode(boneName);
         if (!node) continue;
@@ -571,11 +571,6 @@
 
       let coState = null;
       let clipEyeOverride = null;
-      let headPitchCue = 0;
-      if (S.activeExpression === "idle_doze") headPitchCue = 0.12 + Math.sin(S.elapsed * 0.85) * 0.04;
-      else if (S.activeExpression === "cry") headPitchCue = 0.11;
-      else if (S.activeExpression === "half_lid" || S.activeExpression === "oo") headPitchCue = -0.03;
-      else if (S.activeExpression === "focused") headPitchCue = 0.02;
 
       const directedBeat = extra?.playing?.entry?.priority === 62 ? extra.playing.beat : null;
       const directedOwnsBase = !!(directedBeat && (S.clipRt?.hasDirectedClip
@@ -590,7 +585,7 @@
         coState = S.coLead.step({
           dt, elapsed: S.elapsed, expression: S.activeExpression, rawPose: S.rawPose, rawGesture: S.rawGesture,
           scenarioId: extra?.playing?.entry?.id || "", beat: extra?.beat || null,
-          gazeX: gx, gazeY: gy, headPitchCue, hover: domHover, modalDim: !!extra?.modalDim,
+          gazeX: gx, gazeY: gy, hover: domHover, modalDim: !!extra?.modalDim,
           sessionInactive: extra?.sessionInactive === true, urgent: !!extra?.urgent, speaking: !!extra?.speaking, scriptOwnsBase
         });
         const br = coState?.breakout;
@@ -622,11 +617,10 @@
           targets = coState.boneTargets;
         } else {
           S.exprCtrl.setCoLeadOverlay(null);
-          const gazeScale = S.activeExpression === "idle_doze" ? 0.15 : 1.0;
           const headFollowAlpha = 1 - Math.exp(-5.2 * dt);
-          smoothedHead.yaw += (gx * 12 * DEG * gazeScale - smoothedHead.yaw) * headFollowAlpha;
-          smoothedHead.pitch += (gy * 8 * DEG * gazeScale - smoothedHead.pitch) * headFollowAlpha;
-          targets = computeStandTargets(S.elapsed, headPitchCue, smoothedHead.yaw, smoothedHead.pitch, S.activeExpression === "focused" ? 0.45 : 1);
+          smoothedHead.yaw += (gx * 12 * DEG - smoothedHead.yaw) * headFollowAlpha;
+          smoothedHead.pitch += (gy * 8 * DEG - smoothedHead.pitch) * headFollowAlpha;
+          targets = computeStandTargets(S.elapsed, smoothedHead.yaw, smoothedHead.pitch);
         }
         const steppedClip = S.clipRt ? S.clipRt.step(dt) : null;
         if (steppedClip && C.vrmClip?.applySampleToTargets) {
@@ -674,7 +668,6 @@
               dt,
               elapsed: S.elapsed,
               progress: Number.isFinite(extra?.progress) ? extra.progress : 0,
-              expression: S.activeExpression,
               physics,
               extra,
               setBoneEuler: poseOwnership?.setBoneEuler || setBoneEuler

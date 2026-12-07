@@ -420,3 +420,50 @@ test("update host queues mail received beside unread and exposes notification po
   assert.ok(f.queued.some(ev => ev.kind === "messenger:unread"));
   assert.ok(f.queued.some(ev => ev.kind === "mail:received" && Object.keys(ev.payload).length === 0));
 });
+
+test("face authority ignores posture and clip-less direction on update and legacy paths", async t => {
+  const f = await hostFixture(t);
+  for (const expression of ["happy", undefined]) {
+    f.setState({ base: null, ...(expression ? { expression } : {}) });
+    for (const activity of ["idle", "replying", "tool", "error", "thinking", "doze"]) {
+      f.S.posture.activity = activity;
+      f.S.dozing = activity === "doze";
+      const passive = f.C.timing().passive[activity];
+      assert.equal(passive.expression, undefined);
+      assert.equal(passive.fx, undefined);
+      const resolved = f.C.stateMachine.composeBeat(f.S, passive, null);
+      assert.equal(resolved.expression, expression ?? "idle");
+      assert.equal(f.C.stateMachine.composeBeat(f.S, passive, null), resolved);
+      for (const clip of [false, true]) {
+        const beat = { ...passive, expression: "cry", ...(clip ? { gesture: "wave" } : {}) };
+        const playing = { entry: { priority: 62 }, beat };
+        const result = f.C.stateMachine.composeBeat(f.S, beat, playing);
+        assert.equal(result.expression, clip ? "cry" : expression ?? "idle");
+        assert.equal(f.C.stateMachine.composeBeat(f.S, beat, playing), result);
+      }
+    }
+  }
+  f.C.stateMachine.detach();
+  const beat = { pose: "stand", expression: "cry" };
+  const playing = { entry: { priority: 62 }, beat };
+  assert.equal(f.C.stateMachine.composeBeat(f.S, beat, playing).expression, "idle");
+  const clipped = { ...beat, gesture: "wave" };
+  assert.equal(f.C.stateMachine.composeBeat(f.S, clipped, { ...playing, beat: clipped }).expression, "cry");
+});
+
+test("stand head pitch, gaze follow and sway do not depend on expression names", async () => {
+  const { C, context } = loadCompanion();
+  const { runtime } = makeFakeVrmRuntime();
+  async function pose(expression) {
+    const loaded = await new runtime.GLTFLoader().parseAsync();
+    const state = { vrm: loaded.userData.vrm, runtime, elapsed: 1, gaze: { x: 0, y: 0 },
+      rawPose: "stand", activeExpression: expression, exprCtrl: { setCoLeadOverlay() {}, setClipTargets() {} } };
+    const avatar = C.vrmAvatar.create({ state, readDocRid: () => "" });
+    avatar.updatePoseAndLook(0.05, { x: 0.4, y: 0.3 }, null, {});
+    return loaded.userData.vrm.humanoid.getNormalizedBoneNode("head").quaternion;
+  }
+  const baseline = await pose("idle");
+  for (const expression of ["idle_doze", "cry", "half_lid", "oo", "focused"]) {
+    assert.deepEqual(await pose(expression), baseline, expression);
+  }
+});

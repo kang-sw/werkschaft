@@ -2,7 +2,7 @@
   "use strict";
   const NEUTRAL_POSE_ARGS = Object.freeze({
     elapsed: 0, typingWeight: 0, glanceWeight: 0, sleepyWeight: 0,
-    reactionWeight: 0, workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 0, headPitchCue: 0
+    reactionWeight: 0, workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 0
   });
   const EXPR_ALIAS_MAP = Object.freeze({
     happy: Object.freeze(["happy", "joy"]),

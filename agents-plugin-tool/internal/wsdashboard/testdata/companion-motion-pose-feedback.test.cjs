@@ -136,11 +136,11 @@ test("stage: browsing is not a busy phone and an inactive session skips the 45 s
   assert.deepEqual(run({ phoneMode: "typing" }, base({ userAway: true }), 60000), { phoneBusy: true, awayDoze: false, dozing: false });
 });
 
-test("scenarios: thinking keeps the eyes open (no half_lid) and cues ponder/up", () => {
+test("scenarios: thinking supplies gaze without a face or effect", () => {
   const C = loadModules(STACK);
   const thinking = C.timing().passive.thinking;
-  assert.notEqual(thinking.expression, "half_lid");
-  assert.equal(thinking.fx, "ponder");
+  assert.equal(thinking.expression, undefined);
+  assert.equal(thinking.fx, undefined);
   assert.equal(thinking.gaze, "up");
 });
 

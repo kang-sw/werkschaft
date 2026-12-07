@@ -205,16 +205,16 @@
     }
   }
   function composeBeat(S, passive, playing) {
-    if (!isUpdateActive() || !S.mixerState) return passive;
-    const state = S.mixerState;
-    const expression = state.expression;
-    const gaze = state.gaze;
-    // Directed fields remain explicit commands; scripts still own overlays.
+    const state = isUpdateActive() ? S.mixerState : null;
     const patch = playing?.entry.priority === 62 ? playing.beat : null;
-    if (S.mixerBeatBase !== passive || S.mixerBeatState !== state || S.mixerBeatPatch !== patch) {
+    const clipped = patch && C.clipV2?.hasDirectedClip?.(S.model, patch);
+    if (!state && (!patch || clipped)) return passive;
+    const expression = clipped ? patch.expression ?? state?.expression ?? "idle" : state?.expression ?? "idle";
+    const gaze = state?.gaze;
+    if (S.mixerBeatBase !== passive || S.mixerBeatState !== state || S.mixerBeatPatch !== patch || S.mixerBeat.expression !== expression) {
       S.mixerBeatBase = passive; S.mixerBeatState = state; S.mixerBeatPatch = patch;
       S.mixerBeat = { ...passive };
-      if (expression !== undefined && patch?.expression === undefined) S.mixerBeat.expression = expression;
+      S.mixerBeat.expression = expression;
       if (gaze !== undefined && patch?.gaze === undefined) S.mixerBeat.gaze = gaze;
     }
     return S.mixerBeat;

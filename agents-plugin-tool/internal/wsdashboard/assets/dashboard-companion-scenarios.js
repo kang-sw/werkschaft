@@ -11,18 +11,14 @@
   const quipLimit = 140;
 
   const passive = {
-    idle: { pose: "stand", expression: "idle", gaze: "cursor" },
-    doze: { pose: "perched", expression: "idle_doze", gaze: "cursor", fx: "zzz" },
-    user_typing: { pose: "perched", expression: "idle", gaze: "caret" },
-    replying: { pose: "typing", expression: "focused", gaze: "scan" },
-    tool: { pose: "stand", expression: "focused", gaze: "scan" },
-    // Thinking keeps the eyes open and blinking; the VRM co-lead rolls them up
-    // and side to side (gaze "up" + fx "ponder"), so no half-lidded face.
-    thinking: { pose: "stand", expression: "idle", gaze: "up", fx: "ponder" },
-    // A sustained wait is calm and attentive; the `oo` startle and `!` belong
-    // to the ask.open beat (attention_point), and the source pill persists.
-    permission: { pose: "stand", expression: "focused", gaze: "whiteboard-ask" },
-    error: { pose: "stand", expression: "cry", gaze: "down" }
+    idle: { pose: "stand", gaze: "cursor" },
+    doze: { pose: "perched", gaze: "cursor" },
+    user_typing: { pose: "perched", gaze: "caret" },
+    replying: { pose: "typing", gaze: "scan" },
+    tool: { pose: "stand", gaze: "scan" },
+    thinking: { pose: "stand", gaze: "up" },
+    permission: { pose: "stand", gaze: "whiteboard-ask" },
+    error: { pose: "stand", gaze: "down" }
   };
 
   function passiveBeats(overrides) {

@@ -26,7 +26,7 @@ test("passive thinking emits no gesture while explicit coffee still resolves std
   const thinking = C.timing().passive.thinking;
   assert.equal(thinking.gesture, undefined);
   assert.equal(thinking.gaze, "up");
-  assert.equal(thinking.fx, "ponder");
+  assert.equal(thinking.fx, undefined);
 
   const V2 = loadModules(["clip-v2"]).clipV2;
   assert.ok(V2.motionKeys.includes("coffee"));

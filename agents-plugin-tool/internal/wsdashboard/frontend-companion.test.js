@@ -112,7 +112,7 @@ test("companion timing overrides safe curves and falls back from opaque v1 exten
   assert.equal(edited.passive.replying.gaze, "prop:drone");
   assert.equal(timing({passive: {replying: {}, streaming: {pose: "legacy"}}}).passive.replying.pose, "typing");
   assert.equal(edited.passive.thinking.gesture, undefined);
-  assert.equal(defaults.passive.thinking.fx, "ponder");
+  assert.equal(defaults.passive.thinking.fx, undefined);
 });
 
 
@@ -779,7 +779,7 @@ test("stage knocks route position, distinguish actual doze, and keep an away com
 
   setAway(true);
   step();
-  assert.equal(expression, "idle_doze");
+  assert.equal(expression, "idle");
   click({ detail: 0 });
   assert.deepEqual(knocks.at(-1), { sleepy: true, dirX: undefined, dirY: undefined });
   assert.deepEqual(posts.at(-1), { kind: "wakeup_jolt", count: 1 });
@@ -794,7 +794,7 @@ test("stage knocks route position, distinguish actual doze, and keep an away com
   for (let i = 0; i < 50; i++) step();
   assert.equal(expression, "idle", "away is temporarily suppressed after waking");
   for (let i = 0; i < 12; i++) step();
-  assert.equal(expression, "idle_doze", "the unchanged away state resumes after the wake grace");
+  assert.equal(expression, "idle", "away never supplies a passive face");
 });
 
 test("companion stage renders FX spans and directed command quip safely with TTL expiry", async () => {

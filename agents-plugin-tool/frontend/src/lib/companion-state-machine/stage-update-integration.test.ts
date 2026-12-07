@@ -42,7 +42,7 @@ test("clip-less directed beats keep script base ownership and directed expressio
     assert.equal(C.stateMachine.scriptOwnsBase(S, directed), true);
     const passive = { pose: "stand", expression: "idle", gaze: "cursor", ...directed };
     const composed = C.stateMachine.composeBeat(S, passive, { entry: { priority: 62 }, beat: directed });
-    assert.equal(composed.expression, directed.expression ?? "focused");
+    assert.equal(composed.expression, "focused");
     assert.equal(composed.gaze, directed.gaze ?? "desk");
   }
   const directed = { gesture: "wave", expression: "happy", gaze: "camera" };
@@ -160,7 +160,7 @@ test("live attachment wires desired state, visibility, switches and marks throug
   assert.equal(beat.gaze, "camera");
   assert.equal(C.stateMachine.composeBeat(S, passive, null), beat);
   const directed = { ...passive, expression: "angry" };
-  assert.equal(C.stateMachine.composeBeat(S, directed, { entry: { priority: 62 }, beat: directed }).expression, "angry");
+  assert.equal(C.stateMachine.composeBeat(S, directed, { entry: { priority: 62 }, beat: directed }).expression, "happy");
   C.stateMachine.reportBrain({ phase: "working", runningSubagents: 1 });
   switchCallback(true);
   markCallback("trough", "swap", 0.2, 1);

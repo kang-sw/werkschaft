@@ -340,7 +340,6 @@
         tiltDir: S.glanceTiltDir,
         headYaw: headLive.yaw,
         headPitch: headLive.pitch,
-        headPitchCue: ctx.headPitchCue || 0,
         fingerOut: fingerScratch
       });
 
