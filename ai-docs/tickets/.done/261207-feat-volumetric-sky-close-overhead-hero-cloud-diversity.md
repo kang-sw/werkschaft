@@ -58,3 +58,11 @@ Expand `buildSeededComposition` and the archetype registry to break distant-hori
 ## Resolution (2026-12-07)
 
 Implemented and verified in dc2783dd5; Phase 1 Result records the w5090 build and full frontend verification.
+
+
+#### Edition (6830524e2) - 2026-12-07
+
+- Addressed the Important independent-review finding: seed 122 at cloud base 600 m and coverage 0 placed a detached lobe bottom at 1748.7 m. The original altitude assertion only exercised the 1200 m base.
+- Measure the packed lower envelope after coverage scaling and wrap clamping, then translate the entire detached hero upward to a 2800 m floor when necessary. The margin preserves both the strict >2000 m lower envelope and >25-degree upper silhouette at sparse, low-base extremes. Horizontal offsets, radii, distances and wrap bounds remain unchanged.
+- Expanded altitude tests across 128 seeds (including 122), cloud bases 600, 800, 1200, 1600 and 2000 m, and seven coverage levels including 0 and 1. The existing all-archetype wrap sweep additionally checks the lower envelope of every emitted detached lobe, including bridging banks.
+- Rebuilt on w5090 and fetched both tracked bundles: `node build.mjs --install` built 39 bundles; `npm run verify` passed both TypeScript projects and the full frontend suite (2463 total, 2460 passed, three unrelated browser skips, zero failed). Remote job `exec_ride-copper-customer` exited 0. Local focused tests passed 11/11. No shader, Go, texture, VRAM or elMax changes.
