@@ -93,7 +93,6 @@ interface SessionWindowLike extends Window {
 }
 
 interface HostWindow extends Window {
-  wsT?: (key: string, ...args: string[]) => string;
   WsCompactComposer?: {
     create(
       doc: Document,
@@ -379,7 +378,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           }
         },
         onShortcut: (msg) => {
-          if (msg.mode === "close") close();
+          if (msg.mode === "open") open();
           else toggle();
         },
         onEscape: () => handleEscape(),
