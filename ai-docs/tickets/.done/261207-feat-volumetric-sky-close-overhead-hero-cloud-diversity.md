@@ -3,6 +3,7 @@ title: "볼류메트릭 하늘 적란운·중상층 구름 근경·상공 배치
 related:
   261207-feat-volumetric-sky-auto-hires-tiling-and-horizon-extinction: prior auto hi-res tiling, bicubic filtering, and horizon extinction change whose contrast curve and elMax bounds this ticket builds on
   261207-bug-volumetric-sky-near-cloud-bicubic-blocky-regression: prior near-cloud sampling and resolution hotfix in the same volumetric sky pipeline
+completed: 2026-12-07
 ---
 
 # 볼류메트릭 하늘 적란운·중상층 구름 근경·상공 배치 다양성 확장
@@ -43,3 +44,25 @@ Expand `buildSeededComposition` and the archetype registry to break distant-hori
    - Verify `close_overhang` and `mid_sky_towers` produce hero clouds reaching well into the upper viewport (> 20–25° upper elevation) with elevated bases (> 2.0 km for `mid_sky_towers`), and resolve cleanly from `WEATHER_ARCHETYPE_POOLS` via `resolveArchetype`.
    - Confirm no shader/profile/VRAM regressions (existing `sky-profile.test.ts`, `sky-shaders-bake.test.ts`, and `sky-tier-fade.test.ts` remain untouched and green).
 4. **Rebuild & verify:** Rebuild generated frontend bundles (`agents-plugin-tool/internal/wsdashboard/assets/generated/*.mjs`) per `ai-docs/manuals/frontend-typescript.md` and run the frontend test suite (vitest / `npm run verify`) on `w5090`.
+
+
+### Result (dc2783dd5) - 2026-12-07
+
+- Added `close_overhang` and `mid_sky_towers` to the frontend registry, weather pools, traits and composition builder. Close monoliths retain asymmetric distant banks; detached towers have elevated lobe bases and a 7.5–8.5 km central cluster. Broadened distances for the five requested existing archetypes and heights for monoliths and lenticular clouds while retaining distant outputs.
+- The shared packer scales horizontal lobe offsets, radii and anvil breadth when the final coverage-expanded bound plus density padding would violate the wrap limit. A 1.251 divisor leaves Float32 rounding margin for the required `dist >= bound * 1.25` invariant without moving close clouds farther away.
+- Added 11 tests: a deterministic sweep of 128 seeds per archetype, eight coverage boundaries and three cloud bases (27,648 compositions), packed geometry containment, actual upper lobe/anvil elevations above 25 degrees, detached lobe bottoms above 2 km, weather-pool reachability, and explicit/unknown archetype resolution. The sparse central tower initially reached only 24.87 degrees; narrowing its distance fixed the geometry rather than weakening the assertion.
+- Verification on w5090: `node build.mjs --install` built 39 bundles; `npm run verify` passed both TypeScript projects and the full frontend suite: 2,463 tests total, 2,460 passed, three unrelated browser acceptance tests skipped, zero failures. All existing profile, bake and tier/fade tests passed unchanged. Local focused tests: 11 passed. Remote job: `exec_unselect-plunder-clumsy`, exit 0. Fetched build outputs and committed only the two already-tracked changed bundles, following the lead's clarification; no ignored outputs were force-added.
+- T0 remains frontend-only with unchanged unknown-ID `auto` fallback, zero Go/shader/profile/texture changes, unchanged VRAM and `elMax = 0.88`. Independent review and merge remain with the lead; no develop merge or worktree release performed. The zero-byte delegate-plan stub was excluded as explicitly instructed.
+
+
+## Resolution (2026-12-07)
+
+Implemented and verified in dc2783dd5; Phase 1 Result records the w5090 build and full frontend verification.
+
+
+#### Edition (6830524e2) - 2026-12-07
+
+- Addressed the Important independent-review finding: seed 122 at cloud base 600 m and coverage 0 placed a detached lobe bottom at 1748.7 m. The original altitude assertion only exercised the 1200 m base.
+- Measure the packed lower envelope after coverage scaling and wrap clamping, then translate the entire detached hero upward to a 2800 m floor when necessary. The margin preserves both the strict >2000 m lower envelope and >25-degree upper silhouette at sparse, low-base extremes. Horizontal offsets, radii, distances and wrap bounds remain unchanged.
+- Expanded altitude tests across 128 seeds (including 122), cloud bases 600, 800, 1200, 1600 and 2000 m, and seven coverage levels including 0 and 1. The existing all-archetype wrap sweep additionally checks the lower envelope of every emitted detached lobe, including bridging banks.
+- Rebuilt on w5090 and fetched both tracked bundles: `node build.mjs --install` built 39 bundles; `npm run verify` passed both TypeScript projects and the full frontend suite (2463 total, 2460 passed, three unrelated browser skips, zero failed). Remote job `exec_ride-copper-customer` exited 0. Local focused tests passed 11/11. No shader, Go, texture, VRAM or elMax changes.

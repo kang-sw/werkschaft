@@ -1821,6 +1821,8 @@ var SKY_STYLES = Object.freeze({
 });
 var SKY_ARCHETYPES = Object.freeze({
   auto: { id: "auto", label: "\uC790\uB3D9(\uC2DC\uB4DC)" },
+  close_overhang: { id: "close_overhang", label: "\uADFC\uACBD \uBAA8\uB8E8\uC6B4" },
+  mid_sky_towers: { id: "mid_sky_towers", label: "\uC911\uC0C1\uCE35 \uBB49\uAC8C\uC6B4" },
   mega_anvil: { id: "mega_anvil", label: "\uAC70\uB300 \uBAA8\uB8E8\uC6B4" },
   cumulus_street: { id: "cumulus_street", label: "\uC911\uC559 \uAD6C\uB984\uAE38" },
   billowing_wall: { id: "billowing_wall", label: "\uAD11\uD3ED \uBB49\uAC8C\uBCBD" },
@@ -1830,6 +1832,8 @@ var SKY_ARCHETYPES = Object.freeze({
   alpine_lenticular: { id: "alpine_lenticular", label: "\uC0B0\uC545 \uB80C\uC988\uC6B4" }
 });
 var CONCRETE_ARCHETYPES = Object.freeze([
+  "close_overhang",
+  "mid_sky_towers",
   "mega_anvil",
   "cumulus_street",
   "billowing_wall",
@@ -1839,12 +1843,12 @@ var CONCRETE_ARCHETYPES = Object.freeze([
   "alpine_lenticular"
 ]);
 var WEATHER_ARCHETYPE_POOLS = Object.freeze({
-  clear: ["high_cirrus_scattered", "alpine_lenticular", "cumulus_street", "flanking_drama"],
+  clear: ["mid_sky_towers", "high_cirrus_scattered", "alpine_lenticular", "cumulus_street", "flanking_drama"],
   partly_cloudy: CONCRETE_ARCHETYPES,
-  overcast: ["sky_sea_deck", "billowing_wall", "mega_anvil", "cumulus_street"],
+  overcast: ["close_overhang", "sky_sea_deck", "billowing_wall", "mega_anvil", "cumulus_street"],
   fog: ["sky_sea_deck", "high_cirrus_scattered", "alpine_lenticular", "billowing_wall"],
-  rain: ["billowing_wall", "sky_sea_deck", "mega_anvil", "flanking_drama"],
-  thunderstorm: ["mega_anvil", "billowing_wall", "flanking_drama"],
+  rain: ["close_overhang", "billowing_wall", "sky_sea_deck", "mega_anvil", "flanking_drama"],
+  thunderstorm: ["close_overhang", "mega_anvil", "billowing_wall", "flanking_drama"],
   snow: ["sky_sea_deck", "billowing_wall", "alpine_lenticular", "cumulus_street"]
 });
 function defaultDailySeed(date = /* @__PURE__ */ new Date()) {
@@ -1898,7 +1902,14 @@ function archetypeTraits(resolvedArch, coverage, weather) {
   let deckBoost = 0;
   let cirrusBoost = 1;
   let bankScale = 1;
-  if (resolvedArch === "sky_sea_deck") {
+  if (resolvedArch === "close_overhang") {
+    deckBoost = 0.1;
+    cirrusBoost = 1.12;
+    bankScale = 0.75;
+  } else if (resolvedArch === "mid_sky_towers") {
+    cirrusBoost = 1.25;
+    bankScale = 0.55;
+  } else if (resolvedArch === "sky_sea_deck") {
     deckBoost = 0.72;
     coalesce = clamp(coalesce + 0.24, 0, 1);
     bankScale = 1.25;
@@ -2805,16 +2816,50 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
   const lowSparse = smoothstep(0.08, 0.36, cov);
   const side = rng() < 0.5 ? -1 : 1;
   const specs = [];
-  if (resolvedArch === "mega_anvil") {
+  if (resolvedArch === "close_overhang") {
+    specs.push({
+      t: makeAnvilMonolithLobes(rng),
+      az: rngRange(rng, -22, 22),
+      dist: rngRange(rng, 9500, 14500),
+      sx: 0.9,
+      sy: 0.9,
+      amp: rngRange(rng, 780, 960),
+      veil: true,
+      anvil: { y: rngRange(rng, 7.6, 8.3), r: rngRange(rng, 4.8, 6.2), half: 0.9 }
+    });
+    for (let i = 0; i < 2; i++) {
+      specs.push({
+        t: i === 0 ? makeTowerLobes(rng) : makeBroadBankLobes(rng),
+        az: (i === 0 ? side : -side) * rngRange(rng, 42, 78),
+        dist: rngRange(rng, 18e3, 36e3),
+        sx: rngRange(rng, 0.9, 1.3),
+        sy: rngRange(rng, 0.8, 1.1),
+        amp: 520
+      });
+    }
+  } else if (resolvedArch === "mid_sky_towers") {
+    for (let i = 0; i < 5; i++) {
+      const lift = rngRange(rng, 2.2, 2.8);
+      const t = makeCumulusLobes(rng).map(([x, y, z, r]) => [x * 0.65, lift + y * 0.65, z * 0.65, r * 0.65]);
+      specs.push({
+        t,
+        az: -64 + i * 32 + rngRange(rng, -8, 8),
+        dist: i === 2 ? rngRange(rng, 7500, 8500) : rngRange(rng, 9500, 16e3),
+        sx: 1,
+        sy: 1,
+        amp: rngRange(rng, 360, 500)
+      });
+    }
+  } else if (resolvedArch === "mega_anvil") {
     const mainAz = rngRange(rng, -24, 24);
-    const mainDist = rngRange(rng, 18500, 25500);
+    const mainDist = rngRange(rng, 11500, 25500);
     const anvilY = rngRange(rng, 8, 9.4);
     specs.push({
       t: makeAnvilMonolithLobes(rng),
       az: mainAz,
       dist: mainDist,
       sx: rngRange(rng, 1.18, 1.46),
-      sy: rngRange(rng, 1.02, 1.22),
+      sy: rngRange(rng, 1.02, 1.35),
       amp: rngRange(rng, 880, 1080),
       veil: true,
       anvil: cov >= 0.28 ? { y: anvilY, r: rngRange(rng, 6.8, 9.4), half: rngRange(rng, 1.15, 1.48) } : void 0
@@ -2851,12 +2896,12 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
     for (let i = 0; i < count; i++) {
       const f = count > 1 ? i / (count - 1) : 0.5;
       const az = lerp(azStart, azEnd, f) + rngRange(rng, -5.5, 5.5);
-      const dist = lerp(13500, 44e3, Math.pow(f, 0.92)) + rngRange(rng, -1500, 1500);
+      const dist = lerp(9e3, 44e3, Math.pow(f, 0.92)) + rngRange(rng, -1500, 1500);
       const isLead = i === 1 || i === 2;
       specs.push({
         t: isLead ? makeTowerLobes(rng) : makeCumulusLobes(rng),
         az,
-        dist: clamp(dist, 12500, 48e3),
+        dist: clamp(dist, 7500, 48e3),
         sx: rngRange(rng, 1.08, 1.48) * lerp(1.18, 0.94, f),
         sy: rngRange(rng, 0.88, 1.15) * lerp(1.06, 0.86, f),
         amp: isLead ? rngRange(rng, 560, 740) : rngRange(rng, 400, 540),
@@ -2877,7 +2922,7 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
     for (let i = 0; i < slots.length; i++) {
       const az = slots[i] + rngRange(rng, -8, 8);
       const isTall = i === tallSlot || i === (tallSlot + 2) % slots.length && rng() < 0.6;
-      const dist = isTall ? rngRange(rng, 17e3, 26e3) : rngRange(rng, 15e3, 33e3);
+      const dist = isTall ? rngRange(rng, 1e4, 26e3) : rngRange(rng, 15e3, 33e3);
       specs.push({
         t: isTall ? makeTowerLobes(rng) : makeBroadBankLobes(rng),
         az,
@@ -2907,9 +2952,9 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
     specs.push({
       t: makeAnvilMonolithLobes(rng),
       az: mainAz,
-      dist: rngRange(rng, 16500, 23500),
+      dist: rngRange(rng, 10500, 23500),
       sx: rngRange(rng, 1.12, 1.42),
-      sy: rngRange(rng, 1.02, 1.2),
+      sy: rngRange(rng, 1.02, 1.32),
       amp: rngRange(rng, 840, 1040),
       veil: true,
       anvil: cov >= 0.3 && rng() < 0.6 ? { y: rngRange(rng, 8, 9.3), r: rngRange(rng, 6.4, 8.8), half: rngRange(rng, 1.1, 1.38) } : void 0
@@ -2954,12 +2999,12 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
   } else {
     const slots = [rngRange(rng, -48, -28), rngRange(rng, -12, 14), rngRange(rng, 26, 52), rngRange(rng, -80, -58)];
     for (let i = 0; i < slots.length; i++) {
-      const altKm = rngRange(rng, 3.6, 5.4);
+      const altKm = rngRange(rng, 3.6, 6.2);
       const rKm = rngRange(rng, 4.6, 7.6);
       specs.push({
         t: makeLenticularLobes(rng, altKm),
         az: slots[i],
-        dist: rngRange(rng, 19e3, 34e3),
+        dist: rngRange(rng, 1e4, 34e3),
         sx: 1,
         sy: 1,
         amp: rngRange(rng, 240, 340),
@@ -3032,6 +3077,26 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
       anvil = [ay, ar, ah, 1];
       bound = Math.max(bound, ar);
       top = Math.max(top, ay + ah);
+    }
+    const maxBound = h.dist / 1.251;
+    if (bound + push > maxBound) {
+      const scale = Math.max(0, (maxBound - push) / bound);
+      for (let i = first; i < lobeCount; i++) {
+        lobes[i * 4] *= scale;
+        lobes[i * 4 + 2] *= scale;
+        lobes[i * 4 + 3] *= scale;
+      }
+      anvil[1] *= scale;
+      bound *= scale;
+    }
+    if (resolvedArch === "mid_sky_towers") {
+      let bottom = Infinity;
+      for (let i = first; i < lobeCount; i++) {
+        bottom = Math.min(bottom, lobes[i * 4 + 1] - lobes[i * 4 + 3]);
+      }
+      const lift = Math.max(0, 2800 - bottom);
+      for (let i = first; i < lobeCount; i++) lobes[i * 4 + 1] += lift;
+      top += lift;
     }
     const cx = fwd[0] * h.dist, cz = fwd[1] * h.dist;
     heroA.set([cx, cz, top + push, bound + push], heroCount * 4);
