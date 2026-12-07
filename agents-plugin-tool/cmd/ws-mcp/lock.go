@@ -28,6 +28,7 @@ type lockControllerOptions struct {
 	Payload                                  []string
 	Stdin                                    io.Reader
 	Stdout, Stderr                           io.Writer
+	Timeout                                  time.Duration
 }
 
 func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -45,6 +46,7 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.Var((*lockPathFlags)(&opts.Remote.Fetch), "fetch", "relative artifact path to fetch (repeatable)")
 	fs.StringVar(&opts.Lane, "lane", "default", "lock lane")
 	fs.StringVar(&opts.ETA, "eta", "", "estimated duration (display only)")
+	fs.DurationVar(&opts.Timeout, "timeout", 0, "payload execution timeout (maximum 168h)")
 	fs.StringVar(&opts.Domain, "domain", "", "containment domain UUID")
 	fs.StringVar(&opts.LockRoot, "lock-root", "", "explicit lock root")
 	fs.StringVar(&opts.ProfileFile, "profile-file", "", "explicit lane profile")
@@ -144,9 +146,11 @@ type lockControllerHooks struct {
 	Waiting    func(context.Context, *wslock.Lock) func()
 	BeforeRun  func(context.Context) error
 	AfterRun   func(context.Context, int) error
+	// Result replaces the final diagnostic trailer for framed remote workers.
+	Result func(outcome string, code int)
 }
 
-func runLockControllerCore(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, hooks lockControllerHooks) int {
+func runLockControllerCore(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, hooks lockControllerHooks) (code int) {
 	diagnostic := hooks.Diagnostic
 	if diagnostic == nil {
 		diagnostic = opts.Stderr
@@ -156,6 +160,22 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			hooks.Fail(code, err)
 		}
 		return lockError(diagnostic, code, err)
+	}
+	if err := lockDomain(&opts); err != nil {
+		return fail(2, err)
+	}
+	outcome := wslock.OutcomeFail
+	// Registered before cleanup: the trailer is one write after every other
+	// diagnostic and after all supervisor output has been joined.
+	defer func() {
+		if hooks.Result != nil {
+			hooks.Result(outcome, code)
+		} else {
+			fmt.Fprint(diagnostic, wslock.FormatResult(opts.Domain, outcome, code, nil))
+		}
+	}()
+	if err := lockTimeout(opts.Timeout); err != nil {
+		return fail(2, err)
 	}
 	if len(opts.Payload) == 0 || opts.Payload[0] == "" {
 		return fail(2, errors.New("missing PROGRAM after --"))
@@ -169,13 +189,6 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if _, err = time.ParseDuration(opts.ETA); err != nil {
 			return fail(2, fmt.Errorf("invalid eta: %w", err))
 		}
-	}
-	if opts.Domain == "" {
-		opts.Domain = uuid.NewString()
-	}
-	parsed, err := uuid.Parse(opts.Domain)
-	if err != nil || parsed.String() != opts.Domain {
-		return fail(2, errors.New("domain must be a canonical UUID"))
 	}
 	if opts.LockRoot == "" {
 		opts.LockRoot, err = wslock.Root()
@@ -293,8 +306,10 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			return fail(3, errors.Join(err, waitErr))
 		}
 		if lockCanceledCleanly(err) && ctx.Err() != nil {
-			wakes.send("canceled")
-			return lockStopCode(ctx)
+			outcome = wslock.OutcomeCancelled
+			code = lockStopCode(ctx)
+			wakes.finish("canceled", outcome, code, lockSignal(ctx))
+			return code
 		}
 		return fail(3, err)
 	}
@@ -304,6 +319,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	var gateErr error
 	joined := false
 	var hookErr error
+	timedOut := false
 	if ctx.Err() == nil && hooks.BeforeRun != nil {
 		hookErr = hooks.BeforeRun(ctx)
 	}
@@ -311,10 +327,21 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if err = gate.Open(); err != nil {
 			gateErr = err
 		} else {
+			var timer *time.Timer
+			var deadline <-chan time.Time
+			if opts.Timeout > 0 {
+				timer = time.NewTimer(opts.Timeout)
+				deadline = timer.C
+			}
 			select {
 			case payloadErr = <-waited:
 				joined = true
 			case <-ctx.Done():
+			case <-deadline:
+				timedOut = true
+			}
+			if timer != nil {
+				timer.Stop()
 			}
 		}
 	}
@@ -336,24 +363,24 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	if err = lease.Release(); err != nil {
 		return fail(3, err)
 	}
-	wakes.send("released")
-	if ctx.Err() != nil {
-		return lockStopCode(ctx)
+	// Outcome and release metadata describe the same fully drained attempt.
+	code = lockPayloadCode(payloadErr)
+	switch {
+	case timedOut:
+		outcome, code = wslock.OutcomeTimeout, wslock.TimeoutExitCode
+	case ctx.Err() != nil:
+		outcome, code = wslock.OutcomeStopped, lockStopCode(ctx)
+	case hookErr != nil:
+		code = fail(3, hookErr)
+	case gateErr != nil:
+		code = fail(3, gateErr)
+	case code < 0:
+		code = fail(3, payloadErr)
+	default:
+		outcome = wslock.OutcomeFromExit(code)
 	}
-	if hookErr != nil {
-		return fail(3, hookErr)
-	}
-	if gateErr != nil {
-		return fail(3, gateErr)
-	}
-	if payloadErr == nil {
-		return 0
-	}
-	var exited *exec.ExitError
-	if errors.As(payloadErr, &exited) {
-		return exited.ExitCode()
-	}
-	return fail(3, payloadErr)
+	wakes.finish("released", outcome, code, lockSignal(ctx))
+	return code
 }
 
 // lockPayloadCode keeps the supervisor's payload status separate from worker
@@ -367,4 +394,31 @@ func lockPayloadCode(err error) int {
 		return exited.ExitCode()
 	}
 	return -1
+}
+
+// Domain validation precedes all attempt diagnostics and resource acquisition.
+func lockDomain(opts *lockControllerOptions) error {
+	if opts.Domain == "" {
+		opts.Domain = uuid.NewString()
+	}
+	parsed, err := uuid.Parse(opts.Domain)
+	if err != nil || parsed.String() != opts.Domain {
+		return errors.New("domain must be a canonical UUID")
+	}
+	return nil
+}
+
+func lockTimeout(timeout time.Duration) error {
+	if timeout < 0 || timeout > time.Duration(wslock.MaxTimeoutSec)*time.Second {
+		return fmt.Errorf("timeout must be between 0 and %ds", wslock.MaxTimeoutSec)
+	}
+	return nil
+}
+
+func lockSignal(ctx context.Context) string {
+	var stopped lockStopped
+	if errors.As(context.Cause(ctx), &stopped) {
+		return stopped.signal.String()
+	}
+	return ""
 }

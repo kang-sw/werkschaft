@@ -443,3 +443,25 @@ func TestHostedLockedStopAllReportsDomainSurvivor(t *testing.T) {
 var _ interface {
 	StopAllFenced() (wsholder.StopAllResult, func())
 } = (*holderhub.Hub)(nil)
+
+// The real holder runs the native controller; a descendant remains blocked
+// until the caller's execution deadline fences the complete containment domain.
+func TestHostedLockedTimeoutOutcome(t *testing.T) {
+	f := newLockLifecycleFixture(t)
+	req := f.request("tree", "", "build")
+	req.Lock.TimeoutSec = 1
+	first, err := f.h.Launch(context.Background(), nil, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := f.identity(t, first)
+	f.entered(t, first.ID)
+	next := f.launch(t, "stdin", "", "build")
+	ended := f.state(t, first.ID, "done", 0)
+	if ended.ExitCode == nil || *ended.ExitCode != wslock.TimeoutExitCode || ended.LockOutcome != wslock.OutcomeTimeout || ended.LockTimeoutSec != 1 {
+		t.Fatalf("timed out hosted view=%+v", ended)
+	}
+	f.entered(t, next.ID)
+	f.empty(t, identity)
+	f.release(t, next.ID)
+}

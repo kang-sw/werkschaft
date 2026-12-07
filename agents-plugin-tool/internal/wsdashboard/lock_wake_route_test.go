@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,6 +53,7 @@ func TestLockWakeAuthAndProjection(t *testing.T) {
 		{"bounded", "secret", "127.0.0.1:12", body(domain, "heavy", true) + strings.Repeat(" ", 1<<20), 400},
 		{"older body", "secret", "127.0.0.1:12", body(uuid.NewString(), "heavy", false), 204},
 		{"remote wake", "secret", "127.0.0.1:12", body(domain, "heavy", true), 204},
+		{"new outcome body", "secret", "127.0.0.1:12", fmt.Sprintf(`{"domain":%q,"lane":"heavy","event":"syncing","profile":"build","remote":{"state":"syncing","position":0},"outcome":"timeout","exit_code":124,"signal":"terminated","enqueued_at":100,"started_at":200,"finished_at":300,"timeout_sec":1,"command":"build","cwd":"tree","sync_dirs":["src"],"fetch_paths":["out"],"fetch_status":{"state":"partial","fetched":[],"missing":["out"]},"future_field":true}`, domain), 204},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+LockWakePath, strings.NewReader(tc.body))

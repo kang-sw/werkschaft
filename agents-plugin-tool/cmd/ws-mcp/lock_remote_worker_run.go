@@ -146,6 +146,9 @@ func (r *remoteRun) window(ctx context.Context, phase string, code any, done <-c
 
 func (r *remoteRun) hooks() lockControllerHooks {
 	return lockControllerHooks{
+		// A remote worker owns framed controls. Only its local controller emits
+		// a trailer; Phase 2 will forward this outcome in the exit control.
+		Result: func(string, int) {},
 		Event: func(e wslock.Event) {
 			select {
 			case r.events <- struct{}{}:

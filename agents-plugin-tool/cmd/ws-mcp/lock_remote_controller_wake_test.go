@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wslock"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslockremote"
@@ -60,13 +62,13 @@ func TestLockRemoteWakeCoalescesAndFinalWins(t *testing.T) {
 func TestLockLocalWakesRetainThreeTransitions(t *testing.T) {
 	ready := make(chan struct{})
 	var bodies []wsdashboard.LockWakeBody
-	w := newLockWakesSender(lockControllerOptions{}, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {
+	w := newLockWakesSender(lockControllerOptions{Payload: []string{"build", "all"}, Cwd: "workspace", Timeout: time.Second}, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {
 		<-ready
 		return func(_ context.Context, b wsdashboard.LockWakeBody) { bodies = append(bodies, b) }
 	})
 	w.send("waiting")
 	w.send("acquired")
-	w.send("released")
+	w.finish("released", wslock.OutcomeTimeout, 124, "")
 	close(ready)
 	w.close()
 	if len(bodies) != 3 {
@@ -76,5 +78,26 @@ func TestLockLocalWakesRetainThreeTransitions(t *testing.T) {
 		if bodies[i].Event != event {
 			t.Fatalf("wake=%+v", bodies[i])
 		}
+	}
+	b := bodies[2]
+	if b.Outcome != wslock.OutcomeTimeout || b.ExitCode == nil || *b.ExitCode != 124 || b.EnqueuedAt == 0 || b.StartedAt < b.EnqueuedAt || b.FinishedAt < b.StartedAt || b.TimeoutSec != 1 || b.Command != "build all" || b.Cwd != "workspace" {
+		t.Fatalf("release wake=%+v", b)
+	}
+}
+
+func TestLockWakeCancellationResult(t *testing.T) {
+	var bodies []wsdashboard.LockWakeBody
+	w := newLockWakesSender(lockControllerOptions{}, "", func(context.Context) func(context.Context, wsdashboard.LockWakeBody) {
+		return func(_ context.Context, b wsdashboard.LockWakeBody) { bodies = append(bodies, b) }
+	})
+	w.send("waiting")
+	w.finish("canceled", wslock.OutcomeCancelled, 1, "interrupt")
+	w.close()
+	if len(bodies) != 2 {
+		t.Fatalf("wakes=%+v", bodies)
+	}
+	b := bodies[1]
+	if b.Outcome != wslock.OutcomeCancelled || b.ExitCode == nil || *b.ExitCode != 1 || b.Signal != "interrupt" || b.EnqueuedAt == 0 || b.StartedAt != 0 || b.FinishedAt < b.EnqueuedAt {
+		t.Fatalf("canceled wake=%+v", b)
 	}
 }

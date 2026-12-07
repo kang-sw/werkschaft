@@ -255,13 +255,14 @@ func TestNativeLockControllers(t *testing.T) {
 	bin := buildDashboardTestBin(t, "")
 	t.Run("no-daemon-stdio-exit-and-stdin", func(t *testing.T) {
 		root := t.TempDir()
-		cmd := exec.Command(bin, "lock", "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--", "sh", "-c", "cat; printf error >&2; exit 17")
+		domain := uuid.NewString()
+		cmd := exec.Command(bin, "lock", "--domain", domain, "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--", "sh", "-c", "cat; printf error >&2; exit 17")
 		cmd.Stdin = strings.NewReader("untouched stdin\n")
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err := cmd.Run()
 		exited, ok := err.(*exec.ExitError)
-		if !ok || exited.ExitCode() != 17 || stdout.String() != "untouched stdin\n" || stderr.String() != "error" {
+		if !ok || exited.ExitCode() != 17 || stdout.String() != "untouched stdin\n" || stderr.String() != "error"+wslock.FormatResult(domain, wslock.OutcomeFail, 17, nil) {
 			t.Fatalf("err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
 		}
 		for _, args := range [][]string{
@@ -276,7 +277,7 @@ func TestNativeLockControllers(t *testing.T) {
 			cmd := exec.Command(bin, append([]string{"lock"}, args...)...)
 			out, err := cmd.CombinedOutput()
 			exited, ok := err.(*exec.ExitError)
-			if !ok || exited.ExitCode() != 2 || strings.Count(string(out), "\n") != 1 {
+			if !ok || exited.ExitCode() != 2 || (strings.Count(string(out), "\n") < 1 || strings.Count(string(out), "\n") > 2) {
 				t.Fatalf("args=%v err=%v out=%s", args, err, out)
 			}
 		}
@@ -467,10 +468,11 @@ func TestNativeLockControllers(t *testing.T) {
 		}
 		server.Close()
 		// The retained endpoint now names an unreachable daemon.
-		cmd := exec.Command(bin, "lock", "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--", "sh", "-c", "exit 19")
+		domain := uuid.NewString()
+		cmd := exec.Command(bin, "lock", "--domain", domain, "--lock-root", root, "--profile-file", filepath.Join(root, "absent"), "--", "sh", "-c", "exit 19")
 		cmd.Env = append(os.Environ(), "WS_CACHE_HOME="+cache)
 		out, err := cmd.CombinedOutput()
-		if err == nil || err.(*exec.ExitError).ExitCode() != 19 || len(out) != 0 {
+		if err == nil || err.(*exec.ExitError).ExitCode() != 19 || string(out) != wslock.FormatResult(domain, wslock.OutcomeFail, 19, nil) {
 			t.Fatalf("err=%v out=%s", err, out)
 		}
 	})

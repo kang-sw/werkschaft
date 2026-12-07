@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -47,7 +49,13 @@ func newLockWakes(opts lockControllerOptions, notice string) *lockWakes {
 
 func newLockWakesSender(opts lockControllerOptions, notice string, factory func(context.Context) func(context.Context, wsdashboard.LockWakeBody)) *lockWakes {
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &lockWakes{body: wsdashboard.LockWakeBody{Domain: opts.Domain, Lane: opts.Lane, ETA: opts.ETA, Profile: opts.Remote.Profile, Notice: notice},
+	cwd := opts.Cwd
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	w := &lockWakes{body: wsdashboard.LockWakeBody{Domain: opts.Domain, Lane: opts.Lane, ETA: opts.ETA, Profile: opts.Remote.Profile, Notice: notice,
+		Command: strings.Join(opts.Payload, " "), Cwd: cwd, TimeoutSec: int((opts.Timeout + time.Second - 1) / time.Second),
+		SyncDirs: append([]string(nil), opts.Remote.Sync...), FetchPaths: append([]string(nil), opts.Remote.Fetch...)},
 		changed: make(chan struct{}, 1), done: make(chan struct{}), cancel: cancel}
 	go func() {
 		defer close(w.done)
@@ -98,6 +106,19 @@ func (w *lockWakes) publishLocked(event string) {
 	if w.closed || w.final {
 		return
 	}
+	now := time.Now().UnixMilli()
+	switch event {
+	case "waiting", "queued":
+		if w.body.EnqueuedAt == 0 {
+			w.body.EnqueuedAt = now
+		}
+	case "acquired", "syncing":
+		if w.body.StartedAt == 0 {
+			w.body.StartedAt = now
+		}
+	case "released", "canceled":
+		w.body.FinishedAt = now
+	}
 	body := w.body
 	body.Event = event
 	if w.body.Profile == "" {
@@ -118,6 +139,21 @@ func (w *lockWakes) publishLocked(event string) {
 func (w *lockWakes) send(event string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.publishLocked(event)
+}
+
+// result prepares a remote terminal transition without publishing a second wake.
+func (w *lockWakes) result(outcome string, code int, signal string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.body.Outcome, w.body.ExitCode, w.body.Signal = outcome, &code, signal
+}
+
+// finish attaches the terminal result before publishing the final transition.
+func (w *lockWakes) finish(event, outcome string, code int, signal string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.body.Outcome, w.body.ExitCode, w.body.Signal = outcome, &code, signal
 	w.publishLocked(event)
 }
 

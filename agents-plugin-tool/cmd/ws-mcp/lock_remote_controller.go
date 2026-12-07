@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
@@ -27,6 +28,7 @@ type lockRemoteControllerDeps struct {
 	Started   func(*exec.Cmd)
 	Wakes     func(lockControllerOptions) *lockWakes
 	CacheMiss *bool
+	Outcome   *string
 }
 
 type lockRemoteWriter struct {
@@ -44,7 +46,21 @@ func runLockRemoteController(parent context.Context, opts lockControllerOptions,
 	return runLockRemoteControllerWith(parent, opts, stops, lockRemoteControllerDeps{})
 }
 
-func runLockRemoteControllerWith(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, deps lockRemoteControllerDeps) int {
+func runLockRemoteControllerWith(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, deps lockRemoteControllerDeps) (code int) {
+	if err := lockDomain(&opts); err != nil {
+		return lockError(opts.Stderr, 2, err)
+	}
+	outcome := ""
+	defer func() {
+		if outcome == "" {
+			outcome = wslock.OutcomeFromExit(code)
+		}
+		fmt.Fprint(opts.Stderr, wslock.FormatResult(opts.Domain, outcome, code, nil))
+	}()
+	if err := lockTimeout(opts.Timeout); err != nil {
+		return lockError(opts.Stderr, 2, err)
+	}
+	deps.Outcome = &outcome
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	stopSignals := stops
@@ -72,7 +88,7 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	}
 	miss := false
 	deps.CacheMiss = &miss
-	code := attemptLockRemoteController(parent, opts, stops, deps)
+	code = attemptLockRemoteController(parent, opts, stops, deps)
 	if !miss {
 		return code
 	}
@@ -80,15 +96,17 @@ func runLockRemoteControllerWith(parent context.Context, opts lockControllerOpti
 	opts.Remote.Platform = lockPlatformHint{}
 	if err = bootstrapLockRemote(parent, &opts, profile); err != nil {
 		if parent.Err() != nil {
+			outcome = wslock.OutcomeCancelled
 			return lockStopCode(parent)
 		}
 		return lockError(opts.Stderr, 3, err)
 	}
 	deps.CacheMiss = nil
+	outcome = ""
 	return attemptLockRemoteController(parent, opts, stops, deps)
 }
 
-func attemptLockRemoteController(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, deps lockRemoteControllerDeps) int {
+func attemptLockRemoteController(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, deps lockRemoteControllerDeps) (code int) {
 	// SSH warnings and payload stderr share a writer; arbitrary io.Writers need
 	// serialization (including buffers supplied by embedded callers).
 	mu := &sync.Mutex{}
@@ -292,6 +310,36 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	phase := "hello"
 	stopped := false
 	var localFailure error
+	acquired := false
+	remoteCancelled := false
+	result := func() string {
+		if localFailure != nil {
+			return wslock.OutcomeFail
+		}
+		if ctx.Err() != nil || remoteCancelled {
+			if acquired {
+				return wslock.OutcomeStopped
+			}
+			return wslock.OutcomeCancelled
+		}
+		return wslock.OutcomeFromExit(code)
+	}
+	defer func() {
+		if deps.Outcome != nil {
+			*deps.Outcome = result()
+		}
+	}()
+	stopResult := func(m wslockremote.Control) int {
+		code := lockStopCode(ctx)
+		remoteCancelled = true
+		if localFailure != nil {
+			code = lockError(opts.Stderr, 3, localFailure)
+		}
+		m.State = "canceled"
+		wakes.result(result(), code, lockSignal(ctx))
+		wakes.remote("canceled", m)
+		return code
+	}
 	stop := ctx.Done()
 	for {
 		select {
@@ -306,11 +354,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			stopTimer = time.NewTimer(lockRemoteStopTimeout)
 			stopDeadline = stopTimer.C
 		case <-stopDeadline:
-			wakes.remote("canceled", wslockremote.Control{State: "canceled"})
-			if localFailure != nil {
-				return lockError(opts.Stderr, 3, localFailure)
-			}
-			return lockStopCode(ctx)
+			return stopResult(wslockremote.Control{})
 		case result := <-completed:
 			if stopped {
 				continue
@@ -324,11 +368,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		case m, ok := <-c.Controls():
 			if !ok {
 				if stopped {
-					wakes.remote("canceled", wslockremote.Control{State: "canceled"})
-					if localFailure != nil {
-						return lockError(opts.Stderr, 3, localFailure)
-					}
-					return lockStopCode(ctx)
+					return stopResult(wslockremote.Control{})
 				}
 				if phase == "hello" && profile.RemoteBinPath == "" && deps.CacheMiss != nil {
 					*deps.CacheMiss = true
@@ -382,6 +422,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					return lockError(opts.Stderr, 3, fmt.Errorf("unexpected remote state %q after %q", m.State, phase))
 				}
 				phase = m.State
+				if m.State == "syncing" {
+					acquired = true
+				}
 				wakes.remote(m.State, m)
 				switch m.State {
 				case "syncing":
@@ -414,18 +457,14 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					return lockError(opts.Stderr, 3, errors.New("remote exit before fetch completed"))
 				}
 				if stopped || m.Signal == "canceled" {
-					m.State = "canceled"
-					wakes.remote("canceled", m)
-					if localFailure != nil {
-						return lockError(opts.Stderr, 3, localFailure)
-					}
-					return lockStopCode(ctx)
+					return stopResult(m)
 				}
 				code, ok := m.Code.(float64)
 				if !ok || code < 0 || code > 255 || float64(int(code)) != code {
 					return lockError(opts.Stderr, 3, errors.New("invalid remote exit code"))
 				}
 				m.State = "released"
+				wakes.result(wslock.OutcomeFromExit(int(code)), int(code), "")
 				wakes.remote("released", m)
 				return int(code)
 			default:

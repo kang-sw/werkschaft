@@ -7,20 +7,34 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/kang-sw/devenv/internal/wslock"
 )
 
 const LockWakePath = "/locks/wake"
 
 // LockWakeBody describes a controller transition for the daemon's transient view.
 type LockWakeBody struct {
-	Domain  string          `json:"domain"`
-	Lane    string          `json:"lane"`
-	Event   string          `json:"event"`
-	PID     int             `json:"pid,omitempty"`
-	ETA     string          `json:"eta,omitempty"`
-	Profile string          `json:"profile,omitempty"`
-	Notice  string          `json:"notice,omitempty"`
-	Remote  json.RawMessage `json:"remote,omitempty"`
+	Domain      string              `json:"domain"`
+	Lane        string              `json:"lane"`
+	Event       string              `json:"event"`
+	PID         int                 `json:"pid,omitempty"`
+	ETA         string              `json:"eta,omitempty"`
+	Profile     string              `json:"profile,omitempty"`
+	Notice      string              `json:"notice,omitempty"`
+	Remote      json.RawMessage     `json:"remote,omitempty"`
+	Outcome     string              `json:"outcome,omitempty"`
+	ExitCode    *int                `json:"exit_code,omitempty"`
+	Signal      string              `json:"signal,omitempty"`
+	EnqueuedAt  int64               `json:"enqueued_at,omitempty"`
+	StartedAt   int64               `json:"started_at,omitempty"`
+	FinishedAt  int64               `json:"finished_at,omitempty"`
+	TimeoutSec  int                 `json:"timeout_sec,omitempty"`
+	Command     string              `json:"command,omitempty"`
+	Cwd         string              `json:"cwd,omitempty"`
+	SyncDirs    []string            `json:"sync_dirs,omitempty"`
+	FetchPaths  []string            `json:"fetch_paths,omitempty"`
+	FetchStatus *wslock.FetchStatus `json:"fetch_status,omitempty"`
 }
 
 // SendLockWake uses the machine-wake bearer path: loopback only, no Origin.
