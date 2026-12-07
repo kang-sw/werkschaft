@@ -432,7 +432,7 @@ for (const warmViaState of [false, true]) {
     let warm = false;
     const m = createLayeredClipMixer(key => key === "a" ? a : warm ? b : undefined);
     const stateA = { base: { clip: "a", speed: 1, fadeOutMs: 400 } };
-    const stateB = { base: { clip: "b", speed: 2, fadeOutMs: 50, fadeInMs: 400, ease: "linear" } };
+    const stateB = { base: { clip: "b", speed: 2, fadeOutMs: 50, fadeInMs: 400, ease: "linear" as const } };
     m.setState(stateA);
     const source = m.frame(0.1, inputs)[0]!;
     for (let i = 0; i < 3; ++i) {
