@@ -19,11 +19,25 @@ async function fixture(t, options = {}) {
   const lib = await import(moduleUrl("companion-state-machine"));
   const hosts = [], requests = [], reports = [], channels = [], flags = [], applied = [], classic = [], spawns = [];
   let channelHandler, switchCallback, markCallback;
+  let now = 0, nextTimerId = 1;
+  const fakeTimers = new Map();
+  const timerGlobals = options.manualTimers ? {
+    setTimeout(fn, ms) {
+      const id = nextTimerId++;
+      fakeTimers.set(id, { at: now + Math.max(0, Number(ms) || 0), fn });
+      return id;
+    },
+    clearTimeout(id) { fakeTimers.delete(id); },
+  } : {};
   const storage = new Map(options.builtin ? [["ws.companion.stateMachine.builtin.pack", "1"]] : []);
-  const { C, context } = loadCompanion({ fetch: async url => {
+  const { C, context } = loadCompanion({ ...timerGlobals, fetch: async url => {
     requests.push(url);
-    if (url.includes("/default-pack/")) return response(options.defaultHTTP || 200, DEFAULT);
-    return response(options.packHTTP || 200, PACK);
+    if (url.includes("/default-pack/")) {
+      const status = typeof options.defaultHTTP === "function" ? options.defaultHTTP(requests.filter(u => u.includes("/default-pack/")).length) : (options.defaultHTTP || 200);
+      return response(status, DEFAULT);
+    }
+    const status = typeof options.packHTTP === "function" ? options.packHTTP(requests.filter(u => !u.includes("/default-pack/")).length) : (options.packHTTP || 200);
+    return response(status, PACK);
   } });
   for (const name of ["vrm-clip", "clip-v2"]) vm.runInContext(source(name), context);
   context.CustomEvent = function (type, init) { this.type = type; this.detail = init.detail; };
@@ -48,9 +62,19 @@ async function fixture(t, options = {}) {
       setPaused(value) { api.paused = value; },
       async load(next) {
         spec = next; api.loads.push(next);
-        return next.scriptText === DEFAULT && options.defaultLoadFail ||
-          next.scriptText === PACK && options.packLoadFail
-          ? { status: "fallback", reason: "load failed" } : { status: "active" };
+        const failDefault = typeof options.defaultLoadFail === "function"
+          ? options.defaultLoadFail(next, api.loads.length)
+          : options.defaultLoadFail;
+        const failPack = typeof options.packLoadFail === "function"
+          ? options.packLoadFail(next, api.loads.length)
+          : options.packLoadFail;
+        if (next.scriptText === DEFAULT && failDefault) {
+          return typeof failDefault === "object" ? failDefault : { status: "fallback", reason: "load failed" };
+        }
+        if (next.scriptText === PACK && failPack) {
+          return typeof failPack === "object" ? failPack : { status: "fallback", reason: "load failed" };
+        }
+        return { status: "active" };
       },
       startUpdateTicker(ctx) { api.contexts.push(ctx); return () => { tickStopped = true; }; },
       dispose() { disposed = true; },
@@ -64,7 +88,7 @@ async function fixture(t, options = {}) {
   vm.runInContext(source("state-machine").replace('import("/s/companion-state-machine.mjs")', "Promise.resolve(testLib)"), context);
   const engine = await import(moduleUrl("companion-clip-v2"));
   const clipMixer = engine.createLayeredClipMixer(async () => { throw Error("no clips requested"); }, { onSpawn: value => spawns.push(value) });
-  let resets = 0, latestBreakout = -Infinity;
+  let resets = 0, retryMixerCalls = 0, latestBreakout = -Infinity;
   const breakouts = [];
   const pack = { id: "pack", rev: "r1", renderer: "vrm", manifest: { clips_v2: { actions: [{ key: "custom" }] } },
     ...(options.missing ? { stateMachine: { bytes: 0, missing: true } } : options.noScript ? {} : { stateMachine: { bytes: 1 } }) };
@@ -82,16 +106,31 @@ async function fixture(t, options = {}) {
         }
       },
       resetBreakoutDedupe() { resets++; latestBreakout = -Infinity; },
+      retryClipMixer() { retryMixerCalls++; return true; },
       clearSpawns() {}, setSessionSwitchCallback(fn) { switchCallback = fn; },
       setClipMarkCallback(fn) { markCallback = fn; }, getCoLeadState: () => null, commitLaptopSwap() {},
     } };
   t.after(() => { C.stateMachine.detach(); clipMixer.stop(true); });
   function attach(next = pack) { S.model = next; C.stateMachine.attach(S, next); }
   async function settled() { await flush(); await flush(); }
+  async function advance(ms) {
+    const target = now + ms;
+    for (;;) {
+      const due = [...fakeTimers.entries()].filter(([, entry]) => entry.at <= target)
+        .sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+      if (!due) break;
+      fakeTimers.delete(due[0]);
+      now = due[1].at;
+      due[1].fn();
+      await settled();
+    }
+    now = target;
+  }
   attach();
   await settled();
   return { C, S, pack, hosts, requests, reports, channels, flags, applied, classic, spawns, breakouts,
-    attach, settled, get resets() { return resets; },
+    attach, settled, advance, timerCount: () => fakeTimers.size, get resets() { return resets; },
+    get retryMixerCalls() { return retryMixerCalls; },
     script: etag => channelHandler({ data: { type: "script", packId: pack.id, etag } }),
     marks: () => markCallback, switches: () => switchCallback };
 }
@@ -120,9 +159,12 @@ for (const [label, options, status] of [
   assert.equal(f.requests.filter(u => u.includes("/default-pack/")).length, 1, "page caches script by digest");
 });
 
-for (const options of [{ defaultHTTP: 500 }, { defaultLoadFail: true }])
-test("default-conductor failure leaves one static fallback and never retries", async t => {
-  const f = await fixture(t, { missing: true, ...options });
+for (const options of [
+  { defaultLoadFail: true },
+  { defaultLoadFail: { status: "fallback", reason: "syntax", recoverable: false } },
+])
+test("non-recoverable default-conductor failure leaves one static fallback and never retries", async t => {
+  const f = await fixture(t, { missing: true, manualTimers: true, ...options });
   assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
   assert.equal(f.S.mixerState.base, null);
   assert.equal(f.S.mixerState.expression, "idle");
@@ -130,10 +172,186 @@ test("default-conductor failure leaves one static fallback and never retries", a
   const count = f.hosts.length;
   f.C.stateMachine.retry("pack");
   f.S.runner.fire("session.error", 10);
-  await f.settled();
+  await f.advance(60_000);
   assert.equal(f.hosts.length, count);
   assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
+  assert.equal(f.timerCount(), 0);
   assert.deepEqual(f.classic, []);
+});
+
+test("rejected default fetch is evicted so recovery retry or subsequent attach re-fetches and recovers", async t => {
+  // Recovery retry at 1s re-fetches after HTTP 500 eviction and activates the default conductor.
+  const f = await fixture(t, {
+    missing: true, manualTimers: true,
+    defaultHTTP: n => (n === 1 ? 500 : 200),
+  });
+  assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
+  assert.equal(f.requests.filter(u => u.includes("/default-pack/")).length, 1);
+  await f.advance(999);
+  assert.equal(f.requests.filter(u => u.includes("/default-pack/")).length, 1);
+  await f.advance(1);
+  assert.equal(f.requests.filter(u => u.includes("/default-pack/")).length, 2, "evicted promise re-fetches at 1s");
+  assert.equal(f.C.stateMachine.status().status, "none");
+  f.hosts.at(-1).emit({ base: null, expression: "happy" });
+  assert.equal(f.S.mixerState.expression, "happy");
+  assert.equal(f.timerCount(), 0);
+
+  // Subsequent attach also re-fetches cleanly after a rejected default fetch.
+  const f2 = await fixture(t, {
+    missing: true, manualTimers: true,
+    defaultHTTP: n => (n === 1 ? 500 : 200),
+  });
+  assert.equal(f2.requests.filter(u => u.includes("/default-pack/")).length, 1);
+  f2.attach({ ...f2.pack, id: "next" });
+  await f2.settled();
+  assert.equal(f2.requests.filter(u => u.includes("/default-pack/")).length, 2);
+  assert.equal(f2.C.stateMachine.status().status, "none");
+  assert.equal(f2.timerCount(), 0);
+});
+
+test("recoverable default-conductor failures run bounded 1s/4s two recovery retries and stop", async t => {
+  // Always failing with recoverable: true -> initial + 1s retry + 4s retry = 3 total attempts, never a 4th.
+  const f = await fixture(t, {
+    missing: true, manualTimers: true,
+    defaultLoadFail: { status: "fallback", reason: "startup timeout", recoverable: true },
+  });
+  assert.equal(f.hosts.length, 1);
+  assert.equal(f.reports.filter(r => r.status === "fallback").length, 1);
+  await f.advance(999);
+  assert.equal(f.hosts.length, 1);
+  await f.advance(1);
+  assert.equal(f.hosts.length, 2, "first recovery retry runs at 1s");
+  await f.advance(3999);
+  assert.equal(f.hosts.length, 2);
+  await f.advance(1);
+  assert.equal(f.hosts.length, 3, "second recovery retry runs at +4s");
+  await f.advance(60_000);
+  assert.equal(f.hosts.length, 3, "bounded to two recovery retries");
+  assert.equal(f.timerCount(), 0);
+
+  // Runtime diagnostic fallback with recoverable: true recovers on 2nd retry (+4s after 1s failure).
+  let defaultAttempt = 0;
+  const f2 = await fixture(t, {
+    missing: true, manualTimers: true,
+    defaultLoadFail: () => (++defaultAttempt === 2 ? { status: "fallback", reason: "startup timeout", recoverable: true } : false),
+  });
+  assert.equal(f2.hosts.length, 1);
+  f2.hosts[0].diagnostic({ kind: "fallback", message: "the state machine stalled for 250 ms", recoverable: true });
+  await f2.settled();
+  assert.equal(f2.S.mixerState.expression, "idle");
+  await f2.advance(1000);
+  assert.equal(f2.hosts.length, 2, "1s retry attempted and failed recoverably");
+  await f2.advance(4000);
+  assert.equal(f2.hosts.length, 3, "4s retry succeeded");
+  f2.hosts.at(-1).emit({ base: null, expression: "relaxed" });
+  assert.equal(f2.S.mixerState.expression, "relaxed");
+
+  // Detach cancels any pending recovery timer cleanly.
+  const f3 = await fixture(t, { missing: true, manualTimers: true, defaultHTTP: 500 });
+  assert.equal(f3.timerCount(), 1);
+  f3.C.stateMachine.detach();
+  assert.equal(f3.timerCount(), 0);
+});
+
+test("recoverable pack failures retry bounded 1s/4s while broken packs stay in fallback during default recovery", async t => {
+  // Recoverable pack load failure runs default conductor immediately and retries pack at 1s.
+  let packLoads = 0;
+  const f = await fixture(t, {
+    manualTimers: true,
+    packLoadFail: () => (++packLoads === 1 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false),
+  });
+  assert.equal(f.C.stateMachine.status().status, "fallback");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  await f.advance(1000);
+  assert.equal(f.C.stateMachine.status().status, "active");
+  assert.equal(f.hosts.at(-1).loads.at(-1).scriptText, PACK);
+  assert.equal(f.timerCount(), 0);
+
+  // Non-recoverable pack load failure never retries pack; if default fetch fails 500, 1s retry recovers default only.
+  const f2 = await fixture(t, {
+    manualTimers: true,
+    packLoadFail: { status: "fallback", reason: "syntax error", recoverable: false },
+    defaultHTTP: n => (n === 1 ? 500 : 200),
+  });
+  const packFetchesBefore = f2.requests.filter(u => !u.includes("/default-pack/")).length;
+  assert.equal(f2.C.stateMachine.status().status, "fallback");
+  await f2.advance(1000);
+  assert.equal(f2.requests.filter(u => !u.includes("/default-pack/")).length, packFetchesBefore, "broken pack is not re-fetched");
+  assert.equal(f2.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  assert.equal(f2.C.stateMachine.status().status, "fallback");
+  assert.equal(f2.timerCount(), 0);
+
+  // Reversible { fallback: true } keeps live primary intact when secondary default host recovers from HTTP 500.
+  const f3 = await fixture(t, {
+    manualTimers: true,
+    defaultHTTP: n => (n === 1 ? 500 : 200),
+  });
+  const primary = f3.hosts[0];
+  primary.emit({ fallback: true });
+  await f3.settled();
+  assert.equal(primary.disposed, false);
+  await f3.advance(1000);
+  assert.equal(primary.disposed, false, "primary remains alive across secondary default recovery");
+  assert.equal(f3.hosts.at(-1).loads.at(-1).scriptText, DEFAULT);
+  primary.emit({ base: null, expression: "happy" });
+  assert.equal(f3.S.mixerState.expression, "happy");
+
+  // Default conductor emitting healthy MixerState during pending pack recovery must NOT cancel pack retry,
+  // and recoveryCount stays bounded to at most 2 retries across the revision (no reset on success).
+  let f4PackLoads = 0;
+  const f4 = await fixture(t, {
+    manualTimers: true,
+    packLoadFail: () => (++f4PackLoads === 1 ? { status: "fallback", reason: "bridge timeout", recoverable: true } : false),
+  });
+  assert.equal(f4.C.stateMachine.status().status, "fallback");
+  assert.equal(f4.timerCount(), 1);
+  // Default-mode primary emits healthy MixerState during pending 1s pack recovery.
+  f4.hosts.at(-1).emit({ base: null, expression: "relaxed" });
+  assert.equal(f4.S.mixerState.expression, "relaxed");
+  assert.equal(f4.timerCount(), 1, "default MixerState must not cancel pending pack load recovery");
+  await f4.advance(1000);
+  assert.equal(f4.C.stateMachine.status().status, "active");
+  assert.equal(f4.hosts.at(-1).loads.at(-1).scriptText, PACK);
+  assert.equal(f4.timerCount(), 0);
+
+  // Runtime recoverable fallback -> fallbackSandbox default host emits healthy MixerState during pending 4s retry
+  // (using the 2nd and final retry of the 2-retry budget; recoveryCount was NOT reset on the 1s success).
+  f4.hosts.at(-1).diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  await f4.settled();
+  assert.equal(f4.C.stateMachine.status().status, "fallback");
+  assert.equal(f4.timerCount(), 1);
+  f4.hosts.at(-1).emit({ base: null, expression: "blink" });
+  assert.equal(f4.S.mixerState.expression, "blink");
+  assert.equal(f4.timerCount(), 1, "fallbackSandbox MixerState must not cancel pending pack runtime recovery");
+  await f4.advance(3999);
+  assert.equal(f4.C.stateMachine.status().status, "fallback", "2nd retry waits full 4s (budget not reset on success)");
+  await f4.advance(1);
+  assert.equal(f4.C.stateMachine.status().status, "active");
+  assert.equal(f4.hosts.at(-1).loads.at(-1).scriptText, PACK);
+
+  // A 3rd recoverable failure in the same revision exceeds the 2-retry budget and schedules no retry.
+  f4.hosts.at(-1).diagnostic({ kind: "fallback", message: "stalled", recoverable: true });
+  await f4.settled();
+  assert.equal(f4.timerCount(), 0, "no 3rd recovery retry beyond 2/revision budget");
+});
+
+test("manual attachment retry invokes rig.retryClipMixer to clear render fault latch", async t => {
+  const f = await fixture(t);
+  assert.equal(f.retryMixerCalls, 0);
+  f.C.stateMachine.retry("other-pack");
+  assert.equal(f.retryMixerCalls, 0);
+  f.C.stateMachine.retry("pack");
+  await f.settled();
+  assert.equal(f.retryMixerCalls, 1);
+  assert.equal(f.hosts.length, 2);
+
+  // Even under builtin or defaultFailed, manual retry still clears the render fault latch without restarting the host.
+  const f2 = await fixture(t, { missing: true, defaultLoadFail: true });
+  const beforeHosts = f2.hosts.length;
+  f2.C.stateMachine.retry("pack");
+  await f2.settled();
+  assert.equal(f2.retryMixerCalls, 1);
+  assert.equal(f2.hosts.length, beforeHosts);
 });
 
 test("runtime fallback fans events to one second host and returns authority with lower seqs", async t => {
