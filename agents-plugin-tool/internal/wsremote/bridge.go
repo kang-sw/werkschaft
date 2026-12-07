@@ -102,6 +102,8 @@ type bridgePushResult struct {
 // Bridge owns transport lifecycle and serializes admission, revocation, cursors,
 // and outbox ACKs. Stores belong to the caller and outlive Close.
 type Bridge struct {
+	room                           bridgeRoomCapabilities
+	onRoomSyncGained               func(RoomOwnerSlot)
 	lifecycle                      sync.Mutex
 	mu                             sync.RWMutex
 	opts                           BridgeOptions
@@ -192,6 +194,7 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	if err := b.initAccount(); err != nil {
 		return nil, err
 	}
+	b.initRoomCapabilities()
 	b.initMesh()
 	return b, nil
 }
@@ -530,6 +533,7 @@ func (b *Bridge) InitialLocalSnapshot() ([]byte, error) {
 }
 
 func (b *Bridge) publishDirectory() {
+	b.publishRoomCapability()
 	entries := b.ListSessions()
 	b.publishDelta(b.lastDirectory, entries, false)
 	b.publishDelta(FilterRemoteSessions(b.lastDirectory), FilterRemoteSessions(entries), true)
@@ -637,7 +641,7 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 			b.online[ev.SlotID] = true
 			b.mu.Unlock()
 			entries := FilterRemoteSessions(b.ListSessions())
-			raw, _ := json.Marshal(DirectorySnapshotEnvelope{1, "directory_snapshot", entries, stamp(b.opts.Now())})
+			raw, _ := json.Marshal(RoomDirectorySnapshotEnvelope{DirectorySnapshotEnvelope{1, "directory_snapshot", entries, stamp(b.opts.Now())}, b.daemonRoomFanout()})
 			_ = b.sendEphemeral(d, raw)
 		}
 	case TransportEventDeviceOffline:
@@ -801,6 +805,8 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 		return true
 	}
 	switch header.Type {
+	case "device_capabilities":
+		return b.admitDeviceCapabilities(d, raw)
 	case "message":
 		var m MessageEnvelope
 		if json.Unmarshal(raw, &m) != nil {
