@@ -27,6 +27,7 @@ type bridgeRoomFlight struct {
 }
 type bridgeRoomSync struct {
 	mailbox   bridgeRoomMailbox
+	local     bridgeRoomLocalRetry
 	flights   map[string]bridgeRoomFlight
 	retries   map[int64]bridgeRetry
 	pushed    map[int64]bool
@@ -36,11 +37,14 @@ type bridgeRoomSync struct {
 func (b *Bridge) initRoomSync() {
 	m, ok := b.opts.Mailbox.(bridgeRoomMailbox)
 	if !ok {
+		b.initRoomLocalRetry()
 		return
 	}
 	b.roomSync = bridgeRoomSync{mailbox: m, flights: map[string]bridgeRoomFlight{},
 		retries: map[int64]bridgeRetry{}, pushed: map[int64]bool{}, manifests: map[string]RoomOwnerSlot{}}
+	b.initRoomLocalRetry()
 	c := RoomContext{HostID: b.opts.Store.HostIdentity().HostID, OwnerSlots: b.RoomOwnerSlots,
+		Binding: b.opts.Store.meshBinding, OwnerDevice: b.roomOwnerDevice,
 		PeerHasFeature: func(string, string) bool { return false },
 		HostLabel:      func(host string) string { return host }, Notify: func() { signalBridge(b.wake) }}
 	if b.mesh != nil {
@@ -177,6 +181,7 @@ func (b *Bridge) roomSyncSlotPending(slotID string) bool {
 }
 
 func (b *Bridge) drainRoomSync() {
+	b.drainRoomLocal()
 	m := b.roomSync.mailbox
 	if m == nil {
 		return
@@ -250,7 +255,7 @@ func (b *Bridge) drainRoomSync() {
 }
 
 func (b *Bridge) roomSyncOwner(d PairedDevice, row RoomSyncRow) bool {
-	if d.SlotID != row.SlotID {
+	if d.SlotID != row.SlotID || row.Binding != b.opts.Store.meshBinding() {
 		return false
 	}
 	owners := b.RoomOwnerSlots()
@@ -269,14 +274,17 @@ func (b *Bridge) queueRoomPush(d PairedDevice, row RoomSyncRow) {
 	if b.isOnline(d.SlotID) || d.Push == nil || b.roomSync.pushed[row.Seq] {
 		return
 	}
-	var env struct {
-		Role string `json:"role"`
-	}
-	if row.Kind != "transfer_approval_request" && row.Kind != "transfer_approval_status" && (row.Kind != "room_sync_event" || json.Unmarshal(row.PayloadJSON, &env) != nil || env.Role != "agent") {
+	var env RoomSyncEventEnvelope
+	approval := row.Kind == "transfer_approval_request" || row.Kind == "transfer_approval_status"
+	if !approval && (row.Kind != "room_sync_event" || json.Unmarshal(row.PayloadJSON, &env) != nil || env.Role != "agent") {
 		return
 	}
 	// Share the existing push worker/subscription lifecycle, but never its
 	// seq-indexed dedupe map: browser and room outbox sequences can collide.
 	b.roomSync.pushed[row.Seq] = true
-	b.pushPending = append(b.pushPending, bridgePush{d, row.Seq})
+	req := webPushRequest{Kind: WebPushKindRemoteActivity, ConvID: row.ConvID, TS: row.CreatedAt}
+	if !approval {
+		req = b.roomPushRequest(row, env)
+	}
+	b.enqueueWebPush(d, row.Seq, req)
 }

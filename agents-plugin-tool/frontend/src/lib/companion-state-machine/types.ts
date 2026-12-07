@@ -52,7 +52,11 @@ export type CompanionSpawn = {
   ttlMs?: number;
 };
 export type MixerSpawn = CompanionSpawn & { seq: number };
+export type ReflexMode = "auto" | "off" | "on";
+export type Knock = { kind: "knock_startle" | "wakeup_jolt" | "annoyed_tap"; count: number };
 export type MixerState = {
+  breakout?: { mode: "bleed" | "roam" | "docked"; target?: string; reason?: string; durationMs?: number; seq: number };
+  reflex?: { blink?: ReflexMode; saccade?: ReflexMode };
   base?: MixerLayer | null;
   overlays?: MixerOverlay[];
   gaze?: string;
@@ -194,6 +198,7 @@ export type StateMachineContext = {
     sceneKind: typeof SCENE_KINDS[number]; weatherKind: typeof WEATHER_KINDS[number];
     cloudCover: number; precipitation: number; timeOfDayPreset: typeof TIME_PRESETS[number];
   };
+  notifications?: { autoCues: boolean; disabled: string[] };
   pendingLaptopSwap?: boolean;
   catalog: {
     clips: string[];
@@ -219,7 +224,7 @@ export type StateMachineEvent =
   | { kind: "rail:other_session"; atMs: number; payload: { pendingApprovals: number; failures: number; completions: number; activeSessions: number } }
   | { kind: "ui:window_mode"; atMs: number; payload: { windowMode: string } }
   | { kind: "ui:scroll"; atMs: number; payload: { scrollVelocity: number } }
-  | { kind: "ui:pointer"; atMs: number; payload: { hover: HoverZone; action?: "hover" | "click" | "poke" } }
+  | { kind: "ui:pointer"; atMs: number; payload: { hover: HoverZone; action?: "hover" | "click" | "poke"; knock?: Knock } }
   | { kind: "ui:idle"; atMs: number; payload: { idleMs: number } }
   | { kind: "user:voice_activity"; atMs: number; payload: VoiceActivityState }
   | { kind: "user:typing_activity"; atMs: number; payload: TypingActivityState }
@@ -231,7 +236,7 @@ export type StateMachineEvent =
   | { kind: "messenger:read"; atMs: number; payload: { unreadCount: number } }
   | { kind: "ui:route_change"; atMs: number; payload: { routeKind: RouteKind } }
   | { kind: "ui:focus_change"; atMs: number; payload: { focused: boolean } }
-  | { kind: "session:compacted" | "session:streaming" | "mail:sent" | "daemon:reloaded"; atMs: number; payload: Record<string, never> }
+  | { kind: "session:compacted" | "session:streaming" | "mail:sent" | "mail:received" | "daemon:reloaded"; atMs: number; payload: Record<string, never> }
   | { kind: "user:message_send"; atMs: number; payload: { surface: InputSurface } }
   | { kind: "brain:state"; atMs: number; payload: { state: "work_start" | "subagent" | "idle" } }
   | { kind: "session:switch"; atMs: number; payload: { changed: boolean } }
@@ -251,7 +256,7 @@ export const EVENT_PAYLOAD_KEYS: { readonly [K in StateMachineEventKind]: readon
   "rail:other_session": ["pendingApprovals", "failures", "completions", "activeSessions"],
   "ui:window_mode": ["windowMode"],
   "ui:scroll": ["scrollVelocity"],
-  "ui:pointer": ["hover", "action"],
+  "ui:pointer": ["hover", "action", "knock"],
   "ui:idle": ["idleMs"],
   "user:voice_activity": ["active", "stage", "source", "surface"],
   "user:typing_activity": ["active", "lastTypedMs", "source", "surface"],
@@ -261,7 +266,7 @@ export const EVENT_PAYLOAD_KEYS: { readonly [K in StateMachineEventKind]: readon
   "alarm:state": ["armedCount"],
   "messenger:open": [], "messenger:close": [], "messenger:read": ["unreadCount"],
   "ui:route_change": ["routeKind"], "ui:focus_change": ["focused"],
-  "session:compacted": [], "session:streaming": [], "mail:sent": [], "daemon:reloaded": [],
+  "session:compacted": [], "session:streaming": [], "mail:sent": [], "mail:received": [], "daemon:reloaded": [],
   "user:message_send": ["surface"], "brain:state": ["state"],
   "session:switch": ["changed"], "clip:mark": ["clip", "mark", "timeSec"],
   "timer:tick": ["dtMs"],

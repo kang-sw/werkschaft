@@ -13,7 +13,7 @@ const { pathToFileURL } = require("node:url");
 
 const DEG = Math.PI / 180;
 const ASSETS = path.join(__dirname, "..", "assets");
-const MODULES = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead"];
+const MODULES = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-actuators", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead"];
 
 let runtimePromise = null;
 function loadThree() {
@@ -119,20 +119,7 @@ test("swap profiles and working deltas are exact sagittal mirrors (mirrorLR)", (
   const z = V.applyWorkingDirection(blank(), 0, 0);
   for (const b of Object.keys(z)) assert.deepEqual(z[b], [0, 0, 0]);
 
-  // Full computeCoLeadTargets: dirWeight deltas mirror left <-> right.
-  const base = { elapsed: 1.3, typingWeight: 1, workingWeight: 1, headYaw: 0, headPitch: 0.1 };
-  const t0 = Pose.computeCoLeadTargets({ ...base, dirWeight: 0 });
-  const tp = Pose.computeCoLeadTargets({ ...base, dirWeight: 0.7 });
-  const tn = Pose.computeCoLeadTargets({ ...base, dirWeight: -0.7 });
-  const d = (t, b) => t[b].map((v, i) => v - t0[b][i]);
-  for (const b of ["spine", "chest", "upperChest", "neck", "head"]) {
-    const dp = d(tp, b), dn = d(tn, b);
-    near(dn[0], dp[0], 1e-12, `${b} pitch delta`);
-    near(dn[1], -dp[1], 1e-12, `${b} yaw delta mirrors`);
-    near(dn[2], -dp[2], 1e-12, `${b} roll delta mirrors`);
-  }
-  const mp = Pose.mirrorLR(...d(tp, "leftUpperArm")), dn = d(tn, "rightUpperArm");
-  for (let i = 0; i < 3; i++) near(dn[i], mp[i], 1e-12, "upper-arm delta mirrors across sides");
+
 });
 
 function swapParams(over) {
@@ -142,59 +129,7 @@ function swapParams(over) {
   };
 }
 
-test("evalSwapBeat is continuous for left / center / right and settles exactly at rest", () => {
-  const { C } = loadModules();
-  const Pose = C.vrmCoLeadPose, V = C.vrmVariants;
-  const total = 0.62 + 0.42 + 0.30;
-  const ANG = 0.6 * DEG; // per millisecond
-  const keys = ["wantHeadYaw", "wantHeadPitch", "extraHeadRoll", "eyeYaw", "eyePitch"];
-  for (const dir of [-1, 0, 1]) {
-    const name = V.variantName(dir);
-    let prev = null;
-    for (let ms = 0; ms <= Math.round(total * 1000); ms++) {
-      const r = Pose.evalSwapBeat(swapParams({ swapDir: dir, swapElapsed: ms / 1000 }));
-      if (prev) {
-        assert.ok(Math.abs(r.duck - prev.duck) < 0.03, `${name}: duck continuous at ${ms} ms`);
-        assert.ok(Math.abs(r.reach - prev.reach) < 0.03, `${name}: reach continuous at ${ms} ms`);
-        assert.ok(Math.abs(r.swapSweep - prev.swapSweep) < 0.02, `${name}: sweep continuous at ${ms} ms`);
-        for (const k of ["dx", "dy", "dz"]) assert.ok(Math.abs(r.targetOffset[k] - prev.targetOffset[k]) < 0.01, `${name}: ${k} continuous at ${ms} ms`);
-        for (const k of ["rx", "ry", "rz"]) assert.ok(Math.abs(r.targetOffset[k] - prev.targetOffset[k]) < ANG, `${name}: ${k} continuous at ${ms} ms`);
-        for (const k of keys) assert.ok(Math.abs(r[k] - prev[k]) < ANG, `${name}: ${k} continuous at ${ms} ms (${r.swapStage})`);
-      }
-      prev = r;
-    }
-    for (const k of Object.keys(prev.targetOffset)) near(prev.targetOffset[k], 0, 1e-9, `${name}: ends at rest (${k})`);
-    near(prev.duck, 0, 1e-3, `${name}: duck back to rest`);
-    near(prev.swapSweep, 0, 0, `${name}: sweep back to rest`);
 
-    // Dive and heave stay on the variant's side; center stays on the midline.
-    const trough = Pose.evalSwapBeat(swapParams({ swapDir: dir, swapElapsed: 0.62 * 0.56 }));
-    const heave = Pose.evalSwapBeat(swapParams({ swapDir: dir, forcedSwapIn: true }));
-    for (const r of [trough, heave]) {
-      if (dir === 0) {
-        near(r.targetOffset.dx, 0, 1e-12, "center dx");
-        near(r.wantHeadYaw, 0, 1e-12, "center head yaw");
-        near(r.swapSweep, 0, 1e-12, "center sweep");
-      } else {
-        assert.equal(Math.sign(r.targetOffset.dx), dir, `${name}: laptop on its side (${r.swapStage})`);
-        assert.equal(Math.sign(r.wantHeadYaw), dir, `${name}: head turns toward the side (${r.swapStage})`);
-        assert.equal(Math.sign(r.swapSweep), dir, `${name}: arms/torso sweep toward the side (${r.swapStage})`);
-      }
-    }
-    near(trough.targetOffset.dy, -0.5 * 0.48, 1e-9, `${name}: trough depth`);
-    assert.ok(trough.duck > 0.98 && trough.reach > 0.95, `${name}: deep dive`);
-    // Lively arc: the heave rises faster than it slides back in.
-    if (dir !== 0) {
-      const riseFrac = 1 - heave.targetOffset.dy / trough.targetOffset.dy;
-      const slideFrac = 1 - heave.targetOffset.dx / (dir * 0.23 * 0.3);
-      assert.ok(riseFrac > slideFrac + 0.3, `${name}: arc (rise ${riseFrac.toFixed(2)} vs slide ${slideFrac.toFixed(2)})`);
-    }
-  }
-  // Center's dive is the deepest symmetric nod.
-  const c = Pose.evalSwapBeat(swapParams({ swapDir: 0, swapElapsed: 0.62 * 0.56 }));
-  const r = Pose.evalSwapBeat(swapParams({ swapDir: 1, swapElapsed: 0.62 * 0.56 }));
-  assert.ok(c.wantHeadPitch > r.wantHeadPitch && c.duck > r.duck, "center nods deeper and tucks forward");
-});
 
 const FRAMING = { headY: 1.45, chestY: 1.18, bustSpan: 0.27, targetY: 1.38, headZ: 0, centerX: 0, cameraZ: 1.85 };
 
@@ -223,138 +158,3 @@ async function makeRig() {
   return { C, co, run, phone };
 }
 const WORKING = { expression: "focused", rawPose: "typing" };
-
-test("desk contact survives pauses and fades through other arm postures", async () => {
-  const { co, run } = await makeRig();
-  const idle = { disableIdleRoam: true };
-  co.setCoLeadBeat("typing");
-  assert.ok(run(1, idle).every(f => f.keyboardW === 1));
-  co.setCoLeadBeat("auto");
-  const reading = run(2.8, idle);
-  assert.ok(reading.some(f => f.beat === "reading"));
-  assert.ok(reading.every(f => f.keyboardW === 1));
-  for (const beat of ["reading-left", "reading-right", "glance-up"]) {
-    co.setCoLeadBeat(beat);
-    assert.ok(run(0.5, idle).every(f => f.keyboardW === 1), beat);
-  }
-  co.setCoLeadBeat("auto");
-  const working = run(6, { ...idle, ...WORKING });
-  assert.ok(working.some(f => f.beat === "working-read"));
-  assert.ok(working.every(f => f.keyboardW === 1));
-
-  for (const beat of ["phone-pickup", "annoyed-tap", "sleepy", "dizzy", "wakeup-jolt", "swap-out", "bleed"]) {
-    co.setCoLeadBeat(beat);
-    const departure = run(0.4, idle);
-    assert.ok(departure[0].keyboardW > 0.8, beat);
-    assert.ok(departure.at(-1).keyboardW < 0.1, beat);
-    co.abortBreakout("test");
-    co.setCoLeadBeat("typing");
-    const returning = run(0.6, idle);
-    assert.ok(returning[0].keyboardW < 0.3, beat);
-    assert.ok(returning.at(-1).keyboardW > 0.99, beat);
-  }
-
-  // Gentle awake knock is a head/eye reaction only: hands stay on the keyboard.
-  co.setCoLeadBeat("knock-startle");
-  assert.ok(run(0.4, idle).every(f => f.keyboardW > 0.99), "knock-startle");
-  co.abortBreakout("test");
-});
-
-test("hero starts centered and keeps center through its first working spell; later edges draw from the bag", async () => {
-  const { co, run } = await makeRig();
-  let st = co.getCoLeadState();
-  assert.deepEqual([st.workingDir, st.swapDir, st.workingDirOverride], ["center", 0, null]);
-  run(1.5, WORKING);
-  st = co.getCoLeadState();
-  assert.equal(st.workingDir, "center", "hero seed 0 maps to center");
-  near(st.liveLaptopOffsetX, 0, 1e-4, "centered laptop");
-  const seen = [st.workingDir];
-  for (let i = 0; i < 9; i++) {
-    run(0.6);
-    const before = co.getCoLeadState().workingDir;
-    const frames = run(1.2, WORKING);
-    const dirs = new Set(frames.map(f => f.s.workingDir));
-    assert.equal(dirs.size, 1, "drawn once at the idle->working edge, never per frame");
-    const now = frames[frames.length - 1].s.workingDir;
-    assert.notEqual(now, before, `edge ${i}: no repeat`);
-    seen.push(now);
-  }
-  assert.deepEqual([...new Set(seen)].sort(), ["center", "left", "right"]);
-  co.dispose();
-});
-
-test("variants are swap-only: working/idle/transitions carry zero direction weight and identical motion across sides; swap troughs differ", async () => {
-  const { C, co, run } = await makeRig();
-  const V = C.vrmVariants;
-  assert.ok(co.getCoLeadState().dirDxMax > 0, "room to slide");
-  // idle -> working -> idle per side: zero variant weight/offset in every frame, identical laptop motion across sides.
-  const cycle = side => {
-    co.setWorkingDirOverride(side);
-    const pull = run(3.5, WORKING);
-    const stow = run(4);
-    return [...pull, ...stow];
-  };
-  const center = cycle("center"), right = cycle("right"), left = cycle("left");
-  for (const fr of [...center, ...right, ...left]) {
-    assert.equal(fr.s.dirWeight, 0, "zero variant weight outside swap");
-    assert.equal(fr.s.laptopDirDx, 0, "zero variant dx outside swap");
-  }
-  const n = Math.min(center.length, right.length, left.length);
-  for (let i = Math.floor(n / 3); i < n; i++) {
-    if (center[i].beat.startsWith("swap") || right[i].beat.startsWith("swap") || left[i].beat.startsWith("swap")) continue;
-    near(right[i].s.liveLaptopOffsetX, center[i].s.liveLaptopOffsetX, 1e-3, "no sideways twitch on idle<->working");
-    near(left[i].s.liveLaptopOffsetX, center[i].s.liveLaptopOffsetX, 1e-3, "no sideways twitch on idle<->working");
-  }
-  const last = [center, right, left].map(f => f[f.length - 1].s);
-  for (const s of last) near(s.liveLaptopOffsetX, 0, 5e-4, "steady idle laptop centered");
-  assert.ok(V.swapProfile(-1).dx < 0 && V.swapProfile(1).dx > 0 && V.swapProfile(0).dx === 0, "swap profiles differ per side");
-  assert.equal(V.swapProfile(1).dx, -V.swapProfile(-1).dx, "mirrored swap troughs");
-  // Layout clamp math: lid half + slide and phone edge + slide both stay inside the visible half-width.
-  near(V.laptopDirDxMax(1, 0.6, 0.9), Math.min(1 - 0.6, 1 - 0.9), 1e-12, "min of lid and phone room");
-  assert.equal(V.laptopDirDxMax(0.5, 0.6, 0.4), 0, "never negative");
-  const o = V.laptopDirOffset(1, 10, 0.05, {});
-  assert.deepEqual([o.dx, o.ry], [0.05, 8 * DEG], "dx clamped to dirDxMax, ry ~8 deg toward the side");
-  const o2 = V.laptopDirOffset(-1, 10, 0.05, o);
-  assert.equal(o2, o, "writes into out (no allocation)");
-  assert.deepEqual([o.dx, o.ry], [-0.05, -8 * DEG]);
-  // A runtime calibration change refreshes the limit without a relayout.
-  const before = co.getCoLeadState().dirDxMax;
-  co.setCalibration({ props: { laptop: { offset: [2, 0, 0] } } });
-  assert.equal(co.getCoLeadState().dirDxMax, 0, "a lid pushed off-frame leaves no slide room");
-  co.setCalibration({});
-  assert.equal(co.getCoLeadState().dirDxMax, before, "reset calibration restores the limit");
-  co.dispose();
-});
-
-test("(1 - swapWeight) fold: the work-side slide never compounds with the swap path and the hand-off never jumps", async () => {
-  const { C, co, run } = await makeRig();
-  const V = C.vrmVariants;
-  co.setWorkingDirOverride("right");
-  run(1.0, WORKING);
-  run(0.4);
-  const settled = run(2.0, WORKING);
-  const pre = settled[settled.length - 1].s;
-  assert.equal(pre.workingDir, "right");
-  near(pre.liveLaptopOffsetX, 0, 5e-4, "steady working: laptop centered");
-  assert.equal(pre.laptopDirDx, 0);
-  co.onSessionSwitch("sess-b", { nowMs: 9000 });
-  // Swap (~1.34 s) plus the damped return of workingWeight -> dirWeight.
-  const frames = run(3.4, WORKING);
-  let prevX = pre.liveLaptopOffsetX;
-  for (const f of frames) {
-    assert.ok(Math.abs(f.s.liveLaptopOffsetX - prevX) < 0.02, `no lateral pop (${f.beat}: ${prevX} -> ${f.s.liveLaptopOffsetX})`);
-    prevX = f.s.liveLaptopOffsetX;
-  }
-  const troughFrame = frames.find(f => f.beat === "swap-out" && f.s.duckWeight > 0.97);
-  assert.ok(troughFrame, "reached the trough");
-  // Trough dx is the profile's alone (+/- the rummage wiggle), not profile + slide.
-  assert.ok(troughFrame.s.liveLaptopOffsetX > 0.01, "right swap trough dives below-right");
-  assert.ok(V.swapProfile(-1).dx < 0 && V.swapProfile(0).dx === 0, "swap profiles keep left/center/right");
-  const end = frames[frames.length - 1].s;
-  assert.equal(end.swapActive, false);
-  near(end.liveLaptopOffsetX, 0, 2e-3, "centered again after the swap settles");
-  assert.equal(end.dirWeight, 0);
-  // Unit view of the fold: full swap weight zeroes the slide.
-  assert.equal(V.laptopDirOffset(1 * (1 - 1), 0.3, 1, {}).dx, 0);
-  co.dispose();
-});

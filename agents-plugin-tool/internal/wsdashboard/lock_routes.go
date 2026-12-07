@@ -20,7 +20,7 @@ import (
 
 // LockCanceler is optional so projection-only services retain their contract.
 type LockCanceler interface {
-	CancelLock(domain string) error
+	CancelQueuedLock(domain string) error
 }
 
 // Tests substitute the explicit local fence without changing projection reads.
@@ -190,8 +190,12 @@ func (d *Daemon) handleLocks(w http.ResponseWriter, r *http.Request) {
 			lockError(w, http.StatusServiceUnavailable, "unavailable", "")
 			return
 		}
-		err = canceler.CancelLock(body.Domain)
+		err = canceler.CancelQueuedLock(body.Domain)
 		_ = p.Refresh()
+		if errors.Is(err, wslock.ErrNotQueued) {
+			lockError(w, http.StatusConflict, "not_queued", "")
+			return
+		}
 		if err != nil {
 			lockError(w, http.StatusConflict, "cancel_failed", err.Error())
 			return
@@ -257,10 +261,9 @@ func lockCancelCode(state wslockview.State, body lockAction) string {
 				if a.State != "queued" {
 					return "not_queued"
 				}
-				if a.ExecID == "" {
-					return "not_cancelable"
-				}
-				return ""
+				// The target needs its own queued-only cancellation handshake.
+				// A remote snapshot cannot authorize stopping its controller.
+				return "not_queued"
 			}
 		}
 	} else {

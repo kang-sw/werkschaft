@@ -260,3 +260,17 @@ test("createStageFrameScheduler drives mixer frames through the single stage rAF
   assert.equal(transportSuspended, false);
   assert.deepEqual(owner, { selectedKey: "mine", playTime: 0.75, v2Total: 1.5, playing: true });
 });
+
+test("preview descriptor carries reflex and breakout and clears them on stop", () => {
+  const h = harness();
+  const reflex = { blink: "off" as const };
+  const breakout = { mode: "roam" as const, seq: 1 };
+  h.driver.setMixerState({ reflex, breakout });
+  h.driver.step(0.05);
+  const preview = h.getLastPreview()!;
+  assert.deepEqual(preview.reflex(), reflex);
+  assert.deepEqual(preview.breakout(), breakout);
+  h.driver.stop();
+  assert.equal(preview.reflex(), undefined);
+  assert.equal(preview.breakout(), undefined);
+});

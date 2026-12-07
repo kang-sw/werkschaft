@@ -23,11 +23,17 @@ type LockService interface {
 
 // SetLockService binds the existing hosted link without transferring ownership.
 func (d *Daemon) SetLockService(svc LockService) {
+	d.lockServiceMu.Lock()
 	if svc == nil {
 		d.lockService.Store(nil)
-		return
+	} else {
+		d.lockService.Store(&svc)
 	}
-	d.lockService.Store(&svc)
+	if d.lockServiceCh != nil {
+		close(d.lockServiceCh)
+		d.lockServiceCh = nil
+	}
+	d.lockServiceMu.Unlock()
 }
 
 // LockService returns the injected service for lock drawer routes.
@@ -36,6 +42,18 @@ func (d *Daemon) LockService() LockService {
 		return *p
 	}
 	return nil
+}
+
+// lockServiceWatch returns the current LockService alongside a channel that
+// closes on the next SetLockService call so pre-startup SSE streams bind once
+// the service is installed without polling or missing the transition.
+func (d *Daemon) lockServiceWatch() (LockService, <-chan struct{}) {
+	d.lockServiceMu.Lock()
+	defer d.lockServiceMu.Unlock()
+	if d.lockServiceCh == nil {
+		d.lockServiceCh = make(chan struct{})
+	}
+	return d.LockService(), d.lockServiceCh
 }
 
 func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {

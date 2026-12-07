@@ -115,6 +115,20 @@ for (const idb of [false, true]) {
     });
   }
 
+  test(name + " atomic push mute preserves current room edits", async t => {
+    const f = await twoTabs(t, idb);
+    await f.brokers[0]!.renameConversation("room", "Fresh title");
+    await f.brokers[1]!.setPushMuted("room", true);
+    let current = await f.assertConverged();
+    assert.equal(current.push_muted, true);
+    assert.equal(current.room_title, "Fresh title");
+    await f.brokers[0]!.renameConversation("room", "Another title");
+    await f.brokers[1]!.setPushMuted("room", false);
+    current = await f.assertConverged();
+    assert.equal(Object.hasOwn(current, "push_muted"), false);
+    assert.equal(current.room_title, "Another title");
+  });
+
   test(name + " stale manifest author merges current members and increments the persisted revision", async t => {
     const f = await twoTabs(t, idb);
     const authored = await f.brokers[0]!.setRoomFanoutMode("room", "daemon");

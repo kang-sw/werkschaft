@@ -1835,13 +1835,17 @@ stop pass. The daemon rescans the holders directory, stops holders in
 parallel via the protocol or a start-time-guarded kill, and closes the
 open durable sessions, including sleeping ones, through normal close.
 
-Full Quit counts holder processes and durable sessions separately. It
+Full Quit counts holder processes, durable sessions, and surviving locked
+domains. The hosted domain census installed through `SetDomainSurvivors`
+adds non-empty or unproven-empty containment domains to `remaining`; each
+such `StopFailure` identifies its domain through `remaining[].lock_domain`
+(`StopFailure.LockDomain`), even after its holder has exited. Full Quit
 answers `202 {"shutting_down": true, "stopped": [...], "remaining": []}`
-and drains when both sets are clear. It can answer `409` with no OS holder
-left if a durable session remains open. On `409` the daemon reports the
-survivors and reasons in `remaining`, stays running, and reopens admission.
-Durable IDs use `durable.<reply-id>` in `stopped`, `remaining`, and
-`GET /holders`. A daemon already stopping answers
+and drains only when all three sets are clear. It can answer `409` with no
+OS holder left if a durable session or locked domain survives. On `409`
+the daemon reports the survivors and reasons in `remaining`, stays running,
+and reopens admission. Durable IDs use `durable.<reply-id>` in `stopped`,
+`remaining`, and `GET /holders`. A daemon already stopping answers
 `503 {"error": "shutting_down"}`. An older daemon can answer `401` with
 `login_required` or `404` for an unsupported route. The route itself uses
 `401 unauthorized` for a bad bearer. A still-running MCP client can start

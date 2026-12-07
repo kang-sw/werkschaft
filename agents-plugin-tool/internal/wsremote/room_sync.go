@@ -24,6 +24,9 @@ func (s *Store) PendingRoomSync(deviceID string, limit int) ([]RoomSyncRow, erro
 	if s.closed {
 		return nil, ErrClosed
 	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return nil, err
+	}
 	out := []RoomSyncRow{}
 	for _, r := range s.rooms.sync {
 		if r.DeviceID == deviceID {
@@ -52,6 +55,9 @@ func (s *Store) RoomSyncAccepted(seq int64) error {
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
+	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return err
 	}
 	if _, ok := s.rooms.sync[seq]; !ok {
 		return nil
@@ -83,6 +89,9 @@ func (s *Store) QueueRoomManifestsForSlot(slot RoomOwnerSlot) error {
 	}()
 	if s.closed {
 		return ErrClosed
+	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return err
 	}
 	if !s.hasRoomOwnerSlot(slot) {
 		return nil
@@ -126,6 +135,9 @@ func (s *Store) PruneRoomSync(liveDeviceIDs map[string]bool) error {
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
+	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return err
 	}
 	cutoff := s.opts.Now().Add(-roomRetentionWindow)
 	var seqs []int64

@@ -34,6 +34,8 @@ var (
 )
 
 type Options struct {
+	// QueuedCancel publishes an optional atomic queued-cancellation gate.
+	QueuedCancel bool
 	Heartbeat    time.Duration
 	Poll         time.Duration
 	SuspectAfter time.Duration
@@ -65,6 +67,7 @@ type Lock struct {
 	mu        sync.Mutex
 	peersMu   sync.Mutex
 	scanMu    sync.Mutex
+	scanSeq   atomic.Uint64
 	busy      bool
 }
 type peer struct {
@@ -72,6 +75,7 @@ type peer struct {
 	identity    Identity
 	domain      Domain
 	suspicion   suspicion
+	epoch       uint64
 }
 type record struct {
 	Version  int      `json:"version"`
@@ -168,9 +172,16 @@ func (l *Lock) Close() error {
 		return ErrBusy
 	}
 	l.peersMu.Lock()
-	defer l.peersMu.Unlock()
-	for _, p := range l.peers {
-		_ = p.domain.Close()
+	peers := make([]Domain, 0, len(l.peers))
+	for id, p := range l.peers {
+		if p.domain != nil {
+			peers = append(peers, p.domain)
+		}
+		delete(l.peers, id)
+	}
+	l.peersMu.Unlock()
+	for _, d := range peers {
+		_ = d.Close()
 	}
 	l.io.closes.Add(1)
 	return l.directory.Close()
@@ -188,14 +199,23 @@ func (l *Lock) remove(name string) error {
 	}
 	return err
 }
-func (l *Lock) names() ([]string, error) {
+func (l *Lock) namesSeq() ([]string, uint64, error) {
 	l.scanMu.Lock()
 	defer l.scanMu.Unlock()
 	l.io.listings.Add(1)
-	return directoryNames(l.directory)
+	seq := l.scanSeq.Add(1)
+	names, err := directoryNames(l.directory)
+	if err != nil {
+		return nil, 0, err
+	}
+	return names, seq, nil
+}
+func (l *Lock) names() ([]string, error) {
+	names, _, err := l.namesSeq()
+	return names, err
 }
 func (l *Lock) list() ([]entry, error) {
-	names, err := l.names()
+	names, seq, err := l.namesSeq()
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +241,7 @@ func (l *Lock) list() ([]entry, error) {
 			latest[e.id] = e
 		}
 	}
+	l.reconcilePeers(latest, seq)
 	entries := make([]entry, 0, len(latest))
 	for _, e := range latest {
 		entries = append(entries, e)
@@ -234,6 +255,7 @@ func (l *Lock) loadPeer(e entry) (*peer, error) {
 	if p := l.peers[e.id]; p != nil {
 		return p, nil
 	}
+	loadSeq := l.scanSeq.Add(1)
 	l.io.opens.Add(1)
 	f, err := openReadFile(filepath.Join(l.dir, e.name))
 	if err != nil {
@@ -257,16 +279,43 @@ func (l *Lock) loadPeer(e entry) (*peer, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &peer{identity: r.Identity, domain: d}
+	p := &peer{identity: r.Identity, domain: d, epoch: loadSeq}
 	l.peers[e.id] = p
 	return p, nil
 }
 func (l *Lock) discardPeer(id string) {
 	l.peersMu.Lock()
-	defer l.peersMu.Unlock()
-	if p := l.peers[id]; p != nil {
-		_ = p.domain.Close()
+	p := l.peers[id]
+	if p != nil {
 		delete(l.peers, id)
+	}
+	l.peersMu.Unlock()
+	if p != nil && p.domain != nil {
+		_ = p.domain.Close()
+	}
+}
+func (l *Lock) reconcilePeers(latest map[string]entry, seq uint64) {
+	var stale []Domain
+	l.peersMu.Lock()
+	for id, p := range l.peers {
+		if _, ok := latest[id]; ok {
+			if seq > p.epoch {
+				p.epoch = seq
+			}
+			continue
+		}
+		// Preserve peers loaded concurrently after this directory scan started.
+		if p.epoch > seq {
+			continue
+		}
+		if p.domain != nil {
+			stale = append(stale, p.domain)
+		}
+		delete(l.peers, id)
+	}
+	l.peersMu.Unlock()
+	for _, d := range stale {
+		_ = d.Close()
 	}
 }
 func (l *Lock) cleanup(id string) error {
@@ -283,7 +332,7 @@ func (l *Lock) cleanup(id string) error {
 			}
 		}
 	}
-	return nil
+	return l.removeQueueGate(id)
 }
 func (l *Lock) inspect(ctx context.Context, e entry) (suspected, removed bool, err error) {
 	p, err := l.loadPeer(e)
@@ -473,7 +522,13 @@ func (l *Lock) Acquire(ctx context.Context, d Domain) (lease *Lease, err error) 
 		return nil, errors.New("wslock: ticket overflow")
 	}
 	a := &Lease{lock: l, domain: d, entry: entry{boot: l.boot, ticket: ticket + 1, id: identity.Domain}, stop: make(chan struct{}), stopped: make(chan struct{})}
+	if err = a.prepareQueueGate(); err != nil {
+		return nil, err
+	}
 	if err = a.publish("waiting"); err != nil {
+		if l.options.QueuedCancel {
+			err = errors.Join(err, l.removeQueueGate(identity.Domain))
+		}
 		return nil, err
 	}
 	go a.heartbeat()
@@ -555,6 +610,20 @@ func (l *Lock) Acquire(ctx context.Context, d Domain) (lease *Lease, err error) 
 				if d.Probe() != Alive {
 					return nil, errors.New("wslock: own supervisor died at gate")
 				}
+				if err = a.claimQueueGate(); err != nil {
+					if errors.Is(err, context.Canceled) {
+						// Dequeue won. Drop the tentative held phase, then let
+						// the caller mark its user stop before we exit. The
+						// consumed token prevents any subsequent admission.
+						if err = a.publish("waiting"); err != nil {
+							return nil, err
+						}
+						l.event("QueueCancelled", a.entry.id, identity)
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return nil, err
+				}
 				l.event("Acquired", a.entry.id, identity)
 				return a, nil
 			}
@@ -589,7 +658,13 @@ func (a *Lease) finish() error {
 	if err != nil {
 		return err
 	}
-	return a.lock.remove(a.entry.name)
+	if err = a.lock.remove(a.entry.name); err != nil {
+		return err
+	}
+	if a.lock.options.QueuedCancel {
+		return a.lock.removeQueueGate(a.entry.id)
+	}
+	return nil
 }
 func (a *Lease) Release() error {
 	if a.released {

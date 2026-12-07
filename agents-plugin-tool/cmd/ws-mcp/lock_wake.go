@@ -176,14 +176,16 @@ func (w *lockWakes) remote(event string, m wslockremote.Control) {
 	defer w.mu.Unlock()
 	// Keep the latest snapshot when later transitions omit it.
 	var last struct {
-		Profile  string          `json:"profile"`
-		State    string          `json:"state"`
-		Position int             `json:"position"`
-		Holder   json.RawMessage `json:"holder"`
-		Lanes    json.RawMessage `json:"lanes"`
-		Code     any             `json:"code"`
+		Profile             string          `json:"profile"`
+		State               string          `json:"state"`
+		Position            int             `json:"position"`
+		Holder              json.RawMessage `json:"holder"`
+		Lanes               json.RawMessage `json:"lanes"`
+		CleanupAcknowledged bool            `json:"cleanup_acknowledged,omitempty"`
+		Code                any             `json:"code"`
 	}
 	_ = json.Unmarshal(w.body.Remote, &last)
+	last.CleanupAcknowledged = m.Type == wslockremote.ControlExit
 	last.Profile, last.State, last.Position, last.Code = w.body.Profile, m.State, m.Position, m.Code
 	if m.Holder != nil {
 		last.Holder = m.Holder

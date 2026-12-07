@@ -135,6 +135,10 @@ func transferNotice(t transferRecord) transferNoticeRecord {
 // its mesh/sync rows and SQL delta here, then publishes its room RAM delta only
 // after success. Approval status and terminal notice share that same commit.
 func (s *Store) transferWriteLocked(t transferRecord, mesh []MeshOutboxRow, syncRows []RoomSyncRow, delta func(*sql.Tx) error) error {
+	// Approval rows share the room owner outbox and its account fence.
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return err
+	}
 	t.UpdatedAt = s.opts.Now()
 	prior, exists := s.transfers[t.ID]
 	changed := exists && prior.Status != t.Status
@@ -166,6 +170,7 @@ func (s *Store) transferWriteLocked(t transferRecord, mesh []MeshOutboxRow, sync
 			return e
 		}
 		for _, r := range syncRows {
+			r.Binding = s.rooms.binding
 			res, e := tx.Exec("INSERT OR IGNORE INTO remote_room_sync_outbox(device_id,slot_id,event_id,conv_id,kind,payload_json,created_at) VALUES(?,?,?,?,?,?,?)", r.DeviceID, r.SlotID, r.EventID, r.ConvID, r.Kind, string(r.PayloadJSON), stamp(r.CreatedAt))
 			if e != nil {
 				return e

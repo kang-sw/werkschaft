@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import vm from "node:vm";
 import { loadClipClosure } from "./closure.ts";
 import { compileClosure } from "./compile.ts";
 import { createPlayback } from "./playback.ts";
@@ -29,22 +28,14 @@ async function program(key: string) {
   }));
 }
 
-// Fixed beats follow CoLead. The approved wakeup clip overrides its procedural
-// 1.35s fallback through setSentinelDurations and includes a longer settling shake.
-const context = { window: { WsCompanion: { vrmCoLeadProps: { DEFAULT_ACCENT: "#888888" } } as Record<string, any> } };
-vm.createContext(context);
-for (const name of ["pose-beats", "pose", "colead-state"]) {
-  vm.runInContext(readFileSync(new URL("dashboard-companion-vrm-" + name + ".js", assets), "utf8"), context);
-}
-const K = context.window.WsCompanion.vrmCoLeadState.K;
 const timed: Record<string, number> = {
-  phone_putdown: K.PHONE_PUTDOWN_DURATION,
-  knock_startle: K.KNOCK_STARTLE_DURATION,
+  phone_putdown: 0.72,
+  knock_startle: 1.75,
   wakeup_jolt: 2.15,
-  annoyed_tap: K.KNOCK_ANNOYED_DURATION,
-  phone_facedown_merong: K.PHONE_MERONG_DURATION,
-  dizzy_shake: K.DIZZY_RECOVER_DURATION * 0.48,
-  dizzy_recover: K.DIZZY_RECOVER_DURATION * 0.52,
+  annoyed_tap: 1.85,
+  phone_facedown_merong: 1.75,
+  dizzy_shake: 0.75 * 0.48,
+  dizzy_recover: 0.75 * 0.52,
 };
 
 for (const key of required) test("std sentinel closes, compiles and plays: " + key, async () => {
@@ -82,7 +73,7 @@ for (const key of required) test("std sentinel closes, compiles and plays: " + k
     assert.ok(props.length > 0);
     assert.ok(root.blends.some(b => b.ref === "std:hand/phone-grip" && b.side === "left")
       || root.tracks.has("bone:leftIndexProximal"), "phone grip is authored or blended");
-  } else assert.equal(props.length, 0, "unrelated beats leave props to CoLead");
+  } else assert.equal(props.length, 0, "unrelated clips leave props unowned");
   if (key === "phone_typing") assert.ok(solves > 0, "right screen-tapping IK reaches the mixer");
 });
 
@@ -132,7 +123,7 @@ test("merong stages the facedown phone at the CoLead boundary", async () => {
   assert.ok(held?.kind === "prop" && desk?.kind === "prop");
   assert.ok(held.placement.kind === "attach" && held.placement.socket === "palm_l");
   assert.ok(desk.placement.kind === "attach" && desk.placement.socket === "desk#spot");
-  assert.equal(desk.tick, Math.round(K.PHONE_MERONG_DURATION * 0.48 * 1000));
+  assert.equal(desk.tick, Math.round(1.75 * 0.48 * 1000));
   assert.ok(root.blends.some(b => b.ref === "std:hand/phone-grip" && b.stop?.tick === desk.tick));
 });
 
@@ -159,23 +150,4 @@ test("approved typing uses a moving screen index target with avoidance disabled"
   assert.equal(points.length, 3);
   assert.notDeepEqual(points[0], points[1], "screen tap target moves across the authored surface");
   assert.notDeepEqual(points[1], points[2]);
-});
-
-test("remaining sleepy and browse poses retain their procedural FK shape", async () => {
-  const P = context.window.WsCompanion.vrmCoLeadPose;
-  for (const key of ["sleepy", "phone_browse"]) {
-    const p = await program(key);
-    const root = p.clips.get(p.closure.root)!;
-    const params = key === "sleepy"
-      ? { sleepyWeight: 1 }
-      : { phoneHoldWeight: 1, headYaw: 9 * Math.PI / 180, headPitch: 8 * Math.PI / 180, extraHeadRoll: 4 * Math.PI / 180 };
-    const expected = P.computeCoLeadTargets({ ...params, elapsed: 0, tiltDir: 1, phases: { breath: 0, sway: 0, idleRoll: 0 } });
-    for (const bone of ["spine", "leftUpperArm", "leftLowerArm", "rightUpperArm"]) {
-      const cue = root.tracks.get("bone:" + bone)![0]!;
-      assert.equal(cue.kind, "bone");
-      if (cue.kind !== "bone") continue;
-      const angles = cue.angles.eval({ total: 0, scrub: true, inputs: { anchor: () => undefined }, phases: new Map() }) as readonly number[];
-      for (let i = 0; i < 3; i++) assert.ok(Math.abs(angles[i]! - expected[bone][i] * 180 / Math.PI) < 0.001);
-    }
-  }
 });

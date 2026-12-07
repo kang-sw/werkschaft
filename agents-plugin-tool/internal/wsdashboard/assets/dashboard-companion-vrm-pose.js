@@ -24,12 +24,7 @@
     dampAlpha,
     damp,
     hashPhase,
-    mirrorLR,
-    evalDizzyBeat,
-    evalSwapBeat,
-    evalKnockBeat,
-    evalPhoneBeat,
-    evalPhonePropTarget
+    mirrorLR
   } = C.vrmCoLeadPoseBeats;
 
   // 30 VRM humanoid finger bones (thumb Metacarpal/Proximal/Distal plus
@@ -191,271 +186,36 @@
     return true;
   }
 
-  // Blend a [x, y, z] Euler triple toward (x, y, z) by w in place.
-  function blendInto(v, x, y, z, w) {
-    v[0] += (x - v[0]) * w;
-    v[1] += (y - v[1]) * w;
-    v[2] += (z - v[2]) * w;
-  }
-
-  // Classify workspace/companion activity from the active beat, expression, and scenario.
-  function classifyActivity(input) {
-    const expr = input?.expression || "idle";
-    const pose = input?.rawPose || "stand";
-    const scenarioId = input?.scenarioId || "";
-    const beat = input?.beat || null;
-
-    if (expr === "idle_doze" || beat?.fx === "zzz") return "sleepy";
-    if (
-      expr === "oo" ||
-      expr === "cry" ||
-      expr === "happy" ||
-      scenarioId === "celebrate_done" ||
-      scenarioId === "attention_point" ||
-      scenarioId === "gloom_fail" ||
-      scenarioId === "startled_poke" ||
-      scenarioId === "global_session_done"
-    ) {
-      return "reaction";
-    }
-    if (
-      pose === "typing" ||
-      expr === "focused" ||
-      expr === "half_lid" ||
-      scenarioId === "working_tatata" ||
-      beat?.gaze === "scan" ||
-      beat?.fx === "ponder"
-    ) {
-      return "working";
-    }
-    return "idle";
-  }
-
-  // Pure-FK Co-Lead bone pose calculator in VRM 1.0 normalized coordinates.
+  // Neutral seated base shared by live playback and Studio. Authored clips own
+  // activity poses; only breathing, sway and explicit look targets remain here.
   const posePhases = new WeakMap();
 
   function computeCoLeadTargets(params) {
     const t = params.elapsed || 0;
-    const typingW = clamp(params.typingWeight || 0, 0, 1);
-    const glanceW = clamp(params.glanceWeight || 0, 0, 1);
-    const sleepyW = clamp(params.sleepyWeight || 0, 0, 1);
-    const reactionW = clamp(params.reactionWeight || 0, 0, 1);
-    const workingW = clamp(params.workingWeight || 0, 0, 1);
-    const swapSweep = clamp(Number.isFinite(params.swapSweep) ? params.swapSweep : 0, -1, 1);
-    const swapActiveW = clamp(params.swapWeight || 0, 0, 1);
-    const dizzyW = clamp(params.dizzyWeight || 0, 0, 1);
-    const dizzyPhaseT = Number.isFinite(params.dizzyTime) ? params.dizzyTime : t;
-    const phoneHoldW = clamp(params.phoneHoldWeight || 0, 0, 1);
-    const phoneTypingW = clamp(params.phoneTypingWeight || 0, 0, 1);
-    const phoneMerongW = clamp(params.phoneMerongWeight || 0, 0, 1);
-    const knockJoltW = clamp(params.knockJoltWeight || 0, 0, 1);
-    const annoyedTapW = clamp(params.annoyedTapWeight || 0, 0, 1);
-    const extraHeadRoll = Number.isFinite(params.extraHeadRoll) ? params.extraHeadRoll : 0;
-    const tiltDir = params.tiltDir >= 0 ? 1 : -1;
-    const headYaw = Number.isFinite(params.headYaw) ? params.headYaw : 0;
-    const headPitch = Number.isFinite(params.headPitch) ? params.headPitch : 0;
-    const headPitchCue = Number.isFinite(params.headPitchCue) ? params.headPitchCue : 0;
-
-    const phases = params.phases || null;
-    const moodProfile = params.moodProfile || null;
-    const postureTension = clamp(moodProfile?.postureTension || 0, 0, 1);
-    const postureSoftening = clamp(moodProfile?.postureSoftening || 0, 0, 1);
-
-    // Gentle alive breathing via monotonic phase accumulator (zero phase jump on cadence change).
-    const breathFreq = 1.42 - sleepyW * 0.42 + workingW * 0.14;
-    const breath = Math.sin(Number.isFinite(phases?.breath) ? phases.breath : t * breathFreq);
-    const swayPhase = Number.isFinite(phases?.sway) ? phases.sway : t * 0.68;
-    const sway = Math.sin(swayPhase) * (1 - workingW * 0.45 - sleepyW * 0.3 - dizzyW * 0.8 - phoneHoldW * 0.65);
-
-    // Organic multi-harmonic alternating left/right keystroke cadence (phase-accumulated).
-    const keyMask = clamp(1 - phoneHoldW * 0.95 - knockJoltW * 0.9 - annoyedTapW * 0.9, 0, 1);
-    const rate = 6.2 + workingW * 3.4;
-    const typingPhase = Number.isFinite(phases?.typing) ? phases.typing : t * rate;
-    const tapL = (Math.sin(typingPhase) * 0.62 + Math.sin(typingPhase * 1.73 + 0.9) * 0.38) * typingW * keyMask;
-    const tapR = (Math.sin(typingPhase + Math.PI * 0.92) * 0.62 + Math.sin(typingPhase * 1.61 + 2.4) * 0.38) * typingW * keyMask;
-    const wristL = Math.sin(typingPhase * 1.15 + 0.4) * typingW * keyMask;
-    const wristR = Math.sin(typingPhase * 1.15 + 3.4) * typingW * keyMask;
-    // Reading/typing liveliness gate: head sway + nod ride the typing phase, off on glance.
-    const typeLive = typingW * keyMask * (1 - glanceW);
-
-    // Cozy forward seated lean while typing; straightens crisply on knock startle, stress tension, or phone lift.
-    const leanScale = clamp(1 - glanceW * 0.65 - reactionW * 0.45 - dizzyW * 0.50 - phoneHoldW * 0.55 - knockJoltW * 0.9, 0.10, 1);
-    const dizzyAng = Number.isFinite(phases?.dizzy) && dizzyW > 0.01 ? phases.dizzy : dizzyPhaseT * 3.6;
-    const dizzySpineYaw = Math.sin(dizzyAng) * 2.6 * DEG * dizzyW;
-    const dizzySpineRoll = Math.cos(dizzyAng) * 2.4 * DEG * dizzyW;
-    const swapTorsoYaw = swapSweep * 3.4 * DEG;
-    const phoneTorsoYaw = 3.2 * DEG * phoneHoldW - 2.2 * DEG * annoyedTapW;
-    const phoneTorsoRoll = -2.4 * DEG * phoneHoldW + 3.5 * DEG * phoneMerongW;
-    const tensionStraighten = postureTension * 0.016 * (1 - sleepyW);
-    const softenLean = postureSoftening * 0.012 * (1 - knockJoltW);
-    const spinePitch = (0.036 + workingW * 0.014) * leanScale + sleepyW * 0.030 - knockJoltW * 0.055 - tensionStraighten + softenLean + breath * 0.010;
-    const chestPitch = (0.028 + workingW * 0.012) * leanScale + sleepyW * 0.022 - knockJoltW * 0.045 - tensionStraighten * 0.7 + softenLean * 0.7 + breath * 0.015;
-    const upperChestPitch = 0.014 * leanScale - knockJoltW * 0.025 + breath * 0.008 + (tapL + tapR) * 0.004;
-
-    // Anime head-tilt on glance-up (+/-7.6 deg), figure-eight sway when dizzy,
-    // plus gentle follow-through roll during laptop swaps and empathetic softening.
-    const glanceRoll = tiltDir * 0.132 * glanceW;
-    const idleRollPhase = Number.isFinite(phases?.idleRoll) ? phases.idleRoll : t * 0.48;
-    const idleRoll = sway * 0.016 * (1 - glanceW) + Math.sin(idleRollPhase) * 0.030 * workingW * (1 - glanceW);
-    const sleepyNodPhase = Number.isFinite(phases?.sleepyNod) ? phases.sleepyNod : t * 0.82;
-    const sleepyNod = sleepyW * (0.125 + Math.sin(sleepyNodPhase) * 0.035);
-    const empathyHeadRoll = postureSoftening * 0.028 * tiltDir * (1 - glanceW - dizzyW - phoneMerongW);
-
-    const totalPitch = headPitch + headPitchCue + sleepyNod;
-    const totalRoll = glanceRoll + extraHeadRoll + empathyHeadRoll;
-    const neckPitch = totalPitch * 0.40;
-    const readNod = Math.sin(typingPhase * 0.37 + 0.5) * 0.02 * typeLive * (1 - dizzyW);
-    const readYaw = Math.sin(idleRollPhase * 1.7 + 0.8) * 0.032 * workingW * typeLive * (1 - dizzyW);
-    const craniumPitch = totalPitch * 0.60 + readNod;
-    const neckYaw = headYaw * 0.36;
-    const craniumYaw = headYaw * 0.64 + sway * 0.012 * (1 - glanceW - dizzyW * 0.8) + readYaw;
-    const neckRoll = totalRoll * 0.35;
-    const craniumRoll = totalRoll * 0.65 + idleRoll * (1 - dizzyW - phoneMerongW * 0.8);
-
-    // Relaxed lowered shoulders rolled subtly forward toward desk, lifting gently
-    // on knock jolt, stress tension, or when raising hand with the smartphone.
-    const shForward = 0.048 * (1 - sleepyW * 0.45 - dizzyW * 0.28) + postureTension * 0.014;
-    const shDrop = 0.046 + sleepyW * 0.018 + postureSoftening * 0.014 - postureTension * 0.028;
-    const dizzyShWave = Math.sin(dizzyAng + 0.6) * 0.034 * dizzyW;
-    const swapShLiftL = swapSweep * 0.032;
-    const swapShLiftR = -swapSweep * 0.032;
-    const joltShLift = knockJoltW * 0.095;
-    const offHandW = phoneHoldW * (1 - phoneTypingW);
-    const lSh = [
-      0.012 + tapL * 0.014 + phoneHoldW * 0.028,
-      -shForward + swapSweep * 0.030 - phoneHoldW * 0.048,
-      -shDrop + breath * 0.018 + tapL * 0.016 + dizzyShWave + swapShLiftL + joltShLift + phoneHoldW * 0.072 + annoyedTapW * 0.052
-    ];
-    const rSh = [
-      0.012 + tapR * 0.014,
-      shForward + swapSweep * 0.030 + offHandW * 0.02,
-      shDrop - breath * 0.018 - tapR * 0.016 - offHandW * 0.025 + dizzyShWave + swapShLiftR - joltShLift
-    ];
-
-    // Upper arms stay naturally lowered along sides (|z| >= 1.18) while typing,
-    // and smoothly lift phone-side arm (character-left / viewer-right) when holding
-    // the smartphone or playfully tapping the glass back at the user.
-    const activePoseBlend = clamp(1 - sleepyW * 0.55 - dizzyW * 0.25, 0.35, 1);
-    const uPitch = -0.17 * activePoseBlend - workingW * 0.025 + glanceW * 0.03 + dizzyW * 0.05;
-    const uYaw = 0.12 * activePoseBlend;
-    const uDrop = 1.22 + sleepyW * 0.06 + dizzyW * 0.03;
-
-    const thumbPhase = Number.isFinite(phases?.thumb) ? phases.thumb : t * 10.5;
-    const tapGlassPhase = Number.isFinite(phases?.tapGlass) ? phases.tapGlass : t * 11.0;
-    const thumbBob = Math.sin(thumbPhase) * 0.022 * phoneTypingW;
-    const tapGlassPulse = Math.sin(tapGlassPhase) * 0.09 * annoyedTapW;
-
-    const lUpperBase = [
-      uPitch + tapL * 0.015 - Math.max(0, swapSweep) * 0.05 - knockJoltW * 0.12,
-      -uYaw + tapL * 0.010 + swapSweep * 0.09,
-      -uDrop - breath * 0.008 + swapActiveW * 0.02 + knockJoltW * 0.14
-    ];
-    // Keep the upper arm at the side and open the elbow to hold the screen
-    // forward and below the chin without bending the wrist farther.
-    const lUpperPhone = [-0.66 + thumbBob * 0.4, 0.85, -1.50 + thumbBob * 0.3];
-    const lUpperTap = [-0.46 + tapGlassPulse * 0.35, -0.18, -0.84];
-    const lUpper = [
-      lerp(lerp(lUpperBase[0], lUpperPhone[0], phoneHoldW), lUpperTap[0], annoyedTapW),
-      lerp(lerp(lUpperBase[1], lUpperPhone[1], phoneHoldW), lUpperTap[1], annoyedTapW),
-      lerp(lerp(lUpperBase[2], lUpperPhone[2], phoneHoldW), lUpperTap[2], annoyedTapW)
-    ];
-
-    // Resting off-hand floats out and forward to clear loose sleeves and torso.
-    // Phone-typing taps use the closed-loop quaternion IK post-pass over this FK pose.
-    const rUpper = [
-      uPitch * (1 - phoneHoldW * 0.45) + tapR * 0.015 - Math.max(0, -swapSweep) * 0.05 - knockJoltW * 0.12,
-      uYaw * (1 - phoneHoldW * 0.35) - tapR * 0.010 + swapSweep * 0.09 + offHandW * 0.10,
-      uDrop + breath * 0.008 - swapActiveW * 0.02 - knockJoltW * 0.14 + phoneHoldW * 0.05 - offHandW * 0.20
-    ];
-
-    // Forearms flex cleanly forward onto keyboard, or flex up smoothly to hold smartphone.
-    const fFlex = (1.12 + 0.36 * (1 - phoneHoldW)) * activePoseBlend + sleepyW * 0.28 - glanceW * 0.10 - dizzyW * 0.16 - swapActiveW * 0.08;
-    const fInward = 0.28 * activePoseBlend + sleepyW * 0.06;
-    const fTwist = 0.16 * activePoseBlend;
-
-    const lLowerBase = [
-      fTwist + tapL * 0.030,
-      -(fFlex + tapL * 0.045 + knockJoltW * 0.18),
-      -(fInward + tapL * 0.018 - swapSweep * 0.06)
-    ];
-    const lLowerPhone = [1.53 + thumbBob, -(1.72 + thumbBob * 0.65), 0.72];
-    const lLowerTap = [0.22, -(1.56 + tapGlassPulse), -0.12];
-    const lLower = [
-      lerp(lerp(lLowerBase[0], lLowerPhone[0], phoneHoldW), lLowerTap[0], annoyedTapW),
-      lerp(lerp(lLowerBase[1], lLowerPhone[1], phoneHoldW), lLowerTap[1], annoyedTapW),
-      lerp(lerp(lLowerBase[2], lLowerPhone[2], phoneHoldW), lLowerTap[2], annoyedTapW)
-    ];
-
-    const rLower = [
-      fTwist * (1 - phoneHoldW * 0.4) + tapR * 0.030,
-      fFlex * (1 - phoneHoldW * 0.35) + tapR * 0.045 + knockJoltW * 0.18,
-      fInward * (1 - phoneHoldW * 0.4) + tapR * 0.018 + swapSweep * 0.06
-    ];
-
-    // Delicate alternating wrist/hand key-tap articulation or phone thumb-typing micro-motion.
-    const lHandBase = [0.08 + wristL * 0.055, 0.05 + tapL * 0.035, 0.10 + wristL * 0.04];
-    const lHandPhone = [-0.91 + thumbBob * 1.4, 0.42 - thumbBob * 0.8, -0.10];
-    const lHand = [
-      lerp(lHandBase[0], lHandPhone[0], phoneHoldW),
-      lerp(lHandBase[1], lHandPhone[1], phoneHoldW),
-      lerp(lHandBase[2], lHandPhone[2], phoneHoldW)
-    ];
-    const rHand = [0.08 + wristR * 0.055, -(0.05 + tapR * 0.035), -(0.10 + wristR * 0.04)];
-    // Browse scroll flick: the holding wrist rocks and the forearm lifts a
-    // touch, so the phone reads as thumb-scrolled rather than typed on.
-    const phoneScroll = clamp(Number.isFinite(params.phoneScroll) ? params.phoneScroll : 0, 0, 1.4) * phoneHoldW;
-    if (phoneScroll > 0) {
-      lHand[0] += phoneScroll * 0.10;
-      lLower[1] -= phoneScroll * 0.04;
-    }
-
-    // Under-desk duck: deep forward pitch spread down the spine chain (pure X,
-    // so VRM 0.x conjugation stays flip-free); both arms reach down/forward
-    // below the desk edge with straightened forearms.
-    const duckW = clamp(Number.isFinite(params.duckWeight) ? params.duckWeight : 0, -0.2, 1);
-    const reachW = clamp(Number.isFinite(params.reachWeight) ? params.reachWeight : 0, 0, 1);
-    if (reachW > 0) {
-      blendInto(lUpper, -0.06, -1.2, -1.0, reachW);
-      blendInto(rUpper, -0.06, 1.2, 1.0, reachW);
-      blendInto(lLower, 0.1, -0.28, -0.1, reachW);
-      blendInto(rLower, 0.1, 0.28, 0.1, reachW);
-      blendInto(lHand, 0.18, 0, 0.06, reachW);
-      blendInto(rHand, 0.18, 0, -0.06, reachW);
-      lSh[1] -= 0.05 * reachW;
-      rSh[1] += 0.05 * reachW;
-    }
-
+    const phases = params.phases;
+    const breath = Math.sin(Number.isFinite(phases?.breath) ? phases.breath : t * 1.42);
+    const sway = Math.sin(Number.isFinite(phases?.sway) ? phases.sway : t * 0.68);
+    const yaw = Number.isFinite(params.headYaw) ? params.headYaw : 0;
+    const pitch = Number.isFinite(params.headPitch) ? params.headPitch : 0;
+    const roll = Number.isFinite(params.extraHeadRoll) ? params.extraHeadRoll : 0;
     const targets = {
-      spine: [spinePitch + duckW * 0.2, sway * 0.009 * (1 - glanceW * 0.5) + dizzySpineYaw + swapTorsoYaw + phoneTorsoYaw, dizzySpineRoll + phoneTorsoRoll],
-      chest: [chestPitch + duckW * 0.17, swapTorsoYaw * 0.65 + phoneTorsoYaw * 0.55, dizzySpineRoll * 0.55 + phoneTorsoRoll * 0.5],
-      upperChest: [upperChestPitch + duckW * 0.13, (tapL - tapR) * 0.007, breath * 0.004 * typingW],
-      neck: [neckPitch + duckW * 0.12, neckYaw, neckRoll],
-      head: [craniumPitch + duckW * 0.1, craniumYaw, craniumRoll],
-      leftShoulder: lSh,
-      rightShoulder: rSh,
-      leftUpperArm: lUpper,
-      rightUpperArm: rUpper,
-      leftLowerArm: lLower,
-      rightLowerArm: rLower,
-      leftHand: lHand,
-      rightHand: rHand
+      spine: [0.036 + breath * 0.010, sway * 0.009, 0],
+      chest: [0.028 + breath * 0.015, 0, 0],
+      upperChest: [0.014 + breath * 0.008, 0, 0],
+      neck: [pitch * 0.40, yaw * 0.36, roll * 0.35],
+      head: [pitch * 0.60, yaw * 0.64 + sway * 0.012, roll * 0.65 + sway * 0.016],
+      leftShoulder: [0.012, -0.048, -0.046 + breath * 0.018],
+      rightShoulder: [0.012, 0.048, 0.046 - breath * 0.018],
+      leftUpperArm: [-0.17, -0.12, -1.22 - breath * 0.008],
+      rightUpperArm: [-0.17, 0.12, 1.22 + breath * 0.008],
+      leftLowerArm: [0.16, -1.48, -0.28],
+      rightLowerArm: [0.16, 1.48, 0.28],
+      leftHand: [0.08, 0.05, 0.10], rightHand: [0.08, -0.05, -0.10]
     };
-    // Left/center/right working lean (signed dirWeight) + dive-side torso roll.
-    C.vrmVariants?.applyWorkingDirection(targets, params.dirWeight, swapSweep);
-
-    // 30-bone finger curls: keys while typing, wrap the phone while holding it,
-    // point at the glass on annoyed tap, and tap the screen with the right index.
-    const forcedPreset = typeof params.fingerPreset === "string" && resolveFingerPreset(params.fingerPreset) ? params.fingerPreset : "";
-    const fingerTargets = computeFingerTargets({
-      left: { typing: typingW * keyMask, grip: phoneHoldW * (1 - annoyedTapW), point: annoyedTapW, tap: tapL, preset: forcedPreset },
-      right: { typing: typingW * keyMask, grip: 0, point: phoneTypingW, tap: tapR, preset: forcedPreset, phoneTap: true }
-    }, params.fingerOut && typeof params.fingerOut === "object" ? params.fingerOut : null);
-    for (let i = 0; i < FINGER_BONES.length; i++) {
-      targets[FINGER_BONES[i]] = fingerTargets[FINGER_BONES[i]];
-    }
-
-    // Phase 3 additive hooks (no-op when omitted).
-    if (params.breakoutPose && typeof params.breakoutPose === "object") {
+    const preset = typeof params.fingerPreset === "string" ? params.fingerPreset : "";
+    const fingers = computeFingerTargets({ left: { preset }, right: { preset } }, params.fingerOut);
+    for (const bone of FINGER_BONES) targets[bone] = fingers[bone];
+    if (params.breakoutPose) {
       for (const bone of Object.keys(params.breakoutPose)) {
         const delta = params.breakoutPose[bone];
         if (!Array.isArray(delta) || delta.length < 3) continue;
@@ -463,7 +223,6 @@
         targets[bone] = [base[0] + (delta[0] || 0), base[1] + (delta[1] || 0), base[2] + (delta[2] || 0)];
       }
     }
-
     if (phases) posePhases.set(targets, phases);
     return targets;
   }
@@ -479,18 +238,12 @@
       damp,
       hashPhase,
       mirrorLR,
-      classifyActivity,
       FINGER_BONES,
       FINGER_PRESETS,
       computeFingerTargets,
       computePalmFrame,
       computeCoLeadTargets,
-      phasesFor: targets => posePhases.get(targets),
-      evalDizzyBeat,
-      evalSwapBeat,
-      evalKnockBeat,
-      evalPhoneBeat,
-      evalPhonePropTarget
+      phasesFor: targets => posePhases.get(targets)
     }
   });
 })(window.WsCompanion);

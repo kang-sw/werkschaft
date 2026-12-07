@@ -39,6 +39,33 @@ function loadClipRuntimeModules(fetchFn, extraGlobals = {}) {
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const dummyInputs = { anchor() {} };
 
+test("MixerState loads declared v1 base and overlay without probing absent v2 files", async () => {
+  const engine = await import(clipV2Entry);
+  const pack = { id: "legacy", rev: "r1", actions: {
+    legacy_nod: { key: "legacy_nod", kind: "clip", file: "clips/legacy_nod.clip.json" },
+    face: { key: "face", kind: "clip", file: "clips/face.clip.json" }
+  } };
+  const urls = [];
+  const C = loadClipRuntimeModules(async url => {
+    urls.push(url);
+    assert.match(url, /^\/api\/companion\/packs\/legacy\/clips\/(legacy_nod|face)\.clip\.json\?rev=r1$/);
+    return response(200, clipV1Json(url.includes("/legacy_nod.") ? "legacy_nod" : "face"));
+  });
+  C.loadClipEngine = async () => engine;
+  const rt = C.clipV2.createRuntime(pack);
+  await rt.warm();
+  rt.setMixerState({ base: { clip: "legacy_nod" }, overlays: [{ id: "face", clip: "face" }] });
+  await flush();
+  rt.sync("", "");
+  assert.equal(rt.frame(0.1, dummyInputs).length, 2);
+  assert.deepEqual(rt.getState().layers.map(l => l.key), ["legacy_nod", "face"]);
+  assert.deepEqual(urls.sort(), [
+    "/api/companion/packs/legacy/clips/face.clip.json?rev=r1",
+    "/api/companion/packs/legacy/clips/legacy_nod.clip.json?rev=r1"
+  ]);
+  rt.dispose();
+});
+
 test("live clip runtime drives script base/overlays/spawns, base:null neutral, omitted base passive, and classic fallback", async () => {
   const engine = await import(clipV2Entry);
   const pack = {
@@ -293,14 +320,14 @@ test("VRMA suspension freezes layered mixer clocks, diagnoses once per entry, an
   rt.dispose();
 });
 
-test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, debug layers, and ownership-gated procedural layers", async () => {
+test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, debug layers, and neutral passive sentinel", async () => {
   const engine = await import(clipV2Entry);
   let wallMs = 1000;
   const files = {
     "/api/companion/clips-v2/std/motion/wave.clip2.json": clipV2Json("wave", [
       ["mark", "wave_peak"], ["bone", "rightUpperArm", 25, 0, 0]
     ], { loop: true, fade: [0, 0] }),
-    "/api/companion/clips-v2/std/motion/phone_typing.clip2.json": clipV2Json("phone_typing", [
+    "/api/companion/clips-v2/std/motion/idle.clip2.json": clipV2Json("idle", [
       ["bone", "head", 8, 0, 0]
     ], { loop: true, fade: [0, 0] })
   };
@@ -321,33 +348,7 @@ test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, d
   vm.runInContext(fs.readFileSync(vrmFile, "utf8"), context, { filename: vrmFile });
   C.fetchPackAsset = async () => ({ buffer: new ArrayBuffer(8), rev: "r1" });
 
-  // Track coLead.applyArmIK, exprCtrl.setCoLeadOverlay, and poseOwnership-driven arm touches.
-  let armIkCalls = 0;
-  const exprOverlays = [];
-  const origSetOverlay = C.VrmExpressionController.prototype.setCoLeadOverlay;
-  C.VrmExpressionController.prototype.setCoLeadOverlay = function (ov) {
-    exprOverlays.push(ov);
-    return origSetOverlay.call(this, ov);
-  };
   let touchedBones = new Set();
-  const origCoLead = C.createVrmCoLead;
-  C.createVrmCoLead = opts => {
-    const co = origCoLead(opts);
-    const origApply = co.applyArmIK;
-    co.applyArmIK = (...args) => { armIkCalls++; return origApply?.(...args); };
-    const origStep = co.step;
-    co.step = ctx => ({
-      ...origStep(ctx),
-      activeSentinel: "phone_typing",
-      phoneHoldW: 0.9,
-      phoneGazeW: 0.9,
-      keyboardW: 0.8,
-      exprOverlay: { happy: 0.5 },
-      boneTargets: { spine: [0.4, 0, 0], head: [0.3, 0, 0] }
-    });
-    return co;
-  };
-
   // Stub createClipRig minimally so renderClip executes clipRt.frame() end-to-end.
   C.createClipRig = (_eng, rigOpts) => ({
     frame(evaluate) {
@@ -395,17 +396,12 @@ test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, d
   assert.equal(rig.getCoLeadState().pendingLaptopSwap, false);
   assert.equal(rig.commitLaptopSwap(pending.pendingLaptopSwapEpoch), false);
 
-  // 1. Script-declared base: null yields sentinel clip choice while coLead procedural layers stay gated by poseOwnership.
-  // Omitted expression keeps passive coLead exprOverlay; explicit expression yields it.
+  // 1. Script-declared base: null yields sentinel clip choice while props remain separate from clip ownership.
   rig.setMixerState({ base: null, overlays: [{ id: "arm", clip: "std:motion/wave" }] });
   await flush();
-  armIkCalls = 0;
-  exprOverlays.length = 0;
   touchedBones = new Set();
   const view = rig.view("stand", null, "idle", []);
   view.render(1.0, { x: 0, y: 0 }, null, {});
-  assert.equal(armIkCalls, 1, "base:null keeps coLead applyArmIK when poseOwnership leaves right arm unowned");
-  assert.deepEqual(exprOverlays.at(-1), { happy: 0.5 }, "omitted expression keeps passive coLead exprOverlay");
   const dbgNeutral = rig.debugState();
   assert.equal(dbgNeutral.activeSentinel, "", "base:null yields coLead passive sentinel clip choice");
   assert.equal(dbgNeutral.activeClip.key, "wave");
@@ -414,35 +410,28 @@ test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, d
   assert.deepEqual([marks[0].name, marks[0].clip], ["wave_peak", "wave"]);
   assert.equal(typeof marks[0].frameToken, "number");
 
-  // Explicit script expression yields coLead exprOverlay; right-arm ownership suppresses applyArmIK.
+  // Right-arm ownership suppresses applyArmIK.
   rig.setMixerState({ base: null, expression: "focused", gaze: "camera", overlays: [{ id: "arm", clip: "std:motion/wave" }] });
-  armIkCalls = 0;
-  exprOverlays.length = 0;
   touchedBones = new Set(["rightUpperArm"]);
   view.render(1.02, { x: 0, y: 0 }, null, {});
-  assert.equal(armIkCalls, 0, "right-arm poseOwnership suppresses coLead applyArmIK");
-  assert.equal(exprOverlays.at(-1), null, "explicit script expression yields coLead exprOverlay");
 
-  // 2. Omitted base delegates passive sentinel & coLead applyArmIK while overlay continues.
+  // 2. Omitted base delegates passive sentinel & neutral pose while overlay continues.
   rig.setMixerState({ overlays: [{ id: "arm", clip: "std:motion/wave" }] });
   touchedBones = new Set();
+  rig.view("stand", null, "idle", []);
   view.render(1.05, { x: 0, y: 0 }, null, {});
   await flush();
-  armIkCalls = 0;
-  exprOverlays.length = 0;
   view.render(1.1, { x: 0, y: 0 }, null, {});
-  assert.ok(armIkCalls >= 1, "omitted base keeps coLead applyArmIK");
-  assert.deepEqual(exprOverlays.at(-1), { happy: 0.5 }, "omitted expression keeps passive coLead exprOverlay");
   const dbgPassive = rig.debugState();
-  assert.equal(dbgPassive.activeSentinel, "phone_typing");
-  assert.deepEqual(dbgPassive.layers.map(l => `${l.id}:${l.key}`), ["base:phone_typing", "arm:wave"]);
+  assert.equal(dbgPassive.activeSentinel, "idle");
+  assert.deepEqual(dbgPassive.layers.map(l => `${l.id}:${l.key}`), ["base:idle", "arm:wave"]);
 
   // 3. Classic fallback (setMixerState(null)) drops script overlay and keeps passive sentinel.
   rig.setMixerState(null);
   view.render(1.15, { x: 0, y: 0 }, null, {});
   view.render(1.25, { x: 0, y: 0 }, null, {});
   const dbgClassic = rig.debugState();
-  assert.equal(dbgClassic.activeClip.key, "phone_typing");
+  assert.equal(dbgClassic.activeClip.key, "idle");
   assert.deepEqual(dbgClassic.layers.map(l => l.id), ["base"]);
 
   rig.dispose();

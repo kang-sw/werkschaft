@@ -142,8 +142,8 @@ bytes stay untouched, so supported rewrites keep it.
 
 ### Runtime Playback, Isolation & Live Refresh
 
-- Runtime resolution uses the requested beat or gesture. A matching v2 entry takes precedence over the legacy entry. Legacy resolution checks sentinel overrides, actions, and binary animations. For each sentinel, selection follows pack `clips_v2.sentinels` → pack legacy v1/VRMA sentinel entry → `std:motion/<key>` → procedural motion. Every bundled sentinel default is an overlay: a pack pose/gesture VRMA animation keeps priority over it. An explicit pack sentinel entry wins. Missing, failed, or cold clip playback uses the procedural base. Laptop swap and additive breathing, sway, gaze, blink, FX and breakout layers remain procedural. Procedural arm/hand writes yield only on bones owned by the active sample; a clip prop opcode owns its prop transform until release.
-- Looping sentinel clips (such as an `idle` override) animate on the existing VRM stage tick without calling `markVrmActivity`, preserving idle power cadence. One-shot overrides `knock_startle`, `wakeup_jolt`, `phone_putdown`, `annoyed_tap`, and `phone_facedown_merong` propagate clip `duration_s` to the beat timer. The dizzy recovery remains 0.75 seconds split 0.48/0.52 into shake and recovery. Loop defaults are true for `idle`, `laptop_work`, `phone_typing`, `sleepy`, `reaction`, `dizzy`, and `phone_browse`; the other sentinels are one-shots. Studio seeds every override from its matching `std:motion/<key>`.
+- Runtime resolution uses the requested beat or gesture. A matching v2 entry takes precedence over the legacy entry. Legacy resolution checks sentinel overrides, actions, and binary animations. For each sentinel, selection follows pack `clips_v2.sentinels` → pack legacy v1/VRMA sentinel entry → `std:motion/<key>` → procedural motion. Every bundled sentinel default is an overlay: a pack pose/gesture VRMA animation keeps priority over it. An explicit pack sentinel entry wins. Missing, failed, or cold clip playback uses the procedural base. Laptop swap and additive breathing, sway, gaze, eye (blink and saccade, gated by the resolved reflex), FX and breakout layers remain procedural. Procedural arm/hand writes yield only on bones owned by the active sample; a clip prop opcode owns its prop transform until release.
+- Looping sentinel clips (such as an `idle` override) animate on the existing VRM stage tick without calling `markVrmActivity`, preserving idle power cadence. Loop defaults are true for `idle`, `laptop_work`, `phone_typing`, `sleepy`, `reaction`, `dizzy`, and `phone_browse`; the other sentinels are one-shots. Studio seeds every override from its matching `std:motion/<key>`.
 - The Studio uses a separate esbuild runtime bundle (`/s/companion-rig-studio-<hash>.mjs`, ≤ 360 KiB gz) so the main dashboard VRM bundle (`companion-vrm-runtime.mjs`) stays byte-identical and free of `OrbitControls`/`TransformControls`. Shared dashboard playback modules (`dashboard-companion-vrm-ik.js` + `dashboard-companion-vrm-clip.js`) stay within 24 KiB unminified.
 - After saving, importing, or deleting a clip in `/companion/studio`, the Studio posts `{ type: "companion-packs-changed", pack, rev }` on `BroadcastChannel("ws-companion-packs")`; open dashboards refresh their pack snapshot in place with no page reload.
 
@@ -165,7 +165,7 @@ Legacy 2D companion packs (`ws-companion/v1`) and the built-in 2D `default` pack
 | `animations` | Optional map (≤ 16 entries) from animation ID to plain `.vrma` filename (GLB v2 with `VRMC_vrm_animation`, ≤ 4 MiB). |
 | `stateMachine` | Optional plain `.js` filename in the pack directory (canonically `state-machine.js`; ≤ 64 KiB, UTF-8, no NUL). When omitted or empty on a `ws-companion-vrm/v1` pack, the pack inherits the embedded default script (`state_machine_source: "inherited"`); `studio.materialize` with `state_machine: true` copies it to `state-machine.js` and adds `"stateMachine": "state-machine.js"` for local editing. The daemon only checks those limits and never executes it; the script runs only in the dashboard's browser Worker sandbox. A missing or invalid file is a non-fatal diagnostic: the last-good script stays served. Local forks author it through the Studio simulator or `PUT /api/companion/packs/{id}/state-machine`, which also adds `"props": []` when absent so an older binary treats the pack as authored and never replaces it. |
 | `stickers` | Optional map (≤ 32 entries) from sticker ID (`^[a-z][a-z0-9_]{0,31}$`) to `{ "file", "size_m"?, "pivot"?, "layer"? }`: a top-level `.png`/`.webp` (≤ 2 MiB, ≤ 1024 px), `size_m` `0.01..0.5` (default `0.08`), `pivot` `[u, v]` (default `[0.5, 0.5]`), `layer` `scene` (default) or `overlay`. Bad entries drop with a pack diagnostic; files join pack assets; Studio writes and export preserve the member and files. See [clip marks, spawns and stickers](companion-spawn-stickers.md). |
-| `notifications` | Optional `{ "auto_cues"?: boolean }`. `auto_cues: false` skips the four built-in notification cues (default on); a non-boolean value is ignored with a diagnostic. |
+| `notifications` | Optional `{ "auto_cues"?: boolean }`. `auto_cues: false` gates the pack-emitted notification cues through `ctx.notifications.autoCues` (default on; the host runs no cue pass under `update`); a non-boolean value is ignored with a diagnostic. |
 
 
 
@@ -295,39 +295,85 @@ and existing packs continue loading.
 ## Declarative conductor and shared layered mixer
 
 A pack may export update(dtMs, events, ctx) instead of legacy onEvent/tick.
-The host prefers update when both exist. Keep the legacy exports to support
-older hosts: update-only scripts fall back to built-ins on older binaries
-(T1 display degradation), while legacy scripts and existing clips keep their
-behavior (T0). The browser sandbox still exposes metadata only.
+The host prefers update when both exist. The live host runs only update: a
+legacy-only script renders through the default conductor below (T1 display
+change). Keep the legacy exports to support older hosts: update-only scripts
+fall back to built-ins on older binaries (T1 display degradation). Existing
+clips keep their behavior (T0). The browser sandbox still exposes metadata
+only.
 
 At 20 Hz the host batches up to 32 events and accepts a replacement MixerState:
-{ base?, overlays?, gaze?, expression?, spawns?, nextTickMs? }. A null or
-undefined return holds the previous state without a Worker result reply;
-liveness replies occur at 1 Hz. Hidden/collapsed stages pause updates and one
-wake update carries elapsed dtMs and pending events. nextTickMs slows the tick
-to 50..1000ms; an event brings it forward to the next 50ms boundary.
-{ fallback:true } restores built-ins until the next desired state.
+{ base?, overlays?, gaze?, expression?, spawns?, breakout?, reflex?,
+nextTickMs? }. A null or undefined return holds the previous state without a
+Worker result reply; liveness replies occur at 1 Hz. Hidden/collapsed stages
+pause updates and one wake update carries elapsed dtMs and pending events.
+nextTickMs slows the tick to 50..1000ms; an event brings it forward to the next
+50ms boundary. { fallback:true } restores built-ins until the next desired
+state; built-ins means the default conductor below.
+
+breakout is { mode: bleed|roam|docked, target?, reason?, durationMs?, seq }
+(durationMs clamps to 250..10000). It dedupes by seq like spawns and fires once
+per new seq; docked aborts an active breakout. The host keeps its viewport
+guards: the companion and rail visible, the document visible, and no modal dim.
+A seq a guard blocks is consumed, not replayed. The rail-alert desk lock keys
+off target "rail-alert". Only a directed beat with a resolvable clip may carry
+a breakout; it enters the same actuator, and a clip-less directed beat's
+breakout is ignored under update. An older host warns and drops the field, so
+the pack gets no lean (T1 display degradation).
+
+reflex is { blink?, saccade?: auto|on|off }; omitted means auto. Per reflex and
+frame, a clip's on/off wins over MixerState, auto or no cue defers to
+MixerState.reflex, and the default is on. The clip value comes from the mixer's
+resolved reflex across the base and every overlay, additive overlays included.
+off stops the blink pulse or freezes micro-saccades; gaze targets still apply,
+and the expression's own lid weight stays part of the face. Older hosts drop
+the field with a warning (T0).
+
+The face under update is the resolvable directed beat's expression, then
+MixerState.expression, then idle. The host picks no face from posture; a
+clip-less directed beat's expression is ignored.
+
+The default conductor is the embedded default pack's update script, served by
+`GET /api/companion/default-pack/state-machine`. It runs for a legacy
+onEvent/tick pack, a declared `stateMachine` that is missing or never loaded,
+a script load or fetch failure, and the built-in engine preference. If the
+default conductor itself fails to load or requests fallback, the static
+sentinel selection shows with no behavior and no cues, reported once. When a
+running pack requests { fallback:true }, a lazily created second sandbox runs
+the default conductor on the same event stream and drives the rig while the
+pack keeps receiving events; the pack's next non-fallback state disposes it.
+At most one exists, and a pack switch or stop disposes it. Every authority
+switch resets the spawns and breakout seq dedupe, so a returning pack with
+lower seq values is not suppressed.
 
 A script owns the `base` when `update` is active, `MixerState.base` is not
 omitted (`base !== undefined`, including `base: null`), and no directed beat
-with a resolvable clip is playing. While a script owns the `base`:
+with a resolvable clip is playing. The host runs no co-lead choreography for
+any pack: there are no activity weights, phone modes or browse, idle roam,
+merong, knock recoil, session-switch dizzy, phone-arm IK, ghost-palm sync, or
+avatar keyboard reach, and no host 45 s doze timer or passive doze beat. What
+remains:
 
-- Host co-lead choreography is suppressed: activity-driven weights, snapshot/browse/gesture
-  phone modes, idle roam, ghost-phone sync (which forces weight 0 so the phone
-  returns to desk rest), and every breakout (knock recoil, merong lean, the
-  `bleed` lean on `ask.open` / `session.error`, and clip-less directed
-  breakouts; any running breakout eases out).
-- Pure procedural physical layers remain wired — desk keyboard reach, the
-  rail-alert desk lock (active only when the rail-alert bleed runs, such as when
-  `base` is omitted or a directed beat with a clip plays), and phone-arm IK
-  (wired with no production driver under a script base) — and knock feedback
-  (classification, FX ring, label, and `POST /api/companion/knock`) stays
-  active.
-- The host 45 s doze timer is off and the passive `doze` beat is never selected.
+- Props, the laptop accent and seed, and the pending laptop swap.
+- The rail-alert desk lock, active while a breakout targets "rail-alert".
+- Knock feedback: classification into `knock_startle`, `wakeup_jolt`, or
+  `annoyed_tap` (the third poke inside 4 s; `wakeup_jolt` when the current
+  MixerState declares the sleep face, `idle_doze`), the FX ring, the label, and
+  `POST /api/companion/knock`. The script receives the classified kind as the
+  `ui:pointer` payload field `knock: { kind, count }` (older hosts omit it).
+- The 45 s `ui:idle` cadence.
 
-Omitting `base` restores full host co-lead choreography, breakouts, the 45 s
-doze timer, and the passive `doze` beat. Omitting `expression` continues to
-inherit non-doze posture expressions (such as `focused` or `cry`).
+Omitting `base` selects the static `idle` sentinel (the sentinel selection
+above, down to procedural neutral targets) with no co-lead weights; overlays
+and spawns still apply. base:null leaves procedural neutral targets.
+
+The dynamic viewport scissor and the roam/bleed breakout renderer remain the
+host actuator foundation. MixerState.breakout and the directed beats of
+resolvable clips drive it, and it is available to every pack.
+
+Frame-rate tiers: breakout (60 fps) over active (30 fps: a playing one-shot
+clip, a laptop swap, the knock FX, or speech) over idle (6 fps once 5 s pass
+without activity).
 
 createLayeredClipMixer is shared by the live VRM and Studio simulator. A base
 and four ordered overlays retain each clip's mask and blend mode. Identity is
@@ -338,22 +384,30 @@ base layer switches to an uncached clip, the mixer keeps the current base active
 until the new clip resolves, then crossfades. A layer may select a named section
 (its first mark through the next mark or clip end) or a numeric
 startSec/endSec range. loop:true wraps within that range; speed:0 freezes.
-Omitted base delegates to passive selection, while base:null leaves procedural
-neutral targets. Only directed Puppeteer beats carrying a resolvable clip
-replace the script's base (and yield script base ownership while playing);
+Omitted base delegates to the static sentinel selection, while base:null leaves
+procedural neutral targets. Only directed Puppeteer beats carrying a resolvable
+clip replace the script's base (and yield script base ownership while playing);
 directed beats without a resolvable clip keep the script's base and overlays
-active while contributing their expression, gaze, quip, and fx. VRMA remains
+active while contributing their gaze, quip, and fx. VRMA remains
 exclusive and freezes desired layer clocks until it ends. spawns dedupe by
 (id,seq) and render through the host spawn renderer
 ([contract](companion-spawn-stickers.md)).
 
 Live metadata includes alerts, messenger state, route/focus/visibility, input,
 scenery, lifecycle, Brain state and session switches. New event kinds reach
-update scripts only. Every playing layer queues clip:mark {clip,mark,timeSec};
-scrub stays silent, with four marks per frame and sixteen per second maximum.
-Legacy `onEvent` scripts also get one `clip:mark` call per forwarded mark; the
-built-in engine ignores it. Scripts answer with the declarative `spawn` intent
-field or `MixerState.spawns[]`, and the host renders host-resolved stickers
+update scripts only. `mail:received` (empty payload, one per lead mail.recv)
+arrives next to `messenger:unread`, which keeps the companion Brain messenger
+count. ctx.notifications is { autoCues, disabled }: autoCues is false when the
+manifest sets `notifications.auto_cues: false`, and disabled lists the
+notification cue IDs whose scenario is `disabled: true`. The host runs no cue
+pass under update; the script owns its cues
+([cues](companion-spawn-stickers.md)). Every playing layer queues
+clip:mark {clip,mark,timeSec}; scrub stays silent, with four marks per frame
+and sixteen per second maximum.
+In the Studio simulator, legacy `onEvent` scripts also get one `clip:mark`
+call per forwarded mark; the built-in engine ignores it. Scripts answer with
+the declarative `spawn` intent field or `MixerState.spawns[]`, and the host
+renders host-resolved stickers
 and comic-bubble presets (details, caps, anchors, `pop()`, and the Studio
 `clip_mark` preview: [clip marks, spawns and stickers](companion-spawn-stickers.md)).
 On session:switch the visible laptop stays unchanged while

@@ -47,7 +47,7 @@ func (s *browserLockService) RemoteFence(_ context.Context, _, _, _ string) erro
 	return s.fenceErr
 }
 
-func (s *browserLockService) CancelLock(domain string) error {
+func (s *browserLockService) CancelQueuedLock(domain string) error {
 	s.mu.Lock()
 	s.canceled = append(s.canceled, domain)
 	s.mu.Unlock()
@@ -202,6 +202,10 @@ func TestLocksTimelineBrowser(t *testing.T) {
 			svc.mu.Lock()
 			svc.fenceErr = nil
 			svc.mu.Unlock()
+		case "remote-dequeue":
+			// Remote cancellation is observed after the remote operator acts;
+			// the dashboard cannot safely stop an SSH controller from a snapshot.
+			p.Untrack(q1)
 		case "calls":
 		default:
 			t.Errorf("unknown step %q", name)

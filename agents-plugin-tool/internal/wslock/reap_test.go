@@ -3,11 +3,13 @@ package wslock
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type reapDomain struct {
@@ -114,4 +116,66 @@ func TestReapIfDeadLoadsRealUnseenPeer(t *testing.T) {
 	if err = lease.Release(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestReapIfDeadDiscardsMissingPeerHandle(t *testing.T) {
+	for _, state := range []Liveness{Dead, Alive, Unknown} {
+		t.Run(fmt.Sprintf("cached-missing-%v", state), func(t *testing.T) {
+			l := testLock(t, t.TempDir(), Options{})
+			d := &closeTrackDomain{reapDomain: &reapDomain{fakeDomain: newFake(l), state: state}}
+			id := d.identity.Domain
+			l.peers[id] = &peer{identity: d.identity, domain: d}
+
+			reaped, err := l.ReapIfDead(testContext(t), id)
+			if reaped || err != nil {
+				t.Fatalf("reaped=%v err=%v", reaped, err)
+			}
+			if d.fences != 0 || d.closes != 1 || len(l.peers) != 0 {
+				t.Fatalf("expected discarded peer without fencing: fences=%d closes=%d peers=%d", d.fences, d.closes, len(l.peers))
+			}
+		})
+	}
+
+	t.Run("normal-release-missing", func(t *testing.T) {
+		s := startSupervisor(t)
+		holder := testLock(t, t.TempDir(), Options{})
+		ctx := testContext(t)
+		lease, err := holder.Acquire(ctx, s.domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observer := testLock(t, holder.dir, Options{})
+		snap, err := observer.Snapshot(ctx)
+		if err != nil || len(snap.Attempts) != 1 {
+			t.Fatalf("snapshot=%+v err=%v", snap, err)
+		}
+		id := s.domain.Identity().Domain
+		observer.peersMu.Lock()
+		if len(observer.peers) != 1 || observer.peers[id] == nil {
+			observer.peersMu.Unlock()
+			t.Fatalf("expected cached peer for %s", id)
+		}
+		observer.peersMu.Unlock()
+
+		s.send(t, "EXIT")
+		_ = s.cmd.Wait()
+		wstestutil.Wait(t, "supervisor domain empty", func() (bool, string) {
+			empty, err := s.domain.Empty()
+			return err == nil && empty, fmt.Sprintf("empty=%v err=%v", empty, err)
+		})
+		if err := lease.Release(); err != nil {
+			t.Fatal(err)
+		}
+
+		reaped, err := observer.ReapIfDead(ctx, id)
+		if reaped || err != nil {
+			t.Fatalf("reaped=%v err=%v", reaped, err)
+		}
+		observer.peersMu.Lock()
+		remaining := len(observer.peers)
+		observer.peersMu.Unlock()
+		if remaining != 0 {
+			t.Fatalf("expected missing peer discarded by ReapIfDead, got %d", remaining)
+		}
+	})
 }

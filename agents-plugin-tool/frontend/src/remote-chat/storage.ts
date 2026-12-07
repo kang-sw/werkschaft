@@ -2,8 +2,13 @@ import type { ForwardDelivery } from "./forwarding.ts";
 import type { HostColors } from "./host-colors.ts";
 import { validHostColor } from "./host-colors.ts";
 import type {
-  ChatMessage, ContactSession, ConversationRecord, HostRecord, TransferApprovalRecord, VapidKeyRecord, ZeroSecretBackupV1,
+  ChatMessage, ContactSession, ConversationRecord, DevicePushPrefs, HostRecord, PendingRoomSync, TransferApprovalRecord, VapidKeyRecord, ZeroSecretBackupV1,
 } from "./types.ts";
+
+function normalizePushPrefs(prefs?: DevicePushPrefs): DevicePushPrefs {
+  const mode = prefs?.preview_mode;
+  return { preview_mode: mode === "sender_only" || mode === "generic" ? mode : "full" };
+}
 
 export interface EventPatch {
   append_reply?: boolean;
@@ -15,20 +20,43 @@ export interface EventPatch {
   completed_forward_ids?: string[];
 }
 
+function manifestNewer(a: { manifest_rev?: number; updated_by_device?: string }, b: { manifest_rev?: number; updated_by_device?: string }): boolean {
+  const revA = a.manifest_rev ?? 0, revB = b.manifest_rev ?? 0;
+  return revA > revB || (revA === revB && (a.updated_by_device ?? "") > (b.updated_by_device ?? ""));
+}
+
+function retainPendingRoomSync(pending: PendingRoomSync[] | undefined, incoming: ConversationRecord): PendingRoomSync[] | undefined {
+  if (!pending?.length) return undefined;
+  const kept = pending.filter(entry => {
+    const manifest = entry.envelope.manifest;
+    return !manifest || manifestNewer(manifest, incoming);
+  });
+  return kept.length ? kept : undefined;
+}
+
 // Reply ingestion merges only its new source ID into the transaction's current
 // room. Cached tab snapshots cannot restore consumed IDs or reset HOP/modes.
 function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): ConversationRecord | undefined {
   if (patch.room_manifest && current?.manifest_rev && patch.conversation) {
-    const next = patch.conversation;
-    if ((next.manifest_rev ?? 0) < current.manifest_rev || (next.manifest_rev === current.manifest_rev
-      && (next.updated_by_device ?? "") <= (current.updated_by_device ?? ""))) return current;
+    if (!manifestNewer(patch.conversation, current)) return current;
   }
   if (patch.room_manifest && current && patch.conversation) {
     const next = patch.conversation;
-    return { ...current, conv_kind: next.conv_kind, room_title: next.room_title, members: next.members,
+    const pending = retainPendingRoomSync(current.pending_room_sync, next);
+    const merged: ConversationRecord = { ...current, conv_kind: next.conv_kind, room_title: next.room_title, members: next.members,
       fanout_mode: next.fanout_mode, manifest_rev: next.manifest_rev, updated_by_device: next.updated_by_device,
       hop_unlimited: next.hop_unlimited, hop_budget: next.hop_budget, forwarding_stopped: next.forwarding_stopped,
-      hop_paused: false, pending_flush_event_ids: [], forward_pending_event_ids: [], updated_at: next.updated_at };
+      hop_paused: next.fanout_mode === "daemon" && !next.hop_unlimited && !(current.forwarding_stopped && !next.forwarding_stopped) ? current.hop_paused : false,
+      pending_flush_event_ids: [], forward_pending_event_ids: [], updated_at: next.updated_at };
+    if (next.fanout_mode === "daemon") {
+      const account = next.daemon_account_id ?? current.daemon_account_id;
+      if (account) merged.daemon_account_id = account; else delete merged.daemon_account_id;
+    } else {
+      delete merged.daemon_account_id;
+      delete merged.daemon_hop_event_ts;
+    }
+    if (pending) merged.pending_room_sync = pending; else delete merged.pending_room_sync;
+    return merged;
   }
   if ((!patch.append_reply && !patch.reset_hops) || !current || !patch.message) return patch.conversation;
   const room = structuredClone(current);
@@ -36,12 +64,25 @@ function replyRoom(current: ConversationRecord | undefined, patch: EventPatch): 
     const field = patch.message.fromFlush ? "pending_flush_event_ids" : "forward_pending_event_ids";
     room[field] = [...new Set([...(room[field] ?? []), patch.message.event_id])];
   }
+  if (patch.append_reply && patch.message.display_only && room.fanout_mode === "daemon") {
+    const eventTime = Date.parse(patch.message.ts);
+    const lastTime = room.daemon_hop_event_ts ? Date.parse(room.daemon_hop_event_ts) : NaN;
+    if (!Number.isFinite(lastTime) || !Number.isFinite(eventTime) || eventTime >= lastTime) {
+      room.daemon_hop_event_ts = patch.message.ts;
+      if (patch.message.forwarding_stopped && patch.message.stop_reason === "hop_limit") room.hop_paused = true;
+      else if (patch.message.role === "human" || !patch.message.forwarding_stopped) room.hop_paused = false;
+    }
+  }
   if (patch.reset_hops) {
     room.hop_count = 0;
     room.hop_paused = false;
     if (room.fanout_mode !== "daemon") room.hop_budget = patch.conversation?.hop_budget ?? room.hop_budget;
   }
-  room.updated_at = patch.conversation?.updated_at ?? room.updated_at;
+  const nextTs = patch.conversation?.updated_at;
+  if (nextTs) {
+    const nextTime = Date.parse(nextTs), curTime = Date.parse(room.updated_at);
+    if (!Number.isFinite(curTime) || !Number.isFinite(nextTime) || nextTime >= curTime) room.updated_at = nextTs;
+  }
   return room;
 }
 
@@ -58,6 +99,8 @@ export interface RemoteChatStore {
   listForwardDeliveries(): Promise<ForwardDelivery[]>;
   putForwardDelivery(delivery: ForwardDelivery): Promise<void>;
   deleteForwardDelivery(id: string): Promise<void>;
+  getPushPrefs(): Promise<DevicePushPrefs>;
+  putPushPrefs(prefs: DevicePushPrefs): Promise<void>;
   getHostColors(): Promise<HostColors>;
   putHostColors(colors: HostColors): Promise<void>;
   listHosts(): Promise<HostRecord[]>;
@@ -117,6 +160,9 @@ export class MemoryStore implements RemoteChatStore {
   async listForwardDeliveries(): Promise<ForwardDelivery[]> { return structuredClone([...this.deliveries.values()]); }
   async putForwardDelivery(delivery: ForwardDelivery): Promise<void> { this.deliveries.set(delivery.id, structuredClone(delivery)); }
   async deleteForwardDelivery(id: string): Promise<void> { this.deliveries.delete(id); }
+  private pushPrefs: DevicePushPrefs = { preview_mode: "full" };
+  async getPushPrefs(): Promise<DevicePushPrefs> { return normalizePushPrefs(this.pushPrefs); }
+  async putPushPrefs(prefs: DevicePushPrefs): Promise<void> { this.pushPrefs = normalizePushPrefs(prefs); }
   private colors: HostColors = {};
   async getHostColors(): Promise<HostColors> { return structuredClone(this.colors); }
   async putHostColors(colors: HostColors): Promise<void> { this.colors = structuredClone(colors); }
@@ -284,6 +330,13 @@ export class IndexedDBStore implements RemoteChatStore {
   deleteTransferApproval(id: string): Promise<void> { return this.write("vapid", s => { s.delete(id); }); }
   // Keep schema v1: older clients only access the "device" key in this id-keyed
   // auxiliary store and preserve all other rows when updating their VAPID key.
+  async getPushPrefs(): Promise<DevicePushPrefs> {
+    const row = await this.read<DevicePushPrefs | undefined>("vapid", s => s.get("prefs:push"));
+    return normalizePushPrefs(row);
+  }
+  putPushPrefs(prefs: DevicePushPrefs): Promise<void> {
+    return this.write("vapid", s => { s.put({ id: "prefs:push", ...normalizePushPrefs(prefs) }); });
+  }
   async getHostColors(): Promise<HostColors> {
     const row = await this.read<{ id: string; colors: HostColors } | undefined>("vapid", s => s.get("prefs:host-colors"));
     return row?.colors ?? {};
@@ -359,11 +412,13 @@ export async function exportZeroSecretBackup(store: RemoteChatStore, now = new D
       ...(c.background_task_count === undefined ? {} : { background_task_count: c.background_task_count }),
     })),
     conversations: conversations.map((c) => ({
+      ...(c.push_muted === undefined ? {} : { push_muted: c.push_muted }),
       conv_id: c.conv_id, conv_kind: c.conv_kind, room_title: c.room_title,
       members: c.members.map((m) => ({ host_id: m.host_id, session_reply_id: m.session_reply_id, muted: m.muted, ...(m.label === undefined ? {} : { label: m.label }) })),
       ...(c.fanout_mode === undefined ? {} : { fanout_mode: c.fanout_mode }),
       ...(c.manifest_rev === undefined ? {} : { manifest_rev: c.manifest_rev }),
       ...(c.updated_by_device === undefined ? {} : { updated_by_device: c.updated_by_device }),
+      ...(c.daemon_account_id === undefined ? {} : { daemon_account_id: c.daemon_account_id }),
       ...(c.auto_flush_preference === undefined ? {} : { auto_flush_preference: c.auto_flush_preference }),
       ...(c.hop_unlimited === undefined ? {} : { hop_unlimited: c.hop_unlimited }),
       ...(c.forwarding_stopped === undefined ? {} : { forwarding_stopped: c.forwarding_stopped }),

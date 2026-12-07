@@ -12,6 +12,8 @@ import (
 
 type RoomOwnerSlot struct{ DeviceID, SlotID string }
 type roomSlotSnapshot struct {
+	binding     meshBinding
+	devices     map[string]string
 	account     map[string]bool
 	owners      []RoomOwnerSlot
 	attachments []RoomOwnerSlot
@@ -20,8 +22,9 @@ type bridgeRoomCapabilities struct {
 	slots atomic.Pointer[roomSlotSnapshot]
 	// certified is protected by BridgeStore.mu; advertised belongs to the
 	// bridge actor. Message authorship and Store callbacks read only slots.
-	certified  map[string][]byte
-	advertised bool
+	certifiedBinding meshBinding
+	certified        map[string][]byte
+	advertised       bool
 }
 
 func (b *Bridge) initRoomCapabilities() {
@@ -36,8 +39,9 @@ func (b *Bridge) initRoomCapabilities() {
 // roomRosterChanged receives the account manager's already verified roster.
 // Never evaluate signatures in admission, Store callbacks, or periodic reads.
 func (b *Bridge) roomRosterChanged(r *account.Roster, member bool) {
+	binding := b.opts.Store.meshBinding()
 	certified := map[string][]byte{}
-	if member && r != nil {
+	if member && r != nil && r.AccountID() == binding.AccountID {
 		for _, sub := range r.Subjects() {
 			if sub.Kind != "device" || !sub.Active || sub.Revoked {
 				continue
@@ -55,6 +59,10 @@ func (b *Bridge) roomRosterChanged(r *account.Roster, member bool) {
 	}
 	s := b.opts.Store
 	s.mu.Lock()
+	b.room.certifiedBinding = binding
+	if s.account.State != "member" || r == nil || r.AccountID() != s.account.AccountID || r.Head() != s.account.Head {
+		certified = map[string][]byte{}
+	}
 	b.room.certified = certified
 	b.publishOwnerSlotsLocked()
 	s.mu.Unlock()
@@ -63,14 +71,16 @@ func (b *Bridge) roomRosterChanged(r *account.Roster, member bool) {
 // Called under BridgeStore.mu after committed device/capability mutations.
 func (b *Bridge) publishOwnerSlotsLocked() {
 	s := b.opts.Store
-	v := &roomSlotSnapshot{account: map[string]bool{}, owners: []RoomOwnerSlot{}}
+	v := &roomSlotSnapshot{binding: s.mesh.binding, account: map[string]bool{}, devices: map[string]string{}, owners: []RoomOwnerSlot{}}
 	for _, d := range s.devices {
 		key, ok := b.room.certified[d.SlotID]
+		ok = ok && b.room.certifiedBinding == s.mesh.binding
 		if !ok || d.SlotID == LocalDrawerClientID || !bytes.Equal(key, d.PublicKey) {
 			continue
 		}
 		v.account[d.SlotID] = true
 		v.attachments = appendAttachmentOwner(v.attachments, d, s.deviceFeatures[d.SlotID])
+		v.devices[d.DeviceID] = d.SlotID
 		for _, f := range s.deviceFeatures[d.SlotID] {
 			if f == "room_sync" {
 				v.owners = append(v.owners, RoomOwnerSlot{d.DeviceID, d.SlotID})
@@ -85,10 +95,10 @@ func (b *Bridge) publishOwnerSlotsLocked() {
 
 func (b *Bridge) AccountOwnerSlot(slot string) bool {
 	v := b.room.slots.Load()
-	return v != nil && v.account[slot]
+	return v != nil && v.binding == b.opts.Store.meshBinding() && v.account[slot]
 }
 func (b *Bridge) RoomOwnerSlots() []RoomOwnerSlot {
-	if v := b.room.slots.Load(); v != nil {
+	if v := b.room.slots.Load(); v != nil && v.binding == b.opts.Store.meshBinding() {
 		return append([]RoomOwnerSlot{}, v.owners...)
 	}
 	return []RoomOwnerSlot{}
@@ -124,4 +134,13 @@ func (b *Bridge) publishRoomCapability() {
 	b.room.advertised = enabled
 	raw, _ := json.Marshal(RoomDirectoryDeltaEnvelope{DirectoryDeltaEnvelope{1, "directory_delta", []SessionDirectoryEntry{}, []string{}, stamp(b.opts.Now())}, &enabled})
 	b.sendOnline(raw)
+}
+
+// Certification and account binding are read from memory only.
+func (b *Bridge) roomOwnerDevice(deviceID string) string {
+	v := b.room.slots.Load()
+	if v != nil && v.binding == b.opts.Store.meshBinding() {
+		return v.devices[deviceID]
+	}
+	return ""
 }

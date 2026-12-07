@@ -109,7 +109,6 @@
       markLaptopBoundsDirty,
       resetVrmBounds,
       syncFxCanvasSize,
-      renderDizzyFxOverlay,
       updateCharacterBounds,
       syncCharBoundsAfterRender,
       updateLaptopBounds,
@@ -236,7 +235,7 @@
       if (renderMode === "roam") {
         const roots = [];
         if (S.vrm?.scene) roots.push(S.vrm.scene);
-        const props = S.coLead?.getPropObjects?.();
+        const props = S.props?.getPropObjects?.();
         if (Array.isArray(props)) for (const p of props) if (p && p.visible !== false) roots.push(p);
         const union = projectRootsToViewportRect(roots, bounds, S.camera, S.projMeshBox, S.projCornerVec, applyAsymmetricProjection, ROAM_AABB_PADDING);
         const fallback = {
@@ -478,8 +477,11 @@
     function applyBreakoutTransition(br) {
       applyBreakoutWorldOffset(br.worldOffset);
       if (br.manualOverride) return;
-      if (br.mode === "bleed" && br.pad) bleedPadding = { ...br.pad };
-      else if (br.mode === "docked") bleedPadding = { ...DEFAULT_BLEED_PADDING };
+      const pad = br.mode === "bleed" && br.pad ? br.pad : br.mode === "docked" ? DEFAULT_BLEED_PADDING : null;
+      if (pad) {
+        bleedPadding.top = pad.top; bleedPadding.right = pad.right;
+        bleedPadding.bottom = pad.bottom; bleedPadding.left = pad.left;
+      }
       if (br.mode !== renderMode) {
         renderMode = br.mode;
         syncSlotStyleVars();
@@ -621,9 +623,9 @@
         if (S.vrm && Math.abs(nextAspect - prevAspect) > 0.01) {
           if (resizing()) framingPending = true;
           else S.avatar.autoFrameBust(S.vrm);
-        } else if (S.vrm && S.coLead) {
+        } else if (S.vrm && S.props) {
           applyCanonicalSlotProjection();
-          S.coLead.layoutProp(S.avatar.getCameraFraming(), S.camera);
+          S.props.layoutProp(S.avatar.getCameraFraming(), S.camera);
         }
         invalidateBounds();
       }
@@ -633,6 +635,7 @@
     function setRenderMode(mode) {
       const next = mode === "bleed" || mode === "roam" ? mode : "docked";
       manualRenderMode = next;
+      S.breakout.setManualMode(next);
       if (renderMode === next) return renderMode;
       renderMode = next;
       syncSlotStyleVars();
@@ -640,7 +643,6 @@
       if (overlayMode && renderMode === "docked") {
         activeScissorRect = C.vrmOverlayMath.clampRectToChrome(anchorRect, readChromeBounds());
       }
-      S.coLead?.setBreakoutState?.(renderMode);
       invalidateBounds();
       return renderMode;
     }
@@ -707,7 +709,7 @@
       applyViewportResize();
       const nextAspect = width / Math.max(1, height);
       if (S.vrm && Math.abs(nextAspect - prevAspect) > 0.01) S.avatar.autoFrameBust(S.vrm);
-      else if (S.vrm && S.coLead) S.coLead.layoutProp(S.avatar.getCameraFraming(), S.camera);
+      else if (S.vrm && S.props) S.props.layoutProp(S.avatar.getCameraFraming(), S.camera);
       invalidateBounds();
     }
 
@@ -733,7 +735,6 @@
       resetOnRendererDispose,
       resetScissorState,
       initMountViewport,
-      renderDizzyFxOverlay,
       updateCharacterBounds,
       syncCharBoundsAfterRender,
       updateLaptopBounds,

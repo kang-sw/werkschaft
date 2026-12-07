@@ -34,7 +34,7 @@ func appendAttachmentOwner(slots []RoomOwnerSlot, d PairedDevice, features []str
 
 func (b *Bridge) AttachOwnerSlots() []RoomOwnerSlot {
 	slots := []RoomOwnerSlot{}
-	if v := b.room.slots.Load(); v != nil {
+	if v := b.room.slots.Load(); v != nil && v.binding == b.opts.Store.meshBinding() {
 		slots = append(slots, v.attachments...)
 	}
 	sort.Slice(slots, func(i, j int) bool { return slots[i].SlotID < slots[j].SlotID })

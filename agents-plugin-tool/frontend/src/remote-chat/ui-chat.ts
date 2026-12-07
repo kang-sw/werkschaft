@@ -6,6 +6,7 @@ import { createActivityBadges, sumActivityCounts } from "./ui-activity.ts";
 import type { AttachmentCards } from "./ui-attachments.ts";
 import type { ChatAttachmentHooks } from "./ui-attachments-mount.ts";
 import type { ActivityCounts } from "./ui-activity.ts";
+import { setConversationPushMuted } from "./push-prefs.ts";
 import { icon, iconButton } from "./ui-icons.ts";
 import { button, el, markdown, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { createRoomModeControl, isDaemonRoom, messageStatus } from "./ui-room-mode.ts";
@@ -98,18 +99,19 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
   const element = el(doc, "div", "rc-stack");
   const active = el(doc, "div", "rc-stack"); const archived = el(doc, "div", "rc-stack");
   const label = el(doc, "div", "rc-section-label", t("종료됨 (읽기 전용)")); element.append(active, label, archived);
-  const views = new WeakMap<HTMLElement, { title: HTMLElement; context: HTMLElement; badge: HTMLElement; activity: (counts: ActivityCounts) => void; preview: HTMLElement; avatar: HTMLElement }>();
+  const views = new WeakMap<HTMLElement, { title: HTMLElement; context: HTMLElement; badge: HTMLElement; pushMuted: HTMLElement; activity: (counts: ActivityCounts) => void; preview: HTMLElement; avatar: HTMLElement }>();
   function create(room: ConversationView) {
     const row = button(doc, "", () => select(room.conv_id), "rc-conv-item");
     const top = el(doc, "span", "rc-conv-top"); const title = el(doc, "span", "rc-conv-name");
     const activity = createActivityBadges(doc, t, true); const badge = el(doc, "span", "rc-badge");
     const context = el(doc, "span", "rc-conv-context"); const preview = el(doc, "span", "rc-conv-preview");
-    top.append(title, activity.element, badge); const body = el(doc, "span", "rc-conv-body");
+    const pushMuted = el(doc, "span", "rc-conv-muted"); pushMuted.setAttribute("role", "img"); pushMuted.hidden = true; pushMuted.append(icon(doc, "bellOff"));
+    top.append(title, pushMuted, activity.element, badge); const body = el(doc, "span", "rc-conv-body");
     body.append(top, context, preview);
     if (railDragDrop) body.append(el(doc, "span", "rc-conv-drop-cue", t("이 채팅방에 추가")));
     const avatar = el(doc, "span", "rc-avatar", room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, broker.listContacts(), t).slice(0, 1));
     row.append(avatar, body);
-    views.set(row, { title, context, badge, activity: activity.update, preview, avatar }); return row;
+    views.set(row, { title, context, badge, pushMuted, activity: activity.update, preview, avatar }); return row;
   }
   return { element, update(rooms: ConversationView[], selected: string | undefined, data: ChatData, previews: Map<string, string>) {
     const items = rooms.map((room) => ({ room, colors: data.colors, selected: selected === room.conv_id, unread: broker.getUnreadCount(room.conv_id),
@@ -125,6 +127,7 @@ export function createConversationList(doc: Document, broker: RemoteChatBroker, 
       applyHostColor(v.avatar, hostId, data.colors); applyHostColor(v.badge, hostId, data.colors);
       setText(v.title, item.title); setText(v.context, item.context); setText(v.preview, item.preview);
       v.activity(item.activity);
+      v.pushMuted.hidden = !item.room.push_muted; v.pushMuted.title = t("알림이 음소거됨"); v.pushMuted.setAttribute("aria-label", v.pushMuted.title);
       setText(v.badge, [item.count, item.unread ? String(item.unread) : "", item.room.muted ? t("음소거") : ""].filter(Boolean).join(" · "));
       v.badge.hidden = !v.badge.textContent;
       row.setAttribute("aria-current", String(item.selected)); row.classList?.toggle("rc-stopped", item.room.read_only);
@@ -157,6 +160,9 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const pills = el(doc, "div", "rc-member-bar");
   let current: ConversationView | undefined;
   const mute = iconButton(doc, "bell", t("음소거"), () => { if (current) actions.run(() => broker.setMuted(current!.conv_id, !current!.muted)); });
+  const pushMute = iconButton(doc, "bellOff", t("알림 음소거"), () => {
+    if (current) { const id = current.conv_id; const next = !current.push_muted; actions.run(() => setConversationPushMuted(broker, id, next)); }
+  });
   const auto = iconButton(doc, "hold", "Auto-Flush: OFF", () => { if (current) actions.run(() => broker.setAutoFlush(current!.conv_id, !current!.auto_flush)); });
   const add = iconButton(doc, "member", t("+ 멤버 추가"), () => { if (current) actions.add(current.conv_id); });
   const back = iconButton(doc, "back", t("← 목록"), actions.back, "rc-ibtn rc-mobile-back");
@@ -164,7 +170,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
   const headerRow = el(doc, "div", "rc-chat-hd-row");
   const avatar = el(doc, "span", "rc-avatar sm");
   const headerActivity = createActivityBadges(doc, t);
-  const headerActions = el(doc, "div", "rc-chat-hd-actions"); headerActions.append(reconnect, mute, auto, add);
+  const headerActions = el(doc, "div", "rc-chat-hd-actions"); headerActions.append(reconnect, mute, pushMute, auto, add);
   headerRow.append(back, avatar, titleBox, headerActivity.element, connection, headerActions, more);
   const forwarding = el(doc, "div", "rc-forward-controls");
   const unlimited = button(doc, t("무제한 HOP"), () => { if (current) actions.run(() => broker.setUnlimitedHops(current!.conv_id, !current!.hop_unlimited)); }, "rc-chip-btn");
@@ -263,6 +269,7 @@ export function createChat(doc: Document, broker: RemoteChatBroker, t: Translate
     applyHostColor(avatar, room.conv_kind === "dm" ? room.members[0]?.host_id : undefined, data.colors);
     setText(avatar, room.conv_kind === "group" ? String(room.members.length) : roomTitle(room, data.contacts, t).slice(0, 1));
     mute.title = t(room.muted ? "음소거 해제" : "음소거"); mute.setAttribute("aria-label", mute.title); mute.setAttribute("aria-pressed", String(room.muted));
+    pushMute.title = t(room.push_muted ? "알림 음소거 해제" : "알림 음소거"); pushMute.setAttribute("aria-label", pushMute.title); pushMute.setAttribute("aria-pressed", String(!!room.push_muted));
     roomMode.update(room, data.hosts);
     auto.hidden = room.conv_kind !== "group" || isDaemonRoom(room); auto.title = `Auto-Flush: ${room.auto_flush ? "ON" : "OFF"}`; auto.setAttribute("aria-label", auto.title); auto.setAttribute("aria-pressed", String(room.auto_flush));
     forwarding.hidden = room.conv_kind !== "group";

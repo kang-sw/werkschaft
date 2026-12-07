@@ -243,6 +243,21 @@
     bar.addEventListener("mouseleave", lkTipHide);
     bar.addEventListener("click", function () { lkSelect(it.attempt_id); });
   }
+  // --- lk view pure helpers
+  function lkIsTimeout(it) { return !!(it && it.outcome === "timeout"); }
+  function lkInspExit(it, t) {
+    var tr = t || lkT;
+    if (lkIsTimeout(it)) {
+      var tmoText = it.exit_code == null || it.exit_code === 124 ? tr("js.lk.exit124") : "exit " + it.exit_code + (it.signal ? " · " + it.signal : "");
+      return { text: tmoText, cls: "lk-exit-chip is-124" };
+    }
+    var code = it && it.exit_code != null ? it.exit_code : "-";
+    var text = "exit " + code + (it && it.signal ? " · " + it.signal : "");
+    var cls = it && it.exit_code === 0 ? "is-ok" : "is-fail";
+    return { text: text, cls: "lk-exit-chip " + cls };
+  }
+  // --- end lk view pure helpers
+
   function lkHistBar(tr, x, h, b) {
     var start = x.started_at || x.enqueued_at || x.finished_at, end = x.finished_at || start;
     if (!start || end <= b.viewStart || start >= b.trackEnd) return;
@@ -251,7 +266,7 @@
     bar.style.left = Math.min(96.5, Math.max(0, left)).toFixed(3) + "%";
     bar.style.width = Math.max(2, width).toFixed(3) + "%";
     bar.setAttribute("aria-label", h.name + " " + x.slot + " " + x.short_label + " " + lkStatusText("history", x));
-    if (x.outcome === "timeout" || x.exit_code === 124) bar.appendChild(lkEl("span", "lk-bar-124", "124"));
+    if (lkIsTimeout(x)) bar.appendChild(lkEl("span", "lk-bar-124", "124"));
     bar.appendChild(lkEl("span", "lk-bar-lbl", x.short_label));
     if (width >= 3.6) bar.appendChild(lkEl("span", "lk-bar-dur", lkDur(x.duration_ms)));
     lkBarEvents(bar, "history", x, h);
@@ -371,7 +386,7 @@
   function lkTipHide() { if (lk.E) lk.E.tip.hidden = true; }
 
   // The inspector: status, place, live session (running only), actions, the
-  // command, timing, lock_outcome/exit (124 is the timeout), and fetch state.
+  // command, timing, lock_outcome/exit (outcome === "timeout" is the timeout), and fetch state.
   function lkRenderInspector() {
     var E = lk.E;
     if (!E) return;
@@ -433,7 +448,8 @@
     } else {
       put(lkClock(it.started_at || it.finished_at, true) + " ~ " + lkClock(it.finished_at, true) + " (" + lkDur(it.duration_ms) + ")");
       put("lock_outcome " + it.outcome);
-      put(it.exit_code === 124 ? lkT("js.lk.exit124") : "exit " + (it.exit_code != null ? it.exit_code : "-") + (it.signal ? " · " + it.signal : ""), "lk-exit-chip " + lkExitCls(it.exit_code));
+      var exitChip = lkInspExit(it);
+      put(exitChip.text, exitChip.cls);
       if (it.timeout_sec) put("timeout_sec " + it.timeout_sec);
       if (it.reason) put(it.reason);
     }

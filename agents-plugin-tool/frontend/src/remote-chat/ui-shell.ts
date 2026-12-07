@@ -1,3 +1,4 @@
+import { dismissConversationNotifications } from "./notifications.ts";
 import { watchAccountDiscovery } from "./account-runtime.ts";
 import { RemoteRelayHostAdapter } from "./adapters.ts";
 import { createAccountApprover } from "./ui-account-approver.ts";
@@ -9,6 +10,7 @@ import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { icon, iconButton } from "./ui-icons.ts";
 import type { RemoteIcon } from "./ui-icons.ts";
 import { createModals } from "./ui-modals.ts";
+import { createPushPreviewSelector } from "./ui-push-preview.ts";
 import { createServe } from "./ui-serve.ts";
 import { injectRemoteChatStyles } from "./ui-styles.ts";
 import { formatRemoteError, translator } from "./ui-strings.ts";
@@ -56,9 +58,12 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
   const meshNotices = createMeshNotices({ doc, t });
   function report(cause: unknown) { if (!destroyed) { setText(noticeText, formatRemoteError(cause, t)); notice.hidden = false; } }
   function run(task: () => Promise<unknown>) { void task().catch(report); }
+  function activeConversation() {
+    return visible && !doc.hidden && selected && tab !== "serve" && (layout === "tablet" || shell.dataset.pane === "chat") ? selected : undefined;
+  }
   function syncActive() {
     root.dataset.motionPaused = String(!visible || doc.hidden);
-    broker.setActiveConversation(visible && !doc.hidden && selected && tab !== "serve" && (layout === "tablet" || shell.dataset.pane === "chat") ? selected : undefined);
+    broker.setActiveConversation(activeConversation());
   }
   function showList() { shell.dataset.pane = "list"; syncActive(); }
   function readHistory(): History | undefined {
@@ -203,6 +208,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     const push = button(doc, t("알림"), togglePush); push.disabled = !options.pushController || !!options.swRegistrationError;
     const utility = nav("알림", "bell", railBottom, togglePush); utility.disabled = push.disabled;
     pushControls.push(push, utility); pushCard.append(push, pushState, diagnostics);
+    pushCard.append(el(doc, "h4", "rc-settings-subheading", t("알림 미리보기")), createPushPreviewSelector(doc, broker, t, run).element);
     const permission = doc.defaultView?.Notification?.permission ?? t("사용할 수 없음");
     setText(diagnostics, "Service Worker: " + t(options.swRegistrationError ? "등록 실패" : options.pushController ? "준비됨" : "사용할 수 없음") + " · " + t("권한") + ": " + permission);
     if (options.swRegistrationError) {
@@ -382,9 +388,13 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     run(async () => { const room = await broker.handleRailDrop(payload, target.dataset.dropConv); select(room.conv_id); });
   }, { signal });
   doc.addEventListener("dragend", () => setRailDragState(null), { signal });
-  doc.addEventListener("visibilitychange", () => {
+  function resumeActive() {
     syncActive();
-  }, { signal });
+    const active = activeConversation();
+    if (active) void dismissConversationNotifications(active);
+  }
+  doc.addEventListener("visibilitychange", resumeActive, { signal });
+  doc.defaultView?.addEventListener("focus", resumeActive, { signal });
   const onResize = (event: MediaQueryListEvent) => applyLayout(event.matches ? "tablet" : "mobile");
   media?.addEventListener("change", onResize);
   applyLayout(layout);
@@ -395,6 +405,10 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
       visible = value; serve?.setVisible(visible && tab === "serve"); syncActive();
     },
     refreshServe: async () => { await serve?.refresh(); },
+    focusConversation(convId: string) {
+      if (!broker.listConversations().some(room => room.conv_id === convId)) return false;
+      select(convId); return true;
+    },
     focusLatestUnread() {
       const rooms = broker.listConversations(); const room = rooms.find((c) => broker.getUnreadCount(c.conv_id) > 0) ?? rooms[0];
       if (room) select(room.conv_id);

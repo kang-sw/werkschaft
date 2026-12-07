@@ -219,45 +219,6 @@ async function verifyInertia(page, list) {
   assert.equal(restored.kick, 0, 'restoring scroll does not perturb spring gravity');
   assert.equal(restored.fps, 6, 'restoring scroll does not wake the avatar');
 
-  await page.evaluate(() => {
-    WsCompanion.setCoLeadBeat('phone-browse');
-    stageProbe.readPhone = S => S.coLead.getPropAnchorWorld(null, 'smartphone', 'screen')?.y;
-    stageProbe.checkPulse = (S, vp, phoneY) => {
-      if (S.scrollBounceY <= 0.001 || stageProbe.heldPulse) return;
-      const cached = vp.getCharacterBounds();
-      if (!cached) return;
-      const hit = stageProbe.hitTest(cached.viewportX + cached.width / 2, cached.viewportY + 0.25);
-      const miss = stageProbe.hitTest(cached.viewportX + cached.width / 2, cached.viewportY - 0.25);
-      vp.invalidateBounds();
-      const fresh = vp.getCharacterBounds();
-      if (!fresh) return;
-      stageProbe.heldPulse = {
-        bounce: S.scrollBounceY,
-        phoneShift: stageProbe.readPhone(S) - phoneY,
-        cached,
-        fresh,
-        hit,
-        miss,
-        lookAuto: S.vrm.lookAt?.autoUpdate,
-      };
-    };
-  });
-  await page.waitForFunction(() => WsCompanion.debugStage()?.vrm?.coLead?.phonePose === 'held');
-  await move(-120);
-  await page.waitForFunction(() => stageProbe.rig()[1] > 0.001 && stageProbe.kick > 0.01);
-  const up = await readPulse();
-  assert.ok(up.bounce > 0 && up.bounce <= 0.012 && up.kick <= 0.234);
-  assert.deepEqual(up.authored, down.authored);
-  const held = await page.evaluate(() => stageProbe.heldPulse);
-  assert.ok(held && Math.abs(held.phoneShift - held.bounce) < 0.00001, JSON.stringify(held));
-  assert.deepEqual(held.cached, held.fresh, 'edge hit bounds reflect the bounced model immediately');
-  assert.deepEqual([held.hit, held.miss], ['character', 'messenger'], 'pointer routing follows the moved edge');
-  assert.equal(held.lookAuto, true, 'phone gaze leaves VRM LookAt enabled');
-  await page.evaluate(() => {
-    stageProbe.checkPulse = stageProbe.readPhone = null;
-    WsCompanion.setCoLeadBeat('auto');
-  });
-
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await settled();
   await page.evaluate(() => { stageProbe.kick = 0; });

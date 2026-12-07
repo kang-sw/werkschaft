@@ -95,26 +95,36 @@ Motion: elastic pop-in over 200 ms (scale `0 -> 1.16 -> 1.0`), a gentle upward
 float, and a smooth opacity fade across the TTL. Pops never move the body.
 Notification cues in Group 1 default to `0.75` scale, including their vertical
 float lift; Group 2 presets remain at `1`. An explicit `scale` on `pop()` wins.
+`MixerState.spawns` entries and `pop()` share one default scale, so a Group 1
+spawn without `scale` renders like a pop.
+The default pack's sleep emits a `zzz` spawn cadence (`id: "sleep_zzz"`,
+`ttlMs` 2,400, on entry and every 3,000 ms) and despawns it on waking.
 
 ## Notification cues
 
-`mail.send`, `mail.recv`, `subagent.spawn`, and `subagent.done` (and the
-matching 0-token SSE kinds) pop `mail_sent`, `mail_new`, `agent_spawn`, and
-`agent_done` at `laptop#top`, default TTL 1,200 ms, with no body, posture,
-expression, gaze, or beat change. The built-in scenarios `mail_send`,
-`mailbox_bonk`, `subagent_dispatch`, and `subagent_return` are body-less cue
-entries (a `pop` member). The cue pass runs on every arrival of those kinds
-before routing, on every script path (no script, legacy, or an active
-`update` script, whose `MixerState` stays untouched).
+The four Group 1 cues, `mail_new`, `mail_sent`, `agent_spawn`, and
+`agent_done`, are emitted by the default conductor as `MixerState.spawns`
+particles at `laptop#top` with `ttlMs` 1,200 and no body, posture, expression,
+gaze, or beat change: `mail_new` on `mail:received`, `mail_sent` on
+`mail:sent`, and `agent_spawn` / `agent_done` on a rise / fall of
+`runningSubagents` in `lead:tool_activity`. Pack scripts own their cues; the
+host runs no cue pass under `update`. The built-in scenarios `mail_send`,
+`mailbox_bonk`, `subagent_dispatch`, and `subagent_return` remain body-less cue
+entries (a `pop` member) that a directed command can name.
 
-- Pack opt-out: `notifications: { auto_cues: false }` skips the cue pass
-  (the pack can spawn its own icon). `auto_cues` is boolean, default `true`;
+- Opt-outs reach scripts through `ctx.notifications: { autoCues, disabled }`.
+  `notifications: { auto_cues: false }` in the manifest sets `autoCues` false
+  (a pack can spawn its own icon). `auto_cues` is boolean, default `true`;
   another type is ignored with a pack diagnostic. `scenarios.<id>.disabled: true`
-  disables one cue; a same-ID `stickers` entry restyles it.
+  adds that cue's preset ID to `disabled`. The default pack skips a cue when
+  `autoCues` is false or its ID is listed; a same-ID `stickers` entry restyles
+  it.
+- A mixer spawn despawns at its TTL or when the base layer changes; `pop()`
+  lives its full TTL.
 - A pack override of a cue scenario with body fields (`pose`, `gesture`,
-  `durationMs`, `steps`, `spawn`, and so on) keeps its body beat through the
-  normal arbitration and also pops through the cue pass. A cue-only directed
-  scenario pops and takes no directed slot.
+  `durationMs`, `steps`, `spawn`, and so on) plays its body beat when a
+  directed command names it. A cue-only directed scenario pops and takes no
+  directed slot.
 
 ## Manifest `stickers`
 
@@ -187,6 +197,8 @@ drafts, and fire the `clip:mark` payload above. Spawns and pops render in the
 Studio viewport through the same renderer. `laptop` pops land on the Studio
 laptop while it is shown and fall back to `head#top` while the prop selector
 hides it. The notification events `unread_mail`, `subagent_spawn`, and
-`subagent_return` run the cue pass (honoring `auto_cues: false`). `clip_mark`
+`subagent_return` pop their cue only for a non-update preview (the built-in
+engine or a legacy script, honoring `auto_cues: false`); an active `update`
+preview skips it. The simulated `ctx` carries `notifications`. `clip_mark`
 is also a valid `event` for `studio.tab.open` and `studio.sm.focus`. Playing a
 clip with marks spawns its scripted accents; scrubbing across a mark does not.

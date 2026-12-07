@@ -20,6 +20,9 @@ var (
 )
 
 func (s *Store) validatePeer(sessionReplyID, handle string) (PeerRecord, error) {
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return PeerRecord{}, err
+	}
 	p, ok := s.peers[handle]
 	if !ok {
 		if _, mesh := s.resolveMeshPeer(sessionReplyID, handle); mesh {
@@ -33,6 +36,9 @@ func (s *Store) validatePeer(sessionReplyID, handle string) (PeerRecord, error) 
 	if !ok || p.SessionReplyID != sessionReplyID || !p.RevokedAt.IsZero() ||
 		s.active[peerKey(p)] != handle || !bindingAllows(s.binding(sessionReplyID), p.TrustedLocal) {
 		return PeerRecord{}, refusal(PeerUnavailable, "remote peer is unknown, revoked, unbound or owned by another session")
+	}
+	if p.ClientID == RoomClientID && s.rooms.context.Binding != nil && !s.roomHandleAuthorized(p) {
+		return PeerRecord{}, refusal(PeerUnavailable, "daemon-driven room belongs to a previous account binding")
 	}
 	return p, nil
 }
@@ -254,7 +260,7 @@ func (s *Store) SendReply(sessionReplyID, handle, content string) error {
 func (s *Store) SystemNotice(sessionReplyID, handle, content string) error {
 	return s.send(sessionReplyID, handle, content, "system_notice")
 }
-func (s *Store) send(sessionReplyID, handle, content, kind string) (sendErr error) {
+func (s *Store) send(sessionReplyID, handle, content, kind string) error {
 	s.mu.Lock()
 	var trip *MeshTrip
 	var onTrip func(MeshTrip)
@@ -262,9 +268,7 @@ func (s *Store) send(sessionReplyID, handle, content, kind string) (sendErr erro
 	defer func() {
 		s.mu.Unlock()
 		if room {
-			if err := s.finishRoomSend(); sendErr == nil {
-				sendErr = err
-			}
+			s.finishRoomSend()
 		}
 		if trip != nil && onTrip != nil {
 			onTrip(*trip)
@@ -291,7 +295,7 @@ func (s *Store) send(sessionReplyID, handle, content, kind string) (sendErr erro
 	if err != nil {
 		return err
 	}
-	if state, ok := s.rooms.manifests[p.ConvID]; ok && state.Manifest.FanoutMode == RoomFanoutDaemon {
+	if state, ok := s.rooms.manifests[p.ConvID]; ok && state.Manifest.FanoutMode == RoomFanoutDaemon && p.ConvKind == Group && s.roomHandleAuthorized(p) {
 		err := s.sendRoomLocked(p, content, kind)
 		room = err == nil && kind != "system_notice"
 		return err

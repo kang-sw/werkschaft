@@ -18,6 +18,8 @@ const (
 // Notify wakes the bridge drain and is invoked only after s.mu unlocks.
 type RoomContext struct {
 	HostID         string
+	Binding        func() meshBinding
+	OwnerDevice    func(deviceID string) string
 	OwnerSlots     func() []RoomOwnerSlot
 	PeerHasFeature func(hostID, feature string) bool
 	HostLabel      func(hostID string) string
@@ -27,6 +29,7 @@ type RoomContext struct {
 // RoomSyncRow is an immutable owner carbon-copy outbox entry.
 type RoomSyncRow struct {
 	Seq                                     int64
+	Binding                                 meshBinding
 	DeviceID, SlotID, EventID, ConvID, Kind string
 	PayloadJSON                             json.RawMessage
 	CreatedAt                               time.Time
@@ -34,6 +37,9 @@ type RoomSyncRow struct {
 
 type roomStore struct {
 	context   RoomContext
+	binding   meshBinding
+	bound     bool
+	handles   map[string]roomHandle
 	manifests map[string]roomState
 	events    map[string]roomEventRow
 	sync      map[int64]RoomSyncRow
@@ -94,6 +100,9 @@ func (s *Store) restoreRooms() error {
 	if _, err := s.conn.ExecContext(ctx, roomSchema); err != nil {
 		return err
 	}
+	if err := s.restoreRoomBinding(); err != nil {
+		return err
+	}
 	rows, err := s.conn.QueryContext(ctx, "SELECT conv_id,manifest_rev,updated_by_device,title,fanout_mode,members_json,hop_budget,paused,hop_count,reset_event_id,created_at,updated_at FROM remote_room_manifests")
 	if err != nil {
 		return err
@@ -150,6 +159,7 @@ func (s *Store) restoreRooms() error {
 		if err = rows.Scan(&r.Seq, &r.DeviceID, &r.SlotID, &r.EventID, &r.ConvID, &r.Kind, &payload, &created); err != nil {
 			break
 		}
+		r.Binding = s.rooms.binding
 		r.PayloadJSON = json.RawMessage(payload)
 		r.CreatedAt = parseStamp(created)
 		s.rooms.sync[r.Seq] = r
@@ -286,6 +296,9 @@ func (s *Store) roomWrite(state *roomState, event *roomEventRow, mesh []MeshOutb
 	var evPtr *roomEventRow
 	if event != nil {
 		ev = cloneRoomEvent(*event)
+		for i := range ev.Pending {
+			ev.Pending[i].RoomBinding = s.rooms.binding
+		}
 		if ev.CreatedAt.IsZero() {
 			ev.CreatedAt = now
 		}
@@ -300,6 +313,7 @@ func (s *Store) roomWrite(state *roomState, event *roomEventRow, mesh []MeshOutb
 			return err
 		}
 		for _, r := range sync {
+			r.Binding = s.rooms.binding
 			if r.CreatedAt.IsZero() {
 				r.CreatedAt = now
 			}

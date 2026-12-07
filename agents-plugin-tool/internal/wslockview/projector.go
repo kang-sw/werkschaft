@@ -70,22 +70,23 @@ type observer interface {
 // Track, Untrack, Wake, Refresh, State and Status trigger snapshots; no background
 // work runs. Concurrent calls are serialized, and Close releases all handles.
 type Projector struct {
-	mu           sync.Mutex
-	root         string
-	directory    *os.File
-	rootListings uint64
-	lanes        map[string]observer
-	own          map[string]execjob.LockMeta
-	fenced       map[string]bool
-	wakes        map[string]WakeMeta
-	wakeSeq      map[string]uint64
-	sequence     uint64
-	state        State
-	closed       bool
-	lastErr      error
-	changed      chan struct{}
-	now          func() time.Time
-	seenAt       map[attemptPhase]int64
+	remoteCleanup map[string]WakeMeta
+	mu            sync.Mutex
+	root          string
+	directory     *os.File
+	rootListings  uint64
+	lanes         map[string]observer
+	own           map[string]execjob.LockMeta
+	fenced        map[string]bool
+	wakes         map[string]WakeMeta
+	wakeSeq       map[string]uint64
+	sequence      uint64
+	state         State
+	closed        bool
+	lastErr       error
+	changed       chan struct{}
+	now           func() time.Time
+	seenAt        map[attemptPhase]int64
 }
 
 var _ execjob.LockProjector = (*Projector)(nil)
@@ -194,6 +195,24 @@ func (p *Projector) Wake(meta WakeMeta) error {
 	meta.Lane = lane
 	meta.Details = meta.Details.clone()
 	meta.Remote = append(json.RawMessage(nil), meta.Remote...)
+	if meta.Profile != "" && TerminalWake(meta.Event) {
+		var proof struct {
+			Acknowledged bool `json:"cleanup_acknowledged"`
+		}
+		if json.Unmarshal(meta.Remote, &proof) == nil && proof.Acknowledged {
+			if p.remoteCleanup == nil {
+				p.remoteCleanup = make(map[string]WakeMeta)
+			}
+			// Eviction only loses proof and therefore fails closed in the census.
+			if len(p.remoteCleanup) >= 4096 {
+				for domain := range p.remoteCleanup {
+					delete(p.remoteCleanup, domain)
+					break
+				}
+			}
+			p.remoteCleanup[meta.Domain] = meta
+		}
+	}
 	if !reflect.DeepEqual(p.wakes[meta.Domain], meta) {
 		p.sequence++
 		p.wakeSeq[meta.Domain] = p.sequence

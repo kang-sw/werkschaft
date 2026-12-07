@@ -4,9 +4,62 @@
   const C = window.WsCompanion || (window.WsCompanion = {});
   const v2Schema = "ws-companion-clip/v2";
   const motionKeys = Object.freeze(["wave", "point", "headrub", "coffee", "dangle", "phone_check", "laptop_work", "nod", "shake", "cheer"]);
+  const BACKOFF_BASE_MS = 1000;
+  const BACKOFF_CAP_MS = 30000;
+  const WARN_COOLDOWN_MS = 5000;
+  const WARN_MAX_ENTRIES = 64;
   // Publishers choose which stock gestures fire automatically.
   const safeKey = /^[a-z][a-z0-9_]{0,31}$/;
   const api = {};
+  function nowMs() {
+    return typeof performance !== "undefined" && typeof performance.now === "function"
+      ? performance.now()
+      : Date.now();
+  }
+  function isAbortError(err, signal) {
+    return !!(signal?.aborted || err?.name === "AbortError");
+  }
+  function isTransientStatus(status) {
+    return status === 408 || status === 425 || status === 429 || (status >= 500 && status < 600);
+  }
+  function extractErrorStatus(err) {
+    let cur = err;
+    for (let i = 0; i < 16 && cur && typeof cur === "object"; i++) {
+      if (typeof cur.status === "number" && Number.isFinite(cur.status)) return cur.status;
+      cur = cur.cause;
+    }
+    return undefined;
+  }
+  function extractErrorCategory(err, signal) {
+    let cur = err;
+    let sawNetwork = false;
+    for (let i = 0; i < 16 && cur && typeof cur === "object"; i++) {
+      if (cur.category === "aborted" || cur.category === "transient" || cur.category === "permanent") {
+        return cur.category;
+      }
+      if (cur.isFetchNetwork) sawNetwork = true;
+      cur = cur.cause;
+    }
+    if (isAbortError(err, signal)) return "aborted";
+    const status = extractErrorStatus(err);
+    if (status !== undefined) return isTransientStatus(status) ? "transient" : "permanent";
+    if (sawNetwork) return "transient";
+    return "permanent";
+  }
+  function leafCause(err) {
+    let cur = err;
+    for (let i = 0; i < 16 && cur && typeof cur === "object" && cur.cause && typeof cur.cause === "object"; i++) {
+      cur = cur.cause;
+    }
+    return cur;
+  }
+  function attachErrorMeta(err, status, category) {
+    if (!err || typeof err !== "object") return;
+    try {
+      if (status !== undefined && err.status === undefined) err.status = status;
+      if (category && err.category === undefined) err.category = category;
+    } catch (_) { /* ignore non-extensible errors */ }
+  }
   function liveMotionKeys() {
     return motionKeys;
   }
@@ -44,33 +97,84 @@
   }
 
   async function open(pack, ref, signal, engine, sourceHint) {
-    engine ||= await C.loadClipEngine();
+    try {
+      engine ||= await C.loadClipEngine();
+    } catch (err) {
+      const category = isAbortError(err, signal) ? "aborted"
+        : (err instanceof TypeError || isTransientStatus(extractErrorStatus(err)) ? "transient" : "permanent");
+      attachErrorMeta(err, extractErrorStatus(err), category);
+      throw err;
+    }
     const id = pack?.id;
     const rev = pack?.rev;
     const entries = catalog(pack?.manifest);
+    const optional404Keys = new Set();
     let raw;
-    const closure = await engine.loadClipClosure(ref, async (source, key) => {
-      if (key === ref && source === "v2" && sourceHint === "v1" && !entries.has(key)) return undefined;
-      let url;
-      if (source === "std") {
-        const parts = key.slice(4).split("/");
-        url = "/api/companion/clips-v2/std/" + parts.map(encodeURIComponent).join("/") + ".clip2.json";
-      } else {
-        if (!id || !rev) return undefined;
-        const v2 = source === "v2";
-        url = "/api/companion/packs/" + encodeURIComponent(id) + (v2 ? "/clips-v2/" : "/clips/") +
-          encodeURIComponent(key) + (v2 ? ".clip2.json" : ".clip.json") + "?rev=" + encodeURIComponent(rev);
+    try {
+      const closure = await engine.loadClipClosure(ref, async (source, key) => {
+        if (key === ref && source === "v2" && sourceHint === "v1" && !entries.has(key)) return undefined;
+        let url;
+        if (source === "std") {
+          const parts = key.slice(4).split("/");
+          url = "/api/companion/clips-v2/std/" + parts.map(encodeURIComponent).join("/") + ".clip2.json";
+        } else {
+          if (!id || !rev) return undefined;
+          const v2 = source === "v2";
+          url = "/api/companion/packs/" + encodeURIComponent(id) + (v2 ? "/clips-v2/" : "/clips/") +
+            encodeURIComponent(key) + (v2 ? ".clip2.json" : ".clip.json") + "?rev=" + encodeURIComponent(rev);
+        }
+        let response;
+        try {
+          response = await fetch(url, { signal, credentials: "same-origin" });
+        } catch (err) {
+          if (err && typeof err === "object") {
+            const abort = isAbortError(err, signal);
+            if (!abort) err.isFetchNetwork = true;
+            attachErrorMeta(err, undefined, abort ? "aborted" : "transient");
+          }
+          throw err;
+        }
+        if (response.status === 404 && !(source === "v2" && entries.has(key))) {
+          optional404Keys.add(key);
+          return undefined;
+        }
+        if (!response.ok) {
+          const err = new Error("Clip request failed (" + response.status + ")");
+          err.status = response.status;
+          err.category = isTransientStatus(response.status) ? "transient" : "permanent";
+          throw err;
+        }
+        let data;
+        try {
+          data = await response.text();
+        } catch (err) {
+          if (err && typeof err === "object") {
+            const abort = isAbortError(err, signal);
+            if (!abort) err.isFetchNetwork = true;
+            attachErrorMeta(err, undefined, abort ? "aborted" : "transient");
+          }
+          throw err;
+        }
+        optional404Keys.delete(key);
+        if (key === ref) raw = data;
+        return data;
+      });
+      const program = engine.compileClosure(closure);
+      const info = engine.createPlayback(program).info;
+      return { raw, engine, program, document: closure.clips.get(ref).document, duration: info.duration / 1000, loop: info.loop };
+    } catch (error) {
+      let status = extractErrorStatus(error);
+      let category = extractErrorCategory(error, signal);
+      if (status === undefined && optional404Keys.size > 0) {
+        const leaf = leafCause(error);
+        if (leaf?.message === "missing local clip" || leaf?.message === "unknown std clip") {
+          status = 404;
+          category = "permanent";
+        }
       }
-      const response = await fetch(url, { signal, credentials: "same-origin" });
-      if (response.status === 404 && !(source === "v2" && entries.has(key))) return undefined;
-      if (!response.ok) throw new Error("Clip request failed (" + response.status + ")");
-      const data = await response.text();
-      if (key === ref) raw = data;
-      return data;
-    });
-    const program = engine.compileClosure(closure);
-    const info = engine.createPlayback(program).info;
-    return { raw, engine, program, document: closure.clips.get(ref).document, duration: info.duration / 1000, loop: info.loop };
+      attachErrorMeta(error, status, category);
+      throw error;
+    }
   }
 
   function selection(pack, entries, action, sentinel) {
@@ -113,13 +217,45 @@
     const entries = catalog(pack?.manifest);
     const durations = legacy?.getDurations() || Object.create(null);
     const downloads = new Map();
-    let engine, mixer, pending = false, chosen = null, token, removed = false;
+    const warnAt = new Map();
+    let engine, mixer, warmPromise = null, pending = false, chosen = null, token, removed = false;
     let triggerSeq, classicSeq = 0, baseIsSentinel = false, directedActive = false;
     let pendingToken = null, pendingEntry = null, pendingOpts = null, pendingSentinel = false, pendingHadOverlays = false;
     let mixerState = null, suspended = false, suspendedEntry = "";
-    let scriptStateDirty = false, lastScriptSyncResult = null;
+    let scriptStateDirty = false, lastScriptSyncResult = null, transientCount = 0;
     let markCallback = null, frameOnMark = null, frameToken = 0, spawnSink = null;
     const frameHooks = { scrub: false, legacy: undefined };
+
+    function setCachedTransient(cached, flag) {
+      const next = !!flag;
+      if (!!cached.transient === next) return;
+      cached.transient = next;
+      transientCount += next ? 1 : -1;
+    }
+
+    function runtimeNow() {
+      return typeof runtimeOpts?.now === "function" ? runtimeOpts.now() : nowMs();
+    }
+
+    function warnRateLimited(fingerprint, message, detail) {
+      const now = runtimeNow();
+      const prev = warnAt.get(fingerprint);
+      if (prev !== undefined && now - prev.at < WARN_COOLDOWN_MS) {
+        prev.suppressed++;
+        return false;
+      }
+      const suppressed = prev ? prev.suppressed : 0;
+      if (warnAt.size >= WARN_MAX_ENTRIES) {
+        for (const [k, entry] of warnAt) {
+          if (now - entry.at >= WARN_COOLDOWN_MS) warnAt.delete(k);
+        }
+        if (warnAt.size >= WARN_MAX_ENTRIES) warnAt.delete(warnAt.keys().next().value);
+      }
+      warnAt.set(fingerprint, { at: now, suppressed: 0 });
+      const suffix = suppressed > 0 ? " (" + suppressed + " suppressed)" : "";
+      if (typeof console !== "undefined") (console.warn || console.debug)?.call(console, "[companion-clip-v2]" + suffix, message, detail ?? "");
+      return true;
+    }
 
     function markClipId(clipKey) {
       if (typeof clipKey !== "string") return "";
@@ -149,13 +285,79 @@
 
     function preload(ref, kind, notify) {
       const cacheKey = cacheKeyOf(ref);
-      if (downloads.has(cacheKey)) return downloads.get(cacheKey);
-      const cached = {};
-      downloads.set(cacheKey, cached);
+      let cached = downloads.get(cacheKey);
+      if (cached) {
+        if (notify) cached.notify = notify;
+        if (cached.asset || cached.inFlight || cached.permanent) return cached;
+        if (cached.transient && runtimeNow() < cached.nextRetryAt) return cached;
+      } else {
+        cached = { failures: 0 };
+        downloads.set(cacheKey, cached);
+      }
+      if (notify) cached.notify = notify;
+      const isStd = ref.startsWith("std:");
+      const startedRev = isStd ? "" : (pack?.rev || "");
+      const startedPackId = isStd ? "" : (pack?.id || "");
+      const attemptId = (cached.attemptId || 0) + 1;
+      const isRetry = attemptId > 1;
+      cached.attemptId = attemptId;
+      cached.inFlight = true;
+      cached.failed = false;
+      kind ||= C.vrmClip?.resolveEntry(pack, ref)?.kind;
       cached.promise = open(pack, ref, signal, engine, kind === "clip" ? "v1" : undefined).then(asset => {
-        if (!removed) { cached.asset = asset; notify?.(asset); }
+        if (removed || signal?.aborted || downloads.get(cacheKey) !== cached || cached.attemptId !== attemptId ||
+            (!isStd && (startedRev !== (pack?.rev || "") || startedPackId !== (pack?.id || "")))) {
+          return undefined;
+        }
+        cached.inFlight = false;
+        cached.failed = false;
+        setCachedTransient(cached, false);
+        cached.permanent = false;
+        cached.failures = 0;
+        cached.nextRetryAt = 0;
+        cached.status = undefined;
+        cached.category = undefined;
+        cached.error = undefined;
+        cached.asset = asset;
+        if (isRetry) scriptStateDirty = true;
+        cached.notify?.(asset);
         return asset;
-      }).catch(() => { cached.failed = true; });
+      }).catch(err => {
+        const stale = removed || signal?.aborted || downloads.get(cacheKey) !== cached || cached.attemptId !== attemptId ||
+          (!isStd && (startedRev !== (pack?.rev || "") || startedPackId !== (pack?.id || "")));
+        const category = extractErrorCategory(err, signal);
+        if (stale || category === "aborted") {
+          if (downloads.get(cacheKey) === cached && cached.attemptId === attemptId) {
+            cached.inFlight = false;
+            cached.promise = null;
+          }
+          return undefined;
+        }
+        const status = extractErrorStatus(err);
+        cached.inFlight = false;
+        cached.promise = null;
+        cached.failed = category !== "transient";
+        cached.status = status;
+        cached.category = category;
+        cached.error = err;
+        if (category === "transient") {
+          setCachedTransient(cached, true);
+          cached.permanent = false;
+          cached.failures = (cached.failures || 0) + 1;
+          const delayMs = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * Math.pow(2, cached.failures - 1));
+          cached.nextRetryAt = runtimeNow() + delayMs;
+        } else {
+          setCachedTransient(cached, false);
+          cached.permanent = true;
+          cached.nextRetryAt = Infinity;
+        }
+        warnRateLimited(
+          cacheKey + "|" + category + "|" + (status ?? ""),
+          "Clip load failed (" + category + (status !== undefined ? " " + status : "") + "): " + ref,
+          err
+        );
+        return undefined;
+      });
       return cached;
     }
 
@@ -206,9 +408,27 @@
       return out.length ? out : undefined;
     }
 
+    function demandRetryScriptLayers() {
+      if (transientCount <= 0 || !mixerState || !engine || removed) return;
+      if (mixerState.base && typeof mixerState.base === "object") {
+        const ref = resolveScriptRef(mixerState.base.clip);
+        if (ref) preload(ref);
+      }
+      if (Array.isArray(mixerState.overlays)) {
+        for (const layer of mixerState.overlays) {
+          if (!layer || typeof layer !== "object") continue;
+          const ref = resolveScriptRef(layer.clip);
+          if (ref) preload(ref);
+        }
+      }
+    }
+
     function applyScriptOwnedState() {
       if (!mixer || !mixerState) return null;
-      if (!scriptStateDirty) return lastScriptSyncResult;
+      if (!scriptStateDirty) {
+        if (transientCount > 0) demandRetryScriptLayers();
+        return lastScriptSyncResult;
+      }
       const overlays = normalizeOverlays(mixerState.overlays);
       const spawns = mixerState.spawns;
       const baseLayer = mixerState.base === null ? null : normalizeLayer(mixerState.base);
@@ -227,8 +447,10 @@
     }
 
     function warm() {
-      return C.loadClipEngine().then(next => {
-        if (removed) return;
+      if (removed || mixer) return Promise.resolve();
+      if (warmPromise) return warmPromise;
+      warmPromise = C.loadClipEngine().then(next => {
+        if (removed || signal?.aborted || mixer) return;
         engine = next;
         mixer = engine.createLayeredClipMixer(resolveProgram, {
           onDiagnostic: runtimeOpts?.onDiagnostic || runtimeOpts?.onClipDiagnostic || defaultDiagnostic,
@@ -248,13 +470,19 @@
           }
         }
         // Selected animations and transitive refs preload before activation.
-      }).catch(() => {});
+      }).catch(err => {
+        warmPromise = null;
+        if (!removed && !isAbortError(err, signal)) {
+          warnRateLimited("warm|" + (err?.message || err), "Clip engine load failed", err);
+        }
+      });
+      return warmPromise;
     }
 
     function setMixerState(nextState) {
       mixerState = nextState && typeof nextState === "object" ? nextState : null;
       scriptStateDirty = true;
-      if (!mixerState) lastScriptSyncResult = null;
+      if (!mixerState) { lastScriptSyncResult = null; mixer?.resetSpawnDedupe(); }
       if (!mixer || !mixerState) return;
       if (!directedActive && mixerState.base !== undefined) applyScriptOwnedState();
       else {
@@ -318,6 +546,10 @@
         clearPendingLegacy();
         if (hasOverlays) mixer.setState({ base: null, overlays, spawns }, { immediate: true });
         else mixer.stop(true);
+      } else if (cached.transient && !cached.inFlight) {
+        const opts = pendingToken === token ? pendingOpts : { token, duration_s: entry.duration_s };
+        clearPendingLegacy();
+        mixer.setState(desired, opts);
       } else {
         pending = true;
         if (pendingToken !== token || hasOverlays || pendingHadOverlays) {
@@ -404,11 +636,14 @@
       },
       dispose() {
         removed = true;
+        warmPromise = null;
         clearPendingLegacy();
         markCallback = spawnSink = null;
         mixer?.stop(true);
         legacy?.dispose();
+        transientCount = 0;
         downloads.clear();
+        warnAt.clear();
       }
     };
   }

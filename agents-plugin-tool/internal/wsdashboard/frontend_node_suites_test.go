@@ -87,6 +87,8 @@ func TestFrontendCompanionFrameCostContracts(t *testing.T) {
 func TestFrontendCompanionAuthorityContracts(t *testing.T) {
 	runNodeTestSuite(t, "frontend-companion-default-pack-authority.test.js")
 	runNodeTestSuite(t, "frontend-companion-host-authority.test.js")
+	runNodeTestSuite(t, "frontend-companion-default-conductor.test.js")
+	runNodeTestSuite(t, "frontend-companion-rig-studio-breakout.test.js")
 }
 
 func TestFrontendLinkFolderPreviewContracts(t *testing.T) {
@@ -94,4 +96,8 @@ func TestFrontendLinkFolderPreviewContracts(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 	runNodeTestSuite(t, "testdata/link-folder-preview.test.cjs")
+}
+
+func TestCompanionBreakoutActuatorContracts(t *testing.T) {
+	runNodeTestSuite(t, "frontend-companion-breakout-actuator.test.js")
 }

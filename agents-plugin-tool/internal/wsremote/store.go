@@ -330,6 +330,9 @@ func (s *Store) ListPendingOutbox(clientID string, limit int) ([]OutboxRow, erro
 	if s.closed {
 		return nil, ErrClosed
 	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return nil, err
+	}
 	out := s.pendingFor(clientID)
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]

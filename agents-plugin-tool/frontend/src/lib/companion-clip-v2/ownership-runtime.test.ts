@@ -136,3 +136,20 @@ test("authored palm phone transforms reach the rig while grip scale remains prop
     rig.dispose();
   }
 });
+
+
+test("validated desk ownership reaches afterPose per effector and clears on the next frame", async () => {
+  const { C, options } = await fixture();
+  let desk: any;
+  const rig = C.createClipRig(engine, { ...options, afterPose(_pose: any, next: any) { desk = { ...next }; } });
+  for (const solver of ["desk_reach", undefined]) {
+    const loaded = await asset(clip("desk_probe", [["ik", "hand_r", ["rel", "laptop#keyboard", 0, 0, 0], solver ? { solver } : {}]]));
+    const playback = engine.createPlayback(loaded.program);
+    rig.frame((host: any) => playback.eval(.5, host).sources, { total: .5, dt: .016 });
+    assert.equal(desk.hand_r, solver === "desk_reach");
+    assert.equal(desk.hand_l, undefined);
+  }
+  rig.frame(() => [], { total: .6, dt: .016 });
+  assert.equal(desk.hand_r, undefined);
+  rig.dispose();
+});

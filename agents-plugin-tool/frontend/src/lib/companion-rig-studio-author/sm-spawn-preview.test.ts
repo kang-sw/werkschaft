@@ -134,7 +134,7 @@ test("Studio forwards validated mixer and legacy step spawns with host ownership
   timer(); await ttlOnly;
 });
 
-test("Studio notification presets use the shared cue pass under both script contracts, with opt-out and disabled overrides", async () => {
+test("Studio notification previews yield to update and retain legacy opt-outs", async () => {
   const C = { own: (o: Record<string, unknown> | undefined, k: string) => o && Object.hasOwn(o, k) ? o[k] : undefined };
   const globals = { window: { WsCompanion: C }, Date, console };
   const path = new URL("../../../../internal/wsdashboard/assets/", import.meta.url);
@@ -154,15 +154,43 @@ test("Studio notification presets use the shared cue pass under both script cont
     for (const id of ["unread_mail", "subagent_spawn", "subagent_return"]) {
       await session.preset(SIM_PRESETS.find(p => p.id === id)!); now += 1000;
     }
-    assert.deepEqual(pops, [{ id: "mail_new", at: "laptop" }, { id: "agent_spawn", at: "laptop" }, { id: "agent_done", at: "laptop" }]);
+    assert.deepEqual(pops, contract === "update" ? [] : [{ id: "mail_new", at: "laptop" }, { id: "agent_spawn", at: "laptop" }, { id: "agent_done", at: "laptop" }]);
     assert.equal(events.length, 3, "cue pass never consumes the script event");
-    cue("unread_mail", { ...pack, manifest: { notifications: { auto_cues: false } } });
-    assert.equal(pops.length, 3);
-    cue("unread_mail", { ...pack, rev: "disabled", manifest: { scenarios: { mailbox_bonk: { disabled: true } } } });
-    assert.equal(pops.length, 3);
+    cue("unread_mail", { ...pack, manifest: { notifications: { auto_cues: false } } }, contract === "update");
+    assert.equal(pops.length, contract === "update" ? 0 : 3);
+    cue("unread_mail", { ...pack, rev: "disabled", manifest: { scenarios: { mailbox_bonk: { disabled: true } } } }, contract === "update");
+    assert.equal(pops.length, contract === "update" ? 0 : 3);
     const before = clears;
     await session.scriptUpdated("r2");
     assert.ok(clears > before, "SM reload clears preview instances");
     session.dispose();
   }
+});
+
+
+test("Studio derives notification context from each pack manifest", async () => {
+  for (const [manifest, expected] of [
+    [{}, {autoCues:true, disabled:[]}],
+    [{notifications:{auto_cues:false}}, {autoCues:false, disabled:[]}],
+    [{scenarios:{mailbox_bonk:{disabled:true}, subagent_dispatch:{disabled:true}}}, {autoCues:true, disabled:["agent_spawn","mail_new"]}],
+  ] as const) {
+    let notifications: unknown;
+    const h = host("update", []);
+    h.load = async spec => {
+      notifications = (spec.ctx as { notifications?: unknown } | undefined)?.notifications;
+      return {status:"active",packId:spec.packId,etag:spec.etag,generationId:1};
+    };
+    const session = createSimSession({fetch:async()=>new Response("script"),createHost:()=>h,
+      broadcast(){},now:()=>1000,builtins:()=>({}),catalogOf:()=>studioCatalog({}, {}, {})});
+    await session.pack({id:"one",rev:"r1",manifest:{stateMachine:"state-machine.js",...manifest},editable:true});
+    assert.deepEqual(notifications,expected);
+    session.dispose();
+  }
+});
+
+test("no-script Studio cue preview retains host pops", () => {
+  const pops: unknown[] = [];
+  const cue = createStudioCuePreview(() => ({cue(_event,_now,_state,pop){pop({id:"mail_new"});}}), p => pops.push(p), () => 0);
+  cue("unread_mail", {id:"none",rev:"1",manifest:{},editable:true});
+  assert.deepEqual(pops,[{id:"mail_new"}]);
 });

@@ -28,7 +28,27 @@ import (
 	"golang.org/x/crypto/hkdf"
 )
 
-// WebPushSender sends only a neutral activity notification. Its zero value is
+// WebPushPayload is the versioned plaintext encrypted for the push receiver.
+type WebPushPayload struct {
+	V           int    `json:"v"`
+	Kind        string `json:"kind"`
+	ConvID      string `json:"conv_id,omitempty"`
+	RoomTitle   string `json:"room_title,omitempty"`
+	SenderLabel string `json:"sender_label,omitempty"`
+	HostLabel   string `json:"host_label,omitempty"`
+	Preview     string `json:"preview,omitempty"`
+	Quiet       bool   `json:"quiet,omitempty"`
+	TS          string `json:"ts,omitempty"`
+}
+
+const (
+	WebPushKindRemoteActivity   = "remote_activity"
+	WebPushKindReply            = "reply"
+	WebPushKindTurnEndedNoReply = "turn_ended_no_reply"
+	WebPushKindRoomSyncEvent    = "room_sync_event"
+)
+
+// WebPushSender encrypts and sends a versioned notification payload. Its zero value is
 // ready to use; callers may inject a client and clock before concurrent use.
 type WebPushSender struct {
 	HTTPClient *http.Client
@@ -37,7 +57,7 @@ type WebPushSender struct {
 
 // Send returns expired for a removed subscription (404 or 410). The caller owns
 // removing that device's subscription; delivery never changes persisted state.
-func (s *WebPushSender) Send(ctx context.Context, push DevicePushRecord) (expired bool, err error) {
+func (s *WebPushSender) Send(ctx context.Context, push DevicePushRecord, payload WebPushPayload) (expired bool, err error) {
 	endpoint, audience, err := webPushEndpoint(push.Endpoint, s.HTTPClient != nil)
 	if err != nil {
 		return false, err
@@ -46,7 +66,7 @@ func (s *WebPushSender) Send(ctx context.Context, push DevicePushRecord) (expire
 	if err != nil {
 		return false, err
 	}
-	body, err := webPushBody(push)
+	body, err := webPushBody(push, payload)
 	if err != nil {
 		return false, err
 	}
@@ -185,7 +205,7 @@ func webPushSubscriptionKeys(push DevicePushRecord) (*ecdh.PublicKey, []byte, er
 	return ua, auth, nil
 }
 
-func webPushBody(push DevicePushRecord) ([]byte, error) {
+func webPushBody(push DevicePushRecord, payload WebPushPayload) ([]byte, error) {
 	ua, auth, err := webPushSubscriptionKeys(push)
 	if err != nil {
 		return nil, err
@@ -232,5 +252,5 @@ func webPushBody(push DevicePushRecord) ([]byte, error) {
 	binary.BigEndian.PutUint32(body[16:20], 4096)
 	body[20] = byte(len(public))
 	body = append(body, public...)
-	return gcm.Seal(body, nonce, []byte("{\"v\":1,\"kind\":\"remote_activity\"}\x02"), nil), nil
+	return gcm.Seal(body, nonce, append(marshalWebPushPayload(payload), 2), nil), nil
 }

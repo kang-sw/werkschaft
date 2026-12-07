@@ -35,7 +35,7 @@ func (s *Store) SendReplyAttachments(req AttachSendRequest) (AttachSendResult, e
 		return s.requestMeshTransfer(req)
 	}
 	state, room := s.rooms.manifests[peer.ConvID]
-	if room && state.Manifest.FanoutMode == RoomFanoutDaemon || peer.ClientID == RoomClientID {
+	if room && state.Manifest.FanoutMode == RoomFanoutDaemon && peer.ConvKind == Group && s.roomHandleAuthorized(peer) || peer.ClientID == RoomClientID {
 		s.mu.Unlock()
 		return s.sendRoomAttachments(req)
 	}
@@ -134,7 +134,7 @@ func (s *Store) SendReplyAttachments(req AttachSendRequest) (AttachSendResult, e
 	if current != peer {
 		return result, refusal(PeerUnavailable, "remote peer changed while preparing attachments")
 	}
-	if state, ok := s.rooms.manifests[current.ConvID]; ok && state.Manifest.FanoutMode == RoomFanoutDaemon {
+	if state, ok := s.rooms.manifests[current.ConvID]; ok && state.Manifest.FanoutMode == RoomFanoutDaemon && current.ConvKind == Group && s.roomHandleAuthorized(current) {
 		return result, refusal(PeerUnavailable, "remote conversation changed while preparing attachments")
 	}
 	if c.Capable == nil || !c.Capable() {

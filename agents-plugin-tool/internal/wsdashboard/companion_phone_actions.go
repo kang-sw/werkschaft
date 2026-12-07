@@ -507,7 +507,9 @@ func companionPhoneToneToExpression(tone string) string {
 	case "annoyed", "pout", "grumpy":
 		return "annoyed"
 	case "startled", "surprised", "oo":
-		return "startled"
+		// The expression left the director-facing vocabulary; the tone is
+		// still a valid reaction, it simply sets no face.
+		return ""
 	case "sad", "cry", "sorry":
 		return "cry"
 	case "focused", "serious", "work":

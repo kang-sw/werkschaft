@@ -158,11 +158,17 @@ func (e *MeshEngine) frame(ctx context.Context, f meshFrame) error {
 		}
 		cursor := e.bridge.opts.Store.MeshCursors()[f.SrcHost]
 		if f.Seq > cursor {
-			if err := e.inbound(ctx, f); err != nil {
+			consumeCap, err := e.applyInbound(ctx, f)
+			if err != nil {
 				return err
 			}
 			if err := e.bridge.opts.Store.advanceMeshCursor(f.SrcHost, f.Seq, &e.binding); err != nil {
 				return err
+			}
+			// Consume capSeen only after the snapshot cursor commits so a
+			// cursor-failure replay does not clear advertised features.
+			if consumeCap {
+				delete(e.capSeen, f.SrcHost)
 			}
 		}
 		return e.write(meshFrame{Type: "ack", SrcHost: f.SrcHost, UpToSeq: max(cursor, f.Seq)})
@@ -215,45 +221,56 @@ func (e *MeshEngine) frame(ctx context.Context, f meshFrame) error {
 }
 
 func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
+	consumeCap, err := e.applyInbound(ctx, f)
+	if err != nil {
+		return err
+	}
+	if consumeCap {
+		delete(e.capSeen, f.SrcHost)
+	}
+	return nil
+}
+
+func (e *MeshEngine) applyInbound(ctx context.Context, f meshFrame) (bool, error) {
 	if e.paused {
-		return nil
+		return false, nil
 	}
 	peer, ok := e.peers[f.SrcHost]
 	if !ok {
-		return nil
+		return false, nil
 	}
 	host := e.bridge.opts.Store.HostIdentity()
 	key, err := DeriveMeshKey(host.PrivateKey, peer.key, e.binding.AccountID, f.SrcHost, host.HostID)
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	raw, err := OpenMesh(key, e.binding.AccountID, f.SrcHost, host.HostID, f.EnvelopeID, f.Ciphertext)
 	if err != nil {
-		return nil
+		return false, nil
 	}
 	p, disposition, err := DecodeMeshPayload(raw)
 	if err != nil || disposition == MeshIgnore {
-		return nil
+		return false, nil
 	}
 	switch p.Kind {
 	case "room_manifest":
-		return e.roomAdmission(e.store.AdmitRoomManifest(f.SrcHost, *p.Manifest))
+		return false, e.roomAdmission(e.store.AdmitRoomManifest(f.SrcHost, *p.Manifest))
 	case "room_event":
-		return e.roomAdmission(e.store.AdmitRoomEvent(ctx, f.SrcHost, *p.RoomEvent))
+		return false, e.roomAdmission(e.store.AdmitRoomEvent(ctx, f.SrcHost, *p.RoomEvent))
 	case "room_control":
-		return e.roomAdmission(e.store.AdmitRoomControl(f.SrcHost, *p.Control))
+		return false, e.roomAdmission(e.store.AdmitRoomControl(f.SrcHost, *p.Control))
 	case "attach_mail":
-		return e.store.admitMeshAttachments(ctx, f.SrcHost, peer.label, *p.AttachMail)
+		return false, e.store.admitMeshAttachments(ctx, f.SrcHost, peer.label, *p.AttachMail)
 	case "mail":
 		m := p.Mail
 		_, err = e.store.AdmitMesh(ctx, MeshInbound{SrcHostID: f.SrcHost, SrcHostLabel: peer.label, MailID: m.MailID,
 			FromSession: m.FromSession, FromLabel: m.FromLabel, ToSession: m.ToSession, Text: m.Text, Hops: m.Hops})
-		return err
+		return false, err
 	case "receipt":
 		r := p.Receipt
 		row, err := e.store.MeshReceipt(f.SrcHost, r.MailID, r.Status, r.Reason)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if row != nil && r.Status == "refused" {
 			e.refusedNotice(*row, r.Reason)
@@ -261,7 +278,7 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 	case "breaker":
 		b := p.Breaker
 		if _, ok := e.sessions[b.ToSession]; !ok {
-			return nil
+			return false, nil
 		}
 		until, _ := time.Parse(time.RFC3339Nano, b.Until)
 		edge := MeshEdge{MeshEndpoint{f.SrcHost, b.FromSession}, MeshEndpoint{host.HostID, b.ToSession}}
@@ -271,7 +288,7 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 		}
 	case "host_capabilities":
 		if err = e.bridge.opts.Store.setPeerFeatures(f.SrcHost, p.Features, &e.binding); err != nil {
-			return err
+			return false, err
 		}
 		e.capSeen[f.SrcHost] = true
 		e.publishPeerFeatures()
@@ -299,22 +316,24 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 			sort.Slice(d.Entries, func(i, j int) bool { return d.Entries[i].SessionReplyID < d.Entries[j].SessionReplyID })
 		}
 		if err = e.bridge.opts.Store.putMeshPeerDirectory(d, &e.binding); err != nil {
-			return err
+			return false, err
 		}
+		consumeCap := false
 		if p.Kind == "directory_snapshot" {
 			if !e.capSeen[f.SrcHost] {
 				if err = e.bridge.opts.Store.setPeerFeatures(f.SrcHost, []string{}, &e.binding); err != nil {
-					return err
+					return false, err
 				}
 				e.publishPeerFeatures()
 			}
-			delete(e.capSeen, f.SrcHost)
+			consumeCap = true
 		}
 		e.feedDirectory()
+		return consumeCap, nil
 	case "roster_head":
-		return e.rosterHead(ctx, f.SrcHost, *p.Head)
+		return false, e.rosterHead(ctx, f.SrcHost, *p.Head)
 	}
-	return nil
+	return false, nil
 }
 func minTime(a, b time.Time) time.Time {
 	if a.Before(b) {

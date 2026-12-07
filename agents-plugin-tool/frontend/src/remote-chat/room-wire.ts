@@ -1,5 +1,5 @@
 import { parseOptionalAttachments } from "./attachments-model.ts";
-import type { RoomManifest } from "./types.ts";
+import type { RoomManifest, RoomTrafficEnvelope } from "./types.ts";
 
 const roomID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const hostID = /^[a-z0-9_-]{8,64}$/;
@@ -28,6 +28,12 @@ function matches(value: unknown, pattern: RegExp): boolean { return typeof value
 function timestamp(value: unknown): boolean {
   return typeof value === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(value) && Number.isFinite(Date.parse(value))
     && new Date(value).toISOString().slice(0, 19) === value.slice(0, 19);
+}
+
+export function roomTrafficWireSeed(envelope: RoomTrafficEnvelope): string {
+  return envelope.type === "room_control"
+    ? JSON.stringify(["room_control", envelope.control_id])
+    : JSON.stringify(["room_manifest_upsert", envelope.manifest.conv_id, envelope.manifest.manifest_rev, envelope.manifest.updated_by_device]);
 }
 
 export function validateRoomManifest(value: unknown): asserts value is RoomManifest {

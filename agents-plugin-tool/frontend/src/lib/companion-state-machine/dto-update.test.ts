@@ -76,3 +76,20 @@ test("custom scenery names never cross; real existing window modes remain accept
   assert.equal(c.ui.windowMode, "menu-full"); assert.equal(c.alerts?.lastUrgency, "normal");
   assert.equal(JSON.stringify(c).includes("SECRET"), false);
 });
+
+test("notifications and knock survive DTO round trips while malformed additions drop", () => {
+  const notifications = { autoCues: false, disabled: ["mail_new"] };
+  assert.deepEqual(buildContext(buildContext({ notifications })).notifications, notifications);
+  for (const bad of [null, {}, { autoCues: 1, disabled: [] }, { autoCues: true, disabled: [1] }]) {
+    assert.equal(buildContext({ notifications: bad }).notifications, undefined);
+  }
+  const knock = { kind: "wakeup_jolt", count: 2 };
+  const ev = { kind: "ui:pointer", atMs: 1, payload: { hover: "stage", knock } };
+  assert.deepEqual(sanitizeEvent(sanitizeEvent(ev)), ev);
+  for (const bad of [null, {}, { kind: "bad", count: 1 }, { kind: "annoyed_tap", count: 0 },
+      { kind: "annoyed_tap", count: 1.5 }, { kind: "annoyed_tap", count: Infinity }]) {
+    assert.deepEqual(sanitizeEvent({ ...ev, payload: { hover: "stage", knock: bad } })?.payload, { hover: "stage" });
+  }
+  assert.deepEqual(EVENT_PAYLOAD_KEYS["ui:pointer"], ["hover", "action", "knock"]);
+  assert.deepEqual(EVENT_PAYLOAD_KEYS["mail:received"], []);
+});

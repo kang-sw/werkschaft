@@ -120,7 +120,8 @@ type stopAttempt struct {
 }
 
 type hostedJob struct {
-	lastOutputAt int64 // Memory-only activity time; restored jobs fall back to their start.
+	remoteCancelAddress, remoteCancelToken string
+	lastOutputAt                           int64 // Memory-only activity time; restored jobs fall back to their start.
 	// endSeq is the order the jobs ended in this daemon (0 for a restored
 	// row), the tie-break of equal EndedAt.
 	endSeq uint64
@@ -269,6 +270,10 @@ func NewHosted(opts HostedOptions) (*Hosted, error) {
 // claims success. An unattached holder (no child status) leaves it
 // unknown for a later look. h.mu is held.
 func stdinFromHolderLocked(j *hostedJob, info wsholder.Info) {
+	var session hostedHolderSession
+	if json.Unmarshal(info.Session, &session) == nil {
+		j.remoteCancelAddress, j.remoteCancelToken = session.CancelAddress, session.CancelToken
+	}
 	if !j.stdinUnknown || info.Child == nil {
 		return
 	}
@@ -432,17 +437,20 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 			delay = min(delay*2, h.opts.RetireRetryMax)
 			continue
 		}
-		live := map[string]bool{}
+		live := map[string]wsholder.Info{}
 		for _, info := range listing.Holders {
-			live[info.ID] = true
+			live[info.ID] = info
 		}
 		for _, j := range jobs {
 			h.mu.Lock()
 			ended, holder := j.row.Terminal(), j.row.HolderID
+			if info, ok := live[holder]; ok {
+				stdinFromHolderLocked(j, info)
+			}
 			h.mu.Unlock()
 			switch {
 			case ended:
-			case live[holder]:
+			case live[holder].ID != "":
 				if err := h.opts.Holders.Replay(holder); err != nil {
 					h.logf("replay holder %s: %v", holder, err)
 				}

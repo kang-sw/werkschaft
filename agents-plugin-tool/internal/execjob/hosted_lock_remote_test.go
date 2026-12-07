@@ -2,6 +2,7 @@ package execjob
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -43,7 +44,14 @@ func TestHostedRemoteLockPayloadAndApproval(t *testing.T) {
 				t.Fatal(err)
 			}
 			spawn := fx.holders.spawnOf(v.HolderID)
-			want := []string{"/native/ws-mcp", "lock", "--domain", v.LockDomain, "--lane", "heavy", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--sync", "src", "--fetch", "out/bin"}
+			var session hostedHolderSession
+			fx.holders.mu.Lock()
+			err = json.Unmarshal(fx.holders.launched[v.HolderID].Session, &session)
+			fx.holders.mu.Unlock()
+			if err != nil || session.CancelAddress == "" || session.CancelToken == "" || session.LockProfile != "builder" {
+				t.Fatalf("cancellation metadata: %+v %v", session, err)
+			}
+			want := []string{"/native/ws-mcp", "lock", "--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken, "--domain", v.LockDomain, "--lane", "heavy", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--timeout-sec", "0", "--sync", "src", "--fetch", "out/bin"}
 			if shell {
 				want = append(want, "--shell")
 			}

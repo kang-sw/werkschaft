@@ -12,7 +12,7 @@ const C = {
   vrmMath: {}
 };
 const ctx = vm.createContext({ window: { WsCompanion: C } });
-for (const name of ['studio', 'props-paint', 'props-stickers', 'props-models', 'props-math', 'props', 'avatar']) {
+for (const name of ['studio', 'props-paint', 'props-stickers', 'props-models', 'props-math', 'props', 'motion', 'actuators', 'avatar']) {
   const file = path.join(assets, 'dashboard-companion-vrm-' + name + '.js');
   vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
 }

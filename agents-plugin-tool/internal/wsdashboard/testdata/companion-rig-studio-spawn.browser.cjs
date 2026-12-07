@@ -80,9 +80,10 @@ const waitInstance = (page, key, anchor) => page.waitForFunction(([key, anchor])
   await page.evaluate(() => window.WsCompanion._rigStudio.stage.clearSpawns("reset"));
   for (const [id,icon] of [["unread_mail","mail_new"],["subagent_spawn","agent_spawn"],["subagent_return","agent_done"]]) {
    await page.locator('[data-sim-preset="'+id+'"]').first().click();
-   await waitInstance(page,"pop:"+icon,"head#top");
+   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+   assert.ok(!(await debug(page)).spawns.instances.some(i => i.key === "pop:"+icon), "update script owns its cues");
   }
-  console.log("simulator notifications -> host cue pops verified");
+  console.log("simulator update notifications produce no host cue pops");
 
   // Static reduced-motion pops must expire even with no mixer transport.
   await page.locator('[data-sim-action="stop"]').click();

@@ -1,13 +1,18 @@
 # Agent mesh: daemon contract
 
-This contract covers daemon-to-daemon E2EE mail between hosts of one account.
+This contract covers daemon-to-daemon E2EE mail between hosts of one account;
+daemon-driven group room traffic extends the same transport and payload union
+(see [rooms.md](rooms.md)).
 The relay side (`/v1/mesh/ws`, frames, queues, pause records) is in
 `internal/wsremoterelay/README.md` (`## Agent mesh`, `## Mesh pause records`).
 Every behavior below is additive:
-- a host that is not an account member, or that runs with `mesh_enabled` OFF,
-  sends nothing new and lists nothing new;
-- the browser remote chat, `remote_peers` and the group-room `max_hops` cap are
-  unchanged.
+- a host that is not an account member connects to nothing new, and a host with
+  `mesh_enabled` OFF advertises no sessions or room capabilities and sends no
+  new agent mail or room fan-out;
+- legacy browser remote chat, `pwa`-mode group rooms (and their `max_hops`
+  cap), and browser `remote_peers` for ordinary conversations are unchanged;
+  daemon-driven group rooms are additive and capability-gated (see
+  [rooms.md](rooms.md)).
 
 ## Keys and envelopes
 
@@ -51,6 +56,10 @@ Every behavior below is additive:
 | `receipt` | `"receipt":{"mail_id","status","reason"}` |
 | `roster_head` | `"head":{"seq","hash"}`, the sender's verified roster head |
 | `breaker` | `"breaker":{"from_session","to_session","until"}`: the sender opened the loop breaker for its session `from_session` and the receiver's session `to_session` |
+| `host_capabilities` | `"features":[string…]`, peer feature flags (e.g. `daemon_room_fanout` while `mesh_enabled` is ON), sent immediately before every `directory_snapshot`; see [rooms.md](rooms.md) |
+| `room_manifest` | `"manifest":RoomManifest`, replication of a device-authored group room manifest; see [rooms.md](rooms.md) |
+| `room_event` | `"room_event":{"origin_event_id","conv_id","from_session","from_label","text","hop","reset_event_id","manifest"}`, daemon-driven group room delivery with embedded manifest; see [rooms.md](rooms.md) |
+| `room_control` | `"control":{"conv_id","action","control_id","manifest"}`, group room control (`pause`, `resume`, `reset_hops`) with embedded manifest; see [rooms.md](rooms.md) |
 
 - **`mail`.**
   - `mail_id`: 32 lowercase hex characters (16 random bytes).
@@ -104,10 +113,12 @@ Every behavior below is additive:
     10,000 completed rows.
   - `remote_mesh_outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind, mail_id, handle, session_reply_id, peer_host_id, peer_session_id, payload_json, state, pause_gen, created_at, accepted_at, UNIQUE(kind, peer_host_id, mail_id))`
     holds every durable outbound mesh payload.
-    - `kind` is `mail`, `receipt` or `breaker`.
+    - `kind` is `mail`, `receipt`, `breaker`, `room_manifest`, `room_event`, or
+      `room_control` (see [rooms.md](rooms.md) for the room kinds).
     - `state` is `pending` (not yet accepted by the relay) or `accepted`.
       Only `mail` rows use `accepted`, where they wait for a receipt.
-      `receipt` and `breaker` rows are deleted once the relay accepts them.
+      Non-`mail` rows (`receipt`, `breaker`, and room kinds) are deleted once
+      the relay accepts them.
     - `pause_gen` is the held `pause_seq` when the row was written.
     - A `receipt` row's `mail_id` is the inbound mail's ID.
   - An older binary never reads these tables. Browser `remote_peers`,
@@ -337,9 +348,14 @@ the sender label `remote-mesh`, followed by a wake.
     on connect, when mesh is turned ON, and when a peer becomes active.
     `directory_delta` follows on directory changes.
   - Turning mesh OFF sends one empty snapshot.
+  - Each `directory_snapshot` is preceded by `host_capabilities` (advertising
+    `daemon_room_fanout` only while `mesh_enabled` is ON). A snapshot without a
+    preceding `host_capabilities` clears that peer's persisted features; the
+    engine consumes the seen mark only after the snapshot cursor commits so a
+    cursor-failure replay retains advertised features.
   - The received per-peer directory is persisted and fed to
     `Store.SetMeshDirectory`. A peer that becomes inactive drops its
-    directory.
+    directory and features.
 - **`roster_head`.**
   - The engine sends its head on connect and after every roster change.
   - When a peer's head seq is above its own, it syncs the roster.
@@ -404,7 +420,8 @@ the sender label `remote-mesh`, followed by a wake.
     discard transaction and delivered with retry, so a restart between these
     commits repeats an empty discard before connecting.
   - Cleared in one bridge-store transaction: `bridge_mesh_pause`,
-    `bridge_mesh_cursors` and `bridge_mesh_directory`.
+    `bridge_mesh_cursors`, `bridge_mesh_directory`, and
+    `mesh_peer_capabilities`.
   - The Store's mesh directory is emptied.
   - The outbox discard transaction records this notice once per session with
     discarded mail rows:
@@ -439,6 +456,8 @@ Delivery failures leave the gate governed by the durable transition marker.
 - `bridge_mesh_pause(id=1, account_id, pause_seq, paused, record_json, updated_at)`
 - `bridge_mesh_cursors(src_host_id PK, last_seq)`
 - `bridge_mesh_directory(host_id PK, host_label, entries_json, updated_at)`
+- `remote_device_capabilities(slot_id PK, features_json, updated_at)` — device-advertised features (such as `room_sync`), deleted with the paired device; see [rooms.md](rooms.md)
+- `mesh_peer_capabilities(host_id PK, features_json, updated_at)` — peer-advertised mesh features (such as `daemon_room_fanout`), cleared when a peer becomes inactive, downgrades, or the account binding changes; see [rooms.md](rooms.md)
 
 Memory-first with delta row writes. There is no network I/O under store
 locks.

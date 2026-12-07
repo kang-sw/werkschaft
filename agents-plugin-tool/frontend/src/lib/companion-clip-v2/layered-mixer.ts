@@ -770,6 +770,8 @@ export function createLayeredClipMixer(resolveProgram: ProgramResolver, options:
       }
     },
 
+    resetSpawnDedupe(): void { lastSpawnSeq.clear(); },
+
     stop(immediate = false): void {
       if (immediate) {
         resetLane(baseLane);

@@ -35,14 +35,9 @@ func TestCompanionVrmPolish1778Contracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/companion-vrm-polish-1778.test.cjs")
 }
 
-// TestCompanionVrmLaptopVariantsBrowser drives the left / center / right laptop
-// pull-out dive, heave, and settled working posture on both VRM 0.x and VRM 1.0
-// in headless Chromium: each direction's laptop lands on its own side, the
-// center stays on the midline, the left/right slides mirror, and the laptop
-// stays inside the rail slot. It runs when WS_PLAYWRIGHT_MODULE is set, on the
-// synthetic VRMs or on local fixtures via WS_VRM0_SAMPLE / WS_VRM1_SAMPLE.
-// Optional WS_COMPANION_VARIANTS_QA_SHOTS (absolute dir) writes the renders
-// vrm{0,1}-{dive,heave,working}-{left,center,right}.png and contact-vrm{0,1}.png.
+// TestCompanionVrmLaptopVariantsBrowser checks rendered laptop chassis, session
+// accents, epoch-checked appearance commits and recall on VRM 0.x and 1.0.
+// WS_COMPANION_VARIANTS_QA_SHOTS optionally captures each chassis and evidence.
 func TestCompanionVrmLaptopVariantsBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
@@ -129,6 +124,7 @@ func TestCompanionVrmLaptopVariantsBrowser(t *testing.T) {
 		o.Config = backend
 		o.WorkspacesFile = wsFile
 	})
+	bindTestAlertHistory(t, f.d)
 	now := time.Now()
 	for i := 1; i <= 3; i++ {
 		rid := fmt.Sprintf("alpha%02d", i)
@@ -153,6 +149,6 @@ func TestCompanionVrmLaptopVariantsBrowser(t *testing.T) {
 	out, err := exec.CommandContext(ctx, "node", "testdata/companion-vrm-laptop-variants.browser.cjs", f.base, shots, vrm0ID, vrm1ID).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
-		t.Fatalf("Chromium laptop direction variants verification: %v", err)
+		t.Fatalf("Chromium laptop appearance variants verification: %v", err)
 	}
 }

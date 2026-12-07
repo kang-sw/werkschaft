@@ -7,6 +7,8 @@ const preset = (id: string, kind: string, payload: Record<string, unknown>, ctx 
 
 /** New metadata signals have the same envelopes as live update scripts. */
 export const UPDATE_SIM_PRESETS: readonly SimPreset[] = [
+  ...(["knock_startle", "wakeup_jolt", "annoyed_tap"] as const).map(kind =>
+    preset("poke_" + kind, "ui:pointer", { hover: "stage", action: "poke", knock: { kind, count: kind === "annoyed_tap" ? 3 : 1 } })),
   preset("alert_fired", "alert:fired", { urgency: "alarm", activeCount: 1 },
     { alerts: { activeCount: 1, activeAlarmCount: 1, urgentActive: true, lastUrgency: "alarm" } }),
   preset("alert_dismissed", "alert:dismissed", { activeCount: 0 },

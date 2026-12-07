@@ -55,7 +55,7 @@ func (s *Store) roomAttachmentPeerLocked(req AttachSendRequest) (PeerRecord, roo
 		return p, roomState{}, err
 	}
 	st, ok := s.rooms.manifests[p.ConvID]
-	if !ok || st.Manifest.FanoutMode != RoomFanoutDaemon {
+	if !ok || st.Manifest.FanoutMode != RoomFanoutDaemon || p.ConvKind != Group || !s.roomHandleAuthorized(p) {
 		return p, st, refusal(PeerUnavailable, "daemon-driven room is no longer active")
 	}
 	if _, ok = roomMemberAt(st.Manifest, s.roomHostID(), req.SessionReplyID); !ok {
@@ -127,7 +127,7 @@ func (s *Store) sendRoomAttachments(req AttachSendRequest) (AttachSendResult, er
 	}
 	s.mu.Unlock()
 	if err == nil {
-		err = s.finishRoomSend()
+		s.finishRoomSend()
 	}
 	return AttachSendResult{}, err
 }
@@ -182,11 +182,13 @@ func (s *Store) uploadRoomOwnerAttachments(req AttachSendRequest) ([]wsattach.De
 }
 
 func (s *Store) releaseRoomTransferLocked(t transferRecord, ds []wsattach.Descriptor) error {
-	st, ok := s.rooms.manifests[t.ConvID]
-	if !ok || st.Manifest.FanoutMode != RoomFanoutDaemon {
-		return refusal(PeerUnavailable, "daemon-driven room is no longer active")
+	p, _, err := s.roomAttachmentPeerLocked(AttachSendRequest{SessionReplyID: t.SenderSession, Handle: t.Handle})
+	if err != nil {
+		return err
 	}
-	p := PeerRecord{ConvID: t.ConvID, SessionReplyID: t.SenderSession}
+	if p.ConvID != t.ConvID {
+		return refusal(PeerUnavailable, "remote conversation changed while preparing attachments")
+	}
 	return s.sendRoomEventLocked(p, transferWireText(t, ds), "reply", &roomAttachmentDelivery{original: t.Text, descriptors: ds, bound: t.Recipients, transfer: &t})
 }
 

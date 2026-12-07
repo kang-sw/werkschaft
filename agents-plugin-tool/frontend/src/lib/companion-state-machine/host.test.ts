@@ -791,3 +791,169 @@ test("queued voice/typing events keep call-time sanitized snapshots and handle f
   assert.equal(host.state().status, "fallback");
   assert.equal(frame.removed, true);
 });
+
+test("hard watchdog counts responsive time and survives a single long main-thread stall", async () => {
+  const { fake, host, frame, diagnostics } = await activeHost();
+  const pending = track(host.onEvent(EVENT, CTX));
+  // One 1000 ms main-thread stall consumes only one 100 ms responsive slice.
+  fake.stall(HARD_STALL_MS * 4);
+  fake.advance(0);
+  await flush();
+  assert.equal(host.state().status, "active");
+  assert.equal(strikes(diagnostics), 0);
+
+  // Reply arrives after the main-thread stall: caller was answered at the first re-check, generation stays active.
+  reply(fake, frame, { intent: { pose: "stand" } });
+  await flush();
+  assert.deepEqual(pending.result?.intent, { pose: "stand", priority: 1 });
+  assert.equal(host.state().status, "active");
+
+  // Without a reply, remaining 150 ms of responsive time still expires with recoverable: true.
+  const hung = track(host.onEvent(EVENT, CTX));
+  fake.stall(HARD_STALL_MS * 4);
+  fake.advance(0);
+  assert.equal(host.state().status, "active");
+  fake.advance(HARD_STALL_MS - 101);
+  assert.equal(host.state().status, "active");
+  fake.advance(1);
+  await flush();
+  assert.equal(hung.result?.fallback, false);
+  const state = host.state();
+  assert.equal(state.status, "fallback");
+  assert.equal(state.status === "fallback" ? state.recoverable : undefined, true);
+  const fbDiag = diagnostics.findLast(d => d.kind === "fallback");
+  assert.equal(fbDiag?.recoverable, true);
+});
+
+test("visibility changes invalidate responsive watchdogs and pause while hidden", async () => {
+  const { fake, host, frame, diagnostics } = await activeHost();
+  const pending = track(host.onEvent(EVENT, CTX));
+  // Spend 200 ms of the 250 ms hard watchdog, then hide the document.
+  fake.advance(200);
+  assert.equal(host.state().status, "active");
+  fake.setHidden(true);
+  fake.advance(HARD_STALL_MS * 20);
+  await flush();
+  assert.equal(host.state().status, "active", "hidden time never triggers hard fallback or strikes");
+  assert.equal(pending.result?.fallback, false);
+
+  // Returning visible invalidates the pre-hide 200 ms and grants a fresh 250 ms window.
+  fake.setHidden(false);
+  const next = track(host.onEvent(EVENT, CTX));
+  fake.advance(HARD_STALL_MS - 1);
+  assert.equal(host.state().status, "active");
+  fake.advance(1);
+  await flush();
+  assert.equal(host.state().status, "fallback");
+  assert.equal(next.result?.fallback, true);
+  assert.equal(diagnostics.findLast(d => d.kind === "fallback")?.recoverable, true);
+
+  // Visibility flicker (hidden -> visible synchronously) also invalidates in-flight call/init/startup watchdogs.
+  const f2 = await activeHost();
+  const flickerCall = track(f2.host.onEvent(EVENT, CTX));
+  f2.fake.advance(40);
+  f2.fake.setHidden(true);
+  f2.fake.setHidden(false);
+  f2.fake.advance(40);
+  assert.equal(strikes(f2.diagnostics), 0, "flicker invalidated the 50 ms call window");
+  reply(f2.fake, f2.frame, { intent: { pose: "wave" } });
+  await flush();
+  assert.deepEqual(flickerCall.result?.intent, { pose: "wave", priority: 1 });
+  const flickerHard = track(f2.host.onEvent(EVENT, CTX));
+  f2.fake.advance(200);
+  f2.fake.setHidden(true);
+  f2.fake.setHidden(false);
+  f2.fake.advance(HARD_STALL_MS - 1);
+  assert.equal(f2.host.state().status, "active", "flicker invalidated the 250 ms hard watchdog");
+  f2.fake.advance(1);
+  await flush();
+  assert.equal(f2.host.state().status, "fallback");
+  assert.equal(flickerHard.result?.fallback, false);
+  f2.host.dispose();
+
+  // Startup and init watchdogs also pause while hidden and survive a single main-thread stall.
+  const f3 = fakeEnv();
+  const h3 = createSandboxHost({ env: f3.env });
+  const loading = h3.load(LOAD);
+  const frame3 = f3.frames[0]!;
+  f3.advance(BRIDGE_STARTUP_TIMEOUT_MS - 100);
+  f3.setHidden(true);
+  f3.advance(BRIDGE_STARTUP_TIMEOUT_MS * 5);
+  assert.equal(h3.state().status, "loading");
+  f3.setHidden(false);
+  f3.send(frame3.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const init = lastPost(frame3);
+  f3.send(frame3.window, { type: "booted", generationId: init.generationId });
+  f3.stall(INIT_TIMEOUT_MS * 3);
+  f3.advance(0);
+  assert.equal(h3.state().status, "loading", "init window ignores a single main-thread stall");
+  f3.advance(INIT_TIMEOUT_MS - 101);
+  assert.equal(h3.state().status, "loading");
+  f3.advance(1);
+  const loaded = await loading;
+  assert.equal(loaded.status, "fallback");
+  assert.equal(loaded.status === "fallback" ? loaded.recoverable : undefined, false);
+  h3.dispose();
+  void frame;
+});
+
+test("recoverable classification separates transient timeouts from script and protocol failures", async () => {
+  // Startup timeout -> recoverable: true (and remembered fallback keeps recoverable).
+  const f1 = fakeEnv();
+  const h1 = createSandboxHost({ env: f1.env });
+  const p1 = h1.load(LOAD);
+  f1.advance(BRIDGE_STARTUP_TIMEOUT_MS);
+  const s1 = await p1;
+  assert.equal(s1.status, "fallback");
+  assert.equal(s1.status === "fallback" ? s1.recoverable : undefined, true);
+  assert.equal((await h1.load(LOAD)).status === "fallback" ? (h1.state() as { recoverable?: boolean }).recoverable : undefined, true);
+  h1.dispose();
+
+  // Bridge unavailable -> recoverable: false.
+  const f2 = fakeEnv();
+  const h2 = createSandboxHost({ env: f2.env });
+  const p2 = h2.load(LOAD);
+  f2.send(f2.frames[0]!.window, { type: "ready", generationId: 0, ok: false, durationMs: 0 });
+  const s2 = await p2;
+  assert.equal(s2.status === "fallback" ? s2.recoverable : undefined, false);
+  h2.dispose();
+
+  // Script init failure -> recoverable: false.
+  const f3 = fakeEnv();
+  const h3 = createSandboxHost({ env: f3.env });
+  const p3 = h3.load(LOAD);
+  const frame3 = f3.frames[0]!;
+  f3.send(frame3.window, { type: "ready", generationId: 0, ok: true, durationMs: 0 });
+  const init3 = lastPost(frame3);
+  f3.send(frame3.window, { type: "booted", generationId: init3.generationId });
+  f3.send(frame3.window, { type: "ready", generationId: init3.generationId, ok: false, error: "SyntaxError", durationMs: 1 });
+  const s3 = await p3;
+  assert.equal(s3.status === "fallback" ? s3.recoverable : undefined, false);
+  h3.dispose();
+
+  // Oversized script -> recoverable: false.
+  const f4 = fakeEnv();
+  const h4 = createSandboxHost({ env: f4.env });
+  const s4 = await h4.load({ ...LOAD, scriptText: "//" + "x".repeat(SCRIPT_MAX_BYTES) });
+  assert.equal(s4.status === "fallback" ? s4.recoverable : undefined, false);
+  h4.dispose();
+
+  // Three consecutive strikes -> recoverable: false.
+  const a5 = await activeHost();
+  for (let i = 0; i < STRIKE_LIMIT; i++) {
+    void a5.host.onEvent(EVENT, CTX);
+    reply(a5.fake, a5.frame, { durationMs: 6 });
+  }
+  const s5 = a5.host.state();
+  assert.equal(s5.status === "fallback" ? s5.recoverable : undefined, false);
+  assert.equal(a5.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, false);
+  a5.host.dispose();
+
+  // Protocol violation -> recoverable: false.
+  const a6 = await activeHost();
+  void a6.host.onEvent(EVENT, CTX);
+  reply(a6.fake, a6.frame, { intent: { pose: 7 } });
+  const s6 = a6.host.state();
+  assert.equal(s6.status === "fallback" ? s6.recoverable : undefined, false);
+  a6.host.dispose();
+});

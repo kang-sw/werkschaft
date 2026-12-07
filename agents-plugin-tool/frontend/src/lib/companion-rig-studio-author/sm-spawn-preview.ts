@@ -10,10 +10,11 @@ const CUE_EVENTS: Readonly<Record<string, string>> = {
   unread_mail: "mail.recv", subagent_spawn: "subagent.spawn", subagent_return: "subagent.done", mail_sent: "mail.send",
 };
 
-/** Host notification overlays run independently of either script contract. */
+/** Legacy notification overlays yield to update scripts. */
 export function createStudioCuePreview(factory: RunnerFactory, pop: (spec: Pop) => unknown, now: () => number) {
   let identity = "", runner: CueRunner | undefined;
-  return (id: string, pack: SimPack) => {
+  return (id: string, pack: SimPack, updateActive = false) => {
+    if (updateActive) return;
     const event = CUE_EVENTS[id];
     if (!event) return;
     const notifications = pack.manifest["notifications"] as { auto_cues?: boolean } | undefined;

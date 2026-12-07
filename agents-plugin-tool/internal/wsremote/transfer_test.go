@@ -244,7 +244,8 @@ func TestTransferRequestBudgetAndAttachmentOwnerFilter(t *testing.T) {
 		t.Fatalf("non-attachment slot got request: %v %v", rows, err)
 	}
 	// Validate the bridge's actual owner filter with an attachments-only slot.
-	b := &Bridge{}
+	bf := newBridgeTestFixture(t, false)
+	b := &Bridge{opts: BridgeOptions{Store: bf.store}}
 	b.room.slots.Store(&roomSlotSnapshot{attachments: f.slots})
 	if !b.roomSyncOwner(PairedDevice{DeviceID: "device-a", SlotID: "slot-a"}, RoomSyncRow{SlotID: "slot-a", Kind: "transfer_approval_request"}) {
 		t.Fatal("attachments-only owner omitted")

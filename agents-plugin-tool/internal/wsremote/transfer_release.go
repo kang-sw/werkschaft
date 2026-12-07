@@ -128,7 +128,7 @@ func (s *Store) ReleaseTransfer(ctx context.Context, id string) error {
 	}
 	if terminal {
 		if t.Route == "room" {
-			err = errors.Join(err, s.finishRoomSend())
+			s.finishRoomSend()
 		}
 		err = errors.Join(err, s.purgeTransfer(id))
 	}

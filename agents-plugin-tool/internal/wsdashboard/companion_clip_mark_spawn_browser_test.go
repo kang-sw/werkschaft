@@ -16,26 +16,32 @@ import (
 	"time"
 )
 
-// The pack script answers clip:mark events through the update contract: m1
-// spawns a scene sticker on palm_r and a sparkle on the palm midpoint, m_end
-// swaps the base clip so the script's own spawns lose their owner.
+// The pack script answers clip:mark and mail:received events through the update
+// contract: m1 spawns a scene sticker on palm_r and a sparkle on the palm
+// midpoint, m_end swaps the base clip so the script's own spawns lose their
+// owner, and mail:received spawns the pack-owned mail_new cue on laptop#top.
 const clipMarkSpawnScript = `let cur = { clip: "mark_qa", seq: 1 }, last = null, n = 0;
 export function update(dtMs, events, ctx) {
-  let spawns;
+  const spawns = [];
   for (const e of events || []) {
-    if (e.kind !== "clip:mark") continue;
-    if (e.payload.mark === "m1") {
+    if (e.kind === "clip:mark") {
+      if (e.payload.mark === "m1") {
+        n++;
+        spawns.push(
+          { id: "palm", seq: n, kind: "sticker", assetId: "qa_dot", anchor: "palm_r", ttlMs: 9000 },
+          { id: "mid", seq: n, kind: "particle", assetId: "sparkle", anchor: ["midpoint", "palm_l", "palm_r"], ttlMs: 9000 },
+        );
+      }
+      if (e.payload.mark === "m_end") cur = { clip: "std:motion/nod", seq: 2 };
+    } else if (e.kind === "mail:received") {
+      if (ctx?.notifications?.autoCues === false || ctx?.notifications?.disabled?.includes("mail_new")) continue;
       n++;
-      spawns = [
-        { id: "palm", seq: n, kind: "sticker", assetId: "qa_dot", anchor: "palm_r", ttlMs: 9000 },
-        { id: "mid", seq: n, kind: "particle", assetId: "sparkle", anchor: ["midpoint", "palm_l", "palm_r"], ttlMs: 9000 },
-      ];
+      spawns.push({ id: "cue_mail_new", seq: n, kind: "particle", assetId: "mail_new", anchor: "laptop#top", ttlMs: 2400 });
     }
-    if (e.payload.mark === "m_end") cur = { clip: "std:motion/nod", seq: 2 };
   }
-  if (!spawns && cur === last) return null;
+  if (!spawns.length && cur === last) return null;
   last = cur;
-  return spawns ? { base: cur, spawns } : { base: cur };
+  return spawns.length ? { base: cur, spawns } : { base: cur };
 }
 `
 

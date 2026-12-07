@@ -8,7 +8,7 @@ import (
 func (s *Store) RoomManifest(convID string) (RoomManifest, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.syncRoomBindingLocked() != nil {
 		return RoomManifest{}, false
 	}
 	st, ok := s.rooms.manifests[convID]
@@ -52,6 +52,9 @@ func (s *Store) UpsertRoomManifest(fromSlot string, m RoomManifest) error {
 	}()
 	if s.closed {
 		return ErrClosed
+	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return err
 	}
 	cur, exists := s.rooms.manifests[m.ConvID]
 	if exists && !RoomManifestNewer(m, cur.Manifest) {
@@ -123,6 +126,9 @@ func (s *Store) AdmitRoomManifest(srcHost string, m RoomManifest) error {
 	if s.closed {
 		return ErrClosed
 	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return err
+	}
 	cur, exists := s.rooms.manifests[m.ConvID]
 	if !roomContainsHost(m, srcHost) && (!exists || !roomContainsHost(cur.Manifest, srcHost)) {
 		return nil
@@ -181,6 +187,9 @@ func (s *Store) ApplyRoomControl(fromSlot string, c RoomControl) error {
 	}()
 	if s.closed {
 		return ErrClosed
+	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return err
 	}
 	if _, duplicate := s.rooms.events[c.ControlID]; duplicate {
 		return nil
@@ -296,6 +305,9 @@ func (s *Store) AdmitRoomControl(srcHost string, c RoomControl) error {
 	if s.closed {
 		return ErrClosed
 	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return err
+	}
 	cur, exists := s.rooms.manifests[c.ConvID]
 	if !roomContainsHost(c.Manifest, srcHost) && (!exists || !roomContainsHost(cur.Manifest, srcHost)) {
 		return nil
@@ -381,6 +393,9 @@ func (s *Store) RoomHumanMessage(fromSlot string, m MessageEnvelope) error {
 	}()
 	if s.closed {
 		return ErrClosed
+	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		return err
 	}
 	cur, exists := s.rooms.manifests[m.ConvID]
 	if !exists || cur.Manifest.FanoutMode != RoomFanoutDaemon {

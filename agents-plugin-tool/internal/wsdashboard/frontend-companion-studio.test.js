@@ -19,7 +19,7 @@ function loadCompanion(globals = {}) {
     ...globals
   });
   context.window = context.window || {};
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, context };
@@ -309,65 +309,9 @@ test("Phase 2 finger presets conjugate for VRM 0.x: fingertips curl toward the p
   }
 });
 
-test("Phase 2 rig: finger bones are driven when present and missing finger bones are a silent no-op", async () => {
-  const THREE = await loadThree();
-  for (const ver of ["1", "0"]) {
-    const vrm = makeBustVrm(THREE, ver);
-    const { rig, step } = await mountRig(THREE, vrm);
-    assert.equal(rig.debugState().fingerBoneCount, 30, `VRM ${ver}: all 30 finger bones detected`);
-    step(1.2);
-    const idx = vrm.bones.get("leftIndexProximal").rotation;
-    assert.ok(Math.abs(idx.z) > 0.05, `VRM ${ver}: co-lead typing must curl the left index (z=${idx.z.toFixed(3)})`);
-    assert.ok(ver === "1" ? idx.z < 0 : idx.z > 0, `VRM ${ver}: left curl sign must follow VRM ${ver} conjugation`);
-    rig.dispose();
-  }
-  const bare = makeBustVrm(THREE, "1", { fingers: false });
-  const { rig, step, C } = await mountRig(THREE, bare);
-  assert.equal(rig.debugState().fingerBoneCount, 0);
-  C.setCoLeadBeat("phone-typing");
-  assert.doesNotThrow(() => step(1.0));
-  const co = rig.debugState().coLead;
-  assert.equal(co.palmGrip.mode, "anchor", "rigs without finger bones keep the legacy knuckle anchor");
-  rig.dispose();
-});
 
-test("Phase 2 held phone: diagonal palm cradle is invariant across VRM 0.x / 1.0", async () => {
-  const THREE = await loadThree();
-  const quats = {};
-  for (const ver of ["1", "0"]) {
-    const vrm = makeBustVrm(THREE, ver);
-    const { rig, step, C, scene } = await mountRig(THREE, vrm);
-    C.setCoLeadBeat("phone-typing");
-    step(1.5);
-    const st = rig.debugState();
-    const grip = st.coLead.palmGrip;
-    assert.equal(grip.mode, "palm", `VRM ${ver}: held phone must use the palm frame`);
-    assert.ok(grip.weight > 0.99, `VRM ${ver}: hold weight settles at 1`);
-    const phone = scene().children.find(c => c.name === "ws-colead-phone");
-    assert.ok(phone, "phone group in scene");
-    phone.updateMatrixWorld(true);
-    const q = phone.getWorldQuaternion(new THREE.Quaternion());
-    const screenN = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
-    // Recompute the palm normal from the live skeleton.
-    const S = C.vrmStudio;
-    const probe = S.createPalmProbe(THREE, "left");
-    S.samplePalmProbe(vrm.humanoid, probe);
-    const f = {};
-    assert.equal(C.vrmCoLeadPose.computePalmFrame(probe.wrist, probe.index, probe.middle, probe.little, "left", f), true);
-    const facing = dot(screenN, f.palmZ);
-    assert.ok(facing > 0.8 && facing < 0.98, `VRM ${ver}: screen tilts toward the palm side (${facing})`);
-    const longAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
-    assert.ok(dot(longAxis, f.palmX) < -0.8 && dot(longAxis, f.palmY) > 0.15,
-      `VRM ${ver}: handset runs diagonally across the cradle toward the fingers`);
-    const pos = phone.getWorldPosition(new THREE.Vector3());
-    const off = sub(pos, f.center);
-    assert.ok(dot(off, f.palmZ) > 0.7 * f.width, `VRM ${ver}: handset center clears the palm surface`);
-    assert.ok(Math.hypot(off.x, off.y, off.z) < 0.12, `VRM ${ver}: phone stays in the hand`);
-    quats[ver] = q;
-    rig.dispose();
-  }
-  assert.ok(Math.abs(quats["1"].dot(quats["0"])) > 1 - 1e-8, "held phone orientation must be identical on VRM 0.x and VRM 1.0");
-});
+
+
 
 function makeThemeEnv(initialAttr) {
   const attrs = initialAttr ? { "data-theme": initialAttr } : {};

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func writeAttempt(t *testing.T, l *Lock, e entry, identity Identity) {
@@ -173,5 +175,139 @@ func TestSnapshotTicketBeforeUUID(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal(got, want)
+	}
+}
+
+type closeTrackDomain struct {
+	*reapDomain
+	closes int
+}
+
+func (d *closeTrackDomain) Close() error {
+	d.closes++
+	return nil
+}
+
+func TestSnapshotReconcilesCachedPeersWithoutFencing(t *testing.T) {
+	l := testLock(t, t.TempDir(), Options{})
+	d := &closeTrackDomain{reapDomain: &reapDomain{fakeDomain: newFake(l), state: Alive}}
+	e := entry{boot: l.boot, ticket: 1, id: d.identity.Domain, generation: 1, phase: "held"}
+	writeAttempt(t, l, e, d.identity)
+	l.peers[e.id] = &peer{identity: d.identity, domain: d}
+
+	snap, err := l.Snapshot(testContext(t))
+	if err != nil || len(snap.Attempts) != 1 || d.closes != 0 || d.fences != 0 {
+		t.Fatalf("live attempt snapshot: snap=%+v err=%v closes=%d fences=%d", snap, err, d.closes, d.fences)
+	}
+
+	// Remove the record, then fail Snapshot via cancelled context and via a malformed filename.
+	if err := os.Remove(filepath.Join(l.dir, e.filename())); err != nil {
+		t.Fatal(err)
+	}
+	cancelledCtx, cancel := context.WithCancel(testContext(t))
+	cancel()
+	if _, err := l.Snapshot(cancelledCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	badPath := filepath.Join(l.dir, "junk")
+	if err := os.WriteFile(badPath, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Snapshot(testContext(t)); !errors.Is(err, ErrProtocol) {
+		t.Fatalf("expected ErrProtocol, got %v", err)
+	}
+	if len(l.peers) != 1 || d.closes != 0 || d.fences != 0 {
+		t.Fatalf("failed snapshot discarded cached peer: peers=%d closes=%d fences=%d", len(l.peers), d.closes, d.fences)
+	}
+
+	// Once the directory recovers and Snapshot succeeds, absent peers are closed without fencing.
+	if err := os.Remove(badPath); err != nil {
+		t.Fatal(err)
+	}
+	snap, err = l.Snapshot(testContext(t))
+	if err != nil || len(snap.Attempts) != 0 {
+		t.Fatalf("reconcile snapshot: snap=%+v err=%v", snap, err)
+	}
+	if len(l.peers) != 0 || d.closes != 1 || d.fences != 0 {
+		t.Fatalf("unexpected post-reconcile state: peers=%d closes=%d fences=%d", len(l.peers), d.closes, d.fences)
+	}
+
+	// Peers loaded concurrently with a newer epoch survive an older scan, then retire on the next scan.
+	stale := &closeTrackDomain{reapDomain: &reapDomain{fakeDomain: newFake(l), state: Alive}}
+	newer := &closeTrackDomain{reapDomain: &reapDomain{fakeDomain: newFake(l), state: Alive}}
+	l.peers[stale.identity.Domain] = &peer{identity: stale.identity, domain: stale, epoch: 0}
+	l.peers[newer.identity.Domain] = &peer{identity: newer.identity, domain: newer, epoch: l.scanSeq.Load() + 2}
+
+	if _, err := l.Snapshot(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if stale.closes != 1 || stale.fences != 0 {
+		t.Fatalf("stale peer not closed: closes=%d fences=%d", stale.closes, stale.fences)
+	}
+	if newer.closes != 0 || l.peers[newer.identity.Domain] == nil {
+		t.Fatalf("concurrent peer prematurely evicted: closes=%d present=%v", newer.closes, l.peers[newer.identity.Domain] != nil)
+	}
+	if _, err := l.Snapshot(testContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.peers) != 0 || newer.closes != 1 || newer.fences != 0 {
+		t.Fatalf("newer peer not closed on subsequent snapshot: peers=%d closes=%d fences=%d", len(l.peers), newer.closes, newer.fences)
+	}
+}
+
+func TestSnapshotNormalReleaseClosesObservedHandles(t *testing.T) {
+	dir := t.TempDir()
+	holder := testLock(t, dir, Options{})
+	observer := testLock(t, dir, Options{})
+	ctx := testContext(t)
+
+	for attempt := 0; attempt < 2; attempt++ {
+		s := startSupervisor(t)
+		lease, err := holder.Acquire(ctx, s.domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := observer.Snapshot(ctx)
+		if err != nil || len(snap.Attempts) != 1 || snap.Attempts[0].Liveness != Alive {
+			t.Fatalf("attempt %d live snapshot: snap=%+v err=%v", attempt, snap, err)
+		}
+		observer.peersMu.Lock()
+		cachedCount := len(observer.peers)
+		observer.peersMu.Unlock()
+		if cachedCount != 1 {
+			t.Fatalf("attempt %d expected 1 cached peer, got %d", attempt, cachedCount)
+		}
+
+		before := observer.CountFileIO()
+		for n := 0; n < 5; n++ {
+			if _, err := observer.Snapshot(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		after := observer.CountFileIO()
+		if after.Opens != before.Opens || after.Reads != before.Reads {
+			t.Fatalf("attempt %d steady snapshot reopened record: before=%+v after=%+v", attempt, before, after)
+		}
+
+		s.send(t, "EXIT")
+		_ = s.cmd.Wait()
+		wstestutil.Wait(t, "supervisor domain empty", func() (bool, string) {
+			empty, err := s.domain.Empty()
+			return err == nil && empty, fmt.Sprintf("empty=%v err=%v", empty, err)
+		})
+		if err := lease.Release(); err != nil {
+			t.Fatal(err)
+		}
+
+		snap, err = observer.Snapshot(ctx)
+		if err != nil || len(snap.Attempts) != 0 {
+			t.Fatalf("attempt %d post-release snapshot: snap=%+v err=%v", attempt, snap, err)
+		}
+		observer.peersMu.Lock()
+		cachedCount = len(observer.peers)
+		observer.peersMu.Unlock()
+		if cachedCount != 0 {
+			t.Fatalf("attempt %d leaked cached peer handles after normal release: %d", attempt, cachedCount)
+		}
 	}
 }

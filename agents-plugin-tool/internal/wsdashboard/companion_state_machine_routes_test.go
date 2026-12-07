@@ -141,6 +141,43 @@ func TestCompanionStateMachineReferenceRoute(t *testing.T) {
 	}
 }
 
+func TestCompanionStateMachineDefaultRoute(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	base := companionBase()
+	for _, query := range []string{"", "?rev=" + base.scriptDigest} {
+		w := companionTestRequest(f.d, f.cookie, "GET", companionDefaultStateMachineRoute+query, "")
+		h := w.Header()
+		wantCache := "private, no-cache"
+		if query != "" {
+			wantCache = "private, max-age=31536000, immutable"
+		}
+		if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), base.script) ||
+			h.Get("ETag") != "\""+base.scriptDigest+"\"" || h.Get(companionScriptDigestHeader) != base.scriptDigest ||
+			h.Get("Content-Type") != companionStateMachineType || h.Get("X-Content-Type-Options") != "nosniff" ||
+			h.Get("Content-Security-Policy") != companionStateMachineScriptCSP || h.Get("Cache-Control") != wantCache {
+			t.Fatalf("default script GET: %d %v", w.Code, h)
+		}
+	}
+	for _, method := range []string{"HEAD", "POST", "PUT", "DELETE"} {
+		w := companionTestRequest(f.d, f.cookie, method, companionDefaultStateMachineRoute, "")
+		if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET" {
+			t.Fatalf("default script %s: %d %v", method, w.Code, w.Header())
+		}
+	}
+	r := authRequest("GET", companionDefaultStateMachineRoute, "")
+	r.AddCookie(f.cookie)
+	r.Header.Set("If-None-Match", "\""+base.scriptDigest+"\"")
+	if w := authServe(f.d, r); w.Code != http.StatusNotModified || w.Body.Len() != 0 {
+		t.Fatalf("conditional GET: %d %s", w.Code, w.Body)
+	}
+	for _, query := range []string{"?rev=stale", "?rev=" + base.scriptDigest + "&rev=" + base.scriptDigest} {
+		w := companionTestRequest(f.d, f.cookie, "GET", companionDefaultStateMachineRoute+query, "")
+		if w.Code != http.StatusConflict || w.Header().Get("X-Companion-Current-Rev") != base.scriptDigest {
+			t.Fatalf("stale default revision: %d %v", w.Code, w.Header())
+		}
+	}
+}
+
 func TestCompanionStateMachineScriptRoute(t *testing.T) {
 	f := newCompanionClipFixture(t, companionSMManifestExtra(companionStateMachineFile))
 	companionTestWriteFile(t, f.dir, companionStateMachineFile, []byte(companionSMTestScript))

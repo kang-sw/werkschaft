@@ -10,7 +10,7 @@ const vm = require("node:vm");
 
 const { readAssetSource } = require("./asset-source.cjs");
 const read = name => readAssetSource("wsdashboard", name);
-const MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
+const MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
 
 function companion(globals = {}) {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, ...globals });
@@ -208,22 +208,24 @@ test("rail ask.open winners carry the source session title and reason", () => {
   assert.equal(done, null);
 });
 
-test("a sustained permission wait is calm and the ask.open startle stays brief", () => {
+test("permission vocabulary has no passive face and its directed startle stays brief", () => {
   const { C } = companion();
   const passive = C.timing().passive.permission;
-  assert.equal(passive.expression, "focused");
-  assert.notEqual(passive.expression, "oo");
+  assert.equal(passive.expression, undefined);
+  assert.equal(passive.pose, "stand");
+  assert.equal(passive.gaze, "whiteboard-ask");
   assert.equal(passive.fx, undefined, "no `!` badge on the sustained posture");
 
   const attention = vm.runInNewContext(read("dashboard-companion-builtins.js"), { window: {} }).scenarios.attention_point;
-  assert.equal(attention.expression, "oo");
+  assert.equal(attention.expression, undefined);
   assert.equal(attention.fx, "alert");
   assert.ok(attention.durationMs >= 2200 && attention.durationMs <= 2800, "startle " + attention.durationMs + "ms");
 
   const runner = C.scenarioRunner();
-  runner.fire("ask.open", 0, { routeKind: "session", pose: "stand", idleMs: 0 }, { source: "rail", rid: "bg" });
-  assert.equal(runner.tick(100).beat.expression, "oo");
-  assert.equal(runner.tick(attention.durationMs + 1), null, "the startle ends and the passive posture takes over");
+  const command = C.directedCommand({ scenario: "attention_point", ttl_ms: attention.durationMs }, null, runner);
+  runner.direct(command.beats, 0, command.ttl, command.id);
+  assert.equal(runner.tick(100).beat.expression, undefined);
+  assert.equal(runner.tick(attention.durationMs + 1), null, "the directed startle expires");
 });
 
 function fakeFocusEnv(opts = {}) {
@@ -423,7 +425,8 @@ test("the modal settings frame's presses relay as companion activity on the shel
     location: { origin: "http://localhost" },
     CustomEvent: class { constructor(type) { this.type = type; } },
     doc: { dispatchEvent(ev) { events.push(ev.type); } },
-    shSettingsEntry: { el: { contentWindow: settingsWin } },
+    shSettingsEntry: { el: { contentWindow: settingsWin, hidden: false, getClientRects: () => [{}] } },
+    shCommandMessage: () => false,
     shCloseSettings() { calls.push("close"); },
     shOpenSettings() { calls.push("open"); },
     shCompanion: null,
@@ -443,11 +446,10 @@ test("the modal settings frame's presses relay as companion activity on the shel
   assert.equal(events.length, 3, "a close, a foreign origin and an unknown frame relay nothing");
 });
 
-test("the stage dozes on away edges and unsubscribes on dispose", () => {
+test("the stage tracks away edges and unsubscribes on dispose", () => {
   const src = read("dashboard-companion-stage.js");
   assert.match(src, /C\.focus\?\.subscribe\?\.\(/);
   assert.match(src, /stopAway\?\.\(\);/);
-  assert.match(src, /awayDoze = !phoneBusy && S\.userAway && S\.posture\.activity !== "permission"/);
   const signals = read("dashboard-companion-stage-signals.js");
   assert.match(signals, /S\.alertCtrl\?\.show\(signal\)/);
   for (const name of ["dashboard-companion-focus.js", "dashboard-companion-alert.js"]) {

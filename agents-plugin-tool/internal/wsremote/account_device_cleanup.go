@@ -21,6 +21,7 @@ func (b *Bridge) deletePairedDevice(d PairedDevice) error {
 	if err := b.opts.Store.DeleteDevice(d.DeviceID); err != nil {
 		return err
 	}
+	b.dropPushCooldown(d.SlotID)
 	b.mu.Lock()
 	delete(b.online, d.SlotID)
 	b.mu.Unlock()

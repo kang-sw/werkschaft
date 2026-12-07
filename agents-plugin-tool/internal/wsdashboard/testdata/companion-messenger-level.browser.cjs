@@ -146,6 +146,9 @@ async function run(browser, theme, counters) {
     console.log('@@handoff livesession');
     await page.waitForFunction(() => document.querySelector('#companion-messenger iframe.ws-cm-frame')?.getAttribute('src') === '/s/livesession?frame=1&compact=1', null, { timeout: 20000 });
     out.handoff = (await probe()).brainSrc;
+    // Reset the daemon through the wrapper before the next theme reuses it.
+    console.log('@@handoff boardsession');
+    await page.waitForFunction(() => document.querySelector('#companion-messenger iframe.ws-cm-frame')?.getAttribute('src') === '/s/boardsession?frame=1&compact=1', null, { timeout: 20000 });
   }
   p = await toggle(false);
   assert.equal(p.open, false, `${theme} wide: a second click closes it`);

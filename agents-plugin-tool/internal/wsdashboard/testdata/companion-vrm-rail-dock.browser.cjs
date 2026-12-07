@@ -633,20 +633,21 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     await page.waitForTimeout(280);
 
     // Hover over companion slot center -> gear stays hidden at rest; hovering .ws-companion-dock reveals it cleanly inside #rail-companion-slot.
+    const GEAR = '.ws-companion-gear:not(.ws-companion-remote)';
     const hoverTarget = await readLayout();
     await page.mouse.move(
       Math.floor(hoverTarget.slotRect.left + hoverTarget.slotRect.width * 0.5),
       Math.floor(hoverTarget.slotRect.top + hoverTarget.slotRect.height * 0.5)
     );
     await page.waitForTimeout(180);
-    const restOpacity = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity));
+    const restOpacity = await page.evaluate((g) => parseFloat(getComputedStyle(document.querySelector(g)).opacity), GEAR);
     assert.equal(restOpacity, 0, `gear must stay hidden when not hovering .ws-companion-dock, got opacity=${restOpacity}`);
     // Hover the dock's own padding (left of the gear) so only the dock-hover reveal applies.
     const dockBox = await page.locator('.ws-companion-dock').boundingBox();
     await page.mouse.move(Math.floor(dockBox.x + 3), Math.floor(dockBox.y + dockBox.height * 0.5));
-    await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity) >= 0.48, null, { timeout: 2000 });
-    const hoverCheck = await page.evaluate(() => {
-      const gear = document.querySelector('.ws-companion-gear');
+    await page.waitForFunction((g) => parseFloat(getComputedStyle(document.querySelector(g)).opacity) >= 0.48, GEAR, { timeout: 2000 });
+    const hoverCheck = await page.evaluate((g) => {
+      const gear = document.querySelector(g);
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
       const gr = gear.getBoundingClientRect();
       const style = getComputedStyle(gear);
@@ -660,15 +661,15 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
         vh: window.innerHeight,
         laptopInfo: window.WsCompanion.debugStage()?.vrm?.colead || null
       };
-    });
+    }, GEAR);
     assert.equal(hoverCheck.gearHidden, false, 'gear control should be present');
     assert.ok(hoverCheck.gearOpacity >= 0.48 && hoverCheck.gearOpacity <= 0.6, `dock-hovered gear button should fade in slightly dimmed (~0.5), got opacity=${hoverCheck.gearOpacity}`);
     assert.equal(hoverCheck.gearInsideSlot, true, 'gear button must stay inside #rail-companion-slot');
     assert.equal(hoverCheck.gearReachable, true, 'gear button must be directly clickable');
-    const gearBox = await page.locator('.ws-companion-gear').boundingBox();
+    const gearBox = await page.locator(GEAR).boundingBox();
     await page.mouse.move(Math.floor(gearBox.x + gearBox.width * 0.5), Math.floor(gearBox.y + gearBox.height * 0.5));
-    await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity) >= 0.9, null, { timeout: 2000 });
-    const directOpacity = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity));
+    await page.waitForFunction((g) => parseFloat(getComputedStyle(document.querySelector(g)).opacity) >= 0.9, GEAR, { timeout: 2000 });
+    const directOpacity = await page.evaluate((g) => parseFloat(getComputedStyle(document.querySelector(g)).opacity), GEAR);
     assert.ok(directOpacity >= 0.9, `directly hovered gear button must be crisp (~0.95), got opacity=${directOpacity}`);
     const hoverLaptopShot = shots ? await page.screenshot({ clip: await railBottomClip() }) : null;
 

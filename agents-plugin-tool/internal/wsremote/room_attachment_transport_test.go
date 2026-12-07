@@ -17,7 +17,8 @@ func TestRoomAttachmentTransportCapabilityRecheck(t *testing.T) {
 			row = r
 		}
 	}
-	bridge := &Bridge{}
+	bf := newBridgeTestFixture(t, false)
+	bridge := &Bridge{opts: BridgeOptions{Store: bf.store}}
 	bridge.room.slots.Store(&roomSlotSnapshot{attachments: f.attachSlots})
 	raw, err := bridge.roomAttachmentPayload(row)
 	if err != nil || !strings.Contains(string(raw), "\"attachments\"") {
@@ -61,7 +62,8 @@ func TestRoomAttachmentTransportCapabilityRecheck(t *testing.T) {
 
 func TestRoomHumanAttachmentCompletionPreservesOriginalDescriptors(t *testing.T) {
 	f := newRoomAttachFixture(t, true)
-	bridge := &Bridge{roomSync: bridgeRoomSync{mailbox: f.s}}
+	bf := newBridgeTestFixture(t, false)
+	bridge := &Bridge{opts: BridgeOptions{Store: bf.store}, roomSync: bridgeRoomSync{mailbox: f.s}}
 	bridge.room.slots.Store(&roomSlotSnapshot{account: map[string]bool{"slot-two": true}})
 	original := bridgeTestMessage("human-complete", f.manifest.ConvID, "alpha")
 	original.ConvKind = Group

@@ -272,13 +272,18 @@ func (s *Store) sendRoomEventLocked(p PeerRecord, text, kind string, attachments
 	return nil
 }
 
-func (s *Store) finishRoomSend() error {
-	err := s.DeliverPendingRoomLocal(context.Background())
+// finishRoomSend attempts immediate local sibling delivery and wakes the bridge
+// after the origin event has already committed. A transient local enqueue error
+// is logged and retried independently by the bridge actor rather than turning an
+// accepted room send into a caller-visible failure that would duplicate fan-out.
+func (s *Store) finishRoomSend() {
+	if err := s.DeliverPendingRoomLocal(context.Background()); err != nil && s.opts.Logf != nil {
+		s.opts.Logf("remote room local delivery deferred for retry: %v", err)
+	}
 	s.mu.Lock()
 	notify := s.rooms.context.Notify
 	s.mu.Unlock()
 	if notify != nil {
 		notify()
 	}
-	return err
 }

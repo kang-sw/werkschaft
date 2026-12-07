@@ -21,7 +21,7 @@ type BridgeMailbox interface {
 }
 
 type WebPushDelivery interface {
-	Send(context.Context, DevicePushRecord) (expired bool, err error)
+	Send(context.Context, DevicePushRecord, WebPushPayload) (expired bool, err error)
 }
 
 type BridgeOptions struct {
@@ -38,6 +38,7 @@ type BridgeOptions struct {
 	RetryInitial  time.Duration
 	RetryMax      time.Duration
 	AckTimeout    time.Duration
+	PushCooldown  time.Duration
 	MeshNotice    func(string, string) error
 	MeshNotices   MeshNoticeSink
 }
@@ -92,8 +93,9 @@ type bridgeRetry struct {
 	delay time.Duration
 }
 type bridgePush struct {
-	device PairedDevice
-	seq    int64
+	device  PairedDevice
+	seq     int64
+	payload WebPushPayload
 }
 type bridgePushResult struct {
 	job     bridgePush
@@ -138,6 +140,7 @@ type Bridge struct {
 	localGeneration uint64
 	pushed          map[int64]bool
 	pushPending     []bridgePush
+	pushAlerts      map[pushCooldownKey]time.Time
 	inbound         []TransportEvent
 	lastDirectory   []SessionDirectoryEntry
 	recoverPairs    bool
@@ -165,6 +168,9 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	}
 	if opts.RetryMax < opts.RetryInitial {
 		opts.RetryMax = opts.RetryInitial
+	}
+	if opts.PushCooldown <= 0 {
+		opts.PushCooldown = 10 * time.Second
 	}
 	if opts.AckTimeout <= 0 {
 		opts.AckTimeout = 30 * time.Second
@@ -653,6 +659,7 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 		b.flights = map[string]bridgeFlight{}
 		b.inbound = nil
 	case TransportEventDeviceOnline:
+		b.dropPushCooldown(ev.SlotID)
 		if d, ok := b.deviceForSlot(ev.SlotID); ok {
 			b.mu.Lock()
 			b.online[ev.SlotID] = true
@@ -824,6 +831,8 @@ func (b *Bridge) admitRemote(ev TransportEvent) bool {
 	switch header.Type {
 	case "transfer_approval_decision":
 		return b.admitTransferDecision(d.SlotID, raw)
+	case "push_prefs_upsert":
+		return b.admitPushPrefs(d, raw)
 	case "device_capabilities":
 		return b.admitDeviceCapabilities(d, raw)
 	case "room_manifest_upsert", "room_control":
@@ -1024,7 +1033,7 @@ func (b *Bridge) queuePush(d PairedDevice, row OutboxRow) {
 		}
 	}
 	b.pushed[row.Seq] = true
-	b.pushPending = append(b.pushPending, bridgePush{d, row.Seq})
+	b.enqueueWebPush(d, row.Seq, b.outboxPushRequest(row))
 }
 func (b *Bridge) flushPush() {
 	for len(b.pushPending) > 0 {
@@ -1047,7 +1056,7 @@ func (b *Bridge) pushWorker() {
 			if !ok || !reflect.DeepEqual(current.Push, job.device.Push) {
 				continue
 			}
-			expired, _ := b.opts.PushSender.Send(b.ctx, *job.device.Push)
+			expired, _ := b.opts.PushSender.Send(b.ctx, *job.device.Push, job.payload)
 			select {
 			case b.pushResults <- bridgePushResult{job, expired}:
 			case <-b.ctx.Done():

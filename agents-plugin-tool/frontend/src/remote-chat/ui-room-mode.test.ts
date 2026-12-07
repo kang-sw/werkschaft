@@ -106,6 +106,8 @@ test("daemon hop-limit Continue stays visible and calls continueHops", () => {
   const banner = find(root, ".rc-loop-banner"); assert.ok(visible(banner));
   banner.querySelectorAll("button")[0]!.click();
   assert.deepEqual(calls, ["g"]);
+  chat.update(group({ fanout_mode: "daemon", hop_paused: false }), [], data);
+  assert.ok(!visible(banner));
 });
 
 test("display-only messages show sender attribution and one badge per stop reason", () => {
@@ -114,7 +116,7 @@ test("display-only messages show sender attribution and one badge per stop reaso
     [{ event_id: "a", stop_reason: "paused", forwarding_stopped: true }, "Forwarding paused"],
     [{ event_id: "b", stop_reason: "hop_limit", forwarding_stopped: true }, "Hop limit reached"],
     [{ event_id: "c", stop_reason: "loop_breaker", forwarding_stopped: true }, "Loop guard stopped forwarding"],
-    [{ event_id: "d", stop_reason: "peer_unsupported", skipped_hosts: ["lab", "old"] }, "Not delivered to: Lab Box, old"],
+    [{ event_id: "d", stop_reason: "peer_unsupported", skipped_hosts: ["lab", "old"] }, "Not delivered to: lab, old"],
     [{ event_id: "e", stop_reason: "mesh_unavailable", forwarding_stopped: true }, "Agent mesh unavailable"],
     [{ event_id: "f", stop_reason: "", forwarding_stopped: true }, "Forwarding paused"],
     [{ event_id: "g", stop_reason: "" }, ""],

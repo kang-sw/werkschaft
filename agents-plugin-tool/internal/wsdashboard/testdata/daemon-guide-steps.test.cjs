@@ -453,7 +453,9 @@ test("the companion answers guide states at 0ms and releases everything", () => 
   const removed = [];
   // The stub enforces the live contract: ws-companion-command is answered only for
   // sessionId "*" with VRM_EXPRESSIONS ids, a BUILTIN_VRM_GESTURES gesture, and a
-  // directed ttl in [1000, 15000]; an unknown field is dropped like directedCommand.
+  // directed ttl in [1000, 15000]; an unknown field is dropped like directedCommand,
+  // and a beat left with neither expression nor gesture is dropped like a command
+  // with nothing to show.
   const EXPRESSIONS = new Set(["idle", "idle_doze", "focused", "half_lid", "oo", "cry", "happy", "wink", "merong", "startled", "annoyed"]);
   const BUILTIN = new Set(["knock_startle", "annoyed_tap", "wakeup_jolt", "phone_buzz", "phone_pickup", "phone_typing", "phone_putdown", "phone_merong_facedown"]);
   const stage = (d) => {
@@ -461,6 +463,7 @@ test("the companion answers guide states at 0ms and releases everything", () => 
     if (d.expression != null && !EXPRESSIONS.has(d.expression)) return rejected.push(["expression", d.expression]);
     if (d.gesture != null && !BUILTIN.has(d.gesture)) return rejected.push(["gesture", d.gesture]);
     if (!(d.ttl_ms >= 1000 && d.ttl_ms <= 15000)) return rejected.push(["ttl", d.ttl_ms]);
+    if (d.expression == null && d.gesture == null) return;
     played.push(d.expression || d.gesture);
   };
   const document = {
@@ -501,10 +504,10 @@ test("the companion answers guide states at 0ms and releases everything", () => 
   assert.equal(roots[0].attrs["data-guide"], undefined, "the finish aura expires on its own");
   clk.advance(400);
   fire("off_target");
-  assert.equal(played.at(-1), "oo");
+  assert.equal(played.length, 2, "the off_target beat carries no expression any more");
   clk.advance(100);
   fire("after_click");
-  assert.equal(played.at(-1), "oo", "beats inside the gesture gap are rate limited");
+  assert.equal(played.length, 2, "beats inside the gesture gap are rate limited");
   assert.deepEqual(rejected, [], "the stage never rejected a guide beat");
   assert.equal(C.triggerGesture("point"), false, "the stub rejects names the VRM rig does not handle");
   C.guideReflex.dispose();

@@ -29,6 +29,10 @@ func (s *Store) admitRoomEvent(ctx context.Context, srcHost string, ev RoomEvent
 		s.mu.Unlock()
 		return ErrClosed
 	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	if _, exists := s.rooms.events[ev.OriginEventID]; exists {
 		s.mu.Unlock()
 		return s.deliverRoomLocal(ctx, ev.OriginEventID)
@@ -143,6 +147,10 @@ func (s *Store) DeliverPendingRoomLocal(ctx context.Context) error {
 		s.mu.Unlock()
 		return ErrClosed
 	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
 	ids := []string{}
 	for id, event := range s.rooms.events {
 		if len(event.Pending) > 0 {
@@ -168,12 +176,17 @@ func (s *Store) deliverRoomLocal(ctx context.Context, id string) error {
 	defer s.release(key)
 	for {
 		s.mu.Lock()
+		if err := s.syncRoomBindingLocked(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
 		event, exists := s.rooms.events[id]
 		if !exists || len(event.Pending) == 0 {
 			s.mu.Unlock()
 			return nil
 		}
 		request := event.Pending[0]
+		request.RoomBinding = s.rooms.binding
 		s.mu.Unlock()
 		_, err := s.AdmitInbound(ctx, request)
 		if err != nil {
@@ -192,7 +205,15 @@ func (s *Store) deliverRoomLocal(ctx context.Context, id string) error {
 			s.mu.Unlock()
 			return ErrClosed
 		}
-		event = s.rooms.events[id]
+		if err := s.syncRoomBindingLocked(); err != nil {
+			s.mu.Unlock()
+			return err
+		}
+		event, exists = s.rooms.events[id]
+		if !exists || len(event.Pending) == 0 {
+			s.mu.Unlock()
+			return nil
+		}
 		event.Pending = append([]InboundRequest(nil), event.Pending[1:]...)
 		err = s.roomWrite(nil, &event, nil, nil)
 		s.mu.Unlock()

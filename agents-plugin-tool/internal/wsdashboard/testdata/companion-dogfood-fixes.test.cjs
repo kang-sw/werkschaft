@@ -1,4 +1,4 @@
-// Companion dogfood fixes: compact thinking overlay layout and sleep-texting.
+// Companion dogfood fixes: compact thinking overlay layout and interaction presence.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -7,7 +7,7 @@ const vm = require("node:vm");
 
 const assets = path.join(__dirname, "..", "assets");
 const read = name => fs.readFileSync(path.join(assets, name), "utf8");
-const MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
+const MODULES = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-pose-beats", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
 
 function companion() {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController });
@@ -35,52 +35,31 @@ test("compact CSS overlays the motion canvas over the flex column without :has("
   assert.match(read("dashboard-conv-motion.css"), /grid-area:\s*convo/);
 });
 
-test("stage gates awayDoze and dozing on an active phone (real source lines)", () => {
-  const src = read("dashboard-companion-stage.js");
-  const a = src.match(/const phoneBusy = [^\n]*\n\s*const awayDoze = [^\n]*/);
-  const d = src.match(/S\.dozing = [^\n]*/);
-  assert.ok(a && d, "the doze lines are found");
-  const run = (co, S) => JSON.parse(vm.runInNewContext(`${a[0]}\n${d[0]}\nJSON.stringify({ phoneBusy, awayDoze, dozing: S.dozing })`, { co, S, idleMs: 0 }));
-  const base = () => ({ userAway: true, now: 10000, dozeWakeUntil: 0, dozing: true, posture: { activity: "idle" } });
-  assert.deepEqual(run({ phoneMode: "typing" }, base()), { phoneBusy: true, awayDoze: false, dozing: false });
-  assert.deepEqual(run({ phoneMode: "pickup" }, base()), { phoneBusy: true, awayDoze: false, dozing: false });
-  assert.deepEqual(run({ phoneMode: "desk" }, base()), { phoneBusy: false, awayDoze: true, dozing: true });
-  assert.deepEqual(run(null, base()), { phoneBusy: false, awayDoze: true, dozing: true }, "no co-lead state stays safe");
-  assert.deepEqual(run(undefined, base()), { phoneBusy: false, awayDoze: true, dozing: true });
-});
-
-test("phoneWake resets busy/idle timers and extends the wake window", () => {
+test("phoneWake resets the idle-event cadence", () => {
   const { C } = companion();
-  const S = { now: 10000, lastBusy: 0, nextIdle: 0, dozeWakeUntil: 20000, activeRid: "r1", runner: C.scenarioRunner() };
+  const S = { now: 10000, lastBusy: 0, nextIdle: 0, activeRid: "r1", runner: C.scenarioRunner() };
   const sig = C.stageSignals.create(S, {});
   sig.phoneWake();
   assert.equal(S.lastBusy, 10000);
   assert.equal(S.nextIdle, 55000);
-  assert.equal(S.dozeWakeUntil, 20000, "never shortens an existing wake");
-  S.dozeWakeUntil = 0;
   sig.phoneWake();
-  assert.equal(S.dozeWakeUntil, 13000);
   for (const g of ["phone_pickup", "phone_typing"]) {
-    S.lastBusy = 0; S.nextIdle = 0; S.dozeWakeUntil = 0;
+    S.lastBusy = 0; S.nextIdle = 0;
     sig.command({ sessionId: "r1", gesture: g });
     assert.equal(S.lastBusy, 10000, g);
-    assert.equal(S.dozeWakeUntil, 13000, g);
   }
   S.lastBusy = 0;
   sig.command({ sessionId: "r1", gesture: "phone_putdown" });
   assert.equal(S.lastBusy, 0, "putdown does not wake");
 });
 
-test("reflex user-send wakes the stage even without a rig", () => {
-  const { C } = companion();
-  let wakes = 0;
-  C.phoneWake = () => { wakes++; };
-  C.triggerGesture = () => false;
+test("user-send reports conductor input even without a rig", () => {
+  const { C } = companion(), events = [];
+  C.stateMachine = { reportSignal: (...args) => events.push(args) };
+  C.triggerGesture = () => assert.fail("send cannot start a host gesture");
   C.reflex.onUserSend();
-  assert.equal(wakes, 1);
-  C.triggerGesture = () => true;
-  C.reflex.onUserSend();
-  assert.equal(wakes, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(events)), [["user:message_send", {surface: "companion-messenger"}]]);
+  assert.equal(C.reflex.isPhoneHoldActive(), false);
 });
 
 test("messenger relays frame presence and sends as ws-shell-activity", () => {
@@ -118,14 +97,14 @@ test("messenger relays frame presence and sends as ws-shell-activity", () => {
 
 test("phone_active snapshots and gesture case wake the stage", () => {
   const { C } = companion();
-  const S = { now: 5000, lastBusy: 0, nextIdle: 0, dozeWakeUntil: 0, activeRid: "r1", runner: C.scenarioRunner(), latestPhoneSnap: null, unreadBadge: { hidden: true, textContent: "" }, character: { dataset: {} } };
+  const S = { now: 5000, lastBusy: 0, nextIdle: 0, activeRid: "r1", runner: C.scenarioRunner(), latestPhoneSnap: null, unreadBadge: { hidden: true, textContent: "" }, character: { dataset: {} } };
   const sig = C.stageSignals.create(S, { isVrm: () => false });
   sig.phoneState({ state: "phone_active", seq: 1 });
   assert.equal(S.lastBusy, 5000);
   S.lastBusy = 0;
   sig.command({ sessionId: "r1", gesture: " Phone_Typing " });
   assert.equal(S.lastBusy, 5000);
-  const bad = { now: NaN, lastBusy: 7, nextIdle: 7, dozeWakeUntil: 7 };
+  const bad = { now: NaN, lastBusy: 7, nextIdle: 7 };
   C.stageSignals.create(bad, {}).phoneWake();
   assert.equal(bad.lastBusy, 7, "a non-finite clock is a no-op");
 });
@@ -146,7 +125,7 @@ test("rejected visuals still admit fresh dialogue and mood", () => {
     }
   };
   const sig = C.stageSignals.create(S, { markVrmActivity() {}, schedule() {} });
-  S.runner.fire("ask.open", 0, {});
+  S.runner.acceptsDirect = () => false;
   const payload = {
     sessionId: "r1", seq: 2, epoch: "a", gesture: "phone_pickup",
     breakout: "roam", mood: {}, quip: "Still here"
@@ -155,7 +134,7 @@ test("rejected visuals still admit fresh dialogue and mood", () => {
   assert.deepEqual(calls, ["mood", ["Still here", true]]);
   assert.equal(C.reflex.isPhoneHoldActive(), false);
   assert.equal(S.lastBusy, 0);
-  assert.equal(S.runner.tick(100).entry.id, "attention_point");
+  assert.equal(S.runner.tick(100), null);
   S.rig = null;
   assert.equal(sig.command({ ...payload, seq: 3, mood: null, quip: "" }), false);
   assert.equal(S.pendingPhoneGesture, "");
@@ -164,25 +143,13 @@ test("rejected visuals still admit fresh dialogue and mood", () => {
   assert.equal(S.pendingPhoneGesture, "");
 });
 
-test("sparse direction keeps the running rule choreography and its clock", () => {
-  const { C } = companion();
-  const runner = C.scenarioRunner({
-    choreography: {
-      on: "test.start", priority: 40,
-      steps: [{ pose: "typing", gaze: "scan", ms: 100 }, { pose: "perched", gaze: "up", ms: 1800 }]
-    }
-  });
-  runner.fire("test.start", 0, {});
-  const base = runner.tick(30);
+test("sparse direction keeps its partial fields and expires without host playback", () => {
+  const { C } = companion(), runner = C.scenarioRunner();
   const overlay = C.directedCommand({ fx: "sparkle", ttl_ms: 1000 }, null, runner);
   runner.direct(overlay.beats, 30, overlay.ttl, overlay.id, overlay.partial);
-  runner.fire("session.celebrate", 40, {});
   const playing = runner.tick(150);
   assert.equal(playing.entry.id, "directed");
   assert.equal(playing.partial, true);
   assert.deepEqual(Object.keys(playing.beat), ["fx"]);
-  assert.equal(runner.ruleBeat(), base);
-  assert.equal(base.beat.pose, "perched");
-  assert.equal(base.start, 100);
-  assert.equal(runner.tick(1030), base);
+  assert.equal(runner.tick(1030), null);
 });

@@ -79,7 +79,8 @@ func TestBridgeAttachmentHealthAndSnapshots(t *testing.T) {
 }
 
 func TestBridgeAttachmentOwnerSlotsAndMeshFeatures(t *testing.T) {
-	b := &Bridge{}
+	f := newBridgeTestFixture(t, false)
+	b := &Bridge{opts: BridgeOptions{Store: f.store}}
 	owners := []RoomOwnerSlot{}
 	owners = appendAttachmentOwner(owners, PairedDevice{DeviceID: "owner", SlotID: "slot"}, []string{"attachments"})
 	owners = appendAttachmentOwner(owners, PairedDevice{DeviceID: "old", SlotID: "old"}, []string{"room_sync"})

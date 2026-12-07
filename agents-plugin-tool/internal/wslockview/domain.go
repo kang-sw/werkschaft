@@ -42,3 +42,18 @@ func (p *Projector) DomainEmpty(lane, domain string) (bool, error) {
 	}
 	return true, nil
 }
+
+// DomainEmptyProfile never uses local absence as proof for a remote host.
+// Only a terminal worker ControlExit relayed by its controller acknowledges
+// fence/release. Missing/evicted proof (including after restart) stays unknown.
+func (p *Projector) DomainEmptyProfile(profile, lane, domain string) (bool, error) {
+	if profile == "" {
+		return p.DomainEmpty(lane, domain)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if proof, ok := p.remoteCleanup[domain]; ok && proof.Profile == profile && proof.Lane == lane {
+		return true, nil
+	}
+	return false, fmt.Errorf("remote profile %q cleanup has not been acknowledged", profile)
+}

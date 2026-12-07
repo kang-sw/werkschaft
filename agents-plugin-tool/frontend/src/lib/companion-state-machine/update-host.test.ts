@@ -31,11 +31,12 @@ function fixture() {
     for (;;) {
       const due = [...timers.entries()].filter(([, t]) => t.at <= target).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
       if (!due) break;
-      timers.delete(due[0]); now = due[1].at; due[1].fn();
+      timers.delete(due[0]); now = Math.max(now, due[1].at); due[1].fn();
     }
     now = target;
   };
   return { host, posts, states, swaps, diagnostics, timers, send, advance,
+    stall(ms: number) { now += ms; },
     hidden(value: boolean) { hidden = value; for (const fn of visibility) fn(); },
     get removed() { return removed; },
     async ready(contract = "update") {
@@ -203,4 +204,62 @@ test("stepUpdate posts ack:true, resolves holds on alive, returns state/swap, an
   const stalled = await stallPromise;
   assert.equal(stalled.fallback, true);
   assert.equal(f.host.state().status, "fallback");
+});
+
+test("ack and stepUpdate hard watchdogs measure responsive time, invalidate on visibility, and classify recoverable", async () => {
+  // Ack watchdog survives a single long main-thread stall and invalidates across visibility changes.
+  const f = fixture(); await f.ready();
+  f.host.startUpdateTicker(ctx);
+  f.advance(1000);
+  const ack = f.updates().at(-1)!;
+  assert.equal(ack.ack, true);
+  f.stall(1000);
+  f.advance(0);
+  assert.equal(f.host.state().status, "active", "single main-thread stall consumes only one 100 ms slice");
+  f.send({ type: "alive", seq: ack.seq, durationMs: 1 });
+  f.advance(50);
+  const ack2 = f.updates().at(-1)!;
+  assert.equal(ack2.ack, true);
+  f.advance(200);
+  f.hidden(true);
+  f.advance(5000);
+  assert.equal(f.host.state().status, "active");
+  f.hidden(false);
+  f.advance(249);
+  assert.equal(f.host.state().status, "active", "resumed ack gets a full 250 ms responsive window");
+  f.advance(1);
+  const st = f.host.state();
+  assert.equal(st.status, "fallback");
+  assert.equal(st.status === "fallback" ? st.recoverable : undefined, true);
+  assert.equal(f.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, true);
+  f.host.dispose();
+
+  // stepUpdate hard watchdog survives stalls, invalidates on visibility, and marks stall recoverable: true.
+  const f2 = fixture(); await f2.ready();
+  const pending = f2.host.stepUpdate!(50, [], ctx());
+  f2.stall(500);
+  f2.advance(0);
+  assert.equal(f2.host.state().status, "active");
+  f2.advance(100);
+  f2.hidden(true);
+  f2.advance(2000);
+  f2.hidden(false);
+  f2.advance(249);
+  assert.equal(f2.host.state().status, "active");
+  f2.advance(1);
+  assert.equal((await pending).fallback, true);
+  const st2 = f2.host.state();
+  assert.equal(st2.status === "fallback" ? st2.recoverable : undefined, true);
+  assert.equal(f2.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, true);
+  f2.host.dispose();
+
+  // Protocol violation in update-host is classified recoverable: false.
+  const f3 = fixture(); await f3.ready();
+  const bad = f3.host.stepUpdate!(50, [], ctx());
+  f3.reply(f3.updates().at(-1)!, { protocolError: "not cloneable" });
+  assert.equal((await bad).fallback, true);
+  const st3 = f3.host.state();
+  assert.equal(st3.status === "fallback" ? st3.recoverable : undefined, false);
+  assert.equal(f3.diagnostics.findLast(d => d.kind === "fallback")?.recoverable, false);
+  f3.host.dispose();
 });

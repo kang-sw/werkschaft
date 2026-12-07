@@ -130,6 +130,16 @@ export interface PushCredentials {
   vapid_private_jwk: VapidPrivateJWK;
 }
 
+export type PushPreviewMode = "full" | "sender_only" | "generic";
+export interface DevicePushPrefs { preview_mode: PushPreviewMode }
+export interface PushPrefsUpsertEnvelope {
+  v: 1;
+  type: "push_prefs_upsert";
+  preview_mode: PushPreviewMode;
+  muted_conv_ids: string[];
+  ts: string;
+}
+
 export interface PushSubscribeEnvelope {
   v: 1;
   type: "push_subscribe";
@@ -201,8 +211,16 @@ export interface DirectoryDeltaEnvelope {
   ts: string;
 }
 
+export type RoomTrafficEnvelope = RoomManifestUpsertEnvelope | RoomControlEnvelope;
+export interface PendingRoomSync {
+  id: string;
+  hosts: string[];
+  account_id?: string;
+  slot_id?: string;
+  envelope: RoomTrafficEnvelope;
+}
 export type HostEnvelope = TransferApprovalRequestEnvelope | TransferApprovalStatusEnvelope | RoomSyncManifestEnvelope | RoomSyncEventEnvelope | DirectorySnapshotEnvelope | DirectoryDeltaEnvelope | ReplyEnvelope | ReceiptEnvelope | TurnStatusEnvelope | SystemNoticeEnvelope;
-export type DeviceEnvelope = TransferApprovalDecisionEnvelope | DeviceCapabilitiesEnvelope | RoomManifestUpsertEnvelope | RoomControlEnvelope | MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
+export type DeviceEnvelope = TransferApprovalDecisionEnvelope | PushPrefsUpsertEnvelope | DeviceCapabilitiesEnvelope | RoomManifestUpsertEnvelope | RoomControlEnvelope | MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
 
 export interface RemoteAPIError {
   code: string;
@@ -310,9 +328,13 @@ export interface ContactSession extends SessionDirectoryEntry {
 }
 
 export interface ConversationRecord {
+  push_muted?: boolean;
   fanout_mode?: FanoutMode;
   manifest_rev?: number;
   updated_by_device?: string;
+  daemon_account_id?: string;
+  daemon_hop_event_ts?: string;
+  pending_room_sync?: PendingRoomSync[];
   conv_id: string;
   conv_kind: ConversationKind;
   room_title: string;
@@ -418,6 +440,7 @@ export interface MountedRemoteChat {
   dropRailPointer(x: number, y: number): boolean;
   setVisible(visible: boolean): void;
   focusLatestUnread(): void;
+  focusConversation(convId: string): boolean;
   openTab(tab: "chats" | "addressbook" | "serve" | "settings"): void;
   refreshServe(): Promise<void>;
   destroy(): void;

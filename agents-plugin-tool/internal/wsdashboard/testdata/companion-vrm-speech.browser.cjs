@@ -134,7 +134,6 @@ function fmtVisemes(v) {
     ]) {
       await applyPack(entry.id);
       await page.evaluate(() => {
-        window.WsCompanion.setCoLeadBeat('glance-up');
         window.WsCompanion.stopSpeech();
       });
       await page.waitForTimeout(350);

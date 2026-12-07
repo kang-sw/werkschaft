@@ -219,6 +219,10 @@ export function buildContext(raw: unknown): StateMachineContext {
   const alerts = buildAlertsContext(own(raw, "alerts"));
   const scenery = buildSceneryContext(own(raw, "scenery"));
   const pendingSwap = own(raw, "pendingLaptopSwap");
+  const notifications = own(raw, "notifications");
+  const autoCues = own(notifications, "autoCues"), disabled = own(notifications, "disabled");
+  const notificationContext = typeof autoCues === "boolean" && Array.isArray(disabled) &&
+    disabled.every((id: unknown) => typeof id === "string") ? { autoCues, disabled: [...disabled] as string[] } : undefined;
   const tokens = own(raw, "relayTokens");
   const relay = tokens === undefined ? null : normalizeRelayTokens(tokens);
   const clockMs = clock(own(ui, "clockMs"));
@@ -257,6 +261,7 @@ export function buildContext(raw: unknown): StateMachineContext {
     },
     ui: uiOut,
     messenger: messengerOut,
+    ...(notificationContext ? { notifications: notificationContext } : {}),
     ...(alerts ? { alerts } : {}),
     ...(scenery ? { scenery } : {}),
     ...(pendingSwap !== undefined ? { pendingLaptopSwap: pendingSwap === true } : {}),
@@ -308,6 +313,12 @@ const FIELD_CHECKS: { [field: string]: FieldSpec } = {
   scrollVelocity: { check: value => typeof value === "number" && Number.isFinite(value) ? okv(velocity(value)) : fail, fallback: 0 },
   hover: { check: enumField(HOVER_ZONES), fallback: "none" },
   action: { check: enumField(POINTER_ACTIONS), optional: true },
+  knock: { optional: true, check: value => {
+    const kind = own(value, "kind"), n = own(value, "count");
+    return typeof kind === "string" && ["knock_startle", "wakeup_jolt", "annoyed_tap"].includes(kind) &&
+      typeof n === "number" && Number.isFinite(n) && Number.isInteger(n) && n > 0
+      ? okv({ kind, count: n }) : fail;
+  } },
   idleMs: { check: msField, fallback: 0 },
   active: { check: boolField, fallback: false },
   stage: { check: enumField(VOICE_STAGES), fallback: "idle" },
@@ -357,7 +368,10 @@ export function sanitizeEvent(raw: unknown): StateMachineEvent | null {
       continue;
     }
     const checked = spec.check(value);
-    if (!checked.ok) return null;
+    if (!checked.ok) {
+      if (field === "knock") continue;
+      return null;
+    }
     payload[field] = checked.value;
   }
   return { kind, atMs, payload } as StateMachineEvent;
