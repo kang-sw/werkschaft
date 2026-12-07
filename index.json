@@ -555,6 +555,9 @@
     "261207-bug-companion-state-machine-single-authority-and-transitions": {
       "registered_at": "2026-12-07T01:08:03Z"
     },
+    "261207-bug-hold-confirm-radial-fill-geometry-regression": {
+      "registered_at": "2026-12-07T01:35:20Z"
+    },
     "261207-feat-memo-ui-mod-send-markdown-and-todo-checkbox": {
       "registered_at": "2026-12-07T01:16:59Z",
       "lease": {
