@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 4fc82ed784bc341a
 sage-review-design-reviewed: 4fc82ed784bc341a
+completed: 2026-12-07
 ---
 
 # Companion Clip V2 AnimNotify (`clip:mark`) bridge with bone/midpoint-anchored 2D stickers and particle spawns
