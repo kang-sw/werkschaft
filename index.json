@@ -486,7 +486,14 @@
       "registered_at": "2026-12-06T03:36:58Z"
     },
     "261206-feat-command-search-and-mini-assistant-chat": {
-      "registered_at": "2026-12-06T10:38:34Z"
+      "registered_at": "2026-12-06T10:38:34Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-07T00:28:40Z"
+      }
     },
     "261206-feat-companion-body-asset-director-and-pop-command": {
       "registered_at": "2026-12-06T13:57:05Z"
