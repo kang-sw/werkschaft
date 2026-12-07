@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 class El {
-  constructor(tag = 'div', cls = '') { this.tagName = tag; this.className = cls; this.children = []; this.attrs = {}; this.on = {}; this.hidden = false; this.value = ''; this.style = { setProperty() {} }; }
+  constructor(tag = 'div', cls = '') { this.tagName = tag; this.className = cls; this.children = []; this.attrs = {}; this.on = {}; this.hidden = false; this.value = ''; this.type = ''; this.checked = false; this.disabled = false; this.style = { setProperty() {} }; }
   set textContent(s) { this.children = []; this.text = s; }
   get textContent() { return (this.text || '') + this.children.map(c => c.textContent).join(''); }
   appendChild(c) { if (c.parentNode) c.parentNode.children = c.parentNode.children.filter(x => x !== c); this.children.push(c); c.parentNode = this; return c; }
@@ -13,9 +13,31 @@ class El {
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k]; }
   addEventListener(type, fn) { (this.on[type] ||= []).push(fn); }
-  fire(type, props = {}) { const e = { target: this, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...props }; (this.on[type] || []).forEach(fn => fn(e)); }
+  fire(type, props = {}) {
+    const e = { target: this, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...props };
+    let cur = this;
+    (this.on[type] || []).forEach(fn => fn(e));
+    if (props.bubbles) {
+      while ((cur = cur.parentNode)) (cur.on[type] || []).forEach(fn => fn(e));
+    }
+  }
   focus() { focused = this; } blur() { if (focused === this) focused = null; }
-  matches(sel) { return sel.startsWith('.') ? this.className.split(' ').includes(sel.slice(1)) : this.tagName === sel; }
+  matches(sel) {
+    return sel.split(',').some(part => {
+      let s = part.trim();
+      const attrRe = /\[([^\]=]+)(?:="([^"]*)")?\]/g;
+      let m;
+      while ((m = attrRe.exec(s))) {
+        const val = this.getAttribute(m[1]);
+        if (m[2] !== undefined ? val !== m[2] : val === undefined) return false;
+      }
+      s = s.replace(attrRe, '');
+      const classes = [];
+      s = s.replace(/\.([A-Za-z0-9_-]+)/g, (_, c) => { classes.push(c); return ''; });
+      if (s && this.tagName !== s) return false;
+      return classes.every(c => this.className.split(' ').includes(c));
+    });
+  }
   closest(sel) { return this.matches(sel) ? this : this.parentNode?.closest(sel); }
   querySelectorAll(sel) {
     const bits = sel.split(' '), out = [];
@@ -37,13 +59,15 @@ const badgeSpan = badge.appendChild(new El('span', 'memo-badge')); badgeSpan.set
 ids['memo-trigger'] = badge;
 let activeFrame = null;
 const doc = {
+  body: null,
+  get activeElement() { return focused; },
   querySelector: sel => sel === '.sframe.on' ? activeFrame : null,
   querySelectorAll: sel => sel === '[data-memo-count]' ? [badgeSpan] : (sel === '.memo-count' ? [badge] : []),
   getElementById: id => ids[id],
   createElement: tag => new El(tag),
   createTextNode: text => { const e = new El('#text'); e.textContent = text; return e; }
 };
-let remote = [], nextID = 0, calls = [], local = true, pendingRead = null, failWrite = false;
+let remote = [], nextID = 0, calls = [], local = true, pendingRead = null, failWrite = false, writeHook = null;
 const storage = new Map(), pickers = [];
 const capsuleStub = {
   attach(field) { field.wsc = { editor: {} }; },
@@ -60,16 +84,26 @@ const winOn = {};
 const window = { WsCapsules: capsuleStub, document: { documentElement: { getAttribute: () => 'standalone' } }, addEventListener(type, fn) { (winOn[type] ||= []).push(fn); }, sessionStorage: { setItem: (k,v) => storage.set(k,v), getItem: k => storage.get(k), removeItem: k => storage.delete(k) }, fetch: async (url, opts) => {
   calls.push([url, opts]);
   if (opts.method === 'POST') {
-    if (failWrite) { failWrite = false; return { ok: false, text: async () => 'save failed' }; }
     const req = JSON.parse(opts.body);
-    if (req.action === 'add') remote.unshift({ id: String(++nextID), text: req.text.trim() });
-    if (req.action === 'edit') remote.find(m => m.id === req.id).text = req.text.trim();
-    if (req.action === 'delete') remote = remote.filter(m => m.id !== req.id);
+    const apply = () => {
+      if (failWrite) { failWrite = false; return { ok: false, text: async () => 'save failed' }; }
+      if (req.action === 'add') remote.unshift({ id: String(++nextID), text: req.text.trim() });
+      if (req.action === 'edit') {
+        const hit = remote.find(m => m.id === req.id);
+        if (hit) hit.text = req.text.trim();
+      }
+      if (req.action === 'delete') remote = remote.filter(m => m.id !== req.id);
+      return { ok: true, json: async () => ({ memos: remote.map(m => ({ ...m })), writable: local }) };
+    };
+    if (writeHook) return writeHook(req, apply);
+    return apply();
   } else if (pendingRead) { const hold = pendingRead; pendingRead = null; return hold; }
   return { ok: true, json: async () => ({ memos: remote.map(m => ({ ...m })), writable: local }) };
 } };
 const root = fs.existsSync('assets/memo.js') ? '.' : 'agents-plugin-tool/internal/wsdashboard';
-vm.runInNewContext(fs.readFileSync(path.join(root, 'assets/memo.js'), 'utf8'), { window, Promise, wsT: (k, ...a) => k + '|' + a.join('|'), setTimeout(fn, ms) { const id = ++timerID; timers.push({ id, at: now + ms, fn }); return id; }, clearTimeout(id) { timers = timers.filter(t => t.id !== id); } });
+const vmCtx = vm.createContext({ window, Promise, URL, wsT: (k, ...a) => k + '|' + a.join('|'), setTimeout(fn, ms) { const id = ++timerID; timers.push({ id, at: now + ms, fn }); return id; }, clearTimeout(id) { timers = timers.filter(t => t.id !== id); } });
+vm.runInContext(fs.readFileSync(path.join(root, 'assets/md-parser.js'), 'utf8'), vmCtx, { filename: 'md-parser.js' });
+vm.runInContext(fs.readFileSync(path.join(root, 'assets/memo.js'), 'utf8'), vmCtx, { filename: 'memo.js' });
 async function flush() { for (let i = 0; i < 15; i++) await Promise.resolve(); }
 function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now)) t.fn(); timers = timers.filter(t => t.at > now); }
 (async () => {
@@ -99,37 +133,54 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
   assert.equal(received, candidates, 'matching standalone session uses same-window source');
   memo.sync('session');
   ids['memo-input'].value = 'picker draft';
-  for (const props of [{ keyCode: 229 }, { defaultPrevented: true }, { pickerEnter: true }]) {
+  for (const props of [{ keyCode: 229 }, { defaultPrevented: true }, { pickerEnter: true }, { ctrlKey: true, keyCode: 229 }, { ctrlKey: true, defaultPrevented: true }, { ctrlKey: true, pickerEnter: true }]) {
     ids['memo-input'].fire('keydown', { key: 'Enter', ...props }); await flush();
     assert.equal(remote.length, 0, 'IME and picker-owned Enter do not save add draft');
   }
   ids['memo-input'].value = '<b>plain</b> https://example.com\nsecond line';
+  ids['memo-input'].fire('keydown', { key: 'Enter' }); await flush();
+  assert.equal(remote.length, 0, 'plain Enter stays a newline');
   ids['memo-input'].fire('keydown', { key: 'Enter', shiftKey: true }); await flush();
   assert.equal(remote.length, 0, 'Shift+Enter stays a newline');
-  ids['memo-input'].fire('keydown', { key: 'Enter', isComposing: true }); await flush();
-  assert.equal(remote.length, 0, 'IME Enter does not save');
-  ids['memo-input'].fire('keydown', { key: 'Enter' }); await flush();
+  ids['memo-input'].fire('keydown', { key: 'Enter', ctrlKey: true, altKey: true }); await flush();
+  assert.equal(remote.length, 0, 'Ctrl+Alt+Enter does not save');
+  ids['memo-input'].fire('keydown', { key: 'Enter', isComposing: true, ctrlKey: true }); await flush();
+  assert.equal(remote.length, 0, 'IME Ctrl+Enter does not save');
+  ids['memo-input'].fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
   assert.equal(remote.length, 1); assert.equal(ids['memo-input'].value, '');
   assert.equal(ids['memo-list'].querySelectorAll('a').length, 1, 'only URL is a link');
   assert.equal(ids['memo-list'].querySelectorAll('b').length, 0, 'HTML stays text');
   assert.equal(badge.querySelector('span').textContent, '1');
-  ids['memo-input'].value = 'newest'; ids['memo-input'].fire('keydown', { key: 'Enter' }); await flush();
-  assert.equal(remote[0].text, 'newest');
+  const firstMemoText = ids['memo-list'].querySelector('.memo-text');
+  assert.equal(firstMemoText.getAttribute('role'), undefined, '.memo-text drops role="button"');
+  assert.equal(firstMemoText.getAttribute('aria-label'), undefined, '.memo-text drops aria-label');
+  assert.equal(firstMemoText.getAttribute('aria-description'), 'Click or press Enter to edit');
+  assert.equal(firstMemoText.getAttribute('tabindex'), '0');
+  ids['memo-input'].value = 'newest'; ids['memo-input'].fire('keydown', { key: 'Enter', metaKey: true }); await flush();
+  assert.equal(remote[0].text, 'newest', 'Cmd+Enter (metaKey) saves add draft');
   ids['memo-list'].querySelector('.memo-text').fire('click');
   let area = ids['memo-list'].querySelector('textarea'); area.value = 'cancelled'; area.fire('keydown', { key: 'Escape' });
   assert.equal(remote[0].text, 'newest'); assert.equal(ids['memo-list'].querySelector('textarea'), null);
   ids['memo-list'].querySelector('.memo-text').fire('click');
   area = ids['memo-list'].querySelector('textarea'); area.value = 'edited';
   assert.equal(pickers.at(-1).field, area, 'edit field has topic picker');
-  for (const props of [{ keyCode: 229 }, { isComposing: true }, { defaultPrevented: true }, { pickerEnter: true }]) {
+  for (const props of [{}, { shiftKey: true }, { ctrlKey: true, altKey: true }, { keyCode: 229, ctrlKey: true }, { isComposing: true, ctrlKey: true }, { defaultPrevented: true, ctrlKey: true }, { pickerEnter: true, ctrlKey: true }]) {
     area.fire('keydown', { key: 'Enter', ...props }); await flush();
-    assert.equal(remote[0].text, 'newest', 'IME and picker-owned Enter do not save edit');
+    assert.equal(remote[0].text, 'newest', 'plain/Shift/Alt/IME/picker Enter do not save edit');
   }
-  area.fire('keydown', { key: 'Enter' }); await flush();
+  area.fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
+  assert.equal(remote[0].text, 'edited');
+  ids['memo-list'].querySelector('.memo-text').fire('click');
+  area = ids['memo-list'].querySelector('textarea'); area.value = 'edited-meta';
+  area.fire('keydown', { key: 'Enter', metaKey: true }); await flush();
+  assert.equal(remote[0].text, 'edited-meta', 'Cmd+Enter (metaKey) saves edit');
+  ids['memo-list'].querySelector('.memo-text').fire('click');
+  area = ids['memo-list'].querySelector('textarea'); area.value = 'edited';
+  area.fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
   assert.equal(remote[0].text, 'edited');
   ids['memo-list'].querySelector('.memo-text').fire('click');
   area = ids['memo-list'].querySelector('textarea'); area.value = 'unsaved'; failWrite = true;
-  area.fire('keydown', { key: 'Enter' }); await flush();
+  area.fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
   assert.equal(ids['memo-list'].querySelector('textarea').value, 'unsaved', 'failed save keeps the edit');
   assert.equal(ids['memo-status'].textContent, 'save failed'); area.fire('keydown', { key: 'Escape' });
   ids['memo-list'].querySelector('.memo-delete').fire('click'); await flush();
@@ -146,17 +197,17 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
   ids['memo-input'].value = '  ' + '가'.repeat(2667) + '  '; // 8001 bytes, 2667 units
   ids['memo-input'].fire('input');
   assert.equal(ids['memo-status'].textContent, 'js.memo.toolong|8001|8000', 'input over the byte cap says so');
-  ids['memo-input'].fire('keydown', { key: 'Enter' }); await flush();
+  ids['memo-input'].fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
   assert.equal(posts(), before, 'over-limit add is not POSTed');
   assert.equal(ids['memo-input'].value.includes('가'), true, 'refused draft is kept');
   ids['memo-input'].value = '가'.repeat(2666) + 'ab'; ids['memo-input'].fire('input');
   assert.equal(ids['memo-status'].textContent, '', 'refusal clears once the text fits');
-  ids['memo-input'].fire('keydown', { key: 'Enter' }); await flush();
+  ids['memo-input'].fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
   assert.equal(posts(), before + 1, 'exactly 8000 bytes is POSTed'); assert.equal(remote[0].text.length, 2668);
   ids['memo-list'].querySelector('.memo-text').fire('click');
   area = ids['memo-list'].querySelector('textarea'); area.value = '가'.repeat(2667) + 'a'; before = posts();
   area.fire('input'); assert.equal(ids['memo-status'].textContent, 'js.memo.toolong|8002|8000', 'edit input over the byte cap says so');
-  area.fire('keydown', { key: 'Enter' }); await flush();
+  area.fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
   assert.equal(posts(), before, 'over-limit edit is not POSTed'); assert.equal(ids['memo-list'].querySelector('textarea').value.length, 2668);
   area.value = '😀'.repeat(2000); area.fire('input'); // 4 bytes, 2 units each: 8000 bytes
   assert.equal(ids['memo-status'].textContent, '', 'a surrogate pair counts as 4 bytes');
@@ -213,7 +264,7 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
 
   // Masonry: shortest column first in list order, ties left; an edit save keeps
   // every note's column, add and delete re-place.
-  const { layout } = window.WsMemo;
+  const { layout, toggleTaskItem } = window.WsMemo;
   assert.deepEqual({ ...layout(['a', 'b', 'c', 'd'], [100, 50, 30, 30], 2, null) }, { a: 0, b: 1, c: 1, d: 1 });
   assert.deepEqual({ ...layout(['a', 'b', 'c', 'd'], [100, 50, 60, 10], 2, null) }, { a: 0, b: 1, c: 1, d: 0 }, 'each note goes to the currently shorter column');
   assert.deepEqual({ ...layout(['a', 'b'], [40, 40], 2, null) }, { a: 0, b: 1 }, 'ties go left');
@@ -227,9 +278,9 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
   ids['memo-list'].querySelectorAll('.memo-text').find(t => t.textContent === 'short').fire('click');
   area = ids['memo-list'].querySelector('textarea'); area.value = 'y'.repeat(60);
   assert.equal(area.parentNode.className, 'memo-note memo-editing');
-  area.fire('keydown', { key: 'Enter' }); await flush();
+  area.fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
   assert.deepEqual(columns(), [['x'.repeat(30)], ['y'.repeat(60), 'mid text', 'tiny']], 'saving an edit keeps placement');
-  ids['memo-input'].value = 'n'; ids['memo-input'].fire('keydown', { key: 'Enter' }); await flush();
+  ids['memo-input'].value = 'n'; ids['memo-input'].fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
   assert.deepEqual(columns(), [['n', 'y'.repeat(60)], ['x'.repeat(30), 'mid text', 'tiny']], 'add re-places');
   ids['memo-list'].querySelector('.memo-delete').fire('click'); await flush();
   assert.deepEqual(columns(), [['x'.repeat(30), 'mid text', 'tiny'], ['y'.repeat(60)]], 'delete re-places');
@@ -237,7 +288,7 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
   assert.deepEqual(columns(), [['n', 'y'.repeat(60)], ['x'.repeat(30), 'mid text', 'tiny']], 'undo re-places');
   const editText = text => { ids['memo-list'].querySelectorAll('.memo-text').find(t => t.textContent === text).fire('click'); return ids['memo-list'].querySelector('textarea'); };
   const resize = width => { ids['memo-list'].clientWidth = width; (winOn.resize || []).forEach(fn => fn()); };
-  area = editText('n'); area.value = 'z'.repeat(80); area.fire('keydown', { key: 'Enter' }); await flush();
+  area = editText('n'); area.value = 'z'.repeat(80); area.fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
   const kept = [['z'.repeat(80), 'y'.repeat(60)], ['x'.repeat(30), 'mid text', 'tiny']];
   assert.deepEqual(columns(), kept, 'a growing edit keeps its column');
   editText('mid text').fire('keydown', { key: 'Escape' });
@@ -249,6 +300,233 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
   assert.deepEqual(columns(), [['z'.repeat(80), 'mid text', 'tiny'], ['x'.repeat(30), 'y'.repeat(60)]], 'the deferred width change re-places on the next render');
   resize(300);
   assert.deepEqual(columns(), [['z'.repeat(80), 'x'.repeat(30), 'y'.repeat(60), 'mid text', 'tiny']], 'a narrow pad has one column');
+  resize(444);
+
+  // Markdown rendering: headings, inline formats, fenced code, task lists, allowlisted links, table, raw HTML
+  const richText = [
+    '# Heading One',
+    '**b** _i_ ~~s~~ `code` ![alt text](https://img.example/pic.png)',
+    '```',
+    '- [ ] not a task',
+    '```',
+    '- [ ] a',
+    '  * [X] nested',
+    '+ [x] c',
+    '[ok](https://example.com) [bad](javascript:alert(1)) <https://e.org> [https://a.com](https://b.com) www.plain.example',
+    '| Col A | Col B |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+    '<b>raw</b>'
+  ].join('\n');
+  remote = [{ id: 'rich', text: richText }];
+  memo.open(true, false); await flush();
+  const richCard = ids['memo-list'].querySelector('.memo-note');
+  const cbs = richCard.querySelectorAll('input[type="checkbox"]');
+  assert.equal(cbs.length, 3, 'exactly three checkboxes rendered (fenced task excluded)');
+  assert.deepEqual(cbs.map(c => c.getAttribute('data-task-idx')), ['0', '1', '2']);
+  assert.deepEqual(cbs.map(c => c.checked), [false, true, true]);
+  assert.equal(cbs[0].getAttribute('aria-label'), 'a');
+  assert.equal(cbs[1].getAttribute('aria-label'), 'nested');
+  assert.equal(cbs[2].getAttribute('aria-label'), 'c');
+  const pres = richCard.querySelectorAll('pre');
+  assert.equal(pres.length, 1, 'fenced block renders as pre');
+  assert.equal(pres[0].textContent, '- [ ] not a task');
+  const anchors = richCard.querySelectorAll('a');
+  assert.deepEqual(anchors.map(a => a.href), ['https://example.com', 'https://e.org', 'https://b.com'], 'only three allowlisted links become anchors');
+  for (const a of anchors) {
+    assert.equal(a.target, '_blank');
+    assert.equal(a.rel, 'noopener noreferrer');
+    assert.equal(a.querySelectorAll('a').length, 0, 'no nested anchor inside anchor');
+  }
+  assert.equal(anchors[2].textContent, 'https://a.com', 'URL-labeled inline link keeps label as text inside single anchor');
+  assert.equal(richCard.querySelectorAll('b').length, 0, 'raw <b> stays plain text');
+  assert.equal(richCard.querySelectorAll('img').length, 0, 'images never render <img>');
+  assert.ok(richCard.textContent.includes('alt text'), 'image alt renders as plain text');
+  assert.ok(richCard.textContent.includes('| --- | --- |'), 'table delimiter row shows raw text');
+  assert.ok(richCard.querySelector('[role="heading"]'), 'heading renders with role="heading"');
+  assert.equal(richCard.querySelector('[role="heading"]').getAttribute('aria-level'), '1');
+  assert.equal(richCard.querySelector('strong').textContent, 'b');
+  assert.equal(richCard.querySelector('em').textContent, 'i');
+  assert.equal(richCard.querySelector('s').textContent, 's');
+  assert.equal(richCard.querySelector('code.memo-md-code').textContent, 'code');
+
+  // Pure helper toggleTaskItem unit cases
+  assert.equal(toggleTaskItem('- [ ] a', 0), '- [x] a');
+  assert.equal(toggleTaskItem('* [ ] b', 0), '* [x] b');
+  assert.equal(toggleTaskItem('+ [ ] c', 0), '+ [x] c');
+  assert.equal(toggleTaskItem('  * [X] nested  \r\nnext', 0), '  * [ ] nested  \r\nnext', 'nested [X] -> [ ] keeps every other byte identical');
+  assert.equal(
+    toggleTaskItem('- [x] **bold** _em_\n- [ ] second', 1),
+    '- [x] **bold** _em_\n- [x] second',
+    'checked line with inline formatting does not shift task index'
+  );
+  assert.equal(
+    toggleTaskItem('- [x] **bold** _em_\n- [ ] second', 0),
+    '- [ ] **bold** _em_\n- [ ] second'
+  );
+  const fencedSample = '```\n- [ ] backtick fence\n```\n~~~\n- [ ] tilde fence\n~~~\n`- [ ] inline code`\n- [ ] real task\n';
+  assert.equal(
+    toggleTaskItem(fencedSample, 0),
+    '```\n- [ ] backtick fence\n```\n~~~\n- [ ] tilde fence\n~~~\n`- [ ] inline code`\n- [x] real task\n',
+    'fenced (``` and ~~~) and inline-code lines are skipped'
+  );
+  assert.equal(toggleTaskItem(fencedSample, 1), null, 'out-of-range index returns null');
+  assert.equal(toggleTaskItem(fencedSample, -1), null, 'negative index returns null');
+  assert.equal(toggleTaskItem(fencedSample, 0.5), null, 'non-integer index returns null');
+  assert.equal(toggleTaskItem(null, 0), null, 'non-string input returns null');
+
+  // Toggle lifecycle: held POST, no edit open, disabled controls on toggling memo only,
+  // #memo-input stays enabled with draft, second toggle on same memo ignored, toggle on other memo proceeds,
+  // masonry columns unchanged after settle, focus restored.
+  remote = [
+    { id: 'm1', text: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n- [ ] first\n- [ ] second' },
+    { id: 'm2', text: '- [ ] other' },
+    { id: 'm3', text: 'mid text' },
+    { id: 'm4', text: 'tiny' }
+  ];
+  memo.open(true, false); await flush();
+  const colsBeforeToggle = columns();
+  ids['memo-input'].value = 'draft stays alive';
+  let heldRequests = [];
+  writeHook = (req, apply) => new Promise(resolve => { heldRequests.push({ req, apply, resolve }); });
+  const m1Row = ids['memo-list'].querySelector('[data-memo-id="m1"]');
+  const m1Cb0 = m1Row.querySelector('[data-task-idx="0"]');
+  const m1Cb1 = m1Row.querySelector('[data-task-idx="1"]');
+  const m1Del = m1Row.querySelector('.memo-delete');
+  // Clicking the checkbox or its label wrapper must not open inline editor
+  m1Cb0.focus();
+  m1Cb0.fire('click', { bubbles: true });
+  m1Cb0.parentNode.fire('click', { bubbles: true });
+  assert.equal(ids['memo-list'].querySelector('textarea'), null, 'clicking checkbox/label does not open editor');
+  m1Cb0.checked = true;
+  m1Cb0.fire('change');
+  assert.equal(heldRequests.length, 1, 'toggle sends one POST');
+  assert.deepEqual(heldRequests[0].req, {
+    action: 'edit',
+    id: 'm1',
+    text: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n- [x] first\n- [ ] second'
+  });
+  assert.equal(m1Cb0.disabled, true, 'toggling memo checkbox 0 disabled while held');
+  assert.equal(m1Cb1.disabled, true, 'toggling memo checkbox 1 disabled while held');
+  assert.equal(m1Del.disabled, true, 'toggling memo delete button disabled while held');
+  assert.equal(ids['memo-input'].disabled, false, '#memo-input stays enabled during toggle');
+  assert.equal(ids['memo-input'].value, 'draft stays alive', '#memo-input draft preserved');
+  // Clicking .memo-text on a memo with a pending toggle refuses to open edit
+  m1Row.querySelector('.memo-text').fire('click');
+  assert.equal(ids['memo-list'].querySelector('textarea'), null, 'edit() refuses to open during pending toggle');
+  // Second change on same memo while held sends nothing
+  m1Cb1.checked = true;
+  m1Cb1.fire('change');
+  assert.equal(heldRequests.length, 1, 'second toggle on same memo while held sends nothing');
+  assert.equal(m1Cb1.checked, false, 'ignored second toggle restores unchecked state');
+  // Toggle on another memo proceeds independently
+  const m2Row = ids['memo-list'].querySelector('[data-memo-id="m2"]');
+  const m2Cb0 = m2Row.querySelector('[data-task-idx="0"]');
+  m2Cb0.checked = true;
+  m2Cb0.fire('change');
+  assert.equal(heldRequests.length, 2, 'toggle on another memo proceeds while first is held');
+  assert.deepEqual(heldRequests[1].req, { action: 'edit', id: 'm2', text: '- [x] other' });
+
+  // SSE receive while m1 toggle is held renders pending state with m1's ✕ and checkboxes still disabled
+  memo.receive({ memos: remote.map(m => ({ ...m })), count: remote.length });
+  const m1RowAfterSSE = ids['memo-list'].querySelector('[data-memo-id="m1"]');
+  assert.equal(m1RowAfterSSE.querySelector('[data-task-idx="0"]').checked, true, 'SSE during held toggle preserves optimistic checked state');
+  assert.equal(m1RowAfterSSE.querySelector('[data-task-idx="0"]').disabled, true, 'SSE during held toggle keeps checkbox disabled');
+  assert.equal(m1RowAfterSSE.querySelector('.memo-delete').disabled, true, 'SSE during held toggle keeps delete button disabled');
+
+  // Settle both toggles (note: syncGen bumped by SSE above, so also deliver SSE echo for final settled state)
+  heldRequests[0].resolve(heldRequests[0].apply());
+  heldRequests[1].resolve(heldRequests[1].apply());
+  heldRequests = [];
+  writeHook = null;
+  await flush();
+  memo.receive({ memos: remote.map(m => ({ ...m })), count: remote.length });
+  assert.deepEqual(columns(), colsBeforeToggle, 'columns unchanged after toggle settle and SSE text-only echo');
+  assert.equal(ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="0"]').checked, true);
+  assert.equal(ids['memo-list'].querySelector('[data-memo-id="m2"] [data-task-idx="0"]').checked, true);
+
+  // Focus restore on clean toggle settle (without intervening SSE)
+  const m1Cb1Fresh = ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="1"]');
+  m1Cb1Fresh.focus();
+  m1Cb1Fresh.checked = true;
+  m1Cb1Fresh.fire('change');
+  await flush();
+  assert.equal(focused, ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="1"]'), 'focus returns to toggled checkbox after settle');
+
+  // Toggle failure rollback: checkbox returns to prior state, #memo-status shows error, remote unchanged
+  const beforeFailText = remote.find(m => m.id === 'm2').text;
+  failWrite = true;
+  const m2CbFail = ids['memo-list'].querySelector('[data-memo-id="m2"] [data-task-idx="0"]');
+  m2CbFail.checked = false;
+  m2CbFail.fire('change');
+  await flush();
+  assert.equal(ids['memo-list'].querySelector('[data-memo-id="m2"] [data-task-idx="0"]').checked, true, 'failed toggle restores prior checked state');
+  assert.equal(ids['memo-status'].textContent, 'save failed', 'failed toggle reports error in #memo-status');
+  assert.equal(remote.find(m => m.id === 'm2').text, beforeFailText, 'remote unchanged on failed toggle');
+
+  // SSE text-only update keeps columns even after an edit kept placement; same when deferred during an inline edit and applied on Esc
+  ids['memo-list'].querySelector('[data-memo-id="m2"] .memo-text').fire('click');
+  area = ids['memo-list'].querySelector('textarea');
+  area.value = '- [x] ' + 'w'.repeat(70);
+  area.fire('keydown', { key: 'Enter', ctrlKey: true }); await flush();
+  const colsAfterGrowingEdit = columns();
+  memo.receive({
+    memos: remote.map(m => m.id === 'm2' ? { id: m.id, text: '- [ ] ' + 'w'.repeat(70) } : { ...m }),
+    count: remote.length
+  });
+  assert.deepEqual(columns(), colsAfterGrowingEdit.map(col => col.map(t => t)), 'SSE text-only update keeps placement');
+  // Defer a text-only SSE update during inline edit, then cancel with Esc -> placement kept
+  ids['memo-list'].querySelector('[data-memo-id="m3"] .memo-text').fire('click');
+  area = ids['memo-list'].querySelector('textarea');
+  area.value = 'editing m3';
+  memo.receive({
+    memos: remote.map(m => m.id === 'm2' ? { id: m.id, text: '- [x] ' + 'w'.repeat(70) } : { ...m }),
+    count: remote.length
+  });
+  area.fire('keydown', { key: 'Escape' });
+  assert.deepEqual(columns(), colsAfterGrowingEdit, 'deferred text-only SSE applied on Esc keeps placement');
+
+  // Open inline edit on another memo survives a toggle settle
+  heldRequests = [];
+  writeHook = (req, apply) => new Promise(resolve => { heldRequests.push({ req, apply, resolve }); });
+  const m1ToggleCb = ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="0"]');
+  m1ToggleCb.checked = false;
+  m1ToggleCb.fire('change');
+  assert.equal(heldRequests.length, 1);
+  // Open inline edit on m3 while m1 toggle is held
+  ids['memo-list'].querySelector('[data-memo-id="m3"] .memo-text').fire('click');
+  const openEditArea = ids['memo-list'].querySelector('textarea');
+  openEditArea.value = 'still typing on m3';
+  heldRequests[0].resolve(heldRequests[0].apply());
+  heldRequests = [];
+  writeHook = null;
+  await flush();
+  assert.equal(ids['memo-list'].querySelector('textarea'), openEditArea, 'open inline edit on another memo survives toggle settle');
+  assert.equal(openEditArea.value, 'still typing on m3', 'open inline edit value preserved across toggle settle');
+  const m1CbSettledInPlace = ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="0"]');
+  assert.equal(m1CbSettledInPlace.checked, false, 'settled toggle updates checkbox in place during edit');
+  assert.equal(m1CbSettledInPlace.disabled, false, 'settled toggle re-enables checkbox in place during edit');
+  openEditArea.fire('keydown', { key: 'Escape' });
+
+  // Read-only (local = false): checkboxes render disabled
+  local = false;
+  remote = [{ id: 'ro', text: '- [ ] readonly task' }];
+  memo.open(true, false); await flush();
+  const roCb = ids['memo-list'].querySelector('input[type="checkbox"]');
+  assert.ok(roCb, 'checkbox renders in read-only mode');
+  assert.equal(roCb.disabled, true, 'checkbox is disabled when read-only');
+
+  // Fallback without WsMdParser: renders via textLinks(), no checkboxes, toggleTaskItem returns null
+  const savedParser = window.WsMdParser;
+  window.WsMdParser = null;
+  local = true;
+  remote = [{ id: 'fb', text: '- [ ] plain https://example.com' }];
+  memo.open(true, false); await flush();
+  assert.equal(ids['memo-list'].querySelectorAll('input[type="checkbox"]').length, 0, 'no checkboxes without WsMdParser');
+  assert.equal(ids['memo-list'].querySelectorAll('a').length, 1, 'fallback textLinks still links URLs');
+  assert.equal(toggleTaskItem('- [ ] a', 0), null, 'toggleTaskItem returns null without WsMdParser');
+  window.WsMdParser = savedParser;
+
   remote = []; memo.open(true, false); await flush();
   assert.equal(ids['memo-list'].querySelector('.memo-empty').textContent, 'No memos yet.');
   assert.equal(ids['memo-n'].textContent, '0');
