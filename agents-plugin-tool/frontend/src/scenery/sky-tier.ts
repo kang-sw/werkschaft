@@ -70,9 +70,10 @@ type SetupUnit = (unit: SkyUnit, snap: SkySnapshot, q: number[], size?: BakeSize
 /** Reuse S as low-resolution scratch; only the current B is displayed during warm-up. */
 export function warmUpUnit(gl: WebGL2RenderingContext, unit: SkyUnit, profile: ResolvedSkyProfile, snap: SkySnapshot, setupUnit: SetupUnit): number {
   const base = FULL_SKY_PROFILE.layers[unit.index];
-  const w = profile.tier === 2 ? (base?.w ?? FULL_SKY_PROFILE.shadowSize) : unit.w;
-  const h = profile.tier === 2 ? (base?.h ?? FULL_SKY_PROFILE.shadowSize) : unit.h;
-  const texelRad = profile.tier === 2 ? (base?.texelRad ?? 0) : unit.texelRad;
+  const near = unit.index === 3;
+  const w = near ? Math.min(unit.w, 1024) : profile.tier === 2 ? (base?.w ?? FULL_SKY_PROFILE.shadowSize) : unit.w;
+  const h = near ? Math.min(unit.h, 256) : profile.tier === 2 ? (base?.h ?? FULL_SKY_PROFILE.shadowSize) : unit.h;
+  const texelRad = near ? unit.texelRad * unit.w / w : profile.tier === 2 ? (base?.texelRad ?? 0) : unit.texelRad;
   const upscale = w !== unit.w || h !== unit.h;
   setupUnit(unit, snap, PREVIEW_QUALITY, {w, h, texelRad});
   gl.bindFramebuffer(gl.FRAMEBUFFER, upscale ? unit.S.fbo : unit.B.fbo);
