@@ -6,7 +6,6 @@ const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, updates, theme, layout] = process.argv.slice(2);
 const TOPIC = 'range', SEL = `section.topic[data-topic="${TOPIC}"]`;
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Row signature: everything the eager row and the merged range row must share.
 function snapshot({ html, sel }) {
@@ -80,7 +79,11 @@ function snapshot({ html, sel }) {
     const state = () => page.evaluate(snapshot, { sel: SEL });
     const gaps = async () => (await state()).filter(n => n.gap);
     const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-    await sleep(1500);
+    await page.waitForFunction(sel => {
+      const h = document.querySelector(sel + ' .wb-history');
+      return h && h._wbHistoryBound && !h._wbHistoryFilling && !h._wbHistoryPending.length;
+    }, SEL);
+    await frames();
     assert.deepEqual(requests.map(r => r.query), [], 'opening the board reads no topic history');
     const initial = await gaps();
     assert.deepEqual(initial.map(g => [g.lazy, g.after, g.before]), [[true, '0', '141'], [true, '141', '181']], 'leading and middle lazy gaps');
