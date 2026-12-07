@@ -249,3 +249,61 @@ func mustMarshalJSON(v any) []byte {
 	b, _ := json.Marshal(v)
 	return b
 }
+
+func TestWorkspaceAdmissionRetargetedSymlinkSweepAndUndo(t *testing.T) {
+	base := t.TempDir()
+	first := mkDir(t, filepath.Join(base, "first"))
+	second := mkDir(t, filepath.Join(base, "second"))
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(first, alias); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	file := filepath.Join(base, "workspace-admission.json")
+	s := openWorkspaceAdmissionStore(file)
+	if _, err := s.reject([]string{alias}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.isRejected(alias) || !s.isRejected(first) {
+		t.Fatal("initial rejection missing")
+	}
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := s.generation()
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(second, alias); err != nil {
+		t.Fatal(err)
+	}
+	if !s.sweep() || s.generation() <= gen {
+		t.Fatal("retarget did not invalidate admission generation")
+	}
+	if !s.isRejected(alias) || !s.isRejected(second) || s.isRejected(first) {
+		t.Fatal("retargeted identities disagree with rejection")
+	}
+	after, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("identity refresh rewrote admission file")
+	}
+	if s.sweep() {
+		t.Fatal("unchanged identities invalidated generation")
+	}
+	// The Undo route checks isRejected before applying the same undo mutation.
+	if !s.isRejected(alias) {
+		t.Fatal("Undo would refuse the rejected alias")
+	}
+	if _, err := s.undo([]string{alias}); err != nil {
+		t.Fatal(err)
+	}
+	if s.isRejected(alias) || s.isRejected(second) || len(s.rejected()) != 0 {
+		t.Fatal("Undo retained rejection")
+	}
+	if reopened := openWorkspaceAdmissionStore(file); len(reopened.rejected()) != 0 {
+		t.Fatal("Undo was not persisted")
+	}
+}

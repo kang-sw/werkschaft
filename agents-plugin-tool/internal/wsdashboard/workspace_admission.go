@@ -400,6 +400,9 @@ func (s *workspaceAdmissionStore) sweep() bool {
 			}
 		}
 	}
+	// A symlink can change identity without changing the admission file or
+	// removing a record. Refresh the cached identities at every sweep.
+	s.rejectedSet = buildRejectedSet(s.doc)
 	if !maps.Equal(beforeSet, s.rejectedSet) {
 		s.gen++
 		return true
