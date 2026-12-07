@@ -3,6 +3,7 @@ package wsremote
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/kang-sw/devenv/internal/wsattach"
 	"io"
 	"unicode/utf8"
 )
@@ -36,23 +37,24 @@ type RoomSyncManifestEnvelope struct {
 	TS       string       `json:"ts"`
 }
 type RoomSyncEventEnvelope struct {
-	V                 int      `json:"v"`
-	Type              string   `json:"type"`
-	EventID           string   `json:"event_id"`
-	OriginEventID     string   `json:"origin_event_id"`
-	ConvID            string   `json:"conv_id"`
-	DisplayOnly       bool     `json:"display_only"`
-	Role              string   `json:"role"`
-	OriginHostID      string   `json:"origin_host_id"`
-	SessionReplyID    string   `json:"session_reply_id"`
-	SenderLabel       string   `json:"sender_label"`
-	Text              string   `json:"text"`
-	Hop               int64    `json:"hop"`
-	ManifestRev       int64    `json:"manifest_rev"`
-	ForwardingStopped bool     `json:"forwarding_stopped"`
-	StopReason        string   `json:"stop_reason"`
-	SkippedHosts      []string `json:"skipped_hosts"`
-	TS                string   `json:"ts"`
+	Attachments       []wsattach.Descriptor `json:"attachments,omitempty"`
+	V                 int                   `json:"v"`
+	Type              string                `json:"type"`
+	EventID           string                `json:"event_id"`
+	OriginEventID     string                `json:"origin_event_id"`
+	ConvID            string                `json:"conv_id"`
+	DisplayOnly       bool                  `json:"display_only"`
+	Role              string                `json:"role"`
+	OriginHostID      string                `json:"origin_host_id"`
+	SessionReplyID    string                `json:"session_reply_id"`
+	SenderLabel       string                `json:"sender_label"`
+	Text              string                `json:"text"`
+	Hop               int64                 `json:"hop"`
+	ManifestRev       int64                 `json:"manifest_rev"`
+	ForwardingStopped bool                  `json:"forwarding_stopped"`
+	StopReason        string                `json:"stop_reason"`
+	SkippedHosts      []string              `json:"skipped_hosts"`
+	TS                string                `json:"ts"`
 }
 
 // Directory wrappers preserve the original envelope positional literal contracts.

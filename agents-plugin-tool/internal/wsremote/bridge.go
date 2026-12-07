@@ -25,6 +25,7 @@ type WebPushDelivery interface {
 }
 
 type BridgeOptions struct {
+	SessionInbox  func(string) (string, bool)
 	Store         *BridgeStore
 	Mailbox       BridgeMailbox
 	Directory     SessionDirectoryProvider
@@ -102,6 +103,7 @@ type bridgePushResult struct {
 // Bridge owns transport lifecycle and serializes admission, revocation, cursors,
 // and outbox ACKs. Stores belong to the caller and outlive Close.
 type Bridge struct {
+	attachment                     bridgeAttachmentCapabilities
 	room                           bridgeRoomCapabilities
 	roomSync                       bridgeRoomSync
 	onRoomSyncGained               func(RoomOwnerSlot)
@@ -198,6 +200,7 @@ func NewBridge(opts BridgeOptions) (*Bridge, error) {
 	b.initRoomCapabilities()
 	b.initMesh()
 	b.initRoomSync()
+	b.initAttachmentContext()
 	return b, nil
 }
 
@@ -264,6 +267,7 @@ func (b *Bridge) Close() error {
 	} else {
 		err = errors.Join(err, b.local.Close())
 	}
+	b.clearAttachmentRelay()
 	return err
 }
 
@@ -297,6 +301,7 @@ func (b *Bridge) call(ctx context.Context, fn func() error) error {
 }
 
 func (b *Bridge) resetRemote(c ServeConfig) error {
+	b.clearAttachmentRelay()
 	var remote RemoteTransport
 	var relay *RelayHTTPClient
 	var err error
@@ -340,6 +345,7 @@ func (b *Bridge) resetRemote(c ServeConfig) error {
 		b.pairing.account = b.account
 	}
 	b.mu.Unlock()
+	b.resetAttachmentRelay(c)
 	return b.resetLegacyRemote()
 }
 
@@ -533,11 +539,12 @@ func (b *Bridge) SetSessionBinding(replyID string, mode BindingMode) (SessionDir
 }
 
 func (b *Bridge) InitialLocalSnapshot() ([]byte, error) {
-	return json.Marshal(DirectorySnapshotEnvelope{1, "directory_snapshot", b.ListSessions(), stamp(b.opts.Now())})
+	return b.attachmentSnapshot(b.ListSessions(), true)
 }
 
 func (b *Bridge) publishDirectory() {
 	b.publishRoomCapability()
+	b.publishAttachmentCapability()
 	entries := b.ListSessions()
 	b.publishDelta(b.lastDirectory, entries, false)
 	b.publishDelta(FilterRemoteSessions(b.lastDirectory), FilterRemoteSessions(entries), true)
@@ -628,6 +635,8 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 	b.roomSyncEvent(ev)
 	switch ev.Kind {
 	case TransportEventConnected:
+		c := b.opts.Store.ServeConfig()
+		b.refreshAttachmentHealth(b.ctx, c.RelayURL, c.HostToken)
 		b.flights = map[string]bridgeFlight{}
 		b.mu.Lock()
 		b.online = map[string]bool{}
@@ -646,7 +655,7 @@ func (b *Bridge) remoteEvent(ev TransportEvent) {
 			b.online[ev.SlotID] = true
 			b.mu.Unlock()
 			entries := FilterRemoteSessions(b.ListSessions())
-			raw, _ := json.Marshal(RoomDirectorySnapshotEnvelope{DirectorySnapshotEnvelope{1, "directory_snapshot", entries, stamp(b.opts.Now())}, b.daemonRoomFanout()})
+			raw, _ := b.attachmentSnapshot(entries, false)
 			_ = b.sendEphemeral(d, raw)
 		}
 	case TransportEventDeviceOffline:
@@ -978,7 +987,7 @@ func encodeOutbox(row OutboxRow, local bool) ([]byte, error) {
 	ts := stamp(bridgeNonzeroTime(row.CreatedAt, time.Time{}))
 	switch row.Kind {
 	case "reply":
-		return json.Marshal(ReplyEnvelope{1, "reply", row.EventID, conv, row.Handle, p.SessionReplyID, p.Content, ts, seq})
+		return encodeAttachmentReply(row, local, conv, p.SessionReplyID, p.Content, ts, seq)
 	case "receipt":
 		return json.Marshal(ReceiptEnvelope{1, "receipt", row.EventID, p.EventID, conv, p.SessionReplyID, p.Status, p.Reason, ts, seq})
 	case "turn_status":
@@ -1133,7 +1142,9 @@ func (b *Bridge) UpdateServeConfig(ctx context.Context, u ServeConfigUpdate) (Se
 	return b.ServeStatus(), err
 }
 func (b *Bridge) CheckServeHealth(ctx context.Context, relayURL, hostToken string) (TransportHealth, error) {
-	return CheckRelayHealth(ctx, b.opts.HTTPClient, relayURL, b.opts.Store.HostIdentity().HostID, hostToken)
+	health, err := CheckRelayHealth(ctx, b.opts.HTTPClient, relayURL, b.opts.Store.HostIdentity().HostID, hostToken)
+	b.refreshAttachmentHealth(ctx, relayURL, hostToken)
+	return health, err
 }
 func (b *Bridge) StartCFDeploy(accountID string) (CFDeployStatus, error) {
 	if err := accountCredentialGuard(b.opts.Store.accountState().State); err != nil {

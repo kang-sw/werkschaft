@@ -388,10 +388,7 @@ func (e *MeshEngine) drain() error {
 	return nil
 }
 func (e *MeshEngine) sendSnapshot(host string) error {
-	features := []string{}
-	if e.enabled {
-		features = []string{"daemon_room_fanout"}
-	}
+	features := e.attachmentHostFeatures()
 	if err := e.sendPayload(host, MeshPayload{Kind: "host_capabilities", Features: features}); err != nil {
 		return err
 	}

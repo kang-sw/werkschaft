@@ -123,7 +123,7 @@ func OpenEnvelope(key []byte, hostID, slotID, direction, envelopeID, ciphertext 
 var errEnvelopeTooLarge = errors.New("wsremote: encrypted payload exceeds wire envelope cap")
 
 func sealWire(key, nonce, plaintext, aad []byte) (string, error) {
-	if len(plaintext) > wsremoterelay.DefaultMaxEnvelopeBytes || base64.RawURLEncoding.EncodedLen(len(plaintext)+chacha20poly1305.NonceSizeX+chacha20poly1305.Overhead) > wsremoterelay.DefaultMaxEnvelopeBytes {
+	if !envelopePayloadFits(len(plaintext)) {
 		return "", errEnvelopeTooLarge
 	}
 	if len(nonce) != chacha20poly1305.NonceSizeX {

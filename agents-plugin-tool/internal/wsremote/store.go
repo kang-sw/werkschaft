@@ -51,6 +51,8 @@ type Store struct {
 	inputs         map[inputKey]stagedInput
 	mesh           meshStore
 	rooms          roomStore
+	attachments    AttachmentContext
+	dir            string
 }
 
 func Open(dir string, opts Options) (*Store, error) {
@@ -77,7 +79,7 @@ func Open(dir string, opts Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	s := &Store{db: db, conn: conn, opts: opts, bindings: map[string]BindingRecord{},
+	s := &Store{db: db, conn: conn, opts: opts, dir: dir, bindings: map[string]BindingRecord{},
 		peers: map[string]PeerRecord{}, active: map[string]string{}, admissions: map[string]admission{},
 		correlation: map[string]string{}, pending: map[int64]OutboxRow{},
 		flights: map[string]chan struct{}{}, turns: map[string]map[string]bool{}, signal: make(chan struct{}, 1)}

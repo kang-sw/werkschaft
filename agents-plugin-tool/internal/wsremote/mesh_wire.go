@@ -49,20 +49,21 @@ type MeshBreaker struct {
 // MeshPayload is a tagged union. Only the members named by Kind may be set.
 // Browser directory_delta mesh_notice is a separate host-to-PWA envelope.
 type MeshPayload struct {
-	Features  []string                `json:"features,omitempty"`
-	Manifest  *RoomManifest           `json:"manifest,omitempty"`
-	RoomEvent *RoomEvent              `json:"room_event,omitempty"`
-	Control   *RoomControl            `json:"control,omitempty"`
-	V         int                     `json:"v"`
-	Kind      string                  `json:"kind"`
-	SentAt    string                  `json:"sent_at"`
-	Entries   []SessionDirectoryEntry `json:"entries,omitempty"`
-	Upsert    []SessionDirectoryEntry `json:"upsert,omitempty"`
-	Remove    []string                `json:"remove,omitempty"`
-	Mail      *MeshMail               `json:"mail,omitempty"`
-	Receipt   *MeshReceipt            `json:"receipt,omitempty"`
-	Head      *account.Head           `json:"head,omitempty"`
-	Breaker   *MeshBreaker            `json:"breaker,omitempty"`
+	AttachMail *MeshAttachMail         `json:"attach_mail,omitempty"`
+	Features   []string                `json:"features,omitempty"`
+	Manifest   *RoomManifest           `json:"manifest,omitempty"`
+	RoomEvent  *RoomEvent              `json:"room_event,omitempty"`
+	Control    *RoomControl            `json:"control,omitempty"`
+	V          int                     `json:"v"`
+	Kind       string                  `json:"kind"`
+	SentAt     string                  `json:"sent_at"`
+	Entries    []SessionDirectoryEntry `json:"entries,omitempty"`
+	Upsert     []SessionDirectoryEntry `json:"upsert,omitempty"`
+	Remove     []string                `json:"remove,omitempty"`
+	Mail       *MeshMail               `json:"mail,omitempty"`
+	Receipt    *MeshReceipt            `json:"receipt,omitempty"`
+	Head       *account.Head           `json:"head,omitempty"`
+	Breaker    *MeshBreaker            `json:"breaker,omitempty"`
 }
 
 var errMeshPayload = errors.New("wsremote: invalid mesh payload")
@@ -97,7 +98,7 @@ func (p MeshPayload) Validate() error {
 		return errMeshPayload
 	}
 	groups := 0
-	for _, set := range []bool{p.Entries != nil, p.Upsert != nil || p.Remove != nil, p.Mail != nil, p.Receipt != nil, p.Head != nil, p.Breaker != nil, p.Features != nil, p.Manifest != nil, p.RoomEvent != nil, p.Control != nil} {
+	for _, set := range []bool{p.AttachMail != nil, p.Entries != nil, p.Upsert != nil || p.Remove != nil, p.Mail != nil, p.Receipt != nil, p.Head != nil, p.Breaker != nil, p.Features != nil, p.Manifest != nil, p.RoomEvent != nil, p.Control != nil} {
 		if set {
 			groups++
 		}
@@ -106,6 +107,10 @@ func (p MeshPayload) Validate() error {
 		return errMeshPayload
 	}
 	switch p.Kind {
+	case "attach_mail":
+		if p.AttachMail == nil || p.AttachMail.Validate() != nil {
+			return errMeshPayload
+		}
 	case "host_capabilities":
 		if p.Features == nil || !validRoomFeatures(p.Features) {
 			return errMeshPayload
@@ -187,6 +192,8 @@ func EncodeMeshPayload(p MeshPayload) ([]byte, error) {
 	}
 	m := map[string]any{"v": p.V, "kind": p.Kind, "sent_at": p.SentAt}
 	switch p.Kind {
+	case "attach_mail":
+		m["attach_mail"] = p.AttachMail
 	case "host_capabilities":
 		m["features"] = p.Features
 	case "room_manifest":
@@ -294,6 +301,12 @@ func DecodeMeshPayload(wire []byte) (MeshPayload, MeshDecodeDisposition, error) 
 	var nested string
 	var members []string
 	switch header.Kind {
+	case "attach_mail":
+		nested = "attach_mail"
+		members = []string{"mail_id", "from_session", "from_label", "to_session", "text", "hops", "transfer_id", "attachments"}
+		if !attachMailMembers(raw[nested]) {
+			return bad()
+		}
 	case "host_capabilities":
 		names = append(names, "features")
 	case "room_manifest":
@@ -303,7 +316,7 @@ func DecodeMeshPayload(wire []byte) (MeshPayload, MeshDecodeDisposition, error) 
 		}
 	case "room_event":
 		nested = "room_event"
-		members = []string{"origin_event_id", "conv_id", "from_session", "from_label", "text", "hop", "reset_event_id", "manifest"}
+		members = roomEventWireMembers(raw[nested])
 		if !roomNestedManifest(raw[nested]) {
 			return bad()
 		}
