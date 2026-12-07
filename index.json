@@ -545,9 +545,6 @@
         }
       }
     },
-    "261207-bug-ws-view-article-math-xml-entity-decoding": {
-      "registered_at": "2026-12-07T02:23:48Z"
-    },
     "261207-feat-rail-os-folder-drag-drop-workspace-admission": {
       "registered_at": "2026-12-07T01:54:37Z",
       "lease": {
@@ -572,16 +569,6 @@
     },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
       "registered_at": "2026-12-07T03:11:01Z"
-    },
-    "261207-feat-wb-overview-topic-card-relative-time": {
-      "registered_at": "2026-12-07T02:48:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-07T03:37:46Z"
-      }
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
       "registered_at": "2026-12-06T15:16:30Z",
