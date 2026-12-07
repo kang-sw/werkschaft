@@ -95,7 +95,7 @@
         var id = /^item-(\d+)$/.exec(item.id);
         if (!id || seenItems[id[1]]) return;
         seenItems[id[1]] = true;
-        var title = paletteText(item.querySelector(".title, .stext > b"));
+        var title = paletteText(item.querySelector(".title, .wb-hmain > b, .wb-hmain > a, .stext > b"));
         rows.push({ group: 3, kind: "board-item", topic: name, id: id[1], title: title, hint: label, at: at });
         var answer = q(".pick, .ans, .quote, .stamp, .said", item).map(paletteText).join(" ");
         if (item.hasAttribute("data-id")) {
@@ -104,11 +104,15 @@
         }
         if (answer.trim()) rows.push({ group: 4, kind: "board-answer", topic: name, id: id[1], title: answer.trim(), hint: label + " · " + title });
       }
-      scanRoots.forEach(function (r) {
-        if (!r || r.nodeType !== 1) return;
-        if (r.id && /^item-\d+$/.test(r.id)) scanItem(r);
-        q('[id^="item-"]', r).forEach(scanItem);
-      });
+      function scanItemsIn(root) {
+        if (!root) return;
+        if (root.nodeType === 1 && root.id && /^item-\d+$/.test(root.id)) scanItem(root);
+        q('[id^="item-"]', root).forEach(scanItem);
+        q("template[data-history-page], template[data-history-gap]", root).forEach(function (page) {
+          q('[id^="item-"]', page.content).forEach(scanItem);
+        });
+      }
+      scanRoots.forEach(scanItemsIn);
     });
     return rows;
   }
@@ -184,7 +188,8 @@
       window.WsBoardAnchor.hydrate(topic, { immediate: true });
     }
     var target = row.id ? $("item-" + row.id) : topic;
-    if (!target) return;
+    var historyId = row.kind === "board-entry" ? row.entry : (!target && row.id ? "item-" + row.id : "");
+    if (!target && !historyId) return;
     function prepare(owner) {
       if (window.WsCards) window.WsCards.unfoldTopic(owner);
       if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
@@ -201,14 +206,14 @@
         window.WsBoardAnchor.hydrate(owner, { immediate: true });
       }
       var prepared = false;
-      var entry = window.wbHistory && window.wbHistory.loadTarget(owner, row.entry, function () {
+      var entry = window.wbHistory && window.wbHistory.loadTarget(owner, historyId, function () {
         if (prepared) return;
         prepared = true;
         prepare(owner);
       });
-      // An entry in history the page has not fetched yet: pick again once
-      // its topic arrives.
-      var waiting = !entry && !waited && window.wbHistory && window.wbHistory.loading && window.wbHistory.loading(row.entry);
+      // An entry or settled item in history the page has not fetched yet:
+      // pick again once its topic arrives.
+      var waiting = !entry && !waited && window.wbHistory && window.wbHistory.loading && window.wbHistory.loading(historyId);
       if (waiting) { waited = true; waiting.then(entryPick); return; }
       if (!entry) { palettePick({ kind: "board-topic", topic: row.topic }, o); return; }
       // History owns disclosure, flash and viewport landing. In particular,
@@ -219,7 +224,7 @@
       }
     }
     if (window.WsOverview && window.WsOverview.pick(topic, o)) {
-      if (row.kind === "board-entry") window.WsOverview.after(function () {
+      if (historyId) window.WsOverview.after(function () {
         // During entry animation, after is not an exit barrier: hand off
         // again until Overview has finished its queued exit.
         if (window.WsOverview.holding()) palettePick(row, o);
@@ -227,7 +232,7 @@
       });
       return;
     }
-    if (row.kind === "board-entry") { entryPick(); return; }
+    if (historyId) { entryPick(); return; }
     prepare(topic);
     if (row.kind === "board-body") target = topic.querySelector(".tdoc") || topic;
     for (var p = target.parentElement; p && p !== topic.parentElement; p = p.parentElement) {
@@ -283,10 +288,26 @@
     return inc + ":" + h + ":" + count;
   }
   function paletteHydrateOnce(onUpdate) {
+    function hydrateHistory() {
+      var list = [];
+      var w = window.wbHistory, virtual = window.WsBoardVirtual;
+      if (w && w.hydrateAll) {
+        list.push(Promise.resolve(w.hydrateAll(doc, virtual && virtual.searchRoots)).then(function (n) {
+          if (n && typeof onUpdate === "function") onUpdate(paletteRows());
+        }).catch(function () {}));
+      }
+      if (virtual && virtual.hydrateLazySearch && window.wbHistoryFetch) {
+        list.push(Promise.resolve(virtual.hydrateLazySearch()).then(function (n) {
+          if (n && typeof onUpdate === "function") onUpdate(paletteRows());
+        }).catch(function () {}));
+      }
+      return Promise.all(list);
+    }
     var tasks = [];
     if (typeof boardStubWait === "function") {
       tasks.push(Promise.resolve(boardStubWait()).then(function () {
         if (typeof onUpdate === "function") onUpdate(paletteRows());
+        return hydrateHistory();
       }).catch(function () {}));
     }
     tasks.push(new Promise(function (resolve) {
@@ -298,22 +319,12 @@
         p.then(function (loaded) {
           if (!loaded) { resolve(); return; }
           if (typeof onUpdate === "function") onUpdate(paletteRows());
-          stepClosed();
+          hydrateHistory().then(stepClosed, stepClosed);
         }, function () { resolve(); });
       }
       stepClosed();
     }));
-    var w = window.wbHistory, virtual = window.WsBoardVirtual;
-    if (w && w.hydrateAll) {
-      tasks.push(Promise.resolve(w.hydrateAll(doc, virtual && virtual.searchRoots)).then(function (n) {
-        if (n && typeof onUpdate === "function") onUpdate(paletteRows());
-      }).catch(function () {}));
-    }
-    if (virtual && virtual.hydrateLazySearch && window.wbHistoryFetch) {
-      tasks.push(Promise.resolve(virtual.hydrateLazySearch()).then(function (n) {
-        if (n && typeof onUpdate === "function") onUpdate(paletteRows());
-      }).catch(function () {}));
-    }
+    tasks.push(hydrateHistory());
     return Promise.all(tasks).then(function () {
       var rows = paletteRows();
       if (typeof onUpdate === "function") onUpdate(rows);
