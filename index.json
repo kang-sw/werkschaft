@@ -553,7 +553,14 @@
       "registered_at": "2026-12-06T03:37:15Z"
     },
     "261207-bug-companion-state-machine-single-authority-and-transitions": {
-      "registered_at": "2026-12-07T01:08:03Z"
+      "registered_at": "2026-12-07T01:08:03Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-07T01:39:47Z"
+      }
     },
     "261207-bug-hold-confirm-radial-fill-geometry-regression": {
       "registered_at": "2026-12-07T01:35:20Z",
