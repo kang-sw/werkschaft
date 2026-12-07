@@ -399,6 +399,43 @@ test("Tracker and lead choices discard reversed pre-account-change responses", (
   assert.equal(leadDone, leadDoneAfterNew, "stale lead response does not complete the pending read");
 });
 
+test("Tracker account invalidation after picker close releases the choices gate", () => {
+  const requests = [];
+  let redraws = 0;
+  const tracker = vm.createContext({
+    wsT: k => k,
+    harnessPopoverPlace() {},
+    harnessPopoverDraw() { redraws++; },
+    tkErrText: (status, value) => value && value.error || String(status),
+    tkFetch(path, options, done) {
+      assert.equal(path, "/support/choices");
+      requests.push(done);
+    }
+  });
+  vm.runInContext(readAsset("dashboard-tracker-support.js"), tracker);
+  const oldChoices = { harness: "codex", models: [{ id: "old-model" }] };
+  const newChoices = { harness: "codex", models: [{ id: "new-model" }] };
+  const chat = { id: "store", loaded: true, pop: true, selecting: false, conv: null, sel: null };
+  tracker.supChats = { store: chat };
+  tracker.supChoices = { harnesses: [oldChoices] };
+  tracker.trackerHarnessAdapter(chat).load(() => { redraws++; });
+  assert.equal(requests.length, 1);
+
+  chat.pop = false;
+  tracker.supAccountChanged();
+  assert.equal(tracker.supChoicesBusy, false, "closed picker invalidation releases the shared choices gate");
+  requests[0](200, { harnesses: [oldChoices] });
+  assert.deepEqual(tracker.supChoices.harnesses[0].models, [{ id: "old-model" }]);
+
+  chat.pop = true;
+  tracker.trackerHarnessAdapter(chat).load(() => { redraws++; });
+  assert.equal(requests.length, 2, "reopening the picker starts a replacement request");
+  requests[1](200, { harnesses: [newChoices] });
+  assert.deepEqual(tracker.supChoices.harnesses[0].models, [{ id: "new-model" }]);
+  assert.equal(tracker.supChoicesBusy, false);
+  assert.equal(redraws, 2);
+});
+
 test("Onboarding harness step reloads choices on ws-account-changed and harness-auth completion", async () => {
   const { doc } = createFakeDOM();
   const en = readLocale("en");

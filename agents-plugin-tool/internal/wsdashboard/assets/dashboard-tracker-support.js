@@ -18,12 +18,12 @@
   var supChoicesGen = 0, supTrackerChoicesGen = 0;
   function supAccountChanged() {
     supChoicesGen++;
+    supChoicesBusy = false;
     var openChat = null;
     Object.keys(supChats).forEach(function (id) {
       if (supChats[id] && supChats[id].pop) openChat = supChats[id];
     });
     if (openChat) {
-      supChoicesBusy = false;
       trackerHarnessAdapter(openChat).load(function () { supDraw(openChat); });
     }
   }
