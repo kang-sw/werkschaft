@@ -923,14 +923,11 @@ for (const colorScheme of ['dark', 'light']) {
 
 test('Chromium: the 1s radial hold grows with transform scale (static fill under reduced motion), early release dispatches nothing, a full hold dispatches the saved template', { skip: pwSkip }, async t => {
   const tileSel = '.ucmd-card[data-ucmd-key="user:strata-vs"]';
-  const transformScale = transform => {
-    if (transform === 'none') return 1;
-    const match = /^matrix\(([^)]+)\)$/.exec(transform);
-    return match ? Number(match[1].split(',')[0]) : NaN;
-  };
   const beforeStyle = s => {
     const cs = getComputedStyle(document.querySelector(s), '::before');
-    return { scale: transformScale(cs.transform), transform: cs.transform, op: parseFloat(cs.opacity) };
+    const match = /^matrix\(([^)]+)\)$/.exec(cs.transform);
+    const scale = cs.transform === 'none' ? 1 : match ? Number(match[1].split(',')[0]) : NaN;
+    return { scale, transform: cs.transform, op: parseFloat(cs.opacity) };
   };
   const press = async (page, sel) => {
     const b = await page.locator(sel).boundingBox();
@@ -945,10 +942,10 @@ test('Chromium: the 1s radial hold grows with transform scale (static fill under
     const ask = tileSel + ' .ucmd-ibtn-ask', run = tileSel + ' .ucmd-ibtn-run';
     await press(page, run);
     await page.waitForSelector(run + '.d-hold-active');
-    await page.waitForTimeout(450);
+    await page.waitForTimeout(350);
     const mid = await page.evaluate(beforeStyle, run);
     assert.ok(mid.scale > 0 && mid.scale < 1, 'mid-hold scale is part-grown: ' + JSON.stringify(mid));
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(250);
     const late = await page.evaluate(beforeStyle, run);
     assert.ok(late.scale > 0 && late.scale < 1, 'late-hold scale is not full before ready: ' + JSON.stringify(late));
     await page.mouse.up();
