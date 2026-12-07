@@ -536,7 +536,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-07T03:58:08Z"
+        "touched_at": "2026-12-07T03:59:02Z",
+        "impl": {
+          "branch": "impl/develop/scope-wispy-gloss"
+        }
       }
     },
     "261207-feat-volumetric-sky-auto-hires-tiling-and-horizon-extinction": {
