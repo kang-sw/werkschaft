@@ -523,6 +523,78 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
   assert.equal(ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="0"]').checked, false);
   assert.equal(ids['memo-list'].querySelector('[data-memo-id="m1"] [data-task-idx="1"]').checked, false);
 
+  // Deferred SSE structural drift (insertion, removal, reordering) while another memo's inline
+  // editor is open must never apply a stale taskIdx to a different task, and must keep the open editor intact.
+  // 1) Insertion: original task shifts from index 0 to index 1
+  remote = [{ id: 'a', text: '- [ ] original' }, { id: 'b', text: 'editor host' }];
+  memo.open(true, false); await flush();
+  ids['memo-list'].querySelector('[data-memo-id="b"] .memo-text').fire('click');
+  let bEdit = ids['memo-list'].querySelector('textarea');
+  bEdit.value = 'editing b during insert';
+  remote = [{ id: 'a', text: '- [ ] inserted\n- [ ] original' }, { id: 'b', text: 'editor host' }];
+  memo.receive({ memos: remote.map(m => ({ ...m })), count: remote.length });
+  let postsBefore = posts();
+  const staleInsertCb = ids['memo-list'].querySelector('[data-memo-id="a"] [data-task-idx="0"]');
+  staleInsertCb.checked = true;
+  staleInsertCb.fire('change');
+  await flush();
+  assert.equal(posts(), postsBefore, 'stale checkbox after SSE insertion sends no POST');
+  assert.equal(remote[0].text, '- [ ] inserted\n- [ ] original', 'unseen inserted task is not wrongly checked');
+  assert.equal(ids['memo-list'].querySelector('textarea'), bEdit, 'open inline editor on memo b survives reconciliation');
+  assert.equal(bEdit.value, 'editing b during insert');
+  const reconciledInsertCbs = ids['memo-list'].querySelectorAll('[data-memo-id="a"] input[type="checkbox"]');
+  assert.deepEqual(reconciledInsertCbs.map(c => c.getAttribute('aria-label')), ['inserted', 'original'], 'card reconciles in place with current tasks');
+  // Clicking the reconciled original checkbox (now index 1) toggles the intended task
+  reconciledInsertCbs[1].checked = true;
+  reconciledInsertCbs[1].fire('change');
+  await flush();
+  assert.equal(remote[0].text, '- [ ] inserted\n- [x] original', 'subsequent toggle after reconciliation checks original task');
+  assert.equal(ids['memo-list'].querySelector('textarea'), bEdit, 'editor b still intact after reconciled toggle');
+  bEdit.fire('keydown', { key: 'Escape' });
+
+  // 2) Removal: removing the first task shifts the second task to index 0
+  remote = [{ id: 'a', text: '- [ ] first\n- [ ] second' }, { id: 'b', text: 'editor host' }];
+  memo.open(true, false); await flush();
+  ids['memo-list'].querySelector('[data-memo-id="b"] .memo-text').fire('click');
+  bEdit = ids['memo-list'].querySelector('textarea');
+  bEdit.value = 'editing b during removal';
+  remote = [{ id: 'a', text: '- [ ] second' }, { id: 'b', text: 'editor host' }];
+  memo.receive({ memos: remote.map(m => ({ ...m })), count: remote.length });
+  postsBefore = posts();
+  const staleRemoveCb = ids['memo-list'].querySelector('[data-memo-id="a"] [data-task-idx="0"]');
+  staleRemoveCb.checked = true;
+  staleRemoveCb.fire('change');
+  await flush();
+  assert.equal(posts(), postsBefore, 'stale checkbox after SSE removal sends no POST');
+  assert.equal(remote[0].text, '- [ ] second', 'remaining task is not wrongly toggled after removal');
+  assert.equal(ids['memo-list'].querySelector('textarea'), bEdit, 'editor b survives removal reconciliation');
+  assert.deepEqual(ids['memo-list'].querySelectorAll('[data-memo-id="a"] input[type="checkbox"]').map(c => c.getAttribute('aria-label')), ['second']);
+  bEdit.fire('keydown', { key: 'Escape' });
+
+  // 3) Reordering: swapping tasks changes which task lives at index 0
+  remote = [{ id: 'a', text: '- [ ] first\n- [ ] second' }, { id: 'b', text: 'editor host' }];
+  memo.open(true, false); await flush();
+  ids['memo-list'].querySelector('[data-memo-id="b"] .memo-text').fire('click');
+  bEdit = ids['memo-list'].querySelector('textarea');
+  bEdit.value = 'editing b during reorder';
+  remote = [{ id: 'a', text: '- [ ] second\n- [ ] first' }, { id: 'b', text: 'editor host' }];
+  memo.receive({ memos: remote.map(m => ({ ...m })), count: remote.length });
+  postsBefore = posts();
+  const staleReorderCb = ids['memo-list'].querySelector('[data-memo-id="a"] [data-task-idx="0"]');
+  staleReorderCb.checked = true;
+  staleReorderCb.fire('change');
+  await flush();
+  assert.equal(posts(), postsBefore, 'stale checkbox after SSE reorder sends no POST');
+  assert.equal(remote[0].text, '- [ ] second\n- [ ] first', 'reordered task is not wrongly checked');
+  assert.equal(ids['memo-list'].querySelector('textarea'), bEdit, 'editor b survives reorder reconciliation');
+  const reconciledReorderCbs = ids['memo-list'].querySelectorAll('[data-memo-id="a"] input[type="checkbox"]');
+  assert.deepEqual(reconciledReorderCbs.map(c => c.getAttribute('aria-label')), ['second', 'first']);
+  reconciledReorderCbs[1].checked = true;
+  reconciledReorderCbs[1].fire('change');
+  await flush();
+  assert.equal(remote[0].text, '- [ ] second\n- [x] first', 'toggling reconciled task after reorder checks intended task');
+  bEdit.fire('keydown', { key: 'Escape' });
+
   // Read-only (local = false): checkboxes render disabled
   local = false;
   remote = [{ id: 'ro', text: '- [ ] readonly task' }];

@@ -88,6 +88,26 @@
     var tok = findTaskToken(rawText, index);
     return !!(tok && hasWord(tok.cls, "wsmd-task-done"));
   }
+  function normalizeTaskStates(rawText) {
+    if (typeof rawText !== "string") return "";
+    if (!window.WsMdParser || typeof window.WsMdParser.parse !== "function") return rawText;
+    var parsed = window.WsMdParser.parse(rawText);
+    var lines = parsed && parsed.lines ? parsed.lines : [];
+    var chars = null;
+    for (var i = 0; i < lines.length; i++) {
+      var toks = lines[i].tokens || [];
+      for (var j = 0; j < toks.length; j++) {
+        if (hasWord(toks[j].cls, "wsmd-task")) {
+          var pos = toks[j].start + 1;
+          if (pos >= 0 && pos < rawText.length && rawText.charAt(pos) !== " ") {
+            if (!chars) chars = rawText.split("");
+            chars[pos] = " ";
+          }
+        }
+      }
+    }
+    return chars ? chars.join("") : rawText;
+  }
   function appendFormatted(doc, parent, str, cls) {
     if (!str) return;
     var node = doc.createTextNode(str);
@@ -203,6 +223,9 @@
     var deferredMemos = null;
     // toggling maps memo id -> { text, gen } for in-flight task checkbox writes.
     var toggling = {};
+    // renderedTexts maps memo id -> text currently represented by its DOM card,
+    // so retained checkboxes detect structural drift from deferred SSE updates.
+    var renderedTexts = {};
     // slots: memo id -> column from the last placement; placed: the list width
     // it was made for; stale: the width changed while an edit was open.
     var slots = {}, placed = -1, stale = false;
@@ -591,12 +614,21 @@
         var curRow = findMemoRow(id);
         if (!curRow) return;
         var src = latestMemo(id);
-        var curCb = findTaskCheckbox(curRow, taskIdx);
-        if (curCb && src) {
-          var settledChecked = isTaskCheckedAt(displayText(src), taskIdx);
-          curCb.checked = settledChecked;
-          var curLine = curCb.closest ? curCb.closest(".memo-md-line") : null;
-          if (curLine) setClass(curLine, "memo-task-done", settledChecked);
+        if (src && !curRow.querySelector("textarea")) {
+          var curText = displayText(src);
+          var curTextEl = curRow.querySelector(".memo-text");
+          if (curTextEl && normalizeTaskStates(renderedTexts[id]) !== normalizeTaskStates(curText)) {
+            fillMemoText(curRow, curTextEl, id, curText);
+          } else {
+            renderedTexts[id] = curText;
+            var curCb = findTaskCheckbox(curRow, taskIdx);
+            if (curCb) {
+              var settledChecked = isTaskCheckedAt(curText, taskIdx);
+              curCb.checked = settledChecked;
+              var curLine = curCb.closest ? curCb.closest(".memo-md-line") : null;
+              if (curLine) setClass(curLine, "memo-task-done", settledChecked);
+            }
+          }
         }
         setMemoControlsDisabled(curRow, isToggling(id));
       }
@@ -631,6 +663,36 @@
         settle();
       });
     }
+    function fillMemoText(row, textEl, memoId, textStr) {
+      textEl.textContent = "";
+      renderedTexts[memoId] = textStr;
+      renderMarkdown(textEl, textStr, {
+        disabled: !writable || isToggling(memoId),
+        onTaskCheckbox: function (cb, taskIdx, lineEl) {
+          cb.addEventListener("change", function () {
+            var curMemo = latestMemo(memoId);
+            if (!writable || isToggling(memoId) || !curMemo) {
+              cb.checked = hasWord(lineEl.className, "memo-task-done");
+              return;
+            }
+            var curText = displayText(curMemo);
+            if (normalizeTaskStates(renderedTexts[memoId]) !== normalizeTaskStates(curText)) {
+              // Deferred SSE changed the task sequence while another memo's editor
+              // stayed open: refresh only this card in place rather than toggling
+              // an unseen task by stale index.
+              fillMemoText(row, textEl, memoId, curText);
+              return;
+            }
+            var next = toggleTaskItem(curText, taskIdx);
+            if (next === null) {
+              cb.checked = hasWord(lineEl.className, "memo-task-done");
+              return;
+            }
+            toggleTask(memoId, taskIdx, next, cb, lineEl, row);
+          });
+        }
+      });
+    }
     // keep: hold each memo in its previous column (edit save, edit cancel,
     // toggle settle, and text-only SSE updates). Everything else re-places, as
     // does a keep render after a width change.
@@ -638,6 +700,7 @@
       closePickers(); pickers = pickers.slice(0, 1);
       if (window.WsInput && window.WsInput.sweep) window.WsInput.sweep(list);
       list.textContent = "";
+      renderedTexts = {};
       if (window.WsCapsules && window.WsCapsules.sweep) window.WsCapsules.sweep();
       input.hidden = !writable; input.disabled = busy;
       if (counter) counter.textContent = loaded ? String(items.length) : "";
@@ -654,24 +717,7 @@
         var rowToggling = isToggling(m.id);
         row.className = "memo-note"; row.setAttribute("data-memo-id", m.id);
         text.className = "memo-text";
-        renderMarkdown(text, displayText(m), {
-          disabled: !writable || rowToggling,
-          onTaskCheckbox: function (cb, taskIdx, lineEl) {
-            cb.addEventListener("change", function () {
-              var curMemo = latestMemo(m.id);
-              if (!writable || isToggling(m.id) || !curMemo) {
-                cb.checked = hasWord(lineEl.className, "memo-task-done");
-                return;
-              }
-              var next = toggleTaskItem(displayText(curMemo), taskIdx);
-              if (next === null) {
-                cb.checked = hasWord(lineEl.className, "memo-task-done");
-                return;
-              }
-              toggleTask(m.id, taskIdx, next, cb, lineEl, row);
-            });
-          }
-        });
+        fillMemoText(row, text, m.id, displayText(m));
         row.appendChild(text);
         if (writable) {
           text.tabIndex = 0; text.setAttribute("tabindex", "0");
@@ -759,7 +805,7 @@
     }
     function reload() {
       var gen = ++generation, itemGen = ++syncGen;
-      loaded = false; writable = false; items = []; deferredMemos = null; toggling = {}; render(); say("Loading…");
+      loaded = false; writable = false; items = []; deferredMemos = null; toggling = {}; renderedTexts = {}; render(); say("Loading…");
       request("/rail/memos", { credentials: "same-origin" }).then(function (data) {
         if (gen !== generation || !shown) return;
         writable = data.writable;
@@ -827,7 +873,7 @@
       setExpanded(on);
       if ("inert" in panel) panel.inert = !on;
       position();
-      if (on) reload(); else { ++generation; deferredMemos = null; toggling = {}; closePickers(); input.blur(); }
+      if (on) reload(); else { ++generation; deferredMemos = null; toggling = {}; renderedTexts = {}; closePickers(); input.blur(); }
     }
     var inputInst = attach(input, {
       onSubmit: function () {
