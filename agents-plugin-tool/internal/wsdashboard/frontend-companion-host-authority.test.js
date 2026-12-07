@@ -609,3 +609,18 @@ test("one avatar actuator steps once per frame across clip and procedural paths"
   assert.equal(steps, 160);
   assert.notEqual(lookTarget.position.x, priorX, "the target still follows gaze while micro-saccades freeze");
 });
+
+
+test("knock history resets on model replacement, including partially filled windows", async t => {
+  const f = await hostFixture(t);
+  const knock = () => {
+    f.signals.knockBody(80, 16);
+    return JSON.parse(f.requests.at(-1).opts.body);
+  };
+  assert.deepEqual([knock().count, knock().count, knock().count], [1, 2, 3]);
+  f.S.model = { id: "pack-b" };
+  assert.deepEqual(knock(), { kind: "knock_startle", count: 1 });
+  assert.equal(knock().count, 2);
+  f.S.model = { id: "pack-c" };
+  assert.deepEqual(knock(), { kind: "knock_startle", count: 1 });
+});

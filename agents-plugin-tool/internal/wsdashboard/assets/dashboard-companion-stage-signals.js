@@ -222,6 +222,7 @@
 
   function create(S, deps) {
     const taps = [];
+    let lastKnockModel;
     let unreadKnown = false, arriveTimer = 0, readInFlight = false, readAgain = false;
 
     function setMood(mood) {
@@ -260,6 +261,10 @@
     }
 
     function knockBody(fxX, fxY) {
+      if (lastKnockModel !== S.model) {
+        taps.length = 0;
+        lastKnockModel = S.model;
+      }
       const res = C.vrmActuators.classifyKnock({ nowMs: S.now, taps,
         asleep: S.mixerState?.expression === "idle_doze" });
       const rect = S.hit.getBoundingClientRect?.();
