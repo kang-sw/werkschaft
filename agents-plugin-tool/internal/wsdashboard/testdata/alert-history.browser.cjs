@@ -253,9 +253,35 @@ function popClip(pop, bell) {
     assert.equal(await keyRow(a, 'e:e-live').locator('.ah-it').getAttribute('data-unread'), '1', 'the new alert arrives unread');
     assert.equal(await a.evaluate(() => window.__ahNoReload), 1, 'the open page was not reloaded');
 
-    // The same alert's banner (top-centre, above every popover) dismisses
-    // from its own button; dismiss implies read, so both bells follow.
+    // The user-opened popover wins over the top-centre banner while open:
+    // its header and filter pills stay hit-testable under the banner.
     const banner = a.locator('.d-ualert', { hasText: 'Arrived while the popover was open.' });
+    await banner.waitFor({ state: 'visible' });
+    const hits = await a.evaluate(() => {
+      const pop = document.getElementById('ah-pop');
+      const banners = [...document.querySelectorAll('.d-ualert')].map(n => n.getBoundingClientRect()).filter(r => r.width && r.height);
+      return [pop.querySelector('.ah-hd'), ...pop.querySelectorAll('.ah-f')].map(el => {
+        const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+        return {
+          what: el.className + (el.dataset.f ? ':' + el.dataset.f : ''),
+          inside: pop.contains(document.elementFromPoint(x, y)),
+          covered: banners.some(b => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom),
+        };
+      });
+    });
+    assert.ok(hits.some(h => h.covered), `the banner overlaps the popover header or filters: ${JSON.stringify(hits)}`);
+    for (const h of hits) assert.ok(h.inside, `${h.what} hit-tests inside the popover under the banner`);
+    const covered = hits.find(h => h.covered && h.what.includes(':'));
+    const via = covered ? covered.what.split(':')[1] : 'scheduled';
+    await pickFilter(a, via === 'all' ? 'scheduled' : via);
+    await pickFilter(a, 'all');
+    assert.ok(await banner.isVisible(), 'the banner is still showing after the filter clicks');
+
+    // The same alert's banner dismisses from its own button once the popover
+    // closes (it covers the banner while open); dismiss implies read, so
+    // both bells follow.
+    await a.keyboard.press('Escape');
+    await a.locator('#ah-pop').waitFor({ state: 'hidden' });
     await banner.locator('.d-ualert-dismiss').click();
     await untilBadge(a, '4', 'alarm');
     await untilBadge(b, '4', 'alarm');

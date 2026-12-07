@@ -77,7 +77,10 @@
 /* --- popover ----------------------------------------------------------- */
 .ah-pop {
   position: fixed;
-  z-index: var(--z-popovers, 60);
+  /* The user-opened popover wins over the user-alert banner stack
+     (calc(var(--z-modal, 70) + 6)) while open; its pending alerts are
+     already listed here. */
+  z-index: calc(var(--z-modal, 70) + 7);
   top: 40px;
   left: 8px;
   width: 408px;
