@@ -122,9 +122,9 @@ entries (a `pop` member) that a directed command can name.
 - A mixer spawn despawns at its TTL or when the base layer changes; `pop()`
   lives its full TTL.
 - A pack override of a cue scenario with body fields (`pose`, `gesture`,
-  `durationMs`, `steps`, `spawn`, and so on) keeps its body beat through the
-  normal arbitration. A cue-only directed scenario pops and takes no directed
-  slot.
+  `durationMs`, `steps`, `spawn`, and so on) plays its body beat when a
+  directed command names it. A cue-only directed scenario pops and takes no
+  directed slot.
 
 ## Manifest `stickers`
 

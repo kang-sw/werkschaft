@@ -294,10 +294,12 @@ and existing packs continue loading.
 ## Declarative conductor and shared layered mixer
 
 A pack may export update(dtMs, events, ctx) instead of legacy onEvent/tick.
-The host prefers update when both exist. Keep the legacy exports to support
-older hosts: update-only scripts fall back to built-ins on older binaries
-(T1 display degradation), while legacy scripts and existing clips keep their
-behavior (T0). The browser sandbox still exposes metadata only.
+The host prefers update when both exist. The live host runs only update: a
+legacy-only script renders through the default conductor below (T1 display
+change). Keep the legacy exports to support older hosts: update-only scripts
+fall back to built-ins on older binaries (T1 display degradation). Existing
+clips keep their behavior (T0). The browser sandbox still exposes metadata
+only.
 
 At 20 Hz the host batches up to 32 events and accepts a replacement MixerState:
 { base?, overlays?, gaze?, expression?, spawns?, breakout?, reflex?,
@@ -401,9 +403,10 @@ pass under update; the script owns its cues
 ([cues](companion-spawn-stickers.md)). Every playing layer queues
 clip:mark {clip,mark,timeSec}; scrub stays silent, with four marks per frame
 and sixteen per second maximum.
-Legacy `onEvent` scripts also get one `clip:mark` call per forwarded mark; the
-built-in engine ignores it. Scripts answer with the declarative `spawn` intent
-field or `MixerState.spawns[]`, and the host renders host-resolved stickers
+In the Studio simulator, legacy `onEvent` scripts also get one `clip:mark`
+call per forwarded mark; the built-in engine ignores it. Scripts answer with
+the declarative `spawn` intent field or `MixerState.spawns[]`, and the host
+renders host-resolved stickers
 and comic-bubble presets (details, caps, anchors, `pop()`, and the Studio
 `clip_mark` preview: [clip marks, spawns and stickers](companion-spawn-stickers.md)).
 On session:switch the visible laptop stays unchanged while
