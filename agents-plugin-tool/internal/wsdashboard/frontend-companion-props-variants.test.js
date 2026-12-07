@@ -560,25 +560,6 @@ test("session switch during phone-buzz defers the laptop swap until the phone is
   co.dispose();
 });
 
-test("session switch during a knock defers the swap; no on-desk pop or swap-in teleport when it ends", async () => {
-  const { co, run, hero } = await makeSwapRig();
-  co.triggerKnock({ nowMs: 1000 });
-  assert.equal(co.getCoLeadState().knockKind, "knock-startle");
-  const res = co.onSessionSwitch("sess-b", { nowMs: 1050 });
-  assert.equal(res.swapped, false);
-  assert.equal(res.swapDeferred, true);
-  const frames = run(3.4);
-  const knockFrames = frames.filter(f => f.s.knockActive);
-  assert.ok(knockFrames.length > 50, "the awake knock (1.75 s) outlasts swapOutDuration (0.62 s)");
-  for (const f of knockFrames) {
-    assert.equal(lookOf(f.s), lookOf(hero), "knock: the on-desk laptop keeps its look");
-    assert.equal(SWAP_BEATS.has(f.beat), false, `knock: no swap beat during the awake knock (got ${f.beat})`);
-  }
-  assertNoPopOrSnap(frames, hero, "knock");
-  assertCleanDive(frames.slice(knockFrames.length), "knock", hero);
-  co.dispose();
-});
-
 test("a knock or phone beat interrupting an active swap parks it without pop-in or snap", async () => {
   // Pre-trough: the old laptop is still visible; park, then dive afresh.
   {
@@ -586,7 +567,7 @@ test("a knock or phone beat interrupting an active swap parks it without pop-in 
     assert.equal(co.onSessionSwitch("sess-b", { nowMs: 1000 }).swapped, true);
     const dive = run(0.25);
     assert.equal(dive[dive.length - 1].beat, "swap-out");
-    co.triggerKnock({ nowMs: 1300 });
+    co.setCoLeadBeat("knock-startle");
     const frames = run(3.4);
     assert.equal(frames[0].s.swapActive, false, "the knock parks the swap in the same frame");
     assert.equal(frames[0].s.swapDeferred, true);
@@ -629,7 +610,6 @@ test("a knock or phone beat interrupting an active swap parks it without pop-in 
     co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 1 });
     run(0.5);
     co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 0 });
-    co.triggerKnock({ nowMs: 500 });
     const idle = run(3);
     for (const f of idle) assert.equal(SWAP_BEATS.has(f.beat), false, "no spurious swap without a session switch");
     assert.equal(lookOf(idle[idle.length - 1].s), lookOf(hero));

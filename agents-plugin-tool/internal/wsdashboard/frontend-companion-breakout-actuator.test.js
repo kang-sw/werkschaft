@@ -99,3 +99,18 @@ test("declared roam reaches controller, viewport expansion and dynamic root proj
     assert.equal(rig.getRenderMode(), "docked");
   } finally { rig.dispose(); }
 });
+
+test("knock classifier preserves sleep precedence, counts and strict window boundary", () => {
+  const classify = loadCompanion().C.vrmActuators.classifyKnock;
+  for (const [history, nowMs, asleep, kind, count, remaining] of [
+    [[0, 1], 2, true, "wakeup_jolt", 1, []],
+    [[0, 1], 2, false, "annoyed_tap", 3, []],
+    [[0], 4000, false, "knock_startle", 2, [0, 4000]],
+    [[0], 4001, false, "knock_startle", 1, [4001]],
+    [[], 10, false, "knock_startle", 1, [10]],
+  ]) {
+    const taps = [...history];
+    assert.deepEqual(JSON.parse(JSON.stringify(classify({ nowMs, taps, asleep }))), { kind, count });
+    assert.deepEqual(taps, remaining);
+  }
+});

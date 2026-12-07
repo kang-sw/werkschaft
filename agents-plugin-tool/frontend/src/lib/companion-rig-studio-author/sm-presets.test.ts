@@ -33,7 +33,8 @@ test("every event preset maps to an event the allowlist accepts unchanged", () =
     "brain_working", "brain_waiting_subagent", "brain_bg_job", "brain_idle",
     "alert_fired", "alert_dismissed", "alarm_state", "messenger_open", "messenger_close", "messenger_read",
     "route_change", "focus_change", "session_compacted", "session_streaming", "mail_sent", "daemon_reloaded",
-    "message_send", "brain_state", "session_switch", "clip_mark"];
+    "message_send", "brain_state", "session_switch", "clip_mark",
+    "poke_knock_startle", "poke_wakeup_jolt", "poke_annoyed_tap"];
   assert.deepEqual([...ids].sort(), required.sort());
 });
 

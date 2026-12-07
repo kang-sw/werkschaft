@@ -563,42 +563,6 @@
       return S.overrideBeat;
     }
 
-    function triggerKnock(opts = {}) {
-      const nowSec = currentClockSec(opts?.nowMs);
-      const scriptOwned = isScriptBaseOwned();
-      while (knockTimestamps.length && nowSec - knockTimestamps[0] > KNOCK_WINDOW_SEC) knockTimestamps.shift();
-      const isSleepy = opts?.sleepy ?? (S.overrideBeat === "sleepy" || S.lastActivity === "sleepy");
-      if (S.overrideBeat === "sleepy") S.overrideBeat = "auto";
-      knockTimestamps.push(nowSec);
-      S.knockCount = knockTimestamps.length;
-
-      if (isSleepy) {
-        knockTimestamps.length = 0; S.knockCount = 1; S.sleepyWeight = 0;
-        S.lastActivity = "idle";
-        if (!scriptOwned) {
-          S.knockKind = "wakeup-jolt"; S.knockElapsed = 0;
-          S.knockDuration = sentinelDurations.wakeup_jolt || KNOCK_WAKEUP_DURATION;
-        }
-        if (!S.breakoutActive) triggerBreakout("bleed", { reason: "knock-recoil", duration: S.knockDuration });
-        return { kind: "wakeup_jolt", count: 1, wokeFromSleepy: true };
-      }
-      S.knockJoltWeight = 0;
-      if (knockTimestamps.length >= KNOCK_ANNOYED_COUNT) {
-        knockTimestamps.length = 0;
-        if (!scriptOwned) {
-          S.knockKind = "annoyed-tap"; S.knockElapsed = 0; S.knockDuration = sentinelDurations.annoyed_tap || KNOCK_ANNOYED_DURATION;
-        }
-        return { kind: "annoyed_tap", count: S.knockCount, wokeFromSleepy: false };
-      }
-      if (!scriptOwned) {
-        S.knockKind = "knock-startle"; S.knockElapsed = 0;
-        S.knockX = Number.isFinite(opts?.dirX) ? clamp(opts.dirX, -1, 1) : undefined;
-        S.knockY = Number.isFinite(opts?.dirY) ? clamp(opts.dirY, -1, 1) : 0;
-        S.knockDuration = sentinelDurations.knock_startle || KNOCK_STARTLE_DURATION;
-      }
-      return { kind: "knock_startle", count: S.knockCount, wokeFromSleepy: false };
-    }
-
     function setSentinelDurations(map) {
       for (const k of Object.keys(sentinelDurations)) delete sentinelDurations[k];
       if (!map || typeof map !== "object") return;
@@ -693,7 +657,7 @@
       setUpdatePathActive, setSessionSwitchCallback, commitLaptopSwap,
       layoutProp, step, syncPhoneToHand, applyArmIK, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
-      triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
+      triggerGesture, setPhoneState, setSentinelDurations,
       setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,
       getPhoneScreenWorld: props.getPhoneScreenWorld, getPhoneScale: props.getPhoneScale, offsetHeldPhone: props.offsetHeldPhone,
       readKeyboardWorld: props.readKeyboardWorld,

@@ -221,6 +221,7 @@
   const UNREAD_ARRIVE_MS = 3100;
 
   function create(S, deps) {
+    const taps = [];
     let unreadKnown = false, arriveTimer = 0, readInFlight = false, readAgain = false;
 
     function setMood(mood) {
@@ -259,23 +260,18 @@
     }
 
     function knockBody(fxX, fxY) {
-      const co = S.rig?.getCoLeadState?.();
-      const sleepy = co?.overrideBeat === "sleepy" || (S.now >= S.dozeWakeUntil && (
-        S.dozing || S.beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.activity === "sleepy"));
+      const res = C.vrmActuators.classifyKnock({ nowMs: S.now, taps,
+        asleep: S.mixerState?.expression === "idle_doze" });
       const rect = S.hit.getBoundingClientRect?.();
-      const dirX = rect?.width > 0 && Number.isFinite(fxX) ? clamp(2 * (fxX - rect.left) / rect.width - 1, -1, 1) : undefined;
-      const dirY = rect?.height > 0 && Number.isFinite(fxY) ? clamp(2 * (fxY - rect.top) / rect.height - 1, -1, 1) : undefined;
       S.lastBusy = S.now;
       S.nextIdle = S.now + 45000;
-      C.stateMachine?.reportMetadata?.({ pointer: { hover: "stage", action: "poke" } });
-      const res = S.rig?.triggerKnock?.({ sleepy, dirX, dirY });
-      if (sleepy || res?.wokeFromSleepy) S.dozeWakeUntil = S.now + 3000;
-      const label = res?.wokeFromSleepy
+      C.stateMachine?.reportMetadata?.({ pointer: { hover: "stage", action: "poke", knock: res } });
+      const label = res.kind === "wakeup_jolt"
         ? tOr("js.companion.knock.wakeup", "화들짝!")
         : res?.kind === "annoyed_tap"
           ? tOr("js.companion.knock.annoyed", "콕!")
           : tOr("js.companion.knock.cue", "톡톡");
-      spawnKnockFx(rect, fxX, fxY, label, res?.wokeFromSleepy);
+      spawnKnockFx(rect, fxX, fxY, label, res.kind === "wakeup_jolt");
       // The knock route admits a local or LAN-token viewer: a viewer the Brain
       // refused, or a daemon that already answered 401/403/404, skips it.
       if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
@@ -283,10 +279,7 @@
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
-            count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
-          })
+          body: JSON.stringify(res)
         }).then(r => {
           if (r && (r.status === 401 || r.status === 403 || r.status === 404)) S.knockRefused = true;
         }).catch(() => {});

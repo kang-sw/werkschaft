@@ -142,5 +142,20 @@
     };
   }
 
-  C.vrmActuators = { createEyeActuator, createBreakoutActuator };
+  function classifyKnock({ nowMs, taps, asleep }) {
+    if (asleep) {
+      taps.length = 0;
+      return { kind: "wakeup_jolt", count: 1 };
+    }
+    while (taps.length && nowMs - taps[0] > 4000) taps.shift();
+    taps.push(nowMs);
+    const count = taps.length;
+    if (count >= 3) {
+      taps.length = 0;
+      return { kind: "annoyed_tap", count };
+    }
+    return { kind: "knock_startle", count };
+  }
+
+  C.vrmActuators = { createEyeActuator, createBreakoutActuator, classifyKnock };
 })(window.WsCompanion);

@@ -416,3 +416,31 @@ test("rail alerts retain a fresh breakout edge across unchanged clips in every b
     assert.equal(f.inspect("state.breakoutSeq"), 3);
   }
 });
+
+test("classified pokes bypass cooldown and arbitration and retain the phase base", () => {
+  for (const phase of ["idle", "working", "waiting_subagent", "bg_job"]) {
+    const f = fixture(phase);
+    f.run('state.asleep = true; state.deepAsleep = true');
+    for (const kind of ["wakeup_jolt", "knock_startle", "annoyed_tap", "knock_startle"]) {
+      const out = f.send("ui:pointer", { action: "poke", knock: { kind, count: 1 } });
+      assert.equal(out.overlays?.[0]?.clip ?? out.base.clip, kind);
+      assert.equal(f.body().asleep, false);
+      if (kind === "knock_startle") assert.equal(out.base.clip, phase === "working" ? "phone_browse" : "idle");
+    }
+    const seq = f.current().overlays[0].seq;
+    f.send("ui:pointer", { action: "poke", knock: { kind: "knock_startle", count: 2 } });
+    assert.notEqual(f.current().overlays[0].seq, seq);
+    f.tick(10000);
+    assert.equal(f.current().base.clip, phase === "working" ? "phone_browse" : "idle");
+  }
+  assert.equal(fixture().send("ui:pointer", { action: "poke" }).overlays[0].clip, "knock_startle");
+});
+
+
+test("batched classified pokes all retain their authored reaction in order", () => {
+  const f = fixture("working");
+  f.tick(0, ["knock_startle", "annoyed_tap", "wakeup_jolt"].map(kind =>
+    event("ui:pointer", { action: "poke", knock: { kind, count: 1 } })));
+  assert.deepEqual(f.inspect("state.queue.map(step => step.clip)"),
+    ["knock_startle", "annoyed_tap", "wakeup_jolt", "phone_browse"]);
+});

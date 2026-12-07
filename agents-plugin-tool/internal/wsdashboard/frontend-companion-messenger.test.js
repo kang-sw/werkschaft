@@ -153,36 +153,6 @@ function loadCompanionWithMessenger(globals = {}) {
 
 test("Step 4 Phase 1: cosmetic glass knock transitions (awake glance, 3+ rapid annoyed_tap, sleepy wakeup_jolt)", () => {
   const { C } = loadCompanionWithMessenger();
-  const co = C.createVrmCoLead({});
-
-  // 1. Single knock while awake -> knock_startle.
-  const k1 = co.triggerKnock({ nowMs: 1000, sleepy: false });
-  assert.equal(k1.kind, "knock_startle");
-  assert.equal(k1.wokeFromSleepy, false);
-  const st1 = co.step({ dt: 0.05, elapsed: 1.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  assert.equal(st1.mode, "knock-startle");
-  assert.equal(st1.actionFxKind, "");
-
-  // 2. Two more rapid knocks within 4s window -> 3rd triggers playful annoyed_tap.
-  const k2 = co.triggerKnock({ nowMs: 1400, sleepy: false });
-  assert.equal(k2.kind, "knock_startle");
-  const k3 = co.triggerKnock({ nowMs: 1800, sleepy: false });
-  assert.equal(k3.kind, "annoyed_tap");
-  assert.equal(k3.wokeFromSleepy, false);
-  const st3 = co.step({ dt: 0.05, elapsed: 1.85, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  assert.equal(st3.mode, "annoyed-tap");
-  assert.equal(st3.actionFxKind, "annoyed-tap");
-
-  // 3. Sleepy knock -> crisp wakeup_jolt & clears sleepy weight.
-  co.setCoLeadBeat("sleepy");
-  const kSleep = co.triggerKnock({ nowMs: 7000, sleepy: true });
-  assert.equal(kSleep.kind, "wakeup_jolt");
-  assert.equal(kSleep.wokeFromSleepy, true);
-  assert.equal(co.getCoLeadState().overrideBeat, "auto", "wakeup knock must exit sleepy beat");
-  const stWake = co.step({ dt: 0.05, elapsed: 7.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  assert.equal(stWake.mode, "wakeup-jolt");
-  assert.equal(stWake.actionFxKind, "wakeup-jolt");
-
   // The awake knock uses the DOM ripple alone.
   let fills = 0, strokes = 0, texts = 0;
   const fakeCtx = {
@@ -284,6 +254,8 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
   railEl.querySelectorAll = sel => sel.includes("#rail-companion-slot") ? [slotEl] : [];
 
   const knockCalls = [];
+  const classify = C.vrmActuators.classifyKnock;
+  C.vrmActuators.classifyKnock = opts => { knockCalls.push(opts); return classify(opts); };
   const knockPosts = [];
   const phoneCalls = [];
   const { C, M } = loadCompanionWithMessenger({
@@ -339,7 +311,6 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
       setPreset() {}, setWardrobe() {}, wardrobe() { return null; },
       getCharacterBounds() { return { x: 90, y: 30, width: 160, height: 200 }; },
       getCoLeadState() { return { mode: "typing", sleepyWeight: 0 }; },
-      triggerKnock(opts) { knockCalls.push(opts); return { kind: "knock_startle", count: knockCalls.length, wokeFromSleepy: false }; },
       setPhoneState(snap) { phoneCalls.push(snap); },
       dispose() {}
     };
@@ -646,6 +617,8 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
 
   let currentBounds = { x: 90, y: 30, width: 160, height: 200 };
   const knockCalls = [];
+  const classify = C.vrmActuators.classifyKnock;
+  C.vrmActuators.classifyKnock = opts => { knockCalls.push(opts); return classify(opts); };
   const knockFetches = [];
   // The ko table for the body's toggle label; every other key echoes.
   const koT = k => ({ "js.companion.messenger.body_open": "메신저 열기", "js.companion.messenger.body_close": "메신저 닫기" })[k] || k;
@@ -703,7 +676,6 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
       setPreset() {}, setWardrobe() {}, wardrobe() { return null; },
       getCharacterBounds() { return currentBounds; },
       getCoLeadState() { return { mode: "typing", sleepyWeight: 0 }; },
-      triggerKnock(opts) { knockCalls.push(opts); return { kind: "knock_startle", count: knockCalls.length, wokeFromSleepy: false }; },
       setPhoneState() {},
       dispose() {}
     };

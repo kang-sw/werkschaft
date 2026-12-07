@@ -253,6 +253,7 @@ test("dashboard-companion-stage-signals.js reports unreadCount direction and kno
     setTimeout: () => 1,
     clearTimeout: () => {},
   });
+  vm.runInContext(readAsset("dashboard-companion-vrm-actuators.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-stage-signals.js"), ctx);
 
   const S = {
@@ -261,7 +262,7 @@ test("dashboard-companion-stage-signals.js reports unreadCount direction and kno
     dozing: false,
     beat: { expression: "idle" },
     hit: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) },
-    rig: { getCoLeadState: () => ({}), triggerKnock: () => ({ kind: "knock_startle", count: 1 }) },
+    rig: {},
     character: { dataset: {} as Record<string, string> },
     brainUnread: { unread: 0 },
     unreadCount: 0,
@@ -283,7 +284,7 @@ test("dashboard-companion-stage-signals.js reports unreadCount direction and kno
   assert.deepEqual(events.map(e => [e.kind, e.payload]), [
     ["messenger:unread", { unreadCount: 3 }],
     ["messenger:read", { unreadCount: 1 }],
-    ["ui:pointer", { hover: "stage", action: "poke" }],
+    ["ui:pointer", { hover: "stage", action: "poke", knock: { kind: "knock_startle", count: 1 } }],
   ]);
 });
 

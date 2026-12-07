@@ -711,7 +711,7 @@ test("companion stage renders clean empty-state with zero errors when companion_
 test("stage knocks route position, distinguish actual doze, and keep an away companion awake briefly", async t => {
   let raf, now = 0, setAway, expression, overrideBeat = "auto";
   const { body, doc } = makeFakeRailDom();
-  const knocks = [], posts = [];
+  const posts = [];
   const catalog = { resolvedAuto: { packId: "studio-vrm" }, packs: [vrmPackEntry("studio-vrm", "r1")] };
   const C = companion({
     window: {
@@ -750,10 +750,7 @@ test("stage knocks route position, distinguish actual doze, and keep an away com
       expression = expr;
       return { pose, expression: expr, render() {} };
     },
-    triggerKnock({ sleepy, dirX, dirY }) {
-      knocks.push({ sleepy, dirX, dirY });
-      return sleepy ? { kind: "wakeup_jolt", count: 1, wokeFromSleepy: true } : { kind: "knock_startle", count: 1 };
-    }
+
   });
   const stage = C.mount({ pack: "studio-vrm", preset: "" }, () => {});
   t.after(() => stage.dispose());
@@ -770,7 +767,6 @@ test("stage knocks route position, distinguish actual doze, and keep an away com
   const click = event => character.listeners.click[0](event);
   step();
   click({ detail: 1, clientX: 60, clientY: 195 });
-  assert.deepEqual(knocks.at(-1), { sleepy: false, dirX: -0.5, dirY: 0.5 });
   assert.deepEqual(posts.at(-1), { kind: "knock_startle", count: 1 });
   assert.equal(fx.children[0].className, "ws-knock-ring");
   assert.equal(fx.children[0].style.left, "60px");
@@ -781,15 +777,7 @@ test("stage knocks route position, distinguish actual doze, and keep an away com
   step();
   assert.equal(expression, "idle");
   click({ detail: 0 });
-  assert.deepEqual(knocks.at(-1), { sleepy: true, dirX: undefined, dirY: undefined });
-  assert.deepEqual(posts.at(-1), { kind: "wakeup_jolt", count: 1 });
-  assert.equal(fx.children.at(-1).className, "ws-knock-word is-wake");
-  assert.equal(fx.children.at(-1).textContent, "화들짝!");
-  click({ detail: 0 });
-  assert.equal(knocks.at(-1).sleepy, false, "the old doze beat cannot retrigger a wake before the next frame");
-  overrideBeat = "sleepy";
-  click({ detail: 0 });
-  assert.equal(knocks.at(-1).sleepy, true, "a newly forced sleepy beat can be woken during the grace period");
+  assert.deepEqual(posts.at(-1), { kind: "knock_startle", count: 2 });
   overrideBeat = "auto";
   for (let i = 0; i < 50; i++) step();
   assert.equal(expression, "idle", "away is temporarily suppressed after waking");

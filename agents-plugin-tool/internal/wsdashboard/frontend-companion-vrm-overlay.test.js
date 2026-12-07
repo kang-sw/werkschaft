@@ -465,6 +465,8 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   let setViewportCalls = 0;
   let anchorUpdates = 0;
   let knockCalls = 0;
+  const classify = C.vrmActuators.classifyKnock;
+  C.vrmActuators.classifyKnock = opts => { knockCalls++; return classify(opts); };
   let messengerToggles = 0;
   const raycastCalls = [];
   let raycastNextHit = true;
@@ -496,7 +498,6 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
       raycastCalls.push({ x, y });
       return { hit: raycastNextHit, area: raycastNextHit ? "character" : "messenger", clientX: x, clientY: y };
     },
-    triggerKnock() { knockCalls++; return { kind: "knock_startle", count: knockCalls, wokeFromSleepy: false }; },
     isContextLost() { return false; },
     debugState() { return { loaded: true, contextLost: false }; },
     pause() {},

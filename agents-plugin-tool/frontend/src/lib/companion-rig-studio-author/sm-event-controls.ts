@@ -24,7 +24,10 @@ export function mountSimEventControls(session: SimSession): HTMLElement {
     for (const [key, value] of Object.entries(payload)) {
       const label = studioNode("label", "", key + " ");
       const choices = SIM_ENUM_FIELDS[key] ?? (typeof value === "boolean" ? ["true", "false"] : undefined);
-      if (choices) {
+      if (key === "knock") {
+        // Classified presets keep their structured host-equivalent payload.
+        label.append(studioNode("span", "", JSON.stringify(value)));
+      } else if (choices) {
         const input = studioNode("select") as HTMLSelectElement;
         input.setAttribute("aria-label", key);
         for (const choice of choices) {

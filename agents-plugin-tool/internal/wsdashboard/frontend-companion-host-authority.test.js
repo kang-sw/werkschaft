@@ -129,9 +129,7 @@ test("script base suppresses activity, phone drivers and every breakout while ke
     f.frame();
     assertQuiet(f);
   }
-  const knock = f.co.triggerKnock({ sleepy: true });
-  assert.equal(knock.kind, "wakeup_jolt");
-  assert.equal(knock.wokeFromSleepy, true);
+  assert.equal(f.co.triggerKnock, undefined);
   f.frame();
   assertQuiet(f);
   for (const kind of ["ask.open", "session.error"]) {
@@ -150,11 +148,12 @@ test("script base suppresses activity, phone drivers and every breakout while ke
 test("knock classification, rings, labels and POST survive script base ownership; phone-arm IK remains wired", async t => {
   const f = await hostFixture(t);
   f.advance();
-  f.S.dozing = true;
+  f.setState({ base: { clip: "laptop_steady" }, expression: "idle_doze" });
   f.signals.knockBody(80, 16);
   const posts = f.requests.filter(r => r.url === "/api/companion/knock");
   assert.equal(posts.length, 1);
   assert.equal(posts[0].opts.method, "POST");
+  assert.deepEqual(JSON.parse(JSON.stringify(f.queued.filter(ev => ev.kind === "ui:pointer").at(-1).payload.knock)), JSON.parse(posts[0].opts.body));
   assert.deepEqual(JSON.parse(posts[0].opts.body), { kind: "wakeup_jolt", count: 1 });
   assert.deepEqual(f.S.knockFxLayer.children.map(el => el.className),
     ["ws-knock-ring is-wake", "ws-knock-ring ring-2 is-wake", "ws-knock-word is-wake"]);
@@ -164,9 +163,9 @@ test("knock classification, rings, labels and POST survive script base ownership
   for (const callback of f.timers.values()) callback();
   assert.equal(f.S.knockTimers.size, 0);
   assert.ok(f.S.knockFxLayer.children.every(el => el.removed));
-  f.S.dozing = false;
+  f.setState({ base: { clip: "laptop_steady" }, expression: "idle" });
   const kinds = [];
-  for (let i = 0; i < 3; i++) kinds.push(f.co.triggerKnock({ sleepy: false }).kind);
+  for (let i = 0; i < 3; i++) { f.signals.knockBody(80, 16); kinds.push(JSON.parse(f.requests.at(-1).opts.body).kind); }
   assert.deepEqual(kinds, ["knock_startle", "knock_startle", "annoyed_tap"]);
   f.advance();
   assertQuiet(f);

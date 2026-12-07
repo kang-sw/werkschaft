@@ -68,7 +68,7 @@ test("switch back cancels pending; same ID and initial sync produce no event", (
 test("rapid update switches never start dizziness or park a blocked swap", () => {
   const f = fixture();
   f.co.setUpdatePathActive(true);
-  f.co.triggerKnock();
+  assert.equal(f.co.triggerKnock, undefined);
   for (const id of ["a", "b", "c", "d", "e"]) f.change(id);
   const state = f.co.getCoLeadState();
   assert.equal(state.dizzyActive, false);

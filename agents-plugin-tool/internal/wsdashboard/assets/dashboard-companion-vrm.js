@@ -727,10 +727,6 @@
         pendingHover = flag;
         S.coLead?.setHover(flag);
       },
-      triggerKnock(opts) {
-        S.clipTriggerSeq++;
-        return S.coLead ? S.coLead.triggerKnock(opts) : null;
-      },
       triggerGesture(name) {
         if (!name) return false;
         S.clipTriggerSeq++;
@@ -871,7 +867,6 @@
     setCoLeadBeat(beat) { return activeVrmRig?.setCoLeadBeat?.(beat) ?? null; },
     setWorkingDirOverride(v) { return activeVrmRig?.setWorkingDirOverride?.(v) ?? null; },
     setVrmHover(flag) { activeVrmRig?.setHover?.(flag); },
-    triggerKnock(opts) { return activeVrmRig?.triggerKnock?.(opts) ?? null; },
     triggerGesture(name) { return activeVrmRig?.triggerGesture?.(name) ?? false; },
     setPhoneState(snap) { return activeVrmRig?.setPhoneState?.(snap) ?? null; },
     setSpeechMouthDriver(driver) { return activeVrmRig?.setSpeechMouthDriver?.(driver) ?? null; },

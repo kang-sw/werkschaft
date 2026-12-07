@@ -620,6 +620,13 @@ function handleTypingActivity(payload) {
 function handlePointer(payload) {
   if (payload?.action === "hover") return null;
   resetIdle();
+  if (payload?.action === "poke" && payload.knock) {
+    const kind = payload.knock.kind;
+    return { id: "classified_poke", priority: 100, steps: [
+      oneShotStep(kind, DUR[kind], { gaze: "camera" }),
+      state.brainPhase === "working" ? loopStep("phone_browse") : laptopSteadyStep()
+    ], delta: { asleep: false, deepAsleep: false, idleStage: 0 } };
+  }
   if (state.brainPhase === "working") return null;
 
   if (payload?.action === "poke") {
@@ -762,7 +769,7 @@ function buildMixerState() {
   const faceKey = `${expression}|${state.asleep}|${state.sleepSpawnSeq}|${state.breakoutSeq}`;
 
   if (ADDITIVE_CLIPS.has(cur.clip)) {
-    const steady = laptopSteadyStep();
+    const steady = state.brainPhase === "working" ? loopStep("phone_browse") : laptopSteadyStep();
     const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${cur.gaze ?? ""}|${faceKey}`;
     if (key === state.emittedKey) return null;
     state.emittedKey = key;
@@ -1044,6 +1051,12 @@ export function update(dtMs, events, ctx) {
     if (!bestCandidate || cand.priority >= bestCandidate.priority) bestCandidate = cand;
   }
 
+  if (bestCandidate?.id === "classified_poke") {
+    // Preserve every tap delivered together rather than letting batch arbitration drop one.
+    const knocks = candidates.filter(cand => cand.id === "classified_poke");
+    bestCandidate.steps = [...knocks.map(cand => cand.steps[0]),
+      state.brainPhase === "working" ? loopStep("phone_browse") : laptopSteadyStep()];
+  }
   if (bestCandidate) {
     const accepted = enqueueCandidate(bestCandidate, now, ctx);
     // Choose a laptop landing from the latest lead facts and committed posture.
