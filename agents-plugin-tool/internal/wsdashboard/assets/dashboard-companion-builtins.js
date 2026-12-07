@@ -30,7 +30,6 @@ window.WsCompanionBuiltins = {
       "cooldownMs": 900,
       "durationMs": 2400,
       "pose": "stand",
-      "expression": "oo",
       "gaze": "whiteboard-ask",
       "stage": "hop-bounce",
       "fx": "alert"
@@ -40,7 +39,6 @@ window.WsCompanionBuiltins = {
       "priority": 45,
       "durationMs": 550,
       "pose": "stand",
-      "expression": "oo",
       "stage": "squash-pop",
       "fx": "shock"
     },
@@ -49,7 +47,6 @@ window.WsCompanionBuiltins = {
       "priority": 100,
       "durationMs": 0,
       "pose": "dangle",
-      "expression": "oo",
       "stage": "pendulum-drag"
     },
     "gloom_fail": {

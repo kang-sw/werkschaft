@@ -663,7 +663,7 @@ func TestCompanionPackForRendererAndPersona(t *testing.T) {
 		t.Fatalf("vrm persona = %+v", pvrm.persona)
 	}
 	allowedVRM := companionAllowedIDs(pvrm)
-	wantVRMExpr := []string{"annoyed", "cry", "focused", "half_lid", "happy", "idle", "idle_doze", "merong", "oo", "startled", "wink"}
+	wantVRMExpr := []string{"annoyed", "cry", "focused", "half_lid", "happy", "idle", "idle_doze", "merong", "wink"}
 	if !slices.Equal(allowedVRM["expression"], wantVRMExpr) {
 		t.Fatalf("vrm allowed expressions = %v, want %v", allowedVRM["expression"], wantVRMExpr)
 	}

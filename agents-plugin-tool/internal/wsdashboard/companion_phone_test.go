@@ -366,3 +366,22 @@ func TestCompanionForceReleaseTriggersUnreadRewakeAndDirectorSummaryBackfeed(t *
 		t.Fatalf("companionDigest missing recent_messenger backfeed:\n%s", digest)
 	}
 }
+
+// TestCompanionPhoneToneToExpressionDropsRemovedVocabulary pins (2818): the
+// startled / surprised / oo tones stay valid reactions but set no face any
+// more; every other tone keeps its mapping.
+func TestCompanionPhoneToneToExpressionDropsRemovedVocabulary(t *testing.T) {
+	for _, tone := range []string{"startled", "surprised", "oo", " Startled ", "OO"} {
+		if got := companionPhoneToneToExpression(tone); got != "" {
+			t.Fatalf("tone %q -> %q, want no expression", tone, got)
+		}
+	}
+	for tone, want := range map[string]string{
+		"happy": "happy", "merong": "merong", "annoyed": "annoyed", "cry": "cry",
+		"focused": "focused", "sleepy": "idle_doze", "": "",
+	} {
+		if got := companionPhoneToneToExpression(tone); got != want {
+			t.Fatalf("tone %q -> %q, want %q", tone, got, want)
+		}
+	}
+}

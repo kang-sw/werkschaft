@@ -4266,7 +4266,7 @@
     "name": "companion.speak"
   },
   {
-    "description": "Set the companion facial expression (idle, idle_doze, focused, half_lid, oo, cry, happy, wink, merong, startled, annoyed).",
+    "description": "Set the companion facial expression (idle, idle_doze, focused, half_lid, cry, happy, wink, merong, annoyed).",
     "inputSchema": {
       "properties": {
         "expression": {
@@ -4445,7 +4445,7 @@
           "type": "integer"
         },
         "expression": {
-          "description": "Optional facial expression ID (e.g. idle, focused, happy, wink, merong, startled, annoyed, cry).",
+          "description": "Optional facial expression ID (e.g. idle, focused, happy, wink, merong, annoyed, cry).",
           "type": "string"
         },
         "format": {
