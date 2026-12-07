@@ -69,7 +69,8 @@ test('tier switches replace only A/B/S, retain noise/programs, and release each 
     assert.equal(calls.filter(c => c.name === 'deleteFramebuffer').length, 12);
     totalTargets.push(...calls.filter(c => c.name === 'texStorage2D').map(c => c.texture!));
     assert.equal(sky.isTransitioning(), true);
-    const expected = tier === 2 ? 2 : 0;
+    // Near uses a half-resolution preview at both tiers; hero also upscales at tier 2.
+    const expected = tier === 2 ? 2 : 1;
     assert.equal(calls.filter(c => c.name === 'blitFramebuffer').length, expected);
     calls.length = 0;
     sky.setTier(tier);
@@ -87,6 +88,48 @@ test('tier switches replace only A/B/S, retain noise/programs, and release each 
   assert.equal(rail.getProfile().tier, 1);
   assert.equal(compact.calls.length, 0);
   rail.dispose();
+});
+
+test('setTier never rebinds deleted sky textures and keeps unrelated bindings', () => {
+  const {gl, calls} = fakeGL({trackTextures: true});
+  const sky = createSkyBase(gl, {morphTickMode: 'off'});
+  sky.stepBake(0, 0);
+  const skyTargets = calls.filter(c => c.name === 'texStorage2D').map(c => c.texture!);
+  assert.ok(skyTargets.length >= 2);
+  const external = gl.createTexture()!;
+  // A host that just drew the sky leaves its textures bound on units 0/1;
+  // the unrelated texture stands in for any external binding on those units.
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, skyTargets[0]!);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, skyTargets[1]!);
+  gl.bindTexture(gl.TEXTURE_3D, external);
+  // Each unit holds its OWN binding. This guards the fixture's contiguous
+  // TEXTUREn constants: if TEXTURE1 collapsed onto unit 0, the bind above would
+  // have overwritten unit 0's 2D slot and this assertion would fail.
+  gl.activeTexture(gl.TEXTURE0);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), skyTargets[0]);
+  gl.activeTexture(gl.TEXTURE1);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), skyTargets[1]);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_3D), external);
+  assert.equal(gl.getError(), gl.NO_ERROR);
+  calls.length = 0;
+  sky.setTier(2);
+  assert.equal(sky.getProfile().tier, 2);
+  const deleted = new Set(calls.filter(c => c.name === 'deleteTexture').map(c => c.args[0] as WebGLTexture));
+  assert.ok(deleted.has(skyTargets[0]!) && deleted.has(skyTargets[1]!));
+  // No deleted texture is rebound, and no error is left behind for the next
+  // getError() reader (a shader pack upload) to misread as its own failure.
+  assert.deepEqual(calls.filter(c => c.name === 'bindTexture' && deleted.has(c.args[1] as WebGLTexture)), []);
+  assert.equal(gl.getError(), gl.NO_ERROR);
+  // BOTH saved units were sanitized: the deleted sky bindings are nulled on
+  // unit 0 AND unit 1, while the unrelated binding survived on its unit.
+  gl.activeTexture(gl.TEXTURE0);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), null);
+  gl.activeTexture(gl.TEXTURE1);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), null);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_3D), external);
+  sky.dispose();
 });
 
 test('sync and async tier-2 cold starts allocate once and warm up with baseline LOD before LINEAR upscale', async () => {
@@ -107,7 +150,7 @@ test('sync and async tier-2 cold starts allocate once and warm up with baseline 
     assert.equal(calls.filter(c => c.name === 'texStorage2D').length, 0);
     assert.deepEqual(uploads(calls, 'uRes').map(c => c.args.slice(1)),
       [[1024, 256], [2048, 512], [1024, 256], [256, 256]]);
-    assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.004, 0.0017, 0.0033]);
+    assert.deepEqual(uploads(calls, 'uTexelRad').map(c => c.args[1]), [0.004, 0.0017, 0.0062]);
     assert.ok(draws(calls).every(c => [fbForTarget(1), fbForTarget(5), fbForTarget(8), fbForTarget(10)].includes(c.framebuffer)));
     assert.deepEqual(calls.filter(c => c.name === 'viewport').slice(0, 4).map(c => c.args),
       [[0, 0, 1024, 256], [0, 0, 2048, 512], [0, 0, 1024, 256], [0, 0, 256, 256]]);
@@ -142,7 +185,7 @@ test('frame-counted bursts progress at full=4 / compact=2 tiles even at zero dt,
         assert.equal(sky.getDebugInfo().bakePxThisFrame, count * 64 * 64);
         assert.equal(sky.getDebugInfo().compositePxThisFrame, 0);
       }
-      assert.equal(frames, profile === 'full' ? 100 : 50);
+      assert.equal(frames, profile === 'full' ? 148 : 74);
       assert.equal(sky.isTransitioning(), false);
       calls.length = 0;
       sky.stepBake(0, 10);

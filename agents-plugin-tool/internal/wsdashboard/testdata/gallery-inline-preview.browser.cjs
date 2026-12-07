@@ -142,7 +142,7 @@ const probe = () => {
       await clickFile();
 
       // Same document warms to a peer session and back, retiring old observers
-      // while preserving the outgoing explorer's exact browser state record.
+      // while preserving the explorer record and its open inline file on return.
       const saved = await frame.evaluate(() => localStorage.getItem(c.explorerKey));
       await frame.evaluate(() => { window.oldCard = c; window.documentMarker = {}; });
       await tab.evaluate(() => document.getElementById('frame').contentWindow.postMessage({ wsShell: 'swap', rid: 'livepeer', path: '/s/livepeer', hash: '', anchor: '' }, location.origin));
@@ -155,7 +155,10 @@ const probe = () => {
       await frame.waitForFunction(() => window.WsSessionState().rid === 'livesession' && window.WsCards.list('explorer').length === 1);
       assert.equal(await frame.evaluate(() => !!window.documentMarker), true);
       assert.equal(await frame.evaluate(() => window.__inlineObserved.size), 1);
-      assert.equal(await frame.locator('.d-exp-preview:visible').count(), 0);
+      assert.equal(await frame.evaluate(() => window.WsCards.list('explorer')[0].id === oldCard.id), true, 'warm return remounts the same card');
+      await frame.locator('.d-exp-preview:visible .pv-txt').waitFor({ state: 'visible' });
+      assert.equal(await frame.locator('.d-exp-preview:visible').count(), 1);
+      assert.equal(await frame.locator('.d-exp-preview:visible .pv-txt').textContent(), 'x');
       await frame.evaluate(() => window.WsCards.list('explorer').forEach(c => c.close()));
       // The Files access beside the conversation (the retired sidebar's
       // successor) is an explorer on its own conversation-gallery page; a file

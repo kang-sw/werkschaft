@@ -14,9 +14,9 @@ import "slices"
 //
 //   - entries: at most DisplayTail most recent entries by entry_seq, plus
 //     the extra entries the visible render needs regardless of age (the
-//     current agent line, every current named panel version and the
-//     predecessor a current-panel diff compares against, and the ask or
-//     comment events open items point at);
+//     current agent line, newest renderable entry, every current named panel
+//     version and the predecessor a current-panel diff compares against,
+//     and the ask or comment events open items point at);
 //   - facts: exact renderable/log/panel-version counts, panel version
 //     numbering, gap counts and clocks, item ask/answer/comment links,
 //     topic state, waiting declaration, agent and topic relations, latest
@@ -32,11 +32,12 @@ import "slices"
 //
 // Visible rule (both paths): a topic's live timeline rows are the current
 // agent line plus the latest Entry.Seq batch restricted to the topic's last
-// DisplayTail entries by entry_seq. The newest version of a named panel in
-// that latest batch also stays live if the cap pushed it before the tail;
-// a current panel from an older batch keeps its existing gap placement.
-// Thus only an oversized latest batch changes visible output. Everything
-// else is a gap whose count and clocks are exact.
+// DisplayTail entries by entry_seq, plus the newest renderable entry even
+// when hidden raw entries push it outside the tail. The newest version of a
+// named panel in that latest batch also stays live if the cap pushed it
+// before the tail; a current panel from an older batch keeps its existing gap
+// placement.
+// Everything else is a gap whose count and clocks are exact.
 // A lazy gap carries its exclusive entry_seq bounds as data-after (the
 // live row before it, 0 when leading) and data-before (the live row after
 // it).
@@ -131,10 +132,14 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 	for _, doc := range s.Topics {
 		f := facts[doc.Name]
 		keep := map[string]bool{}
+		lastRenderable := ""
 		ids := make([]int, 0, len(doc.Entries))
 		for i := range doc.Entries {
 			e := &doc.Entries[i]
 			index[e.ID] = location{doc.Name, e}
+			if renderableEntry(*e) {
+				lastRenderable = e.ID
+			}
 			ids = append(ids, folderNumber(e.ID, "e"))
 		}
 		slices.Sort(ids)
@@ -146,6 +151,9 @@ func ProjectState(s State, tail int) *BoardDisplayProjection {
 			if folderNumber(e.ID, "e") >= cutoff {
 				keep[e.ID] = true
 			}
+		}
+		if lastRenderable != "" {
+			keep[lastRenderable] = true
 		}
 		if f.Stream.LatestAgent != nil {
 			keep[f.Stream.LatestAgent.ID] = true

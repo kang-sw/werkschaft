@@ -151,6 +151,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-drafts.js",
 	"dashboard-shell-host.js",
 	"dashboard-shell-bridge.js",
+	"dashboard-mini-frame-emitter.js",
 	"dashboard-native-browser.js",
 	"dashboard-lifecycle.js",
 	"dashboard-runtime-update.js",
@@ -312,6 +313,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-onboarding-hub.css",
 	"dashboard-onboarding-release-notes.css",
 	"dashboard-home-rail.css",
+	"dashboard-command-modal.css",
 }
 
 var trackerStyleFiles = []string{
@@ -367,7 +369,7 @@ var usageScriptFiles = []string{
 var cardsScriptFiles = []string{
 	"cards.js",
 	"cards-toolbar.js",
-	"cards-gallery.js",
+	"cards-gallery.js", "cards-gallery-cursor.js", "cards-view-state.js",
 	"cards-gallery-nav.js",
 	"cards-gallery-global.js",
 	"cards-zoom.js",
@@ -654,7 +656,7 @@ func readWithWordNav(read func(string) ([]byte, error)) func(string) ([]byte, er
 }
 func readWithWordNavFor(snap *wsdevassets.Snapshot, read func(string) ([]byte, error)) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
-		if name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != "companion-remote-toggle.mjs" {
+		if name != "command-shortcut-classic.mjs" && name != "mini-frame-bridge-classic.mjs" && name != "command-modal-classic.mjs" && name != macWordNavModule && name != voiceChunkerModule && name != overviewAgentsModule && name != harnessBinaryPickerModule && name != "companion-remote-toggle.mjs" {
 			return read(name)
 		}
 		raw, err := generatedAssetFor(snap, name)
@@ -731,6 +733,10 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if lerr != nil {
 		return nil, lerr
 	}
+	commandScripts, commandErr := optionalGeneratedCommandScripts(snap, read)
+	if commandErr != nil {
+		return nil, commandErr
+	}
 	scriptBytes, sourceMap, smErr := assembleDashboardScripts(read)
 	if smErr != nil {
 		return nil, smErr
@@ -739,7 +745,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	if smMarshalErr != nil {
 		return nil, smMarshalErr
 	}
-	trackerParts, trackerJoined, tErr := readNamedScriptParts(read, trackerScriptFiles, "")
+	trackerParts, trackerJoined, tErr := readNamedScriptParts(readWithWordNavFor(snap, read), append([]string{"command-shortcut-classic.mjs"}, trackerScriptFiles...), "")
 	if tErr != nil {
 		return nil, tErr
 	}
@@ -819,7 +825,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 			RailScript:          template.JS(get("rail.js")),
 			MemoScript:          template.JS(get("memo.js")),
 			UsageScript:         template.JS(usageJoined),
-			ShellScript:         template.JS(get("shell.js")),
+			ShellScript:         template.JS(commandScripts + "\n;\n" + get("shell.js")),
 			CompanionScript:     template.JS(get("dashboard-companion.js")),
 			CompanionCSS:        template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:    companionVrmName,

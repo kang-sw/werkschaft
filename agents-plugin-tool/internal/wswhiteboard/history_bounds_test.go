@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestHistoryTailSpansRandomDifferential(t *testing.T) {
-	for seed := int64(0); seed < 12; seed++ {
+	for seed := int64(0); seed < 13; seed++ {
 		rng := rand.New(rand.NewSource(seed))
 		doc := TopicDoc{Name: "random"}
 		for i := 1; i <= 1300; i++ {
@@ -36,21 +37,104 @@ func TestHistoryTailSpansRandomDifferential(t *testing.T) {
 			}
 			doc.Entries = append(doc.Entries, e)
 		}
-		s := State{Topics: []TopicDoc{doc}, Items: []Item{{ID: 1, Topic: "random", Status: StatusAnswered, Class: ClassTechnical, Title: "eventless"}}}
+		// Keep the newest renderable row outside every tested raw tail, and
+		// distinct from LatestAgent, so both extra point selections are exercised.
+		lastID := ""
+		if seed == 12 {
+			doc.Entries[1048].Kind = EntryAgent
+			doc.Entries[1048].PanelID = ""
+			doc.Entries[1048].BoardNotice = nil
+			doc.Entries[1048].Text = "current agent"
+			doc.Entries[1049].Kind = EntrySystem
+			doc.Entries[1049].PanelID = ""
+			doc.Entries[1049].Seq = 901
+			doc.Entries[1049].BoardNotice = nil
+			doc.Entries[1049].Text = "newest renderable row"
+			lastID = doc.Entries[1049].ID
+			for i := 1050; i < len(doc.Entries); i++ {
+				doc.Entries[i].Kind = EntrySystem
+				doc.Entries[i].PanelID = ""
+				doc.Entries[i].Seq = 902
+				doc.Entries[i].Text = "Stale topic nudge sent"
+				doc.Entries[i].BoardNotice = json.RawMessage(`{"stale_revision":"hidden-tail"}`)
+			}
+		}
+		s := State{EntrySeq: 3900, PanelCounter: 9, Counter: 1, Seq: 902, Topics: []TopicDoc{doc}, Items: []Item{{ID: 1, Topic: "random", Status: StatusAnswered, Class: ClassTechnical, Title: "eventless"}}}
 		base := collectTopicFacts(&s)["random"]
+		var b *BoardDB
+		var observer displayObserver
+		if lastID != "" {
+			if base.Stream.LatestAgent == nil || base.Stream.LatestAgent.ID == lastID {
+				t.Fatal("hidden-tail fixture must have a distinct latest agent")
+			}
+			b = openTestBoardDB(t, createDisplayDB(t, s), nil, observer.options())
+		}
 		for _, cap := range []int{1, 3, 49, 50, 51, 87, 199, 200} {
 			p := ProjectState(s, cap)
 			got := retargetTimeline(base.Timeline, timelineShells(doc.Entries), p.topics[0].Entries, cap, base.Stream)
 			want := collectTopicFactsTail(&s, cap)["random"].Timeline
+			assertHistoryGapBounds(t, got.Spans)
+			assertHistoryGapBounds(t, want.Spans)
+			if lastID != "" {
+				if !got.Anchors[lastID] || !want.Anchors[lastID] {
+					t.Fatalf("cap %d: newest renderable row is not anchored", cap)
+				}
+				tail, _, _, err := b.HistoryTopics([]string{doc.Name}, cap)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, projection := range []*BoardDisplayProjection{p, tail} {
+					view := BuildProjectedView(projection, historyInput())
+					fragments, err := RenderTopicTailFragmentsReuse(view, []string{doc.Name}, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					row := `class="timeline-row" data-row="` + lastID + `"`
+					if len(fragments) != 1 || !strings.Contains(string(fragments[0].HTML), row) {
+						t.Fatalf("cap %d: newest renderable .timeline-row %s missing from lazy tail", cap, lastID)
+					}
+				}
+			}
 			if !reflect.DeepEqual(got.Spans, want.Spans) {
 				t.Fatalf("seed %d cap %d spans\nwant %+v\ngot %+v", seed, cap, want.Spans, got.Spans)
 			}
+		}
+		if b != nil && (b.full || observer.count("entries-full-load") != 0) {
+			t.Fatal("hidden-tail lookup loaded complete history")
+		}
+	}
+}
+
+func assertHistoryGapBounds(t *testing.T, spans []timelineSpan) {
+	t.Helper()
+	for _, span := range spans {
+		if !span.Gap {
+			continue
+		}
+		if span.After == 0 && span.Before == 0 && span.First == 0 && span.Last == 0 {
+			continue // Eventless items have no entry cursor; the client fills them.
+		}
+		if span.Before <= span.After {
+			t.Fatalf("gap has no newer anchor: %+v", span)
+		}
+	}
+}
+
+func TestHistoryGapSpanBoundsItemOnly(t *testing.T) {
+	s := State{Topics: []TopicDoc{{Name: "items"}}, Items: []Item{{ID: 1, Topic: "items", Status: StatusAnswered, Class: ClassTechnical, Title: "eventless"}}}
+	base := collectTopicFacts(&s)["items"]
+	p := ProjectState(s, DisplayTail)
+	got := retargetTimeline(base.Timeline, nil, p.topics[0].Entries, DisplayTail, base.Stream)
+	for _, facts := range []timelineFacts{p.topics[0].Facts.Timeline, got} {
+		assertHistoryGapBounds(t, facts.Spans)
+		if len(facts.Spans) != 1 || !facts.Spans[0].Gap || facts.Spans[0].After != 0 || facts.Spans[0].Before != 0 {
+			t.Fatalf("item-only gap changed: %+v", facts.Spans)
 		}
 	}
 }
 
 func TestHistorySummaryOldFormatsRebuildOnceAndKeepArchive(t *testing.T) {
-	for _, format := range []int{1, 2} {
+	for _, format := range []int{1, 2, 3, 4} {
 		t.Run(fmt.Sprint(format), func(t *testing.T) {
 			s := displayDBFixture(true)
 			dir := createDisplayDB(t, s)
@@ -72,6 +156,14 @@ func TestHistorySummaryOldFormatsRebuildOnceAndKeepArchive(t *testing.T) {
 			b := openTestBoardDB(t, dir, nil, observer.options())
 			if observer.count("display-summary-rebuild") != 1 || observer.count("entries-full-load") != 1 {
 				t.Fatal("old format did not rebuild exactly once")
+			}
+			var stamp boardDisplayStamp
+			var payload []byte
+			if err := b.db.QueryRow("SELECT payload FROM display_summary WHERE topic_dir='$stamp'").Scan(&payload); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(payload, &stamp); err != nil || stamp.Format != 5 {
+				t.Fatalf("rebuilt stamp %+v: %v", stamp, err)
 			}
 			after, err := b.ExportArchive()
 			if err != nil {

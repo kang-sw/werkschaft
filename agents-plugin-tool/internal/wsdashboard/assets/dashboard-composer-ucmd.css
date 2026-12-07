@@ -3,7 +3,7 @@
    with a shared Instance Mode / Permanent Edit drawer (bash-highlighted overlay
    editor in dashboard-composer-ucmd-editor.css), and 1s hold-to-confirm radial
    fills (WsHoldConfirm). */
-.composer, .convo-shell > .cbadges {
+.composer, .convo-shell > .cbadges, .cq {
   --ucmd-input: var(--wb-muted);
   --ucmd-dim: color-mix(in srgb, var(--wb-muted-fg) 84%, transparent);
   --ucmd-wash: color-mix(in srgb, var(--wb-fg) 6%, transparent);
@@ -23,7 +23,7 @@
   --ucmd-hold-ink: #ffffff;
   --run-a: #268bd2;
 }
-:root:not([data-theme="light"]) :is(.composer, .convo-shell > .cbadges) {
+:root:not([data-theme="light"]) :is(.composer, .convo-shell > .cbadges, .cq) {
   --ucmd-input: #16181c;
   --ucmd-dim: #6f747d;
   --ucmd-wash: color-mix(in srgb, #e7e7e4 6%, transparent);
@@ -43,7 +43,7 @@
   --ucmd-hold-ink: #141518;
   --run-a: #5b9bf0;
 }
-:root[data-theme="dark"] :is(.composer, .convo-shell > .cbadges) {
+:root[data-theme="dark"] :is(.composer, .convo-shell > .cbadges, .cq) {
   --ucmd-input: #16181c;
   --ucmd-dim: #6f747d;
   --ucmd-wash: color-mix(in srgb, #e7e7e4 6%, transparent);
@@ -472,6 +472,14 @@
   box-shadow: var(--wb-shadow);
   margin: 3px 0;
 }
+.uc-item.is-sel {
+  background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+}
+.uc-item mark {
+  background: color-mix(in srgb, var(--wb-warn) 30%, transparent);
+  color: inherit;
+  border-radius: 3px;
+}
 .uc-item.is-new .uc-row { animation: uc-flash 1.6s ease-out; }
 .uc-item.is-sent .uc-row { animation: uc-flash-ok 1.2s ease-out; }
 @keyframes uc-flash {
@@ -571,6 +579,16 @@
   white-space: nowrap;
   cursor: default;
 }
+.uc-sub {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--wb-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.uc-sub[hidden] { display: none; }
 .ucmd-cwd {
   flex: 0 1 auto;
   max-width: 150px;
@@ -584,6 +602,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ucmd-cwd.ok { color: var(--wb-ok); }
+.ucmd-cwd.warn { color: var(--wb-warn); }
+.ucmd-cwd.primary { color: var(--ucmd-primary-ink); }
 .ucmd-cwd[hidden] { display: none; }
 .uc-pmark {
   flex: none;
@@ -591,6 +612,16 @@
   color: var(--ucmd-ask-ink);
   opacity: .75;
 }
+.uc-pmark[hidden] { display: none; }
+.uc-main kbd {
+  flex: none;
+  font: 600 11px var(--wb-mono);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+}
+.uc-main kbd[hidden] { display: none; }
 .ucmd-acts {
   display: inline-flex;
   align-items: center;
@@ -656,6 +687,15 @@
   background: var(--ucmd-wash);
   --ink: var(--wb-fg);
 }
+.ucmd-ibtn.go {
+  --a: var(--wb-primary);
+  --ink: var(--ucmd-primary-ink);
+}
+/* Search modal (.cq) reveals row actions on hover, selection, or focus. */
+.cq .uc-item .ucmd-ibtn { opacity: 0; }
+.cq .uc-item.is-sel .ucmd-ibtn,
+.cq .uc-item:hover .ucmd-ibtn,
+.cq .uc-item:focus-within .ucmd-ibtn { opacity: 1; }
 /* With the row's Instance Mode drawer open, [▶] / [↗] act on the draft: an
    accent ring and soft glow tie them to the drawer. */
 .ucmd-ibtn.is-inst {

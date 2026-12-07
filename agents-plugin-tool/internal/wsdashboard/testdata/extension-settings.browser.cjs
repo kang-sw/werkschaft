@@ -159,6 +159,17 @@ const [base, cookieVal, sourceURL] = process.argv.slice(2);
       assert.ok(!raw.includes("BROWSER_PEM_SECRET"), "raw multiline secret must never appear in API responses");
     }
 
+    // Config feedback survives refresh and offers working inline lifecycle actions.
+    await panel.locator(".ext-banner").filter({hasText: "restarted automatically"}).waitFor();
+    for (const action of ["restart_required", "retry_recommended"]) {
+      await card.locator('[data-ext-config-field="workspace"]').fill("config-" + action);
+      await card.locator('[data-ext-config-save="hook-ext"]').click();
+      const banner = card.locator('[data-ext-config-apply="' + action + '"]');
+      await banner.waitFor();
+      await banner.locator("button").click();
+      await banner.waitFor({state: "detached"});
+    }
+
     // 7. Test connection -> reauth_required status badge + challenge_asset_blob_id image renders!
     await card.locator('[data-ext-test="hook-ext"]').click();
     const reauthBox = card.locator('[data-ext-reauth="hook-ext"]');

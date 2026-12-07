@@ -333,7 +333,7 @@ async function checkVisualGraph(ctx) {
     assert.ok(Math.abs(bounds.tip.left - Math.max(8, Math.min(bounds.node.left + 14, bounds.vw - bounds.tip.width - 8))) <= 1, JSON.stringify(bounds));
     assert.ok(Math.abs(bounds.tip.top - bounds.node.bottom - 6) <= 1, JSON.stringify(bounds));
     assert.equal(bounds.pointer, 'none');
-    await neutral(card.locator('.dock .trace'));
+    await neutral(card.locator('.trace'));
     assert.equal(await card.locator('[data-node=fresh-reader-audit].lit').count(), 1, 'node hover includes full upstream chain');
     assert.equal(await card.locator('.term[data-id="@lead"].lit').count(), 1, 'node hover includes downstream terminal');
     await page.locator('#workflow-settings').screenshot({ path: shot('live-hover-tip-dark.png') });

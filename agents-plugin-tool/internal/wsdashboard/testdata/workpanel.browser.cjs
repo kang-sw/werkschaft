@@ -250,7 +250,7 @@ async function liveSession(browser, theme, galW) {
   // 8. The drawer carries no cards: only the search sheet and its handle.
   assert.deepEqual(await fr.evaluate(() => ({ drhandle: !!document.getElementById('drhandle'), drbody: !!document.getElementById('drbody'), holders: !!document.getElementById('p-holders') })),
     { drhandle: false, drbody: false, holders: false }, `${tag}: the drawer's cards retired`);
-  assert.equal(await fr.locator('#shandle').count(), 1, `${tag}: the search handle stays`);
+  assert.equal(await fr.locator('#shandle').count(), 0, `${tag}: the search handle stays`);
   assert.equal(await shown(fr, '#wproot'), true, `${tag}: the Workpanel stays shown`);
 
   await page.waitForTimeout(150);

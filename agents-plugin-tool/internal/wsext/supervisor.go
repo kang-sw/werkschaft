@@ -34,6 +34,9 @@ type LogEntry struct {
 // PluginSnapshot is the in-memory runtime state of one supervised extension.
 // It never carries config_secrets or runtime_session values.
 type PluginSnapshot struct {
+	ConfigRestartRequired bool                  `json:"config_restart_required,omitempty"`
+	ConfigApplyAction     string                `json:"config_apply_action,omitempty"`
+	ConfigApplyMessage    string                `json:"config_apply_message,omitempty"`
 	PluginID              string                `json:"plugin_id"`
 	InstanceID            string                `json:"instance_id"`
 	Enabled               bool                  `json:"enabled"`
@@ -116,6 +119,12 @@ type Supervisor struct {
 
 	// Optional test scheduler; set before any runners start.
 	dispatchBackgroundSync func(func())
+	// Optional test boundary after a -32601 reply, before claiming its generation.
+	beforeConfigFallback func()
+	// Optional test boundary after fallback shutdown, before startup admission.
+	beforeConfigFallbackStart func()
+	// Gates outlive runner replacement so saves for one plugin stay ordered.
+	configUpdateGates map[string]*sync.Mutex
 }
 
 // NewSupervisor creates a Supervisor backed by opts.StateStore and optional
@@ -130,11 +139,12 @@ func NewSupervisor(opts SupervisorOptions) (*Supervisor, error) {
 	}
 	netCfg = NormalizeNetworkConfig(netCfg, opts.Getenv)
 	return &Supervisor{
-		opts:        opts,
-		timing:      opts.Timing.withDefaults(),
-		netCfg:      netCfg,
-		plugins:     map[string]*pluginRunner{},
-		blobFetches: map[blobFetchKey]*blobFetchFlight{},
+		opts:              opts,
+		timing:            opts.Timing.withDefaults(),
+		netCfg:            netCfg,
+		plugins:           map[string]*pluginRunner{},
+		configUpdateGates: map[string]*sync.Mutex{},
+		blobFetches:       map[blobFetchKey]*blobFetchFlight{},
 	}, nil
 }
 
@@ -227,6 +237,7 @@ func (s *Supervisor) SetEnabled(ctx context.Context, pluginID string, enabled bo
 	}
 	runner.mu.Lock()
 	runner.state = state
+	runner.clearConfigApplyLocked()
 	runMode := state.EffectiveRunMode(runner.spec.RunMode)
 	if enabled {
 		runner.manualRestartRequired = false
@@ -310,6 +321,7 @@ func (s *Supervisor) Restart(ctx context.Context, pluginID string) (PluginSnapsh
 	}
 	runner.stop(ctx)
 	runner.mu.Lock()
+	runner.clearConfigApplyLocked()
 	runner.manualRestartRequired = false
 	runner.crashTimes = nil
 	runner.consecutiveCrashes = 0
@@ -341,6 +353,7 @@ func (s *Supervisor) OnUpgrade(ctx context.Context, spec PluginSpec) (PluginSnap
 
 	runner.mu.Lock()
 	runner.spec = spec
+	runner.clearConfigApplyLocked()
 	runner.manualRestartRequired = false
 	runner.crashTimes = nil
 	runner.consecutiveCrashes = 0
@@ -432,6 +445,9 @@ func (s *Supervisor) TestConnection(ctx context.Context, pluginID string) (TestC
 		return TestConnectionResult{}, err
 	}
 	runner.mu.Lock()
+	if res.OK && runner.configApplyAction == ConfigUpdateActionRetryRecommended {
+		runner.clearConfigApplyLocked()
+	}
 	runner.status = res.State
 	runner.message = res.Message
 	if res.State == StateReauthRequired {
@@ -741,6 +757,9 @@ type pluginRunner struct {
 	crashTimes            []time.Time
 	consecutiveCrashes    int
 	manualRestartRequired bool
+	configRestartRequired bool
+	configApplyAction     string
+	configApplyMessage    string
 	backoffTimer          *time.Timer
 
 	status       string
@@ -796,6 +815,9 @@ func (r *pluginRunner) snapshotLocked() PluginSnapshot {
 		ActiveChallenge:       r.auth.snapshot(),
 		CrashCount:            len(r.crashTimes),
 		ManualRestartRequired: r.manualRestartRequired,
+		ConfigRestartRequired: r.configRestartRequired,
+		ConfigApplyAction:     r.configApplyAction,
+		ConfigApplyMessage:    r.configApplyMessage,
 	}
 }
 
@@ -950,8 +972,19 @@ func (r *pluginRunner) call(ctx context.Context, method string, params any, out 
 // ensureRunning starts and initializes the adapter process if it is not already
 // running, coalescing concurrent callers so only one process launches.
 func (r *pluginRunner) ensureRunning(ctx context.Context) error {
+	return r.ensureRunningAtEpoch(ctx, nil)
+}
+
+// ensureRunningAtEpoch optionally fences startup admission to an owned stop
+// epoch. Recheck on every retry under the same lock that claims starting, so a
+// superseded fallback cannot adopt a later upgrade's standby generation.
+func (r *pluginRunner) ensureRunningAtEpoch(ctx context.Context, expectedEpoch *uint64) error {
 	for {
 		r.mu.Lock()
+		if expectedEpoch != nil && r.stopEpoch != *expectedEpoch {
+			r.mu.Unlock()
+			return ErrPluginDisabled
+		}
 		if r.sup.isClosed() {
 			r.mu.Unlock()
 			return ErrTransportClosed
@@ -1878,4 +1911,196 @@ func filterNonSecretConfig(raw map[string]any, secretKeys []string) map[string]a
 		out[k] = v
 	}
 	return cloneAnyMap(out)
+}
+
+// ConfigApplyOutcome reports application separately from the already completed save.
+type ConfigApplyOutcome struct {
+	Action    string `json:"action"`
+	Message   string `json:"message,omitempty"`
+	Restarted bool   `json:"restarted,omitempty"`
+	Fallback  bool   `json:"fallback,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+func (r *pluginRunner) clearConfigApplyLocked() {
+	r.configRestartRequired = false
+	r.configApplyAction = ""
+	r.configApplyMessage = ""
+}
+
+// LockConfigUpdate serializes the entire config/secrets persistence and
+// notification transaction for one plugin. Release after taking its response
+// snapshot. It never holds the runner or dashboard lifecycle mutex across RPC.
+func (s *Supervisor) LockConfigUpdate(pluginID string) func() {
+	s.mu.Lock()
+	gate := s.configUpdateGates[pluginID]
+	if gate == nil {
+		gate = &sync.Mutex{}
+		s.configUpdateGates[pluginID] = gate
+	}
+	s.mu.Unlock()
+	gate.Lock()
+	return gate.Unlock
+}
+
+// NotifyConfigUpdated must follow persistence of both config and secrets,
+// with LockConfigUpdate held across that entire transaction.
+// It only uses the captured active transport, so it never lazily starts a plugin.
+func (s *Supervisor) NotifyConfigUpdated(ctx context.Context, pluginID string, changedKeys, changedSecretKeys []string) ConfigApplyOutcome {
+	r, err := s.runner(pluginID)
+	if err != nil {
+		return ConfigApplyOutcome{Action: "not_running"}
+	}
+	r.mu.Lock()
+	tr := r.transport
+	if !r.state.Enabled || r.proc == nil || tr == nil || r.starting {
+		r.mu.Unlock()
+		return ConfigApplyOutcome{Action: "not_running"}
+	}
+	spec, state, gen, stopEpoch := r.spec, r.state, r.gen, r.stopEpoch
+	r.inFlight++
+	r.mu.Unlock()
+	params, err := r.buildInitializeParams(spec, state)
+	var res ConfigUpdatedResult
+	if err == nil {
+		keys, secretKeys := slices.Clone(changedKeys), slices.Clone(changedSecretKeys)
+		sort.Strings(keys)
+		sort.Strings(secretKeys)
+		callCtx, cancel := context.WithTimeout(ctx, s.timing.InitializeTimeout)
+		err = tr.Call(callCtx, MethodExtConfigUpdated, ConfigUpdatedParams{
+			Protocol: ProtocolV1, PluginID: pluginID, InstanceID: state.InstanceID,
+			Config: params.Config, ConfigSecrets: params.ConfigSecrets,
+			ChangedKeys: keys, ChangedSecretKeys: secretKeys,
+		}, &res)
+		cancel()
+		if err == nil {
+			err = ValidateConfigUpdatedResult(res)
+		}
+	}
+	r.mu.Lock()
+	r.inFlight--
+	r.lastActivity = s.now()
+	r.pokeIdleLocked()
+	current := r.gen == gen && r.stopEpoch == stopEpoch && r.state.Enabled && !r.uninstalled
+	r.mu.Unlock()
+	if !current {
+		return ConfigApplyOutcome{Action: "not_running"}
+	}
+	out := ConfigApplyOutcome{Action: res.Action, Message: res.Message}
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) && rpcErr.Code == JSONRPCMethodNotFound {
+		if s.beforeConfigFallback != nil {
+			s.beforeConfigFallback()
+		}
+		return r.restartConfigGeneration(ctx, gen, stopEpoch, tr, params.ConfigSecrets)
+	}
+	if err != nil {
+		out.Action = ConfigUpdateActionRestartRequired
+		out.Message = ""
+		out.Error = configApplyFeedback(err.Error(), params.ConfigSecrets)
+	}
+	out.Message = configApplyFeedback(out.Message, params.ConfigSecrets)
+	r.mu.Lock()
+	if r.gen != gen || r.stopEpoch != stopEpoch || !r.state.Enabled || r.uninstalled {
+		r.mu.Unlock()
+		return ConfigApplyOutcome{Action: "not_running"}
+	}
+	r.clearConfigApplyLocked()
+	if out.Action != ConfigUpdateActionApplied {
+		r.configApplyAction = out.Action
+		r.configApplyMessage = out.Message
+		if out.Error != "" {
+			r.configApplyMessage = out.Error
+		}
+		r.configRestartRequired = out.Action == ConfigUpdateActionRestartRequired
+	}
+	if out.Action == ConfigUpdateActionReauthRequired {
+		r.status = StateReauthRequired
+		r.authState = AuthStateReauthRequired
+		r.message = out.Message
+	}
+	snap := r.snapshotLocked()
+	r.mu.Unlock()
+	s.emitStatus(snap)
+	return out
+}
+
+// configApplyFeedback treats adapter feedback as bounded plain text and removes
+// revealed secrets before sanitizing, including secrets containing control bytes.
+func configApplyFeedback(message string, secrets map[string]string) string {
+	for _, value := range secrets {
+		if value != "" {
+			message = strings.ReplaceAll(message, value, "[redacted]")
+		}
+	}
+	message = strings.Map(func(c rune) rune {
+		if c < 32 && c != '\n' && c != '\t' {
+			return -1
+		}
+		return c
+	}, message)
+	if len(message) > maxStderrLineBytes {
+		message = message[:maxStderrLineBytes]
+	}
+	return strings.ToValidUTF8(message, "")
+}
+
+// restartConfigGeneration claims only the transport that answered -32601.
+// Checking and detaching under the same lock prevents a late reply from stopping
+// a replacement. The owned stop epoch fences both startup and failure hints.
+func (r *pluginRunner) restartConfigGeneration(ctx context.Context, gen, epoch uint64, tr *Transport, secrets map[string]string) ConfigApplyOutcome {
+	r.mu.Lock()
+	if r.gen != gen || r.stopEpoch != epoch || r.transport != tr || r.proc == nil || r.starting || !r.state.Enabled || r.uninstalled || r.sup.isClosed() {
+		r.mu.Unlock()
+		return ConfigApplyOutcome{Action: "not_running"}
+	}
+	r.stopEpoch++
+	ownedEpoch := r.stopEpoch
+	r.cancelBackoffLocked()
+	r.intentionalStopGen = gen
+	mp, loopCancel := r.proc, r.loopCancel
+	r.proc, r.transport, r.loopCancel = nil, nil, nil
+	r.auth.clear()
+	r.clearConfigApplyLocked()
+	r.manualRestartRequired = false
+	r.crashTimes = nil
+	r.consecutiveCrashes = 0
+	r.mu.Unlock()
+	if loopCancel != nil {
+		loopCancel()
+	}
+	r.gracefulShutdown(mp, tr)
+
+	r.mu.Lock()
+	current := r.stopEpoch == ownedEpoch && r.state.Enabled && !r.uninstalled && !r.sup.isClosed()
+	r.mu.Unlock()
+	if !current {
+		return ConfigApplyOutcome{Action: "not_running"}
+	}
+	if r.sup.beforeConfigFallbackStart != nil {
+		r.sup.beforeConfigFallbackStart()
+	}
+	err := r.ensureRunningAtEpoch(ctx, &ownedEpoch)
+	r.mu.Lock()
+	if r.stopEpoch != ownedEpoch || !r.state.Enabled || r.uninstalled || r.sup.isClosed() {
+		r.mu.Unlock()
+		return ConfigApplyOutcome{Action: "not_running"}
+	}
+	out := ConfigApplyOutcome{Action: "restarted", Restarted: true, Fallback: true}
+	if err != nil {
+		out = ConfigApplyOutcome{Action: ConfigUpdateActionRestartRequired, Fallback: true, Error: configApplyFeedback(err.Error(), secrets)}
+		r.configRestartRequired = true
+		r.configApplyAction = out.Action
+		r.configApplyMessage = out.Error
+		if errors.Is(err, ErrTrustConsentRequired) || errors.Is(err, ErrPluginSpecInvalid) {
+			r.status = StateError
+			r.message = out.Error
+		}
+	} else if r.proc == nil || r.starting {
+		out = ConfigApplyOutcome{Action: "not_running"}
+	}
+	snap := r.snapshotLocked()
+	r.mu.Unlock()
+	r.sup.emitStatus(snap)
+	return out
 }

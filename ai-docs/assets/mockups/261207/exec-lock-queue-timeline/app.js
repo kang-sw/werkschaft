@@ -1,4 +1,4 @@
-// app.js — Interactive view controller for Werkschaft Multi-Host 9h Execution Slot Timeline Mockup (v2).
+// app.js — Interactive view controller for Werkschaft Multi-Host 12h Execution Slot Timeline Mockup (v4).
 // Classic IIFE; communicates only with window.MockLockTimelineApi.
 (function (global) {
   "use strict";
@@ -217,6 +217,7 @@
     statusFilter: "all",
     searchQuery: "",
     selectedId: null,
+    openQueueHostId: null,
     timeline: null,
     execJobs: []
   };
@@ -246,9 +247,10 @@
     lkRefresh: $("lk-refresh"),
     lkClose: $("lk-close"),
     lkSearch: $("lk-search"),
+    lkTlScroll: $("lk-tl-scroll"),
     lkAxisTicks: $("lk-axis-ticks"),
-    lkAxisQcnt: $("lk-axis-qcnt"),
     lkHostsWrap: $("lk-hosts-wrap"),
+    lkQPopover: $("lk-q-popover"),
     lkTlTip: $("lk-tl-tip"),
     lkInspector: $("lk-inspector")
   };
@@ -274,11 +276,79 @@
     return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
   }
 
+  var NOW_ANCHOR_PCT = 75; // Left 75% = past window (default 9h), right 25% = future/projection overflow zone
+
   function fmtMMSS(sec) {
     var s = Math.max(0, Math.floor(sec));
-    var m = Math.floor(s / 60);
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
     var r = s % 60;
+    if (h > 0) return h + ":" + pad2(m) + ":" + pad2(r);
     return pad2(m) + ":" + pad2(r);
+  }
+
+  function fmtHMS(sec) {
+    var s = Math.max(0, Math.floor(sec));
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var r = s % 60;
+    return h + ":" + pad2(m) + ":" + pad2(r);
+  }
+
+  function svgEl(tag, attrs) {
+    var node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        node.setAttribute(k, String(attrs[k]));
+      });
+    }
+    return node;
+  }
+
+  function makeClockSvg() {
+    var svg = svgEl("svg", {
+      class: "lk-qb-ico",
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2.1",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    svg.appendChild(svgEl("circle", { cx: 12, cy: 12, r: 9.5 }));
+    svg.appendChild(svgEl("polyline", { points: "12 6.5 12 12 15.8 14" }));
+    return svg;
+  }
+
+  function makeChevronSvg() {
+    var svg = svgEl("svg", {
+      class: "lk-qb-chev",
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2.4",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    svg.appendChild(svgEl("polyline", { points: "6 9 12 15 18 9" }));
+    return svg;
+  }
+
+  function makeCloseSvg() {
+    var svg = svgEl("svg", {
+      class: "i",
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      "stroke-width": "2.2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true"
+    });
+    svg.appendChild(svgEl("path", { d: "M18 6 6 18M6 6l12 12" }));
+    return svg;
   }
 
   function fmtDurCompact(ms) {
@@ -412,9 +482,6 @@
       els.lkMhdSummary.setAttribute("data-tone", pillState);
     }
 
-    els.lkAxisQcnt.textContent = String(sum.queued);
-    els.lkAxisQcnt.setAttribute("data-zero", sum.queued === 0 ? "true" : "false");
-
     if (meta.talert) {
       els.talert.textContent = meta.talert;
       els.talert.hidden = false;
@@ -475,7 +542,38 @@
     var windowMs = state.windowHours * 3600 * 1000;
     var viewEnd = now - state.panOffsetMs;
     var viewStart = viewEnd - windowMs;
-    return { now: now, windowMs: windowMs, viewStart: viewStart, viewEnd: viewEnd };
+    var totalTrackMs = windowMs / (NOW_ANCHOR_PCT / 100);
+    var trackEnd = viewStart + totalTrackMs;
+    return {
+      now: now,
+      windowMs: windowMs,
+      viewStart: viewStart,
+      viewEnd: viewEnd,
+      totalTrackMs: totalTrackMs,
+      trackEnd: trackEnd
+    };
+  }
+
+  function tsToPct(ts, bounds) {
+    return ((ts - bounds.viewStart) / bounds.totalTrackMs) * 100;
+  }
+
+  function formatRelOffset(relMs) {
+    var absMs = Math.abs(relMs);
+    if (absMs < 30000) return "NOW";
+    var sign = relMs >= 0 ? "-" : "+";
+    if (absMs >= 3600000) {
+      var hrs = absMs / 3600000;
+      return sign + (Math.abs(hrs - Math.round(hrs)) < 0.05 ? Math.round(hrs) : hrs.toFixed(1)) + "h";
+    }
+    return sign + Math.round(absMs / 60000) + "m";
+  }
+
+  function getTickHourOffsets(winHours) {
+    if (winHours === 1) return [0, 1 / 3, 2 / 3, 1, 1 + 1 / 6, 1 + 1 / 3]; // -1h, -40m, -20m, NOW, +10m, +20m
+    if (winHours === 3) return [0, 1, 2, 3, 3 + 1 / 3, 3 + 2 / 3, 4]; // -3h, -2h, -1h, NOW, +20m, +40m, +1h
+    if (winHours === 24) return [0, 8, 16, 24, 26, 28, 30, 32]; // -24h..NOW..+8h
+    return [0, 3, 6, 9, 10, 11, 12]; // Default 12h window: -9h, -6h, -3h, NOW (75%), +1h, +2h, +3h
   }
 
   function renderAxisAndPanControls(bounds) {
@@ -485,65 +583,121 @@
     els.lkPanNow.setAttribute("aria-pressed", state.panOffsetMs === 0 ? "true" : "false");
 
     els.lkAxisTicks.textContent = "";
+    var offsets = getTickHourOffsets(state.windowHours);
     var ticks = [];
-    var hHours = state.windowHours;
-    var steps = hHours === 1 ? 6 : (hHours === 3 ? 6 : (hHours === 9 ? 6 : 6));
-    for (var i = 0; i <= steps; i++) {
-      var frac = i / steps;
-      var ts = bounds.viewStart + frac * bounds.windowMs;
+    for (var i = 0; i < offsets.length; i++) {
+      var ts = bounds.viewStart + offsets[i] * 3600 * 1000;
+      var fracPct = Math.min(100, Math.max(0, tsToPct(ts, bounds)));
       var relMs = bounds.now - ts;
-      var relText = relMs < 60000 ? "NOW" : "-" + (relMs / 3600000 >= 1 ? (relMs / 3600000).toFixed(relMs % 3600000 === 0 ? 0 : 1) + "h" : Math.round(relMs / 60000) + "m");
-      ticks.push({ frac: frac, ts: ts, relText: relText, isStart: i === 0, isEnd: i === steps });
+      ticks.push({
+        fracPct: fracPct,
+        ts: ts,
+        relText: formatRelOffset(relMs),
+        isStart: i === 0,
+        isEnd: i === offsets.length - 1,
+        isFuture: ts > bounds.now + 30000
+      });
     }
 
+    var nowPct = tsToPct(bounds.now, bounds);
+    var showNow = nowPct >= 0 && nowPct <= 100.5;
+
     ticks.forEach(function (t) {
-      if (t.isEnd && state.panOffsetMs === 0) return; // NOW pill occupies right edge
-      var tick = el("div", "lk-tick" + (t.isStart ? " is-start" : (t.isEnd ? " is-end" : "")));
-      tick.style.left = (t.frac * 100).toFixed(3) + "%";
+      if (showNow && Math.abs(t.fracPct - nowPct) < 3.5) return; // Avoid colliding with NOW pill
+      var cls = "lk-tick" + (t.isStart ? " is-start" : "") + (t.isEnd ? " is-end" : "") + (t.isFuture ? " is-future" : "");
+      var tick = el("div", cls);
+      tick.style.left = t.fracPct.toFixed(3) + "%";
       tick.appendChild(el("span", "lk-tick-lbl", fmtWallClock(t.ts)));
       tick.appendChild(el("span", "lk-tick-rel", t.relText));
       els.lkAxisTicks.appendChild(tick);
     });
 
-    var nowPct = ((bounds.now - bounds.viewStart) / bounds.windowMs) * 100;
-    if (nowPct >= 0 && nowPct <= 100.5) {
-      var nowPill = el("span", "lk-now-pill" + (state.panOffsetMs > 0 ? " is-panned" : ""));
+    if (showNow) {
+      var nowPill = el("span", "lk-now-pill" + (nowPct >= 97 ? " is-edge" : ""));
       nowPill.style.left = Math.min(100, Math.max(0, nowPct)).toFixed(2) + "%";
+      nowPill.title = "현재 시각 (지금 · " + fmtWallClockSec(bounds.now) + ")";
       nowPill.appendChild(el("i", "lk-now-dot"));
       nowPill.appendChild(document.createTextNode("NOW"));
       els.lkAxisTicks.appendChild(nowPill);
     }
 
-    return ticks;
+    return { ticks: ticks, nowPct: nowPct };
   }
 
-  // ===== Render Timeline Swimlanes + Per-Host Queue =====
+  function getHostQueuedSorted(tl, hostId) {
+    return tl.queued
+      .filter(function (q) { return q.host_id === hostId; })
+      .sort(function (a, b) {
+        if (a.queue_position !== b.queue_position) return a.queue_position - b.queue_position;
+        return a.enqueued_at - b.enqueued_at;
+      });
+  }
+
+  function getOldestEnqueuedAt(hostQueued) {
+    if (!hostQueued || !hostQueued.length) return null;
+    var oldest = hostQueued[0].enqueued_at;
+    for (var i = 1; i < hostQueued.length; i++) {
+      if (hostQueued[i].enqueued_at < oldest) oldest = hostQueued[i].enqueued_at;
+    }
+    return oldest;
+  }
+
+  // ===== Render Full-Width 12h Timeline Swimlanes + Per-Host Top-Right Queue Badge =====
   function renderTimeline() {
     var tl = state.timeline;
     if (!tl) return;
     var bounds = getWindowBounds();
-    var ticks = renderAxisAndPanControls(bounds);
-    var nowPct = ((bounds.now - bounds.viewStart) / bounds.windowMs) * 100;
+    var axis = renderAxisAndPanControls(bounds);
+    var ticks = axis.ticks;
+    var nowPct = axis.nowPct;
+    var now = Date.now();
 
     els.lkHostsWrap.textContent = "";
 
     tl.hosts.forEach(function (host) {
       var hostActive = tl.active.filter(function (a) { return a.host_id === host.id; });
-      var hostQueued = tl.queued.filter(function (q) { return q.host_id === host.id; })
-        .sort(function (a, b) { return a.queue_position - b.queue_position; });
+      var hostQueued = getHostQueuedSorted(tl, host.id);
       var hostHistory = tl.history.filter(function (h) { return h.host_id === host.id; });
+      var oldestEnqueuedAt = getOldestEnqueuedAt(hostQueued);
+      var longestWaitSec = oldestEnqueuedAt != null ? Math.max(0, Math.floor((now - oldestEnqueuedAt) / 1000)) : 0;
 
       var group = el("section", "lk-host-group");
       group.setAttribute("aria-label", host.name + " 실행 슬롯");
 
-      // Host Header
+      // Host Header (Left: identity + active count + note; Top-Right: Clock + Sup Count + Sub Longest Wait H:MM:SS)
       var hd = el("div", "lk-host-hd");
       hd.appendChild(el("span", "lk-host-dot"));
       hd.appendChild(el("strong", "lk-host-name", host.name));
       hd.appendChild(el("span", "lk-host-domain" + (host.domain === "remote" ? " remote" : ""), host.domain === "remote" ? "원격" : "로컬"));
-      var statStr = host.name + " · " + hostActive.length + "/" + host.capacity + " 활성 · 대기 " + hostQueued.length;
+      var statStr = hostActive.length + "/" + host.capacity + " 활성";
       hd.appendChild(el("span", "lk-host-stat" + (hostQueued.length > 0 ? " has-q" : ""), statStr));
       hd.appendChild(el("span", "lk-host-note", host.note));
+
+      var qBadge = el("button", "lk-host-qbadge");
+      qBadge.type = "button";
+      qBadge.setAttribute("data-host-qbadge", host.id);
+      qBadge.setAttribute("data-empty", hostQueued.length === 0 ? "true" : "false");
+      qBadge.setAttribute("aria-haspopup", "dialog");
+      qBadge.setAttribute("aria-expanded", state.openQueueHostId === host.id ? "true" : "false");
+      qBadge.title = hostQueued.length > 0
+        ? host.name + " 대기 " + hostQueued.length + "건 · 최장 대기 " + fmtHMS(longestWaitSec) + " (클릭해 대기열 열기)"
+        : host.name + " 대기 중인 작업 없음";
+      qBadge.setAttribute("aria-label", host.name + " 대기열 " + hostQueued.length + "건 최장 대기 " + fmtHMS(longestWaitSec));
+
+      qBadge.appendChild(makeClockSvg());
+      qBadge.appendChild(el("sup", "lk-qb-sup", String(hostQueued.length)));
+      var subWait = el("sub", "lk-qb-sub", fmtHMS(longestWaitSec));
+      if (oldestEnqueuedAt != null) {
+        subWait.setAttribute("data-live-longest-wait", String(oldestEnqueuedAt));
+      }
+      qBadge.appendChild(subWait);
+      qBadge.appendChild(makeChevronSvg());
+
+      qBadge.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        toggleQueuePopover(host.id, qBadge);
+      });
+      hd.appendChild(qBadge);
       group.appendChild(hd);
 
       var body = el("div", "lk-host-body");
@@ -568,41 +722,49 @@
         // X-axis Swimlane Track
         var track = el("div", "lk-slot-track");
 
+        // Future / projection overflow zone past NOW (+3h unobstructed runway)
+        if (nowPct >= 0 && nowPct < 100) {
+          var fz = el("div", "lk-future-zone");
+          fz.style.left = Math.max(0, nowPct).toFixed(2) + "%";
+          track.appendChild(fz);
+        }
+
         // Vertical gridlines matching sticky time header
         ticks.forEach(function (t) {
           if (t.isStart || t.isEnd) return;
-          var gl = el("div", "lk-gridline");
-          gl.style.left = (t.frac * 100).toFixed(3) + "%";
+          if (nowPct >= 0 && nowPct <= 100 && Math.abs(t.fracPct - nowPct) < 2) return;
+          var gl = el("div", "lk-gridline" + (t.isFuture ? " is-future" : ""));
+          gl.style.left = t.fracPct.toFixed(3) + "%";
           track.appendChild(gl);
         });
 
         // Live NOW vertical line
         if (nowPct >= 0 && nowPct <= 100.5) {
-          var nline = el("div", "lk-now-line" + (state.panOffsetMs > 0 ? " is-panned" : ""));
+          var nline = el("div", "lk-now-line");
           nline.style.left = Math.min(100, Math.max(0, nowPct)).toFixed(2) + "%";
           track.appendChild(nline);
         }
 
         // Completed History Bars (true time interval; NEVER display session address on history bars!)
         slotHist.forEach(function (hItem) {
-          if (hItem.finished_at <= bounds.viewStart || hItem.started_at >= bounds.viewEnd) return;
+          if (hItem.finished_at <= bounds.viewStart || hItem.started_at >= bounds.trackEnd) return;
           var cStart = Math.max(hItem.started_at, bounds.viewStart);
-          var cEnd = Math.min(hItem.finished_at, bounds.viewEnd);
-          var leftPct = ((cStart - bounds.viewStart) / bounds.windowMs) * 100;
-          var widthPct = ((cEnd - cStart) / bounds.windowMs) * 100;
+          var cEnd = Math.min(hItem.finished_at, bounds.trackEnd);
+          var leftPct = tsToPct(cStart, bounds);
+          var widthPct = tsToPct(cEnd, bounds) - leftPct;
 
           var matched = itemMatchesFilter("history", hItem, host.name);
           var bar = el("button", "lk-bar is-hist out-" + hItem.outcome + (state.selectedId === hItem.attempt_id ? " is-selected" : "") + (!matched ? " is-dimmed" : ""));
           bar.type = "button";
           bar.style.left = Math.min(96.5, Math.max(0, leftPct)).toFixed(3) + "%";
-          bar.style.width = Math.max(2.2, widthPct).toFixed(3) + "%";
+          bar.style.width = Math.max(2.0, widthPct).toFixed(3) + "%";
           bar.setAttribute("aria-label", host.name + " Slot " + sNum + " " + hItem.short_label + " " + statusText("history", hItem));
 
           if (hItem.outcome === "timeout_124") {
             bar.appendChild(el("span", "lk-bar-124", "124"));
           }
           bar.appendChild(el("span", "lk-bar-lbl", hItem.short_label));
-          if (widthPct >= 4.2) {
+          if (widthPct >= 3.6) {
             bar.appendChild(el("span", "lk-bar-dur", fmtDurCompact(hItem.duration_ms)));
           }
 
@@ -613,36 +775,52 @@
           track.appendChild(bar);
         });
 
-        // Currently Running Bar (flush against NOW; displays ONLY live session address <workspace>/<branch>[/<label>][(subagent)])
-        if (slotActive && bounds.now >= bounds.viewStart && slotActive.started_at <= bounds.viewEnd) {
+        // Currently Running Bar:
+        // Strictly left-anchored to exact startTime (never stretched backwards for label!),
+        // 2-part hybrid capsule split at NOW: solid left (startTime->NOW) + dashed/dissolved tail (NOW->+3h runway).
+        // Label spans cleanly across the empty +3h runway without premature clipping or truncation.
+        if (slotActive && bounds.now >= bounds.viewStart && slotActive.started_at <= bounds.trackEnd) {
           var rMatched = itemMatchesFilter("active", slotActive, host.name);
-          var rBar = el("button", "lk-bar is-running st-" + slotActive.state + (state.selectedId === slotActive.attempt_id ? " is-selected" : "") + (!rMatched ? " is-dimmed" : ""));
-          rBar.type = "button";
+          var clippedLeft = slotActive.started_at < bounds.viewStart;
+          var hasFutureTail = nowPct <= 99.2;
+          var clampedNowPct = Math.min(100, Math.max(0, nowPct));
+          var rawStartPct = tsToPct(slotActive.started_at, bounds);
+          var trueStartPct = Math.max(0, rawStartPct);
+          // Minimum 0.65% crisp solid cap immediately left of NOW so 0s/38s jobs stay visible
+          var solidStartPct = clippedLeft ? 0 : Math.max(0, Math.min(trueStartPct, clampedNowPct - 0.65));
+          var elapsedPct = Math.max(0, clampedNowPct - solidStartPct);
 
-          // Anchor flush right against NOW line
-          var rightOffsetPct = Math.max(0, 100 - Math.min(100, nowPct));
-          var trueWidthPct = ((Math.min(bounds.now, bounds.viewEnd) - Math.max(slotActive.started_at, bounds.viewStart)) / bounds.windowMs) * 100;
-          rBar.style.right = rightOffsetPct.toFixed(3) + "%";
-          if (trueWidthPct > 24) {
-            rBar.style.width = Math.min(95, trueWidthPct).toFixed(3) + "%";
+          var endPct = clampedNowPct;
+          if (hasFutureTail) {
+            var availRightPct = Math.max(0, 99.5 - clampedNowPct);
+            var desiredTailPct = elapsedPct < 10
+              ? Math.min(availRightPct, Math.max(18, 24.2 - elapsedPct * 0.45))
+              : Math.min(availRightPct, 16.5);
+            endPct = clampedNowPct + desiredTailPct;
           }
+
+          var totalWidthPct = Math.max(1.0, endPct - solidStartPct);
+          var splitPct = hasFutureTail
+            ? Math.min(100, Math.max(0, ((clampedNowPct - solidStartPct) / totalWidthPct) * 100))
+            : 100;
+
+          var barCls = "lk-bar is-running st-" + slotActive.state +
+            (clippedLeft ? " is-clipped-left" : "") +
+            (!hasFutureTail ? " is-no-tail" : "") +
+            (state.selectedId === slotActive.attempt_id ? " is-selected" : "") +
+            (!rMatched ? " is-dimmed" : "");
+
+          var rBar = el("button", barCls);
+          rBar.type = "button";
+          rBar.style.left = solidStartPct.toFixed(3) + "%";
+          rBar.style.width = totalWidthPct.toFixed(3) + "%";
           rBar.setAttribute("aria-label", host.name + " Slot " + sNum + " 실행 중 " + slotActive.session_address);
 
-          var rTop = el("div", "lk-run-top");
-          rTop.appendChild(el("i", "lk-run-dot"));
-          // Live session address strictly on currently running bars
-          rTop.appendChild(el("span", "lk-run-addr", slotActive.session_address));
-          rBar.appendChild(rTop);
+          // Part 1: Solid elapsed cap (startTime -> NOW)
+          var solidBg = el("div", "lk-run-solid-bg");
+          solidBg.style.width = splitPct.toFixed(3) + "%";
 
-          var rMeta = el("div", "lk-run-meta");
-          rMeta.appendChild(el("span", "lk-run-cmd", slotActive.short_label));
           var elapsedSec = Math.max(0, Math.floor((Date.now() - slotActive.started_at) / 1000));
-          var rTime = el("span", "lk-run-time", fmtMMSS(elapsedSec) + " / " + fmtMMSS(slotActive.timeout_sec));
-          rTime.setAttribute("data-live-started", String(slotActive.started_at));
-          rTime.setAttribute("data-live-cap", String(slotActive.timeout_sec));
-          rMeta.appendChild(rTime);
-          rBar.appendChild(rMeta);
-
           var progTrack = el("div", "lk-run-prog");
           var ratio = Math.min(1, elapsedSec / (slotActive.timeout_sec || 600));
           var pFill = el("div", "lk-run-prog-fill" + (ratio >= 0.85 ? " crit" : (ratio >= 0.65 ? " near" : "")));
@@ -651,7 +829,43 @@
           pFill.setAttribute("data-live-started", String(slotActive.started_at));
           pFill.setAttribute("data-live-cap", String(slotActive.timeout_sec));
           progTrack.appendChild(pFill);
-          rBar.appendChild(progTrack);
+          solidBg.appendChild(progTrack);
+          rBar.appendChild(solidBg);
+
+          // Part 2: Seam + dashed/dissolved continuation past NOW
+          if (hasFutureTail) {
+            var seam = el("div", "lk-run-seam");
+            seam.style.left = splitPct.toFixed(3) + "%";
+            rBar.appendChild(seam);
+
+            var tailBg = el("div", "lk-run-tail-bg");
+            tailBg.style.left = splitPct.toFixed(3) + "%";
+            rBar.appendChild(tailBg);
+          }
+
+          // Foreground label flowing naturally from startTime across NOW seam into entire +3h runway
+          var rContent = el("div", "lk-run-content");
+          if (hasFutureTail) {
+            var maxRunwayPct = ((Math.max(totalWidthPct, 99.5 - solidStartPct)) / totalWidthPct) * 100;
+            rContent.style.maxWidth = maxRunwayPct.toFixed(2) + "%";
+          } else {
+            rContent.style.width = "100%";
+            rContent.style.maxWidth = "100%";
+          }
+
+          var rTop = el("div", "lk-run-top");
+          rTop.appendChild(el("i", "lk-run-dot"));
+          rTop.appendChild(el("span", "lk-run-addr", slotActive.session_address));
+          rContent.appendChild(rTop);
+
+          var rMeta = el("div", "lk-run-meta");
+          rMeta.appendChild(el("span", "lk-run-cmd", slotActive.short_label));
+          var rTime = el("span", "lk-run-time", fmtMMSS(elapsedSec) + " / " + fmtMMSS(slotActive.timeout_sec));
+          rTime.setAttribute("data-live-started", String(slotActive.started_at));
+          rTime.setAttribute("data-live-cap", String(slotActive.timeout_sec));
+          rMeta.appendChild(rTime);
+          rContent.appendChild(rMeta);
+          rBar.appendChild(rContent);
 
           rBar.addEventListener("mouseenter", function (ev) { showBarTooltip(ev, "active", slotActive, host); });
           rBar.addEventListener("mousemove", moveBarTooltip);
@@ -665,55 +879,142 @@
       }
 
       body.appendChild(slotsCol);
-
-      // Right-Side Per-Host FIFO Queue Column
-      var qCol = el("aside", "lk-queue-col");
-      qCol.setAttribute("aria-label", host.name + " 대기열");
-      if (hostQueued.length === 0) {
-        qCol.appendChild(el("div", "lk-q-empty", "대기 없음"));
-      } else {
-        hostQueued.forEach(function (qItem) {
-          var qMatched = itemMatchesFilter("queued", qItem, host.name);
-          var card = el("div", "lk-qcard" + (state.selectedId === qItem.attempt_id ? " is-selected" : "") + (!qMatched ? " is-dimmed" : ""));
-          card.setAttribute("tabindex", "0");
-          card.setAttribute("role", "button");
-
-          var qTop = el("div", "lk-qcard-top");
-          qTop.appendChild(el("span", "lk-q-pos", "#" + qItem.queue_position));
-          qTop.appendChild(el("span", "lk-q-lbl", qItem.short_label));
-          var cancelBtn = el("button", "lk-q-cancel", "✕");
-          cancelBtn.type = "button";
-          cancelBtn.title = "대기열에서 취소";
-          cancelBtn.setAttribute("aria-label", "대기 취소");
-          cancelBtn.addEventListener("click", function (ev) {
-            ev.stopPropagation();
-            runCancelWaiter(qItem);
-          });
-          qTop.appendChild(cancelBtn);
-          card.appendChild(qTop);
-
-          var qMeta = el("div", "lk-qcard-meta");
-          qMeta.appendChild(el("span", "lk-q-cmd", qItem.command));
-          var waitEl = el("span", "lk-q-wait", fmtMMSS(Math.max(0, Math.floor((Date.now() - qItem.enqueued_at) / 1000))));
-          waitEl.setAttribute("data-live-wait", String(qItem.enqueued_at));
-          qMeta.appendChild(waitEl);
-          card.appendChild(qMeta);
-
-          card.addEventListener("click", function () { selectEntry(qItem.attempt_id); });
-          card.addEventListener("keydown", function (ev) {
-            if (ev.key === "Enter" || ev.key === " ") {
-              ev.preventDefault();
-              selectEntry(qItem.attempt_id);
-            }
-          });
-          qCol.appendChild(card);
-        });
-      }
-
-      body.appendChild(qCol);
       group.appendChild(body);
       els.lkHostsWrap.appendChild(group);
     });
+
+    if (state.openQueueHostId) {
+      renderQueuePopover();
+    }
+  }
+
+  // ===== Anchored Per-Host Queue Popover =====
+  function closeQueuePopover() {
+    if (!state.openQueueHostId && (!els.lkQPopover || els.lkQPopover.hidden)) return;
+    state.openQueueHostId = null;
+    if (els.lkQPopover) els.lkQPopover.hidden = true;
+    document.querySelectorAll(".lk-host-qbadge[aria-expanded='true']").forEach(function (b) {
+      b.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  function toggleQueuePopover(hostId, anchorEl) {
+    if (state.openQueueHostId === hostId) {
+      closeQueuePopover();
+      return;
+    }
+    state.openQueueHostId = hostId;
+    document.querySelectorAll(".lk-host-qbadge").forEach(function (b) {
+      b.setAttribute("aria-expanded", b.getAttribute("data-host-qbadge") === hostId ? "true" : "false");
+    });
+    renderQueuePopover(anchorEl);
+  }
+
+  function positionQueuePopover(anchorEl) {
+    if (!els.lkQPopover || els.lkQPopover.hidden || !els.lkModal || !anchorEl) return;
+    var modalRect = els.lkModal.getBoundingClientRect();
+    var anchorRect = anchorEl.getBoundingClientRect();
+    if (!modalRect.width || !anchorRect.width) return;
+
+    var popW = els.lkQPopover.offsetWidth || 320;
+    var popH = els.lkQPopover.offsetHeight || 160;
+    var pad = 10;
+
+    // Right-align popover with the top-right badge, clamped inside modal
+    var left = (anchorRect.right - modalRect.left) - popW;
+    left = Math.max(pad, Math.min(modalRect.width - popW - pad, left));
+
+    var top = (anchorRect.bottom - modalRect.top) + 6;
+    if (top + popH > modalRect.height - pad) {
+      var aboveTop = (anchorRect.top - modalRect.top) - popH - 6;
+      if (aboveTop >= pad) top = aboveTop;
+      else top = Math.max(pad, modalRect.height - popH - pad);
+    }
+
+    els.lkQPopover.style.left = Math.round(left) + "px";
+    els.lkQPopover.style.top = Math.round(top) + "px";
+  }
+
+  function renderQueuePopover(explicitAnchor) {
+    if (!els.lkQPopover) return;
+    var tl = state.timeline;
+    var hostId = state.openQueueHostId;
+    if (!tl || !hostId) {
+      closeQueuePopover();
+      return;
+    }
+    var host = tl.hosts.find(function (h) { return h.id === hostId; });
+    if (!host) {
+      closeQueuePopover();
+      return;
+    }
+    var anchorEl = explicitAnchor || document.querySelector('.lk-host-qbadge[data-host-qbadge="' + hostId + '"]');
+    if (!anchorEl) {
+      closeQueuePopover();
+      return;
+    }
+
+    var hostQueued = getHostQueuedSorted(tl, hostId);
+    var oldestEnqueuedAt = getOldestEnqueuedAt(hostQueued);
+    var now = Date.now();
+    var longestWaitSec = oldestEnqueuedAt != null ? Math.max(0, Math.floor((now - oldestEnqueuedAt) / 1000)) : 0;
+
+    els.lkQPopover.textContent = "";
+    els.lkQPopover.setAttribute("aria-label", host.name + " 대기열");
+
+    var popHd = el("div", "lk-qpop-hd");
+    popHd.appendChild(el("span", "lk-qpop-title", host.name + " 대기열"));
+    var cntPill = el("span", "lk-qpop-cnt", hostQueued.length + "건");
+    cntPill.setAttribute("data-zero", hostQueued.length === 0 ? "true" : "false");
+    popHd.appendChild(cntPill);
+
+    var maxSpan = el("span", "lk-qpop-max", hostQueued.length > 0 ? "최장 " + fmtHMS(longestWaitSec) : "0:00:00");
+    if (oldestEnqueuedAt != null) {
+      maxSpan.setAttribute("data-live-longest-wait", String(oldestEnqueuedAt));
+      maxSpan.setAttribute("data-live-prefix", "최장 ");
+    }
+    popHd.appendChild(maxSpan);
+
+    var closeBtn = el("button", "lk-qpop-close");
+    closeBtn.type = "button";
+    closeBtn.title = "대기열 닫기 (Esc)";
+    closeBtn.setAttribute("aria-label", "대기열 닫기");
+    closeBtn.appendChild(makeCloseSvg());
+    closeBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      closeQueuePopover();
+    });
+    popHd.appendChild(closeBtn);
+    els.lkQPopover.appendChild(popHd);
+
+    if (hostQueued.length === 0) {
+      els.lkQPopover.appendChild(el("div", "lk-q-empty", "대기 중인 작업이 없습니다."));
+    } else {
+      var qList = el("div", "lk-q-list");
+      hostQueued.forEach(function (qItem) {
+        var qMatched = itemMatchesFilter("queued", qItem, host.name);
+        var qRow = el("button", "lk-qrow" + (state.selectedId === qItem.attempt_id ? " is-selected" : "") + (!qMatched ? " is-dimmed" : ""));
+        qRow.type = "button";
+        qRow.title = qItem.short_label + " · 클릭하여 하단 인스펙터에서 상세 확인 및 대기 취소";
+        qRow.setAttribute("aria-label", host.name + " 대기 " + qItem.short_label);
+
+        qRow.appendChild(el("span", "lk-qrow-title", qItem.short_label));
+        var waitSec = Math.max(0, Math.floor((now - qItem.enqueued_at) / 1000));
+        var waitEl = el("span", "lk-qrow-wait", fmtHMS(waitSec));
+        waitEl.setAttribute("data-live-wait-hms", String(qItem.enqueued_at));
+        qRow.appendChild(waitEl);
+
+        qRow.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          selectEntry(qItem.attempt_id);
+        });
+        qList.appendChild(qRow);
+      });
+      els.lkQPopover.appendChild(qList);
+    }
+
+    els.lkQPopover.hidden = false;
+    positionQueuePopover(anchorEl);
   }
 
   // ===== Hover Tooltip =====
@@ -804,7 +1105,7 @@
     var locStr = kind === "queued" ? host.name + " · 대기 #" + entry.queue_position : host.name + " · Slot " + entry.slot;
     r1.appendChild(el("span", "lk-insp-loc", locStr));
 
-    if (kind === "active" && entry.session_address) {
+    if ((kind === "active" || kind === "queued") && entry.session_address) {
       var addrChip = el("span", "lk-insp-addr", entry.session_address);
       addrChip.title = "라이브 세션 주소 (<workspace>/<branch>[/<label>][(subagent)])";
       r1.appendChild(addrChip);
@@ -837,8 +1138,9 @@
         }
       });
     } else if (kind === "queued") {
-      var cancelBtn = el("button", "lk-act-btn", "대기 취소");
+      var cancelBtn = el("button", "lk-act-btn", "대기 취소 · Dequeue");
       cancelBtn.type = "button";
+      cancelBtn.title = "대기열에서 이 요청을 제거합니다";
       cancelBtn.addEventListener("click", function () {
         runCancelWaiter(entry);
       });
@@ -870,10 +1172,18 @@
       seenSpan.setAttribute("data-insp-pid", String(entry.pid));
       kv.appendChild(seenSpan);
     } else if (kind === "queued") {
+      var waitSec = Math.max(0, Math.floor((Date.now() - entry.enqueued_at) / 1000));
+      var reqSpan = el("span", null, "요청자 ");
+      reqSpan.appendChild(el("b", null, entry.requester || entry.session_address || "agent"));
+      kv.appendChild(reqSpan);
+      kv.appendChild(el("span", null, "호스트 " + host.name + " · 순번 #" + entry.queue_position));
       kv.appendChild(el("span", null, "등록 " + fmtWallClockSec(entry.enqueued_at)));
+      var qWaitWrap = el("span", null, "대기 ");
+      var qWaitVal = el("b", null, fmtHMS(waitSec));
+      qWaitVal.setAttribute("data-insp-wait-hms", String(entry.enqueued_at));
+      qWaitWrap.appendChild(qWaitVal);
+      kv.appendChild(qWaitWrap);
       kv.appendChild(el("span", null, "상한 " + fmtMMSS(entry.timeout_sec)));
-      kv.appendChild(el("span", null, "예상 ETA ~" + Math.max(1, Math.round((entry.eta_sec || 120) / 60)) + "분"));
-      kv.appendChild(el("span", null, "seen_at " + fmtAgoSec(entry.seen_at)));
     } else {
       kv.appendChild(el("span", null, fmtWallClockSec(entry.started_at) + " ~ " + fmtWallClockSec(entry.finished_at) + " (" + fmtDurCompact(entry.duration_ms) + ")"));
       if (entry.timeout_sec) kv.appendChild(el("span", null, "상한 " + fmtMMSS(entry.timeout_sec)));
@@ -946,6 +1256,7 @@
     if (!state.open) {
       WsHoldConfirm.cancelAll();
       hideBarTooltip();
+      closeQueuePopover();
     } else {
       els.lkModal.focus({ preventScroll: true });
     }
@@ -957,6 +1268,7 @@
     state.panOffsetMs = 0;
     state.statusFilter = "all";
     state.searchQuery = "";
+    closeQueuePopover();
     if (els.lkSearch) els.lkSearch.value = "";
     document.querySelectorAll("[data-status-filter]").forEach(function (b) {
       b.setAttribute("aria-pressed", b.getAttribute("data-status-filter") === "all" ? "true" : "false");
@@ -1028,8 +1340,33 @@
 
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && state.open && !WsHoldConfirm.isHolding()) {
+      if (state.openQueueHostId) {
+        closeQueuePopover();
+        return;
+      }
       setModalOpen(false);
     }
+  });
+
+  document.addEventListener("click", function (e) {
+    if (!state.openQueueHostId || !els.lkQPopover || els.lkQPopover.hidden) return;
+    if (els.lkQPopover.contains(e.target)) return;
+    if (e.target && typeof e.target.closest === "function" && e.target.closest(".lk-host-qbadge")) return;
+    closeQueuePopover();
+  });
+
+  if (els.lkTlScroll) {
+    els.lkTlScroll.addEventListener("scroll", function () {
+      if (!state.openQueueHostId) return;
+      var anchor = document.querySelector('.lk-host-qbadge[data-host-qbadge="' + state.openQueueHostId + '"]');
+      if (anchor) positionQueuePopover(anchor);
+    });
+  }
+
+  window.addEventListener("resize", function () {
+    if (!state.openQueueHostId) return;
+    var anchor = document.querySelector('.lk-host-qbadge[data-host-qbadge="' + state.openQueueHostId + '"]');
+    if (anchor) positionQueuePopover(anchor);
   });
 
   document.querySelectorAll("[data-window-hours]").forEach(function (btn) {
@@ -1043,13 +1380,13 @@
   });
 
   els.lkPanPrev.addEventListener("click", function () {
-    var step = state.windowHours * 0.5 * 3600 * 1000;
+    var step = state.windowHours * (1 / 3) * 3600 * 1000;
     state.panOffsetMs = Math.min(24 * 3600 * 1000, state.panOffsetMs + step);
     renderTimeline();
   });
 
   els.lkPanNext.addEventListener("click", function () {
-    var step = state.windowHours * 0.5 * 3600 * 1000;
+    var step = state.windowHours * (1 / 3) * 3600 * 1000;
     state.panOffsetMs = Math.max(0, state.panOffsetMs - step);
     renderTimeline();
   });
@@ -1133,9 +1470,18 @@
         node.textContent = fmtMMSS(elSec) + " / " + fmtMMSS(cap);
       }
     });
-    document.querySelectorAll("[data-live-wait]").forEach(function (node) {
-      var enq = Number(node.getAttribute("data-live-wait"));
-      node.textContent = fmtMMSS(Math.max(0, Math.floor((now - enq) / 1000)));
+    document.querySelectorAll("[data-live-longest-wait]").forEach(function (node) {
+      var enq = Number(node.getAttribute("data-live-longest-wait"));
+      var prefix = node.getAttribute("data-live-prefix") || "";
+      node.textContent = prefix + fmtHMS(Math.max(0, Math.floor((now - enq) / 1000)));
+    });
+    document.querySelectorAll("[data-live-wait-hms]").forEach(function (node) {
+      var enq = Number(node.getAttribute("data-live-wait-hms"));
+      node.textContent = fmtHMS(Math.max(0, Math.floor((now - enq) / 1000)));
+    });
+    document.querySelectorAll("[data-insp-wait-hms]").forEach(function (node) {
+      var enq = Number(node.getAttribute("data-insp-wait-hms"));
+      node.textContent = fmtHMS(Math.max(0, Math.floor((now - enq) / 1000)));
     });
     document.querySelectorAll("[data-insp-elapsed]").forEach(function (node) {
       var st = Number(node.getAttribute("data-insp-elapsed"));

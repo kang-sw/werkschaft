@@ -75,15 +75,8 @@
     b.appendChild(el('div', { class: 'tk tk-menu', id: 'tkmenu', role: 'menu', hidden: '' }));
     // the range and label pickers' discard capsule: outside the menu, which clips its children
     b.appendChild(el('button', { type: 'button', class: 'tk tk-mcap', id: 'tkcap', hidden: '' }, '<svg class="i"><use href="#tki-trash"/></svg><span>' + wsT("js.tk.menu.discard") + '</span>'));
-    if (O.qsSlot && !O.searchHost) O.qsSlot.appendChild(el('span', { class: 'tk tk-qswrap' },
-      '<button class="btn tk-qsbtn" id="tkqs" title="' + wsT("js.tk.qs.tip") + ' (Ctrl+K / /)" aria-label="' + wsT("js.tk.qs.tip") + '" aria-controls="tkqpop" aria-expanded="false"><svg class="i"><use href="#tki-search"/></svg></button>'));
-    (O.searchHost ? O.searchHost.parent : b).appendChild(el('section', { class: 'tk tk-palette dr-search-palette', id: 'tkqpop', role: 'region', 'aria-label': wsT("js.tk.qs.tip"), hidden: '' },
-      '<label class="tk-qlabel" for="tkqin">' + wsT("js.tk.qs.tip") + '</label>' +
-      '<div class="tk-qrow"><input id="tkqin" type="text" role="combobox" aria-controls="tkqlist" aria-expanded="true" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="' + wsT("js.tk.qs.placeholder") + '">' +
-      '</div>' +
-      '<div class="tk-qmain"><div class="tk-qresults"><div class="tk-qtabs" id="tkqtabs" role="tablist" hidden></div>' +
-      '<div class="tk-qgrid" id="tkqlist" role="listbox" aria-label="' + wsT("js.tk.qs.results") + '"></div></div></div>' +
-      '<span class="tk-qhint">' + wsT("js.tk.qs.hint") + '</span>'));
+    if (O.qsSlot) O.qsSlot.appendChild(el('span', { class: 'tk tk-qswrap' },
+      '<button class="btn tk-qsbtn" id="tkqs" title="' + wsT("js.tk.qs.tip") + ' (Ctrl+K / /)" aria-label="' + wsT("js.tk.qs.tip") + '" aria-controls="cq-modal" aria-expanded="false"><svg class="i"><use href="#tki-search"/></svg></button>'));
   }
   // Delegated handlers act only on the renderer's own nodes, so the host page's clicks,
   // changes, and keys stay the host's.
@@ -128,12 +121,11 @@
     document.addEventListener('click', function (e) {
       var t = e.target;
       if (!ui.open || MN || !t || !t.closest) return;
-      if (t.closest('#tkdrawer, #tkclip, #tkhandles, #tkmenu, #tkcap, #tkwin, #tkdlg, #tkpm, #tkorged, #tkqpop, #tkqs, .ws-confirm, #harness-popover, .wsm-pop') || own(t)) return;
+      if (t.closest('#tkdrawer, #tkclip, #tkhandles, #tkmenu, #tkcap, #tkwin, #tkdlg, #tkpm, #tkorged, #tkqs, .ws-confirm, #harness-popover, .wsm-pop') || own(t)) return;
       collapse();
     }, true);
     document.addEventListener('click', function (e) {
       var t = e.target;
-      if (qs.open && !(t.closest && t.closest('#tkqpop, #tkqs')) && !(O.searchHost && O.searchHost.contains(t))) qClose();
       if (mentionBox(t)) mentionSync(); // a click into an @token opens it, elsewhere in the box closes it
       else if (MP && !(t.closest && t.closest('#tkmpop, #cmention'))) mentionClose();
       // a click outside the menu closes it; a click on its own opener toggles it shut (menuOutside)
@@ -141,14 +133,7 @@
       if (!own(t)) return;
       if (t === $('tkwin')) { closeItemWindow(); return; } // the backdrop
       if (t === $('tkorged')) { closeOrgEditor(false); return; } // the org-editor backdrop
-      if (t.closest('#tkqs')) { if (qs.open) qClose(); else qOpen(); return; }
-      var qo = t.closest('[data-qi]'), qh = t.closest('#tkqpop [data-qslot]');
-      if (qo) {
-        var qk = qo.getAttribute('data-qs'), qi = Number(qo.getAttribute('data-qi'));
-        qPickEntry({ slot: qk, row: qs.S[qk] && qs.S[qk].rows[qi] }, e.ctrlKey || e.metaKey);
-        return;
-      }
-      if (qh) { qs.cur = qh.getAttribute('data-qslot'); qs.sel = {}; qRender(); $('tkqin').focus(); return; }
+      if (t.closest('#tkqs')) { window.WsCommandModalOwner?.trigger('search-button', 'open'); return; }
       var h = t.closest('.tk-handle[data-handle]');
       if (h) { openStore(h.getAttribute('data-handle')); return; }
       var fb = t.closest('.tk-fold[data-fold]');
@@ -488,19 +473,6 @@
       itemMenu(m.getAttribute('data-mitem') || m.getAttribute('data-item'), m, { x: e.clientX, y: e.clientY });
     });
     document.addEventListener('mouseout', function (e) { if (!e.relatedTarget && tipFor) hideTip(); });
-    document.addEventListener('keydown', function (e) {
-      if (!e.defaultPrevented && qShortcut(e)) { e.preventDefault(); e.stopImmediatePropagation(); qOpen(); }
-    }, true);
-    // Esc from the input is its keydown's (qKey); a close request from elsewhere in the
-    // dialog clears then closes the same way, and one the browser forced closes it
-    // the list keeps the focus in the input: a click picks or switches without taking it
-    $('tkqpop').addEventListener('mousedown', function (e) { if (e.target !== $('tkqin') && e.target.closest('[data-qi], [data-qslot]')) e.preventDefault(); });
-    $('tkqin').addEventListener('input', function (e) { if (!e.isComposing) qRun(); });
-    $('tkqin').addEventListener('compositionend', function () { qRun(); });
-    $('tkqin').addEventListener('keydown', function (e) {
-      if (e.isComposing || e.keyCode === 229) return;
-      qKey(e);
-    });
     // the caret moved without an edit (arrow keys, Home/End): the popup follows the token under it
     document.addEventListener('keyup', function (e) {
       if (mentionBox(e.target) && /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key)) mentionSync();
@@ -542,10 +514,6 @@
     $('tkmpop').addEventListener('mousemove', function (e) {
       var o = e.target.closest('[data-mp]'), i = o && Number(o.getAttribute('data-mp'));
       if (o && MP && i !== MP.idx) { MP.idx = i; mentionDraw($(MP.box)); }
-    });
-    $('tkqpop').addEventListener('mousemove', function (e) {
-      var o = e.target.closest('[data-qi]');
-      if (o) qHover(o);
     });
     document.addEventListener('keydown', function (e) {
       lastInput = 'key';
@@ -615,7 +583,7 @@
       else if (ui.open) collapse();
     });
     // the layout follows the width: re-render when it crosses a breakpoint, else refit
-    window.addEventListener('resize', function () { if (qs.open) { var qw = qStepOf($('tkqpop').getBoundingClientRect().width); if (qw !== qs.step) { qs.step = qw; qRender(); } } if (MN) closeMenu(false); if (MP) mentionSync(); if (layoutOf() !== ui.layout) render(); else { if (!ui.page) fitDrawer(); measure(); wkFramePlace(); } });
+    window.addEventListener('resize', function () { if (MN) closeMenu(false); if (MP) mentionSync(); if (layoutOf() !== ui.layout) render(); else { if (!ui.page) fitDrawer(); measure(); wkFramePlace(); } });
     // Header wrapping and composer resize/display changes need no window resize.
     // Measure outside the observer callback: header padding can itself resize it.
     if (window.ResizeObserver) {
@@ -818,8 +786,10 @@
       refresh: function () { render(); },
       openStore: openStore,
       openRegister: openRegister,
-      openSearch: qOpen,
-      closeSearch: qClose,
+      openSearch: function () { window.WsCommandModalOwner?.trigger('tracker', 'open'); },
+      closeSearch: function () { window.WsCommandModalOwner?.close(); },
+      searchAll: trackerSearchAll,
+      openItem: function (store, item, opts) { return openItemWindow(store, item, opts); },
       closeStore: function () { if (ui.open) collapse(); },
       openItemWindow: openItemWindow,
       leavePage: leavePage,
@@ -860,8 +830,10 @@
     return api;
   }
 
-  window.WsTracker = { mount: mount };
-  // searchKey is the palette's shortcut test (qShortcut), for a host that
-  // must recognize the key before mount installs the palette's listener.
-  window.WsTracker.searchKey = qShortcut;
+  window.WsTracker = {
+    mount: mount,
+    searchAll: trackerSearchAll,
+    openItem: function (store, item, opts) { return openItemWindow(store, item, opts); },
+    searchKey: qShortcut
+  };
 })();

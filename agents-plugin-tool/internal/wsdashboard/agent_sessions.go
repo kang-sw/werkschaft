@@ -247,6 +247,7 @@ type AgentRecordSnapshot struct {
 	Effort             string             `json:"effort,omitempty"`
 	Lead               bool               `json:"lead,omitempty"`
 	CompanionRole      string             `json:"companion_role,omitempty"`
+	MiniOwnerReplyID   string             `json:"mini_owner_reply_id,omitempty"`
 	WhiteboardOnly     bool               `json:"whiteboard_only,omitempty"`
 	ExtChatAccess      []string           `json:"ext_chat_access,omitempty"`
 	ConvHistoryAccess  bool               `json:"conv_history_access,omitempty"`

@@ -315,8 +315,8 @@ func TestHoldersTriggerInTheShellBar(t *testing.T) {
 			t.Errorf("the framed session page still carries %s", gone)
 		}
 	}
-	if !strings.Contains(page, `<div class="dr-sheet" id="drsheet" role="region"`) {
-		t.Error("the framed page lost the search sheet")
+	if strings.Contains(page, `id="drsheet"`) {
+		t.Error("the framed page retains the retired search sheet")
 	}
 	assertSettingsOwner(t, page, false)
 

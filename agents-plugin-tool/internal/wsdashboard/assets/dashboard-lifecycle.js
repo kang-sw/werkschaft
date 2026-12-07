@@ -1,6 +1,7 @@
   // bootSession boots the session the page shows: at the page load, and
   // again in place for each session a swap brings in (dashboard-session-swap.js),
   // after resetSession has ended the one before.
+  var sessionBooted = false;
   function bootSession() {
     function step(op, fn) { return swapStep(op, fn); }
     if (cardBoard && !window.WsCards.bound()) {
@@ -20,7 +21,7 @@
           setExtraMotion(load(EXTRA_MOTION_KEY));
         }
         if (live) {
-          setTab("convo");
+          if (!sessionBooted || grid.getAttribute("data-tab") !== "board" || /^#(?:entry|ws-topic)=/.test(location.hash)) setTab("convo");
           setCtab("convo");
         }
       } finally { bootingPanes = false; }
@@ -72,6 +73,7 @@
       }
       nearTop();
     });
+    sessionBooted = true;
   }
   bootSession();
   if (framed) shFrameInit();
@@ -324,9 +326,13 @@
     if (ccAdopt) { ccAdopt.destroy(); ccAdopt = null; }
     ccAdopt = window.WsCompactComposer.adoptReal(doc);
   }
-  if (compact && window.WsCompactComposer) {
+  if (compact && !hideComposer && window.WsCompactComposer) {
     ccAdoptReal();
     window.addEventListener("pagehide", function (event) { if (!event.persisted && ccAdopt) { ccAdopt.destroy(); ccAdopt = null; } });
+  }
+  if (compact && hideComposer && typeof miniFrameInit === "function") {
+    miniFrameInit();
+    window.addEventListener("pagehide", function (event) { if (!event.persisted && typeof miniFrameDestroy === "function") miniFrameDestroy(); });
   }
   swapBoot = false;
   window.wsDashboardBooting = false;

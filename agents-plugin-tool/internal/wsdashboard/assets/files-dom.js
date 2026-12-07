@@ -572,6 +572,7 @@
       e.preventDefault(); e.stopPropagation(); surface.close();
     });
     return {
+      viewState: surface.viewState, resumeView: surface.resumeView,
       preview: function (path, o) {
         if (destroyed) return;
         if (!docked() || o.keep) {
@@ -601,13 +602,13 @@
     return c;
   }
   if (cards.register) cards.register("explorer", {
-    base: 480,
+    base: 480, viewState: cards.explorerViewState, restoreView: cards.restoreExplorerView,
     open: function (c) {
       var hooks = cardHooks, key = "ws.dashboard.explorer." + (hooks.rid || "") + "." + c.id, record = {};
       try { record = JSON.parse(hooks.load && hooks.load(key) || "{}"); } catch (e) { /* a bad browser record starts clean */ }
       if (!record || typeof record !== "object") record = {};
       var pane = doc.createElement("section"); pane.className = "fpane fcard";
-      c.inlinePreview = inlinePreview(c, pane);
+      c.inlinePreview = inlinePreview(c, pane); cards.restoreInlineView(c);
       c.title({ icon: "folder-open", name: wsT("js.board.toolbar.files") });
       c.explorerKey = key;
       c.clearExplorerState = function () { if (hooks.save) hooks.save(key, null); };
@@ -625,12 +626,8 @@
     close: function (c) { c.inlinePreview.destroy(); c.explorer.destroy(); c.clearExplorerState(); }
   });
 
-  // Each owner's load/save adapter isolates root, View and tabs records.
-  // Options also include location {root,dir}, send(path), openCard(location),
-  // onSelection/onNavigate(payload, api), and attachment(slot, api) -> disposer.
-  // A directoriesOnly consumer supplies roots {host,home,volumes}, an initial
-  // location and an absolute routeBase (e.g. /s/host0/) when outside a session.
-  // It has no file search/preview/actions and may notify null while loading.
+  // Owner adapters isolate root, View and tabs. directoriesOnly uses host roots
+  // and routeBase outside sessions, with no search/preview/actions.
   // on(type, listener) returns an unsubscribe; selection/navigation carry
   // {root,session,path,absolute}. setAttachment replaces/disposes the slot.
   // Existing root and bounded View records remain readable.

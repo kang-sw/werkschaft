@@ -432,7 +432,11 @@ func (src *DashboardSessionSource) renderBoardTopicsWithMailFor(snap *wsdevasset
 	// Lazy history has no image URLs in the initial board to change. The
 	// client uses this deterministic stamp to refresh retained image frames,
 	// including after reconnecting to a replacement daemon.
-	marker := template.HTML(fmt.Sprintf(`<template data-history-images="%s"></template>`, boardWatchStamp(images)))
+	incarnation := ""
+	if meta := record.boardMetadata(); meta != nil && meta.LoadedAt != "" {
+		incarnation = ` data-board-incarnation="` + template.HTMLEscapeString(meta.LoadedAt) + `"`
+	}
+	marker := template.HTML(fmt.Sprintf(`<template data-history-images="%s"%s></template>`, boardWatchStamp(images), incarnation))
 	units.Shell += marker
 	out.regions = regions
 	out.units = wsdashboard.NewBoardUnits(units)

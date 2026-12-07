@@ -358,11 +358,13 @@ func (d *Daemon) purgeWorktreeSessions(target, realTarget string, before map[str
 		if !before[s.ReplyID] && !worktreeHolds(target, realTarget, s.Project) {
 			continue
 		}
-		if checker != nil {
-			if !checker.CanForgetClosed(s.ReplyID) {
-				continue
-			}
-		} else if forgetter != nil && !forgetter.ForgetClosed(s.ReplyID) {
+		if checker != nil && !checker.CanForgetClosed(s.ReplyID) {
+			continue
+		}
+		if !d.closeMiniBeforePrune(s.ReplyID) {
+			continue
+		}
+		if checker == nil && forgetter != nil && !forgetter.ForgetClosed(s.ReplyID) {
 			continue
 		}
 		if err := d.index.purge(s.ReplyID); err != nil {

@@ -20,7 +20,7 @@ export const LAYERS = [
   { name: 'cirrus', w: 1024, h: 256, periodDeg: 240, el: [0.0, 1.32], sweep: 0.14, phaseGain: 0.45, texelRad: 0.0040 },
   { name: 'hero', w: 2048, h: 512, periodDeg: 240, el: [-0.035, 0.88], sweep: 0.32, phaseGain: 1.0, texelRad: 0.0017 },
   { name: 'bank', w: 2048, h: 512, periodDeg: 240, el: [-0.03, 0.82], sweep: 0.72, phaseGain: 1.0, texelRad: 0.0017 },
-  { name: 'near', w: 1024, h: 256, periodDeg: 360, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 0.0033 },
+  { name: 'near', w: 2048, h: 512, periodDeg: 360, el: [-0.03, Math.PI / 2], sweep: 1.22, phaseGain: 0.5, texelRad: 0.0031 },
 ] as SkyLayer[];
 for (const L of LAYERS) L.period = L.periodDeg * DEG;
 
@@ -197,12 +197,12 @@ vec4 cloudLayerFetch(int i, vec2 uv) {
   vec4 current;
   if (i == 0) current = cloudFetchBicubic(uCloudLayer0, uv);
   else if (i == 1) current = cloudFetchBicubic(uCloudLayer1, uv);
-  else current = cloudFetchBicubic(uCloudLayer3, uv);
+  else current = textureLod(uCloudLayer3, uv, 0.0);
   if (f >= 0.999) return current;
   vec4 previous;
   if (i == 0) previous = cloudFetchBicubic(uCloudPrev0, uv);
   else if (i == 1) previous = cloudFetchBicubic(uCloudPrev1, uv);
-  else previous = cloudFetchBicubic(uCloudPrev3, uv);
+  else previous = textureLod(uCloudPrev3, uv, 0.0);
   return mix(previous, current, f);
 }
 

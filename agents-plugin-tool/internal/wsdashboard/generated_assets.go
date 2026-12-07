@@ -29,6 +29,9 @@ const wsViewModule = "ws-view.mjs"
 const wsViewClassicModule = "ws-view-classic.mjs"
 
 func init() {
+	wswhiteboard.RegisterGeneratedCommandScript(func() ([]byte, error) {
+		return generatedAssetFrom(nil, "command-shortcut-classic.mjs")
+	})
 	wswhiteboard.RegisterGeneratedOverlayScript(func() ([]byte, error) {
 		return generatedAssetFrom(nil, "ws-overlay-broker-classic.mjs")
 	})

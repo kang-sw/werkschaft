@@ -13,8 +13,9 @@ import (
 const boardDisplayDDL = `CREATE TABLE IF NOT EXISTS display_summary (topic_dir TEXT PRIMARY KEY, payload BLOB NOT NULL)`
 
 // Bump whenever the selected facts or their interpretation changes.
-// Format 4 rebuilds format-3 caches that may retain facts from an old archive.
-const summaryFormat = 4
+// Format 5 rebuilds format-4 caches so the last renderable entry is anchored
+// and selected even when hidden raw entries push it outside the tail.
+const summaryFormat = 5
 
 type boardDisplayRead struct {
 	projection *BoardDisplayProjection

@@ -139,41 +139,10 @@ function makeEl(tag, opts = {}) {
   return el;
 }
 
-test('#1 drRoom caches --shr so unchanged widths skip root custom-property writes', () => {
+test('#1 retired search handle reserves no gutter', () => {
   const src = readAsset(DASH_ASSETS, 'dashboard-drawer.js');
-  const fnSrc = extractFunction(src, 'drRoom');
-  const writes = [];
-  let sw = 28;
-  const ctx = {
-    drRoomW: -1,
-    shandle: { getBoundingClientRect: () => ({ width: sw }) },
-    drheader: { classList: makeClassList() },
-    doc: {
-      documentElement: {
-        style: {
-          setProperty(k, v) { writes.push([k, v]); }
-        }
-      }
-    }
-  };
-  vm.runInNewContext(fnSrc, ctx);
-  assert.doesNotMatch(fnSrc, /--ghr|ghandle|drhandle/, 'the git and panels handles retired');
-
-  // Only the search handle hangs at the right edge: --shr is 0 and written once.
-  ctx.drRoom();
-  assert.deepEqual(writes, [['--shr', '0px'], ['--drhw', '28px']]);
-
-  writes.length = 0;
-  ctx.drRoom();
-  assert.deepEqual(writes, [], 'second call with identical widths must not rewrite --shr or --drhw');
-
-  sw = 35;
-  ctx.drRoom();
-  assert.deepEqual(writes, [['--drhw', '35px']], 'a wider handle rewrites only --drhw');
-
-  writes.length = 0;
-  ctx.drRoom();
-  assert.deepEqual(writes, [], 'steady-state after resize must not rewrite any custom properties');
+  assert.doesNotMatch(src, /shandle|function drRoom/);
+  assert.match(src, /setProperty\("--drhw", "0px"\)/);
 });
 
 test('#2 overview filter avoids duplicate relayout and cards countTopics guards redundant DOM writes and fitToolbar probes', () => {

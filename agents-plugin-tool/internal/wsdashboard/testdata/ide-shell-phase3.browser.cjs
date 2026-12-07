@@ -252,9 +252,9 @@ function makeUsagePayload() {
       // Click centered search pill -> opens #tkqpop in frame.
       await page.locator('#qsslot #tkqs').click();
       const activeFrame = page.frameLocator('.sframe.on');
-      await activeFrame.locator('#tkqpop').waitFor({ state: 'visible' });
-      await activeFrame.locator('#tkqin').press('Escape');
-      await activeFrame.locator('#tkqpop').waitFor({ state: 'hidden' });
+      await page.locator('#cq-modal').waitFor({ state: 'visible' });
+      await page.locator('.cq .wsc-editor').press('Escape');
+      await page.locator('#cq-modal').waitFor({ state: 'hidden' });
 
       // The framed page's panels handle retired with the drawer cards (the
       // holders moved to the shell's bottom-bar popup): no #drhandle, and the

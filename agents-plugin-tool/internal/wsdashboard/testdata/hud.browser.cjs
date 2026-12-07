@@ -268,13 +268,13 @@ async function checkTierOverflow(b) {
       assert.equal(await frame.locator('#hud-tooltip .tt-pill').textContent(), '하위 대기');
       const flat = await frame.evaluate(() => {
         const panel = document.getElementById('agisland'), compact = document.getElementById('agcompact');
-        const tip = document.getElementById('hud-tooltip'), drawer = document.getElementById('drawer');
+        const tip = document.getElementById('hud-tooltip');
         return { shadow: getComputedStyle(panel).boxShadow, border: getComputedStyle(panel).borderWidth,
           background: getComputedStyle(panel).backgroundColor, footer: !!compact.querySelector('.hud-footer'),
           expand: !!compact.querySelector('.hud-expand-btn'), text: compact.textContent,
           islandZ: parseInt(getComputedStyle(panel).zIndex, 10),
           tipZ: parseInt(getComputedStyle(tip).zIndex, 10),
-          drawerZ: parseInt(getComputedStyle(drawer).zIndex, 10) };
+          drawerZ: parseInt(getComputedStyle(document.documentElement).getPropertyValue('--z-panels'), 10) };
       });
       assert.equal(flat.shadow, 'none'); assert.equal(flat.border, '0px');
       assert.match(flat.background, /^color\(|^rgba\(/);

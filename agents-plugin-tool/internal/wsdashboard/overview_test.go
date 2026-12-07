@@ -45,7 +45,7 @@ function target(kind, opts) { return Object.assign({closest:function(sel){return
 check("preview click",classify(target('', {inPreview:true})),"preview");
 check("toolbar click",classify(target('.board-toolbar')),"toolbar");
 check("popover click",classify(target('.tpop')),"popover");
-check("palette click",classify(target('#tkqpop')),"palette");
+check("palette click",classify(target('#cq-modal')),"palette");
 check("overlay item click",classify(target('.d-ov-card', {inList:true, inPanel:true})),"item");
 check("overlay panel click",classify(target('.d-ov-scroll', {inPanel:true})),"panel");
 check("scrim or board click",classify(target('.d-ov-scrim')),"outside");

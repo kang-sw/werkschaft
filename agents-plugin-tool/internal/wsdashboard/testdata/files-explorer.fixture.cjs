@@ -988,7 +988,7 @@ async function multiSelectChecks() {
   partialView.instance.destroy();
 
   var cardKind = null, cardStore = {}, cardWin = {
-    WsCards: { icon: name => '<svg><use href="#l-' + name + '"/></svg>', register(name, kind) { if (name === 'explorer') cardKind = kind; }, list() { return []; }, open() {}, float() {} },
+    WsCards: { restoreInlineView() {}, icon: name => '<svg><use href="#l-' + name + '"/></svg>', register(name, kind) { if (name === 'explorer') cardKind = kind; }, list() { return []; }, open() {}, float() {} },
     AbortController, innerWidth: 1200, innerHeight: 900, listeners: {}, addEventListener: El.prototype.addEventListener, removeEventListener: El.prototype.removeEventListener
   };
   var observers = [], frames = new Map(), nextFrame = 0, detached = [];

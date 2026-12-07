@@ -335,6 +335,7 @@ func dashboardCommand(args []string) {
 		closeTracker()
 		return
 	}
+	miniChat := &miniChatWiring{runner: agents, host: host, log: logw}
 	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 		Dir:            dir,
 		Port:           *port,
@@ -404,7 +405,9 @@ func dashboardCommand(args []string) {
 			agents.SweepClosedNativeDiscards(ctx)
 			agents.SweepOrphanNativeSessions(ctx)
 		},
-		OnMetaReady: func(d *wsdashboard.Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+		OnAgentsReady: miniChat.start,
+		OnMetaReady: func(d *wsdashboard.Daemon, store *wsmeta.Store, snap *wsmeta.Snapshot) {
+			miniChat.bind(d, store, snap)
 			meetingsHost.live.Store(d)
 			if err := remoteMail.open(dir, d, agents); err != nil {
 				fmt.Fprintf(logw, "dashboard: remote mailbox unavailable: %v\n", err)
@@ -416,6 +419,7 @@ func dashboardCommand(args []string) {
 			onHired.Store(&hiredFn)
 		},
 		BeforeUnlock: func() {
+			miniChat.close()
 			alarmsHost.closeWatcher()
 			remoteStartupMu.Lock()
 			cancelRemoteMail()
@@ -1015,10 +1019,4 @@ func serveDashboard(server *mcp.Server) {
 	}
 	spawn, prepare := dashboardStarters(ctx, dir, candidate, false)
 	startDashboard(ctx, settings, dir, buildTime, contentHash, spawn, prepare, os.Stderr)
-}
-
-// hostedRender is what reg says about text the daemon renders for its
-// hosted lead.
-func hostedRender(reg wsagent.BackendRegistration, boards *mcp.WhiteboardStores, records mcp.AgentRecordReader) mcp.HostedRender {
-	return mcp.HostedRender{Harness: reg.ManualHarness, PlaybookCommands: reg.PlaybookCommands, PreferNativeSubagent: reg.PreferNativeSubagent, ResolveLeadSubagent: reg.ResolveLeadSubagent, ToolNameScheme: reg.ToolNameScheme, CallFallback: reg.CallFallback, DirectTools: reg.DirectTools, Boards: boards, Records: records}
 }

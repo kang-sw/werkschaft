@@ -179,6 +179,9 @@ func (b *BoardDB) topicEntryRangeLocked(topic string, after, before, limit int, 
 	if limit <= 0 {
 		return nil, nil
 	}
+	// Count raw seek calls in both storage modes without treating resident
+	// copies as SQLite row decodes.
+	b.observe("entry-range-read")
 	if b.full {
 		var entries []Entry
 		if doc := folderDoc(b.state, topic); doc != nil {

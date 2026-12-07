@@ -114,7 +114,10 @@
     for (var i = 0; i < raw.length; i++) {
       if (raw[i] === h) continue;
       ch.push(raw[i]);
-      if (!virtualHasAskItem(raw[i])) { s.removeChild(raw[i]); det++; }
+      if (!virtualHasAskItem(raw[i])) {
+        s.removeChild(raw[i]); det++;
+        if (window.wbHistory && typeof window.wbHistory.releasePending === "function") window.wbHistory.releasePending(raw[i]);
+      }
     }
     if (!det) return false;
     virtualStore.set(k, { children: ch, scrollTop: snap.scrollTop, history: snap.history, answers: snap.answers, frameH: snap.frameH, openDetails: snap.openDetails, stashed: null });

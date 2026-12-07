@@ -125,7 +125,7 @@ func (a *AgentKeyStore) EnsureLead(canonical, key string) error {
 // root may be any directory (the daemon state directory or a workspace root);
 // when root is inside a git worktree it normalizes to its canonical git root.
 func (a *AgentKeyStore) MintCompanionLead(root, role string) (string, error) {
-	if role != CompanionRoleBody && role != CompanionRoleWork && role != CompanionRoleRigStudio {
+	if role != CompanionRoleBody && role != CompanionRoleWork && role != CompanionRoleRigStudio && role != wsagent.CompanionRoleMiniAssistant {
 		return "", fmt.Errorf("invalid companion role %q", role)
 	}
 	canonical := root
@@ -139,7 +139,7 @@ func (a *AgentKeyStore) MintCompanionLead(root, role string) (string, error) {
 
 // EnsureCompanionLead keeps a companion session key usable with its marker.
 func (a *AgentKeyStore) EnsureCompanionLead(canonical, key, role string) error {
-	if role != CompanionRoleBody && role != CompanionRoleWork && role != CompanionRoleRigStudio {
+	if role != CompanionRoleBody && role != CompanionRoleWork && role != CompanionRoleRigStudio && role != wsagent.CompanionRoleMiniAssistant {
 		return fmt.Errorf("invalid companion role %q", role)
 	}
 	return a.ensure(canonical, key, roleLead, role, nil)

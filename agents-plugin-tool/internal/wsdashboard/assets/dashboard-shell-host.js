@@ -811,9 +811,56 @@
     if (shBody) shBody.style.marginTop = "";
   }
   function shSearch() {
-    if (!shOn || shSettingsEntry) return;
-    try { shOn.el.focus(); } catch (x) { /* unloading */ }
-    shSend(shOn, "search");
+    window.WsCommandModalOwner?.trigger("search-button", "open");
+  }
+
+  if (shell) {
+    window.WsShellHost = {
+      activeLead: function () {
+        var ent = typeof shOn !== "undefined" ? shOn : null;
+        var fWin = null, fRid = "", fLabel = "";
+        if (ent && ent.el) {
+          try {
+            fWin = ent.el.contentWindow;
+            var fDoc = ent.el.contentDocument;
+            fRid = (ent.f && ent.f.rid) || (fDoc && fDoc.documentElement && fDoc.documentElement.getAttribute("data-rid")) || "";
+            fLabel = (fDoc && fDoc.querySelector(".sname .snm") && fDoc.querySelector(".sname .snm").textContent.trim()) || "";
+          } catch (e) { fWin = null; }
+        }
+        if (!fRid) fRid = root.getAttribute("data-rid") || "";
+        if (!fLabel && fRid) {
+          var row = doc.querySelector('.rs[data-rid="' + fRid + '"] .rid');
+          fLabel = (row && row.textContent.trim()) || fRid;
+        }
+        return { rid: fRid, label: fLabel, win: fWin };
+      },
+      navigate: function (href, entryId) {
+        var dest = entryId ? href + "#" + encodeURIComponent(entryId) : href;
+        if (typeof shOpen === "function") shOpen(dest, true);
+        else location.assign(dest);
+      },
+      openSettings: function (section) {
+        var url = new URL(section ? "/settings?section=" + encodeURIComponent(section) : "/settings", location.origin);
+        if (typeof shOpenSettings === "function") shOpenSettings(url);
+        else location.assign(url.href);
+      },
+      toggleTheme: function () {
+        var next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+        if (typeof setTheme === "function") setTheme(next, true);
+        if (typeof shBroadcastTheme === "function") shBroadcastTheme(next);
+      },
+      toggleRail: function () {
+        if (window.WsIdeShell && typeof window.WsIdeShell.toggleCollapse === "function") window.WsIdeShell.toggleCollapse();
+      },
+      reloadFrame: function () {
+        if (typeof shReload === "function") shReload();
+        else if (shOn && shOn.el && shOn.el.contentWindow) try { shOn.el.contentWindow.location.reload(); } catch (e) {}
+      },
+      goHome: function () {
+        if (typeof railHome === "function") railHome();
+        else location.assign("/");
+      }
+    };
   }
 
   var shScenery = shell && window.WsSceneryManager ? window.WsSceneryManager.bindShell({

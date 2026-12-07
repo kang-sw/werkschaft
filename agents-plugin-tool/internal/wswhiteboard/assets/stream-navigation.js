@@ -436,8 +436,17 @@
     kept.forEach(function (k) { k.apply(); });
     if (typeof watchDeferred === 'function') watchDeferred(root || document);
     fresh.forEach(function (h) {
+      var pointerLoad = null;
+      h.addEventListener('pointerdown', function (e) {
+        pointerLoad = e.target.closest && e.target.closest('[data-load]');
+      });
+      h.addEventListener('keydown', function () { pointerLoad = null; });
+      h.addEventListener('pointercancel', function () { pointerLoad = null; });
       h.addEventListener('focusin', function (e) {
         var node = e.target, live = h.querySelector('.history-live');
+        var fromPointer = pointerLoad && (pointerLoad === node || pointerLoad.contains(node));
+        pointerLoad = null;
+        if (fromPointer) return;
         if (!live.contains(node)) return;
         var r = node.getBoundingClientRect();
         var hit = document.elementFromPoint && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -450,18 +459,13 @@
         } else {
           var hit = e.target.closest && e.target.closest('.history-gap');
           if (!hit || hit.closest('.wb-history') !== h) return;
-          var visible = Array.from(hit.querySelectorAll('[data-load]')).filter(function (b) { return !b.hidden; });
-          if (visible.length !== 1) return;
-          button = visible[0];
+          button = gapButtonAt(hit, e.clientY);
+          if (!button) return;
         }
         var gap = button.closest('.history-gap'), direction = button.getAttribute('data-load');
         if (lazy(gap)) {
           if (typeof rangeLoad === 'function' && rangeLoad(h, gap, direction)) return;
-          var epoch = historyEpoch;
-          hydrateTopic(h.closest('.topic')).then(function () {
-            if (epoch !== historyEpoch) return;
-            resume(h, function () { if (!lazy(gap) && gap.isConnected) load(h, gap, direction, null, true); });
-          });
+          gapFallback(h, gap, direction);
           return;
         }
         load(h, gap, direction, null, true);

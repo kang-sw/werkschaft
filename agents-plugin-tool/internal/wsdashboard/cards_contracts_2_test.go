@@ -54,6 +54,8 @@ function clickDot(pos) { var b = dots().filter(function (d) { return d.getAttrib
 // Migration: flat pins, one page each in pin order, the flat orders kept.
 var store = { cards: JSON.stringify({ cards: [{ id: "c1", kind: "k", pinned: 3, at: 1, data: { name: "One" } }, { id: "c2", kind: "k", pinned: 0, at: 2, data: { name: "Two" } }], topics: [{ n: "a", p: 1, a: 0, b: 0 }, { n: "b", p: 2, a: 0, b: 0 }] }) };
 boot(store, function () { return [topic("a", 300), topic("b", 200), topic("c", 100), reply()]; });
+// A user save materializes the repaired record; mounting itself is read-only.
+page.W.list()[0].save();
 check("flat pins migrate one per page in pin order", leavesOf(galOf()), [["t:a"], ["t:b"], ["c:c1"]]);
 check("the pages show them in that order", pagesOf(), [["a"], ["b"], ["One"]]);
 check("the flat orders are dual-written as the gallery's", [rec().topics.map(function (r) { return [r.n, r.p]; }), rec().cards.map(function (c) { return [c.id, c.pinned]; })], [[["a", 1], ["b", 2]], [["c1", 3], ["c2", 0]]]);
@@ -63,11 +65,15 @@ var g = galOf(); g.pages.push({ id: "gone", root: { card: "zz" } });
 var r = rec(); r.gallery = g; r.topics = r.topics.filter(function (t) { return t.n !== "a"; }); r.cards[1].pinned = 9;
 store = { cards: JSON.stringify(r) };
 boot(store, function () { return [topic("a", 300), topic("b", 200), reply()]; });
+// A user save materializes the repaired record; mounting itself is read-only.
+page.W.list()[0].save();
 check("reconcile: a cleared pin and a deleted item leave, a new flat pin is appended", leavesOf(galOf()), [["t:b"], ["c:c1"], ["c:c2"]]);
 check("and the orders follow", [rec().topics.map(function (r) { return [r.n, r.p]; }), rec().cards.map(function (c) { return [c.id, c.pinned]; })], [[["b", 1]], [["c1", 2], ["c2", 3]]]);
 // The bare cards list of old.
 store = { cards: JSON.stringify([{ id: "o1", kind: "k", pinned: 2, at: 1, data: { name: "Old" } }, { id: "o2", kind: "k", pinned: 1, at: 1, data: { name: "Older" } }]) };
 boot(store, function () { return [topic("a", 300), reply()]; });
+// A user save materializes the repaired record; mounting itself is read-only.
+page.W.list()[0].save();
 check("a bare cards list migrates in pin order", [leavesOf(galOf()), rec().cards.map(function (c) { return c.pinned; })], [[["c:o2"], ["c:o1"]], [2, 1]]);
 
 // The pin and unpin buttons.
@@ -95,7 +101,7 @@ check("a page off the view stays mounted, translated, inert", page.W.gallery().q
 check("activate shows a docked node's page", [page.W.activate(A.querySelector(".tbar")), shown()], [true, [pageIds()[1]]]);
 check("activate on the shown page switches nothing", page.W.activate(A), false);
 check("narrow: a board node shows Page 0", [page.W.activate(B), shown()], [true, []]);
-check("showSys switches to a fixed system page and persists separately from WsGallery v1", [page.W.showSys("git"), shown(), page.store["ws.dashboard.bgal.sys"], galOf().active], [true, ["git"], "git", null]);
+check("showSys switches to a fixed system page and persists separately from WsGallery v1", [page.W.showSys("git"), shown(), JSON.parse(page.store["ws.dashboard.bgal.cursor"]), galOf().active], [true, ["git"], { scope: "sys", id: "git" }, null]);
 clickPin(A);
 check("unpin undocks, its emptied page gone, its markup stock again", [pagesOf(), names(page.board), A.children.map(function (n) { return n.className; }), pinBtn(A).getAttribute("aria-pressed")], [[["Ca"]], ["TOOLBAR", "a", "b", "reply"], ["tophead"], "false"]);
 c.pinBtn.fire("click");
@@ -279,6 +285,8 @@ var store = { cards: JSON.stringify({ cards: [{ id: "c1", kind: "k", pinned: 1, 
   topics: [{ n: "a", p: 3, a: 0, b: 0 }, { n: "b", p: 4, a: 0, b: 0 }],
   gallery: { v: 1, active: null, pages: [{ id: "p1", root: { card: "c2" } }, { id: "p2", root: { axis: "col", ratio: 0.5, a: { topic: "b" }, b: { card: "c1" } } }, { id: "p3", root: { topic: "a" } }] } }) };
 boot(store, served);
+// A user save materializes the repaired record; mounting itself is read-only.
+page.W.list()[0].save();
 check("the gallery build keeps the split page", pagesOf(), [["Cb"], ["b", "Ca"], ["a"]]);
 var saved = JSON.parse(store.cards);
 check("it dual-writes the depth-first orders",
@@ -298,6 +306,8 @@ check("the record it read was the gallery build's", JSON.parse(persisted).galler
 
 // The gallery build reading the previous build's save: one pin per page.
 boot(store, served);
+// A user save materializes the repaired record; mounting itself is read-only.
+page.W.list()[0].save();
 check("the flat pins migrate back one per page in order", pagesOf(), [["Cb"], ["b"], ["Ca"], ["a"]]);
 // The old writer owns only its legacy key. Its whole-record save cannot see
 // companion cards or an unfolded/unmoved live topic held only in v2 tabs.

@@ -498,6 +498,7 @@ test('dashboard-overview.css and dashboard-board.css obey stacking, zero-folding
   assert.match(overviewCSS, /\.d-ov-card\.d-ov-closed:not\(\.d-ov-quiet\)\s+\.d-ov-title\s*\{\s*opacity:\s*0?\.7;\s*\}/);
   assert.doesNotMatch(overviewCSS, /\.overview-preview-stage[^}]*\.tname\s*\{[^}]*opacity\s*:/);
   assert.match(overviewCSS, /\.r-board\s+\.overview-placeholder\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px var\(--wb-primary\)/);
+  assert.match(overviewCSS, /\.d-ov-closed-sep\s*\{[^}]*height:\s*1px;[^}]*background:\s*var\(--wb-line\);/, 'closed boundary separator uses the canonical --wb-line hairline');
   assert.doesNotMatch(overviewCSS, /dashed/, 'placeholder must not use dashed border');
 });
 
@@ -635,4 +636,137 @@ test('Overview centers its own scroll viewport with natural edge clamping', () =
   cardY = 1950;
   ctx.revealOverlayCard(card, true);
   assert.equal(top, 1600);
+});
+
+test('Overview closed-separator decision keeps the boundary at the trailing closed block only', () => {
+  const fn = overviewSrc.match(/  function closedSepAt\(cards\) \{[\s\S]*?\n  \}/)[0];
+  const ctx = vm.createContext({});
+  vm.runInContext(fn, ctx);
+  const row = closed => ({ classList: { contains: c => c === 'd-ov-closed' ? closed : false } });
+  const open = row(false), closed = row(true);
+  assert.equal(ctx.closedSepAt([open, open, closed, closed]), 2, 'mixed list separates right before the trailing closed block');
+  assert.equal(ctx.closedSepAt([open, open]), -1, 'all-open list has no separator');
+  assert.equal(ctx.closedSepAt([closed, closed]), -1, 'all-closed list has no separator');
+  assert.equal(ctx.closedSepAt([]), -1, 'empty list has no separator');
+  // Active filters drop rows before this decision, so a view hiding one side
+  // reduces to the all-open or all-closed shapes and never separates.
+  assert.equal(ctx.closedSepAt([closed, closed]), -1, 'closed-only filtered view has no separator');
+  assert.equal(ctx.closedSepAt([open, open]), -1, 'open-only filtered view has no separator');
+  // A rare closed-with-open-asks topic sorted into shown above an active row
+  // must never lift the separator above that active row.
+  assert.equal(ctx.closedSepAt([closed, open, closed, closed]), 2, 'interleaved closed row above an active row never raises the separator');
+});
+
+test('Overview list reconciles one boundary separator before the trailing closed topics', () => {
+  const { El, body, doc } = makeMiniDom();
+  const grid = new El('main', { class: 'dgrid live' });
+  const bcol = new El('div', { id: 'bcol', _rect: { top: 0, bottom: 900, left: 20, right: 540, width: 520, height: 900 } });
+  const board = new El('div', { id: 'r-board', class: 'r-board' });
+  const toolbar = new El('div', { class: 'board-toolbar', _rect: { top: -80, bottom: -40, height: 40 } }, [
+    new El('button', { class: 'board-overview', _rect: { top: -80, bottom: -40, height: 40 } }),
+  ]);
+  const bgal = new El('div', { id: 'bgal', class: 'bgal' }, [
+    new El('div', { class: 'gal-viewport' }),
+    new El('div', { class: 'gal-rail' }),
+  ]);
+  bgal.hidden = true;
+
+  function topicEl(id, title, closed) {
+    return new El('section', {
+      class: 'topic' + (closed ? ' closed' : ''),
+      id: 'topic-' + id,
+      'data-topic': id,
+      'data-state': closed ? 'closed' : 'discussing',
+      'data-size': 'open',
+      _rect: { top: 20, bottom: 512, height: 492 },
+    }, [
+      new El('div', { class: 'tophead' }, [
+        new El('div', { class: 'tbar' }, [
+          new El('span', { class: 'tname', _text: title }),
+        ]),
+      ]),
+      new El('div', { class: 'tbody', _text: 'Body' }),
+    ]);
+  }
+  const alpha = topicEl('alpha', 'Alpha', false);
+  const beta = topicEl('beta', 'Beta', true);
+  const gamma = topicEl('gamma', 'Gamma', true);
+  board.appendChild(toolbar);
+  board.appendChild(alpha);
+  board.appendChild(beta);
+  board.appendChild(gamma);
+  bcol.appendChild(board);
+  grid.appendChild(bcol);
+  body.appendChild(grid);
+  body.appendChild(bgal);
+
+  const heights = new Map([[alpha, 420], [beta, 420], [gamma, 420]]);
+  const win = {
+    innerWidth: 1600,
+    innerHeight: 900,
+    matchMedia: () => ({ matches: true }),
+    WsCards: { isFourCol: () => true, relayout: () => {} },
+    WsBoardAnchor: {
+      free: () => false,
+      windowInfo: () => ({ indexOf: n => (heights.has(n) ? 0 : -1), heightOf: n => heights.get(n) }),
+      releaseNode: () => {},
+      settle: () => {},
+    },
+    wsT: k => k,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const storage = {};
+  const ctx = vm.createContext({
+    document: doc,
+    window: win,
+    sessionStorage: {
+      getItem: k => (k in storage ? storage[k] : null),
+      setItem: (k, v) => { storage[k] = String(v); },
+      removeItem: k => { delete storage[k]; },
+    },
+    getComputedStyle: () => ({ overflowY: 'visible', marginBottom: '6px', scrollPaddingTop: '0', getPropertyValue: () => '' }),
+    requestAnimationFrame: () => 1,
+    performance: { now: () => 0 },
+    innerHeight: 900,
+    innerWidth: 1600,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    wsT: k => k,
+    Event: function Event(type) { this.type = type; },
+  });
+  vm.runInContext(overviewSrc, ctx);
+  win.WsOverview.mount({ board, toolbar, rid: 'sep-rid', place: () => {}, keep: () => {} });
+  win.WsOverview.toggle();
+
+  const list = body.querySelector('.d-ov-list');
+  const seps = () => list.querySelectorAll('.d-ov-closed-sep');
+  assert.equal(seps().length, 1, 'mixed open/closed board renders exactly one boundary separator');
+  const sep = seps()[0];
+  assert.equal(sep.getAttribute('role'), 'separator');
+  assert.equal(sep.getAttribute('aria-hidden'), 'true');
+  assert.equal(list.children.indexOf(sep), 1, 'separator sits directly before the trailing closed block');
+  assert.equal(list.children[2].querySelector('.d-ov-card').getAttribute('data-ov-topic'), 'beta', 'first trailing closed row follows the separator');
+
+  win.WsOverview.refresh();
+  win.WsOverview.refresh();
+  assert.equal(seps().length, 1, 'repeated refreshes never duplicate the separator');
+  assert.equal(list.children.indexOf(seps()[0]), 1, 'separator keeps its position across refreshes');
+
+  // Active filters drop rows from boardItems entirely, hiding the closed side.
+  beta.setAttribute('data-state-filtered', '');
+  gamma.setAttribute('data-state-filtered', '');
+  win.WsOverview.refresh();
+  assert.equal(seps().length, 0, 'filter hiding the closed side removes the separator');
+
+  beta.removeAttribute('data-state-filtered');
+  gamma.removeAttribute('data-state-filtered');
+  win.WsOverview.refresh();
+  assert.equal(seps().length, 1, 'separator returns when the closed side returns');
+
+  // Closing the last open topic leaves no active/non-closed row above.
+  alpha.classList.add('closed');
+  alpha.setAttribute('data-state', 'closed');
+  win.WsOverview.refresh();
+  assert.equal(seps().length, 0, 'all-closed board has no boundary separator');
 });
