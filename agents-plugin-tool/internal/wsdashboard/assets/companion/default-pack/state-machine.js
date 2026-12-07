@@ -92,6 +92,11 @@ const state = {
   activePriority: 0,
   stepElapsedMs: 0,
   emittedKey: null,
+  ctxLeadPhase: null,
+  sleepSpawn: null,
+  sleepSpawnSeq: 0,
+  nextSleepSpawnMs: 0,
+  wasAsleep: false,
 
   // Counters & rate limiting.
   recentErrors: [],
@@ -737,11 +742,21 @@ function advanceIdleRoutine(ctx) {
 function buildMixerState() {
   const cur = state.queue[0];
   if (!cur) return null;
-  const expression = state.asleep ? "idle_doze" : "";
+  const expression = state.asleep ? "idle_doze" : state.leadPhase === "error" ? "cry"
+    : ["replying", "tool", "permission"].includes(state.leadPhase) ? "focused" : "";
+  if (state.asleep && (!state.wasAsleep || state.nowMs >= state.nextSleepSpawnMs)) {
+    state.sleepSpawn = { id: "sleep_zzz", kind: "particle", assetId: "zzz", ttlMs: 2400,
+      seq: ++state.sleepSpawnSeq };
+    state.nextSleepSpawnMs = state.nowMs + 3000;
+  } else if (!state.asleep && state.wasAsleep) {
+    state.sleepSpawn = { id: "sleep_zzz", action: "despawn", seq: ++state.sleepSpawnSeq };
+  }
+  state.wasAsleep = state.asleep;
+  const faceKey = `${expression}|${state.asleep}|${state.sleepSpawnSeq}`;
 
   if (ADDITIVE_CLIPS.has(cur.clip)) {
     const steady = laptopSteadyStep();
-    const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${cur.gaze ?? ""}|${expression}`;
+    const key = `${steady.clip}|1|0|ov:${cur.clip}:${cur.seq}|${cur.gaze ?? ""}|${faceKey}`;
     if (key === state.emittedKey) return null;
     state.emittedKey = key;
 
@@ -767,10 +782,12 @@ function buildMixerState() {
     };
     if (cur.gaze) out.gaze = cur.gaze;
     if (expression) out.expression = expression;
+    if (state.asleep) out.reflex = { blink: "off" };
+    if (state.sleepSpawn) out.spawns = [state.sleepSpawn];
     return out;
   }
 
-  const key = `${cur.clip}|${cur.loop ? 1 : 0}|${cur.seq}|${cur.gaze ?? ""}|${expression}`;
+  const key = `${cur.clip}|${cur.loop ? 1 : 0}|${cur.seq}|${cur.gaze ?? ""}|${faceKey}`;
   if (key === state.emittedKey) return null;
   state.emittedKey = key;
 
@@ -789,6 +806,8 @@ function buildMixerState() {
   };
   if (cur.gaze) out.gaze = cur.gaze;
   if (expression) out.expression = expression;
+  if (state.asleep) out.reflex = { blink: "off" };
+  if (state.sleepSpawn) out.spawns = [state.sleepSpawn];
   return out;
 }
 
@@ -852,7 +871,12 @@ export function update(dtMs, events, ctx) {
     advanceQueue(dt, now, ctx);
   }
 
-  const batch = Array.isArray(events) ? events : [];
+  const batch = Array.isArray(events) ? [...events] : [];
+  const ctxPhase = String(ctx?.lead?.phase ?? "idle");
+  if (ctxPhase !== state.ctxLeadPhase) {
+    state.ctxLeadPhase = ctxPhase;
+    batch.unshift({ kind: "lead:state_change", payload: { phase: ctxPhase } });
+  }
 
   // Process clip:mark first so swap_laptop commits immediately on its authored beat.
   let sawBrainEvent = false;
@@ -909,6 +933,7 @@ export function update(dtMs, events, ctx) {
         break;
       }
       case "lead:permission_wait": {
+        state.leadPhase = "permission";
         consider(handlePermissionWait());
         break;
       }
@@ -919,6 +944,7 @@ export function update(dtMs, events, ctx) {
         break;
       }
       case "lead:error": {
+        state.leadPhase = "error";
         consider(handleLeadError(now));
         break;
       }

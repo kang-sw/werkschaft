@@ -124,7 +124,7 @@ async function frames(page, count) {
         // The passive badge is a DOM decoration; script spawns are also checked.
         zzz: [...document.querySelectorAll('.ws-companion-fx')].some(el =>
           !el.hidden && el.getClientRects().length && /zzz|💤|z{2,}/i.test(el.textContent))
-          || d.spawns?.instances?.some(s => s.key === 'zzz' && s.visible),
+          || d.spawns?.instances?.some(s => s.assetId === 'zzz' && s.visible),
       });
       if (rendered >= count) { clearTimeout(timeout); resolve(rows); }
       else raf = requestAnimationFrame(sample);
@@ -193,6 +193,25 @@ async function checkIdle(page) {
     assert.equal(row.phone, 'desk');
   }
   console.log('idle: ' + JSON.stringify(witness) + '; hover, open eyes and desk phone verified');
+}
+
+async function checkSleep(page) {
+  await signal(page, 'ui:idle', { idleMs: 210000 });
+  await page.waitForFunction(() => {
+    const d = window.WsCompanion.debugStage().vrm;
+    return d.expression === 'idle_doze' && d.speech.blinkWeight > 0.99
+      && d.spawns?.instances?.some(s => s.assetId === 'zzz' && s.visible);
+  }, null, { timeout: 25000 });
+  const rows = await frames(page, 12);
+  for (const row of rows) {
+    assert.equal(row.expression, 'idle_doze');
+    assert.ok(row.blink > 0.99, JSON.stringify(row));
+  }
+  assert.equal(await page.evaluate(() => window.defaultPackProbe.stage.mixerState.reflex.blink), 'off');
+  await signal(page, 'user:message_send', {});
+  await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.expression === 'idle',
+    null, { timeout: 10000 });
+  console.log('sleep: closed lids, blink disabled, zzz spawned, neutral face on wake');
 }
 
 async function checkQuip(page) {
@@ -429,6 +448,7 @@ async function compareDizzy(page, context) {
     await idleLead(page);
     await checkBrain(page);
     await checkIdle(page);
+    await checkSleep(page);
     await checkQuip(page);
     await checkColdClip(page, fetched);
     await compareDizzy(page, context);

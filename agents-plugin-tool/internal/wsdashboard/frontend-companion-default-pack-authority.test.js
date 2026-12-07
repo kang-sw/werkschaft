@@ -109,6 +109,7 @@ test("priority-refused idle stages retain body fields and run after the active r
     [130000, "phone_hold", 3], [210000, "sleepy", 4], [300000, "sleepy_deep", 5]]) {
     const f = fixture();
     f.send("lead:permission_wait");
+    f.send("lead:state_change", { phase: "idle" });
     const before = f.body();
     f.idle(idleMs);
     assert.deepEqual(f.body(), before, clip);
@@ -350,4 +351,49 @@ test("retry clears when a new phase needs no transition; idle messenger hold nev
     assert.equal(messenger.inspect("state.pendingBrainPhase"), false);
   }
   assert.equal(messenger.emissions.some(out => out.base.clip === "phone_putdown"), false);
+});
+
+
+test("lead face table holds independently of Brain and reaction lifetime", () => {
+  for (const brain of ["idle", "working"]) {
+    const f = fixture(brain);
+    for (const [phase, face] of [["error", "cry"], ["permission", "focused"],
+      ["tool", "focused"], ["replying", "focused"], ["thinking", undefined], ["idle", undefined]]) {
+      f.ctx.lead.phase = phase;
+      assert.equal(f.tick().expression, face);
+      assert.equal(f.tick(5000).expression, face);
+      assert.equal(f.current().reflex, undefined);
+    }
+    assert.equal(f.send("lead:error").expression, "cry");
+    assert.equal(f.tick(5000).expression, "cry");
+    assert.equal(f.send("lead:permission_wait").expression, "focused");
+  }
+});
+
+test("sleep wins faces and emits sequenced bubbles only at cadence and wake", () => {
+  for (const additive of [false, true]) {
+    const f = fixture();
+    if (additive) f.send("ui:pointer", { action: "poke" });
+    f.run('state.asleep = true; state.leadPhase = "error";');
+    const out = f.tick();
+    assert.equal(out.expression, "idle_doze");
+    assert.deepEqual(out.reflex, { blink: "off" });
+    assert.deepEqual(out.spawns, [{ id: "sleep_zzz", kind: "particle", assetId: "zzz", ttlMs: 2400, seq: 1 }]);
+    let n = f.emissions.length;
+    f.tick();
+    assert.equal(f.emissions.length, n);
+    f.tick(2999);
+    assert.equal(f.current().spawns[0].seq, 1);
+    f.tick(1);
+    assert.equal(f.current().spawns[0].seq, 2);
+    n = f.emissions.length;
+    f.tick();
+    assert.equal(f.emissions.length, n);
+    f.tick(3000);
+    assert.equal(f.current().spawns[0].seq, 3);
+    f.run('state.asleep = false;');
+    assert.deepEqual(f.tick().spawns, [{ id: "sleep_zzz", action: "despawn", seq: 4 }]);
+    assert.equal(f.current().expression, "cry");
+    assert.equal(f.current().reflex, undefined);
+  }
 });
