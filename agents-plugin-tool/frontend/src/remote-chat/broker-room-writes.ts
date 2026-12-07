@@ -1,5 +1,5 @@
 import { setAutoFlushPreference, setUnlimitedForwarding } from "./forwarding.ts";
-import type { RoomSync, RoomTraffic } from "./room-sync.ts";
+import type { RoomSync } from "./room-sync.ts";
 import type { RemoteChatStore } from "./storage.ts";
 import type { ConversationRecord, FanoutMode, MemberRef } from "./types.ts";
 
@@ -13,28 +13,30 @@ export class BrokerRoomWrites {
   private readonly sync: RoomSync;
   private readonly stamp: () => string;
   private readonly publish: (room: ConversationRecord) => void;
-  constructor(store: RemoteChatStore, sync: RoomSync, stamp: () => string, publish: (room: ConversationRecord) => void) {
-    this.store = store; this.sync = sync; this.stamp = stamp; this.publish = publish;
+  private readonly onPending: () => void;
+  constructor(store: RemoteChatStore, sync: RoomSync, stamp: () => string,
+    publish: (room: ConversationRecord) => void, onPending: () => void = () => {}) {
+    this.store = store; this.sync = sync; this.stamp = stamp; this.publish = publish; this.onPending = onPending;
   }
 
   async update(id: string, mutate: (room: ConversationRecord) => void,
     initial?: ConversationRecord, mode?: FanoutMode, reset = false): Promise<ConversationRecord> {
-    let traffic: RoomTraffic | undefined;
+    let hasTraffic = false;
     const committed = await this.store.updateConversation(id, current => {
       const room = structuredClone(current ?? initial);
       if (!room) throw new Error("Unknown conversation");
       mutate(room);
-      // Manifest authorship is synchronous so its revision and content share
-      // the same transaction as the edit, including stale-tab mode guards.
-      traffic = mode === undefined ? this.sync.prepare(room, current) : this.sync.changeMode(room, current, mode);
+      // Manifest authorship and pending queue persistence share the same
+      // transaction as the edit, before local authority publishes to UI.
+      let traffic = mode === undefined ? this.sync.prepare(room, current) : this.sync.changeMode(room, current, mode);
       if (reset && room.fanout_mode === "daemon") traffic = this.sync.resetTraffic(room);
+      if (traffic) { this.sync.enqueue(room, traffic); hasTraffic = true; }
       room.updated_at = this.stamp();
       return room;
     });
     if (!committed) throw new Error("Unknown conversation");
     this.publish(committed);
-    // Persist the new authority before any manifest/control leaves this tab.
-    await this.sync.send(traffic);
+    if (hasTraffic && await this.sync.flushConversation(id)) this.onPending();
     return committed;
   }
 
@@ -54,8 +56,10 @@ export class BrokerRoomWrites {
   unlimited(id: string, enabled: boolean): Promise<ConversationRecord> {
     return this.update(id, room => {
       if (room.conv_kind !== "group") return;
-      if (room.fanout_mode === "daemon") room.hop_unlimited = enabled;
-      else setUnlimitedForwarding(room, enabled);
+      if (room.fanout_mode === "daemon") {
+        room.hop_unlimited = enabled;
+        if (enabled) room.hop_paused = false;
+      } else setUnlimitedForwarding(room, enabled);
     });
   }
 

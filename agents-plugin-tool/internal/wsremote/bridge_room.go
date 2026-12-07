@@ -27,6 +27,7 @@ type bridgeRoomFlight struct {
 }
 type bridgeRoomSync struct {
 	mailbox   bridgeRoomMailbox
+	local     bridgeRoomLocalRetry
 	flights   map[string]bridgeRoomFlight
 	retries   map[int64]bridgeRetry
 	pushed    map[int64]bool
@@ -36,11 +37,14 @@ type bridgeRoomSync struct {
 func (b *Bridge) initRoomSync() {
 	m, ok := b.opts.Mailbox.(bridgeRoomMailbox)
 	if !ok {
+		b.initRoomLocalRetry()
 		return
 	}
 	b.roomSync = bridgeRoomSync{mailbox: m, flights: map[string]bridgeRoomFlight{},
 		retries: map[int64]bridgeRetry{}, pushed: map[int64]bool{}, manifests: map[string]RoomOwnerSlot{}}
+	b.initRoomLocalRetry()
 	c := RoomContext{HostID: b.opts.Store.HostIdentity().HostID, OwnerSlots: b.RoomOwnerSlots,
+		Binding: b.opts.Store.meshBinding, OwnerDevice: b.roomOwnerDevice,
 		PeerHasFeature: func(string, string) bool { return false },
 		HostLabel:      func(host string) string { return host }, Notify: func() { signalBridge(b.wake) }}
 	if b.mesh != nil {
@@ -177,6 +181,7 @@ func (b *Bridge) roomSyncSlotPending(slotID string) bool {
 }
 
 func (b *Bridge) drainRoomSync() {
+	b.drainRoomLocal()
 	m := b.roomSync.mailbox
 	if m == nil {
 		return
@@ -245,7 +250,7 @@ func (b *Bridge) drainRoomSync() {
 }
 
 func (b *Bridge) roomSyncOwner(d PairedDevice, row RoomSyncRow) bool {
-	if d.SlotID != row.SlotID {
+	if d.SlotID != row.SlotID || row.Binding != b.opts.Store.meshBinding() {
 		return false
 	}
 	for _, owner := range b.RoomOwnerSlots() {

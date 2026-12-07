@@ -194,6 +194,14 @@ export interface DirectoryDeltaEnvelope {
   ts: string;
 }
 
+export type RoomTrafficEnvelope = RoomManifestUpsertEnvelope | RoomControlEnvelope;
+export interface PendingRoomSync {
+  id: string;
+  hosts: string[];
+  account_id?: string;
+  slot_id?: string;
+  envelope: RoomTrafficEnvelope;
+}
 export type HostEnvelope = RoomSyncManifestEnvelope | RoomSyncEventEnvelope | DirectorySnapshotEnvelope | DirectoryDeltaEnvelope | ReplyEnvelope | ReceiptEnvelope | TurnStatusEnvelope | SystemNoticeEnvelope;
 export type DeviceEnvelope = DeviceCapabilitiesEnvelope | RoomManifestUpsertEnvelope | RoomControlEnvelope | MessageEnvelope | PushSubscribeEnvelope | PushUnsubscribeEnvelope;
 
@@ -305,6 +313,9 @@ export interface ConversationRecord {
   fanout_mode?: FanoutMode;
   manifest_rev?: number;
   updated_by_device?: string;
+  daemon_account_id?: string;
+  daemon_hop_event_ts?: string;
+  pending_room_sync?: PendingRoomSync[];
   conv_id: string;
   conv_kind: ConversationKind;
   room_title: string;

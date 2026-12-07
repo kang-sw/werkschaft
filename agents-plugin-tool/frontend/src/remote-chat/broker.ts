@@ -116,9 +116,10 @@ export class RemoteChatBroker {
       rooms: () => [...this.conversations.values()], label: m => this.contact(m)?.session_label ?? m.label ?? m.session_reply_id,
       publish: room => this.publishRoom(room),
       message: message => { this.emit({ type: "message", message }); this.markUnread(message.conv_id); },
-      emit: change => this.emit(change), stamp: () => this.stamp(), newId: () => this.newId(),
+      emit: change => this.emit(change), stamp: () => this.stamp(), newId: () => this.newId(), closed: () => this.closed,
+      clock: this.clock, schedule: (fn, ms) => this.timer(fn, ms), onPending: () => this.scheduleRetry(),
     });
-    this.roomWrites = new BrokerRoomWrites(this.store, this.roomSync, () => this.stamp(), room => this.publishRoom(room));
+    this.roomWrites = new BrokerRoomWrites(this.store, this.roomSync, () => this.stamp(), room => this.publishRoom(room), () => this.scheduleRetry());
     this.ready = this.restore(true);
   }
 
@@ -157,7 +158,7 @@ export class RemoteChatBroker {
       if (room.forward_pending_event_ids?.length) await this.bufferWave(room, room.forward_pending_event_ids);
       if (room.auto_flush) await this.releasePending(room, true);
     }
-    if ((await this.store.listForwardDeliveries()).length) this.scheduleRetry();
+    if ((await this.store.listForwardDeliveries()).length || await this.roomSync.hasPending()) this.scheduleRetry();
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
@@ -192,6 +193,7 @@ export class RemoteChatBroker {
       }
       this.unsubscribe.get(adapter.hostId)?.();
       this.adapters.get(adapter.hostId)?.disconnect();
+      this.roomSync.disconnected(adapter.hostId);
       this.adapters.set(adapter.hostId, adapter);
       for (const room of this.conversations.values()) {
         if (room.members.some((m) => m.host_id === adapter.hostId)) adapter.ownConversation(room.conv_id);
@@ -208,6 +210,7 @@ export class RemoteChatBroker {
 
   close(): void {
     this.closed = true;
+    this.roomSync.close();
     for (const wave of this.waves.values()) this.clearWaveTimers(wave);
     this.waves.clear();
     if (this.retryTimer !== undefined) this.clock.clearTimeout(this.retryTimer);
@@ -366,10 +369,10 @@ export class RemoteChatBroker {
   }
 
   private async receiveEvent(hostId: string, event: AdapterEvent): Promise<void> {
-    if (event.type === "room_sync_manifest") { await this.roomSync.manifest(event); return; }
-    if (event.type === "room_sync_event") { await this.roomSync.event(event); return; }
+    if (event.type === "room_sync_manifest") { await this.roomSync.manifest(hostId, event); return; }
+    if (event.type === "room_sync_event") { await this.roomSync.event(hostId, event); return; }
     if (event.type === "directory_snapshot" || event.type === "directory_delta") {
-      this.roomSync.capability(hostId, event.daemon_room_fanout, event.type === "directory_snapshot");
+      const reconcile = this.roomSync.capability(hostId, event.daemon_room_fanout, event.type === "directory_snapshot");
       this.directoryHosts.add(hostId);
       const entries = event.type === "directory_snapshot" ? event.entries : event.upsert;
       const remove = event.type === "directory_snapshot"
@@ -386,12 +389,13 @@ export class RemoteChatBroker {
         if (notice) this.emit({ type: "mesh_notice", hostId, notice });
       }
       for (const room of this.conversations.values()) if (this.waves.has(room.conv_id)) await this.scheduleWave(room);
+      if (reconcile) await this.roomSync.reconcile(hostId);
       await this.retryForwardingNow();
       return;
     }
     if (event.type === "state") {
       if (!this.adapters.get(hostId)?.isLocal && event.state === "connected") this.flushingHosts.add(hostId);
-      if (event.state !== "connected") this.flushingHosts.delete(hostId);
+      if (event.state !== "connected") { this.flushingHosts.delete(hostId); this.roomSync.disconnected(hostId); }
       this.emit({ type: "adapter", hostId, event });
       if (event.state === "connected") await this.retryForwardingNow();
       return;
@@ -405,6 +409,7 @@ export class RemoteChatBroker {
         this.hosts.set(hostId, host);
         this.emit({ type: "host", host });
       }
+      await this.roomSync.flush();
       return;
     }
     if (event.type === "flush_complete") {
@@ -412,11 +417,20 @@ export class RemoteChatBroker {
       for (const room of this.conversations.values()) {
         if (room.auto_flush) await this.releasePending(room, true);
       }
+      if (await this.roomSync.flush(hostId)) this.scheduleRetry();
       this.emit({ type: "adapter", hostId, event });
+      return;
+    }
+    if (event.type === "accepted") {
+      await this.roomSync.accepted(hostId, event.envelopeId);
+      if (!(await this.store.listForwardDeliveries()).length && !(await this.roomSync.hasPending()) && this.retryTimer !== undefined) {
+        this.clock.clearTimeout(this.retryTimer); this.retryTimer = undefined;
+      }
       return;
     }
     if (event.type === "gap_detected" || event.type === "cf_deploy_progress" || event.type === "error") {
       if (event.type === "gap_detected") await this.roomSync.gap(hostId);
+      if (event.type === "error") this.roomSync.onRelayError(hostId);
       this.emit({ type: "adapter", hostId, event });
       return;
     }
@@ -491,7 +505,7 @@ export class RemoteChatBroker {
       this.emit({ type: "message", message: source });
     }
     if (await this.store.commitEvent(event.event_id, { message, completed_forward_ids: [forwardDeliveryId(event.orig_event_id, { host_id: hostId, session_reply_id: event.session_reply_id })] })) this.emit({ type: "message", message });
-    if (!(await this.store.listForwardDeliveries()).length && this.retryTimer !== undefined) { this.clock.clearTimeout(this.retryTimer); this.retryTimer = undefined; }
+    if (!(await this.store.listForwardDeliveries()).length && !(await this.roomSync.hasPending()) && this.retryTimer !== undefined) { this.clock.clearTimeout(this.retryTimer); this.retryTimer = undefined; }
   }
 
   createConversation(members: MemberRef[], roomTitle = "", promoteLocal = false): Promise<ConversationRecord> {
@@ -649,7 +663,8 @@ export class RemoteChatBroker {
       eligible: (room, member) => this.forwardingEligibility(room, member),
       adapter: id => this.adapters.get(id), stopped: id => this.forwardingStops.has(id), closed: () => this.closed,
     });
-    if (pending) this.scheduleRetry();
+    const roomPending = await this.roomSync.flush();
+    if (pending || roomPending) this.scheduleRetry();
   }
 
   retryForwarding(): Promise<void> {
@@ -689,7 +704,10 @@ export class RemoteChatBroker {
       const wave = this.waves.get(convId); if (wave) this.clearWaveTimers(wave);
     }
     return this.enqueue(async () => {
-      const room = await this.roomWrites.update(convId, room => { room.forwarding_stopped = stopped; });
+      const room = await this.roomWrites.update(convId, room => {
+        room.forwarding_stopped = stopped;
+        if (!stopped && room.fanout_mode === "daemon") room.hop_paused = false;
+      });
       if (!stopped) this.forwardingStops.delete(convId);
       if (room.fanout_mode === "daemon") return;
       await this.retryForwardingNow();

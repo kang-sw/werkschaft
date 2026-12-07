@@ -1,6 +1,7 @@
 import { RemoteChatBroker } from "./broker.ts";
 import { FakeClock, MockAdapter, entry } from "./broker-fixture.test.ts";
 import { MemoryStore } from "./storage.ts";
+import type { RemoteChatStore } from "./storage.ts";
 import type { BrokerChange } from "./broker.ts";
 import type { HostRecord, RoomManifest, RoomSyncEventEnvelope } from "./types.ts";
 
@@ -16,7 +17,7 @@ export function syncEvent(patch: Partial<RoomSyncEventEnvelope> = {}): RoomSyncE
     display_only: true, role: "agent", origin_host_id: "host_one", session_reply_id: "alpha", sender_label: "Alpha",
     text: "answer", hop: 1, manifest_rev: 1, forwarding_stopped: false, stop_reason: "", skipped_hosts: [], ts, ...patch };
 }
-export async function setup(eligible = true, store = new MemoryStore()) {
+export async function setup(eligible = true, store: RemoteChatStore = new MemoryStore()) {
   const clock = new FakeClock();
   let ids = 0;
   const hosts: HostRecord[] = ["host_one", "host_two"].map(host_id => ({

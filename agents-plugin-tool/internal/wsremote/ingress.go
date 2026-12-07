@@ -101,10 +101,14 @@ func (s *Store) AdmitInbound(ctx context.Context, r InboundRequest) (AdmitResult
 	}
 	defer s.release(key)
 	s.mu.Lock()
+	if err := s.checkRoomRequestLocked(r); err != nil {
+		s.mu.Unlock()
+		return AdmitResult{}, err
+	}
 	prior, found := s.admissions[key]
 	s.mu.Unlock()
 	if found && prior.Status == "delivered" {
-		if prior.Request != r {
+		if !sameInboundRequest(prior.Request, r) {
 			return AdmitResult{}, refusal(InvalidRequest, "event ID reused with different content")
 		}
 		s.finalize(ctx, prior.Delivery)
@@ -123,10 +127,14 @@ func (s *Store) AdmitInbound(ctx context.Context, r InboundRequest) (AdmitResult
 		s.mu.Unlock()
 		return AdmitResult{}, refusal(SessionNotBound, "session binding does not permit this source")
 	}
+	if err := s.checkRoomRequestLocked(r); err != nil {
+		s.mu.Unlock()
+		return AdmitResult{}, err
+	}
 	a, exists := s.admissions[key]
 	if exists {
 		// A retry may not change the meaning of an event ID.
-		if a.Request != r {
+		if !sameInboundRequest(a.Request, r) {
 			s.mu.Unlock()
 			return AdmitResult{}, refusal(InvalidRequest, "event ID reused with different content")
 		}
@@ -165,7 +173,20 @@ func (s *Store) AdmitInbound(ctx context.Context, r InboundRequest) (AdmitResult
 		s.mu.Unlock()
 		return result, ErrClosed
 	}
-	a = s.admissions[key] // Claimed can have raced the unlocked callback.
+	err = s.checkRoomRequestLocked(r)
+	enqueuedDelivery := a.Delivery
+	var retained bool
+	a, retained = s.admissions[key] // Claim or account cleanup may race the callback.
+	if err != nil || !retained {
+		s.mu.Unlock()
+		if !retained {
+			s.finalize(ctx, enqueuedDelivery)
+		}
+		if err == nil {
+			err = refusal(PeerUnavailable, "remote admission belongs to a previous account binding")
+		}
+		return result, err
+	}
 	receipt := s.event(a.Delivery, "receipt", "delivered_to_mailbox")
 	err = s.write(func(tx *sql.Tx) error {
 		_, e := tx.Exec("UPDATE inbound_dedupe SET status='delivered' WHERE delivery_key=?", key)
@@ -237,6 +258,10 @@ func (s *Store) prepare(r InboundRequest, class SessionClass, key string) (admis
 	}
 	d := Delivery{Key: key, SessionReplyID: r.SessionReplyID, ClientID: r.ClientID, ConvID: r.ConvID, EventID: r.EventID, Handle: p.Handle, Class: class,
 		Envelope: wsmailbox.Envelope{ReplyTo: p.Handle, Label: sanitize(r.Sender, 64), Content: provenance(r, p.Handle) + "\n" + r.Content, SentAt: stamp(time.Unix(0, nano))}}
+	roomProvenance, roomOwned := s.roomHandleForRequest(r)
+	if roomOwned && s.rooms.context.Binding != nil {
+		r.RoomBinding = s.rooms.binding
+	}
 	a := admission{Request: r, Delivery: d, Status: "prepared"}
 	reqJSON, _ := json.Marshal(r)
 	deliveryJSON, _ := json.Marshal(d)
@@ -244,6 +269,11 @@ func (s *Store) prepare(r InboundRequest, class SessionClass, key string) (admis
 		if created {
 			if _, e := tx.Exec("INSERT INTO remote_peers VALUES(?,?,?,?,?,?,?,NULL,?)", p.Handle, p.ClientID, p.ConvID, p.ConvKind, p.RoomTitle, p.SessionReplyID, stamp(p.CreatedAt), p.TrustedLocal); e != nil {
 				return e
+			}
+		}
+		if roomOwned {
+			if err := saveRoomHandle(tx, p.Handle, roomProvenance); err != nil {
+				return err
 			}
 		}
 		_, e := tx.Exec("INSERT INTO inbound_dedupe(client_id,conv_id,event_id,session_reply_id,status,created_at,delivery_key,request_json,delivery_json) VALUES(?,?,?,?,?,?,?,?,?)",
@@ -256,6 +286,12 @@ func (s *Store) prepare(r InboundRequest, class SessionClass, key string) (admis
 	if created {
 		s.peers[p.Handle] = p
 		s.active[peerKey(p)] = p.Handle
+	}
+	if roomOwned {
+		if s.rooms.handles == nil {
+			s.rooms.handles = map[string]roomHandle{}
+		}
+		s.rooms.handles[p.Handle] = roomProvenance
 	}
 	s.admissions[key] = a
 	s.correlation[envelopeKey(r.SessionReplyID, d.Envelope)] = key
@@ -317,6 +353,10 @@ func (s *Store) Reconcile(ctx context.Context) error {
 	if s.closed {
 		s.mu.Unlock()
 		return ErrClosed
+	}
+	if err := s.syncRoomBindingLocked(); err != nil {
+		s.mu.Unlock()
+		return err
 	}
 	var requests []InboundRequest
 	var completed []Delivery
