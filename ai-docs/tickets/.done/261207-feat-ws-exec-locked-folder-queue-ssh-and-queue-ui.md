@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8e9f4947668f642c
 sage-review-completeness-reviewed: 8e9f4947668f642c
+completed: 2026-12-08
 ---
 
 # `ws/exec.locked` Folder-Queue Lock, Remote SSH Offload, and Bottom-Right Queue UI
@@ -290,6 +291,45 @@ Land the Stage 2 verified `internal/wslock` folder-queue engine onto `develop`, 
 - The full `internal/wslock` package suite passes on `develop` (not only at `400f0e3e4d`), including a lock-root resolution test that fails closed when the OS user lookup fails.
 - Profile reader unit tests (2703): absent file means exclusive defaults with no notice; a valid file with `max_concurrent: 1` loads cleanly; `max_concurrent > 1` or `max_cores` load without error, emit the notice, and clamp to `1`; unknown fields alone load silently with no notice; a malformed file falls back to defaults with the notice. A contention test confirms that two holders on one lane are still serialized while two different lanes run in parallel, even when the profile asks for `max_concurrent: 2`.
 
+### Result (c8bab8fd2) - 2026-12-08
+
+These are the v4 additions. They build on the earlier Phase 1 landing, whose Result is recorded at `ff1538089`; that work entered this branch through merge `8b21a25ee`.
+
+**Landed** (`8b21a25ee..c8bab8fd2`):
+- `897128d30`: the outcome spine, `internal/wslock/outcome.go`.
+  - `FormatResult` and `ParseResult` handle the domain-UUID trailer `ws-mcp lock[<uuid>]: outcome=<o> exit=<n>`, preceded by a `fetch=<json>` line. A trailer is accepted only when its `exit=` equals the recorded exit code.
+  - `MergeOutcome` ranks timeout and fenced above stopped and cancelled, and those above pass and fail. A tie keeps the current value.
+  - Also added: `OutcomeFromExit`, `ValidateTimeoutSec` (`0..604800`) and `TimeoutExitCode = 124`.
+- `84a8362f6`: trailer parsing is byte-oriented and tolerates PowerShell CLIXML and CP949 stderr.
+- `a04c6c6a5`: `exec.locked` validates `timeout_sec`, refusing a bad value before any job exists. Results report `lock_outcome` and `timeout_sec`, and the tool description states the `124` contract.
+- `f150d3bb5`: Hosted keeps the timeout outcome and durable completion metadata (`LockFinish`). `settleLockOutcomeLocked` merges the trailer, the stop path, the exit code and projection attribution.
+- `8ded20bf2`: the controller payload deadline starts at payload start; on expiry the controller fences, releases and exits `124`. The status trailer is the last stderr output, release wakes carry outcome and fetch fields, and `ws-mcp lock --timeout` behaves the same way.
+- `c8bab8fd2`: fenced payload exits keep their outcome, and the timeout doc baseline is refreshed.
+
+**Verification:**
+- w5090: all of the following pass.
+  - The focused timeout, trailer and outcome suites.
+  - `go test -race` on `internal/wslock/...` and `internal/execjob/...`.
+  - The 13 new timeout tests, at `84a8362f6` and again at the head after regenerating package assets.
+  - `ws-toolgen -check`, with zero diff from `go generate ./internal/mcp`.
+  - `GOOS=windows go vet ./...`.
+- Native Windows acceptance (owner-approved (2862)=a, run under `sys_lock`), all PASS:
+  - `internal/wslock`: 0.832 s.
+  - `internal/execjob`: 1.100 s.
+  - `cmd/ws-mcp` lock suite: 65.575 s.
+  - `c8bab8fd2` fix rerun: 1.094 s.
+- The first broad gate failed in `internal/mcp` and `cmd/ws-mcp` for four reasons:
+  - stale generated package assets (regenerate with `python3 scripts/generate-package-assets.py` from `agents-plugin-tool/`);
+  - one regression, fixed in `c8bab8fd2`;
+  - an outdated doc baseline;
+  - `internal/mcp` running past the default 10 min timeout.
+
+  All pass after regenerating the assets and running with a longer timeout.
+
+**Decisions:**
+- The trailer is the last thing on stderr, so a later payload line cannot forge it. Its UUID must be the start-metadata UUID, and its `exit=` must match the recorded exit code.
+- A payload that exits `124` by itself before its deadline is reported as `fail`, not `timeout`.
+
 ### Phase 2: Global-Only Remote SSH Profiles, Single-Session Remote Worker, `sync_dirs`/`fetch_paths`, Remote Timeout and Guaranteed Fetch
 
 Extend `ws/exec.locked` (when `profile` is set) to execute against named machine-local SSH hosts using a single SSH session, the built-in Go remote worker (no shell scripts), and `rsync`-first incremental directory sync with SSH-piped tar/hash-delta fallback, enforcing the `(2827)=a` ① timeout on the remote host and the ⑥ guaranteed `fetch_paths` retrieval.
@@ -321,6 +361,44 @@ Extend `ws/exec.locked` (when `profile` is set) to execute against named machine
 - `cd agents-plugin-tool && go test -race ./internal/wsconfig/... ./internal/wslock/... ./internal/execjob/... ./internal/mcp/... ./internal/wsi18n/... ./cmd/ws-mcp/...`
 - `GOOS=windows go vet ./...`
 - Native remote acceptance (recorded in the Result, because loopback and fake-SSH tests cannot establish it): over real SSH from a macOS or Linux controller to a stock Windows OpenSSH remote, and to a Unix remote, demonstrate binary bootstrap, the `rsync` path where available and the `tar`/hash-delta fallback on Windows, cancellation while queued and while running, controller disconnect mid-run (remote domain fenced and lane released), `fetch_paths` retrieval, and a timeout `124` run that still retrieves its `fetch_paths`.
+
+### Result (984172b84) - 2026-12-08
+
+These are the v4 additions. They build on the earlier Phase 2 landing, whose Result is recorded at `e892ca6b7`. That landing covered the global-only profiles, the framed transport, the sync and fetch engine, the remote worker and the hash-verified bootstrap. It also recorded native acceptance over real SSH from a macOS controller to Unix and Windows remotes, covering bootstrap, cancellation and disconnect.
+
+**Landed** (`c8bab8fd2..984172b84`, 26 files):
+- Profile `default_timeout_sec` (`0..604800`): writes are validated strictly, and reads ignore unknown fields. One precedence rule, `Profile.EffectiveTimeoutSec(invocation)`, lets the invocation value win. The settings registry, the catalog and the `wsi18n` supplemental profile strings are updated.
+- Remote deadline: the framed start message carries the effective timeout. The remote worker enforces it on its own monotonic clock, independent of the controller session. Hello advertises `deadline` and `fetch_always` (protocol v1).
+- Every payload end while the session is alive runs fence, then fetch, then release. The `AfterFence` hook runs after drain and join, before `Release`. `PayloadStop` is separate from session cancellation.
+- `fetch_status` has the shape `{state: ok|partial|failed|skipped, fetched, missing, error?}`. It travels in the trailer's `fetch=` line and in the release wake. A missing path gives `partial` and a transport failure gives `failed`; neither changes the exit code.
+- A comment beside the Win32-OpenSSH 9.5p1 stdin-freeze note in `cmd/ws-mcp/lock_remote_controller.go` records the AhnLab V3 large-SFTP constraint.
+
+**Verification:**
+- w5090: the targeted suites pass.
+- The broad 7-package `-race` gate passes except `cmd/ws-mcp` `TestRemoteWorkerCancelAndLoss/running`. That test is a pre-existing Linux flake caused by process-table churn under load. Run alone with `-race -count=10` it passes on the head (40.618 s) and on base `c8bab8fd2` (40.167 s).
+- `GOOS=windows go vet ./...` passes; gofmt and `git diff --check` are clean.
+- Native Windows (`sys_lock`): the `cmd/ws-mcp` lock suites pass in 31.039 s and `internal/wslockremote` in 0.811 s.
+- Native real-SSH acceptance at `984172b84`:
+  - Evidence only, no commits.
+  - Each invocation had a 180 s hard cap, which never fired.
+  - The payloads are incompressible `os.urandom` data.
+
+| Path | Versions | Run | Result |
+|---|---|---|---|
+| Windows loopback | client OpenSSH_9.9p1 / OpenSSL 3.2.4 → sshd OpenSSH_for_Windows_9.5p2 (file 9.5.6.4), Windows 10.0.26300 | 5× 6,291,456-byte `tar_push` (4 MiB + 4×512 KiB) | All hashes match. 1.481 / 1.138 / 1.214 / 0.918 / 1.045 s. No freeze. |
+| Windows loopback | same | `--timeout 5s`, then profile `default_timeout_sec: 5` | Exit 124, `outcome=timeout`, fetch `ok`, artifacts match (5.730 / 5.678 s). Immediate same-lane successors pass (0.905 / 0.973 s). |
+| Windows loopback | same | exit 3 with one missing fetch path | `outcome=fail exit=3`, `fetch_status {"state":"partial","fetched":["present.txt"],"missing":["missing.txt"]}` (5.371 s) |
+| Unix remote (w5090) | client OpenSSH_9.9p1 → OpenSSH_9.6p1 Ubuntu-3ubuntu13.19 | `--timeout 5s`; successor; exit 3 + missing path; 6 MiB `tar_push` | Exit 124 with fetch `ok` (5.530 s). Successor passes (0.542 s). Missing path gives `partial` (0.545 s). `tar_push` hashes match (0.752 s). |
+
+After every run the orphan marker count was 0, and no worker or payload process survived. The Windows controller has no `rsync`, so every run used `tar_push` and `tar_pull`.
+
+**Forward notes:**
+- Win32-OpenSSH 9.5p1 stdin freeze:
+  - A field report shows the 9.5p1 exec-channel stdin freezing at about 475–950 KB.
+  - It did not reproduce on 9.5p2 or 9.6p1 above. No 9.5p1 host was available, so 9.5p1 remains untested.
+  - Staging over the `sftp` subsystem is only a possible future fallback. In the field, corporate AhnLab V3 blocked a large SFTP staging transfer, though a small deploy passed. Do not assume SFTP works under V3.
+  - Any large-SFTP test needs owner approval and an AV review first. Never attempt an AV bypass.
+- Test isolation: `WS_CONFIG_HOME` does not isolate lifecycle wake discovery. `cmd/ws-mcp/lock_wake.go` finds the daemon through `wsdashboard.Dir("")`, which follows `WS_CACHE_HOME`. Acceptance wakes may therefore reach a live daemon. This is harmless, but set `WS_CACHE_HOME` for isolated runs.
 
 ### Phase 3: Bottom-Right `#locks-trigger`, 12-Hour Execution Timeline Modal, Execution History, Hold-to-Confirm Fencing & Session Exec HUD
 
@@ -358,3 +436,91 @@ Depends on Phase 1 (lock projection, controller wake sender, `lock_outcome`) and
 - Headless Chromium browser acceptance tests (desktop `>=820px` and mobile `<=600px` viewports, light + dark themes) verifying: `#locks-trigger` placement next to `#ephemeral-trigger` and `#holders-trigger` with zero overlap/overflow; the `(2828)=b` label forms (`Lock 0` muted, `Lock 2 · R1 +3`); the `(2839)=a` mobile rule with `#talert` visible (full label, `.d-ins-entry` hidden); modal sizing; `NOW` at 75% and the window switcher's 3/4 + 1/4 split; a running bar whose `left` equals its `startTime` position with a label extending past `NOW`; session addresses on running bars only; the host queue badge (superscript count, normal-aligned live wait, muted empty state) and popover rows without `#N` or `✕`; a slot list of 12+ rows scrolling vertically; live SSE update on enqueue/acquire/release; a `WsHoldConfirm` fence that does nothing on a short click and fences after a 1.5 s hold; `Dequeue`; clear history; `uac_elevation_required` banner rendering; `exit 124` and `fetch_status` in the inspector; and the session Exec HUD `Queued #N` badge.
 - Visual comparison against the approved reference: capture the implemented modal for the mockup's `default`, `timeout-fetch`, `idle`, and `mobile` scenarios (same fixture data fed through `GET /api/locks`) and place each capture side by side with the matching `ai-docs/assets/mockups/261207/exec-lock-queue-timeline/index.html` scenario render in the Result, noting the intentional deviations (`(2828)=b` label and summary, `(2860)=ok` wait alignment).
 - Frontend bundle build (`node frontend/build.mjs --install` if TS modules touched) + `node --check` on all changed JS files + `GOOS=windows go vet ./internal/wsdashboard/...` + zero-file-op steady-state check on idle `/api/locks` SSE path + an idle-modal check that no frame is scheduled while the modal is closed or the page is hidden.
+
+### Result (4472a3d12) - 2026-12-08
+
+This builds on the earlier Phase 3 backend commit `cb7a9987e`, which added queue wakes and explicit dashboard controls.
+
+**Landed** (`984172b84..4472a3d12`):
+- `da4a6219d`: the `internal/wslockhistory` store, `exec-lock-history.db`.
+  - WAL with `user_version 1`, opened once by the daemon.
+  - Upsert and merge by attempt UUID.
+  - Retention of 2,000 entries or 48 h; eviction happens in the inserting commit.
+  - An unchanged state commits nothing.
+  - Clear keeps running and queued entries.
+  - A RAM snapshot plus a revision counter.
+- `98d6cf25b`: the timeline API and fenced attribution.
+  - `GET /api/locks` is served from memory with the shape `{rev, can_fence, error?, summary{active, remote_active, queued, has_suspect, has_fencing}, hosts[{id, name, domain, status, slots[{key, lane}]}], active[], queued[], history[]}`.
+  - Actions: `POST /api/locks/fence`, `POST /api/locks/cancel` (body `{domain, lane, profile}`) and `POST /api/locks/history/clear`.
+  - Windows `ERROR_ACCESS_DENIED` returns `uac_elevation_required` (409).
+  - Hosted completion and release wakes for one attempt produce a single history entry.
+  - Fenced attribution goes through the projector (`execjob.LockOutcomeSource`).
+  - `/exec/jobs` gains an additive `lock_outcome` field.
+  - The configured profile host list is kept in RAM and reloaded when `exec.lock_profiles` changes globally.
+- `a7ccb666c`: the dashboard UI.
+  - `#locks-trigger`, labelled `Lock <A>[ · R<r>][ +<Q>]`, or a muted `Lock 0` when idle.
+  - The v4 timeline modal: `dashboard-locks.js`, `dashboard-locks-view.js` and `dashboard-locks.css`.
+  - The host queue badge and its popover.
+  - The inspector, with a `WsHoldConfirm` fence, the UAC banner, Dequeue and clear history.
+  - The Exec HUD `Queued #N · lane[/profile]` chip.
+  - Strings in all 11 locale tables, plus node and Chromium tests.
+- `2740fa35a`: three fixes found by the browser test.
+  - Lock overlays get `[hidden]{display:none}`. Before this, a closed popover stayed visible, so Escape closed the whole modal.
+  - The tooltip is hidden before each re-render.
+  - The queued HUD chip is narrower. At 1440×900 the old 325 px chip was folded into the aggregate. The chip now shows `Queued #N · lane[/profile]`, and the ETA moves to the aria-label and the peek.
+- `4472a3d12`: the code-review-lite fix. A pending fence no longer reads as `fenced`.
+  - `Projector.LockOutcome` returns only committed attribution, and `Fencing(domain)` drives the `fencing` display state.
+  - `Daemon.finishLockFence` serializes the commit with history inserts and upgrades the already-settled history entry.
+  - `Hosted.CommitLockFence` merges `fenced` into an already-settled Hosted row.
+  - A failed fence leaves the actual completion outcome in both stores.
+
+**Verification:**
+- P3a, on w5090 with `-race`:
+  - Passing suites: `internal/wslockhistory` 7.361 s, `internal/wslockview` 1.160 s, `internal/execjob` 56.647 s, `cmd/ws-mcp` 778.881 s.
+  - The focused non-short `wsdashboard` suites (`Lock*`, `SendLockWake*`, `ExecHUDLock*`, profile reload) pass in 16.750 s.
+  - `GOOS=windows go vet ./...` passes.
+  - Measured: 10 `GET /api/locks` calls made 0 file opens for cached identities and 0 history-store operations; 1,000 idle SSE reads made 0 file operations.
+- P3b, on w5090:
+  - `--- PASS: TestLocksTimelineBrowser (26.58s)`, covering light/desktop, dark/mobile, light/mobile, dark/desktop/idle and dark/desktop/live.
+  - `TestExecHUDLockAdditionsT0OldDecoder` passes in 1.44 s and `TestFrontendLocksNodeSuite` in 0.11 s.
+  - The final gate, `go test -race -short -v ./internal/wsdashboard/... ./internal/wsi18n/...`, exits 0: wsdashboard 362.277 s, wsi18n 103.003 s, `# skipped 0` for both, 1,933 PASS and 0 FAIL.
+  - Vet passes on linux and `GOOS=windows`. `node --check` is clean, the locks helper tests pass 10/10, and every asset is under 40,960 B.
+- Review fix `4472a3d12`, on w5090:
+  - Vet and `GOOS=windows go vet ./...` pass.
+  - `-race` passes: `internal/wslockview` 1.155 s, `internal/execjob` 57.142 s.
+  - `-race -run "Lock|ExecHUDLock|SendLockWake" ./internal/wsdashboard/` passes in 26.115 s, and `-race -short ./internal/wsdashboard/...` in 368.220 s.
+  - New tests:
+    - `TestLockFenceCompletionDuringAction`: denied and successful fences, with the completion delivered inside the fence callback, then both SQLite stores reopened.
+    - `TestHostedLockFenceReconcilesSettledRow`.
+- Review: code-review-lite ran on `develop...2740fa35a` and raised one Important finding: a pending fence attribution was persisted when the job completed at the same time. It is fixed in `4472a3d12`. There were no Critical or Minor findings.
+- Visual comparison:
+  - The captures are in `ai-docs/assets/mockups/261207/exec-lock-queue-timeline/compare/`. They stay local because `.gitignore` excludes mockup PNGs.
+  - compared `compare/default-impl.png` vs `compare/default-mockup.png`: match
+  - compared `compare/timeout-fetch-impl.png` vs `compare/timeout-fetch-mockup.png`: match
+  - compared `compare/idle-impl.png` vs `compare/idle-mockup.png`: match
+  - compared `compare/mobile-impl.png` vs `compare/mobile-mockup.png`: match
+  - Intentional deviations:
+    - `(2828)=b`: the summary has no denominator (`3 running · 2 remote · 2 queued`).
+    - `(2860)=ok`: the wait is normal-aligned.
+    - The fixture uses neutral host names (`Local`, `builder`).
+  - Fixture differences:
+    - The idle fixture has no past bars.
+    - The mobile capture shows the inspector hint instead of a selected item.
+    - The timeout-fetch capture still shows the `Fence sent` banner from the previous test step.
+
+**Pre-existing failures (not caused by this branch):**
+- Full non-short `wsdashboard`, all failing the same way at base `7d89c7063`:
+  - `TestCompanionDogfoodFixesNodeSuite`
+  - `TestCompanionMotionPoseFeedbackContracts`
+  - `TestFrontendDumpClientContracts` (`dashboard-shell-host.js` is 41,180 B, over the 40,960 B limit)
+  - `TestFrontendLoafPhase2Contracts`
+  - `TestSessionSwapCancelFallback`
+- `TestGitWatcherMetadataSafetyRefreshAndNoConsumers`: a synchronization gap in gitbadge code this branch does not change.
+- `TestExecHUDBrowser` and `TestExecHUDReviewBrowser` when run non-short: they fail the same way at `98d6cf25b`.
+
+The full non-short `wsdashboard` suite routinely needs 45–60 min on w5090, so `-short` plus targeted suites replaced it.
+
+**Follow-ups:**
+- On narrow widths, when the queued chip folds into the Exec HUD aggregate, the aggregate does not show the queued text.
+- At 390 px, the English `HOST / SLOT` axis label overlaps the `-9h` tick label.
+- A fence can succeed on an attempt that timed out while the fence was in progress. `Hosted.CommitLockFence` then writes `fenced` directly, but the history store's tie rule in `MergeOutcome` keeps its stored `timeout`. Both rank equally, so the Hosted row and the history entry can disagree.
