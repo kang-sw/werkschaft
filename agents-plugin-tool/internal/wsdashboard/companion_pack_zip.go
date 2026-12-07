@@ -397,9 +397,10 @@ func (a *companionArchive) prepare(id string, files companionPackFiles, budget i
 	if problems := companionPackClipProblems(pack); len(problems) > 0 {
 		return nil, companionFail(id, companionManifestName, "%s", strings.Join(problems, "; "))
 	}
+	declaredStickers := declaredCompanionStickerFiles(pack.manifest)
 	for _, name := range sortedCompanionKeys(files) {
 		_, clip := pack.clips[name]
-		if _, referenced := pack.assets[name]; name != companionManifestName && !referenced && !clip {
+		if _, referenced := pack.assets[name]; name != companionManifestName && !referenced && !clip && !declaredStickers[name] {
 			return nil, companionFail(id, name, "file is not referenced by pack.json")
 		}
 	}

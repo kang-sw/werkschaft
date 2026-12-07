@@ -152,3 +152,51 @@ func TestCompanionStickerExportAndStudioPreservation(t *testing.T) {
 		t.Fatal("ZIP round trip changed manifest or sticker")
 	}
 }
+
+func TestCompanionStickerZIPDroppedRasters(t *testing.T) {
+	for _, tc := range []struct {
+		name, metadata string
+		side           int
+		extra          bool
+	}{
+		{"metadata", `,"size_m":0`, 1, false},
+		{"dimensions", "", 1025, false},
+		{"undeclared", `,"size_m":0`, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entries := []companionZipEntry{
+				{name: "pack.json", data: companionTestVRMManifest("sticker", "model.vrm", `,"stickers":{"bad":{"file":"bad.png"`+tc.metadata+`},"good":{"file":"good.png"}}`)},
+				{name: "model.vrm", data: syntheticVRM1GLB()},
+				{name: "bad.png", data: stickerTestPNG(t, tc.side)},
+				{name: "good.png", data: stickerTestPNG(t, 1)},
+			}
+			if tc.extra {
+				entries = append(entries, companionZipEntry{name: "extra.png", data: stickerTestPNG(t, 1)})
+			}
+			for i := range entries {
+				entries[i].name = "sticker/" + entries[i].name
+			}
+			entries = append(entries, companionZipEntry{name: "marketplace.json", data: []byte(`{"schema":"ws-companion-marketplace/v1","name":"Test","packs":[{"id":"sticker","name":"Sticker","version":"1","path":"sticker"}]}`)})
+			pack, err := companionPreparedExport(t, companionTestZip(t, entries...), "sticker", companionCacheCap)
+			if tc.extra {
+				if err == nil {
+					t.Fatal("undeclared raster accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var obj struct{ Stickers map[string]companionSticker }
+			if err := json.Unmarshal(pack.effectiveManifest, &obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := obj.Stickers["bad"]; ok {
+				t.Fatal("bad sticker retained")
+			}
+			if len(obj.Stickers) != 1 || len(pack.info.ClipWarnings) == 0 || len(pack.assets["bad.png"]) != 0 || len(pack.assets["good.png"]) == 0 || len(pack.assets["model.vrm"]) == 0 {
+				t.Fatalf("incorrect import: %+v", pack.info)
+			}
+		})
+	}
+}

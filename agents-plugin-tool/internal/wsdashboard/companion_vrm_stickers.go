@@ -14,6 +14,24 @@ type companionSticker struct {
 	Layer string    `json:"layer"`
 }
 
+// Declared names include rejected cosmetics so ZIP can discard their bytes.
+func declaredCompanionStickerFiles(raw []byte) map[string]bool {
+	result := map[string]bool{}
+	obj, _ := parseCompanionObject(raw)
+	entries, _ := parseCompanionObject(obj["stickers"])
+	for _, raw := range entries {
+		entry, err := parseCompanionObject(raw)
+		if err != nil {
+			continue
+		}
+		var file string
+		if json.Unmarshal(entry["file"], &file) == nil && validCompanionRaster(file) {
+			result[file] = true
+		}
+	}
+	return result
+}
+
 func parseCompanionStickers(obj companionObject) (map[string]companionSticker, []string) {
 	result := map[string]companionSticker{}
 	var warnings []string
