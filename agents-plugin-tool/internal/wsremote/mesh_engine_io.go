@@ -266,7 +266,7 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 			return err
 		}
 		e.capSeen[f.SrcHost] = true
-		e.publishPeerFeatures(true)
+		e.publishPeerFeatures()
 	case "directory_snapshot", "directory_delta":
 		d, _ := e.bridge.opts.Store.MeshPeerDirectory(f.SrcHost)
 		d.HostID = f.SrcHost
@@ -298,7 +298,7 @@ func (e *MeshEngine) inbound(ctx context.Context, f meshFrame) error {
 				if err = e.bridge.opts.Store.setPeerFeatures(f.SrcHost, []string{}, &e.binding); err != nil {
 					return err
 				}
-				e.publishPeerFeatures(true)
+				e.publishPeerFeatures()
 			}
 			delete(e.capSeen, f.SrcHost)
 		}

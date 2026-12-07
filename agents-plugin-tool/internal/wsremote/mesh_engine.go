@@ -124,10 +124,7 @@ func (b *Bridge) initMesh() {
 		peers: map[string]meshEnginePeer{}, capSeen: map[string]bool{}, sessions: map[string]SessionDirectoryEntry{}, warnings: map[string]MeshRosterWarning{},
 		flights: map[string]MeshOutboxRow{}, state: ConnDisconnected, backoff: b.opts.RetryInitial}
 	e.gate.Store(&meshGateSnapshot{sessions: map[string]SessionDirectoryEntry{}, peers: map[string]meshEnginePeer{}})
-	e.publishEmptyPeerFeatures()
-	if a, _ := b.opts.Store.meshAccountSnapshot(); a.State == "member" && a.AccountID != "" && a.RelayURL != "" {
-		e.publishPeerFeatures(false)
-	}
+	e.publishInitialPeerFeatures()
 	e.publishStatus()
 	e.store.SetMeshContext(MeshContext{HostID: b.opts.Store.HostIdentity().HostID, SessionLabel: e.sessionLabel,
 		PauseGeneration: func() int64 { return int64(e.gate.Load().pauseSeq) }, OnTrip: e.onTrip})
@@ -176,16 +173,37 @@ func (e *MeshEngine) publishEmptyPeerFeatures() {
 	snap := map[string]map[string]bool{}
 	e.peerFeatures.Store(&snap)
 }
-func (e *MeshEngine) publishPeerFeatures(filterByPeers bool) {
+func (e *MeshEngine) publishInitialPeerFeatures() {
+	e.publishEmptyPeerFeatures()
+	a, _ := e.bridge.opts.Store.meshAccountSnapshot()
+	if a.State != "member" || a.AccountID == "" || a.RelayURL == "" || e.bridge.account == nil || e.bridge.account.roster == nil {
+		return
+	}
+	host := e.bridge.opts.Store.HostIdentity().HostID
+	own, ownOK := e.bridge.account.roster.HostByID(host)
+	if !ownOK || !own.Active || own.Ed25519Pub != accountPublic(a.ApproverPrivate) {
+		return
+	}
+	active := map[string]bool{}
+	for _, p := range e.bridge.account.roster.Subjects() {
+		if p.Kind == "host" && p.Active && p.SubjectID != host {
+			active[p.SubjectID] = true
+		}
+	}
+	e.publishPeerFeaturesFor(active)
+}
+func (e *MeshEngine) publishPeerFeatures() {
+	active := make(map[string]bool, len(e.peers))
+	for host := range e.peers {
+		active[host] = true
+	}
+	e.publishPeerFeaturesFor(active)
+}
+func (e *MeshEngine) publishPeerFeaturesFor(active map[string]bool) {
 	raw := e.bridge.opts.Store.PeerFeatures()
 	snap := make(map[string]map[string]bool, len(raw))
 	for host, features := range raw {
-		if filterByPeers {
-			if _, ok := e.peers[host]; !ok {
-				continue
-			}
-		}
-		if len(features) == 0 {
+		if !active[host] || len(features) == 0 {
 			continue
 		}
 		set := make(map[string]bool, len(features))
@@ -461,7 +479,7 @@ func (e *MeshEngine) refresh() error {
 			}
 		}
 	}
-	e.publishPeerFeatures(true)
+	e.publishPeerFeatures()
 	e.feedDirectory()
 	e.enabled = e.bridge.opts.Store.MeshEnabled()
 	nextDir := e.bridge.ListSessions()
