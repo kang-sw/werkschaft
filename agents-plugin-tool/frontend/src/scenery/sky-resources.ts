@@ -87,4 +87,3 @@ export function destroySkyResources(gl: WebGL2RenderingContext, res: SkyResource
   for (const vao of [res.vao, res.precipVao]) if (vao) gl.deleteVertexArray(vao);
   for (const buf of [res.precipQuadBuf, res.precipInstBuf]) if (buf) gl.deleteBuffer(buf);
 }
-
