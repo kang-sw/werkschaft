@@ -5,7 +5,12 @@ export async function hostAuth(relay, host, token) {
   const env = relay.env;
   if (token && env.HOST_TOKEN && equal(token, env.HOST_TOKEN)) return { authorized: true, configured: true };
   const response = await directory(env).fetch(internalRequest("host-auth", { host, token }));
-  if (!response.ok) throw new Error("directory unavailable");
+  if (!response.ok) {
+    const cause = new Error("directory unavailable");
+    if ((response.status === 429 || response.status === 503) &&
+      (await response.json()).error === "quota_exceeded") cause.code = "quota_exceeded";
+    throw cause;
+  }
   const result = await response.json();
   for (const effect of result.effects ?? []) await applyEffect(relay, effect);
   return { ...result, configured: Boolean(env.HOST_TOKEN || result.configured) };

@@ -1,3 +1,4 @@
+import { storageCode, storageError } from "./storage-error.js";
 import { RelayStore } from "./store.js";
 import { meshSnapshot, postMeshPause, meshEffectChanges, deliverMeshEffects } from "./mesh-directory.js";
 import {
@@ -71,7 +72,6 @@ export class AccountDirectoryDO {
     const roster = await Roster.create(root);
     await roster.extend(this.store.list("entry").map(row => row.value));
     this.roster = roster;
-    await this.updateAlarm();
   }
   serial(operation) {
     const result = this.tail.then(() => this.ready).then(operation);
@@ -83,7 +83,7 @@ export class AccountDirectoryDO {
     // Pure committed-snapshot reads must not queue behind a mutation waiting
     // on relay effects: a relay may itself be awaiting this authentication.
     if (["/__internal/host-auth", "/__internal/health", "/__internal/mesh-state"].includes(url.pathname)) {
-      return this.readInternal(request).catch(() => error(500, "store_error"));
+      return this.readInternal(request).catch(storageError);
     }
     const route = url.pathname.startsWith("/v1/account/") ? url.pathname.slice(12) : "";
     const cors = browserRoutes.has(route);
@@ -91,7 +91,7 @@ export class AccountDirectoryDO {
     return this.serial(async () => {
       try { return await this.http(request, route, url); }
       finally { await this.updateAlarm(); }
-    }).catch(e => error(e.code ? status(e.code) : 500, e.code ?? "store_error"))
+    }).catch(e => e.code && storageCode(e) !== "quota_exceeded" ? error(status(e.code), e.code) : storageError(e))
       .then(response => cors ? withCORS(response) : response);
   }
   async readInternal(request) {
@@ -305,10 +305,10 @@ export class AccountDirectoryDO {
     const nonceKey = JSON.stringify([sub.subject_id, headers["X-WS-Nonce"]]);
     const old = this.store.get("nonce", nonceKey);
     if (old !== undefined && Date.now() - old < 300000) fail("replayed_request");
-    const changes = this.store.list("nonce").filter(row => row.id !== nonceKey && Date.now() - row.value >= 300000)
-      .map(row => ["nonce", row.id, undefined]);
+    // Each accepted request keeps its durable nonce; cleanup belongs to the
+    // alarm, so reads never delete unrelated expired rows or weaken replay checks.
     await this.armAt(Date.now() + 300000);
-    await this.store.commit([...changes, ["nonce", nonceKey, Date.now()]]);
+    await this.store.commit([["nonce", nonceKey, Date.now()]]);
     return sub.subject_id;
   }
   async postGrant(request, body) {

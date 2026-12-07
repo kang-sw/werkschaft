@@ -6,7 +6,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "test": "node --test",
-    "check": "node --check src/worker.js && node --check src/blobs.js && node --check src/store.js && node --check src/account.js && node --check src/account-records.js && node --check src/account-relay.js && node --check src/mesh.js && node --check src/mesh-store.js && node --check src/mesh-directory.js && node --check src/mesh-pause.js",
+    "check": "node --check src/worker.js && node --check src/blobs.js && node --check src/storage-error.js && node --check src/store.js && node --check src/account.js && node --check src/account-records.js && node --check src/account-relay.js && node --check src/mesh.js && node --check src/mesh-store.js && node --check src/mesh-directory.js && node --check src/mesh-pause.js",
     "deploy": "npx wrangler deploy"
   }
 }

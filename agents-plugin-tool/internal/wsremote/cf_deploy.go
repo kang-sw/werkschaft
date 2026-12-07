@@ -520,7 +520,7 @@ func (r *CFDeployRunner) verifyPropagation(ctx context.Context, workerURL, hostI
 		if remaining <= 0 || verifyCtx.Err() != nil {
 			break
 		}
-		delay := time.Duration(min(attempts, 5)) * time.Second
+		delay := relayPollDelay(err, time.Duration(min(attempts, 5))*time.Second)
 		if delay > remaining {
 			delay = remaining
 		}
@@ -535,7 +535,7 @@ func (r *CFDeployRunner) verifyPropagation(ctx context.Context, workerURL, hostI
 	if health.Error != nil {
 		status = health.Error.StatusCode
 		switch health.Error.Code {
-		case "unconfigured", "unauthorized", "forbidden", "not_found", "rate_limited", "dns_lookup_failed", "tls_handshake_failed", "connection_refused", "timeout", "decode_error", "network_or_protocol_error":
+		case "unconfigured", "unauthorized", "forbidden", "not_found", "rate_limited", "quota_exceeded", "store_error", "dns_lookup_failed", "tls_handshake_failed", "connection_refused", "timeout", "decode_error", "network_or_protocol_error":
 			code = health.Error.Code
 		default:
 			if status == 0 && err != nil {

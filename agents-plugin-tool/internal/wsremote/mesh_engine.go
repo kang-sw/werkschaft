@@ -329,7 +329,7 @@ func (e *MeshEngine) run(ctx context.Context) {
 		}
 		if e.bound && e.ws == nil && !e.bridge.opts.Now().Before(e.nextRetry) {
 			if err := e.connect(ctx); err != nil {
-				e.failed()
+				e.failedPoll(err)
 			}
 		}
 		e.publishStatus()
@@ -362,7 +362,7 @@ func (e *MeshEngine) run(ctx context.Context) {
 			if r.err != nil {
 				e.failed()
 			} else if err := e.frame(ctx, r.frame); err != nil {
-				e.failed()
+				e.failedPoll(err)
 			}
 		case <-ticker.C:
 			if !time.Now().Before(e.nextNoticeRetry) {

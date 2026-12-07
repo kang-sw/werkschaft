@@ -35,6 +35,10 @@ func accountErrorCode(err error) string {
 	if errors.As(err, &leave) {
 		return "needs_approver_revoke"
 	}
+	var api *APIError
+	if errors.As(err, &api) && (api.Code == "quota_exceeded" || api.Code == "store_error" || api.Code == "rate_limited") {
+		return api.Code
+	}
 	var e *account.Error
 	if errors.As(err, &e) {
 		if e.Code == "stale_pause" || e.Code == "relay_unavailable" {
@@ -44,7 +48,7 @@ func accountErrorCode(err error) string {
 			return e.Code
 		}
 		switch e.Code {
-		case "invalid_record", "unauthorized", "stale_request", "replayed_request", "unknown_issuer", "invalid_signature", "issuer_invalid", "unknown_subject", "account_mismatch", "revoked_subject", "subject_conflict", "token_conflict", "head_mismatch", "unclaimed", "already_claimed", "rate_limited", "unconfigured", "store_error", "invalid_body", "unknown_device", "host_mismatch", "slot_exists", "enrollment_expired", "sas_mismatch", "v2_required", "finish_setup_needed", "not_member", "subject_active", "not_approver":
+		case "invalid_record", "unauthorized", "stale_request", "replayed_request", "unknown_issuer", "invalid_signature", "issuer_invalid", "unknown_subject", "account_mismatch", "revoked_subject", "subject_conflict", "token_conflict", "head_mismatch", "unclaimed", "already_claimed", "rate_limited", "quota_exceeded", "unconfigured", "store_error", "invalid_body", "unknown_device", "host_mismatch", "slot_exists", "enrollment_expired", "sas_mismatch", "v2_required", "finish_setup_needed", "not_member", "subject_active", "not_approver":
 			return e.Code
 		}
 	}
@@ -102,6 +106,9 @@ func (c *AccountClient) request(ctx context.Context, method, path string, body, 
 		}
 		_ = dec.Decode(&v)
 		code := accountErrorCode(&account.Error{Code: v.Error})
+		if resp.StatusCode == http.StatusTooManyRequests && code != "quota_exceeded" {
+			code = "rate_limited"
+		}
 		return &AccountHTTPError{resp.StatusCode, &account.Error{Code: code}}
 	}
 	if out != nil && dec.Decode(out) != nil {

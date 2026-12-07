@@ -235,3 +235,27 @@ test("reads never postpone cleanup retry alarms and later effects cannot overtak
   assert.equal(directory.store.list("effect").length, 0);
   assert.equal(h.accountContext().storage.alarm, null);
 });
+
+test("device reads write only their durable nonce; alarms batch expiry and replay remains blocked after wake", async t => {
+  const { h, post, headers } = await setup(t);
+  assert.equal((await post("\${h_root}")).status, 201);
+  const path = "/v1/account/roster", ctx = h.accountContext();
+  const old = headers(path);
+  assert.equal((await h.http(path, { headers: old })).status, 200);
+  const alarms = ctx.storage.alarmWrites;
+  h.now += 1000;
+  const fresh = headers(path, "second-0123456789abcdef");
+  const writes = ctx.storage.sql.writes;
+  assert.equal((await h.http(path, { headers: fresh })).status, 200);
+  assert.equal(ctx.storage.sql.writes - writes, 1, "one insert, no cleanup writes");
+  assert.equal(ctx.storage.alarmWrites, alarms, "already armed alarm is retained");
+  await h.hibernate();
+  assert.equal((await h.http(path, { headers: fresh })).body.error, "replayed_request");
+  h.now += 300000;
+  const before = ctx.storage.sql.writes;
+  assert.equal((await h.http(path, { headers: headers(path, "third-0123456789abcdef") })).status, 200);
+  assert.equal(ctx.storage.sql.writes - before, 1, "expired unrelated nonces wait for the alarm");
+  assert.equal(ctx.runtime().store.list("nonce").length, 3);
+  await h.sweep();
+  assert.equal(ctx.runtime().store.list("nonce").length, 1);
+});
