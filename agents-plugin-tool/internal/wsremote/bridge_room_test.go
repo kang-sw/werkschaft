@@ -208,6 +208,55 @@ func TestBridgeRoomGuestMalformedAndTransientAdmission(t *testing.T) {
 	}
 }
 
+func TestBridgeRoomCapabilityGainSendsManifestBeforeInjectedEvent(t *testing.T) {
+	f, owners := newRoomBridgeOwners(t, true)
+	f.start()
+	roomRuntimeCap(t, f, owners[0])
+	m := roomRuntimeManifest(f, owners[0].d.SlotID)
+	roomRuntimeUpsert(t, f, owners[0], m)
+	h := roomRuntimeHuman(t, f, owners[0], "racing-human")
+
+	// The callback runs after the owner snapshot is published but before the
+	// actor queues the initial manifests, matching an agent reply racing that
+	// gap. The human event above is already queued for the remote owner.
+	f.command(func() {
+		prior := f.bridge.onRoomSyncGained
+		f.bridge.onRoomSyncGained = func(slot RoomOwnerSlot) {
+			prior(slot)
+			if err := f.mailbox.SendReply("session", h.Handle, "racing-agent"); err != nil {
+				t.Errorf("queue racing room reply: %v", err)
+			}
+		}
+		raw, _ := json.Marshal(DeviceCapabilitiesEnvelope{V: 1, Type: "device_capabilities", Features: []string{roomSyncFeature}})
+		if !f.bridge.admitDeviceCapabilities(owners[1].d, raw) {
+			t.Error("capabilities not admitted")
+		}
+	})
+	var sent []TransportEnvelope
+	for _, e := range f.mock.take() {
+		if e.Kind != TransportSendEnvelope || e.SlotID != owners[1].d.SlotID {
+			continue
+		}
+		got := f.open(owners[1].d, owners[1].key, e)
+		if got["type"] == "room_sync_event" || got["type"] == "room_sync_manifest" {
+			sent = append(sent, e)
+		}
+	}
+	if len(sent) != 2 {
+		t.Fatalf("initial room sends to owner2 = %d, want manifest and agent event", len(sent))
+	}
+	for i, e := range sent {
+		got := f.open(owners[1].d, owners[1].key, e)
+		want := "room_sync_manifest"
+		if i == 1 {
+			want = "room_sync_event"
+		}
+		if got["type"] != want {
+			t.Fatalf("send %d type = %v, want %s", i, got["type"], want)
+		}
+	}
+}
+
 func TestBridgeRoomIndependentFlightsPushAndPruning(t *testing.T) {
 	f, owners := newRoomBridgeOwners(t, true)
 	push := &roomRuntimePush{sent: make(chan struct{}, 16)}

@@ -30,7 +30,14 @@ func (s *Store) PendingRoomSync(deviceID string, limit int) ([]RoomSyncRow, erro
 			out = append(out, r)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	sort.SliceStable(out, func(i, j int) bool {
+		manifestI := out[i].Kind == "room_sync_manifest"
+		manifestJ := out[j].Kind == "room_sync_manifest"
+		if manifestI != manifestJ {
+			return manifestI
+		}
+		return out[i].Seq < out[j].Seq
+	})
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}

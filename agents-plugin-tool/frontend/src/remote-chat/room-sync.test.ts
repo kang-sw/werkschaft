@@ -162,6 +162,25 @@ test("offline catch-up creates unknown rooms before display-only events and reta
   assert.deepEqual(await f.store.listForwardDeliveries(), []);
 });
 
+test("event-first replay creates a rev0 placeholder and later manifest fills it without losing the message", async t => {
+  const f = await setup(); t.after(() => f.broker.close());
+  await f.adapters[0]!.emit(syncEvent({ origin_event_id: "early", text: "arrived first" }));
+  const placeholder = f.broker.getConversation("remote-room")!;
+  assert.equal(placeholder.fanout_mode, "daemon");
+  assert.equal(placeholder.manifest_rev, 0);
+  assert.equal(placeholder.room_title, "");
+  assert.equal(placeholder.updated_by_device, "");
+  assert.deepEqual(placeholder.members, [{ host_id: "host_one", session_reply_id: "alpha" }]);
+  assert.deepEqual((await f.broker.getTimeline("remote-room")).map(m => m.text), ["arrived first"]);
+
+  await f.adapters[0]!.emit({ v: 1, type: "room_sync_manifest", event_id: "manifest-late", manifest: manifest(), ts });
+  const filled = f.broker.getConversation("remote-room")!;
+  assert.equal(filled.manifest_rev, 1);
+  assert.equal(filled.room_title, "Remote room");
+  assert.equal(filled.updated_by_device, "device-one");
+  assert.deepEqual((await f.broker.getTimeline("remote-room")).map(m => m.event_id), ["early"]);
+});
+
 test("concurrent manifest revisions converge in either order using a lexical device tie-break", async t => {
   const a = manifest({ manifest_rev: 8, updated_by_device: "device-a", title: "A" });
   const z = manifest({ manifest_rev: 8, updated_by_device: "device-z", title: "Z", paused: true });

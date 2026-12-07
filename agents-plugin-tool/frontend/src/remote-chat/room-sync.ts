@@ -152,9 +152,19 @@ export class RoomSync {
   }
 
   async event(event: RoomSyncEventEnvelope): Promise<void> {
-    const room = await this.context.store.getConversation(event.conv_id);
-    // A replayed manifest precedes its events; an absent room must remain replayable.
-    if (!room) throw new Error("Room manifest has not arrived");
+    const current = await this.context.store.getConversation(event.conv_id);
+    // A relay replay may expose an event before its manifest. Persist a
+    // display-only placeholder so the cursor can advance; the later manifest
+    // fills its metadata without replacing the retained message.
+    const members = event.origin_host_id && (event.session_reply_id || event.role === "human") ? [{
+      host_id: event.origin_host_id, session_reply_id: event.session_reply_id,
+    }] : [];
+    const room: ConversationRecord = current ?? {
+      conv_id: event.conv_id, conv_kind: "group", room_title: "", members,
+      fanout_mode: "daemon", manifest_rev: 0, updated_by_device: "",
+      hop_count: 0, hop_budget: 12, hop_paused: false, muted: false, auto_flush: false,
+      pending_flush_event_ids: [], forward_pending_event_ids: [], created_at: event.ts, updated_at: event.ts,
+    };
     if (await this.context.store.hasSeen(event.origin_event_id)) return;
     const message: ChatMessage = {
       event_id: event.origin_event_id, origin_event_id: event.origin_event_id, conv_id: event.conv_id,

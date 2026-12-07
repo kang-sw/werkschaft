@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { LocalDaemonHostAdapter, RemoteRelayHostAdapter } from "./adapters.ts";
 import type { AdapterEvent } from "./adapters.ts";
+import { RemoteChatBroker } from "./broker.ts";
 import { decodeBase64URL, deriveDirectionalKeys, encodeBase64URL, generateX25519KeyPair, openEnvelope, sealEnvelope } from "./crypto.ts";
+import { FakeClock } from "./broker-fixture.test.ts";
 import { FakeTimers, sockets } from "./recovery-fixtures.test.ts";
 import { manifest, syncEvent, ts } from "./room-fixture.test.ts";
+import { MemoryStore } from "./storage.ts";
 import type { HostEnvelope, HostRecord } from "./types.ts";
 
-async function relay() {
+async function relay(persistHost?: (host: HostRecord) => Promise<void>) {
   const device = generateX25519KeyPair(), hostKeys = generateX25519KeyPair();
   const host: HostRecord = { host_id: "host_one", host_name: "Host", relay_url: "https://relay.example",
     status: "paired", is_local: false, account_id: "account-one", slot_id: "device-one", slot_token: "token",
@@ -17,7 +20,7 @@ async function relay() {
   const ws = sockets(), timers = new FakeTimers();
   const saved: number[] = [], events: AdapterEvent[] = [];
   const adapter = new RemoteRelayHostAdapter(host, { socketFactory: ws.factory, timers,
-    persistHost: async h => { saved.push(h.last_seq); } });
+    persistHost: async h => { saved.push(h.last_seq); await persistHost?.(h); } });
   adapter.subscribe(event => { if (event.type !== "state") events.push(event); });
   const plain = (frame: Record<string, unknown>) => JSON.parse(new TextDecoder().decode(
     openEnvelope(keys.d2h, host.host_id, host.slot_id!, "d2h", String(frame.envelope_id), String(frame.ciphertext)))) as Record<string, unknown>;
@@ -27,7 +30,7 @@ async function relay() {
       new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value)));
     return { type: "envelope", envelope_id, ciphertext, seq };
   }
-  return { ws, timers, adapter, saved, events, plain, incoming };
+  return { ws, timers, adapter, saved, events, plain, incoming, host };
 }
 
 test("every relay connect and reconnect advertises exactly room_sync; local drawer never advertises", async t => {
@@ -49,8 +52,8 @@ test("encrypted room manifests/events and directory capability updates reach per
   const f = await relay(); t.after(() => f.adapter.disconnect());
   f.adapter.connect(); const socket = f.ws.all[0]!; socket.open();
   const frames = [
-    { v: 1, type: "room_sync_manifest", event_id: "manifest-wire", manifest: manifest(), ts },
     syncEvent(),
+    { v: 1, type: "room_sync_manifest", event_id: "manifest-wire", manifest: manifest(), ts },
     { v: 1, type: "directory_snapshot", entries: [], daemon_room_fanout: true, ts },
     { v: 1, type: "directory_delta", upsert: [], remove: [], daemon_room_fanout: false, ts },
   ];
@@ -58,6 +61,25 @@ test("encrypted room manifests/events and directory capability updates reach per
   await socket.waitForSend(raw => raw === '{"type":"ack","up_to_seq":4}');
   assert.deepEqual(f.saved, [1, 2, 3, 4]);
   assert.deepEqual(f.events.map(e => { const { fromFlush, relaySeq, ...event } = e as HostEnvelope & { fromFlush?: boolean; relaySeq?: number }; return event; }), frames);
+});
+
+test("event-first room replay advances the broker cursor and later manifest retains the message", async t => {
+  const store = new MemoryStore();
+  const f = await relay(async host => { await store.putHost(host); });
+  await store.putHost(f.host);
+  const broker = new RemoteChatBroker({ store, clock: new FakeClock(), newId: (() => { let id = 0; return () => "broker-" + ++id; })() });
+  await broker.addAdapter(f.adapter);
+  t.after(() => { broker.close(); f.adapter.disconnect(); });
+  f.adapter.connect(); const socket = f.ws.all[0]!; socket.open();
+  socket.message(f.incoming(syncEvent({ origin_event_id: "early", text: "arrived first" }), 1));
+  socket.message(f.incoming({ v: 1, type: "room_sync_manifest", event_id: "manifest-late", manifest: manifest(), ts }, 2));
+  await socket.waitForSend(raw => raw === '{"type":"ack","up_to_seq":2}');
+  await broker.idle();
+  assert.equal((await store.getHost(f.host.host_id))?.last_seq, 2);
+  const placeholder = broker.getConversation("remote-room")!;
+  assert.equal(placeholder.manifest_rev, 1);
+  assert.equal(placeholder.room_title, "Remote room");
+  assert.deepEqual((await broker.getTimeline("remote-room")).map(message => message.event_id), ["early"]);
 });
 
 test("malformed room envelopes reject unknown, duplicate, missing and invalid nested fields without cursor advance", async t => {

@@ -171,6 +171,11 @@ func (b *Bridge) roomSyncEvent(ev TransportEvent) {
 	}
 }
 
+func (b *Bridge) roomSyncSlotPending(slotID string) bool {
+	_, ok := b.roomSync.manifests[slotID]
+	return ok
+}
+
 func (b *Bridge) drainRoomSync() {
 	m := b.roomSync.mailbox
 	if m == nil {
@@ -200,6 +205,9 @@ func (b *Bridge) drainRoomSync() {
 			continue
 		}
 		for _, row := range rows {
+			if b.roomSyncSlotPending(d.SlotID) {
+				continue
+			}
 			pending[row.Seq] = true
 			if !b.roomSyncOwner(d, row) || !b.anyRemoteConnected() {
 				continue
