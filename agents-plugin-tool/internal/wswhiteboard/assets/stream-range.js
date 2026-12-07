@@ -38,24 +38,28 @@
     });
     return nearest;
   }
-  // Keep visible geometry in its frame. Pointer-proven work uses a microtask
-  // only while paused, when webviews may withhold rAF; automatic work parks.
+  // Prefer frame geometry, but explicit input must also settle when a webview
+  // withholds frames. The timer drains forced actions only, at most once.
   function forceResume(h, action) {
     resumeActions.forEach(function (item) { if (item.h === h && (!action || item.run === action)) item.force = true; });
-    if (!pagePaused()) { resume(); return; }
-    Promise.resolve().then(function () {
+    if (!pagePaused()) resume();
+    var epoch = historyEpoch;
+    function drainForced() {
+      if (epoch !== historyEpoch) return;
       var actions = resumeActions.filter(function (item) { return item.force; });
       resumeActions = resumeActions.filter(function (item) { return !item.force; });
       actions.forEach(function (item) {
         try { item.resolve(item.run()); } catch (e) { item.reject(e); }
       });
-    });
+    }
+    if (pagePaused()) Promise.resolve().then(drainForced);
+    else window.setTimeout(drainForced, 0);
   }
   // The shared explicit fallback also handles item-only 0/0 gaps and refused
   // pages. A complete answer may fill by index when a range cannot be cut.
   function gapFallback(h, gap, direction) {
     var epoch = historyEpoch;
-    return hydrateTopic(h.closest('.topic')).then(function () {
+    return hydrateTopic(h.closest('.topic'), { immediate: true }).then(function () {
       if (epoch !== historyEpoch) return;
       return resume(h, function () { if (!lazy(gap) && gap.isConnected) load(h, gap, direction, null, true); }, true);
     });
@@ -412,7 +416,19 @@
         if (/^e[1-9]/.test(key) ? inside(key) : after === 0 && key && !present.has(key)) { present.add(key); out.push(row); }
         return;
       }
-      var keep = ids.filter(inside);
+      // CreatedRows emits one numeric entry plus ask siblings for the same
+      // turn. Their range belongs to that primary entry; distinct numeric
+      // entries still go through the fold overlap guard below.
+      var primary = ids.filter(function (id) { return /^e[1-9][0-9]*$/.test(id); });
+      var asks = primary.length === 1 && inside(primary[0]) &&
+        ids.every(function (id) { return id === primary[0] || /^ask:[1-9][0-9]*$/.test(id); });
+      if (asks) {
+        row.querySelectorAll('.wb-entry[data-entry]').forEach(function (entry) {
+          if (present.has(entry.getAttribute('data-entry'))) entry.remove();
+        });
+      }
+      var keep = ids.filter(function (id) { return inside(id) || asks && /^ask:[1-9][0-9]*$/.test(id) && !present.has(id); });
+      if (asks) ids = keep.slice();
       if (!keep.length) return;
       if (keep.length < ids.length) {
         var lo = ids.indexOf(keep[0]);
@@ -509,7 +525,11 @@
     var result = rangeRows(h, Array.from(tpl.content.children), after, before), rows = result.rows;
     if (!rows) {
       rangeWarn(h, gap, result.reason);
-      if (explicit) { rangeRefused.add(gap); return gapFallback(h, gap, up ? 'up' : 'down'); }
+      if (explicit) {
+        rangeRefused.add(gap);
+        function retryable() { if (lazy(gap)) rangeRefused.delete(gap); }
+        return gapFallback(h, gap, up ? 'up' : 'down').then(retryable, function (e) { retryable(); throw e; });
+      }
       return;
     }
     var added = rows.reduce(function (sum, row) { return sum + (+row.getAttribute('data-count') || 1); }, 0);
