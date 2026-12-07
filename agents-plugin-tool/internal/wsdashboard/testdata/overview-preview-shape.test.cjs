@@ -235,6 +235,7 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
   ]);
   bgal.hidden = true;
 
+  const sourceAgo = new El('time', { class: 'tago', 'data-at': '1700000000000', datetime: '2023-11-14T22:13:20Z', title: 'November 14, 2023 at 22:13', _text: '5m' });
   const topic = new El('section', {
     class: 'topic quiet',
     id: 'topic-alpha',
@@ -247,6 +248,7 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
     new El('div', { class: 'tophead', id: 'th-alpha' }, [
       new El('div', { class: 'tbar', id: 'tb-alpha' }, [
         new El('span', { class: 'tname', id: 'tn-alpha', _text: 'Alpha Topic' }),
+        sourceAgo,
         new El('span', { class: 'topic-state dw', role: 'button', tabindex: '0', 'aria-expanded': 'true', 'aria-label': 'Discussing' }, [
           new El('span', { class: 'wb-state-pill discuss', id: 'pill-alpha', _text: 'Discussing' }),
         ]),
@@ -346,6 +348,46 @@ test('translucent overlay renders summary cards and Quick Look locks inert place
   const ovCards = layer.querySelectorAll('.d-ov-card');
   assert.equal(ovCards.length, 2, 'overlay renders lightweight summary cards for topic and bcard');
   assert.equal(ovCards[0].getAttribute('data-ov-topic'), 'alpha');
+  const topicAgo = ovCards[0].querySelector('.d-ov-ago');
+  const topicHead = ovCards[0].querySelector('.d-ov-head');
+  assert.equal(topicHead.children[1].className, 'd-ov-title');
+  assert.equal(topicHead.children[2], topicAgo);
+  assert.equal(topicHead.children[3].className, 'd-ov-badges');
+  assert.equal(topicAgo.tagName, 'TIME');
+  assert.equal(topicAgo.getAttribute('data-at'), '1700000000000');
+  assert.equal(topicAgo.getAttribute('datetime'), '2023-11-14T22:13:20Z');
+  assert.equal(topicAgo.getAttribute('title'), 'November 14, 2023 at 22:13');
+  assert.equal(topicAgo.textContent, '5m');
+  assert.equal(topicAgo.hidden, false);
+  const cardAgo = ovCards[1].querySelector('.d-ov-ago');
+  assert.equal(cardAgo.hidden, true, 'bcard overview timestamps stay hidden');
+  assert.equal(cardAgo.hasAttribute('data-at'), false, 'bcard overview timestamps have no stale data-at');
+  let agoAttrWrites = 0;
+  let agoTextWrites = 0;
+  const originalAgoSetAttribute = topicAgo.setAttribute.bind(topicAgo);
+  const originalAgoTextDescriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(topicAgo), 'textContent');
+  topicAgo.setAttribute = (...args) => { agoAttrWrites++; return originalAgoSetAttribute(...args); };
+  Object.defineProperty(topicAgo, 'textContent', {
+    configurable: true,
+    get: originalAgoTextDescriptor.get.bind(topicAgo),
+    set: value => { agoTextWrites++; return originalAgoTextDescriptor.set.call(topicAgo, value); },
+  });
+  win.WsOverview.refresh();
+  assert.equal(agoAttrWrites, 0, 'unchanged timestamp attributes are not rewritten');
+  assert.equal(agoTextWrites, 0, 'unchanged timestamp text is not rewritten');
+  sourceAgo.setAttribute('data-at', '1700000300000');
+  sourceAgo.setAttribute('datetime', '2023-11-14T22:18:20Z');
+  sourceAgo.setAttribute('title', 'November 14, 2023 at 22:18');
+  sourceAgo.textContent = '6m';
+  win.WsOverview.refresh();
+  assert.equal(topicAgo.getAttribute('data-at'), '1700000300000');
+  assert.equal(topicAgo.getAttribute('datetime'), '2023-11-14T22:18:20Z');
+  assert.equal(topicAgo.getAttribute('title'), 'November 14, 2023 at 22:18');
+  assert.equal(topicAgo.textContent, '6m');
+  sourceAgo.parentNode.removeChild(sourceAgo);
+  win.WsOverview.refresh();
+  assert.equal(topicAgo.hidden, true, 'unstamped topics hide the overview timestamp');
+  assert.equal(topicAgo.hasAttribute('data-at'), false, 'unstamped topics clear stale timestamp attributes');
   const icon = ovCards[0].querySelector('svg');
   assert.equal(icon.namespaceURI, 'http://www.w3.org/2000/svg');
   assert.equal(icon.getAttribute('aria-hidden'), 'true');
@@ -450,6 +492,9 @@ test('dashboard-overview.css and dashboard-board.css obey stacking, zero-folding
 
   // Dedicated overview stylesheet uses 0 :has(), clean inset ring, and dims closed non-quiet titles only on overlay cards.
   assert.doesNotMatch(overviewCSS, /:has\(/, 'dashboard-overview.css must not use :has() selectors');
+  assert.match(overviewCSS, /\.d-ov-head\s*>\s*\.d-ov-ago\s*\{[^}]*flex:\s*none;[^}]*min-inline-size:\s*0;[^}]*font-size:\s*11\.5px;[^}]*color:\s*var\(--wb-muted-fg\);[^}]*white-space:\s*nowrap;[^}]*font-variant-numeric:\s*tabular-nums;/, 'Overview timestamps use the compact tbar timestamp layout');
+  assert.match(overviewCSS, /\.d-ov-title\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*white-space:\s*nowrap;/, 'long Overview titles truncate beside fixed timestamp/badge content');
+  assert.match(overviewCSS, /\.d-ov-badges\s*\{[^}]*flex:\s*none;[^}]*max-width:\s*65%;[^}]*overflow:\s*hidden;/, 'Overview badges remain bounded beside long titles');
   assert.match(overviewCSS, /\.d-ov-card\.d-ov-closed:not\(\.d-ov-quiet\)\s+\.d-ov-title\s*\{\s*opacity:\s*0?\.7;\s*\}/);
   assert.doesNotMatch(overviewCSS, /\.overview-preview-stage[^}]*\.tname\s*\{[^}]*opacity\s*:/);
   assert.match(overviewCSS, /\.r-board\s+\.overview-placeholder\s*\{[^}]*box-shadow:\s*inset 0 0 0 1\.5px var\(--wb-primary\)/);

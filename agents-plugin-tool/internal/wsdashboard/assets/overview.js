@@ -109,6 +109,28 @@
     var txt = el && el.textContent ? el.textContent.trim().replace(/\s+/g, " ") : "";
     return txt || (node.getAttribute("aria-label") || node.getAttribute(isTopic ? "data-topic" : "data-card") || "").trim();
   }
+  function syncAgo(card, srcNode, isTopic) {
+    var target = card._ago;
+    var srcTime = isTopic ? srcNode.querySelector(":scope > .tophead > .tbar > time.tago[data-at]") : null;
+    var attrs = ["data-at", "datetime", "title"];
+    if (!srcTime) {
+      if (!target.hidden) target.hidden = true;
+      for (var i = 0; i < attrs.length; i++) if (target.hasAttribute(attrs[i])) target.removeAttribute(attrs[i]);
+      if (target.textContent !== "") target.textContent = "";
+      return;
+    }
+    if (target.hidden) target.hidden = false;
+    for (var j = 0; j < attrs.length; j++) {
+      var name = attrs[j];
+      if (srcTime.hasAttribute(name)) {
+        var value = srcTime.getAttribute(name);
+        if (target.getAttribute(name) !== value) target.setAttribute(name, value);
+      } else if (target.hasAttribute(name)) target.removeAttribute(name);
+    }
+    var previousText = target.textContent;
+    if (typeof window.wbAgo === "function") window.wbAgo(card);
+    if (target.textContent === previousText && target.textContent !== srcTime.textContent) target.textContent = srcTime.textContent;
+  }
   function nodeRecap(node, isTopic) {
     var el;
     if (isTopic) {
@@ -393,6 +415,7 @@
     var title = nodeTitle(srcNode, isTopic);
     if (card._title.textContent !== title) card._title.textContent = title;
     card.setAttribute("aria-label", title);
+    syncAgo(card, srcNode, isTopic);
     populateChips(card._badges, srcNode, isTopic);
     var recap = nodeRecap(srcNode, isTopic);
     if (card._recap.textContent !== recap) card._recap.textContent = recap;
@@ -416,14 +439,15 @@
     var use = doc.createElementNS("http://www.w3.org/2000/svg", "use");
     svg.appendChild(use); dot.appendChild(svg);
     var title = doc.createElement("span"); title.className = "d-ov-title";
+    var ago = doc.createElement("time"); ago.className = "tago d-ov-ago";
     var badges = doc.createElement("span"); badges.className = "d-ov-badges";
-    head.appendChild(dot); head.appendChild(title); head.appendChild(badges);
+    head.appendChild(dot); head.appendChild(title); head.appendChild(ago); head.appendChild(badges);
     var recap = doc.createElement("div"); recap.className = "d-ov-recap";
     var contextSlot = doc.createElement("div"); contextSlot.className = "d-ov-context-slot";
     var contextList = doc.createElement("div"); contextList.className = "d-ov-context-list";
     contextSlot.appendChild(contextList);
     card.appendChild(head); card.appendChild(recap); card.appendChild(contextSlot);
-    card._iconUse = use; card._dot = dot; card._title = title; card._badges = badges; card._recap = recap;
+    card._iconUse = use; card._dot = dot; card._title = title; card._ago = ago; card._badges = badges; card._recap = recap;
     card._contextSlot = contextSlot; card._contextList = contextList;
     syncCardEl(card, srcNode, key, ks);
     return card;
