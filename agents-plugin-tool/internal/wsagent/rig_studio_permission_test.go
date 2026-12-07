@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,6 +85,10 @@ func TestRigStudioApprovalContainment(t *testing.T) {
 		{"unresolved-item", "", "item/fileChange/requestApproval", `{"itemId":"x"}`, false},
 		{"claude-studio-inspect", BackendClaude, "mcp__ws__studio_inspect", `{}`, true},
 		{"agy-studio-unpack", BackendAgy, "mcp_ws_studio_unpack", `{"ref":"std:motion/nod"}`, true},
+		{"claude-studio-materialize", BackendClaude, "mcp__ws__studio_materialize", `{"clip_key":"phone_browse"}`, true},
+		{"agy-studio-materialize", BackendAgy, "mcp_ws_studio_materialize", `{"state_machine":true}`, true},
+		{"werk-studio-materialize", BackendWerk, "studio.materialize", `{"clip_key":"coffee_sip"}`, true},
+		{"codex-studio-materialize", BackendCodex, "mcpServer/elicitation/request", `{"serverName":"ws","message":"Allow the ws MCP server to run tool \"studio.materialize\"?","_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"clip_key":"phone_browse"}}}`, true},
 		{"claude-studio-capture", BackendClaude, "mcp__ws__studio_capture", `{"hide_props":true}`, true},
 		{"werk-studio-capture", BackendWerk, "studio.capture", `{}`, true},
 		{"werk-studio-preview", BackendWerk, "studio.preview", `{"action":"play"}`, true},
@@ -422,6 +427,7 @@ func TestRigStudioWriteCompletionBoundary(t *testing.T) {
 	finished := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["Write"]}`)
 	finishedMCPWrite := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["ws/fs.write"]}`)
 	finishedWerkEdit := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["fs.edit"]}`)
+	finishedMaterialize := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["ws/studio.materialize"]}`)
 	finishedClaudeWrite := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["mcp__ws__fs_write"]}`)
 	finishedAgyWrite := json.RawMessage(`{"seq":1,"endedAt":4,"toolNames":["mcp_ws_fs_write"]}`)
 	read := json.RawMessage(`{"seq":2,"endedAt":8,"toolNames":["Read"]}`)
@@ -434,6 +440,7 @@ func TestRigStudioWriteCompletionBoundary(t *testing.T) {
 		{"write", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finished}}}, true},
 		{"codex-fs-write", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedMCPWrite}}}, true},
 		{"werk-fs-edit", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedWerkEdit}}}, true},
+		{"materialize", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedMaterialize}}}, true},
 		{"claude-fs-write", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedClaudeWrite}}}, true},
 		{"agy-fs-write", Event{ToolBoundary: true, Live: &wslive.Event{Batches: []json.RawMessage{finishedAgyWrite}}}, true},
 		{"tokens", Event{Live: &wslive.Event{Text: "token"}}, false},
@@ -510,5 +517,27 @@ func TestRigStudioViewAttachmentIsPreapprovedReadOnly(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("studio.view_attachment is not preapproved")
+	}
+}
+
+func TestRigStudioMaterializeIsWritePackBoundAndListed(t *testing.T) {
+	rec := Record{Root: t.TempDir(), CompanionRole: companionRoleRigStudio}
+	for _, tool := range []string{"studio.materialize", "studio_materialize", "ws/studio.materialize", "wsflow/studio.materialize", "mcp__ws__studio_materialize", "mcp_wsflow_studio_materialize"} {
+		canonical, write, ok := rigStudioWSMCPTool(tool)
+		if !ok || !write || canonical != "studio.materialize" {
+			t.Fatalf("rigStudioWSMCPTool(%q) = (%q, %v, %v), want studio.materialize, write, recognized", tool, canonical, write, ok)
+		}
+		if !rigStudioPackBound(tool) {
+			t.Fatalf("rigStudioPackBound(%q) = false", tool)
+		}
+		if !companionApprovalAllows(rec, ApprovalRequest{Tool: tool, Input: json.RawMessage(`{"clip_key":"phone_browse"}`)}) {
+			t.Fatalf("companionApprovalAllows(%q) = false", tool)
+		}
+	}
+	if !slices.Contains(RigStudioToolset, "studio.materialize") {
+		t.Fatal("studio.materialize missing from RigStudioToolset")
+	}
+	if slices.Contains(RigStudioPreapprovedTools, "studio.materialize") {
+		t.Fatal("studio.materialize must not be in RigStudioPreapprovedTools")
 	}
 }

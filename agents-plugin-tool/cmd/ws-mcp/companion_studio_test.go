@@ -244,6 +244,14 @@ func TestCompanionStudioPromptNavigation(t *testing.T) {
 			t.Errorf("shipped prompt leak: %s", leak)
 		}
 	}
+	for _, want := range []string{
+		"ws/studio.inspect", "ws/studio.materialize", "clip_key", "state_machine: true",
+		"inherited_clips_v2", "state_machine_source", "reference.js", "ws/studio.preview", "ws/studio.capture",
+	} {
+		if !strings.Contains(companionStudioPrompt, want) {
+			t.Errorf("sparse materialize workflow missing %q", want)
+		}
+	}
 }
 
 func TestCompanionStudioRefreshPreservesSelectedHarnessAndHistory(t *testing.T) {

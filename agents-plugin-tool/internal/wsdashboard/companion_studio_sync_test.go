@@ -297,7 +297,7 @@ func TestCompanionStudioSyncEvictsRenamedAndDeletedLocalClips(t *testing.T) {
 	if len(inspect.LocalClips) != 0 || len(inspect.FileErrors) != 1 || !strings.Contains(inspect.FileErrors[0], "clips-v2/wrong_key.clip2.json") {
 		t.Fatalf("expected wrong_key evicted from LocalClips with missing-file error: %+v", inspect)
 	}
-	if ctxText := f.d.CompanionStudioContext(session.ReplyID); !strings.Contains(ctxText, "local_clips_v2: (none yet") {
+	if ctxText := f.d.CompanionStudioContext(session.ReplyID); !strings.Contains(ctxText, "local_clips_v2: (none locally owned") {
 		t.Fatalf("local_clips_v2 retained deleted declared clip: %s", ctxText)
 	}
 	if _, err := f.d.CompanionStudioPreview(context.Background(), session.ReplyID, CompanionStudioPreviewCommand{Action: "select", ClipKey: "wrong_key"}); err == nil {

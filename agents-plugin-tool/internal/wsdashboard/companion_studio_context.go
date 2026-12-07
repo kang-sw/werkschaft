@@ -237,8 +237,10 @@ func (d *Daemon) CompanionStudioContext(replyID string) string {
 	if clips := companionStudioLocalClips(pack); len(clips) > 0 {
 		fmt.Fprintf(&out, "local_clips_v2: %s\n", companionStudioText(strings.Join(clips, ", "), 2048))
 	} else {
-		out.WriteString("local_clips_v2: (none yet — use studio.std_list / studio.unpack or fs.write)\n")
+		out.WriteString("local_clips_v2: (none locally owned; inspect inherited_clips_v2 before creating assets)\n")
 	}
+	fmt.Fprintf(&out, "inherited_clips_v2: %s\nstate_machine_source: %s\n", companionStudioText(strings.Join(companionStudioInheritedClips(pack), ", "), 2048), companionStudioStateMachineSource(pack))
+	out.WriteString("Use studio.materialize for an inherited clip or state machine before editing its local file. Inherited assets need no local file for playback.\n")
 	if v := c.VRM; v != nil {
 		fmt.Fprintf(&out, "vrm: %s (spec %s)\nvrm_bones %s\nvrm_expressions %s\n(full lists: studio.inspect)\n",
 			companionStudioText(v.Name, 128), companionStudioText(v.SpecVersion, 16),

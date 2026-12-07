@@ -160,6 +160,12 @@ func renameCompanionAt(dir, tmp *os.File, _, name string) error {
 	return wsstate.RetryRenameFileAt(dir, tmp, name)
 }
 
+// publishCompanionNoReplaceAt publishes tmp at name relative to the pinned
+// directory handle without FILE_RENAME_REPLACE_IF_EXISTS.
+func publishCompanionNoReplaceAt(dir, tmp *os.File, _, name string, _ func() error) (bool, error) {
+	return false, wsstate.RenameFileAt(dir, tmp, name, false)
+}
+
 func removeCompanionAt(dir *os.File, name string) error {
 	f, err := openCompanionAt(dir, name, windows.DELETE|windows.FILE_READ_ATTRIBUTES, windows.FILE_NON_DIRECTORY_FILE, windows.FILE_OPEN)
 	if err != nil {

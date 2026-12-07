@@ -56,19 +56,21 @@ type CompanionStudioSelection struct {
 // CompanionStudioInspect is the read-only studio.inspect snapshot. It is built
 // from memory only: the published pack snapshot and the browser's last report.
 type CompanionStudioInspect struct {
-	LastCapture      *CompanionStudioCaptureMetadata `json:"last_capture,omitempty"`
-	PackID           string                          `json:"pack_id"`
-	PackDir          string                          `json:"pack_dir"`
-	PackRev          string                          `json:"pack_rev"`
-	LocalClips       []string                        `json:"local_clips_v2"`
-	CatalogActions   []string                        `json:"catalog_v2_actions"`
-	ClipCatalog      bool                            `json:"pack_json_clip_catalog"`
-	StateMachineJS   bool                            `json:"state_machine_js"`
-	BrowserConnected bool                            `json:"browser_connected"`
-	Selection        CompanionStudioSelection        `json:"selection"`
-	VRM              *companionStudioVRM             `json:"vrm"`
-	Warnings         []string                        `json:"warnings,omitempty"`
-	FileErrors       []string                        `json:"file_validation_errors"`
+	LastCapture        *CompanionStudioCaptureMetadata `json:"last_capture,omitempty"`
+	PackID             string                          `json:"pack_id"`
+	PackDir            string                          `json:"pack_dir"`
+	PackRev            string                          `json:"pack_rev"`
+	InheritedClips     []string                        `json:"inherited_clips_v2"`
+	StateMachineSource string                          `json:"state_machine_source"`
+	LocalClips         []string                        `json:"local_clips_v2"`
+	CatalogActions     []string                        `json:"catalog_v2_actions"`
+	ClipCatalog        bool                            `json:"pack_json_clip_catalog"`
+	StateMachineJS     bool                            `json:"state_machine_js"`
+	BrowserConnected   bool                            `json:"browser_connected"`
+	Selection          CompanionStudioSelection        `json:"selection"`
+	VRM                *companionStudioVRM             `json:"vrm"`
+	Warnings           []string                        `json:"warnings,omitempty"`
+	FileErrors         []string                        `json:"file_validation_errors"`
 }
 
 // CompanionStudioPreviewCommand is one bounded live-preview request. The
@@ -250,9 +252,10 @@ func (d *Daemon) CompanionStudioInspect(replyID string) (CompanionStudioInspect,
 		return CompanionStudioInspect{}, err
 	}
 	out := CompanionStudioInspect{
-		LastCapture: d.companionStudioLastCapture(replyID),
-		Warnings:    slices.Clone(pack.info.ClipWarnings),
-		PackID:      session.PackID, PackDir: session.Cwd, PackRev: pack.info.Rev,
+		LastCapture:    d.companionStudioLastCapture(replyID),
+		InheritedClips: companionStudioInheritedClips(pack), StateMachineSource: companionStudioStateMachineSource(pack),
+		Warnings: slices.Clone(pack.info.ClipWarnings),
+		PackID:   session.PackID, PackDir: session.Cwd, PackRev: pack.info.Rev,
 		LocalClips: companionStudioLocalClips(pack), CatalogActions: []string{},
 		StateMachineJS:   slices.Contains(pack.files, "state-machine.js") || pack.assets["state-machine.js"] != nil,
 		BrowserConnected: d.companionStudioClients(session.PackID) > 0,
@@ -283,7 +286,7 @@ func (d *Daemon) companionStudioPreviewValid(pack *companionPack, cmd CompanionS
 			_, err := d.CompanionStudioStdRead(cmd.StdRef)
 			return err
 		}
-		if !validCompanionClipKey(cmd.ClipKey) || pack.catalog == nil || !pack.catalog.v2.files[cmd.ClipKey+companionClipV2Ext] {
+		if !companionStudioPreviewClipAvailable(pack, cmd.ClipKey) {
 			return errors.New("clip_key " + cmd.ClipKey + " is not a clips-v2 file in this pack; see studio.inspect")
 		}
 	case "seek":
@@ -373,4 +376,54 @@ func (d *Daemon) CompanionStudioPreview(ctx context.Context, replyID string, cmd
 		return result, ctx.Err()
 	}
 	return result, nil
+}
+
+// Inherited visibility follows the published effective catalog, including
+// cross-slot suppression by local declarations. It never probes the filesystem.
+func companionStudioInheritedClips(pack *companionPack) []string {
+	keys := map[string]bool{}
+	if companionInheritsBase(pack) {
+		var manifest struct {
+			Clips companionBaseCatalog `json:"clips_v2"`
+		}
+		if json.Unmarshal(pack.effectiveManifest, &manifest) == nil {
+			for _, raw := range manifest.Clips.Actions {
+				var entry struct{ Key string }
+				if json.Unmarshal(raw, &entry) == nil && !companionLocalOwnsClip(pack, entry.Key) {
+					if _, ok := resolveEffectiveClipV2(pack, entry.Key); ok {
+						keys[entry.Key] = true
+					}
+				}
+			}
+			for key := range manifest.Clips.Sentinels {
+				if !companionLocalOwnsClip(pack, key) {
+					if _, ok := resolveEffectiveClipV2(pack, key); ok {
+						keys[key] = true
+					}
+				}
+			}
+		}
+	}
+	out := sortedCompanionKeys(keys)
+	if out == nil {
+		out = []string{}
+	}
+	return out
+}
+
+func companionStudioStateMachineSource(pack *companionPack) string {
+	if _, ok := companionServedScript(pack); !ok {
+		return "none"
+	}
+	if pack.info.StateMachine.Inherited {
+		return "inherited"
+	}
+	return "local"
+}
+
+func companionStudioPreviewClipAvailable(pack *companionPack, key string) bool {
+	if slices.Contains(companionStudioInheritedClips(pack), key) {
+		return true
+	}
+	return validCompanionClipKey(key) && pack != nil && pack.catalog != nil && pack.catalog.v2.files[key+companionClipV2Ext]
 }
