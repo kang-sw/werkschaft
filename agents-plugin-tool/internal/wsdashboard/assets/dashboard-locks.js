@@ -1,7 +1,7 @@
   // The shell's status bar carries #locks-trigger (between the ephemeral and
   // holders triggers) for the local viewer while a lock service exists. Its
-  // label is "Lock <A>[ · R<r>][ +<Q>]" (running on every host, the remote
-  // subset, queued waiters; no capacity denominator) or a muted "Lock 0".
+  // The compact pill shows only the active numeric count; its status dot and
+  // accessible title carry the queue/error context without adding visible text.
   //
   // The /rail/events "locks" event carries only a revision; a new revision
   // reads GET /api/locks once (coalesced while a read is in flight), which
@@ -62,11 +62,7 @@
   }
   function lkPan(pan, hours, dir) { return Math.max(0, Math.min(LK_MAX_PAN, pan + dir * hours * 3600000 / 3)); }
   function lkPillLabel(s) {
-    if (!s) return "Lock 0";
-    var t = "Lock " + (s.active || 0);
-    if (s.remote_active > 0) t += " · R" + s.remote_active;
-    if (s.queued > 0) t += " +" + s.queued;
-    return t;
+    return String((s && s.active) || 0);
   }
   function lkPillState(v) {
     if (!v) return "idle";
