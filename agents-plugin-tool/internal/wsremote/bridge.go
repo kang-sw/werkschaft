@@ -547,7 +547,7 @@ func (b *Bridge) publishDirectory() {
 			continue
 		}
 		status := "turn_" + state
-		raw, _ := json.Marshal(TurnStatusEnvelope{V: 1, Type: "turn_status", EventID: id, SessionReplyID: entry.SessionReplyID, Status: status, TS: stamp(b.opts.Now())})
+		raw, _ := json.Marshal(TurnStatusEnvelope{V: 1, Type: "turn_status", EventID: id, SessionReplyID: entry.SessionReplyID, Status: status, SubagentCount: &entry.SubagentCount, BackgroundTaskCount: &entry.BackgroundTaskCount, TS: stamp(b.opts.Now())})
 		b.local.BroadcastRaw(raw)
 		if entry.BindingMode == RemoteBound {
 			b.sendOnline(raw)
@@ -964,7 +964,7 @@ func encodeOutbox(row OutboxRow, local bool) ([]byte, error) {
 	case "receipt":
 		return json.Marshal(ReceiptEnvelope{1, "receipt", row.EventID, p.EventID, conv, p.SessionReplyID, p.Status, p.Reason, ts, seq})
 	case "turn_status":
-		return json.Marshal(TurnStatusEnvelope{1, "turn_status", row.EventID, conv, p.SessionReplyID, p.Status, ts, seq})
+		return json.Marshal(TurnStatusEnvelope{V: 1, Type: "turn_status", EventID: row.EventID, ConvID: conv, SessionReplyID: p.SessionReplyID, Status: p.Status, TS: ts, Seq: seq})
 	case "system_notice":
 		text := p.Content
 		if p.Status == "gap" {

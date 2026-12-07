@@ -1,5 +1,6 @@
 import { RemoteRequestError } from "./adapters.ts";
 import { accountEnglish } from "./ui-strings-account.ts";
+import { activityStrings } from "./ui-strings-activity.ts";
 import { approverEnglish } from "./ui-strings-approver.ts";
 import { meshEnglish } from "./ui-strings-mesh.ts";
 import { moveEnglish } from "./ui-strings-move.ts";
@@ -291,7 +292,8 @@ export function translator(options: Pick<MountOptions, "locale" | "strings">): (
   const connection = connectionStrings[locale] ?? connectionStrings[locale.split("-")[0]!] ?? connectionStrings.en!;
   const ux = uxStrings[locale] ?? uxStrings[locale.split("-")[0]!] ?? uxStrings.en!;
   const rejection = rejectionStrings[locale] ?? rejectionStrings[locale.split("-")[0]!] ?? rejectionStrings.en!;
-  return (key) => options.strings?.[key] ?? ux[uxStrings.ko!.indexOf(key)] ?? rejection[rejectionStrings.ko!.indexOf(key)] ?? connection[connectionStrings.ko!.indexOf(key)] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? (english[key] ?? accountEnglish[key] ?? approverEnglish[key] ?? moveEnglish[key] ?? meshEnglish[key]) : undefined) ?? key;
+  const activity = activityStrings[locale] ?? activityStrings[locale.split("-")[0]!] ?? activityStrings.en!;
+  return (key) => options.strings?.[key] ?? ux[uxStrings.ko!.indexOf(key)] ?? rejection[rejectionStrings.ko!.indexOf(key)] ?? connection[connectionStrings.ko!.indexOf(key)] ?? activity[activityStrings.ko!.indexOf(key)] ?? (options.locale && !options.locale.toLowerCase().startsWith("ko") ? (english[key] ?? accountEnglish[key] ?? approverEnglish[key] ?? moveEnglish[key] ?? meshEnglish[key]) : undefined) ?? key;
 }
 export type Translate = ReturnType<typeof translator>;
 export function formatRemoteError(cause: unknown, t: Translate): string {

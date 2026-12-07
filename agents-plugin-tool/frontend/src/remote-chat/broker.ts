@@ -8,12 +8,13 @@ import { parseMeshNotice } from "./mesh-notice.ts";
 import type { MeshNotice } from "./mesh-notice.ts";
 import type { AccountStore } from "./account-storage.ts";
 import type { AdapterEvent, HostAdapter } from "./adapters.ts";
-import { encodeBase64URL, generateVapidKeyPair } from "./crypto.ts";
+import { ensureDeviceVapidKey, syncRemotePushSubscription, unsubscribeRemotePush } from "./broker-push.ts";
+import { mergeTurnStatusContact } from "./broker-turn.ts";
 import { contactKey } from "./storage.ts";
 import type { RemoteChatStore } from "./storage.ts";
 import type {
   ChatMessage, ContactSession, ConversationRecord, DragPayload, HostRecord, MemberReceipt, MemberRef,
-  MessageEnvelope, PushCredentials, ReceiptEnvelope, SessionDirectoryEntry, VapidKeyRecord,
+  MessageEnvelope, ReceiptEnvelope, SessionDirectoryEntry, VapidKeyRecord,
 } from "./types.ts";
 
 export interface BrokerClock {
@@ -241,16 +242,7 @@ export class RemoteChatBroker {
   }
 
   ensureVapidKey(): Promise<VapidKeyRecord> {
-    return this.enqueue(() => this.deviceVapidKey());
-  }
-
-  private async deviceVapidKey(): Promise<VapidKeyRecord> {
-    const existing = await this.store.getVapidKey();
-    if (existing) return existing;
-    const pair = await generateVapidKeyPair();
-    const key: VapidKeyRecord = { id: "device", vapid_public_key: pair.publicKey, vapid_private_jwk: pair.privateKey, created_at: this.stamp() };
-    await this.store.putVapidKey(key);
-    return key;
+    return this.enqueue(() => ensureDeviceVapidKey(this.store, this.stamp()));
   }
 
   private async prepareMembers(members: MemberRef[]): Promise<void> {
@@ -411,8 +403,9 @@ export class RemoteChatBroker {
     if (event.conv_id && (!stored || !stored.members.some((m) => m.host_id === hostId && m.session_reply_id === event.session_reply_id))) return;
     if (event.type === "turn_status") {
       const c = this.contacts.get(contactKey(hostId, event.session_reply_id));
-      if (c && event.status !== "turn_ended_no_reply") {
-        await this.saveContact({ ...c, turn_state: event.status === "turn_idle" ? "idle" : "busy", updated_at: event.ts });
+      const updated = c ? mergeTurnStatusContact(c, event) : undefined;
+      if (updated) {
+        await this.saveContact(updated);
         this.emit({ type: "directory", hostId, contacts: this.listContacts().filter((entry) => entry.host_id === hostId) });
       }
       let divider: ChatMessage | undefined;
@@ -802,27 +795,10 @@ export class RemoteChatBroker {
   }
 
   syncPushSubscription(subscription: PushSubscription, key?: VapidKeyRecord): Promise<void> {
-    return this.enqueue(async () => {
-      const stored = await this.store.getVapidKey();
-      if (key && stored && key.vapid_public_key !== stored.vapid_public_key) throw new Error("Device VAPID key mismatch");
-      let vapid = stored ?? key;
-      if (!vapid) {
-        const pair = await generateVapidKeyPair();
-        vapid = { id: "device", vapid_public_key: pair.publicKey, vapid_private_jwk: pair.privateKey, created_at: this.stamp() };
-      }
-      if (!stored) await this.store.putVapidKey(vapid);
-      const p256dh = subscription.getKey("p256dh");
-      const auth = subscription.getKey("auth");
-      if (!p256dh || !auth) throw new Error("Push subscription keys are missing");
-      const push: PushCredentials = { endpoint: subscription.endpoint, p256dh: encodeBase64URL(new Uint8Array(p256dh)),
-        auth: encodeBase64URL(new Uint8Array(auth)), vapid_public_key: vapid.vapid_public_key, vapid_private_jwk: vapid.vapid_private_jwk };
-      await Promise.allSettled([...this.adapters.values()].filter((a) => !a.isLocal).map((a) => a.send({ v: 1, type: "push_subscribe", push, ts: this.stamp() })));
-    });
+    return this.enqueue(() => syncRemotePushSubscription(this.store, this.adapters.values(), subscription, this.stamp(), key));
   }
 
   unsubscribePush(): Promise<void> {
-    return this.enqueue(async () => {
-      await Promise.allSettled([...this.adapters.values()].filter((a) => !a.isLocal).map((a) => a.send({ v: 1, type: "push_unsubscribe", ts: this.stamp() })));
-    });
+    return this.enqueue(() => unsubscribeRemotePush(this.adapters.values(), this.stamp()));
   }
 }

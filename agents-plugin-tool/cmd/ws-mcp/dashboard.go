@@ -537,10 +537,11 @@ func dashboardCommand(args []string) {
 	daemon.SetCompanionStudioGuardedStop(companion.StopStudioSessionGuarded)
 	companion.Start()
 	execJobsChanged := func() {
+		// Publish the RAM count projection before waking directory readers.
+		agents.ExecJobsChanged()
 		if d := host.live.Load(); d != nil {
 			d.ExecJobsChanged()
 		}
-		agents.ExecJobsChanged()
 	}
 	agents.SetWebResearchChanged(execJobsChanged)
 	execjob.SetActiveObserver(execJobsChanged)

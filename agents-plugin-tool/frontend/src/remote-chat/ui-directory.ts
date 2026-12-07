@@ -1,6 +1,7 @@
 import { applyHostColor, createHostColorPicker } from "./host-colors.ts";
 import type { HostColors } from "./host-colors.ts";
 import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
+import { contactActivityCounts, createActivityBadges } from "./ui-activity.ts";
 import { harnessShort, memberKey, stopped } from "./ui-strings.ts";
 import type { Translate } from "./ui-strings.ts";
 import type { ContactSession, HostRecord, RemoteLayoutMode } from "./types.ts";
@@ -29,15 +30,16 @@ export function createDirectory(doc: Document, layout: RemoteLayoutMode, t: Tran
     let current: ContactSession | undefined;
     const line = el(doc, "span", "rc-ab-line1");
     const badge = el(doc, "span", "rc-hb"); const dot = el(doc, "span", "rc-ab-remote-dot");
-    const name = el(doc, "span", "rc-ab-label"); const tags = el(doc, "span", "rc-badge");
+    const name = el(doc, "span", "rc-ab-label"); const activity = createActivityBadges(doc, t, true); const tags = el(doc, "span", "rc-badge");
     const meta = repoBranch(doc);
-    line.append(badge, name, tags); row.append(line, meta.element);
+    line.append(badge, name, activity.element, tags); row.append(line, meta.element);
     rows.set(row, (contact, local) => {
       current = contact;
       setText(badge, harnessShort(contact.harness)); badge.title = contact.harness;
       if (local && contact.binding_mode === "remote_bound") badge.append(dot);
       else dot.remove();
       setText(name, contact.session_label);
+      activity.update(contactActivityCounts(contact));
       const labels = [contact.delivery_mode === "manual-poll" ? "CLI" : "", local && contact.binding_mode === "local_only" ? t("로컬전용") : "", stopped(contact) ? t("종료됨") : ""].filter(Boolean);
       setText(tags, labels.join(" · ")); tags.hidden = !labels.length;
       meta.update(contact); row.classList?.toggle("rc-stopped", stopped(contact));
