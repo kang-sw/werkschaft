@@ -1,4 +1,5 @@
 import { parsePairURI } from "./crypto.ts";
+import { setConversationPushMuted } from "./push-prefs.ts";
 import { attachHoldConfirm } from "./ui-hold.ts";
 import { redeemPairingURI, RemoteRelayHostAdapter } from "./adapters.ts";
 import { decodeQRFromImageBlob, startCameraQRScanner } from "./qr.ts";
@@ -140,7 +141,15 @@ export function createModals(root: HTMLElement, options: MountOptions, mode: "de
         mute.setAttribute("aria-pressed", String(muted));
       });
       mute.setAttribute("aria-pressed", String(room.muted));
-      view.card.append(add, mute, hold, forward);
+      const pushMute = view.action(t(room.push_muted ? "알림 음소거 해제" : "알림 음소거"), async () => {
+        const current = broker.getConversation(convId); if (!current) return;
+        await setConversationPushMuted(broker, convId, !current.push_muted);
+        const muted = broker.getConversation(convId)?.push_muted ?? false;
+        setText(pushMute, t(muted ? "알림 음소거 해제" : "알림 음소거"));
+        pushMute.setAttribute("aria-pressed", String(muted));
+      });
+      pushMute.setAttribute("aria-pressed", String(!!room.push_muted));
+      view.card.append(add, mute, pushMute, hold, forward);
       const remoteHosts = () => [...new Set((broker.getConversation(convId)?.members ?? []).map((m) => m.host_id))]
         .filter((id) => broker.listHosts().some((h) => h.host_id === id && !h.is_local && h.status !== "revoked"));
       if (remoteHosts().length) view.card.append(button(doc, t("재연결"), () => {

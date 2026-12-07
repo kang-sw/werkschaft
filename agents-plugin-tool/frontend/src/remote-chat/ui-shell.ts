@@ -9,6 +9,7 @@ import { button, el, reconcileKeyedChildren, setText } from "./ui-dom.ts";
 import { icon, iconButton } from "./ui-icons.ts";
 import type { RemoteIcon } from "./ui-icons.ts";
 import { createModals } from "./ui-modals.ts";
+import { createPushPreviewSelector } from "./ui-push-preview.ts";
 import { createServe } from "./ui-serve.ts";
 import { injectRemoteChatStyles } from "./ui-styles.ts";
 import { formatRemoteError, translator } from "./ui-strings.ts";
@@ -204,6 +205,7 @@ export function mountRemoteChat(element: HTMLElement, options: MountOptions, mod
     const push = button(doc, t("알림"), togglePush); push.disabled = !options.pushController || !!options.swRegistrationError;
     const utility = nav("알림", "bell", railBottom, togglePush); utility.disabled = push.disabled;
     pushControls.push(push, utility); pushCard.append(push, pushState, diagnostics);
+    pushCard.append(el(doc, "h4", "rc-settings-subheading", t("알림 미리보기")), createPushPreviewSelector(doc, broker, t, run).element);
     const permission = doc.defaultView?.Notification?.permission ?? t("사용할 수 없음");
     setText(diagnostics, "Service Worker: " + t(options.swRegistrationError ? "등록 실패" : options.pushController ? "준비됨" : "사용할 수 없음") + " · " + t("권한") + ": " + permission);
     if (options.swRegistrationError) {
