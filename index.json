@@ -501,19 +501,6 @@
     "261206-feat-companion-body-asset-director-and-pop-command": {
       "registered_at": "2026-12-06T13:57:05Z"
     },
-    "261206-feat-companion-clip-mark-animnotify-spawn": {
-      "registered_at": "2026-12-06T08:18:21Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-06T20:20:11Z",
-        "impl": {
-          "branch": "impl/develop/why-trio-disk"
-        }
-      }
-    },
     "261206-feat-rig-studio-fk-ik-snap-world-pin-and-surface-snap": {
       "registered_at": "2026-12-06T06:29:48Z"
     },
@@ -552,9 +539,6 @@
         }
       }
     },
-    "261207-bug-hold-confirm-radial-fill-geometry-regression": {
-      "registered_at": "2026-12-07T01:35:20Z"
-    },
     "261207-bug-whiteboard-history-gap-load-more-unresponsive": {
       "registered_at": "2026-12-07T01:42:30Z"
     },
@@ -570,6 +554,9 @@
           "branch": "impl/develop/rabid-wow-gonad"
         }
       }
+    },
+    "261207-feat-rail-os-folder-drag-drop-workspace-admission": {
+      "registered_at": "2026-12-07T01:54:37Z"
     },
     "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
       "registered_at": "2026-12-06T15:16:30Z",
