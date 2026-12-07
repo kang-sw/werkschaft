@@ -24,15 +24,6 @@
   const MAX_PEAK_WEIGHT = 0.84;
   const SILENT_SAMPLE = Object.freeze({ aa: 0, ih: 0, ou: 0, ee: 0, oh: 0, speaking: false, boundary: "" });
 
-  // Expressions whose eye geometry closes/squints: speech-blink is strictly suppressed.
-  const EYE_CLOSING_STATES = new Set([
-    "idle_doze", "half_lid", "cry", "happy", "wink", "merong", "oo", "startled", "annoyed"
-  ]);
-  const EYE_CLOSING_OVERLAYS = new Set([
-    "sleepy", "dizzy", "dizzy-shake", "knock-startle", "wakeup-jolt",
-    "annoyed-tap", "phone-buzz", "phone-facedown-merong"
-  ]);
-
   // Strong mouth-shaping facial expressions attenuate viseme peaks so faces never clip.
   const STATE_ATTENUATION = Object.freeze({
     happy: 0.56, surprised: 0.50, startled: 0.50, oo: 0.50,
@@ -426,7 +417,7 @@
   }
 
   function isSpeechBlinkAllowed(state, overlay, allowBlink, targets, keys) {
-    if (!allowBlink || EYE_CLOSING_STATES.has(state) || EYE_CLOSING_OVERLAYS.has(overlay?.mode || "")) return false;
+    if (!allowBlink) return false;
     if (targets && keys) {
       if (keys.blinkLeft && (targets.get(keys.blinkLeft) || 0) > 0.05) return false;
       if (keys.blinkRight && (targets.get(keys.blinkRight) || 0) > 0.05) return false;
@@ -535,7 +526,7 @@
 
   C.vrmSpeech = {
     createHost,
-    VISEMES, VISEME_ALIASES, MIN_DURATION_MS, MAX_DURATION_MS, SILENT_SAMPLE, EYE_CLOSING_STATES,
+    VISEMES, VISEME_ALIASES, MIN_DURATION_MS, MAX_DURATION_MS, SILENT_SAMPLE,
     decomposeHangulSyllable, analyzeText, estimateDurationMs, normalizeMouthSample, isValidMouthDriver,
     createProceduralMouthDriver, createSpeechBlinkModulator, computeVisemeAttenuation,
     isSpeechBlinkAllowed, applySpeechToTargets

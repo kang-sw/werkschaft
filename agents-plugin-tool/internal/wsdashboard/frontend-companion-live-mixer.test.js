@@ -321,14 +321,8 @@ test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, d
   vm.runInContext(fs.readFileSync(vrmFile, "utf8"), context, { filename: vrmFile });
   C.fetchPackAsset = async () => ({ buffer: new ArrayBuffer(8), rev: "r1" });
 
-  // Track coLead.applyArmIK, exprCtrl.setCoLeadOverlay, and poseOwnership-driven arm touches.
+  // Track coLead.applyArmIK and poseOwnership-driven arm touches.
   let armIkCalls = 0;
-  const exprOverlays = [];
-  const origSetOverlay = C.VrmExpressionController.prototype.setCoLeadOverlay;
-  C.VrmExpressionController.prototype.setCoLeadOverlay = function (ov) {
-    exprOverlays.push(ov);
-    return origSetOverlay.call(this, ov);
-  };
   let touchedBones = new Set();
   const origCoLead = C.createVrmCoLead;
   C.createVrmCoLead = opts => {
@@ -342,7 +336,6 @@ test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, d
       phoneHoldW: 0.9,
       phoneGazeW: 0.9,
       keyboardW: 0.8,
-      exprOverlay: { happy: 0.5 },
       boneTargets: { spine: [0.4, 0, 0], head: [0.3, 0, 0] }
     });
     return co;
@@ -396,16 +389,13 @@ test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, d
   assert.equal(rig.commitLaptopSwap(pending.pendingLaptopSwapEpoch), false);
 
   // 1. Script-declared base: null yields sentinel clip choice while coLead procedural layers stay gated by poseOwnership.
-  // Omitted expression keeps passive coLead exprOverlay; explicit expression yields it.
   rig.setMixerState({ base: null, overlays: [{ id: "arm", clip: "std:motion/wave" }] });
   await flush();
   armIkCalls = 0;
-  exprOverlays.length = 0;
   touchedBones = new Set();
   const view = rig.view("stand", null, "idle", []);
   view.render(1.0, { x: 0, y: 0 }, null, {});
   assert.equal(armIkCalls, 1, "base:null keeps coLead applyArmIK when poseOwnership leaves right arm unowned");
-  assert.deepEqual(exprOverlays.at(-1), { happy: 0.5 }, "omitted expression keeps passive coLead exprOverlay");
   const dbgNeutral = rig.debugState();
   assert.equal(dbgNeutral.activeSentinel, "", "base:null yields coLead passive sentinel clip choice");
   assert.equal(dbgNeutral.activeClip.key, "wave");
@@ -414,14 +404,12 @@ test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, d
   assert.deepEqual([marks[0].name, marks[0].clip], ["wave_peak", "wave"]);
   assert.equal(typeof marks[0].frameToken, "number");
 
-  // Explicit script expression yields coLead exprOverlay; right-arm ownership suppresses applyArmIK.
+  // Right-arm ownership suppresses applyArmIK.
   rig.setMixerState({ base: null, expression: "focused", gaze: "camera", overlays: [{ id: "arm", clip: "std:motion/wave" }] });
   armIkCalls = 0;
-  exprOverlays.length = 0;
   touchedBones = new Set(["rightUpperArm"]);
   view.render(1.02, { x: 0, y: 0 }, null, {});
   assert.equal(armIkCalls, 0, "right-arm poseOwnership suppresses coLead applyArmIK");
-  assert.equal(exprOverlays.at(-1), null, "explicit script expression yields coLead exprOverlay");
 
   // 2. Omitted base delegates passive sentinel & coLead applyArmIK while overlay continues.
   rig.setMixerState({ overlays: [{ id: "arm", clip: "std:motion/wave" }] });
@@ -429,10 +417,8 @@ test("makeVrmRig bridges pre-mount setters, laptop swap commit, mark callback, d
   view.render(1.05, { x: 0, y: 0 }, null, {});
   await flush();
   armIkCalls = 0;
-  exprOverlays.length = 0;
   view.render(1.1, { x: 0, y: 0 }, null, {});
   assert.ok(armIkCalls >= 1, "omitted base keeps coLead applyArmIK");
-  assert.deepEqual(exprOverlays.at(-1), { happy: 0.5 }, "omitted expression keeps passive coLead exprOverlay");
   const dbgPassive = rig.debugState();
   assert.equal(dbgPassive.activeSentinel, "phone_typing");
   assert.deepEqual(dbgPassive.layers.map(l => `${l.id}:${l.key}`), ["base:phone_typing", "arm:wave"]);

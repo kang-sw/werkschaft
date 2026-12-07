@@ -134,7 +134,7 @@ test("Phase 3: Soul 5-axis mood bridge maps energy, focus, rapport, stress, empa
   assert.ok(gentle.postureSoftening > 0.6, "high empathy with low stress produces strong posture softening");
 
   // Live coLead integration: low-energy Soul mood triggers ambient drowsiness,
-  // while high rapport injects <= 0.25 smile bias that active beats override cleanly.
+  // while high rapport leaves the face to the declared expression.
   const co = C.createVrmCoLead({});
   co.setMood({ energy: 0.18, focus: 0.4, rapport: 0.5, stress: 0.1, empathy: 0.4 });
   let sleepyOut = null;
@@ -149,8 +149,7 @@ test("Phase 3: Soul 5-axis mood bridge maps energy, focus, rapport, stress, empa
   for (let i = 0; i < 60; i++) {
     warmOut = co.step({ dt: 0.05, elapsed: 3 + i * 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   }
-  assert.ok(warmOut.exprOverlay.happy > 0.08 && warmOut.exprOverlay.happy <= 0.25 || warmOut.glanceUp,
-    `warm rapport ambient happy bias must stay <= 0.25 when not glancing (got ${warmOut.exprOverlay.happy})`);
+  assert.equal(warmOut.exprOverlay, undefined, "mood never emits a procedural face");
 
   // Partial mood payloads with null/""/false must fall back to DEFAULT_MOOD rather than zero-coercing.
   const partialNorm = C.vrmMotion.normalizeMood({ energy: null, focus: "", rapport: false, stress: undefined });
@@ -224,7 +223,7 @@ test("Phase 3: near-plane corner clipping in projectRootsToViewportRect prevents
   assert.ok(rect.width > 10 && rect.height > 10, "clipped box must preserve non-zero visible area");
 });
 
-test("awake knock turns toward the knock and smiles after a delay while typing continues", () => {
+test("awake knock turns toward the knock while typing continues", () => {
   const C = loadMotionModules();
   const left = C.createVrmCoLead({});
   const right = C.createVrmCoLead({});
@@ -261,14 +260,7 @@ test("awake knock turns toward the knock and smiles after a delay while typing c
   assert.ok(lookingLeft.eyeYaw < 0 && lookingRight.eyeYaw > 0);
   assert.ok(lookingLeft.eyePitch > 0 && lookingRight.eyePitch < 0);
 
-  const smile = frame => results.get(frame)[1].exprOverlay?.eyeSmile ?? 0;
-  assert.equal(smile(25), 0);
-  assert.equal(smile(69), 0);
-  assert.ok(smile(77) > 0 && smile(77) < 1);
-  assert.equal(smile(105), 1);
-  assert.ok(smile(133) > 0 && smile(133) < 1);
-  assert.equal(smile(141), 0);
-  assert.equal(smile(176), 0);
+  for (const [, result] of results.values()) assert.equal(result.exprOverlay, undefined);
   assert.equal(right.getCoLeadState().knockActive, false);
   const [, recovered, baseline] = results.get(176);
   assert.ok(Math.abs(recovered.boneTargets.head[1] - baseline.boneTargets.head[1]) < 0.06);
@@ -344,7 +336,7 @@ test("only a dozing knock jolts, clears sleepy posture and starts recoil bleed",
 
   const wake = co.step(frame);
   assert.equal(wake.mode, "wakeup-jolt");
-  assert.equal(wake.exprOverlay.surprised, 1.0);
+  assert.equal(wake.exprOverlay, undefined);
   assert.equal(co.getCoLeadState().sleepyWeight, 0);
   assert.ok(co.getCoLeadState().knockJoltWeight > 0);
   assert.equal(co.getCoLeadState().breakoutReason, "knock-recoil");

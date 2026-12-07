@@ -145,98 +145,11 @@ function loadCompanionWithMessenger(globals = {}) {
   });
   // Keep globalThis aliases consistent with browser window.
   context.globalThis = context;
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "messenger-host", "stage-signals", "stage-geometry", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "messenger-host", "stage-signals", "stage-geometry", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, M: context.window.WsCompanionMessenger, context };
 }
-
-// Feeds a co-lead exprOverlay into a real VrmExpressionController and returns the settled expression values.
-function settleOverlay(C, overlay, presets = ["neutral", "blink", "blinkLeft", "happy", "surprised", "relaxed"]) {
-  const vals = new Map();
-  const vrm = {
-    meta: { metaVersion: "1" },
-    expressionManager: {
-      presetExpressionMap: Object.fromEntries(presets.map(p => [p, {}])),
-      customExpressionMap: {},
-      expressions: presets.map(expressionName => ({ expressionName })),
-      setValue: (k, v) => vals.set(k, v)
-    }
-  };
-  const ctrl = new C.VrmExpressionController();
-  ctrl.attach(vrm);
-  ctrl.setCoLeadOverlay(overlay);
-  for (let i = 0; i < 40; i++) ctrl.update(0.05);
-  return vals;
-}
-
-test("co-lead action overlays reach full 1.0 through VrmExpressionController", () => {
-  const { C } = loadCompanionWithMessenger();
-  const stepArgs = { dt: 0.05, elapsed: 1.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false };
-
-  let co = C.createVrmCoLead({});
-  co.triggerKnock({ nowMs: 1000, sleepy: false });
-  let st = co.step(stepArgs);
-  assert.equal(st.mode, "knock-startle");
-  assert.equal(settleOverlay(C, st.exprOverlay).get("surprised"), 0);
-  assert.equal(settleOverlay(C, st.exprOverlay).get("relaxed"), 0);
-  for (let i = 1; i <= 20; i++) st = co.step({ ...stepArgs, elapsed: 1.05 + i * 0.05 });
-  const smile = settleOverlay(C, st.exprOverlay);
-  assert.equal(smile.get("relaxed"), 1);
-  assert.equal(smile.get("happy"), 0);
-  assert.equal(smile.get("surprised"), 0);
-  assert.equal(smile.get("blink"), 0);
-  const fallback = settleOverlay(C, st.exprOverlay, ["happy", "blink"]);
-  assert.equal(fallback.get("happy"), 0.65);
-  assert.equal(fallback.get("blink"), 0);
-
-  co = C.createVrmCoLead({});
-  co.setCoLeadBeat("sleepy");
-  co.triggerKnock({ nowMs: 7000, sleepy: true });
-  st = co.step(stepArgs);
-  assert.equal(st.mode, "wakeup-jolt");
-  assert.equal(settleOverlay(C, st.exprOverlay).get("surprised"), 1.0, "wakeup-jolt surprised");
-
-  co = C.createVrmCoLead({});
-  co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 0, phoneFaceDown: false });
-  co.triggerGesture("phone_merong_facedown");
-  st = co.step(stepArgs);
-  assert.equal(st.mode, "phone-facedown-merong");
-  const vals = settleOverlay(C, st.exprOverlay);
-  assert.equal(vals.get("blinkLeft"), 1.0, "phone-facedown-merong wink");
-  assert.ok(vals.get("happy") < 1.0, "merong smile stays subtle");
-});
-
-test("knock eye-smile uses the eye-only morph without overlapping blink or opening the mouth", () => {
-  const { C } = loadCompanionWithMessenger();
-  const face = { morphTargetDictionary: { Fcl_EYE_Joy: 0 }, morphTargetInfluences: [0] };
-  const ctrl = new C.VrmExpressionController();
-  const weights = new Map();
-  ctrl.attach({
-    scene: { traverse: visit => visit(face) },
-    expressionManager: {
-      expressions: ["happy", "relaxed", "blink", "surprised"].map(expressionName => ({ expressionName })),
-      setValue: (name, weight) => weights.set(name, weight)
-    }
-  });
-
-  ctrl.setCoLeadOverlay({ mode: "knock-startle", eyeSmile: 1, autoBlink: 1 });
-  for (let i = 0; i < 40; i++) {
-    ctrl.update(0.016);
-    ctrl.applyEyeSmile();
-  }
-  assert.equal(face.morphTargetInfluences[0], 1);
-  assert.ok(weights.get("relaxed") > 0 && weights.get("relaxed") <= 0.15);
-  for (const key of ["blink", "happy", "surprised"]) assert.equal(weights.get(key), 0);
-
-  ctrl.setCoLeadOverlay({ mode: "knock-startle", eyeSmile: NaN });
-  ctrl.update(0.016);
-  assert.ok([...weights.values()].every(Number.isFinite));
-  assert.equal(face.morphTargetInfluences[0], 0, "an invalid eye-smile weight clears the previous morph");
-  face.morphTargetInfluences[0] = 0.2;
-  ctrl.applyEyeSmile();
-  assert.equal(face.morphTargetInfluences[0], 0.2, "another expression can own the morph after the smile");
-});
 
 test("Step 4 Phase 1: cosmetic glass knock transitions (awake glance, 3+ rapid annoyed_tap, sleepy wakeup_jolt)", () => {
   const { C } = loadCompanionWithMessenger();
@@ -249,8 +162,6 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake glance, 3+ rapid a
   const st1 = co.step({ dt: 0.05, elapsed: 1.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(st1.mode, "knock-startle");
   assert.equal(st1.actionFxKind, "");
-  assert.equal(st1.exprOverlay.eyeSmile, 0);
-  assert.equal(st1.exprOverlay.surprised, undefined);
 
   // 2. Two more rapid knocks within 4s window -> 3rd triggers playful annoyed_tap.
   const k2 = co.triggerKnock({ nowMs: 1400, sleepy: false });
@@ -261,7 +172,6 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake glance, 3+ rapid a
   const st3 = co.step({ dt: 0.05, elapsed: 1.85, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(st3.mode, "annoyed-tap");
   assert.equal(st3.actionFxKind, "annoyed-tap");
-  assert.ok(st3.exprOverlay && st3.exprOverlay.angry > 0.5);
 
   // 3. Sleepy knock -> crisp wakeup_jolt & clears sleepy weight.
   co.setCoLeadBeat("sleepy");
@@ -272,7 +182,6 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake glance, 3+ rapid a
   const stWake = co.step({ dt: 0.05, elapsed: 7.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(stWake.mode, "wakeup-jolt");
   assert.equal(stWake.actionFxKind, "wakeup-jolt");
-  assert.ok(stWake.exprOverlay && stWake.exprOverlay.surprised === 1.0);
 
   // The awake knock uses the DOM ripple alone.
   let fills = 0, strokes = 0, texts = 0;
@@ -334,13 +243,12 @@ test("Step 4 Phase 1: 3D desk smartphone posture choreography (buzz -> pickup ->
   assert.equal(out.phonePose, "desk");
   assert.equal(out.phoneFaceDown, false);
 
-  // 4. Cheeky facedown_merong putdown -> wink/merong overlay + phoneFaceDown persisted!
+  // 4. Cheeky facedown_merong putdown persists phoneFaceDown.
   co.triggerGesture("phone_merong_facedown");
   t += 0.05;
   out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(out.mode, "phone-facedown-merong");
   assert.equal(out.actionFxKind, "phone-facedown-merong");
-  assert.ok(out.exprOverlay && out.exprOverlay.wink === 1.0 && out.exprOverlay.merong > 0.8);
   for (let i = 0; i < 40; i++) {
     t += 0.05;
     out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });

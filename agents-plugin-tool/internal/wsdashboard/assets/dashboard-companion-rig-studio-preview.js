@@ -70,7 +70,7 @@
       const index = node.morphTargetDictionary?.Fcl_EYE_Joy;
       if (Number.isInteger(index) && node.morphTargetInfluences) eyeSmile.push([node.morphTargetInfluences, index]);
     });
-    let joy = 0, phoneGaze, phoneOwned = false;
+    let joy = 0, phoneGaze, phoneOwned = false, faceCtrl, eyeActuator;
     const EMPTY_SOURCES = [];
     const liveLegacy = { resolveFingers: null };
     const liveHooks = { scrub: false, legacy: liveLegacy };
@@ -89,13 +89,32 @@
           playback = isMixer ? null : asset.engine.createPlayback(asset.program);
           rig = C.createClipRig(asset.engine, {
             ...options,
-            expressions(amounts, reflexes) {
-              const fallbackExpr = loaded?.kind === "layered-mixer" && typeof loaded.expression === "function" ? loaded.expression() : null;
-              const values = amounts.size ? Object.fromEntries(amounts)
-                : (typeof fallbackExpr === "string" && fallbackExpr ? { [fallbackExpr]: 1 } : null);
-              options.expressions?.(vrm, values);
+            expressions(amounts, reflexes, time) {
+              const isMixer = loaded?.kind === "layered-mixer";
+              const fallbackExpr = isMixer ? loaded.expression() : null;
+              const values = amounts.size ? Object.fromEntries(amounts) : null;
+              if (isMixer) {
+                if (!faceCtrl) {
+                  faceCtrl = new C.VrmExpressionController(options.expressionMap);
+                  faceCtrl.attach(vrm);
+                  eyeActuator = C.vrmActuators.createEyeActuator();
+                }
+                const state = fallbackExpr || "idle";
+                if (faceCtrl.currentState !== state) faceCtrl.setState(state);
+                const reflex = loaded.reflex();
+                if (faceCtrl.mixerReflex !== reflex) faceCtrl.setMixerReflex(reflex);
+                faceCtrl.setClipTargets(values);
+                faceCtrl.setClipReflexes(reflexes);
+                const eyes = eyeActuator.step(time.dt, faceCtrl.resolvedReflex("blink"), faceCtrl.resolvedReflex("saccade"));
+                faceCtrl.setBlinkPulse(eyes.blink);
+                faceCtrl.update(time.dt);
+              } else {
+                options.expressions?.(vrm, values);
+              }
               for (const [weights, index] of eyeSmile) weights[index] = 0;
-              joy = reflexes.get("blink") === "off" ? 0 : (values?.happy || 0) * 0.6;
+              const blink = reflexes.get("blink");
+              const resolvedBlink = blink === "on" || blink === "off" ? blink : isMixer ? faceCtrl.resolvedReflex("blink") : "on";
+              joy = resolvedBlink === "off" ? 0 : (values?.happy || 0) * 0.6;
             },
             spring({ dt, reset, settleTicks, state }) {
               const gaze = vrm.lookAt;
@@ -116,23 +135,23 @@
             baseEyes() {
               const position = options.lookTarget?.position;
               if (!position) return;
-              const gaze = loaded?.kind === "layered-mixer" && typeof loaded.gaze === "function" ? loaded.gaze() : null;
+              const gaze = loaded?.kind === "layered-mixer" ? loaded.gaze() : null;
+              let point;
               if (gaze === "camera" && options.camera?.getWorldPosition) {
                 options.camera.getWorldPosition(position);
-                return;
+              } else if (typeof gaze === "string" && gaze.startsWith("prop:") &&
+                (point = options.propPoint?.(gaze.slice(5), "screen") || options.propPoint?.(gaze.slice(5), "grip") || options.getPropRestWorld?.(gaze.slice(5))?.pos)) {
+                if (Array.isArray(point)) position.set(point[0], point[1], point[2]);
+                else position.copy(point);
+              } else {
+                const head = vrm.humanoid?.getNormalizedBoneNode("head");
+                if (head) head.getWorldPosition(position); else position.set(0, 0, 0);
+                position.z += 1.4;
               }
-              if (typeof gaze === "string" && gaze.startsWith("prop:")) {
-                const propId = gaze.slice(5);
-                const propPos = options.propPoint?.(propId, "screen") || options.propPoint?.(propId, "grip") || options.getPropRestWorld?.(propId)?.pos;
-                if (propPos) {
-                  if (Array.isArray(propPos)) position.set(propPos[0], propPos[1], propPos[2]);
-                  else if (typeof propPos.x === "number") position.copy(propPos);
-                  return;
-                }
+              if (loaded?.kind === "layered-mixer" && eyeActuator) {
+                position.x += Math.sin(eyeActuator.state.saccadeYaw) * 1.4;
+                position.y += Math.sin(eyeActuator.state.saccadePitch) * 1.4;
               }
-              const head = vrm.humanoid?.getNormalizedBoneNode("head");
-              if (head) head.getWorldPosition(position); else position.set(0, 0, 0);
-              position.z += 1.4;
             },
             eyes(_target, _weight, _saccade, time) {
               const target = options.lookTarget;

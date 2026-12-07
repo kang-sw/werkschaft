@@ -70,7 +70,7 @@ async function hostFixture(t, { mixerState = { base: { clip: "laptop_steady" } }
   C.vrmDeskMotion = { createDeskArmLock: () => ({ apply(weight) { deskLocks.push(weight); }, reset() {} }) };
   const avatarState = {
     vrm: loaded.userData.vrm, runtime, coLead: co, pack, elapsed: 0, gaze: { x: 0, y: 0 },
-    rawPose: "stand", activeExpression: "idle", exprCtrl: { setCoLeadOverlay() {}, setClipTargets() {} },
+    rawPose: "stand", activeExpression: "idle", exprCtrl: { setClipTargets() {} },
     vp: { applyBreakoutTransition() {} },
   };
   const avatar = C.vrmAvatar.create({ state: avatarState, readDocRid: () => "" });
@@ -423,6 +423,8 @@ test("update host queues mail received beside unread and exposes notification po
 
 test("face authority ignores posture and clip-less direction on update and legacy paths", async t => {
   const f = await hostFixture(t);
+  const { ctrl, values } = faceController(f.C);
+  ctrl.setBlinkPulse(0.6);
   for (const expression of ["happy", undefined]) {
     f.setState({ base: null, ...(expression ? { expression } : {}) });
     for (const activity of ["idle", "replying", "tool", "error", "thinking", "doze"]) {
@@ -433,6 +435,9 @@ test("face authority ignores posture and clip-less direction on update and legac
       assert.equal(passive.fx, undefined);
       const resolved = f.C.stateMachine.composeBeat(f.S, passive, null);
       assert.equal(resolved.expression, expression ?? "idle");
+      ctrl.setState(resolved.expression);
+      ctrl.update(1);
+      assert.equal(values.get("blink"), 0.6, activity);
       assert.equal(f.C.stateMachine.composeBeat(f.S, passive, null), resolved);
       for (const clip of [false, true]) {
         const beat = { ...passive, expression: "cry", ...(clip ? { gesture: "wave" } : {}) };
@@ -457,7 +462,7 @@ test("stand head pitch, gaze follow and sway do not depend on expression names",
   async function pose(expression) {
     const loaded = await new runtime.GLTFLoader().parseAsync();
     const state = { vrm: loaded.userData.vrm, runtime, elapsed: 1, gaze: { x: 0, y: 0 },
-      rawPose: "stand", activeExpression: expression, exprCtrl: { setCoLeadOverlay() {}, setClipTargets() {} } };
+      rawPose: "stand", activeExpression: expression, exprCtrl: { setClipTargets() {} } };
     const avatar = C.vrmAvatar.create({ state, readDocRid: () => "" });
     avatar.updatePoseAndLook(0.05, { x: 0.4, y: 0.3 }, null, {});
     return loaded.userData.vrm.humanoid.getNormalizedBoneNode("head").quaternion;
@@ -466,4 +471,136 @@ test("stand head pitch, gaze follow and sway do not depend on expression names",
   for (const expression of ["idle_doze", "cry", "half_lid", "oo", "focused"]) {
     assert.deepEqual(await pose(expression), baseline, expression);
   }
+});
+
+function faceController(C) {
+  const values = new Map();
+  const ctrl = new C.VrmExpressionController();
+  ctrl.attach({ expressionManager: {
+    expressions: ["neutral", "blink", "angry", "relaxed", "sad", "happy", "blinkLeft"].map(expressionName => ({ expressionName })),
+    setValue: (name, value) => values.set(name, value)
+  } });
+  return { ctrl, values };
+}
+
+test("reflex resolution is clip, MixerState, then on independently for each eye reflex", () => {
+  const { C } = loadCompanion();
+  const { ctrl } = faceController(C);
+  for (const channel of ["blink", "saccade"]) {
+    for (const clip of [undefined, "auto", "on", "off"]) {
+      for (const state of [undefined, "auto", "on", "off"]) {
+        ctrl.setClipReflexes(clip ? new Map([[channel, clip]]) : null);
+        ctrl.setMixerReflex(state ? { [channel]: state } : undefined);
+        const expected = clip === "on" || clip === "off" ? clip : state === "off" ? "off" : "on";
+        assert.equal(ctrl.resolvedReflex(channel), expected, `${channel}: clip=${clip}, state=${state}`);
+      }
+    }
+  }
+});
+
+test("preset lids survive blink off and a clip blink replaces both lid and pulse", () => {
+  const { C } = loadCompanion();
+  for (const [name, lid] of [["idle", 0], ["idle_doze", 1], ["half_lid", 0.5], ["focused", 0.15], ["cry", 0.22]]) {
+    const { ctrl, values } = faceController(C);
+    ctrl.setState(name);
+    ctrl.setMixerReflex({ blink: "off" });
+    ctrl.setBlinkPulse(0.9);
+    ctrl.update(1);
+    assert.equal(values.get("blink"), lid, name);
+    if (name === "focused") assert.equal(values.get("angry"), 0.1);
+    ctrl.setMixerReflex({ blink: "on" });
+    ctrl.update(1);
+    assert.equal(values.get("blink"), Math.max(lid, 0.9));
+    for (const blink of [0, 0.3, 1]) {
+      ctrl.setClipTargets({ blink });
+      ctrl.update(1);
+      assert.equal(values.get("blink"), blink, `${name}: authored ${blink}`);
+    }
+  }
+});
+
+test("an additive overlay's resolved reflex reaches the host controller", async () => {
+  const engine = await import(moduleUrl("companion-clip-v2"));
+  const { C } = loadCompanion();
+  const { ctrl, values } = faceController(C);
+  const doc = { schema: "ws-companion-clip/v2", key: "eye_gate", blend: "add", dur: 1,
+    steps: [["reflex", "blink", "off"], ["reflex", "saccade", "on"]] };
+  const checked = engine.validateClipV2(JSON.stringify(doc), doc.key);
+  const program = engine.compileClosure({ root: doc.key, clips: new Map([[doc.key, { source: "v2", ...checked }]]) });
+  const playback = engine.createPlayback(program);
+  const mixer = engine.createMixer({ anchor: inputs.anchor, base: () => ({ bones: new Map() }), pose() {},
+    expressions(amounts, reflexes) {
+      ctrl.setClipTargets(Object.fromEntries(amounts));
+      ctrl.setClipReflexes(reflexes);
+    } });
+  ctrl.setMixerReflex({ blink: "on", saccade: "off" });
+  ctrl.setBlinkPulse(1);
+  mixer.frame(playback.eval(0.2, inputs).sources, { total: 0.2, dt: 0.1 });
+  assert.equal(ctrl.resolvedReflex("blink"), "off");
+  assert.equal(ctrl.resolvedReflex("saccade"), "on");
+  ctrl.update(1);
+  assert.equal(values.get("blink"), 0);
+});
+
+test("speech blink uses the resolved gate and retains its target checks", () => {
+  const { C } = loadCompanion();
+  const { ctrl } = faceController(C);
+  const targets = new Map();
+  const keys = { blinkLeft: "blinkLeft", blinkRight: "blinkRight", happy: "happy", sad: "sad" };
+  for (const state of ["idle", "idle_doze", "half_lid", "cry", "oo", "focused", "wink", "merong", "startled", "annoyed"]) {
+    for (const mode of ["on", "off"]) {
+      ctrl.setMixerReflex({ blink: mode });
+      assert.equal(C.vrmSpeech.isSpeechBlinkAllowed(state, null, ctrl.resolvedReflex("blink") !== "off", targets, keys), mode !== "off");
+    }
+  }
+  for (const [key, limit] of [["blinkLeft", 0.051], ["blinkRight", 0.051], ["happy", 0.55], ["sad", 0.55]]) {
+    targets.set(key, limit);
+    assert.equal(C.vrmSpeech.isSpeechBlinkAllowed("idle", null, true, targets, keys), false, key);
+    targets.clear();
+  }
+});
+
+test("one avatar actuator steps once per frame across clip and procedural paths", async () => {
+  const { C } = loadCompanion();
+  const { runtime } = makeFakeVrmRuntime();
+  const loaded = await new runtime.GLTFLoader().parseAsync();
+  const { ctrl } = faceController(C);
+  const factory = C.vrmActuators.createEyeActuator;
+  let instances = 0, steps = 0, actuator;
+  C.vrmActuators.createEyeActuator = () => {
+    instances++;
+    actuator = factory();
+    const step = actuator.step;
+    actuator.step = (...args) => { steps++; return step(...args); };
+    return actuator;
+  };
+  const lookTarget = { position: { set(x, y, z) { Object.assign(this, { x, y, z }); } } };
+  const state = { vrm: loaded.userData.vrm, runtime, elapsed: 0, gaze: { x: 0, y: 0 },
+    rawPose: "stand", exprCtrl: ctrl, lookTarget };
+  state.vrm.lookAt = {};
+  const avatar = C.vrmAvatar.create({ state, readDocRid: () => "" });
+  for (let i = 0; i < 80; i++) {
+    avatar.updatePoseAndLook(0.016, { x: 0.2, y: 0.1 });
+    avatar.stepEyeReflexes(0.016);
+    avatar.applyEyeTarget(0.016);
+  }
+  const frozenYaw = actuator.state.saccadeYaw, frozenPitch = actuator.state.saccadePitch;
+  assert.notEqual(frozenYaw, 0);
+  ctrl.setMixerReflex({ blink: "off", saccade: "off" });
+  C.createClipRig = () => {};
+  state.clipRt = { sync() {}, step() {}, suspend() {}, mixerEngine: () => ({}) };
+  const priorX = lookTarget.position.x;
+  for (let i = 0; i < 80; i++) {
+    avatar.updatePoseAndLook(0.016, { x: -0.5, y: -0.2 });
+    assert.ok(state.clipBase);
+    avatar.stepEyeReflexes(0.016);
+    avatar.stepEyeReflexes(0.016); // A clip-error fallback cannot double-step the actuator.
+    avatar.applyEyeTarget(0.016);
+    assert.equal(actuator.state.saccadeYaw, frozenYaw);
+    assert.equal(actuator.state.saccadePitch, frozenPitch);
+    assert.equal(actuator.state.blink, 0);
+  }
+  assert.equal(instances, 1);
+  assert.equal(steps, 160);
+  assert.notEqual(lookTarget.position.x, priorX, "the target still follows gaze while micro-saccades freeze");
 });

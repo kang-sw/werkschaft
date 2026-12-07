@@ -128,18 +128,6 @@
     return { node, local: new THREE.Vector3(0, y, z), scratch: new THREE.Vector3(), source, samples: ys.length };
   }
 
-  function followEyeAngles(state, yaw, pitch, dt, native, reflex, forced) {
-    const alpha = 1 - Math.exp(-9 * dt);
-    const nativeYaw = native?.saccadeYaw || 0, nativePitch = native?.saccadePitch || 0;
-    const micro = forced || native;
-    state.yaw += (yaw - nativeYaw - state.yaw) * alpha;
-    state.pitch += (pitch - nativePitch - state.pitch) * alpha;
-    state.microYaw += ((micro?.saccadeYaw || 0) - state.microYaw) * alpha;
-    state.microPitch += ((micro?.saccadePitch || 0) - state.microPitch) * alpha;
-    return reflex === "off" ? [state.yaw, state.pitch] :
-      [state.yaw + state.microYaw, state.pitch + state.microPitch];
-  }
-
   function create(deps) {
     const S = deps.state;
     let isVrm0 = false, fingerBoneCount = 0, calibFrames = 0, calibPasses = 0;
@@ -148,8 +136,10 @@
     let armChains = null, activeSentinelKey = "", activeVrmaIsSentinel = false, activeVrmaClip = null, activeVrmaLoop = true, activeVrmaCacheKey = "";
     let vrmaSyncGen = 0, wantedVrmaKey = "", wantedVrmaCacheKey = "";
     let vrmBasePos = { x: 0, y: 0, z: 0 }, vrmBaseRot = { x: 0, y: 0, z: 0 };
-    const smoothedLook = { yaw: 0, pitch: 0, microYaw: 0, microPitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
-    let forcedEyes, poseOwnership;
+    const smoothedHead = { yaw: 0, pitch: 0 };
+    const eyeActuator = C.vrmActuators.createEyeActuator();
+    let targetEyeYaw = 0, targetEyePitch = 0, eyesStepped = false;
+    let poseOwnership;
     const boneRotations = new Map();
     let clipFollowQ, clipFollowEuler;
     let phoneGaze = null;
@@ -556,6 +546,7 @@
       const { THREE } = S.runtime;
       S.elapsed += dt;
       S.clipBase = null;
+      eyesStepped = false;
 
       if (S.coLead) {
         const domRid = deps.readDocRid();
@@ -576,7 +567,6 @@
       const directedOwnsBase = !!(directedBeat && (S.clipRt?.hasDirectedClip
         ? S.clipRt.hasDirectedClip(directedBeat) : C.clipV2?.hasDirectedClip?.(S.pack, directedBeat)));
       const scriptOwnsBase = !!S.mixerState && !directedOwnsBase && S.mixerState.base !== undefined;
-      const scriptOwnsExpr = !!(S.mixerState && S.mixerState.expression && directedBeat?.expression === undefined);
       const scriptOwnsGaze = !!(S.mixerState && S.mixerState.gaze && directedBeat?.gaze === undefined);
       S.scriptOwnsGaze = scriptOwnsGaze;
 
@@ -606,17 +596,14 @@
       else if (!wantedVrmaKey) S.clipRt?.suspend?.(false);
 
       if (activeVrmaAction && mixer) {
-        S.exprCtrl.setCoLeadOverlay(null);
         S.exprCtrl.setClipTargets(null);
         mixer.update(dt);
         syncBoneCacheFromRig();
       } else {
         let targets;
         if (coState) {
-          S.exprCtrl.setCoLeadOverlay(scriptOwnsExpr ? null : coState.exprOverlay);
           targets = coState.boneTargets;
         } else {
-          S.exprCtrl.setCoLeadOverlay(null);
           const headFollowAlpha = 1 - Math.exp(-5.2 * dt);
           smoothedHead.yaw += (gx * 12 * DEG - smoothedHead.yaw) * headFollowAlpha;
           smoothedHead.pitch += (gy * 8 * DEG - smoothedHead.pitch) * headFollowAlpha;
@@ -688,29 +675,28 @@
         }
       }
 
-      // Clamped LookAt eye tracking wired to Co-Lead gaze choreography or normalized gaze.{x, y}.
-      if (S.vrm.lookAt && S.lookTarget) {
-        const headNode = S.vrm.humanoid?.getNormalizedBoneNode("head");
-        const headPos = S.headPosVec || (S.headPosVec = new THREE.Vector3());
-        headPos.set(0, cameraFraming.headY, 0);
-        if (headNode) headNode.getWorldPosition(headPos);
-        const targetYaw = clipEyeOverride?.eyeYaw ?? (coState && !scriptOwnsGaze ? coState.eyeYaw : gx * 26 * DEG);
-        const targetPitch = clipEyeOverride?.eyePitch ?? (coState && !scriptOwnsGaze ? coState.eyePitch : -gy * 16 * DEG);
-        const baseEyes = reflex => {
-          if (reflex === "on") forcedEyes ||= C.vrmMotion?.createEyeBehavior(1);
-          else forcedEyes = undefined;
-          const forced = forcedEyes?.step(dt, { allowBlink: false });
-          const [yaw, pitch] = followEyeAngles(smoothedLook, targetYaw, targetPitch, dt,
-            clipEyeOverride || scriptOwnsGaze ? undefined : coState?.eyeState, reflex, forced);
-          if (headNode) headNode.getWorldPosition(headPos);
-          const dist = 1.6;
-          S.lookTarget.position.set(headPos.x + Math.sin(yaw) * dist, headPos.y + Math.sin(pitch) * dist,
-            headPos.z + Math.cos(yaw) * Math.cos(pitch) * dist);
-        };
-        if (S.clipBase) S.clipBase.baseEyes = baseEyes;
-        else baseEyes("auto");
-      }
+      targetEyeYaw = clipEyeOverride?.eyeYaw ?? (coState && !scriptOwnsGaze ? coState.eyeYaw : gx * 26 * DEG);
+      targetEyePitch = clipEyeOverride?.eyePitch ?? (coState && !scriptOwnsGaze ? coState.eyePitch : -gy * 16 * DEG);
       return coState;
+    }
+
+    function stepEyeReflexes(dt) {
+      if (eyesStepped) return;
+      eyesStepped = true;
+      const eyes = eyeActuator.step(dt, S.exprCtrl.resolvedReflex("blink"), S.exprCtrl.resolvedReflex("saccade"));
+      S.exprCtrl.setBlinkPulse(eyes.blink);
+    }
+
+    function applyEyeTarget(dt) {
+      const look = eyeActuator.follow(targetEyeYaw, targetEyePitch, dt);
+      if (!S.vrm.lookAt || !S.lookTarget) return;
+      const headNode = S.vrm.humanoid?.getNormalizedBoneNode("head");
+      const headPos = S.headPosVec || (S.headPosVec = new S.runtime.THREE.Vector3());
+      headPos.set(0, cameraFraming.headY, 0);
+      if (headNode) headNode.getWorldPosition(headPos);
+      const dist = 1.6;
+      S.lookTarget.position.set(headPos.x + Math.sin(look.yaw) * dist, headPos.y + Math.sin(look.pitch) * dist,
+        headPos.z + Math.cos(look.yaw) * Math.cos(look.pitch) * dist);
     }
 
     function aimAtPhone(weight) {
@@ -733,7 +719,7 @@
       syncBoneCacheFromRig,
       setBoneEuler,
       followPose, setVrm0: flag => { isVrm0 = !!flag; },
-      updatePoseAndLook, aimAtPhone,
+      updatePoseAndLook, stepEyeReflexes, applyEyeTarget, aimAtPhone,
       convergePhoneEyes: weight => phoneGaze?.convergeEyes(S.vrm, S.lookTarget, weight),
       getCameraFraming: () => cameraFraming,
       getBaseTransform: () => ({ pos: vrmBasePos, rot: vrmBaseRot }),
@@ -782,7 +768,6 @@
   C.vrmAvatar = {
     create,
     disposeVrmScene,
-    followEyeAngles,
     createDeskArmLock: (...args) => C.vrmDeskMotion.createDeskArmLock(...args),
     BASE_BONES,
     POSE_BONES,

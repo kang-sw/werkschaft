@@ -124,7 +124,7 @@ test("Co-Lead typing state machine covers idle bursts, working cadence, sleepy p
   assert.equal(sawReading, true, "idle must take calm reading pauses");
   assert.equal(sawGlance, true, "idle must periodically glance up at the user");
 
-  // 2. Hover immediately triggers glance-up with warm smile (happy ~0.35-0.48) and head tilt.
+  // 2. Hover immediately triggers glance-up and head tilt.
   let hoveredOut = null;
   for (let i = 0; i < 40; i++) {
     t += 0.05;
@@ -132,8 +132,7 @@ test("Co-Lead typing state machine covers idle bursts, working cadence, sleepy p
   }
   assert.equal(hoveredOut.glanceUp, true, "hover must trigger glance-up");
   assert.equal(hoveredOut.typing, false, "hover glance-up must pause typing");
-  assert.ok(hoveredOut.exprOverlay.happy >= 0.35 && hoveredOut.exprOverlay.happy <= 0.48,
-    `glance-up smile happy=${hoveredOut.exprOverlay.happy} should be in [0.35, 0.48]`);
+  assert.equal(hoveredOut.exprOverlay, undefined);
   assert.ok(Math.abs(hoveredOut.boneTargets.head[2] + hoveredOut.boneTargets.neck[2]) > 0.08,
     "glance-up must include charming anime head-tilt roll");
 
@@ -182,7 +181,7 @@ test("Co-Lead typing state machine covers idle bursts, working cadence, sleepy p
   assert.equal(co.debugState().beat, "glance-up");
   assert.equal(co.setCoLeadBeat("sleepy"), "sleepy");
   const forcedSleepy = co.step({ dt: 0.05, elapsed: t + 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
-  assert.equal(forcedSleepy.exprOverlay?.mode, "sleepy");
+  assert.equal(forcedSleepy.exprOverlay, undefined);
   assert.equal(co.setCoLeadBeat("auto"), "auto");
   co.dispose();
 });
@@ -448,7 +447,7 @@ test("Step 3: deterministic 6-color session palette, interruptible laptop swap, 
   assert.equal(co.getCoLeadState().dizzyActive, true);
   assert.equal(co.getCoLeadState().mode, "dizzy");
 
-  let sawDizzySway = false, sawDizzyFx = false, sawDizzyShake = false, sawDizzySmile = false;
+  let sawDizzySway = false, sawDizzyFx = false, sawDizzyShake = false, sawDizzyRecovery = false;
   for (let i = 0; i < 90; i++) {
     t += 0.05;
     const out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
@@ -457,13 +456,13 @@ test("Step 3: deterministic 6-color session palette, interruptible laptop swap, 
     }
     if (out.mode === "dizzy") sawDizzySway = true;
     if (out.dizzyFxAlpha > 0.7) sawDizzyFx = true;
-    if (out.exprOverlay?.mode === "dizzy-shake") sawDizzyShake = true;
-    if (out.exprOverlay?.mode === "dizzy-recover" && out.exprOverlay.happy > 0.25) sawDizzySmile = true;
+    if (out.activeSentinel === "dizzy_shake") sawDizzyShake = true;
+    if (out.activeSentinel === "dizzy_recover") sawDizzyRecovery = true;
   }
   assert.equal(sawDizzySway, true, "dizzy must run sway phase");
   assert.equal(sawDizzyFx, true, "dizzy must fade in 2D anime FX alpha");
-  assert.equal(sawDizzyShake, true, "dizzy recovery must include blink+head-shake beat");
-  assert.equal(sawDizzySmile, true, "dizzy recovery must bloom sheepish warm smile");
+  assert.equal(sawDizzyShake, true, "dizzy recovery must include the head-shake beat");
+  assert.equal(sawDizzyRecovery, true, "dizzy recovery must reach its final pose");
   assert.equal(co.getCoLeadState().dizzyActive, false, "dizzy must recover cleanly after ~3.6s");
   assert.equal(co.getCoLeadState().dizzyFxAlpha, 0, "dizzy FX must fade completely out after recovery");
   assert.equal(co.getCoLeadState().typing, true, "companion must resume typing after recovery");

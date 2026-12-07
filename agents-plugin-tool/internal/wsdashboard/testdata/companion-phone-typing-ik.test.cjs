@@ -13,7 +13,7 @@ const { pathToFileURL } = require("node:url");
 // The module lives outside vrm-ik.js (shared with the rig studio, 24 KiB cap).
 
 const ASSETS = path.join(__dirname, "..", "assets");
-const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-phone-tap", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
+const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-phone-tap", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
 const TAP_MODS = ["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-phone-tap"];
 const DEG = Math.PI / 180;
 
@@ -507,7 +507,7 @@ test("phone gaze tracks moving screen centers with bounded head angles, parity, 
 
 test("disposing the avatar resets the phone gaze solver before the next VRM", async () => {
   const THREE = await loadThree();
-  const { C } = loadModules([...TAP_MODS, "vrm-expr", "vrm-avatar"]);
+  const { C } = loadModules([...TAP_MODS, "vrm-expr", "vrm-motion", "vrm-actuators", "vrm-avatar"]);
   const first = makeBustVrm(THREE, "1"), next = makeBustVrm(THREE, "0");
   const lookTarget = new THREE.Object3D();
   const state = {

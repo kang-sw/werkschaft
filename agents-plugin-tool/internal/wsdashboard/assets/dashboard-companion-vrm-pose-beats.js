@@ -60,7 +60,6 @@
     if (inDizzySway) {
       const dizzyTime = forcedDizzy ? (elapsed > 0.01 ? elapsed : 0.65) : dizzyElapsed;
       const env = forcedDizzy ? 1.0 : clamp(dizzyElapsed / 0.28, 0, 1);
-      const flutter = 0.14 + 0.14 * (0.5 + 0.5 * Math.sin(dizzyTime * 5.2));
       return {
         dizzyTime,
         wantHeadYaw: Math.sin(dizzyTime * 3.6) * 8.8 * DEG * env,
@@ -71,7 +70,6 @@
         targetOffset: { dx: -baseScale * 0.03 * env, dy: -baseVisH * 0.062 * env, dz: -baseScale * 0.01 * env, rx: 3.5 * DEG * env, ry: 0, rz: -5.2 * DEG * env },
         targetDizzyFxAlpha: env,
         glowMultiplier: 0.48,
-        exprOverlay: { mode: "dizzy", surprised: 0.36 * env, sad: 0.22 * env, relaxed: 0.10 * env, blink: flutter * env, allowBlink: false }
       };
     }
     const r = forcedDizzyShake ? 0.24 : (forcedDizzyRecover ? 0.78 : clamp(dizzyElapsed / recoverDur, 0, 1));
@@ -83,8 +81,6 @@
     const targetDizzyFxAlpha = clamp(1 - r / 0.34, 0, 1);
     if (r < 0.48) {
       const u = r / 0.48;
-      const blink1 = Math.exp(-Math.pow((u - 0.26) / 0.14, 2));
-      const blink2 = Math.exp(-Math.pow((u - 0.72) / 0.14, 2));
       return {
         dizzyTime: elapsed,
         wantHeadYaw: forcedDizzyShake ? 7.4 * DEG : Math.sin(u * Math.PI * 2.5) * 8.2 * DEG * (1 - u * 0.35),
@@ -92,7 +88,6 @@
         extraHeadRoll: forcedDizzyShake ? -4.2 * DEG : Math.sin(u * Math.PI * 2.0) * 3.8 * DEG * (1 - u * 0.4),
         eyeYaw: 0, eyePitch: 0, targetOffset, targetDizzyFxAlpha,
         glowMultiplier: lerp(0.52, 0.92, u),
-        exprOverlay: { mode: "dizzy-shake", blink: forcedDizzyShake ? 0.78 : clamp(Math.max(blink1, blink2) * 0.88, 0, 0.9), sad: 0.14 * (1 - u), relaxed: 0.18 + 0.12 * u, happy: 0.14 * u, allowBlink: false }
       };
     }
     const u = (r - 0.48) / 0.52;
@@ -105,7 +100,6 @@
       eyeYaw: gx * 5 * DEG,
       eyePitch: lerp(1.8 * DEG, -6.5 * DEG, forcedDizzyRecover ? 0.12 : u),
       targetOffset, targetDizzyFxAlpha, glowMultiplier: 1.0,
-      exprOverlay: { mode: "dizzy-recover", happy: 0.54 * smileEnv, relaxed: 0.22 * smileEnv, allowBlink: true }
     };
   }
 
@@ -152,7 +146,6 @@
         swapSweep: P.sweep * follow,
         wantHeadYaw: P.yaw * follow + P.wiggle * wiggle, wantHeadPitch: (6.8 + 7.2 * e) * DEG + P.nod * e, extraHeadRoll: P.roll * follow,
         eyeYaw: P.eye * follow, eyePitch: -11.5 * DEG, glowMultiplier: lerp(1.0, 0.25, e),
-        exprOverlay: { mode: "swap-out", happy: 0.16 * (1 - e), relaxed: 0.10, surprised: 0.18 * e, allowBlink: true }
       };
     }
     if (tSwap < outDur + inDur) {
@@ -172,7 +165,6 @@
         swapSweep: P.sweep * sweepIn,
         wantHeadYaw: P.yaw * sweepIn, wantHeadPitch: (5.4 + 8.6 * sweepIn) * DEG + P.nod * sweepIn, extraHeadRoll: P.roll * sweepIn,
         eyeYaw: P.eye * sweepIn, eyePitch: lerp(-11.5, -9.2, e) * DEG, glowMultiplier: lerp(0.25, 1.08, e),
-        exprOverlay: { mode: "swap-in", happy: 0.22 + 0.08 * e, relaxed: 0.12, allowBlink: true }
       };
     }
     const w = clamp((tSwap - outDur - inDur) / settleDur, 0, 1);
@@ -184,7 +176,6 @@
       targetOffset: { dx: 0, dy: -baseVisH * 0.03 * bounce, dz: 0, rx: 0, ry: 0, rz: 0 }, swapSweep: 0,
       wantHeadYaw: gx * 2.5 * DEG + P.settleYaw * nodPulse, wantHeadPitch: (5.4 + 3.2 * nodPulse) * DEG, extraHeadRoll: P.settleRoll * nodPulse,
       eyeYaw: gx * 4.5 * DEG, eyePitch: -9.2 * DEG, glowMultiplier: 1.05,
-      exprOverlay: { mode: "swap-settle", happy: 0.16 + 0.18 * nodPulse, relaxed: 0.09 + 0.08 * nodPulse, allowBlink: true }
     };
   }
 
@@ -195,7 +186,6 @@
       return {
         wantHeadYaw: gx * 4 * DEG, wantHeadPitch: -4.2 * DEG * env, extraHeadRoll: 4.0 * DEG * env,
         eyeYaw: gx * 6 * DEG, eyePitch: 4.5 * DEG,
-        exprOverlay: { mode: "wakeup-jolt", surprised: 1.0, blink: 0.0, allowBlink: false },
         targetActionFxKind: "wakeup-jolt", targetActionFxAlpha: Math.max(0.25, env)
       };
     }
@@ -204,18 +194,15 @@
       return {
         wantHeadYaw: -5.5 * DEG, wantHeadPitch: -1.2 * DEG, extraHeadRoll: -6.8 * DEG * env,
         eyeYaw: -3.0 * DEG, eyePitch: 2.0 * DEG,
-        exprOverlay: { mode: "annoyed-tap", angry: 0.62, blink: 0.10, allowBlink: false },
         targetActionFxKind: "annoyed-tap", targetActionFxAlpha: env
       };
     }
     const t = forcedKnockStartle ? 1.05 : 1.75 * knockElapsed / knockDuration;
     const mix = easeOutCubic(t / 0.28) * easeInOutCubic((1.75 - t) / 0.35);
-    const eyeSmile = easeInOutCubic((t - 0.7) / 0.14) * easeInOutCubic((1.4 - t) / 0.14);
     const x = knockX ?? gx * 0.6, y = knockY ?? 0;
     return {
       mix, wantHeadYaw: x * 13 * DEG, wantHeadPitch: y * 5 * DEG, extraHeadRoll: -x * 2 * DEG,
       eyeYaw: x * 7 * DEG, eyePitch: -y * 4 * DEG,
-      exprOverlay: { mode: "knock-startle", eyeSmile }
     };
   }
 
@@ -225,7 +212,6 @@
       return {
         wantHeadYaw: 12.5 * DEG, wantHeadPitch: 8.5 * DEG, extraHeadRoll: 4.5 * DEG,
         eyeYaw: 18.0 * DEG, eyePitch: -11.5 * DEG,
-        exprOverlay: { mode: "phone-buzz", surprised: 0.36, happy: 0.16, blink: 0.0, allowBlink: false },
         targetActionFxKind: "phone-buzz", targetActionFxAlpha: 1.0
       };
     }
@@ -235,7 +221,6 @@
         // Pickup cues blend into the live screen aim with the grip weight.
         wantHeadYaw: 10.5 * DEG, wantHeadPitch: 6.2 * DEG, extraHeadRoll: 5.4 * DEG,
         eyeYaw: 14.5 * DEG, eyePitch: -8.5 * DEG,
-        exprOverlay: { mode: activePhoneStage === "typing" ? "phone-typing" : "phone-pickup", happy: 0.28, relaxed: 0.16, allowBlink: true }
       };
     }
     if (activePhoneStage === "browse") {
@@ -244,14 +229,12 @@
         targetOffset: { dx: -baseScale * 0.03, dy: -baseVisH * 0.032, dz: 0, rx: 1.8 * DEG, ry: 0, rz: 0 },
         wantHeadYaw: 9.0 * DEG, wantHeadPitch: 8.0 * DEG, extraHeadRoll: 4.0 * DEG,
         eyeYaw: 12.0 * DEG, eyePitch: -10.0 * DEG,
-        exprOverlay: { mode: "phone-browse", happy: 0.10, relaxed: 0.22, allowBlink: true }
       };
     }
     if (activePhoneStage === "facedown-merong") {
       return {
         wantHeadYaw: 4.5 * DEG, wantHeadPitch: -1.8 * DEG, extraHeadRoll: 10.5 * DEG,
         eyeYaw: 3.5 * DEG, eyePitch: 2.0 * DEG,
-        exprOverlay: { mode: "phone-facedown-merong", wink: 1.0, happy: 0.72, merong: 0.85, allowBlink: false },
         targetActionFxKind: "phone-facedown-merong", targetActionFxAlpha: 1.0
       };
     }
@@ -259,7 +242,6 @@
       return {
         wantHeadYaw: 7.5 * DEG, wantHeadPitch: 7.2 * DEG, extraHeadRoll: 2.2 * DEG,
         eyeYaw: 11.0 * DEG, eyePitch: -10.0 * DEG,
-        exprOverlay: { mode: "phone-putdown", happy: 0.22, relaxed: 0.14, allowBlink: true }
       };
     }
     return null;

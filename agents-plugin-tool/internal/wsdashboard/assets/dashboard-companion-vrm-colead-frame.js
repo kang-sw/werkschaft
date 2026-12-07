@@ -14,7 +14,7 @@
   const { clamp, damp, hashPhase, computeCoLeadTargets, evalDizzyBeat, evalSwapBeat, evalKnockBeat, evalPhoneBeat, evalPhonePropTarget } = C.vrmCoLeadPose;
 
   function createFrameSolver(S, kit) {
-    const { phaseClock, headSpring, eyeBehavior, breakout, dirOff, fingerScratch } = S;
+    const { phaseClock, headSpring, breakout, dirOff, fingerScratch } = S;
     const { props } = S;
 
     // Yawn envelope: ease in over the first 35%, hold to 70%, ease out.
@@ -36,8 +36,6 @@
         idleRoll: 0.48 * cadence,
         sleepyNod: 0.82,
         typing: (6.2 + S.workingWeight * 3.4) * cadence,
-        readingA: (wantWorking ? 1.55 : 0.88) * S.moodProfile.scanSteadiness,
-        readingB: (wantWorking ? 2.8 : 1.45) * S.moodProfile.scanSteadiness,
         thumb: 10.5 * cadence,
         tapGlass: 11.0,
         flickerA: 9.3 * cadence,
@@ -51,12 +49,7 @@
       const gx = clamp(Number.isFinite(ctx.gazeX) ? ctx.gazeX : 0, -1, 1);
       const gy = clamp(Number.isFinite(ctx.gazeY) ? ctx.gazeY : 0, -1, 1);
 
-      let readingScan = (Math.sin(phases.readingA) * (wantWorking ? 0.58 : 0.42) +
-        Math.sin(phases.readingB + 1.1) * 0.18) * S.moodProfile.scanSteadiness;
-      if (S.overrideBeat === "reading-left") readingScan = -0.82;
-      else if (S.overrideBeat === "reading-right") readingScan = 0.82;
-
-      const screenYaw = readingScan * 8.6 * DEG + gx * 3.5 * DEG;
+      const screenYaw = gx * 3.5 * DEG;
       const screenPitch = (5.6 + workingWOffset(S.workingWeight)) * DEG + gy * 1.8 * DEG;
       const glanceYaw = gx * 4.5 * DEG;
       const glancePitch = -1.8 * DEG + gy * 2.2 * DEG;
@@ -76,7 +69,7 @@
         wantHeadPitch *= (1 - S.sleepyWeight * 0.85);
       }
 
-      const eyeYawScreen = readingScan * 13.0 * DEG + gx * 6 * DEG;
+      const eyeYawScreen = gx * 6 * DEG;
       const eyePitchScreen = -9.5 * DEG;
       const eyeYawGlance = gx * 8 * DEG;
       const eyePitchGlance = 1.5 * DEG - gy * 4 * DEG;
@@ -94,33 +87,6 @@
         eyePitch = eyePitch * (1 - S.sleepyWeight) + (-12 * DEG) * S.sleepyWeight;
       }
 
-      // Thinking (fx "ponder" / gaze "up"): open eyes roll up and dart side to
-      // side with short holds instead of reading the screen; the head lifts
-      // and follows a little so the look still reads at rail size.
-      const thinkingCue = S.overrideBeat === "auto" && (ctx.beat?.fx === "ponder" || ctx.beat?.gaze === "up" || activity === "thinking");
-      const wantThink = thinkingCue && !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !wantSleepy && !wantReaction;
-      S.thinkWeight = damp(S.thinkWeight, wantThink ? 1 : 0, 4.0, dt);
-      if (S.thinkWeight < 1e-3 && !wantThink) S.thinkWeight = 0;
-      if (S.thinkWeight > 0) {
-        S.thinkHold -= dt;
-        if (S.thinkHold <= 0) {
-          S.thinkCycle++;
-          S.thinkSide = -S.thinkSide;
-          S.thinkYawGoal = S.thinkSide * (6 + hashPhase(S.thinkCycle * 7 + 3) * 6) * DEG;
-          S.thinkPitchGoal = (13 + hashPhase(S.thinkCycle * 7 + 1) * 5) * DEG;
-          S.thinkHold = 0.6 + hashPhase(S.thinkCycle * 7 + 5) * 0.8 + 0.3;
-        }
-        S.thinkYaw = damp(S.thinkYaw, S.thinkYawGoal, 5.5, dt);
-        S.thinkPitch = damp(S.thinkPitch, S.thinkPitchGoal, 3.0, dt);
-        eyeYaw += (S.thinkYaw - eyeYaw) * S.thinkWeight;
-        eyePitch += (S.thinkPitch - eyePitch) * S.thinkWeight;
-        wantHeadPitch += (-6 * DEG - wantHeadPitch) * S.thinkWeight;
-        wantHeadYaw += S.thinkYaw * 0.35 * S.thinkWeight;
-        extraHeadRoll += S.thinkYaw * 0.18 * S.thinkWeight;
-      } else {
-        S.thinkHold = 0;
-      }
-
       const pm = props.getMetrics();
       const { basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY } = pm;
 
@@ -130,7 +96,6 @@
       let swapProgress = 0;
       let dizzyTime = elapsed;
       let targetDizzyFxAlpha = 0;
-      let exprOverlay = null;
       let glowMultiplier = 1.0;
       let duckGoal = 0, reachGoal = 0;
 
@@ -148,7 +113,6 @@
         targetOffset = res.targetOffset;
         targetDizzyFxAlpha = res.targetDizzyFxAlpha;
         glowMultiplier = res.glowMultiplier;
-        exprOverlay = res.exprOverlay;
       } else if (inSwap) {
         const outDur = forcedSwapOut || forcedSwapIn ? SWAP_OUT_DURATION : S.swapOutDuration;
         const res = evalSwapBeat({
@@ -169,7 +133,6 @@
         eyeYaw = res.eyeYaw;
         eyePitch = res.eyePitch;
         glowMultiplier = res.glowMultiplier;
-        exprOverlay = res.exprOverlay;
       }
 
       // Duck/reach follow the beat with a short lag so interrupts never snap.
@@ -192,8 +155,7 @@
           extraHeadRoll = res.extraHeadRoll;
           eyeYaw = res.eyeYaw;
           eyePitch = res.eyePitch;
-          exprOverlay = res.exprOverlay;
-          if (res.targetActionFxKind) targetActionFxKind = res.targetActionFxKind;
+            if (res.targetActionFxKind) targetActionFxKind = res.targetActionFxKind;
           if (res.targetActionFxAlpha !== undefined) targetActionFxAlpha = res.targetActionFxAlpha;
         }
       }
@@ -210,7 +172,6 @@
         extraHeadRoll += (res.extraHeadRoll - extraHeadRoll) * knockMix;
         eyeYaw += (res.eyeYaw - eyeYaw) * knockMix;
         eyePitch += (res.eyePitch - eyePitch) * knockMix;
-        exprOverlay = res.exprOverlay;
         targetActionFxKind = res.targetActionFxKind || "";
         targetActionFxAlpha = res.targetActionFxAlpha || 0;
       }
@@ -221,7 +182,7 @@
         const u = (S.scrollBurstElapsed % (BROWSE_FLICK_DURATION + BROWSE_FLICK_GAP)) / BROWSE_FLICK_DURATION;
         if (u < 1) S.scrollFlick = Math.sin(Math.PI * u) ** 2 * S.scrollAmp;
       }
-      // Yawn: head tips back, eyes ease shut, mouth opens; the damped envelope
+      // Yawn: head tips back; the damped envelope
       // also fades an interrupted yawn out instead of snapping it.
       const yawnGoal = activePhoneStage === "browse" && S.yawnElapsed >= 0 ? yawnShape(S.yawnElapsed / S.yawnDuration) : 0;
       S.yawnEnv = damp(S.yawnEnv, yawnGoal, 10.0, dt);
@@ -230,14 +191,6 @@
       if (yawnW > 0) {
         wantHeadPitch -= yawnW * 14 * DEG;
         extraHeadRoll += yawnW * 4 * DEG;
-        const base = exprOverlay || {};
-        exprOverlay = {
-          mode: "yawn",
-          happy: (base.happy || 0) * (1 - yawnW),
-          relaxed: Math.max(base.relaxed || 0, 0.25 * yawnW),
-          blink: 0.80 * yawnW, aa: 0.65 * yawnW, oh: 0.35 * yawnW,
-          yawn: yawnW
-        };
       }
 
       const merongDuration = S.sentinelDurations.phone_facedown_merong || PHONE_MERONG_DURATION;
@@ -269,19 +222,6 @@
         phoneTarget, targetPhoneGlow, targetBuzzRingAlpha, targetGlow, emblemTarget
       });
 
-      // Step eye micro-saccades + single/double blink and live breakout choreography.
-      const allowEyeSaccade = S.overrideBeat === "auto" && !inAnyDizzy && !wantSleepy && !inAnyKnock && !wantPhoneMerong;
-      const allowEyeBlink = !wantSleepy && !inDizzySway && !inDizzyShake && !inAnyKnock && !wantPhoneMerong && activePhoneStage !== "buzz";
-      const eyeState = eyeBehavior.step(dt, {
-        allowSaccade: allowEyeSaccade,
-        allowBlink: allowEyeBlink,
-        focus: S.moodProfile.mood.focus,
-        energy: S.moodProfile.mood.energy,
-        stress: S.moodProfile.mood.stress
-      });
-      eyeYaw += eyeState.saccadeYaw;
-      eyePitch += eyeState.saccadePitch;
-
       const allowIdleRoam = !S.scriptOwnsBase && S.overrideBeat === "auto" && activity === "idle" && !hovered &&
         !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !ctx.modalDim && !ctx.disableIdleRoam;
       const br = breakout.step(dt, { allowIdleRoam, clockDt: wallDt, duckDy: -Math.max(0, S.duckWeight) * baseVisH * DUCK_DROP, duckDz: -S.duckWeight * baseScale * 0.15 });
@@ -310,25 +250,6 @@
 
       S.dizzyFxAlpha = forcedDizzy ? 1.0 : damp(S.dizzyFxAlpha, targetDizzyFxAlpha, targetDizzyFxAlpha > S.dizzyFxAlpha ? 10.0 : 12.0, dt);
       if (S.dizzyFxAlpha < 0.002) S.dizzyFxAlpha = 0;
-
-      if (!exprOverlay) {
-        if (S.overrideBeat === "sleepy") {
-          exprOverlay = { mode: "sleepy", blink: 0.92, relaxed: 0.44, happy: 0.0 };
-        } else if (activity === "idle" || activity === "working") {
-          const baseHappy = Math.min(0.25, Math.max(activity === "working" ? 0.08 : 0.15, S.moodProfile.smileBias));
-          const baseRelaxed = (activity === "working" ? 0.06 : 0.08) + S.moodProfile.postureSoftening * 0.06;
-          exprOverlay = {
-            mode: wantGlance ? "glance-up" : activity,
-            happy: clamp(baseHappy * (1 - S.glanceWeight) + 0.42 * S.glanceWeight, 0, 1),
-            relaxed: clamp(baseRelaxed * (1 - S.glanceWeight) + 0.14 * S.glanceWeight, 0, 1),
-            allowBlink: true,
-            autoBlink: eyeState.blink,
-            lidDroop: S.moodProfile.lidDroop * (1 - S.glanceWeight)
-          };
-        }
-      } else if (exprOverlay.allowBlink) {
-        exprOverlay.autoBlink = eyeState.blink;
-      }
 
       const boneTargets = computeCoLeadTargets({
         elapsed, phases, moodProfile: S.moodProfile, breakoutPose: br.poseDelta,
@@ -374,7 +295,7 @@
       const phoneHoldW = S.phoneHoldWeight * (1 - S.phoneMerongWeight);
       return {
         beat: activeMode, mode: activeMode, activeSentinel, activity, boneTargets,
-        eyeYaw, eyePitch, eyeState, exprOverlay, screenGlow: props.getMetrics().screenGlow,
+        eyeYaw, eyePitch, screenGlow: props.getMetrics().screenGlow,
         typing: S.typingWeight > 0.35, glanceUp: S.glanceWeight > 0.35,
         keyboardW: S.keyboardW,
         swapActive: inSwap, swapProgress, dizzyActive: inAnyDizzy, dizzyFxAlpha: S.dizzyFxAlpha, dizzyTime,
@@ -383,7 +304,7 @@
         phonePose: wantPhoneHold ? "held" : (activePhoneStage === "buzz" ? "buzz" : (phoneIsFacedownNow ? "facedown" : "desk")),
         phoneHoldW, phoneGazeW: phoneHoldW * (1 - knockMix) * (1 - yawnW * 0.7), phoneFaceDown: phoneIsFacedownNow, hover: hovered,
         sessionInactive: ctx.sessionInactive === true, phoneScroll: S.scrollFlick,
-        yawnActive: yawnW > 0.02, yawnWeight: yawnW, browseMotionActive: kit.browseMotionActive(), thinkingWeight: S.thinkWeight
+        yawnActive: yawnW > 0.02, yawnWeight: yawnW, browseMotionActive: kit.browseMotionActive()
       };
     }
 

@@ -10,12 +10,12 @@ const { pathToFileURL } = require("node:url");
 //    ended/stopped/archived rail row) reaches the co-lead as sessionInactive;
 //    she browses the phone (scroll flicks, an occasional yawn) and every
 //    higher beat (live session, urgent alert, Messenger, swap) takes over.
-// 2. Thinking keeps the eyes open: they roll up and dart side to side.
+// 2. Ponder no longer injects a gaze or face overlay.
 // 3. The rail-alert peek is a seated torso/head lean: no root move, and the
 //    desk arm lock keeps both hands on the keys.
 
 const ASSETS = path.join(__dirname, "..", "assets");
-const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-clip-solvers", "vrm-phone-tap", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
+const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-clip-solvers", "vrm-phone-tap", "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"];
 const MOTION = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose", "vrm-colead-state", "vrm-colead-frame", "vrm-colead"];
 const DEG = Math.PI / 180;
 
@@ -181,15 +181,15 @@ test("co-lead browse: an inactive session holds the phone without typing, scroll
   // A laptop_ambient snapshot does not revert the browse hold.
   co.setPhoneState({ state: "laptop_ambient" });
   assert.equal(co.triggerGesture("phone_putdown"), true);
-  let scrollMax = 0, motionOn = 0, motionOff = 0, yawnStart = -1, yawnEnd = -1, yawnPeak = null, autoBlinkDuringYawn = false;
+  let scrollMax = 0, motionOn = 0, motionOff = 0, yawnStart = -1, yawnEnd = -1, yawnPeak = 0;
   run(40, { sessionInactive: true }, (o, t) => {
     assert.equal(co.getCoLeadState().phoneMode, "browse", "browse holds without the 4 s phone revert");
     scrollMax = Math.max(scrollMax, o.phoneScroll);
     if (o.browseMotionActive) motionOn++; else motionOff++;
     if (o.yawnActive && yawnStart < 0) yawnStart = t;
     if (yawnStart >= 0 && yawnEnd < 0 && !o.yawnActive) yawnEnd = t;
-    if (o.yawnActive && (!yawnPeak || o.yawnWeight > yawnPeak.yawn)) yawnPeak = { ...o.exprOverlay };
-    if (o.yawnActive && o.exprOverlay && "autoBlink" in o.exprOverlay) autoBlinkDuringYawn = true;
+    yawnPeak = Math.max(yawnPeak, o.yawnWeight);
+    assert.equal(o.exprOverlay, undefined);
   });
   assert.ok(scrollMax > 0.3, `scroll flicks happen (${scrollMax})`);
   assert.ok(motionOn > 0 && motionOff > 0, `browse motion arms around flicks/yawns and idles between (${motionOn}/${motionOff})`);
@@ -197,43 +197,7 @@ test("co-lead browse: an inactive session holds the phone without typing, scroll
   assert.ok(yawnEnd > yawnStart, "the yawn ends");
   const yawnSpan = yawnEnd - yawnStart;
   assert.ok(yawnSpan > 1.8 && yawnSpan < 3.6, `yawn lasts ~2.6-3 s (${yawnSpan.toFixed(2)})`);
-  assert.equal(yawnPeak.mode, "yawn");
-  assert.ok(yawnPeak.yawn > 0.95, `yawn reaches full weight (${yawnPeak.yawn})`);
-  assert.ok(Math.abs(yawnPeak.blink - 0.8 * yawnPeak.yawn) < 1e-9);
-  assert.ok(Math.abs(yawnPeak.aa - 0.65 * yawnPeak.yawn) < 1e-9);
-  assert.ok(Math.abs(yawnPeak.oh - 0.35 * yawnPeak.yawn) < 1e-9);
-  assert.equal(autoBlinkDuringYawn, false, "the yawn owns the lids (no auto blink on top)");
-});
-
-function settleOverlay(C, overlay, presets) {
-  const vals = new Map();
-  const vrm = {
-    meta: { metaVersion: "1" },
-    expressionManager: {
-      presetExpressionMap: Object.fromEntries(presets.map(p => [p, {}])),
-      customExpressionMap: {},
-      expressions: presets.map(expressionName => ({ expressionName })),
-      setValue: (k, v) => vals.set(k, v)
-    }
-  };
-  const ctrl = new C.VrmExpressionController();
-  ctrl.attach(vrm);
-  ctrl.setCoLeadOverlay(overlay);
-  for (let i = 0; i < 40; i++) ctrl.update(0.05);
-  return vals;
-}
-
-test("expr: the yawn overlay drives lids and an open mouth (surprised fallback without aa/oh)", () => {
-  const C = loadModules(STACK);
-  const overlay = { mode: "yawn", happy: 0, relaxed: 0.25, blink: 0.8, aa: 0.65, oh: 0.35, yawn: 1 };
-  const full = settleOverlay(C, overlay, ["neutral", "blink", "relaxed", "happy", "surprised", "aa", "oh"]);
-  assert.ok(Math.abs(full.get("blink") - 0.8) < 0.02, `blink ${full.get("blink")}`);
-  assert.ok(Math.abs(full.get("aa") - 0.65) < 0.02, `aa ${full.get("aa")}`);
-  assert.ok(Math.abs(full.get("oh") - 0.35) < 0.02, `oh ${full.get("oh")}`);
-  assert.ok(full.get("relaxed") > 0.2);
-  assert.ok((full.get("surprised") ?? 0) < 0.02, "surprised stays off when aa/oh exist");
-  const fallback = settleOverlay(C, overlay, ["neutral", "blink", "relaxed", "surprised"]);
-  assert.ok(fallback.get("surprised") > 0.3, `surprised fallback ${fallback.get("surprised")}`);
+  assert.ok(yawnPeak > 0.95, "yawn reaches full body weight");
 });
 
 test("co-lead browse: speech and urgent alerts hold off the yawn", () => {
@@ -324,31 +288,18 @@ test("co-lead browse: a session switch puts the phone down, swaps the laptop, th
   assert.equal(co.getCoLeadState().swapActive, false);
 });
 
-test("co-lead thinking: open eyes roll up and dart side to side, blinking continues", () => {
+test("co-lead ponder no longer injects a gaze or face overlay", () => {
   const C = loadModules(MOTION);
-  const co = C.createVrmCoLead({});
-  const run = runner(co, { beat: { fx: "ponder", gaze: "up" } });
-  run(2.5);
-  const blinks0 = co.getCoLeadState().eyeBehavior.blinkCount;
-  let minPitch = Infinity, maxPitch = -Infinity, pos = 0, neg = 0, maxYaw = 0, allowBlink = true;
-  run(14, {}, o => {
-    minPitch = Math.min(minPitch, o.eyePitch);
-    maxPitch = Math.max(maxPitch, o.eyePitch);
-    if (o.eyeYaw > 3 * DEG) pos++;
-    if (o.eyeYaw < -3 * DEG) neg++;
-    maxYaw = Math.max(maxYaw, Math.abs(o.eyeYaw));
-    if (!o.exprOverlay?.allowBlink || o.exprOverlay.lidDroop > 0.5) allowBlink = false;
-  });
-  assert.ok(minPitch > 10 * DEG && maxPitch < 20 * DEG, `eyes roll up 10..20 deg (${(minPitch / DEG).toFixed(1)}..${(maxPitch / DEG).toFixed(1)})`);
-  assert.ok(pos > 5 && neg > 5, `eyes dart to both sides (${pos}/${neg})`);
-  assert.ok(maxYaw < 16 * DEG, `side glances stay within 16 deg (${(maxYaw / DEG).toFixed(1)})`);
-  assert.equal(allowBlink, true, "thinking keeps the normal blink overlay");
-  assert.ok(co.getCoLeadState().eyeBehavior.blinkCount > blinks0, "blinking continues while thinking");
-  assert.ok(co.getCoLeadState().thinkingWeight > 0.9);
-
-  // The cue clears: thinking blends out.
-  run(3, { beat: null });
-  assert.ok(co.getCoLeadState().thinkingWeight < 0.05);
+  const thinking = C.createVrmCoLead({}), neutral = C.createVrmCoLead({});
+  for (let i = 0; i < 400; i++) {
+    const ctx = { dt: 0.05, elapsed: i * 0.05, expression: "idle", rawPose: "typing" };
+    const baseline = neutral.step(ctx);
+    const frame = thinking.step({ ...ctx, beat: { fx: "ponder", gaze: "up" } });
+    assert.equal(frame.eyeYaw, baseline.eyeYaw);
+    assert.equal(frame.eyePitch, baseline.eyePitch);
+    assert.deepEqual(frame.boneTargets, baseline.boneTargets);
+    assert.equal(frame.exprOverlay, undefined);
+  }
 });
 
 // ---------------------------------------------------------------- rail-alert

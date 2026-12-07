@@ -166,12 +166,9 @@
           const holdScale = clamp(0.78 + focus * 0.65 - stress * 0.22, 0.52, 1.55);
           saccadeTimer = (0.48 + r3 * 0.92) * holdScale;
         }
-      } else {
-        saccadeGoalYaw = 0;
-        saccadeGoalPitch = 0;
+        out.saccadeYaw = stepSpring(yawSpring, saccadeGoalYaw, 28, safeDt);
+        out.saccadePitch = stepSpring(pitchSpring, saccadeGoalPitch, 28, safeDt);
       }
-      out.saccadeYaw = stepSpring(yawSpring, saccadeGoalYaw, 28, safeDt);
-      out.saccadePitch = stepSpring(pitchSpring, saccadeGoalPitch, 28, safeDt);
 
       let blinkVal = 0;
       if (allowBlink) {

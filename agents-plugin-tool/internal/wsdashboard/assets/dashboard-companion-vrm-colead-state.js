@@ -62,9 +62,9 @@
       // Release unconfirmed holds after the grace period so a lost putdown cannot strand the phone.
       phoneSnapHeld: null, phoneUnconfirmedElapsed: 0,
       phoneHoldWeight: 0, phoneTypingWeight: 0, phoneMerongWeight: 0, knockJoltWeight: 0, annoyedTapWeight: 0, actionFxKind: "", actionFxAlpha: 0,
-      // Phase 3 organic motion: phase accumulators, head spring, eye saccades/blink, Soul mood, breakout.
+      // Organic motion: phase accumulators, head spring, Soul mood, breakout.
       phaseClock: Motion.createPhaseClock(), headSpring: Motion.createSpringSet(["yaw", "pitch", "roll"]),
-      eyeBehavior: Motion.createEyeBehavior(1), breakout: Motion.createBreakoutController(opts),
+      breakout: Motion.createBreakoutController(opts),
       moodProfile: Motion.deriveMoodProfile(null), snapHeadNextFrame: false,
       breakoutActive: false, breakoutMode: "docked",
       sentinelDurations: Object.create(null),
@@ -73,9 +73,6 @@
       // Browse loop: scroll burst (-1 = idle) and yawn (-1 = idle) timelines.
       browseCycle: 0, scrollTimer: 0, scrollBurstElapsed: -1, scrollBurstFlicks: 0, scrollAmp: 1, scrollFlick: 0,
       yawnCycle: 0, yawnTimer: 0, yawnElapsed: -1, yawnDuration: YAWN_DURATION_MIN, yawnEnv: 0,
-      // Thinking: eyes roll up and dart side to side with short holds.
-      thinkWeight: 0, thinkCycle: 0, thinkSide: 1, thinkHold: 0, thinkYawGoal: 0, thinkYaw: 0,
-      thinkPitch: 15 * DEG, thinkPitchGoal: 15 * DEG,
       fingerScratch: {},
       // Phone-typing right index IK arm (lazy; vrm-phone-tap.js).
       tapArm: null
@@ -85,7 +82,7 @@
 
   function createKit(S) {
     const { props } = S;
-    const { eyeBehavior, breakout, dirBag, dirOff, switchTimestamps } = S;
+    const { breakout, dirBag, dirOff, switchTimestamps } = S;
 
     function advanceRhythm(dt, activity, hovered) {
       if (activity !== S.lastActivity) {
@@ -296,7 +293,6 @@
         breakoutAbortCount: brState.abortCount, breakoutLastAbortReason: brState.lastAbortReason,
         breakout: brState,
         mood: { ...S.moodProfile.mood },
-        eyeBehavior: { blinkCount: eyeBehavior.state.blinkCount, doubleBlinkCount: eyeBehavior.state.doubleBlinkCount },
         laptopTopViewportPct: Number(pm.lidTopViewportPct.toFixed(2)),
         elbowViewportPct: pm.elbowViewportPct === null ? null : Number(pm.elbowViewportPct.toFixed(2)),
         keyboardBaseViewportPct: pm.keyboardBaseViewportPct === null ? null : Number(pm.keyboardBaseViewportPct.toFixed(2)),
@@ -304,8 +300,7 @@
         headViewportPct: Number(pm.headViewportPct.toFixed(2)),
         palmGrip: { mode: pm.palmGrip.mode, side: pm.palmGrip.side, weight: Number(pm.palmGrip.weight.toFixed(3)), screenFacing: Number(pm.palmGrip.screenFacing.toFixed(3)), phoneUpDot: Number(pm.palmGrip.phoneUpDot.toFixed(3)) },
         phoneTap: S.tapArm ? { ...S.tapArm.stats } : null,
-        browseMotionActive: browseMotionActive(), yawnActive: S.yawnEnv > 0.02, yawnWeight: Number(S.yawnEnv.toFixed(3)),
-        thinkingWeight: Number(S.thinkWeight.toFixed(3))
+        browseMotionActive: browseMotionActive(), yawnActive: S.yawnEnv > 0.02, yawnWeight: Number(S.yawnEnv.toFixed(3))
       };
     }
 

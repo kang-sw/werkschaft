@@ -47,7 +47,7 @@ for (const vrm0 of [false, true]) {
   for (const withClip of [false, true]) {
     test(`leftLowerArm crosses -90deg Y without a long-way swing (vrm0=${vrm0}, clip=${withClip})`, async () => {
       const THREE = await loadThree();
-      const C = loadModules(["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-expr", "vrm-avatar"]);
+      const C = loadModules(["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-expr", "vrm-motion", "vrm-actuators", "vrm-avatar"]);
       const nodes = new Map();
       const node = name => nodes.get(name) || nodes.set(name, new THREE.Object3D()).get(name);
       const state = {
@@ -90,7 +90,7 @@ for (const vrm0 of [false, true]) {
 
 test("procedural (non-mixer) follow keeps the VRM 0.x sign contract", async () => {
   const THREE = await loadThree();
-  const C = loadModules(["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-expr", "vrm-avatar"]);
+  const C = loadModules(["vrm-pose-beats", "vrm-pose", "vrm-ik", "vrm-expr", "vrm-motion", "vrm-actuators", "vrm-avatar"]);
   for (const vrm0 of [false, true]) {
     const bone = new THREE.Object3D();
     const state = {

@@ -18,7 +18,7 @@ function loadCompanion(globals = {}) {
   for (const name of [
     "builtins", "packs", "focus", "compositor", "scenarios", "menu",
     "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props-math", "vrm-props", "vrm-variants", "vrm-pose-beats", "vrm-pose",
-    "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
+    "vrm-colead-state", "vrm-colead-frame", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport-bounds", "vrm-viewport", "vrm-textures", "vrm-actuators", "vrm-avatar", "vrm", "stage-signals", "stage-geometry", "stage-layout", "stage"
   ]) {
     vm.runInContext(
       fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"),
@@ -307,7 +307,7 @@ test("Latin vowels, digraphs, consonant dips, CJK/digits, punctuation pauses and
   assert.ok(Math.max(...Object.values(cjkPeaks)) > 0.35, `CJK/digits should animate visemes: ${JSON.stringify(cjkPeaks)}`);
 });
 
-test("Emotion-blending attenuation and speech-blink suppression during eye-closing expressions", () => {
+test("Emotion-blending attenuation and declarative speech-blink suppression", () => {
   const { C } = loadCompanion();
   const vrm = makeFakeVrm("1");
   const ctrl = new C.VrmExpressionController();
@@ -334,8 +334,7 @@ test("Emotion-blending attenuation and speech-blink suppression during eye-closi
 
   // Speech-time blink modulation fires on neutral speech boundaries and periodic cadence.
   ctrl.setState("idle");
-  ctrl.blinkTimer = 99; // Suppress idle auto-blink to isolate speech blink.
-  ctrl.blinkProgress = -1;
+  ctrl.setBlinkPulse(0); // Isolate speech blink from the eye actuator.
   ctrl.speechBlink.reset();
   let maxSpeechBlink = 0;
   for (let i = 0; i < 90; i++) {
@@ -345,10 +344,10 @@ test("Emotion-blending attenuation and speech-blink suppression during eye-closi
   }
   assert.ok(maxSpeechBlink > 0.45, `neutral speech should trigger micro-blink, peak=${maxSpeechBlink}`);
 
-  // Strictly suppressed during eye-closing expressions (wink, happy, cry, idle_doze).
+  // A declared off gate suppresses speech blink for every face.
   for (const closedExpr of ["wink", "happy", "cry", "idle_doze"]) {
     ctrl.setState(closedExpr);
-    ctrl.blinkTimer = 99;
+    ctrl.setMixerReflex({ blink: "off" });
     ctrl.speechBlink.reset();
     let leaked = 0;
     for (let i = 0; i < 90; i++) {
@@ -356,7 +355,7 @@ test("Emotion-blending attenuation and speech-blink suppression during eye-closi
       ctrl.update(0.033);
       leaked = Math.max(leaked, ctrl.lastSpeechBlink);
     }
-    assert.equal(leaked, 0, `speech-blink must be strictly 0 during ${closedExpr}, got ${leaked}`);
+    assert.equal(leaked, 0, `speech-blink must be strictly 0 with off during ${closedExpr}, got ${leaked}`);
   }
 });
 

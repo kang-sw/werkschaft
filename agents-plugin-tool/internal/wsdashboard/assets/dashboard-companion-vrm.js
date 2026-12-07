@@ -279,6 +279,7 @@
         expressions(amounts, reflexes) {
           exprCtrl.setClipTargets(amounts.size ? Object.fromEntries(amounts) : null);
           exprCtrl.setClipReflexes(reflexes);
+          avatar.stepEyeReflexes(clipContext.dt);
           speech.sample(clipContext.dt);
           exprCtrl.update(clipContext.dt);
         },
@@ -294,8 +295,8 @@
             } else updateVrm(step.dt, clipContext.kick);
           } finally { if (lookAt) lookAt.autoUpdate = auto; }
         },
-        baseEyes(target, saccade) {
-          S.clipBase.baseEyes?.(saccade);
+        baseEyes(target) {
+          avatar.applyEyeTarget(clipContext.dt);
           if (!target && !S.scriptOwnsGaze && clipContext.coState?.phoneHoldW > 0.01) avatar.aimAtPhone(clipContext.coState.phoneGazeW);
         },
         eyes() {
@@ -338,7 +339,6 @@
         options.onClipError?.(error);
         clipRt.stop(true);
         S.clipBase.fallback();
-        S.clipBase.baseEyes?.("auto");
         if (look) look.target = S.lookTarget;
         return false;
       }
@@ -367,6 +367,8 @@
       phaseAt = slowPhase("render.pose", phaseAt);
       if (!renderClip(clampedDt, kick, coState, extra, velocity)) {
         exprCtrl.setClipReflexes(null);
+        avatar.stepEyeReflexes(clampedDt);
+        avatar.applyEyeTarget(clampedDt);
         const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
         const held = syncPhone && !S.scriptOwnsGaze && coState?.phoneHoldW > 0.01;
         if (held) S.coLead.syncPhoneToHand(S.palmSampler);
@@ -707,6 +709,7 @@
       commitLaptopSwap(epoch) { return S.coLead?.commitLaptopSwap?.(epoch) ?? false; },
       setMixerState(state) {
         S.mixerState = state && typeof state === "object" ? state : null;
+        exprCtrl.setMixerReflex(S.mixerState?.reflex);
         const base = S.mixerState?.base || null;
         if (base !== spawnBase) { spawnBase = base; spawnOwnerKey = base ? [base.clip, base.section, base.startSec, base.endSec, base.seq].join("|") : null; }
         clipRt?.setMixerState?.(S.mixerState);
@@ -865,6 +868,7 @@
         S.parseSeq = (S.parseSeq || 0) + 1;
         S.sceneLighting = null;
         S.mixerState = null;
+        exprCtrl.setMixerReflex(null);
         pendingSessionSwitchCb = null;
         rigApi.stopSpeech();
         if (activeVrmRig === rigApi) activeVrmRig = null;
