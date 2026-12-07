@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { domPages, expectDomPages } = require('./gallery-dom.browser.cjs');
 const [base, control] = process.argv.slice(2);
 const shots = process.env.WS_GALLERY_SHOTS;
 if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -460,9 +461,8 @@ async function routeTerminal(context) {
       const context = await browser.newContext({ viewport: { width: 2560, height: 1000 }, locale: 'en-US', reducedMotion: 'reduce' });
       await seed(context, 'livesession', { cards: [], topics: [{ n: 'alpha', p: 1, a: 0, b: 0 }, { n: 'beta', p: 2, a: 0, b: 0 }, { n: 'deep', p: 3, a: 0, b: 0 }] });
       let { tab, page, errors } = await open(context, 'livesession');
-      await until(async () => JSON.stringify(await pages(page)) === '[["alpha"],["beta"],["deep"]]', 'three seeded pages');
-      // The session page stands in a frame: in-frame rects plus its offset
-      // are the mouse's coordinates.
+      await expectDomPages(page, [["alpha"],["beta"],["deep"]], 'three seeded pages');
+      // Translate frame rects to mouse coordinates.
       const off = async () => { const b = await tab.locator('iframe.sframe.on').boundingBox(); return { x: b.x, y: b.y }; };
       const paneRect = name => page.evaluate(n => { const p = document.querySelector(`#bgal .gal-pane[data-ref="t:${n}"]`), r = p.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; }, name);
       // at is a point of name's pane in zone z (an edge band, or the middle).
@@ -956,7 +956,7 @@ async function routeTerminal(context) {
       const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, locale: 'en-US', reducedMotion: 'no-preference' });
       await seed(context, 'livesession', { cards: [], topics: [{ n: 'alpha', p: 1, a: 0, b: 0 }] });
       const { tab, page, errors } = await open(context, 'livesession');
-      await until(async () => JSON.stringify(await pages(page)) === '[["alpha"]]', 'one docked page');
+      await expectDomPages(page, [["alpha"]], 'one docked page');
       await page.evaluate(helpers3);
       if (await pos(page) !== -1) await dot(page, -1).click();
       await until(async () => await pos(page) === -1, 'Page 0');
@@ -1086,7 +1086,7 @@ async function routeTerminal(context) {
       await routeTerminal(context);
       await seed(context, 'livesession', { cards: [], topics: [{ n: 'alpha', p: 1, a: 0, b: 0 }] });
       const { tab, page, errors } = await open(context, 'livesession');
-      await until(async () => JSON.stringify(await pages(page)) === '[["alpha"]]', 'one docked page (OWN last)');
+      await expectDomPages(page, [["alpha"]], 'one docked page (OWN last)');
       await until(() => page.evaluate(() => !!document.querySelector('#r-board .bcard[data-kind="terminal"]')), 'terminal card present in #r-board', 15000);
       await page.evaluate(helpers3);
       if (await pos(page) !== -1) await dot(page, -1).click();
@@ -1216,9 +1216,9 @@ async function routeTerminal(context) {
         // pressed from script, as a closing card undocks itself.
         await bar(page, 'alpha').locator('.tpin').evaluate(b => b.click());
       }
-      await until(async () => JSON.stringify(await pages(page)) === '[]' && await topic(page, 'alpha').evaluate(n => n.parentNode.id) === 'r-board', 'no docked page left (' + how + ')');
+      await until(async () => JSON.stringify(await domPages(page)) === '[]' && await topic(page, 'alpha').evaluate(n => n.parentNode.id) === 'r-board', 'no docked page left (' + how + ')');
       await page.evaluate(() => window.__gal.frames());
-      const rest = await page.evaluate(() => ({ active: (window.__gal.rec().gallery || {}).active || null, hidden: document.getElementById('bgal').hidden, away: document.documentElement.hasAttribute('data-gal-away'), pos: window.__gal.pos() }));
+      const rest = await page.evaluate(() => ({ active: document.querySelector('#bgal [data-session-page][data-active]')?.getAttribute('data-page') || null, hidden: document.getElementById('bgal').hidden, away: document.documentElement.hasAttribute('data-gal-away'), pos: window.__gal.pos() }));
       assert.deepEqual(rest, { active: null, hidden: false, away: false, pos: -1 }, 'always-open narrow gallery stays at Home (-1) (' + how + ')');
       // Below the middle of the open topic after beta: beta moves after
       // it, so the drop line shows. The board stands with beta near its
@@ -1254,7 +1254,8 @@ async function routeTerminal(context) {
       });
       assert.deepEqual(during, { dots: ['⌂*', '+', 'workpanel', 'ticketmap', 'git'], pos: -1, away: false, inert: false, seen: true, line: false }, 'a board drag keeps the Main Board shown without a flow-reorder drop line (' + how + ')');
       await page.evaluate(() => window.__gal.frames());
-      const after = await page.evaluate(() => ({ away: document.documentElement.hasAttribute('data-gal-away'), hidden: document.getElementById('bgal').hidden, pages: window.__gal.pages().length }));
+      const after = await page.evaluate(() => ({ away: document.documentElement.hasAttribute('data-gal-away'), hidden: document.getElementById('bgal').hidden }));
+      after.pages = (await domPages(page)).length;
       assert.deepEqual(after, { away: false, hidden: false, pages: 0 }, 'the drop stays on the board (' + how + ')');
       done.push('narrow: the last page gone while + shows (' + how + '); a board drag keeps the Main Board shown');
       assert.deepEqual(errors, [], 'no page errors (zero pages on +, ' + how + ')');

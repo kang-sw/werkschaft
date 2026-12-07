@@ -17,7 +17,7 @@ async function context(browser, width, cursor = { scope: 'global', id: 'g1' }) {
     for (const [rid, rec] of [['livesession', a], ['livepeer', b]]) {
       if (!localStorage.getItem(prefix + rid)) localStorage.setItem(prefix + rid, JSON.stringify(rec));
     }
-    window.__cursorProbe = { layouts: 0, writes: [], activations: [], hidden: [] };
+    window.__cursorProbe = { layouts: 0, writes: [], activations: [], hidden: [], tabs: [] };
     const probe = window.__cursorProbe;
     const save = Storage.prototype.setItem;
     Storage.prototype.setItem = function(k, v) {
@@ -26,6 +26,7 @@ async function context(browser, width, cursor = { scope: 'global', id: 'g1' }) {
     };
     const set = Element.prototype.setAttribute;
     Element.prototype.setAttribute = function(k, v) {
+      if (this.id === 'grid' && k === 'data-tab') probe.tabs.push([v, new Error().stack]);
       if (this.id === 'bgal' && (k === 'data-sys-active' || k === 'data-global-active')) probe.activations.push([k, v]);
       return set.call(this, k, v);
     };
@@ -70,13 +71,28 @@ async function board(f) {
   await f.evaluate(() => document.querySelector('#conv-right-group [data-cv-right="board"], #tabbar [data-tab="board"]').click());
 }
 async function heldSwap(tab, f, rid) {
+  assert.deepEqual(await f.evaluate(() => WsCards.cursor()), { scope: 'global', id: 'g1' }, 'swap precondition: global cursor is active');
   let release, entered;
   const gate = new Promise(r => { release = r; }), request = new Promise(r => { entered = r; });
   const pattern = '**/s/' + rid + '/fragment?*';
   await tab.route(pattern, async route => { entered(); await gate; await route.continue(); });
   await f.evaluate(() => {
     const g = WsCards.gallery(), p = window.__cursorProbe;
-    p.layouts = 0; p.writes = []; p.hidden = [];
+    p.layouts = 0; p.writes = []; p.hidden = []; p.holdSamples = [];
+    let seen = false;
+    function sample() {
+      if (!g.hasAttribute('data-session-hold')) return !seen;
+      seen = true;
+      const rail = document.querySelector('#grid[data-cv-unified]') ? document.querySelector('#conv-strip') : g.querySelector('.gal-rail');
+      const panel = g.querySelector('.gal-global-page[data-global="g1"]');
+      const visible = el => { const r = el.getBoundingClientRect(); return getComputedStyle(el).visibility === 'visible' && r.width > 0 && r.height > 0; };
+      p.holdSamples.push(visible(rail) && visible(panel) && !g.hidden && g.inert && g.getAttribute('data-global-active') === 'g1');
+      return true;
+    }
+    const watch = new MutationObserver(() => { if (!sample()) watch.disconnect(); });
+    watch.observe(g, { attributes: true, subtree: true });
+    function rendered() { if (sample()) requestAnimationFrame(rendered); else watch.disconnect(); }
+    requestAnimationFrame(rendered);
     new MutationObserver(rows => { for (const row of rows) if (row.attributeName === 'hidden') p.hidden.push(g.hidden); }).observe(g, { attributes: true, attributeFilter: ['hidden'] });
   });
   await navigate(f, rid);
@@ -85,13 +101,15 @@ async function heldSwap(tab, f, rid) {
   const hold = await f.evaluate(() => {
     const g = WsCards.gallery();
     const visible = el => { const r = el.getBoundingClientRect(); return getComputedStyle(el).visibility === 'visible' && r.width > 0 && r.height > 0; };
-    return { inert: g.inert, hidden: g.hidden, rail: visible(g.querySelector('.gal-rail')), global: visible(g.querySelector('.gal-global-page[data-global="g1"]')),
+    return { inert: g.inert, hidden: g.hidden, rail: visible(document.querySelector('#grid[data-cv-unified]') ? document.querySelector('#conv-strip') : g.querySelector('.gal-rail')), global: visible(g.querySelector('.gal-global-page[data-global="g1"]')),
+      active: g.getAttribute('data-global-active'),
       dots: [...g.querySelectorAll('.gal-dot.page')].map(x => x.getAttribute('data-page-id')) };
   });
   assert.equal(hold.inert, true); assert.equal(hold.hidden, false);
-  assert.equal(hold.rail, true); assert.equal(hold.global, true); assert.ok(hold.dots.length);
+  assert.equal(hold.active, 'g1'); assert.equal(hold.rail, true); assert.equal(hold.global, true); assert.ok(hold.dots.length);
   release(); await settled(f, rid); await tab.unroute(pattern);
   const after = await f.evaluate(() => window.__cursorProbe);
+  assert.ok(after.holdSamples.length && after.holdSamples.every(Boolean), '(d) rail/global stay visible throughout every held frame');
   assert.equal(after.layouts, 0, '(d) unchanged geometry skips opt.layout');
   assert.deepEqual(after.hidden, [], '(d) gallery.hidden never changes');
   assert.deepEqual(after.writes, [], '(a) warm mount never persists gallery/cursor');
@@ -104,9 +122,10 @@ async function heldSwap(tab, f, rid) {
       const ctx = await context(browser, width);
       await routeSnapshot(ctx);
       const { tab, f } = await open(ctx);
-      await active(f, 'global', 'g1'); await board(f);
+      await board(f);
+      await f.evaluate(() => WsCards.showGlobal('g1'));
+      await active(f, 'global', 'g1');
       await heldSwap(tab, f, 'livepeer');
-      console.log('warm-state', JSON.stringify(await f.evaluate(() => ({ cursor: WsCards.cursor(), panels: WsCards.globalPanels(), active: WsCards.activeGlobal(), probe: window.__cursorProbe }))));
       await active(f, 'global', 'g1');
       assert.equal(await f.evaluate(() => JSON.parse(localStorage.getItem('ws.dashboard.cards.livepeer')).gallery.active), 'page-b', '(a) B remembers its session page');
       assert.equal(await f.locator('#grid').getAttribute('data-tab'), 'board', '(e) warm board tab remains');
@@ -127,7 +146,9 @@ async function heldSwap(tab, f, rid) {
       console.log('PASS (h) pin-off/undock retain global; dock navigates width=' + width);
 
       if (width === 700) {
-        await f.evaluate(() => WsCards.showSys('git')); await board(f);
+        await board(f);
+        await f.evaluate(() => WsCards.showSys('git'));
+        assert.deepEqual(await f.evaluate(() => WsCards.cursor()), { scope: 'sys', id: 'git' });
         await navigate(f, 'livesession'); await settled(f, 'livesession');
         await active(f, 'sys', 'git');
         assert.equal(await f.locator('#grid').getAttribute('data-tab'), 'board');
@@ -154,12 +175,13 @@ async function heldSwap(tab, f, rid) {
       const trace = await cold.evaluate(() => window.__cursorProbe.activations);
       assert.equal(trace[0][0], 'data-global-active', '(f) first paint uses shell snapshot');
       assert.equal(trace.some(([name]) => name === 'data-sys-active'), false, '(f) no transient default-system activation');
-      assert.equal(await cold.locator('#grid').getAttribute('data-tab'), 'convo', 'cold boot selects conversation');
       console.log('PASS (f) cold shLoadIn frame-0 global restore width=' + width);
       if (width === 700) {
         await board(cold);
+        await cold.evaluate(() => { window.__cursorProbe.tabs = []; });
         await navigate(cold, 'livesession', '#entry=missing'); await settled(cold, 'livesession');
-        assert.equal(await cold.locator('#grid').getAttribute('data-tab'), 'convo', 'conversation hash selects conversation on warm swap');
+        const tabs = await cold.evaluate(() => window.__cursorProbe.tabs);
+        assert.ok(tabs.some(([tab, stack]) => tab === 'convo' && stack.includes('bootSession')), 'bootPanes selects conversation for a destination hash before saved-draft recovery');
       }
       await ctx.close();
     }
@@ -171,6 +193,7 @@ async function heldSwap(tab, f, rid) {
       await ctx.route('**/api/gallery/global-panels', async r => { entered(); await gate; await r.fulfill({ json: snapshot }); });
       const { tab, f } = await open(ctx);
       await requested;
+      assert.equal(await f.locator('#grid').getAttribute('data-tab'), 'convo', 'cold boot without a board draft selects conversation');
       assert.equal(await f.evaluate(() => WsCards.globalPanels().length), 0);
       assert.ok(await f.locator('#bgal').getAttribute('data-pos'), '(g) first paint completed without fetch');
       release(); await active(f, 'global', 'g1');

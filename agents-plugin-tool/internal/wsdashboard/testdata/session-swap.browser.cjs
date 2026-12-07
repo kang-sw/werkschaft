@@ -176,7 +176,8 @@ const probe = () => {
         pincol: root.hasAttribute('data-pincol'), eff: root.style.getPropertyValue('--bgal-eff-w'),
         hidden: g.hidden, display: getComputedStyle(g).display,
         identity: g === window.__cardInfrastructure[1], held: g.hasAttribute('data-session-hold'), inert: g.inert,
-        concealed: [...g.children].every(n => getComputedStyle(n).visibility === 'hidden' && getComputedStyle(n).pointerEvents === 'none'),
+        concealed: [...g.querySelectorAll('[data-session-page]')].every(n => getComputedStyle(n).visibility === 'hidden' && getComputedStyle(n).pointerEvents === 'none'),
+        railVisible: getComputedStyle(g.querySelector('.gal-rail')).visibility === 'visible',
         // Decisions 3/14: only the persistent cards toolbar outlives reset in the board region.
         stale: [...document.querySelector('[data-region="board"]').childNodes].filter(n => n !== window.WsCards.toolbar()).length,
         top: document.getElementById('bcol').scrollTop, free: document.getElementById('bcol').hasAttribute('data-board-free') };
@@ -185,7 +186,8 @@ const probe = () => {
       if (ok) {
         await f.evaluate(() => {
           window.__oldCardChrome = [...window.WsCards.list().map(c => c.el),
-            ...document.querySelectorAll('#bgal .gal-page:not(.gal-plus):not([data-page-panel]), #bgal .gal-pane, #bgal .gal-dot.page')];
+            ...document.querySelectorAll('#bgal .gal-page:not(.gal-plus):not([data-page-panel]), #bgal .gal-pane')];
+          window.__oldPageDots = [...document.querySelectorAll('#bgal .gal-dot.page')];
           window.wbPill.pending = 3; window.wbPill.update();
         });
         await f.waitForFunction(() => !!document.querySelector('.oq-updates:not([hidden])'));
@@ -199,11 +201,14 @@ const probe = () => {
       for (let sample = 0; sample < 3; sample++) {
         await wait(75);
         const gap = await slot();
-        assert.ok(gap.identity && gap.held && gap.inert && gap.concealed, 'retained shell is concealed and inert during fetch: ' + JSON.stringify(gap));
+        assert.ok(gap.identity && gap.held && gap.inert && gap.concealed && gap.railVisible, 'session slides conceal while the rail stays visible and inert during fetch: ' + JSON.stringify(gap));
         assert.ok(gap.stale === 0 && gap.top === 0 && !gap.free, 'reset drops the stale board and zeroes #bcol for the whole gap: ' + JSON.stringify(gap));
         for (const key of ['width', 'galleryWidth', 'mode', 'pincol', 'eff', 'hidden', 'display'])
           assert.equal(gap[key], beforeSlot[key], 'reset preserves outer ' + key + ' during delayed fetch to ' + id);
-        if (ok) assert.equal(await f.evaluate(() => window.__oldCardChrome.every(n => !n.isConnected)), true, 'old session DOM is detached before fragment arrives');
+        if (ok) {
+          assert.equal(await f.evaluate(() => window.__oldCardChrome.every(n => !n.isConnected)), true, 'old session DOM is detached before fragment arrives');
+          assert.equal(await f.evaluate(() => window.__oldPageDots.every(n => n.isConnected)), true, 'outgoing dots remain during the inert hold (2768)');
+        }
       }
       if (transition?.width) {
         await tab.setViewportSize({ width: transition.width, height: 1000 });
@@ -230,7 +235,8 @@ const probe = () => {
         if (transition?.mode === 'col') assert.ok(bound.pincol && bound.galleryWidth > 0 && bound.width < transition.width, 'wide boot restores reserved column');
         if (transition?.mode === 'narrow') assert.equal(bound.pincol, false, 'narrow boot uses overlay');
         console.log('SLOT ' + id + ' ' + JSON.stringify({ before: beforeSlot.width, gap: endGap.width, bound: bound.width, mode: bound.mode }));
-        assert.equal(await f.evaluate(() => window.__oldCardChrome.every(n => !n.isConnected)), true, 'old session cards, user pages, panes and dots are detached');
+        assert.equal(await f.evaluate(() => window.__oldCardChrome.every(n => !n.isConnected)), true, 'old session cards, user pages and panes are detached');
+        assert.equal(await f.evaluate(() => window.__oldPageDots.every(n => !n.isConnected || !!document.querySelector('#bgal [data-session-page][data-page="' + n.getAttribute('data-page-id') + '"]'))), true, 'the repaint sweeps dots absent from the destination; matching page ids may reuse a dot');
         assert.equal(await f.evaluate(() => window.__cardInfrastructure.every(n => n.isConnected) &&
           window.WsCards.toolbar() === window.__cardInfrastructure[0] &&
           window.WsCards.gallery() === window.__cardInfrastructure[1]), true, 'the original toolbar, gallery, split and system pages stay mounted');
