@@ -69,7 +69,7 @@ func TestProjectionJoinsCountsAndRevision(t *testing.T) {
 		{ID: "waiter", Phase: "waiting", Liveness: wslock.Alive, Position: 1},
 		{ID: "unknown", Phase: "waiting", Liveness: wslock.Unknown, Position: 2},
 	}
-	p.Track("holder", execjob.LockMeta{ExecID: "job", Owner: "session", Lane: "BUILD", Profile: "local", ETA: "1m"})
+	p.Track("holder", execjob.LockMeta{ExecID: "job", Owner: "session", Lane: "BUILD", ETA: "1m"})
 	if err := p.Wake(WakeMeta{Domain: "waiter", Lane: "build", Profile: "external", Notice: "exclusive", Remote: []byte(`{"host":"remote"}`)}); err != nil {
 		t.Fatal(err)
 	}

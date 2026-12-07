@@ -69,8 +69,17 @@ func TestLockWakeAuthAndProjection(t *testing.T) {
 	if state, _ := p.Status("heavy", domain); state != "syncing" {
 		t.Fatal(state)
 	}
-	if !accessExempt(httptest.NewRequest(http.MethodPost, LockWakePath, nil)) {
+	exempt := httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+LockWakePath, nil)
+	exempt.RemoteAddr = "127.0.0.1:12"
+	if !accessExempt(exempt) {
 		t.Fatal("machine route not exempt")
+	}
+	exempt.RemoteAddr = "192.0.2.7:12"
+	exempt.Header.Set("Authorization", "Bearer secret")
+	refused := httptest.NewRecorder()
+	d.handleLockWake(refused, exempt)
+	if refused.Code != http.StatusForbidden {
+		t.Fatalf("remote handler=%d", refused.Code)
 	}
 	_, err = d.DaemonCurl(context.Background(), DaemonCurlRequest{Method: "POST", Path: LockWakePath})
 	if control, ok := IsDaemonControlError(err); !ok || control.Code != "forbidden_path" {

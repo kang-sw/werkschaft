@@ -775,7 +775,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Run cmd XOR exe in a named lock lane; profile names a remote SSH profile (reserved).",
+    "description": "Run cmd XOR exe in a named lock lane; profile selects a global SSH profile.",
     "inputSchema": {
       "properties": {
         "args": {
@@ -813,7 +813,7 @@
           "type": "string"
         },
         "fetch_paths": {
-          "description": "Paths to fetch.",
+          "description": "Profile only: root-relative artifact paths.",
           "items": {
             "type": "string"
           },
@@ -828,7 +828,7 @@
           "type": "number"
         },
         "profile": {
-          "description": "Null or omit for local.",
+          "description": "Global SSH profile; omit for local.",
           "type": [
             "string",
             "null"
@@ -847,7 +847,7 @@
           "type": "boolean"
         },
         "sync_dirs": {
-          "description": "Directories to sync.",
+          "description": "Profile only: root-relative sync directories.",
           "items": {
             "type": "string"
           },
