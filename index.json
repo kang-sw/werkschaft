@@ -509,7 +509,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-07T14:47:30Z",
         "impl": {
           "branch": "impl/develop/cause-donut-kung"
@@ -524,9 +524,6 @@
     },
     "261207-feat-wb-mermaid-syntax-lint-and-lead-nudge": {
       "registered_at": "2026-12-07T03:11:01Z"
-    },
-    "261207-feat-ws-exec-locked-folder-queue-ssh-and-queue-ui": {
-      "registered_at": "2026-12-06T15:16:30Z"
     },
     "261207-feat-ws-exec-locked-wave2-nslots-qos-remote-hold-prune": {
       "registered_at": "2026-12-07T07:24:44Z"
