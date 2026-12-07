@@ -24,6 +24,12 @@ func lockBridgeMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) in
 		return 1
 	}
 	defer c.Close()
+	stdin, stdout, cleanup, err := lockBridgeStreams(stdin, stdout)
+	if err != nil {
+		fmt.Fprintln(stderr, "ws-mcp lock-bridge stdio:", err)
+		return 1
+	}
+	defer cleanup()
 	sent := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(c, stdin)

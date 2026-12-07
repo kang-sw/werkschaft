@@ -1,0 +1,195 @@
+package wslockremote
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+const maxManifestEntries = 100000
+
+type entry struct {
+	Path  string `json:"path"`
+	Type  string `json:"type"`
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"` // Unix seconds: same fast path as rsync -a.
+	Mode  uint32 `json:"mode"`
+	Link  string `json:"link,omitempty"`
+}
+type syncMessage struct {
+	Entry    *entry   `json:"entry,omitempty"`
+	Excludes []string `json:"excludes,omitempty"`
+	SHA256   string   `json:"sha256,omitempty"`
+	Done     bool     `json:"done,omitempty"`
+}
+
+// Length-delimited JSON avoids a decoder reading ahead into the following tar.
+func writeMessage(w io.Writer, m syncMessage) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	if len(b) > MaxFramePayload {
+		return fmt.Errorf("sync message too large")
+	}
+	var n [4]byte
+	binary.BigEndian.PutUint32(n[:], uint32(len(b)))
+	if _, err := w.Write(n[:]); err != nil {
+		return err
+	}
+	_, err = w.Write(b)
+	return err
+}
+func readMessage(r io.Reader) (syncMessage, error) {
+	var m syncMessage
+	var n [4]byte
+	if _, err := io.ReadFull(r, n[:]); err != nil {
+		return m, err
+	}
+	size := binary.BigEndian.Uint32(n[:])
+	if size > MaxFramePayload {
+		return m, fmt.Errorf("sync message too large")
+	}
+	b := make([]byte, int(size))
+	if _, err := io.ReadFull(r, b); err != nil {
+		return m, err
+	}
+	err := json.Unmarshal(b, &m)
+	return m, err
+}
+
+func describe(root, name string, i fs.FileInfo) (entry, error) {
+	e := entry{Path: name, Size: i.Size(), Mtime: i.ModTime().Unix(), Mode: uint32(i.Mode().Perm())}
+	switch {
+	case i.IsDir():
+		e.Type = "dir"
+		e.Size = 0
+	case i.Mode().IsRegular():
+		e.Type = "file"
+	case i.Mode()&os.ModeSymlink != 0:
+		e.Type = "link"
+		e.Size = 0
+		var err error
+		e.Link, err = os.Readlink(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			return e, err
+		}
+		if err := checkLink(root, name, e.Link); err != nil {
+			return e, err
+		}
+	default:
+		return e, fmt.Errorf("unsupported special file %q", name)
+	}
+	return e, nil
+}
+
+func scanTree(ctx context.Context, root string, excludes []string, checkLinks bool) ([]entry, error) {
+	var entries []entry
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if p == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if excluded(rel, d.IsDir(), excludes) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if _, err := ValidateRelPath(rel); err != nil {
+			return err
+		}
+		i, err := d.Info()
+		if err != nil {
+			return err
+		}
+		var e entry
+		if !checkLinks && i.Mode()&os.ModeSymlink != 0 {
+			e = entry{Path: rel, Type: "link"}
+			e.Link, err = os.Readlink(p)
+		} else {
+			e, err = describe(root, rel, i)
+		}
+		if err != nil {
+			return err
+		}
+		if len(entries) >= maxManifestEntries {
+			return fmt.Errorf("sync tree exceeds %d entries", maxManifestEntries)
+		}
+		entries = append(entries, e)
+		return nil
+	})
+	return entries, err
+}
+
+func validateEntry(e entry) error {
+	clean, err := ValidateRelPath(e.Path)
+	if err != nil {
+		return err
+	}
+	if clean != e.Path || e.Size < 0 || e.Mode & ^uint32(0777) != 0 {
+		return fmt.Errorf("invalid manifest entry %q", e.Path)
+	}
+	switch e.Type {
+	case "file", "dir", "link":
+	default:
+		return fmt.Errorf("unsupported manifest type for %q", e.Path)
+	}
+	if e.Type != "file" && e.Size != 0 || e.Type != "link" && e.Link != "" {
+		return fmt.Errorf("invalid manifest metadata for %q", e.Path)
+	}
+	if e.Type == "link" {
+		_, err = linkTarget("/", e.Path, e.Link)
+	}
+	return err
+}
+
+func fileHash(ctx context.Context, root, name string) (string, error) {
+	p, i, err := safeInfo(root, name)
+	if err != nil {
+		return "", err
+	}
+	if !i.Mode().IsRegular() {
+		return "", fmt.Errorf("hash target %q is not a regular file", name)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	_, err = io.Copy(h, contextReader{ctx, f})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}

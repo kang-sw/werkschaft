@@ -149,7 +149,13 @@ func TestRsyncBridgeSpike(t *testing.T) {
 	if hello.Type != wslockremote.ControlHello || !strings.Contains(string(controller.Noise()), "profile echo") {
 		t.Fatalf("hello=%+v noise=%q", hello, controller.Noise())
 	}
-	src, dst := t.TempDir(), t.TempDir()
+	localRoot := t.TempDir()
+	src, dst := filepath.Join(localRoot, "src"), filepath.Join(localRoot, "dst")
+	for _, p := range []string{src, dst} {
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	put := func(dir, name, body string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
@@ -158,6 +164,8 @@ func TestRsyncBridgeSpike(t *testing.T) {
 	}
 	transfer := func(pull bool) {
 		t.Helper()
+		transferCtx, cancelTransfer := context.WithCancel(ctx)
+		defer cancelTransfer()
 		l, err := wslockremote.ListenBridge()
 		if err != nil {
 			t.Fatal(err)
@@ -166,28 +174,50 @@ func TestRsyncBridgeSpike(t *testing.T) {
 		shell := fmt.Sprintf("%q lock-bridge --socket %q --token %q", self, l.Socket(), l.Token())
 		args := []string{"-a", "-e", shell}
 		if pull {
-			args = append(args, "wslock:tree/", dst+string(os.PathSeparator))
+			args = append(args, "wslock:tree/", "./dst/")
 		} else {
-			args = append(args, "--delete", src+string(os.PathSeparator), "wslock:tree/")
+			args = append(args, "--delete", "./src/", "wslock:tree/")
 		}
-		cmd := exec.CommandContext(ctx, rsync, args...)
+		cmd := exec.CommandContext(transferCtx, rsync, args...)
+		cmd.Dir = localRoot
 		var output bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &output
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
+		exited := make(chan error, 1)
+		go func() { exited <- cmd.Wait() }()
 		// Kill by this process handle only if the fixture fails before Wait.
 		waited := false
 		defer func() {
 			if !waited {
 				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
+				<-exited
 			}
 		}()
-		argv, local, err := l.Accept(ctx)
-		if err != nil {
-			t.Fatal(err)
+		type acceptance struct {
+			argv []string
+			c    net.Conn
+			err  error
 		}
+		accepted := make(chan acceptance, 1)
+		go func() { argv, c, err := l.Accept(transferCtx); accepted <- acceptance{argv, c, err} }()
+		var got acceptance
+		select {
+		case got = <-accepted:
+		case err := <-exited:
+			waited = true
+			cancelTransfer()
+			got = <-accepted
+			if got.c != nil {
+				_ = got.c.Close()
+			}
+			t.Fatalf("rsync exited before bridge: %v\n%s", err, &output)
+		}
+		if got.err != nil {
+			t.Fatal(got.err)
+		}
+		argv, local := got.argv, got.c
 		defer local.Close()
 		t.Logf("observed rsync remote-shell argv: %q", argv)
 		if len(argv) < 2 || argv[0] != "wslock" {
@@ -217,7 +247,7 @@ func TestRsyncBridgeSpike(t *testing.T) {
 			_ = local.(interface{ CloseWrite() error }).CloseWrite()
 			outputDone <- err
 		}()
-		err = cmd.Wait()
+		err = <-exited
 		waited = true
 		if err != nil {
 			t.Fatalf("rsync client: %v\n%s", err, &output)
