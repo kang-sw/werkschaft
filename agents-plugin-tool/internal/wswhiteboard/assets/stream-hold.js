@@ -27,9 +27,18 @@
   function arriveRow(copy, row) {
     var record = heldRows.get(row);
     if (!record) return;
-    if (record.arrive) record.arrive(copy);
-    copy.remove();
+    if (record.arrive && record.arrive(copy) === true) {
+      copy.remove();
+      releaseRow(row);
+      return;
+    }
+    // A rejected graft still confirms authoritative content. Install it at
+    // the retained row's position, including copies arriving from inert gaps.
+    var h = row.closest('.wb-history');
+    row.replaceWith(copy);
+    if (h) admitted(h);
     releaseRow(row);
+    releaseRow(copy);
   }
   function holdRow(row, opts) {
     if (!row || !row.isConnected || !row.matches('.timeline-row') || !row.parentElement.matches('.history-live')) return false;
