@@ -234,3 +234,52 @@ test("createMiniChatClient returns structured failures on generic 400 and transp
   const histNet = await clientNet.getHistory("lead-1");
   assert.deepEqual(histNet, { mini_reply_id: "", messages: [], has_more: false });
 });
+
+test("createMiniChatClient.reset posts /mini-chat/reset and normalizes state or structured errors", async () => {
+  const calls: Array<{ url: string; method?: string; credentials?: RequestCredentials; cache?: RequestCache }> = [];
+  const client = createMiniChatClient(async (url, init) => {
+    calls.push({ url, method: init?.method, credentials: init?.credentials, cache: init?.cache });
+    if (url.includes("lead%20err")) {
+      return jsonResponse({ error: "reset failed", code: "mini_request_failed", message: "reset failed" }, 500);
+    }
+    return jsonResponse({
+      lead_reply_id: "lead-1",
+      mini_reply_id: "",
+      iframe_url: "",
+      active: false,
+      running: false,
+      explicit: { harness: "", provider: "", model: "", effort: "" },
+      resolved: { harness: "claude" },
+      available_harnesses: ["claude", "codex"],
+    });
+  });
+
+  const ok = await client.reset("lead-1");
+  assert.equal(ok.ok, true);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.state?.mini_reply_id, "");
+  assert.deepEqual(ok.state?.available_harnesses, [
+    { harness: "claude", label: "claude" },
+    { harness: "codex", label: "codex" },
+  ]);
+  assert.deepEqual(calls[0], {
+    url: "/s/lead-1/mini-chat/reset",
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+  });
+
+  const fail = await client.reset("lead err");
+  assert.equal(fail.ok, false);
+  assert.equal(fail.status, 500);
+  assert.equal(fail.error, "reset failed");
+  assert.equal(calls[1]?.url, "/s/lead%20err/mini-chat/reset");
+
+  const netClient = createMiniChatClient(async () => {
+    throw new TypeError("offline");
+  });
+  const netFail = await netClient.reset("lead-1");
+  assert.equal(netFail.ok, false);
+  assert.equal(netFail.status, 0);
+  assert.equal(netFail.error, "offline");
+});

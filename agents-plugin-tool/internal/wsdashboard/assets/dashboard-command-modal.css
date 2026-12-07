@@ -85,24 +85,34 @@
   cursor: pointer;
   transition: background 120ms ease;
 }
-.cq-head-btn:hover { background: var(--wb-hover); }
+.cq-head-btn:hover:not(:disabled) { background: var(--wb-hover); }
 .cq-head-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.cq-head-btn:disabled { opacity: 0.4; cursor: default; }
 .cq-head-btn[hidden] { display: none; }
 
 .cq-digest-trigger {
   background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
   color: var(--wb-primary);
 }
-.cq-digest-trigger:hover {
+.cq-digest-trigger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--wb-primary) 22%, transparent);
 }
 
+.cq-reset,
 .cq-close {
   width: 26px;
   padding: 0;
+  color: var(--wb-muted-fg);
+}
+.cq-close {
   font-size: 16px;
   line-height: 1;
-  color: var(--wb-muted-fg);
+}
+.cq-reset-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+  pointer-events: none;
 }
 
 /* Composer slot + downward unclipped harness picker anchor */

@@ -8,6 +8,7 @@ import {
   stepKeyNavigation,
   createQueryTracker,
   createDraftStore,
+  canResetMiniChat,
   type QuickMatchCandidate,
 } from "./command-modal-state.ts";
 
@@ -143,4 +144,29 @@ test("createDraftStore stores only per-lead unsent drafts and isolates leads", (
   store.clearDraft("lead-a");
   assert.equal(store.loadDraft("lead-a"), "");
   assert.equal(store.loadDraft("lead-b"), "@auth");
+});
+
+test("canResetMiniChat requires lead, supported daemon, non-pending reset, and active/session/pending state", () => {
+  const clean = {
+    hasLead: true,
+    unsupported: false,
+    resetPending: false,
+    hasMiniSession: false,
+    isActive: false,
+    isRunning: false,
+    hasPendingOp: false,
+  };
+  assert.equal(canResetMiniChat(clean), false);
+  assert.equal(canResetMiniChat({ ...clean, hasLead: false, hasMiniSession: true }), false);
+  assert.equal(canResetMiniChat({ ...clean, unsupported: true, hasMiniSession: true }), false);
+  assert.equal(canResetMiniChat({ ...clean, resetPending: true, hasMiniSession: true }), false);
+
+  for (const key of [
+    "hasMiniSession",
+    "isActive",
+    "isRunning",
+    "hasPendingOp",
+  ] as const) {
+    assert.equal(canResetMiniChat({ ...clean, [key]: true }), true, `${key} enables reset`);
+  }
 });

@@ -7436,6 +7436,8 @@
   "js.cq.prefix.tracker.label": "Трекер и аудит",
   "js.cq.quick.hint": "↓ выбрать · ↵ чат",
   "js.cq.quick.label": "Быстрые совпадения",
+  "js.cq.reset": "Сбросить чат",
+  "js.cq.reset.done": "Чат сброшен",
   "js.cq.title": "Команды и мини-ассистент",
   "js.cq.ucmd.ask": "Спросить",
   "js.cq.ucmd.edit": "Изменить",

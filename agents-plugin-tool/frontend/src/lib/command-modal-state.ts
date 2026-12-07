@@ -340,3 +340,18 @@ export function createDraftStore(storage?: StorageLike | null): DraftStore {
     },
   };
 }
+
+export interface ResettableChatSnapshot {
+  readonly hasLead: boolean;
+  readonly unsupported: boolean;
+  readonly resetPending: boolean;
+  readonly hasMiniSession: boolean;
+  readonly isActive: boolean;
+  readonly isRunning: boolean;
+  readonly hasPendingOp: boolean;
+}
+
+export function canResetMiniChat(snap: ResettableChatSnapshot): boolean {
+  if (!snap.hasLead || snap.unsupported || snap.resetPending) return false;
+  return snap.hasMiniSession || snap.isActive || snap.isRunning || snap.hasPendingOp;
+}

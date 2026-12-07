@@ -7436,6 +7436,8 @@
   "js.cq.prefix.tracker.label": "トラッカーと監査ログ",
   "js.cq.quick.hint": "↓ 選択 · ↵ チャット",
   "js.cq.quick.label": "クイック一致",
+  "js.cq.reset": "チャットをリセット",
+  "js.cq.reset.done": "チャットをリセットしました",
   "js.cq.title": "コマンドとミニアシスタント",
   "js.cq.ucmd.ask": "依頼",
   "js.cq.ucmd.edit": "編集",

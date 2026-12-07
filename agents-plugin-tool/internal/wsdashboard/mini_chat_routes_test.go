@@ -89,8 +89,16 @@ func (m *miniRouteManager) SetHarness(ctx context.Context, id, h, p, model, e st
 	m.mu.Unlock()
 	return m.State(ctx, id)
 }
-func (m *miniRouteManager) CloseForLead(context.Context, string) error { return m.closeErr }
-func (m *miniRouteManager) IsMiniSession(id string) bool               { return id == miniA || id == miniB }
+func (m *miniRouteManager) CloseForLead(_ context.Context, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closeErr != nil {
+		return m.closeErr
+	}
+	delete(m.states, id)
+	return nil
+}
+func (m *miniRouteManager) IsMiniSession(id string) bool { return id == miniA || id == miniB }
 func (m *miniRouteManager) MiniOwnerOf(id string) (string, bool) {
 	if id == miniA {
 		return miniLeadA, true
@@ -307,7 +315,7 @@ func TestMiniChatPrivacyUniversalAcrossReadersListingsAndSearch(t *testing.T) {
 func TestMiniChatRoutesAuthorizationDigestAndUnavailable(t *testing.T) {
 	d, m := miniRouteFixture(t)
 	base := "/s/" + miniLeadA + "/mini-chat"
-	for _, op := range []string{"ensure", "send", "stop", "harness", "digest"} {
+	for _, op := range []string{"ensure", "send", "stop", "reset", "harness", "digest"} {
 		r := authRequest("POST", base+"/"+op, `{}`)
 		r.AddCookie(authCookie(t, d))
 		r.Header.Set("Origin", "https://attacker.example")
@@ -317,7 +325,7 @@ func TestMiniChatRoutesAuthorizationDigestAndUnavailable(t *testing.T) {
 		}
 	}
 	for _, owner := range []string{miniA, "miniworker0001", "unknownowner01"} {
-		for _, op := range []string{"", "/history", "/ensure", "/send", "/stop", "/harness", "/digest"} {
+		for _, op := range []string{"", "/history", "/ensure", "/send", "/stop", "/reset", "/harness", "/digest"} {
 			method := "POST"
 			if op == "" || op == "/history" {
 				method = "GET"
@@ -360,7 +368,7 @@ func TestMiniChatRoutesAuthorizationDigestAndUnavailable(t *testing.T) {
 		t.Fatal("mini close did not recover")
 	}
 	unavailable := &Daemon{}
-	for _, op := range []string{"", "/history", "/ensure", "/send", "/stop", "/harness", "/digest"} {
+	for _, op := range []string{"", "/history", "/ensure", "/send", "/stop", "/reset", "/harness", "/digest"} {
 		method := "POST"
 		if op == "" || op == "/history" {
 			method = "GET"
