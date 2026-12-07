@@ -374,10 +374,15 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		code = fail(3, hookErr)
 	case gateErr != nil:
 		code = fail(3, gateErr)
-	case code < 0:
-		code = fail(3, payloadErr)
 	default:
-		outcome = wslock.OutcomeFromExit(code)
+		var exited *exec.ExitError
+		if payloadErr != nil && !errors.As(payloadErr, &exited) {
+			code = fail(3, payloadErr)
+		} else {
+			// A signal-killed payload is still a payload exit, including the
+			// negative status used by the remote worker fetch/exit handshake.
+			outcome = wslock.OutcomeFromExit(code)
+		}
 	}
 	wakes.finish("released", outcome, code, lockSignal(ctx))
 	return code
