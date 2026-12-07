@@ -66,9 +66,11 @@
     const titleLine = el("div", "title-line tr-slim-head");
     const legendBar = el("div", "bar legend-bar");
     head.append(titleLine, legendBar);
-    const body = el("div", "body"), dock = el("div", "dock"), toastBox = el("div", "toast");
+    const body = el("div", "body"), traceEl = el("div", "trace"), dock = el("div", "dock"), toastBox = el("div", "toast");
+    const sentinelEl = el("div", "tr-dock-sentinel");
+    sentinelEl.setAttribute("aria-hidden", "true");
     toastBox.setAttribute("role", "status");
-    card.append(head, body, dock, toastBox);
+    card.append(head, body, traceEl, dock, sentinelEl, toastBox);
     const tip = window.WsTierTip ? window.WsTierTip.create({
       card: card,
       getView: function () { return S.view; },
@@ -83,7 +85,7 @@
       const node = S.view && M.findNode(S.view, anchor.dataset.node);
       node ? tip.show(node, anchor) : tip.hide();
     }
-    let observer = null, dockObserver = null, lifetime = null, disposed = false, toastTimer = 0;
+    let observer = null, dockObserver = null, dockSentinel = null, sentinelVisible = false, lifetime = null, disposed = false, toastTimer = 0;
 
     // ---- the draft
     const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved)) || Boolean(S.scopes[scope].pendingRename);
@@ -640,27 +642,26 @@
       renderTrace();
     }
     function renderTrace() {
-      const trace = dock.querySelector(".trace");
-      if (!trace) return;
-      trace.replaceChildren(el("span", "tlbl", tr("js.settings.tier_routing.trace_caller")));
+      traceEl.replaceChildren(el("span", "tlbl", tr("js.settings.tier_routing.trace_caller")));
       const routes = S.view ? M.routesFor(S.view, focusOf()) : [];
       if (!routes.length) {
-        trace.append(el("span", "hint", S.view && S.view.error ? tr("js.settings.tier_routing.trace_invalid") : tr("js.settings.tier_routing.trace_none")));
+        traceEl.append(el("span", "hint", S.view && S.view.error ? tr("js.settings.tier_routing.trace_invalid") : tr("js.settings.tier_routing.trace_none")));
         return;
       }
       const lines = el("div", "tlines");
       routes.forEach(function (route) { const line = el("div", "tline"); line.append(G.routeChips(route, "")); lines.append(line); });
-      trace.append(lines);
+      traceEl.append(lines);
     }
     function renderDock() {
       dock.replaceChildren();
       if (unsupported) {
         dock.hidden = true;
+        traceEl.hidden = true;
         return;
       }
       dock.hidden = false;
+      traceEl.hidden = false;
       const s = sc(), changed = dirty(S.scope), rawCount = M.diffCount(M.norm(s.cur), M.norm(s.saved)), count = changed ? Math.max(1, rawCount) : rawCount;
-      dock.append(el("div", "trace"));
       const bar = el("div", "dirty" + (changed ? " on" : ""));
       const info = el("span", "dinfo");
       const where = S.scope === "global" ? tr("js.settings.tier_routing.scope.global") : projectLabel();
@@ -679,7 +680,16 @@
       }
       dock.append(bar);
       renderTrace();
+      updateDockFloat();
       card.style.setProperty("--dock-h", dock.offsetHeight + "px");
+    }
+    // The save bar only floats while the dirty capsule would otherwise rest
+    // below the .scontent fold; once the 1px bottom sentinel becomes visible
+    // the bar docks flat in its natural slot. The capsule height is identical
+    // in both states, so the handoff never jumps the scroll (0-dH).
+    function updateDockFloat() {
+      if (disposed) return;
+      dock.classList.toggle("tr-dock-float", !unsupported && !dock.hidden && dirty(S.scope) && !sentinelVisible);
     }
     function toast(text, kind, withUndo) {
       if (disposed) return;
@@ -803,6 +813,7 @@
       bundleModal.dispose();
       if (observer) observer.disconnect();
       if (dockObserver) dockObserver.disconnect();
+      if (dockSentinel) dockSentinel.disconnect();
       if (lifetime) lifetime.disconnect();
       clearTimeout(toastTimer);
       window.removeEventListener("keydown", onKey, true);
@@ -819,6 +830,15 @@
     if (typeof ResizeObserver === "function") {
       dockObserver = new ResizeObserver(function () { card.style.setProperty("--dock-h", dock.offsetHeight + "px"); });
       dockObserver.observe(dock);
+    }
+    if (typeof IntersectionObserver === "function") {
+      // The sentinel marks the card bottom; while it stays out of the .scontent
+      // viewport the dirty bar floats, and the first visible frame docks it.
+      dockSentinel = new IntersectionObserver(function (entries) {
+        for (const entry of entries) sentinelVisible = entry.isIntersecting;
+        updateDockFloat();
+      }, { root: card.closest(".scontent") || null, threshold: 0 });
+      dockSentinel.observe(sentinelEl);
     }
     window.WsTierDrag.attach(host);
     renderAll();

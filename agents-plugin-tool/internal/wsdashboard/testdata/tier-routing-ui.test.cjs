@@ -432,6 +432,50 @@ test('Settings section removal tears down popup and lifetime listeners immediate
   assert.equal(card.querySelector('[data-tier-inspector]'), null);
 });
 
+test('dirty save bar floats while the bottom sentinel is out of sight and docks flat when it appears', async () => {
+  const {card, ioObservers, flushMutations} = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
+  const dock = card.querySelector('.dock');
+  const trace = card.querySelector('.trace');
+  const sentinel = card.querySelector('.tr-dock-sentinel');
+  // The trace rides the card above the dock, so only the single-line dirty bar can float.
+  assert.ok(trace && trace.parentNode === card, 'the trace is a direct card child');
+  assert.equal(card.querySelector('.dock .trace'), null, 'no trace remains inside the dock');
+  assert.ok(card.children.indexOf(trace) < card.children.indexOf(dock), 'the trace sits above the dock');
+  assert.ok(sentinel && sentinel.parentNode === card, 'the bottom sentinel rides the card');
+  assert.equal(sentinel.getAttribute('aria-hidden'), 'true');
+  assert.ok(card.children.indexOf(dock) < card.children.indexOf(sentinel), 'the sentinel follows the dock');
+  const io = ioObservers.find(o => o.targets.includes(sentinel));
+  assert.ok(io, 'the sentinel is watched by an IntersectionObserver');
+  assert.equal(io.opts.threshold, 0);
+  assert.equal(io.opts.root, null, 'a detached card falls back to the viewport root');
+  // Clean: the bar rests flat and never floats, even with the sentinel out of sight.
+  io.fire(false);
+  assert.equal(dock.classList.contains('tr-dock-float'), false, 'a clean bar does not float');
+  assert.equal(card.querySelector('.dirty.on'), null);
+  assert.match(card.querySelector('.dock .dinfo').textContent, /Saved/);
+  // Dirty + sentinel out of sight: the transparent wrapper sticks and the capsule floats.
+  selectNode(card, 'review');
+  const primary = card.querySelector('[data-tier-inspector] .prow select');
+  primary.value = 'lead:@lead';
+  primary.dispatchEvent({type: 'change', bubbles: true});
+  await tick();
+  assert.ok(card.querySelector('.dirty.on'), 'the edit dirties the bar');
+  assert.equal(dock.classList.contains('tr-dock-float'), true, 'a dirty bar floats while the sentinel is out of sight');
+  // The sentinel becomes visible: the bar docks flat in its natural bottom slot.
+  io.fire(true);
+  assert.equal(dock.classList.contains('tr-dock-float'), false, 'a visible sentinel docks the bar flat');
+  io.fire(false);
+  assert.equal(dock.classList.contains('tr-dock-float'), true, 'scrolling away from the card bottom floats the bar again');
+  // A clean bar never floats again, and teardown disconnects the sentinel observer.
+  card.querySelector('.tr-discard').click();
+  await tick();
+  assert.equal(card.querySelector('.dirty.on'), null, 'discard cleans the draft');
+  assert.equal(dock.classList.contains('tr-dock-float'), false, 'a clean bar docks even with the sentinel out of sight');
+  card.remove();
+  flushMutations();
+  assert.equal(io.disconnected, true, 'teardown disconnects the sentinel observer');
+});
+
 test('read-only cards open anchored inspectors on click and keep editing disabled', async () => {
   const {card} = await mountEditor({editable:false});
   card.querySelector('[data-node="review"]').click();
@@ -841,7 +885,7 @@ for (const scope of ['global', 'project']) {
       assert.equal(tip.hidden, false);
       assert.ok(tip.textContent.includes(label), tip.textContent);
       neutral(tip.textContent);
-      neutral(card.querySelector('.dock .trace').textContent);
+      neutral(card.querySelector('.trace').textContent);
       selectNode(card, name);
       neutral(card.querySelector('[data-tier-inspector]').textContent);
       escape(win);
@@ -873,7 +917,7 @@ test('project bare-remapped implicit edges retain concrete destination/model/cou
   assert.equal(node.dataset.tierUnavailable, 'codex');
   node.dispatchEvent({type: 'mouseover', bubbles: true});
   assert.match(card.querySelector('.tr-tip').textContent, /codex.medium.*codex-model/);
-  assert.match(card.querySelector('.dock .trace').textContent, /codex-model/);
+  assert.match(card.querySelector('.trace').textContent, /codex-model/);
   assert.equal(Number(card.querySelector('.dlg[data-dest="codex"] .n').textContent), 8);
   assert.ok(card.querySelector('[data-bare="large"].unavail'));
   for (const name of ['explicit', 'lead']) assert.equal(card.querySelector(`[data-node="${name}"]`).classList.contains('unavail'), false);
