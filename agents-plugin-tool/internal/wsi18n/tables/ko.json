@@ -7436,6 +7436,8 @@
   "js.cq.prefix.tracker.label": "트래커 및 감사 로그",
   "js.cq.quick.hint": "↓ 선택 · ↵ 채팅",
   "js.cq.quick.label": "빠른 일치",
+  "js.cq.reset": "채팅 초기화",
+  "js.cq.reset.done": "채팅이 초기화되었습니다",
   "js.cq.title": "커맨드 및 미니 어시스턴트",
   "js.cq.ucmd.ask": "요청",
   "js.cq.ucmd.edit": "편집",

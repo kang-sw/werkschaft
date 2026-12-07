@@ -76,7 +76,7 @@ func (d *Daemon) handleMiniChat(w http.ResponseWriter, r *http.Request, rid, op 
 		want = http.MethodGet
 	}
 	switch op {
-	case "", "/ensure", "/send", "/stop", "/harness", "/history", "/digest":
+	case "", "/ensure", "/send", "/stop", "/reset", "/harness", "/history", "/digest":
 	default:
 		miniChatError(w, http.StatusNotFound, "mini_route_not_found", "unknown mini-chat operation")
 		return
@@ -119,6 +119,15 @@ func (d *Daemon) handleMiniChat(w http.ResponseWriter, r *http.Request, rid, op 
 			return
 		}
 		st, err := d.mini.Send(ctx, rid, body.Prompt)
+		miniChatResult(w, st, err)
+	case "/reset":
+		// Reuse owner teardown: it serializes with admission, closes the
+		// conversation/process, and deletes the persisted mini binding.
+		if err := d.mini.CloseForLead(ctx, rid); err != nil {
+			miniChatResult(w, MiniChatState{}, err)
+			return
+		}
+		st, err := d.mini.State(ctx, rid)
 		miniChatResult(w, st, err)
 	case "/stop":
 		if err := d.mini.Stop(ctx, rid); err != nil {

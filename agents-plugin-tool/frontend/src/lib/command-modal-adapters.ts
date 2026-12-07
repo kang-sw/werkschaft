@@ -740,6 +740,7 @@ export interface MiniChatClient {
   ensure(leadRid: string): Promise<{ ok: boolean; state?: MiniChatState; unavailable?: MiniChatUnavailable; error?: string; status: number }>;
   send(leadRid: string, prompt: string): Promise<{ ok: boolean; state?: MiniChatState; unavailable?: MiniChatUnavailable; error?: string; status: number }>;
   stop(leadRid: string): Promise<{ ok: boolean; state?: MiniChatState; error?: string; status: number }>;
+  reset(leadRid: string): Promise<{ ok: boolean; state?: MiniChatState; unavailable?: MiniChatUnavailable; error?: string; status: number }>;
   setHarness(leadRid: string, selection: MiniHarnessSelection): Promise<{ ok: boolean; state?: MiniChatState; unavailable?: MiniChatUnavailable; error?: string; status: number }>;
   getHistory(leadRid: string, signal?: AbortSignal): Promise<MiniChatHistoryResponse>;
   sendDigest(leadRid: string, content: string): Promise<DigestSendResult>;
@@ -864,6 +865,10 @@ export function createMiniChatClient(fetchFn: FetchLike): MiniChatClient {
 
     stop(leadRid: string) {
       return postState(`${base(leadRid)}/stop`);
+    },
+
+    reset(leadRid: string) {
+      return postState(`${base(leadRid)}/reset`);
     },
 
     setHarness(leadRid: string, selection: MiniHarnessSelection) {

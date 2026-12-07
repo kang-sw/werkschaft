@@ -10,6 +10,9 @@ import {
   stepKeyNavigation,
   createQueryTracker,
   createDraftStore,
+  canResetMiniChat,
+  createBridgeEventHold,
+  type BridgeCallbackHost,
   type PrefixKey,
   type RankedQuickMatch,
 } from "./lib/command-modal-state.ts";
@@ -26,13 +29,11 @@ import {
   queryTrackerAndAudit,
   createMiniChatClient,
   type BoardIndexRow,
-  type BoardPaletteBridge,
   type CommandResultItem,
   type CoreActionItem,
   type MiniChatState,
   type MiniHarnessSelection,
   type SettingsActionSpec,
-  type TrackerSearchHit,
   type UcmdItem,
 } from "./lib/command-modal-adapters.ts";
 import {
@@ -45,184 +46,21 @@ import {
   renderDigestConfirmed,
   renderHarnessPicker,
   type ModalElements,
-  type UcmdCardRenderer,
 } from "./lib/command-modal-render.ts";
-
-interface CompactComposerInstance {
-  el: HTMLElement;
-  ta: HTMLTextAreaElement;
-  sendBtn: HTMLButtonElement;
-  harnessBtn: HTMLButtonElement;
-  setRunning(running: boolean): void;
-  setSelection(sel: { harness?: string; model?: string; effort?: string }): void;
-  setSendDisabled(disabled: boolean): void;
-  setPickerOpen(open: boolean): void;
-  grow(): void;
-  destroy(): void;
-}
-
-interface WsInputInstance {
-  getValue(): string;
-  setValue(val: string): void;
-  focus(): void;
-  destroy(): void;
-}
-
-interface MiniFrameBridgeInstance {
-  getMiniRid(): string;
-  setMiniRid(nextRid: string): boolean;
-  syncTheme(theme: "light" | "dark"): boolean;
-  destroy(): void;
-}
-
-interface SessionWindowLike extends Window {
-  WsBoardPaletteBridge?: BoardPaletteBridge;
-  WsUcmdBridge?: {
-    list(): UcmdItem[];
-    run(item: UcmdItem): void;
-    ask(item: UcmdItem): void;
-    edit(item: UcmdItem): void;
-  };
-  WsPreview?: { open(path: string, opts?: { line?: number }): void };
-  WsAudit?: { openEvent?(id: string): void; openCall?(id: string): void };
-  WsTracker?: {
-    searchAll?(query: string, signal?: AbortSignal): Promise<readonly TrackerSearchHit[]>;
-    openItem?(store: string, item: string, opts?: { focus?: string }): boolean;
-  };
-  wsJumpToEntry?(entryId: string): void;
-}
-
-interface HostWindow extends Window {
-  WsCompactComposer?: {
-    create(
-      doc: Document,
-      opts?: {
-        placeholder?: string;
-        toolbar?: {
-          mic?: boolean;
-          harness?: boolean;
-          model?: boolean;
-          effort?: boolean;
-          ctx?: boolean;
-          stop?: boolean;
-          agents?: boolean;
-        };
-        onSend?: () => void;
-        onStop?: () => void;
-        onPick?: (kind: string) => void;
-      },
-    ): CompactComposerInstance;
-  };
-  WsInput?: {
-    attach(
-      el: HTMLTextAreaElement,
-      opts?: {
-        keymap?: string;
-        features?: Record<string, boolean>;
-        onBeforeKeyDown?: (ev: KeyboardEvent) => boolean | void;
-        onChange?: () => void;
-        onSubmit?: () => void;
-      },
-    ): WsInputInstance;
-  };
-  WsUcmdCard?: UcmdCardRenderer;
-  WsShellHost?: {
-    activeLead?(): { rid: string; label: string; win: SessionWindowLike | null };
-    navigate?(href: string, entryId?: string): void;
-    openSettings?(section?: string, query?: string): void;
-    toggleTheme?(): void;
-    toggleRail?(): void;
-    reloadFrame?(): void;
-    goHome?(): void;
-  };
-  WsSettingsCatalog?: ReadonlyArray<{ key: string; section: string; label?: string; description?: string; surface?: string }>;
-  WsCommandModal?: {
-    mount(): void;
-    open(initialPrefix?: PrefixKey): void;
-    toggle(): void;
-    close(): void;
-    isOpen(): boolean;
-    activeLeadRid(): string;
-  };
-}
-
-function getTr(win: HostWindow): (key: string, ...args: string[]) => string {
-  return (key: string, ...args: string[]) => {
-    if (typeof win.wsT === "function") return win.wsT(key, ...args);
-    return args.length ? `${key}(${args.join(",")})` : key;
-  };
-}
-
-function resolveLeadFromDOM(win: HostWindow): { rid: string; label: string; win: SessionWindowLike | null } {
-  const hostApi = win.WsShellHost;
-  if (hostApi && typeof hostApi.activeLead === "function") {
-    const info = hostApi.activeLead();
-    if (info && info.rid) return info;
-  }
-  const doc = win.document;
-  const activeFrame = doc.querySelector("#frames > iframe.sframe.on") as HTMLIFrameElement | null;
-  if (activeFrame) {
-    let fWin: SessionWindowLike | null = null;
-    let fRid = "";
-    let fLabel = "";
-    try {
-      fWin = activeFrame.contentWindow as SessionWindowLike | null;
-      const fDoc = activeFrame.contentDocument;
-      fRid = fDoc?.documentElement?.getAttribute("data-rid") || "";
-      fLabel = fDoc?.querySelector(".sname .snm")?.textContent?.trim() || "";
-    } catch {
-      fWin = null;
-    }
-    if (!fRid) fRid = doc.documentElement.getAttribute("data-rid") || "";
-    if (!fLabel) {
-      fLabel =
-        doc.querySelector(`.rs[data-rid="${fRid}"] .rid`)?.textContent?.trim() ||
-        doc.querySelector(".top .sname .snm")?.textContent?.trim() ||
-        fRid;
-    }
-    return { rid: fRid, label: fLabel, win: fWin };
-  }
-  const ownRid = doc.documentElement.getAttribute("data-rid") || "";
-  const ownLabel = doc.querySelector(".sname .snm")?.textContent?.trim() || ownRid;
-  return { rid: ownRid, label: ownLabel, win: win as unknown as SessionWindowLike };
-}
-
-function defaultSettingsSpecs(tr: (key: string) => string, win: HostWindow): SettingsActionSpec[] {
-  const cat = win.WsSettingsCatalog;
-  if (Array.isArray(cat) && cat.length > 0) {
-    const out: SettingsActionSpec[] = [];
-    for (const s of cat) {
-      if (!s || !s.key || s.surface === "deprecated" || s.surface === "unimplemented") continue;
-      out.push({
-        key: s.key,
-        section: s.section || "workflow",
-        label: s.label ? tr(s.label) : s.key,
-        description: s.description ? tr(s.description) : "",
-      });
-    }
-    return out;
-  }
-  return [
-    { key: "settings.workflow", section: "workflow", label: "Workflow settings" },
-    { key: "settings.execution", section: "execution", label: "Execution & Harnesses" },
-    { key: "settings.appearance", section: "appearance", label: "Appearance & Fonts" },
-    { key: "settings.tiers", section: "tiers", label: "Tier Routing" },
-    { key: "settings.account", section: "account", label: "Account & Providers" },
-    { key: "settings.voice", section: "voice", label: "Voice Input" },
-    { key: "settings.companion", section: "companion", label: "Companion" },
-    { key: "settings.adapters", section: "adapters", label: "Adapters & Dashboard" },
-  ];
-}
-
-function buildCoreActions(tr: (key: string) => string): CoreActionItem[] {
-  return [
-    { id: "theme", title: tr("js.cq.action.theme"), subtitle: tr("js.cq.action.theme.sub"), keywords: "theme dark light" },
-    { id: "settings", title: tr("js.cq.action.settings"), subtitle: tr("js.cq.action.settings.sub"), keywords: "settings config preferences" },
-    { id: "rail", title: tr("js.cq.action.rail"), subtitle: tr("js.cq.action.rail.sub"), keywords: "rail sidebar toggle" },
-    { id: "reload", title: tr("js.cq.action.reload"), subtitle: tr("js.cq.action.reload.sub"), keywords: "reload refresh frame" },
-    { id: "home", title: tr("js.cq.action.home"), subtitle: tr("js.cq.action.home.sub"), keywords: "home index sessions" },
-  ];
-}
+import {
+  buildCoreActions,
+  defaultSettingsSpecs,
+  getCommandModalOwner,
+  getMiniFrameBridge,
+  getOverlayBroker,
+  getTr,
+  resolveLeadFromDOM,
+  type CompactComposerInstance,
+  type HostWindow,
+  type MiniFrameBridgeInstance,
+  type SessionWindowLike,
+  type WsInputInstance,
+} from "./lib/command-modal-host.ts";
 
 export function installCommandModal(win: HostWindow = window as unknown as HostWindow): void {
   const doc = win.document;
@@ -238,6 +76,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   const boardCache = createBoardIndexCache();
   const queryTracker = createQueryTracker();
   const draftStore = createDraftStore(safeLocalStorage(win));
+  const bridgeHold = createBridgeEventHold();
 
   let els: ModalElements | null = null;
   let composer: CompactComposerInstance | null = null;
@@ -252,6 +91,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let digestDraft = "";
   let digestReqSeq = 0;
   let chatError = "";
+  let resetPending = false;
+  let pendingChatOps = 0;
   let priorFocus: HTMLElement | null = null;
 
   let activeLeadRid = "";
@@ -259,6 +100,10 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   let activeSessionWin: SessionWindowLike | null = null;
   let miniState: MiniChatState | null = null;
   let miniStateGen = 0;
+  let miniResetEpoch = 0;
+  let miniResetSeq = 0;
+  let miniBridgeSeq = 0;
+  let resetSettlement: { promise: Promise<void>; resolve: () => void } | null = null;
   let cachedUcmds: UcmdItem[] = [];
   let ucmdLeadRid = "";
 
@@ -297,6 +142,69 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     if (els) els.statusLive.textContent = msg;
   }
 
+  function focusInput(): void {
+    if (!openState) return;
+    if (wsInput && typeof wsInput.focus === "function") {
+      wsInput.focus();
+      return;
+    }
+    composer?.ta.focus();
+  }
+
+  function isResettable(): boolean {
+    return canResetMiniChat({
+      hasLead: Boolean(activeLeadRid),
+      unsupported: Boolean(miniState?.unsupported),
+      resetPending,
+      hasMiniSession: Boolean(miniState?.mini_reply_id),
+      isActive: Boolean(miniState?.active),
+      isRunning: Boolean(miniState?.running),
+      hasPendingOp: pendingChatOps > 0,
+    });
+  }
+
+  function beginPendingReset(): { promise: Promise<void>; resolve: () => void } {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    const entry = {
+      promise,
+      resolve: () => {
+        if (resetSettlement === entry) resetSettlement = null;
+        resolve();
+      },
+    };
+    resetSettlement = entry;
+    return entry;
+  }
+
+  function settlePendingReset(): void {
+    resetSettlement?.resolve();
+  }
+
+  async function waitForPendingReset(): Promise<void> {
+    while (resetPending && resetSettlement) {
+      await resetSettlement.promise;
+    }
+  }
+
+  function syncResetButtonState(): void {
+    if (!els) return;
+    els.resetBtn.disabled = !isResettable();
+    if (resetPending) els.resetBtn.setAttribute("aria-busy", "true");
+    else els.resetBtn.removeAttribute("aria-busy");
+  }
+
+  function showDigestConfirmed(info: { to?: string; sent_at?: string }): void {
+    if (!els) return;
+    renderDigestConfirmed(els, info, tr, () => clearDigestConfirmed());
+  }
+
+  function clearDigestConfirmed(): void {
+    if (els) renderDigestConfirmed(els, null, tr, () => {});
+  }
+
   function closePicker(): boolean {
     if (!pickerOpen) return false;
     pickerOpen = false;
@@ -321,6 +229,11 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function syncComposerFromState(): void {
+    if (els) {
+      els.digestBtn.hidden = !activeLeadRid || !miniState?.mini_reply_id || Boolean(miniState?.unsupported);
+      els.digestBtn.disabled = resetPending;
+      syncResetButtonState();
+    }
     if (!composer) return;
     // The daemon's active flag describes a turn; running describes a retained
     // provider process, which can stay alive while its transcript is idle.
@@ -328,16 +241,13 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     composer.setRunning(running);
     const hasLead = Boolean(activeLeadRid);
     const parsed = parseCommandInput(inputValue());
-    composer.setSendDisabled(parsed.mode === "hybrid" && (!hasLead || Boolean(miniState?.unsupported)));
+    composer.setSendDisabled(resetPending || (parsed.mode === "hybrid" && (!hasLead || Boolean(miniState?.unsupported))));
     const sel = miniState?.resolved;
     composer.setSelection({
       harness: sel?.harness || "",
       model: sel?.model || (!miniState?.explicit?.harness && sel?.harness ? tr("js.cq.harness.auto_badge") : ""),
       effort: sel?.effort || "",
     });
-    if (els) {
-      els.digestBtn.hidden = !activeLeadRid || !miniState?.mini_reply_id || Boolean(miniState?.unsupported);
-    }
   }
 
   function syncChatStageVisibility(): void {
@@ -349,16 +259,52 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       renderWelcome(els, tr, Boolean(activeLeadRid), Boolean(miniState?.unsupported), (prefix) => {
         setInputValue(prefix);
         handleInputChange();
-        composer?.ta.focus();
+        focusInput();
       });
     }
     renderUnavailableBanner(els, miniState?.unavailable, tr, () => openPicker(), chatError, () => {
       chatError = "";
       syncChatStageVisibility();
+      syncResetButtonState();
     });
   }
 
+  const bridgeHost: BridgeCallbackHost = {
+    isResetPending: () => resetPending,
+    isCurrent: (lead, epoch, seq) => seq === miniBridgeSeq && lead === activeLeadRid && epoch === miniResetEpoch,
+    isReplayTarget: (lead, epoch) => lead === activeLeadRid && epoch === miniResetEpoch && !resetPending,
+    bumpStateGen: () => {
+      miniStateGen++;
+    },
+    applyState: (msg) => {
+      if (miniState && typeof msg.running === "boolean") {
+        miniState = { ...miniState, active: msg.running };
+        syncComposerFromState();
+      }
+    },
+    applyTurnSettled: () => {
+      if (miniState?.active) {
+        miniState = { ...miniState, active: false };
+        syncComposerFromState();
+      }
+      if (activeLeadRid) void refreshMiniStateForLead(activeLeadRid);
+    },
+    applyDigestSent: (msg) => {
+      // Confirmed only when bridge explicitly reports ok === true.
+      if (msg && msg.ok === true && els) {
+        showDigestConfirmed({ to: msg.to, sent_at: msg.at });
+        announce(tr("js.cq.digest.sent"));
+      }
+    },
+    onShortcut: (msg) => {
+      if (msg.mode === "open") open();
+      else toggle();
+    },
+    onEscape: () => handleEscape(),
+  };
+
   function destroyMiniBridge(): void {
+    miniBridgeSeq++;
     if (miniBridge) {
       miniBridge.destroy();
       miniBridge = null;
@@ -366,39 +312,19 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function ensureMiniBridge(miniRid: string): void {
-    if (!els || !miniRid || !win.WsMiniFrameBridge || typeof win.WsMiniFrameBridge.createMiniFrameBridge !== "function") {
+    const bridgeApi = getMiniFrameBridge(win);
+    if (!els || !miniRid || !bridgeApi || typeof bridgeApi.createMiniFrameBridge !== "function") {
       return;
     }
     if (!miniBridge) {
-      miniBridge = win.WsMiniFrameBridge.createMiniFrameBridge({
+      const cbs = bridgeHold.bind(activeLeadRid, miniResetEpoch, ++miniBridgeSeq, bridgeHost);
+      miniBridge = bridgeApi.createMiniFrameBridge({
         host: els.frameHost,
         miniRid,
         win,
         isActive: () => openState,
         closePicker: () => closePicker(),
-        onState: (msg) => {
-          if (miniState && typeof msg.running === "boolean") {
-            miniState = { ...miniState, active: msg.running };
-            syncComposerFromState();
-          }
-        },
-        onTurnSettled: () => {
-          if (activeLeadRid) void refreshMiniStateForLead(activeLeadRid);
-        },
-        onDigestSent: (msg) => {
-          // Confirmed only when bridge explicitly reports ok === true.
-          if (msg && msg.ok === true && els) {
-            renderDigestConfirmed(els, { to: msg.to, sent_at: msg.at }, tr, () => {
-              if (els) renderDigestConfirmed(els, null, tr, () => {});
-            });
-            announce(tr("js.cq.digest.sent"));
-          }
-        },
-        onShortcut: (msg) => {
-          if (msg.mode === "open") open();
-          else toggle();
-        },
-        onEscape: () => handleEscape(),
+        ...cbs,
       });
     } else if (miniBridge.getMiniRid() !== miniRid) {
       miniBridge.setMiniRid(miniRid);
@@ -417,19 +343,29 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
   }
 
+  function applyStateSnapshot(lead: string, epoch: number, gen: number, next: MiniChatState | null): boolean {
+    if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending || gen !== miniStateGen) {
+      return false;
+    }
+    miniStateGen++;
+    applyMiniState(next);
+    return true;
+  }
+
   async function refreshMiniStateForLead(leadRid: string): Promise<void> {
     const gen = ++miniStateGen;
+    const epoch = miniResetEpoch;
     if (!leadRid) {
       applyMiniState(null);
       return;
     }
     try {
       const state = await miniClient.getState(leadRid);
-      if (leadRid !== activeLeadRid || gen !== miniStateGen) return;
-      applyMiniState(state);
+      await waitForPendingReset();
+      applyStateSnapshot(leadRid, epoch, gen, state);
     } catch {
-      if (leadRid !== activeLeadRid || gen !== miniStateGen) return;
-      applyMiniState(null);
+      await waitForPendingReset();
+      applyStateSnapshot(leadRid, epoch, gen, null);
     }
   }
 
@@ -463,28 +399,41 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   async function applyHarnessSelection(sel: MiniHarnessSelection): Promise<void> {
-    if (!activeLeadRid || !els) return;
+    if (!activeLeadRid || !els || resetPending) return;
     const lead = activeLeadRid;
-    miniStateGen++;
-    const res = await miniClient.setHarness(lead, sel);
-    if (lead !== activeLeadRid) return;
-    if (res.ok && res.state) {
-      chatError = "";
-      applyMiniState(res.state);
-      closePicker();
-      return;
-    }
-    // 503 preserves prior server choice; surface structured error inside picker.
-    if (miniState) {
-      renderHarnessPicker(els, {
-        state: miniState,
-        tr,
-        errorText: res.unavailable?.message || res.error || tr("js.cq.error"),
-        onSelect: (nextSel) => void applyHarnessSelection(nextSel),
-        onClose: () => {
-          closePicker();
-        },
-      });
+    const epoch = miniResetEpoch;
+    const gen = ++miniStateGen;
+    pendingChatOps++;
+    syncResetButtonState();
+    try {
+      const res = await miniClient.setHarness(lead, sel);
+      await waitForPendingReset();
+      if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
+      if (res.ok && res.state) {
+        chatError = "";
+        if (!applyStateSnapshot(lead, epoch, gen, res.state)) syncChatStageVisibility();
+        closePicker();
+        return;
+      }
+      // 503 preserves prior server choice; surface structured error inside picker.
+      if (miniState) {
+        renderHarnessPicker(els, {
+          state: miniState,
+          tr,
+          errorText: res.unavailable?.message || res.error || tr("js.cq.error"),
+          onSelect: (nextSel) => void applyHarnessSelection(nextSel),
+          onClose: () => {
+            closePicker();
+          },
+        });
+      }
+    } catch {
+      // Ignore transport failures on harness selection; pending state clears below.
+    } finally {
+      if (lead === activeLeadRid && epoch === miniResetEpoch) {
+        pendingChatOps = Math.max(0, pendingChatOps - 1);
+        syncResetButtonState();
+      }
     }
   }
 
@@ -520,12 +469,14 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
     chatError = res.error || tr("js.cq.error");
     syncChatStageVisibility();
+    syncResetButtonState();
     announce(chatError);
   }
 
   async function submitChatPrompt(prompt: string): Promise<void> {
-    if (!activeLeadRid || !prompt.trim() || miniState?.unsupported) return;
+    if (!activeLeadRid || !prompt.trim() || miniState?.unsupported || resetPending) return;
     const lead = activeLeadRid;
+    const epoch = miniResetEpoch;
     miniStateGen++;
     chatError = "";
     syncChatStageVisibility();
@@ -533,22 +484,26 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     // so newer typing stays detectable and is never overwritten on failure.
     draftStore.saveDraft(lead, prompt);
     setInputValue("", false);
+    pendingChatOps++;
     handleInputChange(true);
 
     try {
       if (!miniState?.mini_reply_id) {
-        miniStateGen++;
+        const ensureGen = ++miniStateGen;
         const ensured = await miniClient.ensure(lead);
+        await waitForPendingReset();
+        if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
         if (!ensured.ok) {
           showSendFailure(lead, prompt, ensured);
           return;
         }
-        if (lead !== activeLeadRid) return;
-        if (ensured.state) applyMiniState(ensured.state);
+        if (ensured.state) applyStateSnapshot(lead, epoch, ensureGen, ensured.state);
       }
 
-      miniStateGen++;
+      const sendGen = ++miniStateGen;
       const sent = await miniClient.send(lead, prompt);
+      await waitForPendingReset();
+      if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
       if (!sent.ok) {
         showSendFailure(lead, prompt, sent);
         return;
@@ -556,32 +511,106 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       if (draftStore.loadDraft(lead) === prompt) {
         draftStore.clearDraft(lead);
       }
-      if (lead !== activeLeadRid) return;
       chatError = "";
-      if (sent.state) applyMiniState(sent.state);
-      else void refreshMiniStateForLead(lead);
+      if (sent.state) {
+        if (!applyStateSnapshot(lead, epoch, sendGen, sent.state)) syncChatStageVisibility();
+      } else {
+        syncChatStageVisibility();
+        if (sendGen === miniStateGen) void refreshMiniStateForLead(lead);
+      }
     } catch (err) {
+      await waitForPendingReset();
+      if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
       const msg = err instanceof Error && err.message ? err.message : "";
       showSendFailure(lead, prompt, { error: msg });
+    } finally {
+      if (lead === activeLeadRid && epoch === miniResetEpoch) {
+        pendingChatOps = Math.max(0, pendingChatOps - 1);
+        syncResetButtonState();
+      }
     }
   }
 
   async function stopMiniRun(): Promise<void> {
-    if (!activeLeadRid) return;
+    if (!activeLeadRid || resetPending) return;
     const lead = activeLeadRid;
-    miniStateGen++;
-    const res = await miniClient.stop(lead);
-    if (lead === activeLeadRid && res.ok && res.state) {
-      applyMiniState(res.state);
+    const epoch = miniResetEpoch;
+    const gen = ++miniStateGen;
+    pendingChatOps++;
+    syncResetButtonState();
+    try {
+      const res = await miniClient.stop(lead);
+      await waitForPendingReset();
+      if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
+      if (res.ok && res.state) {
+        applyStateSnapshot(lead, epoch, gen, res.state);
+      }
+    } finally {
+      if (lead === activeLeadRid && epoch === miniResetEpoch) {
+        pendingChatOps = Math.max(0, pendingChatOps - 1);
+        syncResetButtonState();
+      }
+    }
+  }
+
+  async function resetMiniChat(): Promise<void> {
+    if (!els || !isResettable()) return;
+    const lead = activeLeadRid;
+    const epoch = miniResetEpoch;
+    const seq = ++miniResetSeq;
+    resetPending = true;
+    const settlement = beginPendingReset();
+    syncComposerFromState();
+
+    let res: Awaited<ReturnType<typeof miniClient.reset>>;
+    try {
+      res = await miniClient.reset(lead);
+    } catch (err) {
+      res = { ok: false, error: err instanceof Error && err.message ? err.message : "", status: 0 };
+    }
+
+    try {
+      if (lead !== activeLeadRid || seq !== miniResetSeq || epoch !== miniResetEpoch) return;
+      resetPending = false;
+
+      if (!res.ok) {
+        chatError = res.unavailable?.message || res.error || tr("js.cq.error");
+        bridgeHold.replay(lead, epoch, bridgeHost);
+        syncComposerFromState();
+        syncChatStageVisibility();
+        announce(chatError);
+        focusInput();
+        return;
+      }
+
+      miniResetEpoch++;
+      miniStateGen++;
+      bridgeHold.discardByEpoch(lead, miniResetEpoch);
+      pendingChatOps = 0;
+      digestSending = false;
+      destroyMiniBridge();
+      chatError = "";
+      closePicker();
+      closeDigestPreview();
+      clearDigestConfirmed();
+      draftStore.clearDraft(lead);
+      setInputValue("", false);
+      applyMiniState(res.state ?? fallbackMiniState(lead));
+      handleInputChange(true);
+      announce(tr("js.cq.reset.done"));
+      focusInput();
+    } finally {
+      settlement.resolve();
     }
   }
 
   async function openDigestPreview(): Promise<void> {
-    if (!els || !activeLeadRid) return;
+    if (!els || !activeLeadRid || resetPending) return;
     digestPreviewOpen = true;
     digestSending = false;
     digestError = "";
     const lead = activeLeadRid;
+    const epoch = miniResetEpoch;
     const seq = ++digestReqSeq;
     renderDigestPreview(els, {
       initialText: digestDraft,
@@ -591,9 +620,11 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       onSend: (text) => void sendDigest(text),
       onCancel: () => closeDigestPreview(),
     });
+    syncResetButtonState();
     if (!digestDraft) {
       const hist = await miniClient.getHistory(lead);
-      if (lead !== activeLeadRid || !digestPreviewOpen || seq !== digestReqSeq) return;
+      await waitForPendingReset();
+      if (lead !== activeLeadRid || epoch !== miniResetEpoch || !digestPreviewOpen || seq !== digestReqSeq || resetPending) return;
       const typed = els.digestHost.querySelector<HTMLTextAreaElement>(".cq-digest-input")?.value ?? "";
       if (typed) return;
       const lastAssistant = [...hist.messages].reverse().find(
@@ -620,10 +651,11 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     digestError = "";
     digestDraft = "";
     if (els) renderDigestPreview(els, null);
+    syncResetButtonState();
   }
 
   async function sendDigest(content: string): Promise<void> {
-    if (!els || !activeLeadRid) return;
+    if (!els || !activeLeadRid || resetPending) return;
     const trimmed = content.trim();
     digestDraft = trimmed;
     if (!trimmed) {
@@ -636,11 +668,14 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         onSend: (t) => void sendDigest(t),
         onCancel: () => closeDigestPreview(),
       });
+      syncResetButtonState();
       return;
     }
     const lead = activeLeadRid;
+    const epoch = miniResetEpoch;
     digestSending = true;
     digestError = "";
+    pendingChatOps++;
     renderDigestPreview(els, {
       initialText: trimmed,
       sending: true,
@@ -649,28 +684,41 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       onSend: (t) => void sendDigest(t),
       onCancel: () => closeDigestPreview(),
     });
+    syncResetButtonState();
 
-    const res = await miniClient.sendDigest(lead, trimmed);
-    if (lead !== activeLeadRid) return;
-    digestSending = false;
-    // Render sent-confirmation card ONLY after confirmed HTTP 200 { ok: true }.
-    if (res.ok) {
-      digestDraft = "";
-      closeDigestPreview();
-      renderDigestConfirmed(els, { to: res.to, sent_at: res.sent_at }, tr, () => {
-        if (els) renderDigestConfirmed(els, null, tr, () => {});
-      });
-      announce(tr("js.cq.digest.sent"));
-    } else {
-      digestError = res.error || tr("js.cq.error");
-      renderDigestPreview(els, {
-        initialText: trimmed,
-        sending: false,
-        errorText: digestError,
-        tr,
-        onSend: (t) => void sendDigest(t),
-        onCancel: () => closeDigestPreview(),
-      });
+    try {
+      let res: Awaited<ReturnType<typeof miniClient.sendDigest>>;
+      try {
+        res = await miniClient.sendDigest(lead, trimmed);
+      } catch (err) {
+        res = { ok: false, error: err instanceof Error && err.message ? err.message : "" };
+      }
+      await waitForPendingReset();
+      if (lead !== activeLeadRid || epoch !== miniResetEpoch || resetPending) return;
+      digestSending = false;
+      // Render sent-confirmation card ONLY after confirmed HTTP 200 { ok: true }.
+      if (res.ok) {
+        digestDraft = "";
+        closeDigestPreview();
+        showDigestConfirmed({ to: res.to, sent_at: res.sent_at });
+        announce(tr("js.cq.digest.sent"));
+      } else {
+        digestError = res.error || tr("js.cq.error");
+        renderDigestPreview(els, {
+          initialText: trimmed,
+          sending: false,
+          errorText: digestError,
+          tr,
+          onSend: (t) => void sendDigest(t),
+          onCancel: () => closeDigestPreview(),
+        });
+        syncResetButtonState();
+      }
+    } finally {
+      if (lead === activeLeadRid && epoch === miniResetEpoch) {
+        pendingChatOps = Math.max(0, pendingChatOps - 1);
+        syncResetButtonState();
+      }
     }
   }
 
@@ -930,8 +978,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function handleEscape(): void {
-    const res = win.WsMiniFrameBridge?.handleCommandModalEscape({
-      broker: win.WsOverlayBroker ?? null,
+    const res = getMiniFrameBridge(win)?.handleCommandModalEscape({
+      broker: getOverlayBroker(win),
       closePicker: () => {
         if (closePicker()) return true;
         if (digestPreviewOpen) {
@@ -950,11 +998,12 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     els = createModalShell(doc, tr);
 
     els.closeBtn.addEventListener("click", () => close());
+    els.resetBtn.addEventListener("click", () => void resetMiniChat());
     for (const chip of els.dialog.querySelectorAll<HTMLButtonElement>("[data-cq-prefix]")) {
       chip.addEventListener("click", () => {
         setInputValue(chip.dataset.cqPrefix || "");
         handleInputChange();
-        composer?.ta.focus();
+        focusInput();
       });
     }
     els.digestBtn.addEventListener("click", () => {
@@ -1078,16 +1127,23 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
     if (changed) {
       miniStateGen++;
+      miniResetEpoch++;
+      miniResetSeq++;
+      resetPending = false;
+      pendingChatOps = 0;
+      bridgeHold.clear();
+      settlePendingReset();
       chatError = "";
       digestDraft = "";
       closePicker();
       closeDigestPreview();
-      if (els) renderDigestConfirmed(els, null, tr, () => {});
+      clearDigestConfirmed();
       destroyMiniBridge();
       miniState = null;
       cachedUcmds = [];
       ucmdLeadRid = "";
       setInputValue(activeLeadRid ? draftStore.loadDraft(activeLeadRid) : "");
+      syncResetButtonState();
     }
   }
 
@@ -1126,13 +1182,14 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
 
     handleInputChange();
-    composer?.ta.focus();
+    focusInput();
   }
 
   function close(): void {
     if (!openState || !els) return;
     miniStateGen++;
     openState = false;
+    bridgeHold.clear();
     closePicker();
     closeDigestPreview();
     queryTracker.cancel();
@@ -1175,7 +1232,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   };
 
   win.WsCommandModal = api;
-  win.WsCommandModalOwner?.registerHandler({ open: () => open(), toggle, close, isOpen });
+  getCommandModalOwner(win)?.registerHandler({ open: () => open(), toggle, close, isOpen });
 }
 
 if (typeof window !== "undefined") {

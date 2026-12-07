@@ -7436,6 +7436,8 @@
   "js.cq.prefix.tracker.label": "追踪器与审计",
   "js.cq.quick.hint": "↓ 选择 · ↵ 对话",
   "js.cq.quick.label": "快速匹配",
+  "js.cq.reset": "重置对话",
+  "js.cq.reset.done": "对话已重置",
   "js.cq.title": "命令与迷你助手",
   "js.cq.ucmd.ask": "请求",
   "js.cq.ucmd.edit": "编辑",

@@ -3,6 +3,13 @@
 // draft-only localStorage persistence for the unified Command Search +
 // Mini-Assistant Chat modal.
 
+import type {
+  MiniFrameDigestSentMessage,
+  MiniFrameShortcutMessage,
+  MiniFrameStateMessage,
+  MiniFrameTurnSettledMessage,
+} from "./mini-frame-bridge.ts";
+
 export type PrefixKey = "?" | ">" | "@" | ":" | "#" | "/" | '"' | "!";
 
 export type ModalMode = "hybrid" | "prefix";
@@ -337,6 +344,143 @@ export function createDraftStore(storage?: StorageLike | null): DraftStore {
       } catch {
         // Ignore storage failures.
       }
+    },
+  };
+}
+
+export interface ResettableChatSnapshot {
+  readonly hasLead: boolean;
+  readonly unsupported: boolean;
+  readonly resetPending: boolean;
+  readonly hasMiniSession: boolean;
+  readonly isActive: boolean;
+  readonly isRunning: boolean;
+  readonly hasPendingOp: boolean;
+}
+
+export function canResetMiniChat(snap: ResettableChatSnapshot): boolean {
+  if (!snap.hasLead || snap.unsupported || snap.resetPending) return false;
+  return snap.hasMiniSession || snap.isActive || snap.isRunning || snap.hasPendingOp;
+}
+
+export type HeldBridgeEvent =
+  | { readonly kind: "state"; readonly lead: string; readonly epoch: number; readonly msg: MiniFrameStateMessage }
+  | { readonly kind: "turn-settled"; readonly lead: string; readonly epoch: number; readonly msg: MiniFrameTurnSettledMessage }
+  | { readonly kind: "digest-sent"; readonly lead: string; readonly epoch: number; readonly msg: MiniFrameDigestSentMessage };
+
+export interface BridgeCallbackHost {
+  isResetPending(): boolean;
+  isCurrent(lead: string, epoch: number, seq: number): boolean;
+  isReplayTarget(lead: string, epoch: number): boolean;
+  bumpStateGen(): void;
+  applyState(msg: MiniFrameStateMessage): void;
+  applyTurnSettled(msg: MiniFrameTurnSettledMessage): void;
+  applyDigestSent(msg: MiniFrameDigestSentMessage): void;
+  onShortcut(msg: MiniFrameShortcutMessage): void;
+  onEscape(): void;
+}
+
+export interface BoundBridgeCallbacks {
+  onState(msg: MiniFrameStateMessage): void;
+  onTurnSettled(msg: MiniFrameTurnSettledMessage): void;
+  onDigestSent(msg: MiniFrameDigestSentMessage): void;
+  onShortcut(msg: MiniFrameShortcutMessage): void;
+  onEscape(): void;
+}
+
+export interface BridgeEventHold {
+  push(event: HeldBridgeEvent): void;
+  drainFor(lead: string, epoch: number): HeldBridgeEvent[];
+  bind(lead: string, epoch: number, seq: number, host: BridgeCallbackHost): BoundBridgeCallbacks;
+  replay(lead: string, epoch: number, host: BridgeCallbackHost): void;
+  discardByEpoch(lead: string, epoch: number): void;
+  clear(): void;
+  size(): number;
+}
+
+/**
+ * Buffers read-only mini-frame bridge callbacks arriving while a reset is
+ * pending, keyed by originating lead and reset epoch so failed resets can
+ * replay them before HTTP waiters release and successful resets discard them.
+ */
+export function createBridgeEventHold(): BridgeEventHold {
+  let held: HeldBridgeEvent[] = [];
+
+  function push(event: HeldBridgeEvent): void {
+    if ((event.kind === "state" || event.kind === "turn-settled") && held.length > 0) {
+      const last = held[held.length - 1]!;
+      if (last.kind === event.kind && last.lead === event.lead && last.epoch === event.epoch) {
+        held[held.length - 1] = event;
+        return;
+      }
+    }
+    held.push(event);
+  }
+
+  function drainFor(lead: string, epoch: number): HeldBridgeEvent[] {
+    const matched = held.filter((ev) => ev.lead === lead && ev.epoch === epoch);
+    held = [];
+    return matched;
+  }
+
+  return {
+    push,
+    drainFor,
+    bind(lead: string, epoch: number, seq: number, host: BridgeCallbackHost): BoundBridgeCallbacks {
+      return {
+        onState(msg) {
+          if (!host.isCurrent(lead, epoch, seq)) return;
+          if (host.isResetPending()) {
+            push({ kind: "state", lead, epoch, msg });
+            return;
+          }
+          host.applyState(msg);
+        },
+        onTurnSettled(msg) {
+          if (!host.isCurrent(lead, epoch, seq)) return;
+          if (host.isResetPending()) {
+            push({ kind: "turn-settled", lead, epoch, msg });
+            return;
+          }
+          host.applyTurnSettled(msg);
+        },
+        onDigestSent(msg) {
+          if (!host.isCurrent(lead, epoch, seq)) return;
+          if (host.isResetPending()) {
+            push({ kind: "digest-sent", lead, epoch, msg });
+            return;
+          }
+          host.applyDigestSent(msg);
+        },
+        onShortcut(msg) {
+          if (host.isCurrent(lead, epoch, seq)) host.onShortcut(msg);
+        },
+        onEscape() {
+          if (host.isCurrent(lead, epoch, seq)) host.onEscape();
+        },
+      };
+    },
+    replay(lead: string, epoch: number, host: BridgeCallbackHost): void {
+      const events = drainFor(lead, epoch);
+      if (events.length === 0) return;
+      if (events.some((ev) => ev.kind === "state" || ev.kind === "turn-settled")) {
+        host.bumpStateGen();
+      }
+      for (const ev of events) {
+        if (!host.isReplayTarget(lead, epoch)) return;
+        if (ev.kind === "state") host.applyState(ev.msg);
+        else if (ev.kind === "turn-settled") host.applyTurnSettled(ev.msg);
+        else host.applyDigestSent(ev.msg);
+      }
+    },
+    discardByEpoch(lead: string, epoch: number): void {
+      held = held.filter((ev) => ev.lead === lead && ev.epoch === epoch);
+    },
+    clear(): void {
+      held = [];
+    },
+    size(): number {
+      return held.length;
     },
   };
 }

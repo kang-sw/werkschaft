@@ -40,6 +40,7 @@ export interface ModalElements {
   titleEl: HTMLElement;
   leadBadge: HTMLElement;
   digestBtn: HTMLButtonElement;
+  resetBtn: HTMLButtonElement;
   closeBtn: HTMLButtonElement;
   topHost: HTMLDivElement;
   composerSlot: HTMLDivElement;
@@ -72,6 +73,31 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function createResetIcon(doc: Document): SVGSVGElement | HTMLSpanElement {
+  if (typeof doc.createElementNS !== "function") {
+    const fallback = el(doc, "span", "cq-reset-icon");
+    fallback.setAttribute("aria-hidden", "true");
+    return fallback;
+  }
+  const svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "cq-reset-icon");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.9");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = doc.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", "M3 4v6h6 M3 10a9 9 0 1 1 1 8");
+  svg.append(path);
+  return svg;
+}
+
 export function createModalShell(doc: Document, tr: TranslateFn): ModalElements {
   const backdrop = el(doc, "div", "cq-back");
   backdrop.id = "cq-back";
@@ -95,11 +121,17 @@ export function createModalShell(doc: Document, tr: TranslateFn): ModalElements 
   const digestBtn = el(doc, "button", "cq-head-btn cq-digest-trigger", tr("js.cq.digest.btn"));
   digestBtn.type = "button";
   digestBtn.hidden = true;
+  const resetBtn = el(doc, "button", "cq-head-btn cq-reset");
+  resetBtn.type = "button";
+  resetBtn.title = tr("js.cq.reset");
+  resetBtn.setAttribute("aria-label", tr("js.cq.reset"));
+  resetBtn.disabled = true;
+  resetBtn.append(createResetIcon(doc));
   const closeBtn = el(doc, "button", "cq-head-btn cq-close", "\u00d7");
   closeBtn.type = "button";
   closeBtn.title = tr("js.cq.close");
   closeBtn.setAttribute("aria-label", tr("js.cq.close"));
-  headRight.append(digestBtn, closeBtn);
+  headRight.append(digestBtn, resetBtn, closeBtn);
   head.append(headLeft, headRight);
 
   const topHost = el(doc, "div", "cq-top");
@@ -171,6 +203,7 @@ export function createModalShell(doc: Document, tr: TranslateFn): ModalElements 
     titleEl,
     leadBadge,
     digestBtn,
+    resetBtn,
     closeBtn,
     topHost,
     composerSlot,

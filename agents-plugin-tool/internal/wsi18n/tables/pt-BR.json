@@ -7436,6 +7436,8 @@
   "js.cq.prefix.tracker.label": "Tracker e Auditoria",
   "js.cq.quick.hint": "↓ selecionar · ↵ chat",
   "js.cq.quick.label": "Correspondências rápidas",
+  "js.cq.reset": "Redefinir chat",
+  "js.cq.reset.done": "Chat redefinido",
   "js.cq.title": "Comandos e Mini-Assistente",
   "js.cq.ucmd.ask": "Pedir",
   "js.cq.ucmd.edit": "Editar",
