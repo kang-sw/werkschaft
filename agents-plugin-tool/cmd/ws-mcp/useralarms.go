@@ -73,6 +73,14 @@ func (u *userAlarms) OpenHostedLead(replyID string) error {
 	return nil
 }
 
+func (u *userAlarms) ListAll() []wsalarm.Alarm {
+	alarms := []wsalarm.Alarm{}
+	for _, id := range u.store.Sessions() {
+		alarms = append(alarms, u.store.SnapshotForSession(id).Alarms...)
+	}
+	return alarms
+}
+
 func (u *userAlarms) List(replyID string) ([]wsalarm.Alarm, int64, error) {
 	if err := u.OpenHostedLead(replyID); err != nil {
 		return nil, 0, err
