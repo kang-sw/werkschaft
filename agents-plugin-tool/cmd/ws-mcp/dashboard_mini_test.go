@@ -41,6 +41,9 @@ func startMiniWiringFixture(t *testing.T, dir string) (*wsdashboard.Daemon, *wsa
 		t.Fatal(err)
 	}
 	t.Cleanup(daemon.Close)
+	if wiring.catalogServer == nil {
+		t.Fatal("catalog server not owned")
+	}
 	return daemon, runner, wiring
 }
 
