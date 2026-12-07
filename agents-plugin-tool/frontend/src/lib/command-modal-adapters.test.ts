@@ -26,7 +26,7 @@ test("real daemon harness names normalize on reads and mutations", async () => {
   assert.deepEqual((await client.getState("lead")).available_harnesses, [
     { harness: "claude", label: "claude" }, { harness: "codex", label: "codex" },
   ]);
-  assert.equal((await client.setHarness("lead", { harness: "codex" })).state?.available_harnesses?.[1].harness, "codex");
+  assert.equal((await client.setHarness("lead", { harness: "codex" })).state?.available_harnesses?.[1]?.harness, "codex");
 });
 
 test("full-history quick matches and board search retain entries, answers and bodies", () => {
@@ -93,7 +93,7 @@ test("prefix adapters ?, >, @, and : match authoritative domains", () => {
   const tr = (k: string) => k;
   const help = queryHelpPrefix("", tr);
   assert.equal(help.length, 8);
-  assert.equal(help[0].insertPrefix, "?");
+  assert.equal(help[0]?.insertPrefix, "?");
 
   const cmds = queryCommandsPrefix(
     "build",
@@ -101,7 +101,7 @@ test("prefix adapters ?, >, @, and : match authoritative domains", () => {
     [{ key: "dashboard.build_mode", section: "dashboard", label: "Build mode" }],
     [{ id: "reload", title: "Reload frame" }],
   );
-  assert.equal(cmds[0].kind, "ucmd");
+  assert.equal(cmds[0]?.kind, "ucmd");
   assert(cmds.some((c) => c.kind === "setting"));
 
   const rows = normalizeBoardRows([
@@ -111,18 +111,18 @@ test("prefix adapters ?, >, @, and : match authoritative domains", () => {
   ]);
 
   const atResults = queryBoardPrefix("auth", rows);
-  assert.equal(atResults[0].kind, "board-topic");
+  assert.equal(atResults[0]?.kind, "board-topic");
   assert(atResults.some((r) => r.kind === "board-panel"));
 
   const jumpItem = queryJumpPrefix("(2541)", rows);
-  assert.equal(jumpItem[0].kind, "board-item");
-  assert.equal(jumpItem[0].boardRow?.id, "2541");
+  assert.equal(jumpItem[0]?.kind, "board-item");
+  assert.equal(jumpItem[0]?.boardRow?.id, "2541");
 
   const jumpItemBare = queryJumpPrefix("2541", rows);
-  assert.equal(jumpItemBare[0].boardRow?.id, "2541");
+  assert.equal(jumpItemBare[0]?.boardRow?.id, "2541");
 
   const jumpEntry = queryJumpPrefix("e7657", rows);
-  assert.equal(jumpEntry[0].boardRow?.entry, "e7657");
+  assert.equal(jumpEntry[0]?.boardRow?.entry, "e7657");
 });
 
 test("async prefix adapters #, /, \", and ! query authoritative routes", async () => {
@@ -149,15 +149,15 @@ test("async prefix adapters #, /, \", and ! query authoritative routes", async (
 
   const conv = await queryConvSearch("needle", fetchMock);
   assert.equal(conv.items.length, 1);
-  assert.equal(conv.items[0].convHit?.session_id, "s1");
+  assert.equal(conv.items[0]?.convHit?.session_id, "s1");
 
   const files = await queryFileFind("lead-1", "app", fetchMock);
   assert.equal(files.length, 1);
-  assert.equal(files[0].filePath, "src/app.ts");
+  assert.equal(files[0]?.filePath, "src/app.ts");
 
   const content = await queryFileContent("lead-1", "needle", fetchMock);
   assert.equal(content.items.length, 1);
-  assert.equal(content.items[0].fileLine, 42);
+  assert.equal(content.items[0]?.fileLine, 42);
 
   const mixed = await queryTrackerAndAudit(
     "lead-1",

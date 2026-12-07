@@ -25,7 +25,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	"github.com/kang-sw/devenv/internal/wsusercmd"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -107,6 +109,9 @@ func newCommandModalFixture(t *testing.T) *commandModalFixture {
 			f.control(t, strings.TrimPrefix(r.URL.Path, "/"), q.Get("rid"), q.Get("text"))
 		case "/digest-error":
 			f.digestError.Store(q.Get("on") == "1")
+		case "/file-ops":
+			_ = json.NewEncoder(w).Encode(wsstate.FileIOCounters())
+			return
 		case "/mail-count":
 			_ = json.NewEncoder(w).Encode(map[string]int64{"count": f.mailCount.Load()})
 			return
@@ -142,10 +147,18 @@ func (f *commandModalFixture) start(t *testing.T, port int) {
 		},
 	})
 	var snap *wsmeta.Snapshot
+	var userRegistry *wsusercmd.Registry
 	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 		Dir: f.dir, Home: f.root, Port: port, Version: "0.55.3",
 		Log: io.Discard, Agents: f.runner, Sessions: f.source,
 		PollInterval: time.Hour, Tracker: commandModalTracker(t),
+		BeforeUnlock: func() {
+			if userRegistry != nil {
+				if err := userRegistry.Close(); err != nil {
+					t.Errorf("close user commands: %v", err)
+				}
+			}
+		},
 		OnMetaReady: func(_ *wsdashboard.Daemon, store *wsmeta.Store, snapshot *wsmeta.Snapshot) {
 			f.store, snap = store, snapshot
 		},
@@ -155,6 +168,18 @@ func (f *commandModalFixture) start(t *testing.T, port int) {
 				t.Fatal(err)
 			}
 			f.runner.SetMiniManager(f.manager)
+			var err error
+			userRegistry, err = wsusercmd.Open(filepath.Join(f.dir, wsusercmd.StoreName), d.UserCommandsChanged)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(userRegistry.List("", f.root)) == 0 {
+				if _, err := userRegistry.CreateUser(f.root, wsusercmd.Input{ID: "fixture-context", Label: "Fixture context", Description: "Inspect fixture context", Line: "printf command-modal-context"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d.SetUserCommands(&commandModalUserCommands{reg: userRegistry, runner: f.runner})
+			d.SetComposerExec(commandModalComposer{runner: f.runner})
 			d.SetMiniAssistant(&commandModalMiniAdapter{manager: f.manager}, func(ctx context.Context, rid, text string) (string, error) {
 				if f.digestError.Load() {
 					return "", errors.New("fixture digest delivery failed")
@@ -211,7 +236,7 @@ func (f *commandModalFixture) request(method, path, body string) *httptest.Respo
 // An ordered diagnostic marker crosses the durable adapter and runner loop.
 // Index.Settle then joins queued rereads, including work enqueued while joining.
 // No quiet-window sleep or metadata mutation establishes this fence.
-func (f *commandModalFixture) settle(t *testing.T) {
+func (f *commandModalFixture) drain(t *testing.T) {
 	t.Helper()
 	f.backend.mu.Lock()
 	processes := make(map[string]*commandModalProcess, len(f.backend.processes))
@@ -227,13 +252,21 @@ func (f *commandModalFixture) settle(t *testing.T) {
 			f.fence(t, rid, p)
 		}
 	}
-	f.daemon.Index().Refresh()
 	f.daemon.Index().Settle()
 	if audit := f.daemon.AuditStore(); audit != nil {
 		if err := audit.Flush(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// Full source refresh is setup work; measurement joins only already queued work
+// with drain so a post-action fence cannot introduce fresh reads.
+func (f *commandModalFixture) settle(t *testing.T) {
+	t.Helper()
+	f.drain(t)
+	f.daemon.Index().Refresh()
+	f.daemon.Index().Settle()
 }
 
 func (f *commandModalFixture) restart(t *testing.T) {
@@ -548,6 +581,7 @@ type commandModalBoardSource struct {
 	owner      atomic.Value
 	state      wswhiteboard.State
 	projection *wswhiteboard.BoardDisplayProjection
+	db         *wswhiteboard.BoardDB
 }
 
 func newCommandModalBoardSource(t *testing.T) *commandModalBoardSource {
@@ -583,7 +617,18 @@ func newCommandModalBoardSource(t *testing.T) *commandModalBoardSource {
 			Entries: []wswhiteboard.Entry{{ID: fmt.Sprintf("e%d", 7800+i), Kind: wswhiteboard.EntryAgent, Text: name, At: at, Seq: i + 3}}})
 		s.state.ClosedTopics = append(s.state.ClosedTopics, name)
 	}
-	s.projection = wswhiteboard.ProjectState(s.state, wswhiteboard.DisplayTail)
+	db, err := wswhiteboard.OpenBoardDB(t.TempDir(), &s.state, wswhiteboard.BoardDBOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.db = db
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close board: %v", err)
+		}
+	})
+	s.state = *db.State()
+	s.projection, _, _ = db.DisplayProjection()
 	return s
 }
 
@@ -600,7 +645,7 @@ func (s *commandModalBoardSource) ReadPage(reg wsdashboard.Registration) (wsdash
 	}
 	view := wswhiteboard.BuildProjectedView(s.projection, wswhiteboard.ViewInput{ReplyID: reg.ReplyID, LazyHistory: true})
 	regions, units, err := wswhiteboard.RenderUnits(view, nil)
-	return wsdashboard.PageContent{HasBoard: true, Seq: s.state.Seq, Board: regions,
+	return wsdashboard.PageContent{HasBoard: true, Seq: s.state.Seq, BoardIncarnation: s.state.LoadedAt, Board: regions,
 		BoardUnits: wsdashboard.NewBoardUnits(units), BoardTargets: wsdashboard.ProjectedBoardNavigation(s.projection),
 		ResolveReferences: s.projection.ReferencesFor, SystemEntries: wsdashboard.ProjectedSystemEntries(s.projection)}, true, err
 }
@@ -633,4 +678,132 @@ func (s *commandModalBoardSource) ReadTopicHistory(reg wsdashboard.Registration,
 	}
 	fragments, err := wswhiteboard.RenderTopicFragments(wswhiteboard.BuildView(&s.state, wswhiteboard.ViewInput{ReplyID: reg.ReplyID}), names)
 	return fragments, err == nil
+}
+
+func (s *commandModalBoardSource) ReadTopicRange(reg wsdashboard.Registration, lang, name string, query wsdashboard.TopicRangeQuery) (wsdashboard.TopicRange, bool) {
+	if !s.owns(reg) {
+		return wsdashboard.TopicRange{}, false
+	}
+	rows, _, held, err := s.db.TopicRange(name, query.Cursor, query.Limit, query.Before)
+	if err != nil {
+		return wsdashboard.TopicRange{}, false
+	}
+	html, err := wswhiteboard.RenderRangeRows(rows, wswhiteboard.ViewInput{ReplyID: reg.ReplyID, Held: held}, lang)
+	if err != nil {
+		return wsdashboard.TopicRange{}, false
+	}
+	meta := rows.Metadata()
+	return wsdashboard.TopicRange{Topic: name, RowsHTML: html, FirstSeq: rows.FirstSeq, LastSeq: rows.LastSeq, Remaining: rows.Remaining, Incarnation: meta.LoadedAt, Revision: meta.Seq}, true
+}
+func (s *commandModalBoardSource) ReadTopicTail(reg wsdashboard.Registration, lang string, names []string, limit int) ([]wswhiteboard.TopicFragment, bool) {
+	if !s.owns(reg) {
+		return nil, false
+	}
+	projection, _, held, err := s.db.HistoryTopics(names, limit)
+	if err != nil {
+		return nil, false
+	}
+	view := wswhiteboard.BuildProjectedView(projection, wswhiteboard.ViewInput{ReplyID: reg.ReplyID, Held: held, LazyHistory: true})
+	view.Lang = lang
+	fragments, err := wswhiteboard.RenderTopicTailFragmentsReuse(view, names, nil)
+	return fragments, err == nil
+}
+func (s *commandModalBoardSource) ReadTopicEntry(reg wsdashboard.Registration, lang, name, entry string) (wsdashboard.TopicEntry, bool) {
+	if !s.owns(reg) {
+		return wsdashboard.TopicEntry{}, false
+	}
+	rows, _, held, err := s.db.TopicEntryBody(name, entry)
+	if err != nil || rows == nil {
+		return wsdashboard.TopicEntry{}, false
+	}
+	html, err := wswhiteboard.RenderEntryBody(rows, wswhiteboard.ViewInput{ReplyID: reg.ReplyID, Held: held}, lang)
+	if err != nil {
+		return wsdashboard.TopicEntry{}, false
+	}
+	meta := rows.Metadata()
+	return wsdashboard.TopicEntry{Topic: name, Entry: entry, BodyHTML: html, Incarnation: meta.LoadedAt, Revision: meta.Seq}, true
+}
+
+// The command-layer adapter selects roots through the real runner. Registry
+// list/get/revision requests read resident state; writes use its held store.
+type commandModalUserCommands struct {
+	reg    *wsusercmd.Registry
+	runner *wsagent.Runner
+}
+
+func (u *commandModalUserCommands) root(rid string) (string, error) {
+	_, root, err := u.runner.ComposerRoot(rid)
+	return root, err
+}
+func (u *commandModalUserCommands) List(rid string) ([]wsusercmd.Command, string, error) {
+	root, err := u.root(rid)
+	if err != nil {
+		return nil, "", err
+	}
+	commands, rev := u.reg.Snapshot(rid, root)
+	return commands, rev, nil
+}
+func (u *commandModalUserCommands) Get(rid, source, id string) (wsusercmd.Command, string, bool, error) {
+	root, err := u.root(rid)
+	if err != nil {
+		return wsusercmd.Command{}, "", false, err
+	}
+	command, ok := u.reg.GetBySource(rid, root, source, id)
+	return command, root, ok, nil
+}
+func (u *commandModalUserCommands) Create(rid string, in wsusercmd.Input) (wsusercmd.Command, error) {
+	root, err := u.root(rid)
+	if err != nil {
+		return wsusercmd.Command{}, err
+	}
+	in.Cwd, err = wsusercmd.ValidateWorktreeCwd(root, in.Cwd)
+	if err != nil {
+		return wsusercmd.Command{}, err
+	}
+	return u.reg.CreateUser(root, in)
+}
+func (u *commandModalUserCommands) PatchIf(rid, source, id string, rev int64, patch wsusercmd.Patch) (wsusercmd.Command, error) {
+	root, err := u.root(rid)
+	if err != nil {
+		return wsusercmd.Command{}, err
+	}
+	if patch.Cwd != nil {
+		checked, err := wsusercmd.ValidateWorktreeCwd(root, *patch.Cwd)
+		if err != nil {
+			return wsusercmd.Command{}, err
+		}
+		patch.Cwd = &checked
+	}
+	return u.reg.PatchIf(rid, root, source, id, rev, patch)
+}
+func (u *commandModalUserCommands) RemoveIf(rid, source, id string, rev int64) error {
+	root, err := u.root(rid)
+	if err != nil {
+		return err
+	}
+	return u.reg.RemoveIfSource(rid, root, source, id, rev)
+}
+func (u *commandModalUserCommands) Revision(rid string) string {
+	root, err := u.root(rid)
+	if err != nil {
+		return ""
+	}
+	return u.reg.RevisionFor(rid, root)
+}
+
+// User-command reads share the composer's authority gate. Only that gate is
+// needed here; shell execution belongs to the separate exec fixtures.
+type commandModalComposer struct{ runner *wsagent.Runner }
+
+func (c commandModalComposer) Open(rid string) (uint64, error) {
+	return c.runner.ComposerOpen(rid)
+}
+func (commandModalComposer) Launch(context.Context, <-chan struct{}, wsdashboard.ComposerLaunch) (wsdashboard.ComposerJob, error) {
+	return wsdashboard.ComposerJob{}, errors.New("command modal fixture does not launch shell jobs")
+}
+func (commandModalComposer) Job(string, string) (wsdashboard.ComposerJob, error) {
+	return wsdashboard.ComposerJob{}, errors.New("command modal fixture has no shell jobs")
+}
+func (commandModalComposer) Hand(string, uint64, string, string) error {
+	return errors.New("command modal fixture has no shell receipts")
 }

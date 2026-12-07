@@ -48,14 +48,39 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await save(reference, `ref-${theme}-harness-picker.png`);
       await input.press('Escape');
       await reference.locator('#cc-in').press('Escape');
+      // Drive the approved UI through its adapter: a completed view/digest turn,
+      // confirmed 1-click delivery, then a controlled streaming turn. The
+      // stream barrier makes the running state reproducible without a timer.
+      await reference.locator('#cc-in').fill('rig');
+      await reference.locator('#cc-in').press('Enter');
+      await reference.locator('#chat .wsview').last().waitFor();
+      await reference.locator('#chat .dgbtn').last().click();
+      await reference.locator('#chat .dg.sent').last().waitFor();
+      await reference.evaluate(() => {
+        const ask = window.CqApi.ask;
+        window.CqApi.ask = async (...args) => {
+          const response = await ask(...args);
+          response.stream = chunk => {
+            chunk('Streaming read-only context lookup');
+            return new Promise(resolve => { window.__visualRelease = () => resolve({ aborted: false }); });
+          };
+          return response;
+        };
+      });
+      await reference.locator('#cc-in').fill('Streaming read-only context lookup');
+      await reference.locator('#cc-in').press('Enter');
+      await reference.locator('#cc-send.is-stop').waitFor();
+      await reference.waitForFunction(() => typeof window.__visualRelease === 'function');
       await control('stream', { rid: cfg.miniA, text: 'Streaming read-only context lookup' });
-      await page.locator('.cq .cc-send.is-stop').waitFor();
+      await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
       const frame = await miniFrame();
       await frame.locator('.d-turn').first().waitFor();
       await frame.locator('.doc-frame').first().waitFor();
       await save(page, `impl-${theme}-running-stream-digest.png`);
       await save(reference, `ref-${theme}-running-stream-digest.png`);
       await control('settle', { rid: cfg.miniA, text: 'Visual acceptance settled' });
+      await reference.evaluate(() => { window.__visualRelease(); delete window.__visualRelease; });
+      await reference.locator('#cc-send:not(.is-stop)').waitFor();
     }
     await page.setViewportSize({ width: 540, height: 760 });
     await open();

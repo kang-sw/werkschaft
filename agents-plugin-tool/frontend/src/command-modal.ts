@@ -111,7 +111,7 @@ interface HostWindow extends Window {
         keymap?: string;
         features?: Record<string, boolean>;
         onBeforeKeyDown?: (ev: KeyboardEvent) => boolean | void;
-        onInput?: () => void;
+        onChange?: () => void;
         onSubmit?: () => void;
       },
     ): WsInputInstance;
@@ -310,7 +310,9 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
   function syncComposerFromState(): void {
     if (!composer) return;
-    const running = Boolean(miniState?.running);
+    // The daemon's active flag describes a turn; running describes a retained
+    // provider process, which can stay alive while its transcript is idle.
+    const running = Boolean(miniState?.active);
     composer.setRunning(running);
     const hasLead = Boolean(activeLeadRid);
     const parsed = parseCommandInput(inputValue());
@@ -322,13 +324,13 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       effort: sel?.effort || "",
     });
     if (els) {
-      els.digestBtn.hidden = !activeLeadRid || !miniState?.active || Boolean(miniState?.unsupported);
+      els.digestBtn.hidden = !activeLeadRid || !miniState?.mini_reply_id || Boolean(miniState?.unsupported);
     }
   }
 
   function syncChatStageVisibility(): void {
     if (!els) return;
-    const hasActiveFrame = Boolean(miniState?.active && miniState?.mini_reply_id && !miniState?.unsupported);
+    const hasActiveFrame = Boolean(miniState?.mini_reply_id && !miniState?.unsupported);
     els.welcomeHost.hidden = hasActiveFrame;
     els.frameHost.hidden = !hasActiveFrame;
     if (!hasActiveFrame) {
@@ -361,7 +363,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         closePicker: () => closePicker(),
         onState: (msg) => {
           if (miniState && typeof msg.running === "boolean") {
-            miniState = { ...miniState, running: msg.running };
+            miniState = { ...miniState, active: msg.running };
             syncComposerFromState();
           }
         },
@@ -393,7 +395,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     miniState = next;
     syncComposerFromState();
     syncChatStageVisibility();
-    if (next && next.active && next.mini_reply_id && !next.unsupported) {
+    if (next && next.mini_reply_id && !next.unsupported) {
       ensureMiniBridge(next.mini_reply_id);
     } else {
       destroyMiniBridge();
@@ -475,7 +477,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     draftStore.clearDraft(lead);
     handleInputChange();
 
-    if (!miniState?.active) {
+    if (!miniState?.mini_reply_id) {
       const ensured = await miniClient.ensure(lead);
       if (lead !== activeLeadRid) return;
       if (!ensured.ok) {
@@ -988,7 +990,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           keymap: "enter-send",
           features: { markdown: false, mentions: false, topics: false, slash: false },
           onBeforeKeyDown,
-          onInput: () => handleInputChange(),
+          onChange: () => handleInputChange(),
           onSubmit: () => {
             const parsed = parseCommandInput(inputValue());
             if (parsed.mode === "hybrid") void submitChatPrompt(parsed.query);

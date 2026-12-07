@@ -58,10 +58,10 @@ test("rankQuickMatches returns top 3-4 matches with whiteboard topic titles prio
 
   const ranked = rankQuickMatches("deploy", candidates, 4);
   assert.equal(ranked.length, 4);
-  assert.equal(ranked[0].kind, "board-topic");
-  assert.equal(ranked[1].kind, "board-topic");
-  assert.equal(ranked[2].kind, "board-panel");
-  assert.equal(ranked[3].kind, "board-item");
+  assert.equal(ranked[0]?.kind, "board-topic");
+  assert.equal(ranked[1]?.kind, "board-topic");
+  assert.equal(ranked[2]?.kind, "board-panel");
+  assert.equal(ranked[3]?.kind, "board-item");
 
   assert.deepEqual(rankQuickMatches("nomatchxyz", candidates, 4), []);
   assert.deepEqual(rankQuickMatches("", candidates, 4), []);
@@ -91,6 +91,7 @@ test("stepKeyNavigation enforces hybrid Enter-to-chat default and arrow navigati
     key: "Enter",
     text: "deploy",
   });
+  assert(submitWithMatches.handled);
   assert.equal(submitWithMatches.action, "submit-chat");
 
   // ArrowDown enters quick-match strip, Enter jumps, ArrowUp from 0 returns to -1.

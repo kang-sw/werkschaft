@@ -133,7 +133,7 @@ module.exports = async function lifecycle(ctx) {
   const views = await frame.locator('#r-entries iframe.doc-frame').count();
   await input.fill('Reconnect lookup');
   await input.press('Enter');
-  await page.locator('.cq .cc-send.is-stop').waitFor();
+  await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
   await control('stream', { rid: cfg.miniA, text: 'Reconnect streaming marker' });
   await frame.locator('#r-convlive').filter({ hasText: 'Reconnect streaming marker' }).waitFor();
   await control('settle', { rid: cfg.miniA, text: 'Reconnect settled marker' });
@@ -164,9 +164,9 @@ module.exports = async function lifecycle(ctx) {
   assert.equal((await (await control('mail-count')).json()).count, 1);
   await input.fill('running stop acceptance');
   await input.press('Enter');
-  await page.locator('.cq .cc-send.is-stop').waitFor();
-  await page.locator('.cq .cc-send').click();
-  await page.waitForFunction(() => !document.querySelector('.cq .cc-send')?.classList.contains('is-stop'));
+  await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
+  await page.locator('.cq .cc-stop').click();
+  await page.waitForFunction(() => document.querySelector('.cq .ccomp')?.dataset.running !== 'true');
   assert.equal((await state(cfg.leadA)).running, false);
   console.log('PASS explicit digest error/success confirmation and Stop cancellation');
 

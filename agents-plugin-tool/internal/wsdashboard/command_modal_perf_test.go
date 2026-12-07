@@ -3,16 +3,19 @@ package wsdashboard_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsledger"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstracker"
@@ -30,8 +33,10 @@ func commandModalMeasure(t *testing.T, f *commandModalFixture, bucket string, ac
 	f.settle(t)
 	before := wsstate.FileIOCounters()
 	action()
+	// Include pending work without starting a new registry scan.
+	f.drain(t)
 	after := wsstate.FileIOCounters()
-	delta := map[string]int64{}
+	delta := map[string]int64{"file_io_total": 0}
 	for key, value := range after {
 		if n := value - before[key]; n != 0 {
 			delta[key] = n
@@ -41,25 +46,135 @@ func commandModalMeasure(t *testing.T, f *commandModalFixture, bucket string, ac
 	return delta
 }
 
-// commandModalTracker supplies the two read methods exercised by the modal's
-// search route over a resident tracker view. The real parser and hit/excerpt
+// commandModalTracker supplies browser startup and modal search reads over
+// a resident tracker view. The real parser and hit/excerpt
 // engine run; registry/git reload, sync and writes are outside this fixture.
 // Other host methods are deliberately absent: an accidental call fails loudly.
 type commandModalSearchHost struct {
 	wsdashboard.TrackerHost
 	view *wstracker.View
+	mu   sync.Mutex
+	seen wsdashboard.TrackerSeen
 }
 
 func commandModalTracker(t *testing.T) wsdashboard.TrackerHost {
 	t.Helper()
-	const id = "root.pc#1"
-	return &commandModalSearchHost{view: &wstracker.View{
-		Items:     map[string]wstracker.ItemView{id: {ID: id, Kind: "task", Title: "needle tracker", Body: "needle tracker body"}},
-		ItemOrder: []string{id},
-	}}
+	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	source := commandModalTrackerSource{event: wsledger.Event{ID: wsledger.EventID{Member: "root", Clone: "pc", Seq: 1}, TS: now, Type: "item.create", Verdict: wsledger.Valid, Payload: json.RawMessage(`{"kind":"task","title":"needle tracker","body":"needle tracker body"}`)}}
+	return &commandModalSearchHost{view: wstracker.New(source, "root.pc").View(now, 30)}
 }
+
+// A single immutable valid event exercises the normal tracker derivation,
+// including its nonnil lists and viewer metadata used by browser consumers.
+type commandModalTrackerSource struct{ event wsledger.Event }
+
+func (s commandModalTrackerSource) Events(after wsledger.Cursor) ([]wsledger.Event, wsledger.Cursor) {
+	if after.Gen != 0 {
+		return nil, after
+	}
+	return []wsledger.Event{s.event}, wsledger.Cursor{Gen: 1, Epoch: "modal"}
+}
+func (s commandModalTrackerSource) Identity() wsledger.IdentityState {
+	return wsledger.IdentityState{Genesis: json.RawMessage(`{"admins":["root"],"members":[{"id":"root","name":"Root","keys":["root-key"],"leads":[]}]}`)}
+}
+func (s commandModalTrackerSource) Concurrent(a, b wsledger.EventID) bool { return false }
+func (s commandModalTrackerSource) Append(context.Context, []wsledger.NewEvent) ([]wsledger.EventID, error) {
+	return nil, errors.New("immutable command modal tracker fixture")
+}
+
 func (h *commandModalSearchHost) Stores() ([]wsdashboard.TrackerStore, error) {
 	return []wsdashboard.TrackerStore{{ID: "command-modal", Label: "Command modal"}}, nil
+}
+
+// The store-list route reads registration progress even when no jobs exist.
+func (h *commandModalSearchHost) RegistrationJobs() []wsdashboard.TrackerRegistrationJob {
+	return []wsdashboard.TrackerRegistrationJob{}
+}
+func (h *commandModalSearchHost) Profiles() (wsdashboard.TrackerProfiles, error) {
+	return wsdashboard.TrackerProfiles{Last: -1, Profiles: []wsdashboard.TrackerProfile{}}, nil
+}
+func (h *commandModalSearchHost) View(_ context.Context, id string) (wsdashboard.TrackerView, error) {
+	if id != "command-modal" {
+		return wsdashboard.TrackerView{}, wsdashboard.ErrTrackerUnknownStore
+	}
+	raw, err := json.Marshal(h.view)
+	if err != nil {
+		return wsdashboard.TrackerView{}, err
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return wsdashboard.TrackerView{}, err
+	}
+	obj["store"] = map[string]any{"name": id}
+	raw, err = json.Marshal(obj)
+	h.mu.Lock()
+	seen := wsdashboard.TrackerSeen{Badge: append([]string{}, h.seen.Badge...), Read: append([]string{}, h.seen.Read...)}
+	h.mu.Unlock()
+	return wsdashboard.TrackerView{View: raw, Seen: seen}, err
+}
+func (h *commandModalSearchHost) Projection(ctx context.Context, id string) (wsdashboard.TrackerProjection, error) {
+	v, err := h.View(ctx, id)
+	if err != nil {
+		return wsdashboard.TrackerProjection{}, err
+	}
+	globals := map[string]json.RawMessage{}
+	if err := json.Unmarshal(v.View, &globals); err != nil {
+		return wsdashboard.TrackerProjection{}, err
+	}
+	for _, key := range []string{"items", "assignments", "requests", "rules", "comments", "events", "notices"} {
+		delete(globals, key)
+	}
+	p := wsdashboard.TrackerProjection{Items: map[string]wsdashboard.TrackerSummaryRow{}, Globals: globals, Feed: json.RawMessage(`[]`), Keys: map[string]wsdashboard.TrackerSeen{}, Seen: v.Seen}
+	details := map[string]json.RawMessage{}
+	for key, it := range h.view.Items {
+		raw, err := json.Marshal(it)
+		if err != nil {
+			return p, err
+		}
+		item := map[string]json.RawMessage{}
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return p, err
+		}
+		for _, field := range []string{"body", "bodyRev", "attachments"} {
+			delete(item, field)
+		}
+		row, err := json.Marshal(map[string]any{"item": item, "assignments": map[string]any{}, "requests": map[string]any{}, "rules": map[string]any{}, "notices": []any{}, "ccNotices": []any{}, "time": map[string]any{"dueState": "", "recentlyClosed": false, "recentAssignments": map[string]bool{}}, "flagged": 0})
+		if err != nil {
+			return p, err
+		}
+		p.Items[key] = wsdashboard.TrackerSummaryRow{Data: row, DetailVersion: "modal-v1", Seen: wsdashboard.TrackerSeen{Badge: []string{}, Read: []string{}}}
+		detail, err := json.Marshal(map[string]any{"body": it.Body, "bodyRev": it.BodyRev, "attachments": it.Attachments, "comments": map[string]any{}, "events": []any{}, "html": map[string]any{"items": map[string]string{}, "comments": map[string]string{}}})
+		if err != nil {
+			return p, err
+		}
+		details[key] = detail
+	}
+	p.Detail = func(_ context.Context, ids []string) (map[string]json.RawMessage, error) {
+		out := map[string]json.RawMessage{}
+		for _, id := range ids {
+			if raw, ok := details[id]; ok {
+				out[id] = raw
+			}
+		}
+		return out, nil
+	}
+	return p, nil
+}
+func (h *commandModalSearchHost) MarkSeen(id string, add wsdashboard.TrackerSeen) error {
+	if id != "command-modal" {
+		return wsdashboard.ErrTrackerUnknownStore
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.seen.Badge = append(h.seen.Badge, add.Badge...)
+	h.seen.Read = append(h.seen.Read, add.Read...)
+	return nil
+}
+func (h *commandModalSearchHost) WikiList(_ context.Context, id string) ([]wsdashboard.TrackerWiki, error) {
+	if id != "command-modal" {
+		return nil, wsdashboard.ErrTrackerUnknownStore
+	}
+	return []wsdashboard.TrackerWiki{}, nil
 }
 func (h *commandModalSearchHost) Search(_ context.Context, _, query string) ([]string, error) {
 	q, err := wstracker.ParseQuery(query)
@@ -214,7 +329,8 @@ func TestCommandModalFileOpBudget(t *testing.T) {
 	})
 	t.Run("harness-change", func(t *testing.T) {
 		commandModalMeasure(t, f, "harness-change", func() {
-			st, err := f.manager.SetHarness(ctx, f.leadA, "codex", "", "", "")
+			commandModalResponse(t, f, http.MethodPost, "/s/"+f.leadA+"/mini-chat/harness", `{"harness":"codex"}`, f.miniA)
+			st, err := f.manager.State(ctx, f.leadA)
 			if err != nil || st.MiniReplyID != f.miniA || st.ExplicitHarness != "codex" {
 				t.Fatalf("harness=%+v err=%v", st, err)
 			}

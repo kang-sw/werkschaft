@@ -8,22 +8,23 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
+  let page;
+  const errors = [], httpErrors = [], failed = [], requests = [];
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
+    page = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
     page.setDefaultTimeout(25000);
     if (cfg.cookie) await page.context().addCookies([{ name: 'ws_dashboard_localhost', value: cfg.cookie, url: cfg.base }]);
-    const errors = [], httpErrors = [], failed = [], requests = [];
     const expected = new Map();
-    page.on('pageerror', e => errors.push(e.message));
+    page.on('pageerror', e => errors.push(e.stack || e.message));
     page.on('console', msg => {
       if (msg.type() === 'error' && !msg.text().startsWith('Failed to load resource:')) errors.push(msg.text());
     });
-    page.on('response', response => {
+    page.on('response', async response => {
       if (response.status() < 400) return;
       const key = `${response.status()} ${new URL(response.url()).pathname}`;
       const left = expected.get(key) || 0;
       if (left) expected.set(key, left - 1);
-      else httpErrors.push(`${response.status()} ${response.url()}`);
+      else httpErrors.push(`${response.status()} ${response.url()} ${(await response.text().catch(() => '')).slice(0, 800)}`);
     });
     page.on('request', request => requests.push(new URL(request.url()).pathname + new URL(request.url()).search));
     page.on('requestfailed', request => {
@@ -36,7 +37,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     await page.route('**/exec/jobs**', r => r.fulfill({ json: { jobs: [] } }));
     await page.route('**/composer-exec**', r => r.fulfill({ json: { jobs: [], enabled: false } }));
 
-    const input = page.locator('.cq .cc-input');
+    const input = page.locator('.cq .wsc-editor');
     const result = page.locator('.cq-res-list');
     const quick = page.locator('.cq-qstrip');
     async function open(prefix = '') {
@@ -49,6 +50,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
       if (needle) await result.getByText(needle, { exact: false }).first().waitFor();
     }
     async function miniFrame() {
+      await page.locator('.cq-frame-host > iframe').waitFor({ state: 'attached' });
       const handle = await page.locator('.cq-frame-host > iframe').elementHandle();
       assert(handle, 'mini iframe mounted');
       const frame = await handle.contentFrame();
@@ -75,7 +77,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     const frame = await miniFrame();
     assert.equal(await frame.locator('#composer, #ctext, #csend').count(), 0, 'no duplicate composer');
     assert.equal(await page.locator('.cq-frame-host > iframe').getAttribute('src'), `/s/${cfg.miniA}?frame=1&compact=1&hide_composer=1`);
-    await frame.locator('.conv').waitFor();
+    await frame.locator('.conv').first().waitFor();
     await frame.locator('.d-turn').first().waitFor();
     await frame.locator('.doc-frame').first().waitFor();
     console.log('PASS literal composer/card/transcript mounts');
@@ -85,21 +87,23 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     for (const prefix of prefixes) {
       await query('?');
       await result.locator('.cq-row').nth(prefixes.indexOf(prefix)).locator('.uc-body').click();
-      assert.equal(await input.inputValue(), prefix);
+      assert.equal(await input.textContent(), prefix);
       await page.locator('.cq-prefix-stage:not([hidden])').waitFor();
     }
     await query('>');
     await result.locator('.ucmd-list > .uc-item.ucmd-card > .uc-row > .uc-body').first().waitFor();
     assert(await result.locator('.ucmd-acts').count() > 0);
     await query('> appearance', 'Appearance');
+    console.log('SETTINGS candidates', await result.locator('.cq-row').allTextContents());
     await result.locator('.cq-row').filter({ hasText: 'Appearance' }).first().locator('.uc-body').click();
+    console.log('SETTINGS mount', await page.evaluate(() => ({ dialog: !!document.querySelector('#workflow-settings'), frames: Array.from(document.querySelectorAll('iframe')).map(f => f.getAttribute('src')), host: !!window.WsShellHost?.openSettings })));
     await page.waitForFunction(() => !!document.querySelector('#settings-frame, iframe[src*="settings"]'));
     await switchLead(cfg.leadA);
     console.log('PASS all 8 help insertions, real command cards and settings action');
 
     // Completeness is checked against a genuinely projected initial board,
     // closed-page route and unbounded explicit history route, never fake rows.
-    for (const term of ['OlderArchive', 'LegacyPanel', 'AncientEntry', 'ClosedArchive', 'ClosedPanel', 'ClosedEntry']) {
+    for (const term of ['OlderArchive', 'LegacyPanel', 'AncientEntry', 'ClosedArchive', 'ClosedPanel', 'ClosedEntry', '2541']) {
       await query(`@ ${term}`, term);
       await input.fill(term);
       await quick.getByText(term, { exact: false }).first().waitFor();
@@ -133,6 +137,16 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     assert(requests.some(path => path.startsWith(`/s/${cfg.leadA}/audit/search?`)));
     console.log('PASS real cross-session FTS/privacy, workspace path/content, tracker and audit adapters');
 
+    const beforeTyping = await (await control('file-ops')).json();
+    for (const text of ['Alpha', '@ Alpha', ': 2541', '?', '>']) {
+      await input.fill(text);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
+    const afterTyping = await (await control('file-ops')).json();
+    const typingOps = (afterTyping.file_io_total || 0) - (beforeTyping.file_io_total || 0);
+    assert.equal(typingOps, 0, 'interactive plain/@/:/?/> keystrokes use zero counted file operations');
+    console.log(`BUDGET interactive-keystrokes file_io_total=${typingOps} (wsstate wrapper coverage; HTTP state measured separately)`);
+
     await input.fill('Alpha');
     await quick.locator('.cq-qitem').nth(2).waitFor();
     assert(await quick.locator('.cq-qitem').count() <= 4);
@@ -147,7 +161,7 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
       assert(await same.evaluate(node => node.isConnected), 'prefix changes preserve iframe');
     }
     await input.press('Enter');
-    await page.waitForFunction(() => document.querySelector('.cq .cc-send')?.classList.contains('is-stop'));
+    await page.waitForFunction(() => document.querySelector('.cq .ccomp')?.dataset.running === 'true');
     await control('settle', { rid: cfg.miniA, text: 'lookup answer no automail' });
     await (await miniFrame()).getByText('lookup answer no automail', { exact: false }).waitFor();
     await input.fill('zzzznomatchesqzx');
@@ -166,6 +180,10 @@ const prefixes = ['?', '>', '@', ':', '#', '/', '"', '!'];
     assert.deepEqual(failed, [], 'zero unexpected failed requests');
     assert([...expected.values()].every(n => n === 0), 'all expected error injections observed exactly once');
     console.log('PASS TestCommandModalBrowser: zero unexpected console/page/HTTP/request errors');
+  } catch (error) {
+    console.error(JSON.stringify({ errors, httpErrors, failed, url: page?.url(), requests: requests.slice(-15) }));
+    if (page) console.error((await page.locator('body').innerText()).slice(0, 4000));
+    throw error;
   } finally {
     await browser.close();
   }
