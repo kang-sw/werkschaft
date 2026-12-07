@@ -116,7 +116,7 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		var err error
 		lock, err = lockedLaunchSpec(args)
 		if err != nil {
-			return toolTextResponse(id, "", err)
+			return toolTextResponse(id, "", errors.New(toolArgumentsRefusalWithReason(name, toolInputSchema(name), err.Error(), s.runtimeNamespace())))
 		}
 	}
 	// Build and authorize the payload before adding a controller.

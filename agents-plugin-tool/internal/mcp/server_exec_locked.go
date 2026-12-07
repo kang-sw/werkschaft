@@ -1,21 +1,29 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wslockremote"
-	"github.com/kang-sw/devenv/internal/wsstate"
 	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // lockedLaunchSpec validates the additive tool's envelope. Payload preparation
 // still follows callHostedExec's ordinary argv/shell and read-only paths.
 func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
+	timeoutSec, err := exactIntegerArgument(args, "timeout_sec", 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := wslock.ValidateTimeoutSec(int64(timeoutSec)); err != nil {
+		return nil, err
+	}
 	cmdRaw, hasCmd := args["cmd"]
 	cmd, _ := cmdRaw.(string)
 	exeRaw, hasExe := args["exe"]
@@ -78,7 +86,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		}
 	}
 	lane, _ := args["lane"].(string)
-	lane, err := wslock.NormalizeLane(lane)
+	lane, err = wslock.NormalizeLane(lane)
 	if err != nil {
 		return nil, fmt.Errorf("exec.locked: invalid lane: %w", err)
 	}
@@ -88,7 +96,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 			return nil, fmt.Errorf("exec.locked: invalid eta: %w", err)
 		}
 	}
-	return &execjob.LockSpec{Lane: lane, ETA: eta, Profile: profile, Sync: paths["sync_dirs"], Fetch: paths["fetch_paths"]}, nil
+	return &execjob.LockSpec{Lane: lane, ETA: eta, TimeoutSec: timeoutSec, Profile: profile, Sync: paths["sync_dirs"], Fetch: paths["fetch_paths"]}, nil
 }
 
 // formatHostedLock adds nothing for unlocked jobs, preserving their replies.
@@ -106,6 +114,18 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 	}
 	if v.LockETA != "" {
 		fmt.Fprintf(b, "eta: %s\n", v.LockETA)
+	}
+	if v.LockTimeoutSec > 0 {
+		fmt.Fprintf(b, "timeout_sec: %d\n", v.LockTimeoutSec)
+	}
+	if v.EndedAt > 0 {
+		if v.LockOutcome != "" {
+			fmt.Fprintf(b, "lock_outcome: %s\n", v.LockOutcome)
+		}
+		if v.FetchStatus != nil {
+			raw, _ := json.Marshal(v.FetchStatus)
+			fmt.Fprintf(b, "fetch_status: %s\n", raw)
+		}
 	}
 	if v.LockNotice != "" {
 		fmt.Fprintf(b, "lock_notice: %s\n", v.LockNotice)

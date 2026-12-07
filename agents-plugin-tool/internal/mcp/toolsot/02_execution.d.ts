@@ -142,9 +142,9 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Run cmd XOR exe in a named lock lane; profile selects a global SSH profile.
+     * Run cmd XOR exe in a lock lane; expiry exits 124 with lock_outcome: "timeout".
      * @tier 0
-     * @brief Run cmd XOR exe in a named lock lane; profile selects a global SSH profile.
+     * @brief Run cmd XOR exe in a lock lane; expiry exits 124 with lock_outcome: "timeout".
      */
     function locked(args: {
       /** Your ws session key. */
@@ -171,6 +171,8 @@ declare namespace ws {
       lane?: string;
       /** Global SSH profile; omit for local. */
       profile?: string | null;
+      /** Payload seconds, integer 0..604800; 0 disables. */
+      timeout_sec?: number;
       /** Duration display hint. */
       eta?: string;
       /** Profile only: root-relative sync directories. */

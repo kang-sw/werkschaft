@@ -775,7 +775,7 @@
     "name": "exec.run"
   },
   {
-    "description": "Run cmd XOR exe in a named lock lane; profile selects a global SSH profile.",
+    "description": "Run cmd XOR exe in a lock lane; expiry exits 124 with lock_outcome: \"timeout\".",
     "inputSchema": {
       "properties": {
         "args": {
@@ -852,6 +852,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "timeout_sec": {
+          "description": "Payload seconds, integer 0..604800; 0 disables.",
+          "type": "number"
         }
       },
       "required": [

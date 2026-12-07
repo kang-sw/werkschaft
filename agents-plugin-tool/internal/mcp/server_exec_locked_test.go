@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
+	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockview"
 )
 
@@ -31,7 +32,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 	}
 	schema := tool["inputSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	want := []string{"session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "fetch_paths"}
+	want := []string{"session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "fetch_paths", "timeout_sec"}
 	var got []string
 	for name := range props {
 		got = append(got, name)
@@ -165,9 +166,22 @@ func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 				{"exec.run", map[string]any{"exe": "git", "args": []string{"status", "--short"}}},
 				{"exec.shell", map[string]any{"cmd": "git status --short"}},
 			} {
+				tc.args["timeout_sec"] = 604800
 				out, bad := call("exec.locked", tc.args)
 				if bad || !strings.Contains(out, "lock_state: done") || !strings.Contains(out, "lane: default") || !strings.Contains(out, "status: exited 0") {
 					t.Fatalf("allowed payload = %v %s", bad, out)
+				}
+				id := lineValue(t, execIDLine, out)
+				for name, args := range map[string]map[string]any{
+					"exec.tail": {"exec_id": id}, "exec.list": {},
+				} {
+					text, bad := call(name, args)
+					if bad || !strings.Contains(text, "timeout_sec: 604800\n") || !strings.Contains(text, "lock_outcome: pass\n") {
+						t.Fatalf("%s metadata = %v %s", name, bad, text)
+					}
+				}
+				if !strings.Contains(out, "timeout_sec: 604800\n") || !strings.Contains(out, "lock_outcome: pass\n") {
+					t.Fatalf("launch metadata = %s", out)
 				}
 			}
 			for _, tc := range []struct {
@@ -208,6 +222,60 @@ func TestExecLockedFormattingPreservesUnlockedBytes(t *testing.T) {
 	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
 		if !strings.Contains(out, lines) {
 			t.Fatalf("missing lock metadata: %s", out)
+		}
+	}
+}
+
+func TestExecLockedTimeoutValidationBeforeCreation(t *testing.T) {
+	fx := newHostedExecFixture(t, 10*time.Second)
+	for _, value := range []any{-1, 604801, 1.5, "1", nil, true} {
+		text, bad := fx.call("exec.locked", map[string]any{"exe": "echo", "timeout_sec": value})
+		if !bad || !strings.Contains(text, "invalid arguments; the tool did not run") || !strings.Contains(text, "timeout_sec") || !strings.Contains(text, "inputSchema") {
+			t.Fatalf("timeout %v = %v %s", value, bad, text)
+		}
+		if views, more := fx.hosted.List("lead"); len(views) != 0 || more != 0 {
+			t.Fatalf("invalid timeout created jobs: %+v %d", views, more)
+		}
+		if holders := fx.manager.List().Holders; len(holders) != 0 {
+			t.Fatalf("invalid timeout created holders: %+v", holders)
+		}
+	}
+}
+
+func TestExecLockedTimeoutSpec(t *testing.T) {
+	for _, value := range []any{-1, 604801, 1.5, "1", nil, true} {
+		if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "timeout_sec": value}); err == nil {
+			t.Fatalf("accepted invalid timeout %v", value)
+		}
+	}
+	for _, value := range []int{0, 1, 604800} {
+		spec, err := lockedLaunchSpec(map[string]any{"exe": "echo", "timeout_sec": float64(value)})
+		if err != nil || spec.TimeoutSec != value {
+			t.Fatalf("timeout %d: spec=%+v error=%v", value, spec, err)
+		}
+	}
+	spec, err := lockedLaunchSpec(map[string]any{"exe": "echo"})
+	if err != nil || spec.TimeoutSec != 0 {
+		t.Fatalf("omitted timeout: spec=%+v error=%v", spec, err)
+	}
+}
+
+func TestExecLockedEndedOutcomeFormatting(t *testing.T) {
+	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec_test", State: execjob.HostedExited, EndedAt: 1}, LockState: "done",
+		FetchStatus: &wslock.FetchStatus{State: wslock.FetchPartial, Fetched: []string{"out/log"}, Missing: []string{"out/bin"}}}
+	v.LockDomain, v.LockLane, v.LockTimeoutSec, v.LockOutcome = "domain", "build", 7, wslock.OutcomeTimeout
+	want := "timeout_sec: 7\nlock_outcome: timeout\nfetch_status: {\"state\":\"partial\",\"fetched\":[\"out/log\"],\"missing\":[\"out/bin\"]}\n"
+	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("ended metadata missing: %s", out)
+		}
+	}
+	v.EndedAt, v.State, v.LockTimeoutSec = 0, execjob.HostedRunning, 0
+	for _, out := range []string{formatHostedView(v, execjob.Slice{}, ""), formatHostedList([]execjob.HostedView{v}, 0)} {
+		for _, field := range []string{"timeout_sec:", "lock_outcome:", "fetch_status:"} {
+			if strings.Contains(out, field) {
+				t.Fatalf("running or disabled field %s: %s", field, out)
+			}
 		}
 	}
 }
