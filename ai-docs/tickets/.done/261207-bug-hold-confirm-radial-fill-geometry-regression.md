@@ -1,5 +1,6 @@
 ---
 title: "유저 커맨드 · 컴패니언 설정 꾹 누르기 방사형 채움(circle 75% / scale 1.4) 0.3초 조기 만충 회귀 수정"
+completed: 2026-12-07
 ---
 
 # Radial hold-confirm fill reaches full before the hold completes
@@ -96,3 +97,8 @@ Verified against `HEAD` (`5235672ab`) with `git show`. This worktree is a sparse
 - CSS collision check: `rg` over `agents-plugin-tool/internal/wsdashboard/assets` must find zero matches for `clip-path: circle(` on `is-hold` selectors, `scale(1.4)` or `scale(1.2)` in companion radial rules, and `border-radius: 50%` in `[data-hold-mode="radial"]`.
 - Timing check (manual or Chromium): the fill reaches `scale(1)` within one frame of `.d-hold-ready` for both ucmd (1000 ms) and companion (1500 ms).
 
+
+
+## Resolution (2026-12-07)
+
+Landed in 3be901720b02030732dc5827103750e947669870 (branch impl/develop/fix-hold-confirm-radial-fill @ 7724023ed; w5090 Chromium 28/28 PASS, code-review-lite CLEAN 7eb1cf84-01-findings.md).
