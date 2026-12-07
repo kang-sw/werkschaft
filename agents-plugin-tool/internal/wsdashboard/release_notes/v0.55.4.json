@@ -1,0 +1,193 @@
+{
+  "version": "v0.55.4",
+  "date": "2026-12-08",
+  "locales": {
+    "en": {
+      "subtitle": "Remote Chat rooms, command search, a folder execution queue, and richer Companion effects",
+      "items": [
+        {"category": "new", "title": "Remote Chat group rooms", "body": "Chat in group rooms that stay in sync across all your devices."},
+        {"category": "new", "title": "Encrypted attachments", "body": "Send images and files end-to-end encrypted, with approval-based file transfers."},
+        {"category": "new", "title": "Finer Web Push controls", "body": "Choose encrypted previews, mute individual rooms, auto-dismiss on read, and set badges and a cooldown."},
+        {"category": "new", "title": "Command search and mini assistant", "body": "Press Ctrl+Space for central command search and a mini-assistant chat with one-click reset, and review alarms and call-user history from the topbar."},
+        {"category": "new", "title": "Folder execution queue", "body": "ws/exec.locked runs commands one at a time per folder, can offload to a remote SSH host, and shows a queue timeline at the bottom right. Drop folders from your OS onto the workspace rail."},
+        {"category": "new", "title": "Companion effects and sky", "body": "Clip V2 clip:mark triggers stickers and particles, Rig Studio adds multi-IK and an 8-lane timeline with live onion skin, and the volumetric sky gains high-res tiling and hero clouds."},
+        {"category": "improved", "title": "Tier router editor", "body": "Edit tier router bundles in a modal with a matrix layout and a floating save bar that stays in view."},
+        {"category": "improved", "title": "Faster whiteboard and memos", "body": "Whiteboard topics load faster with bounded history, relative activity times, and a divider for closed topics. Memos support markdown and checkboxes, and a shortcut sends them."},
+        {"category": "improved", "title": "Gallery, Companion, and Windows setup", "body": "The pinned gallery keeps one cursor and your view across session switches, Ctrl+wheel zooms in smooth steps, Companion motion runs through one conductor, and Windows onboarding picks up PATH, Git, and models without a reload."},
+        {"category": "fixed", "title": "Whiteboard and article fixes", "body": "Whiteboard history gaps now load, multi-ask refusal and lockout behave correctly, article math renders properly, and Mermaid diagrams get a syntax check up front."},
+        {"category": "fixed", "title": "Companion and Remote Chat reliability", "body": "Companion state transitions are correct and recover from stalls on their own, Remote Chat forwards properly across multiple tabs, and a failed approval retry no longer affects others."},
+        {"category": "fixed", "title": "Daemon crashes and sign-in popups", "body": "Crash logs are now captured for the detached daemon, and usage checks no longer open unexpected browser sign-in popups."}
+      ]
+    },
+    "de": {
+      "subtitle": "Remote-Chat-Räume, Befehlssuche, eine Ausführungswarteschlange pro Ordner und reichere Companion-Effekte",
+      "items": [
+        {"category": "new", "title": "Remote-Chat-Gruppenräume", "body": "Chatte in Gruppenräumen, die auf all deinen Geräten synchron bleiben."},
+        {"category": "new", "title": "Verschlüsselte Anhänge", "body": "Sende Bilder und Dateien Ende-zu-Ende-verschlüsselt, mit freigabebasierten Dateiübertragungen."},
+        {"category": "new", "title": "Feinere Web-Push-Steuerung", "body": "Wähle verschlüsselte Vorschauen, stummschalte einzelne Räume, schließe Meldungen beim Lesen automatisch und stelle Badges und Abkühlzeit ein."},
+        {"category": "new", "title": "Befehlssuche und Mini-Assistent", "body": "Mit Strg+Leertaste öffnest du die zentrale Befehlssuche und einen Mini-Assistenten-Chat mit Ein-Klick-Reset; Alarme und den Verlauf von Benutzeranrufen findest du in der Kopfleiste."},
+        {"category": "new", "title": "Ausführungswarteschlange pro Ordner", "body": "ws/exec.locked führt Befehle pro Ordner nacheinander aus, kann auf einen entfernten SSH-Host auslagern und zeigt unten rechts eine Warteschlangen-Zeitleiste. Ziehe Ordner aus dem Betriebssystem auf die Workspace-Leiste."},
+        {"category": "new", "title": "Companion-Effekte und Himmel", "body": "Clip V2 clip:mark löst Sticker und Partikel aus, Rig Studio bietet Multi-IK und eine Zeitleiste mit 8 Spuren samt Live-Onion-Skin, und der volumetrische Himmel erhält hochauflösendes Tiling und Hero-Wolken."},
+        {"category": "improved", "title": "Tier-Router-Editor", "body": "Bearbeite Tier-Router-Bundles in einem Dialog mit Matrixlayout und einer schwebenden Speicherleiste, die immer sichtbar bleibt."},
+        {"category": "improved", "title": "Schnelleres Whiteboard und Memos", "body": "Whiteboard-Themen laden schneller dank begrenztem Verlauf, relativen Aktivitätszeiten und einer Trennlinie für geschlossene Themen. Memos unterstützen Markdown und Kontrollkästchen und lassen sich per Tastenkürzel senden."},
+        {"category": "improved", "title": "Galerie, Companion und Windows-Einrichtung", "body": "Die angeheftete Galerie behält einen Cursor und deine Ansicht beim Sitzungswechsel, Strg+Mausrad zoomt in sanften Schritten, Companion-Bewegungen laufen über einen gemeinsamen Dirigenten, und das Windows-Onboarding erkennt PATH, Git und Modelle ohne Neuladen."},
+        {"category": "fixed", "title": "Whiteboard- und Artikel-Korrekturen", "body": "Lücken im Whiteboard-Verlauf werden nachgeladen, Ablehnung und Sperre bei Mehrfachfragen verhalten sich richtig, Formeln in Artikeln werden korrekt dargestellt, und Mermaid-Diagramme werden vorab auf Syntax geprüft."},
+        {"category": "fixed", "title": "Zuverlässigerer Companion und Remote Chat", "body": "Companion-Zustandswechsel sind korrekt und erholen sich bei Hängern von selbst, Remote Chat leitet über mehrere Tabs richtig weiter, und ein fehlgeschlagener Freigabe-Wiederholversuch beeinträchtigt andere nicht mehr."},
+        {"category": "fixed", "title": "Daemon-Abstürze und Anmelde-Popups", "body": "Für den abgekoppelten Daemon werden jetzt Absturzprotokolle erfasst, und Nutzungsprüfungen öffnen keine unerwarteten Browser-Anmelde-Popups mehr."}
+      ]
+    },
+    "es": {
+      "subtitle": "Salas de Remote Chat, búsqueda de comandos, una cola de ejecución por carpeta y efectos más ricos del compañero",
+      "items": [
+        {"category": "new", "title": "Salas de grupo en Remote Chat", "body": "Chatea en salas de grupo que se mantienen sincronizadas en cada uno de tus dispositivos."},
+        {"category": "new", "title": "Adjuntos cifrados", "body": "Envía imágenes y archivos con cifrado de extremo a extremo, con transferencias de archivos basadas en aprobación."},
+        {"category": "new", "title": "Controles de Web Push más precisos", "body": "Elige vistas previas cifradas, silencia salas concretas, descarta automáticamente al leer y configura insignias y un tiempo de espera."},
+        {"category": "new", "title": "Búsqueda de comandos y miniasistente", "body": "Pulsa Ctrl+Espacio para la búsqueda central de comandos y un chat de miniasistente con restablecimiento en un clic, y consulta alarmas e historial de llamadas al usuario desde la barra superior."},
+        {"category": "new", "title": "Cola de ejecución por carpeta", "body": "ws/exec.locked ejecuta los comandos de uno en uno por carpeta, puede delegar en un host SSH remoto y muestra una línea de tiempo de la cola abajo a la derecha. Arrastra carpetas del sistema operativo a la barra del espacio de trabajo."},
+        {"category": "new", "title": "Efectos del compañero y cielo", "body": "clip:mark de Clip V2 activa pegatinas y partículas, Rig Studio añade multi-IK y una línea de tiempo de 8 carriles con piel de cebolla en vivo, y el cielo volumétrico gana teselado de alta resolución y nubes protagonistas."},
+        {"category": "improved", "title": "Editor del enrutador de niveles", "body": "Edita los paquetes del enrutador de niveles en un modal con diseño de matriz y una barra de guardado flotante siempre visible."},
+        {"category": "improved", "title": "Pizarra y notas más rápidas", "body": "Los temas de la pizarra cargan más rápido con historial acotado, horas de actividad relativas y un separador para temas cerrados. Las notas admiten markdown y casillas de verificación, y un atajo las envía."},
+        {"category": "improved", "title": "Galería, compañero y configuración en Windows", "body": "La galería fijada mantiene un único cursor y tu vista al cambiar de sesión, Ctrl+rueda hace zoom en pasos suaves, el movimiento del compañero pasa por un único director y la incorporación en Windows reconoce PATH, Git y modelos sin recargar."},
+        {"category": "fixed", "title": "Correcciones de pizarra y artículos", "body": "Se cargan los huecos del historial de la pizarra, el rechazo y el bloqueo de preguntas múltiples funcionan bien, las fórmulas de los artículos se muestran correctamente y los diagramas Mermaid se revisan de antemano."},
+        {"category": "fixed", "title": "Compañero y Remote Chat más fiables", "body": "Las transiciones de estado del compañero son correctas y se recuperan solas de los bloqueos, Remote Chat reenvía bien entre varias pestañas y un reintento de aprobación fallido ya no afecta a otros."},
+        {"category": "fixed", "title": "Fallos del daemon y ventanas de inicio de sesión", "body": "Ahora se capturan los registros de fallos del daemon independiente, y las comprobaciones de uso ya no abren ventanas inesperadas de inicio de sesión en el navegador."}
+      ]
+    },
+    "fr": {
+      "subtitle": "Salons Remote Chat, recherche de commandes, file d'exécution par dossier et effets de compagnon enrichis",
+      "items": [
+        {"category": "new", "title": "Salons de groupe Remote Chat", "body": "Discutez dans des salons de groupe qui restent synchronisés sur tous vos appareils."},
+        {"category": "new", "title": "Pièces jointes chiffrées", "body": "Envoyez images et fichiers chiffrés de bout en bout, avec des transferts de fichiers soumis à approbation."},
+        {"category": "new", "title": "Contrôles Web Push plus fins", "body": "Choisissez des aperçus chiffrés, coupez le son de certains salons, effacez automatiquement à la lecture et réglez badges et délai de repos."},
+        {"category": "new", "title": "Recherche de commandes et mini-assistant", "body": "Appuyez sur Ctrl+Espace pour la recherche centrale de commandes et un chat de mini-assistant avec réinitialisation en un clic, et consultez alarmes et historique des appels utilisateur depuis la barre supérieure."},
+        {"category": "new", "title": "File d'exécution par dossier", "body": "ws/exec.locked exécute les commandes une par une pour chaque dossier, peut déporter vers un hôte SSH distant et affiche une chronologie de la file en bas à droite. Déposez des dossiers du système sur la barre d'espace de travail."},
+        {"category": "new", "title": "Effets du compagnon et ciel", "body": "clip:mark de Clip V2 déclenche autocollants et particules, Rig Studio ajoute le multi-IK et une chronologie à 8 pistes avec pelure d'oignon en direct, et le ciel volumétrique gagne un pavage haute résolution et des nuages vedettes."},
+        {"category": "improved", "title": "Éditeur du routeur de niveaux", "body": "Modifiez les lots du routeur de niveaux dans une fenêtre à disposition en matrice, avec une barre d'enregistrement flottante toujours visible."},
+        {"category": "improved", "title": "Tableau blanc et mémos plus rapides", "body": "Les sujets du tableau blanc se chargent plus vite grâce à un historique borné, des heures d'activité relatives et un séparateur pour les sujets clos. Les mémos acceptent le markdown et les cases à cocher, et un raccourci les envoie."},
+        {"category": "improved", "title": "Galerie, compagnon et installation Windows", "body": "La galerie épinglée garde un seul curseur et votre vue lors des changements de session, Ctrl+molette zoome par paliers fluides, les mouvements du compagnon passent par un chef d'orchestre unique et l'accueil sous Windows détecte PATH, Git et modèles sans rechargement."},
+        {"category": "fixed", "title": "Correctifs du tableau blanc et des articles", "body": "Les trous de l'historique du tableau blanc se chargent, le refus et le verrouillage des questions multiples fonctionnent bien, les formules des articles s'affichent correctement et les diagrammes Mermaid sont vérifiés en amont."},
+        {"category": "fixed", "title": "Compagnon et Remote Chat plus fiables", "body": "Les transitions d'état du compagnon sont justes et se rétablissent seules après un blocage, Remote Chat transmet correctement entre plusieurs onglets et une nouvelle tentative d'approbation échouée n'affecte plus les autres."},
+        {"category": "fixed", "title": "Plantages du démon et fenêtres de connexion", "body": "Les journaux de plantage du démon détaché sont désormais capturés, et les vérifications d'usage n'ouvrent plus de fenêtres de connexion inattendues dans le navigateur."}
+      ]
+    },
+    "it": {
+      "subtitle": "Stanze Remote Chat, ricerca comandi, coda di esecuzione per cartella ed effetti più ricchi del companion",
+      "items": [
+        {"category": "new", "title": "Stanze di gruppo in Remote Chat", "body": "Chatta in stanze di gruppo che restano sincronizzate su tutti i tuoi dispositivi."},
+        {"category": "new", "title": "Allegati cifrati", "body": "Invia immagini e file con cifratura end-to-end, con trasferimenti di file basati su approvazione."},
+        {"category": "new", "title": "Controlli Web Push più precisi", "body": "Scegli anteprime cifrate, silenzia singole stanze, chiudi automaticamente alla lettura e imposta badge e tempo di attesa."},
+        {"category": "new", "title": "Ricerca comandi e mini-assistente", "body": "Premi Ctrl+Spazio per la ricerca centrale dei comandi e una chat con mini-assistente con reset in un clic, e consulta allarmi e cronologia delle chiamate all'utente dalla barra superiore."},
+        {"category": "new", "title": "Coda di esecuzione per cartella", "body": "ws/exec.locked esegue i comandi uno alla volta per cartella, può delegare a un host SSH remoto e mostra una timeline della coda in basso a destra. Trascina le cartelle dal sistema operativo sulla barra dell'area di lavoro."},
+        {"category": "new", "title": "Effetti del companion e cielo", "body": "clip:mark di Clip V2 attiva adesivi e particelle, Rig Studio aggiunge multi-IK e una timeline a 8 corsie con onion skin dal vivo, e il cielo volumetrico ottiene tiling ad alta risoluzione e nuvole protagoniste."},
+        {"category": "improved", "title": "Editor del router di livelli", "body": "Modifica i bundle del router di livelli in una finestra con layout a matrice e una barra di salvataggio mobile sempre visibile."},
+        {"category": "improved", "title": "Lavagna e memo più veloci", "body": "Gli argomenti della lavagna si caricano più in fretta grazie a una cronologia limitata, orari di attività relativi e un divisore per gli argomenti chiusi. I memo supportano markdown e caselle di controllo, e una scorciatoia li invia."},
+        {"category": "improved", "title": "Galleria, companion e configurazione Windows", "body": "La galleria fissata mantiene un solo cursore e la tua vista al cambio di sessione, Ctrl+rotella zooma a passi fluidi, i movimenti del companion passano da un unico direttore e l'onboarding su Windows rileva PATH, Git e modelli senza ricaricare."},
+        {"category": "fixed", "title": "Correzioni di lavagna e articoli", "body": "I vuoti nella cronologia della lavagna ora si caricano, rifiuto e blocco delle domande multiple funzionano bene, le formule negli articoli vengono mostrate correttamente e i diagrammi Mermaid sono controllati in anticipo."},
+        {"category": "fixed", "title": "Companion e Remote Chat più affidabili", "body": "Le transizioni di stato del companion sono corrette e si riprendono da sole dai blocchi, Remote Chat inoltra bene tra più schede e un nuovo tentativo di approvazione fallito non influisce più sugli altri."},
+        {"category": "fixed", "title": "Arresti del daemon e popup di accesso", "body": "I log di arresto del daemon scollegato vengono ora acquisiti, e i controlli di utilizzo non aprono più popup di accesso inattesi nel browser."}
+      ]
+    },
+    "ja": {
+      "subtitle": "Remote Chatのルーム、コマンド検索、フォルダ実行キュー、より豊かなコンパニオン演出",
+      "items": [
+        {"category": "new", "title": "Remote Chatのグループルーム", "body": "すべてのデバイスで同期されるグループルームでチャットできます。"},
+        {"category": "new", "title": "暗号化された添付ファイル", "body": "画像やファイルをエンドツーエンド暗号化で送信でき、ファイル転送は承認制です。"},
+        {"category": "new", "title": "きめ細かなWeb Push設定", "body": "暗号化プレビュー、ルームごとのミュート、既読時の自動消去、バッジ、クールダウンを設定できます。"},
+        {"category": "new", "title": "コマンド検索とミニアシスタント", "body": "Ctrl+Spaceで中央コマンド検索とミニアシスタントチャット（ワンクリックでリセット）を開けます。アラームとユーザー呼び出しの履歴はトップバーから確認できます。"},
+        {"category": "new", "title": "フォルダ実行キュー", "body": "ws/exec.lockedはフォルダごとにコマンドを1つずつ実行し、リモートSSHホストへのオフロードにも対応し、右下にキューのタイムラインを表示します。OSのフォルダをワークスペースレールへドラッグ＆ドロップすることもできます。"},
+        {"category": "new", "title": "コンパニオンの演出と空", "body": "Clip V2のclip:markでステッカーやパーティクルを発動でき、Rig Studioにはマルチ IKとライブのオニオンスキン付き8レーンタイムラインが加わり、ボリューメトリックな空は高解像度タイリングとヒーロー雲に対応しました。"},
+        {"category": "improved", "title": "ティアルーターのエディター", "body": "ティアルーターのバンドルを、マトリクスレイアウトのモーダルと常に表示される浮動保存バーで編集できます。"},
+        {"category": "improved", "title": "高速化したホワイトボードとメモ", "body": "履歴の上限設定により、ホワイトボードのトピックの読み込みが速くなり、相対的なアクティビティ時刻と終了したトピックの区切りも追加されました。メモはMarkdownとチェックボックスに対応し、ショートカットで送信できます。"},
+        {"category": "improved", "title": "ギャラリー、コンパニオン、Windowsのセットアップ", "body": "固定ギャラリーはセッションを切り替えてもカーソルと表示を保ち、Ctrl+ホイールはなめらかな段階でズームします。コンパニオンの動きは単一のコンダクターで制御され、WindowsのオンボーディングはPATH、Git、モデルを再読み込みなしで認識します。"},
+        {"category": "fixed", "title": "ホワイトボードと記事の修正", "body": "ホワイトボード履歴の欠落が読み込まれるようになり、複数質問の拒否とロックアウトが正しく動作し、記事内の数式が正しく表示され、Mermaid図は事前に構文チェックされます。"},
+        {"category": "fixed", "title": "コンパニオンとRemote Chatの信頼性向上", "body": "コンパニオンの状態遷移が正しくなり、停止しても自動で復旧します。Remote Chatは複数タブでも正しく転送され、承認の再試行が失敗しても他に影響しません。"},
+        {"category": "fixed", "title": "デーモンのクラッシュとサインインポップアップ", "body": "分離されたデーモンのクラッシュログを記録するようになり、使用状況の確認中に予期しないブラウザのサインインポップアップが開かなくなりました。"}
+      ]
+    },
+    "ko": {
+      "subtitle": "Remote Chat 룸, 명령 검색, 폴더 실행 대기열, 더 풍성한 컴패니언 효과",
+      "items": [
+        {"category": "new", "title": "Remote Chat 그룹 룸", "body": "모든 기기에서 동기화되는 그룹 룸에서 대화할 수 있습니다."},
+        {"category": "new", "title": "암호화된 첨부 파일", "body": "이미지와 파일을 종단 간 암호화로 보내며, 파일 전송은 승인 방식으로 진행됩니다."},
+        {"category": "new", "title": "세분화된 Web Push 설정", "body": "암호화 미리보기, 룸별 알림 끄기, 읽으면 자동 지우기, 배지와 쿨다운을 설정할 수 있습니다."},
+        {"category": "new", "title": "명령 검색과 미니 어시스턴트", "body": "Ctrl+Space로 통합 명령 검색과 원클릭 초기화가 가능한 미니 어시스턴트 채팅을 열고, 상단 표시줄에서 알람과 사용자 호출 기록을 확인할 수 있습니다."},
+        {"category": "new", "title": "폴더 실행 대기열", "body": "ws/exec.locked는 폴더별로 명령을 하나씩 실행하고, 원격 SSH 호스트로 작업을 넘길 수 있으며, 오른쪽 아래에 대기열 타임라인을 보여 줍니다. OS의 폴더를 워크스페이스 레일로 끌어다 놓을 수도 있습니다."},
+        {"category": "new", "title": "컴패니언 효과와 하늘", "body": "Clip V2 clip:mark로 스티커와 파티클을 띄우고, Rig Studio에 멀티 IK와 실시간 어니언 스킨이 있는 8레인 타임라인이 추가되었으며, 볼류메트릭 하늘은 고해상도 타일링과 주인공 구름을 지원합니다."},
+        {"category": "improved", "title": "티어 라우터 편집기", "body": "티어 라우터 번들을 매트릭스 레이아웃 모달과 항상 보이는 플로팅 저장 바에서 편집할 수 있습니다."},
+        {"category": "improved", "title": "더 빨라진 화이트보드와 메모", "body": "기록 범위를 제한해 화이트보드 토픽이 더 빨리 로드되고, 상대적인 활동 시간과 닫힌 토픽 구분선이 추가되었습니다. 메모는 마크다운과 체크박스를 지원하며 단축키로 보낼 수 있습니다."},
+        {"category": "improved", "title": "갤러리, 컴패니언, Windows 설정", "body": "고정 갤러리는 세션을 전환해도 커서와 보기 상태를 유지하고, Ctrl+휠은 부드러운 단계로 확대·축소합니다. 컴패니언 동작은 하나의 컨덕터로 통합되었고, Windows 온보딩은 PATH, Git, 모델을 새로 고침 없이 인식합니다."},
+        {"category": "fixed", "title": "화이트보드와 문서 수정", "body": "화이트보드 기록의 누락 구간이 로드되고, 다중 질문의 거절과 잠금이 올바르게 동작하며, 문서의 수식이 제대로 표시되고, Mermaid 다이어그램은 미리 문법을 검사합니다."},
+        {"category": "fixed", "title": "컴패니언과 Remote Chat 안정성", "body": "컴패니언 상태 전환이 올바르고 멈춤 상태에서도 스스로 복구되며, Remote Chat은 여러 탭에서도 올바르게 전달되고, 승인 재시도가 실패해도 다른 항목에 영향을 주지 않습니다."},
+        {"category": "fixed", "title": "데몬 충돌과 로그인 팝업", "body": "분리 실행된 데몬의 충돌 로그가 기록되고, 사용량 확인 중 예상치 못한 브라우저 로그인 팝업이 더 이상 열리지 않습니다."}
+      ]
+    },
+    "pt-BR": {
+      "subtitle": "Salas do Remote Chat, busca de comandos, fila de execução por pasta e efeitos mais ricos do companion",
+      "items": [
+        {"category": "new", "title": "Salas de grupo no Remote Chat", "body": "Converse em salas de grupo que ficam sincronizadas em cada um dos seus dispositivos."},
+        {"category": "new", "title": "Anexos criptografados", "body": "Envie imagens e arquivos com criptografia de ponta a ponta, com transferências de arquivos baseadas em aprovação."},
+        {"category": "new", "title": "Controles de Web Push mais detalhados", "body": "Escolha prévias criptografadas, silencie salas individuais, dispense automaticamente ao ler e defina selos e um intervalo de espera."},
+        {"category": "new", "title": "Busca de comandos e miniassistente", "body": "Pressione Ctrl+Espaço para a busca central de comandos e um chat de miniassistente com redefinição em um clique, e veja alarmes e o histórico de chamadas ao usuário na barra superior."},
+        {"category": "new", "title": "Fila de execução por pasta", "body": "O ws/exec.locked executa os comandos um de cada vez por pasta, pode delegar a um host SSH remoto e mostra uma linha do tempo da fila no canto inferior direito. Arraste pastas do sistema operacional para a barra do espaço de trabalho."},
+        {"category": "new", "title": "Efeitos do companion e céu", "body": "O clip:mark do Clip V2 aciona adesivos e partículas, o Rig Studio ganha multi-IK e uma linha do tempo de 8 faixas com onion skin ao vivo, e o céu volumétrico recebe tiling em alta resolução e nuvens de destaque."},
+        {"category": "improved", "title": "Editor do roteador de níveis", "body": "Edite os pacotes do roteador de níveis em um modal com layout de matriz e uma barra de salvar flutuante sempre visível."},
+        {"category": "improved", "title": "Quadro branco e notas mais rápidos", "body": "Os tópicos do quadro branco carregam mais rápido com histórico limitado, horários de atividade relativos e um divisor para tópicos encerrados. As notas aceitam markdown e caixas de seleção, e um atalho as envia."},
+        {"category": "improved", "title": "Galeria, companion e configuração no Windows", "body": "A galeria fixada mantém um único cursor e sua visualização ao trocar de sessão, Ctrl+roda dá zoom em passos suaves, o movimento do companion passa por um único maestro e a integração no Windows reconhece PATH, Git e modelos sem recarregar."},
+        {"category": "fixed", "title": "Correções no quadro branco e nos artigos", "body": "As lacunas no histórico do quadro branco agora são carregadas, a recusa e o bloqueio de várias perguntas funcionam direito, as fórmulas dos artigos aparecem corretamente e os diagramas Mermaid passam por uma verificação de sintaxe prévia."},
+        {"category": "fixed", "title": "Companion e Remote Chat mais confiáveis", "body": "As transições de estado do companion estão corretas e se recuperam sozinhas de travamentos, o Remote Chat encaminha bem entre várias abas e uma nova tentativa de aprovação com falha não afeta mais as outras."},
+        {"category": "fixed", "title": "Falhas do daemon e pop-ups de login", "body": "Os logs de falha do daemon desanexado agora são capturados, e as verificações de uso não abrem mais pop-ups inesperados de login no navegador."}
+      ]
+    },
+    "ru": {
+      "subtitle": "Комнаты Remote Chat, поиск команд, очередь выполнения по папкам и более богатые эффекты компаньона",
+      "items": [
+        {"category": "new", "title": "Групповые комнаты Remote Chat", "body": "Общайтесь в групповых комнатах, которые синхронизируются на всех ваших устройствах."},
+        {"category": "new", "title": "Зашифрованные вложения", "body": "Отправляйте изображения и файлы со сквозным шифрованием; передача файлов выполняется с одобрением."},
+        {"category": "new", "title": "Тонкая настройка Web Push", "body": "Выбирайте зашифрованные превью, отключайте отдельные комнаты, автоматически скрывайте прочитанное, настраивайте значки и паузу между уведомлениями."},
+        {"category": "new", "title": "Поиск команд и мини-ассистент", "body": "Нажмите Ctrl+Пробел, чтобы открыть общий поиск команд и чат мини-ассистента со сбросом в один клик; будильники и историю вызовов пользователя можно посмотреть в верхней панели."},
+        {"category": "new", "title": "Очередь выполнения по папкам", "body": "ws/exec.locked запускает команды по одной для каждой папки, может переносить выполнение на удалённый SSH-хост и показывает шкалу очереди справа внизу. Перетаскивайте папки из ОС на панель рабочих областей."},
+        {"category": "new", "title": "Эффекты компаньона и небо", "body": "clip:mark в Clip V2 запускает стикеры и частицы, в Rig Studio появились мульти-IK и 8-дорожечная шкала времени с живым onion skin, а объёмное небо получило тайлинг высокого разрешения и главные облака."},
+        {"category": "improved", "title": "Редактор маршрутизатора уровней", "body": "Редактируйте наборы маршрутизатора уровней в модальном окне с матричной раскладкой и плавающей панелью сохранения, которая всегда на виду."},
+        {"category": "improved", "title": "Быстрее доска и заметки", "body": "Темы доски загружаются быстрее благодаря ограниченной истории; добавлены относительное время активности и разделитель закрытых тем. Заметки поддерживают markdown и флажки, а отправить их можно сочетанием клавиш."},
+        {"category": "improved", "title": "Галерея, компаньон и настройка Windows", "body": "Закреплённая галерея сохраняет единый курсор и ваш вид при смене сессии, Ctrl+колесо масштабирует плавными шагами, движения компаньона идут через единый дирижёр, а подключение в Windows находит PATH, Git и модели без перезагрузки."},
+        {"category": "fixed", "title": "Исправления доски и статей", "body": "Пропуски в истории доски теперь подгружаются, отказ и блокировка при множественных вопросах работают верно, формулы в статьях отображаются правильно, а диаграммы Mermaid заранее проверяются на синтаксис."},
+        {"category": "fixed", "title": "Надёжнее компаньон и Remote Chat", "body": "Переходы состояний компаньона корректны и сами восстанавливаются после зависаний, Remote Chat верно пересылает данные между несколькими вкладками, а неудачная повторная попытка одобрения больше не влияет на другие."},
+        {"category": "fixed", "title": "Сбои демона и всплывающие окна входа", "body": "Журналы сбоев отсоединённого демона теперь сохраняются, а проверки использования больше не открывают неожиданные всплывающие окна входа в браузере."}
+      ]
+    },
+    "zh-Hans": {
+      "subtitle": "Remote Chat 聊天室、命令搜索、按文件夹的执行队列，以及更丰富的伙伴效果",
+      "items": [
+        {"category": "new", "title": "Remote Chat 群聊室", "body": "在群聊室中交流，所有设备保持同步。"},
+        {"category": "new", "title": "加密附件", "body": "以端到端加密方式发送图片和文件，文件传输需经审批。"},
+        {"category": "new", "title": "更精细的 Web Push 控制", "body": "可选择加密预览、单独静音聊天室、已读后自动清除，并设置角标和冷却时间。"},
+        {"category": "new", "title": "命令搜索与迷你助手", "body": "按 Ctrl+Space 打开统一命令搜索和可一键重置的迷你助手聊天，并在顶栏查看提醒和呼叫用户历史。"},
+        {"category": "new", "title": "文件夹执行队列", "body": "ws/exec.locked 按文件夹逐个执行命令，可卸载到远程 SSH 主机，并在右下角显示队列时间线。还可将系统文件夹拖放到工作区侧栏。"},
+        {"category": "new", "title": "伙伴效果与天空", "body": "Clip V2 的 clip:mark 可触发贴纸和粒子，Rig Studio 新增多重 IK 与带实时洋葱皮的 8 轨时间线，体积天空支持高分辨率平铺和主角云。"},
+        {"category": "improved", "title": "层级路由器编辑器", "body": "在矩阵布局的弹窗中编辑层级路由器包，浮动保存栏始终可见。"},
+        {"category": "improved", "title": "更快的白板与备忘", "body": "通过限定历史范围，白板主题加载更快，并新增相对活动时间和已关闭主题分隔线。备忘支持 markdown 和复选框，可用快捷键发送。"},
+        {"category": "improved", "title": "图库、伙伴与 Windows 设置", "body": "固定图库在切换会话时保留统一光标和视图，Ctrl+滚轮以平滑步进缩放，伙伴动作由统一的指挥器驱动，Windows 引导无需重新加载即可识别 PATH、Git 和模型。"},
+        {"category": "fixed", "title": "白板与文章修复", "body": "白板历史缺口现在可以加载，多重提问的拒绝与锁定表现正确，文章中的公式正常显示，Mermaid 图表会预先检查语法。"},
+        {"category": "fixed", "title": "伙伴与 Remote Chat 更可靠", "body": "伙伴状态切换正确，并能从卡顿中自动恢复；Remote Chat 在多个标签页间正确转发，审批重试失败不再影响其他请求。"},
+        {"category": "fixed", "title": "守护进程崩溃与登录弹窗", "body": "现在会记录分离运行的守护进程的崩溃日志，用量检查也不再弹出意外的浏览器登录窗口。"}
+      ]
+    },
+    "zh-Hant": {
+      "subtitle": "Remote Chat 聊天室、指令搜尋、依資料夾的執行佇列，以及更豐富的夥伴效果",
+      "items": [
+        {"category": "new", "title": "Remote Chat 群組聊天室", "body": "在群組聊天室中交流，所有裝置保持同步。"},
+        {"category": "new", "title": "加密附件", "body": "以端對端加密方式傳送圖片與檔案，檔案傳輸須經核准。"},
+        {"category": "new", "title": "更細緻的 Web Push 控制", "body": "可選擇加密預覽、個別靜音聊天室、已讀後自動清除，並設定徽章與冷卻時間。"},
+        {"category": "new", "title": "指令搜尋與迷你助理", "body": "按 Ctrl+Space 開啟統一指令搜尋與可一鍵重設的迷你助理聊天，並在頂端列查看提醒與呼叫使用者紀錄。"},
+        {"category": "new", "title": "資料夾執行佇列", "body": "ws/exec.locked 依資料夾逐一執行指令，可卸載到遠端 SSH 主機，並在右下角顯示佇列時間軸。也可將系統資料夾拖放到工作區側欄。"},
+        {"category": "new", "title": "夥伴效果與天空", "body": "Clip V2 的 clip:mark 可觸發貼圖與粒子，Rig Studio 新增多重 IK 與具即時洋蔥皮的 8 軌時間軸，體積天空支援高解析度平鋪與主角雲。"},
+        {"category": "improved", "title": "層級路由器編輯器", "body": "在矩陣版面的視窗中編輯層級路由器組合，浮動儲存列始終可見。"},
+        {"category": "improved", "title": "更快的白板與備忘", "body": "透過限定歷史範圍，白板主題載入更快，並新增相對活動時間與已關閉主題分隔線。備忘支援 markdown 與核取方塊，可用快速鍵送出。"},
+        {"category": "improved", "title": "圖庫、夥伴與 Windows 設定", "body": "固定圖庫在切換工作階段時保留統一游標與檢視，Ctrl+滾輪以平順步進縮放，夥伴動作由統一的指揮器驅動，Windows 引導無須重新載入即可辨識 PATH、Git 與模型。"},
+        {"category": "fixed", "title": "白板與文章修正", "body": "白板歷史缺口現在可以載入，多重提問的拒絕與鎖定表現正確，文章中的公式正常顯示，Mermaid 圖表會預先檢查語法。"},
+        {"category": "fixed", "title": "夥伴與 Remote Chat 更可靠", "body": "夥伴狀態切換正確，並能從卡頓中自動恢復；Remote Chat 在多個分頁間正確轉送，核准重試失敗不再影響其他請求。"},
+        {"category": "fixed", "title": "常駐程式當機與登入彈窗", "body": "現在會記錄分離執行的常駐程式的當機記錄，用量檢查也不再跳出意外的瀏覽器登入視窗。"}
+      ]
+    }
+  }
+}
