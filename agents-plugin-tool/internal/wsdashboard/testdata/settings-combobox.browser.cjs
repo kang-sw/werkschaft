@@ -1,7 +1,7 @@
 // Run by TestSettingsComboboxBrowser against the real settings backend.
-// Verifies the editable comboboxes on agents.tier and agent.tier_routing bundle inspector,
+// Verifies the editable comboboxes on agents.tier and agent.tier_routing bundle dialog,
 // lazy cached /support/choices loading, keyboard/mouse UX, dynamic backend switching,
-// read-only parity, body-mounted popup, and dark/light visual captures.
+// read-only parity, top-layer popup, and dark/light visual captures.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -96,7 +96,7 @@ const CHOICES = {
 
     async function openBundle() {
       await frame().locator('[data-settings-section=tier_routing]').click();
-      await frame().locator('[data-tier-routing] .bm-name[data-bundle="deep-design"]').click();
+      await frame().locator('[data-tier-routing] .bm-name-btn[data-bundle="deep-design"]').click();
     }
 
     async function assertBundleControls(row, catalog) {
@@ -110,8 +110,8 @@ const CHOICES = {
     }
 
     async function closeBundle() {
-      await frame().locator('[data-tier-inspector] .close').click();
-      await frame().locator('[data-tier-inspector]').waitFor({ state: 'detached' });
+      await frame().locator('dialog.bm-dialog[open] .bm-cancel-btn').click();
+      await frame().locator('dialog.bm-dialog[open]').waitFor({ state: 'hidden' });
       await frame().locator('[data-settings-section=tiers]').click();
       await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
     }
@@ -336,10 +336,10 @@ const CHOICES = {
 
     // The saved legacy bundle exposes one Model combobox and native Harness and Effort selects.
     await openBundle();
-    const modal = frame().locator('[data-tier-inspector]');
+    const modal = frame().locator('dialog.bm-dialog[open]');
     await modal.waitFor();
-    const legacyRow = modal.locator('[data-bundle-slot="*"]');
-    assert.deepEqual(await modal.locator('[data-bundle-slot]').evaluateAll(rows => rows.map(row => row.dataset.bundleSlot)), ['*']);
+    const legacyRow = modal.locator('[data-editor-row="*"]');
+    assert.deepEqual(await modal.locator('[data-editor-row]').evaluateAll(rows => rows.map(row => row.dataset.editorRow)), ['*']);
     await assertBundleControls(legacyRow, CHOICES.harnesses[0]);
     const bundleModelInp = legacyRow.locator('.tr-bundle-model');
     await legacyRow.locator('.scb-btn').click();
@@ -347,32 +347,37 @@ const CHOICES = {
     await dlgPopup.waitFor({ state: 'visible' });
 
     const topLayer = await frame().locator('body').evaluate(() => {
-      const dlg = document.querySelector('[data-tier-inspector]');
+      const dlg = document.querySelector('dialog.bm-dialog[open]');
       const pop = document.querySelector('.scb-pop');
       const dlgRect = dlg.getBoundingClientRect();
       const popRect = pop.getBoundingClientRect();
       const inpRect = dlg.querySelector('.tr-bundle-model').getBoundingClientRect();
       return {
-        mountedOnBody: pop.parentElement === document.body,
+        mountedInDialog: pop.parentElement === dlg,
         position: getComputedStyle(pop).position,
         alignedWithInput: Math.abs(popRect.left - inpRect.left) <= 2,
         visibleAboveDialogBounds: popRect.width > 0 && popRect.height > 0 && dlgRect.width > 0
       };
     });
-    assert.equal(topLayer.mountedOnBody, true);
+    assert.equal(topLayer.mountedInDialog, true);
     assert.equal(topLayer.position, 'fixed');
     assert.equal(topLayer.alignedWithInput, true);
     assert.equal(topLayer.visibleAboveDialogBounds, true);
 
     if (shots) await page.screenshot({ path: shot('bundle-modal-model-open-dark.png') });
 
-    // Escape closes ONLY the popup, keeping the inspector open!
+    // Escape closes ONLY the popup, keeping the bundle dialog open.
     await bundleModelInp.press('Escape');
     assert.equal(await dlgPopup.count(), 0);
-    assert.equal(await modal.isVisible(), true, 'Escape closed only dropdown, inspector stays open');
+    assert.equal(await modal.isVisible(), true, 'Escape closed only dropdown, bundle dialog stays open');
     await bundleModelInp.fill('clson46');
     assert.deepEqual(await dlgPopup.locator('.scb-opt-id').allTextContents(), ['claude-sonnet-4-6']);
     await dlgPopup.locator('.scb-opt').click();
+    const routingPreview = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing/preview' && r.request().method() === 'POST');
+    await modal.locator('.bm-apply-btn').click();
+    assert.equal((await routingPreview).status(), 200);
+    await modal.waitFor({ state: 'hidden' });
+    await frame().locator('[data-tier-routing] .dock .dirty.on').waitFor();
     const routingSave = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
     await frame().locator('[data-tier-routing] .dock .tr-save').click();
     assert.equal((await routingSave).status(), 200);
@@ -382,22 +387,23 @@ const CHOICES = {
     assert.equal(stored.model, 'claude-sonnet-4-6');
     assert.equal(stored.harness, 'claude');
     assert.equal(stored.slots, undefined);
-    // Save is outside the floating inspector and dismisses it on pointerdown.
     // Wait for the saved graph, then reopen the bundle for the next interaction.
     await frame().locator('[data-tier-routing] .dock .dirty:not(.on)').waitFor();
-    await frame().locator('[data-tier-routing] .bm-name[data-bundle="deep-design"]').click();
+    await frame().locator('[data-tier-routing] .bm-name-btn[data-bundle="deep-design"]').click();
     await bundleModelInp.waitFor();
 
-    // A new bundle starts with four caller defaults. Assign Large and select a model from Codex.
-    await modal.locator('.close').click();
+    // New starts in single-model mode; multi-tier starts with four caller defaults.
+    await modal.locator('.bm-cancel-btn').click();
     await frame().locator('[data-tier-routing] .addb').click();
-    const slots = modal.locator('[data-bundle-slot]');
+    await modal.locator('.bm-mode-seg button').nth(1).click();
+    await modal.locator('[data-editor-row="large"] .danger-ico').click();
+    const slots = modal.locator('[data-editor-row]');
     const sizes = ['small', 'medium', 'large', 'xlarge'];
-    assert.deepEqual(await slots.evaluateAll(rows => rows.map(row => row.dataset.bundleSlot)), sizes);
+    assert.deepEqual(await slots.evaluateAll(rows => rows.map(row => row.dataset.editorRow)), sizes);
     for (const size of sizes) {
-      assert.match(await modal.locator(`[data-bundle-slot="${size}"] .is-sink`).innerText(), new RegExp(`caller\\.${size}\\b`));
+      assert.equal(await modal.locator('[data-editor-row="' + size + '"] .tag.caller-pill').textContent(), '→ caller.' + ({small:'S', medium:'M', large:'L', xlarge:'XL'}[size]));
     }
-    const large = modal.locator('[data-bundle-slot="large"]');
+    const large = modal.locator('[data-editor-row="large"]');
     await large.getByRole('button', { name: '+ Assign', exact: true }).click();
     await large.locator('select.tr-bundle-harness').selectOption('codex');
     await assertBundleControls(large, CHOICES.harnesses[1]);
@@ -413,8 +419,8 @@ const CHOICES = {
     await dlgPopup.locator('.scb-opt').click();
     assert.equal(await largeModel.inputValue(), 'gpt-5.3-codex');
 
-    await modal.getByRole('button', { name: 'Legacy single slot', exact: true }).click();
-    assert.deepEqual(await slots.evaluateAll(rows => rows.map(row => row.dataset.bundleSlot)), ['*']);
+    await modal.locator('.bm-mode-seg button').first().click();
+    assert.deepEqual(await slots.evaluateAll(rows => rows.map(row => row.dataset.editorRow)), ['*']);
     await assertBundleControls(legacyRow, CHOICES.harnesses[1]);
     assert.equal(await bundleModelInp.inputValue(), 'gpt-5.3-codex');
     assert.equal(await legacyRow.locator('select.tr-bundle-effort').inputValue(), 'xhigh');

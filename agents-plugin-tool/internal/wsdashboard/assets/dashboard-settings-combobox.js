@@ -290,7 +290,9 @@ var WsSettingsCombobox = (function () {
         close();
         return;
       }
-      var width = Math.min(Math.max(rect.width, 176), Math.max(176, vw - 16));
+      var minW = Number(opts.popupMinWidth);
+      if (!(minW > 0)) minW = 176;
+      var width = Math.min(Math.max(rect.width, minW), Math.max(176, vw - 16));
       var left = Math.max(8, Math.min(rect.left, vw - width - 8));
       var gap = 4;
       var spaceBelow = vh - rect.bottom - gap - 8;

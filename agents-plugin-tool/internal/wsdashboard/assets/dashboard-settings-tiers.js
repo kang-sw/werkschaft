@@ -16,11 +16,11 @@
 // the scope's own file, and the daemon refuses it once that file has changed
 // (another tab saved meanwhile). Drafts live in this page only.
 //
-// Modules: -model, -graph, -tip, -drag, -inspector.
+// Modules: -model, -bundle-ops, -graph, -bundle-matrix, -bundle-modal, -tip, -drag, -inspector.
 (function () {
   "use strict";
 
-  const M = window.WsTierModel, G = window.WsTierGraph;
+  const M = window.WsTierModel, G = window.WsTierGraph, Ops = window.WsTierBundleOps;
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn;
   const NEW_GROUP_KEY = "ws.settings.tierNewGroup";
@@ -51,10 +51,10 @@
     const unsupported = pageScope === "repo" || pageScope === "session";
     const editable = !!ctx.editable && !unsupported && pageScope !== "builtin";
     const globalWorktree = ctx.globalContextWorktree || pageCtx.worktree || "";
-    const blank = function () { return { saved: null, revision: "", cur: null, undo: [], label: "", base: null, notice: "" }; };
+    const blank = function () { return { saved: null, revision: "", cur: null, pendingRename: null, undo: [], label: "", base: null, notice: "" }; };
     const S = {
       scope: pageScope === "project" ? "project" : "global", view: null, loading: !unsupported, loadError: "",
-      scopes: { global: blank(), project: blank() }, hover: null, pinDest: null, pinEdge: null, selected: null, bundleDraft: null, drag: null,
+      scopes: { global: blank(), project: blank() }, hover: null, pinDest: null, pinEdge: null, selected: null, drag: null,
       seq: 0, saving: false, flash: "", late: false
     };
     const sc = () => S.scopes[S.scope];
@@ -86,7 +86,7 @@
     let observer = null, dockObserver = null, lifetime = null, disposed = false, toastTimer = 0;
 
     // ---- the draft
-    const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved));
+    const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved)) || Boolean(S.scopes[scope].pendingRename);
     function ensureCur() {
       const s = sc();
       if (s.cur === null || s.cur === undefined) {
@@ -101,9 +101,9 @@
     function edit(label, fn, flash) {
       if (!editable || !S.view || S.saving) return;
       const s = sc();
-      s.undo.push({ cur: M.clone(s.cur), label: s.label });
+      s.undo.push({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label });
       const routing = ensureCur();
-      fn(routing);
+      fn(routing, s);
       M.normalize(S.view, routing);
       s.label = label;
       S.flash = flash || (S.selected && S.selected.type === "node" ? S.selected.name : "");
@@ -114,6 +114,7 @@
       if (S.saving || !s.undo.length) return;
       const u = s.undo.pop();
       s.cur = u.cur;
+      s.pendingRename = u.pendingRename || null;
       s.label = u.label;
       refresh();
     }
@@ -129,8 +130,9 @@
         await refresh();
         return;
       }
-      s.undo.push({ cur: M.clone(s.cur), label: s.label });
+      s.undo.push({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label });
       s.cur = M.clone(s.saved);
+      s.pendingRename = null;
       s.label = "";
       refresh();
     }
@@ -138,9 +140,10 @@
     // the global graph, the global scope the packaged defaults. Save commits.
     function resetScope() {
       const s = sc();
-      if (S.saving || M.norm(s.cur) === null) return;
-      s.undo.push({ cur: M.clone(s.cur), label: s.label });
+      if (S.saving || (M.norm(s.cur) === null && !s.pendingRename)) return;
+      s.undo.push({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label });
       s.cur = null;
+      s.pendingRename = null;
       s.label = tr("js.settings.tier_routing.edit.reset_scope");
       S.selected = null;
       refresh();
@@ -189,6 +192,7 @@
         s.saved = result.json.stored || null;
         s.revision = result.json.revision || "";
         s.cur = M.clone(s.saved);
+        s.pendingRename = null;
         s.undo = [];
         s.label = "";
         s.notice = "";
@@ -227,7 +231,7 @@
         if (pendingNewGroup) {
           select({ type: "newgroup" });
         } else if (pendingBundle && S.view && M.findGlobalBundle(S.view, pendingBundle)) {
-          select({ type: "bundle", name: pendingBundle });
+          bundleModal.openEdit(pendingBundle);
         }
       } catch (error) {
         S.loadError = error.code || "config_error";
@@ -250,22 +254,24 @@
       S.loading = false;
       S.view = view;
       if (S.selected?.type === "node" && !M.findNode(view, S.selected.name)) S.selected = null;
-      if (S.selected?.type === "bundle") {
-        const bundle = S.selected.legacy ? M.findBundle(view, S.selected.name) : M.findGlobalBundle(view, S.selected.name);
-        if (!bundle || (S.selected.legacy && !bundle.legacy_project)) S.selected = null;
-      }
       if (S.drag) S.late = true; else renderAll();
       return true;
     }
-    async function save(rename) {
+    async function save() {
       const s = sc();
       if (S.saving || !editable) return;
       S.saving = true;
       renderDock();
       const scope = S.scope, value = M.norm(s.cur);
       const request = Object.assign(selectionFor(scope), { key: ctx.entry.key, selectors: {}, revision: s.revision || "" });
-      if (value !== null) request.value = value;
-      if (rename) request.bundle_rename = rename;
+      if (value !== null) {
+        if (scope === "global" && s.pendingRename && Ops) {
+          request.value = Ops.invertForSave(value, s.pendingRename);
+          request.bundle_rename = { from: s.pendingRename.from, to: s.pendingRename.to };
+        } else {
+          request.value = value;
+        }
+      }
       const result = await call("/api/config/" + (value === null ? "reset" : "set"), request);
       if (!result.ok) {
         const why = failText(result);
@@ -286,7 +292,6 @@
         await Promise.all(activeScopes().map(function (k) { return loadScope(k, k === scope); }));
       } catch (error) { /* shown on the next load */ }
       S.saving = false;
-      if (rename) S.selected = { type: "bundle", name: rename.to };
       const left = result.json.project_references_left || [];
       if (left.length) toast(tr("js.settings.tier_routing.matrix.rename_left", left.map(function (ref) { return (ref.node || "bare") + ":" + ref.selector; }).join(", ")), "warn");
       else toast(tr("js.settings.tier_routing.toast.saved", scope === "global" ? tr("js.settings.tier_routing.scope.global") : projectLabel(), s.revision), "ok");
@@ -299,14 +304,12 @@
       hideTip();
       if (S.saving) return;
       S.selected = sel;
-      if (!sel || sel.type !== "newbundle") S.bundleDraft = null;
       if (sel) {
         renderBody();
         renderDock();
       } else {
         floating.close();
-        body.querySelectorAll(".node.sel, .term.bundle.sel").forEach(function (n) { n.classList.remove("sel"); });
-        body.querySelectorAll(".bm-row.bm-selected").forEach(function (n) { n.classList.remove("bm-selected"); });
+        body.querySelectorAll(".node.sel").forEach(function (n) { n.classList.remove("sel"); });
         // Preserve outside pointerdown targets, including the Save dock.
         applyFocus();
       }
@@ -317,11 +320,6 @@
       if (JSON.stringify(focus) === JSON.stringify(S.hover)) return;
       S.hover = focus;
       applyFocus();
-    }
-    function newBundle() {
-      if (!editable || S.scope !== "global" || S.saving) return;
-      S.bundleDraft = { name: "", slots: {} };
-      select({ type: "newbundle" });
     }
     function applyDrop(src, res) {
       if (S.saving) return;
@@ -335,7 +333,6 @@
     const host = {
       groupControls: groupControls,
       S: S, root: card, editable: editable, edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
-      newBundle: newBundle,
       editGlobal: function (name) {
         if (!ctx.openScope || !ctx.canOpenScope || !ctx.canOpenScope("global")) return;
         if (name) { try { sessionStorage.setItem(EDIT_BUNDLE_KEY, name); } catch (error) { /* best effort */ } }
@@ -344,11 +341,26 @@
         if (!ok && name) { try { sessionStorage.removeItem(EDIT_BUNDLE_KEY); } catch (error) { /* best effort */ } }
       },
       canEditGlobal: Boolean(ctx.openScope && ctx.canOpenScope && ctx.canOpenScope("global")),
-      renameBundle: function (from, to) {
-        if (editable && S.scope === "global" && sc().cur && Object.hasOwn(sc().cur.bundles || {}, from)) save({ from: from, to: to });
-      },
       toggleNode: toggleNode, applyDrop: applyDrop,
       afterDrag: function () { if (S.late) { S.late = false; renderAll(); } }
+    };
+
+    const bundleModal = window.WsTierBundleModal.create(host);
+    host.openBundleModal = function (name, opts) { select(null); bundleModal.openEdit(name, opts); };
+    host.openBundleNew = function (opts) { select(null); bundleModal.openNew(opts); };
+    host.openBundleClone = function (name) { select(null); bundleModal.openClone(name); };
+    host.isBundleEditing = function (name, legacy) {
+      const active = bundleModal.activeBundle();
+      return Boolean(active && active.name === name && Boolean(active.legacy) === Boolean(legacy));
+    };
+    host.onModalStateChange = function () {
+      const active = bundleModal.activeBundle();
+      body.querySelectorAll(".bm-row").forEach(function (r) {
+        r.classList.toggle("bm-selected", Boolean(active && r.dataset.bundleRow === active.name && (r.dataset.legacyProject === "1") === Boolean(active.legacy)));
+      });
+      body.querySelectorAll(".term.bundle").forEach(function (t) {
+        t.classList.toggle("sel", Boolean(active && t.dataset.bundle === active.name && (t.dataset.legacyProject === "1") === Boolean(active.legacy)));
+      });
     };
 
     const floating = window.WsTierInspector.floating(host);
@@ -601,8 +613,8 @@
       if (view.collisions && view.collisions.length) main.append(note(tr("js.settings.tier_routing.collisions") + " " + view.collisions.join("; "), "", "status"));
       if (S.scope === "project" && view.bare) main.append(G.bareCard(host));
       const scroller = G.graph(host);
-      main.append(scroller, G.bundleMatrix(host, false));
-      if (S.scope === "project" && view.bundles.some(function (b) { return b.legacy_project; })) main.append(G.bundleMatrix(host, true));
+      main.append(scroller, window.WsTierBundleMatrix.render(host, false));
+      if (S.scope === "project" && view.bundles.some(function (b) { return b.legacy_project; })) main.append(window.WsTierBundleMatrix.render(host, true));
       if (S.scope === "project" && view.global_error) main.append(note(view.global_error, "bad", "alert"));
       wrap.append(main);
       if (!editable) wrap.querySelectorAll(".bare select, .bare .x").forEach(function (c) { c.disabled = true; });
@@ -622,7 +634,7 @@
       if (n) { n.classList.remove("flash"); void n.offsetWidth; n.classList.add("flash"); }
       S.flash = "";
     }
-    function focusOf() { return S.hover || (S.pinDest ? { type: "dest", dest: S.pinDest } : S.pinEdge ? { type: "edge", key: S.pinEdge } : (S.selected && S.selected.type !== "newbundle" && S.selected.type !== "newgroup" ? S.selected : null)); }
+    function focusOf() { return S.hover || (S.pinDest ? { type: "dest", dest: S.pinDest } : S.pinEdge ? { type: "edge", key: S.pinEdge } : (S.selected && S.selected.type !== "newgroup" ? S.selected : null)); }
     function applyFocus() {
       if (S.view) G.applyFocus({ root: card, S: S }, focusOf());
       renderTrace();
@@ -647,7 +659,7 @@
         return;
       }
       dock.hidden = false;
-      const s = sc(), changed = dirty(S.scope), count = M.diffCount(M.norm(s.cur), M.norm(s.saved));
+      const s = sc(), changed = dirty(S.scope), rawCount = M.diffCount(M.norm(s.cur), M.norm(s.saved)), count = changed ? Math.max(1, rawCount) : rawCount;
       dock.append(el("div", "trace"));
       const bar = el("div", "dirty" + (changed ? " on" : ""));
       const info = el("span", "dinfo");
@@ -748,7 +760,7 @@
       const n = !editable && e.target.closest("[data-node]");
       if (n && !S.drag) toggleNode(n.dataset.node);
       const b = e.target.closest("[data-bundle]");
-      if (b && !S.drag) select({ type: "bundle", name: b.dataset.bundle, legacy: b.dataset.legacyProject === "1" });
+      if (b && !S.drag) { host.openBundleModal(b.dataset.bundle, { legacy: b.dataset.legacyProject === "1" }); return; }
       const term = e.target.closest(".term[data-id]");
       if (term && !term.dataset.bundle && !S.drag) togglePinDest(M.destOfTerminal(term.dataset.id));
     });
@@ -763,7 +775,7 @@
     });
     function onKey(e) {
       if (!card.isConnected) { dispose(); return; }
-      if (document.querySelector("dialog.settings-transfer[open]")) return;
+      if (document.querySelector("dialog.settings-transfer[open], dialog.bm-dialog[open]") || bundleModal.isOpen()) return;
       if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing && !S.drag && (S.selected || S.pinDest || S.pinEdge)) {
         e.preventDefault();
         e.stopPropagation();
@@ -788,6 +800,7 @@
       body.removeEventListener("click", panClick, true);
       body.removeEventListener("lostpointercapture", lostPanCapture);
       floating.close();
+      bundleModal.dispose();
       if (observer) observer.disconnect();
       if (dockObserver) dockObserver.disconnect();
       if (lifetime) lifetime.disconnect();

@@ -291,7 +291,7 @@ test('Project pointers can pin a Global bundle without copying its definition', 
   });
   const matrix = card.querySelector('[data-bundle-matrix="global"]');
   assert.ok(matrix.textContent.includes('Read-only'));
-  assert.equal(matrix.querySelectorAll('.bm-cell.is-sink').length, 3);
+  assert.equal(matrix.querySelectorAll('.tag.caller-pill').length, 3);
   assert.ok(card.querySelector('[data-id="h:pi-rpc"]'));
   selectNode(card, 'review');
   const [target, size] = card.querySelectorAll('[data-tier-inspector] .prow select');
@@ -329,7 +329,7 @@ for (const sessionHarness of ['claude', 'codex', 'agy', 'werk', 'pi-rpc', '']) {
 }
 
 for (const width of [1440, 800]) {
-  test('all editor surfaces use one card-contained floating popover at ' + width, async () => {
+  test('node and group surfaces use one card-contained floating popover at ' + width, async () => {
     const { card, win, doc } = await mountEditor({storedGlobal: {
       nodes: { 'my-group': {} }, bundles: { deep: { harness: 'claude', model: 'opus' } }
     }});
@@ -338,9 +338,7 @@ for (const width of [1440, 800]) {
       () => selectNode(card, 'ticket-impl'),
       () => selectNode(card, 'review'),
       () => selectNode(card, 'my-group'),
-      () => card.querySelector('[data-bundle="deep"]').click(),
-      () => card.querySelector('.tr-add-group').click(),
-      () => card.querySelector('.addb').click()
+      () => card.querySelector('.tr-add-group').click()
     ];
     for (const open of openers) {
       card.querySelector('.gscroll').scrollLeft = 170;
@@ -389,7 +387,7 @@ test('floating geometry flips, clamps, reacquires anchors and ignores internal s
 
 test('outside dismissal preserves triggers; nested combobox and Escape close one layer', async () => {
   const { card, win, doc } = await mountEditor();
-  card.querySelector('.addb').click();
+  card.querySelector('.tr-add-group').click();
   const pop = card.querySelector('[data-tier-inspector]');
   const menu = doc.createElement('ul');
   menu.className = 'scb-pop';
@@ -417,7 +415,7 @@ test('outside dismissal preserves triggers; nested combobox and Escape close one
   card.querySelector('.tr-add-group').click();
   win.dispatchEvent({type: 'pagehide'});
   assert.equal(win.listeners.keydown.length, 0);
-  assert.equal(win.listeners.pagehide.length, 0);
+  assert.equal(win.listeners.pagehide.length, 1, 'combobox keeps its document lifetime listener');
   assert.equal(win.listeners.resize.length, 0);
   assert.equal(win.listeners.scroll.length, 0);
   assert.equal(doc.listeners.pointerdown.length, 0);
@@ -428,7 +426,8 @@ test('Settings section removal tears down popup and lifetime listeners immediate
   card.querySelector('.tr-add-group').click();
   card.remove();
   flushMutations();
-  for (const name of ['keydown', 'pagehide', 'resize', 'scroll']) assert.equal(win.listeners[name].length, 0, name);
+  for (const name of ['keydown', 'resize', 'scroll']) assert.equal(win.listeners[name].length, 0, name);
+  assert.equal(win.listeners.pagehide.length, 1, 'shared combobox survives card removal');
   assert.equal(doc.listeners.pointerdown.length, 0);
   assert.equal(card.querySelector('[data-tier-inspector]'), null);
 });
@@ -588,7 +587,7 @@ test('caller/lead names remain valid for groups and bundles while sigil names ar
     assert.deepEqual(JSON.parse(JSON.stringify(previews.at(-1).value.nodes[name])), {});
     const bundles = await mountEditor({storedGlobal:{bundles:{[name]:{harness:'claude',model:'opus'}}}});
     bundles.card.querySelector('[data-bundle="' + name + '"]').click();
-    assert.equal(bundles.card.querySelector('[data-tier-inspector] input').value, name);
+    assert.equal(bundles.card.querySelector('dialog.bm-dialog[open]').getAttribute('aria-label'), 'Edit bundle · ' + name);
   }
 });
 
@@ -853,7 +852,7 @@ for (const scope of ['global', 'project']) {
     fixed.dispatchEvent({type: 'mouseover', bubbles: true});
     assert.match(card.querySelector('.tr-tip').textContent, /agy-model.*agy missing/);
     card.querySelector('[data-bundle="partial"]').click();
-    const sinks = card.querySelectorAll('.bm-preview-sink');
+    const sinks = card.querySelectorAll('dialog.bm-dialog[open] .tag.caller-pill');
     assert.ok(sinks.length);
     sinks.forEach(s => neutral(s.textContent));
     escape(win);
@@ -925,4 +924,470 @@ test('drop previews stay harness-neutral for caller and empty-group fallthrough'
     if (zone === 'caller') assert.match(drop.text, /dynamic/);
     assert.doesNotMatch(drop.text, /claude|codex|model/);
   }
+});
+
+
+const plain = value => JSON.parse(JSON.stringify(value));
+const single = (model = 'model-a') => ({harness: 'codex', model, effort: 'high'});
+const modal = f => {
+  const dialog = f.card.querySelector('dialog.bm-dialog[open]');
+  assert.ok(dialog, 'native bundle dialog is open');
+  assert.equal(dialog.parentNode, f.card);
+  assert.ok(dialog.matches('[open]'));
+  return dialog;
+};
+const openBundle = (f, name) => {
+  f.card.querySelector('[data-bundle-row="' + name + '"] .bm-name-btn').click();
+  return modal(f);
+};
+const change = (node, value) => {
+  assert.ok(node, 'control exists');
+  node.value = value;
+  node.dispatchEvent({type: 'input', bubbles: true});
+  node.dispatchEvent({type: 'change', bubbles: true});
+};
+const rename = (f, name) => {
+  const d = modal(f);
+  if (!d.querySelector('.bm-name-input')) d.querySelector('.bm-rename-trigger').click();
+  change(d.querySelector('.bm-name-input'), name);
+};
+const applyBundle = async f => {
+  const button = modal(f).querySelector('.bm-apply-btn');
+  assert.equal(button.disabled, false, button.title);
+  button.click();
+  await tick();
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+};
+const saveRouting = async f => {
+  const button = f.card.querySelector('.tr-save');
+  assert.equal(button.disabled, false);
+  button.click();
+  await tick();
+  await tick();
+  assert.equal(f.saves.length, 1, 'one set request');
+  return f.saves[0];
+};
+
+test('bundle matrix has seven columns, canonical badges and Edit/New entry points', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {
+    a: single(), partial: {slots: {small: single('small-model')}}
+  }}});
+  const matrix = f.card.querySelector('[data-bundle-matrix="global"]');
+  assert.equal(matrix.querySelectorAll('th').length, 7);
+  assert.equal(matrix.querySelector('[data-bundle-row="a"] td').parentNode.children[1].colSpan, 4);
+  for (const selector of ['.hb.sm[data-h="codex"]', '.tag.bundle', '.tag.mine', '.tag.caller-pill']) {
+    assert.ok(matrix.querySelector(selector), selector);
+  }
+  assert.ok(matrix.querySelectorAll('.tag').some(n => n.className === 'tag' && n.textContent === 'high'));
+  const openers = [
+    () => f.card.querySelector('[data-bundle-row="a"]').click(),
+    ...['Enter', ' '].map(key => () => f.card.querySelector('[data-bundle-row="a"]').dispatchEvent({type: 'keydown', key, bubbles: true})),
+    () => f.card.querySelector('[data-bundle-row="a"] .bm-act-btn').click()
+  ];
+  for (const open of openers) {
+    open();
+    assert.equal(modal(f).querySelector('.tr-bundle-model').value, 'model-a');
+    assert.ok(modal(f).querySelector('.hb.sm[data-h="codex"]'));
+    modal(f).querySelector('.bm-cancel-btn').click();
+  }
+  f.card.querySelector('.addb').click();
+  assert.equal(modal(f).querySelector('.bm-name-input').value, '');
+  assert.equal(modal(f).querySelector('.bm-apply-btn').disabled, true);
+  assert.equal(f.card.querySelector('.bm-chip, .bm-effort-pill'), null);
+  assert.equal(f.card.querySelector('[data-tier-inspector]'), null);
+});
+
+for (const operation of ['edit', 'add', 'rename']) {
+  test('bundle ' + operation + ' Apply is exactly one atomic undo step and Undo restores everything', async () => {
+    const initial = {bundles: {a: single()}, nodes: {review: {'*': 'a'}}};
+    const f = await mountEditor({storedGlobal: initial});
+    const s = f.state.scopes.global;
+    const before = plain(s.cur);
+    const undoLength = s.undo.length;
+    if (operation === 'add') {
+      f.card.querySelector('.addb').click();
+      rename(f, 'fresh');
+    } else {
+      openBundle(f, 'a');
+      if (operation === 'rename') rename(f, 'b');
+    }
+    change(modal(f).querySelector('.tr-bundle-model'), 'changed-model');
+    assert.deepEqual(plain(s.cur), before, 'typing stays local');
+    assert.equal(f.previews.length, 0, 'typing makes no preview request');
+    await applyBundle(f);
+    assert.equal(s.undo.length, undoLength + 1);
+    const name = operation === 'add' ? 'fresh' : operation === 'rename' ? 'b' : 'a';
+    assert.equal(s.cur.bundles[name].model, 'changed-model');
+    if (operation === 'rename') {
+      assert.equal(s.cur.nodes.review['*'], 'b');
+      assert.deepEqual(plain(s.pendingRename), {from: 'a', to: 'b'});
+    }
+    f.card.querySelector('.tr-undo').click();
+    await tick();
+    assert.equal(s.undo.length, undoLength);
+    assert.deepEqual(plain(s.cur), before);
+    assert.equal(s.pendingRename, null);
+  });
+}
+
+test('Cancel discards name, model, mode and row operations with zero draft or preview mutations', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single()}}});
+  const s = f.state.scopes.global, before = plain(s.cur);
+  openBundle(f, 'a');
+  rename(f, 'changed');
+  change(modal(f).querySelector('.tr-bundle-model'), 'unsaved-model');
+  modal(f).querySelectorAll('.bm-mode-seg button')[1].click();
+  modal(f).querySelector('.bm-copy-btn').click();
+  modal(f).querySelectorAll('.bm-copy-item')[1].click();
+  modal(f).querySelector('.bm-cancel-btn').click();
+  assert.deepEqual(plain(s.cur), before);
+  assert.equal(s.undo.length, 0);
+  assert.equal(s.pendingRename, null);
+  assert.equal(f.previews.length, 0);
+  assert.equal(f.saves.length, 0);
+  assert.equal(f.holdHandles.length, 0);
+});
+
+for (const chain of [['b'], ['b', 'c'], ['b', 'a']]) {
+  test('staged saved rename ' + ['a', ...chain].join(' → ') + ' sends source-keyed value once', async () => {
+    // Bare is included here to exercise save inversion on both pointer maps.
+    const initial = {bundles: {a: single()}, nodes: {review: {'*': 'a', small: 'a:large'}}, bare: {medium: 'a:small'}};
+    const f = await mountEditor({storedGlobal: initial});
+    let name = 'a';
+    for (const next of chain) {
+      openBundle(f, name);
+      rename(f, next);
+      await applyBundle(f);
+      name = next;
+      assert.equal(f.state.scopes.global.cur.nodes.review['*'], name);
+      assert.equal(f.state.scopes.global.cur.nodes.review.small, name + ':large');
+      assert.equal(f.state.scopes.global.cur.bare.medium, name + ':small');
+    }
+    // Back-to-source is unchanged, so Save is normally disabled; edit a field
+    // to make a real save observable without a pending rename.
+    if (name === 'a') {
+      assert.equal(f.state.scopes.global.pendingRename, null);
+      openBundle(f, 'a');
+      change(modal(f).querySelector('.tr-bundle-model'), 'updated');
+      await applyBundle(f);
+    }
+    const request = await saveRouting(f);
+    assert.deepEqual(Object.keys(request.value.bundles), ['a']);
+    assert.deepEqual(request.value.nodes, initial.nodes);
+    assert.deepEqual(request.value.bare, initial.bare);
+    if (name === 'a') assert.equal(Object.hasOwn(request, 'bundle_rename'), false);
+    else assert.deepEqual(request.bundle_rename, {from: 'a', to: name});
+    assert.equal(f.state.scopes.global.pendingRename, null);
+    assert.equal(f.state.scopes.global.cur.bundles[name].model, name === 'a' ? 'updated' : 'model-a');
+  });
+}
+
+test('pending rename refuses another saved rename and reserves source for Add, Clone and draft-new rename', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single(), other: single()}}});
+  openBundle(f, 'a');
+  rename(f, 'b');
+  await applyBundle(f);
+  const refused = () => {
+    const d = modal(f);
+    assert.equal(d.querySelector('.bm-apply-btn').disabled, true);
+    assert.match(d.querySelector('.bm-name-err').textContent, /save.*first/i);
+    assert.equal(f.saves.length, 0);
+    d.querySelector('.bm-cancel-btn').click();
+  };
+  openBundle(f, 'other');
+  rename(f, 'another');
+  refused();
+  f.card.querySelector('.addb').click();
+  rename(f, 'a');
+  refused();
+  f.card.querySelectorAll('[data-bundle-row="other"] .bm-act-btn')[1].click();
+  rename(f, 'a');
+  refused();
+  f.card.querySelector('.addb').click();
+  rename(f, 'draft-new');
+  change(modal(f).querySelector('.tr-bundle-model'), 'new-model');
+  await applyBundle(f);
+  openBundle(f, 'draft-new');
+  rename(f, 'a');
+  refused();
+  openBundle(f, 'b');
+  rename(f, 'a');
+  assert.equal(modal(f).querySelector('.bm-apply-btn').disabled, false, 'renamed bundle can reclaim source');
+  await applyBundle(f);
+  assert.equal(f.state.scopes.global.pendingRename, null);
+  assert.ok(f.state.scopes.global.cur.bundles.a);
+});
+
+test('hold-to-delete renamed bundle drops pending rename and never confirms automatically', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single(), other: single()}}});
+  openBundle(f, 'a');
+  rename(f, 'b');
+  await applyBundle(f);
+  openBundle(f, 'b');
+  const del = modal(f).querySelector('.tr-delete');
+  assert.equal(f.holdHandles.length, 1);
+  await tick();
+  del.click();
+  assert.ok(f.state.scopes.global.cur.bundles.b, 'ordinary click never confirms a hold');
+  del._holdConfirm.cancel('early-release');
+  assert.ok(f.state.scopes.global.cur.bundles.b);
+  del.disabled = true;
+  del._holdConfirm.confirm();
+  assert.ok(f.state.scopes.global.cur.bundles.b, 'stub respects disabled');
+  del.disabled = false;
+  del._holdConfirm.confirm();
+  await tick();
+  assert.equal(f.state.scopes.global.cur.bundles.b, undefined);
+  assert.equal(f.state.scopes.global.pendingRename, null);
+  assert.equal(f.holdHandles.length, 0);
+  const request = await saveRouting(f);
+  assert.equal(Object.hasOwn(request, 'bundle_rename'), false);
+  assert.deepEqual(Object.keys(request.value.bundles), ['other']);
+});
+
+for (const typedName of ['typed-name', '']) {
+  test('Clone carries unapplied model and typed name (or original fallback): ' + typedName, async () => {
+    const f = await mountEditor({storedGlobal: {bundles: {a: single()}}});
+    openBundle(f, 'a');
+    rename(f, typedName);
+    change(modal(f).querySelector('.tr-bundle-model'), 'cloned-edit');
+    modal(f).querySelector('.bm-clone-btn').click();
+    assert.equal(modal(f).querySelector('.bm-name-input').value, (typedName || 'a') + '-copy');
+    assert.equal(modal(f).querySelector('.tr-bundle-model').value, 'cloned-edit');
+    assert.equal(f.state.scopes.global.cur.bundles.a.model, 'model-a');
+    assert.equal(f.previews.length, 0);
+    await applyBundle(f);
+    assert.equal(f.state.scopes.global.cur.bundles[(typedName || 'a') + '-copy'].model, 'cloned-edit');
+    assert.equal(f.state.scopes.global.cur.bundles.a.model, 'model-a');
+    assert.equal(f.state.scopes.global.undo.length, 1);
+    assert.equal(f.state.scopes.global.pendingRename, null);
+  });
+}
+
+test('Escape closes combobox, copy menu, inline rename, then modal while graph pin and draft undo stay inert', async () => {
+  const f = await mountEditor({choices: {harnesses: [{harness: 'codex', models: [{id: 'model-a'}, {id: 'new-model'}]}]},
+    storedGlobal: {bundles: {a: {slots: {large: single()}}}}});
+  // Give Ctrl+Z a real page edit it would undo if the window guard were missing.
+  f.card.querySelector('.tr-add-group').click();
+  const form = f.card.querySelector('.grp-form');
+  form.querySelector('input').value = 'draft-group';
+  form.dispatchEvent({type: 'submit', bubbles: true});
+  await tick();
+  f.card.querySelector('.legend-bar [data-dest="caller"]').click();
+  const pinned = plain(f.state.pinDest), before = plain(f.state.scopes.global.cur);
+  assert.ok(pinned);
+  openBundle(f, 'a');
+  rename(f, 'unapplied-rename');
+  const d = modal(f);
+  const key = (target, key, extra = {}) => target.dispatchEvent({type: 'keydown', key, bubbles: true, ...extra});
+  modal(f).querySelector('.bm-copy-btn').click();
+  assert.equal(d.querySelector('.bm-copy-pop').parentNode, d, 'copy menu lives in top layer');
+  d.querySelector('.bm-model-wrap .scb-btn').click();
+  await tick();
+  assert.ok(d.querySelector('.scb-pop'));
+  assert.equal(key(d.querySelector('.tr-bundle-model'), 'Escape'), false, 'Escape default prevented');
+  assert.equal(f.win.WsSettingsCombobox.closeActive(), false, 'first Escape closed popup');
+  assert.ok(d.querySelector('.bm-copy-pop'));
+  key(d.querySelector('.bm-name-input'), 'Escape');
+  assert.equal(d.querySelector('.bm-copy-pop'), null);
+  assert.ok(d.querySelector('.bm-name-input'));
+  key(d.querySelector('.bm-name-input'), 'Escape');
+  assert.equal(d.querySelector('.bm-name-input'), null);
+  assert.equal(d.querySelector('.bm-modal-title').textContent, 'a');
+  key(d.querySelector('.tr-bundle-model'), 'z', {ctrlKey: true});
+  assert.deepEqual(plain(f.state.scopes.global.cur), before);
+  assert.equal(f.state.scopes.global.undo.length, 1);
+  assert.deepEqual(plain(f.state.pinDest), pinned);
+  key(d.querySelector('.tr-bundle-model'), 'Escape');
+  assert.equal(f.card.querySelector('dialog.bm-dialog[open]'), null);
+  assert.equal(d.matches('[open]'), false);
+  assert.deepEqual(plain(f.state.pinDest), pinned);
+  assert.deepEqual(plain(f.state.scopes.global.cur), before);
+});
+
+test('Edit-in-Global landing opens native modal directly and consumes intent', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single()}},
+    sessionStorageSeed: {'ws.settings.tierEditBundle': 'a'}});
+  assert.equal(modal(f).querySelector('.bm-modal-title').textContent, 'a');
+  assert.equal(f.card.querySelector('[data-tier-inspector]'), null);
+  assert.equal(f.sessionStorage.getItem('ws.settings.tierEditBundle'), null);
+});
+
+test('retired pi is selected only for stored pi slots, never offered on non-pi slots', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: {slots: {
+    small: {harness: 'pi', model: 'old-model'}, large: single()
+  }}}}});
+  openBundle(f, 'a');
+  const retired = modal(f).querySelector('[data-editor-row="small"] select');
+  assert.equal(retired.value, 'pi');
+  assert.equal(retired.options.find(o => o.value === 'pi').textContent, 'pi (retired → werk)');
+  assert.equal(modal(f).querySelector('[data-editor-row="large"] select').options.some(o => o.value === 'pi'), false);
+});
+
+test('matrix Refs uses its own hover/focus tooltip and leaves graph route tooltip intact', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single()}, nodes: {review: {'*': 'a'}}}});
+  const graphTip = f.card.querySelector('.tr-tip');
+  const pill = f.card.querySelector('[data-bundle-row="a"] .bm-refs-pill');
+  assert.equal(pill.textContent, '1');
+  for (const [show, hide] of [['mouseenter', 'mouseleave'], ['focus', 'blur']]) {
+    pill.dispatchEvent({type: show});
+    const tip = f.card.querySelector('.bm-refs-tip');
+    assert.equal(tip.hidden, false);
+    assert.match(tip.textContent, /review/);
+    assert.equal(f.card.querySelector('.tr-tip'), graphTip);
+    assert.equal(graphTip.hidden, true);
+    pill.dispatchEvent({type: hide});
+    assert.equal(tip.hidden, true);
+  }
+});
+
+test('dialog fixture dispatches capture before bubble, supports prevention, stopPropagation and close', async () => {
+  const f = await mountEditor();
+  f.card.querySelector('.addb').click();
+  const d = modal(f), input = d.querySelector('input'), order = [];
+  for (const [name, target] of [['window', f.win], ['dialog', d], ['input', input]]) {
+    target.addEventListener('probe', () => order.push(name + ':capture'), true);
+    target.addEventListener('probe', () => order.push(name + ':bubble'));
+  }
+  input.dispatchEvent({type: 'probe', bubbles: true});
+  assert.deepEqual(order, ['window:capture', 'dialog:capture', 'input:capture', 'input:bubble', 'dialog:bubble', 'window:bubble']);
+  let parentReceived = false, closed = false;
+  d.addEventListener('blocked', () => { parentReceived = true; });
+  input.addEventListener('blocked', e => { e.preventDefault(); e.stopPropagation(); });
+  assert.equal(input.dispatchEvent({type: 'blocked', bubbles: true}), false);
+  assert.equal(parentReceived, false);
+  d.addEventListener('close', () => { closed = true; });
+  d.querySelector('.bm-cancel-btn').click();
+  assert.equal(closed, true);
+  assert.equal(d.open, false);
+  assert.equal(d.attrs.open, undefined);
+});
+
+
+for (const action of ['discard', 'reset']) {
+  test('pending rename participates in ' + action + ' and its Undo', async () => {
+    const initial = {bundles: {a: single()}};
+    const f = await mountEditor({storedGlobal: initial});
+    openBundle(f, 'a');
+    rename(f, 'b');
+    await applyBundle(f);
+    f.card.querySelector(action === 'discard' ? '.tr-discard' : '.reset-scope').click();
+    await tick();
+    assert.equal(f.state.scopes.global.pendingRename, null);
+    assert.deepEqual(plain(f.state.scopes.global.cur), action === 'discard' ? initial : null);
+    f.card.querySelector('.tr-undo').click();
+    await tick();
+    assert.deepEqual(plain(f.state.scopes.global.pendingRename), {from: 'a', to: 'b'});
+    assert.ok(f.state.scopes.global.cur.bundles.b);
+    f.card.querySelector('.reset-scope').click();
+    await tick();
+    const request = await saveRouting(f);
+    assert.equal(Object.hasOwn(request, 'bundle_rename'), false);
+    assert.equal(Object.hasOwn(request, 'value'), false, 'reset endpoint omits value');
+    assert.equal(f.state.scopes.global.saved, null);
+  });
+}
+
+test('multi-tier controls swap, copy to unset tier, fill supported efforts and clear locally before atomic Apply', async () => {
+  const initial = {bundles: {a: {slots: {
+    small: {harness: 'codex', model: 'source', effort: 'low'},
+    medium: {harness: 'codex', model: 'other', effort: 'max'},
+    large: {harness: 'codex', model: 'third', effort: 'high'}
+  }}}};
+  const f = await mountEditor({storedGlobal: initial,
+    choices: {harnesses: [{harness: 'codex', models: [{id: 'source', efforts: ['low', 'high']}]}]}});
+  openBundle(f, 'a');
+  await tick();
+  const row = size => modal(f).querySelector('[data-editor-row="' + size + '"]');
+  const model = size => row(size).querySelector('.tr-bundle-model')?.value;
+  const action = (size, index) => row(size).querySelectorAll('.bm-row-actions button')[index].click();
+  assert.equal(row('small').querySelectorAll('.bm-row-actions button')[0].disabled, true);
+  action('small', 1);
+  assert.equal(model('medium'), 'source');
+  assert.equal(model('small'), 'other');
+  action('medium', 0);
+  assert.equal(model('small'), 'source');
+  row('small').querySelector('.bm-copy-btn').click();
+  modal(f).querySelectorAll('.bm-copy-tier-btn')[3].click();
+  assert.equal(model('xlarge'), 'source');
+  action('xlarge', 3);
+  assert.equal(model('xlarge'), undefined);
+  assert.ok(row('xlarge').querySelector('.tag.caller-pill'));
+  const menuItem = key => modal(f).querySelectorAll('.bm-copy-item').find(n => n.textContent.startsWith(enTable[key]));
+  row('small').querySelector('.bm-copy-btn').click();
+  menuItem('js.settings.tier_routing.modal.fill_models_only').click();
+  for (const size of ['small', 'medium', 'large', 'xlarge']) assert.equal(model(size), 'source');
+  assert.equal(row('small').querySelector('.tr-bundle-effort').value, 'low');
+  assert.equal(row('medium').querySelector('.tr-bundle-effort').value, '', 'unsupported existing effort clears');
+  assert.equal(row('large').querySelector('.tr-bundle-effort').value, 'high', 'supported effort retained');
+  assert.equal(row('xlarge').querySelector('.tr-bundle-effort').value, '', 'unset effort remains empty');
+  row('small').querySelector('.bm-copy-btn').click();
+  menuItem('js.settings.tier_routing.modal.fill_with_effort').click();
+  for (const size of ['small', 'medium', 'large', 'xlarge']) assert.equal(row(size).querySelector('.tr-bundle-effort').value, 'low');
+  assert.deepEqual(plain(f.state.scopes.global.cur), initial);
+  assert.equal(f.previews.length, 0);
+  await applyBundle(f);
+  assert.equal(f.state.scopes.global.undo.length, 1);
+  assert.deepEqual(Object.keys(f.state.scopes.global.cur.bundles.a.slots), ['small', 'medium', 'large', 'xlarge']);
+});
+
+for (const configured of [['small', 'large'], ['small', 'medium']]) {
+  test('multi to single confirmation preselects configured large or first tier: ' + configured.join(','), async () => {
+    const slots = Object.fromEntries(configured.map(size => [size, single(size + '-model')]));
+    const f = await mountEditor({storedGlobal: {bundles: {a: {slots}}}});
+    openBundle(f, 'a');
+    modal(f).querySelectorAll('.bm-mode-seg button')[0].click();
+    const banner = modal(f).querySelector('.bm-inline-confirm');
+    assert.equal(banner.hidden, false);
+    const kept = configured.includes('large') ? 'large' : 'small';
+    assert.equal(banner.querySelectorAll('input').find(n => n.checked).value, kept);
+    banner.querySelector('.bm-confirm-acts .pri').click();
+    assert.equal(modal(f).querySelector('.tr-bundle-model').value, kept + '-model');
+    modal(f).querySelectorAll('.bm-mode-seg button')[1].click();
+    assert.equal(modal(f).querySelector('[data-editor-row="large"] .tr-bundle-model').value, kept + '-model');
+    assert.equal(modal(f).querySelectorAll('.tr-bundle-model').length, 1, 'single seeds only large');
+    await applyBundle(f);
+    assert.deepEqual(Object.keys(f.state.scopes.global.cur.bundles.a.slots), ['large']);
+  });
+}
+
+test('Add Group reserves staged bundle rename source until Save clears pendingRename', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single()}, nodes: {review: {'*': 'a'}}}});
+  openBundle(f, 'a');
+  rename(f, 'b');
+  await applyBundle(f);
+  assert.deepEqual(plain(f.state.scopes.global.pendingRename), {from: 'a', to: 'b'});
+
+  // Open Add Group and try to reuse staged rename source "a".
+  f.card.querySelector('.tr-add-group').click();
+  const form = f.card.querySelector('[data-tier-inspector="newgroup"] .grp-form');
+  assert.ok(form, 'newgroup form rendered');
+  const inp = form.querySelector('input');
+  inp.value = 'a';
+  form.dispatchEvent({type: 'submit', bubbles: true});
+  await tick();
+  assert.match(form.querySelector('.grp-err').textContent, /reserved by a pending rename/i);
+  assert.equal(f.state.scopes.global.cur.nodes.a, undefined, 'colliding group rejected before save');
+
+  // A non-colliding group name succeeds and produces a collision-free inverted save payload.
+  inp.value = 'post-rename-group';
+  form.dispatchEvent({type: 'submit', bubbles: true});
+  await tick();
+  assert.ok(f.state.scopes.global.cur.nodes['post-rename-group'], 'distinct group added');
+
+  const req = await saveRouting(f);
+  assert.deepEqual(plain(req.bundle_rename), {from: 'a', to: 'b'});
+  assert.ok(req.value.bundles.a, 'save payload restores source bundle key a');
+  assert.equal(req.value.bundles.b, undefined);
+  assert.equal(req.value.nodes.a, undefined, 'save payload has no node/bundle collision on a');
+  assert.ok(req.value.nodes['post-rename-group']);
+  assert.equal(f.state.scopes.global.pendingRename, null, 'pendingRename cleared after Save');
+
+  // Once Save completes, "a" is free for a new group.
+  f.card.querySelector('.tr-add-group').click();
+  const afterForm = f.card.querySelector('[data-tier-inspector="newgroup"] .grp-form');
+  afterForm.querySelector('input').value = 'a';
+  afterForm.dispatchEvent({type: 'submit', bubbles: true});
+  await tick();
+  assert.ok(f.state.scopes.global.cur.nodes.a, 'source name usable after Save completes rename');
 });
