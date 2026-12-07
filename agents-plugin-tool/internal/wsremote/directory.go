@@ -46,7 +46,7 @@ func FilterRemoteSessions(entries []SessionDirectoryEntry) []SessionDirectoryEnt
 	return out
 }
 
-// DiffSessionDirectories compares entries by reply ID. Input order never causes
+// DiffSessionDirectories compares entries by reply ID. UpdatedAt is activity metadata, not a change signal. Input order never causes
 // spurious updates; output is sorted for deterministic snapshots and clients.
 func DiffSessionDirectories(before, after []SessionDirectoryEntry) (upsert []SessionDirectoryEntry, remove []string) {
 	old := make(map[string]SessionDirectoryEntry, len(before))
@@ -55,7 +55,7 @@ func DiffSessionDirectories(before, after []SessionDirectoryEntry) (upsert []Ses
 	}
 	upsert, remove = []SessionDirectoryEntry{}, []string{}
 	for _, entry := range after {
-		if prior, ok := old[entry.SessionReplyID]; !ok || prior != entry {
+		if prior, ok := old[entry.SessionReplyID]; !ok || !sameSessionDirectoryEntry(prior, entry) {
 			upsert = append(upsert, entry)
 		}
 		delete(old, entry.SessionReplyID)
@@ -173,4 +173,10 @@ type DirectoryDeltaEnvelope struct {
 	Upsert []SessionDirectoryEntry `json:"upsert"`
 	Remove []string                `json:"remove"`
 	TS     string                  `json:"ts"`
+}
+
+// Compare every semantic field, including future comparable additions.
+func sameSessionDirectoryEntry(a, b SessionDirectoryEntry) bool {
+	a.UpdatedAt, b.UpdatedAt = time.Time{}, time.Time{}
+	return a == b
 }

@@ -119,7 +119,9 @@ func (p remoteSessionDirectory) entry(s Session) wsremote.SessionDirectoryEntry 
 		}
 	}
 	updated := s.SnapshotUpdatedAt
-	for _, raw := range []string{s.LastCallAt, s.HeartbeatAt, s.RegisteredAt} {
+	// HeartbeatAt is projected as now for owned sessions: it is liveness,
+	// not observed activity, and must not advance directory timestamps on reads.
+	for _, raw := range []string{s.LastCallAt, s.RegisteredAt} {
 		if at, err := time.Parse(time.RFC3339Nano, raw); err == nil && at.After(updated) {
 			updated = at
 		}
