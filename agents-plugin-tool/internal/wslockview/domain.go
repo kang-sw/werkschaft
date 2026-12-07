@@ -54,8 +54,13 @@ func (p *Projector) DomainEmptyProfile(profile, lane, domain string) (bool, erro
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if row, ok := p.durableCleanup[domain]; ok && row.RemoteCleanupProven() && row.LockProfile == profile && row.LockLane == lane {
-		return true, nil
+	if row, ok := p.durableCleanup[domain]; ok {
+		if row.RemoteCleanupProven() && row.LockProfile == profile && row.LockLane == lane {
+			return true, nil
+		}
+		// A retained hosted row owns its proof. An early acknowledgement in
+		// the transient wake cache cannot bypass its pending terminal Put.
+		return false, fmt.Errorf("remote profile %q cleanup is not durably recorded", profile)
 	}
 	if proof, ok := p.remoteCleanup[domain]; ok && proof.Profile == profile && proof.Lane == lane {
 		return true, nil
@@ -63,14 +68,15 @@ func (p *Projector) DomainEmptyProfile(profile, lane, domain string) (bool, erro
 	return false, fmt.Errorf("remote profile %q cleanup has not been acknowledged", profile)
 }
 
-// SetRemoteCleanupProofs replaces durable authority from retained hosted rows.
+// SetRemoteCleanupProofs replaces authority from all retained remote hosted rows.
+// Unproven rows suppress transient proof until their terminal write succeeds.
 // No filesystem access or bounded wake-cache eviction participates in this proof.
 func (p *Projector) SetRemoteCleanupProofs(rows []execjob.HostedJobRow) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.durableCleanup = make(map[string]execjob.HostedJobRow, len(rows))
 	for _, row := range rows {
-		if row.RemoteCleanupProven() {
+		if row.LockProfile != "" && row.LockDomain != "" {
 			p.durableCleanup[row.LockDomain] = execjob.HostedJobRow{LockDomain: row.LockDomain, LockProfile: row.LockProfile, LockLane: row.LockLane, State: row.State, RemoteCleanupState: row.RemoteCleanupState}
 		}
 	}

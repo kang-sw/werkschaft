@@ -35,6 +35,11 @@ func TestRemoteDomainDurableProofSurvivesWakeCacheEviction(t *testing.T) {
 
 func TestRemoteDomainRejectsUnprovenDurableRows(t *testing.T) {
 	p, _ := fixture(t)
+	// A controller can acknowledge cleanup while its hosted row is still
+	// running. That transient wake must not outrun the terminal store commit.
+	if err := p.Wake(WakeMeta{Domain: "remote", Lane: "build", Profile: "builder", Event: "released", Remote: []byte(`{"cleanup_acknowledged":true}`)}); err != nil {
+		t.Fatal(err)
+	}
 	for _, row := range []execjob.HostedJobRow{
 		{State: execjob.HostedRunning, RemoteCleanupState: execjob.RemoteCleanupAcked},
 		{State: execjob.HostedLost},
@@ -43,7 +48,12 @@ func TestRemoteDomainRejectsUnprovenDurableRows(t *testing.T) {
 		row.LockDomain, row.LockProfile, row.LockLane = "remote", "builder", "build"
 		p.SetRemoteCleanupProofs([]execjob.HostedJobRow{row})
 		if empty, err := p.DomainEmptyProfile("builder", "build", row.LockDomain); empty || err == nil {
-			t.Fatalf("unproven row certified: %+v", row)
+			t.Fatalf("unproven row certified despite pending commit: %+v", row)
+		}
+		row.State, row.RemoteCleanupState = execjob.HostedExited, execjob.RemoteCleanupAcked
+		p.SetRemoteCleanupProofs([]execjob.HostedJobRow{row})
+		if empty, err := p.DomainEmptyProfile("builder", "build", row.LockDomain); !empty || err != nil {
+			t.Fatalf("committed proof not published: %v %v", empty, err)
 		}
 	}
 }

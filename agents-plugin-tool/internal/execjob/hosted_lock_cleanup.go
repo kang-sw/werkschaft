@@ -45,59 +45,45 @@ func (h *Hosted) RecordRemoteCleanup(profile, lane, domain string, remote json.R
 		if j.row.RemoteCleanupState == RemoteCleanupAcked {
 			state = RemoteCleanupAcked
 		}
-		if j.row.RemoteCleanupState == state {
-			terminal := j.row.Terminal()
+		if j.row.RemoteCleanupState == state && (!j.row.Terminal() || !j.remoteCleanupPending) {
 			h.mu.Unlock()
-			// An unchanged acknowledgement is I/O-free unless its write failed.
-			j.saveMu.Lock()
-			failed := j.saveErr != nil
-			j.saveMu.Unlock()
-			if terminal && failed {
-				h.mu.Lock()
-				row, rev := h.snapLocked(j)
-				h.mu.Unlock()
-				if err := h.save(j, row, rev); err != nil {
-					return err
-				}
-				h.runningChanged()
-				return nil
-			}
 			return nil
 		}
-		previous := j.row.RemoteCleanupState
 		j.row.RemoteCleanupState = state
+		j.remoteCleanupPending = true
 		terminal := j.row.Terminal()
-		j.remoteCleanupPending = terminal
-		row, rev := h.snapLocked(j)
-		h.mu.Unlock()
+		var row HostedJobRow
+		var rev uint64
 		if terminal {
-			if err := h.save(j, row, rev); err != nil {
-				h.mu.Lock()
-				j.row.RemoteCleanupState = previous
-				j.remoteCleanupPending = false
-				h.mu.Unlock()
-				return err
-			}
+			row, rev = h.snapLocked(j)
 		}
-		h.mu.Lock()
-		j.remoteCleanupPending = false
 		h.mu.Unlock()
+		// Publish the pending row before a wake can populate transient proof.
 		h.runningChanged()
+		if terminal {
+			// save opens the gate only after a successful terminal Put. Keep the
+			// candidate on failure so an identical acknowledgement can retry.
+			return h.save(j, row, rev)
+		}
 		return nil
 	}
 	h.mu.Unlock()
 	return nil
 }
 
-// syncRemoteCleanupProofs pins proof for precisely the retained terminal rows.
+// syncRemoteCleanupProofs pins commit eligibility for every retained remote row.
 // The projector's bounded transient wake cache is not durable authority.
 func (h *Hosted) syncRemoteCleanupProofs() {
 	if sink, ok := h.opts.Locks.(interface{ SetRemoteCleanupProofs([]HostedJobRow) }); ok {
 		h.mu.Lock()
 		rows := make([]HostedJobRow, 0)
 		for _, j := range h.jobs {
-			if !j.remoteCleanupPending && j.row.RemoteCleanupProven() {
-				rows = append(rows, j.row)
+			if j.row.LockProfile != "" && j.row.LockDomain != "" {
+				row := j.row
+				if j.remoteCleanupPending {
+					row.RemoteCleanupState = ""
+				}
+				rows = append(rows, row)
 			}
 		}
 		h.mu.Unlock()

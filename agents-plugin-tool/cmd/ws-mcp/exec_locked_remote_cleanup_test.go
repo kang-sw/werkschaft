@@ -105,8 +105,13 @@ func TestHostedRemoteCleanupSurvivesRestartAndFullQuit(t *testing.T) {
 			}
 			wstestutil.WaitFor(t, 30*time.Second, "terminal remote row with cleanup proof", func() (bool, string) {
 				row, e := hosted.Get("lead", v.ID)
-				return e == nil && row.Terminal() && row.RemoteCleanupState == wantProof,
-					fmt.Sprintf("view=%+v err=%v", row, e)
+				// A terminal RAM snapshot can precede its SQLite commit. Wait for
+				// committed eligibility before checking the successful quit path.
+				survivors := hosted.LockSurvivors()
+				empty, proofErr := projection.DomainEmptyProfile("build", "heavy", v.LockDomain)
+				return e == nil && row.Terminal() && row.RemoteCleanupState == wantProof &&
+						(wantProof == "" || (len(survivors) == 0 && empty && proofErr == nil)),
+					fmt.Sprintf("view=%+v err=%v survivors=%+v empty=%v proofErr=%v", row, e, survivors, empty, proofErr)
 			})
 			if mode == "rejected_before_ssh" {
 				if _, err = os.Stat(remote.counter); !os.IsNotExist(err) {
