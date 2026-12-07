@@ -558,3 +558,45 @@ test("stale snapshots for stop, harness, and ensure are skipped while preserving
   assert.equal(digestOnlyCtx.env.getDigestConfirmHost().hidden, false);
   assert.equal(digestOnlyCtx.env.storageMap.has("ws.command_modal.draft.lead-a"), false);
 });
+
+for (const superseder of ["harness", "get"] as const) {
+  test("delayed harness response cannot overwrite newer " + superseder + " selection", async () => {
+    const state = (harness: string) => ({
+      lead_reply_id: "lead-a", mini_reply_id: "mini-1", iframe_url: "/s/mini-1",
+      active: false, running: false, available_harnesses: ["claude", "codex"],
+      explicit: { harness }, resolved: { harness },
+    });
+    const ctx = setupDeferredResetEnv({
+      miniReplyId: "mini-1",
+      onGetState: (_url, index) => jsonResp(state(index === 0 ? "claude" : "codex")),
+    });
+    const { env } = ctx;
+    env.api.open();
+    await flushMicrotasks();
+    const pick = (label: string) => {
+      env.getInput().parentNode!.children[2]!.click();
+      const option = env.doc.body.querySelectorAll("*").find(
+        (n) => n.classList.contains("cq-hpick-opt") && n.children.some((c) => c.textContent === label),
+      );
+      assert.ok(option);
+      option.click();
+    };
+    pick("claude");
+    await flushMicrotasks();
+    assert.equal(ctx.calls.harness(), 1);
+    if (superseder === "harness") {
+      pick("codex");
+      await flushMicrotasks();
+      ctx.gate.harness(1).resolve(jsonResp(state("codex")));
+    } else {
+      // Reopening starts an authoritative GET while the older mutation is in flight.
+      env.api.open();
+    }
+    await flushMicrotasks();
+    assert.equal(env.composerState.selection.harness, "codex");
+    ctx.gate.harness(0).resolve(jsonResp(state("claude")));
+    await flushMicrotasks();
+    assert.equal(env.composerState.selection.harness, "codex", "newer selection survives delayed response");
+    env.api.close();
+  });
+}
