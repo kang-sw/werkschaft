@@ -78,6 +78,9 @@ func (d *Daemon) WorkspacePeers(replyID string) ([]SessionPeer, error) {
 	caller := -1
 	now := d.index.opts.Now()
 	for _, session := range sessions {
+		if d.isMiniSession(session.ReplyID) {
+			continue
+		}
 		reg := session.Registration
 		companion := ""
 		parent, child := reg.ParentReplyID, reg.Agent || reg.ParentReplyID != ""

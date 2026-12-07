@@ -57,6 +57,10 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if replyID, sub, _ := strings.Cut(rest, "/"); sub == "mini-chat" || strings.HasPrefix(sub, "mini-chat/") {
+		d.handleMiniChat(w, r, replyID, strings.TrimPrefix(sub, "mini-chat"))
+		return
+	}
 	if replyID, sub, _ := strings.Cut(rest, "/"); sub == "message" || sub == "cancel" || sub == "steer" || sub == "steer-all" || sub == "interrupt" {
 		d.handleInboxWrite(w, r, replyID, sub)
 		return

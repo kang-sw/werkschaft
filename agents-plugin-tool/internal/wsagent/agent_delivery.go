@@ -675,6 +675,9 @@ func (r *Runner) removeWebResearchScratchOnPurge(rec Record) {
 // ForgetClosed drops a closed or handed-off conversation and any private
 // record. It returns whether the caller may remove the session directory.
 func (r *Runner) ForgetClosed(id string) bool {
+	if err := r.closeOwnedMini(id); err != nil {
+		return false
+	}
 	rec, purge := r.forgetClosed(id)
 	if purge && !r.CronKnown(id) {
 		if rec.ReplyID != "" {
