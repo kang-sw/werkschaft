@@ -38,6 +38,13 @@
     wheelRawByKey.forEach(function (_, key) { keys.add(key); });
     keys.forEach(function (key) { viewWrite(table, "z:" + key, { zoom: getMockupZoom(key), zoomRaw: wheelRawByKey.get(key) || getMockupZoom(key) }); });
   }
+  function viewSave() {
+    viewSnapshot();
+    Object.keys(globalMounts).forEach(function (id) {
+      var m = globalMounts[id];
+      if (m.handle && !m.unavail && m.kind === "preview") viewWrite(viewTable(true), "c:" + id, window.WsPreview.viewState(m.card));
+    });
+  }
   function viewMount() {
     viewSnapped = false; viewScrollPending.clear(); viewZoomKeys.clear();
     var table = viewTable(false);
@@ -50,11 +57,22 @@
       if (state.zoomRaw !== 1) wheelRawByKey.set(id, state.zoomRaw || state.zoom);
     });
   }
-  function viewTryBody(body) {
+  function viewTryBody(body, final) {
     var state = viewScrollPending.get(body), sec = body.parentNode;
     if (!state || !viewLive(body) || (sec && (sec.hasAttribute("data-wb-stub") || sec.hasAttribute("data-wb-virtual")))) return;
+    // History admission/frame sizing can leave a live body with no range yet.
+    if (!final && ((state.scrollTop || 0) > body.scrollHeight - body.clientHeight ||
+        (state.scrollLeft || 0) > body.scrollWidth - body.clientWidth)) return;
     body.scrollTop = state.scrollTop || 0; body.scrollLeft = state.scrollLeft || 0;
     viewScrollPending.delete(body);
+  }
+  function viewCancel(target) {
+    var body = target && target.closest && target.closest(".gal-pbody");
+    if (body) viewScrollPending.delete(body);
+  }
+  function viewFinish(root) {
+    var body = root && root.closest && root.closest(".gal-pbody");
+    if (body && root._wbFillPending === false && !root._wbHistoryFilling && !(root._wbHistoryPending || []).length && !root.querySelector(".history-gap[data-lazy]")) viewTryBody(body, true);
   }
   function viewRestoreBody(body, ref) {
     if (!body) return;

@@ -249,7 +249,7 @@
   }
 
   window.WsCards = {
-    snapshotView: viewSnapshot,
+    snapshotView: viewSave,
     viewLive: viewLive,
     explorerViewState: explorerViewState, restoreExplorerView: restoreExplorerView, restoreInlineView: restoreInlineView,
     icon: licon,

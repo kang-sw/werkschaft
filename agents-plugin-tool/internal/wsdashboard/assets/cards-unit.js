@@ -90,6 +90,7 @@
           }
         }
       }
+      viewFinish(scope);
       return;
     }
     [board, galEl, cvPages].forEach(function (box) {

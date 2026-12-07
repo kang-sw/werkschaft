@@ -26,12 +26,11 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
   try {
     const ctx = await browser.newContext({viewport:{width:2560,height:1000},reducedMotion:'reduce'});
     await ctx.addInitScript(({prefix,record}) => {
+      // Context init also runs in sandboxed document frames; only host frames own storage.
+      try { void localStorage; } catch { return; }
       if(!localStorage.getItem(prefix+'livesession')) localStorage.setItem(prefix+'livesession',JSON.stringify(record));
       if(!localStorage.getItem(prefix+'livepeer')) localStorage.setItem(prefix+'livepeer',JSON.stringify({cards:[],topics:[]}));
       if(!localStorage.getItem('ws.dashboard.bgal.cursor')) localStorage.setItem('ws.dashboard.bgal.cursor','{"scope":"session"}');
-      window.__scrollWrites=[];
-      const scroll=Object.getOwnPropertyDescriptor(Element.prototype,'scrollTop');
-      Object.defineProperty(Element.prototype,'scrollTop',{...scroll,set(value){scroll.set.call(this,value);if(this.matches('.bc-body') && this.closest('[data-card="pv"]')) __scrollWrites.push({value,actual:scroll.get.call(this),height:this.clientHeight,range:this.scrollHeight-this.clientHeight,style:this.style.contentVisibility});}});
       document.addEventListener('DOMContentLoaded',() => {
         const css=document.createElement('style'); css.textContent='.pv-sand {min-height:1800px}'; document.head.append(css);
       });
@@ -70,7 +69,7 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     assert.equal(expected.preview.top,321); assert.equal(expected.inline.scrollTop,234); assert.equal(expected.topic,222);
     try { await f.waitForFunction(()=>WsCards.list('preview').find(c=>c.id==='pv').body.scrollTop===321); }
     catch(e) {
-      console.log('page-back-failure',JSON.stringify(await f.evaluate(()=>{const c=WsCards.list('preview').find(c=>c.id==='pv'),b=c.body;return {writes:__scrollWrites,pending:c._previewScroll,memo:top.WsShell.memo('ws.gallery.view',64,0).table('livesession').get('c:pv'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,selfVisible:b.checkVisibility({contentVisibilityAuto:true}),childVisible:b.firstElementChild.checkVisibility({contentVisibilityAuto:true})};})));
+      console.log('page-back-failure',JSON.stringify(await f.evaluate(()=>{const c=WsCards.list('preview').find(c=>c.id==='pv'),b=c.body;return {pending:c._previewScroll,memo:top.WsShell.memo('ws.gallery.view',64,0).table('livesession').get('c:pv'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,selfVisible:b.checkVisibility({contentVisibilityAuto:true}),childVisible:b.firstElementChild.checkVisibility({contentVisibilityAuto:true})};})));
       throw e;
     }
     console.log('PASS in-session page-away/page-back preserves preview scroll');
@@ -126,7 +125,11 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     await swap(f,'histsession');
     await f.locator('.gal-global-unavail[data-reason="history"]').waitFor({state:'visible'});
     await swap(f,'livesession');
-    await f.waitForFunction(()=>document.querySelector('[data-global-card="global"] .bc-body').scrollTop===187);
+    try { await f.waitForFunction(()=>document.querySelector('[data-global-card="global"] .bc-body').scrollTop===187); }
+    catch(e) {
+      console.log('global-restore-failure',JSON.stringify(await f.evaluate(()=>{const b=document.querySelector('[data-global-card="global"] .bc-body');return {memo:top.WsShell.memo('ws.gallery.global-view',1,0).table('panels').get('c:global'),top:b.scrollTop,height:b.clientHeight,scrollHeight:b.scrollHeight,live:WsCards.viewLive(b),visibility:getComputedStyle(b).contentVisibility};})));
+      throw e;
+    }
     assert.equal(await f.locator('[data-global-card="global"] .d-zoom-pct').textContent(),'125%');
     assert.equal(await f.evaluate(()=>top.WsShell.memo('ws.gallery.global-view',1,0).table('panels').size),1);
     console.log('PASS (d) global preview scroll and zoom survive live -> history -> live');
@@ -143,6 +146,7 @@ async function ready(f) { await f.waitForFunction(() => WsCards.list('preview').
     });
     console.log('PASS (c) 65th session evicts oldest only; 300 cards retained; global memo isolated');
     assert.deepEqual(errors,[],'no browser errors');
+    console.log('PASS GalleryViewStateBrowser (a,b,c,d,g); skipped=0');
     await ctx.close();
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exit(1);});

@@ -89,9 +89,32 @@ test('inline restore waits until the explorer stands in its docked pane', () => 
 
 test('docked body replay waits for stub hydration and retries on the existing wrap hook', () => {
   const c=runtime();let stub=true;
-  const body={clientWidth:100,clientHeight:100,isConnected:true,scrollTop:0,scrollLeft:0,parentNode:{hasAttribute:key=>stub && key==='data-wb-stub'}};
+  const body={clientWidth:100,clientHeight:100,scrollWidth:100,scrollHeight:100,isConnected:true,scrollTop:0,scrollLeft:0,parentNode:{hasAttribute:key=>stub && key==='data-wb-stub'}};
   c.viewWrite(c.viewTable(false),'p:t:deep',{scrollTop:222});
   c.viewRestoreBody(body,'t:deep'); assert.equal(body.scrollTop,0);assert.equal(c.viewScrollPending.has(body),true);
-  stub=false;c.viewRestoreBody(body,'t:deep');assert.equal(body.scrollTop,222);assert.equal(c.viewScrollPending.has(body),false);
+  stub=false;c.viewRestoreBody(body,'t:deep');assert.equal(body.scrollTop,0);assert.equal(c.viewScrollPending.has(body),true);
+  body.scrollHeight=400;c.viewRestoreBody(body,'t:deep');assert.equal(body.scrollTop,222);assert.equal(c.viewScrollPending.has(body),false);
   body.scrollTop=42;c.viewRestoreBody(body,'t:deep');assert.equal(body.scrollTop,42);
+});
+
+
+test('completed short history clamps once and explicit input cancels a pending topic', () => {
+  const c=runtime(); let top=0, pending=true;
+  const body={clientWidth:100,clientHeight:100,scrollWidth:100,scrollHeight:180,isConnected:true,parentNode:{hasAttribute:()=>false},scrollLeft:0,
+    get scrollTop(){return top;},set scrollTop(value){top=Math.min(value,80);}};
+  const root={closest:()=>body,querySelector:()=>null,_wbHistoryPending:[{}],_wbHistoryFilling:false,_wbFillPending:false};
+  c.viewScrollPending.set(body,{scrollTop:222});c.viewFinish(root);assert.equal(top,0);assert.equal(c.viewScrollPending.has(body),true);
+  root._wbHistoryPending=[];c.viewFinish(root);assert.equal(top,80);assert.equal(c.viewScrollPending.has(body),false);
+  c.viewScrollPending.set(body,{scrollTop:222});c.viewCancel({closest:()=>body});c.viewFinish(root);assert.equal(top,80);assert.equal(c.viewScrollPending.has(body),false);
+});
+
+
+test('cold save snapshots globals independently of the guarded session snapshot', () => {
+  const c=runtime();let state={scrollTop:187,zoom:1.25},unmounts=0;
+  c.window={WsPreview:{viewState:()=>state}};
+  c.globalMounts={global:{kind:'preview',handle:{unmount:()=>unmounts++},unavail:false,card:{}}};
+  c.viewSave();assert.equal(c.viewRead(c.viewTable(true),'c:global').scrollTop,187);
+  state=null;c.viewSave();assert.equal(c.viewRead(c.viewTable(true),'c:global').scrollTop,187);
+  state={scrollTop:0,zoom:1};c.viewSave();assert.equal(c.viewTable(true).has('c:global'),false);
+  assert.equal(unmounts,0);
 });
