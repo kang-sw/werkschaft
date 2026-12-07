@@ -11,7 +11,9 @@ import (
 
 // TopicRangeQuery selects raw stored entries using an exclusive durable eN
 // cursor. Before distinguishes before=0 (empty) from after=0 (topic start).
-// Limit counts stored entries, including entries presentation hides.
+// Limit caps renderable entries per page. Hidden raw rows are scanned within
+// the bounded per-request rangeScanBudget; first_seq, last_seq and remaining
+// still describe raw stored rows over the scanned span.
 type TopicRangeQuery struct {
 	Before        bool
 	Cursor, Limit int
