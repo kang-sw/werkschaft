@@ -2,9 +2,11 @@ package wsauditstore
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,26 +57,83 @@ func TestArchiveStartupReconcilesInterruptedUnlink(t *testing.T) {
 }
 
 func TestArchiveStartupCorruptionKeepsGoodRaw(t *testing.T) {
-	s, first, raw := archiveSeed(t, nil)
-	archiveFreeze(t, s, first.id)
-	seg := archiveEntry(t, s, first.id)
-	archiveRestoreRaw(t, s, first, raw)
-	path := filepath.Join(s.opts.ArchiveRoot, "sess", seg.archiveName)
-	if err := os.WriteFile(path, []byte("corrupt gzip"), 0o600); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name     string
+		truncate int
+		size     int
+		valid    bool
+	}{
+		{name: "bad-header"},
+		{name: "valid-short-final-chunk", size: (32 << 10) + 17, valid: true},
+		{name: "valid-exact-buffer-multiple", size: 2 * (32 << 10), valid: true},
 	}
-	root := s.opts.Root
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
+	for missing := 1; missing <= 8; missing++ {
+		tests = append(tests, struct {
+			name     string
+			truncate int
+			size     int
+			valid    bool
+		}{name: fmt.Sprintf("missing-trailer-%d", missing), truncate: missing})
 	}
-	reopened, log := openTest(t, root, nil)
-	seg = archiveEntry(t, reopened, first.id)
-	if !seg.raw || !strings.Contains(log.String(), "RAW kept") {
-		t.Fatalf("corrupt gzip removed RAW: %+v log=%s", seg, log.String())
-	}
-	actual, err := os.ReadFile(filepath.Join(root, "sess", segmentName(1)))
-	if err != nil || !bytes.Equal(actual, raw) {
-		t.Fatalf("good RAW changed: %v", err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s, first, raw := archiveSeed(t, nil)
+			archiveFreeze(t, s, first.id)
+			seg := archiveEntry(t, s, first.id)
+			if tc.size > 0 {
+				// Blank JSONL lines preserve the ring while setting an exact size.
+				raw = append(raw, bytes.Repeat([]byte("\n"), tc.size-len(raw))...)
+			}
+			archiveRestoreRaw(t, s, first, raw)
+			var compressed bytes.Buffer
+			gz := gzip.NewWriter(&compressed)
+			if _, err := gz.Write(raw); err != nil {
+				t.Fatal(err)
+			}
+			if err := gz.Close(); err != nil {
+				t.Fatal(err)
+			}
+			body := compressed.Bytes()
+			if tc.truncate > 0 {
+				body = body[:len(body)-tc.truncate]
+				reader, err := gzip.NewReader(bytes.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				decoded, err := io.ReadAll(reader)
+				if err != io.ErrUnexpectedEOF || !bytes.Equal(decoded, raw) {
+					t.Fatalf("fixture must decode all RAW with truncated trailer: %v", err)
+				}
+				if err := reader.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else if !tc.valid {
+				body = []byte("corrupt gzip")
+			}
+			path := filepath.Join(s.opts.ArchiveRoot, "sess", seg.archiveName)
+			if err := os.WriteFile(path, body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			root := s.opts.Root
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, log := openTest(t, root, nil)
+			seg = archiveEntry(t, reopened, first.id)
+			actual, err := os.ReadFile(filepath.Join(root, "sess", segmentName(1)))
+			if tc.valid {
+				if seg.raw || !os.IsNotExist(err) || !bytes.Equal(archiveBody(t, reopened, seg), raw) {
+					t.Fatalf("valid gzip not reconciled: %+v err=%v log=%s", seg, err, log.String())
+				}
+			} else {
+				if !seg.raw || !strings.Contains(log.String(), "RAW kept") {
+					t.Fatalf("corrupt gzip removed RAW: %+v log=%s", seg, log.String())
+				}
+				if err != nil || !bytes.Equal(actual, raw) {
+					t.Fatalf("good RAW changed: %v", err)
+				}
+			}
+		})
 	}
 }
 
