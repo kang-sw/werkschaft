@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,6 +30,10 @@ func inspectFixtureEnv(t *testing.T, f *controllerFixture) {
 
 func TestLockRemoteInspectionSnapshotFence(t *testing.T) {
 	f := newControllerFixture(t)
+	// Inspection requires the second attempt to queue behind the first until fenced.
+	if err := os.WriteFile(f.profile, []byte(`{"lanes":{"heavy":{"max_concurrent":1}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
 	inspectFixtureEnv(t, f)
 	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 2*time.Minute))
 	defer cancel()

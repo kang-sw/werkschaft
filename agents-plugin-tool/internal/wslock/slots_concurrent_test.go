@@ -44,19 +44,25 @@ func TestMultiSlotConcurrentAdmission(t *testing.T) {
 		active[a.Slot] = r
 		return r
 	}
-	for i := 0; i < 3; i++ {
-		receive()
-	}
-	// All three critical domains stay alive until explicitly released. Every
-	// other contender must have completed a scan that observed full capacity.
-	for _, r := range runs {
-		select {
-		case <-r.done:
-		default:
-			r.waitBlocked(t, 0)
-		}
-	}
+	// Critical sections must finish independently of how many peers have
+	// entered. A late tentative claim can collide with an already committed
+	// higher-ticket holder and must wait for that holder's release. Requiring
+	// all three slots to enter first would deadlock this valid interleaving.
+	// TestMultiSlotParallelAndSteadyState separately proves full N=3 capacity.
+	received := 0
 	for completed := 0; completed < len(runs); completed++ {
+		if len(active) == 0 {
+			receive()
+			received++
+		}
+		// Include every admission already reported before releasing a holder.
+		for received < len(runs) && len(entered) > 0 {
+			receive()
+			received++
+		}
+		if len(active) > 3 {
+			t.Fatalf("capacity exceeded: %d", len(active))
+		}
 		var slot int
 		var r *slotRun
 		for slot, r = range active {
@@ -67,9 +73,6 @@ func TestMultiSlotConcurrentAdmission(t *testing.T) {
 		}
 		r.release(t)
 		delete(active, slot)
-		if completed < len(runs)-3 {
-			receive()
-		}
 	}
 	if len(active) != 0 {
 		t.Fatal(fmt.Sprint(active))

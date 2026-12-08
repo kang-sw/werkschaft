@@ -142,31 +142,23 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Heavy/contending only: builds/tests, installs, packaging, remote offload. Fast/light work uses exec.shell/run.
+     * Heavy builds/tests/install/offload. Fast work: exec.shell/run.
      * @tier 0
      * @dev_only
      * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
      */
     function locked(args: {
-      /** Your ws session key. */
       session_key: string;
       /** Shell line. */
       cmd?: string;
       /** Program without a shell. */
       exe?: string;
-      /** Literal argv. */
       args?: string[];
-      /** Working directory. */
       cwd?: string;
-      /** Environment overlay. */
       env?: Record<string, string>;
-      /** Text stdin. */
       stdin?: string;
-      /** Keep stdin open. */
       stdin_open?: boolean;
-      /** Return immediately. */
       async?: boolean;
-      /** Output byte limit. */
       max_bytes?: number;
       /** Lane; default "default". */
       lane?: string;
@@ -174,17 +166,16 @@ declare namespace ws {
       profile?: string | null;
       /** Payload seconds, integer 0..604800; 0 disables. */
       timeout_sec?: number;
-      /** Duration display hint. */
       eta?: string;
       /** Profile only: root-relative sync directories. */
       sync_dirs?: string[];
       /** Profile only: root-relative artifact paths. */
       fetch_paths?: string[];
-      /** Claim all slots in the lane exclusively. */
+      /** Claim all lane slots. */
       exclusive?: boolean;
-      /** Queue priority; "user" queues ahead of normal waiters without preempting active holders. */
+      /** user precedes normal waiters; holders continue. */
       priority?: "normal" | "user";
-      /** Windows only: allow descendants to use CREATE_BREAKAWAY_FROM_JOB (e.g. Chromium/SwiftShader). */
+      /** Windows: allow CREATE_BREAKAWAY_FROM_JOB children. */
       job_breakaway?: boolean;
     }): string;
   }
