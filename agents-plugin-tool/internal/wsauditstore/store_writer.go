@@ -36,8 +36,13 @@ func (s *Store) run() {
 			if len(batch) == 0 {
 				break
 			}
-			for _, j := range batch {
-				s.handle(j)
+			for i := 0; i < len(batch); {
+				if batch[i].kind == jobAppend && i+1 < len(batch) && (batch[i+1].kind == jobAppend || batch[i+1].kind == jobFinalize) && batch[i+1].session == batch[i].session {
+					i += s.appendReady(batch[i:])
+				} else {
+					s.handle(batch[i])
+					i++
+				}
 			}
 			// A steady stream of work must not starve retention or idle
 			// handle eviction: ticks that came due run between batches.
@@ -100,7 +105,7 @@ func (s *Store) shutdown() {
 					r.clearPending()
 				}
 			}
-			r.close()
+			r.retire()
 		}
 		info.mu.Unlock()
 	}
@@ -287,7 +292,7 @@ func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsau
 	r.clearPending()
 	delete(s.dirty, info)
 	r.segs[len(r.segs)-1].events++
-	r.index(ev, id)
+	r.index(ev, id, eventIndex{segment: r.writeSeq, offset: r.segs[len(r.segs)-1].size - int64(len(evLine)), size: len(evLine)})
 	info.lastSeen = maxTime(info.lastSeen, s.opts.Now())
 	return nil
 }

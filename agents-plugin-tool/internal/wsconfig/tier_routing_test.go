@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 var testTierRoles = []TierRole{
@@ -508,11 +510,13 @@ func TestLoadTierGraphProjectReplacesGlobalAndKeepsLegacyTokensOnAParseError(t *
 		t.Fatal(err)
 	}
 
+	wsstate.InvalidateReadCache(project)
 	// A malformed global value refuses role tiers and keeps legacy ones.
 	global := filepath.Join(home, "config.json")
 	if err := os.WriteFile(global, []byte(`{"schema_version":1,"overrides":{"agent.tier_aliases":"quick=claude.small"},"structured_overrides":{"agent.tier_routing":{"nodes":{"review":{"*":"codex.huge"}}}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	wsstate.InvalidateReadCache(global) // emulate a local writer; lease expiry is covered separately
 	g, err = LoadTierGraph(opts, testTierRoles, testHarnesses)
 	if err != nil {
 		t.Fatal(err)

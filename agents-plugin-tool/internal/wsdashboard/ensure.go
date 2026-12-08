@@ -200,7 +200,7 @@ func Ensure(ctx context.Context, opts EnsureOptions) (Outcome, error) {
 	spawns := 0
 	for {
 		intent := StartIntentAbsence
-		previous, readErr := ReadEndpoint(opts.Dir)
+		previous, readErr := readEndpoint(opts.Dir, 0)
 		if readErr == nil {
 			info, err := Health(ctx, client, previous)
 			if opts.DesktopStart && err == nil && !opts.Predecessor.matches(previous, info) {
@@ -293,7 +293,7 @@ func replaceWithPreparedSuccessor(ctx context.Context, client *http.Client, opts
 	}()
 	// Process creation can block under antivirus. Recheck the endpoint and
 	// REST identity immediately before draining the predecessor.
-	current, err := ReadEndpoint(opts.Dir)
+	current, err := readEndpoint(opts.Dir, 0)
 	if err != nil {
 		return errors.New("dashboard: predecessor endpoint became unreadable")
 	}
@@ -302,7 +302,7 @@ func replaceWithPreparedSuccessor(ctx context.Context, client *http.Client, opts
 		health.Version != previousHealth.Version || (opts.DesktopStart && !opts.Predecessor.matches(current, health)) {
 		return errors.New("dashboard: predecessor changed before drain")
 	}
-	if rechecked, err := ReadEndpoint(opts.Dir); err != nil || rechecked != current {
+	if rechecked, err := readEndpoint(opts.Dir, 0); err != nil || rechecked != current {
 		return errors.New("dashboard: predecessor endpoint changed before drain")
 	}
 	fmt.Fprintf(logw, "dashboard: successor %s ready; requesting shutdown of daemon %s\n", opts.Version, health.Version)
@@ -372,7 +372,7 @@ func waitForSuccessor(ctx context.Context, client *http.Client, opts EnsureOptio
 		return false
 	}
 	for {
-		ep, err := ReadEndpoint(opts.Dir)
+		ep, err := readEndpoint(opts.Dir, 0)
 		switch {
 		case err != nil:
 			readErr = err

@@ -88,7 +88,7 @@ func TestReadRegistrationsWarmSweepZeroStatsZeroReads(t *testing.T) {
 		t.Fatalf("after removal: %d rows, want %d", len(got), n-1)
 	}
 	// An in-place edit that leaves the directory stamp alone is still found by a
-	// point read (always stat-based), and by a sweep once the bound lapses.
+	// authoritative point read, and by a sweep once the bound lapses.
 	ageRegistration(t, dir, "listed009")
 	ReadRegistrations(dir)
 	ReadRegistrations(dir)
@@ -105,7 +105,7 @@ func TestReadRegistrationsWarmSweepZeroStatsZeroReads(t *testing.T) {
 	if err := os.Chtimes(path, later, later); err != nil {
 		t.Fatal(err)
 	}
-	if r, err := ReadRegistration(dir, "listed009"); err != nil || r.Harness != "codexx" {
+	if r, err := readRegistration(dir, "listed009", 0); err != nil || r.Harness != "codexx" {
 		t.Fatalf("point read missed in-place edit: %+v %v", r, err)
 	}
 }

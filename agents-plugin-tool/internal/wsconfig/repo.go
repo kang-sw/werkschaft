@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -75,15 +76,15 @@ func loadRepoConfig(opts Options) (Config, error) {
 	if !ok {
 		return Config{}, nil
 	}
-	raw, err := wsstate.ReadFileCached(path) // stat-revalidated, as loadConfigFile
+	raw, err := wsstate.ReadFileCachedWithLease(path, 2*time.Second) // leased, as loadConfigFile
 	if os.IsNotExist(err) {
 		return Config{}, nil // absent committed file — empty repo layer, not an error
 	}
 	if err != nil {
 		return Config{}, fmt.Errorf("read repo ws config %s: %w", path, err)
 	}
-	var cfg Config
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	cfg, err := parseConfigCached(path, raw)
+	if err != nil {
 		return Config{}, fmt.Errorf("parse repo ws config %s: %w", path, err)
 	}
 	return cfg, nil

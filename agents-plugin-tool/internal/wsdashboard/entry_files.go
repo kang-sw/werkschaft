@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -47,20 +48,27 @@ func (c *entryFiles) readRing(replyID, dir string) ([]wslive.RingRecord, error) 
 // with every record already read taken from the cache. A nil cache reads
 // every record.
 func (c *entryFiles) readDrained(replyID, dir string) ([]wsinbox.Record, error) {
-	records, _, err := c.readDrainedComplete(replyID, dir)
+	// Page and acknowledgement reads retain next-check freshness for external
+	// deliveries, including writers that have not sent a nudge yet.
+	records, _, err := c.readDrainedCompleteWithin(replyID, dir, 0)
 	return records, err
 }
 
-// readDrainedComplete retains successfully parsed files but leaves partial
-// fills retryable by the rail's generation cache.
+// readDrainedComplete supplies the rail's derived view. Its listing lease is
+// invalidated by inbox mutations and external nudges, matching the rail's
+// existing generation cache; partial fills remain retryable.
 func (c *entryFiles) readDrainedComplete(replyID, dir string) ([]wsinbox.Record, bool, error) {
+	return c.readDrainedCompleteWithin(replyID, dir, fileCacheValidationInterval)
+}
+
+func (c *entryFiles) readDrainedCompleteWithin(replyID, dir string, maxAge time.Duration) ([]wsinbox.Record, bool, error) {
 	if c == nil {
 		return wsinbox.DrainedComplete(dir)
 	}
 	c.mu.Lock()
 	c.drainedLists++
 	c.mu.Unlock()
-	names, err := wsinbox.DrainedNames(dir)
+	names, err := wsinbox.DrainedNamesWithin(dir, maxAge)
 	if err != nil {
 		return nil, false, err
 	}
@@ -95,21 +103,25 @@ func (c *entryFiles) readDrainedComplete(replyID, dir string) ([]wsinbox.Record,
 	return out, complete, nil
 }
 
-// readHeld is wsinbox.Held of the inbox at dir. Held entries change in
-// place (a merge, a steer), so they are read whole every time; the cache
-// only counts the reads.
+// readHeld is the authoritative wsinbox.Held of the inbox at dir. Entries
+// are immutable, but external deliveries can change the listing at any time.
 func (c *entryFiles) readHeld(dir string) ([]wsinbox.Record, error) {
-	records, _, err := c.readHeldComplete(dir)
+	records, _, err := c.readHeldCompleteWithin(dir, 0)
 	return records, err
 }
 
 func (c *entryFiles) readHeldComplete(dir string) ([]wsinbox.Record, bool, error) {
-	if c != nil {
-		c.mu.Lock()
-		c.heldReads++
-		c.mu.Unlock()
+	return c.readHeldCompleteWithin(dir, fileCacheValidationInterval)
+}
+
+func (c *entryFiles) readHeldCompleteWithin(dir string, maxAge time.Duration) ([]wsinbox.Record, bool, error) {
+	if c == nil {
+		return wsinbox.HeldComplete(dir)
 	}
-	return wsinbox.HeldComplete(dir)
+	c.mu.Lock()
+	c.heldReads++
+	c.mu.Unlock()
+	return wsinbox.HeldCompleteWithin(dir, maxAge)
 }
 
 // readClaimed reads staged runner claims (runner-claims/) whose delivery is

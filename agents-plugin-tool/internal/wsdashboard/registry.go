@@ -205,7 +205,8 @@ func LockRegistration(dir, replyID string) (unlock func(), err error) {
 	if err != nil {
 		return nil, fmt.Errorf("acquire the registration lock: %w", err)
 	}
-	return func() { _ = fl.Unlock() }, nil
+	forgetRegistration(RegistrationPath(dir, replyID))
+	return func() { forgetRegistration(RegistrationPath(dir, replyID)); _ = fl.Unlock() }, nil
 }
 
 // TryLockRegistration tries the row lock of session replyID under dir once,
@@ -228,7 +229,8 @@ func TryLockRegistration(dir, replyID string) (unlock func(), locked bool, err e
 	if !locked {
 		return nil, false, nil
 	}
-	return func() { _ = fl.Unlock() }, true, nil
+	forgetRegistration(RegistrationPath(dir, replyID))
+	return func() { forgetRegistration(RegistrationPath(dir, replyID)); _ = fl.Unlock() }, true, nil
 }
 
 // RegistrationPath is the registration file of session replyID under dir:
@@ -276,11 +278,14 @@ var errRegistrationMismatch = errors.New("registration identity mismatch")
 var registrationCache struct {
 	mu      sync.Mutex
 	entries map[string]registrationCacheEntry
+	epoch   uint64
 }
 
 type registrationCacheEntry struct {
-	info os.FileInfo
-	reg  Registration
+	info      os.FileInfo
+	reg       Registration
+	checkedAt time.Time
+	stable    bool
 	// dirInfo and dirAt are the session directory's listing stamp and when it
 	// last backed a full stat check; see readRegistrationListed.
 	dirInfo  os.FileInfo
@@ -293,6 +298,7 @@ type registrationCacheEntry struct {
 func forgetRegistration(path string) {
 	registrationCache.mu.Lock()
 	delete(registrationCache.entries, path)
+	registrationCache.epoch++
 	registrationCache.mu.Unlock()
 }
 
@@ -327,30 +333,34 @@ func (r Registration) clone() Registration {
 	return r
 }
 
-// ReadRegistration reads one session's registration.
-//
-// Every call stats the file; a parsed row is reused only while the file
-// stats as it did before the read that produced it (mode, size, mtime and
-// file identity, wsstate.SameFileMetadata) and that mtime was at least
-// fileCacheRacyWindow old at the read, the rule wsstate.ReadFileCached
-// follows. Writers replace the file whole (WriteRegistration), so every
-// change, in this process or another, gives it a new identity or stamp:
-// a row read under LockRegistration is as fresh as a re-read. A missing
-// file still answers the stat's os.ErrNotExist, and failures are not cached.
+// ReadRegistration reads one session with a two-second lease. Local writes,
+// row locks and authoritative index refreshes invalidate or bypass the lease.
+// External edits converge within two seconds on ordinary point reads.
 func ReadRegistration(dir, replyID string) (Registration, error) {
+	return readRegistration(dir, replyID, 2*time.Second)
+}
+
+func readRegistration(dir, replyID string, lease time.Duration) (Registration, error) {
 	if !ValidReplyID(replyID) {
 		return Registration{}, fmt.Errorf("invalid reply-id %q", replyID)
 	}
 	path := filepath.Join(SessionDir(dir, replyID), registrationFileName)
+	now := time.Now()
+	registrationCache.mu.Lock()
+	cached, ok := registrationCache.entries[path]
+	epoch := registrationCache.epoch
+	registrationCache.mu.Unlock()
+	if ok && lease > 0 && now.Sub(cached.checkedAt) < lease {
+		return cached.reg.clone(), nil
+	}
 	info, err := wsstate.Stat(path)
 	if err != nil {
 		forgetRegistration(path)
 		return Registration{}, err
 	}
-	registrationCache.mu.Lock()
-	cached, ok := registrationCache.entries[path]
-	registrationCache.mu.Unlock()
-	if ok && wsstate.SameFileMetadata(cached.info, info) {
+	if ok && cached.stable && wsstate.SameFileMetadata(cached.info, info) {
+		cached.checkedAt = now
+		cacheRegistration(path, cached, epoch)
 		return cached.reg.clone(), nil
 	}
 	raw, err := wsstate.ReadFileOnce(path)
@@ -371,17 +381,20 @@ func ReadRegistration(dir, replyID string) (Registration, error) {
 		forgetRegistration(path)
 		return Registration{}, fmt.Errorf("%w: registration %s names reply-id %q", errRegistrationMismatch, replyID, reg.ReplyID)
 	}
-	registrationCache.mu.Lock()
-	if time.Since(info.ModTime()) >= fileCacheRacyWindow {
-		if registrationCache.entries == nil {
-			registrationCache.entries = map[string]registrationCacheEntry{}
-		}
-		registrationCache.entries[path] = registrationCacheEntry{info: info, reg: reg.clone()}
-	} else {
-		delete(registrationCache.entries, path)
-	}
-	registrationCache.mu.Unlock()
+	cacheRegistration(path, registrationCacheEntry{info: info, reg: reg.clone(), checkedAt: now, stable: time.Since(info.ModTime()) >= fileCacheRacyWindow}, epoch)
 	return reg, nil
+}
+
+func cacheRegistration(path string, entry registrationCacheEntry, epoch uint64) {
+	registrationCache.mu.Lock()
+	defer registrationCache.mu.Unlock()
+	if epoch != registrationCache.epoch {
+		return
+	}
+	if registrationCache.entries == nil {
+		registrationCache.entries = map[string]registrationCacheEntry{}
+	}
+	registrationCache.entries[path] = entry
 }
 
 // ReadRegistrations reads every readable registration, skipping a directory
@@ -581,12 +594,12 @@ type agentRecordEnd struct {
 	CompanionRole  string `json:"companion_role"`
 	WhiteboardOnly bool   `json:"whiteboard_only"`
 	ClosedAt       string `json:"closed_at"`
-	HandedOffAt string `json:"handed_off_at"`
-	HolderID    string `json:"holder_id"`
-	Backend     string `json:"backend"`
-	Model       string `json:"model"`
-	Effort      string `json:"effort"`
-	Parent      *struct {
+	HandedOffAt    string `json:"handed_off_at"`
+	HolderID       string `json:"holder_id"`
+	Backend        string `json:"backend"`
+	Model          string `json:"model"`
+	Effort         string `json:"effort"`
+	Parent         *struct {
 		Kind    string `json:"kind"`
 		ReplyID string `json:"reply_id"`
 	} `json:"parent"`

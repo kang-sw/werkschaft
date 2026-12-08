@@ -238,7 +238,7 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 		r.forceRotate = true
 		if _, err := r.write(nil, s.limits.SegmentBytes(), math.MaxInt64, nil); err != nil {
 			if cold {
-				r.close()
+				r.retire()
 				left, _ := ringBytes(dir) // a torn header segment may have landed
 				s.mu.Lock()
 				s.total += left - info.bytes
@@ -267,7 +267,7 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 			// segment handle (whether it completed as a tombstone or failed
 			// mid-drop): close r.file, account bytes and tombstone state, and
 			// keep info unloaded so the next use replays what remains.
-			r.close()
+			r.retire()
 			left := r.bytes
 			if err != nil {
 				left, _ = ringBytes(dir)
@@ -285,7 +285,7 @@ func (s *Store) removeRing(info *sessionInfo, forget bool) error {
 		}
 	} else {
 		// No state worth keeping: the data goes whole.
-		r.close()
+		r.retire()
 		if rerr := removeAll(dir); rerr != nil {
 			err = fmt.Errorf("evict audit ring of session %s: %w", info.dir, rerr)
 		}
@@ -335,7 +335,7 @@ func (s *Store) forgetRing(info *sessionInfo) error {
 	defer info.changing()()
 	info.markScanned()
 	if r := info.ring; r != nil {
-		r.close()
+		r.retire()
 	}
 	dir := filepath.Join(s.opts.Root, info.dir)
 	err := removeAll(dir)
@@ -572,7 +572,7 @@ func (s *Store) unloadRing(info *sessionInfo, checkTTL bool, now time.Time, prot
 	info.led.Store(nil)
 	delete(s.resident, info)
 	s.mu.Unlock()
-	r.close()
+	r.retire()
 	end()
 	info.mu.Unlock()
 	return true

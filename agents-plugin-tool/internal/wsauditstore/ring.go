@@ -108,8 +108,8 @@ type segment struct {
 }
 
 // ring is one session's audit segment ring with its in-memory index. The
-// store's writer goroutine is its only mutator; reads take the session's mu
-// (events) or the ledger's mu (identities).
+// store's writer goroutine is its only mutator; readers snapshot offsets
+// under view or take the ledger's mu for identities.
 type ring struct {
 	session string
 	dir     string
@@ -122,15 +122,22 @@ type ring struct {
 	// view guards events and ids, the in-memory index readers copy from. The
 	// writer takes it only around in-memory changes, never across disk I/O.
 	view   sync.RWMutex
-	events []wsaudit.Envelope
+	events []eventIndex
 	ids    []*wsaudit.SourceID // parallel to events; nil for an unsourced event
 	// cut is set (under view) once this ring is known to have dropped older
 	// segments to capacity eviction: its oldest segment on disk at recovery
 	// was not the first, or it dropped one since. Time retention and session
 	// deletion remove the whole directory, so a ring started afterwards
 	// begins uncut.
-	cut bool
-	led *ledger
+	cut      bool
+	readers  map[uint64]*segmentReader // held handles, guarded by view
+	unloaded bool                      // a retired ring retries through the store
+	// replayEvents is set only on a transient cold reader, never a resident ring.
+	replayEvents *[]wsaudit.Envelope
+	writeSeq     uint64
+	writeOffset  int64
+	writeN       int
+	led          *ledger
 	// Control lines written ahead of the next record, or when the writer
 	// idles: loss lines in order, and the latest boundary per source.
 	pendingLoss     [][]byte
@@ -144,5 +151,5 @@ type ring struct {
 }
 
 func newRing(session, dir string) *ring {
-	return &ring{session: session, dir: dir, led: newLedger(), pendingFin: map[string]uint64{}}
+	return &ring{session: session, dir: dir, led: newLedger(), pendingFin: map[string]uint64{}, readers: map[uint64]*segmentReader{}}
 }

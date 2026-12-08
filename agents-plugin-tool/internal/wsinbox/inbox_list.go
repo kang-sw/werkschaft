@@ -270,7 +270,14 @@ func Held(dir string) ([]Record, error) {
 // HeldComplete is Held with a cache-fill completeness signal. A skipped
 // unreadable entry makes complete false, while readable entries remain usable.
 func HeldComplete(dir string) ([]Record, bool, error) {
-	records, complete, err := readAllComplete(dir)
+	return HeldCompleteWithin(dir, 0)
+}
+
+// HeldCompleteWithin is HeldComplete with the opt-in listing revalidation
+// window of NamesWithin. Entries are still read directly; delivery callers
+// should use HeldComplete for authoritative external-write freshness.
+func HeldCompleteWithin(dir string, maxAge time.Duration) ([]Record, bool, error) {
+	records, complete, err := readAllCompleteWithin(dir, maxAge)
 	if err != nil {
 		return records, complete, err
 	}
@@ -288,6 +295,13 @@ func Drained(dir string) ([]Record, error) { return readAll(DrainedDir(dir)) }
 
 // DrainedComplete is Drained with the same completeness signal as HeldComplete.
 func DrainedComplete(dir string) ([]Record, bool, error) { return readAllComplete(DrainedDir(dir)) }
+
+// DrainedCompleteWithin is DrainedComplete with the opt-in listing
+// revalidation window of NamesWithin. Acknowledgement callers should use
+// DrainedComplete to observe external deliveries immediately.
+func DrainedCompleteWithin(dir string, maxAge time.Duration) ([]Record, bool, error) {
+	return readAllCompleteWithin(DrainedDir(dir), maxAge)
+}
 
 // ReadDrained reads the one drained record name of the inbox at dir. A
 // drained entry file is never rewritten, so a reader may keep a read record
@@ -313,7 +327,11 @@ func readAll(dir string) ([]Record, error) {
 }
 
 func readAllComplete(dir string) ([]Record, bool, error) {
-	names, err := Names(dir)
+	return readAllCompleteWithin(dir, 0)
+}
+
+func readAllCompleteWithin(dir string, maxAge time.Duration) ([]Record, bool, error) {
+	names, err := NamesWithin(dir, maxAge)
 	if err != nil {
 		return nil, false, err
 	}

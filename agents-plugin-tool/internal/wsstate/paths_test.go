@@ -280,7 +280,7 @@ func TestGitIdentityIsRememberedPerTopLevelAndRevalidatedByItsDotGit(t *testing.
 		t.Fatalf("remembered identity = %+v %+v, want %+v %+v", project, worktree, wantProject, wantWorktree)
 	}
 
-	// Rewriting the worktree's .git file invalidates it: git must run again.
+	// Rewriting the worktree's .git file is seen after lease expiry: Git must run again.
 	raw, err := os.ReadFile(dotGit)
 	if err != nil {
 		t.Fatal(err)
@@ -293,13 +293,21 @@ func TestGitIdentityIsRememberedPerTopLevelAndRevalidatedByItsDotGit(t *testing.
 		t.Fatal(err)
 	}
 	_, writeErr := file.Write(raw) // same bytes, new mtime
-	closeErr := file.Close()      // close before git revalidates the file
+	closeErr := file.Close()       // close before git revalidates the file
 	if writeErr != nil {
 		t.Fatal(writeErr)
 	}
 	if closeErr != nil {
 		t.Fatal(closeErr)
 	}
+	key := gitIdentityKey(noGit.opts.Env, filepath.Clean(worktreePath))
+	cached, ok := gitIdentities.Load(key)
+	if !ok {
+		t.Fatal("missing warm identity")
+	}
+	entry := cached.(gitIdentityEntry)
+	entry.checkedAt = time.Now().Add(-parallelWorktreePathTTL)
+	gitIdentities.Store(key, entry)
 	if _, _, _, err := noGit.Resolve(worktreePath); err == nil {
 		t.Fatal("Resolve after a .git change answered without running git")
 	}

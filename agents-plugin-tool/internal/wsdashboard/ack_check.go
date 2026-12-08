@@ -276,7 +276,9 @@ func holdsMessages(inbox string) bool {
 	if err != nil || len(names) > 0 {
 		return true
 	}
-	claims, err := wsinbox.ClaimNamesWithin(inbox, fileCacheValidationInterval)
+	// A cached absence could allow an unannounced external claim to be
+	// acknowledged before delivery. This gate authorizes a write.
+	claims, err := wsinbox.ClaimNames(inbox)
 	return err != nil || len(claims) > 0
 }
 
@@ -317,27 +319,24 @@ func (d *Daemon) checkAnswers(replyID string) {
 	// Serialize inbox evidence with dashboard sends; runner drains are detected
 	// by the two epoch snapshots without holding their state lock across I/O.
 	d.inboxMu.Lock()
+	rec := d.readAckCheckLocked(replyID, sessionDir)
+	// Already checked or interrupted turns cannot produce a batch. Reject
+	// them before inspecting inbox files on every idle-session poke.
+	if start <= rec.InterruptedAt || (rec.Through > 0 && start <= rec.Through) {
+		d.inboxMu.Unlock()
+		return
+	}
 	held := holdsMessages(inbox)
-	var rec ackCheckRecord
 	var drained []wsinbox.Record
-	if !held {
-		rec = d.readAckCheckLocked(replyID, sessionDir)
-		if start > rec.InterruptedAt && rec.Through > 0 && start > rec.Through {
-			drained, _ = d.entryFiles.readDrained(replyID, inbox)
-		}
+	if !held && rec.Through > 0 {
+		drained, _ = d.entryFiles.readDrained(replyID, inbox)
 	}
 	d.inboxMu.Unlock()
 	if held {
 		return
 	}
-	if start <= rec.InterruptedAt {
-		return
-	}
 	if rec.Through == 0 {
 		d.commitAnswerCheck(s, sessionDir, inbox, rec, start, nil, state)
-		return
-	}
-	if start <= rec.Through {
 		return
 	}
 	// The re-ask rule only drops chips, so a batch empty before the board

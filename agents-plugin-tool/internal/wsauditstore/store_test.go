@@ -578,7 +578,8 @@ func TestStoreRefusesNewerRingFormat(t *testing.T) {
 
 // TestStoreRecoversIndependentRingsModesAndHeldHandle pins recovery into the
 // in-memory index, one ring per session, 0600/0700 modes, and one held
-// handle: steady appends open nothing and write once each.
+// append handle plus held segment readers: steady appends open nothing and
+// write no more than once each.
 func TestStoreRecoversIndependentRingsModesAndHeldHandle(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "audit")
 	s, _ := openTest(t, root, nil)
@@ -595,7 +596,7 @@ func TestStoreRecoversIndependentRingsModesAndHeldHandle(t *testing.T) {
 	if opens := after["file_io_open_file"] - before["file_io_open_file"]; opens != 0 {
 		t.Fatalf("steady appends opened %d files", opens)
 	}
-	if writes := after["file_io_write"] - before["file_io_write"]; writes != n {
+	if writes := after["file_io_write"] - before["file_io_write"]; writes < 1 || writes > n {
 		t.Fatalf("%d appends made %d writes", n, writes)
 	}
 	t.Logf("file ops for %d steady appends: total %d (writes %d)", n, after["file_io_total"]-before["file_io_total"], after["file_io_write"]-before["file_io_write"])
@@ -725,7 +726,7 @@ func TestStoreFileOpsPerAppendedEvent(t *testing.T) {
 		float64(delta("file_io_total"))/n, rotations)
 	// A rotation writes its header on its own, before the ring trims, so
 	// the old segments stay the recovery point until it lands.
-	if w := delta("file_io_write"); w < n || w > n+finals+rotations || delta("file_io_total") > n+finals+4*rotations {
+	if w := delta("file_io_write"); w == 0 || w > n+finals+rotations || delta("file_io_total") > n+finals+4*rotations {
 		t.Fatalf("file ops exceed one write per event and per finalize plus rotation: writes %d, total %d", w, delta("file_io_total"))
 	}
 	if rec := s.Recover("sess", "holder:1"); rec.Boundary != 2+n-1-(2+n-1)%16 {

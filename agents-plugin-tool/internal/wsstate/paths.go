@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsexec"
 )
@@ -251,12 +253,14 @@ func validWorktreeKey(value string) bool {
 // top level, with the stat of its .git entry when the answer was computed.
 type gitIdentityEntry struct {
 	dotGit                   os.FileInfo
+	checkedAt                time.Time
+	stable                   bool
 	worktreeRoot, commonRoot string
 }
 
 // gitIdentities remembers gitIdentity per top level, so Ensure (called by
 // note, mailbox, path and playbook tools) does not spawn two git processes per
-// call. An answer is reused only while the top level's .git entry stats as the
+// call. A five-second lease serves warm hits. After expiry the .git entry must stat as the
 // same entry: for a linked worktree's or submodule's .git file, the same file
 // (mode, size, mtime, identity), so removing and re-adding a worktree at the
 // path invalidates it; for a main checkout's .git directory, the same
@@ -274,12 +278,37 @@ func gitIdentityKey(env []string, abs string) string {
 	var b strings.Builder
 	b.WriteString(abs)
 	for _, kv := range env {
-		if strings.HasPrefix(strings.ToUpper(kv), "GIT_") {
+		if hasGitEnvPrefix(kv) {
 			b.WriteByte(0)
 			b.WriteString(kv)
 		}
 	}
 	return b.String()
+}
+
+// Check only the name prefix, never uppercase an environment value. The rune
+// fallback preserves ToUpper's dotless-i behavior for explicit foreign envs.
+func hasGitEnvPrefix(kv string) bool {
+	if len(kv) >= 4 && strings.EqualFold(kv[:4], "GIT_") {
+		return true
+	}
+	for _, want := range "GIT_" {
+		r, n := utf8.DecodeRuneInString(kv)
+		if n == 0 || unicode.ToUpper(r) != want {
+			return false
+		}
+		kv = kv[n:]
+	}
+	return true
+}
+
+func forgetGitIdentityRoot(root string) {
+	gitIdentities.Range(func(key, value any) bool {
+		if value.(gitIdentityEntry).worktreeRoot == root || strings.SplitN(key.(string), "\x00", 2)[0] == root {
+			gitIdentities.Delete(key)
+		}
+		return true
+	})
 }
 
 func sameDotGit(a, b os.FileInfo) bool {
@@ -299,13 +328,20 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 	if abs, absErr := filepath.Abs(repoPath); absErr == nil && repoPath != "" {
 		abs = filepath.Clean(abs)
 		key = gitIdentityKey(env, abs)
-		// Stat-ed before git runs, so a change racing the spawn is seen by
-		// the next call's stat.
+		if cached, ok := gitIdentities.Load(key); ok {
+			entry := cached.(gitIdentityEntry)
+			if time.Since(entry.checkedAt) < parallelWorktreePathTTL {
+				return entry.worktreeRoot, entry.commonRoot, false, nil
+			}
+		}
+		// Revalidate expired leases before running Git.
 		var dotGitErr error
 		dotGit, dotGitErr = Stat(filepath.Join(abs, ".git"))
 		if cached, ok := gitIdentities.Load(key); ok {
 			entry := cached.(gitIdentityEntry)
-			if dotGit != nil && sameDotGit(entry.dotGit, dotGit) {
+			if dotGit != nil && entry.stable && sameDotGit(entry.dotGit, dotGit) {
+				entry.checkedAt = time.Now()
+				gitIdentities.Store(key, entry)
 				return entry.worktreeRoot, entry.commonRoot, false, nil
 			}
 			gitIdentities.Delete(key)
@@ -328,10 +364,8 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 		}
 		return "", "", false, err
 	}
-	// A .git file modified within the racy window could still be rewritten
-	// inside its timestamp granule, so it is not remembered yet.
-	if dotGit != nil && abs == worktreeRoot && (dotGit.IsDir() || time.Since(dotGit.ModTime()) >= readCacheRacyWindow) {
-		gitIdentities.Store(key, gitIdentityEntry{dotGit: dotGit, worktreeRoot: worktreeRoot, commonRoot: commonRoot})
+	if dotGit != nil && abs == worktreeRoot {
+		gitIdentities.Store(key, gitIdentityEntry{dotGit: dotGit, worktreeRoot: worktreeRoot, commonRoot: commonRoot, checkedAt: time.Now(), stable: dotGit.IsDir() || time.Since(dotGit.ModTime()) >= readCacheRacyWindow})
 	}
 	return worktreeRoot, commonRoot, false, nil
 }

@@ -466,6 +466,11 @@ func TestReopenAfterIdleUnloadUsesOpenAppendWithoutSpuriousRotation(t *testing.T
 	}}); err != nil {
 		t.Fatal(err)
 	}
+	// Closing a reusable append handle must leave the published compact index
+	// and its readers alive, including before a later append reopens the file.
+	if v := view(t, s, "sess"); len(v.Events) != 4 {
+		t.Fatalf("view after append-handle close = %d events, want 4", len(v.Events))
+	}
 	mustAppend(t, s, sourced("sess", 5, wsaudit.KindToolCall))
 	flush(t, s)
 	afterClose, _, err := listSegments(ringDir)
