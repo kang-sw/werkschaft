@@ -215,3 +215,77 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     } finally {await browser.close();}
   });
 }
+
+for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
+  test(viewport.width+' transaction capture, iframe depth, replacement and top edge',async()=>{
+    const fixture=await open(viewport,12),{page,browser}=fixture;
+    try {
+      await page.evaluate(()=>WsBoardAnchor.select(document.getElementById('topic-2'),{smooth:false}));
+      await settled(page);
+      await reading(page,'#read-2');
+      // Scroll and update in one JS task: no scroll event/rAF can settle first.
+      const immediate=await page.evaluate(()=>{
+        const col=document.getElementById('bcol'),target=document.getElementById('read-3');
+        __fixture.toLine(target);
+        const before=target.getBoundingClientRect().top;
+        const outer=WsBoardViewport.beginUpdate('immediate-scroll');
+        document.querySelector('#topic-2 .spacer').style.height='240px';
+        // Re-entrant updates after mutation must retain the outer capture.
+        const inner=WsBoardViewport.beginUpdate('nested');
+        document.querySelector('#topic-2 .spacer').style.height='320px';
+        WsBoardViewport.commitUpdate(inner);WsBoardViewport.commitUpdate(outer);
+        return target.getBoundingClientRect().top-before;
+      });
+      assert.ok(Math.abs(immediate)<=1,'fresh scroll and nested transaction drift '+immediate);
+      await settled(page);
+      await page.evaluate(()=>{
+        const token=WsBoardViewport.beginUpdate('install-view');
+        const panel=document.createElement('div');panel.id='view-panel';
+        panel.innerHTML='<iframe id="reading-view" style="display:block;width:100%;height:1600px;border:0"></iframe>';
+        document.querySelector('#topic-3 .tbody').appendChild(panel);
+        WsBoardViewport.commitUpdate(token);
+      });
+      await settled(page);
+      await page.evaluate(()=>{
+        const frame=document.getElementById('reading-view');
+        __fixture.toLine(frame);document.getElementById('bcol').scrollTop+=650;
+      });
+      await settled(page);
+      const view=await page.evaluate(()=>{
+        const frame=document.getElementById('reading-view'),a=__fixture.capture();
+        const before=frame.getBoundingClientRect().top;
+        const token=WsBoardViewport.beginUpdate('above-view');
+        document.querySelector('#topic-3 .spacer').style.height='300px';
+        WsBoardViewport.commitUpdate(token);
+        return {id:a.chain[0].node.id,offset:a.chain[0].offset,drift:frame.getBoundingClientRect().top-before};
+      });
+      assert.equal(view.id,'reading-view');assert.ok(view.offset>500,'reading inside tall iframe');
+      assert.ok(Math.abs(view.drift)<=1,'iframe reading drift '+JSON.stringify(view));
+      // Lose both the picked node and its named panel: resolve through the card.
+      const replacement=await page.evaluate(()=>{
+        const card=document.getElementById('topic-3'),before=card.getBoundingClientRect().top;
+        const a=__fixture.capture(),fallback=a.chain.at(-1);
+        const token=WsBoardViewport.beginUpdate('replace-inner');
+        document.getElementById('view-panel').outerHTML='<div style="height:1600px"></div>';
+        document.querySelector('#topic-3 .spacer').style.height='420px';
+        WsBoardViewport.commitUpdate(token);
+        return {offset:fallback.offset,drift:card.getBoundingClientRect().top-before};
+      });
+      assert.ok(replacement.offset>650,'fallback retains reading depth');
+      assert.ok(Math.abs(replacement.drift)<=1,'replacement reading drift '+JSON.stringify(replacement));
+      await settled(page);
+      await page.evaluate(()=>WsBoardAnchor.select(document.getElementById('topic-0'),{smooth:false}));
+      await settled(page);
+      const top=await page.evaluate(()=>{
+        const col=document.getElementById('bcol');col.scrollTop=0;
+        const token=WsBoardViewport.beginUpdate('top-edge');
+        document.querySelector('#topic-0 .spacer').style.height='280px';
+        WsBoardViewport.commitUpdate(token);return col.scrollTop;
+      });
+      assert.ok(top<=0.75,'top edge immediately '+top);
+      await settled(page);
+      assert.ok(await page.evaluate(()=>document.getElementById('bcol').scrollTop<=0.75),'top edge after observer delivery');
+      assert.deepEqual(fixture.errors,[]);
+    } finally {await browser.close();}
+  });
+}

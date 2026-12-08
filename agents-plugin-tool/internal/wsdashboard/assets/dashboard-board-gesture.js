@@ -260,14 +260,15 @@ function pickHeld(at) {
   if (!freeBoard() || !((isNum(at) ? at : col.scrollTop) > EPS)) return null;
   var a = boardReadingCapture(col), i = a ? keyIndex(a.key) : -1;
   if (i < 0) return null;
-  a.cardY = model.cardY(i);
+  a.cardY = model.cardY(i); a.scrollTop = isNum(at) ? at : col.scrollTop;
   return a;
 }
 // Its shift since the last frame: its card's model move plus its own move inside the card.
 function measureHeld() {
   var index = keyIndex(held.key), found = index >= 0 ? boardReadingResolve(held, col) : null;
   if (index < 0) return null;
-  return { index, found, shift: found ? vpTop(found.node) - vpTop(found.card) - found.entry.rel : 0 };
+  return { index, found, shift: found ? vpTop(found.node) - vpTop(found.card) - found.entry.rel +
+    (found.entry !== held.chain[0] ? Math.max(0, Math.min(found.node.getBoundingClientRect().height, found.entry.offset)) - found.entry.offset : 0) : 0 };
 }
 function flush() {
   cancelFrame(); dragPending = false;
@@ -389,7 +390,7 @@ function frame() {
   // The anchor re-picks after a move (scroll, landing) or a lost node; else it rebases on this frame.
   if (jump || !(nextFree && isFree) || hidden || !(top > EPS)) held = null;
   else if (!held || !hold || !hold.found || hold.found.fallback || (flags & SCROLLED) || frame.clearJump) held = pickHeld(top);
-  else { held.cardY = m.cardY(hold.index); hold.found.entry.rel += hold.shift; }
+  else { held.cardY = m.cardY(hold.index); held.scrollTop = top; hold.found.entry.rel += hold.shift; }
   if (list[frame.topVisible]) {
     var landed = keyIndex(landedKey), at = landed >= frame.visible.start && landed <= frame.visible.end ? landed : frame.topVisible;
     reading = { key: keys[at], cardOffset: m.cardY(at) - top };
@@ -538,11 +539,16 @@ function restoreNode(el, offset) {
 var viewport = {
   bind, keep, land, owns: el => !!col && el === col, active: navigating, applying: () => applying,
   dispose() { gen++; unlisten(); col = null; phase = DETACHED; clearRuntime(); },
-  // A batch opens on the anchor the last frame left (picked now when there is
-  // none) and closes with one frame, before paint: every mutation inside it is
+  // The outer batch captures the current reading line before DOM mutation
+  // and closes with one frame, before paint: every mutation inside it is
   // measured against that one anchor. A batch inside a frame is the frame's.
   beginUpdate(reason) {
-    if (++depth === 1 && !inFlush && !held && !jump && col && !isDead(true)) held = pickHeld();
+    if (++depth === 1 && !inFlush && !jump && col && !isDead(true) && freeBoard()) {
+      var top = col.scrollTop;
+      // Unchanged scroll may already have unmeasured image/frame growth.
+      // Keep that pre-layout hold; user motion needs a new pre-morph capture.
+      if (!held || !(top > EPS) || Math.abs(top - held.scrollTop) > EPS) held = pickHeld(top);
+    }
     return { id: ++intent, gen, epoch, reason: reason || "update", done: false };
   },
   commitUpdate(token) {
