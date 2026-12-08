@@ -2,7 +2,7 @@ const {test, assert, createHarness, defaultStreamBundle, topicHtml, makeRowsRang
   require('../../wsdashboard/frontend-loaf-phase2-harness.cjs');
 function world() {
   return createHarness(defaultStreamBundle().replace('window.wbHistory = {',
-    'window.phase4 = {load:load, enqueue:enqueueHydrate, schedule:scheduleSlice, flush:flushPausedSlices}; window.wbHistory = {'));
+    'window.phase4 = {progress:progressBatch, apply:rangeApply, identity:rangeIdentity, load:load, enqueue:enqueueHydrate, schedule:scheduleSlice, flush:flushPausedSlices}; window.wbHistory = {'));
 }
 function loaded(h) {
   const board = h.mount(topicHtml('large', {gapRows:makeRowsRange(1,200,1),gapCount:200,anchor:201}));
@@ -170,5 +170,55 @@ test('mismatched range hydration cancels before commit on reset, detach, or curs
     while(await h.stepOneIdleSlice()){}
     assert.equal(await p,0,mode);assert.equal(held.children.length,0,mode);
     assert.equal(gap.hasAttribute('data-lazy'),true,mode);
+  }
+});
+
+test('matching hydration discards its staged payload when a range page narrows the gap',async()=>{
+  const h=world(),board=h.mount(topicHtml('large',{lazy:true,gapCount:200,anchor:201}));
+  const host=board.querySelector('.wb-history'),gap=host.querySelector('.history-gap');
+  gap.setAttribute('data-after','0');gap.setAttribute('data-before','201');
+  const p=h.window.phase4.enqueue(board,[{name:'large',html:topicHtml('large',{gapRows:makeRowsRange(1,200,1),gapCount:200,anchor:201})}]);
+  await h.stepOneIdleSlice();
+  const keep=h.window.historyKit.keep;
+  h.window.historyKit.keep=function(){const k=keep.apply(this,arguments);k.visible=()=>false;return k;};
+  h.window.phase4.apply(host,gap,true,'large',h.window.phase4.identity(gap),
+    {topic:'large',rows_html:makeRowsRange(151,200,1),first_seq:151,last_seq:200,remaining:150},false);
+  assert.equal(gap.getAttribute('data-count'),'150');
+  while(await h.stepOneIdleSlice()){}
+  assert.equal(await p,0);
+  assert.equal(gap.hasAttribute('data-lazy'),true);
+  assert.equal(gap.querySelector('template').content.children.length,0);
+  const ids=Array.from(host.querySelectorAll('.timeline-row'),n=>n.getAttribute('data-row'));
+  assert.equal(ids.length,51);assert.equal(new Set(ids).size,51);
+});
+
+for(const mode of ['owner fallback','automatic cleanup']) test('exhausted gap height wait resumes '+mode,()=>{
+  const h=world(),board=h.mount(topicHtml('small',{gapRows:makeRowsRange(2,2,1),anchor:3}));
+  const host=board.querySelector('.wb-history'),gap=host.querySelector('.history-gap');
+  const row=gap.querySelector('template').content.firstElementChild;
+  row.getBoundingClientRect=()=>({height:0});row.getClientRects=()=>[];
+  host._wbHistoryPending=[];
+  let fallback=null;
+  if(mode==='owner fallback'){
+    const other=h.parse(topicHtml('older',{gapRows:makeRowsRange(1,1,1)}));
+    fallback=other.querySelector('.history-gap');
+    gap.parentElement.insertBefore(fallback,gap);
+  }else{
+    host._wbHistoryFilling=true;host._wbFillPending=true;
+    const ph=h.document.createElement('div');ph.setAttribute('data-wb-history-placeholder','');
+    host.appendChild(ph);
+  }
+  const op={gap,direction:'up',fallback,height:0,row:null,loaded:mode==='owner fallback'};
+  host._wbHistoryPending.push(op);
+  h.window.phase4.progress([{h:host,op}]);
+  assert.equal(op.row,row);assert.equal(gap.isConnected,false);
+  row.getBoundingClientRect=()=>({height:1});
+  h.window.phase4.progress([{h:host,op}]);
+  if(mode==='owner fallback') h.window.phase4.progress([{h:host,op}]);
+  assert.equal(op.done,true);assert.equal(host._wbHistoryPending.length,0);
+  if(mode==='owner fallback')assert.ok(host.querySelector('[data-row="e1"]'));
+  else{
+    assert.equal(host._wbHistoryFilling,false);assert.equal(host._wbFillPending,false);
+    assert.equal(host.querySelector('[data-wb-history-placeholder]'),null);
   }
 });
