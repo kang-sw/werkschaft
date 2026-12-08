@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 76c8eabe7dc7a96c
 sage-review-completeness-reviewed: 76c8eabe7dc7a96c
+completed: 2026-12-08
 ---
 
 # Move wslive model evidence to a held-handle append-only NDJSON log
