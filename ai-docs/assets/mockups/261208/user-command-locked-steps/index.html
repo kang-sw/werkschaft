@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>User Command · locked steps — 목업</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" fill="currentColor"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" fill="currentColor"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></g></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="m6.5 17.5 11-11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-chain" viewBox="0 0 24 24"><path d="M5 7h5M14 7h5M5 17h5M14 17h5M7.5 7v10M16.5 7v10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><path d="m5 8 4 4-4 4M12 17h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v5M12 8v.01" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/></symbol>
+    <symbol id="i-spin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.6" opacity=".25"/><path d="M12 4a8 8 0 0 1 8 8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  </defs>
+</svg>
+
+<header class="mk-top">
+  <div class="mk-title">User Command · <code style="font:inherit">steps</code> + <code style="font:inherit">locked</code><small>목업 · visual · 다크</small></div>
+  <div class="mk-tabs" role="tablist" aria-label="화면 선택">
+    <button class="mk-tab" role="tab" id="tab-btn-list" aria-selected="true" aria-controls="tab-list">① 목록 · 단계 미리보기</button>
+    <button class="mk-tab" role="tab" id="tab-btn-edit" aria-selected="false" aria-controls="tab-edit">② 다단계 편집 드로어</button>
+    <button class="mk-tab" role="tab" id="tab-btn-alert" aria-selected="false" aria-controls="tab-alert">③ call_user 알람 · 실행 상태</button>
+  </div>
+</header>
+
+<main class="mk-main">
+  <!-- ======================= TAB 1 ======================= -->
+  <section class="mk-panel" id="tab-list" role="tabpanel" aria-labelledby="tab-btn-list">
+    <p class="mk-lead">컴포저 유저 커맨드 팝오버. 단일 라인(<code>line</code>) 행은 기존 그대로이고, <code>steps</code>가 있는 행에만 <b>단계 수 + 잠금 흐름</b> 칩이 붙습니다. 행 본문을 누르면 읽기 전용 단계 미리보기가 펼쳐지고, <b>▶ 1초 길게 누르면</b> 단계 순서대로 실행됩니다.</p>
+    <div class="stage">
+      <div class="ucmd-pop" id="l-pop" role="dialog" aria-label="유저 커맨드">
+        <div class="ucmd-pop-hd">
+          <span class="ucmd-pop-title"><span class="ucmd-pop-ico"><svg class="ic" width="14" height="14"><use href="#i-term"/></svg></span>유저 커맨드<span class="ucmd-count">3개</span></span>
+          <span class="ucmd-pop-sub" id="l-sub">행을 눌러 미리보기 · ▶ 1초 길게 눌러 실행</span>
+          <button class="ucmd-add-btn" type="button">+ 새 커맨드</button>
+          <button class="ucmd-close-btn" type="button" aria-label="닫기"><svg class="ic" width="15" height="15"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="ucmd-pop-body"><div class="ucmd-list" id="l-list" role="list" aria-label="유저 커맨드"></div></div>
+      </div>
+      <div class="composer" aria-hidden="true">
+        <div class="cbadges">
+          <span class="sbadge">에이전트 0</span>
+          <button class="ucmd-trigger" type="button" tabindex="-1"><svg class="ic" width="13" height="13"><use href="#i-term"/></svg><span class="ucmd-trigger-cnt">3</span></button>
+        </div>
+        <div class="cfield">메시지를 입력하세요…</div>
+      </div>
+    </div>
+    <div class="mk-cap" style="margin-top:18px">▶ 1초 길게 누르기 — 버튼 상태 <i>(여기는 고정 스냅샷 · 위 행/미리보기의 ▶ 는 실제로 1초 눌러볼 수 있습니다)</i></div>
+    <div class="hold-specs" id="l-specs"></div>
+    <details class="mk-notes" open>
+      <summary><svg class="ic" width="13" height="13"><use href="#i-info"/></svg>디자인 메모</summary>
+      <ul>
+        <li>행 요약은 칩 2개로 제한: <code>⛓ N단계</code>(보라, agent 톤) + <code>🔒→🔓</code> 잠금 흐름(🔒는 amber, local은 회색). 원격 profile이 있는 단계가 있으면 <code>w5090</code> 칩이 추가됩니다.</li>
+        <li>단일 라인 행(<code>로컬 린트 실행</code>)은 칩이 없어 기존과 픽셀 동일 — T0 호환 시각 확인용.</li>
+        <li>단계 미리보기는 읽기 전용 레일(번호 원 + 세로 연결선). 번호 원 색이 잠금 여부를 말합니다(amber=locked).</li>
+        <li>실행 버튼은 두 겹: 행의 <b>26px 방사형 ▶</b>(기존), 펼친 드로어의 <b>라벨 있는 바 채움 버튼</b>(<code>.d-hold-btn</code> 패턴). 둘 다 1초, 놓으면 실행.</li>
+      </ul>
+    </details>
+  </section>
+
+  <!-- ======================= TAB 2 ======================= -->
+  <section class="mk-panel" id="tab-edit" role="tabpanel" aria-labelledby="tab-btn-edit" hidden>
+    <p class="mk-lead">영구 편집(<code>⋯</code>) 드로어. 단일 라인 상태에서는 <b>라인 에디터 밑의 작은 링크 하나</b>(＋ 단계 추가)만 노출되고, 누르면 기존 <code>line</code>이 1단계로 승격된 다단계 편집기로 바뀝니다. 아래 토글은 상태를 바로 비교하기 위한 목업 컨트롤입니다.</p>
+    <div class="mk-seg" role="group" aria-label="편집 상태">
+      <button type="button" data-preset="single" aria-pressed="true">① 단일 라인 (전환 전)</button>
+      <button type="button" data-preset="upgraded" aria-pressed="false">② 전환 직후 (1단계 + 빈 단계)</button>
+      <button type="button" data-preset="w5090" aria-pressed="false">③ w5090 원격 테스트 예시</button>
+    </div>
+    <div class="stage">
+      <div class="ucmd-pop" id="e-pop" role="dialog" aria-label="유저 커맨드">
+        <div class="ucmd-pop-hd">
+          <span class="ucmd-pop-title"><span class="ucmd-pop-ico"><svg class="ic" width="14" height="14"><use href="#i-term"/></svg></span>유저 커맨드<span class="ucmd-count">3개</span></span>
+          <span class="ucmd-pop-sub">영구 편집 중 · 저장하면 템플릿이 바뀝니다</span>
+          <button class="ucmd-close-btn" type="button" aria-label="닫기"><svg class="ic" width="15" height="15"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="ucmd-pop-body"><div class="ucmd-list" id="e-list" role="list"></div></div>
+      </div>
+    </div>
+    <details class="mk-notes" open>
+      <summary><svg class="ic" width="13" height="13"><use href="#i-info"/></svg>디자인 메모</summary>
+      <ul>
+        <li><b>전환 진입점은 하나</b>: 단일 라인 드로어에는 <code>＋ 단계 추가 · 잠금/다단계</code> 링크만 추가(버튼·토글 없음). 전환 시 데이터 손실 없이 <code>line → steps[0]</code>.</li>
+        <li>다단계 모드에서는 최상위 <code>cwd</code>/<code>line</code> 필드가 사라지고 단계 카드 안으로 이동. <code>id</code>는 읽기 전용 모노 필드로 노출.</li>
+        <li><code>🔒 locked</code> 칩은 토글 버튼 겸 상태 표시. 켜면 카드 왼쪽에 amber 액센트 바 + 접이식 <code>exec.locked</code> 옵션 트레이가 열립니다. 접힌 요약줄에 기본값이 아닌 값만 한 줄로 보입니다.</li>
+        <li><code>locked: true</code> 단축형 = 트레이를 비워 둔 상태(<code>default</code> 레인, <code>priority: user</code>). <code>mode</code>/<code>sync_mode</code> 허용값은 아직 몰라 자유 입력으로 두었습니다.</li>
+        <li>↑/↓/삭제는 카드 헤더 우측 24px 아이콘. 단계가 1개면 삭제 비활성, 1개이고 잠금 없음이면 <code>단일 라인으로</code> 링크가 나타납니다(되돌리기 경로).</li>
+      </ul>
+    </details>
+  </section>
+
+  <!-- ======================= TAB 3 ======================= -->
+  <section class="mk-panel" id="tab-alert" role="tabpanel" aria-labelledby="tab-btn-alert" hidden>
+    <p class="mk-lead"><code>call_user</code> 단발 알람의 <code>steps</code>. 카드의 ▶ 실행은 1초 길게 누르기이며, 왼쪽 첫 카드는 실제로 눌러서 <b>대기 → 실행 중 → 완료</b> 흐름을 볼 수 있습니다. 나머지 카드는 각 상태의 고정 스냅샷입니다. 카드 아래 칩은 컴포저 영수증(<code>.xchip</code>)입니다.</p>
+    <div class="stage">
+      <div class="mk-cols two" id="a-grid"></div>
+    </div>
+    <details class="mk-notes" open>
+      <summary><svg class="ic" width="13" height="13"><use href="#i-info"/></svg>디자인 메모</summary>
+      <ul>
+        <li>단계 레일은 목록 미리보기와 동일 컴포넌트에 <b>상태 색</b>만 얹음: 대기(회색) · 실행(파랑+스피너) · 성공(초록 ✓) · 실패(빨강 ✕) · 건너뜀(흐림 ⊘).</li>
+        <li>실패는 <b>단계 줄 + 상태 알약 + 오류 줄</b> 3곳에 같은 사실을 반복하지 않고: 단계 줄은 <code>exit 124</code>, 알약은 <code>Step 1 실패 … Step 2 건너뜀</code>, 오류 줄은 원인(timeout)만 말합니다.</li>
+        <li>잠금 단계의 <code>대기 ▸ 실행</code> 2단계 표시: 큐 대기 시간과 실제 실행 시간을 한 줄에 분리해 “멈춘 게 아니라 줄 서 있다”를 구분.</li>
+        <li>영수증 <code>.xchip</code>: <code>1/2</code> 단계 + 🔒/🔓 + 경과시간, 우측 점 3개로 전체 진행. 실패 시 chip ring이 fail 색.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+<div class="mk-toast" id="toast" role="status" aria-live="polite"></div>
+<script src="./app.js"></script>
+</body>
+</html>
