@@ -19,13 +19,20 @@ func TestObservedLogRotationFailuresDeferWithoutRetry(t *testing.T) {
 			dir := t.TempDir()
 			l := NewObservedLog(dir)
 			defer l.Close()
-			l.maxBytes = 150
 			first, next := logRecord("", 0, "model-a"), logRecord("", 1, "model-b")
+			framed, err := frameObserved([]ObservedRecord{first, next})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Cross the limit on exactly the second append, independent of JSON size.
+			l.maxBytes = int64(len(framed) - 1)
 			appendLog(t, l, first)
 			reads, replaces := 0, 0
+			readPaths := map[string]int{}
 			failure := errors.New("injected sharing violation")
 			l.readFile = func(path string) ([]byte, error) {
 				reads++
+				readPaths[path]++
 				if kind == "read" {
 					return nil, failure
 				}
@@ -36,6 +43,11 @@ func TestObservedLogRotationFailuresDeferWithoutRetry(t *testing.T) {
 			appendLog(t, l, next)
 			if reads != 2 {
 				t.Fatalf("read attempts=%d", reads)
+			}
+			for _, name := range []string{observedLogPreviousName, ObservedLogName} {
+				if n := readPaths[filepath.Join(dir, name)]; n != 1 {
+					t.Fatalf("%s read attempts=%d", name, n)
+				}
 			}
 			want := 0
 			if kind == "replace" {
