@@ -588,6 +588,7 @@
   var sliceFrameBusy = false;
   function scheduleSlice(fn, opt) {
     var epoch = historyEpoch, immediate = !!(opt && opt.immediate);
+    var label = opt && typeof opt.label === 'string' ? opt.label.slice(0, 96).replace(/[^a-zA-Z0-9:_ .-]/g, '') : '';
     var handle = { done: false, kind: '', id: 0, ch: null };
     var run = function (deadline) {
       if (handle.done) return;
@@ -600,14 +601,15 @@
       handle.done = true;
       sliceHandles.delete(handle);
       if (epoch !== historyEpoch) return;
-      if (!immediate && pagePaused()) { pausedSlices.push({ epoch: epoch, fn: fn }); return; }
+      if (!immediate && pagePaused()) { pausedSlices.push({ epoch: epoch, fn: fn, label: label }); return; }
       if (typeof window.requestAnimationFrame === 'function') {
         sliceFrameBusy = true;
         window.requestAnimationFrame(function () { sliceFrameBusy = false; });
       }
-      fn();
+      var jank = window.WsJank, tok = label && jank ? jank.begin('slice', { op: label, site: 'scheduleSlice' }, true) : null;
+      try { fn(); } finally { if (tok) jank.end(tok); }
     };
-    if (!immediate && pagePaused()) { pausedSlices.push({ epoch: epoch, fn: fn }); return handle; }
+    if (!immediate && pagePaused()) { pausedSlices.push({ epoch: epoch, fn: fn, label: label }); return handle; }
     sliceHandles.add(handle);
     if (typeof window.requestIdleCallback === 'function') {
       handle.kind = 'ric';
@@ -639,7 +641,7 @@
     if (pagePaused()) return;
     if (resumeHistories.size || resumeActions.length) resume();
     var list = pausedSlices.splice(0);
-    list.forEach(function (item) { if (item.epoch === historyEpoch) scheduleSlice(item.fn); });
+    list.forEach(function (item) { if (item.epoch === historyEpoch) scheduleSlice(item.fn, { label: item.label }); });
   }
   if (document && document.addEventListener) {
     document.addEventListener('visibilitychange', flushPausedSlices);
@@ -741,6 +743,7 @@
     if (kept) kept.apply();
   }
   function resetHistory() {
+    releasePending(document);
     historyEpoch++;
     heldRows.clear();
     Array.from(sliceHandles).forEach(cancelSlice);

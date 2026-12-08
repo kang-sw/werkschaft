@@ -1,0 +1,221 @@
+// Resumable history admission and topic hydration, inside the stream IIFE.
+  // A folded/merged gap is no longer owned by its pending operation.
+  function historyOpLive(h, op) {
+    if (!op.done && (h._wbHistoryPending || []).indexOf(op) >= 0 &&
+        op.gap && op.gap.isConnected && op.gap.parentElement) return true;
+    op.done = true;
+    h._wbHistoryPending = (h._wbHistoryPending || []).filter(function (p) { return p !== op; });
+    if (op.pin) { op.pin.end(); op.pin = null; }
+    op.row = null;
+    return false;
+  }
+  function continueHistoryFill(items) {
+    var epoch = historyEpoch, pending = items;
+    function run() {
+      if (!pending || epoch !== historyEpoch) return;
+      var list = pending; pending = null;
+      progressBatch(list);
+    }
+    if (items.some(function (item) { return item.op.drainWhilePaused; })) {
+      // Race the visible slice against the existing owner-input watchdog.
+      // Only one wins; a parked frame cannot strand an explicit navigation.
+      if (pagePaused()) { Promise.resolve().then(run); return; }
+      var handle = scheduleSlice(run, { label: 'wb-history:fill-loaded' });
+      window.setTimeout(function () { if (pending) { cancelSlice(handle); run(); } }, 0);
+    } else scheduleSlice(run, { label: 'wb-history:fill-loaded' });
+  }
+  // Each active slice moves at most 32 child nodes. Discovery and the single
+  // topic parse stay separate from live admission/geometry.
+  function drainHydrateWork(work, budget) {
+    work.left = budget;
+    while (work.length && work.left > 0) {
+      work.left--;
+      var more = work[0]();
+      if (Array.isArray(more)) work.splice.apply(work, [0, 1].concat(more));
+      else if (more === false) break;
+      else work.shift();
+    }
+    return !work.length;
+  }
+  function hydrateMove(work, src, dst, finish, valid) {
+    var staging = document.createElement('template').content;
+    return function () {
+      if (!valid()) return true;
+      while (src.firstChild && work.left > 0) {
+        staging.appendChild(src.firstChild); work.left--;
+      }
+      if (src.firstChild) return false;
+      dst.appendChild(staging);
+      finish();
+      return true;
+    };
+  }
+  function fillRoots(roots, full, work, validRoot) {
+    var own = !work;
+    work = work || [];
+    var before = work.filled || 0, tasks = [], lazyGaps = [], lazyBodies = [];
+    function attached(n) {
+      // A retained virtual body is detached intentionally; its owner job
+      // validates the live root and the current detached-root membership.
+      return (!validRoot || validRoot()) && (roots || []).some(function (r) { return r && (r === n || r.contains(n)); });
+    }
+    (roots || []).forEach(function (r) {
+      if (!r || r.nodeType !== 1) return;
+      if (r.matches && r.matches('.history-gap[data-lazy]')) lazyGaps.push(r);
+      else if (r.querySelectorAll) lazyGaps = lazyGaps.concat(Array.from(r.querySelectorAll('.history-gap[data-lazy]')));
+      if (r.matches && r.matches('.entry-body[data-lazy]')) lazyBodies.push(r);
+      else if (r.querySelectorAll) lazyBodies = lazyBodies.concat(Array.from(r.querySelectorAll('.entry-body[data-lazy]')));
+    });
+    var fullGaps = Array.from(full.querySelectorAll('.history-gap'));
+    var same = lazyGaps.length === fullGaps.length && lazyGaps.every(function (g, i) {
+      return !lazy(fullGaps[i]) && ['data-count', 'data-from', 'data-to'].every(function (a) { return g.getAttribute(a) === fullGaps[i].getAttribute(a); });
+    });
+    if (same) lazyGaps.forEach(function (g, i) {
+      var held = payload(g), rows = payload(fullGaps[i]);
+      if (!held || !rows) return;
+      tasks.push(hydrateMove(work, rows, held, function () {
+        g.removeAttribute('data-lazy'); work.filled = (work.filled || 0) + 1;
+      }, function () { return attached(g) && lazy(g); }));
+    });
+    else if (!fullGaps.some(lazy)) lazyGaps.forEach(function (g) {
+      tasks.push(function () { if (attached(g) && lazy(g)) work.filled = (work.filled || 0) + rangeFillGap(g, full); });
+    });
+    if (lazyBodies.length) {
+      var entries = Array.from(full.querySelectorAll('.wb-entry[data-entry]'));
+      lazyBodies.forEach(function (body) {
+        var entry = body.closest && body.closest('.wb-entry'), id = entry && entry.getAttribute('data-entry');
+        var match = id && named(entries, 'data-entry', id)[0], src = match && match.querySelector('.entry-panel > .entry-body');
+        if (!src || lazy(src)) return;
+        tasks.push(hydrateMove(work, src, body, function () {
+          body.removeAttribute('data-lazy'); work.filled = (work.filled || 0) + 1;
+        }, function () { return attached(body) && lazy(body); }));
+      });
+    }
+    if (!own) return tasks;
+    work.push.apply(work, tasks);
+    drainHydrateWork(work, Infinity);
+    return (work.filled || 0) - before;
+  }
+  function fillTopic(section, full) { return fillRoots([section], full); }
+  function deferredTemplates(root, lazyOnly, name) {
+    if (!root) return [];
+    var sel = lazyOnly ? 'template[data-history-topic][data-lazy]' : 'template[data-history-topic]';
+    var list = root.querySelectorAll ? Array.from(root.querySelectorAll(sel)) : [];
+    if (root.matches && root.matches(sel)) list.unshift(root);
+    return name ? named(list, 'data-history-topic', name) : list;
+  }
+  function topicNeedsHydrate(root, name, getDetachedRoots) {
+    if (!root || root.isConnected === false || !name) return false;
+    var sections = root.querySelectorAll ? named(root.querySelectorAll('section.topic[data-topic]'), 'data-topic', name) : [];
+    if (root.matches && root.matches('section.topic') && root.getAttribute('data-topic') === name) sections.unshift(root);
+    sections = sections.filter(function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); });
+    if (sections.length) return true;
+    if (deferredPending(root, name).length) return true;
+    var detached = getDetachedRoots && getDetachedRoots(name);
+    return !!(detached && detached.some(lazyIn));
+  }
+  function hydrateOne(root, t, getDetachedRoots, work) {
+    if (!t || typeof t.name !== 'string' || typeof t.html !== 'string') return 0;
+    if (!topicNeedsHydrate(root, t.name, getDetachedRoots)) return 0;
+    var own = !work;
+    work = work || [];
+    var sections = root.querySelectorAll ? named(root.querySelectorAll('section.topic[data-topic]'), 'data-topic', t.name) : [];
+    if (root.matches && root.matches('section.topic') && root.getAttribute('data-topic') === t.name) sections.unshift(root);
+    sections = sections.filter(function (s) { return lazyIn(s) && !(getDetachedRoots && s.hasAttribute('data-wb-virtual')); });
+    var detached = getDetachedRoots && getDetachedRoots(t.name);
+    var hasDetached = !!(detached && detached.some(lazyIn));
+    var parsed = document.createElement('template');
+    parsed.innerHTML = t.html;
+    var full = parsed.content.querySelector('section.topic');
+    if (!full) return 0;
+    deferredPending(root, t.name).forEach(function (slot) {
+      work.push(function () {
+        if (slot.isConnected === false) return;
+        if (!lazy(slot)) return fillRoots([slot.content.querySelector('section.topic')], full.cloneNode(true), work, function () { return slot.isConnected !== false; });
+        var imported = document.importNode ? document.importNode(full, true) : full.cloneNode(true);
+        slot.content.appendChild(imported);
+        slot.removeAttribute('data-lazy');
+        work.filled = (work.filled || 0) + 1;
+      });
+    });
+    sections.forEach(function (section, i) {
+      work.push(function () {
+        if (section.isConnected === false) return;
+        var source = i < sections.length - 1 || hasDetached ? full.cloneNode(true) : full;
+        var tasks = fillRoots([section], source, work, function () { return section.isConnected !== false; }), before = work.filled || 0;
+        tasks.push(function () { if ((work.filled || 0) > before && section.isConnected !== false) histories(section).forEach(admitted); });
+        return tasks;
+      });
+    });
+    if (hasDetached) work.push(function () {
+      var current = getDetachedRoots(t.name) || [];
+      return fillRoots(detached.filter(function (r) { return current.indexOf(r) >= 0; }), full, work);
+    });
+    if (own) drainHydrateWork(work, Infinity);
+    return work.filled || 0;
+  }
+  function hydrateWith(root, topics, getDetachedRoots) {
+    var filled = 0;
+    (topics || []).forEach(function (t) { filled += hydrateOne(root, t, getDetachedRoots); });
+    return filled;
+  }
+  var hydrateQueue = [], hydrateScheduled = '', hydrateSliceHandle = null;
+  function advanceHydrate(job) {
+    if (job.epoch !== historyEpoch || !job.root || job.root.isConnected === false) {
+      if (job.onDone) job.onDone(0, true);
+      return true;
+    }
+    if (!job.work) {
+      job.work = [];
+      hydrateOne(job.root, job.topic, job.getDetachedRoots, job.work);
+    }
+    if (!drainHydrateWork(job.work, 32)) return false;
+    if (job.onDone) job.onDone(job.work.filled || 0, false);
+    return true;
+  }
+  function runHydrateSlice() {
+    hydrateScheduled = '';
+    hydrateSliceHandle = null;
+    var job = hydrateQueue[0];
+    if (job && advanceHydrate(job)) hydrateQueue.shift();
+    if (hydrateQueue.length) {
+      hydrateScheduled = 'slice';
+      hydrateSliceHandle = scheduleSlice(runHydrateSlice, { label: 'wb-history:hydrate' });
+    }
+  }
+  function enqueueHydrate(root, topics, getDetachedRoots, onEachDone, opt) {
+    var list = (topics || []).filter(function (t) { return t && typeof t.name === 'string' && typeof t.html === 'string'; });
+    if (!list.length) return Promise.resolve(0);
+    var epoch = historyEpoch, remaining = list.length, total = 0;
+    // Owner work owns a task chain, independent of the paused automatic queue.
+    // Start in a microtask; large topics yield tasks even without frame delivery.
+    if (opt && opt.immediate) return new Promise(function (resolve) {
+      var index = 0, job = null;
+      function run() {
+        if (!job) job = { root: root, topic: list[index], getDetachedRoots: getDetachedRoots, epoch: epoch,
+          onDone: function (n, cancelled) { total += n; if (onEachDone) onEachDone(list[index], n, cancelled); } };
+        if (advanceHydrate(job)) { job = null; index++; }
+        if (index === list.length) { resolve(total); return; }
+        if (epoch !== historyEpoch) Promise.resolve().then(run);
+        else window.setTimeout(run, 0);
+      }
+      Promise.resolve().then(run);
+    });
+    return new Promise(function (resolve) {
+      list.forEach(function (t) {
+        hydrateQueue.push({
+          epoch: epoch, root: root, topic: t, getDetachedRoots: getDetachedRoots,
+          onDone: function (n, cancelled) {
+            total += n;
+            if (onEachDone) onEachDone(t, n, cancelled);
+            if (--remaining === 0) resolve(total);
+          }
+        });
+      });
+      if (!hydrateScheduled) {
+        hydrateScheduled = 'slice';
+        hydrateSliceHandle = scheduleSlice(runHydrateSlice, { label: 'wb-history:hydrate' });
+      }
+    });
+  }
+  function hydrateTopic(section, opt) { return hydrateSections([section], opt); }
