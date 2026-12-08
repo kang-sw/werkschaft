@@ -189,8 +189,8 @@ function flushHarness() {
     rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
     bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
     textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
-    held: 0, doc: { querySelectorAll() { return Array(ctx.held).fill({}); } },
-    steerAllBtn: {}, steerAllHeld() { calls.push("steer-all"); },
+    held: 0, heldButton: {}, doc: { querySelectorAll() { return Array(ctx.held).fill(ctx.heldButton); } },
+    steerAllBtn: {}, steerAllHeld(btn, done) { calls.push("steer-all"); if (done) done(true); },
     onSessionReset(fn) { resets.push(fn); },
     outboxUnsent() { return ctx.outbox.some(m => !m.acked); },
     sendMessage(done, opts) {
@@ -241,7 +241,7 @@ test("sendAndSteerAll with draft also steers remaining un-steered bubbles when p
   ctx.completeSend(true);
   ctx.finishOutbox(true);
   ctx.pumpComposerFlush();
-  assert.deepEqual(calls, [{ kind: "message", steer: true }, "steer-all"]);
+  assert.deepEqual(calls, ["steer-all", { kind: "message", steer: true }]);
 });
 test("sendAndSteerAll with draft falls back to steer-all when old daemon omits steered:true", () => {
   const { ctx, calls } = flushHarness();
@@ -260,12 +260,12 @@ test("flush waits for every message acknowledgement even before any SSE held nod
   assert.deepEqual(calls, []);
   ctx.outbox[0].acked = true;
   ctx.pumpComposerFlush();
-  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
+  assert.deepEqual(calls, ["steer-all", { kind: "message", steer: true }]);
   ctx.completeSend();
-  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
+  assert.deepEqual(calls, ["steer-all", { kind: "message", steer: true }]);
   ctx.outbox[1].acked = true;
   ctx.pumpComposerFlush();
-  assert.deepEqual(calls, [{ kind: "message", steer: true }, "steer-all"]);
+  assert.deepEqual(calls, ["steer-all", { kind: "message", steer: true }, "steer-all"]);
 });
 test("real outboxAcked sets steerFallback when an un-steered in-flight entry acks without a DOM bubble before a steered draft", () => {
   const calls = [];
@@ -275,7 +275,7 @@ test("real outboxAcked sets steerFallback when an un-steered in-flight entry ack
     textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
     imgSeq: 0, txtSeq: 0, imgTrash: {}, OUTBOX_LINGER: 30000, Date, Array, setTimeout: () => 1, clearTimeout() {},
     doc: { querySelector: () => null, querySelectorAll: () => [] },
-    steerAllBtn: {}, steerAllHeld() { calls.push("steer-all"); },
+    steerAllBtn: {}, steerAllHeld(btn, done) { calls.push("steer-all"); if (done) done(true); },
     onSessionReset() {}, outboxUnrow() {}, outboxSync() {}, followConvo() {},
     saveDraft() {}, release() {}, boardFlushViewed() {}, lastUserEntry: () => "u1",
     outboxBubble: () => ({ parentNode: null }),
@@ -305,11 +305,11 @@ test("real outboxAcked sets steerFallback when an un-steered in-flight entry ack
   assert.deepEqual(calls, []);
   ctx.outboxAcked(m1, "id-m1", false);
   ctx.pumpComposerFlush();
-  assert.deepEqual(calls, [{ kind: "message", steer: true }]);
+  assert.deepEqual(calls, ["steer-all", { kind: "message", steer: true }]);
   const m2 = ctx.outbox[ctx.outbox.length - 1];
   ctx.outboxAcked(m2, "id-m2", true);
   ctx.pumpComposerFlush();
-  assert.deepEqual(calls, [{ kind: "message", steer: true }, "steer-all"]);
+  assert.deepEqual(calls, ["steer-all", { kind: "message", steer: true }]);
 
   // Case B: direct steered draft alone (no pre-existing un-steered in-flight entry) still uses 1 HTTP call.
   calls.length = 0;
@@ -320,6 +320,112 @@ test("real outboxAcked sets steerFallback when an un-steered in-flight entry ack
   ctx.outboxAcked(ctx.outbox[0], "id-solo", true);
   ctx.pumpComposerFlush();
   assert.deepEqual(calls, [{ kind: "message", steer: true }]);
+});
+test("pre-draft promotion waits for completion and failure leaves the draft retryable", () => {
+  const { ctx, calls } = flushHarness();
+  let settle;
+  ctx.steerAllHeld = (btn, done) => { calls.push("steer-all"); settle = done; };
+  ctx.held = 2;
+  ctx.ctext.value = "third";
+  ctx.sendAndSteerAll();
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["steer-all"]);
+  settle(false);
+  assert.equal(ctx.composerFlush, null);
+  assert.equal(ctx.ctext.value, "third");
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, ["steer-all", "steer-all"]);
+  settle(true);
+  assert.deepEqual(calls, ["steer-all", "steer-all", { kind: "message", steer: true }]);
+  ctx.completeSend();
+  ctx.finishOutbox(true);
+  ctx.pumpComposerFlush();
+  assert.equal(ctx.composerFlush, null);
+});
+function useSendWrapper(ctx, calls) {
+  ctx.deliverySequence = 0;
+  ctx.sendMessageNow = opts => {
+    if (!ctx.ctext.value) return;
+    calls.push({ kind: "message", steer: !!(opts && opts.steer), text: ctx.ctext.value });
+    ctx.ctext.value = "";
+    ctx.deliverySequence++;
+    const entry = { acked: false, body: { steer: !!(opts && opts.steer) } };
+    ctx.outbox.push(entry);
+    ctx.finishOutbox = () => {
+      entry.acked = true;
+      if (ctx.composerFlush) {
+        if (entry.body.steer) ctx.composerFlush.steerSent = true;
+        else ctx.composerFlush.steerFallback = true;
+      }
+      ctx.pumpComposerFlush();
+    };
+  };
+  vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var studioSendPending"), deliverySrc.indexOf("  function sendMessageNow(")), ctx);
+}
+for (const ok of [true, false]) {
+  test("ordinary send cannot steal the draft during promotion, success=" + ok, () => {
+    const { ctx, calls } = flushHarness();
+    useSendWrapper(ctx, calls);
+    let settle, accepted;
+    ctx.steerAllHeld = (btn, done) => { calls.push("steer-all"); settle = done; };
+    ctx.held = 2;
+    ctx.ctext.value = "third";
+    ctx.sendAndSteerAll();
+    ctx.sendMessage(value => { accepted = value; });
+    assert.equal(accepted, false);
+    assert.equal(ctx.ctext.value, "third");
+    assert.deepEqual(calls, ["steer-all"]);
+    settle(ok);
+    if (ok) {
+      assert.deepEqual(calls, ["steer-all", { kind: "message", steer: true, text: "third" }]);
+      ctx.finishOutbox();
+      assert.equal(ctx.composerFlush, null);
+      ctx.pumpComposerFlush();
+      assert.equal(calls.length, 2);
+    } else {
+      assert.equal(ctx.composerFlush, null);
+      assert.equal(ctx.ctext.value, "third");
+      ctx.sendMessage();
+      ctx.finishOutbox();
+      assert.deepEqual(calls, ["steer-all", { kind: "message", steer: false, text: "third" }]);
+    }
+  });
+}
+test("ordinary send remains available during a flush without a reserved draft", () => {
+  const { ctx, calls } = flushHarness();
+  useSendWrapper(ctx, calls);
+  const earlier = { acked: false };
+  ctx.outbox.push(earlier);
+  ctx.sendAndSteerAll();
+  ctx.ctext.value = "later";
+  ctx.sendMessage();
+  assert.deepEqual(calls, [{ kind: "message", steer: false, text: "later" }]);
+  earlier.acked = true;
+  ctx.finishOutbox();
+  assert.deepEqual(calls, [{ kind: "message", steer: false, text: "later" }, "steer-all"]);
+  assert.equal(ctx.composerFlush, null);
+});
+test("new held bubble during draft send triggers post-send promotion", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.held = 1;
+  ctx.ctext.value = "draft";
+  ctx.sendAndSteerAll();
+  ctx.completeSend();
+  ctx.heldButton = {};
+  ctx.finishOutbox(true);
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["steer-all", { kind: "message", steer: true }, "steer-all"]);
+});
+test("steerAllHeld reports completion for success, error, and skipped requests", () => {
+  const h = createHarness(), outcomes = [];
+  const done = ok => outcomes.push(ok);
+  h.api.steerAllHeld(null, done);
+  h.api.steerAllHeld(h.btn, done);
+  h.api.steerAllHeld(h.btn, done);
+  h.posts[0].done(false, "network");
+  h.api.steerAllHeld(h.btn, done);
+  h.posts[1].done(true, { count: 0 });
+  assert.deepEqual(outcomes, [false, false, false, true]);
 });
 test("empty flush is silent, steers held directly, and waits for client outbox", () => {
   const { ctx, calls, warnings } = flushHarness();

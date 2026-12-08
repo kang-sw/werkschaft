@@ -634,8 +634,8 @@
     if (steerAllBtn.hidden) steerAllBtn.hidden = false;
     if (steerAllBtn.disabled !== steeringAll) steerAllBtn.disabled = steeringAll;
   }
-  function steerAllHeld(btn) {
-    if (!btn || btn.disabled || steeringAll) return;
+  function steerAllHeld(btn, onDone) {
+    if (!btn || btn.disabled || steeringAll) { if (onDone) onDone(false); return; }
     steeringAll = true;
     btn.disabled = true;
     var heldBtns = doc.querySelectorAll ? Array.prototype.slice.call(doc.querySelectorAll("#r-convlive [data-steer]")) : [];
@@ -648,6 +648,7 @@
         heldBtns.forEach(function (b) { b.disabled = false; });
         noteWarn(wsT("js.steer_all.fail", res));
         syncSteerAll();
+        if (onDone) onDone(false);
         return;
       }
       if (res && res.remapped && typeof res.remapped === "object") {
@@ -657,6 +658,7 @@
         outboxSync();
       }
       syncSteerAll();
+      if (onDone) onDone(true);
     });
   }
   if (steerAllBtn && typeof MutationObserver === "function") {
