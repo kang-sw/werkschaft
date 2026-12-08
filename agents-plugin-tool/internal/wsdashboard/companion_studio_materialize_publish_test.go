@@ -82,6 +82,7 @@ func TestCompanionStudioMaterializeRollbackPreservesNativeEdits(t *testing.T) {
 				target := filepath.Join(f.dir, filepath.FromSlash(asset.path))
 				authored := []byte("native author bytes during manifest commit")
 				hit := false
+				replaced := false
 				injected := errors.New("manifest publication failed")
 				f.d.companionPacks.fault = func(op, name string) error {
 					if op != "rename" || name != companionManifestName {
@@ -109,19 +110,33 @@ func TestCompanionStudioMaterializeRollbackPreservesNativeEdits(t *testing.T) {
 							}
 							t.Cleanup(func() { _ = fd.Close() })
 						}
-						replacement := filepath.Join(filepath.Dir(target), "native-replacement")
-						if err := os.WriteFile(replacement, authored, 0o600); err != nil {
+						parent, err := openCompanionDirAt(nil, filepath.Dir(target))
+						if err != nil {
 							return err
 						}
-						if err := os.Rename(replacement, target); err != nil {
+						defer parent.Close()
+						replacement, err := createCompanionTempAt(parent, "native-replacement", 0o600)
+						if err != nil {
 							return err
 						}
+						defer replacement.Close()
+						if _, err := replacement.Write(authored); err != nil {
+							return err
+						}
+						// Windows uses RenameFileAt(..., true) through this wrapper.
+						if err := renameCompanionAt(parent, replacement, "native-replacement", filepath.Base(target)); err != nil {
+							return err
+						}
+						replaced = true
 					}
 					return injected
 				}
 				t.Cleanup(func() { f.d.companionPacks.fault = nil })
 				seq, _, _ := f.d.companionStudioHub(companionClipTestPack).since(0)
 				_, err := f.d.CompanionStudioMaterialize(session.ReplyID, asset.key, asset.sm)
+				if strings.HasPrefix(mode, "replacement") && !replaced {
+					t.Fatalf("native replacement injection failed: %v", err)
+				}
 				if err == nil || !strings.Contains(err.Error(), "retained on disk") {
 					t.Fatalf("expected retained-file transaction diagnostic: %v", err)
 				}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsexec"
 )
 
 var fixedNow = time.Date(2026, 5, 3, 12, 34, 56, 0, time.UTC)
@@ -242,6 +244,7 @@ func TestEnsureSkipsALastSeenOnlyRewriteWithinTheWindow(t *testing.T) {
 // gitEnvWithoutGit is the process's GIT_* environment (the identity cache
 // key) with a PATH that holds no git, so any git spawn fails.
 func gitEnvWithoutGit(t *testing.T) []string {
+	t.Cleanup(wsexec.DisableWindowsFallbackForTest())
 	t.Helper()
 	env := []string{"PATH=" + t.TempDir()}
 	for _, kv := range os.Environ() {
