@@ -65,6 +65,8 @@ export function lightboxGestures(stage: HTMLElement, img: HTMLImageElement, chan
   });
   const release: EventListener = (raw) => {
     const e = raw as PointerEvent;
+    // Transferring implicit capture from the image bubbles its capture loss here.
+    if (e.type === "lostpointercapture" && e.target !== stage) return;
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
     if (e.type !== "pointerup") { moved = true; tap = 0; }

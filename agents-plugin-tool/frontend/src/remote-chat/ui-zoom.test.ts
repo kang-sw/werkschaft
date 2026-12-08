@@ -21,10 +21,18 @@ test("shell blocks Safari gestures and ctrl wheel, exempts stage, and disposes",
 });
 function fixture(nativeWidth = 0, nativeHeight = 0, fitWidth = 200, fitHeight = 200) {
   const captured = new Set<number>();
+  const implicit = new Set<number>();
   const stage = Object.assign(new EventTarget(), {
     clientWidth: 200, clientHeight: 200,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }),
-    setPointerCapture: (id: number) => { captured.add(id); },
+    setPointerCapture: (id: number) => {
+      captured.add(id);
+      if (implicit.delete(id)) {
+        const lost = Object.assign(new Event("lostpointercapture"), { pointerId: id });
+        Object.defineProperty(lost, "target", { value: img });
+        stage.dispatchEvent(lost);
+      }
+    },
     hasPointerCapture: (id: number) => captured.has(id),
     releasePointerCapture: (id: number) => { captured.delete(id); },
   });
@@ -36,6 +44,7 @@ function fixture(nativeWidth = 0, nativeHeight = 0, fitWidth = 200, fitHeight = 
   stage.addEventListener("click", e => { if (e.target === stage) closed++; });
   function dispatch(type: string, target: EventTarget, time: number, pointerType = "mouse", x = 100) {
     // Model bubbling and capture retargeting, including the generated click target.
+    if (type === "pointerdown" && pointerType === "touch" && target === img) implicit.add(1);
     const retargeted = captured.has(1) ? stage : target;
     if (type === "pointerup") clickTarget = retargeted;
     if (type === "click") target = clickTarget;
@@ -129,4 +138,26 @@ test("mouse double click sequence toggles once; new viewer begins fitted", () =>
   fire(f.stage, "dblclick"); assert.equal(f.actual(), true);
   f.g.destroy(); assert.equal(f.img.style.transform, "translate(0px, 0px) scale(1)");
   assert.equal(fixture().img.style.transform, "translate(0px, 0px) scale(1)");
+});
+
+
+test("transferring implicit image capture keeps touch pan and pinch pointers alive", () => {
+  const f = fixture(); f.g.toggle();
+  f.dispatch("pointerdown", f.img, 100, "touch");
+  f.dispatch("pointermove", f.img, 120, "touch", 120);
+  f.dispatch("pointermove", f.img, 130, "touch", 140);
+  assert.equal(f.img.style.transform, "translate(40px, 0px) scale(2)");
+  f.dispatch("pointerup", f.stage, 140, "touch");
+  f.g.reset();
+  f.dispatch("pointerdown", f.img, 200, "touch", 50);
+  f.pointer("pointerdown", 2, 150);
+  f.pointer("pointermove", 2, 250);
+  assert.match(f.img.style.transform, /scale[(]2[)]/);
+  f.dispatch("pointermove", f.stage, 230, "touch", 0);
+  assert.match(f.img.style.transform, /scale[(]2.5[)]/);
+  f.dispatch("pointercancel", f.stage, 240, "touch");
+  f.pointer("pointercancel", 2, 250);
+  const final = f.img.style.transform;
+  f.dispatch("pointermove", f.stage, 250, "touch", -50);
+  assert.equal(f.img.style.transform, final);
 });
