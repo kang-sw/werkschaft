@@ -288,7 +288,7 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
       it.append(cond);
     }
     const l3 = el("span", "ah-l3");
-    l3.append(el("span", "ah-chip ah-chip-s", row.session));
+    if (row.session) l3.append(el("span", "ah-chip ah-chip-s", row.session));
     if (row.place) {
       const p = el("span", "ah-chip ah-chip-b", row.place);
       p.title = row.placeTitle;
@@ -296,20 +296,19 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
     }
     if (row.topic) l3.append(el("span", "ah-chip ah-chip-t", row.topic));
     if (row.command) l3.append(el("span", "ah-chip ah-command", commandStatusText(row.command, t)));
-    it.append(l3);
     if (hint) it.append(el("span", "ah-hint", t("js.alerthist.session_unavailable")));
     li.append(it);
     const actions = el("div", "ah-row-actions");
     const jump = el("button", "ah-open", t("js.alerthist.open") + " ↗");
     jump.type = "button";
-    actions.append(jump);
+    actions.append(l3, jump);
     li.append(actions);
     if (row.type === "armed") {
       const c = el("button", "ah-cancel", t("js.alerthist.cancel"));
       c.type = "button";
       c.title = t("js.alerthist.cancel_title");
       c.setAttribute("aria-label", t("js.alerthist.cancel_title"));
-      actions.prepend(c);
+      actions.insertBefore(c, jump);
     }
   };
 
@@ -417,7 +416,7 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
     if (!entry) return;
     if (target.closest(".ah-cancel")) cancelArmed(entry.row);
     else if (target.closest(".ah-open")) activate(entry.row, true);
-    else if (target.closest(".ah-it")) activate(entry.row);
+    else if (target.closest(".ah-it, .ah-l3")) activate(entry.row);
   }
 
   // --- open / close --------------------------------------------------------
