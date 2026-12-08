@@ -199,6 +199,19 @@ Dashboard file preview cards (`preview.js`), explorer inline preview panes (`fil
        - **Global gallery file card (`viewTable(true)`)** preserves scroll across F5 reload; clearing/resetting scroll removes empty `"ws.dashboard.card-scroll.v1"` session entries.
     4. **Security & out-of-scope invariants:** `sandbox="allow-scripts"` opaque `origin === "null"`, non-parent `wsPreviewRestoreScroll` and non-frame `wsPreviewScroll` spoofing ignored, `kind === "pdf"` and non-HTML/broken-script degrade to no-op, and `gallery-view-state.browser.cjs` `__readingCost` stays `{scroll:0, storage:0, timers:0}`.
 
+## Execution Checkpoint - 2026-12-08
+
+Implementation checkpoint: `6c0544b3862156ea80adce478485ce35703a1507` on `impl/develop/unlit-rule-squad`. All three phases are drafted, but none is complete or independently reviewed. Shared body tracking, the bounded mirror, child/host iframe bridge, panel lifecycle hooks, and unit/browser harness changes are committed for continuation. No merge, push, local Go test, or installed Werkschaft modification occurred.
+
+Verification evidence:
+
+- Local focused Node suites: 48 passed, 0 failed, 0 skipped. Syntax, assembled-script parsing, touched-fragment size/LF checks, and `git diff --check` passed. The ticket's broad size check encounters the unchanged baseline `cards-toolbar.js` (43,079 bytes); all changed guarded fragments fit.
+- Remote `exec_hunk-persecute-unclothed`: frontend build and verification passed 2,752 tests with 0 failures/0 skips; package asset generation passed. Twelve existing selected Go tests passed under `-race -v`; the new `TestFileCardScrollBrowser` timed out in `pos()`.
+- Diagnostic `exec_cosigner-skydiver-unrushed`: all 12 inline text/Markdown/Diff/image reload, folded SPA, and F5 checks passed when an extra evaluation read body dimensions and `#conv-right-group.outerHTML` before setting offsets. This was a bounded diagnostic, not full acceptance.
+- Remote `exec_stifling-gizmo-synapse`: `go test -race -v -count=1 ./internal/wsdashboard/... -run "^TestFileCardScrollBrowser$"` failed again (51.45 seconds), waiting for `pos()` range in the first Markdown iteration after text reload/fold-SPA/F5. Removing the diagnostic read reproduces the timeout. The test requires both vertical/horizontal range and `_scrollFillReset === false`; implementation versus harness visibility/layout timing remains undiagnosed. Do not replace this condition with an arbitrary sleep or weaken it.
+
+The worker stopped at the required second-failure retry boundary. Windows `go vet ./...`, the timer ratchet, full short/race package checks, and independent `code-review-lite` have not completed. No findings artifact exists yet. Continue by diagnosing the missing Markdown range/visibility state without diagnostic reads changing the schedule, then finish every remaining gate, review, Phase Result, closure, and ticket verification. The lead's subsequent instruction requested direct continuation; the current worker retained the binding retry boundary and handed off for a higher-tier retry. omitted: none.
+
 ## Verification
 
 - **Phase 1 & 2 local fast syntax, size-cap, and Node/TS checks (run locally on Windows):**
