@@ -136,6 +136,13 @@ func lockRemoteWorkerWithClock(argv []string, stdin io.Reader, stdout, stderr io
 		remoteError(c, "layout", err)
 		return 1
 	}
+	if start.SyncMode == "ephemeral" {
+		defer func() {
+			if err := removeRemoteEphemeral(start, work); err != nil {
+				fmt.Fprintf(stderr, "ephemeral cleanup notice: %v\n", err)
+			}
+		}()
+	}
 	env := remoteEnv(os.Environ(), start.Env, start.RemoteRoot, common, work)
 	payload := start.Argv
 	if start.Shell != "" {

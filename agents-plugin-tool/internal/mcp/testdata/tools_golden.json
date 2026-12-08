@@ -869,6 +869,14 @@
           },
           "type": "array"
         },
+        "sync_mode": {
+          "description": "Remote workspace lifetime; requires profile.",
+          "enum": [
+            "incremental",
+            "ephemeral"
+          ],
+          "type": "string"
+        },
         "timeout_sec": {
           "description": "Payload seconds, integer 0..604800; 0 disables.",
           "type": "number"

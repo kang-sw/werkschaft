@@ -58,6 +58,17 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 		return nil, errors.New("exec.locked: args requires exe")
 	}
 	profile, _ := args["profile"].(string)
+	syncMode := ""
+	if raw, present := args["sync_mode"]; present {
+		value, ok := raw.(string)
+		if !ok || (value != "incremental" && value != "ephemeral") {
+			return nil, errors.New("sync_mode must be incremental or ephemeral")
+		}
+		if profile == "" {
+			return nil, errors.New("sync_mode requires a remote profile")
+		}
+		syncMode = value
+	}
 	if profile != "" {
 		if err := wslockremote.ValidateProfileName(profile); err != nil {
 			return nil, err
@@ -149,6 +160,7 @@ func lockedLaunchSpec(args map[string]any) (*execjob.LockSpec, error) {
 	}
 	return &execjob.LockSpec{
 		Mode:         mode,
+		SyncMode:     syncMode,
 		Lane:         lane,
 		ETA:          eta,
 		TimeoutSec:   timeoutSec,

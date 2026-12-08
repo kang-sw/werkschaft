@@ -568,7 +568,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				if lockRemoteNeedsWave2aOptions(start) && !wslockremote.HasFeature(m.Features, wslockremote.FeatureWave2aOptions) {
 					return lockError(opts.Stderr, 3, errors.New("remote worker lacks wave2a_options support (exclusive/priority/job_breakaway); upgrade remote_bin_path to a ws-mcp with the wave2a_options feature"))
 				}
-				if wslockremote.SyncNeedsV2(start.Sync, start.Excludes) {
+				if start.SyncMode == "ephemeral" || wslockremote.SyncNeedsV2(start.Sync, start.Excludes) {
 					if err := requireRemoteFeature(m.Features, wslockremote.FeatureSyncV2); err != nil {
 						return lockError(opts.Stderr, 3, err)
 					}

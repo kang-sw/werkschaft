@@ -36,14 +36,19 @@ func TestLockRemoteControllerProtocolDiagnostics(t *testing.T) {
 }
 
 func TestLockRemoteSyncV2GateBeforeStart(t *testing.T) {
-	for _, rootSync := range []bool{true, false} {
-		t.Run(map[bool]string{true: "root", false: "recursive exclude"}[rootSync], func(t *testing.T) {
+	for _, variant := range []string{"root", "exclude", "ephemeral"} {
+		rootSync := variant == "root"
+		t.Run(variant, func(t *testing.T) {
 			f := newControllerFixture(t)
 			opts := f.opts
 			if rootSync {
 				opts.Remote.Sync = []string{"."}
 			} else {
 				f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncExcludes: []string{"**/cache/"}}})
+			}
+			if variant == "ephemeral" {
+				opts.Remote.SyncMode = "ephemeral"
+				f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "host", RemoteRoot: f.remote, RemoteBinPath: f.self}})
 			}
 			startFile := filepath.Join(t.TempDir(), "start.json")
 			opts.Env = append(opts.Env, "LOCK_CONTROLLER_PROTOCOL=old-worker-no-syncv2", "LOCK_CONTROLLER_START="+startFile)

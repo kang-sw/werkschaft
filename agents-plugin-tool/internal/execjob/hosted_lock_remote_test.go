@@ -31,7 +31,7 @@ func TestHostedRemoteLockPayloadAndApproval(t *testing.T) {
 			if shell {
 				payload = []string{"printf '%s' \"$VALUE\"; remote-only-tool"}
 			}
-			spec := &LockSpec{Lane: "heavy", Profile: "builder", Project: "Project Name", Sync: []string{"src"}, Fetch: []string{"out/bin"}, Shell: shell}
+			spec := &LockSpec{SyncMode: "ephemeral", Lane: "heavy", Profile: "builder", Project: "Project Name", Sync: []string{"src"}, Fetch: []string{"out/bin"}, Shell: shell}
 			req := HostedLaunch{Owner: "lead", Tool: "exec.locked", Root: root, Cwd: cwd, Argv: payload, Display: strings.Join(payload, " "), Async: true, Lock: spec}
 			if shell {
 				req.Command = payload[0]
@@ -51,7 +51,7 @@ func TestHostedRemoteLockPayloadAndApproval(t *testing.T) {
 			if err != nil || session.CancelAddress == "" || session.CancelToken == "" || session.LockProfile != "builder" {
 				t.Fatalf("cancellation metadata: %+v %v", session, err)
 			}
-			want := []string{"/native/ws-mcp", "lock", "--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken, "--domain", v.LockDomain, "--lane", "heavy", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--timeout-sec", "0", "--sync", "src", "--fetch", "out/bin"}
+			want := []string{"/native/ws-mcp", "lock", "--cancel-address", session.CancelAddress, "--cancel-token", session.CancelToken, "--domain", v.LockDomain, "--lane", "heavy", "--sync-mode", "ephemeral", "--profile", "builder", "--project", "Project Name", "--worktree", root, "--cwd", "src", "--timeout-sec", "0", "--sync", "src", "--fetch", "out/bin"}
 			if shell {
 				want = append(want, "--shell")
 			}

@@ -32,7 +32,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 	}
 	schema := tool["inputSchema"].(map[string]any)
 	props := schema["properties"].(map[string]any)
-	want := []string{"mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "fetch_paths", "timeout_sec", "exclusive", "priority", "job_breakaway"}
+	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "lane", "profile", "eta", "sync_dirs", "fetch_paths", "timeout_sec", "exclusive", "priority", "job_breakaway"}
 	var got []string
 	for name := range props {
 		got = append(got, name)
@@ -60,6 +60,9 @@ func TestExecLockedValidation(t *testing.T) {
 		args map[string]any
 		want string
 	}{
+		{"sync mode no profile", map[string]any{"exe": "echo", "sync_mode": "ephemeral"}, "requires a remote profile"},
+		{"sync mode null", map[string]any{"exe": "echo", "sync_mode": nil}, "must be incremental or ephemeral"},
+		{"sync mode invalid", map[string]any{"exe": "echo", "sync_mode": "invalid"}, "must be incremental or ephemeral"},
 		{"neither", map[string]any{}, "exactly one"},
 		{"both", map[string]any{"cmd": "echo", "exe": "echo"}, "exactly one"},
 		{"empty", map[string]any{"cmd": ""}, "must not be empty"},

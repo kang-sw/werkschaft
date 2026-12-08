@@ -150,6 +150,8 @@ declare namespace ws {
     function locked(args: {
       /** Run payload (default), or hold a remote slot while running locally. */
       mode?: "run" | "hold";
+      /** Remote workspace lifetime; requires profile. */
+      sync_mode?: "incremental" | "ephemeral";
       session_key: string;
       /** Shell line. */
       cmd?: string;

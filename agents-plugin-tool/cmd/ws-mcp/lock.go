@@ -96,6 +96,15 @@ func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			prioritySet = true
 		}
 	})
+	syncModePresent := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "sync-mode" {
+			syncModePresent = true
+		}
+	})
+	if syncModePresent && (opts.Remote.Profile == "" || (opts.Remote.SyncMode != "incremental" && opts.Remote.SyncMode != "ephemeral")) {
+		return lockError(stderr, 2, errors.New("--sync-mode requires --profile and must be incremental or ephemeral"))
+	}
 	if opts.Remote.Hold {
 		bad := ""
 		fs.Visit(func(f *flag.Flag) {

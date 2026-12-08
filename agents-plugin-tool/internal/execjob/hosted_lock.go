@@ -17,6 +17,7 @@ import (
 // LockSpec requests a holder-owned lock controller around the payload.
 // Notice is the target host's effective lane-profile notice.
 type LockSpec struct {
+	SyncMode                     string `json:"sync_mode,omitempty"`
 	Mode                         string `json:"mode,omitempty"`
 	Lane, Profile, ETA, Notice   string
 	Sync, Fetch                  []string
@@ -65,13 +66,18 @@ func (h *Hosted) prepareLock(req *HostedLaunch) (string, error) {
 		return "", errors.New("exec.locked: a legacy launch cannot request a lock")
 	}
 	spec := *req.Lock
+	if spec.SyncMode != "" {
+		if spec.Profile == "" || (spec.SyncMode != "incremental" && spec.SyncMode != "ephemeral") {
+			return "", errors.New("sync_mode requires a profile and must be incremental or ephemeral")
+		}
+	}
 	switch spec.Mode {
 	case "", wslockremote.ModeRun:
 	case wslockremote.ModeHold:
 		if spec.Profile == "" {
 			return "", errors.New("exec.locked: hold requires a remote profile")
 		}
-		if len(spec.Sync) > 0 || len(spec.Fetch) > 0 || spec.JobBreakaway {
+		if len(spec.Sync) > 0 || len(spec.Fetch) > 0 || spec.SyncMode != "" || spec.JobBreakaway {
 			return "", errors.New("exec.locked: hold does not permit sync, fetch or job_breakaway")
 		}
 	default:
@@ -173,6 +179,9 @@ func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) 
 	if row.LockProfile != "" && spec != nil {
 		if spec.Mode == wslockremote.ModeHold {
 			argv = append(argv, "--hold")
+		}
+		if spec.SyncMode != "" {
+			argv = append(argv, "--sync-mode", spec.SyncMode)
 		}
 		argv = append(argv, "--profile", row.LockProfile, "--project", spec.Project, "--worktree", spec.Worktree, "--cwd", spec.RemoteCwd)
 		if spec.TimeoutSet {
