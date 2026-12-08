@@ -1,0 +1,190 @@
+package wsauditstore
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"path/filepath"
+)
+
+func (s *Store) resolveRetentionSession(info *sessionInfo) error {
+	entries, _ := s.segments.snapshot(info.dir)
+	for _, seg := range entries {
+		if seg.raw {
+			session, err := readableArchiveSource(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq)), info.dir)
+			if err != nil {
+				return err
+			}
+			info.session = session
+			return nil
+		}
+	}
+	return errors.New("session identity is unavailable")
+}
+
+func (s *Store) retentionRecoveryPoint(info *sessionInfo, alive bool) (retentionSession, error) {
+	state := retentionSession{info: info, alive: alive}
+	entries, _ := s.segments.snapshot(info.dir)
+	if len(entries) == 0 {
+		return state, nil
+	}
+	// Prefer the newest complete RAW recovery header; an interrupted rotation
+	// may leave additional empty/torn segments after it, which must also stay.
+	for _, seg := range entries {
+		if seg.raw {
+			state.keepRAW = max(state.keepRAW, seg.id.seq)
+		}
+	}
+	if state.keepRAW == 0 {
+		newest := entries[len(entries)-1]
+		if err := s.readableColdHeader(newest, newest.archiveName); err != nil {
+			return state, err
+		}
+		state.keepZip = newest.id
+		return state, nil
+	}
+	if r := info.ring; r != nil && !r.forceRotate && r.readOnly == nil {
+		return state, nil
+	}
+	if s.foreign(info) {
+		return state, ErrNewerFormat
+	}
+	// Header probes alone cannot prove the latest boundary is readable. Do
+	// not trim an older recovery point when the tail's full read fails.
+	tail := recoverTail(info.session, filepath.Join(s.opts.Root, info.dir))
+	if tail == nil {
+		return state, errors.New("cannot read the recovery tail; nothing removed")
+	}
+	tail.retire()
+	var keep uint64
+	for _, seg := range entries {
+		if !seg.raw || seg.id.seq <= keep {
+			continue
+		}
+		head, err := readHead(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq)), int(HeaderBound)+1)
+		if err != nil {
+			return state, err
+		}
+		if completeHeader(head) {
+			keep = seg.id.seq
+		}
+	}
+	if keep == 0 {
+		return state, errors.New("no readable complete recovery header; nothing removed")
+	}
+	state.keepRAW = keep
+	return state, nil
+}
+
+// readableColdHeader bounds work independently of the archived body size.
+// A retention deletion never discards a segment naming an unsupported schema.
+func (s *Store) readableColdHeader(seg retainedSegment, name string) error {
+	f, err := openSegmentReader(filepath.Join(s.opts.ArchiveRoot, seg.id.dir, name))
+	if err != nil {
+		return err
+	}
+	defer closeFile(f)
+	gz, err := gzip.NewReader(archiveReader{f})
+	if err != nil {
+		return err
+	}
+	defer gz.Close()
+	head, err := io.ReadAll(io.LimitReader(gz, HeaderBound+1))
+	if err != nil {
+		return err
+	}
+	nl := bytes.IndexByte(head, '\n')
+	if nl < 0 {
+		return errors.New("archive header is incomplete")
+	}
+	var ln line
+	if json.Unmarshal(head[:nl], &ln) != nil || ln.T != lineHeader || ln.V != RingSchemaVersion ||
+		ln.State == nil || ln.Session == "" || sessionDirName(ln.Session) != seg.id.dir {
+		return errors.New("archive has an unreadable or unsupported header")
+	}
+	return nil
+}
+
+// evictRetainedSegment removes physical representations with deltas after
+// each successful unlink. A failed unlink leaves that representation counted.
+// Callers already chose a strictly newer recoverable segment to keep.
+func (s *Store) evictRetainedSegment(info *sessionInfo, seg retainedSegment) error {
+	if seg.raw {
+		if _, err := readableArchiveSource(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq)), info.dir); err != nil {
+			return err
+		}
+	}
+	for _, copy := range seg.archiveCopies {
+		if err := s.readableColdHeader(seg, copy.name); err != nil {
+			return err
+		}
+	}
+	info.mu.Lock()
+	defer info.mu.Unlock()
+	defer info.changing()()
+	if seg.raw {
+		if err := removeFile(filepath.Join(s.opts.Root, info.dir, segmentName(seg.id.seq))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("delete segment %d: %w", seg.id.seq, err)
+		}
+		if r := info.ring; r != nil {
+			r.detachSegment(seg.id.seq, seg.archiveName != "")
+			s.account(info)
+		} else {
+			s.segments.forgetRaw(seg.id)
+			s.mu.Lock()
+			s.total -= seg.rawSize
+			info.bytes -= seg.rawSize
+			s.mu.Unlock()
+		}
+	}
+	for _, copy := range seg.archiveCopies {
+		if err := removeFile(filepath.Join(s.opts.ArchiveRoot, info.dir, copy.name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("delete archived segment %d: %w", seg.id.seq, err)
+		}
+		removed := s.segments.forgetArchive(seg.id, copy.name)
+		s.mu.Lock()
+		s.total -= removed
+		s.mu.Unlock()
+	}
+	s.logf("retention: delete segment %d of session %s", seg.id.seq, info.dir)
+	if r := info.ring; r != nil {
+		r.view.Lock()
+		r.invalidateView()
+		r.cut = true
+		r.view.Unlock()
+	}
+	return nil
+}
+
+func (i *segmentInventory) forgetArchive(id segmentIdentity, name string) int64 {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	seg, ok := i.entries[id]
+	if !ok {
+		return 0
+	}
+	var size int64
+	for n, copy := range seg.archiveCopies {
+		if copy.name == name {
+			size = copy.size
+			seg.archiveCopies = append(seg.archiveCopies[:n:n], seg.archiveCopies[n+1:]...)
+			break
+		}
+	}
+	seg.archiveSize -= size
+	seg.archiveName = ""
+	if len(seg.archiveCopies) > 0 {
+		seg.archiveName = seg.archiveCopies[0].name
+	}
+	if !seg.raw && seg.archiveName == "" {
+		delete(i.entries, id)
+	} else {
+		i.entries[id] = seg
+	}
+	i.revision++
+	return size
+}

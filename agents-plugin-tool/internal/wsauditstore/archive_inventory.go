@@ -47,6 +47,7 @@ type segmentInventory struct {
 	entries  map[segmentIdentity]retainedSegment
 	raw      map[string]map[uint64]segmentIdentity
 	revision uint64
+	rawBytes int64
 }
 
 func newSegmentInventory() *segmentInventory {
@@ -130,6 +131,11 @@ func (i *segmentInventory) syncRaw(dir, session string, segs []segment) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	old := i.raw[dir]
+	for _, id := range old {
+		if seg := i.entries[id]; seg.raw {
+			i.rawBytes -= seg.rawSize
+		}
+	}
 	next := make(map[uint64]segmentIdentity, len(segs))
 	for n, seg := range segs {
 		seal := int64(0)
@@ -144,6 +150,7 @@ func (i *segmentInventory) syncRaw(dir, session string, segs []segment) {
 		}
 		entry.id, entry.session = id, session
 		entry.raw, entry.rawSize, entry.sealed = true, seg.size, n < len(segs)-1
+		i.rawBytes += seg.size
 		i.entries[id] = entry
 	}
 	for seq, id := range old {
@@ -198,6 +205,9 @@ func (i *segmentInventory) removeSession(dir string) int64 {
 	for id, seg := range i.entries {
 		if id.dir == dir {
 			bytes += seg.archiveSize
+			if seg.raw {
+				i.rawBytes -= seg.rawSize
+			}
 			delete(i.entries, id)
 		}
 	}
@@ -209,7 +219,13 @@ func (i *segmentInventory) removeSession(dir string) int64 {
 func (s *Store) alive(info *sessionInfo) bool {
 	// The writer owns session identity. Callback code runs with neither
 	// Store.mu nor info.mu held and must consult an in-memory registry only.
-	return info.session != "" && (s.opts.IsAlive == nil || s.opts.IsAlive(info.session))
+	return s.opts.IsAlive == nil || (info.session != "" && s.opts.IsAlive(info.session))
+}
+
+func (i *segmentInventory) rawSize() int64 {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	return i.rawBytes
 }
 
 func protectedSegment(seg retainedSegment, info *sessionInfo, alive bool) bool {

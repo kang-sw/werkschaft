@@ -274,6 +274,7 @@ func (i *segmentInventory) forgetRaw(id segmentIdentity) {
 		return
 	}
 	entry.raw = false
+	i.rawBytes -= entry.rawSize
 	if entry.archiveName == "" {
 		delete(i.entries, id)
 	} else {

@@ -227,9 +227,11 @@ type Store struct {
 	archiveTemps     map[string]int64 // failed private-temp cleanup, writer owned
 	archiveDeleted   map[string]bool  // explicit deletions fence in-flight archive scans
 	segments         *segmentInventory
-	retentionStarted bool // registry startup gate, writer owned
-	inventoryReady   bool // writer owned
-	sweepDeferred    bool // writer owned
+	retentionStarted bool   // registry startup gate, writer owned
+	retentionPending bool   // coalesced byte-pressure work, writer owned
+	retentionPasses  uint64 // writer-owned diagnostic count
+	inventoryReady   bool   // writer owned
+	sweepDeferred    bool   // writer owned
 	scanCancel       context.CancelFunc
 	scanDone         chan struct{}
 	scanWG           sync.WaitGroup
