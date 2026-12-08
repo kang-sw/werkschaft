@@ -47,7 +47,7 @@ test('bicubic crossfade filters both banks with five wrapped premultiplied taps'
   assert.match(helper, /c.rgb = min\(c.rgb, vec3\(c.a\)\)/);
   assert.equal((helper.match(/fract\(/g) || []).length, 6);
   assert.match(helper, /0.5 \/ res.y, 1.0 - 0.5 \/ res.y/);
-  for (const bank of ['Layer', 'Prev']) for (const i of [0, 1]) {
+  for (const bank of ['Layer', 'Prev']) for (const i of [0]) {
     assert.ok(SKY_BASE_GLSL.includes(`cloudFetchBicubic(uCloud${bank}${i}, uv)`));
   }
   assert.match(SKY_BASE_GLSL, /if \(i == 2\) return texture\(uCloudLayer2, uv\)/);
@@ -85,9 +85,15 @@ test('meadow sky converges to the distant ground fog target', () => {
   assert.match(MEADOW_BASE_FRAG, /float hw = 1.0 - smoothstep\(0.004, mix\(0.085, 0.13/);
 });
 
-test('near crossfade uses bilinear sampling without bicubic ringing', () => {
-  for (const bank of ['Layer', 'Prev']) {
-    assert.ok(SKY_BASE_GLSL.includes(`textureLod(uCloud${bank}3, uv, 0.0)`));
-    assert.ok(!SKY_BASE_GLSL.includes(`cloudFetchBicubic(uCloud${bank}3`));
+test('hero and near crossfades use bilinear sampling without bicubic ringing', () => {
+  for (const bank of ['Layer', 'Prev']) for (const i of [1, 3]) {
+    assert.ok(SKY_BASE_GLSL.includes(`textureLod(uCloud${bank}${i}, uv, 0.0)`));
+    assert.ok(!SKY_BASE_GLSL.includes(`cloudFetchBicubic(uCloud${bank}${i}`));
   }
+});
+
+test('cloud bake outputs keep normalized bounds on half-float targets', () => {
+  assert.match(HERO_FRAGMENT, /outColor = clamp\(o, 0.0, 1.0\)/);
+  assert.match(PUFF_FRAGMENT, /outColor = clamp\(acc \* uAlphaScale, 0.0, 1.0\)/);
+  assert.match(CIRRUS_FRAGMENT, /outColor = clamp\(vec4\(0.30, 0.88, 0.45, 1.0\) \* a, 0.0, 1.0\)/);
 });
