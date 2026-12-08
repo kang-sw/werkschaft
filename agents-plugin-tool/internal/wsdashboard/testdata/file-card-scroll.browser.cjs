@@ -1,0 +1,104 @@
+const assert=require('node:assert/strict'), fs=require('node:fs');
+const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);
+const [base,project,bridgePath]=process.argv.slice(2),bridge=fs.readFileSync(bridgePath,'utf8');
+const paths=['scroll.txt','scroll.md','scroll.diff','scroll.png','scroll.html'];
+const record={cards:paths.map((path,i)=>({id:'p'+i,kind:'preview',pinned:i+1,data:{path}})).concat([{id:'xp',kind:'explorer',pinned:6,data:{}}]),topics:[],gallery:{v:1,rev:1,active:'p0',pages:paths.map((_,i)=>({id:'p'+i,root:{card:'p'+i}})).concat([{id:'xp',root:{card:'xp'}}])}};
+async function settled(f,rid){await f.waitForFunction(id=>window.WsSessionState&&WsSessionState().rid===id&&WsCards.bound()&&!WsCards.gallery().hasAttribute('data-session-hold'),rid);}
+async function swap(f,rid){await f.evaluate(id=>parent.postMessage({wsShell:'nav',href:'/s/'+id,force:true},location.origin),rid);await settled(f,rid);}
+async function show(f,id){await f.locator('.gal-dot.page[data-page-id="'+id+'"]').evaluate(e=>e.click());}
+async function cardReady(f,id){await f.waitForFunction(id=>WsCards.list().find(c=>c.id===id)?._previewFilled&&WsCards.list().find(c=>c.id===id)._previewDrawTurn===WsCards.list().find(c=>c.id===id).turn,id);}
+async function pos(f,id,y=180,x=30){
+  await f.waitForFunction(({id,y,x})=>{const c=WsCards.list().find(c=>c.id===id);return c&&c.body.scrollHeight-c.body.clientHeight>=y&&c.body.scrollWidth-c.body.clientWidth>=x&&!c._scrollFillReset;},{id,y,x});
+  await f.evaluate(({id,y,x})=>{const c=WsCards.list().find(c=>c.id===id);c.body.scrollTop=y;c.body.scrollLeft=x;c.body.dispatchEvent(new Event('scroll'));},{id,y,x});
+}
+async function hasPos(f,id,y=180,x=30){await f.waitForFunction(({id,y,x})=>{const c=WsCards.list().find(c=>c.id===id);return c&&Math.abs(c.body.scrollTop-y)<2&&Math.abs(c.body.scrollLeft-x)<2;},{id,y,x});}
+async function child(f,id){const h=await f.locator('.bcard[data-card="'+id+'"] iframe').elementHandle();assert.ok(h);const fr=await h.contentFrame();await fr.waitForFunction(()=>document.readyState==='complete');return fr;}
+async function setFrame(fr){await fr.evaluate(()=>{window.scrollTo(70,420);document.querySelectorAll('.inner').forEach((el,i)=>{el.scrollTop=100+i;el.scrollLeft=20+i;el.dispatchEvent(new Event('scroll',{bubbles:false}));});});}
+async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2&&Math.abs(scrollX-70)<2&&document.querySelectorAll('.inner')[9].scrollTop===109);}
+(async()=>{
+ const browser=await chromium.launch({headless:true});let checks=0;
+ try{
+  const ctx=await browser.newContext({viewport:{width:2560,height:1000},reducedMotion:'reduce'});
+  await ctx.addInitScript(record=>{try{void localStorage;}catch{return;}
+   for(const id of ['livesession','livepeer'])if(!localStorage.getItem('ws.dashboard.cards.'+id))localStorage.setItem('ws.dashboard.cards.'+id,JSON.stringify(id==='livesession'?record:{cards:[],topics:[]}));
+   if(!localStorage.getItem('ws.dashboard.bgal.cursor'))localStorage.setItem('ws.dashboard.bgal.cursor','{"scope":"session"}');
+   document.addEventListener('DOMContentLoaded',()=>{const css=document.createElement('style');css.textContent='.pv-img img{max-width:none;width:2400px}.pv-md,.pv-diff{min-width:2400px}.pv-txt{min-width:2400px}';document.head.append(css);});
+  },record);
+  const snap={rev:10,writable:true,presets:[],panels:[{id:'global',kind:'preview',data:{root:project,path:'scroll.txt'}}]};
+  await ctx.route('**/api/gallery/global-panels',r=>r.fulfill({json:snap}));
+  const mockHTML='<!doctype html><html><body style="margin:0;width:2400px;height:5000px">'+Array.from({length:10},()=>'<div class="inner" style="display:inline-block;width:160px;height:100px;overflow:auto"><div style="width:800px;height:900px">nested</div></div>').join('')+bridge+'</body></html>';
+  await ctx.route('**/fs/mock/**',r=>r.fulfill({contentType:'text/html',body:mockHTML}));
+  let holdImage=false,releaseImage;
+  await ctx.route('**/slow.svg',async r=>{if(holdImage)await new Promise(resolve=>releaseImage=resolve);await r.continue();});
+  const tab=await ctx.newPage(),errors=[];tab.on('pageerror',e=>errors.push(e.message));
+  await tab.goto(base+'/s/livesession',{waitUntil:'domcontentloaded'});
+  let f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');
+  await f.evaluate(()=>document.querySelector('#conv-right-group [data-cv-right="board"], #tabbar [data-tab="board"]').click());
+  for(let i=0;i<4;i++){
+   const id='p'+i;await show(f,id);await cardReady(f,id);
+   await pos(f,id);
+   await f.evaluate(id=>{const c=WsCards.list('preview').find(c=>c.id===id);c.k.viewState(c);c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();},id);
+   await cardReady(f,id);await hasPos(f,id);checks++;console.log('STAGE reload',id);
+   await f.evaluate(id=>WsCards.list('preview').find(c=>c.id===id).fold(true),id);
+   await f.waitForFunction(id=>WsCards.list().find(c=>c.id===id).k.viewState(WsCards.list().find(c=>c.id===id)).scrollTop===180,id);
+   await swap(f,'livepeer');await swap(f,'livesession');await show(f,id);await cardReady(f,id);
+   await f.evaluate(id=>WsCards.list().find(c=>c.id===id).fold(false),id);await hasPos(f,id);checks++;console.log('STAGE swap',id);
+   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await show(f,id);await cardReady(f,id);await hasPos(f,id);checks++;console.log('STAGE F5',id);
+  }
+  console.log('PASS inline text/markdown/diff/image same-file reload, folded swap, F5 (12 checks)');
+  await show(f,'xp');await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('scroll.txt'));
+  await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.path==='scroll.txt');
+  await f.locator('.file-preview-body').evaluate(b=>{b.scrollTop=180;b.scrollLeft=30;b.dispatchEvent(new Event('scroll'));});
+  await swap(f,'livepeer');await swap(f,'livesession');await show(f,'xp');
+  await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===180&&WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollLeft===30);checks++;
+  await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('other.txt'));
+  await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.path==='other.txt'&&WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===0);checks++;
+  console.log('PASS explorer SPA reading state and different-file reset');
+  await show(f,'p4');await cardReady(f,'p4');let fr=await child(f,'p4');assert.equal(await fr.evaluate(()=>origin),'null');await setFrame(fr);
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length===8);checks++;
+  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();});
+  await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);fr=await child(f,'p4');await hasFrame(fr);checks++;
+  await swap(f,'livepeer');await swap(f,'livesession');await show(f,'p4');await cardReady(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
+  await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
+  console.log('PASS opaque HTML root/nested LRU scroll across reload, SPA and F5');
+  // Keep an iframe load open at a fixture boundary, then snapshot while pending.
+  holdImage=true;const imageSeen=new Promise(resolve=>{
+   ctx.unroute('**/slow.svg').then(()=>ctx.route('**/slow.svg',async r=>{if(holdImage){resolve();await new Promise(done=>releaseImage=done);}try{await r.continue();}catch{}}));
+  });
+  await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();});await imageSeen;
+  await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFramePending?.y===420);
+  await swap(f,'livepeer');holdImage=false;releaseImage();await swap(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
+  console.log('PASS in-flight iframe target survives quick session switch');
+  const article=(mock,rev)=>{
+   const sd='<!doctype html><html><body><div style="height:5000px;width:2400px">reading panel</div></body></html>';
+   const attrs=mock?'class="doc-frame mockup-frame" data-mockup-src="/s/livesession/fs/mock/cap/index.html" data-mockup-sha="'+rev+'"':'class="doc-frame" data-srcdoc="'+sd.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')+'"';
+   return '<article class="wb-entry panel" data-panel="'+(mock?'pm':'pd')+'" data-entry="e'+rev+'"><details class="entry-panel" open><summary><span class="entry-recap">Reading '+rev+'</span></summary><div class="doc-body"><div '+attrs+' data-doc="scroll-'+(mock?'m':'d')+'" data-doc-key="scroll-'+(mock?'m':'d')+'" data-entry="e'+rev+'" data-sandbox="allow-scripts"></div></div></details></article>';
+  };
+  let panelRev=1;
+  await ctx.route('**/topic?*',r=>r.fulfill({json:{topics:[{name:'scroll-test',html:'<section class="topic" data-topic="scroll-test">'+article(true,panelRev)+article(false,panelRev)+'</section>'}]}}));
+  await f.evaluate(html=>{const box=document.createElement('section');box.className='topic';box.dataset.topic='scroll-test';box.innerHTML=html;document.querySelector('#r-board').append(box);for(const a of box.querySelectorAll('article'))WsPanelCard.toggle(a.dataset.panel,'scroll-test',a);},article(true,1)+article(false,1));
+  let ids=await f.evaluate(()=>Object.fromEntries(WsCards.list('panel').map(c=>[c.data.panel,c.id])));
+  const showCard=async id=>{await f.evaluate(id=>WsCards.list().find(c=>c.id===id).show(),id);};
+  await showCard(ids.pm);fr=await child(f,ids.pm);await setFrame(fr);
+  await f.waitForFunction(id=>WsCards.list().find(c=>c.id===id)._panelFrameScroll?.y===420,ids.pm);
+  await f.locator('.bcard[data-card="'+ids.pm+'"]').evaluate(el=>el.style.transform='translateY(8000px)');
+  await f.locator('.bcard[data-card="'+ids.pm+'"] div.mockup-frame').waitFor({state:'attached'});
+  await f.locator('.bcard[data-card="'+ids.pm+'"]').evaluate(el=>el.style.transform='');fr=await child(f,ids.pm);await hasFrame(fr);checks++;
+  await showCard(ids.pd);await pos(f,ids.pd);checks++;
+  panelRev=2;
+  await f.evaluate(html=>{const box=document.querySelector('section.topic[data-topic="scroll-test"]');box.innerHTML=html;WsPanelCard.sync();},article(true,2)+article(false,2));
+  await hasPos(f,ids.pd);await showCard(ids.pm);fr=await child(f,ids.pm);await hasFrame(fr);checks+=2;
+  await swap(f,'livepeer');await swap(f,'livesession');await showCard(ids.pd);await hasPos(f,ids.pd);await showCard(ids.pm);fr=await child(f,ids.pm);await hasFrame(fr);checks+=2;
+  await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await showCard(ids.pd);await hasPos(f,ids.pd);await showCard(ids.pm);fr=await child(f,ids.pm);await hasFrame(fr);checks+=2;
+  await fr.evaluate(()=>location.href='sub.html');await fr.waitForURL('**/sub.html');await fr.waitForFunction(()=>document.readyState==='complete');assert.equal(await fr.evaluate(()=>scrollY),0);checks++;
+  console.log('PASS mockup eviction/remount, panel async height, SSE rebuild, SPA, F5, subpage mismatch');
+  await f.evaluate(()=>WsCards.showGlobal('global'));
+  await f.waitForFunction(()=>{const b=document.querySelector('[data-global-card="global"] .bc-body');return b&&b.scrollHeight-b.clientHeight>180;});
+  await f.locator('[data-global-card="global"] .bc-body').evaluate(b=>{b.scrollTop=180;b.scrollLeft=30;b.dispatchEvent(new Event('scroll'));});
+  await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await f.evaluate(()=>WsCards.showGlobal('global'));
+  await f.waitForFunction(()=>document.querySelector('[data-global-card="global"] .bc-body')?.scrollTop===180);checks++;
+  await f.evaluate(()=>{for(const c of WsCards.list()){if(c.kind==='preview')WsPreview.restoreView(c,null);else if(c.k.restoreView)c.k.restoreView(c,null);} const table=top.WsShell.memo('ws.gallery.view',64,0).table('livesession');table.clear();});
+  assert.equal(await f.evaluate(()=>WsCards.exportViewState().sessions.livesession),undefined);checks++;
+  assert.deepEqual(errors,[]);console.log('PASS global F5 and default mirror clearing');console.log('CHECKS '+checks+' FAIL 0 SKIP 0');
+ }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});
