@@ -33,9 +33,10 @@ func (d *Daemon) sessionChanged(replyID string) {
 			d.auditSessionSeen(session.Registration)
 			d.scheduleAnswerReplay(session.Registration)
 			if d.planUsage != nil && d.harnesses.pushesClaudeUsage(session.Harness) {
-				d.planUsage.pushClaude(d.snapshots.snapshotWithoutObserved(d.dir, replyID))
+				d.pushClaudeFromSession(session, d.snapshotClock())
 			}
 		} else {
+			d.clearClaudeUsagePushed(replyID)
 			// Retained history rows depend on membership even with no armed alarms.
 			d.AlertHistoryChanged()
 			d.entries.drop(replyID)
@@ -69,6 +70,7 @@ func (d *Daemon) invalidateSnapshot(replyID string) {
 	if d == nil || d.snapshots == nil || d.dir == "" || !ValidReplyID(replyID) {
 		return
 	}
+	d.clearClaudeUsagePushed(replyID)
 	d.snapshots.Invalidate(d.dir, replyID)
 }
 

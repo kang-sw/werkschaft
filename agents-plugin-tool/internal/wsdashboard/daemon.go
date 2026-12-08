@@ -782,6 +782,12 @@ type Daemon struct {
 	metaClosed bool
 	metaWG     sync.WaitGroup
 
+	// claudeUsagePushed tracks closed/stale Claude sessions whose snapshot usage
+	// was already folded into planUsage at their current (Rev, usageSeq), so
+	// repeated /rail/usage walks do not re-read snapshots evicted past the cap.
+	claudeUsageMu     sync.Mutex
+	claudeUsagePushed map[string]claudeUsagePushKey
+
 	// daemonBridge holds local-viewer shell tab heartbeats, per-tab push
 	// channels, and pending 1-click confirmations / bridge replies (daemon_bridge.go).
 	daemonBridge                  daemonBridge

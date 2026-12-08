@@ -63,6 +63,10 @@ type SnapshotCache struct {
 	// protected names snapshot paths retained across closed TTL/LRU sweeps
 	// (e.g., active index sessions and viewed broker streams); under liveMu.
 	protected map[string]bool
+	// usageSeq tracks SetLive/ClearLive/Invalidate transitions per snapshot path
+	// (under liveMu, deleted by Forget) so closed-usage callers never reuse a
+	// stale skip across direct cache updates.
+	usageSeq map[string]uint64
 
 	sweepMu         sync.Mutex
 	lastSweepAt     time.Time
@@ -244,6 +248,10 @@ func (c *SnapshotCache) setLive(stateDir, replyID string, snap wslive.Snapshot, 
 		c.live = map[string]parsedSnapshot{}
 	}
 	c.live[path] = p
+	if c.usageSeq == nil {
+		c.usageSeq = map[string]uint64{}
+	}
+	c.usageSeq[path]++
 	return !had || !prev.docOK || !p.docOK || !bytes.Equal(prev.canonical, p.canonical) || prev.snap.InProcessLive != p.snap.InProcessLive
 }
 
@@ -257,8 +265,12 @@ func (c *SnapshotCache) ClearLive(stateDir, replyID string) {
 	c.liveMu.Lock()
 	delete(c.live, path)
 	delete(c.shared, path)
-	c.liveMu.Unlock()
 	c.files.forget(path)
+	if c.usageSeq == nil {
+		c.usageSeq = map[string]uint64{}
+	}
+	c.usageSeq[path]++
+	c.liveMu.Unlock()
 }
 
 // shareObserved records that a writer other than the hosted copy's may add
@@ -277,17 +289,44 @@ func (c *SnapshotCache) shareObserved(stateDir, replyID string) {
 	c.liveMu.Unlock()
 }
 
+func (c *SnapshotCache) hasLive(stateDir, replyID string) bool {
+	if c == nil {
+		return false
+	}
+	path := wslive.SnapshotPath(SessionDir(stateDir, replyID))
+	c.liveMu.Lock()
+	_, ok := c.live[path]
+	c.liveMu.Unlock()
+	return ok
+}
+
+func (c *SnapshotCache) usageSeqFor(stateDir, replyID string) uint64 {
+	if c == nil {
+		return 0
+	}
+	path := wslive.SnapshotPath(SessionDir(stateDir, replyID))
+	c.liveMu.Lock()
+	seq := c.usageSeq[path]
+	c.liveMu.Unlock()
+	return seq
+}
+
 // snapshotWithoutObserved reads the shared live snapshot without loading
 // retained history. Use Snapshot only when rendered output consumes history.
 func (c *SnapshotCache) snapshotWithoutObserved(stateDir, replyID string) *wslive.Snapshot {
+	snap, _ := c.snapshotWithoutObservedResult(stateDir, replyID)
+	return snap
+}
+
+func (c *SnapshotCache) snapshotWithoutObservedResult(stateDir, replyID string) (*wslive.Snapshot, error) {
 	p, err := c.read(wslive.SnapshotPath(SessionDir(stateDir, replyID)))
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if c != nil {
 		c.outputRates.Remember(SessionDir(stateDir, replyID), p.snap.Lead.OutputRate)
 	}
-	return &p.snap
+	return &p.snap, nil
 }
 
 // warmOutputRate restores a legacy-stripped rate once during authoritative
@@ -358,7 +397,13 @@ func (c *SnapshotCache) Invalidate(stateDir, replyID string) {
 		return
 	}
 	path := wslive.SnapshotPath(SessionDir(stateDir, replyID))
+	c.liveMu.Lock()
 	c.files.InvalidateUnder(path)
+	if c.usageSeq == nil {
+		c.usageSeq = map[string]uint64{}
+	}
+	c.usageSeq[path]++
+	c.liveMu.Unlock()
 	c.observed.Invalidate(SessionDir(stateDir, replyID))
 }
 
@@ -368,9 +413,14 @@ func (c *SnapshotCache) Forget(stateDir, replyID string) {
 	if c == nil {
 		return
 	}
-	c.files.ForgetUnder(SessionDir(stateDir, replyID))
-	c.observed.Forget(SessionDir(stateDir, replyID))
-	c.outputRates.Forget(SessionDir(stateDir, replyID))
+	dir := SessionDir(stateDir, replyID)
+	path := wslive.SnapshotPath(dir)
+	c.liveMu.Lock()
+	delete(c.usageSeq, path)
+	c.files.ForgetUnder(dir)
+	c.liveMu.Unlock()
+	c.observed.Forget(dir)
+	c.outputRates.Forget(dir)
 }
 
 // Counts reports the snapshot reads served from the cache and the ones that

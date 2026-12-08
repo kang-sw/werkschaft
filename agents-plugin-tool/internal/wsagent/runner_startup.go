@@ -210,6 +210,9 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			all = append(all, rec)
 		}
 	}
+	// Startup recovery and archive restoration have consumed all metadata from
+	// metaSnap; release it so the full snapshot can be collected.
+	r.metaSnap = nil
 	// From the full set, before any record is loaded or rejoined, so a
 	// child read before its parent is admitted from that parent.
 	r.mu.Lock()
