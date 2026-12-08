@@ -347,8 +347,9 @@
   }
   // bgXkPull reads a list a closed popup has marked stale (bgExecFetchList
   // gates it on the HUD showing agents); a hidden page waits for visibility.
+  // The HUD's first projection runs before this fragment has initialized.
   function bgXkPull() {
-    if (!bgSt.open && bgListDirty && !bgPageHidden()) bgExecFetchList();
+    if (bgSt && !bgSt.open && bgListDirty && !bgPageHidden()) bgExecFetchList();
   }
   function bgTakeGroup() {
     bgGroup = bgPendingGroup || [];
@@ -1019,6 +1020,7 @@
   }
   doc.addEventListener("visibilitychange", bgXkVis);
   doc.addEventListener("ws-page-visibility", bgXkVis);
+  bgXkPull();
   // A swap (dashboard-session-swap.js) closes the monitor on the old
   // session's jobs; the next session's open reads its own.
   if (typeof onSessionReset === "function") onSessionReset(function () {
