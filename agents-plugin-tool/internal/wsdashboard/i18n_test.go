@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,13 +14,18 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // getLang fetches url as a browser with the given gear-menu cookie value
 // (empty sends none) and Accept-Language header.
 func getLang(t *testing.T, url, cookie, accept string) (int, string) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	// Page rendering is correctness coverage; the daemon probe client's 500ms
+	// timeout measures scheduler speed on loaded Windows runners.
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 0))
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,12 +35,15 @@ func getLang(t *testing.T, url, cookie, accept string) (int, string) {
 	if accept != "" {
 		req.Header.Set("Accept-Language", accept)
 	}
-	resp, err := testClient().Do(req)
+	resp, err := (&http.Client{Transport: localhostTestHTTPTransport()}).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return resp.StatusCode, string(body)
 }
 
