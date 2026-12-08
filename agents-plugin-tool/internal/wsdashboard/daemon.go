@@ -771,7 +771,7 @@ type Daemon struct {
 
 	// meta is the single daemon-owned SQLite metadata store after cutover
 	// (nil in legacy fallback); metaSnap is the startup snapshot read once
-	// under dashboard.lock.
+	// under dashboard.lock and released before serving requests.
 	meta     *wsmeta.Store
 	metaSnap *wsmeta.Snapshot
 
@@ -792,6 +792,11 @@ type Daemon struct {
 	// onConfigChanged is a nil-in-production test seam invoked in
 	// handleConfigChanged right before wsconfig.InvalidatePath.
 	onConfigChanged func(path string)
+	// claudeUsagePushed tracks closed/stale Claude sessions whose snapshot usage
+	// was already folded into planUsage at their current (Rev, usageSeq), so
+	// repeated /rail/usage walks do not re-read snapshots evicted past the cap.
+	claudeUsageMu     sync.Mutex
+	claudeUsagePushed map[string]claudeUsagePushKey
 
 	// daemonBridge holds local-viewer shell tab heartbeats, per-tab push
 	// channels, and pending 1-click confirmations / bridge replies (daemon_bridge.go).

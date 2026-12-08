@@ -248,6 +248,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			StartedAt:     time.Now().UTC().Format(time.RFC3339),
 		},
 	}
+	d.snapshots.viewedPaths = d.viewedSnapshotPaths
 	d.seedMiniPrivacy(metaSnap)
 	d.SetAlarmDisarmer(opts.AlarmDisarmer)
 	d.initMeetingsLocked()
@@ -553,6 +554,11 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			d.gcDone = make(chan struct{})
 		}
 	}
+	// All recovery consumers have copied their state before publication.
+	if d.index != nil {
+		d.index.HydrateFromSnapshot(d.metaSnap)
+	}
+	d.metaSnap = nil
 	d.liveAssetWatcher = wsdevassets.OwnWatcher()
 	go func() {
 		if err := d.server.Serve(serving); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -179,8 +179,8 @@ func (d *Daemon) insightsSession(h *insightsHost, id string) wsinsights.Session 
 	}
 	info.Workspace = reg.Project
 	rec, ok := d.agentRecord(id)
-	if !ok && d.metaSnap != nil {
-		if stored, found := d.metaSnap.Records[id]; found && json.Unmarshal(stored.JSON, &rec) == nil {
+	if !ok && d.meta != nil {
+		if stored, found, err := d.meta.Record(context.Background(), id); err == nil && found && json.Unmarshal(stored.JSON, &rec) == nil {
 			ok = true
 		}
 	}

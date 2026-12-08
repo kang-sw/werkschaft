@@ -350,6 +350,7 @@ func dashboardCommand(args []string) {
 		return
 	}
 	miniChat := &miniChatWiring{runner: agents, host: host, log: logw}
+	var trackerHookSnapshot *wsmeta.Snapshot
 	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
 		Dir:            dir,
 		Port:           *port,
@@ -421,6 +422,9 @@ func dashboardCommand(args []string) {
 		},
 		OnAgentsReady: miniChat.start,
 		OnMetaReady: func(d *wsdashboard.Daemon, store *wsmeta.Store, snap *wsmeta.Snapshot) {
+			if snap != nil {
+				trackerHookSnapshot = &wsmeta.Snapshot{TrackerHooks: snap.TrackerHooks}
+			}
 			miniChat.bind(d, store, snap)
 			meetingsHost.live.Store(d)
 			if err := remoteMail.open(dir, d, agents); err != nil {
@@ -622,7 +626,8 @@ func dashboardCommand(args []string) {
 	}
 	// The hooks read the stores on every change signal the page gets from
 	// the watch and the poll; the watch also sees the daemon's own writes.
-	nudgeHooks, stopHooks := startTrackerHooksWithMeta(tracker, trackerErr, dir, daemon.Endpoint().Port, logw, daemon.Meta(), daemon.MetaSnapshot())
+	nudgeHooks, stopHooks := startTrackerHooksWithMeta(tracker, trackerErr, dir, daemon.Endpoint().Port, logw, daemon.Meta(), trackerHookSnapshot)
+	trackerHookSnapshot = nil
 	stopPoll := startTrackerPoll(tracker, trackerErr, func() {
 		daemon.TrackerChanged()
 		nudgeHooks()

@@ -1,10 +1,13 @@
 package execjob
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
@@ -110,4 +113,85 @@ func (h *Hosted) reapHolderLocks(holder string) error {
 		}
 	}
 	return result
+}
+
+// fenceStoppedLock is explicit stop authority, unlike the passive shutdown census.
+// Fence terminates the domain even when peer controllers pin its named job handle.
+func (h *Hosted) fenceStoppedLock(j *hostedJob) error {
+	h.mu.Lock()
+	row := j.row
+	h.mu.Unlock()
+	if row.LockDomain == "" || row.LockProfile != "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var empty bool
+	var err error
+	if f, ok := h.opts.Locks.(interface {
+		FenceDomain(context.Context, string, string) (bool, error)
+	}); ok {
+		empty, err = f.FenceDomain(ctx, row.LockLane, row.LockDomain)
+	} else {
+		err = errors.New("lock domain fencer is unavailable")
+	}
+	var failure error
+	if !empty || err != nil {
+		failure = fmt.Errorf("locked domain %s is not proven empty after explicit stop (domain remained non-empty or OS proof is unavailable)", row.LockDomain)
+		if err != nil {
+			failure = fmt.Errorf("%w: %v", failure, err)
+		}
+	}
+	const caveat = "job_breakaway enabled: broken-away helpers are outside JobObject accounting"
+	fencePrefix := fmt.Sprintf("locked domain %s is not proven empty after explicit stop", row.LockDomain)
+	stripFenceSegment := func(s string) string {
+		if strings.HasPrefix(s, fencePrefix) {
+			return ""
+		}
+		if idx := strings.Index(s, "; "+fencePrefix); idx >= 0 {
+			return s[:idx]
+		}
+		return s
+	}
+	h.mu.Lock()
+	baseErr := stripFenceSegment(j.row.Error)
+	nextErr := baseErr
+	if failure != nil {
+		if nextErr != "" {
+			nextErr += "; "
+		}
+		nextErr += failure.Error()
+	}
+
+	baseNotice := stripFenceSegment(j.row.LockNotice)
+	if baseNotice == caveat {
+		baseNotice = ""
+	} else {
+		baseNotice = strings.TrimSuffix(baseNotice, "; "+caveat)
+	}
+	nextNotice := baseNotice
+	if failure != nil {
+		if nextNotice != "" {
+			nextNotice += "; "
+		}
+		nextNotice += failure.Error()
+	}
+	if row.LockJobBreakaway {
+		if nextNotice != "" {
+			nextNotice += "; "
+		}
+		nextNotice += caveat
+	}
+
+	changed := nextErr != j.row.Error || nextNotice != j.row.LockNotice
+	if !changed {
+		h.mu.Unlock()
+		return failure
+	}
+	j.row.Error = nextErr
+	j.row.LockNotice = nextNotice
+	saved, rev := h.snapLocked(j)
+	h.mu.Unlock()
+	h.save(j, saved, rev)
+	return failure
 }

@@ -17,10 +17,11 @@ type TestTransaction = {
   objectStore: (name: string) => unknown;
 };
 
-export function indexedDBFixture(): { factory: IDBFactory; failNextPut: (table: string) => void } {
+export function indexedDBFixture(): { factory: IDBFactory; failNextPut: (table: string) => void; onNextGet: (callback: () => void) => void } {
   const tables = new Map<string, TestTable>();
   const transactions: Array<() => void> = [];
   let active = false;
+  let nextGet: (() => void) | undefined;
   let failTable: string | undefined;
   const startNext = (): void => {
     if (active || transactions.length === 0) return;
@@ -44,7 +45,11 @@ export function indexedDBFixture(): { factory: IDBFactory; failNextPut: (table: 
         };
         const table = (): TestTable => working.get(name)!;
         return {
-          get: (key: unknown) => enqueue(() => table().rows.get(JSON.stringify(key))?.value),
+          get: (key: unknown) => enqueue(() => {
+            const value = table().rows.get(JSON.stringify(key))?.value;
+            const callback = nextGet; nextGet = undefined; callback?.();
+            return value;
+          }),
           getKey: (key: unknown) => enqueue(() => table().rows.get(JSON.stringify(key))?.key),
           getAll: () => enqueue(() => [...table().rows.values()].map((row) => row.value)),
           getAllKeys: () => enqueue(() => [...table().rows.values()].map((row) => row.key)),
@@ -141,6 +146,6 @@ export function indexedDBFixture(): { factory: IDBFactory; failNextPut: (table: 
       return request;
     },
   } as unknown as IDBFactory;
-  return { factory, failNextPut: (table) => { failTable = table; } };
+  return { factory, onNextGet: callback => { nextGet = callback; }, failNextPut: (table) => { failTable = table; } };
 }
 

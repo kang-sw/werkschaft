@@ -308,12 +308,12 @@ vec4 cloudLayerFetch(int i, vec2 uv) {
   float f = i == 0 ? uCloudFade.x : (i == 1 ? uCloudFade.y : uCloudFade.z);
   vec4 current;
   if (i == 0) current = cloudFetchBicubic(uCloudLayer0, uv);
-  else if (i == 1) current = cloudFetchBicubic(uCloudLayer1, uv);
+  else if (i == 1) current = textureLod(uCloudLayer1, uv, 0.0);
   else current = textureLod(uCloudLayer3, uv, 0.0);
   if (f >= 0.999) return current;
   vec4 previous;
   if (i == 0) previous = cloudFetchBicubic(uCloudPrev0, uv);
-  else if (i == 1) previous = cloudFetchBicubic(uCloudPrev1, uv);
+  else if (i == 1) previous = textureLod(uCloudPrev1, uv, 0.0);
   else previous = textureLod(uCloudPrev3, uv, 0.0);
   return mix(previous, current, f);
 }
@@ -1306,7 +1306,7 @@ void main() {
     *smoothstep(mix(0.40,0.64,sparse),0.82,field)
     *smoothstep(0.22,0.76,cluster)*uCirrus.x*0.85;
   a = clamp(a * smoothstep(0.025, 0.16, sy), 0.0, 0.86) * uAlphaScale * topFade();
-  outColor = vec4(0.30, 0.88, 0.45, 1.0) * a;
+  outColor = clamp(vec4(0.30, 0.88, 0.45, 1.0) * a, 0.0, 1.0);
 }`;
 var SHADOW_FRAGMENT = `#version 300 es
 ${FIELD}
@@ -2173,10 +2173,11 @@ function evaluateRuntimeBlend(date, elapsedSec, override = null, userSeed) {
 
 // src/scenery/sky-gl.ts
 var makeProgram = compileProgram;
-function makeTarget(gl, w, h, wrapS, wrapT) {
+function makeTarget(gl, w, h, wrapS, wrapT, halfFloat = false) {
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+  if (halfFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  else gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
@@ -2185,10 +2186,10 @@ function makeTarget(gl, w, h, wrapS, wrapT) {
   const fbo = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && (halfFloat || !gl.isContextLost())) {
     gl.deleteFramebuffer(fbo);
     gl.deleteTexture(tex);
-    throw new Error("sky-base: RGBA8 render target incomplete");
+    throw new Error("sky-base: render target incomplete");
   }
   return { tex, fbo, w, h };
 }
@@ -2470,7 +2471,22 @@ function createUnitTargets(gl, profile, index) {
   const cols = Math.ceil(w / TILE_W), rows = Math.ceil(h / TILE_H);
   const targets = [];
   try {
-    for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, gl.REPEAT, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE));
+    const allocate = (halfFloat2) => {
+      for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, gl.REPEAT, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat2));
+    };
+    const halfFloat = !shadow && !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+    if (halfFloat) {
+      try {
+        allocate(true);
+      } catch {
+        for (const target of targets) {
+          gl.deleteFramebuffer(target.fbo);
+          gl.deleteTexture(target.tex);
+        }
+        targets.length = 0;
+      }
+    }
+    if (targets.length === 0) allocate(false);
     return {
       index,
       spec,

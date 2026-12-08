@@ -40,6 +40,12 @@ func (r *Runner) SetMeta(store *wsmeta.Store, snap *wsmeta.Snapshot) {
 	r.bindWerkEfforts(store, snap)
 	r.meta = store
 	r.metaSnap = snap
+	if r.piArchiveStamps == nil {
+		r.piArchiveStamps = make(map[string]wsmeta.RetiredPiArchiveStamp, len(snap.RetiredPiArchives))
+		for id, stamp := range snap.RetiredPiArchives {
+			r.piArchiveStamps[id] = stamp
+		}
+	}
 	r.durableRecords = store
 	r.piPurgeMu.Lock()
 	r.piPurgeStore = store

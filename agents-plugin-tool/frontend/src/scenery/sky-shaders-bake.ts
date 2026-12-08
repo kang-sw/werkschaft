@@ -560,7 +560,7 @@ void main() {
     *smoothstep(mix(0.40,0.64,sparse),0.82,field)
     *smoothstep(0.22,0.76,cluster)*uCirrus.x*0.85;
   a = clamp(a * smoothstep(0.025, 0.16, sy), 0.0, 0.86) * uAlphaScale * topFade();
-  outColor = vec4(0.30, 0.88, 0.45, 1.0) * a;
+  outColor = clamp(vec4(0.30, 0.88, 0.45, 1.0) * a, 0.0, 1.0);
 }`;
 
 export const SHADOW_FRAGMENT = `#version 300 es

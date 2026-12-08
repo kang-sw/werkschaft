@@ -11,8 +11,14 @@
     next: '<polyline points="9 18 15 12 9 6"/>',
     x: '<path d="M18 6 6 18M6 6l12 12"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>',
-    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 5-8 3-12 7"/>',
+    agent: '<path d="M12 3.5 20.5 12 12 20.5 3.5 12z"/>',
+    caret: '<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>'
   };
+  // The icon each session-path kind (tree rows and bar context) draws.
+  var LK_KIND_ICO = { root: "folder", branch: "branch", lead: "agent", sub: "caret" };
   // Literal keys keep every label visible to the i18n key sweep.
   var LK_KEY = {
     all: "js.lk.f.all", queued: "js.lk.f.queued", running: "js.lk.st.running", syncing: "js.lk.st.syncing", fetching: "js.lk.st.fetching",
@@ -48,22 +54,27 @@
     var act = r1.appendChild(lkEl("div", "lk-mhd-actions")), seg = act.appendChild(lkEl("div", "lk-win-seg"));
     seg.setAttribute("role", "group");
     seg.setAttribute("aria-label", lkT("js.lk.window"));
-    E.segs = LK_HOURS.map(function (h) {
-      var b = seg.appendChild(lkBtn("lk-seg-btn", "", "", h + "h"));
+    // Presets are quick jumps to a whole-track span; Ctrl+wheel / pinch zoom
+    // continuously between them and none stays pressed at a custom span.
+    E.segs = LK_PRESETS.map(function (h) {
+      var b = seg.appendChild(lkBtn("lk-seg-btn", "", "", h < 1 ? Math.round(h * 60) + "m" : h + "h"));
       b.setAttribute("data-window-hours", String(h));
-      b.addEventListener("click", function () { lk.hours = h; lk.pan = Math.min(lk.pan, LK_MAX_PAN); lkRenderTimeline(); });
+      b.addEventListener("click", function () { lkSetSpan(h * 3600000); });
       return b;
     });
     var pg = act.appendChild(lkEl("div", "lk-pan-group"));
+    E.span = pg.appendChild(lkEl("span", "lk-span-ind"));
+    E.span.id = "lk-span-ind";
+    E.span.title = lkT("js.lk.window");
     E.prev = pg.appendChild(lkBtn("lk-ctrl-btn", lkT("js.lk.pan.prev"), "prev"));
     E.prev.id = "lk-pan-prev";
     E.now = pg.appendChild(lkBtn("lk-ctrl-btn lk-now-btn", lkT("js.lk.pan.now"), "", "NOW"));
     E.now.id = "lk-pan-now";
     E.next = pg.appendChild(lkBtn("lk-ctrl-btn", lkT("js.lk.pan.next"), "next"));
     E.next.id = "lk-pan-next";
-    E.prev.addEventListener("click", function () { lk.pan = lkPan(lk.pan, lk.hours, 1); lkRenderTimeline(); });
-    E.next.addEventListener("click", function () { lk.pan = lkPan(lk.pan, lk.hours, -1); lkRenderTimeline(); });
-    E.now.addEventListener("click", function () { lk.pan = 0; lkRenderTimeline(); });
+    E.prev.addEventListener("click", function () { lkStep(-1); });
+    E.next.addEventListener("click", function () { lkStep(1); });
+    E.now.addEventListener("click", function () { lkStopInertia(); lk.follow = true; lkRenderTimeline(); });
     E.clear = act.appendChild(lkBtn("lk-ctrl-btn lk-ghost-btn", lkT("js.lk.clear.title"), "", lkT("js.lk.clear")));
     E.clear.id = "lk-clear-history";
     E.clear.addEventListener("click", lkClearHistory);
@@ -125,8 +136,152 @@
       if (!E.pop.hidden) lkQClose(); else lkClose(true);
     }, true);
     sc.addEventListener("scroll", lkTipHide, { passive: true });
+    // Ctrl+wheel (a trackpad pinch arrives the same way) zooms the timescale;
+    // a plain wheel is never touched, so the lanes keep scrolling natively.
+    sc.addEventListener("wheel", lkOnWheel, { passive: false });
+    sc.addEventListener("pointerdown", lkOnDown);
+    sc.addEventListener("pointermove", lkOnMove);
+    // The release listeners live on window, attached per press by lkOnDown, so
+    // letting go outside the scroller before the 3 px threshold still ends the press.
+    // A drag that began on a bar must not select it on release.
+    sc.addEventListener("click", function (e) {
+      if (!lk.noClick) return;
+      lk.noClick = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }, true);
     document.body.appendChild(bd);
   }
+
+  // --- view gestures: every handler updates lk.span / lk.start / lk.follow at
+  // once and lets one animation frame at most repaint, so a pinch or drag
+  // costs a single re-layout per frame and an idle modal schedules none.
+  function lkSchedule() {
+    if (lk.raf) return;
+    lk.raf = requestAnimationFrame(function () {
+      lk.raf = 0;
+      if (lk.open) lkRenderTimeline();
+    });
+  }
+  function lkCurView() { return lkView(Date.now(), lk.span, lk.follow, lk.start); }
+  function lkCommit(span, start, now) {
+    lk.span = span;
+    lk.start = start;
+    lk.follow = lkIsLive(start, span, now);
+  }
+  function lkSetSpan(span) {
+    lkStopInertia();
+    var now = Date.now(), b = lkCurView();
+    if (lk.follow) lk.span = lkClampSpan(span);
+    else {
+      var z = lkZoomAt(b.viewStart, b.span, span / b.span, 0.5, now);
+      lkCommit(z.span, z.start, now);
+    }
+    lkRenderTimeline();
+  }
+  function lkStep(dir) {
+    lkStopInertia();
+    var now = Date.now(), b = lkCurView();
+    lkCommit(b.span, lkClampStart(b.viewStart + dir * b.span / 3, b.span, now), now);
+    lkRenderTimeline();
+  }
+  function lkOnWheel(e) {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    lkStopInertia();
+    var f = lkWheelFactor(e.deltaY, e.deltaMode);
+    if (f === 1) return;
+    var now = Date.now(), b = lkCurView(), r = lk.E.ticks.getBoundingClientRect();
+    var z = lkZoomAt(b.viewStart, b.span, f, r.width > 0 ? (e.clientX - r.left) / r.width : 0.5, now);
+    lkCommit(z.span, z.start, now);
+    lkTipHide();
+    lkSchedule();
+  }
+  function lkOnDown(e) {
+    if (e.button !== 0 || e.isPrimary === false || lk.drag) return;
+    lkStopInertia(); // grabbing brakes a coast, whatever is under the pointer
+    var r = lk.E.ticks.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || (e.target.closest && e.target.closest(".lk-host-hd"))) return;
+    lk.noClick = false;
+    var b = lkCurView();
+    lk.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, w: r.width, start: b.viewStart, span: b.span, on: false, samples: [] };
+    window.addEventListener("pointerup", lkOnUp);
+    window.addEventListener("pointercancel", lkOnUp);
+    window.addEventListener("blur", lkOnUp);
+  }
+  function lkOnMove(e) {
+    var d = lk.drag;
+    if (!d || e.pointerId !== d.id) return;
+    // A mouse button released where no pointerup reached us: the press is over.
+    if (e.pointerType === "mouse" && !(e.buttons & 1)) {
+      lkGestureEnd();
+      if (d.on) lkRenderTimeline();
+      return;
+    }
+    var dx = e.clientX - d.x;
+    if (!d.on) {
+      if (Math.hypot(dx, e.clientY - d.y) <= LK_DRAG_PX) return;
+      d.on = true;
+      lk.noClick = true;
+      try { lk.E.scroll.setPointerCapture(d.id); } catch (x) {}
+      lk.E.scroll.classList.add("is-panning");
+      lkTipHide();
+    }
+    var now = Date.now();
+    lkCommit(d.span, lkPanTo(d.start, dx, d.w, d.span, now), now);
+    // Only the last ~100 ms of moves can set the release velocity.
+    d.samples.push({ t: e.timeStamp, x: e.clientX });
+    if (d.samples.length > 12) d.samples.shift();
+    lkSchedule();
+  }
+  function lkOnUp(e) {
+    var d = lk.drag;
+    if (!d || (e.type !== "blur" && e.pointerId !== d.id)) return;
+    lkGestureEnd();
+    if (!d.on) return;
+    lkRenderTimeline();
+    if (e.type !== "pointercancel" && e.type !== "blur") lkFlingStart(lkVelocity(d.samples, e.timeStamp), d.w);
+  }
+  // Momentum: after a brisk flick the window keeps panning and decays. One
+  // frame at a time, armed only while it coasts; any new input, a boundary,
+  // reduced motion, or closing the modal stops it, leaving no frame behind.
+  function lkFlingStart(vx, w) {
+    if (!vx || !(w > 0) || (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+    lk.fling = { vx: vx, w: w, t: 0, raf: 0 };
+    lk.fling.raf = requestAnimationFrame(lkFlingFrame);
+  }
+  function lkFlingFrame(ts) {
+    var f = lk.fling;
+    if (!f) return;
+    f.raf = 0;
+    if (!lk.open) { lk.fling = null; return; }
+    var s = lkFlingStep(f.vx, f.t ? ts - f.t : 16), now = Date.now(), b = lkCurView(), m = lkFlingMove(b.viewStart, b.span, s.dx, f.w, now);
+    f.t = ts;
+    f.vx = s.vx;
+    lkCommit(b.span, m.start, now); // reaching the live edge resumes follow
+    lkRenderTimeline();
+    if (!s.vx || m.hit) { lk.fling = null; return; }
+    f.raf = requestAnimationFrame(lkFlingFrame);
+  }
+  function lkStopInertia() {
+    var f = lk.fling;
+    if (!f) return;
+    lk.fling = null;
+    if (f.raf) cancelAnimationFrame(f.raf);
+  }
+  function lkGestureEnd(closing) {
+    var d = lk.drag;
+    if (closing) lkStopInertia();
+    lk.drag = null;
+    window.removeEventListener("pointerup", lkOnUp);
+    window.removeEventListener("pointercancel", lkOnUp);
+    window.removeEventListener("blur", lkOnUp);
+    if (lk.raf && (closing || d && d.on)) { cancelAnimationFrame(lk.raf); lk.raf = 0; }
+    if (!lk.E) return;
+    lk.E.scroll.classList.remove("is-panning");
+    if (d && d.on) try { lk.E.scroll.releasePointerCapture(d.id); } catch (x) {}
+  }
+  // --- end view gestures
 
   function lkRender() {
     if (!lk.E) return;
@@ -148,7 +303,7 @@
     });
     return r;
   }
-  function lkHostOf(id) { return (lk.view && lk.view.hosts || []).filter(function (h) { return h.id === id; })[0] || { id: id, name: id }; }
+  function lkHostOf(id) { var d = lk.view; return (d && d.hosts || []).filter(function (h) { return h.id === id; })[0] || { id: id, name: id }; }
   function lkStatusText(kind, it) {
     var c = lkStatusCls(kind, it);
     if (kind === "queued") return it.queue_position ? lkT("js.lk.st.queued", it.queue_position) : lkT("js.lk.st.queued.np");
@@ -163,19 +318,31 @@
   function lkRenderTimeline() {
     var E = lk.E, v = lk.view;
     if (!E) return;
-    E.segs.forEach(function (b) { lkAttr(b, "aria-pressed", String(+b.getAttribute("data-window-hours") === lk.hours)); });
-    E.chips.forEach(function (b) { lkAttr(b, "aria-pressed", String(b.getAttribute("data-status-filter") === lk.filter)); });
-    E.prev.disabled = lk.pan >= LK_MAX_PAN;
-    E.next.disabled = lk.pan <= 0;
-    lkAttr(E.now, "aria-pressed", String(lk.pan === 0));
+    var b = lkCurView();
+    lk.span = b.span;
+    if (!b.follow) lk.start = b.viewStart;
+    lk.tw = E.ticks.clientWidth;
+    E.segs.forEach(function (s) {
+      var want = +s.getAttribute("data-window-hours") * 3600000;
+      lkAttr(s, "aria-pressed", String(Math.abs(b.span - want) < want * 0.004));
+    });
+    E.chips.forEach(function (c) { lkAttr(c, "aria-pressed", String(c.getAttribute("data-status-filter") === lk.filter)); });
+    E.prev.disabled = b.oldest;
+    E.next.disabled = b.follow;
+    lkAttr(E.now, "aria-pressed", String(b.follow));
+    lkAttr(E.now, "data-paused", String(!b.follow));
+    var sl = lkSpanLabel(b.span);
+    if (E.span.textContent !== sl) E.span.textContent = sl;
     E.clear.disabled = !v || !v.history.length;
-    var b = lkBounds(Date.now(), lk.hours, lk.pan), ticks = lkTicks(b, lk.hours), nowPct = lkPct(b.now, b), showNow = nowPct >= 0 && nowPct <= 100.5;
+    var ticks = lkTicks(b, lk.tw), nowPct = lkPct(b.now, b), showNow = nowPct >= 0 && nowPct <= 100.5;
     E.ticks.textContent = "";
     ticks.forEach(function (t) {
       if (showNow && Math.abs(t.pct - nowPct) < 3.5) return;
       var k = E.ticks.appendChild(lkEl("div", "lk-tick" + (t.start ? " is-start" : "") + (t.end ? " is-end" : "") + (t.future ? " is-future" : "")));
       k.style.left = t.pct.toFixed(3) + "%";
-      k.appendChild(lkEl("span", "lk-tick-lbl", lkClock(t.ts)));
+      var tl = k.appendChild(lkEl("span", "lk-tick-lbl"));
+      if (t.day) tl.appendChild(lkEl("i", "lk-tick-day", t.day));
+      tl.appendChild(document.createTextNode(t.label));
       k.appendChild(lkEl("span", "lk-tick-rel", t.rel));
     });
     if (showNow) {
@@ -341,6 +508,33 @@
     var segs = lkSessionSegs(it).concat(lkSubagents(it));
     return segs.length ? segs.join(" / ") : lkItemStem(it, t);
   }
+  // The session hierarchy as one row per level (root, branch, lead, then each
+  // subagent one level deeper); empty fields drop out. Without a session_path
+  // (external holders, evicted history, older payloads) one row carries the
+  // worker stem / owner. No row ever joins levels with a separator.
+  function lkSessionTree(it, t) {
+    var sp = it && it.session_path, rows = [], root = sp && (sp.root_dir || sp.root_name);
+    if (root) rows.push({ kind: "root", depth: 0, text: String(root) });
+    if (sp && sp.branch) rows.push({ kind: "branch", depth: 0, text: String(sp.branch) });
+    if (sp && sp.lead_label) rows.push({ kind: "lead", depth: 0, text: String(sp.lead_label) });
+    lkSubagents(it).forEach(function (s, i) { rows.push({ kind: "sub", depth: i + 1, text: s }); });
+    if (!rows.length) {
+      var stem = lkItemStem(it, t);
+      if (stem) rows.push({ kind: "lead", depth: 0, text: stem });
+    }
+    return rows;
+  }
+  // Compact bar labels: the lead first (it always survives), then the subagent
+  // count, then branch and root, which the CSS reveals only on wider bars.
+  function lkBarParts(it, t) {
+    var sp = it && it.session_path, root = sp && (sp.root_dir || sp.root_name);
+    return {
+      lead: (sp && sp.lead_label) || lkItemStem(it, t),
+      subN: lkSubagents(it).length,
+      branch: (sp && sp.branch) ? String(sp.branch) : "",
+      root: root ? String(root) : ""
+    };
+  }
   // The muted secondary line: session first, then repo/subdir, then lane/owner
   // only when nothing else says where the work runs. Never a command. With a
   // session_path the identity line already carries root/branch/lead, so only
@@ -375,6 +569,32 @@
   }
   // --- end lk view pure helpers
 
+  // The vertical session tree (tooltip and inspector): one icon-prefixed row
+  // per level, each subagent a caret deeper.
+  function lkTreeEl(it, cls) {
+    var box = lkEl("div", "lk-tree" + (cls ? " " + cls : ""));
+    lkSessionTree(it).forEach(function (r) {
+      var row = box.appendChild(lkEl("div", "lk-tree-row is-" + r.kind));
+      if (r.depth) row.style.paddingLeft = "calc(10px + " + r.depth * 12 + "px)";
+      row.appendChild(lkSvg(LK_ICO[LK_KIND_ICO[r.kind]])).setAttribute("class", "lk-tree-ico");
+      row.appendChild(lkEl("span", "lk-tree-txt", r.text));
+    });
+    return box;
+  }
+  // The compact bar label; CSS container queries on the bar decide how much shows.
+  function lkBarLabel(it, cls) {
+    var p = lkBarParts(it), box = lkEl("span", cls);
+    box.appendChild(lkEl("span", "lk-bp-lead", p.lead));
+    if (p.subN) box.appendChild(lkEl("span", "lk-bp-sub", "↳" + p.subN));
+    [["branch", p.branch], ["root", p.root]].forEach(function (c) {
+      if (!c[1]) return;
+      var x = box.appendChild(lkEl("span", "lk-bp-ctx is-" + c[0]));
+      x.appendChild(lkSvg(LK_ICO[LK_KIND_ICO[c[0]]])).setAttribute("class", "lk-bp-ico");
+      x.appendChild(lkEl("span", "lk-bp-txt", c[1]));
+    });
+    return box;
+  }
+
   function lkAppendBadges(parent, it, compact) {
     var added = 0;
     if (!it) return 0;
@@ -405,10 +625,10 @@
       left = g.left;
       width = g.width;
     } else {
-      var start = it.started_at || it.enqueued_at || it.finished_at, end = it.finished_at || start;
-      if (!start || end <= b.viewStart || start >= b.trackEnd) return;
-      left = Math.min(96.5, Math.max(0, lkPct(Math.max(start, b.viewStart), b)));
-      width = Math.max(2, lkPct(Math.min(end, b.trackEnd), b) - left);
+      var start = it.started_at || it.enqueued_at || it.finished_at, hg = lkSpanGeom(start, it.finished_at || start, b, lk.tw);
+      if (!hg) return;
+      left = hg.left;
+      width = hg.width;
     }
     var span = tr.appendChild(lkBtn("lk-excl-span is-" + kind + (lk.sel === it.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, kind, it, h.name) ? "" : " is-dimmed")));
     span.style.left = left.toFixed(3) + "%";
@@ -423,17 +643,17 @@
   }
 
   function lkHistBar(tr, x, h, b) {
-    var start = x.started_at || x.enqueued_at || x.finished_at, end = x.finished_at || start;
-    if (!start || end <= b.viewStart || start >= b.trackEnd) return;
-    var left = lkPct(Math.max(start, b.viewStart), b), width = lkPct(Math.min(end, b.trackEnd), b) - left;
-    var bar = tr.appendChild(lkBtn("lk-bar is-hist out-" + (x.outcome || "fail") + (lk.sel === x.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "history", x, h.name) ? "" : " is-dimmed")));
-    bar.style.left = Math.min(96.5, Math.max(0, left)).toFixed(3) + "%";
-    bar.style.width = Math.max(2, width).toFixed(3) + "%";
+    var start = x.started_at || x.enqueued_at || x.finished_at, g = lkSpanGeom(start, x.finished_at || start, b, lk.tw);
+    if (!g) return;
+    var width = g.width, narrow = lk.tw > 0 && width / 100 * lk.tw < 44;
+    var bar = tr.appendChild(lkBtn("lk-bar is-hist out-" + (x.outcome || "fail") + (narrow ? " is-narrow" : "") + (lk.sel === x.attempt_id ? " is-selected" : "") + (lkMatch(lk.filter, lk.q, "history", x, h.name) ? "" : " is-dimmed")));
+    bar.style.left = g.left.toFixed(3) + "%";
+    bar.style.width = width.toFixed(3) + "%";
     var stem = lkSessionLeadLabel(x);
     bar.setAttribute("aria-label", h.name + " " + x.slot + " " + stem + " " + lkStatusText("history", x));
     if (lkIsTimeout(x)) bar.appendChild(lkEl("span", "lk-bar-124", "124"));
     lkAppendBadges(bar, x, true);
-    bar.appendChild(lkEl("span", "lk-bar-lbl", stem));
+    bar.appendChild(lkBarLabel(x, "lk-bar-lbl"));
     if (width >= 3.6) bar.appendChild(lkEl("span", "lk-bar-dur", lkDur(x.duration_ms)));
     lkBarEvents(bar, "history", x, h);
   }
@@ -457,7 +677,7 @@
     c.style.maxWidth = (g.tail ? Math.max(g.width, 99.5 - g.left) / g.width * 100 : 100).toFixed(2) + "%";
     var top = c.appendChild(lkEl("div", "lk-run-top"));
     top.appendChild(lkEl("i", "lk-run-dot"));
-    top.appendChild(lkEl("span", "lk-run-addr", lkSessionLeadLabel(a)));
+    top.appendChild(lkBarLabel(a, "lk-run-addr"));
     lkAppendBadges(top, a, true);
     var meta = c.appendChild(lkEl("div", "lk-run-meta")), sub = lkItemSub(a);
     if (sub) meta.appendChild(lkEl("span", "lk-run-sub", sub));
@@ -488,7 +708,7 @@
     lk.E.modal.querySelectorAll(".lk-host-qbadge[aria-expanded='true']").forEach(function (q) { q.setAttribute("aria-expanded", "false"); });
   }
   function lkQRender(anchor) {
-    var E = lk.E, v = lk.view, h = v && v.hosts.filter(function (x) { return x.id === lk.qHost; })[0];
+    var E = lk.E, v = lk.view, h =v && v.hosts.filter(function (x) { return x.id === lk.qHost; })[0];
     E.modal.querySelectorAll(".lk-host-qbadge").forEach(function (q) {
       var on = !!h && q.getAttribute("data-host-qbadge") === h.id;
       if (on && !anchor) anchor = q;
@@ -535,7 +755,7 @@
       var tb = T.appendChild(lkEl("div", "lk-tip-badges"));
       lkAppendBadges(tb, it, false);
     }
-    T.appendChild(lkEl("div", "lk-tip-stem lk-tip-chain", lkSessionFullChain(it)));
+    T.appendChild(lkTreeEl(it, "lk-tip-tree"));
     if (it.cwd) T.appendChild(lkEl("div", "lk-tip-cwd", it.cwd));
     var m = T.appendChild(lkEl("div", "lk-tip-meta"));
     if (kind === "active") {
@@ -612,7 +832,7 @@
       }
     }
     var who = I.appendChild(lkEl("div", "lk-insp-who")), isub = lkItemSub(it);
-    who.appendChild(lkEl("strong", "lk-insp-stem lk-insp-chain", lkSessionFullChain(it)));
+    who.appendChild(lkTreeEl(it, "lk-insp-tree"));
     if (isub) who.appendChild(lkEl("span", "lk-insp-sub", isub));
     if (it.cwd) who.appendChild(lkEl("span", "lk-insp-cwd", it.cwd)).title = it.cwd;
     var r2 = I.appendChild(lkEl("div", "lk-insp-r2")), cmd = r2.appendChild(lkEl("code", "lk-insp-cmd", "$ " + lkCmdDisplay(it.command)));

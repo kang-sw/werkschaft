@@ -33,9 +33,10 @@ func (d *Daemon) sessionChanged(replyID string) {
 			d.auditSessionSeen(session.Registration)
 			d.scheduleAnswerReplay(session.Registration)
 			if d.planUsage != nil && d.harnesses.pushesClaudeUsage(session.Harness) {
-				d.planUsage.pushClaude(d.snapshots.snapshotWithoutObserved(d.dir, replyID))
+				d.pushClaudeFromSession(session, d.snapshotClock())
 			}
 		} else {
+			d.clearClaudeUsagePushed(replyID)
 			// Retained history rows depend on membership even with no armed alarms.
 			d.AlertHistoryChanged()
 			d.entries.drop(replyID)
@@ -69,6 +70,7 @@ func (d *Daemon) invalidateSnapshot(replyID string) {
 	if d == nil || d.snapshots == nil || d.dir == "" || !ValidReplyID(replyID) {
 		return
 	}
+	d.clearClaudeUsagePushed(replyID)
 	d.snapshots.Invalidate(d.dir, replyID)
 }
 
@@ -263,7 +265,6 @@ func (d *Daemon) poll(interval time.Duration) {
 		interval = DefaultPollInterval
 	}
 	phase := wsstate.BeginStartupPhase()
-	d.index.HydrateFromSnapshot(d.metaSnap)
 	d.index.Refresh()
 	d.syncMailboxActiveSessions()
 	d.syncCatalogLiveRoots()
@@ -297,6 +298,7 @@ func (d *Daemon) poll(interval time.Duration) {
 			d.pokeHires()
 		case <-clock.C:
 			d.index.RefreshClock()
+			d.sweepSnapshotCache(time.Now())
 		case <-prune.C:
 			d.pruneSessionsTick(time.Now())
 		}
@@ -311,9 +313,22 @@ func (d *Daemon) Index() *Index { return d.index }
 // daemon stayed on legacy files after ErrCutoverUnsupported.
 func (d *Daemon) Meta() *wsmeta.Store { return d.meta }
 
-// MetaSnapshot returns the startup SQLite snapshot loaded under
-// dashboard.lock, or nil in legacy fallback.
-func (d *Daemon) MetaSnapshot() *wsmeta.Snapshot { return d.metaSnap }
+// MetaSnapshot returns recovery metadata during startup, or loads a caller-owned
+// snapshot through the held SQLite store afterwards. The loaded snapshot is not
+// retained by the daemon. Legacy fallback and unavailable stores return nil.
+func (d *Daemon) MetaSnapshot() *wsmeta.Snapshot {
+	if d.metaSnap != nil {
+		return d.metaSnap
+	}
+	if d.meta == nil {
+		return nil
+	}
+	snap, err := d.meta.Load(context.Background())
+	if err != nil {
+		return nil
+	}
+	return snap
+}
 
 // Endpoint returns what the daemon wrote to its endpoint file.
 func (d *Daemon) Endpoint() Endpoint { return d.endpoint }
@@ -484,3 +499,36 @@ func (d *Daemon) InitialRefreshDone() <-chan struct{} {
 }
 
 var noInitialRefresh = func() <-chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+// viewedSnapshotPaths captures active sessions and stream dependencies without
+// holding cache locks. It also protects new viewers between periodic sweeps.
+func (d *Daemon) viewedSnapshotPaths() map[string]bool {
+	paths := map[string]bool{}
+	if d.index != nil {
+		for _, s := range d.index.Sessions() {
+			if d.regLive(s.Registration, time.Now()) {
+				paths[wslive.SnapshotPath(SessionDir(d.dir, s.ReplyID))] = true
+			}
+		}
+	}
+	if d.broker == nil {
+		return paths
+	}
+	d.broker.mu.Lock()
+	defer d.broker.mu.Unlock()
+	for sub := range d.broker.subs {
+		for dep := range sub.deps {
+			id, ok := strings.CutPrefix(dep, "live:")
+			if ok && ValidReplyID(id) {
+				paths[wslive.SnapshotPath(SessionDir(d.dir, id))] = true
+			}
+		}
+	}
+	return paths
+}
+
+func (d *Daemon) sweepSnapshotCache(now time.Time) {
+	if d.snapshots != nil {
+		d.snapshots.sweepAt(now)
+	}
+}

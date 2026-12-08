@@ -86,6 +86,8 @@ func TestCancelLockUsesUserStopAndNotifiesOwner(t *testing.T) {
 	domain := uuid.NewString()
 	root := t.TempDir()
 	fx.h.opts.LockRoot = root
+	// This fixture publishes only a queue token; its fake holder has no OS domain.
+	fx.h.opts.Locks = &testLockProjector{}
 	queue := filepath.Join(root, "heavy", ".tmp")
 	if err := os.MkdirAll(queue, 0700); err != nil {
 		t.Fatal(err)

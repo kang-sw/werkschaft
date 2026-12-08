@@ -3,27 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>wb:log 자동 접힘 + wb:reply — Phase 1 목업</title>
+<title>wb:log 자동 접힘 + wb:reply — v3 (R1-a 여백 · 대화창 요약)</title>
 <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
 <div class="mk-bar" role="toolbar" aria-label="목업 컨트롤">
   <div class="mk-grp"><span class="lbl">보기</span>
     <div class="seg" data-group="view">
-      <button type="button" data-v="after" aria-pressed="true">After · 접힘 + wb:reply (제안)</button>
-      <button type="button" data-v="before" aria-pressed="false">Before · 현재 타임라인</button>
+      <button type="button" data-v="compare" aria-pressed="true">R1-a 여백 조정 · 대화창 요약 통합 프리뷰</button>
+      <button type="button" data-v="stream" aria-pressed="false">전체 화이트보드 스트림 (Fold Bar B + R1-a)</button>
+      <button type="button" data-v="before" aria-pressed="false">Before · 기존 평면 로그</button>
     </div>
   </div>
-  <div class="mk-grp" id="grpFold"><span class="lbl">접힘 바</span>
-    <div class="seg" data-group="fold">
-      <button type="button" data-v="a" aria-pressed="true">A · 컴팩트 1줄 바</button>
-      <button type="button" data-v="b" aria-pressed="false">B · 2줄 요약 바</button>
-    </div>
-  </div>
-  <div class="mk-grp" id="grpReply"><span class="lbl">wb:reply</span>
-    <div class="seg" data-group="reply">
-      <button type="button" data-v="r1" aria-pressed="true">R1 · 소프트 토널 카드</button>
-      <button type="button" data-v="r2" aria-pressed="false">R2 · 좌측 악센트 스트립</button>
+  <div class="mk-grp" id="grpPhase"><span class="lbl">접힘 바 B 슬롯</span>
+    <div class="seg" data-group="phase">
+      <button type="button" data-v="1" aria-pressed="true">Phase 1 · 마지막 로그 미리보기</button>
+      <button type="button" data-v="2" aria-pressed="false">Phase 2 · AI 요약 예시</button>
     </div>
   </div>
   <div class="mk-grp"><span class="lbl">테마</span>
@@ -38,7 +33,47 @@
 <div class="mk-note" id="note"></div>
 
 <main class="page">
-  <section class="topic" id="topic" data-fold="a" data-reply="r1">
+  <!-- Tab 1: A) whiteboard R1-a spacing / B) conversation-pane summary -->
+  <div id="viewCompare">
+    <section class="sec">
+      <div class="sec-head">
+        <h2>A · 화이트보드 R1-a 카드 — 좌우 여백 · <code>?</code> 기준선 정렬</h2>
+        <div class="tgl"><span>여백</span>
+          <div class="seg" data-group="pad">
+            <button type="button" data-v="v3" aria-pressed="true">v3 여유 여백</button>
+            <button type="button" data-v="v2" aria-pressed="false">v2 기존 여백</button>
+          </div>
+        </div>
+        <div class="tgl"><span>정렬 가이드</span>
+          <div class="seg" data-group="guide">
+            <button type="button" data-v="on" aria-pressed="false">On</button>
+            <button type="button" data-v="off" aria-pressed="true">Off</button>
+          </div>
+        </div>
+        <p class="sd">카드 14px · 인용 블록 안쪽 12px → <code>?</code> 아이콘, 답변 본문, 하단 chip이 카드 왼쪽에서 26px의 같은 기준선에서 시작하고 오른쪽도 대칭. about이 없는 답변도 같은 본문 컬럼을 유지.</p>
+      </div>
+      <article class="vcard"><header class="vhead">아바타 설정과 풍경 설정 분리</header>
+        <div class="history-live" id="padHost" data-reply="a" data-pad="v3"></div>
+      </article>
+    </section>
+
+    <section class="sec">
+      <div class="sec-head">
+        <h2>B · 대화창 화이트보드 요약 카드 — <code>.wbeffects.wbupdate</code> 안의 <code>.wbupdate-reply</code></h2>
+        <div class="tgl"><span>긴 답변</span>
+          <div class="seg" data-group="clamp">
+            <button type="button" data-v="on" aria-pressed="true">5줄 클램프</button>
+            <button type="button" data-v="off" aria-pressed="false">모두 펼침</button>
+          </div>
+        </div>
+        <p class="sd">L 로그 well(L 배지·한 줄)·panel 미리보기와 구분되는 톤 블록. 위쪽 인용 스트립(<code>?</code> + 한 줄 italic)과 본문이 같은 레일에 놓이고, 길면 소프트 페이드 + 펼치기.</p>
+      </div>
+      <div class="chatpane" id="chatPane" data-clamp="on"></div>
+    </section>
+  </div>
+
+  <!-- Tab 2 / 3: full topic stream (fold bar B + R1-a) / current timeline -->
+  <section id="viewStream" class="topic" data-phase="1" hidden>
     <div class="tbar">
       <span class="tname">아바타 설정과 풍경 설정 분리</span>
       <span class="chip tech">진행 중</span>
@@ -52,7 +87,7 @@
         <span class="spacer"></span>
         <button type="button" class="fold-all" id="foldAll" data-state="closed"><span class="g">▾</span><span id="foldAllLbl"></span></button>
       </div>
-      <div class="history-live" id="hist"></div>
+      <div class="history-live" id="hist" data-reply="a" data-pad="v3"></div>
     </div>
   </section>
 </main>

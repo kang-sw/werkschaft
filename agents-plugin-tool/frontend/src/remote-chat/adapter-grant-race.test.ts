@@ -74,3 +74,22 @@ for (const kind of ["memory", "indexeddb"] as const) {
     assert.deepEqual(await store.getHost("h"), upgraded);
   });
 }
+
+
+test("IndexedDB progress transaction serializes a competing credential replacement", async () => {
+  const fixture = indexedDBFixture();
+  const store = new IndexedDBStore("progress-interleaving", fixture.factory);
+  const legacy: HostRecord = { host_id: "h", host_name: "Custom", is_local: false,
+    status: "paired", relay_url: "https://relay.example", slot_id: "legacy", last_seq: 0, updated_at: "old" };
+  const upgraded = { ...legacy, account_id: "account", grant_id: "grant", slot_id: "account-slot" };
+  await store.putHost(legacy);
+  let replacement: Promise<void> | undefined;
+  // Queue the grant after the progress read starts, before its success callback.
+  // A single transaction finishes progress first; a split read/write queues its
+  // stale write behind the grant and would overwrite the upgraded credentials.
+  fixture.onNextGet(() => { replacement = store.putHost(upgraded); });
+  assert.equal(await store.putHostProgress({ ...legacy, last_seq: 9 }, legacy), true);
+  assert.ok(replacement, "the competing grant reached the read boundary");
+  await replacement;
+  assert.deepEqual(await store.getHost("h"), upgraded);
+});

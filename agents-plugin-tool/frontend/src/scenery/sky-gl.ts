@@ -6,10 +6,11 @@ import {NOISE_SIZE, FULLSCREEN_VERTEX, NOISE_FRAGMENT, } from './sky-shaders.ts'
 
 export const makeProgram = compileProgram;
 
-export function makeTarget(gl: WebGL2RenderingContext, w: number, h: number, wrapS: number, wrapT: number) {
+export function makeTarget(gl: WebGL2RenderingContext, w: number, h: number, wrapS: number, wrapT: number, halfFloat = false) {
   const tex = gl.createTexture()!;
   gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+  if (halfFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  else gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
@@ -18,10 +19,10 @@ export function makeTarget(gl: WebGL2RenderingContext, w: number, h: number, wra
   const fbo = gl.createFramebuffer()!;
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && (halfFloat || !gl.isContextLost())) {
     gl.deleteFramebuffer(fbo);
     gl.deleteTexture(tex);
-    throw new Error('sky-base: RGBA8 render target incomplete');
+    throw new Error('sky-base: render target incomplete');
   }
   return { tex, fbo, w, h };
 }

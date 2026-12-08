@@ -14,8 +14,15 @@
   // only explains the hold); Dequeue and clear history are plain clicks.
 
   // --- lk pure helpers
-  var LK_NOW_FRAC = 0.75, LK_MAX_PAN = 24 * 3600000, LK_HOURS = [1, 3, 9, 24];
-  var LK_TICKS = { 1: [0, 1 / 3, 2 / 3, 1, 7 / 6, 4 / 3], 3: [0, 1, 2, 3, 10 / 3, 11 / 3, 4], 9: [0, 3, 6, 9, 10, 11, 12], 24: [0, 8, 16, 24, 26, 28, 30, 32] };
+  // The view is one continuous span [viewStart, viewStart + span] over the
+  // whole track. Live-follow pins NOW at LK_NOW_FRAC of it; a paused view keeps
+  // its own viewStart. The span runs 2 min .. 48 h (the history retention) and
+  // viewStart is clamped so the track never leaves [now - 48 h - runway, now +
+  // runway], runway being the 1/4 of the span past NOW.
+  var LK_NOW_FRAC = 0.75, LK_HIST_MS = 48 * 3600000, LK_MIN_SPAN = 120000, LK_MAX_SPAN = LK_HIST_MS;
+  var LK_PRESETS = [0.25, 1, 3, 9, 24], LK_WHEEL_MOUSE_PX = 48, LK_NOTCH = 1.25, LK_PINCH_SENS = 0.01, LK_PINCH_CLAMP = 30, LK_DRAG_PX = 3;
+  var LK_FLING_PAUSE_MS = 80, LK_FLING_WINDOW_MS = 100, LK_FLING_MIN = 0.12, LK_FLING_MAX = 4.5, LK_FLING_STOP = 0.02, LK_FLING_TAU = 240;
+  var LK_NICE = [15000, 30000, 60000, 120000, 300000, 600000, 900000, 1800000, 3600000, 7200000, 10800000, 21600000, 43200000];
   function lkPad(n) { return (n < 10 ? "0" : "") + n; }
   function lkSec(ms) { return Math.max(0, Math.floor((ms || 0) / 1000)); }
   function lkHMS(sec) {
@@ -37,30 +44,126 @@
     var d = new Date(ts);
     return lkPad(d.getHours()) + ":" + lkPad(d.getMinutes()) + (withSec ? ":" + lkPad(d.getSeconds()) : "");
   }
-  // NOW sits at 75% of the track: the window is the 3/4 past, a third of it
-  // again is the future runway. Panning moves the window's end back.
-  function lkBounds(now, hours, pan) {
-    var win = hours * 3600000, end = now - pan, start = end - win, total = win / LK_NOW_FRAC;
-    return { now: now, viewStart: start, viewEnd: end, total: total, trackEnd: start + total };
+  function lkClampSpan(span) {
+    span = +span;
+    return Math.min(LK_MAX_SPAN, Math.max(LK_MIN_SPAN, isFinite(span) ? span : 9 * 3600000));
+  }
+  // The newest viewStart is the live one (NOW at LK_NOW_FRAC, the runway ends
+  // the track); the oldest keeps the full 48 h of history plus a runway in view.
+  function lkLiveStart(now, span) { return now - LK_NOW_FRAC * span; }
+  function lkOldestStart(now, span) { return now - LK_HIST_MS - (1 - LK_NOW_FRAC) * span; }
+  function lkClampStart(start, span, now) {
+    return Math.min(lkLiveStart(now, span), Math.max(lkOldestStart(now, span), isFinite(start) ? start : lkLiveStart(now, span)));
+  }
+  // At (or within a 0.2% sliver of) the live position a paused view is live.
+  function lkIsLive(start, span, now) { return start >= lkLiveStart(now, span) - span * 0.002; }
+  function lkView(now, span, follow, start) {
+    span = lkClampSpan(span);
+    var s = follow ? lkLiveStart(now, span) : lkClampStart(start, span, now);
+    return { now: now, span: span, total: span, viewStart: s, viewEnd: s + span, trackEnd: s + span, follow: !!follow, oldest: s <= lkOldestStart(now, span) + span * 0.002 };
+  }
+  // Span multiplier for one wheel event: a discrete notch (line/page deltaMode,
+  // or >= 48 px) is one fixed step; a smooth pinch is continuous, clamped per
+  // event. Negative deltaY zooms in (span shrinks).
+  function lkWheelFactor(deltaY, deltaMode) {
+    var dy = +deltaY;
+    if (!isFinite(dy) || !dy) return 1;
+    if (deltaMode !== 0 || Math.abs(dy) >= LK_WHEEL_MOUSE_PX) return dy < 0 ? 1 / LK_NOTCH : LK_NOTCH;
+    return Math.exp(Math.max(-LK_PINCH_CLAMP, Math.min(LK_PINCH_CLAMP, dy)) * LK_PINCH_SENS);
+  }
+  // Zoom keeping the instant under fraction frac of the track where it is.
+  function lkZoomAt(start, span, factor, frac, now) {
+    frac = Math.min(1, Math.max(0, isFinite(frac) ? frac : 0.5));
+    var next = lkClampSpan(span * factor), tc = start + frac * span;
+    return { span: next, start: lkClampStart(tc - frac * next, next, now) };
+  }
+  // Dragging dx pixels right moves the window back in time.
+  function lkPanTo(start0, dx, trackW, span, now) {
+    return lkClampStart(start0 - (trackW > 0 ? dx / trackW : 0) * span, span, now);
+  }
+  // --- momentum (a flick keeps panning and decays; a pause before release stops dead)
+  // Release velocity in px/ms from the recent {t, x} samples: only the last
+  // ~100 ms count, a release more than 80 ms after the last move or a speed
+  // under 0.12 px/ms is a placement (0), and a spike is capped at 4.5 px/ms.
+  function lkVelocity(samples, releaseT) {
+    var n = samples ? samples.length : 0;
+    if (n < 2 || releaseT - samples[n - 1].t > LK_FLING_PAUSE_MS) return 0;
+    var last = samples[n - 1], i = n - 1;
+    while (i > 0 && last.t - samples[i - 1].t <= LK_FLING_WINDOW_MS) i--;
+    var first = samples[i], dt = last.t - first.t;
+    if (!(dt > 0)) return 0;
+    var vx = (last.x - first.x) / dt;
+    if (!isFinite(vx) || Math.abs(vx) < LK_FLING_MIN) return 0;
+    return Math.max(-LK_FLING_MAX, Math.min(LK_FLING_MAX, vx));
+  }
+  // One coast frame of dt ms (clamped to 50): the exact distance under an
+  // exponential decay, so the total travel does not depend on the frame rate,
+  // and the next velocity, which snaps to 0 below 0.02 px/ms.
+  function lkFlingStep(vx, dt) {
+    dt = Math.max(0, Math.min(50, +dt || 0));
+    var k = Math.exp(-dt / LK_FLING_TAU), next = vx * k;
+    return { dx: vx * LK_FLING_TAU * (1 - k), vx: Math.abs(next) < LK_FLING_STOP ? 0 : next };
+  }
+  // Move the window by a coast of dx px; hit names the pan boundary it ran into.
+  function lkFlingMove(start, span, dx, trackW, now) {
+    var raw = start - (trackW > 0 ? dx / trackW : 0) * span, s = lkClampStart(raw, span, now);
+    return { start: s, hit: raw > s ? "max" : raw < s ? "min" : "" };
+  }
+  // --- end momentum
+  function lkSpanLabel(ms) {
+    var m = ms / 60000;
+    if (m < 60) return (m >= 10 || Math.abs(m - Math.round(m)) < 0.05 ? Math.round(m) : m.toFixed(1)) + "m";
+    var h = ms / 3600000;
+    return (h >= 10 || Math.abs(h - Math.round(h)) < 0.05 ? Math.round(h) : h.toFixed(1)) + "h";
   }
   function lkPct(ts, b) { return (ts - b.viewStart) / b.total * 100; }
-  function lkRel(relMs) {
-    var abs = Math.abs(relMs), sign = relMs >= 0 ? "-" : "+";
-    if (abs < 30000) return "NOW";
+  // Relative tick text; a fine tick interval (< 1 min) resolves seconds.
+  function lkRel(relMs, iv) {
+    var abs = Math.abs(relMs), sign = relMs >= 0 ? "-" : "+", fine = iv > 0 && iv < 60000;
+    if (abs < Math.min(30000, fine ? iv / 2 : 30000)) return "NOW";
     if (abs >= 3600000) {
       var h = abs / 3600000;
       return sign + (Math.abs(h - Math.round(h)) < 0.05 ? Math.round(h) : h.toFixed(1)) + "h";
     }
+    if (fine) {
+      var s = Math.round(abs / 1000);
+      return sign + (s >= 60 ? Math.floor(s / 60) + "m" + (s % 60 ? lkPad(s % 60) + "s" : "") : s + "s");
+    }
     return sign + Math.round(abs / 60000) + "m";
   }
-  function lkTicks(b, hours) {
-    var offs = LK_TICKS[hours] || LK_TICKS[9];
-    return offs.map(function (o, i) {
-      var ts = b.viewStart + o * 3600000;
-      return { pct: Math.min(100, Math.max(0, lkPct(ts, b))), ts: ts, rel: lkRel(b.now - ts), start: i === 0, end: i === offs.length - 1, future: ts > b.now + 30000 };
-    });
+  // The smallest nice step that leaves at most ~8 ticks (fewer on a narrow track).
+  function lkNiceInterval(span, trackW) {
+    var max = Math.max(3, Math.min(8, Math.floor((trackW > 0 ? trackW : 900) / 96)));
+    for (var i = 0; i < LK_NICE.length; i++) if (span / LK_NICE[i] <= max) return LK_NICE[i];
+    return LK_NICE[LK_NICE.length - 1];
   }
-  function lkPan(pan, hours, dir) { return Math.max(0, Math.min(LK_MAX_PAN, pan + dir * hours * 3600000 / 3)); }
+  function lkDayKey(ts) { var d = new Date(ts); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); }
+  // Ticks sit on multiples of the step in local time; a tick whose label would
+  // cross the track edge is dropped, and a view crossing local midnight
+  // carries an MM/DD cue on its first tick and on each tick that starts a day.
+  function lkTicks(b, trackW) {
+    var tw = trackW > 0 ? trackW : 900, iv = lkNiceInterval(b.total, tw), off = -new Date(b.viewStart).getTimezoneOffset() * 60000;
+    var out = [], prevDay = 0, cross = lkDayKey(b.viewStart) !== lkDayKey(b.viewEnd), fine = iv < 60000;
+    for (var ts = Math.ceil((b.viewStart + off) / iv) * iv - off; ts <= b.viewEnd && out.length < 64; ts += iv) {
+      var pct = lkPct(ts, b), dk = lkDayKey(ts), d = new Date(ts), show = cross && (!out.length || dk !== prevDay);
+      var half = (fine ? 30 : 20) + (show ? 20 : 0), px = pct / 100 * tw;
+      if (px < half || tw - px < half) continue;
+      prevDay = dk;
+      out.push({ pct: pct, ts: ts, label: lkClock(ts, fine), day: show ? lkPad(d.getMonth() + 1) + "/" + lkPad(d.getDate()) : "", rel: lkRel(b.now - ts, iv), start: false, end: false, future: ts > b.now + Math.min(30000, iv / 2) });
+    }
+    return out;
+  }
+  // A [start, end] interval as track percentages, null when it lies fully
+  // outside the view; a partly visible one is clipped to 0..100 (never piled
+  // up at an edge) and the CSS 4 px min-width keeps a short one visible; with
+  // the track width known, that sliver is also pulled inside the right edge.
+  function lkSpanGeom(start, end, b, trackW) {
+    if (!start || end <= b.viewStart || start >= b.viewEnd) return null;
+    var left = Math.min(100, Math.max(0, lkPct(Math.max(start, b.viewStart), b))), right = Math.min(100, Math.max(0, lkPct(Math.min(end, b.viewEnd), b)));
+    var width = Math.max(0, right - left), minPct = trackW > 0 ? 400 / trackW : 0;
+    if (width < minPct) left = Math.min(left, 100 - minPct);
+    return { left: left, width: width };
+  }
   function lkPillLabel(s) {
     return String((s && s.active) || 0);
   }
@@ -111,7 +214,7 @@
   // --- end lk pure helpers
 
   var lkTrig = botBarEl ? botBarEl.querySelector(".lk-trigger") : null;
-  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, hours: 9, pan: 0, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "" };
+  var lk = { view: null, rev: -1, busy: false, again: false, open: false, E: null, span: 9 * 3600000, follow: true, start: 0, tw: 0, raf: 0, drag: null, fling: null, noClick: false, filter: "all", q: "", sel: "", qHost: "", timer: 0, ticks: 0, hold: null, holdSel: "" };
 
   function lkT(key) { return typeof wsT === "function" ? wsT.apply(null, arguments) : key; }
   function lkEl(tag, cls, text) {
@@ -215,6 +318,7 @@
     lk.open = false;
     lkQClose();
     lkTipHide();
+    lkGestureEnd(true);
     if (lk.hold) { lk.hold.destroy(); lk.hold = null; }
     lk.E.backdrop.hidden = true;
     lkAttr(lkTrig, "aria-expanded", "false");
@@ -223,7 +327,9 @@
   }
 
   // The only repeating work: a 1 s text patch while open and shown. Geometry
-  // (NOW, bars) is re-laid every 30 ticks unless a hold is in progress.
+  // (NOW, bars) is re-laid every 30 ticks unless a hold, a drag or a coast is in progress.
+  // A paused view (lk.follow false) keeps its own lk.start through every tick
+  // and re-read; only the NOW button or panning back to the live edge resumes.
   function lkTimerSync() {
     var want = lk.open && !document.hidden;
     if (want && !lk.timer) lk.timer = setInterval(lkTick, 1000);
@@ -231,7 +337,7 @@
   }
   function lkTick() {
     if (!lk.open || document.hidden) { lkTimerSync(); return; }
-    if (++lk.ticks % 30 === 0 && !(window.WsHoldConfirm && window.WsHoldConfirm.isHolding())) { lkRenderTimeline(); return; }
+    if (++lk.ticks % 30 === 0 && !lk.drag && !lk.fling && !(window.WsHoldConfirm && window.WsHoldConfirm.isHolding())) { lkRenderTimeline(); return; }
     lkPatch();
   }
   function lkPatch() {

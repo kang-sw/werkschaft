@@ -3,11 +3,26 @@ package wsdashboard
 import (
 	"bytes"
 	"encoding/json"
+	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
+)
+
+const (
+	// snapshotClosedIdleTTL bounds how long an unviewed, inactive/closed
+	// snapshot stays cached in SnapshotCache.files without a Load access.
+	snapshotClosedIdleTTL = 15 * time.Minute
+
+	// snapshotClosedMaxEntries caps how many unviewed, inactive/closed
+	// snapshots SnapshotCache.files retains in memory (LRU eviction).
+	snapshotClosedMaxEntries = 128
+
+	// snapshotClosedSweepInterval throttles opportunistic TTL sweeps on reads.
+	snapshotClosedSweepInterval = time.Minute
 )
 
 // SnapshotCache holds the parsed live snapshots of sessions (FileCache): a
@@ -31,12 +46,33 @@ type SnapshotCache struct {
 	outputRates wslive.OutputRateCache
 	// load is an instance-local snapshot opener/decoder seam for tests.
 	load func(string) (parsedSnapshot, error)
+	// now, closedIdleTTL, closedMaxEntries, and viewedPaths are optional
+	// instance-local seams; zero values use production defaults. viewedPaths is
+	// always invoked outside liveMu and files.mu so callers can read broker
+	// subscriptions without lock inversion.
+	now              func() time.Time
+	closedIdleTTL    time.Duration
+	closedMaxEntries int
+	viewedPaths      func() map[string]bool
 
 	liveMu sync.Mutex
 	live   map[string]parsedSnapshot // by snapshot path
 	// shared names the hosted sessions, by snapshot path, whose evidence
 	// directory another writer may add to; under liveMu, cleared by ClearLive.
 	shared map[string]bool
+	// protected names snapshot paths retained across closed TTL/LRU sweeps
+	// (e.g., active index sessions and viewed broker streams); under liveMu.
+	protected map[string]bool
+	// usageSeq tracks SetLive/ClearLive/Invalidate transitions per snapshot path
+	// (under liveMu, deleted by Forget) so closed-usage callers never reuse a
+	// stale skip across direct cache updates.
+	usageSeq map[string]uint64
+
+	sweepMu         sync.Mutex
+	lastSweepAt     time.Time
+	lastSweepMisses int64
+	lastSweepChecks int
+	evictions       atomic.Int64
 }
 
 // parsedSnapshot is one snapshot file read: the snapshot, and the document
@@ -100,7 +136,9 @@ func (c *SnapshotCache) read(path string) (parsedSnapshot, error) {
 	if load == nil {
 		load = loadSnapshot
 	}
-	return c.files.LoadIdentity(path, load)
+	v, err := c.files.LoadIdentity(path, load)
+	c.maybeSweepAt(c.clock())
+	return v, err
 }
 
 // FreshSnapshot reads current admission/capability evidence without trusting
@@ -210,6 +248,10 @@ func (c *SnapshotCache) setLive(stateDir, replyID string, snap wslive.Snapshot, 
 		c.live = map[string]parsedSnapshot{}
 	}
 	c.live[path] = p
+	if c.usageSeq == nil {
+		c.usageSeq = map[string]uint64{}
+	}
+	c.usageSeq[path]++
 	return !had || !prev.docOK || !p.docOK || !bytes.Equal(prev.canonical, p.canonical) || prev.snap.InProcessLive != p.snap.InProcessLive
 }
 
@@ -223,8 +265,12 @@ func (c *SnapshotCache) ClearLive(stateDir, replyID string) {
 	c.liveMu.Lock()
 	delete(c.live, path)
 	delete(c.shared, path)
-	c.liveMu.Unlock()
 	c.files.forget(path)
+	if c.usageSeq == nil {
+		c.usageSeq = map[string]uint64{}
+	}
+	c.usageSeq[path]++
+	c.liveMu.Unlock()
 }
 
 // shareObserved records that a writer other than the hosted copy's may add
@@ -243,17 +289,44 @@ func (c *SnapshotCache) shareObserved(stateDir, replyID string) {
 	c.liveMu.Unlock()
 }
 
+func (c *SnapshotCache) hasLive(stateDir, replyID string) bool {
+	if c == nil {
+		return false
+	}
+	path := wslive.SnapshotPath(SessionDir(stateDir, replyID))
+	c.liveMu.Lock()
+	_, ok := c.live[path]
+	c.liveMu.Unlock()
+	return ok
+}
+
+func (c *SnapshotCache) usageSeqFor(stateDir, replyID string) uint64 {
+	if c == nil {
+		return 0
+	}
+	path := wslive.SnapshotPath(SessionDir(stateDir, replyID))
+	c.liveMu.Lock()
+	seq := c.usageSeq[path]
+	c.liveMu.Unlock()
+	return seq
+}
+
 // snapshotWithoutObserved reads the shared live snapshot without loading
 // retained history. Use Snapshot only when rendered output consumes history.
 func (c *SnapshotCache) snapshotWithoutObserved(stateDir, replyID string) *wslive.Snapshot {
+	snap, _ := c.snapshotWithoutObservedResult(stateDir, replyID)
+	return snap
+}
+
+func (c *SnapshotCache) snapshotWithoutObservedResult(stateDir, replyID string) (*wslive.Snapshot, error) {
 	p, err := c.read(wslive.SnapshotPath(SessionDir(stateDir, replyID)))
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if c != nil {
 		c.outputRates.Remember(SessionDir(stateDir, replyID), p.snap.Lead.OutputRate)
 	}
-	return &p.snap
+	return &p.snap, nil
 }
 
 // warmOutputRate restores a legacy-stripped rate once during authoritative
@@ -324,7 +397,13 @@ func (c *SnapshotCache) Invalidate(stateDir, replyID string) {
 		return
 	}
 	path := wslive.SnapshotPath(SessionDir(stateDir, replyID))
+	c.liveMu.Lock()
 	c.files.InvalidateUnder(path)
+	if c.usageSeq == nil {
+		c.usageSeq = map[string]uint64{}
+	}
+	c.usageSeq[path]++
+	c.liveMu.Unlock()
 	c.observed.Invalidate(SessionDir(stateDir, replyID))
 }
 
@@ -334,9 +413,14 @@ func (c *SnapshotCache) Forget(stateDir, replyID string) {
 	if c == nil {
 		return
 	}
-	c.files.ForgetUnder(SessionDir(stateDir, replyID))
-	c.observed.Forget(SessionDir(stateDir, replyID))
-	c.outputRates.Forget(SessionDir(stateDir, replyID))
+	dir := SessionDir(stateDir, replyID)
+	path := wslive.SnapshotPath(dir)
+	c.liveMu.Lock()
+	delete(c.usageSeq, path)
+	c.files.ForgetUnder(dir)
+	c.liveMu.Unlock()
+	c.observed.Forget(dir)
+	c.outputRates.Forget(dir)
 }
 
 // Counts reports the snapshot reads served from the cache and the ones that
@@ -346,4 +430,214 @@ func (c *SnapshotCache) Counts() (hits, misses int64) {
 		return 0, 0
 	}
 	return c.files.Counts()
+}
+
+// SetProtected replaces the set of snapshot paths protected from closed idle
+// TTL and closed LRU eviction (such as active or currently viewed sessions).
+// Callers build paths before calling SetProtected/Sweep so SnapshotCache never
+// acquires index or broker locks.
+func (c *SnapshotCache) SetProtected(paths map[string]bool) {
+	if c == nil {
+		return
+	}
+	var next map[string]bool
+	if len(paths) > 0 {
+		next = make(map[string]bool, len(paths))
+		for p, on := range paths {
+			if on {
+				next[p] = true
+			}
+		}
+		if len(next) == 0 {
+			next = nil
+		}
+	}
+	c.liveMu.Lock()
+	c.protected = next
+	c.liveMu.Unlock()
+}
+
+// Sweep evicts closed, unprotected entries from SnapshotCache.files that have
+// exceeded the idle TTL or the bounded closed LRU cap, using memory-only state
+// with zero disk I/O. It returns the number of cached snapshot entries evicted.
+func (c *SnapshotCache) Sweep() int {
+	if c == nil {
+		return 0
+	}
+	return c.sweepAt(c.clock())
+}
+
+// Evictions reports how many cached snapshot entries were evicted by Sweep or
+// opportunistic closed-cache cleanup (a test seam).
+func (c *SnapshotCache) Evictions() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.evictions.Load()
+}
+
+func (c *SnapshotCache) clock() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return c.files.clock()
+}
+
+func (c *SnapshotCache) effectiveClosedIdleTTL() time.Duration {
+	if c != nil && c.closedIdleTTL > 0 {
+		return c.closedIdleTTL
+	}
+	return snapshotClosedIdleTTL
+}
+
+func (c *SnapshotCache) effectiveClosedMaxEntries() int {
+	if c != nil && c.closedMaxEntries > 0 {
+		return c.closedMaxEntries
+	}
+	return snapshotClosedMaxEntries
+}
+
+func (c *SnapshotCache) effectiveSweepInterval() time.Duration {
+	ttl := c.effectiveClosedIdleTTL()
+	if ttl > 0 && ttl < snapshotClosedSweepInterval {
+		return ttl
+	}
+	return snapshotClosedSweepInterval
+}
+
+func (c *SnapshotCache) maybeSweepAt(now time.Time) {
+	if c == nil {
+		return
+	}
+	c.sweepMu.Lock()
+	lastAt := c.lastSweepAt
+	lastMisses := c.lastSweepMisses
+	lastChecks := c.lastSweepChecks
+	c.sweepMu.Unlock()
+
+	_, misses := c.files.Counts()
+	entriesLen, checksLen := c.files.entryAndCheckCounts()
+	maxClosed := c.effectiveClosedMaxEntries()
+	capTrigger := (misses != lastMisses && entriesLen > maxClosed) || (checksLen > maxClosed && checksLen != lastChecks)
+	interval := c.effectiveSweepInterval()
+	ttlTrigger := lastAt.IsZero() || now.Sub(lastAt) >= interval || now.Before(lastAt)
+	if !capTrigger && !ttlTrigger {
+		return
+	}
+	c.sweepAt(now)
+}
+
+func (c *SnapshotCache) sweepAt(now time.Time) int {
+	if c == nil {
+		return 0
+	}
+	c.sweepMu.Lock()
+	defer c.sweepMu.Unlock()
+
+	ttl := c.effectiveClosedIdleTTL()
+	maxClosed := c.effectiveClosedMaxEntries()
+	entries, checks := c.files.snapshotForEviction()
+
+	c.liveMu.Lock()
+	protected := make(map[string]bool, len(c.live)+len(c.protected))
+	for p := range c.live {
+		protected[p] = true
+	}
+	for p, on := range c.protected {
+		if on {
+			protected[p] = true
+		}
+	}
+	viewedFn := c.viewedPaths
+	c.liveMu.Unlock()
+	if viewedFn != nil {
+		for p, on := range viewedFn() {
+			if on {
+				protected[p] = true
+			}
+		}
+	}
+
+	var evictEntries map[string]uint64
+	var survivingClosed []fileCacheEntrySnapshot[parsedSnapshot]
+	for _, e := range entries {
+		if protected[e.path] || !e.val.snap.Stale(now) {
+			continue
+		}
+		if ttl > 0 && now.Sub(e.lastUsedAt) >= ttl {
+			if evictEntries == nil {
+				evictEntries = map[string]uint64{}
+			}
+			evictEntries[e.path] = e.seq
+			continue
+		}
+		survivingClosed = append(survivingClosed, e)
+	}
+	if maxClosed > 0 && len(survivingClosed) > maxClosed {
+		sort.Slice(survivingClosed, func(i, j int) bool {
+			if survivingClosed[i].seq != survivingClosed[j].seq {
+				return survivingClosed[i].seq < survivingClosed[j].seq
+			}
+			return survivingClosed[i].path < survivingClosed[j].path
+		})
+		excess := len(survivingClosed) - maxClosed
+		if evictEntries == nil {
+			evictEntries = make(map[string]uint64, excess)
+		}
+		for i := 0; i < excess; i++ {
+			e := survivingClosed[i]
+			evictEntries[e.path] = e.seq
+		}
+	}
+
+	checkTTL := max(ttl, fileCacheValidationInterval)
+	var evictChecks map[string]uint64
+	var survivingChecks []fileCacheCheckSnapshot
+	for _, chk := range checks {
+		if protected[chk.path] {
+			continue
+		}
+		if now.Sub(chk.at) >= checkTTL {
+			if evictChecks == nil {
+				evictChecks = map[string]uint64{}
+			}
+			evictChecks[chk.path] = chk.seq
+			continue
+		}
+		survivingChecks = append(survivingChecks, chk)
+	}
+	if maxClosed > 0 && len(survivingChecks) > maxClosed {
+		sort.Slice(survivingChecks, func(i, j int) bool {
+			if survivingChecks[i].seq != survivingChecks[j].seq {
+				return survivingChecks[i].seq < survivingChecks[j].seq
+			}
+			return survivingChecks[i].path < survivingChecks[j].path
+		})
+		excess := len(survivingChecks) - maxClosed
+		if evictChecks == nil {
+			evictChecks = make(map[string]uint64, excess)
+		}
+		for i := 0; i < excess; i++ {
+			chk := survivingChecks[i]
+			evictChecks[chk.path] = chk.seq
+		}
+	}
+
+	evicted := 0
+	if len(evictEntries) > 0 || len(evictChecks) > 0 {
+		c.liveMu.Lock()
+		evicted = c.files.evictIfUnchanged(evictEntries, evictChecks, func(path string) bool {
+			_, isLive := c.live[path]
+			return isLive || c.protected[path]
+		})
+		c.liveMu.Unlock()
+		if evicted > 0 {
+			c.evictions.Add(int64(evicted))
+		}
+	}
+	c.lastSweepAt = now
+	_, misses := c.files.Counts()
+	c.lastSweepMisses = misses
+	_, c.lastSweepChecks = c.files.entryAndCheckCounts()
+	return evicted
 }
