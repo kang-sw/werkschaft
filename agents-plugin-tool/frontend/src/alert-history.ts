@@ -1,4 +1,4 @@
-import { commandStatus } from "./lib/user-alert-command.ts";
+import { commandStatusText } from "./lib/user-alert-command.ts";
 // Topbar alarm-history bell (the shell header's #ah-btn beside the search
 // pill) and its popover: unified call/alarm history plus currently armed
 // one-shot alarms. The shell lazy-loads this module when its page stream
@@ -295,7 +295,7 @@ export function mountAlertHistory(opts: AlertHistoryMountOptions): AlertHistoryH
       l3.append(p);
     }
     if (row.topic) l3.append(el("span", "ah-chip ah-chip-t", row.topic));
-    if (row.command) l3.append(el("span", "ah-chip ah-command", t("js.alert.command." + commandStatus(row.command))));
+    if (row.command) l3.append(el("span", "ah-chip ah-command", commandStatusText(row.command, t)));
     it.append(l3);
     if (hint) it.append(el("span", "ah-hint", t("js.alerthist.session_unavailable")));
     li.append(it);

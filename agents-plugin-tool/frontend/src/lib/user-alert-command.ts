@@ -37,3 +37,15 @@ export function attachCommandHold(doc: Document, item: HTMLElement, run: () => v
   const hold = api.attach(button, { mode: "bar", duration: 1000, onConfirm: run });
   return () => hold.destroy();
 }
+
+export function commandStatusText(c: AlertCommand, t: (key: string) => string): string {
+  switch (commandStatus(c)) {
+    case "pending": return t("js.alert.command.pending");
+    case "running": return t("js.alert.command.running");
+    case "succeeded": return t("js.alert.command.succeeded");
+    case "failed": return t("js.alert.command.failed");
+    case "lost": return t("js.alert.command.lost");
+    case "expired": return t("js.alert.command.expired");
+    default: return t("js.alert.command.unavailable");
+  }
+}

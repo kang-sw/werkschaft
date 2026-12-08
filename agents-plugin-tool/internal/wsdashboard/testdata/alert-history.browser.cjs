@@ -411,6 +411,27 @@ function popClip(pop, bell) {
     await a.keyboard.press('Escape');
     await a.locator('#ah-pop').waitFor({ state: 'hidden' });
 
+    // Commands older than live TTL remain inspectable while the lead is open.
+    await ctl('/seed-old-commands',{});
+    await openPopover(a);
+    await keyRow(a,'e:old-boardsession').waitFor();
+    await keyRow(a,'e:old-boardsession').locator('.ah-it').click();
+    const oldCard=a.locator('.d-ualert[data-alert-id="old-boardsession"]');
+    await oldCard.locator('.d-ualert-play').waitFor();
+    await oldCard.locator('.d-ualert-dismiss').click();
+    // Same ID with a newer generation and a closed lead both fail closed.
+    await ctl('/reopen-lead',{});
+    await openPopover(a);
+    for (const id of ['boardsession','livesession']) {
+      await keyRow(a,'e:old-'+id).locator('.ah-command', {hasText:'사용 불가'}).waitFor();
+      await keyRow(a,'e:old-'+id).locator('.ah-it').click();
+      const card=a.locator('.d-ualert[data-alert-id="old-'+id+'"]');
+      await card.locator('.d-ualert-command-status[data-status="unavailable"]').waitFor();
+      assert.equal(await card.locator('.d-ualert-play').count(),0,'unavailable command has no Play');
+      await card.locator('.d-ualert-dismiss').click();
+      await openPopover(a);
+    }
+
     // Unbound history: GET answers 503 and the bell stays hidden.
     await ctl('/unbind', {});
     const c = await context.newPage();

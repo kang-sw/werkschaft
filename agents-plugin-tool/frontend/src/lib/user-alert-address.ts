@@ -1,4 +1,4 @@
-import { canRunCommand, commandStatus } from "./user-alert-command.ts";
+import { canRunCommand, commandStatus, commandStatusText } from "./user-alert-command.ts";
 import type { NormalizedUserAlert, TranslateFn } from "../user-alert.ts";
 
 export interface AlertAddress {
@@ -141,7 +141,7 @@ export function buildAlertItem(
     const state = doc.createElement("span");
     state.className = "d-ualert-command-status";
     state.setAttribute("data-status", commandStatus(c));
-    state.textContent = t("js.alert.command." + commandStatus(c));
+    state.textContent = commandStatusText(c, t);
     if (c.exec_id) state.textContent += " · " + c.exec_id;
     if (c.exit_code !== undefined) state.textContent += " · " + t("js.alert.command.exit", String(c.exit_code));
     box.appendChild(state);
