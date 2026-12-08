@@ -1,5 +1,5 @@
   // Reading positions belong to the card, independently of transient DOM/frame mounts.
-  var scrollOwners = new WeakMap(), scrollFrames = new Map(), scrollGen = 0;
+  var scrollOwners = new WeakMap(), scrollCleanups = new WeakMap(), scrollFrames = new Map(), scrollGen = 0;
   var scrollObserver = typeof ResizeObserver === "function" ? new ResizeObserver(function (entries) {
     entries.forEach(function (e) { var c = scrollOwners.get(e.target); if (c) viewResume(c); });
   }) : null;
@@ -8,19 +8,27 @@
     var body = c.body;
     if (scrollOwners.has(body)) return;
     scrollOwners.set(body, c); c._scrollHidden = !!c.folded;
-    body.addEventListener("scroll", function () {
+    var cleanups = [];
+    function listen(type, fn) {
+      body.addEventListener(type, fn, { capture: true, passive: true });
+      cleanups.push(function () { body.removeEventListener(type, fn, true); });
+    }
+    listen("scroll", function () {
       if (!c._scrollFillReset && !c._scrollHidden && !c._scrollRestoring)
         c._lastScroll = { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft };
-    }, { capture: true, passive: true });
-    body.addEventListener("contentvisibilityautostatechange", function (e) {
+    });
+    listen("contentvisibilityautostatechange", function (e) {
       scrollHide(c, e.skipped); if (!e.skipped) viewResume(c);
     });
     ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
-      body.addEventListener(type, function () {
+      listen(type, function () {
         c[scrollSlot(c)] = null; c._scrollRestoring = false;
         c._lastScroll = { scrollTop: body.scrollTop, scrollLeft: body.scrollLeft };
-      }, { capture: true, passive: true });
+      });
     });
+    // An overflowing image can decode without resizing the fixed-size body or wrapper.
+    listen("load", function () { viewResume(c); });
+    scrollCleanups.set(body, function () { cleanups.forEach(function (off) { off(); }); });
     if (scrollObserver) scrollObserver.observe(body);
   }
   function scrollHide(c, on) {
@@ -54,6 +62,9 @@
     requestAnimationFrame(function () { c._scrollRestoring = false; });
   }
   function scrollForget(c) {
+    var cleanup = scrollCleanups.get(c.body);
+    if (cleanup) cleanup();
+    scrollCleanups.delete(c.body);
     if (scrollObserver) { scrollObserver.unobserve(c.body); if (c._scrollChild) scrollObserver.unobserve(c._scrollChild); }
     scrollOwners.delete(c.body); if (c._scrollChild) scrollOwners.delete(c._scrollChild);
     c._scrollChild = null;

@@ -5,7 +5,11 @@ const paths=['scroll.txt','scroll.md','scroll.diff','scroll.png','scroll.html'];
 const record={cards:paths.map((path,i)=>({id:'p'+i,kind:'preview',pinned:i+1,data:{path}})).concat([{id:'xp',kind:'explorer',pinned:6,data:{}}]),topics:[],gallery:{v:1,rev:1,active:'p0',pages:paths.map((_,i)=>({id:'p'+i,root:{card:'p'+i}})).concat([{id:'xp',root:{card:'xp'}}])}};
 async function settled(f,rid){await f.waitForFunction(id=>window.WsSessionState&&WsSessionState().rid===id&&WsCards.bound()&&!WsCards.gallery().hasAttribute('data-session-hold'),rid);}
 async function swap(f,rid){await f.evaluate(id=>parent.postMessage({wsShell:'nav',href:'/s/'+id,force:true},location.origin),rid);await settled(f,rid);}
-async function show(f,id){await f.locator('.gal-dot.page[data-page-id="'+id+'"]').evaluate(e=>e.click());}
+async function show(f,id){
+  await f.locator('.gal-dot.page[data-page-id="'+id+'"]').evaluate(e=>e.click());
+  // A drawn preview may still be in an inert, content-visibility-skipped gallery page.
+  await f.waitForFunction(id=>{const c=WsCards.list().find(c=>c.id===id);return c&&c.el.closest('[data-active]')&&!c.el.closest('[inert]')&&(c.folded||WsCards.viewLive(c.body));},id);
+}
 async function cardReady(f,id){await f.waitForFunction(id=>WsCards.list().find(c=>c.id===id)?._previewFilled&&WsCards.list().find(c=>c.id===id)._previewDrawTurn===WsCards.list().find(c=>c.id===id).turn,id);}
 async function pos(f,id,y=180,x=30){
   await f.waitForFunction(({id,y,x})=>{const c=WsCards.list().find(c=>c.id===id);return c&&c.body.scrollHeight-c.body.clientHeight>=y&&c.body.scrollWidth-c.body.clientWidth>=x&&!c._scrollFillReset;},{id,y,x});
@@ -22,7 +26,7 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await ctx.addInitScript(record=>{try{void localStorage;}catch{return;}
    for(const id of ['livesession','livepeer'])if(!localStorage.getItem('ws.dashboard.cards.'+id))localStorage.setItem('ws.dashboard.cards.'+id,JSON.stringify(id==='livesession'?record:{cards:[],topics:[]}));
    if(!localStorage.getItem('ws.dashboard.bgal.cursor'))localStorage.setItem('ws.dashboard.bgal.cursor','{"scope":"session"}');
-   document.addEventListener('DOMContentLoaded',()=>{const css=document.createElement('style');css.textContent='.pv-img img{max-width:none;width:2400px}.pv-md,.pv-diff{min-width:2400px}.pv-txt{min-width:2400px}';document.head.append(css);});
+   document.addEventListener('DOMContentLoaded',()=>{const css=document.createElement('style');css.textContent='.pv-img img{max-width:none;width:2400px}.pv-md,.pv-diff{min-width:2400px}.pv-txt,.panel-card-doc:not(:has(.mockup-wrap)){min-width:2400px}';document.head.append(css);});
   },record);
   const snap={rev:10,writable:true,presets:[],panels:[{id:'global',kind:'preview',data:{root:project,path:'scroll.txt'}}]};
   await ctx.route('**/api/gallery/global-panels',r=>r.fulfill({json:snap}));
@@ -46,18 +50,19 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
    await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await show(f,id);await cardReady(f,id);await hasPos(f,id);checks++;console.log('STAGE F5',id);
   }
   console.log('PASS inline text/markdown/diff/image same-file reload, folded swap, F5 (12 checks)');
-  await show(f,'xp');await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('scroll.txt'));
+  await show(f,'xp');await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('scroll.txt',{}));
   await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.path==='scroll.txt');
-  await f.locator('.file-preview-body').evaluate(b=>{b.scrollTop=180;b.scrollLeft=30;b.dispatchEvent(new Event('scroll'));});
+  await f.waitForFunction(()=>{const b=document.querySelector('.bcard[data-card="xp"] .file-preview-body');return b&&b.clientHeight>0&&b.scrollHeight-b.clientHeight>=180&&b.scrollWidth-b.clientWidth>=30;});
+  await f.locator('.bcard[data-card="xp"] .file-preview-body').evaluate(b=>{b.scrollTop=180;b.scrollLeft=30;b.dispatchEvent(new Event('scroll'));});
   await swap(f,'livepeer');await swap(f,'livesession');await show(f,'xp');
   await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===180&&WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollLeft===30);checks++;
-  await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('other.txt'));
+  await f.evaluate(()=>WsCards.list('explorer')[0].inlinePreview.preview('other.txt',{}));
   await f.waitForFunction(()=>WsCards.list('explorer')[0].inlinePreview.viewState()?.path==='other.txt'&&WsCards.list('explorer')[0].inlinePreview.viewState()?.scrollTop===0);checks++;
   console.log('PASS explorer SPA reading state and different-file reset');
   await show(f,'p4');await cardReady(f,'p4');let fr=await child(f,'p4');assert.equal(await fr.evaluate(()=>origin),'null');await setFrame(fr);
   await f.waitForFunction(()=>WsCards.list().find(c=>c.id==='p4')._previewFrameScroll?.targets.length===8);checks++;
   await f.evaluate(()=>{const c=WsCards.list().find(c=>c.id==='p4');c.acts.querySelector('button[title="'+wsT('js.preview.reload')+'"]').click();});
-  await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);fr=await child(f,'p4');await hasFrame(fr);checks++;
+  await cardReady(f,'p4');await f.waitForFunction(()=>!WsCards.list().find(c=>c.id==='p4')._previewFramePending);fr=await child(f,'p4');await hasFrame(fr);checks++;
   await swap(f,'livepeer');await swap(f,'livesession');await show(f,'p4');await cardReady(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
   await tab.reload({waitUntil:'domcontentloaded'});f=await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();await settled(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
   console.log('PASS opaque HTML root/nested LRU scroll across reload, SPA and F5');
@@ -70,7 +75,8 @@ async function hasFrame(fr){await fr.waitForFunction(()=>Math.abs(scrollY-420)<2
   await swap(f,'livepeer');holdImage=false;releaseImage();await swap(f,'livesession');await show(f,'p4');fr=await child(f,'p4');await hasFrame(fr);checks++;
   console.log('PASS in-flight iframe target survives quick session switch');
   const article=(mock,rev)=>{
-   const sd='<!doctype html><html><body><div style="height:5000px;width:2400px">reading panel</div></body></html>';
+   // Match the production srcdoc height contract; bare HTML never sizes its host iframe.
+   const sd='<!doctype html><html><body><div style="height:5000px;width:2400px">reading panel</div><script>function report(){parent.postMessage({wbDoc:"height",docKey:"scroll-d",height:document.body.scrollHeight},"*")}addEventListener("load",report);addEventListener("message",e=>{if(e.source===parent&&e.data.wbDoc==="size")report()});</script></body></html>';
    const attrs=mock?'class="doc-frame mockup-frame" data-mockup-src="/s/livesession/fs/mock/cap/index.html" data-mockup-sha="'+rev+'"':'class="doc-frame" data-srcdoc="'+sd.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')+'"';
    return '<article class="wb-entry panel" data-panel="'+(mock?'pm':'pd')+'" data-entry="e'+rev+'"><details class="entry-panel" open><summary><span class="entry-recap">Reading '+rev+'</span></summary><div class="doc-body"><div '+attrs+' data-doc="scroll-'+(mock?'m':'d')+'" data-doc-key="scroll-'+(mock?'m':'d')+'" data-entry="e'+rev+'" data-sandbox="allow-scripts"></div></div></details></article>';
   };

@@ -50,6 +50,23 @@ test('passive body tracker ignores lifecycle clamps, retains delayed ranges and 
   body.scrollHeight=1000;c.scrollResume(card,'_panelBodyPending',true);assert.equal(body.scrollTop,80);assert.equal(body.scrollLeft,20);
   card._panelBodyPending={scrollTop:900};listeners.wheel();assert.equal(card._panelBodyPending,null);
 });
+test('image load retries an overflowing restore and disposal retires every listener',()=>{
+  const {c}=runtime(), handlers=new Map();
+  const body={scrollTop:0,scrollLeft:0,clientHeight:100,clientWidth:100,scrollHeight:100,scrollWidth:100,
+    addEventListener:(type,fn)=>{if(!handlers.has(type))handlers.set(type,new Set());handlers.get(type).add(fn);},
+    removeEventListener:(type,fn)=>handlers.get(type).delete(fn)};
+  const fire=type=>handlers.get(type).forEach(fn=>fn({}));
+  const card={kind:'preview',body,_previewFilled:true,_previewScroll:{scrollTop:180,scrollLeft:30}};
+  c.viewResume=card=>c.scrollResume(card,'_previewScroll',card._previewFilled);
+  c.scrollTrack(card);c.viewResume(card);assert.equal(card._previewScroll.scrollTop,180);
+  // Only the overflowing image grows; the observed body/wrapper boxes stay fixed.
+  body.scrollHeight=600;body.scrollWidth=500;fire('load');
+  assert.equal(body.scrollTop,180);assert.equal(body.scrollLeft,30);assert.equal(card._previewScroll,null);
+  card._previewScroll={scrollTop:400};fire('wheel');fire('load');assert.equal(body.scrollTop,180);
+  c.scrollForget(card);assert.ok([...handlers.values()].every(set=>set.size===0));
+  c.scrollTrack(card);c.scrollTrack(card);assert.ok([...handlers.values()].every(set=>set.size===1));
+  c.scrollForget(card);assert.ok([...handlers.values()].every(set=>set.size===0));
+});
 test('injected child normalizes capabilities, LRU-bounds targets, and rejects non-parent restore',()=>{
   const go=fs.readFileSync(path.join(__dirname,'../fs_capability.go'),'utf8');
   const script=go.match(/const previewZoomBridgeScript = `([\s\S]*?)`/)[1].split('</script>')[1].replace(/^<script>|<\/script>\s*$/g,'');
