@@ -536,10 +536,10 @@ func implementReviewInstruction(verdict implementTodoVerdict) string {
 		return fmt.Sprintf("Do not start review before implementation can run; resolve the branch blocker first: %s.", firstNonEmpty(verdict.BranchPlan.Reason, "branch action is blocked"))
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(verdict.ReviewAlloc)), "partitioned:") {
-		return fmt.Sprintf("Dispatch %s reviewers: render each named structured wrapper and supply its rendered path, the ticket path, and the branch. %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
+		return fmt.Sprintf("Dispatch %s reviewers in parallel at large: render each named structured wrapper and supply its rendered path, the ticket path, and the branch. %s %s %s", formatReviewPartitions(verdict.ReviewAlloc), implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), implementReviewAllocLite) {
-		return fmt.Sprintf("Render `code-review-lite` and dispatch one fresh reviewer covering correctness and test integrity with the rendered path, the ticket path, and the branch. %s %s %s", implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
+		return fmt.Sprintf("Render `code-review-lite` and dispatch one fresh reviewer covering correctness and test integrity with the rendered path, the ticket path, and the branch. In parallel dispatch `code-review-performance:medium` for runtime code/assets; skip performance when the diff contains only docs, tickets, localization tables, or static notes with no runtime code/assets. %s %s %s", implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewLiteClause)
 	}
 	if strings.EqualFold(strings.TrimSpace(verdict.ReviewAlloc), "single") {
 		return fmt.Sprintf("Render `reviewer` and dispatch one full-scope review with the rendered path, the ticket path, and the branch. %s %s %s", implementReviewOwnArtifactClause, implementReviewFixClause, implementReviewRoundsClause)

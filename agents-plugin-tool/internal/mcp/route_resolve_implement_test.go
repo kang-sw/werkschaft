@@ -228,11 +228,11 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 		"Implementation Verdict",
 		"Mode: delegated",
 		"Branch Action: create impl/feature/base/jot-pug-mossy",
-		"Review Allocation: partitioned: correctness, fit, test",
+		"Review Allocation: partitioned: correctness, fit, test, performance",
 		"Route Facts: read from the ticket",
 		"Next: Create impl/feature/base/jot-pug-mossy",
 		"installed Prep and Edit todos",
-		"partitioned: correctness, fit, test review",
+		"partitioned: correctness, fit, test, performance review",
 		"and the final action gate in order",
 	} {
 		if !strings.Contains(text, want) {
@@ -260,7 +260,7 @@ func TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda(t *testing.T) {
 	if err := json.Unmarshal(record.Agenda["implement"], &agenda); err != nil {
 		t.Fatalf("agenda did not store implement verdict subset: %v", err)
 	}
-	if agenda.BranchPlan.Action != "create" || agenda.ReviewAlloc != "partitioned: correctness, fit, test" {
+	if agenda.BranchPlan.Action != "create" || agenda.ReviewAlloc != "partitioned: correctness, fit, test, performance" {
 		t.Fatalf("unexpected agenda: %+v", agenda)
 	}
 	if !eqKeys(keysOf(record.Todos), "route", "prep", "edit", "review", "final-action-gate", "merge") {
@@ -325,7 +325,7 @@ func TestEnterImplementTicketTargetTodosCarryNoPlanningStage(t *testing.T) {
 	}
 }
 
-func TestEnterImplementAllocatesSingleReviewForBoundedPublicExistingTestChange(t *testing.T) {
+func TestEnterImplementAllocatesFullReviewForBoundedPublicExistingTestChange(t *testing.T) {
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -348,31 +348,28 @@ func TestEnterImplementAllocatesSingleReviewForBoundedPublicExistingTestChange(t
 	if err := json.Unmarshal([]byte(jsonText), &result); err != nil {
 		t.Fatalf("json verdict did not parse: %v\n%s", err, jsonText)
 	}
-	if result.Verdict.ReviewAlloc != "single" || !result.Verdict.NeedReview {
-		t.Fatalf("bounded public/existing-test review = %q need=%v, want single true", result.Verdict.ReviewAlloc, result.Verdict.NeedReview)
+	if result.Verdict.ReviewAlloc != "partitioned: correctness, fit, test, performance" || !result.Verdict.NeedReview {
+		t.Fatalf("bounded public/existing-test review = %q need=%v, want four lenses true", result.Verdict.ReviewAlloc, result.Verdict.NeedReview)
 	}
 	review := readTodoInstruction(t, server, 3, key, "review")
 	for _, want := range []string{
-		"Render `reviewer`", "one full-scope review", "rendered path", "ticket path", "own findings artifact under its own session",
+		"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "in parallel at large", "rendered path", "ticket path", "own findings artifact under its own session",
 	} {
 		if !strings.Contains(review, want) {
-			t.Fatalf("single-review todo instruction missing %q: %q", want, review)
+			t.Fatalf("full-review todo instruction missing %q: %q", want, review)
 		}
 	}
 	for _, want := range implementReviewRoundWants() {
 		if !strings.Contains(review, want) {
-			t.Fatalf("single-review todo instruction missing %q: %q", want, review)
+			t.Fatalf("full-review todo instruction missing %q: %q", want, review)
 		}
-	}
-	if strings.Contains(review, "reviewers") {
-		t.Fatalf("single-review todo instruction = %q", review)
 	}
 	// The two-round worker-owned model retires the relay delegate and the
 	// ceiling elevation on every allocation shape, single included: neither
 	// implementer-relay nor implementer-elevated is reachable here.
 	for _, forbidden := range implementReviewRoundForbidden() {
 		if strings.Contains(review, forbidden) {
-			t.Fatalf("single-review todo instruction retained superseded relay/elevation wording %q: %q", forbidden, review)
+			t.Fatalf("full-review todo instruction retained superseded relay/elevation wording %q: %q", forbidden, review)
 		}
 	}
 }
@@ -400,7 +397,7 @@ func TestEnterImplementSkippedDocsOmitsDocTodos(t *testing.T) {
 	if err := json.Unmarshal([]byte(jsonText), &result); err != nil {
 		t.Fatalf("json verdict did not parse: %v\n%s", err, jsonText)
 	}
-	if result.Verdict.Delegation != "delegated" || result.Verdict.ReviewAlloc != "single" || !result.Verdict.NeedReview {
+	if result.Verdict.Delegation != "delegated" || result.Verdict.ReviewAlloc != "partitioned: correctness, fit, test, performance" || !result.Verdict.NeedReview {
 		t.Fatalf("smallest safe change lost its independent reviewer: %+v", result.Verdict)
 	}
 	if result.Verdict.DocMode != "skipped" {

@@ -40,5 +40,7 @@ that belong to the Correctness or Fit partitions.
 
 ## Out of scope
 
+Runtime performance, idle burn, or scaling regressions -> Performance partition.
+
 Implementation logic and error handling → Correctness partition.
 Test naming, file organization, fixture style → Fit partition.

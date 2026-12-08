@@ -98,10 +98,12 @@ the resolved paths plus any paths its refusal names.
 2. **Implement:** Follow the **Implement** steps in the playbook above.
 3. **Review:**
    - Allocation `none` → skip and state the skip in `omitted:`.
-   - Map allocation to structured render wrappers: `lite` → `code-review-lite`;
+   - Map allocation to structured render wrappers: `lite` → `code-review-lite` plus
+     `code-review-performance:medium` in parallel (skip performance for docs,
+     tickets, localization tables, or static notes without runtime code/assets);
      `single` → `reviewer`; partitioned → only its named partitions:
      correctness → `code-review-correctness`, fit → `code-review-fit`, test →
-     `code-review-test` (flat `code-reviewer` is an included contract, not a
+     `code-review-test`, performance → `code-review-performance:large` (flat `code-reviewer` is an included contract, not a
      delegated playbook). Give each reviewer the ticket path and branch name.
      <!-- ws:hosted-only:start -->
      When current discovery advertises the tool, call
@@ -113,6 +115,8 @@ the resolved paths plus any paths its refusal names.
      For native delegation or the hosted fallback, call
      `{{.McpNamespace}}/playbook.render` with no context, then use the
      returned path and tier through {{.SpawnIdiom}}.
+   - Full review: run correctness, fit, test, and performance in parallel,
+     each at `large`.
    - Do not pre-generate a review artifact path for a reviewer: each reviewer
      generates its own cache path under its own session key and returns it.
    - Read the artifact path the reviewer returns; the generated cache artifact

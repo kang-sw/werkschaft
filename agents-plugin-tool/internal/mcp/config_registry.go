@@ -876,7 +876,7 @@ var configRegistry = append(compactionConfigEntries(), []configKeyEntry{
 		}},
 		ValueFields: []tuningField{{
 			Name:        "value",
-			Description: "Per-phase independent code review: lite dispatches one medium-tier correctness and test-integrity reviewer for one pass, full dispatches the risk-keyed review with two rounds, off skips it. Omit when reset is true.",
+			Description: "Per-phase independent code review: lite dispatches medium-tier correctness/test and performance reviewers in parallel for one pass (skip performance for docs, tickets, localization tables, or static notes without runtime code/assets), full dispatches correctness, fit, test, and performance reviewers in parallel at large with two rounds, off skips it. Omit when reset is true.",
 			Enum:        reviewPhaseEnum,
 		}},
 		NoAgentVisible: true,

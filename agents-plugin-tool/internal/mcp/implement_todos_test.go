@@ -166,7 +166,7 @@ func TestDeriveImplementTodoInstructionsPartitionedReview(t *testing.T) {
 		NeedReview:  true,
 	})
 	review := requireInstruction(t, todoByKey(t, got, "review"))
-	if !strings.Contains(review, "Dispatch correctness (`code-review-correctness`) and test (`code-review-test`) reviewers") {
+	if !strings.Contains(review, "Dispatch correctness (`code-review-correctness`) and test (`code-review-test`) reviewers in parallel at large") {
 		t.Fatalf("review instruction missing selected partitions: %q", review)
 	}
 	if !strings.Contains(review, "render each named structured wrapper") || !strings.Contains(review, "fresh reviewer render") {
@@ -444,6 +444,8 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 	review := requireInstruction(t, item)
 	for _, want := range []string{
 		"Render `code-review-lite` and dispatch one fresh reviewer covering correctness and test integrity",
+		"In parallel dispatch `code-review-performance:medium`",
+		"skip performance when the diff contains only docs, tickets, localization tables, or static notes with no runtime code/assets",
 		"Fix the findings yourself by severity; there is no relay delegate",
 		"Lite review is one pass with no re-review",
 		"fix the Critical and Important findings in that pass and dispatch no second reviewer",

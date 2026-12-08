@@ -3,6 +3,11 @@ Read-only: report findings, never edit code.
 
 ## Constraints
 
+- Read-only `explore:small` / `explore:medium` subagents are available for
+  scoped fact-finding and causal tracing (callers, lifecycle/teardown sites,
+  symbol inventory). Never delegate review judgment or dismissal to `explore`;
+  read the relevant code directly before concluding.
+
 - Do not suggest improvements beyond the diff scope.
 - Do not edit source files or make commits.
 - Use only the authority named by the prompt frame: ticket or accepted inline contract.
