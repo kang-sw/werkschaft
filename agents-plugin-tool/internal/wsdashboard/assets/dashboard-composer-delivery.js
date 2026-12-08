@@ -105,9 +105,15 @@
   }
   var studioSendPending = false;
   function sendMessage(done, opts) {
+    // The flush owns this draft until promotion settles; Enter must not consume it.
+    function reserved() {
+      return typeof composerFlush !== "undefined" && composerFlush && composerFlush.draft && !(opts && opts.steer);
+    }
+    if (reserved()) { if (done) done(false); return; }
     var origin = typeof rid === "undefined" ? null : rid;
     var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
     function run() {
+      if (reserved()) { if (done) done(false); return; }
       if ((origin !== null && origin !== rid) || (epoch !== null && epoch !== composerInputEpoch)) return;
       var before = typeof deliverySequence === "number" ? deliverySequence : 0;
       sendMessageNow(opts);

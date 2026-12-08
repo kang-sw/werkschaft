@@ -342,6 +342,69 @@ test("pre-draft promotion waits for completion and failure leaves the draft retr
   ctx.pumpComposerFlush();
   assert.equal(ctx.composerFlush, null);
 });
+function useSendWrapper(ctx, calls) {
+  ctx.deliverySequence = 0;
+  ctx.sendMessageNow = opts => {
+    if (!ctx.ctext.value) return;
+    calls.push({ kind: "message", steer: !!(opts && opts.steer), text: ctx.ctext.value });
+    ctx.ctext.value = "";
+    ctx.deliverySequence++;
+    const entry = { acked: false, body: { steer: !!(opts && opts.steer) } };
+    ctx.outbox.push(entry);
+    ctx.finishOutbox = () => {
+      entry.acked = true;
+      if (ctx.composerFlush) {
+        if (entry.body.steer) ctx.composerFlush.steerSent = true;
+        else ctx.composerFlush.steerFallback = true;
+      }
+      ctx.pumpComposerFlush();
+    };
+  };
+  vm.runInContext(deliverySrc.slice(deliverySrc.indexOf("  var studioSendPending"), deliverySrc.indexOf("  function sendMessageNow(")), ctx);
+}
+for (const ok of [true, false]) {
+  test("ordinary send cannot steal the draft during promotion, success=" + ok, () => {
+    const { ctx, calls } = flushHarness();
+    useSendWrapper(ctx, calls);
+    let settle, accepted;
+    ctx.steerAllHeld = (btn, done) => { calls.push("steer-all"); settle = done; };
+    ctx.held = 2;
+    ctx.ctext.value = "third";
+    ctx.sendAndSteerAll();
+    ctx.sendMessage(value => { accepted = value; });
+    assert.equal(accepted, false);
+    assert.equal(ctx.ctext.value, "third");
+    assert.deepEqual(calls, ["steer-all"]);
+    settle(ok);
+    if (ok) {
+      assert.deepEqual(calls, ["steer-all", { kind: "message", steer: true, text: "third" }]);
+      ctx.finishOutbox();
+      assert.equal(ctx.composerFlush, null);
+      ctx.pumpComposerFlush();
+      assert.equal(calls.length, 2);
+    } else {
+      assert.equal(ctx.composerFlush, null);
+      assert.equal(ctx.ctext.value, "third");
+      ctx.sendMessage();
+      ctx.finishOutbox();
+      assert.deepEqual(calls, ["steer-all", { kind: "message", steer: false, text: "third" }]);
+    }
+  });
+}
+test("ordinary send remains available during a flush without a reserved draft", () => {
+  const { ctx, calls } = flushHarness();
+  useSendWrapper(ctx, calls);
+  const earlier = { acked: false };
+  ctx.outbox.push(earlier);
+  ctx.sendAndSteerAll();
+  ctx.ctext.value = "later";
+  ctx.sendMessage();
+  assert.deepEqual(calls, [{ kind: "message", steer: false, text: "later" }]);
+  earlier.acked = true;
+  ctx.finishOutbox();
+  assert.deepEqual(calls, [{ kind: "message", steer: false, text: "later" }, "steer-all"]);
+  assert.equal(ctx.composerFlush, null);
+});
 test("new held bubble during draft send triggers post-send promotion", () => {
   const { ctx, calls } = flushHarness();
   ctx.held = 1;
