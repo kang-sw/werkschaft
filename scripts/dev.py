@@ -883,8 +883,12 @@ def live_source(action: str, path: Path | None = None) -> int:
         finally:
             conn.close()
 
+    _, data, _ = request("POST", "/auth/cookie", {"Authorization": f"Bearer {endpoint['token']}"})
+    cookie = json.loads(data)
+    if cookie.get("name") != "ws_dashboard_localhost" or not cookie.get("value"):
+        raise RuntimeError("daemon did not issue ws_dashboard_localhost cookie")
     if action == "status":
-        _, data, _ = request("GET", "/api/dev/live-source", {})
+        _, data, _ = request("GET", "/api/dev/live-source", {"Cookie": f"ws_dashboard_localhost={cookie['value']}"})
         status = json.loads(data)
         for key in ("active", "path", "generation", "build", "swap_allowed", "last_error"):
             print(f"{key}: {status.get(key)}")
@@ -897,10 +901,6 @@ def live_source(action: str, path: Path | None = None) -> int:
         if not any(generated.glob("*.mjs")):
             print(f"warning: no .mjs bundles in {generated}; build frontend bundles before loading pages", file=sys.stderr)
         body = json.dumps({"path": str(path)}).encode("utf-8")
-    _, data, _ = request("POST", "/auth/cookie", {"Authorization": f"Bearer {endpoint['token']}"})
-    cookie = json.loads(data)
-    if cookie.get("name") != "ws_dashboard_localhost" or not cookie.get("value"):
-        raise RuntimeError("daemon did not issue ws_dashboard_localhost cookie")
     headers = {"Origin": origin, "Cookie": f"ws_dashboard_localhost={cookie['value']}",
                "Content-Type": "application/json"}
     route = "/api/dev/live-source/swap" if action == "swap" else "/dev/ems/revert"
