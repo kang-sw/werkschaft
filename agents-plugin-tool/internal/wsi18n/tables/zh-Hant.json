@@ -7581,5 +7581,16 @@
   "js.cq.ucmd.edit": "編輯",
   "js.cq.ucmd.run": "執行",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "切換即時開發來源",
-  "js.settings.key.dashboard.dev_source_swap_enabled.description": "允許在發行組建中於執行時切換即時開發來源。開發組建一律允許切換。僅全域設定生效，每次請求時檢查。還原與 EMS 復原一律可用。"
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "允許在發行組建中於執行時切換即時開發來源。開發組建一律允許切換。僅全域設定生效，每次請求時檢查。還原與 EMS 復原一律可用。",
+  "js.alert.command.pending": "命令待執行",
+  "js.alert.command.running": "執行中",
+  "js.alert.command.succeeded": "執行成功",
+  "js.alert.command.failed": "失敗",
+  "js.alert.command.lost": "結果遺失",
+  "js.alert.command.expired": "已過期",
+  "js.alert.command.unavailable": "原始主導工作階段無法使用",
+  "js.alert.command.play": "執行",
+  "js.alert.command.hold": "按住 1 秒以執行",
+  "js.alert.command.exit": "結束代碼 {0}",
+  "js.alerthist.open": "開啟"
 }

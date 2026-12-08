@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wsalerthistory"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
@@ -23,12 +24,13 @@ type UserAlertHost interface {
 }
 
 type UserAlertRequest struct {
-	ReplyID string `json:"reply_id"`
-	Title   string `json:"title,omitempty"`
-	Message string `json:"message"`
-	Urgency string `json:"urgency"`
-	Topic   string `json:"topic,omitempty"`
-	AlarmID string `json:"alarm_id,omitempty"`
+	Command *wsalerthistory.Command `json:"command,omitempty"`
+	ReplyID string                  `json:"reply_id"`
+	Title   string                  `json:"title,omitempty"`
+	Message string                  `json:"message"`
+	Urgency string                  `json:"urgency"`
+	Topic   string                  `json:"topic,omitempty"`
+	AlarmID string                  `json:"alarm_id,omitempty"`
 }
 
 type UserAlertResult struct {
@@ -46,6 +48,38 @@ func (s *Server) handleSessionCallUser(ctx context.Context, id json.RawMessage, 
 		return toolTextResponse(id, "", fmt.Errorf("%s requires a top-level lead session key", sessionCallUserTool))
 	}
 	request := UserAlertRequest{ReplyID: wsmailbox.ReplyID(key)}
+	if raw, present := args["command"]; present {
+		if s.conversation == "" || request.ReplyID != s.conversation {
+			return toolTextResponse(id, "", fmt.Errorf("command requires this connection's own hosted lead session key"))
+		}
+		host := s.userCommandHost()
+		if host == nil {
+			return toolTextResponse(id, "", errUserCommandUnavailable)
+		}
+		if err := host.Lead(s.conversation); err != nil {
+			return toolTextResponse(id, "", errUserCommandLeadOnly)
+		}
+		obj, ok := raw.(map[string]any)
+		if !ok {
+			return toolTextResponse(id, "", fmt.Errorf("command must be an object"))
+		}
+		var c wsalerthistory.Command
+		for field, dst := range map[string]*string{"label": &c.Label, "line": &c.Line, "cwd": &c.Cwd, "description": &c.Description} {
+			if value, exists := obj[field]; exists {
+				text, ok := value.(string)
+				if !ok {
+					return toolTextResponse(id, "", fmt.Errorf("command %s must be a string", field))
+				}
+				*dst = text
+			}
+		}
+		c, err := c.Definition()
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		request.Command = &c
+	}
+
 	request.Message, _ = args["message"].(string)
 	request.Message = strings.TrimSpace(request.Message)
 	request.Title, _ = args["title"].(string)

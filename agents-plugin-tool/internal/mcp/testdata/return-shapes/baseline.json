@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "39a9596c701843b67f960bac7f372e01d21cc6027409e3de5a2cb90c8660c18d",
+  "brief_sha256": "1c337fa6c5f1758ab053a6d6461894e676c52f974a1fe778eb355807b1100832",
   "detail_json_sha256": {
     "agenda.clear": "c4f05977569ad8838b72514f690168d33ea71abcc67003a4ab150e9957ed6cfb",
     "agenda.list": "2254a839f217e7d86f1fddeab64ab2979577de557285dd0df99f1f14188cffb1",
@@ -119,7 +119,7 @@
     "route.resolve_implement": "86b08fc2dcbe99423abd8c2f45fb9c50e2cb06226dea7032ea02eabb7783ae73",
     "runtime.debug_events": "aa3aa8d97e3e9554c9588e188377c1672ca4cd574ecaa72794fe9ed7a60374a6",
     "runtime.read": "30a7ed4fe46faac58d4a0e5884526f47fe0ec0fd3101df582dded8bb5152fbd4",
-    "session.call_user": "27d8711b2dbe1452d0ff4c2f6e21499d32a652e34b646b127041245fa155e6a1",
+    "session.call_user": "c04d14f814f6bdddd8f5694e8395e90b234d5bbe3a4216d1ccba9dd810ace0fa",
     "session.children": "3a640a094d864af1dd7f8916cb8076f35d94bf71b6906b471525ab00152311be",
     "session.register_user_command": "7d78b48843264f37febb16b3c5b350243c959badb9280413dd6e6e639bc4a79b",
     "session.request_hire": "ffd9ebba60d8ee8a0018d44fd053df89800184e73df58f615182aad5e28473d8",
@@ -291,7 +291,7 @@
     "route.resolve_implement": "1f3dbf485d9926459632982322ecbc21b11a4df006c2e7b09fba482202c67928",
     "runtime.debug_events": "6501fa00a43c1aa3428a5accfbd4344668f30098b74585b637d61603ab9efdb1",
     "runtime.read": "7af1c169eb5580f1f93d8b94e1b2353216902da70a68be5c77f246fb24013285",
-    "session.call_user": "855b0c9e7ffda65aa63882fad9e96224016fb8f5210c8d16bf42693a9212a155",
+    "session.call_user": "4a842031dc9d80c04fea7bf97886834dde12cba99fc956e111a89fd51b7ad850",
     "session.children": "0db90198f17aec9ac1c950341e946289af66917ea3c8e1314005cfcbf9eba8f4",
     "session.register_user_command": "9adbc8cc3275eee5fd9500c8c72b0714cfbbecabdfe1a8309acf8d0b807fcf30",
     "session.request_hire": "5c2b8ac4cc0fd2f6aaa7325812d36c9b298396467cd8671f622eff958445d817",

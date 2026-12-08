@@ -4174,6 +4174,28 @@
           "description": "Optional alarm to disarm after successful dispatch.",
           "type": "string"
         },
+        "command": {
+          "description": "One inspectable bash command; open hosted leads only. The user holds Play for 1s to run it once.",
+          "properties": {
+            "cwd": {
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "line": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label",
+            "line"
+          ],
+          "type": "object"
+        },
         "format": {
           "description": "Compact text by default; json for structured output.",
           "enum": [

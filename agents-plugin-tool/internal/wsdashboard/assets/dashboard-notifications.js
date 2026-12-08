@@ -185,6 +185,8 @@
     pending.forEach(function (item) {
       if (item.kind === "alert") api.receiveAlert(item.payload);
       else if (item.kind === "dismiss") api.handleRemoteDismiss(item.alertId);
+      else if (item.kind === "reopen") api.reopenSilent(item.payload);
+      else if (item.kind === "command") api.handleCommandUpdate(item.payload);
       else if (item.kind === "click") api.handleNotificationClick(item.payload);
     });
   }
@@ -200,7 +202,7 @@
     userAlertLoading = import(window.wsUserAlertModule).then(function (mod) {
       userAlertLoading = null;
       if (!mod || typeof mod.mountUserAlerts !== "function") { userAlertQueue = []; return; }
-      userAlertApi = mod.mountUserAlerts({ navigate: userAlertGo, onMetadata: reportUserAlertMeta });
+      userAlertApi = mod.mountUserAlerts({ navigate: userAlertGo, localViewer: root.hasAttribute("data-sysopen"), onMetadata: reportUserAlertMeta });
       userAlertFlush(userAlertApi);
     }).catch(function () {
       userAlertLoading = null;
@@ -213,6 +215,16 @@
     var api = userAlertEnsure();
     if (api) api.receiveAlert(ev);
     else userAlertQueue.push({ kind: "alert", payload: ev });
+  }
+  function userAlertReopen(payload) {
+    var api = userAlertEnsure();
+    if (api) api.reopenSilent(payload);
+    else userAlertQueue.push({ kind: "reopen", payload: payload });
+  }
+  function userAlertCommandUpdate(payload) {
+    var api = userAlertEnsure();
+    if (api) api.handleCommandUpdate(payload);
+    else userAlertQueue.push({ kind: "command", payload: payload });
   }
   function userAlertRemoteDismiss(alertId) {
     if (framed || window.werkschaftSecondary === true) return;
@@ -248,7 +260,7 @@
     alertHistoryLoading = true;
     import(src).then(function (mod) {
       if (!mod || typeof mod.mountAlertHistory !== "function") return;
-      alertHistoryApi = mod.mountAlertHistory({ doc: doc, button: btn, navigate: userAlertGo, translate: wsT });
+      alertHistoryApi = mod.mountAlertHistory({ doc: doc, button: btn, navigate: userAlertGo, reopenSilent: userAlertReopen, translate: wsT });
       alertHistoryApi.wake(alertHistoryRev);
     }).catch(function () {
       alertHistoryLoading = false;

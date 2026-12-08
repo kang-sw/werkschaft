@@ -1,3 +1,4 @@
+import { canRunCommand, commandStatus, commandStatusText } from "./user-alert-command.ts";
 import type { NormalizedUserAlert, TranslateFn } from "../user-alert.ts";
 
 export interface AlertAddress {
@@ -65,6 +66,7 @@ export function buildAlertItem(
   t: TranslateFn,
   onGo: (alert: NormalizedUserAlert) => void,
   onDismiss: (alertId: string) => void,
+  localViewer = false,
 ): HTMLElement {
   const item = doc.createElement("section");
   item.className = alert.urgency === "alarm" ? "d-ualert d-ualert-alarm" : "d-ualert";
@@ -117,6 +119,47 @@ export function buildAlertItem(
     body.className = "d-ualert-body";
     body.textContent = alert.message;
     copy.appendChild(body);
+  }
+
+  if (alert.command) {
+    const c = alert.command;
+    const box = doc.createElement("div");
+    box.className = "d-ualert-command";
+    const label = doc.createElement("strong");
+    label.textContent = c.label;
+    box.appendChild(label);
+    const preview = doc.createElement("pre");
+    const code = doc.createElement("code");
+    code.textContent = c.line + "\n" + c.cwd;
+    preview.appendChild(code);
+    box.appendChild(preview);
+    if (c.description) {
+      const desc = doc.createElement("p");
+      desc.textContent = c.description;
+      box.appendChild(desc);
+    }
+    const state = doc.createElement("span");
+    state.className = "d-ualert-command-status";
+    state.setAttribute("data-status", commandStatus(c));
+    state.textContent = commandStatusText(c, t);
+    if (c.exec_id) state.textContent += " · " + c.exec_id;
+    if (c.exit_code !== undefined) state.textContent += " · " + t("js.alert.command.exit", String(c.exit_code));
+    box.appendChild(state);
+    if (c.error) {
+      const error = doc.createElement("p");
+      error.className = "d-ualert-command-error";
+      error.textContent = c.error;
+      box.appendChild(error);
+    }
+    if (localViewer && canRunCommand(c)) {
+      const play = doc.createElement("button");
+      play.type = "button";
+      play.className = "d-ualert-btn d-ualert-play";
+      play.textContent = "▶ " + t("js.alert.command.play");
+      play.title = t("js.alert.command.hold");
+      box.appendChild(play);
+    }
+    copy.appendChild(box);
   }
 
   const actions = doc.createElement("div");

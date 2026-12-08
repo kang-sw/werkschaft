@@ -7581,5 +7581,16 @@
   "js.cq.ucmd.edit": "编辑",
   "js.cq.ucmd.run": "运行",
   "js.settings.key.dashboard.dev_source_swap_enabled.label": "切换实时开发源",
-  "js.settings.key.dashboard.dev_source_swap_enabled.description": "允许在发布构建中运行时切换实时开发源。开发构建始终允许切换。仅全局设置生效，每次请求时检查。还原和 EMS 恢复始终可用。"
+  "js.settings.key.dashboard.dev_source_swap_enabled.description": "允许在发布构建中运行时切换实时开发源。开发构建始终允许切换。仅全局设置生效，每次请求时检查。还原和 EMS 恢复始终可用。",
+  "js.alert.command.pending": "命令待执行",
+  "js.alert.command.running": "运行中",
+  "js.alert.command.succeeded": "运行成功",
+  "js.alert.command.failed": "失败",
+  "js.alert.command.lost": "结果丢失",
+  "js.alert.command.expired": "已过期",
+  "js.alert.command.unavailable": "原始主导会话不可用",
+  "js.alert.command.play": "运行",
+  "js.alert.command.hold": "按住 1 秒以运行",
+  "js.alert.command.exit": "退出代码 {0}",
+  "js.alerthist.open": "打开"
 }
