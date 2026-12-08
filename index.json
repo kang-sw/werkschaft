@@ -529,6 +529,9 @@
         }
       }
     },
+    "261208-feat-daemon-startup-insights-watermark-and-audit-async-scan": {
+      "registered_at": "2026-12-08T01:37:49Z"
+    },
     "261208-feat-ws-dashboard-loaf-phase4-slicing-and-attribution": {
       "registered_at": "2026-12-08T00:53:04Z",
       "lease": {
