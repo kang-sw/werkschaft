@@ -307,6 +307,7 @@ func TestFSCutoverSwitchAndSafetyGates(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(c.r.opts.Config.ConfigHome, "config.json"), []byte("{"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			wsconfig.InvalidatePath(filepath.Join(c.r.opts.Config.ConfigHome, "config.json"))
 			if on, why := c.fsCutoverFor(rec, def, in); on || why != "" {
 				t.Fatalf("unreadable config cutover=%v why=%s", on, why)
 			}

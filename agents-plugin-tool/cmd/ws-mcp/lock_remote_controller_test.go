@@ -253,6 +253,10 @@ func (f *controllerFixture) storeProfiles(t *testing.T, profiles map[string]wslo
 	if err = os.WriteFile(path, body, 0600); err != nil {
 		t.Fatal(err)
 	}
+	// The fixture rewrites the global profile several times while exercising
+	// cache invalidation. Publish the bytes through the same wsconfig contract
+	// as a real config writer so later attempts do not read a stale snapshot.
+	wsconfig.InvalidatePath(path)
 }
 
 type controllerAttempt struct {

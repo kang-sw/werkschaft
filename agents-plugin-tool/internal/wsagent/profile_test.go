@@ -131,6 +131,7 @@ func writeStructured(t *testing.T, path string, values map[string]string) {
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 }
 
 // testConfig is an isolated config environment: empty project and global

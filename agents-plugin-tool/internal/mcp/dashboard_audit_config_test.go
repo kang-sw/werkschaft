@@ -107,5 +107,9 @@ func writeGlobalOverrides(path string, overrides map[string]string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o644)
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		return err
+	}
+	wsconfig.InvalidatePath(path)
+	return nil
 }

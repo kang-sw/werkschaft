@@ -88,6 +88,7 @@ func v0510WriteMode(t *testing.T, opts wsconfig.Options, mode string) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 }
 
 func companionCompatServer(t *testing.T) *Server {
@@ -384,6 +385,7 @@ func v054WriteEnabled(t *testing.T, opts wsconfig.Options, enabled bool) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	wsconfig.InvalidatePath(path)
 }
 
 // v054CompanionEnabled replays how a 0.52-0.54 reader read the companion

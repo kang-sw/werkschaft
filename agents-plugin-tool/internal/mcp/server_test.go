@@ -510,6 +510,9 @@ func mustWrite(t *testing.T, root, rel, text string) {
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if filepath.Base(path) == "config.json" {
+		wsconfig.InvalidatePath(path)
+	}
 }
 
 func assertStringAbsentFromTree(t *testing.T, root, needle string) {
