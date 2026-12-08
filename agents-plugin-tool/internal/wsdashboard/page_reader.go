@@ -390,7 +390,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			if prev != nil && prev.conversation && !inboxChanged {
 				reads.held, reads.claimed, reads.drained = prev.held, prev.claimed, prev.drained
 			} else {
-				reads.held, _ = r.entries.readHeld(inbox)
+				reads.held, _ = r.entries.readHeld(replyID, inbox)
 				reads.claimed, _ = r.entries.readClaimed(inbox)
 				reads.drained, _ = r.entries.readDrained(replyID, inbox)
 			}

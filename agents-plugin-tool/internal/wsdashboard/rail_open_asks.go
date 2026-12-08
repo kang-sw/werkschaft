@@ -43,7 +43,7 @@ func (c *entryFiles) railOpenAsksComplete(s Session, dir string, contexts ...rai
 	complete := true
 	if !ok || cached.revision != rev {
 		drained, dc, de := c.readDrainedComplete(s.ReplyID, dir)
-		held, hc, he := c.readHeldComplete(dir)
+		held, hc, he := c.readHeldComplete(s.ReplyID, dir)
 		claimed, cc, ce := wsinbox.PendingClaimsWithinComplete(dir, fileCacheValidationInterval, nil)
 		held = append(claimed, held...)
 		cached = railInboxAnswers{revision: rev, drained: drained, held: held}
