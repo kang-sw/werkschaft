@@ -2,7 +2,9 @@
 
 package wslock
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestLinuxGateScansIsOne(t *testing.T) {
 	if got := gateScans(); got != 1 {
@@ -69,7 +71,7 @@ func TestLinuxParseProcStat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.state != 'S' || st.pgrp != 4245 || st.sid != 4242 || st.start != 987654321 || st.isDead() {
+	if st.state != 'S' || st.pgrp != 4245 || st.sid != 4242 || st.threads != 1 || st.start != 987654321 || st.isDead() {
 		t.Fatalf("unexpected stat: %+v", st)
 	}
 
@@ -80,6 +82,15 @@ func TestLinuxParseProcStat(t *testing.T) {
 	}
 	if !zst.isDead() {
 		t.Fatalf("expected zombie state to report isDead(): %+v", zst)
+	}
+
+	zombieWithLiveThreads := []byte("4242 (defunct) Z 1 4242 4242 0 -1 4194304 10 0 0 0 0 0 0 0 20 0 3 0 987654321 0 0\n")
+	mtst, err := parseLinuxProcStat(zombieWithLiveThreads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mtst.threads != 3 || mtst.isDead() {
+		t.Fatalf("expected zombie leader with live threads to stay alive: %+v", mtst)
 	}
 }
 
@@ -94,6 +105,25 @@ func TestNiceLinuxRawPriorityConversion(t *testing.T) {
 	} {
 		if got := linuxRawPriorityToNice(tc.raw); got != tc.want {
 			t.Fatalf("linuxRawPriorityToNice(%d) = %d, want %d", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestLinuxFenceWaitsForThreadGroupEmpty(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		s := startSupervisor(t)
+		peer, err := openDomain(s.domain.Identity())
+		if err != nil {
+			t.Fatalf("iter %d openDomain: %v", i, err)
+		}
+		if err := peer.Fence(testContext(t)); err != nil {
+			_ = peer.Close()
+			t.Fatalf("iter %d peer.Fence: %v", i, err)
+		}
+		_ = peer.Close()
+		empty, err := s.domain.Empty()
+		if err != nil || !empty {
+			t.Fatalf("iter %d fenced domain not empty: empty=%v err=%v", i, empty, err)
 		}
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestPresentPath(t *testing.T) {
@@ -97,7 +99,9 @@ func TestGeneratedPathCallersPresentExtendedDriveRoots(t *testing.T) {
 func extendedDriveRootForTest(t *testing.T, long bool) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		root := `\\?\` + filepath.Clean(t.TempDir())
+		// CacheRoot resolves Windows 8.3 aliases too; compare its physical
+		// spelling while retaining the extended drive-prefix assertions.
+		root := `\\?\` + wstestutil.CanonicalTempDir(t)
 		if long {
 			root += strings.Repeat("a", 220)
 		}
