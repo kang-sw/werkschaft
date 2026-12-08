@@ -93,7 +93,7 @@ func NewReferenceLookup(s *State) ReferenceLookup {
 		for _, e := range topic.Entries {
 			if e.Recap != "" {
 				summary = e.Recap
-			} else if e.Kind == EntryAgent {
+			} else if e.IsLog() {
 				summary = e.Text
 			}
 		}

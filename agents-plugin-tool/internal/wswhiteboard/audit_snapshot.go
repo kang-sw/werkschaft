@@ -67,6 +67,8 @@ type auditEntry struct {
 	PanelID          string `json:"panel_id,omitempty"`
 	Name             string `json:"name,omitempty"`
 	Kind             string `json:"kind,omitempty"`
+	Role             string `json:"role,omitempty"`
+	About            string `json:"about,omitempty"`
 	ItemID           int    `json:"item_id,omitempty"`
 	At               string `json:"at,omitempty"`
 	Text             string `json:"text,omitempty"`
@@ -127,7 +129,7 @@ func (c *auditClipper) clip(text string, limit int) string {
 }
 
 func (c *auditClipper) entry(e Entry, text string, limit, structural int) auditEntry {
-	return auditEntry{TopicState: c.clip(string(e.TopicState), structural), WaitingOn: c.clip(string(e.WaitingOn), structural), AgentEvent: c.clip(string(e.AgentEvent), structural), BoardNotice: c.clip(string(e.BoardNotice), structural), UnblockedReceipt: c.clip(string(e.UnblockedReceipt), structural), Inputs: c.clip(string(e.Inputs), 300), InputsFloor: c.clip(e.InputsFloor, 120), ID: e.ID, PanelID: e.PanelID, Name: c.clip(e.PanelName, 120), Kind: e.Kind, ItemID: e.ItemID, At: e.At, Text: c.clip(text, limit)}
+	return auditEntry{TopicState: c.clip(string(e.TopicState), structural), WaitingOn: c.clip(string(e.WaitingOn), structural), AgentEvent: c.clip(string(e.AgentEvent), structural), BoardNotice: c.clip(string(e.BoardNotice), structural), UnblockedReceipt: c.clip(string(e.UnblockedReceipt), structural), Inputs: c.clip(string(e.Inputs), 300), InputsFloor: c.clip(e.InputsFloor, 120), ID: e.ID, PanelID: e.PanelID, Name: c.clip(e.PanelName, 120), Kind: e.Kind, Role: c.clip(e.Role, 32), About: c.clip(e.About, 1024), ItemID: e.ItemID, At: e.At, Text: c.clip(text, limit)}
 }
 
 // AuditSnapshot serializes the current memory authority and its matching revision.

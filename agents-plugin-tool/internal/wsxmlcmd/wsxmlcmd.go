@@ -607,6 +607,7 @@ type tokenizer struct {
 	fatal                       bool
 	ordered                     bool
 	literalCode                 bool
+	literalOpenings             *[]int
 	raw                         rawTags
 	literals                    *literalIndex
 	linePos                     int
@@ -895,7 +896,7 @@ func (t *tokenizer) readContent(name string, from int, fields bodyFieldRules, la
 		case strings.HasPrefix(rest, closing):
 			t.i += len(closing)
 			flush()
-			decoded, literal := joinBody(segs)
+			decoded, literal := joinBodyWithOpenings(segs, t.literalOpenings)
 			return decoded, literal, true
 		case wrapper != nil && openingTagPrefix(rest, wrapper.tag):
 			start := t.i
@@ -1007,54 +1008,6 @@ func (t *tokenizer) readContent(name string, from int, fields bodyFieldRules, la
 func openingTagPrefix(s, tag string) bool {
 	prefix := "<" + tag
 	return strings.HasPrefix(s, prefix) && len(s) > len(prefix) && (isSpace(s[len(prefix)]) || s[len(prefix)] == '>' || s[len(prefix)] == '/')
-}
-
-// joinBody strips the body's one newline at each end before decoding, so a
-// decoded &#10; is never mistaken for the newline after the opening tag. It
-// also strips XML indentation-only boundaries around an edge raw segment. A
-// raw segment at either edge keeps its own newlines. It returns the decoded
-// body and the same body with no entity decoded; the two are one string
-// when decoding changed nothing.
-func joinBody(segs []bodySegment) (string, string) {
-	for i := range segs {
-		if segs[i].text != "" || segs[i].raw {
-			if !segs[i].raw {
-				if !segs[i].cdata && i+1 < len(segs) && segs[i+1].raw && isRawBoundaryIndent(segs[i].text) {
-					segs[i].text = ""
-				}
-				segs[i].text = stripLeadingNewline(segs[i].text)
-			}
-			break
-		}
-	}
-	for i := len(segs) - 1; i >= 0; i-- {
-		if segs[i].text != "" || segs[i].raw {
-			if !segs[i].raw {
-				if !segs[i].cdata && i > 0 && segs[i-1].raw && isRawBoundaryIndent(segs[i].text) {
-					segs[i].text = ""
-				}
-				segs[i].text = stripTrailingNewline(segs[i].text)
-			}
-			break
-		}
-	}
-	var b, literal strings.Builder
-	changed := false
-	for _, seg := range segs {
-		literal.WriteString(seg.text)
-		if !seg.cdata && !seg.raw {
-			decoded := Decode(seg.text)
-			changed = changed || decoded != seg.text
-			b.WriteString(decoded)
-		} else {
-			b.WriteString(seg.text)
-		}
-	}
-	if !changed {
-		body := b.String()
-		return body, body
-	}
-	return b.String(), literal.String()
 }
 
 func isRawBoundaryIndent(s string) bool {
